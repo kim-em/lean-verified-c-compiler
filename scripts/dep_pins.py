@@ -181,11 +181,6 @@ def lean_ext(path):
     return name[i:] if i > 0 else ""
 
 
-def norm_url(u):
-    u = u.rstrip("/")
-    return u[:-4] if u.endswith(".git") else u
-
-
 SHA = re.compile(r"[0-9a-fA-F]{40}")
 
 
@@ -438,7 +433,10 @@ def check_checkout(name, d, rev, url, at_pin=True):
     rc, origin = git(d, "remote", "get-url", "origin")
     if rc != 0:
         problems.append(f"{name}: the checkout has no origin remote")
-    elif norm_url(origin) != norm_url(url):
+    elif origin != url:
+        # Exactly: Lake sets any other spelling to the manifest's before it
+        # fetches, and that could bring other configuration into effect
+        # (an includeIf.hasconfig:remote.*.url).
         problems.append(f"{name}: the checkout fetches from {redact(origin)}, lake-manifest.json from {redact(url)}")
     else:
         # One origin URL, so that Lake's set-url could not leave another
@@ -625,7 +623,8 @@ def check(root, checkouts=True, tests_dir=False):
                     # The pin's tree, when the checkout has it (without a
                     # fetch; otherwise Lake fetches it, as for a fresh
                     # clone): what Lake will load after checking it out.
-                    pin_tree = tracked if at_pin else tree_entries(d, rev)
+                    pin_tree = tracked if at_pin else \
+                        (tree_entries(d, rev) if git(d, "cat-file", "-t", rev)[1] == "commit" else None)
                     if pin_tree is not None:
                         problems += pin_tree_problems(name, pin_tree, cfg)
                     for cand in [sel] if ext or at_pin else [cfg + ".lean", cfg + ".toml"]:
@@ -749,7 +748,10 @@ def pin_tree_problems(name, tree, cfg):
     odd = sorted(x for x, (mode, _) in tree.items() if mode in ("120000", "160000"))
     if odd:
         problems.append(f"{name}: the pinned commit has a symlink or submodule, {odd[0].decode(errors='replace')!r}")
-    sel = cfg if lean_ext(cfg) else (cfg + ".lean" if os.fsencode(os.path.normpath(cfg + ".lean")) in tree else cfg + ".toml")
+    lean = os.fsencode(os.path.normpath(cfg + ".lean"))
+    # A directory there exists too (ls-tree -r lists only its files), and
+    # Lake would select it.
+    sel = cfg if lean_ext(cfg) else (cfg + ".lean" if lean in tree or any(k.startswith(lean + b"/") for k in tree) else cfg + ".toml")
     if tree.get(os.fsencode(os.path.normpath(sel)), ("",))[0] not in ("100644", "100755"):
         problems.append(f"{name}: lake-manifest.json's configFile {cfg!r} is not a file of the pinned commit")
     return problems
@@ -785,6 +787,11 @@ def public_problems(root, protocols="https"):
             if not (run("init", "-q", "--bare", gd) and run("fetch", "-q", "--no-tags", "--depth=1", "--filter=blob:none", url, rev)):
                 problems.append(f"{name}: the locked commit {rev} cannot be fetched from {redact(url)} without credentials "
                                 "(PLAN.md: public repositories)")
+                continue
+            # A commit, not a tree or a tag (ls-tree takes either).
+            t = subprocess.run(["git", "cat-file", "-t", rev], cwd=home, env=env, capture_output=True)
+            if t.stdout.strip() != b"commit":
+                problems.append(f"{name}: the locked {rev} is not a commit (a {t.stdout.strip().decode(errors='replace') or 'missing object'})")
                 continue
             r = subprocess.run(["git", "ls-tree", "-r", "-z", "--full-tree", rev], cwd=home, env=env, capture_output=True)
             tree = {}
@@ -1097,7 +1104,10 @@ def selftest_cases():
         g("config", "url./var/tmp/mirror.git.insteadOf", gh + ".git")
         expect("a rewrite of only the manifest's .git spelling fails", root, "git rewrites lake-manifest.json's URL")
         g("config", "--remove-section", "url./var/tmp/mirror.git")
-        expect("the .git spelling passes once that rewrite is gone", root, None)
+        expect("an origin spelled differently from the manifest (Lake would reset it) fails", root, "the checkout fetches from https://github.com/t/dep, lake-manifest.json from https://github.com/t/dep.git")
+        g("remote", "set-url", "origin", gh + ".git")
+        expect("the .git spelling passes once that rewrite is gone and origin matches", root, None)
+        g("remote", "set-url", "origin", gh)
         g("config", "url.https://user:s3cret@example.com/.insteadOf", gh)
         got = check(root)
         ok = any("***@" in x for x in got) and not any("s3cret" in x for x in got)
@@ -1552,6 +1562,27 @@ def selftest_cases():
         got = public_problems(root, protocols="file")
         ok = any("cannot be fetched from" in x for x in got)
         print(f"{'PASS' if ok else 'FAIL'} dep-pins selftest: --public refuses a locked commit the source does not serve" + ("" if ok else f" (got {got})"))
+        fails += not ok
+        g("tag", "-a", "-m", "t", "annotated", new)
+        tag = git(pkg, "rev-parse", "annotated")[1]
+        write(tag, url=pkg, lake_url=pkg)
+        got = public_problems(root, protocols="file")
+        ok = any("is not a commit (a tag)" in x for x in got)
+        print(f"{'PASS' if ok else 'FAIL'} dep-pins selftest: --public refuses an annotated tag's id as the lock" + ("" if ok else f" (got {got})"))
+        fails += not ok
+        g("tag", "-d", "annotated")
+        os.makedirs(os.path.join(pkg, "lakefile.lean"))
+        with open(os.path.join(pkg, "lakefile.lean", "x"), "w") as fh:
+            fh.write("x\n")
+        g("add", "-f", "lakefile.lean/x")
+        g("commit", "-qm", "a lakefile.lean directory")
+        dircfg = git(pkg, "rev-parse", "HEAD")[1]
+        g("reset", "-q", "--hard", new)
+        subprocess.run(["rm", "-rf", os.path.join(pkg, "lakefile.lean")], check=True)
+        write(dircfg, url=pkg, lake_url=pkg, extra={"configFile": "lakefile"})
+        got = public_problems(root, protocols="file")
+        ok = any("configFile 'lakefile' is not a file of the pinned commit" in x for x in got)
+        print(f"{'PASS' if ok else 'FAIL'} dep-pins selftest: --public selects a lakefile.lean directory over lakefile.toml, and refuses it" + ("" if ok else f" (got {got})"))
         fails += not ok
         write(new, extra={"configFile": "missing.toml"})
         got = check(root, checkouts=False)
