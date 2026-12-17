@@ -126,11 +126,11 @@ def parse_manifest(path):
 # A located line first: the file is the shortest prefix followed by
 # `:LINE:COL: `, so a file name may contain colons and spaces (`#line 7
 # "part: example.c"`); else the file is the prefix before the first `: `.
-DRIVER_LINE = re.compile(r"^lean-cc: (?P<file>.+?):(?P<line>\d+):(?P<col>\d+): (?P<msg>.*)$")
+DRIVER_LINE = re.compile(r"^lean-cc: (?P<file>.*?):(?P<line>\d+):(?P<col>\d+): (?P<msg>.*)$")
 # The driver's located refusals (Driver/Frontend.lean, `{pos}`), matched
 # against the known start of their message, so that the file (a `#line`
 # name may hold `:12:3: ` itself) is everything before the last location.
-DRIVER_LOCATED = re.compile(r"^lean-cc: (?P<file>.+):(?P<line>\d+):(?P<col>\d+): "
+DRIVER_LOCATED = re.compile(r"^lean-cc: (?P<file>.*):(?P<line>\d+):(?P<col>\d+): "
                             r"(?P<msg>(?:a '%' \(or '%='\) that the program|this token of the initialiser ).*)$")
 DRIVER_FILE_LINE = re.compile(r"^lean-cc: (?P<file>.+?): (?P<msg>.*)$")
 
@@ -172,6 +172,8 @@ def display_path(path, roots):
     """PATH as shown on the page: relative to the first of ROOTS
     ([(prefix, label)]) that contains it; system headers as they are;
     anything else by its base name, so no host path is published."""
+    if path == "":
+        return ""  # an empty presumed name (`#line 20 ""`), not the current directory
     p = os.path.normpath(path)
     for prefix, label in roots:
         prefix = os.path.normpath(prefix)

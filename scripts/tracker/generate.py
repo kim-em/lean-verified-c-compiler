@@ -131,6 +131,14 @@ OPERAND_OPTS = {"-o", "-x", "-I", "-D", "-U", "-L", "-l", "-B", "--sysroot", "-i
                 "--prefix", "--dump", "--assert", "-A", "-F", "-iframework", "-iframeworkwithsysroot",
                 "-isystem-after", "-iwithsysroot", "-cxx-isystem", "-target", "-arch", "-ivfsoverlay", "-include-pch", "-MJ", "-serialize-diagnostics",
                 "-Xopenmp-target", "-Xcuda-ptxas", "-Xcuda-fatbinary", "-u", "-z", "-e", "--param"}
+# Clang frontend (cc1) options, given with -Xclang, that take the next
+# argument as their operand.
+CC1_OPERAND_OPTS = {"-main-file-name", "-o", "-x", "-I", "-D", "-U", "-include", "-isystem", "-triple",
+                    "-target-cpu", "-target-feature", "-target-abi", "-mllvm", "-load", "-plugin",
+                    "-add-plugin", "-dependency-file", "-MT", "-MQ", "-fdebug-compilation-dir",
+                    "-coverage-notes-file", "-coverage-data-file", "-resource-dir", "-isysroot",
+                    "-internal-isystem", "-internal-externc-isystem", "-dwarf-debug-flags", "-split-dwarf-file",
+                    "-stack-protector", "-mrelocation-model", "-pic-level", "-mframe-pointer"}
 # Options spelt with a joined qualifier that still take the next argument
 # (Clang's -Xopenmp-target=TRIPLE ARG, -Xarch_ARCH ARG).
 OPERAND_PREFIXES = ("-Xopenmp-target=", "-Xarch_")
@@ -161,8 +169,22 @@ def forwarded_level(flags):
     -O3`), which may override the driver's level; such a run's level is
     not known from the driver's options alone."""
     fl = flags if isinstance(flags, list) else []
-    return any(isinstance(a, str) and (a == "-Xclang" or a.startswith(("-Xarch_", "-Xopenmp-target")))
-               and isinstance(b, str) and OPT.match(b) for a, b in zip(fl, fl[1:]))
+    if any(isinstance(a, str) and a.startswith(("-Xarch_", "-Xopenmp-target"))
+           and isinstance(b, str) and OPT.match(b) for a, b in zip(fl, fl[1:])):
+        return True
+    # The frontend's own arguments, in order, read as the frontend reads
+    # them: an option of CC1_OPERAND_OPTS takes the next as its operand
+    # (`-Xclang -main-file-name -Xclang -O` names a file `-O`).
+    cc1 = [b for a, b in zip(fl, fl[1:]) if a == "-Xclang" and isinstance(b, str)]
+    skip = False
+    for f in cc1:
+        if skip:
+            skip = False
+        elif f in CC1_OPERAND_OPTS:
+            skip = True
+        elif OPT.match(f):
+            return True
+    return False
 
 
 def split_flags(flags):
@@ -457,7 +479,7 @@ def ub_links(repo, u):
 def location(d):
     """FILE:LINE:COL of a diagnostic, as far as it is recorded (the driver
     names only the file of some refusals); empty without a file."""
-    if not d.get("file"):
+    if d.get("file") is None:
         return ""
     parts = [str(d["file"])]
     for k in ("line", "col"):
@@ -827,7 +849,7 @@ def program_html(p, results, bench, ubs, rs, repo):
             for (code, msg), ds in sorted(rs[u].items(), key=lambda kv: -len(kv[1])):
                 locs = []
                 for d in ds[:5]:
-                    if d.get("file"):
+                    if d.get("file") is not None:
                         locs.append(f"<code>{esc(location(d))}</code>")
                 more = f" and {len(ds) - 5} more" if len(ds) > 5 else ""
                 n = sum(d.get("repeats", 1) for d in ds)

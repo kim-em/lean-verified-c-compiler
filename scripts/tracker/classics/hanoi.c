@@ -19,8 +19,10 @@
    uintmax_t (C17 6.10.1p4), and not after the enumerator's conversion,
    which GNU C may narrow (C17 6.7.2.2p2). IN_RANGE's argument is
    macro-replaced once, before substitution (C17 6.10.3.1), so every use
-   of X sees the same tokens, even for __LINE__ or __COUNTER__. */
-#define IN_RANGE(x, lo, hi) ((x) >= (lo) && (x) <= (hi) ? (x) : -1)
+   of X sees the same tokens, even for __LINE__ or __COUNTER__. The result
+   is an int (the cast is of a value in range), so the sentinel -1 is not
+   converted to an unsigned type (C17 6.5.15p5). */
+#define IN_RANGE(x, lo, hi) ((x) >= (lo) && (x) <= (hi) ? (int)(x) : -1)
 enum { discs = IN_RANGE(DISCS, 0, 40) };
 _Static_assert(discs >= 0, "DISCS must be between 0 and 40");
 

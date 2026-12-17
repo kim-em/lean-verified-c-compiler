@@ -325,6 +325,10 @@ try:
               and not compiles("scripts/tracker/classics/hanoi.c", "-DDISCS=((__int128)1 << 64)")
               # An override that differs at each expansion is expanded once (C17 6.10.3.1).
               and compiles("scripts/tracker/classics/fib.c", "-DFIB_MAX=__COUNTER__")
+              # Unsigned overrides: the sentinel stays a signed int (C17 6.5.15p5).
+              and not compiles("scripts/tracker/classics/fib.c", "-DFIB_MAX=47U")
+              and not compiles("scripts/tracker/classics/hanoi.c", "-DDISCS=41U")
+              and compiles("scripts/tracker/classics/fib.c", "-DFIB_MAX=46U")
               and compiles("scripts/tracker/classics/hanoi.c", "-DDISCS=(__COUNTER__ + 1)")
               and compiles("scripts/tracker/classics/fib.c", "-DFIB_MAX=(__LINE__ - __LINE__ + 46)"))
 
@@ -480,6 +484,8 @@ try:
           and gen.split_flags(["-O0", "-Xclang", "-main-file-name", "-Xclang", "-O"])
           == ("-O0", ["-Xclang", "-main-file-name", "-Xclang", "-O"])
           and gen.bench_key(dict(cc="clang", cc_argv=["clang"], cflags=["-O1", "-Xclang", "-O3"])) is None
+          and gen.bench_key(dict(cc="clang", cc_argv=["clang"],
+                                 cflags=["-O0", "-Xclang", "-main-file-name", "-Xclang", "-O"])) == ("clang", "-O0")
           and gen.bench_key(dict(cc="clang", cc_argv=["clang"], cflags=["-O1", "-Xarch_host", "-O3"])) is None
           and gen.bench_key(dict(cc="clang", cc_argv=["clang"],
                                  cflags=["-O1", "-Xopenmp-target=x86_64-unknown-linux-gnu", "-O3"])) is None
@@ -800,6 +806,11 @@ try:
     check("driver_refusal: a #line name holding a location-like ':12:3: ' keeps the whole name and the last location",
           (dloc.get("file"), dloc.get("line"), dloc.get("col")) == ("report:12:3: label.c", 7, 14)
           and dloc["message"].startswith("a '%' (or '%=')"))
+    dempty = collect.driver_refusal("lean-cc: :20:14: a '%' (or '%=') that the program does not evaluate at run "
+                                    "time is outside the verified subset: x (as of sizeof), which is discarded")
+    check("driver_refusal: an empty #line name keeps the coordinates, and is shown as such",
+          (dempty.get("file"), dempty.get("line"), dempty.get("col")) == ("", 20, 14)
+          and collect.display_path("", roots) == "" and gen.location(dempty) == ":20:14")
     dsp = collect.driver_refusal("lean-cc: part: example.c:7:2: a constant expression overflows (C11 6.6p4); x")
     check("driver_refusal: a file name with ': ' (#line) keeps its coordinates",
           (dsp.get("file"), dsp.get("line"), dsp.get("col")) == ("part: example.c", 7, 2)
@@ -982,20 +993,19 @@ check("tracker.yml: the build checks main's head again after generating, and upl
       and "publish: ${{ steps.still.outputs.head }}" in build_steps
       and "    needs: build\n    if: needs.build.outputs.publish == 'true'\n" in job_text.get("deploy", ""))
 deploy_steps = job_text.get("deploy", "")
-check("tracker.yml: the deploy job checks main's head inside its slot, before configure-pages and deploy-pages",
+check("tracker.yml: the deploy job checks main's head just before configure-pages and deploy-pages",
       0 <= deploy_steps.find('gh api "repos/$REPO/commits/main" --jq .sha')
       < deploy_steps.find("actions/configure-pages@") < deploy_steps.find("actions/deploy-pages@")
       and len(re.findall(r"if: steps\.head\.outputs\.head == 'true'\n\s+(?:uses: actions/configure-pages@|"
                          r"uses: actions/deploy-pages@)", deploy_steps)) == 2
       and re.search(r"permissions:\n\s+contents: read\n\s+pages: write\n\s+id-token: write\n", deploy_steps))
 check("tracker.yml: no workflow-level concurrency; builds are grouped by revision (no run cancels another "
-      "revision's); deployments one at a time, never cancelled",
+      "revision's); the deploy job has no group (no pending job, e.g. a stale re-run, can evict another)",
       not re.search(r"(?m)^concurrency:", wf)
       and re.search(r"concurrency:\n\s+group: \$\{\{ github\.workflow \}\}-build-\$\{\{ "
                     r"github\.event\.workflow_run\.head_sha \|\| github\.sha \}\}\n\s+cancel-in-progress: true",
                     job_text["build"])
-      and re.search(r"concurrency:\n\s+group: \$\{\{ github\.workflow \}\}-deploy\n\s+cancel-in-progress: false",
-                    job_text.get("deploy", "")))
+      and "concurrency:" not in job_text.get("deploy", "x concurrency:"))
 uses = re.findall(r"(?m)^\s*(?:- )?uses:\s*(\S+)", wf)
 check(f"tracker.yml: every action ({len(uses)}) pinned by a full commit SHA",
       uses and all(re.match(r"^[\w.-]+/[\w.-]+(/[\w./-]+)?@[0-9a-f]{40}$", u) for u in uses))

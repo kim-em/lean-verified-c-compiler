@@ -190,14 +190,15 @@ has superseded, builds and publishes nothing. Builds are grouped by
 revision: a newer run of the same revision cancels an older one, and no
 run cancels another revision's build. After generating, the build checks
 main's head again and uploads its pages only if its revision still is,
-so a revision superseded while it built publishes nothing. Deployments
-run one at a time, never cancelled midway, and the deploy job checks once
-more inside its slot, just before `deploy-pages`, so an older revision
-never replaces a newer page. (A concurrency group keeps one pending job,
-and a later one replaces it: a stale deploy job could evict the current
-one only by queueing after it, which needs the newer revision's whole
-build to finish within the seconds between the stale build's last check
-and its upload; the next run would then publish the head.)
+so a revision superseded while it built publishes nothing. The deploy
+job checks once more, just before `deploy-pages`. It has no concurrency
+group: GitHub's groups hold one pending job and let a later one replace
+it, so a stale deploy job queued later (a re-run of an old deploy, which
+reuses its finished build) would evict the current revision's, which
+would then never deploy. Without a group, a stale job can deploy only if
+a newer revision is merged, built and deployed within the seconds
+between that job's check and its submission; the next run then
+publishes the head.
 
 It restores CI's Lake cache, under CI's key. When CI has saved the cache
 for that commit (after a successful CI run), `lake build lean-cc`
