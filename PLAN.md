@@ -144,11 +144,11 @@ repository:
     `lean-verified-c-compiler`) and Kraken use this same toolchain, so
     everything builds in one process.
     - Upstream Kraken `main` is on an older nightly. Until it moves, take
-      Kraken from the `bump/v4.37.0-rc2` branch of `kim-em/kraken`. That
-      branch is an upstream toolchain-bump PR, with one commit per release
-      step. Once
-      upstream Kraken `main` is on `v4.37.0-rc2` or later, switch back to
-      upstream `main`.
+      Kraken from the `integration` branch of `kim-em/kraken`, at the
+      commit `docs/TOOLCHAIN.md` pins. That branch grew from the
+      `bump/v4.37.0-rc2` toolchain-bump branch, and is now on `v4.37.0`.
+      Switch back to upstream `main` only once it is on the current
+      toolchain and has every change the consumers need.
     - Bump the toolchain only for all four repositories and Kraken at
       once.
     - Record the pin in `docs/TOOLCHAIN.md`, and pin the whole dependency
@@ -398,7 +398,8 @@ Requirements:
   decrement that frees at zero. Unshared memory stays invisible to
   contracts, so the compiler keeps its freedom over it.
   The contract format is shared with the frontend interpreter's libc
-  model. Contracts come in **contract libraries**: the contracts of the
+  model (a cross-repository proposal, `docs/C-SEMANTICS.md`; milestone 14
+  does not wait for it). Contracts come in **contract libraries**: the contracts of the
   functions a header declares, each checked against that header's
   declaration, combined into an environment with disjoint symbols.
 - **The reference interpreter is the frontend's.** The frontend provides
@@ -731,9 +732,14 @@ for this project, within these requirements:
     page the stack premise assumes.
     - Temporary exception (decision 62, 2026-12-17): until milestone 11,
       `lean-cc` accepts the flag, because `leanc` always passes it, and
-      emits no stack probes. A stack overflow is outside the theorem
-      anyway, so no guarantee is lost. `docs/TRUST.md` lists the
-      exception. It ends when milestone 11 emits the probes.
+      emits no stack probes for it. The probes the compiler already
+      emits are kept: frames grow in probed steps no larger than the
+      guard page, which the *Finite stack* argument uses. Stack
+      exhaustion stays a witnessed fault under the theorem, so no
+      guarantee is lost; what waits is the flag's own guarantee above.
+      The PR that accepts the flag lists the exception in `docs/TRUST.md`
+      and moves the flag out of `docs/DRIVER.md`'s refused list. The
+      exception ends when milestone 11 gives the guarantee.
   - `-fcf-protection`: the CET targets and the ELF GNU property bits match
     the selected IBT or shadow-stack mode. A property note alone does not
     enforce CET.
@@ -970,7 +976,7 @@ Read another repository's status with
 
 **Kraken.**
 - `lean-verified-asm` and `lean-verified-c-compiler` build against the
-  `bump/v4.37.0-rc2` branch of `kim-em/kraken`, which the human prepares
+  `kim-em/kraken` branch that *Ground rules* names, which the human prepares
   outside this process. If that branch doesn't exist yet or doesn't build,
   treat Kraken as a dependency that isn't ready, as above.
 - After that, Kraken is the `lean-verified-asm` agent's responsibility (see
@@ -1129,10 +1135,15 @@ frontend, report it to `lean-c-frontend` as an issue.
     is generic C; the downstream repositories (*Components*) supply what
     is specific to Lean's runtime.
     - **Memory-aware contracts.** `Contract.allowed` and
-      `EnvSpec.topLevel` also receive the memory when control passes to
-      the environment, restricted to the live shared blocks (as `pre`
-      receives `Mem.envView`). A `docs/C-SEMANTICS.md` change, re-proved
-      through every IR. Exit: contracts whose responses
+      `EnvSpec.topLevel` also receive memory, through a new projection
+      onto the live shared blocks. `Mem.envView` erases only `extDefs`
+      and still shows private blocks, so it is not that projection, and
+      `Contract.pre` moves to the new projection too: no contract sees
+      private memory. Each check sees the memory when control passes to
+      the environment, except that the check of a `callIn` sees it after
+      the memory operations the event carries, where its arguments are
+      decoded. A `docs/C-SEMANTICS.md` change, re-proved through every
+      IR. Exit: contracts whose responses
       read memory (`strlen`, a decrement that frees at zero) and a
       top-level contract that requires a valid object behind an argument,
       each tested in C, `Lc` and `Cfg`.
@@ -1144,17 +1155,28 @@ frontend, report it to `lean-c-frontend` as an issue.
       `memset`, `strlen`, `puts`, `exit`) checked against the pinned
       headers, and `SafeStatement` applied to a hello world under it.
     - **Function specifications.** In `VerifiedCCSpec`: `C.CallInTotal`,
-      total correctness of one call into the units from the environment
-      (no undefined behaviour, no stuck state, no divergence, contract
-      violations excused); `CImplements units E sym spec`, for an
-      environment `E` and a relation on arguments, result and shared
-      memory before and after; and `ImageGuarantee`, what it means for
-      the loaded image. In `Main`: `CImplements.toImage`, proved from
+      total correctness of one call into the units from the environment:
+      no undefined behaviour, no stuck state, no divergence, and a
+      matching `retOut`, with contract violations excused. Its premise is
+      that the environment makes progress: each external call returns,
+      or ends the process as its contract allows, after finitely many
+      environment steps. A permitted `exit` or `abort` satisfies it only
+      where the specification allows one. `CImplements units E sym
+      spec` is for an environment `E` and a relation on arguments,
+      result and shared memory before and after. `ImageGuarantee` is
+      what this means for the loaded image: for every call to `sym`
+      reached from a matching startup (`ImageStart`) through a prefix
+      that matches a source trace, the image returns as specified, or
+      ends in a witnessed stack-exhaustion fault (*Finite stack*; a
+      stack-bound certificate discharges it). In `Main`: `CImplements.toImage`, proved from
       `compile_safe` and `compile_refines`, so a user's proof about C
       needs neither the frontend's elaboration nor the C semantics to be
       trusted. In a new library `VerifiedCCLogic`, importing
       `VerifiedCCSpec` only: function specifications for internal
-      functions, reused across units by body equality, and `c_exec`, a
+      functions, reused across units when the body and its resolved
+      bindings (the functions and objects it refers to, with their
+      types) are equal, or proved over those bindings as parameters;
+      and `c_exec`, a
       symbolic executor with loop invariants. Exit: `toImage` with the
       standard axioms only and the independent-kernel check; with
       `c_exec`, a scalar loop and a read of environment memory under a
@@ -1162,15 +1184,27 @@ frontend, report it to `lean-c-frontend` as an issue.
     - **Compiling a frozen AST.** A library entry and a `lean-cc` mode
       that compile a given `Ast.Program` through exactly
       `Driver.CUnit.compileProgram`, and return the object, its unit
-      record for the image check and the AST's hash. Exit: on the test
-      corpus, its objects are byte-identical to `lean-cc -c` on the same
-      source.
+      record for the image check and the AST's hash. The unit record of
+      a frozen AST names the AST by its hash and records the compile
+      settings, and the image check replays compilation from that AST,
+      supplied with its hash, never by re-elaborating source. Exit: on
+      the test corpus, its objects' code and data are byte-identical to
+      `lean-cc -c` on the same source (the unit records differ, since
+      `-c` records the source path and working directory).
     - **Lean-toolchain interop:**
       - `lean-cc` as Lake's C compiler for `extern_lib` and
-        `moreLinkObjs` targets, accepting `leanc`'s flags (*Driver*);
+        `moreLinkObjs` targets, accepting `leanc`'s flags (*Driver*).
+        The lakefile selects it per target, through the compiler
+        argument of Lake's object-building function. A global `LEAN_CC`
+        override is not supported, since it also changes Lake's
+        compilation of emitted C and its link commands;
       - objects that link under `lld` with the toolchain's sysroot, and
         a standalone image check of an image linked by another driver,
-        against unit records;
+        against unit records. The documented link profile is Lake's
+        default link with `-Wl,-z,now` added, since the PIE check refuses
+        lazy binding. Under `--gc-sections` the check accounts for every
+        recorded section as retained or discarded, and a retained one
+        may not refer to a discarded one;
       - symbol visibility: `-fvisibility=hidden` and
         `visibility("default")` (`LEAN_EXPORT`), the ELF `st_other`
         bits, and a link-model rule that hidden symbols are not
@@ -1179,12 +1213,19 @@ frontend, report it to `lean-c-frontend` as an issue.
         resolution in the link model;
       - unwind information: `.eh_frame` for every function, with and
         without `-g`, so that unwinders, `gdb` and `perf` pass through
-        compiled frames. CFI is metadata outside the theorem (decision
+        compiled frames. This becomes the default. Turning off both
+        unwind-table modes (`-fno-unwind-tables
+        -fno-asynchronous-unwind-tables`) still omits it. CFI is metadata outside the theorem (decision
         63): `docs/TRUST.md` lists it as unverified, and an unwind test
         unwinds through every compiled frame of the test corpus, with
         and without `-g`;
       - callbacks: indirect calls to function pointers the environment
-        supplies (lifting restriction 4).
+        supplies (lifting restriction 4). A foreign address has no
+        function block or symbol, so it gains its identity, signature and
+        contract through a registration that the contract library
+        declares (for example a callback type with its contract), and
+        that the environment's event announcing the pointer makes. This is
+        designed with AbiMatch's callback case.
 
       Exit: a pinned Lake package whose `extern_lib` C file is compiled
       by `lean-cc` under an unmodified Lake links as a PIE with `lld`,
