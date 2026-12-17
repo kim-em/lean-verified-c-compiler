@@ -659,9 +659,10 @@ anyway; section 5.3 and 7.2 give the argument.
    release it. The pinned `freopen` releases it once on return for a
    stream that was caller-managed on entry, even when nobody holds it,
    so the count goes to −1; after that the first thread to take the
-   lock by `flockfile` or a stream function never releases it, while one
-   that takes it by `ftrylockfile`, which sets the count to 1, releases
-   it with its `funlockfile` (observed, 2.6). The design follows it (2.6).
+   lock by a single `flockfile` or a stream function never releases it,
+   while one that takes it by `ftrylockfile`, which sets the count to 1,
+   or by two nested `flockfile` calls, releases it at its first
+   `funlockfile` (observed, 2.6). The design follows it (2.6).
    It binds only the runtime.
 27. **Registering an exit handler orders memory before the handler
    (strengthening).** C17 7.22.4.2 and 7.22.4.3 say when a handler
@@ -1769,8 +1770,15 @@ The contracts use them like this:
   **A zero-size request may also fail**: if glibc cannot allocate its
   minimum chunk, `malloc(0)`, and `realloc(NULL, 0)` through the same
   path, return null (7.22.3p1, 7.22.3.5p3), with no block created and
-  no region acquired. The contract allows that outcome; a test makes the
-  allocation fail and checks the null result with no acquire, apart
+  no region acquired. **A failed allocation writes `errno`**: the pinned
+  glibc sets it to `ENOMEM` (observed for `malloc(SIZE_MAX)` and
+  `realloc(p, SIZE_MAX)`, which return null and change a cleared
+  `errno` to `ENOMEM`), so every allocation failure path, `calloc` and
+  `aligned_alloc` included, performs the `errno` write as 2.3 requires:
+  a `tlsPriv` write before `errno` is shared, and an ordinary write of
+  the shared block with origin `prog` after. The contract allows that
+  outcome; a test makes the allocation fail and checks the null result
+  and `ENOMEM` in `errno` with no acquire, apart
   from `realloc(p, 0)` with a non-null `p`, which frees the old block
   on this runtime (above). Tests: two
   simultaneously live `malloc(0)` results are distinct and both
@@ -2554,7 +2562,14 @@ gives:
   on `stdout`'s `obj` key (the lock hand-off), and, only when `stdout`
   is line-buffered and writable, `stdout`'s flush steps between them:
   its accesses to `stdout`'s state and buffer and the output event of
-  its pending bytes, before the input event. Observed: with `stdout` line-buffered, `stdin`
+  its pending bytes, before the input event. **The mode test is a read
+  in every case**: the refill reads `stdout`'s flags (first for
+  `_IO_USER_LOCK`, then for the mode) whether or not it flushes, so the
+  contract records that read of `stdout`'s state separately from the
+  conditional flush, with origin `prog` for a caller-managed `stdout`,
+  whose lock it skips; an unordered `fputc` to a caller-managed, fully
+  buffered `stdout` on another thread then races with a refill that does
+  not flush, and a regression checks that race. Observed: with `stdout` line-buffered, `stdin`
   unbuffered, and both output streams appending to one file, `printf("x")`,
   then `fgetc(stdin)`, then a write of `y` to `stderr` leave `xy`. A
   regression checks that the pending bytes appear before the input
@@ -2615,13 +2630,17 @@ gives:
   flush's locks**: if a stream callback (a foreign `fopencookie` write
   function) calls `thrd_exit` during `fflush(NULL)`, the pinned glibc
   runs `flush_cleanup` (at `0x84610`) in the unwind, which releases the
-  stream's lock and `list_all_lock`. So the contract's unwind (phase 1
-  of `thrd_exit`, 2.1) performs those releases (each lock's depth to
-  zero, with its `syncRel` and the owner cleared) before the thread
-  ends, and later flushes and stream operations proceed (observed: the
-  worker is joined with status 42, the stream's lock can be taken
-  again, and a second `fflush(NULL)` completes); a regression runs that
-  sequence. A null flush spans several environment steps (one per
+  stream's lock and `list_all_lock` **once each**, by the ordinary
+  counted release. So the contract's unwind (phase 1 of `thrd_exit`,
+  2.1) performs one counted release of each before the thread ends
+  (the depth lowered by one, with the `syncRel` and the owner's
+  clearing only when it reaches zero), and later flushes and stream
+  operations proceed (observed: the worker is joined with status 42,
+  the stream's lock can be taken again, and a second `fflush(NULL)`
+  completes); a hold the thread had before the flush survives (observed:
+  with the worker already holding the stream through `flockfile`, a
+  peer's `ftrylockfile` still returns `EBUSY` after the join).
+  Regressions run both sequences. A null flush spans several environment steps (one per
   stream lock it takes, and it may block on a stream lock another
   thread holds), and while its caller owns the list lock, another
   thread's null flush, and its open or close, block before their
@@ -2722,8 +2741,11 @@ gives:
   holds it, the count goes to −1 with the lock free (1.2.26), so the
   next thread to take it by `flockfile` or a stream function (count 0)
   keeps it through its matching release, and every other thread's
-  acquisition then blocks for good (a `ftrylockfile` instead sets the
-  count to 1, so its `funlockfile` releases the lock)
+  acquisition then blocks for good, **in a non-nested sequence**: a
+  `ftrylockfile` instead sets the count to 1, so its `funlockfile`
+  releases the lock, and two nested `flockfile` calls raise the count
+  from −1 to 1, so the first `funlockfile` brings it to zero and
+  releases it (observed: a peer's `ftrylockfile` then succeeds)
   (observed: held at depth one, a peer's `ftrylockfile` fails before the
   reopen and succeeds after it, with no `funlockfile`; held at depth
   two, it still fails after the reopen and succeeds after one
@@ -2905,7 +2927,9 @@ performed by C4c's `thrd_create` contract, which is C17's thread-start
 edge (7.26.5.1p2). **A `pthread_create` start is not a C17 witness**:
 its edge comes from POSIX (D10), so it is kept by `ConcRefines`, and
 executions whose ordering relies on one are outside the literal C17
-corollary, as stream channels are. A `spawn` by a
+corollary, as stream channels are. The same holds for every POSIX function's edge
+(`pthread_join`, `pthread_mutex_*`, `pthread_once`), and a condition
+wait contributes only its mutex edges. A `spawn` by a
 foreign component's or a top-level contract is outside the C17
 corollary. The channel-free core is the special case with no channels
 and no `spawn` but those. Channels of foreign components' contracts are
@@ -4022,10 +4046,17 @@ Steps:
     word each failed attempt returns; the source keeps only the
     object's location, whose bytes the neighbours do not touch. In the
     source a failed attempt changes nothing and needs no justification
-    from `a`'s history (it is caused by bytes outside the location), so
-    the source allows it at any attempt; it reads `*val` (an ordinary
+    from `a`'s history (it is caused by bytes outside the location), but
+    it **needs an intervening change**: a failed attempt is allowed only
+    when some other step has written a byte of the containing word
+    since the attempt's snapshot (a neighbour, or the object itself),
+    since with no such write the pinned helper's strong `cmpxchg`
+    succeeds. So a lone thread's supported partial-word store or
+    exchange takes no failed attempt and cannot retry forever; it reads `*val` (an ordinary
     access), and the successful attempt is the `astoreR` or `armwR`.
-    A fixed-schedule test for each helper changes a neighbouring byte
+    A quiescent schedule (no other thread steps during the call)
+    checks for each helper that the first attempt succeeds. A
+    fixed-schedule test for each helper changes a neighbouring byte
     after the first snapshot and before the first locked attempt, and
     checks the access list (`*val`, failed attempt, `*val`, successful
     attempt) and the result. Another schedule has a peer change the
@@ -4884,12 +4915,19 @@ execution only under these hypotheses, each stated in 3.1:
   no two accesses of different threads touch different bytes of one
   scalar object, or of one bit-field run through representation
   accesses;
-- every synchronisation it relies on has a **C17 witness**: the
-  channels of `thrd_create`, `thrd_join`, mutexes, condition variables,
-  once flags and the allocator, but not stream channels, the
-  stream-list and exit-handler channels (1.2.22, 1.2.27),
-  `pthread_create`, foreign components' channels, or the split edges of
-  a lock-path helper RMW;
+- every synchronisation it relies on has a **C17 witness** (3.1): a
+  release and acquire performed by C4c's contracts for **C17** library
+  functions, forming an edge C17 gives: `thrd_create`'s completion
+  before the new thread starts (7.26.5.1p2), a thread's end before
+  `thrd_join`'s return (7.26.5.6p2), a `mtx_unlock` before the next lock
+  of that mutex (7.26.4), `call_once`'s completion before the other
+  calls return (7.26.2.1p2), and a deallocation before a reallocation
+  of its storage (7.22.3p2). A condition wait contributes only its
+  mutex edges, not a signal-to-waiter edge. Not witnesses: the POSIX
+  functions' edges (`pthread_create`, `pthread_join`,
+  `pthread_mutex_*`, `pthread_once`), stream channels, the stream-list
+  and exit-handler channels (1.2.22, 1.2.27), foreign components'
+  channels, and the split edges of a lock-path helper RMW;
 - it makes no access to a zero-size allocation's result (1.2.19), and
   no strong compare-exchange in it fails only through resolved
   undefined bytes (2.6);
