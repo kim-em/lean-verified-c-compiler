@@ -80,4 +80,21 @@ def liftSeqd : ExprNode → Bool
   | .logAnd .. | .logOr .. | .cond .. | .comma .. => true
   | _ => false
 
+/-- The operands of a sequenced operator that come after its first one:
+`exprCallFree` of them (`RExpr.callFree` of the operator while its first
+operand runs, which is checked as it is now). -/
+def seqRestCallFree : ExprNode → Bool
+  | .logAnd _ b | .logOr _ b | .comma _ b => exprCallFree b
+  | .cond _ b c => exprCallFree b && exprCallFree c
+  | _ => false
+
+/-- A read-modify-write: a node whose step reads its designated object
+and stores to it (compound assignment, GNU `i += p`, `++`, `--`). With
+respect to an indeterminately sequenced call it is a single evaluation
+(C17 6.5.2.4p2, 6.5.16.2p3): no call may start between its read and its
+store (`PendStore.rmw`, `RExpr.rmwOpen`, `Step.call`). -/
+def rmwNode : ExprNode → Bool
+  | .compoundAssign .. | .ptrCompoundAssign .. | .intPtrAddAssign .. | .incDec .. | .ptrIncDec .. => true
+  | _ => false
+
 end VerifiedCC.C

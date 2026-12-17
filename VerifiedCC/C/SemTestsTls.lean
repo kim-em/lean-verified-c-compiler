@@ -836,6 +836,8 @@ theorem lvs_not_wrong {X : Ctx} {r : RExpr} {m : Mem} (h : LVS r) : ¬ RedWrong 
     | bfFcompoundBack => cases h
     | bitField _ hbf _ => cases h <;> cases hbf
     | held => cases h
+    | heldNoStep => cases h
+    | earlyRead => cases h
     | bitFieldAt => cases h
     | placed _ hin hno =>
       cases h <;> simp [RedInSlice, RExpr.done] at hin

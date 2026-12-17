@@ -1958,7 +1958,7 @@ theorem call_agg_internal (E : EnvSpec) (log : List Event) (c : ExprCont) (k : C
       (lh_compat (by decide)) (.cons (.inl (lh_compat (by decide))) .nil) (by simp [Passable, Val.Indet]) rfl
       (.consAgg (c := 0) (n := 16) rfl pt_novol rfl (by decide) ⟨_, VerifiedCC.C.SemTestsR1.small_consistent _ h₁⟩
         (padStore_refl (laidOut_flat rfl rfl) ones_def)
-        (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 8 rfl (by decide) (Nat.dvd_zero 8))) rfl rfl) .nil)),
+        (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 8 rfl (by decide) (Nat.dvd_zero 8))) rfl rfl) .nil)) rfl,
     rfl, by decide⟩
 
 /-- `int h(struct pt p, ...) { return 0; }` of unit 0: a variadic
@@ -2305,7 +2305,7 @@ theorem call_agg_t123 (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Cont)
       (lh_compat (by decide)) (.cons (.inl (lh_compat (by decide))) .nil) (by simp [Passable, Val.Indet]) rfl
       (.consAgg (c := 0) (n := 16) rfl pt_novol rfl (by decide) ⟨_, VerifiedCC.C.SemTestsR1.small_consistent _ h₁⟩
         (padStore_refl (laidOut_flat rfl rfl) t123_def)
-        (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 8 rfl (by decide) (Nat.dvd_zero 8))) rfl rfl) .nil)),
+        (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 8 rfl (by decide) (Nat.dvd_zero 8))) rfl rfl) .nil)) rfl,
     rfl, rfl, loadAgg_blk1 rfl rfl rfl (by decide) (by decide) (by decide)⟩
 
 /-- With distinct members, `h(t).x` reads `x`'s own bytes, 2, neither

@@ -558,7 +558,7 @@ theorem call_entry_saves_arg_fp (E : EnvSpec) (c : ExprCont) (k : Cont) (stk : L
     (Linked.compatTy_none (by decide))
     (.cons (.inl (Linked.compatTy_none rfl)) (.cons (.inl (Linked.compatTy_none rfl)) .nil)) (by simp [Passable, Val.Indet]) rfl
     (.cons (v := .int 40) rfl rfl ⟨_, small_consistent _ h₁⟩ hs₁
-      (.cons (v := .int 2) rfl rfl ⟨_, small_consistent _ h₂⟩ hs₂ .nil)))⟩
+      (.cons (v := .int 2) rfl rfl ⟨_, small_consistent _ h₂⟩ hs₂ .nil))) rfl⟩
   rintro (_ | _ | _ | i) (_ | _ | _ | j) a b hne hi hj ⟨x, hx, y, hy, -⟩ <;> simp_all
 
 end VerifiedCC.C.SemTestsR2

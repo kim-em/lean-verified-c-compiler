@@ -250,6 +250,7 @@ theorem ovf_start {nm : String} {fe : Bool} {o : OverflowOp} {a₁ a₂ a₃ : A
           cases hr with
           | overflow => exact hint ⟨_, _, _, rfl, rfl, rfl⟩
           | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+          | compoundDrop hl => simp [C.compoundLhs] at hl
           | _ => simp_all
       have := hw.pre hst
       exact ⟨fun _ _ _ _ => .inl this, fun _ => this⟩

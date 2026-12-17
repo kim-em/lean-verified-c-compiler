@@ -29,15 +29,22 @@ before the side effects of its right operand (`Red.compoundRead`,
 * `g.c += (g.i = 2, 1)` may read `g.c` before the store to `g.i`, and
   gives 1 (`order_compound_early`), so `a[g.c += (g.i = 2, 1)]++ + a[1]`
   is undefined (`order_compound_member_ub`); with a call left in the
-  right operand there is no early read (`compound_read_call_refused`);
-* a held read makes the compound undefined when it would be with the
-  bytes read (`held_placement_ub`, `RedUB.held`);
+  right operand there is no early read (`compound_read_call_refused`),
+  nor with one left in a later operand of a sequenced operator
+  (`seq_rest_call`); a pointer is held only as a whole one
+  (`compound_read_ptr_ints_refused`);
+* a held read may be given up (`held_drop`); it makes the compound
+  undefined when it would be with the bytes read (`held_placement_ub`,
+  `RedUB.held`), or would have no step (`held_no_step_ub`); an early
+  read that would fail is undefined (`early_read_dead_ub`);
 * a pending store to a dead object is undefined (`pend_fire_dead_ub`),
   and an expression with a pending store is not done, so no full
   expression ends with one (`pend_not_done`, `pend_no_completion`);
-* `(x++ + 0) + add(40, 2)`: `add` may be entered with the store pending,
+* `(x = 1) + add(40, 2)`: `add` may be entered with the store pending,
   `x` still 0 (`order_call_reads_old`), or after it, `x` 1
-  (`order_call_reads_new`); neither is undefined.
+  (`order_call_reads_new`); neither is undefined. With `x++`'s store
+  pending, a read-modify-write's, `add` is not entered
+  (`order_call_rmw_blocked`): the store is made first.
 -/
 
 namespace VerifiedCC.C.SemTestsEvalOrder
@@ -81,8 +88,12 @@ def incMem : Mem := ((uMem 0).commit (.blk 0 0) true).update 0 blk1
 /-- `Red.defer`'s memory: `incMem` with `g.i`'s old bytes back. -/
 def deferMem : Mem := incMem.update 0 (Mem.setBytes blk1 0 (Mem.getBytes (uBlk 0) 0 4))
 
-/-- The pending store: `1`'s bytes, to `g.i`. -/
-def st1 : PendStore := ⟨0, 0, Mem.getBytes blk1 0 4⟩
+/-- The pending store of `g.i++`: `1`'s bytes, to `g.i`, a
+read-modify-write's (`PendStore.rmw`). -/
+def st1 : PendStore := ⟨0, 0, Mem.getBytes blk1 0 4, true⟩
+
+/-- The same store, of the assignment `g.i = 1`. -/
+def st1a : PendStore := ⟨0, 0, Mem.getBytes blk1 0 4, false⟩
 
 /-- `g.i++` from `0`, its store made (`Red.incDec`). -/
 theorem inc_step : Red X incR (uMem 0) (.val (.int 0) [rI, wI]) incMem :=
@@ -162,7 +173,7 @@ assignment is deferred as `g.i++`'s is (`Red.defer`), the same bytes put
 back, so `g.b[0]` reads 0 in `deferMem`, and the increment of `a[0]`
 conflicts with the read of `a[0]`. -/
 theorem order_assign_member_ub :
-    Red X asgR (uMem 0) (.pend st1 (.val (.int 1) [wI])) deferMem ∧
+    Red X asgR (uMem 0) (.pend st1a (.val (.int 1) [wI])) deferMem ∧
       Red X (loadB [wI]) deferMem (.val (.int 0) [wI, rB]) (deferMem.commit (.blk 0 0) true) ∧
       Conflict (incA [wI, rB] 0) (readA 0) := by
   have hs : Red X asgR (uMem 0) (.val (.int 1) [wI]) incMem :=
@@ -212,7 +223,7 @@ theorem order_compound_early :
       (.int (.inl rfl) rfl rfl) rfl rfl (.int (.inr (.inr (.inr (.inl rfl)))) rfl rfl)
       (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl rfl rfl)
       (by unfold WriteClash Touch.Same; decide)
-  exact ⟨.compoundRead rfl rfl rfl rfl rfl (uMem_low_byte 0 0 (by decide) (by decide)) rfl, _,
+  exact ⟨.compoundRead rfl rfl rfl rfl rfl (uMem_low_byte 0 0 (by decide) (by decide)) rfl (fun h => by cases h), _,
     .compoundHeld rfl rfl (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl hc⟩
 
 /-- **`a[g.c += (g.i = 2, 1)]++ + a[1]` is undefined** (C17 6.5p2): in
@@ -233,6 +244,92 @@ theorem compound_read_call_refused (x : Val) (m' : Mem) :
   refine ⟨rfl, fun h => ?_⟩
   cases h with
   | compoundRead _ _ _ _ hcf => cases hcf
+
+/-- `int *p` at block 0, its bytes integer zeros (`p`'s value an
+integer converted, not a pointer copied whole), and `p += _`. -/
+def ptrTy : QualType := .mk (.pointer intTy) {} none
+def pMem : Mem := SemTests.mem1 (SemTests.blk0 8 8 (.object true) .unit none false)
+def pN : ExprNode := .ptrCompoundAssign (ex (.var (.global "p")) ptrTy) (rv (.intConst 1) intTy) 4 false
+
+/-- **A pointer is read early only as a whole one** (`Red.compoundRead`,
+`Mem.wholePtr`): `p`'s bytes, read as a pointer, are an integer's, whose
+conversion to a pointer may depend on the memory when the compound
+steps, so `p += (g.i = 2, 1)` does not hold them. -/
+theorem compound_read_ptr_ints_refused (r : RExpr) (bs : List AByte) (m' : Mem) :
+    ¬ Red X (.op pN ptrTy [.loc (.blk 0 0) [], r]) pMem (.op pN ptrTy [.loc (.blk 0 0) [], r, .val (.agg bs) []]) m' := by
+  intro h
+  cases h with
+  | compoundRead hl _ ha _ _ hld hb hp =>
+    simp only [compoundLhs, pN, Option.some.injEq] at hl; subst hl
+    have : accessOf X.L.target (ex (.var (.global "p")) ptrTy).ty = some (.ptr, 8) := rfl
+    rw [this] at ha; cases ha
+    cases hld with | mk hr _ _ =>
+    cases hr with | blk =>
+    cases hb
+    exact absurd (hp rfl) (by decide)
+
+/-- **Nor with a call left in a later operand of a sequenced operator**
+(`seqRestCallFree`): `(0, add(40, 2))` with its first operand evaluated
+has a call left, so `g.c += (0, add(40, 2))` reads `g.c` after it;
+`(0, 1)` has none. -/
+theorem seq_rest_call :
+    RExpr.callFree (.op (.comma (rv (.intConst 0) intTy) (rv SemTestsR1.callNodeI intTy)) intTy
+      [.val (.int 0) []]) = false ∧
+    RExpr.callFree (.op (.comma (rv (.intConst 0) intTy) (rv (.intConst 1) intTy)) intTy [.val (.int 0) []]) = true :=
+  ⟨rfl, rfl⟩
+
+/-- **A held read may be given up** (`Red.compoundDrop`): the compound
+then reads when it steps. A held read is a read-modify-write in progress
+(`RExpr.rmwOpen`), so no call starts until it is given up or the
+compound steps (C17 6.5.16.2p3). -/
+theorem held_drop (m : Mem) :
+    Red X (.op cN charTy [.loc (.blk 0 0) [], .src rhsE, .val (.agg heldB) []]) m
+      (.op cN charTy [.loc (.blk 0 0) [], .src rhsE]) m ∧
+    RExpr.rmwOpen (.op cN charTy [.loc (.blk 0 0) [], .src rhsE, .val (.agg heldB) []]) = true :=
+  ⟨.compoundDrop rfl, rfl⟩
+
+/-- `*q += _`, `q` a `char *` pointing to `g`. -/
+def dN : ExprNode := .compoundAssign .add kInt SemTestsCharMember.derefQ (rv (.intConst 1) intTy) intTy .intPromotion
+  .assign false
+
+/-- **A held read whose compound would have no step is undefined**
+(`RedUB.heldNoStep`): `*q += (g.i = 2, 1)` with `g.c` read early. The
+compound's read of the byte conflicts with the write to `g.i` as in
+`SemTestsCharMember.compound_repr_over_wide_ub`, with the bytes read put
+back as with any. -/
+theorem held_no_step_ub :
+    RedUB X (.op dN charTy [.loc (.blk 0 0) [], .val (.int 1) [wIs], .val (.agg heldB) []]) (uMem 2) := by
+  refine .heldNoStep (c := .int 1 true) (al := 1) rfl rfl (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl
+    ⟨by simp [RExpr.done], by simp only [NodeInSlice, dN]; exact ⟨rfl, rfl, Or.inl ⟨rfl, ⟨_, rfl⟩, ⟨_, rfl⟩⟩⟩⟩ ?_
+  rintro ⟨r', m', h⟩
+  revert h
+  refine VerifiedCC.C.noStep_of_imm (by simp [RExpr.done]) (by simp) (fun r' m' h hnp => ?_) _ _
+  cases h with
+  | defer => exact hnp _ _ rfl
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+  | compoundRead _ _ _ hd => simp [RExpr.done] at hd
+  | compound _ hacc hnc hl =>
+    have : accessOf X.L.target SemTestsCharMember.derefQ.ty = some (.int 1 true, 1) := rfl
+    rw [this] at hacc; cases hacc
+    cases hl with
+    | mk hr =>
+      cases hr with
+      | blk => exact hnc.2 (by unfold Conflict Touch.Same wIs; decide)
+  | fcompound _ _ _ _ _ hk => simp [kInt, arithFltOf] at hk
+
+/-- `g` dead. -/
+def deadU : Mem := (uMem 0).update 0 { uBlk 0 with alive := false }
+
+/-- **An early read that would fail is undefined** (`RedUB.earlyRead`):
+`g.c += (g.i = 2, 1)` with `g` dead. Before the right operand is
+evaluated the compound may read `g.c` (6.5.16.2p3), and that read has
+no result. -/
+theorem early_read_dead_ub : RedUB X (.op cN charTy [.loc (.blk 0 0) [], .src rhsE]) deadU := by
+  refine .earlyRead (c := .int 1 true) (al := 1) rfl rfl rfl (by simp only [NodeInSlice, cN]; exact ⟨rfl, rfl, Or.inl ⟨rfl, ⟨_, rfl⟩, ⟨_, rfl⟩⟩⟩) rfl rfl ?_
+  rintro ⟨_, _, _, _, hl⟩
+  cases hl with | mk hr =>
+  cases hr with
+  | blk hb ha => cases hb; exact absurd ha (by decide)
 
 /-! ### Where a pending store waits, and its end -/
 
@@ -284,7 +381,7 @@ theorem pend_fire_dead_ub (e : RExpr) :
   cases h with
   | pendFire hb ha => cases hb; cases ha
 
-/-! ### A call in another operand: `(x++ + 0) + add(40, 2)` -/
+/-! ### A call in another operand: `(x = 1) + add(40, 2)`, `x++ + add(40, 2)` -/
 
 section Call
 open VerifiedCC.C.SemTests (L2 actA addBody plusNode blk0)
@@ -322,8 +419,13 @@ def m2X (xb : Block) : Mem :=
 /-- `add(40, 2)` with its operands evaluated. -/
 def callE : RExpr := .op callNodeI intTy [.val (.ptr (.blk 2 0)) [], .val (.int 40) [], .val (.int 2) []]
 
-/-- `x++`'s store of 1, pending. -/
-def stX : PendStore := ⟨0, 0, [.int 1, .int 0, .int 0, .int 0]⟩
+/-- A store of 1 to `x`, pending: `x++`'s (`rmw`) or `x = 1`'s. -/
+def stB (rmw : Bool) : PendStore := ⟨0, 0, [.int 1, .int 0, .int 0, .int 0], rmw⟩
+def stX : PendStore := stB true
+def stXa : PendStore := stB false
+
+/-- `x = 1`'s write. -/
+def wX : Footprint := [⟨true, 0, 0, 4, false, false, false⟩]
 
 /-- No operands conflict while only the left one has touched anything. -/
 theorem plus_call_no_conflict (k₀ : RExpr) (hk₀ : ∀ n ty kids r' e', ¬ Plug k₀ (.op n ty kids) r' e') :
@@ -347,7 +449,7 @@ theorem plus_call_no_conflict (k₀ : RExpr) (hk₀ : ∀ n ty kids r' e', ¬ Pl
 `k₀` as it is; the callee's memory has `x`'s block as it was. -/
 theorem enter_add (E : EnvSpec) (c : ExprCont) (k : Cont) (stk : List Frame) (xb : Block)
     (hx : xb.size ≤ 16 ∧ xb.align ∣ 16 ∧ xb.addr = none) (k₀ : RExpr)
-    (hk₀ : ∀ n ty kids r' e', ¬ Plug k₀ (.op n ty kids) r' e') :
+    (hk₀ : ∀ n ty kids r' e', ¬ Plug k₀ (.op n ty kids) r' e') (hr : k₀.rmwOpen = false) :
     ∃ a' m' bs, Step L2 E log (.expr (.op plusNode intTy [k₀, callE]) c k actA stk (mXA xb)) none
       (.stmt addBody.body (.endBlock bs .stop) a'
         (.internal (.op plusNode intTy [k₀, .hole []]) c k actA :: stk) m') ∧ m'.blocks 0 = some xb := by
@@ -369,7 +471,8 @@ theorem enter_add (E : EnvSpec) (c : ExprCont) (k : Cont) (stk : List Frame) (xb
     (Linked.compatTy_none (by decide))
     (.cons (.inl (Linked.compatTy_none rfl)) (.cons (.inl (Linked.compatTy_none rfl)) .nil)) (by simp [Passable, Val.Indet]) rfl
     (.cons (v := .int 40) rfl rfl ⟨_, small_consistent _ h₁⟩ hs₁
-      (.cons (v := .int 2) rfl rfl ⟨_, small_consistent _ h₂⟩ hs₂ .nil))), rfl⟩
+      (.cons (v := .int 2) rfl rfl ⟨_, small_consistent _ h₂⟩ hs₂ .nil)))
+    (by simp [RExpr.rmwOpen, rmwOpenList, heldRead, hr, callE]), rfl⟩
   rintro (_ | _ | _ | i) (_ | _ | _ | j) a b hne hi hj ⟨x, hx, y, hy, -⟩ <;> simp_all
 
 theorem xB_ok (v : BitVec 8) : (xB v).size ≤ 16 ∧ (xB v).align ∣ 16 ∧ (xB v).addr = none :=
@@ -379,7 +482,7 @@ theorem pend_no_op (st : PendStore) (v : Val) (fp : Footprint) :
     ∀ n ty kids r' e', ¬ Plug (.pend st (.val v fp)) (.op n ty kids) r' e' := by
   intro _ _ _ _ _ h; cases h with | pend h => cases h
 
-/-- **`add` entered with `x++`'s store pending** (C17 6.5.2.2p10: the
+/-- **`add` entered with `x = 1`'s store pending** (C17 6.5.2.2p10: the
 store is indeterminately sequenced with the call): the caller's
 suspended expression holds the pending store, and `add` runs with `x`
 still 0. The store cannot be made while `add` runs: `Red.pendFire` is a
@@ -387,28 +490,45 @@ step of the caller's expression, which waits on the hole. Not undefined:
 the step is a call. -/
 theorem order_call_reads_old (E : EnvSpec) (c : ExprCont) (k : Cont) (stk : List Frame) :
     ∃ a' m' bs, Step L2 E log
-      (.expr (.op plusNode intTy [.pend stX (.val (.int 0) SemTestsCompoundCall.incFp), callE]) c k actA stk
-        (mXA (xB 0))) none
+      (.expr (.op plusNode intTy [.pend stXa (.val (.int 1) wX), callE]) c k actA stk (mXA (xB 0))) none
       (.stmt addBody.body (.endBlock bs .stop) a'
-        (.internal (.op plusNode intTy [.pend stX (.val (.int 0) SemTestsCompoundCall.incFp), .hole []]) c k actA ::
-          stk) m') ∧ m'.blocks 0 = some (xB 0) :=
-  enter_add log E c k stk _ (xB_ok 0) _ (pend_no_op _ _ _)
+        (.internal (.op plusNode intTy [.pend stXa (.val (.int 1) wX), .hole []]) c k actA :: stk) m') ∧
+      m'.blocks 0 = some (xB 0) :=
+  enter_add log E c k stk _ (xB_ok 0) _ (pend_no_op _ _ _) rfl
 
-/-- **`add` entered after the store**: `Red.pendFire` first, then the
-call, with `x` 1. Not undefined either. -/
-theorem order_call_reads_new (E : EnvSpec) (c : ExprCont) (k : Cont) (stk : List Frame) :
+/-- **`add` is not entered with `x++`'s store pending** (C17 6.5.2.4p2:
+the increment is a single evaluation with respect to the call, so the
+call runs wholly before its read or wholly after its store): the
+expression has a read-modify-write in progress (`RExpr.rmwOpen`), so
+`Step.call` does not apply; the store is made first
+(`order_call_reads_new`). -/
+theorem order_call_rmw_blocked (E : EnvSpec) (c : ExprCont) (k : Cont) (stk : List Frame) (v : Val)
+    (fp : Footprint) (l : Option Event) (s : State)
+    (h : Step L2 E log (.expr (.op plusNode intTy [.pend stX (.val v fp), callE]) c k actA stk (mXA (xB 0))) l s) :
+    RExpr.rmwOpen (.op plusNode intTy [.pend stX (.val v fp), callE]) = true ∧
+      ∀ a' m' bs e', s ≠ .stmt addBody.body (.endBlock bs .stop) a' (.internal e' c k actA :: stk) m' := by
+  refine ⟨rfl, fun a' m' bs e' he => ?_⟩
+  subst he
+  cases h with
+  | call _ _ hr =>
+    have h1 : RExpr.rmwOpen (.op plusNode intTy [.pend stX (.val v fp), callE]) = true := rfl
+    rw [h1] at hr; cases hr
+
+/-- **`add` entered after the store**, of `x++` or of `x = 1`:
+`Red.pendFire` first, then the call, with `x` 1. Not undefined
+either. -/
+theorem order_call_reads_new (E : EnvSpec) (c : ExprCont) (k : Cont) (stk : List Frame) (rmw : Bool) (v : Val)
+    (fp : Footprint) :
     Step L2 E log
-      (.expr (.op plusNode intTy [.pend stX (.val (.int 0) SemTestsCompoundCall.incFp), callE]) c k actA stk
-        (mXA (xB 0))) none
-      (.expr (.op plusNode intTy [.val (.int 0) SemTestsCompoundCall.incFp, callE]) c k actA stk
-        (mXA (Mem.setBytes (xB 0) 0 stX.bytes))) ∧
+      (.expr (.op plusNode intTy [.pend (stB rmw) (.val v fp), callE]) c k actA stk (mXA (xB 0))) none
+      (.expr (.op plusNode intTy [.val v fp, callE]) c k actA stk (mXA (Mem.setBytes (xB 0) 0 stX.bytes))) ∧
     ∃ a' m' bs, Step L2 E log
-      (.expr (.op plusNode intTy [.val (.int 0) SemTestsCompoundCall.incFp, callE]) c k actA stk
+      (.expr (.op plusNode intTy [.val v fp, callE]) c k actA stk
         (mXA (Mem.setBytes (xB 0) 0 stX.bytes))) none
       (.stmt addBody.body (.endBlock bs .stop) a'
-        (.internal (.op plusNode intTy [.val (.int 0) SemTestsCompoundCall.incFp, .hole []]) c k actA :: stk) m') ∧
+        (.internal (.op plusNode intTy [.val v fp, .hole []]) c k actA :: stk) m') ∧
       m'.blocks 0 = some (Mem.setBytes (xB 0) 0 stX.bytes) := by
-  refine ⟨?_, enter_add log E c k stk _ ⟨by decide, by decide, rfl⟩ _ (fun _ _ _ _ _ h => by cases h)⟩
+  refine ⟨?_, enter_add log E c k stk _ ⟨by decide, by decide, rfl⟩ _ (fun _ _ _ _ _ h => by cases h) rfl⟩
   rw [← mXA_update (xB 0) (Mem.setBytes (xB 0) 0 stX.bytes)]
   exact .exprStep (plus_call_no_conflict _ (pend_no_op _ _ _)) (PlugRed.of_plug rfl (.kid (i := 0) rfl .here))
     (.pendFire rfl rfl)

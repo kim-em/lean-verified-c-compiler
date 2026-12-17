@@ -31,7 +31,7 @@ summarised here, not re-argued.
 | `Subobject.lean` | the subobject or bit-field at an initialiser's path (`subobject`, `bfSubobject`), volatile parts, the aggregate types an initialisation zeroes first |
 | `Varargs.lean` | variadic functions: the abstract variadic arguments, their System V layout, the `va_list` structure, the type check of `va_arg` |
 | `Asm.lean` | inline assembly: what a block receives from its operands, its memory permissions, the stores of its outputs |
-| `EvalOrder.lean` | the node classes of the evaluation-order rules: the stores that may be deferred (`storeLhs`), the compound reads that may be early (`compoundLhs`), the nodes a pending store is lifted out of (`liftThrough`, `liftSeqd`), and call-freedom (`exprCallFree`) |
+| `EvalOrder.lean` | the node classes of the evaluation-order rules: the stores that may be deferred (`storeLhs`), the compound reads that may be early (`compoundLhs`), the nodes a pending store is lifted out of (`liftThrough`, `liftSeqd`), call-freedom (`exprCallFree`, `seqRestCallFree`), and the read-modify-writes (`rmwNode`) |
 | `Expr.lean` | runtime expressions, evaluation positions (`Plug`), footprints, redex rules (`Red`) |
 | `Step.lean` | statements, calls, returns, volatile accesses, the environment's steps, multi-event steps (`State.emit`); the open semantics `openLTS` |
 | `VolRMW.lean` | volatile read-modify-write: compound assignment and `++`/`--` of a volatile lvalue (`VolRMW`) |
@@ -1968,7 +1968,7 @@ sequencing table (`docs/AST.md`, *Sequencing*) gives it:
   6.5.2.4p2), or later, before the next sequence point (*Deferred stores
   and early reads*).
 
-### Deferred stores and early reads (`Red.defer`, `Red.pendFire`, `Red.pendLift`, `Red.compoundRead`, `Red.compoundHeld`)
+### Deferred stores and early reads (`Red.defer`, `Red.pendFire`, `Red.pendLift`, `Red.compoundRead`, `Red.compoundHeld`, `Red.compoundDrop`)
 
 C17 orders the side effect of an assignment, a compound assignment or
 `++`/`--` (the store) after the value computations of the operands
@@ -1991,9 +1991,10 @@ step they reorder. The tests are in `C/SemTestsEvalOrder.lean`.
   leave its store pending: the result is `pend st (val v fp)`, with the
   step's value and footprint, and the memory is the step's with the
   bytes it stored put back. `st` holds those bytes and where they go:
-  the step's write, the last access in its footprint. The write is
-  already in `fp`, so a conflict with it is found whether or not the
-  store has been made.
+  the step's write, the last access in its footprint, and whether the
+  step is a read-modify-write's (`PendStore.rmw`: `op=`, `++`, `--`,
+  `rmwNode`) or an assignment's. The write is already in `fp`, so a
+  conflict with it is found whether or not the store has been made.
 * **Making it** (`Red.pendFire`): at any later step, the bytes are
   written into the object. It must still be alive (a callee may have
   freed it); otherwise the store is undefined (6.2.4p2: `RedInSlice` of
@@ -2015,35 +2016,55 @@ step they reorder. The tests are in `C/SemTestsEvalOrder.lean`.
   operator's first operand, until it is done (`.val` or `.loc`), and
   `pend` is not done. No statement, continuation or saved operand list
   ever holds one (`pend_not_done`, `pend_no_completion`).
-* **Calls in another operand.** A store pending in one operand may still
-  be pending when a call in another starts (`(g.i++ + 0) + f()`). C17
-  allows that: the store is indeterminately sequenced with the call's
-  body (6.5.2.2p10), entirely before it or entirely after. The model
-  cannot make it in the middle: `pendFire` is a step of the caller's
-  expression, and while the callee runs the caller's expression waits
-  (`hole`), so the store comes before the call or after its return. If
-  `f` reads `g.i`, it reads the old or the new value, both defined
-  (`order_call_reads_old`, `order_call_reads_new`). The same holds for
-  builtins that act as callees (`__builtin_memcpy`, the overflow
-  builtins): their accesses are one step. With threads (PR #149),
-  another thread has no right to see the store before the call either:
-  it is not sequenced before anything in the call.
+* **Calls in another operand.** An assignment's store pending in one
+  operand may still be pending when a call in another starts
+  (`(g.i = 1) + f()`). C17 allows that: the store is indeterminately
+  sequenced with the call's body (6.5.2.2p10), entirely before it or
+  entirely after. The model cannot make it in the middle: `pendFire` is
+  a step of the caller's expression, and while the callee runs the
+  caller's expression waits (`hole`), so the store comes before the call
+  or after its return. If `f` reads `g.i`, it reads the old or the new
+  value, both defined (`order_call_reads_old`, `order_call_reads_new`).
+  A read-modify-write is different: with respect to an indeterminately
+  sequenced call it is a single evaluation (6.5.2.4p2, 6.5.16.2p3), so
+  the call comes before its read or after its store, never between. So
+  no call starts while one is in progress (`RExpr.rmwOpen`, a premise of
+  `Step.call`): a pending store of one (`g.i++ + f()`), or a compound
+  with its read held. The store is made first, or the held read given
+  up (`Red.compoundDrop`), or the compound steps
+  (`order_call_rmw_blocked`). The same holds for builtins that act as
+  callees (`__builtin_memcpy`, the overflow builtins): their accesses
+  are one step. With threads (PR #149), another thread has no right to
+  see the store before the call either: it is not sequenced before
+  anything in the call.
 * **An early read** (`Red.compoundRead`). A compound assignment
   (`compoundLhs`: `op=`, `+=` on a pointer, GNU `i += p`) whose right
   operand is still being evaluated may read its left operand's bytes
-  now (`Mem.Load`, which must succeed, so a read with no step stays the
-  compound's own) and hold them as a third operand. The right operand
-  must have no call or builtin left to evaluate (`RExpr.callFree`:
-  conservatively, no compound literal, statement expression or atomic
-  operation either), as the read comes after any call in it: `x +=
-  f(x = 4)` reads 4. `Red.compoundHeld` then makes the compound's step
-  as if the object held the bytes read; the step stores to exactly
-  those bytes, so its result is the compound with the earlier read.
-  Its undefined cases are those of that step (`RedUB.held`,
-  `held_placement_ub`). The read's
-  conflict check is the compound's (`CompoundNoConflict`), with the
-  same footprint: the right operand's accesses after an early read are
-  all unsequenced with it (there is no call after it).
+  now and hold them as a third operand. The read must have a result
+  (`Mem.Load`); when it has none it is undefined (`RedUB.earlyRead`,
+  `early_read_dead_ub`), as that order is. The memory is left as it
+  is: the read's exposures are made when the compound steps, and the
+  bytes are held undecoded, so a pointer is held only as a whole one
+  (`Mem.wholePtr`), whose value does not depend on when it is decoded.
+  The right operand must have no call or builtin left to evaluate
+  (`RExpr.callFree`, also in the later operands of a sequenced operator
+  past its first, `seqRestCallFree`: conservatively, no compound
+  literal, statement expression or atomic operation either), as the
+  read comes after any call in it: `x += f(x = 4)` reads 4
+  (`compound_read_call_refused`, `seq_rest_call`). `Red.compoundHeld`
+  then makes the compound's step as if the object held the bytes read;
+  the step stores to exactly those bytes, and must make its store (a
+  value, not a store deferred by `Red.defer`, which would put back the
+  object's present bytes), so its result is the compound with the
+  earlier read. Its undefined cases are those of that step
+  (`RedUB.held`, `held_placement_ub`), and that it has none
+  (`RedUB.heldNoStep`, `held_no_step_ub`). A held read may also be
+  given up (`Red.compoundDrop`, `held_drop`): the compound reads again
+  when it steps. The read's conflict check is the compound's
+  (`CompoundNoConflict`), with the same footprint: the right operand's
+  accesses after an early read are all unsequenced with it (there is no
+  call after it, and none in another operand starts while the read is
+  held).
 
 So `g.c += (g.i = 2, 1)`, with `g` a union of `int i` and `char c`
 and `g.i` zero, gives 3 (the read after the store to `g.i`) or 1 (the

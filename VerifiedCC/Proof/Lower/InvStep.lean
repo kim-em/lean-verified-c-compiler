@@ -121,7 +121,6 @@ theorem objPos_red {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') (
   induction h with
   | defer _ _ _ _ _ _ hb₂ ih => exact objPos_setBytes (ih hp) hb₂ _ _
   | pendFire hb _ => exact objPos_setBytes hp hb _ _
-  | compoundRead _ _ _ _ _ hl => exact objPos_load hl hp
   | compoundHeld _ _ _ hb _ ih => exact ih (objPos_setBytes hp hb _ _)
   | load _ _ hl => exact objPos_load hl hp
   | conv hc => exact objPos_conv hc hp

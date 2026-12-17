@@ -187,7 +187,7 @@ theorem callSearch : CallSearch := by
   · exact .inl (silentBad_of_star hstar (silentBad_of_conflict hcf))
   have hsrc : ∃ c l, SrcT _ (.mk (.call fn cargs fty) ty c l) := (tr_op hth).1
   obtain ⟨cc, ll, hsrc⟩ := hsrc
-  refine .inr ⟨K₁ h', m, fn, cargs, fty, ty, .val vp fpf :: ks', vp, ws, fpf :: fps, X, hstar, hmem, hcf,
+  refine .inr ⟨K₁ h', m, fn, cargs, fty, ty, .val vp fpf :: ks', vp, ws, fpf :: fps, X, hstar, hmem, hcf, hgood.1.2,
     fun x => ⟨_, hK₁ h' x⟩, by simp [C.valsOf, hvals], ?_, hvp, evalList_of hpw,
     argList_abi (call_argList hsrc) hvo, argFits_of hpw, hAt.T ▸ hsig, ?_, ?_, hV, ?_⟩
   · intro fn' cargs' fty' ty' kids' x e'' hp hd
@@ -202,7 +202,7 @@ theorem callSearch : CallSearch := by
     exact hX
   · intro e' hp fp e'' v m'' hp2 hdok
     obtain ⟨e₀, hp2', hse⟩ := hp2.plug
-    obtain ⟨rfl, hp3⟩ := plug_hole hgood.1 hp hp2'
+    obtain ⟨rfl, hp3⟩ := plug_hole hgood.1.1 hp hp2'
     obtain ⟨-, rfl⟩ := hgood.2 _ _ _ _ _ hp3 (hK₁ h' _) hready hready
     refine .inl ⟨n, rest, r, n', tail, MR.seqEq ?_ hse, hK, by rw [setDst_ctx, setDst_fn]; exact hf⟩
     rw [setDst_ctx]

@@ -1338,7 +1338,15 @@ inductive Step : State → Option Event → State → Prop
   to undefined behaviour. -/
   | exprConflictUB {e n ty kids r' e' c k a stk m} : Plug e (.op n ty kids) r' e' → KidsConflict kids →
       Step (.expr e c k a stk m) none .wrong
-  | call {e c k a stk m l s} : ¬ ExprConflict e → CallStep L E log e c k a stk m l s → Step (.expr e c k a stk m) l s
+  /-- A call starts (`CallStep`) unless a read-modify-write in another
+  operand has made its read and not its store (`RExpr.rmwOpen`: a pending
+  store of `++`, `--` or a compound assignment, or a compound's held
+  read), C17 6.5.2.4p2, 6.5.16.2p3: with respect to the call it is a
+  single evaluation (docs/C-SEMANTICS.md, *Deferred stores and early
+  reads*). That store is made first (`Red.pendFire`), or the held read
+  given up (`Red.compoundDrop`). -/
+  | call {e c k a stk m l s} : ¬ ExprConflict e → CallStep L E log e c k a stk m l s → e.rmwOpen = false →
+      Step (.expr e c k a stk m) l s
   /-- `__builtin_trap()` at an evaluable position: the program traps, an
   abnormal termination (GCC's documentation: the program aborts
   abnormally, by an instruction that traps), which `Beh.trap` observes.

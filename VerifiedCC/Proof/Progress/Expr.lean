@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Progress.Inv
 import VerifiedCC.Proof.CStep.Alloc
+import VerifiedCC.Proof.CStep.EvalOrder
 
 /-!
 # Progress and preservation for expressions
@@ -115,6 +116,12 @@ theorem red_GR {r r' : RExpr} {m m' : Mem} (h : Red ⟨L, a⟩ r m r' m') (hr : 
       · exact .loc
       · exact hkids _ (by simp)
       · exact .val
+  | compoundDrop hl =>
+    cases hr with
+    | op hn hseq hkids _ =>
+      refine .op hn hseq (fun x hx => hkids x ?_) fun _ _ h => by subst h; simp [compoundLhs] at hl
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at hx ⊢
+      rcases hx with h | h <;> simp [h]
   | compoundHeld hl _ _ _ _ ih =>
     cases hr with
     | op hn hseq _ _ =>
@@ -135,6 +142,7 @@ theorem red_holes {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') (h
     simp only [RExpr.holes] at this; omega
   | pendLiftSeqd => exact hr
   | compoundRead => simpa [RExpr.holes, holesL] using hr
+  | compoundDrop => simp only [RExpr.holes, holesL] at hr ⊢; omega
   | compoundHeld _ _ _ _ _ ih => exact ih (by simp [RExpr.holes, holesL])
   | _ => rfl
 
@@ -152,6 +160,7 @@ theorem red_notLv {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') (h
   | pendFire => exact hr
   | @pendLift n => simpa [NotLv] using notLv_op_set (n := n) hr
   | compoundRead => simpa [NotLv] using notLv_op_set hr
+  | compoundDrop => simpa [NotLv] using notLv_op_set hr
   | compoundHeld _ _ _ _ _ ih => exact ih (notLv_op_set hr)
   | _ => trivial
 
@@ -208,8 +217,7 @@ theorem red_pres {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') : P
   | memberVal _ _ _ _ hd => exact decode_pres hd
   | defer _ _ _ _ _ hb hb₂ ih => exact ih.trans (pres_update hb₂ ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ rfl)
   | pendFire hb => exact pres_update hb ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ rfl
-  | compoundRead _ _ _ _ _ hl => exact load_pres hl
-  | @compoundHeld _ _ _ _ _ _ bs _ _ _ _ _ off blk _ _ _ _ _ hb _ ih =>
+  | @compoundHeld _ _ _ _ _ _ bs _ _ _ _ _ off blk _ _ _ _ _ _ hb _ ih =>
     exact (pres_update (blk' := Mem.setBytes blk off bs) hb ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ rfl).trans ih
   | _ => exact Pres.refl _
 
@@ -467,9 +475,22 @@ theorem expr_step (E : EnvSpec) {log : List Event} {e : RExpr} {c : ExprCont} {k
       exact ⟨_, _, .exprStep hx hp hred⟩
     · obtain ⟨e', hp⟩ := hr r
       exact ⟨_, _, .exprUB hp hin hred⟩
-  · by_cases hc : ∃ l s, CallStep L E log e c k a stk m l s
+  · by_cases hrmw : e.rmwOpen = true
+    · obtain ⟨N, hN, hh⟩ := CStep.rmwOpen_pos hrmw
+      rcases CStep.rmwHere_next (X := ⟨L, a⟩) (m := m) hh with ⟨r'', m', hred⟩ | hin
+      · obtain ⟨e', hp⟩ := hN r''
+        obtain ⟨_, hp⟩ := hp.plugRed
+        exact ⟨_, _, .exprStep hx hp hred⟩
+      · by_cases hred : ∃ r'' m', Red ⟨L, a⟩ N m r'' m'
+        · obtain ⟨r'', m', hred⟩ := hred
+          obtain ⟨e', hp⟩ := hN r''
+          obtain ⟨_, hp⟩ := hp.plugRed
+          exact ⟨_, _, .exprStep hx hp hred⟩
+        · obtain ⟨e', hp⟩ := hN N
+          exact ⟨_, _, .exprUB hp hin hred⟩
+    by_cases hc : ∃ l s, CallStep L E log e c k a stk m l s
     · obtain ⟨l, s, hc⟩ := hc
-      exact ⟨_, _, .call hx hc⟩
+      exact ⟨_, _, .call hx hc (by simpa using hrmw)⟩
     · obtain ⟨e', hp⟩ := hr (.hole [])
       exact ⟨_, _, .callUB hp (not_fltCallOut ha hty) (not_vaCallOut hV)
         (Or.inl ⟨aggsLaidOut_args hac, extVarAggs_args hac, intVolAgg_none hP⟩) hall hc⟩

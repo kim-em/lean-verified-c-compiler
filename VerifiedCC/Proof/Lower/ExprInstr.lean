@@ -531,6 +531,11 @@ theorem red_TR {Y : Typed.Ctx} {X : C.Ctx} {r r' : C.RExpr} {m m' : C.Mem} (h : 
     · exact .loc
     · exact hk _ (by simp)
     · exact .val
+  | compoundDrop =>
+    obtain ⟨hn, hk⟩ := tr_op hr
+    refine .op hn fun x hx => hk x ?_
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at hx ⊢
+    rcases hx with h | h <;> simp [h]
   | compoundHeld _ _ _ _ _ ih =>
     obtain ⟨hn, -⟩ := tr_op hr
     exact ih (.op hn fun x hx => by

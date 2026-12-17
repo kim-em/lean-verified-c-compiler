@@ -32,4 +32,51 @@ theorem Red.noStep_of_imm {X : Ctx} {n ty kids m} (hk : ∀ k ∈ kids, k.done.i
     | _ => obtain ⟨_, _, hp⟩ := hp; cases hp
   · exact h _ _ hr fun st e he => hp ⟨st, e, he⟩
 
+/-! ### Read-modify-writes in progress (`RExpr.rmwOpen`, `Step.call`) -/
+
+mutual
+/-- A read-modify-write in progress is at a position (`Plug`). -/
+theorem rmwOpen_pos : ∀ {e : RExpr}, e.rmwOpen = true → ∃ N, (∀ r', ∃ e', Plug e N r' e') ∧ N.rmwHere = true
+  | .pend st e, h => by
+    by_cases hs : st.rmw = true
+    · exact ⟨_, fun _ => ⟨_, .here⟩, by simp [RExpr.rmwHere, hs]⟩
+    · have he : e.rmwOpen = true := by simp_all [RExpr.rmwOpen]
+      obtain ⟨N, hp, hn⟩ := rmwOpen_pos he
+      exact ⟨N, fun r' => by obtain ⟨e', h'⟩ := hp r'; exact ⟨_, .pend h'⟩, hn⟩
+  | .op n ty kids, h => by
+    by_cases hh : heldRead n kids = true
+    · exact ⟨_, fun _ => ⟨_, .here⟩, by simpa [RExpr.rmwHere] using hh⟩
+    · have hk : rmwOpenList kids = true := by simp_all [RExpr.rmwOpen]
+      obtain ⟨i, k, hi, N, hp, hn⟩ := rmwOpenList_pos hk
+      exact ⟨N, fun r' => by obtain ⟨e', h'⟩ := hp r'; exact ⟨_, .kid hi h'⟩, hn⟩
+  | .seqd n ty fp r, h => by
+    obtain ⟨N, hp, hn⟩ := rmwOpen_pos (e := r) (by simpa [RExpr.rmwOpen] using h)
+    exact ⟨N, fun r' => by obtain ⟨e', h'⟩ := hp r'; exact ⟨_, .seqd h'⟩, hn⟩
+  | .src _, h | .val _ _, h | .loc _ _, h | .hole _, h => by simp [RExpr.rmwOpen] at h
+
+theorem rmwOpenList_pos : ∀ {ks : List RExpr}, rmwOpenList ks = true →
+    ∃ (i : Nat) (k : RExpr), ks[i]? = some k ∧ ∃ N, (∀ r', ∃ e', Plug k N r' e') ∧ N.rmwHere = true
+  | [], h => by simp [rmwOpenList] at h
+  | k :: ks, h => by
+    by_cases hk : k.rmwOpen = true
+    · exact ⟨0, k, rfl, rmwOpen_pos hk⟩
+    · obtain ⟨i, k', hi, hN⟩ := rmwOpenList_pos (ks := ks) (by simp_all [rmwOpenList])
+      exact ⟨i + 1, k', by simpa using hi, hN⟩
+end
+
+/-- A read-modify-write in progress at the root steps, or is a redex of
+the slice: a pending store (`RedInSlice`), or a held read, which may be
+given up (`Red.compoundDrop`). -/
+theorem rmwHere_next {X : Ctx} {m : Mem} {N : RExpr} (h : N.rmwHere = true) :
+    (∃ r'' m', Red X N m r'' m') ∨ RedInSlice X.L.target N := by
+  cases N with
+  | pend st e => exact .inr trivial
+  | op n ty kids =>
+    simp only [RExpr.rmwHere, heldRead] at h
+    split at h
+    · obtain ⟨l, hl⟩ := Option.isSome_iff_exists.1 h
+      exact .inl ⟨_, _, .compoundDrop hl⟩
+    · cases h
+  | _ => simp [RExpr.rmwHere] at h
+
 end VerifiedCC.Proof.CStep
