@@ -608,6 +608,8 @@ hand-made expressions over the table `cs` (entry 11 the union
   int f(void) { int *q; __builtin_memcpy(&q, &n, 8); return q == &a; }" == some ["slice.ptr-bytes"]
 #guard ids? "struct s { int x; int *p; };
   int f(struct s *a, struct s *b) { __builtin_memcpy(a, b, 8); return 0; }" == some ["slice.ptr-bytes"]
+-- An incomplete structure may hold a pointer (Codex round 8).
+#guard ids? "struct O; void cp(struct O *d, struct O *s) { __builtin_memcpy(d, s, 8); }" == some ["slice.ptr-bytes"]
 -- A pointer copied whole onto a pointer of its type stays in.
 #guard ids? "struct s { int x; int *p; };
   int f(int **q, int **r, struct s *a, struct s *b) { __builtin_memcpy(q, r, 16); __builtin_memcpy(a, b, sizeof *a); return 0; }" ==
@@ -703,11 +705,13 @@ theorem d72_builtin_rmw :
   decide +kernel
 
 def ipTy : QualType := .mk (.pointer intTy) {} none
-/-- 0: `union { int *p; long n; }`; 1: `union { int *p; }`. -/
+/-- 0: `union { int *p; long n; }`; 1: `union { int *p; }`; 2: an
+incomplete `struct O`. -/
 def ptrCs : Array Composite :=
   #[{ comp #[{ name := some "p", type := ipTy, offset := 0, align := 8 },
       { name := some "n", type := longTy, offset := 0, align := 8 }] 8 8 with isUnion := true },
-    { comp #[{ name := some "p", type := ipTy, offset := 0, align := 8 }] 8 8 with isUnion := true }]
+    { comp #[{ name := some "p", type := ipTy, offset := 0, align := 8 }] 8 8 with isUnion := true },
+    comp #[] 0 1 (complete := false)]
 def voidPtr : QualType := .mk (.pointer (.mk .void {} none)) {} none
 def toVoid (t : QualType) (n : String) : Expr :=
   .mk (.conv .pointerToPointer (.mk (.var (.local n)) (.mk (.pointer t) {} none) .rvalue pos0) false false) voidPtr .rvalue pos0
@@ -718,7 +722,8 @@ refused (`Slice.unionPtrBad`), to one of one member or of no pointer
 not; `__builtin_memcpy` onto a pointer from a `long` is refused
 (`Slice.memcpyPtrOk`), between two `int *`, or two `long`, not. -/
 theorem d72_ptr_bytes :
-    Slice.unionPtrBad ptrCs 0 = true ∧ Slice.unionPtrBad ptrCs 1 = false ∧ Slice.unionPtrBad cs 11 = false := by
+    Slice.unionPtrBad ptrCs 0 = true ∧ Slice.unionPtrBad ptrCs 1 = false ∧ Slice.unionPtrBad cs 11 = false ∧
+      Slice.compHoldsPtr ptrCs 2 = true ∧ Slice.compHoldsPtr cs 11 = false := by
   decide +kernel
 
 theorem d72_ptr_bytes_memcpy :

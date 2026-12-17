@@ -4836,4 +4836,5 @@ decision-72 refusals*): `slice.union-addr`, `slice.union-unseq`,
 | `m72-call-order-size` | Frontend/Slice | Slice.sizeMayAlias: accesses of any two sizes count as possibly to one object | tests/lean/StructsTests `d72_call_order` | not measured |
 | `m72-ptr-bytes-union` | Frontend/Slice | Slice.unionPtrBad: a union holding a pointer is admitted (slice.ptr-bytes) | tests/lean/StructsTests `d72_ptr_bytes` | tests/run.sh (not measured) |
 | `m72-ptr-bytes-memcpy` | Frontend/Slice | Slice.memcpyPtrOk: a copy onto a pointer from other bytes is admitted (slice.ptr-bytes) | tests/lean/StructsTests `d72_ptr_bytes_memcpy` | tests/run.sh (not measured) |
+| `m72-ptr-bytes-incomplete` | Frontend/Slice | Slice.compHoldsPtr: an incomplete structure or union counts as holding no pointer | tests/lean/StructsTests `d72_ptr_bytes` | not measured |
 | `m72-check-hooked` | Frontend/Slice | Slice.checkAt: the decision-72 refusals are not part of the intake | tests/lean/StructsTests `d72_checked` | tests/run.sh (not measured) |

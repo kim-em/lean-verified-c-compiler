@@ -8640,7 +8640,10 @@ over-approximation, and refuses more than the programs it is for:
   the same type, in a multiple of its size. Either could make a pointer
   from bytes that are not one pointer's, with the provenance of an
   integer-to-pointer conversion, possibly ambiguous (restriction 3).
-  Tests: tests/intake/reject/ptr-bytes-union.c, ptr-bytes-memcpy.c.
+  An incomplete structure or union counts as holding a pointer, since
+  another unit may complete it with one. Tests:
+  tests/intake/reject/ptr-bytes-union.c, ptr-bytes-memcpy.c,
+  ptr-bytes-incomplete.c.
 * `[slice.builtin-rmw]`: `__builtin_memcpy` or an overflow builtin in a
   full expression with a `++`, `--` or compound assignment, other than
   at its root, of an lvalue the builtin may reach: any but an automatic

@@ -1988,9 +1988,10 @@ def CType.ptrElem : CType → Bool
   | _ => false
 
 /-- The structure or union `c` holds a pointer by value at some depth (a
-malformed entry counts as one). -/
+malformed entry counts as one, and so does an incomplete one: another
+unit may complete it with a pointer member). -/
 def compHoldsPtr (cs : Array Composite) (c : Nat) : Bool :=
-  !deepAll cs (fun d => d.members.all fun m => !CType.ptrElem m.type.ty) c
+  !deepAll cs (fun d => d.complete && d.members.all fun m => !CType.ptrElem m.type.ty) c
 
 /-- An object of type `t` holds a pointer by value: it is one, or an
 array of them, or a structure or union (or an array of them) holding one. -/
@@ -2105,6 +2106,19 @@ def mayMeet (addr : List String) : Access → Access → Bool
       | some x, some y => x == y
       | _, _ => !Access.unreached addr (v, a) && !Access.unreached addr (w, b)) && sizeMayAlias a b
 
+/-- Accesses with their multiplicities, one entry per distinct access. -/
+abbrev AccSet := List (Access × Nat)
+
+/-- `s` with `n` more of `a`. -/
+def AccSet.add (s : AccSet) (a : Access) (n : Nat) : AccSet :=
+  if s.any (·.1 == a) then s.map fun (k, m) => if k == a then (k, m + n) else (k, m) else s ++ [(a, n)]
+
+def AccSet.union (s t : AccSet) : AccSet := t.foldl (fun r (k, n) => r.add k n) s
+
+/-- How many accesses of `s` may meet `w` (`mayMeet`). -/
+def AccSet.meet (addr : List String) (w : Access) (s : AccSet) : Nat :=
+  s.foldl (fun n (k, m) => if mayMeet addr w k then n + m else n) 0
+
 /-- A write other than at the root of its full expression: its access,
 how many accesses that may meet it (`mayMeet`) it is sequenced with
 (`ordered`: itself, those of its own operands, and those across a
@@ -2129,11 +2143,11 @@ point), and, when `before`, before the root's store; when `call`, a call
 that is evaluated whenever they are follows them across the sequence
 point, whose return the semantics marks them settled by (`PlugRet`), as
 `byCall`. -/
-def NestedWrite.seq (addr : List String) (track : Bool) (ws : List NestedWrite) (others : List Access)
+def NestedWrite.seq (addr : List String) (track : Bool) (ws : List NestedWrite) (others : AccSet)
     (before : Bool) (call : Bool := false) (condCalls : Nat := 0) : List NestedWrite :=
   if !track then ws else
   ws.map fun w =>
-    { w with ordered := w.ordered + (others.filter (mayMeet addr w.access)).length,
+    { w with ordered := w.ordered + AccSet.meet addr w.access others,
              beforeRoot := w.beforeRoot || before, byCall := w.byCall || call,
              condCalls := max w.condCalls condCalls }
 
@@ -2170,7 +2184,7 @@ structure FullFacts where
   call : Bool := false
   sureCall : Bool := false
   calls : Nat := 0
-  accs : List Access := []
+  accs : AccSet := []
   rootWrite : Option Access := none
   rootRead : Option Access := none
   nestedWrites : List NestedWrite := []
@@ -2180,7 +2194,7 @@ def FullFacts.join (a b : FullFacts) : FullFacts :=
     deref := a.deref || b.deref, riskyWrite := a.riskyWrite || b.riskyWrite,
     builtin := a.builtin || b.builtin, rmw := a.rmw ++ b.rmw,
     call := a.call || b.call, sureCall := a.sureCall || b.sureCall,
-    calls := a.calls + b.calls, accs := a.accs ++ b.accs, rootWrite := a.rootWrite <|> b.rootWrite,
+    calls := a.calls + b.calls, accs := AccSet.union a.accs b.accs, rootWrite := a.rootWrite <|> b.rootWrite,
     rootRead := a.rootRead <|> b.rootRead,
     nestedWrites := a.nestedWrites ++ b.nestedWrites }
 
@@ -2219,31 +2233,31 @@ def ExprNode.facts (cs : Array Composite) (addr : List String) (track : Bool) : 
     let fb := Expr.facts cs addr track b
     let w : Access := (Expr.varName? a, accessSize a.ty)
     { unionWrite := !root && Expr.unionPath cs a, riskyWrite := !root && Expr.mayOverlap cs a,
-      accs := if root then [] else [w], rootWrite := if root then some w else none,
-      nestedWrites := if root then [] else [⟨w, if track then ((w :: fa.accs ++ fb.accs).filter (mayMeet addr w)).length else 0, false, false, 0⟩] } ++ fa ++ fb
+      accs := if root then [] else [(w, 1)], rootWrite := if root then some w else none,
+      nestedWrites := if root then [] else [⟨w, if track then AccSet.meet addr w ((fa.accs.union fb.accs).add w 1) else 0, false, false, 0⟩] } ++ fa ++ fb
   | .compoundAssign _ _ a b _ _ _ _, root | .ptrCompoundAssign a b _ _, root =>
     let fa := Expr.facts cs addr track a
     let fb := Expr.facts cs addr track b
     let w : Access := (Expr.varName? a, accessSize a.ty)
     { unionWrite := !root && Expr.unionPath cs a, riskyWrite := !root && Expr.mayOverlap cs a,
       rmw := if root then [] else [Expr.localName? a],
-      accs := if root then [] else [w], rootWrite := if root then some w else none,
+      accs := if root then [] else [(w, 1)], rootWrite := if root then some w else none,
       rootRead := if root then some w else none,
-      nestedWrites := if root then [] else [⟨w, if track then ((w :: fa.accs ++ fb.accs).filter (mayMeet addr w)).length else 0, false, false, 0⟩] } ++ fa ++ fb
+      nestedWrites := if root then [] else [⟨w, if track then AccSet.meet addr w ((fa.accs.union fb.accs).add w 1) else 0, false, false, 0⟩] } ++ fa ++ fb
   | .incDec _ _ a _ _ _, root | .ptrIncDec _ _ a _, root =>
     let fa := Expr.facts cs addr track a
     let w : Access := (Expr.varName? a, accessSize a.ty)
     { unionWrite := !root && Expr.unionPath cs a, riskyWrite := !root && Expr.mayOverlap cs a,
       rmw := if root then [] else [Expr.localName? a],
-      accs := if root then [] else [w], rootWrite := if root then some w else none,
+      accs := if root then [] else [(w, 1)], rootWrite := if root then some w else none,
       rootRead := if root then some w else none,
-      nestedWrites := if root then [] else [⟨w, if track then ((w :: fa.accs).filter (mayMeet addr w)).length else 0, false, false, 0⟩] } ++ fa
+      nestedWrites := if root then [] else [⟨w, if track then AccSet.meet addr w (fa.accs.add w 1) else 0, false, false, 0⟩] } ++ fa
   | .builtin b args _ _, _ =>
     { builtin := match b with | .memcpy | .overflow _ => true | _ => false } ++
       (Expr.argsFacts cs addr track args).callee
   | .call f args _, _ => (Expr.facts cs addr track f ++ Expr.argsFacts cs addr track args).callee
   | .deref e _, _ => { deref := true } ++ Expr.facts cs addr track e
-  | .conv .lvalue e _ _, _ => { accs := [(Expr.varName? e, accessSize e.ty)] } ++ Expr.facts cs addr track e
+  | .conv .lvalue e _ _, _ => { accs := [((Expr.varName? e, accessSize e.ty), 1)] } ++ Expr.facts cs addr track e
   | .logAnd a b, _ | .logOr a b, _ => FullFacts.seq addr track (Expr.facts cs addr track a) (Expr.facts cs addr track b) false
   | .comma a b, _ => FullFacts.seq addr track (Expr.facts cs addr track a) (Expr.facts cs addr track b) true
   | .cond c t e, _ =>
@@ -2332,7 +2346,7 @@ def fullChecks (cs : Array Composite) (addr : List String) (e : Expr) : Result :
   else ok) ++
   (if f.call && f.nestedWrites.any (fun w =>
        decide (w.ordered <
-         (f.accs.filter (mayMeet addr w.access)).length +
+         AccSet.meet addr w.access f.accs +
            (if w.beforeRoot then 0 else (f.rootWrite.filter (mayMeet addr w.access)).toList.length) +
            (if w.byCall || 0 < w.condCalls && w.condCalls == f.calls then 0 else (f.rootRead.filter (mayMeet addr w.access)).toList.length))) then
     reject "slice.call-order" e.loc
