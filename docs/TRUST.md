@@ -1352,7 +1352,7 @@ with the concurrency statements.
 - **Foreign code hands units no pointer into private thread-local
   storage** (CONCURRENCY.md, 2.3): a foreign response that gives a unit a
   pointer into a thread-local object no unit declares is `envBad`,
-  except `errno`'s slot, shared through `tlsShare`. This is apart from
+  except `errno`'s slot, shared through `tlsShare`, which its owning thread registers before any foreign response, on any thread, exposes it (a response that exposes an unregistered slot is `envBad`). This is apart from
   the premise on foreign C++ thread-local destructors.
 - **Later threads are laid out as the target's `spawn` step requires** (CONCURRENCY.md, 2.4): the premise is 2.4's whole layout predicate. Among its conditions, each new thread's TLS instances are mapped and aligned at `fsBase + offset`, its stack, guard page and TLS area lie below `2^47` and above the null page, the guard page is unmapped and adjacent, the area is disjoint from the image and live environment allocations, no thread's buffer holds a store to it, and it misses every region still reserved for a live thread or for the last thread through exit processing. A layout that breaks them has no target `spawn` transition, so the execution is outside the theorem from that point, before any source `envBad`; the initial thread's TLS is instead checked at startup (`Tso.MainTls`).
 - **The thread pointer's self-word holds the thread pointer** (CONCURRENCY.md, 2.3): the word at each thread's `fsBase`, which TLS address sequences load from `%fs:0`, equals `fsBase` at startup and from `spawn` on, and no environment step changes it.
@@ -1384,7 +1384,7 @@ with the concurrency statements.
     recursively (a foreign `flockfile` held across a call into a unit
     is the outermost hold, CONCURRENCY.md 2.2);
     every stream a unit operates on keeps that locking, a foreign-supplied
-    one included (a foreign `__fsetlocking` that turns it off is `envBad`); no foreign component wide-orients a stream a unit operates on (CONCURRENCY.md 2.6's wide-stream refusal; doing so is `envBad`); the lock's
+    one included (a foreign `__fsetlocking` that turns it off is `envBad`); no foreign component wide-orients a stream a unit operates on or reports its orientation to a unit (CONCURRENCY.md 2.6's wide-stream refusal; doing so is `envBad`); the lock's
     internals (the stream-list lock, `freopen`) are the runtime's own;
     exit-time flushing and closing attempts to write out each stream's pending
     bytes, the output being what the host accepts, and removes the files that `tmpfile` created (7.22.4.4p4; a runtime that unlinks such a file when creating it meets this);

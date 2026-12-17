@@ -773,7 +773,7 @@ anyway; section 5.3 and 7.2 give the argument.
 37. Removed by the round-125 ruling: not a departure (7.5p3 lets a
    library call set `errno`; `free`'s read and restore of it is 2.2's).
 38. Removed by the round-136 ruling: wide-oriented stream I/O is refused
-   at intake (2.6), so no unit observes a stream's orientation; anchor
+   at intake (2.6), so no unit sets or queries a stream's orientation; anchor
    `c17-136` is retired.
 
 Tests for this section: deferred to PR C4a, except item 13's (C4c) and
@@ -1519,7 +1519,7 @@ ruling). For a live `mtx_t`, `cnd_t` or `once_flag`:
   which 7.21.2p8 does not cover): blocking* #422
   (`docs/C-SEMANTICS.md`'s less-defined table). Its
   accesses to caller objects are not ordered by the key (2.6). A foreign component's own calls on a stream a unit uses
-  perform the same operations, as its allocation calls do (below). The
+  perform the same operations where the pinned runtime takes or releases the lock (a foreign `fwide` query takes none), as its allocation calls do (below). The
   lock's internals are a `docs/TRUST.md` premise, not modelled;
 - `byte a g`, for the allocator, by address and **deallocation
   generation** (below). Ordering across lifetimes is the allocator's
@@ -1575,7 +1575,7 @@ dispatch: PR C4c):
   captures the result at its completing step, its `syncAcq`, before its
   `*res` store and return, so a handle reused in between resolves to
   the new thread while the old join still delivers the old result, and of two joins of an ended thread the second to
-  enter is this case or, after that step, the unheld-handle case above): C17 forbids only a join
+  enter is this case until the first returns, and the unheld-handle case above only after that unless the handle now names a new thread): C17 forbids only a join
   after a completed join (7.26.5.6p2), and the
   pinned runtime's outcome is not one the contract fixes, so the call goes
   `wrong`, less defined than C17, and an execution that reaches it is
@@ -2453,16 +2453,17 @@ gives:
   deferred to PR C4c;
 - **streams.** The stdio contracts give their POSIX/C17 results, and
   the lock is 2.2's `stream s` key, its internals a premise in
-  `docs/TRUST.md`. **`Intake` refuses a unit that calls `flockfile`, `ftrylockfile` or `funlockfile`, or a stdio function whose name ends in `_unlocked` (`getc_unlocked`, `putc_unlocked` and the like), or GNU `__fsetlocking`, which can turn a stream's locking off, or takes their address** (the 2026-12-17 narrowing ruling), a completeness gap. **`Intake` also refuses a unit that calls, or takes the address of, `fwide` or a wide-oriented stream function: `fgetwc`, `getwc`, `fgetws`, `fputwc`, `putwc`, `fputws`, `fwprintf`, `fwscanf`, `vfwprintf`, `vfwscanf`, `getwchar`, `putwchar`, `wprintf`, `wscanf`, `vwprintf`, `vwscanf` and `ungetwc`** (the round-136 ruling), so a unit only byte-orients streams and the pinned glibc's orientation tracking, which differs from 7.21.2p4–5, is never observed; a completeness gap; so every stream call a unit makes takes the stream's lock where the pinned glibc does (7.21.2p7–8), 2.2's `stream s` key with its exceptions (#422); `fflush(NULL)` takes the streams' keys one at a time, acquiring, flushing and releasing each (7.21.5.2p3). **`Intake` also refuses a unit that calls `setbuf`, or `setvbuf` with a buffer argument that is not a null pointer constant, or the POSIX and GNU functions that put a stream over or buffer it in caller storage (`fmemopen`, `setbuffer`) or publish its own growing buffer through caller objects on a flush or close (`open_memstream`, `open_wmemstream`), or takes their address** (the same ruling's principle, rounds 121 and 124), so no stream buffer is program storage the race check sees; a completeness gap. **`Intake` also refuses a unit that forms an lvalue of type `FILE` or converts a `FILE *` to another object pointer type, `void *` included** (round 134), so no unit reads or writes a stream's control object, which is the runtime's (7.21.3p6); a completeness gap. **A stream a foreign component creates over storage a unit can reach** (`fmemopen` on a unit's buffer, say), or whose flush or close writes, through a destination installed in the stream, objects a unit can reach (a foreign `open_memstream` given a unit's size slot; the calling thread's `errno` is no such destination), is outside that premise, and so is one whose locking a foreign component turned off (`__fsetlocking`): a unit's stream call on it is `envBad` (`docs/TRUST.md`).
+  `docs/TRUST.md`. **`Intake` refuses a unit that calls `flockfile`, `ftrylockfile` or `funlockfile`, or a stdio function whose name ends in `_unlocked` (`getc_unlocked`, `putc_unlocked` and the like), or GNU `__fsetlocking`, which can turn a stream's locking off, or takes their address** (the 2026-12-17 narrowing ruling), a completeness gap. **`Intake` also refuses a unit that calls, or takes the address of, `fwide` or a wide-oriented stream function: `fgetwc`, `getwc`, `fgetws`, `fputwc`, `putwc`, `fputws`, `fwprintf`, `fwscanf`, `vfwprintf`, `vfwscanf`, `getwchar`, `putwchar`, `wprintf`, `wscanf`, `vwprintf`, `vwscanf` and `ungetwc`** (the round-136 ruling), so no unit sets or queries a stream's orientation (the pinned glibc's tracking differs from 7.21.2p4–5; `perror` keeps its orientation-dependent path, 2.2); a completeness gap; so every stream call a unit makes takes the stream's lock where the pinned glibc does (7.21.2p7–8), 2.2's `stream s` key with its exceptions (#422); `fflush(NULL)` takes the streams' keys one at a time, acquiring, flushing and releasing each (7.21.5.2p3). **`Intake` also refuses a unit that calls `setbuf`, or `setvbuf` with a buffer argument that is not a null pointer constant, or the POSIX and GNU functions that put a stream over or buffer it in caller storage (`fmemopen`, `setbuffer`) or publish its own growing buffer through caller objects on a flush or close (`open_memstream`, `open_wmemstream`), or takes their address** (the same ruling's principle, rounds 121 and 124), so no stream buffer is program storage the race check sees; a completeness gap. **`Intake` also refuses a unit that forms an lvalue of type `FILE` or converts a `FILE *` to another object pointer type, `void *` included** (round 134), so no unit reads or writes a stream's control object, which is the runtime's (7.21.3p6); a completeness gap. **A stream a foreign component creates over storage a unit can reach** (`fmemopen` on a unit's buffer, say), or whose flush or close writes, through a destination installed in the stream, objects a unit can reach (a foreign `open_memstream` given a unit's size slot; the calling thread's `errno` is no such destination), is outside that premise, and so is one whose locking a foreign component turned off (`__fsetlocking`): a unit's stream call on it is `envBad` (`docs/TRUST.md`).
   **A stream call's accesses to caller objects are not ordered by the
   key**: the string `fputs` or `puts` reads, `fread`'s buffer and the
   `int` of `%n` race as ordinary accesses with any access not otherwise
   ordered with the call, since the pinned glibc makes some of them
   outside the lock (`fputs` reads its string before it locks). A stream call's access to the calling thread's `errno` is one of them, its slot private or shared (2.3). They
-  carry the calling thread's clock at the call's entry, without the
-  key's acquire, and are recorded at the call's own exit, after its
-  release when it has one, so that release does not publish them; the
-  code after the call is ordered after them by program order. This is
+  are recorded when they occur, on the calling thread's clock without
+  the key's acquire, whose import takes effect at the call's exit, and
+  the key's release publishes the thread's clock at the call's entry, so
+  neither orders them; the code after the call is ordered after them by
+  program order. This is
   sound wherever glibc makes them, and which side of the lock each
   function's accesses fall on is not modelled. *Less defined than C17
   (7.21.2p7–8): blocking* #420 (`docs/C-SEMANTICS.md`'s less-defined
@@ -4497,7 +4498,9 @@ side.
 `ConcRefinesAt` and `ConcSafeAt` take no `Intake` hypothesis, as the
 sequential refinement does not: `LinkedFromSites` holds only of units
 `compile` accepted, and C6 puts 2.2's and 2.6's refusals in the
-`Intake` that `compile` decides;
+`Intake` that `compile` decides (the refusals the driver makes before
+elaboration, 2.6, are a driver premise of these statements, not
+established by them);
 `ConcNoStuckAt` takes it for the source's progress, as
 `NoStuckStatement` does.
 
@@ -4950,7 +4953,7 @@ execution only under these hypotheses, each stated in 3.1:
   overwrote while live, or a pending call's later phase on it, or one on
   a byte copy of one before an initialisation, #414; a race on a stream
   call's caller-object access that the stream's lock would order, #420; one whose race verdicts or atomic read eligibility a 7.21.2p8 edge from a call 2.2 lists as taking no lock would change, #422),
-  where C17 may define what the model makes `wrong`;
+  where C17 may define what the model makes `wrong`, or forbid a value the model lets an atomic read return;
 - no atomic history action in it, a foreign contract's included, has a
   span that is not exactly one C17 atomic object (a one-byte `__atomic_test_and_set_4` on an `_Atomic unsigned int` included; 5.1.2.4p7, p23, 6.5p6–7; 3.1);
 - it takes **no reset of 1.2.29**: the runtime's reset of a flag during
@@ -5101,7 +5104,7 @@ once, which the per-thread proofs plug into:
 
 1. **Thread-local semantics with sync events.** On both sides, define the
    semantics of one thread, in which every atomic operation, fence,
-   `spawn` and `threadEnd`, **every external call boundary** (`extCall`,
+   volatile access, `spawn` and `threadEnd`, **every external call boundary** (`extCall`,
    `extRet`, `callIn`, `retOut`, each `envStep` of a pending call, and
    each top-level `envTop` step of a thread with nothing pending (2.1),
    whose observable responses and terminal events must sit in the
@@ -5749,3 +5752,10 @@ wording is a line here; the implementing PR settles it in Lean.
 - Round 136, part 2 #9: §9's C4c row admits generated calls at the accepted recorded sites, not every call to the four generic symbols.
 - Round 136, part 2 #10: §11's negative site fixture calls the assembler alias with the helper's signature and asserts no generated site.
 - Round 136, part 2 #13: `docs/COMPLETENESS.md`'s `_unlocked` census names POSIX's four (`getc_unlocked`, `getchar_unlocked`, `putc_unlocked`, `putchar_unlocked`) and the glibc extensions as such.
+- C6: intake test plus mutant for the wide-stream refusal (2.6).
+- Round 137, part 1 #4: 2.1's and 2.4's displayed `spawn` constructor carries the optional reservation `r` that 2.2 and C2e give it.
+- Round 137, part 2 #8: 6.2's guard text credits `Open.LinkLoaded`'s existing `guardMin` width check; `Tso.PageMapped` adds only the page layout.
+- Round 137, part 2 #9: §3.1 supplies the replay and witness criteria; §6.2 enumerates the corollary's hypotheses.
+- Round 137, part 2 #10: the frontend's two-thread TLS and atomics fixtures: milestone 9's exit tests take the sequential portion, C6 the admitted-profile end-to-end run.
+- Round 137, part 2 #11: §11's two item 3s are named by repository (frontend #228; assembler building blocks), and §7.2's reference says which.
+- Round 137, part 2 #12: the #414 summaries in C17-PROFILE, 6.2 and §12 include the new object of an in-place `realloc`, as 2.2 and the C-SEMANTICS row do.
