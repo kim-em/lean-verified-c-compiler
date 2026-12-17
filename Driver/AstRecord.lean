@@ -323,13 +323,13 @@ def checkWith (rec : String) (obj : ByteArray) (exe version : String)
   let tag ← strField j ["config", "unitTag", "tag"]
   let some prof := profileOf? (← field j ["config", "profile"])
     | throw "the record's profile is not one this lean-cc compiles under"
-  let ob ← CUnit.compileProgram "the record's unit" tag prof q
-  let asm := ob.asm.print
-  ensure ((← strField j ["object", "asmSha256"]) == Sha256.hashString asm)
-    "the record's unit compiles to other assembly than the record names"
   -- The object's own unit record: the one compilation that made it.
   let [n] := notes | throw s!"the object carries {notes.length} lean-cc unit records, not one"
   let d ← UnitRecord.decode n
+  let ob ← CUnit.compileProgram "the record's unit" tag prof (CUnit.codeModelOf d.pie) q
+  let asm := ob.asm.print
+  ensure ((← strField j ["object", "asmSha256"]) == Sha256.hashString asm)
+    "the record's unit compiles to other assembly than the record names"
   ensure (d.tag == tag && d.hash == UnitRecord.hex16 (UnitRecord.fnv1a64 asm))
     "the object's unit record names another tag or assembly than the record's unit compiles to"
   -- The provenance the note also records: the source, the tag's path,

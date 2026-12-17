@@ -133,7 +133,7 @@ def compileToAsm (ref : IO.Ref Timing) (units : IO.Ref (Array Compiled)) (o : Op
     let tag := CUnit.uniqueTag ((← units.get).toList.map (·.obj.tag)) (← CUnit.canonical i.path)
     -- The object and its printed text, from one pure function
     -- (`CUnit.emitText`, `emitText_eq`): compiled and printed together.
-    match ← timed ref s!"compileUnit:{i.path}" (IO.lazyPure fun _ => CUnit.emitText i.path tag settings.profile p) with
+    match ← timed ref s!"compileUnit:{i.path}" (IO.lazyPure fun _ => CUnit.emitText i.path tag settings.profile (CUnit.codeModelOf o.pieLevel) p) with
     | .ok (obj, asm) =>
       let r := (← CUnit.recordOf i.path o tag asm).encode
       -- The intake and the assembly are kept only for an AST record.
@@ -387,7 +387,7 @@ def writeAstRecord (o : Options) (f : String) (us : Array Compiled) : IO Unit :=
   let exe ← AstRecord.executableSha256
   let src : AstRecord.Source := {
     version := versionString, executableSha256 := exe, intake := ik,
-    unitDocument := doc, opts := { unitTag := u.obj.tag, profile := u.profile },
+    unitDocument := doc, opts := { unitTag := u.obj.tag, profile := u.profile, codeModel := CUnit.codeModelOf o.pieLevel },
     tagPath := note.canonical, codegen := o.codegen, pieLevel := o.pieLevel,
     object := bytes, asm := u.asm, note }
   let text ← match AstRecord.encode src with

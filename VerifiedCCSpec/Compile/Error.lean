@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCCSpec.Frontend.Slice
 import VerifiedCCSpec.C.Profile
+import VerifiedAsm.Program.Basic
 
 /-!
 # Compilation errors and options
@@ -46,6 +47,12 @@ structure Opts where
   source semantics of the unit is the one of this profile
   (`Main.srcOf`). -/
   profile : C.Profile
+  /-- The code model the unit is compiled for (the asm library's
+  `CodeModel`: `-fno-pic`, `-fpie`/`-fPIE`, or `-fpic`/`-fPIC`;
+  docs/design/CODE-MODELS.md). Under `.pic`, each external function the
+  unit defines gets a local alias, and the unit's calls of it use the
+  alias (D1); the other models emit the same code. -/
+  codeModel : VerifiedAsm.CodeModel
   deriving Repr, Inhabited
 
 end VerifiedCC.Compile
