@@ -476,12 +476,15 @@ def relroMappedProblems : List Problem × List Problem :=
   | .ok (ps, L) => (ps, segmentProblems f L ++ roSegmentProblems f L ++ relroMapProblems f ++ dynamicProblems f L)
   | .error ps => (ps, [])
 
-/-- **A dropped range is refused when nothing else is** (`checkFile`,
-`checkFile_model`): with its RELRO page mapped by a writable segment and
+/-- **A dropped range is refused when the RELRO, segment and dynamic
+checks pass**: with its RELRO page mapped by a writable segment and
 `.text` by an executable one, the file passes the segment checks,
 `relroMapProblems` and `dynamicProblems`, and the only problem of the
-model `checkFile` builds is `relroDropped`, for the page our declaration
-of `y` reaches beyond `y`'s symbol. -/
+model `checkFile` builds (`modelFast`) is `relroDropped`, for the page
+our declaration of `y` reaches beyond `y`'s symbol. The fixture is no
+complete file (no `PT_DYNAMIC`: `Elf.File.toRawImage` would refuse it);
+`checkFile_model` carries the model's problems into `checkFile` for a
+file that it reads. -/
 theorem model_relro_only : True := by
   run_tac expectEq relroMappedProblems ([.relroDropped 0x404000 0x405000], [])
   trivial

@@ -857,6 +857,15 @@ theorem relro_other_foreign_dropped : errors (link [unitA, libcD, { libc with
       pieces := [opaquePiece .data 0x403900 4 [("mark", 0)]], defs := [{ name := "mark", func := false, size := 4 }] }] envRetL) = [] := by
   refine ⟨?_, ?_⟩ <;> decide +kernel
 
+/-- An object our unit may modify that ends exactly at the range's start,
+or starts exactly at its end, does not drop it. -/
+theorem relro_writable_endpoints_kept :
+    relroOf (link [unitW [("table", 4)], { libcD with relro := [(0x403804, 0x403c00)] }] envRetL) =
+        [(0x403804, 0x403c00)] ∧
+      relroOf (link [unitW [("table", 4)], { libcD with relro := [(0x403400, 0x403800)] }] envRetL) =
+        [(0x403400, 0x403800)] := by
+  refine ⟨?_, ?_⟩ <;> decide +kernel
+
 /-- An object our unit may modify of size 0 inside the range (no byte of
 it there) does not drop it. -/
 theorem relro_empty_writable_kept :

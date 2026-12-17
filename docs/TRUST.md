@@ -1071,7 +1071,10 @@ its boundary assumes of the other code in the process:
   compares the file's nonempty ranges with the link's `Linked.relro`
   (`Problem.relroDropped`). So a checked image drops no range, and the
   model and the process agree on the checked file's `PT_GNU_RELRO`
-  pages (the coordinator's ruling on PIC PR 2), for the operations the
+  pages (the coordinator's ruling on PIC PR 2), in a run that keeps
+  them protected (the model fixes them read-only for the whole run; a
+  foreign `mprotect` or remapping of a private RELRO page later is
+  outside it, a platform assumption C17 does not give), for the operations the
   model checks against read-only data: our units' stores
   (`X64.Image.perms`) and the environment's allocations
   (`Open.Ops.alloc`). An environment write (`Open.Ops.write`) needs only

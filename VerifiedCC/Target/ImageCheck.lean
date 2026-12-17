@@ -270,8 +270,10 @@ inductive Problem where
   | relroMultiple (n : Nat)
   /-- The file's nonempty `PT_GNU_RELRO` range `[lo, hi)`, which the
   dynamic loader makes read-only, is not in the model's `Linked.relro`:
-  `Link.link` dropped it (`Linked.relroKept`), so the model would leave
-  pages writable that the process protects (`modelWith`). -/
+  `Link.link` dropped it (`Linked.relroKept`), so the model may leave
+  pages writable that the process protects (`modelWith`; it need not,
+  when the `.rodata` hull covers them, but the range is refused all the
+  same). -/
   | relroDropped (lo hi : Nat)
   deriving Repr, BEq
 
