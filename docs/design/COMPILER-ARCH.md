@@ -463,12 +463,18 @@ the target of its simulation).
   their width (signed overflow is undefined in `Cfg`, so the wrapping
   machine operation refines it), division as `Mx.div` (undefined cases
   of `Cfg` are where the hardware faults), shifts as `Mx.shift` (the
-  hardware masks; in range wherever `Cfg` is defined), comparisons and
-  branches fused with their test, conversions as `movx`/`mov`, pointer
+  hardware masks; in range wherever `Cfg` is defined), comparisons as
+  `setcc` (the compare and its test in one instruction), branches as
+  `br .ne` on the condition's value against zero (a comparison
+  condition is first materialised by `setcc`: compare and branch are not
+  fused), conversions as `movx`/`mov`, pointer
   operations as integer ones, slot addresses as `lea` of `Base.slot`,
   symbol addresses as `lea` of `Base.sym`, `alloc`/`free` as nothing,
-  calls as `Mx.call`. Total by exhaustive matching; milestone 7 turned
-  these tiles into the baseline rules of the rule DSL. Exhaustive
+  calls as `Mx.call`. Total by exhaustive matching (every signature has
+  a case, a placeholder for a refused one); milestone 7 turned these
+  tiles into the baseline rules of the rule DSL. Tiling terminates by a
+  separate proof: `Select.selExpr` is well-founded on `sizeOf e`, as a
+  matched hole binds a smaller expression (`Pick.hole_lt`). Exhaustive
   matching makes the selector total but is not the coverage check: that
   is `Backend/X64/RulesTests.lean`, where `sigs_complete_expr`,
   `sigs_complete_instr`, `sigs_complete_inst` and `sigs_complete_term`

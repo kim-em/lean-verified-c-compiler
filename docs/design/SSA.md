@@ -122,7 +122,11 @@ name the PR that proved it (*proved, PR n*).
   does not rename them (3.4), and selection maps each to one register,
   so a function with a floating temporary defined twice (floating
   loads and stores pass selection's checks; `SsaTests.floatTwice`)
-  reaches the allocator outside machine SSA. Chordality and the
+  reaches the allocator outside machine SSA. Only a `Cfg` unit given to
+  the back end directly can do so today: the C pipeline refuses every
+  floating value at the intake and its lowering has floats off
+  (`Compile/Lower.lean`, `styOf?`), so compiled C has no floating
+  temporary until the floats slice turns them on. Chordality and the
   colouring's optimality then do not apply to it; the allocator's
   refinement proof (A3) does not need SSA.
 * **S4. Destruction comes after allocation, on `Mx`.** The copies an
