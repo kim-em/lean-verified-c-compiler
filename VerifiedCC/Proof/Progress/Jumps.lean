@@ -392,7 +392,7 @@ theorem JInv.step (hU : Units L) {log : List Event} {s s' : State} {l : Option E
   | retMissingUB => trivial
   | initV => exact ⟨jumps_null, hj.2.1, hj.2.2⟩
   | initVol => exact ⟨jumps_null, hj.2.1, JF.recordEv hj.2.2 _⟩
-  | initVolUB => trivial
+  | initVolUB | initVolCplxUB => trivial
   | initIndet | initNullptr | pragmaS => exact ⟨jumps_null, hj.2.1, hj.2.2⟩
   | retNoreturnUB | initNullptrUB | extRetNoreturnUB => trivial
   | initUB => trivial

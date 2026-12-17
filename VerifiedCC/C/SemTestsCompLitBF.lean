@@ -369,8 +369,8 @@ before it (here a settled read of `i`) and adds the value's (the write
 of `i++`, which stays unsettled, so it still conflicts with an
 unsequenced read of `i` beside the literal, 6.5p2), and its write adds
 the field's. -/
-def fpI : Footprint := [⟨false, 1, 0, 4, true, false, false⟩]
-def fpInc : Footprint := [⟨false, 1, 0, 4, false, false, false⟩, ⟨true, 1, 0, 4, false, false, false⟩]
+def fpI : Footprint := [⟨false, 1, 0, 4, true, false, false, .plain⟩]
+def fpInc : Footprint := [⟨false, 1, 0, 4, false, false, false, .plain⟩, ⟨true, 1, 0, 4, false, false, false, .plain⟩]
 
 theorem lit_bf_store_keeps_fp :
     Red (XV bfsTy) (.seqd (litN ⟨[.store #[.member 5 0] one]⟩) bfsTy fpI (.val (.int 0) fpInc)) (memB [])
@@ -616,8 +616,8 @@ checks the footprint alone, since with the earlier contents intact
 *Character accesses to a bit-field's bytes*). A read of the field does
 conflict (`lit_bf_reeval_alias_ub`). -/
 theorem lit_bf_full_byte_char_defined :
-    ¬ Conflict (bfInitFoot bfF32 0 0) [⟨false, 0, 0, 1, false, false, true⟩] ∧
-      ¬ Conflict (bfInitFoot bfA 0 0) [⟨false, 0, 0, 1, false, false, true⟩] ∧
+    ¬ Conflict (bfInitFoot bfF32 0 0) [⟨false, 0, 0, 1, false, false, true, .plain⟩] ∧
+      ¬ Conflict (bfInitFoot bfA 0 0) [⟨false, 0, 0, 1, false, false, true, .plain⟩] ∧
       Conflict (bfInitFoot bfF32 0 0) (bfFoot bfF32 false 0 0) := by
   decide
 
@@ -758,9 +758,9 @@ read of any of its bytes does not conflict with its initialisation
 theorem lit_bf_mixed_bytes :
     (List.range 4).map (stepsCover T #[fComp, gComp, hComp, mComp] (.mk (.composite 3) {} none)
         [.store #[.member 3 0] one]) = [false, true, false, false] ∧
-      ¬ Conflict (bfInitFoot bfM 0 0) [⟨false, 0, 1, 1, false, false, true⟩] ∧
-      ¬ Conflict (bfInitFoot bfM 0 0) [⟨false, 0, 0, 1, false, false, true⟩] ∧
-      ¬ Conflict (bfInitFoot bfM 0 0) [⟨false, 0, 2, 1, false, false, true⟩] := by
+      ¬ Conflict (bfInitFoot bfM 0 0) [⟨false, 0, 1, 1, false, false, true, .plain⟩] ∧
+      ¬ Conflict (bfInitFoot bfM 0 0) [⟨false, 0, 0, 1, false, false, true, .plain⟩] ∧
+      ¬ Conflict (bfInitFoot bfM 0 0) [⟨false, 0, 2, 1, false, false, true, .plain⟩] := by
   decide
 
 /-- **On a re-evaluation, a read of the field through the earlier

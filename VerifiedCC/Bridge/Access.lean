@@ -152,6 +152,13 @@ theorem wholePtr_eq {xs : List AByte} {q : Ptr} (h : Mem.wholePtr xs = some q) :
     · cases h
   · cases h
 
+/-- A complex part's bytes read back from the bytes of the value (the
+parts of `C.cplxOfBytes`). -/
+theorem bytesOfInt_part {n : Nat} {xs : List (BitVec 8)} (h : xs.length = n) :
+    C.bytesOfInt n (BitVec.ofNat (8 * n) (C.natOfBytes xs)).toNat = xs := by
+  rw [bytesOfInt_eq, BitVec.ofInt_natCast, BitVec.ofNat_toNat, BitVec.setWidth_eq]
+  exact bytesOf_ofBytes h
+
 /-- Related bytes and the flat word they spell. -/
 theorem mixed_rel {xs : List AByte} {ws : List (BitVec 8)} {n : Nat} (hx : xs.length = n) (hw : ws.length = n)
     (hr : ∀ i (hi : i < n), ByteRel ta m (xs[i]'(hx ▸ hi)) (ws[i]'(hw ▸ hi))) :
@@ -252,6 +259,12 @@ theorem decode (hI : MemInv ta m f) {c : Chunk} (hcb : c ≠ .bool) {b : BlockId
         refine ⟨m₁, C.fltOfBytes g ints, .flt (hef₂ hc hcf) hib, hI₁, hle₁, Keeps.ofGrow hg₁, ?_⟩
         cases g <;> simp only [ValRel, C.fltOfBytes, ofBytes, Chunk.size, FFmt.bytes] <;>
           apply BitVec.eq_of_toNat_eq <;> simp
+      | cplx g =>
+        refine ⟨m₁, C.cplxOfBytes g ints, .cplx (hef₂ hc hcf) hib, hI₁, hle₁, Keeps.ofGrow hg₁, ?_⟩
+        have hl' : ints.length = 2 * g.bytes := hl
+        cases g <;> simp only [ValRel, C.cplxOfBytes] <;> congr 1 <;>
+          rw [bytesOfInt_part (by simp [hl', FFmt.bytes]), bytesOfInt_part (by simp [hl', FFmt.bytes]),
+            List.take_append_drop]
       | int n s =>
         refine ⟨m₁, .int (intOfBytes s ints), .int (hef₂ hc hcf) hib, hI₁, hle₁, Keeps.ofGrow hg₁, ?_⟩
         show ofBytes (8 * n) ints = BitVec.ofInt (8 * n) (intOfBytes s ints)
@@ -322,6 +335,7 @@ theorem encode_rel {c : Chunk} (hcb : c ≠ .bool) {v : Val} {w : BitVec (8 * c.
     | ptr => simp [Mem.encode] at h
     | fnPtr => simp [Mem.encode] at h
     | flt g => cases g <;> simp [Mem.encode] at h
+    | cplx g => cases g <;> simp [Mem.encode] at h
     | int n s =>
       simp only [Mem.encode, Option.some.injEq] at h; subst h
       exact ⟨by simp [C.bytesOfInt, Chunk.size], fun i hi => by
@@ -367,6 +381,26 @@ theorem encode_rel {c : Chunk} (hcb : c ≠ .bool) {v : Val} {w : BitVec (8 * c.
     exact ⟨by simp [C.bytesOfInt, Chunk.size, FFmt.bytes], fun i hi => by
       simp only [List.getElem_map, ByteRel]
       rfl⟩
+  | c32 x y =>
+    cases c <;> (try cases ‹FFmt›) <;> simp only [Mem.encode, reduceCtorEq, Option.some.injEq] at h
+    subst h
+    have hlen : (C.bytesOfInt 4 x.toNat ++ C.bytesOfInt 4 y.toNat).length = (Chunk.cplx .f32).size := by
+      simp [C.bytesOfInt, Chunk.size, FFmt.bytes]
+    have hv' : w = ofBytes (8 * (Chunk.cplx .f32).size) (C.bytesOfInt 4 x.toNat ++ C.bytesOfInt 4 y.toNat) := hv
+    subst hv'
+    refine ⟨by simpa using hlen, fun i hi => ?_⟩
+    simp only [List.getElem_map, ByteRel]
+    exact List.getElem_of_eq (bytesOf_ofBytes hlen) _
+  | c64 x y =>
+    cases c <;> (try cases ‹FFmt›) <;> simp only [Mem.encode, reduceCtorEq, Option.some.injEq] at h
+    subst h
+    have hlen : (C.bytesOfInt 8 x.toNat ++ C.bytesOfInt 8 y.toNat).length = (Chunk.cplx .f64).size := by
+      simp [C.bytesOfInt, Chunk.size, FFmt.bytes]
+    have hv' : w = ofBytes (8 * (Chunk.cplx .f64).size) (C.bytesOfInt 8 x.toNat ++ C.bytesOfInt 8 y.toNat) := hv
+    subst hv'
+    refine ⟨by simpa using hlen, fun i hi => ?_⟩
+    simp only [List.getElem_map, ByteRel]
+    exact List.getElem_of_eq (bytesOf_ofBytes hlen) _
   | agg _ => exact hv.elim
 
 namespace MemInv

@@ -321,8 +321,8 @@ def loadR (o : MemOrder) (fp : Footprint := []) (t : QualType := aIntTy) : RExpr
 operand's accesses are settled, the load is not in the footprint. Every
 load order is allowed, `consume` labelled `acquire`. -/
 theorem load_reads :
-    AtomicStep ctxA (loadR .seqCst [⟨true, 3, 0, 4, false, false, false⟩]) (aMem 5 0)
-      (.access .seqCst 0 0 4 (some (.int 5)) none) (.val (.int 5) [⟨true, 3, 0, 4, true, true, false⟩]) (aMem 5 0) ∧
+    AtomicStep ctxA (loadR .seqCst [⟨true, 3, 0, 4, false, false, false, .plain⟩]) (aMem 5 0)
+      (.access .seqCst 0 0 4 (some (.int 5)) none) (.val (.int 5) [⟨true, 3, 0, 4, true, true, false, .plain⟩]) (aMem 5 0) ∧
     AtomicStep ctxA (loadR .relaxed) (aMem 5 0) (.access .relaxed 0 0 4 (some (.int 5)) none) (.val (.int 5) []) (aMem 5 0) ∧
     AtomicStep ctxA (loadR .acquire) (aMem 5 0) (.access .acquire 0 0 4 (some (.int 5)) none) (.val (.int 5) []) (aMem 5 0) ∧
     AtomicStep ctxA (loadR .consume) (aMem 5 0) (.access .acquire 0 0 4 (some (.int 5)) none) (.val (.int 5) []) (aMem 5 0) :=
@@ -377,8 +377,8 @@ operands' accesses are settled. -/
 theorem store_writes :
     AtomicStep ctxA (storeR .release 7) (aMem 5 0) (.access .release 0 0 4 none (some (.int 7)))
       (.val .void []) (stored (aMem 5 0) 0 (cell 5) 7) ∧
-    AtomicStep ctxA (storeR .seqCst 7 [] [⟨false, 3, 0, 4, false, false, false⟩] intTy) (aMem 5 0)
-      (.access .seqCst 0 0 4 none (some (.int 7))) (.val (.int 7) [⟨false, 3, 0, 4, true, true, false⟩]) (stored (aMem 5 0) 0 (cell 5) 7) ∧
+    AtomicStep ctxA (storeR .seqCst 7 [] [⟨false, 3, 0, 4, false, false, false, .plain⟩] intTy) (aMem 5 0)
+      (.access .seqCst 0 0 4 none (some (.int 7))) (.val (.int 7) [⟨false, 3, 0, 4, true, true, false, .plain⟩]) (stored (aMem 5 0) 0 (cell 5) 7) ∧
     (stored (aMem 5 0) 0 (cell 5) 7).blocks 0 = some (cell 7) :=
   ⟨.store rfl acc_aInt (noConflict_nil_right _) (storeCell rfl 7),
    .store rfl acc_aInt (by rintro (_ | _ | i) (_ | _ | j) a b hne hi hj ⟨x, hx, y, hy, -⟩ <;> simp_all)
@@ -405,12 +405,12 @@ theorem store_readonly_ub :
 access to it in the other is undefined (6.5p2), as for a call's
 arguments. -/
 theorem store_conflict_ub :
-    ¬ ∃ acc r m', AtomicStep ctxA (storeR .seqCst 7 [⟨true, 1, 0, 4, false, false, false⟩] [⟨false, 1, 0, 4, false, false, false⟩]) (aMem 5 0) acc r m' := by
+    ¬ ∃ acc r m', AtomicStep ctxA (storeR .seqCst 7 [⟨true, 1, 0, 4, false, false, false, .plain⟩] [⟨false, 1, 0, 4, false, false, false, .plain⟩]) (aMem 5 0) acc r m' := by
   rintro ⟨_, _, _, h⟩
   cases h with
   | store _ _ hnc =>
     exact hnc 0 1 _ _ (by decide) rfl rfl ⟨_, List.mem_singleton_self _, _, List.mem_singleton_self _,
-      ⟨rfl, .inl ⟨rfl, rfl⟩⟩, .inl rfl⟩
+      ⟨rfl, .inl ⟨rfl, rfl, Iff.rfl⟩⟩, .inl rfl⟩
 
 /-! ### Exchange -/
 
@@ -541,6 +541,7 @@ theorem rmw_signed_overflow_ub :
             | fltToFlt _ hs => cases hs
             | wideToFlt _ _ _ hd => cases hd
             | fltToWide _ hs => cases hs
+            | intToCplx _ _ _ h | wideToCplx _ _ _ h | fltToCplx _ h | cplxToCplx _ h | cplxToFlt _ h | cplxToInt _ h | cplxToWide _ h => cases h
           | farith hk => cases hk
         | indet _ _ _ hi => rw [hbytes] at hi; cases hi
 
@@ -591,7 +592,7 @@ theorem rmw_indet_ub :
         | indet =>
           cases hn' with
           | arith hc => cases hc with
-            | fltToInt _ hs => cases hs | fltToFlt _ hs => cases hs | fltToWide _ hs => cases hs
+            | fltToInt _ hs => cases hs | fltToFlt _ hs => cases hs | fltToWide _ hs => cases hs | fltToCplx _ h => cases h | cplxToCplx _ h => cases h | cplxToFlt _ h => cases h | cplxToInt _ h => cases h | cplxToWide _ h => cases h
           | farith hk => cases hk
 
 /-- An `_Atomic(int *)` object `q` (block 2) holding `&a[o]`. -/
@@ -1199,6 +1200,7 @@ theorem rmw_one_no_ubsome :
     | fltToFlt _ hs => cases hs
     | wideToFlt _ hs hw => cases hs; exact absurd hw (by decide)
     | fltToWide _ hs => cases hs
+    | intToCplx _ _ _ h | wideToCplx _ _ _ h | fltToCplx _ h | cplxToCplx _ h | cplxToFlt _ h | cplxToInt _ h | cplxToWide _ h => cases h
 
 /-- The comparison of a compare-exchange on a floating object is by bit
 pattern (7.17.7.4p4's `memcmp`): `-0.0` is not `+0.0`, and a NaN is
@@ -1324,7 +1326,7 @@ theorem abload_no_step : ¬ ∃ acc r' m', AtomicStep ctxA abload (SemTestsVolat
         exact absurd hv (by decide)
       | flt => cases hk
       | indet _ _ he hi => rw [SemTestsVolatile.bmem_byte _ _ he] at hi; cases hi
-      | ptrWhole | ptrInts | ptrIndet | int | fnWhole | fnInts | fnIndet => cases hk
+      | ptrWhole | ptrInts | ptrIndet | int | fnWhole | fnInts | fnIndet | cplx => cases hk
 
 theorem atomic_placement_ub (E : EnvSpec) (log : List Event) (k : Cont) :
     Step L2 E log (.expr abload .discard k actA [] SemTestsVolatile.bmem) none .wrong :=
@@ -1359,7 +1361,7 @@ theorem avbload_no_step :
           exact absurd hv (by decide)
         | flt => cases hk
         | indet _ _ he hi => rw [SemTestsVolatile.bmem_byte _ _ he] at hi; cases hi
-        | ptrWhole | ptrInts | ptrIndet | int | fnWhole | fnInts | fnIndet => cases hk
+        | ptrWhole | ptrInts | ptrIndet | int | fnWhole | fnInts | fnIndet | cplx => cases hk
 
 /-- **A volatile atomic load may be undefined in another placement**
 (`Step.atomicVolUB`, with `Mem.RevealMore`): the `volatile _Atomic

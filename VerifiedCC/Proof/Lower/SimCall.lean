@@ -207,7 +207,8 @@ theorem call_reach (hS : Setting ps us) {i dst f sig args K a' stk' m' e c k a s
       (Progress.not_vaCallOut fun hd => by obtain ⟨_, _, _, _, _, hok, _⟩ := def_facts hS hd; exact hok.variadic)
       ⟨Or.inl ⟨Progress.aggsLaidOut_args (Progress.argList_notComp hal),
           Progress.extVarAggs_args (Progress.argList_notComp hal),
-          Progress.intVolAgg_none (Progress.units_paramsNotComp hS.units)⟩,
+          Progress.intVolAgg_none (Progress.units_paramsNotComp hS.units),
+          Progress.intAtomicCplx_none (Progress.units_paramsNotAtomicCplx hS.units)⟩,
         Progress.intEnumCall_none (Progress.units_paramsNotEnum hS.units)⟩
       (valsOf_done_kids hvals) hC hrmw,
       by simp⟩), .inl trivial⟩

@@ -121,7 +121,7 @@ exposed or shared, so nothing else may have changed it): `v` holding 7
 reads 7, the event has the address 20 (the block's 16 plus the offset
 4) and the 32-bit value 7, and the object's bytes are unchanged. -/
 theorem vol_read_stored_value :
-    VolStep L vload (mem 8 seven) (.vol false 20 (.mk 32 7)) (.val (.int 7) [⟨false, 0, 4, 4, false, false, false⟩]) (mem 8 seven) :=
+    VolStep L vload (mem 8 seven) (.vol false 20 (.mk 32 7)) (.val (.int 7) [⟨false, 0, 4, 4, false, false, false, .plain⟩]) (mem 8 seven) :=
   .load (c := .int 4 true) (al := 4) (b := 0) (off := 4) (base := 16) rfl rfl
     (.mk (resolve4 (Nat.le_refl _)) rfl decode7) (by simp [WriteClash]) (reveal16 (off := 4)) (.int rfl)
 
@@ -193,7 +193,7 @@ the pointer to `x` it holds, though `x` was never exposed (a read is not
 an integer-to-pointer conversion), and `*p` then loads `x`. The event has
 `x`'s address, 32, as its value (`VolAbi`). -/
 theorem vol_read_ptr_provenance :
-    ∃ m', VolStep L pload memP (.vol false 16 (.mk 64 32)) (.val (.ptr (.blk 1 0)) [⟨false, 0, 0, 8, false, false, false⟩]) m' ∧
+    ∃ m', VolStep L pload memP (.vol false 16 (.mk 64 32)) (.val (.ptr (.blk 1 0)) [⟨false, 0, 0, 8, false, false, false, .plain⟩]) m' ∧
       ∃ m'' v, m'.Load (.int 4 true) 4 (.blk 1 0) 1 0 m'' v := by
   refine ⟨_, .load (c := .ptr) (al := 8) (b := 0) (off := 0) (base := 16) rfl rfl
     (.mk (.blk rfl rfl rfl (by decide) (aligned0 rfl rfl (by decide))) rfl (.ptrWhole (by decide))) (by simp [WriteClash])
@@ -215,7 +215,7 @@ def vdblTy : QualType := .mk (.float .double) { volatile := true } none
 def vdload : RExpr := .op (.conv .lvalue (lv vdblTy) false false) dblTy [.loc (.blk 0 0) []]
 
 theorem vol_read_double :
-    VolStep L vdload (mem 8 nanD) (.vol false 16 (.mk 64 nanPat)) (.val (.f64 nanPat) [⟨false, 0, 0, 8, false, false, false⟩])
+    VolStep L vdload (mem 8 nanD) (.vol false 16 (.mk 64 nanPat)) (.val (.f64 nanPat) [⟨false, 0, 0, 8, false, false, false, .plain⟩])
       (mem 8 nanD) := by
   have hb : Mem.getBytes (blk 8 nanD) 0 8 = nanBytes.map .int := rfl
   have hv : fltOfBytes .f64 nanBytes = .f64 nanPat := by decide
@@ -293,7 +293,7 @@ theorem private_load_ptr {m m' : Mem} {al : Nat} {p : Ptr} {b off v} (h : Privat
     | ptrWhole => exact hc
     | ptrInts _ hr => intro b' bk' h'; exact private_revealFrags hc hr b' bk' h'
     | ptrIndet _ hr => exact private_revealFrags hc hr
-    | int | bool | flt | fnWhole | fnInts | fnIndet => cases hk
+    | int | bool | flt | cplx | fnWhole | fnInts | fnIndet => cases hk
     | indet hne => exact absurd hk.symm hne
 
 theorem private_store {m m' : Mem} {c : Chunk} {al : Nat} {p : Ptr} {v : Val} {b off} (h : Private m)
@@ -355,7 +355,7 @@ theorem vol_ptr_store_private (ev : Event) (r' : RExpr) (m' : Mem) (h : VolStep 
 
 /-- The volatile store `p = &x` has the event with `x`'s address. -/
 theorem vol_ptr_store_event : ∃ m', VolStep L pstore memP (.vol true 16 (.mk 64 32))
-    (.val (.ptr (.blk 1 0)) [⟨true, 0, 0, 8, false, false, false⟩]) m' := by
+    (.val (.ptr (.blk 1 0)) [⟨true, 0, 0, 8, false, false, false, .plain⟩]) m' := by
   refine ⟨_, .store (c := .ptr) (al := 8) (b := 0) (off := 0) (base := 16) rfl rfl ?_
     (.mk (.blk rfl rfl rfl (by decide) (aligned0 rfl rfl (by decide))) rfl rfl rfl) ?_ (.known rfl rfl rfl)
     (.ptr ⟨_, rfl, rfl⟩ (.blk (.known rfl rfl rfl)) rfl)⟩
@@ -501,7 +501,7 @@ theorem vol_bool_no_step : ¬ ∃ ev r' m', VolStep L vbload (bmemAt 0x1002) ev 
         rw [bmem_byte _ _ he] at hi
         cases hi
         exact absurd hv (by decide)
-      | flt => cases hk
+      | flt | cplx => cases hk
       | indet _ _ he hi => rw [bmem_byte _ _ he] at hi; cases hi
       | ptrWhole | ptrInts | ptrIndet | int | fnWhole | fnInts | fnIndet => cases hk
 
@@ -509,7 +509,8 @@ theorem vol_bool_no_step : ¬ ∃ ev r' m', VolStep L vbload (bmemAt 0x1002) ev 
 block 1 at `0x1002`). -/
 theorem vol_bool_placement_ub (E : EnvSpec) (log : List Event) (a : Act) (k : Cont) :
     Step L E log (.expr vbload .discard k a [] bmem) none .wrong :=
-  .volUB (r' := .hole []) (e' := .hole []) .here ⟨rfl, rfl⟩
+  .volUB (r' := .hole []) (e' := .hole []) .here
+    (by refine ⟨rfl, ?_⟩; first | exact ⟨rfl, id⟩ | rfl)
     (.step (bmem_reveal 0x1002 (by decide) (by decide)) .refl) vol_bool_no_step
 
 /-! ### Stores -/
@@ -518,7 +519,7 @@ theorem vol_bool_placement_ub (E : EnvSpec) (log : List Event) (a : Act) (k : Co
 `v = 5` at offset 4 has the event `(write, 20, 5)`, and the object then
 holds 5 there. -/
 theorem vol_store_event :
-    ∃ m', VolStep L (vstore (.int 5) []) (mem) (.vol true 20 (.mk 32 5)) (.val (.int 5) [⟨true, 0, 4, 4, false, false, false⟩]) m' ∧
+    ∃ m', VolStep L (vstore (.int 5) []) (mem) (.vol true 20 (.mk 32 5)) (.val (.int 5) [⟨true, 0, 4, 4, false, false, false, .plain⟩]) m' ∧
       ∀ blk', m'.blocks 0 = some blk' → Mem.getBytes blk' 4 4 = [.int 5, .int 0, .int 0, .int 0] := by
   refine ⟨_, .store (c := .int 4 true) (al := 4) (b := 0) (off := 4) (base := 16) rfl rfl ?_
     (.mk (resolve4 (Nat.le_refl _)) rfl rfl rfl) ?_ (.known rfl rfl rfl) (.int rfl), ?_⟩
@@ -562,7 +563,7 @@ theorem consistent16 : (mem).Consistent (fun _ => 16) := by
 1 has no step (`Mem.Load`, `Mem.Resolve`), and the redex is a volatile
 access, so `Step.volUB` makes it undefined. -/
 theorem vol_misaligned_ub : VolRedex T vload1 ∧ ¬ ∃ ev r' m', VolStep L vload1 (mem) ev r' m' := by
-  refine ⟨⟨rfl, rfl⟩, ?_⟩
+  refine ⟨(by refine ⟨rfl, ?_⟩; first | exact ⟨rfl, id⟩ | rfl), ?_⟩
   rintro ⟨ev, r', m', h⟩
   cases h with
   | load _ hacc hl =>
@@ -586,7 +587,7 @@ theorem vol_store_indet_ub (ev : Event) (r' : RExpr) (m' : Mem) : ¬ VolStep L (
 effect (C11 6.5.16p3 sequences only the operands' value computations
 before it; 6.5p2, `WriteClash`). -/
 theorem vol_store_clash_ub (ev : Event) (r' : RExpr) (m' : Mem) :
-    ¬ VolStep L (vstore (.int 1) [⟨true, 0, 4, 4, false, false, false⟩]) (mem) ev r' m' := by
+    ¬ VolStep L (vstore (.int 1) [⟨true, 0, 4, 4, false, false, false, .plain⟩]) (mem) ev r' m' := by
   intro h
   cases h with
   | store _ hacc _ hs hcl =>
@@ -643,7 +644,7 @@ theorem vol_step_event (E : EnvSpec) (log : List Event) (a : Act) (k : Cont) (f 
     (rt : QualType) (e : RExpr) (c : ExprCont) (k' : Cont) (a' : Act) :
     Step L E log (.expr vload .discard k a [.pending f args [] rt e c k' a'] (mem 8 seven))
       (some (.vol false 20 (.mk 32 7)))
-      (.expr (.val (.int 7) [⟨false, 0, 4, 4, false, false, false⟩]) .discard k a
+      (.expr (.val (.int 7) [⟨false, 0, 4, 4, false, false, false, .plain⟩]) .discard k a
         [.pending f args [.vol false 20 (.mk 32 7)] rt e c k' a'] (mem 8 seven)) :=
   .vol (noConflict_le1 _ (by decide)) .here vol_read_stored_value
 
@@ -655,7 +656,7 @@ theorem vol_step_event_internal (E : EnvSpec) (log : List Event) (a : Act) (k : 
     (rt : QualType) (e : RExpr) (c : ExprCont) (k' : Cont) (a' : Act) :
     Step L E log (.expr vload .discard k a [.internal e₀ c₀ k₀ a₀, .pending f args [] rt e c k' a'] (mem 8 seven))
       (some (.vol false 20 (.mk 32 7)))
-      (.expr (.val (.int 7) [⟨false, 0, 4, 4, false, false, false⟩]) .discard k a
+      (.expr (.val (.int 7) [⟨false, 0, 4, 4, false, false, false, .plain⟩]) .discard k a
         [.internal e₀ c₀ k₀ a₀, .pending f args [.vol false 20 (.mk 32 7)] rt e c k' a'] (mem 8 seven)) :=
   .vol (noConflict_le1 _ (by decide)) .here vol_read_stored_value
 
@@ -669,7 +670,7 @@ theorem vol_step_event_nearest (E : EnvSpec) (log : List Event) (a : Act) (k : C
     Step L E log (.expr vload .discard k a
         [.internal e₀ c₀ k₀ a₀, .pending f args [] rt e c k' a', .pending g args' hist rt' e' c' k'' a''] (mem 8 seven))
       (some (.vol false 20 (.mk 32 7)))
-      (.expr (.val (.int 7) [⟨false, 0, 4, 4, false, false, false⟩]) .discard k a
+      (.expr (.val (.int 7) [⟨false, 0, 4, 4, false, false, false, .plain⟩]) .discard k a
         [.internal e₀ c₀ k₀ a₀, .pending f args [.vol false 20 (.mk 32 7)] rt e c k' a',
           .pending g args' hist rt' e' c' k'' a''] (mem 8 seven)) :=
   .vol (noConflict_le1 _ (by decide)) .here vol_read_stored_value
@@ -686,7 +687,7 @@ theorem vol_misaligned_step_ub (E : EnvSpec) (log : List Event) (a : Act) (k : C
 def twoE : Ast.Expr := .mk (.intConst 2) intTy .rvalue default
 def commaN : ExprNode := .comma (rv intTy) twoE
 def assignN : ExprNode := .assign (lv vintTy) (rv intTy)
-def wr : Touch := ⟨true, 0, 4, 4, false, false, false⟩
+def wr : Touch := ⟨true, 0, 4, 4, false, false, false, .plain⟩
 
 def cE0 : RExpr := .op assignN intTy [.loc (.blk 0 4) [], .op commaN intTy [vstore (.int 1) []]]
 def cE1 : RExpr := .op assignN intTy [.loc (.blk 0 4) [], .op commaN intTy [.val (.int 1) [wr]]]
@@ -758,14 +759,20 @@ theorem vol_init_not_silent (E : EnvSpec) (log : List Event) (a : Act) (k : Cont
 
 def arrTy : QualType := .mk (.array vintTy (.fixed 2)) {} none
 
+/-- Closes each premise of `Step.initZeroVol` for the tests below, by
+premise rather than by position, so that a mutant adding or removing a
+premise still fails in the test that names it. -/
+macro "zeroVol_tac" : tactic =>
+  `(tactic| first | rfl | exact id | decide | exact .known rfl rfl rfl | exact fun h => by cases h)
+
+
 /-- **The zero initialisation of an element of a volatile array is a
 volatile write of zero** (`Step.initZeroVol`): `volatile int a[2] = {x};`
 writes `a[1]`, at 20, with its event. -/
 theorem vol_zero_event (E : EnvSpec) (log : List Event) (a : Act) (k : Cont) :
     ∃ m', Step L E log (.stmt .null (.initRest 0 arrTy [.zero #[.element 1]] k) a [] (mem 8 fun _ => .undef))
       (some (.vol true 20 (.mk 32 0))) (.stmt .null (.initRest 0 arrTy [] k) a [] m') :=
-  ⟨_, .initZeroVol (base := 16) (off := 4) rfl rfl rfl rfl rfl (by decide) rfl
-    (.known rfl rfl rfl) (fun h => by cases h)⟩
+  ⟨_, (by apply Step.initZeroVol (base := 16) (off := 4) <;> zeroVol_tac)⟩
 
 /-- **Nor is it silent** (`Step.initZero` asks a type with no volatile
 part, `Step.initZeroSplit` an array). -/
@@ -806,10 +813,8 @@ theorem vol_zero_all_events (E : EnvSpec) (log : List Event) (a : Act) (k : Cont
         (some (.vol true 16 (.mk 32 0))) (.stmt .null (.initRest 0 arrTy [z1] k) a [] m₁) ∧
       Step L E log (.stmt .null (.initRest 0 arrTy [z1] k) a [] m₁)
         (some (.vol true 20 (.mk 32 0))) (.stmt .null (.initRest 0 arrTy [] k) a [] m₂) :=
-  ⟨_, _, .initZeroVol (base := 16) (off := 0) rfl rfl rfl rfl rfl (by decide) rfl
-      (.known rfl rfl rfl) (fun h => by cases h),
-    .initZeroVol (base := 16) (off := 4) rfl rfl rfl rfl rfl (by decide) rfl
-      (.known rfl rfl rfl) (fun h => by cases h)⟩
+  ⟨_, _, (by apply Step.initZeroVol (base := 16) (off := 0) <;> zeroVol_tac),
+    (by apply Step.initZeroVol (base := 16) (off := 4) <;> zeroVol_tac)⟩
 
 /-- **And not `a[1]` first:** every step from the split steps takes the
 zero step of `a[0]` (C11 6.7.9p19: initialisation occurs in initialiser
@@ -877,8 +882,7 @@ that is the only step: `a[2]`'s store waits for it. -/
 theorem vol_mixed_zero (E : EnvSpec) (log : List Event) (a : Act) (k : Cont) :
     ∃ m', Step L E log (.stmt .null (.initRest 0 arr3Ty [z1, t2] k) a [] (mem 12 fun _ => .undef))
       (some (.vol true 20 (.mk 32 0))) (.stmt .null (.initRest 0 arr3Ty [t2] k) a [] m') :=
-  ⟨_, .initZeroVol (base := 16) (off := 4) rfl rfl rfl rfl rfl (by decide) rfl
-    (.known rfl rfl rfl) (fun h => by cases h)⟩
+  ⟨_, (by apply Step.initZeroVol (base := 16) (off := 4) <;> zeroVol_tac)⟩
 
 theorem vol_mixed_zero_first (E : EnvSpec) (log : List Event) (b : BlockId) (a : Act) (k : Cont) (m : Mem)
     (l : Option Event) (s : State) (h : Step L E log (.stmt .null (.initRest b arr3Ty [z1, t2] k) a [] m) l s) :
@@ -946,8 +950,8 @@ theorem vol_param_entry_trace (d : FunctionDecl) (E : EnvSpec) (log : List Event
           (.initRest 1 vintTy [] bodyEnd) a₁ [] m₁) ∧
       Step L E log (.expr (.op (.conv .lvalue readB false false) intTy [.loc (.blk 1 0) []]) (.init 1 0 vintTy)
           (.initRest 1 vintTy [] bodyEnd) a₁ [] m₁) none
-        (.expr (.val (.int 7) [⟨false, 1, 0, 4, false, false, false⟩]) (.init 1 0 vintTy) (.initRest 1 vintTy [] bodyEnd) a₁ [] m₁) ∧
-      Step L E log (.expr (.val (.int 7) [⟨false, 1, 0, 4, false, false, false⟩]) (.init 1 0 vintTy) (.initRest 1 vintTy [] bodyEnd)
+        (.expr (.val (.int 7) [⟨false, 1, 0, 4, false, false, false, .plain⟩]) (.init 1 0 vintTy) (.initRest 1 vintTy [] bodyEnd) a₁ [] m₁) ∧
+      Step L E log (.expr (.val (.int 7) [⟨false, 1, 0, 4, false, false, false, .plain⟩]) (.init 1 0 vintTy) (.initRest 1 vintTy [] bodyEnd)
           a₁ [] m₁) (some (.vol true 32 (.mk 32 7)))
         (.stmt .null (.initRest 1 vintTy [] bodyEnd) a₁ [] m₂) ∧
       Step L E log (.stmt .null (.initRest 1 vintTy [] bodyEnd) a₁ [] m₂) none (.stmt .null bodyEnd a₁ [] m₂) ∧
