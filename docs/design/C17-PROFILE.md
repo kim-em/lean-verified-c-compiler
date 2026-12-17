@@ -619,12 +619,15 @@ unreachable, and decision 52 makes it exact.
   union's tail unspecified again, so no final sweep overwrites it. On
   the first entry into fresh storage, when nothing has written the
   object's bytes in its lifetime, today's prefill stays: every byte of the object outside its volatile
-  members (the bits where `VolatileAt` holds, every leaf volatile; a
-  union's inactive tail that the union representation leaf or another
-  unqualified member covers is not one, so in section 4.3's `union U {
-  unsigned char c; volatile unsigned char v[2]; } u = { .c = 1 };` byte
-  1 is zeroed, readable, 6.2.6.1p7, with no write to an active volatile
-  member) is zeroed before the initialiser's steps, covered by a step
+  members, judged along the initialiser's known member path: for a
+  union, the bits of the member the initialiser selects (its designated
+  member, or the first named one) when that member is volatile, and
+  elsewhere the bits where `VolatileAt` holds (every leaf volatile). So
+  in section 4.3's `union U { unsigned char c; volatile unsigned char
+  v[2]; } u = { .c = 1 };` byte 1, an inactive tail the union
+  representation leaf covers, is zeroed and readable (6.2.6.1p7), and
+  with `{ .v = { 1, 2 } }` neither byte of the selected volatile `v` is
+  prefilled, so its eventful stores are the only writes to it is zeroed before the initialiser's steps, covered by a step
   or not, so an initialiser reading any of them sees a defined zero
   (`struct S { char c; int n; } s = { ((unsigned char *)&s)[1] == 0, 0
   };` reads padding byte 1 as 0, and `struct S { unsigned char x; } s =
@@ -932,8 +935,16 @@ spike keeps its own, and its proofs are untouched. A new module
 byte's index. A copy of the byte's representation (`memcpy`, a
 compare-exchange's write-back) keeps it, so the copy holds the same
 unknown bits; a store of an indeterminate value gets a fresh one. -/
+/-- Where an identity comes from: allocation (bytes untouched since the
+object's lifetime began) or a store of an indeterminate value. The load
+rule of section 5.1 reads it, so it does not depend on write history. -/
+inductive UndefSrc where
+  | alloc (n : Nat)
+  | stored (n : Nat)
+  deriving DecidableEq, Repr
+
 structure UndefId where
-  src : Nat
+  src : UndefSrc
   idx : Nat
   deriving DecidableEq, Repr
 
@@ -1056,17 +1067,27 @@ copy's, and neither kind of copy turns a known bit into an unknown one. `Ptr` st
   #154 round-10 cases: a mixed copy into a bit-field stores its bits, still
   indeterminate where they were). An ordinary read of a byte with any
   indeterminate bit is indeterminate (`intByte` is `none`), as today,
-  but PR 4 makes nothing undefined that is defined today because an old
-  bit-field store made a byte determinate. The rule is one, not a list of
-  consumers: a load of a scalar of a type every representation of which
-  is a value (every integer type of the target but `_Bool`, and `float`
-  and `double`, whose every bit pattern is a value here; not `long
-  double`, pointers or `_Bool`), through an lvalue outside 6.3.2.1p2,
-  from `bits` bytes (any byte a store or a partial write produced, even
-  with no bit known, as `p->a = p->b` into a wholly indeterminate byte
-  leaves, which `Red.bfAssignIndet` makes concrete today; a byte
-  untouched since allocation, `undef`, keeps the uninitialised-read
-  rule), chooses the unknown bits at the load, consistently with the
+  but PR 4 makes nothing undefined that is defined today. That is one
+  proof obligation of PR 4, in its exit criteria (coordinator,
+  2026-12-17), not a list of cases: **definedness preservation**, any
+  execution prefix that does not go `wrong` under today's semantics has
+  a matching prefix under PR 4's semantics that does not go `wrong`,
+  with the same trace, the memories matched where the known bits agree
+  and the unknown bits are consistent with today's concrete ones. The
+  rules below are the planned means of meeting it; a case they miss is
+  a detail of PR 4's proof unless it shows the lemma cannot hold. The
+  load rule: a load of a scalar through an lvalue outside 6.3.2.1p2,
+  from bytes whose unknown bits all come from stores (`UndefSrc.stored`,
+  any byte a store or a partial write produced, even with no bit known,
+  as `p->a = p->b` into a wholly indeterminate byte leaves, which
+  `Red.bfAssignIndet` makes concrete today; a bit of `UndefSrc.alloc`,
+  untouched since allocation, keeps the uninitialised-read rule), when
+  every completion of the unknown bits consistent with the known ones is
+  a valid representation of the type (always for the integer types but
+  `_Bool`, and for `float` and `double`; for `_Bool` when the known bits
+  leave only 0 and 1, as after `u.flag = 0` and a one-bit `_Bool`
+  bit-field store over it; not for pointers or `long double`), chooses
+  the unknown bits at the load, consistently with the
   known ones, once per load: the expression's value, a volatile load's
   event (`VolStep.load`, `VolAbi`, also when the result is discarded:
   `(void)*(volatile unsigned char *)p`) and every use share that
@@ -1424,7 +1445,15 @@ code, where its review can check them.
   `Mem.Consistent`, or kept symbolic through partial writes), so that a
   later comparison sees the bits a partial write kept;
 - mask-preserving `Decode` and `encode`, and fresh identities at every
-  direct reset.
+  direct reset;
+- PR 4's valuations are drawn through #267's `Choice`, read
+  antitonically (#267, the choice oracle);
+- the cases found in review where the planned rules would make a
+  defined execution undefined, each a detail of the definedness
+  preservation proof (the PR 4 checklist).
+
+**Exit criteria for PR 4**: definedness preservation (section 5.1),
+proved.
 
 **Open for the PR that enforces 6.5p7**: the copy's source designation
 for the tags, the character-wise copy, the access-object selection
@@ -1472,8 +1501,12 @@ where designation is known.
   aggregate's `__atomic_is_lock_free` becomes an ordinary call under
   `Contract.any`, docs/C-SEMANTICS.md, *Atomics*), whose repeated
   results could differ, against 7.17.5.1p3: PR 5b keeps a targeted
-  refusal covering them, or models the result as one fixed answer per
-  type, whichever option it takes for the folded query.
+  refusal covering them, or models them, whichever option it takes for
+  the folded query; a model keeps the two forms apart: C17's typed
+  `atomic_is_lock_free` has one fixed answer per type (7.17.5.1p3), and
+  GNU's `__atomic_is_lock_free(size, ptr)` takes the size and the address
+  as inputs (x86-64 libatomic can answer differently for a three-byte
+  range inside a machine word and one crossing its boundary).
 
 **Open after decision 52**: a record of the member a union last
 stored, so a whole-union byte copy can tell an unspecified byte from a
