@@ -1148,7 +1148,7 @@ theorem rmw_snan_ub (E : EnvSpec) (log : List Event) (k : Cont) :
     (.farithBack (a := .f64 0) (z := .f64 SemTestsFltCompound.qnan64')
       ⟨rfl, ⟨.double, .f64, rfl, rfl, rfl⟩, SemTestsFltCompound.conv_int_dbl, SemTestsFltCompound.conv_dbl_int⟩
       accNV_aInt (noConflict_nil_right _) hl (.intToFlt (.inl rfl) rfl (by decide) rfl rfl (by decide +kernel)) rfl
-      (.f64 rfl (by decide +kernel)) (fun ⟨m₃, z', hc⟩ => SemTestsFltCompound.qnan_no_int _ _ _ hc))
+      (.f64 rfl (by decide +kernel)) (fun ⟨m₃, z', hc⟩ => SemTestsFltCompound.qnan_no_int _ _ _ hc)) rfl
 
 /-- `x += 1.0` on an `_Atomic int x` holding 0: every permitted sum
 (only `1.0`) converts back, so the operation is not `AtomicUBSome`. -/
@@ -1276,7 +1276,7 @@ theorem step_atomic (E : EnvSpec) (log : List Event) (k : Cont) :
 /-- `Step.atomicUB`: a load with order `release` is undefined. -/
 theorem step_atomicUB (E : EnvSpec) (log : List Event) (k : Cont) :
     Step L2 E log (.expr (loadR .release) .discard k actA [] (aMem 5 0)) none .wrong :=
-  .atomicUB (r' := .hole []) (e' := .hole []) .here load_order_ub.2.2 (fun h => by cases h) .refl load_order_ub.1
+  .atomicUB (r' := .hole []) (e' := .hole []) .here load_order_ub.2.2 (fun h => by cases h) .refl load_order_ub.1 rfl
 
 /-! #### A placement-dependent atomic read
 
@@ -1315,7 +1315,7 @@ theorem abload_no_step : ¬ ∃ acc r' m', AtomicStep ctxA abload (SemTestsVolat
 theorem atomic_placement_ub (E : EnvSpec) (log : List Event) (k : Cont) :
     Step L2 E log (.expr abload .discard k actA [] SemTestsVolatile.bmem) none .wrong :=
   .atomicUB (r' := .hole []) (e' := .hole []) .here ⟨by simp [RExpr.done], rfl⟩ (fun h => by cases h)
-    (.step (SemTestsVolatile.bmem_reveal 0x1002 (by decide) (by decide)) .refl) abload_no_step
+    (.step (SemTestsVolatile.bmem_reveal 0x1002 (by decide) (by decide)) .refl) abload_no_step rfl
 
 /-- `volatile _Atomic _Bool`, and a `seq_cst` load of it at block 0. -/
 def avBoolTy : QualType := .mk (.atomic (.int .bool) 1 1) { volatile := true } none
@@ -1355,7 +1355,7 @@ where block 1 is; placed at `0x1002`, the byte is 2, no `_Bool` value
 theorem atomic_vol_placement_ub (E : EnvSpec) (log : List Event) (k : Cont) :
     Step L2 E log (.expr avbload .discard k actA [] SemTestsVolatile.bmem) none .wrong :=
   .atomicVolUB (r' := .hole []) (e' := .hole []) .here ⟨by simp [RExpr.done], rfl⟩ rfl
-    (.step (SemTestsVolatile.bmem_reveal 0x1002 (by decide) (by decide)) .refl) avbload_no_step
+    (.step (SemTestsVolatile.bmem_reveal 0x1002 (by decide) (by decide)) .refl) avbload_no_step rfl
 
 /-! #### Volatile atomic loads and stores -/
 
@@ -1474,7 +1474,7 @@ theorem step_atomicVolUB (E : EnvSpec) (log : List Event) (k : Cont) :
     Step SemTestsVolatile.L E log
       (.expr (vaload .release) .discard k actA [] (SemTestsVolatile.mem 8 SemTestsVolatile.seven)) none .wrong :=
   .atomicVolUB (r' := .hole []) (e' := .hole []) .here ⟨by simp [RExpr.done], rfl⟩ rfl .refl
-    (by rintro ⟨_, _, _, h⟩; cases h with | load _ ha => cases ha with | load ho => exact absurd ho (by decide))
+    (by rintro ⟨_, _, _, h⟩; cases h with | load _ ha => cases ha with | load ho => exact absurd ho (by decide)) rfl
 
 /-- **`volatile _Atomic int v = 7;` writes 7**, a volatile write with its
 event, the value as an `int` (`Step.initVol` takes the ABI value of the
@@ -1537,16 +1537,16 @@ theorem atomic_rmw_blocked (E : EnvSpec) (log : List Event) (k : Cont) (st : Pen
     all_goals
       generalize ht : RExpr.op plusNode intTy [.pend st (.val v fp), .val w fp'] = t at hp
       cases hp with
-      | here => cases hr <;> simp_all [storeLhs, liftThrough, compoundLhs, plusNode]
+      | here => cases hr <;> simp_all [liftThrough, plusNode]
       | @kid _ _ _ i _ _ _ _ hk hp' =>
         rcases i with _ | _ | i <;> simp at hk <;> subst hk
         · cases hp' with
           | here => cases hr <;> simp_all
           | pend hp'' => cases hp'' with | here => cases hr
         · cases hp' with
-          | here => cases hr <;> simp_all [storeLhs, liftThrough, compoundLhs, loadR]
+          | here => cases hr <;> simp_all [liftThrough]
           | @kid _ _ _ j _ _ _ _ hk' hp'' =>
-            rcases j with _ | j <;> simp [loadR] at hk' <;> subst hk' <;> cases hp'' <;> cases hr
+            rcases j with _ | j <;> simp at hk' <;> subst hk' <;> cases hp'' <;> cases hr
 
 /-- The same for a volatile atomic load (`Step.atomicVol`): with `x++`'s
 store pending, no step makes the load's event and gives its value. -/
@@ -1572,7 +1572,7 @@ theorem atomic_vol_rmw_blocked (E : EnvSpec) (log : List Event) (k : Cont) (st :
       · cases hp' with
         | here => cases hv
         | @kid _ _ _ j _ _ _ _ hk' hp'' =>
-          rcases j with _ | j <;> simp [vaload] at hk' <;> subst hk' <;> cases hp'' <;> cases hv
+          rcases j with _ | j <;> simp at hk' <;> subst hk' <;> cases hp'' <;> cases hv
 
 /-- **A plain assignment's store may straddle an atomic operation**
 (ruling of 2026-12-17, as for a call: `Step.atomic`, docs/C-SEMANTICS.md,
@@ -1597,6 +1597,181 @@ theorem atomic_straddle (E : EnvSpec) (log : List Event) (k : Cont) (st : PendSt
       | here => rcases i with _ | _ | i <;> rcases j with _ | _ | j <;> simp at hi hj hij
       | @kid _ _ _ i'' _ _ _ _ hk' hp'' =>
         rcases i'' with _ | _ | i'' <;> simp at hk' <;> subst hk' <;> cases hp''
+
+/-- The positions of `x++ + op(..)`, `x++`'s store pending and `op`'s
+operands evaluated. -/
+theorem plug_pend_pair {st : PendStore} {v : Val} {n : ExprNode} {ty : QualType} {kids : List RExpr}
+    {r r' e' : RExpr} (hk : ∀ k ∈ kids, (∃ w fp, k = .val w fp) ∨ ∃ p fp, k = .loc p fp)
+    (h : Plug (.op plusNode intTy [.pend st (.val v []), .op n ty kids]) r r' e') :
+    r = .op plusNode intTy [.pend st (.val v []), .op n ty kids] ∨ r = .pend st (.val v []) ∨
+      r = .op n ty kids ∨ (∃ w fp, r = .val w fp) ∨ ∃ p fp, r = .loc p fp := by
+  cases h with
+  | here => exact .inl rfl
+  | @kid _ _ _ i _ _ _ _ hi hp =>
+    rcases i with _ | _ | i <;> simp at hi <;> subst hi
+    · cases hp with
+      | here => exact .inr (.inl rfl)
+      | pend hp' => cases hp' with | here => exact .inr (.inr (.inr (.inl ⟨_, _, rfl⟩)))
+    · cases hp with
+      | here => exact .inr (.inr (.inl rfl))
+      | kid hj hp' =>
+        rcases hk _ (List.mem_of_getElem? hj) with ⟨w, fp, rfl⟩ | ⟨p, fp, rfl⟩ <;> cases hp'
+        · exact .inr (.inr (.inr (.inl ⟨_, _, rfl⟩)))
+        · exact .inr (.inr (.inr (.inr ⟨_, _, rfl⟩)))
+
+/-- Revealing addresses keeps a live block live. -/
+theorem reveal_alive {m m₁ : Mem} (h : Mem.RevealMore m m₁) {b : BlockId} {blk : Block} (hb : m.blocks b = some blk)
+    (ha : blk.alive = true) : ∃ blk', m₁.blocks b = some blk' ∧ blk'.alive = true := by
+  induction h generalizing blk with
+  | refl => exact ⟨_, hb, ha⟩
+  | @step m₀ m₁' m₂' b' a' hr _ ih =>
+    cases hr with
+    | known => exact ih hb ha
+    | fresh hb₀ =>
+      by_cases hbb : b = b'
+      · subst hbb; rw [hb] at hb₀; cases hb₀
+        exact ih (blk := { blk with addr := some a' }) (by simp [Mem.update]) ha
+      · exact ih (by simp [Mem.update, hbb, hb]) ha
+
+/-- No step is undefined from `x++ + op(..)` with `x++`'s store pending
+(to a live object) and `op`'s operands evaluated, when `op` itself is no
+undefined redex of the expression rules and its operands do not
+conflict: the undefined behaviour of a call or an atomic operation is
+not judged while the read-modify-write is in progress
+(`RExpr.rmwOpen`). -/
+theorem pend_pair_no_wrong {L : Linked} {E : EnvSpec} {log : List Event} {k : Cont} {a : Act}
+    {stk : List Frame} {m : Mem} {st : PendStore} {v : Val} {n : ExprNode} {ty : QualType} {kids : List RExpr}
+    (hst : st.rmw = true) (hk : ∀ k ∈ kids, (∃ w fp, k = .val w fp) ∨ ∃ p fp, k = .loc p fp)
+    (halive : ∀ m₁, Mem.RevealMore m m₁ → ∃ blk, m₁.blocks st.blk = some blk ∧ blk.alive = true)
+    (hns : ¬ RedInSlice L.target (.op n ty kids))
+    (hvol : ¬ VolRedex L.target (.op n ty kids)) (hagg : ¬ AggNodeIn L.target (L.comps a.unit) n ty kids)
+    (hub : ∀ m, ¬ RedUB ⟨L, a⟩ (.op n ty kids) m) (hkc : ¬ KidsConflict kids) :
+    ¬ Step L E log (.expr (.op plusNode intTy [.pend st (.val v []), .op n ty kids]) .discard k a stk m) none .wrong := by
+  have hrw : (RExpr.op plusNode intTy [.pend st (.val v []), .op n ty kids]).rmwOpen = true := by
+    simp [RExpr.rmwOpen, rmwOpenList, heldRead, hst]
+  intro h
+  cases h
+  case call | callUB | atomicUB | atomicVolUB | atomicUBSome =>
+    have hr := ‹RExpr.rmwOpen _ = false›; rw [hrw] at hr; cases hr
+  case exprUB =>
+    have hp := ‹Plug _ _ _ _›; have hin := ‹RedInSlice _ _›; have hno := ‹¬ ∃ _ _, Red _ _ _ _ _›
+    rcases plug_pend_pair hk hp with rfl | rfl | rfl | ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩
+    · simp [RedInSlice, RExpr.done] at hin
+    · obtain ⟨_, hb, ha⟩ := halive m .refl; exact hno ⟨_, _, .pendFire hb ha⟩
+    · exact hns hin
+    · exact hin
+    · exact hin
+  case exprUBSome =>
+    have hp := ‹Plug _ _ _ _›; have hu := ‹RedUB _ _ _›
+    rcases plug_pend_pair hk hp with rfl | rfl | rfl | ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩
+    · cases hu
+      all_goals first
+        | (cases ‹BFRedex _ _›; done)
+        | simp_all [RedInSlice, RExpr.done, NullptrRedex]
+    · cases hu
+      all_goals first
+        | (have hrev := ‹Mem.RevealMore _ _›; have hno := ‹¬ ∃ _ _, Red _ (.pend _ _) _ _ _›
+           obtain ⟨_, hb, ha⟩ := halive _ hrev
+           exact hno ⟨_, _, .pendFire hb ha⟩)
+        | (cases ‹BFRedex _ _›; done)
+        | simp_all [NullptrRedex]
+    · exact hub _ hu
+    · cases hu
+      all_goals first
+        | (cases ‹BFRedex _ _›; done)
+        | simp_all [RedInSlice, NullptrRedex]
+    · cases hu
+      all_goals first
+        | (cases ‹BFRedex _ _›; done)
+        | simp_all [RedInSlice, NullptrRedex]
+  case exprConflictUB =>
+    have hp := ‹Plug _ _ _ _›; have hc := ‹KidsConflict _›
+    rcases plug_pend_pair hk hp with h | h | h | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h
+    · obtain ⟨i, j, ki, kj, hij, hi, hj, hc⟩ := hc
+      rcases i with _ | _ | i <;> rcases j with _ | _ | j <;> simp at hi hj hij <;> subst hi hj <;>
+        simp [RExpr.touched, Conflict] at hc
+    · exact hkc hc
+  case exprAggUB =>
+    have hp := ‹Plug _ _ _ _›; have hd := ‹∀ k ∈ _, RExpr.done k |>.isSome›; have hag := ‹AggNodeIn _ _ _ _ _›
+    rcases plug_pend_pair hk hp with h | h | h | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h
+    · simp [RExpr.done] at hd
+    · exact hagg hag
+  case stmtExprUB =>
+    have hp := ‹Plug _ (.src _) _ _›
+    rcases plug_pend_pair hk hp with h | h | h | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h
+  case volUB =>
+    have hp := ‹Plug _ _ _ _›; have hv := ‹VolRedex _ _›
+    rcases plug_pend_pair hk hp with rfl | rfl | rfl | ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩
+    · simp [VolRedex, plusNode] at hv
+    · simp [VolRedex] at hv
+    · exact hvol hv
+    · simp [VolRedex] at hv
+    · simp [VolRedex] at hv
+
+/-- `x`'s pending increment, to block 0. -/
+def stInc : PendStore := ⟨0, 0, [.int 1, .int 0, .int 0, .int 0], true⟩
+
+theorem aMem_alive (m₁ : Mem) (h : Mem.RevealMore (aMem 5 0) m₁) :
+    ∃ blk, m₁.blocks stInc.blk = some blk ∧ blk.alive = true :=
+  reveal_alive h (b := 0) rfl rfl
+
+/-- **No undefined behaviour of an atomic operation is judged while a
+read-modify-write is in progress** (`Step.atomicUB`, `RExpr.rmwOpen`): in
+`x++ + atomic_load_explicit(&a, memory_order_release)`, with `x++`'s
+store pending, the load, which has no step (`load_order_ub`), does not
+make the expression undefined until the store is made; nothing else
+does either. -/
+theorem atomic_ub_rmw_blocked (E : EnvSpec) (log : List Event) (k : Cont) (v : Val) :
+    ¬ Step L2 E log (.expr (.op plusNode intTy [.pend stInc (.val v []), loadR .release]) .discard k actA []
+      (aMem 5 0)) none .wrong :=
+  pend_pair_no_wrong rfl (by simp) aMem_alive
+    (by simp [RedInSlice, NodeInSlice, RExpr.done]) (by simp [VolRedex]) (by simp [AggNodeIn])
+    (fun _ h => by cases h <;> first | (cases ‹BFRedex _ _›; done) | simp_all [RedInSlice, NodeInSlice, NullptrRedex])
+    (fun ⟨i, j, _, _, hij, hi, hj, _⟩ => by rcases i with _ | i <;> rcases j with _ | j <;> simp at hi hj hij)
+
+/-- **Nor of a call** (`Step.callUB`): in `x++ + f(40, 2)` with `f` no
+function (a pointer to no block), with `x++`'s store pending, the call,
+which cannot be made, does not make the expression undefined until the
+store is made. -/
+theorem call_ub_rmw_blocked (E : EnvSpec) (log : List Event) (k : Cont) (v : Val) :
+    ¬ Step L2 E log (.expr (.op plusNode intTy [.pend stInc (.val v []),
+        .op callNodeI intTy [.val (.ptr (.blk 9 0)) [], .val (.int 40) [], .val (.int 2) []]]) .discard k actA []
+      (aMem 5 0)) none .wrong :=
+  pend_pair_no_wrong rfl (by simp) aMem_alive
+    (by simp [RedInSlice, NodeInSlice, RExpr.done, callNodeI]) (by simp [VolRedex, callNodeI])
+    (by simp [AggNodeIn, callNodeI])
+    (fun _ h => by
+      cases h <;> first | (cases ‹BFRedex _ _›; done) | simp_all [RedInSlice, NodeInSlice, NullptrRedex, callNodeI])
+    (fun ⟨i, j, _, _, hij, hi, hj, hc⟩ => by
+      rcases i with _ | _ | _ | i <;> rcases j with _ | _ | _ | j <;> simp at hi hj hij <;> subst hi hj <;>
+        simp [RExpr.touched, Conflict] at hc)
+
+/-- **Nor of a volatile atomic access** (`Step.atomicVolUB`): `x++ +
+atomic_load_explicit(&va, memory_order_release)` on a `volatile _Atomic
+int`, with `x++`'s store pending. -/
+theorem atomic_vol_ub_rmw_blocked (E : EnvSpec) (log : List Event) (k : Cont) (v : Val) :
+    ¬ Step SemTestsVolatile.L E log (.expr (.op plusNode intTy [.pend stInc (.val v []), vaload .release]) .discard k
+      actA [] (SemTestsVolatile.mem 8 SemTestsVolatile.seven)) none .wrong :=
+  pend_pair_no_wrong rfl (by simp) (fun _ h => reveal_alive h (b := 0) rfl rfl)
+   
+    (by simp [RedInSlice, NodeInSlice, RExpr.done]) (by simp [VolRedex]) (by simp [AggNodeIn])
+    (fun _ h => by
+      cases h <;> first | (cases ‹BFRedex _ _›; done) | simp_all [RedInSlice, NodeInSlice, NullptrRedex])
+    (fun ⟨i, j, _, _, hij, hi, hj, _⟩ => by rcases i with _ | i <;> rcases j with _ | j <;> simp at hi hj hij)
+
+/-- **Nor of a floating atomic read-modify-write that may be undefined**
+(`Step.atomicUBSome`): `x++ + (a += s)` with `s` a signalling NaN
+(`rmw_snan_ub`), with `x++`'s store pending. -/
+theorem atomic_ub_some_rmw_blocked (E : EnvSpec) (log : List Event) (k : Cont) (v : Val) :
+    ¬ Step L2 E log (.expr (.op plusNode intTy [.pend stInc (.val v []), snanR]) .discard k actA []
+      (aMem 5 0)) none .wrong :=
+  pend_pair_no_wrong rfl (by simp) aMem_alive
+    (by simp [RedInSlice, NodeInSlice, RExpr.done]) (by simp [VolRedex]) (by simp [AggNodeIn])
+    (fun _ h => by
+      cases h <;> first | (cases ‹BFRedex _ _›; done) | simp_all [RedInSlice, NodeInSlice, NullptrRedex])
+    (fun ⟨i, j, _, _, hij, hi, hj, hc⟩ => by
+      rcases i with _ | _ | i <;> rcases j with _ | _ | j <;> simp at hi hj hij <;> subst hi hj <;>
+        simp [RExpr.touched, Conflict] at hc)
 
 def LG : Linked := { target := T, units := [unitG] }
 

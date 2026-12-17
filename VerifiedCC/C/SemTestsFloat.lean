@@ -581,9 +581,10 @@ theorem callUB_notFlt (L : Linked) (E : EnvSpec) (log : List Event) {e fn args f
     (hv : ¬ VaCallOut L a.unit m args fty kids)
     (hl : AggsLaidOut L.target (L.comps a.unit) (args.toList.map (·.ty.ty)))
     (hx : ¬ ExtVarAggs L E a.unit m args fty kids) (hi : ¬ IntVolAgg L m kids)
-    (hk : ∀ k ∈ kids, k.done.isSome) (hc : ¬ ∃ l s, CallStep L E log e c k a stk m l s) :
+    (hk : ∀ k ∈ kids, k.done.isSome) (hc : ¬ ∃ l s, CallStep L E log e c k a stk m l s)
+    (hrw : e.rmwOpen = false) :
     Step L E log (.expr e c k a stk m) none .wrong :=
-  .callUB hp ho hv (Or.inl ⟨hl, hx, hi⟩) hk hc
+  .callUB hp ho hv (Or.inl ⟨hl, hx, hi⟩) hk hc hrw
 
 /-- A call to a function of the environment with a `long double`
 argument, which the call could make but for it, is outside the domain. -/

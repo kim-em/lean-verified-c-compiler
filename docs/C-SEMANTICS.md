@@ -7064,7 +7064,25 @@ checked for compatibility (*Type compatibility*).
   an integer's or indeterminate bytes (`heldBytes`); and a failing early read is
   undefined only with no call left either (`RedUB.earlyRead`). C17
   allows the read before a builtin or call that is not reached, so
-  orders, and undefined executions, are missed in those programs.
+  orders, and undefined executions, are missed in those programs. The
+  stores of a compound literal in the right operand count only while
+  their value is not held (`litSlotsEarlyOk`); the one being evaluated
+  counts as written, so a call it has already made still holds the read
+  back, conservatively.
+* **Exposures of an early read.** An early read leaves the memory as it
+  is (`Red.compoundRead`): a read into an integer of a pointer's bytes
+  exposes the pointer's object (`Mem.ExposeFrags`) only when the compound
+  steps. C17 also allows the exposure before the right operand's
+  evaluation. With `u.p = &x` and `x` not exposed,
+  `u.n += *(int *)addr_of_x` has a defined order in which the read of
+  `u.n` exposes `x` before the cast, and the semantics misses it. Fewer
+  orders, and their outcomes, are allowed. Dropping orders cannot create
+  undefined behaviour: a program is undefined when some allowed order is,
+  and every order kept is one C17 allows. So the compiler's obligation
+  becomes stricter, never weaker. The compiler's order is among the
+  allowed ones. Keeping the read's exposures instead would leave them
+  after `Red.compoundDrop` gives the read up, so a callee could see an
+  object exposed by a read not yet made.
 * **A conversion to an enumerated type completed later.** The frontend
   accepts `enum F; double f(double d) { return (enum F)d; } enum F { A };`
   and records `F` as complete in the unit's enum table. GCC refuses the

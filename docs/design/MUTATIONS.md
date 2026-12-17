@@ -4206,6 +4206,11 @@ was run once (`scripts/mutation_check.py`) and killed by the named test.
 | `eo-call-rmw` | C/Step | Step.call: a call starts while a read-modify-write is in progress | C/SemTestsEvalOrder `order_call_rmw_blocked` | not measured |
 | `eo-atomic-rmw` | C/Step | Step.atomic: an atomic operation runs while a read-modify-write is in progress | C/SemTestsAtomics `atomic_rmw_blocked` | not measured |
 | `eo-atomicvol-rmw` | C/Step | Step.atomicVol: a volatile atomic access runs while a read-modify-write is in progress | C/SemTestsAtomics `atomic_vol_rmw_blocked` | not measured |
+| `eo-atomicub-rmw` | C/Step | Step.atomicUB: an atomic operation with no step is undefined while a read-modify-write is in progress | C/SemTestsAtomics `atomic_ub_rmw_blocked` | not measured |
+| `eo-atomicvolub-rmw` | C/Step | Step.atomicVolUB: a volatile atomic access with no step is undefined while a read-modify-write is in progress | C/SemTestsAtomics `atomic_vol_ub_rmw_blocked` | not measured |
+| `eo-atomicubsome-rmw` | C/Step | Step.atomicUBSome: an undefined atomic operation is undefined while a read-modify-write is in progress | C/SemTestsAtomics `atomic_ub_some_rmw_blocked` | not measured |
+| `eo-callub-rmw` | C/Step | Step.callUB: a call with no step is undefined while a read-modify-write is in progress | C/SemTestsAtomics `call_ub_rmw_blocked` | not measured |
+| `eo-litslots-held` | C/Expr | litSlotsEarlyOk: a held initialiser is looked into, so a read held over a literal waits for its done call | C/SemTestsEvalOrder `compound_read_lit_held` | not measured |
 | `eo-heldread` | C/Expr | heldRead: a held read is no read-modify-write in progress, so a call may start with it held | C/SemTestsEvalOrder `compound_read_call_drop` | not measured |
 
 ### Initialiser store order (C17 6.7.9p19, p23)

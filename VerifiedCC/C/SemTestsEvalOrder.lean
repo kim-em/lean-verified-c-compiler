@@ -270,6 +270,27 @@ def wB : Touch := ⟨true, 0, 0, 1, false, false, false⟩
 /-- `g.c`'s byte read early, with `g.i` zero. -/
 def heldB : List AByte := Mem.getBytes (uBlk 0) 0 1
 
+/-- The memory after the compound's step on the held byte. -/
+def heldM : Mem :=
+  (((uMem 2).update 0 (Mem.setBytes (uBlk 2) 0 heldB)).commit (.blk 0 0) true).update 0
+    (Mem.setBytes (Mem.setBytes (uBlk 2) 0 heldB) 0 ((bytesOfInt 1 1).map .int))
+
+/-- The compound's step on the held byte (`g.c` 0), with `g.i` 2. -/
+theorem cN_held_inner :
+    Red X (.op cN charTy [.loc (.blk 0 0) [], .val (.int 1) [wIs]])
+      ((uMem 2).update 0 (Mem.setBytes (uBlk 2) 0 heldB)) (.val (.int 1) [wIs, rB, wB]) heldM :=
+  .compound (c := .int 1 true) (al := 1) (s := true) (w := 32) rfl rfl
+    ⟨noConflict_nil_left _, by unfold Conflict Touch.Same; decide⟩
+    (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl (decode_ints [0] (by decide)))
+    (.int (.inl rfl) rfl rfl) rfl rfl (.int (.inr (.inr (.inr (.inl rfl)))) rfl rfl)
+    (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl rfl rfl)
+    (by unfold WriteClash Touch.Same; decide)
+
+theorem cN_held_step :
+    Red X (.op cN charTy [.loc (.blk 0 0) [], .val (.int 1) [wIs], .val (.agg heldB) []]) (uMem 2)
+      (.val (.int 1) [wIs, rB, wB]) heldM :=
+  .compoundHeld rfl rfl (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl cN_held_inner
+
 /-- **`g.c += (g.i = 2, 1)` gives 1**: before its right operand is
 evaluated, the compound reads `g.c` (0) and holds the byte
 (`Red.compoundRead`); once the right operand is a value, after its store
@@ -280,20 +301,19 @@ theorem order_compound_early :
     Red X (.op cN charTy [.loc (.blk 0 0) [], .src rhsE]) (uMem 0)
       (.op cN charTy [.loc (.blk 0 0) [], .src rhsE, .val (.agg heldB) []]) (uMem 0) ∧
     ∃ m', Red X (.op cN charTy [.loc (.blk 0 0) [], .val (.int 1) [wIs], .val (.agg heldB) []]) (uMem 2)
-      (.val (.int 1) [wIs, rB, wB]) m' := by
-  have hc : Red X (.op cN charTy [.loc (.blk 0 0) [], .val (.int 1) [wIs]])
-      ((uMem 2).update 0 (Mem.setBytes (uBlk 2) 0 heldB)) (.val (.int 1) [wIs, rB, wB])
-      ((((uMem 2).update 0 (Mem.setBytes (uBlk 2) 0 heldB)).commit (.blk 0 0) true).update 0
-        (Mem.setBytes (Mem.setBytes (uBlk 2) 0 heldB) 0 ((bytesOfInt 1 1).map .int))) :=
-    .compound (c := .int 1 true) (al := 1) (s := true) (w := 32) rfl rfl
-      ⟨noConflict_nil_left _, by unfold Conflict Touch.Same; decide⟩
-      (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl (decode_ints [0] (by decide)))
-      (.int (.inl rfl) rfl rfl) rfl rfl (.int (.inr (.inr (.inr (.inl rfl)))) rfl rfl)
-      (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl rfl rfl)
-      (by unfold WriteClash Touch.Same; decide)
-  exact ⟨.compoundRead rfl rfl rfl rfl rfl (fun ⟨_, _, _, _, _, _, _, hp, _⟩ => by cases hp)
-      (uMem_low_byte 0 0 (by decide) (by decide)) rfl rfl, _,
-    .compoundHeld rfl rfl (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl hc⟩
+      (.val (.int 1) [wIs, rB, wB]) m' :=
+  ⟨.compoundRead rfl rfl rfl rfl rfl (fun ⟨_, _, _, _, _, _, _, hp, _⟩ => by cases hp)
+      (uMem_low_byte 0 0 (by decide) (by decide)) rfl rfl, _, cN_held_step⟩
+
+/-- **...and its store may be deferred** (`Red.defer` of the step on the
+held byte): the value is 1, from the byte read early, while the object
+keeps the byte it holds now, 2 (`g.i = 2`'s), not the byte read, until
+`Red.pendFire` writes the pending 1. -/
+theorem order_compound_early_defer :
+    ∃ st m₂ blk, Red X (.op cN charTy [.loc (.blk 0 0) [], .val (.int 1) [wIs], .val (.agg heldB) []]) (uMem 2)
+        (.pend st (.val (.int 1) [wIs, rB, wB])) m₂ ∧
+      m₂.blocks 0 = some blk ∧ Mem.getBytes blk 0 1 = [.int 2] ∧ st.bytes = [.int 1] :=
+  ⟨_, _, _, .defer rfl (fun _ h => by cases h) cN_held_step rfl rfl rfl rfl, rfl, by decide, by decide⟩
 
 /-- **`a[g.c += (g.i = 2, 1)]++ + a[1]` is undefined** (C17 6.5p2): in
 the order of `order_compound_early` the increment is of `a[1]`,
@@ -384,6 +404,19 @@ theorem compound_read_lit :
     RExpr.earlyOk true (.src (rv (.comma (rv (.assign gI (rv (.intConst 2) intTy)) intTy)
       (rv (.compoundLit "t" #[.store #[] (rv (.intConst 1) intTy)]) intTy)) intTy)) = true ∧
     RExpr.earlyOk true (.src (rv (.compoundLit "t" #[.store #[] (rv SemTestsCompoundCall.popNode intTy)]) intTy)) = false :=
+  ⟨rfl, rfl⟩
+
+/-- **A held initialiser is not looked into** (`litSlotsEarlyOk`): in
+`(struct t){add(40, 2), 1}` with its first initialiser evaluated, the call
+is done, so a read held over the literal need not wait for it, while with
+both slots open the call is left. -/
+theorem compound_read_lit_held :
+    RExpr.earlyOk false (.op (.compoundLit "t" #[.store #[] (rv SemTestsR1.callNodeI intTy),
+        .store #[] (rv (.intConst 1) intTy)]) intTy
+      [.val (.int 0) [], .val (.int 42) [], litOpen "t" intTy]) = true ∧
+    RExpr.earlyOk false (.op (.compoundLit "t" #[.store #[] (rv SemTestsR1.callNodeI intTy),
+        .store #[] (rv (.intConst 1) intTy)]) intTy
+      [.val (.int 0) [], litOpen "t" intTy, litOpen "t" intTy]) = false :=
   ⟨rfl, rfl⟩
 
 /-- **Nor with a builtin left in a later operand of a sequenced

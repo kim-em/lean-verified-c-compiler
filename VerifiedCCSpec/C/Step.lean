@@ -1381,17 +1381,23 @@ inductive Step : State → Option Event → State → Prop
   access that is undefined, an arithmetic result that is), also once
   more addresses are revealed (`Mem.RevealMore`, as for `RedUB.placed`:
   an `_Atomic int` read of a pointer's bytes, then an overflowing `+= 1`,
-  in the executions with that placement). -/
+  in the executions with that placement). Not while a read-modify-write
+  is in progress (`RExpr.rmwOpen`): the operation, which does not start
+  then (`atomic`), is not judged on the memory between its read and its
+  store. -/
   | atomicUB {e r r' e' c k a stk m m₁} : Plug e r r' e' → AtomicRedex L.target r → ¬ AtomicVolRedex r →
-      Mem.RevealMore m m₁ → (¬ ∃ acc r'' m', AtomicStep ⟨L, a⟩ r m₁ acc r'' m') → Step (.expr e c k a stk m) none .wrong
+      Mem.RevealMore m m₁ → (¬ ∃ acc r'' m', AtomicStep ⟨L, a⟩ r m₁ acc r'' m') → e.rmwOpen = false →
+      Step (.expr e c k a stk m) none .wrong
   /-- The same for a volatile atomic load or store (`AtomicVolStep`, as
-  `Step.volUB`). -/
+  `Step.volUB`), and not while a read-modify-write is in progress. -/
   | atomicVolUB {e r r' e' c k a stk m m₁} : Plug e r r' e' → AtomicRedex L.target r → AtomicVolRedex r →
-      Mem.RevealMore m m₁ → (¬ ∃ ev r'' m', AtomicVolStep L a r m₁ ev r'' m') → Step (.expr e c k a stk m) none .wrong
+      Mem.RevealMore m m₁ → (¬ ∃ ev r'' m', AtomicVolStep L a r m₁ ev r'' m') → e.rmwOpen = false →
+      Step (.expr e c k a stk m) none .wrong
   /-- An atomic operation that may be undefined although it has a step
   (`AtomicUBSome`: a floating read-modify-write with a result that does
-  not convert back), as `Step.exprUBSome`. -/
-  | atomicUBSome {e r r' e' c k a stk m} : Plug e r r' e' → AtomicUBSome ⟨L, a⟩ r m →
+  not convert back), as `Step.exprUBSome`, and not while a
+  read-modify-write is in progress. -/
+  | atomicUBSome {e r r' e' c k a stk m} : Plug e r r' e' → AtomicUBSome ⟨L, a⟩ r m → e.rmwOpen = false →
       Step (.expr e c k a stk m) none .wrong
   /-- A call whose operands are evaluated but which cannot be made is
   undefined: the callee is not a live function (C11 6.5.2.2p1, 6.3.2.3p8),
@@ -1406,11 +1412,14 @@ inductive Step : State → Option Event → State → Prop
   (`VaCallOut`). So is a call that could be made but for a structure or
   union argument whose padding layout is unknown (`AggsLaidOut`,
   `CallReady`), or that passes one to the environment as a variadic
-  argument (`ExtVarAggs`): no rule passes or binds it. -/
+  argument (`ExtVarAggs`): no rule passes or binds it. Not while a
+  read-modify-write is in progress (`RExpr.rmwOpen`): the call, which does
+  not start then (`call`), is not judged on the memory between its read
+  and its store. -/
   | callUB {e fn args fty ty kids r' e' c k a stk m} : Plug e (.op (.call fn args fty) ty kids) r' e' →
       ¬ FltCallOut L E log a.unit m args fty kids → ¬ VaCallOut L a.unit m args fty kids →
       CallUBGuard L E log a.unit m args fty kids →
-      (∀ k ∈ kids, k.done.isSome) → (¬ ∃ l s, CallStep L E log e c k a stk m l s) →
+      (∀ k ∈ kids, k.done.isSome) → (¬ ∃ l s, CallStep L E log e c k a stk m l s) → e.rmwOpen = false →
       Step (.expr e c k a stk m) none .wrong
   -- Full expressions.
   | discardV {v fp k a stk m} : Step (.expr (.val v fp) .discard k a stk m) none (.stmt .null k a stk m)

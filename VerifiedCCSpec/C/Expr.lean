@@ -316,19 +316,31 @@ def touchedList : List RExpr → Footprint
 end
 
 -- Evaluation order (docs/C-SEMANTICS.md, *Deferred stores and early reads*).
+/-- `exprEarlyOk` of the value expressions of a compound literal's pending
+stores `steps` whose slot `hs` (`LitSlots`) holds no value yet: a store
+whose value is held is evaluated, calls included. -/
+def litSlotsEarlyOk (calls : Bool) : List InitStep → List RExpr → Bool
+  | .store _ e :: sts, h :: hs => (h.done.isSome || exprEarlyOk calls e) && litSlotsEarlyOk calls sts hs
+  | _ :: sts, _ :: hs => litSlotsEarlyOk calls sts hs
+  | _, _ => true
+
 mutual
 /-- What remains of the evaluation of `e` evaluates no builtin, and makes
 no call unless `calls` (`exprEarlyOk`): no call in progress (`hole`), no
 unevaluated operand with one, no node that is one but a call (if
 `calls`). A sequenced operator whose first operand is still running is
 checked on that operand as it is now and on its later operands
-(`seqRestEarlyOk`). -/
+(`seqRestEarlyOk`). A compound literal under initialisation is checked on
+its status (the store being evaluated, as it is now) and on the stores
+whose value is not held (`litSlotsEarlyOk`), the one being evaluated
+among them as written, conservatively. -/
 def RExpr.earlyOk (calls : Bool) : RExpr → Bool
   | .src e => exprEarlyOk calls e
   | .val .. | .loc .. => true
   | .hole _ => false
   | .op (.call ..) _ kids => calls && earlyOkList calls kids
-  | .op (.compoundLit _ ⟨steps⟩) _ kids => initEarlyOk calls steps && earlyOkList calls kids
+  | .op (.compoundLit _ ⟨steps⟩) _ (k :: hs) => k.earlyOk calls && litSlotsEarlyOk calls steps hs
+  | .op (.compoundLit _ _) _ [] => true
   | .op n _ kids => (liftThrough n || (liftSeqd n && seqRestEarlyOk calls n)) && earlyOkList calls kids
   | .seqd _ _ _ rest => rest.earlyOk calls
   | .pend _ e => e.earlyOk calls
@@ -2002,8 +2014,10 @@ inductive RedUB (X : Ctx) : RExpr → Mem → Prop
       RedUB X (.op n ty [.loc p f₁, .val y f₂]) (m.update b (Mem.setBytes blk off bs)) →
       RedUB X (.op n ty [.loc p f₁, .val y f₂, .val (.agg bs) []]) m
   /-- ... and when that step has none, the compound of the slice
-  (`RedInSlice`): the order with the earlier read is undefined, although
-  the compound may give the read up (`Red.compoundDrop`). -/
+  (`RedInSlice`): the order with the earlier read is undefined. Here the
+  right operand is a value, so the read can no longer be given up
+  (`Red.compoundDrop` needs a call ready in it): that is a choice only
+  while the right operand is evaluated. -/
   | heldNoStep {n ty p f₁ y f₂ bs m l c al b off blk} : compoundLhs n = some l →
       accessOf X.L.target l.ty = some (c, al) → m.Resolve (m.norm p) c.size al b off → m.blocks b = some blk →
       RedInSlice X.L.target (.op n ty [.loc p f₁, .val y f₂]) →
