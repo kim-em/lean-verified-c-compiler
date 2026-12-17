@@ -1586,7 +1586,7 @@ theorem res_node (hS : Setting Γ X) : ∀ (n : ExprNode) (ty : QualType) (c : V
   | .stmtExpr .., _, _, _, _ | .atomicLoad .., _, _, _, _ | .atomicStore .., _, _, _, _
   | .atomicExchange .., _, _, _, _ | .atomicRMW .., _, _, _, _
   | .atomicCompareExchange .., _, _, _, _ | .atomicFence _, _, _, _, _
-  | .atomicSignalFence _, _, _, _, _ => .forbidden (by simp [Slice.ExprNode.forbidden?])
+  | .atomicSignalFence _, _, _, _, _ => .forbidden (by simp [Slice.ExprNode.forbidden?]; try (split <;> simp))
 
 theorem res_list (hS : Setting Γ X) : ∀ es : List Expr, ∀ a ∈ es, ExprWT Γ a → SOk X a → Res X a
   | [], _, h => by cases h

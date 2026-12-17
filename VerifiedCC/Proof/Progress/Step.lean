@@ -127,6 +127,7 @@ theorem SInvAt.progress (hU : UnitsAt fl L) {log : List Event} {s : State} (hs :
         | stmtVal => exact hc.elim
         | asmOp => exact hc.elim
         | initBF _ _ _ _ => exact hc.elim
+        | vlaBound | vlaAlloc => exact hc.elim
       | loc p fp =>
         cases c with
         | discard => exact ⟨_, _, .discardL⟩

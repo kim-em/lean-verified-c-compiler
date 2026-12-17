@@ -372,7 +372,7 @@ theorem scoped_of_typed {p : Program} (ht : Typed p) (hs : Slice.InSlice p) : Pr
     have hcf := Lower.SliceCheck.check_function hs hf (by simp [hb])
     unfold Slice.checkFunction at hcf
     simp only [rej_append, isEmpty_append, hb] at hcf
-    exact scS_of b.body hfn.1.1.2 (fun x hx => hx) hcf.2.1.2
+    exact scS_of b.body hfn.1.1.2 (fun x hx => hx) hcf.2.1.1.2
 
 /-- **`Scoped` from `WellTyped` and the slice.** -/
 theorem scoped_of_wt {p : Program} (hw : Check.WellTyped Target.x86_64_linux p) (hs : Slice.InSlice p) :

@@ -37,6 +37,10 @@ theorem notLv_op_of_src {n : ExprNode} {ty : QualType} {c : ValueCat} {l : SrcPo
     (h : NotLv (.src (.mk n ty c l))) : NotLv (.op n ty ks) := by
   cases n <;> simp_all [NotLv]
 
+/-- The nodes of variably modified types are not `kidsOf`'s (`Red.vmUnfold`). -/
+theorem kidsOf_of_vmKids {n : ExprNode} {es : List Ast.Expr} (h : vmKids n = some es) : kidsOf n = none := by
+  cases n <;> simp [vmKids, kidsOf] at h ⊢
+
 /-- `NotLv` of a node does not depend on its operands. -/
 theorem notLv_op_set {n : ExprNode} {ty : QualType} {ks ks' : List RExpr} (h : NotLv (.op n ty ks)) :
     NotLv (.op n ty ks') := by
@@ -60,6 +64,25 @@ theorem red_GR {r r' : RExpr} {m m' : Mem} (h : Red ⟨L, a⟩ r m r' m') (hr : 
         · obtain ⟨e, he, rfl⟩ := List.mem_map.1 hk
           exact .src (hes e he)
         · subst h; simp [kidsOf, builtinKids] at hk; subst hk; rfl
+  | vmUnfold hk =>
+    cases hr with
+    | src he =>
+      cases he with
+      | node hk' => rw [kidsOf_of_vmKids hk] at hk'; cases hk'
+      | _ => simp [vmKids] at hk
+  | allocaUnfold =>
+    cases hr with
+    | src he => cases he with | node hk' => simp [kidsOf, builtinKids, bitWidthOk] at hk'
+  | @vmStride n _ sz _ _ _ _ _ hk =>
+    cases hr with
+    | op hn hseq hks htr =>
+      have hsz : sz ∈ seqRest n := by cases n <;> simp [vmStride] at hk <;> simp [seqRest, hk]
+      refine .op hn hseq (fun k hk' => ?_) fun _ _ h => by subst h; simp [vmStride] at hk
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at hk'
+      rcases hk' with rfl | rfl | rfl
+      · exact hks _ (by simp)
+      · exact hks _ (by simp)
+      · exact .src (hseq _ hsz)
   | logAndL =>
     cases hr with
     | op _ hseq _ =>
@@ -96,6 +119,7 @@ theorem red_GR {r r' : RExpr} {m m' : Mem} (h : Red ⟨L, a⟩ r m r' m') (hr : 
   | vaStart | vaEnd | vaCopy | vaArgReg | vaArgOvf => exact .val
   | intPtrAdd | loadNullptr | assignNullptr | cmpNullptr | loadAgg | assignAgg | memberVal | memberValAgg | castAgg => exact .val
   | bfLoad | bfAssign | bfAssignIndet | bfCompound | bfFCompound | bfIncDec => exact .val
+  | vlaSizeof | vmPtrAdd | vmPtrDiff => exact .val
   | defer => exact .pend .val
   | pendFire => cases hr with | pend h => exact h
   | pendLift _ hi =>
@@ -173,6 +197,7 @@ theorem red_holes {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') (h
     r'.holes = 0 := by
   induction h with
   | unfold => simp only [RExpr.holes, holesL_map_src]
+  | vmUnfold | allocaUnfold => simp only [RExpr.holes, holesL_map_src]
   | litStart | litStartAgg => simp only [RExpr.holes, holesL, holesL_litSlots]
   | litPick | litPickBF | litStore | litZero | litZeroAgg | litString | litStoreBF | litBFIndet | litZeroBF =>
     simp only [RExpr.holes, holesL]; rw [holesL_slots (by assumption)]
@@ -201,6 +226,8 @@ theorem red_notLv {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') (h
   | litStart | litStartAgg | litDone => simp [NotLv] at hr
   | litEval => simp [NotLv] at hr
   | unfold => exact notLv_op_of_src hr
+  | vmUnfold => exact notLv_op_of_src hr
+  | @vmStride n _ _ _ _ _ _ _ hk => cases n <;> simp [vmStride] at hk <;> trivial
   | logAndL => split <;> trivial
   | logOrL => split <;> trivial
   | pendFire => exact hr
@@ -223,6 +250,8 @@ theorem red_pres {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') : P
   | complexPartLoc => exact commitAdd_pres _ _ _
   | ptrDiff _ hs => exact sameObj_pres hs
   | assign _ _ _ hs => exact store_pres hs
+  | vmPtrAdd => exact commitAdd_pres _ _ _
+  | vmPtrDiff _ hs => exact sameObj_pres hs
   | overflow _ _ _ _ hs => exact store_pres hs
   | memcpy _ _ _ _ hb => exact copy_pres _ _ _ hb _ _
   | compound _ _ _ hl hc₁ _ _ hc₂ hs =>
@@ -354,6 +383,13 @@ theorem GR.not_atomicRedex {r : RExpr} (h : GR L a r) (hv : AtomicRedex L.target
   · exact hv
 
 /-! ### `Plug` -/
+
+/-- No embedder builtin has a rule of the slice (`__builtin_alloca` is
+outside it, `Step.alloca`). -/
+theorem not_GR_embedder {args nm fe ty kids} : ¬ GR L a (.op (.builtin .embedder args nm fe) ty kids) := by
+  intro h
+  cases h with
+  | op hn => rcases hn with hn | ⟨_, _, _, hn⟩ | ⟨_, _, hn⟩ <;> simp [NodeInSlice, bitWidthOk] at hn
 
 theorem plug_GR {e r r' e' : RExpr} (h : Plug e r r' e') (he : GR L a e) : GR L a r ∧ (GR L a r' → GR L a e') := by
   induction h with
@@ -616,8 +652,7 @@ theorem expr_step (E : EnvSpec) {log : List Event} {e : RExpr} {c : ExprCont} {k
     (hP : ParamsNotComp L) (hPE : ParamsNotEnum L) (hPA : ParamsNotAtomicCplx L) (he : GR L a e) (hh : e.holes = 0) (hd : e.done = none) :
     ∃ l s', Step L E log (.expr e c k a stk m) l s' := by
   by_cases hx : ExprConflict e
-  · obtain ⟨n, ty, kids, r', e', hp, hk⟩ := hx
-    exact ⟨_, _, .exprConflictUB hp hk⟩
+  · exact ⟨_, _, .exprConflictUB hx⟩
   obtain ⟨r, hr, hn⟩ := decomp m he hh hd
   rcases hn with ⟨r'', m', hred⟩ | hin | ⟨fn, args, fty, ty, kids, rfl, ha, hac, hty, hall⟩ | ⟨ty, nm, fe, rfl⟩
   · obtain ⟨e', hp⟩ := hr r''

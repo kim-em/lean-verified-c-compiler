@@ -94,6 +94,7 @@ theorem step_farith {fe : Bool} {op : ArithOp} {ak : ArithKind} {x y : Ast.Expr}
       | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
       | arith _ hnc' => exact hnc hnc'
       | farith _ hnc' => exact hnc hnc'
+      | vmStride hk => simp [C.vmStride] at hk
       | carith hf => cases ak <;> simp [C.arithFltOf] at hka <;> simp [C.cplxArithOf] at hf
 
 /-- **Floating arithmetic with no lowered step**: the operands are not
@@ -114,6 +115,7 @@ theorem step_farith_stuck {fe : Bool} {op : ArithOp} {ak : ArithKind} {x y : Ast
     rw [hka] at hf; cases hf
     rw [← fbinOf_op ho] at hfa
     exact h ⟨_, _, .farith hx.1 hy.1 hfa⟩
+  | vmStride hk => simp [C.vmStride] at hk
 
 /-! ### Floating comparisons -/
 
@@ -146,6 +148,7 @@ theorem step_fcmp {fe : Bool} {op : CmpOp} {ck : CmpKind} {x y : Ast.Expr} {ty :
       | ptrEq _ hnc' => exact hnc hnc'
       | ptrRel _ hnc' => exact hnc hnc'
       | cmpNullptr _ _ _ _ _ _ hnc' => exact hnc hnc'
+      | vmStride hk => simp [C.vmStride] at hk
       | cmpCplx _ hf => cases ck <;> simp [C.cmpFltOf] at hck <;> simp [C.cmpCplxOf] at hf
 
 /-- **A floating comparison with no lowered step**: the operands are not
@@ -168,6 +171,7 @@ theorem step_fcmp_stuck {fe : Bool} {op : CmpOp} {ck : CmpKind} {x y : Ast.Expr}
   | ptrRel => exact hx.2.1 _ rfl
   | cmpNullptr _ _ _ hx₀ =>
     cases xv <;> first | exact hx.2.2.1 _ rfl | exact hx.2.1 _ rfl | simp [C.NullVal] at hx₀
+  | vmStride hk => simp [C.vmStride] at hk
   | cmpCplx _ hf => cases ck <;> simp [C.cmpFltOf] at hck <;> simp [C.cmpCplxOf] at hf
 
 /-! ### Conversions involving a floating type -/
