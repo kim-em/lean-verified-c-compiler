@@ -55,10 +55,17 @@ The table holds two rules:
   chose. For example, an access that is misaligned under the chosen
   placement is undefined.
 
+In particular, σ never appears in a premise that an undefined-behaviour
+rule negates. `Step.exprUB` makes a redex undefined when no `Red` rule
+applies to it, so `Red` stays σ-free: it says which operations are
+defined. σ restricts only which defined transition `Step` takes (section
+7). An oracle that rejects every defined transition at some point
+therefore makes the source stuck, not undefined. `Allowed`'s liveness
+excludes that (section 4).
+
 **Places where the semantics is more defined than C17** are not σ fields
-either. Examples are 6.3.2.1p2's uninitialised automatic objects, an
-unnamed bit-field read as zero, and a character access to an
-indeterminate byte. Defining what C17 leaves undefined only restricts
+either. An example is 6.3.2.1p2's uninitialised automatic objects whose
+address is never taken. Defining what C17 leaves undefined only restricts
 the compiler, and S(σ) refines C17 there for every σ. The widening's
 S_std states those cases as undefined (section 9). Until then they stay
 where they are recorded today: in the rules' documentation and in
@@ -81,16 +88,28 @@ C17's freedom.
 | Field | C17 freedom | Outcomes C17 allows | Today's semantics (σ_gcc) | Rules |
 |---|---|---|---|---|
 | `order.interleave` | 6.5p2, p3 (unsequenced subexpressions), 5.1.2.3p3 | any interleaving of unsequenced operands' steps | all of them: any position steps (`Plug`) | `Step.expr`, `Plug`, `PlugRed` |
-| `order.store` | 6.5.16p3, 6.5.2.4p2, 6.5.3.1p2 (a side effect after its operands' value computations, before the next sequence point), 5.1.2.3p3 | the store made at once or deferred to any point before the sequence point | all of them (#229) | `Red.defer`, `Red.pendFire`, `Red.pendLift`, `Red.pendLiftSeqd` |
-| `order.compoundRead` | 6.5.16.2p3, 6.5.2.2p10 (the read after the left operand's evaluation and after any call in the right operand) | the read made early, at its operation, or given up before a call | all of them (#229) | `Red.compoundRead`, `Red.compoundHeld`, `Red.compoundDrop`, `RedUB.earlyRead` |
-| `order.volRMW` | 6.5p2, 6.5.16.2p3, 6.5.2.4p2 with 5.1.2.3p6 (the volatile accesses observable) | the right operand evaluated before or after the volatile read; an unsequenced sibling's access before, between or after the read and the write | **fixed to GCC's** (decision 26): right operand first; read and write consecutive | `Step.volRMW`, `Step.volRMWUB`, `Step.volRMWReadConflictUB` |
+| `order.store` | 6.5.16p3, 6.5.2.4p2, 6.5.3.1p2 (a side effect after its operands' value computations, before the next sequence point), 5.1.2.3p3 | the store made at once or deferred to any point before the sequence point | **partly fixed**: a scalar non-volatile store may be deferred (#229); an aggregate assignment and a simple volatile store are made at once (`Red.defer` excludes them) | `Red.defer`, `Red.pendFire`, `Red.pendLift`, `Red.pendLiftSeqd` |
+| `order.compoundRead` | 6.5.16.2p3, 6.5.2.2p10 (the read after the left operand's evaluation and after any call in the right operand) | the read made early, at its operation, or given up before a call | **partly fixed**: the early reads `Red.compoundRead` allows (#229); the others, among them a read of a pointer fragment, are made at the operation (docs/C-SEMANTICS.md, *Known imprecisions*) | `Red.compoundRead`, `Red.compoundHeld`, `Red.compoundDrop`, `RedUB.earlyRead` |
+| `order.volRMW` | 6.5p2, 6.5.16.2p3, 6.5.2.4p2 with 5.1.2.3p6 (the volatile accesses observable) | the right operand's evaluation before or after the volatile read, except that a call in it comes before the read (6.5.16.2p3, 6.5.2.2p10: the call does not split the operation, whose value needs its result); an unsequenced sibling's access before, between or after the read and the write | **fixed to GCC's** (decision 26): right operand first; read and write consecutive | `Step.volRMW`, `Step.volRMWUB`, `Step.volRMWReadConflictUB` |
 | `order.bitField` | 6.5p2, 6.5.16p3 (a bit-field store's side effect, like any other) | the store deferred as an ordinary store is | **fixed**: made at once, and a compound assignment reads last | `Red.bfAssign`, `Red.bfIncDec`, `Red.bfCompound` |
-| `order.init` | 6.7.9p23 (initialisation-list evaluations indeterminately sequenced) | any order of the initialiser list's evaluations | **fixed**: list order | `Step.initV` and the initialiser walk |
+| `order.init` | 6.7.9p23 (the initialiser expressions' evaluations indeterminately sequenced), with footnote 154 to p19 (an overridden initialiser need not be evaluated) | any order of the expressions' evaluations; an overridden initialiser evaluated or not | **fixed**: each expression evaluated just before its store, in the frontend's step order, overridden ones included | `Step.initV` and the initialiser walk |
 | `padding.store` | 6.2.6.1p6 (padding bytes take unspecified values when a structure or union is stored), p7 (bytes of other union members) | any byte value | all of them: any integer byte | `PadStore` |
-| `padding.static` | 6.7.9p10 (static objects without an initialiser: padding zero) and 6.2.6.1p6 (with one: unspecified) | zero, or for an initialised object any value | **fixed**: zero, as the frontend's data gives it | `InitBlock`, `InitMem` |
-| `strings` | 6.4.5p7 (whether literals with the same elements are distinct arrays) | distinct, or shared where the elements agree | **fixed**: distinct (`Mem.PtrEq.unknownNe`) | `InitMem.strs`, `Linked.strBlock` |
+| `padding.member` | 6.2.6.1p7 (a store to a union member: the bytes of the other members take unspecified values) | any byte value for the bytes outside the member | **fixed**: unchanged | `Mem.Store` of a member |
+| `padding.static` | 6.7.9p10 (static objects without an initialiser: padding zero), 6.2.6.1p6 (with one: unspecified), 6.7.9p9 (unnamed members indeterminate) | zero, or for an initialised object any value | **fixed**: zero, as the frontend's data gives it | `InitBlock`, `InitMem` |
+| `strings` | 6.4.5p7 (whether literals with the same elements are distinct arrays) | distinct, or one array shared by literals whose overlapping elements agree, suffixes included | **fixed**: distinct (`Mem.PtrEq.unknownNe`), lvcc's choice; GCC may merge | `InitMem.strs`, `Linked.strBlock` |
 | `placement` | 6.2.4p2 (an object's address is constant over its lifetime, nothing more), 6.5.9p6 (one past an object may equal the next object) | any consistent placement of the blocks no premise pins | all of them (`Mem.Consistent`); revealed blocks at their load addresses (`ImageMem`) | `Mem.Consistent`, `Mem.PtrEq.unknownMay`, `Mem.RevealMore`, `RedUB.placed` |
-| `nan` | 5.2.4.2.2p3 and Annex F (F.2), which leave a produced NaN's payload to IEC 60559, which leaves it open (§6.2.3) | any payload IEC 60559 permits | all of them: `lean-hardware-float`'s `Permitted` (docs/design/FLOATS.md, F9) | the floating `Red` rules |
+| `nan` | 5.2.4.2.2p3 and Annex F (F.2), which leave a produced quiet NaN's payload to IEC 60559, which leaves it open (§6.2.3) | any payload IEC 60559 permits | all of them: the payload freedom of `lean-hardware-float`'s `Permitted` (docs/design/FLOATS.md, F9) | the floating `Red` rules |
+
+`Permitted` also lets an operation on a signalling NaN return any result.
+That is a separate rule of the dialect (signalling NaNs are outside
+Annex F's requirements, F.2.1), not a NaN-payload choice, and it is not
+part of the `nan` field.
+
+A write that happens in a different order from the initialiser list
+(6.7.9p19 initialises in list order) is observable only for volatile
+subobjects. The driver refuses that case (*Restrictions of the supported
+domain*, `Driver/VolInit.lean`). That is a restriction of the supported
+domain, not a σ choice.
 
 The names are provisional. The implementing PR fixes the field types
 (section 11).
@@ -102,16 +121,17 @@ makes the choice has the premise `σ.f p o` for the outcome it takes.
 This is the only way a rule reads σ. The trusted base defines C17's
 freedom at each point as `C17.f std : P_f → O_f → Prop`.
 
-A field that σ_gcc fixes (marked **fixed** in the table) has every
-outcome C17 allows in `O_f`, not only GCC's. That way `Allowed` can match
-C17 from the start, and σ_gcc permits exactly one outcome. The other
+A field that σ_gcc fixes (marked **fixed** or **partly fixed** in the
+table) has every outcome C17 allows in `O_f`, not only the ones σ_gcc
+takes. That way `Allowed` can match C17 from the start, and σ_gcc
+permits only the outcomes it has rules for. The other
 outcomes have no rules yet: the runtime expressions have no form for a
 volatile read kept across the right operand's evaluation. Section 9
 adds those rules. Until then, the semantics at a σ that picks one of
 those outcomes is incomplete, and no theorem is stated at such a σ.
 
-A field that σ_gcc leaves free (the #229 orders, padding, placement,
-NaN payloads) stays nondeterministic at σ_gcc. lvcc's compiler picks
+A field that σ_gcc leaves free (interleaving, aggregate padding,
+placement, NaN payloads) stays nondeterministic at σ_gcc. lvcc's compiler picks
 one outcome, and that is a refinement, so σ_gcc need not fix more than
 today's semantics does.
 
@@ -133,26 +153,43 @@ inductive Std where
 and `Profile.std : Std`, with no default value. C23 becomes a third
 constructor once the GCC pin moves, without restructuring.
 
-`Allowed` is the trusted statement that σ stays within the edition's
-freedom:
+`Allowed` is the trusted statement that σ stays within the editions'
+freedom. One σ covers a link, and each unit has its own edition, so
+`Allowed` takes the edition of each unit, `stdOf : Nat → Std`. Each
+choice point `p` carries the unit it arises in, `p.unit`. A point with no
+unit, such as a block's placement, has the same freedom in every
+edition. `Choice.top stdOf` is the record that permits every outcome the
+editions allow.
 
 ```lean
-def Allowed (std : Std) (σ : Choice) : Prop :=
-  ∀ f, -- for each field f of the record (written out field by field)
-    (∀ p o, σ.f p o → C17.f std p o) ∧          -- sound: only outcomes the edition allows
-    (∀ p, (∃ o, C17.f std p o) → ∃ o, σ.f p o)   -- live: some outcome wherever the edition has one
+def Allowed (stdOf : Nat → Std) (σ : Choice) : Prop :=
+  -- sound, for each field f of the record (written out field by field):
+  -- only outcomes the point's own edition allows
+  (∀ p o, σ.f p o → C17.f (stdOf p.unit) p o) ∧
+  -- live, for whole steps: wherever the semantics at `top` can step, so can it at σ
+  ∀ L, (∀ u, (L.profile u).std = stdOf u) → ∀ E tr c,
+    (∃ l c', Step L (Choice.top stdOf) E tr c l c') → ∃ l c', Step L σ E tr c l c'
 ```
 
-The first conjunct is the direction principle: σ may narrow the freedom
-but never add an outcome. The second makes sure σ cannot make the
-source stuck where C17 lets it go on. Without it, an `Allowed` σ could
-permit nothing and hide every behaviour, and "some allowed σ" would
-gain spurious stuck behaviours.
+The sound conjunct is the direction principle: σ may narrow the freedom
+but never add an outcome. It is checked per point against that point's
+own unit's edition, so a C17 unit in the link does not narrow the
+freedom at a C99 unit's points.
 
-A link has one σ, and each unit has its own `std`. A link's σ is allowed
-when `∀ u < L.units.length, Allowed (L.profile u).std σ`. A field's
-choice points carry the unit they arise in, so σ can choose per unit
-without a per-unit record.
+The live conjunct makes sure σ cannot make the source stuck where C17
+lets it go on. Without it, an `Allowed` σ could permit nothing and hide
+every behaviour, and "some allowed σ" would gain spurious stuck
+behaviours. It is stated for whole steps, not field by field, because
+one step can need several fields' permissions at once. With a pending
+store in an operand, for example, `order.interleave` may permit only
+stepping that operand while `order.store` permits only lifting the
+store past the enclosing operator. Each field then permits something,
+but together they permit no step. Since `Step` includes the
+undefined-behaviour steps, and those read no σ (section 2), the live
+conjunct also keeps every undefined behaviour reachable.
+
+`Allowed std σ` for one edition is `Allowed (fun _ => std) σ`. A link's σ
+is allowed when `Allowed (fun u => (L.profile u).std) σ`.
 
 **C99 and C11/17 have the same freedom today.** Every `C17.f` is the
 same function of `std` at both editions. The citation mapping table that
@@ -170,7 +207,7 @@ leaves more freedom, and σ_gcc must stay within it (section 11).
 | `INT_MIN % -1` (and `/`) | undefined, by decision 70(b) (C99's 6.5.5p6 states its identity only when the quotient is representable; C11 made the case explicit) | undefined, 6.5.5p6 | undefined in both (`intArith`): no change |
 | uninitialised automatic object whose address is never taken | no such clause | undefined, 6.3.2.1p2 | not undefined in either (more defined than C, docs/C-SEMANTICS.md): no change; a later strict rule would read `std` |
 | loops assumed to terminate | no such clause | 6.8.5p6 | not assumed (`Profile.loops = .preserved`); a later `assumed` value is C11/17-only and reads `std` |
-| `realloc(p, 0)` | — | — | undefined in C23 only; that comes with C23 |
+| `realloc(p, 0)` with `p` not null | — | — | undefined in C23 only (with `p` null it is `malloc(0)`, whose zero-size result is implementation-defined); that comes with C23 |
 
 A rule reads the edition of the unit it runs in as `(X.L.profile
 u).std`. Decision 70(b) also asks for the `-std=c99` and `-std=gnu99`
@@ -178,27 +215,48 @@ dialects, edition-indexed library contracts, and `<threads.h>` refused
 in C99 units. Those belong to the edition PR (section 10, PR 2), not to
 σ.
 
+Two inputs need a rule in that PR:
+
+* **C23 modes.** The driver accepts `-std=c2x`, `c23`, `gnu2x` and `gnu23`
+  today and passes them to the frontend (`Driver/Args.lean`,
+  `knownStd`). `Std` has no C23 constructor yet, so PR 2 must not read
+  them as C17 without saying so. It either refuses them with a
+  diagnostic until the C23 edition lands, or records the reading as an
+  explicit, checked exception (section 11).
+* **C99 modes.** The frontend accepts only C11, C17 and C23 dialects
+  (`Driver/Frontend.lean`, `frontendOptions`), so a C99 unit needs either
+  the frontend's support or a stated mapping to its C11 dialect, with
+  `Profile.std = .c99` (section 11).
+
 ## 5. σ_gcc and its lemma
 
 `C.Choice.gcc` is the record of the table's σ_gcc column:
 
 * every free field permits all of the outcomes the rules have today;
-* every fixed field permits GCC's outcome only.
+* every fixed or partly fixed field permits exactly the outcomes lvcc's
+  rules take today. These are GCC's for the evaluation orders; for
+  `strings` the outcome is lvcc's own, since GCC may merge literals.
 
 The refactor preserves behaviour: S(std, σ_gcc) has exactly today's
 steps. The implementing PR checks this mechanically. Every existing
 semantics test (`VerifiedCC/C/SemTests*.lean`) must hold unchanged at
 σ_gcc.
 
-The lemma is trusted in its statement:
+The lemma is trusted in its statement. It covers every assignment of
+editions to units, which includes every single edition:
 
 ```lean
-theorem Choice.gcc_allowed : ∀ std, Allowed std Choice.gcc
+theorem Choice.gcc_allowed : ∀ stdOf, Allowed stdOf Choice.gcc
 ```
 
-Its proof is mostly by construction. For a free field, `σ_gcc.f` is the
+Its sound conjunct is by construction. For a free field, `σ_gcc.f` is the
 rules' own side conditions, which `C17.f` states. For a fixed field it
-is one outcome that `C17.f` lists. Section 6 makes it a main statement,
+is the outcomes that `C17.f` lists and the rules take.
+
+The live conjunct holds because no rule exists yet for an outcome σ_gcc
+excludes. A step at `Choice.top` therefore takes only outcomes that
+σ_gcc permits, and it is a step at σ_gcc. When the widening adds those
+rules (section 9), liveness is proved again with them. Section 6 makes it a main statement,
 so a reader sees that the semantics the theorems use is one that C17
 allows, for both editions.
 
@@ -292,7 +350,12 @@ The rest of the file is unchanged:
 * `srcOf` is unchanged. Its profile now carries `std` through
   `Opts.profile`, and its docstring names it.
 * `ImageStart` and `ImageMem` are unchanged. `C.InitMem` takes no σ
-  until placement pinning (section 9).
+  until placement pinning (section 9). The startup fields (`strings`,
+  `padding.static` and `placement`) are therefore consulted by no rule
+  in PR 4. `InitMem` gives today's outcomes, which are σ_gcc's. A σ that
+  picks a different startup outcome is one at which no theorem is
+  stated. The #29 PR, which changes `InitMem` in any case, makes
+  `InitMem` and `Linked.strBlock` read these fields.
 * `TotalStatement`, `TotalIntakeStatement` and `TotalWTStatement` are
   unchanged.
 
@@ -314,7 +377,9 @@ Decision 72(b) says: "There is still one set of rules, one interpreter
 and one progress proof."
 
 * **One set of rules.** σ is an argument of the existing rules, consulted
-  through the premises `σ.f p o` of section 3. No rule is duplicated
+  through the premises `σ.f p o` of section 3. These premises sit on the
+  `Step` and `Plug` rules that take a transition, never on `Red` or on
+  a relation that an undefined-behaviour rule negates (section 2). No rule is duplicated
   per field or per outcome, and there is no separate "lvcc semantics"
   beside a "C17 semantics". `Std` is read by the edition-gated UB rules
   only.
@@ -366,19 +431,25 @@ The second item is the widening's S_std work. docs/C-SEMANTICS.md marks
 each such place "more defined than C" (about 35 of them, most in *Known
 imprecisions*). The main groups are:
 
-* indeterminate values that lvcc reads or copies: 6.3.2.1p2's
-  uninitialised automatic objects, character and bit-field accesses to
-  indeterminate bytes, and indeterminate unnamed bit-fields and padding
-  at startup, which lvcc reads as zero (6.7.9p9, p10);
+* uses of indeterminate values that C17 makes undefined and lvcc
+  defines, such as the lvalue conversion of an uninitialised automatic
+  object whose address is never taken (6.3.2.1p2). A character copy of
+  an object's representation stays defined (6.2.6.1p4, p5), and so does
+  the zero that lvcc gives indeterminate padding and unnamed bit-fields
+  at startup. That zero narrows the representation (`padding.static`)
+  and adds no undefined behaviour. The rules are added use by use, each
+  citing the clause that makes the use undefined;
 * bounds that lvcc reads wider than C17 does: a character view bounded by
   the whole object, and rows of arrays of arrays;
 * sequencing: the operators on `_Atomic` objects are sequenced as the
   generic functions are (6.5.2.2p10), so `x = x++` on an `_Atomic int`
   is defined, where 6.5p2 makes it undefined;
-* conversions and compatibility: a `void *` that converts back to a
-  pointer equal to the original (6.3.2.3p1) even when misaligned, and
-  structure types whose members differ only in an alignment specifier
-  treated as compatible.
+* conversions and compatibility: a `void *` that did not come from the
+  destination type, converted to it misaligned (6.3.2.3p7), which lvcc
+  defines (a `void *` that did come from the destination type converts
+  back equal to the original, 6.3.2.3p1, and stays defined:
+  `void_ptr_round_trip`); and structure types whose members differ only
+  in an alignment specifier, which lvcc treats as compatible.
 
 S_std gets an undefined-behaviour rule for each of them, read only by
 S_std. S_lvcc keeps its definition, which is the safe direction.
@@ -387,8 +458,9 @@ S_std becomes the trusted source. S_lvcc = S(std, σ_gcc) moves out of the
 trusted base, and a proved lemma states that S_lvcc refines S_std. The
 milestone:
 
-* adds the rules for the outcomes σ_gcc excludes (the **fixed** rows of
-  section 3), so that S(σ) is complete at every allowed σ;
+* adds the rules for the outcomes σ_gcc excludes (the **fixed** and
+  **partly fixed** rows of section 3, and the startup fields), so that
+  S(σ) is complete at every allowed σ;
 * proves progress for every allowed σ, using `Allowed`'s liveness;
 * restates the theorems against S_std. Their proofs factor through
   S_lvcc ⊑ S_std, with no rewrite of the simulation proofs.
@@ -454,6 +526,12 @@ to keep.
    statement change), then the widening.
 
 ## 11. Open for implementing PRs
+
+* PR 2: whether the C23 modes the driver accepts today are refused until
+  the C23 edition lands, or read as C17 under an explicit, checked
+  exception. Also how a C99 unit reaches the frontend, which has no C99
+  dialect: frontend support, or the frontend's C11 dialect with
+  `Profile.std = .c99`.
 
 * The exact Lean types of `P_f` and `O_f` for each field. Examples are
   the position and the redex for `order.interleave`, a pending store's
