@@ -11,7 +11,7 @@ import CFrontend.Check.WellTyped
 The frontend's judgement compares types up to their typedef names
 (`CType.erase`) and, in places, their qualifiers; `Typed` compares slice
 types (`Slice.QualType.slice?`). The two agree on the slice's types,
-which are unqualified: `slice_eq_of_erase`. The integer facts of the
+whose qualifiers it forgets (`Slice.sliceQuals`): `slice_eq_of_erase`. The integer facts of the
 judgement (`Representable`, `arithKindOf`) are those of `Typed`
 (`InRange`, `kindOf`) on the slice's integer types.
 
@@ -32,14 +32,22 @@ theorem plain_iff {q : Quals} : plainQuals q = true ↔ q = {} := by
   · rintro ⟨⟨⟨rfl, rfl⟩, rfl⟩, rfl⟩; rfl
   · intro h; cases h; simp
 
-theorem slice_quals {q : QualType} {τ : Ty} (h : Slice.QualType.slice? q = some τ) : q.quals = {} := by
+theorem sliceQuals_empty : Slice.sliceQuals {} = true := rfl
+
+theorem sliceQuals_vol {q : Quals} (h : Slice.sliceQuals q = true) : q.volatile = false := by
+  simp only [Slice.sliceQuals, Bool.and_eq_true, Bool.not_eq_true'] at h
+  exact h.1
+
+theorem slice_quals {q : QualType} {τ : Ty} (h : Slice.QualType.slice? q = some τ) :
+    Slice.sliceQuals q.quals = true := by
   obtain ⟨t, qs, w⟩ := q
   simp only [Slice.QualType.slice?] at h
   split at h
-  · rename_i hp; exact plain_iff.1 hp
+  · rename_i hp; exact hp
   · cases h
 
-theorem slice_quals' {q : QualType} (h : (Slice.QualType.slice? q).isSome = true) : q.quals = {} := by
+theorem slice_quals' {q : QualType} (h : (Slice.QualType.slice? q).isSome = true) :
+    Slice.sliceQuals q.quals = true := by
   obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 h
   exact slice_quals hτ
 
@@ -52,8 +60,14 @@ theorem void_quals {q : QualType} (h : isVoidTy q = true) : q.quals = {} ∧ q.t
 value. -/
 def ValTy (q : QualType) : Prop := isVoidTy q = true ∨ (Slice.QualType.slice? q).isSome = true
 
-theorem ValTy.quals {q : QualType} (h : ValTy q) : q.quals = {} :=
-  h.elim (fun h => (void_quals h).1) slice_quals'
+theorem ValTy.quals {q : QualType} (h : ValTy q) : Slice.sliceQuals q.quals = true :=
+  h.elim (fun h => by rw [(void_quals h).1]; rfl) slice_quals'
+
+/-- The slice type of a type depends on its qualifiers only through
+`Slice.sliceQuals`. -/
+theorem slice_mk_of_sliceQuals {t : CType} {q : Quals} {w : Option String} (h : Slice.sliceQuals q = true) :
+    Slice.QualType.slice? (.mk t q w) = Slice.CType.slice? t := by
+  simp only [Slice.QualType.slice?, h, ite_true]
 
 /-! ### Typedef names -/
 
@@ -79,17 +93,16 @@ theorem qual_slice_erase : ∀ q : QualType, Slice.QualType.slice? q.erase = Sli
     rw [ctype_slice_erase t]
 end
 
-/-- **Slice types up to typedef names**: two unqualified types whose
-erasures agree have one slice type. -/
-theorem slice_eq_of_erase {a b : QualType} (ha : a.quals = {}) (hb : b.quals = {}) (h : a.ty.erase = b.ty.erase) :
+/-- **Slice types up to typedef names**: two types with the slice's
+qualifiers whose erasures agree have one slice type. -/
+theorem slice_eq_of_erase {a b : QualType} (ha : Slice.sliceQuals a.quals = true) (hb : Slice.sliceQuals b.quals = true)
+    (h : a.ty.erase = b.ty.erase) :
     Slice.QualType.slice? a = Slice.QualType.slice? b := by
   obtain ⟨ta, qa, wa⟩ := a
   obtain ⟨tb, qb, wb⟩ := b
   simp only [QualType.quals] at ha hb
-  subst ha hb
   simp only [QualType.ty] at h
-  simp only [Slice.QualType.slice?, show plainQuals {} = true from rfl, ite_true]
-  rw [← ctype_slice_erase ta, h, ctype_slice_erase]
+  rw [slice_mk_of_sliceQuals ha, slice_mk_of_sliceQuals hb, ← ctype_slice_erase ta, h, ctype_slice_erase]
 
 /-- `void` up to typedef names, unqualified. -/
 theorem void_of_erase {a b : QualType} (ha : a.quals = {}) (hb : isVoidTy b = true) (h : a.ty.erase = b.ty.erase) :

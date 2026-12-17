@@ -20,7 +20,8 @@ pointer arithmetic on a structure). A call asks more: its callee is
 compatible, as `C.funCompat` has it, with the unit's declaration of the
 function. The judgement gives that the designator's type is compatible
 (`Compatible`) with the declaration's; on the slice's signatures,
-compatible types are the same up to typedef names (`fun_erase`), and so
+compatible types are the same up to typedef names and the qualifiers of
+their parameters (`fun_erase`, `sigErase`), and so
 `C.funCompat` (`funCompat_of_erase`). The declaration is a function
 (not an object of function type, `ObjTy.not_fun`) and has a signature of
 the slice because the unit uses it (`Setting`, `SOk.refs`).
@@ -811,23 +812,35 @@ theorem sigTy_of_slice {q : QualType} (h : (Slice.QualType.slice? q).isSome = tr
   exact .inr (.inl (qslice_ct h))
 
 theorem sigTy_of_ret {q : QualType} (h : ((Slice.QualType.slice? q).isSome || isVoidTy q) = true) :
-    q.quals = {} ∧ SigTy q.ty := by
+    Slice.sliceQuals q.quals = true ∧ SigTy q.ty := by
   simp only [Bool.or_eq_true] at h
   rcases h with h | h
   · exact ⟨slice_quals' h, sigTy_of_slice h⟩
-  · exact ⟨(void_quals h).1, .inl (void_quals h).2⟩
+  · exact ⟨by rw [(void_quals h).1]; rfl, .inl (void_quals h).2⟩
 
-theorem ptr_sig {a : QualType} (h : (Slice.CType.slice? (.pointer a)).isSome = true) : a.quals = {} ∧ SigTy a.ty := by
+theorem ptr_sig {a : QualType} (h : (Slice.CType.slice? (.pointer a)).isSome = true) :
+    Slice.sliceQuals a.quals = true ∧ SigTy a.ty := by
   obtain ⟨t, q, w⟩ := a
   cases t
   case composite c =>
     simp only [Slice.CType.slice?] at h
     split at h
-    · exact ⟨plain_iff.1 ‹_›, .inr (.inr ⟨c, rfl⟩)⟩
+    · exact ⟨‹_›, .inr (.inr ⟨c, rfl⟩)⟩
     · cases h
   all_goals
     simp only [Slice.CType.slice?, Option.isSome_map] at h
     exact ⟨slice_quals' h, .inr (.inl (qslice_ct h))⟩
+
+/-- Two qualifiers of the slice (`Slice.sliceQuals`: no alignment) with
+the same C qualifiers are the same. -/
+theorem quals_eq_of_cvr {a b : Quals} (ha : Slice.sliceQuals a = true) (hb : Slice.sliceQuals b = true)
+    (h : a.cvr = b.cvr) : a = b := by
+  obtain ⟨c, v, r, al⟩ := a
+  obtain ⟨c', v', r', al'⟩ := b
+  simp only [Slice.sliceQuals, Bool.and_eq_true, beq_iff_eq] at ha hb
+  simp only [Quals.cvr, Quals.mk.injEq] at h
+  obtain ⟨rfl, rfl, rfl, -⟩ := h
+  rw [ha.2, hb.2]
 
 theorem compat_erase_np {T : Target} {P : Program} {a b : CType} (hnp : ∀ q, a ≠ .pointer q) (ga : SigTy a)
     (gb : SigTy b) (h : Compatible T P a b) : a.erase = b.erase := by
@@ -852,49 +865,70 @@ theorem compat_erase {T : Target} {P : Program} : ∀ (a : CType) {b : CType}, S
       obtain ⟨qb', sb⟩ := ptr_sig gb'
       have e := compat_erase ta sa sb hc
       obtain ⟨tb, qb, wb⟩ := b'
-      simp only [QualType.ty, QualType.quals] at e qa' qb'
-      simp [CType.erase, QualType.erase, e, qa', qb']
+      simp only [QualType.ty, QualType.quals] at e qa' qb' hq
+      have hqq := quals_eq_of_cvr qa' qb' hq
+      simp [CType.erase, QualType.erase, e, hqq]
   | .void, _, ga, gb, h | .int _, _, ga, gb, h | .enum _, _, ga, gb, h | .float _, _, ga, gb, h
   | .complex _, _, ga, gb, h | .array _ _, _, ga, gb, h | .function _, _, ga, gb, h
   | .composite _, _, ga, gb, h | .nullptr, _, ga, gb, h | .atomic _ _ _, _, ga, gb, h =>
     compat_erase_np (fun _ => by simp) ga gb h
 
+/-- A function type up to typedef names and the qualifiers of its
+parameters, which compatibility does not compare (C17 6.7.6.3p15: each
+parameter is taken as having the unqualified version of its type):
+the return type, the parameters' unqualified types, the ellipsis and
+whether it is prototyped. -/
+def sigErase : FunType → QualType × List CType × Bool × Bool
+  | .mk r ps v p => (r.erase, ps.map (·.ty.erase), v, p)
+
+theorem eraseList_tys : ∀ {ps qs : List QualType}, QualType.eraseList ps = QualType.eraseList qs →
+    ps.map (·.ty.erase) = qs.map (·.ty.erase)
+  | [], [], _ => rfl
+  | ⟨ta, qa, wa⟩ :: as, ⟨tb, qb, wb⟩ :: bs, h => by
+    simp only [QualType.eraseList, QualType.erase, List.cons.injEq, QualType.mk.injEq] at h
+    simp only [List.map_cons, QualType.ty, List.cons.injEq]
+    exact ⟨h.1.1, eraseList_tys h.2⟩
+  | [], _ :: _, h | _ :: _, [], h => by simp [QualType.eraseList] at h
+
+theorem sigErase_of_erase {f g : FunType} (h : f.erase = g.erase) : sigErase f = sigErase g := by
+  obtain ⟨r, ps, v, p⟩ := f
+  obtain ⟨r', qs, v', p'⟩ := g
+  simp only [FunType.erase, FunType.mk.injEq] at h
+  obtain ⟨hr, hp, rfl, rfl⟩ := h
+  simp only [sigErase, hr, eraseList_tys hp]
+
 theorem params_erase {T : Target} {P : Program} : ∀ {ps qs : List QualType},
     (∀ q ∈ ps, (Slice.QualType.slice? q).isSome = true) → (∀ q ∈ qs, (Slice.QualType.slice? q).isSome = true) →
-    ParamsCompatible T P ps qs → QualType.eraseList ps = QualType.eraseList qs
+    ParamsCompatible T P ps qs → ps.map (·.ty.erase) = qs.map (·.ty.erase)
   | [], [], _, _, .nil => rfl
   | a :: as, b :: bs, ha, hb, .cons hc hr => by
     have sa := ha a (by simp)
     have sb := hb b (by simp)
     have e := compat_erase a.ty (sigTy_of_slice sa) (sigTy_of_slice sb) hc
-    have qa := slice_quals' sa
-    have qb := slice_quals' sb
     have er := params_erase (fun q h => ha q (by simp [h])) (fun q h => hb q (by simp [h])) hr
-    obtain ⟨ta, qa', wa⟩ := a
-    obtain ⟨tb, qb', wb⟩ := b
-    simp only [QualType.ty, QualType.quals] at e qa qb
-    simp [QualType.eraseList, QualType.erase, e, qa, qb, er]
+    simp only [List.map_cons, e, er]
 
 /-- **Two compatible function types of the slice's signatures**, both
-prototyped, are the same up to typedef names. -/
+prototyped, are the same up to typedef names and their parameters'
+qualifiers (`sigErase`). -/
 theorem fun_erase {T : Target} {P : Program} {f g : FunType} (hf : Typed.sliceSig f = true)
     (hg : Typed.sliceSig g = true) (hfp : f.prototyped = true) (hgp : g.prototyped = true)
-    (h : Compatible T P (.function f) (.function g)) : f.erase = g.erase := by
+    (h : Compatible T P (.function f) (.function g)) : sigErase f = sigErase g := by
   obtain ⟨r, ps, v, p⟩ := f
   obtain ⟨r', qs, v', p'⟩ := g
   simp only [Typed.sliceSig, Bool.and_eq_true, List.all_eq_true] at hf hg
   cases h with
-  | same h => simpa [CType.erase] using h
+  | same h => exact sigErase_of_erase (by simpa [CType.erase] using h)
   | funProto hq hc hp =>
     obtain ⟨qr, sr⟩ := sigTy_of_ret (q := r) hf.2
     obtain ⟨qr', sr'⟩ := sigTy_of_ret (q := r') hg.2
     have e := compat_erase r.ty sr sr' hc
-    have ep := params_erase hf.1 hg.1 hp
+    have ep : ps.map (·.ty.erase) = qs.map (·.ty.erase) := params_erase hf.1 hg.1 hp
+    have hqq := quals_eq_of_cvr qr qr' hq
     obtain ⟨tr, q1, w1⟩ := r
     obtain ⟨tr', q2, w2⟩ := r'
-    simp only [QualType.ty, QualType.quals] at e qr qr'
-    simp only [FunType.erase, QualType.erase, e, qr, qr', FunType.mk.injEq, true_and, and_true]
-    exact ep
+    simp only [QualType.ty, QualType.quals] at e hqq
+    simp only [sigErase, QualType.erase, e, hqq, ep]
   | funOld _ _ => cases hfp
   | funProtoOld _ _ _ => cases hgp
   | funOldProto _ _ _ => cases hfp
@@ -906,44 +940,42 @@ theorem tyCompat_of_erase : ∀ (a : CType) {b : CType}, SigTy a → a.erase = b
   | .pointer ⟨ta, qa, wa⟩, b, ga, h => by
     have ga' : (Slice.CType.slice? (.pointer ⟨ta, qa, wa⟩)).isSome = true := by
       rcases ga with h | h | ⟨_, h⟩ <;> first | exact h | cases h
-    obtain ⟨hqa, sa⟩ := ptr_sig ga'
-    simp only [QualType.quals] at hqa
+    obtain ⟨-, sa⟩ := ptr_sig ga'
     cases b with
     | pointer q =>
       obtain ⟨tb, qb, wb⟩ := q
       simp only [CType.erase, QualType.erase, CType.pointer.injEq, QualType.mk.injEq] at h
       simp only [C.tyCompat, C.qtCompat, Bool.and_eq_true]
-      rw [← h.2.1, hqa]
-      exact ⟨by decide, tyCompat_of_erase ta sa h.1⟩
+      rw [← h.2.1]
+      exact ⟨beq_self_eq_true _, tyCompat_of_erase ta sa h.1⟩
     | _ => simp [CType.erase] at h
   | .enum _, _, ga, _ | .float _, _, ga, _ | .complex _, _, ga, _ | .array _ _, _, ga, _
   | .function _, _, ga, _ | .nullptr, _, ga, _ | .atomic _ _ _, _, ga, _ => by
     simp [SigTy, Slice.CType.slice?] at ga
 
 theorem paramsCompat_of_erase : ∀ {ps qs : List QualType}, (∀ q ∈ ps, (Slice.QualType.slice? q).isSome = true) →
-    QualType.eraseList ps = QualType.eraseList qs → C.paramsCompat ps qs = true
+    ps.map (·.ty.erase) = qs.map (·.ty.erase) → C.paramsCompat ps qs = true
   | [], [], _, _ => by simp [C.paramsCompat]
   | ⟨ta, qa, wa⟩ :: as, ⟨tb, qb, wb⟩ :: bs, ha, h => by
-    simp only [QualType.eraseList, QualType.erase, List.cons.injEq, QualType.mk.injEq] at h
+    simp only [List.map_cons, QualType.ty, List.cons.injEq] at h
     simp only [C.paramsCompat, Bool.and_eq_true]
-    exact ⟨tyCompat_of_erase ta (sigTy_of_slice (q := ⟨ta, qa, wa⟩) (ha _ (by simp))) h.1.1,
+    exact ⟨tyCompat_of_erase ta (sigTy_of_slice (q := ⟨ta, qa, wa⟩) (ha _ (by simp))) h.1,
       paramsCompat_of_erase (fun q hq => ha q (by simp [hq])) h.2⟩
-  | [], _ :: _, _, h | _ :: _, [], _, h => by simp [QualType.eraseList] at h
+  | [], _ :: _, _, h | _ :: _, [], _, h => by simp at h
 
 /-- **A prototyped function type of the slice's signatures** is
 compatible, as `C.funCompat` has it, with every type it is up to typedef
-names. -/
+names and its parameters' qualifiers. -/
 theorem funCompat_of_erase {f g : FunType} (hf : Typed.sliceSig f = true) (hp : f.prototyped = true)
-    (h : f.erase = g.erase) : C.funCompat f g = true := by
+    (h : sigErase f = sigErase g) : C.funCompat f g = true := by
   obtain ⟨⟨tr, qr, wr⟩, ps, v, p⟩ := f
   obtain ⟨⟨tr', qr', wr'⟩, ps', v', p'⟩ := g
   simp only [Typed.sliceSig, Bool.and_eq_true, List.all_eq_true] at hf
-  simp only [FunType.erase, QualType.erase, FunType.mk.injEq, QualType.mk.injEq, and_true] at h
+  simp only [sigErase, QualType.erase, Prod.mk.injEq, QualType.mk.injEq, and_true] at h
   obtain ⟨⟨htr, hqr⟩, hps, hv, hpp⟩ := h
   subst hv hpp hqr
   obtain rfl : p = true := hp
-  obtain ⟨hq0, sr⟩ := sigTy_of_ret hf.2
-  subst hq0
+  obtain ⟨-, sr⟩ := sigTy_of_ret hf.2
   have h1 := tyCompat_of_erase tr sr htr
   have h2 := paramsCompat_of_erase hf.1 hps
   simp only [C.funCompat, C.qtCompat, h1, Bool.and_self, ite_true, beq_self_eq_true, Bool.true_and]
@@ -990,13 +1022,16 @@ theorem find_symbol_eq {l : List FunctionDecl} (hnd : (l.map (·.symbol)).Nodup)
       · exact absurd rfl hd
       · exact ih hnd.2 hf'
 
-theorem isVoidTy_eq_of_erase {a b : QualType} (ha : a.quals = {}) (hb : b.quals = {}) (h : a.ty.erase = b.ty.erase) :
+theorem isVoidTy_eq_of_erase {a b : QualType} (ha : ValTy a) (hb : ValTy b) (h : a.ty.erase = b.ty.erase) :
     isVoidTy a = isVoidTy b := by
-  obtain ⟨ta, qa, wa⟩ := a
-  obtain ⟨tb, qb, wb⟩ := b
-  simp only [QualType.quals, QualType.ty] at ha hb h
-  subst ha hb
-  cases ta <;> cases tb <;> simp_all [isVoidTy, CType.erase]
+  by_cases hva : a.ty = .void
+  · have hvb : b.ty = .void := erase_eq_void (by rw [← h, hva]; rfl)
+    rw [ha.void hva, hb.void hvb]
+  · have hvb : b.ty ≠ .void := fun hvb => hva (erase_eq_void (by rw [h, hvb]; rfl))
+    have e : ∀ q : QualType, q.ty ≠ .void → isVoidTy q = false := by
+      rintro ⟨t, q, w⟩ hq
+      cases t <;> first | rfl | exact absurd rfl hq
+    rw [e a hva, e b hvb]
 
 theorem nonAtomic_sig {t : CType} (h : SigTy t) : t.nonAtomic = t := by
   cases t <;> first | rfl | simp [SigTy, Slice.CType.slice?] at h
@@ -1197,6 +1232,9 @@ theorem res_call (hS : Setting Γ X) {fn : Expr} {args : Array Expr} {fty : FunT
           have hfind := find_symbol_eq hS.funSyms hf'
           rw [hfs] at hfind
           simp only [Typed.expr, Typed.node', Typed.callee, Typed.calleeCompat, hfind, Bool.and_eq_true]
+          have hrv : ValTy fty.ret := by
+            simp only [Typed.sliceSig, Bool.and_eq_true, Bool.or_eq_true] at hsig
+            exact hsig.2.symm
           obtain ⟨hqr, sr⟩ := sigTy_of_ret (q := fty.ret)
             (by simp only [Typed.sliceSig, Bool.and_eq_true] at hsig; exact hsig.2)
           rw [nonAtomic_sig sr] at hTe
@@ -1205,12 +1243,12 @@ theorem res_call (hS : Setting Γ X) {fn : Expr} {args : Array Expr} {fty : FunT
             · simpa using h
             · rw [hvar] at h; cases h
           refine ⟨⟨⟨⟨⟨declLinkage_of_fun hf' hfs, ?_⟩, ?_⟩, hlen⟩, ?_⟩,
-            funCompat_of_erase hfc.2.2 hfc.1 (he.symm.trans hfe)⟩
+            funCompat_of_erase hfc.2.2 hfc.1 (he.symm.trans (sigErase_of_erase hfe))⟩
           · simp only [Typed.funTypeOk, Bool.and_eq_true]
             simp only [Typed.sliceSig, Bool.and_eq_true] at hsig
             exact ⟨⟨⟨by simp [hvar], hpro⟩, hsig.1⟩, hsig.2⟩
           · simp only [Typed.retMatches, Bool.and_eq_true, beq_iff_eq]
-            exact ⟨slice_eq_of_erase hqr hv.quals hTe.symm, isVoidTy_eq_of_erase hqr hv.quals hTe.symm⟩
+            exact ⟨slice_eq_of_erase hqr hv.quals hTe.symm, isVoidTy_eq_of_erase hrv hv hTe.symm⟩
           · have hz : ∀ ap ∈ args.toList.zip fty.params, ap.1.ty.ty.erase = ap.2.ty.nonAtomic.erase := by
               intro ap h
               have := hzip ap (by simpa [hpro] using h)
