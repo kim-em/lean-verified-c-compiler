@@ -351,8 +351,9 @@ def checkWith (rec : String) (obj : ByteArray) (exe version : String)
     "the record's code-generation settings are not all present, of their types"
   -- The tag of a C source unit: derived from its resolved path, with no
   -- namespace or root (those are a frozen unit's, #293).
-  ensure (tag == CUnit.tagOf d.canonical && (← field j ["config", "unitTag", "namespace"]) == .null &&
-      (← field j ["config", "unitTag", "root"]) == .null)
+  ensure ((← field j ["config", "unitTag", "namespace"]) == .null && (← field j ["config", "unitTag", "root"]) == .null)
+    "the record's unit tag has a namespace or root: for a C source unit, namespace and root must be null"
+  ensure (tag == CUnit.tagOf d.canonical)
     "the record's unit tag is not the one lean-cc derives from its source path"
   -- The AST given: exactly the record's elaborated AST.
   if let some a := ast then

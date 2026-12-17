@@ -250,8 +250,10 @@ def resolveProspective (p : String) : IO String := do
 object, or the record) cannot be written, if it cannot: it must be absent
 or a regular file, not a symbolic link or a device (`-o /dev/null` would
 leave a record of no object); and an existing record destination must
-begin with the record prefix (`{"format":"vcc-ast-record"`, `AstRecord.formatName`), so that no other file,
-a header the frontend read say, is replaced by one. -/
+begin with the record prefix (`{"format":"vcc-ast-record"`, `AstRecord.formatName`), so that a
+record replaces only a file that already is one. An earlier record the
+frontend read (an `#embed` of it) passes this test; `writeAstRecord`'s
+check of `Intake.reads` keeps it. -/
 def astRecordDestRefusal? (f : String) (isRecord : Bool) : IO (Option String) := do
   -- Not in the directory the frontend's preprocessor probe manages its
   -- own headers in (`CFrontend.Headers.directory`: under `$XDG_CACHE_HOME`,

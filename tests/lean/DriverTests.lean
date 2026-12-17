@@ -3239,7 +3239,8 @@ test vectors, and the AST record's refusals (`Driver.AstRecord`) -/
   | .error e => e.startsWith "the file is not an AST record" | .ok _ => false)
 #guard (match Driver.AstRecord.checkWith "{\"format\":\"vcc-ast-record\",\"version\":2}" ByteArray.empty "" "" none with
   | .error e => e.startsWith "an AST record of another version" | .ok _ => false)
--- A repeated member, nested, is refused before anything else is read.
+-- A repeated member, nested, is refused by `checkWith` before the format
+-- and producer are checked (the CLI reads the files first).
 #guard (match Driver.AstRecord.checkWith "{\"format\":\"vcc-ast-record\",\"version\":1,\"x\":{\"a\":1,\"a\":2}}" ByteArray.empty "" "" none with
   | .error e => e.startsWith "the record repeats a member name" | .ok _ => false)
 -- The version by value: `1.0` is `1` (the check goes on to the producer).

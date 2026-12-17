@@ -324,7 +324,7 @@ py '
 import json
 r = json.load(open("fnv1a.rec")); r["config"]["unitTag"]["namespace"] = "Foo"
 open("ns.rec","w").write(json.dumps(r, separators=(",",":"), ensure_ascii=False) + "\n")'
-expect_refused "a C source unit tag with a namespace" "not the one lean-cc derives" --check-ast-record=ns.rec fnv1a.o
+expect_refused "a C source unit tag with a namespace" "namespace and root must be null" --check-ast-record=ns.rec fnv1a.o
 # The profile's members in another order: the same profile.
 py '
 import json
@@ -398,6 +398,7 @@ refused_inv "-###" "-###" -### -c fnv1a.c -o inv.o -fvcc-ast-record=inv.rec
 refused_inv "-MD" "dependency output" -c fnv1a.c -o inv.o -MD -fvcc-ast-record=inv.rec
 refused_inv "-save-temps" "-save-temps" -c fnv1a.c -o inv.o -save-temps -fvcc-ast-record=inv.rec
 refused_inv "an empty name" "needs a file name" -c fnv1a.c -o inv.o -fvcc-ast-record=
+refused_inv "the name -" "needs a file name" -c fnv1a.c -o inv.o -fvcc-ast-record=-
 refused_inv "-fsyntax-only" "-fsyntax-only" -fsyntax-only -c fnv1a.c -o inv.o -fvcc-ast-record=inv.rec
 refused_inv "a query" "query" -print-search-dirs -c fnv1a.c -o inv.o -fvcc-ast-record=inv.rec
 refused_inv "--time-report" "--time-report" -c fnv1a.c -o inv.o --time-report=inv.d -fvcc-ast-record=inv.rec
@@ -436,15 +437,15 @@ elif [ "$(cat target.txt)" = target ] && [ -L link.o ] && [ ! -e lk.rec ] && has
 else fail "alias: the object to a symbolic link: $(tail -2 r.log)"; fi
 # A replaced record is a new file, with a new file's mode (as GNU ld's
 # output), and no private directory is left.
-# In a directory with no default ACL (removed if there is one), so the
-# mode is the umask's.
-mkdir -p noacl; chmod 700 noacl; command -v setfacl > /dev/null && setfacl -k noacl 2> /dev/null
-cp fnv1a.rec noacl/perm.rec; chmod 640 noacl/perm.rec
-# Where a default ACL could not be removed, the mode is not asserted.
-want=600; if command -v getfacl > /dev/null && getfacl -cd noacl 2> /dev/null | grep -q .; then want=any; fi
-if (umask 077; "$cc" -c fnv1a.c -o perm.o -fvcc-ast-record=noacl/perm.rec) > r.log 2>&1 && { [ "$want" = any ] || [ "$(stat -c %a noacl/perm.rec)" = 600 ]; } \
-   && "$cc" --check-ast-record=noacl/perm.rec perm.o > /dev/null 2>&1 && ! ls -d noacl/.lean-cc-* > /dev/null 2>&1; then
-  pass "record: a replaced record has a new file's mode (umask 077: 0600), no private directory left"
+# Its mode is compared with that of an ordinary file made in the same
+# directory under the same umask (so a default ACL there counts for both);
+# the old record has another mode.
+mkdir -p noacl; chmod 700 noacl
+rm -f noacl/ref; (umask 077; : > noacl/ref); want=$(stat -c %a noacl/ref)
+cp fnv1a.rec noacl/perm.rec; chmod 644 noacl/perm.rec
+if (umask 077; "$cc" -c fnv1a.c -o perm.o -fvcc-ast-record=noacl/perm.rec) > r.log 2>&1 && [ "$(stat -c %a noacl/perm.rec)" = "$want" ] \
+   && [ "$want" != 644 ] && "$cc" --check-ast-record=noacl/perm.rec perm.o > /dev/null 2>&1 && ! ls -d noacl/.lean-cc-* > /dev/null 2>&1; then
+  pass "record: a replaced record has a new file's mode (umask 077: $want, as a new file there), no private directory left"
 else fail "record: mode $(stat -c %a noacl/perm.rec) ($(tail -2 r.log))"; fi
 # A record that cannot be written in full (a file size limit below its
 # size, above the assembly's): the compile fails, the old record intact.

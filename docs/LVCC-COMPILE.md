@@ -31,7 +31,8 @@ lean-cc -c UNIT.c -o UNIT.o -fvcc-ast-record=UNIT.o.vcc.json [-std=…] [-I… -
 - `-fvcc-ast-record=FILE` writes the record to `FILE` after the object.
   It is refused, before anything runs, without `-c`, with more than one
   input or one that is not a C file, without `-o`, with `-o -` or an
-  empty `-o`, and
+  empty `-o`, with an empty `FILE` or `FILE` `-` (a file named `-` is
+  spelled `./-`), and
   together with `-###`, `-fsyntax-only`, a query, dependency output
   (`-M…`), the preprocessor-output options (`-H`, `-P`, `-C`, `-CC`,
   `-d…`), `-save-temps` or `--time-report` (`astRecordRefusal?`,
@@ -236,8 +237,9 @@ What this does and does not establish:
   hashes, as the linked-image check's stale-object test does. That the
   object's bytes are those of the assembly rests on the host assembler,
   as for every `lean-cc -c` object (docs/TRUST.md). The linked-image
-  check (`--check-image`, docs/DRIVER.md) compares the linked bytes with
-  the compiled model directly.
+  check (`--check-image`, docs/DRIVER.md) compares the checked units'
+  linked code, data and placement with the compiled model directly
+  (foreign code is opaque to it).
 - The record is not trusted for soundness: the check recomputes what
   the object and the record's ASTs determine (the pruning by the
   recorded system files, the compilation, the object's digest and
@@ -304,9 +306,13 @@ user.
    elaborated AST can equal `ast.document` while the proof is about
    another unit (*Checking a record*).
 3. **The link** (`LinkedFrom`). Every unit of the link compiles under
-   `compileObj`, the bases are aligned, and the foreign components link
-   into `L` by the link model. That the real linker's output is `L` is
-   shown by `lean-cc --check-image` where it applies, provided that the
+   `compileObj`; there is one base list per object, with one base per
+   section, each aligned; every foreign component is marked foreign; and
+   the objects and foreign components link into `L` by the link model
+   (`LinkedFrom` in `Correctness.lean` is the full predicate). That the real linker's output is `L` is
+   shown by `lean-cc --check-image` where it applies (for the checked
+   units' code, data and placement; foreign code bytes are opaque to the
+   model), provided that the
    check's units (its `--c-unit` sources or the unit notes it replays)
    are the consumer's theorem inputs, in the same order; the image check
    does not read these records. It is a premise for a link outside that
@@ -315,9 +321,10 @@ user.
 4. **The source units link** (`(srcOf … units).WF`, `C.Linked.WF` in
    `VerifiedCCSpec/C/Program.lean`). The driver checks it only for the
    links whose image it checks. What the model asks of foreign
-   definitions is in `objsFit` and `declsFit` (`Open.lean`); that their C
-   types are compatible with the units' declarations (C17 6.2.7p2) is
-   the user's responsibility (`Correctness.lean`, on `LinkedFrom`).
+   definitions is in the fit predicates of `Open.LinkLoaded` (item 5);
+   that their C types are compatible with the units' declarations (C17
+   6.2.7p2) is the user's responsibility (`Correctness.lean`, *What
+   linking asks of the foreign components*).
 5. **The loader** (`Open.LinkLoaded`, with `Open.Boundary`, `objsFit`,
    `declsFit` and `volsFit` in `VerifiedCCSpec/Target/X64/Open.lean`).
    This is trusted (docs/TRUST.md, the loader assumption).
@@ -353,8 +360,9 @@ trusted here too, including the record writer and its check. The
 record's check compares the object's digest with the record, and the
 note's FNV-1a hash with the replayed assembly. It does not compare the
 object's code with the assembly. That rests on the asm library's
-printer and the host assembler, and `--check-image` compares the code in the linked
-ELF file with the model where it applies.
+printer and the host assembler, and `--check-image` compares the checked units' code
+and data in the linked ELF file with the model where it applies (not
+foreign code).
 
 The consumer's proof and the compiler must use the same definitions of
 `VerifiedCCSpec`. Use one `lean-verified-c-compiler` revision for both
