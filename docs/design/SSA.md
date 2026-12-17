@@ -1772,9 +1772,12 @@ optional rules, in list order:
 The swap rules tile the operands in the same order as the baseline
 (left, then right), but with the holes `?c ?r` in place of the
 baseline's `?r ?e`: the left constant becomes the immediate with no
-register move, and the right operand is put in a register, so when both
-operands are literals the right constant is moved into a register
-instead of the left. On the corpus
+`Mx` move (a virtual register fewer), and the right operand is put in a
+register, so when both operands are literals the right constant is
+moved into a register instead of the left. Native emission still loads
+the immediate into `rcx` (`SCtx.ldOp` and `ldImm`, as for `ptrAddImm`):
+the `.text` saving comes from the virtual register and its moves to and
+from its home, not from an x86 immediate encoding. On the corpus
 (BENCHMARKS.md), `.text` shrinks by 4.0 %: 124 files smaller, none
 larger; `compileUnit` time is 3.9 % higher, not separable from the
 host's noise. The tiler tries all 90 rules (`ptrAddImm`, `ptrAddLea`, and
