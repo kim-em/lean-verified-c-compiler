@@ -8,6 +8,7 @@ import VerifiedCC.C.SemTestsFloat
 import VerifiedCC.C.SemTestsR1
 import VerifiedCC.C.SemTestsFltCompound
 import VerifiedCC.C.SemTestsCompLit
+import VerifiedCC.C.SemTestsVolatile
 import CFrontend.Float.Complex
 import CFrontend.Frontend
 import Lean.Elab.Tactic
@@ -1030,6 +1031,16 @@ theorem carith_div_aarch64 (X : Ctx) (hX : X.L.target = CFrontend.Target.aarch64
     exact absurd (hok rfl rfl ⟨_, rfl⟩) (by decide)
   | _ => first | contradiction | simp_all [cplxArithOf, cmpCplxOf, fltFmt, arithIntOf, arithFltOf]
 
+/-- ... and on AArch64 the quotient by a real `double` steps:
+`(1 + 2i) / 2.0` is `0.5 + 1i` (`Red.carith`, its `CplxOpOk` holding for
+a real divisor), so the restriction is to complex divisors only. -/
+theorem carith_div_real_aarch64 (X : Ctx) (hX : X.L.target = CFrontend.Target.aarch64_linux) (a : Ast.Expr)
+    (m : Mem) :
+    Red X (.op (.arith .div .complexDouble a (ex (.var (.local "d")) dblTy) false) cdTy
+        [.val (.c64 one64 two64) [], .val (.f64 two64) []]) m (.val (.c64 0x3FE0000000000000 one64) []) m := by
+  have e : cplxArithOf X.L.target .complexDouble = some .f64 := by rw [hX]; rfl
+  exact .carith e noConflict_nil (fun _ _ ⟨_, h⟩ => nomatch h) (cplxArith_run (by decide +kernel))
+
 /-- The operands of a part and of `__builtin_complex` are evaluated first
 (`Plug` unfolds them). -/
 theorem kids (a b : Ast.Expr) : kidsOf (.complexPart true a) = some [a] ∧
@@ -1257,6 +1268,45 @@ theorem vol_cplx_store_clash_ub (L : Linked) (hT : L.target = T) (a : Act) (r : 
       rw [hacc] at *
       exact hnc ⟨_, List.mem_singleton_self _, rfl, rfl, rfl,
         .inr (.inr (.inr (.inr ⟨rfl, rfl, rfl, .inr rfl⟩)))⟩
+
+/-- The bytes of a `volatile double _Complex z` whose imaginary part
+holds `nanPat` (`SemTestsVolatile.vol_read_double`'s pattern), at
+offsets 8 to 15. -/
+def imagNan : Nat → AByte := fun i => if 8 ≤ i then SemTestsVolatile.nanD (i - 8) else .int 0
+
+/-- **A volatile read of a part is a volatile scalar access**: `__imag__
+z` for a `volatile double _Complex z` is an lvalue of type `volatile
+double` (the part has the operand's qualifiers), so reading it is one
+`VolStep.load` with an event of the 64 bits at the imaginary part's
+address (16 + 8), and a `part` touch of its 8 bytes. Only the access of
+the whole object has no event (`vol_cplx_outside`). -/
+theorem vol_imag_read :
+    VolStep SemTestsVolatile.L (.op (.conv .lvalue (ex (.complexPart true vzLv) SemTestsVolatile.vdblTy) false false)
+        dblTy [.loc (.blk 0 8) []]) (SemTestsVolatile.mem 16 imagNan)
+      (.vol false 24 (.mk 64 SemTestsVolatile.nanPat))
+      (.val (.f64 SemTestsVolatile.nanPat) [⟨false, 0, 8, 8, false, false, true, .part⟩])
+      (SemTestsVolatile.mem 16 imagNan) := by
+  have hb : Mem.getBytes (SemTestsVolatile.blk 16 imagNan) 8 8 = SemTestsVolatile.nanBytes.map .int := rfl
+  have hv : fltOfBytes .f64 SemTestsVolatile.nanBytes = .f64 SemTestsVolatile.nanPat := by decide
+  have hd : Mem.Decode ((SemTestsVolatile.mem 16 imagNan).commit (.blk 0 8) true) (.flt .f64)
+      (Mem.getBytes (SemTestsVolatile.blk 16 imagNan) 8 8) (SemTestsVolatile.mem 16 imagNan)
+      (.f64 SemTestsVolatile.nanPat) := by
+    rw [hb, ← hv]; exact .flt (SemTestsVolatile.exposeInts _ SemTestsVolatile.nanBytes) rfl
+  exact .load (c := .flt .f64) (al := 8) (b := 0) (off := 8) (base := 16) rfl rfl
+    (.mk (.blk rfl rfl rfl (by decide) (SemTestsVolatile.aligned0 rfl rfl (by decide))) rfl hd) (by simp [WriteClash])
+    (SemTestsVolatile.reveal16 (off := 8)) (.f64 rfl)
+
+/-- ... and a volatile store of `__imag__ z = 1.0` is one `VolStep.store`
+with an event of the 64 bits of `1.0` at the imaginary part's address,
+and a `part` touch. -/
+theorem vol_imag_store (r : Ast.Expr) : ∃ m',
+    VolStep SemTestsVolatile.L (.op (.assign (ex (.complexPart true vzLv) SemTestsVolatile.vdblTy) r) dblTy
+        [.loc (.blk 0 8) [], .val (.f64 one64) []]) (SemTestsVolatile.mem 16 imagNan)
+      (.vol true 24 (.mk 64 one64))
+      (.val (.f64 one64) [⟨true, 0, 8, 8, false, false, true, .part⟩]) m' := by
+  refine ⟨_, .store (c := .flt .f64) (al := 8) (b := 0) (off := 8) (base := 16) rfl rfl noConflict_nil
+    (.mk (.blk rfl rfl rfl (by decide) (SemTestsVolatile.aligned0 rfl rfl (by decide))) rfl rfl rfl)
+    (by simp [WriteClash]) (.known rfl rfl rfl) (.f64 rfl)⟩
 
 /-- Revealing addresses in a one-block memory only fixes that block's
 address. -/
@@ -1930,6 +1980,24 @@ theorem frontend_builtin_fold : True := by
       "re(cmplx(lv(x), d0)):double"
   trivial
 
+/-- From C source: for `volatile double _Complex z`, the frontend gives
+`__imag__ z` the part's type `volatile double` (the operand's
+qualifiers), read by an lvalue conversion, so the read is the volatile
+scalar access of `vol_imag_read`. -/
+theorem frontend_vol_part : True := by
+  run_tac do
+    match parse "volatile double _Complex z; double f(void) { return __imag__ z; }" with
+    | .error ids => throwError m!"rejected: {ids}"
+    | .ok p => match p.functions.toList.find? (·.name == "f") with
+      | some { body := some { body := .block _ ss, .. }, .. } =>
+        match (ss.toList.findSome? fun | .ret (some e) => some e | _ => none : Option Ast.Expr) with
+        | some (Ast.Expr.mk (.conv .lvalue (Ast.Expr.mk (.complexPart true _) pt _ _) _ _) _ _ _) =>
+          unless pt.quals.volatile && pt.ty == .float .double do throwError m!"part type {repr pt}"
+        | some e => throwError m!"shape {shape e}"
+        | none => throwError m!"no return"
+      | _ => throwError m!"no f"
+  trivial
+
 end Frontend
 
 /-- The startup bytes of `static double _Complex x = 1.0 + 2.0i;`: the
@@ -2116,6 +2184,13 @@ is. -/
 theorem stmtExpr_part_touch (loc : CFrontend.SrcPos) :
     touchKind (.flt .f64) (.mk (.stmtExpr #[] #[] (some (ex (.complexPart false zLv) dblTy))) dblTy .lvalue loc)
       = .part := rfl
+
+/-- `*&__real__ z` is an access of a part too (`isPartLv`; `*&E` is `E`,
+C11 6.5.3.2p4 and its footnote), so `(z = w) + *&__real__ z` is undefined
+(6.5p2) as `(z = w) + __real__ z` is. -/
+theorem derefAddr_part_touch :
+    touchKind (.flt .f64) (ex (.deref (ex (.addrOf (ex (.complexPart false zLv) dblTy)) (.mk (.pointer dblTy) {} none))
+      false) dblTy) = .part := rfl
 
 /-- The implicit conversion of a complex value to a bit-field's declared
 type (the frontend's `.assign` conversion, of `u.a = z` or an

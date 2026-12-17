@@ -197,12 +197,14 @@ structure Touch where
   deriving DecidableEq, Repr
 
 /-- Whether the lvalue `e` designates a part of a complex object:
-`__real__` or `__imag__`, or a statement expression whose value is one
+`__real__` or `__imag__`, a statement expression whose value is one
 (a GNU lvalue statement expression, which `Step.stmtExprLoc` leaves for
-the enclosing expression to access). -/
+the enclosing expression to access), or `*&e` of one, which designates
+what `e` does (C11 6.5.3.2p4 and its footnote). -/
 def isPartLv : Ast.Expr → Bool
   | .mk (.complexPart ..) _ _ _ => true
   | .mk (.stmtExpr _ _ (some v)) _ _ _ => isPartLv v
+  | .mk (.deref (.mk (.addrOf v) _ _ _) _) _ _ _ => isPartLv v
   | _ => false
 
 /-- Whether the lvalue `e` is a member designator (`s.m`, `p->m`), a

@@ -2471,7 +2471,8 @@ array of them, one write of each complex object, `zeroWrites`,
 for an access through `__real__` or `__imag__` (`cplx_part_touch`), or
 through an lvalue statement expression whose value is one (`isPartLv`:
 `({ __real__ z; })`, whose access `Step.stmtExprLoc` leaves to the
-enclosing expression, `stmtExpr_part_touch`), the
+enclosing expression, `stmtExpr_part_touch`), or `*&` of one (`*&E` is
+`E`, 6.5.3.2p4 and its footnote; `derefAddr_part_touch`), the
 parts being the elements of the complex object (6.2.5p13). Otherwise it
 is `plain`. A `whole` access and a `part` access at one of its parts'
 places (half its size, at its start or its middle) are to the same
@@ -5330,9 +5331,12 @@ q'` on `Quals`, whose `align` is no C qualifier), so with `typedef int
 AI __attribute__((aligned(8)))`, `AI *` and `int *` are not compatible
 though the frontend treats them as compatible (*Variadic functions*, where
 `VaInexact.aligned` covers it for `va_arg`). The semantics has no values of
-enumerated, complex or atomic types in structures and unions
-(*Restrictions*), so the intake still refuses a structure or union
-reaching such a member from any symbol a unit defines or uses
+enumerated or atomic types in structures and unions (*Restrictions*). A
+complex member has its rules (its loads, stores and parts, and
+`Red.memberVal`'s decoding of it; *Complex types*), but complex types
+stay outside the intake, ahead of compiler support. So the intake still
+refuses a structure or union reaching an enumerated, complex or atomic
+member from any symbol a unit defines or uses
 (`Slice.checkLinkReach`), and the link check refuses one reached from
 any declaration of a linked symbol
 (`Driver.CLinkCheck.enumUnitsOK`, part of `Driver.CLinkCheck.wfCheck`,
@@ -6503,12 +6507,13 @@ checked for compatibility (*Type compatibility*).
   types and belongs to the volatile semantics: the fix is for the
   initialisation to carry the qualifiers of the object being
   initialised down to its subobjects.
-* A part of a complex object accessed other than through `__real__` or
-  `__imag__` (through a pointer to it, as `*&__real__ z`, or `((double
-  *)&z)[0]`) is a `plain` access (`touchKind`), not a `part`. Its
-  conflict with an unsequenced access of the whole object is not seen:
-  `(z = w) + *&__real__ z` is defined here, though the read is of an
-  element of `z` (C17 6.2.5p13, 6.5p2). This leaves out undefined
+* A part of a complex object accessed through a pointer to it (`p =
+  &__real__ z; *p`, or `((double *)&z)[0]`), rather than through
+  `__real__`, `__imag__` or the immediate `*&__real__ z` (`isPartLv`),
+  is a `plain` access (`touchKind`), not a `part`. Its conflict with an
+  unsequenced access of the whole object is not seen: `(z = w) + ((double
+  *)&z)[0]` is defined here, though the read is of an element of `z`
+  (C17 6.2.5p13, 6.5p2). This leaves out undefined
   behaviour; it adds none. The fix is for the pointer to carry the
   fact that it designates a part. The same holds for a part given to an
   `asm` statement as a register output (`"=r"(__real__ z)`): the
