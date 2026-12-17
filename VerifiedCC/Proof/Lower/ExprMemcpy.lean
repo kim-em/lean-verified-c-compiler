@@ -7,8 +7,8 @@ import VerifiedCC.Proof.Lower.ExprOverflow
 /-!
 # The own code of `__builtin_memcpy`
 
-`StepParts.copy : HeadSteps CopyHead`, as `copy_heads`. The operands'
-code has run (`CopyHead.start`): C catches up on the operands
+`StepParts.copy`, at either flag, as `copy_headsAt`. The operands'
+code has run (`CopyHeadAt.start`): C catches up on the operands
 (`MArgsAt.catchUp`). If the first two are not pointers, `Red.memcpy` has
 no rule and C goes wrong. Otherwise the lowered `copy` of the constant
 size `v` is C's `Red.memcpy` (`InstrStep.copy`, more than 0 bytes) or
@@ -31,10 +31,10 @@ section
 variable {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx} {Y : Typed.Ctx} {ρ : Cfg.Temps} {m : C.Mem}
 
 /-- **The `copy` of `__builtin_memcpy`** on its operands' values. -/
-theorem copy_vals {nm : String} {fe : Bool} {d s k : Ast.Expr} {ty : QualType} {pd ps : Expr .ptr} {v : Int} {qd qs : C.Ptr}
+theorem copy_vals {fl : Bool} {nm : String} {fe : Bool} {d s k : Ast.Expr} {ty : QualType} {pd ps : Expr .ptr} {v : Int} {qd qs : C.Ptr}
     {g₁ g₂ g₃ : C.Footprint} {n n₁ : Nat} (hd : pd.eval G ρ = some (.ptr qd)) (hs : ps.eval G ρ = some (.ptr qs))
     (hrd : ReadsBelow n₁ pd) (hn : n ≤ n₁) (h0 : 0 ≤ v) (h1 : v ≤ 4096) :
-    HeadOK L a X G ρ m (.op (.builtin .memcpy ⟨[d, s, k]⟩ nm fe) ty [.val (.ptr qd) g₁, .val (.ptr qs) g₂, .val (.int v) g₃])
+    HeadOKAt L a X G ρ m fl (.op (.builtin .memcpy ⟨[d, s, k]⟩ nm fe) ty [.val (.ptr qd) g₁, .val (.ptr qs) g₂, .val (.int v) g₃])
       n (.instr (.copy pd ps (BitVec.ofInt 64 v).toNat)) [] (some ⟨.ptr, pd⟩) n₁ := by
   have hN := copyLen_eq h0 h1
   generalize (BitVec.ofInt 64 v).toNat = N at hN ⊢
@@ -56,6 +56,7 @@ theorem copy_vals {nm : String} {fe : Bool} {d s k : Ast.Expr} {ty : QualType} {
         cases hr with
         | memcpy hnc' => exact hnc hnc'
         | memcpyZero hnc' => exact hnc hnc'
+        | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
         | _ => simp_all
     | copyZero hd' hs' hZd hZs hbd hwr =>
       rw [hd] at hd'; cases hd'
@@ -67,6 +68,7 @@ theorem copy_vals {nm : String} {fe : Bool} {d s k : Ast.Expr} {ty : QualType} {
         cases hr with
         | memcpy hnc' => exact hnc hnc'
         | memcpyZero hnc' => exact hnc hnc'
+        | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
         | _ => simp_all
   · refine Wrongs.of_nored hin ?_
     rintro ⟨r', m'', hr⟩
@@ -76,15 +78,16 @@ theorem copy_vals {nm : String} {fe : Bool} {d s k : Ast.Expr} {ty : QualType} {
     | memcpyZero _ hz hZd hZs hbd hwr =>
       rw [hN, hz] at h
       exact h ⟨_, _, .copyZero hd hs hZd hZs hbd hwr⟩
+    | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
     | _ => simp_all
 
 /-- **The start of `__builtin_memcpy`**: C catches up on the operands,
 then the `copy`. -/
-theorem copy_start {nm : String} {fe : Bool} {d s k : Ast.Expr} {ty : QualType} {ks : List C.RExpr} {n n₁ : Nat} {pd ps : Expr .ptr}
+theorem copy_start {fl : Bool} {nm : String} {fe : Bool} {d s k : Ast.Expr} {ty : QualType} {ks : List C.RExpr} {n n₁ : Nat} {pd ps : Expr .ptr}
     {v : Int} (henv : NodeEnv X G L a m) (hg : GR L a (.op (.builtin .memcpy ⟨[d, s, k]⟩ nm fe) ty ks))
-    (ht : TR Y (.op (.builtin .memcpy ⟨[d, s, k]⟩ nm fe) ty ks)) (hv : Frontend.Slice.memcpyLen? k = some v)
-    (hargs : MArgs X G ρ m ks n [] [⟨.ptr, pd⟩, ⟨.ptr, ps⟩, ⟨.int .b64 false, constOf .b64 false v⟩] n₁) :
-    HeadOK L a X G ρ m (.op (.builtin .memcpy ⟨[d, s, k]⟩ nm fe) ty ks) n
+    (ht : TRAt Y fl (.op (.builtin .memcpy ⟨[d, s, k]⟩ nm fe) ty ks)) (hv : Frontend.Slice.memcpyLen? k = some v)
+    (hargs : MArgsAt X G ρ m fl ks n [] [⟨.ptr, pd⟩, ⟨.ptr, ps⟩, ⟨.int .b64 false, constOf .b64 false v⟩] n₁) :
+    HeadOKAt L a X G ρ m fl (.op (.builtin .memcpy ⟨[d, s, k]⟩ nm fe) ty ks) n
       (.instr (.copy pd ps (BitVec.ofInt 64 v).toNat)) [] (some ⟨.ptr, pd⟩) n₁ := by
   have hA := henv.atom
   obtain ⟨-, h0, h1⟩ := memcpyLen_spec hv
@@ -115,14 +118,15 @@ theorem copy_start {nm : String} {fe : Bool} {d s k : Ast.Expr} {ty : QualType} 
           cases hr with
           | memcpy => exact hptr ⟨_, _, rfl, rfl⟩
           | memcpyZero => exact hptr ⟨_, _, rfl, rfl⟩
+          | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
           | _ => simp_all
       have := hw.pre hst
       exact ⟨fun _ _ _ _ => .inl this, fun _ => this⟩
 
 end
 
-/-- **The own code of `__builtin_memcpy`.** -/
-theorem copy_heads : HeadSteps CopyHead := by
+/-- **The own code of `__builtin_memcpy`**, at either flag. -/
+theorem copy_headsAt (fl : Bool) : HeadStepsAt fl (fun X G ρ m => CopyHeadAt X G ρ m fl) := by
   intro L a X G Y ρ m k n s rest r n' henv hg ht hh
   generalize hc : s :: rest = code at hh
   cases hh with

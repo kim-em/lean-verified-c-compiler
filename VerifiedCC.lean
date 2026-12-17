@@ -264,11 +264,13 @@ import VerifiedCC.Proof.Lower.IntFits
 import VerifiedCC.Proof.Lower.MatchExpr
 import VerifiedCC.Proof.Lower.MatchSeqEq
 import VerifiedCC.Proof.Lower.MatchTests
+import VerifiedCC.Proof.Lower.TInvTests
 import VerifiedCC.Proof.Lower.CatchUp
 import VerifiedCC.Proof.Lower.SimVal
 import VerifiedCC.Proof.Lower.SimVoid
 import VerifiedCC.Proof.Lower.Combined
 import VerifiedCC.Proof.Lower.CombinedPtr
+import VerifiedCC.Proof.Lower.CombinedFlt
 import VerifiedCC.Proof.Lower.MidStage
 import VerifiedCC.Proof.Lower.MatchFull
 import VerifiedCC.Proof.Lower.ExprStep
@@ -344,6 +346,7 @@ import VerifiedCC.Proof.Progress.Pres
 import VerifiedCC.Proof.Progress.Step
 import VerifiedCC.Proof.Progress.Main
 import VerifiedCC.Proof.Progress.ScopeTests
+import VerifiedCC.Proof.CStep.EvalOrder
 import VerifiedCC.Proof.CStep.Placed
 import VerifiedCC.Bridge.Inv
 import VerifiedCC.Bridge.Correct
@@ -390,6 +393,10 @@ import VerifiedCC.C.SemTestsEnumAbiFrontend
 import VerifiedCC.C.SemTestsAtomics
 import VerifiedCC.C.SemTestsAtomicsFrontend
 import VerifiedCC.C.SemTestsTls
+import VerifiedCC.Sem.MatchTests
+-- Linkage attributes and inline-only definitions (semantics first).
+import VerifiedCC.C.SemTestsLinkAttrs
+import VerifiedCC.C.SemTestsLinkAttrsFrontend
 import VerifiedCC.Target.ImageFast
 import VerifiedCC.Target.OpenVolTests
 import VerifiedCC.Proof.Alloc.Lookup
@@ -411,3 +418,4 @@ import VerifiedCC.Proof.Destruct.Keep
 import VerifiedCC.Proof.Destruct.Prepare
 import VerifiedCC.Proof.Destruct.Names
 import VerifiedCC.C.SemTestsCharMember
+import VerifiedCC.C.SemTestsEvalOrder

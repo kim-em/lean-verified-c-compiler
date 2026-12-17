@@ -190,8 +190,11 @@ mutations of the definitions one changed (by identifier) or a shard.
 
 CI runs it weekly, off the critical path (no pull request or push runs
 it): `.github/workflows/mutation-weekly.yml` (hosted `ubuntu-latest`, on
-`schedule` and `workflow_dispatch` only, with read-only permissions) sets
-up elan and the Lake cache as `ci.yml` does, runs `lake build`, then
+`schedule` and `workflow_dispatch` only, with read-only permissions) runs on
+the runner itself, not in `ci.yml`'s container, so it keeps its own
+cache of elan and `.lake` (key `lean-<os>-<toolchain>-...`, without
+`ci.yml`'s image digest); a hosted CI run does not warm it. It runs
+`lake build`, then
 `scripts/mutation-check.sh -j 4 --shard I/8` in eight parallel jobs, each
 with a 60-minute timeout. At about 40 s per mutant per core, a shard of
 about 90 mutants takes about 15 minutes on a hosted runner's four cores,
@@ -2858,6 +2861,207 @@ sixth review of PR #142).
 | `m4vb-outa-read` | Target/X64/Lift | OutA.readOk: a granted read not recorded | OpenVolTests `outA_records_read` | not measured |
 | `m4vb-bounds-volatile` | Frontend/Bounds | checkGlobal: a volatile object not refused | tests/lean/IntakeTests `bounds_volatile_rejected` | not measured |
 
+## Linkage attributes and inline-only definitions: symbol resolution (semantics first)
+
+`Linked.Resolves` and what it requires (`Linked.ResolveOK`), in
+`C/LinkAttrs.lean`, checked by `C/SemTestsLinkAttrs.lean`. The compiler's
+slice still refuses every inline-only definition, and every attribute on
+a definition or on a declaration that a definition refers to (it does
+not look at other declarations).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `la-weak-strong` | C/LinkAttrs | Linked.overridden: a strong definition in another unit does not override a weak one | C/SemTestsLinkAttrs `weak_overridden` | not measured |
+| `la-weak-env` | C/LinkAttrs | Linked.overridden: the environment's definition does not override a weak one | C/SemTestsLinkAttrs `weak_env_overrides` | not measured |
+| `la-weak-first` | C/LinkAttrs | Linked.overridden: every weak definition is kept, not only the first | C/SemTestsLinkAttrs `weak_first_kept` | not measured |
+| `la-weak-dropped` | C/LinkAttrs | Linked.resolveFun: a strong definition may be dropped too | C/SemTestsLinkAttrs `weak_overridden` | not measured |
+| `la-null-unitdef` | C/LinkAttrs | Linked.nullSym: a weak reference is null even when a unit defines the symbol | C/SemTestsLinkAttrs `weak_unit_defines` | not measured |
+| `la-null-ref` | C/LinkAttrs | mapExpr: a reference to an undefined weak symbol is kept | C/SemTestsLinkAttrs `weak_undef_null` | not measured |
+| `la-null-desig` | C/LinkAttrs | nullDesig: the replacement is *(T *)1, not a null pointer | C/SemTestsLinkAttrs `weak_undef_null` | not measured |
+| `la-null-item` | C/LinkAttrs | mapItem: the address of an undefined weak symbol stays a relocation | C/SemTestsLinkAttrs `weak_flat_null` | not measured |
+| `la-weak-refs` | C/LinkAttrs | ResolveOK.weakRefs: an undefined strong reference may stay undefined | C/SemTestsLinkAttrs `strong_undef_refused` | not measured |
+| `la-env` | C/LinkAttrs | ResolveOK.env: the environment may both define and leave undefined a symbol | C/SemTestsLinkAttrs `env_conflict_refused` | not measured |
+| `la-env-strong` | C/LinkAttrs | ResolveOK.envStrong: the environment's definition may meet a strong one of the units | C/SemTestsLinkAttrs `env_strong_refused` | not measured |
+| `la-alias-ren` | C/LinkAttrs | Linked.refMap: references to an alias are not renamed to its target | C/SemTestsLinkAttrs `alias_shared` | not measured |
+| `la-alias-decl` | C/LinkAttrs | Linked.resolveGlobal: an object alias stays a definition | C/SemTestsLinkAttrs `alias_shared` | not measured |
+| `la-alias-order` | C/LinkAttrs | Linked.resolveUnit: the renamed entries come before the target's own | C/SemTestsLinkAttrs `alias_fun_order` | not measured |
+| `la-alias-ext` | C/LinkAttrs | Linked.AliasOK: an alias may have internal linkage | C/SemTestsLinkAttrs `alias_fun_internal_refused` | not measured |
+| `la-alias-target-ext` | C/LinkAttrs | Linked.AliasOK: an alias's target may have internal linkage | C/SemTestsLinkAttrs `alias_internal_refused` | not measured |
+| `la-alias-target-def` | C/LinkAttrs | Linked.AliasOK: an alias's target need not be defined in its unit | C/SemTestsLinkAttrs `alias_undefined_target_refused` | not measured |
+| `la-alias-target-kept` | C/LinkAttrs | Linked.aliasable: an alias's object target may be a dropped weak definition | C/SemTestsLinkAttrs `alias_overridden_target_refused` | not measured |
+| `la-alias-local-obj` | C/LinkAttrs | ResolveOK.aliasLocal: a dropped object alias need not have a target its unit defines | C/SemTestsLinkAttrs `alias_undefined_dropped_refused` | not measured |
+| `la-alias-local-fun` | C/LinkAttrs | ResolveOK.aliasLocal: a dropped function alias may name an object | C/SemTestsLinkAttrs `alias_cross_kind_refused` | not measured |
+| `la-used-ext` | C/LinkAttrs | Linked.usedExt: a call of a unit's static counts as a reference to the external symbol | C/SemTestsLinkAttrs `static_ref_not_ext` | not measured |
+| `la-typed-ref-ext` | C/LinkAttrs | Linked.typedRefExt: a typed reference to a unit's static counts as one to the external symbol | C/SemTestsLinkAttrs `static_typed_ref_not_ext` | not measured |
+| `la-bounds-ident` | C/LinkAttrs | boundSyms: the linker makes bounds for every section name | C/SemTestsLinkAttrs `bound_syms_ident` | not measured |
+| `la-closed-carry` | C/LinkAttrs | closedLTSA: a step may change the resolution | C/SemTestsLinkAttrs `mix_resolution_kept` | not measured |
+| `la-open-carry` | C/LinkAttrs | openLTSA: a step may change the resolution | C/SemTestsLinkAttrs `mix_resolution_kept` | not measured |
+| `la-closed-step` | C/LinkAttrs | closedLTSA: no step | C/SemTestsLinkAttrs `mix_closed_steps` | not measured |
+| `la-inline-noreturn-any` | C/LinkAttrs | ResolveOK.inlineNoreturn: another unit may declare the inline-only function _Noreturn | C/SemTestsLinkAttrs `inline_noreturn_other_refused` | not measured |
+| `la-weak-inline` | C/LinkAttrs | ResolveOK.weakInline: an inline definition may be weak | C/SemTestsLinkAttrs `weak_inline_refused` | not measured |
+| `la-bound-ext` | C/LinkAttrs | Linked.boundRef: a static spelled like a section bound is the bound | C/SemTestsLinkAttrs `bound_static_not_ref` | not measured |
+| `la-ro-nested` | C/LinkAttrs | roObj: const only one array level down counts | C/SemTestsLinkAttrs `section_2d_const_refused` | not measured |
+| `la-bound-digit` | C/LinkAttrs | cIdent: the linker makes no bounds for a section name with a leading digit | C/SemTestsLinkAttrs `bound_syms_ident` | not measured |
+| `la-inline-ext` | C/LinkAttrs | ResolveOK.inlineExt: a called inline-only definition may have a foreign external definition | C/SemTestsLinkAttrs `inline_foreign_refused` | not measured |
+| `la-weak-refs-none` | C/LinkAttrs | ResolveOK.weakRefs: no undefined weak reference resolves | C/SemTestsLinkAttrs `weak_p_ok` | not measured |
+| `la-direct-called` | C/LinkAttrs | callsIn: any reference in a body counts as a direct call | C/SemTestsLinkAttrs `addr_only_not_called` | not measured |
+| `la-item-ren` | C/LinkAttrs | mapItem: a flattened address of an alias is not renamed to its target | C/SemTestsLinkAttrs `alias_static_init_renamed` | not measured |
+| `la-copy-map` | C/LinkAttrs | inlineCopy: the copy's body keeps its references unresolved | C/SemTestsLinkAttrs `copy_refs_mapped` | not measured |
+| `la-weak-inline-decl` | C/LinkAttrs | ResolveOK.weakInline: a referenced weak inline declaration is not checked | C/SemTestsLinkAttrs `weak_inline_decl_refused` | not measured |
+| `la-direct-dropped` | C/LinkAttrs | Linked.directlyCalled: a call in a dropped weak body counts | C/SemTestsLinkAttrs `dropped_caller_not_called` | not measured |
+| `la-section-reserved` | C/LinkAttrs | sectionOK: COMMON and LARGE_COMMON are user sections | C/SemTestsLinkAttrs `section_names` | not measured |
+| `la-alias-dup` | C/LinkAttrs | Linked.AliasOK: an alias may meet another strong definition of its symbol | C/SemTestsLinkAttrs `alias_dup_refused` | not measured |
+| `la-inline-decl` | C/LinkAttrs | Linked.resolveFun: an inline-only definition stays a definition | C/SemTestsLinkAttrs `inline_copy_called` | not measured |
+| `la-inline-choice` | C/LinkAttrs | Linked.refMap: every call uses the inline definition, whatever the choice | C/SemTestsLinkAttrs `inline_external_called` | not measured |
+| `la-inline-variadic` | C/LinkAttrs | inlineUsable: an inline-only definition using __builtin_va_arg_pack may be called | C/SemTestsLinkAttrs `inline_variadic_never` | not measured |
+| `la-inline-internal` | C/LinkAttrs | inlineCopy: the copy has external linkage | C/SemTestsLinkAttrs `inline_copy_called` | not measured |
+| `la-inline-static-ref` | C/LinkAttrs | InlineRefsOK: an inline definition may refer to an identifier with internal linkage | C/SemTestsLinkAttrs `inline_static_ref_refused` | not measured |
+| `la-inline-static-mod` | C/LinkAttrs | InlineRefsOK: an inline definition may define a modifiable static object | C/SemTestsLinkAttrs `inline_static_modifiable_refused` | not measured |
+| `la-inline-attrs` | C/LinkAttrs | ResolveOK.inlineAttrs: an inline-only definition may have symbol attributes | C/SemTestsLinkAttrs `inline_attrs_refused` | not measured |
+| `la-inline-fresh` | C/LinkAttrs | ResolveOK.fresh: a copy may take the name of a function | C/SemTestsLinkAttrs `inline_fresh_refused` | not measured |
+| `la-inline-inj` | C/LinkAttrs | ResolveOK.copyInj: two inline-only definitions may share a copy | C/SemTestsLinkAttrs `inline_copy_inj_refused` | not measured |
+| `la-common` | C/LinkAttrs | ResolveOK.noCommon: a common symbol is accepted | C/SemTestsLinkAttrs `common_refused` | not measured |
+| `la-obj-section` | C/LinkAttrs | ResolveOK.objSection: an object may be in any section | C/SemTestsLinkAttrs `obj_section_refused` | not measured |
+| `la-section-tls` | C/LinkAttrs | ResolveOK.objSection: a thread-local object may have a section | C/SemTestsLinkAttrs `section_tls_refused` | not measured |
+| `la-gone-tls` | C/LinkAttrs | ResolveOK.goneDecls: a removed symbol's declarations may disagree on _Thread_local | C/SemTestsLinkAttrs `gone_tls_refused` | not measured |
+| `la-zeros-merge` | C/LinkAttrs | mapInit: the null relocation's zeros are not merged with the zeros beside them | C/SemTestsLinkAttrs `weak_null_zeros_merged` | not measured |
+| `la-body-dead-uncalled` | C/LinkAttrs | bodyDead: an inline-only definition nothing refers to is emitted | C/SemTestsLinkAttrs `uncalled_inline_static_dead` | not measured |
+| `la-body-dead-called` | C/LinkAttrs | bodyDead: an inline-only definition a call refers to is not emitted | C/SemTestsLinkAttrs `uncalled_inline_static_dead` | not measured |
+| `la-live-fns-owner` | C/LinkAttrs | liveFns: a static of a function GCC does not emit is a root | C/SemTestsLinkAttrs `owner_static_dead` | not measured |
+| `la-live-fns-root` | C/LinkAttrs | liveFns: a static or inline-only body GCC does not emit is a root | C/SemTestsLinkAttrs `inline_chain_dead` | not measured |
+| `la-live-fns-addr` | C/LinkAttrs | liveFns: an address-only use keeps no inline body | C/SemTestsLinkAttrs `address_use_inline_live` | not measured |
+| `la-lit-string-addr` | C/LinkAttrs | litInit: a string literal's address is not accepted | C/SemTestsLinkAttrsFrontend `frontend_dead_string_init` | not measured |
+| `la-emitted-fn` | C/LinkAttrs | emittedFn: an inline-only body a call refers to is not emitted | C/SemTestsLinkAttrs `variadic_inline_not_caller` | not measured |
+| `la-compiler-spelling` | C/LinkAttrs | compilerCalls: an identifier without an underscore is not one the compiler may call | C/SemTestsLinkAttrs `compiler_call_names` | not measured |
+| `la-section-lib` | C/LinkAttrs | ResolveOK.sectionLib: a section may be named after a function the compiler calls | C/SemTestsLinkAttrs `section_puts_refused` | not measured |
+| `la-compiler-reserved` | C/LinkAttrs | compilerCalls: a reserved identifier is not one the compiler may call | C/SemTestsLinkAttrs `compiler_call_names` | not measured |
+| `la-gone-cvr` | C/LinkAttrs | ResolveOK.goneDecls: an aligned typedef's alignment counts as a qualifier | C/SemTestsLinkAttrs `null_aligned_resolves` | not measured |
+| `la-lit-string` | C/LinkAttrs | litInit: a string literal's decay is not accepted | C/SemTestsLinkAttrsFrontend `frontend_dead_string_init` | not measured |
+| `la-tls-live` | C/LinkAttrs | Linked.liveExtRef: a reference in an inline-only body no call uses counts | C/SemTestsLinkAttrs `pack_tls_not_live` | not measured |
+| `la-alias-seen` | C/LinkAttrs | Linked.aliasSeen: a unit may name an alias and its target without the attribute | C/SemTestsLinkAttrs `alias_unseen_refused` | not measured |
+| `la-alias-seen-target` | C/LinkAttrs | Linked.aliasSeen: an alias attribute naming another target counts | C/SemTestsLinkAttrs `alias_seen_other_refused` | not measured |
+| `la-alias-tls` | C/LinkAttrs | ResolveOK.aliasTls: an object alias may disagree with its target on _Thread_local | C/SemTestsLinkAttrs `alias_tls_refused` | not measured |
+| `la-fun-section` | C/LinkAttrs | ResolveOK.funSection: a function may be in any section | C/SemTestsLinkAttrs `fun_section_refused` | not measured |
+| `la-section-text` | C/LinkAttrs | sectionOK: a function may be in any section | C/SemTestsLinkAttrs `section_names` | not measured |
+| `la-section-rodata` | C/LinkAttrs | sectionOK: a modifiable object may be in .rodata | C/SemTestsLinkAttrs `section_names` | not measured |
+| `la-section-relro` | C/LinkAttrs | sectionOK: a modifiable object may be in .data.rel.ro | C/SemTestsLinkAttrs `section_names` | not measured |
+| `la-null-decay` | C/LinkAttrs | mapNode: an undefined weak array decays to its (absent) block | C/SemTestsLinkAttrs `weak_array_null` | not measured |
+| `la-alias-main` | C/LinkAttrs | Linked.AliasOK: main may be an alias | C/SemTestsLinkAttrs `alias_main_refused` | not measured |
+| `la-alias-clash` | C/LinkAttrs | Linked.AliasOK: the target may be internal in another unit declaring the alias | C/SemTestsLinkAttrs `alias_static_clash_refused` | not measured |
+| `la-inline-owned` | C/LinkAttrs | InlineRefsOK: an inline definition may define an unused modifiable static | C/SemTestsLinkAttrs `inline_unused_static_refused` | not measured |
+| `la-inline-owned-init` | C/LinkAttrs | InlineRefsOK: an inline definition's static may be initialised with an internal address | C/SemTestsLinkAttrs `inline_owned_init_refused` | not measured |
+| `la-inline-proto` | C/LinkAttrs | ResolveOK.inlineProto: an inline-only definition may have no prototype | C/SemTestsLinkAttrs `inline_knr_refused` | not measured |
+| `la-inline-owned-typed` | C/LinkAttrs | InlineRefsOK: an inline definition's static may refer to an internal identifier in its typed initialiser | C/SemTestsLinkAttrs `inline_owned_typed_refused` | not measured |
+| `la-no-bounds` | C/LinkAttrs | ResolveOK.noBounds: the units may refer to their sections' __start_/__stop_ bounds | C/SemTestsLinkAttrs `section_bounds_refused` | not measured |
+| `la-vis-def` | C/LinkAttrs | Linked.visOK: a hidden reference may be to a symbol no unit defines | C/SemTestsLinkAttrs `hidden_undefined_refused` | not measured |
+| `la-inline-knr` | C/LinkAttrs | ResolveOK.inlineProto: an inline-only definition may have a K&R body | C/SemTestsLinkAttrs `inline_knr_refused` | not measured |
+| `la-typed-refs` | C/LinkAttrs | ResolveOK.weakRefs: a strong reference kept only by a typed initialiser may stay undefined | C/SemTestsLinkAttrs `typed_ref_undef_refused` | not measured |
+| `la-typed-bounds` | C/LinkAttrs | Linked.boundsFree: a typed initialiser may refer to a section's bounds | C/SemTestsLinkAttrs `typed_bounds_refused` | not measured |
+| `la-vis-ext` | C/LinkAttrs | Linked.visOK: a hidden internal definition needs an external definition | C/SemTestsLinkAttrs `hidden_static_used_ok` | not measured |
+| `la-section-kinds` | C/LinkAttrs | ResolveOK.sectionKinds: one section of a unit may hold code and data | C/SemTestsLinkAttrs `section_conflict_refused` | not measured |
+| `la-inline-main` | C/LinkAttrs | Linked.noInlineMain: main may be inline | C/SemTestsLinkAttrs `inline_main_refused` | not measured |
+| `la-null-deref-addr` | C/LinkAttrs | nullArr: *&xs of an undefined weak array decays to its (absent) block | C/SemTestsLinkAttrs `weak_array_deref_addr_null` | not measured |
+| `la-fresh-strings` | C/LinkAttrs | ResolveOK.fresh: a copy may take a string literal's symbol | C/SemTestsLinkAttrs `inline_fresh_string_refused` | not measured |
+| `la-section-decls` | C/LinkAttrs | sectionUses: a declaration counts as a section's contents | C/LinkAttrs `resolveOK_plain` (an unused declaration's section must not refuse a plain unit) | C/SemTestsLinkAttrs `section_uses_defs` |
+| `la-section-dead` | C/LinkAttrs | sectionUses: a block-scope static GCC does not emit counts as a section's contents | C/SemTestsLinkAttrs `section_dead_static` | not measured |
+| `la-section-volatile` | C/LinkAttrs | roObj: a const volatile object is read-only data | C/SemTestsLinkAttrs `section_uses_defs` | not measured |
+| `la-alias-section` | C/LinkAttrs | Linked.AliasOK: an alias may have its own section | C/SemTestsLinkAttrs `alias_section_refused` | not measured |
+| `la-alias-strings` | C/LinkAttrs | ResolveOK.aliasStrings: an alias's target may be the symbol of a string literal | C/SemTestsLinkAttrs `alias_string_refused` | not measured |
+| `la-main-override` | C/LinkAttrs | closedInitA: the environment may override main | C/SemTestsLinkAttrs `main_overridden_no_closed_start` | not measured |
+| `la-main-defined` | C/LinkAttrs | Linked.mainDefined: units none of which defines main may start | C/SemTestsLinkAttrs `foreign_main_no_closed_start` | not measured |
+| `la-null-tls` | C/LinkAttrs | ResolveOK.nullTls: an undefined weak thread-local reference may be null | C/SemTestsLinkAttrs `weak_tls_refused` | not measured |
+| `la-null-cast` | C/LinkAttrs | nullAddr: a pointer conversion of &xs is not the address of xs | C/SemTestsLinkAttrs `weak_array_cast_null` | not measured |
+| `la-env-bounds` | C/LinkAttrs | ResolveOK.envBounds: the environment may refer to the bounds of the units' sections | C/SemTestsLinkAttrs `env_bounds_refused` | not measured |
+| `la-weak-proto` | C/LinkAttrs | ResolveOK.weakProto: a dropped weak definition may be old-style | C/SemTestsLinkAttrs `weak_knr_dropped_refused` | not measured |
+| `la-null-items` | C/LinkAttrs | ResolveOK.nullItems: a null symbol may be in a static initialiser with a nonzero offset | C/SemTestsLinkAttrs `weak_null_offset_refused` | not measured |
+| `la-noreturn-main` | C/LinkAttrs | Linked.noInlineMain: main may be _Noreturn | C/SemTestsLinkAttrs `noreturn_main_refused` | not measured |
+| `la-inert-syms` | C/LinkAttrs | Linked.inertObj/inertFun: a declaration of a symbol of the link is inert | C/SemTestsLinkAttrs `live_decl_attrs_stripped` | not measured |
+| `la-typed-kept` | C/LinkAttrs | ResolveOK.typedKept: a typed initialiser's reference may stop resolving | C/SemTestsLinkAttrs `typed_kept_refused` | not measured |
+| `la-gone-decls` | C/LinkAttrs | ResolveOK.goneDecls: the declarations of a symbol resolution removes may have incompatible types | C/SemTestsLinkAttrs `null_decls_refused` | not measured |
+| `la-inline-asm` | C/LinkAttrs | ResolveOK.inlineAsm: an inline-only definition may have an assembler name | C/SemTestsLinkAttrs `inline_asm_refused` | not measured |
+| `la-gone-kind` | C/LinkAttrs | ResolveOK.goneKind: a symbol resolution removes may be declared an object and a function | C/SemTestsLinkAttrs `null_kind_refused` | not measured |
+| `la-weak-ext` | C/LinkAttrs | ResolveOK.weakExt: a weak object may have no linkage | C/SemTestsLinkAttrs `weak_static_refused` | not measured |
+| `la-local-kept` | C/LinkAttrs | ResolveOK.localKept: resolution may remove an internal symbol | C/SemTestsLinkAttrs `local_kept_refused` | not measured |
+| `la-ext-kept` | C/LinkAttrs | ResolveOK.extKept: resolution may remove an external symbol that is not null or an alias | C/SemTestsLinkAttrs `foreign_kept_refused` | not measured |
+| `la-alias-gone` | C/LinkAttrs | Linked.funAliasDef: a function alias definition is not counted | C/SemTestsLinkAttrs `alias_gone_decls_refused` | not measured |
+| `la-null-same-cast` | C/LinkAttrs | nullAddr: a cast to the same pointer type loses the null address | C/SemTestsLinkAttrs `weak_array_same_cast_null` | not measured |
+| `la-main-ext` | C/LinkAttrs | Linked.noInlineMain: an internal function with the symbol main counts | C/SemTestsLinkAttrs `static_main_helper_allowed` | not measured |
+| `la-null-typed` | C/LinkAttrs | ResolveOK.nullTyped: a typed initialiser may refer to a null symbol other than as &w | C/SemTestsLinkAttrs `null_typed_refused` | not measured |
+| `la-ext-alias` | C/LinkAttrs | ResolveOK.extKept: an unreferenced function alias the environment overrides is not checked | C/SemTestsLinkAttrs `env_alias_kept_refused` | not measured |
+| `la-main-asm` | C/LinkAttrs | Linked.noInlineMain: main may have another C name (an assembler name) | C/SemTestsLinkAttrs `main_asm_refused` | not measured |
+| `la-section-chars` | C/LinkAttrs | sectionOK: a section name may hold any character | C/SemTestsLinkAttrs `section_names` | not measured |
+| `la-null-arr-type` | C/LinkAttrs | nullArr: a weak scalar's cast address decays to a null pointer | C/SemTestsLinkAttrs `weak_scalar_cast_not_null` | not measured |
+| `la-null-tls-any` | C/LinkAttrs | ResolveOK.nullTls: only a unit's own used thread-local declaration counts | C/SemTestsLinkAttrs `null_tls_other_refused` | not measured |
+| `la-main-cname` | C/LinkAttrs | Linked.noInlineMain: only the external symbol main counts for the specifiers | C/SemTestsLinkAttrs `static_inline_main_refused` | not measured |
+| `la-null-fun-decay` | C/LinkAttrs | nullInitOK: a weak function's decay is refused in a typed initialiser | C/SemTestsLinkAttrs `weak_fun_decay_typed_ok` | not measured |
+| `la-inline-noreturn` | C/LinkAttrs | ResolveOK.inlineNoreturn: an inline-only definition may be _Noreturn | C/SemTestsLinkAttrs `inline_noreturn_refused` | not measured |
+| `la-inline-noreturn-alias` | C/LinkAttrs | ResolveOK.inlineNoreturn: the alias target of an inline-only definition's function may be _Noreturn | C/SemTestsLinkAttrs `inline_noreturn_alias_refused` | not measured |
+| `la-inline-noreturn-sibling` | C/LinkAttrs | ResolveOK.inlineNoreturn: another alias of an inline-only definition's alias target may be _Noreturn | C/SemTestsLinkAttrs `inline_noreturn_sibling_refused` | not measured |
+| `la-inline-noreturn-static` | C/LinkAttrs | ResolveOK.inlineNoreturn: a static namesake of the resolved function counts | C/SemTestsLinkAttrs `inline_noreturn_static_namesake` | not measured |
+| `la-bound-env` | C/LinkAttrs | Linked.boundRef: a bound name that the environment defines is the linker's bound | C/SemTestsLinkAttrs `bound_defined_not_ref` | not measured |
+| `la-alias-noreturn` | C/LinkAttrs | ResolveOK.aliasNoreturn: a _Noreturn alias may have a target not declared _Noreturn | C/SemTestsLinkAttrs `alias_noreturn_refused` | not measured |
+| `la-asm-plain` | C/LinkAttrs | ResolveOK.asmPlain: a non-empty asm template is allowed with something to resolve | C/SemTestsLinkAttrs `asm_bound_refused` | not measured |
+| `la-asm-file` | C/LinkAttrs | asmTemplates: file-scope asm templates are not collected | C/SemTestsLinkAttrs `asm_weak_refused` | not measured |
+| `la-asm-templates` | C/LinkAttrs | stmtAsms: an asm statement's template is not collected | C/SemTestsLinkAttrs `asm_bound_refused` | not measured |
+| `la-block-obj` | C/LinkAttrs | ResolveOK.blockAttrs: an object with a block-scope declaration may have a section | C/SemTestsLinkAttrs `block_attrs_refused` | not measured |
+| `la-block-fun` | C/LinkAttrs | ResolveOK.blockAttrs: a function with a block-scope declaration may be an alias | C/SemTestsLinkAttrs `block_attrs_refused` | not measured |
+| `la-section-syms` | C/LinkAttrs | ResolveOK.sectionSyms: an object of a unit may have the name of one of its sections | C/SemTestsLinkAttrs `section_sym_refused` | not measured |
+| `la-called-variadic` | C/LinkAttrs | Linked.directlyCalled: the calls of an inline-only body GCC emits nothing for (bodyDead) count | C/SemTestsLinkAttrs `variadic_inline_not_caller` | not measured |
+| `la-null-ptr-int` | C/LinkAttrs | nullInitOK: a conversion of &w to an integer is refused in a typed initialiser | C/SemTestsLinkAttrs `weak_conv_typed_ok` | not measured |
+| `la-null-fun-deref` | C/LinkAttrs | nullInitOK: the decay of *f is refused in a typed initialiser | C/SemTestsLinkAttrs `weak_conv_typed_ok` | not measured |
+| `la-bound-defined` | C/LinkAttrs | Linked.boundRef: a bound name that a unit defines is the linker's bound | C/SemTestsLinkAttrs `bound_defined_not_ref` | not measured |
+| `la-null-addr-deref` | C/LinkAttrs | nullInitOK: &* of &w is refused in a typed initialiser | C/SemTestsLinkAttrs `weak_conv_typed_ok` | not measured |
+| `la-null-conv-ptr` | C/LinkAttrs | nullInitOK: a pointer-to-pointer conversion of &w is refused in a typed initialiser | C/SemTestsLinkAttrs `weak_conv_typed_ok` | not measured |
+| `la-null-conv-cast` | C/LinkAttrs | nullInitOK: a same-type cast of &w is refused in a typed initialiser | C/SemTestsLinkAttrs `weak_conv_typed_ok` | not measured |
+| `la-section-merge` | C/LinkAttrs | sectionOK: an object may be placed in a mergeable .rodata.str or .rodata.cst section | C/SemTestsLinkAttrs `section_names` | not measured |
+| `la-pack-len` | C/LinkAttrs | nodePacks: __builtin_va_arg_pack_len() is not a use of the pack | C/SemTestsLinkAttrs `inline_variadic_never` | not measured |
+| `la-pack-variadic` | C/LinkAttrs | inlineUsable: every variadic inline-only definition counts as using the pack | C/SemTestsLinkAttrs `inline_variadic_never` | not measured |
+| `la-dot-syms` | C/LinkAttrs | symSpellOK: a symbol may begin with '.' | C/SemTestsLinkAttrs `sym_spell_cases` | not measured |
+| `la-ld-assign` | C/LinkAttrs | ldAssigned: _end is not among the symbols GNU ld assigns | C/SemTestsLinkAttrs `ld_assign_refused` | not measured |
+| `la-ld-env` | C/LinkAttrs | ResolveOK.ldEnv: the environment may leave a PROVIDE symbol undefined | C/SemTestsLinkAttrs `ld_env_refused` | not measured |
+| `la-ld-dynamic` | C/LinkAttrs | ldAssigned: _DYNAMIC is not among the symbols GNU ld makes | C/SemTestsLinkAttrs `ld_dynamic_refused` | not measured |
+| `la-quote-syms` | C/LinkAttrs | symSpellOK: a symbol may have any character | C/SemTestsLinkAttrs `space_sym_refused` | not measured |
+| `la-digit-syms` | C/LinkAttrs | symStart: a symbol may begin with a digit | C/SemTestsLinkAttrs `digit_sym_refused` | not measured |
+| `la-ld-eh-frame` | C/LinkAttrs | ldAssigned: __GNU_EH_FRAME_HDR is not among the symbols GNU ld makes | C/SemTestsLinkAttrs `ld_eh_frame_refused` | not measured |
+| `la-ld-refs` | C/LinkAttrs | ResolveOK.ldRefs: a function may declare a symbol only GNU ld defines | C/SemTestsLinkAttrs `ld_ref_refused` | not measured |
+| `la-ld-ref-provided` | C/LinkAttrs | Linked.ldRefOK: a PROVIDE name the environment strongly defines may not be referred to | C/SemTestsLinkAttrs `ld_ref_foreign_def` | not measured |
+| `la-ld-ref-bound` | C/LinkAttrs | Linked.ldRefOK: a section bound of no unit's section may be referred to | C/SemTestsLinkAttrs `bound_foreign_refused` | not measured |
+| `la-sym-link-dot` | C/LinkAttrs | symLinkOK: an entity with linkage may have a '.' in its symbol | C/SemTestsLinkAttrs `dot_link_refused` | not measured |
+| `la-ld-env-declared` | C/LinkAttrs | ResolveOK.ldEnv: the environment may not leave an unreferenced PROVIDE name undefined | C/SemTestsLinkAttrs `ld_env_refused` | not measured |
+| `la-ld-env-used` | C/LinkAttrs | ResolveOK.ldEnv: a declaration alone makes GNU ld provide the symbol | C/SemTestsLinkAttrs `ld_env_refused` | not measured |
+| `la-open-envbad` | C/LinkAttrs | openLTSA: environment violations are not forwarded | C/SemTestsLinkAttrs `open_env_bad` | not measured |
+| `la-dropped-init` | C/LinkAttrs | ResolveOK.droppedInit: a dropped weak definition's initialiser is not checked | C/SemTestsLinkAttrs `dropped_init_refused` | not measured |
+| `la-lit-init` | C/LinkAttrs | litInit: every initialiser expression counts as one that cannot be undefined | C/SemTestsLinkAttrs `dropped_init_refused` | not measured |
+| `la-live-used` | C/LinkAttrs | liveUsedSyms: the uses of a pack-using inline-only body count | C/SemTestsLinkAttrs `pack_refs_not_live` | not measured |
+| `la-dead-static-live` | C/LinkAttrs | liveProg: a block-scope static of an unused inline-only body counts as emitted | C/SemTestsLinkAttrs `pack_static_dead` | not measured |
+| `la-dead-static-owned` | C/LinkAttrs | deadStatic: every object of a unit with an unused inline-only body counts as its static | C/SemTestsLinkAttrs `pack_static_dead` | not measured |
+| `la-live-typed` | C/LinkAttrs | liveTypedRefs: a typed initialiser of a static GCC does not emit counts | C/SemTestsLinkAttrs `pack_static_dead` | not measured |
+| `la-dead-static-drop` | C/LinkAttrs | resolveUnit: a block-scope static of an unused inline-only body is kept | C/SemTestsLinkAttrs `pack_static_dead` | not measured |
+| `la-dead-sym` | C/LinkAttrs | Linked.deadSym: resolution may not drop a block-scope static of an unused inline-only body | C/SemTestsLinkAttrs `pack_static_resolves` | not measured |
+| `la-main-body` | C/LinkAttrs | Linked.mainDefined: a function alias named main counts as a definition | C/SemTestsLinkAttrs `main_alias_not_defined` | not measured |
+| `la-emitted-obj` | C/LinkAttrs | emittedObj: a block-scope static GCC does not emit counts as emitted | C/SemTestsLinkAttrs `dead_matrix_resolves` | not measured |
+| `la-obj-section-emitted` | C/LinkAttrs | ResolveOK.objSection: a block-scope static GCC does not emit is checked | C/SemTestsLinkAttrs `dead_matrix_resolves` | not measured |
+| `la-section-syms-emitted` | C/LinkAttrs | ResolveOK.sectionSyms: a block-scope static GCC does not emit is checked | C/SemTestsLinkAttrs `dead_matrix_resolves` | not measured |
+| `la-sym-spell-emitted` | C/LinkAttrs | ResolveOK.symSpell: a block-scope static GCC does not emit is checked | C/SemTestsLinkAttrs `dead_matrix_resolves` | not measured |
+| `la-ld-assign-emitted` | C/LinkAttrs | ResolveOK.ldAssign: a block-scope static GCC does not emit is checked | C/SemTestsLinkAttrs `dead_matrix_resolves` | not measured |
+| `la-alias-target-emitted` | C/LinkAttrs | aliasDefIn: a block-scope static GCC does not emit is an alias target | C/SemTestsLinkAttrs `dead_matrix_triggers` | not measured |
+| `la-dead-init` | C/LinkAttrs | ResolveOK.deadInit: the initialiser of a block-scope static GCC does not emit is not checked | C/SemTestsLinkAttrs `dead_init_refused` | not measured |
+| `la-copy-pack` | C/LinkAttrs | Linked.resolveUnit: an inline-only definition GCC never emits (bodyDead) gets a copy | C/SemTestsLinkAttrs `pack_refs_not_live` | not measured |
+| `la-copy-pack-called` | C/LinkAttrs | Linked.resolveUnit: a called inline-only definition using the pack gets a copy | C/SemTestsLinkAttrsFrontend `frontend_called_pack_static` | not measured |
+| `la-root-static` | C/LinkAttrs | rootFn: an unreferenced ordinary static function is not emitted | C/SemTestsLinkAttrsFrontend `frontend_static_caller_section` | not measured |
+| `la-live-fns-pack` | C/LinkAttrs | liveFns: a called inline-only definition using the pack emits nothing | C/SemTestsLinkAttrsFrontend `frontend_called_pack_static` | not measured |
+| `la-root-static-inline` | C/LinkAttrs | rootFn: a static definition recorded inline is not emitted | C/SemTestsLinkAttrsFrontend `frontend_static_roots` | not measured |
+| `la-live-loop` | C/LinkAttrs | liveLoop: the rounds stop after the first | C/SemTestsLinkAttrs `inline_chain_dead` | not measured |
+| `la-lit-ptr` | C/LinkAttrs | litConst: a literal converted to a pointer type counts as an initialiser that cannot be undefined | C/SemTestsLinkAttrs `dropped_init_refused` | not measured |
+| `la-lit-null` | C/LinkAttrs | litConst: a null pointer constant in a dropped initialiser is refused | C/SemTestsLinkAttrs `dropped_init_refused` | not measured |
+| `la-bounds-live` | C/LinkAttrs | Linked.boundsFree: a section bound read only by an unused inline-only body is a reference | C/SemTestsLinkAttrs `pack_bounds_not_live` | not measured |
+| `la-vis-used` | C/LinkAttrs | Linked.visOK: an unused hidden declaration binds another unit's reference | C/SemTestsLinkAttrs `hidden_unused_ok` | not measured |
+| `la-lit-conv` | C/LinkAttrs | litInit: a converted address counts as an initialiser that cannot be undefined | C/SemTestsLinkAttrs `dropped_init_refused` | not measured |
+| `la-ld-env-anydef` | C/LinkAttrs | ResolveOK.ldEnv: a PROVIDE name a unit defines may not be left undefined | C/SemTestsLinkAttrs `ld_env_refused` | not measured |
+| `la-used-ext-live` | C/LinkAttrs | Linked.usedExt: the uses of a pack-using inline-only body count | C/SemTestsLinkAttrs `pack_refs_not_live` | not measured |
+| `la-space-syms` | C/LinkAttrs | symChar: a space is kept in a symbol | C/SemTestsLinkAttrs `space_sym_refused` | not measured |
+| `la-sym-spell-glob` | C/LinkAttrs | ResolveOK.symSpell: an object's symbol need not be spelt as GNU as names it | C/SemTestsLinkAttrs `quote_sym_refused` | not measured |
+
 ## Issue 132 (the volatile-designator check: pruning and `_Generic`)
 
 `vol_designators_pruned` (tests/lean/DriverTests) runs the intake on a
@@ -4244,6 +4448,52 @@ was run once (`scripts/mutation_check.py`) and killed by the named test.
 | `extdef-ret-complete` | C/Step | ExtDefOK: a structure or union result need not be complete | C/SemTestsExtDef `ext_def_incomplete_ret` | not measured |
 | `extdef-enum-complete` | C/Step | byValComplete: an enumerated type need not be complete | C/SemTestsExtDef `ext_def_incomplete_enum` | not measured |
 
+## Deferred stores and early reads
+
+`Red.defer`, `Red.pendFire`, `Red.pendLift`, `Red.pendLiftSeqd`,
+`Red.compoundRead`, `Red.compoundHeld`, `Red.compoundDrop`, `RedUB.held`,
+`RedUB.earlyRead`, `heldRead` and the `pend` arm of
+`RedInSlice`, and `litSlotsEarlyOk` (`C/Expr.lean`), `Plug2.pend` (`C/VolRMW.lean`), the
+`RExpr.rmwOpen` premises of `Step.call`, `Step.callUB`, `Step.stmtExprS`,
+`Step.stmtExprUB` and the atomic steps (`C/Step.lean`), with `liftThrough`, `liftSeqd`,
+`seqRestEarlyOk` and `rmwNode` (`C/EvalOrder.lean`); checked by `C/SemTestsEvalOrder.lean`,
+`C/SemTestsAtomics.lean` and `C/SemTestsVolRMW.lean`
+(docs/C-SEMANTICS.md, *Deferred stores and early reads*). Each mutant
+was run once (`scripts/mutation_check.py`) and killed by the named test.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `eo-defer-store` | C/Expr | Red.defer: the deferred store is made at once (the old bytes are not put back) | C/SemTestsEvalOrder `inc_defer` | not measured |
+| `eo-pendfire-dead` | C/Expr | Red.pendFire: a pending store is made into a dead object | C/SemTestsEvalOrder `pend_fire_dead_ub` | not measured |
+| `eo-pendlift-conv` | C/EvalOrder | liftThrough: a pending store is not lifted out of a conversion's operand, so a load waits for it | C/SemTestsEvalOrder `pend_lift_load` | not measured |
+| `eo-pendliftseqd-comma` | C/EvalOrder | liftSeqd: a pending store is not lifted out of the comma's last operand | C/SemTestsEvalOrder `pend_lift_seqd` | not measured |
+| `eo-compoundread-call` | C/Expr | Red.compoundRead: the early-read eligibility check (`RExpr.earlyOk true`) is bypassed, so a compound may read before a builtin in its right operand (the ready-call check stays) | C/SemTestsCompoundCall `popcount_after_seq_no_unmarked_step` | not measured |
+| `eo-earlyok-src` | C/Expr | RExpr.earlyOk: an unevaluated operand counts as builtin- and call-free | C/SemTestsEvalOrder `compound_read_call_drop` | not measured |
+| `eo-compoundheld-mem` | C/Expr | Red.compoundHeld: the compound's step is made on the current object, not the bytes read early | C/SemTestsEvalOrder `order_compound_early` | not measured |
+| `eo-held-ub-mem` | C/Expr | RedUB.held: a compound with its read held is undefined as it would be on the current object | C/SemTestsEvalOrder `held_placement_ub` | not measured |
+| `eo-inslice-pend` | C/Expr | RedInSlice: a pending store with no step is not a redex of the slice, so one to a dead object is stuck | C/SemTestsEvalOrder `pend_fire_dead_ub` | not measured |
+| `eo-compoundread-noexpose` | C/Expr | Red.compoundRead: a read that would expose an object is made early, its exposure left to the compound | C/SemTestsEvalOrder `compound_read_expose_refused` | not measured |
+| `eo-compoundread-wholeptr` | C/Expr | heldBytes: bytes read as a pointer are held early when they are an integer's | C/SemTestsEvalOrder `compound_read_ptr_ints_refused` | not measured |
+| `eo-earlyok-lit` | C/EvalOrder | exprEarlyOk: a compound literal holds an early read back | C/SemTestsEvalOrder `compound_read_lit` | not measured |
+| `eo-compounddrop` | C/Expr | Red.compoundDrop: giving up a held read keeps it | C/SemTestsEvalOrder `compound_read_call_drop` | not measured |
+| `eo-compoundread-ready` | C/Expr | Red.compoundRead: a read is made with a call ready in the right operand, so it may alternate with compoundDrop | C/SemTestsEvalOrder `compound_read_call_drop` | not measured |
+| `eo-stmtexpr-rmw` | C/Step | Step.stmtExprS: a statement expression starts while a read-modify-write is in progress | C/SemTestsCompLit `stmt_expr_rmw_blocked` | not measured |
+| `eo-early-read-ub` | C/Expr | RedUB.earlyRead: an early read with no result is not undefined | C/SemTestsEvalOrder `early_read_dead_ub` | not measured |
+| `eo-seqrest-earlyok` | C/EvalOrder | seqRestEarlyOk: a builtin or call in a sequenced operator's later operand is not counted | C/SemTestsEvalOrder `seq_rest_call` | not measured |
+| `eo-rmwnode-incdec` | C/EvalOrder | rmwNode: `++`/`--` is no read-modify-write, so a call may start with its store pending | C/SemTestsEvalOrder `inc_defer` | not measured |
+| `eo-call-rmw` | C/Step | Step.call: a call starts while a read-modify-write is in progress | C/SemTestsEvalOrder `order_call_rmw_blocked` | not measured |
+| `eo-atomic-rmw` | C/Step | Step.atomic: an atomic operation runs while a read-modify-write is in progress | C/SemTestsAtomics `atomic_rmw_blocked` | not measured |
+| `eo-atomicvol-rmw` | C/Step | Step.atomicVol: a volatile atomic access runs while a read-modify-write is in progress | C/SemTestsAtomics `atomic_vol_rmw_blocked` | not measured |
+| `eo-atomicub-rmw` | C/Step | Step.atomicUB: an atomic operation with no step is undefined while a read-modify-write is in progress | C/SemTestsAtomics `atomic_ub_rmw_blocked` | not measured |
+| `eo-atomicvolub-rmw` | C/Step | Step.atomicVolUB: a volatile atomic access with no step is undefined while a read-modify-write is in progress | C/SemTestsAtomics `atomic_vol_ub_rmw_blocked` | not measured |
+| `eo-atomicubsome-rmw` | C/Step | Step.atomicUBSome: an undefined atomic operation is undefined while a read-modify-write is in progress | C/SemTestsAtomics `atomic_ub_some_rmw_blocked` | not measured |
+| `eo-callub-rmw` | C/Step | Step.callUB: a call with no step is undefined while a read-modify-write is in progress | C/SemTestsAtomics `call_ub_rmw_blocked` | not measured |
+| `eo-stmtexprub-rmw` | C/Step | Step.stmtExprUB: a statement expression that cannot start is undefined while a read-modify-write is in progress | C/SemTestsAtomics `stmt_expr_ub_rmw_blocked` | not measured |
+| `eo-defer-commit` | C/Expr | Red.defer: a store through an unresolved ambiguous pointer is deferred, its choice made at once | C/SemTestsEvalOrder `defer_amb_refused` | not measured |
+| `eo-litslots-held` | C/Expr | litSlotsEarlyOk: a held initialiser is looked into, so a read held over a literal waits for its done call | C/SemTestsEvalOrder `compound_read_lit_held` | not measured |
+| `eo-plug2-pend` | C/VolRMW | Plug2.pend: a volatile read-modify-write steps under a pending store only if that store is a read-modify-write's | C/SemTestsVolRMW `vol_add_under_pend` | not measured |
+| `eo-heldread` | C/Expr | heldRead: a held read is no read-modify-write in progress, so a call may start with it held | C/SemTestsEvalOrder `compound_read_call_drop` | not measured |
+
 ### Initialiser store order (C17 6.7.9p19, p23)
 
 Every `Step.init*` rule of a declared object now takes the first
@@ -4445,6 +4695,25 @@ unprototyped call compared; `cbkm_knr_mixed_ub`) and
 `cbk_noproto_signed`), run once with `LAKE_ARTIFACT_CACHE=false -j 4`:
 both killed.
 
+After #220 made `Linked.CompatTy` relate an enumerated type to its
+compatible integer type (`Linked.enumRel`'s `enumInt`), `EnumCompatTy`,
+`alignEnums` and `eraseEnums` were redundant and are removed:
+`IntEnumCall` asks `Linked.CompatTy` itself. Their mutations
+(`ea-enumcompatty`, `ea-erase-incomplete`, `ea-align-kept`,
+`ea-align-pointer`, `ea-align-function`, `ea-align-noproto`,
+`ea-align-array`, `ea-align-atomic`) are retired, as the tests they
+named (`enum_compat_ty`, `enum_fun_compat`, `enum_compat_array_atomic`)
+now test `Linked.CompatTy`, whose mutations are #220's.
+`ea-intenumcall-compat`, `ea-intenumcall-args`, `ea-intenumcall-atomic`
+and `ea-intenumcall-argtype` re-anchored, and they and
+`ea-intenumcall-knr-atomic`, `ea-intenumcall-knr-all` and
+`ea-intenumcall-argexc` (their definition's text changed), run once
+with `LAKE_ARTIFACT_CACHE=false -j 4`: all seven killed. After Codex
+round 1 on that PR, `ea-intenumcall-fun-unit` and
+`ea-intenumcall-arg-unit` (the callee's types read in the caller's
+tables; `cb_cross_unit_not_ub`, a call from unit 0 into unit 1), run
+once the same way: both killed.
+
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
 | `ea-ofabi-compatible` | C/Value | OfAbi.enum: read as an `int`, whatever the compatible type | C/SemTestsEnumAbi `ofAbi_enum_compatible` | not measured |
@@ -4459,12 +4728,6 @@ both killed.
 | `ea-intenumcall-compat` | C/Step | IntEnumCall: a call through an incompatible type into a definition with an enumerated parameter is stuck | C/SemTestsEnumAbi `int_enum_incompat_ub` | not measured |
 | `ea-intenumcall-args` | C/Step | IntEnumCall: a call with too few arguments into such a definition is stuck | C/SemTestsEnumAbi `int_enum_arity_ub` | not measured |
 | `ea-intenumcall-pass` | C/Step | IntEnumCall: a call passing the missing value into a definition with an enumerated parameter is stuck | C/SemTestsEnumAbi `int_enum_param_missing_ub` | not measured |
-| `ea-enumcompatty` | C/Step | eraseEnums: an enumerated type erases to `int`, whatever its compatible type | C/SemTestsEnumAbi `enum_compat_ty` | not measured |
-| `ea-erase-incomplete` | C/Step | eraseEnums: an incomplete enumerated type erased to its placeholder | C/SemTestsEnumAbi `enum_compat_ty` | not measured |
-| `ea-align-kept` | C/Step | alignEnums: an enumerated type facing another erased too | C/SemTestsEnumAbi `enum_compat_ty` | not measured |
-| `ea-align-pointer` | C/Step | alignEnums: a pointer's pointed-to type not aligned | C/SemTestsEnumAbi `enum_compat_ty` | not measured |
-| `ea-align-function` | C/Step | alignEnums: a function type not aligned | C/SemTestsEnumAbi `enum_fun_compat` | not measured |
-| `ea-align-noproto` | C/Step | alignEnumsL: a parameter facing no prototype not erased | C/SemTestsEnumAbi `enum_fun_compat` | not measured |
 | `ea-intenumcall-passable` | C/Step | IntEnumCall: an indeterminate or dangling argument into such a definition is stuck | C/SemTestsEnumAbi `int_enum_param_unpassable_ub` | not measured |
 | `ea-callin-violation-enums` | C/Step | EnvViolation.callIn: a callback's arguments checked with unit 0's enum table | C/SemTestsEnumAbi `callIn_enum_unit_table` | not measured |
 | `ea-callinub-enumparam` | C/Step | Step.callInUB: a callback with an enumerated parameter is undefined | C/SemTestsEnumAbi `callIn_enum_param_no_ub` | not measured |
@@ -4473,9 +4736,9 @@ both killed.
 | `ea-intenumcall-knr-atomic` | C/Step | IntEnumCall: an old-style atomic parameter checked against its unpromoted type | C/SemTestsEnumAbi `cbka_knr_atomic_not_ub` | not measured |
 | `ea-intenumcall-knr-all` | C/Step | IntEnumCall: no argument of an old-style unprototyped call compared | C/SemTestsEnumAbi `cbkm_knr_mixed_ub` | not measured |
 | `ea-intenumcall-argexc` | C/Step | IntEnumCall: the 6.5.2.2p6 exceptions refused | C/SemTestsEnumAbi `cbk_noproto_signed` | not measured |
+| `ea-intenumcall-fun-unit` | C/Step | IntEnumCall: the callee's function type read in the caller's tables | C/SemTestsEnumAbi `cb_cross_unit_not_ub` | not measured |
+| `ea-intenumcall-arg-unit` | C/Step | IntEnumCall: a parameter type read in the caller's tables | C/SemTestsEnumAbi `cb_cross_unit_not_ub` | not measured |
 | `ea-intenumcall-argtype` | C/Step | IntEnumCall: arguments of any type accepted, only their number checked | C/SemTestsEnumAbi `cb_noproto_double_ub` | not measured |
-| `ea-align-array` | C/Step | alignEnums: an array's element type not aligned | C/SemTestsEnumAbi `enum_compat_array_atomic` | not measured |
-| `ea-align-atomic` | C/Step | alignEnums: an atomic type's base not aligned | C/SemTestsEnumAbi `enum_compat_array_atomic` | not measured |
 
 ## Decision 53, item 3: the model is the program's
 
@@ -4522,3 +4785,50 @@ killed by the named test of `VerifiedCC/Target/ObjModelsTests.lean`.
 | `m53-obj-secs-order` | Target/X64/Obj | Object.Models: the model sections are matched to the program sections in reverse order | Target/ObjModelsTests `swapped_sections_rejected` | not measured |
 | `m53-zero-data` | Target/X64/Obj | itemDir: zero fill is zero bytes of data, not blank | Target/ObjModelsTests `fill_is_blank` | not measured |
 | `m53-sym-until-count` | Target/X64/Obj | SymDef.Models: a size up to an end label counts the directives between the labels | Target/ObjModelsTests `until_span_models` | not measured |
+
+## Refinement through an event relation (decision 50, PR A)
+
+The definitions of `Sem/Match.lean` (`Chop`, `Beh.HasPrefixBy`,
+`Beh.SameBy`, `Beh.ImprovesBy`; docs/design/ABI-MATCH.md, section 5),
+tested directly by `VerifiedCC/Sem/MatchTests.lean`, which imports only
+them (the simulation proofs are in `Sem/MatchSim.lean`, so that a mutant
+reaches the tests). Each mutant was run once (`scripts/mutation_check.py
+-j 4`, without the artifact cache) and killed by the named test; the three
+`m50-sameby-react-*` mutants were rerun after Codex's first review of PR
+#230 replaced the infinite clauses by one block assignment; the last
+fifteen rows were added after its second to fourth reviews. `BSimBy` is
+untrusted proof machinery, sound because `BSimBy.refines` is proved from
+it; the `m50-bsimby-*` rows named after a `Sem/MatchSim` theorem are
+pinned by that proof, which a weakened obligation breaks. These rows, and
+the `m50-lblby-*` and `m50-bsimby-*` rows killed by direct tests, are an
+explicit exception to *Scope* above: `BSimBy` and `LblBy` are untrusted,
+but they sit in the trusted file `VerifiedCCSpec/Sem/Match.lean` beside
+the definitions they serve. Their mutants are kept as a cheap check that
+the proof machinery's obligations are load-bearing, and nothing depends
+on them.
+
+| id | file | mutation | killing test | trusted/untrusted |
+|---|---|---|---|---|
+| `m50-chop-block` | Sem/Match | Chop: a target event's block need not match it | Sem/MatchTests `chop_nil_zero` | not measured |
+| `m50-prefixby-exact` | Sem/Match | HasPrefixBy: the prefix must chop to exactly the source's trace | Sem/MatchTests `improvesBy_ub_block` | not measured |
+| `m50-sameby-finite` | Sem/Match | SameBy: finite behaviours of one kind are the same whatever their traces | Sem/MatchTests `not_sameBy_term` | not measured |
+| `m50-sameby-react-source` | Sem/Match | SameBy: an infinite source trace need not be matched beyond its start | Sem/MatchTests `not_sameBy_zeros_react` | not measured |
+| `m50-sameby-react-diverge` | Sem/Match | SameBy: an infinite target trace matches a silent divergence whatever its later blocks | Sem/MatchTests `not_sameBy_ones_diverge` | not measured |
+| `m50-sameby-react-prefix` | Sem/Match | SameBy: the blocks of an infinite target trace need not make the source's trace | Sem/MatchTests `not_sameBy_incoherent` | not measured |
+| `m50-improvesby-envbad` | Sem/Match | ImprovesBy: an environment violation permits nothing | Sem/MatchTests `improvesBy_envBad_nil` | not measured |
+| `m50-improvesby-fault` | Sem/Match | ImprovesBy: a fault is permitted after a trace the source cannot make | Sem/MatchTests `not_improvesBy_fault` | not measured |
+| `m50-sameby-diverge-trace` | Sem/Match | SameBy: a silent divergence's trace is not the blocks before it | Sem/MatchTests `sameBy_once_diverge` | not measured |
+| `m50-prefixby-whole` | Sem/Match | HasPrefixBy: every prefix of the target's trace must be chopped | Sem/MatchTests `improvesBy_envBad_unmatched_tail` | not measured |
+| `m50-refinesby-witness` | Sem/Match | RefinesBy: the permitting source behaviour need not be the source's | Sem/MatchTests `not_refinesBy_stuck` | not measured |
+| `m50-lblby-none` | Sem/Match | LblBy: a silent target step matches any block | Sem/MatchTests `not_lblBy_none` | not measured |
+| `m50-lblby-some` | Sem/Match | LblBy: a visible target step matches any block | Sem/MatchTests `not_lblBy_some` | not measured |
+| `m50-refinesby-all` | Sem/Match | RefinesBy: only the target's terminations are checked | Sem/MatchTests `not_refinesBy_stuck_target` | not measured |
+| `m50-bsimby-bad-prefix` | Sem/Match | BSimBy: a step's block may be matched by a source going wrong after any trace | Sem/MatchTests `not_bsimBy_ub_after_6` | not measured |
+| `m50-bsimby-stutter` | Sem/Match | BSimBy: the target may stutter against the source for ever | Sem/MatchTests `not_bsimBy_stutter` | not measured |
+| `m50-refinesby-em` | Sem/Match | RefinesBy: behaviours compared through no relation, not the given one | Sem/MatchTests `refinesBy_block` | not measured |
+| `m50-bsimby-final` | Sem/Match | BSimBy: a target termination needs no source termination | Sem/MatchSim `BSimBy.refines` | not measured |
+| `m50-bsimby-ub` | Sem/Match | BSimBy: target UB needs no source UB | Sem/MatchSim `BSimBy.refines` | not measured |
+| `m50-bsimby-envbad` | Sem/Match | BSimBy: a target environment violation needs no source one | Sem/MatchSim `BSimBy.refines` | not measured |
+| `m50-bsimby-trap` | Sem/Match | BSimBy: a target trap needs no source trap | Sem/MatchSim `BSimBy.refines` | not measured |
+| `m50-bsimby-progress-stuck` | Sem/Match | BSimBy: a stuck target needs no stuck source | Sem/MatchSim `BSimBy.refines` | not measured |
+| `m50-bsimby-successor` | Sem/Match | BSimBy: a matched step relates the old target state | Sem/MatchSim `BSimBy.star` | not measured |

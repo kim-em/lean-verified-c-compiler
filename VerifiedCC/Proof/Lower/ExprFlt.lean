@@ -31,58 +31,6 @@ namespace VerifiedCC.Proof.Lower
 open CFrontend CFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
 open VerifiedCC.Proof.CStep VerifiedCC.Proof.Progress VerifiedCC.Frontend
 
-/-! ### Floating values of a format -/
-
-theorem tyOK_fltVal (f : C.FFmt) (b : BitVec f.bits) : TyOK (.flt f) (fltVal f b) := by
-  cases f <;> simp [TyOK, fltVal]
-
-theorem tyOK_fltNeg {f : C.FFmt} {v r : C.Val} (h : C.fltNeg f v = some r) : TyOK (.flt f) r := by
-  cases f <;> cases v <;> simp [C.fltNeg] at h <;> subst h <;> simp [TyOK]
-
-theorem tyOK_fltArith {f : C.FFmt} {o : ArithOp} {x y r : C.Val} (h : C.FltArith f o x y r) : TyOK (.flt f) r := by
-  cases h <;> simp [TyOK]
-
-theorem tyOK_fltConv {f f' : C.FFmt} {v r : C.Val} (h : C.FltConv f f' v r) : TyOK (.flt f') r := by
-  cases h <;> simp [TyOK]
-
-theorem tyOK_intToFltS (s : Bool) (f : C.FFmt) (z : Int) : TyOK (.flt f) (intToFltS s f z) := by
-  cases f <;> simp [TyOK, intToFltS]
-
-/-- A value of a floating type is of one format. -/
-theorem fmt_eq {f f' : C.FFmt} {v : C.Val} (h : TyOK (.flt f) v) (h' : isFltOf f' v = true) : f = f' := by
-  cases f' <;> cases v <;> simp [isFltOf] at h' <;> simp [TyOK] at h <;> exact h
-
-theorem fltConv_src {f f' : C.FFmt} {v r : C.Val} (h : C.FltConv f f' v r) : isFltOf f v = true := by
-  cases h <;> rfl
-
-theorem fltToInt_src {T : Target} {k : IntKind} {f : C.FFmt} {v : C.Val} {r : Int} (h : C.fltToInt T k f v = some r) :
-    isFltOf f v = true := by
-  cases f <;> cases v <;> first | rfl | simp [C.fltToInt] at h
-
-theorem fltArith_src {f : C.FFmt} {o : ArithOp} {x y r : C.Val} (h : C.FltArith f o x y r) :
-    isFltOf f x = true ∧ isFltOf f y = true := by
-  cases h <;> exact ⟨rfl, rfl⟩
-
-theorem fbinOf_op {op : ArithOp} {o : FBin} (h : fbinOf op = some o) : o.op = op := by
-  cases op <;> simp [fbinOf] at h <;> subst h <;> rfl
-
-/-- The C conversion of an integer of kind `k` to a format is the
-lowering's of its signedness. -/
-theorem intToFlt_S {T : Target} {k : IntKind} {s : Bool} (hs : s = T.isSigned k) (f : C.FFmt) (z : Int) :
-    C.intToFlt T k f z = intToFltS s f z := by
-  subst hs; cases f <;> rfl
-
-/-- The C conversion of a floating value to an integer kind is the
-lowering's of its width and signedness. -/
-theorem fltToInt_S {T : Target} {k : IntKind} {w : Bits} {s : Bool} (hw : w.n = T.intWidth k) (hs : s = T.isSigned k)
-    (f : C.FFmt) (v : C.Val) : C.fltToInt T k f v = fltToIntS w s f v := by
-  subst hs
-  have h1 : T.intMin k = w.min (T.isSigned k) := by simp [Target.intMin, Bits.min, hw]
-  have h2 : T.intMax k = w.max (T.isSigned k) := by simp [Target.intMax, Bits.max, hw]
-  cases f <;> cases v <;> simp [C.fltToInt, fltToIntS, h1, h2]
-
-theorem bits_n_le (w : Bits) : w.n ≤ 64 := by cases w <;> decide
-
 section
 variable {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx} {Y : Typed.Ctx} {ρ ρ' : Cfg.Temps} {m m' : C.Mem}
 
@@ -112,6 +60,7 @@ theorem step_fneg_stuck {ak : ArithKind} {e : Ast.Expr} {ty : QualType} {k : C.R
   refine Wrongs.op1 hk fun v fp hv => Wrongs.of_nored (inSlice1 rfl hn) ?_
   rintro ⟨r', m'', hr⟩
   cases hr with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | unary => exact hv.2.2.1 _ rfl
   | fneg hf hneg =>
     rw [hka] at hf; cases hf
@@ -141,6 +90,7 @@ theorem step_farith {fe : Bool} {op : ArithOp} {ak : ArithKind} {x y : Ast.Expr}
     · refine CUm.wrong (inSlice2 rfl rfl hn) ?_
       rintro ⟨r', m'', hr⟩
       cases hr with
+      | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
       | arith _ hnc' => exact hnc hnc'
       | farith _ hnc' => exact hnc hnc'
 
@@ -155,6 +105,7 @@ theorem step_farith_stuck {fe : Bool} {op : ArithOp} {ak : ArithKind} {x y : Ast
   refine Wrongs.op2 ha hb fun xv fx yv fy hx hy => Wrongs.of_nored (inSlice2 rfl rfl hn) ?_
   rintro ⟨r', m'', hr⟩
   cases hr with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | arith => exact hx.2.2.1 _ rfl
   | farith hf _ hfa =>
     rw [hka] at hf; cases hf
@@ -186,6 +137,7 @@ theorem step_fcmp {fe : Bool} {op : CmpOp} {ck : CmpKind} {x y : Ast.Expr} {ty :
     · refine CUm.wrong (inSlice2 rfl rfl hn) ?_
       rintro ⟨r', m'', hr⟩
       cases hr with
+      | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
       | cmpFlt _ hnc' => exact hnc hnc'
       | cmpInt _ hnc' => exact hnc hnc'
       | ptrEq _ hnc' => exact hnc hnc'
@@ -203,6 +155,7 @@ theorem step_fcmp_stuck {fe : Bool} {op : CmpOp} {ck : CmpKind} {x y : Ast.Expr}
   refine Wrongs.op2 ha hb fun xv fx yv fy hx hy => Wrongs.of_nored (inSlice2 rfl rfl hn) ?_
   rintro ⟨r', m'', hr⟩
   cases hr with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | cmpFlt hf _ ht =>
     rw [hck] at hf; cases hf
     exact h ⟨_, _, .set (by simp only [Expr.eval, hx.1, hy.1, cmpOf_op, ht]; rfl)⟩
@@ -239,6 +192,7 @@ theorem step_itof {cf fe : Bool} {ck : ConvKind} {e : Ast.Expr} {ty : QualType} 
       · obtain ⟨r', m'', hred⟩ := hc
         have hred' := hred
         cases hred with
+        | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
         | conv hc =>
           rw [he, hfk] at hc
           cases hc with
@@ -273,6 +227,7 @@ theorem step_itof_stuck {cf fe : Bool} {ck : ConvKind} {e : Ast.Expr} {ty : Qual
     cases hred with
     | conv hc => rw [he, hfk] at hc; cases hc <;> simp_all
     | convEnumFlt _ hen => rw [he, hfk] at hen; simp [C.enumFltConvTys] at hen
+    | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
     | _ => simp_all
 
 /-- **A floating value to an integer type**: the lowered `ftoi` is C's
@@ -301,6 +256,7 @@ theorem step_ftoi {cf fe : Bool} {ck : ConvKind} {e : Ast.Expr} {ty : QualType} 
     · obtain ⟨r', m'', hred⟩ := hc
       have hred' := hred
       cases hred with
+      | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
       | conv hc =>
         rw [hk₂] at hc
         cases hc with
@@ -336,6 +292,7 @@ theorem step_ftoi_stuck {cf fe : Bool} {ck : ConvKind} {e : Ast.Expr} {ty : Qual
   refine Wrongs.op1 hk fun v fp hv => Wrongs.of_nored (inSlice1 rfl hn) ?_
   rintro ⟨r', m'', hred⟩
   cases hred with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | conv hc =>
     rw [hk₂] at hc
     cases hc with
@@ -370,6 +327,7 @@ theorem step_fconv {cf fe : Bool} {ck : ConvKind} {e : Ast.Expr} {ty : QualType}
     by_cases hc : ∃ r' m'', C.Red ⟨L, a⟩ (.op (.conv ck e cf fe) ty [.val xv fp]) m r' m''
     · obtain ⟨r', m'', hred⟩ := hc
       cases hred with
+      | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
       | conv hc =>
         cases hc with
         | fltToFlt hk' hsrc hf₁ hdst hf₂ hfc' =>
@@ -402,6 +360,7 @@ theorem step_fconv_stuck {cf fe : Bool} {ck : ConvKind} {e : Ast.Expr} {ty : Qua
   refine Wrongs.op1 hk fun v fp hv => Wrongs.of_nored (inSlice1 rfl hn) ?_
   rintro ⟨r', m'', hred⟩
   cases hred with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | conv hc =>
     cases hc with
     | fltToFlt hk' hsrc hf₁ hdst hf₂ hfc' =>

@@ -8,25 +8,122 @@ on:
     branches: [main]
   workflow_dispatch:
 
+# A run in progress on main is not cancelled by a newer push: merges land
+# faster than a run takes, so cancelling left main without a completed
+# run for days. GitHub keeps at most one pending run per group, the
+# newest, so the next run tests main's latest head. A dispatched run of
+# another ref is still replaced by a newer one.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   build-and-test:
+    # The pinned host toolchain is GCC 11 (docs/TOOLCHAIN.md, decision 43):
+    # lean-cc follows the host gcc, and the tests compare it with gcc, as,
+    # ld and the C library. The job runs in the official ubuntu:24.04
+    # image, pinned by digest, with its archive's gcc-11 (GCC 11.5) as
+    # gcc, cc and cpp, binutils 2.42 and glibc 2.39, on a current runner.
+    # It is a drift detector: the AL2023 pin (GCC 11.5, binutils 2.41,
+    # glibc 2.34) stays authoritative. On the runner's own image
+    # (ubuntu-latest, 26.04: GCC 15, binutils 2.45) part of the failures
+    # were toolchain drift (as -s, CMake 4's ctest summary); ubuntu:22.04
+    # (binutils 2.38, meson 0.61, clang 14) fell short of the pin in turn.
     runs-on: ubuntu-latest
+    container:
+      image: ubuntu:24.04@sha256:b70dd3c4c01054b2d52f59986b17a9b070612a0a8eee1bc8a8dde885bd120e18
+    # The steps run as the unprivileged user ci (made in the first step),
+    # not as the container's root: the tests check refusals of unreadable
+    # files and unsafe directories, which root would bypass. as-ci (also
+    # written in the first step) runs the step's bash script with
+    # `runuser -m`, which keeps the job's environment (HOME, PATH with
+    # what GITHUB_PATH adds). The shell is still bash to actionlint, so
+    # it shellchecks every step.
+    defaults:
+      run:
+        shell: bash /usr/local/bin/as-ci {0}
     steps:
+      # As root. Everything the job runs comes from the image's apt
+      # archive, at the versions of the pinned image's release: the
+      # toolchain; the build tools whose compiler detection
+      # tests/driver/probes.sh runs with CC=lean-cc, and with which
+      # tests/build-systems/run.sh builds its toy projects; and
+      # shellcheck, which tests/workflow_check.py hands to actionlint and
+      # requires under REQUIRE_ACTIONLINT; and clang, which gives the
+      # differential harness's corpus guard -ftrivial-auto-var-init (GCC
+      # 11 lacks it) and the harness's fallback ASan/UBSan build, used
+      # only when GCC's fails its probes; gcc stays the reference (MSan
+      # is off here: see the Test suite step); and tzdata, for
+      # /etc/localtime (Etc/UTC), which lean-c-frontend's built-in
+      # preprocessor reads for __DATE__ and __TIME__ and which the bare
+      # image lacks; acl, for the delivery tests of default ACLs
+      # (setfacl); and time, for run.sh's peak-RSS check (/usr/bin/time). The versions are logged, so that drift is visible.
+      - name: Install the toolchain and tools, and the user ci
+        shell: bash --noprofile --norc -eo pipefail {0}
+        run: |
+          apt-get update -q
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            ca-certificates curl git gcc-11 libc6-dev binutils make python3 file unzip xz-utils zstd \
+            autoconf automake cmake meson ninja-build pkg-config shellcheck clang libclang-rt-18-dev tzdata acl time
+          # GCC 11 under the plain names every test and lean-cc itself use
+          # (/usr/local/bin comes first on PATH); the image has no other gcc.
+          for t in gcc gcc-ar gcc-nm gcc-ranlib; do ln -s "/usr/bin/$t-11" "/usr/local/bin/$t"; done
+          ln -s /usr/bin/gcc-11 /usr/local/bin/cc
+          ln -s /usr/bin/cpp-11 /usr/local/bin/cpp
+          # The user that runs the steps owns the workspace and HOME
+          # (/github/home, where elan goes).
+          # A supplementary group, so that the delivery tests can check that
+          # a published output takes the group of a setgid directory that
+          # is not the user's primary group.
+          groupadd citest
+          useradd -u 1001 -M -d "$HOME" -s /bin/bash -G citest ci
+          cat > /usr/local/bin/as-ci <<'AS_CI'
+          #!/bin/bash
+          exec runuser -m -u ci -- bash --noprofile --norc -eo pipefail "$1"
+          AS_CI
+          chmod 0755 /usr/local/bin/as-ci
+          gcc --version
+          as --version
+          ldd --version
+          clang --version
+          python3 --version
+          # The sanitizer runtimes (libclang-rt-18-dev, only recommended by
+          # clang): the harness drops a sanitizer it cannot build with, so
+          # check here that clang's ASan/UBSan links and runs.
+          printf 'int main(void) { return 0; }\n' > /tmp/san.c
+          clang -fsanitize=address,undefined /tmp/san.c -o /tmp/san-asan
+          /tmp/san-asan
+
       - uses: actions/checkout@v4
 
-      - name: Cache elan and Lake
+      # elan and .lake are cached apart. actions/cache stores a path
+      # outside the workspace relative to it, so ~/.elan (/github/home in
+      # the container) would not restore to $HOME/.elan on a runner
+      # without one; and tracker.yml restores .lake alone, with this key
+      # and the same path list (the path list is part of a cache's
+      # version).
+      - name: Cache elan
         uses: actions/cache@v4
         with:
-          path: |
-            ~/.elan
-            .lake
-          key: lean-${{ runner.os }}-${{ hashFiles('lean-toolchain') }}-${{ hashFiles('lake-manifest.json') }}-${{ hashFiles('**/*.lean', 'lakefile.toml') }}
+          path: ~/.elan
+          key: elan-${{ runner.os }}-ubuntu-24.04-b70dd3c4c010-${{ hashFiles('lean-toolchain') }}
+
+      - name: Cache Lake
+        uses: actions/cache@v4
+        with:
+          path: .lake
+          # The image digest is in the key: the image's tools build .lake
+          # (its gcc, binutils and C headers for the C parts). Lake links
+          # lean-cc against the Lean release's bundled glibc, not the
+          # image's; the image supplies glibc at run time.
+          key: lean-${{ runner.os }}-ubuntu-24.04-b70dd3c4c010-${{ hashFiles('lean-toolchain') }}-${{ hashFiles('lake-manifest.json') }}-${{ hashFiles('**/*.lean', 'lakefile.toml') }}
           restore-keys: |
-            lean-${{ runner.os }}-${{ hashFiles('lean-toolchain') }}-${{ hashFiles('lake-manifest.json') }}-
+            lean-${{ runner.os }}-ubuntu-24.04-b70dd3c4c010-${{ hashFiles('lean-toolchain') }}-${{ hashFiles('lake-manifest.json') }}-
+
+      # Checkout and the cache restore ran as root.
+      - name: Hand the workspace and HOME to ci
+        shell: bash --noprofile --norc -eo pipefail {0}
+        run: chown -R ci:ci "$GITHUB_WORKSPACE" "$HOME"
 
       - name: Install elan (toolchain from lean-toolchain)
         run: |
@@ -46,12 +143,6 @@ jobs:
       - name: Build the witness check module
         run: lake build VerifiedCC.Spike.WitnessProbes VerifiedCC.Spike.WitnessCheck
 
-      # The build tools whose compiler detection tests/driver/probes.sh
-      # runs with CC=lean-cc, and with which tests/build-systems/run.sh
-      # builds its toy projects (each skips any tool that is missing).
-      - name: Install Autoconf, Automake, CMake and Meson
-        run: sudo apt-get update -q && sudo apt-get install -y --no-install-recommends autoconf automake cmake meson ninja-build
-
       # c-testsuite (tests/MANIFEST, kind tool), at its pinned revision and
       # checksum, so that the differential harness's quick mode runs its
       # in-slice cases (docs/TESTING.md, *Corpora*).
@@ -65,7 +156,16 @@ jobs:
       - name: Fetch actionlint
         run: bench/fetch.sh actionlint
 
+      # No MemorySanitizer in this job. When clang 18's MSan finds the
+      # runner kernel's mmap randomisation (32 bits) incompatible with its
+      # memory layout, it re-executes itself under
+      # personality(ADDR_NO_RANDOMIZE), which the container's default
+      # seccomp profile denies, so some runs fail at start-up
+      # ("CHECK failed: msan_linux.cpp"), whatever the program. The
+      # pinned host (docs/TOOLCHAIN.md) runs the harness with MSan.
       - name: Test suite
+        env:
+          DIFFTEST_SANITIZERS: gcc-asan-ubsan,clang-asan-ubsan
         run: |
           export ACTIONLINT="$PWD/.cache/bench/actionlint/unpacked/actionlint"
           REQUIRE_ACTIONLINT=1 BUILD_SYSTEMS_REQUIRE=toy tests/run.sh

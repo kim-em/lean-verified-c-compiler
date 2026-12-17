@@ -1001,18 +1001,114 @@ code (`CondRAt.flt`; `ready_ftruth`): `!e` and `(_Bool)e` take their
 steps at either flag (`head_logNot`, `head_toBool`), `&&`, `||` and
 `?:` their branch on the condition (`cond_headsAt`), and the second
 operand of `&&` and `||` its `ftruth` (`TruthRAt.flt`, `head_logRight`).
-The copy of a `?:`'s chosen value into its result
-(`head_condValRight`) is still at `false`. A `void` expression has no lowered
+A `void` expression has no lowered
 result at either flag (`lowR_void`, for the chosen operand of a `void`
-`?:`). The other heads, and `OwnAt.headOf`, are still at `false`; the
-combined floating redexes and the assembly are the rest of floats PR
-3b-2.
+`?:`). The remaining heads went to the flag in floats PR 3b-2g (below).
 
-The progress invariant these take, `Progress.GE`/`GR`, does not yet
-admit the floats slice: it has no floating constant, and `NodeOK` no
-call with a floating argument or result. With the flag the theorems
-above hold, but only of expressions without either until the C
-invariant is extended.
+**Status (floats PR 3b-2f, the floating combined redexes).** A
+floating compound assignment (`Red.fcompound`) and a floating `++`/`--`
+(`Red.fincDec`) are simulated as the integer ones are
+(`Proof/Lower/CombinedFlt.lean`): between the lowered load and store
+only the lowered code advances, C staying at the redex, and at the store
+the simulation matches C's one combined step, or C's redex is
+undefined. The stages hold the
+values each lowered instruction chose. A compound assignment's
+(`FCompStage`) run the conversion to the computation type (`itof`,
+`fconv`), `farith`, and the conversion back (`ftoi`, `fconv`). A
+`++`/`--`'s (`FIncStage`) run only `farith`, of the loaded value and
+`1.0` already in the object's format (`fltOneE`). In both, the lowered
+`store` is C's step with the same choices (`C.FltConv`, `C.FltArith`;
+`conv_lcv`, `lcv_conv`), unless the store clashes with an operand's
+unsettled write: then the lowered store still succeeds, but C's redex is
+undefined (C17 6.5p2; `WriteClash`, `RedWrong`). An instruction with no
+step makes C's redex undefined: a result with no conversion back to the lvalue's type is
+`RedUB.fcompoundBack` (`int i = 0; i += 3e9;`, C17 6.3.1.4p1), and
+otherwise the load's result has no completion (`CombinedLoadUB`, now
+also for `Red.fcompound` and `Red.fincDec`, from `RedUB.placed`). The
+conversion kinds are `Typed`'s (`usualArith` to the computation type,
+`assign` back, `fcomp_kinds`). The mid-stage relations are indexed by
+the flag (`MidHAt`, `MidRAt`, with the floating redexes at `true`), and
+so are their steps (`MidHAt.step`) and the combined heads' loads
+(`own_enter`, `EnterOK`). The statements of the seams themselves
+(`MidEnter`, `MidStep`) and the expression match they serve (`MidM`,
+`exprMatch`) are still at `false`; they are the assembly, the rest of
+floats PR 3b-2.
+
+**Status (floats PR 3b-2g, the heads at the flag).** Every head's own
+steps hold at either flag (`HeadOKAt`): the integer heads of
+`Proof/Lower/ExprOwn.lean` (a value's `set`, the load, the integer and
+pointer conversions, `-`/`~`, the bit builtins, arithmetic, comparisons,
+pointer difference, assignment, the call), the `ptrAdd` of pointer
+arithmetic and the copy of a `?:`'s chosen value (`head_ptrAddLast`,
+`head_condValRight`), and the head parts of `StepParts` (`cond`,
+`ptrConv`, `ovf`, `copy`, each `∀ fl, HeadStepsAt fl …`; the stuck parts
+need no flag). `own_headOK` takes `OwnAt` at either flag and gives
+`HeadOKAt` for every head but two kinds: a combined redex
+(`CombinedHead`, the floating ones included), whose load enters the
+mid-stage (`own_enter`, `MidHAt`), and the `trap` of `__builtin_trap()`,
+which the expression step handles apart. The floating heads are
+`Proof/Lower/ExprFlt.lean`'s, and `OwnAt.headOf` covers `OwnAt.fltConv`. A load or an assignment of a
+floating object takes its access from the object's floating type
+(`flt_access`). At the flag an integer head can meet the floating typing
+(`Typed.nodeF`, `tr_nodeFl`): an integer conversion or comparison of a
+floating operand whose lowered operands are integers. There C goes
+wrong, since C converts or compares a floating operand only when its
+value is a floating one, and the operands' values have their lowered
+integer types (`conv_flt_wrongs`, `cmp_nonInt_wrongs`). Pointer
+conversions have no floating typing (`Slice.fltConvOk`). The statement
+relations and the expression match at the flag (`LowS`, `LowK`, `FullR`,
+`FullM`, `MidM`, `exprMatch`) and the seams (`MidEnter`, `MidStep`) are
+the rest of floats PR 3b-2.
+
+**Status (floats PR 3b-2t, the typing invariant at the flag).** C's
+typing invariant is indexed by the flag (`TInvAt ps fl`, with
+`TypedKAt`, `TypedCAt`, `ExprTAt`, `TypedFAt`; `Proof/Lower/TInv.lean`).
+Its expression part is `TRAt` at the flag, which gives the heads their
+typing at `true`. The type of an `if`'s or a loop's controlling
+expression is `condTy fl`: one of the slice's integer and pointer types,
+and with the flag also unqualified `float` and `double`. All of these
+are C17 scalar types (6.2.5p21; 6.8.4.1p1, 6.8.5p2). A `switch` still
+takes an integer controlling expression (6.8.4.2p1). Every C step keeps it for units with `TypedAt fl`
+(`TInvAt.cstep`), as before. That covers entering a definition
+(`tinv_entry`, `Typed.func … fl`), the statements and their
+continuations, the redex steps (`red_TR`, `plug_TR`, `RStepA.tr`, now
+at the flag), and calls and returns. The names without `At` are the
+`false` instances (`TInv`, `TInv.cstep` for units with `Typed`), so the
+simulation and its source of the typing (`Progress.Units.typed`, of
+`Typed`) are unchanged.
+
+The rest of floats PR 3b-2, and where each assumption is discharged:
+- floats PR 3b-2h: the statement relations (`LowS`, `LowK`, `FullR`,
+  `Start`), `FullM`, `MidM` and `exprMatch` at the flag, and the seams
+  (`MidEnter`, `MidStep`), with the heads' typing at `true` from
+  `TInvAt ps true`;
+- the assembly: `Lower.correct` at the flag, its units' typing as
+  `∀ P ∈ L.units, TypedAt fl P` (`Progress.Units.typed` at the flag);
+- **the pin flip** (after floats PR 3b-2 and selection), which makes
+  `Typed.check` `Typed.checkAt true` (and `Slice.check` `checkAt true`).
+  It is the PR that supplies `∀ P ∈ L.units, TypedAt true P`, from the
+  intake's `Typed` in `Correctness.lean`. Until then the `true`
+  instances have no caller at the top level, and no hypothesis of
+  theirs reaches it.
+
+Deferred: the progress invariant these take, `Progress.GE`/`GR`, does
+not yet admit the floats slice. It has no floating constant, and
+`NodeOK` no call with a floating argument or result. With the flag the
+theorems above hold, but only of expressions without either, until the
+C invariant is extended.
+
+Deferred too, for the assembly: the rest of the progress invariant,
+`Progress.SInv`, is at `false`. Its statements and initialisation steps
+are checked by `Typed` without the flag (`GoodS`, `GoodStep`), and its
+returning state excludes a floating result type (`SInv`'s `.ret` case).
+So in `double f(double x) { return x; }`, which has `TypedAt true`, the
+statement state of the body's start and the returning state after
+`return` have no `SInv`. Its expression states do: once `x` is a value,
+`.expr (.val …) .ret` has `SInv`, since `GR` admits floating values and
+`GoodC` asks nothing of `.ret`'s result type. `TInvAt.cstep` takes
+`SInv` of the source state only, so at `true` it covers the steps from
+the states `SInv` admits until that is extended. The redex steps
+(`red_TR`, `RStepA.tr`, `TInvAt.rstep`) do not take it.
 
 Not yet: `Lower.correct` and the lowering's totality with the flag on
 (the rest of floats PR 3b-2). The other proofs hold at `floats = false`
