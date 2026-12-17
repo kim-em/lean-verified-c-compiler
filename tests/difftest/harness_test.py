@@ -683,45 +683,39 @@ def run(d):
     t("generator: default programs have no string literals", not any('"' in x.split("*/", 1)[1] for x in texts))
     t("lexical slice check: +strinit programs are in the first slice with --allow strinit, and refused without",
       all(not check_slice.check(x, ("strinit",)) for x in strs) and all(check_slice.check(x, ()) for x in strs))
-    t("lexical slice check: --allow strinit still refuses casts to char and unsigned (without ints)",
-      bool(check_slice.check("int f(int *p) { return *(char *)p; }\n", ("strinit",)))
-      and bool(check_slice.check("int f(int x) { return (unsigned char)x; }\n", ("strinit",)))
-      and not check_slice.check("int f(void) { char s[] = \"ab\"; return s[0] + sizeof \"ab\"; }\n", ("strinit",)))
-    t("lexical slice check: --allow strinit refuses string literals outside array initialisers and sizeof",
+    # The fallback matches the generator's forms token by token and refuses
+    # the rest, lean-cc's acceptances included (docs/TESTING.md).
+    t("lexical slice check: --allow strinit takes the generator's forms",
+      not any(check_slice.check(x, ("strinit",)) for x in (
+          "char a[] = \"ok\";\n", "char a[2] = \"ok\";\n", "unsigned char a[9] = \"\\377\\x41\"\"z\";\n",
+          "static char a[] = \"\";\n", "int f(void) { char a[3] = \"a\" \"b\"; return a[0]; }\n",
+          "int g(int a, int b); int f(void) { return g(sizeof \"ab\", 1); }\n")))
+    t("lexical slice check: --allow strinit refuses every other use of a literal, char, unsigned and sizeof",
       all(bool(check_slice.check(x, ("strinit",))) for x in (
-          "int f(void) { return \"hi\"[0]; }\n", "int g(int *p); int f(void) { return g(\"hi\"); }\n",
-          "int f(void) { int x = 0; x = \"hi\"[1]; return x; }\n",
-          "char *a[1] = {\"hi\"};\n", "int f(char **p) { p[0] = \"hi\"; return 0; }\n",
-          "char a[] = {\"hi\"[0]};\n", "char a[] = \"hi\" + 1;\n", "char a[1] = \"ab\";\n",
-          "char a[1] = {\"a\" \"\\x41\"};\n", "char a[] = {\"a\", \"b\"};\n",
-          "char a[1] = \"\u00e9\";\n", "char a[2] = \"\\U0001F600\";\n"))
-      and bool(check_slice.check("char a[1u] = \"ab\";\n", ("strinit", "ints")))
-      and not any(check_slice.check(x, ("strinit",)) for x in (
-          "char a[2] = \"ab\";\n", "char a[] = {\"ab\",};\n", "char a[010] = \"\\101bcdefgh\";\n",
-          "char a[2] = \"\\u00e9\";\n", "char a[2] = \"\u00e9\";\n"))
-      and not check_slice.check("char a[2u] = \"ab\";\n", ("strinit", "ints"))
-      and not check_slice.check("int f(void) { return sizeof \"ab\" + sizeof(\"cd\"); }\n", ("strinit",))
-      and not check_slice.check("int f(void) { char s[3] = {\"a\" \"b\"}; return s[0]; }\n", ("strinit",)))
-    t("lexical slice check: --allow strinit refuses malformed universal character names and unevaluated bounds, without raising",
-      all(bool(check_slice.check(x, ("strinit",))) for x in (
-          "char s[8] = \"\\uZ\";\n", "char s[8] = \"\\U00110000\";\n", "char s[8] = \"\\u123\";\n",
-          "char s[8] = \"\\ud800\";\n", "char s[1 + 0] = \"ab\";\n"))
-      and not check_slice.check("char s[2] = \"a\\\nb\";\n", ("strinit",)))
-    t("lexical slice check: --allow strinit refuses escapes lean-cc rejects, [0] and huge bounds; splices before tokenizing",
-      all(bool(check_slice.check(x, ("strinit",))) for x in (
-          "char a[] = \"\\x100\";\n", "char a[] = \"\\400\";\n", "char a[] = \"\\q\";\n",
-          "char a[] = \"\\u0041\";\n", "char a[0] = \"\";\n", "char a[" + "9" * 5000 + "] = \"a\";\n"))
-      and not any(check_slice.check(x, ("strinit",)) for x in (
-          "char a[] = \"\\377\\xff\\u0024\";\n", "char a[2] = \"a\\\\\nn\";\n")))
+          "char a[1] = \"ok\";\n", "char a[] = \"\\400\";\n", "char a[] = \"\\x4\";\n", "char a[] = \"\\n\";\n",
+          "char a[0] = \"\";\n", "char a[10000] = \"x\";\n", "char a[01] = \"x\";\n", "char a[] = {\"x\"};\n",
+          "char a[] = \"x\", b;\n", "char *a = \"x\";\n", "signed char a[] = \"x\";\n", "extern char a[] = \"x\";\n",
+          "char a[] = L\"x\";\n", "char a[] = u8\"x\";\n", "char a[] = (\"x\");\n", "char a[] = 'x';\n",
+          "int f(void) { static char a[] = \"x\"; return a[0]; }\n",
+          "int f(void) { for (char a[] = \"x\";;) break; return 0; }\n",
+          "int f(void) { return \"hi\"[0]; }\n", "int f(void) { return sizeof \"ab\"; }\n",
+          "int g(int a, int b); int f(void) { return g(sizeof \"ab\"[0], 1); }\n",
+          "int g(int a, int b); int a[g(sizeof \"x\", 1)];\n",
+          "int f(int x) { return (unsigned char)x; }\n", "int f(void) { char c = 1; return c; }\n")))
+    t("lexical slice check: a run of adjacent literals and many declarations are checked in linear time",
+      (lambda t0: not check_slice.check("char a[] = " + " ".join(["\"a\""] * 20000) + ";\n", ("strinit",))
+       and not check_slice.check("".join(f"char a{i}[] = \"x\";\n" for i in range(20000)), ("strinit",))
+       and time.time() - t0 < 10)(time.time()))
+    def units_of(ln):
+        toks = list(check_slice.tokens(ln.split("=", 1)[1]))
+        return check_slice.lit_run(toks, 0)[1]
     def str_obs_ok(x):
         lines = x.splitlines()
         for k, ln in enumerate(lines):
-            m = re.match(r"^( +)(?:unsigned )?char (s[0-9]+)\[[0-9]*\] = ", ln)
+            m = re.match(r"^( +)(?:unsigned )?char (s[0-9]+)\[([0-9]*)\] = ", ln)
             if not m:
                 continue
-            units = sum(check_slice.str_units(v) for _, kd, v in check_slice.tokens(ln.split("=", 1)[1]) if kd == "str")
-            dim = re.search(r"\[([0-9]*)\]", ln).group(1)
-            n = int(dim) if dim else units + 1
+            n = int(m.group(3)) if m.group(3) else units_of(ln) + 1
             want = list(range(n)) if n <= 16 else list(range(8)) + list(range(n - 8, n))
             got = lines[k + 1:k + 1 + len(want)]
             if got != [f"{m.group(1)}dt_out({m.group(2)}[{j}]);" for j in want]:
@@ -738,8 +732,7 @@ def run(d):
             m = re.match(r"^(?:static )?(?:unsigned )?char (s[0-9]+)\[([0-9]*)\] = ", ln)
             if not m:
                 continue
-            units = sum(check_slice.str_units(v) for _, kd, v in check_slice.tokens(ln.split("=", 1)[1]) if kd == "str")
-            n = int(m.group(2)) if m.group(2) else units + 1
+            n = int(m.group(2)) if m.group(2) else units_of(ln) + 1
             want = list(range(n)) if n <= 16 else list(range(8)) + list(range(n - 8, n))
             if "\n".join(f"  dt_out({m.group(1)}[{j}]);" for j in want) not in tail:
                 return False
@@ -748,283 +741,11 @@ def run(d):
       all(str_global_obs_ok(x) for x in strs)
       and sum(len(re.findall(r"^static (?:unsigned )?char s", x, re.M)) for x in strs) > 5
       and sum(len(re.findall(r"^(?:unsigned )?char s", x, re.M)) for x in strs) > 5)
-    t("lexical slice check: --allow strinit checks bounds by value, later declarators, physical lines",
-      bool(check_slice.check("char a[4611686018427387904] = \"a\";\n", ("strinit",)))
-      and not check_slice.check("char a[0x00000000000000000000002] = \"a\";\n", ("strinit",))
-      and not check_slice.check("char a[] = \"a\", b[] = \"b\"; char *p, c[] = \"c\";\n", ("strinit",))
-      and bool(check_slice.check("int x, b[] = \"b\";\n", ("strinit",)))
-      and [ln for ln, _ in check_slice.check("char a[] =\\\n\"\\q\";\n", ("strinit",))] == [2])
-    t("lexical slice check: --allow strinit refuses literals in comma and conditional operands; extern, signed and octal bounds",
-      bool(check_slice.check("int f(void) { char *p[2]; char n = 1 ? 0, p[1] = \"x\", 1 : 2; return n; }\n", ("strinit",)))
-      and bool(check_slice.check("int f(char *p[2]) { int n = (0, p[1] = \"x\", 1); return n; }\n", ("strinit",)))
-      and bool(check_slice.check("int f(int x) { return (signed char)x; }\n", ("strinit",)))
-      and not any(check_slice.check(x, ("strinit",)) for x in (
-          "extern char a[] = \"a\", b[] = \"b\";\n", "signed char a[] = \"a\";\n",
-          "char a[0100000000000000000000] = \"a\";\n")))
-    t("lexical slice check: a run of adjacent literals is checked in linear time",
-      not check_slice.check("char a[] = " + " ".join(["\"a\""] * 20000) + ";\n", ("strinit",)))
-    t("lexical slice check: digraphs are refused, `%:` as the `#` of a directive (round 11)",
-      bool(check_slice.check("%:define A *a\nchar A[1] = {\"a\"};\n", ("strinit",)))
-      and all(bool(check_slice.check(x, ())) for x in (
-          "int a<:2:>;\n", "int f(void) <% return 0; %>\n", "%:%:\n")))
-    t("lexical slice check: later declarators after a function or a block, and after a braced initialiser (round 11)",
-      not any(check_slice.check(x, ("strinit",)) for x in (
-          "int f(void) { return 0; }\nchar a[] = \"a\", b[] = \"b\";\n",
-          "int f(int x) { if (x) { x = 1; } char a[] = \"a\", b[] = \"b\"; return a[0] + b[0] + x; }\n",
-          "char r[3] = {\"ab\"}, b[] = \"b\";\n"))
-      and bool(check_slice.check("int f(void) { return 0; }\nint x, b[] = \"b\";\n", ("strinit",))))
-    t("lexical slice check: a declaration of many string arrays is walked once",
-      not check_slice.check("char " + ", ".join(f"a{i}[] = \"x\"" for i in range(20000)) + ";\n", ("strinit",)))
-    t("lexical slice check: char specifiers in any order, const later declarators, completed conditionals, for clauses, sizeof(char) (round 12)",
-      not any(check_slice.check(x, ("strinit",)) for x in (
-          "char unsigned a[] = \"ab\";\n", "unsigned static char z[] = \"q\";\n",
-          "int f(int n) { char c = n ? 1 : 2, a[] = \"x\"; return a[0] + c; }\n",
-          "int f(void) { int s = 0; for (char a[] = \"a\", b[] = \"b\"; a[0]; a[0] = 0) s += b[0]; return s; }\n",
-          "int f(void) { return sizeof(char); }\n"))
-      and not check_slice.check("const char a[] = \"ab\", b[] = \"cd\";\n", ("strinit", "const"))
-      and all(bool(check_slice.check(x, ("strinit",))) for x in (
-          "unsigned a[] = \"x\";\n", "unsigned signed char a[] = \"x\";\n", "char *const a[1] = {\"x\"};\n",
-          "int f(char *p[1]) { int i; for (i = 0, p[0] = \"x\"; i; ) ; return 0; }\n",
-          "int f(int x) { return (char)x; }\n")))
-    t("lexical slice check: --allow strinit refuses block-scope static and extern arrays, keeps file-scope ones (round 13)",
-      all(bool(check_slice.check(x, ("strinit",))) for x in (
-          "int f(void) { static char a[2] = \"a\"; return a[0]; }\n",
-          "int f(void) { char b[] = \"b\"; static unsigned char a[] = \"a\", c[] = \"c\"; return a[0] + b[0] + c[0]; }\n",
-          "int f(void) { extern char a[2] = \"a\"; return a[0]; }\n"))
-      and not check_slice.check("static char a[2] = \"a\";\nextern char e[] = \"e\", g[] = \"g\";\n"
-                                "int f(void) { char b[] = \"b\", d[] = \"d\"; return b[0] + d[0] + a[0]; }\n", ("strinit",)))
-    t("lexical slice check: physical lines counted without splices, comments spanning lines",
-      [ln for ln, _ in check_slice.check("/* x\n y */\n\nint f(void) { return 1.5; }\n", ())] == [4]
-      and [ln for ln, _ in check_slice.check("int a;\\\nint b; int c = 1.5;\n", ())] == [2])
-    t("lexical slice check: the declarator's own brackets, one storage class, sizeof in nested parentheses (round 14)",
-      all(bool(check_slice.check(x, ("strinit",))) for x in (
-          "int f(char *p[1]) { p[({ char s[] = \"a\"; sizeof s - 2; })] = \"x\"; return 0; }\n",
-          "static extern char a[] = \"x\";\n"))
-      and not any(check_slice.check(x, ("strinit",)) for x in (
-          "int f(void) { return sizeof ((\"ab\")) + sizeof (((\"c\"))); }\n",
-          "static char a[] = \"x\"; extern char b[] = \"y\";\n")))
-    t("lexical slice check: malformed `] = \"x\";` lines and repeated const specifiers in linear time",
-      bool(check_slice.check("] = \"x\";\n" * 20000, ("strinit",)))
-      and not check_slice.check("const " * 20000 + "char " + ", ".join(f"a{i}[] = \"x\"" for i in range(20000)) + ";\n",
-                                ("strinit", "const")))
-    t("lexical slice check: array compound literals and casts to array types refused, scalar ones kept; conflicting type specifiers refused (round 15)",
-      all(bool(check_slice.check(x, a)) for x, a in (
-          ("int f(void) { return ((char[2]){0})[0]; }\n", ("strinit",)),
-          ("int f(void) { return ((int[2]){0})[0]; }\n", ()),
-          ("int f(void) { return ((int[2]){0})[0]; }\n", ("ints",)),
-          ("int char s[] = \"hi\";\n", ("strinit",)),
-          ("char int a, b[] = \"b\";\n", ("strinit",))))
-      and not any(check_slice.check(x, a) for x, a in (
-          ("int f(int a[2]) { return a[0]; }\n", ()),
-          ("int f(void) { return sizeof(char[2]); }\n", ("strinit",)),
-          ("int g(int (*p)[2]) { return (*p)[0]; }\n", ()),
-          ("int f(void) { int x = (int){3}; return x; }\n", ("ints",)))))
-    t("lexical slice check: GNU whole-object array compound literal initialisers kept, compound literal initialisers before later declarators, keyword names refused (round 16)",
-      not any(check_slice.check(x, a) for x, a in (
-          ("static int a[2] = (int[2]){3, 4};\n", ()),
-          ("int a[2] = (int[2]){3, 4}, b = 1;\n", ()),
-          ("int f(void) { int a[2] = (int[2]){3, 4}; return a[1]; }\n", ()),
-          ("int f(void) { char c = (char){1}, s[] = \"x\"; return c + s[0]; }\n", ("ints", "strinit"))))
-      and all(bool(check_slice.check(x, a)) for x, a in (
-          ("int f(void) { int x = (int[2]){3, 4}[0]; return x; }\n", ()),
-          ("char return[] = \"x\";\n", ("strinit",)))))
-    t("lexical slice check: compound literals only as a declarator's whole initialiser or under sizeof (round 17)",
-      all(bool(check_slice.check(x, a)) for x, a in (
-          ("int f(void) { char *p = (char[2]){1, 2}; return p[0]; }\n", ("strinit",)),
-          ("int f(void) { return 1 + (int){1}; }\n", ("ints",)),
-          ("int f(void) { return (int){1}; }\n", ("ints",)),
-          ("int f(void) { int x; x = (int){1}; return x; }\n", ("ints",)),
-          ("int f(void) { char a = 1 + (char){1}, b[] = \"x\"; return a + b[0]; }\n", ("ints", "strinit"))))
-      and not any(check_slice.check(x, a) for x, a in (
-          ("int f(void) { int x = (int){1}; return x; }\n", ("ints",)),
-          ("int x = (int){1};\n", ("ints",)),
-          ("int f(void) { return sizeof (int){1}; }\n", ("ints",)),
-          ("int f(void) { char a = sizeof (char){1}, b[] = \"x\"; return a + b[0]; }\n", ("strinit",)),
-          ("int f(int x) { if (x) { x = 1; } char a[] = \"a\", b[] = \"b\"; return a[0]; }\n", ("strinit",)))))
-    t("lexical slice check: array compound literals only after a declarator, no variable-length or incomplete arrays under sizeof (round 18)",
-      all(bool(check_slice.check(x, a)) for x, a in (
-          ("int f(char **p) { p[0] = (char[2]){65, 0}; return 0; }\n", ("strinit",)),
-          ("int f(int n) { return sizeof(char[n]); }\n", ("strinit",)),
-          ("int f(int n) { return sizeof(int[n + 1]); }\n", ("ints",)),
-          ("int f(void) { return sizeof(char[]); }\n", ("strinit",))))
-      and not any(check_slice.check(x, a) for x, a in (
-          ("unsigned char s[3] = (unsigned char[3]){1, 2, 3};\n", ("strinit",)),
-          ("int f(void) { return sizeof(char[2]); }\n", ("strinit",)),
-          ("int f(void) { return sizeof(int (*)[3]); }\n", ("ints",)))))
-    t("lexical slice check: array compound literal initialisers of the declarator's own type only, no variable-length declarators (round 19)",
-      all(bool(check_slice.check(x, a)) for x, a in (
-          ("char a[2] = (unsigned char[2]){1, 2};\n", ("strinit",)),
-          ("int a[2] = (int[3]){3, 4};\n", ()),
-          ("int f(int n) { char a[n]; return sizeof a; }\n", ("strinit",)),
-          ("int f(int n, int a[n]) { return a[0]; }\n", ())))
-      and not any(check_slice.check(x, a) for x, a in (
-          ("char unsigned s[3] = (unsigned char[3]){1, 2, 3};\n", ("strinit",)),
-          ("static int a[2] = (int[2]){3, 4};\n", ()),
-          ("int f(void) { char b[2]; char a[sizeof b]; return sizeof a; }\n", ("strinit",)),
-          ("int g(int x, int y) { return x + y; } int f(int *p, int i) { int a[2]; a[i] = p[i]; return g(1, a[i]) * a[i]; }\n", ()))))
-    t("lexical slice check: later variable-length declarators, qualified and block-scope static compound initialisers, statement expressions refused (round 20)",
-      all(bool(check_slice.check(x, a)) for x, a in (
-          ("int f(int n) { char a[] = \"a\", b[n]; return a[0]; }\n", ("strinit",)),
-          ("int f(int n) { int x, b[n]; return x; }\n", ()),
-          ("char a[2] = (const char[2]){65, 0};\n", ("strinit", "const")),
-          ("int f(void) { static char a[2] = (char[2]){65, 0}; return a[0]; }\n", ("strinit",)),
-          ("int f(void) { return ({ char a[] = \"a\"; a[0]; }); }\n", ("strinit",))))
-      and not any(check_slice.check(x, a) for x, a in (
-          ("const char a[2] = (const char[2]){65, 0};\n", ("strinit", "const")),
-          ("static char a[2] = (char[2]){65, 0};\n", ("strinit",)),
-          ("int g(int x, int y) { return x; } int f(int *a, int i) { return g(1, a[i]); }\n", ()))))
-    t("lexical slice check: VLAs through pointer and parenthesised declarators; sizeof(x) bounds, constant and pointer-to-array type names, compound literal bounds by value (round 21)",
-      all(bool(check_slice.check(x, a)) for x, a in (
-          ("int f(int n) { char s[] = \"a\", *b[n]; return s[0]; }\n", ("strinit",)),
-          ("int f(int n) { char s[] = \"a\", (b)[n]; return s[0]; }\n", ("strinit",)),
-          ("int f(int n) { return sizeof(int[n]); }\n", ("ints",)),
-          ("int a[2] = (int[]){3, 4, 5};\n", ()),
-          ("int a[3] = (int[]){[2] = 1};\n", ())))
-      and not any(check_slice.check(x, a) for x, a in (
-          ("int f(int x) { int a[sizeof(x)]; return sizeof a; }\n", ("ints",)),
-          ("int f(int x) { int a[sizeof x]; return sizeof a; }\n", ("ints",)),
-          ("int f(void) { return sizeof(int[1 + 1]) + sizeof(int (*)[]); }\n", ("ints",)),
-          ("int a[02] = (int[2]){3, 4};\n", ()),
-          ("int a[2] = (int[]){3, 4};\n", ()),
-          ("int a[2] = (int[]){3, 4,};\n", ()),
-          ("int g(int x, int y) { return x; } int f(int *a, int i, int x) { x = (a)[i] + 2 * a[i] + g(1, a[i]); return *a; }\n", ()))))
-    t("lexical slice check: cached operator commas, later VLA suffixes, [*], sizeof unary operands, sizeof of compound literals (round 22)",
-      all(bool(check_slice.check(x, a)) for x, a in (
-          ("int f(int n) { char s[] = \"a\", (*p[2])[n]; return s[0]; }\n", ("strinit",)),
-          ("int f(int n, char a[*]);\n", ("strinit",)),
-          ("int f(int n) { int a[sizeof n + n]; return 0; }\n", ("ints",)),
-          ("int f(void) { return sizeof(int[]); }\n", ("ints",)),
-          ("int f(int n) { return sizeof (int[n]){1}; }\n", ("ints",))))
-      and not any(check_slice.check(x, a) for x, a in (
-          ("int f(int c) { char a[1]; char x = c ? 0, a[0] : 1, s[] = \"a\"; return x + s[0]; }\n", ("strinit",)),
-          ("int f(int *p) { int a[sizeof *p]; return sizeof a; }\n", ("ints",)),
-          ("int f(int *b, int i) { int a[sizeof b[i]]; return sizeof a; }\n", ("ints",)),
-          ("int f(void) { return sizeof (int[]){1, 2}; }\n", ("ints",)))))
-    t("lexical slice check: unknown bounds from compound literals, non-constant bounds without names, sizeof of compound literals, later-declarator compound initialisers (round 23)",
-      all(bool(check_slice.check(x, a)) for x, a in (
-          ("char a[] = (char[2]){1, 2};\n", ("strinit",)),
-          ("int f(void) { char s[] = \"x\", a[(1, 2)]; return 0; }\n", ("strinit",)),
-          ("int f(int x) { int a[2]; x = 0, a[0] = (int){1}; return x; }\n", ("ints",))))
-      and not any(check_slice.check(x, a) for x, a in (
-          ("int f(int n) { int a[sizeof (int){n}]; return sizeof a; }\n", ("ints",)),
-          ("int a = 0, b = (int){1};\n", ("ints",)),
-          ("char c, a[2] = (char[2]){1, 2};\n", ("strinit",)),
-          ("int a[2 == 2];\n", ()))))
-    t("lexical slice check: unevaluated comma operators in bounds, conditional commas in compound literal lists (round 24)",
-      not any(check_slice.check(x, a) for x, a in (
-          ("int a[1 ? 2 : (1, 1)] = {1, 2};\n", ()),
-          ("int a[0 ? (1, 1) : 2];\n", ()),
-          ("int a[1 || (1, 1)];\n", ()),
-          ("int a[1] = (int[]){0 ? 3, 4 : 5};\n", ())))
-      and all(bool(check_slice.check(x, a)) for x, a in (
-          ("int a[1 ? (1, 1) : 2];\n", ()),
-          ("int a[1 && (1, 1)];\n", ()),
-          ("int a[2] = (int[]){0 ? 3, 4 : 5};\n", ()))))
-    t("lexical slice check: short-circuit results, values beyond int unknown, deep nesting gives a verdict, adjacent literals under sizeof, equivalent type spellings (round 25)",
-      all(bool(check_slice.check(x, a)) for x, a in (
-          ("int f(void) { int a[1 || 0 ? (1, 2) : 3]; return 0; }\n", ()),
-          ("int f(void) { int a[0xffffffffu + 1u ? 2 : (1, 3)]; return 0; }\n", ("ints",)),
-          ("int a[7 / 2 ? 2 : (1, 1)];\n", ()),
-          ("int a[" + "(" * 400 + "1 ? 2 : (1, 1)" + ")" * 400 + "];\n", ()),
-          ("signed char a[2] = (char[2]){1, 2};\n", ("ints", "strinit")),
-          # Arithmetic on a literal's size in a bound is refused since round 37.
-          ("int a[sizeof \"a\" \"b\" + (0 && (1, 2))];\n", ("strinit",))))
-      and not any(check_slice.check(x, a) for x, a in (
-          ("int a[1 || 0 || (1, 2)];\n", ()),
-          ("int a[sizeof (\"a\" \"b\")];\n", ("strinit",)),
-          ("int a[2] = (signed int[2]){1, 2};\n", ("ints",)),
-          ("long int a[2] = (long[2]){1, 2};\n", ("ints",)))))
-    t("lexical slice check: unnamed VLA parameters, excess compound literal elements, incomplete arrays of pointers refused; repeated qualifiers kept (round 26)",
-      all(bool(check_slice.check(x, a)) for x, a in (
-          ("int f(int n, char [n]);\n", ("strinit",)),
-          ("int f(int n, char [*]);\n", ("strinit",)),
-          ("int f(int n, char *[n]);\n", ("strinit",)),
-          ("char a[2] = (char[2]){1, 2, 3};\n", ("strinit",)),
-          ("int f(void) { return sizeof(char (*[])[2]); }\n", ("strinit",))))
-      and not any(check_slice.check(x, a) for x, a in (
-          ("int f(char [2]);\n", ("strinit",)),
-          ("char a[2] = (char[2]){1};\n", ("strinit",)),
-          ("const char a[2] = (const const char[2]){65, 0};\n", ("ints", "const")),
-          ("int f(void) { return sizeof(char (*)[]) + sizeof(char (*[2])[]); }\n", ("strinit",)))))
-    t("lexical slice check: postfix operators on a sizeof literal refused, subscripts kept; GNU escape \\e (round 27)",
-      all(bool(check_slice.check(x, ("strinit",))) for x in (
-          "int f(void) { return sizeof (\"x\")++; }\n", "int f(void) { return sizeof \"x\"--; }\n"))
-      and not any(check_slice.check(x, ("strinit",)) for x in (
-          "int f(void) { return sizeof (\"ab\")[0] + sizeof \"ab\"[0]++; }\n",
-          "char s[1] = \"\\e\";\nchar t[1] = \"\\E\";\n")))
-    t("lexical slice check: suffixed string-array bounds with strinit alone; size limits by storage (round 28)",
-      not any(check_slice.check(x, ("strinit",)) for x in (
-          "static unsigned char s[2U] = \"ab\";\n", "char s[3UL] = {\"ab\"};\n",
-          "void f(void) { char s[0x4000000000000000] = \"x\"; }\n",
-          "void f(void) { char s[0x7fffffffffffffff] = \"x\"; }\n"))
-      and all(bool(check_slice.check(x, ("strinit",))) for x in (
-          "int a[2U];\n", "char s[1u] = \"ab\";\n", "char s[0x4000000000000000] = \"x\";\n",
-          "void f(void) { char s[0x8000000000000000] = \"x\"; }\n")))
-    t("lexical slice check: one subscript of a sizeof literal, then only ++ or -- (round 29)",
-      all(bool(check_slice.check(x, ("strinit",))) for x in (
-          "int f(void) { return sizeof \"x\"[0][0]; }\n", "int f(void) { return sizeof \"x\"[0](); }\n"))
-      and not check_slice.check("int f(void) { return sizeof \"x\"[0]++ + sizeof (\"ab\")[0]; }\n", ("strinit",)))
-    t("lexical slice check: one postfix operator after a sizeof literal's subscript; array compound literals under sizeof that fit (round 30)",
-      all(bool(check_slice.check(x, a)) for x, a in (
-          ("int f(void) { return sizeof \"x\"[0]++++; }\n", ("strinit",)),
-          ("int f(void) { return sizeof (char[2]){1, 2, 3}; }\n", ("strinit",)),
-          ("int f(void) { return sizeof (int[2]){[1] = 1}; }\n", ("ints",))))
-      and not any(check_slice.check(x, a) for x, a in (
-          ("int f(void) { return sizeof \"x\"[0]++; }\n", ("strinit",)),
-          ("int f(void) { return sizeof (char[2]){1, 2}; }\n", ("strinit",)),
-          ("int f(void) { return sizeof (int[]){1, 2}; }\n", ("ints",)))))
     noarr = [gen_slice.generate(s, gen_slice.parse_features("-arrays,+strinit"), "medium") for s in range(10)]
     t("generator: -arrays,+strinit still defines dt_idx for string subscripts, and gcc accepts the programs",
       all(re.search(r"\bs[0-9]+\[dt_idx\(", x) and "static int dt_idx(int i, int n) {" in x for x in noarr)
       and all(harness.run(["gcc", "-std=gnu17", "-fsyntax-only", "-w", write(os.path.join(d, f"noarr{k}.c"), x)])[0] == 0
               for k, x in enumerate(noarr)))
-    t("lexical slice check: array compound literals under sizeof with a bound it cannot evaluate refused (round 31)",
-      bool(check_slice.check("int f(void) { return sizeof (char[1+1]){1,2,3}; }\n", ("strinit",)))
-      and not check_slice.check("int f(void) { return sizeof (char[]){1,2,3} + sizeof (char[2]){1}; }\n", ("strinit",)))
-    t("lexical slice check: a bound of many sizeof terms is evaluated in linear time",
-      not check_slice.check("int f(void) { int a[" + " + ".join(["sizeof(0,1)"] * 20000) + " + (0 && (1, 2))]; return 0; }\n", ("ints",)))
-    t("lexical slice check: a nested list in an array compound literal under sizeof is refused (round 38)",
-      bool(check_slice.check("int f(void) { return sizeof (char[1]){{1, 2}}; }\n", ("strinit",)))
-      and not check_slice.check("int f(void) { return sizeof (char[2]){1, 2}; }\n", ("strinit",)))
-    t("lexical slice check: deeply parenthesised string-size bounds are checked in linear time (round 38)",
-      (lambda t0: not check_slice.check("char a[" + "(" * 20000 + "sizeof \"x\"" + ")" * 20000 + "];\n", ("strinit",))
-       and bool(check_slice.check("char a[" + "(" * 20000 + "sizeof \"x\") - (1" + ")" * 20000 + "];\n", ("strinit",)))
-       and time.time() - t0 < 5)(time.time()))
-    t("lexical slice check: a bound on a string literal's size is taken only as the whole bound (round 37)",
-      all(bool(check_slice.check(x, ("strinit",))) for x in (
-          "int main(void) { char a[sizeof \"x\" - 2]; return sizeof a; }\n",
-          "char a[sizeof \"x\" + 1];\n", "char a[sizeof L\"x\"];\n"))
-      and not any(check_slice.check(x, ("strinit",)) for x in (
-          "char a[sizeof \"x\"];\n", "char a[sizeof (\"x\" \"y\")];\n",
-          "int main(void) { char a[(sizeof \"ab\")]; return sizeof a; }\n")))
-    t("lexical slice check: a braced string initialiser must end the declarator (round 37)",
-      bool(check_slice.check("char a[] = {\"x\"}[0];\n", ("strinit",)))
-      and bool(check_slice.check("char a[] = {\"x\",}[0];\n", ("strinit",)))
-      and not check_slice.check("char a[] = {\"x\"}, b[] = {\"y\",};\n", ("strinit",)))
-    t("lexical slice check: a compound literal under sizeof with a pointer or group beside an array suffix is refused (round 36)",
-      all(bool(check_slice.check(f"int f(void) {{ return sizeof {c}; }}\n", ("strinit",)))
-          for c in ("(char *[2][2]){{0}}", "(char *[1]){0, 0}", "(char (*)[2]){0}", "(char *[2]){0, 0}"))
-      and not check_slice.check("int f(void) { return sizeof (char[2]){1, 2}; }\n", ("strinit",)))
-    t("lexical slice check: a multidimensional array compound literal under sizeof is refused (round 35)",
-      bool(check_slice.check("int f(void) { return sizeof (char[1][1]){{1}}; }\n", ("strinit",)))
-      and not check_slice.check("int f(void) { return sizeof (char[2]){1, 2}; }\n", ("strinit",)))
-    t("lexical slice check: an integer constant beyond 2^64 - 1 is refused, the largest one taken (round 35)",
-      all(bool(check_slice.check(f"int f(void) {{ return sizeof \"x\"[{v}]; }}\n", ("strinit",)))
-          for v in ("18446744073709551616", "02000000000000000000000", "0x10000000000000000"))
-      and not any(check_slice.check(f"int f(void) {{ return sizeof \"x\"[{v}]; }}\n", ("strinit",))
-                  for v in ("18446744073709551615", "01777777777777777777777", "0xffffffffffffffff")))
-    t("lexical slice check: an unevaluated arm keeps the unknown type of arithmetic on a sizeof (round 34)",
-      bool(check_slice.check("int f(void) { char a[((1 ? -1 : (sizeof \"x\" + 0)) < 0) ? 1 : (1, 2)]; return 0; }\n", ("strinit",)))
-      and not check_slice.check("int a[1 ? 2 : (3 + 4)] = {1, 2};\n", ()))
-    t("lexical slice check: a string literal subscripted by anything but an integer constant under sizeof is refused (round 33)",
-      bool(check_slice.check("char s[] = \"a\";\nint f(void) { return sizeof \"x\"[s]; }\n", ("strinit",)))
-      and bool(check_slice.check("int f(int i) { return sizeof \"x\"[i]; }\n", ("strinit",)))
-      and not check_slice.check("int f(void) { return sizeof \"x\"[0x1]; }\n", ("strinit",)))
-    t("lexical slice check: a conditional with an arm of unknown type has an unknown value (round 32)",
-      bool(check_slice.check("int f(void) { char a[((1 ? -1 : sizeof \"x\") < 0) ? 1 : (1, 2)]; return 0; }\n", ("strinit",)))
-      and not check_slice.check("int a[1 ? 2 : (1, 1)] = {1, 2};\n", ()))
-    t("lexical slice check: --allow strinit still refuses character literals",
-      bool(check_slice.check("int f(void) { return 'a'; }\n", ("strinit",))))
     t("difftest: +strinit allows string literals in the lexical check",
       difftest.Config(["gcc"], gen_slice.parse_features("+strinit"), "small", 10, [], None, d).lexical_allow() == ("strinit",))
 

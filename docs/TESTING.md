@@ -270,35 +270,30 @@ wrong byte among the printed values shows directly, and one observed
 later shows only through the 32-bit checksum, which may collide. `sizeof` of a literal
 is a `size_t` (6.5.3.4p5), converted to `int` by `dt_add`'s parameter
 (a small value, so the conversion keeps it). With `--allow strinit`
-(`difftest.py` passes it for `+strinit`), the lexical check admits the
-keywords `char`, `signed`, `unsigned` and `sizeof`, as `--allow ints` does
-too with more (casts to them stay refused without `ints`). It also admits unprefixed string literals, in two places only:
-- as the whole initialiser of a `char`, `signed char` or `unsigned char`
-  array whose bound is either absent or an integer constant the literal
-  fits (its null aside), in decimal, octal or hexadecimal, with any
-  suffix (GNU binary constants such as `0b10` are refused, as the
-  generator never writes them);
-- as the operand of `sizeof`.
-It does not admit character literals, prefixed literals (`u8`, `L`, `u`,
-`U`, which the real intake accepts as array initialisers) or escapes
-lean-cc rejects, and it does not model trigraphs (they are off in GNU
-C). It refuses every digraph (C17 6.4.6p3), `%:` like the `#` that
-starts a directive. It recognises a string-initialised array's
-declarator only as a bare name (`char a[2] = "x"`, not the equivalent
-`char (a)[2] = "x"`), and refuses a block-scope `static` or `extern`
-array initialised from a string literal (or an array compound literal),
-as the real intake does. Outside the forms `strinit` adds it may refuse
-what it cannot classify; such a program is excluded from the comparison
-(an `out-of-slice` failure, a `not-in-slice` corpus file, an uninteresting
-reduction candidate), never counted as agreeing. The corpus summary
-reports each corpus's excluded count and the check that excluded them
-(`dir: 3 of 4 in the slice (1 excluded by the lexical slice check)`,
-`not_in_slice` in summary.json), so a growing exclusion rate shows.
-With several `--dir` arguments each directory is its own corpus
-(`dir:PATH`), reported apart, an empty one with no candidates. A run
-with no candidate file at all exits 2 and writes no summary. Its known acceptances
-of out-of-slice programs, which predate `strinit`, are listed in #276. The lexical check is a conservative stand-in for the real slice
-check, not its equal.
+(`difftest.py` passes it for `+strinit`), the lexical check admits
+exactly the generator's forms, matched token by token
+(`check_slice.strinit_ok`), and nothing it would have to parse:
+- `char NAME[] = LIT;` or `char NAME[N] = LIT;` (`unsigned char` too)
+  starting a statement or a file-scope declaration, `static` before it
+  at file scope only, with `N` a decimal constant of at most four digits
+  at least the literal's length (its null aside);
+- `sizeof LIT` as the first argument of a call in a function body
+  (`dt_add(sizeof LIT, ...)`);
+where `LIT` is a run of adjacent unprefixed literals of letters,
+digits, spaces, three-digit octal escapes up to `\377` and a final
+two-digit hex escape. Every other string or character literal, and every
+other `char`, `unsigned` or `sizeof` (without `--allow ints`), is
+refused, including many forms the real intake accepts (`signed char`,
+`const`, braces, later declarators, other escapes, prefixed literals):
+the check over-refuses rather than parse C. Such a program is excluded
+from the comparison (an `out-of-slice` failure, a `not-in-slice` corpus
+file, an uninteresting reduction candidate), never counted as agreeing.
+The corpus summary reports each corpus's excluded count and the check
+that excluded them (`dir: 3 of 4 in the slice (1 excluded by the lexical
+slice check)`, `not_in_slice` in summary.json), so a growing exclusion
+rate shows. The base check's known acceptances of out-of-slice
+programs, which predate `strinit`, are listed in #276. The lexical check is a conservative
+stand-in for the real slice check, not its equal.
 The quick mode runs the compiler under test on all seven (`+loops`,
 `+switch,+loops`, `+goto,+switch,+loops`, `+bits,+loops,+switch`,
 `+memcpy,+loops,+switch`, `+const,+loops,+switch` and

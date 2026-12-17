@@ -732,8 +732,10 @@ place the literal's block at its label, which the main statements'
   (`strData`, each unit little-endian at the element's width), stored
   in pieces of 8, 4, 2 and 1 bytes (`pieceLen`: the largest that fits),
   each one `init` of a constant at its offset in the object, then, when
-  `count < n`, the zero loop of `initZero` over the remaining `n - count`
-  elements. The IR and the back end are unchanged: a long string
+  `count < n`, the zero fill of the remaining `n - count` elements by
+  `Lower.zeroLoop` (as for `Step.initZero`): one `init` of a zero
+  element when one remains, otherwise a loop of `init` stores of zero
+  elements (`zeroBody`), whose code does not grow with the array. The IR and the back end are unchanged: a long string
   initialiser has a temporary per piece, none live at the function's
   entry, so entry zeroing (`Select.zeroTemps`, over `entryTemps`, #250)
   adds nothing for them. With the SSA pass (#210) and live-only entry

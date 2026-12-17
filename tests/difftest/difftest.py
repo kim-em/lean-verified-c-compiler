@@ -736,21 +736,13 @@ def frontend_files():
     return files
 
 
-def dir_corpus_names(a):
-    """(name, directory) of each `--dir` corpus: one is the corpus `dir`;
-    with several, each keeps its identity (`dir:PATH`), so their counts
-    and exclusions are reported apart."""
-    dirs = a.dir or []
-    return [("dir" if len(dirs) == 1 else f"dir:{d}", d) for d in dirs]
-
-
 def corpus_files(a):
     """(corpus name, path) of every candidate file, and the excluded ones
     with their reasons."""
     out, excluded = [], {}
-    for name, d in dir_corpus_names(a):
+    for d in a.dir or []:
         for p in sorted(glob.glob(os.path.join(d, "**", "*.c"), recursive=True)):
-            out.append((name, os.path.abspath(p)))
+            out.append(("dir", os.path.abspath(p)))
     if a.frontend:
         out += [("frontend", p) for p in frontend_files()]
     if a.c_testsuite:
@@ -821,12 +813,7 @@ def run_corpus_file(item, cfg, out_dir, raw_dir=None):
 
 
 def finish_corpus_file(path, corpus, rec, cfg, out_dir, raw_dir):
-    # The artifacts' file name: the corpus's kind (`dir`, not the label
-    # `dir:PATH`, which may hold `/`) and the hash of the label and the
-    # path, unique per file and corpus (a file under two overlapping
-    # `--dir`s is one result in each).
-    ident = f"{corpus}\0{path}" if ":" in corpus else path
-    name = f"{corpus.split(':', 1)[0]}-{hashlib.sha256(ident.encode()).hexdigest()[:12]}"
+    name = f"{corpus}-{hashlib.sha256(path.encode()).hexdigest()[:12]}"
     if raw_dir and (rec["class"] in FAILURES or rec["class"] in INCONCLUSIVE):
         # The raw result (diagnostics and observations, which can quote the
         # file) only in the local --raw-out directory.
@@ -877,8 +864,6 @@ def cmd_corpus(a):
         for p, why in sorted(excluded.items()):
             print(f"difftest: corpus: excluded by tests/MANIFEST: {os.path.relpath(p, harness.REPO)}: {why[:200]}")
         if not items:
-            # Nothing to run, so no summary.json either, even for requested
-            # empty `--dir` corpora (docs/TESTING.md).
             print("difftest: corpus: no candidate files", file=sys.stderr)
             return 2
         sans = resolve_sanitizers(a)
@@ -896,13 +881,11 @@ def cmd_corpus(a):
         selected = [(p, r, c) for p, r, c in results if r["class"] != "not-in-slice"]
         counts, failures, three = tally([(os.path.relpath(p, harness.REPO), r, c) for p, r, c in selected], "file")
         nfail = sum(counts.get(c, 0) for c in FAILURES)
-        # Every requested `--dir` corpus is reported, an empty one with no
-        # candidates, so it is told apart from one never requested.
-        by_corpus = {n: {"candidates": 0, "in_slice": 0} for n, _ in dir_corpus_names(a)}
+        by_corpus = {}
         # The files the slice check excluded, per corpus: with the lexical
         # fallback, which refuses what it cannot classify, a growing count
         # shows coverage lost (docs/TESTING.md, *Slice restriction*).
-        not_in = {n: 0 for n in by_corpus}
+        not_in = {}
         for _, r, _ in results:
             b = by_corpus.setdefault(r["corpus"], {"candidates": 0, "in_slice": 0})
             b["candidates"] += 1
