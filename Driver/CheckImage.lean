@@ -38,7 +38,7 @@ registered units (`ImageUnits.registry`):
 lean-cc --check-image=FILE [[--unit=NAME]... [[-O<level>] --c-unit=FILE.c]... | --loader-only] [--foreign=NAME:ARITY]... [--env-ret=LABEL]
         [--start=SYMBOL] [--objdump=CMD] [-DNAME[=VALUE] | -UNAME | -IDIR | -include FILE | -std=STD | -w]...
 lean-cc --emit-unit=NAME [-o FILE]
-lean-cc --emit-c-unit=FILE.c [-O<level>] [-o FILE]
+lean-cc --emit-c-unit=FILE.c [-fpie | -fPIE | -fno-pie | -fno-PIE | -fno-pic | -fno-PIC] [-O<level>] [-o FILE]
 ```
 
 `--emit-c-unit` prints the verified pipeline's output on a C file
@@ -308,7 +308,9 @@ def cUnitLevels (args : List String) : Array (String × OptLevel) × Bool := Id.
     else if (frontendSeparate.contains a || a == "-o") && !rest.isEmpty then rest := rest.tail
   return (cUnits, pending)
 
-/-- `--emit-c-unit=FILE.c [-o OUT] [-fpie | -fPIE | -fno-pie] [-O<level>]`: the
+/-- `--emit-c-unit=FILE.c [-o OUT] [CODE-MODEL] [-O<level>]` (a code-model
+flag, one of `pieArgs`: `-fpie`, `-fPIE`, `-fno-pie`, `-fno-PIE`,
+`-fno-pic`, `-fno-PIC`): the
 verified pipeline's assembly
 for a C file (`CUnit.compileC`) at the level given (`levelArgs`; `-O0`
 when none is), its PIE macros the host gcc's default's

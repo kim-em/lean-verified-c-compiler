@@ -62,7 +62,8 @@ A profiled run cut off by the deadline or the output bound is
 are judged first (so that a failure of `perf` itself is reported with
 its diagnostic, not as the workload's), then the workload's wait status
 (a signal is `mismatch`; an executable the wrapper could not start is
-`launch-failed`), then perf's exit and the output. A deadline runs from
+`launch-failed`), then perf's exit and the output, and last the
+instruction floor. A deadline runs from
 before the launch and covers the output and the exit together: output
 or an exit observed after it, or bytes read after it, are a timeout.
 An empty `--cc`, `--base-cc` or `--out` operand is refused. If the report cannot be
@@ -109,11 +110,14 @@ timed runs (N + 3 executions of the program), then `size`; each
 program's gcc -O0 reference runs once. Every run's validation is linear
 in the bytes it drains: its standard output is read in chunks of at
 most 64 KiB and kept up to the reference's length (a build's up to
-16 MiB), of its standard error a rolling 4 KiB tail, so a run retains
-at most its cap plus one chunk and the tail. A timed run's interval
-(`time.monotonic_ns`, from before its launch to its observed exit)
-includes the process's creation, the draining and comparison of its
-output, and its exit, as well as the workload; doubling `--reps`
+16 MiB), of its standard error a rolling 4 KiB tail, so a run's
+accumulator holds at most its cap plus one chunk and the tail, and on
+return its output is copied once more (`bytes`), briefly doubling that.
+A timed run's interval (`time.monotonic_ns`, from before its launch
+until `run_checked` returns) includes the process's creation, the
+draining of its output, its exit and reaping, the descriptors' cleanup,
+and the copy and comparison of its output with the reference, as well
+as the workload; doubling `--reps`
 doubles the timed runs. The median of an even number of timed runs is
 the mean of the middle two, rounded down to a whole nanosecond.
 
@@ -374,9 +378,6 @@ def perf(exe, ref, timeout, d, waiter):
         # count: its exit and diagnostic, not the workload's.
         raise Failed("no-counters", f"perf exit {rc}" + (f": {tail(err)}" if tail(err) else "")
                      + "; no full-run positive count for both events")
-    if i < INSTR_FLOOR:
-        raise Failed("no-counters", f"{i} instructions, below the floor of {INSTR_FLOOR}: "
-                     "the workload's own counts are missing (only the waiter's)")
     # The workload's own wait status, then perf's exit (the wrapper's,
     # passed through) and the output.
     try:
@@ -398,6 +399,11 @@ def perf(exe, ref, timeout, d, waiter):
         raise Failed("mismatch", f"profiled run: the workload exited 0, perf exit {rc}")
     if out != ref:
         raise Failed("mismatch", "profiled run: other output")
+    # Last, of a run that passed every check above: a count below the
+    # floor is the waiter's without its workload's.
+    if i < INSTR_FLOOR:
+        raise Failed("no-counters", f"{i} instructions, below the floor of {INSTR_FLOOR}: "
+                     "the workload's own counts are missing (only the waiter's)")
     return i, c
 
 

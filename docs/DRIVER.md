@@ -484,7 +484,7 @@ with the frontend options the units were compiled with (`-D`, `-U`,
 them for every `--c-unit`: a unit compiled with `-DVAL=2` is checked with
 `-DVAL=2`; without a code-model flag the units are elaborated with the
 host gcc's default's PIE macros, as the driver compiles them, and
-`--emit-c-unit=FILE.c [-O<level>] [-o OUT]` too, whose `-fpie`, `-fPIE` or
+`--emit-c-unit=FILE.c [CODE-MODEL] [-O<level>] [-o OUT]` too, whose `-fpie`, `-fPIE` or
 `-fno-pie` (or `-fno-PIE`, `-fno-pic`, `-fno-PIC`) overrides the
 default, so that a unit compiled at another PIE level gives its
 assembly; #187's first and tenth reviews; an optimisation level, `-O`,

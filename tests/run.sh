@@ -961,8 +961,10 @@ else fail "level: the foreign call-in fixture: $(head -3 "$out/stage.err")"; fi
 #     The micro suite (bench/micro, docs/OPTIMISATIONS.md): each program
 #     compiles at -O0 and -O1 and prints what gcc -O0's build prints,
 #     each run within a deadline and its output kept to one byte more
-#     than the reference's (more fails: the program dies of SIGPIPE),
-#     the reference's to 1 MiB.
+#     than the reference's: an overlong output keeps that extra byte, so
+#     `cmp` fails, and a producer that keeps writing after `head` exits
+#     dies of SIGPIPE, which fails the pipeline; the reference's output
+#     is kept to 1 MiB.
 mok=1
 for p in fib sieve matmul collatz interp isort; do
   gcc -O0 -w "$root/bench/micro/$p.c" -o "$lv/$p-ref" && timeout 120 "$lv/$p-ref" | head -c 1048577 > "$lv/$p.ref" \

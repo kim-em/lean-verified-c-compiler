@@ -1466,6 +1466,19 @@ mrun hdr --cc "$mm/cc-good" --levels O1 fib sieve
   && grep -q "^measure: gcc-O0 instructions / gcc-O1, geometric mean: 8.485$" "$mm/hdr.err" \
   && pass "micro measure: the GCC headlines are each build's geometric mean over gcc -O1" || fail "micro measure: GCC headline (rc=$mrc): $(grep 'gcc-O1, geometric' "$mm/hdr.err" | tr '\n' ' ')"
 if [ -e "$mm/counts.save" ]; then mv "$mm/counts.save" "$mm/counts"; else rm -f "$mm/counts"; fi
+# The verdict needs the whole report: over all six programs at O0 and
+# O1, every O0 and gcc row ok and one O1 row failed, both levels are
+# inconclusive, though O0's comparison is complete in itself.
+mstub failo1 'case "$out" in *fib-lean-cc-O1) echo "failo1: refused" >&2; exit 1 ;; esac'
+[ -e "$mm/counts" ] && cp "$mm/counts" "$mm/counts.save"
+counts '*-lean-cc-O* 900' '*-base-O* 1000'
+mrun xlv --cc "$mm/cc-failo1" --base-cc "$mm/cc-good" --levels O0,O1
+[ $mrc -eq 1 ] && grep -q "fib lean-cc-O1: build-failed" "$mm/xlv.err" && [ "$(grep -c $'\tok\t' "$mm/xlv.tsv")" -eq 35 ] \
+  && grep -q "O0: candidate / base instructions, geometric mean 0.9000: inconclusive (the report is incomplete); over the suite's 6 programs;" "$mm/xlv.err" \
+  && grep -q "O1: candidate / base instructions, geometric mean 0.9000 (PARTIAL: 5 of 6 programs): inconclusive; over the suite's 6 programs;" "$mm/xlv.err" \
+  && ! grep -qE ": (fewer|more|tie);" "$mm/xlv.err" \
+  && pass "micro measure: one failed O1 row makes the complete O0 comparison inconclusive too (no verdict at either level)" || fail "micro measure: cross-level completeness (rc=$mrc): $(grep 'candidate / base' "$mm/xlv.err" | tr '\n' ' ')"
+if [ -e "$mm/counts.save" ]; then mv "$mm/counts.save" "$mm/counts"; else rm -f "$mm/counts"; fi
 # The waiter's count without its workload's (130 instructions, below the
 # floor of 10^6 that no workload reaches): 'no-counters', with empty
 # fields, and the whole-suite comparison inconclusive.
@@ -1550,6 +1563,17 @@ MPERF_EXECFAIL=1 mrun execfail --cc "$mm/cc-good" --levels O1 fib
 MPHASE_K=2 MPHASE_MODE=rc MPHASE_RC=127 mrun exit127 --cc "$mm/cc-phase" --levels O1 fib
 [ $mrc -eq 1 ] && grep -q "fib lean-cc-O1: mismatch (profiled run: exit 127)" "$mm/exit127.err" \
   && pass "micro measure: a profiled workload that exits 127 is 'mismatch', not a launch failure" || fail "micro measure: exit 127 (rc=$mrc): $(tail -n 2 "$mm/exit127.err")"
+# The same three failures with counts below the production instruction
+# floor (10^6): each keeps its own status; the floor judges only a run
+# that passed every other check.
+MICRO_TEST_INSTR_FLOOR=1000000 MPHASE_K=2 MPHASE_MODE=sig MPERF_RC0=1 mrun sigf --cc "$mm/cc-phase" --levels O1 fib
+s1=$mrc; grep -q "fib lean-cc-O1: mismatch (profiled run: killed by signal 15)" "$mm/sigf.err"; g1=$?
+MICRO_TEST_INSTR_FLOOR=1000000 MPERF_EXECFAIL=1 mrun execff --cc "$mm/cc-good" --levels O1 fib
+s2=$mrc; grep -q "fib lean-cc-O1: launch-failed (profiled run: the executable could not be started)" "$mm/execff.err"; g2=$?
+MICRO_TEST_INSTR_FLOOR=1000000 MPHASE_K=2 MPHASE_MODE=rc mrun rcf --cc "$mm/cc-phase" --levels O1 fib
+s3=$mrc; grep -q "fib lean-cc-O1: mismatch (profiled run: exit 3)" "$mm/rcf.err"; g3=$?
+[ "$s1 $g1 $s2 $g2 $s3 $g3" = "1 0 1 0 1 0" ] \
+  && pass "micro measure: below the instruction floor, a signal, an exec failure and an exit 3 keep their own statuses" || fail "micro measure: failures below the floor ($s1 $g1 $s2 $g2 $s3 $g3)"
 # Under an inherited SIGCHLD of SIG_IGN (the kernel would reap children
 # unasked, and their statuses read as 0), a timed run's exit 3 is still
 # seen.

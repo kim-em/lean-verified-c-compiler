@@ -347,8 +347,9 @@ def replayGetEnv (getEnv : String → IO (Option String)) (v : String) : IO (Opt
 with its frontend options, as spelled, by a preprocessor running in its
 working directory (`withReplayCpp`), and compiled with its recorded tag
 (not a fresh `uniqueTag`: the anchors in the image carry that one) and
-the code model of its recorded PIE level (`codeModelOf`). The
-elaborated source, the compiled unit, and whether its printed assembly
+the code model of its recorded PIE level (`codeModelOf`), at its recorded
+optimisation level (`r.level`; docs/design/OPT.md, *Separate links
+replay the level*). The elaborated source, the compiled unit, and whether its printed assembly
 has the recorded hash (when not, the source, a header or an option
 changed since the compile: a diagnostic only, the image decides). -/
 def compileRecorded (scratch : IO String) (r : UnitRecord.Record) :
