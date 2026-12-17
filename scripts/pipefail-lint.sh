@@ -116,7 +116,7 @@ function push(t,   p) { p = d; d++; T[d] = t; if (code(t)) { reset(d); PF[d] = (
 # A frame reading its owner pipe starts at that pipeline (PST), so that a
 # finding inside it is reported, and exempted, from the pipeline start (#104).
 function pushcode(t, piped,   o) { o = owner(); push(t); PF[d] = piped
-  if (piped) PST[d] = (PIPED[o] && PS[o]) ? PS[o] : PST[o] ? PST[o] : (PS[o] ? PS[o] : (pstart(o) ? pstart(o) : (CL[o] ? CL[o] : FNR))) }
+  if (piped) PST[d] = (PIPED[o] && PS[o]) ? PS[o] : pstart(o) ? pstart(o) : (PS[o] ? PS[o] : (pstart(o) ? pstart(o) : (CL[o] ? CL[o] : FNR))) }
 function closeframe(   k) { k = d; endword(); endcmd(k); d-- }
 function pop() { if (code(T[d])) closeframe(); else d-- }
 # A finding, with the pipeline each frame around it was in (FPS, and FPC
@@ -125,7 +125,10 @@ function pop() { if (code(T[d])) closeframe(); else d-- }
 # only when it follows the pipeline of that frame the finding is inside
 # (#104).
 function finding(l, e, kind,   x, o) { nf++; FL[nf] = l; FE[nf] = e; FK[nf] = kind; FD[nf] = owner(); FP[nf] = PLN[owner()]
-  o = -1; for (x = 0; x <= FD[nf]; x++) if (code(T[x]) && OSUB[x]) o = x
+  # The innermost frame whose own pipe the command reads (an output
+  # substitution, or a piped compound in it; Codex rounds 7 and 9 on PR
+  # #206): no exemption of a frame outside it covers the finding.
+  o = -1; for (x = 0; x <= FD[nf]; x++) if (code(T[x]) && (OSUB[x] || (KPL[x] && KW[x] >= KPL[x]))) o = x
   for (x = 0; x <= FD[nf]; x++) { FPS[nf, x] = x < o ? -3 : PLN[x]; FPC[nf, x] = x < o ? -3 : ((KPL[x] && KW[x] >= KPL[x]) ? KPN[x] : -2) } }
 function isgrep(w) { return w ~ /(^|\/)(e|f)?grep$/ }
 function base(w) { sub(/.*\//, "", w); return w }
@@ -308,8 +311,11 @@ function sep(op,   k) {
 # that frame it follows: it exempts the findings of that pipeline and of
 # the frames inside the frame, not of the pipelines around it (a comment
 # inside a substitution) nor of another pipeline of its frame (#104).
-function comment(s,   k) { if (s ~ /^#[ \t]*pipefail-ok:[ \t]*[^ \t]/) { k = owner(); if (!(FNR in EX) || k < EX[FNR]) { EX[FNR] = k; EXP[FNR] = PLN[k]
+function comment(s,   k, p) { if (s ~ /^#[ \t]*pipefail-ok:[ \t]*[^ \t]/) { k = owner(); if (!(FNR in EX) || k < EX[FNR]) { EX[FNR] = k; EXP[FNR] = PLN[k]
   EXO[FNR] = (T[k] ~ /^(brace|par)$/ && !PF[k] && PLN[k] == PL0[k] && NW[k] == 0 && !INW[k])
+  # The pipeline of the frame around the group, which the group is a
+  # producer of (Codex round 9 on PR #206).
+  if (EXO[FNR]) { p = k - 1; while (p > 0 && !code(T[p])) p--; EXOD[FNR] = p; EXOP[FNR] = PLN[p] }
   EXQ[FNR] = (NW[k] == 0 && !INW[k] && PPLN[k] == FNR) ? PPL[k] : -1
   # After a pipeline ended on its line (`a | grep -q x &&`), it exempts that
   # one only, not the next (Codex round 8 on PR #206).
@@ -331,7 +337,8 @@ function ansiesc(line, i,   x, v, m) {
   if (x == "x") { v = 0; m = 0; while (m < 2 && hexv(substr(line, i, 1)) >= 0) { v = v * 16 + hexv(substr(line, i, 1)); i++; m++ } AV = m ? sprintf("%c", v) : "\\x"; return i }
   if (x == "u" || x == "U") { v = 0; m = 0; while (m < (x == "u" ? 4 : 8) && hexv(substr(line, i, 1)) >= 0) { v = v * 16 + hexv(substr(line, i, 1)); i++; m++ } AV = m ? utf8(v) : "\\" x; return i }
   if (x ~ /[0-7]/) { v = x + 0; m = 1; while (m < 3 && substr(line, i, 1) ~ /[0-7]/) { v = v * 8 + substr(line, i, 1); i++; m++ } AV = sprintf("%c", v); return i }
-  if (x == "c" && i <= length(line)) { v = index("@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_", toupper(substr(line, i, 1))); AV = v ? sprintf("%c", v - 1) : "\\c"; return v ? i + 1 : i }
+  # \cX is X with its high bits cleared, for any X (Codex round 9).
+  if (x == "c" && i <= length(line)) { v = ORD[substr(line, i, 1)]; AV = sprintf("%c", v % 32); return i + 1 }
   if (x == "n") AV = "\n"; else if (x == "t") AV = "\t"; else if (x == "e" || x == "E") AV = "\033"
   else if (x == "a") AV = "\007"; else if (x == "b") AV = "\010"; else if (x == "f") AV = "\014"
   else if (x == "r") AV = "\015"; else if (x == "v") AV = "\013"
@@ -433,6 +440,9 @@ function scanline(line,    n, i, c, t, k, two, three, join, x, v, m, fd, toin, h
     if (c == "`") { if (t == "bt") pop(); else { addc("\001"); pushcode("bt", inpiped(owner())) } i++; continue }
     if (c == "#" && !INW[k]) { comment(substr(line, i)); i = n + 1; continue }
     if (c == " " || c == "\t") { endword(); i++; continue }
+    # An extended pattern (extglob: @(...), ?(...), *(...), +(...), !(...))
+    # is not followed (Codex round 9 on PR #206): the scan fails.
+    if (CASE[k] > 0 && CS[k, CASE[k]] == "pat" && c == "(" && i > 1 && index("@?*+!", substr(line, i - 1, 1))) { printf "pipefail-lint: %s:%d: cannot scan: an extended pattern in a case pattern\n", fname, FNR > "/dev/stderr"; bad = 1 }
     if (CASE[k] > 0 && CS[k, CASE[k]] == "pat" && (c == "|" || c == "(")) { endword(); i++; continue }
     if (c == "|") {
       if (two == "||") { sep("||"); i += 2; continue }
@@ -476,9 +486,10 @@ function scanline(line,    n, i, c, t, k, two, three, join, x, v, m, fd, toin, h
         if (HDCONT) { printf "pipefail-lint: %s:%d: cannot scan: a here-document delimiter continued on the next line\n", fname, FNR > "/dev/stderr"; bad = 1 }
         # One opened in a substitution while one of another frame is
         # pending is read first by Bash: not followed (Codex round 7 on PR #206).
-        hs = 0; if (nh > 0) for (x = HDD[1] + 1; x <= d; x++) if (T[x] ~ /^(cmd|bt|pst|pst2)$/) hs = 1
-        if (nh > 0 && (HDD[1] > d || hs)) { printf "pipefail-lint: %s:%d: cannot scan: a here-document opened in a substitution while another is pending\n", fname, FNR > "/dev/stderr"; bad = 1 }
-        nh++; HD[nh] = HDW; HDT[nh] = (three == "<<-"); HDQ[nh] = HDQW; HDD[nh] = d
+        # (By the substitution each is in, not the group: Codex round 9.)
+        hs = 0; for (x = d; x > 0; x--) if (T[x] ~ /^(cmd|bt|pst|pst2)$/) { hs = x; break }
+        if (nh > 0 && HDS[1] != hs) { printf "pipefail-lint: %s:%d: cannot scan: a here-document opened in a substitution while another is pending\n", fname, FNR > "/dev/stderr"; bad = 1 }
+        nh++; HD[nh] = HDW; HDT[nh] = (three == "<<-"); HDQ[nh] = HDQW; HDD[nh] = d; HDS[nh] = hs
         if (toin) SIN[k] = 1
         continue
       }
@@ -522,12 +533,13 @@ function endfile(   i, l, ex) {
     # An exemption opening a group or subshell on the line the pipeline is
     # reported at (`{ # pipefail-ok: ...` of a producer), before any
     # command of it, exempts that pipeline as the line does (#104).
-    if (!ex && (FL[i] in EX) && EX[FL[i]] > FD[i] && EXO[FL[i]]) ex = 1
+    if (!ex && (FL[i] in EX) && EX[FL[i]] > FD[i] && EXO[FL[i]] && EXOD[FL[i]] <= FD[i] && FPS[i, EXOD[FL[i]]] == EXOP[FL[i]]) ex = 1
     if (!ex) { printf "%s:%d: %s%s\n", fname, FL[i], (FK[i] != "" ? FK[i] ": " : ""), src[FL[i]]; found = 1 }
   }
   fname = ""
 }
 BEGIN {
+  for (oi = 1; oi < 256; oi++) ORD[sprintf("%c", oi)] = oi
   # GNU grep 3 long options, for abbreviations (#104).
   ng = split("after-context basic-regexp before-context binary binary-files byte-offset color colour context count dereference-recursive devices directories exclude exclude-dir exclude-from extended-regexp file files-with-matches files-without-match fixed-strings group-separator help ignore-case include initial-tab invert-match label line-buffered line-number line-regexp max-count no-filename no-group-separator no-ignore-case no-messages null null-data only-matching perl-regexp quiet recursive regexp silent text version with-filename word-regexp", GLN, " ")
   for (i = 1; i <= ng; i++) { GLS[i] = "--" GLN[i]; GL["--" GLN[i]] = 1 }

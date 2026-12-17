@@ -109,3 +109,13 @@ B
 cat <<$'END\0ignored'
 producer | grep -q inside
 END
+# Here-documents pending across a closed group, and a control escape of a
+# digit (#104).
+{ cat <<A; } | cat <<B
+producer | grep -q inside
+A
+producer | grep -q inside
+B
+cat <<$'E\c2F'
+producer | grep -q inside
+EF

@@ -1433,6 +1433,10 @@ if plt=$(mktemp -d); then
   # (Codex round 7 on PR #206).
   printf 'cat <<OUTER $(cat <<INNER\ninner\nINNER\n)\nouter\nOUTER\n' > "$plt/hdnest.sh"
   lint_cannot "$plt/hdnest.sh"
+  # An extended (extglob) case pattern is not followed (Codex round 9 on
+  # PR #206).
+  printf 'x="$(case x in @(x|y)) yes x | grep -q x;; esac)"\n' > "$plt/extglob.sh"
+  lint_cannot "$plt/extglob.sh"
   printf 'producer | grep -q pat\n' > "$plt/nogit/mode=other.sh"
   got=$(cd "$plt/nogit" && "$root/scripts/pipefail-lint.sh" mode=other.sh); r=$?
   [ "$r" -eq 1 ] && [ "$got" = "mode=other.sh:1: producer | grep -q pat" ] \
@@ -1761,6 +1765,10 @@ assert ls[-2:] == ["\t.balign 4", ""], ls[-2:]
 body = ls[7:-2]
 assert body and all(re.fullmatch(r"\t\.byte [0-9]+(, [0-9]+)*", l) for l in body), body
 assert sum(l.count(",") + 1 for l in body) == int(m.group(1))
+# The description is the unit record of the fixture (Codex round 9 on PR
+# #206): it names the source.
+desc = bytes(int(b) for l in body for b in l.split(" ", 1)[1].split(", "))
+assert b"control.c" in desc, desc[:80]
 ' "$out/emitS.note"; then
     pass "-S writes --emit-c-unit's text (emitText) and the unit's note"
   else fail "-S and --emit-c-unit differ: $(cmp "$out/emitS.s" "$out/emitU.s" 2>&1 | head -1)"; fi
