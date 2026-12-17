@@ -397,15 +397,19 @@ function unchanged; no theorem covers that case, and none needs to.
 `live` must be a post-fixpoint of the liveness equations of the *input*
 (section 7), which the solver proves of its result.
 
-**The theorem** `Ssa.correct` *(proved, PR 5: `Proof/Ssa/Correct.lean`; see 3.4 for how it is stated)*: for units `gs` with
-`Cfg.Ok` and outputs `gs'` consistent with them (C1–C5 function by
-function, C6 unit by unit),
+**The theorem.** The argument is for units `gs` with `Cfg.Ok` and any
+outputs `gs'` consistent with them (C1–C5 function by function, C6 unit
+by unit):
 
 ```lean
 Refines (Cfg.lts gs' E) (.wait [] m₀, []) (Cfg.lts gs E) (.wait [] m₀, [])
 ```
 
-proved from a `BSim` (`Proof.Ssa.bsim`) with the relation: equal memories, equal environment state
+What is proved (PR 5, `Proof/Ssa/Correct.lean`; section 3.4) is its
+instance for the construction's own output: `Ssa.correct` gives this
+refinement with `gs' = gs.map ssa`, for `gs` with `Cfg.Ok` and distinct
+block parameters, from `correct_gen` and the consistency of every
+certificate the construction uses (`good`). It is proved from a `BSim` (`Proof.Ssa.bsim`) with the relation: equal memories, equal environment state
 and logs; activations equal except for temporaries and code; at a point
 of block `l` with current environment `σ`, **`σ` is the certified
 renaming replayed to that point**: `envIn l` updated, as C2 rewrites,
@@ -521,10 +525,13 @@ what the code does.
   temporaries satisfy that, or floats are renamed once selection takes
   them.
 * **Trivial parameters** are removed on the certificate, not on the
-  code: `removeAt` replaces the parameter's version by its one other
-  incoming version `v` in every environment and drops the parameter
-  (`tryRemove`, `removePass`, iterated by `removeLoop` while the number
-  of new parameters falls). The incoming versions are each
+  code: `substAt` replaces the parameter's version by its one other
+  incoming version `v` in every environment (`tryRemove`), and
+  `removeBlock` drops a block's removed parameters from its list in one
+  pass after trying each (`removePass` over the blocks, iterated by
+  `removeLoop` while the number of new parameters falls; the proof's
+  invariant over a block is the certificate with the parameters removed
+  so far dropped, `removeBlock_ok`). The incoming versions are each
   predecessor's environment at its end, computed from its body's
   definitions (`defsOf`, `kOutFast`). For speed: the environments that
   hold each version are indexed (`Occ`, `occOf`; `OccOk` says the index
@@ -588,18 +595,21 @@ what the code does.
   return, added entry, dominators over a dead predecessor and of a
   self-loop, a join with an original and an added parameter), the
   checker's refusals (including a block listing a parameter twice,
-  which construction returns unchanged), a join where an integer and a
+  which construction returns unchanged), a branch whose two edges
+  target one block with different arguments, a join where an integer and a
   floating temporary are live (only the integer gets a parameter, and
-  `ShapeExtra` holds), and `?:` (integer, pointer-valued, and with a
-  null pointer constant arm) and `int a[100] = {1};` from C.
+  `ShapeExtra` holds), and `?:` (integer, pointer-valued, with a null
+  pointer constant arm, and `d ? -1 : 3UL`, whose join parameter is an
+  `unsigned long`) and `int a[100] = {1};` from C.
   `RegallocTests.checkCorpus` (run by `tests/regalloc-corpus.sh`, on
   the driver's preprocessed inputs) checks `Ssa.checkUnit` after the
   middle end for every program of its corpus, and the script runs
-  `tests/regalloc/cond-div.c` and `tests/regalloc/zero-agg.c` (which
-  also checks that every omitted element is zero, in a reused frame)
-  and `tests/regalloc/cond-ptr.c` (pointer-valued `?:`, one written
-  through and one with a null pointer constant arm, both outcomes, in
-  strict C17) through lean-cc. The body rewrite is tail
+  `tests/regalloc/cond-div.c`, `tests/regalloc/zero-agg.c` (which
+  also checks that every omitted element is zero, in a reused frame),
+  `tests/regalloc/cond-ptr.c` (pointer-valued `?:`, one written
+  through and one with a null pointer constant arm, both outcomes) and
+  `tests/regalloc/cond-conv.c` (`d ? -1 : 3UL`, `ULONG_MAX` and 3), both
+  in strict C17, through lean-cc. The body rewrite is tail
   recursive in compiled code (`rwBodyTR`, a proved `@[csimp]`
   replacement of `rwBody`), so a long straight-line block does not grow
   the native stack, and it rewrites each instruction before updating

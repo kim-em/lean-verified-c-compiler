@@ -44,7 +44,7 @@ function with no error branch:
 4. **Removal of trivial parameters** (Braun et al., section 3.1, on the
    finished graph): a new parameter for `x` of `c` whose incoming
    versions are, besides itself, exactly one other version `v` is
-   replaced by `v` everywhere (`removeAt`), until no parameter is
+   replaced by `v` everywhere (`substAt`, `removeBlock`), until no parameter is
    trivial (`removeLoop`, on the number of new parameters).
 5. **Output**: the renamed blocks with the new parameters, and the
    function's header unchanged.
@@ -336,7 +336,9 @@ single-predecessor blocks). -/
 def order (f : Func) (pm : Std.HashMap Label (List Label)) : List Label :=
   let labels := f.blocks.map (·.1)
   let all := Std.HashSet.ofList labels
-  let cand := fun l => l != f.entry && (pm.getD l []).length == 1
+  -- A match, not `length`: a join's predecessor list is not walked once
+  -- per incoming edge.
+  let cand := fun l => l != f.entry && (match pm.getD l [] with | [_] => true | _ => false)
   let roots := labels.filter fun l => !cand l
   let ix := f.index
   let succ := fun l => (((ix[l]?).map fun b => b.term.edges.map (·.target)).getD [])
@@ -411,8 +413,11 @@ def trivialVal (kp : Nat) (ws : List Nat) : Option Nat :=
   | [] => none
   | v :: rest => if rest.all (· == v) then some v else none
 
-/-- The version block `l` ends with for `x`, under the certificate
-`c` (`ld` the definitions of each body). -/
+/-- The version block `l` ends with for a non-floating `x`, under the
+certificate `c` (`ld` the definitions of each body). For a floating `x`
+it is not: `defsOf` records a definition's `defK`, but the rewrite keeps
+a floating temporary at version 0 (`dRen`); `tryRemove`, its only
+caller, tests that `x` is not floating first. -/
 def kOutFast (c : Cert) (ld : Std.HashMap Label Env) (l : Label) (x : ATemp) : Nat :=
   ((ld.getD l {})[x]?).getD ((c.env l).get x)
 
@@ -430,37 +435,53 @@ def occOf (kIn : Std.HashMap Label Env) : Occ :=
 abbrev subE (x : ATemp) (kp v : Nat) (σ : Env) : Env := if σ.get x = kp then σ.insert x v else σ
 
 /-- Replace version `kp` of `x` by `v` in every environment (those `occ`
-names for it), and drop `x` from the new parameters of `l`. The
-certificate's fields are taken apart first, so that the environments are
-updated in place. -/
-def removeAt (c : Cert) (occ : Occ) (l : Label) (x : ATemp) (kp v : Nat) : Cert × Occ :=
+names for it). The certificate's fields are taken apart first, so that
+the environments are updated in place. -/
+def substAt (c : Cert) (occ : Occ) (x : ATemp) (kp v : Nat) : Cert × Occ :=
   let N := c.N
   let base := c.base
   let phi := c.phi
   let kIn := c.kIn
   let qs := occ.getD (x, kp) []
-  ({ N, base, phi := phi.insert l ((phi.getD l []).erase x),
-     kIn := qs.foldl (fun m q => m.modify q (subE x kp v)) kIn },
+  ({ N, base, phi, kIn := qs.foldl (fun m q => m.modify q (subE x kp v)) kIn },
    occ.insert (x, v) (qs ++ occ.getD (x, v) []))
 
-/-- Try to remove the new parameter for `x` of `l`. `removePass` passes
-only the temporaries of new parameters of `l`, each once, and removing
-one leaves the others, so `x` is not looked up in `l`'s list (which
-would make a wide join quadratic); the test that `x` is not floating is
-what the proof needs of it. -/
+/-- Set the new parameters of `l` to `ps` (in place, as `substAt`). -/
+def setPhi (c : Cert) (l : Label) (ps : List ATemp) : Cert :=
+  let N := c.N
+  let base := c.base
+  let phi := c.phi
+  let kIn := c.kIn
+  { N, base, kIn, phi := phi.insert l ps }
+
+/-- Try to remove the new parameter for `x` of `l`: substitute its one
+other incoming version, if it is trivial, and say whether it was.
+`removeBlock` passes only the temporaries of new parameters of `l`, each
+once, and drops the removed ones from `l`'s list afterwards; the test
+that `x` is not floating is what the proof needs of it. -/
 def tryRemove (pm : Std.HashMap Label (List Label)) (ld : Std.HashMap Label Env) (p : Cert × Occ) (l : Label)
-    (x : ATemp) : Cert × Occ :=
+    (x : ATemp) : (Cert × Occ) × Bool :=
   let kp := (p.1.env l).get x
   if kp % 2 = 1 ∧ x.1.isFlt = false then
     match trivialVal kp ((pm.getD l []).map fun q => kOutFast p.1 ld q x) with
-    | some v => removeAt p.1 p.2 l x kp v
-    | none => p
-  else p
+    | some v => (substAt p.1 p.2 x kp v, true)
+    | none => (p, false)
+  else (p, false)
+
+/-- Every new parameter of `l`, in order; those removed are then dropped
+from its list in one pass (a removal does not search the list). -/
+def removeBlock (pm : Std.HashMap Label (List Label)) (ld : Std.HashMap Label Env) (p : Cert × Occ)
+    (l : Label) : Cert × Occ :=
+  let xs := p.1.phiOf l
+  let r := xs.foldl (fun (s : (Cert × Occ) × Std.HashSet ATemp) x =>
+    let t := tryRemove pm ld s.1 l x
+    (t.1, if t.2 then s.2.insert x else s.2)) (p, {})
+  (setPhi r.1.1 l (xs.filter fun y => !r.2.contains y), r.1.2)
 
 /-- One pass over every new parameter. -/
 def removePass (labels : List Label) (pm : Std.HashMap Label (List Label)) (ld : Std.HashMap Label Env)
     (p : Cert × Occ) : Cert × Occ :=
-  labels.foldl (fun p l => (p.1.phiOf l).foldl (fun p x => tryRemove pm ld p l x) p) p
+  labels.foldl (removeBlock pm ld) p
 
 /-- The number of new parameters. -/
 def Cert.size (c : Cert) (labels : List Label) : Nat := (labels.map fun l => (c.phiOf l).length).sum

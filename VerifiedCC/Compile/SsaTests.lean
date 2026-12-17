@@ -43,13 +43,16 @@ Independent of the proofs (`Proof/Ssa`). Direct `Cfg` tests
 * `bothParams`: a join with an original parameter and an added one; each
   incoming edge passes its renamed original argument first and its own
   version of the added one after it;
+* `sameTarget`: a branch whose two edges target one block keeps each
+  edge's own argument for the original parameter;
 * `mixed`: at a join where an integer and a floating temporary are
   both live, only the integer gets a parameter; the floating one keeps
   its identity, and `ShapeExtra` still holds;
 * C programs: `?:` gets a parameter for its result (`cond`), and so does
   the counter of the loop that zeroes `int a[100] = {1};` (`agg`); a
   pointer-valued `?:`, one arm a null pointer constant or not, gets a
-  pointer-typed parameter (`condPtr`); every
+  pointer-typed parameter (`condPtr`), and `d ? -1 : 3UL` an
+  `unsigned long` one (`condConv`); every
   program of `RegallocTests.checkCorpus` passes `Ssa.checkUnit` after the
   middle end (run by tests/regalloc-corpus.sh, on the driver's
   preprocessed inputs).
@@ -57,8 +60,9 @@ Independent of the proofs (`Proof/Ssa`). Direct `Cfg` tests
 `tests/regalloc-corpus.sh` runs `tests/regalloc/cond-div.c` (only the
 selected arm of a conditional is evaluated, C17 6.5.15p4) and
 `tests/regalloc/zero-agg.c` (the zeroing loop) and
-`tests/regalloc/cond-ptr.c` (the pointer-valued conditional, both
-outcomes) through lean-cc.
+`tests/regalloc/cond-ptr.c` (the pointer-valued conditionals, both
+outcomes) and `tests/regalloc/cond-conv.c` (the converted conditional,
+both outcomes) through lean-cc.
 -/
 
 namespace VerifiedCC.Compile.SsaTests
@@ -177,6 +181,30 @@ def modOf (f : Func) : Nat := Compile.Ssa.modulus (Compile.Ssa.pre f)
       p.2.idx != pt.idx && q.2.idx != x.idx
   | _ => false
 #guard Ssa.check (ssaOf bothParams)
+
+/-- A branch whose two edges target one block with different arguments
+for its original parameter `p`: `y` on one, `x` on the other. -/
+def sameTarget : Func := fn 0
+  [(0, blk [] [.op (.set y (c 5)), .op (.set x (c 6))] (.branch (.temp y) ⟨1, [⟨.cint, .temp y⟩]⟩ ⟨1, [⟨.cint, tx⟩]⟩)),
+   (1, blk [ap] [] (.ret (some ⟨.cint, .temp pt⟩)))]
+
+/-- The temporaries each edge of a branch passes. -/
+def branchArgIdx (f : Func) (l : IR.Label) : List Nat × List Nat :=
+  let idx := fun (e : Edge) => e.args.filterMap fun a => match a with
+    | ⟨_, .temp t⟩ => some t.idx
+    | _ => none
+  match f.block l with
+  | some { term := .branch _ t e, .. } => (idx t, idx e)
+  | _ => ([], [])
+
+/- Each edge keeps its own argument, renamed: the true edge the version of
+`y` the body defines, the false edge that of `x`; the join gets no new
+parameter. -/
+#guard match dests (ssaOf sameTarget) 0 with
+  | [dy, dx] => branchArgIdx (ssaOf sameTarget) 0 == ([dy], [dx]) && dy != dx
+  | _ => false
+#guard (paramsOf (ssaOf sameTarget) 1).length == 1
+#guard Ssa.check (ssaOf sameTarget)
 
 /-! ### Unreachable code -/
 
@@ -347,6 +375,18 @@ in `nul` with a null pointer constant arm. -/
 def condPtr : String :=
   "int sel(int d) { int a = 1, b = 2; int *p = d ? &a : &b; *p = 40; return a + b; }
    int nul(int d) { int a = 7; int *p = d ? &a : 0; return p ? *p : -1; }"
+
+/-- tests/regalloc/cond-conv.c: `d ? -1 : 3UL` has type `unsigned long`
+(C17 6.5.15p5, the usual arithmetic conversions), and so has the join's
+parameter. -/
+def condConv : String := "unsigned long conv(int d) { return d ? -1 : 3UL; }"
+
+def paramTys (g : Cfg.Unit) : List Sty :=
+  g.funcs.flatMap fun f => f.blocks.flatMap fun lb => lb.2.params.map (·.1)
+
+#guard match middleOf condConv with
+  | .ok g => Ssa.checkUnit g && paramTys g == [.int .b64 false]
+  | .error _ => false
 
 #guard match middleOf condPtr with
   | .ok g => Ssa.checkUnit g && ptrParamCount g == 2
