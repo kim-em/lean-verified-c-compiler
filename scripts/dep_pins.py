@@ -1124,6 +1124,20 @@ def selftest_cases():
         subprocess.run(["rm", "-rf", os.path.join(root, ".git")], check=True)
         write(new)
         expect("the pinned checkout still passes", root, None)
+        # A git root whose path is not UTF-8: git's answer for the top level
+        # must still be recognized as the root.
+        odd = os.path.join(root, os.fsdecode(b"r\xff"))
+        os.makedirs(odd)
+        with open(os.path.join(odd, "lake-manifest.json"), "w") as fh:
+            json.dump({"version": "1.3.0", "packages": [], "packagesDir": ".lake/packages"}, fh)
+        with open(os.path.join(odd, "lakefile.toml"), "w") as fh:
+            fh.write('name = "r"\n')
+        subprocess.run(["git", "-C", odd, "init", "-q"], check=True, env=env)
+        got = check(odd, checkouts=False)
+        ok = any("lake-manifest.json is not committed" in x for x in got)
+        print(f"{'PASS' if ok else 'FAIL'} dep-pins selftest: in a git root whose path is not UTF-8, an uncommitted lake-manifest.json fails" + ("" if ok else f" (got {got})"))
+        fails += not ok
+        subprocess.run(["rm", "-rf", odd], check=True)
         with open(os.path.join(root, "lake-manifest.json"), "w") as f:
             f.write("{")
         expect("an unreadable manifest is reported", root, "unreadable: cannot read lake-manifest.json")
