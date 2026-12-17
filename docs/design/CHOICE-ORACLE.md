@@ -109,16 +109,17 @@ C17's freedom.
 | `order.store` | 6.5.16p3, 6.5.2.4p2, 6.5.3.1p2 (a side effect after its operands' value computations), 5.1.2.3p3 | the store made at once or deferred, as long as it comes before every evaluation that the assignment is sequenced before (at the latest, the next full expression); for a simple assignment, an indeterminately sequenced call in a sibling operand is not one of those, so in `(x = 1) + f()` the store may come after `f` returns (`order_call_reads_old`); a read-modify-write (`++`, `--`, compound assignment) is a single evaluation with respect to such a call (6.5.2.4p2, 6.5.16.2p3), so the call never comes between its read and its store (in `x++ + f()` from 0, where `f` sets `x` to 10, the final value is 10 or 11, never 1; `RExpr.rmwOpen`) | **partly fixed**: a scalar non-volatile store may be deferred (#229); an aggregate assignment and a simple volatile store are made at once (`Red.defer` excludes them) | `Red.defer`, `Red.pendFire`, `Red.pendLift`, `Red.pendLiftSeqd` |
 | `order.compoundRead` | 6.5.16.2p3, 6.5.2.2p10 (the read after the left operand's evaluation and after any call in the right operand) | the read made early, at its operation, or given up before a call | **partly fixed**: the early reads `Red.compoundRead` allows (#229); the others, among them a read of a pointer fragment, are made at the operation (docs/C-SEMANTICS.md, *Known imprecisions*) | `Red.compoundRead`, `Red.compoundHeld`, `Red.compoundDrop`, `RedUB.earlyRead` |
 | `order.volRMW` | 6.5p2, 6.5.16.2p3, 6.5.2.4p2 with 5.1.2.3p6 (the volatile accesses observable) | the volatile read at any point of the right operand's evaluation, between its sequenced subexpressions too (in `v += (a, b)` the read of `v` may come between those of `a` and `b`), except that a call in the right operand comes before the read (6.5.16.2p3, 6.5.2.2p10: the call does not split the operation, whose value needs its result); an unsequenced sibling's access before, between or after the read and the write | **fixed to GCC's** (decision 26): right operand first; read and write consecutive | `Step.volRMW`, `Step.volRMWUB`, `Step.volRMWReadConflictUB` |
+| `vol.assignReread` | the footnote to 6.5.16p3 (an implementation may read the object back to compute an assignment's value, even for a volatile object) | the assignment's value taken from the stored value, or from a read after the write (for `return v = 1;` with a volatile `v`, the trace is write-only or write-then-read) | **fixed**: the stored value, not reread (GCC's; *Volatile read-modify-write*) | the volatile assignment and RMW rules |
 | `order.bitField` | 6.5p2, 6.5.16p3, 6.5.16.2p3 (a bit-field store's side effect and a compound assignment's read, like any other) | the store deferred as an ordinary store is; a compound assignment's read early or late, as `order.compoundRead` allows (so `u.a += (u.c = 1, 1)` on an overlapping union may give 1 or 2) | **fixed**: made at once, and a compound assignment reads last | `Red.bfAssign`, `Red.bfIncDec`, `Red.bfCompound` |
 | `order.init` | 6.7.9p23 (the initialiser expressions' evaluations indeterminately sequenced), with the footnote to p19 (an overridden initialiser need not be evaluated) | any order of the expressions' evaluations; an overridden initialiser evaluated or not; when an omitted subobject is zeroed relative to those evaluations (6.7.9p21, p10 do not order it), so an explicit expression reading an omitted element on reinitialisation may see its old value or zero | **fixed** for a declared object: each expression evaluated just before its store, in the frontend's step order, zero steps included (`Step.initZero` among the stores, in layout order); an overridden initialiser not evaluated (the frontend drops it, `Elab.Body.initList`, so the widening needs the frontend to keep it) | `Step.initV` and the initialiser walk |
 | `order.litInit` | 6.7.9p23 and the footnote to p19, for a compound literal's initialiser (6.5.2.5: 6.7.9's initialiser-list rules apply) | any order of the expressions' evaluations, each before its store; when an omitted subobject is zeroed relative to the evaluations; an overridden initialiser evaluated or not (in `(int[1]){[0] = ++i, [0] = 42}`, `i` may or may not change; the widening needs the frontend to keep it here too) | **partly fixed**: any pending initialiser that the frontend keeps may be evaluated and held before its write (`Red.litPick`, `lit_both_picks`); an overridden one, which the frontend drops, is never evaluated | `Red.litPick`, `Red.litEval`, `Red.litHold` |
-| `padding.store` | 6.2.6.1p6 (padding bytes take unspecified values when a structure or union is stored); actual padding only (`PadAt`), so a whole-union copy keeps a byte that some member covers, and p7's freedom stays in `padding.member`; also the padding bits of a byte shared with a named bit-field (the footnote to p6: a structure assignment need not copy padding bits) | any byte value | all of them for whole padding bytes (any integer byte); **partly fixed** for padding bits in a byte shared with a bit-field, which are kept (`PadAt` excludes the byte) | `PadStore` |
+| `padding.store` | 6.2.6.1p6 (padding bytes take unspecified values when a structure or union is stored); actual padding only (`PadAt`), so a whole-union copy keeps a byte that some member covers, and p7's freedom stays in `padding.member`; also the padding bits of a byte shared with a named bit-field (the footnote to p6: a structure assignment need not copy padding bits) | any value for the padding bits: any byte for a whole padding byte; in a byte shared with a named bit-field, the field's value bits kept and only the padding bits free | all of them for whole padding bytes (any integer byte); **partly fixed** for padding bits in a byte shared with a bit-field, which are kept (`PadAt` excludes the byte) | `PadStore` |
 | `padding.member` | 6.2.6.1p7 (a store to a union member: the bytes that are outside that member and correspond to another member take unspecified values) | any byte value for those bytes only; the union's tail bytes that no member covers are not freed by p7; they are padding, and may change on the same store through `padding.memberEnclosing` (6.2.6.1p6 covers a store into a member object too) | **fixed**: unchanged | `Mem.Store` of a member |
 | `padding.memberEnclosing` | 6.2.6.1p6 (as docs/C-SEMANTICS.md, *Padding*, reads it: a member store may change the padding of the enclosing structure or union) | any value for the enclosing object's padding bytes | **fixed**: kept (a member store writes only the member's bytes) | `Mem.Store` of a member |
 | `padding.autoInit` | 6.2.6.1p6, p7 (an automatic structure or union with an initialiser list: its padding and other union members' bytes take unspecified values) | any value for those bytes | **fixed**: for a declared object, zero (`Step.initAgg` zeroes the object first); for a compound literal, the indeterminate bytes no initialiser step covers are zeroed and determinate bytes from an earlier evaluation are kept (`Red.litStartAgg`) | `Step.initAgg`, `Red.litStartAgg` |
 | `atomic.weakCas` | 7.17.7.4 (the comparison is of memory contents, p3; a weak compare-exchange may fail spuriously) | when the representations compare equal (`AtomicSame`, bit patterns for floating types, so `+0.0` and `-0.0` differ), a weak operation succeeds or fails and a strong one succeeds; when they differ, both fail | all of them (`AtomicStep.casOk`, `AtomicStep.casFail`) | `AtomicStep.casOk`, `AtomicStep.casFail`, and the failure write-back's undefined behaviour (`AtomicUBSome.casFailBack`, through `Step.atomicUBSome`) |
 | `padding.static` | 6.7.9p10 (padding of an object, or a subobject, initialised implicitly: zero), p19 and p21 (omitted subobjects initialised implicitly, as for static storage), 6.2.6.1p6 (padding of an explicitly initialised structure or union: unspecified), 6.7.9p9 (unnamed members indeterminate), 6.2.6.1p7 (the bytes of a union's other members that are not padding: in `static union { unsigned char a; unsigned char b[2]; } u = { .a = 1 };`, `b[1]`) | per subobject: zero where p10 applies, any value where the subobject is explicitly initialised; any value for the other members' bytes of an initialised union | **fixed**: zero, as the frontend's data gives it | `InitBlock`, `InitMem` |
-| `strings` | 6.4.5p7 (whether literals with the same elements are distinct arrays) | distinct, or storage shared by literals whose overlapping elements agree, suffixes included; each literal keeps its own array, just long enough for its elements (6.4.5p6), so sharing storage never shares bounds (`"b" - 1` stays undefined when `"b"` sits inside `"ab"`) | **fixed**: distinct (`Mem.PtrEq.unknownNe`), lvcc's choice; GCC may merge | `InitMem.strs`, `Linked.strBlock` |
+| `strings` | 6.4.5p7 (whether literals with the same elements are distinct arrays) | distinct, or storage shared by literals whose overlapping elements agree, suffixes included; each literal keeps its own array, just long enough for its elements (6.4.5p6), so sharing storage never shares bounds (`"b" - 1` stays undefined when `"b"` sits inside `"ab"`). Each literal keeps its own block and extent, and the widening relaxes `Mem.Consistent`'s disjointness for read-only literal blocks whose overlapping bytes agree, so that they can coincide in storage | **fixed**: distinct (`Mem.PtrEq.unknownNe`), lvcc's choice; GCC may merge | `InitMem.strs`, `Linked.strBlock` |
 | `placement` | 6.2.4p2 (an object's address is constant over its lifetime, nothing more), 6.5.9p6 (one past an object may equal the next object) | any consistent placement of the blocks no premise pins | all of them (`Mem.Consistent`); revealed blocks at their load addresses (`ImageMem`) | `Mem.Consistent`, `Mem.PtrEq.unknownMay`, `Mem.RevealMore`, `RedUB.placed` |
 | `nan` | 5.2.4.2.2p3 and Annex F (F.2), which leave a produced quiet NaN's payload to IEC 60559, which leaves it open (§6.2.3) | the sign and payload of a quiet NaN that an operation produces, as IEC 60559 permits; a copy keeps both, and `fabs` and unary `-` keep the payload and compute the sign exactly (clear it, flip it), without consulting σ | all of them: the sign and payload freedom of `lean-hardware-float`'s `Permitted` (docs/design/FLOATS.md, F9) | the floating `Red` rules, and the atomic floating read-modify-write (`AtomicRMWNew.farith`, `AtomicStep.rmw`) |
 
@@ -603,7 +604,14 @@ bridge is used in their proofs and is not registered as a main
 statement. Otherwise S_lvcc, `Choice.gcc` and the implementation rules
 would stay in the tracked statement-dependency closure
 (docs/design/HYGIENE.md). `GccChoiceStatement` stops being a tracked
-main statement too. S_lvcc then leaves the trusted base. The milestone:
+main statement too.
+
+Startup has the same issue. `ImageStart` calls `C.InitMem` and
+`C.StartupOK`, and `StartupOK` reaches the implementation's `Red`
+through `StaticExprUB` and `RedStar`. The widened statements therefore
+get an independent startup predicate for S_std, and the bridge relates
+initial states as well as steps. Only then does S_lvcc leave the trusted
+base. The milestone:
 
 * adds the rules for the outcomes σ_gcc excludes (the **fixed** and
   **partly fixed** rows of section 3, and the startup fields), so that
@@ -685,7 +693,10 @@ covers both, within this scope:
 
 The unspecified bytes are chosen once and then kept. The store chooses
 them, as `PadStore` does, or a lazy representation keeps the first
-choice. A byte that holds a pointer fragment stays a fragment in memory, so
+choice. That way two reads with no write between them agree (6.2.6.1p7
+makes the bytes unspecified at the store, not afresh at each read).
+
+A byte that holds a pointer fragment stays a fragment in memory. So
 σ_gcc's "kept" outcome matches what GCC's code leaves there, and a later
 read of the pointer member while its object is alive still sees the
 pointer. The fix is on the read side, and it applies everywhere, not
@@ -693,8 +704,20 @@ only after a union member store. A character-typed read of a
 pointer-fragment byte whose object is dead yields an unspecified byte.
 That is C17's answer: 6.2.4p2 makes the pointer value indeterminate, and
 an indeterminate `unsigned char` is unspecified. Today `Mem.intByte`
-treats a dead fragment as indeterminate. That way two reads with no write between them agree (6.2.6.1p7
-makes the bytes unspecified at the store, not afresh at each read).
+treats a dead fragment as indeterminate.
+
+The byte must also be stable across the lifetime boundary. A fragment
+that `memcpy` copied into an `unsigned char` array while the pointer was
+live is an independent byte copy. C17 does not change its values when
+the pointee dies, so a read before and a read after must agree. The
+proposed reading is that a character read of a fragment byte, live or
+dead, yields that byte of the pointer's address under the run's
+placement. The placement covers every block ever allocated, dead ones
+included (`Mem.constraints`). That byte is one of the unspecified values
+C17 allows for the indeterminate pointer's representation, and it is
+the value of the copied bytes. It is the same before and after death,
+and it is what GCC's memory holds. This refinement of the
+"unspecified byte" wording is awaiting the coordinator's ruling.
 
 Its tests are:
 
@@ -716,7 +739,9 @@ Its tests are:
   character member. After `x` dies, a character read of the remaining
   bytes is defined, and yields unspecified bytes;
 * plain `char` reads of a stored pointer's bytes after its object dies,
-  which are defined, and yield unspecified bytes. With it, σ_gcc's "kept"
+  which are defined, and yield unspecified bytes;
+* an `unsigned char` copy of a live pointer (by `memcpy`), read before
+  and after the pointee dies, with no write between: the reads agree. With it, σ_gcc's "kept"
 outcome for `padding.member` and `padding.memberEnclosing` reads as an
 unspecified value, which C17 allows. The fix comes before PR 3, whose
 sound-half proof for σ_gcc needs it.
@@ -781,7 +806,12 @@ to keep.
    before the right operand. Without it, a σ_gcc that permitted every
    outcome would pass. The relation tests also check that
    `C17.order.store` rejects splitting a read-modify-write around a
-   sibling call (`x++ + f()`). These tests are the mutation targets of the new trusted
+   sibling call (`x++ + f()`). Each field's `C17.f` also gets a direct
+   negative test, an outcome C17 excludes, so that an over-permissive
+   trusted relation is caught. For example, `C17.atomic.weakCas` rejects
+   success for unequal representations, which the PR 4 fixtures cannot
+   detect because `AtomicStep.casOk` requires equality on its own.
+   These tests are the mutation targets of the new trusted
    definitions.
 4. **TRUSTED: the semantics at σ** (waits for Kim). It does the
    following:
@@ -824,7 +854,10 @@ to keep.
      and still performs the operation;
    * makes the change to `Correctness.lean` in section 6 and adds
      `GccChoiceStatement`;
-   * regenerates the statement-dependency goldens.
+   * regenerates the statement-dependency goldens and updates the
+     trusted-base documentation in the same PR (docs/design/HYGIENE.md),
+     since `Allowed`, `Choice.gcc` and the choice-dependent rules enter
+     the tracked closure.
 
    The two-way equivalence with a test-only copy of today's relations
    (section 5) is the check that the refactor preserves behaviour. The
@@ -873,10 +906,8 @@ to keep.
   statics, is a σ field (an unspecified value) or a case where the
   semantics is more defined than C17 (section 2). The unnamed bit-field
   case, which 6.7.9p9 makes indeterminate, is the latter.
-* Whether the value of a volatile assignment expression (the stored
-  value, not reread: a model choice in *Volatile read-modify-write*) is
-  a σ field under 6.5.16p3, or implementation-defined under 6.7.3p7
-  (what constitutes a volatile access), which belongs to the `Target`.
+* What constitutes a volatile access (6.7.3p7, implementation-defined)
+  belongs to the `Target`, separately from the `vol.assignReread` field.
 * Whether bit-field storage-unit alignment (6.7.2.1p11, unspecified)
   belongs in σ. Layouts come from the frontend's elaborated AST for its
   `Target`, so a σ field there would have to agree with the frontend's
