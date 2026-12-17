@@ -449,6 +449,18 @@ def check_checkout(name, d, rev, url, at_pin=True):
         problems.append(f"{name}: git ls-files --ignored failed in the checkout")
     elif lean:
         problems.append(f"{name}: the checkout has ignored Lean files outside .lake ({len(lean)}, first: {lean[0].decode(errors='replace')!r})")
+    # Links outside .git and .lake: tracked ones are refused above and
+    # untracked ones below, but git does not list what an ignored
+    # directory holds, and Lake's module globs follow links.
+    link = None
+    for top, dirs, files in os.walk(d):
+        if top == d:
+            dirs[:] = [x for x in dirs if x not in (".git", ".lake")]
+        link = next((os.path.join(top, x) for x in dirs + files if os.path.islink(os.path.join(top, x))), None)
+        if link:
+            break
+    if link:
+        problems.append(f"{name}: the checkout has a symlink, {os.path.relpath(link, d)!r}, whose target git does not pin")
     # Untracked files, filtered by the checkout's .gitignore files only.
     rc, out = git(d, "ls-files", "--others", "-z", "--exclude-per-directory=.gitignore", raw=True)
     others = [x for x in out.split(b"\0") if x]
@@ -471,6 +483,7 @@ def check(root, checkouts=True, tests_dir=False):
     if tests_dir and (pkgs_dir.startswith("/") or [c for c in pkgs_dir.split("/") if c not in ("", ".")] != [".lake", "packages"]):
         problems.append(f"the packagesDir is {pkgs_dir!r}: the tests read the dependencies from .lake/packages")
     by_name = {}
+    dirs_seen = set()
     # In a git checkout, the lockfile must be the committed one: a build
     # could otherwise have resolved a fresh manifest.
     rc, top = git(root, "rev-parse", "--show-toplevel")
@@ -510,6 +523,10 @@ def check(root, checkouts=True, tests_dir=False):
         if not name or "/" in name or "\\" in name or name in (".", ".."):
             problems.append(f"{p['name']!r}: a package name this check cannot map to a directory")
             continue
+        if name in dirs_seen:
+            problems.append(f"{p['name']!r}: lake-manifest.json gives another package the same directory, {name}")
+            continue
+        dirs_seen.add(name)
         url = p.get("url")
         if p.get("type") != "git" or not isinstance(url, str) \
                 or not re.fullmatch(r"https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+?(\.git)?/?", url):
@@ -567,7 +584,7 @@ def check(root, checkouts=True, tests_dir=False):
                     if rc != 0:
                         problems.append(f"{name}: git init failed, so the URL a fresh checkout fetches from is unknown")
                         continue
-                    problems += rewrite_problems(name, fresh, url) + promisor_problems(name, fresh)
+                    problems += rewrite_problems(name, fresh, url) + promisor_problems(name, fresh) + replace_problems(name, fresh)
                     # Git resolves a relative template directory from where
                     # it runs init: the package directory, for Lake.
                     rc, tdir = git(fresh, "config", "--path", "--get", "init.templateDir")
@@ -1051,6 +1068,15 @@ def selftest_cases():
         finally:
             for k in ("GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0"):
                 del os.environ[k]
+        os.makedirs(os.path.join(tmpl, "info"))
+        with open(os.path.join(tmpl, "info", "grafts"), "w") as fh:
+            fh.write(new + "\n")
+        os.remove(os.path.join(tmpl, "config"))
+        os.environ["GIT_TEMPLATE_DIR"] = tmpl
+        try:
+            expect_source_only("refuses grafts a fresh checkout gets from its template", "info/grafts")
+        finally:
+            del os.environ["GIT_TEMPLATE_DIR"]
         os.environ["GIT_TEMPLATE_DIR"] = "template"
         try:
             expect_source_only("refuses a relative GIT_TEMPLATE_DIR", "is relative")
@@ -1071,8 +1097,11 @@ def selftest_cases():
         # The workspace's own configuration is not a new checkout's.
         subprocess.run(["git", "-C", root, "init", "-q"], check=True, env=env)
         subprocess.run(["git", "-C", root, "config", "url./var/tmp/mirror/.insteadOf", "https://github.com/t/"], check=True, env=env)
+        write(new)
+        subprocess.run(["git", "-C", root, "add", "lake-manifest.json"], check=True, env=env)
+        subprocess.run(["git", "-C", root, "commit", "-qm", "lock"], check=True, env=env)
         got = check(root, checkouts=False)
-        ok = not any("git rewrites" in x for x in got)
+        ok = got == []
         print(f"{'PASS' if ok else 'FAIL'} dep-pins selftest: --source-only ignores the workspace's local rewrite for a fresh checkout" + ("" if ok else f" (got {got})"))
         fails += not ok
         subprocess.run(["rm", "-rf", os.path.join(root, ".git")], check=True)
@@ -1207,6 +1236,19 @@ def selftest_cases():
         with open(os.path.join(pkg, ".lake", "out", "Out.lean"), "w") as fh:
             fh.write("-- build output\n")
         expect("an ignored Lean file under .lake passes", root, None)
+        os.makedirs(os.path.join(root, "extra"))
+        with open(os.path.join(root, "extra", "Extra.lean"), "w") as fh:
+            fh.write("def extra := 1\n")
+        os.symlink(os.path.join(root, "extra"), os.path.join(pkg, "Deep", "__pycache__", "more"))
+        expect("a link in an ignored directory fails", root, "the checkout has a symlink, 'Deep/__pycache__/more'")
+        got = check(root, checkouts=False)
+        ok = any("has a symlink" in x for x in got)
+        print(f"{'PASS' if ok else 'FAIL'} dep-pins selftest: --source-only refuses a cached checkout's link in an ignored directory" + ("" if ok else f" (got {got})"))
+        fails += not ok
+        os.remove(os.path.join(pkg, "Deep", "__pycache__", "more"))
+        os.symlink(os.path.join(root, "extra"), os.path.join(pkg, ".lake", "out", "more"))
+        expect("a link under .lake passes", root, None)
+        subprocess.run(["rm", "-rf", os.path.join(root, "extra")], check=True)
         subprocess.run(["rm", "-rf", os.path.join(pkg, ".lake", "out")], check=True)
         g("reset", "-q", "--hard", new)
         subprocess.run(["rm", "-rf", os.path.join(pkg, "Deep")], check=True)
@@ -1282,6 +1324,16 @@ def selftest_cases():
         with open(os.path.join(root, "lakefile.toml"), "w") as fh:
             fh.write(f'name = "t"\n\n[[require]]\nname = "«A-B».Dep"\ngit = "{gh}"\nrev = "{new}"\n')
         expect("a quoted name component maps to Lake's directory", root, None)
+        two = dict(m, packages=[dict(m["packages"][0], name="«A.B»"),
+                                dict(m["packages"][0], name="A.B", rev=old, inputRev=old, inherited=True)])
+        with open(os.path.join(root, "lake-manifest.json"), "w") as fh:
+            json.dump(two, fh)
+        got = check(root, checkouts=False)
+        ok = any("the same directory, A.B" in x for x in got)
+        print(f"{'PASS' if ok else 'FAIL'} dep-pins selftest: --source-only refuses two packages with one directory («A.B», A.B)" + ("" if ok else f" (got {got})"))
+        fails += not ok
+        with open(os.path.join(root, "lake-manifest.json"), "w") as fh:
+            json.dump(m, fh)
         with open(os.path.join(root, "lakefile.toml"), "w") as fh:
             fh.write(f'name = "t"\n\n[[require]]\nname = "A-B.Dep"\ngit = "{gh}"\nrev = "{new}"\n')
         expect("a requirement A-B.Dep (one component) does not match «A-B».Dep", root,
