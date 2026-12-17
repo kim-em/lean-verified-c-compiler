@@ -9,7 +9,7 @@ import VerifiedCC.Proof.Lower.ExprOverflow
 
 `StepParts.copy : HeadSteps CopyHead`, as `copy_heads`. The operands'
 code has run (`CopyHead.start`): C catches up on the operands
-(`MArgs.catchUp`). If the first two are not pointers, `Red.memcpy` has
+(`MArgsAt.catchUp`). If the first two are not pointers, `Red.memcpy` has
 no rule and C goes wrong. Otherwise the lowered `copy` of the constant
 size `v` is C's `Red.memcpy` (`InstrStep.copy`, more than 0 bytes) or
 `Red.memcpyZero` (`InstrStep.copyZero`), on the same conditions; operands
@@ -91,8 +91,8 @@ theorem copy_start {nm : String} {fe : Bool} {d s k : Ast.Expr} {ty : QualType} 
       (.instr (.copy pd ps (BitVec.ofInt 64 v).toNat)) [] (some ⟨.ptr, pd⟩) n₁ := by
   have hA := henv.atom
   obtain ⟨-, h0, h1⟩ := memcpyLen_spec hv
-  obtain ⟨hn₁, -, hrv⟩ := MArgs.bounds hargs
-  rcases MArgs.catchUp hA hargs rfl (fun k hk => gr_kid hg hk) (fun k hk => tr_kid ht hk)
+  obtain ⟨hn₁, -, hrv⟩ := MArgsAt.bounds hargs
+  rcases MArgsAt.catchUp hA hargs rfl (fun k hk => gr_kid hg hk) (fun k hk => tr_kid ht hk)
     (.builtin .memcpy ⟨[d, s, k]⟩ nm fe) ty [] with hw | ⟨ks', ws, fps, hst, hvo, hpw, -⟩
   · simp only [List.nil_append] at hw
     exact ⟨fun _ _ _ _ => .inl hw, fun _ => hw⟩

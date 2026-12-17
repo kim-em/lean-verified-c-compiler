@@ -365,6 +365,14 @@ theorem call_add_silent (m : Mem) (hm : InitMem L2 m) (E : EnvSpec) (a : Act) (c
       match i, hi with
       | 0, hi | 1, hi | 2, hi => cases hi; cases hp' <;> cases hv
   case asmEnter => simp_all [RExpr.done]
+  case atomicVol =>
+    have hv := ‹AtomicVolStep _ _ _ _ _ _ _›
+    cases ‹PlugRet _ _ _ _› with
+    | here => cases hv
+    | kid hi hp' =>
+      rename_i i _ _
+      match i, hi with
+      | 0, hi | 1, hi | 2, hi => cases hi; cases hp' <;> cases hv
   all_goals rfl
 
 /-! ### Memories for the access tests -/

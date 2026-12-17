@@ -54,7 +54,7 @@ def CInt (L : C.Linked) (a : C.Act) (m : C.Mem) (cargs : Array Ast.Expr) (fty : 
     m.blocks b = some blk ∧ blk.alive ∧ blk.kind = .function (some u) sym ∧ L.funDefIn u sym = some (d, body) ∧
     L.CompatTy u a.unit (.function d.type) (.function fty) ∧
     C.ArgsOK L.target (L.CompatTy a.unit u) (!fty.prototyped && body.knr) d.type.variadic (cargs.toList.map (·.ty.ty))
-      (body.params.toList.map (·.incoming.ty)) vs ∧
+      (body.params.toList.map (·.incoming.ty.nonAtomic)) vs ∧
     (∀ v ∈ vs, C.Passable m v) ∧ C.BindParams L (C.Act.start u d body) m body.params.toList vs a'' m'' bs
 
 /-- A call to the environment, as C makes it at the call's node. -/
@@ -147,7 +147,7 @@ theorem lc_of_c (hS : Setting ps us) {a : C.Act} {a' : Lc.Act} {K stk' m₁ m' d
   rcases h with ⟨p, b, blk, u, sym, d, body, a'', m'', bs, rfl, -, hn, hb, hal', hk, hdef, hcomp, hargs, hpass,
     hbind⟩ | ⟨p, b, blk, sym, hu, t, knr, m₂, abis, m₃, rfl, -, hn, hb, hal', hk, hext, hpre, hta, hlen, hx⟩
   · obtain ⟨P, fn, hP, hfi, hf, hok, htf⟩ := def_facts hS hdef
-    rw [hok.variadic] at hargs
+    rw [hok.variadic, hok.incoming_nonAtomic] at hargs
     have hpi := incoming_slice hS hdef
     have hsg := call_sig htf hf hpi hal hft hsig hcomp hargs (by
       simp only [Typed.funTypeOk, Bool.and_eq_true] at hft; simp [hft.1.1.2])
@@ -226,12 +226,12 @@ theorem call_reach (hS : Setting ps us) {i dst f sig args K a' stk' m' e c k a s
       rw [hk] at hk'; cases hk'
       obtain ⟨P, fn₀, hP, hfi₀, hf, hok, htf⟩ := def_facts hS hdef
       rw [hfi] at hfi₀; cases hfi₀
-      rw [hok.variadic] at hargs
+      rw [hok.variadic, hok.incoming_nonAtomic] at hargs
       have hids := entryIds_call habi hfits hok.entry.params hargs (slice_params htf) (incoming_slice hS hdef)
         (params_not_bool htf)
       obtain ⟨a'', hbC, hA', hbody⟩ := actR_entry (us := us) hP hf hok.entry hids (hb.ext m₁.extDefs)
       rw [← hm₁.eq_withExt] at hbC
-      rw [← hok.variadic] at hargs
+      rw [← hok.variadic, ← hok.incoming_nonAtomic] at hargs
       have hstC := C.Step.call hnc (C.CallStep.internal (L := srcL ps) (E := E) (log := log) (c := c) (k := k) (stk := stk) hpe' hvals hncf hn hbk hal' hk hdef
         hok.variadic hcomp hargs hpass (Typed.func_noVolParam htf) hbC) hrmw
       obtain ⟨-, -, -, -, n, hS'⟩ := func_inv hf

@@ -78,6 +78,7 @@ theorem step_convInt {cf fe : Bool} {ck : ConvKind} {e : Ast.Expr} {ty : QualTyp
         rw [convTo_convInt (hT ▸ hs) hnb] at this
         exact TyOK.int this
     | castAgg _ hty' => rw [hty] at hty'; cases hty'
+    | convEnumFlt _ hs => rw [hty, enumFltConvTys_int] at hs; cases hs
 
 /-- An integer conversion with no lowered step: the operand is no
 integer, and C's conversion has no rule either. -/
@@ -98,6 +99,7 @@ theorem step_convInt_stuck {cf fe : Bool} {ck : ConvKind} {e : Ast.Expr} {ty : Q
       obtain ⟨xi, rfl, -, -⟩ := conv_int_inv hck hc
       exact h ⟨_, _, .set (v := .int (convTo w' s' xi)) (by simp [Expr.eval, hx.1, IR.asInt])⟩
     | castAgg _ hty' => rw [hty] at hty'; cases hty'
+    | convEnumFlt _ hs => rw [hty, enumFltConvTys_int] at hs; cases hs
   · exact hw.ctx (isCtx_one _ _)
 
 /-! ### Integer arithmetic -/

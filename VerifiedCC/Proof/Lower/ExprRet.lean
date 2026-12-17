@@ -10,7 +10,7 @@ import VerifiedCC.Proof.Lower.ExprDone
 The step of the target from `return e` once the expression's lowered
 code has run (`FullR.ret` with no code left for the operand match), for
 `StepParts.done`. C catches up on what has no lowered code
-(`MR.catchUp`) and returns the value (`C.Step.retV`), or goes wrong. The
+(`MRAt.catchUp`) and returns the value (`C.Step.retV`), or goes wrong. The
 lowered `ret` returns the same value (`Lc.Step.retSome`, `retNone`), and
 the returns match (`MS.ret`). The returned value has the function's
 lowered result type (`RetVal`): the result's type is that type
@@ -47,7 +47,7 @@ theorem fullRet_step {i S K a' stk' m' e k a stk m l t' P X n r n'} (hS : Settin
     obtain ⟨⟨_, _, ht, _⟩, _⟩ := hinv.typed
     have hA := hx.act.atomR hS.lower
     rw [← hx.ctx] at hA
-    exact MR.catchUp hA hm rfl hg ht
+    exact MRAt.catchUp hA hm rfl hg ht
   generalize hT : (cfg S K).1 = tl at hf
   generalize hB : (cfg S K).2 = B at hf
   cases hf with

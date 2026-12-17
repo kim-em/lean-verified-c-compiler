@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCCSpec.C.Expr
 import VerifiedCCSpec.C.Asm
 import VerifiedCCSpec.C.VolRMW
+import VerifiedCCSpec.C.Atomic
 import VerifiedCCSpec.Sem.Behaviour
 
 /-!
@@ -283,13 +284,6 @@ of the link (the same function, 6.2.2p2). -/
 def Linked.NoreturnFn (L : Linked) (f : FunctionDecl) : Prop :=
   f.noreturn = true ∨ (f.linkage = .external ∧ ∃ d ∈ L.funDecls ⟨none, f.symbol⟩, d.2.noreturn = true)
 
-/-- The local `t` of the activation is a temporary of a GNU range
-designator (`isRangeTempVar`): the steps of an initialiser that name it
-are taken in list order (`Step.initStore`). -/
-def Act.rangeTemp (a : Act) (t : String) : Bool :=
-  match a.localVar t with
-  | some v => isRangeTempVar v
-  | none => false
 /-- Call-stack frames. -/
 inductive Frame where
   /-- A caller of the units, suspended in its full expression `e` (with a
@@ -398,31 +392,6 @@ def VolRedex (T : Target) : RExpr → Prop
   | .op (.assign l _) _ [.loc _ _, .val _ _] => l.ty.quals.volatile = true ∧ (accessOf T l.ty).isSome
   | _ => False
 
-/-- The initialisation step `st` of an object of type `ty` writes a
-subobject with a volatile part (`hasVolatile`); for a string step, also
-one inside a volatile object (`volAbove`), so that a later volatile
-store cannot be made before it although it has no rule
-(`Step.initString`). -/
-def volStep (T : Target) (cs : Array Composite) (ty : QualType) : InitStep → Bool
-  | .store path _ | .zero path => match subobject T cs ty path.toList with
-    | some (_, sty) => hasVolatile sty
-    | none => false
-  | .string path _ _ => match subobject T cs ty path.toList with
-    | some (_, sty) => hasVolatile sty || volAbove cs ty path.toList
-    | none => false
-
-/-- The initialisation step `st` of an object of type `ty` writes
-something volatile (a later volatile step waits for it, `Step.initStore`,
-`Step.initZeroVol`): `volStep`, or a store of a structure or union
-subobject with a volatile part (`VolIn`, which `hasVolatile` does not
-look into) or inside a volatile object (`volAbove`). Such a store has no
-rule (`Step.initAggV`, `Step.initStore`), so a later volatile store
-cannot be made before it either. -/
-def VolWrite (T : Target) (cs : Array Composite) (ty : QualType) (st : InitStep) : Prop :=
-  volStep T cs ty st = true ∨
-    ∃ path e off sty c, st = .store path e ∧ subobject T cs ty path.toList = some (off, sty) ∧
-      sty.ty = .composite c ∧ (VolIn cs sty ∨ volAbove cs ty path.toList = true)
-
 /-- A function some parameter of which is a structure or union with a
 volatile part (`VolIn`, with the table `cs` of its unit): binding it
 would be a whole store accessing its volatile members, which no rule
@@ -524,10 +493,15 @@ two types differ only for a K&R definition, whose arguments are promoted
 prototyped definition the value is already of the declared type, which
 the conversion leaves unchanged. A K&R `float` parameter, whose argument
 is promoted to `double`, is converted relationally instead
-(`BindParams.consFlt`). -/
+(`BindParams.consFlt`). An atomic K&R parameter converts as its
+non-atomic type does (6.2.5p27, 6.5.16.1p2: the right operand of an
+assignment is converted to the type of the left operand after lvalue
+conversion, which drops `_Atomic`): `int f(b) _Atomic _Bool b;` called
+with 2 also holds 1. -/
 def entryVal (T : Target) (inc decl : CType) (v : Val) : Val :=
   match inc, decl, v with
   | .int _, .int k, .int x => .int (convInt T k x)
+  | .int _, .atomic (.int k) _ _, .int x => .int (convInt T k x)
   | _, _, v => v
 
 /-- Allocate the parameters of a function and store the arguments in
@@ -551,7 +525,9 @@ inductive BindParams : Act → Mem → List Param → List Val → Act → Mem �
   6.5.2.2p6, or converted to the `double` of a compatible prototype,
   6.5.2.2p7, 6.7.6.3p15). The argument is converted as if by assignment
   (6.9.1p10, 6.5.16.1p2, 6.3.1.5): any result the C view permits
-  (`FltConv`, rounding to nearest). `cons` stores the unconverted value,
+  (`FltConv`, rounding to nearest), an `_Atomic float` parameter
+  included, which converts as its non-atomic type does (6.5.16.1p2).
+  `cons` stores the unconverted value,
   which a `float` object cannot hold (`Mem.encode`), so it never applies
   to such a parameter. The parameter's `fenvAccess` flag is ignored, as
   for every floating operation: a conversion in the scope of `#pragma
@@ -560,7 +536,7 @@ inductive BindParams : Act → Mem → List Param → List Val → Act → Mem �
   | consFlt {a m p ps v vs n c al m₂ a' m' bs fk₁ fk₂ f₁ f₂ v'} : sizeOf L.target p.var.type.ty = some n →
       accessOf L.target p.var.type = some (c, al) →
       (∃ pl, Mem.Consistent (m.alloc n p.var.align (localKind p.var.type)).1 pl) →
-      p.incoming.ty = .float fk₁ → p.var.type.ty = .float fk₂ → fk₁ ≠ fk₂ →
+      p.incoming.ty.nonAtomic = .float fk₁ → p.var.type.ty.nonAtomic = .float fk₂ → fk₁ ≠ fk₂ →
       fltFmt L.target fk₁ = some f₁ → fltFmt L.target fk₂ = some f₂ → FltConv f₁ f₂ v v' →
       (m.alloc n p.var.align (localKind p.var.type)).1.Initialise c al
         (.blk (m.alloc n p.var.align (localKind p.var.type)).2 0)
@@ -638,15 +614,19 @@ def ExtTypeOK (L : Linked) (u u' : Nat) (fty : FunType) (argTys : List CType) (v
     (knr : Bool) : Prop :=
   L.CompatTy u' u (.function t) (.function fty) ∧
     (t.prototyped = true →
-      ArgsOK L.target (L.CompatTy u u') (!fty.prototyped && knr) t.variadic argTys (t.params.map (·.ty)) vs)
+      ArgsOK L.target (L.CompatTy u u') (!fty.prototyped && knr) t.variadic argTys (t.params.map (·.ty.nonAtomic)) vs)
 
 /-- A return or parameter type `t` of a function definition, read in
 the composite and enumeration tables `cs` and `es`, is complete if it is
-a structure, union or enumerated type (C17 6.9.1p3, 6.7.6.3p4; a pointer
+a structure, union or enumerated type, or an atomic version of one
+(C17 6.9.1p3, 6.7.6.3p4, 6.2.5p27; a pointer
 to an incomplete one is complete, and so is `void` as a result). -/
 def byValComplete (cs : Array Composite) (es : Array EnumInfo) : CType → Bool
   | .composite c => (compSize cs c).isSome
   | .enum e => es[e]?.any (·.complete)
+  -- Atomics: an atomic type is complete when its base is (6.2.5p27: the
+  -- atomic version of an incomplete type is incomplete too).
+  | .atomic b _ _ => byValComplete cs es b
   | _ => true
 
 /-- The call from unit `u` through `fty` of the environment's function
@@ -758,11 +738,11 @@ def VaCallOut (u₀ : Nat) (m : Mem) (args : Array Expr) (fty : FunType) (kids :
     blk.kind = .function (some u) sym ∧ L.funDefIn u sym = some (d, body) ∧ d.type.variadic = true ∧
     L.CompatTy u u₀ (.function d.type) (.function fty) ∧
     ArgsOK L.target (L.CompatTy u₀ u) (!fty.prototyped && body.knr) d.type.variadic (args.toList.map (·.ty.ty))
-      (body.params.toList.map (·.incoming.ty)) vs ∧
+      (body.params.toList.map (·.incoming.ty.nonAtomic)) vs ∧
     (∃ a' m' bs, BindParams L (Act.start u d body) m body.params.toList (vs.take body.params.size) a' m' bs) ∧
     ((∃ x ∈ args.toList, isFltTy x.ty.ty = true) ∨ (∃ q ∈ body.params.toList, isFltTy q.var.type.ty = true) ∨
-      (∃ c, d.type.ret.ty = .composite c) ∨
-      (∀ gp o, vaFixed L.target 0 0 (body.params.toList.map (·.incoming.ty)) = some (gp, o) →
+      (∃ c, d.type.ret.ty.nonAtomic = .composite c) ∨
+      (∀ gp o, vaFixed L.target 0 0 (body.params.toList.map (·.incoming.ty.nonAtomic)) = some (gp, o) →
         vaLayout L.target gp o (vaArgsOf u₀ ((args.toList.map (·.ty.ty)).drop body.params.size)
           (vs.drop body.params.size)) = none) ∨
       L.target.vaList ≠ .sysvX86_64)
@@ -802,7 +782,7 @@ def CallReady (log : List Event) (u₀ : Nat) (m : Mem) (args : Array Expr) (fty
       ∃ u sym d body, blk.kind = .function (some u) sym ∧ L.funDefIn u sym = some (d, body) ∧
         L.CompatTy u u₀ (.function d.type) (.function fty) ∧
         ArgsOK L.target (L.CompatTy u₀ u) (!fty.prototyped && body.knr) d.type.variadic (args.toList.map (·.ty.ty))
-          (body.params.toList.map (·.incoming.ty)) vs)
+          (body.params.toList.map (·.incoming.ty.nonAtomic)) vs)
 
 /-- A call with operands `kids` into a definition of the units with a
 structure or union parameter with a volatile part (`VolAggParams`),
@@ -846,7 +826,7 @@ inductive CallStep (log : List Event) : RExpr → ExprCont → Cont → Act → 
       L.funDefIn u sym = some (d, body) → d.type.variadic = false →
       L.CompatTy u a.unit (.function d.type) (.function fty) →
       ArgsOK L.target (L.CompatTy a.unit u) (!fty.prototyped && body.knr) d.type.variadic (args.toList.map (·.ty.ty))
-        (body.params.toList.map (·.incoming.ty)) vs →
+        (body.params.toList.map (·.incoming.ty.nonAtomic)) vs →
       (∀ v ∈ vs, Passable m v) → hasVolParam body = false →
       BindParams L (Act.start u d body) m body.params.toList vs a' m' bs →
       CallStep log e c k a stk m none (.stmt body.body (.endBlock bs .stop) a' (.internal e' c k a :: stk) m')
@@ -861,7 +841,7 @@ inductive CallStep (log : List Event) : RExpr → ExprCont → Cont → Act → 
       L.funDefIn u sym = some (d, body) → d.type.variadic = false →
       L.CompatTy u a.unit (.function d.type) (.function fty) →
       ArgsOK L.target (L.CompatTy a.unit u) (!fty.prototyped && body.knr) d.type.variadic (args.toList.map (·.ty.ty))
-        (body.params.toList.map (·.incoming.ty)) vs →
+        (body.params.toList.map (·.incoming.ty.nonAtomic)) vs →
       (∀ v ∈ vs, Passable m v) → hasVolParam body = true →
       BindParams L (Act.start u d body) m body.params.toList vs a' m' bs →
       CallStep log e c k a stk m none (.stmt (volEntry body) (.endBlock bs .stop) a' (.internal e' c k a :: stk) m')
@@ -888,13 +868,13 @@ inductive CallStep (log : List Event) : RExpr → ExprCont → Cont → Act → 
       Plug e (.op (.call fn args fty) ty kids) (.hole fps.flatten) e' →
       valsOf kids = some (.ptr p :: vs, fps) → NoConflict fps →
       m.norm p = .blk b 0 → m.blocks b = some blk → blk.alive → blk.kind = .function (some u) sym →
-      L.funDefIn u sym = some (d, body) → d.type.variadic = true → (∀ c, d.type.ret.ty ≠ .composite c) →
+      L.funDefIn u sym = some (d, body) → d.type.variadic = true → (∀ c, d.type.ret.ty.nonAtomic ≠ .composite c) →
       L.CompatTy u a.unit (.function d.type) (.function fty) →
       ArgsOK L.target (L.CompatTy a.unit u) (!fty.prototyped && body.knr) d.type.variadic (args.toList.map (·.ty.ty))
-        (body.params.toList.map (·.incoming.ty)) vs →
+        (body.params.toList.map (·.incoming.ty.nonAtomic)) vs →
       (∀ v ∈ vs, Passable m v) →
       BindParams L (Act.start u d body) m body.params.toList (vs.take body.params.size) a' m' bs →
-      vaFixed L.target 0 0 (body.params.toList.map (·.incoming.ty)) = some (gp, o) →
+      vaFixed L.target 0 0 (body.params.toList.map (·.incoming.ty.nonAtomic)) = some (gp, o) →
       vaLayout L.target gp o
         (vaArgsOf a.unit ((args.toList.map (·.ty.ty)).drop body.params.size) (vs.drop body.params.size)) =
         some (lay, osz) →
@@ -974,11 +954,11 @@ def EnvViolation (log : List Event) (stk : List Frame) (m : Mem) : Event → Pro
       ((∀ f args hist rt e c k a stk', stk ≠ .pending f args hist rt e c k a :: stk') ∨
         ¬ ContractOK E log stk (.extRet r ops) ∨
         ∃ f args hist rt e c k a stk', stk = .pending f args hist rt e c k a :: stk' ∧
-          ¬ ∃ m₂ v, OfAbiRet L (L.comps a.unit) m₁ rt.ty r m₂ v)
+          ¬ ∃ m₂ v, OfAbiRet L (L.comps a.unit) m₁ rt.ty.nonAtomic r m₂ v)
   | .callIn f args ops => m.EnvBadOps E.imageArea ops ∨ ∃ m₁, m.EnvOps E.imageArea ops m₁ ∧
       (¬ ContractOK E log stk (.callIn f args ops) ∨ (¬ ∃ u d body, CallInTarget L m f u d body) ∨
         ∃ u d body, CallInTarget L m f u d body ∧
-          ¬ ArgsReadable L.target (L.comps u) m₁ (body.params.toList.map (·.incoming.ty)) args)
+          ¬ ArgsReadable L.target (L.comps u) m₁ (body.params.toList.map (·.incoming.ty.nonAtomic)) args)
   | ev@(.exit _ ops) | ev@(.abort ops) => m.EnvBadOps E.imageArea ops ∨ ∃ m₁, m.EnvOps E.imageArea ops m₁ ∧ ¬ ContractOK E log stk ev
   | .envStep ops => m.EnvBadOps E.imageArea ops ∨ ∃ m₁, m.EnvOps E.imageArea ops m₁ ∧
       ((∀ f args hist rt e c k a stk', stk ≠ .pending f args hist rt e c k a :: stk') ∨
@@ -1058,6 +1038,22 @@ inductive VolStep : RExpr → Mem → Event → RExpr → Mem → Prop
       VolStep (.op (.assign l r) ty [.loc p f₁, .val v f₂]) m (.vol true (base + off) av)
         (.val v (f₁ ++ f₂ ++ [⟨true, b, off, c.size, false, false, lvRepr l⟩])) m₃
 
+/-- Atomics: an atomic load or store of a volatile object (docs/C-SEMANTICS.md,
+*Atomics*): the atomic access (`AtomicStep`), which is also a volatile
+access, so one step makes both, with the event of `VolStep` (the object's
+address, revealed, and the value read or written as an ABI value). An
+indeterminate value, or a pointer to a dead object, has no ABI value: the
+access is undefined, as for `VolStep`. -/
+inductive AtomicVolStep (a : Act) : RExpr → Mem → Event → RExpr → Mem → Prop
+  | load {obj o ty kids m o' b off sz v r' m₁ base m₂ m₃ av} : obj.ty.quals.volatile = true →
+      AtomicStep ⟨L, a⟩ (.op (.atomicLoad obj o) ty kids) m (.access o' b off sz (some v) none) r' m₁ →
+      m₁.Reveal b m₂ base → VolAbi L.target m₂ obj.ty.ty.nonAtomic v m₃ av →
+      AtomicVolStep a (.op (.atomicLoad obj o) ty kids) m (.vol false (base + off) av) r' m₃
+  | store {obj val o ty kids m o' b off sz v r' m₁ base m₂ m₃ av} : obj.ty.quals.volatile = true →
+      AtomicStep ⟨L, a⟩ (.op (.atomicStore obj val o) ty kids) m (.access o' b off sz none (some v)) r' m₁ →
+      m₁.Reveal b m₂ base → VolAbi L.target m₂ obj.ty.ty.nonAtomic v m₃ av →
+      AtomicVolStep a (.op (.atomicStore obj val o) ty kids) m (.vol true (base + off) av) r' m₃
+
 variable (log : List Event)
 
 /-- Accesses `fp` conflict with those of an operand of an `asm`
@@ -1099,10 +1095,16 @@ inductive Step : State → Option Event → State → Prop
       (∀ x ∈ xs.toList, ∃ lv, a.localVar x = some lv ∧ (objSize L.target (L.comps a.unit) lv.type.ty).isSome) →
       (¬ ∃ a' m' bs, AllocLocals L a m xs.toList a' m' bs) → Step (.stmt (.block xs body) k a stk m) none .wrong
   /-- The initialisation of an automatic object at its declaration (C11
-  6.8p3, 6.7.9): its steps, which initialise disjoint subobjects. The
-  evaluations of an initialiser list are indeterminately sequenced
-  (6.7.9p23), so the steps are taken in any order, each value stored into
-  its own subobject (`initStore`, `initZero`).
+  6.8p3, 6.7.9): its steps, which initialise disjoint subobjects, taken
+  in the order of the frontend's list, the first step first (`initStore`,
+  `initZero`). The initialisation occurs in initialiser list order
+  (6.7.9p19), and the frontend's order is taken as the list's (its steps
+  are in layout order, which differs from the list's only with designators
+  out of order; docs/C-SEMANTICS.md, *Known imprecisions*). Each
+  initialiser is evaluated just before its store: the evaluations, which
+  6.7.9p23 leaves indeterminately sequenced, are made in list order, one
+  of the orders it allows (a refinement, more defined than C17 where
+  another order would be undefined; *Known imprecisions*).
 
   A declaration without an initialiser is an `init` with no steps
   (lean-c-frontend `docs/AST.md`, `Stmt.init`), which C17 6.7.9p10 makes
@@ -1139,68 +1141,57 @@ inductive Step : State → Option Event → State → Prop
         (.stmt .null (.initRest b lv.type steps.toList k) a stk
           (m.update b (Mem.setBytes blk 0 (List.replicate n (.int 0)))))
   | initNil {b ty k a stk m} : Step (.stmt .null (.initRest b ty [] k) a stk m) none (.stmt .null k a stk m)
-  /-- Evaluate any remaining initialiser, then store its value into its
-  subobject. One that writes something volatile (`VolWrite`: its
-  subobject has a volatile part, at any depth) is taken only once the
-  steps before it in the list write nothing volatile:
-  the initialisation occurs in initialiser list order (C11 6.7.9p19), and
-  the writes of volatile subobjects are observable, so they are made in
-  that order. Each initialiser is evaluated just before its store, so
-  this also orders the evaluations of those initialisers (a refinement
-  of 6.7.9p23: their evaluation in list order is one of the orders it
-  allows); the others remain in any order. The steps that name one
-  temporary of a GNU range designator (`Act.rangeTemp`) are taken in
-  list order too: the first assigns the temporary and the later ones read
-  it (lean-c-frontend `docs/AST.md`, *Initialisers*), so none reads it
-  before it is set (GCC evaluates the range's value once, before any of
-  its stores; docs/C-SEMANTICS.md, *Small constructs*). A structure or
+  /-- The first remaining step, a store: evaluate its initialiser, then
+  store the value into its subobject (6.7.9p19: the initialisation occurs
+  in initialiser list order). So the writes of volatile subobjects, which
+  are observable, are made in list order, and the steps that name one
+  temporary of a GNU range designator (`isRangeTempVar`) are taken in
+  order too: the first assigns the temporary and the later ones read it
+  (lean-c-frontend `docs/AST.md`, *Initialisers*), so none reads it before
+  it is set (GCC evaluates the range's value once, before any of its
+  stores; docs/C-SEMANTICS.md, *Small constructs*). A structure or
   union subobject inside a volatile object (`volAbove`: `.inner` of
   `volatile struct Outer o`, whose member types do not carry the
   qualifier) has no rule: its whole store would be volatile accesses,
   which the rules for structure values leave out (`VolIn`,
   `Step.initAggV`). -/
-  | initStore {b ty steps i path e k a stk m off sty} : steps[i]? = some (.store path e) →
+  | initStore {b ty path e rest k a stk m off sty} :
       subobject L.target (L.comps a.unit) ty path.toList = some (off, sty) →
       (∀ c, sty.ty = .composite c → volAbove (L.comps a.unit) ty path.toList = false) →
-      (VolWrite L.target (L.comps a.unit) ty (.store path e) → ∀ st ∈ steps.take i, ¬ VolWrite L.target (L.comps a.unit) ty st) →
-      (∀ st ∈ steps.take i, stepsShareTemp a.rangeTemp (.store path e) st = false) →
-      Step (.stmt .null (.initRest b ty steps k) a stk m) none
-        (.expr (.src e) (.init b off sty) (.initRest b ty (steps.eraseIdx i) k) a stk m)
+      Step (.stmt .null (.initRest b ty (.store path e :: rest) k) a stk m) none
+        (.expr (.src e) (.init b off sty) (.initRest b ty rest k) a stk m)
   /-- Zero initialisation of a subobject (C11 6.7.9p10): every byte
   zero, which is arithmetic zero and, on this target, the null pointer
   (psABI: the null pointer is all zero bits). -/
-  | initZero {b ty steps i path k a stk m off sty n blk} : steps[i]? = some (.zero path) →
+  | initZero {b ty path rest k a stk m off sty n blk} :
       subobject L.target (L.comps a.unit) ty path.toList = some (off, sty) → hasVolatile sty = false →
       objSize L.target (L.comps a.unit) sty.ty = some n → m.blocks b = some blk → blk.alive → off + n ≤ blk.size →
-      Step (.stmt .null (.initRest b ty steps k) a stk m) none
-        (.stmt .null (.initRest b ty (steps.eraseIdx i) k) a stk
+      Step (.stmt .null (.initRest b ty (.zero path :: rest) k) a stk m) none
+        (.stmt .null (.initRest b ty rest k) a stk
           (m.update b (Mem.setBytes blk off (List.replicate n (.int 0)))))
   /-- Zero initialisation of a volatile scalar subobject (an element of a
   volatile array with fewer initialisers): a volatile write of zero, with
-  its event, at the subobject's address (revealed). Like `initStore` of a
-  volatile subobject, only once the steps before it in the list write
-  nothing volatile. A volatile `nullptr_t` subobject has no rule, as its
+  its event, at the subobject's address (revealed), in list order as every
+  step is. A volatile `nullptr_t` subobject has no rule, as its
   explicit initialisation has none (`initNullptr`; *Small constructs*). -/
-  | initZeroVol {b ty steps i path k a stk m off sty n blk m₁ base w} : steps[i]? = some (.zero path) →
+  | initZeroVol {b ty path rest k a stk m off sty n blk m₁ base w} :
       subobject L.target (L.comps a.unit) ty path.toList = some (off, sty) → sty.quals.volatile = true →
-      (∀ st ∈ steps.take i, ¬ VolWrite L.target (L.comps a.unit) ty st) →
       objSize L.target (L.comps a.unit) sty.ty = some n → m.blocks b = some blk → blk.alive → off + n ≤ blk.size →
       (scalarSize L.target sty.ty).map (8 * ·) = some w →
       (m.update b (Mem.setBytes blk off (List.replicate n (.int 0)))).Reveal b m₁ base → sty.ty ≠ .nullptr →
-      Step (.stmt .null (.initRest b ty steps k) a stk m) (some (.vol true (base + off) (.mk w 0)))
-        (.stmt .null (.initRest b ty (steps.eraseIdx i) k) a (recordEv stk (.vol true (base + off) (.mk w 0))) m₁)
+      Step (.stmt .null (.initRest b ty (.zero path :: rest) k) a stk m) (some (.vol true (base + off) (.mk w 0)))
+        (.stmt .null (.initRest b ty rest k) a (recordEv stk (.vol true (base + off) (.mk w 0))) m₁)
   /-- Zero initialisation of an array with volatile parts (`volatile int
   a[2] = {}`): the zero initialisation of each element in turn, in its
   place (6.7.9p10 zeroes each element; each volatile scalar's is then
   its own volatile write, `initZeroVol`, in order). A zero step over a
   structure or union with volatile parts has no rule (no slice construct
   makes one). -/
-  | initZeroSplit {b ty steps i path k a stk m off sty q n} : steps[i]? = some (.zero path) →
+  | initZeroSplit {b ty path rest k a stk m off sty q n} :
       subobject L.target (L.comps a.unit) ty path.toList = some (off, sty) → sty.ty = .array q (.fixed n) →
       hasVolatile sty = true →
-      Step (.stmt .null (.initRest b ty steps k) a stk m) none
-        (.stmt .null (.initRest b ty (steps.take i ++ (List.range n).map (fun j => .zero (path.push (.element j))) ++
-          steps.drop (i + 1)) k) a stk m)
+      Step (.stmt .null (.initRest b ty (.zero path :: rest) k) a stk m) none
+        (.stmt .null (.initRest b ty ((List.range n).map (fun j => .zero (path.push (.element j))) ++ rest) k) a stk m)
   -- String literals (the strings slice).
   /-- An array initialised from a string literal (C11 6.7.9p14 for a
   character array and a character or UTF-8 literal, p15 for an array of
@@ -1220,30 +1211,29 @@ inductive Step : State → Option Event → State → Prop
   order, which this rule does not make; docs/C-SEMANTICS.md, *String
   literals*). The array's element type is an integer type, whose width
   each unit takes. -/
-  | initString {b ty steps i path units count k a stk m off sty q n ek blk} :
-      steps[i]? = some (.string path units count) →
+  | initString {b ty path units count rest k a stk m off sty q n ek blk} :
       subobject L.target (L.comps a.unit) ty path.toList = some (off, sty) → sty.ty = .array q (.fixed n) →
       q.ty = .int ek → hasVolatile sty = false → volAbove (L.comps a.unit) ty path.toList = false →
       count = min n units.size → units.size ≤ n + 1 →
       m.blocks b = some blk → blk.alive → off + n * unitSize L.target ek ≤ blk.size →
-      Step (.stmt .null (.initRest b ty steps k) a stk m) none
-        (.stmt .null (.initRest b ty (steps.eraseIdx i) k) a stk
+      Step (.stmt .null (.initRest b ty (.string path units count :: rest) k) a stk m) none
+        (.stmt .null (.initRest b ty rest k) a stk
           (m.update b (Mem.setBytes blk off (strInitBytes (unitSize L.target ek) units count n))))
   -- Bit-fields (docs/C-SEMANTICS.md, *Bit-fields*).
   /-- The store step of a bit-field member (`bfSubobject`): evaluate its
   initialiser, then write it to the field (`initBFV`). The object may be
   `const`: initialisation is no modification (6.7.3p6). -/
-  | initStoreBF {b ty steps i path e k a stk m off bf} : steps[i]? = some (.store path e) →
+  | initStoreBF {b ty path e rest k a stk m off bf} :
       bfSubobject L.target (L.comps a.unit) ty path.toList = some (off, bf) →
-      Step (.stmt .null (.initRest b ty steps k) a stk m) none
-        (.expr (.src e) (.initBF b off bf (bfFromFloat e)) (.initRest b ty (steps.eraseIdx i) k) a stk m)
+      Step (.stmt .null (.initRest b ty (.store path e :: rest) k) a stk m) none
+        (.expr (.src e) (.initBF b off bf (bfFromFloat e)) (.initRest b ty rest k) a stk m)
   /-- The zero step of a bit-field member (C17 6.7.9p10, p21: a member
   not explicitly initialised): the field becomes zero. -/
-  | initZeroBF {b ty steps i path k a stk m off bf m'} : steps[i]? = some (.zero path) →
+  | initZeroBF {b ty path rest k a stk m off bf m'} :
       bfSubobject L.target (L.comps a.unit) ty path.toList = some (off, bf) → BFInit m b off bf →
       m.BFWrite bf b off 0 m' →
-      Step (.stmt .null (.initRest b ty steps k) a stk m) none
-        (.stmt .null (.initRest b ty (steps.eraseIdx i) k) a stk m')
+      Step (.stmt .null (.initRest b ty (.zero path :: rest) k) a stk m) none
+        (.stmt .null (.initRest b ty rest k) a stk m')
   /-- A bit-field's initialiser, already converted to the field's declared
   type, is written in the field's width (`Mem.BFWrite`, as by
   assignment, `Red.bfAssign`); a floating initialiser (`fl`,
@@ -1366,6 +1356,43 @@ inductive Step : State → Option Event → State → Prop
   byte 2 is undefined). -/
   | volUB {e r r' e' c k a stk m m₁} : Plug e r r' e' → VolRedex L.target r → Mem.RevealMore m m₁ →
       (¬ ∃ ev r'' m', VolStep L r m₁ ev r'' m') → Step (.expr e c k a stk m) none .wrong
+  -- Atomics (docs/C-SEMANTICS.md, *Atomics*; `VerifiedCCSpec/C/Atomic.lean`).
+  /-- An atomic operation (`AtomicStep`), at any evaluable position. With
+  one thread it is silent: its label (`AtomicAcc`: the access with its
+  memory order) is for the concurrency milestone, and is dropped here.
+  Its result fills its place as a call's return does (`PlugRet`, as
+  `retInternal`): the operation is sequenced like a call of the generic
+  function (*Sequencing*), so the first operand of a sequenced operator
+  around it is settled by it, and `i += (i = 1, atomic_load(&x))` is
+  defined. As for a call, not while a read-modify-write in another
+  operand has made its read and not its store (`RExpr.rmwOpen`,
+  `Step.call`; docs/C-SEMANTICS.md, *Deferred stores and early reads*). -/
+  | atomic {e r r' e' c k a stk m m' acc} : ¬ ExprConflict e → PlugRet e r r' e' → ¬ AtomicVolRedex r →
+      AtomicStep ⟨L, a⟩ r m acc r' m' → e.rmwOpen = false → Step (.expr e c k a stk m) none (.expr e' c k a stk m')
+  /-- An atomic load or store of a volatile object (`AtomicVolStep`): the
+  atomic access and its volatile event, in one step, recorded as
+  `Step.vol` records its event; its result fills its place as for
+  `atomic` (`PlugRet`), and not while a read-modify-write is in progress,
+  as for `atomic`. -/
+  | atomicVol {e r r' e' c k a stk m m' ev} : ¬ ExprConflict e → PlugRet e r r' e' → AtomicVolStep L a r m ev r' m' →
+      e.rmwOpen = false → Step (.expr e c k a stk m) (some ev) (.expr e' c k a (recordEv stk ev) m')
+  /-- An atomic operation of the semantics with no step is undefined (the
+  cases of `AtomicStep`: an order the operation does not allow, an
+  access that is undefined, an arithmetic result that is), also once
+  more addresses are revealed (`Mem.RevealMore`, as for `RedUB.placed`:
+  an `_Atomic int` read of a pointer's bytes, then an overflowing `+= 1`,
+  in the executions with that placement). -/
+  | atomicUB {e r r' e' c k a stk m m₁} : Plug e r r' e' → AtomicRedex L.target r → ¬ AtomicVolRedex r →
+      Mem.RevealMore m m₁ → (¬ ∃ acc r'' m', AtomicStep ⟨L, a⟩ r m₁ acc r'' m') → Step (.expr e c k a stk m) none .wrong
+  /-- The same for a volatile atomic load or store (`AtomicVolStep`, as
+  `Step.volUB`). -/
+  | atomicVolUB {e r r' e' c k a stk m m₁} : Plug e r r' e' → AtomicRedex L.target r → AtomicVolRedex r →
+      Mem.RevealMore m m₁ → (¬ ∃ ev r'' m', AtomicVolStep L a r m₁ ev r'' m') → Step (.expr e c k a stk m) none .wrong
+  /-- An atomic operation that may be undefined although it has a step
+  (`AtomicUBSome`: a floating read-modify-write with a result that does
+  not convert back), as `Step.exprUBSome`. -/
+  | atomicUBSome {e r r' e' c k a stk m} : Plug e r r' e' → AtomicUBSome ⟨L, a⟩ r m →
+      Step (.expr e c k a stk m) none .wrong
   /-- A call whose operands are evaluated but which cannot be made is
   undefined: the callee is not a live function (C11 6.5.2.2p1, 6.3.2.3p8),
   its type is not compatible with the function's or the arguments do not
@@ -1445,10 +1472,13 @@ inductive Step : State → Option Event → State → Prop
   /-- The initialisation of a volatile scalar (subobject) is a volatile
   write (docs/C-SEMANTICS.md, *Volatile accesses*): it is stored as
   `initV` stores, then its event has the value as an ABI value
-  (`VolAbi`), at the address of the subobject, revealed. -/
+  (`VolAbi`, of the unqualified type: a `volatile _Atomic int` is written
+  as an `int`; an initialisation is not an atomic operation, a concurrent
+  access to the object being a data race, 7.17.2.1p3), at the address of
+  the subobject, revealed. -/
   | initVol {v fp b off ty k a stk m c al m₁ base m₂ m₃ av} : accessOf L.target ty = some (c, al) →
       ty.quals.volatile = true → m.Initialise c al (.blk b off) v b off m₁ → m₁.Reveal b m₂ base →
-      VolAbi L.target m₂ ty.ty v m₃ av →
+      VolAbi L.target m₂ ty.ty.nonAtomic v m₃ av →
       Step (.expr (.val v fp) (.init b off ty) k a stk m) (some (.vol true (base + off) av))
         (.stmt .null k a (recordEv stk (.vol true (base + off) av)) m₃)
   /-- An initialiser whose value cannot be stored is undefined (the
@@ -1461,7 +1491,7 @@ inductive Step : State → Option Event → State → Prop
   undefined, as storing it by assignment is (`VolStep.store`). -/
   | initVolUB {v fp b off ty k a stk m c al} : accessOf L.target ty = some (c, al) → ty.quals.volatile = true →
       (¬ ∃ m₁ base m₂ m₃ av, m.Initialise c al (.blk b off) v b off m₁ ∧ m₁.Reveal b m₂ base ∧
-        VolAbi L.target m₂ ty.ty v m₃ av) →
+        VolAbi L.target m₂ ty.ty.nonAtomic v m₃ av) →
       Step (.expr (.val v fp) (.init b off ty) k a stk m) none .wrong
   -- Structures and unions as values (milestone 4, the ABI step).
   /-- The initialisation of a structure or union (sub)object by a value
@@ -1511,7 +1541,7 @@ inductive Step : State → Option Event → State → Prop
   the activation's objects are alive, then they die, and what the
   environment can reach is shared (the spike's `retTop` and `retOut`). -/
   | retOut {v k a stk m m₁ r m₃} : (∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk') →
-      ToAbiRet L (L.comps a.unit) m a.fn.type.ret.ty v m₁ r → (m₁.freeAll k.scopes).ExposeClosure [v] m₃ →
+      ToAbiRet L (L.comps a.unit) m a.fn.type.ret.ty.nonAtomic v m₁ r → (m₁.freeAll k.scopes).ExposeClosure [v] m₃ →
       Step (.ret v k a stk m) (some (.retOut r)) (.wait (recordEv stk (.retOut r)) m₃)
   /-- Returning an indeterminate value to the environment is undefined
   (explicit restriction), whatever its type. Returning any other
@@ -1519,7 +1549,7 @@ inductive Step : State → Option Event → State → Prop
   `callUB`). -/
   | retOutUB {v k a stk m} : (∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk') →
       (noAbiTy L.target a.fn.type.ret.ty = false ∨ ¬ Passable m v) → AggsLaidOut L.target (L.comps a.unit) [a.fn.type.ret.ty] →
-      (¬ ∃ m₁ r, ToAbiRet L (L.comps a.unit) m a.fn.type.ret.ty v m₁ r) → Step (.ret v k a stk m) none .wrong
+      (¬ ∃ m₁ r, ToAbiRet L (L.comps a.unit) m a.fn.type.ret.ty.nonAtomic v m₁ r) → Step (.ret v k a stk m) none .wrong
   -- The environment.
   /-- The innermost external call returns, after the environment's
   operations, as its contract allows. The call's operands are settled,
@@ -1527,13 +1557,13 @@ inductive Step : State → Option Event → State → Prop
   evaluated after (`PlugRet`), as for `retInternal`. -/
   | extRet {f args hist rt e c k a stk m r ops m₁ m₂ v fp e'} :
       (E.contract f).allowed log args hist (.extRet r ops) → m.EnvOps E.imageArea ops m₁ →
-      OfAbiRet L (L.comps a.unit) m₁ rt.ty r m₂ v → PlugRet e (.hole fp) (.val v fp.settleCall) e' →
+      OfAbiRet L (L.comps a.unit) m₁ rt.ty.nonAtomic r m₂ v → PlugRet e (.hole fp) (.val v fp.settleCall) e' →
       Step (.wait (.pending f args hist rt e c k a :: stk) m) (some (.extRet r ops)) (.expr e' c k a stk m₂)
   /-- The environment calls a function shared with it, at the top level
   or as a callback during an external call. -/
   | callIn {stk m f args ops u d body m₁ m₂ vs a' m₃ bs} : ContractOK E log stk (.callIn f args ops) →
       CallInTarget L m f u d body → m.EnvOps E.imageArea ops m₁ →
-      OfAbiList L.target (L.comps u) m₁ (body.params.toList.map (·.incoming.ty)) args m₂ vs →
+      OfAbiList L.target (L.comps u) m₁ (body.params.toList.map (·.incoming.ty.nonAtomic)) args m₂ vs →
       hasVolParam body = false → BindParams L (Act.start u d body) m₂ body.params.toList vs a' m₃ bs →
       Step (.wait stk m) (some (.callIn f args ops))
         (.stmt body.body (.endBlock bs .stop) a' (recordEv stk (.callIn f args ops)) m₃)
@@ -1541,7 +1571,7 @@ inductive Step : State → Option Event → State → Prop
   writes them (`volEntry`, as `CallStep.internalVol`). -/
   | callInVol {stk m f args ops u d body m₁ m₂ vs a' m₃ bs} : ContractOK E log stk (.callIn f args ops) →
       CallInTarget L m f u d body → m.EnvOps E.imageArea ops m₁ →
-      OfAbiList L.target (L.comps u) m₁ (body.params.toList.map (·.incoming.ty)) args m₂ vs →
+      OfAbiList L.target (L.comps u) m₁ (body.params.toList.map (·.incoming.ty.nonAtomic)) args m₂ vs →
       hasVolParam body = true → BindParams L (Act.start u d body) m₂ body.params.toList vs a' m₃ bs →
       Step (.wait stk m) (some (.callIn f args ops))
         (.stmt (volEntry body) (.endBlock bs .stop) a' (recordEv stk (.callIn f args ops)) m₃)
@@ -1552,7 +1582,7 @@ inductive Step : State → Option Event → State → Prop
   prefix that a source execution reaching undefined behaviour has). -/
   | callInUB {stk m f args ops u d body m₁ m₂ vs} : ContractOK E log stk (.callIn f args ops) →
       CallInTarget L m f u d body → m.EnvOps E.imageArea ops m₁ →
-      OfAbiList L.target (L.comps u) m₁ (body.params.toList.map (·.incoming.ty)) args m₂ vs →
+      OfAbiList L.target (L.comps u) m₁ (body.params.toList.map (·.incoming.ty.nonAtomic)) args m₂ vs →
       AggsLaidOut L.target (L.comps u) (body.params.toList.map (·.incoming.ty)) →
       ¬ VolAggParams (L.comps u) body →
       (¬ ∃ a' m₃ bs, BindParams L (Act.start u d body) m₂ body.params.toList vs a' m₃ bs) →
@@ -1894,7 +1924,7 @@ inductive Step : State → Option Event → State → Prop
   return that is none of these is the environment's violation
   (`envBad`), not the program's undefined behaviour. -/
   | extRetNoreturnUB {f args hist rt e c k a stk m r ops m₁ m₂ v} :
-      (E.contract f).allowed log args hist (.extRet r ops) → m.EnvOps E.imageArea ops m₁ → OfAbiRet L (L.comps a.unit) m₁ rt.ty r m₂ v →
+      (E.contract f).allowed log args hist (.extRet r ops) → m.EnvOps E.imageArea ops m₁ → OfAbiRet L (L.comps a.unit) m₁ rt.ty.nonAtomic r m₂ v →
       (∃ d ∈ L.funDecls ⟨none, f⟩, d.2.noreturn = true) →
       Step (.wait (.pending f args hist rt e c k a :: stk) m) (some (.extRet r ops)) .wrong
 

@@ -124,6 +124,7 @@ theorem objPos_red {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') (
   | compoundHeld _ _ _ hb _ ih => exact ih (objPos_setBytes hp hb _ _)
   | load _ _ hl => exact objPos_load hl hp
   | conv hc => exact objPos_conv hc hp
+  | convEnumFlt _ _ hc => exact objPos_conv hc hp
   | ptrRel _ _ hs => exact objPos_sameObj hs hp
   | ptrAdd => exact objPos_commitAdd hp _ _
   | member => exact objPos_commitAdd hp _ _
@@ -139,11 +140,11 @@ theorem objPos_red {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') (
   | ptrIncDec _ _ hl _ hs _ => exact objPos_store hs (objPos_commitAdd (objPos_load hl hp) _ _)
   | litStartAgg _ _ _ _ _ _ hb => exact objPos_setBytes hp hb _ _
   | litZero _ _ _ _ _ _ hb => exact objPos_setBytes hp hb _ _
-  | litZeroSplit _ _ _ _ _ _ hb => exact objPos_setBytes hp hb _ _
+  | litZeroAgg _ _ _ _ _ _ hb => exact objPos_setBytes hp hb _ _
   | litString _ _ _ _ _ _ _ _ _ hb => exact objPos_setBytes hp hb _ _
-  | litStore _ _ _ _ _ hi => exact objPos_initialise hi hp
-  | litStoreBF _ _ _ _ _ hw => exact objPos_bfWrite hw hp
-  | litBFIndet _ _ _ _ _ _ hw => exact objPos_bfWrite hw hp
+  | litStore _ _ _ _ _ _ hi => exact objPos_initialise hi hp
+  | litStoreBF _ _ _ _ _ _ hw => exact objPos_bfWrite hw hp
+  | litBFIndet _ _ _ _ _ _ _ hw => exact objPos_bfWrite hw hp
   | litZeroBF _ _ _ _ _ hw => exact objPos_bfWrite hw hp
   | vaStart => exact objPos_of_blocks rfl (objPos_setAt (objPos_commit hp _ _) _ _ _)
   | vaEnd => exact objPos_of_blocks rfl (objPos_setAt (objPos_commit hp _ _) _ _ _)
@@ -210,12 +211,12 @@ theorem objPos_step (hO : ObjsPos ps)
   cases h with
   | nullEnd => cases hm'; exact objPos_freeAll _ (hp _ rfl)
   | block hal => cases hm'; exact objPos_allocLocals hal (hO.locals hinv.acts.1) (hp _ rfl)
-  | initZero _ _ _ _ hb => cases hm'; exact objPos_setBytes (hp _ rfl) hb _ _
-  | initString _ _ _ _ _ _ _ _ hb => cases hm'; exact objPos_setBytes (hp _ rfl) hb _ _
-  | initZeroBF _ _ _ hw => cases hm'; exact objPos_bfWrite hw (hp _ rfl)
+  | initZero _ _ _ hb => cases hm'; exact objPos_setBytes (hp _ rfl) hb _ _
+  | initString _ _ _ _ _ _ _ hb => cases hm'; exact objPos_setBytes (hp _ rfl) hb _ _
+  | initZeroBF _ _ hw => cases hm'; exact objPos_bfWrite hw (hp _ rfl)
   | initBFV _ _ hw => cases hm'; exact objPos_bfWrite hw (hp _ rfl)
   | initBFIndet _ _ _ hw => cases hm'; exact objPos_bfWrite hw (hp _ rfl)
-  | initZeroVol _ _ _ _ _ hb _ _ _ hr => cases hm'; exact objPos_reveal hr (objPos_setBytes (hp _ rfl) hb _ _)
+  | initZeroVol _ _ _ hb _ _ _ hr => cases hm'; exact objPos_reveal hr (objPos_setBytes (hp _ rfl) hb _ _)
   | initAgg _ _ _ _ _ hb => cases hm'; exact objPos_setBytes (hp _ rfl) hb _ _
   | breakS => cases hm'; exact objPos_freeAll _ (hp _ rfl)
   | continueS => cases hm'; exact objPos_freeAll _ (hp _ rfl)
@@ -228,6 +229,13 @@ theorem objPos_step (hO : ObjsPos ps)
     -- Nor a volatile read-modify-write (`GR.not_volRMW`).
     obtain ⟨-, -, -, -, -, he, -⟩ := hinv.sinv
     exact ((Progress.plug_GR hpl.plug he).1.not_volRMW hv).elim
+  | atomic _ hpl _ ha =>
+    -- No atomic operation in the slice (`GR.not_atomicStep`).
+    obtain ⟨-, -, -, -, -, he, -⟩ := hinv.sinv
+    exact ((Progress.plug_GR hpl.plug.choose_spec.1 he).1.not_atomicStep ha).elim
+  | atomicVol _ hpl hv =>
+    obtain ⟨-, -, -, -, -, he, -⟩ := hinv.sinv
+    exact ((Progress.plug_GR hpl.plug.choose_spec.1 he).1.not_atomicVolStep hv).elim
   | call _ hc =>
     cases hc with
     | internal _ _ _ _ _ _ _ hdef _ _ _ _ _ hb | internalVol _ _ _ _ _ _ _ hdef _ _ _ _ _ hb =>

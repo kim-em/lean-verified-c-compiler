@@ -11,11 +11,11 @@ A *ready* call node is a call whose operands are all evaluated
 (`ReadyCall`): C may call it next. In a matched operand (`MR`) every node
 has at most one operand that is neither code-less nor unevaluated: an
 operand to the right of one whose code has not all run is unevaluated
-(`Seq2`, `MArgs.cons`, the callee before the arguments). Code-less
+(`Seq2`, `MArgsAt.cons`, the callee before the arguments). Code-less
 operands (`MR … []`) and unevaluated ones have no call node, and
 nothing in a matched operand is a call's `hole`. So:
 
-* `MR.good`: a matched operand has no hole (`HF`) and at most one ready
+* `MRAt.good`: a matched operand has no hole (`HF`) and at most one ready
   call node at one position (`UC`); one with no code left has none
   (`Quiet`);
 * `plug_hole`: in a hole-free expression with a node replaced by a hole,
@@ -220,57 +220,58 @@ theorem nil_ne {α : Type} {a : List α} {x : α} (h : a ++ [x] = []) : False :=
 mutual
 /-- **A matched operand has no hole and at most one ready call node**,
 none once its code has all run. -/
-theorem MR.good : ∀ {k n code r n'}, MR X G ρ m k n code r n' → Good k ∧ (code = [] → Quiet k)
+theorem MRAt.good {fl : Bool} : ∀ {k n code r n'}, MRAt X G ρ m fl k n code r n' → Good k ∧ (code = [] → Quiet k)
   | _, _, _, _, _, .src _ => ⟨quiet_src.good, fun _ => quiet_src⟩
   | _, _, _, _, _, .val .. => ⟨quiet_val.good, fun _ => quiet_val⟩
   | _, _, _, _, _, .valSet .. => ⟨quiet_val.good, fun _ => quiet_val⟩
   | _, _, _, _, _, .trap => ⟨⟨hf_op rfl (by simp), uc_op ucl_nil⟩, fun hc => by cases hc⟩
-  | _, _, _, _, _, .load h _ _ => ⟨good_one (ML.good h).1, fun hc => (nil_ne hc).elim⟩
+  | _, _, _, _, _, .load h _ _ => ⟨good_one (MLAt.good h).1, fun hc => (nil_ne hc).elim⟩
   | _, _, _, _, _, .arrayDecay h | _, _, _, _, _, .funDecay h | _, _, _, _, _, .addrOf h =>
-    ⟨good_one (ML.good h).1, fun hc => quiet_one (fun _ _ _ h => by cases h) ((ML.good h).2 hc)⟩
+    ⟨good_one (MLAt.good h).1, fun hc => quiet_one (fun _ _ _ h => by cases h) ((MLAt.good h).2 hc)⟩
   | _, _, _, _, _, .toVoid h | _, _, _, _, _, .nullPtr h _ | _, _, _, _, _, .nullKeep h
   | _, _, _, _, _, .ptrPtr h | _, _, _, _, _, .convPtr _ h _ =>
-    ⟨good_one (MR.good h).1, fun hc => quiet_one (fun _ _ _ h => by cases h) ((MR.good h).2 hc)⟩
+    ⟨good_one (MRAt.good h).1, fun hc => quiet_one (fun _ _ _ h => by cases h) ((MRAt.good h).2 hc)⟩
   | _, _, _, _, _, .ptrToInt h _ | _, _, _, _, _, .intToPtr h | _, _, _, _, _, .convInt _ h _
-  | _, _, _, _, _, .unary h _ | _, _, _, _, _, .builtin h _ => ⟨good_one (MR.good h).1, fun hc => (nil_ne hc).elim⟩
-  | _, _, _, _, _, .logNot h _ => ⟨good_one (MR.good h).1, fun hc => (nil_ne hc).elim⟩
+  | _, _, _, _, _, .unary h _ | _, _, _, _, _, .builtin h _ | _, _, _, _, _, .fltConv _ h _ _ _
+  | _, _, _, _, _, .fneg h _ => ⟨good_one (MRAt.good h).1, fun hc => (nil_ne hc).elim⟩
+  | _, _, _, _, _, .logNot h _ => ⟨good_one (MRAt.good h).1, fun hc => (nil_ne hc).elim⟩
   | _, _, _, _, _, .logNotReady .. => ⟨good_one quiet_val.good, fun hc => by cases hc⟩
-  | _, _, _, _, _, .toBool h _ => ⟨good_one (MR.good h).1, fun hc => (nil_ne hc).elim⟩
+  | _, _, _, _, _, .toBool h _ => ⟨good_one (MRAt.good h).1, fun hc => (nil_ne hc).elim⟩
   | _, _, _, _, _, .toBoolReady .. => ⟨good_one quiet_val.good, fun hc => by cases hc⟩
   | _, _, _, _, _, .arith ha hb hs _ _ | _, _, _, _, _, .cmpPtr ha hb hs | _, _, _, _, _, .cmpInt _ ha hb hs
-  | _, _, _, _, _, .ptrDiff ha hb hs _ =>
-    ⟨good_two (MR.good ha).1 (MR.good hb).1 (seq2_quiet hs (MR.good ha).2), fun hc => (nil_ne hc).elim⟩
+  | _, _, _, _, _, .ptrDiff ha hb hs _ | _, _, _, _, _, .farith ha hb hs _ _ | _, _, _, _, _, .fcmp _ ha hb hs _ =>
+    ⟨good_two (MRAt.good ha).1 (MRAt.good hb).1 (seq2_quiet hs (MRAt.good ha).2), fun hc => (nil_ne hc).elim⟩
   | _, _, _, _, _, .ptrAdd ha hb hs hx _ =>
-    ⟨good_two (MR.good ha).1 (MR.good hb).1 (seq2_quiet hs (MR.good ha).2), fun hc => by
+    ⟨good_two (MRAt.good ha).1 (MRAt.good hb).1 (seq2_quiet hs (MRAt.good ha).2), fun hc => by
       obtain ⟨-, h⟩ := nil_of_append_nil hc
       cases hx <;> cases h⟩
   | _, _, _, _, _, .ptrAddTail _ _ _ ht _ _ _ =>
     ⟨good_two quiet_val.good quiet_val.good (.inl quiet_val), fun hc => by subst hc; cases ht⟩
   | _, _, _, _, _, .logAnd h .. | _, _, _, _, _, .logOr h .. =>
-    ⟨good_one (MR.good h).1, fun hc => (nil_ne hc).elim⟩
+    ⟨good_one (MRAt.good h).1, fun hc => (nil_ne hc).elim⟩
   | _, _, _, _, _, .logAndReady .. | _, _, _, _, _, .logOrReady .. =>
     ⟨good_one quiet_val.good, fun hc => by cases hc⟩
-  | _, _, _, _, _, .logRight _ _ h _ => ⟨good_seqd (MR.good h).1, fun hc => (nil_ne hc).elim⟩
+  | _, _, _, _, _, .logRight _ _ h _ => ⟨good_seqd (MRAt.good h).1, fun hc => (nil_ne hc).elim⟩
   | _, _, _, _, _, .condVoid _ h .. | _, _, _, _, _, .condVal _ h .. =>
-    ⟨good_one (MR.good h).1, fun hc => (nil_ne hc).elim⟩
+    ⟨good_one (MRAt.good h).1, fun hc => (nil_ne hc).elim⟩
   | _, _, _, _, _, .condVoidReady .. | _, _, _, _, _, .condValReady .. =>
     ⟨good_one quiet_val.good, fun hc => by cases hc⟩
-  | _, _, _, _, _, .condVoidRight _ _ _ h => ⟨good_seqd (MR.good h).1, fun hc => quiet_seqd ((MR.good h).2 hc)⟩
-  | _, _, _, _, _, .condValRight _ _ _ _ h => ⟨good_seqd (MR.good h).1, fun hc => (nil_ne hc).elim⟩
+  | _, _, _, _, _, .condVoidRight _ _ _ h => ⟨good_seqd (MRAt.good h).1, fun hc => quiet_seqd ((MRAt.good h).2 hc)⟩
+  | _, _, _, _, _, .condValRight _ _ _ _ h => ⟨good_seqd (MRAt.good h).1, fun hc => (nil_ne hc).elim⟩
   | _, _, _, _, _, .comma h _ =>
-    ⟨good_one (MR.good h).1, fun hc => quiet_one (fun _ _ _ h => by cases h) ((MR.good h).2 (nil_of_append_nil hc).1)⟩
-  | _, _, _, _, _, .commaRight _ h => ⟨good_seqd (MR.good h).1, fun hc => quiet_seqd ((MR.good h).2 hc)⟩
+    ⟨good_one (MRAt.good h).1, fun hc => quiet_one (fun _ _ _ h => by cases h) ((MRAt.good h).2 (nil_of_append_nil hc).1)⟩
+  | _, _, _, _, _, .commaRight _ h => ⟨good_seqd (MRAt.good h).1, fun hc => quiet_seqd ((MRAt.good h).2 hc)⟩
   | _, _, _, _, _, .assign hl _ hr hs _ =>
-    ⟨good_two (ML.good hl).1 (MR.good hr).1 (seq2_quiet hs (ML.good hl).2), fun hc => (nil_ne hc).elim⟩
-  | _, _, _, _, _, .compound hl hr hs .. =>
-    ⟨good_two (ML.good hl).1 (MR.good hr).1 (seq2_quiet hs (ML.good hl).2), fun hc => by simp at hc⟩
+    ⟨good_two (MLAt.good hl).1 (MRAt.good hr).1 (seq2_quiet hs (MLAt.good hl).2), fun hc => (nil_ne hc).elim⟩
+  | _, _, _, _, _, .compound hl hr hs .. | _, _, _, _, _, .fcompound hl hr hs .. =>
+    ⟨good_two (MLAt.good hl).1 (MRAt.good hr).1 (seq2_quiet hs (MLAt.good hl).2), fun hc => by simp at hc⟩
   | _, _, _, _, _, .ptrCompound hl hr hs .. =>
-    ⟨good_two (ML.good hl).1 (MR.good hr).1 (seq2_quiet hs (ML.good hl).2), fun hc => (nil_ne hc).elim⟩
-  | _, _, _, _, _, .incDec hl .. | _, _, _, _, _, .ptrIncDec hl .. =>
-    ⟨good_one (ML.good hl).1, fun hc => by simp at hc⟩
+    ⟨good_two (MLAt.good hl).1 (MRAt.good hr).1 (seq2_quiet hs (MLAt.good hl).2), fun hc => (nil_ne hc).elim⟩
+  | _, _, _, _, _, .incDec hl .. | _, _, _, _, _, .ptrIncDec hl .. | _, _, _, _, _, .fincDec hl .. =>
+    ⟨good_one (MLAt.good hl).1, fun hc => by simp at hc⟩
   | _, _, _, _, _, .callVoid hc ha hq .. | _, _, _, _, _, .callVal hc ha hq .. => by
-    obtain ⟨hgf, hqf⟩ := MCallee.good hc
-    obtain ⟨hhf, hul, hqa⟩ := MArgs.good ha
+    obtain ⟨hgf, hqf⟩ := MCalleeAt.good hc
+    obtain ⟨hhf, hul, hqa⟩ := MArgsAt.good ha
     refine ⟨⟨hf_op (heldRead_none rfl) ?_, uc_op (ucl_cons hgf.2 hul ?_)⟩, fun h => (nil_ne h).elim⟩
     · intro k hk
       rcases List.mem_cons.1 hk with rfl | hk
@@ -281,10 +282,10 @@ theorem MR.good : ∀ {k n code r n'}, MR X G ρ m k n code r n' → Good k ∧ 
       · exact .inr fun k hk => (quiet_isSrc (hq k hk)).2
 
   | _, _, _, _, _, .overflow _ ha .. => by
-    obtain ⟨hhf, hul, -⟩ := MArgs.good ha
+    obtain ⟨hhf, hul, -⟩ := MArgsAt.good ha
     exact ⟨⟨hf_op (heldRead_none rfl) hhf, uc_op hul⟩, fun h => by simp [Overflow.code] at h⟩
   | _, _, _, _, _, .memcpy _ ha => by
-    obtain ⟨hhf, hul, -⟩ := MArgs.good ha
+    obtain ⟨hhf, hul, -⟩ := MArgsAt.good ha
     exact ⟨⟨hf_op (heldRead_none rfl) hhf, uc_op hul⟩, fun h => (nil_ne h).elim⟩
   | _, _, _, _, _, .ovfTail .. => by
     refine ⟨⟨hf_op rfl ?_, uc_op (ucl_cons quiet_val.good.2 (ucl_cons quiet_val.good.2
@@ -294,24 +295,24 @@ theorem MR.good : ∀ {k n code r n'}, MR X G ρ m k n code r n' → Good k ∧ 
     simp only [List.mem_cons, List.not_mem_nil, or_false] at hk
     rcases hk with rfl | rfl | rfl <;> exact quiet_val.1
 
-theorem ML.good : ∀ {k n code p n'}, ML X G ρ m k n code p n' → Good k ∧ (code = [] → Quiet k)
+theorem MLAt.good {fl : Bool} : ∀ {k n code p n'}, MLAt X G ρ m fl k n code p n' → Good k ∧ (code = [] → Quiet k)
   | _, _, _, _, _, .src _ => ⟨quiet_src.good, fun _ => quiet_src⟩
   | _, _, _, _, _, .loc .. => ⟨quiet_loc.good, fun _ => quiet_loc⟩
   | _, _, _, _, _, .deref h =>
-    ⟨good_one (MR.good h).1, fun hc => quiet_one (fun _ _ _ h => by cases h) ((MR.good h).2 hc)⟩
-  | _, _, _, _, _, .member h _ => ⟨good_one (ML.good h).1, fun hc => (nil_ne hc).elim⟩
+    ⟨good_one (MRAt.good h).1, fun hc => quiet_one (fun _ _ _ h => by cases h) ((MRAt.good h).2 hc)⟩
+  | _, _, _, _, _, .member h _ => ⟨good_one (MLAt.good h).1, fun hc => (nil_ne hc).elim⟩
 
-theorem MCallee.good : ∀ {k n code f n'}, MCallee X G ρ m k n code f n' → Good k ∧ (code = [] → Quiet k)
+theorem MCalleeAt.good {fl : Bool} : ∀ {k n code f n'}, MCalleeAt X G ρ m fl k n code f n' → Good k ∧ (code = [] → Quiet k)
   | _, _, _, _, _, .src _ => ⟨quiet_src.good, fun _ => quiet_src⟩
   | _, _, _, _, _, .val .. => ⟨quiet_val.good, fun _ => quiet_val⟩
-  | _, _, _, _, _, .indirect h => MR.good h
+  | _, _, _, _, _, .indirect h => MRAt.good h
 
-theorem MArgs.good : ∀ {ks n code vs n'}, MArgs X G ρ m ks n code vs n' →
+theorem MArgsAt.good {fl : Bool} : ∀ {ks n code vs n'}, MArgsAt X G ρ m fl ks n code vs n' →
     (∀ k ∈ ks, HF k) ∧ UCL ks ∧ (code = [] → ∀ k ∈ ks, Quiet k)
   | _, _, _, _, _, .nil => ⟨by simp, ucl_nil, fun _ => by simp⟩
   | _, _, _, _, _, .cons h hs hq => by
-    obtain ⟨hg, hqk⟩ := MR.good h
-    obtain ⟨hhf, hul, hqa⟩ := MArgs.good hs
+    obtain ⟨hg, hqk⟩ := MRAt.good h
+    obtain ⟨hhf, hul, hqa⟩ := MArgsAt.good hs
     refine ⟨?_, ucl_cons hg.2 hul ?_, fun hc => ?_⟩
     · intro k hk
       rcases List.mem_cons.1 hk with rfl | hk

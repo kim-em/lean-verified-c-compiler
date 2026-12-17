@@ -12,7 +12,7 @@ import VerifiedCC.Proof.Lower.CallCatchUp
 `StepParts.ovf : HeadSteps OvfHead`, as `ovf_heads`.
 
 * At the start (`OvfHead.start`, the operands' code all run): C catches
-  up on the operands (`MArgs.catchUp`). If they are not two integers and
+  up on the operands (`MArgsAt.catchUp`). If they are not two integers and
   a pointer, `Red.overflow` has no rule and C goes wrong. Otherwise the
   node is at its tail with no `set` run, and steps as there.
 * A `set` (`OvfHead.tail`, fewer than `ovfLen o` run: eleven for an
@@ -123,7 +123,7 @@ theorem ovf_tail {nm : String} {fe : Bool} {o : OverflowOp} {args : Array Ast.Ex
                   have := congrArg (fun z : ATemp => z.2.idx) h
                   simp only at this
                   omega }
-        have hm := MR.ovfTail (X := X) (m := m) (ty := ty) (nm := nm) (fe := fe) (f₁ := f₁) (f₂ := f₂) (f₃ := f₃) hk hs hal hot'
+        have hm := MRAt.ovfTail (X := X) (m := m) (ty := ty) (nm := nm) (fe := fe) (f₁ := f₁) (f₂ := f₂) (f₃ := f₃) hk hs hal hot'
         rw [show n₀ + (i + 1) = n₀ + i + 1 by omega] at hm
         exact .inr ⟨_, RStar.toB .refl, by simpa [flatS] using hm⟩
   · -- The store: C's `Red.overflow`.
@@ -218,8 +218,8 @@ theorem ovf_start {nm : String} {fe : Bool} {o : OverflowOp} {a₁ a₂ a₃ : A
         (some ⟨.int .b8 false, .temp ⟨n₁ + es.length - 1⟩⟩) (n₁ + es.length)) ∧
     (CodeStuck G ρ m s → Wrongs L a (.op (.builtin (.overflow o) ⟨[a₁, a₂, a₃]⟩ nm fe) ty ks) m) := by
   have hA := henv.atom
-  obtain ⟨hn₁, -, hrv⟩ := MArgs.bounds hargs
-  rcases MArgs.catchUp hA hargs rfl (fun k hk => gr_kid hg hk) (fun k hk => tr_kid ht hk)
+  obtain ⟨hn₁, -, hrv⟩ := MArgsAt.bounds hargs
+  rcases MArgsAt.catchUp hA hargs rfl (fun k hk => gr_kid hg hk) (fun k hk => tr_kid ht hk)
     (.builtin (.overflow o) ⟨[a₁, a₂, a₃]⟩ _ _) ty [] with hw | ⟨ks', ws, fps, hst, hvo, hpw, -⟩
   · simp only [List.nil_append] at hw
     exact ⟨fun _ _ _ _ => .inl hw, fun _ => hw⟩

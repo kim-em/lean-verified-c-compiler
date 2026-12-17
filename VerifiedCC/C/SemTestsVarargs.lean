@@ -525,11 +525,32 @@ theorem ok_union_ptr (v : Val) :
   refine ⟨unionU false, unionU true, rfl, rfl, rfl, rfl, fun _ => ⟨rfl, rfl, rfl, ?_⟩⟩
   exact ⟨(unionU false).members.toList, .swap _ _ [], rfl, by decide⟩
 
-/-- **Pointers to atomic types:** `(_Atomic int *)0` passed and read as
-`_Atomic int *`: the same type, compatible (`Linked.CompatTy`). -/
+/-- **Pointers to atomic types are compared:** `(_Atomic int *)0` passed
+and read as `_Atomic int *` agrees, as the types are compatible
+(`tyCompatIn`'s atomic case), while read as `int *` it does not (C17
+7.16.1.1p2: `_Atomic int` and `int` are not compatible, 6.2.5p27,
+6.7.3p10), so that read is undefined. -/
 theorem ok_atomic_ptr (v : Val) :
-    VaArgOK L 0 (.pointer (.mk (.atomic (.int .int) 4 4) {} none)) 0 (.pointer (.mk (.atomic (.int .int) 4 4) {} none)) v :=
-  .inl (Linked.compatTy_none (by decide))
+    VaArgOK L 0 (.pointer (.mk (.atomic (.int .int) 4 4) {} none)) 0 (.pointer (.mk (.atomic (.int .int) 4 4) {} none)) v ∧
+      ¬ VaArgOK L 0 (.pointer (.mk (.atomic (.int .int) 4 4) {} none)) 0 (.pointer intTy) v := by
+  refine ⟨.inl (Linked.compatTy_none (by decide)), ?_⟩
+  rintro (h | ⟨_, _, _, h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨_, _, h₁, h₂, h | h⟩)
+  · exact not_compat (fun _ => rfl) h
+  · rcases h with ⟨h, -⟩ | ⟨h, -⟩ <;> cases h
+  · cases h
+  · cases h
+  · cases h₁; cases h₂
+    cases h with
+    | aligned ht ha => rcases ht with h | ⟨_, h⟩ <;> cases h <;> exact ha rfl
+    | pointer h => cases h with
+      | aligned ht _ => rcases ht with h | ⟨_, h⟩ <;> cases h
+      | atomic h => cases h with
+        | aligned ht _ => rcases ht with h | ⟨_, h⟩ <;> cases h
+  · cases h₁; cases h₂
+    cases h with
+    | aligned ht ha => rcases ht with h | ⟨_, h⟩ <;> cases h <;> exact ha rfl
+    | pointer h => cases h with
+      | aligned ht _ => rcases ht with h | ⟨_, h⟩ <;> cases h
 
 /-- `union U { int a; long c; }`: another member name than `unionU`'s. -/
 def unionUC : Composite :=
@@ -686,6 +707,14 @@ theorem ok_aligned_ptr (v : Val) :
 as `double _Complex *`: the same type, compatible (`Linked.CompatTy`). -/
 theorem ok_complex_ptr (v : Val) :
     VaArgOK L 0 (.pointer (.mk (.complex .double) {} none)) 0 (.pointer (.mk (.complex .double) {} none)) v :=
+  .inl (Linked.compatTy_none (by decide))
+
+/-- **And pointers to atomic versions of those:** `(_Atomic(double
+_Complex) *)0` passed and read as itself: the same type, compatible
+(`tyCompatIn` compares atomic types by their bases, 6.2.5p27). -/
+theorem ok_atomic_complex_ptr (v : Val) :
+    VaArgOK L 0 (.pointer (.mk (.atomic (.complex .double) 16 16) {} none)) 0
+      (.pointer (.mk (.atomic (.complex .double) 16 16) {} none)) v :=
   .inl (Linked.compatTy_none (by decide))
 
 /-! ### The macros (`Red.vaStart` ... `Red.vaArgOvf`)
@@ -1513,14 +1542,14 @@ theorem bindParams_act {L' : Linked} {a m ps vs a' m' bs} (h : BindParams L' a m
 every call step into a function body gives the activation a frame
 (`Act.va`) exactly when the definition is variadic (`CallStep.internal`
 and `internalVol` ask a non-variadic one), with `gp_offset` past the
-named parameters' registers (`vaFixed`), `fp_offset` at the end of the
+named parameters' registers (`vaFixed`, of their unqualified types), `fp_offset` at the end of the
 general-purpose registers (no SSE argument yet), and both areas among
 the blocks that end when the function returns. -/
 theorem call_va_frame {L' : Linked} {E : EnvSpec} {log e c k a stk m s bs k' a' stk' m'}
     (h : CallStep L' E log e c k a stk m none (.stmt s (.endBlock bs k') a' stk' m')) :
     (a'.fn.type.variadic = false ∧ a'.va = none) ∨
       (a'.fn.type.variadic = true ∧ ∃ vf, a'.va = some vf ∧
-        vaFixed L'.target 0 0 (a'.body.params.toList.map (·.incoming.ty)) = some (vf.gp, vf.ovfOff) ∧
+        vaFixed L'.target 0 0 (a'.body.params.toList.map (·.incoming.ty.nonAtomic)) = some (vf.gp, vf.ovfOff) ∧
         vf.fp = vaGpEnd ∧
         vf.reg ∈ bs ∧ vf.ovf ∈ bs) := by
   cases h
@@ -1543,7 +1572,7 @@ outside the domain instead, `call_va_struct_ret_out`): every call step
 into a variadic function's body is into one with another result type. -/
 theorem call_va_no_struct_ret {L' : Linked} {E : EnvSpec} {log e c k a stk m s bs k' a' stk' m'}
     (h : CallStep L' E log e c k a stk m none (.stmt s (.endBlock bs k') a' stk' m'))
-    (hv : a'.fn.type.variadic = true) : ∀ c, a'.fn.type.ret.ty ≠ .composite c := by
+    (hv : a'.fn.type.variadic = true) : ∀ c, a'.fn.type.ret.ty.nonAtomic ≠ .composite c := by
   cases h
   case internal =>
     have hb := bindParams_act ‹BindParams _ _ _ _ _ _ _ _›

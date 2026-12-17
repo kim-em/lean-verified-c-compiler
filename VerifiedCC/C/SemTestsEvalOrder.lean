@@ -371,6 +371,18 @@ theorem compound_read_ptr_ints_whole (r : RExpr) (m' : Mem) :
     simp only [heldBytes, Mem.encode] at hh
     split at hh <;> simp_all [List.range, List.range.loop, Mem.getBytes, SemTests.blk0]
 
+/-- **An ambiguous pointer is not read early** (`heldBytes`): the
+identifier of a pointer `Mem.IntToPtr.two` gives, at the boundary of two
+exposed adjacent objects, is reserved only in the load's memory, which
+the early read does not keep, so a conversion in the right operand of
+`p += ((int *)addr - a, 1)` could take the same one and commit it to the
+lower object first. Such a read is made when the compound steps. A
+pointer with a provenance is held. -/
+theorem held_amb_refused (raw : List AByte) (b₁ b₂ : BlockId) (i : Nat) :
+    heldBytes .ptr raw (.ptr (.amb b₁ b₂ i)) = none ∧
+      heldBytes .ptr raw (.ptr (.blk 0 0)) = Mem.encode .ptr (.ptr (.blk 0 0)) :=
+  ⟨rfl, rfl⟩
+
 /-- **A compound literal does not hold the read back**: `g.c += (g.i = 2,
 (int){1})` may read `g.c` before the store to `g.i`, as with `1`; its
 initialisers are looked into (`initEarlyOk`). -/
@@ -618,6 +630,25 @@ theorem order_call_resume (E : EnvSpec) (c : ExprCont) (k : Cont) (stk : List Fr
       (.op plusNode intTy [.val (.int 1) wX, .val v (Footprint.settleCall [])])
       (mXA (Mem.setBytes (xB 7) 0 stXa.bytes)) :=
   ⟨.retInternal hv (.kid (i := 1) rfl .here), by rw [← mXA_update (xB 7) (Mem.setBytes (xB 7) 0 stXa.bytes)]; exact .pendFire rfl rfl⟩
+
+/-- **...also once the pending store is lifted past the `+`**
+(`Red.pendLift`): the call then sits under the pending store, and
+returns through it (`PlugRet.pend`), the store kept, then made by
+`Red.pendFire`. A read of `x` in the callee would see the memory it was
+entered with, `x` still 0 (`order_call_reads_old`). -/
+theorem order_call_resume_lifted (E : EnvSpec) (c : ExprCont) (k : Cont) (stk : List Frame) (a' : Act)
+    (v : Val) (m : Mem) (hv : Passable m v) :
+    Red X (.op plusNode intTy [.pend stXa (.val (.int 1) wX), callE]) (mXA (xB 0))
+      (.pend stXa (.op plusNode intTy [.val (.int 1) wX, callE])) (mXA (xB 0)) ∧
+    Step L2 E log (.ret v .stop a'
+        (.internal (.pend stXa (.op plusNode intTy [.val (.int 1) wX, .hole []])) c k actA :: stk) m) none
+      (.expr (.pend stXa (.op plusNode intTy [.val (.int 1) wX, .val v (Footprint.settleCall [])])) c k actA stk
+        (m.freeAll Cont.stop.scopes)) ∧
+    Red X (.pend stXa (.op plusNode intTy [.val (.int 1) wX, .val v (Footprint.settleCall [])])) (mXA (xB 7))
+      (.op plusNode intTy [.val (.int 1) wX, .val v (Footprint.settleCall [])])
+      (mXA (Mem.setBytes (xB 7) 0 stXa.bytes)) :=
+  ⟨.pendLift (i := 0) rfl rfl, .retInternal hv (.pend (.kid (i := 1) rfl .here)),
+    by rw [← mXA_update (xB 7) (Mem.setBytes (xB 7) 0 stXa.bytes)]; exact .pendFire rfl rfl⟩
 
 /-- **`add` is not entered with `x++`'s store pending** (C17 6.5.2.4p2:
 the increment is a single evaluation with respect to the call, so the
