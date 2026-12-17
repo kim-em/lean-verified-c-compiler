@@ -341,7 +341,7 @@ theorem weak_call_resolved_ub (E : EnvSpec) (c : ExprCont) (k : Cont) (a : Act) 
         (.expr (.op (.call calleeNull #[] voidFty) intTy [.val (.ptr (.addr 0)) []]) c k a stk m) none .wrong := by
   refine ⟨rfl, .deref, .funDecay, .callUB (Plug.here (r' := .val .void [])) ?_ ?_
     ⟨.inl ⟨fun t ht => by simp at ht, ?_, ?_⟩, ?_⟩ ?_
-    (fun ⟨l, s, h⟩ => null_callee_no_call _ _ _ _ _ _ _ _ _ _ h)⟩
+    (fun ⟨l, s, h⟩ => null_callee_no_call _ _ _ _ _ _ _ _ _ _ h) rfl⟩
   · rintro ⟨p, vs, fps, b, blk, hv, -, hn, -⟩
     simp only [valsOf, Option.map, Option.some.injEq, Prod.mk.injEq, List.cons.injEq, Val.ptr.injEq] at hv
     obtain ⟨⟨rfl, -⟩, -⟩ := hv
