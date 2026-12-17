@@ -449,7 +449,7 @@ theorem vol_add_overflow_steps (E : EnvSpec) (log : List Event) (a : Act) (k : C
       | exact absurd ‹(lv vintTy).ty.quals.volatile = false› (by decide)
       | exact absurd (List.mem_of_getElem? ‹_ = some (RExpr.pend _ _)›) (by simp)
       | (simp_all [RExpr.done]; done)
-      | (rename_i hin _; cases hin <;> exact absurd ‹(lv vintTy).ty.quals.volatile = false› (by decide))
+      | (cases ‹Red _ (.op _ _ _) _ (.val _ _) _› <;> exact absurd ‹(lv vintTy).ty.quals.volatile = false› (by decide))
   | exprUB hp hin =>
     rcases plug_vadd hp with rfl | ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩
     · exact absurd hin.2.1 (by decide)

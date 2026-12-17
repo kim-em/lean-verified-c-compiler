@@ -3819,7 +3819,8 @@ was run once (`scripts/mutation_check.py`) and killed by the named test.
 | `eo-pendfire-dead` | C/Expr | Red.pendFire: a pending store is made into a dead object | C/SemTestsEvalOrder `pend_fire_dead_ub` | not measured |
 | `eo-pendlift-conv` | C/EvalOrder | liftThrough: a pending store is not lifted out of a conversion's operand, so a load waits for it | C/SemTestsEvalOrder `pend_lift_load` | not measured |
 | `eo-pendliftseqd-comma` | C/EvalOrder | liftSeqd: a pending store is not lifted out of the comma's last operand | C/SemTestsEvalOrder `pend_lift_seqd` | not measured |
-| `eo-compoundread-call` | C/Expr | Red.compoundRead: a compound assignment may read its left operand before a call in its right operand | C/SemTestsEvalOrder `compound_read_call_refused` | not measured |
+| `eo-compoundread-call` | C/Expr | Red.compoundRead: a compound assignment may read its left operand before a call in its right operand | C/SemTestsCompoundCall `popcount_after_seq_no_unmarked_step` | not measured |
+| `eo-callfree-src` | C/Expr | RExpr.callFree: an unevaluated operand counts as call-free, so a compound may read before a call in it | C/SemTestsEvalOrder `compound_read_call_refused` | not measured |
 | `eo-compoundheld-mem` | C/Expr | Red.compoundHeld: the compound's step is made on the current object, not the bytes read early | C/SemTestsEvalOrder `order_compound_early` | not measured |
 | `eo-held-ub-mem` | C/Expr | RedUB.held: a compound with its read held is undefined as it would be on the current object | C/SemTestsEvalOrder `held_placement_ub` | not measured |
 | `eo-inslice-pend` | C/Expr | RedInSlice: a pending store with no step is not a redex of the slice, so one to a dead object is stuck | C/SemTestsEvalOrder `pend_fire_dead_ub` | not measured |
