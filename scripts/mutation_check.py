@@ -6251,7 +6251,8 @@ def raw_opener(line, i):
     projection dot or a non-ASCII character: `` `r"``, `«X».r"`, `(x).r"`,
     `℀r"`), or where the run of identifier characters before it does not
     begin a plain identifier after a space or bracket (`p.1r"`, `#evalr"`,
-    `!x.r"`), LexUncertain is raised."""
+    `!x.r"`), or after a backslash (`\\r"`, string text the quote toggling
+    misplaced), LexUncertain is raised."""
     m = re.match(r'r(#*)"', line[i:])
     if not m:
         return None
@@ -6259,7 +6260,7 @@ def raw_opener(line, i):
     while j > 0 and (line[j - 1].isalnum() or line[j - 1] in "_'!?."):
         j -= 1
     run = line[j:i]
-    if (j > 0 and (line[j - 1] in "`\u00bb" or ord(line[j - 1]) > 127)) \
+    if (j > 0 and (line[j - 1] in "`\\\u00bb" or ord(line[j - 1]) > 127)) \
             or any(ord(ch) > 127 for ch in run):
         raise LexUncertain()
     k = next((n for n, ch in enumerate(run) if ch.isalpha() or ch == "_"), None)
@@ -6277,7 +6278,7 @@ def raw_opener(line, i):
     return None
 
 
-def lex_state(line, depth, in_str, murky=False):
+def lex_state(line, depth, in_str, murky=False, raw=True):
     """The (block-comment depth, string state, murky) after LINE, given
     those before it. The string state is False outside string literals,
     True in an ordinary one, or the closing delimiter of a raw one. Nested
@@ -6293,7 +6294,9 @@ def lex_state(line, depth, in_str, murky=False):
     after it may be text instead: an escaped identifier `«` or a syntax
     quotation `` `( `` anywhere (in comments and strings too), or a `{`
     inside a string (an interpolation). A raw-string opener after such
-    text, on an earlier line or earlier on LINE, raises LexUncertain."""
+    text, on an earlier line or earlier on LINE, raises LexUncertain.
+    Without RAW, raw strings are not recognised (main's lexer before
+    #411, used once a scan has its span and only looks for duplicates)."""
     i, n = 0, len(line)
     while i < n:
         c = line[i]
@@ -6327,7 +6330,7 @@ def lex_state(line, depth, in_str, murky=False):
             continue
         elif c == '"':
             in_str = True
-        elif c == "r" and raw_opener(line, i):
+        elif raw and c == "r" and raw_opener(line, i):
             if murky or "\u00ab" in line[:i] or "`(" in line[:i]:
                 raise LexUncertain()
             in_str = raw_opener(line, i)
@@ -6400,6 +6403,7 @@ def decl_span_lines(lines, name):
     pending = None
     after_clause = False  # the previous judged line (comments aside) was a `deriving` clause
     murky = False  # see lex_state: the lines before this one may hide text from the lexer
+    raw = True  # raw strings are lexed (see the LexUncertain handler below)
     for i, l in enumerate(lines):
         eff = None  # the line as judged, or None (nothing to judge)
         resumed = False
@@ -6473,16 +6477,22 @@ def decl_span_lines(lines, name):
                                 f"known term or tactic word (CONT_WORDS); cannot determine "
                                 f"where {name} ends")
         try:
-            depth, in_str, murky = lex_state(l, depth, in_str, murky)
+            depth, in_str, murky = lex_state(l, depth, in_str, murky, raw)
         except LexUncertain:
-            raise SpanError(f"line {i + 1} has a raw-string opener whose token boundary the span "
-                            f"parser does not tell (see raw_opener); the scan for {name} cannot "
-                            f"be completed")
+            # A span already found stands; the rest of the file is scanned
+            # for a second declaration as by main's parser before #411
+            # (no raw strings, no resuming after comments).
+            if span is None:
+                raise SpanError(f"line {i + 1} has a raw-string opener whose token boundary the "
+                                f"span parser does not tell (see raw_opener); the scan for {name} "
+                                f"cannot be completed")
+            raw = False
+            depth, in_str, murky = lex_state(l, depth, in_str, murky, raw)
         # A block comment opened after a token and still open at the end of
         # the line: the first token after it, on a later line, is judged
         # as indented, after the clauses CONTINUATION names (`trivial /- c`
         # then `-/ theorem u` ends the span; `-/ termination_by n` does not).
-        if depth > 0 and pending is None:
+        if depth > 0 and pending is None and raw:
             pending = "resume"
     if start is not None:
         if depth > 0 or in_str:

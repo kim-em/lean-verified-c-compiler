@@ -329,6 +329,8 @@ try:
           tryspan('structure S where\n  x : Nat\ntheorem t : True := trivial\nderiving noncomputable instance Repr for S -- `(\naxiom o : Nat\n') == (3, 4))
     check('still: a plain `deriving instance` with `noncomputable` in a comment ends the span',
           tryspan('import Lean\nstructure S where\n  x : Nat\ndef t : Lean.MacroM Lean.Syntax := `(command| theorem u : True := trivial)\nderiving instance Repr for S -- noncomputable\naxiom o : Nat\n') == (4, 5))
+    check("still: a span found before an uncertain raw-string opener stands",
+          tryspan('def t : Nat := 0\ndef u : String := s!"{"a"}" ++ r#"x"#\naxiom o : Nat\n') == (1, 2))
     check("still: a string with balanced braces is read as plain",
           tryspan('def t : String := "int f() { return 0; }"\nopaque o : Nat\n') == (1, 2))
     # A named-test file that cannot be read.

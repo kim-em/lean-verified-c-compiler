@@ -179,7 +179,9 @@ opener whose token boundary is not told is refused: after a backtick, `»` or
 a non-ASCII character (`` `r"``, `«X».r"`), after a dot or digit that
 may begin a projection or number (`(x).r"`, `p.1r"`), or after a run
 that is not a plain identifier following a space or bracket (`#evalr"`,
-`!x.r"`). The quote toggling misplaces text in an escaped identifier
+`!x.r"`), or after a backslash. Such an opener refuses a span still open
+there; a span already found stands, and the rest of the file is scanned
+for a second declaration of the name as before raw strings were lexed. The quote toggling misplaces text in an escaped identifier
 `«...»`, in an interpolation's `{...}` and in a syntax quotation `` `(...) ``,
 so the three rules that could act on such text (a raw string, a
 `deriving noncomputable instance` line and a line resumed after a
