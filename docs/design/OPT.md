@@ -368,8 +368,9 @@ import, this obligation is relaxed with it.
 `Opt.Pre`, and `correct` does not assume it: the refinement on `Cfg.lts`
 is target-independent. Each back end adds its own preservation
 obligation for its pass list, for x86-64 `Opt.X64Keeps P : ∀ g,
-ShapeExtra g → progExtra g → ShapeExtra (P.unit g) ∧ progExtra (P.unit g)`,
-proved for each pass the x86-64 pipeline runs. `progExtra` also checks
+ShapeExtra g → progExtra g → ShapeExtra (P.x64 g) ∧ progExtra (P.x64 g)`,
+over the x86-64 application `P.x64 g` that the pipeline, totality and
+the `Some` witness all use (section 2.3). `progExtra` also checks
 that every slot's alignment divides 16, which is the x86-64 frame
 layout's restriction, so `Opt.Pre` takes only its target-independent
 part, `Opt.ProgCommon` (positive slot sizes, calls agreeing with their
@@ -530,7 +531,10 @@ it, the x86-64 pipeline's application of the pass makes that check on
 the whole transformed unit and keeps the input unit on failure, counting
 its changed functions as fallbacks. That application is again one of
 `Some`'s choices, so `correct` covers it unchanged, and another back end
-is not affected. A residual shape check, where a
+is not affected. `P.x64 g` is that application: `P.unit g` if it keeps
+`ShapeExtra` and `progExtra`, and `g` otherwise, so `X64Keeps` holds of
+it by construction, and a pass that proves the facts outright never
+takes the second branch. A residual shape check, where a
 certificate's type leaves one (F6), comes first and yields the
 internal-error result, so a malformed certificate is never hidden as
 `noChange` or `fallback`.
@@ -569,8 +573,8 @@ audit forbids one). Per-pass times come from a separate tool, not
 `lean-cc` (`lake exe opt-timer`), which runs the pipeline stage by stage
 on a unit, in its own runs, following the compiler's pass schedule for
 the selected options: lowering, linearisation, SSA construction, each
-middle-end pass, then selection, allocation, destruction and emission,
-each timed. Its results are
+middle-end pass, selection, each `Mx` pass, allocation, destruction
+and emission, each timed, each pass with its checks. Its results are
 reported apart from the protocol's `compile_time.<input>.per_pass`,
 which keeps the driver's aggregate stages from `--time-report`; PR 1
 says so in docs/BENCHMARKS.md. So `lean-cc`'s timed compiles do only the work of the
@@ -638,8 +642,10 @@ row and its unreachability proof.
 
 ### 2.5 An `Mx` pass
 
-The same contract on `Mx`: `Mx.Ok`, `NamesOk'` and the unit checks as
-`Pre`, a `BSim` on `Mx.lts` for any choice of units, and the unit's
+The same contract on `Mx`: `Mx.Ok` and `NamesOk'` at the unit's own
+`Opts`, the checks that can be stated on the machine unit, as `Pre`
+(placeability is derived after allocation and emission, as for a `Cfg`
+pass), a `BSim` on `Mx.lts` for any choice of units, and the unit's
 headers kept: the target, the globals with their initialisers (and the
 symbol order derived from them), the declarations, and for each function its name, parameter widths,
 signature and slot layout (what `IfaceMx`, the data image and emission
@@ -913,7 +919,12 @@ As each protocol workload enters the intake, its `lean-cc -O1` ratio
 against `gcc -O1` is measured on the pinned instance under the protocol
 (docs/BENCHMARKS.md, *Running*: target mode, five runs, the idle rule of
 load at most 1 at the start and 2 at the end) and reported informally,
-without `--targets`. The tracker shows it. From the blocker lists, the
+without `--targets`. The tracker shows it. An admitted workload that
+misses a target is profiled (PLAN.md, *Optimisations*), and the profile
+informs the order of the remaining repertoire; the micro suite guides
+the initial order. Measurements and differential checks run at `-O1`
+while every non-`O0` level runs the same pipeline, and also at an
+enabling level for each pipeline that diverges (section 6). From the blocker lists, the
 first candidates are the Embench workloads and `bg-fannkuchredux`,
 which wait for further language slices.
 
@@ -1069,7 +1080,9 @@ removed to pay for it without a measurement.
   instead would be a PLAN.md amendment.
 * **Volatile.** Once the volatile slice gives a volatile access its own
   `Cfg` instruction, with its event (COMPILER-ARCH.md, section 6), the
-  passes keep it. No pass changes the volatile accesses
+  passes keep it, and a stage that changes layout or relocation (B2,
+  B5) keeps the checked correspondence of each access to the instruction
+  that performs it (PLAN.md). No pass changes the volatile accesses
   an execution performs or their order (C17 5.1.2.3p6, 6.7.3), up to
   the refinement's escapes (`Beh.Improves`): after a prefix on which the
   input has undefined behaviour (a removed dead `1/x` with `x == 0`), or
@@ -1104,12 +1117,17 @@ removed to pay for it without a measurement.
 
 ## 7. Recording
 
-`docs/OPTIMISATIONS.md` has one row per optimisation: where it lives,
+`docs/OPTIMISATIONS.md` has one row per new optimisation (S1 keeps
+#292's grouped historical measurement): where it lives,
 its PR, its expected benefit (written before implementation, from this
 design or the PR's own estimate) and its measured benefit (instructions,
 time and `.text` on the micro suite, and the corpus row, with the commit
 and host). Once workloads compile, it also records the protocol ratios. A
-measured benefit that turns out negative is recorded too, and the
+measured benefit that turns out negative is recorded too. Each
+enablement names its deciding metric before it is measured (instructions
+on the micro suite, wall time once protocol workloads compile), subject
+to the compile-time caps of section 5 and the milestone targets; a pass
+that wins on its metric but breaks a cap is negative. A negative
 optimisation stays disabled until it pays for itself: a pass stays out
 of the pass list, an optional rule out of the level's rules, and an
 emission, selection or allocation change is not merged as the code every
@@ -1176,7 +1194,10 @@ enabling them one at a time; the final split is the owning PR's. Where
 a change's estimate assumes another (B3 after B2) or several are
 enabled together, the change is also measured against the intended
 combined pipeline without it, and that comparison decides its
-disablement (section 7).
+disablement (section 7). A first enablement is decided on the pipeline
+of the day (B1 and B3 before B2, M5 after M3); the later PR it
+depends on or interacts with (B2, M9) remeasures it in the combined
+pipeline, and may disable it.
 
 Each PR records its expected benefit in `docs/OPTIMISATIONS.md` when it
 opens and its measured benefit before it merges, with the corpus row in

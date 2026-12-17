@@ -24,7 +24,8 @@ shipped before it.
   the test corpus*). The script runs at the driver's default level, `-O0`,
   until PR 1 gives it a level option; every row here is measured at `-O1`,
   except PR 1's row for turning `Rules.opt` off at `-O0`, measured at `-O0`,
-  and S1's historical row, measured at `-O0` before levels existed.
+  and S1's historical row, measured at `-O0` before the compiler acted on
+  the level.
 * **Protocol workloads** (docs/BENCHMARKS.md), on the pinned instance
   under the protocol, as each workload enters the intake. None does yet.
 
@@ -67,7 +68,7 @@ start-up, then frontend, `compileUnit` and assembler at 2.0–2.7× `gcc -O1
 | M3 | Slot promotion of scalar locals whose address does not escape | `Cfg` pass | 5 | planned | the largest middle-end item. Estimate, a proxy that also keeps dead and repeated accesses: `gcc -O1` with every local `volatile` is 1.59× slower than `gcc -O1` on the same programs (worst `isort`, 3.26×) | — | open: enabled with threads only given a proof that write-backs cover every point another thread or its contracts can observe the block |
 | M4a | Forward substitution of single-use temporaries | `Cfg` pass | 6 | planned | medium after M3: larger trees for the tiler | — | none (pure temporaries only) |
 | M4b | Dead code elimination | `Cfg` pass | 6 | planned | small to medium after M3: fewer instructions | — | none (pure temporaries only) |
-| M5 | Sparse conditional constant propagation, branch folding, unreachable blocks | `Cfg` pass | 7 | planned | small before M3; medium after M3 and M9 | — | none (it removes unreachable blocks and folds reachable branches to the arm that runs; its effects obligation is the refinement and section 6's rules) |
+| M5 | Sparse conditional constant propagation, branch folding, unreachable blocks | `Cfg` pass | 7 | planned | small before M3; medium after M3 (M9 is a later interaction, remeasured in its PR) | — | none (it removes unreachable blocks and folds reachable branches to the arm that runs; its effects obligation is the refinement and section 6's rules) |
 | B4a | Multiplication by powers of two | optional rules | 8 | planned | small | — | none |
 | B4b | 32-bit division and remainder by constants | optional rules | 8 | planned | large on division-heavy code (`collatz`, digit printing), none elsewhere | — | none |
 | B4c | 64-bit division and remainder by constants | `Mx` operation, optional rules | 8 | planned | as B4b, for 64-bit code | — | none |
