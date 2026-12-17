@@ -18,6 +18,7 @@ import VerifiedCC.C.SemTestsMainArgv
 import VerifiedCC.C.SemTestsMainArgvFrontend
 import VerifiedCC.C.SemTestsMultidim
 import VerifiedCC.C.SemTestsCompat
+import VerifiedCC.C.SemTestsCompatGaps
 import VerifiedCC.C.SemTestsStructAbi
 import VerifiedCC.Spike.SemTests
 import VerifiedCC.Spike.ConstProp
@@ -377,6 +378,7 @@ import VerifiedCC.C.SemTestsSmallGapsFrontend
 import VerifiedCC.C.SemTestsStructAbiFrontend
 import VerifiedCC.C.SemTestsExtDef
 import VerifiedCC.C.SemTestsInt128Float
+import VerifiedCC.C.SemTestsEnumFloat
 import VerifiedCC.C.SemTestsLoadClash
 import VerifiedCC.C.SemTestsBitfields
 import VerifiedCC.C.SemTestsAtomics

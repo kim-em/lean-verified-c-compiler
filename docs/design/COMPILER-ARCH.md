@@ -202,7 +202,7 @@ the target of its simulation).
   temporaries hold those `v`; slots ↔ the C activation's blocks (equal
   block identifiers); index `i` = the number of Lc steps left before the
   next C step (instructions with no C step of their own, such as exits).
-* **Proof shape.** `BSim (Lc.lts lcs E) (C.openLTS (srcOf units) E)`. Each
+* **Proof shape.** `BSim (Lc.lts lcs E) (C.openLTS (srcOf .x86_64_linux units) E)`. Each
   Lc instruction is matched by `Plus` C steps that reduce the
   corresponding nodes in the chosen order (`Plug` admits it). Where C
   has undefined behaviour the Lc program need not (unsequenced conflicts,
@@ -618,13 +618,19 @@ one per object, foreign components marked foreign), and the proved
 instance is `LinkedFrom compileObj …` (`compileObj` is `compileUnit`
 with the compiler-side fields forgotten; `Main.linkedFromObj_of` turns
 it into the proofs' `LinkedFromObj` over `compileUnit`); the target
-is `Open.lts (Open.image L st (ifaceOf units))` from `Open.init s₀`
+is `Open.lts (Open.image L st (ifaceOf Target.x86_64_linux units))`
+from `Open.init s₀` (`ifaceOf T units` in the target-parametric
+`RefinesAt` and `SafeAt`, of which the statements are the instances at
+`Target.x86_64_linux`)
 under `Open.LinkLoaded` (`Link.LinkLoaded` and the boundary's
 addresses); `ArityAgrees` is gone, since the open semantics takes the
 widths of every boundary function from the source declarations
 (`Open.ifaceOf`), not from the foreign components; and `Accepted` is a
 parameter of `TotalStatement` until `WellTyped` exists. The source's
-initial state is `C.openInit`'s (`∃ c₀, C.openInit (srcOf units) c₀ ∧
+initial state is one of `ImageStart T units L s₀`'s (`∃ c₀, ImageStart T
+units L s₀ c₀ ∧ …`: a `C.openInit (srcOf T units)` state whose startup
+memory matches the loaded image, `ImageMem`, so the safety premise asks
+safety of the image-matching starts only;
 …`): the open C semantics' states carry the trace so far (`State × List
 Event`), so a startup memory `m₀` gives `(.wait [] m₀, [])`, and a unit
 whose static initialisers are undefined (`¬ C.StartupOK`) starts in
@@ -632,7 +638,7 @@ undefined behaviour; the target keeps no trace. Theorem 2' assumes the
 intake predicate `Main.Intake` of each unit (`Slice.InSlice ∧
 Frontend.Typed ∧ Proof.Progress.Scoped`), under which lane A proves
 progress (`C.progress_units`); the safe-program corollary assumes `Safe`
-from every initial state of `C.openInit`. The pipeline checks between
+from every image-matching initial state (`ImageStart T units L s₀`). The pipeline checks between
 passes (`Compile.checkLowered`: `Typed`, `Scoped`, `Lc.Ok`;
 `Compile.checkLinearised`: lane D's `ShapeExtra` and the bridge's
 `progExtra`), internal errors that correctness assumes and totality owes
@@ -720,7 +726,8 @@ symbol resolution; `hwf` is the source's linking condition (one
 definition, identical types), a premise on the link configuration.
 `E.imageArea` must contain the loaded image's footprint, a premise on
 `E` of all three statements (decision 12, option a: `∀ x,
-Open.footprint L st (ifaceOf units) x → E.imageArea x`; the footprint is
+Open.footprint L st (ifaceOf Target.x86_64_linux units) x → E.imageArea
+x`, `ifaceOf T units` in `RefinesAt` and `SafeAt`; the footprint is
 the stack with the 16 bytes below it, the `.text` hull, our pieces of
 every kind and the symbol table's objects, `Target/X64/Open.lean`): the
 theorems assume an environment that keeps its allocations out of our
@@ -1174,7 +1181,7 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
     `ExtIntercepted.indirect` then follows from `ExtDecl` (the units'
     declared foreign functions of at most six parameters are `F`'s at
     their declared widths), the one gap it shares with `.direct`, owed
-    with `F := ifaceOf units`. `ExtDecl` ranges over the declarations a
+    with `F := ifaceOf .x86_64_linux units`. `ExtDecl` ranges over the declarations a
     unit uses: lowering keeps only those (`C.usedSyms`, as `C.unitSyms`;
     an unused declaration has no block, so no pointer to it is called),
     and `Open.extOf` filters likewise and to at most six arguments, so an

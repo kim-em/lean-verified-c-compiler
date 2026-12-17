@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCCSpec.Correctness
 import VerifiedCC.Compile.LinkPipelineTests
 import VerifiedCC.Proof.Emit.SimCall
+import Driver.CLinkCheck
 
 /-!
 # A compiled unit meets both premises, with a call/return trace (PR 21's seventh review)
@@ -25,6 +26,9 @@ the subject of both:
   gives `ccL'`, the link the loaded program and the trace below run
   (PR #96's first review), and that the units' interface
   `Main.ifaceOf` is `ccF` (the import `g`, the entry `f`);
+* `iface_reads_target` checks that `Main.ifaceOf` reads a unit for the
+  C-level target it is given (a declared `long double` object, sized
+  only under `-mlong-double-64`);
 * `cc_linkedFrom` proves `Main.LinkedFrom compileObj` of the link
   `ccL` of that object with the foreign component `ccEnv` (`g` and the
   environment's return label), from those facts;
@@ -162,9 +166,118 @@ theorem cc_compiled : True := by
           (q.foreign, reprStr q.kind, q.base, q.dirs.map fun d => (reprStr d.directive, d.size))
         expectEq (pieces L, L.externs, L.exported, L.envRet, reprStr L.symbols)
           (pieces ccL', ccL'.externs, ccL'.exported, ccL'.envRet, reprStr ccL'.symbols)
-    let F := Main.ifaceOf [(opts, p)]
+    let F := Main.ifaceOf .x86_64_linux [(opts, p)]
     expectEq (F.ext, F.entries, F.objs, F.objAligns) (ccF.ext, ccF.entries, ccF.objs, ccF.objAligns)
   trivial
+
+/-- C's storage-class keyword for a declaration that is not a definition,
+spelt with an escape: the token itself may not appear in Lean source
+(`scripts/audit.sh`, which looks for Lean's FFI attribute). -/
+def kwDecl : String := "\x65xtern"
+
+/-- A unit that uses a declared `long double` object. -/
+def ldSrc : String := kwDecl ++ " long double ld; void *get(void) { return &ld; }"
+
+/-- A unit of `int`s only, the same at both x86-64 profiles. -/
+def intSrc : String := kwDecl ++ " int n; int get(void) { return n; }"
+
+/-- Parse and elaborate `src` for the frontend's target profile `T`, without
+preprocessing (`IR.Lc.LowerTests.parse`, at `T`). -/
+def parseFor (T : CFrontend.Target) (src : String) : Except String CFrontend.Ast.Program :=
+  let opts : CFrontend.Options := { target := T }
+  let (tu, ds, sys) := CFrontend.Syntax.parseTextFull opts.dialect "test.c" src
+  if ds.any (·.severity == .error) then .error s!"parse: {(ds.map (·.render)).toList}" else
+  let (p, ds) := CFrontend.Elab.elaborate opts sys tu
+  if ds.any (·.severity == .error) then .error s!"elaborate: {(ds.map (·.render)).toList}" else .ok p
+
+open VerifiedCC.Compile.LinkPipelineTests (expectEq) in
+/-- `Main.ifaceOf` reads the units for the C-level target it is given
+(decision 53, item 6). The unit `ldSrc`, elaborated for each profile and
+read at it (`C.Linked.WF`'s target premise holds): for x86-64 Linux the
+declared `long double` object `ld` has no size (the C semantics gives
+the x87 format none, `C.fltFmt`), so the environment is asked only its
+alignment, 16 (`objAligns`); for the `-mlong-double-64` profile
+(`Target.x86_64_linux_ldbl64`) it is an 8-byte object of alignment 8
+(`objs`); and only the latter pair passes the statements' link premise
+`(srcOf T units).WF`, which, for a unit the same at both profiles,
+rejects a unit read at the profile it was not elaborated for. -/
+theorem iface_reads_target : True := by
+  run_tac do
+    let ofE {α} : Except String α → Lean.Elab.Tactic.TacticM α
+      | .ok a => pure a
+      | .error e => throw (.error .missing s!"{e}")
+    let p ← ofE (parseFor .x86_64_linux ldSrc)
+    let p' ← ofE (parseFor .x86_64_linux_ldbl64 ldSrc)
+    expectEq (p.target, p'.target) (CFrontend.Target.x86_64_linux.name, CFrontend.Target.x86_64_linux_ldbl64.name)
+    let F := Main.ifaceOf .x86_64_linux [(opts, p)]
+    let F' := Main.ifaceOf .x86_64_linux_ldbl64 [(opts, p')]
+    expectEq (F.objs, F.objAligns) ([], [("ld", 16, 1)])
+    expectEq (F'.objs, F'.objAligns) ([("ld", 8, 8)], [])
+    -- The statements' `(srcOf T units).WF` (by the link check,
+    -- `Driver.CLinkCheck.wfCheck_sound`): the unit elaborated for ldbl64
+    -- links at ldbl64, not at x86-64 Linux (the name), and the unit
+    -- elaborated for x86-64 Linux does not link there either (`ld` is
+    -- used and has no size, `C.Linked.WF.objTypes`).
+    expectEq (Driver.CLinkCheck.wfCheck (Main.srcOf .x86_64_linux_ldbl64 [(opts, p')]),
+        Driver.CLinkCheck.wfCheck (Main.srcOf .x86_64_linux [(opts, p')]),
+        Driver.CLinkCheck.wfCheck (Main.srcOf .x86_64_linux [(opts, p)])) (true, false, false)
+    -- The target's name alone: a unit of `int`s links at the profile it
+    -- was elaborated for and not at the other.
+    let q ← ofE (parseFor .x86_64_linux intSrc)
+    let q' ← ofE (parseFor .x86_64_linux_ldbl64 intSrc)
+    expectEq (Driver.CLinkCheck.wfCheck (Main.srcOf .x86_64_linux [(opts, q)]),
+        Driver.CLinkCheck.wfCheck (Main.srcOf .x86_64_linux_ldbl64 [(opts, q')]),
+        Driver.CLinkCheck.wfCheck (Main.srcOf .x86_64_linux_ldbl64 [(opts, q)]),
+        Driver.CLinkCheck.wfCheck (Main.srcOf .x86_64_linux [(opts, q')])) (true, true, false, false)
+  trivial
+
+/-- `C.Linked.WF` itself, not only the link check, refuses a unit read at
+a profile it was not elaborated for (`C.Linked.WF.target`, by the
+name): a unit recorded for x86-64 Linux does not link at its
+`-mlong-double-64` profile. -/
+theorem wf_refuses_other_profile (P : CFrontend.Ast.Program) (hP : P.target = CFrontend.Target.x86_64_linux.name) :
+    ¬ (Main.srcOf .x86_64_linux_ldbl64 [(opts, P)]).WF := fun h => by
+  have := h.target P (by simp [Main.srcOf])
+  rw [hP] at this
+  exact absurd this (by simp only [Main.srcOf]; decide)
+
+/-- The definitions the target-parametric statements are built from
+(and the statements) name no fixed profile: the C-level target reaches
+the source semantics, the startup states and the interface only as
+their parameter `T`. -/
+theorem statements_take_target : True := by
+  run_tac do
+    let env ← Lean.getEnv
+    for n in [``Main.srcOf, ``Main.ifaceOf, ``Main.ImageMem, ``Main.pins, ``Main.pin,
+        ``Main.ImageStart, ``Main.RefinesAt, ``Main.SafeAt] do
+      let some (.defnInfo d) := env.find? n | throwError m!"{n} is not a definition"
+      for c in [``CFrontend.Target.x86_64_linux, ``CFrontend.Target.x86_64_linux_ldbl64,
+          ``CFrontend.Target.aarch64_linux, ``CFrontend.Target.all] do
+        if d.value.getUsedConstants.contains c then throwError m!"{n} names {c}"
+  -- and in the statements, and in the definitions themselves (`ImageStart`'s
+  -- link premise and startup memory, say), every use of the target-taking definitions
+  -- (the link premise, the loader's interface, the startup states and the
+  -- source semantics) is at the statement's own `T`, not at another target
+  -- (`default`, say).
+  run_tac do
+    let env ← Lean.getEnv
+    let users := [``Main.srcOf, ``Main.ifaceOf, ``Main.ImageMem, ``Main.ImageStart, ``Main.pins, ``Main.pin]
+    for n in users ++ [``Main.RefinesAt, ``Main.SafeAt] do
+      let some (.defnInfo d) := env.find? n | throwError m!"{n} is not a definition"
+      let .lam _ _ body _ := d.value | throwError m!"{n} does not take the target first"
+      let T : Lean.Expr := .fvar ⟨`statementTarget⟩
+      let body := body.instantiate1 T
+      if let some e := body.find? fun e => users.any e.isAppOf && e.getAppNumArgs ≥ 1 && e.getArg! 0 != T then
+        throwError m!"{n} uses {e.getAppFn} at a target other than its own"
+      for u in [``Main.srcOf, ``Main.ifaceOf, ``Main.ImageStart] do
+        unless n == ``Main.RefinesAt || n == ``Main.SafeAt do continue
+        unless (body.find? (·.isAppOf u)).isSome do throwError m!"{n} does not use {u}"
+  trivial
+
+/-- The frontend's profiles have distinct names, so a unit's recorded
+target name (`C.Linked.WF`'s `target`) determines the profile among them
+(`Main.srcOf`). -/
+example : (CFrontend.Target.all.map (·.name)) = ["x86_64-linux", "aarch64-linux", "x86_64-linux-ldbl64"] := rfl
 
 
 /-! ### The loaded program -/
@@ -615,12 +728,12 @@ satisfies the open loader assumption with the units' own interface, and
 the open process of that link takes the call/return trace
 `cc_call_return` from the loaded state. -/
 theorem cc_premises {p : CFrontend.Ast.Program} {o : Backend.X64.Object} (h : compileObj opts p = .ok o)
-    (hs : o.sections = [ccSec]) (hd : o.defs = ccDefs) (hw : o.writable = []) (hv : o.vols = []) (hF : Main.ifaceOf [(opts, p)] = ccF) :
+    (hs : o.sections = [ccSec]) (hd : o.defs = ccDefs) (hw : o.writable = []) (hv : o.vols = []) (hF : Main.ifaceOf .x86_64_linux [(opts, p)] = ccF) :
     Main.LinkedFrom compileObj [(opts, p)] [[0x401000]] [ccEnv] envRetL ccL ∧
-      Open.LinkLoaded ccL ccSt (Main.ifaceOf [(opts, p)]) ccState ∧
-      ∃ t, Star (Open.lts (Open.image ccL ccSt (Main.ifaceOf [(opts, p)]))) (Open.init ccState)
+      Open.LinkLoaded ccL ccSt (Main.ifaceOf .x86_64_linux [(opts, p)]) ccState ∧
+      ∃ t, Star (Open.lts (Open.image ccL ccSt (Main.ifaceOf .x86_64_linux [(opts, p)]))) (Open.init ccState)
         [.callIn 0x401000 [] [], .extCall "g" [], .extRet none [], .retOut none] t ∧
-        (Open.lts (Open.image ccL ccSt (Main.ifaceOf [(opts, p)]))).final t :=
+        (Open.lts (Open.image ccL ccSt (Main.ifaceOf .x86_64_linux [(opts, p)]))).final t :=
   ⟨cc_linkedFrom h hs hd hw hv, hF ▸ cc_loaded, hF ▸ cc_call_return⟩
 
 end VerifiedCC.Compile.CompiledLoadedTests

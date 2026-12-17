@@ -37,11 +37,13 @@ summarised here, not re-argued.
 | `VolRMW.lean` | volatile read-modify-write: compound assignment and `++`/`--` of a volatile lvalue (`VolRMW`) |
 | `Args.lean` | the program's arguments (`ProgArgs`), their objects at startup (`ArgsMem`), the parameters of `int main(int argc, char *argv[])` (`ArgvParams`) |
 | `Closed.lean` | linking (`Linked.link`) and closing: the whole-program semantics `closedLTS` |
+| `EnumFloat.lean` | the conversions between the enumerated types and the floating types: the compatible integer type (`enumCompat`), the types of the conversion (`enumFltConvTys`) |
 | `SmallGaps.lean` | helpers of the small constructs (*Small constructs*): enumerated types across units, the 128-bit integer types' floating conversions, `nullptr_t`'s value, range designators' temporaries |
 | `Tls.lean` | thread storage duration: the threads' instances of the thread-local objects (`TlsMap`, `TlsInstance`), the designation of a name by the evaluating thread (`Linked.resolveIn`), the end of a thread (`TlsExit`) |
 | `SemTests.lean`, `SemTestsR1.lean`, `SemTestsR2.lean`, `SemTestsR3.lean`, `SemTestsR4.lean`, `SemTestsR5.lean`, `SemTestsOverflow.lean`, `SemTestsJump.lean`, `SemTestsVolatile.lean`, `SemTestsVolRMW.lean`, `SemTestsFloat.lean`, `SemTestsFltCompound.lean`, `SemTestsVarargs.lean`, `SemTestsStrings.lean`, `SemTestsMainArgv.lean`, `SemTestsCompoundCall.lean`, `SemTestsSmallGaps.lean`, `SemTestsInt128Float.lean`, `SemTestsAsm.lean`, `SemTestsCompLit.lean`, `SemTestsCompat.lean`, `SemTestsCompLitBF.lean`, `SemTestsAtomics.lean` | definitions-only regression tests (see *Validation*) |
 | `SemTestsJumpFrontend.lean`, `SemTestsVolatileFrontend.lean`, `SemTestsVolRMWFrontend.lean`, `SemTestsFloatFrontend.lean`, `SemTestsFltCompoundFrontend.lean`, `SemTestsVarargsFrontend.lean`, `SemTestsMainArgvFrontend.lean`, `SemTestsSmallGapsFrontend.lean`, `SemTestsAsmFrontend.lean`, `SemTestsCompLitFrontend.lean`, `SemTestsAtomicsFrontend.lean` | tests at the frontend boundary, on C source run through the pinned frontend |
 | `SemTestsMultidim.lean` | arrays of arrays: definitions-only tests, and tests at the frontend boundary |
+| `SemTestsEnumFloat.lean` | the conversions between the enumerated types and the floating types: definitions-only tests, and tests at the frontend boundary |
 | `SemTestsBitfields.lean` | bit-fields, at the frontend boundary (layouts and startup bytes against GCC's) and on the rules |
 | `SemTestsTls.lean` | thread-local storage, from the definitions and at the frontend boundary |
 
@@ -1585,6 +1587,9 @@ Each tagged conversion node of the frontend has one meaning:
   between the floating types (`usualArith`, `assign`, `cast`,
   `defaultArgPromotion`): *Floating point*; for `__int128` and
   `unsigned __int128`, *Small constructs*;
+* between an enumerated type and a floating type (`usualArith`, `assign`,
+  `cast`): the conversion of its compatible integer type, *Enumerated
+  types and the floating types* (`Red.convEnumFlt`);
 * `cast` to the operand's own type, a pointer type or a structure or
   union type: the value, unchanged (*Small constructs*);
 * `nullToPointer`: the null pointer (6.3.2.3p3);
@@ -1932,6 +1937,108 @@ refused by the intake (`slice.fenv`), and the profile's dialect has the
 default environment (*Floating point*). The intake refuses floating
 types altogether for now, so no program of the theorems' domain reaches
 these rules yet.
+
+## Enumerated types and the floating types (`EnumFloat.lean`, `Red.convEnumFlt`, `RedUB.enumFlt`)
+
+An enumerated type is an integer type (C17 6.2.5p17), so a conversion
+between it and a real floating type is one of 6.3.1.4. Its values are
+taken to be those of its compatible integer type (6.7.2.2p4: `char`, a
+signed or an unsigned integer type, implementation-defined, able to
+represent every constant), *(choice, as GCC; C23 6.7.2.2 makes it the
+underlying type's)*. That type is GCC's choice: `unsigned
+int` when no constant is negative, `int` otherwise, a wider type when
+the constants need it, the smallest that holds them with GCC's `packed`
+attribute, or a C23 fixed underlying type as written (GCC's
+`-fshort-enums` would make every enumeration short; the driver refuses
+it as ABI-changing, so the frontend's choice is `packed`'s only). The
+frontend records it as `EnumInfo.compatible`, and
+`enumCompat` reads it from the unit's enum table. So the conversion is
+`Conv`'s between the compatible type and the floating type
+(`enumFltConvTys` replaces the enumerated type by it):
+
+* to the floating type (`usualArith`, `assign`, `cast`; `Conv.intToFlt`,
+  `Conv.wideToFlt` for `enum W : __int128`): exact when representable,
+  otherwise rounded to nearest, ties to even (6.3.1.4p2, F.3), as GCC
+  (a C23 `enum : unsigned __int128` value that rounds beyond `float`'s
+  range gives `+∞`, `Conv.wideToFlt`'s choice under *Small constructs*,
+  where 6.3.1.4p2 alone would make it undefined):
+  `float f = e;` with `e` holding `16777217` is `16777216.0f`, and
+  an `enum U` value holding `4294967295` (`enum U` compatible with
+  `unsigned int`) converts to `4294967295.0` (`enum_to_float_rounds`,
+  `enum_uintmax_to_double`; `enum_to_double`, `senum_to_double`,
+  `wenum_to_double`, `benum_to_double`);
+* from the floating type (`assign`, `cast`; `Conv.fltToInt`,
+  `Conv.fltToWide`): truncated toward zero when the result is in the
+  compatible type's range (`enum U e = 2.9;` is `2`; `(enum U)-0.9` is
+  `0`, inside the footnote's `(-1, UINT_MAX + 1)`; `255.5` to a packed
+  enumeration compatible with `unsigned char` is `255`: `double_to_enum`,
+  `negPoint9_to_enum`, `double_to_senum`, `double_to_penum`,
+  `double_to_wenum`), as GCC gives. Otherwise the integral part cannot
+  be represented by the type, which is undefined (6.3.1.4p1): `(enum
+  U)-1.0`, `enum U e = 0x1p32;`, `256.0` to the packed enumeration, a
+  NaN, an infinity, and an indeterminate value (`negOne_to_enum_ub`,
+  `two32_to_enum_ub`, `two56_to_penum_ub`, `nan_to_enum_ub`,
+  `undef_to_enum_ub`). The range is the compatible type's, not the
+  constants': a value that no constant names is a value of the type
+  (6.7.2.2p4), as GCC treats it.
+
+The kinds are those of `Conv`'s floating rules (`Red.convEnumFlt` asks
+for `usualArith`, `assign` or `cast`; `convEnumFlt_kinds`). The frontend
+gives `assign` for a return or an initialiser and `cast` for a cast. In
+`e + 1.0` it applies the integer promotions to `e` first
+(`intPromotion`: to `unsigned int` for an `enum U` compatible with it,
+to `int` for a packed enumeration compatible with `unsigned char`). So
+the floating conversion there is from an integer type (`frontend_enum_float_conv`, `promotion_not_enumFlt`).
+That promotion has no rule (the integer conversions of an enumerated
+value are outside the semantics, below), so mixed arithmetic such as
+`(enum U)2.9 + 1.0` is still stuck after the cast: `Red.convEnumFlt`
+covers a direct conversion between an enumerated and a floating type,
+not the promotion sequence of 6.3.1.8. `Conv` takes
+the target only, not a unit's tables, so the enumerated type is replaced
+in the redex rule, which has the unit (`X.act.unit`). For the same
+reason `NodeInSlice` cannot see the table: a conversion between an
+enumerated and a floating type is not `RedInSlice`, and its undefined
+cases are `RedUB.enumFlt`, for a conversion of the same kinds with no
+step whose conversion on the compatible type is of the slice
+(`ConvInSlice`; `enumFlt_ub_kinds`; the table is the activation's
+unit's: `unit1_to_enum`, `unit1_to_enum_ub`;
+`enum_to_double_not_ub`: a defined one is not undefined). This is the
+pattern of `RedUB.nullptrAccess` and `RedUB.bitField`.
+
+Refused (stuck, not undefined; *Restrictions*):
+
+* an incomplete enumerated type (a GNU forward declaration `enum F;`
+  never completed), which has no compatible type (`enumCompat` gives
+  none; one completed later in the unit: *Known imprecisions*). GCC
+  refuses a conversion to it ("conversion to incomplete type"); the
+  frontend accepts the cast (`incomplete_enum_stuck`,
+  `frontend_enum_compat`);
+* a floating value converted to a C23 enumeration with the fixed
+  underlying type `bool`: the frontend tags it `assign`, and `Conv` has
+  the conversion of a floating value to `_Bool` (6.3.1.2) by `toBool`
+  only, so `ConvInSlice` refuses it (`benum_from_double_stuck`). GCC
+  gives the truth value (`0.5` gives `1`). From such an enumeration to a
+  floating type is defined (`benum_to_double`);
+* the complex types: `Conv` has no conversion to or from a complex type
+  yet, so the enumerated types have none either;
+* `long double` where it has no format: on `x86_64_linux` it is x87's
+  80-bit type, which has no values here (the frontend refuses it as a
+  value). On a target whose `long double` is binary64
+  (`x86_64_linux_ldbl64`), `fltFmt` gives it `.f64`, and these rules
+  cover it as they cover `double`.
+
+The other conversions of an enumerated value (to and from the integer
+types, the integer promotions) and enumerated objects stay outside the
+semantics (*Small constructs*). The conversion to `_Bool` already steps
+(`Conv.toBool` looks at the value, not the source type), so `(_Bool)(enum
+U)2.9` is `1`; it is not of the slice (`ConvInSlice .toBool` asks for a
+scalar source), so on an indeterminate value it is stuck, not
+undefined. So a program reaches these
+rules through a cast or a function's result: `(double)(enum U)2.9` is
+`2.0`. The intake refuses enumerated types (`slice.type`,
+`tests/intake/reject/enum-to-float.c` and `float-to-enum.c`), so no
+program of the theorems' domain reaches them yet, and the compiler is
+unchanged (decision 24: the semantics ahead of compiler support).
 
 ## Expressions (`Expr.lean`)
 
@@ -3102,8 +3209,29 @@ activation has none.
     other a pointer to a character type (`va_arg_char_as_void`). C17 says
     "pointer to void" and "pointer to a character type", so both are
     unqualified: `const char *` read as `void *` is undefined
-    (`not_ok_cchar_void`; C23 allows qualified versions). `unsigned
-    __int128` corresponds to `__int128` (GCC's extended integer types);
+    (`not_ok_cchar_void`; C23 allows qualified versions); an aligned
+    typedef's alignment is no qualifier, so `AC *` for `typedef char AC
+    __attribute__((aligned(8)))` and `void *` agree
+    (`ok_aligned_char_void`). `unsigned
+    __int128` corresponds to `__int128` (GCC's extended integer types).
+    Compatibility is 6.2.7p1's (*Type compatibility*): `enum E *` read
+    as `unsigned *` for an `E` whose compatible type is `unsigned int`
+    (6.7.2.2p4), `AI *` as `int *` for an aligned typedef `AI`, a
+    `struct S *` whose `S` has an `enum E` member as one whose `S` has
+    an `unsigned` member, and a structure ending in `char data[]` as one
+    ending in `char data[1]` of the same layout agree (`ok_enum_ptr`,
+    `ok_aligned_ptr`, `ok_struct_enum_ptr`,
+    `ok_struct_aligned_member_ptr`, `ok_flexible_ptr`,
+    `ok_atomic_flexible_ptr`), as do unions with their members in
+    another order, atomic and complex types and arrays of variable
+    length (`ok_union_ptr`, `ok_atomic_ptr`, `ok_complex_ptr`,
+    `ok_vla_fn_ptr`); incompatible ones do not (`not_ok_union_ptr`,
+    `not_ok_atomic_int_long`, `not_ok_complex_ptr`,
+    `not_ok_vla_fn_ptr`, and `enum E *` read as `int *`). Compatible
+    types whose layouts the frontend gives differently are not
+    compatible here (the layout `CompMatch` asks, a requirement of the
+    model; *Known imprecisions*, the atomic structure of two
+    alignments);
   * `ap` holds no `va_list`: never set by `va_start` or `va_copy`
     (indeterminate, `va_arg_without_start_no_step`; or, as a `static
     va_list` is, zero, both pointers null: `Red.vaArgReg` adds to
@@ -3218,62 +3346,7 @@ undefined or indeterminate, as GCC does on x86-64):
   is copied too (`va_copy_null_copies`), though C makes it undefined
   (`src` not initialised): a refinement, as GCC's `va_copy` copies the
   bytes. A `va_arg` from the copy still has no step (no area to read
-  through);
-* `va_arg` at a pointer type of an argument of a pointer type, either
-  naming an enumerated type or an aligned typedef's type at any depth
-  (also a member's own type, `ok_struct_aligned_member_ptr`), or a
-  structure with a flexible array member (`ok_flexible_ptr`),
-  also through the members of a structure or union and through atomic
-  types (`ok_atomic_flexible_ptr`; `VaInexact`), agrees
-  whatever the pointed-to types (`VaArgOK`, `ok_enum_ptr`,
-  `ok_struct_enum_ptr`, `ok_aligned_ptr`): the semantics never relates
-  an enumerated type to its compatible integer type (`tyCompatIn`;
-  6.7.2.2p4 makes them compatible), compares an aligned typedef's
-  alignment with the qualifiers and compares the flexible-array flag;
-  so the check would make undefined a read that C defines, such as
-  `enum E *` read as `unsigned *` (for an `enum E` whose compatible type
-  is `unsigned int`), `AI *` read as `int *`, or `struct S *` for a
-  `struct S` with such a member, passed from one unit and read in
-  another. So a read between such pointer types that C does make
-  undefined (their pointed-to types not compatible) is defined too: a
-  load of the pointer from its eightbyte, as GCC's is. This is a
-  stopgap: the three cases below make `tyCompatIn` stricter than
-  6.2.7p1 everywhere it is used, so they are also spurious undefined
-  behaviour at linking (`Linked.WF`) and at calls (`CallStep.internal`'s
-  `Linked.CompatTy`); the follow-up that fixes them in `tyCompatIn` then
-  removes `VaInexact`. Unions (members in any order), atomic and complex
-  types and variable length arrays are compared as C17 6.2.7p1 asks
-  (*Type compatibility*), except for the layout `CompMatch` asks of
-  structures and unions, a requirement of the model: compatible types
-  whose layouts the frontend gives differently are not compatible here,
-  and no case below covers a read between them (*Known imprecisions*,
-  the atomic structure of two alignments). So `union U *` with its members declared in
-  another order, `_Atomic int *` and `double _Complex *` read as
-  themselves, and `int (*)(int, int (*)[2])` read as `int (*)(int, int
-  (*)[*])` agree by compatibility (`ok_union_ptr`, `ok_atomic_ptr`,
-  `ok_complex_ptr`, `ok_vla_fn_ptr`). Incompatible ones that reach none
-  of the remaining cases below do not agree (`not_ok_union_ptr`,
-  `not_ok_atomic_int_long`, `not_ok_complex_ptr`, `not_ok_vla_fn_ptr`).
-  One that reaches a remaining case still agrees through `VaInexact`:
-  for example, `_Atomic(enum E) *` read as `_Atomic long *` agrees
-  through `VaInexact.atomic` and `VaInexact.enum`. The three cases:
-  * enumerated types, compared only with enumerated types
-    (`| .enum a, .enum b => E a b`, by their constants across units,
-    `Linked.enumRel`), never with their compatible integer type
-    (6.7.2.2p4; the restriction of *Small constructs*, as enumerated
-    types have no values yet);
-  * the alignment of an aligned typedef (`typedef int AI
-    __attribute__((aligned(8)))`), compared as part of the qualifiers
-    (`qtCompatIn`, `q == q'` on `Quals`, whose `align` is not a C
-    qualifier), so `AI *` and `int *` are not compatible though the
-    frontend treats them as such; also for a member's type
-    (`memberMatch`), so two `struct S` whose member is spelled `AI` in
-    one and `_Alignas(8) int` in the other are not compatible;
-  * the flexible-array flag of a structure (`CompMatch`,
-    `c.hasFlexibleArray = c'.hasFlexibleArray`), so `struct F { long n;
-    char tag; char data[]; }` in one unit and the same with `char
-    data[1]` in another are not compatible, though their last members'
-    types are (6.7.6.2p6).
+  through).
 
 **Refused or limited** for now:
 
@@ -5756,7 +5829,14 @@ loses nothing; it can miss a correspondence only where the key cannot
 tell unnamed bit-fields of two enumerated types apart (it records an
 enumerated type by its tag, or without one by its constants, the
 tables' indices being the units' own, so two of one tag declared in
-different scopes look alike), or in an elaborated AST whose union makes
+different scopes look alike), or where an unnamed bit-field of an
+enumerated type corresponds to one of its compatible integer type and
+another unnamed bit-field of the union keeps a key of either from
+telling them apart (the check tries a second key, recording a complete
+enumerated type by its compatible integer type, 6.7.2.2p4, which finds
+the correspondence unless two such enumerated types then look alike,
+or the bit-fields sit in an unnamed structure, whose key records the
+tag), or in an elaborated AST whose union makes
 one name accessible twice (a constraint violation, 6.7p3 with
 6.7.2.1p13, which the frontend refuses), as the key records a named
 member's name, not its type, or in a union with two anonymous atomic
@@ -5775,26 +5855,58 @@ one-to-one correspondence: the names of one enumeration's constants are
 distinct, 6.2.1p4); within one unit, an entry only with itself (one entry
 per enumerated type, 6.7.2.2p4). An incomplete entry (a GNU forward
 reference, `enum e;`) is compatible with any entry of its tag
-(`enum_match`, `enumRel_units`, `link_enum_by_constants`). Five
-departures from 6.2.7p1, each a restriction (C says the types are
-compatible; here they do not link, so the program has no semantics).
-That two enumerated types agree on having a fixed underlying type, and
-then on that type, is no departure: C23 6.2.7p1 asks it (`enum e :
-unsigned int { A };` and `enum e { A };` are incompatible), and on one
-target compatible underlying types are the same type. The five: First,
-`CompMatch` compares whether two complete structures have a flexible
-array member (`hasFlexibleArray`), so `struct S { long a; char b; char
-c[]; }` and the same with `char c[1]` (whose members' types are
-compatible, 6.7.6.2p6, and whose sizes and alignments agree on this
-target) are not compatible. Removing that comparison alone would not relate
-every such pair: `CompMatch` also asks for the same size, offsets and
-alignment, a requirement of the model rather than of 6.2.7p1, and
-`struct S { char tag; char data[]; }` and the same with `char data[1]`
-have sizes 1 and 2. Second, `Linked.WF.knrProto` refuses every
+(`enum_match`, `enumRel_units`, `link_enum_by_constants`). An
+enumerated type is also compatible with its compatible integer type
+(6.7.2.2p4), the one its unit's table records (`EnumInfo.compatible`,
+GCC's choice: `unsigned int` if no constant is negative, else `int`, or
+a wider type that holds the constants; with GCC's `packed`, the
+smallest character or `short` type that does, or failing those the type
+it would have without `packed`: `enum __attribute__((packed)) E { A =
+65536 }` is compatible with `unsigned int`), across units and within
+one (`Linked.enumRel`'s `left` and `right`, `Linked.enumInt`): `enum e
+f(void)` and `unsigned f(void)` are compatible for an `e` whose
+compatible type is `unsigned int`, and so are `enum e *` and `unsigned
+*`, and two `struct S` whose members are `enum e x` and `unsigned x`
+(`compat_enum_int`, `compat_enum_ptr`, `callback_struct_enum_member`).
+An incomplete enumerated type (a GNU forward reference) has no
+compatible type yet (6.7.2.2p4: it is incomplete until the closing
+brace), so it is compatible with no integer type. For the default
+argument promotions (6.7.6.3p15), an enumerated parameter is changed as
+its compatible type is (`promoChangesIn`: its rank is that type's,
+6.3.1.1p1, so it promotes to `int` or `unsigned int` when that rank is
+at most `int`'s, 6.3.1.1p2, which it is compatible with exactly when its
+compatible type is one of these, and is left unchanged above it, as
+with `unsigned long`): `int f();` and `int f(enum e x) { ... }` are compatible, as GCC
+has them, and so with `_Atomic(enum e)`; with a packed `e` (`unsigned
+char`), not (`compat_enum_promo`). A structure that ends in a flexible
+array member (6.7.2.1p18) is compatible with one that ends in an array
+of fixed length otherwise alike, as their last members' types are
+(6.7.6.2p6): whether a structure has one (`hasFlexibleArray`) takes no
+part in `CompMatch`, so `struct S { long a; char b; char c[]; }` and the
+same with `char c[1]` are compatible (`compat_flexible`). `CompMatch`
+still asks for the same size, offsets and alignment, a requirement of
+the model rather than of 6.2.7p1, so `struct S { char tag; char data[];
+}` and the same with `char data[1]`, of sizes 1 and 2, are not
+(`compat_flexible_layout`). The alignment of an aligned typedef
+(`typedef int AI __attribute__((aligned(8)))`, which the frontend
+records with the qualifiers, `Quals.align`) is no qualifier and takes no
+part (`qtCompatIn` and `Linked.WF.sameObjType` compare `Quals.cvr`): `AI
+*` and `int *` are compatible, as GCC has them, also as a member's type
+(`compat_aligned_typedef`, `compat_aligned_member`); `extern AI g;` and
+`int g;` declare one object, whose alignment `Linked.WF.alignDef`
+compares. Three departures from 6.2.7p1, each a restriction (C says
+the types are compatible; here they do not link, so the program has no
+semantics). That two enumerated types agree on having a fixed
+underlying type, and then on that type, is no departure: C23 6.2.7p1
+asks it (`enum e : unsigned int { A };` and `enum e { A };` are
+incompatible), and on one target compatible underlying types are the
+same type. The three: First, the layout `CompMatch` asks, above.
+Second, `Linked.WF.knrProto` refuses every
 old-style definition that a prototype declares with an atomic parameter
-the promotions could change (`promoChanges`: `_Atomic` of an integer
-type of rank below `int`, of `float` or of an enumerated type), whatever
-the prototype, so `int f(_Atomic short);` against `int f(x) _Atomic
+the promotions could change (`promoChanges`, which has no enum tables:
+`_Atomic` of an integer type of rank below `int`, of `float` or of any
+enumerated type, also one whose compatible type is `unsigned int`, which
+`promoChangesIn` counts as unchanged), whatever the prototype, so `int f(_Atomic short);` against `int f(x) _Atomic
 short x; { ... }` is refused. The frontend records the atomic type as
 the parameter's incoming type, not a promoted type, and compilers differ
 on these: GCC 11 accepts `int f(_Atomic int);` against `int f(x) _Atomic
@@ -5806,14 +5918,7 @@ DriverTests `link_compat_c17` checks this project's refusal, not the
 host compilers. Third, two complete enumerated types without a fixed
 underlying type must also have the same compatible integer type, which
 differ for the same constants only with GCC's `packed` attribute or
-`-fshort-enums`. Fourth, an enumerated type is not compatible with its
-compatible integer type (6.7.2.2p4: `enum e f(void)` and `unsigned
-f(void)` are compatible in C, not here). Fifth, an aligned typedef's
-alignment is compared as part of the qualifiers (`qtCompatIn`, `q ==
-q'` on `Quals`, whose `align` is no C qualifier), so with `typedef int
-AI __attribute__((aligned(8)))`, `AI *` and `int *` are not compatible
-though the frontend treats them as compatible (*Variadic functions*, where
-`VaInexact.aligned` covers it for `va_arg`). The semantics has no values of
+`-fshort-enums`. The semantics has no values of
 enumerated, complex or atomic types in structures and unions
 (*Restrictions*), so the intake still refuses a structure or union
 reaching such a member from any symbol a unit defines or uses
@@ -6136,7 +6241,8 @@ undefined). Model choices are marked *(choice)*.
   `Linked.enumRel`, `enumMatch`). Enumerated *objects* have no rules yet:
   an `lvalue` conversion, a store or a conversion with an enumerated
   source or destination type is outside the slice of the semantics
-  (stuck; *Restrictions*), and so a call with an enumerated parameter is
+  (stuck; *Restrictions*), except one to or from a floating type
+  (*Enumerated types and the floating types*), and so a call with an enumerated parameter is
   undefined (*Known imprecisions*). A follow-up gives them the rules of
   their compatible integer type (6.7.2.2p4).
 * **Identity casts** (6.5.4): a cast of a pointer to a compatible pointer
@@ -6671,8 +6777,10 @@ that no placement fits below `2 ^ 47` (`Mem.addrBound`: there is no
 startup memory, as no image of them can be loaded); enumerated types of different units,
 when both are complete, only with the same compatible integer type and
 use of a fixed underlying type (an incomplete `enum e;` matches any
-complete `enum e` with the same tag), and an enumerated type never with an integer type (*Type
-compatibility*); objects of an enumerated type (*Small constructs*);
+complete `enum e` with the same tag) (*Type compatibility*); objects of an enumerated type (*Small constructs*);
+a conversion between a floating type and an incomplete enumerated type,
+and one from a floating type to a C23 enumeration with fixed underlying
+type `bool` (*Enumerated types and the floating types*);
 volatile `nullptr_t` objects (*Small constructs*); objects declared with a type outside the slice (other
 than an unused declaration); no attributes or inline-only
 definitions, and no GNU `aligned(N)` on a defined function (the slice does
@@ -6737,6 +6845,16 @@ checked for compatibility (*Type compatibility*).
 
 ## Known imprecisions (TODO)
 
+* **A conversion to an enumerated type completed later.** The frontend
+  accepts `enum F; double f(double d) { return (enum F)d; } enum F { A };`
+  and records `F` as complete in the unit's enum table. GCC refuses the
+  cast ("conversion to incomplete type", a constraint violation). The
+  semantics reads the final table (`enumCompat`), so `Red.convEnumFlt`
+  converts there through `F`'s compatible type. This is more defined than
+  C on an ill-formed program, the safe direction. The fix belongs to the
+  frontend, which should reject the program as GCC does:
+  https://github.com/kim-em/lean-c-frontend/issues/176. (The intake
+  refuses enumerated types, so no accepted program reaches it.)
 * **A byte member reached through a pointer.** `Touch.repr` is decided
   by the lvalue's syntax (`lvRepr`; *Byte accesses through a member*),
   and a pointer value does not record which member it was taken from. So
@@ -7159,8 +7277,9 @@ checked for compatibility (*Type compatibility*).
   The image's area (`EnvSpec.imageArea`, lane C4) is a field of the
   environment's specification: the target does not produce it. The main
   theorems assume an environment that keeps its allocations out of our
-  image: their premise `∀ x, Open.footprint L st (ifaceOf units) x →
-  E.imageArea x` (the loaded image's footprint: the stack with the 16
+  image: their premise `∀ x, Open.footprint L st (ifaceOf
+  Target.x86_64_linux units) x → E.imageArea x` (`ifaceOf T units` in the
+  target-parametric `RefinesAt` and `SafeAt`) (the loaded image's footprint: the stack with the 16
   bytes below it, the `.text` hull, our pieces and the symbol table's
   objects), from which the composition gives `Bridge.ImageAreaOK`
   (`Main.imageAreaOK_of_footprint`).
@@ -7172,24 +7291,14 @@ checked for compatibility (*Type compatibility*).
   A more precise semantics would make the bytes outside the frontend's
   defined-bit mask indeterminate; the mask is not in the AST
   (lean-c-frontend computes it for `--emit=data`, `Elab.definedMask`).
-* An enumerated type is not compatible with its compatible integer type
-  (6.7.2.2p4: `tyCompatIn` compares types without the units' tables), so
-  some valid multi-unit programs do not link, nor are calls between the
-  two defined (*Type compatibility*): an unused declaration `enum E
-  f(void);`, which the intake keeps, does not link with a definition
-  `unsigned int f(void)` in another unit. For the same reason an
-  enumerated parameter type, atomic or not, counts as changed by the
-  default argument promotions (`promoChanges`), so `int f();` does not
-  agree with `int f(enum E x) { ... }`, which C17 makes compatible when
-  `E`'s compatible type is `unsigned int` (GCC accepts it), nor with
-  `int f(_Atomic(enum E) x) { ... }`, which GCC also accepts: whether the
-  promotions apply to an atomic type is unclear in C17, and the
-  semantics follows GCC's reading (*Type compatibility*). The frontend
-  takes the other reading (`selfPromoting`), so `int f(); int
+* The semantics follows GCC's reading of whether the default argument
+  promotions apply to an atomic type (*Type compatibility*), under which
+  `int f();` and `int f(_Atomic short x) { ... }` are incompatible. The
+  frontend takes the other reading (`selfPromoting`), so `int f(); int
   f(_Atomic short);` is accepted in one unit and refused across two;
   aligning the frontend is
-  https://github.com/kim-em/lean-c-frontend/issues/159. The intake refuses enumerated
-  types wherever a unit defines or uses them.
+  https://github.com/kim-em/lean-c-frontend/issues/159. The intake
+  refuses atomic parameters.
 * Less defined than C17 where the frontend gives one atomic structure
   type two alignments (https://github.com/kim-em/lean-c-frontend/issues/162):
   `typedef _Atomic struct S A;` before `struct S { int a, b; }` is
@@ -7197,11 +7306,29 @@ checked for compatibility (*Type compatibility*).
   U { A x; }` the two units' `union U` have alignments 4 and 8.
   `CompMatch` asks for the same alignment (the layout is a requirement
   of the model), so the units do not link, and a `va_arg` read of a
-  `union U *` from one in the other is undefined (no case of
-  `VaInexact`), though the types are compatible (6.2.7p1). The model
+  `union U *` from one in the other is undefined, though the types are
+  compatible (6.2.7p1). The model
   does not paper over the frontend's layout: the fix is the frontend's.
   The intake refuses atomic types, so lean-cc does not reach this
   (DriverTests `link_compat_c17`).
+* Less defined than C17 for compatible structures of different layouts:
+  `CompMatch` asks compatible structures and unions for one size,
+  alignment and member offsets (a requirement of the model, *Type
+  compatibility*), so `struct S { char tag; char data[]; }` (size 1) and
+  the same with `char data[1]` (size 2) are not compatible here, though
+  6.2.7p1 and 6.7.6.2p6 make them so. Declarations of one object or
+  function with them do not link, a call between them is undefined
+  (`Step.callUB`), and so is a `va_arg(ap, struct S *)` in one unit of a
+  `struct S *` passed from the other (`VaArgOK`), although reading the
+  pointer touches no pointee. No compiled program reaches it: the
+  intake refuses a member access through a structure with a flexible
+  array member (`tests/intake/reject/flexarray-compat.c`, the unit with
+  `char data[]` of such a pair, `slice.member`) and has no `va_arg`;
+  a unit that only passes or compares pointers to it is accepted, and
+  the pair is then refused by the link check, as `C.Linked.WF` does not
+  hold (DriverTests `link_compat_c17`). The layout requirement is to be
+  revisited with the typed blocks and subobject provenance of the
+  redesign (decisions 51 and 52).
 * More defined than C17 for members that differ only in an alignment
   specifier: `memberMatch` does not compare a member's recorded
   alignment, so `struct S { _Alignas(8) int x; long y; }` in an
@@ -7621,6 +7748,13 @@ checks the shapes the frontend gives them, and `tests/lean/DriverTests.lean`
 `VerifiedCC/C/SemTestsInt128Float.lean` tests the 128-bit integer
 types' floating conversions at the boundaries of their ranges, in a
 compound assignment, and at the frontend.
+`VerifiedCC/C/SemTestsEnumFloat.lean` tests the conversions between the
+enumerated types and the floating types (*Enumerated types and the
+floating types*; the section of that name in `docs/design/MUTATIONS.md`):
+both directions through the compatible type (`unsigned int`, `int`, a
+packed `unsigned char`, C23 `bool` and `__int128`), the undefined cases
+out of that type's range, and the refused ones, with the frontend's
+conversion kinds and compatible types.
 
 `VerifiedCC/C/SemTestsAtomics.lean` covers atomics (*Atomics*): the
 atomic types' sizes, chunks and compatibility, lock-freedom, loads and
