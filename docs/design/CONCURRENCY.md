@@ -1514,9 +1514,11 @@ coordinator ruling). For a live `mtx_t`, `cnd_t` or `once_flag`:
 The contracts use them like this:
 - `thrd_create`'s **completion** synchronizes with the start of the new
   thread (7.26.5.1p2). The completion is not the caller-visible return.
-  The contract performs it as an `envStep` while the call is still
+  The contract performs it in `envStep`s while the call is still
   pending (C/Step.lean's `envStep`): the write of the thread identifier
-  through the `thrd_t *` argument, then `spawn t`. **Failures differ by
+  through the `thrd_t *` argument, the thread-count increment (below)
+  and `spawn t` are separate steps, in that order, and other threads may
+  step between them. **Failures differ by
   when they happen**: the pinned `pthread_create` stores through the
   output pointer (at `0x8b8ea`) before it calls `create_thread` (at
   `0x8b9c2`). So an early failure (no stack, say) writes nothing and,
@@ -1639,8 +1641,13 @@ The contracts use them like this:
   acquiring every release so far. **A successful lock, and a wait's
   relock, makes its race-checked `objAcc` after its `syncAcq`**, so an
   initialisation that reaches the locker only through an earlier
-  unlock (7.26.4.3p2) is ordered before the access; a failed or
-  waiting attempt's reads are retries with no race check. A test has A
+  unlock (7.26.4.3p2) is ordered before the access; a waiting
+  attempt's internal reads are retries with no race check. **A
+  `mtx_trylock` that returns `thrd_busy` is a completed call**, and its
+  test of the held mutex is a race-checked whole-object read, with no
+  acquire and no drain. A test has A initialise and lock a mutex,
+  publish its address with a relaxed store, and B `mtx_trylock` it
+  while A holds it, and expects the race with the initialisation. A test has A
   initialise, lock and unlock a mutex, then publish its address with a
   relaxed store, and B lock it, and expects no race; the existing
   relaxed-publication test, with no unlock before the publication,
@@ -2125,7 +2132,12 @@ thread is started". So:
   above). **The initial thread's slot starts at zero** (7.5p3): the
   source seeds it with zero bytes, and `Tso.MainTls` checks that the
   target's slot holds zero at startup. Another thread's slot starts
-  indeterminate (7.5p3), and the source seeds it with undefined bytes. A test reads `errno` first thing in `main`
+  indeterminate in C17 (7.5p3); the pinned glibc gives a new thread's
+  slot zero, in its freshly zeroed TLS block, so the source seeds it
+  with zero too (fixing a choice C17 leaves open), with the same seeded
+  record, and the `spawn` check (2.4) requires the child's slot to hold
+  zero. A test sets the parent's `errno` to 19 and has a new worker
+  return `errno == 0`, and checks 1. A test reads `errno` first thing in `main`
   and checks zero. `tlsShare` creates the block with the slot's bytes and with
   those records (origin `prog`). So if A overflows `strtol` before it
   first takes `&errno`, and then publishes the pointer with a relaxed
@@ -4980,7 +4992,15 @@ may not be taken**: `Intake` refuses any use of these functions' names
 other than as the callee of a direct call, so an indirect call cannot
 reach them with a visibly `volatile` argument that the check never
 saw. A regression stores `atomic_flag_clear` in a `void (*)(volatile
-atomic_flag *)` and expects the refusal. **What
+atomic_flag *)` and expects the refusal. **A pointer to one of them
+from a foreign component** is outside that check: a separately linked
+factory can return `&atomic_flag_clear`, and a compiled unit can call
+it with a visibly `volatile` flag. Such a call is an indirect call into
+the environment, and it is treated as the cast-hidden case is: an
+ordinary atomic access with no `Event.vol` (1.4, decision 72). A
+regression links such a factory, calls the returned pointer on a
+`volatile atomic_flag`, and checks that the program does not go
+`wrong`, that the flag is clear, and that there is no `Event.vol`. **What
 the static check cannot see is treated as non-`volatile`.**
 `(atomic_flag_clear)((void *)&f)` reaches the `volatile atomic_flag *`
 parameter through `void *`, which C17 allows, with no non-volatile
@@ -5274,8 +5294,9 @@ execution only under these hypotheses, each stated in 3.1:
   mutex edges, not a signal-to-waiter edge. Not witnesses: the POSIX
   functions' edges (`pthread_create`, `pthread_join`,
   `pthread_mutex_*`, `pthread_once`), stream channels, the stream-list
-  and exit-handler channels (1.2.22, 1.2.27), `cnd_destroy`'s edge
-  from independently woken waiters (2.2), foreign components'
+  and exit-handler channels (1.2.22, 1.2.27), `cnd_destroy`'s edges
+  from every waiter, from its initial access and from an independent
+  wake-up (2.2), foreign components'
   channels, and the split edges of a lock-path helper RMW;
 - it makes no access to a zero-size allocation's result (1.2.19), and
   no strong compare-exchange in it fails only through resolved
@@ -5453,7 +5474,22 @@ once, which the per-thread proofs plug into:
    environment's `EnvOps`). So the sequential simulation proofs, with
    the memory bridge, extend to it. The other threads are the "rely" at
    sync events.
-2. **Per-pass obligation: footprint preservation.** Each pass's
+2. **Per-pass obligation: footprint preservation, and published
+   values.** Footprints alone do not
+   give step 3(c): a pass could drop `local = 1` before a release store
+   of `&local`, keep the event and shrink its footprint, and a peer that
+   acquires the pointer would read the old value with no source race to
+   excuse it. So each pass's per-thread simulation also relates
+   **values at sync boundaries**: at every event through which another
+   thread can acquire this one's writes (an atomic store, RMW or fence,
+   a `syncRel`, `spawn`, `threadEnd`, and every external call or
+   return), the target's bytes, buffered writes included, agree with the
+   source's, through the memory bridge, at every location outside the
+   thread's unexposed private storage that the source wrote since the
+   last such event. A regression pass drops a store just before a
+   release store that publishes its address, and the obligation's check
+   must reject it.
+   **Footprints.** Each pass's
    per-thread simulation must also show that, in every interval
    between two consecutive sync events, **and in the open-ended
    interval after the last one** (every finite prefix of it, so a
