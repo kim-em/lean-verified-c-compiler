@@ -10,9 +10,10 @@ import VerifiedCCSpec.C.Closed
 
 `table` classifies every UB constructor of `Step`, `CStep`, `RedUB` and
 `AtomicUBSome` under docs/C-SEMANTICS.md, *Restrictions of the supported
-domain*, 1. The check at the end fails the build if a constructor is
-missing from the table, listed twice, or not a UB constructor, so a new
-UB rule cannot be added without classifying it.
+domain*, 1, and `excluded` lists the other constructors. The check at
+the end fails the build if a constructor of the four relations is in
+neither list or listed twice, so a new rule cannot be added without
+classifying or excluding it.
 -/
 
 namespace VerifiedCC.C.SemTestsRestriction1
@@ -88,9 +89,8 @@ def table : List (Name × Class) := [
   (``Step.extRetNoreturnUB, neither),
   (``Step.asmVolUB, neither),
   (``Step.asmRetVolUB, neither),
-  (``Step.call, neither),
-  (``Step.emitCons, reveal),
-  (``Step.emitNil, reveal),
+  (``Step.emitCons, neither),
+  (``Step.emitNil, neither),
   -- `CStep`
   (``CStep.bootParamsUB, alloc),
   (``CStep.bootUB, reveal),
@@ -125,32 +125,44 @@ def table : List (Name × Class) := [
   (``AtomicUBSome.casOkWBBack, neither),
   (``AtomicUBSome.volExpected, neither)]
 
-/-- The UB constructors: those of `Step` and `CStep` whose target state,
-reduced, mentions `State.wrong` or a state variable (a rule that passes
-on a state another rule chose), and every constructor of `RedUB` and
-`AtomicUBSome`. -/
-def ubCtors : MetaM (Array Name) := do
-  let mut out := #[]
-  for (ind, all) in [(``Step, false), (``CStep, false), (``RedUB, true), (``AtomicUBSome, true)] do
-    let some (.inductInfo iv) := (← getEnv).find? ind | throwError "{ind} is not an inductive"
-    for c in iv.ctors do
-      let some ci := (← getEnv).find? c | throwError "no constructor {c}"
-      let wrong ← forallTelescope ci.type fun _ concl => do
-        let tgt ← reduce concl.getAppArgs.back!
-        let passes ← (Lean.collectFVars {} tgt).fvarIds.anyM fun fv => do
-          pure ((← whnf (← fv.getType)).isConstOf ``State)
-        pure ((tgt.find? (·.isConstOf ``State.wrong)).isSome || passes)
-      let ub := all || wrong
-      if ub then out := out.push c
-  return out
+/-- The other constructors of `Step` and `CStep`: none reaches
+`State.wrong`, and `Step.call`'s `CallStep` gives a `.stmt` or `.wait`
+state. -/
+def excluded : List Name := [
+  ``Step.nullSeq, ``Step.nullSeqEnd, ``Step.nullEnd, ``Step.nullWhile, ``Step.nullDo, ``Step.nullForStep,
+  ``Step.nullFor, ``Step.nullStop, ``Step.exprS, ``Step.block, ``Step.initS, ``Step.initAgg, ``Step.initNil,
+  ``Step.initStore, ``Step.initZero, ``Step.initZeroVol, ``Step.initZeroSplit, ``Step.initString,
+  ``Step.initStoreBF, ``Step.initZeroBF, ``Step.initBFV, ``Step.initBFIndet, ``Step.iteS, ``Step.whileS,
+  ``Step.doS, ``Step.forS, ``Step.forNone, ``Step.breakS, ``Step.continueS, ``Step.retNone, ``Step.retSome,
+  ``Step.switchS, ``Step.labelS, ``Step.caseS, ``Step.defaultS, ``Step.nullSwitch, ``Step.gotoLeave,
+  ``Step.gotoS, ``Step.vlaBoundS, ``Step.vlaBoundV, ``Step.vlaAllocS, ``Step.vlaAllocV, ``Step.vlaFreeS,
+  ``Step.vlaExitS, ``Step.vmDeclS, ``Step.vmStaticS, ``Step.alloca, ``Step.exprStep, ``Step.trap, ``Step.vol,
+  ``Step.atomic, ``Step.atomicVol, ``Step.discardV, ``Step.discardL, ``Step.iteV, ``Step.whileV, ``Step.doV,
+  ``Step.forV, ``Step.forStepV, ``Step.switchV, ``Step.switchSkip, ``Step.retV, ``Step.initV, ``Step.initVol,
+  ``Step.initAggV, ``Step.retInternal, ``Step.retOut, ``Step.extRet, ``Step.callIn, ``Step.callInVol,
+  ``Step.exit, ``Step.abort, ``Step.envIdle, ``Step.envStep, ``Step.envBad, ``Step.stmtExprS,
+  ``Step.stmtExprEnd, ``Step.stmtExprVal, ``Step.stmtExprLoc, ``Step.stmtExprVoid, ``Step.gotoInLeave,
+  ``Step.gotoInS, ``Step.asmS, ``Step.asmNext, ``Step.asmEnter, ``Step.asmS0, ``Step.asmRet, ``Step.asmStep,
+  ``Step.asmIdle, ``Step.asmTrap, ``Step.asmBad, ``Step.volRMW, ``Step.initIndet, ``Step.initNullptr,
+  ``Step.pragmaS, ``Step.call, ``CStep.boot, ``CStep.mainRet]
 
 run_meta do
-  let got ← ubCtors
-  let names := table.map (·.1)
+  let names := table.map (·.1) ++ excluded
   for n in names do
-    if (names.filter (· == n)).length > 1 then throwError "{n} is classified twice"
-    unless got.contains n do throwError "{n} is not a UB constructor"
-  for c in got do
-    unless names.contains c do throwError "the UB constructor {c} is not classified"
+    if (names.filter (· == n)).length > 1 then throwError "{n} is listed twice"
+  let mut ctors : List Name := []
+  for ind in [``Step, ``CStep, ``RedUB, ``AtomicUBSome] do
+    let some (.inductInfo iv) := (← getEnv).find? ind | throwError "{ind} is not an inductive"
+    ctors := ctors ++ iv.ctors
+  for c in ctors do
+    unless names.contains c do throwError "the constructor {c} is not classified"
+  for n in names do
+    unless ctors.contains n do throwError "{n} is not a constructor of the four relations"
+  for c in excluded do
+    let some ci := (← getEnv).find? c | throwError "no constructor {c}"
+    let wrong ← forallTelescope ci.type fun _ concl => do
+      let tgt ← reduce concl.getAppArgs.back!
+      pure (tgt.find? (·.isConstOf ``State.wrong)).isSome
+    if wrong then throwError "the excluded constructor {c} reaches State.wrong"
 
 end VerifiedCC.C.SemTestsRestriction1

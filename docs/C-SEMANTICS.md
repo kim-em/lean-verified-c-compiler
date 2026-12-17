@@ -6996,11 +6996,10 @@ through the addresses they are given), and frees of objects it allocated
 (`Mem.EnvOps`), and its observable input and output (`EnvOp.output fd v`,
 `EnvOp.input fd v`: a byte written to or read from a file, 5.1.2.3p6),
 which do not touch the units' memory. The first operation that is not
-permitted, after operations that were, is a contract violation
-(`Mem.EnvBadOps`). For a read that disagrees with memory, including a
-read of a shared byte holding a pointer's fragment (copied byte by byte,
-C17 6.2.6.1p4, 7.24.2.1), see `EnvViolation`, `ReadOK` and
-`Step.envPlaceUB`. An
+permitted, after operations that were: see `Mem.ReadOK`,
+`Mem.EnvBadOps`, `EnvViolation` and `Step.envPlaceUB` (a read of a
+shared byte holding a pointer's fragment is a copy byte by byte, C17
+6.2.6.1p4, 7.24.2.1). An
 allocation at an address that overlaps a live block already placed
 there, an object of the units revealed at its address among them, is not
 permitted (`Mem.ValidAddr`), so it is a contract violation
@@ -7746,7 +7745,7 @@ For the operands below, see `AsmItemsOK`, `AsmDisjoint`,
   (an `int` and a `short` member of one union, `asm_disjoint_widths`):
   their stores after the block would conflict, and GCC leaves their
   order open. See `asmEnter`, `asmUB` (`AsmOutsDisjoint`) and
-  `asmPlaceUB` (`asm_overlap_stuck`, for every `EnvSpec`;
+  `asmPlaceUB` (`AsmOutsApart`; `asm_overlap_stuck`, for every `EnvSpec`;
   `asm_overlap_indet_not_ub`: with an indeterminate input as well). For
   a conflict between operands' evaluations, see `asmConflictUB` (6.5p2,
   as for any operator's operands).
@@ -10271,8 +10270,7 @@ justified*):
    (follow-up: a matched resource fault, #313; the legacy per-placement
    rules, #375). Kept: C17
    5.2.4.1p1 only bounds the translation and execution capabilities an
-   implementation must have, so no clause covers running out of
-   addresses; the outcome is the model's restriction.
+   implementation must have; the outcome is the model's restriction.
 2. **Passing or returning an indeterminate value** (`undef`, `mixed`) or
    a pointer to an object whose lifetime has ended (`Step.Passable`),
    as an argument of an internal or external call, as the value

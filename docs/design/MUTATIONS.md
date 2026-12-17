@@ -5686,6 +5686,7 @@ was run once and killed by its named test.
 | `rf-asms0place-ub` | C/Step | Step.asmS0PlaceUB: an asm statement without operands whose live objects cannot all be placed is never undefined | C/SemTestsDeep `asm_s0_place_ub` | not measured |
 | `rf-asmplace-ub` | C/Step | Step.asmPlaceUB: an asm block whose live objects cannot all be placed is never undefined | C/SemTestsDeep `asm_place_ub` | not measured |
 | `rf-asmplace-itemsok` | C/Step | Step.asmPlaceUB without AsmItemsOK: an asm block with an operand AsmItemsOK refuses is undefined when its objects cannot all be placed | C/SemTestsDeep `asm_place_refused_not_ub` | not measured |
+| `rf-asmplace-apart` | C/Asm | AsmOutsApart at the outputs' alignments: overlapping register outputs of an object no placement aligns make an unplaceable asm block undefined | C/SemTestsVolCases `asm_place_overlap_not_ub` | not measured |
 | `rf-retoutshare-ub` | C/Step | Step.retOutShareUB: a return to the environment whose reachable objects cannot be shared is never undefined | C/SemTestsDeep `ret_out_share_ub` | not measured |
 | `rf-retoutshare-demonic` | C/Step | Step.retOutShareUB: a return is undefined when some conversion is followed by no closure, though another is | C/SemTestsDeep `ret_choice_not_ub` | not measured |
 | `rf-envplace-ub` | C/Step | Step.envPlaceUB: an environment response that needs an address the units have no room for is never undefined | C/SemTestsDeep `env_read_place_ub` | not measured |
@@ -5697,7 +5698,7 @@ was run once and killed by its named test.
 | `rf-envplace-inblock` | C/Env | EnvPlaceFail.readExpose without FragsInBlock: a read whose fragment is beyond its block is undefined | C/SemTestsDeep `env_read_oob_not_ub` | not measured |
 | `rf-envplace-expose-byte` | C/Env | EnvPlaceFail.readExpose without ByteMayRead: a read of a byte no placement gives is undefined | C/SemTestsDeep `env_read_expose_wrong_byte` | not measured |
 | `rf-bytemayread-bound` | C/Mem | ByteMayRead with Block.Fits for the bound: a fragment's byte from a base beyond addrBound may be read | C/SemTestsDeep `mFr_no_read_high` | not measured |
-| `rf-bytemayread-observed` | C/Mem | ByteMayRead without its consistent placement: a fragment's byte that contradicts a recorded comparison may be read | C/SemTestsDeep `mFrC_no_read` | not measured |
+| `rf-bytemayread-observed` | C/Mem | ByteMayRead without the recorded comparisons: a fragment's byte whose only base below the bound contradicts a recorded comparison may be read | C/SemTestsDeep `mFrC_no_read` | not measured |
 | `rf-envplace-expose` | C/Env | EnvPlaceFail.readExpose dropped: a read whose fragment's block has no address left is never undefined | C/SemTestsDeep `env_read_place_ub` | not measured |
 | `rf-envplace-closure` | C/Env | EnvPlaceFail.readClosure dropped: a read whose closure has no address left is never undefined | C/SemTestsDeep `env_read_closure_ub` | not measured |
 | `rf-envplace-closure-byte` | C/Env | EnvPlaceFail.readClosure: the read's byte need not be the one exposure gives | C/SemTestsDeep `env_read_closure_wrong_byte` | not measured |

@@ -1187,8 +1187,7 @@ its boundary assumes of the other code in the process:
   `EnvBadOps.allocBad`, `ArgsMem.mk` and `Proof.CStep.alloc_consistent`. The
   trust is that this is the model's fault policy, not a C17 rule: C17
   sets no limit on the number of objects (5.2.4.1 gives minimum
-  capabilities, and 6.5.2.2p11 requires recursive calls), and specifies
-  no exhaustion transition. For the target's exhaustion, see
+  capabilities, and 6.5.2.2p11 requires recursive calls). For the target's exhaustion, see
   `Open.Step.guard`; for when the theorems allow it, `Beh.Improves`. For
   the rules of restriction 1, see `SemTestsRestriction1.table` (issue
   #313; the legacy per-placement rules, #375). The main theorems' statements need no change:

@@ -233,7 +233,7 @@ theorem asm_place_ub (L : Linked) (E : EnvSpec) (log : List Event) (info : LeanC
     (by intro it hit; simp [asmItems] at hit; subst hit
         exact ⟨fun h => by simp [AsmItem.regOut] at h, fun _ => rfl,
           fun ⟨_, h⟩ => by rcases h with h | ⟨_, _, h⟩ <;> cases h⟩)
-    (by intro _ _ i j it jt _ _ _ _ _ _ _ _ _ _ _ _ hne hi hj
+    (by intro i j it jt _ _ _ _ _ _ _ _ _ _ _ _ hne hi hj
         rcases i with _ | _ <;> rcases j with _ | _ <;> simp_all [asmItems])
     (full_not_placed)
 
@@ -373,19 +373,8 @@ theorem byte0_toNat (n : Nat) : ((bytesOfInt 8 (n : Int)).getD 0 0).toNat = n % 
 /-- `Mem.ByteMayRead` holds of `mFr`'s fragment for every `v`. -/
 theorem mFr_may_read (v : BitVec 8) : Mem.ByteMayRead mFr (.frag (.blk 2 0) 0) v := by
   have := v.isLt
-  refine ⟨⟨fun b => if b = 0 then 1 else if b = 1 then Mem.addrBound - 8 else 2 ^ 48 + v.toNat,
-    ⟨fun b blk hb => ?_, fun b b' blk blk' hne hb hb' _ _ => ?_, fun c hc => by simp [mFr] at hc⟩, ?_⟩,
-    fun b => if b = 0 then 1 else if b = 1 then Mem.addrBound - 8 else 256 + v.toNat,
-    fun b blk hb => ?_, ?_⟩
-  · rcases b with _ | _ | _ | b <;> simp [mFr] at hb <;> subst hb <;>
-      simp [bigSh, fragSh, ptrSh, oneBlk, Block.Fits, Mem.addrBound] <;> omega
-  · rcases b with _ | _ | _ | b <;> rcases b' with _ | _ | _ | b' <;> simp [mFr] at hb hb' hne <;> subst hb hb' <;>
-      simp [bigSh, fragSh, ptrSh, oneBlk, Mem.addrBound] <;> omega
-  · apply BitVec.eq_of_toNat_eq
-    simp only [Mem.norm, locOf, Nat.add_zero]
-    rw [byte0_toNat]
-    simp only [show (2 : BlockId) ≠ 0 by decide, show (2 : BlockId) ≠ 1 by decide, ite_false]
-    omega
+  refine ⟨fun b => if b = 0 then 1 else if b = 1 then Mem.addrBound - 8 else 256 + v.toNat,
+    fun b blk hb => ?_, fun c hc => by simp [mFr] at hc, ?_⟩
   · rcases b with _ | _ | _ | b <;> simp [mFr] at hb <;> subst hb <;>
       simp [bigSh, fragSh, ptrSh, oneBlk, Mem.addrBound] <;> omega
   · apply BitVec.eq_of_toNat_eq
@@ -397,22 +386,45 @@ theorem mFr_may_read (v : BitVec 8) : Mem.ByteMayRead mFr (.frag (.blk 2 0) 0) v
 /-- `mFr` with a recorded comparison of block 2's start with `2 ^ 48 + 5`. -/
 def mFrC : Mem := { mFr with constraints := [⟨.blk 2 0, .addr (BitVec.ofNat 64 (2 ^ 48 + 5)), true⟩] }
 
+/-- Byte 5 for `mFrC`'s fragment has a consistent placement and, apart,
+a placement of each block below the bound: so `mFrC_no_read` asks one
+placement for both. -/
+theorem mFrC_split :
+    (∃ pl, Mem.Consistent mFrC pl ∧ (bytesOfInt 8 (locOf pl (mFrC.norm (.blk 2 0)))).getD 0 0 = 5) ∧
+    ∃ pl, (∀ b blk, mFrC.blocks b = some blk → pl b % blk.align = 0 ∧ 0 < pl b ∧
+      pl b + blk.size ≤ Mem.addrBound ∧ ∀ a, blk.addr = some a → pl b = a) ∧
+      (bytesOfInt 8 (locOf pl (mFrC.norm (.blk 2 0)))).getD 0 0 = 5 := by
+  refine ⟨⟨fun b => if b = 0 then 1 else if b = 1 then Mem.addrBound - 8 else 2 ^ 48 + 5,
+    ⟨fun b blk hb => ?_, fun b b' blk blk' hne hb hb' _ _ => ?_, fun c hc => ?_⟩, ?_⟩,
+    fun b => if b = 0 then 1 else if b = 1 then Mem.addrBound - 8 else 256 + 5, fun b blk hb => ?_, ?_⟩
+  · rcases b with _ | _ | _ | b <;> simp [mFrC, mFr] at hb <;> subst hb <;>
+      simp [bigSh, fragSh, ptrSh, oneBlk, Block.Fits, Mem.addrBound]
+  · rcases b with _ | _ | _ | b <;> rcases b' with _ | _ | _ | b' <;> simp [mFrC, mFr] at hb hb' hne <;>
+      subst hb hb' <;> simp [bigSh, fragSh, ptrSh, oneBlk, Mem.addrBound]
+  · simp [mFrC] at hc; subst hc; simp [locOf]
+  · apply BitVec.eq_of_toNat_eq
+    simp only [Mem.norm, locOf, Nat.add_zero]
+    rw [byte0_toNat]; simp
+  · rcases b with _ | _ | _ | b <;> simp [mFrC, mFr] at hb <;> subst hb <;>
+      simp [bigSh, fragSh, ptrSh, oneBlk, Mem.addrBound]
+  · apply BitVec.eq_of_toNat_eq
+    simp only [Mem.norm, locOf, Nat.add_zero]
+    rw [byte0_toNat]; simp
+
 /-- **No `Mem.ByteMayRead` against `mFrC`'s comparison** (mutant
-`rf-bytemayread-observed`). -/
-theorem mFrC_no_read : ¬ Mem.ByteMayRead mFrC (.frag (.blk 2 0) 0) 0 := by
-  rintro ⟨⟨pl, ⟨-, -, hc⟩, hv⟩, -⟩
+`rf-bytemayread-observed`; see `mFrC_split`). -/
+theorem mFrC_no_read : ¬ Mem.ByteMayRead mFrC (.frag (.blk 2 0) 0) 5 := by
+  rintro ⟨pl, hpl, hc, -⟩
   have h := hc _ (List.mem_singleton_self _)
+  have h2 := (hpl 2 oneBlk rfl).2.2.1
   simp [locOf] at h
-  have hv' := congrArg BitVec.toNat hv
-  simp only [mFrC, mFr, Mem.norm, locOf, Nat.add_zero] at hv'
-  rw [byte0_toNat] at hv'
-  simp at hv'
+  simp [oneBlk, Mem.addrBound] at h2
   omega
 
 /-- **Negative for `Mem.ByteMayRead`'s bound** (mutant
 `rf-bytemayread-bound`). -/
 theorem mFr_no_read_high : ¬ Mem.ByteMayRead mFr (.frag (.blk 2 0) 6) 1 := by
-  rintro ⟨-, pl, hpl, hv⟩
+  rintro ⟨pl, hpl, -, hv⟩
   have h2 := (hpl 2 oneBlk rfl).2.2.1
   have hv' := congrArg BitVec.toNat hv
   simp only [Mem.norm, locOf, Nat.add_zero] at hv'
@@ -732,7 +744,7 @@ theorem mOob_no_expose : ¬ ∃ m₁, mOob.ExposeFrags [.frag (.blk 2 2) 0] m₁
   | fragDead hnl => exact hnl ⟨oneBlk, rfl, rfl⟩
   | other h => exact h _ _ rfl
 
-/-- For `mOob`'s shared byte at `2 ^ 47 - 8`, see `Mem.SharedAt`. -/
+/-- The byte `mOob` shares at `2 ^ 47 - 8`. -/
 theorem oob_sharedAt {b : BlockId} {blk : Block} {base : Nat}
     (h : Mem.SharedAt mOob (Mem.addrBound - 8) b blk base) : blk.contents (Mem.addrBound - 8 - base) = .frag (.blk 2 2) 0 := by
   obtain ⟨hb, -, -, hsh, ha, hle, hlt⟩ := h
@@ -768,7 +780,7 @@ def mFr8 : Mem :=
   { blocks := fun b => if b = 0 then some bigSh else if b = 1 then some fragSh else if b = 2 then some alBlk
       else none, next := 3, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
 
-/-- For `mFr8`'s shared byte at `2 ^ 47 - 8`, see `Mem.SharedAt`. -/
+/-- The byte `mFr8` shares at `2 ^ 47 - 8`. -/
 theorem fr8_sharedAt {b : BlockId} {blk : Block} {base : Nat}
     (h : Mem.SharedAt mFr8 (Mem.addrBound - 8) b blk base) : blk.contents (Mem.addrBound - 8 - base) = .frag (.blk 2 0) 0 := by
   obtain ⟨hb, -, -, hsh, ha, hle, hlt⟩ := h
@@ -809,7 +821,7 @@ theorem env_read_expose_wrong_byte (log : List Event) (c : ExprCont) (k : Cont) 
     cases hf with
     | readExpose hsa _ hmay _ =>
       rw [fr8_sharedAt hsa] at hmay
-      obtain ⟨-, pl, hpl, hv⟩ := hmay
+      obtain ⟨pl, hpl, -, hv⟩ := hmay
       have h2 := (hpl 2 alBlk rfl).1
       have hv' := congrArg BitVec.toNat hv
       simp only [Mem.norm, locOf, Nat.add_zero] at hv'
