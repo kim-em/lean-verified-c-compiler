@@ -25,7 +25,7 @@ semantics.
 | IEEE 754-2019 | 2019 | all | floating point, via `lean-x86-float` |
 | Using the GNU Compiler Collection (the GCC manual) | for GCC 14 (gcc.gnu.org/onlinedocs, the GCC 14 release series), checked against GCC 11.5 and 14 as installed | *Using Assembly Language with C*: *Basic Asm*, *Extended Asm* (*Volatile*, *Output Operands*, *Input Operands*, *Clobbers and Scratch Registers*, *Goto Labels*), *Constraints*; *Common Variable Attributes* (`used`) | the meaning of GNU inline assembly, which C17 leaves to the implementation (J.5.10): `docs/C-SEMANTICS.md`, *Inline assembly* |
 | DWARF 5 | DWARF Debugging Information Format, Version 5 | line tables, CFI, location lists | debug information |
-| Companion libraries and Kraken | the commits pinned in `lake-manifest.json` (listed in `docs/TOOLCHAIN.md`): `lean-c-frontend` `16f7e47f`, `lean-verified-asm` `076f3f98`, Kraken `e250fa0b`, `lean-hardware-float` `c4fd9b38` (through Kraken) | documentation and public interfaces (`lean-c-frontend`: `docs/AST.md`, `docs/INTERFACE.md`, `CFrontend.Ast`, `CFrontend.elaborateFile`, `CFrontend.Check.checkWellTyped`) | the interfaces this compiler consumes |
+| Companion libraries and Kraken | the commits pinned in `lake-manifest.json` (listed in `docs/TOOLCHAIN.md`): `lean-c-frontend` `82abe900`, `lean-verified-asm` `076f3f98`, Kraken `e250fa0b`, `lean-hardware-float` `c4fd9b38` (through Kraken) | documentation and public interfaces (`lean-c-frontend`: `docs/AST.md`, `docs/INTERFACE.md`, `CFrontend.Ast`, `CFrontend.elaborateFile`, `CFrontend.Check.checkWellTyped`) | the interfaces this compiler consumes |
 
 ## Methods
 
