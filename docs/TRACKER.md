@@ -442,7 +442,7 @@ refuses it for its witness alone with none of its diagnostics dropped
 (`MAX_DIAGS`). It is *off target* otherwise: refused for anything but its
 witness, refused with diagnostics capped, or neither refused nor compiled
 (an error, a failed link, inputs not found, or no lean-cc `-O1` result
-collected). A demo row that is malformed (its witness not an unblocker,
+collected). A demo row that is malformed (its witness an unknown unblocker id or `unclassified`,
 its `results` or their `lean-cc` entry present but not an object, or a
 lean-cc `-O1` record present but not an object with one of the
 collector's verdicts) is neither: `generate.py` reports a data error and exits 1,
