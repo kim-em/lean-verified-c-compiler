@@ -1625,7 +1625,11 @@ settled details:
   (temporaries, not C objects, which live in slots) live across 128
   copies of 4 KiB (65 536 chunks), `compileUnit` goes from 2.5 s to
   8.4 s and peak memory from 374 MB to 638 MB; the corpus's
-  `compileUnit` total is unchanged (BENCHMARKS.md).
+  `compileUnit` total is unchanged (BENCHMARKS.md). The growth is
+  bounded by that product, with no blow-up beyond it, and is accepted
+  for now; local colouring of registers live over a single instruction,
+  which would remove those edges, is a follow-up (#262), for when real
+  code hits it.
 * The copy rule uses a fresh scratch register per chunk (6.1). The
   copy's chunks, their order and widths are as before, but the fresh
   registers change the allocator's interference, so the code after

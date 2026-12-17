@@ -574,6 +574,20 @@ PR change the compiled traversal (tail-recursive, the same result),
 documentation and tests, not the code `lean-cc` emits. The host's load
 average was about 100 on 192 cores.
 
+The cost of fresh scratch registers is in the interference graph: each
+has its own edges to the virtual registers live across it, where a
+reused one shared them, so the graph grows with the live registers times
+the function's scratch registers (SSA.md 6.3). The corpus does not show
+it; an adversarial probe does. `unsigned long f(void)` returns
+`val() + (val() + ... (64 calls) ... + (__builtin_memcpy(&g[0], &h[0],
+4096), (... (__builtin_memcpy(&g[127], &h[127], 4096), 0UL))))`, with
+`struct B { char c[4096]; } g[128], h[128];` and `val` external, so 64
+call results (temporaries) stay live across 65 536 copy chunks.
+`compileUnit` goes from 2.5 s to 8.4 s and peak memory from 374 MB to
+638 MB, with the same `.text`. Local colouring of registers live over a
+single instruction would remove those edges; it is a follow-up (#262),
+for when real code hits this cost.
+
 ## CoreMark and its run rules
 
 CoreMark is built unmodified, from the pinned sources, exactly as its
