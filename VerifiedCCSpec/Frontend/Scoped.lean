@@ -29,12 +29,13 @@ the points below give each fact's reason:
   this.
 * **No integer conversion of a pointer.** An integer conversion kind
   (`intPromotion`, `usualArith`, `defaultArgPromotion`, `assign`,
-  `cast`) is not applied to a pointer operand (`convOk`). An AST may
+  `cast`) is not applied to a pointer operand of the slice (see
+  `convOk`). An AST may
   have one between two identical pointer types, which the lowering would
   treat as a no-op. For `cast` the C semantics has a rule
   (`Conv.castPtr`), but for the other kinds it has none (`Conv.int` is
   for integers) and does not count it as undefined, so
-  `int *p, *q; p = (conv assign q);` would be stuck.
+  `int x, *p, *q = &x; p = (conv assign q);` would be stuck.
   The frontend emits one only for a cast of a pointer to its own type
   (`(int *)p` for `int *p`: an identity `conv cast` marked `fromCast`,
   lean-c-frontend `docs/AST.md`, *Conversions*); it leaves an implicit

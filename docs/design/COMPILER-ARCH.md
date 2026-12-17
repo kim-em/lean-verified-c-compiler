@@ -209,8 +209,9 @@ the target of its simulation).
   symbol at its first occurrence (`dedup` of `unitSyms`). `Lc` carries
   this order from the C units (lane A), and `Cfg` keeps `Lc`'s (lane B:
   `Cfg.syms` must not renumber, e.g. globals, then declared, then
-  defined functions), so the startup memory is the same `C.InitMem
-  (srcOf units)` at both ends; the passes' state relations are
+  defined functions), so both ends start from the same `m₀`, with
+  `C.InitMem (Main.srcOf Target.x86_64_linux units) m₀` on the source
+  side; the passes' state relations are
   `Lower.Rel` and `Linearise.Rel` (see them). The bridge (lane C) and
   emission (lane E) map symbols to addresses by name, so they do not
   depend on the order.
@@ -228,10 +229,8 @@ the target of its simulation).
   which `Lower.correct` (`Proof/Lower/Final.lean`) proves
   `Lower.CorrectStatement` (`Proof/Lower/Statement.lean`: see it for
   the premises and the `Refines`). Each Lc step is matched as
-  `BSim.step` allows (see it): `Plus` C steps that reduce the
-  corresponding nodes in the chosen order (`Plug` admits it), `Star` C
-  steps with a smaller index (an Lc step with no C step of its own, such
-  as an exit), or `SilentBad`. Where C
+  `BSim.step` allows (see it); the C steps of an expression reduce the
+  corresponding nodes in the chosen order (`Plug` admits it). Where C
   has undefined behaviour the Lc program need not (unsequenced conflicts,
   `NoConflict`/`WriteClash`, indeterminate uses that Lc copies): the
   `SilentBad` disjunct. Also lane A: progress, that the C execution is
@@ -835,7 +834,8 @@ and the interface against the units, `IfaceMx`, integration round 3).
 **Theorem 2' (no unexpected stuck states).** Under the premises of
 Theorem 2 and, as sketched, `∀ p ∈ units, Slice.InSlice p` (as stated,
 `NoStuckStatement` takes `Main.Intake` of each unit, which adds `Typed`
-and `Scoped`: `InSlice` alone is not enough, `ScopeTests.checkGap`;
+and `Scoped`: `ScopeTests.checkGap` checks an AST that is `InSlice`
+but neither, whose unbound use has no C rule, `Red.localVar`;
 and it starts from the same `ImageStart` state, `C.progress_units`
 covering a `.wait` start and `ProgressStatement.of_units` the rest): the proof reuses refinement's `ImageStart` witness, and every
 target behaviour is permitted by a source behaviour that is not
@@ -1189,7 +1189,9 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
   whose corollary needs a target start with the System V entry stack
   (docs/C-SEMANTICS.md, *The program's arguments*).
 * **Premises of the composition** (`Main/Compose.lean`; all discharged
-  now, `Main/Theorems.lean` proves the theorems with no hypothesis, and
+  now, `Main/Theorems.lean` proves the statement definitions with no
+  further hypothesis (their own premises are in
+  `VerifiedCCSpec/Correctness.lean`), and
   the items below record how; an item's "owed" is its status when
   written, where it names no proof):
   the intermediate semantics are fixed (`Lc.lts`, `Cfg.lts`,
