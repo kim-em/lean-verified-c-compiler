@@ -777,7 +777,13 @@ size would depend on the layout. B2 has three steps:
    leaves `Correctness.lean`'s statement text unchanged does not wait for
    Kim, and this one leaves it unchanged): the object model admits exactly those forced-near
    branches, with the encoder's near size, and still refuses the
-   relaxable ones and `jrcxz`. It gets one mutation entry
+   relaxable ones and `jrcxz`. Its layout also checks reach: it admits
+   a forced-near branch only when the label it resolves in the same
+   section lies within a signed 32-bit displacement of the branch's end,
+   and refuses the object otherwise, so the checked artifact cannot
+   contain a branch that GNU `as` could not encode, whoever produced it.
+   (The emitter's size bound below is what makes that check pass for
+   this compiler's output.) It gets one mutation entry
    (docs/design/MUTATIONS.md), and the linked-image check, which compares
    resolved branch targets (PLAN.md, *Testing* item 6), covers the bytes.
 3. Each terminator's sequence and its Kraken proof change
@@ -1298,7 +1304,10 @@ removed to pay for it without a measurement.
   a program with threads (another unit or a foreign component may start
   them), so until that proof lands, milestone 10 disables promotion in
   every unit, or provides a sequential-only mode that the link checks. The same criterion applies
-  to M8's never-shared exception. Each such pass's entry in
+  to every dead-store rewrite of M8, not only to its exception: another
+  thread's contract may inspect a slot between two stores even when the
+  writing thread crosses no atomic operation, fence or call, so M8 is
+  likewise enabled with threads only given that proof. Each such pass's entry in
   `docs/OPTIMISATIONS.md` names its milestone-10 obligation, so the
   concurrency PRs know which passes to re-prove under the C11-fragment
   model.
