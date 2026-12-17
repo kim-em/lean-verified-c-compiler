@@ -434,13 +434,11 @@ registers, and from C17 5.2.4.1's minimum parameter count)) or an unreadable sou
 follows it; the driver's report that it could not write the time
 report, whatever follows; a missing include; an object that is not a single ELF64
 relocatable object or whose section table or sections extend past
-its end, or that `ld -m elf_x86_64 -b elf64-x86-64 -r` refuses (a malformed symbol or relocation
+its end, or that `ld -r` refuses (a malformed symbol or relocation
 table, say); a time report without a positive integer `compileUnit:`
 reading; timing medians that cannot be computed; a compilation still
-running after `--timeout` seconds (default 600; the compiler's process
-group is killed and the run goes on; the group is killed too when the
-compiler exits, so a child it left running cannot outlive it; an interrupted run, by Ctrl-C or a
-signal to the script alone, kills it too); repetitions that disagree). A
+running after `--timeout` seconds (default 600; `timeout --kill-after`
+stops it and the run goes on); repetitions that disagree). A
 missing include fails a file whatever the exit status. A corpus whose
 `tests/` is a symbolic link is refused (exit 2), as are an empty corpus
 (no source and `--seeds 0`) and an `--out` that is a measured source
@@ -467,19 +465,17 @@ to classify correctly a compiler or wrapper that misreports its own
 outcome, a source crafted so that a diagnostic's text or file name
 reads like one of the driver's bug, panic or rejection lines, or a
 malformed object that `ld -r` accepts. The cases listed above that go
-beyond that assumption are kept, but no more are sought. Signal and
-interrupt robustness covers SIGINT and SIGTERM to the script's process
-group only; other ways of stopping the run are out of scope (a SIGTERM
-or SIGHUP to the script alone is forwarded as well). A run started in
-the background by a non-interactive shell inherits SIGINT ignored,
-which bash cannot trap: stop such a run with SIGTERM. Misuse of the
-script's own arguments is also out of scope: an `--out` or `--corpus`
-that aliases the script, a measured source or each other; an empty or
-odd corpus; an unwritable or special output path. So is a hostile or
-unusual inherited environment: ignored or blocked signals, binutils or
-GCC environment variables (`GNUTARGET`, `GCC_EXEC_PREFIX` and the like),
-a launch directory with odd characters, a runner that dies at startup.
-The guards already present for some of these are kept, but no more are
+beyond that assumption are kept, but no more are sought. The script
+measures the code size and compile time of the listed sources on the
+bench machine (#325); cancellation and hostile or unusual environments
+are out of scope. Ctrl-C or SIGTERM stops a run once the compilation in
+progress ends (that compilation runs under `timeout`, in a process
+group of its own), with no table written; nothing else about stopping a
+run is handled. The environment reaches the compiler unchanged.
+Misuse of the script's own arguments is also out of scope: an `--out`
+or `--corpus` that aliases the script, a measured source or each other;
+an empty or odd corpus; an unwritable or special output path. The
+guards already present for some of these are kept, but no more are
 sought. A finding
 that could make a correct invocation report a wrong number or a wrong
 classification is in scope.
@@ -516,10 +512,10 @@ into its symbol names, so the same C at another path renders different
 assembly, and the two runs would time different work. Identical values of a relative
 path are not enough: run from two worktrees, `CPATH=include` names two
 different directories. This table is the reference for the series'
-host, not a substitute for the base run elsewhere. Relative entries of
-`PATH`, `CPATH`, `C_INCLUDE_PATH`, `COMPILER_PATH` and `LIBRARY_PATH`,
-and a relative `GCC_EXEC_PREFIX`, are taken from where the script is
-started, although each compilation runs in its source's directory.
+host, not a substitute for the base run elsewhere. The environment is
+passed through unchanged and each compilation runs in its source's
+directory, so search-path variables (`CPATH` and the like) need
+absolute entries.
 Changes in the corpus or in which files are accepted are reported
 separately, as rows that appear, disappear or change status.
 
