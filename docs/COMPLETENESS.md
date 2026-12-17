@@ -86,7 +86,7 @@ below) are hypotheses of the C17 corollary, not source-check reasons:
   with an `_Atomic` member, and, in a unit with atomic operations,
   union types with a `volatile` member (N2); the GNU `__atomic` and
   `__sync` builtins on objects whose type is not `_Atomic` (N3); atomic
-  operations on objects that are not lock-free, and `libatomic` calls
+  operations on objects that are not lock-free, and named `libatomic` calls
   for objects whose type is not both naturally aligned and of 1, 2, 4
   or 8 bytes (N5); an address found misaligned only at run time is not
   a source rejection but the settled misalignment verdict at the access
@@ -103,7 +103,6 @@ below) are hypotheses of the C17 corollary, not source-check reasons:
   excepted, to a byte of a location with an atomic history while another
   thread is live (N3); an in-place
   `realloc` of a block with an atomic history, whatever the live threads
-  (N4); an unmapping of atomic storage while another thread is live
   (N4); an inline (phased) pointer compare-exchange whose saved
   `*expected` pointee or atomic-entry pointee dies after its expected read
   and before its comparison

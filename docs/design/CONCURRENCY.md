@@ -594,7 +594,7 @@ anyway; section 5.3 and 7.2 give the argument.
 19. **An access through a zero-size allocation's result is defined
     (strengthening).** `malloc(0)`, `calloc` with a zero size,
     `aligned_alloc(al, 0)` with a supported alignment, and
-    `realloc(NULL, 0)` return a block of one reserved byte (2.2), at the
+    `realloc(NULL, 0)`, on success, return a block of one reserved byte (2.2), at the
     requested alignment for `aligned_alloc`, for its identity and the
     allocator's channels, and the semantics does not forbid accessing
     it, while 7.22.3p1 does. A program that makes such an access is
@@ -622,11 +622,12 @@ anyway; section 5.3 and 7.2 give the argument.
     semantics follows it (2.1): such a use is undefined here. Programs
     that return from their start function are unaffected, since their
     locals have already ended in C17 too.
-22. **(Removed by the 2026-12-17 stdio ruling.)** No stream channel is
-   modelled: the stdio contracts give their POSIX and C17 results, and
-   stream locking (each stream's lock, the stream-list lock,
-   `flockfile`'s count, `freopen` and `ftrylockfile`) is a
-   runtime-internal premise in `docs/TRUST.md` (Part B), not modelled.
+22. **(Removed by the 2026-12-17 stdio ruling.)** The stdio contracts
+   give their POSIX and C17 results; each stream's lock is Part B 2.2's
+   `stream s` key (the round-131 ruling), and the lock's internals (the
+   stream-list lock, `freopen`; the units' `flockfile` family is refused
+   at intake, 2.6) are a runtime-internal premise in `docs/TRUST.md`
+   (Part B), not modelled.
 23. **A compare-exchange whose `expected` is `const` storage and whose
    comparison succeeds is defined (strengthening).** 7.1.4p1 makes the
    public `atomic_compare_exchange_*` call undefined as soon as
@@ -666,9 +667,8 @@ anyway; section 5.3 and 7.2 give the argument.
    The design follows it (2.2). It binds only the runtime.
 26. **(Removed by the 2026-12-17 stdio ruling.)** `freopen`'s effect on
    a stream's lock count is runtime-internal: the stdio contracts give
-   their POSIX and C17 results, and stream locking (each stream's lock,
-   the stream-list lock, `flockfile`'s count, `freopen` and
-   `ftrylockfile`) is a runtime-internal premise in `docs/TRUST.md`
+   their POSIX and C17 results, and the stream lock's internals (the
+   stream-list lock, `freopen`; the units' `flockfile` family is refused at intake, 2.6) are a runtime-internal premise in `docs/TRUST.md`
    (Part B), not modelled.
 27. **Registering an exit handler orders memory before the handler
    (strengthening).** C17 7.22.4.2 and 7.22.4.3 say when a handler
@@ -784,7 +784,7 @@ blocking* the follow-up that lifts the refusal.
   `_Atomic` member of a union object defined only in a foreign
   component, whatever the members' spans, is an execution-level
   exclusion too.
-- **"Another thread is live"** in N3, N4 and N7 means another thread
+- **"Another thread is live"** in N3 and N7 means another thread
   can still take a step, the thread retained to run exit handlers after
   the last thread's end included (Part B 2.1); 3.2's history reset uses
   the same condition.
@@ -798,18 +798,21 @@ blocking* the follow-up that lifts the refusal.
   live. With no other thread live, such a write resets the history
   (3.2) and ends the location, so a later access of another width starts
   a new one.
-- **N4. Reallocated and unmapped atomic storage**, in an execution: a
+- **N4. Reallocated atomic storage**, in an execution: a
   `realloc` that keeps in place a block with a byte in an atomic
-  history, and an unmapping of a page holding a byte of an atomic
-  history while another thread is live.
+  history. (Unmapping is the target's, 5.5, under the rules that hold
+  for every page; the source's lifetime end carries no mapping.)
 - **N5. Helpers beyond 8 bytes**: every atomic operation on an object
-  that is not lock-free, and every call of a `libatomic` entry point
+  that is not lock-free, and every named call of a `libatomic` entry point
   for an object that is not both naturally aligned and of 1, 2, 4 or 8
   bytes
   (the generic helpers at other sizes, the 16-byte sized entry points).
   Intake refuses what the types show; an address found misaligned only
   at run time gets the settled misalignment verdict at the access
-  (`wrong`, 6.3.2.3p5 and p7, 6.5.3.2p4), not this refusal. This subsumes 1.2.13's partial-word and mixed-path refusal.
+  (`wrong`, 6.3.2.3p5 and p7, 6.5.3.2p4), not this refusal. A call
+  through an environment-supplied pointer has the generic foreign-call
+  contract, and the shape is an execution premise of it (5.2,
+  `docs/TRUST.md`). This subsumes 1.2.13's partial-word and mixed-path refusal.
 - **N6. Pointer compare-exchange across a pointee's death**, in an
   execution: an inline pointer compare-exchange in which either compared
   pointer, the saved `*expected` operand or the atomic object's selected
@@ -938,8 +941,8 @@ hardware harness checks it at startup.
   started and not ended has nothing to select;
 - `obj g`, for one initialisation (a generation `g`) of a
   synchronisation object: a mutex, a once-flag or a condition variable;
-- `exitFuncs`, for the exit-handler list, a constructor of its own
-  (stream locking is a premise, not a channel: 1.2.22);
+- `exitFuncs`, for the exit-handler list, a constructor of its own;
+- `stream s`, for one opening of a stream, its lock (1.2.22);
 - `byte a g`, for the allocator, by address and deallocation generation.
 
 How the generations are chosen, the synchronisation-object accesses
@@ -1009,7 +1012,9 @@ process by `_Exit`, between them, so no prefix containing both is
 claimed; the verdict, when reached, is the program's `wrong`, which the
 sequential rules already justify. The regression (PR C4e) cuts the
 execution after the read and before the verdict. It also proves that the machine detects every race of
-that prefix extended by the **attempted access** (PR C4e): the replay
+that prefix extended by the **attempted access** when it occurs (PR C4e;
+a prevented one, such as a store to a `const` object, is the step's own
+failure, 6.7.3p7, and no C17 action): the replay
 records every access the rejected step attempts, and every earlier
 access that step makes irrevocable (a held read it commits, 4.1),
 with its footprint, identity and original clock but no new value, so it certifies no visible side effect for it (5.1.2.4p20), only
@@ -1061,8 +1066,8 @@ contract whose acquire selects all releases on the key so far, such as a
 mutex lock, whose unlocks are ordered by the lock chain, or a once
 flag's single completion, meets this with `R` the whole key; a contract
 that selects one of two unordered releases to a key does not import the
-other. There is no stream channel (1.2.22, removed by the stdio ruling:
-stream locking is a premise). **`spawn` needs the same witness**, since
+other. A stream call's acquire selects every release on its `stream s`
+key, as a mutex lock does (Part B 2.2). **`spawn` needs the same witness**, since
 it copies the creator's snapshot into the child (2.2): it must be
 performed by C4c's `thrd_create` contract, which is C17's thread-start
 edge (7.26.5.1p2). Units make no `pthread_*` call (Part B 2.2's intake refusal), so
@@ -1444,8 +1449,10 @@ failure** (it resolves to no block, live or dead; it is outside the object, misa
 not permitted by the block's recorded extent and permissions, live or
 dead; it follows an end that happens before it, 6.2.4p2; it reaches a
 narrowing verdict, 1.4; its operation is undefined). An access to a
-block whose end is unordered with it is not an own failure: it is
-journalled against that end, and the pair below decides. Then:
+block whose end is unordered with it, and that the block would have
+permitted while live, is not an own failure: it is journalled against
+that end, and the pair below decides; one outside the object,
+misaligned or not permitted even then is its own failure as well. Then:
 - a **pair** is an access of the step and another thread's record that
   conflict (one writes or is a lifetime end) and are not ordered by
   happens-before, at least one non-atomic unless one is a lifetime end:
@@ -1454,13 +1461,14 @@ journalled against that end, and the pair below decides. Then:
   `prog` and the environment's when either has origin `env`, whichever
   comes second;
 - an **own failure** is charged to its access's or operation's origin,
-  except that one that **depends on a value** a raced read returned (it
-  would not occur had that read returned some other value of its type,
-  the step's other inputs and checks held fixed) is not
+  except that one that **depends on what** a raced read obtained (it
+  would not occur had that read obtained other bytes, the step's other
+  inputs and checks held fixed) is not
   independent of that race, whose charge decides (`g += 1` after an
-  unordered foreign write of `INT_MAX` is `envWrong`); one that occurs
-  whatever the raced value is independent (`g /= zero` with `zero`
-  already 0 is `wrong`);
+  unordered foreign write of `INT_MAX` is `envWrong`, and so is a decode
+  failure of a `_Bool` read after an unordered foreign write of byte
+  `2`); one that occurs whatever the raced bytes are is independent
+  (`g /= zero` with `zero` already 0 is `wrong`);
 - the step goes `wrong` if any of its pairs or failures is the
   program's (an independent violation of the program is not excused by
   the environment's), otherwise `envWrong` if any is the environment's.
@@ -1806,8 +1814,10 @@ keeps the comma's sequencing, 6.5.2.2p10, 1.2.8).
   reaches a dead block or a reused address. **The `desired`-value guard
   holds on both outcomes**: the sequential rule requires `d ≠ .void`
   even on failure (a `desired` from a non-void function that falls off
-  its end, 6.9.1p12), so the comparison phase checks it before either
-  outcome. **The write-back is an ordinary write in every respect**, so
+  its end, 6.9.1p12), so the expected-read phase checks it first, before
+  reading `*expected`: the argument is evaluated before the operation
+  (6.5.2.2p10), and R14's expected-first order binds only the two memory
+  operands. **The write-back is an ordinary write in every respect**, so
   it goes through 3.2's ordinary-write rule and N3 (1.4) when
   `*expected` overlaps an atomic history, even for a spurious weak
   failure that writes back the same bits. Other interleavings commute as before:
@@ -1895,7 +1905,9 @@ beside the thread's latest committed read of the byte and not in place
 of it. Otherwise a held read that replaces an earlier committed read and
 is then dropped would drop that read's conflicts too. A conflict that
 the held read takes part in, whether against an earlier write or a later
-one, is noted against it and is not yet a verdict. Each note keeps the
+one, is noted against it and is not yet a verdict, and so is the held
+read's own failure (an N3 verdict, judged on the state at the read):
+it joins the notes and applies only if the read commits. Each note keeps the
 conflicting access's identity, origin and kind, and at the commit the
 notes join that step's journal (3.3's attribution rule). **A held read becomes irrevocable as soon
 as it can no longer be dropped.** If its right operand has no call left
@@ -2135,7 +2147,11 @@ One requirement is new:
   chunk from the object's size when its type is such an aggregate (an
   access of that many bytes, copied as abstract bytes, as `Red.memcpy`
   copies), so they step as the integer access of the same width would,
-  and the lowering is the integer one of that width. **Until R13 lands,
+  and the lowering is the integer one of that width. That gives the load
+  and store; an aggregate exchange's result and a compare-exchange's
+  ordinary `expected` access, representation comparison and write-back
+  are R13's obligations too, and until it states them those operations
+  stay refused. **Until R13 lands,
   `Intake` refuses** an inline atomic operation on an aggregate type, so
   no such program is in the fragment (recorded in 1.4, *Known
   restrictions*). This goes to the coordinator for the `atomics` PR.
@@ -2414,10 +2430,14 @@ SDM 11.2.2).
   between, such as a foreign call's store of `x` followed by its load of
   `y`, are separate `envStep`s while the call is pending (2.2), so a
   peer can run between them, on both sides alike. A foreign component's
-  contract therefore issues each shared access as its own step. C5c
-  proves, for each grouped list of the library contracts, that the
-  pinned code's instructions linearise to it; the `libatomic` helpers'
-  one-step shape is a premise instead (below).
+  contract therefore issues each shared access as its own step, except
+  a `libatomic` helper reached through an environment-supplied pointer,
+  one step by the same premise. C5c
+  proves that each grouped list whose instructions the design models
+  (a locked instruction with its drains and private accesses)
+  linearises to one step; the `libatomic` helpers' one-step shape,
+  D14's whole-object accesses and Part B's runtime-internal library
+  premises are premises instead (`docs/TRUST.md`).
   - a read reads through the thread's buffer;
   - a non-atomic, relaxed or release write is buffered;
   - a `seq_cst` store, an RMW, a failed compare-exchange
@@ -2637,7 +2657,7 @@ The source never needs to place a store before a published entry.
 - **Single-copy atomicity** (decision D7). The model performs every
   access in one step, so it treats every access as indivisible. SDM
   11.1.1 guarantees that for naturally aligned accesses of up to 8
-  bytes, unaligned ones within a cache line, locked instructions
+  bytes, unaligned 16-, 32- and 64-bit ones within a cache line, locked instructions
   (11.1.2). An access split across cache lines, or a wider plain access
   (SSE, `rep movs`), may be split on the hardware, and the split is observable only to a
   concurrent conflicting access. Such an access corresponds to a source race,
@@ -2696,7 +2716,8 @@ The theorem says:
   from it only at bytes inside the `require_write_access` spans the step
   issued;
 - if two memories agree on the domain at the bytes of every read and
-  write span, and on the contents at the bytes of every read span, then,
+  write span, a failing outcome's first rejected span included, and on
+  the contents at the bytes of every completed read span, then,
   **for corresponding resolutions of the step's nondeterministic choices**
   (`Effects.undefined`, an undefined flag's value), the step issues the
   same hooks and has the same outcome, up to the memory. The final memories then agree on the bytes of the write spans
@@ -2726,9 +2747,9 @@ the target mapping are kept apart**:
   drained. It also requires, as target bookkeeping like Part B 2.4's
   reuse check, that no other thread's buffer holds a store to the page
   (the allocator's silent writes after a `free`, Part B 2.4, among
-  them); otherwise the unmapping violates the allocator contract, an
-  environment violation (`EnvViolation`) that excuses the guarantee from
-  that step, as `envWrong` does. No pending store
+  them): a target premise on the pinned allocator (`docs/TRUST.md`),
+  since the source has no evidence of a silent write and so no
+  `envWrong` to give. No pending store
   of a race-free program is discarded;
 - **another thread's pending stores** to the region do not happen
   before the deallocation: on x86-TSO a store that happens before an
@@ -2742,7 +2763,7 @@ the target mapping are kept apart**:
 - the target model is still total there: a drain of a byte that is no
   longer mapped is discarded, and one into a region mapped again writes
   into it, an arbitrary model continuation. Both happen only after the source has
-  gone `wrong` or `envWrong`, or after that unmapping violation, so the refinement does not constrain them;
+  gone `wrong` or `envWrong`, or where the premise above fails, so the refinement does not constrain them;
   after `envWrong` the safety proof is excused by the environment's
   violation, not by program undefined behaviour.
 
@@ -2770,7 +2791,7 @@ Tests for this section: deferred to PR C5 and C5b.
 ### 7.1 The mapping of atomics to x86-64
 
 This table is the **inline** mapping (the out-of-line `<stdatomic.h>`
-functions, the fences among them, follow 5.2's helper rule). It is what GCC 11.5.0 emits at `-O2` (observed) and what the SDM justifies;
+functions, the fences among them, follow 5.2's helper rule). It is what GCC 11.5.0 emits at `-O2` (observed; for floating compounds, with `-fno-trapping-math`, below) and what the SDM justifies;
 `lean-verified-asm`'s building blocks (its PLAN.md, *Atomics*) cover
 the loads, stores, exchanges, compare-exchanges and the six `RmwOp`
 operations today, and the rest of the compound-operation lowering
@@ -2889,10 +2910,10 @@ simulation proof, not of a particular pass:
   memory location (5.1.2.4 NOTE 19, p37; R9). One narrow exception: a
   failed `lock cmpxchg`'s write-back of the bits it read (7.1) is
   covered by the source's atomic read of the same span (an explicit
-  compare-exchange) or by the write permission of the span the source's
-  RMW would write (an internal retry, which commits no source step),
-  only where the source checked
-  write permission there (1.2.7); the ordinary
+  compare-exchange, only where the source checked write permission
+  there, 1.2.7) or, for an internal retry, which commits no source
+  step, by the authorised write span at the attempted locked
+  instruction, the span the source's RMW would write; the ordinary
   `*expected` write stays under the usual footprint rule.
 - **No movement of shared accesses across a sync event**: in the first
   version, every atomic operation, fence and external call is a full
@@ -3015,8 +3036,8 @@ states it; the rejected options are in the history of #281. "Kim 43" and
   (6.2.4p4–5): an ordinary access while the object lives, with a
   `docs/PROFILE.md` entry. (a), Kim 43; 2.3, 2.4.
 - **D9.** The library's own synchronisation (thread creation and join,
-  mutexes, `call_once`, the allocator; stream locks are now a premise,
-  1.2.22): abstract environment channels, barriers separate
+  mutexes, `call_once`, the allocator, stream locks as Part B 2.2's
+  `stream s` key, 1.2.22): abstract environment channels, barriers separate
   (`EnvOp.drain`), with the opaque-but-readable sub-ruling (D14).
   (a), Kim 44; 2.2.
 - **D10.** Source for the `pthread_*` synchronisation rules:
@@ -3039,22 +3060,21 @@ states it; the rejected options are in the history of #281. "Kim 43" and
   access at all.
   (c) Opaque synchronisation objects, path-exact `libatomic`.
   *Ruling: the opaque-readable variant of (c).* Each library call's
-  runtime access to a
-  live, initialised `mtx_t`, `cnd_t`, `once_flag`, thread handle or attribute
-  object (part B lists them all; a caller's output buffer such as
-  `thrd_create`'s `*thr` or `thrd_join`'s `*res` is an ordinary write of
-  origin `prog`, not this) is one whole-object `objAcc` per
-  object and step (`mtx_init` and `cnd_init` are ordinary writes of the
-  object, part B 2.2, with no drain, so an unordered first call races with
-  them) (a read where it changes nothing, otherwise an update
-  with bytes the environment chooses), atomic for race detection; a
+  runtime access to a live `mtx_t`, `cnd_t` or `once_flag` that it accesses through a
+  pointer is one whole-object `objAcc` per object and step (a handle
+  passed by value is not accessed: `thrd_join` looks it up, and
+  `thrd_equal` compares the raw values) (a read where it changes nothing, otherwise an update with
+  bytes the environment chooses), atomic for race detection, except
+  `mtx_init`'s and `cnd_init`'s ordinary initialising write (2.2); an
+  output write such as `thrd_create`'s `*thr` is an ordinary write with
+  origin `prog`, not atomic, so two unordered ones race (5.1.2.4p35); a
   program read of the bytes is defined and unspecified (not undefined,
   since C17 defines reading any object's bytes through `unsigned
   char`), and races with a concurrent call that updates the object
   (not with a read-only one); a program write of the bytes is an
   ordinary write (a `once_flag` is out of the program's reach, and an
   `mtx_t` or `cnd_t` is never copied by value, part B 2.2's refusals),
-  and what a later call then does follows the pinned glibc (decision 43). Path-specific spans, contended writes and bookkeeping are
+  and a later call follows part B 2.2's rule for it. Path-specific spans, contended writes and bookkeeping are
   not modelled. The calls carry no `drain` (a barrier the hardware
   might not execute would forbid real executions; a missing one only
   adds target behaviours). `libatomic` was path-exact under this ruling; the scope ruling of

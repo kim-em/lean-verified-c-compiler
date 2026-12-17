@@ -1198,7 +1198,7 @@ concurrency PRs land.
   (CONCURRENCY.md 5.4, D7): the model performs every access, and every
   store of a fast-string instruction, once and indivisibly. Of SDM
   11.1.1's guarantees the model uses only those for naturally aligned
-  accesses of up to 8 bytes, unaligned ones within a cache line and
+  accesses of up to 8 bytes, unaligned 16-, 32- and 64-bit ones within a cache line and
   locked instructions (not the AVX 16-byte moves), and SDM
   11.2.4.1 lets a fast-string store be repeated or reordered within the
   instruction. The difference is observable only to a concurrent
@@ -1211,6 +1211,12 @@ concurrency PRs land.
   resolves, in the linked image, to that entry point's definition in the
   pinned `libatomic` below. A call through an environment-supplied
   pointer keeps the generic foreign-call contract.
+- **An unmapping finds no other thread's pending store to the page**
+  (CONCURRENCY.md 5.5, a premise outside `libatomic` that the same
+  target model uses): when the pinned allocator or the kernel removes a
+  page's mapping, no other thread's store buffer holds a store to it,
+  the allocator's silent writes after a `free` included. The source
+  sees no such store, so it has no verdict to give.
 - **The pinned runtime**: `libatomic.so.1.2.0` from the package
   `libatomic-14.2.1-7.amzn2023.0.3.x86_64`, SHA-256
   `02fef229ee9bee4d3373d21857c92da7b90b054af70dcd3a87620031975f4ae8`,
