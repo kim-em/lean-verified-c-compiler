@@ -103,8 +103,9 @@ gap:
   `realloc` of a block with an atomic history, whatever the live threads
   (N4); an unmapping of atomic storage while another thread is live
   (N4); an inline (phased) pointer compare-exchange whose saved `*expected` pointee
-  dies between its phases (N6); and a step of a pending `asm` statement
-  while another thread is live (N7).
+  dies between its phases (N6); and any step while an `asm` frame is
+  pending (a frame suspended below a callback included) and another
+  thread is live (N7).
 
 ## Failures at their own boundaries
 
