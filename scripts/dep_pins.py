@@ -437,11 +437,29 @@ def alternates_problems(name, d):
     return []
 
 
+def checkout_config_problems(name, d):
+    """What git's checkout of the pin would run or leave out in D: hooks
+    (a post-checkout hook can rewrite sources) and sparse checkout."""
+    # The hooks directory git uses: core.hooksPath (git-path resolves it), or .git/hooks.
+    rc, hooks = git(d, "rev-parse", "--git-path", "hooks")
+    hd = os.path.join(d, hooks)
+    if rc == 0 and os.path.isdir(hd):
+        live = sorted(f for f in os.listdir(hd) if not f.endswith(".sample")
+                      and os.path.isfile(os.path.join(hd, f)) and os.access(os.path.join(hd, f), os.X_OK))
+        if live:
+            return [f"{name}: the repository has an active hook, {live[0]!r}, which git would run while checking out the pin"]
+    rc, sparse = git(d, "config", "--type=bool", "--get", "core.sparseCheckout")
+    rc2, sf = git(d, "rev-parse", "--git-path", "info/sparse-checkout")
+    if rc == 0 and sparse == "true" or rc2 == 0 and os.path.lexists(os.path.join(d, sf)):
+        return [f"{name}: the repository is a sparse checkout, which would leave out files of the pin"]
+    return []
+
+
 def cached_problems(name, d, url):
     """Before the build, an existing checkout (a restored cache): Lake
     fetches into it with its own git configuration."""
     return rewrite_problems(name, d, url) + promisor_problems(name, d) + replace_problems(name, d) + vcs_problems(name, d) \
-        + alternates_problems(name, d) + gitdir_problems(name, d)
+        + alternates_problems(name, d) + gitdir_problems(name, d) + checkout_config_problems(name, d)
 
 
 def check_checkout(name, d, rev, url, at_pin=True):
@@ -719,7 +737,8 @@ def check(root, checkouts=True, tests_dir=False):
                         if rc != 0 or eff != url:
                             problems.append(f"{name}: a new checkout's origin fetches from {redact(eff)}, not lake-manifest.json's {redact(url)}")
                     problems += rewrite_problems(name, fresh, url) + promisor_problems(name, fresh) + replace_problems(name, fresh) \
-                        + vcs_problems(name, fresh) + alternates_problems(name, fresh) + attribute_source_problems(name, fresh)
+                        + vcs_problems(name, fresh) + alternates_problems(name, fresh) + attribute_source_problems(name, fresh) \
+                        + checkout_config_problems(name, fresh)
                     # The template's config file, copied into the new
                     # repository: an include in it resolves from there.
                     rc, local_inc = git(fresh, "config", "--local", "--name-only", "--get-regexp", r"^include\.")
@@ -827,12 +846,14 @@ def inputs_problems(name, sel, text, tree, known=None):
         return [f"{name}: the pinned configuration {sel!r} is not readable TOML ({e})"]
     where = f"{name}: the pinned configuration {sel!r}"
 
-    def parts(x):
+    def parts(x, file=False):
         """X's components, as Lake joins them on Linux (a backslash is a
         file name character, refused here), or None when X leaves the
         pinned files."""
         if not isinstance(x, str) or x.startswith("/") or "\\" in x:
             return None
+        if file and (x.endswith("/") or x.endswith("/.") or x in ("", ".")):
+            return None  # Lake opens it as written
         ps = [c for c in x.split("/") if c not in ("", ".")]
         return None if ".." in ps or ".git" in ps or (ps and ps[0] == ".lake") else ps
 
@@ -854,6 +875,9 @@ def inputs_problems(name, sel, text, tree, known=None):
     target_keys = {"lean_lib": {"name", "srcDir", "roots", "globs", "leanOptions"},
                    "lean_exe": {"name", "srcDir", "root", "supportInterpreter", "exeName", "leanOptions"},
                    "input_file": {"name", "path", "text"}, "require": {"name", "git", "rev"}}
+    for key in ("require", "lean_lib", "lean_exe", "input_file", "input_dir"):
+        if key in conf and not (isinstance(conf[key], list) and all(isinstance(t, dict) for t in conf[key])):
+            return [f"{where} gives {key} as {conf[key]!r}, not an array of tables"]
     extra = sorted(set(conf) - allowed)
     if extra:
         return [f"{where} sets {extra[0]!r}, a key this check does not know (it could add inputs)"]
@@ -896,7 +920,7 @@ def inputs_problems(name, sel, text, tree, known=None):
     if conf.get("input_dir"):
         return [f"{where} has an input_dir, whose files this check cannot pin"]
     for t in conf.get("input_file") or []:
-        ps = parts(t.get("path")) if isinstance(t, dict) and "path" in t else None
+        ps = parts(t.get("path"), file=True) if isinstance(t, dict) and "path" in t else None
         if ps is None:
             return [f"{where} gives the input path {t.get('path') if isinstance(t, dict) else t!r}, outside the pinned files "
                     "(an input_file needs an explicit relative path)"]
@@ -1587,6 +1611,16 @@ def selftest_cases():
         finally:
             del os.environ["GIT_TEMPLATE_DIR"]
         os.remove(os.path.join(tmpl, "config"))
+        os.makedirs(os.path.join(tmpl, "hooks"))
+        with open(os.path.join(tmpl, "hooks", "post-checkout"), "w") as fh:
+            fh.write("#!/bin/sh\n")
+        os.chmod(os.path.join(tmpl, "hooks", "post-checkout"), 0o755)
+        os.environ["GIT_TEMPLATE_DIR"] = tmpl
+        try:
+            expect_source_only("refuses a hook a fresh checkout gets from its template", "active hook")
+        finally:
+            del os.environ["GIT_TEMPLATE_DIR"]
+        subprocess.run(["rm", "-rf", os.path.join(tmpl, "hooks")], check=True)
         with open(os.path.join(tmpl, "config"), "w") as fh:
             fh.write('[remote "origin"]\n\turl = /var/tmp/mirror\n')
         os.environ["GIT_TEMPLATE_DIR"] = tmpl
@@ -1771,6 +1805,9 @@ def selftest_cases():
                 ("a lean_lib root under .lake through a quoted module name", "[[lean_lib]]\nname = \"L\"\nroots = [\"«.lake».build.X\"]\n", "takes the module '«.lake».build.X' from under .lake"),
                 ("a lean_lib glob with a path in a component", "[[lean_lib]]\nname = \"L\"\nglobs = [\"«a/b».+\"]\n", "which is not a plain path"),
                 ("a lean_exe root under .lake", "[[lean_exe]]\nname = \"E\"\nroot = \"«.lake».Main\"\n", "from under .lake"),
+                ("an input_file path with a trailing slash", "[[input_file]]\nname = \"i\"\npath = \"A.lean/\"\n", "outside the pinned files"),
+                ("a require that is not an array of tables", "require = 1\n", "gives require as 1, not an array of tables"),
+                ("a lean_lib that is false", "lean_lib = false\n", "gives lean_lib as False"),
                 ("a moreLeanArgs", "moreLeanArgs = [\"--plugin=/var/tmp/p.so\"]\n", "sets 'moreLeanArgs', a key this check does not know"),
                 ("a lean_lib with plugins", "[[lean_lib]]\nname = \"L\"\nplugins = [\"x\"]\n", "gives a lean_lib the key 'plugins'"),
                 ("a requirement from a local path", "[[require]]\nname = \"Dep\"\npath = \"../x\"\n", "gives a require the key 'path'"),
@@ -2070,6 +2107,33 @@ def selftest_cases():
         print(f"{'PASS' if ok else 'FAIL'} dep-pins selftest: --source-only refuses a system attributes file, unless GIT_ATTR_NOSYSTEM" + ("" if ok else f" (got {got})"))
         fails += not ok
         os.remove(sysattr)
+        hook = os.path.join(pkg, ".git", "hooks", "post-checkout")
+        os.makedirs(os.path.dirname(hook), exist_ok=True)
+        with open(hook, "w") as fh:
+            fh.write("#!/bin/sh\necho x >> A.lean\n")
+        os.chmod(hook, 0o755)
+        expect("an active post-checkout hook fails", root, "active hook, 'post-checkout'")
+        got = check(root, checkouts=False)
+        ok = any("active hook" in x for x in got)
+        print(f"{'PASS' if ok else 'FAIL'} dep-pins selftest: --source-only refuses a cached checkout's active hook" + ("" if ok else f" (got {got})"))
+        fails += not ok
+        os.chmod(hook, 0o644)
+        ok = check(root, checkouts=False) == []
+        print(f"{'PASS' if ok else 'FAIL'} dep-pins selftest: a hook file that is not executable passes")
+        fails += not ok
+        os.remove(hook)
+        hp = os.path.join(root, "hookdir")
+        os.makedirs(hp)
+        with open(os.path.join(hp, "post-checkout"), "w") as fh:
+            fh.write("#!/bin/sh\n")
+        os.chmod(os.path.join(hp, "post-checkout"), 0o755)
+        g("config", "core.hooksPath", hp)
+        expect("an active hook in core.hooksPath fails", root, "active hook")
+        g("config", "--unset", "core.hooksPath")
+        subprocess.run(["rm", "-rf", hp], check=True)
+        g("config", "core.sparseCheckout", "true")
+        expect("a sparse checkout fails", root, "sparse checkout")
+        g("config", "--unset", "core.sparseCheckout")
         g("config", "core.autocrlf", "true")
         got = check(root, checkouts=False)
         ok = any("core.autocrlf is true" in x for x in got)
