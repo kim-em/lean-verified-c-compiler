@@ -16196,7 +16196,7 @@ MUTATIONS += [
          hunks=[("  ∃ pl, Placement m pl ∧ pl b = a\n", "  ∃ pl, Consistent m pl ∧ pl b = a\n")],
          test=(C_TESTS_PLACE, "two_holes_reveal")),
     dict(id="rf-validaddr-placement-env",
-         what="ValidAddr: any consistent placement gives an environment allocation its address, an unbounded one too",
+         what="ValidAddr: any consistent placement passes the provisional ValidAddr check of an environment allocation, an unbounded one too",
          file=C_MEM,
          hunks=[("  ∃ pl, Placement m pl ∧ pl b = a\n", "  ∃ pl, Consistent m pl ∧ pl b = a\n")],
          test=(C_TESTS_PLACE, "env_alloc_hole_invalid")),

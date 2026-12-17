@@ -1713,7 +1713,17 @@ def actBig : Act :=
   { unit := 0, fn := default, body := { params := #[], locals := #[bigLv], body := .null }, locals := fun _ => none,
     va := none }
 
-/-- `big` cannot be placed: no consistent placement holds its block. -/
+/-- An object of `2 ^ 47` bytes cannot be placed (the allocation cause
+of `block_alloc_ub`, `stmt_expr_alloc_ub` and
+`stmt_expr_goto_inside_ub`; see `Block.Fits`). -/
+theorem big_unplaceable (m : Mem) (al : Nat) (vr : List (Nat × Nat)) (k : BlockKind) :
+    ¬ ∃ pl, Mem.Consistent (m.alloc (2 ^ 47) al vr k).1 pl := by
+  rintro ⟨pl, hc⟩
+  obtain ⟨-, -, ⟨hal, hle, -⟩, -⟩ := hc.1 m.next _ (by simp [Mem.alloc, Mem.update] <;> rfl)
+  simp only [Mem.addrBound] at hal hle
+  omega
+
+/-- `big` cannot be placed (see `big_unplaceable`). -/
 theorem big_no_alloc (m : Mem) : ¬ ∃ a' m' bs, AllocLocals LS actBig m ["big"] a' m' bs := by
   rintro ⟨a', m', bs, h⟩
   cases h with
@@ -1722,21 +1732,16 @@ theorem big_no_alloc (m : Mem) : ¬ ∃ a' m' bs, AllocLocals LS actBig m ["big"
     rw [e] at hl; cases hl
     have e' : objSize LS.target (LS.comps actBig.unit) bigLv.type.ty = some (2 ^ 47) := rfl
     rw [e'] at hn; cases hn
-    obtain ⟨pl, hc⟩ := hp
-    obtain ⟨-, -, ⟨hal, hle, -⟩, -⟩ := hc.1 m.next _ (by simp [Mem.alloc, Mem.update] <;> rfl)
-    simp only [Mem.addrBound] at hal hle
-    omega
+    exact big_unplaceable _ _ _ _ hp
 
-/-- A statement expression whose objects cannot be placed is undefined
-(an explicit restriction, as for a block). -/
+/-- `({ char big[1UL << 47]; })` (see `Step.stmtExprUB`). -/
 theorem stmt_expr_alloc_ub (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Cont) (stk : List Frame) (m : Mem) :
     Step LS E log (.expr (.op plusNode intTy [.src (.mk (.stmtExpr #["big"] #[] none) intTy .rvalue default),
         .val (.int 1) []]) c k actBig stk m) none .wrong :=
   .stmtExprUB (noConflict_src _ _ _ _) (.kid (i := 0) rfl .here)
     (fun x hx => ⟨bigLv, by simp at hx; subst hx; rfl, rfl⟩) (big_no_alloc m) rfl
 
-/-- **A block whose objects cannot be placed is undefined**
-(`Step.blockUB`; restriction 1 (a)): `{ char big[1UL << 47]; }`. -/
+/-- `{ char big[1UL << 47]; }` (see `Step.blockUB`). -/
 theorem block_alloc_ub (E : EnvSpec) (log : List Event) (k : Cont) (stk : List Frame) (m : Mem) :
     Step LS E log (.stmt (.block #["big"] #[]) k actBig stk m) none .wrong :=
   .blockUB (fun x hx => ⟨bigLv, by simp at hx; subst hx; rfl, rfl⟩) (big_no_alloc m)

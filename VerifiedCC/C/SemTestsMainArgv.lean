@@ -403,6 +403,14 @@ theorem static_init_ub_at_boot (E : EnvSpec) : CStep SemTestsR2.LPA E (.start mP
 alignment 0 (see `Block.Fits`). -/
 def pArgc0 : Param := ⟨{ name := "argc", type := intTy, align := 0, loc := default }, intTy, false, none⟩
 
+/-- An object of alignment 0 cannot be placed (the allocation cause of
+`params_unfit_ub`; see `Block.Fits`). -/
+theorem align_zero_unplaceable (m : Mem) (n : Nat) (vr : List (Nat × Nat)) (k : BlockKind) :
+    ¬ ∃ pl, Mem.Consistent (m.alloc n 0 vr k).1 pl := by
+  rintro ⟨pl, hc⟩
+  have := (hc.1 m.next _ (by simp only [Mem.alloc, Mem.update, ↓reduceIte]; rfl)).2.2.1.1
+  exact absurd this (by simp)
+
 /-- **`CStep.bootParamsUB`'s witness**: `pArgc0` cannot be bound. -/
 theorem params_unfit_ub (E : EnvSpec) : CStep (LAV #[pArgc0, pArgv]) E (.start m₀ args2) none (.run .wrong []) := by
   have hd : MainDef (LAV #[pArgc0, pArgv]) m₀ 0 (avMain #[pArgc0, pArgv]) (avBody #[pArgc0, pArgv]) :=
@@ -410,14 +418,8 @@ theorem params_unfit_ub (E : EnvSpec) : CStep (LAV #[pArgc0, pArgv]) E (.start m
   refine .bootParamsUB args2_mem (startupOK_LAV _ _) hd ?_
   rintro ⟨a, m₂, bs, h⟩
   cases h with
-  | cons _ _ hpl =>
-    obtain ⟨pl, hc⟩ := hpl
-    have := (hc.1 mA.next _ (by simp only [Mem.alloc, Mem.update, ↓reduceIte]; rfl)).2.2.1.1
-    exact absurd this (by simp [pArgc0])
-  | consFlt _ _ hpl =>
-    obtain ⟨pl, hc⟩ := hpl
-    have := (hc.1 mA.next _ (by simp only [Mem.alloc, Mem.update, ↓reduceIte]; rfl)).2.2.1.1
-    exact absurd this (by simp [pArgc0])
+  | cons _ _ hpl => exact align_zero_unplaceable _ _ _ _ hpl
+  | consFlt _ _ hpl => exact align_zero_unplaceable _ _ _ _ hpl
 
 /-! ### Reads -/
 

@@ -314,15 +314,13 @@ Generalisations of the spike, each needed by C:
 ### Lazy addresses, exposure, placements
 
 Unchanged from the spike (MEMORY-SPIKE.md, *Addresses are revealed
-lazily*, *Pointer equality never reveals*): an address is chosen
-lazily and nondeterministically; for when, see `Mem.Reveal` and its
-users, among them the `asm` entry rules (`Step.asmEnter`, `Step.asmS0`),
+lazily*, *Pointer equality never reveals*): for when an address is chosen, see
+`Mem.Reveal` and its users, among them the `asm` entry rules (`Step.asmEnter`, `Step.asmS0`),
 and for the conditions, `Mem.ValidAddr` (the bound `Mem.addrBound` is the lower
 canonical half,
-`Target.X64.Canonical`). A successful reveal gives an address a `long`
-represents (C17 6.3.2.3p6), so `RedUB.ptrToIntRange` cannot make
-`(long)&x` undefined (`long_ptrToInt_defined`; it still applies to
-narrower types, as `(int)&x` at `2 ^ 32`). For recorded comparisons,
+`Target.X64.Canonical`). For the result of a conversion to an integer
+(C17 6.3.2.3p6), see `SemTestsDeep.ptrToInt_below_bound` and
+`RedUB.ptrToIntRange`. For recorded comparisons,
 see `Mem.observe`. For where blocks may lie, see `Block.Fits`,
 `Mem.Consistent` and `Mem.Placement` (issue #309,
 docs/design/RESOURCE-FAULT.md). A recursion
@@ -472,11 +470,9 @@ The check is also made at the access, which a
 pointer from an integer or from bytes can still fail; see `Mem.Aligned`
 (C17 6.3.2.3p7, 6.5.3.2p4; `misaligned_int_ub`,
 `byte_access_unaligned_ok`).
-In a memory with no bounded placement (issue #309), `Mem.Aligned`
-ranges over every consistent placement (see `Mem.Placement` and
-`Mem.Consistent`), so the bound itself forces no alignment there:
-compare `SemTestsPlacement.forced_aligned` (a bounded memory, where the
-bound forces it) with `unbounded_misaligned` (no bounded placement).
+For a memory with no bounded placement (issue #309), see `Mem.Aligned`
+and `Mem.Placement`, and compare `SemTestsPlacement.forced_aligned` (a
+bounded memory) with `unbounded_misaligned` (no bounded placement).
 C17 6.3.2.3p7 and 6.5.3.2p4 make a misaligned conversion or access
 undefined but leave where an object is placed unspecified, so neither
 asks for a particular quantification (decision 72).
@@ -5500,12 +5496,11 @@ type with a known layout (`LaidOut`, as `AggNodeIn`; another stays a
 refusal, `agg_vol_unlaid_not_ub`), `RedUB.volAgg`, `agg_vol_ub`; the `va_list` structure that
 `va_start`, `va_end`, `va_copy` and `va_arg` read and write as a
 non-volatile `va_list` object, `RedUB.volVa`, `vaAccessed`, `va_vol_ub`;
-and an `asm` statement's register output, which the semantics reads
-before the block and stores to after it (see `Step.asmVolUB` and
-`Step.asmRetVolUB`; a memory operand is accessed by the block itself)),
-and it is undefined, whether or not it is otherwise defined, when it
-touches an object defined `volatile` (`VolTouch`, except for the
-`asm` rules). Only an access the semantics covers is so judged, each
+and an `asm` statement's register output (see `AsmArgs`,
+`Step.asmVolUB` and `Step.asmRetVolUB`; a memory operand is accessed by
+the block itself)), and it is undefined, whether or not it is otherwise
+defined, when it touches an object defined `volatile` (`VolTouch`; for
+the `asm` rules, see each rule). Only an access the semantics covers is so judged, each
 rule by its own check: an ordinary access (`RedUB.volObj`) when its node
 is of `RedInSlice` or it is a `nullptr_t` access; a `va_list` access
 (`volVa`) when its node is of `RedInSlice`; a bit-field access
@@ -6999,8 +6994,7 @@ its own (shared and exposed from the start; the units reach them only
 through the addresses they are given), and frees of objects it allocated
 (`Mem.EnvOps`), and its observable input and output (`EnvOp.output fd v`,
 `EnvOp.input fd v`: a byte written to or read from a file, 5.1.2.3p6),
-which do not touch the units' memory. The first operation that is not
-permitted, after operations that were: see `Mem.ReadOK`,
+which do not touch the units' memory. See also `Mem.ReadOK`,
 `Mem.EnvBadOps`, `EnvViolation` and `Step.envPlaceUB`. An
 allocation at an address that overlaps a live block already placed
 there, an object of the units revealed at its address among them, is not
@@ -10365,10 +10359,8 @@ justified*):
    the object symbol's extent; FOLLOWUP-6).
 9. **The placement of unrevealed internal blocks** (restricting the
    guarantee; PR 21's fourth review, deferred to issue #29). The
-   statements' startup memory (see `Main.ImageStart`, `Main.ImageMem`,
-   `InitMem` and `ExportReach`) fixes the addresses of the revealed
-   blocks only, and a placement that counts (see `Mem.Placement`) may put
-   an unrevealed one elsewhere than the image has it. So the source may take an outcome of an unspecified
+   statements' startup memory: see `Main.ImageStart`, `Main.ImageMem`,
+   `InitMem`, `ExportReach` and `Mem.Placement`. So the source may take an outcome of an unspecified
    comparison (`&a + 1 == &b` of two `static int`s,
    `Mem.PtrEq.unknownMay`) or reveal an address (a conversion to an
    integer) that the image cannot have, and reach undefined behaviour

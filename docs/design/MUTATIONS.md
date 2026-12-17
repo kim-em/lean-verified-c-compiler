@@ -5676,7 +5676,7 @@ was run once and killed by its named test.
 | Mutation | File | Change | Designated test | Also rejected by |
 |---|---|---|---|---|
 | `rf-validaddr-placement` | C/Mem | ValidAddr: any consistent placement gives a reveal its address, an unbounded one too | C/SemTestsPlacement `two_holes_reveal` | not measured |
-| `rf-validaddr-placement-env` | C/Mem | ValidAddr: any consistent placement gives an environment allocation its address, an unbounded one too | C/SemTestsPlacement `env_alloc_hole_invalid` | not measured |
+| `rf-validaddr-placement-env` | C/Mem | ValidAddr: any consistent placement passes the provisional ValidAddr check of an environment allocation, an unbounded one too | C/SemTestsPlacement `env_alloc_hole_invalid` | not measured |
 | `rf-placewith-placement` | C/Mem | PlaceWith: any consistent placement decides a comparison, an unbounded one too | C/SemTestsPlacement `cmp_high_false` | not measured |
 | `rf-aligned-placement` | C/Mem | Aligned: every consistent placement must align the pointer, the unbounded ones too | C/SemTestsPlacement `forced_aligned` | not measured |
 | `rf-initzerovol-ub` | C/Step | Step.initZeroVolUB: the zero initialisation of a volatile object with no address left is never undefined | C/SemTestsDeep `init_zero_vol_full_ub` | not measured |

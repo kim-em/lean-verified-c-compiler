@@ -529,16 +529,24 @@ theorem vla_alloc_const_2d :
     vlaKind (.mk (.array (.mk (.array (.mk (.int .int) { const := true } none) (.variable bnd)) {} none)
       (.fixed 2)) {} none) = .object false := rfl
 
+/-- An object of at least `2 ^ 47` bytes cannot be placed (the allocation
+cause of `vla_alloc_unplaceable_ub` and `alloca_huge_ub`; see
+`Block.Fits`). -/
+theorem huge_unplaceable (m : Mem) (n al : Nat) (vr : List (Nat × Nat)) (k : BlockKind) (hn : 2 ^ 47 ≤ n) :
+    ¬ ∃ pl, Mem.Consistent (m.alloc n al vr k).1 pl := by
+  rintro ⟨pl, hc⟩
+  have := hc.1 m.next
+  simp [Mem.alloc, Mem.update, Mem.addrBound, Block.Fits] at this
+  omega
+
 /-- `int a[n]` with the saved bound `1UL << 45` (`2 ^ 47` bytes) is
 undefined (see `Step.vlaAllocUB` and `Block.Fits`). -/
 theorem vla_alloc_unplaceable_ub (E : EnvSpec) (fp : Footprint) (k : Cont) (stk : List Frame) :
     Step LV E log (.expr (.val (.int (2 ^ 47)) fp) (.vlaAlloc "a" 4) k actV stk (stored (2 ^ 45))) none .wrong := by
   refine .vlaAllocUB (lv := lvA) rfl (sizeKnown_of rfl rfl) ?_
-  rintro ⟨s, hs, -, pl, hc⟩
+  rintro ⟨s, hs, -, h⟩
   cases hs
-  have := hc.1 (stored (2 ^ 45)).next
-  simp [Mem.alloc, Mem.update, Mem.addrBound, vlaBytes, Block.Fits] at this
-  omega
+  exact huge_unplaceable _ _ _ _ _ (by simp [vlaBytes]) h
 
 /-- An array of 0 bytes (of elements of no size, a GNU extension,
 `vla_size_empty`) is defined: a block of its own of one byte
@@ -1962,11 +1970,9 @@ C side has no other bound on the stack. -/
 theorem alloca_huge_ub (E : EnvSpec) (fp : Footprint) (c : ExprCont) (k : Cont) (stk : List Frame) (m : Mem) :
     Step LV E log (.expr (allocE (2 ^ 47) fp) c k actA stk m) none .wrong := by
   refine .allocaUB rfl isAlloca (.here (r' := .hole [])) (by simp [RExpr.done]) ?_
-  rintro ⟨n, fp', hk, pl, hc⟩
+  rintro ⟨n, fp', hk, h⟩
   cases hk
-  have := hc.1 m.next
-  simp [Mem.alloc, Mem.update, Mem.addrBound, vlaBytes, Block.Fits] at this
-  omega
+  exact huge_unplaceable _ _ _ _ _ (by simp [vlaBytes]) h
 
 /-- The placement for `alloca_fits_exactly`: the new block (2) at 16, the
 bound's block and `a` above the bound, apart. -/

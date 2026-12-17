@@ -821,8 +821,8 @@ theorem dup_not_placed : ¬ ∃ m₀, Mem.RevealMore dupMem m₀ ∧ m₀.AllPla
   have := hp 1 dupBlk rfl rfl
   simp [dupBlk, SemTestsDeep.oneBlk] at this
 
-/-- `asm ("" : "=r"(*(int *)p), "=r"(*(int *)p))`, with `p` the object of
-`dupMem`. -/
+/-- Two register outputs at the object of `dupMem` (see
+`asm_place_overlap_not_ub`). -/
 def dupInfo : AsmInfo := SemTestsAsm.mkInfo #[SemTestsAsm.oR .write, SemTestsAsm.oR .write] #[]
 def dupOuts : Array Ast.Expr := #[SemTestsAsm.lv SemTestsAsm.intTy, SemTestsAsm.lv SemTestsAsm.intTy]
 

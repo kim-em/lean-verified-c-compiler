@@ -19,9 +19,7 @@ For which placements count, see `Mem.Placement`. Tests, by site:
 * `Aligned`: `forced_aligned`;
 * `Block.Fits`: `fits_exact`.
 
-The module imports the memory model, the environment's operations and
-the arguments only, so that a mutant of these definitions reaches the
-tests (docs/design/MUTATIONS.md).
+For the mutants, see docs/design/MUTATIONS.md.
 -/
 
 namespace VerifiedCC.C.SemTestsPlacement

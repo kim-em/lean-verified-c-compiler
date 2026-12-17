@@ -69,7 +69,7 @@ def table : List (Name × Class) := [
   (``Step.callUB, both),
   (``Step.switchEnterUB, alloc),
   (``Step.switchUB, neither),  -- a controlling value that is not an integer
-  (``Step.condUB, neither),  -- an indeterminate condition
+  (``Step.condUB, neither),  -- `truth` has no result
   (``Step.retMissingUB, neither),  -- a missing return value
   (``Step.initUB, neither),  -- a failed store, which reveals nothing
   (``Step.initVolUB, reveal),
@@ -96,7 +96,7 @@ def table : List (Name × Class) := [
   (``Step.retNoreturnUB, neither),  -- a return from a `_Noreturn` function
   (``Step.extRetNoreturnUB, neither),  -- a permitted return from a `_Noreturn` function
   (``Step.asmVolUB, neither),  -- after `AllPlaced`; a volatile object touched (C17 6.7.3p6)
-  (``Step.asmRetVolUB, neither),  -- a volatile object touched by an output store
+  (``Step.asmRetVolUB, neither),  -- output bytes satisfy `VolHit`
   (``Step.emitCons, neither),  -- reaches no `.wrong` itself
   (``Step.emitNil, neither),  -- passes on the state the classified rule reached
   -- `CStep`
@@ -105,7 +105,7 @@ def table : List (Name × Class) := [
   (``CStep.mainRetUB, neither),  -- `exit`'s precondition fails
   (``CStep.step, both),
   -- `RedUB`
-  (``RedUB.ptrToIntRange, neither),  -- a reveal that succeeded, out of range
+  (``RedUB.ptrToIntRange, neither),  -- a `PtrToInt` result outside the destination range
   (``RedUB.placed, reveal),
   (``RedUB.volCplxLoad, reveal),
   (``RedUB.volCplxStore, neither),  -- `Mem.Aligned` over `Mem.Placement` only (settled)
@@ -116,7 +116,7 @@ def table : List (Name × Class) := [
   (``RedUB.bitFieldAt, neither),  -- no `BFAt`, which resolves without revealing
   (``RedUB.held, reveal),
   (``RedUB.earlyRead, reveal),
-  (``RedUB.enumFlt, neither),  -- a floating value that does not convert
+  (``RedUB.enumFlt, neither),  -- a failed enum/floating conversion
   (``RedUB.litStoreUB, neither),  -- a failed store, which reveals nothing
   (``RedUB.litStoreBFUB, reveal),
   (``RedUB.litZeroBFUB, reveal),
@@ -150,22 +150,25 @@ theorem cstep_reveal_witness (L : Linked) (E : EnvSpec) (log : List Event) (info
     (fun _ _ _ _ _ _ _ _ _ _ _ _ h => by cases h) (fun _ _ h => by cases h)
 
 /-- For each `alloc` or `reveal` entry, a test in which the rule fires for
-that cause; for each `both` entry, one per cause. -/
-def witnesses : List (Name × List (Class × Name)) := [
-  (``Step.blockUB, [(.alloc, ``SemTestsCompLit.block_alloc_ub)]),
-  (``Step.initZeroVolUB, [(.reveal, ``SemTestsDeep.init_zero_vol_full_ub)]),
-  (``Step.initZeroBFUB, [(.reveal, ``SemTestsBitfields.bf_zero_place_ub)]),
-  (``Step.vlaAllocUB, [(.alloc, ``SemTestsVla.vla_alloc_unplaceable_ub)]),
-  (``Step.allocaUB, [(.alloc, ``SemTestsVla.alloca_huge_ub)]),
-  (``Step.retOutShareUB, [(.reveal, ``SemTestsDeep.ret_out_share_ub)]),
-  (``Step.envPlaceUB, [(.reveal, ``SemTestsDeep.env_read_place_ub)]),
-  (``Step.stmtExprUB, [(.alloc, ``SemTestsCompLit.stmt_expr_alloc_ub)]),
-  (``Step.gotoInUB, [(.alloc, ``SemTestsCompLit.stmt_expr_goto_inside_ub)]),
-  (``Step.asmPlaceUB, [(.reveal, ``SemTestsDeep.asm_place_ub)]),
-  (``Step.asmS0PlaceUB, [(.reveal, ``SemTestsDeep.asm_s0_place_ub)]),
-  (``CStep.bootParamsUB, [(.alloc, ``SemTestsMainArgv.params_unfit_ub)]),
-  (``CStep.step, [(.alloc, ``cstep_alloc_witness), (.reveal, ``cstep_reveal_witness)]),
-  (``RedUB.litZeroBFUB, [(.reveal, ``SemTestsCompLitBF.lit_bf_zero_place_ub)])]
+that cause, with a lemma its proof uses that states the cause (an object
+no consistent placement holds, or a block that cannot be revealed); for
+each `both` entry, one per cause. -/
+def witnesses : List (Name × List (Class × Name × Name)) := [
+  (``Step.blockUB, [(.alloc, ``SemTestsCompLit.block_alloc_ub, ``SemTestsCompLit.big_unplaceable)]),
+  (``Step.initZeroVolUB, [(.reveal, ``SemTestsDeep.init_zero_vol_full_ub, ``SemTestsDeep.mFullV_no_reveal)]),
+  (``Step.initZeroBFUB, [(.reveal, ``SemTestsBitfields.bf_zero_place_ub, ``SemTestsBitfields.memFr_no_reveal)]),
+  (``Step.vlaAllocUB, [(.alloc, ``SemTestsVla.vla_alloc_unplaceable_ub, ``SemTestsVla.huge_unplaceable)]),
+  (``Step.allocaUB, [(.alloc, ``SemTestsVla.alloca_huge_ub, ``SemTestsVla.huge_unplaceable)]),
+  (``Step.retOutShareUB, [(.reveal, ``SemTestsDeep.ret_out_share_ub, ``SemTestsDeep.mSh_no_reveal)]),
+  (``Step.envPlaceUB, [(.reveal, ``SemTestsDeep.env_read_place_ub, ``SemTestsDeep.mFr_no_reveal)]),
+  (``Step.stmtExprUB, [(.alloc, ``SemTestsCompLit.stmt_expr_alloc_ub, ``SemTestsCompLit.big_unplaceable)]),
+  (``Step.gotoInUB, [(.alloc, ``SemTestsCompLit.stmt_expr_goto_inside_ub, ``SemTestsCompLit.big_unplaceable)]),
+  (``Step.asmPlaceUB, [(.reveal, ``SemTestsDeep.asm_place_ub, ``SemTestsDeep.full_not_placed)]),
+  (``Step.asmS0PlaceUB, [(.reveal, ``SemTestsDeep.asm_s0_place_ub, ``SemTestsDeep.full_not_placed)]),
+  (``CStep.bootParamsUB, [(.alloc, ``SemTestsMainArgv.params_unfit_ub, ``SemTestsMainArgv.align_zero_unplaceable)]),
+  (``CStep.step, [(.alloc, ``cstep_alloc_witness, ``SemTestsVla.huge_unplaceable),
+    (.reveal, ``cstep_reveal_witness, ``SemTestsDeep.full_not_placed)]),
+  (``RedUB.litZeroBFUB, [(.reveal, ``SemTestsCompLitBF.lit_bf_zero_place_ub, ``SemTestsBitfields.memFr_no_reveal)])]
 
 /-- The `alloc`, `reveal` and `both` entries whose witness is still to
 come, with the issue that tracks it. -/
@@ -195,10 +198,11 @@ def excluded : List Name := [
   ``Step.asmIdle, ``Step.asmTrap, ``Step.asmBad, ``Step.volRMW, ``Step.initIndet, ``Step.initNullptr,
   ``Step.pragmaS, ``Step.call, ``CStep.boot, ``CStep.mainRet]
 
-/-- Whether a constructor's target, reduced, names `State.wrong`, and the
+/-- Whether a constructor's target, reduced, names `State.wrong`; the
 binders in it whose type mentions `State` or `CState` (states it passes
-on). -/
-def targetInfo (c : Name) : MetaM (Bool × Array Expr × Array Expr) := do
+on); and, for each premise of an inductive relation, the relation and the
+state it gives (its last argument). -/
+def targetInfo (c : Name) : MetaM (Bool × Array Expr × Array (Expr × Name)) := do
   let some ci := (← getEnv).find? c | throwError "no constructor {c}"
   forallTelescope ci.type fun xs concl => do
     let tgt ← reduce concl.getAppArgs.back!
@@ -206,12 +210,53 @@ def targetInfo (c : Name) : MetaM (Bool × Array Expr × Array Expr) := do
     for fv in (Lean.collectFVars {} tgt).fvarIds do
       let ty ← instantiateMVars (← fv.getType)
       if (ty.find? fun e => e.isConstOf ``State || e.isConstOf ``CState).isSome then st := st.push (.fvar fv)
-    -- For `Step.call`, the state its `CallStep` premise gives.
-    let mut res := #[]
+    let mut src := #[]
     for x in xs do
       let ty ← whnf (← inferType x)
-      if ty.getAppFn.isConstOf ``CallStep then res := res.push ty.getAppArgs.back!
-    pure ((tgt.find? (·.isConstOf ``State.wrong)).isSome, st, res)
+      if let .const r _ := ty.getAppFn then
+        if let some (.inductInfo _) := (← getEnv).find? r then
+          if ty.getAppNumArgs > 0 then src := src.push (ty.getAppArgs.back!, r)
+    pure ((tgt.find? (·.isConstOf ``State.wrong)).isSome, st, src)
+
+/-- Whether some constructor of the relation `r` reaches `State.wrong`. -/
+def relReachesWrong (r : Name) : MetaM Bool := do
+  let some (.inductInfo iv) := (← getEnv).find? r | return false
+  iv.ctors.anyM fun c => return (← targetInfo c).1
+
+/-- The constants the proof of `n` uses, through the test modules'
+lemmas (to depth `d`). -/
+partial def usedLemmas (n : Name) (d : Nat) (seen : NameSet := {}) : MetaM NameSet := do
+  if seen.contains n || d == 0 then return seen
+  let mut s := seen.insert n
+  let some ci := (← getEnv).find? n | return s
+  let some v := (match ci with | .thmInfo t => some t.value | .defnInfo dd => some dd.value | _ => none) | return s
+  for c in v.getUsedConstants do
+    let env ← getEnv
+    let inTests : Bool := match env.getModuleIdxFor? c with
+      | some i => decide ((env.header.moduleNames[i.toNat]!.toString.splitOn "SemTests").length > 1)
+      | none => true
+    if inTests then s ← usedLemmas c (d - 1) s
+  return s
+
+/-- Whether `cert`'s statement is the cause `cl`: for `alloc`, that no
+consistent placement holds a memory after `Mem.alloc`; for `reveal`, that
+a block cannot be revealed (`Mem.Reveal`, `Mem.RevealMore`), with no
+allocation. -/
+def certFor (cl : Class) (cert : Name) : MetaM Bool := do
+  let some ci := (← getEnv).find? cert | return false
+  forallTelescope ci.type fun _ concl => do
+    let concl ← instantiateMVars concl
+    unless concl.isAppOfArity ``Not 1 do return false
+    let p := concl.appArg!
+    let has (k : Name) := (p.find? (·.isConstOf k)).isSome
+    let reveal := has ``Mem.Reveal || has ``Mem.RevealMore
+    match cl with
+    | .alloc =>
+      let cons := (p.find? fun e => e.isAppOf ``Mem.Consistent &&
+        (e.getAppArgs[0]!.find? (·.isConstOf ``Mem.alloc)).isSome).isSome
+      pure (cons && !reveal)
+    | .reveal => pure (reveal && !has ``Mem.alloc)
+    | _ => pure false
 
 run_meta do
   let names := table.map (·.1) ++ excluded
@@ -237,8 +282,11 @@ run_meta do
       | some ws, none =>
         let want := if cl == .both then [Class.alloc, .reveal] else [cl]
         unless ws.map (·.1) == want do throwError "{c}'s witnesses must be for the causes {repr want}"
-        for (_, wn) in ws do
+        for (cause, wn, cert) in ws do
           let some wi := (← getEnv).find? wn | throwError "the witness {wn} of {c} does not exist"
+          unless ← certFor cause cert do throwError "{cert} does not state the cause {repr cause} of {c}"
+          unless (← usedLemmas wn 8).contains cert do
+            throwError "the witness {wn} of {c} does not use its cause {cert}"
           let mentions (e : Expr) := (e.find? (·.isConstOf c)).isSome
           let val := match wi with
             | .thmInfo t => some t.value
@@ -253,17 +301,24 @@ run_meta do
   for c in (witnesses.map (·.1) ++ pending.map (·.1)) do
     if ((witnesses.map (·.1) ++ pending.map (·.1)).filter (· == c)).length > 1 then
       throwError "{c} has evidence listed twice"
-  -- A `Step` or `CStep` rule in `table` reaches `.wrong` or passes a state on.
+  -- A `Step` or `CStep` rule in `table` reaches `.wrong`, or passes on a
+  -- state that no premise gives (any state, `.wrong` included) or that a
+  -- relation some constructor of which reaches `.wrong` gives.
   for (c, _) in table do
     if [``Step, ``CStep].contains c.getPrefix then
-      let (wrong, st, _) ← targetInfo c
-      unless wrong || !st.isEmpty do throwError "{c} is in the table but reaches no `.wrong`"
+      let (wrong, st, src) ← targetInfo c
+      unless wrong do
+        let lifted ← st.anyM fun x => do
+          let rs := (src.filter (·.1 == x)).map (·.2)
+          if rs.isEmpty then pure true else rs.anyM relReachesWrong
+        unless lifted do throwError "{c} is in the table but reaches no `.wrong`"
   for c in excluded do
     unless [``Step, ``CStep].contains c.getPrefix do
       throwError "{c} is excluded, but every constructor of its relation is UB"
-    let (wrong, st, res) ← targetInfo c
+    let (wrong, st, src) ← targetInfo c
     if wrong then throwError "the excluded constructor {c} reaches State.wrong"
     -- Only `Step.call` may pass a state on, and only its `CallStep`'s.
+    let res := (src.filter (·.2 == ``CallStep)).map (·.1)
     unless st.isEmpty || (c == ``Step.call && st.all res.contains) do
       throwError "the excluded constructor {c} passes on a state"
   -- While `Step.call` is excluded, no `CallStep` gives `.wrong` or passes a state on.

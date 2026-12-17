@@ -1300,7 +1300,21 @@ def memFr : Mem :=
   { blocks := fun b => if b = 0 then some blkFr else if b = 1 then some fillBlk else if b = 2 then some tgtBlk
       else none, next := 3, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
 
-/-- The zero of `a` cannot be written (see `Mem.BFWrite`). -/
+/-- In `memFr`, block 2 cannot be revealed (the reveal cause of
+`bf_zero_place_ub` and `SemTestsCompLitBF.lit_bf_zero_place_ub`). -/
+theorem memFr_no_reveal : ¬ ∃ m₁ base, memFr.Reveal 2 m₁ base := by
+  rintro ⟨m₁, base, hr⟩
+  cases hr with
+  | known hb _ ha => simp [memFr, tgtBlk] at hb; subst hb; cases ha
+  | fresh hb _ _ hv =>
+    simp [memFr] at hb; subst hb
+    obtain ⟨-, h0, h1, hd, -⟩ := hv
+    have := hd 1 fillBlk 1 (by decide) rfl rfl trivial
+    simp [fillBlk, tgtBlk, Mem.addrBound] at h1 this
+    omega
+
+/-- The zero of `a` cannot be written (see `Mem.BFWrite` and
+`memFr_no_reveal`). -/
 theorem memFr_no_bfwrite : ¬ ∃ m', memFr.BFWrite bfA 0 0 0 m' := by
   rintro ⟨m', h⟩
   cases h with
@@ -1314,15 +1328,7 @@ theorem memFr_no_bfwrite : ¬ ∃ m', memFr.BFWrite bfA 0 0 0 m' := by
       cases hp with
       | blk _ _ he =>
         cases he with
-        | mk hr _ =>
-          cases hr with
-          | known hb _ ha => simp [memFr, tgtBlk] at hb; subst hb; cases ha
-          | fresh hb _ _ hv =>
-            simp [memFr] at hb; subst hb
-            obtain ⟨-, h0, h1, hd, -⟩ := hv
-            have := hd 1 fillBlk 1 (by decide) rfl rfl trivial
-            simp [fillBlk, tgtBlk, Mem.addrBound] at h1 this
-            omega
+        | mk hr _ => exact memFr_no_reveal ⟨_, _, hr⟩
     | fragDead hnl => exact hnl ⟨tgtBlk, rfl, rfl⟩
     | other h => exact h _ _ rfl
 
