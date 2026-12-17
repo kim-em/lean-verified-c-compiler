@@ -1289,9 +1289,14 @@ concurrency PRs land.
   design relies on are stated with it, one per helper: the 1-, 2-,
   4- and 8-byte store, exchange, RMW and compare-exchange are locked
   whatever the order; the generic exact-width exchange writes `*ret`
-  after its locked operation, whatever the C order. For a named call, intake and dispatch ensure that only
-  naturally aligned objects of 1, 2, 4 and 8 bytes reach an
-  object-access helper (CONCURRENCY.md 1.4, N5); a call through an
+  after its locked operation, whatever the C order; a failed generic or
+  sized compare-exchange reads `*expected` before its locked comparison
+  and writes it back after, so the write-back can still be buffered at
+  return. For a named call, intake and dispatch refuse a statically
+  misaligned or wrongly sized operand, and an operand found misaligned
+  at execution goes `wrong` at the access check (1.4, N5, 6.3.2.3p7)
+  before any helper effect, so the premise covers only helper effects
+  that execute after that check; a call through an
   environment-supplied pointer has no recorded site for that check, and
   the same width and alignment are an execution premise of it.
 - **Single-copy atomicity and fast strings are abstracted**
