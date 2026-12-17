@@ -1515,7 +1515,10 @@ executables*) passes the linked-image check when the reader
     `_dl_protect_relro` rounds both ends down, so a trailing partial page
     stays writable; PR 21's fifth review). The model maps it
     read-only (`Linked.relro`, above), and the check keeps our pieces,
-    every object (but a PIE's `__dso_handle`, startup metadata, when our
+    every object the model has a symbol for (`L.symbols`: ours, and the
+    foreign definitions the image's global and weak symbols give; a
+    foreign unit's local objects, such as `.data.rel.ro.local`, may lie
+    there, *External contracts*) (but a PIE's `__dso_handle`, startup metadata, when our
     units do not mention it, so that nothing of ours reaches it; #169's
     fifteenth review; any other object of size 0 is refused, as a foreign
     function could return its address as writable storage, #169's

@@ -422,19 +422,37 @@ def relroFile (relro : Nat) : Elf.File :=
 
 /-- The model's problems about RELRO, its `Linked.relro`, and its image's
 read-only ranges. -/
-def relroModel (relro : Nat) : List Problem × List (Nat × Nat) × List (Nat × Nat) :=
-  match model (relroFile relro) alignRaw [auxAligned] [] envRetL with
+def relroModel (relro : Nat) (u : CompiledUnit := auxAligned) (R : RawImage := alignRaw) :
+    List Problem × List (Nat × Nat) × List (Nat × Nat) :=
+  match model (relroFile relro) R [u] [] envRetL with
   | .ok (ps, L) => (ps.filter (match · with | .relroDropped .. => true | _ => false), L.relro,
       (L.toImage LinkTests.st).readOnly)
   | .error ps => (ps, [], [])
 
+/-- `alignRaw` with a foreign object `y` whose symbol records 4 bytes at
+`0x403100`, in the foreign part of `.data`. -/
+def relroRawY : RawImage :=
+  { alignRaw with symbols := [{ name := "y", value := 0x403100, size := 4, func := false }] }
+
+/-- `auxAligned` modifying `y` as a declaration of `0x1000` bytes, which
+reaches the page `0x404000`. -/
+def auxWritesY : CompiledUnit := { auxAligned with writable := [("y", 0x1000)] }
+
 /-- **The file's RELRO reaches the image** (`modelWith`): a page apart
 from our pieces is in the model's `Linked.relro` and read-only in its
 image; a page over our `.data` is dropped by the link and refused
-(`Problem.relroDropped`), whatever the object sizes the file records. -/
+(`Problem.relroDropped`). So is a page no piece of ours meets but that
+our declaration of a foreign object reaches, though the file's symbol
+for it ends before the page (in `--unit`, which checks no
+`Open.objsFit`, and `dynamicProblems` reads the symbol's size, only this
+refuses it); with no such declaration the page is kept. -/
 theorem model_relro : True := by
   run_tac expectEq (relroModel 0x405000) ([], [(0x405000, 0x406000)], [(0x405000, 0x406000)])
   run_tac expectEq (relroModel 0x403000) ([.relroDropped 0x403000 0x404000], [], [])
+  run_tac expectEq (relroModel 0x404000 auxWritesY relroRawY) ([.relroDropped 0x404000 0x405000], [], [])
+  run_tac expectEq ((relroModel 0x404000 auxAligned relroRawY).2.1) [(0x404000, 0x405000)]
+  run_tac expectEq (dynamicProblems (relroFile 0x404000) (match model (relroFile 0x404000) relroRawY [auxWritesY] [] envRetL with
+    | .ok (_, L) => L | .error _ => LinkTests.fixtureL) |>.any (match · with | .relro .. => true | _ => false)) false
   trivial
 
 /-! ### The foreign definitions of our declarations (PR 21's second review) -/

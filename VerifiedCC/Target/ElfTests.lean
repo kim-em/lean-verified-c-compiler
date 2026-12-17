@@ -1070,7 +1070,8 @@ theorem loader_relro_unmapped : True := by
   run_tac expectEq (ImageCheck.relroMapProblems (relroF 0x2000)) [.relroUnmapped 0x400000 0x402000]
   trivial
 
-/-- `relroF 0x1000` with a second `PT_GNU_RELRO`. -/
+/-- `relroF 0x1000` with a second `PT_GNU_RELRO`, of 8 bytes inside the
+first page, which rounds to an empty range and still counts. -/
 def relroTwoF : Elf.File :=
   { relroF 0x1000 with segments := (relroF 0x1000).segments ++
       [{ index := 4, type := Elf.PT_GNU_RELRO, flags := 4, offset := 0, vaddr := 0x400100, filesz := 8, memsz := 8, align := 1 }] }
@@ -1083,6 +1084,8 @@ theorem relro_multiple : True := by
   run_tac expectEq (ImageCheck.relroCountProblems relroTwoF) [.relroMultiple 2]
   run_tac expectEq (ImageCheck.relroMapProblems relroTwoF) [.relroMultiple 2]
   run_tac expectEq (ImageCheck.loaderFileProblems relroTwoF { sections := [], symbols := [] } none) [.relroMultiple 2]
+  run_tac expectEq ((ImageCheck.dynamicProblems relroTwoF LinkTests.fixtureL).contains (.relroMultiple 2)) true
+  run_tac expectEq ((ImageCheck.dynamicProblems (relroF 0x1000) LinkTests.fixtureL).any (match · with | .relroMultiple _ => true | _ => false)) false
   trivial
 
 /-- `relroF 0x1000` of ELF type `type`, without its `PT_INTERP`. -/

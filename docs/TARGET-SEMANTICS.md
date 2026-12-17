@@ -1348,8 +1348,10 @@ docs/design/MUTATIONS.md (*Milestone 4, volatile, part (b)*).
   mapping, where the model ends in `fault`; what it does after its stack
   grows is not covered (docs/C-SEMANTICS.md, *Restrictions*, 11;
   FOLLOWUP-2).
-- **The read-only data is one range** (PR 21's eighth review): the hull
-  of the `.rodata` pieces (`Link.Linked.toImage`), so an environment
+- **The read-only `.rodata` is one range** (PR 21's eighth review): the
+  hull of the `.rodata` pieces (`Link.Linked.toImage`; the checked file's
+  `PT_GNU_RELRO` ranges are read-only besides it, as separate ranges,
+  `Linked.relro`), so an environment
   allocation in an unmapped gap between two read-only segments (a far
   read-only section) is no `Open.Ops.alloc`, and such an execution is not
   covered from that allocation on; the environment of such an image is

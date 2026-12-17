@@ -228,8 +228,8 @@ inductive Problem where
   model does not cover (interposition by our units; lane D). -/
   | dynExport (name : Label)
   /-- The range the loader makes read-only after relocation
-  (`PT_GNU_RELRO`, which the model maps writable) meets our pieces or an
-  object symbol's extent (lane D). -/
+  (`PT_GNU_RELRO`, which the model maps read-only too, `Linked.relro`)
+  meets our pieces or an object symbol's extent (lane D). -/
   | relro (lo hi : Nat)
   /-- The dynamic section `[lo, hi)` meets our pieces: the loader writes
   in it (the `DT_DEBUG` entry's value, which glibc sets to its debugger
@@ -984,7 +984,7 @@ review); and, when a dynamic loader runs (a `PT_INTERP`; PR 21's fourth
 review: a static file's startup applies no `PT_GNU_RELRO`, docs/TRUST.md),
 the range the loader makes read-only after relocation
 (`PT_GNU_RELRO`, its ends rounded down to pages as glibc does, which the
-model maps writable) meets none of our pieces, no code (a `.text` piece
+model maps read-only too, `Linked.relro`) meets none of our pieces, no code (a `.text` piece
 or an executable segment, which `PROT_READ` would make unexecutable)
 and no object symbol's extent, so a store there is to no object of the
 source and every fetch the check allows is executable (an empty range,
