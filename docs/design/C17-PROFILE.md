@@ -1733,10 +1733,11 @@ After PR 4, with typed blocks and `ByteSame`:
   `Lower.sigOf?` takes each parameter and result type from the
   scalar-only `styOf?`, and `Lower.func` binds the lowered parameters
   from it, so even a `static` function taking `_Atomic(struct S)` by
-  value is not lowerable. PR 5b admits internal by-value atomic
-  aggregate parameters and returns only if it also lowers them (through
-  the non-atomic type, as the structure is passed), and otherwise keeps
-  them refused.
+  value is not lowerable (no by-value aggregate is, atomic or not:
+  `sigOf?` fails on any aggregate). PR 5b admits internal by-value
+  atomic aggregate parameters and returns only if it also adds
+  aggregate call and return lowering for them, and otherwise keeps them
+  refused.
 - In PR 5 the intake keeps refusing atomic aggregates and
   `atomicScalarOk` stays; PR 5b relaxes it to the subset above.
 
