@@ -779,11 +779,24 @@ def gccWritesIn (cache : Option GccPlans) (args : Array String) : IO (Option (Li
 /-- The device and inode of each path (following symbolic links), so that
 two names of one file (hard links) are recognised. -/
 def fileIds (paths : Array String) : IO (Array String) := do
-  if paths.isEmpty then return #[]
-  let out ← IO.Process.output { cmd := "stat", args := #["-L", "-c", "%d:%i", "--"] ++ paths }
-  let ids := (out.stdout.splitOn "\n").filter (· != "") |>.toArray
-  if out.exitCode != 0 || ids.size != paths.size then
-    die s!"lean-cc: cannot identify the files {paths.toList}"
+  -- In batches of at most 16 KiB of paths (and at least one path), so
+  -- that a long list (a unit's every header) stays within the host's
+  -- argument-size limit, whatever the paths' lengths.
+  let mut batches : Array (Array String) := #[]
+  let mut cur : Array String := #[]
+  let mut bytes := 0
+  for p in paths do
+    if !cur.isEmpty && bytes + p.utf8ByteSize + 1 > 16384 then
+      batches := batches.push cur; cur := #[]; bytes := 0
+    cur := cur.push p; bytes := bytes + p.utf8ByteSize + 1
+  unless cur.isEmpty do batches := batches.push cur
+  let mut ids := #[]
+  for batch in batches do
+    let out ← IO.Process.output { cmd := "stat", args := #["-L", "-c", "%d:%i", "--"] ++ batch }
+    let got := (out.stdout.splitOn "\n").filter (· != "") |>.toArray
+    if out.exitCode != 0 || got.size != batch.size then
+      die s!"lean-cc: cannot identify the files {batch.toList}"
+    ids := ids ++ got
   return ids
 
 def runOrDie (cmd : String) (args : Array String) (env : Array (String × Option String) := #[]) : IO Unit := do
@@ -1845,8 +1858,8 @@ def checkAuxNotFinal (o : Options) (p : Plan) (staged final : String) (deferred 
         die s!"lean-cc: {final}: the build also writes '{w}' there (an auxiliary output aliasing the output: a linker map, a dependency file, the time report); it would be written outside the linked-image check, so it is refused"
 
 /-- Refuse a planned write of `p` that is one of the files the driver
-writes after the build (`deferred`, the user's linker map, and the time
-report), or two of those that are one file: either would be written
+writes after the build (`deferred`, the user's linker map and the AST
+record of `-fvcc-ast-record=`, and the time report), or two of those that are one file: either would be written
 before, or over, what the other's checks protect (PR 61's fourth
 review). The time report is then not written either (`Timing.readsKnown`):
 what it would replace is not known to be safe. -/
@@ -1867,7 +1880,7 @@ def checkDeferredAliases (ref : IO.Ref Timing) (o : Options) (p : Plan) (deferre
     for w in writes do
       if w != "/dev/null" && (← samePath w d) then
         ref.modify fun t => { t with readsKnown := false }
-        die s!"lean-cc: '{w}' is written by this build and also, after it, as '{d}' (the linker map or the time report); not supported"
+        die s!"lean-cc: '{w}' is written by this build and also, after it, as '{d}' (the linker map, the time report or the AST record); not supported"
   for (d, i) in late.zipIdx do
     for e in late.drop (i + 1) do
       if d != "/dev/null" && (← samePath d e) then
@@ -2027,7 +2040,14 @@ link to the output itself. The output is a write of the build, checked
 against its inputs (`checkWritesNotInputs`), and no other write of the
 build may be it (`checkAuxNotFinal`: a linker map, a dependency file, the
 time report), nor may the linker derive an auxiliary output from the
-staging name (`checkStagedLink`; PR 21's sixth review); a link to `/dev/null` is staged
+staging name (`checkStagedLink`; PR 21's sixth review). The writes
+`deferredUnread` (the AST record) are deferred writes too, checked
+against the build's writes, but not against its reads: the caller makes
+sure they replace no file whose contents lean-c-frontend's preprocessor
+read, nor, with host preprocessing, any existing record (`astRecordDestRefusal?`: only
+a file with the AST record's prefix is replaced; `writeAstRecord`: not one
+whose contents lean-c-frontend's preprocessor read), so that an existing one does not make
+the host's dependency scan a condition of the build. A link to `/dev/null` is staged
 privately, checked and discarded, and one to another non-regular file is
 refused (`publishMode`; PR 21's fifth review). -/
 def build (ref : IO.Ref Timing) (o : Options) (compile : Codegen → Input → IO String)
@@ -2037,7 +2057,7 @@ def build (ref : IO.Ref Timing) (o : Options) (compile : Codegen → Input → I
     (stage : Bool := false) (extraReads : IO (List String) := pure [])
     (auxWrites : List String → IO Unit := fun _ => pure ())
     (deferred : List String := []) (beforePublish : IO Unit := pure ())
-    (readsAfterLink : Bool := false) :
+    (readsAfterLink : Bool := false) (deferredUnread : List String := []) :
     IO Unit := do
   -- `-v` (or `-###`) alone reports the version, as GCC does.
   if o.items.isEmpty && (o.verbose || o.dryRun) then return
@@ -2100,14 +2120,14 @@ def build (ref : IO.Ref Timing) (o : Options) (compile : Codegen → Input → I
       unless readsAfterLink do ref.modify fun t => { t with readsKnown := true }
       -- No planned write may be a write the driver makes after the build
       -- (PR 61's fourth review): that one would be checked too late.
-      checkDeferredAliases ref o p deferred plans
+      checkDeferredAliases ref o p (deferred ++ deferredUnread) plans
       -- The writes of the build that exist already, the outputs aside
       -- (`auxWrites`: the driver refuses those it cannot check before
       -- they are written).
       auxWrites ((← buildWrites o p (cache := plans)).toList.map (·.1) |>.filter (· != final))
       if let some s := pre then
         checkStagedLink o
-        unless publish == .discard do checkAuxNotFinal o p s target deferred plans
+        unless publish == .discard do checkAuxNotFinal o p s target (deferred ++ deferredUnread) plans
       let stg ← if !staging || publish == .discard then pure none
         else some <$> stagingPath final (resolved := resolved)
       stagedRef.set stg
@@ -2411,12 +2431,12 @@ where
     if (a.startsWith "-D" || a.startsWith "-U") && pieMacroName (a.drop 2).toString then [a] else []
 
 /-- `-std=` as the frontend's host preprocessor gets it
-(`CFrontend.Dialect.hostStdFlags`, its last, most widely accepted
+(`LeanCFrontend.Dialect.hostStdFlags`, its last, most widely accepted
 spelling: GCC 11 and 13 take `c2x`, not `c23`). -/
 def probeStd (o : Options) : Array String :=
   match o.std with
-  | some s => match CFrontend.Dialect.parse? s with
-    | some d => ((CFrontend.Dialect.hostStdFlags d).getLast?).toArray
+  | some s => match LeanCFrontend.Dialect.parse? s with
+    | some d => ((LeanCFrontend.Dialect.hostStdFlags d).getLast?).toArray
     | none => #[s!"-std={s}"]
   | none => #[]
 
@@ -2463,7 +2483,7 @@ frontend does; #187's eighteenth review). Each option is read with
 its separate operand (`-I -Dinc` is a directory, kept), as the parser
 stored them. With `flags := false`, without the code-generation, warning
 and machine flags (`Options.cppFlags`; `pieLevelOf`). `-std=` as the
-frontend's host preprocessor gets it (`CFrontend.Dialect.hostStdFlags`,
+frontend's host preprocessor gets it (`LeanCFrontend.Dialect.hostStdFlags`,
 its last, most widely accepted spelling: GCC 11 and 13 take `c2x`, not
 `c23`). -/
 def pieLevelArgs (o : Options) (flags : Bool := true) (scan : Bool := false) : Array String := Id.run do

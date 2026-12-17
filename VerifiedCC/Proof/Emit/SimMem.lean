@@ -271,7 +271,9 @@ the environment's live allocations outside the units' symbols), for live
 allocations holding none (`HeapRO`), so a store the source permits does
 not fault. From the link (`storeWritable_of`: the loader keeps the stack
 out of the read-only data, the link our modifiable objects,
-`Link.LinkError.readOnlyObject`). -/
+`link_writable_not_readOnly`: out of the `.rodata` hull by
+`Link.LinkError.readOnlyObject`, out of the kept `PT_GNU_RELRO` ranges by
+`Link.Linked.relroKept`). -/
 def StoreWritable (E : ECtx) : Prop :=
   ∀ h y, HeapRO E.I h → E.I.base.ReadOnlyAt y → Mx.writable E.P E.FL h y = false
 

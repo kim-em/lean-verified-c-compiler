@@ -7,7 +7,7 @@ import VerifiedCC.Proof.Lower.ExprDoneCond
 /-!
 # The own code of `&&`, `||` and `?:`
 
-`StepParts.cond`, at either flag, as `cond_headsAt`. The first operand's
+`StepPartsAt.cond`, at either flag, as `cond_headsAt`. The first operand's
 code has run, then:
 
 * the truth value's `CondRAt` code. For a pointer, its `ptrTruth` takes
@@ -25,7 +25,7 @@ Owner: lane A (`Lower.correct`).
 
 namespace VerifiedCC.Proof.Lower
 
-open CFrontend CFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
 open VerifiedCC.Proof.CStep VerifiedCC.Proof.Progress VerifiedCC.Frontend
 
 section
@@ -52,32 +52,9 @@ theorem seq_wrongsD {nd ty} {w : C.Val} {fp} (hnd : SeqNode nd) (ht : C.truth m 
     refine Wrongs.of_nored (inSlice1 rfl trivial) ?_ <;> rintro ⟨r', m', hr⟩ <;> cases hr <;>
     first | exact absurd (List.mem_of_getElem? ‹_ = some (C.RExpr.pend _ _)›) (by simp) | simp_all
 
-/-- **A floating condition is ready**: `ftruth x` is the C truth value
-of `x`'s value, 1 or 0 (C17 6.3.1.2, 6.8.4.1p2: a NaN is true, `-0.0`
-false). -/
-theorem eval_ftruth {f : C.FFmt} {x : Expr (.flt f)} {w : C.Val} {b : Bool}
-    (hv : ValR G ρ w (some ⟨.flt f, x⟩)) (ht : C.truth m w = some b) :
-    (Expr.ftruth x).eval G ρ = some (.int (if b then 1 else 0)) := by
-  obtain ⟨he, hty⟩ := hv
-  simp only [Expr.eval, he]
-  cases w <;> simp_all [C.truth, TyOK, isFltOf]
-
-/-- The value of `ftruth x` is the C truth value of `x`'s. -/
-theorem ftruth_eval {f : C.FFmt} {x : Expr (.flt f)} {w val : C.Val} (hx : x.eval G ρ = some w)
-    (he : (Expr.ftruth x).eval G ρ = some val) : ∃ b, C.truth m w = some b ∧ val = .int (if b then 1 else 0) := by
-  simp only [Expr.eval, hx] at he
-  split at he
-  · obtain ⟨b, hb, rfl⟩ := Option.map_eq_some_iff.mp he
-    refine ⟨b, ?_, rfl⟩
-    cases w <;> simp_all [C.truth, C.fltTruth]
-  · cases he
-
-theorem ready_ftruth {f : C.FFmt} {x : Expr (.flt f)} {w : C.Val} {b : Bool}
-    (hv : ValR G ρ w (some ⟨.flt f, x⟩)) (ht : C.truth m w = some b) : Ready G ρ m w ⟨.b32, true, .ftruth x⟩ :=
-  ⟨if b then 1 else 0, b, eval_ftruth hv ht, by cases b <;> rfl, ht⟩
-
-/-- **From a non-ready node to its ready state**: C catches up on the
-first operand; the `CondR` code runs, then the `ite`. -/
+/-- **A non-ready node's first target step**: C catches up on the first
+operand; that step (a `CondRAt` instruction, or the `ite` when there is
+none) is matched, or C goes wrong. -/
 theorem head_of_readyD {fl : Bool} {nd ty ka n va n₁ cc cv n₂ ite rr n'} {s : St} {rest : List St} (hnd : SeqNode nd)
     (hmr : MRAt X G ρ m fl ka n [] (some va) n₁) (hcr : CondRAt fl va n₁ cc cv n₂) (hcu : CU L a G ρ ka m (some va))
     (hc : s :: rest = cc ++ [ite])

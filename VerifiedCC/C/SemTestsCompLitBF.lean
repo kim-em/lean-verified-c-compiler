@@ -63,7 +63,7 @@ fixtures of `SemTestsCompLit` and `SemTestsBitfields`.
 namespace VerifiedCC.C.SemTestsCompLitBF
 
 open Lean Elab Tactic
-open CFrontend CFrontend.Ast
+open LeanCFrontend LeanCFrontend.Ast
 open VerifiedCC.C.SemTests (T intTy)
 open VerifiedCC.C.SemTestsCompLit (litName lvOf actOf litN litSrc litMem bfNone XV bfsTy LV slots_nil slots_open slots_lit)
 open VerifiedCC.C.SemTestsBitfields (bfA bfB s1Ty outerTy blkO afterStore memB blkB bfRead_ints exposeFrags_ints
@@ -326,6 +326,7 @@ theorem bf_store_none (e : Ast.Expr) (v : Val) (m : Mem)
   | litZeroAgg _ _ hs => simp at hs
   | litString _ _ hs => simp at hs
   | litZeroBF _ _ hs => simp at hs
+  | vmStride hk => simp [vmStride, litN] at hk
 
 /-- **The missing value of a call is undefined** (6.9.1p12,
 `RedUB.litStoreBFUB`): `Red.litStoreBF` writes an integer,
@@ -369,8 +370,8 @@ before it (here a settled read of `i`) and adds the value's (the write
 of `i++`, which stays unsettled, so it still conflicts with an
 unsequenced read of `i` beside the literal, 6.5p2), and its write adds
 the field's. -/
-def fpI : Footprint := [⟨false, 1, 0, 4, true, false, false⟩]
-def fpInc : Footprint := [⟨false, 1, 0, 4, false, false, false⟩, ⟨true, 1, 0, 4, false, false, false⟩]
+def fpI : Footprint := [⟨false, 1, 0, 4, true, false, false, .plain⟩]
+def fpInc : Footprint := [⟨false, 1, 0, 4, false, false, false, .plain⟩, ⟨true, 1, 0, 4, false, false, false, .plain⟩]
 
 theorem lit_bf_store_keeps_fp :
     Red (XV bfsTy) (.seqd (litN ⟨[.store #[.member 5 0] one]⟩) bfsTy fpI (.val (.int 0) fpInc)) (memB [])
@@ -616,8 +617,8 @@ checks the footprint alone, since with the earlier contents intact
 *Character accesses to a bit-field's bytes*). A read of the field does
 conflict (`lit_bf_reeval_alias_ub`). -/
 theorem lit_bf_full_byte_char_defined :
-    ¬ Conflict (bfInitFoot bfF32 0 0) [⟨false, 0, 0, 1, false, false, true⟩] ∧
-      ¬ Conflict (bfInitFoot bfA 0 0) [⟨false, 0, 0, 1, false, false, true⟩] ∧
+    ¬ Conflict (bfInitFoot bfF32 0 0) [⟨false, 0, 0, 1, false, false, true, .plain⟩] ∧
+      ¬ Conflict (bfInitFoot bfA 0 0) [⟨false, 0, 0, 1, false, false, true, .plain⟩] ∧
       Conflict (bfInitFoot bfF32 0 0) (bfFoot bfF32 false 0 0) := by
   decide
 
@@ -758,9 +759,9 @@ read of any of its bytes does not conflict with its initialisation
 theorem lit_bf_mixed_bytes :
     (List.range 4).map (stepsCover T #[fComp, gComp, hComp, mComp] (.mk (.composite 3) {} none)
         [.store #[.member 3 0] one]) = [false, true, false, false] ∧
-      ¬ Conflict (bfInitFoot bfM 0 0) [⟨false, 0, 1, 1, false, false, true⟩] ∧
-      ¬ Conflict (bfInitFoot bfM 0 0) [⟨false, 0, 0, 1, false, false, true⟩] ∧
-      ¬ Conflict (bfInitFoot bfM 0 0) [⟨false, 0, 2, 1, false, false, true⟩] := by
+      ¬ Conflict (bfInitFoot bfM 0 0) [⟨false, 0, 1, 1, false, false, true, .plain⟩] ∧
+      ¬ Conflict (bfInitFoot bfM 0 0) [⟨false, 0, 0, 1, false, false, true, .plain⟩] ∧
+      ¬ Conflict (bfInitFoot bfM 0 0) [⟨false, 0, 2, 1, false, false, true, .plain⟩] := by
   decide
 
 /-- **On a re-evaluation, a read of the field through the earlier
@@ -774,6 +775,6 @@ theorem lit_bf_reeval_alias_ub (E : EnvSpec) (log : List Event) (c : ExprCont) (
     (m : Mem) :
     Step XF.L E log (.expr (.op SemTests.plusNode intTy [.op (litN ⟨[]⟩) fTy [.val .void (bfInitFoot bfF32 0 0)],
         .val (.int 0) (bfFoot bfF32 false 0 0)]) c k XF.act stk m) none .wrong :=
-  .exprConflictUB (r' := .val .void []) (e' := .val .void []) .here ⟨0, 1, _, _, by decide, rfl, rfl, by decide⟩
+  .exprConflictUB ⟨_, _, _, .val .void [], .val .void [], .here, 0, 1, _, _, by decide, rfl, rfl, by decide⟩
 
 end VerifiedCC.C.SemTestsCompLitBF

@@ -138,10 +138,10 @@ open Proof.Lower (SymGood) in
 (the first of that symbol), used by the unit's definitions (`S`),
 through a prototyped type `fty` compatible with `d`'s, with the widths
 of `fty`'s signature. No other instruction is a call. -/
-def MCall (P : CFrontend.Ast.Program) (S : List String) : Mx.Instr → Prop
+def MCall (P : LeanCFrontend.Ast.Program) (S : List String) : Mx.Instr → Prop
   | .call f rs ret => ∃ s ln d fty sig, f = Lower.refOf s ln ∧ C.declLinkage P s = some ln ∧ s ∈ S ∧
       P.functions.toList.find? (·.symbol == s) = some d ∧ C.funCompat d.type fty = true ∧
-      fty.prototyped = true ∧ Lower.sigOf? CFrontend.Target.x86_64_linux fty = some sig ∧
+      fty.prototyped = true ∧ Lower.sigOf? LeanCFrontend.Target.x86_64_linux fty = some sig ∧
       rs.map (·.w) = sig.params.map Mx.width ∧ ret.map (·.1) = sig.ret.map Mx.width
   | .callInd .. => False
   | _ => True
@@ -149,21 +149,21 @@ def MCall (P : CFrontend.Ast.Program) (S : List String) : Mx.Instr → Prop
 open Proof.Lower (SymGood) in
 /-- A selected instruction: its symbols are the unit's, by their linkage,
 used by its definitions, and a call is an `MCall`. -/
-def MGood (P : CFrontend.Ast.Program) (S : List String) (i : Mx.Instr) : Prop :=
+def MGood (P : LeanCFrontend.Ast.Program) (S : List String) (i : Mx.Instr) : Prop :=
   (∀ g ∈ instrSyms i, SymGood P S g) ∧ MCall P S i
 
-theorem mCall_of_notCall {P : CFrontend.Ast.Program} {S : List String} {i : Mx.Instr} (h : NotCall i) :
+theorem mCall_of_notCall {P : LeanCFrontend.Ast.Program} {S : List String} {i : Mx.Instr} (h : NotCall i) :
     MCall P S i := by
   cases i <;> first | trivial | exact h.elim
 
-theorem mGood_of_syms {P : CFrontend.Ast.Program} {S : List String} {is : List Mx.Instr}
+theorem mGood_of_syms {P : LeanCFrontend.Ast.Program} {S : List String} {is : List Mx.Instr}
     (h : MxSyms (Proof.Lower.SymGood P S) is) : ∀ i ∈ is, MGood P S i :=
   fun i hi => ⟨(h i hi).1, mCall_of_notCall (h i hi).2⟩
 
 /-! ### The lowered bodies -/
 
 section
-open CFrontend CFrontend.Ast Proof.Lower Compile.Lower
+open LeanCFrontend LeanCFrontend.Ast Proof.Lower Compile.Lower
 variable {p : Ast.Program} {q : Lc.Unit}
 
 /-- What every instruction of a lowered body satisfies. -/
@@ -239,7 +239,7 @@ end
 /-! ### SSA construction keeps them -/
 
 section
-open CFrontend CFrontend.Ast Proof.Lower Compile.Ssa
+open LeanCFrontend LeanCFrontend.Ast Proof.Lower Compile.Ssa
 variable {G : SymRef → Prop} {p : Ast.Program}
 
 theorem esyms_renE (r : ATemp → Nat) : ∀ {t : Sty} (e : Expr t), ESyms G (renE r e) ↔ ESyms G e
@@ -323,7 +323,7 @@ end
 /-! ### Selection keeps what the lowered bodies satisfy -/
 
 section
-open CFrontend CFrontend.Ast Proof.Lower Compile.Lower
+open LeanCFrontend LeanCFrontend.Ast Proof.Lower Compile.Lower
 variable {p : Ast.Program} {opt : List Rules.Rule}
 
 theorem selInstr_good {i : IR.Instr} (h : BI p i) (k : Nat) : ∀ x ∈ (selInstr opt i k).1, MGood p (C.usedSyms p) x := by
@@ -395,7 +395,7 @@ end
 /-! ### The selected unit -/
 
 section
-open CFrontend CFrontend.Ast Proof.Lower Compile.Lower
+open LeanCFrontend LeanCFrontend.Ast Proof.Lower Compile.Lower
 variable {p : Ast.Program} {q : Lc.Unit} {opt : List Rules.Rule}
 
 theorem entryBlock_good (f : Cfg.Func) : ∀ x ∈ (entryBlock f).body, MGood p (C.usedSyms p) x := by
@@ -443,10 +443,10 @@ theorem select_good (hq : lower p = .ok q) {f : Mx.Func} (hf : f ∈ (Backend.X6
   rcases hlb with rfl | hlb
   · exact ⟨entryBlock_good _, by simp [entryBlock, termSyms], by simp [entryBlock, Backend.X64.retWidthOk]⟩
   · obtain ⟨l, mb⟩ := lb
-    obtain ⟨b, k, hlb', rfl⟩ := mem_selBlocks [] hlb
-    have := selBlock_good (opt := []) (hb _ hlb') k
+    obtain ⟨b, k, hlb', rfl⟩ := mem_selBlocks Rules.opt hlb
+    have := selBlock_good (opt := Rules.opt) (hb _ hlb') k
     refine ⟨this.1, this.2.1, ?_⟩
-    cases hterm : (selBlock [] b k).1.term with
+    cases hterm : (selBlock Rules.opt b k).1.term with
     | ret v =>
       cases v with
       | some v =>

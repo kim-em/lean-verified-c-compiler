@@ -701,6 +701,22 @@ theorem dyn_meta : True := by
 def rwAll : Elf.Segment :=
   { index := 2, type := Elf.PT_LOAD, flags := 6, offset := 0, vaddr := 0x400000, filesz := 0x10000, memsz := 0x10000, align := 0x1000 }
 
+/-- The file `dynProblemsOf` checks: `ImageTests.relocFile 1` with one
+dynamic relocation `rel`, the dynamic symbol `dsym`, and a `PT_GNU_RELRO`
+of `relroSz` bytes at `relro`. -/
+def dynFileOf (rel : Elf.Reloc) (dsym : Elf.Symbol) (relro : Nat) (interp : Bool := true)
+    (dynAt : Option Nat := none) (relroSz : Nat := 0x10) (loads : List Elf.Segment := [rwAll])
+    (type : Nat := 2) : Elf.File :=
+  let f := ImageTests.relocFile 1
+  { f with
+    header := { f.header with type }
+    dynsyms := dynSyms.take 1 ++ [dsym]
+    dynRelocs := [{ index := 8, name := ".rela.dyn", target := 0, relocs := [rel] }]
+    sections := f.sections ++ (dynAt.map fun a => dsec 9 ".dynamic" 6 3 a 0x20 5 0 16).toList
+    segments := [{ index := 0, type := Elf.PT_GNU_RELRO, flags := 4, offset := 0, vaddr := relro, filesz := relroSz, memsz := relroSz, align := 1 }] ++
+      (if interp then [{ index := 1, type := Elf.PT_INTERP, flags := 4, offset := 0, vaddr := 0x400000, filesz := 28, memsz := 28, align := 1 }] else []) ++
+      loads }
+
 /-- The dynamic loader's writes in the image (`ImageCheck.dynamicProblems`)
 against the linking fixture (our pieces at `0x401000`, `0x402000`,
 `0x403000`, `0x404000`): a relocation field in our `.data`, a dynamic
@@ -709,17 +725,7 @@ objects) or over our `.rodata` (no object there). -/
 def dynProblemsOf (rel : Elf.Reloc) (dsym : Elf.Symbol) (relro : Nat) (interp : Bool := true)
     (dynAt : Option Nat := none) (relroSz : Nat := 0x10) (loads : List Elf.Segment := [rwAll])
     (L : Link.Linked := LinkTests.fixtureL) (type : Nat := 2) : List ImageCheck.Problem :=
-  let f := ImageTests.relocFile 1
-  ImageCheck.dynamicProblems
-    { f with
-      header := { f.header with type }
-      dynsyms := dynSyms.take 1 ++ [dsym]
-      dynRelocs := [{ index := 8, name := ".rela.dyn", target := 0, relocs := [rel] }]
-      sections := f.sections ++ (dynAt.map fun a => dsec 9 ".dynamic" 6 3 a 0x20 5 0 16).toList
-      segments := [{ index := 0, type := Elf.PT_GNU_RELRO, flags := 4, offset := 0, vaddr := relro, filesz := relroSz, memsz := relroSz, align := 1 }] ++
-        (if interp then [{ index := 1, type := Elf.PT_INTERP, flags := 4, offset := 0, vaddr := 0x400000, filesz := 28, memsz := 28, align := 1 }] else []) ++
-        loads }
-    L
+  ImageCheck.dynamicProblems (dynFileOf rel dsym relro interp dynAt relroSz loads type) L
 
 def far : Elf.Symbol := { index := 1, name := "far", value := 0x405000, size := 8, bind := 1, type := 1, shndx := 1 }
 
@@ -730,6 +736,21 @@ theorem dyn_problems : True := by
   run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x403000 (relroSz := 0x1000)) [.relro 0x403000 0x404000]
   run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x402ff8) [.relro 0x402000 0x403000]
   run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x401ff8) [.relro 0x401000 0x402000]
+  trivial
+
+/-- `dynFileOf` with a `PT_GNU_RELRO` page over our `.data`. -/
+def relroDataF : Elf.File := dynFileOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x403000 (relroSz := 0x1000)
+
+/-- **A RELRO range over our `.data`** (docs/TRUST.md, *What the
+open target semantics assumes of the environment*): the file whose `PT_GNU_RELRO` covers our `.data` page gives the
+range `[0x403000, 0x404000)` (`ImageCheck.relroRanges`); `Link.link` drops
+it from a foreign component (`Linked.relroKept`,
+`LinkTests.relro_over_our_data_dropped`), and `ImageCheck.dynamicProblems`
+reports it. -/
+theorem dyn_problems_relro_data : True := by
+  run_tac expectEq (ImageCheck.relroRanges relroDataF) [(0x403000, 0x404000)]
+  run_tac expectEq (LinkTests.relroOf (Link.link [LinkTests.unitA, { LinkTests.libc with relro := ImageCheck.relroRanges relroDataF }] LinkTests.envRetL)) []
+  run_tac expectEq (ImageCheck.dynamicProblems relroDataF LinkTests.fixtureL) [.relro 0x403000 0x404000]
   trivial
 
 /-- A foreign `.text` piece at `0x406000`, after the fixture's pieces. -/
@@ -761,9 +782,13 @@ theorem dyn_relro_code : True := by
     (loads := [{ index := 2, type := Elf.PT_LOAD, flags := 6, offset := 0x7000, vaddr := 0x407000, filesz := 0x10, memsz := 0x10, align := 0x1000 }])) []
   trivial
 
-/-- `PT_GNU_RELRO` is applied by the dynamic loader: in a file without a
-program interpreter (a static `-nostdlib` link with `-z relro` and an
-unrelated `.data.rel.ro` object) nothing applies it, and the range may
+/-- `PT_GNU_RELRO` is applied by the dynamic loader: in a constructed
+`ET_EXEC` file without a program interpreter (the shell test's static
+`-nostdlib` link is the real case), nothing applies it, by
+the trusted premise on static startup (an `ET_DYN` file without one, a
+shared object or a static PIE, is dynamically loaded for the RELRO
+helpers, `relro_shared_object`, and refused by the reader,
+`Elf.File.toRawImage`), and the range may
 meet our pieces' objects; in a file with one it may not (PR 21's fourth
 review). -/
 theorem dyn_relro_static : True := by
@@ -1047,6 +1072,109 @@ theorem loader_relro_unmapped : True := by
   run_tac expectEq (ImageCheck.loaderFileProblems (relroF 0x1000) { sections := [], symbols := [] } none) []
   run_tac expectEq (ImageCheck.loaderFileProblems (relroF 0x2000) { sections := [], symbols := [] } none) [.relroUnmapped 0x400000 0x402000]
   run_tac expectEq (ImageCheck.relroMapProblems (relroF 0x2000)) [.relroUnmapped 0x400000 0x402000]
+  trivial
+
+/-- `relroF 0x1000` with a second, last `PT_GNU_RELRO` of size 0 (glibc
+records it as the last header and protects nothing), which gives an empty range and still
+counts. -/
+def relroTwoF : Elf.File :=
+  { relroF 0x1000 with
+    header := { (relroF 0x1000).header with phnum := 5 }
+    segments := (relroF 0x1000).segments ++
+      [{ index := 4, type := Elf.PT_GNU_RELRO, flags := 4, offset := 0, vaddr := 0x400100, filesz := 0, memsz := 0, align := 1 }] }
+
+/-- `f` without a `PT_INTERP` or `PT_DYNAMIC` header and without an
+`SHT_DYNAMIC` or `SHT_DYNSYM` section, so that `Elf.File.isDynamic` is
+false. -/
+def staticOf (f : Elf.File) : Elf.File :=
+  let segs := f.segments.filter fun g => g.type != Elf.PT_INTERP && g.type != Elf.PT_DYNAMIC
+  { f with header := { f.header with phnum := segs.length }, segments := segs,
+           sections := f.sections.filter fun s => s.type != Elf.SHT_DYNAMIC && s.type != Elf.SHT_DYNSYM }
+
+/-- `relroTwoF` made static (`staticOf`), an `ET_EXEC` file: by the
+trusted premise on static startup its two headers are inert (the parsed
+static case is tests/link-image.sh's `get-relro2`). -/
+def relroTwoStaticF : Elf.File := staticOf relroTwoF
+
+/-- `relroTwoF` of ELF type `ET_DYN`: a PIE (with its `PT_INTERP`), or,
+without it, a shared object (`relroRanges`; the helpers only, until the
+reader accepts shared objects). -/
+def relroTwoDynF (interp : Bool) : Elf.File :=
+  let segs := if interp then relroTwoF.segments else relroTwoF.segments.filter (·.type != Elf.PT_INTERP)
+  { relroTwoF with header := { relroTwoF.header with type := Elf.ET_DYN, phnum := segs.length }, segments := segs }
+
+/-- `relroF 0x1000` with a writable loadable segment mapping the page
+`0x406000`, away from `LinkTests.fixtureL`'s pieces, and a second
+`PT_GNU_RELRO` header protecting that whole page (without the first
+header when `first` is false): two distinct, nonempty, mapped, eligible
+ranges. -/
+def relroDistinctF (first : Bool := true) : Elf.File :=
+  let base := if first then (relroF 0x1000).segments else (relroF 0x1000).segments.filter (·.type != Elf.PT_GNU_RELRO)
+  let segs := base ++
+    [{ index := 4, type := Elf.PT_LOAD, flags := 6, offset := 0x1000, vaddr := 0x406000, filesz := 0x1000, memsz := 0x1000, align := 0x1000 },
+      { index := 5, type := Elf.PT_GNU_RELRO, flags := 4, offset := 0x1000, vaddr := 0x406000, filesz := 0x1000, memsz := 0x1000, align := 1 }]
+  { relroF 0x1000 with header := { (relroF 0x1000).header with phnum := segs.length }, segments := segs }
+
+/-- `relroTwoF` without its `PT_GNU_RELRO` headers: a dynamically linked
+file with none. -/
+def relroNoneF : Elf.File :=
+  let segs := relroTwoF.segments.filter (·.type != Elf.PT_GNU_RELRO)
+  { relroTwoF with header := { relroTwoF.header with phnum := segs.length }, segments := segs }
+
+/-- **At most one `PT_GNU_RELRO` header** (`ImageCheck.relroCountProblems`;
+docs/design/CODE-MODELS.md, D5): glibc keeps only the last one, so a file
+with two is refused, by the loader's view as by `dynamicProblems`, and
+one with none passes (`-z norelro`: a header is optional). A static
+file's headers are inert by the trusted premise on static startup (no
+dynamic loader applies them, and the startup is assumed to apply none),
+so two there pass. A PIE's two are refused, and, for the helpers, a
+shared object's; the parsed files are tests/link-image.sh's
+`dyndemo-relro2`, `dyn-pie-relro2` and `get-relro2`. -/
+theorem relro_multiple : True := by
+  run_tac expectEq (ImageCheck.relroCountProblems (relroF 0x1000)) []
+  run_tac expectEq (ImageCheck.relroCountProblems relroTwoF) [.relroMultiple 2]
+  run_tac expectEq (ImageCheck.relroMapProblems relroTwoF) [.relroMultiple 2]
+  run_tac expectEq (ImageCheck.loaderFileProblems relroTwoF { sections := [], symbols := [] } none) [.relroMultiple 2]
+  run_tac expectEq ((ImageCheck.dynamicProblems relroTwoF LinkTests.fixtureL).contains (.relroMultiple 2)) true
+  run_tac expectEq ((ImageCheck.dynamicProblems (relroF 0x1000) LinkTests.fixtureL).any (match · with | .relroMultiple _ => true | _ => false)) false
+  run_tac expectEq (Elf.File.isDynamic relroTwoStaticF) false
+  run_tac expectEq (ImageCheck.relroCountProblems relroTwoStaticF) []
+  run_tac expectEq (ImageCheck.relroCountProblems (relroTwoDynF true)) [.relroMultiple 2]
+  run_tac expectEq (ImageCheck.relroCountProblems (relroTwoDynF false)) [.relroMultiple 2]
+  run_tac expectEq ((ImageCheck.dynamicProblems relroTwoStaticF LinkTests.fixtureL).any (match · with | .relroMultiple _ => true | _ => false)) false
+  run_tac expectEq (ImageCheck.loaderFileProblems relroTwoStaticF { sections := [], symbols := [] } none) []
+  run_tac expectEq ((ImageCheck.dynamicProblems (relroTwoDynF true) LinkTests.fixtureL).contains (.relroMultiple 2)) true
+  -- Two distinct nonempty ranges, both mapped and eligible: each alone
+  -- passes both paths, and the pair is refused on both for its count
+  -- alone.
+  run_tac expectEq (ImageCheck.relroRanges (relroDistinctF)) [(0x400000, 0x401000), (0x406000, 0x407000)]
+  run_tac expectEq (ImageCheck.dynamicProblems (relroF 0x1000) LinkTests.fixtureL) []
+  run_tac expectEq (ImageCheck.dynamicProblems (relroDistinctF (first := false)) LinkTests.fixtureL) []
+  run_tac expectEq (ImageCheck.loaderFileProblems (relroDistinctF (first := false)) { sections := [], symbols := [] } none) []
+  run_tac expectEq (ImageCheck.loaderFileProblems (relroDistinctF) { sections := [], symbols := [] } none) [.relroMultiple 2]
+  run_tac expectEq (ImageCheck.dynamicProblems (relroDistinctF) LinkTests.fixtureL) [.relroMultiple 2]
+  run_tac expectEq (ImageCheck.relroCountProblems relroNoneF) []
+  run_tac expectEq (ImageCheck.loaderFileProblems relroNoneF { sections := [], symbols := [] } none) []
+  run_tac expectEq ((ImageCheck.dynamicProblems relroNoneF LinkTests.fixtureL).any (match · with | .relroMultiple _ => true | _ => false)) false
+  trivial
+
+/-- `relroF 0x1000` of ELF type `type`, without its `PT_INTERP`: for
+`ET_DYN`, a constructed shared object (its dynamic metadata kept). -/
+def relroNoInterpF (type : Nat) : Elf.File :=
+  { relroF 0x1000 with
+    header := { (relroF 0x1000).header with type }
+    segments := (relroF 0x1000).segments.filter (·.type != Elf.PT_INTERP) }
+
+/-- **A shared object's RELRO applies** (`ImageCheck.relroRanges`, the
+helper's classification; the reader refuses such a file until PIC PR 4):
+`ld.so` protects an `ET_DYN` file's `PT_GNU_RELRO` though it has no
+`PT_INTERP`; in a supported static `ET_EXEC`, by the trusted premise
+on static startup nothing protects it. -/
+theorem relro_shared_object : True := by
+  run_tac expectEq (ImageCheck.relroRanges (relroNoInterpF Elf.ET_DYN)) [(0x400000, 0x401000)]
+  run_tac expectEq (Elf.File.isDynamic (staticOf (relroF 0x1000))) false
+  run_tac expectEq (ImageCheck.relroRanges (staticOf (relroF 0x1000))) []
+  run_tac expectEq (ImageCheck.relroRanges (relroF 0x1000)) [(0x400000, 0x401000)]
   trivial
 
 /-! ### PR 21's ninth review -/
@@ -1830,9 +1958,12 @@ theorem dso_handle_size : True := by
 
 /-- `PT_GNU_RELRO` over a PIE's `__dso_handle` (8 bytes in the model, in
 `.data.rel.ro`) passes, but not over a non-PIE's, which GCC's
-`crtbegin.o` puts in `.rodata` (#169's twenty-second review); over any other object of size 0, which a
-foreign function could return as writable storage (#169's eighteenth
-review), or one of size 8, it is refused, a PIE's too. -/
+`crtbegin.o` puts in `.rodata` (#169's twenty-second review); over any
+other object of size 0, or one of size 8, it is refused, a PIE's too: a
+conservative rule now that `Open.Ops.alloc` refuses any announcement
+touching a kept range whatever the symbol's size (D5; #169's eighteenth
+review gave the writable-announcement reason); for a size-0 object our
+units mention, its unknown extent is a reason of its own. -/
 theorem relro_empty_object : True := by
   run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := dsoL) (type := 3)) []
   run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := dsoL)) [.relro 0x405000 0x406000]

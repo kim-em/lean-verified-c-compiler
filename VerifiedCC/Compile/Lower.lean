@@ -81,7 +81,7 @@ Owner: lane A.
 
 namespace VerifiedCC.Compile
 
-open CFrontend CFrontend.Ast VerifiedCC.IR
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR
 
 namespace Lower
 
@@ -716,7 +716,7 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → (floats : Bool := false
     pure (some ⟨.ptr, .temp (if pre then q' else q)⟩)
   | .call fn args fty, fl => do
     let callee ← match fn with
-      | .mk (.conv .functionDecay (.mk (.var (.global f)) _ _ _) _ _) _ _ _ => do
+      | .mk (.conv .functionDecay (.mk (.var (.global f none)) _ _ _) _ _) _ _ _ => do
         pure (Callee.direct (← symRef X f))
       | _ => do pure (Callee.indirect (← asTy .ptr (← needVal (← rvalue X fn fl))))
     let vs ← rvalueArgs X args fl
@@ -779,7 +779,7 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → (floats : Bool := false
   | .var _, _ => fail "a designator used as a value"
   | .deref .., _ => fail "a dereference used as a value"
   | .floatConst _, false | .complexConst .., _ | .stringLit _, _ | .vlaSizeof .., _ | .vmPtrAdd .., _
-  | .vmPtrDiff .., _ | .member _ _ _, _ | .bitField _ _ _, _ | .complexPart .., _ | .intPtrAddAssign .., _
+  | .vmPtrDiff .., _ | .vlaBoundExpr .., _ | .vmPtrCompoundAssign .., _ | .vmPtrIncDec .., _ | .member _ _ _, _ | .bitField _ _ _, _ | .complexPart .., _ | .intPtrAddAssign .., _
   | .builtin .., _ | .vaArg _, _ | .compoundLit _ _, _ | .stmtExpr _ _ _, _ | .atomicLoad .., _
   | .atomicStore .., _ | .atomicExchange .., _ | .atomicRMW .., _ | .atomicCompareExchange .., _
   | .atomicFence _, _ | .atomicSignalFence _, _ =>
@@ -794,7 +794,7 @@ def lvalueNode (X : ECtx) : ExprNode → (floats : Bool := false) → LM (Expr .
     match X.slotOf x with
     | some s => pure (.slot s)
     | none => fail s!"the local '{x}' is not an object of the function"
-  | .var (.global s), _ => do pure (.sym (← symRef X s))
+  | .var (.global s none), _ => do pure (.sym (← symRef X s))
   | .deref e _, fl => do asTy .ptr (← needVal (← rvalue X e fl))
   | .member e c i, fl => do
     -- The member at its offset in the unit's composite table
@@ -1150,14 +1150,16 @@ def retFnPtr (q : QualType) : Bool :=
 
 /-- Lower a function definition. Its parameters and locals are slots
 `0, 1, …` in the order of the frontend's `params` and `locals`, a
-`const` object's read-only (`C.localKind`), of the alignment of the
+`const` object's read-only (`C.localKind`), one with a volatile part
+volatile (`C.volRanges`, which looks only at the structures and unions
+the slot's type holds), of the alignment of the
 object's block (`C.localAlign`). -/
 def func (T : Target) (P : Program) (f : FunctionDecl) (body : FunctionBody) (floats : Bool := false) :
     Except CompileError Lc.Func := do
   let vars := body.params.toList.map (·.var) ++ body.locals.toList
   let slots ← vars.zipIdx.mapM fun (v, i) => do
     let size ← liftOpt s!"the object '{v.name}' has a type of no size" (C.objSize T P.composites v.type.ty)
-    pure ({ id := i, size, align := C.localAlign T P.composites v, writable := !C.constObj v.type } : SlotDecl)
+    pure ({ id := i, size, align := C.localAlign T P.composites v, writable := !C.constObj v.type, volatile := C.volRanges T P.composites size v.type } : SlotDecl)
   let params ← body.params.toList.zipIdx.mapM fun (p, i) => do
     let t ← liftOpt s!"the parameter '{p.var.name}' has a type outside the lowering's" (styOf? T p.var.type.ty floats)
     pure (i, t)
@@ -1248,7 +1250,7 @@ is an internal error: the lowering's correctness is proved for `Typed`
 units only, so that a successful lowering carries them.
 
 A caller must check the frontend's `WellTyped` judgement first
-(`CFrontend.Check.checkWellTyped`), as the driver does: `Typed` does not
+(`LeanCFrontend.Check.checkWellTyped`), as the driver does: `Typed` does not
 check all of C's constraints on `switch` (a promoted controlling
 expression, `case` and `default` only inside a `switch`, distinct `case`
 values, at most one `default`; docs/TRUST.md, *Callers of the AST API

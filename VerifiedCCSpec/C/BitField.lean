@@ -38,7 +38,7 @@ recomputes a layout.
 
 namespace VerifiedCC.C
 
-open CFrontend CFrontend.Ast
+open LeanCFrontend LeanCFrontend.Ast
 
 /-- The offset, within the composite, of the first byte that holds a bit
 of the field. -/
@@ -72,7 +72,8 @@ def bfWrap (bf : BitFieldLayout) (x : Int) : Int :=
   if bf.signed then wrapS bf.width x else wrapU bf.width x
 
 /-- The right operand of an assignment (or an initialiser) is the implicit
-conversion of a real floating value to the field's declared type. The
+conversion of a real floating value, or of a complex one (whose real part
+is converted, C17 6.3.1.7p2), to the field's declared type. The
 conversion is then to the field itself, a type of `width` bits (C17
 6.7.2.1p10), so it is undefined unless the value's integral part fits
 the field (6.3.1.4p1): the reduction modulo `2 ^ width` applies to
@@ -81,6 +82,7 @@ converts to its own type first, as written. -/
 def bfFromFloat : Ast.Expr → Bool
   | .mk (.conv .assign e _ _) _ _ _ => match e.ty.ty with
     | .float _ => true
+    | .complex _ => true
     | _ => false
   | _ => false
 

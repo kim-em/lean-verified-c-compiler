@@ -33,7 +33,7 @@ zero, undefined out of range and for NaNs and infinities (6.3.1.4p1,
 
 namespace VerifiedCC.C.SemTestsInt128Float
 
-open CFrontend CFrontend.Ast
+open LeanCFrontend LeanCFrontend.Ast
 open VerifiedCC.C.SemTests VerifiedCC.C.SemTestsR1 VerifiedCC.C.SemTestsFltCompound
 
 abbrev T : Target := Target.x86_64_linux
@@ -155,6 +155,7 @@ theorem conv_toInt128_ub (m m' : Mem) (v : Val) :
     cases hs; cases hd
     rw [show fltFmt T .double = some .f64 from rfl] at hf; cases hf
     rw [show fltToInt T .int128 .f64 (.f64 two127d) = none by decide +kernel] at hr; cases hr
+  | fltToCplx _ _ _ h | cplxToCplx _ h | cplxToFlt _ h | cplxToInt _ h | cplxToWide _ h => cases h
 
 /-- `(unsigned __int128)-1.0f` and `(unsigned __int128)NAN` have no
 conversion: undefined (6.3.1.4p1, 4p2). -/
@@ -169,6 +170,7 @@ theorem conv_toUInt128_neg_ub (m m' : Mem) (v : Val) :
       cases hs; cases hd
       rw [show fltFmt T .float = some .f32 from rfl] at hf; cases hf
       rw [show fltToInt T .uint128 .f32 (.f32 0xBF800000) = none by decide +kernel] at hr; cases hr
+    | fltToCplx _ _ _ h | cplxToCplx _ h | cplxToFlt _ h | cplxToInt _ h | cplxToWide _ h => cases h
   · cases h with
     | fltToFlt _ _ _ hd => cases hd
     | fltToInt _ _ _ hd _ hw => cases hd; exact absurd hw (by decide)
@@ -176,6 +178,7 @@ theorem conv_toUInt128_neg_ub (m m' : Mem) (v : Val) :
       cases hs; cases hd
       rw [show fltFmt T .double = some .f64 from rfl] at hf; cases hf
       rw [show fltToInt T .uint128 .f64 (.f64 SemTestsFloat.qnan64) = none by decide +kernel] at hr; cases hr
+    | fltToCplx _ _ _ h | cplxToCplx _ h | cplxToFlt _ h | cplxToInt _ h | cplxToWide _ h => cases h
 
 /-! ### Compound assignment -/
 
@@ -214,7 +217,7 @@ sum is `2^64`, and it converts back to the `__int128` `2^64`, which the
 object then holds (beyond the low 64 bits). -/
 theorem fcompound_int128_step :
     ∃ m', Red ctxA (.op (caN .add .double i128QT dQT) i128QT [.loc (.blk 0 0) [], .val (.f64 two64d) []]) xObj
-      (.val (.int (2 ^ 64)) ([] ++ [] ++ [⟨false, 0, 0, 16, false, false, false⟩, ⟨true, 0, 0, 16, false, false, false⟩])) m' ∧
+      (.val (.int (2 ^ 64)) ([] ++ [] ++ [⟨false, 0, 0, 16, false, false, false, .plain⟩, ⟨true, 0, 0, 16, false, false, false, .plain⟩])) m' ∧
       ∃ m'', m'.Load (.int 16 true) 16 (.blk 0 0) 0 0 m'' (.int (2 ^ 64)) := by
   refine ⟨_, .fcompound (a := .f64 0) (z := .f64 two64d) rfl rfl (compoundNC_nil _ _) load_x
     (.wideToFlt (.inl rfl) rfl (by decide) rfl rfl (by decide +kernel)) rfl (.f64 rfl (by decide +kernel))
@@ -264,10 +267,12 @@ theorem fcompound_int128_range_ub :
           rw [show fltFmt ctxA.L.target .double = some .f64 from rfl] at hf; cases hf
           rw [show fltToInt ctxA.L.target .int128 .f64 (.f64 two127d) = none by decide +kernel] at hr; cases hr
         | fltToFlt _ _ _ hd => cases hd
+        | fltToCplx _ _ _ h | cplxToCplx _ h | cplxToFlt _ h | cplxToInt _ h | cplxToWide _ h => cases h
     | int _ _ hd => cases hd
     | fltToFlt _ hs => cases hs
     | fltToInt hk' => rcases hk' with h | h <;> cases h
     | fltToWide hk' => rcases hk' with h | h <;> cases h
+    | intToCplx _ _ _ h | wideToCplx _ _ _ h | fltToCplx _ h | cplxToCplx _ h | cplxToFlt _ h | cplxToInt _ h | cplxToWide _ h => cases h
 
 /-! ### The frontend -/
 

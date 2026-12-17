@@ -415,6 +415,12 @@ theorem not_retAt_agg8 : ¬ RetAt (some (.agg [1, 0, 0, 0, 0, 0, 0, 0])) { regs 
 theorem not_retAt_agg : ¬ RetAt (some (.agg [0])) {} := by
   rintro ⟨ty, hty, -⟩; cases hty
 
+/-- An argument the environment did not pass (`AbiVal.unread`) has no
+case yet: no machine state holds it as an argument, even one whose
+`%rdi` is anything at all. -/
+theorem not_argsAt_unread (x : UInt64) : ¬ ArgsAt [.unread false 64] (md x 0 0 0x1000) 0x1008 := by
+  rintro ⟨tys, htys, -⟩; cases htys
+
 /-! ## Calls out -/
 
 /-- A context where `f` is at `0x2000` and `[0x3000, 0x3004)` is a static
@@ -617,14 +623,14 @@ theorem not_abiMatch_mainExit_name : ¬ AbiMatch X (.extCall "f" [.mk 32 3]) (.m
 /-- A write of 4 bytes to the static volatile object is the source's
 volatile write of that value. -/
 theorem accsMatch_vol : AccsMatch X [.write 0x3000 [1, 0, 0, 0]] [.vol true 0x3000 (.mk 32 1)] :=
-  .vol .nil (by decide) (by decide)
+  .vol .nil rfl (by decide) (by decide)
 
 /-- ... and not of another value. -/
 theorem not_accsMatch_vol_value : ¬ AccsMatch X [.write 0x3000 [1, 0, 0, 0]] [.vol true 0x3000 (.mk 32 2)] := by
   intro h
   cases h with
   | skip ht _ => exact ht ⟨_, List.mem_singleton_self _, by decide, by decide, by decide, by decide⟩
-  | vol _ _ hb => revert hb; decide
+  | vol _ _ _ hb => revert hb; decide
 
 /-- An access matched by no source event must not touch the static
 volatile object ... -/
@@ -650,7 +656,7 @@ theorem not_accsMatch_vol_width : ¬ AccsMatch X [.write 0x3000 [1]] [.vol true 
   intro h
   cases h with
   | skip ht _ => exact ht ⟨_, List.mem_singleton_self _, by decide, by decide, by decide, by decide⟩
-  | vol _ hw _ => revert hw; decide
+  | vol _ _ hw _ => revert hw; decide
 
 /-- An extra access to the static volatile object after the matched one
 does not match. -/
@@ -659,7 +665,7 @@ theorem not_accsMatch_extra_vol :
   intro h
   cases h with
   | skip ht _ => exact ht ⟨_, List.mem_singleton_self _, by decide, by decide, by decide, by decide⟩
-  | vol h _ _ =>
+  | vol h _ _ _ =>
     cases h with
     | skip ht _ => exact ht ⟨_, List.mem_singleton_self _, by decide, by decide, by decide, by decide⟩
 
@@ -669,7 +675,16 @@ theorem not_accsMatch_missing_vol :
   intro h
   cases h with
   | skip ht _ => exact ht ⟨_, List.mem_singleton_self _, by decide, by decide, by decide, by decide⟩
-  | vol h _ _ => cases h
+  | vol h _ _ _ => cases h
+
+/-- An empty access is no volatile event of an `unread` value of width 0,
+though its bytes are that value's (none): only a call in's arguments may
+be `unread`. -/
+theorem not_accsMatch_vol_unread : ¬ AccsMatch X [.read 0x3000 []] [.vol false 0x3000 (.unread false 0)] := by
+  intro h
+  cases h with
+  | skip _ h => cases h
+  | vol _ hu _ _ => cases hu
 
 /-- An empty access touches nothing. -/
 theorem accsMatch_empty : AccsMatch X [.read 0x3002 []] [] := by
@@ -688,7 +703,7 @@ in order. -/
 theorem evMatch_rmw :
     EvMatch X (.mem [.read 0x3000 [1, 0, 0, 0], .write 0x3000 [2, 0, 0, 0]])
       [.vol false 0x3000 (.mk 32 1), .vol true 0x3000 (.mk 32 2)] :=
-  .mem (.vol (.vol .nil (by decide) (by decide)) (by decide) (by decide))
+  .mem (.vol (.vol .nil rfl (by decide) (by decide)) rfl (by decide) (by decide))
 
 /-- ... and not in the other order ... -/
 theorem not_evMatch_rmw_reordered :
@@ -723,7 +738,7 @@ theorem not_evMatch_callOut_addr : ¬ EvMatch X (.callOut 0x2004 (md 0 0 0 0x100
 outside the static volatile ranges (to an automatic volatile object). -/
 theorem evMatch_skip_then_vol :
     EvMatch X (.mem [.read 0x5000 [7], .write 0x4000 [1, 0, 0, 0]]) [.vol true 0x4000 (.mk 32 1)] := by
-  refine .mem (.skip ?_ (.vol .nil (by decide) (by decide)))
+  refine .mem (.skip ?_ (.vol .nil rfl (by decide) (by decide)))
   rintro ⟨r, hr, -, -, h1, h2⟩
   simp [X] at hr; subst hr; simp [Access.addr] at h1 h2
 
@@ -739,224 +754,224 @@ theorem not_evMatch_callOut_empty : ¬ EvMatch X (.callOut 0x2000 (md 0 0 0 0x10
 
 /-! ## The domain -/
 
-open CFrontend.Ast in
+open LeanCFrontend.Ast in
 /-- `int printf(const char *, ...)`. -/
-def printfTy : CFrontend.Ast.FunType :=
+def printfTy : LeanCFrontend.Ast.FunType :=
   .mk (.ofType (.int .int)) [.ofType (.pointer (.ofType (.int .char)))] true true
 
 /-- A variadic call out is covered, and a call in through the same type is
 not. -/
-theorem sigCovered_printf_out : SigCovered .outbound CFrontend.Target.x86_64_linux #[] #[] printfTy = true := by decide
-theorem not_sigCovered_printf_in : SigCovered .inbound CFrontend.Target.x86_64_linux #[] #[] printfTy = false := by decide
+theorem sigCovered_printf_out : SigCovered .outbound LeanCFrontend.Target.x86_64_linux #[] #[] printfTy = true := by decide
+theorem not_sigCovered_printf_in : SigCovered .inbound LeanCFrontend.Target.x86_64_linux #[] #[] printfTy = false := by decide
 
-open CFrontend.Ast in
+open LeanCFrontend.Ast in
 /-- `int f(long double)` and `struct s f(void)` are not covered. -/
 theorem not_sigCovered_longDouble :
-    SigCovered .outbound CFrontend.Target.x86_64_linux #[] #[]
+    SigCovered .outbound LeanCFrontend.Target.x86_64_linux #[] #[]
       (.mk (.ofType (.int .int)) [.ofType (.float .longDouble)] false true) = false := by decide
 
-open CFrontend.Ast in
+open LeanCFrontend.Ast in
 theorem not_sigCovered_struct_ret :
-    SigCovered .outbound CFrontend.Target.x86_64_linux #[] #[] (.mk (.ofType (.composite 0)) [] false true) = false := by
+    SigCovered .outbound LeanCFrontend.Target.x86_64_linux #[] #[] (.mk (.ofType (.composite 0)) [] false true) = false := by
   decide
 
 /-- The composites of a program declaring `__va_list_tag`. -/
-def vaCs : Array CFrontend.Ast.Composite :=
+def vaCs : Array LeanCFrontend.Ast.Composite :=
   #[{ tag := some "__va_list_tag", isUnion := false, members := #[], size := 24, align := 8, complete := true,
       hasFlexibleArray := false, packed := false }]
 
-open CFrontend.Ast in
+open LeanCFrontend.Ast in
 /-- `void vf(va_list)`: a call out may pass a `va_list`, a call in may not. -/
 def vfTy : FunType := .mk (.ofType .void) [.ofType (.pointer (.ofType (.composite 0)))] false true
 
 /-- A program's own `struct __va_list_tag` (composite 1) is an ordinary
 structure: a call in may take a pointer to it. -/
-def ownCs : Array CFrontend.Ast.Composite :=
+def ownCs : Array LeanCFrontend.Ast.Composite :=
   vaCs.push
     { tag := some "__va_list_tag", isUnion := false, members := #[], size := 4, align := 4, complete := true,
       hasFlexibleArray := false, packed := false }
 
-open CFrontend.Ast in
+open LeanCFrontend.Ast in
 def ownTy : FunType := .mk (.ofType .void) [.ofType (.pointer (.ofType (.composite 1)))] false true
 
-theorem sigCovered_own_tag_in : SigCovered .inbound CFrontend.Target.x86_64_linux ownCs #[] ownTy = true := by decide
-theorem not_sigCovered_builtin_in : SigCovered .inbound CFrontend.Target.x86_64_linux ownCs #[] vfTy = false := by decide
+theorem sigCovered_own_tag_in : SigCovered .inbound LeanCFrontend.Target.x86_64_linux ownCs #[] ownTy = true := by decide
+theorem not_sigCovered_builtin_in : SigCovered .inbound LeanCFrontend.Target.x86_64_linux ownCs #[] vfTy = false := by decide
 
-theorem sigCovered_vaList_out : SigCovered .outbound CFrontend.Target.x86_64_linux vaCs #[] vfTy = true := by decide
-theorem not_sigCovered_vaList_in : SigCovered .inbound CFrontend.Target.x86_64_linux vaCs #[] vfTy = false := by decide
+theorem sigCovered_vaList_out : SigCovered .outbound LeanCFrontend.Target.x86_64_linux vaCs #[] vfTy = true := by decide
+theorem not_sigCovered_vaList_in : SigCovered .inbound LeanCFrontend.Target.x86_64_linux vaCs #[] vfTy = false := by decide
 
-open CFrontend.Ast in
+open LeanCFrontend.Ast in
 /-- A type without a prototype lists no parameters: a call in to such a
 definition (`int f(ap) va_list ap; ...`) is not covered, nor is a call
 out through such a declaration (`int f();`, which may pass a structure). -/
 def knrTy : FunType := .mk (.ofType (.int .int)) [] false false
 
-theorem not_sigCovered_knr_in : SigCovered .inbound CFrontend.Target.x86_64_linux #[] #[] knrTy = false := by decide
-theorem not_sigCovered_knr_out : SigCovered .outbound CFrontend.Target.x86_64_linux #[] #[] knrTy = false := by decide
+theorem not_sigCovered_knr_in : SigCovered .inbound LeanCFrontend.Target.x86_64_linux #[] #[] knrTy = false := by decide
+theorem not_sigCovered_knr_out : SigCovered .outbound LeanCFrontend.Target.x86_64_linux #[] #[] knrTy = false := by decide
 
-open CFrontend.Ast in
+open LeanCFrontend.Ast in
 /-- A bit-field width type is no parameter type of the slice. -/
 theorem not_sigCovered_bits :
-    SigCovered .outbound CFrontend.Target.x86_64_linux #[] #[]
+    SigCovered .outbound LeanCFrontend.Target.x86_64_linux #[] #[]
       (.mk (.ofType .void) [.ofType (.int (.bits false 40))] false true) = false := by decide
 
-open CFrontend.Ast in
+open LeanCFrontend.Ast in
 /-- `double f(float)` is covered, both ways. -/
 def fdTy : FunType := .mk (.ofType (.float .double)) [.ofType (.float .float)] false true
 
-theorem sigCovered_float_out : SigCovered .outbound CFrontend.Target.x86_64_linux #[] #[] fdTy = true := by decide
-theorem sigCovered_float_in : SigCovered .inbound CFrontend.Target.x86_64_linux #[] #[] fdTy = true := by decide
+theorem sigCovered_float_out : SigCovered .outbound LeanCFrontend.Target.x86_64_linux #[] #[] fdTy = true := by decide
+theorem sigCovered_float_in : SigCovered .inbound LeanCFrontend.Target.x86_64_linux #[] #[] fdTy = true := by decide
 
 /-- An enum table: a complete `enum E` compatible with `int`, and an
 incomplete one. -/
-def es : Array CFrontend.Ast.EnumInfo :=
+def es : Array LeanCFrontend.Ast.EnumInfo :=
   #[{ tag := some "E", compatible := .int, fixedUnderlying := false, enumerators := #[("A", 0)], complete := true },
     { tag := some "P", compatible := .uint, fixedUnderlying := false, enumerators := #[], complete := false }]
 
-open CFrontend.Ast in
+open LeanCFrontend.Ast in
 /-- `enum E get(void)` is covered, as its compatible integer type; an
 incomplete enumeration is not. -/
-theorem sigCovered_enum : SigCovered .outbound CFrontend.Target.x86_64_linux #[] es
+theorem sigCovered_enum : SigCovered .outbound LeanCFrontend.Target.x86_64_linux #[] es
     (.mk (.ofType (.enum 0)) [] false true) = true := by decide
 
-open CFrontend.Ast in
-theorem not_sigCovered_enum_incomplete : SigCovered .outbound CFrontend.Target.x86_64_linux #[] es
+open LeanCFrontend.Ast in
+theorem not_sigCovered_enum_incomplete : SigCovered .outbound LeanCFrontend.Target.x86_64_linux #[] es
     (.mk (.ofType (.enum 1)) [] false true) = false := by decide
 
-open CFrontend.Ast in
+open LeanCFrontend.Ast in
 /-- `int cb(_Atomic int)` is covered, as its non-atomic type. -/
-theorem sigCovered_atomic : SigCovered .inbound CFrontend.Target.x86_64_linux #[] #[]
+theorem sigCovered_atomic : SigCovered .inbound LeanCFrontend.Target.x86_64_linux #[] #[]
     (.mk (.ofType (.int .int)) [.ofType (.atomic (.int .int) 4 4)] false true) = true := by decide
 
-open CFrontend.Ast in
+open LeanCFrontend.Ast in
 /-- `void cb(_Atomic enum E)`: a call out may pass an enumeration; a
 definition binding one is not covered (`not_defCovered_enum_param`). -/
 def enumParamTy : FunType := .mk (.ofType .void) [.ofType (.atomic (.enum 0) 4 4)] false true
 
-theorem sigCovered_enum_param_out : SigCovered .outbound CFrontend.Target.x86_64_linux #[] es enumParamTy = true := by
+theorem sigCovered_enum_param_out : SigCovered .outbound LeanCFrontend.Target.x86_64_linux #[] es enumParamTy = true := by
   decide
 
 
-open CFrontend.Ast in
+open LeanCFrontend.Ast in
 /-- An atomic `va_list` pointer parameter is a `va_list` parameter too. -/
 def atomicVfTy : FunType :=
   .mk (.ofType .void) [.ofType (.atomic (.pointer (.ofType (.composite 0))) 8 8)] false true
 
-theorem sigCovered_atomic_vaList_out : SigCovered .outbound CFrontend.Target.x86_64_linux vaCs #[] atomicVfTy = true := by
+theorem sigCovered_atomic_vaList_out : SigCovered .outbound LeanCFrontend.Target.x86_64_linux vaCs #[] atomicVfTy = true := by
   decide
 theorem not_sigCovered_atomic_vaList_in :
-    SigCovered .inbound CFrontend.Target.x86_64_linux vaCs #[] atomicVfTy = false := by decide
+    SigCovered .inbound LeanCFrontend.Target.x86_64_linux vaCs #[] atomicVfTy = false := by decide
 
-open CFrontend.Ast in
+open LeanCFrontend.Ast in
 /-- `long double` is excluded as a type, not only by its format: on the
 target where it is binary64, it is still no scalar of the slice. -/
 theorem not_sigCovered_longDouble64 :
-    SigCovered .outbound CFrontend.Target.x86_64_linux_ldbl64 #[] #[]
+    SigCovered .outbound LeanCFrontend.Target.x86_64_linux_ldbl64 #[] #[]
       (.mk (.ofType (.int .int)) [.ofType (.float .longDouble)] false true) = false := by decide
 
-open CFrontend.Ast in
+open LeanCFrontend.Ast in
 /-- A parameter as the body binds it: declared with `t`, passed as `t`. -/
 def param (t : CType) : Param :=
   let v : LocalVar := { (default : LocalVar) with name := "p", type := .ofType t, align := 4 }
   { (default : Param) with var := v, incoming := .ofType t }
 
-open CFrontend.Ast in
+open LeanCFrontend.Ast in
 /-- `int cb(int);` then `int cb(enum E e) { ... }`: the type records the
 declaration's `int`, the body binds an `enum E`, so a call in is not
 covered; with an `int` body it is. -/
 def cbTy : FunType := .mk (.ofType (.int .int)) [.ofType (.int .int)] false true
 
-open CFrontend.Ast in
+open LeanCFrontend.Ast in
 theorem not_defCovered_enum_body :
-    DefCovered CFrontend.Target.x86_64_linux #[] es cbTy { (default : FunctionBody) with params := #[param (.enum 0)] } =
+    DefCovered LeanCFrontend.Target.x86_64_linux #[] es cbTy { (default : FunctionBody) with params := #[param (.enum 0)] } =
       false := by decide
 
-open CFrontend.Ast in
+open LeanCFrontend.Ast in
 theorem defCovered_int_body :
-    DefCovered CFrontend.Target.x86_64_linux #[] es cbTy { (default : FunctionBody) with params := #[param (.int .int)] } =
+    DefCovered LeanCFrontend.Target.x86_64_linux #[] es cbTy { (default : FunctionBody) with params := #[param (.int .int)] } =
       true := by decide
 
-open CFrontend.Ast in
+open LeanCFrontend.Ast in
 theorem not_defCovered_vaList_body :
-    DefCovered CFrontend.Target.x86_64_linux vaCs es cbTy
+    DefCovered LeanCFrontend.Target.x86_64_linux vaCs es cbTy
       { (default : FunctionBody) with params := #[param (.pointer (.ofType (.composite 0)))] } = false := by decide
 
-open CFrontend.Ast in
+open LeanCFrontend.Ast in
 /-- A covered body does not cover a variadic type. -/
 theorem not_defCovered_variadic :
-    DefCovered CFrontend.Target.x86_64_linux #[] es printfTy
+    DefCovered LeanCFrontend.Target.x86_64_linux #[] es printfTy
       { (default : FunctionBody) with params := #[param (.pointer (.ofType (.int .char)))] } = false := by decide
 
-open CFrontend.Ast in
+open LeanCFrontend.Ast in
 /-- `int cb(int);` then `int cb(x) int x; { ... }`: a K&R definition, its
 parameter passed as its promoted type, is covered. -/
 theorem defCovered_knr_body :
-    DefCovered CFrontend.Target.x86_64_linux #[] es cbTy
+    DefCovered LeanCFrontend.Target.x86_64_linux #[] es cbTy
       { (default : FunctionBody) with params := #[param (.int .int)], knr := true } = true := by decide
 
-open CFrontend.Ast in
+open LeanCFrontend.Ast in
 /-- A definition binding an `_Atomic enum E` parameter is not covered. -/
 theorem not_defCovered_enum_param :
-    DefCovered CFrontend.Target.x86_64_linux #[] es enumParamTy
+    DefCovered LeanCFrontend.Target.x86_64_linux #[] es enumParamTy
       { (default : FunctionBody) with params := #[param (.atomic (.enum 0) 4 4)] } = false := by decide
 
-open CFrontend.Ast in
+open LeanCFrontend.Ast in
 /-- `int cb(enum E);` then `int cb(int x) { ... }` (`E` compatible with
 the parameter's type): the type keeps the enumeration, but the body binds
 an integer, so a call in is covered. -/
 theorem defCovered_enum_type_int_body :
-    DefCovered CFrontend.Target.x86_64_linux #[] es (.mk (.ofType (.int .int)) [.ofType (.enum 0)] false true)
+    DefCovered LeanCFrontend.Target.x86_64_linux #[] es (.mk (.ofType (.int .int)) [.ofType (.enum 0)] false true)
       { (default : FunctionBody) with params := #[param (.int .int)] } = true := by decide
 
-open CFrontend.Ast in
+open LeanCFrontend.Ast in
 /-- An empty-list definition `int cb() { ... }` binds nothing: covered,
 with or without a prototype. -/
 theorem defCovered_empty_list :
-    DefCovered CFrontend.Target.x86_64_linux #[] es (.mk (.ofType (.int .int)) [] false false) default = true := by
+    DefCovered LeanCFrontend.Target.x86_64_linux #[] es (.mk (.ofType (.int .int)) [] false false) default = true := by
   decide
 
-open CFrontend.Ast in
+open LeanCFrontend.Ast in
 /-- A definition binding a structure, or returning one, is not covered. -/
 theorem not_defCovered_struct_param :
-    DefCovered CFrontend.Target.x86_64_linux #[] es (.mk (.ofType .void) [.ofType (.composite 0)] false true)
+    DefCovered LeanCFrontend.Target.x86_64_linux #[] es (.mk (.ofType .void) [.ofType (.composite 0)] false true)
       { (default : FunctionBody) with params := #[param (.composite 0)] } = false := by decide
 
-open CFrontend.Ast in
+open LeanCFrontend.Ast in
 theorem not_defCovered_struct_ret :
-    DefCovered CFrontend.Target.x86_64_linux #[] es (.mk (.ofType (.composite 0)) [] false true) default = false := by
+    DefCovered LeanCFrontend.Target.x86_64_linux #[] es (.mk (.ofType (.composite 0)) [] false true) default = false := by
   decide
 
-open CFrontend.Ast in
+open LeanCFrontend.Ast in
 /-- A K&R `float` parameter, passed as a `double`. -/
 def knrFloat : Param := { param (.float .float) with incoming := .ofType (.float .double) }
 
-open CFrontend.Ast in
+open LeanCFrontend.Ast in
 /-- `int cb(x) float x; { ... }` with no prototype: the caller passes a
 `double`, which the body binds as a `float`; covered. -/
 theorem defCovered_knr_float :
-    DefCovered CFrontend.Target.x86_64_linux #[] es (.mk (.ofType (.int .int)) [] false false)
+    DefCovered LeanCFrontend.Target.x86_64_linux #[] es (.mk (.ofType (.int .int)) [] false false)
       { (default : FunctionBody) with knr := true, params := #[knrFloat] } = true := by decide
 
-open CFrontend.Ast in
+open LeanCFrontend.Ast in
 /-- `float cb(x) _Atomic float x; { ... }`: the pinned frontend records
 `_Atomic float` as the passed type, not `double`, so it is not covered. -/
 theorem not_defCovered_knr_atomic :
-    DefCovered CFrontend.Target.x86_64_linux #[] es (.mk (.ofType (.float .float)) [] false false)
+    DefCovered LeanCFrontend.Target.x86_64_linux #[] es (.mk (.ofType (.float .float)) [] false false)
       { (default : FunctionBody) with knr := true, params := #[param (.atomic (.float .float) 4 4)] } = false := by
   decide
 
-open CFrontend.Ast in
+open LeanCFrontend.Ast in
 /-- `int cb(x) _Atomic int x; { ... }`: the promotions leave `_Atomic int`
 alone, so it is covered. -/
 theorem defCovered_knr_atomic_int :
-    DefCovered CFrontend.Target.x86_64_linux #[] es (.mk (.ofType (.int .int)) [] false false)
+    DefCovered LeanCFrontend.Target.x86_64_linux #[] es (.mk (.ofType (.int .int)) [] false false)
       { (default : FunctionBody) with knr := true, params := #[param (.atomic (.int .int) 4 4)] } = true := by
   decide
 
-open CFrontend.Ast in
+open LeanCFrontend.Ast in
 /-- A definition binding an atomic `va_list` pointer is not covered. -/
 theorem not_defCovered_atomic_vaList_body :
-    DefCovered CFrontend.Target.x86_64_linux vaCs es cbTy
+    DefCovered LeanCFrontend.Target.x86_64_linux vaCs es cbTy
       { (default : FunctionBody) with params := #[param (.atomic (.pointer (.ofType (.composite 0))) 8 8)] } = false := by
   decide
 

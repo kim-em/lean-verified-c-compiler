@@ -65,7 +65,7 @@ Owner: lane A (`Lower.correct`).
 
 namespace VerifiedCC.Proof.Lower
 
-open CFrontend CFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
 
 /-- A value of lowered type `t`: an integer-typed one is not a pointer
 or a floating value, and an integer in range of the type
@@ -78,15 +78,16 @@ check the format of their operand, so a `double` temporary must not hold
 a `float` value, as the bridge's `FltOk` says of the flat values). -/
 def TyOK : Sty → C.Val → Prop
   | .int w s, v => (∀ p, v ≠ .ptr p) ∧ (∀ z, v = .int z → Sty.IntFits w s z) ∧ (∀ x, v ≠ .f32 x) ∧
-      ∀ x, v ≠ .f64 x
+      (∀ x, v ≠ .f64 x) ∧ (∀ x y, v ≠ .c32 x y) ∧ ∀ x y, v ≠ .c64 x y
   | .ptr, v => ∀ z, v ≠ .int z
   | .flt f, v => (∀ p, v ≠ .ptr p) ∧ (∀ z, v ≠ .int z) ∧ (∀ x, v = .f32 x → f = .f32) ∧
-      ∀ x, v = .f64 x → f = .f64
+      (∀ x, v = .f64 x → f = .f64) ∧ (∀ x y, v ≠ .c32 x y) ∧ ∀ x y, v ≠ .c64 x y
 
 /-- An integer in range of the type. -/
 theorem TyOK.int {w : Bits} {s : Bool} {z : Int} (h : Sty.IntFits w s z) : TyOK (.int w s) (.int z) := by
   unfold TyOK
-  exact ⟨fun _ h => (by cases h), (fun _ h' => by cases h'; exact h), (fun _ h => by cases h), fun _ h => by cases h⟩
+  exact ⟨fun _ h => (by cases h), (fun _ h' => by cases h'; exact h), (fun _ h => by cases h), (fun _ h => by cases h),
+    (fun _ _ h => by cases h), fun _ _ h => by cases h⟩
 
 /-- An integer-typed value is not a pointer. -/
 theorem TyOK.notPtr {w : Bits} {s : Bool} {v : C.Val} (h : TyOK (.int w s) v) : ∀ p, v ≠ .ptr p := h.1
@@ -110,7 +111,8 @@ theorem load_tyOK {m m' : C.Mem} {t : Sty} {al : Nat} {q : C.Ptr} {b off : Nat} 
       | indet =>
         unfold TyOK
         exact ⟨fun p hp => (by split at hp <;> cases hp), (fun z hz => by split at hz <;> cases hz),
-          (fun _ hz => by split at hz <;> cases hz), fun _ hz => by split at hz <;> cases hz⟩
+          (fun _ hz => by split at hz <;> cases hz), (fun _ hz => by split at hz <;> cases hz),
+          (fun _ _ hz => by split at hz <;> cases hz), fun _ _ hz => by split at hz <;> cases hz⟩
     | ptr =>
       intro z hz
       simp only [Cfg.chunkOf] at hd
@@ -125,11 +127,13 @@ theorem load_tyOK {m m' : C.Mem} {t : Sty} {al : Nat} {q : C.Ptr} {b off : Nat} 
       | flt =>
         unfold TyOK
         cases f <;> exact ⟨fun _ h => by simp [C.fltOfBytes] at h, fun _ h => by simp [C.fltOfBytes] at h,
-          fun _ h => by simp [C.fltOfBytes] at h ⊢, fun _ h => by simp [C.fltOfBytes] at h ⊢⟩
+          fun _ h => by simp [C.fltOfBytes] at h ⊢, fun _ h => by simp [C.fltOfBytes] at h ⊢,
+          fun _ _ h => by simp [C.fltOfBytes] at h, fun _ _ h => by simp [C.fltOfBytes] at h⟩
       | indet =>
         unfold TyOK
         exact ⟨fun p hp => (by split at hp <;> cases hp), (fun z hz => by split at hz <;> cases hz),
-          (fun _ hz => by split at hz <;> cases hz), fun _ hz => by split at hz <;> cases hz⟩
+          (fun _ hz => by split at hz <;> cases hz), (fun _ hz => by split at hz <;> cases hz),
+          (fun _ _ hz => by split at hz <;> cases hz), fun _ _ hz => by split at hz <;> cases hz⟩
 
 /-- The value `v` of an evaluated operand is that of its lowered result;
 an operand with no result (a `void` one: `Typed` gives a `void` `?:`
@@ -499,7 +503,7 @@ end VerifiedCC.Proof.Lower
 
 namespace VerifiedCC.Proof.Lower
 
-open CFrontend CFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
 
 /-! ### Operands whose code has all run keep their match -/
 

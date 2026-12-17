@@ -16,11 +16,14 @@ with the model `L`, and lists every disagreement:
 * **sections** (`sectionErrors`): the allocated sections do not overlap;
   none is both writable and executable; no byte of the model's code range
   is mapped as data; each lies in the range of the
-  model's output section of its kind (`Linked.hull`: executable sections
+  model's output section of its kind, when nonempty (`Linked.hull`: executable sections
   in `.text`, read-only ones in `.rodata`, writable ones in `.data`, and
-  `@nobits` writable ones in `.bss`), so the image's code is the model's
-  code range, its read-only data is the model's read-only data, and no
-  writable section lies in either;
+  `@nobits` writable ones in `.bss`), so the image's nonempty executable
+  sections lie in the model's code range and its nonempty read-only ones
+  in the `.rodata` hull, and no writable section occupies bytes in either (the pages
+  `PT_GNU_RELRO` makes read-only after relocation, which a writable
+  section can hold, are no section's kind: `ImageCheck`'s RELRO checks
+  compare them with the model's kept ranges, `Linked.relro`);
 * **sizes and mapping** (`pieceErrors`): every byte of every piece lies in
   a section of the piece's kind;
 * **code** (`codeDirOk`): at every directive of our units' `.text`, the

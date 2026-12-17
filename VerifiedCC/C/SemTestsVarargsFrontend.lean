@@ -4,7 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCCSpec.C.Step
 import VerifiedCCSpec.Frontend.Slice
-import CFrontend.Frontend
+import LeanCFrontend.Frontend
 import Lean.Elab.Tactic
 
 /-!
@@ -38,12 +38,12 @@ The checks run in the interpreter when the file is elaborated
 namespace VerifiedCC.C.SemTestsVarargsFrontend
 
 open Lean Elab Tactic
-open CFrontend CFrontend.Ast VerifiedCC.C
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.C
 
 /-- Parse and elaborate a C source: its program, or the identifiers of
 its error diagnostics. -/
 def parse (src : String) : Except (List String) Ast.Program :=
-  let opts : CFrontend.Options := {}
+  let opts : LeanCFrontend.Options := {}
   let (tu, ds, sys) := Syntax.parseTextFull opts.dialect "test.c" src
   if ds.any (·.severity == .error) then .error ((ds.filter (·.severity == .error)).map (·.id)).toList else
   let (p, ds) := Elab.elaborate opts sys tu
@@ -118,7 +118,7 @@ each operand is the `va_list` decayed to a pointer to the structure, as
 theorem frontend_va_nodes : True := by
   run_tac do
     expectOk (withProgram fun p => (stmtsOf p "f").map shapesOf)
-      [("vaStart", 1, true), ("vaCopy", 2, true), ("vaArg CFrontend.Ast.CType.int (CFrontend.IntKind.int)", 1, true),
+      [("vaStart", 1, true), ("vaCopy", 2, true), ("vaArg LeanCFrontend.Ast.CType.int (LeanCFrontend.IntKind.int)", 1, true),
         ("vaEnd", 1, true), ("vaEnd", 1, true)]
   trivial
 

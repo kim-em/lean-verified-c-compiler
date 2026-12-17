@@ -42,6 +42,7 @@ def callNextI : Instr := .regular .W64 .W64 (.call (.rel (.sub (.label "next") .
 
 /-- Our unit: `main: call next; ret`. -/
 def unitM : Component where
+  relro := []
   foreign := false
   pieces := [
     { foreign := false, kind := .text, base := 0x401000,
@@ -50,6 +51,7 @@ def unitM : Component where
 
 /-- The GCC object: `next` in its `.text`, its own `count` in its `.data`. -/
 def libN : Component where
+  relro := []
   foreign := true
   pieces := [opaquePiece .text 0x401010 16 [("next", 0), (LinkTests.envRetL, 8)],
     opaquePiece .data 0x403000 4 [("count", 0)]]
@@ -58,7 +60,7 @@ def libN : Component where
 
 def cL : Linked := match link [unitM, libN] LinkTests.envRetL with
   | .ok L => L
-  | .error _ => { pieces := [], externs := [], exported := [], envRet := "" }
+  | .error _ => { relro := [], pieces := [], externs := [], exported := [], envRet := "" }
 
 theorem c_links : (match link [unitM, libN] LinkTests.envRetL with | .ok _ => true | .error _ => false) = true := by
   decide +kernel
@@ -128,7 +130,7 @@ def nextFrame : Frame := .pending "next" [] [] intTy (.hole []) .discard .stop S
 the source has no object there. -/
 theorem listed_envBad : C.Step L2 EnvSpec.any [.extCall "next" []] (.wait [nextFrame] Mem.empty)
     (some (.extRet (some (.mk 32 1)) [.write 0x403000 1])) .envWrong :=
-  .envBad (.inl (.writeBad fun b blk base h => by simp [Mem.SharedAt, Mem.empty] at h))
+  .envBad ⟨rfl, .inl (.writeBad fun b blk base h => by simp [Mem.SharedAt, Mem.empty] at h)⟩
 
 /-- **The return with no listed operation is no violation**: it steps on,
 and no step on it is `envWrong`. -/
@@ -144,7 +146,7 @@ theorem unlisted_not_envBad :
   | extRet => nofun
   | extRetNoreturnUB _ _ _ hd => exact absurd hd (by decide +kernel)
   | envBad hv =>
-    rcases hv with hb | ⟨m₁, hm, hv⟩
+    rcases hv with ⟨-, hb | ⟨m₁, hm, hv⟩⟩
     · cases hb
     · cases hm
       rcases hv with hn | hn | ⟨f, args, hist, rt, e, c, k, a, stk', hs, hn⟩

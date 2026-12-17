@@ -51,7 +51,7 @@ tables (`Linked.CompatTy d.1 h`), and so is each call
 
 namespace VerifiedCC.C.SemTestsExtDef
 
-open CFrontend CFrontend.Ast
+open LeanCFrontend LeanCFrontend.Ast
 open VerifiedCC.C.SemTests (T intTy fd)
 open VerifiedCC.C.SemTestsStructs (ptComp uComp fwdComp)
 open VerifiedCC.C.SemTestsSmallGaps (enumAB enumD)
