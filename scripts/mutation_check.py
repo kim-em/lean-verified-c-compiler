@@ -6258,7 +6258,7 @@ def lex_state(line, depth, in_str, murky=False, ev=None):
     identifier ending in `r` before a string: either is refused);
     "charq", the index of each `'"'` whose reading (a character literal
     or an identifier's apostrophe before a string) is uncertain (after
-    `!`, `?` or a non-ASCII symbol); "interp", the index of each `/-`, `--`, `r#`, or `r"` after no
+    anything but a space or one of `( [ { , ; = ⟨`); "interp", the index of each `/-`, `--`, `r#`, or `r"` after no
     identifier character, inside an interpolated string (opened by
     `name!"`: `s!"`, `m!"`, ...) within a `{...}` (text that, in an
     interpolation, opens a comment or a raw string). EV["brace"] carries
@@ -6311,8 +6311,8 @@ def lex_state(line, depth, in_str, murky=False, ev=None):
         elif c == '"':
             in_str = True
             if ev is not None:  # an interpolated string: `s!"`, `m!"`, ...
-                ev["brace"] = 0 if re.search(r"[A-Za-z_][\w'.]*!$", line[:i]) else None
-        elif (c == "'" and ev is not None and i and re.match(r"'\\?\"'", line[i:])
+                ev["brace"] = 0 if i and line[i - 1] == "!" and re.search(r"[A-Za-z_][\w'.]*!$", line[:i]) else None
+        elif (c == "'" and ev is not None and i and CHAR_QUOTE.match(line, i)
               and line[i - 1] not in " \t([{,;=⟨"):
             # `'"'` after anything but a space or an opening bracket: a
             # character literal (`!'"'`, `²'"'` after a prefix notation) or
@@ -6333,10 +6333,11 @@ def lex_state(line, depth, in_str, murky=False, ev=None):
         elif c == "r" and ev is not None and RAW_OPENER.match(line, i):
             ev["raws"].append(i)
         i += 1
-    return depth, in_str, murky or "\u00ab" in line or "`(" in line or "\u27e6" in line or bool(SYNTAX_WORD.search(line))
+    return depth, in_str, murky or "\u00ab" in line or "`(" in line or "\u27e6" in line or (ev is None and bool(SYNTAX_WORD.search(line)))
 
 
 RAW_OPENER = re.compile(r'r#*"')
+CHAR_QUOTE = re.compile(r"'\\?\"'")
 
 
 # A word that declares notation or syntax, or may register it (see
@@ -6346,7 +6347,7 @@ RAW_OPENER = re.compile(r'r#*"')
 # (`denotation`: a false alarm costs only a refusal where the scans
 # differ).
 SYNTAX_WORD = re.compile(r"(?:notation\d?|infix[lr]?|prefix|postfix|syntax|macro(?:_rules)?|"
-                         r"elab(?:_rules)?|declare_syntax_cat|[a-z_]*_elab|[a-z_]+_parser|binder_predicate|"
+                         r"elab(?:_rules)?|declare_syntax_cat|_elab|[a-z_]_parser|binder_predicate|"
                          r"run_cmd|run_elab|run_meta|run_tac|#eval!?|parserExtension|Parser)"
                          r"(?![\w'!?])")
 
@@ -6354,6 +6355,15 @@ SYNTAX_WORD = re.compile(r"(?:notation\d?|infix[lr]?|prefix|postfix|syntax|macro
 # A raw string with hashes, anywhere in a file's text (comments and
 # strings included, where the quote toggling may have put it).
 RAW_TEXT = re.compile(r'r#+"')
+
+
+# A command that declares tokens (see refused_form).
+SYNTAX_COMMAND = re.compile(r"\s*(?:@\[[^\]]*\]\s*)*(?:(?:local|scoped|private|protected)\s+)*"
+                            r"(?:notation\d?|infix[lr]?|prefix|postfix|syntax|macro|elab)(?![\w'!?])")
+# A string atom, and the text in one that makes a declared token hold a
+# quote or a comment delimiter.
+ATOM = re.compile(r'"((?:\\.|[^"\\])*)"')
+ATOM_LEXEME = re.compile(r"""\\"|'|--|/-|-/""")
 
 
 def refused_form(lines):
@@ -6364,18 +6374,28 @@ def refused_form(lines):
     comment still open at the end of the line where it opened, after a
     token on that line or on a line that began inside a comment or string
     (at any depth; closed on a later line, it may hide or expose a
-    command: `trivial /- c` then `-/ theorem u`); a `'"'` whose reading
-    as a character literal is uncertain (after `!`, `?` or a non-ASCII
-    symbol); a `/-`, `--`, `r#` or non-identifier `r"` inside an
+    command: `trivial /- c` then `-/ theorem u`); a syntax command
+    declaring a token that holds a quote or comment delimiter (`"@q\""`,
+    `".--"`); a `'"'` whose reading as a character literal is uncertain
+    (after anything but a space or an opening bracket, a comma, a
+    semicolon or `=`); a `/-`, `--`, `r#` or non-identifier `r"` inside an
     interpolated string's `{...}` (a conservative text trigger, see
     lex_state; best effort, #417). The line is the earliest that holds
-    one; on that line the checks run in this order: the `r#"` text, a
+    one; on that line the checks run in this order: the declared token,
+    the `r#"` text, a
     raw opener in code, the uncertain `'"'`, the interpolation text, a
     comment left open. Under the
     accidental threat model a form refused is a loud setup error; no test
     file uses any (#411, ruling C)."""
-    depth, in_str, ev = 0, False, {}
+    depth, in_str, ev, decl = 0, False, {}, False
     for i, l in enumerate(lines):
+        # A syntax command (with its indented continuation lines) declaring
+        # a token that holds a quote or a comment delimiter (`"@q\""`,
+        # `".--"`): the toggling would misread its uses.
+        decl = bool(SYNTAX_COMMAND.match(l)) or (decl and l[:1] in (" ", "\t"))
+        if decl and any(ATOM_LEXEME.search(a) for a in ATOM.findall(l)):
+            return i + 1, ("a syntax command declaring a token that holds a quote or a comment "
+                           "delimiter, which the quote toggling would misread where it is used")
         m = RAW_TEXT.search(l)
         if m:
             return i + 1, f'the text `{m.group()}` (a raw string opener, whether in code, a comment or a string)'
@@ -6384,8 +6404,9 @@ def refused_form(lines):
         if ev["raws"]:
             return i + 1, 'a raw string literal (`r"..."`) or an identifier ending in `r` before a string'
         if ev["charq"]:
-            return i + 1, ("a `'\"'` after `!`, `?` or a non-ASCII symbol, which may be a character "
-                           "literal or an identifier's apostrophe before a string")
+            j = ev["charq"][0]
+            return i + 1, (f"a `'\"'` after {l[j - 1]!r} (not a space or an opening bracket), which may "
+                           f"be a character literal or an identifier's apostrophe before a string")
         if ev["interp"]:
             return i + 1, ("a `/-`, `--`, `r\"` or `r#` inside an interpolated string's `{...}` (a "
                            "conservative text trigger: there it may open a comment or raw string the "

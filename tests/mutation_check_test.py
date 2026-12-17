@@ -336,6 +336,25 @@ try:
                     f'  trivial /- note\n-/ theorem u : True := trivial\ndef q := {sym}\'"\'\naxiom o : Nat\n')
         check(f"a `'\"'` after the symbol {sym!r} refuses the file at its line",
               e is not None and e.startswith("line 3 has a `'\"'`"))
+    # Round 17: a declared token holding a quote or a comment delimiter.
+    e = refusal('local prefix:max "@q\\"" => (fun (n : Nat) => n)\ndef t : Nat := @q"0 /- note\n-/ theorem u : True := trivial\n'
+                'def c : Char := \'"\'\naxiom o : Nat\n')
+    check('a declared token holding a quote refuses the file at its declaration',
+          e is not None and e.startswith('line 1 has a syntax command declaring a token'))
+    e = refusal('local postfix:max ".--" => Nat.pred\ndef t : Nat := (1 : Nat).-- /- note\n  -/ theorem u : True := trivial\naxiom o : Nat\n')
+    check('a declared token holding `--` refuses the file at its declaration',
+          e is not None and e.startswith('line 1 has a syntax command declaring a token'))
+    e = refusal('syntax (name := q)\n  "@q\\"" term : term\ntheorem t : True := trivial\naxiom o : Nat\n')
+    check("a token on a syntax command's continuation line refuses the file at that line",
+          e is not None and e.startswith('line 2 has a syntax command declaring a token'))
+    check('still: a declared token with no quote or comment delimiter is no trigger',
+          tryspan('local notation "St" => Nat\ntheorem t : True := trivial\naxiom o : Nat\n') == (2, 3))
+    e = refusal('def oldx\' : Nat := 0\n@[deprecated oldx\'"\'" (since := "2026-01-01")] def t := 0\naxiom o : Nat\n')
+    check("the uncertain-quote refusal names the character before it",
+          e is not None and e.startswith("line 2 has a `'\"'` after 'x'"))
+    for pre in ("def t : Char :=", "def t : List Char := [' ',"):
+        check(f"still: a `'\"'` after {pre[-1]!r} is a character literal, as on main",
+              tryspan(pre + '\'"\'' + (']' if '[' in pre else '') + '\naxiom o : Nat\n') == (1, 2))
     # Round 14: a `'"'` after `!`, `?` or a non-ASCII symbol.
     for opener in ('"', 's!"{1} '):
         for ind in ("", "  "):

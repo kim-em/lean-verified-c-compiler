@@ -152,7 +152,7 @@ ends the span (twenty-third review: before it, such a line was read as a
 comment, a continuation, and an error in `other` was `KILLED`); a line
 that is only comments continues it.
 
-Four forms are refused rather than lexed (#411; no test file uses
+Five forms are refused rather than lexed (#411; no test file uses
 any). If a file holds one anywhere, every span in it is refused, naming
 the form and its line:
 
@@ -173,7 +173,13 @@ the form and its line:
   itself); inside one, `/--/` is a nested `/-` and its closer, as in
   Lean. A leading comment,
   alone on its lines, is judged as above;
-* a `'"'` after anything but a space or an opening bracket: it is a
+* a syntax command (`notation`, `infix`, `prefix`, `postfix`, `syntax`,
+  `macro`, `elab`, with its indented continuation lines) declaring a
+  token that holds a quote, an apostrophe or a comment delimiter
+  (`"@q\""`, `".--"`): where the token is used, the toggling would read
+  a string or a comment that is not there;
+* a `'"'` after anything but a space, an opening bracket (`(`, `[`, `{`,
+  `⟨`), a comma, a semicolon or `=`: it is a
   character literal after a prefix operator or notation (`!'"'`,
   `²'"'`) but an identifier's apostrophe before a string after an
   identifier (`get!'`, `f℀'`, `x'`), and the toggling cannot tell
