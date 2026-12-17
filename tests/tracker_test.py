@@ -486,7 +486,8 @@ try:
         check(f"demos: {name_} is a linked, run classic of {src_} alone, witness {wit_}",
               r_ == dict(name=name_, title=r_.get("title"), kind="classic", record="repo",
                          root="scripts/tracker/classics", srcs=[src_], link=True, run=True, witness=wit_)
-              and isinstance(r_.get("title"), str) and r_["link"] is True and r_["run"] is True)
+              and isinstance(r_.get("title"), str) and r_["title"].strip() != ""
+              and r_["link"] is True and r_["run"] is True)
     check("demos: every row with a witness is one of the demos",
           sorted(n_ for n_, p_ in rows_by_name_.items() if "witness" in p_) == sorted(DEMOS))
     for name_, (src_, wit_) in DEMOS.items():
@@ -923,6 +924,29 @@ try:
               ("d-nocode", "strings", ["unclassified"]),
               ("d-link", "strings", ["link-failed"]), ("d-miss", "strings", ["inputs missing"]),
               ("d-noO1", "strings", ["lean-cc -O1 not collected"])])
+    # The same matrix published: the index names each off-target demo with
+    # its observations and links its page, and names no on-target one
+    # (d-noO1 renamed, as a published name is lower case).
+    dpub_ = dict(dres_, programs=[dict(p_, name=p_["name"].lower()) for p_ in dres_["programs"]])
+    dpubpp_ = gen.analyse(dpub_, wubs_, wrules_)[0]
+    with open(os.path.join(work, "dm.json"), "w") as f:
+        json.dump(dpub_, f)
+    dmerr_ = io.StringIO()
+    with contextlib.redirect_stderr(dmerr_):
+        dmrc_ = gen.main(["--results", os.path.join(work, "dm.json"), "--out", os.path.join(work, "site-dm")])
+    dmidx_ = (open(os.path.join(work, "site-dm", "index.html"), encoding="utf-8").read() if dmrc_ == 0
+              else dmerr_.getvalue())
+    dmoff_ = re.search(r"<p>Only-blocker demos off target[^:]*: (.*?)\.</p>", dmidx_, re.S)
+    check("generate: the index names every off-target demo of the matrix, with its observations, linking a "
+          "written page, and no on-target demo",
+          dmrc_ == 0 and dmoff_ is not None
+          and dmoff_.group(1) == "; ".join(
+              f'<a href="p/{n_}.html">{n_}</a> ({w_}): {", ".join(g_)}'
+              for n_, w_, g_ in gen.off_target(dpub_, dpubpp_, wubs_))
+          and len(gen.off_target(dpub_, dpubpp_, wubs_)) == 9
+          and all(os.path.isfile(os.path.join(work, "site-dm", "p", f"{n_}.html"))
+                  for n_, _, _ in gen.off_target(dpub_, dpubpp_, wubs_))
+          and not any(f'p/{n_}.html">{n_}</a> (' in dmoff_.group(1) for n_ in ("d-on", "d-ok", "d-okcap")))
     bad_wits_ = []
     for bw_ in (["strings"], None, 3, "unclassified"):
         try:
@@ -1049,11 +1073,12 @@ try:
     before_site_ = site_files_(os.path.join(work, "site-d4"))
     with open(dpath_, "w") as f:
         json.dump(dict(results, programs=[demo_("d-typo", "float", "slice.string")]), f)
-    with contextlib.redirect_stderr(io.StringIO()):
+    derr5_ = io.StringIO()
+    with contextlib.redirect_stderr(derr5_):
         drc5_ = gen.main(["--results", dpath_, "--out", os.path.join(work, "site-d4")])
-    check("generate: a witness that is not an unblocker exits 1 and leaves the earlier site exactly as it was "
-          "(no file changed or added)",
-          drc5_ == 1 and site_files_(os.path.join(work, "site-d4")) == before_site_)
+    check("generate: a witness that is not an unblocker exits 1, naming the row and its witness, and leaves the "
+          "earlier site exactly as it was (no file changed or added)",
+          drc5_ == 1 and derr5_.getvalue().startswith("generate: d-typo: witness 'float' ") and site_files_(os.path.join(work, "site-d4")) == before_site_)
     # The same for a compiled demo (validated before its verdict is
     # looked at), and for a verdict that is not a string (null, a number).
     bad_rows_ = [demo_("d-typo", "float", status="ok"), demo_("d-null", "strings", status=None),
@@ -1073,11 +1098,16 @@ try:
     for br_ in bad_rows_:
         with open(dpath_, "w") as f:
             json.dump(dict(results, programs=[br_]), f)
+        berr_ = io.StringIO()
         try:
-            with contextlib.redirect_stderr(io.StringIO()):
-                bad_rcs_.append(gen.main(["--results", dpath_, "--out", os.path.join(work, "site-d4")]))
+            with contextlib.redirect_stderr(berr_):
+                brc_ = gen.main(["--results", dpath_, "--out", os.path.join(work, "site-d4")])
         except Exception as e_:
-            bad_rcs_.append(type(e_).__name__)
+            brc_ = type(e_).__name__
+        # The message names the row and what is wrong with it.
+        field_ = ("witness" if br_["witness"] == "float"
+                  else "its results, or their lean-cc entry" if br_["name"] == "d-map" else "lean-cc -O1 record")
+        bad_rcs_.append(brc_ if berr_.getvalue().startswith(f"generate: {br_['name']}: {field_}") else "silent")
     check("generate: a compiled demo with a witness that is not an unblocker, and a demo whose lean-cc -O1 "
           "status is null, a number, a list beside missing inputs, empty, not a collector verdict or absent "
           "from its record, or whose -O1 record is null, a string or a list, or whose results or lean-cc entry "
@@ -1089,8 +1119,15 @@ try:
     derr3_ = io.StringIO()
     with contextlib.redirect_stderr(derr3_):
         drc3_ = gen.main(["--results", dpath_, "--out", os.path.join(work, "site-d3"), "--check-witnesses"])
-    check("generate --check-witnesses: an unwitnessed unblocker and an off-target demo together give both summaries",
-          drc3_ == 3 and derr3_.getvalue()
+    didx3_ = open(os.path.join(work, "site-d3", "index.html"), encoding="utf-8").read()
+    check("generate --check-witnesses: an unwitnessed unblocker and an off-target demo together give both summaries, "
+          "and the index both notices with their links",
+          drc3_ == 3
+          and re.search(r'<p>Flagged, the only blocker of no program: <a href="#u-strings">strings</a>, '
+                        r'<a href="#u-functions">functions</a>\.</p>', didx3_) is not None
+          and '<a href="p/d-off.html">d-off</a> (strings): strings, functions' in didx3_
+          and 'id="u-strings"' in didx3_ and 'id="u-functions"' in didx3_
+          and derr3_.getvalue()
           == "generate: 2 unblockers block programs but are the only blocker of none (flagged on the page)\n"
              "generate: 1 only-blocker demo is off target (named on the page)\n")
     # One unit refused with a code, another without one: the program has
