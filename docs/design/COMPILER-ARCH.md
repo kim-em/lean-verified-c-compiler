@@ -269,8 +269,8 @@ the target of its simulation).
   an unsigned byte with no explicit check: in the C semantics' model a
   `_Bool` read of a determinate byte other than 0 or 1 has no value
   (`C.Mem.Decode.bool`; C17 6.2.6.1p5), and the Lc byte load refines
-  the C load: see `Proof.Lower.step_loadBool` for the proof, which fixes
-  the load's placement through `RedUB.placed`. *C steps that load and
+  the C load: see `Proof.Lower.step_loadBool` (in the out-of-range
+  case the C load is undefined through `RedUB.placed`). *C steps that load and
   then compute in one step* (a compound assignment through a pointer
   with a signed overflow, and the like): the Lc instruction rules stay
   the shared `IR.instrSem` (lanes B to D use them unchanged), and
@@ -290,8 +290,8 @@ the target of its simulation).
   slice's implementation limits, among them at most six parameters of
   the function types it checks (the first slice passes arguments in the
   six integer argument registers, `Boundary.arity`; the varargs/ABI
-  slice removes this check), sizes below `2 ^ 62`, and power-of-two
-  global alignments (above).
+  slice removes this check), size limits on the globals it checks, and
+  power-of-two global alignments (above).
   Frame sizes and displacements have a general lowering, and symbol
   distances are premises on the link.
 
@@ -839,7 +839,7 @@ Theorem 2 and, as sketched, `∀ p ∈ units, Slice.InSlice p` (as stated,
 and `Scoped`: `ScopeTests.checkGap` checks an AST that is `InSlice`
 but neither, whose unbound use has no C rule, `Red.localVar`;
 and it starts from the same `ImageStart` state, `C.progress_units`
-covering a `.wait` start and `ProgressStatement.of_units` the rest): the proof reuses refinement's `ImageStart` witness, and every
+lifted to every start by `ProgressStatement.of_units`): the proof reuses refinement's `ImageStart` witness, and every
 target behaviour is permitted by a source behaviour that is not
 `.stuck` (the spike's `spike_no_stuck`), so a stuck target is possible
 only after a prefix at which the source is `BadAfter`. Uses lane A's
@@ -1190,9 +1190,9 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
   whose corollary needs a target start with the System V entry stack
   (docs/C-SEMANTICS.md, *The program's arguments*).
 * **Premises of the composition** (`Main/Compose.lean`; all discharged
-  now, `Main/Theorems.lean` proves the statement definitions with no
-  further hypothesis (their own premises are in
-  `VerifiedCCSpec/Correctness.lean`), and
+  now: `Main/Theorems.lean` proves the statements' instances at
+  `Compile.compileObj`, see their types there; the statements'
+  premises are in `VerifiedCCSpec/Correctness.lean`; and
   the items below record how; an item's "owed" is its status when
   written, where it names no proof):
   the intermediate semantics are fixed (`Lc.lts`, `Cfg.lts`,
@@ -1269,11 +1269,10 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
     `Open.Boundary.guard`. The `FlatLayout.WF` conjunct is a separate field
     (`layout_wf`). Lane E's obligations need `RetW` at each call in: every
     return of the function the environment calls has the width
-    `entriesOf` gives the entry. Proved: each `.ret (some …)` against
-    the `Mx` function's signature is `Proof.Emit.retW_of`
-    (`Proof/Emit/EmitChecks.lean`, which `emitCorrect` passes on), and
-    the entry against that signature is `entry_of_iface`; as first
-    planned, from the lowering's
+    `entriesOf` gives the entry. Proved: see `Proof.Emit.retW_of`
+    (`Proof/Emit/EmitChecks.lean`, from successful emission's
+    `unitChecks`) and `entry_of_iface`, with their premises, which
+    `emitCorrect` supplies; as first planned, from the lowering's
     signature (`Lower.sigOf` of the C return type, whose width is
     `C.abiWidth`, as `Open.abiSig` takes it), `Lc.Ok`'s return check
     (`Stmt.check`), and linearisation and selection keeping the
@@ -1319,7 +1318,8 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
     `ExtIntercepted.indirect` then follows from `ExtDecl` (the units'
     declared foreign functions of at most six parameters are `F`'s at
     their declared widths), the one gap it shares with `.direct`, proved
-    with `F := ifaceOf .x86_64_linux units` (`extDecl_of_iface`). `ExtDecl` ranges over the unit's
+    (`extDecl_of_iface`, see its premises, among them `IfaceMx`, which
+    the composition gets from `Main.iface_lower`). `ExtDecl` ranges over the unit's
     declarations (see it), and lowering keeps only the used ones (`C.usedSyms`, as `C.unitSyms`;
     an unused declaration has no block, so no pointer to it is called),
     and `Open.extOf` filters likewise and to at most six arguments, so an

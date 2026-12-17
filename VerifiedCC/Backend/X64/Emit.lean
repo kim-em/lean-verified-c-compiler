@@ -37,9 +37,9 @@ Both come from one list of `EItem`s per section, so they cannot drift
 apart. The asm library's checker (`Program.check`) is then run, then
 emission's checks (`unitChecks`) and the distinctness of the symbol
 definitions; each failure is an internal error (see `emit`). None
-happens on an `Mx.Ok` unit with `NamesOk'` and `unitChecks`, given the
-checker's specification `CheckSpec` (`Proof.Emit.Emit.total'`;
-`CheckSpec` is proved by `Proof.Emit.checkSpec`).
+happens under the premises of `Proof.Emit.Emit.total'` (see it),
+among them the checker's specification `CheckSpec` (proved by
+`Proof.Emit.checkSpec`).
 
 Data: a defined object goes to `.rodata` if read-only and holding no
 address, else to `.bss` if every item is zero fill, else to `.data`, aligned to its alignment and
@@ -746,9 +746,8 @@ end Models
 /-- Emit one unit. The error branches: the asm library's checker
 rejects the program, the unit fails `unitChecks`, or a symbol
 definition is named twice (never when the checker accepts,
-`emitUnit_defNames`; `Object.Models` needs it). None is taken on an
-`Mx.Ok` unit with `NamesOk'` and `unitChecks` (`Proof.Emit.Emit.total'`,
-from the checker's `CheckSpec`). -/
+`emitUnit_defNames`; `Object.Models` needs it). None is taken under
+the premises of `Proof.Emit.Emit.total'` (see it). -/
 def emit (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment) : Except CompileError Obj :=
   let e := emitUnit o u alloc
   if h : e.asm.check.isEmpty = true then

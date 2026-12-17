@@ -9,8 +9,8 @@ import VerifiedCCSpec.C.Step
 # `Typed`: the typing facts the first slice's lowering uses
 
 `docs/design/COMPILER-ARCH.md`, *Lowering*, *Totality*: this decidable
-predicate on the AST states exactly the typing facts the lowering
-relies on, and is one of the premises of the lowering's totality
+predicate on the AST states typing facts the lowering's proofs use, and
+is one of the premises of the lowering's totality
 (`Proof.Lower.total`; see it for the others). Against the frontend's
 `WellTyped` judgement, `WellTyped Target.x86_64_linux p → InSlice p →
 Typed p` is proved (`Proof.WellTyped.typed_of`), and
@@ -34,8 +34,8 @@ The facts, all at the slice's types (`Slice.Ty`: the integer types of
   integer operators, performed in that type's signedness and width
   (`arithOk`, `cmpOk`), the same type for both operands but a shift's
   right one (`rightOk`), `int` for the result of a comparison and of
-  `!`, `&&`, `||`, pointers for pointer arithmetic (`ptrAdd` and
-  `ptrCompoundAssign` with a positive element size) and comparison, the left operand's type for an assignment's right operand
+  `!`, `&&`, `||`, pointer arithmetic and comparison as `node'` checks
+  them (see it), the left operand's type for an assignment's right operand
   and result, the function type's parameter types for a call's arguments
   and its result type for the call, whose function type is compatible
   with the callee's declaration in the unit (`calleeCompat`); a compound assignment converts by
@@ -52,8 +52,7 @@ The facts, all at the slice's types (`Slice.Ty`: the integer types of
   explicit cast from another pointer type, `(void *)&dst`, supplies it), and a conversion to
   another pointer type has the node but not the type;
 * an lvalue conversion, `&`, an assignment or an increment is applied to
-  a designator (see `lvalue`: a variable, `*e`, or a member whose base
-  is itself one); a call
+  a designator (see `lvalue`); a call
   is to a named function;
 * an expression used for its value has a value (a slice type, not
   `void`), including the operand of a null pointer constant; a `void`
