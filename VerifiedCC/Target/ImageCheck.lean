@@ -929,8 +929,8 @@ def relroCovered (f : Elf.File) (lo hi : Nat) : Bool :=
     (fun c (a, b) => if a ≤ c then max c b else c) lo
   hi ≤ c
 
-/-- **At most one `PT_GNU_RELRO` header** (docs/design/CODE-MODELS.md,
-D5): glibc 2.34 applies only the last (`dl-load.c`, `rtld.c`). -/
+/-- **The RELRO header count check** (docs/design/CODE-MODELS.md,
+D5; on `relroRanges`): glibc 2.34 applies only the last (`dl-load.c`, `rtld.c`). -/
 def relroCountProblems (f : Elf.File) : List Problem :=
   let n := (relroRanges f).length
   if n ≤ 1 then [] else [.relroMultiple n]

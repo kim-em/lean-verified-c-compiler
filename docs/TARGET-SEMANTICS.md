@@ -1395,7 +1395,7 @@ docs/design/MUTATIONS.md (*Milestone 4, volatile, part (b)*).
   `Open.Ops.alloc`, in an unmapped gap between two `.rodata` pieces in
   different segments (a far read-only section) too (the space between the hull and a RELRO range adds no
   read-only restriction: an allocation whose whole span lies there,
-  once the environment has mapped it, is a step; one that reaches into
+  when its bytes are mapped, is a step; one that reaches into
   either range is not, `ImageTests.relro_gap_alloc`,
   `relro_page_alloc`). An execution with any positive span meeting a
   read-only range is not covered from that allocation on

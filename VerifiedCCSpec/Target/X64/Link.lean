@@ -729,8 +729,7 @@ def Linked.relroCandidates (cs : List Component) : List (Nat × Nat) :=
       !(cs.zipIdx.any fun (c', j) => j != i && c'.pieces.any fun p => p.base < p.hi && lo < p.hi && p.base < hi)
 
 /-- **The candidate ranges the link keeps** (docs/design/CODE-MODELS.md,
-D5), so that a foreign range never makes our units' storage read-only.
-The image check refuses an image whose model dropped one
+D5). The image check refuses an image whose model dropped one
 (`ImageCheck.modelWith`). The extents are computed only when a candidate
 remains; `relroKept_eq` states the filter. -/
 def Linked.relroKept (cs : List Component) (L : Linked) : List (Nat × Nat) :=

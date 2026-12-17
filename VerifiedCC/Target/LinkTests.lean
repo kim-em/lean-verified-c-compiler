@@ -805,11 +805,10 @@ theorem writable_foreign_unchecked : errors (link [unitA, { libcRO with writable
 
 A foreign component's `PT_GNU_RELRO` range reaches `Linked.relro`, and so
 `toImage.readOnly`, only when it meets no other component's piece and no
-object our units may modify. A dropped range never makes the link fail
-(Theorem 1 covers every foreign set `ForeignFor` allows); the full image
-check refuses every image whose model dropped a range
+object our units may modify. A dropped range never makes the link fail;
+the full image check refuses every image whose model dropped a range
 (`ImageCheck.modelWith`, `ImageTests.model_relro`), and
-`ImageCheck.dynamicProblems` refuses most of them already
+`ImageCheck.dynamicProblems` refuses one over our `.data`
 (`ElfTests.dyn_problems_relro_data`). -/
 
 /-- The `.relro` of a link result (`[(0, 0)]` on a link error, which no test

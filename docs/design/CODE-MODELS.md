@@ -213,7 +213,7 @@ target semantics reads is then at the address the machine uses:
 
 A non-PIE is the case `β = 0` with its fixed link addresses.
 
-**So the statements do not change.** (Their text did not change for
+**So the statement text is unchanged.** (Their text did not change for
 the PIE slice, nor for D5; D5 changed trusted definitions they reach,
 `Link.Component`, `Link.Linked` and `Linked.toImage`, so their
 dependency fingerprints, tests/statement-deps, changed with it.)
@@ -664,8 +664,8 @@ announcement of writable storage (`EnvOp.alloc`, a positive span,
 foreign function may still return a pointer into those pages, to a
 const object, which is no such announcement (docs/TRUST.md). In a
 checked executable the caller can test such a pointer against null and
-compare it for equality (C17 6.5.9p6); a dereference needs a source
-block for the object, which a foreign unit's local object does not
+compare it for equality (C17 6.5.9p6); reading the object needs a
+source block for it, which a foreign unit's local object does not
 have (docs/C-SEMANTICS.md, *Restrictions*,
 8); and an object symbol of the model's symbol table (`L.symbols`,
 global and weak ones) whose recorded extent meets the range is refused
@@ -715,10 +715,10 @@ open:
    lowering is a later slice of its own (section 10, *The PR series*).
 3. **Read-only objects holding addresses go in `.data`** for every code
    model (section 1). A machine store our code emitted into such an
-   object (a write through a cast, undefined under C17 6.7.3p6) then
-   succeeds at run time, where the same store into GCC's `.data.rel.ro`
-   would fault once the loader has protected its `PT_GNU_RELRO` pages
-   (GCC may also remove the store). Emitting our own objects into `.data.rel.ro`, which adds a
+   object (a write through a cast, undefined under C17 6.7.3p6) is to a
+   page that is writable at startup in the checked layout, where the
+   same store into GCC's `.data.rel.ro` would fault once the loader has
+   protected its `PT_GNU_RELRO` pages (GCC may also remove the store). Emitting our own objects into `.data.rel.ro`, which adds a
    section kind to the link model, stays deferred (`const` pointer
    initialisers are in the intake already, section 1). The trusted loader fact
    (the `mprotect` after relocation) and the checked file's
