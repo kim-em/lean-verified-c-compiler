@@ -63,15 +63,19 @@ its operands), with whether the semantics has an access for the object
   macros, from the target (`Target.isLockFree`);
 * `frontend_runtime_order_evaluated`: a non-constant order selected as
   `seq_cst` is evaluated;
-* `frontend_cas_weak_evaluated`: a non-constant `weak` argument is
-  evaluated;
+* `frontend_cas_weak_evaluated`: a non-constant `weak` argument of
+  `__atomic_compare_exchange_n`, or of the generic builtin at a size of
+  1, 2, 4, 8 or 16 bytes, is evaluated (GCC's unsized `libatomic` call,
+  at another size, drops it);
 * `frontend_sync_cas_literal`: `__sync_*_compare_and_swap`'s compound
   literal is the compare-exchange's `expected`, and
   `__sync_val_compare_and_swap` is a write-back form;
 * `frontend_buffer_sequencing`: a generic builtin's buffer argument is
   unsequenced with its atomic node;
-* `frontend_buffer_forms`: GCC's buffer forms are the atomic nodes with
-  `buffer` set, which the semantics has no rule for yet.
+* `frontend_buffer_forms`: GCC's buffer forms that the frontend
+  elaborates as atomic nodes (lock-free, constant order, matching
+  buffer type) have `buffer` set, which the semantics has no rule for
+  yet; a runtime order or a mismatched buffer is a `libatomic` call.
 
 The checks run in the interpreter when the file is elaborated
 (`run_tac`), so a failure is an error inside the test.
@@ -706,7 +710,10 @@ theorem frontend_sync_cas_literal : True := by
   trivial
 
 /-- **A non-constant `weak` argument is evaluated.** The frontend makes
-a compare-exchange with a non-constant `weak` argument strong (`false`,
+a compare-exchange with a non-constant `weak` argument
+(`__atomic_compare_exchange_n`, or the generic builtin at a size of 1,
+2, 4, 8 or 16 bytes; at another size GCC's unsized `libatomic` call
+drops the argument, as the frontend does) strong (`false`,
 which C allows: a weak one may behave as a strong one, 7.17.7.4p5), and
 evaluates the argument for its side effects, its value discarded,
 unsequenced with the other operands (each saved in a temporary): in
@@ -744,8 +751,11 @@ theorem frontend_buffer_sequencing : True := by
       ["assign(deref(comma(assign(x, 1), addrOf(out))), loadBuffer(deref(addrOf(x))))"]
   trivial
 
-/-- GCC's buffer forms are the nodes of C17's by-value functions with
-`buffer` set and the buffer `*v` as the operand
+/-- GCC's buffer forms, where the frontend elaborates them as atomic
+nodes (a lock-free size, a constant order, a buffer of the object's
+type; otherwise a `libatomic` call, which the call rule steps), are the
+nodes of C17's by-value functions with `buffer` set and the buffer `*v`
+as the operand
 (kim-em/lean-c-frontend#154, fixed in 1c6036c), so they are told apart
 from the value forms. The semantics has no rule for them yet
 (`kidsOf` has none; docs/C-SEMANTICS.md, *Atomic operations*): a program

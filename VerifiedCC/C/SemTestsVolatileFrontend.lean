@@ -180,10 +180,12 @@ theorem frontend_strict_partial : True := by
 which C17 6.7.9p19 orders the explicit initialisations (the evaluations
 of the values are indeterminately sequenced, 6.7.9p23: in an unspecified
 order, not interleaved). The driver still refuses
-a designator in the initialiser of an automatic object with a volatile
-part (`Driver.VolInit`): the pinned GCC writes such an object in layout
-order, combining elements into wider stores, so its volatile accesses
-differ from these writes, and the refusal keeps the compiler in
+a designator in the initialiser of an automatic object whose type is
+volatile-qualified or an array of such (`Driver.VolInit`,
+`volatileHeld`; only in `Program.functions`): the pinned GCC can change
+the order, width and number of the writes (for this `int` array, one
+8-byte store; for `volatile long a[2]`, two stores), so its volatile
+accesses differ from these writes, and the refusal keeps the compiler in
 agreement with GCC (decision 43). -/
 theorem frontend_designators_list_order : True := by
   run_tac do

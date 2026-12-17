@@ -136,8 +136,11 @@ while keeping the unit well typed (#368).
   observation changes.
   Lifting the refusal means the semantics adopting GCC's layout order for
   these initialisers, and the intake rule then going.
-* **An initialiser that names the object it initialises, after the
-  first** (`slice.init-order`, `Slice.checkHoisted`). The frontend
+* **An initialiser that names the object it initialises, in a store
+  after the first elaborated step** (`slice.init-order`,
+  `Slice.checkHoisted`; the first step may be an implicit zero, so
+  `int a[2] = { [1] = a[0] };` hoists its only explicit initialiser, and
+  a GNU range's one written value gives several stores). The frontend
   evaluates such a value into a temporary before every store of the
   object (lean-c-frontend 63fa194, `hoistSelfReads`); GCC 11 evaluates it
   in layout order among the stores (`tests/intake/reject/init-hoisted.c`:
@@ -151,7 +154,10 @@ while keeping the unit well typed (#368).
   (`Slice.Expr.hoistSafe`: names, members, `&`, decays, and a constant
   index into a fixed-length array within its bounds, `&a[k]` and `a + k`
   up to one past the end (6.5.3.2p3); a converted index only when the
-  constant is in 0..127, which every integer conversion keeps, 6.3.1.3p1,
+  constant is in 0..127, which the integer conversion kinds it accepts
+  (integer promotion, usual arithmetic conversion, cast and assignment to
+  an integer type) keep, 6.3.1.3p1; a conversion to `_Bool` is
+  `.toBool`, not accepted,
   so `(unsigned int)(signed char)255` is refused; `.x = &s.y`, `&s.a[1]`
   and `&s.a[2]` on an `int a[2]` are accepted; `hoisted_unsafe_rejected`).
   This refuses programs main admitted before the frontend hoisted

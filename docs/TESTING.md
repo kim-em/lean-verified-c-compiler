@@ -556,7 +556,18 @@ several translation units with `printf` in its libc model can run it as
 the second unit. Otherwise an adapter maps the `dt_*` calls onto the
 interpreter's external-contract format. That adapter, from
 `lean-cfront --run`'s output to the JSON object above, is still to be
-written; `--interp` takes it as `CMD` once it is.
+written; `--interp` takes it as `CMD` once it is. It must parse the
+report (the frontend's docs/INTERP.md, *The report*) before reading the
+interpreter's exit status, which is the program's own status for a
+single `exit N` observation and so can coincide with any of the
+interpreter's codes; and it must itself exit 0. Only a `complete`
+exploration justifies a conclusive verdict: one `exit` observation gives
+`unique`, several give `set`. A `truncated` run (stopped by
+`--max-runs`, `--max-runs 1` included) or a seeded run (`seed S`) saw
+only some orders, so mapping it to `unique` or `set` could reject a
+compiled program that took another order; such a report is
+inconclusive and must not give either (of the statuses above, only
+`unsupported` and `out-of-fuel` are counted inconclusive).
 
 ### Reproducers
 

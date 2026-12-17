@@ -622,11 +622,12 @@ def frontendSlice (fo : LeanCFrontend.Options) (path : String)
     | .ok c => pure c
   -- The frontend always reports its warnings to us (it drops them under
   -- its `noWarnings`); `-w` only hides them from the output.
-  -- `elaborateFile`, keeping the files that the preprocessor flags as
-  -- system headers, which the intake needs (`Slice.prune`).
   let fo' : LeanCFrontend.Options := { fo with noWarnings := false }
-  -- `parseFile`, keeping the preprocessed text for the check of folded
-  -- remainders (`FoldedRem.foldedRemsIn`).
+  -- `preprocessFile` (the built-in preprocessor by default), keeping the
+  -- preprocessed text for the case-range scan and the check of folded
+  -- remainders (`FoldedRem.foldedRemsIn`); parsing it (`parseTextFull`)
+  -- gives the files its line markers flag as system headers, which the
+  -- intake needs (`Slice.prune`).
   let (pdiags, text?) ← preprocessFile checked fo' path
   if let some text := text? then
     -- GNU `case` ranges are a restriction (`Driver.CaseRange`, issue #72;
@@ -700,15 +701,15 @@ def frontendSlice (fo : LeanCFrontend.Options) (path : String)
   -- A designator in the initialiser of an automatic object with a volatile
   -- part: the semantics orders the explicit initialisations by the list
   -- (lean-c-frontend 63fa194), with a volatile event for the write of a
-  -- volatile-qualified subobject it has an ABI value for, and GCC writes
-  -- in layout order, possibly combining elements into wider stores
-  -- (decision 43; `Driver.VolInit`). Checked of the pruned unit's function
+  -- volatile-qualified subobject it has an ABI value for, and GCC can
+  -- change the order, the width and the number of the writes (decision
+  -- 43; `Driver.VolInit`). Checked of the pruned unit's function
   -- bodies, so that a definition the pruning removes (an unused `static
   -- inline` helper of a system header) cannot refuse a unit that does not
   -- use it; one it keeps (`__attribute__((used))`, an explicit section) is
   -- checked, and a shared-name body (`sharedFunctions`) is not scanned.
   if let some pos := (VolInit.volDesignatorsIn fo'.dialect (displayName path) (text?.getD "") q).head? then
-    return .error s!"{pos}: error: a designator in the initialiser of an automatic object with a volatile part is outside the slice: the semantics orders the explicit initialisations by the initialiser list (C17 6.7.9p19), while the pinned GCC writes in the object's layout order, possibly combining elements into wider stores, so the volatile accesses could differ [slice.volatile-designator]\nlean-cc: {path}: outside the slice (1 reason above)"
+    return .error s!"{pos}: error: a designator in the initialiser of an automatic object with a volatile part is outside the slice: the semantics orders the explicit initialisations by the initialiser list (C17 6.7.9p19), while the pinned GCC can write in another order, in wider stores or more of them, so the volatile accesses could differ [slice.volatile-designator]\nlean-cc: {path}: outside the slice (1 reason above)"
   -- `WellTyped` is a premise of the theorems for the unit compiled: check
   -- it of the pruned unit too (removing unused definitions should keep it).
   if let .error e := Check.checkWellTyped fo.target q then

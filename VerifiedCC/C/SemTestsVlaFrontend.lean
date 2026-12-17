@@ -30,9 +30,12 @@ source and check that it gives them:
 * a `goto` back before the declaration is wrapped in a `vlaExit`, one
   inside the scope is not (`frontend_vla_goto_back`); a type name
   `sizeof(int[n])` sets its bound in a `vlaBoundExpr`
-  (`frontend_vla_typename`), whose size is evaluated exactly when C17
-  6.5.3.4p2 asks the operand to be, for an operand of VLA type
-  (`frontend_sizeof_vla_evaluates`); a compound literal of VLA type is
+  (`frontend_vla_typename`), and for the four operands of
+  `frontend_sizeof_vla_evaluates` the size is evaluated for the two of
+  VLA type (C17 6.5.3.4p2) and not for the two that are not (a bound
+  that cannot affect the result, as in `sizeof(int (*[n++])[m++])`'s
+  `m++`, is evaluated by the model's choice, which 6.7.6.2p5 leaves
+  open: docs/C-SEMANTICS.md, c17-119); a compound literal of VLA type is
   rejected, one of pointer-to-VLA type is not
   (`frontend_vla_compound_literal`);
 * a `goto` or `switch` into the scope of a variable length array is
@@ -260,7 +263,9 @@ theorem frontend_vla_typename : True := by
   trivial
 
 /-- C17 6.5.3.4p2: the operand of `sizeof` is evaluated if its type is a
-variable length array type, and not otherwise. `sizeof(int[n++])` and
+variable length array type, and not otherwise (a size expression that
+cannot affect the result may or may not be evaluated, 6.7.6.2p5: the
+model evaluates it, docs/C-SEMANTICS.md c17-119; not tested here). `sizeof(int[n++])` and
 `sizeof(int[3][n++])` are `vlaBoundExpr`s whose size has the increment,
 the operand the node evaluates first (`SemTestsVla.vla_bound_expr_kids`);
 `sizeof(int[3])` and `sizeof(n++)`, of types that are not, are

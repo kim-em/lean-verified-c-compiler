@@ -11049,7 +11049,7 @@ MUTATIONS += [
                  "  | exchange {obj val o ty p v f₁ f₂ m c al b off m₁ x m₂} :\n      atomicAccessNV X.L.target obj.ty")],
          test=("VerifiedCC/C/SemTestsAtomics.lean", "tas_void_steps")),
     dict(id="atom-nodein-exchange-nv",
-         what="AtomicNodeIn: a volatile exchange is not an atomic redex (stuck, not undefined)",
+         what="AtomicNodeIn: a volatile exchange is not an atomic redex (a valid one still steps by Step.atomicVol; one with no volatile step, through a null pointer say, loses Step.atomicVolUB and is stuck)",
          file="VerifiedCCSpec/C/Atomic.lean",
          hunks=[("  | .atomicExchange obj _ _ false => (atomicAccessOf T obj.ty).isSome\n",
                  "  | .atomicExchange obj _ _ false => (atomicAccessNV T obj.ty).isSome\n")],

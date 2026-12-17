@@ -1286,10 +1286,11 @@ def initOf? : Stmt → Option (String × Array InitStep)
   | .case _ _ s | .default s | .label _ s => initOf? s
   | _ => none
 
-/-- An integer constant, possibly converted (an index converted to
-`ptrdiff_t`): converted only if it is between 0 and 127, which every
-integer type represents, so that the conversions keep its value (C17
-6.3.1.3p1). -/
+/-- An integer constant, possibly converted by the conversion kinds
+accepted here (integer promotion, usual arithmetic conversion, cast,
+assignment; a conversion to `_Bool` is `.toBool`, not one of them): only
+if it is between 0 and 127, which every integer type but `_Bool`
+represents, so that these conversions keep its value (C17 6.3.1.3p1). -/
 def Expr.constIdx? : Expr → Option Int
   | .mk (.intConst k) _ _ _ => some k
   | .mk (.conv k e _ _) _ _ _ =>
@@ -1342,8 +1343,11 @@ item whose value names the object that the run of `init` items after it
 ends with initialising, and is not an address whose evaluation cannot
 be undefined (`Expr.hoistSafe`): one that may read or modify an object,
 or be undefined, before an initialiser before it ends the execution. In
-the source, the value is an initialiser of `x` after the first: no
-initialiser can name an object before its declaration (C17 6.2.1p7, the
+the source, the value is an initialiser of `x` after its first
+elaborated step, which may be an implicit zero (`int a[2] = { [1] =
+a[0] };` hoists its only explicit initialiser; a GNU range's value gives
+several steps): no initialiser can name an object before its
+declaration (C17 6.2.1p7, the
 frontend's local names are unique), so only such a hoisting puts the
 name there. The frontend evaluates the value before every store of `x`;
 GCC (`-O0`) evaluates it in layout order, after the stores before it:
@@ -1379,7 +1383,7 @@ the object it names (`hoistedSelfRef?`). -/
 def checkHoisted (ss : Array Stmt) : Result :=
   match hoistedSelfRef? ss.toList with
   | some pos => reject "slice.init-order" pos
-      "an initialiser that names the object it initialises, after the first, may read or modify an object or be undefined: the frontend evaluates it before the object's stores and the initialisers before it, GCC in layout order among them"
+      "an initialiser that names the object it initialises, after its first initialisation step, may read or modify an object or be undefined: the frontend evaluates it before the object's stores and the initialisers before it, GCC in layout order among them"
   | none => ok
 
 /-- The position of a statement's first expression, if it has one at its

@@ -16,23 +16,30 @@ subobject whose own type is volatile-qualified (a volatile scalar object
 or element, a member declared `volatile`) is a volatile event when the
 model has an ABI value for it (`Step.initVol`, `VolAbi`: not a defined
 complex value, say). A compound literal with a volatile part is not
-started (`Red.litStart`), and the members of a structure that is itself
-qualified `volatile` are stored at their declared types, without events.
+started (`Red.litStart`). In a structure that is itself qualified
+`volatile`, a scalar member is stored at its declared type: with an event
+if that type is volatile (`struct S { volatile int x; int y; }`'s `x`),
+without one otherwise; a structure or union member there has no store
+step (`volAbove`, `Step.initStore`).
 The pinned lean-c-frontend emits the initialisation
 steps in list order since 63fa194 (lean-c-frontend#166; before, in
 layout order, issue #79), so for `volatile int a[2] = { [1] = 2, [0] = 1
 };` the semantics writes `a[1]` first, as C17 orders the explicit
 writes (6.7.9p19; the order of the initialisers' evaluations it leaves
-unspecified, 6.7.9p23). GCC 11 at `-O0` writes in layout order and may
-combine elements into wider stores (it does for `int` elements, not for
-`long` ones): one 8-byte store for this `a`,
-where the semantics has two 4-byte writes (the number and the width
-differ), and one per row, in layout order, for a `volatile int a[2][2]`
-initialised `{ [1] = {3, 4}, [0] = {1, 2} }`, where the semantics writes
-row 1 first (the order differs too). What a volatile access is, is
+unspecified, 6.7.9p23). GCC 11 at `-O0` can change the order, the width
+and the number of the writes compared with the semantics' steps: one
+8-byte store for this `a`, where the semantics has two 4-byte writes (it
+combines `int` elements, not `long` ones); one per row, in layout order,
+for a `volatile int a[2][2]` initialised `{ [1] = {3, 4}, [0] = {1, 2}
+}`, where the semantics writes row 1 first; and for `volatile int a[4] =
+{ [0] = 1 }`, two 8-byte zero stores, then a 4-byte store of 1 back at
+offset 0. What a volatile access is, is
 implementation-defined (6.7.3p7; decision 43).
 
-The driver's refusal is wider than the cases with events: in the bodies
+The driver's refusal is not the cases with events: it includes some
+without one and leaves out some with one (a `volatile` member of an
+unqualified structure, `struct S { volatile int x; int y; }`, a type
+the slice refuses anyway, `slice.type`). In the bodies
 of the unit's functions (`Program.functions`; a shared-name body kept in
 `sharedFunctions` is not scanned, a call through its name being refused,
 `slice.asm-shared`), it refuses a designator in the initialiser of every
@@ -105,7 +112,9 @@ def initTokens (toks : Array Token) (i : Nat) (compound : Bool) : Option (Option
     | none => some none
     | some j => some (some (toks.extract j (initEnd toks j 0 0)).toList)
 
-/-- For each automatic object of `p` whose type has a volatile part and
+/-- For each automatic object of `p` whose type has a volatile part
+(`Slice.QualType.volatileHeld`: a volatile-qualified type or an array of
+one, not a structure with a `volatile` member) and
 whose initialiser (in `toks`) has a designator: the designator's
 position, or the object's if its initialiser is not found. The tokens
 are indexed by position once, and each initialiser is scanned once. -/

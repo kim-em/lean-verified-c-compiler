@@ -4150,7 +4150,7 @@ VerifiedCC/Proof/Progress/Pres.lean passes to `plugRet_GR`).
 | `atom-volstep-exchange-event` | C/Step | AtomicVolStep.exchange: the event's read and written values swapped | VerifiedCC/C/SemTestsAtomics `tas_void_steps` | not measured |
 | `atom-volredex-exchange` | C/Atomic | AtomicVolRedex: a volatile exchange is not a volatile atomic redex (a silent step) | VerifiedCC/C/SemTestsAtomics `tas_vol_redex` | not measured |
 | `atom-exchange-nv` | C/Atomic | AtomicStep.exchange: a volatile object has no exchange | VerifiedCC/C/SemTestsAtomics `tas_void_steps` | not measured |
-| `atom-nodein-exchange-nv` | C/Atomic | AtomicNodeIn: a volatile exchange is not an atomic redex (stuck, not undefined) | VerifiedCC/C/SemTestsAtomics `tas_vol_redex` | not measured |
+| `atom-nodein-exchange-nv` | C/Atomic | AtomicNodeIn: a volatile exchange is not an atomic redex; a valid one still steps (`Step.atomicVol`, `tas_void_steps`), and one with no volatile step (through a null object pointer, say) loses `Step.atomicVolUB` and is stuck, not undefined | VerifiedCC/C/SemTestsAtomics `tas_vol_redex` | not measured |
 | `s1-user-initv` | Frontend/Slice | Slice.checkLocal: a C local renamed __initv.N is not refused | tests/lean/IntakeTests `user_initv_rejected` | not measured |
 
 ## Milestone 6, PR 2 (PIEs)
@@ -4902,7 +4902,8 @@ does (below). `s1-init-order-no-sort`,
 `init_order_list_steps`, and `s1-init-order` and
 `s1-init-order-adjacent` (hunks unchanged) were run again
 (`s1-init-order-pure` got a new hunk in round 2, below). The frontend
-evaluates a value after the first that names the object into a
+evaluates a value that names the object, in a store after the first
+elaborated step (which may be an implicit zero), into a
 temporary before the object's stores (`hoistSelfReads`), so
 `Slice.checkHoisted` refuses such a value unless it is an address whose
 evaluation cannot be undefined (`Expr.hoistSafe`, Codex round 6): `s1-hoisted-block`, `s1-hoisted-reads` and `s1-hoisted-names`
@@ -4910,7 +4911,10 @@ were added, killed by `init_hoisted_rejected`, and `s1-hoisted-unsafe-add`
 in round 6, killed by `hoisted_unsafe_rejected`. Round 7: `&a[k]` is
 accepted up to one past the end, as `a + k` is (6.5.3.2p3), and a
 converted index only when the constant is in 0..127, so its value is
-kept by every integer conversion (6.3.1.3p1;
+kept by the integer conversion kinds `constIdx?` accepts (integer
+promotion, usual arithmetic conversion, cast and assignment to an
+integer type; a conversion to `_Bool` is `.toBool`, not accepted;
+6.3.1.3p1;
 `(unsigned int)(signed char)255` is refused): `s1-hoisted-idx-conv` and
 `s1-hoisted-addr-one-past` were added, killed by
 `hoisted_unsafe_rejected`. `entryVal` converts from the frontend's `_Atomic int` incoming

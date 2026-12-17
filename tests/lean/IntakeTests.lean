@@ -843,8 +843,9 @@ private def nameS : Expr := .mk (.var (.local "s")) intQ .lvalue { file := "t.c"
 initialisation of the object it names (`hoistSelfReads`,
 lean-c-frontend 63fa194: `init t` right before `init s`, the value naming
 `s`) is refused when it may read or modify an object (`setS`), in the
-block too, and accepted when it is an address whose evaluation cannot be
-undefined (`nameS`, `Expr.hoistSafe`); a value naming
+block too, and accepted when `Expr.hoistSafe` holds of it (`nameS`, a
+bare designator of `s`, which the classifier accepts; the address forms
+are checked from source by `hoisted_unsafe_rejected`); a value naming
 an object initialised before it is no hoisting. -/
 theorem init_hoisted_rejected :
     (idsOf (checkHoisted #[.init "t" #[.store #[] setS], .init "s" #[.store #[.member 0 0] (readAt 9)]]).rejections,

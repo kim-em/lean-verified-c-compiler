@@ -192,9 +192,11 @@ theorem large_offsets_sweep : True := by
 -- Data words with negative and positive offsets, symbols defined elsewhere,
 -- and calls to names that are not plain (`-`, a leading `$`): the x86-64
 -- printer quotes them in instruction operands (lean-verified-asm 0c65452),
--- so the checker accepts them; the remaining restriction on quoting a
--- name in an instruction is a trailing `\` (`backslashNameInInstr`; the
--- checker's other checks, of reserved symbols say, still apply), and
+-- so the checker accepts them; for a direct, unmodified operand such as
+-- these calls, the remaining restriction on quoting a name is a trailing
+-- `\` (`backslashNameInInstr`; under a relocation modifier, `@PLT` say,
+-- the checker also refuses a `,` or `;` in the name, `modifierNameOk`;
+-- its other checks, of reserved symbols say, still apply), and
 -- then `emit` fails with its one internal error rather than producing a
 -- bad program.
 def callBlock (fname : String) : Mx.Block :=
