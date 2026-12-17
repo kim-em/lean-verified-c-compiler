@@ -69,11 +69,12 @@
 # or unusual environments are out of scope. A compilation still running
 # after --timeout seconds is stopped by `timeout --kill-after`; Ctrl-C
 # or SIGTERM stops the run once the compilation in progress ends, and
-# nothing else about stopping a run is handled. The environment is passed to the
-# compiler unchanged, except TMPDIR, which names this run's own directory. Misuse of the script's own arguments is also out
-# of scope: an --out or --corpus that aliases the script, a measured
-# source or each other; an empty or odd corpus; an unwritable or special
-# output path. The guards already present for some of these are kept,
+# nothing else about stopping a run is handled. Search-path variables
+# are passed to the compiler as they are; TMPDIR is set to this run's
+# own directory. Misuse of the script's own arguments is also out of
+# scope: an --out or --corpus that aliases the script, a measured source
+# or each other; an empty or odd corpus; an unwritable or special output
+# path. The guards already present for some of these are kept,
 # but no more are sought. A finding that could make a correct invocation
 # report a wrong number or a wrong classification is in scope.
 set -euo pipefail
@@ -203,12 +204,15 @@ done
 # has no polling delay), exits with its status (128 + the signal if
 # killed). It runs under `timeout`, outside the interval it measures.
 cat > "$work/run.py" <<'PY'
-import subprocess, sys, time
+import os, subprocess, sys, time
 d, err, cmd = sys.argv[1], sys.argv[2], sys.argv[3:]
 with open(err, "w") as e:
     t = time.perf_counter_ns()
-    r = subprocess.call(cmd, cwd=d, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=e)
+    p = subprocess.Popen(cmd, cwd=d, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=e)
+    # The interval ends when the exit is observed, before the reap.
+    os.waitid(os.P_PID, p.pid, os.WEXITED | os.WNOWAIT)
     ns = time.perf_counter_ns() - t
+    r = p.wait()
 print(ns)
 sys.exit(r if r >= 0 else 128 - r)
 PY

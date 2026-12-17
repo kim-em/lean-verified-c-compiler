@@ -473,8 +473,8 @@ bench machine (#325); cancellation and hostile or unusual environments
 are out of scope. Ctrl-C or SIGTERM stops a run once the compilation in
 progress ends (that compilation runs under `timeout`, in a process
 group of its own), with no table written; nothing else about stopping a
-run is handled. The environment reaches the compiler unchanged, except
-`TMPDIR`, which names a directory of the run's own.
+run is handled. Search-path variables reach the compiler as they are;
+`TMPDIR` is set to a directory of the run's own.
 Misuse of the script's own arguments is also out of scope: an `--out`
 or `--corpus` that aliases the script, a measured source or each other;
 an empty or odd corpus; an unwritable or special output path. The

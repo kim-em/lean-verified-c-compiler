@@ -803,23 +803,24 @@ cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", 
   [ $rc -eq 0 ] && [ "$(sed '1d;$d' "$cb/data.tsv" | cut -f2,3 | sort -u)" = "$(printf 'ok\t0')" ] \
     && pass "codegen-baseline: a data-only unit is ok with 0 bytes of .text" \
     || fail "codegen-baseline with a data-only unit (rc=$rc): $(tr '\n' ' ' < "$cb/data.tsv")"
-  # A compiler that hangs on one source (the first, tests/a.c) times out,
-  # and the run goes on to the next.
-  stub hang "case \$PWD in */tests) sleep 60 ;; esac; cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", \"ns\": 5}]}' > \"\$r\""
-  rc=0; start=$SECONDS
-  cbrun hang --seeds 0 --reps 1 --timeout 2 --out "$cb/hang.tsv" 2> "$cb/hang.err" || rc=$?
-  # Under 8 s: the hang is stopped at the --timeout given (2 s), not
-  # at timeout's 10 s kill-after or a fixed limit.
-  [ $rc -eq 1 ] && [ $((SECONDS - start)) -lt 8 ] && [ "$(grep -c $'\tfailed\t' "$cb/hang.tsv")" -eq 1 ] \
+  # A compiler that takes 3 s on one source (the first, tests/a.c): with
+  # --timeout 1 it times out, its row fails and the run goes on; with
+  # --timeout 10 it is ok. So the deadline is the one given.
+  stub hang "case \$PWD in */tests) sleep 3 ;; esac; cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", \"ns\": 5}]}' > \"\$r\""
+  rc=0; cbrun hang --seeds 0 --reps 1 --timeout 1 --out "$cb/hang.tsv" 2> "$cb/hang.err" || rc=$?
+  rc10=0; cbrun hang --seeds 0 --reps 1 --timeout 10 --out "$cb/hang10.tsv" 2> /dev/null || rc10=$?
+  [ $rc -eq 1 ] && [ "$(grep -c $'\tfailed\t' "$cb/hang.tsv")" -eq 1 ] \
     && grep -q $'^tests/a.c\tfailed' "$cb/hang.tsv" && grep -q $'^tests/sub/b.c\tok' "$cb/hang.tsv" && has 'timed out' < "$cb/hang.err" \
-    && pass "codegen-baseline: a hanging compilation times out, fails its row, and the run goes on" \
-    || fail "codegen-baseline with a hanging compiler (rc=$rc, $((SECONDS - start)) s)"
+    && [ $rc10 -eq 0 ] && [ "$(cut -f2 "$cb/hang10.tsv" | sed '1d;$d' | sort -u)" = ok ] \
+    && pass "codegen-baseline: a compilation past --timeout times out, fails its row, and the run goes on; within it, ok" \
+    || fail "codegen-baseline with a slow compiler and --timeout 1 / 10 (rc=$rc, $rc10)"
   # A compiler that itself exits 124 or 137 (timeout's statuses) did not
   # time out: its row fails with its own exit status.
   for x in 124 137; do
     stub "exit$x" "exit $x"
     rc=0; cbrun "exit$x" --seeds 0 --reps 1 --out "$cb/exit$x.tsv" 2> "$cb/exit$x.err" || rc=$?
-    [ $rc -eq 1 ] && has "lean-cc exited $x" < "$cb/exit$x.err" && ! has 'timed out' < "$cb/exit$x.err" \
+    [ $rc -eq 1 ] && [ "$(sed '1d;$d' "$cb/exit$x.tsv" | cut -f1,2 | tr '\t\n' ': ')" = "tests/a.c:failed tests/sub/b.c:failed " ] \
+      && has "lean-cc exited $x" < "$cb/exit$x.err" && ! has 'timed out' < "$cb/exit$x.err" \
       && pass "codegen-baseline: a compiler exiting $x is a failure, not a timeout" \
       || fail "codegen-baseline took a compiler's exit $x for a timeout (rc=$rc)"
   done
