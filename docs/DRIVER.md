@@ -677,7 +677,9 @@ one with the dependency options, the output options `-H`, `-P`,
 `-C` and `-CC` and an `-o` as the host preprocessing step gets them
 (#187's sixteenth and seventeenth reviews), one with the alias scan's
 `-M` (and its `-MG`) instead (#187's thirteenth review),
-but none that reads a file or writes dependencies; unlike the baseline
+but no file the user names for `-include` or `-imacros` (`/dev/null`
+instead) and no dependency output of the user's (their own, private
+dependency files list the headers they read, below); unlike the baseline
 probe they read `stdc-predef.h` as the host passes do, so one on the
 include path (`CPATH`, say) that redefines `__PIE__` or `__PIC__`
 (function-like too, or only under some condition) is refused too, when

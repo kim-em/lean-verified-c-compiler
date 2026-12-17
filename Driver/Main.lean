@@ -559,6 +559,15 @@ def main (args : List String) : IO UInt32 := do
           IO.eprintln s!"lean-cc: {o.output.getD "a.out"}: the build also writes '{f}' there (an auxiliary output aliasing the output: the time report); it is refused"
           return 1
       try
+        -- A pure linker query with C input links no image, so it is
+        -- refused before the probes run (docs/DRIVER.md; #187's
+        -- twenty-second review); the files the build reads are not known
+        -- then, so no time report is written.
+        if o.queries.isEmpty && o.needsPieLevel && !o.dryRun && !o.syntaxOnly && o.mode == .link &&
+            !isPartialLink o && linkerQuery o then
+          if let some e := linkRefusal o true then
+            ref.modify fun t => { t with readsKnown := false }
+            die e
         let o ← if o.queries.isEmpty && o.needsPieLevel then
             try
               let (n, rs) ← pieLevelOf o

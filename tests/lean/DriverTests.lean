@@ -1190,6 +1190,12 @@ theorem pie_probes : True := by
     (some (#["-undef", "-D__pie__=2", "-D__PIE__=2", "-D__pic__=2", "-D__PIC__=2", "-U__PIE__", "-D__PIE__(x)=x"].flatMap
       (#["-Xpreprocessor", ·]) ++ #["-std=c17"])))
   run_tac (expectEq ((ok ["-c", "x.c"]).map (pieRefArgs · 0)) (some #["-Xpreprocessor", "-undef"]))
+  -- The first rule of a dependency file, not `-MP`'s phony ones, and a
+  -- dump's definitions one line each (#187's twenty-second review).
+  run_tac (expectEq (firstRule "x: /dev/null \\\n /i/stdc-predef.h\n\n/i/stdc-predef.h:\n")
+    "x: /dev/null \\\n /i/stdc-predef.h")
+  run_tac (expectEq (joinCommentLines "#define A 1/* x\r y\n z */ + 2\n#define B '\"'\n#define C \"/*\"\n")
+    "#define A 1/* x  y  z */ + 2\n#define B '\"'\n#define C \"/*\"\n")
   -- Compared without comments and runs of white space, literals kept
   -- (#187's twenty-first review).
   run_tac (expectEq ([" 1/**/", " a/* x */b", " a  \t b ", "(x) + 1", " (x) + 1", " \"a  /**/ b\"", " '/*'  x"].map dumpCanon)

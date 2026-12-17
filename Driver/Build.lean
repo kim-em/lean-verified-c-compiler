@@ -621,6 +621,23 @@ def probeEnv : Array (String × Option String) := CUnit.replayClearedEnv.toArray
 `__PIE__`, `__pic__`, `__PIC__` (`Frontend.pieMacros`). -/
 def pieMacroList : List String := ["__pie__", "__PIE__", "__pic__", "__PIC__"]
 
+/-- gcc's `-dM` dump with the line breaks inside its comments (kept by
+`-CC`; a carriage return too) made spaces, so that each definition is
+one line (#187's twenty-second review). A literal ends at its line's
+end. -/
+def joinCommentLines (s : String) : String := String.ofList (go 0 s.toList)
+where
+  /-- `st`: 0 in text, 1 in a comment, 2 in a string literal, 3 in a
+  character literal. -/
+  go : Nat → List Char → List Char
+  | _, [] => []
+  | 0, '/' :: '*' :: r => '/' :: '*' :: go 1 r
+  | 1, '*' :: '/' :: r => '*' :: '/' :: go 0 r
+  | 1, c :: r => (if c == '\n' || c == '\r' then ' ' else c) :: go 1 r
+  | 0, c :: r => c :: go (if c == '"' then 2 else if c == '\'' then 3 else 0) r
+  | st, '\\' :: d :: r => '\\' :: d :: go (if d == '\n' then 0 else st) r
+  | st, c :: r => c :: go (if c == '\n' || (st == 2 && c == '"') || (st == 3 && c == '\'') then 0 else st) r
+
 /-- **The definitions of the PIE macros in the host gcc's preprocessor**
 (`pieMacroList`, each the text after its name in gcc's dump: its
 parameters and replacement list, or a space and its replacement list;
@@ -646,11 +663,21 @@ def pieDump? (args : Array String) (predef : Bool) : IO (Except String (List (Op
   -- parameters, an object-like one after a space (#187's sixteenth to
   -- twentieth reviews).
   let val (m : String) : Option String :=
-    (out.stdout.splitOn "\n").findSome? fun l =>
+    ((joinCommentLines out.stdout).splitOn "\n").findSome? fun l =>
       (l.dropPrefix? s!"#define {m}").bind fun r =>
         let r := r.toString
         if r.isEmpty || r.startsWith " " || r.startsWith "(" then some r else none
   return .ok (pieMacroList.map val)
+
+/-- The first rule of a dependency file: its lines up to the first that
+does not end in a backslash. `-MP` adds a phony rule for each header
+after it, whose targets are no prerequisites (#187's twenty-second
+review). -/
+def firstRule (s : String) : String :=
+  let rec go : List String → List String
+    | [] => []
+    | l :: ls => if l.endsWith "\\" then l :: go ls else [l]
+  "\n".intercalate (go (s.splitOn "\n"))
 
 /-- A definition's text as `pieDump?` reads it, compared without its
 comments (kept by `-CC`) and with each run of white space one space,
@@ -2227,7 +2254,7 @@ def pieLevelOf (o : Options) : IO (Nat × List String) := do
           | .error e => readErr e
       if vs.map (·.map dumpCanon) != want.map (·.map dumpCanon) then die (pieSpecsMsg n vs)
       if ← System.FilePath.pathExists d then
-        reads := reads ++ (makePrereqs (← IO.FS.readFile d)).filter (· != "/dev/null")
+        reads := reads ++ (makePrereqs (firstRule (← IO.FS.readFile d))).filter (· != "/dev/null")
     -- Each must be a file: a name the dependency file cannot spell (a
     -- newline in a directory) is no read the build can protect (#187's
     -- twenty-first review), as for the alias scan (`inputReads`).
