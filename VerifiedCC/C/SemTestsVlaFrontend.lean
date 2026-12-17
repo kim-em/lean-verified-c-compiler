@@ -617,6 +617,34 @@ theorem frontend_tls_vm_static : True := by
     check (!(VerifiedCC.Frontend.Slice.check p).isEmpty) "the intake accepts it"
   trivial
 
+/-- Does the intake refuse `src` for a full expression with both an
+update of a pointer to a VLA and a call (`Slice.Stmt.vmRmwCall`)? -/
+def rmwCallRefused (src : String) : Except String Bool := do
+  let .ok p := parseWith {} src | .error "rejected"
+  pure ((VerifiedCC.Frontend.Slice.check p).any fun r =>
+    (r.message.splitOn "lets the call run between its load and store of p").length > 1)
+
+/-- `p++` on a pointer to a VLA in a full expression with a call, `(p++,
+0) + (put(&p), 0)`: the frontend's `p = p + 1` lets `put` run between the
+load and the store, an outcome C17 excludes (`p == a + 1` when `put`
+stores `a + 2`; 6.5.2.4p2, 6.5.2.2p10), so the intake refuses it for
+itself (docs/C-SEMANTICS.md, *Intake refusals for VLAs*). The common
+row loop, `for (int (*row)[n] = a; row < a + 3; row++)`, whose `row++`
+is a full expression of its own, is not refused by this rule, nor is
+`p++;` as a statement after a call in another one. -/
+theorem frontend_vm_rmw_call_refused : True := by
+  run_tac expectOk do
+    check (← rmwCallRefused
+      "void put(void *q); int f(int n) { int a[3][n]; int (*p)[n] = a; (void)((p++, 0) + (put(&p), 0)); return 0; }")
+      "the update with a call is not refused"
+    check (!(← rmwCallRefused
+      "int f(int n) { int a[3][n]; int s = 0; for (int (*row)[n] = a; row < a + 3; row++) s += (*row)[0]; return s; }"))
+      "the row loop is refused by the rule"
+    check (!(← rmwCallRefused
+      "int g(void); int f(int n) { int a[3][n]; int (*p)[n] = a; int k = g(); p++; return k; }"))
+      "a separate statement's call is counted"
+  trivial
+
 /-- The atomic `atomicRMW` node of `e`, at any depth of conversions. -/
 def findAtomicRMW (e : Ast.Expr) : Option (AtomicRMWOp × Ast.Expr) :=
   match (stripConv e).node with

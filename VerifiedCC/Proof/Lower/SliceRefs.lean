@@ -307,7 +307,7 @@ theorem function_rc (f : FunctionDecl) : RC (checkFunction f) (bodyRefs f) := by
   unfold checkFunction bodyRefs
   cases f.body with
   | none => exact RC.nil _
-  | some b => exact RC.skip (RC.skipR (RC.skip (stmt_rc _ _)))
+  | some b => exact RC.skip (RC.skipR (RC.skipR (RC.skip (stmt_rc _ _))))
 
 theorem dataItem_rc (d : DataItem) : RC (DataItem.refs d) (addrRefs d) := by
   cases d <;> first | exact RC.refer _ | exact RC.nil _

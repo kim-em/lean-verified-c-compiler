@@ -1362,7 +1362,7 @@ def checkStmt (loc : SrcPos) : Stmt → (floats : Bool := false) → Result
   | .break, _ | .continue, _ => ok
   -- Lifting this refusal: keep the dedicated refusals of the VLA cases
   -- the semantics makes more undefined than C17 (docs/C-SEMANTICS.md,
-  -- *Intake refusals for VLAs*: `vlaExitRetStmtExpr`, `vmRmwUnsafe`,
+  -- *Intake refusals for VLAs*: `vlaExitRetStmtExpr`, `vmRmwUnsafe`, `Stmt.vmRmwCall`,
   -- `vmPtrDiffFixed`, `vmAtomicPtrAdd`, and `compShallowOk`'s).
   | st@(.vlaExit ..), _ =>
     (if vlaExitRetStmtExpr st then
@@ -1470,6 +1470,125 @@ def checkGlobal (g : GlobalVar) (floats : Bool := false) : Result :=
         reject "slice.init" g.loc s!"the initialiser of {what} is outside the slice") ++
       i.flat.foldl (fun acc d => acc ++ DataItem.refs d) ok)
 
+mutual
+/-- Some node of the expression satisfies `f`, at any depth: in its
+operands, arguments, a compound literal's initialiser and the statements
+of a statement expression. -/
+def Expr.anyNode (f : ExprNode → Bool) : Ast.Expr → Bool
+  | .mk n _ _ _ => f n || ExprNode.anyKid f n
+
+def ExprNode.anyKid (f : ExprNode → Bool) : ExprNode → Bool
+  | .var _ | .intConst _ | .floatConst _ | .complexConst .. | .stringLit _ | .sizeofType ..
+  | .alignofType .. | .atomicFence _ | .atomicSignalFence _ => false
+  | .vlaSizeof _ e | .conv _ e _ _ | .unary _ _ e | .logNot e | .deref e _ | .addrOf e | .member e _ _
+  | .bitField e _ _ | .complexPart _ e | .incDec _ _ e _ _ _ | .ptrIncDec _ _ e _ | .vaArg e
+  | .atomicLoad e _ => Expr.anyNode f e
+  | .arith _ _ a b _ | .cmp _ _ a b _ | .ptrAdd a b _ _ | .ptrDiff a b _ | .logAnd a b | .logOr a b
+  | .comma a b | .assign a b | .compoundAssign _ _ a b _ _ _ _ | .ptrCompoundAssign a b _ _
+  | .intPtrAddAssign a b _ _ | .atomicStore a b _ | .atomicExchange a b _ | .atomicRMW _ a b _ _ =>
+      Expr.anyNode f a || Expr.anyNode f b
+  | .cond a b c | .vmPtrAdd a b c _ | .vmPtrDiff a b c | .atomicCompareExchange a b c _ _ _ =>
+      Expr.anyNode f a || Expr.anyNode f b || Expr.anyNode f c
+  | .call g args _ => Expr.anyNode f g || Expr.anyArgs f args
+  | .builtin _ args _ _ => Expr.anyArgs f args
+  | .compoundLit _ steps => Expr.anySteps f steps
+  | .stmtExpr _ body v => Stmt.anyArr f body || Expr.anyOpt f v
+
+def Expr.anyArgs (f : ExprNode → Bool) : Array Ast.Expr → Bool
+  | ⟨es⟩ => Expr.anyList f es
+
+def Expr.anyList (f : ExprNode → Bool) : List Ast.Expr → Bool
+  | [] => false
+  | e :: es => Expr.anyNode f e || Expr.anyList f es
+
+def Expr.anyOpt (f : ExprNode → Bool) : Option Ast.Expr → Bool
+  | none => false
+  | some e => Expr.anyNode f e
+
+def Expr.anySteps (f : ExprNode → Bool) : Array InitStep → Bool
+  | ⟨st⟩ => Expr.anyStepList f st
+
+def Expr.anyStepList (f : ExprNode → Bool) : List InitStep → Bool
+  | [] => false
+  | .store _ e :: st => Expr.anyNode f e || Expr.anyStepList f st
+  | _ :: st => Expr.anyStepList f st
+
+/-- Some expression of the statement, at any depth, has a node that
+satisfies `f`. -/
+def Stmt.anyNode (f : ExprNode → Bool) : Stmt → Bool
+  | .expr e => Expr.anyNode f e
+  | .init _ steps => Expr.anySteps f steps
+  | .block _ body => Stmt.anyArr f body
+  | .ite c t e => Expr.anyNode f c || Stmt.anyNode f t || Stmt.anyNode f e
+  | .while c b | .switch c b => Expr.anyNode f c || Stmt.anyNode f b
+  | .doWhile b c => Stmt.anyNode f b || Expr.anyNode f c
+  | .for c st b _ => Expr.anyOpt f c || Expr.anyOpt f st || Stmt.anyNode f b
+  | .case _ _ b | .default b | .label _ b => Stmt.anyNode f b
+  | .ret e => Expr.anyOpt f e
+  | .vlaBound _ e | .vlaAlloc _ e _ => Expr.anyNode f e
+  | .vlaExit _ j => Stmt.anyNode f j
+  | .asm _ outs ins => Expr.anyArgs f outs || Expr.anyArgs f ins
+  | .goto _ | .break | .continue | .null | .vlaFree _ | .vmDecl _ | .vmStatic .. | .pragma _ => false
+
+def Stmt.anyArr (f : ExprNode → Bool) : Array Stmt → Bool
+  | ⟨ss⟩ => Stmt.anyList f ss
+
+def Stmt.anyList (f : ExprNode → Bool) : List Stmt → Bool
+  | [] => false
+  | st :: ss => Stmt.anyNode f st || Stmt.anyList f ss
+end
+
+/-- The frontend's form of `p++`, `p--`, `p += e` or `p -= e` for a
+pointer `p` to a variable length array: an assignment of a `vmPtrAdd`
+(`ExprNode.vmRmwUnsafe`). -/
+def ExprNode.isVmRmw : ExprNode → Bool
+  | .assign _ (.mk (.vmPtrAdd ..) ..) => true
+  | _ => false
+
+def ExprNode.isCall : ExprNode → Bool
+  | .call .. => true
+  | _ => false
+
+/-- A full expression (C17 6.8p4) with both an update of a pointer to a
+variable length array in the frontend's `p = p + e` form and a call: the
+call can run between the inserted load of `p` and the store, where C17
+makes the update one evaluation, indeterminately sequenced with the call
+(6.5.2.4p2, 6.5.16.2p3, 6.5.2.2p10), so the semantics would admit an
+outcome C17 excludes (`(p++, 0) + (put(&p), 0)`, where `put` stores `a +
+2` to `p`, gives `p == a + 1` here). A statement expression's statements
+count with the full expression around them, and an initialiser's steps
+as one. -/
+def fullVmRmwCall (e : Ast.Expr) : Bool :=
+  Expr.anyNode ExprNode.isVmRmw e && Expr.anyNode ExprNode.isCall e
+
+mutual
+/-- The statement has a full expression of `fullVmRmwCall` (refused,
+`checkFunction`; lean-c-frontend#142). -/
+def Stmt.vmRmwCall : Stmt → Bool
+  | .expr e => fullVmRmwCall e
+  | .init _ steps => Expr.anySteps ExprNode.isVmRmw steps && Expr.anySteps ExprNode.isCall steps
+  | .block _ body => Stmt.vmRmwCallArr body
+  | .ite c t e => fullVmRmwCall c || Stmt.vmRmwCall t || Stmt.vmRmwCall e
+  | .while c b | .switch c b => fullVmRmwCall c || Stmt.vmRmwCall b
+  | .doWhile b c => Stmt.vmRmwCall b || fullVmRmwCall c
+  | .for c st b _ => (c.map fullVmRmwCall).getD false || (st.map fullVmRmwCall).getD false || Stmt.vmRmwCall b
+  | .case _ _ b | .default b | .label _ b => Stmt.vmRmwCall b
+  | .ret e => (e.map fullVmRmwCall).getD false
+  | .vlaBound _ e | .vlaAlloc _ e _ => fullVmRmwCall e
+  | .vlaExit _ j => Stmt.vmRmwCall j
+  | .asm _ outs ins =>
+    (Expr.anyArgs ExprNode.isVmRmw outs || Expr.anyArgs ExprNode.isVmRmw ins) &&
+      (Expr.anyArgs ExprNode.isCall outs || Expr.anyArgs ExprNode.isCall ins)
+  | .goto _ | .break | .continue | .null | .vlaFree _ | .vmDecl _ | .vmStatic .. | .pragma _ => false
+
+def Stmt.vmRmwCallArr : Array Stmt → Bool
+  | ⟨ss⟩ => Stmt.vmRmwCallList ss
+
+def Stmt.vmRmwCallList : List Stmt → Bool
+  | [] => false
+  | st :: ss => Stmt.vmRmwCall st || Stmt.vmRmwCallList ss
+end
+
 /-- The frontend's temporary for the shared value of a GNU range
 designator (`[lo ... hi] = x` with side effects in `x`, `docs/AST.md` of
 lean-c-frontend, *Initialisers*): an unnamed automatic object (no source
@@ -1536,7 +1655,11 @@ def checkFunction (f : FunctionDecl) (floats : Bool := false) : Result :=
     checkStmt f.loc b.body floats ++
     checkGotos f.loc (b.locals.toList.filterMap fun v => match v.type.ty with
       | .array .. | .composite .. => some v.name
-      | _ => none) b.body
+      | _ => none) b.body ++
+    (if Stmt.vmRmwCall b.body then
+      reject "slice.vla" f.loc
+        s!"{what} has a full expression with both '++', '--', '+=' or '-=' of a pointer to a variable length array and a call: the frontend's form 'p = p + e' lets the call run between its load and store of p (lean-c-frontend#142)"
+     else ok)
 
 /-- A function with internal linkage that the unit declares, does not
 define (`static int f(void);` and no definition) and uses (`used`, the

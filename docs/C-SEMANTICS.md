@@ -3302,7 +3302,7 @@ refusing such programs, as it refuses all VLAs.
 ### Intake refusals for VLAs
 
 Each case below is one where the semantics, or the frontend's form of the
-program, is more undefined than C17 (or, for the fixed-stride
+program, is more undefined than C17 or admits an outcome C17 excludes (or, for the fixed-stride
 subtraction, does not check what C17 asks), and each has an intake
 refusal of its own, so that lifting the blanket `slice.vla` refusal
 cannot expose it. Each refusal has a test and a mutant
@@ -3310,8 +3310,8 @@ cannot expose it. Each refusal has a test and a mutant
 
 **Lifting `slice.vla`.** The PR that admits VLAs into the slice must
 keep every refusal in this list, or fix its cause and drop the refusal
-with its entry here: all VLA more-UB cases have dedicated refusals,
-`ExprNode.vmRmwUnsafe`, `vlaExitRetStmtExpr`, `ExprNode.vmPtrDiffFixed`
+with its entry here: all VLA more-UB and extra-outcome cases have dedicated refusals,
+`ExprNode.vmRmwUnsafe`, `Stmt.vmRmwCall`, `vlaExitRetStmtExpr`, `ExprNode.vmPtrDiffFixed`
 and `ExprNode.vmAtomicPtrAdd` (`Frontend/Slice.lean`), the packed and
 flexible-member refusals of `Slice.compShallowOk`, and the `void`
 statement-expression refusal below. `Frontend/Slice.lean`'s `slice.vla`
@@ -3344,6 +3344,26 @@ rule points here.
   [#142](https://github.com/kim-em/lean-c-frontend/issues/142)) lifts
   the refusal. Like every VLA construct, all of these are also refused
   as `slice.vla` already.
+* **VLA pointer updates in a full expression with a call**
+  (`Stmt.vmRmwCall`, `fullVmRmwCall`, in `Slice.checkFunction`;
+  `frontend_vm_rmw_call_refused`, mutant `vla-rmw-call-refused`).
+  `p++`, `p--`, `p += n` and `p -= n` on a pointer to a VLA are, from
+  the frontend, an assignment of a `vmPtrAdd` to `p`: a load, the
+  addition and a store, with a call able to run between the load and the
+  store. C17 makes each one evaluation with respect to an
+  indeterminately sequenced call (6.5.2.4p2, 6.5.16.2p3, 6.5.2.2p10), so
+  the semantics would admit an outcome C17 excludes: in `(p++, 0) +
+  (put(&p), 0)`, where `put` stores `a + 2` to `p` that pointed to
+  `a[0]`, it admits `p == a + 1` besides C's `a + 2` and `a + 3`. The
+  intake refuses every full expression (C17 6.8p4) that has both such an
+  update and a call, counting a statement expression's statements with
+  the full expression around them and an initialiser's steps as one.
+  The common row loop, `for (int (*row)[n] = a; row < a + 3; row++)`,
+  whose `row++` is a full expression of its own, is not refused by this
+  rule (the same test). The frontend's dedicated update node
+  (lean-c-frontend
+  [#142](https://github.com/kim-em/lean-c-frontend/issues/142)) lifts
+  the refusal.
 * **A fixed-stride pointer subtraction with a variably modified pointee**
   (`ExprNode.vmPtrDiffFixed`; `vm_ptr_diff_fixed_rejected`, mutants
   `vla-ptrdiff-fixed-refused`, `vla-vmtype-pointer`): `p - q` for `Row
@@ -8778,25 +8798,9 @@ checked for compatibility (*Type compatibility*).
   the dimensions of one declarator above: a model choice, against
   PLAN.md's policy of keeping C's nondeterminism, until the synthesised
   statement expressions are told apart (lean-c-frontend
-  [#161](https://github.com/kim-em/lean-c-frontend/issues/161)). `p++`, `p--`, `p += n` and `p -= n` on a pointer
-  to a VLA are, from the frontend, an assignment of a `vmPtrAdd` to `p`:
-  a load, the addition and a store, with a call able to run between the
-  load and the store. C17 makes each one evaluation with respect to an
-  indeterminately sequenced call (6.5.2.4p2, 6.5.16.2p3, 6.5.2.2p10),
-  so here the semantics admits an extra outcome, that is, it is LESS
-  defined than C: in `(p++, 0) + (put(&p),
-  0)`, where `put` stores `a + 2` to `p` that pointed to `a[0]`, it
-  admits `p == a + 1` besides C's `a + 2` and `a + 3`. That is an extra
-  outcome of a defined program, not undefined behaviour: the semantics
-  has one more behaviour than C, so a compiled program refining it could
-  produce `a + 1`, which C forbids. (With an index that may have a side
-  effect the same lowering would be undefined where C17 is defined; that
-  form is refused, *Intake refusals for VLAs*.) The fix needs a
-  dedicated frontend node (lean-c-frontend issue
-  [#142](https://github.com/kim-em/lean-c-frontend/issues/142)). The
-  compiler's intake refuses VLAs (*Restrictions of the supported domain*), so no compiled
-  program is affected (with an `_Atomic` pointer, see *Intake refusals
-  for VLAs*). A
+  [#161](https://github.com/kim-em/lean-c-frontend/issues/161)). `p++`, `p--`, `p += n` and `p -= n` on a pointer to a VLA in a full
+  expression with a call, and with an `_Atomic` pointer, are refused
+  (*Intake refusals for VLAs*). A
   `goto` out of a statement expression in an `asm` operand, from a VLA's
   scope (`{ int a[n]; asm volatile("" : : "r" (({ goto out; 0; }))); }
   out: ;`), gets no `vlaExit` from the frontend, which places them in
