@@ -555,8 +555,11 @@ nothing measurable: the allocator coalesces them.
 Zeroing only the temporaries live at the entry (`Cfg.liveIn` of the
 entry block, the least solution) removes almost all of the entry
 block's zeroing moves, those SSA construction added and those before
-it: a C function writes its locals before reading them, so few are
-live at its entry. Later commits of the PR change only documentation,
+it. These moves set `Cfg` temporaries, which the compiler generates, not
+C objects (whose initialization, explicit or the zero of 6.7.9p10, is
+lowering's and unchanged). In the measured corpus almost every
+temporary is defined on every path before its first use, so few are
+live at the entry. Later commits of the PR change only documentation,
 docstrings and tests, not the code `lean-cc` emits. The host was
 heavily loaded during both runs (load average about 190 to 340 on 192
 cores), so the compile times are less precise than the sizes.

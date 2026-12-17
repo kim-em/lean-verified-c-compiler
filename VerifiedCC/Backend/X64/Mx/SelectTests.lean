@@ -40,7 +40,8 @@ function.
   (`Res.wrong`), not stuck.
 * Entry zeroing (SSA.md 5.4), `#guard`s on `zeroTemps`: `setF`,
   `x := 1; return x`, zeroes no register (with an over-approximation of
-  liveness, `x` would be defined twice); `undefF`, returning a temporary
+  liveness, `x` would be defined twice); `incrF`, `t0 := t0 + 1; return
+  t0` (not SSA), zeroes `t0`, which its definition reads first; `undefF`, returning a temporary
   it never defines, zeroes exactly that one; `edgeF`, whose successor
   block reads an undefined temporary and its own parameter (passed by
   the edge), zeroes only the undefined one (liveness through the edge,
@@ -148,6 +149,18 @@ def setF : Cfg.Func :=
     blocks := [(0, setB)] }
 
 #guard zeroTemps setF = []
+
+/-- `t0 := t0 + 1; return t0`: the instruction reads `t0` before it
+writes it, so `t0` is live at the entry. -/
+def incrB : Cfg.Block :=
+  { params := [], body := [.op (.set (ti 0) (.bin .add (.temp (ti 0)) (.const 1)))],
+    term := .ret (some ⟨.cint, .temp (ti 0)⟩) }
+
+def incrF : Cfg.Func :=
+  { name := { name := "i" }, sig := { params := [], ret := some .cint }, slots := [], params := [], entry := 0,
+    blocks := [(0, incrB)] }
+
+#guard zeroTemps incrF = [.mov .b32 (tempReg (ti 0)) (.imm 0)]
 
 /-- A function returning a temporary it never defines: the flat
 semantics gives it the activation's initial zero. -/
