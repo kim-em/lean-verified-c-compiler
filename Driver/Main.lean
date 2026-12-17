@@ -107,6 +107,8 @@ structure Compiled where
   asm : String := ""
   /-- The profile it was compiled under (`Codegen.profile`). -/
   profile : VerifiedCC.C.Profile := VerifiedCC.C.Profile.base
+  /-- The code model it was compiled for (`CUnit.codeModelOf`). -/
+  codeModel : VerifiedAsm.CodeModel
 
 /-- Compile one compilable input to assembly text. `fo` are the
 frontend's options for C inputs, or the reason they cannot be had (an
@@ -133,13 +135,14 @@ def compileToAsm (ref : IO.Ref Timing) (units : IO.Ref (Array Compiled)) (o : Op
     let tag := CUnit.uniqueTag ((← units.get).toList.map (·.obj.tag)) (← CUnit.canonical i.path)
     -- The object and its printed text, from one pure function
     -- (`CUnit.emitText`, `emitText_eq`): compiled and printed together.
-    match ← timed ref s!"compileUnit:{i.path}" (IO.lazyPure fun _ => CUnit.emitText i.path tag settings.profile (CUnit.codeModelOf o.pieLevel) p) with
+    let cm := CUnit.codeModelOf o.pieLevel
+    match ← timed ref s!"compileUnit:{i.path}" (IO.lazyPure fun _ => CUnit.emitText i.path tag settings.profile cm p) with
     | .ok (obj, asm) =>
       let r := (← CUnit.recordOf i.path o tag asm).encode
       -- The intake and the assembly are kept only for an AST record.
       let rec_ := o.astRecord.isSome
       units.modify (·.push { path := i.path, prog := p, obj, record := r, intake := if rec_ then some ik else none,
-                             asm := if rec_ then asm else "", profile := settings.profile })
+                             asm := if rec_ then asm else "", profile := settings.profile, codeModel := cm })
       return asm ++ UnitRecord.noteAsm r
     | .error e => die e
   | .cpp_output =>
@@ -387,7 +390,7 @@ def writeAstRecord (o : Options) (f : String) (us : Array Compiled) : IO Unit :=
   let exe ← AstRecord.executableSha256
   let src : AstRecord.Source := {
     version := versionString, executableSha256 := exe, intake := ik,
-    unitDocument := doc, opts := { unitTag := u.obj.tag, profile := u.profile, codeModel := CUnit.codeModelOf o.pieLevel },
+    unitDocument := doc, opts := { unitTag := u.obj.tag, profile := u.profile, codeModel := u.codeModel },
     tagPath := note.canonical, codegen := o.codegen, pieLevel := o.pieLevel,
     object := bytes, asm := u.asm, note }
   let text ← match AstRecord.encode src with
@@ -723,7 +726,7 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
             -- definition removed since) would be taken for foreign code.
             unless same do
               die (CUnit.staleMessage out d)
-            replayed := replayed.push { path := d.path, prog := p, obj, record := r }
+            replayed := replayed.push { path := d.path, prog := p, obj, record := r, codeModel := CUnit.codeModelOf d.pie }
         let us := here ++ replayed.toList
         -- The freestanding startup calls `main` with no arguments: only
         -- `int main(void)` of a checked unit (PR 21's fifth review), decided

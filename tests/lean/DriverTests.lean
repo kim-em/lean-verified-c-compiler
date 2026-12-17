@@ -3307,6 +3307,8 @@ def recSource (cm : VerifiedAsm.CodeModel) (pie : Nat) : Option Driver.AstRecord
   | some (.error e) => e == "the unit's code model is not the one of its PIE level" | _ => false)
 #guard (match (recSource .pic 2).map Driver.AstRecord.encode with
   | some (.error e) => e == "the unit's code model is not the one of its PIE level" | _ => false)
+#guard (match (recSource .pie 3).map Driver.AstRecord.encode with
+  | some (.error e) => e == "the PIE level is not 0, 1 or 2" | _ => false)
 -- and a unit record of another PIE level.
 #guard (match (recSource .pie 2).map (fun s => Driver.AstRecord.encode { s with note := { s.note with pie := 1 } }) with
   | some (.error e) => e == "the unit record's PIE level is not the compile's" | _ => false)

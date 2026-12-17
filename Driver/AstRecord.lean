@@ -140,6 +140,8 @@ def toJson (s : Source) : Except String Json := do
   -- The record names the code model by the PIE level (`identity`).
   unless s.opts.codeModel == CUnit.codeModelOf s.pieLevel do
     throw "the unit's code model is not the one of its PIE level"
+  unless s.pieLevel ≤ 2 do
+    throw "the PIE level is not 0, 1 or 2"
   unless s.note.pie == s.pieLevel do
     throw "the unit record's PIE level is not the compile's"
   let elaborated ← (Ast.JsonCodec.encodeChecked s.intake.elaborated).mapError

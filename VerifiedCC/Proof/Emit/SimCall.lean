@@ -878,7 +878,8 @@ theorem callLabel_foreign {E : ECtx} {u : Nat} {f : SymRef} (h : Mx.findDirect E
 placed direct call of an external function that no unit defines is
 `call f.name`, `ExtIntercepted.direct` gives `f.name` the source call's ABI
 signature and an address `pc`, and when the return slot is readable and
-writable the call pushes the return address and jumps to `pc` (`JumpWp`). -/
+writable the instruction, at its placed address, pushes the return
+address and jumps to `pc` (`JumpWp`). -/
 theorem importCall_wp {E : ECtx} (hX : ExtIntercepted E) {t : MachineState} {ctl : List Open.Ctl}
     {u : Nat} {f : SymRef} {args : List Mx.Arg} {ret : Option (Bits × Option Mx.VReg)} {jc : Nat}
     {old : List (BitVec 8)}
@@ -906,14 +907,16 @@ theorem importCall_wp {E : ECtx} (hX : ExtIntercepted E) {t : MachineState} {ctl
   rw [← e, ← Kraken.Labels.label!_of_label? haddr]
   exact jumpWp_callRel hex hold hW rfl
 
-/-- **An import call's lowering.** A placed direct call of an external
-function that no unit defines is `call f.name`; under `ExtIntercepted`,
-`I.ext f.name = some sig` (the source call's ABI signature) and
-`Image.addr f.name = some pc`; and when the return slot is readable and
-writable the call's step pushes the return address and lands at `pc`.
+/-- **An import call's lowering.** A placed and runnable direct call of
+an external function that no unit defines is `call f.name`; under
+`ExtIntercepted`, `I.ext f.name = some sig` (the source call's ABI
+signature) and `Image.addr f.name = some pc`; and with the machine at the
+call and its return slot readable and writable, the call's step pushes
+the return address and lands at `pc`.
 The step that follows, `Open`'s `extCall`, is `ev_extAt`'s, under its own
-premises. For a dynamic import, that `Image.addr f.name` is its PLT entry
-is the image model's fact (`Elf.File.pltSymbols`), not this theorem's. -/
+premises. For a checked ELF image that gives the import a PLT symbol,
+that `Image.addr f.name` is its PLT entry is the image model's fact
+(`Elf.File.pltSymbols`), not this theorem's. -/
 theorem importCall_lowering {E : ECtx} (hP : Placed E) (hX : ExtIntercepted E) {t : MachineState}
     {ctl : List Open.Ctl} {h : Open.Heap} {u : Nat} {f : SymRef} {args : List Mx.Arg}
     {ret : Option (Bits × Option Mx.VReg)} {jc : Nat} {old : List (BitVec 8)}
