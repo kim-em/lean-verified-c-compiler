@@ -555,8 +555,10 @@ change to the documentation.
    - **Concurrency:** for data-race-free programs using the supported
      atomics, the compiled program refines the source under two
      semantics. The source side is a precise C11-fragment memory model:
-     sequentially consistent, release and acquire orders, fences, RMW
-     operations and compare-exchange. The target side is a shared-memory
+     sequentially consistent, release, acquire and relaxed orders (the
+     pinned `lean.h` uses `memory_order_relaxed` in `lean_inc_ref_n`),
+     fences, RMW operations, acquire-release RMWs included, and
+     compare-exchange. The target side is a shared-memory
      x86-TSO semantics for Kraken, built on the Kraken fork. The proof must cover:
      - the supported orders, fences and RMWs, and their widths and
        alignment;
@@ -1019,7 +1021,7 @@ requests.
 | `lean-verified-c-compiler` 6 (PIE, PIC) | `lean-verified-asm` 4 and 6 |
 | `lean-verified-c-compiler` 9 (VLAs, TLS, atomics, inline asm) | `lean-c-frontend` 9, 10 and 13, and `lean-verified-asm` 10 and 11 |
 | `lean-verified-c-compiler` 14, first exit (the C-level part) | nothing from another repository; obtaining occurrence roles from preprocessed source, and exercising occurrence-aware intake on mixed-role headers, wait on `lean-c-frontend` 16's occurrence list and per-definition origins |
-| `lean-verified-c-compiler` 14, the rest | `lean-c-frontend` 16; for the emitted-C exit (and milestone 12's bootstrap), also the frontend's elaboration of GNU static flexible-array initialisers, landed and pinned |
+| `lean-verified-c-compiler` 14, the rest | `lean-c-frontend` 16 (published on v4.38.0-rc1, which this repository moves to in #253); for the emitted-C exit (and milestone 12's bootstrap), also the frontend's elaboration of GNU static flexible-array initialisers, landed and pinned |
 
 `lean-verified-c-compiler` milestone 1 unblocks `lean-verified-asm`'s
 integration gate, so it goes first. End-to-end tests of
@@ -1148,11 +1150,19 @@ Csmith seeds with zero disagreements.
     statement, the concurrent counterpart of `CallInTotal`, which tells
     an invocation's own outcome from another thread ending the process
     (a `[from lean-ffi-proofs]` request; its image transport stays with
-    the concurrent per-call corollary). Its environment interface exposes ordered foreign
-    loads, stores and read-modify-writes to source contracts, so a
-    contract can state the acquire-release final drop of a separately
-    built runtime (a `[from verified_extern]` and `[from
-    lean-ffi-proofs]` request).
+    the concurrent per-call corollary). Its safety part is unconditional
+    on progress; its totality part needs scheduling progress for the
+    invocation's thread (another thread can otherwise run forever) as
+    well as the environment's progress. Its environment interface exposes ordered foreign
+    loads, stores and read-modify-writes (relaxed and acquire-release
+    included) to source contracts, so a contract can state the
+    acquire-release final drop of a separately built runtime (a `[from
+    verified_extern]` and `[from lean-ffi-proofs]` request). Those
+    contracts must also relate the ordered operation to the shared heap
+    before and after the response, so the combination of these
+    thread-aware operations with milestone 14's C-level memory views is a
+    source-side prerequisite of the downstream concurrent proofs, which
+    does not wait for `toImage`.
 11. **Hardening and debug information:** the hardening options with their
     guarantees, DWARF variable locations with their validator, and
     reproducibility.
@@ -1227,12 +1237,17 @@ frontend, report it to `lean-c-frontend` as an issue.
       units make to an allocator function, which `toImage` preserves;
       automatic objects, which the semantics allocates on block entry and
       the compiler may eliminate, are not allocator actions and are not
-      observed; a temporary a foreign call allocates and frees
-      internally is not counted, so `reuses` draws evidence from absence
-      in the trace only for those actions; a binding that claims `reuses`
-      (no allocation) also needs every reachable foreign contract to
-      report its transient allocations or to rule them out, a premise of
-      that claim and not of the scalar first exit. Also part of it is
+      observed; an allocation a foreign call makes without sharing it
+      (a transient temporary, or a block kept in a private cache) is not
+      counted, nor is a call to an allocator defined in a linked unit
+      (calls between linked units are not trace events, and inlining can
+      remove them), so `reuses` draws evidence from absence in the trace
+      only for those actions; a binding that claims `reuses` (no
+      allocation) also needs every reachable foreign contract to report
+      every such otherwise unobserved allocation or to rule it out, and
+      the allocators it relies on to be outside the linked units (or
+      separate evidence for them), premises of that claim and not of the
+      scalar first exit. Also part of it is
       occurrence-aware slice intake: `Slice.intake` taking the
       occurrence-keyed `systemFiles` (*Compiling a frozen AST*), since the
       current slice classifies by file path and a header included as both
