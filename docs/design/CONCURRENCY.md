@@ -1217,7 +1217,7 @@ environment, during the call, start a new thread whose first action, for a compi
   foreign `main` can call an exported function, and startup code can
   call a compiled callback before `main` (a thread-ending call on the
   initial thread from such a callback, before the hosted `main` is
-  entered, is `wrong`: C17 runs no code before `main`, 5.1.2.2.1, and the
+  entered, is charged by the origin of the code that issues it, `wrong` for a unit's and `envBad` for foreign code's: C17 runs no code before `main`, 5.1.2.2.1, and the
   pinned runtime has not yet installed the thread's termination context). So the startup contract
   (`__libc_start_main`'s) makes a call-in to the unit symbol `main` on
   the initial thread, that call-in is marked in the thread's state on
@@ -1411,7 +1411,7 @@ that the function's description requires to be valid (7.1.4p1) is
 checked at call entry **by the machine, not by `Contract.pre`** (so
 `PreLocal`, 4.1, holds): the check reads the machine's allocation
 state, performs no memory access and records no race unless the path
-taken accesses the object; the allocator ledger's validity checks
+taken accesses the object (a check, the external ABI conversion's included, that fails on a block ended unordered with the call is 3.3's lifetime-only record, and the ledger's rule below is that rule); the allocator ledger's validity checks
 (`free`, `realloc`) are placed the same way. It applies whether or not
 the path taken accesses the argument (a null
 `thr` passed to `thrd_create` on its early-failure path), per argument, except where a null is allowed
@@ -1717,7 +1717,7 @@ dispatch: PR C4c):
   ordinary accesses after), with origin `prog` like the call's other
   accesses; a race with a compiled peer's unordered access of a published `errno`
   is the program's, and one with a foreign peer's access on its own account takes 3.3's attribution, as with any library call that may set `errno`.
-  Since the restore follows the release, the allocator edge does not order it before a later allocation's accesses, where C17 orders the whole call (7.22.3p2); likewise, a failed `mremap` or arena attempt in `malloc`, `calloc`, `realloc` or `aligned_alloc` can write `errno` before a successful retry's acquire, so the edge from the storage's earlier deallocation does not order that write. *Less defined than C17 (7.22.3p2): blocking* #428 (`docs/C-SEMANTICS.md`'s less-defined table).
+  Since the restore follows the release, the allocator edge does not order it before a later allocation's accesses, where C17 orders the whole call (7.22.3p2); likewise, any `errno` write a successful `malloc`, `calloc`, `realloc` or `aligned_alloc` makes before its acquire (a failed `mremap`, arena or cache-setup attempt, `tcache_init` included) is not ordered by the edge from the storage's earlier deallocation. *Less defined than C17 (7.22.3p2): blocking* #428 (`docs/C-SEMANTICS.md`'s less-defined table).
   Tests: deferred to PR C4c.
 
   **`realloc` keeps the old contents** (7.22.3.5p2: "the contents of the
@@ -1862,7 +1862,7 @@ thread is started". So:
   of the linked units (and each thread-local symbol of the environment
   that a unit declares) to a block. The startup memory has the instances
   for the initial thread. `EnvOp.spawn t base` allocates fresh blocks
-  for `t`, **sharing those of exported symbols** at once, at their known
+  for `t`, **sharing those of exported symbols, and of environment-defined ones a unit declares,** at once, at their known
   addresses `base + off` (6.2's template), as the initial
   thread's are (a separately compiled component can name an exported
   `_Thread_local` symbol and reach the new thread's instance with no
@@ -2180,7 +2180,7 @@ sees the events of the acting thread only, projected to the sequential
 `Event`s (the call metadata's thread and concurrency fields dropped,
 and every concurrent-only operation removed from each earlier event's
 operation list, so an event a C4c contract produced, `tlsShare` and all,
-projects to the sequential event of its remaining operations (an `envStep` left with none is dropped; a call or return event keeps its place, its value included, with an empty list; a call with no symbol, 6.2's address-matched foreign call, is dropped with its return and their operations, whose effects stay in the concurrent history), and
+projects to the sequential event of its remaining operations (an `envStep` left with none is dropped; a call or return event keeps its place, its value included, with an empty list; a call with no symbol, 6.2's address-matched foreign call, is dropped with its return, every `envStep` made while it is pending, and their operations, whose effects stay in the concurrent history), and
 every standalone concurrent event, `threadEnd` among them (a `spawn` is
 an operation, removed from its carrier above), and every top-level
 `envStep` with no pending call (a foreign `main`'s `exitEnter`, or its
@@ -4957,7 +4957,7 @@ execution only under these hypotheses, each stated in 3.1:
   (a non-self `thrd_join` of a thread another join is waiting on, and a
   call on a mutex or condition variable whose bytes the program
   overwrote while live, or a pending call's later phase on it, or one on
-  a byte copy of one before an initialisation, #414; a race on a published `errno` slot with the late restore of `free` or `realloc(p, 0)`, or with a retried allocation's early `errno` write, that the allocator edge would order, #428),
+  a byte copy of one before an initialisation, #414; a race on a published `errno` slot with the late restore of `free` or `realloc(p, 0)`, or with any `errno` write a successful allocation makes before its acquire, that the allocator edge would order, #428),
   where C17 may define what the model makes `wrong`, or forbid a value the model lets an atomic read return;
 - no atomic history action in it, a foreign contract's included, has a
   span that is not exactly one C17 atomic object (a one-byte `__atomic_test_and_set_4` on an `_Atomic unsigned int` included; 5.1.2.4p7, p23, 6.5p6–7; 3.1);
@@ -4968,7 +4968,7 @@ execution only under these hypotheses, each stated in 3.1:
   since a finite prefix can take a reset and stop before the next call.
   Tests: deferred to PR C6.
 - it has **no successful `aligned_alloc` with an unsupported
-  alignment** (2.2): C17 requires such a call to return null
+  alignment** (2.2), counted from the call's first allocation effect (the block's creation or its acquire), so a prefix that stops while the call is pending is excluded too: C17 requires such a call to return null
   (7.22.3.1p2), so the block, its accesses and the allocator state it
   changes have no C17 counterpart (an in-place shrink of the result and
   a tail allocation can lose a 7.22.3p2 edge without accessing it). Tests: deferred to PR C6.
@@ -5673,7 +5673,7 @@ the pinned runtime, writes the contract and adds the regression.
   (decision 72; `docs/C-SEMANTICS.md`'s less-defined table): a join
   contract that defines a non-self `thrd_join` of a thread another join is
   waiting on (2.2); one that defines a call on a mutex or condition
-  variable whose bytes the program overwrote while live, a pending call's later phase on it, and a call on a byte copy of one (#414, 2.2); the `errno` restore of `free` and `realloc(p, 0)` ordered before a later allocation, and a retried allocation's early `errno` write after its acquire (#428, 2.2); a source model that keeps the automatic objects still
+  variable whose bytes the program overwrote while live, a pending call's later phase on it, and a call on a byte copy of one (#414, 2.2); the `errno` restore of `free` and `realloc(p, 0)` ordered before a later allocation, and any `errno` write a successful allocation makes before its acquire (#428, 2.2); a source model that keeps the automatic objects still
   live when a thread-ending call (`thrd_exit` or a foreign one) begins live until its
   thread terminates (1.2.21). Each lifts its restriction and its 6.2
   exclusion; an intake refusal in its place would discharge the
@@ -5832,3 +5832,8 @@ wording is a line here; the implementing PR settles it in Lean.
 - Round 142, part 2 P3 #2: 2.3's private-read regression uses a model fixture with a private `tlsPriv` read and no later write before sharing, and asserts the read–write pair.
 - Round 142, part 2 P3 #3: C6's stdio census includes diagnostics outside `<stdio.h>` (POSIX `getopt` with `opterr` set), refused by 2.6's principle, with a test.
 - Round 142, part 2 P3 #6: `docs/SOURCES.md`'s destructor-pass entry gives the normal-return route (`start_thread`, `0x8b169`) and the `pthread_exit` forced-unwind route separately.
+- Round 143, part 2 #5: 2.6's grouped-helper cut cites TRUST's one termination premise (a peer's `abort`, a trap or a final `exit`, not only `_Exit`).
+- Round 143, part 2 #6: 2.6's fetch-and-modify return value cites 7.17.7.5p4 with p3.
+- Round 143, part 2 #7: 6.1's last-thread TLS example states that refinement constrains the trace up to the `wrong` step only.
+- Round 143, part 2 #8: 6.2's direct-only dispatch sentence names the atomic entry points; 2.2's named-contract dispatch covers admitted indirect calls to the C11 functions.
+- Round 143, part 2 #9: §9's C4c row points to 2.1's full termination contract set (TSS destructors, exit handlers).
