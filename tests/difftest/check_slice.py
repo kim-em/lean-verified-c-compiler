@@ -229,7 +229,10 @@ def char_decl(toks, d, starts=None, block=None):
     k, depth, colons = d - 1, 0, 0
     while k >= 0:
         v = toks[k][2]
-        if v == "," and depth == 0 and k in starts:
+        # A cached comma's declaration start holds here only when no
+        # `:` of this scan is pending (`char x = c ? 0, a[1] : 1, s[] =
+        # "a";`: the comma in `? 0, a[1] :` is an operator, ours is not).
+        if v == "," and depth == 0 and colons == 0 and k in starts:
             k = starts[k]
             break
         if v in (")", "]"):
@@ -487,7 +490,13 @@ def array_declarator(toks, i, starts, block):
     declarators (`decl_comma`). After an operand (`2 * a[i]`, `g(1,
     a[i])`, `x = (a)[i]`) it is a subscript."""
     p = i - 1
-    while p >= 0 and toks[p][2] == ")":
+    # Over earlier suffixes and closing parentheses: `(*p[2])[n]`.
+    while p >= 0 and toks[p][2] in (")", "]"):
+        if toks[p][2] == "]":
+            n = 1
+            while p > 0 and n:
+                p -= 1
+                n += {"]": 1, "[": -1}.get(toks[p][2], 0)
         p -= 1
     if p < 1 or not is_name(toks[p]):
         return False
@@ -497,23 +506,47 @@ def array_declarator(toks, i, starts, block):
     return p >= 0 and (toks[p][2] in DECL_KEYWORDS or toks[p][2] == "," and decl_comma(toks, p, starts, block))
 
 
+def skip_group(toks, k):
+    """The index after the bracketed group opening at `k`."""
+    n = 0
+    while k < len(toks):
+        n += {"(": 1, "[": 1, "{": 1, ")": -1, "]": -1, "}": -1}.get(toks[k][2], 0)
+        k += 1
+        if n == 0:
+            break
+    return k
+
+
+def skip_unary(toks, k):
+    """The index after the unary expression starting at `k`: prefix
+    operators, then a name, a constant or a parenthesised group, then
+    postfix subscripts, calls, `++` and `--`."""
+    while k < len(toks) and toks[k][2] in ("*", "&", "-", "+", "!", "~", "++", "--", "sizeof"):
+        k += 1
+    if k < len(toks) and toks[k][2] == "(":
+        k = skip_group(toks, k)
+    else:
+        k += 1
+    while k < len(toks) and toks[k][2] in ("[", "(", "++", "--"):
+        k = skip_group(toks, k) if toks[k][2] in ("[", "(") else k + 1
+    return k
+
+
 def vla_bound(toks, i):
     """Whether the bound of the `[` at `i` names a variable, making a
     variable-length array (profile.vla): `char a[n]`, `int f(int n, int
     a[n])`. A name under `sizeof` (`char a[sizeof b]`, `int a[sizeof(x)]`)
     is allowed; any other name is taken as a variable, conservatively."""
+    if i + 2 < len(toks) and toks[i + 1][2] == "*" and toks[i + 2][2] == "]":
+        # `[*]`: a variable-length array of unspecified size (6.7.6.2p4).
+        return True
     k, n = i + 1, 1
     while k < len(toks):
         v = toks[k][2]
         if v == "sizeof":
-            # Its operand, `sizeof x` or `sizeof(x)`, is not evaluated.
-            k += 1
-            if k < len(toks) and toks[k][2] == "(":
-                p = 1
-                while p and k + 1 < len(toks):
-                    k += 1
-                    p += {"(": 1, ")": -1}.get(toks[k][2], 0)
-            k += 1
+            # Its operand (`sizeof x`, `sizeof(x)`, `sizeof *p`, `sizeof
+            # b[i]`) is not evaluated.
+            k = skip_unary(toks, k + 1)
             continue
         n += {"[": 1, "]": -1}.get(v, 0)
         if n == 0:
@@ -684,7 +717,7 @@ def check(text, allow=()):
                 # constant makes a variable-length array type
                 # (`sizeof(char[n])`, profile.vla) or an incomplete one
                 # (`sizeof(char[])`), both refused.
-                vla = False
+                vla = empty = False
                 grouped = False
                 while any(b in names for b in base) and j < len(toks) and (
                         toks[j][2] in ("*", "(") + quals or toks[j][2] == ")" and depth > 0
@@ -696,7 +729,10 @@ def check(text, allow=()):
                         # A bound naming a variable, or an empty one of the
                         # operand's own array type (`char[]`; not `int
                         # (*)[]`, a complete pointer type).
-                        vla = vla or vla_bound(toks, j) or (j + 1 < len(toks) and toks[j + 1][2] == "]" and not grouped)
+                        if vla_bound(toks, j):
+                            vla = True
+                        elif j + 1 < len(toks) and toks[j + 1][2] == "]" and not grouped:
+                            empty = True
                         nest = 1
                         while nest and j + 1 < len(toks):
                             j += 1
@@ -704,7 +740,10 @@ def check(text, allow=()):
                     stars += toks[j][2] == "*"
                     depth += {"(": 1, ")": -1}.get(toks[j][2], 0)
                     j += 1
-                if vla and prev and prev[2] == "sizeof" and j < len(toks) and toks[j][2] == ")":
+                # An empty bound is completed by a compound literal's list
+                # (`sizeof (int[]){1, 2}`, 6.5.2.5p4), not by a bare type.
+                if (vla or empty and not (j + 1 < len(toks) and toks[j + 1][2] == "{")) \
+                        and prev and prev[2] == "sizeof" and j < len(toks) and toks[j][2] == ")":
                     errs.append((ln, "variable-length or incomplete array type"))
                 if any(b in names for b in base) and j < len(toks) and toks[j][2] == ")" and not (
                         prev and (prev[1] == "id" and prev[2] not in C_KEYWORDS or prev[2] == ")"

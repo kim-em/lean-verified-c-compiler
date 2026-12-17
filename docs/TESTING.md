@@ -244,9 +244,11 @@ It does not admit character literals, prefixed literals (`u8`, `L`, `u`,
 `U`, which the real intake accepts as array initialisers) or escapes
 lean-cc rejects, and it does not model trigraphs (they are off in GNU
 C). It refuses every digraph (C17 6.4.6p3), `%:` like the `#` that
-starts a directive. It recognises an array's declarator only as a bare
-name (`char a[2]`, not the equivalent `char (a)[2]`), and refuses a
-block-scope `static` or `extern` array, as the real intake does. The lexical check is a conservative stand-in for the real slice
+starts a directive. It recognises a string-initialised array's
+declarator only as a bare name (`char a[2] = "x"`, not the equivalent
+`char (a)[2] = "x"`), and refuses a block-scope `static` or `extern`
+array initialised from a string literal (or an array compound literal),
+as the real intake does. The lexical check is a conservative stand-in for the real slice
 check, not its equal.
 The quick mode runs the compiler under test on all seven (`+loops`,
 `+switch,+loops`, `+goto,+switch,+loops`, `+bits,+loops,+switch`,

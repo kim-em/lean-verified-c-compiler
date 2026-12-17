@@ -738,6 +738,18 @@ def run(d):
           ("int a[2] = (int[]){3, 4};\n", ()),
           ("int a[2] = (int[]){3, 4,};\n", ()),
           ("int g(int x, int y) { return x; } int f(int *a, int i, int x) { x = (a)[i] + 2 * a[i] + g(1, a[i]); return *a; }\n", ()))))
+    t("lexical slice check: cached operator commas, later VLA suffixes, [*], sizeof unary operands, sizeof of compound literals (round 22)",
+      all(bool(check_slice.check(x, a)) for x, a in (
+          ("int f(int n) { char s[] = \"a\", (*p[2])[n]; return s[0]; }\n", ("strinit",)),
+          ("int f(int n, char a[*]);\n", ("strinit",)),
+          ("int f(int n) { int a[sizeof n + n]; return 0; }\n", ("ints",)),
+          ("int f(void) { return sizeof(int[]); }\n", ("ints",)),
+          ("int f(int n) { return sizeof (int[n]){1}; }\n", ("ints",))))
+      and not any(check_slice.check(x, a) for x, a in (
+          ("int f(int c) { char a[1]; char x = c ? 0, a[0] : 1, s[] = \"a\"; return x + s[0]; }\n", ("strinit",)),
+          ("int f(int *p) { int a[sizeof *p]; return sizeof a; }\n", ("ints",)),
+          ("int f(int *b, int i) { int a[sizeof b[i]]; return sizeof a; }\n", ("ints",)),
+          ("int f(void) { return sizeof (int[]){1, 2}; }\n", ("ints",)))))
     t("lexical slice check: --allow strinit still refuses character literals",
       bool(check_slice.check("int f(void) { return 'a'; }\n", ("strinit",))))
     t("difftest: +strinit allows string literals in the lexical check",
