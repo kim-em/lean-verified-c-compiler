@@ -247,8 +247,9 @@ structure Opt.Pre (g : Cfg.Unit) : Prop where
   slots  : Opt.SlotDisc g                              -- section 2.2
 
 /-- A pass applied to some of the units of a link: each unit is either
-left as it is or transformed, and a transformed unit is in SSA of its
-non-floating temporaries if the pass needs it. -/
+left as it is or transformed, and an input unit selected for
+transformation is in SSA of its non-floating temporaries if the pass
+needs it. -/
 def Opt.Pass.Some (P : Opt.Pass) (gs gs' : List Cfg.Unit) : Prop :=
   List.Forall₂ (fun g g' => g' = g ∨
     (g' = P.unit g ∧ (P.needsSsa → Cfg.SsaInt g))) gs gs'
@@ -548,8 +549,8 @@ link, transformed or not. That is why `SlotDisc` is a field of `Pre`,
 and why PR 1 proves `Opt.SlotDisc (ssa (linearise lc))` for every
 lowered unit, and the passes' output by preservation:
 `Lc`'s scopes nest, so linearisation's output has a discipline, and SSA
-construction keeps every `alloc` and `free`. A pass that keeps every
-`alloc` and `free` where it was, adds no path and keeps the entry
+construction keeps every `alloc` and `free`. A pass that keeps the
+`alloc` and `free` instructions exactly (none moved or added), adds no path and keeps the entry
 (seeded by the same parameter slots, which are not the entry block's
 SSA parameters) keeps it; edge consistency covers
 unreachable predecessors too. A pass whose
@@ -630,7 +631,8 @@ forgets the frames. The counts therefore come from the audited path
 outcomes of the runs that produced the bodies: the tally is trusted
 test instrumentation, docs/TRUST.md says so, and PR 1 tests it (section
 3.3). The passes run inside the pure
-`CUnit.emitText` call, which the driver times only as a whole, and no
+`CUnit.emitText` call, which a timed compile measures only within the
+whole invocation, and no
 second path from `lean-cc` to the compiler is added (the reachability
 audit forbids one). Per-pass times come from a separate tool, not
 `lean-cc` (`lake exe opt-timer`), which runs the pipeline stage by stage
@@ -1193,7 +1195,9 @@ removed to pay for it without a measurement.
   update records (a separate `TRUSTED` PR, since both change interfaces the
   specification uses); B2 does not repin the asm library alone. Workload prerequisites in other
   repositories (Lua's labels as values in the frontend) are deferred to
-  their slices (section 3.3). No other item needs a change in another
+  their slices (section 3.3). PR 1's AST-record version and identity
+  change is a breaking `lvcc-compile` interface change, handed to its
+  consumer (`verified_extern`) for its next pin update. No other item needs a change in another
   repository.
 
 ## 7. Recording

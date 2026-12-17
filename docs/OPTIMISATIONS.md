@@ -30,8 +30,8 @@ shipped before it.
 * **Protocol workloads** (docs/BENCHMARKS.md), on the pinned instance
   under the protocol, as each workload enters the intake. None does yet.
 
-Every figure names its commit, host and whether it is protocol-grade,
-except the B2 estimate's, whose revision was not recorded.
+Every measured row names its commit, host and whether it is
+protocol-grade; the estimates are exploratory runs.
 Nothing below is protocol-grade yet.
 
 ## The base line
