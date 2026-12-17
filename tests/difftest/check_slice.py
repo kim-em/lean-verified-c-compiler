@@ -23,7 +23,7 @@ Usage: python3 -I check_slice.py [--allow fnptr,ints,bits,memcpy,strinit] FILE..
   __builtin_memcpy (in the first slice since milestone 4), strinit string
   literals (not character literals) and the keywords char, unsigned and
   sizeof (char arrays initialised from a literal and sizeof of one, in the
-  first slice since milestone 4).
+  first slice since milestone 4; a literal anywhere else is refused).
 Exit status 0 iff every file passes; each violation is printed.
 """
 
@@ -82,6 +82,18 @@ def tokens(text):
         pos = m.end()
 
 
+def str_context_ok(toks, i):
+    """With strinit: a string literal (or a run of adjacent ones) is in the
+    slice only as an array's initialiser, `] = "..."` or `] = {"..."`, or
+    as the operand of `sizeof`; the real intake refuses it as an
+    expression anywhere else (`slice.string`, `slice.expr`)."""
+    j = i
+    while j > 0 and toks[j - 1][1] == "str":
+        j -= 1
+    prev = [t[2] for t in toks[max(0, j - 3):j]]
+    return prev[-1:] == ["sizeof"] or prev[-2:] == ["]", "="] or prev == ["]", "=", "{"]
+
+
 def check(text, allow=()):
     errs = []
     ints = "ints" in allow
@@ -94,8 +106,8 @@ def check(text, allow=()):
     for i, (ln, kind, val) in enumerate(toks):
         if kind == "bad":
             errs.append((ln, f"unexpected character {val!r}"))
-        elif kind == "str" and not (strinit and val.startswith('"')):
-            errs.append((ln, "string or character literal"))
+        elif kind == "str" and not (strinit and val.startswith('"') and str_context_ok(toks, i)):
+            errs.append((ln, "string or character literal" + (" outside an array initialiser or sizeof" if strinit else "")))
         elif kind == "num" and not lit.match(val):
             errs.append((ln, f"not a plain int literal: {val}"))
         elif kind == "id" and (val in C_KEYWORDS or val.startswith("__")) and val not in allowed:

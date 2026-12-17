@@ -537,6 +537,11 @@ def run(d):
       bool(check_slice.check("int f(int *p) { return *(char *)p; }\n", ("strinit",)))
       and bool(check_slice.check("int f(int x) { return (unsigned char)x; }\n", ("strinit",)))
       and not check_slice.check("int f(void) { char s[] = \"ab\"; return s[0] + sizeof \"ab\"; }\n", ("strinit",)))
+    t("lexical slice check: --allow strinit refuses string literals outside array initialisers and sizeof",
+      all(bool(check_slice.check(x, ("strinit",))) for x in (
+          "int f(void) { return \"hi\"[0]; }\n", "int g(int *p); int f(void) { return g(\"hi\"); }\n",
+          "int f(void) { int x = 0; x = \"hi\"[1]; return x; }\n"))
+      and not check_slice.check("int f(void) { char s[3] = {\"a\" \"b\"}; return s[0]; }\n", ("strinit",)))
     t("lexical slice check: --allow strinit still refuses character literals",
       bool(check_slice.check("int f(void) { return 'a'; }\n", ("strinit",))))
     t("difftest: +strinit allows string literals in the lexical check",

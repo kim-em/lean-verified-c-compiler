@@ -58,14 +58,16 @@ int main(void) {
   if (mid[0] != 'a' || mid[1] != 0 || mid[2] != 'b' || mid[3] != 0 || mid[5] != 0) return 19;
   struct rec r = { 3, "abc", "xy" };
   if (r.n != 3 || r.name[2] != 'c' || r.name[3] != 0 || r.name[5] != 0 || r.tag[1] != 'y') return 12;
-  /* Re-initialised on every pass. */
+  /* Re-initialised on every pass: the copy and the zero-fill loop (three
+     elements) rewrite what the previous pass dirtied. */
   int t = 0;
   for (int k = 0; k < 3; k++) {
-    char e[4] = "pq";
-    t += e[0] + e[3];
-    e[0] = 'z'; e[3] = 'w';
+    char e[6] = "pq";
+    t += e[0] + e[1];
+    for (int j = 2; j < 6; j++) if (e[j] != 0) return 13;
+    for (int j = 0; j < 6; j++) e[j] = 'z';
   }
-  if (t != 3 * 'p') return 13;
+  if (t != 3 * ('p' + 'q')) return 13;
   /* Statics, and arrays passed to a function compiled by gcc. */
   puts_n(g); puts_n(gs); puts_n(ls);
   if (gu[0] != 255 || gu[2] != 0) return 14;

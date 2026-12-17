@@ -546,7 +546,12 @@ dropped), `unsigned char s[] = {u8"\u00e9"};`, `wchar_t w[4] = L"ab"`,
 of a structure (`struct S { char s[4]; } x = { "ab" };`) are in. The
 intake's `strArrOk` is broader (any integer kind of the slice): it states
 the semantics' premises, not the language rule, which the frontend has
-already applied. Its semantics is `Step.initString` (automatic
+already applied. The slice's other restrictions still apply: `const char s[] =
+"ok";` is refused (`slice.type`, qualified types are outside the slice),
+and so is a block-scope `static` array (below). The pinned frontend
+rejects a definition whose bound comes from an earlier declaration,
+`extern char a[8]; char a[] = "ab";` (`decl.conflicting-types`), where
+C17 gives `a` the composite type `char[8]` (6.2.7p3) and zero-fills it. Its semantics is `Step.initString` (automatic
 storage) and the startup memory's flattened bytes (static storage), in
 *String literals*, `docs/C-SEMANTICS.md`. The literal is here only the
 initialiser's source of values: the frontend gives the step with no
