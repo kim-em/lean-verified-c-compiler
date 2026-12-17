@@ -1708,7 +1708,11 @@ frontend, report it to `lean-c-frontend` as an issue.
       (`lean-c-frontend` milestone 16). So the comparison side is
       `lean-cc -c` in a pinned-environment mode that preprocesses with
       the frontend's built-in preprocessor and the same Env manifest,
-      giving the same inputs and logical paths. That mode builds on the
+      giving the same inputs and logical paths, and derives its unit tag
+      by #293's rule (logical root and path with the package namespace,
+      `docs/design/IMAGE-CHECK.md` section 5), in compilation and replay
+      alike, so retained `static` symbols match; ordinary unpinned
+      compilation keeps its physical-path tag. That mode builds on the
       driver's built-in-preprocessor path (#215) and on the frontend's
       `elaboratePinned`, a prerequisite of this slice; it is not compared
       against ordinary unpinned compilation. In that mode the pinned
@@ -1864,7 +1868,11 @@ frontend, report it to `lean-c-frontend` as an issue.
         definition compiled with `-fvisibility=hidden`;
       - shared objects (`-shared` with PIC), with dynamic symbol
         resolution in the link model. The standalone check must accept
-        a Lake `.so`. Today's reader requires a program interpreter and
+        a Lake `.so`. A Lake `.so` linked with the pinned Clang sysroot
+        contains `clang_rt.crtbegin.o` and `clang_rt.crtend.o`, which
+        #266's first PIC slice does not accept (it authenticates only the
+        host GCC CRT objects), so authenticating the bundled CRT is a
+        prerequisite of the Lake `.so` exit. Today's reader requires a program interpreter and
         `DF_1_PIE` for `ET_DYN`, and the checker falls back to executable
         startup as its boundary label. So this needs a shared-object
         reader and a checked dynamic-load model, with the RELRO
@@ -2145,9 +2153,13 @@ frontend, report it to `lean-c-frontend` as an issue.
         `_Atomic(int)` members, which `Slice.memberOk` and
         `Slice.linkFree` reject);
       - milestone 9's inline-assembly lowering with AbiMatch cases for
-        assembly entry, steps and return, before `toImage` covers
-        callbacks from a pending assembly block; until then the image
-        corollary rejects bound units with such blocks;
+        assembly entry, steps and return, and the memory-aware
+        extension of `AsmContract.allowed` with the shared state (#237;
+        it sees the trace, operands and proposed event only today, so it
+        cannot require a callee's precondition after the callback's
+        memory operations), before `toImage` covers callbacks from a
+        pending assembly block; until both land the image corollary
+        rejects bound units with such blocks;
       - intake and verified lowering of tagged scalar pointer–integer
         conversions (`lean_box`, `lean_unbox`, `lean_is_scalar` in
         `lean.h`; even a minimal EmitC module initialiser calls
