@@ -621,16 +621,22 @@ def probeEnv : Array (String × Option String) := CUnit.replayClearedEnv.toArray
 `__PIE__`, `__pic__`, `__PIC__` (`Frontend.pieMacros`). -/
 def pieMacroList : List String := ["__pie__", "__PIE__", "__pic__", "__PIC__"]
 
-/-- The prerequisites of a rule (`firstRule`): its text after the first
-colon not escaped by a backslash, so that a target `foo\:` (`-MT
-'foo\: bar'`) is not split (#187's twenty-third review). -/
-def ruleBody (r : String) : String :=
-  let rec go : List Char → List Char
-    | '\\' :: _ :: rest => go rest
-    | ':' :: rest => rest
-    | _ :: rest => go rest
-    | [] => []
-  String.ofList (go r.toList)
+/-- The prerequisites of a probe's first rule (`firstRule`): its input,
+`/dev/null`, is the first, so they are the text after the first colon
+that white space and line continuations alone separate from
+`/dev/null`; no target of the user's (`foo\:`, `$(ROOT:a=b)`) is read
+as one (#187's twenty-third and twenty-fourth reviews). None if there is
+no such colon. -/
+def probePrereqs (r : String) : Option String :=
+  let rec blank : List Char → List Char
+    | ' ' :: cs | '\t' :: cs | '\n' :: cs => blank cs
+    | '\\' :: '\n' :: cs => blank cs
+    | cs => cs
+  let rec go : List Char → Option (List Char)
+    | ':' :: cs => if (blank cs).take 9 == "/dev/null".toList then some cs else go cs
+    | _ :: cs => go cs
+    | [] => none
+  (go r.toList).map String.ofList
 
 /-- One step of the literal scan of `joinCommentLines` and `dumpCanon`
 in text: the state after `c` when `c` is not white space nor starts a
@@ -2283,14 +2289,22 @@ def pieLevelOf (o : Options) : IO (Nat × List String) := do
       if vs.map (·.map dumpCanon) != want.map (·.map dumpCanon) then die (pieSpecsMsg n vs)
       if ← System.FilePath.pathExists d then
         let s ← IO.FS.readFile d
-        -- After the first rule only `-MP`'s phony rules (`HEADER:`); any
-        -- other line is a name the file cannot spell (a newline in a
-        -- directory; #187's twenty-third review).
-        let r := firstRule s
-        let rest := ((s.drop r.length).toString.splitOn "\n").filter (·.trimAscii.toString != "")
-        unless rest.all (·.trimAscii.toString.endsWith ":") do
+        let unread {α : Type} : IO α :=
           die "lean-cc: cannot identify the headers the host gcc's preprocessor reads for its compile default (a name the dependency output cannot spell, such as one with a newline); not supported"
-        reads := reads ++ (makePrereqs ("lean-cc-probe: " ++ ruleBody r)).filter (· != "/dev/null")
+        let r := firstRule s
+        let some body := probePrereqs r | unread
+        let ps := makePrereqs ("lean-cc-probe-reads: " ++ body)
+        -- After the first rule, only with `-MP`, its phony rule of each
+        -- header (`HEADER:`); any other line is a name the file cannot
+        -- spell (a newline in a directory; #187's twenty-third and
+        -- twenty-fourth reviews).
+        let mp := !scan && (pieLevelArgs o (scan := scan)).contains "-MP"
+        let rest := ((s.drop r.length).toString.splitOn "\n").filter (·.trimAscii.toString != "")
+        unless rest.all fun l => mp && match makeWords l with
+            | [w] => w.endsWith ":" && ps.contains (w.dropEnd 1).toString
+            | _ => false do
+          unread
+        reads := reads ++ ps.filter (· != "/dev/null")
     -- Each must be a file: a name the dependency file cannot spell (a
     -- newline in a directory) is no read the build can protect (#187's
     -- twenty-first review), as for the alias scan (`inputReads`).

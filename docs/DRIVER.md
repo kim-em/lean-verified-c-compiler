@@ -692,8 +692,12 @@ no predefined macro and no header (`-undef`, `-nostdinc`), given the
 baseline's level and the user's `-D` and `-U` of them over it, in order,
 as in the frontend (`Driver.pieRefArgs`, all through `-Xpreprocessor`;
 #187's eighteenth to twentieth reviews), so a function-like and an
-object-like definition differ, and so do two token sequences; otherwise
-the invocation is refused ("the host
+object-like definition differ, and so do two token sequences. The
+reference run is gcc's reading of the user's `-D` and `-U`, not
+lean-c-frontend's, which reads them itself: an operand the two read
+differently (a carriage return in a definition, which gcc reads as the
+end of the line) is not detected, a known restriction (#187's
+twenty-fourth review). Otherwise the invocation is refused ("the host
 gcc's compile default depends on this invocation's options"); give
 `-fpie`, `-fPIE` or `-fno-pie`. On a stock GCC none of those options
 changes the level. The headers the probes read (listed by a dependency

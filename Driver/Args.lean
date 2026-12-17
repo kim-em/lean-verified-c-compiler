@@ -547,27 +547,43 @@ universal character name that C17 6.4.3p2 forbids (a character below
 U+00A0 other than `$`, `@` and `` ` ``, a surrogate, or one beyond
 U+10FFFF): gcc refuses such a `-U` operand, wherever on the line
 (#187's twenty-third review). `st` as in `openComment`. -/
-def badUcn (v : String) : Bool := go 0 v.toList
+def badUcn (v : String) : Bool := go (v.length + 1) 0 v.toList
 where
-  bad (cs : List Char) : Bool :=
-    cs.all Char.isHexDigit &&
-      let n := hexValue cs
-      (n < 0xA0 && n != 0x24 && n != 0x40 && n != 0x60) || (0xD800 ≤ n && n ≤ 0xDFFF) || n > 0x10FFFF
-  go : Nat → List Char → Bool
-  | 0, '\\' :: 'u' :: a :: b :: c :: d :: rest => bad [a, b, c, d] || go 0 rest
-  | 0, '\\' :: 'U' :: a :: b :: c :: d :: e :: f :: g :: h :: rest => bad [a, b, c, d, e, f, g, h] || go 0 rest
-  | 0, '/' :: '*' :: rest => go 1 rest
-  | 0, '/' :: '/' :: _ => false
-  | 0, '\n' :: _ | 0, '\r' :: _ => false
-  | 0, '"' :: rest => go 2 rest
-  | 0, '\'' :: rest => go 3 rest
-  | 1, '*' :: '/' :: rest => go 0 rest
-  | 2, '\\' :: _ :: rest => go 2 rest
-  | 3, '\\' :: _ :: rest => go 3 rest
-  | 2, '"' :: rest => go 0 rest
-  | 3, '\'' :: rest => go 0 rest
-  | st, _ :: rest => go st rest
-  | _, [] => false
+  /-- The digits of a complete UCN of `k` digits at the start, and the
+  rest; none if fewer are hexadecimal (an incomplete UCN, whose
+  characters are read on: `LOCAL\u00\u0041`; #187's twenty-fourth
+  review). -/
+  digits (k : Nat) (cs : List Char) : Option (Nat × List Char) :=
+    let ds := cs.take k
+    if ds.length == k && ds.all Char.isHexDigit then some (hexValue ds, cs.drop k) else none
+  bad (n : Nat) : Bool :=
+    (n < 0xA0 && n != 0x24 && n != 0x40 && n != 0x60) || (0xD800 ≤ n && n ≤ 0xDFFF) || n > 0x10FFFF
+  /-- Fuel: the text's length, one character or more a step. `st` as in
+  `openComment`; the line ends at a newline or carriage return outside a
+  comment, in a literal too. -/
+  go : Nat → Nat → List Char → Bool
+  | 0, _, _ => false
+  | _, _, [] => false
+  | k + 1, 0, '\\' :: u :: rest =>
+    if u == 'u' || u == 'U' then
+      match digits (if u == 'u' then 4 else 8) rest with
+      | some (n, r) => bad n || go k 0 r
+      | none => go k 0 rest
+    else go k 0 (u :: rest)
+  | k + 1, 0, '/' :: '*' :: rest => go k 1 rest
+  | _ + 1, 0, '/' :: '/' :: _ => false
+  | _ + 1, 0, '\n' :: _ | _ + 1, 0, '\r' :: _ | _ + 1, 2, '\n' :: _ | _ + 1, 2, '\r' :: _
+  | _ + 1, 3, '\n' :: _ | _ + 1, 3, '\r' :: _ => false
+  | _ + 1, 2, '\\' :: '\n' :: _ | _ + 1, 2, '\\' :: '\r' :: _
+  | _ + 1, 3, '\\' :: '\n' :: _ | _ + 1, 3, '\\' :: '\r' :: _ => false
+  | k + 1, 0, '"' :: rest => go k 2 rest
+  | k + 1, 0, '\'' :: rest => go k 3 rest
+  | k + 1, 1, '*' :: '/' :: rest => go k 0 rest
+  | k + 1, 2, '\\' :: _ :: rest => go k 2 rest
+  | k + 1, 3, '\\' :: _ :: rest => go k 3 rest
+  | k + 1, 2, '"' :: rest => go k 0 rest
+  | k + 1, 3, '\'' :: rest => go k 0 rest
+  | k + 1, st, _ :: rest => go k st rest
 
 /-- The text of `v` after its leading white space (blanks, tabs, form
 feeds, vertical tabs) and `/* */` comments, which are white space too

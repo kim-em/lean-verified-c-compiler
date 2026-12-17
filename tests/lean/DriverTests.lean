@@ -1198,11 +1198,13 @@ theorem pie_probes : True := by
     "#define A 1/* x  y  z */ + 2\n#define B '\"'\n#define C \"/*\"\n")
   -- A rule's prerequisites after its first unescaped colon, and C23's
   -- digit separator no character literal (#187's twenty-third review).
-  run_tac expectEq (ruleBody "foo\\: bar: a.c b.h") " a.c b.h"
+  run_tac (expectEq (["foo\\: bar: /dev/null b.h", "$(R:a=b)/m.o x: \\\n /dev/null a.h", "x: a.c"].map probePrereqs)
+    [some " /dev/null b.h", some " \\\n /dev/null a.h", none])
   run_tac expectEq (dumpCanon " 1'000/* note */") " 1'000"
   run_tac expectEq (dumpCanon " u'/*' x/**/y") " u'/*' x y"
   run_tac (expectEq (["FLAG \\u0041", "FLAG \\u0024", "LOCAL\\u00E9", "FLAG \"\\u0041\"", "FLAG /* \\u0041 */",
-      "FLAG \\uD800", "FLAG \\u00"].map badUcn) [true, false, false, false, false, true, false])
+      "FLAG \\uD800", "FLAG \\u00", "LOCAL\\u00\\u0041", "LOCAL \"x\n\" \\u0041"].map badUcn)
+    [true, false, false, false, false, true, false, true, false])
   -- Compared without comments and runs of white space, literals kept
   -- (#187's twenty-first review).
   run_tac (expectEq ([" 1/**/", " a/* x */b", " a  \t b ", "(x) + 1", " (x) + 1", " \"a  /**/ b\"", " '/*'  x"].map dumpCanon)
