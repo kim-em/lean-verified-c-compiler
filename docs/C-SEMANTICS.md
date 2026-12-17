@@ -436,14 +436,13 @@ converted to `void *`, which converts back to a pointer equal to it
 (`void_ptr_round_trip`). This is more defined than C for every
 misaligned result, the round trip included: 6.3.2.3p7 applies to a
 conversion from `void *` whatever the value's history, so it only
-restricts the compiler. <a id="c17-4"></a>*More defined than C17 (6.3.2.3p1, p7): forbids* inferring the destination type's alignment from the conversion alone (folding a later test of the pointer's low bits, say); a direct load or store of the destination type through the pointer still has that alignment (`Mem.Aligned`), so alignment-based loads and stores at such an access stay allowed; a member access does not (`Red.member` forms the member's designator from a misaligned structure pointer and `Mem.Load` checks only the member's alignment, *Pointer arithmetic within a structure*), so a `char` member read through a `struct S *` from `void *` is no evidence of `struct S`'s alignment. A qualification-only conversion (`int *` to `const int *`,
-6.3.2.3p2) is checked too, a model choice: `const int` is a type
-distinct from `int` (6.2.5p26), so the conversion is to "a different
-object type" in the letter of 6.3.2.3p7, and its alignment is the same,
-so a misaligned `int *` (from the integer 1, 6.3.2.3p5) gives undefined
-behaviour when converted, even if the result is only compared with a
-null pointer. This is stricter than GCC, which does nothing at the
-conversion (*Known imprecisions*). The check is also made at the access, which a
+restricts the compiler. <a id="c17-4"></a>*More defined than C17 (6.3.2.3p1, p7): forbids* inferring the destination type's alignment from the conversion alone (folding a later test of the pointer's low bits, say); a direct load or store of the destination type through the pointer still has that alignment (`Mem.Aligned`), so alignment-based loads and stores at such an access stay allowed; a member access does not (`Red.member` forms the member's designator from a misaligned structure pointer and `Mem.Load` checks only the member's alignment, *Pointer arithmetic within a structure*), so a `char` member read through a `struct S *` from `void *` is no evidence of `struct S`'s alignment. A
+conversion that only adds qualifiers (`int *` to `const int *`) is not
+checked either (`addsQuals`): 6.3.2.3p2 defines it, so a misaligned `int *` (from the
+integer 1, 6.3.2.3p5, or from a foreign function) converts to `const
+int *` (`qual_conv_misaligned_ok`); one that changes the type otherwise
+is checked (`int *` to `const unsigned *`, `qual_conv_other_type_ub`).
+The check is also made at the access, which a
 pointer from an integer or from bytes can still fail. Since
 the placement is unspecified, a program whose access is aligned in one
 placement and misaligned in another has an execution with undefined
@@ -2330,9 +2329,9 @@ results are those of a GCC-compiled program in the profile's dialect.
   imprecisions*; `complexPart_packed_member`,
   `complexPart_packed_stmtExpr`, `complexPart_packed_derefAddr`,
   `frontend_member_part_forms`). A conversion of the misaligned address
-  is undefined itself, before any part is designated: `&__real__ *(const
-  double _Complex *)&s.z` is undefined (6.3.2.3p7, `Conv.ptrToPtr`;
-  `packed_qualcast_ub`), though `isMemberLv` recognises its operand. The
+  that only adds qualifiers is defined (6.3.2.3p2, `Conv.ptrToPtr`;
+  `packed_qualcast_ok`), and `isMemberLv` recognises `&__real__ *(const
+  double _Complex *)&s.z`. The
   operand is recognised by its form: through a pointer object, as in
   `p = &s.z, &__real__ *p`, the part designation is undefined, since
   `*p` with `p` misaligned designates no complex object. An access of the part is decided by
@@ -11678,22 +11677,6 @@ checked for compatibility (*Type compatibility*).
   an address that is a comma expression's value, through any chain of
   right operands (`*((void)0, &s.data)`, `*((void)0, ((void)0,
   &s.data))`, 6.5.17p2; `addrTarget`, `flex_member_decay_comma_addr`).
-* **Stricter than GCC: qualification-only pointer conversions.**
-  `Conv.ptrToPtr` checks the referenced type's alignment (`ptrAlign`)
-  for every pointer-to-pointer conversion not from `void *`, including
-  one that only adds qualifiers (`int *` to `const int *`, 6.3.2.3p2;
-  *Alignment*). `ptrAlign` is 1, no requirement, for a structure or
-  union (as for any type without an alignment there), so `struct S *`
-  to `const struct S *` is not checked; an access through it is.
-  This follows the letter of 6.3.2.3p7 with 6.2.5p26, but GCC does
-  nothing at the conversion, and 6.3.2.3p2 can be read as defining it
-  (the result compares equal to the original). So converting a
-  misaligned `int *` (`(int *)1`, from the integer, or from a foreign
-  function) to `const int *` is undefined here though it has an
-  effect-free compiled meaning. Relaxing the rule for conversions whose
-  pointees agree after erasing qualifiers would only add defined
-  behaviour, and the lowering leaves the value unchanged; that is a
-  possible later semantics pull request.
 * Atomics (*Atomics*): the operators on `_Atomic` objects are sequenced
   like the generic functions, which is more defined than C17 6.5p2; the
   atomic versions of structures, unions and (on the baseline target)

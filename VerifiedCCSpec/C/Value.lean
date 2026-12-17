@@ -614,6 +614,14 @@ def fromVoidPtr : CType → Bool
   | .pointer (.mk .void _ _) => true
   | _ => false
 
+/-- `src` is a pointer to a type of which `q` is a version with the same
+or more qualifiers (C11 6.3.2.3p2: `int *` to `const int *`), and with
+no larger alignment from an `aligned` typedef (`Quals.align`). -/
+def addsQuals (src : CType) (q : QualType) : Bool :=
+  match src with
+  | .pointer q' => CType.same q'.ty q.ty && q.quals.includes q'.quals && decide (q.quals.align ≤ q'.quals.align)
+  | _ => false
+
 /-- The conversions of the slice, as the frontend tags them
 (`ConvKind`), from type `src` to type `dst`: `Conv T m k src dst v m' v'`.
 Lvalue conversion and the decays are not value conversions; the
@@ -654,8 +662,11 @@ inductive Conv (T : Target) (m : Mem) : ConvKind → CType → CType → Val →
   be a pointer to the destination type converted to `void *`, which
   converts back to a pointer equal to it (6.3.2.3p1), aligned or not (an
   `int *` from the integer 1, 6.3.2.3p5); an access through the result
-  is still checked. -/
-  | ptrToPtr {src dst q p} : dst = .pointer q → (fromVoidPtr src = true ∨ m.Aligned (m.norm p) (ptrAlign T q)) →
+  is still checked. Nor is a conversion that only adds qualifiers
+  (`addsQuals`): 6.3.2.3p2 defines it, and its result compares equal to
+  the original. -/
+  | ptrToPtr {src dst q p} : dst = .pointer q →
+      (fromVoidPtr src = true ∨ addsQuals src q = true ∨ m.Aligned (m.norm p) (ptrAlign T q)) →
       Conv T m .pointerToPointer src dst (.ptr p) m (.ptr p)
   /-- A cast to `void` discards the value (C11 6.3.2.2). -/
   | toVoid {src dst v} : Conv T m .toVoid src dst v m .void
