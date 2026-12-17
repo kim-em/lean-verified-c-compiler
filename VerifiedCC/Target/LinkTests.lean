@@ -801,10 +801,11 @@ theorem writable_foreign_unchecked : errors (link [unitA, { libcRO with writable
 A foreign component's `PT_GNU_RELRO` range reaches `Linked.relro`, and so
 `toImage.readOnly`, only when it meets no other component's piece and no
 object our units may modify. A dropped range never makes the link fail
-(Theorem 1 covers every foreign set `ForeignFor` allows); the image check
-refuses any real image where a range would be dropped
-(`ImageCheck.dynamicProblems`, `ElfTests.dyn_problems_relro_data`; and
-`ImageCheck.modelWith`, `ImageTests.model_relro`). -/
+(Theorem 1 covers every foreign set `ForeignFor` allows); the full image
+check refuses every image whose model dropped a range
+(`ImageCheck.modelWith`, `ImageTests.model_relro`), and
+`ImageCheck.dynamicProblems` refuses most of them already
+(`ElfTests.dyn_problems_relro_data`). -/
 
 /-- The `.relro` of a link result (`[(0, 0)]` on a link error, which no test
 expects). -/
@@ -882,6 +883,21 @@ it there) does not drop it. -/
 theorem relro_empty_writable_kept :
     relroOf (link [unitW [("table", 0)], { libcD with relro := [(0x4037ff, 0x403c00)] }] envRetL) =
       [(0x4037ff, 0x403c00)] := by
+  decide +kernel
+
+/-- Every range that qualifies is kept, in component order: two of one
+component around one it drops (over our `.data`), and one of another
+component. -/
+theorem relro_several_kept :
+    relroOf (link [unitA, { libcD with relro := [(0x403800, 0x403900), (0x403000, 0x404000), (0x403a00, 0x403c00)] },
+      { libc with pieces := [], defs := [], relro := [(0x405000, 0x406000)] }] envRetL) =
+      [(0x403800, 0x403900), (0x403a00, 0x403c00), (0x405000, 0x406000)] := by
+  decide +kernel
+
+/-- A foreign component's `writable` entries drop no range: they are no
+objects our units may modify. -/
+theorem relro_foreign_writable_kept :
+    relroOf (link [unitA, { libcD with writable := [("table", 4)] }] envRetL) = [(0x403800, 0x403c00)] := by
   decide +kernel
 
 /-- An empty range is dropped. -/

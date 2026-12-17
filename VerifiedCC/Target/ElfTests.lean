@@ -741,8 +741,8 @@ theorem dyn_problems : True := by
 /-- `dynFileOf` with a `PT_GNU_RELRO` page over our `.data`. -/
 def relroDataF : Elf.File := dynFileOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x403000 (relroSz := 0x1000)
 
-/-- **A checked image drops no RELRO range** (docs/TRUST.md, External
-contracts): the file whose `PT_GNU_RELRO` covers our `.data` page gives the
+/-- **A checked image drops no RELRO range** (docs/TRUST.md, *What the
+open target semantics assumes of the environment*): the file whose `PT_GNU_RELRO` covers our `.data` page gives the
 range `[0x403000, 0x404000)` (`ImageCheck.relroRanges`); `Link.link` drops
 it from a foreign component (`Linked.relroKept`,
 `LinkTests.relro_over_our_data_dropped`), and the image check refuses the
@@ -1093,13 +1093,21 @@ def relroTwoDynF (interp : Bool) : Elf.File :=
   let segs := if interp then relroTwoF.segments else relroTwoF.segments.filter (·.type != Elf.PT_INTERP)
   { relroTwoF with header := { relroTwoF.header with type := Elf.ET_DYN, phnum := segs.length }, segments := segs }
 
-/-- **One `PT_GNU_RELRO` header** (`ImageCheck.relroCountProblems`;
+/-- `relroTwoF` without its `PT_GNU_RELRO` headers: a dynamically linked
+file with none. -/
+def relroNoneF : Elf.File :=
+  let segs := relroTwoF.segments.filter (·.type != Elf.PT_GNU_RELRO)
+  { relroTwoF with header := { relroTwoF.header with phnum := segs.length }, segments := segs }
+
+/-- **At most one `PT_GNU_RELRO` header** (`ImageCheck.relroCountProblems`;
 docs/design/CODE-MODELS.md, D5): glibc keeps only the last one, so a file
-with two is refused, by the loader's view as by `dynamicProblems`; a
-static file's headers are inert (no loader applies them), so two there
-pass. A PIE's two are refused, and, for the helpers, a shared object's;
-the parsed files are tests/link-image.sh's `dyndemo-relro2`,
-`dyn-pie-relro2` and `get-relro2`. -/
+with two is refused, by the loader's view as by `dynamicProblems`, and
+one with none passes (`-z norelro`: a header is optional). A static
+file's headers are inert by the trusted premise on static startup (no
+dynamic loader applies them, and the startup is assumed to apply none),
+so two there pass. A PIE's two are refused, and, for the helpers, a
+shared object's; the parsed files are tests/link-image.sh's
+`dyndemo-relro2`, `dyn-pie-relro2` and `get-relro2`. -/
 theorem relro_multiple : True := by
   run_tac expectEq (ImageCheck.relroCountProblems (relroF 0x1000)) []
   run_tac expectEq (ImageCheck.relroCountProblems relroTwoF) [.relroMultiple 2]
@@ -1111,6 +1119,9 @@ theorem relro_multiple : True := by
   run_tac expectEq (ImageCheck.relroCountProblems (relroTwoDynF true)) [.relroMultiple 2]
   run_tac expectEq (ImageCheck.relroCountProblems (relroTwoDynF false)) [.relroMultiple 2]
   run_tac expectEq ((ImageCheck.dynamicProblems relroTwoStaticF LinkTests.fixtureL).any (match · with | .relroMultiple _ => true | _ => false)) false
+  run_tac expectEq (ImageCheck.relroCountProblems relroNoneF) []
+  run_tac expectEq (ImageCheck.loaderFileProblems relroNoneF { sections := [], symbols := [] } none) []
+  run_tac expectEq ((ImageCheck.dynamicProblems relroNoneF LinkTests.fixtureL).any (match · with | .relroMultiple _ => true | _ => false)) false
   trivial
 
 /-- `relroF 0x1000` of ELF type `type`, without its `PT_INTERP`. -/

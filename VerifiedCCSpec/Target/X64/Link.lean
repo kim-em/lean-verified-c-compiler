@@ -179,7 +179,7 @@ structure Component where
   pages as glibc rounds them; docs/design/CODE-MODELS.md, D5): for the
   foreign component, what the link layout puts there, typically the
   GOT, `.dynamic` and any foreign `.data.rel.ro`; none for one of our
-  units. The link keeps those that
+  units. The link keeps the nonempty ones (`lo < hi`) that
   meet no other component's piece and no object our units may modify
   (`Linked.relroKept`), and they join the image's read-only data
   (`Linked.toImage`). The link does not check their bounds (a PIE's

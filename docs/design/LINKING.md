@@ -91,7 +91,8 @@ it. Nothing in `X64.Step` changed for linking except read-only data.
 
 A kept `PT_GNU_RELRO` range (D5) can cover foreign `.data` or `.bss`
 bytes (a library's `.dynamic`, the GOT), which are then read-only too;
-it never covers an object of ours our units may modify
+it never covers a byte of a nonempty extent of an object our units may
+modify, ours or a foreign definition one of our declarations reaches
 (`Linked.relroKept`).
 
 Data directives in `exe` give the labels their addresses; their bytes are
@@ -206,10 +207,12 @@ gives them) with the model:
   image whose `.text` hull is large), each section inside the model's hull of its
   kind (so every executable byte is in the model's code range and every
   byte of a read-only section in the `.rodata` hull: the model's
-  permissions are those of the image's section flags and kinds; the
-  pages `PT_GNU_RELRO` makes read-only after relocation are a section's
-  of another kind, and are checked by the image check's RELRO rules
-  (docs/design/CODE-MODELS.md, D5);
+  permissions are those of the image's section flags and kinds). This
+  is the section view only: the pages `PT_GNU_RELRO` makes read-only
+  after relocation are a separate, page-level contribution to
+  `Image.readOnly` (they may hold writable sections, padding no section
+  covers, or bytes already read-only), checked by the image check's
+  RELRO rules (docs/design/CODE-MODELS.md, D5);
 * **sizes**: every byte of every piece lies in a section of its kind;
 * **code**: at every instruction of our units, an encoding by the asm
   library's encoder (near or short branches) of the layout's size, with no
@@ -374,7 +377,7 @@ units** and **the declared foreign components**:
   writable segment, and none that is not executable, meets the code
   range; no writable or executable segment meets the `.rodata` hull
   (`Linked.hull .rodata`, the part of the image's `readOnly` that is not
-  a kept `PT_GNU_RELRO` range, which a writable segment holds) at page
+  a kept `PT_GNU_RELRO` range, which a writable segment usually holds) at page
   granularity (`roSegmentProblems`: a writable segment with no section
   between two read-only sections is refused; PR 18's third review);
   every exported function's address is one the model can fetch an
@@ -475,7 +478,7 @@ is checked:
 | data | `LinkCheck.dataDirOk`, `bssOk` (our `.rodata`/`.data` bytes, `.bss` zero), `sectionErrors` (permissions: read-only data not writable, no writable code, no data in the code range), `Elf.File.rawSection` (bytes and permissions as the loader maps them) |
 | symbols | `LinkCheck.symErrors` (every model symbol at its label's address; ours with the model's size, type and binding); `symTypeProblems` (the link model's winner, if ours, `STT_FUNC` or `STT_OBJECT`); `place` (one non-preemptible image symbol per anchor); `foreignMissing`; `boundaryProblems` (the externals' addresses); `weakTies` (no weak tie the link order settles) |
 | entry point | `Elf.File.toRawImage` and `entryProblems` (`e_entry` executable, outside our pieces, the startup symbol) |
-| an image Linux loads | `Elf.File.staticErrors` (the program-header table, no `PN_XNUM`, the segments), `segmentProblems` and `roSegmentProblems` (the segments' permissions in the code range and the `.rodata` hull); for a dynamically loaded file, `relroMapProblems` (at most one `PT_GNU_RELRO` header, its pages mapped) and `relroExecProblems` (none executable), and `Problem.relroDropped` in the model (no range the link left out) |
+| an image Linux loads | `Elf.File.staticErrors` (the program-header table, no `PN_XNUM`, the segments), `segmentProblems` and `roSegmentProblems` (the segments' permissions in the code range and the `.rodata` hull); for a dynamically loaded file, `relroMapProblems` (at most one `PT_GNU_RELRO` header, its pages mapped) and no page executable (`relroMeetsExec`: in a full check through `dynamicProblems`, which also refuses a `.text` piece there; in `--loader-only` through `relroExecProblems`), and `Problem.relroDropped` in the model (no range the link left out) |
 | resolved relocations | `LinkCheck.instrOk` (`Fragment.resolve` against the model's addresses, in range) and `Linked.dirBytes` for data words; `relocProblems` (retained relocations of static kinds, every one read by its address, whatever section it names, except those of a relocation section of a section that is not loaded, `unloadedRelocs`); `LinkError.modifier` (no `sym@MOD`) |
 | branch targets | `LinkCheck.instrOk` (the resolved displacement's bytes); `Disasm.decodeErrors` and `disasmErrors` (the decoded or disassembled target is the model's label address); `callTargetProblems` (each destination, resolved at the branch's address, exactly a declared foreign function's address or the start of an instruction of ours) |
 | the asm library's decoder | `Disasm.decodeErrors` |
@@ -788,8 +791,10 @@ The model:
   executable defines lies in our pieces (a shared library binding to a
   definition of ours, say our `malloc` called by `libc.so.6` before
   `main`, is not modelled; `-rdynamic`/`-E` is refused); `PT_GNU_RELRO`,
-  which the loader makes read-only after relocation (and the model too,
-  `Linked.relro`; docs/design/CODE-MODELS.md, D5), from the page of its start to the page of its end, exclusive
+  which the loader makes read-only after relocation, during startup (the
+  model starts from the resulting permissions: its kept ranges are
+  read-only from the first state, `Linked.relro`;
+  docs/design/CODE-MODELS.md, D5), from the page of its start to the page of its end, exclusive
   (glibc rounds both ends down, so a trailing partial page stays
   writable), meets none of our pieces, no code (a `.text` piece, ours or
   foreign, or an executable segment: `PROT_READ` removes execute

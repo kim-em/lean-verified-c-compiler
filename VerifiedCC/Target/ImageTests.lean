@@ -472,12 +472,13 @@ def relroMappedFile (relro : Nat) : Elf.File :=
 /-- The problems of `modelFast` (the model `checkFile` builds) of
 `relroMappedFile 0x404000` with `auxWritesY`, and the file's segment
 checks (`segmentProblems`, `roSegmentProblems`), `relroMapProblems` and
-`dynamicProblems` against that model. -/
-def relroMappedProblems : List Problem × List Problem :=
+`dynamicProblems` against that model; `none` if `modelFast` builds no
+model. -/
+def relroMappedProblems : Option (List Problem × List Problem) :=
   let f := relroMappedFile 0x404000
   match modelFast f relroRawY [auxWritesY] [] envRetL with
-  | .ok (ps, L) => (ps, segmentProblems f L ++ roSegmentProblems f L ++ relroMapProblems f ++ dynamicProblems f L)
-  | .error ps => (ps, [])
+  | .ok (ps, L) => some (ps, segmentProblems f L ++ roSegmentProblems f L ++ relroMapProblems f ++ dynamicProblems f L)
+  | .error _ => none
 
 /-- **A dropped range is refused when the RELRO, segment and dynamic
 checks pass**: with its RELRO page mapped by a writable segment and
@@ -489,7 +490,7 @@ complete file (no `PT_DYNAMIC`: `Elf.File.toRawImage` would refuse it);
 `checkFile_model` carries the model's problems into `checkFile` for a
 file that it reads. -/
 theorem model_relro_only : True := by
-  run_tac expectEq relroMappedProblems ([.relroDropped 0x404000 0x405000], [])
+  run_tac expectEq relroMappedProblems (some ([.relroDropped 0x404000 0x405000], []))
   trivial
 
 /-- `checkFile` reports every problem of the model it builds. -/
@@ -530,15 +531,22 @@ theorem relroPageL_readOnly :
 `X64.Image.perms`): at the bias `0x10000` the protected page is
 `[0x415000, 0x416000)`; over mapped bytes, an allocation starting below
 it and crossing into it is no listed operation, one starting at its
-exclusive end is, and a store to its first byte is refused. -/
+exclusive end is, and a store to its first byte is refused. A listed
+environment write to that byte is not refused (`Open.Ops.write`, unlike
+a store of our code), and an announcement of no bytes at the page's
+base spans no protected byte. -/
 theorem relro_page_alloc (F : Open.Iface) (m : DataMem) (h : Open.Heap)
     (hm : ∀ x, 0x414ffc ≤ x → x < 0x416004 → (X64.byte m x).isSome) :
     (∀ m' h', ¬ Open.Ops (Open.image relroPageL st F) m h [.alloc 0x414ffc 8] m' h') ∧
       Open.Ops (Open.image relroPageL st F) m h [.alloc 0x416000 4] m ((0x416000, 0x416004) :: h) ∧
-      ¬ ((relroPageL.toImage st).perms m).write ⟨⟨0x415000, by decide⟩, ⟨0x415001, by decide⟩⟩ := by
+      ¬ ((relroPageL.toImage st).perms m).write ⟨⟨0x415000, by decide⟩, ⟨0x415001, by decide⟩⟩ ∧
+      Open.Ops (Open.image relroPageL st F) m h [.write 0x415000 7]
+        (m.insert (BitVec.ofNat 64 0x415000) (UInt8.ofBitVec 7)) h ∧
+      Open.Ops (Open.image relroPageL st F) m h [.alloc 0x415000 0] m ((0x415000, 0x415000) :: h) := by
   have hro : (Open.image relroPageL st F).base.readOnly = [(0x412000, 0x412003), (0x415000, 0x416000)] :=
     relroPageL_readOnly
-  refine ⟨fun m' h' hs => ?_, .alloc (fun x h1 h2 => ⟨hm x (by omega) (by omega), ?_⟩) .nil, fun hw => ?_⟩
+  refine ⟨fun m' h' hs => ?_, .alloc (fun x h1 h2 => ⟨hm x (by omega) (by omega), ?_⟩) .nil, fun hw => ?_,
+    .write (hm 0x415000 (by omega) (by omega)) .nil, .alloc (fun x h1 h2 => by omega) .nil⟩
   · cases hs with
     | alloc hw _ =>
       exact (hw 0x415000 (by omega) (by omega)).2 ⟨(0x415000, 0x416000), by rw [hro]; simp, by decide, by decide⟩
@@ -549,10 +557,12 @@ theorem relro_page_alloc (F : Open.Iface) (m : DataMem) (h : Open.Heap)
   · exact hw.2 0x415000 (Nat.le_refl _) (by decide)
       ⟨(0x415000, 0x416000), by rw [relroPageL_readOnly]; simp, by decide, by decide⟩
 
-/-- **The environment allocates in no rebased RELRO page**
-(`Open.Ops.alloc`): at the bias `0x10000`, an allocation over mapped
-bytes touching the moved range's last bytes is no listed operation,
-while one starting at its exclusive end is. -/
+/-- **The environment allocates in no rebased RELRO range**
+(`Open.Ops.alloc`), on a synthetic byte range (`libcD`'s
+`[0x403800, 0x403c00)`, no range a loader protects: for page
+granularity see `relro_page_alloc`): at the bias `0x10000`, an
+allocation over mapped bytes touching the moved range's last bytes is no
+listed operation, while one starting at its exclusive end is. -/
 theorem relro_rebased_alloc (F : Open.Iface) (m : DataMem) (h : Open.Heap)
     (hm : ∀ x, 0x413bfc ≤ x → x < 0x413c04 → (X64.byte m x).isSome) :
     (∀ m' h', ¬ Open.Ops (Open.image relroRebased st F) m h [.alloc 0x413bfc 4] m' h') ∧

@@ -300,7 +300,7 @@ instance : ToString Problem where
     | .foreignMissing n => s!"declared foreign function {n} is not a function defined outside our units"
     | .boundary n w => s!"declared foreign function {n}: {w}"
     | .segmentInCode i => s!"loadable segment {i} is not executable but maps memory in our code range"
-    | .segmentInReadOnly i => s!"loadable segment {i} is writable or executable but maps memory in the read-only data range"
+    | .segmentInReadOnly i => s!"loadable segment {i} is writable or executable but maps memory in the .rodata hull (the read-only data range of the sections)"
     | .entry w => s!"entry point: {w}"
     | .symType n t => s!"our symbol {n} has ELF type {t} in the image, not the unit's"
     | .reloc a t => s!"relocation of type {t} at {Elf.hex a} in our code or data: not one the static model supports"
@@ -494,8 +494,9 @@ D5). A file with neither is static, and the trusted premise on static
 startup is that it applies no `PT_GNU_RELRO` (PR 21's fourth review,
 docs/TRUST.md; a static glibc, whose startup does, is refused by the
 reader). The `ET_DYN` case is this helper's classification: the reader
-(`Elf.File.toRawImage`) still refuses every `ET_DYN` file without a
-`PT_INTERP`, a static PIE or a shared object, until PIC PR 4. -/
+(`Elf.File.toRawImage`) refuses every `ET_DYN` file without a
+`PT_INTERP`, a static PIE or a shared object; PIC PR 4 is to admit
+shared objects. -/
 def relroRanges (f : Elf.File) : List (Nat × Nat) :=
   (f.segments.filter fun g => g.type == Elf.PT_GNU_RELRO &&
       (f.segments.any (·.type == Elf.PT_INTERP) || f.header.type == Elf.ET_DYN)).map fun g =>
@@ -1006,8 +1007,7 @@ an `ET_DYN` file without a `PT_INTERP`; PR 21's fourth review: for a
 static file, the trusted premise that its startup applies no
 `PT_GNU_RELRO`, docs/TRUST.md),
 the range the loader makes read-only after relocation
-(`PT_GNU_RELRO`, its ends rounded down to pages as glibc does, which the
-model maps read-only too, `Linked.relro`) meets none of our pieces, no code (a `.text` piece
+(`PT_GNU_RELRO`, its ends rounded down to pages as glibc does) meets none of our pieces, no code (a `.text` piece
 or an executable segment, which `PROT_READ` would make unexecutable)
 and no object symbol's extent, so a store there is to no object of the
 source and every fetch the check allows is executable (an empty range,

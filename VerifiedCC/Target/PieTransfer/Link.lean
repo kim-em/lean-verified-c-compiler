@@ -202,7 +202,8 @@ def linkL0 (cs : List Component) (envRet : Label) : Linked :=
     vols := (cs.filter (!·.foreign)).flatMap Component.ownVols
     relro := [] }
 
-/-- The linked program `link` builds (its `let`-bound `L`). -/
+/-- The linked program a successful `link` returns: its `let`-bound `L`
+(`linkL0`, with no ranges) with the kept RELRO ranges filled in. -/
 def linkL (cs : List Component) (envRet : Label) : Linked :=
   { linkL0 cs envRet with relro := Linked.relroKept cs (linkL0 cs envRet) }
 

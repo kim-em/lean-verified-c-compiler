@@ -706,8 +706,10 @@ pieces do not overlap and come in section order (`.text`, `.rodata`,
 `2^64` until PR 10's first review; the kept `PT_GNU_RELRO` ranges are
 not bounded here: that every read-only range ends at most at `2^47` and
 misses the stack is `X64.Loaded.readOnly`'s, part of the loader
-premise, which the image check meets by keeping the ranges in the
-loadable segments' pages); no label is defined twice
+premise: the image check gives the bound, by keeping the ranges in the
+loadable segments' pages, which end at most at `2^47` (at every admitted
+bias, `BiasOk`, for a PIE), while their separation from the actual
+guard and stack, which it does not see, stays the loader's); no label is defined twice
 (local labels and static symbols of different units have distinct names);
 instructions only in `.text`; `.bss` only labels and zero fill; foreign
 pieces opaque (`notOpaque`); externals take at most six integer
@@ -797,11 +799,11 @@ traces are the boundary's (`extCall`, `extRet`, `callIn`, `retOut`).
 sections with their flags and bytes, global and weak symbols) with `L`:
 no overlapping sections, none writable and executable, no data mapped in
 the code range, every section inside the model's hull of its kind (so the
-image's executable bytes and its `.rodata` bytes are the model's code
-and `.rodata` hull; `check` sees no program header, and a page that the
-loader makes read-only after relocation, in a writable segment, is
-the full check's separate `PT_GNU_RELRO` path, `ImageCheck.modelWith`
-and `ImageCheck.dynamicProblems`); every byte of every piece in a section of its kind; at
+image's executable bytes lie in the model's code range and its `.rodata`
+bytes in the `.rodata` hull; `check` sees no program header, and a page
+that the loader makes read-only after relocation, usually in a writable
+segment, is the full check's separate `PT_GNU_RELRO` path,
+`ImageCheck.modelWith` and `ImageCheck.dynamicProblems`); every byte of every piece in a section of its kind; at
 every instruction of our units the asm library's encoding (near or short
 branches), of the layout's size, with no GOT/PLT/TLS relocation, resolved
 against the model without overflow, equal to the image's bytes; our data
@@ -1386,8 +1388,9 @@ docs/design/MUTATIONS.md (*Milestone 4, volatile, part (b)*).
   `Linked.relro`), so an environment
   allocation in an unmapped gap inside that hull, between two `.rodata`
   pieces in different segments (a far read-only section), is no
-  `Open.Ops.alloc` (a gap between the hull and a RELRO range is not
-  refused), and such an execution is not
+  `Open.Ops.alloc` (the space between the hull and a RELRO range adds no
+  read-only restriction: an allocation there, once the environment has
+  mapped its span, is a step), and such an execution is not
   covered from that allocation on; the environment of such an image is
   to keep the gap free (docs/C-SEMANTICS.md, *Restrictions*, 12;
   FOLLOWUP-3).

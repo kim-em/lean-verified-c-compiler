@@ -313,7 +313,7 @@ if "$cc" --check-image="$out/get-relro" --c-unit="$src/get-main.c" --foreign=get
 else fail "the static -z relro image must pass and exit 7: $(head -3 "$out/err")"; fi
 corrupt_from get-relro get-relro2 relrodup \
   && { if "$cc" --check-image="$out/get-relro2" --c-unit="$src/get-main.c" --foreign=get:0 2>"$out/err"; then
-         pass "a static image with two PT_GNU_RELRO headers passes (no loader applies them)"
+         pass "a static image with two PT_GNU_RELRO headers passes (no dynamic loader applies them; the trusted static-startup premise)"
        else fail "a static image's two inert PT_GNU_RELRO headers must pass: $(head -3 "$out/err")"; fi; }
 # PR 21's third review: a/io.c and b/io.c share a basename; their unit
 # tags (CUnit.tagOf, from the resolved path: b/io.c is emitted as
@@ -336,13 +336,16 @@ printf 'int main(void) { return 0; }\n' > "$out/dyn.c"; gcc -no-pie -Wl,-z,lazy 
   || fail "link the dynamically linked minimal executables"
 reject "dynamically linked executable, lazy binding" "lazy binding: link with -z now" "$cc" --check-image="$out/dyn" --loader-only
 reject "a PIE, lazy binding" "lazy binding: link with -z now" "$cc" --check-image="$out/dyn-pie" --loader-only
-if gcc -pie -fpie -Wl,-z,now "$out/dyn.c" -o "$out/dyn-pie-now" && "$cc" --check-image="$out/dyn-pie-now" --loader-only 2>"$out/err"; then
+if gcc -pie -fpie -Wl,-z,now,-z,relro "$out/dyn.c" -o "$out/dyn-pie-now" && "$cc" --check-image="$out/dyn-pie-now" --loader-only 2>"$out/err"; then
   pass "a PIE (-z now): the loader's view"
 else fail "the -z now PIE's loader view must pass: $(head -3 "$out/err")"; fi
 # PIC PR 2 (docs/design/CODE-MODELS.md, D5): glibc applies only the last
 # PT_GNU_RELRO header, so a dynamically loaded file with two is refused
 # (ImageCheck.relroCountProblems), by the loader's view and by the full
-# check; a static file's headers are inert, so two there pass.
+# check; a static file's headers are inert by the trusted premise on
+# static startup (no dynamic loader applies them), so two there pass.
+# The PIE and dyndemo are linked with -z relro, not relying on GNU ld's
+# configured default, since relrodup copies an existing header.
 corrupt_from dyn-pie-now dyn-pie-relro2 relrodup \
   && reject "a PIE with two PT_GNU_RELRO headers (--loader-only)" "PT_GNU_RELRO headers: the dynamic loader applies only the last" \
     "$cc" --check-image="$out/dyn-pie-relro2" --loader-only
@@ -394,7 +397,7 @@ corrupt_from dyn-now dyn-relro-entry relroentry \
   && gcc -no-pie -Wl,-z,now,-z,ibtplt,--emit-relocs "$out/dynMain.o" -o "$out/dynm-ibt" \
   && gcc -no-pie -Wl,--emit-relocs "$out/dynMain.o" -o "$out/dynm-lazy" \
   && gcc -no-pie -Wl,-z,now,--emit-relocs,-E "$out/dynMain.o" -o "$out/dynm-export" \
-  && gcc -no-pie -Wl,-z,now,--emit-relocs "$out/demo.o" "$out/aux.o" "$out/helper.o" -o "$out/dyndemo" \
+  && gcc -no-pie -Wl,-z,now,-z,relro,--emit-relocs "$out/demo.o" "$out/aux.o" "$out/helper.o" -o "$out/dyndemo" \
   || fail "link the dynamically linked units"
 checkd() { "$cc" --check-image="$1" --unit=dynMain --foreign=labs:1 "${@:2}"; }
 # Ends by exiting, not by a signal.
@@ -761,7 +764,7 @@ reject "conflicting arities for one foreign function" "declared with different a
 reject "a call of our weak function whose foreign winner has no contract" "foreign code label wfn, which has no declared contract" \
   checkw "$out/wcall-foreign"
 corrupt_from rofar rogap stackload 0x405000 0x1000 6 \
-  && reject "a writable segment between two read-only ones" "maps memory in the read-only data range" check "$out/rogap"
+  && reject "a writable segment between two read-only ones" "maps memory in the .rodata hull" check "$out/rogap"
 corrupt ph74 phnum 74 && reject "74 program headers" "Linux loads a table of at most 4096 bytes" check "$out/ph74"
 reject "74 program headers (--loader-only)" "Linux loads a table of at most 4096 bytes" "$cc" --check-image="$out/ph74" --loader-only
 corrupt adup allocdup .comment .text && reject "two allocated sections at one range" "allocated sections .text and .comment overlap" check "$out/adup"

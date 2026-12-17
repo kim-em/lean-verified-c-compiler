@@ -1043,9 +1043,13 @@ its boundary assumes of the other code in the process:
   one is outside this premise (#169's twenty-first review). The pages of `PT_GNU_RELRO` after relocation never
   qualify: the loader has made them read-only (`mprotect`), and no
   allocator hands them out. The model refuses an announcement whose
-  span holds a byte of them itself (docs/design/CODE-MODELS.md, D5; an
-  announcement of no byte, `.alloc a 0`, names none, and the source
-  treats a zero-length announcement separately). The check gives the
+  span holds a byte of them itself (docs/design/CODE-MODELS.md, D5). An
+  announcement of no byte, `.alloc a 0`, spans none, so `Open.Ops.alloc`
+  admits it wherever `a` is (`ImageTests.relro_page_alloc`); in the
+  source, a zero-length announcement is a contract violation
+  (`C.Mem.EnvBadOps.allocBad`), a rule of this project's contracts, as
+  C17 7.22.3p1 leaves the result of a zero-size request
+  implementation-defined. The check gives the
   foreign component the file's `PT_GNU_RELRO` range (`Component.relro`,
   the range `ImageCheck.relroRanges` reads, its ends rounded down to
   pages as glibc rounds them). `Link.link` keeps it in `Linked.relro`,
@@ -1060,29 +1064,36 @@ its boundary assumes of the other code in the process:
   (`ImageCheck.relroCountProblems`; with none, there is no range),
   rounded as described. Second, `Link.link` keeps a component's range
   only if it meets no other component's piece and no object our units
-  may modify (`Linked.relroKept`), so no range makes our data read-only,
-  for any components, the foreign ones Theorem 1 quantifies over
-  included. Third, the linked-image check refuses every image whose
+  may modify (`Linked.relroKept`): no kept range holds a byte of another
+  component's piece or of a nonempty extent of an object our units may
+  modify. Our units' components carry no ranges (`relro := []`), so
+  every range is a foreign component's, and no range makes our data
+  read-only, whatever the foreign components Theorem 1 quantifies over. Third, the linked-image check refuses every image whose
   model dropped a range: `ImageCheck.modelWith` compares the file's
   nonempty ranges with the link's `Linked.relro`
-  (`Problem.relroDropped`), in every check, whatever the foreign
-  symbols' recorded sizes. Two other checks refuse most such images
+  (`Problem.relroDropped`), in every full linked-image check (`--unit`,
+  `--c-unit`, and the driver's), whatever the foreign symbols' recorded
+  sizes; `--loader-only` builds no model, so has no kept ranges to
+  compare. Two other checks refuse most such images
   already, but neither covers every dropped range alone:
   `ImageCheck.dynamicProblems` (the `relro` problem) refuses a range
   that meets our pieces or the recorded extent of an object symbol, and
-  `Open.objsFit` checks that the foreign definition of each object the
-  interface declares (`F.objs`) is at least our declaration's size; an
-  object our units may modify outside `F.objs`, whose symbol records
-  fewer bytes than we declare, is caught by `modelWith` only. So a
+  `Open.objsFit` checks that each object symbol named by an object the
+  interface declares (`F.objs`) records at least our declaration's size,
+  and `Open.declsFit` that such an object symbol exists and lies in a
+  foreign data piece; an object our units may modify outside `F.objs`,
+  whose symbol records fewer bytes than we declare, is caught by
+  `modelWith` only. So a
   checked image drops no range, and the model and the process agree on
   the checked file's `PT_GNU_RELRO` pages (the coordinator's ruling on
   PIC PR 2), in a run that keeps them protected. The model fixes them
-  read-only for the whole run; a foreign `mprotect` or remapping of a
-  private RELRO page later is outside it, a platform assumption C17
-  does not give, and so is the environment's own change of private
-  RELRO contents or mappings, which the model allows unlisted
-  (`Open.Private`, `Open.Scribble`) as it allows them elsewhere in
-  private memory: the agreement is about the permissions of the actual
+  read-only for the whole run, so the agreement assumes the pages stay
+  read-only: a later foreign `mprotect` that makes one writable, or a
+  remapping of one, is outside it (a platform assumption C17 does not
+  give; a repeated `PROT_READ` changes nothing). The private contents
+  and the presence of a mapping there are another matter: the model lets
+  the environment change them unlisted (`Open.Private`, `Open.Scribble`)
+  as it does elsewhere in private memory, so the agreement is about the permissions of the actual
   run, not a constraint the model puts on the environment. It holds for
   the operations the model checks against read-only data: our units'
   stores (`X64.Image.perms`) and the environment's allocations
@@ -1376,7 +1387,8 @@ recurs after each run with the cycle's events).
 A linked program is again one `Image` (`Linked.toImage`): the code range
 is the hull of `.text`, the read-only data the hull of `.rodata` and the
 `PT_GNU_RELRO` ranges the link keeps (`Linked.relro`; for a checked
-image, the file's, *External contracts* above), the stack the loader's
+image, the file's, *What the open target semantics assumes of the
+environment* above), the stack the loader's
 (`Linked.Stack`). Its loader assumption `LinkLoaded`
 adds to `Loaded` that the link is well formed (`Linked.wfErrors = []`)
 and that the initial data memory is the linked program's (`InitMem`:
@@ -1562,7 +1574,7 @@ executables*) passes the linked-image check when the reader
     every object the model has a symbol for (`L.symbols`: ours, and the
     foreign definitions the image's global and weak symbols give; a
     foreign unit's local objects, such as `.data.rel.ro.local`, may lie
-    there, *External contracts*) (but a PIE's `__dso_handle`, startup metadata, when our
+    there, *What the open target semantics assumes of the environment*) (but a PIE's `__dso_handle`, startup metadata, when our
     units do not mention it, so that nothing of ours reaches it; #169's
     fifteenth review; any other object of size 0 is refused. The reason
     given on #169's eighteenth review, that a foreign function could
@@ -1744,7 +1756,7 @@ at its link addresses, together with the reader's PIE rules
   (`AtBias.link`, the link of the moved components); `AtBias.segRo`
   is about the `.rodata` hull only, and that glibc protects the moved
   ranges at `β` (its `mprotect` after relocation) is the trusted loader
-  fact (*Dynamic loader*), not a conclusion of `AtBias`. A premise
+  fact (*The dynamic loader*), not a conclusion of `AtBias`. A premise
   of the correctness statements that the check does not establish for an
   `ET_EXEC` file either (such as `Open.LinkLoaded.volsFit`, over the
   placed objects' extents) stays an assumption, at `β` as at the link
