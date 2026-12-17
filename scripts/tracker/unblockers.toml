@@ -610,6 +610,13 @@ code = "driver.option"
 match = "^'-f(pic|PIC)' is not supported: "
 unblocker = "pic"
 
+# -ftls-model=: thread-local storage arrives in milestone 9
+# (Driver/Flags.lean, whyTls).
+[[rule]]
+code = "driver.option"
+match = "^'-ftls-model=[^']*' is not supported: "
+unblocker = "tls"
+
 [[rule]]
 code = "driver.option"
 unblocker = "unsupported"

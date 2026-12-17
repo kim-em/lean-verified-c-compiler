@@ -26,6 +26,7 @@ import platform
 import re
 import shutil
 import signal
+import stat
 import statistics
 import subprocess
 import sys
@@ -446,19 +447,34 @@ BACKEND_REFUSAL = re.compile(
     r"\(docs/DRIVER\.md, Code-generation settings\)")
 
 
+def terminal_option_refusal(lines, argv):
+    """The driver's refusal of one of ARGV's options as the last of LINES
+    (trailing blank lines aside), over as many lines as that option has:
+    (the refusal's text, its lines), or None."""
+    while lines and not lines[-1].strip():
+        lines = lines[:-1]
+    for n in sorted({a.count("\n") + 1 for a in argv if a.startswith("-")}):
+        if n <= len(lines) and option_refusal("\n".join(lines[-n:]), argv):
+            return "\n".join(lines[-n:]), lines[-n:]
+    return None
+
+
 def option_refusal(line, argv):
     """Whether LINE is the driver's refusal of one of ARGV's options: by
     its own spelling, or (the verified backend's) by its setting's."""
-    if "\n" in line:
-        return False
     for a in argv:
         head = f"lean-cc: '{a}' is not supported: "
-        if a.startswith("-") and line.startswith(head) and line[len(head):].strip():
+        # LINE spans lines only as far as the argument does (a path with a
+        # newline); the reason after it is one line.
+        if a.startswith("-") and line.startswith(head) and line[len(head):].strip() \
+                and "\n" not in line[len(head):]:
             return True
         # The other form (Driver/Flags.lean, Driver/Args.lean), for an
         # option the driver does not know to be harmless.
         if a.startswith("-") and line == f"lean-cc: unsupported option '{a}' (rejected because it may change semantics)":
             return True
+    if "\n" in line:
+        return False
     m = BACKEND_REFUSAL.fullmatch(line)
     if m:
         flag = m.group(1)
@@ -780,10 +796,17 @@ class Program:
         # to files, not pipes, so the wait is for the step itself: a child
         # left holding the output open cannot hold it up.
         with tempfile.TemporaryFile(dir=tmp) as fo, tempfile.TemporaryFile(dir=tmp) as fe:
+            # A SIGTERM or SIGHUP (_terminate) between the launch and the
+            # `try` that owns the child would leave its group running: it
+            # is held until that `try` is entered, and acted on there.
+            _CANCEL["defer"] = True
             try:
                 p = subprocess.Popen(cmd, cwd=REPO, env=env, stdin=subprocess.DEVNULL,
                                      stdout=fo, stderr=fe, start_new_session=True)
             except OSError as e:
+                _CANCEL["defer"] = False
+                if _CANCEL["pending"] is not None:
+                    raise SystemExit(128 + _CANCEL["pending"])
                 return f"{shown}: {type(e).__name__}"
             # The leader is waited for without being reaped (WNOWAIT), so
             # its PID, the group's ID, cannot be reused before the group is
@@ -791,6 +814,9 @@ class Program:
             deadline = time.monotonic() + TIMEOUT
             timed_out = True
             try:
+                _CANCEL["defer"] = False
+                if _CANCEL["pending"] is not None:
+                    raise SystemExit(128 + _CANCEL["pending"])
                 while time.monotonic() < deadline:
                     if os.waitid(os.P_PID, p.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is not None:
                         timed_out = False
@@ -818,7 +844,10 @@ class Program:
         la = os.path.join(gendir, "link-args")
         if os.path.lexists(la):
             # A link-args file that cannot be read or decoded fails this
-            # row, not the collection.
+            # row, not the collection; so does one that is not a regular
+            # file (a FIFO would block the read, past the step's timeout).
+            if not stat.S_ISREG(os.lstat(la).st_mode):
+                return f"{shown} wrote a link-args that is not a regular file"
             try:
                 with open(la, encoding="utf-8") as f:
                     largs = [x for x in f.read().split("\n") if x]
@@ -871,19 +900,27 @@ def build(prog, cc, level, bdir, reps, keep_diags, lean=False, cc_flags=()):
         # driver's rejections, with no failure; anything else that fails is
         # an error.
         last = [x for x in lines if x.strip()][-1:]
-        rejected = bool(last) and bool(REJECTED.search(last[0]) or option_refusal(last[0], cmd))
+        # An option refusal counts only as the unit's last line or lines
+        # (the refusal itself, over as many lines as the argument it
+        # quotes); an option-shaped line before it stays an other error.
+        opt = terminal_option_refusal(lines, cmd)
+        rejected = bool(last) and bool(REJECTED.search(last[0]) or opt)
         refused_unit = lean and rc == 1 and rejected and not failed
         if lean:
-            # An option refusal counts only as the unit's last line (the
-            # refusal itself); an option-shaped line before it stays an
-            # other error.
-            opt = last[0] if last and option_refusal(last[0], cmd) else None
+            opt_lines = list(opt[1]) if opt else []
+            kept = []
+            for x in reversed(o):
+                if x in opt_lines:
+                    opt_lines.remove(x)  # one of the refusal's own lines
+                else:
+                    kept.append(x)
+            o = kept[::-1]
             for x in o:
                 if REJECTED.search(x) and not SUMMARY.match(x):
                     d.append(driver_refusal(x, src))
-                elif x == opt:
-                    d.append(dict(code=OPTION_CODE, message=x[len("lean-cc: "):]))
-            o = [x for x in o if not ((REJECTED.search(x) and not SUMMARY.match(x)) or x == opt)]
+            if opt:
+                d.append(dict(code=OPTION_CODE, message=opt[0][len("lean-cc: "):]))
+            o = [x for x in o if not (REJECTED.search(x) and not SUMMARY.match(x))]
         res["units"][unit] = dict(rc=rc, seconds=round(best, 4), refused=refused_unit, failed=failed)
         res["compile_seconds"] += best
         if rc != 0 or failed:
@@ -1195,10 +1232,19 @@ def cpu_model():
     return platform.processor() or None
 
 
+# Cancellation held while a generation step is being launched (see
+# Program.generate): `pending` is the signal that arrived meanwhile.
+_CANCEL = {"defer": False, "pending": None}
+
+
 def _terminate(signum, _frame):
     """SIGTERM or SIGHUP: unwind as an exit, so that every `finally` runs
     (a generation step's process group, in its own session, is killed;
-    the scratch directory is removed)."""
+    the scratch directory is removed). Held, while a step is being
+    launched, until the code that will kill it owns it."""
+    if _CANCEL["defer"]:
+        _CANCEL["pending"] = signum
+        return
     raise SystemExit(128 + signum)
 
 

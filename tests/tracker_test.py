@@ -1228,7 +1228,8 @@ try:
     tick_ = os.path.join(work, "gen-tick")
     tickgen_ = os.path.join(work, "gen-tick.sh")
     with open(tickgen_, "w") as f:
-        f.write(f'while :; do echo x >> "{tick_}"; sleep 0.1; done\n')
+        # Bounded (30 s), so that a regression cannot leave it running.
+        f.write(f'end=$((SECONDS + 30)); while [ "$SECONDS" -lt "$end" ]; do echo x >> "{tick_}"; sleep 0.1; done\n')
     gen_programs(tickgen_)
     stand_in("lean-cc", 'if [ "$1" = --version ]; then echo "lean-cc 0.0 (test)"; exit 0; fi\n'
              f'exec {host_gcc} "$@"\n')
@@ -1250,6 +1251,33 @@ try:
     time.sleep(1)
     check("collect: SIGTERM during a generation step ends the collection and kills the step's process group",
           trc_ == 128 + signal.SIGTERM and tsz_ > 0 and os.path.getsize(tick_) == tsz_)
+    # A SIGTERM in the window between the launch and the code that owns
+    # the step is held, then acted on: the step's group is still killed.
+    # (The signal is simulated by calling the handler as Popen returns.)
+    os.remove(tick_)
+    real_popen_ = collect.subprocess.Popen
+    def popen_then_term_(*a_, **k_):
+        p_ = real_popen_(*a_, **k_)
+        if k_.get("start_new_session"):
+            t1_ = time.monotonic()
+            while not os.path.exists(tick_) and time.monotonic() - t1_ < 30:
+                time.sleep(0.05)
+            collect._terminate(signal.SIGTERM, None)
+        return p_
+    collect.subprocess.Popen = popen_then_term_
+    try:
+        run_gen(f'exec {host_gcc} "$@"\n', "tick2.json")
+        twin_ = None
+    except SystemExit as e:
+        twin_ = e.code
+    finally:
+        collect.subprocess.Popen = real_popen_
+        os.chdir(cwd)
+        collect._CANCEL.update(defer=False, pending=None)
+    tsz2_ = os.path.getsize(tick_) if os.path.exists(tick_) else -1
+    time.sleep(1)
+    check("collect: a SIGTERM between a step's launch and its cleanup is held, and the step's group is still killed",
+          twin_ == 128 + signal.SIGTERM and tsz2_ > 0 and os.path.getsize(tick_) == tsz2_)
     # A failing step's log is shown by its tail only (4000 bytes of each).
     loud_ = os.path.join(work, "gen-loud.sh")
     with open(loud_, "w") as f:
@@ -1272,6 +1300,16 @@ try:
     rcnl_, cnl_ = run_gen(f'exec {host_gcc} "$@"\n', "cnl.json")
     check("collect: a link-args holding a NUL byte fails its own row, without aborting the collection",
           rcnl_ == 0 and cnl_["programs"][0]["missing"] == ["generated inputs (gen-nulla.sh wrote a link-args with a NUL byte)"])
+    # A link-args that is not a regular file (a FIFO would block the read)
+    # fails its own row.
+    fifola_ = os.path.join(work, "gen-fifola.sh")
+    with open(fifola_, "w") as f:
+        f.write(open(genscript_).read() + 'rm -f "$gen/link-args"; mkfifo "$gen/link-args"\n')
+    gen_programs(fifola_)
+    rcff_, cff_ = run_gen(f'exec {host_gcc} "$@"\n', "cff.json")
+    check("collect: a link-args that is a FIFO fails its own row instead of blocking",
+          rcff_ == 0 and cff_["programs"][0]["missing"]
+          == ["generated inputs (gen-fifola.sh wrote a link-args that is not a regular file)"])
     # gen_srcs with no generation step is a configuration error, even beside
     # ordinary sources.
     with open(gprog_, "w") as f:
@@ -1402,6 +1440,20 @@ try:
           and collect.option_refusal(bkv_, ["-fvisibility=hidden"])
           and not collect.option_refusal(bkv_, ["-g"])
           and not collect.option_refusal(bk_.replace("verified backend", "other backend"), ["-g2"]))
+    # An argument with a newline: the refusal spans as many lines.
+    nl_ = "-fprofile-generate=a\nb"
+    _, c53 = run_collect("printf '%s\\n' \"lean-cc: '" + nl_ + "' is not supported: instrumentation is not "
+                         "provided\" >&2\nexit 1\n", "c53.json", extra=wc_with_([nl_]))
+    check("collect: an option refusal quoting an argument with a newline is a refusal, over its two lines",
+          c53["programs"][0]["results"]["lean-cc"]["-O1"]["status"] == "refused"
+          and [d["code"] for d in c53["programs"][0]["diagnostics"]] == ["driver.option"]
+          and c53["programs"][0]["other_errors"] == []
+          and collect.terminal_option_refusal(["x", "lean-cc: '-fa", "b' is not supported: y", ""], ["-fa\nb"])
+          == ("lean-cc: '-fa\nb' is not supported: y", ["lean-cc: '-fa", "b' is not supported: y"])
+          and collect.terminal_option_refusal(["lean-cc: '-fa", "b' is not supported: y", "later"], ["-fa\nb"]) is None)
+    check("unblockers: -ftls-model= refusals go to the tls unblocker",
+          gen.classify("driver.option", "'-ftls-model=local-exec' is not supported: TLS arrives in milestone 9", ru46_)
+          == "tls")
     # The driver's other wording, for an option it does not know.
     _, c51 = run_collect("echo \"lean-cc: unsupported option '-fstrict-flex-arrays=3' (rejected because it may "
                          "change semantics)\" >&2\nexit 1\n", "c51.json", extra=wc_with_(["-fstrict-flex-arrays=3"]))
