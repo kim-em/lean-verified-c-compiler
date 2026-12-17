@@ -1496,15 +1496,12 @@ inductive Step : State → Option Event → State → Prop
       m.BFWrite bf b off 0 m' →
       Step (.stmt .null (.initRest b ty (.zero path :: rest) k) a stk m) none
         (.stmt .null (.initRest b ty rest k) a stk m')
-  /-- The zero step of a bit-field member whose write cannot expose the
-  pointer fragments of the bytes it keeps bits of (`Mem.BFWrite`), no
-  address being left below `Mem.addrBound` for their blocks (explicit
-  restriction: docs/C-SEMANTICS.md, *Restrictions*, 1 (b); issue #309):
-  undefined. Given `BFInit`, only a failed reveal stops `BFWrite`. Before
-  #309 a bounded placement always gave the blocks addresses, so this
-  state was unreachable (C17 6.7.9p10, p21 give the implicit zero). A
-  unit beyond the object (no `BFInit`) has no step, as for
-  `initZeroBF`. -/
+  /-- The zero step of a bit-field member (C17 6.7.9p10, p21) whose
+  storage unit is within the object (`BFInit`) but whose write fails
+  (`Mem.BFWrite`), as when the pointer fragments of the bytes it keeps
+  bits of cannot be exposed (explicit restriction: docs/C-SEMANTICS.md,
+  *Restrictions*, 1 (b); issue #309): undefined. A unit beyond the
+  object (no `BFInit`) has no step, as for `initZeroBF`. -/
   | initZeroBFUB {b ty path rest k a stk m off bf} :
       bfSubobject L.target (L.comps a.unit) ty path.toList = some (off, bf) → BFInit m b off bf →
       (¬ ∃ m', m.BFWrite bf b off 0 m') →
@@ -1966,8 +1963,7 @@ inductive Step : State → Option Event → State → Prop
   followed by a closure: as for every resource fallback, only when no
   choice of addresses succeeds (docs/C-SEMANTICS.md, *Lazy addresses*),
   so a return that one choice completes is never undefined because
-  another fails. A result type with no ABI value is outside the domain,
-  as for `retOutUB`. -/
+  another fails. A result type with no ABI value is outside the domain. -/
   | retOutShareUB {v k a stk m} : (∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk') →
       noAbiTy L.target a.fn.type.ret.ty = false →
       (∃ m₁ r, ToAbiRet L (L.comps a.unit) (L.enums a.unit) m a.fn.type.ret.ty.nonAtomic v m₁ r) →
@@ -2048,13 +2044,12 @@ inductive Step : State → Option Event → State → Prop
   /-- The environment broke its contract. -/
   | envBad {stk m ev} : EnvViolation L E log stk m ev → Step (.wait stk m) (some ev) .envWrong
   /-- A response the contract allows whose operations read a shared byte
-  whose pointer fragment's block cannot be revealed
-  (`EnvPlaceFail.readExpose`), or after whose exposure the sharing closure
-  has a block with no address (`readClosure`: a lone fragment of `&x`
-  exposes `x`, which holds a pointer to `y`, and `y` has no room), no
-  address being left below the bound (explicit restriction:
-  docs/C-SEMANTICS.md, *Restrictions*, 1 (b); issue #309): the units ran
-  out of address space, so the response is undefined. As for every
+  whose pointer fragment cannot be exposed (`EnvPlaceFail.readExpose`),
+  or after whose exposure the sharing closure cannot be taken
+  (`readClosure`: a lone fragment of `&x` exposes `x`, which holds a
+  pointer to `y`, and `y` has no room) (explicit restriction:
+  docs/C-SEMANTICS.md, *Restrictions*, 1 (b); issue #309): the response
+  is undefined. As for every
   resource fallback, only when no choice of addresses makes the
   operations succeed (`Mem.EnvOps`). The response must be possible where
   it happens, with values of its types (`EnvRespOK`). The operations

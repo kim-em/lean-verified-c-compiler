@@ -225,17 +225,14 @@ inductive EnvBadOps (A : Nat → Prop) : Mem → List EnvOp → Prop
   never permitted either. -/
   | threadExit {m ops} : EnvBadOps A m (.threadExit :: ops)
 
-/-- **The environment's operations need an address the units have no
-room for** (issue #309, R1b; docs/design/RESOURCE-FAULT.md): the
+/-- **The environment's operations fail at a read's exposure or
+closure** (issue #309, R1b; docs/design/RESOURCE-FAULT.md): the
 operations before it are permitted, and a read of a live shared byte
-fails for want of an address (`ReadOK`: `ExposeFrags`, then the closure):
-the byte's pointer fragment cannot be exposed (`readExpose`), or, after
-the exposure, with a byte value `ReadOK` would accept from it, the
-sharing closure cannot be taken (`readClosure`). Only a memory with no
-bounded placement reaches this: in one with a bounded placement every
-live block can be revealed. The units, not the environment, ran out of
-address space, so a permitted response that reaches it is undefined
-(`Step.envPlaceUB`). -/
+fails in `ReadOK` (`ExposeFrags`, then the closure): the byte's pointer
+fragment cannot be exposed (`readExpose`), or, after the exposure, with
+a byte value `ReadOK` would accept from it, the sharing closure cannot
+be taken (`readClosure`). A permitted response that reaches it is
+undefined (`Step.envPlaceUB`). -/
 inductive EnvPlaceFail (A : Nat → Prop) : Mem → List EnvOp → Prop
   | readExpose {m a v ops b blk base} : SharedAt m a b blk base →
       (¬ ∃ m₁, ExposeFrags m [blk.contents (a - base)] m₁) → EnvPlaceFail A m (.read a v :: ops)
