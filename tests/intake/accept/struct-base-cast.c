@@ -3,7 +3,9 @@
    alignment is not stricter (C17 6.7.2.1p15, 6.3.2.3p7;
    Slice.checkCompCast admits it), and a round trip of a structure
    pointer through void * to a pointer to an incomplete structure, then to
-   char * and back from char * to the incomplete structure: the C
+   char * and back from char * to the incomplete structure, also at an
+   odd address (d's address plus 1, compared with the same address
+   converted through void *; no access through it): the C
    semantics takes an incomplete structure's alignment as 1
    (docs/C-SEMANTICS.md, "Incomplete pointees", more defined than C17),
    and so does the intake. */
@@ -24,8 +26,11 @@ int main(void) {
   int t = tag_of(&d);
   char *c = bytes_of(hide(&d));
   struct opaque *o = (struct opaque *)c;
+  char *c1 = c + 1;
+  struct opaque *o1 = (struct opaque *)c1;
   putchar('0' + t);
   putchar(o == hide(&d) ? 'y' : 'n');
+  putchar(o1 == (struct opaque *)(void *)c1 ? 'y' : 'n');
   putchar('\n');
   return 0;
 }

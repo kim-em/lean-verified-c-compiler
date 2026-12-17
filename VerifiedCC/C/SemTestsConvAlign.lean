@@ -8,9 +8,9 @@ import VerifiedCC.C.SemTestsEnumFloat
 /-!
 # Regression tests of the C semantics: the alignment a pointer conversion asks (conv-align)
 
-A pointer-to-pointer conversion whose result is not correctly aligned for
-the referenced type is undefined (C17 6.3.2.3p7, `Conv.ptrToPtr`). The
-alignment is `ptrAlign T P q`, with the unit's program `P` (`rowAlign`):
+A checked pointer-to-pointer conversion (`Conv.ptrToPtr` not from `void
+*` and not adding only qualifiers) whose result is not correctly aligned
+for the referenced type is undefined (C17 6.3.2.3p7). The alignment is `ptrAlign T P q`, with the unit's program `P` (`rowAlign`):
 a structure's or union's from its table entry, an enumerated type's from
 its compatible type, an array's from its innermost element at any depth
 and for any length, and at least the pointee's GNU alignment
@@ -34,6 +34,9 @@ caller may pass (`OfAbi.ptr` checks no alignment; SemTestsR4
   `aligned_rows_conv`), an enumerated type of another compatible type
   (`enum_wide_conv`), types only the frontend lays out
   (`atomic_struct_conv`, `complex_ld_conv`);
+* the exemptions (`void *`, added qualifiers) at a misaligned address
+  (`exempt_conv_ok`); a pointer into a structure object at offsets 0 and 1
+  (`blk_struct_conv_ok`, `blk_struct_conv_ub`, `red_blk_struct_conv_ub`);
 * the redex rule passes the activation's unit, unit 1 after a decoy unit
   0 whose entry 0 has alignment 1: `red_struct_conv_no_step`,
   `red_struct_conv_ub`, `red_struct_conv_step`.
@@ -44,7 +47,8 @@ namespace VerifiedCC.C.SemTestsConvAlign
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.C
 open VerifiedCC.C.SemTestsEnumFloat (rv qt)
 open VerifiedCC.C.SemTests (intTy)
-open VerifiedCC.C.SemTestsR1 (charQT)
+open VerifiedCC.C.SemTestsR1 (charQT aligned_of)
+open VerifiedCC.C.SemTests (intObj consistent_one blk0)
 
 abbrev T : Target := Target.x86_64_linux
 
@@ -216,6 +220,43 @@ of the structure the program completes elsewhere. -/
 theorem incomplete_conv_ok : CharTo iQT 1 Mem.empty.bumpAmb (.ptr (.addr 1)) :=
   .ptrToPtr rfl (.inr (.inr fun _ _ => by simp only [Mem.norm, Mem.locOf]; decide))
 
+/-! ### The exemptions come first -/
+
+/-- At address 2, which `struct S` (alignment 4) does not divide: a
+conversion from `void *` (6.3.2.3p1, `fromVoidPtr`) and one that only
+adds `const` (6.3.2.3p2, `addsQuals`) check no alignment, while the
+checked one from `char *` has no step (`struct_conv_ub`). -/
+theorem exempt_conv_ok :
+    Conv T unitCA Mem.empty.bumpAmb .pointerToPointer (.pointer (.mk .void {} none)) (.pointer sQT)
+        (.ptr (.addr 2)) Mem.empty.bumpAmb (.ptr (.addr 2)) ∧
+      Conv T unitCA Mem.empty.bumpAmb .pointerToPointer (.pointer sQT) (.pointer (.mk (.composite 0) { const := true } none))
+        (.ptr (.addr 2)) Mem.empty.bumpAmb (.ptr (.addr 2)) :=
+  ⟨.ptrToPtr rfl (.inl rfl), .ptrToPtr rfl (.inr (.inl rfl))⟩
+
+/-! ### A pointer into an object -/
+
+/-- `struct S s;` as block 0 (8 bytes, aligned to 4): `(struct S *)(char
+*)&s` converts, `(struct S *)((char *)&s + 1)` does not (in the placement
+at 8, it is at 9). -/
+theorem blk_struct_conv_ok :
+    Conv T unitCA intObj .pointerToPointer (.pointer charQT) (.pointer sQT) (.ptr (.blk 0 0)) intObj (.ptr (.blk 0 0)) :=
+  .ptrToPtr rfl (.inr (.inr (by
+    simp only [Mem.norm]
+    exact aligned_of intObj 0 _ 0 4 rfl (by decide) (Nat.dvd_zero _))))
+
+theorem blk_struct_conv_ub (m' : Mem) (v : Val) :
+    ¬ Conv T unitCA intObj .pointerToPointer (.pointer charQT) (.pointer sQT) (.ptr (.blk 0 1)) m' v := by
+  intro h
+  cases h with
+  | ptrToPtr hdst hal =>
+    cases hdst
+    rcases hal with hv | hv | hal
+    · cases hv
+    · exact absurd hv (by decide)
+    have := hal (fun _ => 8) (consistent_one _ 8 (by decide) (by decide) (by decide) (by simp [blk0]))
+    exact absurd this (by decide)
+  | _ => first | contradiction | simp_all [cplxArithOf, cmpCplxOf, fltFmt]
+
 /-! ### The redex rule takes the activation's unit -/
 
 /-- `(struct S *)p` for a `char *p` holding address `a`. -/
@@ -234,6 +275,18 @@ redex of the slice with no step (`RedWrong`, so `Step.exprUB`), even if
 its result is discarded. -/
 theorem red_struct_conv_ub : RedWrong ctxCA (castS 2) Mem.empty.bumpAmb :=
   .inl ⟨⟨by simp [RExpr.done], by simp only [castS, RedInSlice, NodeInSlice, ConvInSlice]; exact ⟨⟨_, rfl⟩, _, rfl⟩⟩, red_struct_conv_no_step⟩
+
+/-- `(struct S *)((char *)&s + 1)` as a redex: undefined, with no step. -/
+def castB (off : Nat) : RExpr :=
+  .op (.conv .pointerToPointer (rv (.pointer charQT)) true false) (qt (.pointer sQT)) [.val (.ptr (.blk 0 off)) []]
+
+theorem red_blk_struct_conv_ub : RedWrong ctxCA (castB 1) intObj := by
+  refine .inl ⟨⟨by simp [RExpr.done], by simp only [castB, RedInSlice, NodeInSlice, ConvInSlice]; exact ⟨⟨_, rfl⟩, _, rfl⟩⟩, ?_⟩
+  rintro ⟨r', m', h⟩
+  cases h with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+  | conv hc => exact blk_struct_conv_ub _ _ hc
+  | convEnumFlt _ hs => cases hs
 
 theorem red_struct_conv_step : Red ctxCA (castS 4) Mem.empty.bumpAmb (.val (.ptr (.addr 4)) []) Mem.empty.bumpAmb :=
   .conv struct_conv_ok

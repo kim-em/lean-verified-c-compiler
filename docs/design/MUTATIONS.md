@@ -2872,8 +2872,8 @@ both were run once, each killed in `cplx_part_update_touches`.
 After merging #173, `cx-scalar`'s hunk follows `IsScalar` to the
 definition now after it (`arrayBase`); rerun once, killed in
 `slice_convs`.
-After #418 removed `arrayBase`, the hunk follows `IsScalar` to
-`runtimeArray`, now after it.
+After PR #441 (issue #418) removed `arrayBase`, the hunk follows
+`IsScalar` to `runtimeArray`, now after it.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
@@ -5900,8 +5900,9 @@ was run once and killed by its named test.
 `C.ptrAlign` takes the unit's program: a structure's or union's alignment
 from its composite table, an enumerated type's from its compatible type
 (the frontend's layout of the unit), and the pointee's own `Quals.align`.
-`Slice.checkCompCast` refuses a conversion to a structure or union pointer
-from a pointer other than `void *` whose pointee is less aligned.
+`Slice.checkCompCast` refuses a conversion to a pointer to a structure or
+union, or to an array (of arrays) of them, from a pointer other than
+`void *` whose pointee type is less aligned (PR #441).
 
 The program parameter of `Conv`, `VolRMW` and `AtomicRMWNew` moves the
 hunk text of 28 earlier mutations (the `Conv`, `VolRMW` and atomic rules
@@ -5921,4 +5922,6 @@ and `vla-rowalign-quals` to `rowAlign`'s new place in `C/Value.lean`;
 | `ca-rowalign-enum` | C/Value | rowAlign: without the unit's enumeration table, so a misaligned char * converts to an enumerated-type pointer | C/SemTestsConvAlign `enum_conv_ub` | not measured |
 | `ca-red-conv-unit` | C/Expr | Red.conv: converts with an empty program, not the acting unit's, so a misaligned char * casts to a structure pointer | C/SemTestsConvAlign `red_struct_conv_no_step` | not measured |
 | `ca-red-conv-unit0` | C/Expr | Red.conv: converts with unit 0's program, not the acting unit's | C/SemTestsConvAlign `red_struct_conv_no_step` | not measured |
+| `ca-slice-src-size` | Frontend/Slice | Slice.srcAlign: the source pointee's size, not its alignment, so (struct hi *)p for a struct lo { char c[4]; } *p is admitted | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
+| `ca-slice-dst-size` | Frontend/Slice | Slice.checkCompCast: the destination's size, not its alignment, so (struct s *)p for a struct s { int a, b; } and an unsigned *p is refused | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
 | `ca-slice-compcast` | Frontend/Slice | Slice.checkCompCast: the composite alignment comparison dropped, so (struct s *)c for a char * c is admitted | tests/lean/VoidPtrTests `voidptr_outside` | tests/intake/reject/struct-char-roundtrip.c, struct-from-bytes.c (not measured) |

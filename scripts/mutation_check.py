@@ -16963,9 +16963,11 @@ MUTATIONS += [
 ]
 
 # --- Conversions to pointers to structures, unions and enumerated types
-# (issue #418): `C.ptrAlign` asks the unit's composite and enumeration
-# tables and the pointee's own alignment, and `Slice.checkCompCast` refuses
-# a conversion the intake cannot show aligned.
+# (issue #418, PR #441): `C.ptrAlign` asks the unit's composite and
+# enumeration tables and the pointee's own alignment, and
+# `Slice.checkCompCast` refuses a conversion whose source pointee type is
+# less aligned than the destination's structure or union type (a comparison
+# of type alignments, not of the value's).
 C_TESTS_CA = "VerifiedCC/C/SemTestsConvAlign.lean"
 MUTATIONS += [
     dict(id="ca-rowalign-comp",
@@ -16993,10 +16995,22 @@ MUTATIONS += [
          hunks=[("  | conv {k e cst fe ty v fp m m' v'} : Conv X.L.target (X.L.prog X.act.unit) m k",
                  "  | conv {k e cst fe ty v fp m m' v'} : Conv X.L.target (X.L.prog 0) m k")],
          test=(C_TESTS_CA, "red_struct_conv_no_step")),
+    dict(id="ca-slice-src-size",
+         what="Slice.srcAlign: the source pointee's size, not its alignment, so (struct hi *)p for a struct lo { char c[4]; } *p is admitted",
+         file=SLICE,
+         hunks=[("  max q.quals.align ((VerifiedCC.C.objAlign Target.x86_64_linux cs q.ty).getD 1)",
+                 "  max q.quals.align ((VerifiedCC.C.objSize Target.x86_64_linux cs q.ty).getD 1)")],
+         test=(VOIDPTR_TESTS, "voidptr_outside")),
+    dict(id="ca-slice-dst-size",
+         what="Slice.checkCompCast: the destination's size, not its alignment, so (struct s *)p for a struct s { int a, b; } and an unsigned *p is refused",
+         file=SLICE,
+         hunks=[("        let da := (VerifiedCC.C.compAlign cs c).getD 1",
+                 "        let da := (VerifiedCC.C.objSize Target.x86_64_linux cs (.composite c)).getD 1")],
+         test=(VOIDPTR_TESTS, "voidptr_outside")),
     dict(id="ca-slice-compcast",
          what="Slice.checkCompCast: the composite alignment comparison dropped, so (struct s *)c for a char * c is admitted",
          file=SLICE,
-         hunks=[("        if s.ty != .void && srcAlign cs s < ((VerifiedCC.C.compAlign cs c).getD 1) then",
+         hunks=[("        if s.ty != .void && sa < da then",
                  "        if s.ty != .void && false then")],
          test=(VOIDPTR_TESTS, "voidptr_outside")),
 ]

@@ -787,15 +787,16 @@ there; the cast `int *f(long *p) { return (int *)p; }` is admitted, while
   stricter than the source pointee's (`objAlign` and its `Quals.align`):
   `(struct S *)(char *)sp`, `(struct hdr *)bytes` for an `unsigned char
   *bytes` (tests/intake/reject/struct-char-roundtrip.c,
-  struct-from-bytes.c). `Conv.ptrToPtr` checks the destination's
-  alignment (`C.ptrAlign`), so a round trip through a less aligned
-  pointer type, which C17 6.3.2.3p7 defines for a suitably aligned
-  pointer, would be undefined for a pointer of the destination type not
-  aligned for it (a foreign caller's), and the intake cannot tell; going
-  through `void *` removes this refusal, though the conversion must still
-  pass `Slice.checkBackCast` (`(struct S *)(void *)&x` for an `int x` is
-  refused there). Refused although C17 defines it for an aligned
-  pointer (issue #361). An incomplete destination counts as alignment 1
+  struct-from-bytes.c). The check compares the pointee types'
+  alignments, not the value's: `Conv.ptrToPtr` checks the value's
+  alignment for the destination (`C.ptrAlign`), which the intake cannot
+  show, so it refuses both a misaligned value (undefined in C17 too,
+  6.3.2.3p7) and a suitably aligned one, whose round trip through the
+  less aligned type C17 defines: that refusal is conservative (issue
+  #361). Going through `void *` removes this refusal (it is sound only
+  for an address known to be suitably aligned), though the conversion
+  must still pass `Slice.checkBackCast` (`(struct S *)(void *)&x` for an
+  `int x` is refused there). An incomplete destination counts as alignment 1
   (as in `C.ptrAlign`: admitted), an incomplete source pointee as 1
   (conservative: refused when the destination's alignment exceeds 1;
   `(struct B *)p` for a `struct O *p` and a `struct B { char c; }` is

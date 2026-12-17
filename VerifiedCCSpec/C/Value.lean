@@ -596,8 +596,10 @@ element's at any depth, also for an unknown or run-time length (`int
 [2][3]`, `int []`, `int [n]` ask `int`'s; `rowAlign`), a structure's or
 union's its table entry's, an enumerated type's its compatible type's,
 and at least the alignment the frontend keeps on the pointee type
-(`Quals.align`); 1 for the types without one here (`void`, a function
-type, an incomplete structure or union), which asks nothing. -/
+(`Quals.align`). The natural layout falls back to 1 for the types
+without one here (`void`, a function type, an incomplete structure or
+union) before the maximum with `Quals.align`. The result is the
+requirement of the checked branch of `Conv.ptrToPtr`. -/
 def ptrAlign (T : Target) (P : Program) (q : QualType) : Nat :=
   max q.quals.align (rowAlign T P q.ty)
 

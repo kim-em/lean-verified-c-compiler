@@ -2429,10 +2429,10 @@ def checkPtrComp (cs : Array Composite) (loc : SrcPos) (e : Expr) : Result :=
   | _ => ok
 
 /-- The alignment the intake gives a pointer conversion's source pointee:
-its object alignment with the unit's table (`C.objAlign`), and its kept
-`Quals.align`; 1 for an incomplete structure or union, an array of
-unknown length, `void` and the types without one there (conservative:
-`checkCompCast` refuses more). -/
+the larger of its kept `Quals.align` and its object alignment with the
+unit's table (`C.objAlign`), which defaults to 1 for an incomplete
+structure or union, an array of unknown length, `void` and the types
+without one there (conservative: `checkCompCast` refuses more). -/
 def srcAlign (cs : Array Composite) (q : QualType) : Nat :=
   max q.quals.align ((VerifiedCC.C.objAlign Target.x86_64_linux cs q.ty).getD 1)
 
@@ -2440,11 +2440,13 @@ def srcAlign (cs : Array Composite) (q : QualType) : Nat :=
 or to an array of them, from a pointer to an object type other than
 `void` whose alignment (`srcAlign`) is less than the structure's or
 union's (its table entry; an incomplete one asks 1, `C.ptrAlign`) is
-refused (decision 72, as `checkBackCast` does for the scalars).
-`C.Conv.ptrToPtr` checks the destination's alignment, so a pointer to
-`struct S` not aligned for it (from a foreign caller) converted to
-`unsigned char *` and back would be undefined at the conversion back,
-where C17 6.3.2.3p7 defines it (`(struct S *)(char *)sp`). A conversion
+refused (decision 72, as `checkBackCast` does for the scalars). The
+check compares pointee type alignments only: it cannot show the value
+aligned for the stricter type, and `C.Conv.ptrToPtr` judges the value's
+alignment in every consistent placement, so it refuses the misaligned
+values (undefined in C17 too) and the aligned ones alike; refusing an
+aligned round trip (`(struct S *)(char *)sp` for a suitably aligned
+`sp`, which C17 6.3.2.3p7 defines) is conservative (issue #361). A conversion
 from a source at least as aligned (`(struct base *)dp`), or from `void
 *`, which `C.Conv.ptrToPtr` checks for no alignment (`fromVoidPtr`),
 passes this check; it may still be refused by `checkBackCast` (`(union
@@ -2457,9 +2459,11 @@ def checkCompCast (cs : Array Composite) (loc : SrcPos) (ty : QualType) : ExprNo
     | .pointer s, .pointer d =>
       match CType.heldComp? d.ty with
       | some c =>
-        if s.ty != .void && srcAlign cs s < ((VerifiedCC.C.compAlign cs c).getD 1) then
+        let sa := srcAlign cs s
+        let da := (VerifiedCC.C.compAlign cs c).getD 1
+        if s.ty != .void && sa < da then
           reject "slice.conv" loc
-            s!"a conversion from '{QualType.show e.ty}' to '{QualType.show ty}', from a pointer other than 'void *', to a structure or union of a stricter alignment, is outside the slice (see Slice.checkCompCast; convert through 'void *')"
+            s!"a conversion from '{QualType.show e.ty}' to '{QualType.show ty}', from a pointer other than 'void *', to a structure or union of a stricter alignment ({sa} below {da}), is outside the slice (see Slice.checkCompCast; for an address known to be suitably aligned, convert through 'void *')"
         else ok
       | none => ok
     | _, _ => ok
