@@ -1296,7 +1296,8 @@ byte of an active volatile member (section 8).
 entry less defined than C17 with no tested intake refusal):
 - a driver test that `lean-cc` refuses `__atomic_is_lock_free` in
   source before elaboration (`frontendProfile` without atomics), for
-  c17-69's folded lock-free query; blocking.
+  c17-69's folded lock-free query; blocking, in the decision-72 audit
+  PR (to be opened).
 
 **Open for the inventory** (docs/C-SEMANTICS.md's annotations and
 cost table): complete the inventory with a mechanical check where
