@@ -1222,7 +1222,11 @@ frontend, report it to `lean-c-frontend` as an issue.
       for their units (below). `lean-ffi-proofs` milestone 1 and
       `verified_extern`'s `clang` level (its milestone 1) need only this
       exit; the C-level slices after it (memory-aware contracts, contract
-      libraries, foreign storage announcements) are prerequisites of
+      libraries, foreign storage announcements, and a checked
+      source-only admission of retained string literals, an intake result
+      with no rejection for them whose units the backend does not yet
+      lower, for `lean-ffi-proofs` milestone 3's ByteArray map, before
+      literal lowering) are prerequisites of
       later `clang`-level bindings (borrowed objects and on) and do not
       wait for `toImage`; the image-only rest of the milestone is `verified_extern`'s `lvcc` level
       (its milestone 8), and so is #239's `ImageGuarantee`, which comes
@@ -1232,7 +1236,12 @@ frontend, report it to `lean-c-frontend` as an issue.
       memory follow when the memory-aware slice lands. A scalar entry
       gate admits a `callIn` only when its operations leave a legal
       placement for each parameter (otherwise `BindParams` fails and
-      `callInUB` fires before the body); that admission restriction is
+      `callInUB` fires before the body). Placement depends on the full
+      post-decoding source memory, private blocks included, which a
+      top-level contract's shared view does not show, so this exit also
+      supplies a checked admission check over that full state, which
+      consumers' coverage proofs use (a `[from lean-ffi-proofs]`
+      request); that admission restriction is
       part of the scalar proofs' premise, separate from the machine-stack
       headroom premise. The first exit
       includes the invariant-relative forms its consumers need, since
@@ -2122,6 +2131,17 @@ frontend, report it to `lean-c-frontend` as an issue.
         revision as the frontend revision it consumes; the exits that
         consume frontend 16 interfaces (frozen-AST compilation, pinned
         replay) and the consumers' workspaces need it;
+      - stack-argument lowering, incoming and outgoing, with `Bounds`'
+        six-argument limit lifted (`docs/design/ABI-MATCH.md` leaves
+        both in place), for the bootstrap: the generated
+        `Driver/CheckImage.c` defines `Driver_CheckImage_checkPath`
+        with seven pointer parameters;
+      - object-pointer cast intake and lowering for the EmitC fixtures,
+        small ones included: a module initializer calls
+        `lean_io_result_mk_ok`, which reaches `lean_to_ctor`'s
+        `lean_object *` to `lean_ctor_object *` cast, which
+        `Slice.checkConv` refuses (neither tagged conversions nor
+        function-pointer erasure cover it);
       - AbiMatch (decision 50:b): more than six arguments, stack
         arguments, and callbacks through environment function pointers
         are its cases; outbound calls through an address the environment
@@ -2203,7 +2223,11 @@ frontend, report it to `lean-c-frontend` as an issue.
         environment one); this slice accepts noreturn declarations and
         calls through every IR with their proofs, tested against the
         unmodified pinned `lean.h`;
-      - the EmitC fixtures' header search profile, pinned: if it uses
+      - the EmitC fixtures' header search profile, pinned, with the
+        system role for `lean.h`'s root (rc1 `leanc --print-cflags`
+        passes it with `-I`, and `lean.h` does not mark itself), so
+        pruning removes unused helpers such as `lean_float_array_uget`
+        and the small fixture does not wait for `double *` support; if it uses
         rc1 `leanc`'s bundled `include/clang` root, that needs
         kim-em/lean-c-frontend#213 (`cpp.if-syntax` failures there) and
         an intake exception for the bundled `<stddef.h>`'s `max_align_t`
