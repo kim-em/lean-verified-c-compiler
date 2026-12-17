@@ -1019,9 +1019,13 @@ names another, and that PR may refine, merge or replace them.
   overlap a live source object. The stack ranges of the active calls
   are a layout witness carried with the trace. They are not part of the
   events that source contracts read: `Contract.allowed` and
-  `Contract.pre` see the event log with the witness projected out, so a
-  contract's answer cannot change when a spill or a frame layout moves
-  the stack pointer. A call in's witness is its stack top, the caller's
+  `Contract.pre` see the event log with the witness projected out. A
+  contract's answer is therefore invariant when only the witness
+  changes and its source-visible inputs stay the same. That is all the
+  projection hides. A layout change can still move a revealed object:
+  if an export calls `host(&local)`, `local`'s address is in
+  `Mem.envView`, and a contract may tell two such addresses apart, as
+  it may for any compiler-chosen address the source reveals. A call in's witness is its stack top, the caller's
   `%rsp`, chosen by the environment. A call out's witness is that
   call's `rsp + 8`, the end of its return slot, as `Open.bound` takes it
   today (docs/TRUST.md). So the calling frames lie above it, and the
@@ -1136,15 +1140,24 @@ imported function, `CodeModel.call .pic true` emits
 `call *sym@GOTPCREL(%rip)`, and `call_correct`'s indirect case proves
 that sequence, which needs the GOT. Our PIC compile keeps the PIE
 emission instead: the direct `call l` (`Frame.relTo`, an
-`R_X86_64_PLT32`), proved by the same direct case of `call_correct` as
-today, with `l` the import's name in the link model. The bridge from
+`R_X86_64_PLT32`), with `l` the import's name in the link model.
+Today's emitted calls are not proved by the asm library's
+`call_correct`. `VerifiedCC/Proof/Emit/SimCall.lean` proves the placed
+instruction with `jumpWp_callRel` and handles stack exhaustion
+separately, and the PLT interception rule does not by itself connect
+that proof to a lowering theorem of the link model. PR 3 makes the
+connection. Its emission proofs cover the PIC mode's calls, the same
+`jumpWp_callRel` proof at `l`, and it states the code model's call
+lowering theorem: a call to an import lands at the import's PLT entry,
+where the boundary takes it over. That theorem, connected to the
+emitted program, is what PLAN.md's code-model criterion counts. The bridge from
 that call to the boundary is the PIE one (section 2). `ld` routes the
 call through a PLT entry, `Elf.File.pltSymbols` reads that entry's
 `jmp *G(%rip)` through its checked `R_X86_64_JUMP_SLOT` slot, and
 `Open`'s `extCall` intercepts the call at the entry with the import's
 contract. That is the first slice's exit criterion for the lowering
-theorem: the direct `call_correct` instance and the existing PLT-entry
-bridge, with no GOT lowering and no change to `Open`. It holds for
+theorem: PR 3's call lowering theorem over the `SimCall` proof, and
+the PLT-entry bridge, with no GOT lowering and no change to `Open`. It holds for
 either boundary. With today's `Open`, the machine's `extCall` at the
 PLT entry is the bridge. If AbiMatch's PR C lands first, the machine
 emits an address-based `callOut` at that entry instead, and `AbiMatch`
@@ -1402,7 +1415,8 @@ Each PR is reported before it starts.
 1. This section. No code.
 2. **TRUSTED**: `PT_GNU_RELRO` in the model (D5).
 3. The compiler: a local alias for every exported function, with its
-   emission proofs (D1), in a PIC compile (`-fpic`, `-fPIC`) only, and
+   emission proofs (D1), and the code model's call lowering theorem
+   over `SimCall`'s proof (*What GCC emits*, above), in a PIC compile (`-fpic`, `-fPIC`) only, and
    only for a non-weak definition. Verified emission then depends on
    the unit's code model, which `Compile.Opts` (`unitTag` and `profile`
    today) does not hold. PR 3 adds it to `Opts`
@@ -1438,9 +1452,14 @@ Each PR is reported before it starts.
    (`dlsym(handle, name)`) finds its entry. It does not speak of a
    consumer's ordinary lookup, which in D1's two-unit example finds the
    executable's own definition of the name. A version script can hide an
-   external `helper` from `.dynsym`. It stays a model symbol and, with
-   an escaped address, a call-in target, so the ELF list neither narrows
-   the call-in boundary nor `TotalStatement`'s. GNU ld 2.41 makes such a
+   external `helper` from `.dynsym`. It stays a model symbol and stays
+   eligible for a valid call in by address. `C.ExportReach.sym` makes an
+   external-linkage definition shared from startup, and
+   `C.CallInTarget` uses that sharing, not ELF visibility. So
+   localisation removes named lookup only, and the escape requirement
+   is for internal-linkage functions. The first slice refuses forming
+   `&helper` in our units (D1), which does not change that eligibility. The ELF list therefore narrows neither the call-in
+   boundary nor `TotalStatement`'s. GNU ld 2.41 makes such a
    hidden definition `STB_LOCAL` in `.symtab` and drops it from
    `.dynsym`, and the same happens to an external data definition
    hidden to comply with D2. `Elf.File.rawSymbols` discards local
