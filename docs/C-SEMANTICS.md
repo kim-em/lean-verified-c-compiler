@@ -7258,43 +7258,52 @@ variadic arguments, divides by zero when GCC inlines it, where the
 semantics runs the external definition (**model restriction**). A
 variadic inline-only definition without them is used as any other
 (6.7.4p7 makes no exception; its copy is called by
-`CallStep.internalVa`; `inline_variadic_never`).
+`CallStep.internalVa`; `inline_variadic_never`; both resolutions are admitted, `var_resolves`).
 
 The same holds for an inline-only definition that nothing GCC emits
 refers to (`bodyDead`, `liveFn`, `liveFns`), by a call or by its address.
-References are followed in chains from what GCC always emits (the
-bodies of the roots, `rootFn`: the external definitions, the functions
-marked `used` and the ordinary `static` ones not declared `inline`;
-and the initialisers of the objects other than the block-scope statics
-of a function it does not emit) through
-the `static` and inline-only functions found, so an uncalled inline-only
-or unreferenced `static inline` `helper` that is the only caller of `f`
-keeps neither, and a call of `f` in its own body keeps nothing
-(`inline_chain_dead`). An address-only use (`int (*p)(void) = f;`) does
-keep the body: GCC 11.5 at `-O2 -fno-pie` emits `f`'s `static const
-volatile int k __attribute__((section("my_sec")))` for it, into
-`my_sec`, though it emits no `k` for a plain `static const int`. Which
-it does depends on the optimiser, so the semantics counts the static
-whenever its body is referred to (`address_use_inline_live`; a
-spurious refusal at worst, while dropping a static GCC emits would hide
-it from `envBounds` and the section checks). Only a direct call may use
-the copy (`directlyCalled`). A `static` function marked `used` is
-emitted though nothing refers to it, with what it calls; an
-unreferenced `static inline` one is not, and its calls are no direct
-calls (`emittedFn`; `frontend_used_caller`). An unreferenced ordinary
-`static` function is a root: GCC 11.5 at `-O0` emits it, with the
+References are followed in chains from what is counted as emitted
+(the bodies of the roots, `rootFn`: the external definitions and every
+`static` one; and the initialisers of the objects other than the
+block-scope statics of a function not emitted) through the inline-only
+functions found, so an uncalled inline-only `helper` that is the only
+caller of `f` keeps neither, and a call of `f` in its own body keeps
+nothing (`inline_chain_dead`). An address-only use (`int (*p)(void) =
+f;`) does keep the statics: GCC 11.5 at `-O2 -fno-pie` emits `f`'s
+`static const volatile int k __attribute__((section("my_sec")))` for
+it, into `my_sec`, though it emits no `k` for a plain `static const
+int`. It emits no definition of `f`, though: `p` holds a relocation to
+the external `f`, which the link must define (C17 6.9p5, `weakRefs`).
+Whether it emits the static depends on the optimiser, so the semantics
+counts the statics whenever the body is referred to
+(`address_use_inline_live`; a spurious refusal at worst, while dropping
+a static GCC emits would hide it from `envBounds` and the section
+checks). Only a direct call may use the copy (`directlyCalled`).
+
+Every `static` definition is a root, `static inline` too. GCC 11.5 at
+`-O0` emits an unreferenced ordinary `static` function, with the
 block-scope statics of an `always_inline` inline-only function it
 calls (`frontend_static_caller_section`: a `static const int k` in
 `my_sec` conflicts with a modifiable `int g` there). At `-O2` it emits
-neither, so counting them is the conservative direction. The uses of
-an unreferenced `static inline` body still count (`liveProg` keeps it),
-though GCC 11.5 at `-O0` and `-O2` emits no reference from it.
-Resolution keeps the body, so its references stay symbols of the link
-(`unitSyms`), and a reference that resolves to nothing would get
-storage of its own. So a strong `missing` used only there needs a
-definition (`weakRefs`), and a use there of an undefined weak
-`_Thread_local int t` is refused (`nullTls`), though GCC links both
-(`frontend_static_inline_uses_kept`: a spurious refusal, the
+neither. It emits no unreferenced `static inline` function unless it is
+marked `used`. But the frontend merges `isInline` over a function's
+declarations, and GCC emits `static int t(void) { ... }` followed by
+`static inline int t(void);` but not the two in the other order. So the
+semantics counts every `static` definition, with what it calls and its
+statics (`frontend_static_roots`), the conservative direction. This
+also covers the `static` target of a weak alias, which GCC emits before
+the linker decides whether the alias prevails
+(`frontend_alias_target_root`: another unit overrides the alias, and
+the target's callee's `k` still conflicts in `my_sec`). An inline-only
+definition marked `used` is no root: GCC 11.5 at `-O0` emits nothing
+for it. The uses of an unreferenced `static inline` body count too
+(`liveProg` keeps it), though GCC 11.5 at `-O0` and `-O2` emits no
+reference from it. Resolution keeps the body, so its references stay
+symbols of the link (`unitSyms`), and a reference that resolves to
+nothing would get storage of its own. So a strong `missing` used only
+there needs a definition (`weakRefs`), and a use there of an undefined
+weak `_Thread_local int t` is refused (`nullTls`), though GCC links
+both (`frontend_static_inline_uses_kept`: a spurious refusal, the
 conservative direction). GCC emits nothing for a definition
 nothing refers to at any optimisation level: GCC 11.5 at `-O0` and
 `-O2` emits neither its body nor its block-scope statics. It gets no

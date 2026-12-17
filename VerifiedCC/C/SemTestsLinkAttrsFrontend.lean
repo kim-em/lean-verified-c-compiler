@@ -39,10 +39,14 @@ the forms resolution relies on and its results on them:
   dead static (`litInit`, `deadInit`);
 * `frontend_section_roundf`: a section named after a function GCC's
   lowering calls is refused (`compilerCalls`);
-* `frontend_used_caller`: a `used` caller keeps what it calls, an
-  unreferenced `static inline` one does not (`liveFns`, `directlyCalled`);
-* `frontend_static_caller_section`: so does an unreferenced ordinary
-  `static` one (`rootFn`), whose callee's sectioned static counts;
+* `frontend_static_roots`: every `static` caller keeps what it calls,
+  `static inline` too (the frontend merges `isInline` over the
+  declarations), and an inline-only `used` one does not (`rootFn`,
+  `liveFns`, `directlyCalled`);
+* `frontend_static_caller_section`: an unreferenced ordinary `static`
+  caller's callee's sectioned static counts;
+* `frontend_alias_target_root`: so does one of a weak alias's `static`
+  target, overridden in another unit;
 * `frontend_called_pack_static`: so does a call of an inline-only body
   using the pack, which GCC inlines (`liveFns`);
 * `frontend_static_inline_uses_kept`: the uses of an unreferenced
@@ -200,21 +204,48 @@ theorem frontend_section_roundf : True := by
     check "section roundf refused" ((sectionNames p).any compilerCalls)
   trivial
 
-/-- A `static inline __attribute__((used))` function nothing refers to
-is emitted (GCC 11.5 at `-O0` and `-O2`), and so is what it calls: the
-`k` of the inline-only `f` it calls counts (`liveFns`), and its call is
-a direct call (`directlyCalled`); an unreferenced `static inline` caller
-without `used` is neither. -/
-theorem frontend_used_caller : True := by
+/-- Every `static` definition counts as emitted (`rootFn`), with what it
+calls: the `k` of the inline-only `f` that an unreferenced `static
+inline` `g` calls counts, and so does its call as a direct call
+(`directlyCalled`). GCC 11.5 emits no unreferenced `static inline`
+function, but whether the definition itself was `inline` is lost: with
+`static int t(void) { return f(); }` followed by `static inline int
+t(void);`, the frontend records `t` inline, and GCC 11.5 at `-O0` emits
+`t` and `k`. An inline-only `used` caller is no root: GCC 11.5 at `-O0`
+emits nothing for it. -/
+theorem frontend_static_roots : True := by
   run_tac do
     let p ← parseOk "inline int f(void) { static const int k = 2; return k; }
-      static inline __attribute__((used)) int g(void) { return f(); }"
+      static inline int g(void) { return f(); }"
     check "k live" (p.globals.toList.any fun g => g.name == "k" && !deadStatic p g)
     check "f called" ((linked [p]).directlyCalled LinkEnv.plain 0 p "f")
     let p ← parseOk "inline int f(void) { static const int k = 2; return k; }
-      static inline int g(void) { return f(); }"
-    check "k dead" (p.globals.toList.any fun g => g.name == "k" && deadStatic p g)
+      static int t(void) { return f(); } static inline int t(void);"
+    check "t recorded inline" ((fun? p "t").any (·.isInline))
+    check "k live after an inline redeclaration" (p.globals.toList.any fun g => g.name == "k" && !deadStatic p g)
+    let p ← parseOk "inline int f(void) { static const int k = 2; return k; }
+      inline __attribute__((used)) int g(void) { return f(); }"
+    check "k dead under a used inline-only caller" (p.globals.toList.any fun g => g.name == "k" && deadStatic p g)
     check "f not called" (!(linked [p]).directlyCalled LinkEnv.plain 0 p "f")
+  trivial
+
+/-- A weak alias `a` of an unreferenced `static inline` `t`, the only
+caller of the `always_inline` inline-only `h`, whose `static const int
+k` is in `my_sec` beside a modifiable `int c`; another unit's `a`
+overrides the alias. GCC 11.5 at `-O0` emits `t` and `k` before the
+linker drops the alias, and refuses the section type conflict: `k`
+counts (`rootFn`) and `my_sec` holds both kinds (`sectionKinds`). -/
+theorem frontend_alias_target_root : True := by
+  run_tac do
+    let p ← parseOk "inline __attribute__((always_inline)) int h(void)
+      { static const int k __attribute__((section(\"my_sec\"))) = 1; return k; }
+      static inline int t(void) { return h(); }
+      int a(void) __attribute__((weak, alias(\"t\")));
+      int c __attribute__((section(\"my_sec\"))) = 2;"
+    let q ← parseOk "int a(void) { return 0; }"
+    check "k live" (p.globals.toList.any fun g => g.name == "k" && !deadStatic p g)
+    check "my_sec: both kinds" ((sectionUses p).contains ("my_sec", 1) && (sectionUses p).contains ("my_sec", 2))
+    check "a overridden" ((linked [p, q]).units.length == 2 && (fun? q "a").any (·.definition == .external))
   trivial
 
 /-- An unreferenced ordinary `static int s(void)` calling the

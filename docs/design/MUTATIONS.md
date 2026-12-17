@@ -2928,8 +2928,7 @@ not look at other declarations).
 | `la-live-fns-root` | C/LinkAttrs | liveFns: a static or inline-only body GCC does not emit is a root | C/SemTestsLinkAttrs `inline_chain_dead` | not measured |
 | `la-live-fns-addr` | C/LinkAttrs | liveFns: an address-only use keeps no inline body | C/SemTestsLinkAttrs `address_use_inline_live` | not measured |
 | `la-lit-string-addr` | C/LinkAttrs | litInit: a string literal's address is not accepted | C/SemTestsLinkAttrsFrontend `frontend_dead_string_init` | not measured |
-| `la-live-fns-used` | C/LinkAttrs | liveFns: a function marked used is no root | C/SemTestsLinkAttrsFrontend `frontend_used_caller` | not measured |
-| `la-emitted-fn` | C/LinkAttrs | emittedFn: an unreferenced static function counts as emitted | C/SemTestsLinkAttrsFrontend `frontend_used_caller` | not measured |
+| `la-emitted-fn` | C/LinkAttrs | emittedFn: an inline-only body a call refers to is not emitted | C/SemTestsLinkAttrs `variadic_inline_not_caller` | not measured |
 | `la-compiler-spelling` | C/LinkAttrs | compilerCalls: an identifier without an underscore is not one the compiler may call | C/SemTestsLinkAttrs `compiler_call_names` | not measured |
 | `la-section-lib` | C/LinkAttrs | ResolveOK.sectionLib: a section may be named after a function the compiler calls | C/SemTestsLinkAttrs `section_puts_refused` | not measured |
 | `la-compiler-reserved` | C/LinkAttrs | compilerCalls: a reserved identifier is not one the compiler may call | C/SemTestsLinkAttrs `compiler_call_names` | not measured |
@@ -3048,6 +3047,7 @@ not look at other declarations).
 | `la-copy-pack-called` | C/LinkAttrs | Linked.resolveUnit: a called inline-only definition using the pack gets a copy | C/SemTestsLinkAttrsFrontend `frontend_called_pack_static` | not measured |
 | `la-root-static` | C/LinkAttrs | rootFn: an unreferenced ordinary static function is not emitted | C/SemTestsLinkAttrsFrontend `frontend_static_caller_section` | not measured |
 | `la-live-fns-pack` | C/LinkAttrs | liveFns: a called inline-only definition using the pack emits nothing | C/SemTestsLinkAttrsFrontend `frontend_called_pack_static` | not measured |
+| `la-root-static-inline` | C/LinkAttrs | rootFn: a static definition recorded inline is not emitted | C/SemTestsLinkAttrsFrontend `frontend_static_roots` | not measured |
 | `la-live-loop` | C/LinkAttrs | liveLoop: the rounds stop after the first | C/SemTestsLinkAttrs `inline_chain_dead` | not measured |
 | `la-lit-ptr` | C/LinkAttrs | litConst: a literal converted to a pointer type counts as an initialiser that cannot be undefined | C/SemTestsLinkAttrs `dropped_init_refused` | not measured |
 | `la-lit-null` | C/LinkAttrs | litConst: a null pointer constant in a dropped initialiser is refused | C/SemTestsLinkAttrs `dropped_init_refused` | not measured |

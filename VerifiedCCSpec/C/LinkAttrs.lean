@@ -584,30 +584,41 @@ def liveLoop (step : List String → List String) : Nat → List String → List
   | 0, l => l
   | n + 1, l => let l' := step l; if l' == l then l else liveLoop step n l'
 
-/-- `g` is a function body GCC emits whether or not anything refers to
-it: an external definition, one marked `used` (GCC emits a `static
-__attribute__((used))` function nothing refers to, and what it calls),
-or a `static` definition not declared `inline` (GCC 11.5 at `-O0` emits
-an unreferenced `static int s(void)`, and the block-scope statics of an
-`always_inline` inline-only function it calls; at `-O2` it emits none of
-them, so counting it is the conservative direction). -/
+/-- `g` is a function body counted as emitted whether or not anything
+refers to it: an external definition or a `static` one. GCC 11.5 at
+`-O0` emits an unreferenced `static int s(void)`, and the block-scope
+statics of an `always_inline` inline-only function it calls; at `-O2`
+it emits neither. It emits no unreferenced `static inline` function
+(unless marked `used`), but whether the definition itself was declared
+`inline` is lost: the frontend merges `isInline` over the declarations,
+and GCC emits `static int t(void) { ... }` followed by `static inline
+int t(void);` at `-O0`, but not with the two in the other order. So
+every `static` definition counts, the conservative direction (a
+spurious refusal at worst, while dropping a static GCC emits would hide
+it from `envBounds` and the section checks). This also counts the
+`static` target of an alias, which GCC emits before the linker decides
+whether the alias prevails. An inline-only definition is no root, `used`
+or not: GCC 11.5 at `-O0` emits nothing for an unreferenced `inline
+__attribute__((used)) int g(void)`. -/
 def rootFn (g : FunctionDecl) : Bool :=
-  g.definition == .external || g.attrs.used || (g.definition == .internal && !g.isInline)
+  g.definition == .external || g.definition == .internal
 
-/-- The functions of `P` that are not roots (`rootFn`) and that GCC may
-emit: the `static` ones and the inline-only ones that what GCC emits
-refers to, by a call or by its address (GCC 11.5 at `-O2` emits an
-inline-only `f` whose address `int (*p)(void) = f;` takes, and its
-block-scope statics). An inline-only one using `__builtin_va_arg_pack`
+/-- The inline-only functions of `P` whose block-scope statics and
+references GCC may emit: those that what GCC emits refers to, by a call
+or by its address. With `int (*p)(void) = f;` the only use of `f`, GCC
+11.5 at `-O2 -fno-pie` may emit `f`'s block-scope statics (a `static
+const volatile int k` in a section), but no definition of `f`: `p`
+holds a relocation to the external `f`, which the link must define
+(C17 6.9p5, `weakRefs`). An inline-only one using `__builtin_va_arg_pack`
 is among them: no call of the model uses it (`inlineUsable`), but GCC
 inlines a call of it (it is `always_inline`), emitting its block-scope
 statics and what its body refers to (GCC 11.5 at `-O0`). What GCC
 emits: the roots' bodies, the functions found so far, and the
 initialisers of the objects other than the block-scope statics of a
 function not found (every `Linked.ownedBy`-like static whose owner,
-`bodyAt`, is neither). An unreferenced `static inline` or inline-only
-`helper` that is the only caller of `f` keeps neither, nor does a call
-of `f` in its own body. Each round adds what the functions found so far
+`bodyAt`, is neither). An uncalled inline-only `helper` that is the
+only caller of `f` keeps neither, nor does a call of `f` in its own
+body. Each round adds what the functions found so far
 refer to (the rounds only grow the set, `liveLoop`), so the set is
 complete after as many rounds as `P` has functions (a chain of
 references visits each at most once): the bound is exact, not a
@@ -626,7 +637,7 @@ def liveFns (P : Program) : List String :=
           (·.2) ++
         (objs.filter fun (o, _) => o.all fun b => b.all emitted).flatMap (·.2)
       P.functions.toList.filterMap fun f =>
-        if (f.definition == .internal || f.definition == .inlineOnly) && refs.contains f.symbol then
+        if f.definition == .inlineOnly && refs.contains f.symbol then
           some f.symbol
         else none)
     P.functions.size []
@@ -648,9 +659,8 @@ def bodyDead (P : Program) (f : FunctionDecl) : Bool := bodyDeadIn (liveFns P) f
 def emittedFnIn (live : List String) (g : FunctionDecl) : Bool :=
   rootFn g || live.contains g.symbol
 
-/-- `g` is a function body GCC emits: a root (`rootFn`) or one of
-`liveFns P` (a `static` or inline-only one that what GCC emits refers
-to). -/
+/-- `g` is a function body counted as emitted: a root (`rootFn`) or one
+of `liveFns P` (an inline-only one that what GCC emits refers to). -/
 def emittedFn (P : Program) (g : FunctionDecl) : Bool := emittedFnIn (liveFns P) g
 
 /-- A body of unit `u` (`P`) that resolution keeps (not a dropped weak
@@ -658,8 +668,7 @@ definition's) and GCC emits (`emittedFn`) calls `f` directly
 (`directCallee`, the calls whose callee a resolution may make a copy,
 `Linked.refMap`), not through a pointer: a reference to `f` that is no
 direct call (`p = f`) is not one. The body of an inline-only definition
-GCC emits nothing for (`bodyDead`), or of an unreferenced `static
-inline` function, is not counted: its calls never run. -/
+GCC emits nothing for (`bodyDead`) is not counted: its calls never run. -/
 def Linked.directlyCalled (LE : LinkEnv) (L : Linked) (u : Nat) (P : Program) (f : String) : Bool :=
   let live := liveFns P
   P.functions.toList.any fun g => !L.dropped LE u g.symbol g.linkage g.attrs && emittedFnIn live g && callsIn g f
@@ -698,10 +707,10 @@ def emittedObj (P : Program) (g : GlobalVar) : Bool := !deadStatic P g
 
 /-- `P` without what GCC emits nothing for: the inline-only definitions
 GCC emits nothing for (`bodyDead`) and their block-scope statics
-(`deadStatic`). An unreferenced `static inline` body stays: GCC emits
-nothing for it either, but resolution keeps it, so its references stay
-symbols of the link (`unitSyms`), which must resolve (a spurious
-refusal, the conservative direction). -/
+(`deadStatic`). Every `static` body stays (`rootFn`): resolution keeps
+it, so its references stay symbols of the link (`unitSyms`), which
+must resolve, even where GCC emits nothing for an unreferenced `static
+inline` body (a spurious refusal, the conservative direction). -/
 def liveProg (P : Program) : Program :=
   let live := liveFns P
   { P with functions := ⟨P.functions.toList.filter fun f => !bodyDeadIn live f⟩,

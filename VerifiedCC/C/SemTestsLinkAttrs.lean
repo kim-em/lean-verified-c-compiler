@@ -71,7 +71,7 @@ reject their mutations. The frontend-parsed tests are in
   `weak_fun_decay_typed_ok`, `weak_conv_typed_ok`, `inline_noreturn_refused`,
   `inline_noreturn_alias_refused`, `inline_noreturn_sibling_refused`,
   `inline_noreturn_static_namesake`, `bound_defined_not_ref`, `alias_noreturn_refused`,
-  `variadic_inline_not_caller`, `var_links`,
+  `variadic_inline_not_caller`, `var_resolves`, `var_links`,
   `asm_bound_refused`, `asm_macro_bound_refused`, `asm_weak_refused`, `block_attrs_refused`,
   `section_sym_refused`, `dot_sym_refused`, `quote_sym_refused`, `space_sym_refused`, `digit_sym_refused`, `ld_eh_frame_refused`, `ld_ref_refused`, `bound_foreign_refused`, `ld_ref_foreign_def`, `dot_link_refused`, `alias_resolves`, `sym_spell_cases`, `open_env_bad`, `dropped_init_refused`, `pack_refs_not_live`, `inline_statics_distinct`, `ld_assign_refused`, `ld_dynamic_refused`, `ld_env_refused`, `inline_unused_not_kept`,
   `weak_env_override_kept`,
@@ -1286,11 +1286,14 @@ def sqExtVar : FunctionDecl :=
   let b : FunctionBody := { params := #[param "n"], locals := #[], body := .ret (some (ex (.intConst 4))) }
   { sqExt with type := varTy, body := some b }
 
+/-- `int main(void) { return sq(1, 2); }`. -/
+def mainCallVar : FunctionDecl := mainFd { mainRet0 with body := .ret (some callSqVar) }
+
 /-- A unit with a variadic inline-only `sq(int, ...)` (without the pack
 builtins) and `main` calling `sq(1, 2)`, and a unit with the external
 definition `int sq(int, ...)`. -/
 def LVar : Linked :=
-  LOf [unitOf #[] #[sqVar false, mainFd { mainRet0 with body := .ret (some callSqVar) }], unitOf #[] #[sqExtVar]]
+  LOf [unitOf #[] #[sqVar false, mainCallVar], unitOf #[] #[sqExtVar]]
 
 /-- **An inline-only definition using `__builtin_va_arg_pack_len()` is
 never called**: every call is the external definition's. A variadic one
@@ -1416,6 +1419,127 @@ theorem mix_ok (ch : LinkChoice) (hch : ch = allInl ∨ ch = noInl) : LMix.Resol
   · intro _ P hP; rcases mix_unit hP with rfl | rfl <;> decide
   · intro u P hP g hg; exact (mix_glob (mix_unit' hP) hg).elim
   · exact deadInit_of (by decide)
+
+theorem var_unit {P : Program} (h : P ∈ LVar.units) :
+    P = unitOf #[] #[sqVar false, mainCallVar] ∨ P = unitOf #[] #[sqExtVar] := by
+  rcases List.mem_cons.1 h with h | h
+  · exact .inl h
+  · exact .inr (List.mem_singleton.1 h)
+
+theorem var_unit' {u : Nat} {P : Program} (h : LVar.units[u]? = some P) :
+    P = unitOf #[] #[sqVar false, mainCallVar] ∨ P = unitOf #[] #[sqExtVar] :=
+  var_unit (List.mem_of_getElem? h)
+
+theorem var_glob {P : Program} {g : GlobalVar}
+    (hP : P = unitOf #[] #[sqVar false, mainCallVar] ∨ P = unitOf #[] #[sqExtVar]) (h : g ∈ P.globals.toList) :
+    False := by
+  rcases hP with rfl | rfl <;> exact List.not_mem_nil h
+
+theorem var_fun {P : Program} {f : FunctionDecl}
+    (hP : P = unitOf #[] #[sqVar false, mainCallVar] ∨ P = unitOf #[] #[sqExtVar]) (h : f ∈ P.functions.toList) :
+    f = sqVar false ∨ f = mainCallVar ∨ f = sqExtVar := by
+  rcases hP with rfl | rfl
+  · rcases List.mem_cons.1 h with h | h
+    · exact .inl h
+    · exact .inr (.inl (List.mem_singleton.1 h))
+  · exact .inr (.inr (List.mem_singleton.1 h))
+
+/-- `LVar` meets the requirements for both choices. -/
+theorem var_ok (ch : LinkChoice) (hch : ch = allInl ∨ ch = noInl) : LVar.ResolveOK LinkEnv.plain ch := by
+  have hc : ch.copy = fun _ f => f ++ "@inline" := by rcases hch with rfl | rfl <;> rfl
+  refine ⟨fun _ h => Bool.false_ne_true h.1, fun P hP g hg => (var_glob (var_unit hP) hg).elim,
+    fun P hP g hg => (var_glob (var_unit hP) hg).elim, ?_, ?_, ?_, ?_, fun u P hP g hg => (var_glob (var_unit' hP) hg).elim,
+    ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
+    ?_, ?_, ?_, ?_, ?_, by decide, by decide, by decide⟩
+  · intro P hP f hf _ n hn; rcases var_fun (var_unit hP) hf with rfl | rfl | rfl <;> cases hn
+  · intro u P hP
+    refine ⟨fun g hg => (var_glob (var_unit' hP) hg).elim, fun f hf _ _ => ?_⟩
+    rcases var_fun (var_unit' hP) hf with rfl | rfl | rfl <;> first | exact ⟨rfl, rfl⟩ | rfl
+  · intro P hP; rcases var_unit hP with rfl | rfl <;> decide
+  · intro P hP; rcases var_unit hP with rfl | rfl <;> decide
+  · intro u P hP f hf t ht; rcases var_fun (var_unit' hP) hf with rfl | rfl | rfl <;> cases ht
+  · intro P hP
+    exact ⟨fun g hg => (var_glob (var_unit hP) hg).elim, fun f hf t ht => (by
+      rcases var_fun (var_unit hP) hf with rfl | rfl | rfl <;> cases ht)⟩
+  · intro u P hP f hf t ht; rcases var_fun (var_unit' hP) hf with rfl | rfl | rfl <;> cases ht
+  · intro s hs; cases hs
+  · intro u P hP s _ _ hs; simp [Linked.nullSym, LinkEnv.plain] at hs
+  · intro P hP; rcases var_unit hP with rfl | rfl <;> decide
+  · first | (intro h; exact absurd h (by decide)) | trivial
+  · intro u P hP; rcases var_unit' hP with rfl | rfl <;> exact visOK_of (by decide) (by decide)
+  · intro P hP g hg _ _ _; exact (var_glob (var_unit hP) hg).elim
+  · intro P hP
+    exact ⟨fun g hg => (var_glob (var_unit hP) hg).elim, fun f hf t ht => by
+      rcases var_fun (var_unit hP) hf with rfl | rfl | rfl <;> cases ht⟩
+  · intro P hP g hg; exact (var_glob (var_unit hP) hg).elim
+  · intro u P _ g _ _ i _ e _ hn; simp [Linked.refMap, Linked.nullSym, LinkEnv.plain] at hn
+  · intro Q hQ n hn; rcases var_unit hQ with rfl | rfl <;> revert n <;> decide
+  · intro u P' hP' s hs _
+    have : ∀ Q ∈ (LVar.resolveWith LinkEnv.plain ch).units, typedRefs Q = [] := by
+      rcases hch with rfl | rfl <;> decide
+    rw [this P' (List.mem_of_getElem? hP')] at hs; cases hs
+  · have : ∀ x ∈ LVar.syms, x ∈ (LVar.resolveWith LinkEnv.plain ch).syms := by
+      rcases hch with rfl | rfl <;> decide
+    intro s h1 h2; rcases h1 with h1 | h1
+    · exact absurd (this _ h1) h2
+    · rw [funAliasDef_false (L := LVar) (by decide) s] at h1; cases h1
+  · have : ∀ x ∈ LVar.syms, x ∈ (LVar.resolveWith LinkEnv.plain ch).syms := by
+      rcases hch with rfl | rfl <;> decide
+    intro s h1 h2; rcases h1 with h1 | h1
+    · exact absurd (this _ h1) h2
+    · rw [funAliasDef_false (L := LVar) (by decide) s] at h1; cases h1
+  · intro u P hP
+    exact ⟨fun g hg => (var_glob (var_unit' hP) hg).elim, fun f hf _ hw => by
+      rcases var_fun (var_unit' hP) hf with rfl | rfl | rfl <;> exact absurd hw (by decide)⟩
+  · have : ∀ x ∈ LVar.syms, x ∈ (LVar.resolveWith LinkEnv.plain ch).syms := by
+      rcases hch with rfl | rfl <;> decide
+    intro s h1 _ _; exact this _ h1
+  · have : ∀ x ∈ LVar.syms, x ∈ (LVar.resolveWith LinkEnv.plain ch).syms := by
+      rcases hch with rfl | rfl <;> decide
+    intro s h1 _ _ _; rcases h1 with h1 | h1
+    · exact this _ h1
+    · first | (rw [funAliasDef_false (L := LVar) (by decide) s] at h1; cases h1) | exact h1.elim
+  · intro P hP f hf hi; rcases var_fun (var_unit hP) hf with rfl | rfl | rfl <;>
+      first
+        | (exact fun Q hQ g hg _ => (by rcases var_fun (var_unit hQ) hg with rfl | rfl | rfl <;> rfl))
+        | cases hi
+  · intro u P hP f hf hi _ _
+    rcases var_fun (var_unit' hP) hf with rfl | rfl | rfl <;> first | exact ⟨by decide, rfl⟩ | cases hi | trivial
+  · intro u P hP f hf _ _; rcases var_fun (var_unit' hP) hf with rfl | rfl | rfl <;> first | rfl | trivial
+  · intro u P hP f hf _ hdr
+    rcases var_fun (var_unit' hP) hf with rfl | rfl | rfl <;> simp [Linked.dropped, sqVar, sqInl, mainCallVar, sqExtVar, sqExt, mainFd, fd] at hdr
+  · intro P hP f hf hi; rcases var_fun (var_unit hP) hf with rfl | rfl | rfl <;> first | rfl | cases hi
+  · intro P hP f hf hi; rcases var_fun (var_unit hP) hf with rfl | rfl | rfl <;> first | rfl | cases hi
+  · intro P hP f hf hi b hb
+    rcases var_fun (var_unit hP) hf with rfl | rfl | rfl
+    · cases hb; rcases var_unit hP with rfl | rfl
+      · exact ⟨fun s hs => (List.not_mem_nil hs).elim, fun g hg _ => (var_glob (.inl rfl) hg).elim⟩
+      · exact ⟨fun s hs => (List.not_mem_nil hs).elim, fun g hg _ => (var_glob (.inr rfl) hg).elim⟩
+    all_goals cases hi
+  · intro P hP f hf hi; rcases var_fun (var_unit hP) hf with rfl | rfl | rfl
+    · exact ⟨rfl, fun b hb => by cases hb; rfl⟩
+    all_goals cases hi
+  · intro u P hP f hf hi Q hQ; rw [hc]; rcases var_fun (var_unit' hP) hf with rfl | rfl | rfl
+    · rcases var_unit hQ with rfl | rfl <;> dsimp only <;> decide
+    all_goals cases hi
+  · intro u P hP f hf f' hf' hi hi' _
+    rcases var_fun (var_unit' hP) hf with rfl | rfl | rfl <;> (try cases hi) <;>
+      rcases var_fun (var_unit' hP) hf' with rfl | rfl | rfl <;> first | rfl | cases hi'
+  · intro _ P hP; rcases var_unit hP with rfl | rfl <;> decide
+  · intro _ P hP; rcases var_unit hP with rfl | rfl <;> decide
+  · unfold Linked.LdEnvOK; intros; rfl
+  · intro _ P hP; rcases var_unit hP with rfl | rfl <;> decide
+  · intro u P hP g hg; exact (var_glob (var_unit' hP) hg).elim
+  · exact deadInit_of (by decide)
+
+/-- **Both resolutions of `LVar` are resolutions of the units**
+(`Linked.Resolves`): the variadic inline-only `sq` without the pack is
+admitted (6.7.4p7 makes no exception for variadic definitions), whether
+`main`'s call uses the copy or the external definition. -/
+theorem var_resolves :
+    LVar.Resolves LinkEnv.plain (LVar.resolveWith LinkEnv.plain allInl) ∧
+      LVar.Resolves LinkEnv.plain (LVar.resolveWith LinkEnv.plain noInl) :=
+  ⟨⟨_, var_ok _ (.inl rfl), rfl⟩, ⟨_, var_ok _ (.inr rfl), rfl⟩⟩
 
 /-- An inline-only function whose external definition is the
 environment's, declared (unused) in another unit: the choice of the copy
@@ -3221,13 +3345,15 @@ def sqRec : FunctionDecl := { sqInl (.ret (some callSq)) with loc := posAt 11 }
 def helperStatic : FunctionDecl := { helperInl with linkage := .internal, definition := .internal }
 
 /-- **Liveness follows reference chains from what GCC emits** (`liveFns`):
-`sq`'s only caller is an uncalled inline-only `helper`, or an
-unreferenced `static inline` one, so neither body is emitted and `sq`'s
-`k` is dead (GCC 11.5 at `-O0` and `-O2`); once `main` calls `helper`,
-both are live. A call of `sq` in its own body keeps nothing either. -/
+`sq`'s only caller is an uncalled inline-only `helper`, so neither body
+is emitted and `sq`'s `k` is dead (GCC 11.5 at `-O0` and `-O2`); once
+`main` calls `helper`, both are live. An unreferenced `static` (here
+`static inline`) `helper` counts as emitted (`rootFn`: the frontend
+merges `isInline` over the declarations), so `k` is live, the
+conservative direction. A call of `sq` in its own body keeps nothing. -/
 theorem inline_chain_dead :
     deadStatic (unitOf #[kStatic] #[sqAt, helperInl]) kStatic = true ∧
-      deadStatic (unitOf #[kStatic] #[sqAt, helperStatic]) kStatic = true ∧
+      deadStatic (unitOf #[kStatic] #[sqAt, helperStatic]) kStatic = false ∧
       deadStatic (unitOf #[kStatic] #[sqAt, helperInl, mainFd { mainRet0 with body := .expr callHelper }])
         kStatic = false ∧
       deadStatic (unitOf #[kStatic] #[sqAt, helperStatic, mainFd { mainRet0 with body := .expr callHelper }])
