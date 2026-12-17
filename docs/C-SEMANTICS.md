@@ -5967,7 +5967,11 @@ checked for compatibility (*Type compatibility*).
   to the instance of an earlier iteration of a loop around its block is
   to an object whose lifetime has ended (6.2.4p2). So `int a[4] =
   {f()};` and `struct S s = {.n = n};` are accepted
-  (tests/intake/accept/init-zero-call.c). A compound literal's writes
+  (tests/intake/accept/init-zero-call.c), as is a value writing a later
+  element in list order, `int a[2] = {(a[1] = 9, 1), 2};`
+  (tests/intake/accept/init-order-self.c). A read counts as reaching the
+  object too, conservatively, so `int a[3] = {1, a[0]};` (a zero step for
+  `a[2]`) is refused. A compound literal's writes
   follow the same order; compound literals are outside the slice
   (`slice.expr`). Their evaluation again reaches the earlier instance
   through a pointer, so there the layout order is observable: in
@@ -5977,12 +5981,14 @@ checked for compatibility (*Type compatibility*).
   so `seen` can be 1, which list order (`y` first) does not allow: an
   extra behaviour, outside the slice. In the same way, a literal's zero step
   of a structure or union (`Red.litZeroAgg`) puts every byte of it in
-  the footprint as a write, including the bytes of a union's members
-  other than the first named one, which 6.7.9p10 does not initialise
-  (they take unspecified values, 6.2.6.1p7): a read of such a member's
-  scalar disjoint from the first member, through a pointer to an earlier
-  instance and unsequenced with the literal, conflicts here
-  (`RedUB.exprConflictUB`) and is defined in C17. Less defined than C17,
+  the footprint as a write, including its padding and the bytes of a
+  union's members other than the first named one, which 6.7.9p10 does
+  not initialise as scalars (padding is no scalar subobject; the other
+  members' bytes take unspecified values, 6.2.6.1p7): a read of a padding
+  byte as `unsigned char`, or of such a member's scalar disjoint from the
+  first member, through a pointer to an earlier instance and unsequenced
+  with the literal, conflicts here (`RedUB.exprConflictUB`) and is
+  defined in C17. Less defined than C17,
   outside the slice (compound literals are refused, `slice.expr`); the
   fix is a footprint of the initialised scalars only, with the same
   follow-up. `lean-cc`

@@ -159,7 +159,7 @@ private def range : String := "int g(void); int f(void) { int a[4] = {[0 ... 3] 
 #guard ids? "struct A { int x; }; struct S { struct A a; int b; }; int f(void) { struct S s = {.b = (s.a.x = 9, 2), .a = {}}; return s.a.x; }" ==
   some ["slice.init-order"]
 -- (String initialisers are outside the slice too, `slice.init`.)
-#guard (ids? "struct S { int b; char s[4]; }; int f(void) { struct S s = {.s = \"ab\", .b = (s.s[0] = 'z', 1)}; return s.s[0]; }").map
+#guard (ids? "struct S { char s[4]; int b; }; int f(void) { struct S s = {.b = (s.s[0] = 'z', 1), .s = \"ab\"}; return s.s[0]; }").map
   (·.contains "slice.init-order") == some true
 -- No value names the object: accepted.
 #guard ids? "int g(void); int f(void) { int a[4] = {g()}; return a[0]; }" == some []
