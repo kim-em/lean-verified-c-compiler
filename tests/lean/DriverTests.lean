@@ -479,6 +479,17 @@ theorem tagOf_distinct : True := by
 /-! The level each of `--check-image`'s level arguments selects for the
 `--c-unit`s that follow (`CheckImage.levelOf`): `-O` is `O1`. -/
 #guard CheckImage.levelArgs.map (optLevelName ∘ CheckImage.levelOf) == ["O1", "O0", "O1", "O2", "O3", "Os", "Og"]
+-- The units `--check-image` compiles, at the levels it compiles them
+-- (`cUnitLevels`, which `CheckImage.main` uses): -O0 before any level;
+-- each nonzero level its own; a level persists over consecutive
+-- `--c-unit`s; an explicit -O0 resets; a separate option's operand (`-I`,
+-- `-o`) is no level; a trailing level is pending.
+#guard (CheckImage.cUnitLevels ["--check-image=i", "--c-unit=z.c", "-O2", "--c-unit=a.c", "--c-unit=b.c", "-Os",
+    "--c-unit=c.c", "-O0", "--c-unit=d.c", "-Og", "-I", "-O3", "--c-unit=e.c", "-O3", "-o", "-O1", "--c-unit=f.c", "-O",
+    "--c-unit=g.c"] |> fun (cs, p) => (cs.map fun (v, l) => (v, optLevelName l), p)) ==
+  (#[("z.c", "O0"), ("a.c", "O2"), ("b.c", "O2"), ("c.c", "Os"), ("d.c", "O0"), ("e.c", "Og"), ("f.c", "O3"), ("g.c", "O1")], false)
+#guard (CheckImage.cUnitLevels ["--check-image=i", "--c-unit=a.c", "-O2"]).2
+#guard !(CheckImage.cUnitLevels ["--check-image=i", "-O2", "--c-unit=a.c"]).2
 
 /-! The standalone check replays the frontend options of `--c-unit`s
 (`CheckImage.frontendArg`, PR 21's fourth review): `-DVAL=2` and the
@@ -3024,6 +3035,13 @@ example values and test vectors, and the AST record's refusals (`Driver.AstRecor
 #guard (match Driver.AstRecord.checkWith "{\"format\":\"vcc-other\",\"version\":1}" ByteArray.empty "" "" none with
   | .error e => e.startsWith "the file is not an AST record" | .ok _ => false)
 #guard (match Driver.AstRecord.checkWith "{\"format\":\"vcc-ast-record\",\"version\":3}" ByteArray.empty "" "" none with
+  | .error e => e.startsWith "an AST record of another version" | .ok _ => false)
+-- Version 1, whose `config.codegen.optLevel` was informational, is
+-- refused at the version, before the producer, the object or the note
+-- (a full version-1 header with an object that is not one).
+#guard (match Driver.AstRecord.checkWith "{\"format\":\"vcc-ast-record\",\"version\":1,\"producer\":{\"tool\":\"lean-cc\"},\"config\":{\"codegen\":{\"optLevel\":\"O1\"}}}" ByteArray.empty "" "" none with
+  | .error e => e == "an AST record of another version than this lean-cc's (2)" | .ok _ => false)
+#guard (match Driver.AstRecord.checkWith "{\"format\":\"vcc-ast-record\",\"version\":1.0}" ByteArray.empty "" "" none with
   | .error e => e.startsWith "an AST record of another version" | .ok _ => false)
 -- A repeated member, nested, is refused by `checkWith` before the format
 -- and producer are checked (the CLI reads the files first).

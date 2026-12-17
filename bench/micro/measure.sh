@@ -7,8 +7,9 @@
 #                        [--out FILE] [PROGRAM...]
 # The micro suite (docs/design/OPT.md, section 4.1): see measure.py.
 set -euo pipefail
-# The script's own directory, physically (`cd -P`, `pwd -P`), as the
-# kernel resolved the path it ran: a logical `..` after a symlink could
-# name another checkout's directory.
-here=$(CDPATH='' cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
+# The script's own directory, physically: the script's path with every
+# symlink resolved (`readlink -f`), the script itself included (a
+# symlink to it elsewhere), as the kernel resolved it; a logical `..`
+# after a symlink could name another checkout's directory.
+here=$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")
 exec python3 -I "$here/measure.py" "$@"

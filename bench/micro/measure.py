@@ -49,7 +49,12 @@ workload killed by a signal. A row's status is the first failure:
   measure on a hybrid host: there perf names the events by their PMU,
   `cpu_core/instructions:uD/` say, and an event a core type cannot
   schedule leaves a gap that a rounded 100.00 % does not show, so any
-  PMU-qualified row is `no-counters`, with a diagnostic saying so);
+  PMU-qualified row is `no-counters`, with a diagnostic saying so; the
+  suite assumes no other pinned perf-event users on the host: their
+  system-wide pinned events could take the counters the workload's
+  inherited events need, which would then count nothing unseen, so a
+  count below an instruction floor no workload reaches, 10^6, is
+  `no-counters` too);
 * `no-size` (`size` cannot be run, fails, does not finish within
   `--timeout`, or gives no report with a `.text` row).
 A profiled run cut off by the deadline or the output bound is
@@ -97,6 +102,21 @@ Instruction counts are the primary local metric: they barely depend on
 the host's load. The suite is not part of the benchmark protocol
 (docs/BENCHMARKS.md).
 
+The cost of a measurement (docs/design/OPT.md, section 5: the
+measurement script's runtime checks). Each (program, build) runs one
+build, one output check, one profiled run, one warm-up and `--reps`
+timed runs (N + 3 executions of the program), then `size`; each
+program's gcc -O0 reference runs once. Every run's validation is linear
+in the bytes it drains: its standard output is read in chunks of at
+most 64 KiB and kept up to the reference's length (a build's up to
+16 MiB), of its standard error a rolling 4 KiB tail, so a run retains
+at most its cap plus one chunk and the tail. A timed run's interval
+(`time.monotonic_ns`, from before its launch to its observed exit)
+includes the process's creation, the draining and comparison of its
+output, and its exit, as well as the workload; doubling `--reps`
+doubles the timed runs. The median of an even number of timed runs is
+the mean of the middle two, rounded down to a whole nanosecond.
+
 Output: TSV with a header, one row per (program, build): program, build,
 status, instructions, cycles, wall_ns_median_indicative, text_bytes.
 """
@@ -119,6 +139,12 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 PROGRAMS = ["fib", "sieve", "matmul", "collatz", "interp", "isort"]
 LEVELS = ["O0", "O1", "O2", "O3", "Os", "Og"]
 EVENTS = ["instructions:uD", "cycles:uD"]
+# No workload of the suite runs fewer instructions (the least, matmul at
+# gcc -O1, runs about 58 million); `waitstatus` alone runs about 130. A
+# count below the floor is a count of the waiter without its workload's
+# (`no-counters`). MICRO_TEST_INSTR_FLOOR lowers it for the stub perf of
+# tests/bench-smoke.sh only.
+INSTR_FLOOR = int(os.environ.get("MICRO_TEST_INSTR_FLOOR", 10 ** 6))
 LOW, HIGH = Fraction(999, 1000), Fraction(1001, 1000)
 TOOLS = {}
 
@@ -348,6 +374,9 @@ def perf(exe, ref, timeout, d, waiter):
         # count: its exit and diagnostic, not the workload's.
         raise Failed("no-counters", f"perf exit {rc}" + (f": {tail(err)}" if tail(err) else "")
                      + "; no full-run positive count for both events")
+    if i < INSTR_FLOOR:
+        raise Failed("no-counters", f"{i} instructions, below the floor of {INSTR_FLOOR}: "
+                     "the workload's own counts are missing (only the waiter's)")
     # The workload's own wait status, then perf's exit (the wrapper's,
     # passed through) and the output.
     try:
@@ -559,23 +588,23 @@ def run(a, ap):
               (f"{geomean([x / y for x, y in ps]):.3f}{part(ps)}" if ps else "no programs measured by both"),
               file=sys.stderr)
     if a.base_cc:
+        whole = sorted(progs) == sorted(PROGRAMS)
+        scope = (f"the suite's {len(PROGRAMS)} programs" if whole else
+                 f"{len(progs)} of the suite's {len(PROGRAMS)} programs, not an enablement result")
         for l in levels:
             ps = pairs(f"lean-cc-{l}", f"base-{l}", 0)
             if not ps:
-                print(f"measure: {l}: candidate / base instructions: inconclusive (no programs measured by both)",
-                      file=sys.stderr)
+                print(f"measure: {l}: candidate / base instructions: inconclusive (no programs measured by both); "
+                      f"over {scope}", file=sys.stderr)
                 continue
             g = geomean([x / y for x, y in ps])
             # A verdict only over every selected program of a complete
             # report: a partial comparison is diagnostic data, not a
             # decision. A subset of the suite is named so: an enablement
             # is decided on the whole suite (docs/OPTIMISATIONS.md).
-            whole = sorted(progs) == sorted(PROGRAMS)
             v = ("inconclusive" if part(ps) else
                  "inconclusive (the report is incomplete)" if not complete else
                  verdict(ps) if whole else "no verdict (a subset of the suite)")
-            scope = (f"the suite's {len(PROGRAMS)} programs" if whole else
-                     f"{len(progs)} of the suite's {len(PROGRAMS)} programs, not an enablement result")
             ws = pairs(f"lean-cc-{l}", f"base-{l}", 1)
             print(f"measure: {l}: candidate / base instructions, geometric mean {g:.4f}{part(ps)}: {v}; over {scope}; "
                   f"wall time, geometric mean of the per-program median ratios, "

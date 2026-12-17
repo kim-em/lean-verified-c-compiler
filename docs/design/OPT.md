@@ -1040,8 +1040,9 @@ optimisation is measured on:
    `lean-cc` run from
    one directory on the corpus pinned at `8460710b`, by the convention of
    milestone 7's recorded comparisons (docs/BENCHMARKS.md). The script runs at the driver's
-   default level, `-O0`, so PR 1 gives it a level option and each pass's
-   row is measured at `-O1` (initially; diverging levels, section 3.3).
+   default level, `-O0`, unless given one: PR 1a added `--level L`
+   (default `O0`), and each pass's row is measured at `-O1` (initially;
+   diverging levels, section 3.3).
    PR 1's row for turning `Rules.opt` off at
    `-O0` (F3) is measured at `-O0`. Each code-changing enablement adds a
    row to that table.

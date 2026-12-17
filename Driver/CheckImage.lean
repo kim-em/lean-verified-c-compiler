@@ -289,6 +289,25 @@ def wants (args : List String) : Bool :=
 def valueOf (pre a : String) : Option String :=
   if a.startsWith pre then some (a.drop pre.length).toString else none
 
+/-- The `--c-unit`s of `--check-image`'s arguments `args`, in order, each
+with the level it is compiled at (`levelOf` of the last level before it,
+`-O0` when none is), and whether a level is followed by no `--c-unit`.
+It walks `args` as `main` does: the operand of a separate frontend
+option (`frontendSeparate`) or of `-o` is not an option. `main`
+compiles exactly these units at exactly these levels. -/
+def cUnitLevels (args : List String) : Array (String × OptLevel) × Bool := Id.run do
+  let mut cUnits : Array (String × OptLevel) := #[]
+  let mut level : OptLevel := .O0
+  let mut pending := false
+  let mut rest := args
+  while !rest.isEmpty do
+    let a := rest.head!
+    rest := rest.tail
+    if let some v := valueOf "--c-unit=" a then cUnits := cUnits.push (v, level); pending := false
+    else if levelArgs.contains a then level := levelOf a; pending := true
+    else if (frontendSeparate.contains a || a == "-o") && !rest.isEmpty then rest := rest.tail
+  return (cUnits, pending)
+
 /-- `--emit-c-unit=FILE.c [-o OUT] [-fpie | -fPIE | -fno-pie] [-O<level>]`: the
 verified pipeline's assembly
 for a C file (`CUnit.compileC`) at the level given (`levelArgs`; `-O0`
@@ -364,13 +383,11 @@ def main (scratch : IO String) (hostPieLevel : Options → IO Nat) (args : List 
   let mut registryUnits := false
   let mut objdump ← defaultObjdump
   -- The C units, compiled after every option is read, with the frontend
-  -- options given (`frontendArg`), which replay the unit's compilation.
-  let mut cUnits : Array (String × OptLevel) := #[]
+  -- options given (`frontendArg`), which replay the unit's compilation,
+  -- each at its level (`cUnitLevels`); a level not followed by a
+  -- `--c-unit` is refused at the end.
+  let (cUnits, levelPending) := cUnitLevels args
   let mut cOpts : Array String := #[]
-  -- The level of the `--c-unit`s that follow (`levelArgs`).
-  let mut level : OptLevel := .O0
-  -- A level not yet followed by a `--c-unit` (refused at the end).
-  let mut levelPending := false
   let mut rest := args
   while !rest.isEmpty do
     let a := rest.head!
@@ -381,8 +398,7 @@ def main (scratch : IO String) (hostPieLevel : Options → IO Nat) (args : List 
       match lookupUnit v with
       | .ok u => units := units.push u; registryUnits := true
       | .error e => return ← fail e
-    else if let some v := valueOf "--c-unit=" a then cUnits := cUnits.push (v, level); levelPending := false
-    else if levelArgs.contains a then level := levelOf a; levelPending := true
+    else if (valueOf "--c-unit=" a).isSome || levelArgs.contains a then pure ()  -- `cUnitLevels`
     else if frontendSeparate.contains a && !rest.isEmpty then
       cOpts := cOpts ++ #[a, rest.head!]; rest := rest.tail
     else if frontendArg a then cOpts := cOpts.push a

@@ -1975,7 +1975,7 @@ definition.
   8.1's chain, the units emission takes: `(selUnits … (lcs.map
   middle)).map prepare` (selection with each unit's rules, `selectWith`,
   after `middle`, then allocation and destruction; before milestone 8's
-  PR 1a, `select (middle q)`).
+  PR 1a, `prepare (select (middle q))`).
 
 ### 8.3 The pipeline and totality
 

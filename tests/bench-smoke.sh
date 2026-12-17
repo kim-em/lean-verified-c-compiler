@@ -1188,6 +1188,9 @@ GCC
 } > "$mm/gccbin/gcc"
 chmod +x "$mm/gccbin/gcc"
 export MM="$mm"
+# The stub perf's counts are small: the instruction floor (measure.py's
+# INSTR_FLOOR) is lowered for them, except in its own test.
+export MICRO_TEST_INSTR_FLOOR=1
 counts() { printf '%s\n' "$@" > "$mm/counts"; }
 mrun() {  # OUT ARGS...: the measurement with the stub perf, its status in $mrc
   mrc=0; PATH="$mm/bin:$mm/gccbin:$PATH" "$root/bench/micro/measure.sh" --reps 1 --timeout 30 --out "$mm/$1.tsv" "${@:2}" 2> "$mm/$1.err" || mrc=$?
@@ -1330,7 +1333,7 @@ ipid=$!
 for _ in $(seq 100); do [ -s "$mm/hang.pid" ] && break; sleep 0.1; done
 kill -INT "$ipid" 2> /dev/null; kill -TERM "$ipid" 2> /dev/null; mrc=0; wait "$ipid" || mrc=$?
 [ $mrc -eq 130 ] && [ -s "$mm/hang.pid" ] && gone "$(cat "$mm/hang.pid")" && [ ! -e "$mm/int2.tsv" ] \
-  && pass "micro measure: SIGINT then SIGTERM at once still kill the running program (exit 130)" || fail "micro measure: two signals (rc=$mrc)"
+  && pass "micro measure: SIGINT then SIGTERM sent at once: the running program is killed, exit 130 (the SIGTERM may land after the exit)" || fail "micro measure: two signals (rc=$mrc)"
 # A SIGTERM in the start-up window of a child (the test hook signals the
 # script right after starting the compile, before its cleanup is in
 # place) still kills that child's group.
@@ -1448,7 +1451,7 @@ MPERF_RCX=5 mrun perfrc --cc "$mm/cc-good" --levels O1 fib
 MPERF_PMU=cpu_core mrun pmu --cc "$mm/cc-good" --base-cc "$mm/cc-good" --levels O1 fib
 [ $mrc -eq 1 ] && grep -q "fib lean-cc-O1: no-counters (perf exit 0; the events are counted per PMU (cpu_atom, cpu_core): a hybrid host, on which the suite does not measure)" "$mm/pmu.err" \
   && grep -q $'^fib\tlean-cc-O1\tno-counters\t\t\t\t$' "$mm/pmu.tsv" && grep -q $'^fib\tbase-O1\tno-counters\t\t\t\t$' "$mm/pmu.tsv" \
-  && grep -q "O1: candidate / base instructions: inconclusive (no programs measured by both)" "$mm/pmu.err" \
+  && grep -q "O1: candidate / base instructions: inconclusive (no programs measured by both); over 1 of the suite's 6 programs, not an enablement result$" "$mm/pmu.err" \
   && pass "micro measure: PMU-qualified counts (a hybrid host), the other PMU uncounted, are 'no-counters', the comparison inconclusive" || fail "micro measure: PMU names (rc=$mrc): $(tail -n 2 "$mm/pmu.err")"
 MPERF_PMU=split mrun pmusplit --cc "$mm/cc-good" --levels O1 fib
 [ $mrc -eq 1 ] && grep -q "fib lean-cc-O1: no-counters (perf exit 0; the events are counted per PMU (cpu_atom, cpu_core): a hybrid host" "$mm/pmusplit.err" \
@@ -1462,6 +1465,17 @@ mrun hdr --cc "$mm/cc-good" --levels O1 fib sieve
 [ $mrc -eq 0 ] && grep -q "^measure: lean-cc-O1 instructions / gcc-O1, geometric mean: 2.828$" "$mm/hdr.err" \
   && grep -q "^measure: gcc-O0 instructions / gcc-O1, geometric mean: 8.485$" "$mm/hdr.err" \
   && pass "micro measure: the GCC headlines are each build's geometric mean over gcc -O1" || fail "micro measure: GCC headline (rc=$mrc): $(grep 'gcc-O1, geometric' "$mm/hdr.err" | tr '\n' ' ')"
+if [ -e "$mm/counts.save" ]; then mv "$mm/counts.save" "$mm/counts"; else rm -f "$mm/counts"; fi
+# The waiter's count without its workload's (130 instructions, below the
+# floor of 10^6 that no workload reaches): 'no-counters', with empty
+# fields, and the whole-suite comparison inconclusive.
+[ -e "$mm/counts" ] && cp "$mm/counts" "$mm/counts.save"
+counts '*-lean-cc-O1 130' '*-base-O1 50000000' '*-gcc-O* 50000000'
+mrc=0; env -u MICRO_TEST_INSTR_FLOOR PATH="$mm/bin:$mm/gccbin:$PATH" "$root/bench/micro/measure.sh" --reps 1 --timeout 30 --cc "$mm/cc-good" --base-cc "$mm/cc-good" --levels O1 --out "$mm/floor.tsv" 2> "$mm/floor.err" || mrc=$?
+[ $mrc -eq 1 ] && grep -q "fib lean-cc-O1: no-counters (130 instructions, below the floor of 1000000: the workload's own counts are missing" "$mm/floor.err" \
+  && [ "$(grep -c $'\tlean-cc-O1\tno-counters\t\t\t\t$' "$mm/floor.tsv")" -eq 6 ] && [ "$(grep -c $'\tbase-O1\tok\t50000000\t' "$mm/floor.tsv")" -eq 6 ] \
+  && grep -q "O1: candidate / base instructions: inconclusive (no programs measured by both); over the suite's 6 programs$" "$mm/floor.err" \
+  && pass "micro measure: a count below the instruction floor (the waiter's alone) is 'no-counters', the whole-suite comparison inconclusive" || fail "micro measure: instruction floor (rc=$mrc): $(grep 'fib lean-cc-O1\|candidate / base' "$mm/floor.err" | tr '\n' ' ')"
 if [ -e "$mm/counts.save" ]; then mv "$mm/counts.save" "$mm/counts"; else rm -f "$mm/counts"; fi
 # size giving its report but exiting nonzero: 'no-size'.
 MSIZE_RC=1 mrun sizerc --cc "$mm/cc-good" --levels O1 fib
@@ -1517,6 +1531,12 @@ printf 'import sys\nsys.exit(3)\n' > "$mm/micro2/measure.py"
 mrc=0; "$mm/sl/../micro2/measure.sh" --levels bogus > /dev/null 2> "$mm/phys.err" || mrc=$?
 [ $mrc -eq 2 ] && grep -q -- "--levels is a list of distinct levels" "$mm/phys.err" \
   && pass "micro measure: measure.sh runs the measure.py of its physical directory" || fail "micro measure: measure.sh's directory (rc=$mrc): $(tail -n 1 "$mm/phys.err")"
+# A symlink to measure.sh itself (from a directory with a decoy
+# measure.py): the measure.py beside the script it names runs.
+ln -sfn "$mm/phys/a/micro2/measure.sh" "$mm/micro2/vcc-micro"
+mrc=0; "$mm/micro2/vcc-micro" --levels bogus > /dev/null 2> "$mm/phys2.err" || mrc=$?
+[ $mrc -eq 2 ] && grep -q -- "--levels is a list of distinct levels" "$mm/phys2.err" \
+  && pass "micro measure: a symlink to measure.sh runs the measure.py beside the script" || fail "micro measure: symlink to measure.sh (rc=$mrc): $(tail -n 1 "$mm/phys2.err")"
 # A workload killed by a signal after printing the reference, under a
 # perf that exits 0 for it, is a mismatch: its own wait status decides.
 MPHASE_K=2 MPHASE_MODE=sig MPERF_RC0=1 mrun sig --cc "$mm/cc-phase" --levels O1 fib
