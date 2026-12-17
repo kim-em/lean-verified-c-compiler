@@ -478,7 +478,9 @@ anyway; section 5.3 and 7.2 give the argument.
    verdict for placement. An exact-width type's alignment keeps every
    address the program can form without undefined behaviour
    (6.3.2.3p7) on the exact-width path, and a larger object is always
-   on the lock path. Reject tests: the driver refuses
+   on the lock path, which, with the other generic helper forms, stays
+   refused at intake until kim-em/lean-c-frontend#228 reports the
+   lowering's call sites (6.2). Reject tests: the driver refuses
    - `atomic_load` on `_Atomic struct { char a[3]; }`;
    - the GNU `__atomic_load` on a three-byte structure of `char`s, with
      and without `_Alignas(4)`, passed as `&s`;
@@ -1013,8 +1015,16 @@ call into the units at `start` with argument `arg`. So:
      of the destructor must come before `threadEnd`;
   2. `Event.threadEnd ops` then ends the thread. Its automatic and
      thread-local objects die here (6.2.4p4), the last thread's too;
-  3. if it was the last thread, the process is in **exit processing**
-     (and, unlike an `exit` call, there is then no other thread). The
+  3. if it was the last thread, the process is in **exit processing**.
+     The count is the runtime's, decremented before `threadEnd`
+     (`start_thread` at `0x8b192`), so a thread that decremented it
+     earlier may still be between its decrement and its own
+     `threadEnd` (until the exit syscall at `0x8b284`) when the count
+     reaches zero. That thread stays live: it may finish, with its
+     `threadEnd` and join release, while the handlers run, and its TLS
+     lives until then. A fixed-schedule test pauses A after its
+     decrement, lets B end last, and has a handler join A, which
+     returns once A ends. The
      thread's synchronisation state survives `threadEnd`: its clock,
      views and `acqPend` carry over to the handlers, while its
      automatic and thread-local objects are retired. A regression has
@@ -5138,7 +5148,16 @@ environment-supplied address. The generic foreign-call rule applies:
 the environment's operations under its memory contract, each shared
 access its own step (5.2), with no helper-specific typing. The helper
 contract and its `LibatomicOK` constraint apply only to calls at the
-sites lowering recorded (`sites`, 6.2), so the 1.2.13 checks never apply
+sites lowering recorded (`sites`, 6.2). **Dispatch sees the site on both
+sides**: the call event carries `generated : Bool`. The source sets it
+from the elaborated unit, where the call is at a site in `sites`, and
+the target from the image, where the calling instruction's PC is a
+recorded site (the relocation `compile` checked against `sites`).
+`AbiMatch` compares the flag like any other argument, and the contract
+dispatches on it, so a generated call and an indirect call with the
+same arguments and prefix get different contracts. A regression makes
+both calls in one linked image and checks that only the generated one
+is bound by `LibatomicOK`. So the 1.2.13 checks never apply
 here: the unit does not perform the atomic; the environment does,
 under its own contract, and the race and TSO rules for environment
 operations cover what it does. **On a mixed or partial-word path** the
@@ -5148,7 +5167,14 @@ makes that indivisible: a concurrent write to a neighbouring byte is
 not lost (the `cmpxchg` fails and retries, or is ordered with it). So
 the environment memory contract follows `LOCK`: **an environment locked
 RMW is not race-checked on the bytes outside the call's object that it
-leaves unchanged**. The bytes of the object itself are always
+leaves unchanged**, and neither is an environment read of bytes outside
+the object whose values the call discards (the AVX path's `vmovdqa` of
+the containing 16-byte word, through `__atomic_load_16`, reads its
+neighbours and keeps only the requested span). **Histories and overlap
+checks use the object's span too**: the call's atomic location is
+`[ptr, ptr + size)`, not the physical width of the instruction, so a
+4-byte `lock cmpxchg` for a three-byte field does not overlap an
+adjacent `_Atomic unsigned char`'s history (1.2.6). The bytes of the object itself are always
 race-checked, even when a store leaves them unchanged, since C17 makes
 an unordered access to the object a race whatever value is stored. The
 object's extent comes from the call: for a generic helper, the size
@@ -5174,7 +5200,11 @@ survive. A third has the helper store the object's current value
 while a unit reads the object itself with no ordering, and expects the
 race (with the verdict its origins give, 2.6). A fourth has a locked RMW
 of foreign code with no object extent leave a byte unchanged that a
-unit writes with no ordering, and expects `envWrong`.
+unit writes with no ordering, and expects `envWrong`. A fifth does
+the offset-7 load on the AVX path while a peer writes a neighbouring
+byte, and a sixth an indirect compare-exchange on a three-byte field
+next to an `_Atomic unsigned char` that a peer updates atomically; both
+expect no verdict.
 A regression links such a factory, with no unit referring to the flag
 function, calls the returned pointer on a
 `volatile atomic_flag`, and checks that the program does not go
@@ -5459,8 +5489,8 @@ relocations. `sites` is the list of call sites that lowering generated
 for builtins on types 1.2.13 accepts. The elaborated AST cannot show
 which route produced a call, so the record has to come from the
 lowering itself: the frontend reports, with each elaborated unit, the
-call sites its builtin lowering generated (item 3 of section 11's
-frontend request), and the statements take the frontend's function
+call sites its builtin lowering generated (kim-em/lean-c-frontend#228,
+item 3 of section 11), and the statements take the frontend's function
 applied to each unit's source, `ElabWithSites src = (unit, sites)`, as
 a premise, so the record is bound to that exact unit. `compile` then
 checks the emitted call relocations against it, and `LinkedFromSites`,
@@ -5745,7 +5775,10 @@ once, which the per-thread proofs plug into:
    pointer makes `local` reachable by any compiled thread that can read
    that history entry, though `local` is not exposed. So the private
    part of a thread's memory is what is unreachable from every other
-   thread's roots (registers, stack, TLS), from shared memory, and from
+   thread's roots (registers, stack, TLS, and **every object a unit can
+   name directly**: its file-scope and block-scope `static` objects,
+   which a worker can access by name with no address ever taken), from
+   shared memory, and from
    the pointers in every readable history entry, as the sharing closure
    computes it, **and from every live exposed block**: a thread can
    release-store `(uintptr_t)&local` and another acquire-load the
@@ -5756,7 +5789,9 @@ once, which the per-thread proofs plug into:
    The footprint obligation counts every access to the rest. Tests
    publish a local through an atomic pointer, and through an atomic
    `uintptr_t` cast back on the worker, have the worker write it, join,
-   and read the worker's value. Sync events must
+   and read the worker's value. Another has one worker write a
+   file-scope `static int` by name and release-store a separate flag,
+   and another worker acquire the flag and read the `static` by name. Sync events must
    match exactly (same order, location, width, value and memory order,
    or a stronger order where the pass strengthens an **internal**
    operation; an order carried by an observable label, such as the
@@ -6032,7 +6067,7 @@ base. Arrows show what each depends on.
 | **C3** | the access journal in `Mem` for ordinary accesses (4.1), including the direct byte accesses of `Red.memcpy`, with the check that no use of block contents escapes it | yes | atomics, coordinator's approval |
 | **C4a** | first, the TLS map in `Act` and `Red.globalVar` through `resolveIn` (4.3); then `C/Conc/`: threads, `spawn`, `threadEnd`, per-thread TLS, clocks, race detection with origins and the acquire-joined checking clock, histories, all load/store/RMW rules (3.2–3.5), the journal subtraction for atomic steps (4.1); `docs/C-SEMANTICS.md` section | yes | C2e, C3, tls |
 | **C4b** | fences and `seq_cst` (3.5–3.6) | yes | C4a |
-| **C4c** | the environment's atomic operations (the widths 1.2.13 accepts for `libatomic`: exact-width and over 16 bytes) and races (2.6); the channels (2.2); the thread-aware `C.Conc.EnvSpec` and its lift (2.5); example contracts, each with its accesses' origins, for `thrd_create` (completion before start) and `thrd_join`, mutexes, `cnd_wait`, `call_once`, `malloc`/`free`/`realloc`, `thrd_exit` with its three phases (2.1), `__errno_location` (`tlsShare`), and `libatomic` on the exact-width and lock paths (1.2.13) with the lock-free query; C4c also adds the dropped-`volatile`-event entries (1.4) to `docs/C-SEMANTICS.md`, *Known imprecisions* | yes | C4a, C4b (the `scF` check of a failed compare-exchange's read, 2.6, and the out-of-line fence's `afence`, 6.2) |
+| **C4c** | the environment's atomic operations (the widths 1.2.13 accepts for `libatomic`: exact-width and over 16 bytes) and races (2.6); the channels (2.2); the thread-aware `C.Conc.EnvSpec` and its lift (2.5); example contracts, each with its accesses' origins, for `thrd_create` (completion before start) and `thrd_join`, mutexes, `cnd_wait`, `call_once`, `malloc`/`free`/`realloc`, `thrd_exit` with its three phases (2.1), `__errno_location` (`tlsShare`), and `libatomic` on the exact-width path (1.2.13) with the lock-free query, and, **once kim-em/lean-c-frontend#228 reports sites**, the lock path and the other generic helper forms (until then refused at intake, 6.2); C4c also adds the dropped-`volatile`-event entries (1.4) to `docs/C-SEMANTICS.md`, *Known imprecisions* | yes | C4a, C4b (the `scF` check of a failed compare-exchange's read, 2.6, and the out-of-line fence's `afence`, 6.2); kim-em/lean-c-frontend#228 for the lock path and the generic forms |
 | **C4d** | litmus tests and the decision procedure; frontend-generated tests for `atomic_init` (D13) and runtime-order helpers (R11) | no | C4b, C4c, the frontend request of section 11 for R11 (and R10 under D13 (b)) |
 | **C4e** | the axiomatic transcription and the soundness theorem: first for the channel-free core, then with the channel and `spawn` witnesses (3.1) | no | C4b; C4c for the witnessed part |
 | **C5** | `Target/X64/Tso.lean` (5.2–5.4), per-thread stacks and static TLS areas and the `spawn` checks (2.4); environment operation lists with in-step drains, deallocation and the overlay's domain (5.2, 5.5); volatile events through the checked correspondence (5.2); `docs/TARGET-SEMANTICS.md` section; the footprint lemma for the emitted instructions | yes | C1, C2e (parallel with C4); C2 for the volatile part, which reuses its checked `xchg` write-event case |
@@ -6363,7 +6398,8 @@ A second request, to `kim-em/lean-c-frontend`, label `cross-repo`:
 > with `v` a `struct S`, contains no atomic node and no `libatomic`
 > call.
 >
-> 3. Could the elaborator report, with each unit, the call sites its
+> 3. (Filed separately as kim-em/lean-c-frontend#228.) Could the
+> elaborator report, with each unit, the call sites its
 > builtin lowering generated for the generic helpers (`__atomic_load`,
 > `__atomic_store`, `__atomic_exchange`, `__atomic_compare_exchange`):
 > the function and the call's position in the AST? A handwritten call
