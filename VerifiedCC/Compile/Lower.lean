@@ -977,13 +977,15 @@ def zeroShape (T : Target) (cs : Array Composite) (q : QualType) : Option (Nat �
 
 /-- The element kind and length of an array of a non-enumerated integer
 type (the AST's `.int`; C17 6.2.5p17 counts enumerated types as integer
-types too) of known length: the arrays a string step initialises (`C.Step.initString`). -/
+types too) of known length: the array shape `C.Step.initString` reads
+(for its other premises see there). -/
 def strArr? : CType → Option (IntKind × Nat)
   | .array (.mk (.int k) _ _) (.fixed n) => some (k, n)
   | _ => none
 
 /-- The bytes of the first `count` code units of a string step, each `w`
-bytes, little-endian (`C.strInitBytes` without its zero fill). -/
+bytes, little-endian (for its relation to `C.strInitBytes` see
+`Proof.Lower.strInitBytes_split`). -/
 def strData (w : Nat) (units : Array Nat) (count : Nat) : List (BitVec 8) :=
   (List.range count).flatMap fun j => C.bytesOfInt w (units.getD j 0 : Nat)
 

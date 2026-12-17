@@ -791,14 +791,14 @@ def run(d):
           for b in ("\r", "\x00", "\f", "\v", "\x7f", "\x01", "\u00e9"))
       and bool(check_slice.check("char a[] = \"x\" // c\r, b[2]\n;\n", ("strinit",)))
       and not check_slice.check("char a[] = \"x\";\t// c\n", ("strinit",)))
-    # The header allowlist (headers_ok): every file-scope declarator is
+    # The header allowlist (headers_ok): every file-scope function declarator is
     # one the generator writes; a prototype with an unnamed parameter, an
     # old-style or grouped declarator, or another return type, is not.
     t("lexical slice check: --allow strinit takes nothing from a unit with a header the generator does not write",
       all(bool(check_slice.check(x + "char a[] = \"x\";\n", ("strinit",))) for x in (
           "int h(int);\n", "int h();\n", "int (h)(void);\n", "int h(x) int x; { return x; }\n",
           "int *h(int *p, int);\n"))
-      and not check_slice.check("int h(int x, int *p);\nstatic void k(void);\nint *m(const int *restrict q);\n"
+      and not check_slice.check("int h(int x, int *p);\nstatic void k(void);\nint *m(int *const q, const int r);\n"
                                 "char a[] = \"x\";\n", ("strinit", "const")))
     # A nested definition (GNU C) would take main's header: refused, the
     # unit given no strinit allowance (not refused for the unrelated
@@ -841,8 +841,18 @@ def run(d):
           ("int f(const char b) { return b; }\n" + P, ("ints", "const", "strinit")),
           ("int f(int *restrict p) { return *p; }\n" + P, ("ints", "const", "strinit")),
           ("int f(const int *const p) { return *p; }\n" + P, ("ints", "const", "strinit")),
-          ("char f(void) { return 0; }\n" + P, ("ints", "strinit"))))
-      and not check_slice.check("static char f(void) { return 0; }\nstatic int g(unsigned long x, const int *restrict p);\n"
+          ("char f(void) { return 0; }\n" + P, ("ints", "strinit")),
+          ("int main(void) { L: int f(int); char s[] = \"x\"; return s[0] != 120; }\n", ("strinit",)),
+          ("int main(void) { switch (1) { default: int f(int); } char s[] = \"x\"; return s[0] != 120; }\n", ("strinit",)),
+          ("int main(void) { int n[1] = {0}, f(int); char s[] = \"x\"; return s[0] != 120; }\n", ("strinit",)),
+          ("int main(void) { int n = ({ int f(int); 0; }); char s[] = \"x\"; return s[0] != 120; }\n", ("strinit",)),
+          ("int g(int a, int b, int c, int d, int e, int f, int h, int i, int j) { return a; }\n" + P, ("strinit",)),
+          ("static char f(void) { return 0; }\n" + P, ("ints", "strinit")),
+          ("static char f(int *p) { return 0; }\n" + P, ("ints", "strinit")),
+          ("static int f(unsigned long n, const int *restrict p);\n" + P, ("const", "ints", "strinit"))))
+      and not check_slice.check("static char f(int x, unsigned long y) { return x; }\n"
+                                "static int dt_csum(const int *restrict a, const int *restrict b);\n"
+                                "int dt_mix8(int a, int b, int c, int d, int e, int f, int g, int h);\n"
                                 "char s[] = \"x\"; int main(void) { int a = 1, b = (a + 2); int c[2] = {a, b}; "
                                 "return s[0] != 120 + c[0]; }\n", ("ints", "const", "strinit")))
     # A trigraph (C17 5.2.1.1, replaced under -std=c17 or -trigraphs):

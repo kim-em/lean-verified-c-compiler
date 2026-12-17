@@ -10,13 +10,13 @@ import VerifiedCC.Proof.Lower.InitZero
 The start of a string step (`StrH`): C initialises the array in one step
 (`C.Step.initString`, the bytes `C.strInitBytes`), and the lowered code
 (the stores of the copied units' bytes in pieces, `StrSt`, then the zero
-fill of the elements left over, `StrFill`) runs to C's memory
-(`ZeroRunS`).
+fill of the elements left over, `StrFill`) runs as `ZeroRunS` says (see
+there and `MemEq`).
 
 * bytes: the little-endian bytes of `C.natOfBytes bs` are `bs`
   (`bytesOfInt_natOfBytes`), so a piece's constant is stored as its bytes
-  (`piece_encode`); `C.strInitBytes` is the copied units' bytes
-  (`strData`) and then zeros (`strInitBytes_split`);
+  (`piece_encode`); for `C.strInitBytes` and `strData` see
+  `strInitBytes_split`;
 * runs without C: the pieces (`zgood_strSt`), then the zero fill
   (`zgood_zero_u`);
 * `strH`, and `zeroH` with it.
@@ -214,8 +214,8 @@ end
 variable {ps : List Program} {us : List Lc.Unit} {E : C.EnvSpec}
 
 /-- **`StrH`**: C's step of the string step (`C.Step.initString`, from the
-facts of `Typed.initStep`), and the lowered stores and zero fill to the
-same memory. -/
+facts of `Typed.initStep`), and the lowered stores and zero fill (see
+`StrH`). -/
 theorem strH (hS : Setting ps us) : StrH ps us E := by
   intro log a' X P s b ty path units count rest k a stk m m' off sty kk N n cs n₁ cf n₂ hA hX hb hinv hm hsub hka hst hf
   have hTX : X.E.T = (srcL ps).target := (target_eq hS hX).symm

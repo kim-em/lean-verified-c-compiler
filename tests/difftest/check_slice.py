@@ -285,55 +285,65 @@ def nested_def(toks, depth):
     return False
 
 
-# The generator's header spellings, exactly (gen_slice.py `sig`,
-# gen_ints.py's helpers): parameters, each a token sequence before the
-# name, and return types, without and with `static`.
-GEN_PARAMS = {("int",), ("const", "int"), ("int", "*"), ("int", "*", "const"), ("const", "int", "*"),
-              ("const", "int", "*", "restrict"), ("char",), ("short",), ("long",), ("long", "long"),
-              ("signed", "char"), ("unsigned",), ("unsigned", "char"), ("unsigned", "short"),
-              ("unsigned", "long"), ("unsigned", "long", "long")}
-GEN_RETS = {("int",), ("void",), ("int", "*")}
-GEN_STATIC_RETS = GEN_RETS | {("_Bool",), ("char",), ("short",), ("long",), ("long", "long"), ("signed", "char"),
-                              ("unsigned",), ("unsigned", "char"), ("unsigned", "short"), ("unsigned", "long"),
-                              ("unsigned", "long", "long")}
+# The generator's function signatures, as whole shapes (gen_slice.py
+# `sig` and its helper blocks, gen_ints.py's `call`): a parameter is the
+# token sequence before its name.
+BASE_PARAMS = {("int",), ("const", "int"), ("int", "*"), ("int", "*", "const")}
+INT_PARAMS = {("int",), ("char",), ("short",), ("long",), ("long", "long"), ("signed", "char"), ("unsigned",),
+              ("unsigned", "char"), ("unsigned", "short"), ("unsigned", "long"), ("unsigned", "long", "long")}
+INT_RETS = INT_PARAMS | {("_Bool",)}
 
 
-def params_ok(vals, ptoks):
-    """Whether the tokens between a header's parentheses are one of the
-    generator's parameter lists: `void`, or parameters joined by commas,
-    each a spelling of `GEN_PARAMS` and a name."""
-    if vals == ["void"]:
+def sig_ok(static, ret, params):
+    """Whether `[static] ret NAME (params)` is a signature the generator
+    writes: `params` is a list of the token sequences before each name,
+    or None for `(void)`. The shapes: `[static] int|void|int * NAME` with
+    up to eight `BASE_PARAMS` (gen_slice's functions, externals and
+    helpers); `static T NAME` with one to five `INT_PARAMS`, `T` in
+    `INT_RETS` (gen_ints's helpers); `static int NAME(const int *)` and
+    `static int NAME(const int *restrict, const int *restrict)`
+    (HELPERS_CONST)."""
+    ps = params or []
+    if ret in {("int",), ("void",), ("int", "*")} and len(ps) <= 8 and all(q in BASE_PARAMS for q in ps):
         return True
-    if not vals:
+    if static and ret in INT_RETS and 1 <= len(ps) <= 5 and all(q in INT_PARAMS for q in ps):
+        return True
+    return static and ret == ("int",) and ps in ([("const", "int", "*")],
+                                                [("const", "int", "*", "restrict")] * 2)
+
+
+def header_sig(toks, o, c):
+    """Whether the declarator `NAME ( ... )`, its `(` at toks[o] and `)` at
+    toks[c], with what precedes it back to `;`, `}` or the file's start,
+    is a signature of `sig_ok`."""
+    if o < 1 or not is_name(toks[o - 1]):
         return False
-    start = 0
-    for i in range(len(vals) + 1):
-        if i < len(vals) and vals[i] != ",":
-            continue
-        p, pt = vals[start:i], ptoks[start:i]
-        start = i + 1
-        if len(p) < 2 or not is_name(pt[-1]) or tuple(p[:-1]) not in GEN_PARAMS:
-            return False
-    return True
-
-
-def ret_ok(toks, j):
-    """Whether the declarator name at toks[j + 1] follows one of the
-    generator's return types (`GEN_RETS`, or with `static`
-    `GEN_STATIC_RETS`), at the file's start or after `;` or `}`."""
-    r = []
+    r, j = [], o - 2
     while j >= 0 and toks[j][2] not in (";", "}"):
         r.insert(0, toks[j][2])
         j -= 1
-    if r and r[0] == "static":
-        return tuple(r[1:]) in GEN_STATIC_RETS
-    return tuple(r) in GEN_RETS
+    static = bool(r) and r[0] == "static"
+    if static:
+        r = r[1:]
+    vals, ptoks = [t[2] for t in toks[o + 1:c]], toks[o + 1:c]
+    if vals == ["void"]:
+        return sig_ok(static, tuple(r), None)
+    params, start = [], 0
+    for i in range(len(vals) + 1):
+        if i < len(vals) and vals[i] != ",":
+            continue
+        q, qt = vals[start:i], ptoks[start:i]
+        start = i + 1
+        if len(q) < 2 or not is_name(qt[-1]):
+            return False
+        params.append(tuple(q[:-1]))
+    return bool(params) and sig_ok(static, tuple(r), params)
 
 
 def headers_ok(toks, depth):
     """Whether every function declarator at file scope (outside an
     initialiser) is one the generator writes, `RET NAME ( PARAMS )`
-    followed by `;` or `{` (`ret_ok`, `params_ok`), and every file-scope
+    followed by `;` or `{` (see `header_sig`), and every file-scope
     `{` outside an initialiser opens such a definition's body."""
     in_init = False
     for k, t in enumerate(toks):
@@ -358,8 +368,7 @@ def headers_ok(toks, depth):
                 if n == 0:
                     break
                 c += 1
-            if c >= len(toks) - 1 or k < 1 or not is_name(toks[k - 1]) or not ret_ok(toks, k - 2) \
-                    or not params_ok([x[2] for x in toks[k + 1:c]], toks[k + 1:c]) or toks[c + 1][2] not in (";", "{"):
+            if c >= len(toks) - 1 or not header_sig(toks, k, c) or toks[c + 1][2] not in (";", "{"):
                 return False
         elif v == "{" and not fn_header(toks, k):
             return False
@@ -367,20 +376,24 @@ def headers_ok(toks, depth):
 
 
 def block_fn_decl(toks, depth):
-    """Whether a declaration inside a function body may declare a
-    function (the generator writes its prototypes at file scope only): in
-    a block item that starts with a specifier, a `(` at the item's own
-    level outside an initialiser."""
-    k, n = 0, len(toks)
-    while k < n:
-        if not depth[k] or not (k == 0 or toks[k - 1][2] in (";", "{", "}")) \
-                or toks[k][2] not in NESTED_SPECIFIERS:
-            k += 1
+    """Whether a function body may declare a function (the generator
+    writes its prototypes at file scope only): a GNU statement expression
+    (`({`) anywhere, or, in a block item that starts with a specifier
+    (after `;`, `{`, `}` or a label's `:`), a `(` at the item's own level
+    outside an initialiser, the item read to its `;` across any braces
+    of its initialisers."""
+    n = len(toks)
+    for k in range(n - 1):
+        if toks[k][2] == "(" and toks[k + 1][2] == "{":
+            return True
+    for k in range(n):
+        if not depth[k] or toks[k][2] not in NESTED_SPECIFIERS \
+                or not (k == 0 or toks[k - 1][2] in (";", "{", "}", ":")):
             continue
-        d, pl, init = depth[k], 0, False
-        while k < n and depth[k] >= d:
-            v = toks[k][2]
-            if depth[k] == d:
+        d, pl, init, j = depth[k], 0, False, k
+        while j < n and depth[j] >= d:
+            v = toks[j][2]
+            if depth[j] == d:
                 if v in ("(", "["):
                     if v == "(" and pl == 0 and not init:
                         return True
@@ -391,22 +404,18 @@ def block_fn_decl(toks, depth):
                     init = True
                 elif pl == 0 and v == ",":
                     init = False
-                elif pl == 0 and v in (";", "{", "}"):
+                elif pl == 0 and v == ";":
                     break
-            k += 1
-        k += 1
+            j += 1
     return False
 
 
 def fn_header(toks, k):
-    """Whether the `{` at toks[k] opens a function body: it follows a whole
-    header the generator writes, `RET NAME ( PARAMS )` (see `ret_ok` and
-    `params_ok`)."""
+    """Whether the `{` at toks[k] opens a function body: it follows a
+    header the generator writes (see `header_sig`)."""
     if k == 0 or toks[k - 1][2] != ")":
         return False
-    o = match_open(toks, k - 1)
-    return o >= 2 and is_name(toks[o - 1]) and ret_ok(toks, o - 2) \
-        and params_ok([t[2] for t in toks[o + 1:k - 1]], toks[o + 1:k - 1])
+    return header_sig(toks, match_open(toks, k - 1), k - 1)
 
 
 def strinit_ok(toks, depth, body):
@@ -474,9 +483,8 @@ def check(text, allow=()):
     if "strinit" in allow and plain and not ALT_SPELLING.search(text):
         # The brace depth before each token (0 at file scope), and whether
         # the token is in a function body: its outermost brace follows a
-        # function definition's header, `int NAME (...)`, `void NAME (...)`
-        # or `int * NAME (...)` (the generator's), not a compound literal's
-        # `(type)` or a file-scope initialiser's `=`.
+        # header the generator writes (see `fn_header`), not a compound
+        # literal's `(type)` or a file-scope initialiser's `=`.
         depth, body, d, fn = [], [], 0, False
         for k, t in enumerate(toks):
             depth.append(d)

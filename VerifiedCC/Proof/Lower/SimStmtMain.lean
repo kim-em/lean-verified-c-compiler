@@ -72,8 +72,8 @@ def ZeroRunH (ps : List Program) (us : List Lc.Unit) (E : C.EnvSpec) : Prop :=
 /-- **The start of a string step** (the strings slice): C initialises the
 array from the literal's units (`C.Step.initString`), and the lowered
 code of the step (the stores of the units' bytes, `StrSt`, then the zero
-fill, `StrFill`) runs to C's memory (`ZeroRunS`), from every state that
-runs it before the code `code` and the boundary `B`. -/
+fill, `StrFill`) runs as `ZeroRunS` says (see there and `MemEq`), from
+every state that runs it before the code `code` and the boundary `B`. -/
 def StrH (ps : List Program) (us : List Lc.Unit) (E : C.EnvSpec) : Prop :=
   ∀ {log : List C.Event} {a' : Lc.Act} {X : SCtx}
     {P s b ty path units count rest k a stk m m' off sty kk N n cs n₁ cf n₂},
@@ -86,8 +86,9 @@ def StrH (ps : List Program) (us : List Lc.Unit) (E : C.EnvSpec) : Prop :=
       (.stmt .null (.initRest b ty rest k) a stk m₂) ∧
       ∀ code B S K, cfg S K = (cs ++ cf ++ code, B) → ∃ N, ZeroRunS (a'.ctx us) (code, B) m₂ N S K a'.temps m'
 
-/-- The zero initialisations: of a subobject, of a whole structure or
-union before its steps, and of a run of adjacent subobjects; and the
+/-- The zero initialisations: of a subobject, of a whole aggregate before
+its steps (see `ZeroAggH` and `C.holdsComp`), and of a run of adjacent
+subobjects; and the
 string steps, whose lowering ends in a zero fill when elements remain
 after the copied units (C17 6.7.9p21). -/
 def ZeroH (ps : List Program) (us : List Lc.Unit) (E : C.EnvSpec) : Prop :=

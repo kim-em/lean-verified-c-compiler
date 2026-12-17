@@ -479,8 +479,8 @@ def fits (X : Ctx) (ty : QualType) (off : Nat) (sty : QualType) : Bool :=
 /-- An initialisation step of the object of type `ty`: the subobject
 exists (`C.subobject`) within the object (`fits`), and a store stores a
 value of its type; a zero initialisation's subobject satisfies
-`!C.hasVolatile` (see there; for the rules see `C.Step.initZeroVol` and
-`C.Step.initZeroSplit`; for the intake's refusals see `Slice.checkObjTy`
+`!C.hasVolatile` (see there; for the rule see `C.Step.initZero`; for the
+intake's refusals see `Slice.checkObjTy`
 for a volatile-qualified object and `Slice.checkCompObj` for an
 aggregate with a volatile member); a string step's array is
 `fits` and admitted by `Slice.strArrOk` (see there; for the semantic

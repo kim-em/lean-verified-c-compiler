@@ -696,8 +696,8 @@ storage) and the startup memory's flattened bytes (static storage), in
 *String literals*, `docs/C-SEMANTICS.md`. The literal is here only the
 initialiser's source of values: the frontend gives the step with no
 `StringData`. C17 6.4.5p6 still gives the literal an array of static
-storage duration, but no expression designates it, so its identity
-cannot be observed and the elaborated program leaves it out (an
+storage duration, but a direct initialisation does not observe its
+identity (6.3.2.1p3, 6.7.9p14), so it cannot be observed and the elaborated program leaves it out (an
 omission of the representation, as *String literals* in
 `docs/C-SEMANTICS.md` says). The frontend may still record a
 `StringData` that no initialiser references: with brace elision through
