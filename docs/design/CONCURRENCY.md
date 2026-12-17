@@ -754,7 +754,8 @@ blocking* the follow-up that lifts the refusal.
   history while another thread is live.
 - **N5. Helpers beyond 8 bytes**: every atomic operation on an object
   that is not lock-free, and every call of a `libatomic` entry point
-  for an object that is not naturally aligned and of 1, 2, 4 or 8 bytes
+  for an object that is not both naturally aligned and of 1, 2, 4 or 8
+  bytes
   (the generic helpers at other sizes, the 16-byte sized entry points).
   This subsumes 1.2.13's partial-word and mixed-path refusal.
 
