@@ -22,7 +22,8 @@ two of them.
 So a combined load-and-compute step whose load has a result with no
 completion is undefined (`RedUB.placed` in `fillAddr m m₁`), which is the
 fact the lowering's proof needs for `Red.compound`, `Red.ptrCompound`,
-`Red.incDec` and `Red.ptrIncDec` (`combinedLoadUB`).
+`Red.incDec`, `Red.ptrIncDec`, `Red.fcompound` and `Red.fincDec`
+(`combinedLoadUB`).
 
 Owner: lane A (`Lower.correct`).
 -/
@@ -746,5 +747,33 @@ theorem combinedLoadUB (X : Ctx) : CombinedLoadUB X where
         rw [hacc] at hacc'; cases hacc'
         obtain ⟨rfl, rfl, rfl, rfl⟩ := hdet _ _ _ _ hl'
         exact ht ⟨_, _, _, rfl, ha, hs, hwc⟩
+  fcompound {o k l r ct tc fc fe ty p y f₁ f₂ m c al b off m₁ x} hw hpos hv hacc hs hnc hl ht := by
+    obtain ⟨hmore, hdet⟩ := load_placed hw hpos hl
+    refine .inr (.placed hmore ⟨fun k hk => ?_, hv, by rw [hacc]; rfl, .inr hs⟩ ?_)
+    · simp only [List.mem_cons, List.not_mem_nil, or_false] at hk
+      rcases hk with rfl | rfl <;> rfl
+    · rintro ⟨r', m', hred⟩
+      cases hred with
+      | compound _ _ _ _ _ hk' =>
+        obtain ⟨-, ⟨_, _, -, -, hf⟩, -⟩ := hs
+        cases k <;> simp [arithIntOf, arithFltOf] at hk' hf
+      | fcompound _ hacc' hnc' hl' hc₁ hk' hfa hc₂ hst hwc =>
+        rw [hacc] at hacc'; cases hacc'
+        obtain ⟨rfl, rfl, rfl, rfl⟩ := hdet _ _ _ _ hl'
+        exact ht ⟨_, _, _, _, _, _, _, hc₁, hk', hfa, hc₂, hst, hwc⟩
+  fincDec {pre inc l k ct fe ty p fp m c al b off m₁ x} hw hpos hv hacc hs hl ht := by
+    obtain ⟨hmore, hdet⟩ := load_placed hw hpos hl
+    refine .inr (.placed hmore ⟨fun k hk => ?_, hv, by rw [hacc]; rfl, .inr hs⟩ ?_)
+    · simp only [List.mem_cons, List.not_mem_nil, or_false] at hk
+      subst hk; rfl
+    · rintro ⟨r', m', hred⟩
+      cases hred with
+      | incDec _ _ _ _ hk' =>
+        obtain ⟨_, _, -, -, -, hf⟩ := hs
+        cases k <;> simp [arithIntOf, arithFltOf] at hk' hf
+      | fincDec _ hacc' hk' hl' hfa hst hwc =>
+        rw [hacc] at hacc'; cases hacc'
+        obtain ⟨rfl, rfl, rfl, rfl⟩ := hdet _ _ _ _ hl'
+        exact ht ⟨_, _, _, hk', hfa, hst, hwc⟩
 
 end VerifiedCC.Proof.CStep

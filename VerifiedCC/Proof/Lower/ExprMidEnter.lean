@@ -15,7 +15,11 @@ target's step is the head's lowered load. C catches up on the operands
 lowered load, in the lowered memory, is one in C's (`InstrStep.memEq`)
 and is C's load of the redex (`compound_load`, `load_inv`): the stage
 begins (`MidH`, with `CompStage.s₁`, `ptrCompound_start`,
-`ptrIncDec_start`), and the match is `MidM`, C not having stepped. Or
+`ptrIncDec_start`), and the match is `MidM`, C not having stepped. With
+the floats slice (`own_enter` at either flag), the heads of a floating
+compound assignment and of a floating `++`/`--` begin `FCompStage` and
+`FIncStage` (`enter_fcompound`, `enter_fincDec`); `Typed` gives the
+former's conversion kinds (`fcomp_kinds`). Or
 C's redex is undefined: an operand value of the wrong kind, conflicting
 accesses (`compound_load`, `ptrCompound_conflict`), or no load at all.
 
@@ -65,24 +69,25 @@ theorem Wrongs.of_redWrong {x : C.RExpr} (h : C.RedWrong ⟨L, a⟩ x m) : Wrong
 
 /-- What the load of a combined redex gives, at the redex with its
 operands' values. -/
-def EnterOK (L : C.Linked) (a : C.Act) (G : Cfg.Ctx) (ρ : Cfg.Temps) (m mL : C.Mem) (i : Instr) (n₀ : Nat)
-    (rest : List St) (r₀ : Option AExpr) (n₀' : Nat) (h : C.RExpr) : Prop :=
-  (∀ ρ' mL', InstrStep G ρ i mL ρ' mL' → Ent L a h m (fun h' => MidH G ρ m h' n₀ ρ' mL' rest r₀ n₀')) ∧
+def EnterOK (L : C.Linked) (a : C.Act) (G : Cfg.Ctx) (ρ : Cfg.Temps) (m mL : C.Mem) (fl : Bool) (i : Instr)
+    (n₀ : Nat) (rest : List St) (r₀ : Option AExpr) (n₀' : Nat) (h : C.RExpr) : Prop :=
+  (∀ ρ' mL', InstrStep G ρ i mL ρ' mL' → Ent L a h m (fun h' => MidHAt G ρ m fl h' n₀ ρ' mL' rest r₀ n₀')) ∧
     ((¬ ∃ ρ' mL', InstrStep G ρ i mL ρ' mL') → Wrongs L a h m)
 
-theorem EnterOK.wrongs {mL i n₀ rest r₀ n₀' h} (hw : Wrongs L a h m) : EnterOK L a G ρ m mL i n₀ rest r₀ n₀' h :=
+theorem EnterOK.wrongs {mL fl i n₀ rest r₀ n₀' h} (hw : Wrongs L a h m) :
+    EnterOK L a G ρ m mL fl i n₀ rest r₀ n₀' h :=
   ⟨fun _ _ _ => .inl hw, fun _ => hw⟩
 
 /-! ### The four redexes -/
 
-theorem enter_compound {fe : Bool} {op ak lv rv ct tc fc ty q f₁ yv f₂ n₀ a' al n₂ wl sl wc sc kl kc vr er mL}
+theorem enter_compound {fl fe : Bool} {op ak lv rv ct tc fc ty q f₁ yv f₂ n₀ a' al n₂ wl sl wc sc kl kc vr er mL}
     (hT : L.target = Target.x86_64_linux) (hty : CompTy Target.x86_64_linux ak lv ct tc fc wl wc sl sc kl kc)
     (hv : lv.ty.quals.volatile = false) (hal : C.alignOf Target.x86_64_linux lv.ty.ty = some al)
     (har : ArithR op ⟨.int wc sc, .temp ⟨n₂ + 1⟩⟩ vr ⟨.int wc sc, er⟩) (hvr : ReadsBelow n₂ vr.2)
     (hra : ReadsBelow n₂ a') (hn₀ : n₀ ≤ n₂)
     (hns : C.NodeInSlice L.target (.compoundAssign op ak lv rv ct tc fc fe) ty)
     (hq : a'.eval G ρ = some (.ptr q)) (hy : ValR G ρ yv (some vr)) (hm : MemEq m mL) :
-    EnterOK L a G ρ m mL (.load (⟨n₂⟩ : Temp (.int wl sl)) a' al) n₀ (compSets n₂ a' al (wl := wl) (sl := sl) er)
+    EnterOK L a G ρ m mL fl (.load (⟨n₂⟩ : Temp (.int wl sl)) a' al) n₀ (compSets n₂ a' al (wl := wl) (sl := sl) er)
       (some ⟨.int wl sl, .temp ⟨n₂ + 3⟩⟩) (n₂ + 4)
       (.op (.compoundAssign op ak lv rv ct tc fc fe) ty [.loc q f₁, .val yv f₂]) := by
   by_cases hyi : ∃ y, yv = .int y
@@ -118,11 +123,11 @@ theorem enter_compound {fe : Bool} {op ak lv rv ct tc fc ty q f₁ yv f₂ n₀ 
       have hk := kindR_arith hty.kind
       cases ak <;> simp [C.arithIntOf, C.arithFltOf] at hk hf
 
-theorem enter_incDec {fe : Bool} {pre inc lv ak ct ty q fp n₀ a' al n₁ wl sl wc sc kl kc mL}
+theorem enter_incDec {fl fe : Bool} {pre inc lv ak ct ty q fp n₀ a' al n₁ wl sl wc sc kl kc mL}
     (hT : L.target = Target.x86_64_linux) (hty : IncTy Target.x86_64_linux ak lv ct wl wc sl sc kl kc)
     (hv : lv.ty.quals.volatile = false) (hal : C.alignOf Target.x86_64_linux lv.ty.ty = some al)
     (hra : ReadsBelow n₁ a') (hn₀ : n₀ ≤ n₁) (hq : a'.eval G ρ = some (.ptr q)) (hm : MemEq m mL) :
-    EnterOK L a G ρ m mL (.load (⟨n₁⟩ : Temp (.int wl sl)) a' al) n₀
+    EnterOK L a G ρ m mL fl (.load (⟨n₁⟩ : Temp (.int wl sl)) a' al) n₀
       (compSets n₁ a' al (wl := wl) (sl := sl) (incEr inc n₁ wc sc))
       (some (if pre then ⟨.int wl sl, .temp ⟨n₁ + 3⟩⟩ else ⟨.int wl sl, .temp ⟨n₁⟩⟩)) (n₁ + 4)
       (.op (.incDec pre inc lv ak ct fe) ty [.loc q fp]) := by
@@ -146,14 +151,14 @@ theorem enter_incDec {fe : Bool} {pre inc lv ak ct ty q fp n₀ a' al n₁ wl sl
       have hk := kindR_arith hty.kind
       cases ak <;> simp [C.arithIntOf, C.arithFltOf] at hk hf
 
-theorem enter_ptrCompound {lv i sz sub ty q f₁ yv f₂ n₀ a' al n₂ w s ek cx xr n₃ mL}
+theorem enter_ptrCompound {fl : Bool} {lv i sz sub ty q f₁ yv f₂ n₀ a' al n₂ w s ek cx xr n₃ mL}
     (hT : L.target = Target.x86_64_linux) (hv : lv.ty.quals.volatile = false)
     (hacc : C.accessOf Target.x86_64_linux lv.ty = some (.ptr, al))
     (hx : PtrAddR (.temp ⟨n₂⟩) sz ⟨.int w s, ek⟩ sub (n₂ + 1) cx xr n₃) (hsz : 0 < sz) (hw : MInv m)
     (hek : ReadsBelow n₂ ek) (hra : ReadsBelow n₂ a') (hn₀ : n₀ ≤ n₂)
     (hns : C.NodeInSlice L.target (.ptrCompoundAssign lv i sz sub) ty)
     (hq : a'.eval G ρ = some (.ptr q)) (hy : ValR G ρ yv (some ⟨.int w s, ek⟩)) (hm : MemEq m mL) :
-    EnterOK L a G ρ m mL (.load (⟨n₂⟩ : Temp .ptr) a' al) n₀ (cx ++ [.instr (.store a' xr al)]) (some ⟨.ptr, xr⟩) n₃
+    EnterOK L a G ρ m mL fl (.load (⟨n₂⟩ : Temp .ptr) a' al) n₀ (cx ++ [.instr (.store a' xr al)]) (some ⟨.ptr, xr⟩) n₃
       (.op (.ptrCompoundAssign lv i sz sub) ty [.loc q f₁, .val yv f₂]) := by
   by_cases hyi : ∃ y, yv = .int y
   rotate_left
@@ -195,13 +200,13 @@ theorem enter_ptrCompound {lv i sz sub ty q f₁ yv f₂ n₀ a' al n₂ w s ek 
       rw [hT, hacc] at hacc'; cases hacc'
       exact instrStuck_memEq hm hn ⟨_, _, .load hq hl'⟩
 
-theorem enter_ptrIncDec {pre inc lv sz ty q fp n₀ a' al n₁ mL}
+theorem enter_ptrIncDec {fl : Bool} {pre inc lv sz ty q fp n₀ a' al n₁ mL}
     (hT : L.target = Target.x86_64_linux) (hv : lv.ty.quals.volatile = false)
     (hacc : C.accessOf Target.x86_64_linux lv.ty = some (.ptr, al))
     (hra : ReadsBelow n₁ a') (hn₀ : n₀ ≤ n₁)
     (hns : C.NodeInSlice L.target (.ptrIncDec pre inc lv sz) ty)
     (hq : a'.eval G ρ = some (.ptr q)) (hm : MemEq m mL) :
-    EnterOK L a G ρ m mL (.load (⟨n₁⟩ : Temp .ptr) a' al) n₀
+    EnterOK L a G ρ m mL fl (.load (⟨n₁⟩ : Temp .ptr) a' al) n₀
       [.instr (.ptrAdd ⟨n₁ + 1⟩ (.temp ⟨n₁⟩) (constOf .b64 true (if inc then 1 else -1)) sz none),
         .instr (.store a' (.temp (⟨n₁ + 1⟩ : Temp .ptr)) al)]
       (some ⟨.ptr, .temp (if pre then ⟨n₁ + 1⟩ else ⟨n₁⟩)⟩) (n₁ + 2)
@@ -219,16 +224,105 @@ theorem enter_ptrIncDec {pre inc lv sz ty q fp n₀ a' al n₁ mL}
       rw [hT, hacc] at hacc'; cases hacc'
       exact instrStuck_memEq hm hn ⟨_, _, .load hq hl'⟩
 
+theorem enter_fcompound {fe : Bool} {op ak lv rv ct tc fc ty q f₁ yv f₂ n₀ a' al n₂ tl f fo cy cz mL}
+    {er : Expr (.flt f)} (hT : L.target = Target.x86_64_linux)
+    (hty : FCompTy Target.x86_64_linux ak op lv ct tc fc tl f fo) (hv : lv.ty.quals.volatile = false)
+    (hal : C.alignOf Target.x86_64_linux lv.ty.ty = some al)
+    (hcy : FltConvR ⟨tl, .temp ⟨n₂⟩⟩ (.flt f) (n₂ + 1) cy) (hcz : FltConvR ⟨.flt f, .temp ⟨n₂ + 2⟩⟩ tl (n₂ + 3) cz)
+    (hrd : ReadsBelow n₂ er) (hra : ReadsBelow n₂ a') (hn₀ : n₀ ≤ n₂)
+    (hq : a'.eval G ρ = some (.ptr q)) (hy : ValR G ρ yv (some ⟨.flt f, er⟩)) (hm : MemEq m mL) :
+    EnterOK L a G ρ m mL true (.load (⟨n₂⟩ : Temp tl) a' al) n₀ (fcompSets n₂ a' al tl fo er cy cz)
+      (some ⟨tl, .temp ⟨n₂ + 3⟩⟩) (n₂ + 4) (fcompRedex op ak lv rv ct tc fc fe ty q f₁ yv f₂) := by
+  have hacc := accessOf_styT hty.sl hty.nbl (fltConvR_noPtr hcy).1 hal
+  refine ⟨fun ρ' mL' hs => ?_, fun hn => ?_⟩
+  · obtain ⟨hsC, hmC⟩ := hs.memEq hm
+    obtain ⟨b, off, x, rfl, hacc', hl, hnc | hwr⟩ :=
+      fcompound_load (L := L) (A := a) (r := rv) (fe := fe) (ty := ty) (f₁ := f₁) (f₂ := f₂) (yv := yv)
+        hT hty (fltConvR_noPtr hcy).1 hal hv hq hsC
+    · exact .inr ⟨_, .refl, .fcompound hty hv hacc' hnc hl hcy hcz hrd hy.1 hq hra hn₀ .s₁ hmC⟩
+    · exact .inl (Wrongs.of_redWrong hwr)
+  · have hns : C.NodeInSlice L.target (.compoundAssign op ak lv rv ct tc fc fe) ty := by
+      rw [hT]; exact ⟨hv, by rw [hacc]; rfl, .inr hty.slice⟩
+    refine Wrongs.of_nored (inSlice2 rfl rfl hns) ?_
+    rintro ⟨r', m', hr⟩
+    cases hr with
+    | compound _ _ _ _ _ hk' => exact fcomp_not_int hty.slice hk'
+    | fcompound _ hacc' _ hl' =>
+      rw [hT, hacc] at hacc'; cases hacc'
+      exact instrStuck_memEq hm hn ⟨_, _, .load hq hl'⟩
+
+theorem enter_fincDec {fe pre inc : Bool} {lv ak ct ty q fp n₀ a' al n₁ f mL}
+    (hT : L.target = Target.x86_64_linux) (hv : lv.ty.quals.volatile = false)
+    (hacc : C.accessOf Target.x86_64_linux lv.ty = some (.flt f, al))
+    (hk : C.arithFltOf Target.x86_64_linux ak = some f)
+    (hs : C.FltIncDecInSlice Target.x86_64_linux ak lv.ty.ty ct.ty)
+    (hra : ReadsBelow n₁ a') (hn₀ : n₀ ≤ n₁) (hq : a'.eval G ρ = some (.ptr q)) (hm : MemEq m mL) :
+    EnterOK L a G ρ m mL true (.load (⟨n₁⟩ : Temp (.flt f)) a' al) n₀ (fincSets n₁ a' al f inc)
+      (some (if pre then ⟨.flt f, .temp ⟨n₁ + 1⟩⟩ else ⟨.flt f, .temp ⟨n₁⟩⟩)) (n₁ + 2)
+      (.op (.incDec pre inc lv ak ct fe) ty [.loc q fp]) := by
+  refine ⟨fun ρ' mL' hst => ?_, fun hn => ?_⟩
+  · obtain ⟨hsC, hmC⟩ := hst.memEq hm
+    obtain ⟨b, off, x, rfl, hl⟩ := load_inv hq hsC
+    exact .inr ⟨_, .refl, .fincDec hv hacc hk hs hl hq hra hn₀ .s₁ hmC⟩
+  · have hns : C.NodeInSlice L.target (.incDec pre inc lv ak ct fe) ty := by
+      rw [hT]; exact ⟨hv, by rw [hacc]; rfl, .inr hs⟩
+    refine Wrongs.of_nored (inSlice1 rfl hns) ?_
+    rintro ⟨r', m', hr⟩
+    cases hr with
+    | incDec _ _ _ _ hk' => cases ak <;> simp [C.arithIntOf, C.arithFltOf] at hk' hk
+    | fincDec _ hacc' _ hl' =>
+      rw [hT, hacc] at hacc'; cases hacc'
+      exact instrStuck_memEq hm hn ⟨_, _, .load hq hl'⟩
+
 /-! ### At the head -/
+
+/-- The typing of a node of the integer slice at the flag (`node'`). -/
+theorem tr_nodeAt {fl : Bool} {Y : Typed.Ctx} {nd ty ks} (h : TRAt Y fl (.op nd ty ks))
+    (hl : ∀ c l, Typed.lvalue Y (.mk nd ty c l) fl = false) (hc : ∀ c l, Typed.callee Y (.mk nd ty c l) = false)
+    (hf : Typed.fltNode ty nd = false) : Typed.node' Y ty nd fl = true := by
+  obtain ⟨⟨c, l, hst⟩, -⟩ := tr_op h
+  rcases hst with h | h | h
+  · cases fl <;> simpa [Typed.expr, hf] using h
+  · rw [hl] at h; cases h
+  · rw [hc] at h; cases h
+
+/-- A type of a lowered integer type is no floating type of the floats
+slice. -/
+theorem flt?_none_of_int {T : Target} {fl : Bool} {q : QualType} {w : Bits} {s : Bool}
+    (h : styOf? T q.ty fl = some (.int w s)) : Slice.QualType.flt? q = none := by
+  cases hf : Slice.QualType.flt? q with
+  | none => rfl
+  | some k => rw [flt?_ty hf] at h; cases fl <;> simp [styOf?] at h
+
+/-- `Typed`'s conversion kinds of a floating compound assignment
+(`nodeF`): the usual arithmetic conversions to the computation type,
+back as if by assignment. -/
+theorem fcomp_kinds {Y : Typed.Ctx} {op ak lv rv ct tc fc fe ty c l} {fk : FloatKind}
+    (h : SrcTAt Y true (.mk (.compoundAssign op ak lv rv ct tc fc fe) ty c l)) (hct : ct.ty = .float fk) :
+    tc = .usualArith ∧ fc = .assign := by
+  obtain ⟨t, qs, w⟩ := ct
+  change t = _ at hct; subst hct
+  rcases h with h | h | h
+  · cases hf : Slice.QualType.flt? ⟨.float fk, qs, w⟩ with
+    | some k =>
+      simp only [Typed.expr, Typed.fltNode, hf, Option.isSome_some, ite_true, Typed.nodeF, Bool.and_eq_true] at h
+      exact ⟨by cases tc <;> first | rfl | exact absurd h.1.2 (by decide),
+        by cases fc <;> first | rfl | exact absurd h.2 (by decide)⟩
+    | none =>
+      simp [Typed.expr, Typed.fltNode, hf, Typed.node', Typed.qIsIntTy, Slice.QualType.slice?,
+        Slice.CType.slice?] at h
+  · simp [Typed.lvalue] at h
+  · simp [Typed.callee] at h
 
 variable {X : ECtx} {Y : Typed.Ctx} in
 /-- **A combined head's load**: the head's own code starts with the
 load, and each step of it gives C going wrong or the stage beginning
 (after C catches up on the operands); no step makes C go wrong. -/
-theorem own_enter {h : C.RExpr} {n₀ c₀ r₀ n₀' mL} (hAt : AtomR X G L a) (hT : L.target = Target.x86_64_linux)
-    (hg : GR L a h) (ht : TR Y h) (ho : Own X G ρ m h n₀ c₀ r₀ n₀') (hcomb : CombinedHead h) (hm : MemEq m mL) (hw : MInv m) :
+theorem own_enter {fl : Bool} {h : C.RExpr} {n₀ c₀ r₀ n₀' mL} (hAt : AtomR X G L a)
+    (hT : L.target = Target.x86_64_linux) (hg : GR L a h) (ht : TRAt Y fl h) (ho : OwnAt X G ρ m fl h n₀ c₀ r₀ n₀')
+    (hcomb : CombinedHead h) (hm : MemEq m mL) (hw : MInv m) :
     ∃ i rest, c₀ = .instr i :: rest ∧ Cfg.isCall i = false ∧
-      (∀ ρ' mL', InstrStep G ρ i mL ρ' mL' → Ent L a h m (fun h' => MidH G ρ m h' n₀ ρ' mL' rest r₀ n₀')) ∧
+      (∀ ρ' mL', InstrStep G ρ i mL ρ' mL' → Ent L a h m (fun h' => MidHAt G ρ m fl h' n₀ ρ' mL' rest r₀ n₀')) ∧
       ((¬ ∃ ρ' mL', InstrStep G ρ i mL ρ' mL') → Wrongs L a h m) := by
   have hXT : X.T = Target.x86_64_linux := hAt.T
   cases ho with
@@ -243,8 +337,10 @@ theorem own_enter {h : C.RExpr} {n₀ c₀ r₀ n₀' mL} (hAt : AtomR X G L a) 
     · unfold C.FltCompoundInSlice at hflt
       obtain ⟨-, ⟨_, _, -, -, hf⟩, -⟩ := hflt
       cases hk <;> simp [C.arithFltOf] at hf
-    have hty := tr_node ht (fun _ _ => rfl) (fun _ _ => rfl)
+    have hty := tr_nodeAt ht (fun _ _ => rfl) (fun _ _ => rfl) (by simp [Typed.fltNode, flt?_none_of_int h₂])
     simp only [Typed.node', Bool.and_eq_true, Bool.not_eq_true'] at hty
+    replace h₁ := styOf?_unflag h₁ (fun _ h => by cases h)
+    replace h₂ := styOf?_unflag h₂ (fun _ h => by cases h)
     have hconv : Typed.compoundConv tc fc = true := hty.2.1
     have hnbl : kl ≠ .bool := ne_bool_of hty.1.1.1.1.1.2 hty.2.2 hkl
     have hnbc : kc ≠ .bool := ne_bool_arith hty.1.1.1.1.1.1.1 hkc
@@ -255,7 +351,7 @@ theorem own_enter {h : C.RExpr} {n₀ c₀ r₀ n₀' mL} (hAt : AtomR X G L a) 
     · exact Ent.op2L hcl hcr fun q fx y fy hq hy =>
         (enter_compound hT hct hv hal har (br.2.2 _ rfl) (bl.2.2.mono br.1) (Nat.le_trans bl.1 br.1) hns hq hy hm).1 ρ' mL' hs
     · exact (Ent.op2L (P := fun _ => False) hcl hcr fun q fx y fy hq hy => .inl
-        ((enter_compound hT hct hv hal har (br.2.2 _ rfl) (bl.2.2.mono br.1) (Nat.le_trans bl.1 br.1) hns hq hy hm).2
+        ((enter_compound (fl := fl) hT hct hv hal har (br.2.2 _ rfl) (bl.2.2.mono br.1) (Nat.le_trans bl.1 br.1) hns hq hy hm).2
           hn)).wrongs
   | incDec hl h₁ h₂ hal hk =>
     have hcl := MLAt.catchUp (m := m) hAt hl rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
@@ -266,17 +362,20 @@ theorem own_enter {h : C.RExpr} {n₀ c₀ r₀ n₀' mL} (hAt : AtomR X G L a) 
     · unfold C.FltIncDecInSlice at hflt
       obtain ⟨_, _, -, -, -, hf⟩ := hflt
       cases hk <;> simp [C.arithFltOf] at hf
-    have hty := tr_node ht (fun _ _ => rfl) (fun _ _ => rfl)
+    have hty := tr_nodeAt ht (fun _ _ => rfl) (fun _ _ => rfl)
+      (by simp [Typed.fltNode, Typed.isFlt, Typed.fltOf, flt?_none_of_int h₁])
     simp only [Typed.node', Bool.and_eq_true, Bool.not_eq_true'] at hty
+    replace h₁ := styOf?_unflag h₁ (fun _ h => by cases h)
+    replace h₂ := styOf?_unflag h₂ (fun _ h => by cases h)
     have hnbl : kl ≠ .bool := ne_bool_of hty.1.1.2 hty.2.2 hkl
     have hnbc : kc ≠ .bool := ne_bool_arith hty.1.1.1.1 hkc
     rw [hXT] at h₁ h₂ hal
     have hit : IncTy Target.x86_64_linux _ _ _ _ _ _ _ kl kc :=
       ⟨hkl, hkc, by rw [← hkl]; exact h₁, by rw [← hkc]; exact h₂, hk, hnbl, hnbc⟩
     refine ⟨_, _, rfl, rfl, fun ρ' mL' hs => ?_, fun hn => ?_⟩
-    · exact Ent.op1L hcl fun q fp hq => (enter_incDec hT hit hv hal bl.2.2 bl.1 hq hm).1 ρ' mL' hs
+    · exact Ent.op1L hcl fun q fp hq => (enter_incDec (fl := fl) hT hit hv hal bl.2.2 bl.1 hq hm).1 ρ' mL' hs
     · exact (Ent.op1L (P := fun _ => False) hcl fun q fp hq => .inl
-        ((enter_incDec hT hit hv hal bl.2.2 bl.1 hq hm).2 hn)).wrongs
+        ((enter_incDec (fl := fl) hT hit hv hal bl.2.2 bl.1 hq hm).2 hn)).wrongs
   | @ptrCompound _ _ _ _ _ _ _ _ _ _ _ vi _ _ _ _ _ hl hr hal hx hvi =>
     have hcl := MLAt.catchUp (m := m) hAt hl rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
     have hcr := MRAt.catchUp (m := m) hAt hr rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
@@ -284,7 +383,7 @@ theorem own_enter {h : C.RExpr} {n₀ c₀ r₀ n₀' mL} (hAt : AtomR X G L a) 
     have br := MRAt.bounds hr
     have hns := nis_of_gr hg (fun _ _ _ h => by cases h) (fun _ _ h => by cases h)
     obtain ⟨hv, hsome⟩ := hns
-    have hty := tr_node ht (fun _ _ => rfl) (fun _ _ => rfl)
+    have hty := tr_nodeAt ht (fun _ _ => rfl) (fun _ _ => rfl) rfl
     simp only [Typed.node', Bool.and_eq_true] at hty
     obtain ⟨⟨⟨⟨⟨-, hptr⟩, -⟩, -⟩, -⟩, hsz⟩ := hty
     have hsz : 0 < _ := of_decide_eq_true hsz
@@ -299,14 +398,14 @@ theorem own_enter {h : C.RExpr} {n₀ c₀ r₀ n₀' mL} (hAt : AtomR X G L a) 
         (enter_ptrCompound hT hv hacc hx hsz hw (br.2.2 _ rfl) (bl.2.2.mono br.1) (Nat.le_trans bl.1 br.1)
           ⟨hv, by rw [hT, hacc]; rfl⟩ hq hy hm).1 ρ' mL' hs
     · exact (Ent.op2L (P := fun _ => False) hcl hcr fun q fx y fy hq hy => .inl
-        ((enter_ptrCompound hT hv hacc hx hsz hw (br.2.2 _ rfl) (bl.2.2.mono br.1) (Nat.le_trans bl.1 br.1)
+        ((enter_ptrCompound (fl := fl) hT hv hacc hx hsz hw (br.2.2 _ rfl) (bl.2.2.mono br.1) (Nat.le_trans bl.1 br.1)
           ⟨hv, by rw [hT, hacc]; rfl⟩ hq hy hm).2 hn)).wrongs
   | ptrIncDec hl hal =>
     have hcl := MLAt.catchUp (m := m) hAt hl rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
     have bl := MLAt.bounds hl
     have hns := nis_of_gr hg (fun _ _ _ h => by cases h) (fun _ _ h => by cases h)
     obtain ⟨hv, hsome⟩ := hns
-    have hty := tr_node ht (fun _ _ => rfl) (fun _ _ => rfl)
+    have hty := tr_nodeAt ht (fun _ _ => rfl) (fun _ _ => rfl) rfl
     simp only [Typed.node', Bool.and_eq_true] at hty
     obtain ⟨⟨-, hptr⟩, -⟩ := hty
     obtain ⟨τ, hτ⟩ := ptr_of hptr
@@ -318,7 +417,42 @@ theorem own_enter {h : C.RExpr} {n₀ c₀ r₀ n₀' mL} (hAt : AtomR X G L a) 
     · exact Ent.op1L hcl fun q fp hq =>
         (enter_ptrIncDec hT hv hacc bl.2.2 bl.1 ⟨hv, by rw [hT, hacc]; rfl⟩ hq hm).1 ρ' mL' hs
     · exact (Ent.op1L (P := fun _ => False) hcl fun q fp hq => .inl
-        ((enter_ptrIncDec hT hv hacc bl.2.2 bl.1 ⟨hv, by rw [hT, hacc]; rfl⟩ hq hm).2 hn)).wrongs
+        ((enter_ptrIncDec (fl := fl) hT hv hacc bl.2.2 bl.1 ⟨hv, by rw [hT, hacc]; rfl⟩ hq hm).2 hn)).wrongs
+  | fcompound hl hr h₁ h₂ hnb hal hk ho hy hz =>
+    have hcl := MLAt.catchUp (m := m) hAt hl rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
+    have hcr := MRAt.catchUp (m := m) hAt hr rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
+    have bl := MLAt.bounds hl
+    have br := MRAt.bounds hr
+    have hns := nis_of_gr hg (fun _ _ _ h => by cases h) (fun _ _ h => by cases h)
+    obtain ⟨fk, hfk, -⟩ := styOf_flt_inv h₂
+    obtain ⟨hv, -, ⟨-, -, ⟨kc, hkc⟩⟩ | hflt⟩ := id hns
+    · rw [hfk] at hkc; cases hkc
+    obtain ⟨⟨c, l, hsrc⟩, -⟩ := tr_op ht
+    obtain ⟨htc, hfc⟩ := fcomp_kinds hsrc hfk
+    rw [hXT] at h₁ h₂ hal hk
+    rw [hT] at hflt
+    have hty : FCompTy Target.x86_64_linux _ _ _ _ _ _ _ _ _ := ⟨h₁, h₂, hnb, hk, ho, htc, hfc, hflt⟩
+    refine ⟨_, _, rfl, rfl, fun ρ' mL' hs => ?_, fun hn => ?_⟩
+    · exact Ent.op2L hcl hcr fun q fx y fy hq hy' =>
+        (enter_fcompound hT hty hv hal hy hz (br.2.2 _ rfl) (bl.2.2.mono br.1) (Nat.le_trans bl.1 br.1) hq hy'
+          hm).1 ρ' mL' hs
+    · exact (Ent.op2L (P := fun _ => False) hcl hcr fun q fx y fy hq hy' => .inl
+        ((enter_fcompound hT hty hv hal hy hz (br.2.2 _ rfl) (bl.2.2.mono br.1) (Nat.le_trans bl.1 br.1) hq hy'
+          hm).2 hn)).wrongs
+  | fincDec hl h₁ h₂ hal hk =>
+    have hcl := MLAt.catchUp (m := m) hAt hl rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
+    have bl := MLAt.bounds hl
+    have hns := nis_of_gr hg (fun _ _ _ h => by cases h) (fun _ _ h => by cases h)
+    obtain ⟨fk, hfk, -⟩ := styOf_flt_inv h₁
+    obtain ⟨hv, -, ⟨-, ⟨kl, hkl⟩, -⟩ | hflt⟩ := id hns
+    · rw [hfk] at hkl; cases hkl
+    rw [hXT] at h₁ hal hk
+    rw [hT] at hflt
+    have hacc := accessOf_styT h₁ (by rw [hfk]; exact fun h => by cases h) (fun h => by cases h) hal
+    refine ⟨_, _, rfl, rfl, fun ρ' mL' hs => ?_, fun hn => ?_⟩
+    · exact Ent.op1L hcl fun q fp hq => (enter_fincDec hT hv hacc hk hflt bl.2.2 bl.1 hq hm).1 ρ' mL' hs
+    · exact (Ent.op1L (P := fun _ => False) hcl fun q fp hq => .inl
+        ((enter_fincDec hT hv hacc hk hflt bl.2.2 bl.1 hq hm).2 hn)).wrongs
   | cond hc => cases hc <;> exact hcomb.elim
   | ptrConv hc => cases hc <;> exact hcomb.elim
   | ovf hc => cases hc <;> exact hcomb.elim

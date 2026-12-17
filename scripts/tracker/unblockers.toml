@@ -401,6 +401,13 @@ unblocker = "floats"
 code = "slice.init"
 unblocker = "aggregates"
 
+# Designated initialisers out of layout order whose values may have side
+# effects (Slice.lean, checkInitOrder): waits for lean-c-frontend to give
+# the initialiser list order (lean-c-frontend#166).
+[[rule]]
+code = "slice.init-order"
+unblocker = "aggregates"
+
 [[rule]]
 code = "slice.member"
 unblocker = "aggregates"
