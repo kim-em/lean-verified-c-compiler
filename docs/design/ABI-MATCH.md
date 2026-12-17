@@ -52,8 +52,8 @@ structure RetState where
   xmm0 xmm1 : BitVec 128
 
 inductive Access where
-  | read  (addr : Nat) (bytes : List (BitVec 8))   -- bytes before the step
-  | write (addr : Nat) (bytes : List (BitVec 8))   -- bytes after the step
+  | read  (addr : Nat) (bytes : List (BitVec 8))   -- the bytes this access read, when it was made
+  | write (addr : Nat) (bytes : List (BitVec 8))   -- the bytes this access wrote
 
 inductive X64Event where
   | callOut (pc : Nat) (a : ArgState)              -- our code reaches pc outside our .text
@@ -65,6 +65,11 @@ inductive X64Event where
   | exit (status : BitVec 32) (ops : List EnvOp)
   | abort (ops : List EnvOp)
 ```
+
+Each access's bytes are those of that access when it is made, not the
+memory before or after the whole instruction (§3, `exec`). The same holds
+for accesses made before a fault. (The implementation carries
+`MachineData`, registers and data memory, in place of `ArgState`/`RetState`.)
 
 The memory snapshot `ArgState.mem` is a machine fact. It is what lets
 `AbiMatch` read stack arguments and a `va_list` that is not on the stack.
@@ -225,6 +230,21 @@ Notes:
   arguments are, and the source goes wrong right after it, so it gives
   uncovered calls no guarantee and lets no covered call take an
   ill-shaped event (Codex's second review of PR #230).
+- **An argument slot the environment leaves unmapped must be matchable**
+  (Codex's third review of PR #230). A covered callback with seven `long`
+  parameters, called with `rsp = top - 8`, has its seventh argument at
+  `top`, which need not be mapped. `ArgsAt` then holds for no argument
+  list. The source cannot match the call at all, not even with an `envBad`
+  trace. PR C gives the C side a matchable violation for this. `AbiVal`
+  gains one constructor, `unread (w : Nat)`: "the environment passed no
+  readable value of width `w`". It has the shape of any width-`w` slot, so
+  the shape rule allows it. `EnvViolation` makes a `callIn` with an
+  `unread` argument a violation, like a value that is no value of its type.
+  `ArgsAt` matches `unread w` exactly when the slot's bytes are not all
+  mapped in the snapshot, so the matching C event stays unique. The C
+  semantics never makes `unread` itself, and `extRet` does not need it,
+  because registers are always readable. (This touches the shared
+  `AbiVal`; the coordinator must agree before PR C.)
   `extCall`s of uncovered types are outside the domain, as now
   (`noAbiTy`, `VarAggs`). This predicate is the one place the domain is
   narrowed. Each new case of `AbiMatch` widens it in the same PR.
@@ -333,7 +353,12 @@ The trusted guarantee is in `AccsMatch`:
   touch a static volatile range (`volRanges`, from the image).
 
 So the guarantee is exact for objects defined volatile with static storage:
-no extra, missing or reordered accesses. For automatic volatile objects, and
+no extra, missing or reordered accesses, *on the part of the trace that is
+matched*. Two exceptions from §5 apply as they do to every event. A target
+that faults, as permitted, makes none of the source's later accesses. If
+the source goes wrong after the first access of a multi-access
+instruction, the rest of that instruction's block is unconstrained
+(`HasPrefixBy`). For automatic volatile objects, and
 for volatile accesses to non-volatile objects, the target may make extra
 accesses. Nothing outside the process can observe an automatic object, and a
 non-volatile object's extra accesses are what C17 6.7.3p7 leaves to the

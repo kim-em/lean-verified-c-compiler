@@ -402,4 +402,138 @@ theorem not_refinesBy_stuck : ¬ RefinesBy EMz termL 0 stuckL 0 := by
 /-- A silent target step matches only the empty block. -/
 theorem not_lblBy_none : ¬ LblBy EMz none [5] := by simp [LblBy]
 
+/-- A visible target step matches exactly the blocks `EM` gives its event. -/
+theorem lblBy_some : LblBy EMz (some 100) [5, 6] := by simp [LblBy, EMz]
+
+theorem not_lblBy_some : ¬ LblBy EMz (some 100) [5] := by simp [LblBy, EMz]
+
+/-- A target that can terminate or get stuck (from `0`, silently to `1`,
+final, or to `2`, stuck). -/
+def termOrStuckL : LTS Nat Nat :=
+  { step := fun s l s' => s = 0 ∧ l = none ∧ (s' = 1 ∨ s' = 2), final := fun s => s = 1, ub := fun _ => False }
+
+/-- A system that terminates at once. -/
+def finalL : LTS Nat Nat := { step := fun _ _ _ => False, final := fun _ => True, ub := fun _ => False }
+
+theorem finalL_star {tr : List Nat} {s' : Nat} (h : Star finalL 0 tr s') : tr = [] := by
+  cases h with
+  | refl => rfl
+  | step hs _ => exact hs.elim
+
+/-- Every target behaviour is checked, not only terminations: the target's
+getting stuck is not permitted by a source that can only terminate. -/
+theorem not_refinesBy_stuck_target : ¬ RefinesBy EMz termOrStuckL 0 finalL 0 := by
+  intro h
+  have hst : Star termOrStuckL 0 [] 2 := by
+    simpa using Star.step (l := none) (show termOrStuckL.step 0 none 2 from ⟨rfl, rfl, Or.inr rfl⟩) (.refl 2)
+  have hstk : termOrStuckL.Stuck 2 := by
+    refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩ <;> simp [termOrStuckL]
+  obtain ⟨bs, hb, hi⟩ := h (.stuck []) (.stuck hst hstk)
+  cases hb with
+  | term hs _ =>
+    rcases hi with h | ⟨ts, h | h, -⟩ | ⟨tt, ts, h, -⟩
+    · exact h
+    all_goals cases h
+  | ub _ hu => exact hu
+  | envBad _ hu => exact hu
+  | fault _ hf => exact hf
+  | trap _ ht => exact ht
+  | stuck _ hs => exact hs.1 trivial
+  | diverge _ x _ => exact x.steps 0
+  | react x _ => exact x.steps 0
+
+/-- One visible step, `100`, from `0` to the final state `1`. -/
+def step100L : LTS Nat Nat :=
+  { step := fun s l s' => s = 0 ∧ l = some 100 ∧ s' = 1, final := fun s => s = 1, ub := fun _ => False }
+
+/-- A source that makes `n` and then reaches undefined behaviour. -/
+def ubAfterL (n : Nat) : LTS Nat Nat :=
+  { step := fun s l s' => s = 0 ∧ l = some n ∧ s' = 1, final := fun _ => False, ub := fun s => s = 1 }
+
+theorem ubAfterL_star {n : Nat} {s s' : Nat} {tr : List Nat} (h : Star (ubAfterL n) s tr s') :
+    (tr = [] ∧ s' = s) ∨ (s = 0 ∧ tr = [n] ∧ s' = 1) := by
+  induction h with
+  | refl => exact Or.inl ⟨rfl, rfl⟩
+  | step hs _ ih =>
+    obtain ⟨rfl, rfl, rfl⟩ := hs
+    rcases ih with ⟨rfl, rfl⟩ | ⟨h, -⟩
+    · exact Or.inr ⟨rfl, rfl, rfl⟩
+    · cases h
+
+/-- A simulation may match the target's `100` (block `[5, 6]`) by a source
+that goes wrong after `5`, a prefix of the block. -/
+def simUbAfter5 : BSimBy EMz step100L (ubAfterL 5) where
+  R _ t s := t = 0 ∧ s = 0
+  final := by rintro _ _ _ ⟨rfl, rfl⟩ h; cases h
+  ub := by rintro _ _ _ _ h; exact h.elim
+  envBad := by rintro _ _ _ _ h; exact h.elim
+  trap := by rintro _ _ _ _ h; exact h.elim
+  progress := by
+    rintro _ _ _ ⟨rfl, rfl⟩ -
+    exact Or.inr (Or.inr (Or.inr (Or.inr ⟨some 100, 1, rfl, rfl, rfl⟩)))
+  step := by
+    rintro _ _ _ _ _ ⟨rfl, rfl⟩ ⟨-, rfl, rfl⟩
+    refine Or.inr (Or.inl ⟨[5, 6], [5], by simp [LblBy, EMz], ⟨[6], rfl⟩, Or.inl ?_⟩)
+    simpa using Behaves.ub (Star.step (l := some 5) (show (ubAfterL 5).step 0 (some 5) 1 from ⟨rfl, rfl, rfl⟩)
+      (.refl 1)) (show (ubAfterL 5).ub 1 from rfl)
+
+/-- ... but not by one that goes wrong after `6`, which is no prefix of
+the block. -/
+theorem not_bsimBy_ub_after_6 (sim : BSimBy EMz step100L (ubAfterL 6)) (i : Nat) : ¬ sim.R i 0 0 := by
+  intro hR
+  have hb : ∀ b, LblBy EMz (some 100) b → b = [5, 6] := by intro b h; simpa [LblBy, EMz] using h
+  rcases sim.step hR (show step100L.step 0 (some 100) 1 from ⟨rfl, rfl, rfl⟩) with
+    ⟨s', hs, hu | hu⟩ | ⟨b, p, hl, hp, hbad⟩ | ⟨i', s', b, hl, -, hst⟩
+  · rcases ubAfterL_star hs with ⟨-, rfl⟩ | ⟨-, h, -⟩
+    · simp [ubAfterL] at hu
+    · cases h
+  · exact hu
+  · rw [hb b hl] at hp
+    rcases hbad with hbad | hbad
+    · cases hbad with
+      | ub hs hu =>
+        rcases ubAfterL_star hs with ⟨rfl, rfl⟩ | ⟨-, rfl, rfl⟩
+        · simp [ubAfterL] at hu
+        · obtain ⟨t, ht⟩ := hp; simp at ht
+    · cases hbad with
+      | envBad _ hu => exact hu
+  · rw [hb b hl] at hst
+    have hst' : Star (ubAfterL 6) 0 [5, 6] s' := hst.elim Plus.star And.left
+    rcases ubAfterL_star hst' with ⟨h, -⟩ | ⟨-, h, -⟩ <;> simp at h
+
+/-- A target that steps silently from `0` to itself for ever. -/
+def loopL : LTS Nat Nat := { step := fun s l s' => s = 0 ∧ l = none ∧ s' = 0, final := fun _ => False, ub := fun _ => False }
+
+theorem finalL_star_nil {s s' : Nat} {tr : List Nat} (h : Star finalL s tr s') : s' = s := by
+  cases h with
+  | refl => rfl
+  | step hs _ => exact hs.elim
+
+theorem finalL_not_plus {tr : List Nat} {s' : Nat} (h : Plus finalL 0 tr s') : False := by
+  cases h with
+  | step hs _ => exact hs
+
+/-- A simulation cannot stutter for ever: a target that loops silently
+is not simulated by a source that has terminated. -/
+theorem not_bsimBy_stutter (sim : BSimBy EMz loopL finalL) (i : Nat) : ¬ sim.R i 0 0 := by
+  induction i using Nat.strongRecOn with
+  | ind i ih =>
+    intro hR
+    rcases sim.step hR (show loopL.step 0 none 0 from ⟨rfl, rfl, rfl⟩) with
+      ⟨s', -, hu | hu⟩ | ⟨b, p, hl, hp, hbad⟩ | ⟨i', s', b, hl, hR', hst⟩
+    · exact hu
+    · exact hu
+    · simp only [LblBy] at hl; subst hl
+      rw [List.prefix_nil] at hp; subst hp
+      rcases hbad with hbad | hbad
+      · cases hbad with
+        | ub _ hu => exact hu
+      · cases hbad with
+        | envBad _ hu => exact hu
+    · simp only [LblBy] at hl; subst hl
+      rcases hst with hp | ⟨hs, hlt⟩
+      · exact finalL_not_plus hp
+      · rw [finalL_star_nil hs] at hR'
+        exact ih i' hlt hR'
+
 end VerifiedCC.Sem.MatchTests

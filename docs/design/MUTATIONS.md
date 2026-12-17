@@ -3852,8 +3852,8 @@ them (the simulation proofs are in `Sem/MatchSim.lean`, so that a mutant
 reaches the tests). Each mutant was run once (`scripts/mutation_check.py
 -j 4`, without the artifact cache) and killed by the named test; the three
 `m50-sameby-react-*` mutants were rerun after Codex's first review of PR
-#230 replaced the infinite clauses by one block assignment, and the last
-four rows were added after its second review.
+#230 replaced the infinite clauses by one block assignment; the last
+eight rows were added after its second and third reviews.
 
 | id | file | mutation | killing test | trusted/untrusted |
 |---|---|---|---|---|
@@ -3869,3 +3869,7 @@ four rows were added after its second review.
 | `m50-prefixby-whole` | Sem/Match | HasPrefixBy: every prefix of the target's trace must be chopped | Sem/MatchTests `improvesBy_envBad_unmatched_tail` | not measured |
 | `m50-refinesby-witness` | Sem/Match | RefinesBy: the permitting source behaviour need not be the source's | Sem/MatchTests `not_refinesBy_stuck` | not measured |
 | `m50-lblby-none` | Sem/Match | LblBy: a silent target step matches any block | Sem/MatchTests `not_lblBy_none` | not measured |
+| `m50-lblby-some` | Sem/Match | LblBy: a visible target step matches any block | Sem/MatchTests `not_lblBy_some` | not measured |
+| `m50-refinesby-all` | Sem/Match | RefinesBy: only the target's terminations are checked | Sem/MatchTests `not_refinesBy_stuck_target` | not measured |
+| `m50-bsimby-bad-prefix` | Sem/Match | BSimBy: a step's block may be matched by a source going wrong after any trace | Sem/MatchTests `not_bsimBy_ub_after_6` | not measured |
+| `m50-bsimby-stutter` | Sem/Match | BSimBy: the target may stutter against the source for ever | Sem/MatchTests `not_bsimBy_stutter` | not measured |
