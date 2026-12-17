@@ -241,7 +241,8 @@ would name another directory (#385, a1). The search is `execvp`'s, done
 here rather than by a shell, whose functions, builtins and default `PATH`
 differ (#442's second review): a name with a `/` is taken as it is;
 otherwise each `PATH` entry in order (an empty one the current directory,
-an unset `PATH` glibc's `/bin:/usr/bin`) is tried for a regular file the
+an unset `PATH` `/usr/bin:/bin`, as the Lean runtime's process spawning,
+libuv's, takes it; #442's third review) is tried for a regular file the
 caller may execute. A name not found fails here, before the recorded
 directory is entered, where the same search could find another compiler
 (#442's first review). -/
@@ -249,12 +250,14 @@ def resolveHostCC (cc : String) : IO String := do
   let cwd ← IO.currentDir
   let abs (p : String) : String := if p.startsWith "/" then p else (cwd / p).toString
   if cc.contains '/' then return abs cc
-  let dirs := ((← IO.getEnv "PATH").getD "/bin:/usr/bin").splitOn ":"
+  let dirs := ((← IO.getEnv "PATH").getD "/usr/bin:/bin").splitOn ":"
   let cands := dirs.map fun d => (System.FilePath.mk (if d.isEmpty then "." else d) / cc).toString
   -- The first candidate that is a regular file with execute permission,
-  -- printed as it is (a newline in it kept).
+  -- printed as it is (a newline in it kept), by a shell given no
+  -- environment, so that no exported function stands for `[` or
+  -- `printf` (#442's third review).
   let script := "for f do if [ -f \"$f\" ] && [ -x \"$f\" ]; then printf '%s' \"$f\"; exit 0; fi; done; exit 1"
-  let r ← IO.Process.output { cmd := "/bin/sh", args := #["-c", script, "sh"] ++ cands.toArray }
+  let r ← IO.Process.output { cmd := "/usr/bin/env", args := #["-i", "/bin/sh", "-c", script, "sh"] ++ cands.toArray }
   if r.exitCode != 0 || r.stdout.isEmpty then
     throw (IO.userError s!"lean-cc: the host compiler '{cc}' is not found on PATH from {cwd}, so the recorded unit cannot be recompiled")
   return abs r.stdout
@@ -367,7 +370,7 @@ def withReplayCpp {α : Type} (scratch : IO String) (r : UnitRecord.Record)
     -- Named as the compiler it runs, which the frontend's diagnostics name.
     let script := dir ++ "/" ++ ((System.FilePath.mk fo.hostCC).fileName.getD "cc")
     -- Found from the caller's directory, before the replay leaves it.
-    IO.FS.writeFile script (replayCppScript (← resolveHostCC fo.hostCC))
+    writeFileChecked script (replayCppScript (← resolveHostCC fo.hostCC)).toUTF8
     IO.setAccessRights script { user := { read := true, write := true, execution := true } }
     withRecordedCwd r (withRecordedSearchPaths r (k { fo with hostCC := script }))
   finally

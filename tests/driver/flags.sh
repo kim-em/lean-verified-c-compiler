@@ -333,12 +333,16 @@ for f in "-MF x.d" "-MT tgt" "-MQ tgt" "-MP" "-MG"; do
 done
 same_as_gcc "-### -S -MP t.c: a plan, accepted" -### -S -MP t.c
 has -- '"-cc1" "t.c"' < "$out/l.stderr" && pass "-### -S -MP t.c: the compilation planned" || fail "-### -S -MP t.c: no plan: $(head -1 "$out/l.stderr")"
-same_as_gcc "-c -MD -MG t.c: refused" -c -MD -MG t.c -o t.o
+LC_ALL=C same_as_gcc "-c -MD -MG t.c: refused" -c -MD -MG t.c -o t.o
 has -- "-MG.* may only be used with .*-M.* or .*-MM" < "$out/l.stderr" \
   && pass "-c -MD -MG t.c: refused by GCC's preprocessor" || fail "-c -MD -MG t.c: wrong refusal: $(head -1 "$out/l.stderr")"
 # Refused before the freestanding startup is assembled (no gcc runs).
 rm -rf "$work" "$out/glog"; cp -a "$tmpl" "$work"; mkdir -p "$out/glog"
-printf '#!/bin/sh\necho "$*" >> %s\nexec %s "$@"\n' "'$out/glog/log'" "'$(command -v gcc)'" > "$out/glog/gcc"; chmod +x "$out/glog/gcc"
+GLOG_LOG="$out/glog/log" GLOG_GCC=$(command -v gcc); GLOG_GCC=$(cd "$(dirname "$GLOG_GCC")" && pwd -P)/${GLOG_GCC##*/}; export GLOG_LOG GLOG_GCC
+printf '#!/bin/sh\necho "$*" >> "$GLOG_LOG"\nexec "$GLOG_GCC" "$@"\n' > "$out/glog/gcc"; chmod +x "$out/glog/gcc"
+# The wrapper logs (its control), then the refusal runs none.
+PATH="$out/glog:$PATH" gcc --version > /dev/null && [ -s "$out/glog/log" ] || fail "-nostdlib -fno-pie -MP: the logging gcc does not run"
+rm -f "$out/glog/log"
 if (cd "$work" && ! PATH="$out/glog:$PATH" "$cc" -nostdlib -fno-pie -MP a.c -o app 2>"$out/mpfree.err") \
    && has -- "'-MP': to generate dependencies" < "$out/mpfree.err" && [ ! -e "$out/glog/log" ] && [ ! -e "$work/app" ]; then
   pass "-nostdlib -fno-pie -MP a.c: refused before any gcc runs"
@@ -357,7 +361,7 @@ for f in "-MD -MF x.d -MT tgt" "-MMD -MF x.d -MQ a\$b" "-MD -MF x.d -MP"; do
 done
 # -MF - is standard output, never the object's file ./- (#385, a6).
 rm -rf "$work"; cp -a "$tmpl" "$work"
-(cd "$work" && gcc "${base[@]}" -c -MD -MF - -o ./- t.c > "$out/mfgcc" 2>/dev/null)
+(cd "$work" && gcc "${base[@]}" -c -MD -MF - -o ./- t.c > "$out/mfgcc" 2>/dev/null && file -b ./- | has '^ELF') || fail "-c -MD -MF - -o ./-: gcc's reference run failed"
 rm -rf "$work"; cp -a "$tmpl" "$work"
 if (cd "$work" && "$cc" -c -MD -MF - -o ./- t.c > "$out/mfstdout" 2>"$out/mf.err") && has 'hdr\.h' < "$out/mfgcc" && cmp -s "$out/mfgcc" "$out/mfstdout" && file -b "$work/-" | has '^ELF'; then
   pass "-c -MD -MF - -o ./- t.c: the dependencies on standard output, the object at ./-"

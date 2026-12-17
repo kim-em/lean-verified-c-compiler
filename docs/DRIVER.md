@@ -125,14 +125,15 @@ kept): a query of foreign objects alone, such as Meson's probe, runs
 gcc's own line. A second deliberate difference: a final link with
 recorded units given an option after which ld writes no output (the
 queries `--version` and `--help`, and `--target-help` and
-`--print-sysroot`, either dash; `Driver.ldNoOutputNames`) fails once ld
-has answered (`the linker wrote no output`; `Driver.linkProduced`), an
-existing output left as it was, where GCC exits 0: a query is not a
-link, and nothing it would publish has been checked. This holds whether
-or not the check takes the link (staged, or in place outside its scope,
-`-z lazy` say); a partial link (`-r`) is not affected, and under
-`-fvcc-require-image-check` a link outside the scope is refused before
-ld runs. When `DEPENDENCIES_OUTPUT` or
+`--print-sysroot`, either dash; `Driver.ldNoOutputNames`) that passes
+the checks made before the link (a staged link's own, *Staging*, among
+them) fails after ld has answered successfully (`the linker wrote no
+output`; `Driver.linkProduced`), the file `-o` names left as it was,
+where GCC exits 0: a query is not a link, and nothing it would publish
+has been checked. This holds whether or not the check takes the link
+(staged, or in place outside its scope, `-z lazy` say); a partial link
+(`-r`) is not affected, and under `-fvcc-require-image-check` a link
+outside the scope is refused before ld runs. When `DEPENDENCIES_OUTPUT` or
 `SUNPRO_DEPENDENCIES` is set, compiling or checking C through
 lean-c-frontend (`-c`, `-S`, linking, `-fsyntax-only`, `--emit-c-unit`,
 `--check-image --c-unit`) is refused while either is set, to any value
@@ -477,7 +478,8 @@ no image to check, so such a final link is refused before anything
 runs, with or without the flag (PR #43's first review), and a final
 link of recorded objects given any option after which ld writes no
 output (this exemption's two and `--target-help`, `--print-sysroot`)
-fails once ld has answered, having written no output (*Inputs*). A partial link (`-r`) is not checked in any case (see
+fails after ld has answered, having written no output, as *Inputs*
+states. A partial link (`-r`) is not checked in any case (see
 below), so `-r -Wl,--version` with a `.c` input is not refused: the
 linker prints its version and writes no object (issue #65). The exempt set is kept
 conservative: `-Wl,-v` and `-Wl,-V` print the version and then link
@@ -1106,9 +1108,11 @@ is.
   (or that of the `SOURCE_DATE_EPOCH` in effect), and a unit whose
   assembly then differs from its record's fails this way (a refusal,
   never an unchecked image; #385). The standalone `--check-image` of a
-  recorded image has the same limit. Such a unit replays only with one
-  `SOURCE_DATE_EPOCH` in effect at its compilation, the link and any
-  `--check-image` (a rebuild alone can fail again a second later);
+  recorded image has the same limit. The record is accepted by its
+  assembly's hash alone; one valid `SOURCE_DATE_EPOCH` in effect at the
+  unit's compilation, the link and any `--check-image` makes those
+  expansions reproducible (a rebuild alone can fail again a second
+  later);
 * two units carry one tag (the same file compiled twice, for example
   with different `-D`), so their anchors would be ambiguous;
 * the link put a unit into the output that the pre-scan did not find,

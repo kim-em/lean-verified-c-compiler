@@ -92,8 +92,11 @@ fail() { fails=$((fails+1)); echo "FAIL $1"; }
 # Under pipefail, `PRODUCER | grep -q` fails with the producer's SIGPIPE
 # (exit 141) when grep stops at a match while the producer still writes.
 has() { local r; grep -q "$@"; r=$?; cat > /dev/null; return $r; }
-# sq WORD: WORD quoted for sh (a path written into a generated script).
-sq() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"; }
+# sq WORD: WORD quoted for sh (a path written into a generated script),
+# every byte kept (a trailing newline too).
+sq() { local q; q=$(printf '%sx' "$1" | sed "s/'/'\\\\''/g"); printf "'%s'" "${q%x}"; }
+# abs_cmd NAME: the absolute path of the command NAME as PATH finds it.
+abs_cmd() { local p; p=$(command -v "$1") || return 1; case $p in /*) ;; *) p="$(cd "$(dirname "$p")" && pwd -P)/${p##*/}" ;; esac; printf '%s' "$p"; }
 # after PREFIX: the rest of each line of standard input that begins with
 # the literal string PREFIX (a path, which may hold regex characters), so
 # that only the rest is matched as a pattern.
@@ -709,21 +712,24 @@ elif grep -q "the linked image does not match the compiled program" "$out/badimg
 else fail "freestanding: corrupted image: wrong diagnostic: $(head -3 "$out/badimg.err")"; fi
 #     A scratch allocation that fails after the private map's (a mktemp
 #     that makes one directory, then refuses): the build fails and leaves
-#     no directory in TMPDIR (#385, a3).
+#     no directory in TMPDIR (#385, a3). Not with a '%' in the path, where
+#     the second allocation is the map's own fallback.
 rm -rf "$out/mkt"; mkdir -p "$out/mkt/bin" "$out/mkt/tmp"
-printf '#!/bin/sh\nif [ -e %s ]; then echo "mktemp: refused" >&2; exit 1; fi\n: > %s\nexec %s "$@"\n' "$(sq "$out/mkt/once")" "$(sq "$out/mkt/once")" "$(sq "$(command -v mktemp)")" > "$out/mkt/bin/mktemp"; chmod +x "$out/mkt/bin/mktemp"
+case $out in *%*) echo "SKIP freestanding: scratch allocation (a '%' in the test directory)" ;; *)
+printf '#!/bin/sh\nif [ -e %s ]; then echo "mktemp: refused" >&2; exit 1; fi\n: > %s\nexec %s "$@"\n' "$(sq "$out/mkt/once")" "$(sq "$out/mkt/once")" "$(sq "$(abs_cmd mktemp)")" > "$out/mkt/bin/mktemp"; chmod +x "$out/mkt/bin/mktemp"
 if TMPDIR="$out/mkt/tmp" PATH="$out/mkt/bin:$PATH" "$cc" -nostdlib -fvcc-require-image-check "$fx/a.c" "$fx/b.c" "$out/putchar.o" -o "$out/mkt/free" 2>"$out/mkt/err"; then
   fail "freestanding: a failing second scratch allocation must fail the build"
-elif [ -e "$out/mkt/once" ] && grep -q "mktemp: refused" "$out/mkt/err" && [ -z "$(ls -A "$out/mkt/tmp")" ] && [ ! -e "$out/mkt/free" ]; then
+elif [ -e "$out/mkt/once" ] && grep -q "mktemp: refused" "$out/mkt/err" && [ -d "$out/mkt/tmp" ] && [ -z "$(ls -A "$out/mkt/tmp")" ] && [ ! -e "$out/mkt/free" ]; then
   pass "freestanding: a failing second scratch allocation leaves no scratch directory behind"
 else fail "freestanding: a failing second scratch allocation: $(head -3 "$out/mkt/err"); left: $(ls -A "$out/mkt/tmp")"; fi
 #     The control: the same link with a working mktemp makes both
 #     directories (the map's, the startup's) and removes them.
 rm -rf "$out/mkt/tmp" && mkdir -p "$out/mkt/tmp"
 if TMPDIR="$out/mkt/tmp" "$cc" -nostdlib -fvcc-require-image-check "$fx/a.c" "$fx/b.c" "$out/putchar.o" -o "$out/mkt/free" 2>"$out/mkt/err" \
-   && [ -z "$(ls -A "$out/mkt/tmp")" ]; then
+   && [ -d "$out/mkt/tmp" ] && [ -z "$(ls -A "$out/mkt/tmp")" ]; then
   check_run "freestanding: a checked link in its own TMPDIR leaves no scratch directory behind" "$out/mkt/free"
 else fail "freestanding: a checked link in its own TMPDIR: $(head -3 "$out/mkt/err"); left: $(ls -A "$out/mkt/tmp")"; fi
+;; esac
 # PR 21's fourth review: the rejected image is not published at the output.
 if [ "$(gcc -print-prog-name=ld)" == ld ]; then
   [ ! -e "$out/badimg" ] && pass "freestanding: the rejected image is not published" || fail "freestanding: lean-cc left the rejected image at the output"
@@ -979,7 +985,7 @@ else fail "separate link: a relative TMPDIR: $(head -3 "$out/stage.err"); $(ls -
 #     recorded directory fails; the caller's logs its runs from there.
 rm -rf "$sl/rp" "$sl/src/tools"; mkdir -p "$sl/rp/tools/bin" "$sl/src/tools/bin"
 printf '#!/bin/sh\necho "decoy gcc" >&2\nexit 1\n' > "$sl/src/tools/bin/gcc"; chmod +x "$sl/src/tools/bin/gcc"
-printf '#!/bin/sh\n[ "$(pwd -P)" = %s ] && echo replay >> %s\nexec %s "$@"\n' "$(sq "$(cd "$sl/src" && pwd -P)")" "$(sq "$sl/rp/log")" "$(sq "$(command -v gcc)")" > "$sl/rp/tools/bin/gcc"; chmod +x "$sl/rp/tools/bin/gcc"
+printf '#!/bin/sh\n[ "$(pwd -P)" = %s ] && echo replay >> %s\nexec %s "$@"\n' "$(sq "$(cd "$sl/src" && pwd -P)")" "$(sq "$sl/rp/log")" "$(sq "$(abs_cmd gcc)")" > "$sl/rp/tools/bin/gcc"; chmod +x "$sl/rp/tools/bin/gcc"
 if (cd "$sl/rp" && PATH="tools/bin:$PATH" "$cc" -fvcc-require-image-check "$sl/a.o" "$sl/b.o" -o app 2>"$out/stage.err") \
    && [ -s "$sl/rp/log" ] && : > "$sl/rp/log" \
    && (cd "$sl/rp" && PATH="tools/bin:$PATH" "$cc" --check-image=app 2>>"$out/stage.err") && [ -s "$sl/rp/log" ]; then
@@ -988,28 +994,32 @@ else fail "separate link: a relative PATH entry: $(head -3 "$out/stage.err")"; f
 #     The control: with no gcc on the caller's PATH, the check fails before
 #     it enters the recorded directory, where the same relative entry names
 #     a gcc (here one that works and logs its runs).
-printf '#!/bin/sh\necho decoy >> %s\nexec %s "$@"\n' "$(sq "$sl/rp/decoy")" "$(sq "$(command -v gcc)")" > "$sl/src/tools/bin/gcc"
+printf '#!/bin/sh\necho decoy >> %s\nexec %s "$@"\n' "$(sq "$sl/rp/decoy")" "$(sq "$(abs_cmd gcc)")" > "$sl/src/tools/bin/gcc"
 rm -rf "$sl/rp/tools/bin/gcc" "$sl/rp/nogcc" "$sl/rp/decoy"; mkdir -p "$sl/rp/nogcc"
-(IFS=:; for d in $PATH; do for f in "$d"/*; do
+(IFS=:; for d in $PATH; do d=$(cd "$d" 2>/dev/null && pwd -P) || continue; for f in "$d"/*; do
   case ${f##*/} in *gcc*|cc|c89|c99) ;; *) [ -x "$f" ] && [ ! -e "$sl/rp/nogcc/${f##*/}" ] && ln -s "$f" "$sl/rp/nogcc/${f##*/}" ;; esac
 done; done) 2>/dev/null
+d=$(PATH="$sl/rp/nogcc" mktemp -d) && rmdir "$d" || fail "separate link: no gcc on the caller's PATH: the fixture's mktemp does not run"
 if (cd "$sl/rp" && PATH="tools/bin:$sl/rp/nogcc" "$cc" --check-image=app 2>"$out/stage.err"); then
   fail "separate link: no gcc on the caller's PATH: --check-image must fail"
 elif grep -q "is not found on PATH" "$out/stage.err" && [ ! -e "$sl/rp/decoy" ]; then
   pass "separate link: no gcc on the caller's PATH: --check-image fails, the recorded directory's gcc not run"
 else fail "separate link: no gcc on the caller's PATH: $(head -3 "$out/stage.err"); decoy: $(cat "$sl/rp/decoy" 2>/dev/null)"; fi
 rm -rf "$sl/src/tools" "$sl/rp/nogcc"
-#     The search is exec's, not a shell's: an exported shell function
-#     named gcc is not the compiler, and a caller's directory whose name
-#     has a newline is kept as it is (#442's second review).
+#     The search is exec's, not a shell's: exported shell functions named
+#     gcc and printf (which a bash /bin/sh imports) neither stand for the
+#     compiler nor change the lookup, and a caller's directory whose name
+#     has a newline is kept as it is (#442's second and third reviews).
 rm -rf "$sl/rp/fnlog"
-if (cd "$sl/rp" && gcc() { echo fn >> "$sl/rp/fnlog"; return 1; } && export -f gcc \
-      && "$cc" -fvcc-require-image-check "$sl/a.o" "$sl/b.o" -o app-fn 2>"$out/stage.err") && [ ! -e "$sl/rp/fnlog" ]; then
-  check_run "separate link: an exported shell function named gcc: the replay runs the compiler" "$sl/rp/app-fn"
-else fail "separate link: an exported shell function named gcc: $(head -3 "$out/stage.err")"; fi
+if ! (gcc() { :; }; export -f gcc; /bin/sh -c 'command -v gcc' | has -x gcc); then
+  echo "SKIP separate link: exported shell functions (/bin/sh does not import them)"
+elif (cd "$sl/rp" && gcc() { echo fn >> "$sl/rp/fnlog"; return 1; } && printf() { echo fn >> "$sl/rp/fnlog"; builtin printf 'X%s' "$@"; } \
+      && export -f gcc printf && "$cc" -fvcc-require-image-check "$sl/a.o" "$sl/b.o" -o app-fn 2>"$out/stage.err") && [ ! -e "$sl/rp/fnlog" ]; then
+  check_run "separate link: exported shell functions named gcc and printf: the replay runs the compiler" "$sl/rp/app-fn"
+else fail "separate link: exported shell functions named gcc and printf: $(head -3 "$out/stage.err")"; fi
 nl="$sl/nl
 d"; rm -rf "$nl"; mkdir -p "$nl/tools/bin"
-printf '#!/bin/sh\necho replay >> %s\nexec %s "$@"\n' "$(sq "$nl/log")" "$(sq "$(command -v gcc)")" > "$nl/tools/bin/gcc"; chmod +x "$nl/tools/bin/gcc"
+printf '#!/bin/sh\n[ "$(pwd -P)" = %s ] && echo replay >> %s\nexec %s "$@"\n' "$(sq "$(cd "$sl/src" && pwd -P)")" "$(sq "$nl/log")" "$(sq "$(abs_cmd gcc)")" > "$nl/tools/bin/gcc"; chmod +x "$nl/tools/bin/gcc"
 if (cd "$nl" && PATH="tools/bin:$PATH" "$cc" -fvcc-require-image-check "$sl/a.o" "$sl/b.o" -o app 2>"$out/stage.err") && [ -s "$nl/log" ]; then
   check_run "separate link: a caller's directory with a newline in its name: the replay runs its PATH's gcc" "$nl/app"
 else fail "separate link: a caller's directory with a newline: $(head -3 "$out/stage.err")"; fi
@@ -1066,7 +1076,8 @@ else fail "separate link: discarded record: $(head -3 "$out/stage.err")"; fi
 #     fails; --print-sysroot may print an empty line.
 for q in --version --target-help "--sysroot=$sl/sysr,--print-sysroot"; do
   case $q in --version) ans='GNU ld' ;; --target-help) ans='elf_x86_64' ;; *) ans="$sl/sysr" ;; esac
-  cp "$sl/app" "$sl/keep" && cp "$sl/app" "$sl/keep.orig"
+  rm -f "$sl/keep" "$sl/keep.orig"
+  cp "$sl/app" "$sl/keep" && cp "$sl/app" "$sl/keep.orig" || { fail "separate link: a linker query ($q): seeding the output failed"; continue; }
   if "$cc" "$sl/a.o" "$sl/b.o" -Wl,"$q" -o "$sl/keep" > "$out/stage.out" 2>"$out/stage.err"; then
     fail "separate link: a linker query ($q) of recorded objects must fail (no output)"
   elif grep -q "the linker wrote no output" "$out/stage.err" && cmp -s "$sl/keep" "$sl/keep.orig" \
@@ -1076,7 +1087,8 @@ for q in --version --target-help "--sysroot=$sl/sysr,--print-sysroot"; do
 done
 #     The control: a query of foreign objects alone runs gcc's line, an
 #     existing output named by -o left as it was.
-cp "$sl/app" "$sl/keep" && cp "$sl/app" "$sl/keep.orig"
+rm -f "$sl/keep" "$sl/keep.orig"
+cp "$sl/app" "$sl/keep" && cp "$sl/app" "$sl/keep.orig" || fail "separate link: a foreign linker query: seeding the output failed"
 if "$cc" "$sl/ga.o" -Wl,--version -o "$sl/keep" > "$out/stage.out" 2>"$out/stage.err" && has 'GNU ld' < "$out/stage.out" \
    && cmp -s "$sl/keep" "$sl/keep.orig"; then
   pass "separate link: a linker query of a foreign object with -o: answered, the existing output left alone"
@@ -1662,7 +1674,7 @@ chmod 0700 "$r6/hid"; rm -f "$r6/app"
 for m in "$r6/maps" "$r6/m%.map"; do
   rm -f "$r6/app" "$r6/last.map" "$r6/ov.json"
   "$cc" -Wl,-Map="$m" -Wl,-Map="$r6/last.map" "$fx/a.c" "$fx/b.c" -o "$r6/app" --time-report="$r6/ov.json" 2>"$r6/err" && [ -x "$r6/app" ] && [ -s "$r6/last.map" ] \
-    && [ -z "$(ls -A "$r6/maps")" ] && [ ! -e "$r6/m%.map" ] \
+    && [ -d "$r6/maps" ] && [ -z "$(ls -A "$r6/maps")" ] && ! compgen -G "$r6/m*.map" > /dev/null \
     && python3 -I -c 'import json,sys; r=json.loads(open(sys.argv[1]).readline()); assert any(p["pass"] == "check-image" for p in r["passes"])' "$r6/ov.json" 2>/dev/null \
     && pass "delivery: a superseded map (${m##*/}) is not judged; the checked link writes the later map" || fail "delivery: superseded -Map=${m##*/}: $(head -3 "$r6/err")"
 done
@@ -1728,10 +1740,12 @@ rm -f "$r11/pie2" "$r11/pie2.d"
   || { grep -q "foreign function putchar is declared with 2 arguments (--foreign), but our units' prototype has 1" "$r11/err" \
        && pass "--check-image: an explicit arity disagreeing with the prototype is still refused" \
        || fail "--check-image --foreign=putchar:2: $(head -3 "$r11/err")"; }
-#     An output the file system refuses only at its flush (/dev/full) is
-#     an error, not a short file reported as written: assembly, the
-#     dependency copy, --emit-c-unit, --emit-unit and the user's map copy
-#     (#385, a2). The map's failure publishes no image.
+#     An output the file system refuses (/dev/full) is an error, not a
+#     short file reported as written: assembly, the dependency copy,
+#     --emit-c-unit, --emit-unit and the user's map copy, to a file or to
+#     standard output (#385, a2). The small ones fail only at the flush; a
+#     map larger than the stdio buffer fails at its write. A failure
+#     publishes no image.
 # full_case NAME SINK ARGS...: lean-cc ARGS, standard output to SINK
 # (/dev/full for a case that writes there, else /dev/null), fails with the
 # device's error and publishes no new image at full-app.
