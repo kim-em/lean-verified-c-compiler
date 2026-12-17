@@ -1903,7 +1903,7 @@ theorem alloca_exact_consistent : Mem.Consistent (m1.alloc (2 ^ 47 - 16) 16 []).
 `alloca` of `2 ^ 47 - 16` bytes fits, at 16, the least nonzero multiple
 of its alignment, one past its end at the bound (`addrBound`), the
 bound's block and `a` going above it; one of `2 ^ 47 - 15` does not, and
-is undefined (mutants `rf-fits-align`, `rf-fits-strict`). -/
+is undefined (at `Block.Fits`, `SemTestsPlacement.fits_exact`). -/
 theorem alloca_fits_exactly (E : EnvSpec) (fp : Footprint) (c : ExprCont) (k : Cont) (stk : List Frame) (m : Mem)
     (h : fp.length ≤ 1) :
     Step LV E log (.expr (allocE (2 ^ 47 - 16) fp) .discard k actA stk m1) none

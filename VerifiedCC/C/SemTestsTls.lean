@@ -1601,10 +1601,11 @@ theorem threadStart_room_beyond : ThreadStart LV mFull (mFull.threadStart LV).1 
     have : (mFull.threadStart LV).1.constraints = [] := by decide
     rw [this] at hc; cases hc
 
-/-- `_Thread_local char big[2 ^ 47] = { 0 };`, the one object of a
-program. Its initialiser has no flat items, so its bytes are not
-materialised (`initBytes` is `some []`, and every byte reads as
-`undef`); only its size matters here. -/
+/-- `_Thread_local char big[2 ^ 47]`, the one object of a program, with a
+synthetic initialiser used only to test its size and placement: one
+typed item and no flat items, which the frontend would not produce for
+`= { 0 }`. Its bytes are not materialised (`initBytes` is `some []`, and
+every byte reads as `undef`). -/
 def bigTls : GlobalVar :=
   { gv "big" .external .definition true with
     type := .mk (.array (.mk (.int .char) {} none) (.fixed (2 ^ 47))) {} none, align := 1,

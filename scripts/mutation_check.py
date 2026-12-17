@@ -15844,12 +15844,7 @@ MUTATIONS += [
          what="Block.Fits: a block fits if its size alone is below the bound, ignoring the least address its alignment allows",
          file=C_MEM,
          hunks=[("  0 < blk.align ∧ blk.align + blk.size ≤ addrBound ∧", "  0 < blk.align ∧ blk.size ≤ addrBound ∧")],
-         test=(VLA_TESTS, "alloca_fits_exactly")),
-    dict(id="rf-fits-strict",
-         what="Block.Fits: one past the end of a block must lie strictly below the bound",
-         file=C_MEM,
-         hunks=[("  0 < blk.align ∧ blk.align + blk.size ≤ addrBound ∧", "  0 < blk.align ∧ blk.align + blk.size < addrBound ∧")],
-         test=(VLA_TESTS, "alloca_fits_exactly")),
+         test=(C_TESTS_PLACE, "fits_exact")),
 ]
 
 if __name__ == "__main__":

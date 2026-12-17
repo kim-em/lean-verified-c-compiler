@@ -14,9 +14,16 @@ the source semantics made it undefined once its live parameters filled
 `2 ^ 47` bytes, about `2 ^ 45` frames. An unrevealed block may now be
 placed above `Mem.addrBound` (`Mem.Consistent`, `Block.Fits`), so every
 call's parameter has a placement (`Proof.CStep.alloc_consistent`), and
-the source has an infinite silent execution from the activation of `f`
-the environment's call starts, at any depth and in any memory with a
-placement (`recursion_diverges`, `recursion_diverges_from_call`).
+the source has an infinite silent execution from the start of any
+activation of `f` whose memory satisfies `Inv`: every block below
+`next`, live blocks not dead, some consistent placement
+(`Proof.CStep.MInv`), no recorded comparison, `f`'s block at 0, and the
+parameter's block a live four-byte object, aligned to 4, holding an
+integer (`recursion_diverges`). `recursion_diverges_from_call` is that
+for one synthetic activation (`mCall`), an existential witness of the
+divergence; it is not an accepted environment call (`Step.callIn`
+needs `f`'s block revealed and shared, `CallInTarget`, and `mCall`'s is
+not revealed).
 
 The cycle (`cycle`): `return f(n + 1u);` evaluates the function
 designator, reads `n`, adds 1 (unsigned, so it wraps and is never
@@ -225,13 +232,13 @@ theorem recursion_diverges (E : EnvSpec) (log : List Event) {m : Mem} {b : Block
       obtain ⟨fp, m', hI', hp⟩ := cycle E log (stk := stk) hI
       exact ⟨_, hp, _, _, _, hI', rfl⟩
 
-/-- `n`'s block holding 0, as the environment's call `f(0)` binds it. -/
+/-- `n`'s block holding 0. -/
 def nBlk : Block :=
   { size := 4, align := 4, contents := fun j => if j < 4 then .int 0 else .undef, alive := true, addr := none,
     exposed := false, born := 1, died := none, volatile := [] }
 
-/-- The memory of the activation the environment's call `f(0)` starts:
-`f`'s block and `n`'s. -/
+/-- A synthetic memory of an activation of `f(0)`: `f`'s block, not
+revealed, and `n`'s. -/
 def mCall : Mem :=
   { blocks := fun b => if b = 0 then some fBlk else if b = 1 then some nBlk else none, next := 2, clock := 2,
     vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
@@ -249,8 +256,12 @@ theorem mCall_inv : Inv mCall 1 := by
   · rcases b with _ | _ | b <;> rcases b' with _ | _ | b' <;> simp [mCall] at hb hb' hne <;> subst hb hb' <;>
       simp [fBlk, nBlk]
 
-/-- **`f(0)` called by the environment runs for ever**, with no event and
-no undefined step (`recursion_diverges`). -/
+/-- **A divergence witness**: from a synthetic activation of `f` with
+`n = 0`, in `mCall`, which satisfies `Inv`, the source runs for ever,
+with no event and no undefined step (`recursion_diverges`). It is not
+reached by an accepted environment call: `f`'s block in `mCall` has no
+address, and `Step.callIn` needs a revealed, shared function block
+(`CallInTarget`). -/
 theorem recursion_diverges_from_call (E : EnvSpec) (log : List Event) (stk : List Frame) :
     Behaves (openLTS LF E) (atBody 1 stk mCall, log) (.diverge []) :=
   recursion_diverges E log mCall_inv

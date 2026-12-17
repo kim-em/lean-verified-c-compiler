@@ -12,17 +12,27 @@ An unrevealed block may be placed above `Mem.addrBound`, but while the
 blocks of a memory fit below it together, only the bounded placements
 count (`Mem.Placement`), so these memories behave as before #309:
 
-* `two_holes_reveal`: a reveal of `x` does not take the hole `y` needs
-  (`ValidAddr`);
-* `cmp_high_false`, `cmp_high_then_reveal`: `&x == (char *)(2 ^ 47 + 1)`
-  is false, and `(long)&x` is defined afterwards (`PlaceWith`);
+* `two_holes_reveal`: a reveal of `x` does not take the hole `y` needs:
+  it is at 4, and `y` can still be revealed (`ValidAddr`);
+* `cmp_high_false`, `cmp_high_made`, `cmp_high_then_reveal`:
+  `&x == (char *)(2 ^ 47 + 1)` is false, and `(long)&x` is defined
+  afterwards (`PlaceWith`);
 * `env_alloc_hole_invalid`: an environment allocation cannot take the
   hole an unrevealed local needs (`ValidAddr`);
+* `env_alloc_keeps_bound`, `argv_keeps_bound`: nor can one at an address
+  outside every revealed block, nor `argv` (`Mem.KeepsBound`, in
+  `EnvOps.alloc` and `ArgsMem`); where no bounded placement is left, an
+  environment allocation is as before (`env_alloc_unbounded_ok`);
+* `unbounded_reveal`, `unbounded_cmp_true`, `unbounded_misaligned`: in a
+  memory with no bounded placement, any consistent placement counts;
 * `forced_aligned`: an access the bounded placements align is aligned
-  (`Aligned`).
+  (`Aligned`);
+* `fits_exact`: a block fits at the least nonzero multiple of its
+  alignment, one past its end at the bound included (`Block.Fits`).
 
-The module imports the memory model only, so that a mutant of these
-definitions reaches the tests (docs/design/MUTATIONS.md).
+The module imports the memory model, the environment's operations and
+the arguments only, so that a mutant of these definitions reaches the
+tests (docs/design/MUTATIONS.md).
 -/
 
 namespace VerifiedCC.C.SemTestsPlacement
@@ -35,7 +45,10 @@ While a memory's blocks still fit below the bound together, only the
 bounded placements count, so every observation means what it meant
 before issue #309. Each test below fails if the implication in
 `Mem.Placement` is dropped at the site it names (mutants
-`rf-placement-*`, docs/design/MUTATIONS.md). -/
+`rf-validaddr-placement`, `rf-validaddr-placement-env`,
+`rf-placewith-placement` and `rf-aligned-placement`), or `KeepsBound` at
+an environment allocation or `argv` (`rf-envalloc-keepsbound`,
+`rf-envalloc-bounded`, `rf-argsmem-keepsbound`; docs/design/MUTATIONS.md). -/
 
 /-- A revealed block at `a`, of `size` bytes. -/
 def rblk (a size : Nat) : Block :=
@@ -411,8 +424,9 @@ def plAl (b : BlockId) : Nat := if b = 0 then 1 else if b = 1 then 16 else 8
 theorem mAl_consistent : Mem.Consistent mAl plAl := by unfold mAl plAl; mem_cases
 theorem mAl_bounded : Mem.Bounded mAl plAl := by unfold mAl plAl; mem_cases
 
-/-- **An eight-byte-aligned access to `x` is defined**, as before issue
-#309: every placement that counts puts `x` at 8. -/
+/-- **An eight-byte access to `x` passes the alignment check**
+(`Aligned`), as before issue #309: every placement that counts puts `x`
+at 8. -/
 theorem forced_aligned : mAl.Aligned (.blk 2 0) 8 := by
   intro pl hP
   have hbd := hP.2 ⟨plAl, mAl_consistent, mAl_bounded⟩
@@ -428,5 +442,14 @@ theorem forced_aligned : mAl.Aligned (.blk 2 0) 8 := by
   simp only [ublk, rblk, Mem.addrBound] at a2 d0 d1 bd
   simp only [Mem.locOf]
   omega
+
+/-! ### The bound is exact (`Block.Fits`) -/
+
+/-- **A block fits at the least nonzero multiple of its alignment**
+(`Block.Fits`, issue #309): aligned to 16, `2 ^ 47 - 16` bytes fit, at
+16, one past the end at the bound, and `2 ^ 47 - 15` do not (mutant
+`rf-fits-align`; through `alloca`, `SemTestsVla.alloca_fits_exactly`). -/
+theorem fits_exact : (ublk (2 ^ 47 - 16) 16).Fits ∧ ¬ (ublk (2 ^ 47 - 15) 16).Fits := by
+  simp [Block.Fits, ublk, Mem.addrBound]
 
 end VerifiedCC.C.SemTestsPlacement

@@ -13,17 +13,33 @@ too, provided it fits the address space on its own (`Block.Fits`); only a
 revealed block must lie below the bound (`Mem.Consistent`,
 docs/C-SEMANTICS.md, *Lazy addresses* and *Restrictions*, 1).
 
-* allocation never runs out: `Proof.CStep.alloc_consistent` (any memory
-  with a placement, and any block that fits alone); `deep_places`, a stack
-  of `2 ^ 50` four-byte objects, `2 ^ 52` bytes, has a placement
-  (`deep_recursion_places`), so the allocations of a recursion that deep
-  are defined;
-* `main`'s parameters are placed beside arguments that fill the space
-  below the bound (`params_place_beyond`);
+* allocation never runs out: `Proof.CStep.alloc_consistent` (from any
+  memory with a consistent placement whose blocks all lie below `next`,
+  of any block that fits alone, provided no recorded comparison reads
+  the new block's identifier); `deep_places`: a synthetic memory of
+  `2 ^ 50` four-byte allocations, `2 ^ 52` bytes, has a placement
+  (`deep_recursion_places`; a placement witness, not an execution of
+  `AllocLocals`, and not example B of docs/design/RESOURCE-FAULT.md,
+  which is issue #350);
+* the first placement premise of `main`'s start, one four-byte
+  allocation, holds beside arguments that fill the space below the bound
+  (`params_place_beyond`; not a full boot, which is issue #350);
 * a revealed address stays below the bound: `reveal_below_bound`, and so
   the value of `(long)&x` (`ptrToInt_below_bound`);
 * what is left undefined (restriction 1 (b), issue #313): a reveal with no
-  address left below the bound (`reveal_full_none`).
+  address left below the bound (`reveal_full_none`), and so the zero
+  initialisation of a volatile object (`init_zero_vol_full_ub`), an `asm`
+  block (`asm_s0_place_ub`, `asm_place_ub`), a return to the environment
+  (`ret_out_share_ub`) and an environment response (`env_read_place_ub`)
+  that need it;
+* only when no choice of addresses succeeds: a response that needs no
+  address is not undefined (`env_read_no_place_ub`), nor a return that
+  one conversion completes though another does not
+  (`ret_choice_not_ub`).
+
+Mutants: `rf-initzerovol-ub`, `rf-asms0place-ub`, `rf-asmplace-ub`,
+`rf-retoutshare-ub`, `rf-retoutshare-demonic` and `rf-envplace-ub`
+(docs/design/MUTATIONS.md).
 -/
 
 namespace VerifiedCC.C.SemTestsDeep
@@ -66,22 +82,23 @@ theorem deep_places : ∀ n, ∃ pl, Mem.Consistent (stack n) pl
       (fun c hc => by rw [stack_constraints n] at hc; cases hc)
     exact ⟨pl', hc'⟩
 
-/-- **A recursion `2 ^ 50` deep** (the issue's second example): its
-`2 ^ 50` live four-byte objects, `2 ^ 52` bytes, more than the `2 ^ 47`
-below the bound, still have a placement, so no allocation on the way is
-undefined (`AllocLocals`' premise holds at every depth). -/
+/-- **`2 ^ 50` four-byte allocations have a placement**: a synthetic
+memory (`stack`) of `2 ^ 50` live four-byte objects, `2 ^ 52` bytes, more
+than the `2 ^ 47` below the bound, has a consistent placement. It is a
+placement witness only: not an execution of `AllocLocals`, and not the
+issue's example B (issue #350). -/
 theorem deep_recursion_places : (∃ pl, Mem.Consistent (stack (2 ^ 50)) pl) ∧
     Mem.addrBound < 4 * (stack (2 ^ 50)).next := by
   refine ⟨deep_places _, ?_⟩
   rw [stack_next]; decide
 
-/-- **`main`'s parameters are placed even when the arguments fill the
-address space** (issue #309): the argument string and `argv` take every
-address below `Mem.addrBound` beside `main`'s block
-(`SemTestsMainArgv.mFill`), yet `argc`'s block (any 4-byte object,
-aligned to 4) still has a placement, above the bound. So the allocation
-premise of `BindParams` holds there, and `CStep.bootParamsUB` does not
-apply for want of room. -/
+/-- **The first placement premise of `main`'s start holds when the
+arguments fill the address space** (issue #309): the argument string and
+`argv` take every address below `Mem.addrBound` beside `main`'s block
+(`SemTestsMainArgv.mFill`), yet one four-byte allocation aligned to 4,
+as `argc`'s block, still has a placement, above the bound. This tests
+that premise of `BindParams` only, for one allocation; it is not a full
+boot (issue #350). -/
 theorem params_place_beyond (s : List (BitVec 8)) (hs : s.length = 2 ^ 47 - 19)
     (vr : List (Nat × Nat)) (k : BlockKind) (o : Owner) :
     ∃ pl, Mem.Consistent ((SemTestsMainArgv.mFill s).alloc 4 4 vr k o).1 pl ∧
