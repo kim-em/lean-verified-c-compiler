@@ -45,7 +45,7 @@ No other compiler, verified compiler or formal C semantics was consulted.
 | F3 | Operations | each one is `lean-hardware-float`'s C view. Any result its `Permitted` predicates allow may be chosen nondeterministically at the producing operation; `-x`, `fabs` and same-format casts are exact even on signalling NaNs (section 4) |
 | F4 | Evaluation method | `FLT_EVAL_METHOD == 0`: every operation is evaluated in its own type, so there is no excess precision and no x87 |
 | F5 | Contraction | `FP_CONTRACT` off: no fused multiply–add is ever formed (C17 6.5p8; F.7) |
-| F6 | Environment | `FENV_ACCESS` off. The MXCSR control bits are at their default whenever compiled code has control: round to nearest even, all exceptions masked, FTZ and DAZ off. Foreign code may change them while it runs if it restores them before control returns (psABI §3.2.1). The status flags are unobservable: to the unit, and no foreign component's results or effects depend on them as compiled code leaves them (section 3) |
+| F6 | Environment | `FENV_ACCESS` off. The MXCSR control bits are at their default whenever compiled code has control: round to nearest even, all exceptions masked, FTZ and DAZ off. Foreign code may change them while it runs if it restores them before control returns (psABI §3.2.1). The unit does not test the status flags (C17 7.6.1p2), and no foreign component's results or effects depend on them as compiled code leaves them (section 3) |
 | F7 | Overflow, division by zero and invalid operations | defined (but `__builtin_sqrt` with `sqrtDomainError` has no step), by the IEEE 754 rules this dialect adopts **as its own rules** (F.3's operations, stated in `docs/C-SEMANTICS.md` without relying on `__STDC_IEC_559__`), so they are **not** undefined behaviour. This replaces the generic UB of C17 6.5p5 and 6.5.5p5, and of 6.3.1.5p1 for out-of-range demotion |
 | F8 | Float→integer out of range | **undefined behaviour**, citing 6.3.1.4p1 (PROFILE.md). So the dialect does **not** claim Annex F (F.1) conformance: `__STDC_IEC_559__` must not be predefined (profile change P1 and request R5b, section 3) |
 | F9 | NaNs | payloads are chosen at the producing operation within `Permitted`, and are preserved bit for bit by every copy, load, store, `memcpy`, cast to the same type, `-x`, `fabs` and the ABI |
@@ -180,7 +180,7 @@ binary64 one, each rounded once to its type (5.2.4.2.2p9). The frontend
 makes every usual arithmetic conversion explicit (`conv .usualArith`), so
 the semantics never widens on its own. `float_t` and `double_t` are
 `float` and `double`. Method 0 removes the excess-precision case
-(5.2.4.2.2p9); a return expression of another type is still converted
+(5.2.4.2.2p9, F.6); a return expression of another type is still converted
 (6.8.6.4p3: `return 1.0;` in a `float` function).
 
 **Contraction (F5).** `FP_CONTRACT` off: `a * b + c` is two roundings.
@@ -194,8 +194,8 @@ it is conforming: an implementation may always decline to contract.
   (`lean-hardware-float` *Available*: "The default environment is used").
 - `#pragma STDC FENV_ACCESS` is not supported (PROFILE.md).
   - C17 7.6.1p2 makes it undefined to test flags or to run under
-    non-default modes while the pragma is off. So status flags are not
-    observable to the unit.
+    non-default modes while the pragma is off. So the unit does not test
+    status flags.
   - The frontend flags some floating operations in the scope of
     `FENV_ACCESS ON` (`ExprNode.fenvAccess`: for example arithmetic and
     comparisons; not `-x`, `fabs` or a static initialiser). With floats, the intake
@@ -291,7 +291,7 @@ it is conforming: an implementation may always decline to contract.
       calls that test flags or set a mode it cites 7.6.1p2. For the
       rest (`fesetround` with an argument that is not a rounding
       direction macro, `fetestexcept(0)`, and `fegetenv` and
-      `fegetexceptflag` saving a representation that is never read) it
+      `fegetexceptflag` saving flags that are never tested) it
       is an **explicit
       restriction of the supported source domain**, listed in
       `docs/C-SEMANTICS.md`, *Restrictions*, as PLAN.md (*Undefined
@@ -701,7 +701,7 @@ an exact and therefore valid upper bound).
 - `Saved` is unchanged, since no `%xmm` register is callee-saved;
 - **the arity bound is per bank, everywhere** (planned; landed only for
   the lifting and boundary, status below). When this was written,
-  four places bounded the *total* argument count by six: `Open.extOf` drops external
+  these bounded the *total* argument count by six: `Open.extOf` drops external
   signatures with more than six arguments, `OStep.extCall` and
   `OStep.callIn` require `sig.args.length ≤ 6`, and `Boundary.arity`/
   `entryArity` assume it of the image. An eight-`double` call fits the
@@ -712,8 +712,8 @@ an exact and therefore valid upper bound).
   (`LinkError.arity`), so `ImageCheck.checkFile`, on the normal
   delivery path, would reject a call to a GCC callee with eight
   `double` parameters after emission succeeded. The plan (landed for
-  the lifting and boundary only; status below): all seven uses (the
-  five above, `foreignOf`'s arity and the link check) are replaced by
+  the lifting and boundary only; status below): these uses, `foreignOf`'s
+  arity and the link check are replaced by
   one predicate, `AbiSig.fitsRegs sig := (int
   slots ≤ 6) ∧ (SSE slots ≤ 8) ∧ every slot, arguments and return,
   is `AbiSlot.ok` (an INTEGER slot of at most 64 bits, an SSE one of
@@ -1668,17 +1668,16 @@ features `+float` and `+double`, and a bump of `GENERATOR_VERSION`.
   These are not instrumented: they print or hash values on standard
   output, with no producer tags. A single gcc or interpreter run cannot
   show that their output is unique, so they need their own oracle. A run
-  of the frontend interpreter shows it when **no free producer executes
+  of the frontend interpreter shows that its floating results were forced
+  when **no free producer executes
   in that run** (no producer with more than one permitted result, as
   defined above), **nor
   in its static initialisers**: the startup bytes of `static double x =
   0.0/0.0;` are the frontend's choice, and GCC folds it independently
   (section 13), so a run-time flag alone would not make them unique. Then,
   for the interpreter's evaluation order, every floating choice along
-  the run was forced, so every permitted execution in that order
-  produces the same output up to library choices such as how `printf`
-  writes a NaN, and the interpreter's all-orders exploration covers the
-  orders. The pinned interpreter reports this (`floating: forced` or
+  the run was forced, and the interpreter's all-orders exploration covers
+  the orders. The pinned interpreter reports this (`floating: forced` or
   `floating: free`; R8), conservatively (an exact `-x` of a signalling
   NaN counts as free), as one status for the whole exploration; it is
   enough only for a complete exploration with supported results, and

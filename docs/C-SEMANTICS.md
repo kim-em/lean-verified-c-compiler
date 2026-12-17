@@ -6165,14 +6165,13 @@ where C17 7.17.7.5p3 with 6.5.6 has the element size,
 address is exposed, and the result designates an object only as an
 integer-to-pointer conversion of it does (TS 6010; `rmw_ptr_address`).
 An indeterminate old value has no conversion, so no step (`rmw_indet_ub`).
-For a floating read-modify-write of the slice whose nonvolatile atomic
-load succeeds (`atomicAccessNV`; a volatile one is stuck, *Volatile*),
-if a result the floating operation permits (`FltArith`; several for a
-NaN operand, F.3) has no conversion back to an integer object other
-than a `_Bool` (a truncated value out of range, 6.3.1.4p1; a NaN or an
-infinity, 4p2), the operation is undefined, even where another result
-has a step
-(`AtomicUBSome.farithBack`, `Step.atomicUBSome`; `rmw_snan_ub`), as
+A floating read-modify-write of the slice on a nonvolatile object (a
+volatile one is stuck, *Volatile*) has an undefined branch, beside any
+normal step, if a result the floating operation permits for the loaded
+value (`FltArith`; several for a NaN operand, F.3) has no conversion
+back to an integer object other than a `_Bool` (a truncated value out of
+range, 6.3.1.4p1; a NaN or an infinity, 4p2); the premises are
+`AtomicUBSome.farithBack`'s and `Step.atomicUBSome`'s (`rmw_snan_ub`), as
 `RedUB.fcompoundBack` has it for the non-atomic operator; the result of
 the operation is not angelic.
 The value is the old value for the fetch-then-operate forms and postfix

@@ -1223,10 +1223,9 @@ its boundary assumes of the other code in the process:
     the pragma and treats it as off). The
     intake refuses every pragma in a function body (`slice.pragma`) and,
     with the floats flag, every file-scope `FENV_ACCESS` pragma
-    (`slice.fenv`), so flag information reaches such a unit only through
-    a foreign call's return value or memory effect (`fetestexcept`;
-    `fegetexceptflag` stores them), an external call in the source model
-    whose results and effects may not depend on the
+    (`slice.fenv`), so such a unit does not test the flags itself.
+    Foreign code may (`fetestexcept`; `fegetexceptflag` stores them), an
+    external call in the source model whose results and effects may not depend on the
     flags as compiled code left them, by this premise: an execution where it does is outside what
     the theorems cover (a restriction of the model, as for a foreign
     component whose behaviour depends on flags the unit raised).
