@@ -220,6 +220,8 @@ structure Opt.Pass where
   pre    : ∀ g, Opt.Pre g → Opt.Pre (unit g)
   /-- Emission's checks read only references the input already had. -/
   refs   : ∀ g, Opt.Refs (unit g) ⊆ Opt.Refs g
+  /-- The checked link still sees every foreign reference. -/
+  imports : ∀ g, Opt.Foreign g ⊆ Opt.Foreign (unit g)
   /-- Whether `correct` may assume SSA of the non-floating temporaries. -/
   needsSsa : Bool
   /-- The new link of the chain, for every mixture of levels. -/
@@ -279,7 +281,22 @@ an indirect one through an existing temporary, that its input did not
 make. A pass's output refers to
 nothing its input did not (`refs`), so every body-dependent fact that
 emission's totality takes of the selected unit carries over through
-lemmas about `Refs` *(to prove, PR 1)*. The one planned exception is inlining (M9): the
+lemmas about `Refs` *(to prove, PR 1)*.
+
+**Imports are kept.** The reverse inclusion matters too, for foreign
+symbols. The linked-image check requires each foreign function the
+source names (`CUnit.foreignOf`), and GNU `ld` makes no PLT entry for a
+symbol the object does not use, so a pass that deleted the last call to
+a shared-library function (SCCP removing `if (0) putchar(65)`) could
+turn an accepted link into a `foreignMissing` failure. So every pass
+keeps at least one reference to every foreign symbol its input refers to
+(`imports`, over `Opt.Foreign g`, the foreign symbols the bodies
+reference). A pass that would remove the last one keeps that block or
+instruction instead (M5 then folds the branch but keeps the unreachable
+block). If the checked-link contract later accepts a declared but unused
+import, this obligation is relaxed with it.
+
+The one planned exception is inlining (M9): the
 caller's body then names the callee's slots, renamed into fresh slots of
 the caller, and the callee's own direct callees. For it `refs` is stated
 modulo the function: every new slot reference is to a slot of the
@@ -910,7 +927,8 @@ executable; and that each folding is justified. An indeterminate value
 (`.undef`) is never folded to a constant. An operation that is undefined
 on constants (signed overflow, a division by zero) is left unfolded.
 Folding a branch and dropping blocks that no executable edge reaches
-changes the graph but no path's `alloc` and `free`, so the slot
+(except a block holding the last reference to a foreign symbol, which is
+kept, section 2.1) changes the graph but no path's `alloc` and `free`, so the slot
 discipline holds. This replaces the milestone-2 spike's toy constant
 propagation (`Spike/ConstProp.lean`, COMPILER-ARCH.md section 5).
 

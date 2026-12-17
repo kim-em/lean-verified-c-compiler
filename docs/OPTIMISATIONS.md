@@ -73,4 +73,4 @@ start-up, then frontend, `compileUnit` and assembler at 2.0–2.7× `gcc -O1
 | B6 | Caller-saved registers for values not live across calls, rematerialisation, live-range splitting | allocator, emission | 12 | planned | medium: fewer spills and saves | — | none |
 | M8 | Dead store elimination of stores overwritten before anything can observe them | `Cfg` pass | 13 | planned | small, after M3 | — | no store is removed across an atomic operation, fence or call, unless a proof shows no other thread or its contracts can observe the bytes |
 | M9 | Inlining of functions known to bind locally, with a size model | `Cfg` pass | 14 | planned | low on the micro suite; medium on real code | — | re-proof of the inlined body under the C11-fragment model |
-| B7 | Tail calls | `Mx`, emission | 15 | planned | low | — | none |
+| B7 | Tail calls | `Mx`, emission | 15 | planned | low | — | open: reusing the frame changes stack addresses a callee can publish to another thread; disabled in the concurrent pipeline until the relation is proved to survive that |
