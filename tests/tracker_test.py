@@ -503,6 +503,13 @@ try:
           and '<span class="tag bg-warning">none</span>' in wrow_["strings"]
           and '<span class="tag bg-warning">none</span>' in wrow_["vla"]
           and "Flagged, the only blocker of no program" in widx_)
+    # Warning mode (exit 3) still writes every page: the workflow goes on
+    # to publish them.
+    widx2_ = open(os.path.join(wout_ + "2", "index.html"), encoding="utf-8").read()
+    check("generate --check-witnesses: exit 3 still writes the flagged index and its linked program pages",
+          wrc2_ == 3 and widx2_ == widx_ and "Flagged, the only blocker of no program" in widx2_
+          and all(os.path.isfile(os.path.join(wout_ + "2", "p", n + ".html")) for n in ("w-fn", "w-two", "w-three"))
+          and all(os.path.isfile(os.path.join(wout_ + "2", h)) for h in re.findall(r'href="(p/[a-z-]+\.html)"', widx2_)))
     check("generate: only the unblockers that block some program are listed, in order",
           re.findall(r'<tr id="u-([a-z0-9-]+)">', widx_)
           == sorted(["functions", "strings", "vla"], key=lambda u: gen.ub_order(wubs_, u)))
@@ -1142,6 +1149,23 @@ try:
     check("collect: a generation step that exits 0 without writing a declared source leaves the program not collected",
           rcn_ == 0 and cn_["programs"][0]["missing"] == ["generated inputs (gen-none.sh did not write gen.c)"]
           and cn_["programs"][0]["results"] == {} and work not in json.dumps(cn_))
+    # A row with no translation unit (a misspelt `srcs`) is a configuration
+    # error, not a row that compiles.
+    with open(gprog_, "w") as f:
+        f.write('[[program]]\nname = "nosrc"\ntitle = "No sources"\nkind = "software"\nrecord = "repo"\n'
+                'root = "scripts/tracker/classics"\nsrc = ["typo.c"]\n')
+    try:
+        os.chdir(work)
+        collect.main(["--lean-cc", "bin/lean-cc", "--gcc", "bin/gcc", "--clang", "none", "--levels=-O1",
+                      "--programs", gprog_, "--out", "nosrc.json"])
+        nosrc_ = None
+    except SystemExit as e:
+        nosrc_ = str(e)
+    finally:
+        os.chdir(cwd)
+    check("collect: a row with no translation unit is refused as a configuration error",
+          nosrc_ is not None and "nosrc: no translation unit" in nosrc_
+          and not os.path.exists(os.path.join(work, "nosrc.json")))
     # The page says a generation step failed, not that inputs were not fetched.
     gen.main(["--results", os.path.join(work, "cb.json"), "--out", os.path.join(work, "site-cb")])
     pcb_ = open(os.path.join(work, "site-cb", "p", "gentest.html"), encoding="utf-8").read()
@@ -2122,15 +2146,19 @@ with open(os.path.join(ROOT, "tests", "MANIFEST"), encoding="utf-8") as f:
 lurls_ = re.findall(r"https://raw\.githubusercontent\.com/leanprover/lean4/([0-9a-f]{40})/", lrec_)
 check("packages: the Lean benchmark sources are pinned at lean-toolchain's tag, every fetch at that commit",
       lsha_ is not None and lsha_.group(2) == ltag_ and lurls_ and all(u_ == lsha_.group(1) for u_ in lurls_))
-# emit.sh runs `lean +TOOLCHAIN` and stops, writing no C, when its
-# githash is not the record's commit (a stand-in lean on PATH answers
-# with another commit; with the right one it gets as far as compiling).
+# emit.sh runs lean through `elan run TOOLCHAIN lean` and stops, writing
+# no C, when its githash is not the record's commit. A stand-in elan on
+# PATH answers with another commit, then the right one (and gets as far as
+# compiling); a decoy `lean`, ahead of it on PATH, must never run.
 lfake_ = tempfile.mkdtemp(prefix="vcc-tracker-lean-")
+with open(os.path.join(lfake_, "lean"), "w") as f:
+    f.write('#!/bin/sh\necho decoy >> "' + lfake_ + '/calls"\nexit 7\n')
+os.chmod(os.path.join(lfake_, "lean"), 0o755)
 for lh_, ltag2_ in (("0" * 40, "wrong"), (lsha_.group(1) if lsha_ else "", "right")):
-    with open(os.path.join(lfake_, "lean"), "w") as f:
+    with open(os.path.join(lfake_, "elan"), "w") as f:
         f.write('#!/bin/sh\necho "$*${LEAN_PATH+ LEAN_PATH=set}" >> "' + lfake_ + '/calls"\n'
-                'case "$2" in --githash) echo ' + lh_ + ';; *) exit 9;; esac\n')
-    os.chmod(os.path.join(lfake_, "lean"), 0o755)
+                'case "$4" in --githash) echo ' + lh_ + ';; *) exit 9;; esac\n')
+    os.chmod(os.path.join(lfake_, "elan"), 0o755)
     lgen_ = tempfile.mkdtemp(dir=lfake_)
     lp_ = subprocess.run(["bash", os.path.join(ROOT, "scripts", "tracker", "packages", "lean", "emit.sh"),
                           lfake_, lgen_, "binarytrees"], cwd=ROOT, capture_output=True, text=True,
@@ -2138,15 +2166,16 @@ for lh_, ltag2_ in (("0" * 40, "wrong"), (lsha_.group(1) if lsha_ else "", "righ
                                   LEAN_PATH=os.path.join(lfake_, "shadow")))
     lcalls_ = open(os.path.join(lfake_, "calls")).read().splitlines()
     os.remove(os.path.join(lfake_, "calls"))
+    lrun_ = "run leanprover/lean4:" + ltag_ + " lean "
     if ltag2_ == "wrong":
         check("packages: emit.sh refuses a lean whose githash is not the record's commit, writing no C",
               lp_.returncode == 2 and "not the [lean4-compile-bench] record's" in lp_.stderr
-              and os.listdir(lgen_) == [] and lcalls_ == ["+leanprover/lean4:" + ltag_ + " --githash"])
+              and os.listdir(lgen_) == [] and lcalls_ == [lrun_ + "--githash"])
     else:
-        check("packages: emit.sh selects lean-toolchain's toolchain explicitly, with no LEAN_PATH, for every lean call",
+        check("packages: emit.sh runs lean-toolchain's lean through elan run, with no LEAN_PATH, never PATH's lean",
               lp_.returncode == 9 and len(lcalls_) == 2
-              and all(c_.startswith("+leanprover/lean4:" + ltag_ + " ") for c_ in lcalls_)
-              and not any("LEAN_PATH=set" in c_ for c_ in lcalls_))
+              and all(c_.startswith(lrun_) for c_ in lcalls_)
+              and not any("LEAN_PATH=set" in c_ or c_ == "decoy" for c_ in lcalls_))
 shutil.rmtree(lfake_, ignore_errors=True)
 # (4) fetched only by the tracker workflow: not by the gate, CI, the
 # nightly job or tests/run.sh.

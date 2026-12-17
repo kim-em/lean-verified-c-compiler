@@ -698,6 +698,10 @@ class Program:
                          [os.path.join(root, i) for i in spec.get("incs", [])])
             self.gen = list(spec.get("gen", []))
             self.gen_srcs = list(spec.get("gen_srcs", []))
+            # A row with no unit (a missing or misspelt `srcs`) would
+            # compile nothing and still count as compiling.
+            if not self.srcs and not (self.gen and self.gen_srcs):
+                raise SystemExit(f"collect: {self.name}: no translation unit (srcs, repo_srcs or gen_srcs)")
             self.defs = list(spec.get("defs", []))
             self.flags_str = False
             self.libs = list(spec.get("libs", []))

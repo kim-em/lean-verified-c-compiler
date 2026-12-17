@@ -170,8 +170,9 @@ static void test_list_sort(void)
 /* lib/crc32.c steps a u32 pointer through its input and forms one a word
  * before its first aligned word (`--b` before `*++b`). So that this
  * arithmetic stays inside an array of u32 (C17 6.5.6p8), every buffer
- * passed to it is a byte view of a u32 array, starting GUARD bytes (two
- * words) in. */
+ * passed to it is a byte view of a whole u32 array (its address, `&a`,
+ * not its first element's, so the byte offsets stay within the object,
+ * C17 6.3.2.3p7), starting GUARD bytes (two words) in. */
 enum { GUARD = 8 };
 #define WORDS(bytes) ((GUARD + (bytes) + 3) / 4)
 
@@ -180,8 +181,8 @@ static void test_crc32(void)
 	enum { LEN = 10007 };
 	static u32 buf_words[WORDS(LEN)];
 	static u32 check_words[WORDS(9)];
-	unsigned char *buf = (unsigned char *)buf_words + GUARD;
-	unsigned char *check = (unsigned char *)check_words + GUARD;
+	unsigned char *buf = (unsigned char *)(void *)&buf_words + GUARD;
+	unsigned char *check = (unsigned char *)(void *)&check_words + GUARD;
 	u32 le, c, be;
 	size_t i;
 
@@ -213,7 +214,7 @@ static void test_inflate(void)
 {
 	enum { OUT_LEN = INFLATED_LEN + 16 };
 	static u32 out_words[WORDS(OUT_LEN)]; /* OUT goes to crc32_le */
-	unsigned char *out = (unsigned char *)out_words + GUARD;
+	unsigned char *out = (unsigned char *)(void *)&out_words + GUARD;
 	static unsigned char chunked[INFLATED_LEN + 64];
 	z_stream strm;
 	size_t got = 0;
