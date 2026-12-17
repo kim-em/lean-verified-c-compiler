@@ -165,43 +165,26 @@ directory? -/
 def relativeSearchPath (v : String) : Bool :=
   (CFrontend.ExternalCpp.splitSearchPath v).any (!·.startsWith "/")
 
-/-- The base directory of the frontend's own headers as the environment
-spells it, as `CFrontend.Headers.directory` builds it: `XDG_CACHE_HOME`
-if set and not empty, else `HOME`'s `.cache`, else empty (the frontend
-then cannot write its headers). The headers' paths, spelled from it, are
-the `__FILE__` of a bundled header, so the record keeps it
-(`UnitRecord.Record.cacheBase`) and the replay sets it again. -/
-def headersBase : IO String := do
-  let nonEmpty (v : Option String) := v.bind fun d => if d.isEmpty then none else some d
-  match nonEmpty (← IO.getEnv "XDG_CACHE_HOME"), nonEmpty (← IO.getEnv "HOME") with
-  | some c, _ => return c
-  | none, some h => return (System.FilePath.mk h / ".cache").toString
-  | none, none => return ""
-
 /-- The record of the unit compiled from `path` (as given) with the driver
 options `o`, tag `tag` and printed assembly `asm` (`UnitRecord`): the
 frontend options are those `frontendOptions` reads (`-std=`, `-w`, the
 preprocessor arguments, and the PIE level, `Options.pieLevel`, as the
 flags and the host's default resolved it; #187's first review). The working directory is recorded only when
 a path the compile reads against it is relative: the source's, one of
-the options' (`relativeIn`), a directory of an include-path variable
+the options' (`relativeIn`), or a directory of an include-path variable
 (`includePathVars`, `relativeSearchPath`; PR 61's second review),
-whose values the record keeps for the replay (PR 61's third review), or
-the base directory of the frontend's own headers (`headersBase`, which
-the record keeps too);
+whose values the record keeps for the replay (PR 61's third review);
 otherwise it is `/`, so that the output does not depend on the
 directory it is compiled in. -/
 def recordOf (path : String) (o : Options) (tag asm : String) : IO UnitRecord.Record := do
   let cpath := (← IO.getEnv "CPATH").getD ""
   let cIncludePath := (← IO.getEnv "C_INCLUDE_PATH").getD ""
-  let cacheBase ← headersBase
-  let envRelative := relativeSearchPath cpath || relativeSearchPath cIncludePath ||
-    (!cacheBase.isEmpty && !cacheBase.startsWith "/")
+  let envRelative := relativeSearchPath cpath || relativeSearchPath cIncludePath
   let cwd ← if !path.startsWith "/" || relativeIn o.cppArgs.toList || envRelative then
       (·.toString) <$> IO.currentDir else pure "/"
   pure { path, canonical := ← canonical path, cwd, tag,
          hash := UnitRecord.hex16 (UnitRecord.fnv1a64 asm), std := o.std.getD "",
-         noWarnings := o.cppFlags.contains "-w", pie := o.pieLevel, cppArgs := o.cppArgs.toList, cpath, cIncludePath, cacheBase }
+         noWarnings := o.cppFlags.contains "-w", pie := o.pieLevel, cppArgs := o.cppArgs.toList, cpath, cIncludePath }
 
 /-- A path of a record, read against the record's working directory. -/
 def underCwd (cwd p : String) : String := if p.startsWith "/" then p else cwd ++ "/" ++ p
@@ -266,15 +249,19 @@ def cwdId : IO (Option String) := do
   return if out.exitCode == 0 && !id.isEmpty then some id else none
 
 /-- The variables naming directories of the caller's that the replay's
-frontend reads, and that the output does not spell: the time zone
-database (`TZDIR`, which the built-in preprocessor's local time reads
-when `SOURCE_DATE_EPOCH` is unset; `TZ`'s relative names are looked up in
-it and the system's zoneinfo directories, not in the working directory).
-The base directory of the frontend's own headers is not one: its
-spelling is the bundled headers' `__FILE__`, so the replay sets
-`XDG_CACHE_HOME` to the recorded one (`Record.cacheBase`), a relative one
-read in the recorded directory, as at the compile. -/
-def callerDirVars : List String := ["TZDIR"]
+frontend reads: where it writes its own headers
+(`CFrontend.Headers.directory`: `XDG_CACHE_HOME`, else `HOME`; the
+caller's, not the compile's, which the record does not keep: the
+directory holds only the frontend's bundled headers, none of which
+spells `__FILE__` or another name of its own path, so where they are
+never reaches the output; the frontend rewrites a bundled header whose
+text differs on every run, `Headers.materialiseIn`, and that no other
+file is there is a trust point, docs/TRUST.md) and the
+time zone database (`TZDIR`, which the built-in preprocessor's local time
+reads when `SOURCE_DATE_EPOCH` is unset; `TZ`'s relative names are looked
+up in it and the system's zoneinfo directories, not in the working
+directory). -/
+def callerDirVars : List String := ["XDG_CACHE_HOME", "HOME", "TZDIR"]
 
 /-- Run `act` in the record `r`'s working directory, and return to the
 driver's afterwards, or say why that directory cannot be entered or the
@@ -285,12 +272,9 @@ against the process's working directory, and the frontend's options have
 none, so the replay runs in the recorded one: the paths are read as
 spelled, as at the compile, and `__FILE__` is spelled as given.
 
-What is the caller's stays the caller's: a relative `TZDIR`
-(`callerDirVars`) is read against the driver's directory for the
-replay, and set back afterwards; `XDG_CACHE_HOME` is the compile's
-headers base (`Record.cacheBase`, when not empty; a relative one read in
-the recorded directory, as at the compile) and is set back afterwards
-too; and the directory
+What is the caller's stays the caller's: a relative `XDG_CACHE_HOME`,
+`HOME` or `TZDIR` (`callerDirVars`) is read against the driver's
+directory for the replay, and set back afterwards; and the directory
 returned to must be the one left (its device and inode, `cwdId`). If it
 is not, or cannot be returned to, lean-cc stops at once (exit status 1,
 `IO.Process.exit`, so that no `finally` of the caller's writes a relative
@@ -301,7 +285,7 @@ def withRecordedCwd {α : Type} (r : UnitRecord.Record) (act : IO (Except String
     IO (Except String α) := do
   let saved ← IO.currentDir
   let some id ← cwdId | return .error s!"the driver's working directory {saved} cannot be identified"
-  let vars ← (callerDirVars ++ ["XDG_CACHE_HOME"]).mapM fun v => return (v, ← IO.getEnv v)
+  let vars ← callerDirVars.mapM fun v => return (v, ← IO.getEnv v)
   let set (v : String) (val : Option String) : IO Unit :=
     match val with
     | some x => Std.Async.System.setEnvVar v x
@@ -313,10 +297,8 @@ def withRecordedCwd {α : Type} (r : UnitRecord.Record) (act : IO (Except String
   -- directory is returned to whatever happens.
   let enter : IO (Except String α) := do
     for (v, val) in vars do
-      if callerDirVars.contains v then
-        if let some x := val then
-          if !x.isEmpty && !x.startsWith "/" then set v (some (saved / x).toString)
-    if !r.cacheBase.isEmpty then set "XDG_CACHE_HOME" (some r.cacheBase)
+      if let some x := val then
+        if !x.isEmpty && !x.startsWith "/" then set v (some (saved / x).toString)
     act
   let res ← enter.toBaseIO
   let leave : IO Unit := do for (v, val) in vars do set v val
@@ -336,7 +318,7 @@ def withRecordedCwd {α : Type} (r : UnitRecord.Record) (act : IO (Except String
   if back != some id then
     return ← stop s!"the driver's working directory {saved} was replaced during the replay"
   if let .error e := reset then
-    return ← stop s!"the caller's {", ".intercalate (callerDirVars ++ ["XDG_CACHE_HOME"])} cannot be set back: {e}"
+    return ← stop s!"the caller's {", ".intercalate callerDirVars} cannot be set back: {e}"
   match res with
   | .ok x => return x
   | .error e => throw e

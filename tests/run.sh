@@ -888,31 +888,26 @@ mkdir -p "$sl/third"
 (cd "$sl" && "$cc" -fvcc-require-image-check a.o b.o -o app-rel) 2>"$out/stage.err" \
   && { "$sl/app-rel" > /dev/null; [ $? = "$exp_rc" ]; } \
   && (cd "$sl/third" && "$cc" --check-image=../app-rel) 2>>"$out/stage.err" \
+  && rm -rf "$sl/third/xdg" "$sl/src/xdg" \
+  && (cd "$sl/third" && XDG_CACHE_HOME=xdg "$cc" --check-image=../app-rel) 2>>"$out/stage.err" \
+  && [ -d "$sl/third/xdg/cfrontend" ] && [ ! -e "$sl/src/xdg" ] \
   && mkdir -p "$sl/third/tz/Vcc" && cp /usr/share/zoneinfo/UTC "$sl/third/tz/Vcc/Zone" \
   && (cd "$sl/third" && env -u SOURCE_DATE_EPOCH TZDIR=tz TZ=Vcc/Zone "$cc" --check-image=../app-rel) 2>>"$out/stage.err" \
-  && pass "separate link: a link with a relative -o, and --check-image of it from a third directory by a relative path (a relative TZDIR is the caller's)" \
+  && pass "separate link: a link with a relative -o, and --check-image of it from a third directory by a relative path (a relative XDG_CACHE_HOME or TZDIR is the caller's)" \
   || fail "separate link: relative -o and --check-image from a third directory: $(head -3 "$out/stage.err")"
-#     The base directory of the frontend's own headers (XDG_CACHE_HOME;
-#     their paths are their __FILE__) is the compile's, recorded: a
-#     relative one, with an absolute source path, makes the compile record
-#     its directory, and the replay from another directory, without
-#     XDG_CACHE_HOME, reads it there, so a bundled header that spells its
-#     __FILE__ checks; and a unit compiled with the default (absolute)
-#     base checks from a directory whose XDG_CACHE_HOME is relative,
-#     without writing a cache there.
-mkdir -p "$sl/xdgu/third"
-if (cd "$sl/xdgu" && printf 'int main(void) { return 0; }\n' > seed.c && XDG_CACHE_HOME=xdg "$cc" -fsyntax-only seed.c) 2>"$out/stage.err" \
-   && xd=$(ls -d "$sl/xdgu/xdg/cfrontend/"*/ | head -1) && [ -d "$xd" ] \
-   && printf 'enum { FILELEN = sizeof __FILE__ };\n' > "$xd/site-length.h" \
-   && printf '#include <site-length.h>\nint main(void) { return FILELEN; }\n' > "$sl/xdgu/main.c" \
-   && (cd "$sl/xdgu" && XDG_CACHE_HOME=xdg "$cc" -c "$sl/xdgu/main.c" -o "$sl/xdgu/m.o") 2>>"$out/stage.err" \
-   && (cd "$sl/xdgu/third" && env -u XDG_CACHE_HOME "$cc" -fvcc-require-image-check ../m.o -o m) 2>>"$out/stage.err" \
-   && rel="${xd#"$sl/xdgu/"}site-length.h" && { "$sl/xdgu/third/m"; [ $? = $(( ${#rel} + 1 )) ]; } \
-   && cp "$fx/a.c" "$fx/b.c" "$sl/xdgu/" && "$cc" -c "$sl/xdgu/a.c" -o "$sl/xdgu/pa.o" && "$cc" -c "$sl/xdgu/b.c" -o "$sl/xdgu/pb.o" \
-   && (cd "$sl/xdgu/third" && XDG_CACHE_HOME=cache "$cc" -fvcc-require-image-check ../pa.o ../pb.o -o p) 2>>"$out/stage.err" \
-   && [ ! -e "$sl/xdgu/third/cache" ]; then
-  pass "separate link: the replay reads the compile's headers base (a relative one in the recorded directory), whatever the link's XDG_CACHE_HOME"
-else fail "separate link: the recorded headers base: $(head -3 "$out/stage.err")"; fi
+#     A recorded directory that is gone: the replay cannot enter it and
+#     refuses the link, publishing nothing (an absolute source with a
+#     relative -I records the directory; the source and object stay).
+mkdir -p "$sl/gone/src/inc" "$sl/gone/keep"
+printf '/* empty */\n' > "$sl/gone/src/inc/h.h"
+{ echo '#include "h.h"'; cat "$fx/a.c"; } > "$sl/gone/keep/a.c"
+rm -f "$sl/gone/app"
+if (cd "$sl/gone/src" && "$cc" -c -Iinc "$sl/gone/keep/a.c" -o "$sl/gone/a.o") 2>"$out/stage.err" \
+   && rm -rf "$sl/gone/src" \
+   && ! "$cc" -fvcc-require-image-check "$sl/gone/a.o" "$sl/b.o" -o "$sl/gone/app" 2>"$out/stage.err" \
+   && has "its working directory $sl/gone/src cannot be entered" < "$out/stage.err" && [ ! -e "$sl/gone/app" ]; then
+  pass "separate link: a recorded directory that is gone is refused (cannot be entered), and nothing is published"
+else fail "separate link: a gone recorded directory: $(head -3 "$out/stage.err")"; fi
 #     The caller's directory replaced at its path during the replay (by a
 #     gcc that the replay's preprocessor script runs in the recorded
 #     directory): lean-cc stops at once, writing neither the output nor a
@@ -1109,7 +1104,7 @@ timeout 30 "$cc" "$sl/big.s" -o "$sl/app-big" 2>"$out/stage.err" && "$sl/app-big
 python3 -I - "$sl" > "$sl/evil.s" <<'PY'
 import sys
 sl = sys.argv[1]
-fs = ["vcc-unit-4", "evil.c", sl + "/src/evil.c", sl + "/src", "evil_1", "0" * 16, "", "", "0", "", "", "", "2", "-o", sl + "/evil.dep"]
+fs = ["vcc-unit-3", "evil.c", sl + "/src/evil.c", sl + "/src", "evil_1", "0" * 16, "", "", "0", "", "", "2", "-o", sl + "/evil.dep"]
 d = "".join(f + "\0" for f in fs).encode()
 print('\t.section .note.vcc.unit,"",@note\n\t.balign 4\n\t.long 4\n\t.long %d\n\t.long 1\n\t.byte 86, 67, 67, 0' % len(d))
 for i in range(0, len(d), 16):

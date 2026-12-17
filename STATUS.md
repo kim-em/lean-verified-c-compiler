@@ -58,7 +58,7 @@ waiting for the language slices.
   linked-image check (`--check-image`). Two tool defaults wait for later
   milestones and are worked around, after checking that the default
   fails as an expected rejection: Autoconf's cross-compilation check
-  (`FILE *`, the structs slice: configured as a cross build) and Meson's
+  (its string literals, the strings slice: configured as a cross build) and Meson's
   `-fPIC` for static libraries and `-g` (milestones 6 and 11:
   `-Db_staticpic=false -Ddebug=false`). The pinned real projects (expat,
   Autoconf; zlib, CMake; inih, Meson; tests/MANIFEST) build with gcc and

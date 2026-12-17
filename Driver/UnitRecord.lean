@@ -47,7 +47,7 @@ def owner : String := "VCC"
 def noteType : Nat := 1
 
 /-- The first field of a record: its format. -/
-def version : String := "vcc-unit-4"
+def version : String := "vcc-unit-3"
 
 /-- How a unit was compiled (the `--c-unit` data of the unit). -/
 structure Record where
@@ -77,12 +77,6 @@ structure Record where
   replay (`CUnit.includePathVars`; PR 61's third review). -/
   cpath : String := ""
   cIncludePath : String := ""
-  /-- The base directory of the frontend's own headers at the compile, as
-  the environment spelled it (`CUnit.headersBase`: `XDG_CACHE_HOME`, or
-  `HOME`'s `.cache`; empty when neither was set): the headers' paths,
-  their `__FILE__`, are spelled from it, so the replay sets it again
-  (`CUnit.withRecordedCwd`), whatever the link's environment has. -/
-  cacheBase : String
   deriving Repr, BEq, Inhabited
 
 /-- FNV-1a, 64 bits, of the UTF-8 bytes of `s` (a diagnostic hash, not a
@@ -99,7 +93,7 @@ def hex16 (n : UInt64) : String :=
 field contains one: they are paths and command-line words). -/
 def Record.encode (r : Record) : String :=
   String.join (([version, r.path, r.canonical, r.cwd, r.tag, r.hash, r.std, if r.noWarnings then "w" else "",
-    toString r.pie, r.cpath, r.cIncludePath, r.cacheBase, toString r.cppArgs.length] ++ r.cppArgs).map (· ++ "\x00"))
+    toString r.pie, r.cpath, r.cIncludePath, toString r.cppArgs.length] ++ r.cppArgs).map (· ++ "\x00"))
 
 /-- A descriptor read back (`Record.encode`), or why it is not one. -/
 def decode (s : String) : Except String Record := do
@@ -113,7 +107,7 @@ def decode (s : String) : Except String Record := do
     if v != version then
       throw s!"a unit record of format '{v}', not this lean-cc's '{version}' (rebuild the objects and archives an older lean-cc compiled)"
   match fs with
-  | _ :: path :: canonical :: cwd :: tag :: hash :: std :: w :: pie :: cpath :: cIncludePath :: cacheBase :: n :: args =>
+  | _ :: path :: canonical :: cwd :: tag :: hash :: std :: w :: pie :: cpath :: cIncludePath :: n :: args =>
     let some k := n.toNat? | throw "a unit record whose argument count is not a number"
     if k != args.length then throw "a unit record whose argument count does not match"
     if w != "" && w != "w" then throw "a unit record with an unknown -w field"
@@ -126,7 +120,7 @@ def decode (s : String) : Except String Record := do
     -- preprocessor script enters it again, so a relative one would name
     -- two directories.
     unless cwd.startsWith "/" do throw "a unit record whose working directory is not absolute"
-    pure { path, canonical, cwd, tag, hash, std, noWarnings := w == "w", pie, cppArgs := args, cpath, cIncludePath, cacheBase }
+    pure { path, canonical, cwd, tag, hash, std, noWarnings := w == "w", pie, cppArgs := args, cpath, cIncludePath }
   | _ => throw "a unit record with too few fields"
 
 /-- The bytes of `s`, as `as` source (`.byte`, 16 to a line). -/
