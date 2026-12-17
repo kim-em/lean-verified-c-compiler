@@ -36,7 +36,9 @@ int main(void)
 {
 	/* Zeros, halves and near-halves, the edges of the 2^52 range where
 	 * every double is an integer, the smallest subnormal, the largest
-	 * finite value and the infinities, each with both signs. */
+	 * finite value, the infinities and a quiet NaN, each with both
+	 * signs. rint is checked in the default floating-point environment
+	 * (round to nearest): the driver never changes the rounding mode. */
 	static const unsigned long long special[] = {
 		0x0000000000000000ULL, /* +0 */
 		0x0000000000000001ULL, /* smallest subnormal */
@@ -51,6 +53,7 @@ int main(void)
 		0x4330000000000001ULL, /* 2^52 + 1 */
 		0x7fefffffffffffffULL, /* largest finite */
 		0x7ff0000000000000ULL, /* infinity */
+		0x7ff8000000000000ULL, /* a quiet NaN */
 	};
 	static const double plain[] = { 0.1, 0.7, 2.25, 3.5, 7.75, 1e10 + 0.5, 123456.789, 4503599627370495.5 };
 	const size_t ns = sizeof special / sizeof special[0], np = sizeof plain / sizeof plain[0];
@@ -68,9 +71,13 @@ int main(void)
 			       bits(__rint(x)), bits(__fabs(x)));
 		}
 	}
-	/* copysign: the magnitude of the first, the sign of the second. */
-	for (i = 0; i < np; i++)
-		printf("copysign %016llx %016llx\n", bits(__copysign(plain[i], -0.0)),
-		       bits(__copysign(-plain[i], 1.0)));
+	/* copysign: the magnitude of the first, the sign of the second
+	 * (C17 7.12.11.1p2), for every first operand above: zeros,
+	 * subnormals, infinities and the NaN too. */
+	for (i = 0; i < ns + np; i++) {
+		double x = i < ns ? from_bits(special[i]) : plain[i - ns];
+		printf("copysign %016llx %016llx %016llx\n", bits(x), bits(__copysign(x, -0.0)),
+		       bits(__copysign(-x, 1.0)));
+	}
 	return 0;
 }

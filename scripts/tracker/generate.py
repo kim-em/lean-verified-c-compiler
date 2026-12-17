@@ -466,16 +466,15 @@ def reasons(p, rules):
     # A refusal with no diagnostic code, the program's or one unit's (the
     # others' codes do not explain it), is unclassified: otherwise a known
     # unblocker would be credited as the only blocker of a program that
-    # has another, unknown, reason too. A unit's diagnostics are known
-    # only when each says which unit it came from (collect.py) and none
-    # was dropped (truncated).
-    ds = p.get("diagnostics", [])
+    # has another, unknown, reason too. collect.py records, for each of
+    # lean-cc's units, whether one of its own reasons has a code (`coded`).
     units = p.get("results", {}).get("lean-cc", {}).get("-O1", {}).get("units", {})
-    coded = {d.get("unit") for d in ds if d.get("code")}
-    uncoded_unit = (not truncated(p) and all("unit" in d for d in ds)
-                    and any(isinstance(r, dict) and r.get("refused") and u not in coded for u, r in units.items()))
+    uncoded_unit = any(isinstance(r, dict) and r.get("refused") and r.get("coded") is False
+                       for r in units.values())
     if not out or uncoded_unit:
-        out["unclassified"] = {(None, "refused without a diagnostic code"): []}
+        # Added to the unclassified reasons already there, not in place
+        # of them.
+        out.setdefault("unclassified", {}).setdefault((None, "refused without a diagnostic code"), [])
     return out
 
 
@@ -781,7 +780,9 @@ def index_html(results, bench, ubs, per_prog, ustats, rstats, repo):
     out.append("<h2>What unblocks the refused programs</h2>")
     out.append("<p>In roughly the order the work will land. <em>Programs</em> counts the programs "
                "with at least one reason of this kind; <em>only blocker</em> names those it is the only "
-               "kind observed so far, as far as the first refusing stage shows. Its landing lets the "
+               "kind observed so far, as far as each unit's first refusing stage shows. A program whose "
+               "diagnostics were capped, or one with a unit refused without a code, is no unblocker's "
+               "only-blocker program: a reason not shown could be another kind. Its landing lets the "
                "later stages run on them, which may refuse them for other reasons (an option refused "
                "before any unit is read hides everything after it). An unblocker that blocks programs but is the only blocker of "
                "none is flagged: nothing yet shows its work landing. A unit that lean-c-frontend "
@@ -1081,8 +1082,9 @@ def main(argv=None):
         flagged = unwitnessed(analyse(results, ubs, rules)[1])
         if flagged:
             # One summary line; the page names them.
-            print(f"generate: {len(flagged)} unblocker{'s' if len(flagged) != 1 else ''} block programs "
-                  "but are the only blocker of none (flagged on the page)", file=sys.stderr)
+            one = len(flagged) == 1
+            print(f"generate: {len(flagged)} unblocker{'' if one else 's'} {'blocks' if one else 'block'} programs "
+                  f"but {'is' if one else 'are'} the only blocker of none (flagged on the page)", file=sys.stderr)
             return 3
     return 0
 

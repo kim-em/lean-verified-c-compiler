@@ -10,6 +10,8 @@
 # lib/crc32.c includes, as the kernel's build does. The generator is built
 # by the host gcc for every compiler's row, so the table is the same for
 # all of them; only lib/crc32.c itself is compiled by each compiler.
+# Written from how the kernel's build runs the generator, not from its
+# code: nothing was copied from a GPL source.
 set -euo pipefail
 root=$1 gen=$2
 work=$(mktemp -d "$gen/.work.XXXXXX")

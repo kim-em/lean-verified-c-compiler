@@ -341,7 +341,7 @@ frontend_issues = [230]
 
 [[unblocker]]
 id = "return-void-expr"
-title = "return with a value in a function returning void"
+title = "return of a void expression from a void function (a GNU C extension)"
 order = 94
 plan = "coordination-between-the-four-repositories"
 milestone = ""

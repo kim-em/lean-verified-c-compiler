@@ -13,7 +13,9 @@ INSERT INTO t(id, k, name) SELECT i, (i * 7919) % 1000, printf('row-%05d', i) FR
 CREATE INDEX t_k ON t(k);
 SELECT count(*), sum(k), min(name), max(name) FROM t;
 SELECT k, count(*) FROM t WHERE k BETWEEN 10 AND 14 GROUP BY k ORDER BY k;
-SELECT group_concat(id, ',') FROM (SELECT id FROM t WHERE k = 999 ORDER BY id LIMIT 5);
+-- The aggregate's own ORDER BY: a subquery's order is not the order an
+-- aggregate sees its rows in.
+SELECT group_concat(id, ',' ORDER BY id) FROM (SELECT id FROM t WHERE k = 999 ORDER BY id LIMIT 5);
 SELECT printf('%.3f', avg(k)), total(k) / count(*) FROM t;
 UPDATE t SET name = upper(name) WHERE id % 1000 = 1;
 DELETE FROM t WHERE k % 3 = 0;
