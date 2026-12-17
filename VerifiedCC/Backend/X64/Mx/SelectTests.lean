@@ -349,6 +349,24 @@ blocks. (Numbered per tile, `tmpReg 0` would be written by most of
 -- `allF`'s tiles use several scratch registers between them.
 #guard (scratchDefs (selFunc [] allF)).length ≥ 2
 
+/-- Scratch across a block boundary: block 0's terminator (the branch
+condition's `setcc`) and block 1's instruction (the addition) both write
+scratch registers. -/
+def twoF : Cfg.Func :=
+  { name := { name := "two" }, sig := { params := [.cint], ret := some .cint },
+    slots := [{ id := 0, size := 4, align := 4 }], params := [(0, .cint)], entry := 0,
+    blocks := [
+      (0, { params := [], body := [.op (.load (ti 0) (.slot 0) 4)],
+            term := .branch (.cmp .lt (.temp (ti 0)) (.const 3)) ⟨1, []⟩ ⟨1, []⟩ }),
+      (1, { params := [], body := [.op (.set (ti 1) (.bin .add (.temp (ti 0)) (.const 1)))],
+            term := .ret (some ⟨.cint, .temp (ti 1)⟩) })] }
+
+/- Both source blocks write scratch, and no scratch register twice: the
+index is not restarted per block, and block 1 starts after block 0's
+terminator. -/
+#guard ((selFunc [] twoF).blocks.filter fun lb => lb.2.body.any fun i => i.defs.any (·.id % 3 == 1)).length = 2
+#guard (scratchDefs (selFunc [] twoF)).Nodup
+
 /-- The new entry block's label is above all of `allF`'s. -/
 theorem all_entry : (selFunc [] allF).entry = 4 := by decide +kernel
 

@@ -407,6 +407,57 @@ theorem mem_selBlocks (opt : List Rule) {l : IR.Label} {mb : Mx.Block} :
     · obtain ⟨b', k', hb, rfl⟩ := mem_selBlocks opt h
       exact ⟨b', k', List.mem_cons_of_mem _ hb, rfl⟩
 
+/-! ### Tail-recursive versions for the compiled code
+
+`selBody` and `selBlocks` keep a native stack frame per instruction and
+per block; the compiled code runs these accumulator versions instead
+(`@[csimp]`), so a long body or a function with many blocks does not
+grow the native stack. -/
+
+/-- `selBody` with an accumulator. -/
+def selBodyTR (opt : List Rule) : List Cfg.Inst → Nat → Array Mx.Instr → List Mx.Instr × Nat
+  | [], k, acc => (acc.toList, k)
+  | i :: is, k, acc =>
+    let r := selInst opt i k
+    selBodyTR opt is r.2 (acc ++ r.1.toArray)
+
+theorem selBodyTR_eq (opt : List Rule) (is : List Cfg.Inst) (k : Nat) (acc : Array Mx.Instr) :
+    selBodyTR opt is k acc = (acc.toList ++ (selBody opt is k).1, (selBody opt is k).2) := by
+  induction is generalizing k acc with
+  | nil => simp [selBodyTR, selBody]
+  | cons i is ih => simp [selBodyTR, selBody_cons, ih]
+
+/-- `selBodyTR` from an empty accumulator. -/
+def selBodyImpl (opt : List Rule) (is : List Cfg.Inst) (k : Nat) : List Mx.Instr × Nat := selBodyTR opt is k #[]
+
+/-- The compiled code runs `selBodyTR`. -/
+@[csimp] theorem selBody_eq_selBodyImpl : @selBody = @selBodyImpl := by
+  funext opt is k
+  simp [selBodyImpl, selBodyTR_eq]
+
+/-- `selBlocks` with an accumulator. -/
+def selBlocksTR (opt : List Rule) :
+    List (IR.Label × Cfg.Block) → Nat → Array (IR.Label × Mx.Block) → List (IR.Label × Mx.Block)
+  | [], _, acc => acc.toList
+  | (l, b) :: bs, k, acc =>
+    let r := selBlock opt b k
+    selBlocksTR opt bs r.2 (acc.push (l, r.1))
+
+theorem selBlocksTR_eq (opt : List Rule) (bs : List (IR.Label × Cfg.Block)) (k : Nat)
+    (acc : Array (IR.Label × Mx.Block)) : selBlocksTR opt bs k acc = acc.toList ++ selBlocks opt bs k := by
+  induction bs generalizing k acc with
+  | nil => simp [selBlocksTR, selBlocks]
+  | cons lb bs ih => obtain ⟨l, b⟩ := lb; simp [selBlocksTR, selBlocks, ih]
+
+/-- `selBlocksTR` from an empty accumulator. -/
+def selBlocksImpl (opt : List Rule) (bs : List (IR.Label × Cfg.Block)) (k : Nat) : List (IR.Label × Mx.Block) :=
+  selBlocksTR opt bs k #[]
+
+/-- The compiled code runs `selBlocksTR`. -/
+@[csimp] theorem selBlocks_eq_selBlocksImpl : @selBlocks = @selBlocksImpl := by
+  funext opt bs k
+  simp [selBlocksImpl, selBlocksTR_eq]
+
 /-- The label of the new entry block: above every label of the function. -/
 def entryLabel (f : Cfg.Func) : IR.Label := (f.blocks.map (·.1)).foldl max 0 + 1
 

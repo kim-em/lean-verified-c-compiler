@@ -1592,18 +1592,22 @@ settled details:
   than tile by tile; a straight-line instruction's symbols are
   `Mx.Instr.refSyms`, which `Proof/Emit/TotalSource.lean` equates with
   emission's.
-* Scratch numbering (PR 7a). `Select.selInstr`, `selTerm` and the
+* Scratch numbering (PR 7a). `Select.selInstr`, `selTermK` and the
   fixed rules (`FixedRule.lower`) take the scratch index and return the
-  next; `selBody` threads it through a block's instructions and then its
-  terminator, and `selBlocks` from one block to the next in the
-  function's block order, starting at 0 (the entry block `entryBlock`
-  uses no scratch). `blockK` is the index a block is tiled from. The
+  next (`selTerm` is `selTermK` without the index). `selBody` threads it
+  through a block's instructions; `selBlock` passes `selBody`'s final
+  index to `selTermK` and returns the terminator's; `selBlocks` threads
+  it from one block to the next in the function's block order, starting
+  at 0 (the entry block `entryBlock` uses no scratch). `blockK` is the
+  index a block is tiled from. The compiled code runs accumulator
+  versions of `selBody` and `selBlocks` (`@[csimp]`, proved equal), so
+  long bodies and many blocks do not grow the native stack. The
   simulation's boundary (`Bnd`), stutter code (`stut`) and frames
   (`FrRel`) carry the index; the tile lemmas were already stated for
   any `k`, and `RegsOn` constrains only the temporaries' registers, so
   the proof is otherwise unchanged. A whole-function test
   (`SelectTests.scratchDefs`) checks that no scratch register is written
-  twice.
+  twice, also across a block boundary (`twoF`).
 * The copy rule uses a fresh scratch register per chunk (6.1). The
   copy's chunks, their order and widths are as before, but the fresh
   registers change the allocator's interference, so the code after
