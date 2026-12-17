@@ -1051,8 +1051,9 @@ requests.
 | `lean-verified-c-compiler` 6 (PIE, PIC) | `lean-verified-asm` 4 and 6 |
 | `lean-verified-c-compiler` 9 (VLAs, TLS, atomics, inline asm) | `lean-c-frontend` 9, 10 and 13, and `lean-verified-asm` 10 and 11 |
 | `lean-verified-c-compiler` 14, first exit (the C-level part) | nothing from another repository (it tests the mixed-role rejection with supplied occurrence lists); deriving occurrence roles from real preprocessing, and origin-aware pruning of mixed-role inputs, wait on `lean-c-frontend` 16's occurrence list and per-definition origins |
-| `lean-verified-c-compiler` 14, slices that do not consume the frozen-AST API (memory-aware contracts, contract libraries, foreign storage announcements, the source FOLLOWUP-7 step, and compiler-side `toImage` with its loaded-call fixture over post-intake units) | nothing from another repository |
-| `lean-verified-c-compiler` 14, the exits that consume the frontend's frozen-AST or pinned-elaboration API (the frozen-unit, emitted-C and parity exits, and the image replay of frozen ASTs; not the ordinary Lake PIE exit, whose source unit records replay unpinned, nor the inih exit, which needs only the visibility and ordinary intake and lowering rows above) | `lean-c-frontend` 16, which is only in part on its `main` (#225 has the pinned environment and the freeze), so the exits that use the outstanding kim-em/lean-c-frontend#200 deliverables (the occurrence list with origins, `elaboratePinned` with its source facts, the sidecar resolver and revalidation) need a later repin to the frontend commit that completes milestone 16, not the published freeze alone; for the emitted-C exit (and milestone 12's bootstrap), also the frontend's elaboration of GNU static flexible-array initialisers (kim-em/lean-c-frontend#214), landed and pinned; the lvcc CFrontend repin PR (to be opened) |
+| `lean-verified-c-compiler` 14, slices that do not consume the frozen-AST API (memory-aware contracts, contract libraries, foreign storage announcements, and the source FOLLOWUP-7 step) | nothing from another repository |
+| `lean-verified-c-compiler` 14, the image-check part (`toImage`, the frozen-AST compile API, the AST-only image check, the loaded-call fixture), split out as #293 (decision 79:b) | as `docs/design/IMAGE-CHECK.md` section 8 (#293) lists: the published freeze through the lvcc CFrontend repin, not kim-em/lean-c-frontend#200's outstanding deliverables |
+| `lean-verified-c-compiler` 14, the exits that consume the frontend's frozen-AST or pinned-elaboration API (the emitted-C and parity exits; not #293's image-check part, nor the ordinary Lake PIE exit, whose source unit records replay unpinned, nor the inih exit, which needs only the visibility and ordinary intake and lowering rows above) | `lean-c-frontend` 16, which is only in part on its `main` (#225 has the pinned environment and the freeze), so the exits that use the outstanding kim-em/lean-c-frontend#200 deliverables (the occurrence list with origins, `elaboratePinned` with its source facts, the sidecar resolver and revalidation) need a later repin to the frontend commit that completes milestone 16, not the published freeze alone; for the emitted-C exit (and milestone 12's bootstrap), also the frontend's elaboration of GNU static flexible-array initialisers (kim-em/lean-c-frontend#214), landed and pinned; the lvcc CFrontend repin PR (to be opened) |
 
 `lean-verified-c-compiler` milestone 1 unblocks `lean-verified-asm`'s
 integration gate, so it goes first. End-to-end tests of
@@ -1261,7 +1262,7 @@ frontend, report it to `lean-c-frontend` as an issue.
       later `clang`-level bindings (borrowed objects and on) and do not
       wait for `toImage`; the image-only rest of the milestone is `verified_extern`'s `lvcc` level
       (its milestone 8), and so is #239's `ImageGuarantee`, which comes
-      with `toImage`. Memory-aware contracts and contract libraries
+      with `toImage` (both designed in #293, `docs/design/IMAGE-CHECK.md`). Memory-aware contracts and contract libraries
       are not prerequisites of the first exit: scalar specifications use
       today's contracts, and the specifications that read environment
       memory follow when the memory-aware slice lands. A scalar entry
@@ -1339,7 +1340,10 @@ frontend, report it to `lean-c-frontend` as an issue.
       cannot establish from the occurrence list (it prunes only those
       whose presumed file and occurrence agree), or refuses the unit; it
       never drops one by `loc.file` alone. The rule applies to occurrence-bearing
-      inputs (a frozen unit, or the pinned-environment driver mode):
+      inputs (a frozen unit, or the pinned-environment driver mode;
+      frozen units on the published freeze, before the origins, use
+      #293's interim classification instead, a scoped exception it owns,
+      `docs/design/IMAGE-CHECK.md` section 5):
       ordinary unpinned `lean-cc -c` has only the
       marker-derived system-file set, so it keeps today's path-based
       pruning, outside the occurrence-aware guarantees and outside the
@@ -1651,107 +1655,14 @@ frontend, report it to `lean-c-frontend` as an issue.
       environment's, so a callback that loops is divergence of compiled
       code, which the statement rules out. `CImplements units E sym spec`
       is for an environment `E` and a relation on arguments, result and
-      shared memory before and after. `ImageGuarantee` is what this
-      means for the loaded image. It covers every call to `sym` reached
-      from a matching startup (`ImageStart`) through a prefix with no
-      contract violation by the environment, where the call's entry
-      state is related to the source call's by the boundary relation
-      (AbiMatch). It takes the link premises that `SafeStatement` takes:
-      - `LinkedFrom`, which the standalone image check establishes
-        against the unit records;
-      - footprint coverage: the loaded footprint, the runtime stack and
-        relocated addresses included, lies in `E.imageArea`. A file check
-        cannot establish this for an arbitrary `E`, so it stays an
-        explicit premise, discharged by constructing `E.imageArea` from
-        the loaded layout and proving coverage separately;
-      - the source link's well-formedness (`C.Linked.WF`), which the
-        compiler checks on the units;
-      - `Open.LinkLoaded`, the loader assumption, which stays trusted.
-
-      These tie the image's instructions to the units that `CImplements`
-      is about. Its safety premise is the one `compile_safe` needs: every
-      source execution from every matching start is free of undefined
-      behaviour. That has two parts:
-      - startup: `StartupOK` for every matching startup, since a static
-        initialiser with undefined behaviour makes startup itself go
-        wrong before any call. It is proved on its own, for example by
-        evaluation on the units' initialisers;
-      - calls: when `E` admits a call only to a symbol with a
-        `CImplements` proof, and only with arguments and a shared entry
-        state that satisfy that proof's precondition, and with the scalar
-        admission condition (a legal placement for every parameter after
-        the event's operations and decoding) at every reachable top-level
-        and nested entry, `toImage` derives the premise for calls from
-        those proofs; machine-stack headroom is a separate condition. `E` admits a call in two
-        ways: through `EnvSpec.topLevel` with no external call pending,
-        and, as a callback while something is pending, through every
-        `ContractOK` path: a pending external call's `Contract.allowed`,
-        and a pending inline-assembly block that may touch memory (the
-        same `asmMemory` predicate, so nonempty basic `asm` is included),
-        whose `AsmContract` admits callbacks through `asmRespOK`
-        (`docs/C-SEMANTICS.md`). All are covered: the premise is that
-        every contract, `AsmContract` included, that permits a callback
-        into a proved symbol requires that proof's precondition, and that
-        none permits a callback into an unproved one. `AsmContract.allowed`
-        sees operands, history and the proposed event, not memory, so the
-        memory-aware change extends it with the same shared view, and a
-        callback's admission is checked after the memory operations it
-        carries, by one gate common to external calls and assembly
-        blocks. Each proof must therefore cover
-        every entry that `E` admits, top-level or nested. Each proof covers the call
-        from the waiting state, including parameter binding, since an
-        admitted call with decodable arguments can still go wrong
-        (`callInUB`) before its body starts. For such a call, under the same
-      environment-progress premise, the image does one of four things:
-      - returns as specified;
-      - ends the process as the specification permits;
-      - ends in a witnessed stack-exhaustion fault (*Finite stack*). A
-        stack-bound certificate discharges it only together with an
-        entry headroom premise: a foreign caller may enter at any
-        ABI-aligned stack pointer whose return slot fits
-        (`docs/TARGET-SEMANTICS.md`), so the premise bounds the headroom
-        at entry and accounts for foreign stack use before any nested
-        callback;
-      - meets a contract violation by the environment during the call
-        (`envBad`). That ends the guarantee, not necessarily the
-        execution: nothing more is promised about it.
-
-      `toImage` is sequential. Threaded calls need a concurrent per-call
-      corollary, which milestone 10's whole-program concurrency theorem
-      does not supply; it is a separate producer deliverable (requested
-      by `verified_extern` and `lean-ffi-proofs`), outside this
-      milestone. `toImage` has an invariant-relative form too, for
-      proofs by `CImplementsFrom`: from `StartupEstablishes` and every
-      admitted entry's preservation of the common `Inv` (top-level and
-      nested entries alike), and from either the environment's
-      unreachability of the storage `Inv` depends on (no address of it
-      escapes) or a proof that every environment transition between
-      entries preserves or re-establishes `Inv` (the top-level
-      `envStep` turns after a call returns, FOLLOWUP-7's included, the
-      pending-call steps before a callback, and the memory operations
-      each `callIn` and callback entry carries), it derives the call-safety premise and the
-      image guarantee, so a function whose safety depends on a private
-      divisor set by an earlier call keeps its proof at the image. In
-      `Main`: `CImplements.toImage`, proved from
-      `compile_safe` and `compile_refines` together with a call-local
-      refinement theorem, a new obligation of this milestone (#240):
-      `compile_safe` and `compile_refines` match whole-image behaviours
-      from startup, not continuations from a particular call-entry pair,
-      and two executions can share an ABI prefix and entry snapshot while
-      differing in private state. The call-local theorem says that from
-      every entry pair that the boundary relation relates and that a
-      continuation invariant relates, the image's continuation refines
-      the source's continuation from that entry. The boundary relation
-      covers the ABI prefix and the shared snapshot only; the
-      continuation invariant relates private state (statics) and pending
-      frames, which an earlier call can leave different behind identical
-      ABI events. It is established at every covered entry from
-      `ImageStart`, by the whole-image simulation up to that entry, not
-      assumed from AbiMatch alone. The theorem
-      also carries the environment-progress premise to the source
-      side. A user's proof about the
-      frozen AST then holds of the image without trusting the frontend's
-      elaboration or the compiler. The C semantics stays trusted as the
+      shared memory before and after. `ImageGuarantee` and
+      `CImplements.toImage` (both forms, with the call-local refinement
+      theorem and entry coverage, #240) are designed in
+      `docs/design/IMAGE-CHECK.md` (#293, which owns them, sections 3–4;
+      decision 79:b put them ahead of the rest of this milestone), and
+      this section's statements have the shapes its section 3 fixes.
+      With them, a user's proof about the frozen AST holds of the image
+      without trusting the frontend's elaboration or the compiler. The C semantics stays trusted as the
       meaning of the AST, and a claim about the C source text still needs
       the source-to-AST correspondence, that is, the frontend (*Trusted
       base*). In a new library `VerifiedCCLogic`, importing
@@ -1767,108 +1678,23 @@ frontend, report it to `lean-c-frontend` as an issue.
       symbolic executor with loop invariants. `C.CallInTotal`,
       `C.CImplements` and `c_exec` are the first exit (above). Exit, after
       the first: with `c_exec`, a read of environment memory under a
-      memory-aware top-level contract, with a non-vacuity theorem; and
-      `toImage` with the standard axioms only and the independent-kernel
-      check.
-      On the image side too: one linked fixture that discharges
-      `toImage`'s premises together (startup, footprint coverage and the
-      boundary relation) for an admitted call in a loaded image and
-      transfers a memory postcondition through a matching return,
-      following the loaded-call witnesses of `docs/TRUST.md`
-      (`cc_premises`, `cc_call_return`).
-    - **Compiling a frozen AST.** A library entry and a `lean-cc` mode
-      that compile a given `Ast.Program` through exactly
-      `Driver.CUnit.compileProgram`, and return the object, its unit
-      record for the image check and the AST's hash. The source path
-      runs the intake (`frontendSlice`) before `compileProgram`, and the
-      intake drops unused system-header definitions. So the frozen path
-      runs the same intake, and the theorem's units are the post-intake
-      units: a proof library states its theorems about
-      `intake ast systemFiles`, which is exactly what `LinkedFrom` names.
-      The intake is not a function of the AST alone: `Slice.prune` takes
-      the preprocessor's classification of system headers
-      (`systemFiles`). So the frozen artifact carries that set, keyed by
-      occurrence as the frontend freezes it (logical path and inclusion
-      index, since a path-only set cannot tell two inclusions of one
-      header with different roles apart), and the complete role-tagged
-      occurrence list the mixed-role rejection reads (a user occurrence
-      that leaves no AST node is in neither the AST nor that set), with the AST, and intake, the
-      unit record and replay use that same encoding, and the hash, the unit record and the
-      proof identity cover both; the record also carries the
-      post-intake digest, and the image check compares all of them with
-      the proof's identity. `frontendSlice`'s checks are listed. Those
-      that replay can perform on the AST and `systemFiles` are run by
-      every AST-only entry and by replay. The others need source text,
-      tokens or the preprocessor (GNU case ranges are refused from the
-      preprocessed text because elaboration can erase an empty range).
-      They protect the correspondence between source and AST, and for a
-      frozen unit that correspondence is outside the theorem, which is
-      about the AST itself: the frontend's elaboration is trusted there,
-      as `lean-ffi-proofs` and `verified_extern` list it. So that both
-      paths still apply the same checks to the same kept definitions,
-      the frontend's pinned elaboration records in the frozen AST the
-      source facts each such check needs (frontend milestone 16: that a
-      GNU case range was written, a member's written alignment
-      specifier, a designator list's written order, a folded remainder,
-      and so on), and this repository runs every check itself, each at
-      the same stage as the source path runs it: the pruning policy
-      (`Slice.prune`) and the checks stay here, and the frontend only
-      supplies facts. Each check runs where the source path runs it:
-      the whole-unit checks (GNU case ranges, refused before elaboration,
-      so the pinned-source path consumes `elaboratePinned`'s
-      pre-elaboration facts on failure as well as on success: a range
-      that also triggers an elaboration error, a duplicate case, keeps
-      the `slice.case-range` rejection first, which replay on an
-      existing frozen AST does not exercise;
-      the constant-overflow check, which covers unused system-header
-      definitions too) on the whole frozen unit before pruning, with
-      their facts kept for every definition, and the others, such as the
-      volatile-designator check, on the pruned unit; a check's scope is
-      separate from its stage (the `for`-clause function-declaration
-      check runs before pruning, and the written-member-alignment check
-      runs after it but over the original syntax tree), so their facts
-      are kept for every definition, and an unused system-header helper
-      the source path rejects is rejected here too. A test checks
-      rejection parity on an unused header definition. Pruning is keyed by the per-definition pruning
-      origins the frozen AST carries (every contributing occurrence of a
-      file, with its role: a tentative `static int x;` in a system
-      header and in the primary source merge into one definition), not
-      by the presumed `loc.file`, and a definition is pruned only when
-      all its origins are system occurrences. The byte-identity exit
-      below runs on programs that both paths accept. Every public entry
-      point that takes a frozen AST, and the image check's replay, checks
-      it with the frontend's `WellTyped` checker first, as the driver
-      does after elaboration, and checks the pruned unit again, as the
-      driver also does (the theorem and `LinkedFrom` name the post-intake
-      unit), since `compileProgram` alone accepts ASTs that describe no
-      valid C program. The unit record of
-      a frozen AST names the AST by its hash and records the effective
-      code-generation settings (code model, visibility, per-function and
-      per-data sections and the optimisation level), and the unit tag:
-      `compileProgram` takes a tag that determines internal symbols and
-      placement anchors, which `-c` derives from the resolved physical
-      path today (`docs/DRIVER.md`). Both pinned compile paths (frozen and
-      pinned-environment `-c`) derive it from the logical root and path
-      instead, so a frozen artifact replays in another checkout. A
-      logical root name alone is not link-wide unique (two separately
-      frozen packages can each use `project` and `src/ffi.c`), and nor is
-      a package name, so the tag also includes a replayable namespace
-      unique among the linked inputs (the package name with its
-      manifest's digest), duplicates are a link error naming both, and a
-      test links two separately compiled units with the same package
-      name, root name and relative path. The image check replays compilation from that AST,
-      supplied with its hash, never by re-elaborating source. The checker
-      recomputes the digest from a versioned encoding of the exact AST it
-      replays, and compares it with the unit record and with the identity
-      the proof names. Digest equality is only a lookup: different ASTs
-      could share a digest and give identical bytes, so the checker
-      compares the canonical encodings of the replayed AST and its
-      intake inputs with the proof's exactly. The effective settings are theorem inputs too
-      (`-fvisibility=` changes `srcOf` and which symbols the environment
-      can reach), so the proof names the unit's configuration as well as
-      its AST, and the checker compares both with the replay inputs. A mismatch is rejected even when the image bytes
-      match, since two ASTs can differ in an unused declaration and still
-      give identical code. Exit: on
+      memory-aware top-level contract, with a non-vacuity theorem.
+      `toImage` and the loaded-call fixture are #293's exits
+      (`docs/design/IMAGE-CHECK.md`, sections 4 and 7).
+    - **Compiling a frozen AST.** The frozen-AST compile API (#242)
+      and the AST-only image check are designed in
+      `docs/design/IMAGE-CHECK.md` (#293, sections 5–6, which owns them:
+      the intake inputs and the interim classification, the checks the
+      frozen path runs, well-typedness, the accepted configurations, the
+      unit record and its tag, replay and the proof identity). This
+      milestone keeps the frozen-versus-source parity exit, which needs
+      the rest of frontend milestone 16: the frontend's pinned
+      elaboration records in the frozen AST the source facts each
+      source-only check needs (that a GNU case range was written, a
+      member's written alignment specifier, a designator list's written
+      order, a folded remainder), this repository runs every check
+      itself at the stage the source path runs it, and pruning is keyed
+      by the per-definition origins. Exit: on
       the test corpus, its objects' code and data are byte-identical to
       `lean-cc -c` on the same source, and so are their relocations and
       meaningful symbol entries, since two calls to different externals
@@ -1896,7 +1722,14 @@ frontend, report it to `lean-c-frontend` as an issue.
       change `__FILE__` or pick other headers. So its unit record names
       the preprocessing mode, the Env manifest's identity and the identity
       (digest) of the original expected record of source bytes, headers
-      and lookups, with the primary source's logical identity, and replay
+      and lookups, with the primary source's logical identity. A direct
+      `lean-cc -c` has no owning Lean module for the frontend's sidecar
+      resolver, so the record also locates both files (the manifest and
+      the expected record, by paths relative to the recorded working
+      directory, the manifest's directory being the anchor of its
+      `package` roots) and replay verifies each against the recorded
+      identity; the local binding (`M.local.json`) is re-read on the
+      checking host, never compared, as the frontend defines. Replay
       takes those inputs from the record, preprocessing through
       `elaboratePinned` as the compilation did, so a replacement record
       that changes a header or lookup is refused. The
@@ -2017,8 +1850,11 @@ frontend, report it to `lean-c-frontend` as an issue.
         (`docs/C-SEMANTICS.md`). A `callIn` identifies only an address,
         not the caller's image, so entry stays address-based; the by-name
         restriction (no other image resolves a hidden symbol by name)
-        lives in the checked link and load resolution. The source side changes too: `C.Linked.WF`, which
-        refuses visibility attributes today, accepts them, with the same
+        lives in the checked link and load resolution. The source side changes too: slice intake
+        (`Slice.checkAttrs`) refuses visibility attributes today, so it
+        admits them, a prerequisite of the annotated Lake fixture, and
+        `C.Linked.WF` (which already accepts annotated definitions)
+        keeps its rule for references to non-default-visibility symbols, with the same
         rules for interposition and for which symbols the environment
         can reach, so that annotated files stay under the theorem. Each
         unit's effective default visibility (from `-fvisibility=`) and
@@ -2437,9 +2273,9 @@ frontend, report it to `lean-c-frontend` as an issue.
         `math.h` overlay (which wraps glibc through `#include_next`), in
         the same search order on replay, so `isnan` keeps the overlay's
         definition;
-      - #242 (round 21): the folded-remainder and static `_Bool`
-        initialiser checks join the pre-pruning group, covered by the
-        rejection-parity test;
+      - #242 (round 21), for the parity exit: the folded-remainder and
+        static `_Bool` initialiser checks join the pre-pruning group,
+        covered by the rejection-parity test;
       - #243 and #249 (round 21): `docs/SOURCES.md` entries for the
         pinned Lake and EmitC sources the plan relies on;
       - #249 (emitted C): how the runtime entry prototype table is
@@ -2456,7 +2292,7 @@ frontend, report it to `lean-c-frontend` as an issue.
     - A function-level compiler theorem stated against Kraken's own
       call specifications (a C specification gives a Kraken
       `CallSpec`, for any caller, beyond `CImplements.toImage` and the
-      call-local refinement theorem this milestone does require for
+      call-local refinement theorem #293 does require for
       loaded machine code) would be new text in
       `VerifiedCCSpec/Correctness.lean`. It is not part of this
       milestone, and waits for the human.
