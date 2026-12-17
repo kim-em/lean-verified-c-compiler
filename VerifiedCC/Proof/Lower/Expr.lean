@@ -463,8 +463,9 @@ theorem int_of {e : Ast.Expr} (h : Typed.isInt e = true) : Slice.QualType.slice?
 theorem intTy_of {e : Ast.Expr} (h : Typed.isIntTy e = true) : ∃ k, Slice.QualType.slice? e.ty = some (.int k) :=
   tyOf_intTy h
 
-/-- A pointer to `void` is the slice type `void *` (unqualified `void`),
-or no slice type (`const void *`). -/
+/-- A pointer to `void` that is a slice type is `void *` (`Slice.Ty`
+forgets the qualifiers of the slice: `const void *` too); `volatile void *`
+is no slice type. -/
 theorem voidPtr_slice {q : QualType} {τ : Ty} (h : Typed.qIsVoidPtr q = true)
     (hτ : Slice.QualType.slice? q = some τ) : τ = .ptr .void := by
   obtain ⟨t, qs, w⟩ := q

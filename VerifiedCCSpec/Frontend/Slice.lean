@@ -708,59 +708,103 @@ def checkNoVoidArith (loc : SrcPos) (p : Expr) : Result :=
     reject "slice.expr" loc "arithmetic on a 'void *' (a GNU extension) is outside the slice"
   | _ => ok
 
-/-- The pointers the chain `q` may evaluate to, one per choice of an arm
-of each conditional under a pointer conversion in it (`inCast`: below
-one). The chain is followed through pointer conversions, identity casts,
-the right operands of comma expressions and assignments, and the pointer
-operand of pointer arithmetic and of `&*` (the forms `C.elemRepr` and
-`C.arrRepr` look through). A conditional under a conversion is replaced
-by each of its arms; one not under a conversion is kept, with every
-combination of its two arms' choices, so a conversion nested in an arm
-(`k ? (char *)(j ? (void *)&g.c : (void *)&g.i) : &g.c`, in one arm or
-both) is found, and a conditional with no conversion under it gives a
-single pointer (`k ? &g.c : q`). -/
-def armChoices : (inCast : Bool) → Expr → List Expr
-  | _, .mk (.conv .pointerToPointer x a b) ty c l =>
-    (armChoices true x).map fun x => .mk (.conv .pointerToPointer x a b) ty c l
-  | m, .mk (.conv .cast x a b) ty c l => (armChoices m x).map fun x => .mk (.conv .cast x a b) ty c l
-  | m, .mk (.comma y r) ty c l => (armChoices m r).map fun r => .mk (.comma y r) ty c l
-  | m, .mk (.assign y r) ty c l => (armChoices m r).map fun r => .mk (.assign y r) ty c l
-  | m, .mk (.ptrAdd q i a b) ty c l => (armChoices m q).map fun q => .mk (.ptrAdd q i a b) ty c l
-  | m, .mk (.addrOf (.mk (.deref q sb) ty' c' l')) ty c l =>
-    (armChoices m q).map fun q => .mk (.addrOf (.mk (.deref q sb) ty' c' l')) ty c l
-  | true, .mk (.cond _ t e) .. => armChoices true t ++ armChoices true e
-  | false, .mk (.cond k t e) ty c l =>
-    (armChoices false t).flatMap fun t => (armChoices false e).map fun e => .mk (.cond k t e) ty c l
-  | _, e => [e]
+/-- The classifier of the semantics an access through a pointer is judged
+by (`Touch.repr`): `elem`, `C.elemRepr` (`*q`); `arr`, `C.arrRepr` (an
+element at an index into `q`); `base`, `C.ptrCast` (a member of `*q`). -/
+inductive ReprMode where
+  | elem | arr | base
 
-/-- Interim refusal (#221, Codex rounds 5 and 6): an access through the
-pointer `q`, where a conditional under a pointer conversion in `q`'s chain
-has arms the semantics classifies differently (`cls`: `C.elemRepr` for
-`*q`, `C.ptrCast` for a member of `*q`, `Touch.repr`): one an access to a
-declared object, the other one that may be to a representation
-(`*(char *)(k ? (void *)&g.c : (void *)&g.i)`). The semantics classifies
-the access syntactically, before an arm is chosen, so it would flag the
-access even when the arm chosen designates a member (C17 6.5.15p4
-evaluates only that arm): a spurious unsequenced conflict, kept out of
-the intake. Arms classified alike stay in (`*(char *)(k ? (void *)&g.c :
-(void *)&g.c)`), and so does a conditional no conversion is applied to
-(`*(k ? &g.c : q)`). `*q` is checked with `C.elemRepr` also when it is
-the operand of a member access, where the semantics classifies by
-`C.ptrCast` (both are checked there): conservative, as the intake does
-not see the context of `*q`. Subobject provenance (ledger decision 52)
-lifts this. -/
-def checkCondArms (cls : Expr → Bool) (loc : SrcPos) (q : Expr) : Result :=
-  match (armChoices false q).map cls with
-  | b :: bs => if bs.all (· == b) then ok else
-      reject "slice.expr" loc
-        "a pointer conversion of a conditional whose arms point to objects of different kinds (a member and a representation) is outside the slice"
-  | [] => ok
+/-- The classifier of a mode. -/
+def ReprMode.cls : ReprMode → Expr → Bool
+  | .elem => C.elemRepr
+  | .arr => C.arrRepr
+  | .base => C.ptrCast
+
+/-- How the classifier of `m` judges each pointer a chain of pointer
+conversions to `dst` may start from (as `C.ptrConvQualOnly` follows the
+chain: through pointer conversions, identity casts, the right operands of
+comma expressions and assignments, and both arms of conditionals):
+`!C.qualOnlyPtrConv start dst || cls start`, the terms of the
+`pointerToPointer` arms of `C.elemRepr`, `C.arrRepr` and `C.ptrCast`. -/
+def startsCls (m : ReprMode) (dst : QualType) : Expr → List Bool
+  | .mk (.conv .pointerToPointer x _ _) .. | .mk (.conv .cast x _ _) .. => startsCls m dst x
+  | .mk (.comma _ r) .. | .mk (.assign _ r) .. => startsCls m dst r
+  | .mk (.cond _ t e) .. => startsCls m dst t ++ startsCls m dst e
+  | x => [!C.qualOnlyPtrConv x.ty dst || m.cls x]
+
+/-- Whether the list holds two different values. -/
+def mixed : List Bool → Bool
+  | b :: bs => !bs.all (· == b)
+  | [] => false
+
+mutual
+/-- Whether an access through `q`, judged by the classifier of `m`, goes
+through a pointer conversion whose starts classify differently
+(`startsCls`, `mixed`): one a declared object, another one that may be a
+representation. The walk follows `q` as the classifier does
+(conditionals, both arms; comma expressions and assignments, the right
+operand; pointer arithmetic, the pointer, an index other than 0 turning
+`C.elemRepr` into `C.arrRepr`; `&*q`, `q`) and, below a conversion, the
+starts of its chain (`mixedStarts`). Each conversion is judged on its own,
+so a sibling arm cannot mask a mixed one (`k ? (char *)(j ? (void *)&g.c :
+(void *)&g.i) : (char *)&x`), and the work is polynomial in the size of
+`q`. -/
+def mixedConv : ReprMode → Expr → Bool
+  | m, .mk (.conv .pointerToPointer x _ _) dst .. => mixed (startsCls m dst x) || mixedStarts m x
+  | m, .mk (.conv .cast x _ _) .. => mixedConv m x
+  | m, .mk (.comma _ r) .. => mixedConv m r
+  | m, .mk (.assign _ r) .. => mixedConv m r
+  | m, .mk (.cond _ t e) .. => mixedConv m t || mixedConv m e
+  | .elem, .mk (.ptrAdd q (.mk (.intConst 0) ..) _ _) .. => mixedConv .elem q
+  | .elem, .mk (.ptrAdd q _ _ _) .. => mixedConv .arr q
+  | m, .mk (.ptrAdd q _ _ _) .. => mixedConv m q
+  | m, .mk (.addrOf (.mk (.deref q _) ..)) .. => mixedConv m q
+  | _, _ => false
+termination_by structural _ e => e
+/-- `mixedConv` of each start of the chain `x` (as `startsCls`). -/
+def mixedStarts : ReprMode → Expr → Bool
+  | m, .mk (.conv .pointerToPointer x _ _) .. => mixedStarts m x
+  | m, .mk (.conv .cast x _ _) .. => mixedStarts m x
+  | m, .mk (.comma _ r) .. => mixedStarts m r
+  | m, .mk (.assign _ r) .. => mixedStarts m r
+  | m, .mk (.cond _ t e) .. => mixedStarts m t || mixedStarts m e
+  -- A start: a pointer that is none of the above, so only pointer
+  -- arithmetic and `&*` lead further (as for `mixedConv`).
+  | .elem, .mk (.ptrAdd q (.mk (.intConst 0) ..) _ _) .. => mixedConv .elem q
+  | .elem, .mk (.ptrAdd q _ _ _) .. => mixedConv .arr q
+  | m, .mk (.ptrAdd q _ _ _) .. => mixedConv m q
+  | m, .mk (.addrOf (.mk (.deref q _) ..)) .. => mixedConv m q
+  | _, _ => false
+termination_by structural _ e => e
+end
+
+/-- Interim refusal (#221, Codex rounds 5 to 8): an access through the
+pointer `q` (`*q`: `ReprMode.elem`; a member of `*q`: `ReprMode.base`)
+that goes through a pointer conversion whose starts, through the arms of
+the conditionals of its chain, the semantics classifies differently
+(`mixedConv`): one an access to a declared object, the other one that may
+be to a representation (`*(char *)(k ? (void *)&g.c : (void *)&g.i)`).
+The semantics classifies the access syntactically, before an arm is
+chosen, so it would flag the access even when the arm chosen designates
+a member (C17 6.5.15p4 evaluates only that arm): a spurious unsequenced
+conflict, kept out of the intake. Starts classified alike stay in
+(`*(char *)(k ? (void *)&g.c : (void *)&g.c)`), and so does a conditional
+no conversion is applied to (`*(k ? &g.c : q)`). `*q` is checked as
+`ReprMode.elem` also when it is the operand of a member access, where
+the semantics classifies by `C.ptrCast` (both are checked there):
+conservative, as the intake does not see the context of `*q`. Subobject
+provenance (ledger decision 52) lifts this. -/
+def checkCondArms (m : ReprMode) (loc : SrcPos) (q : Expr) : Result :=
+  if mixedConv m q then
+    reject "slice.expr" loc
+      "a pointer conversion of a conditional whose arms point to objects of different kinds (a member and a representation) is outside the slice"
+  else ok
 
 /-- `checkCondArms` for a member access `e.m`, with `e` the operand: when
 `e` is `*q`, the semantics classifies the access by `C.ptrCast q`
 (`C.memberBaseCast`). -/
 def checkMemberCondArms (loc : SrcPos) : Expr → Result
-  | .mk (.deref q _) .. => checkCondArms C.ptrCast loc q
+  | .mk (.deref q _) .. => checkCondArms .base loc q
   | _ => ok
 
 mutual
@@ -852,7 +896,7 @@ def checkNode (loc : SrcPos) (ty : QualType) : ExprNode → (floats : Bool := fa
   | .logAnd a b, fl | .logOr a b, fl | .assign a b, fl => checkExpr a (floats := fl) ++ checkExpr b (floats := fl)
   | .cond c a b, fl => checkExpr c (floats := fl) ++ checkExpr a (floats := fl) ++ checkExpr b (floats := fl)
   -- Whether `*e` is a subscript (its flag) does not change what it does.
-  | .deref e _, fl => checkCondArms C.elemRepr loc e ++ checkExpr e (floats := fl)
+  | .deref e _, fl => checkCondArms .elem loc e ++ checkExpr e (floats := fl)
   | .addrOf e, fl => checkExpr e (floats := fl)
   -- The operand designates a structure or union (`Typed.lvalue`); the
   -- member exists, and its structure or union is in the slice

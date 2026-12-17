@@ -240,13 +240,13 @@ and `<stdlib.h>` functions (hosted, so checked, not linked); `tests/lean/IntakeT
 The glibc declarations of `<string.h>`, `<stdio.h>` and `<stdlib.h>`
 with `const` and `restrict` parameters are now in the intake when called
 (`strlen`, `strcpy`, `strcmp`, `strchr`, `strtol`, `puts`, `fputs`,
-`fopen`, `getenv`, ...). A call site may still be refused for its
-arguments: glibc's `NULL` is `((void *)0)`, a null pointer constant (C17
-6.3.2.3p3) whose `void *` type the slice refuses, so `strtol(s, NULL,
-10)` is refused (`slice.type`) where `strtol(s, 0, 10)` is in, until the
-`void *` slice. Those still refused fail for other reasons:
-`void *` parameters or results (`memcpy`, `memset`, `memcmp`, `malloc`,
-`free`, `fread`, `fwrite`), `double` results (`atof`, `strtod`),
+`fopen`, `getenv`, ...). Since the `void *` slice (*`void *`*, below)
+glibc's `NULL`, `((void *)0)`, a null pointer constant (C17 6.3.2.3p3), is
+in too, so `strtol(s, NULL, 10)` is (it was refused, `slice.type`, before
+that slice), and so are the functions with `void *` and `const void *`
+parameters or results (`memcpy`, `memset`, `memcmp`, `malloc`, `free`,
+`fread`, `fwrite`). Those still refused fail for other reasons:
+`double` results (`atof`, `strtod`),
 variadic functions (`printf`, `sprintf`, `snprintf`), `_Noreturn`
 (`abort`, `exit`).
 
@@ -695,21 +695,25 @@ admitted). So `struct node *n = malloc(sizeof *n);`, `free(n)`,
   own type, the frontend's identity `cast`, stays refused
   (`tests/intake/reject/ptrcast.c`), as do `pointerToInt` and
   `intToPointer` (`ptrtoint.c`, `staticcast.c`).
-* `Slice.checkCondArms` (interim, Codex rounds 5 and 6 on #221): an
+* `Slice.checkCondArms` (interim, Codex rounds 5 to 8 on #221): an
   access through `q` is refused (`slice.expr`,
-  `tests/intake/reject/voidptr-cond.c`) when `q`'s chain has a
-  conditional under a pointer conversion, also nested in an arm (or
-  both arms) of another conditional or reached through `&*`, whose arms the semantics classifies differently
-  (one a member, the other possibly a representation):
-  `*(char *)(k ? (void *)&g.c : (void *)&g.i)`. The semantics classifies
-  the access before the arm is chosen, so it would flag it for either
-  choice, while C17 6.5.15p4 evaluates only one arm. `*q` is checked
-  with `C.elemRepr` and a member of `*q` with `C.ptrCast`
-  (`checkMemberCondArms`), as the semantics classifies them. Because the
-  intake does not see the context of `*q`, it checks `*q` with
+  `tests/intake/reject/voidptr-cond.c`) when `q` goes through a pointer
+  conversion whose starts, through the arms of the conditionals of its
+  chain, the semantics classifies differently (one a member, the other
+  possibly a representation): `*(char *)(k ? (void *)&g.c : (void
+  *)&g.i)` (`Slice.mixedConv`). The semantics classifies the access
+  before the arm is chosen, so it would flag it for either choice, while
+  C17 6.5.15p4 evaluates only one arm. Each conversion is judged on its
+  own, wherever it is on the way to the access (in an arm of a
+  conditional, below `&*`, pointer arithmetic or the start of another
+  conversion), so a sibling arm cannot mask it, and the check is
+  polynomial, not one classification per combination of arms. `*q` is
+  judged as `C.elemRepr` judges it (`C.arrRepr` below an index) and a
+  member of `*q` as `C.ptrCast` does (`checkMemberCondArms`). Because
+  the intake does not see the context of `*q`, it checks `*q` with
   `C.elemRepr` also as a member's operand, which is conservative:
   `((union u *)(k ? (void *)p : (void *)&g))->c` is refused, though both
-  arms are member bases. Arms classified alike
+  arms are member bases. Starts classified alike
   (`*(char *)(k ? (void *)&g.c : (void *)&g.c)`) and a conditional that
   no conversion is applied to (`*(k ? &g.c : q)`) stay in. Subobject
   provenance (ledger decision 52) lifts the refusal.

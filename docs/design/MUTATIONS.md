@@ -4330,13 +4330,13 @@ conversions between pointer types of the slice are in
 | `vp-void-const` | Frontend/Slice | CType.slice?: a pointer to `const void` is no slice type | tests/lean/VoidPtrTests `voidptr_qualified` | tests/intake/accept-libc/memcpy.c (not measured) |
 | `vp-ptrconv-identity` | Frontend/Slice | ptrToPtrConv: only identical pointer types | tests/lean/VoidPtrTests `voidptr_conversions` | tests/intake/accept/voidptr.c (not measured) |
 | `vp-void-arith` | Frontend/Slice | checkNoVoidArith: arithmetic on `void *` accepted | tests/lean/VoidPtrTests `voidptr_outside` | tests/intake/reject/voidptr.c (not measured) |
-| `vp-condarms-off` | Frontend/Slice | checkCondArms: a conversion of a conditional whose arms classify differently is accepted | tests/lean/VoidPtrTests `voidptr_outside` | tests/intake/reject/voidptr-cond.c (not measured) |
-| `vp-condarms-all` | Frontend/Slice | checkCondArms: every conversion of a conditional is refused | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
-| `vp-condarms-nocast` | Frontend/Slice | armChoices: a conditional no conversion is applied to is split too | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
-| `vp-condarms-onearm` | Frontend/Slice | armChoices: only a converted conditional's first arm is a choice | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
-| `vp-condarms-nested` | Frontend/Slice | armChoices: a converted conditional in an unconverted one's second arm is missed | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
-| `vp-condarms-oneatatime` | Frontend/Slice | armChoices: an unconverted conditional's arms varied one at a time | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
-| `vp-condarms-addrderef` | Frontend/Slice | armChoices: `&*q` not looked through | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
+| `vp-condarms-off` | Frontend/Slice | checkCondArms: a conversion whose starts classify differently is accepted | tests/lean/VoidPtrTests `voidptr_outside` | tests/intake/reject/voidptr-cond.c (not measured) |
+| `vp-condarms-all` | Frontend/Slice | mixed: any two starts count as mixed | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
+| `vp-condarms-onearm` | Frontend/Slice | startsCls: only a conditional's first arm is a start | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
+| `vp-condarms-nested` | Frontend/Slice | mixedConv: an unconverted conditional's second arm is not walked | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
+| `vp-condarms-addrderef` | Frontend/Slice | mixedConv: `&*q` not looked through | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
+| `vp-condarms-arrmode` | Frontend/Slice | mixedConv: an index keeps `C.elemRepr` | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
+| `vp-condarms-deep` | Frontend/Slice | mixedConv: a conversion's starts are not walked | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
 | `vp-condarms-member` | Frontend/Slice | checkMemberCondArms: a member access is not checked by `C.ptrCast` | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
 | `vp-ptrcast-chain` | C/Expr | ptrCast: a pointer conversion judged against its own operand, not the chain's start | C/SemTestsCharMember `void_roundtrip_lvalues` | not measured |
 | `vp-elemrepr-chain` | C/Expr | elemRepr: the same, for `*(T *)(void *)&m` | C/SemTestsCharMember `void_roundtrip_lvalues` | not measured |

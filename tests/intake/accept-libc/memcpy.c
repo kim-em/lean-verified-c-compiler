@@ -20,6 +20,7 @@ int main(void) {
   if (b[0] != 1 || b[3] != 4) return 2;
   const void *cv = &src;
   if (cv != (const void *)&src) return 3;
+  dst.x = 9;
   memcpy(&dst.x, cv, sizeof dst.x);
   if (dst.x != 3) return 4;
   unsigned char one = 7;
