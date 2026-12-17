@@ -303,7 +303,7 @@ theorem zeroAt_spec {X : SCtx} {ty : QualType} {i : InitStep} {off k es}
   | store _ _ => simp [zeroAt] at h
   | string _ _ _ => simp [zeroAt] at h
   | zero path =>
-    unfold zeroAt at h
+    simp only [zeroAt] at h
     by_cases hne : path.isEmpty = true
     · simp [hne] at h
     · rw [if_neg hne] at h

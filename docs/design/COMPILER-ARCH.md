@@ -31,7 +31,7 @@ exists, and otherwise the names the owning lane must use.
    ▼
  Cfg.Unit  (block memory, SSA form)   the same unit, temporaries renamed, new block parameters;
    │                                  proved: refines the input (Ssa.correct). SSA form is
-   │                                  checked in tests, not proved (construct_ssa, PR 7); floating
+   │                                  checked in tests, not proved (construct_ssa, PR 7c); floating
    │                                  temporaries are not renamed, so it needs each to have at most
    │                                  one definition, dominating its uses, already (SSA.md 3.4)
    │   ┊ [milestone 8: optimisations, all Cfg → Cfg]
