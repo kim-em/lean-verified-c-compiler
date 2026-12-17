@@ -937,7 +937,19 @@ call into the units at `start` with argument `arg`. So:
      default mode and, between them, for an oriented buffered stream
      only, the output event of its pending bytes and the switch to
      unbuffered output, after which a write by a thread still running is
-     written at once. **The switch can fail**: the pinned
+     written at once. **The switch syncs input first**: the pinned
+     `_IO_default_setbuf` calls the stream's sync operation before
+     changing the buffer, and for a stream with unread input that sync
+     seeks back to the logical position, with the effects of the null
+     flush's input sync (2.6: pushed-back characters and buffered input
+     dropped, the file repositioned, `errno` written on failure), but
+     **without the descriptor condition**: a foreign component's
+     `fopencookie` input stream with unread data, which `fflush(NULL)`
+     skips for its negative descriptor, has its seek function called
+     here (observed). So the second-pass contract performs that sync,
+     including the call-in to a foreign seek function and its effects,
+     and a regression checks that the seek callback of such a stream runs
+     during `exit`. **The switch can fail**: the pinned
      `_IO_default_setbuf` first syncs the stream and returns before
      marking it unbuffered when that sync fails (a seek error on an
      input stream, say), so the contract has a failure branch in which
@@ -1570,7 +1582,8 @@ The contracts use them like this:
   own `objAcc` at that wake-up, on its own thread, and nothing orders
   it before a later broadcaster's destruction and `free` unless the
   program orders it (the waiter reacquiring the mutex first, say); a
-  free racing with it is the program's race, as the pinned runtime's
+  free not ordered with it is the program's lifetime violation (1.2.10,
+  3.1), as the pinned runtime's
   timed-out waiter does touch the object. So the guarantee is for the
   waiters the broadcast woke, and a thread that still holds the mutex can
   destroy and free it (7.26.3.2p2: no thread is blocked on it) without
@@ -1578,7 +1591,8 @@ The contracts use them like this:
   the condition variable, then unlocks the mutex, and checks that the
   waiter returns from `cnd_wait`; another lets a timed waiter time out
   after the broadcaster has locked the mutex and before it broadcasts,
-  destroys and frees, and expects the race. The second, after a wake-up, is
+  destroys and frees, and expects `wrong`, classified as a lifetime
+  violation, with no data-race verdict for that pair. The second, after a wake-up, is
   the `syncAcq` on the mutex (the lock) before the return. Both steps access the mutex too
   (the unlock's and the relock's `objAcc` updates), and the timed
   wait's timeout branch has the relock. A regression has a waiter lock the
@@ -3698,7 +3712,12 @@ which is a trusted change:
   accessed subobject** and the access's lvalue type is not, since the
   compiled byte access makes no `Event.vol`. "For the accessed
   subobject" means that no **alternative** subobject of the resolved
-  object at that offset, of the access's type, is non-`volatile`; an
+  object at that offset, of the access's **width**, is non-`volatile`
+  (the width, not the type, since the lowering's type is not the
+  program's: a cast-hidden `atomic_flag_test_and_set` is an `unsigned
+  char` access, and in a union of `volatile atomic_flag f` and a
+  one-byte `_Atomic _Bool b` it is defined, with no `volatile` event,
+  as 1.4 says); an
   alternative is a subobject that neither contains the `volatile` one
   nor is contained in it (another member of a union along the path),
   so an enclosing structure does not count (in `struct { volatile
@@ -3707,7 +3726,9 @@ which is a trusted change:
   `union U { volatile _Atomic int v; _Atomic int x; }`, a relaxed store
   through `&u.x` accesses `x` (6.7.3p6), and `x`'s bytes are not
   `volatile` for it, although they are `v`'s too, so the store is
-  defined. That is spurious undefined behaviour for a defined
+  defined. A regression makes the cast-hidden `atomic_flag_test_and_set`
+  on that flag-and-`_Bool` union and expects it defined with no
+  `Event.vol`. The `wrong` case is spurious undefined behaviour for a defined
   program (1.4, *Known imprecisions*). The step asks only whether the
   bytes are `volatile`: today that is read from the `volatile` range
   metadata of `Mem.Block` (6.2), and once decision 51 (a), typed blocks,
@@ -4575,7 +4596,15 @@ loses. So C4c adds **volatile range metadata to `Mem.Block`**: at
 allocation, from the object's declared type, the byte ranges of every
 `volatile`-qualified subobject (the whole block for a `volatile`
 object, a member's range for a `volatile` member of an otherwise
-non-volatile structure). The helper contracts and these flag contracts
+non-volatile structure), **each with the widths at which a
+non-`volatile` alternative subobject** (another union member along the
+path, not an enclosing structure) starts at the same offset. Byte
+ranges alone would not do: `struct { volatile _Atomic int v; }` and
+`union { volatile _Atomic int v; _Atomic int x; }` have the same
+`volatile` range, but a cast-hidden 4-byte access is `wrong` in the
+first and defined in the second; the recorded alternative widths tell
+them apart. (Once decision 51 (a) lands, the same answer comes from
+the block's type.) The helper contracts and these flag contracts
 consult it, and a call on such a range goes `wrong`, a
 restriction, with the same **per-subobject reading** as R11's inline
 check (4.2): the bytes count as `volatile` only when no non-`volatile`
