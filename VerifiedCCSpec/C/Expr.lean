@@ -196,28 +196,43 @@ structure Touch where
   kind : TouchKind
   deriving DecidableEq, Repr
 
-/-- Whether the lvalue `e` designates a part of a complex object:
-`__real__` or `__imag__`, a statement expression whose value is one
-(a GNU lvalue statement expression, which `Step.stmtExprLoc` leaves for
-the enclosing expression to access), or `*&e` or `*(&e + 0)` of one,
-which designate what `e` does (C11 6.5.3.2p4 and its footnote, 6.5.6p8). -/
-def isPartLv : Ast.Expr → Bool
-  | .mk (.complexPart ..) _ _ _ => true
-  | .mk (.stmtExpr _ _ (some v)) _ _ _ => isPartLv v
-  | .mk (.deref (.mk (.addrOf v) _ _ _) _) _ _ _ => isPartLv v
-  | .mk (.deref (.mk (.ptrAdd (.mk (.addrOf v) _ _ _) (.mk (.intConst 0) _ _ _) _ _) _ _ _) _) _ _ _ => isPartLv v
-  | _ => false
+/-- A pointer-to-pointer conversion from `src` to `dst` that changes
+only the pointed-to type's qualifiers (`(const double *)p`). -/
+def ptrQualOnly (src dst : QualType) : Bool :=
+  match src.ty, dst.ty with
+  | .pointer a, .pointer b => CType.same a.ty b.ty
+  | _, _ => false
 
-/-- Whether the lvalue `e` is a member designator (`s.m`, `p->m`), a
-statement expression whose value is one, or `*&e` or `*(&e + 0)` of
-one, which designate the object `e` does (C11 6.5.3.2p4 and its
-footnote, 6.5.6p8; `Red.complexPartLoc`). -/
-def isMemberLv : Ast.Expr → Bool
-  | .mk (.member ..) _ _ _ => true
-  | .mk (.stmtExpr _ _ (some v)) _ _ _ => isMemberLv v
-  | .mk (.deref (.mk (.addrOf v) _ _ _) _) _ _ _ => isMemberLv v
-  | .mk (.deref (.mk (.ptrAdd (.mk (.addrOf v) _ _ _) (.mk (.intConst 0) _ _ _) _ _) _ _ _) _) _ _ _ => isMemberLv v
-  | _ => false
+/-- Whether `e` designates an lvalue that `base` accepts, as an lvalue
+(`ptr = false`) or as a pointer to it (`ptr = true`), through the forms
+that designate what their operand does: an lvalue statement expression
+whose value is one (a GNU extension, which `Step.stmtExprLoc` leaves
+for the enclosing expression to access), `*p` of such a pointer, and as
+pointers `&e`, `p + 0` (C11 6.5.3.2p4 and its footnote: `*&E` is `E`;
+6.5.6p8), and a cast that changes only the pointed-to type's qualifiers
+or nothing (6.3.2.3p2). A pointer read from an object, or converted to
+another pointed-to type, is not followed (`isPartLv`, `isMemberLv`). -/
+def lvThrough (base : Ast.Expr → Bool) : Bool → Ast.Expr → Bool
+  | false, .mk (.stmtExpr _ _ (some v)) _ _ _ => lvThrough base false v
+  | false, .mk (.deref p _) _ _ _ => lvThrough base true p
+  | false, e => base e
+  | true, .mk (.addrOf v) _ _ _ => lvThrough base false v
+  | true, .mk (.ptrAdd q (.mk (.intConst 0) _ _ _) _ _) _ _ _ => lvThrough base true q
+  | true, .mk (.conv .pointerToPointer x _ _) ty _ _ => ptrQualOnly x.ty ty && lvThrough base true x
+  | true, .mk (.conv .cast x _ _) _ _ _ => lvThrough base true x
+  | true, _ => false
+
+/-- Whether the lvalue `e` designates a part of a complex object:
+`__real__` or `__imag__`, through the forms of `lvThrough`
+(`({ __real__ z; })`, `*&__real__ z`, `*(const double *)&__real__ z`). -/
+def isPartLv (e : Ast.Expr) : Bool :=
+  lvThrough (fun | .mk (.complexPart ..) _ _ _ => true | _ => false) false e
+
+/-- Whether the lvalue `e` is a member designator (`s.m`, `p->m`),
+through the forms of `lvThrough` (`({ s.z; })`, `*&s.z`, `*((&s.z + 0)
++ 0)`; `Red.complexPartLoc`). -/
+def isMemberLv (e : Ast.Expr) : Bool :=
+  lvThrough (fun | .mk (.member ..) _ _ _ => true | _ => false) false e
 
 /-- The kind of an access of chunk `c` through the lvalue `e`. -/
 def touchKind (c : Chunk) (e : Ast.Expr) : TouchKind :=

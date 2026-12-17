@@ -9,6 +9,7 @@ import VerifiedCC.C.SemTestsR1
 import VerifiedCC.C.SemTestsFltCompound
 import VerifiedCC.C.SemTestsCompLit
 import VerifiedCC.C.SemTestsVolatile
+import VerifiedCC.C.SemTestsBitfields
 import CFrontend.Float.Complex
 import CFrontend.Frontend
 import Lean.Elab.Tactic
@@ -1077,6 +1078,23 @@ theorem part_conflicts :
   simp only [List.mem_singleton] at hx hy; subst hx; subst hy
   exact absurd hs (by unfold Touch.Same; decide)
 
+/-- The read of `*(const double *)&__real__ z` is a part access
+(`isPartLv` through the qualifier-only cast), so with an unsequenced
+write of the whole `z` it conflicts, as `__real__ z` does: `(z = w) +
+*(const double *)&__real__ z` is undefined (6.5p2), as is
+`carith_part_conflict_ub`'s sum. -/
+theorem qualcast_part_conflict :
+    let e : Ast.Expr := ex (.deref (ex (.conv .pointerToPointer (ex (.addrOf (ex (.complexPart false zLv) dblTy))
+      (.mk (.pointer dblTy) {} none)) false false) (.mk (.pointer (.mk (.float .double) { const := true } none)) {} none))
+      false) (.mk (.float .double) { const := true } none)
+    touchKind (.flt .f64) e = .part ∧
+      Conflict [⟨true, 0, 0, 16, false, false, false, .whole⟩]
+        [⟨false, 0, 0, 8, false, false, lvRepr e, touchKind (.flt .f64) e⟩] := by
+  intro e
+  have hk : touchKind (.flt .f64) e = .part := by decide
+  refine ⟨hk, ⟨_, List.mem_singleton_self _, _, List.mem_singleton_self _, ?_, by decide⟩⟩
+  rw [hk]; unfold Touch.Same; decide
+
 /-- So `z + (__real__ z = 3.0)` has no step: the sum's operands
 conflict. -/
 theorem carith_part_conflict_ub (X : Ctx) (a b : Ast.Expr) (m : Mem) :
@@ -2018,30 +2036,37 @@ partial def partOperand (e : Ast.Expr) : Option Ast.Expr :=
   | .conv _ x _ _ => partOperand x
   | _ => none
 
-/-- The lvalue a value conversion reads. -/
-def readLv (e : Ast.Expr) : Option Ast.Expr :=
+/-- The lvalue a value conversion reads, under other conversions. -/
+partial def readLv (e : Ast.Expr) : Option Ast.Expr :=
   match e.node with
   | .conv .lvalue x _ _ => some x
+  | .conv _ x _ _ => readLv x
   | _ => none
 
-/-- From C source, the forms `isMemberLv` and `isPartLv` recognise as the
-frontend gives them: for a packed `s` with `double _Complex z` at offset
-1, the operand of `&__imag__ s.z`, `&__imag__ *&s.z` and `&__imag__
-*(&s.z + 0)` is a member (`complexPart_packed_member`), and the lvalue
-read by `*&__real__ z` and `*(&__real__ z + 0)` is a part (6.5.3.2p4,
-6.5.6p8: each designates what `s.z` or `__real__ z` does). Through a
-pointer object (`*p`) neither is. -/
+/-- From C source, the forms `isMemberLv` and `isPartLv` recognise
+(`lvThrough`) as the frontend gives them: for a packed `s` with `double
+_Complex z` at offset 1, the operand of `&__imag__ s.z`, `&__imag__
+*&s.z`, `&__imag__ *(&s.z + 0)`, `&__imag__ *((&s.z + 0) + 0)` and
+`&__imag__` of `s.z`'s address cast to its own type, `const` or not, is
+a member (`complexPart_packed_member`), and the lvalue read by the same
+forms of `__real__ z`, and by `(&__real__ z)[0]`, is a part (6.5.3.2p4,
+6.5.6p8, 6.3.2.3p2: each designates what `s.z` or `__real__ z` does).
+Through a pointer object (`*p`), or a conversion to another pointed-to
+type (`*(long *)&__real__ z`), neither is. -/
 theorem frontend_member_part_forms : True := by
   run_tac do
     let pre := "struct __attribute__((packed)) S { char c; double _Complex z; } s; "
     for (body, want) in [("&__imag__ s.z", true), ("&__imag__ *&s.z", true), ("&__imag__ *(&s.z + 0)", true),
-        ("&__imag__ *p", false)] do
-      match retExpr (pre ++ s!"double *f(double _Complex *p) \{ return {body}; }") with
+        ("&__imag__ *((&s.z + 0) + 0)", true), ("&__imag__ *(const double _Complex *)&s.z", true),
+        ("&__imag__ *(double _Complex *)&s.z", true), ("&__imag__ *p", false)] do
+      match retExpr (pre ++ s!"const double *f(double _Complex *p) \{ return {body}; }") with
       | .ok e => match partOperand e with
         | some x => unless isMemberLv x == want do throwError m!"{body}: isMemberLv {!want}"
         | none => throwError m!"{body}: no part"
       | .error err => throwError m!"{body}: {err}"
-    for (body, want) in [("__real__ z", true), ("*&__real__ z", true), ("*(&__real__ z + 0)", true), ("*q", false)] do
+    for (body, want) in [("__real__ z", true), ("*&__real__ z", true), ("*(&__real__ z + 0)", true),
+        ("*((&__real__ z + 0) + 0)", true), ("*(const double *)&__real__ z", true), ("*(double *)&__real__ z", true),
+        ("(&__real__ z)[0]", true), ("*(long *)&__real__ z", false), ("*q", false)] do
       match retExpr s!"double f(double _Complex z, double *q) \{ return {body}; }" with
       | .ok e => match readLv e with
         | some x => unless isPartLv x == want do throwError m!"{body}: isPartLv {!want}"
@@ -2254,6 +2279,40 @@ modulo `2 ^ width`. -/
 theorem bf_from_cplx :
     bfFromFloat (ex (.conv .assign zLv false false) (.mk (.int .uint) {} none)) = true ∧
       bfFromFloat (ex (.conv .cast zLv false false) (.mk (.int .uint) {} none)) = false := ⟨rfl, rfl⟩
+
+/-- **The store of a complex value to a bit-field checks the width**
+(`bf_from_cplx` at the store): for `int a : 3` (`SemTestsBitfields`'
+`s.a`), `s.a = z` with `z` of real part `8.0` (the operand converted to
+`int` by the implicit `.assign` conversion, so `8`) is undefined
+(6.3.1.4p1, 6.7.2.1p10: the field is the conversion's type), while `s.a
+= (int)z` (an explicit cast to `int` first) stores 8 modulo `2 ^ 3`, so
+`0` (`Red.bfAssign`). The run-time initialisation takes the same check,
+`Step.initBF` carrying `bfFromFloat` of the initialiser to
+`Step.initBFV`. -/
+theorem bf_assign_cplx :
+    RedUB SemTestsBitfields.X (.op (.assign (SemTestsBitfields.fE 0 0 SemTests.intTy)
+        (ex (.conv .assign zLv false false) SemTests.intTy)) SemTests.intTy
+        [SemTestsBitfields.bfL 0 0 SemTests.intTy (.blk 0 0), .val (.int 8) []]) (SemTestsBitfields.memB SemTestsBitfields.gccS1) ∧
+      ∃ m', Red SemTestsBitfields.X (.op (.assign (SemTestsBitfields.fE 0 0 SemTests.intTy)
+        (ex (.conv .cast zLv false false) SemTests.intTy)) SemTests.intTy
+        [SemTestsBitfields.bfL 0 0 SemTests.intTy (.blk 0 0), .val (.int 8) []]) (SemTestsBitfields.memB SemTestsBitfields.gccS1)
+        (.val (.int 0) (bfFoot SemTestsBitfields.bfA true 0 0)) m' := by
+  refine ⟨.bitField .refl (.assign rfl rfl) ?_, ⟨_, Red.bfAssign (bty := SemTests.intTy)
+    (blk := SemTestsBitfields.blkB SemTestsBitfields.gccS1) rfl
+    (SemTestsBitfields.bfAt 0 0 SemTestsBitfields.bfA SemTestsBitfields.s1Members[0]! .int SemTestsBitfields.gccS1 true
+      rfl rfl rfl rfl)
+    rfl rfl (fun h => nomatch h) noConflict_nil
+    (Mem.BFWrite.mk (fill := [0]) rfl (SemTestsBitfields.exposeFrags_ints _ _ rfl) rfl rfl) (by decide)⟩⟩
+  rintro ⟨r', m', h⟩
+  cases h with
+  | bfAssign _ hat _ _ hf =>
+    obtain ⟨mb, _, _, hm, hbf, _, _, hr⟩ := hat
+    cases hr
+    have e : memberOf (SemTestsBitfields.X.L.comps SemTestsBitfields.X.act.unit) 0 0 =
+      some SemTestsBitfields.s1Members[0]! := rfl
+    rw [e] at hm; cases hm; cases hbf
+    exact absurd (hf rfl) (by decide)
+  | bfAssignIndet _ _ _ _ hi => simp [bfIndetVal] at hi
 
 /-- A byte access through a declared `char` member over a complex member
 of a union is to another object (`repr` false: `Touch.Same` does not

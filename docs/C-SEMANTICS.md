@@ -1866,9 +1866,11 @@ results are those of a GCC-compiled program in the profile's dialect.
   alignment, as `Red.member` checks none: for `struct
   __attribute__((packed)) { char c; double _Complex z; } s`, `&__real__
   s.z` is the address at offset 1, as GCC 14 gives it, and so are
-  `&__real__ ({ s.z; })` and `&__real__ *&s.z` (`*&E` is `E`, 6.5.3.2p4
-  and its footnote; `isMemberLv`; `complexPart_packed_member`,
-  `complexPart_packed_stmtExpr`, `complexPart_packed_derefAddr`). The
+  `&__real__ ({ s.z; })`, `&__real__ *&s.z` (`*&E` is `E`, 6.5.3.2p4
+  and its footnote), `&__real__ *((&s.z + 0) + 0)` and `&__real__ *(const
+  double _Complex *)&s.z` (`isMemberLv`, the forms of `lvThrough`;
+  `complexPart_packed_member`, `complexPart_packed_stmtExpr`,
+  `complexPart_packed_derefAddr`, `frontend_member_part_forms`). The
   operand is recognised by its form: through a pointer object, as in
   `p = &s.z, &__real__ *p`, the part designation is undefined, since
   `*p` with `p` misaligned designates no complex object. An access of the part is decided by
@@ -2063,7 +2065,10 @@ results are those of a GCC-compiled program in the profile's dialect.
   definition (`CallStep.internal`, `cplx_call_enters`). A variadic
   definition of the units may return a complex value: `double _Complex
   f(int n, ...)` called as `f(0)` enters and returns as a non-variadic one
-  does (`CallStep.internalVa` excludes structure and union results only).
+  does on x86-64 (`CallStep.internalVa`, which asks the System V
+  `va_list`, `L.target.vaList = .sysvX86_64`, and excludes structure and
+  union results only); on AArch64 every call to a variadic definition of
+  the units is outside the domain, `f(0)` included.
   A call to a variadic definition of the units with a complex argument,
   named or variadic, is outside the domain (stuck, `VaCallOut`: a complex type is
   a floating one for it, `isFltTy`, and `vaWords` has no layout for it),
@@ -2478,7 +2483,9 @@ for an access through `__real__` or `__imag__` (`cplx_part_touch`), or
 through an lvalue statement expression whose value is one (`isPartLv`:
 `({ __real__ z; })`, whose access `Step.stmtExprLoc` leaves to the
 enclosing expression, `stmtExpr_part_touch`), or `*&` of one (`*&E` is
-`E`, 6.5.3.2p4 and its footnote; `derefAddr_part_touch`), the
+`E`, 6.5.3.2p4 and its footnote; `derefAddr_part_touch`), or through
+`+ 0` or a qualifier-only or identity cast of its address (`lvThrough`;
+`qualcast_part_conflict`, `frontend_member_part_forms`), the
 parts being the elements of the complex object (6.2.5p13). Otherwise it
 is `plain`. A `whole` access and a `part` access at one of its parts'
 places (half its size, at its start or its middle) are to the same
@@ -6513,9 +6520,11 @@ checked for compatibility (*Type compatibility*).
   types and belongs to the volatile semantics: the fix is for the
   initialisation to carry the qualifiers of the object being
   initialised down to its subobjects.
-* A part of a complex object accessed through a pointer to it (`p =
-  &__real__ z; *p`, or `((double *)&z)[0]`), rather than through
-  `__real__`, `__imag__` or the immediate `*&__real__ z` (`isPartLv`),
+* A part of a complex object accessed through a pointer to it read from
+  an object (`p = &__real__ z; *p`) or converted to another pointed-to
+  type (`((double *)&z)[0]`), rather than through `__real__`, `__imag__`
+  or the forms of `lvThrough` (`*&__real__ z`, `*(&__real__ z + 0)`,
+  `*(const double *)&__real__ z`; `isPartLv`),
   is a `plain` access (`touchKind`), not a `part`. Its conflict with an
   unsequenced access of the whole object is not seen: `(z = w) + ((double
   *)&z)[0]` is defined here, though the read is of an element of `z`

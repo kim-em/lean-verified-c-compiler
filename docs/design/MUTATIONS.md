@@ -2777,7 +2777,15 @@ named test. After Codex round 5 the field is `Touch.kind` (`plain`,
 `whole`, `part`; `touchKind`), and a whole access conflicts only with
 an overlapping part access, so a complex union member and another
 member are different objects. `cx-same-overlap` and `cx-same-any` moved
-to the new case; `cx-touch-part` makes an access through `__real__`
+| `cx-touch-part` | C/Expr | isPartLv: an access through __real__ or __imag__ is not of a part | C/SemTestsComplex `cplx_part_touch` | not measured |
+| `cx-member-base` | C/Expr | isMemberLv: a member designator is not a member operand | C/SemTestsComplex `complexPart_packed_member` | not measured |
+| `cx-through-stmtexpr` | C/Expr | lvThrough: an lvalue statement expression is not followed to its value | C/SemTestsComplex `stmtExpr_part_touch` | not measured |
+| `cx-through-deref` | C/Expr | lvThrough: `*p` is not followed to the pointer | C/SemTestsComplex `derefAddr_part_touch` | not measured |
+| `cx-through-addrof` | C/Expr | lvThrough: `&e` is not followed to its operand | C/SemTestsComplex `derefAddr_part_touch` | not measured |
+| `cx-through-add0` | C/Expr | lvThrough: `p + 0` is not followed to `p` | C/SemTestsComplex `frontend_member_part_forms` | not measured |
+| `cx-through-qualconv` | C/Expr | lvThrough: a qualifier-only pointer conversion is not followed | C/SemTestsComplex `qualcast_part_conflict` | not measured |
+| `cx-through-anyconv` | C/Expr | lvThrough: a pointer conversion to another pointed-to type is followed | C/SemTestsComplex `frontend_member_part_forms` | not measured |
+| `cx-through-cast` | C/Expr | lvThrough: an identity cast of a pointer is not followed | C/SemTestsComplex `frontend_member_part_forms` | not measured |
 plain; `cx-volub-indet` and `cx-volub-indet-store` drop the new
 determinate-value premises of `RedUB.volCplxLoad` and `volCplxStore`.
 These, the footprint hunks again, `cx-volub-load`, `cx-volub-store`
@@ -2860,12 +2868,6 @@ definition now after it (`arrayBase`); rerun once, killed in
 | `cx-litstore-whole` | C/Expr | Red.litStore: a complex subobject's initialisation is a plain write, not one of a whole complex object | C/SemTestsComplex `lit_cplx_store_whole` | not measured |
 | `cx-part-member` | C/Expr | Red.complexPartLoc: a packed (misaligned) complex member's part designation is undefined | C/SemTestsComplex `complexPart_packed_member` | not measured |
 | `cx-zero-whole` | C/Expr | zeroWrites: a complex subobject's zero step is written byte by byte | C/SemTestsComplex `lit_cplx_zero_whole` | not measured |
-| `cx-stmtexpr-part` | C/Expr | isPartLv: an lvalue statement expression whose value is a complex part is not a part | C/SemTestsComplex `stmtExpr_part_touch` | not measured |
-| `cx-member-stmtexpr` | C/Expr | isMemberLv: a statement expression whose value is a member is not a member operand | C/SemTestsComplex `complexPart_packed_stmtExpr` | not measured |
-| `cx-member-derefaddr` | C/Expr | isMemberLv: `*&` of a member is not a member operand | C/SemTestsComplex `complexPart_packed_derefAddr` | not measured |
-| `cx-part-derefaddr` | C/Expr | isPartLv: `*&` of a complex part is not a part | C/SemTestsComplex `derefAddr_part_touch` | not measured |
-| `cx-part-ptradd0` | C/Expr | isPartLv: `*(&e + 0)` of a complex part is not a part | C/SemTestsComplex `frontend_member_part_forms` | not measured |
-| `cx-member-ptradd0` | C/Expr | isMemberLv: `*(&e + 0)` of a member is not a member operand | C/SemTestsComplex `frontend_member_part_forms` | not measured |
 | `cx-zero-nested` | C/Expr | cplxElemSize: an array of complex objects is zeroed byte by byte | C/SemTestsComplex `lit_cplx_zero_nested` | not measured |
 | `cx-div-target` | C/Complex | CplxOpOk: a double _Complex quotient is in the slice on every target | C/SemTestsComplex `cplx_div_target` | not measured |
 | `cx-div-real` | C/Complex | CplxOpOk: a double _Complex quotient by a real value is outside the slice off x86-64 | C/SemTestsComplex `cplx_div_target` | not measured |
@@ -2918,7 +2920,6 @@ definition now after it (`arrayBase`); rerun once, killed in
 | `cx-store-touch` | C/Expr | Red.assign: a store records a plain access, not of a whole complex object or a part | C/SemTestsComplex `cplx_store_touches` | not measured |
 | `cx-fcompound-touch` | C/Expr | Red.fcompound: the read and write of a complex part are plain accesses | C/SemTestsComplex `cplx_part_update_touches` | not measured |
 | `cx-fincdec-touch` | C/Expr | Red.fincDec: the read and write of a complex part are plain accesses | C/SemTestsComplex `cplx_part_update_touches` | not measured |
-| `cx-touch-part` | C/Expr | isPartLv: an access through __real__ or __imag__ is not of a part | C/SemTestsComplex `cplx_part_touch` | not measured |
 | `cx-volub-indet` | C/Expr | RedUB.volCplxLoad: a volatile complex read of an indeterminate value is not undefined (stuck) | C/SemTestsComplex `vol_cplx_indet_ub` | not measured |
 | `cx-volub-indet-store` | C/Expr | RedUB.volCplxStore: a volatile complex store of an indeterminate value is not undefined (stuck) | C/SemTestsComplex `vol_cplx_indet_ub` | not measured |
 | `cx-touch-flag` | C/Mem | Chunk.isCplx: a load of a complex chunk records an access of no whole complex object | C/SemTestsComplex `cplx_load_touch` | not measured |
