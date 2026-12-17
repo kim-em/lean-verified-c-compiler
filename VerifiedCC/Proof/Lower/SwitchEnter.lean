@@ -14,10 +14,12 @@ Along related paths (`PathRAt`), the lowered `switch`'s entry
 allocates its objects (`allocSlots_allocLocals`), the entered
 continuations are related (`LowKAt`), the memories equal but for
 `extDefs` (`enterR`); and C's entry has a lowered one, so both are
-undefined together (`enterR_c`). Both take the entry's premises beyond
-the related paths: each block's objects are the activation's locals,
-with the slots the context gives them (`SlotsOK`, `SlotR`), the memories equal (`MemEq`), and the
-continuations related (`LowKAt`).
+undefined together (`enterR_c`). Each takes premises beyond the related
+paths. `enterR`: the slots the context gives the objects (`SlotsOK`,
+`SlotR`), each block's objects among the activation's locals, the
+memories equal (`MemEq`), the continuations related (`LowKAt`) and a
+lowered entry. `enterR_c`: `SlotsOK`, `MemEq` and C's entry, which gives
+a lowered entry with any target continuation.
 
 Owner: lane A (`Lower.correct`).
 -/

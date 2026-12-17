@@ -188,12 +188,14 @@ variable {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx} {Y : Typed.Ctx} {ρ
 /-- **A member's `ptrAdd`** (the head of a designator, `OwnLAt`): C's
 `Red.member` when its premises hold; otherwise C goes wrong (`Wrongs`).
 `Red.member` needs two pointer additions to succeed: by the member's
-offset, and by the whole aggregate's size, so that the base designates
-a whole object of the aggregate's type (C17 6.5.2.3p4). It fails on a
-null base (`p->x` with `p` null, 6.5.3.2p4), a member outside the
-block, or a block too small for the aggregate (a 4-byte block as the
-base of an 8-byte structure); or C's catch-up on the operand goes
-wrong first. -/
+offset, and by the whole aggregate's size, so that the aggregate's
+bytes fit in the base's block. That is an extent check only: whether an
+object of the aggregate's type is there is not checked
+(`docs/C-SEMANTICS.md`, C17 6.5.2.3p4, a deliberate difference). It
+fails on a null base (`p->x` with `p` null, 6.5.3.2p4), a member
+outside the block, or a block too small for the aggregate (a 4-byte
+block as the base of an 8-byte structure); or C's catch-up on the
+operand goes wrong first. -/
 theorem ownL_step {fl : Bool} (hA : AtomR X G L a) (hw : MInv m) (hcs : L.comps a.unit = X.P.composites)
     {h n c p n'} (ho : OwnLAt X G ρ m fl h n c p n') (hg : GR L a h) (ht : TRAt Y fl h) :
     ∃ s, c = [s] ∧ WritesIn n n' [s] ∧ CodeHead s ∧ NotCall s ∧
@@ -410,7 +412,7 @@ flag `fl`: the proof components left are the two seams of the combined
 redexes, `MidStepAt fl` and `MidEnterAt fl` (lane A21), which
 `exprMatch_step_all` discharges (`midStep_holds`, `midEnter_holds`),
 besides the theorem's own premises (the setting, the matched state, the
-invariant, the target step). -/
+invariant, and a target step from a statement `S` with `NotCall S`). -/
 theorem exprMatch_step {fl : Bool} (hMid : MidStepAt fl) (hEnter : MidEnterAt fl) {ps us} (hS : SettingAt fl ps us)
     {E log i S K a' stk' m' e c k a stk m l t'}
     (hms : MSAt (exprMatchAt fl us) ps us fl i (.stmt S K a' stk' m') (.expr e c k a stk m)) (hinv : InvAt fl ps (.expr e c k a stk m))

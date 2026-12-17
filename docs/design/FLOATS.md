@@ -1036,7 +1036,10 @@ since been put at the flag in 3b-2h1 (`MidMAt`, `exprMatchAt`), the
 seams' statements in 3b-2h2 (`MidEnterAt`, `MidStepAt`), and the seams
 proved there in 3b-2h4 (below). What remains of floats PR 3b-2 is the
 assembly, listed below: the statement simulation, the calls' match
-(`exprMatch_call`), the target's progress (`exprMatch_codeOK`,
+(`exprMatch_call`, `call_reach`), the returns' and the environment's
+steps (`ret_step`, `wait_step`: return delivery, external returns and
+callbacks), the startup memory's object sizes (`objPos_init`), the
+target's progress (`exprMatch_codeOK`,
 `rel_progress`), the construction of `SettingAt` from a successful
 lowering at the flag and the linked source's premises (its
 well-formedness, `WF`, which lowering each unit does not give: units
@@ -1168,8 +1171,10 @@ are open:
   `NotCall S`. `ExprFacts.step` stays at `false`; at `true` the theorem
   stands alone, for the assembly. The steps of call instructions,
   `callUB` included, are the calls' proof's:
-  the calls' match (`exprMatch_call`) and that the target has a step
-  (`exprMatch_codeOK`, `rel_progress`) are still at `false`. `StepPartsAt`' `done`, `dec`
+  the calls' match (`exprMatch_call`, which gets C to `CallReady` or
+  hands off), the call step's simulation (`call_reach`) and that the
+  target has a step (`exprMatch_codeOK`, `rel_progress`) are still at
+  `false`. `StepPartsAt`' `done`, `dec`
   and `ready` (`ExprDone`, `ExprDoneCond`, `ExprRet`, `ExprInit`,
   `ExprSwitch`) hold at either flag (`stepPartsAt`), and so do the
   seams (`midStep_holds`, `midEnter_holds`); `exprMatch_step_of`
@@ -1190,7 +1195,9 @@ are open:
   too (`PathRAt`, `SeekRAt`, `lowS_seek`, `enterR`). The statement
   simulation (`SimStmt*`) stays at `false`: it is the assembly's;
 - the assembly (open): the statement simulation (`SimStmt*`), the
-  calls' match (`exprMatch_call`) and the target's progress
+  calls' match and step (`exprMatch_call`, `call_reach`), the returns'
+  and the environment's steps (`ret_step`, `wait_step`), the startup
+  memory's object sizes (`objPos_init`) and the target's progress
   (`exprMatch_codeOK`, `rel_progress`) at the flag, `Lower.correct` at
   the flag, its units' typing as `∀ P ∈ L.units, TypedAt fl P`
   (`Progress.UnitsAt.typed`), `SettingAt fl` from the lowering at the

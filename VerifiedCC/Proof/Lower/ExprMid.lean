@@ -22,11 +22,17 @@ again, with the memories equal but for `extDefs`, or C silently goes
 wrong, the store succeeding in the target all the same. Two checks can
 fail: the redex's own, when it conflicts with an unsettled write in its
 operand's footprint (C17 6.5p2; `MatchTests`' unsettled-write example),
-and, once a local `C.Red` is found, the whole expression's
-(`RStepA.plus`'s `ExprConflict`), when its unsequenced accesses
-conflict, as in `d++ + (x += d)` (6.5p2).
-An instruction with no step makes the redex undefined, so C silently
-goes wrong too.
+and, once a local `C.Red` is found, the whole expression's, on the
+expression before the step (`RStepA.plus`'s `ExprConflict`), when it
+already holds conflicting unsequenced accesses (6.5p2). A conflict the
+redex's own step creates, as in `x++ + (x += 1.0)`, is not one of these:
+the match is `FullMAt` again, and a later C step finds it
+(`exprConflictUB`).
+An instruction with no step gives an undefined execution of the redex,
+the one with the intermediate values the target's steps chose (as a NaN
+from a signalling-NaN operand that the conversion back to `int` cannot
+take, C17 6.3.1.4p1, F.2.1), so C silently goes wrong along it, though
+another execution may complete.
 
 Owner: lane A (`Lower.correct`).
 -/

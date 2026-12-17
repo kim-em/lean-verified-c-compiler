@@ -23,8 +23,9 @@ import VerifiedCC.Proof.Lower.ExprFlt
   C's `Red.valR`.
 
 All of them hold at either flag (`HeadOKAt`). Then `OwnAt.toMR` (a head
-matches its own code) and `own_headOK`: at either flag, every head other
-than a combined redex (`CombinedHead`, whose load enters the mid-stage,
+matches its own code) and `own_headOK`: at either flag, every head
+matched by `OwnAt` (a member designator's address is `OwnLAt`'s,
+`ownL_step`) other than a combined redex (`CombinedHead`, whose load enters the mid-stage,
 `MidHAt`) and `__builtin_trap()` (whose `trap` statement
 `exprCode_step` takes apart, `RStar.trap`) has `HeadOKAt`; the floating
 heads are `ExprFlt.lean`'s.
@@ -409,7 +410,7 @@ theorem OwnAt.toMR {fl : Bool} {k n c r n'} (h : OwnAt X G ρ m fl k n c r n') :
   | fcompound hl hr h₁ h₂ hb hal hk ho hy hz => simpa using MRAt.fcompound hl hr (.inl rfl) h₁ h₂ hb hal hk ho hy hz
   | fincDec hl h₁ h₂ hal hk => simpa using MRAt.fincDec hl h₁ h₂ hal hk
 
-/-! ### Every head but a combined redex and `__builtin_trap()` -/
+/-! ### Every `OwnAt` head but a combined redex and `__builtin_trap()` -/
 
 /-- The combined redexes (`compoundAssign`, `incDec` and their pointer
 forms, floating ones included): their load enters the mid-stage
@@ -419,8 +420,9 @@ def CombinedHead : C.RExpr → Prop
   | .op (.ptrIncDec ..) _ _ => True
   | _ => False
 
-/-- **Every head other than a combined redex and `__builtin_trap()`
-(`s ≠ .trap`) has `HeadOKAt`**, at either flag. -/
+/-- **Every head matched by `OwnAt` other than a combined redex and
+`__builtin_trap()` (`s ≠ .trap`) has `HeadOKAt`**, at either flag (a
+member designator's address is `OwnLAt`'s, `ownL_step`). -/
 theorem own_headOK {fl : Bool} {fl₀ : Bool} (hP : StepPartsAt fl₀) {k n s rest r n'} (henv : NodeEnv X G L a m) (hg : GR L a k)
     (ht : TRAt Y fl k) (ho : OwnAt X G ρ m fl k n (s :: rest) r n') (hnc : ¬ CombinedHead k) (hh : s ≠ .trap) :
     HeadOKAt L a X G ρ m fl k n s rest r n' := by

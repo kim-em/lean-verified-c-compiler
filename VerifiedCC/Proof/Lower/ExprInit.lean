@@ -86,8 +86,9 @@ theorem eval_constOf_off {G : Cfg.Ctx} {ρ : Cfg.Temps} {off : Nat} (h : off < 2
   rw [BitVec.toInt_ofInt]
   exact Int.bmod_eq_of_le (by simp [Bits.n] <;> omega) (by simp [Bits.n] <;> omega)
 
-/-- **The C access of a slice-typed subobject** is the chunk of its
-lowered type. -/
+/-- **The C access of a slice-typed subobject** is related to the chunk
+of its lowered type (`ChunkR`): the same chunk, but for `_Bool`'s
+`.bool`, which initialises as the lowered unsigned byte. -/
 theorem accessOf_slice {ty : QualType} {t : Sty} {al : Nat} (hs : (Slice.QualType.slice? ty).isSome = true)
     (ht : styOf? Target.x86_64_linux ty.ty = some t) (ha : C.alignOf Target.x86_64_linux ty.ty = some al) :
     ∃ c, C.accessOf Target.x86_64_linux ty = some (c, al) ∧ ChunkR c t := by

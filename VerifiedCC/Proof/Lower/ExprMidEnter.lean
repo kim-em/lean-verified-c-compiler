@@ -18,10 +18,11 @@ begins (`MidHAt`, with `CompStage.s₁`, `ptrCompound_start`,
 `ptrIncDec_start`), and the match is `MidMAt`: C has caught up on the
 operands (`RStar`) but has not yet taken the combined redex itself. At
 the lowered store `midStep` takes it when the redex's premises hold and
-the whole expression has no conflicting accesses, and otherwise
-establishes that C silently goes wrong (an unsettled write in the
-operand's footprint, or a conflict in the enclosing expression, as in
-`d++ + (x += d)`; C17 6.5p2). With
+the whole expression before that step has no conflicting accesses, and
+otherwise establishes that C silently goes wrong (an unsettled write in
+the operand's footprint, or a conflict already in the enclosing
+expression; C17 6.5p2). A conflict the redex's own step creates is found
+by a later C step. With
 the floats slice (`own_enter` at either flag), the heads of a floating
 compound assignment and of a floating `++`/`--` begin `FCompStage` and
 `FIncStage` (`enter_fcompound`, `enter_fincDec`); `Typed` gives the

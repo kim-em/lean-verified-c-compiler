@@ -15,8 +15,8 @@ for `exprMatchAt fl` (at `false`, `ExprFacts.step` for `exprMatch`, with
 the `false` setting). It finds the node of the expression that the
 target's next statement belongs to and rebuilds the match around it.
 Its three proof components are proved separately (its other premises
-are the setting, the matched state, the invariant and the target
-step): the fields of
+are the setting, the matched state, the invariant, and a target step
+from a statement `S` with `NotCall S`): the fields of
 `StepPartsAt` (lane A12, `stepPartsAt`), and the seams `MidStepAt` and
 `MidEnterAt` (lane A21, `midStep_holds`, `midEnter_holds`; all three
 together in `exprMatch_step_all`). The fields of `StepPartsAt` are:
