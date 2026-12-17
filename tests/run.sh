@@ -635,7 +635,8 @@ else fail "code model: the probe and an implicit header on CPATH"; fi
 #     without it they are dropped.
 mkdir -p "$out/fakepie/ccs" && printf '/* keep-me */\nint f(void) { return 0; }\n' > "$out/fakepie/ccs/cm.c"
 if (cd "$out/fakepie/ccs" && "$cc" -CC -save-temps -c cm.c -o k.o && "$cc" -save-temps -c cm.c -o n.o) 2>"$out/fakepie/err" \
-   && has 'keep-me' < "$out/fakepie/ccs/k.i" && ! has 'keep-me' < "$out/fakepie/ccs/n.i"; then
+   && has 'keep-me' < "$out/fakepie/ccs/k.i" && [ -r "$out/fakepie/ccs/n.i" ] && has 'int f' < "$out/fakepie/ccs/n.i" \
+   && ! has 'keep-me' < "$out/fakepie/ccs/n.i"; then
   pass "code model: -CC -save-temps keeps comments in the saved .i, and without -CC they are dropped"
 else fail "code model: -CC -save-temps: $(head -2 "$out/fakepie/err"); $(ls "$out/fakepie/ccs")"; fi
 #     A PIE linked at a fixed address (-Ttext-segment, #187's eighth
@@ -1522,15 +1523,20 @@ rm -f "$r7/app" "$r7/timing"; ln -s other "$r7/timing"
 #     The linker's outputs derived from its -o (the staging name) are
 #     refused for a checked link: a map in a directory, --dependency-file.
 mkdir -p "$r6/maps"
-#     (A name ending with /, of a directory that does not exist, too:
-#     #378's tenth review.)
-for flags in "-Wl,-Map=$r6/maps" "-Wl,-Map=$r6/nomaps/" "-Wl,--dependency-file=$r6/app.d"; do
+for flags in "-Wl,-Map=$r6/maps" "-Wl,--dependency-file=$r6/app.d"; do
   # shellcheck disable=SC2086
   if "$cc" $flags "$fx/a.c" "$fx/b.c" -o "$r6/app" 2>"$r6/err"; then fail "delivery: '$flags' must be refused for a staged link"
-  elif grep -q "under a temporary name" "$r6/err" && [ ! -e "$r6/app" ] && [ -z "$(ls -A "$r6/maps")" ] && [ ! -e "$r6/app.d" ] && [ ! -e "$r6/nomaps" ]; then
+  elif grep -q "under a temporary name" "$r6/err" && [ ! -e "$r6/app" ] && [ -z "$(ls -A "$r6/maps")" ] && [ ! -e "$r6/app.d" ]; then
     pass "delivery: '${flags%%=*}' naming its output after the staging name is refused, nothing written"
   else fail "delivery: '$flags': $(head -3 "$r6/err")"; fi
 done
+#     A map name ending with /, of a directory that does not exist (which
+#     ld cannot open): refused as such, nothing made (#378's tenth and
+#     eleventh reviews).
+if "$cc" -Wl,-Map="$r6/nomaps/" "$fx/a.c" "$fx/b.c" -o "$r6/app" 2>"$r6/err"; then fail "delivery: -Wl,-Map=nomaps/ must be refused for a staged link"
+elif grep -q "the map names a directory that does not exist" "$r6/err" && [ ! -e "$r6/app" ] && [ ! -e "$r6/nomaps" ]; then
+  pass "delivery: a map name ending with / of no directory is refused as such, nothing written"
+else fail "delivery: -Wl,-Map=nomaps/: $(head -3 "$r6/err")"; fi
 "$cc" -Wl,-Map="$r6/app.map" "$fx/a.c" "$fx/b.c" -o "$r6/app" 2>"$r6/err" && [ -s "$r6/app.map" ] && [ -x "$r6/app" ] \
   && pass "delivery: an explicit map file is still written for a checked link" || fail "delivery: -Wl,-Map=FILE: $(head -3 "$r6/err")"
 #     The standalone check replays the driver's unit tags: a static-only

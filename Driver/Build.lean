@@ -960,8 +960,9 @@ def stagingPath (out : String)
 carried out as asked (PR 21's sixth review), given which names are
 directories (`isDir`): the linker derives some of its auxiliary outputs
 from its `-o`, which is then the staging name, not the published one. A
-link map named by a directory (`-Wl,-Map=DIR`, or a name ending with
-`/`, which GNU ld writes to `DIR/OUT.map`) or with `%` (`OUT` substituted), the dependency file
+link map named by a directory (`-Wl,-Map=DIR`, which GNU ld writes to
+`DIR/OUT.map`; a name ending with `/` of no directory, which ld cannot
+open, is refused as such) or with `%` (`OUT` substituted), the dependency file
 (`--dependency-file`, whose make rule names `OUT` as its target) and
 `--force-exe-suffix` (which writes `OUT.exe`) are refused; a map named
 explicitly by a file is not affected. The forwarded words are those the
@@ -971,7 +972,11 @@ def stagedLinkProblem (o : Options) (isDir : String → Bool) : Option String :=
   as.findSome? fun
     | .opt s (some v) ws =>
       let src := " ".intercalate ws
-      if s.slotName == "map" && v != "-" && (v.contains '%' || v.endsWith "/" || isDir v) then
+      if s.slotName == "map" && v != "-" && v.endsWith "/" && !isDir v then
+        -- ld cannot open it (no such directory): no name derived from the
+        -- output (#378's eleventh review).
+        some s!"lean-cc: '{src}': the map names a directory that does not exist, so ld could not write it; name the map file explicitly (-Wl,-Map=FILE)"
+      else if s.slotName == "map" && v != "-" && (v.contains '%' || isDir v) then
         some s!"lean-cc: '{src}': the linker names this map after its output, which a checked link writes under a temporary name before publishing it; name the map file explicitly (-Wl,-Map=FILE)"
       else if s.slotName == "deps" then
         some s!"lean-cc: '{src}': the linker's dependency file names its output as the target, which a checked link writes under a temporary name before publishing it; not supported for a checked link"

@@ -38,14 +38,17 @@ lean-cc -c UNIT.c -o UNIT.o -fvcc-ast-record=UNIT.o.vcc.json [-std=…] [-I… -
   `-d…`), `-save-temps` or `--time-report` (`astRecordRefusal?`,
   `Driver/Main.lean`). The driver does not compare `FILE` with the
   build's other writes (docs/DRIVER.md, *Inputs*), but `FILE` and `-o`
-  naming one file (their directories' real paths, resolved by the driver,
-  and their last components; `writableFile`) is refused before anything
-  runs. Only names that can be written now are compared: one ending with
-  `/`, in a directory that does not exist or cannot be resolved
-  (`README.md/../x`), or naming an existing directory, link or device
-  gets its own diagnostic instead, and writes no record,
-  with that diagnostic even when the file exists; another existing
-  object as `FILE` (no record) is refused by the prefix rule below;
+  naming one file is refused before anything runs, even when the file
+  exists (`writableFile`: each name whose last component is a regular
+  file or absent, `ENOENT`, is compared as its existing directory's real
+  path, resolved by the driver, and that component; whether the
+  directory can be written is not checked). Other names are not
+  compared, and get their own diagnostic later, writing no record: one
+  ending with `/`, in a directory that does not exist or cannot be
+  resolved (`README.md/../x`), or naming an existing directory, link or
+  device. An accidental collision is the case covered, not every
+  spelling of one file. Another existing object as `FILE` (no record) is
+  refused by the prefix rule below;
   another name of the object (a hard link) is not followed. And both
   destinations, the object and `FILE`, must be absent or regular files,
   not symbolic links or devices (`-o /dev/null` is refused), and an

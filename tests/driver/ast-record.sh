@@ -560,6 +560,13 @@ cp fnv1a.o same.o; cp same.o same.o.keep
 if "$cc" -c fnv1a.c -o same.o -fvcc-ast-record=same.o > r.log 2>&1; then fail "alias: the record over the object accepted"
 elif cmp -s same.o same.o.keep; then pass "alias: the record over the object refused, the object intact"
 else fail "alias: the record over the object changed it"; fi
+# An existing genuine record named as both: the record prefix rule would
+# pass it, so the refusal is the comparison's, the bytes intact (#378's
+# eleventh review).
+cp fnv1a.rec both.rec; cp both.rec both.keep
+if "$cc" -c fnv1a.c -o both.rec -fvcc-ast-record=both.rec > r.log 2>&1; then fail "alias: an existing record named as the object and the record accepted"
+elif cmp -s both.rec both.keep && has "the record and the object (-o) name one file" < r.log; then pass "alias: an existing record named as the object and the record refused as one file, intact"
+else fail "alias: an existing record as both: $(tail -2 r.log)"; fi
 # A genuine earlier record that the unit #embeds, as the destination:
 # refused, its bytes intact.
 cp fnv1a.rec earlier.rec; cp earlier.rec earlier.keep; rm -f emb.o

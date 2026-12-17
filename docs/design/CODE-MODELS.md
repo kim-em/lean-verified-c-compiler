@@ -547,8 +547,10 @@ Then:
   default (a `specs` file may set the two differently): 2 under a
   default of `-fPIE`, 1 under `-fpie`, undefined under `-fno-pie`
   (`Frontend.pieMacros`, `Driver.hostPieLevel`; the host preprocessing
-  pass gets no code-model flag but the user's, so it has the same
-  default, `Driver.hostBaseline`, unless a `specs` file or a header gcc
+  pass gets no code-model flag but the user's, so it starts from the
+  same predefined PIE macros, `Driver.hostBaseline` (how a unit then
+  uses them can differ with the other predefined macros, docs/DRIVER.md),
+  unless a `specs` file or a header gcc
   alone includes changes the value or the definedness of one of the
   macros, the restriction below). The default is read with the target
   baseline alone, in one probe that reads no header (`-nostdinc`), the

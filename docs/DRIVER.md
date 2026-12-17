@@ -244,9 +244,10 @@ target, which ld 2.42 ignores with a warning; `-f`/`--auxiliary`,
 `-K`, which this assembler does not take; abbreviations of long
 options, which both tools accept (`--noexec` for `--noexecstack`) but the
 tables do not list (in a link, or its plan under `-###`, a one-dash abbreviation of a long option
-ld takes with one dash, `-entr` for `-entry`, is refused, as ld reads it
-as that option, or refuses a prefix several options share, and the table
-as `-e ntr`: spell it `-entry`; a one-dash spelling of the long options
+ld takes with one dash, `-entr` for `-entry`, is refused: ld reads it
+as that option (its operand the next word, as lean-cc's parse reads it
+too), or refuses a prefix several options share, where the table alone
+would read `-e ntr`; spell it `-entry`; a one-dash spelling of the long options
 left out above, `-aux` or `-auxiliary` for `--auxiliary` (which the
 table would read as `-a uxiliary`), `-fil` or `-filter`, is refused as
 that option, which is not supported, and `-arch` or `-architecture`
@@ -585,7 +586,7 @@ scripts/codegen-baseline.sh) and does not fail the build, which has already succ
 failed on its own. The linker is run with the
 staging name as its `-o`, so the auxiliary outputs it derives from that
 name are refused for a checked link (`stagedLinkProblem`): a map named
-by a directory (`-Wl,-Map=DIR`, or a name ending with `/`, which would be `DIR/image.map`) or with
+by a directory (`-Wl,-Map=DIR`, which would be `DIR/image.map`; a name ending with `/` of a directory that does not exist, which ld cannot open, is refused too, as such) or with
 `%`, the linker's dependency file (`-Wl,--dependency-file=F`, whose rule
 would name the staged file) and `--force-exe-suffix`. A map named by a
 file (`-Wl,-Map=app.map`) is written where it names, but not by ld for a
@@ -715,11 +716,14 @@ hold (`R_X86_64_32S` from `gcc -fno-pie`, say), which fails the link,
 or one that reaches the image, which fails the check
 (`docs/design/CODE-MODELS.md`, section 6; #187's seventh review). The host preprocessing and assembly
 steps get no code-model flag but the user's (`Driver.hostBaseline`), so
-they have gcc's own default, the one the probe read, and both passes
-agree, but for the known restriction above (a `specs` file keyed to
-another option, or a header gcc alone includes, `stdc-predef.h` on
-`CPATH` say, that changes the value or the definedness of one of the
-macros). For the same preprocessed translation unit the
+they start from gcc's own default, the one the probe read: both passes
+have the same initial predefined PIE macros, but for the known
+restriction above (a `specs` file keyed to another option, or a header
+gcc alone includes, `stdc-predef.h` on `CPATH` say, that changes the
+value or the definedness of one of the macros). What a unit does with
+them afterwards can still differ between the passes through the other
+predefined macros, which are not the same (*C input and predefined
+macros*: `#ifdef __OPTIMIZE__` / `#undef __PIE__` under `-O2`, say). For the same preprocessed translation unit the
 code is the same under every level (docs/design/CODE-MODELS.md, section
 1); a source that branches on these macros compiles the branch its level
 selects.

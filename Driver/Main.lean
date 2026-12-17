@@ -502,18 +502,12 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
   let mapDir ← if readsMap then some <$> mkTempDir else pure none
   let mapFile := mapDir.map (· ++ "/link.map")
   -- Where the driver copies the private map to, for a link whose map it
-  -- reads (`mapFile`): the user's `-Map` file, or, for a directory, the
-  -- file ld would write there (named after the output). Only a staged
-  -- link reads the map (`readsMap`), and it refuses a directory map
-  -- (`checkStagedLink`), so the copy goes to a file named explicitly; a
-  -- link whose map the driver does not read passes `-Map` to ld, which
-  -- writes it itself (#378's sixth to eighth reviews).
-  let userMapDest ← match userMap, mapFile with
-    | some um, some _ =>
-      if um.endsWith "/" || (← System.FilePath.isDir um) then
-        pure (some (System.FilePath.mk um / (((System.FilePath.mk (o.output.getD "a.out")).fileName.getD "a.out") ++ ".map")).toString)
-      else pure (some um)
-    | _, _ => pure none
+  -- reads (`mapFile`): the user's `-Map` operand. Only a staged link
+  -- reads the map (`readsMap`), and it refuses a map named by a
+  -- directory (`checkStagedLink`); a link whose map the driver does not
+  -- read passes `-Map` to ld, which writes it itself (#378's sixth to
+  -- eleventh reviews).
+  let userMapDest := if mapFile.isSome then userMap else none
   -- A link that is not staged writes its output in place: its records are
   -- read only if this link produced it (PR 61's first review: a linker
   -- query such as `-Wl,--version` writes nothing, and an existing output

@@ -508,13 +508,18 @@ def parseLdForwarded (ws : List (String × String)) : Except String (List Arg) :
   | .ok as => pure as
   | .error w =>
     if ldAsksShared w || w.startsWith "-G" then throw (rejectMsg (srcOf w) whyPic)
+    else if w.startsWith "--arch" && "--architecture".startsWith (w.splitOn "=").head! then
+      throw (rejectMsg (srcOf w) s!"ld refuses '{w}' as ambiguous (a spelling of --architecture); use -A ARCH")
     else throw s!"lean-cc: unsupported linker option '{w}' in '{srcOf w}' (rejected because it may change semantics)"
 
 /-- Refuse, for a link, a forwarded one-dash word at an option position
 that is a prefix of a long option ld takes with one dash
-(`ldAbbreviates`): ld reads it as that option, or refuses it as ambiguous (`getopt_long_only`: `-entr` is `-entry`),
-not as the short option its first letter names, as the table reads it
-(`-e ntr`), so its operand would be another word (Codex round 13 on PR
+(`ldAbbreviates`): ld reads it as that option, or refuses it as ambiguous (`getopt_long_only`: `-entr` is `-entry`).
+The parse reads it as ld does (`ldAbbrevArg`: its operand the next
+word), so outside a link its words are passed over as GCC passes them
+over; in a link it is refused, as the table alone would read it as the
+short option its first letter names (`-e ntr`), its operand another word
+(Codex round 13 on PR
 #155: `-Wl,-entr,--version` links, its entry `--version`, which the
 table reads as a query; #378's first review: for every link, not only
 a rebuild; its second: only in a link, as GCC ignores the linker's
