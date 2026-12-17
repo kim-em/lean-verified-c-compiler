@@ -2831,8 +2831,9 @@ The rules are relations, through `FltArith` and `FltConv`: where the
 C view permits several results (a NaN of either sign, anything for a
 signalling-NaN operand), the step may take any of them (*Floating
 point*). The choice is the implementation's, not the program's, so it
-is not angelic: `Step.exprUBSome` adds an undefined branch when some
-permitted result has no conversion back (`RedUB.fcompoundBack`; docs/design/FLOATS.md, *The compound step's undefined
+is not angelic: `Step.exprUBSome` can add an undefined branch when some
+permitted result has no conversion back (under `RedUB.fcompoundBack`'s
+premises; docs/design/FLOATS.md, *The compound step's undefined
 branches*). `int i = 0; i += x;` with `x` a signalling NaN may compute
 `0.0`, which converts back, or a NaN, which does not: undefined
 (`fcompound_snan_ub`). `RedUB.fcompoundBack` applies only to a node of
@@ -6165,8 +6166,8 @@ where C17 7.17.7.5p3 with 6.5.6 has the element size,
 address is exposed, and the result designates an object only as an
 integer-to-pointer conversion of it does (TS 6010; `rmw_ptr_address`).
 An indeterminate old value has no conversion, so no step (`rmw_indet_ub`).
-A floating read-modify-write of the slice on a nonvolatile object (a
-volatile one is stuck, *Volatile*) has an undefined branch, beside any
+A floating read-modify-write of the slice through a nonvolatile lvalue
+(a volatile-qualified one is stuck, *Volatile*) has an undefined branch, beside any
 normal step, if a result the floating operation permits for the loaded
 value (`FltArith`; several for a NaN operand, F.3) has no conversion
 back to an integer object other than a `_Bool` (a truncated value out of

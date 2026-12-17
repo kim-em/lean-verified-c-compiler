@@ -374,7 +374,7 @@ def AtomicRedex (T : Target) : RExpr → Prop
 
 /-- An atomic operation that may be undefined
 (`Step.atomicUBSome`, as `RedUB` for `Step.exprUBSome`). There are three
-cases. The first is a floating read-modify-write where, after a successful nonvolatile load and
+cases. The first is a floating read-modify-write, not under `FENV_ACCESS ON`, where, after a successful nonvolatile load and
 forward conversion of the old value, with conflict-free operands, a result
 `FltArith` permits does not convert back to the object's type (a truncated value out of range, 6.3.1.4p1, or a NaN or
 an infinity, 4p2, to an integer type other than `_Bool`), whether or not another permitted result converts, as

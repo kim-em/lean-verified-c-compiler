@@ -45,7 +45,7 @@ No other compiler, verified compiler or formal C semantics was consulted.
 | F3 | Operations | each one is `lean-hardware-float`'s C view. Any result its `Permitted` predicates allow may be chosen nondeterministically at the producing operation; `-x`, `fabs` and same-format casts are exact even on signalling NaNs (section 4) |
 | F4 | Evaluation method | `FLT_EVAL_METHOD == 0`: every operation is evaluated in its own type, so there is no excess precision and no x87 |
 | F5 | Contraction | `FP_CONTRACT` off: no fused multiply–add is ever formed (C17 6.5p8; F.7) |
-| F6 | Environment | `FENV_ACCESS` off. The MXCSR control bits are at their default whenever compiled code has control: round to nearest even, all exceptions masked, FTZ and DAZ off. Foreign code may change them while it runs if it restores them before control returns (psABI §3.2.1). The unit does not test the status flags (C17 7.6.1p2), and no foreign component's results or effects depend on them as compiled code leaves them (section 3) |
+| F6 | Environment | `FENV_ACCESS` off. The MXCSR control bits are at their default whenever compiled code has control: round to nearest even, all exceptions masked, FTZ and DAZ off. Foreign code may change them while it runs if it restores them before control returns (psABI §3.2.1). C17 7.6.1p2 makes a test of the status flags undefined while the pragma is off, and no foreign component's results or effects depend on them as compiled code leaves them (section 3) |
 | F7 | Overflow, division by zero and invalid operations | defined (but `__builtin_sqrt` with `sqrtDomainError` has no step), by the IEEE 754 rules this dialect adopts **as its own rules** (F.3's operations, stated in `docs/C-SEMANTICS.md` without relying on `__STDC_IEC_559__`), so they are **not** undefined behaviour. This replaces the generic UB of C17 6.5p5 and 6.5.5p5, and of 6.3.1.5p1 for out-of-range demotion |
 | F8 | Float→integer out of range | **undefined behaviour**, citing 6.3.1.4p1 (PROFILE.md). So the dialect does **not** claim Annex F (F.1) conformance: `__STDC_IEC_559__` must not be predefined (profile change P1 and request R5b, section 3) |
 | F9 | NaNs | payloads are chosen at the producing operation within `Permitted`, and are preserved bit for bit by every copy, load, store, `memcpy`, cast to the same type, `-x`, `fabs` and the ABI |
@@ -194,15 +194,14 @@ it is conforming: an implementation may always decline to contract.
   (`lean-hardware-float` *Available*: "The default environment is used").
 - `#pragma STDC FENV_ACCESS` is not supported (PROFILE.md).
   - C17 7.6.1p2 makes it undefined to test flags or to run under
-    non-default modes while the pragma is off. So the unit does not test
-    status flags.
+    non-default modes while the pragma is off.
   - The frontend flags some floating operations in the scope of
     `FENV_ACCESS ON` (`ExprNode.fenvAccess`: for example arithmetic and
     comparisons; not `-x`, `fabs` or a static initialiser). With floats, the intake
     refuses every file-scope `#pragma STDC FENV_ACCESS`, in any state,
     since an implicit truth test (`if (x)`) carries no flag
     (`Slice.fenvPragmas`, `slice.fenv`). Independently of the flag, it
-    refuses every pragma in a function body (`slice.pragma`).
+    refuses every function-body pragma retained in the AST (`slice.pragma`).
   - `FP_CONTRACT` and `CX_LIMITED_RANGE` are harmless to ignore, so R5
     asks only about `FENV_ACCESS` (and C23's `FENV_ROUND`).
 - **MXCSR.** Kraken has no MXCSR. Its scalar SSE operations are
@@ -351,8 +350,9 @@ unspecified value, and code gated on the macro may rely on that. This
 dialect keeps it undefined (F8). Listing F8 under *Restrictions* would
 not be enough if the macro told source code otherwise. So:
 - the dialect adopts, **as its own rules** stated in
-  `docs/C-SEMANTICS.md` and independent of any macro, the IEEE 754
-  operations of F.3: correctly rounded `+ - * /` and `__builtin_sqrt`, comparisons,
+  `docs/C-SEMANTICS.md` and independent of any macro, the C view's
+  permitted results for the IEEE 754 operations of F.3 (section 4 for
+  NaNs): correctly rounded `+ - * /` and `__builtin_sqrt`, comparisons,
   conversions between the floating types and from integers, overflow to
   ±∞, division by zero, and invalid operations giving NaNs, except that `__builtin_sqrt` with
   `sqrtDomainError` has no step (each citing
@@ -577,7 +577,8 @@ sound, provided every use of the producer sees the same folded bits,
 but is not worth the proof.
 
 Valid rewrites:
-- folding any operation on constants with `eval`. Comparisons and
+- folding an operation on constants with `eval` where the source has
+  that result (not `__builtin_sqrt` with `sqrtDomainError`). Comparisons and
   integer→float conversions are deterministic. **Except** same-format
   casts, which fold to the identity even on a signalling NaN: the
   raw evaluator `convertEval` (unlike the predicate) quiets a signalling NaN even when the formats
@@ -1372,8 +1373,9 @@ explicit). Semantics and difftest cases:
 **`linearise`.** No new construct. A condition's `ite` becomes a
 `.branch` on its expression: `ftruth` for a floating truth value (`if
 (d)`), and the temporary an `fcmp` set for a floating comparison (`d <
-1.0`). For a comparison the negation rule of section 4 applies: swap
-the targets, never flip the predicate.
+1.0`), which may keep the `lnot` lowering put on it (`!(d < 1.0)`). For
+a comparison the negation rule of section 4 applies: eliminating that
+`lnot` swaps the targets, never flips the predicate.
 
 **`Mx`** (deterministic, x86-64):
 - vregs stay 64-bit values. **An `f32` vreg holds its bits
@@ -1676,8 +1678,8 @@ features `+float` and `+double`, and a bump of `GENERATOR_VERSION`.
   0.0/0.0;` are the frontend's choice, and GCC folds it independently
   (section 13), so a run-time flag alone would not make them unique. Then,
   for the interpreter's evaluation order, every floating choice along
-  the run was forced, and the interpreter's all-orders exploration covers
-  the orders. The pinned interpreter reports this (`floating: forced` or
+  the run was forced, and a complete exploration exhausts the
+  interpreter's choice tree. The pinned interpreter reports this (`floating: forced` or
   `floating: free`; R8), conservatively (an exact `-x` of a signalling
   NaN counts as free), as one status for the whole exploration; it is
   enough only for a complete exploration with supported results, and

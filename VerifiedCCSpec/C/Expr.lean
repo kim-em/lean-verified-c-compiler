@@ -1747,10 +1747,10 @@ format has no rule). -/
   than `_Bool` is undefined if the truncated result is out of range
   (6.3.1.4p1), or if it is a NaN or an infinity (outside 6.3.1.4p1's
   finite values; C17 4p2) (`Conv.fltToInt`): `int i = 0; i += 3e9;`; to
-  `_Bool` it is a comparison with 0, always defined (6.3.1.2). For a node
-  of the slice (`FltCompoundInSlice`), a result `FltArith` permits that
-  does not convert back gives an undefined branch (`RedUB.fcompoundBack`,
-  through `Step.exprUBSome`). The read
+  `_Bool` it is a comparison with 0, always defined (6.3.1.2). A result
+  `FltArith` permits that does not convert back can give an undefined
+  branch (under `RedUB.fcompoundBack`'s premises, through
+  `Step.exprUBSome`). The read
   of `l` takes part in the conflict check, and the store in the write
   check, as for `compound`. -/
   | fcompound {o k l r ct tc fc fe ty p y f₁ f₂ m c al b off m₁ x m₂ a f z m₃ z' m₄} :
