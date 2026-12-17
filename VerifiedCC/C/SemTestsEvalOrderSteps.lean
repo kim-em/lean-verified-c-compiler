@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCC.C.SemTestsEvalOrder
 import VerifiedCC.C.SemTestsBitFoot
 import VerifiedCC.C.SemTestsSmallGapsFrontend
+import VerifiedCC.C.SemTestsMainArgv
 
 /-!
 # A deferred-order conflict, step by step
@@ -19,8 +20,8 @@ increment is of `a[0]`, unsequenced with the read of `a[0]`.
 `pend_lift_path`, `order_postfix_member_ub`,
 `order_postfix_member_conflict_ub`). Here they compose, as steps of the
 full expression (`deferred_order_wrong`), from the expression the
-frontend gives (`fullE`, `frontend_deferred_shape`), in a memory holding
-`g` and `a` (`m0`). Every step is a `Step.exprStep`, with no conflict yet
+frontend gives (`fullE`, `frontend_deferred_shape`), in the unit's startup
+memory (`m0`, `m0_init`). Every step is a `Step.exprStep`, with no conflict yet
 (`nc_of`), and the last a `Step.exprConflictUB`:
 
 * the nodes are started and `g` and `a` designate their blocks
@@ -44,7 +45,7 @@ frontend gives (`fullE`, `frontend_deferred_shape`), in a memory holding
 namespace VerifiedCC.C.SemTestsEvalOrderSteps
 
 open CFrontend CFrontend.Ast VerifiedCC.C
-open VerifiedCC.C.SemTests (T intTy blk0)
+open VerifiedCC.C.SemTests (T intTy)
 open VerifiedCC.C.SemTestsStructs (ex charTy ptComp)
 open VerifiedCC.C.SemTestsCharMember (rv ptrTo)
 open VerifiedCC.C.SemTestsCompoundCall (aligned_of noConflict_nil_left)
@@ -138,12 +139,48 @@ def PW : Program where
 def LW : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [PW] }
 def aW : Act := { unit := 0, fn := default, body := default, locals := fun _ => none, va := none }
 
+/-- A startup block of the unit's: `n` zero bytes (a tentative
+definition, C17 6.9.2p2, 6.7.9p10), shared, exposed and at its load
+address `addr`, as an external object is (`InitMem`). -/
+def zeroBlk (n al addr : Nat) : Block :=
+  { size := n, align := al, contents := fun i => (List.replicate n (.int 0 : AByte)).getD i .undef, alive := true,
+    addr := some addr, exposed := true, born := 0, died := none, shared := true, kind := .object true,
+    owner := .unit }
+
 /-- `g` (block 0, `g.i` zero) and `a` (block 1, zeros). -/
-def gBlk : Block := blk0 4 4 (.object true) .unit none false
-def aBlk : Block := blk0 16 16 (.object true) .unit none false
+def gBlk : Block := zeroBlk 4 4 4096
+def aBlk : Block := zeroBlk 16 16 8192
 def m0 : Mem :=
   { blocks := fun b => if b = 0 then some gBlk else if b = 1 then some aBlk else none, next := 2, clock := 1,
     vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+
+/-- **`m0` is a startup memory of the unit** (`InitMem`): `g` and `a`
+zero-initialised, shared, exposed and at their load addresses. -/
+theorem m0_init : InitMem LW m0 := by
+  have hs : LW.syms = [⟨none, "g"⟩, ⟨none, "a"⟩] := by decide
+  have hst : LW.strs = [] := by decide
+  have hg : SemTestsMainArgv.Grid m0 := by
+    intro b blk hb
+    rcases b with _ | _ | b <;> simp [m0, gBlk, aBlk, zeroBlk] at hb <;> subst hb <;> simp
+  refine ⟨by rw [hs, hst]; decide, rfl, ?_, fun i x h => by simp [hst] at h, ?_, ?_, ?_, ?_, ?_, ?_,
+    fun _ => rfl, rfl, rfl, fun _ => rfl, ⟨_, SemTestsMainArgv.consistent_grid _ hg rfl⟩, fun _ _ => rfl, fun _ _ => rfl⟩
+  · intro b s h
+    rw [hs] at h
+    rcases b with _ | _ | b
+    · cases h
+      exact ⟨gBlk, rfl, .objUnit rfl rfl rfl rfl rfl rfl rfl (fun _ => rfl), rfl, rfl, rfl⟩
+    · cases h
+      exact ⟨aBlk, rfl, .objUnit rfl rfl rfl rfl rfl rfl rfl (fun _ => rfl), rfl, rfl, rfl⟩
+    · simp at h
+  · intro b h1 h2; rw [hs, hst] at h1; rcases b with _ | _ | b <;> simp [m0] at h1 h2 <;> omega
+  · intro b h; rcases b with _ | _ | b <;> simp [m0] at h ⊢
+  · intro b blk h; rcases b with _ | _ | b <;> simp [m0, gBlk, aBlk, zeroBlk] at h <;> subst h <;> intro h <;> cases h
+  · intro b blk h
+    rcases b with _ | _ | b <;> simp [m0] at h <;> subst h <;> simp only [gBlk, aBlk, zeroBlk, true_iff]
+    · exact .sym (s := ⟨none, "g"⟩) (by rw [hs]; rfl) rfl
+    · exact .sym (s := ⟨none, "a"⟩) (by rw [hs]; rfl) rfl
+  · intro b blk h; rcases b with _ | _ | b <;> simp [m0] at h <;> subst h <;> rfl
+  · intro b blk h; rcases b with _ | _ | b <;> simp [m0] at h <;> subst h <;> rfl
 
 def gV : Ast.Expr := ex (.var (.global "g")) wTy
 def aV : Ast.Expr := ex (.var (.global "a")) aTy
@@ -464,7 +501,7 @@ theorem e0_wrong (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Cont) (stk
 
 /-- **`a[g.b[g.i++]]++ + a[0]` is undefined** (C17 6.5p2), from its
 source expression (`fullE`, the frontend's: `frontend_deferred_shape`),
-with `g.i` and `a` zero: in the order that reads `g.b[0]` before the
+in the unit's startup memory (`m0`, `m0_init`: `g.i` and `a` zero): in the order that reads `g.b[0]` before the
 store of `g.i++`, the increment is of `a[0]`, and the execution ends in
 `.wrong` when `a[0]` is read (`unfold_to_e0`, `e0_wrong`). -/
 theorem deferred_order_wrong (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Cont) (stk : List Frame) :
