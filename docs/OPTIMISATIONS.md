@@ -60,12 +60,16 @@ start-up, then frontend, `compileUnit` and assembler at 2.0–2.7× `gcc -O1
 | B3 | Compare-and-branch: a comparison substituted into its branch and selected as `cmp; jcc` | `Cfg` substitution, terminator lowering | 2b | planned | 9 % less time. Estimate: with direct branches, replacing `setcc`, the copies and the compare with zero by one `jcc` took the geometric mean from 6.31× to 5.75× (6–24 % fewer instructions) | — | none (pure temporaries only) |
 | M2 | SSA of the non-floating temporaries and the SSA value lemma | proofs | 3 | planned | none by itself; enables M4–M7 | — | none |
 | M3 | Slot promotion of scalar locals whose address does not escape, stored back before calls | `Cfg` pass | 5 | planned | the largest middle-end item. Estimate: `gcc -O1` with every local `volatile` is 1.59× slower than `gcc -O1` on the same programs (worst `isort`, 3.26×) | — | none: a promotable slot is never shared |
-| M4 | Forward substitution of single-use temporaries, dead code elimination | `Cfg` pass | 6 | planned | medium after M3: fewer instructions, larger trees for the tiler | — | none (pure temporaries only) |
+| M4a | Forward substitution of single-use temporaries | `Cfg` pass | 6 | planned | medium after M3: larger trees for the tiler | — | none (pure temporaries only) |
+| M4b | Dead code elimination | `Cfg` pass | 6 | planned | small to medium after M3: fewer instructions | — | none (pure temporaries only) |
 | M5 | Sparse conditional constant propagation, branch folding, unreachable blocks | `Cfg` pass | 7 | planned | small before M3; medium after M3 and M9 | — | none (pure temporaries only) |
-| B4 | Strength reduction (division and remainder by constants, multiplication by powers of two) | optional rules | 8 | planned | large on division-heavy code (`collatz`, digit printing), none elsewhere | — | none |
+| B4a | Multiplication by powers of two | optional rules | 8 | planned | small | — | none |
+| B4b | 32-bit division and remainder by constants | optional rules | 8 | planned | large on division-heavy code (`collatz`, digit printing), none elsewhere | — | none |
+| B4c | 64-bit division and remainder by constants | `Mx` operation, optional rules | 8 | planned | as B4b, for 64-bit code | — | none |
 | B5 | Operands in place; redundant zero-extensions dropped | emission | 9 | planned | large: 42 % of the emitted instructions are register-to-register moves and 7 % are 32-bit zero-extensions | — | none |
 | M6 | Global value numbering | `Cfg` pass | 10 | planned | medium: repeated address arithmetic | — | none until it covers loads |
-| M7 | Loop-invariant code motion, induction-variable simplification | `Cfg` pass | 11 | planned | medium on loops, after M3 | — | no load is hoisted across an atomic operation, fence or call |
+| M7a | Loop-invariant code motion | `Cfg` pass | 11 | planned | medium on loops, after M3 | — | no load is hoisted across an atomic operation, fence or call |
+| M7b | Induction-variable simplification | `Cfg` pass | 11 | planned | medium on array loops | — | none (no access is moved) |
 | B6 | Caller-saved registers for values not live across calls, rematerialisation, live-range splitting | allocator, emission | 12 | planned | medium: fewer spills and saves | — | none |
 | M8 | Dead store elimination of stores overwritten before anything can observe them | `Cfg` pass | 13 | planned | small, after M3 | — | no store is removed across an atomic operation, fence or call unless its object is never shared |
 | M9 | Inlining of functions known to bind locally, with a size model | `Cfg` pass | 14 | planned | low on the micro suite; medium on real code | — | re-proof of the inlined body under the C11-fragment model |

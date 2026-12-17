@@ -199,7 +199,9 @@ def Opt.Pass.Some (P : Opt.Pass) (gs gs' : List Cfg.Unit) : Prop :=
 
 structure Opt.Pass where
   name   : String
-  func   : Cfg.Unit → Cfg.Func → Cfg.Func
+  /-- The function, and the outcome (F6) that the counts report. -/
+  run    : Cfg.Unit → Cfg.Func → Cfg.Func × Opt.Outcome
+  func   : Cfg.Unit → Cfg.Func → Cfg.Func := fun g f => (run g f).1
   /-- F7: the header of every function is kept. -/
   header : ∀ g f, Opt.Header (func g f) = Opt.Header f
   pre    : ∀ g, Opt.Pre g → Opt.Pre (unit g)
@@ -232,9 +234,14 @@ startup memory that `Main/Compose.lean` already has from `C.InitMem`:
 each symbol's block is the one symbol resolution gives, and a function
 block's kind names its unit and function, every symbol's block is
 below `m₀.next` (the symbol-range bound of `C.InitMem`), so no `alloc`
-can reuse a block that `.sym g` names, and every pointer stored in
-the startup memory points into a block that exists at startup (below
-`m₀.next`), so no stored pointer can alias a slot allocated later. Most
+can reuse a block that `.sym g` names, and every pointer fragment in
+the bytes that `Cfg` can read at startup (the in-bounds bytes of object
+blocks, not function blocks' contents or a foreign object's bytes out of
+its bounds) names a block below `m₀.next`, so no readable stored pointer
+can alias a slot allocated later. `C.InitMem` constrains only some
+startup bytes, so PR 5 derives this from what it does constrain. If it
+cannot, M3 narrows promotion to what can be derived; no premise is added
+to the statements. Most
 passes do not use it. Slot promotion (M3) uses the last: without it, a
 global could hold a pointer to the block that the first `alloc` will
 create, and an indirect access through it would read the slot's bytes
@@ -373,10 +380,10 @@ and a proved checker decides whether the certificate justifies the
 result:
 
 ```lean
-def run (g : Cfg.Unit) (f : Cfg.Func) : Cfg.Func :=
+def run (g : Cfg.Unit) (f : Cfg.Func) : Cfg.Func × Opt.Outcome :=
   match transform g f with
-  | none         => f                                -- no change
-  | some (f', c) => if check f f' c then f' else f   -- fallback, counted
+  | none         => (f, .noChange)
+  | some (f', c) => if check f f' c then (f', .changed) else (f, .fallback)
 ```
 
 `check_sound : check f f' c = true → Opt.LocalSim f f' c` *(to prove,
@@ -574,17 +581,24 @@ by a measurement in `docs/OPTIMISATIONS.md` when its PR lands.
 | B3 | Compare-and-branch: a branch on a comparison selected as `cmp; jcc` | terminator lowering, with a `Cfg` substitution | 9 % less time | inside `Select.correct_per`; the substitution `Opt.TEq` | medium |
 | M2 | SSA of the non-floating temporaries and the SSA value lemma (no code change) | proofs | none by itself: it enables M4–M7 | proved | medium |
 | M3 | Slot promotion of scalar locals whose address does not escape, then construction rerun | `Cfg` pass | the largest middle-end item: of the order of the 1.59× that memory locals cost `gcc -O1` | proved: `Opt.MEq`, a liveness side condition | high |
-| M4 | Forward substitution of single-use pure temporaries and dead code elimination | `Cfg` pass | medium after M3: fewer instructions, larger trees for the tiler | proved: `Opt.TEq`, liveness | medium |
+| M4a | Forward substitution of single-use pure temporaries | `Cfg` pass | medium after M3: larger trees for the tiler | proved: `Opt.FactSim` | medium |
+| M4b | Dead code elimination of pure instructions | `Cfg` pass | small to medium after M3: fewer instructions | proved: `Opt.TEq`, liveness | low |
 | M5 | Sparse conditional constant propagation (SCCP), with branch folding and unreachable-block removal | `Cfg` pass | small before M3; medium after it and inlining | validated: lattice certificate and executable edges | medium |
-| B4 | Strength reduction: division and remainder by constants, multiplication by powers of two | optional rules | large on division-heavy code (`collatz`, digit printing), none elsewhere | `RuleSound` | medium |
+| B4a | Multiplication by powers of two as a shift or `lea` | optional rules | small | `RuleSound` | low |
+| B4b | 32-bit division and remainder by constants (64-bit multiply and shift) | optional rules | large on division-heavy code (`collatz`, digit printing), none elsewhere | `RuleSound` | medium |
+| B4c | 64-bit division and remainder by constants | new `Mx` high-half multiply, optional rules | as B4b, for 64-bit code | `Mx` semantics, `RuleSound`, `Emit.correct` | medium |
 | B5 | Operands in place and the result convention: register homes used directly, redundant zero-extensions dropped | emission | large: most of the 42 % moves and 7 % zero-extensions | inside `Emit.correct` | high |
 | M6 | Global value numbering / common subexpressions | `Cfg` pass | medium: repeated address arithmetic (`v + 4 * j` twice per `isort` iteration) | validated: value-number certificate, SSA value lemma | medium |
-| M7 | Loop-invariant code motion and induction-variable simplification | `Cfg` pass | medium on loops, after M3 | validated: loop and preheader certificate, SSA value lemma | medium |
+| M7a | Loop-invariant code motion | `Cfg` pass | medium on loops, after M3 | validated: loop and preheader certificate, SSA value lemma | medium |
+| M7b | Induction-variable simplification of addresses | `Cfg` pass | medium on array loops | validated: bounds certificate, unambiguous one-instance bases | medium |
 | B6 | Caller-saved registers for values not live across calls; rematerialisation of constants and symbol addresses; live-range splitting | allocator, emission | medium: fewer spills and saves (only six callee-saved registers are allocated now, SSA.md 5.3) | behind `Alloc.correct` and `Emit.correct` | medium |
 | M8 | Dead store elimination of stores overwritten before anything can observe them | `Cfg` pass | small, after M3 | `Opt.MEq` | medium |
 | M9 | Inlining, with a size model, of functions known to bind locally | `Cfg` pass (unit-level) | low on the micro suite; medium on real code (Lua, SQLite helpers), and it enlarges every other pass's scope | proved: two activations against one, memory equal wherever a contract can run; `Opt.Start`; changes headers (F7) | high |
 | B7 | Tail calls | new terminator through `Mx` and emission | low: few calls in the suite are in tail position | new `Mx` and Kraken obligations | high |
 | B8 | Later, each measured first: if-conversion to `cmov`, jump threading, block layout, unrolling, iterated coalescing | various | unknown; block layout measured at zero (B2's estimate) | per item | — |
+
+A lettered row (M4a, M4b, …) is its own enablement and PR, with its own
+measurement. The text below uses the unlettered name for the group.
 
 **Why this order.**
 
@@ -811,8 +825,12 @@ operands are temporaries that nothing redefines in between, and an
 expression reads no memory.
 
 **M5. SCCP.** Wegman and Zadeck's algorithm over non-floating
-temporaries: a lattice of unknown, a constant bit pattern, and varying,
-with executable edges. The certificate is each temporary's lattice value
+temporaries of integer type: a lattice of unknown, a constant integer,
+and varying. Pointer temporaries are always varying: above the bridge a
+pointer has provenance, and two pointers with one address (one past an
+object, and the start of the next) are not interchangeable, so a bit
+pattern cannot certify a pointer's value. The analysis tracks
+executable edges. The certificate is each temporary's lattice value
 and the set of executable blocks. The checker verifies that every
 definition in an executable block evaluates, under the certified
 constants, to its temporary's certified value; that every edge out of an
@@ -1089,8 +1107,11 @@ removed to pay for it without a measurement.
   `lean-cc` without a level, so at that level no pass runs and a count of
   zero would prove nothing. PR 1 therefore puts the `-O1` run and the
   report check in the shared harnesses, not in `tests/run.sh` alone: the
-  differential driver, the ABI harness, the external-corpus scripts and
-  the corpus script each compile at `-O1` as well, with `--time-report`,
+  differential driver, the ABI harness, the external-corpus scripts, the
+  build-system harness (`tests/build-systems/run.sh`, whose Autoconf,
+  CMake and Meson builds compile through `CC`, so its report flag goes in
+  `CFLAGS` as well as `LDFLAGS`) and the corpus script each compile at
+  `-O1` as well, with `--time-report`,
   whoever calls them. So the nightly workflow's direct invocations (the
   full seed ranges, the external corpora, the ABI runs) are covered as
   well as `tests/run.sh`'s quick modes and its intake and fixture areas.
@@ -1175,12 +1196,17 @@ and `Proof/Emit/*` or `Proof/Select/*`.
    object-model PR, then the sequences.
 5. **Slot promotion (M3)**, after 3, with the load-after-store lemma and
    `Opt.MEq`.
-6. **Forward substitution and dead code (M4)**, after 1.
+6. **Dead code elimination (M4b)**, after 1, then **forward
+   substitution (M4a)**, each its own PR.
 7. **SCCP (M5)**, after 3.
-8. **Strength reduction (B4)**, after SSA.md's PR 6c.
+8. **Strength reduction (B4)**, after SSA.md's PR 6c: multiplication by
+   powers of two (B4a), then 32-bit division and remainder by constants
+   (B4b), then 64-bit ones with the high-half multiply (B4c), each its
+   own PR.
 9. **Operands in place (B5)**, after 4, split by instruction class.
 10. **Value numbering (M6)**, after 3.
-11. **LICM (M7)**, after 3, and after 7 for its certified constants.
+11. **LICM (M7a)**, after 3, and after 7 for its certified constants,
+    then **induction-variable simplification (M7b)**, its own PR.
 12. **Allocation improvements (B6)**: caller-saved registers,
     rematerialisation, live-range splitting, each its own PR.
 13. **Dead stores (M8)**, after 5.
