@@ -185,6 +185,21 @@ def char_specs(toks, lo, hi, block):
         and not (block is not None and block[lo] > 0 and ("static" in vals or "extern" in vals))
 
 
+def int_value(text):
+    """The value of an integer constant token (any radix and suffix), or
+    None when it is malformed or has more digits than any object size
+    needs (which also keeps Python's int conversion in bounds)."""
+    m = INT_LIT_SUFFIX.match(text)
+    if not m:
+        return None
+    v = m.group(1)
+    base, digits = (16, v[2:]) if v[:2] in ("0x", "0X") else (8, v[1:]) if v[0] == "0" else (10, v)
+    digits = digits.lstrip("0") or "0"
+    if len(digits) > {10: 20, 16: 16, 8: 22}[base]:
+        return None
+    return int(digits, base)
+
+
 def char_decl(toks, d, starts=None, block=None):
     """Whether token `d`, just before a declarator's name, ends the
     declaration specifiers of a character type (`char`, `unsigned char`,
@@ -342,16 +357,10 @@ def str_context_ok(toks, i, starts=None, block=None):
     # A bound other than one integer constant is not evaluated here.
     if not (toks[k + 1][1] == "num" and toks[k + 2][2] == "]"):
         return False
-    m = INT_LIT_SUFFIX.match(toks[k + 1][2])
-    if not m:
+    n = int_value(toks[k + 1][2])
+    if n is None:
+        # Malformed, or beyond any object size.
         return False
-    v = m.group(1)
-    base, digits = (16, v[2:]) if v[:2] in ("0x", "0X") else (8, v[1:]) if v[0] == "0" else (10, v)
-    digits = digits.lstrip("0") or "0"
-    if len(digits) > {10: 20, 16: 16, 8: 22}[base]:
-        # Beyond any object size (and Python's default int conversion).
-        return False
-    n = int(digits, base)
     # A positive bound (6.7.6.2p1; lean-cc refuses `[0]`, slice.type) below
     # the slice's object-size limit, 2^62 bytes (Frontend/Bounds.lean,
     # bounds.size; one-byte elements).
@@ -429,19 +438,87 @@ def decl_comma(toks, d, starts, block):
     return k is not None and k + 1 < d and toks[k + 1][2] in DECL_KEYWORDS | {"extern"}
 
 
+def same_bound(toks, lb, rb, suffix, brace):
+    """Whether the compound literal's array suffix (`suffix`, its braces
+    at `brace`) gives the type of the declarator's bound `toks[lb:rb + 1]`:
+    equal values (`[02]` and `[2]`), or none in the declarator, or none in
+    the literal and as many elements in its list as the declarator's
+    bound (`int a[2] = (int[]){3, 4};`), without designators."""
+    vals = [t[2] for t in suffix]
+    if not (len(vals) in (2, 3) and vals[0] == "[" and vals[-1] == "]"):
+        return False
+    lit = int_value(vals[1]) if len(vals) == 3 and suffix[1][1] == "num" else None
+    if len(vals) == 3 and lit is None:
+        return False
+    if lb == rb - 1:
+        return True
+    dec = int_value(toks[lb + 1][2])
+    if lit is not None:
+        return lit == dec
+    # Count the list's elements at its top level.
+    k, depth, count, last = brace, 0, 0, None
+    while k < len(toks):
+        v = toks[k][2]
+        if v in ("{", "(", "["):
+            if v == "[" and depth == 1 and last in ("{", ","):
+                return False
+            depth += 1
+        elif v in ("}", ")", "]"):
+            depth -= 1
+            if depth == 0:
+                break
+        elif depth == 1 and v == ",":
+            count += 1
+        elif depth == 1 and v == "." and last in ("{", ","):
+            return False
+        if depth == 1 and v not in ("{", ","):
+            last = "x"
+        elif depth == 1:
+            last = v
+        k += 1
+    elements = count + (last not in ("{", ","))
+    return elements == dec
+
+
+def array_declarator(toks, i, starts, block):
+    """Whether the `[` at `i` follows a declarator's name: the name (in
+    any parentheses, `(b)[n]`) after `*`s, `(`s and qualifiers (`*b[n]`,
+    `(*b)[n]`), all after a declaration keyword or a `,` between
+    declarators (`decl_comma`). After an operand (`2 * a[i]`, `g(1,
+    a[i])`, `x = (a)[i]`) it is a subscript."""
+    p = i - 1
+    while p >= 0 and toks[p][2] == ")":
+        p -= 1
+    if p < 1 or not is_name(toks[p]):
+        return False
+    p -= 1
+    while p >= 0 and toks[p][2] in ("*", "(", "const", "volatile", "restrict"):
+        p -= 1
+    return p >= 0 and (toks[p][2] in DECL_KEYWORDS or toks[p][2] == "," and decl_comma(toks, p, starts, block))
+
+
 def vla_bound(toks, i):
-    """Whether the bound of the declarator's `[` at `i` (after a
-    declaration keyword: `char a[n]`, `int f(int n, int a[n])`; not after
-    `*` or `,`, which may be operators) names a variable, making a
-    variable-length array (profile.vla). A name under `sizeof` (`char a[sizeof b]`) is
-    allowed; any other name is taken as a variable, conservatively."""
+    """Whether the bound of the `[` at `i` names a variable, making a
+    variable-length array (profile.vla): `char a[n]`, `int f(int n, int
+    a[n])`. A name under `sizeof` (`char a[sizeof b]`, `int a[sizeof(x)]`)
+    is allowed; any other name is taken as a variable, conservatively."""
     k, n = i + 1, 1
     while k < len(toks):
         v = toks[k][2]
+        if v == "sizeof":
+            # Its operand, `sizeof x` or `sizeof(x)`, is not evaluated.
+            k += 1
+            if k < len(toks) and toks[k][2] == "(":
+                p = 1
+                while p and k + 1 < len(toks):
+                    k += 1
+                    p += {"(": 1, ")": -1}.get(toks[k][2], 0)
+            k += 1
+            continue
         n += {"[": 1, "]": -1}.get(v, 0)
         if n == 0:
             return False
-        if is_name(toks[k]) and toks[k - 1][2] != "sizeof":
+        if is_name(toks[k]):
             return True
         k += 1
     return False
@@ -530,9 +607,7 @@ def check(text, allow=()):
                 # A GNU statement expression `({ ... })`: the real intake
                 # refuses it (slice.expr), declarations inside included.
                 errs.append((ln, "statement expression"))
-            elif val == "[" and i >= 2 and is_name(toks[i - 1]) and (
-                    toks[i - 2][2] in DECL_KEYWORDS or toks[i - 2][2] == "," and decl_comma(toks, i - 2, starts, block)) \
-                    and vla_bound(toks, i):
+            elif val == "[" and array_declarator(toks, i, starts, block) and vla_bound(toks, i):
                 errs.append((ln, "variable-length array declarator"))
             elif val == "(" and "fnptr" not in allow and [t[2] for t in toks[i + 1:i + 2]] == ["*"] \
                     and not (i and toks[i - 1][2] in ("if", "while", "for", "switch")) \
@@ -610,12 +685,18 @@ def check(text, allow=()):
                 # (`sizeof(char[n])`, profile.vla) or an incomplete one
                 # (`sizeof(char[])`), both refused.
                 vla = False
+                grouped = False
                 while any(b in names for b in base) and j < len(toks) and (
                         toks[j][2] in ("*", "(") + quals or toks[j][2] == ")" and depth > 0
                         or toks[j][2] == "["):
+                    if toks[j][2] == "(":
+                        grouped = True
                     if toks[j][2] == "[":
                         arr = arr or not stars
-                        vla = vla or not (j + 2 < len(toks) and toks[j + 1][1] == "num" and toks[j + 2][2] == "]")
+                        # A bound naming a variable, or an empty one of the
+                        # operand's own array type (`char[]`; not `int
+                        # (*)[]`, a complete pointer type).
+                        vla = vla or vla_bound(toks, j) or (j + 1 < len(toks) and toks[j + 1][2] == "]" and not grouped)
                         nest = 1
                         while nest and j + 1 < len(toks):
                             j += 1
@@ -669,13 +750,12 @@ def check(text, allow=()):
                                 sp -= 1
                             specs = [t[2] for t in toks[sp + 1:lb - 1]]
                             kinds = sorted(v for v in specs if v not in ("static", "extern"))
-                            suffix = [t[2] for t in toks[i + 1 + len(base):j]]
+                            suffix = toks[i + 1 + len(base):j]
                             # A block-scope static or extern array is refused
                             # however it is initialised (names.symbol).
                             decl = kinds == sorted(base) \
                                 and not (block[i] > 0 and ("static" in specs or "extern" in specs)) \
-                                and suffix in (["["] + [t[2] for t in toks[lb + 1:rb]] + ["]"],) + \
-                                ((["[", "]"],) if lb == rb - 1 else ())
+                                and same_bound(toks, lb, rb, suffix, j + 1)
                         if not (whole and decl):
                             errs.append((ln, "compound literal or cast to an array type"))
                     elif clit and ints and not (whole and is_name(toks[i - 2]) and toks[i - 3][2] in DECL_KEYWORDS):

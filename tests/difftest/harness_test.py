@@ -723,6 +723,21 @@ def run(d):
           ("const char a[2] = (const char[2]){65, 0};\n", ("strinit", "const")),
           ("static char a[2] = (char[2]){65, 0};\n", ("strinit",)),
           ("int g(int x, int y) { return x; } int f(int *a, int i) { return g(1, a[i]); }\n", ()))))
+    t("lexical slice check: VLAs through pointer and parenthesised declarators; sizeof(x) bounds, constant and pointer-to-array type names, compound literal bounds by value (round 21)",
+      all(bool(check_slice.check(x, a)) for x, a in (
+          ("int f(int n) { char s[] = \"a\", *b[n]; return s[0]; }\n", ("strinit",)),
+          ("int f(int n) { char s[] = \"a\", (b)[n]; return s[0]; }\n", ("strinit",)),
+          ("int f(int n) { return sizeof(int[n]); }\n", ("ints",)),
+          ("int a[2] = (int[]){3, 4, 5};\n", ()),
+          ("int a[3] = (int[]){[2] = 1};\n", ())))
+      and not any(check_slice.check(x, a) for x, a in (
+          ("int f(int x) { int a[sizeof(x)]; return sizeof a; }\n", ("ints",)),
+          ("int f(int x) { int a[sizeof x]; return sizeof a; }\n", ("ints",)),
+          ("int f(void) { return sizeof(int[1 + 1]) + sizeof(int (*)[]); }\n", ("ints",)),
+          ("int a[02] = (int[2]){3, 4};\n", ()),
+          ("int a[2] = (int[]){3, 4};\n", ()),
+          ("int a[2] = (int[]){3, 4,};\n", ()),
+          ("int g(int x, int y) { return x; } int f(int *a, int i, int x) { x = (a)[i] + 2 * a[i] + g(1, a[i]); return *a; }\n", ()))))
     t("lexical slice check: --allow strinit still refuses character literals",
       bool(check_slice.check("int f(void) { return 'a'; }\n", ("strinit",))))
     t("difftest: +strinit allows string literals in the lexical check",
