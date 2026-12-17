@@ -9813,7 +9813,7 @@ MUTATIONS += [
          hunks=[("  | .mk (.array (.mk (.array ..) _ _) _) _ _, _ => true\n", "")],
          test=(STRUCTS_TESTS, "comp_init_rows")),
     dict(id="md-ptralign-depth",
-         what="rowAlign: an array of arrays skips its element alignment (1, beside the pointee's own Quals.align)",
+         what="rowAlign: an array of arrays skips its element alignment (1, beside the pointee's own Quals.align), at a pointer conversion and at an array decay (arrayExtent)",
          file=C_VAL,
          hunks=[("  | .array (.mk t q _) _ => max q.align (rowAlign T P t)\n",
                  "  | .array (.mk (.array ..) _ _) _ => 1\n"
@@ -17010,8 +17010,8 @@ MUTATIONS += [
     dict(id="ca-slice-compcast",
          what="Slice.checkCompCast: the composite alignment comparison dropped, so (struct s *)c for a char * c is admitted",
          file=SLICE,
-         hunks=[("        if s.ty != .void && sa < da then",
-                 "        if s.ty != .void && false then")],
+         hunks=[("        if s.ty != .void && !(s.ty matches .function _) && sa < da then",
+                 "        if s.ty != .void && !(s.ty matches .function _) && false then")],
          test=(VOIDPTR_TESTS, "voidptr_outside")),
 ]
 

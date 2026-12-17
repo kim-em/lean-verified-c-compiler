@@ -1240,8 +1240,10 @@ to an array (of arrays) of them, checks the structure's or union's
 alignment from the unit's composite table (`Conv` takes the unit's
 program; `ptrAlign`, `rowAlign`; SemTestsConvAlign `struct_conv_ub`,
 `union_conv_ub`, `struct_arr_conv_ub`, `red_struct_conv_ub`), as
-6.3.2.3p7 asks; a pointer to an incomplete structure or union asks none
-(alignment 1: `incomplete_conv_ok`, below). An identity cast
+6.3.2.3p7 asks; for a pointer to an incomplete structure or union the
+natural alignment is 1, so it asks only the alignment the frontend keeps
+on the pointee type (`Quals.align`, none for a plain `struct opaque *`:
+`incomplete_conv_ok`, below). An identity cast
 (`Conv.castPtr`), a null pointer constant's conversion and an implicit
 qualifier-only conversion at a comparison (`Red.convQualImplicit`)
 check none, as for every pointer type. `Red.member` checks none of the
@@ -1265,16 +1267,23 @@ block, which `Mem.IntToPtr` resolves to it, so that only the missing
 aggregate-alignment check is at issue; a conversion by the checked
 branch of `Conv.ptrToPtr` that yields a misaligned one is p7's case,
 checked above (6.3.2.3p7); a conversion from `void *` is not checked
-(*Alignment*: the model is more defined there already at the
-conversion, `c17-4`); for every route, the later member designator
-checks only the member's alignment, so the missing aggregate check is also at the `->`, which designates a structure through a pointer that is not validly aligned for it, 6.5.2.3p4 and 6.5.3.2p4 with its footnote). <a id="c17-16"></a>*More defined than C17 (6.3.2.3p7, 6.5.2.3p4, 6.5.3.2p4): forbids* using the enclosing structure's alignment, rather than the accessed member's, at an access through a member (widening or merging accesses to a `char` member to the structure's alignment, say).
+(*Alignment*, `c17-4`: for a genuine round trip, a pointer of the type
+converted to `void *` and back, 6.3.2.3p1 gives the equal pointer as C17
+does; for any other value the model is more defined at the conversion);
+for every route, `Red.member` checks the designator and its extent, not
+the structure's alignment, and only a later access through the member
+checks the member's alignment (`&p->x` makes none), so the missing
+aggregate check is also at the `->`, which designates a structure through a pointer that is not validly aligned for it, 6.5.2.3p4 and 6.5.3.2p4 with its footnote). <a id="c17-16"></a>*More defined than C17 (6.3.2.3p7, 6.5.2.3p4, 6.5.3.2p4): forbids* using the enclosing structure's alignment, rather than the accessed member's, at an access through a member (widening or merging accesses to a `char` member to the structure's alignment, say).
 
 **Incomplete pointees.** A conversion to a pointer to an incomplete
 structure or union type (`struct opaque *`, whose entry in the unit's
 table is incomplete: the unit never completes the tag, C17 6.7.2.3p4; a
 tag completed later in the same unit has a complete entry, as the table
-is the whole unit's) asks no alignment (`ptrAlign` is 1: the unit has no
-layout of the type, C17 6.2.5p1), so `(struct opaque *)((char *)&x + 1)`
+is the whole unit's) has natural alignment 1 (the unit has no layout of
+the type, C17 6.2.5p1), so `ptrAlign` asks only the alignment the
+frontend keeps on the pointee type (`Quals.align`: a GNU `typedef struct
+O A __attribute__((aligned(16)));` still asks 16), and for a plain
+`struct opaque *` nothing: `(struct opaque *)((char *)&x + 1)`
 converts here (SemTestsConvAlign `incomplete_conv_ok`). C17 6.3.2.3p7
 judges the conversion by the referenced type's alignment, which the
 type's completion in another unit (compatible by 6.2.7p1) may make
@@ -1288,7 +1297,7 @@ compiled code keeps the pointer unchanged, as `Conv.ptrToPtr` does
 where it is defined. Where the pointer is then used as the completed
 type, a checked conversion uses the acting unit's table, a whole-aggregate
 access checks the aggregate's alignment (`objAlign`), and a member access
-follows the member rule above. <a id="c17-128"></a>*More defined than C17 (6.3.2.3p7): forbids* inferring the alignment of a pointer to an incomplete structure or union type from its conversion (folding a later test of its low bits) where the unit has no layout of the type; a later checked conversion to the completed type or a whole-aggregate access checks it there, and a member access checks only the member's.
+follows the member rule above. <a id="c17-128"></a>*More defined than C17 (6.3.2.3p7): forbids* inferring, beyond any alignment the conversion checks (`Quals.align`), the alignment of a pointer to an incomplete structure or union type from its conversion (folding a later test of its low bits) where the unit has no layout of the type; a later checked conversion to the completed type or a whole-aggregate access checks it there, and a member access checks only the member's.
 
 **Across units.** Structure and union types of two units are compared
 member by member through their tables (`Linked.CompatTy`, `CompMatch`;
@@ -10254,7 +10263,7 @@ that will read the fields, with their further values, come later
 | [Structures and unions](#c17-14) | 6.5.6p8, J.2 | field-sensitive alias analysis (`s.a[i]` does not alias `s.b`), treating as unreachable the formation of a pointer past a member array's bounds without an access (`s.a + 3` evaluated and discarded for `struct { int a[2], b[2]; } s` has a step under `Red.ptrAdd` and `Mem.PtrAdd.blk`), treating as unreachable the subtraction of pointers to distinct members (`&s.b - &s.a` for `struct { int a, b; } s`, defined by `Red.ptrDiff` and `Mem.SameObj.blk` as both are in one block, where 6.5.6p9 asks for one array), treating as unreachable a relational comparison of pointers into different member arrays (`&s.a[0] < &s.b[0]` for `struct { int a[2], b[2]; } s` steps under `Red.ptrRel` and `Mem.SameObj.blk`, where 6.5.8p5 orders only members of one structure and elements of one array), and using a subobject's size (what `__builtin_object_size(p, 1)` reports; the intake refuses the builtin) as a bound on later accesses, which decision 52's subobject provenance will allow |
 | [Structures and unions](#c17-15) | 6.7.3p6 | assuming that a `const` member keeps its value across a store through a pointer to the enclosing object (no compiled program pays it: the intake refuses such members; the typed blocks of docs/design/C17-PROFILE.md make the store undefined, except where overlapping union alternatives supply a writable witness for each bit written, or into a flexible array element within the structure's size, as for a copy (*Builtins*); decision 52 makes a store through a member pointer, `&s.a[0]` included, exact (its designation, not a cast's widened bounds, judging the qualifiers), a byte write over a whole union with writable witnesses from an alternative other than the one last stored waits for a record of the union's last-stored member, and a byte write through the whole structure over the flexible element's bytes for a separate follow-up; a typed whole-object assignment to either is already a constraint violation, 6.3.2.1p1, 6.5.16p2) |
 | [Structures and unions](#c17-16) | 6.3.2.3p7, 6.5.2.3p4, 6.5.3.2p4 | using the enclosing structure's alignment, rather than the accessed member's, at an access through a member (widening or merging accesses to a `char` member to the structure's alignment, say) |
-| [Structures and unions](#c17-128) | 6.3.2.3p7 | inferring the alignment of a pointer to an incomplete structure or union type from its conversion (folding a later test of its low bits) where the unit has no layout of the type; a later checked conversion to the completed type or a whole-aggregate access checks it there, and a member access checks only the member's |
+| [Structures and unions](#c17-128) | 6.3.2.3p7 | inferring, beyond any alignment the conversion checks (`Quals.align`), the alignment of a pointer to an incomplete structure or union type from its conversion (folding a later test of its low bits) where the unit has no layout of the type; a later checked conversion to the completed type or a whole-aggregate access checks it there, and a member access checks only the member's |
 | [Arrays of arrays](#c17-17) | 6.5.6p8, p9, 6.5.8p5, J.2 | assuming that an index, a pointer difference or a relational comparison stays within one row (dependence analysis that interchanges or vectorises loops over `a[i][j]`, or treating `&a[1][0] - &a[0][0]` or `&a[0][0] < &a[1][0]` as undefined) |
 | [Arrays of arrays](#c17-18) | 6.7.9p10 | nothing (`Step.initIndet` stays an alternative for these objects too, its `objSize` premise covering nested arrays, so a compiler may leave the bytes as they are; `Step.initAgg` only adds behaviours) |
 | [Arrays of arrays](#c17-19) | 6.3.2.1p3 | treating a path as unreachable because it indexes or passes a `register` array |
@@ -10352,7 +10361,7 @@ that will read the fields, with their further values, come later
 | [Known imprecisions (TODO)](#c17-103) | 6.7.6.2p5, 6.5.5p5 | (withdrawn: lean-c-frontend 9e5af26 evaluates the bound by a `vlaBound` entry statement, which the semantics checks positive) |
 | [Known imprecisions (TODO)](#c17-104) | 6.3.2.1p1, p3, 6.5.6p8 | using row bounds (dependence analysis per row), and treating as unreachable the decay of an array designator that designates no array object (a path where it is reached, even if the resulting pointer is never used) |
 | [Known imprecisions (TODO)](#c17-105) | 6.7.5p8 | treating a program whose declarations of one object have different alignment specifiers, or whose other declaration has a specifier where the definition has none (`int g = 1;` with `extern _Alignas(4) int g;`, which `Linked.WF.alignDef` accepts as the alignments agree), as unreachable (the emitted layout makes its accesses work; it does not restore 6.7.5p8's requirement) |
-| [Known imprecisions (TODO)](#c17-106) | 6.3.2.3p7 | (withdrawn: `Conv` takes the unit's program, so a checked conversion asks the alignment of structure, union, enumerated, atomic, complex and x87 `long double` pointees with a layout in the acting unit, issue #418; an incomplete structure or union still asks 1, [c17-128](#c17-128)) |
+| [Known imprecisions (TODO)](#c17-106) | 6.3.2.3p7 | (withdrawn: `Conv` takes the unit's program, so a checked conversion asks the alignment of structure, union, enumerated, atomic, complex and x87 `long double` pointees with a layout in the acting unit, issue #418; an incomplete structure or union has natural alignment 1, asking only its `Quals.align`, [c17-128](#c17-128)) |
 | [Known imprecisions (TODO)](#c17-107) | 6.7.9p23 | a schedule of the initialisers that changes an observation relative to evaluating each immediately before its own store, in the frontend's step order (evaluating `f()` and `g()` of `{f(), g()}` before either store stays allowed when nothing can observe the array; evaluating `a[0]` of `{1, a[0]}` before the store of 1 does not, for a value the frontend leaves in place; the frontend's own hoisting of such a value is less defined, kept out by `Slice.checkHoisted`) |
 | [Known imprecisions (TODO)](#c17-108) | 6.5.3.2p4, 6.5.6p8 | committing an ambiguous pointer to the upper block at the decay of `*p` and then treating `*p - 1` as undefined |
 | [Known imprecisions (TODO)](#c17-109) | 6.7.9p9, 6.7.9p10, 6.2.6.1p6 | emitting other values for those bytes, or folding a character read of one to a value other than zero |
@@ -11304,7 +11313,7 @@ checked for compatibility (*Type compatibility*).
   own `Quals.align` (issue #418; SemTestsConvAlign); the natural
   alignment falls back to 1 where neither gives one (an incomplete
   structure or union, an `_Atomic` of one, a GNU incomplete `enum E;`:
-  *Alignment*). <a id="c17-106"></a>*No longer more defined than C17 (6.3.2.3p7):* `(struct S *)((char *)&s + 1)` and `(struct S (*)[2][2])((char *)&a + 1)`, for a `struct S` of four-byte alignment, and `(enum E *)(raw + 1)` for an `_Alignas(4) unsigned char raw[8]` and an `E` of four-byte alignment, are undefined at the conversion, as in C17; for the GNU `aligned(16)` typedef of `int` (a GNU extension: C17 6.7.5 has no alignment specifier in a typedef), the model applies 6.3.2.3p7 to the alignment the frontend records, so a conversion at an address that is a multiple of 4 only is undefined; a pointer to an incomplete structure or union asks none (*Structures and unions*, *Incomplete pointees*). The
+  *Alignment*). <a id="c17-106"></a>*No longer more defined than C17 (6.3.2.3p7):* `(struct S *)((char *)&s + 1)` and `(struct S (*)[2][2])((char *)&a + 1)`, for a `struct S` of four-byte alignment, and `(enum E *)(raw + 1)` for an `_Alignas(4) unsigned char raw[8]` and an `E` of four-byte alignment, are undefined at the conversion, as in C17; for the GNU `aligned(16)` typedef of `int` (a GNU extension: C17 6.7.5 has no alignment specifier in a typedef), the model applies 6.3.2.3p7 to the alignment the frontend records, so a conversion at an address that is a multiple of 4 only is undefined; a pointer to an incomplete structure or union asks only its kept `Quals.align`, its natural alignment being 1 (*Structures and unions*, *Incomplete pointees*). The
   intake refuses a conversion to a structure or union pointer from a
   pointer other than `void *` whose pointee type is less aligned
   (`Slice.checkCompCast` compares the destination's `compAlign`, from the

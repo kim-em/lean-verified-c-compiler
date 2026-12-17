@@ -3862,7 +3862,7 @@ also as members on an initialiser's path (`Slice.rowsOnPath`).
 | `md-subobject-elem` | C/Subobject | subobject: no path into an array of arrays | C/SemTestsMultidim `paths` | |
 | `md-constobj-depth` | C/Program | constObj: only one level of arrays | C/SemTestsMultidim `const_any_depth` | |
 | `md-slice-rows` | Frontend/Slice | rowsOnPath: an initialiser through a member array of arrays is in the intake | tests/lean/StructsTests `comp_init_rows` | |
-| `md-ptralign-depth` | C/Value | rowAlign (for ptrAlign): an array of arrays skips its element alignment (1, beside the pointee's own Quals.align) | C/SemTestsMultidim `cast_mat_ptr_align` | |
+| `md-ptralign-depth` | C/Value | rowAlign (for ptrAlign and arrayExtent): an array of arrays skips its element alignment (1, beside the pointee's own Quals.align), at a pointer conversion and at an array decay | C/SemTestsMultidim `cast_mat_ptr_align` | |
 | `md-slice-rows-elem` | Frontend/Slice | rowsOnPath: a path through an element of an array of structures is not followed | tests/lean/StructsTests `comp_init_rows` | |
 | `md-holdscomp-depth` | C/Subobject | holdsComp: only one level of arrays | C/SemTestsMultidim `holdsComp_any_depth` | |
 

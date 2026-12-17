@@ -43,6 +43,8 @@ caller may pass (`OfAbi.ptr` checks no alignment; SemTestsR4
   `red_decoy_conv_step`; a cast removing `const` is checked
   (`qual_cast_no_step`), the implicit conversion of a comparison is not
   (`qual_implicit_step`);
+* a revealed address decides, not the block's declared alignment
+  (`red_revealed_conv_step`, `red_revealed_conv_no_step`);
 * positives that pin no more than the alignment: `struct_arr_conv_ok`,
   `vla_conv_ok`; a GNU-aligned structure (`aligned_struct_conv`).
 -/
@@ -320,6 +322,37 @@ theorem red_blk_struct_conv_ub : RedWrong ctxCA (castB 1) intObj := by
   cases h with
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | conv hc => exact blk_struct_conv_ub _ _ hc
+  | convEnumFlt _ hs => cases hs
+
+/-- A block declared with alignment 1 (`char buf[8]`), revealed at
+address `a`: a cast of a pointer to its start to `struct S *` is judged
+by the revealed address, not the declared alignment. At 4096 it steps,
+at 4097 it has none (C17 6.3.2.3p7). -/
+def revMem (a : Nat) : Mem := SemTests.mem1 (blk0 8 1 (.object true) .unit (some a) true)
+
+theorem red_revealed_conv_step :
+    Red ctxCA (castB 0) (revMem 4096) (.val (.ptr (.blk 0 0)) []) (revMem 4096) :=
+  .conv (.ptrToPtr rfl (.inr (.inr (by
+    simp only [Mem.norm]
+    intro pl hc
+    have h := (hc.1 0 _ rfl).2.2.2 4096 rfl
+    simp only [Mem.locOf, h]
+    decide))))
+
+theorem red_revealed_conv_no_step : ¬ ∃ r' m', Red ctxCA (castB 0) (revMem 4097) r' m' := by
+  rintro ⟨r', m', h⟩
+  cases h with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+  | conv hc =>
+    cases hc with
+    | ptrToPtr hdst hal =>
+      cases hdst
+      rcases hal with hv | hv | hal
+      · cases hv
+      · exact absurd hv (by decide)
+      have := hal (fun _ => 4097) (consistent_one _ 4097 (by decide) (by decide) (by decide) (by simp [blk0]))
+      exact absurd this (by decide)
+    | _ => first | contradiction | simp_all [cplxArithOf, cmpCplxOf, fltFmt]
   | convEnumFlt _ hs => cases hs
 
 /-- The same redex in unit 0, the decoy, whose entry 0 has alignment 1:

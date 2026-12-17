@@ -2436,6 +2436,12 @@ without one there (conservative: `checkCompCast` refuses more). -/
 def srcAlign (cs : Array Composite) (q : QualType) : Nat :=
   max q.quals.align ((VerifiedCC.C.objAlign Target.x86_64_linux cs q.ty).getD 1)
 
+/-- The tag a diagnostic names for a structure or union type, or an array
+of them (`struct S`, `union <anonymous>`), if `t` is one. -/
+def compTag? (cs : Array Composite) (t : CType) : Option String :=
+  (CType.heldComp? t).bind fun c => (cs[c]?).map fun e =>
+    (if e.isUnion then "union " else "struct ") ++ e.tag.getD "<anonymous>"
+
 /-- A pointer-to-pointer conversion to a pointer to a structure or union,
 or to an array of them, from a pointer to an object type other than
 `void` whose alignment (`srcAlign`) is less than the structure's or
@@ -2453,7 +2459,8 @@ from a source at least as aligned (`(struct base *)dp`), or from `void
 passes this check; it may still be refused by `checkBackCast` (`(union
 u *)&g.i`, `(struct S *)(void *)&x` for an `int x`: subobject
 provenance). The innermost element type is found by `CType.heldComp?`
-(`struct S`, `struct S [2][3]`). -/
+(`struct S`, `struct S [2][3]`). A function pointee has no object
+alignment (C17 6.2.8p1): such a conversion is refused elsewhere, not here. -/
 def checkCompCast (cs : Array Composite) (loc : SrcPos) (ty : QualType) : ExprNode → Result
   | .conv .pointerToPointer e _ _ =>
     match e.ty.ty, ty.ty with
@@ -2462,9 +2469,13 @@ def checkCompCast (cs : Array Composite) (loc : SrcPos) (ty : QualType) : ExprNo
       | some c =>
         let sa := srcAlign cs s
         let da := (VerifiedCC.C.compAlign cs c).getD 1
-        if s.ty != .void && sa < da then
+        let tags := match compTag? cs s.ty, compTag? cs d.ty with
+          | some a, some b => s!"; {a} to {b}"
+          | none, some b => s!"; to {b}"
+          | _, _ => ""
+        if s.ty != .void && !(s.ty matches .function _) && sa < da then
           reject "slice.conv" loc
-            s!"a conversion from '{QualType.show e.ty}' to '{QualType.show ty}', from a pointer other than 'void *', to a structure or union of a stricter alignment ({sa} below {da}), is outside the slice (see Slice.checkCompCast; for an address known to be suitably aligned, converting through 'void *' clears this alignment refusal)"
+            s!"a conversion from '{QualType.show e.ty}' to '{QualType.show ty}', from a pointer other than 'void *', to a structure or union of a stricter alignment ({sa} below {da}{tags}), is outside the slice (see Slice.checkCompCast; for an address known to be suitably aligned, converting through 'void *' clears this alignment refusal)"
         else ok
       | none => ok
     | _, _ => ok

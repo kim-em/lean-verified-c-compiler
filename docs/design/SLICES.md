@@ -795,11 +795,13 @@ there; the cast `int *f(long *p) { return (int *)p; }` is admitted, while
   conversion whatever the value's history. For a suitably aligned value,
   whose round trip through the less aligned type C17 6.3.2.3p7 defines,
   the refusal is conservative (issue #361); the case of a misaligned
-  original is discussed with the scalar check above. Going through `void *` removes this refusal (it is sound only
-  for an address known to be suitably aligned), though the conversion
+  original is discussed with the scalar check above. Going through `void *` removes this refusal (as a bridge for a
+  type-changing cast it is sound only for an address known to be suitably
+  aligned; a genuine round trip of a pointer to the type through `void *`
+  compares equal to it, 6.3.2.3p1), though the conversion
   must still pass `Slice.checkBackCast` (`(struct S *)(void *)&x` for an
   `int x` is refused there). An incomplete destination counts as alignment 1
-  (as in `C.ptrAlign`: it passes this check, and the conversion is
+  (its natural alignment in `C.ptrAlign`: it passes this check, and the conversion is
   admitted if `checkBackCast` admits it too), an incomplete source pointee as 1
   (conservative: refused when the destination's alignment exceeds 1;
   `(struct B *)p` for a `struct O *p` and a `struct B { char c; }` is

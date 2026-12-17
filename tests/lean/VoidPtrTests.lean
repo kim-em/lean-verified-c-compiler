@@ -362,6 +362,19 @@ theorem voidptr_outside : True := by
   run_tac expectEq (rejections "struct s { int a; }; struct s *f(unsigned *p) { return (struct s *)p; }") []
   run_tac expectEq (rejections "struct t; struct t *f(char *c) { return (struct t *)c; }") []
   run_tac expectEq (rejections "struct s { int a; }; struct s *f(void *v) { return (struct s *)v; }") []
+  -- The unit's table is the whole unit's: a tag completed after the cast
+  -- counts as complete (C17 6.7.2.3p4), as destination and as source.
+  run_tac expectEq (reasons "struct S; struct S *f(char *c) { return (struct S *)c; } struct S { int x; };") ["slice.conv/align"]
+  run_tac expectEq (reasons "union U; union U *f(char *c) { return (union U *)c; } union U { int x; };") ["slice.conv/align"]
+  run_tac expectEq (rejections "struct L; struct S { int x; }; struct S *f(struct L *p) { return (struct S *)p; } struct L { int y; };") []
+  -- The `void *` exemption is of a pointer to (qualified) `void` only, not
+  -- of `void **` (a pointer to a pointer, of alignment 8).
+  run_tac expectEq (rejections "struct __attribute__((aligned(16))) s { int a; }; const struct s *f(const void *v) { return (const struct s *)v; }") []
+  run_tac expectEq (reasons "struct __attribute__((aligned(16))) s { int a; }; const struct s *f(void **v) { return (const struct s *)v; }") ["slice.conv/align"]
+  run_tac expectEq (rejections "struct s { long a; }; struct s *f(void **v) { return (struct s *)v; }") []
+  -- A function pointee has no object alignment: no alignment refusal (the
+  -- conversion stays refused: `slice.type`, and a `slice.conv` of another check).
+  run_tac expectEq (reasons "struct s { int a; }; struct s *f(int (*p)(void)) { return (struct s *)p; }") ["slice.type", "slice.type", "slice.conv", "slice.type"]
   -- A conversion to a pointer type of a stricter alignment from a pointer
   -- other than `void *` is refused (`Slice.checkBackCast`, decision 72):
   -- the semantics checks the destination's alignment, so the round trip of
