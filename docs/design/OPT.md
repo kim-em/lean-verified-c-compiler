@@ -36,6 +36,11 @@ here. Two trusted definitions change, each in its own PR:
   with a fixed 32-bit displacement (B2, section 3.3). That PR is
   `TRUSTED`.
 
+B2 also changes a trusted interface: the asm library's program type,
+carried by `Object.asm`, gains the forced-near branch form. Its
+consumer pin update is its own PR, which records the effect on the
+trusted boundary in docs/TRUST.md (section 3.3).
+
 The C semantics and the totality premises are unchanged. If a later step
 finds that it needs a change to statement text, it stops and asks first;
 such a change waits for Kim's review.
@@ -92,8 +97,9 @@ evaluates on bit vectors, and an integer conversion between equal types
 is the identity there, `Expr.feval`). Above it, an operation on an
 indeterminate value is undefined (`Expr.eval`, through `asInt`). A
 rewrite that is exact below the bridge can therefore remove undefined
-behaviour above it, which is why such rewrites go in the third place
-rather than the first.
+behaviour above it. A pass above the bridge may still remove undefined
+behaviour, through the refinement's `SilentBad` escape (section 2.2),
+but a rewrite that is exact only below it is simplest to prove there.
 
 ### Decisions
 
@@ -267,7 +273,7 @@ later allocation. PR 1 derives `Opt.Start` from
 derivable now. Most passes do not use it; inlining (M9) does, since
 `Cfg.CallStep.internal` finds the callee through the function block in
 memory. A pass that needs a further startup fact derives it from
-`C.InitMem` in its own PR (section 3.4); no premise is added to the
+`C.InitMem` in its own PR (section 3.3); no premise is added to the
 statements.
 
 **Emission's facts.** Totality needs more than `Pre`: emission checks
@@ -282,9 +288,10 @@ with the declaration: a pass that dropped an unused result of a non-void
 call would make emission reject the unit, so a dead result is kept. A
 pass cannot introduce a call, even an indirect one through an existing
 temporary, that its input did not make. A pass's output refers to
-nothing its input did not (`refs`), so every body-dependent fact that
-emission's totality takes of the selected unit carries over through
-lemmas about `Refs` *(to prove, PR 1)*. One emission fact is not about
+nothing its input did not (`refs`), so every reference-dependent fact
+that emission's totality takes of the selected unit carries over through
+lemmas about `Refs` *(to prove, PR 1)*. Return widths are not a
+reference fact: they come from `Opt.ProgCommon`'s return typing. One emission fact is not about
 references: every emitted instruction must be placeable
 (`X64.unitChecks`), which `Main.total_intake` today derives from the
 lowered program (`unitChecks_of_lower`, with
@@ -446,7 +453,11 @@ def run (g : Cfg.Unit) (f : Cfg.Func) : Cfg.Func × Opt.Outcome :=
 ```
 
 `check_sound : check f f' c = true → Opt.LocalSim f f' c` *(to prove,
-per pass)*, and one generic theorem gives the `BSim` from `LocalSim`. A
+per pass)*, and one generic theorem gives the `BSim` from `LocalSim`.
+`LocalSim` includes the entry: the certified facts at each activation's
+entry must hold of its real entry state (every temporary indeterminate,
+`Cfg.Act.start`, and the parameters as bound), so that a fact preserved
+around a loop is also established before the loop. A
 dataflow certificate is the analysis's fact at the start of each block.
 The checker verifies, in **one pass over the blocks**, that these facts
 are a post-fixpoint of the transfer functions and that each rewritten
@@ -464,7 +475,10 @@ second path from `lean-cc` to the compiler is added (the reachability
 audit forbids one). Per-pass times come from a separate tool, not
 `lean-cc` (`lake exe opt-timer`), which runs the pipeline stage by stage
 on a unit, in its own runs: each middle-end pass, then selection,
-allocation, destruction and emission, each timed. So `lean-cc`'s timed compiles do only the work of the
+allocation, destruction and emission, each timed. Its results are
+reported apart from the protocol's `compile_time.<input>.per_pass`,
+which keeps the driver's aggregate stages from `--time-report`; PR 1
+says so in docs/BENCHMARKS.md. So `lean-cc`'s timed compiles do only the work of the
 audited path (the protocol's `sqlite3.c` compile-time runs, which add
 `--time-report`, and its workload builds, which report outcomes through
 the mechanism of section 4.2 instead), and the compile-time verdict compares equivalent stages.
@@ -485,68 +499,25 @@ to the checker.
 A pass whose analysis is already proved (liveness), or that has none, is
 proved outright. Each pass's choice is in section 3.
 
-**The relations.** Most passes need one of four relations, which PR 1
-(`TEq`), PR 5 (`MEq`), PR 6 (`FactSim`) and PR 11 (`HoistSim`) provide
-once:
+**The relations.** PR 1 provides the first relation, **equal states up
+to temporaries** (`Opt.TEq`): equal memories, environment state and
+logs; activations equal except for temporaries and code, with the
+temporaries agreeing on every temporary live at the current point, as
+`Select.RS` already does on flat memory (SSA.md 5.4). A pass that needs
+another relation (facts at points, bytes deferred in memory, hoisted
+values) introduces it in its PR, once, for the passes after it to
+reuse. Any relation that lets memory differ must make it equal in every
+state where the environment, a callee or a contract can run, since
+contracts see the whole memory (`Mem.envView`).
 
-* **Equal states up to temporaries** (`Opt.TEq`): equal memories,
-  environment state and logs; activations equal except for temporaries
-  and code. The temporaries agree on every temporary live at the current
-  point, as `Select.RS` already does on flat memory (SSA.md 5.4). This is
-  the relation for constant folding and dead code elimination.
-* **Facts at points** (`Opt.FactSim`): `TEq`, plus a certified fact at
-  the current point that holds of the source's temporaries (an equality
-  `x = y`, a constant `x = c`, an available expression). The validator's
-  post-fixpoint check maintains it. This is the relation for SCCP,
-  available copies and value numbering.
-* **Hoisted values** (`Opt.HoistSim`, PR 11, for LICM): `FactSim`, with
-  the agreeing temporaries defined per point, so that a hoisted
-  temporary is related by "the target's `t` equals `e` on the source's
-  temporaries" until the source's original definition runs.
-* **Memory equal except deferred bytes** (`Opt.MEq D`, PR 5): equal
-  block structure and addresses, and equal contents everywhere except a
-  set `D` of byte ranges that the pass may temporarily defer, and
-  **equal everywhere** in every state where the environment, a callee or
-  a contract can run (section 3.3, M3). `D` is a parameter: for slot
-  promotion it is the bytes of promoted slots' live instances, for dead
-  store elimination (M8) the bytes of a removed store until the
-  overwriting one.
-
-**What SSA gives a pass.** `Ssa.construct_ssa` proves `Cfg.Ssa` of the
-construction's output when the input's floating temporaries are already
-in SSA form (`FloatSsa`, SSA.md 3.4), which the pipeline does not
-establish. Floating temporaries are not renamed until selection accepts
-floating block parameters. Passes that rely on single definitions and
-dominance therefore use **SSA of the non-floating temporaries**,
-`Cfg.SsaInt`. Its proof is `construct_ssa`'s argument restricted to the
-non-floating temporaries, which needs no `FloatSsa` *(to prove, PR 3)*.
-They touch no floating temporary.
-
-PR 3 also proves the **SSA value lemma** *(to prove)*. In a `Cfg.SsaInt`
-function, at a reachable point that a definition `x := e` dominates,
-`x` holds the value `e` has there, provided `e` is pure and reads only
-temporaries, constants and symbols. The operands' definitions dominate
-the definition, and a path that re-executes an operand's definition must
-pass `x`'s definition again before it reaches the point. The lemma
-needs every temporary that `e` reads, however deeply nested, to be
-non-floating, since `Cfg.SsaInt` says nothing of floating ones (an
-integer `fcmp a b` reads floating `a` and `b`, which may be reassigned).
-It also excludes expressions that read a slot's address (`.slot s`): `Expr.eval`
-reads the slot's current instance, which a later `alloc s` changes
-without redefining any temporary (`alloc s; p := .slot s; free s; alloc
-s` leaves `p` naming the first instance and `.slot s` the second). A
-symbol's block (`.sym g`) never changes after startup. This is the fact
-that copy propagation, value numbering and LICM use. `Cfg.SsaInt` is carried through the
-chain, not assumed: `Opt.Pass` has a field `ssa : Cfg.SsaInt g →
-Cfg.SsaInt (unit g)` for every pass that runs before the last pass
-consuming it, and `Opt.run` proves `SsaInt` of every consumer's input
-from the construction's output and those fields *(to prove, PR 3)*, and so
-discharges the premise of `correct` for every pass with `needsSsa`
-(section 2.1). A
-pass that cannot keep it runs after all its consumers, or reruns
-construction. Construction may also be rerun, as slot promotion
-does (M3). It is proved for every `Cfg.Ok` input with distinct block
-parameters (`Ssa.correct`).
+**SSA facts.** Passes that rely on single definitions and dominance use
+SSA of the non-floating temporaries (`Cfg.SsaInt`), which M2 proves of
+the construction's output (`Ssa.construct_ssa` needs `FloatSsa`, which
+the pipeline does not establish), together with the facts SSA gives.
+The framework's part is the `needsSsa` premise (section 2.1): `Opt.run`
+discharges it for each pass that sets it, from preservation facts of the
+passes before it; M2's PR states those facts and their exact
+hypotheses.
 
 ### 2.4 Totality
 
@@ -562,9 +533,12 @@ row (F6).
 ### 2.5 An `Mx` pass
 
 The same contract on `Mx`: `Mx.Ok`, `NamesOk'` and the unit checks as
-`Pre`, a `BSim` on `Mx.lts` for any choice of units, and the headers kept
-(function names, parameter widths, signatures: what `IfaceMx` and
-emission's checks read). Its link goes between `Select.correct` and
+`Pre`, a `BSim` on `Mx.lts` for any choice of units, and the unit's
+headers kept: the ordered symbols, the globals with their initialisers,
+the declarations, and for each function its name, parameter widths,
+signature and slot layout (what `IfaceMx`, the data image and emission
+read; `Mx.init` is given the same flat memory on both sides, so a
+changed initialiser would escape the simulation). Its link goes between `Select.correct` and
 `Alloc.correct` in the chain. No such pass is in the first repertoire.
 It is the home of later machine-level clean-ups (section 3, item B8).
 
@@ -607,7 +581,10 @@ C source, made only to estimate, and each output was checked against
 
 * **Direct branches**: rewriting each `lea; jmp *r11` to `jmp l`, and
   each `cmov`-selected target to `jcc l_false; jmp l_true`, takes the
-  geometric mean from 8.79 to **6.31** (−28 %). Also dropping the jumps
+  geometric mean from 8.79 to **6.31** (−28 %). These are bare label
+  branches, which GNU `as` may relax to short forms; B2 forces near
+  forms, so its code is larger than the experiment's and its benefit may
+  be slightly smaller. Also dropping the jumps
   to the next block changes nothing measurable (6.36).
 * **Identity conversions**: on top of direct branches, also dropping
   `movq %rX, %rax; movl %eax, %eax; movq %rax, %rX`, an integer
@@ -632,9 +609,10 @@ C source, made only to estimate, and each output was checked against
   is the largest middle-end item.
 
 What remains after those is instruction overhead in selection and
-emission. Every operand is copied through `rax` or `rcx`, every constant
-is materialised, every result is copied back, and there are no immediate
-or memory operands. The middle-end passes cannot remove it, and most of
+emission. Arithmetic and comparison operands are copied through `rax`
+or `rcx`, constants are materialised into registers, and results are
+copied back; those sequences use no immediate or memory operands (loads
+and frame setup do). The middle-end passes cannot remove it, and most of
 the measured items are selection and emission changes. So the repertoire
 has a **back-end track** (B) next to the **middle-end track** (M). The
 two touch different files and proofs and can proceed in parallel, one
@@ -642,258 +620,119 @@ agent per PR.
 
 ### 3.2 The ordered repertoire
 
-Proof cost is low, medium or high, relative to milestone 7's PRs: low is
-a local rule or an `Opt.TEq` simulation with local obligations, medium
-is a new relation, a validator with a lattice, or a trusted model
-change, and high is a change to the memory relation, to the frames or to
-the Kraken-level proof of every sequence. Expected benefits are the
-estimates above, or reasoned where no estimate exists. Each is replaced
-by a measurement in `docs/OPTIMISATIONS.md` when its PR lands.
+For each pass this design fixes only its name, its place in the order,
+its kind, its milestone-10 obligation and its intent. Everything else
+about a pass (its lemmas and relations, its certificate, its stepping
+shape, its fixtures, how it splits into PRs) is stated and proved by
+the pass's PR (section 3.3).
 
-| # | Optimisation | Where | Expected benefit | Proof | Cost |
-|---|---|---|---|---|---|
-| M1 | The framework, and constant folding of constant subexpressions | `Cfg` pass | about 1 % (6 % of `collatz`'s instructions); its value is the framework | proved: `Opt.TEq`, lockstep | low |
-| B1 | Identity conversions selected as 64-bit copies, which the allocator coalesces and destruction drops | optional rule | 12 % less time | `RuleSound` | low |
-| B2 | Direct branches (`jmp rel32`, `jcc rel32`) | emission, object model | 28 % less time; conditional branches from 21 to 11 bytes | inside `Emit.correct`; the object model admits fixed-width branches (`TRUSTED`) | medium |
-| B3 | Compare-and-branch: a branch on a comparison selected as `cmp; jcc` | terminator lowering, with a `Cfg` substitution | 9 % less time | inside `Select.correct_per`; the substitution `Opt.TEq` | medium |
-| M2 | SSA of the non-floating temporaries and the SSA value lemma (no code change) | proofs | none by itself: it enables M4–M7 | proved | medium |
-| M3 | Slot promotion of scalar locals whose address does not escape, then construction rerun | `Cfg` pass | the largest middle-end item: of the order of the 1.59× that memory locals cost `gcc -O1` | proved: `Opt.MEq D` (`D` the promoted slots' live bytes), a liveness side condition | high |
-| M4a | Forward substitution of single-use pure temporaries | `Cfg` pass | medium after M3: larger trees for the tiler | proved: `Opt.FactSim` | medium |
-| M4b | Dead code elimination of pure instructions | `Cfg` pass | small to medium after M3: fewer instructions | proved: `Opt.TEq`, liveness | low |
-| M5 | Sparse conditional constant propagation (SCCP), with branch folding and unreachable-block removal | `Cfg` pass | small before M3; medium after it and inlining | validated: lattice certificate and executable edges | medium |
-| B4a | Multiplication by powers of two as a shift or `lea` | optional rules | small | `RuleSound` | low |
-| B4b | 32-bit division and remainder by constants (64-bit multiply and shift) | optional rules | large on division-heavy code (`collatz`, digit printing), none elsewhere | `RuleSound` | medium |
-| B4c | 64-bit division and remainder by constants | new `Mx` high-half multiply, optional rules | as B4b, for 64-bit code | `Mx` semantics, `RuleSound`, `Emit.correct` | medium |
-| B5 | Operands in place and the result convention: register homes used directly, redundant zero-extensions dropped | emission | large: most of the 42 % moves and 7 % zero-extensions | inside `Emit.correct` | high |
-| M6 | Global value numbering / common subexpressions | `Cfg` pass | medium: repeated pure arithmetic (index computations such as `j - 1` and `j * n` recomputed in loop bodies); repeated pointer arithmetic (`v + 4 * j`) is a `ptrAdd`, outside M6's first scope | validated: value-number certificate, SSA value lemma | medium |
-| M7a | Loop-invariant code motion | `Cfg` pass | medium on loops, after M3 | validated: loop and preheader certificate, SSA value lemma | medium |
-| M7b | Induction-variable simplification of addresses | `Cfg` pass | medium on array loops | validated: bounds certificate, unambiguous one-instance bases | medium |
-| B6 | Caller-saved registers for values not live across calls; rematerialisation of constants and symbol addresses; live-range splitting | allocator, emission | medium: fewer spills and saves (only six callee-saved registers are allocated now, SSA.md 5.3) | behind `Alloc.correct` and `Emit.correct` | medium |
-| M8 | Dead store elimination of stores overwritten before anything can observe them | `Cfg` pass | small, after M3 | `Opt.MEq D`, `D` the removed store's bytes | medium |
-| M9 | Inlining, with a size model, of functions known to bind locally | `Cfg` pass (unit-level) | low on the micro suite; medium on real code (Lua, SQLite helpers), and it enlarges every other pass's scope | proved: two activations against one, memory equal wherever a contract can run; `Opt.Start`; changes headers (F7) | high |
-| B7 | Tail calls | new terminator through `Mx` and emission | low: few calls in the suite are in tail position | new `Mx` and Kraken obligations | high |
-| B8 | Later, each measured first: if-conversion to `cmov`, jump threading, block layout, unrolling, iterated coalescing | various | unknown; block layout measured at zero (B2's estimate) | per item | — |
+Kind is *proved* (the transformation's refinement is proved for every
+input), *validated* (a proved checker accepts or refuses each result,
+section 2.3), *rule* (an optional selection rule, proved by
+`RuleSound`) or *emission* (a change to an emitted sequence, proved
+inside `Emit.correct`). Proof cost is low, medium or high, relative to
+milestone 7's PRs. Expected benefits are the estimates of section 3.1,
+or reasoned where no estimate exists; each is replaced by a measurement
+in `docs/OPTIMISATIONS.md` when its PR lands. The milestone-10 column
+is the obligation beyond the concurrent refinement that every enabled
+pass owes (section 6).
 
-A lettered row (M4a, M4b, …) is its own enablement and PR, with its own
-measurement. The text below uses the unlettered name for the group.
+| Order | # | Intent | Kind | Expected benefit | Cost | Milestone-10 obligation beyond refinement |
+|---|---|---|---|---|---|---|
+| 1 | M1 | Fold constant subexpressions (with the framework, PR 1) | proved | about 1 %; its value is the framework | low | none |
+| 2a | B1 | Select identity conversions and same-width copies as 64-bit copies | rule | 12 % less time | low | none |
+| 2b | B3 | Branch on a comparison's flags instead of a materialised truth value | proved, with a selection case | 9 % less time | medium | none |
+| 3 | M2 | SSA of the non-floating temporaries, and the facts SSA gives (no code change) | proved | none by itself; enables M5–M7 | medium | none |
+| 4 | B2 | Direct branches (`jmp`/`jcc` with 32-bit displacements) | emission, with a `TRUSTED` object-model change | 28 % less time | medium | none |
+| 5 | M3 | Keep scalar locals whose address does not escape in temporaries | proved | the largest middle-end item (memory locals cost `gcc -O1` 1.59×) | high | open: enabled with threads only once write-backs are shown to cover every observation by another thread or its contracts |
+| 6 | M4b, M4a | Remove dead pure instructions; substitute single-use pure temporaries | proved | small to medium after M3 | low, medium | none |
+| 7 | M5 | Sparse conditional constant propagation, branch folding, unreachable blocks | validated | small before M3, medium after it | medium | none |
+| 8 | B4a–c | Strength reduction: multiplication by powers of two, division and remainder by constants | rule | large on division-heavy code, none elsewhere | low to medium | none |
+| 9 | B5 | Operands in place; redundant zero-extensions dropped | emission | large: most of the 42 % moves and 7 % zero-extensions | high | none |
+| 10 | M6 | Global value numbering | validated | medium: repeated pure arithmetic | medium | none |
+| 11 | M7a, M7b | Loop-invariant code motion of pure expressions; induction-variable simplification of addresses | validated | medium on loops, after M3 | medium | none |
+| 12 | B6 | Caller-saved registers, rematerialisation, live-range splitting | proved (allocator, emission) | medium: fewer spills and saves | medium | none |
+| 13 | M8 | Remove stores overwritten before anything can observe them | proved | small, after M3 | medium | open: as M3 |
+| 14 | M9 | Inline functions known to bind locally, with a size model | proved | low on the micro suite, medium on real code | high | re-proof of the inlined body under the concurrent model |
+| 15 | B7 | Tail calls | proved, at a boundary relating stack placements | low | high | open: stack addresses a callee can publish to another thread |
+| later | B8 | If-conversion, jump threading, block layout, unrolling, iterated coalescing, each measured first | — | unknown; block layout measured at zero | — | — |
 
-**Why this order.**
+A lettered entry (M4a, M4b, …) is its own enablement and PR, with its own
+measurement.
 
-1. **M1 first, for the framework.** Every middle-end pass needs the
-   framework: the level in `Opts`, the contract for mixed levels, the
-   slot discipline, the reporting of fallbacks and the new link. A
-   framework without a client would go unexercised, so PR 1 carries the
-   cheapest exact pass. Constant folding of constant subexpressions is
-   lockstep: `Expr.eval` of the folded expression equals that of the
-   original whenever the folding is defined, and an undefined operation
-   on constants is left unfolded. So it removes no undefined behaviour
-   and needs no SSA fact. Its own benefit is small, and the design says
-   so (section 3.1). The alternative with a larger benefit, removing
-   identity conversions, is exact only below the bridge: above it, an
-   identity conversion of an indeterminate value is undefined, so
-   removing one in a `Cfg` pass removes undefined behaviour. (B3 is
-   different: its `Cfg` part is an exact substitution above the bridge,
-   and only its fused compare-and-branch is selection's.)
-2. **B1, B3 next, in parallel.** They have the best ratio of benefit to
-   proof cost in the repertoire: 12 % and 9 %. B1 is one optional rule
-   with its `RuleSound` proof, added to `Rules.opt` (SSA.md's PR 6c,
-   merged as #292). B3 is a lockstep `Cfg`
-   substitution through M1's framework and one more case of the proved
-   terminator lowering.
-3. **B2** is the largest single measured item, but needs a trusted change
-   to the object model (section 3.3) and a cross-repository check
-   (section 6), so it comes after the cheaper rules, in parallel with the
-   middle-end track.
-4. **M2 before M5–M7.** Those passes rely on SSA facts (M4 does not:
-   dead code needs liveness, and forward substitution a fact within one
-   block). Proving them once
-   is cheaper than re-proving a special case in each pass.
-5. **M3** has the largest middle-end benefit but the highest cost: the
-   first memory relation above the bridge that is not equality. Its
-   clients (M4–M7) become worthwhile only once locals are temporaries.
-6. **M4, M5** are cheap (M5 once M2 exists), and after M3 they work on
-   real variables.
-7. **B4, B5** are back-end items scheduled by benefit. B5 has a larger
-   benefit than any middle-end pass after M3, but its proof is the
-   emission proof's, so it goes after B2 has settled the terminator
-   sequences.
-8. **M6, M7, B6** are medium on both counts.
-9. **M8, M9, B7** are high-cost items with smaller or later benefit.
-   Inlining's benefit shows on real programs, which the intake does not
-   yet accept (section 4).
+**Why this order.** The order trades each item's expected benefit
+against its proof cost, subject to its dependencies:
 
-### 3.3 The passes, one by one
+1. **M1 first**, because every middle-end pass needs the framework, and a
+   framework without a client would go unexercised. Constant folding is
+   the cheapest pass that exercises it. Its own benefit is small.
+2. **B1 and B3** have the best ratio of benefit to cost: 12 % and 9 %
+   for low and medium cost.
+3. **M2** is a dependency of M5–M7.
+4. **B2** is the largest single measured item, but needs a trusted
+   object-model change and a cross-repository change first, so it runs
+   in parallel with the middle-end track.
+5. **M3** has the largest middle-end benefit and the highest cost; the
+   passes after it become worthwhile only once locals are temporaries.
+6. **M4 and M5** are cheap and work on real variables after M3.
+7. **B4 and B5** are back-end items scheduled by benefit; B5 changes
+   every sequence, so it follows B2.
+8. **M6, M7 and B6** are medium on both counts.
+9. **M8, M9 and B7** are high cost with smaller or later benefit.
 
-M1 is PR 1's pass, so it is designed in full here. For every other pass
-this section fixes what it does, where it lives and how it is proved.
-The details of each pass's proof, and the obligations already known for
-it, are deferred to its PR (section 3.4).
+### 3.3 Deferred to the pass's PR
 
-**M1. The framework and constant folding.** Every operator node of an
-`Expr` whose operands are constants is replaced by the constant it
-evaluates to under `Expr.eval`, when that evaluation is defined (a
-signed overflow or a division by zero is left as it is). The proof is
-`Expr.eval (fold e) = Expr.eval e` for every environment, so every
-instruction and terminator steps exactly as before. The relation is
-equality up to code, and the pass touches no temporary's definition, no
-memory instruction and no `alloc` or `free`. `Pre` and `Refs` are kept
-because only constant subexpressions change. PR 1's tests: folded
-conversions of constants (`(long)10`), a folded comparison of
-constants, an overflowing signed constant expression left unfolded, a
-division by a zero constant left unfolded, and the corpus and difftest
-runs at `-O1` with zero fallbacks. The two negative cases are checked on
-the pass's input and output in Lean (the operator is still there after
-M1), not by running them: their execution is undefined (C17 6.5p5,
-6.5.5p5), so a differential run shows nothing, and they are written
-outside contexts that need a constant expression (6.6), which the
-frontend would fold or refuse before M1. Execution is compared only for
-the defined cases.
+Each pass's PR states and proves its design: its lemmas and relations,
+its certificate and checker, its stepping shape, its fixtures, its PR
+split, and how it meets the framework's obligations (section 2). The
+items below were found while reviewing this design. Each named PR
+states and proves it, or answers it; none changes the framework.
 
-**B1. Identity conversions.** The narrow move for `t := conv x` between
-equal widths, and for `t := x`, comes from the assignment's tile
-(`setCode`, `Rules/Code.lean`: a 32-bit `mov`, emitted as `movq; movl;
-movq`). B1 is an optional rule in `Rules.opt` that selects a 64-bit
-register copy instead, which the allocator coalesces and destruction
-drops. Proof: `RuleSound`, at the operand's width (`RuleSound` relates
-registers on their low bits).
-
-**B2. Direct branches.** `jmp rel32` and `jcc rel32` in place of `lea
-r11, [rip + l]; jmp r11` and the `cmov`-selected target. The trusted
-object model refuses every `jcc` and relative `jmp` today
-(`VerifiedCCSpec/Target/X64/Obj.lean`, `layoutBranch`, `dirSize?`),
-because GNU `as` encodes them short when the displacement fits. So B2 is
-three PRs: a `cross-repo` change to `lean-verified-asm` adding a
-forced-near branch form (printed, for example, with `{disp32}`), with
-this repository's pin update; a `TRUSTED` object-model PR admitting
-exactly those branches, with their reach checked; and the terminator
-sequences with their Kraken proofs (`Proof/Emit/Seq*`). A jump to the
-next block is kept: it measured nothing.
-
-**B3. Compare-and-branch.** A lockstep `Cfg` rewrite substitutes a
-comparison `t := a < b` that is a block's last instruction into the
-branch on `t`, when `t` has no other use (edge arguments count); the
-comparison is evaluated one step later with nothing in between, so no
-undefined behaviour is removed (`Opt.TEq`). Selection's terminator
-lowering then selects `branch (cmp op a b)` as one compare feeding
-`Mx.Term.br` at `O1` and above, a second case of the proved terminator
-lowering inside `Select.correct_per` (optional rules cannot choose a
-terminator). Before B2 it is emitted with the present `cmov` sequence;
-with B2 it becomes `cmp; jcc`.
-
-**M2. SSA of the non-floating temporaries and the value lemma.** Proofs
-only (section 2.3).
-
-**M3. Slot promotion.** Scalar locals whose address never escapes
-(`.slot s` appears only as the address of whole loads, stores and
-`init`s at one type) become temporaries, and construction reruns. The
-`alloc` and `free` stay. The promoted value is stored back to its slot
-before every point where something else can look at memory: every call
-(contracts see the whole memory, `Mem.envView`) and every free of the
-slot, explicit or at return. Proof: `Opt.MEq D`, `D` the promoted slots'
-live bytes, with a liveness side condition.
-
-**M4. Forward substitution (M4a) and dead code (M4b).** A pure,
-single-use, non-floating temporary is substituted into its use in the
-same block; a pure instruction whose result is not live is removed.
-Proof: `Opt.FactSim` for substitution (the source's `t` equals the
-target's expression), `Opt.TEq` and liveness for dead code; `BSim`'s
-`SilentBad` covers undefined behaviour that is removed or delayed.
-
-**M5. SCCP.** Wegman and Zadeck's algorithm over integer temporaries,
-with branch folding and unreachable-block removal. Validated: the
-certificate is each temporary's lattice value and the executable edges,
-checked in one pass.
-
-**B4. Strength reduction** as optional rules in `Rules.opt`:
-multiplication by powers of two (B4a), 32-bit division and remainder by
-constants through a 64-bit multiply and shift (B4b), and 64-bit ones,
-which need a new high-half `Mx` multiply (B4c). Proof: `RuleSound`, and
-for B4c the new operation's `Mx` semantics and `Emit.correct`.
-
-**B5. Operands in place.** Emission reads operands from their home
-registers and writes results to their homes, instead of copying through
-`rax`/`rcx`, and drops zero-extensions the result convention makes
-redundant. A change to every sequence and its proof, split by
-instruction class, after B2.
-
-**M6. Value numbering.** Dominator-based global value numbering over
-pure non-floating expressions that read no slot. Validated: a
-replacement map with dominance, and the SSA value lemma.
-
-**M7. LICM (M7a) and induction variables (M7b).** Pure expressions that
-cannot fail and whose operands are loop-invariant are hoisted to a new
-preheader; addresses recomputed from a loop counter become incremented
-pointers. Validated: loop and preheader certificate (`Opt.HoistSim`),
-and for M7b a bounds certificate.
-
-**M8. Dead stores.** A store to a slot of the current function that is
-overwritten before anything can observe it (a call, a free, a return)
-is removed. Proof: `Opt.MEq D`, `D` the removed store's bytes.
-
-**M9. Inlining** of functions known to bind locally, with a size model.
-The relation maps a caller and callee activation pair to one target
-activation (`Opt.Start` gives the startup binding of function blocks).
-It changes headers (F7).
-
-**B7. Tail calls**, through a new terminator in selection, `Mx` and
-emission. Reusing the caller's frame changes stack addresses that a
-callee can make observable, so its proof needs a boundary that relates
-different stack placements; it is designed in its PR.
-
-### 3.4 Deferred to the pass's PR
-
-Each item below is a known obligation, found while reviewing this
-design, that the named PR must discharge or answer. None changes the
-framework of section 2.
-
-* **B1**: nothing may take B1's result as zero-extended (B5 included).
-* **B2**: the asm pin waits for the coordinated migration of the asm
-  library and the frontend to `main` (docs/TOOLCHAIN.md), and is itself
-  a trusted interface change. The branch target is the label's address
-  in the interface, object model, Kraken and the linked-image read-back,
-  with destination fixtures. The object model checks reach from the
-  branch's end, to bare local labels only, in sections whose every form
-  has GNU `as`'s size (padding included); the emitter uses direct
-  branches only in such sections and functions under 2^31 bytes.
-* **B3**: the comparison is not substituted into an edge argument.
-* **M2**: the value lemma excludes `.slot` and floating operands, with an
-  IR-level test of a rebound slot.
-* **M3**: promotable slots are writable; parameter slots load once, in a
-  predecessor-free prologue, at the binding's type and alignment;
-  promoted loads are effect-free (a byte-representation invariant);
-  write-backs reproduce the source's bytes and happen only where the
-  instance was stored on every path; the temporary is related to the
-  stored value's round trip; startup memory holds no readable pointer
-  to a future block (derived from `C.InitMem`, or promotion narrows);
-  milestone 9's `asm` statements are write-back points.
-* **M4a**: no slot address or floating temporary is substituted.
-* **M5**: the closure check seeds the entry and checks every executable
-  edge's arguments; foreign-import witnesses are kept and closed under
-  their edges, with `trap` terminators.
-* **M6**: pointer instructions are excluded until shown repeatable.
-* **M7a**: a hoisted expression's operands are certified defined and its
-  operator total (shift counts in range, divisions only with M5's
-  constants, computed on M7a's own input).
-* **M7b**: bases are `.slot s` or `.sym g` directly, one live instance
-  for the loop, and the index certified not to wrap.
-* **M8**: only direct `.slot s` stores (never ambiguous).
-* **M9**: callee temporaries renamed fresh, none live at entry; slots
-  renamed with the same declarations, bound by `init`, allocated and
-  freed in the same order on every path; `refs` stated modulo the
-  function; non-void callees that can fall off the end, and functions
-  with address-taken labels, are not inlined.
-* **B7**: the caller's live objects (C17 6.2.4p6); concurrency.
-* **Exit workloads** (milestone 8's exit, section 4.2): the per-workload
-  prerequisites found so far are deferred to the slices that admit them.
-  Lua needs GNU labels as values (a `cross-repo` frontend change, and
-  then a `Cfg` model of indirect successors before any pass runs on a
-  function with one), its `-Wl,-E` dynamic exports in the image check,
-  and its `_setjmp`/`_longjmp` coroutines documented as outside the
-  theorem (with no pass in a function that calls a returns-twice
-  function); `bg-fannkuchredux` needs string literals and variadic
-  calls as well as VLAs. How the exit builds' outcome reports are
-  collected without changing the benchmark's recorded flags is deferred
-  to the exit work's PR.
+* **M1**: folding only where `Expr.eval` is defined; negative fixtures
+  checked on the pass's input and output in Lean.
+* **B1**: proved at the operand's width; nothing may take its result as
+  zero-extended; its fixture checks the selected `Mx`.
+* **B2**: the asm library's forced-near form, the coordinated migration
+  and the pin PR in that order; one definition of the branch target
+  across interface, object model, Kraken and read-back; reach checked in
+  the object model, in sections whose forms all have GNU `as`'s sizes;
+  the emitter's size and section eligibility.
+* **B3**: one target step against two source steps; no substitution
+  into edge arguments; before B2 it is emitted with the present `cmov`
+  sequence.
+* **M2**: the SSA value lemma's exact hypotheses (non-floating
+  destination and operands, no `.slot`, strictly after the definition),
+  and `SsaInt` carried through the passes that consume it.
+* **M3**: writable slots only; parameter slots loaded once in a
+  predecessor-free prologue; effect-free promoted loads; write-backs at
+  calls and frees reproducing the source's bytes; the temporary related
+  to the stored value's round trip; any further startup fact derived
+  from `C.InitMem`; milestone 9's `asm` statements as write-back points.
+* **M4**: operand stability for substitution; no slot address or
+  floating temporary substituted.
+* **M5**: the executable-edge closure and per-edge values; witnesses
+  for foreign imports, closed under their edges.
+* **M6**: pointer instructions excluded until shown repeatable.
+* **M7**: operands certified defined and operators total at the
+  preheader; induction variables only on direct slot or symbol bases,
+  one live instance per loop, indices that do not wrap.
+* **M8**: only direct `.slot s` stores.
+* **M9**: fresh temporaries and slots, bound and freed as the call
+  did; `refs` stated modulo the function; no inlining of non-void
+  callees that can fall off the end or of functions with address-taken
+  labels.
+* **B4**: 64-bit division by constants needs a new high-half `Mx`
+  multiply.
+* **B7**: the caller's live objects stay alive and in place (C17
+  6.2.4p6).
+* **Exit workloads** (section 4.2): Lua's GNU labels as values (a
+  frontend change, and a `Cfg` model of indirect successors before any
+  pass runs on such a function), its `-Wl,-E` dynamic exports, and its
+  `_setjmp`/`_longjmp` coroutines (outside the theorem, documented; no
+  pass in a function that calls a returns-twice function);
+  `bg-fannkuchredux`'s strings and variadic calls. How the exit builds'
+  outcome reports are collected without changing the benchmark's
+  recorded flags is deferred to the exit work's PR.
 
 ## 4. Measurement
 
@@ -914,7 +753,7 @@ optimisation is measured on:
    Each is built with `lean-cc -O0`, `lean-cc -O1`, `gcc -O0` and `gcc
    -O1`, and its output is checked against `gcc -O0`'s. A script reports,
    per program, `perf stat` instructions and cycles (user space), the
-   median wall time of five runs, and `.text` bytes. **Instruction counts are the primary
+   median wall time of five runs after a warm-up run, and `.text` bytes. **Instruction counts are the primary
    local metric**: they barely depend on the host's load, which on the
    shared development host is 40 to 300 on 192 CPUs. Wall times there are
    indicative only, and so labelled. The suite grows with the intake,
@@ -944,10 +783,11 @@ first candidates are the Embench workloads and `bg-fannkuchredux`,
 which wait for further language slices.
 
 **When the targets can first be evaluated.** `compare.py --targets`
-gives a verdict only when every workload is measured: an excluded
-workload fails the "no exclusions" target (docs/BENCHMARKS.md). So the
-1.15× geometric-mean target, and the 2× worst-workload target, can first
-be evaluated when the last workload compiles. That needs the rest of
+needs every workload accounted for to give a verdict, and every
+workload measured and checked for it to pass: an excluded workload fails
+the "no exclusions" target (docs/BENCHMARKS.md). So the 1.15×
+geometric-mean target, and the 2× worst-workload target, can first pass
+when the last workload compiles. That needs the rest of
 milestone 4's language slices (strings, `void *` and pointer
 conversions, varargs, floats, aggregates, function pointers, further
 function forms, `volatile`, attributes, GNU extensions), and milestone
@@ -955,7 +795,7 @@ function forms, `volatile`, attributes, GNU extensions), and milestone
 The compile-time target needs `sqlite3.c`, which needs nearly the same
 set. Some workloads have further prerequisites beyond the language
 slices (Lua's, for example); they are deferred to the slices that admit
-those workloads (section 3.4).
+those workloads (section 3.3).
 
 **The code-size target is checked separately.** Milestone 8 runs until
 the performance, code-size and compile-time targets are met (PLAN.md,
@@ -964,9 +804,8 @@ ratio, without failing on it, because PLAN.md's *Testing* item 9 calls it
 a soft target. The verdict's builds must also satisfy the zero-fallback
 rule (section 6); how their outcome reports are collected without
 changing the benchmark's recorded flags is deferred to the exit work's
-PR (section 3.4). So milestone
-8's exit needs, besides a passing verdict,So milestone
-8's exit needs, besides a passing verdict,
+PR (section 3.3). So milestone 8's exit needs, besides a passing
+verdict,
 the total loadable size's geometric mean at most 1.25× `gcc -O1` from
 the same protocol results. The exit report also gives `.text`, the
 read-only tables and the total loadable size against both `gcc -O1` and
@@ -999,10 +838,11 @@ What the existing pipeline already uses, measured locally and
 
 If that ratio carries over to `sqlite3.c`, the base pipeline is near
 2.5× (plus the start-up's 0.22×), which leaves the optional passes and
-their validators roughly 20 % of the base pipeline's time at 2.5×, and
-under 3 % at the upper extrapolation (2.7× + 0.22×). So until `sqlite3.c`
-compiles, the budget below is a provisional threshold, to be recomputed
-then:
+their validators 0.28× of `gcc -O1`, about 10 % of the base pipeline's
+time (2.72×), and under 3 % at the upper extrapolation (2.7× + 0.22×).
+The corpus budget below is a provisional local threshold, set
+independently of that arithmetic, and is recomputed when `sqlite3.c`
+compiles:
 
 * **All passes together** (analyses, transformations and validators) add
   at most 20 % to the whole `-O0` invocation's time (frontend,
@@ -1023,8 +863,8 @@ then:
 * **Peak memory**: PLAN.md asks for peak memory to be measured from the
   first milestone. Every enablement PR reports peak resident memory
   (`/usr/bin/time -v`) of the test corpus and of the generated programs
-  at `-O1`, before and after, next to the times, so that a pass cannot
-  land with a memory regression that leaves the time unchanged.
+  at `-O1`, before and after, next to the times. This is measurement,
+  not a gate: a large increase is reported and discussed in the PR.
 * **Per pass, reported**: `opt-timer` (section 2.3) reports each pass's
   and each back-end stage's time on a unit, in runs separate from the timed compiles, and is run
   on `sqlite3.c` alongside the protocol once `sqlite3.c` compiles.
@@ -1050,7 +890,6 @@ removed to pay for it without a measurement.
   (including their explicit-source replays, which pass the build's
   level) and the corpus script. So the nightly workflow's direct
   invocations are covered as well. They fail
-  unless every unit's report has a recordThey fail
   unless every unit's report has a record for every pass of the level,
   each pass's three counts sum to the number of functions it was
   scheduled to process in that unit (so a pass skipped on some functions
@@ -1059,40 +898,35 @@ removed to pay for it without a measurement.
   same way. "No change" decisions are counted separately and are not
   failures. A pass whose analysis always found nothing would pass that
   check, so every enablement PR also adds a positive fixture that fails
-  unless the optimisation fires. For a `Cfg` or `Mx` pass, the pass must
-  report `changed` on it and the emitted code show the rewrite. For an
-  optional selection rule (B1, B4), which reports no outcome, the
-  tiler's per-rule hit count (reported with the outcome counts) must be
-  non-zero for that rule and the emitted code show the rule's sequence.
-  For an emission change (B2, B5), which applies at every level, the
-  fixture checks the emitted instructions (for B2, a `jcc rel32` and no
-  `lea; jmp *%r11`). That fixture, with the corpus counts of
-  `changed`, is the test of the analysis's completeness.
+  unless the optimisation fires; the PR states how the fixture observes
+  that. That fixture, with the corpus counts of `changed`, is the test
+  of the analysis's completeness.
 * **Concurrency (milestone 10).** PLAN.md asks that the concurrency
-  theorem be preserved by every optimisation. Until milestone 10 states
-  it, each memory-touching pass keeps a rule that its PR records: no pass
-  moves, merges or removes a memory access across an atomic operation, a
-  fence or a call. Passes that defer bytes another thread's contract
-  could see (M3, M8) or change stack placement (B7) are enabled with
-  threads only once their concurrent refinement is proved; a unit cannot
-  know whether it will be linked with code that starts threads, so until
-  then milestone 10 disables them in every unit. Each such pass's entry in
-  `docs/OPTIMISATIONS.md` names its milestone-10 obligation, so the
-  concurrency PRs know which passes to re-prove under the C11-fragment
-  model.
+  theorem be preserved by every optimisation, so every enabled pass
+  owes a concurrent refinement argument, or an applicable generic
+  lifting theorem, in milestone 10. The milestone-10 column of section
+  3.2 and `docs/OPTIMISATIONS.md` names only the obligations beyond
+  that; `none` means no extra one, not that the pass is exempt. Until
+  milestone 10 states the theorem, each memory-touching pass keeps a
+  rule that its PR records: no pass moves, merges or removes a memory
+  access across an atomic operation, a fence or a call. A pass with an
+  open obligation is enabled with threads only once it is discharged; a
+  unit cannot know whether it will be linked with code that starts
+  threads, so until then milestone 10 disables it in every unit.
 * **Volatile.** A volatile access is its own instruction, with its event
-  (COMPILER-ARCH.md, section 6). No pass removes, duplicates or reorders
-  one.
+  (COMPILER-ARCH.md, section 6). No pass changes the volatile accesses
+  an execution performs or their order (C17 5.1.2.3p6, 6.7.3p7); a pass
+  may still remove a volatile access in code no execution reaches, or
+  copy one into an inlined body, since neither changes an execution's
+  accesses.
 * **Debug information (milestone 11).** Optimised code makes variables
   unavailable at some points, and PLAN.md's *Testing* item 5 measures
   availability. Passes keep no debug mapping now. The DWARF-location
   validator of milestone 11 will need, at each point, where each C
   variable's value is. Every pass that changes where a variable's value
   is held, or removes the temporary that holds it, therefore records in
-  its PR the location mapping it would hand on: M3 (a slot becomes a
-  temporary), M4 and M5 (a temporary is substituted or removed), M6 and
-  M7 (a value moves to an earlier temporary), M9 (a callee's variables in the caller). Milestone
-  11 designs the mapping from these records.
+  its PR the location mapping it would hand on. Milestone 11 designs the
+  mapping from these records.
 * **Interposition.** Only definitions known to bind locally are inlined
   or assumed (M9). No pass assumes anything about a foreign function
   beyond its contract.
@@ -1100,7 +934,7 @@ removed to pay for it without a measurement.
 * **Cross-repository.** B2 needs the asm library to express and print a
   forced-near branch (section 3.3). Workload prerequisites in other
   repositories (Lua's labels as values in the frontend) are deferred to
-  their slices (section 3.4). No other item needs a change in another
+  their slices (section 3.3). No other item needs a change in another
   repository.
 
 ## 7. Recording
@@ -1135,39 +969,38 @@ and `Proof/Emit/*` or `Proof/Select/*`.
    counts, `opt-timer`, and the `-O1` test runs that check the counts. The micro suite and its
    script. Then M1 with its tests and its measured row. The PR may split
    into 1a (framework, with an empty pass list) and 1b (M1) if the first
-   grows past review size. 1a changes no `-O1` code, but it does change
+   grows past review size. 1a changes no `-O1` code for identical elaborated input (the macro
+   profile of F2 can change the input of a source that tests
+   `__OPTIMIZE__`, and that change is measured separately), but it does
+   change
    `-O0` code, by turning `Rules.opt` off there (F3); that change has its
    own measured row. The base line of `docs/OPTIMISATIONS.md` predates
    #292, so PR 1 re-measures it on its own base commit before M1's row.
-2. **Identity conversions (B1)**, an optional rule added to `Rules.opt`,
-   its own PR (2a).
-   **Compare-and-branch (B3)**, its own PR (2b), after 1, with the
-   present `cmov` lowering; its `cmp; jcc` form comes with 4. The 9 %
-   estimate was measured with direct branches, so B3's full benefit is
-   measured after 4, and its row records both.
-3. **SSA of the non-floating temporaries and the value lemma (M2).**
-4. **Direct branches (B2)**: first the cross-repository interface on the
-   asm library's green `main` and the pin update here, then the `TRUSTED`
-   object-model PR, then the sequences.
-5. **Slot promotion (M3)**, after 3, with the load-after-store lemma and
-   `Opt.MEq D`.
-6. **Dead code elimination (M4b)**, after 1, then **forward
-   substitution (M4a)**, each its own PR.
+2. **Identity conversions (B1)** (2a) and **compare-and-branch (B3)**
+   (2b), after 1.
+3. **SSA of the non-floating temporaries (M2)**, after 1.
+4. **Direct branches (B2)**, after its cross-repository change (section
+   6).
+5. **Slot promotion (M3)**, after 3.
+6. **Dead code elimination (M4b)** and **forward substitution (M4a)**,
+   after 1.
 7. **SCCP (M5)**, after 3.
-8. **Strength reduction (B4)**, optional rules in `Rules.opt`: multiplication by
-   powers of two (B4a), then 32-bit division and remainder by constants
-   (B4b), then 64-bit ones with the high-half multiply (B4c), each its
-   own PR.
-9. **Operands in place (B5)**, after 4, split by instruction class.
+8. **Strength reduction (B4a–c)**.
+9. **Operands in place (B5)**, after 4.
 10. **Value numbering (M6)**, after 3.
-11. **LICM (M7a)**, after 3, and after 7 for its certified constants,
-    then **induction-variable simplification (M7b)**, its own PR.
-12. **Allocation improvements (B6)**: caller-saved registers,
-    rematerialisation, live-range splitting, each its own PR.
+11. **LICM (M7a)** and **induction-variable simplification (M7b)**, after
+    3.
+12. **Allocation improvements (B6)**.
 13. **Dead stores (M8)**, after 5.
 14. **Inlining (M9)**.
-15. **Tail calls (B7)**, after its own design. Then section 3's later
-    items, each measured before it is committed to.
+15. **Tail calls (B7)**. Then section 3.2's later items, each measured
+    before it is committed to.
+
+Each PR's own split, and any dependency beyond these, is the PR's
+(section 3.3). Landing order is not run order: `Opt.run` runs the
+passes in one global order chosen for the code (inlining before the
+passes that benefit from it, for instance), which each PR that adds a
+pass states, with the order its estimate assumes.
 
 Every optimisation is enabled by its own PR, with its own before and
 after measurement against the pipeline without it, so that a regression
@@ -1184,10 +1017,11 @@ its pass to the pass list.
 
 1. **Milestone 8's exit criterion.** The targets cannot be evaluated
    until milestone 9's VLA and atomics slices and the workloads' further
-   prerequisites (sections 3.4, 4.2). Options:
+   prerequisites (sections 3.3, 4.2). Options:
    (a) milestone 8 stays open, its PRs landing alongside milestones 4 and
-   9, and closes on the first protocol verdict that passes together with
-   the code-size target met as well, with no change to PLAN.md; (b) a dated PLAN.md note giving milestone 8 an interim
+   9, and closes on the first protocol verdict that passes, with the
+   code-size target met and zero fallbacks in the exit builds (section
+   4.2), with no change to PLAN.md; (b) a dated PLAN.md note giving milestone 8 an interim
    exit on the workloads that compile, the final verdict moving to
    milestone 9's end; (c) reorder milestones 8 and 9 in PLAN.md.
    **Recommended: (a).** Milestones already overlap (4 is open while 7 is
