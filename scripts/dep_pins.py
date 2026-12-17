@@ -203,6 +203,8 @@ def load(root):
         for p in pkgs:
             if not isinstance(p, dict) or not isinstance(p.get("name"), str):
                 raise ValueError(f"a package has no string name: {p!r}")
+            if not isinstance(p.get("inherited"), bool):
+                raise ValueError(f"a package has no boolean inherited field, which Lake requires: {p.get('name')!r}")
     except (OSError, ValueError, KeyError) as e:
         raise Unreadable(f"cannot read lake-manifest.json: {e}")
     requires, lake_pkgs_dir = None, None
@@ -245,6 +247,7 @@ def compare_tree(name, d):
     if entries is None:
         return [f"{name}: git ls-tree HEAD failed in the checkout (a missing object?)"]
     problems, changed = [], []
+    real_d = os.path.realpath(d)
     blobs = []
     for path, (mode, oid) in sorted(entries.items()):
         f = os.path.join(d.encode(), path)
@@ -254,7 +257,10 @@ def compare_tree(name, d):
             # What a link resolves to is not pinned by its text; none of
             # this repository's dependencies has one, so refuse them.
             problems.append(f"{name}: the checkout has a tracked symlink, {path.decode(errors='replace')!r}")
-        elif os.path.islink(f) or not os.path.isfile(f):
+        elif os.path.islink(f) or not os.path.isfile(f) or \
+                os.path.relpath(os.fsdecode(os.path.realpath(f)), real_d) != os.fsdecode(path):
+            # A link anywhere on the path (a parent directory replaced by
+            # one) reads files from outside the pinned tree.
             changed.append(path)
         elif bool(os.stat(f).st_mode & 0o100) != (mode == "100755"):
             changed.append(path)
@@ -367,6 +373,11 @@ def check(root):
         if not isinstance(rev, str):
             problems.append(f"{name}: lake-manifest.json locks no rev")
             continue
+        # Lake takes a URL that names an existing path as a local source,
+        # before git sees it.
+        if os.path.lexists(os.path.join(root, url)):
+            problems.append(f"{name}: lake-manifest.json's URL {url} also names a local path, which Lake would use")
+            continue
         if p.get("subDir") is not None:
             problems.append(f"{name}: lake-manifest.json gives a subDir ({p.get('subDir')!r}); this repository's dependencies have none")
         d = os.path.join(root, pkgs_dir, name)
@@ -377,8 +388,8 @@ def check(root):
         # an extension; otherwise NAME.lean if it exists, else NAME.toml.
         cfg = p.get("configFile", "lakefile")
         ext = os.path.splitext(cfg)[1] if isinstance(cfg, str) else None
-        if not isinstance(cfg, str) or cfg.endswith("/") or os.path.basename(cfg).startswith(".") \
-                or ext not in ("", ".lean", ".toml"):
+        # (splitext, like Lake, takes no extension from a leading dot.)
+        if not isinstance(cfg, str) or cfg.endswith("/") or ext not in ("", ".lean", ".toml"):
             # Lake loads only NAME.lean or NAME.toml.
             sel = None
         elif ext:
@@ -514,7 +525,8 @@ def selftest_cases():
         def write(rev, input_rev=None, lake_rev=None, name="Dep", url=gh, lake_url=gh, extra=None,
                   pkgs_dir=".lake/packages", lake_head="", lake_extra=""):
             entry = {"name": f"«{name}»" if name != "Dep" else name, "rev": rev, "url": url,
-                     "inputRev": input_rev or rev, "type": "git", "subDir": None, "configFile": "lakefile.toml"}
+                     "inputRev": input_rev or rev, "type": "git", "subDir": None, "configFile": "lakefile.toml",
+                     "inherited": False}
             entry.update(extra or {})
             with open(os.path.join(root, "lake-manifest.json"), "w") as f:
                 json.dump({"version": "1.3.0", "packagesDir": pkgs_dir, "packages": [entry]}, f)
@@ -692,7 +704,38 @@ def selftest_cases():
         odd = git(pkg, "rev-parse", "HEAD")[1]
         for c in ("cfgdir/", "cfgdir/.toml", "lakefile.md"):
             write(odd, extra={"configFile": c})
-            expect(f"a configFile {c!r} Lake would not load fails", root, f"configFile {c!r} is not a NAME.lean or NAME.toml inside the checkout")
+            expect(f"a configFile {c!r} Lake would not load fails", root, f"configFile {c!r} is not a")
+        with open(os.path.join(pkg, ".dep.toml"), "w") as fh:
+            fh.write('name = "Dep"\n')
+        g("add", ".dep.toml")
+        g("commit", "-qm", "dot config")
+        write(git(pkg, "rev-parse", "HEAD")[1], extra={"configFile": ".dep.toml"})
+        expect("a tracked dot-prefixed .dep.toml config passes", root, None)
+        # A tracked directory replaced by an ignored link to a copy that
+        # holds an extra module.
+        os.makedirs(os.path.join(pkg, "Src"))
+        with open(os.path.join(pkg, "Src", "M.lean"), "w") as fh:
+            fh.write("def m := 1\n")
+        with open(os.path.join(pkg, ".gitignore"), "a") as fh:
+            fh.write("/Src\n")
+        g("add", "-f", "Src/M.lean", ".gitignore")
+        g("commit", "-qm", "Src")
+        withsrc = git(pkg, "rev-parse", "HEAD")[1]
+        os.makedirs(os.path.join(pkg, ".lake", "copy"))
+        with open(os.path.join(pkg, ".lake", "copy", "M.lean"), "w") as fh:
+            fh.write("def m := 1\n")
+        with open(os.path.join(pkg, ".lake", "copy", "Extra.lean"), "w") as fh:
+            fh.write("def e := 1\n")
+        subprocess.run(["rm", "-rf", os.path.join(pkg, "Src")], check=True)
+        os.symlink(".lake/copy", os.path.join(pkg, "Src"))
+        write(withsrc)
+        expect("a tracked directory replaced by a link fails", root, "has local changes")
+        os.remove(os.path.join(pkg, "Src"))
+        g("reset", "-q", "--hard", new)
+        write(new)
+        os.makedirs(os.path.join(root, "https:", "github.com", "t", "dep"))
+        expect("a manifest URL that is also a local path fails", root, "also names a local path")
+        subprocess.run(["rm", "-rf", os.path.join(root, "https:")], check=True)
         g("reset", "-q", "--hard", new)
         write(new)
         g("config", "url./var/tmp/local/.insteadOf", "https://github.com/t/")
@@ -862,7 +905,8 @@ def selftest_cases():
             f.write("{")
         expect("an unreadable manifest is reported", root, "unreadable: cannot read lake-manifest.json")
         for desc, m in [("a null package list", {"packages": None}), ("a non-string packagesDir", {"packages": [], "packagesDir": 3}),
-                        ("a package with no name", {"packages": [{"rev": "x"}]})]:
+                        ("a package with no name", {"packages": [{"rev": "x", "inherited": False}]}),
+                        ("a package with no inherited field", {"packages": [{"name": "Dep", "rev": "x"}]})]:
             with open(os.path.join(root, "lake-manifest.json"), "w") as f:
                 json.dump(m, f)
             expect(f"a manifest with {desc} is reported", root, "unreadable: cannot read lake-manifest.json")
