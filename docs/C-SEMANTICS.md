@@ -5621,7 +5621,9 @@ meets.
   (`Linked.funAliasDef`, `alias_gone_decls_refused`). The symbol is then no symbol of the
   program, and has no block. An undefined weak *thread-local* reference is
   refused: an external thread-local declaration of a symbol that the link
-  refers to (as its external identifier: a typed initialiser's `&w` of
+  refers to in what GCC emits (`Linked.liveExtRef`: a reference in an
+  inline-only body using the pack that no call uses does not count,
+  `pack_tls_not_live`; as its external identifier: a typed initialiser's `&w` of
   a unit's own `static int w` does not count, `Linked.typedRefExt`,
   `static_typed_ref_not_ext`), in any unit, since resolution removes the symbol with all
   its declarations (6.7.1p3: they must agree on `_Thread_local`;
@@ -5692,6 +5694,21 @@ another definition, which is then an ordinary declaration):
 * in every unit that declares the alias with external linkage, a target
   that is external there too or not declared there. Otherwise the
   renamed reference would bind to that unit's own `static t`.
+
+A unit that names both an object alias and its target, or two object
+aliases of one target, must itself declare each alias it names with the
+attribute (`ResolveOK.aliasSeen`, `Linked.aliasSeen`;
+`alias_unseen_refused`). GCC documents such a unit as undefined: "in the
+absence of the attribute GCC assumes that distinct declarations with
+external linkage denote distinct objects. Using both the alias and the
+alias target to access the same object is undefined in a translation
+unit without a declaration of the alias with the attribute". GCC 11 at
+`-O2` (`-no-pie`) returns 3 for `a = 3; t = 2; return a;` in such a
+unit, while resolution makes `a` and `t` one object. Only the names the
+unit refers to in what GCC emits count (`liveUsedSyms`,
+`liveTypedRefs`). The function attribute has no such clause, and GCC 11
+at `-O2` compares `&f == &g` of a function alias at run time, so
+functions are not checked.
 
 A kept function alias that some unit declares `_Noreturn` must have a
 target that its unit declares `_Noreturn` too (`ResolveOK.aliasNoreturn`,
@@ -6251,6 +6268,7 @@ and so no semantics. Each refusal has a test in `SemTestsLinkAttrs.lean`:
 | an alias meeting another strong definition of its symbol | `AliasOK` | `alias_dup_refused` |
 | an alias with a section of its own | `AliasOK` | `alias_section_refused` |
 | an alias named `main` that resolution keeps (a dropped weak one is not refused) | `AliasOK` | `alias_main_refused` |
+| a unit that names an object alias and its target (or two aliases of one target) without declaring the alias with the attribute (GCC: "Using both the alias and the alias target to access the same object is undefined in a translation unit without a declaration of the alias with the attribute") | `aliasSeen` | `alias_unseen_refused` |
 | an alias whose target is internal in another unit declaring the alias | `AliasOK` | `alias_static_clash_refused` |
 | a modifiable object in `.data.rel.ro` | `objSection` (`sectionOK`) | `section_names` |
 | an external reference to `__start_S` or `__stop_S` for a section `S` of the units named by C identifier characters, which neither a unit nor the environment defines | `noBounds` (`boundSyms`, `boundRef`, `boundsFree`) | `section_bounds_refused`, `typed_bounds_refused`, `pack_bounds_not_live` |

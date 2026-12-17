@@ -851,6 +851,12 @@ def Linked.usedExt (L : Linked) (s : String) : Bool :=
 def Linked.typedRefExt (L : Linked) (s : String) : Bool :=
   L.units.any fun Q => (liveTypedRefs Q).contains s && declLinkage Q s == some .external
 
+/-- The link refers to the external symbol `s` in what GCC emits: a
+unit's body (`usedExt`, not an inline-only body no call may use) or
+typed initialiser (`typedRefExt`). -/
+def Linked.liveExtRef (L : Linked) (s : String) : Bool :=
+  L.usedExt s || L.typedRefExt s
+
 /-- The unit `P` defines `t`, other than inline-only, as a function
 (`fn`) or as an object: GCC refuses, unit by unit, an alias whose target
 it does not define or is of the other kind. -/
@@ -871,6 +877,25 @@ def declAttrs (P : Program) (s : String) : Option SymbolAttrs :=
   match P.globals.toList.find? (·.symbol == s) with
   | some g => some g.attrs
   | none => (P.functions.toList.find? (·.symbol == s)).map (·.attrs)
+
+/-- Unit `P` names two external objects that resolution makes one
+object (an alias and its target, or two aliases of one target) only if
+it declares each alias it names with the `alias` attribute. GCC's
+documentation of the variable attribute: "in the absence of the
+attribute GCC assumes that distinct declarations with external linkage
+denote distinct objects. Using both the alias and the alias target to
+access the same object is undefined in a translation unit without a
+declaration of the alias with the attribute." (GCC 11 at `-O2` returns 3
+for `a = 3; t = 2; return a;`.) The function attribute has no such
+clause, and GCC 11 at `-O2` compares `&f == &g` at run time, so names
+the unit declares as functions are not checked. -/
+def Linked.aliasSeen (LE : LinkEnv) (L : Linked) (P : Program) : Bool :=
+  -- Every object: a name lookup among the unit's declarations, as `declLinkage`; the
+  -- references are already the live ones, and an external name is never a dead static.
+  let refs := (liveUsedSyms P ++ liveTypedRefs P).filter fun s =>
+    declLinkage P s == some .external && P.globals.toList.any (·.symbol == s)
+  refs.all fun s => (L.aliasOf? LE s).isNone || (declAttrs P s).any (·.aliasOf.isSome) ||
+    !(refs.any fun s' => s' != s && (L.aliasOf? LE s').getD s' == (L.aliasOf? LE s).getD s)
 
 /-- Unit `P` (index `u`) defines the external symbol `t`, other than by
 an alias and not as a dropped weak definition: an alias may target it. -/
@@ -1120,8 +1145,9 @@ structure Linked.ResolveOK (LE : LinkEnv) (L : Linked) (ch : LinkChoice) : Prop 
   unit does not use, so another unit's default-visibility reference may
   bind to a shared library's definition. -/
   visDef : ∀ (u : Nat) P, L.units[u]? = some P → L.visOK u P = true
-  /-- An external thread-local symbol that the link refers to (in any
-  unit, as its external identifier, `Linked.typedRefExt`: its other
+  /-- An external thread-local symbol that the link refers to in what
+  GCC emits (in any unit, as its external identifier, `Linked.liveExtRef`:
+  not in an inline-only body no call may use; its other
   declarations, used or not, are removed with it) is
   not null (`Linked.nullSym`): `&t` designates the evaluating thread's
   instance of `t` (C11 6.2.4p4, `Linked.resolveIn`), never a null
@@ -1131,7 +1157,7 @@ structure Linked.ResolveOK (LE : LinkEnv) (L : Linked) (ch : LinkChoice) : Prop 
   nullTls : ∀ P ∈ L.units,
     -- Every object: only external ones, which a dead static is not.
     ∀ g ∈ P.globals.toList, g.threadLocal = true → g.linkage = .external →
-    (⟨none, g.symbol⟩ ∈ L.syms ∨ L.typedRefExt g.symbol = true) → L.nullSym LE g.symbol = false
+    L.liveExtRef g.symbol = true → L.nullSym LE g.symbol = false
   /-- An alias's target is not the symbol of a string literal of any
   unit (`.str.0` as an assembler name): resolution renames the alias's
   declarations in every unit to the target, and a unit's relocation to
@@ -1325,6 +1351,9 @@ structure Linked.ResolveOK (LE : LinkEnv) (L : Linked) (ch : LinkChoice) : Prop 
   before `InitExprsOK` sees it (**model restriction**: GCC links both). -/
   deadInit : ∀ P ∈ L.units, ∀ g ∈ P.globals.toList, deadStatic P g = true → ∀ i, g.init = some i →
     ∀ e ∈ staticScalars i.typed, litInit e = true
+  /-- A unit naming an object alias and its target declares the alias
+  with the attribute (`Linked.aliasSeen`). -/
+  aliasSeen : ∀ P ∈ L.units, L.aliasSeen LE P = true
 
 /-- **Symbol resolution**: `L'` is a resolution of `L` in the link
 environment `LE`, for some choice of the inline-only definitions' uses
@@ -1554,6 +1583,24 @@ theorem resolveOK_plain {L : Linked} (h : L.plain = true) : Linked.ResolveOK Lin
     simp only [deadStatic, packDead, List.any_eq_true, Bool.and_eq_true] at hd
     obtain ⟨f, hf', ⟨hi, _⟩, _⟩ := hd
     exact (hf P hP f hf').2 (by revert hi; cases f.definition <;> decide)
+  · intro P _
+    have hao : ∀ s, L.aliasOf? LinkEnv.plain s = none := by
+      intro s
+      simp only [Linked.aliasOf?, List.findSome?_eq_none_iff]
+      rintro ⟨P, u⟩ hm
+      have hP : P ∈ L.units := List.mem_of_getElem? (List.mem_zipIdx_iff_getElem?.1 hm)
+      have g1 : (P.globals.toList.findSome? fun g =>
+          if g.linkage == .external && g.symbol == s && !L.dropped LinkEnv.plain u s g.linkage g.attrs then
+            g.attrs.aliasOf
+          else none) = none :=
+        List.findSome?_eq_none_iff.2 fun g hg' => by simp [hga P hP g hg']
+      have f1 : (P.functions.toList.findSome? fun f =>
+          if f.linkage == .external && f.symbol == s && !L.dropped LinkEnv.plain u s f.linkage f.attrs then
+            f.attrs.aliasOf
+          else none) = none :=
+        List.findSome?_eq_none_iff.2 fun f hf' => by simp [hfa P hP f hf']
+      simp only [g1, f1]; rfl
+    simp [Linked.aliasSeen, hao]
 
 /-- **Units without attributes resolve to themselves**, and only to
 themselves, in the environment that overrides and leaves undefined

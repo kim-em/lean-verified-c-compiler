@@ -59,7 +59,7 @@ reject their mutations. The frontend-parsed tests are in
   `hidden_undefined_refused`, `hidden_static_ok`, `hidden_unused_ok`, `hidden_static_used_ok`, `pack_bounds_not_live`, `pack_static_dead`, `pack_static_resolves`, `pack_static_null_refused`, `dead_init_refused`, `dead_matrix_triggers`, `dead_matrix_resolves`, `main_alias_not_defined`, `section_dead_static`, `section_conflict_refused`,
   `typed_ref_undef_refused`, `typed_bounds_refused`, `section_uses_defs`,
   `alias_section_refused`, `inert_attrs_plain`, `live_decl_attrs_stripped`,
-  `typed_dropped_refused`, `main_overridden_no_closed_start`, `foreign_main_no_closed_start`, `weak_tls_refused`, `section_tls_refused`, `gone_tls_refused`,
+  `typed_dropped_refused`, `main_overridden_no_closed_start`, `foreign_main_no_closed_start`, `weak_tls_refused`, `section_tls_refused`, `gone_tls_refused`, `pack_tls_not_live`, `alias_unseen_refused`,
   `inline_env_decl_refused`, `weak_array_cast_null`, `env_bounds_refused`,
   `weak_knr_dropped_refused`, `weak_null_offset_refused`, `inline_env_weak_refused`,
   `noreturn_main_refused`, `weak_array_deref_addr_null`, `null_decls_refused`,
@@ -582,7 +582,7 @@ requirement, so `LAl'` is a resolution of it (`Linked.Resolves`). -/
 theorem alias_resolves : LAl.Resolves LinkEnv.plain LAl' := by
   refine ⟨noInl, ?_, rfl⟩
   refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
-    ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+    ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   all_goals first
     | decide
     | (unfold Linked.LdEnvOK; decide)
@@ -777,7 +777,7 @@ theorem null_tls_other_refused :
       (undefEnv "w") ch := by
   rintro ⟨ch, h⟩
   exact absurd (h.nullTls _ (List.mem_cons_of_mem _ List.mem_cons_self) _ List.mem_cons_self rfl rfl
-    (.inl (by decide))) (by decide)
+    (by decide)) (by decide)
 
 /-- `int (*p)(void) = f;` for an undefined weak function `f`: the decay
 is allowed in a typed initialiser (`nullInitOK`), as `&f` is. -/
@@ -819,7 +819,7 @@ theorem weak_tls_refused :
     ¬ ∃ ch, (LOf [unitOf #[{ xsDecl with type := intTy, symbol := "w", name := "w", threadLocal := true }]
       #[useW]]).ResolveOK (undefEnv "w") ch := by
   rintro ⟨ch, h⟩
-  exact absurd (h.nullTls _ List.mem_cons_self _ List.mem_cons_self rfl rfl (.inl (by decide))) (by decide)
+  exact absurd (h.nullTls _ List.mem_cons_self _ List.mem_cons_self rfl rfl (by decide)) (by decide)
 
 /-- An alias of a target with internal linkage is refused. -/
 theorem alias_internal_refused :
@@ -1224,7 +1224,7 @@ theorem mix_ok (ch : LinkChoice) (hch : ch = allInl ∨ ch = noInl) : LMix.Resol
   refine ⟨fun _ h => Bool.false_ne_true h.1, fun P hP g hg => (mix_glob (mix_unit hP) hg).elim,
     fun P hP g hg => (mix_glob (mix_unit hP) hg).elim, ?_, ?_, ?_, ?_, fun u P hP g hg => (mix_glob (mix_unit' hP) hg).elim,
     ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
-    ?_, ?_, ?_, ?_, ?_⟩
+    ?_, ?_, ?_, ?_, ?_, by decide⟩
   · intro P hP f hf _ n hn; rcases mix_fun (mix_unit hP) hf with rfl | rfl | rfl <;> cases hn
   · intro u P hP
     refine ⟨fun g hg => (mix_glob (mix_unit' hP) hg).elim, fun f hf _ _ => ?_⟩
@@ -1475,7 +1475,7 @@ theorem typed_kept_inline_resolves :
     LTypedSq.Resolves LinkEnv.plain (LTypedSq.resolveWith LinkEnv.plain allInl) := by
   refine ⟨by decide, by decide, by decide, allInl, ?_, rfl⟩
   refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
-    ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+    ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   all_goals first
     | decide
     | (unfold Linked.LdEnvOK; decide)
@@ -1668,7 +1668,7 @@ theorem hidden_static_ok : LHidden.ResolveOK LinkEnv.plain noInl := by
     fun _ P hP => ⟨fun g h _ => by obtain rfl := hg hP h; decide, fun f h => (hf hP h).elim⟩, by unfold Linked.LdEnvOK; intros; rfl,
     fun _ P hP => ⟨fun g h _ => by obtain rfl := hg hP h; decide, fun f h => (hf hP h).elim⟩,
     fun u P hP g h _ hdr => by obtain rfl := hg (hu hP) h; simp [Linked.dropped, xHidden, gv] at hdr,
-    deadInit_of (by decide)⟩
+    deadInit_of (by decide), by decide⟩
   · intro P hP g h; obtain rfl := hg hP h; rfl
   · intro P hP g h _ _ n hn; obtain rfl := hg hP h; cases hn
   · intro P hP; obtain rfl := hidden_unit hP; decide
@@ -1782,7 +1782,7 @@ theorem noop_attrs_dropped :
       ((LNoop.resolveWith LinkEnv.plain noInl).objDefs ⟨none, "d"⟩).map (·.1) = [0] ∧
       ((LNoop.resolveWith LinkEnv.plain noInl).objDecls ⟨none, "d"⟩).all (fun d => decide (d.2.attrs = {})) := by
   refine ⟨⟨fun _ h => Bool.false_ne_true h.1, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
-    ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩,
+    ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, by decide⟩,
     by decide, by decide⟩
   · intro P hP g hg; obtain rfl := noop_unit hP; obtain rfl := noop_glob hg; rfl
   · intro P hP g hg _ _ n hn; obtain rfl := noop_unit hP; obtain rfl := noop_glob hg
@@ -2286,6 +2286,40 @@ theorem pack_bounds_not_live :
       (LOf [UPackBounds]).boundsFree LinkEnv.plain UPackBounds = true := by
   decide
 
+/-- An inline-only `sq(int n, ...)` using the pack whose body reads an
+undefined weak thread-local `w`. -/
+def sqPackTls : FunctionDecl :=
+  let b : FunctionBody :=
+    { params := #[param "n"], locals := #[], body := .ite (ex (.var (.global "w"))) packBody packBody }
+  { sqInl with type := varTy, body := some b }
+
+def LPackTls : Linked :=
+  LOf [unitOf #[{ wDecl with threadLocal := true }] #[sqPackTls, mainFd mainRet0]]
+
+/-- **A weak thread-local reference of an inline-only body no call uses
+is no reference** (`nullTls`, `Linked.liveExtRef`): GCC 11 emits nothing
+for the body, so the link needs no `w`, although `w` is a symbol of the
+units (`Linked.syms` counts every body). -/
+theorem pack_tls_not_live :
+    ⟨none, "w"⟩ ∈ LPackTls.syms ∧ LPackTls.nullSym (undefEnv "w") "w" = true ∧
+      LPackTls.liveExtRef "w" = false := by
+  decide
+
+/-- Unit 0 defines `t` and its alias `a`; unit 1 declares both without
+the attribute and reads both. -/
+def useAT : FunctionDecl :=
+  mainFd { mainRet0 with body := .ite (ex (.var (.global "a"))) (.expr (ex (.var (.global "t")))) (.expr (ex (.intConst 0))) }
+
+def LAlBoth : Linked := LOf [unitOf #[aAlias, tDef] #[], unitOf #[aDecl, gv "t" .external .declaration] #[useAT]]
+
+/-- **A unit naming an alias and its target without the attribute is
+refused** (`aliasSeen`): GCC assumes distinct declarations denote
+distinct objects there (GCC 11 at `-O2`, `-no-pie`, returns 3 for
+`a = 3; t = 2; return a;`), while resolution makes them one object. -/
+theorem alias_unseen_refused : ¬ ∃ ch, LAlBoth.ResolveOK LinkEnv.plain ch := by
+  rintro ⟨ch, h⟩
+  exact absurd (h.aliasSeen _ (List.mem_cons_of_mem _ List.mem_cons_self)) (by decide)
+
 /-- Unit A declares `w` hidden and does not use it; unit B uses `w`
 through a default-visibility declaration, and no unit defines it. -/
 def UHiddenUnused : Program :=
@@ -2353,7 +2387,7 @@ theorem pack_static_resolves :
     LPackStatic.Resolves LinkEnv.plain (LPackStatic.resolveWith LinkEnv.plain noInl) := by
   refine ⟨noInl, ?_, rfl⟩
   refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
-    ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+    ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   all_goals first
     | decide
     | (unfold Linked.LdEnvOK; decide)
@@ -2535,7 +2569,7 @@ no check sees the dead statics, which resolution drops. -/
 theorem dead_matrix_resolves : LDead.Resolves envWM (LDead.resolveWith envWM noInl) := by
   refine ⟨noInl, ?_, rfl⟩
   refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
-    ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+    ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   all_goals first
     | decide
     | (unfold Linked.LdEnvOK; decide)
@@ -2750,7 +2784,7 @@ theorem lp_unit' {u : Nat} {P : Program} (h : LP.units[u]? = some P) : P = unitO
 /-- `int *p = &w;` with `w` weak and undefined resolves. -/
 theorem weak_p_ok : LP.ResolveOK (undefEnv "w") noInl := by
   refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
-    ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+    ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   all_goals first
     | decide
     | (unfold Linked.LdEnvOK; decide)
