@@ -84,6 +84,7 @@ inductive GR (L : Linked) (a : Act) : RExpr → Prop
   /-- A sequenced operator's remaining operand; not a compound literal's
   store being evaluated (`Red.litPick`), whose literal has no rule here. -/
   | seqd {n ty fp r} : (∀ x st, n ≠ .compoundLit x st) → GR L a r → GR L a (.seqd n ty fp r)
+  | pend {st r} : GR L a r → GR L a (.pend st r)
 
 /-- A runtime expression that does not evaluate to a designator: not a
 designator, a variable, an indirection, a member access or a compound
@@ -98,6 +99,7 @@ def NotLv : RExpr → Prop
   | .op (.member _ _ _) _ _ => False
   | .src (.mk (.compoundLit _ _) _ _ _) => False
   | .op (.compoundLit _ _) _ _ => False
+  | .pend _ e => NotLv e
   | .seqd (.compoundLit _ _) _ _ _ => False
   | _ => True
 

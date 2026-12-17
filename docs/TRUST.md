@@ -178,7 +178,7 @@ itself, these packages and the toolchain (an allowlist of owners).
 `ImageCheck.lean`, `ImageUnits.lean`; *The linked-image check in the
 driver* below) is trusted executable code that the driver runs on the
 links of executables with C compiled by lean-cc that are in its scope
-(*Which links get the check*, below: not, for example, a PIE, and under
+(*Which links get the check*, below: not, for example, a static glibc, and under
 `-fvcc-require-image-check` the others are refused), not a definition
 the statements mention, so it is not in `VerifiedCCSpec`. It imports
 nothing from the compiler either. Trusted with it are the driver's
@@ -190,8 +190,10 @@ foreign functions and the file the check reads. An adapter that passed
 the check other units than those linked, or another file than the one
 published, would weaken the check without failing it.
 
-**Known weaknesses of the statements** (PR #96's second review; a
-follow-up issue). Both predate the specification library:
+**Known weakness of the statements** (PR #96's second review; a
+follow-up issue). It predates the specification library (a second,
+that totality asked only for an object and not that the objects link,
+is gone: *Totality's link conjunct*, below):
 - an `Object`'s `asm` (what the asm library prints and the driver
   assembles) and its model (`sections` and `defs`, what the target
   semantics and the theorems see) are stated to be the same code, data
@@ -257,10 +259,7 @@ follow-up issue). Both predate the specification library:
   general lowering of large frame offsets (`noAsMismatch`,
   `VerifiedCC/Proof/Emit/Tests.lean`), and the linked-image check would
   refuse such an image. Refusing them in `dirSize?`, with the proof that
-  emitted instructions are none of them, is queued as a follow-up PR;
-- the totality statement (`TotalStatement`, `Correctness.lean`) asks
-  only that the compiler returns an object, not that the object links:
-  a compiler whose objects never link would satisfy it.
+  emitted instructions are none of them, is queued as a follow-up PR.
 
 **Target genericity** (PLAN.md, milestone 13: AArch64 is "a back end,
 not a redesign"). The target-specific part of the specification is one
@@ -346,7 +345,9 @@ the same semantics.
 
 **Totality's domain.** `TotalStatement compile Accepted`
 (`VerifiedCCSpec/Correctness.lean`) says that `compile` succeeds on every
-unit satisfying `Accepted`, under a unit tag the asm library accepts. The
+unit satisfying `Accepted`, under a unit tag the asm library accepts, and
+that the objects of linked such units link (*Totality's link conjunct*,
+below). The
 proved form is `TotalIntakeStatement compileObj`, with
 `TotalIntakeStatement compile := TotalStatement compile (fun p => Intake p
 ∧ Bounds p ∧ Names p)`: the frontend intake, plus two decidable source predicates
@@ -364,6 +365,169 @@ reasons (`Compile/Lower.lean`, `sourceRejections`), through the intake's
 one decision `Compile.sourceCheck`, which the driver's `-fsyntax-only`
 calls too and which accepts exactly the units of
 `TotalIntakeStatement` (`Main.sourceCheck_ok_iff`).
+
+**Totality's link conjunct** (decision 53, item 2). `TotalStatement`'s
+second conjunct says that units each satisfying `Accepted`, with unit
+tags the asm library accepts (`Opts.TagOk`) and distinct from each
+other, that link as C units (`C.Linked.WF`), compile together
+(`units.mapM compile = .ok objs`) to objects that the model's linker
+links (`Link.link (placedComps objs bases ++ foreign) envRet = .ok L`)
+with any foreign components fit for them (`ForeignFor units foreign
+envRet`), at any placement apart from them (`Placed objs bases
+foreign`), and that the link exports exactly the functions of external
+linkage the units define (`∀ n, n ∈ L.exported ↔ n ∈ definedFuns
+units`; PR #234's fourth review, the coordinator's ruling (B)): a
+compiler that marked its functions as objects would still link, but
+export none; and that the objects define every name the units define,
+strongly and with its kind (a function definition exactly for
+`definedFuns`; PR #234's sixth review), so a compiler that dropped an
+unreferenced `int counter;` fails it. Its premises are statement text, trusted the way `Accepted`
+is: a stronger premise makes the conjunct weaker. `ForeignFor` is stated
+of the source units and of the link model, never of the compiled
+objects, so that no compiler can make it unsatisfiable by its choice of
+labels. `Placed` reads the compiled objects' sections (their number and
+sizes), and the theorem does not say that a placement exists (*Known
+weakness of the link conjunct*, below). The conjunct is about the
+model's resolution by name: it asks of a foreign definition its name,
+binding, a function's arity and a writable object's section, not a type
+compatible with the units' declarations (C17 6.2.7p2; a foreign data
+symbol `f` satisfies a unit's call of `int f(void)` here). No model
+input carries a foreign definition's C type: the refinement theorem's
+boundary (`Open.Iface`) models the ABI slots and object layout of the
+units' own declarations, not C17 compatibility (`int f(int *)` and
+`int f(float *)` have the same slots). And the symbols it asks
+foreign definitions of are those the frontend's elaborated program uses
+(`C.usedSyms`): an operand that constant folding drops (`b` in
+`1 ? &a : &b`) asks none, though C17 6.9p5 asks the program for one.
+Both make the conjunct stronger, not weaker. The same folding hides an
+internal reference from the units' own linking check: for `static int
+missing(void); int x = 1 ? 0 : missing();` the flattened initializer
+does not mention `missing`, so `C.Linked.WF.localDef` does not ask its
+definition, though C17 6.9p3 does (a constraint, which GCC diagnoses in
+pedantic C17): such a unit is inside the totality domain. The units' own linking
+conditions, a premise, are the model's well-formedness check
+(`C.Linked.WF`), not a complete C17 link check. It compares the
+declarations of a name only among the symbols the units define or use
+(`Linked.syms`), so `extern int x;` in one unit and `extern long x;` in
+another, with `x` unused, pass, though C17 6.2.2p2 and 6.2.7p2 ask
+compatible types. And it compares alignments by divisibility
+(`Linked.WF.alignDef`), not the specifiers C17 6.7.5p8 asks to be
+equivalent, so `_Alignas(16) int g[6] = {1};` with `extern
+_Alignas(4) int g[6];` in another unit passes the intake and the link
+check: inside the totality domain (docs/C-SEMANTICS.md, the note on
+alignment specifiers across units). The premises:
+- `Placed`: one base per object and per section, every two pieces of
+  the link (the objects' sections and the foreign pieces) apart and in
+  section order, all below `2 ^ 47` (`Link.Linked.wfErrors`' `layout`
+  and `tooHigh`). `Apart p q` reads `p` as the piece earlier in the
+  link's list, which the linker's stable sort places first at equal
+  bases, so it is exactly what the `layout` check asks. It does not ask
+  for aligned bases: `Link.link` does not check alignment (the driver's
+  `LinkCheck.alignErrors` does, and the refinement statement's
+  `LinkedFrom`, which asks every section's base to be a multiple of its
+  alignment).
+- `ForeignFor`, one field per check of `Link.link` on foreign code, each
+  named in its docstring: the foreign components are foreign; they
+  define every symbol of external linkage the units declare and use and
+  do not define (`foreignSyms`: `undefinedRef`); at most one strong
+  definition per name, and only weak ones of a name the units define
+  (`multiplyDefined`); every definition names a label of its component
+  (`defNotLabel`); distinct surviving labels (`keptLabels`: those the
+  foreign components' own resolution keeps, `Link.erase`, that are no
+  name the units define), none in the compiler's namespace
+  (`Reserved`), and a foreign label that is a name the units define
+  only as the label of a (weak) definition, which the units' definitions
+  preempt (`duplicateLabel`); the environment's return label, no name
+  the units define, a surviving label of a foreign `.text` piece
+  (`envRet`); opaque pieces of labels and `Link.blank` bytes only
+  (`notOpaque`, and so `content` and `modifier`); surviving labels of
+  objects the units may modify (`writableNames`) in `.data` or `.bss`
+  (`readOnlyObject`); and two of the link model's own checks, `arity` (a
+  foreign function that wins resolution takes at most six arguments) and
+  `noArity` (one that wins resolution of a name the units refer to gives
+  its arity), which go with the boundary's comparison through `AbiMatch`
+  (decision 50, abi-match PR C). Three fields are stricter than their
+  checks: `labelsApart` keeps every surviving foreign label out of the
+  whole namespace (`Reserved`), where the check refuses only an actual
+  duplicate (a foreign `.Lvunused` that no unit emits links), so the
+  namespace stays the compiler's whatever it emits; `opaqueDirs` asks labels of size zero (the check takes any
+  size; a restriction of the representation, `Link.opaquePiece`, that
+  the proof relies on), and `writable` asks `.data` or `.bss` of a
+  writable foreign object's section, where the check asks only that
+  its extent not overlap the `.rodata` hull (so it takes, say, such an
+  object in `.text` before the hull, and skips the check in a link
+  with no `.rodata`). And `defines` and `hasArity` read the source's
+  uses (`foreignSyms`), not the objects' references, which the checks
+  read: for `extern void g(void); int f(void) { return 0; g(); }` the
+  object refers to no `g`, and the model links without one, but
+  `defines` asks a definition of `g` (and `hasArity` its arity, if it is
+  a function). The fields that read resolution read
+  the foreign components' own (`Link.winner`, `Link.erase` on `foreign`
+  alone): the units' definitions are strong, so on every name the units
+  do not define the link resolves as the foreign components alone do
+  (`LinkOk.winner_foreign`). A weak foreign definition that another
+  foreign definition preempts thus asks nothing.
+- `Reserved units l`: `l` starts with `.Lv`, with one of
+  `__vcc_text.Lv`, `__vcc_rodata.Lv`, `__vcc_data.Lv`, `__vcc_bss.Lv`,
+  or with a unit's tag and a dot. No C identifier is in it, since
+  each of its labels holds a dot (C17 7.1.3's reservation of the double
+  underscore would not by itself keep `__vcc_…` from having external
+  linkage), but avoiding it is a requirement on the foreign
+  components, not a consequence of C17: `.L` is only the GNU
+  assembler's local-label convention (`as -L` keeps such labels, and
+  `.globl` can export one), and another compiler's
+  local symbols (GCC's `u1.0` for a block-scope `static int u1`) may
+  fall in it, and the components must leave them out. The rest of `__vcc_` is not
+  reserved, so the driver's own startup code may define
+  `__vcc_env_ret`: this refines the coordinator's ruling, which
+  reserved all of `__vcc_` (PR #234's first review). `Main.Links.Setting.label_in` proves that every
+  label the compiled units emit is `Reserved` or a name the units
+  define.
+
+`Main/Links.lean` proves the conjunct from the first one
+(`Links.total_of_compiles`): the compiled units satisfy what
+`Main/LinkOk.lean`'s `link_ok`, the combinatorics of `Link.link`'s
+checks, asks of our components (`Links.Setting.oursOk`). What it leaves
+out: the conjunct is about the model's linker, not the system linker
+(`ld`) or the loader, which stay trusted as before; it asks nothing of
+the foreign components' code beyond the link model's checks (their
+behaviour is the environment's, `C.EnvSpec`); and units with two equal
+tags, or that do not link as C units, are outside it.
+
+**Known weakness of the link conjunct** (PR #234's first review).
+`Placed` is a premise about the compiled objects' own sections: their
+number per object (one base each) and their sizes (every piece ends at
+or below `2 ^ 47`). A compiler whose objects had sections too large to
+place below `2 ^ 47` would satisfy the conjunct vacuously. The units'
+own limits (`Frontend.Bounds`: objects below `2 ^ 62` bytes) do not
+bound the sections below `2 ^ 47`, so the statement has no placement
+independent of the compiler to offer instead: a unit with an object
+larger than the address space links at no placement, whatever the
+compiler. The conjunct says the objects link at every placement that
+fits them; that the compiler's sections are no larger than the units'
+code and data need is not stated. Nor does the conjunct say that the
+linked image is usable: `Link.link` accepts an object whose functions
+are all opaque bytes, and still exports them, though such an image
+fails the refinement theorem's boundary (`Open.Boundary.entryFetch`:
+every exported label at a fetchable instruction). That the compiled
+units' entries are fetchable is established by neither theorem: Theorem
+1 does not state it, and the refinement theorem assumes it of the
+source's entries (`Iface.entries`), through `Open.LinkLoaded`'s
+`boundary.entryFetch`, so a Theorem 1 link of opaque bodies may fail
+Theorem 2's premises (the coordinator's ruling on PR #234's third and
+fourth reviews leaves it out of Theorem 1). Nor does it say that each
+object the units define has storage of its source size in our pieces:
+`Link.link` accepts, for `int counter;`, a `.bss` label with no bytes.
+Nor is it a premise of the refinement theorem: `ImageMem` compares a
+source block's bytes with the loaded image only for the environment's
+blocks, and `Open.LinkLoaded` checks the loader's state against the
+pieces there are. That each object our units define has a source-sized
+extent in our pieces, holding its contents, is an outstanding
+obligation that no statement asks yet: issue #255 (PR #234's fifth and
+sixth reviews; findings about other extents or contents of the
+compiled image go there). What Theorem 1 does say is that the objects
+define every name the units define, strongly and with its kind, so the
+link resolves each to our definition.
 
 **The floats slice's flag** (floats PR 3b-1). The intake's checks take
 a flag: `Slice.checkAt (floats : Bool)` and `Typed.checkAt (floats :
@@ -904,6 +1068,33 @@ its boundary assumes of the other code in the process:
   table is carried by the model link only; the linked-image check does
   not check it (the compiler lists no access until volatile part (c)).
   Automatic volatile objects have no range (*Known gaps* there).
+- **Distinct foreign definitions** (`C.LinkEnv`,
+  `VerifiedCCSpec/C/LinkAttrs.lean`, and the semantics without
+  attributes, which gives each symbol the environment defines its own
+  block): the environment's definitions of distinct external symbols the
+  units refer to are distinct objects and functions. A foreign component
+  that defines two of them at one address (an alias in a foreign unit,
+  glibc's `environ` and `__environ`, or a foreign strong alias of `v`
+  overriding a weak `w` of the units) makes `&w == &v` true in the
+  executable and false in the semantics. For objects of a nonzero
+  declared size the linked-image check enforces it among the objects of
+  its interface: `Open.declsFit` (`LinkLoaded.declsFit`) puts the objects
+  of `Iface.objs` at disjoint addresses. That interface is built from the
+  units (`Open.objsOf` leaves out every symbol a unit defines), so it
+  does not see the case above, a foreign definition overriding a weak
+  `w` that a unit defines: a check of an image of units with attributes
+  must build the interface from the resolved units
+  (`Linked.Resolves`), where `w` is the environment's, before it can
+  rely on this. No such check exists yet. The compiler's intake refuses
+  an attributed definition (it skips only declarations its unit does not
+  refer to, docs/C-SEMANTICS.md), so a unit-defined weak `w` never
+  reaches the compiler, and no compiled program reaches this. For
+  functions it does not yet (`declsFit` asks only that a
+  declared foreign function lie in foreign `.text`), so **a program that
+  compares the addresses of two foreign functions that are one function
+  gets no guarantee about the result**; a queued trusted-target
+  follow-up adds function distinctness to `declsFit`, with a reject test
+  of the image check.
 - **Volatile objects** (milestone 4, `C.VolStep`; docs/C-SEMANTICS.md,
   *Volatile accesses*): every volatile access is an event, and a
   volatile read returns the object's bytes in the modelled memory: the
@@ -1479,11 +1670,11 @@ at its link addresses, together with the reader's PIE rules
 **Which links get the check** (a summary of the rest of this section):
 every link of an executable that includes C units compiled by lean-cc,
 compiled in the same invocation or recompiled from the unit records in
-its inputs: freestanding (`-nostdlib`) or with the host C library,
-non-PIE, eager binding. A partial link (`-r`) makes an object, not an
-executable, and is checked when it is linked into one. Not checked, and
-said so on standard error, never silently: a PIE (`-pie`), a static
-glibc (`-static`), lazy binding (`-z lazy`); a final link with no C
+its inputs: freestanding (`-nostdlib`) or with the host C library, a PIE
+or not (the host gcc's default, or `-pie`/`-no-pie`), eager binding. A partial link (`-r`)
+makes an object, not an executable, and is checked when it is linked
+into one. Not checked, and said so on standard error, never silently: a
+static glibc (`-static`), lazy binding (`-z lazy`); a final link with no C
 compiled in the invocation and no record in its inputs; a link that
 includes none of the recorded units, or units with no code or data.
 `-fvcc-require-image-check` refuses each of these (before the link
@@ -1501,11 +1692,14 @@ interface, `CUnit.ifaceOfTagged`): a **freestanding link** (`-nostdlib`),
 which the driver links static and non-PIE with its own startup code
 (`Driver.startupAsm`: `_start` calls `main`, whose return site is
 `__vcc_env_ret`, and exits with its result), and a **link with the host
-C library** (the default), which the driver links non-PIE against the
-shared C library with eager binding and the relocations kept
-(`Driver.hostLinkArgs` = `CheckImage.dynLinkFlags`: `-no-pie -Wl,-z,now
--Wl,--emit-relocs`; the environment's return label is then `_start`,
-`CheckImage.envRetFor`; *The dynamic loader* above).
+C library** (the default), which the driver links against the shared C
+library with eager binding and the relocations kept, a PIE or not as
+gcc links by default or as the user's `-pie` or `-no-pie` asks
+(`Driver.hostLinkArgs`: `CheckImage.dynLinkFlags`, `-Wl,-z,now
+-Wl,--emit-relocs`, and no `-pie` or `-no-pie` of the driver's; the
+check reads the kind from the image's ELF type, either checked; the environment's
+return label is then `_start`, `CheckImage.envRetFor`; *The dynamic
+loader* and *Position-independent executables* above).
 
 The check is on the delivery path in time, too (PR 21's fourth review):
 the driver links to a staging path in a private directory (mode 0700)
@@ -1568,24 +1762,26 @@ auxiliary linker output may alias it, and a link to `/dev/null` is
 checked in a private file and discarded (PR 21's fifth review).
 
 The deviation is limited to the links the user explicitly asks to be
-outside the check's scope (`Driver.uncheckedReason`): a **PIE** (the
-user's `-pie`), a **static glibc** (`-static`: IFUNC, TLS and IRELATIVE
-relocations, which the reader refuses) and **lazy binding** (the user's
-`-z lazy`, as `-Wl,-z,lazy` or `-Xlinker -z -Xlinker lazy`), each
-decided on the effective options of the link the driver runs, in link
-order (`Driver.effectivePie`, `Driver.effectiveLazy`): the last of `-pie`
-and `-no-pie` wins, and the last of the linker's `-z lazy` and `-z now`
+outside the check's scope (`Driver.uncheckedReason`): a **static
+glibc** (`-static`: IFUNC, TLS and IRELATIVE relocations, which the
+reader refuses) and **lazy binding** (the user's `-z lazy`, as
+`-Wl,-z,lazy` or `-Xlinker -z -Xlinker lazy`), each decided on the
+effective options of the link the driver runs, in link order
+(`Driver.effectiveLazy`): the last of the linker's `-z lazy` and `-z now`
 (GCC passes the driver's own `-z KEYWORD` before every `-Wl,` word, so
 the driver's `-Wl,-z,now` overrides a `-z lazy`, and the image is eager
 and checked); `-static` has no negation in GCC. For those the check is **not run**; the driver says so on standard
 error (`Driver.uncheckedNote`), never silently, and
-`-fvcc-require-image-check` refuses such a link before anything runs.
+`-fvcc-require-image-check` refuses such a link before any step of the
+build runs (under the compile default, after the code-model probes,
+which write no output of the build, only private dependency files in
+the driver's scratch directory; docs/DRIVER.md).
 (Were one of them missed, the check itself refuses the image: lazy
 binding and a static glibc's relocations are reader errors, so the
-build fails, it does not pass unchecked. A PIE is not: the reader and
-the check accept a supported PIE, and `lean-cc --check-image` checks one
-by hand; only the driver's own post-link check still skips an explicit
-`-pie` link, until the driver PR.)
+build fails, it does not pass unchecked. A PIE is not missed: the
+reader and the check accept a supported PIE, and the driver's post-link
+check reads one, from an explicit `-pie` or the host's default, before
+it publishes the image.)
 
 Objects compiled by `lean-cc -c` (or a partial link `lean-cc -r`, an
 archive of them, assembly made by `lean-cc -S`) and linked in a later

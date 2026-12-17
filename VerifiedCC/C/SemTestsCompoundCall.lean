@@ -228,8 +228,11 @@ read of `x` (C17 6.5p2): undefined. A call in the right operand exempts
 only the accesses it settled. -/
 theorem write_after_call_ub (m m' : Mem) (r' : RExpr) :
     ¬ Red ctxA (compR 4 [⟨true, 0, 4, 4, true, true, false⟩, ⟨true, 0, 0, 4, true, false, false⟩]) m r' m' := by
-  intro h
+  refine VerifiedCC.C.noStep_of_imm (by simp [RExpr.done]) (by simp) (fun r' m' h hnp => ?_) _ _
   cases h with
+  | defer => exact hnp _ _ rfl
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+  | compoundRead _ _ _ hd => simp [RExpr.done] at hd
   | compound _ hacc hnc hl =>
     have : accessOf ctxA.L.target (ex (.var (.local "x"))).ty = some (.int 4 true, 4) := rfl
     rw [this] at hacc; cases hacc
@@ -245,8 +248,11 @@ unsequenced with the read of `x` (C17 6.5p2): undefined. The exemption
 is of the accesses the call settled, not of their object. -/
 theorem same_object_write_after_call_ub (m m' : Mem) (r' : RExpr) :
     ¬ Red ctxA (compR 4 [⟨true, 0, 0, 4, true, true, false⟩, ⟨true, 0, 0, 4, true, false, false⟩]) m r' m' := by
-  intro h
+  refine VerifiedCC.C.noStep_of_imm (by simp [RExpr.done]) (by simp) (fun r' m' h hnp => ?_) _ _
   cases h with
+  | defer => exact hnp _ _ rfl
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+  | compoundRead _ _ _ hd => simp [RExpr.done] at hd
   | compound _ hacc hnc hl =>
     have : accessOf ctxA.L.target (ex (.var (.local "x"))).ty = some (.int 4 true, 4) := rfl
     rw [this] at hacc; cases hacc
@@ -368,8 +374,11 @@ theorem two_commas_before_call_compound_ok (E : EnvSpec) (m : Mem) :
 /-- The read of `x` against a write the right operand settled only by a
 sequence point: no step (C17 6.5p2). -/
 theorem compound_seq_write_ub (y : Int) (m' : Mem) (r' : RExpr) : ¬ Red ctxA (compR y wrFpSeq) (memI 3) r' m' := by
-  intro h
+  refine VerifiedCC.C.noStep_of_imm (by simp [RExpr.done]) (by simp) (fun r' m' h hnp => ?_) _ _
   cases h with
+  | defer => exact hnp _ _ rfl
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+  | compoundRead _ _ _ hd => simp [RExpr.done] at hd
   | compound _ hacc hnc hl =>
     have : accessOf ctxA.L.target (ex (.var (.local "x"))).ty = some (.int 4 true, 4) := rfl
     rw [this] at hacc; cases hacc
@@ -388,8 +397,12 @@ theorem sibling_before_call_ub (E : EnvSpec) (m' : Mem) (r' : RExpr) :
     Step L2 E log (retTo 4 (.op plusNode intTy [.val (.int 3) wrFp, .hole []]) (memI 3)) none
       (.expr (compE (.op plusNode intTy [.val (.int 3) wrFp, .val (.int 4) []])) .discard .stop actA [] (memI 3)) ∧
     ¬ Red ctxA (compR 7 wrFp) (memI 3) r' m' := by
-  refine ⟨.retInternal (by simp [Passable, Val.Indet]) (.kid (i := 1) rfl (.kid (i := 1) rfl .here)), fun h => ?_⟩
+  refine ⟨.retInternal (by simp [Passable, Val.Indet]) (.kid (i := 1) rfl (.kid (i := 1) rfl .here)),
+    VerifiedCC.C.noStep_of_imm (by simp [RExpr.done]) (by simp) (fun r' m' h hnp => ?_) _ _⟩
   cases h with
+  | defer => exact hnp _ _ rfl
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+  | compoundRead _ _ _ hd => simp [RExpr.done] at hd
   | compound _ hacc hnc hl =>
     have : accessOf ctxA.L.target (ex (.var (.local "x"))).ty = some (.int 4 true, 4) := rfl
     rw [this] at hacc; cases hacc
@@ -450,6 +463,7 @@ theorem plug_touched_le {e n ty kids r' e'} (h : Plug e (.op n ty kids) r' e') :
   | here => subst hr; simp [RExpr.touched]
   | kid hk _ ih => have := touched_get_le _ _ _ hk; have := ih hr; simp [RExpr.touched]; omega
   | seqd _ ih => have := ih hr; simp [RExpr.touched]; omega
+  | pend _ ih => have := ih hr; simp [RExpr.touched]; omega
 
 /-- An expression that has made at most one access has no unsequenced
 conflict. -/
@@ -722,7 +736,11 @@ theorem popcount_after_seq_no_unmarked_step (E : EnvSpec) (m' : Mem) :
   | exprStep _ hp hr =>
     obtain ⟨e₁, hp₁⟩ := hp.plug
     rcases popSeqE_pos hp₁ with rfl | rfl | rfl | rfl | rfl
-    · cases hr
+    · cases hr with
+      | defer _ _ hi => cases hi
+      | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+      | compoundRead _ _ _ _ hcf =>
+        simp [RExpr.earlyOk, earlyOkList, liftThrough, liftSeqd, popNode] at hcf
     · cases hr
     · cases hr
     · unfold PlugRed at hp
@@ -778,6 +796,7 @@ theorem builtin_call_compound_ok (m m' : Mem) (r : RExpr) :
       ∃ fp m', Red ctxA (compR 3 wrFpCall) (memI 7) (.val (.int 10) fp) m' ∧ HoldsI m' 10 := by
   refine ⟨fun h => ?_, ?_⟩
   · cases h with
+    | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
     | builtin hb => rw [show bitBuiltin (.popcount 32) 7 = some 3 by decide] at hb; cases hb; rfl
   · compoundStep 7 10
 
@@ -788,8 +807,11 @@ increment in the argument, which the call orders only before its body
 increment. -/
 theorem lhs_read_call_write_ub (m m' : Mem) (r' : RExpr) :
     ¬ Red ctxA (.op compNode intTy [.loc (.blk 0 4) [⟨false, 0, 0, 4, false, false, false⟩], .val (.int 5) incFpCall]) m r' m' := by
-  intro h
+  refine VerifiedCC.C.noStep_of_imm (by simp [RExpr.done]) (by simp) (fun r' m' h hnp => ?_) _ _
   cases h with
+  | defer => exact hnp _ _ rfl
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+  | compoundRead _ _ _ hd => simp [RExpr.done] at hd
   | compound _ _ hnc => exact hnc.1 0 1 _ _ (by decide) rfl rfl (by unfold Conflict Touch.Same; decide)
   | fcompound _ _ _ _ _ _ ha => cases ha
 
@@ -810,8 +832,11 @@ a call steps (`ptr_call_compound_ok`). -/
 theorem ptr_comma_compound_ub (r' : RExpr) (m' : Mem) :
     ¬ Red ctxA (.op ptrCompNode ptrTy [.loc (.blk 0 0) [], .val (.int 1) [⟨true, 0, 0, 8, true, false, false⟩]]) ptrMem
       r' m' := by
-  intro h
+  refine VerifiedCC.C.noStep_of_imm (by simp [RExpr.done]) (by simp) (fun r' m' h hnp => ?_) _ _
   cases h with
+  | defer => exact hnp _ _ rfl
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+  | compoundRead _ _ _ hd => simp [RExpr.done] at hd
   | ptrCompound _ _ hnc hl =>
     cases hl with
     | mk hr _ _ =>

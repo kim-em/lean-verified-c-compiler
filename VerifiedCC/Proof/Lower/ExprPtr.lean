@@ -59,6 +59,7 @@ theorem step_ptrToInt_stuck {cf fe : Bool} {e : Ast.Expr} {ty : QualType} {k : C
     by_cases hr : ∃ r' m'', C.Red ⟨L, a⟩ (.op (.conv .pointerToInt e cf fe) ty [.val x fp]) m r' m''
     · obtain ⟨r', m'', hr⟩ := hr
       cases hr with
+      | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
       | conv hc =>
         cases hc with
         | @ptrToInt _ _ k₃ pv m₃ ad hd hl hpi _ =>
@@ -98,6 +99,7 @@ theorem step_ptrDiff {x y : Ast.Expr} {sz : Nat} {ty : QualType} {ka kb : C.RExp
       rintro ⟨r', m'', hr⟩
       cases hr with
       | vmStride hk => simp [C.vmStride] at hk
+      | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
       | ptrDiff hnc' => exact hnc hnc'
 
 /-- Pointer difference with no lowered step: C's redex has none either. -/
@@ -111,6 +113,7 @@ theorem step_ptrDiff_stuck {x y : Ast.Expr} {sz : Nat} {ty : QualType} {ka kb : 
   rintro ⟨r', m'', hr⟩
   cases hr with
   | vmStride hk => simp [C.vmStride] at hk
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | ptrDiff _ he hsz hmod hty' hin =>
     rw [hty] at hty'; cases hty'
     exact h ⟨_, _, .ptrDiff hx.1 hy.1 he hsz hmod ((inRange_offset hs _).1 hin)⟩

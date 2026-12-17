@@ -268,6 +268,7 @@ theorem fneg_zero (X : Ctx) (hX : X.L.target = T) (e : Ast.Expr) (m m' : Mem) (r
   have e₂ : arithFltOf X.L.target .double = some .f64 := by rw [hX]; rfl
   refine ⟨.fneg e₁ (by decide +kernel), .fneg e₂ (by decide +kernel), fun h => ?_⟩
   cases h with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | fneg hk hn =>
     rw [e₂] at hk; cases hk
     have : fltNeg .f64 (.f64 zero64) = some (.f64 negZero64) := by decide +kernel
@@ -280,6 +281,7 @@ theorem fneg_mismatch (X : Ctx) (hX : X.L.target = T) (e : Ast.Expr) (m m' : Mem
   intro h
   have e₁ : arithFltOf X.L.target .float = some .f32 := by rw [hX]; rfl
   cases h with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | fneg hk hn =>
     rw [e₁] at hk; cases hk
     simp [fltNeg] at hn
@@ -343,6 +345,7 @@ theorem farith_conflict_ub (X : Ctx) (a b : Ast.Expr) (m : Mem) :
   rintro ⟨r', m', h⟩
   cases h with
   | vmStride hk => simp [vmStride] at hk
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | farith _ hnc _ =>
     exact hnc 0 1 _ _ (by decide) rfl rfl (by unfold Conflict Touch.Same; decide)
 
@@ -359,6 +362,7 @@ theorem farith_float_rounds (X : Ctx) (hX : X.L.target = T) (a b : Ast.Expr) (m 
     BitVec.eq_of_toNat_eq (by decide +kernel)
   cases h with
   | vmStride hk => simp [vmStride] at hk
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | farith hk _ ha =>
     rw [hX] at hk
     have e : arithFltOf T .float = some .f32 := rfl
@@ -444,6 +448,7 @@ theorem cmpFlt_conflict_ub (X : Ctx) (a b : Ast.Expr) (m : Mem) :
   rintro ⟨r', m', h⟩
   cases h with
   | vmStride hk => simp [vmStride] at hk
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | cmpFlt _ hnc _ =>
     exact hnc 0 1 _ _ (by decide) rfl rfl (by unfold Conflict Touch.Same; decide)
 
@@ -581,9 +586,10 @@ theorem callUB_notFlt (L : Linked) (E : EnvSpec) (log : List Event) {e fn args f
     (hv : ¬ VaCallOut L a.unit m args fty kids)
     (hl : AggsLaidOut L.target (L.comps a.unit) (args.toList.map (·.ty.ty)))
     (hx : ¬ ExtVarAggs L E a.unit m args fty kids) (hi : ¬ IntVolAgg L m kids) (hn : ¬ IntEnumCall L a.unit m args fty kids)
-    (hk : ∀ k ∈ kids, k.done.isSome) (hc : ¬ ∃ l s, CallStep L E log e c k a stk m l s) :
+    (hk : ∀ k ∈ kids, k.done.isSome) (hc : ¬ ∃ l s, CallStep L E log e c k a stk m l s)
+    (hrw : e.rmwOpen = false) :
     Step L E log (.expr e c k a stk m) none .wrong :=
-  .callUB hp ho hv ⟨Or.inl ⟨hl, hx, hi⟩, hn⟩ hk hc
+  .callUB hp ho hv ⟨Or.inl ⟨hl, hx, hi⟩, hn⟩ hk hc (by simp [hrw])
 
 /-- A call to a function of the environment with a `long double`
 argument, which the call could make but for it, is outside the domain. -/

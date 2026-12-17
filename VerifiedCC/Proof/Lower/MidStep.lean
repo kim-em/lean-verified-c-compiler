@@ -8,8 +8,9 @@ import VerifiedCC.Proof.Lower.ExprExt
 /-!
 # One lowered step of a combined redex between its load and its store
 
-`MidH.step`: a step of the next instruction of a `MidH` stage continues
-the stage (a `set`, a `ptrAdd`), or, at the last instruction (the
+`MidHAt.step`: a step of the next instruction of a `MidHAt` stage
+continues the stage (a `set`, a `ptrAdd`, and with the floats slice a
+conversion or `farith`), or, at the last instruction (the
 `store`), is C's combined step from the memory before it (`C.Red`), the
 redex's value then matching the redex's lowered result, or C's redex is
 undefined (`RedWrong`). An instruction with no step makes the redex
@@ -44,19 +45,19 @@ theorem rb_tempM {t : Sty} {x n' : Nat} (h : x < n') : RB n' (some ⟨t, .temp �
   fun _ hv => by cases hv; exact ReadsBelow.temp h
 
 /-- What a lowered step of a `MidH` stage gives. -/
-def MidOut (L : C.Linked) (A : C.Act) (G : Cfg.Ctx) (ρ₀ : Cfg.Temps) (m : C.Mem) (hd : C.RExpr) (n₀ : Nat)
-    (ρ' : Cfg.Temps) (mL' : C.Mem) (rest : List St) (r₀ : Option AExpr) (n₀' : Nat) : Prop :=
-  (rest ≠ [] ∧ MidH G ρ₀ m hd n₀ ρ' mL' rest r₀ n₀') ∨
+def MidOut (L : C.Linked) (A : C.Act) (G : Cfg.Ctx) (ρ₀ : Cfg.Temps) (m : C.Mem) (fl : Bool) (hd : C.RExpr)
+    (n₀ : Nat) (ρ' : Cfg.Temps) (mL' : C.Mem) (rest : List St) (r₀ : Option AExpr) (n₀' : Nat) : Prop :=
+  (rest ≠ [] ∧ MidHAt G ρ₀ m fl hd n₀ ρ' mL' rest r₀ n₀') ∨
     (rest = [] ∧ ∃ v fp mC', C.Red ⟨L, A⟩ hd m (.val v fp) mC' ∧ MemEq mC' mL' ∧ ValR G ρ' v r₀ ∧ RB n₀' r₀ ∧
       n₀ ≤ n₀' ∧ AgreeBelow n₀ ρ₀ ρ') ∨
     C.RedWrong ⟨L, A⟩ hd m
 
 /-- **A lowered step of a combined redex between its load and store.** -/
-theorem MidH.step {L : C.Linked} {A : C.Act} {G : Cfg.Ctx} {ρ₀ : Cfg.Temps} {m : C.Mem} {hd : C.RExpr} {n₀ : Nat}
-    {ρ : Cfg.Temps} {mL : C.Mem} {i : Instr} {rest : List St} {r₀ : Option AExpr} {n₀' : Nat}
-    (hT : L.target = Target.x86_64_linux) (hw : MInv m) (hpos : ObjPos m)
-    (h : MidH G ρ₀ m hd n₀ ρ mL (.instr i :: rest) r₀ n₀') :
-    (∀ ρ' mL', InstrStep G ρ i mL ρ' mL' → MidOut L A G ρ₀ m hd n₀ ρ' mL' rest r₀ n₀') ∧
+theorem MidHAt.step {fl : Bool} {L : C.Linked} {A : C.Act} {G : Cfg.Ctx} {ρ₀ : Cfg.Temps} {m : C.Mem}
+    {hd : C.RExpr} {n₀ : Nat} {ρ : Cfg.Temps} {mL : C.Mem} {i : Instr} {rest : List St} {r₀ : Option AExpr}
+    {n₀' : Nat} (hT : L.target = Target.x86_64_linux) (hw : MInv m) (hpos : ObjPos m)
+    (h : MidHAt G ρ₀ m fl hd n₀ ρ mL (.instr i :: rest) r₀ n₀') :
+    (∀ ρ' mL', InstrStep G ρ i mL ρ' mL' → MidOut L A G ρ₀ m fl hd n₀ ρ' mL' rest r₀ n₀') ∧
       ((¬ ∃ ρ' mL', InstrStep G ρ i mL ρ' mL') → C.RedWrong ⟨L, A⟩ hd m) := by
   cases h with
   | compound hty hv hacc hnc hl har hvr hy ha hra hn₀ hst hm =>
@@ -76,7 +77,7 @@ theorem MidH.step {L : C.Linked} {A : C.Act} {G : Cfg.Ctx} {ρ₀ : Cfg.Temps} {
         exact .inl ⟨hr, .compound hty hv hacc hnc hl har hvr hy ha hra hn₀ hst' hmC⟩
     · exact compound_wrong hT hty hw hpos hv hacc hnc hl
         (compStage_stuck har hvr hy ha hra hst rfl (instrStuck_memEq hm hn))
-  | @incDec _ inc _ _ _ _ _ _ _ _ _ _ n₁ _ _ wc sc _ _ _ _ _ _ _ _ _ hty hv hacc hl ha hra hn₀ hst hm =>
+  | @incDec _ _ inc _ _ _ _ _ _ _ _ _ _ n₁ _ _ wc sc _ _ _ _ _ _ _ _ _ hty hv hacc hl ha hra hn₀ hst hm =>
     have har := incEr_arithR inc n₁ wc sc
     refine ⟨fun ρ' mL' hs => ?_, fun hn => ?_⟩
     · obtain ⟨hsC, hmC⟩ := hs.memEq hm
@@ -111,7 +112,7 @@ theorem MidH.step {L : C.Linked} {A : C.Act} {G : Cfg.Ctx} {ρ₀ : Cfg.Temps} {
         obtain ⟨pre, hpre⟩ := hend
         exact .inl ⟨hr, .ptrCompound hv hacc hnc hl ha hra hn₀ hst' hmC (snoc_tail hpre hr) hxr hn₃⟩
     · exact ptrCompound_wrong hT hw hpos hv hacc hnc hl (ptrStage_stuck ha hra hst rfl (instrStuck_memEq hm hn))
-  | @ptrIncDec pre _ _ _ _ _ _ _ _ _ n₁ _ _ _ _ _ _ _ _ hv hacc hl ha hra hn₀ hst hm hend =>
+  | @ptrIncDec _ pre _ _ _ _ _ _ _ _ _ n₁ _ _ _ _ _ _ _ _ hv hacc hl ha hra hn₀ hst hm hend =>
     refine ⟨fun ρ' mL' hs => ?_, fun hn => ?_⟩
     · obtain ⟨hsC, hmC⟩ := hs.memEq hm
       by_cases hr : rest = []
@@ -133,5 +134,43 @@ theorem MidH.step {L : C.Linked} {A : C.Act} {G : Cfg.Ctx} {ρ₀ : Cfg.Temps} {
         obtain ⟨pl, hpre⟩ := hend
         exact .inl ⟨hr, .ptrIncDec hv hacc hl ha hra hn₀ hst' hmC (snoc_tail hpre hr)⟩
     · exact ptrIncDec_wrong hT hw hpos hv hacc hl (ptrStage_stuck ha hra hst rfl (instrStuck_memEq hm hn))
+  | fcompound hty hv hacc hnc hl hcy hcz hrd hy ha hra hn₀ hst hm =>
+    have hty₁ := hty
+    rw [← hT] at hty₁
+    have hacc₁ := hacc
+    rw [← hT] at hacc₁
+    refine ⟨fun ρ' mL' hs => ?_, fun hn => ?_⟩
+    · obtain ⟨hsC, hmC⟩ := hs.memEq hm
+      by_cases hr : rest = []
+      · subst hr
+        rcases fcompStage_store (A := A) hty₁ hw hpos hv hacc₁ hnc hl hcy hcz ha hra hst rfl hsC with
+          ⟨rfl, v, hv', hred⟩ | hwr
+        · exact .inr (.inl ⟨rfl, _, _, _, hred, hmC, hv', rb_tempM (by omega), by omega,
+            (fcompStage_agree hst).mono hn₀⟩)
+        · exact .inr (.inr hwr)
+      · obtain ⟨he, hst'⟩ := fcompStage_step hcy hcz hrd hy hst rfl hr hsC
+        rw [he] at hmC
+        exact .inl ⟨hr, .fcompound hty hv hacc hnc hl hcy hcz hrd hy ha hra hn₀ hst' hmC⟩
+    · exact fcompStage_stuck hty₁ hw hpos hv hacc₁ hnc hl hcy hcz hrd hy ha hra hst rfl (instrStuck_memEq hm hn)
+  | fincDec hv hacc hk hs hl ha hra hn₀ hst hm =>
+    have hacc₁ := hacc
+    rw [← hT] at hacc₁
+    have hk₁ := hk
+    rw [← hT] at hk₁
+    have hs₁ := hs
+    rw [← hT] at hs₁
+    refine ⟨fun ρ' mL' hs' => ?_, fun hn => ?_⟩
+    · obtain ⟨hsC, hmC⟩ := hs'.memEq hm
+      by_cases hr : rest = []
+      · subst hr
+        rcases fincStage_store (A := A) hw hpos hv hacc₁ hk₁ hs₁ hl ha hra hst rfl hsC with
+          ⟨rfl, v, hv', hred⟩ | hwr
+        · exact .inr (.inl ⟨rfl, _, _, _, hred, hmC, hv', by split <;> exact rb_tempM (by omega), by omega,
+            (fincStage_agree hst).mono hn₀⟩)
+        · exact .inr (.inr hwr)
+      · obtain ⟨he, hst'⟩ := fincStage_step hst rfl hr hsC
+        rw [he] at hmC
+        exact .inl ⟨hr, .fincDec hv hacc hk hs hl ha hra hn₀ hst' hmC⟩
+    · exact fincStage_stuck hw hpos hv hacc₁ hk₁ hs₁ hl ha hra hst rfl (instrStuck_memEq hm hn)
 
 end VerifiedCC.Proof.Lower

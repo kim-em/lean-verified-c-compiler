@@ -593,11 +593,13 @@ asm library's decoder on our code. `check_initMem` and the code checks
 discharge the parts of `LinkLoaded` that are about the image's bytes;
 what remains (the loader maps the sections as `RawImage.dataByte` says,
 the stack and guard) is in `docs/TRUST.md`. A link with the host C
-library is linked non-PIE with eager binding (`-no-pie -Wl,-z,now
--Wl,--emit-relocs`, `Driver.hostLinkArgs` = `CheckImage.dynLinkFlags`)
+library is linked with eager binding, a PIE or not as gcc links by
+default or the user asks (`-Wl,-z,now -Wl,--emit-relocs` and no `-pie`
+or `-no-pie` of the driver's, `Driver.hostLinkArgs`,
+`CheckImage.dynLinkFlags`; docs/design/CODE-MODELS.md)
 and checked by the dynamic reader (lane D; the dynamic loader's
-assumptions are in `docs/TRUST.md`). Only the user's `-pie`, `-static`
-or `-z lazy` puts a link outside the check: the driver notes on standard
+assumptions are in `docs/TRUST.md`). Only the user's `-static` or
+`-z lazy` puts a link outside the check: the driver notes on standard
 error that the check was not run, or refuses the link under
 `-fvcc-require-image-check` (a temporary deviation from PLAN.md,
 *Testing* item 6, recorded in `docs/TRUST.md`). The placeholder backend
@@ -670,17 +672,32 @@ def ArityAgrees (S : C.Linked) (c : Link.Component) : Prop :=
   ∀ d ∈ c.defs, d.func = true → ∀ n, S.declArity d.name = some n → d.arity = some n
 ```
 
-**Theorem 1 (totality).**
+**Theorem 1 (totality).** `TotalStatement` (`VerifiedCCSpec/Correctness.lean`),
+in outline, with `units : List (Opts × Ast.Program)` (tagged units) and
+`Main.srcOf T units` the C program of their sources at the C-level
+target `T` (not the `srcOf` of plain programs above):
 
 ```lean
-theorem compile_total (o : Opts) (p : Ast.Program) (h : Accepted p) :
-    ∃ obj, compileUnit o p = .ok obj
+(∀ o p, o.TagOk → Accepted p → ∃ obj, compile o p = .ok obj) ∧
+∀ units, (∀ u ∈ units, u.1.TagOk ∧ Accepted u.2) → (units.map (·.1.unitTag)).Nodup →
+  (Main.srcOf Target.x86_64_linux units).WF → ∃ objs, units.mapM (fun u => compile u.1 u.2) = .ok objs ∧
+    (∀ n ∈ definedNames units, ∃ o ∈ objs, ∃ d ∈ o.defs, d.name = n ∧ d.weak = false ∧
+      (d.func = true ↔ n ∈ definedFuns units)) ∧
+    (∀ o ∈ objs, ∀ d ∈ o.defs, d.name ∈ definedNames units) ∧
+    ∀ bases foreign envRet, Placed objs bases foreign → ForeignFor units foreign envRet →
+      ∃ L, Link.link (placedComps objs bases ++ foreign) envRet = .ok L ∧
+        ∀ n, n ∈ L.exported ↔ n ∈ definedFuns units
 ```
+
+The second conjunct, *the objects link*, is described below with its
+premises (`ForeignFor`: what each check of `Link.link` asks of foreign
+code; `Placed`: the layout).
 
 The artifact is `Obj`, which carries `obj.asm.check.isEmpty = true`: the
 asm library's checker accepts it, so the assembler does not reject it.
 The other toolchain failures are at their own boundaries (PLAN.md):
-driver I/O, unresolved foreign symbols (`Link.link`'s `undefinedRef`),
+driver I/O, unresolved foreign symbols (`Link.link`'s `undefinedRef`,
+which the second conjunct excludes under `ForeignFor.defines`),
 final placement (relocation ranges, checked by `LinkCheck`), host
 limits.
 
@@ -1249,6 +1266,20 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
     initialiser's `flat` item; a bodyless function with no linkage; a
     bodyless static whose `definition` field claims one) were closed in
     the trusted `Bounds` and `Slice`.
+  - **The objects link** (decision 53, item 2): `TotalStatement`'s
+    second conjunct, for linked units (`C.Linked.WF`) with distinct
+    tags, says their objects link (`Link.link`) with any foreign
+    components fit for them (`ForeignFor`, one field per check of
+    `Link.link` on foreign code) at any placement apart from them
+    (`Placed`), and that the link exports exactly the functions the
+    units define (`definedFuns`). `Main/LinkOk.lean` (`link_ok`) is the combinatorics of
+    `Link.link`'s checks given what our components satisfy (`OursOk`);
+    `Main/Links.lean` proves `OursOk` of the compiled objects
+    (`Setting.oursOk`: labels from `uLabels`, distinct across units by
+    the tags, `encTag_inj`, and `C.Linked.WF.oneDef`; references from
+    `emitFunc_ok` and the initialisers' `WF.initOK`; writable objects
+    by `sameObjType`, `constObj_of_decls`) and the conjunct from the
+    first (`total_of_compiles`).
 * The lanes' semantics and lemmas (m3-laneA-correct, m3-laneA-progress,
   m3-laneC2) are against the C semantics before PR 10's third review:
   the open state without the trace, contracts without the log. They do

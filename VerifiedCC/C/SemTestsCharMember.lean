@@ -44,7 +44,8 @@ from the other members it overlaps (C17 6.2.5p20, 6.5.2.3p3), so with
   (`vol_deref_load_touch`, `vol_deref_store_touch`,
   `fcompound_deref_touch`, `vol_compound_deref_touch`), and clash with a
   pending wider store (`vol_deref_clash_ub`), while `g.b[g.i++]` reads
-  through the member past the pending store (`load_member_pending_wide_ok`);
+  through the member past the pending store (`load_member_pending_wide_ok`;
+  the orders of that store, `SemTestsEvalOrder`);
 * `asm("" : "+r"(g.c) : "r"(g.i = 2))` enters the block
   (`asm_rw_byte_member_enter`), while `"+r"(*q)` with `q` pointing to `g`
   is undefined (`asm_rw_byte_repr_conflict_ub`).
@@ -278,6 +279,7 @@ theorem repr_byte_read_ub (m : Mem) :
   rintro ⟨r', m', h⟩
   cases h with
   | vmStride hk => simp_all [vmStride, plusNode]
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | arith _ hnc _ => exact hnc 0 1 _ _ (by decide) rfl rfl (by unfold Conflict Touch.Same; decide)
   | farith hk => simp [arithFltOf] at hk
 
@@ -289,6 +291,7 @@ theorem same_member_byte_ub (m : Mem) :
   rintro ⟨r', m', h⟩
   cases h with
   | vmStride hk => simp_all [vmStride, plusNode]
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | arith _ hnc _ => exact hnc 0 1 _ _ (by decide) rfl rfl (by unfold Conflict Touch.Same; decide)
   | farith hk => simp [arithFltOf] at hk
 
@@ -354,7 +357,8 @@ theorem load_index_touch :
 pending, a read of the byte at offset 0 through a distinct member does
 not clash with it (`Red.load`'s `WriteClash`) and steps. (The lvalue is
 `gB1`'s shape and the memory `unionObj`, both nominal; with `g.i`
-committed to 1, see `order_postfix_member_defined`.) Through
+committed to 1 or still 0, see `SemTestsEvalOrder.order_postfix_new`
+and `SemTestsEvalOrder.order_postfix_old`.) Through
 `((unsigned char *)&x)[x++]` it would not (`SemTestsLoadClash.load_byte_clash_ub`). -/
 theorem load_member_pending_wide_ok :
     Red X (.op (.conv .lvalue gB1 false false) intTy [.loc (.blk 0 0) [⟨true, 0, 0, 4, false, false, false⟩]])
@@ -402,8 +406,11 @@ so there is no step. -/
 theorem assign_repr_over_wide_ub (r' : RExpr) (m' : Mem) :
     ¬ Red X (.op (.assign derefQ (.mk (.intConst 5) charTy .rvalue default))
       charTy [.loc (.blk 0 0) [], .val (.int 5) [⟨true, 0, 0, 4, false, false, false⟩]]) unionObj r' m' := by
-  intro h
+  refine VerifiedCC.C.noStep_of_imm (by simp [RExpr.done]) (by simp) (fun r' m' h hnp => ?_) _ _
   cases h with
+  | defer => exact hnp _ _ rfl
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+  | compoundRead _ _ _ hd => simp [RExpr.done] at hd
   | assign _ hacc _ hs hcl =>
     have : accessOf X.L.target derefQ.ty = some (.int 1 true, 1) := rfl
     rw [this] at hacc; cases hacc
@@ -442,8 +449,10 @@ theorem incdec_member_pending_wide_ok : ∃ m', Red X (.op (.incDec true true gM
 theorem incdec_repr_pending_wide_ub (r' : RExpr) (m' : Mem) :
     ¬ Red X (.op (.incDec true true derefQ kInt intTy false) charTy
       [.loc (.blk 0 0) [⟨true, 0, 0, 4, false, false, false⟩]]) unionObj r' m' := by
-  intro h
+  refine VerifiedCC.C.noStep_of_imm (by simp [RExpr.done]) (by simp) (fun r' m' h hnp => ?_) _ _
   cases h with
+  | defer => exact hnp _ _ rfl
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | incDec _ hacc _ _ _ _ _ hs hc =>
     have : accessOf X.L.target derefQ.ty = some (.int 1 true, 1) := rfl
     rw [this] at hacc; cases hacc
@@ -460,8 +469,11 @@ operand, 6.5.16.2p3), so there is no step (`CompoundNoConflict`). -/
 theorem compound_repr_over_wide_ub (r' : RExpr) (m' : Mem) :
     ¬ Red X (.op (.compoundAssign .add kInt derefQ (.mk (.intConst 1) intTy .rvalue default) intTy .intPromotion
       .assign false) charTy [.loc (.blk 0 0) [], .val (.int 1) [⟨true, 0, 0, 4, true, false, false⟩]]) unionObj r' m' := by
-  intro h
+  refine VerifiedCC.C.noStep_of_imm (by simp [RExpr.done]) (by simp) (fun r' m' h hnp => ?_) _ _
   cases h with
+  | defer => exact hnp _ _ rfl
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+  | compoundRead _ _ _ hd => simp [RExpr.done] at hd
   | compound _ hacc hnc hl =>
     have : accessOf X.L.target derefQ.ty = some (.int 1 true, 1) := rfl
     rw [this] at hacc; cases hacc
@@ -730,14 +742,21 @@ theorem fcompound_repr_pending_wide_ub (r' : RExpr) (m' : Mem) :
       SemTestsFltCompound.dQT .usualArith .assign false) charTy
       [.loc (.blk 0 0) [⟨true, 0, 0, 4, false, false, false⟩], .val (.f64 SemTestsFltCompound.onePt5d) []]) unionObj r' m') := by
   have : accessOf X.L.target derefQ.ty = some (.int 1 true, 1) := rfl
-  refine ⟨fun h => ?_, fun h => ?_⟩
+  refine ⟨VerifiedCC.C.noStep_of_imm (by simp [RExpr.done]) (by simp) (fun r' m' h hnp => ?_) _ _,
+    VerifiedCC.C.noStep_of_imm (by simp [RExpr.done]) (by simp) (fun r' m' h hnp => ?_) _ _⟩
   · cases h with
+    | defer => exact hnp _ _ rfl
+    | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+    | compoundRead _ _ _ hd => simp [RExpr.done] at hd
     | fcompound _ hacc hnc hl =>
       rw [this] at hacc; cases hacc
       cases hl with
       | mk hr => cases hr with
         | blk => exact hnc.2 (by unfold Conflict Touch.Same; decide)
   · cases h with
+    | defer => exact hnp _ _ rfl
+    | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+    | compoundRead _ _ _ hd => simp [RExpr.done] at hd
     | fcompound _ hacc _ _ _ _ _ _ hs hc =>
       rw [this] at hacc; cases hacc
       cases hs with
@@ -756,14 +775,10 @@ theorem compound_member_over_wide_step : ∃ m', Red X (.op (.compoundAssign .ad
     (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl rfl rfl)
     (by unfold WriteClash Touch.Same; decide)⟩
 
-/-! ### Orders C17 allows and the semantics does not (*Known imprecisions*)
+/-! ### `g` holding an `int`
 
-The semantics commits a postfix update's store at once and makes a
-compound assignment's implicit read after its right operand. A value read
-through a distinct member then picks which object a later access touches,
-so two expressions that C17 makes undefined (6.5p2, in the order it also
-allows) are defined here. The tests pin the current results; making the
-read and the commit nondeterministic is to flip them. -/
+The memories of `SemTestsEvalOrder`'s tests of the evaluation orders of
+`g.b[g.i++]` and `g.c += (g.i = 2, 1)`. -/
 
 /-- `union u g;` holding `n` in `g.i`. -/
 def uBlk (n : Int) : Block :=
@@ -777,41 +792,6 @@ theorem uMem_low_byte (n : Int) (k : Int) (hb : Mem.getBytes (uBlk n) 0 (Chunk.i
   rw [hb]
   conv => rhs; rw [← hk]
   exact .int (.other (fun _ _ h => nomatch h) .nil) rfl
-
-/-- `a[g.b[g.i++]]++ + a[0]`, with `g.i` zero and `int a[2]` (block 1):
-the increment of `g.i` is committed (`g.i` is 1) and pending when
-`g.b[0]` is read, and the read is through a distinct member, so it steps
-and reads 1. The outer increment is then of `a[1]`, which does not
-conflict with the read of `a[0]`: defined here. C17 also allows the read
-before the increment's store, which gives 0, an increment of `a[0]`, and
-a conflict. (The lvalue is `gB1`'s shape; `Red.load` reads it syntactically.) -/
-theorem order_postfix_member_defined :
-    Red X (.op (.conv .lvalue gB1 false false) intTy [.loc (.blk 0 0) [⟨true, 0, 0, 4, false, false, false⟩]])
-      (uMem 1) (.val (.int 1) [⟨true, 0, 0, 4, false, false, false⟩, ⟨false, 0, 0, 1, false, false, false⟩]) (uMem 1) ∧
-    ¬ Conflict [⟨true, 0, 0, 4, false, false, false⟩, ⟨false, 0, 0, 1, false, false, false⟩,
-        ⟨false, 1, 4, 4, false, false, false⟩, ⟨true, 1, 4, 4, false, false, false⟩] [⟨false, 1, 0, 4, false, false, false⟩] :=
-  ⟨.load rfl rfl (uMem_low_byte 1 1 (by decide) (by decide)) (by unfold WriteClash Touch.Same; decide),
-    by unfold Conflict Touch.Same; decide⟩
-
-/-- `a[g.c += (g.i = 2, 1)]++ + a[1]`, with `g.i` zero and `int a[4]`
-(block 1): the implicit read of `g.c` is made after the store to `g.i`
-and does not conflict with it, so `g.c` becomes 3. The outer increment is
-then of `a[3]`, which does not conflict with the read of `a[1]`: defined
-here. C17 also allows the read before the store, which gives 1, an
-increment of `a[1]`, and a conflict. -/
-theorem order_compound_member_defined : ∃ m',
-    Red X (.op (.compoundAssign .add kInt gMemberC (rv (.intConst 1) intTy) intTy .intPromotion .assign false) charTy
-      [.loc (.blk 0 0) [], .val (.int 1) [⟨true, 0, 0, 4, true, false, false⟩]]) (uMem 2)
-      (.val (.int 3) [⟨true, 0, 0, 4, true, false, false⟩, ⟨false, 0, 0, 1, false, false, false⟩,
-        ⟨true, 0, 0, 1, false, false, false⟩]) m' ∧
-    ¬ Conflict [⟨true, 0, 0, 4, true, false, false⟩, ⟨false, 0, 0, 1, false, false, false⟩,
-        ⟨true, 0, 0, 1, false, false, false⟩, ⟨false, 1, 12, 4, false, false, false⟩, ⟨true, 1, 12, 4, false, false, false⟩]
-      [⟨false, 1, 4, 4, false, false, false⟩] :=
-  ⟨_, .compound (c := .int 1 true) (al := 1) (s := true) (w := 32) (m₁ := uMem 2) (m₂ := uMem 2) (m₃ := uMem 2)
-    rfl rfl ⟨noConflict_nil_left _, by unfold Conflict Touch.Same; decide⟩ (uMem_low_byte 2 2 (by decide) (by decide))
-    (.int (.inl rfl) rfl rfl) rfl rfl (.int (.inr (.inr (.inr (.inl rfl)))) rfl rfl)
-    (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl rfl rfl)
-    (by unfold WriteClash Touch.Same; decide), by unfold Conflict Touch.Same; decide⟩
 
 /-! ### Inline assembly: a byte read-write output through a pointer -/
 

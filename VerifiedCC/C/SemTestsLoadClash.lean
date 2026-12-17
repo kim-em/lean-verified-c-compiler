@@ -140,8 +140,11 @@ redex of the slice has no step (`Step.exprUB`). -/
 theorem load_clash_ub :
     RedInSlice T (loadAt (.blk 0 0) incA0) ∧ ¬ ∃ r' m', Red ctxA (loadAt (.blk 0 0) incA0) intObj r' m' :=
   ⟨⟨by simp [RExpr.done], rfl, rfl⟩, by
-    rintro ⟨r', m', h⟩
+    rintro ⟨_, _, h₀⟩
+    refine VerifiedCC.C.noStep_of_imm (by simp [RExpr.done]) (by simp) (fun r' m' h hnp => ?_) _ _ h₀
     cases h with
+    | defer => exact hnp _ _ rfl
+    | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
     | load _ hacc hl hc =>
       cases hacc
       cases hl with
@@ -164,8 +167,11 @@ def xByteE : Ast.Expr :=
 theorem load_byte_clash_ub :
     ¬ ∃ r' m', Red ctxA (.op (.conv .lvalue xByteE false false) intTy
       [.loc (.blk 0 0) incA0]) intObj r' m' := by
-  rintro ⟨r', m', h⟩
+  rintro ⟨_, _, h₀⟩
+  refine VerifiedCC.C.noStep_of_imm (by simp [RExpr.done]) (by simp) (fun r' m' h hnp => ?_) _ _ h₀
   cases h with
+  | defer => exact hnp _ _ rfl
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | load _ hacc hl hc =>
     cases hacc
     cases hl with
@@ -181,8 +187,11 @@ theorem nullptr_load_clash_ub :
     RedUB ctxA (.op (.conv .lvalue SemTestsSmallGaps.npVar false false) SemTestsSmallGaps.npTy
       [.loc (.blk 0 0) [⟨true, 0, 0, 8, false, false, false⟩]]) SemTestsSmallGaps.ptrObj := by
   refine .nullptrAccess ⟨rfl, rfl⟩ .refl ?_
-  rintro ⟨r', m', h⟩
+  rintro ⟨_, _, h₀⟩
+  refine VerifiedCC.C.noStep_of_imm (by simp [RExpr.done]) (by simp) (fun r' m' h hnp => ?_) _ _ h₀
   cases h with
+  | defer => exact hnp _ _ rfl
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | loadNullptr _ _ hl hc =>
     cases hl with
     | mk hr _ _ => cases hr with
@@ -325,8 +334,11 @@ theorem load_clash_steps (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Co
   · exact .blk rfl rfl rfl (by decide) (by decide) (by decide)
   · refine .exprUB (r' := loadAt (.blk 0 0) incA0) (e' := loadAt (.blk 0 0) incA0) .here
       ⟨by simp [RExpr.done], rfl, rfl⟩ ?_
-    rintro ⟨r', m', h⟩
+    rintro ⟨_, _, h₀⟩
+    refine VerifiedCC.C.noStep_of_imm (by simp [RExpr.done]) (by simp) (fun r' m' h hnp => ?_) _ _ h₀
     cases h with
+    | defer => exact hnp _ _ rfl
+    | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
     | load _ hacc hl hc =>
       cases hacc
       cases hl with

@@ -451,7 +451,12 @@ theorem vla_alloc_keeps_cont (E : EnvSpec) (fp : Footprint) (k : Cont) (stk : Li
       | (rename_i a _ _ _; cases a; done) | (rename_i a _ _; cases a; done) | (rename_i _ a _; cases a; done)
       | (rename_i a _; cases a; done) | (rename_i a; cases a; done) | (rename_i _ _ a _; cases a; done)
       | (rename_i _ a _ _; cases a; done)
-  case atomicUBSome hp hu => cases plug_val hp; cases hu
+  case atomicUBSome hp hu _ =>
+    cases plug_val hp
+    cases hu <;> exfalso <;> first
+      | (rename_i a _ _ _; cases a; done) | (rename_i a _ _; cases a; done) | (rename_i _ a _; cases a; done)
+      | (rename_i a _; cases a; done) | (rename_i a; cases a; done) | (rename_i _ _ a _; cases a; done)
+      | (rename_i _ a _ _; cases a; done)
   case exprConflictUB hc =>
     obtain ⟨_, _, _, _, _, hp, -⟩ := hc
     cases plug_val hp
@@ -924,6 +929,7 @@ theorem vm_ptr_add_oob_ub :
   refine ⟨⟨by simp [RExpr.done], trivial⟩, ?_⟩
   rintro ⟨r, m', h⟩
   cases h with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | vmPtrAdd _ hp => cases hp with | blk hb _ _ _ _ h => cases hb; exact absurd h (by decide)
 
 /-- A write to `i` in two operands of `p + i` (`p[i++][i++]`-like): the
@@ -941,6 +947,7 @@ theorem vm_ptr_add_conflict_ub (E : EnvSpec) (c : ExprCont) (k : Cont) (stk : Li
   refine ⟨?_, .exprConflictUB ⟨_, _, _, .hole [], _, .here, 0, 1, _, _, by decide, rfl, rfl, hc⟩⟩
   rintro ⟨r, m', h⟩
   cases h with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | vmPtrAdd hn _ => exact hn 0 1 _ _ (by decide) rfl rfl hc
 
 def longTy : QualType := .mk (.int .long) {} none
@@ -1107,6 +1114,7 @@ theorem vm_ptr_diff_bounds_mismatch_ub :
         .val (.ptr (.blk 1 0)) [], .val (.int 8) []]) mDiff r m' := by
   rintro ⟨r, m', h⟩
   cases h with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | vmPtrDiff _ _ _ _ _ _ hs => exact absurd ((hs _ _ rfl rfl).1 2 3 rfl rfl) (by decide)
 
 /-- The rule on its own: `p - &a` for `int (*p)[n][4]` with `n = 3` and
@@ -1127,6 +1135,7 @@ theorem vm_ptr_diff_shape_mismatch_ub :
         .val (.ptr (.blk 1 0)) [], .val (.int 48) []]) mDiff3 r m' := by
   rintro ⟨r, m', h⟩
   cases h with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | vmPtrDiff _ _ _ _ _ _ hs => exact absurd ((hs _ _ rfl rfl).1 3 2 rfl rfl) (by decide)
 
 /-- Two more bounds, `m` (block 2) and `k` (block 3), both holding 4,
@@ -1152,6 +1161,7 @@ theorem vm_ptr_diff_same_size_shape_ub :
         .val (.ptr (.blk 1 0)) [], .val (.int 48) []]) mD r m' := by
   rintro ⟨r, m', h⟩
   cases h with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | vmPtrDiff _ _ _ _ _ _ hs => exact absurd ((hs _ _ rfl rfl).1 3 2 rfl rfl) (by decide)
 
 /-- `q - p` for `int (*q)[m]` and `int (*p)[k]`, distinct saved bounds
@@ -1287,6 +1297,7 @@ theorem vm_ptr_diff_inexact_ub :
   refine ⟨⟨by simp [RExpr.done], trivial⟩, ?_⟩
   rintro ⟨r, m', h⟩
   cases h with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | vmPtrDiff _ hs _ hd => cases hs; exact absurd hd (by decide)
 
 /-- Equal pointers with a stride of 0 (rows of no size, a GNU extension)
@@ -1296,6 +1307,7 @@ theorem vm_ptr_diff_zero_stride_ub :
         .val (.ptr (.blk 0 12)) [], .val (.int 0) []]) mRows r m' := by
   rintro ⟨r, m', h⟩
   cases h with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | vmPtrDiff _ _ hz => exact absurd hz (by decide)
 
 /-- The three nodes, with their operands evaluated, are redexes of the
@@ -1333,7 +1345,7 @@ theorem vla_typename_runs (E : EnvSpec) (ty : QualType) (cat : ValueCat) (loc : 
         (.stmt (.vlaBound bnd sizeV) (.seq [] K) actV stk m) ∧
       Step LV E log (.stmt (.vlaBound bnd sizeV) K actV stk m) none
         (.expr (.src sizeV) (.vlaBound 0 ulongTy) K actV stk m) :=
-  ⟨.stmtExprS (by rintro ⟨_, _, _, _, _, hp, -⟩; cases hp) .here .nil, .nullSeq,
+  ⟨.stmtExprS (by rintro ⟨_, _, _, _, _, hp, -⟩; cases hp) .here .nil rfl, .nullSeq,
     .vlaBoundS (lv := lvBnd) rfl rfl⟩
 
 /-- `int[2][n]`, a row type of `int a[1][2][n]`. -/
@@ -1378,6 +1390,8 @@ theorem vla_rows_one_past_no_step (fp : Footprint) (ty : QualType) (r : RExpr) (
         [.loc (.blk 0 48) fp]) mRows r m' := by
   intro h
   cases h with
+  | defer hs => cases hs
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | arrayDecay he hr =>
     have he' : ((1 : Nat), (4 : Nat)) = _ := he
     cases he'
@@ -1423,6 +1437,8 @@ theorem vla_decay_short_no_step (fp : Footprint) (ty : QualType) (r : RExpr) (m'
         [.loc (.blk 1 4) fp]) mAp r m' := by
   intro h
   cases h with
+  | defer hs => cases hs
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | arrayDecay he hr =>
     have he' : ((8 : Nat), (4 : Nat)) = _ := he
     cases he'

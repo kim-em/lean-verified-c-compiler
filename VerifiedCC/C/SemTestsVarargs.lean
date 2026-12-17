@@ -885,6 +885,7 @@ frontend rejects it). -/
 theorem va_start_nonvariadic_no_step (r' : RExpr) (m' : Mem) : ¬ Red ⟨L, actNo⟩ (startR ap) mVa r' m' := by
   intro h
   cases h with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | vaStart hv => cases hv
 
 /-- `ap` in `M`, holding `gp_offset` `gp` and `overflow_arg_area` at `o`. -/
@@ -1173,6 +1174,7 @@ theorem va_arg_reads_slot {M : Mem} {t : QualType} {r' : RExpr} {m' : Mem} (gp o
         (vaGpEnd < gp + 8 * w ∧ M.Load c 8 (.blk 2 (if w = 2 then roundUp16 o else o)) bq oq m₂ v)) ∧
       m₂.vaSlots bq oq = some (u, t', gp, 2, o) ∧ VaArgOK L u t' 0 t.ty v := by
   cases h with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | vaArgReg hw hc hg hle hpa hl hs =>
     obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ := hget hg
     cases hpa
@@ -1208,6 +1210,7 @@ theorem va_arg_reads_slot_shape {A : Act} {M : Mem} {t : QualType} {r' : RExpr} 
       m₂.vaSlots bq oq = some (u, t', gp, 2, o) ∧
         VaShape A M t.ty t' := by
   cases h with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | vaArgReg hw hc hg hle hpa hl hs _ _ _ hsh =>
     obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ := hget hg
     cases hpa
@@ -1379,6 +1382,7 @@ is undefined: no step. -/
 theorem va_arg_without_start_no_step (t : QualType) (r' : RExpr) (m' : Mem) : ¬ Red X (argR t ap) mVa r' m' := by
   intro h
   cases h with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | vaArgReg _ _ hg => exact get_undef (by decide) hg
   | vaArgOvf _ _ hg => exact get_undef (by decide) hg
 
@@ -1404,6 +1408,7 @@ theorem va_end_null_no_step (t : QualType) (r' : RExpr) (m' : Mem) :
       exact ⟨field_frags hf₂, field_frags hf₃⟩
   refine ⟨fun h => ?_, fun h => ?_⟩
   · cases h with
+    | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
     | vaEnd hR _ _ hl =>
       cases hR
       rcases hl with hl | ⟨_, _, _, _, hg, hs⟩
@@ -1411,6 +1416,7 @@ theorem va_end_null_no_step (t : QualType) (r' : RExpr) (m' : Mem) :
       · obtain ⟨rfl, rfl⟩ := hn hg
         exact hs.elim (· 0 rfl) (· 0 rfl)
   · cases h with
+    | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
     | vaArgReg _ _ hg _ hpa => rw [(hn hg).2] at hpa; cases hpa
     | vaArgOvf _ _ hg _ hc =>
       obtain ⟨rfl, -⟩ := hn hg
@@ -1538,9 +1544,11 @@ theorem va_arg_after_end_no_step {m₁ : Mem} (h : Red X (endR ap) ((apAt 8 0).s
     cases hR
     refine ⟨fun h => ?_, fun h => ?_⟩
     · cases h with
+      | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
       | vaArgReg _ _ hg => exact get_undef (by decide) hg
       | vaArgOvf _ _ hg => exact get_undef (by decide) hg
     · cases h with
+      | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
       | vaEnd hR _ _ hl =>
         cases hR
         rcases hl with hl | ⟨_, _, _, _, hg, -⟩
@@ -1822,9 +1830,10 @@ domain** (`VaCallOut`, as `FltCallOut`). -/
 theorem callUB_notVa (L : Linked) (E : EnvSpec) (log : List Event) {e fn args fty ty kids r' e' c k a stk m}
     (hp : Plug e (.op (.call fn args fty) ty kids) r' e') (ho : ¬ FltCallOut L E log a.unit m args fty kids)
     (hv : ¬ VaCallOut L a.unit m args fty kids) (hg : CallUBGuard L E log a.unit m args fty kids)
-    (hk : ∀ k ∈ kids, k.done.isSome) (hc : ¬ ∃ l s, CallStep L E log e c k a stk m l s) :
+    (hk : ∀ k ∈ kids, k.done.isSome) (hc : ¬ ∃ l s, CallStep L E log e c k a stk m l s)
+    (hrw : e.rmwOpen = false) :
     Step L E log (.expr e c k a stk m) none .wrong :=
-  .callUB hp ho hv hg hk hc
+  .callUB hp ho hv hg hk hc (by simp [hrw])
 
 /-- `f(1, 2.0)`: a `double` argument. -/
 def dblTy : QualType := .mk (.float .double) {} none

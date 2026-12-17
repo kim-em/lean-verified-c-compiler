@@ -129,7 +129,35 @@ structure Options where
   (`uncheckedFinalLink`; PR 21's ninth and tenth reviews), is refused before anything runs, instead of
   being done with a note (`Driver/Main.lean`, `docs/DRIVER.md`). -/
   requireImageCheck : Bool := false
+  /-- The host gcc's compile default: the PIE level its preprocessor
+  predefines given neither `-fpie`, `-fPIE` nor `-fno-pie` (its
+  `__PIE__`, or 0; `Driver.hostPieLevel`, read by `main` when a compile
+  needs it). lean-cc's predefined `__pie__`/`__PIE__`/`__pic__`/`__PIC__`
+  follow it (`Frontend.pieMacros`); its host steps get gcc's own
+  default (`Driver.hostBaseline`). The link's kind is gcc's own link
+  default, not read (`Driver.hostLinkArgs`), so a `specs` file may set
+  the two apart (#187's third and sixth reviews). -/
+  hostPieLevel : Nat := 2
+  /-- The headers the code-model probes read (`Driver.pieLevelOf`:
+  `stdc-predef.h`, from the include path too), reads of the build that
+  no output may replace (#187's nineteenth and twentieth reviews). -/
+  probeReads : Array String := #[]
   deriving Repr, Inhabited
+
+/-- The PIE level the compile predefines (`Frontend.pieMacros`): the last
+of `-fpie` (1), `-fPIE` (2) and `-fno-pie` (0), or else the host gcc's
+compile default (`hostPieLevel`). -/
+def Options.pieLevel (o : Options) : Nat := o.codegen.pie.getD o.hostPieLevel
+
+/-- Whether the frontend runs with the host gcc's compile default (`main`
+then reads `hostPieLevel`): C input it compiles or checks, not a plan
+(`-###`) or the host preprocessor's `-E` or `-M`/`-MM` alone, and no
+`-fpie`, `-fPIE` or `-fno-pie`. The host steps need no probe
+(`Driver.hostBaseline`; #187's fourth review). -/
+def Options.needsPieLevel (o : Options) : Bool :=
+  o.codegen.pie.isNone && !o.dryRun && o.mode != .preprocess && !o.depsOnly && o.items.any fun
+    | .input i => i.lang == .c
+    | .arg _ => false
 
 def Options.inputs (o : Options) : Array Input :=
   o.items.filterMap fun | .input i => some i | .arg _ => none
@@ -307,6 +335,12 @@ def parse (args : List String) : Except String Options := do
   -- operand-aware model (`Driver/ToolArgs.lean`).
   discard <| parseLdForwarded (linkerWords o.items)
   discard <| parseAsmForwarded (asmWordsSrc o.asmArgs)
+  -- Only when the assembler runs: a C or assembly input compiled or
+  -- linked (not `-S`, `-E`, `-fsyntax-only`, `-M`, a query or objects
+  -- alone).
+  if (o.mode == .compile || o.mode == .link) && !o.syntaxOnly && !o.depsOnly && o.queries.isEmpty &&
+      o.inputs.any (fun i => i.lang == .c || i.lang == .cpp_output || i.lang == .asm || i.lang == .asmCpp) then
+    asInfoOnlyRefusal (asmWordsSrc o.asmArgs)
   discard <| parseCppForwarded o.cppFwd.toList
   -- A relocatable link asked of the linker (`-Wl,-r`, `-Xlinker
   -- --relocatable`) is the driver's `-r` too, so that GCC links in its
@@ -448,5 +482,215 @@ where
     else
       let lang := xl.getD (langOfPath a)
       next { o with items := o.items.push (.input ⟨a, lang⟩) }
+
+/-- The ranges of C17 Annex D.1: the characters an identifier may hold
+beyond the basic ones, written as a universal character name or in UTF-8
+(6.4.2.1p3; GCC reads C11 and C17 identifiers by them; C23's UAX #31
+rules are not modelled, #187's fourteenth review). -/
+def annexDRanges : List (Nat × Nat) :=
+  [(0xA8, 0xA8), (0xAA, 0xAA), (0xAD, 0xAD), (0xAF, 0xAF), (0xB2, 0xB5), (0xB7, 0xBA),
+   (0xBC, 0xBE), (0xC0, 0xD6), (0xD8, 0xF6), (0xF8, 0xFF), (0x100, 0x167F), (0x1681, 0x180D),
+   (0x180F, 0x1FFF), (0x200B, 0x200D), (0x202A, 0x202E), (0x203F, 0x2040), (0x2054, 0x2054),
+   (0x2060, 0x206F), (0x2070, 0x218F), (0x2460, 0x24FF), (0x2776, 0x2793), (0x2C00, 0x2DFF),
+   (0x2E80, 0x2FFF), (0x3004, 0x3007), (0x3021, 0x302F), (0x3031, 0x303F), (0x3040, 0xD7FF),
+   (0xF900, 0xFD3D), (0xFD40, 0xFDCF), (0xFDF0, 0xFE44), (0xFE47, 0xFFFD),
+   (0x10000, 0x1FFFD), (0x20000, 0x2FFFD), (0x30000, 0x3FFFD), (0x40000, 0x4FFFD),
+   (0x50000, 0x5FFFD), (0x60000, 0x6FFFD), (0x70000, 0x7FFFD), (0x80000, 0x8FFFD),
+   (0x90000, 0x9FFFD), (0xA0000, 0xAFFFD), (0xB0000, 0xBFFFD), (0xC0000, 0xCFFFD),
+   (0xD0000, 0xDFFFD), (0xE0000, 0xEFFFD)]
+
+/-- Whether code point `n` may appear in an identifier by Annex D.1. -/
+def annexD (n : Nat) : Bool := annexDRanges.any fun (lo, hi) => lo ≤ n && n ≤ hi
+
+/-- The ranges of C17 Annex D.2: the characters of Annex D.1 an
+identifier may not start with (combining marks; 6.4.2.1p3). -/
+def annexD2Ranges : List (Nat × Nat) :=
+  [(0x300, 0x36F), (0x1DC0, 0x1DFF), (0x20D0, 0x20FF), (0xFE20, 0xFE2F)]
+
+/-- The value of hexadecimal digits. -/
+def hexValue (cs : List Char) : Nat :=
+  cs.foldl (fun n c => 16 * n + (if c.isDigit then c.toNat - '0'.toNat
+    else if 'a' ≤ c && c ≤ 'f' then c.toNat - 'a'.toNat + 10 else c.toNat - 'A'.toNat + 10)) 0
+
+/-- The universal character names of an identifier replaced by their
+characters (C17 6.4.3), as gcc's macro table holds them. -/
+def decodeUcns : List Char → List Char
+  | '\\' :: 'u' :: a :: b :: c :: d :: rest => Char.ofNat (hexValue [a, b, c, d]) :: decodeUcns rest
+  | '\\' :: 'U' :: a :: b :: c :: d :: e :: f :: g :: h :: rest =>
+    Char.ofNat (hexValue [a, b, c, d, e, f, g, h]) :: decodeUcns rest
+  | c :: rest => c :: decodeUcns rest
+  | [] => []
+
+/-- One step of a literal-aware scan in text (`scanLine`, and the
+only): the state after `c`
+when `c` is not white space nor starts a comment (2 for a string
+literal, 3 for a character literal, else 0), whether a preprocessing
+number continues (`num`), and whether an identifier or number character
+was last (`idc`); `next` is the character after `c`. With `c23`, a `'`
+in a number before a digit or a nondigit is C23's digit separator (6.4.8:
+`pp-number ' digit`, `pp-number ' nondigit`), not a character constant,
+and takes that character with it (no `idc` after it, for `expSign`);
+before C23 it begins one (#187's twenty-third, twenty-fifth and
+twenty-sixth reviews). A `.` begins a number before a digit, after an
+identifier too (`name.1`; #187's twenty-seventh review). An exponent's
+sign stays in the number (`1e+5`, 6.4.8: `pp-number e sign`), which the
+scans read with `expSign` (#187's twenty-eighth review). -/
+def litStep (c23 num idc : Bool) (c : Char) (next : Option Char) : Nat × Bool × Bool :=
+  if c == '"' then (2, false, false)
+  else if c == '\'' then
+    if c23 && num && next.any (fun d => d.isAlphanum || d == '_') then (0, true, false) else (3, false, false)
+  else if c.isDigit then (0, num || !idc, true)
+  else if c.isAlphanum || c == '_' || c == '$' || c.toNat ≥ 0x80 then (0, num, true)
+  else if c == '.' then
+    if num || next.any Char.isDigit then (0, true, true) else (0, false, false)
+  else (0, false, false)
+
+/-- Whether `c` and the next character are an exponent and its sign in a
+preprocessing number (`num`): `e`, `E`, `p` or `P`, then `+` or `-`
+(C17 6.4.8), after an identifier or number character (`idc`): the
+nondigit after a C23 digit separator is the separator's (`pp-number '
+nondigit`; `litStep` gives no `idc` after it), and the sign after it
+starts a new token (#187's twenty-ninth review). -/
+def expSign (num idc : Bool) (c : Char) (next : Option Char) : Bool :=
+  num && idc && (c == 'e' || c == 'E' || c == 'p' || c == 'P') && (next == some '+' || next == some '-')
+
+/-- What `scanLine` finds on a `-U` line. -/
+structure LineScan where
+  /-- A `/*` comment it does not close. -/
+  openComment : Bool := false
+  /-- A complete universal character name no identifier may hold. -/
+  badUcn : Bool := false
+
+/-- **A literal-aware scan of a `-U` operand**, as gcc reads its
+`#undef` line: up to a newline or carriage return outside a comment (in
+a literal too, escaped or not; #187's nineteenth, twentieth and
+twenty-fourth reviews), and outside `//` comments and string and
+character literals (`litStep`, C23's digit separators with `c23`;
+#187's twenty-seventh review):
+
+* a `/*` comment it does not close, which gcc refuses ("unterminated
+  comment"; #187's eighteenth review);
+* a complete universal character name that no identifier may hold
+  (outside a literal it can only be in one): one 6.4.3p2 forbids, one
+  outside Annex D but `$` (6.4.2.1p3), or one of Annex D.2 that starts
+  an identifier (#187's twenty-third, twenty-sixth, twenty-seventh and
+  twenty-eighth reviews); and a character of Annex D.2 in UTF-8 that
+  starts one. Any other character beyond ASCII in UTF-8 is accepted: one
+  outside Annex D is a token of its own, which gcc warns of after the
+  name (`LOCAL` then U+00A0; #187's twenty-ninth review). An incomplete UCN is read on character by
+  character (`LOCAL\u00\u0041`; #187's twenty-fourth review).
+
+`st` is the state: 0 in text, 1 in a comment, 2 in a string literal, 3
+in a character literal. Fuel: the text's length, one character or more
+a step. -/
+def scanLine (c23 : Bool) (v : String) : LineScan := go (v.length + 1) 0 false false v.toList
+where
+  digits (k : Nat) (cs : List Char) : Option (Nat × List Char) :=
+    let ds := cs.take k
+    if ds.length == k && ds.all Char.isHexDigit then some (hexValue ds, cs.drop k) else none
+  d2 (n : Nat) : Bool := annexD2Ranges.any fun (lo, hi) => lo ≤ n && n ≤ hi
+  go : Nat → Nat → Bool → Bool → List Char → LineScan
+  | 0, _, _, _, _ => {}
+  | _ + 1, st, _, _, [] => { openComment := st == 1 }
+  | k + 1, 0, num, idc, '\\' :: u :: rest =>
+    if u == 'u' || u == 'U' then
+      match digits (if u == 'u' then 4 else 8) rest with
+      | some (n, r) =>
+        if !(annexD n || n == 0x24) || (!idc && d2 n) then { badUcn := true }
+        else go k 0 num true r
+      | none => go k 0 false false (u :: rest)
+    else go k 0 false false (u :: rest)
+  | k + 1, 0, _, _, '/' :: '*' :: rest => go k 1 false false rest
+  | _ + 1, 0, _, _, '/' :: '/' :: _ => {}
+  | _ + 1, 0, _, _, '\n' :: _ | _ + 1, 0, _, _, '\r' :: _ => {}
+  | k + 1, 0, num, idc, c :: rest =>
+    if c == ' ' || c == '\t' || c == '\x0c' || c == '\x0b' then go k 0 false false rest
+    else if expSign num idc c rest.head? then go k 0 true true rest.tail
+    else if c.toNat ≥ 0x80 && !idc && d2 c.toNat then { badUcn := true }
+    else let (st, n, i) := litStep c23 num idc c rest.head?; go k st n i rest
+  | k + 1, 1, _, _, '*' :: '/' :: rest => go k 0 false false rest
+  | k + 1, 1, _, _, _ :: rest => go k 1 false false rest
+  | _ + 1, _, _, _, '\\' :: '\n' :: _ | _ + 1, _, _, _, '\\' :: '\r' :: _ => {}
+  | _ + 1, _, _, _, '\n' :: _ | _ + 1, _, _, _, '\r' :: _ => {}
+  | k + 1, st, _, _, '\\' :: _ :: rest => go k st false false rest
+  | k + 1, st, _, _, c :: rest =>
+    go k (if (st == 2 && c == '"') || (st == 3 && c == '\'') then 0 else st) false false rest
+
+/-- `scanLine`'s unterminated comment. -/
+def openComment (c23 : Bool) (v : String) : Bool := (scanLine c23 v).openComment
+
+/-- `scanLine`'s universal character name, or UTF-8 character, no
+identifier may hold. -/
+def badUcn (c23 : Bool) (v : String) : Bool := (scanLine c23 v).badUcn
+
+/-- The text of `v` after its leading white space (blanks, tabs, form
+feeds, vertical tabs) and `/* */` comments, which are white space too
+(C17 5.1.1.2p1, phase 3). -/
+def skipBlanks (v : String) : List Char := go v.length v.toList
+where
+  skip : Nat → List Char → List Char
+  | 0, cs => cs
+  | k + 1, c :: cs => if c == ' ' || c == '\t' || c == '\x0c' || c == '\x0b' then skip k cs else c :: cs
+  | _, [] => []
+  go : Nat → List Char → List Char
+  | 0, cs => cs
+  | k + 1, cs =>
+    match skip cs.length cs with
+    | '/' :: '*' :: rest => go k (comment rest)
+    | cs' => cs'
+  comment : List Char → List Char
+  | '*' :: '/' :: rest => rest
+  | _ :: rest => comment rest
+  | [] => []
+
+/-- The macro name of a `-D` or `-U` operand as GCC's `#define` or
+`#undef` line reads it: the identifier after any white space (blanks,
+tabs, form feeds, vertical tabs) and `/* */` comments, which are white
+space too (C17 5.1.1.2p1, phase 3; `-D '/**/__PIE__=1'`, #187's eighth
+and ninth reviews); its replacement text is not read
+(`-DSELECT_PIE=__PIE__` names `SELECT_PIE`, #187's tenth review). The
+frontend undefines the name `-U` gives, as gcc does (#187's twelfth
+review). -/
+def macroOperandName (v : String) : String :=
+  let cs := skipBlanks v
+  let id := ident cs
+  -- An identifier does not start with a digit, nor with a character of
+  -- Annex D.2 (6.4.2.1p2 and p3; #187's seventeenth review): then the
+  -- operand names no macro, as gcc reads it.
+  let first : Option Nat := match id with
+    | '\\' :: 'u' :: a :: b :: c :: d :: _ => some (hexValue [a, b, c, d])
+    | '\\' :: 'U' :: a :: b :: c :: d :: e :: f :: g :: h :: _ => some (hexValue [a, b, c, d, e, f, g, h])
+    | c :: _ => some c.toNat
+    | [] => none
+  if first.any fun n => ('0'.toNat ≤ n && n ≤ '9'.toNat) || annexD2Ranges.any fun (lo, hi) => lo ≤ n && n ≤ hi then "" else
+  -- A name that a complete but invalid universal character name ends
+  -- (`__PIE__\u00A0`) names no macro: gcc refuses it (#187's fifteenth
+  -- review). An incomplete one (`__PIE__\u00`, fewer hexadecimal digits
+  -- than 6.4.3 requires) is no UCN: the name ends before it, as gcc
+  -- reads it (#187's sixteenth review).
+  match cs.drop id.length with
+  | '\\' :: 'u' :: a :: b :: c :: d :: _ =>
+    if [a, b, c, d].all Char.isHexDigit then "" else String.ofList id
+  | '\\' :: 'U' :: a :: b :: c :: d :: e :: f :: g :: h :: _ =>
+    if [a, b, c, d, e, f, g, h].all Char.isHexDigit then "" else String.ofList id
+  | _ => String.ofList id
+where
+  /-- The identifier at the start, C17 6.4.2.1: letters, digits, `_`,
+  GCC's `$`, and the characters of Annex D.1 (`annexD`), in UTF-8 or as
+  universal character names `\uXXXX` and `\UXXXXXXXX` (6.4.3), as
+  written (#187's thirteenth and fourteenth reviews). -/
+  ident : List Char → List Char
+  | '\\' :: 'u' :: a :: b :: c :: d :: rest =>
+    if [a, b, c, d].all Char.isHexDigit && ucnOk (hexValue [a, b, c, d]) then
+      '\\' :: 'u' :: a :: b :: c :: d :: ident rest else []
+  | '\\' :: 'U' :: a :: b :: c :: d :: e :: f :: g :: h :: rest =>
+    if [a, b, c, d, e, f, g, h].all Char.isHexDigit && ucnOk (hexValue [a, b, c, d, e, f, g, h]) then
+      '\\' :: 'U' :: a :: b :: c :: d :: e :: f :: g :: h :: ident rest else []
+  | c :: rest =>
+    if c.isAlphanum || c == '_' || c == '$' || annexD c.toNat then c :: ident rest else []
+  | [] => []
+  /-- A UCN in an identifier: of Annex D, or `\u0024`, GCC's `$` (6.4.3p2
+  allows it; #187's fifteenth review). -/
+  ucnOk (n : Nat) : Bool := annexD n || n == 0x24
 
 end Driver

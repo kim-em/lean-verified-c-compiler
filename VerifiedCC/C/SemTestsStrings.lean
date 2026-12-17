@@ -545,6 +545,7 @@ theorem str_static_arith_ub (m : Mem) (hm : InitMem LB m) : InitAddrsOK LB m ∧
     rintro ⟨r', m', hr⟩
     cases hr with
     | vmStride hk => simp [vmStride] at hk
+    | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
     | ptrAdd _ hp =>
       cases hp with
       | blk hb' _ _ _ _ hle =>
@@ -625,13 +626,25 @@ theorem str_modify_ub (m : Mem) (hm : InitMem LS m) : RedWrong (staticCtx LS 0) 
   refine .inl ⟨⟨fun k hk => ?_, rfl, rfl⟩, fun ⟨r', m', h⟩ => ?_⟩
   · simp only [List.mem_cons, List.not_mem_nil, or_false] at hk
     rcases hk with rfl | rfl <;> rfl
-  · cases h with
-    | assign _ _ _ hs =>
-      cases hs with
-      | mk hr hb' hw' =>
-        cases hr with
-        | blk hb'' => rw [hb] at hb''; cases hb''; rw [hb'] at hb; cases hb; rw [hw] at hw'; cases hw'
-    | assignNullptr _ ht => cases ht
+  · -- No step to a value; so none that defers the store (`Red.defer`).
+    have H : ∀ r' m', Red (staticCtx LS 0) assignR m r' m' → (∀ st e, r' ≠ .pend st e) → False := by
+      intro r' m' h hnp
+      cases h with
+      | defer => exact hnp _ _ rfl
+      | compoundRead _ _ _ hd => simp [RExpr.done] at hd
+      | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+      | assign _ _ _ hs =>
+        cases hs with
+        | mk hr hb' hw' =>
+          cases hr with
+          | blk hb'' => rw [hb] at hb''; cases hb''; rw [hb'] at hb; cases hb; rw [hw] at hw'; cases hw'
+      | assignNullptr _ ht => cases ht
+    by_cases hp : ∃ st e, r' = .pend st e
+    · cases h with
+      | defer _ _ hi => exact H _ _ hi (fun _ _ h => by cases h)
+      | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+      | _ => obtain ⟨_, _, hp⟩ := hp; cases hp
+    · exact H _ _ h fun st e he => hp ⟨st, e, he⟩
 
 /-! ### Automatic arrays initialised from a literal (`Step.initString`) -/
 

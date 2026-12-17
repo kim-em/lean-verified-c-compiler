@@ -31,6 +31,7 @@ theorem Plug.trans {e x y e' r r' : RExpr} (h₁ : Plug e x y e') (h₂ : Plug x
   | here => exact h₂
   | kid hk _ ih => exact .kid hk (ih h₂)
   | seqd _ ih => exact .seqd (ih h₂)
+  | pend _ ih => exact .pend (ih h₂)
 
 /-! ### Contexts -/
 

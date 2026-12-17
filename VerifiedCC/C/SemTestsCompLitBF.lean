@@ -309,6 +309,7 @@ theorem bf_store_none (e : Ast.Expr) (v : Val) (m : Mem)
     ¬ ∃ r' m', Red (XV bfsTy) (.op (litN #[.store #[.member 5 0] e]) bfsTy [.val .void [], .val v []]) m r' m' := by
   rintro ⟨r', m', h⟩
   cases h with
+  | pendLift hl => simp [liftThrough, litN] at hl
   | @litPick x steps hs ty fp m lv path e off sty i _ _ hsl => rcases i with _ | _ | i <;> simp [litOpen] at hsl
   | @litPickBF x steps hs ty fp m lv path e off bf i _ _ hsl => rcases i with _ | _ | i <;> simp [litOpen] at hsl
   | litStore _ hl hst hsub =>
@@ -417,6 +418,7 @@ theorem lit_bf_zero_bounds_stuck :
   refine ⟨by simp [RedInSlice, NodeInSlice, litN], ?_⟩
   rintro ⟨r', m', h⟩
   cases h with
+  | pendLift hl => simp [liftThrough, litN] at hl
   | @litPick x steps hs ty fp m lv path e off sty i _ hst => rcases i with _ | i <;> simp at hst
   | @litPickBF x steps hs ty fp m lv path e off bf i _ hst => rcases i with _ | i <;> simp at hst
   | litZero _ hl hs hsub =>
@@ -451,6 +453,7 @@ theorem lit_bf_volatile_stuck (e : Ast.Expr) (m : Mem) :
   rintro ⟨r', m', h⟩
   have el : (XB s1VolTy).act.localVar litName = some (lvOf s1VolTy) := rfl
   cases h with
+  | pendLift hl => simp [liftThrough, litN] at hl
   | @litPick x steps hs ty fp m lv path e' off sty i hl hst _ _ hsub =>
     rw [el] at hl; cases hl
     rcases i with _ | i <;> simp at hst

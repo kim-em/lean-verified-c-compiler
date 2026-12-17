@@ -24,6 +24,7 @@ def _root_.VerifiedCC.C.RExpr.holes : RExpr → Nat
   | .hole _ => 1
   | .op _ _ ks => holesL ks
   | .seqd _ _ _ r => r.holes
+  | .pend _ e => e.holes
   | .src _ | .val _ _ | .loc _ _ => 0
 
 /-- The number of call holes in a list of runtime expressions. -/
@@ -52,6 +53,7 @@ theorem _root_.VerifiedCC.C.Plug.holes {e r r' e' : RExpr} (h : Plug e r r' e') 
     have := holesL_set kids i k k' hk
     omega
   | seqd _ ih => simpa [RExpr.holes] using ih
+  | pend _ ih => simpa [RExpr.holes] using ih
 
 /-- A position found by `Plug` can be filled with anything. -/
 theorem _root_.VerifiedCC.C.Plug.replug {e r r' e' : RExpr} (h : Plug e r r' e') (r'' : RExpr) : ∃ e'', Plug e r r'' e'' := by
@@ -59,6 +61,7 @@ theorem _root_.VerifiedCC.C.Plug.replug {e r r' e' : RExpr} (h : Plug e r r' e')
   | here => exact ⟨_, .here⟩
   | kid hk _ ih => obtain ⟨k'', hk''⟩ := ih; exact ⟨_, .kid hk hk''⟩
   | seqd _ ih => obtain ⟨e'', h''⟩ := ih; exact ⟨_, .seqd h''⟩
+  | pend _ ih => obtain ⟨e'', h''⟩ := ih; exact ⟨_, .pend h''⟩
 
 theorem holesL_pos : ∀ (ks : List RExpr), holesL ks ≠ 0 → ∃ (i : Nat) (k : RExpr), ks[i]? = some k ∧ k.holes ≠ 0
   | [], h => absurd rfl h
@@ -81,6 +84,9 @@ theorem hole_plug : ∀ (e : RExpr), e.holes ≠ 0 → ∃ fp, ∀ x, ∃ e', Pl
   | .seqd n ty fp' r, h => by
     obtain ⟨fp, hfp⟩ := hole_plug r (by simpa [RExpr.holes] using h)
     exact ⟨fp, fun x => by obtain ⟨r', hr'⟩ := hfp x; exact ⟨_, .seqd hr'⟩⟩
+  | .pend st e, h => by
+    obtain ⟨fp, hfp⟩ := hole_plug e (by simpa [RExpr.holes] using h)
+    exact ⟨fp, fun x => by obtain ⟨e', he'⟩ := hfp x; exact ⟨_, .pend he'⟩⟩
   | .src _, h | .val _ _, h | .loc _ _, h => absurd rfl h
 termination_by e => sizeOf e
 
@@ -99,6 +105,7 @@ theorem _root_.VerifiedCC.C.Plug.holes_le {e r r' e' : RExpr} (h : Plug e r r' e
   | here => exact Nat.le_refl _
   | kid hk _ ih => simp only [RExpr.holes]; exact Nat.le_trans ih (holes_le_holesL _ _ _ hk)
   | seqd _ ih => simpa [RExpr.holes] using ih
+  | pend _ ih => simpa [RExpr.holes] using ih
 
 /-- A `Plug` into an expression with no hole takes out no hole. -/
 theorem _root_.VerifiedCC.C.Plug.holes_zero {e r r' e' : RExpr} (h : Plug e r r' e') (he : e.holes = 0) :
@@ -114,6 +121,7 @@ theorem _root_.VerifiedCC.C.Plug.plugRet {e r r' e' : RExpr} (h : Plug e r r' e'
   | here => exact ⟨_, .here⟩
   | kid hk _ ih => obtain ⟨_, h⟩ := ih; exact ⟨_, .kid hk h⟩
   | seqd _ ih => obtain ⟨_, h⟩ := ih; exact ⟨_, .seqd h⟩
+  | pend _ ih => obtain ⟨_, h⟩ := ih; exact ⟨_, .pend h⟩
 
 /-- A position found by `Plug` is one for `PlugRed` too. -/
 theorem _root_.VerifiedCC.C.Plug.plugRed {e r r' e' : RExpr} (h : Plug e r r' e') : ∃ e'', PlugRed e r r' e'' := by
@@ -132,6 +140,7 @@ theorem _root_.VerifiedCC.C.PlugRet.holes {e r r' e' : RExpr} (h : PlugRet e r r
     have := holesL_set kids i k k' hk
     omega
   | seqd _ ih => simpa [RExpr.holes] using ih
+  | pend _ ih => simpa [RExpr.holes] using ih
 
 mutual
 /-- Two runtime expressions that differ at most in the footprints of
@@ -144,6 +153,7 @@ inductive SeqEq : RExpr → RExpr → Prop
   | hole {fp} : SeqEq (.hole fp) (.hole fp)
   | op {n ty ks ks'} : SeqEqL ks ks' → SeqEq (.op n ty ks) (.op n ty ks')
   | seqd {n ty fp fp' e e'} : SeqEq e e' → SeqEq (.seqd n ty fp e) (.seqd n ty fp' e')
+  | pend {st e e'} : SeqEq e e' → SeqEq (.pend st e) (.pend st e')
 
 /-- `SeqEq`, operand by operand. -/
 inductive SeqEqL : List RExpr → List RExpr → Prop
@@ -159,6 +169,7 @@ theorem SeqEq.refl : ∀ e : RExpr, SeqEq e e
   | .hole _ => .hole
   | .op _ _ ks => .op (SeqEqL.refl ks)
   | .seqd _ _ _ r => .seqd (SeqEq.refl r)
+  | .pend _ e => .pend (SeqEq.refl e)
 
 theorem SeqEqL.refl : ∀ ks : List RExpr, SeqEqL ks ks
   | [] => .nil
@@ -178,6 +189,7 @@ theorem _root_.VerifiedCC.C.PlugRet.plug {e r r' e' : RExpr} (h : PlugRet e r r'
   | here => exact ⟨_, .here, SeqEq.refl _⟩
   | kid hk _ ih => obtain ⟨_, hp, hs⟩ := ih; exact ⟨_, .kid hk hp, .op (SeqEqL.set hk hs)⟩
   | seqd _ ih => obtain ⟨_, hp, hs⟩ := ih; exact ⟨_, .seqd hp, .seqd hs⟩
+  | pend _ ih => obtain ⟨_, hp, hs⟩ := ih; exact ⟨_, .pend hp, .pend hs⟩
 
 /-- **A `Plug` is a `PlugRet` up to `SeqEq`.** -/
 theorem _root_.VerifiedCC.C.Plug.plugRetEq {e r r' e' : RExpr} (h : Plug e r r' e') :
@@ -186,6 +198,7 @@ theorem _root_.VerifiedCC.C.Plug.plugRetEq {e r r' e' : RExpr} (h : Plug e r r' 
   | here => exact ⟨_, .here, SeqEq.refl _⟩
   | kid hk _ ih => obtain ⟨_, hp, hs⟩ := ih; exact ⟨_, .kid hk hp, .op (SeqEqL.set hk hs)⟩
   | seqd _ ih => obtain ⟨_, hp, hs⟩ := ih; exact ⟨_, .seqd hp, .seqd hs⟩
+  | pend _ ih => obtain ⟨_, hp, hs⟩ := ih; exact ⟨_, .pend hp, .pend hs⟩
 
 /-- `PlugRet` is transitive: a position inside the subexpression at a
 position. -/
@@ -195,6 +208,7 @@ theorem _root_.VerifiedCC.C.PlugRet.trans {e x y e' r r' : RExpr} (h₁ : PlugRe
   | here => exact h₂
   | kid hk _ ih => exact .kid hk (ih h₂)
   | seqd _ ih => exact .seqd (ih h₂)
+  | pend _ ih => exact .pend (ih h₂)
 
 /-- `PlugRed` takes out `r` and puts in `r'`, as `Plug` does. -/
 theorem _root_.VerifiedCC.C.PlugRed.holes {e r r' e' : RExpr} (h : PlugRed e r r' e') :

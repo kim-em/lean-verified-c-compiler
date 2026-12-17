@@ -1113,8 +1113,10 @@ theorem asm_bitfield_output_stuck (X : Ctx) (e : Ast.Expr) (c : CompositeId) (i 
       ¬ Red X (.op (.bitField e c i) ty [.loc p fp]) m r m' := by
   refine ⟨rfl, fun h => by simp [RedInSlice, NodeInSlice] at h, ?_⟩
   intro h
-  cases h
-  all_goals cases ‹vmKids _ = some _›
+  cases h with
+  | defer hs => cases hs
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+  | _ => cases ‹vmKids _ = some _›
 
 /-- **An array of arrays is a memory operand**: `"m"(*p)` for
 `int (*p)[2][2]` has a layout (16 bytes), so the block's operands have

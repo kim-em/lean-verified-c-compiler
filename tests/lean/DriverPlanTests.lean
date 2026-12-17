@@ -54,8 +54,10 @@ private def has (xs : Array String) (w : List String) : Bool :=
 #guard (cg ["-g", "x.c"]).map (·.debugLevel) == some 2
 #guard (cg ["-g3", "-g0", "x.c"]).map (·.debugLevel) == some 0
 #guard (cg ["-gdwarf-4", "x.c"]).map (·.dwarfVersion) == some (some 4)
-#guard (cg ["-fPIE", "x.c"]).map (·.pie) == some (some true)
-#guard (cg ["-fno-pie", "x.c"]).map (·.pie) == some (some false)
+#guard (cg ["-fPIE", "x.c"]).map (·.pie) == some (some 2)
+#guard (cg ["-fpie", "x.c"]).map (·.pie) == some (some 1)
+#guard (cg ["-fno-pie", "x.c"]).map (·.pie) == some (some 0)
+#guard (cg ["x.c"]).map (·.pie) == some none
 #guard (cg ["-fvisibility=hidden", "x.c"]).map (·.visibility) == some .hidden
 #guard (cg ["-ffunction-sections", "-fdata-sections", "x.c"]).map (fun c => (c.functionSections, c.dataSections)) == some (true, true)
 #guard (cg ["-fno-omit-frame-pointer", "x.c"]).map (·.omitFramePointer) == some (some false)
@@ -250,6 +252,16 @@ private def copies (args : List String) : Option (Array (String × String)) :=
 #guard withExt "sub/x.o" "d" == "sub/x.d"
 #guard withExt "prog" "d" == "prog.d"
 #guard withExt "a.b/prog" "d" == "a.b/prog.d"
+-- Issue #19: a dependency file after `-o` drops the suffix from the last
+-- `.` of the file name, the first character of a hidden file's included.
+#guard depWithExt ".out" == ".d"
+#guard depWithExt "sub/.out" == "sub/.d"
+#guard depWithExt "a.b/prog" == "a.b/prog.d"
+#guard depWithExt "x.tar.gz" == "x.tar.d"
+#guard depWithExt "sub/x.o" == "sub/x.d"
+#guard depWithExt "dir.dot/" == "dir.dot/.d"
+#guard depWithExt "d.x/y" == "d.x/y.d"
+#guard (ok ["-E", "-MD", "x.c", "-o", ".out"]).map (depFileDefault · ⟨"x.c", .c⟩) == some ".d"
 #guard dropExt "sub/y.o" == "sub/y"
 #guard dropExt "a.b/y" == "a.b/y"
 #guard quoteWord "a \"b\"\\" == "\"a \\\"b\\\"\\\\\""
@@ -304,7 +316,9 @@ private def linkRef (args : List String) : Option String := (ok args).bind linkR
 #guard linkRef ["-nostdlib", "-fvcc-require-image-check", "a.c"] == none
 #guard linkRef ["a.c"] == none
 #guard linkRef ["-fvcc-require-image-check", "a.c"] == none
-#guard (linkRef ["-fvcc-require-image-check", "-pie", "a.c"]).map (·.startsWith "lean-cc: -fvcc-require-image-check: -pie") == some true
+-- A PIE and a non-PIE are both checked (milestone 6).
+#guard linkRef ["-fvcc-require-image-check", "-pie", "a.c"] == none
+#guard linkRef ["-fvcc-require-image-check", "-no-pie", "a.c"] == none
 #guard (linkRef ["-nostdlib", "-pie", "a.c"]).map (·.startsWith "lean-cc: '-pie' is not supported") == some true
 -- Only links of C compiled here are concerned, and, under
 -- -fvcc-require-image-check, a final link with no C compiled here, which
@@ -315,9 +329,12 @@ private def linkRef (args : List String) : Option String := (ok args).bind linkR
 #guard linkRef ["a.o"] == none
 #guard linkRef ["-fvcc-require-image-check", "-c", "a.c"] == none
 #guard linkRef ["-pie", "-nostdlib", "-S", "a.c"] == none
-#guard (ok ["a.c", "-pie"]).map (fun o => (hostLink o).items) ==
-  some #[.arg "-no-pie", .arg "-Wl,-z,now", .arg "-Wl,--emit-relocs", .input ⟨"a.c", .c⟩, .arg "-pie"]
-#guard (uncheckedNote "prog" "-pie links a position-independent executable").startsWith "lean-cc: note: prog: the linked-image check was not run: -pie"
+-- No `-pie` or `-no-pie` of the driver's: gcc's own default, or the user's.
+#guard (ok ["a.c", "-no-pie"]).map (fun o => (hostLink o).items) ==
+  some #[.arg "-Wl,-z,now", .arg "-Wl,--emit-relocs", .input ⟨"a.c", .c⟩, .arg "-no-pie"]
+#guard (ok ["a.c"]).map (fun o => (hostLink o).items) ==
+  some #[.arg "-Wl,-z,now", .arg "-Wl,--emit-relocs", .input ⟨"a.c", .c⟩]
+#guard (uncheckedNote "prog" "-static links the host C library statically").startsWith "lean-cc: note: prog: the linked-image check was not run: -static"
 
 -- Standard input's default dependency target under -E is `-`, as gcc's.
 #guard (match parse ["-E", "-MD", "-x", "c", "-", "-o", "out.i"] with
@@ -521,3 +538,28 @@ private def commandWrites (tool : Tool) (args : List String) : List String :=
 -- Files named by forwarded assembler and linker words are read.
 #guard (ok ["-c", "-Xassembler", "f.s", "-Wa,--MD,d.d", "-Wl,--version-script,v.map,-Map,m.map", "-T", "s.ld",
     "-include", "h.h", "a.S"]).map forwardedReads == some ["f.s", "v.map", "a.S", "s.ld", "h.h"]
+-- Issue #19: an operand that names no file (a symbol) is not listed, so
+-- `-Wl,-e,main -o main` can be rebuilt. The files ld would find by
+-- searching are not tracked: a link that replaces an existing file is
+-- refused when ld would search for one (`refuseLinkSearch`).
+#guard (ok ["-Wl,-e,main", "a.o", "-o", "main"]).map forwardedReads == some ["a.o"]
+#guard (ok ["-Wl,--entry=main,--defsym=x=1,-u,y", "a.o"]).map forwardedReads == some ["a.o"]
+#guard (ok ["-Lscripts", "-T", "layout.ld", "a.o"]).map forwardedReads == some ["a.o", "layout.ld"]
+#guard (ok ["-Wl,--dynamic-list=d.lst,-R,syms.o,--library-path=q", "-Wl,-dT,x.ld", "a.o"]).map forwardedReads ==
+  some ["d.lst", "syms.o", "x.ld", "a.o"]
+#guard (ok ["-c", "-T", "l.ld", "a.s"]).map (ldOperandsOf · ldSearchNames true) == some []
+#guard (ok ["-T", "l.ld", "-Wl,--version-script=v.map,--retain-symbols-file=k", "a.o"]).map (ldOperandsOf · ldSearchNames true) ==
+  some ["l.ld", "v.map"]
+-- Issue #19: an assembler option that prints and exits is refused.
+#guard rejected ["-c", "-Wa,--version", "a.s"]
+#guard rejected ["-c", "-Xassembler", "-help", "a.s"]
+#guard rejected ["-c", "-Wa,--dump-config", "a.s"]
+-- Only when the build assembles: -S and -E do not.
+#guard (ok ["-S", "-Wa,--version", "a.S"]).isSome
+#guard (ok ["-E", "-Wa,--version", "a.S"]).isSome
+-- Nor a driver query or objects alone (Codex round 6 on PR #155).
+#guard (ok ["--version", "-Wa,--version"]).isSome
+#guard (ok ["--version", "-Wa,--version", "f.s"]).isSome
+#guard (ok ["-Wa,--version", "f.o", "-o", "app"]).isSome
+#guard rejected ["-Wa,--version", "a.c", "-o", "app"]
+#guard (msg ["-c", "-Wa,--target-help", "a.s"]).startsWith "lean-cc: '-Wa,--target-help' is not supported"

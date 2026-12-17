@@ -65,6 +65,7 @@ theorem step_convInt {cf fe : Bool} {ck : ConvKind} {e : Ast.Expr} {ty : QualTyp
     rw [← eval_agree hag _ hr] at h₁
     simp only [Expr.eval, h₁] at he
     cases hred with
+    | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
     | conv hc =>
       obtain ⟨k₁, hk₁⟩ := hei
       rw [hk₁, hty] at hc
@@ -91,6 +92,7 @@ theorem step_convInt_stuck {cf fe : Bool} {ck : ConvKind} {e : Ast.Expr} {ty : Q
   · refine Wrongs.pre (hs.ctx (isCtx_one _ _)) (Wrongs.of_nored (inSlice1 rfl hn) ?_)
     rintro ⟨r', m', hred⟩
     cases hred with
+    | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
     | conv hc =>
       obtain ⟨k₁, hk₁⟩ := hei
       rw [hk₁, hty] at hc
@@ -148,6 +150,7 @@ theorem step_arith {fe : Bool} {op : ArithOp} {ak : ArithKind} {x y : Ast.Expr} 
     refine CU.of_red (inSlice2 rfl rfl hn) fun r' m'' hred => ?_
     cases hred with
     | vmStride hk => simp [C.vmStride] at hk
+    | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
     | @arith _ _ _ _ _ _ xi yi _ _ _ s w z hk _ hi =>
       have hx' := hx.1; have hy' := hy.1
       rw [← eval_agree hag _ hra] at hx'
@@ -173,6 +176,7 @@ theorem step_arith_stuck {fe : Bool} {op : ArithOp} {ak : ArithKind} {x y : Ast.
   rintro ⟨r', m'', hred⟩
   cases hred with
   | vmStride hk => simp [C.vmStride] at hk
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | @arith _ _ _ _ _ _ xi yi _ _ _ s w z hk _ hi =>
     obtain ⟨w₀, s₀, h₁, -, h₃⟩ := arithR_eval har hx.1 hy.1
     rw [h₁] at hka
