@@ -18,8 +18,10 @@
 # skipped) and here-strings, case patterns, and the separators | |& || &&
 # ; & and newlines; a pipe goes on past newlines, blank lines and
 # comments. The command after a pipe is reported if it is a quiet grep:
-# `grep`, `egrep` or `fgrep`, after assignments, `command` or `env
-# NAME=VALUE...` (also by path, `/usr/bin/env`), given `-q` in any
+# `grep`, `egrep` or `fgrep`, after assignments, `command` or `env`
+# (also by path, `/usr/bin/env`; its options, with the values of -u, -C,
+# -a and their long forms in any abbreviation, `--un NAME`, then its
+# NAME=VALUE assignments; a grep in an `env -S` string is unsupported), given `-q` in any
 # short-option group (anywhere among its words, as GNU grep reads options
 # after operands too; not as the value of `-e` and the like), or
 # `--quiet`/`--silent` or any abbreviation GNU grep resolves to either
@@ -100,13 +102,16 @@ function owner(   k) { k = d; while (!code(T[k])) k--; return k }
 function addc(c,   k) { k = owner(); W[k] = W[k] c; INW[k] = 1 }
 function reset(k) { W[k] = ""; INW[k] = 0; NW[k] = 0; CL[k] = 0; PIPED[k] = 0; PS[k] = 0; PF[k] = 0
   KW[k] = 0; KPL[k] = 0; CASE[k] = 0; RED[k] = ""; SIN[k] = 0; CONT[k] = 0; QW[k] = 0; TK[k] = 0
-  KST[k] = 0; PST[k] = 0; PLN[k] = ++NPL }
+  KST[k] = 0; PST[k] = 0; PLN[k] = ++NPL; PPL[k] = 0; PPLN[k] = 0; KPS[k] = 0 }
 function inpiped(k) { return PIPED[k] || PF[k] || (KPL[k] && KW[k] >= KPL[k]) }
+# The first line of the pipeline a command of frame k reads: that of the frame
+# (PST), else that of a piped compound it is in (KPS), else its own line.
+function pstart(k) { return PST[k] ? PST[k] : ((KPL[k] && KW[k] >= KPL[k] && KPS[k]) ? KPS[k] : 0) }
 function push(t,   p) { p = d; d++; T[d] = t; if (code(t)) { reset(d); PF[d] = (t == "pst2") } }
 # A frame reading its owner pipe starts at that pipeline (PST), so that a
 # finding inside it is reported, and exempted, from the pipeline start (#104).
 function pushcode(t, piped,   o) { o = owner(); push(t); PF[d] = piped
-  if (piped) PST[d] = PST[o] ? PST[o] : (PS[o] ? PS[o] : (CL[o] ? CL[o] : FNR)) }
+  if (piped) PST[d] = PST[o] ? PST[o] : (PS[o] ? PS[o] : (pstart(o) ? pstart(o) : (CL[o] ? CL[o] : FNR))) }
 function closeframe(   k) { k = d; endword(); endcmd(k); d-- }
 function pop() { if (code(T[d])) closeframe(); else d-- }
 function finding(l, e, kind) { nf++; FL[nf] = l; FE[nf] = e; FK[nf] = kind; FD[nf] = owner(); FP[nf] = PLN[owner()] }
@@ -153,8 +158,17 @@ function greparg(k, j,    w, c, x, pat, endop, rec, nops, i, std) {
   FILEOP = !std && (rec || nops - (pat ? 0 : 1) > 0)
   return QUIET
 }
+# Does the env option w take the next word as its value: a short group
+# ending in -u, -C or -a, or a long option without = that GNU env resolves
+# to --unset, --chdir or --argv0 (any unambiguous abbreviation, --un).
+function envval(w,    nm) {
+  if (w ~ /^-[A-Za-z]*[uCa]$/) return 1
+  if (w !~ /^--[a-z0-9-]+$/) return 0
+  nm = substr(w, 3)
+  return index("unset", nm) == 1 || index("chdir", nm) == 1 || index("argv0", nm) == 1
+}
 function check(k, direct,    i, w, n, j, l, e, wrap, b) {
-  l = direct ? PS[k] : (PST[k] ? PST[k] : CL[k]); e = FNR; n = NW[k]; i = 1
+  l = direct ? PS[k] : (pstart(k) ? pstart(k) : CL[k]); e = FNR; n = NW[k]; i = 1
   while (i <= n && WD[k, i] ~ /^[A-Za-z_][A-Za-z_0-9]*(\[[^]]*\])?\+?=/) i++
   if (base(WD[k, i]) == "command") {
     i++
@@ -170,7 +184,7 @@ function check(k, direct,    i, w, n, j, l, e, wrap, b) {
         for (j = i; j <= n; j++) if (WD[k, j] ~ /grep/) { finding(l, e, "unsupported (grep in a string split by env -S)"); return }
         return
       }
-      if (WD[k, i] ~ /^(-[A-Za-z]*[uC]|--unset|--chdir)$/) i++
+      if (envval(WD[k, i])) i++
       i++
     }
     while (i <= n && WD[k, i] ~ /^[A-Za-z_][A-Za-z_0-9]*=/) i++
@@ -226,6 +240,10 @@ function endword(   k, w, r, q, st) {
       if (!CL[k]) CL[k] = FNR
       if (KW[k] == 1) KST[k] = CL[k]
       if (PIPED[k] && !PS[k]) PS[k] = CL[k]
+      # The first line of the incoming pipeline, which the separators inside the
+      # compound do not reset: a finding inside it is reported, and
+      # exempted, from there.
+      if (PIPED[k] && KPL[k] == KW[k]) KPS[k] = PS[k]
       PIPED[k] = 0; CL[k] = 0; return
     }
     if (w ~ /^(fi|done)$/ || (w == "esac" && CASE[k] == 0)) { closekw(k); return }
@@ -245,13 +263,18 @@ function pipe(   k) {
 }
 function sep(op,   k) {
   endword(); k = owner(); endcmd(k)
+  # The pipeline just ended, and its line: a comment later on that line,
+  # before another command starts, still follows it (`a | grep -q x; #
+  # pipefail-ok: ...`).
+  PPL[k] = PLN[k]; PPLN[k] = FNR
   PIPED[k] = 0; PS[k] = 0; CL[k] = 0; CONT[k] = (op == "&&" || op == "||"); PLN[k] = ++NPL
 }
 # An exemption, with the depth of the frame it is in and the pipeline of
 # that frame it follows: it exempts the findings of that pipeline and of
 # the frames inside the frame, not of the pipelines around it (a comment
 # inside a substitution) nor of another pipeline of its frame (#104).
-function comment(s,   k) { if (s ~ /^#[ \t]*pipefail-ok:[ \t]*[^ \t]/) { k = owner(); if (!(FNR in EX) || k < EX[FNR]) { EX[FNR] = k; EXP[FNR] = PLN[k] } } }
+function comment(s,   k) { if (s ~ /^#[ \t]*pipefail-ok:[ \t]*[^ \t]/) { k = owner(); if (!(FNR in EX) || k < EX[FNR]) { EX[FNR] = k; EXP[FNR] = PLN[k]
+  EXQ[FNR] = (NW[k] == 0 && !INW[k] && PPLN[k] == FNR) ? PPL[k] : -1 } } }
 function addq() { addc(""); QW[owner()] = 1 }
 function oddbs(line,   n) { n = 0; while (n < length(line) && substr(line, length(line) - n, 1) == "\\") n++; return n % 2 }
 function hexv(c) { return index("0123456789abcdef", tolower(c)) - 1 }
@@ -276,8 +299,10 @@ function hdword(line, i,   n, c, q) {
 function scanline(line,    n, i, c, t, k, two, three, join, x, v, m, fd, toin, hs) {
   if (inhd) {
     # In an unquoted body, a line ending in an odd number of backslashes
-    # joins the next before the delimiter is looked for (#104).
-    if (HJ) { line = HJP line; HJ = 0 } else if (HDT[hi]) sub(/^\t+/, "", line)
+    # joins the next before the delimiter is looked for (#104); with <<-
+    # the leading tabs of the joined line are stripped too.
+    if (HJ) { line = HJP line; HJ = 0 }
+    if (HDT[hi]) sub(/^\t+/, "", line)
     if (line == HD[hi]) { hi++; if (hi > nh) { inhd = 0; nh = 0 } return }
     if (!HDQ[hi] && oddbs(line)) { HJ = 1; HJP = substr(line, 1, length(line) - 1) }
     return
@@ -417,7 +442,7 @@ function endfile(   i, l, ex) {
   if (d > 0 || inhd) { printf "pipefail-lint: %s: cannot scan: an unterminated %s at the end of the file\n", fname, inhd ? "here-document" : "quote or substitution" > "/dev/stderr"; bad = 1 }
   for (i = 1; i <= nf; i++) {
     ex = 0
-    for (l = FL[i]; l <= FE[i]; l++) if ((l in EX) && (EX[l] < FD[i] || (EX[l] == FD[i] && EXP[l] == FP[i]))) ex = 1
+    for (l = FL[i]; l <= FE[i]; l++) if ((l in EX) && (EX[l] < FD[i] || (EX[l] == FD[i] && (EXP[l] == FP[i] || EXQ[l] == FP[i])))) ex = 1
     if (!ex) { printf "%s:%d: %s%s\n", fname, FL[i], (FK[i] != "" ? FK[i] ": " : ""), src[FL[i]]; found = 1 }
   }
   fname = ""

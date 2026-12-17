@@ -64,3 +64,12 @@ cat <<EOF
 \
 EOF
 producer | has pat   # the delimiter after a joined empty line ended the document (#104)
+producer | grep -q pat; # pipefail-ok: writes one short line (a trailing exemption after a semicolon, #104)
+producer | # pipefail-ok: writes one short line (the incoming pipeline of a compound, #104)
+if true; then
+  result=$(grep -q pat)
+fi
+cat <<-EOF
+\
+	EOF
+producer | has pat   # the joined line's tabs stripped under <<-, the document ended (#104)

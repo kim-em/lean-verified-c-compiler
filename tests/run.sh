@@ -1704,8 +1704,22 @@ else grep -q "seven.c:1:.*\[bounds.params\]" "$out/s1.err" && grep -q "lean-cc: 
 if "$cc" -S "$s1/accept/control.c" -o "$out/emitS.s" && "$cc" --emit-c-unit="$s1/accept/control.c" -o "$out/emitU.s"; then
   n=$(wc -c < "$out/emitU.s")
   if [ "$n" -gt 0 ] && cmp -s -n "$n" "$out/emitS.s" "$out/emitU.s" \
-     && [ "$(tail -c +$((n + 1)) "$out/emitS.s" | sed -n 2p)" = $'\t.section .note.vcc.unit,"",@note' ] \
-     && [ "$(tail -c +$((n + 1)) "$out/emitS.s" | grep -c '^\s*\.section')" -eq 1 ]; then
+     && tail -c +$((n + 1)) "$out/emitS.s" > "$out/emitS.note" \
+     && python3 -I -c '
+import re, sys
+# The whole suffix: one ELF note, section .note.vcc.unit, name "VCC",
+# type 1, and exactly descsz bytes of description, then the alignment,
+# and nothing else (Codex round 2 on PR #206).
+ls = open(sys.argv[1]).read().split("\n")
+head = ["", "\t.section .note.vcc.unit,\"\",@note", "\t.balign 4", "\t.long 4"]
+assert ls[:4] == head, ls[:4]
+m = re.fullmatch(r"\t\.long ([0-9]+)", ls[4]); assert m, ls[4]
+assert ls[5:7] == ["\t.long 1", "\t.byte 86, 67, 67, 0"], ls[5:7]
+assert ls[-2:] == ["\t.balign 4", ""], ls[-2:]
+body = ls[7:-2]
+assert body and all(re.fullmatch(r"\t\.byte [0-9]+(, [0-9]+)*", l) for l in body), body
+assert sum(l.count(",") + 1 for l in body) == int(m.group(1))
+' "$out/emitS.note"; then
     pass "-S writes --emit-c-unit's text (emitText) and the unit's note"
   else fail "-S and --emit-c-unit differ: $(cmp "$out/emitS.s" "$out/emitU.s" 2>&1 | head -1)"; fi
 else fail "-S / --emit-c-unit of control.c"; fi

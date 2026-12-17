@@ -169,22 +169,27 @@ def reach (env : Environment) (root : Name) (stop : Name → Bool) (bad : Name �
         seen := seen.insert r; parent := parent.insert r c; work := work.push r
   return (none, found)
 
-/-- The modules `root` imports, transitively, with itself. -/
+/-- The modules `root` imports, transitively, with itself. A module is
+marked when it is queued, so each is queued once and the walk takes at
+most one step per module of the environment, every one of them visited
+(Codex round 2 on PR #206: marked when popped, a shared import queued
+again for each importer used up the steps before later imports). -/
 def importClosure (env : Environment) (root : Name) : Std.HashSet Name := Id.run do
   let mut idx : Std.HashMap Name Nat := {}
   for h : i in [0:env.header.moduleNames.size] do idx := idx.insert env.header.moduleNames[i] i
-  let mut seen : Std.HashSet Name := {}
+  let mut seen : Std.HashSet Name := ({} : Std.HashSet Name).insert root
   let mut todo := [root]
   for _ in [0:env.header.moduleNames.size + 1] do
     match todo with
     | [] => break
     | m :: rest =>
       todo := rest
-      if seen.contains m then continue
-      seen := seen.insert m
       if let some i := idx[m]? then
         if let some d := env.header.moduleData[i]? then
-          todo := d.imports.toList.map (·.module) ++ todo
+          for imp in d.imports do
+            unless seen.contains imp.module do
+              seen := seen.insert imp.module
+              todo := imp.module :: todo
   return seen
 
 /-- The module initialisers of the modules the executable's root module
