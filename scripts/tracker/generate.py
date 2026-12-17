@@ -463,7 +463,18 @@ def reasons(p, rules):
         # An error or a failed link is not a refusal: its messages are shown
         # on its page, and it adds nothing to the refusal tables.
         return {}
-    if not out:
+    # A refusal with no diagnostic code, the program's or one unit's (the
+    # others' codes do not explain it), is unclassified: otherwise a known
+    # unblocker would be credited as the only blocker of a program that
+    # has another, unknown, reason too. A unit's diagnostics are known
+    # only when each says which unit it came from (collect.py) and none
+    # was dropped (truncated).
+    ds = p.get("diagnostics", [])
+    units = p.get("results", {}).get("lean-cc", {}).get("-O1", {}).get("units", {})
+    coded = {d.get("unit") for d in ds if d.get("code")}
+    uncoded_unit = (not truncated(p) and all("unit" in d for d in ds)
+                    and any(isinstance(r, dict) and r.get("refused") and u not in coded for u, r in units.items()))
+    if not out or uncoded_unit:
         out["unclassified"] = {(None, "refused without a diagnostic code"): []}
     return out
 

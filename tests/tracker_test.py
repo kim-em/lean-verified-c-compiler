@@ -281,6 +281,13 @@ check("classify: an indirect call is fn-ptr",
 check("classify: va_arg and the varargs builtins are varargs-defs",
       gen.classify("slice.expr", "va_arg is outside the slice", rules) == "varargs-defs"
       and gen.classify("slice.expr", "the varargs builtins are outside the slice", rules) == "varargs-defs")
+# A definition outside the ABI relation's domain (slice.abi,
+# Slice.checkCovered): variadic, or with a va_list parameter.
+check("classify: a definition outside the ABI relation's domain (slice.abi) is varargs-defs",
+      gen.classify("slice.abi", "the function 'f' is variadic, and a variadic definition is outside the ABI "
+                   "relation's domain, outside the slice", rules) == "varargs-defs"
+      and gen.classify("slice.abi", "the function 'g' has a parameter or result outside the ABI relation's "
+                       "domain (such as a va_list parameter), outside the slice", rules) == "varargs-defs")
 check("norm: identifiers masked, quoted types kept",
       gen.norm("a parameter of 'printf' has type 'pointer to const char'")
       == "a parameter of '…' has type 'pointer to const char'")
@@ -778,6 +785,21 @@ try:
           "the index names no demo",
           drc2_ == 0 and "Only-blocker demos off target"
           not in open(os.path.join(work, "site-d2", "index.html"), encoding="utf-8").read())
+    # One unit refused with a code, another without one: the program has
+    # an unknown reason too, so the coded unblocker is not its only
+    # blocker, and the check warns.
+    wu_ = refused_("w-units", "slice.vla")
+    wu_["diagnostics"][0]["unit"] = "a.c"
+    wu_["results"]["lean-cc"]["-O1"]["units"] = {"a.c": dict(rc=1, refused=True), "b.c": dict(rc=1, refused=True)}
+    wu2_ = json.loads(json.dumps(wu_))
+    wu2_["name"] = "w-units2"
+    wu2_["results"]["lean-cc"]["-O1"]["units"]["b.c"] = dict(rc=0, refused=False)
+    wpu_, wstu_, _ = gen.analyse(dict(wres_, programs=[wu_]), wubs_, wrules_)
+    _, wstu2_, _ = gen.analyse(dict(wres_, programs=[wu2_]), wubs_, wrules_)
+    check("analyse: a unit refused without a code makes its program unclassified too, not a coded unblocker's witness",
+          set(wpu_["w-units"]) == {"vla", "unclassified"} and wstu_["vla"]["only"] == set()
+          and "vla" in gen.unwitnessed(wstu_)
+          and wstu2_["vla"]["only"] == {"w-units2"})
     # Two messages that mask to the same reason but go to different
     # unblockers stay separate reason rows (rstats is keyed by unblocker).
     def refused_m_(name, code, message):
@@ -1363,7 +1385,7 @@ try:
     gen_programs(genscript_)
     # lean-cc: compiles, but records the include path it was given, and
     # refuses the generated unit with a located diagnostic.
-    rcg_, cg_ = run_gen('for a; do case $a in -I*generated) echo "$a" > "' + work + '/gen-inc";; esac; done\n'
+    rcg_, cg_ = run_gen('for a; do case $a in -I*/.gen-*) echo "$a" > "' + work + '/gen-inc";; esac; done\n'
                         'for a; do case $a in *gen.c) echo "$a:1:5: error: m [slice.type]" >&2; '
                         'echo "lean-cc: $a: outside the slice (1 reason above)" >&2; exit 1;; esac; done\n'
                         f'exec {host_gcc} "$@"\n', "cg.json")
@@ -1381,6 +1403,37 @@ try:
     check("collect: lean-cc's link of a program with a generation step gets the step's link arguments",
           rcl_ == 0 and pl_["status"] == "ok" and pl_["run"] == "same"
           and os.path.isfile(os.path.join(work, "gen-link")))
+    # Row names: lower-case letters, digits and dashes, one row each; and
+    # a row named NAME-generated does not take a generated row's directory.
+    nm_ = os.path.join(work, "names.toml")
+    def names_rc_(body_):
+        with open(nm_, "w") as f:
+            f.write(body_)
+        e_ = io.StringIO()
+        with contextlib.redirect_stderr(e_):
+            try:
+                return collect.main(["--lean-cc", "bin/lean-cc", "--gcc", "bin/gcc", "--clang", "none",
+                                     "--levels=-O1", "--programs", nm_, "--out", os.path.join(work, "names.json")])
+            except SystemExit as x_:
+                return x_.code
+    wcrow_ = ('[[program]]\nname = "{}"\ntitle = "W"\nkind = "classic"\nrecord = "repo"\n'
+              'root = "scripts/tracker/classics"\nsrcs = ["wc.c"]\nlink = true\nrun = true\n'
+              'stdin = "scripts/tracker/classics/wc.input"\n')
+    with open(gprog_) as f:
+        genrow_ = f.read()
+    os.chdir(work)
+    try:
+        nbad_ = [names_rc_(wcrow_.format(n_)) for n_ in ("../x", "A", "")]
+        ndup_ = names_rc_(wcrow_.format("wc") + wcrow_.format("wc"))
+        ngen_ = names_rc_(wcrow_.format("gentest-generated") + genrow_)
+        with open(os.path.join(work, "names.json")) as f:
+            ngj_ = {p_["name"]: p_ for p_ in json.load(f)["programs"]}
+    finally:
+        os.chdir(cwd)
+    check("collect: row names must be lower-case words, one row each; NAME-generated does not collide with a step",
+          nbad_ == [2, 2, 2] and ndup_ == 2 and ngen_ == 0
+          and ngj_["gentest-generated"]["results"]["gcc"]["-O1"]["status"] == "ok"
+          and ngj_["gentest"]["results"]["gcc"]["-O1"]["status"] == "ok")
     check("collect: a diagnostic in a generated source is shown under generated/, with no host path",
           pg_["results"]["lean-cc"]["-O1"]["status"] == "refused"
           and [(d["code"], d["file"]) for d in pg_["diagnostics"]] == [("slice.type", "generated/gen.c")]
@@ -1535,6 +1588,28 @@ try:
         time.sleep(1)
         check(f"collect: a {sig_.name} between a step's launch and its cleanup is held, and the step's group is still killed",
               twin_ == 128 + sig_ and tsz2_ > 0 and os.path.getsize(tick_) == tsz2_)
+        # The same signal after the wait (here, the step timed out) and
+        # before the group's kill is held too: the kill and reap still
+        # happen. (Simulated by calling the handler as killpg is entered.)
+        os.remove(tick_)
+        real_killpg_, real_timeout_ = collect.os.killpg, collect.TIMEOUT
+        def term_then_killpg_(*a_):
+            collect._terminate(sig_, None)
+            return real_killpg_(*a_)
+        collect.os.killpg, collect.TIMEOUT = term_then_killpg_, 3
+        try:
+            run_gen(f'exec {host_gcc} "$@"\n', "tick3.json")
+            tcl_ = None
+        except SystemExit as e:
+            tcl_ = e.code
+        finally:
+            collect.os.killpg, collect.TIMEOUT = real_killpg_, real_timeout_
+            os.chdir(cwd)
+            collect._CANCEL.update(defer=False, pending=None)
+        tsz3_ = os.path.getsize(tick_) if os.path.exists(tick_) else -1
+        time.sleep(1)
+        check(f"collect: a {sig_.name} between a step's wait and its group's kill is held; the group is killed and reaped",
+              tcl_ == 128 + sig_ and tsz3_ > 0 and os.path.getsize(tick_) == tsz3_)
     # An ignored SIGCHLD, inherited from the launcher, would have the kernel
     # reap the step before waitid: the collection resets it and goes on.
     gen_programs(genscript_)
@@ -1720,7 +1795,19 @@ try:
           and "Jane" not in json.dumps(c56)
           and collect.redact_arg("-fprofile-generate=logs/current", []) == "-fprofile-generate=logs/current"
           and collect.redact_arg("-I/x/y", []) == "-Iy"
-          and collect.redact_arg("-D N=/x/y", []) == "-D N=y")
+          and collect.redact_arg("-D N=/x/y", []) == "-D N=y"
+          and collect.redact_arg("-isystem/var/tmp/build-tools/include", []) == "-isysteminclude"
+          and collect.redact_arg("-iquote/a b/c", []) == "-iquotec"
+          and collect.redact_arg("-Ilogs/x", []) == "-Ilogs/x"
+          and collect.strip_paths("x -isystem/var/tmp/b/inc and -I/home/j/y", []) == "x -isysteminc and -Iy")
+    # Through a collection: a joined include option's refusal publishes
+    # no host directory.
+    ji_ = "-isystem/var/tmp/build-tools/include"
+    _, c62 = run_collect("echo \"lean-cc: '" + ji_ + "' is not supported with C input yet (lean-c-frontend does "
+                         "not take it)\" >&2\nexit 1\n", "c62.json", extra=wc_with_([ji_]))
+    check("collect: a joined include option's refusal is published without its host directories",
+          [d["code"] for d in c62["programs"][0]["diagnostics"]] == ["driver.option"]
+          and "build-tools" not in json.dumps(c62) and "/var/tmp" not in json.dumps(c62))
     # The driver's refusal of an option it has no meaning for yet with C
     # input (-Werror, -pedantic-errors): a refusal, the frontend unblocker.
     we_ = "lean-cc: '-Werror' is not supported with C input yet (lean-c-frontend cannot make warnings errors)"
@@ -1747,17 +1834,18 @@ try:
         _, xr_[xa_[0]] = run_collect("echo \"" + xm_ + "\" >&2\nexit 1\n", "c60" + xa_[0] + ".json",
                                      extra=wc_with_(xa_))
     # --sysroot V and -B V the driver rewrites as one word, and quotes so.
-    for xa_, xq_ in ((["--sysroot", "/"], "--sysroot=/"), (["-B", "/usr/bin/"], "-B/usr/bin/")):
+    # (An empty --sysroot operand is `--sysroot=`.)
+    for k_, (xa_, xq_) in enumerate(((["--sysroot", "/"], "--sysroot=/"), (["-B", "/usr/bin/"], "-B/usr/bin/"),
+                                     (["--sysroot", ""], "--sysroot="))):
         xm_ = "lean-cc: '" + xq_ + "' is not supported with C input yet (lean-c-frontend does not take it)"
-        _, xr_[xa_[0]] = run_collect("echo \"" + xm_ + "\" >&2\nexit 1\n", "c61" + xa_[0] + ".json",
-                                     extra=wc_with_(xa_))
+        _, xr_[xq_] = run_collect("echo \"" + xm_ + "\" >&2\nexit 1\n", f"c61-{k_}.json", extra=wc_with_(xa_))
     check("collect: refusals quoting a forwarding option with its separate operand are driver.option refusals",
           all(c_["programs"][0]["results"]["lean-cc"]["-O1"]["status"] == "refused"
               and [d["code"] for d in c_["programs"][0]["diagnostics"]] == ["driver.option"]
               and c_["programs"][0]["other_errors"] == [] for c_ in xr_.values())
           and collect.option_refusal("lean-cc: '-Xassembler --32' is not supported: x", ["-Xassembler", "--32"])
           and not collect.option_refusal("lean-cc: '-Xassembler --32' is not supported: x", ["-Xassembler", "-a", "--32"])
-          and len(xr_) == 4)
+          and len(xr_) == 5)
     check("collect: the driver's -Werror refusal (with C input yet) is a driver.option refusal, the frontend unblocker",
           p57["results"]["lean-cc"]["-O1"]["status"] == "refused" and p57["other_errors"] == []
           and [d["code"] for d in p57["diagnostics"]] == ["driver.option"]

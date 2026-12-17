@@ -446,6 +446,12 @@ code = "slice.expr"
 match = "varargs builtins|\\bva_(arg|start|end|copy)\\b"
 unblocker = "varargs-defs"
 
+# A definition outside the ABI relation's domain (Slice.checkCovered,
+# decision 50): a variadic definition, or a va_list parameter.
+[[rule]]
+code = "slice.abi"
+unblocker = "varargs-defs"
+
 [[rule]]
 code = "slice.expr"
 match = "only direct calls"
