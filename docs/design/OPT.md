@@ -491,7 +491,8 @@ rebuild diagnostic, and not replayed at a guessed level. PR 1 replays
 each unit at its recorded level, and tests a checked separate link of
 an `-O0` object with an `-O1` object (section 3.3). The AST record's
 proof identity (`Driver/AstRecord.lean`, #298; #293 consumes it) names the theorem's
-`Compile.Opts`, so PR 1 adds the effective level to it, recompiles at
+`Compile.Opts`, so PR 1 bumps the `vcc-ast-record` version, adds the
+effective level to the identity, recompiles at
 that level when checking a record, and checks it against the object's
 unit note. The explicit-source image
 check (`lean-cc --check-image=IMAGE --c-unit=FILE.c`, `Driver/CheckImage.lean`)
@@ -764,7 +765,8 @@ C source, made only to estimate, and each output was checked against
 
 * **Direct branches**: rewriting each `lea; jmp *r11` to `jmp l`, and
   each `cmov`-selected target to `jcc l_false; jmp l_true`, takes the
-  geometric mean from 8.79 to **6.31** (−28 %). These are bare label
+  geometric mean from 8.79 (this experiment's own baseline run; the table's
+  run gave 8.70) to **6.31** (−28 %). These are bare label
   branches, which GNU `as` may relax to short forms; B2 forces near
   forms, so its code is larger than the experiment's and its benefit may
   be slightly smaller. Also dropping the jumps
@@ -864,8 +866,8 @@ against its proof cost, subject to its dependencies:
 4. **B2** is the largest single measured item, but needs a trusted
    object-model change and a cross-repository change first, so it runs
    in parallel with the middle-end track.
-5. **M3** has the largest middle-end benefit and the highest cost; the
-   passes after it become worthwhile only once locals are temporaries.
+5. **M3** has the largest middle-end benefit and the highest cost; it is
+   expected to raise the payoff of the later scalar passes (M4, M5).
 6. **M4 and M5** are cheap and work on real variables after M3.
 7. **B4 and B5** are back-end items scheduled by benefit; B5 changes
    the common emission sequences, so it follows B2.
@@ -1007,8 +1009,8 @@ optimisation is measured on:
    row to that table.
 3. **The register-allocation corpus** (`tests/regalloc-corpus.sh`):
    colours and spills, for the back-end items (section 3.3, B3 and B6).
-4. **Generated programs** (`tests/difftest/gen_slice.py`): every pass's
-   correctness on the difftest seeds at `-O1` (initially, as above) (PLAN.md, *Testing* item
+4. **Generated programs** (`tests/difftest/gen_slice.py`): differential
+   testing of exit status and output on the difftest seeds at `-O1` (initially, as above) (PLAN.md, *Testing* item
    1), and compile time on the largest functions, for the speed budget
    (section 5).
 
@@ -1228,7 +1230,8 @@ the dependency order. M-track PRs touch, for example, `Compile/Opt/*`,
    checker and `SlotDisc → FreshAllocs'`. The new link in
    `Main/Compose.lean` and the generalised `middle` lemmas. Selection per unit
    (`Select.correct_per`), with the tiler's optional rules off at
-   `O0`. The level in the unit record and its replay, the driver
+   `O0`. The level in the unit record and its replay, the level in the
+   AST record's identity with its version bump, the driver
    test that distinguishes levels, the audit equations, the outcome
    counts, `opt-timer`, and the `-O1` test runs that check the counts. The micro suite and its
    script. Then M1 with its tests and its measured row. The PR may split
@@ -1276,6 +1279,9 @@ disablement (section 7). A first enablement is decided on the pipeline
 of the day (B1 and B3 before B2; M5 with M3 if M3 has landed, and
 without it otherwise); the later PR it depends on or interacts with
 (B2, M3, M9) remeasures it in the combined pipeline, and may disable it.
+A PR ordered after one whose change was declined at its gate (B5 after
+B2, M8 after M3) proceeds on the pipeline that ships and is measured
+there.
 
 Each optimisation enablement records its expected benefit in
 `docs/OPTIMISATIONS.md` before implementation (section 7) and its
