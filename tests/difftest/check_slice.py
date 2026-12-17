@@ -779,8 +779,13 @@ class ConstExpr:
 
     @staticmethod
     def apply(op, v, w, ev):
-        if v is None or w is None or not ev:
-            return None if ev else 0
+        if v is None or w is None:
+            # Unknown, evaluated or not: an unevaluated operand's type still
+            # takes part in the conversions (`1 ? -1 : (sizeof "x" + 0)`,
+            # 6.5.15p5), so its unknown type is kept.
+            return None
+        if not ev:
+            return 0
         if op in ("/", "%"):
             # Not modelled (C truncates, and may overflow): unknown.
             return None

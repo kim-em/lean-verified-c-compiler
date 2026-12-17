@@ -387,6 +387,23 @@ if dt corpus --dir "$lc/ok" --cc gcc --out "$d" $SL > "$d.log" 2>&1 \
    && grep -q 'dir: 3 of 4 in the slice (1 excluded by the .* slice check)' "$d.log"; then
   pass "corpus mode: 3 of 4 local files in the slice, the 1 excluded reported, 2 run and agree, 1 compile-only"
 else fail "corpus mode on a local corpus: $(tail -2 "$d.log")"; fi
+# A string-initialised array in a corpus: the real slice check takes it,
+# the lexical fallback excludes it (corpus mode keeps the base fallback,
+# never `strinit`), and the exclusion is counted and printed.
+mkdir -p "$lc/str"; printf 'char a[] = "ok";\nint main(void) { return a[0] != 111 || a[2] != 0; }\n' > "$lc/str/s.c"
+d="$out/corpus-str-lexical"
+if dt corpus --dir "$lc/str" --cc gcc --out "$d" --slice off > "$d.log" 2>&1 \
+   && summary "$d" "d['corpora']['dir'] == {'candidates': 1, 'in_slice': 0} and d['not_in_slice'] == {'dir': 1}" \
+   && grep -q 'dir: 0 of 1 in the slice (1 excluded by the lexical slice check)' "$d.log"; then
+  pass "corpus mode: the lexical fallback excludes a string-initialised array and counts it"
+else fail "corpus mode, lexical, string-initialised array: $(tail -2 "$d.log")"; fi
+if [ "$real_slice" -eq 1 ]; then
+  d="$out/corpus-str-real"
+  if dt corpus --dir "$lc/str" --cc gcc --out "$d" $SL > "$d.log" 2>&1 \
+     && summary "$d" "d['corpora']['dir'] == {'candidates': 1, 'in_slice': 1} and d['counts'] == {'agree': 1}"; then
+    pass "corpus mode: the real slice check takes a string-initialised array, and it agrees"
+  else fail "corpus mode, real slice check, string-initialised array: $(tail -2 "$d.log")"; fi
+fi
 d="$out/corpus-fault"
 dt corpus --dir "$lc/ok" --cc "$fcc --fault=sub-as-add" --out "$d" $san $SL > "$d.log" 2>&1; rc=$?
 if [ "$rc" -eq 1 ] && summary "$d" "d['counts'].get('disagree') == 1"; then pass "corpus mode detects a fault (sub-as-add)"
