@@ -779,11 +779,19 @@ def gccWritesIn (cache : Option GccPlans) (args : Array String) : IO (Option (Li
 /-- The device and inode of each path (following symbolic links), so that
 two names of one file (hard links) are recognised. -/
 def fileIds (paths : Array String) : IO (Array String) := do
-  -- In batches of 256, so that a long list (a unit's every header) stays
-  -- within the host's argument-size limit.
+  -- In batches of at most 16 KiB of paths (and at least one path), so
+  -- that a long list (a unit's every header) stays within the host's
+  -- argument-size limit, whatever the paths' lengths.
+  let mut batches : Array (Array String) := #[]
+  let mut cur : Array String := #[]
+  let mut bytes := 0
+  for p in paths do
+    if !cur.isEmpty && bytes + p.utf8ByteSize + 1 > 16384 then
+      batches := batches.push cur; cur := #[]; bytes := 0
+    cur := cur.push p; bytes := bytes + p.utf8ByteSize + 1
+  unless cur.isEmpty do batches := batches.push cur
   let mut ids := #[]
-  for i in [0:(paths.size + 255) / 256] do
-    let batch := paths.extract (i * 256) ((i + 1) * 256)
+  for batch in batches do
     let out ← IO.Process.output { cmd := "stat", args := #["-L", "-c", "%d:%i", "--"] ++ batch }
     let got := (out.stdout.splitOn "\n").filter (· != "") |>.toArray
     if out.exitCode != 0 || got.size != batch.size then
@@ -2036,8 +2044,8 @@ staging name (`checkStagedLink`; PR 21's sixth review). The writes
 `deferredUnread` (the AST record) are deferred writes too, checked
 against the build's writes, but not against its reads: the caller makes
 sure they replace no file the build reads (`astRecordDestRefusal?`: only
-a file with the AST record's prefix is replaced; `writeAstRecord`: not one the
-frontend's preprocessor read), so that an existing one does not make
+a file with the AST record's prefix is replaced; `writeAstRecord`: not one
+whose contents lean-c-frontend's preprocessor read), so that an existing one does not make
 the host's dependency scan a condition of the build. A link to `/dev/null` is staged
 privately, checked and discarded, and one to another non-regular file is
 refused (`publishMode`; PR 21's fifth review). -/

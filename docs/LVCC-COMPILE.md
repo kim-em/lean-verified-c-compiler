@@ -50,8 +50,12 @@ lean-cc -c UNIT.c -o UNIT.o -fvcc-ast-record=UNIT.o.vcc.json [-std=…] [-I… -
   `#include`, `#embed` or `__has_embed` of an earlier record, say; checked before the record is
   written, after the object). So the record never replaces another file,
   nor an earlier record the compile read. `FILE` may not be in the
-  directory the frontend writes its own headers into (under
-  `$XDG_CACHE_HOME/cfrontend`), which the frontend rewrites before the compile. `FILE`'s directory must be one no other user can
+  directory where the frontend manages its own headers (under
+  `$XDG_CACHE_HOME/cfrontend`, or `$HOME/.cache/cfrontend` when
+  `XDG_CACHE_HOME` is unset), which the frontend creates and writes
+  headers into before the compile. A destination whose real path is within
+  a few dozen bytes of the host's `PATH_MAX` is refused (the record is
+  staged under a longer path), after the object is written. `FILE`'s directory must be one no other user can
   change (`stableDir`: every directory on its real path owned by the
   user or root, and not writable by others unless sticky), as for a
   checked link's output; else the record is refused, after the object
@@ -116,7 +120,7 @@ hexadecimal digits, of the bytes named. Any SHA-256 implementation,
 | `toolchain` | `pinned`, the contents of `lean-toolchain`; `leanVersion` and `leanGithash`, those of the Lean runtime the executable was built with (`Lean.versionString`, `Lean.githash`). |
 | `pins` | Every package of `lake-manifest.json` with its revision, in the manifest's order: `CFrontend` (lean-c-frontend) among them. They are written out in `Driver/Pins.lean`, and `scripts/check-pins.sh` (run by `scripts/audit.sh`) checks that they match the manifest. |
 | `ast` | `encoding` `"cfrontend/ast"` and `encodingVersion` `1`: the frontend's JSON encoding of `Ast.Program` (`CFrontend.Ast.JsonCodec.encodeChecked`, `docs/AST.md` in lean-c-frontend). `sha256` is the digest of that encoding of the program the frontend elaborated, before the intake, and `document` that encoding itself. |
-| `intakeInputs` | What the intake reads besides the AST. For `c-source`: `kind` `"system-files"`, with `systemFiles`, the sorted list of files the preprocessor flagged as system headers, which the intake's `Slice.prune` takes. `"pinned-record"` (the interim classification of #293) and `"origins"` (per-definition origins, lean-c-frontend#200) are reserved for the frozen path. |
+| `intakeInputs` | What the intake reads besides the AST. For `c-source`: `kind` `"system-files"`, with `systemFiles`, the sorted list of the file names on tokens the preprocessor flagged as from a system header (`sysFile`, `Syntax.parseTextFull`; presumed names, which `#line` can change, C17 6.10.4p4), which the intake's `Slice.prune` takes. `"pinned-record"` (the interim classification of #293) and `"origins"` (per-definition origins, lean-c-frontend#200) are reserved for the frozen path. |
 | `unit` | The post-intake unit, the one `compileUnit` compiled and the theorems are about (below): `sha256` of its encoding, and `document`, that encoding itself (a JSON string), so that a check can compare it exactly and replay its compilation. Here `unit = Slice.prune (· ∈ systemFiles) ast`. |
 | `config` | `unitTag`: `{tag, namespace, root, path}`. `tag` is the `Opts.unitTag` of the compile; `path` is what it is derived from, for `-c` the resolved source path (`CUnit.tagOf`); `namespace` and `root` are `null` for `c-source` (#293's frozen path uses the package name with the manifest's digest, and the logical root). `profile`: the unit's `C.Profile`, field by field. `codegen`: the effective settings `optLevel` (one of `"O0"`, `"O1"`, `"O2"`, `"O3"`, `"Os"`, `"Og"`; `-O` is `"O1"`), `pie` (the PIE level of the predefined macros), `visibility` (`"default"`, `"hidden"`, `"internal"` or `"protected"`), and the Booleans `functionSections` and `dataSections`. Today `Opts` is the tag and the profile, and these settings select no other code model in the backend (docs/DRIVER.md, *Code-generation settings*). The PIE level also sets the predefined macros `__PIE__`, `__pie__`, `__PIC__` and `__pic__`, so a unit that tests them can elaborate to another AST: that change is in `ast` and `unit`, which the record holds. |
 | `object` | `sha256` and `size` of the object file's bytes; `asmSha256`, the digest of the printed assembly it was assembled from, without the unit record note. |
@@ -192,7 +196,7 @@ naming the first check that failed (`AstRecord.checkWith`):
    alignment leaves no trace in the AST, though C17 6.2.7p1 compares
    member specifiers across units), with the guard on braces in
    attribute arguments, overflowing constant
-   expressions, folded remainders, initialisers of static storage that
+   expressions, folded or discarded remainder operators (`sizeof (a % b)`), initialisers of static storage that
    could hide a folded pointer-to-`_Bool` conversion (through casts and
    aggregate initialisers too), and designators of volatile automatic objects
    (`frontendSliceFull`, docs/DRIVER.md);

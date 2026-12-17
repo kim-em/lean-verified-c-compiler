@@ -39,8 +39,10 @@ def formatName : String := "vcc-ast-record"
 /-- The record's format version. -/
 def formatVersion : Nat := 1
 
-/-- The kind of intake inputs a record of a C source carries: the files
-the preprocessor flagged as system headers, which `Slice.prune` reads. -/
+/-- The kind of intake inputs a record of a C source carries: the file
+names on tokens the preprocessor flagged as from a system header
+(`sysFile`; presumed names, which `#line` can change), which
+`Slice.prune` reads. -/
 def systemFilesKind : String := "system-files"
 
 /-- What a record of a unit compiled from C source (`lean-cc -c`) is made

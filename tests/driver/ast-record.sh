@@ -195,8 +195,8 @@ open("otherstd.rec","w").write(json.dumps(r, separators=(",",":"), ensure_ascii=
 expect_refused "a record naming another dialect" "another source, directory, dialect" \
   --check-ast-record=otherstd.rec fnv1a.o
 # mutate SRC OUT PY: OUT is SRC's record with the Python statement PY
-# applied to it (`r`; `obj`, the object's bytes, for the object's digest
-# to be updated), written as lean-cc writes records. Fails, writing no
+# applied to it (`r`; a caller that needs the object's bytes opens the
+# object itself), written as lean-cc writes records. Fails, writing no
 # OUT, if PY does.
 mutate() {
   rm -f "$2"
@@ -515,6 +515,24 @@ if [ -d "$hd" ] && ! XDG_CACHE_HOME=$PWD/xdg "$cc" -c fnv1a.c -o xh.o -fvcc-ast-
    && XDG_CACHE_HOME=$PWD/xdg "$cc" -c fnv1a.c -o xh.o -fvcc-ast-record=xdg/x.rec > /dev/null 2>&1; then
   pass "record: refused in the frontend's header directory, accepted beside it"
 else fail "record: the frontend's header directory: $(tail -2 r.log)"; fi
+# The same with a fresh cache, spelled absolutely in the environment and
+# relatively in the option: refused before the compile, no object written.
+rm -rf xdg2 xh2.o; hn=$(basename "$hd")
+if ! XDG_CACHE_HOME=$PWD/xdg2 "$cc" -c fnv1a.c -o xh2.o -fvcc-ast-record="xdg2/cfrontend/$hn/stddef.h" > r.log 2>&1 \
+   && [ ! -e xh2.o ] && has "the frontend writes its own headers into" < r.log; then
+  pass "record: refused in a header directory not yet made, before the compile"
+else fail "record: a fresh header directory: $(tail -2 r.log)"; fi
+# Long header paths under a small argument limit (a 512 KiB stack gives
+# 128 KiB): the file identities are taken in batches small enough.
+rm -rf long; d=long
+for k in 1 2 3; do d=$d/$(printf 'd%.0s' $(seq 1 240)); done; mkdir -p "$d"; : > long.c
+for i in $(seq 1 200); do printf 'int l%d(void);\n' "$i" > "$d/h$i.h"; printf '#include "%s/h%d.h"\n' "$d" "$i" >> long.c; done
+printf 'int lng(void) { return 1; }\n' >> long.c
+if "$cc" -c long.c -o long.o -fvcc-ast-record=long.rec > r.log 2>&1 \
+   && (ulimit -s 512; "$cc" -c long.c -o long.o -fvcc-ast-record=long.rec) > r.log 2>&1 \
+   && "$cc" --check-ast-record=long.rec long.o > /dev/null 2>&1; then
+  pass "record: 200 long header paths, rebuilt over the record under a small argument limit"
+else fail "record: long header paths: $(tail -2 r.log)"; fi
 # A unit with more headers than one identity batch (fileIds, 256 a call):
 # rebuilding over its earlier record replaces it.
 rm -rf many; mkdir many; : > many.c

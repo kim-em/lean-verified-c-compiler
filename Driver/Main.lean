@@ -227,22 +227,38 @@ def astRecordRefusal? (o : Options) : Option String := do
     if o.timeReport.isSome then no "not supported with --time-report" else none
   | _ => no "only with exactly one input, a C file"
 
+/-- The real path `p` would have: that of its longest existing ancestor,
+with the rest of `p`'s components after it (so that two spellings of a
+directory not yet made compare equal). -/
+partial def resolveProspective (p : String) : IO String := do
+  if ← System.FilePath.pathExists p then
+    return (← IO.FS.realPath p).toString
+  let fp := System.FilePath.mk p
+  -- A relative name of one component has no parent: it is in `.`.
+  let par := (fp.parent.map (·.toString)).getD (if fp.isAbsolute then "" else ".")
+  match fp.fileName with
+  | some base =>
+    if par.isEmpty || par == p then return p
+    let par := if par.isEmpty then "." else par
+    return (System.FilePath.mk (← resolveProspective par) / base).toString
+  | none => return p
+
 /-- Why the destination `f` of an output of `-fvcc-ast-record=` (the
 object, or the record) cannot be written, if it cannot: it must be absent
 or a regular file, not a symbolic link or a device (`-o /dev/null` would
 leave a record of no object); and an existing record destination must
-be an AST record already (`AstRecord.formatName`), so that no other file,
+begin with the record prefix (`{"format":"vcc-ast-record"`, `AstRecord.formatName`), so that no other file,
 a header the frontend read say, is replaced by one. -/
 def astRecordDestRefusal? (f : String) (isRecord : Bool) : IO (Option String) := do
-  -- Not in the directory the frontend's preprocessor probe writes its own
-  -- headers into (`CFrontend.Headers.materialise`, before the compile):
-  -- it would replace a record there before the compile could fail, and a
-  -- record there would replace one of its headers.
+  -- Not in the directory the frontend's preprocessor probe manages its
+  -- own headers in (`CFrontend.Headers.directory`: under `$XDG_CACHE_HOME`,
+  -- or `$HOME/.cache`, `cfrontend/`), made before the compile if absent: a
+  -- header it writes there could replace a record, and a record there
+  -- could replace one of its headers.
   if isRecord then if let .ok hd ← CFrontend.Headers.directory then
     let parent := ((System.FilePath.mk f).parent.map (·.toString)).getD ""
     let parent := if parent.isEmpty then "." else parent
-    let real (d : String) : IO String := do try (·.toString) <$> IO.FS.realPath d catch _ => pure d
-    if (← real parent) == (← real hd.toString) then
+    if (← resolveProspective parent) == (← resolveProspective hd.toString) then
         return some s!"lean-cc: -fvcc-ast-record={f}: the file is in the directory the frontend writes its own headers into ({hd}); a record is not written there"
   let some md ← (try some <$> (System.FilePath.mk f).symlinkMetadata catch _ => pure none) | return none
   if md.type != .file then
@@ -337,7 +353,7 @@ def writeAstRecord (o : Options) (f : String) (us : Array Compiled) : IO Unit :=
     | none => die s!"lean-cc: -fvcc-ast-record={f}: the file exists, and the files the host preprocessor read are not known; it is not replaced"
     | some rs =>
       if ← isOneOf f rs then
-        die s!"lean-cc: -fvcc-ast-record={f}: the compile read this file (lean-c-frontend's preprocessor: an #include or #embed of it); it is not replaced"
+        die s!"lean-cc: -fvcc-ast-record={f}: the compile read this file (lean-c-frontend's preprocessor read its contents: an #include, #embed or __has_embed of it); it is not replaced"
   -- The object, read once: its one unit record must be this compile's
   -- (another build may have written `out` since), and the digests are of
   -- these bytes.
