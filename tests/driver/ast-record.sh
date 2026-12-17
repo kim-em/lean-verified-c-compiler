@@ -187,12 +187,16 @@ r = json.load(open("fnv1a.rec")); r["producer"]["executableSha256"] = "0" * 64
 open("otherexe.rec","w").write(json.dumps(r, separators=(",",":"), ensure_ascii=False) + "\n")'
 expect_refused "a record of another lean-cc" "another lean-cc executable" \
   --check-ast-record=otherexe.rec fnv1a.o
-# A stale record: the source changed and the object was rebuilt without it.
-cp fnv1a.rec stale.rec
-sed 's/0xff/0x7f/' fnv1a.c > fnv1a2.c
-"$cc" -c fnv1a2.c -o fnv1a2.o > c5.log 2>&1
-expect_refused "a stale record" "the object is not the one the record names" \
-  --check-ast-record=stale.rec fnv1a2.o
+# A stale record: the source edited in place and the object rebuilt at
+# the same path without the record.
+cp fnv1a.c stale.c
+"$cc" -c stale.c -o stale.o -fvcc-ast-record=stale.rec > c5.log 2>&1 && cp stale.o stale.o.1
+sed -i 's/0xff/0x7f/' stale.c
+"$cc" -c stale.c -o stale.o >> c5.log 2>&1
+if "$cc" --check-ast-record=stale.rec stale.o.1 > /dev/null 2>&1 && ! cmp -s stale.o stale.o.1; then
+  expect_refused "a stale record" "the object is not the one the record names" \
+    --check-ast-record=stale.rec stale.o
+else fail "mismatch: the stale-record fixture ($(tail -2 c5.log))"; fi
 expect_refused "a file that is not a record" "not JSON" --check-ast-record=fnv1a.c fnv1a.o
 expect_refused "another format version" "another version" \
   --check-ast-record=<(sed 's/"version":1,/"version":2,/' fnv1a.rec) fnv1a.o
@@ -200,9 +204,14 @@ expect_refused "another format version" "another version" \
 # --- Invocations the record does not support are refused, writing nothing.
 refused_inv() {  # NAME PATTERN ARGS...
   local name=$1 pat=$2; shift 2
-  rm -f inv.rec inv.o inv.d inv.s inv.out fnv1a.o.d fnv1a.d fnv1a.i fnv1a.s a.out
-  if "$cc" "$@" > r.log 2>&1; then fail "invocation: $name accepted"
-  elif has -- "$pat" < r.log && ! ls inv.rec inv.o inv.d inv.s inv.out fnv1a.d fnv1a.i fnv1a.s a.out > /dev/null 2>&1; then
+  local outs="inv.rec inv.o inv.d inv.s inv.out inv.o.d fnv1a.o fnv1a.o.d fnv1a.d fnv1a.i fnv1a.s a.out" f made=""
+  mv fnv1a.o fnv1a.o.keep
+  rm -f $outs
+  "$cc" "$@" > r.log 2>&1; local rc=$?
+  for f in $outs; do [ -e "$f" ] && made="$made $f"; done
+  rm -f fnv1a.o; mv fnv1a.o.keep fnv1a.o
+  if [ $rc -eq 0 ]; then fail "invocation: $name accepted"
+  elif has -- "$pat" < r.log && [ -z "$made" ]; then
     pass "invocation: $name refused, nothing written"
   else fail "invocation: $name: $(tail -2 r.log)"; fi
 }
@@ -239,19 +248,20 @@ else fail "alias: the record to a symbolic link: $(tail -2 r.log)"; fi
 if "$cc" -c fnv1a.c -o link.o -fvcc-ast-record=lk.rec > r.log 2>&1; then fail "alias: the object to a symbolic link accepted"
 elif [ "$(cat target.txt)" = target ] && [ -L link.o ] && [ ! -e lk.rec ] && has "not a regular file" < r.log; then pass "alias: the object to a symbolic link refused, its target intact"
 else fail "alias: the object to a symbolic link: $(tail -2 r.log)"; fi
-# Replacing a record keeps its permissions, and leaves no staging file.
-cp fnv1a.rec perm.rec; chmod 600 perm.rec
-if "$cc" -c fnv1a.c -o perm.o -fvcc-ast-record=perm.rec > r.log 2>&1 && [ "$(stat -c %a perm.rec)" = 600 ] \
-   && "$cc" --check-ast-record=perm.rec perm.o > /dev/null 2>&1 && ! ls .vcc-ast-record-* > /dev/null 2>&1; then
-  pass "record: replacing a record keeps its permissions (0600), no staging file left"
-else fail "record: permissions $(stat -c %a perm.rec) ($(tail -2 r.log))"; fi
+# A replaced record is a new file, with a new file's mode (as GNU ld's
+# output), and no private directory is left.
+cp fnv1a.rec perm.rec; chmod 640 perm.rec
+if (umask 077; "$cc" -c fnv1a.c -o perm.o -fvcc-ast-record=perm.rec) > r.log 2>&1 && [ "$(stat -c %a perm.rec)" = 600 ] \
+   && "$cc" --check-ast-record=perm.rec perm.o > /dev/null 2>&1 && ! ls -d .lean-cc-* > /dev/null 2>&1; then
+  pass "record: a replaced record has a new file's mode (umask 077: 0600), no private directory left"
+else fail "record: mode $(stat -c %a perm.rec) ($(tail -2 r.log))"; fi
 # A record that cannot be written in full (a file size limit below its
 # size, above the assembly's): the compile fails, the old record intact.
 cp fnv1a.rec lim.rec
 lim=$(( $(stat -c %s fnv1a.rec) / 1024 ))
 if (trap '' XFSZ; ulimit -f "$lim"; "$cc" -c fnv1a.c -o lim.o -fvcc-ast-record=lim.rec) > r.log 2>&1; then
   fail "record: a short write accepted"
-elif cmp -s lim.rec fnv1a.rec && has -- "-fvcc-ast-record=lim.rec: the record cannot be written" < r.log && ! ls .vcc-ast-record-* > /dev/null 2>&1; then
+elif cmp -s lim.rec fnv1a.rec && has -- "-fvcc-ast-record=lim.rec: the record cannot be written" < r.log && ! ls -d .lean-cc-* > /dev/null 2>&1; then
   pass "record: a short write fails, the old record intact, no staging file left"
 else fail "record: short write: $(tail -2 r.log)"; fi
 echo 'not a record' > notes.txt

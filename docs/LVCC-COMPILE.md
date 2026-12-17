@@ -41,10 +41,13 @@ lean-cc -c UNIT.c -o UNIT.o -fvcc-ast-record=UNIT.o.vcc.json [-std=…] [-I… -
   (`astRecordDestRefusal?`, checked before the compile and again before
   the record is written). So the record never replaces another file,
   such as a header that lean-c-frontend's preprocessing read but the host
-  scan did not list. The record is staged in a new file in `FILE`'s
-  directory (with an existing `FILE`'s permissions, set before anything
-  is written to it), flushed, and renamed over `FILE`, so a symbolic link
-  put at `FILE` meanwhile is replaced, not followed.
+  scan did not list. The record is written to a new file in a private
+  directory made in `FILE`'s directory, flushed, and renamed over `FILE`
+  (`publishAstRecord`), so no other user can open or replace it before
+  the rename, and a symbolic link put at `FILE` meanwhile is replaced, not
+  followed. The record is a new file, as GNU ld's output is: its mode is
+  that of a file created in that directory (the umask, or the directory's
+  default access control list), not an existing `FILE`'s.
 - Every other flag is as for any `lean-cc -c` (docs/DRIVER.md). The flags
   that would change the semantics are refused there. The unit is
   compiled under `C.Profile.base`, the one profile there is
@@ -86,13 +89,13 @@ hexadecimal digits, of the bytes named. Any SHA-256 implementation,
 | Member | Contents |
 |---|---|
 | `format`, `version` | `"vcc-ast-record"`, `1`. A change of meaning bumps the version, and the check refuses any other version. |
-| `producer` | `tool` `"lean-cc"`; `version` (lean-cc's version string); `input` `"c-source"` (this path) or `"frozen-ast"` (#293); `executableSha256`, the digest of the `lean-cc` executable that wrote the record (`IO.appPath`, hashed by the host's `sha256sum`). |
+| `producer` | `tool` `"lean-cc"`; `version` (lean-cc's version string); `input` `"c-source"` (this path) or `"frozen-ast"` (#293); `executableSha256`, the digest of the `lean-cc` executable that wrote the record (the running file, `/proc/PID/exe`, or `IO.appPath` where there is no `/proc`; hashed by the host's `sha256sum`). |
 | `toolchain` | `pinned`, the contents of `lean-toolchain`; `leanVersion` and `leanGithash`, those of the Lean runtime the executable was built with (`Lean.versionString`, `Lean.githash`). |
 | `pins` | Every package of `lake-manifest.json` with its revision, in the manifest's order: `CFrontend` (lean-c-frontend) among them. They are written out in `Driver/Pins.lean`, and `scripts/check-pins.sh` (run by `scripts/audit.sh`) checks that they match the manifest. |
 | `ast` | `encoding` `"cfrontend/ast"` and `encodingVersion` `1`: the frontend's JSON encoding of `Ast.Program` (`CFrontend.Ast.JsonCodec.encodeChecked`, `docs/AST.md` in lean-c-frontend). `sha256` is the digest of that encoding of the program the frontend elaborated, before the intake, and `document` that encoding itself. |
 | `intakeInputs` | What the intake reads besides the AST. For `c-source`: `kind` `"system-files"`, with `systemFiles`, the sorted list of files the preprocessor flagged as system headers, which the intake's `Slice.prune` takes. `"pinned-record"` (the interim classification of #293) and `"origins"` (per-definition origins, lean-c-frontend#200) are reserved for the frozen path. |
 | `unit` | The post-intake unit, the one `compileUnit` compiled and the theorems are about (below): `sha256` of its encoding, and `document`, that encoding itself (a JSON string), so that a check can compare it exactly and replay its compilation. Here `unit = Slice.prune (· ∈ systemFiles) ast`. |
-| `config` | `unitTag`: `{tag, namespace, root, path}`. `tag` is the `Opts.unitTag` of the compile; `path` is what it is derived from, for `-c` the resolved source path (`CUnit.tagOf`); `namespace` and `root` are `null` for `c-source` (#293's frozen path uses the package name with the manifest's digest, and the logical root). `profile`: the unit's `C.Profile`, field by field. `codegen`: the effective settings `optLevel`, `pie` (the PIE level of the predefined macros), `visibility`, `functionSections`, `dataSections`. Today `Opts` is the tag and the profile, and these settings do not change the compiled code (docs/DRIVER.md, *Code-generation settings*). |
+| `config` | `unitTag`: `{tag, namespace, root, path}`. `tag` is the `Opts.unitTag` of the compile; `path` is what it is derived from, for `-c` the resolved source path (`CUnit.tagOf`); `namespace` and `root` are `null` for `c-source` (#293's frozen path uses the package name with the manifest's digest, and the logical root). `profile`: the unit's `C.Profile`, field by field. `codegen`: the effective settings `optLevel`, `pie` (the PIE level of the predefined macros), `visibility`, `functionSections`, `dataSections`. Today `Opts` is the tag and the profile, and these settings select no other code model in the backend (docs/DRIVER.md, *Code-generation settings*). The PIE level also sets the predefined macros `__PIE__` and `__pie__`, so a unit that tests them can elaborate to another AST: that change is in `ast` and `unit`, which the record holds. |
 | `object` | `sha256` and `size` of the object file's bytes; `asmSha256`, the digest of the printed assembly it was assembled from, without the unit record note. |
 | `source` | `c-source` only: the object's unit record note, field by field (`noteFormat` `"vcc-unit-3"`, `path` as given, `canonical`, `cwd`, `std`, `noWarnings`, `pie`, `cppArgs`, `cpath`, `cIncludePath`; docs/DRIVER.md, *Checking separate links*). |
 
@@ -172,7 +175,10 @@ What this does and does not establish:
   own AST must compare the theorems' inputs it uses with the record's
   `identity`: the post-intake unit (`unit.document`) and the options
   (`config.unitTag.tag`, `config.profile`). Check 8 alone shows only
-  that its elaborated AST is the one lean-cc started from; a consumer
+  that its elaborated AST equals the record's `ast.document`. The check
+  recomputes the relations it can (the pruning, the compilation, the
+  object); it does not authenticate that lean-cc elaborated that AST,
+  and other elaborated ASTs could prune to the same unit. A consumer
   that prunes that AST itself (with other system files), or states its
   theorem with other options, proves something about another unit. It
   should not rely on the record's digests alone.
@@ -376,7 +382,7 @@ vacuous for that environment (PLAN.md).
   which is trusted (docs/TRUST.md, *Trusted base*). The record ties the
   object to `q`; it does not tie `q` to the consumer's theorem inputs
   unless the consumer compares them with the record's `identity` (check
-  8 alone is provenance: it compares the elaborated AST, not the
+  8 alone compares the elaborated AST, not the
   post-intake unit or the options).
 - **Nothing outside the traces.** Top-level environment activity with no
   later `callIn`, `exit` or `abort`, a foreign function handing out the
@@ -394,7 +400,7 @@ vacuous for that environment (PLAN.md).
 ### What a consumer trusts at `lvcc-compile`
 
 With the record checked and the consumer's AST compared with it
-(`identity`, with check 8 for its provenance), the object is the compiled model of the AST
+(`identity`, with check 8 comparing its elaborated AST), the object is the compiled model of the AST
 the consumer's proof is about, except for what the trusted base lists
 for every `lean-cc -c` object (docs/TRUST.md): Lean and the semantics as
 stated, the driver (including the record writer and this check), the

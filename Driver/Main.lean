@@ -243,19 +243,56 @@ def astRecordDestRefusal? (f : String) (isRecord : Bool) : IO (Option String) :=
       return some s!"lean-cc: -fvcc-ast-record={f}: the file exists and is not an AST record; it is not replaced"
   return none
 
-/-- The permissions of the existing file `f` (by the host's `stat`,
-coreutils), so that a record replacing `f` keeps them; `none` if `f`
-does not exist. -/
-def accessRightsOf? (f : String) : IO (Option IO.FileRight) := do
-  unless ← System.FilePath.pathExists f do return none
-  let out ← IO.Process.output { cmd := "stat", args := #["-c", "%a", "--", f], env := #[("LC_ALL", some "C")] }
-  let ds := out.stdout.trimAscii.toString.toList
-  unless out.exitCode == 0 && !ds.isEmpty && ds.length ≤ 4 && ds.all (fun c => '0' ≤ c && c ≤ '7') do
-    die s!"lean-cc: -fvcc-ast-record={f}: its permissions cannot be read: {out.stderr.trimAscii}"
-  let m := ds.foldl (fun n c => 8 * n + (c.toNat - '0'.toNat)) 0
-  let r (s : Nat) : IO.AccessRight :=
-    { read := (m >>> (s + 2)) % 2 == 1, write := (m >>> (s + 1)) % 2 == 1, execution := (m >>> s) % 2 == 1 }
-  return some { user := r 6, group := r 3, other := r 0 }
+/-- Publish the record `text` at `f` (`writeAstRecord`), as
+`Staging.publish` publishes a checked image: in `f`'s directory a
+private directory is made under a fresh name (`mkdir -m 0700`, checked
+`privateStaging`), the record written to a new file in it
+(`.writeNew`) through that one handle and flushed (an error writing or
+flushing refuses), the destination checked again
+(`astRecordDestRefusal?`), and the file renamed over `f`; then the
+directory is removed. No other user can open or replace the file before
+the rename. The record is a new file, as GNU ld's output is: its mode is
+that of a file created there (the umask, or the directory's default
+access control list), whatever an existing `f`'s. On a failure what was
+made is removed, if the directory is still the one made, and the
+compile fails. -/
+def publishAstRecord (f text : String) : IO Unit := do
+  let fp := System.FilePath.mk f
+  let dir := (fp.parent.map (·.toString)).getD ""
+  let dir := if dir.isEmpty then "." else dir
+  let euid ← effectiveUid
+  let mut made : Option (String × EntryInfo) := none
+  for _ in [0:64] do
+    let pd := (System.FilePath.mk dir / (← freshName)).toString
+    let r ← IO.Process.output { cmd := "mkdir", args := #["-m", "0700", "--", pd], env := #[("LC_ALL", some "C")] }
+    if r.exitCode != 0 then
+      if (← entryInfo pd).isSome then continue
+      die s!"lean-cc: -fvcc-ast-record={f}: cannot create a private directory in {dir}: {r.stderr.trimAscii}"
+    let some e ← entryInfo pd | die s!"lean-cc: -fvcc-ast-record={f}: the private directory {pd} is gone"
+    unless privateStaging euid e do
+      try IO.FS.removeDir pd catch _ => pure ()
+      die s!"lean-cc: -fvcc-ast-record={f}: {pd} was not made private to this user"
+    made := some (pd, e)
+    break
+  let some (pd, pid) := made | die s!"lean-cc: -fvcc-ast-record={f}: no fresh name for a private directory in {dir}"
+  let tmp := (System.FilePath.mk pd / "record").toString
+  let res : Except String Unit ← try
+      match ← (IO.FS.withFile tmp .writeNew fun h => do h.putStr text; h.flush).toBaseIO with
+      | .error e => pure (.error s!"the record cannot be written: {e}")
+      | .ok _ =>
+        match ← astRecordDestRefusal? f true with
+        | some e => pure (.error e)
+        | none =>
+          match ← (IO.FS.rename tmp f).toBaseIO with
+          | .ok _ => pure (.ok ())
+          | .error e => pure (.error s!"{tmp} to {f}: {e}")
+    catch e => pure (.error (toString e))
+  let ours ← try pure ((← entryInfo pd) == some pid) catch _ => pure false
+  if ours then
+    if res matches .error _ then try IO.FS.removeFile tmp catch _ => pure ()
+    try IO.FS.removeDir pd catch _ => pure ()
+  if let .error msg := res then
+    die (if msg.startsWith "lean-cc:" then msg else s!"lean-cc: -fvcc-ast-record={f}: {msg}")
 
 /-- Write the AST record (`AstRecord.encode`) of the one unit `us` holds,
 compiled to the object `o.output`, to `f`; fail if it cannot be. -/
@@ -280,28 +317,7 @@ def writeAstRecord (o : Options) (f : String) (us : Array Compiled) : IO Unit :=
   let text ← match AstRecord.encode src with
     | .ok text => pure text
     | .error e => die s!"lean-cc: -fvcc-ast-record={f}: {e}"
-  -- Staged in a new file in `f`'s directory (created exclusively, with an
-  -- existing `f`'s permissions before anything is written), flushed and
-  -- read back, and renamed over `f` once its destination is checked
-  -- again: no other file is truncated, no symbolic link at `f` is
-  -- followed, and no record is published short.
-  let dir := ((System.FilePath.mk f).parent.map (·.toString)).getD "."
-  let dir := if dir.isEmpty then "." else dir
-  let tmp := s!"{dir}/.vcc-ast-record-{← IO.Process.getPID}.tmp"
-  let mode ← accessRightsOf? f
-  try IO.FS.withFile tmp .writeNew fun _ => pure ()
-  catch e => die s!"lean-cc: -fvcc-ast-record={f}: the staging file {tmp} cannot be created: {e}"
-  try
-    if let some m := mode then IO.setAccessRights tmp m
-    try IO.FS.withFile tmp .write fun h => do h.putStr text; h.flush
-    catch e => throw (IO.userError s!"lean-cc: -fvcc-ast-record={f}: the record cannot be written: {e}")
-    unless (← IO.FS.readFile tmp) == text do
-      throw (IO.userError s!"lean-cc: -fvcc-ast-record={f}: the record could not be written in full")
-    if let some e ← astRecordDestRefusal? f true then throw (IO.userError e)
-    IO.FS.rename tmp f
-  catch e =>
-    try IO.FS.removeFile tmp catch _ => pure ()
-    die s!"{e}"
+  publishAstRecord f text
 
 def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
   -- Informational queries are answered and nothing is compiled, as in GCC.
