@@ -635,21 +635,28 @@ review).
   area and the overflow-area blocks.
 - **Cursors.** One own Mem field replaces `vaSlots` and `vaLive`. It holds
   a cursor table keyed by the location of the `va_list` object. Each
-  cursor has a token, the remaining arguments, and whether it is *spent*.
+  cursor has a token, the remaining arguments, and a state: *live*,
+  *spent*, *expired* or *ended*. **Records are never removed**, only
+  moved between states. So "no record at this location" always means our
+  code never started or copied a list there (Codex's twenty-third review
+  of PR #230).
   c17-profile adds no ghost component, so the field is ours.
 - **`va_start`** writes a fresh token as the object's bytes and records a
   live cursor with the activation's arguments. **`va_arg`** needs a live
   cursor whose token the bytes still hold. It pops and type-checks the head
   (`VaArgOK`, unchanged). **`va_copy(d, s)`** needs a live cursor at `s`
   and installs a cursor and a fresh token at `d` together. **`va_end`**
-  needs a cursor, live or spent, and removes it. No cursor, a stale token,
-  a spent cursor, or no argument left is UB for `va_arg` (C17 7.16.1.1p2).
+  needs a cursor, live or spent, and makes it *ended*. A stale token, a
+  cursor that is not live, or no argument left is UB for `va_arg`
+  (C17 7.16.1.1p2). So is a missing record on an object of our own. A
+  missing record on an object in environment memory is `envBad` (below).
 - **Lifetime.** A cursor belongs to the variadic activation whose
-  arguments it holds. When that activation ends, its cursors expire, the
-  original and every `va_copy` alike: `va_arg` on an expired cursor is UB,
+  arguments it holds. When that activation ends, its cursors become
+  *expired*, the original and every `va_copy` alike: `va_arg` on an
+  expired cursor is UB, wherever its object lives,
   as today, where the backing blocks are in the activation's cleanup scope
   (`CallStep.internalVa`, `Red.vaArgReg`/`vaArgOvf`). This holds whether
-  or not a `va_end` record survives, for a `va_list` kept in a global, say
+  or not `va_end` is still owed, for a `va_list` kept in a global, say
   (Codex's thirteenth review of PR #230).
 - **Two separate facts.** Whether a list can supply another argument and
   whether it still needs `va_end` are tracked separately. A write over the
