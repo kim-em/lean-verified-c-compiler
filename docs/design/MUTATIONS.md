@@ -4700,7 +4700,7 @@ was run once and killed by its named test.
 | `m4vc1-first-member-union` | C/Expr | firstMemberObjs: a union's members past the first are not candidates | C/SemTestsVolCases `union_cast_ambiguous_bytes` | not measured |
 | `m4vc1-first-member-ambiguous` | C/Expr | firstMemberObj: of several candidates, the first is taken | C/SemTestsVolCases `union_cast_ambiguous_bytes` | not measured |
 | `m4vc1-first-member-desc` | C/Expr | firstMemberObj: a pointer converted from `&o` designates `o`, not its initial member | C/SemTestsVolCases `first_member_volatile` | not measured |
-| `m4vc1-aggcopy-table` | C/Volatile | aggCopyRanges: no rounds, so every structure or union is judged at all its bytes | C/SemTestsVolCases `agg_vol_flex_not_ub` | not measured |
+| `m4vc1-aggcopy-table` | C/Volatile | aggCopyRanges: no levels, so every structure or union is judged at all its bytes | C/SemTestsVolCases `agg_vol_flex_not_ub` | not measured |
 | `m4vc1-addrobj-first-member` | C/Expr | addrObjP: `(int *)&u.s` names no object | C/SemTestsVolCases `first_member_designation` | not measured |
 | `m4vc1-volbitfield-slice` | C/Expr | RedUB.volBitField: a bit-field access outside the slice (`(*p).f += 1.0L`) is undefined, not a refusal | C/SemTestsVolCases `bf_vol_ld_not_ub` | not measured |
 | `m4vc1-aggcopy-named-bf` | C/Volatile | aggCopyRanges: a named bit-field of a union gives all its type's bytes, not its bits' | C/SemTestsVolCases `aggCopy_named_bitfield` | not measured |
@@ -4726,4 +4726,10 @@ was run once and killed by its named test.
 | `m4vc1-vol-block-mask` | C/Expr | VolTouch: a named object's volatile bytes are this unit's layout alone, not also the block's | C/SemTestsVolCases `named_block_mask` | not measured |
 | `m4vc1-ptrobj-add-first` | C/Expr | ptrObj: `*(int *)(u.a + 1)` loses the designation of `u.a[1]` | C/SemTestsVolCases `first_member_decay_zero_width` | not measured |
 | `m4vc1-ptrobj-qual-conv` | C/Expr | ptrObj: a qualification conversion drops a pending conversion | C/SemTestsVolCases `first_member_deref_back` | not measured |
+| `m4vc1-sign-pointee` | C/Expr | convAcc: a conversion to a pointer to the corresponding unsigned type loses the designation | C/SemTestsVolCases `sign_cast_designation` | not measured |
+| `m4vc1-sign-pendkeeps` | C/Expr | pendKeeps: `(unsigned int *)&u.i` names no object | C/SemTestsVolCases `sign_cast_designation` | not measured |
+| `m4vc1-ptradd-zero-pend` | C/Expr | ptrObj: a pending conversion stops at `p + 0` of a pointer to a structure | C/SemTestsVolCases `first_member_add0_back` | not measured |
+| `m4vc1-fm-count-memo` | C/Expr | fmCount: no levels, so no initial member is ever found | C/SemTestsVolCases `first_member_designation` | not measured |
+| `m4vc1-aggcopy-deps` | C/Volatile | aggCopyRanges: a union's structure member's ranges are not computed | C/SemTestsVolCases `agg_vol_flex_not_ub` | not measured |
+| `m4vc1-atomic-volexpected-plain` | C/Atomic | AtomicUBSome.volExpected: a compare-exchange is undefined whatever `*expected` touches | C/SemTestsAtomics `cas_weak_writable_no_ub` | not measured |
 | `m4vc1-addrobj-qual-conv` | C/Expr | addrObjP: a qualification conversion drops a pending conversion | C/SemTestsVolCases `first_member_deref_back` | not measured |

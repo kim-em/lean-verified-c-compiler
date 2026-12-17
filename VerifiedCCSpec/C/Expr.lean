@@ -1825,6 +1825,22 @@ def samePointee : QualType → QualType → Bool
   | .mk (.pointer (.mk s _ _)) _ _, .mk (.pointer (.mk t _ _)) _ _ => sameObjTy s t
   | _, _ => false
 
+/-- Two integer kinds are a signed type and its corresponding unsigned
+type (C17 6.2.5p6), in either order. -/
+def signPair : IntKind → IntKind → Bool
+  | .short, .ushort | .ushort, .short | .int, .uint | .uint, .int | .long, .ulong | .ulong, .long
+  | .llong, .ullong | .ullong, .llong | .int128, .uint128 | .uint128, .int128 => true
+  | _, _ => false
+
+/-- `a` and `b` are pointers to a signed integer type and its
+corresponding unsigned type, qualifiers aside: an access through the one
+to an object of the other is allowed (C17 6.5p7), and the converted
+pointer points to the same object (6.3.2.3p7), so it keeps the
+designation. -/
+def signPointee : QualType → QualType → Bool
+  | .mk (.pointer (.mk (.int a) _ _)) _ _, .mk (.pointer (.mk (.int b) _ _)) _ _ => signPair a b
+  | _, _ => false
+
 /-- `q` is a pointer to `void` (qualified or not). -/
 def ptrToVoid : QualType → Bool
   | .mk (.pointer (.mk .void _ _)) _ _ => true
@@ -1847,12 +1863,13 @@ def ptrToComp : QualType → Bool
 
 /-- A pending conversion to `pd`, if any, of a pointer of type `src`
 keeps the object it points to (`addrObjP`): one to a pointer to the
-same type, qualifiers aside, to `void *`, or to a pointer to a character
+same type, qualifiers aside, or to the corresponding signed or unsigned
+type (`signPointee`), to `void *`, or to a pointer to a character
 type. -/
 def pendKeeps (pd : Option QualType) (src : QualType) : Bool :=
   match pd with
   | none => true
-  | some T => isPtrTy src && (samePointee src T || ptrToVoid T || ptrToChar T)
+  | some T => isPtrTy src && (samePointee src T || signPointee src T || ptrToVoid T || ptrToChar T)
 
 /-- The object a pointer operand's expression points to, when it is
 `&e` or an array `e` (which decays to a pointer to its first element and
@@ -2072,10 +2089,11 @@ def subscriptObj (X : Ctx) (idx : Option Nat) :
 
 /-- The index a conversion of a pointer of type `src` to `dst` carries
 over (`ptrObj`): the same, to a pointer to the same type, qualifiers
-aside (`samePointee`); 0, to a pointer to a character type, whose
+aside (`samePointee`), or to the corresponding signed or unsigned type
+(`signPointee`: `*(unsigned int *)&u.i` is `u.i`); 0, to a pointer to a character type, whose
 index counts bytes; `none` (no designation) to any other. -/
 def convAcc (src dst : QualType) (acc : Option Int) : Option (Option Int) :=
-  if samePointee src dst then some acc
+  if samePointee src dst || signPointee src dst then some acc
   else if isPtrTy src && ptrToChar dst then some (some 0)
   else if isPtrTy src && ptrToVoid dst then some acc
   else none
@@ -2087,6 +2105,41 @@ def pendAcc (pd : Option QualType) (src : QualType) (acc : Option Int) : Option 
   | none => some acc
   | some dst => convAcc src dst acc
 
+/-- The members of `d` a pointer to it may point to, converted to a
+pointer to another type (`firstMemberObjs`): for a structure its initial
+member, a zero-width bit-field aside (C17 6.7.2.1p15; p12: such a
+bit-field is no member to point to), for a union each member (p16); not
+a bit-field. -/
+def fmCands (d : Composite) :=
+  (if d.isUnion then d.members.toList
+    else (d.members.toList.filter fun mb => mb.bitField.all (0 < ·.width)).take 1).filter fun mb =>
+      mb.offset = 0 ∧ mb.bitField.isNone
+
+/-- The entries of the composite table `fmCands d` holds. -/
+def fmDeps (d : Composite) : List Nat :=
+  (fmCands d).filterMap fun mb => match mb.type.ty with
+    | .composite c => some c
+    | _ => none
+
+/-- How many objects `firstMemberObjs` finds in an object of type `t`,
+with `tab` the count of each entry: 1 for `t` itself when `dst` points
+to it, else its entry's. -/
+def fmCountTy (dst : QualType) (tab : Nat → Nat) (t : QualType) : Nat :=
+  if samePointee (.mk (.pointer t) {} none) dst then 1
+  else match t.ty with
+    | .composite c => tab c
+    | _ => 0
+
+/-- How many objects `firstMemberObjs` finds in an object of type `t`:
+0, 1, or 2 for two or more, computed once for each structure or union
+reached (`compMemo`), so that a union of two members of another union,
+neither holding a match, costs no more than one. -/
+def fmCount (X : Ctx) (dst : QualType) (t : QualType) : Nat :=
+  let cs := X.L.comps X.act.unit
+  fmCountTy dst (fun c => (compMemo cs fmDeps
+    (fun d tab => min 2 ((fmCands d).foldl (fun n mb => n + fmCountTy dst tab mb.type) 0))
+    (fun _ => 0) 0 (cs.size + 1) c []).1) t
+
 /-- The objects a pointer to the object `o` may designate, converted to
 the pointer type `dst` (`ptrObj`): `o` itself when `dst` points to its
 type, qualifiers aside; else, for a structure, those of its initial
@@ -2094,7 +2147,8 @@ member, a zero-width bit-field aside (C17 6.7.2.1p15: a pointer to a
 structure, suitably converted, points to its initial member; p12: such
 a bit-field is no member to point to), and for a union, those of each of its
 members (6.7.2.1p16: to each of them), and so on down, each with the
-qualifiers of the members it is in (`namedObj`, `.member`); none past
+qualifiers of the members it is in (`namedObj`, `.member`), down only
+the members that hold one (`fmCount`, `fmCands`); none past
 `fuel` levels. -/
 def firstMemberObjs (X : Ctx) (dst : QualType) :
     Nat → QualType × Bool × Bool × (Nat → Option (Nat × Option Nat)) →
@@ -2105,9 +2159,7 @@ def firstMemberObjs (X : Ctx) (dst : QualType) :
       | fuel + 1, .composite c =>
         match (X.L.comps X.act.unit)[c]? with
         | some d =>
-          ((if d.isUnion then d.members.toList
-            else (d.members.toList.filter fun mb => mb.bitField.all (0 < ·.width)).take 1).filter fun mb =>
-              mb.offset = 0 ∧ mb.bitField.isNone).flatMap fun mb =>
+          ((fmCands d).filter fun mb => 0 < fmCount X dst mb.type).flatMap fun mb =>
             firstMemberObjs X dst fuel (mb.type, v || mb.type.quals.volatile, picked, fun off =>
               (loc off).map fun (lo, hi) =>
                 (lo, match nameSize X mb.type with
@@ -2118,17 +2170,15 @@ def firstMemberObjs (X : Ctx) (dst : QualType) :
 
 /-- The object a pointer to the object `o` designates, converted to the
 pointer type `dst`: the one of `firstMemberObjs`, when there is exactly
-one; none when no initial member has `dst`'s pointee type, or when
+one (`fmCount`; the search then follows the one path holding it); none when no initial member has `dst`'s pointee type, or when
 several members of a union do (`(int *)&u` for `union { struct { int x;
-} s; volatile int v; } u` may point to `u.s.x` or to `u.v`, and which one
-the stored value decides, 6.5p7: it is judged by the bytes). -/
+} s; volatile int v; } u` may point to `u.s.x` or to `u.v`; the
+designation is not recovered then, and, by choice, the access is
+judged by the bytes). -/
 def firstMemberObj (X : Ctx) (dst : QualType) (fuel : Nat) :
     Option (QualType × Bool × Bool × (Nat → Option (Nat × Option Nat))) →
     Option (QualType × Bool × Bool × (Nat → Option (Nat × Option Nat)))
-  | some o =>
-    match firstMemberObjs X dst fuel o with
-    | [o'] => some o'
-    | _ => none
+  | some o => if fmCount X dst o.1 = 1 then (firstMemberObjs X dst fuel o).head? else none
   | none => none
 
 mutual
@@ -2191,7 +2241,7 @@ object's bytes by the bytes.
 For `&s` of a structure or union `s`, also as `&*&s`, through a
 qualification conversion (`(struct S *)(const union U *)&u`), or an
 array of them decayed (its element 0, or `k` for `a + k` with `k` a
-constant), through a
+constant; `p + 0` passes the conversion on to `p`, 6.5.6p8), through a
 conversion to a pointer to another type with index 0, the initial
 member of `s`, or its initial member's, and so on, that has the
 pointee type (`firstMemberObj`, 6.7.2.1p15; a zero-width bit-field is
@@ -2228,7 +2278,8 @@ def ptrObj (X : Ctx) (acc : Option Int) (pd : Option QualType) :
     else match pendAcc pd ty acc with
       | some acc => ptrObj X (acc.bind fun x => (constOff X.L.target sub j).map (x + ·)) none p
       | none =>
-        if ptrToComp ty && acc == some 0 && (constOff X.L.target sub j).isSome then
+        if constOff X.L.target sub j == some 0 then ptrObj X acc pd p
+        else if ptrToComp ty && acc == some 0 && (constOff X.L.target sub j).isSome then
           pd.bind fun dst => firstMemberObj X dst (X.L.comps X.act.unit).size (ptrObj X (constOff X.L.target sub j) none p)
         else none
   | .mk (.addrOf (.mk (.deref p _) _ _ _)) ty _ _ =>

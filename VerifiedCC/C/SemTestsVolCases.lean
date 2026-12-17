@@ -33,6 +33,8 @@ Tests of `RedUB.volObj`, `Step.asmVolUB` and the rules beside them (C17 6.7.3p6)
   `union_cast_ambiguous_bytes`: `*(int *)(volatile int *)&u`, which two
   members fit, is judged by the bytes; `memcpy_union_cast_whole`: a
   `memcpy` operand `(int *)&u` names all of `u` (stricter than C17);
+  `sign_cast_designation`: `*(unsigned int *)&u.i` is `u.i`;
+  `first_member_add0_back`: `((union fsu *)(&u.s + 0))->s.x` is `u.s.x`;
   `first_member_deref_back`: `*(int *)&*&u.s` and `((union fsu *)&u.s)->s.x`
   are `u.s.x`; `first_member_decay_zero_width`: `*(int *)u.a` for an array
   of structures is `u.a[0].x`, `*(int *)(u.a + 1)` `u.a[1].x`, and a
@@ -324,6 +326,20 @@ theorem first_member_deref_back :
     · cases h
     · exact absurd h (by decide)
 
+/-- `((union fsu *)(&u.s + 0))->s.x`. -/
+def back0USx : Ast.Expr :=
+  .mk (.member (.mk (.member (.mk (.deref (conv (.mk (.ptrAdd (.mk (.addrOf uS) (.mk (.pointer fsTy) {} none) .rvalue default)
+    (idxC 0) 4 false) (.mk (.pointer fsTy) {} none) .rvalue default) (.mk (.pointer fsuTy) {} none)) true) fsuTy .lvalue default)
+    1 0) fsTy .lvalue default) 0 0) intTy .lvalue default
+
+/-- **So through `+ 0`** (6.5.6p8: `&u.s + 0` is `&u.s`):
+`((union fsu *)(&u.s + 0))->s.x` is `u.s.x`, and touches nothing. -/
+theorem first_member_add0_back : ¬ VolTouch Xfs (some back0USx) { blk 4 with volatile := [(0, 4)] } 0 4 := by
+  intro h
+  rcases h with h | h
+  · cases h
+  · exact absurd h (by decide)
+
 def bfZ0 : BitFieldLayout := { unitOffset := 0, unitSize := 4, bitPos := 0, width := 0, «signed» := true }
 
 /-- `union fsa { struct fs a[2]; volatile long v; }`, `struct zb { int : 0;
@@ -385,6 +401,21 @@ theorem first_member_decay_zero_width :
   · rcases h with h | h
     · cases h
     · exact absurd h (by decide)
+
+/-- `(unsigned int *)&u.i`. -/
+def uintOfUi : Ast.Expr := conv addrUi (.mk (.pointer (.mk (.int .uint) {} none)) {} none)
+
+/-- **A conversion to a pointer to the corresponding unsigned type keeps
+the designation** (C17 6.5p7: an object may be accessed through it;
+`signPointee`): `*(unsigned int *)&u.i` is `u.i`, and touches none of
+`u.v`'s bytes; a copy from `(unsigned int *)&u.i` copies from `u.i`. -/
+theorem sign_cast_designation :
+    ¬ VolTouch XU (some (.mk (.deref uintOfUi true) (.mk (.int .uint) {} none) .lvalue default))
+      { blk 16 with volatile := [(0, 4)] } 0 4 ∧ addrObj uintOfUi = some ui := by
+  refine ⟨fun h => ?_, rfl⟩
+  rcases h with h | h
+  · cases h
+  · exact absurd h (by decide)
 
 /-- `(int *)(volatile int *)&u`. -/
 def intOfVintOfU : Ast.Expr :=
@@ -1235,7 +1266,9 @@ theorem atomic_vol_expected_ub (a : Act) : AtomicUBSome ⟨L, a⟩ avCas (avMem 
 
 /-- **With a plain `expected`, `volExpected` does not apply**: the bytes
 it would resolve, `v`'s, touch no volatile object when `v`'s block has
-none (the object operand is not judged by its bytes, *Atomics*). -/
+none (the object operand is not judged by its bytes, *Atomics*). That
+the rule then gives no undefined behaviour is
+`SemTestsAtomics.cas_weak_writable_no_ub`. -/
 theorem atomic_plain_expected_not_touch (a : Act) :
     ¬ VolTouch ⟨L, a⟩ (some (lv intTy)) { blk 8 seven with volatile := [] } 4 4 := by
   intro h; obtain ⟨_, _, hm, _⟩ := h; cases hm

@@ -4072,7 +4072,9 @@ element the access's offset falls in, so that `a[1].i` is element 1's
 `i`; the indices added through `&p[j]` and `p + j`, so that
 `(&(&a[0])[0])[1].i` is `a[1].i`, and through a conversion between
 pointers to the same type, qualifiers aside (`samePointee`:
-`*(int *)&u.i` and `*(const int *)&u.i` are `u.i`), a round trip
+`*(int *)&u.i` and `*(const int *)&u.i` are `u.i`), or to the
+corresponding signed or unsigned type (`signPointee`, 6.5p7:
+`*(unsigned int *)&u.i` is `u.i`, `sign_cast_designation`), a round trip
 through `void *`, also through qualified versions of it in between
 (`*(int *)(void *)&u.i`, `*(const int *)(const void *)(void *)&u.i`,
 `qual_void_trip_designation`) and a conversion to a
@@ -4165,6 +4167,7 @@ type of its initial member, or its initial member's, and so on (6.7.2.1p15,
 initial member, `first_member_volatile`, through `&*&s`, a qualification
 conversion in between and of an array of structures decayed, also plus a
 constant, `first_member_deref_back`, `first_member_decay_zero_width`,
+and through `+ 0`, `first_member_add0_back`,
 a zero-width bit-field skipped, p12), or for a union to the type of
 the one member, or member of a member, that has it (p16; with two, as
 `(int *)&u` for `union { struct { int x; } s; volatile int v; } u`, by

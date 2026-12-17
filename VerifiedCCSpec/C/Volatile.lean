@@ -117,9 +117,39 @@ def compRanges (T : Target) (cs : Array Composite) (tab : Array (List (Nat × Na
   if d.isUnion then each.foldl (fun acc rs => mergeRanges (acc.length + rs.length + 1) acc rs) []
   else each.flatten.foldr pushRange []
 
+/-- The value of entry `c` of the composite table `cs`, by `f` from the
+values of the entries `deps d` it needs, each computed once and kept in
+`memo`: work in the entries reached, not in the table. `base d` past
+`fuel` levels (a table whose entries held themselves by value, which no
+C program has; `cs.size + 1` levels reach every entry otherwise), and
+`dflt` for an entry outside the table. -/
+def compMemo {α : Type} (cs : Array Composite) (deps : Composite → List Nat)
+    (f : Composite → (Nat → α) → α) (base : Composite → α) (dflt : α) :
+    Nat → Nat → List (Nat × α) → α × List (Nat × α)
+  | 0, c, memo => ((cs[c]?.map base).getD dflt, memo)
+  | fuel + 1, c, memo =>
+    match memo.lookup c with
+    | some a => (a, memo)
+    | none =>
+      match cs[c]? with
+      | none => (dflt, memo)
+      | some d =>
+        let memo' := (deps d).foldl (fun m c' => (compMemo cs deps f base dflt fuel c' m).2) memo
+        let a := f d fun c' => (memo'.lookup c').getD dflt
+        (a, (c, a) :: memo')
+
+/-- The structures and unions a whole read or assignment of `d` needs the
+ranges of (`aggCopyOne`): a union's members'. -/
+def aggCopyDeps (d : Composite) : List Nat :=
+  if d.isUnion then
+    d.members.toList.filterMap fun m => match m.bitField, m.type with
+      | none, .mk (.composite c') _ _ => some c'
+      | _, _ => none
+  else []
+
 /-- The bytes a whole read or assignment of `d` accesses, with `tab`
 those of each structure and union (`aggCopyRanges`). -/
-def aggCopyOne (T : Target) (cs : Array Composite) (tab : List (List (Nat × Nat))) (d : Composite) :
+def aggCopyOne (T : Target) (cs : Array Composite) (tab : Nat → List (Nat × Nat)) (d : Composite) :
     List (Nat × Nat) :=
   if d.isUnion then
     (d.members.toList.map fun m => match m.bitField with
@@ -127,17 +157,11 @@ def aggCopyOne (T : Target) (cs : Array Composite) (tab : List (List (Nat × Nat
         if m.name.isNone then []
         else [(bf.unitOffset + bf.bitPos / 8, bf.unitOffset + (bf.bitPos + bf.width + 7) / 8)]
       | none => match m.type with
-        | .mk (.composite c') _ _ => tab[c']?.getD []
+        | .mk (.composite c') _ _ => tab c'
         | t => wholeRange ((typeSize T cs t).getD d.size)).foldl
       (fun acc rs => mergeRanges (acc.length + rs.length + 1) acc rs) []
   else if d.hasFlexibleArray then wholeRange ((d.members.back?.map (·.offset)).getD d.size)
   else wholeRange d.size
-
-/-- `fuel` rounds of `aggCopyOne` over every entry of the table, from
-`tab`. -/
-def aggCopyTableGo (T : Target) (cs : Array Composite) : Nat → List (List (Nat × Nat)) → List (List (Nat × Nat))
-  | 0, tab => tab
-  | fuel + 1, tab => aggCopyTableGo T cs fuel (cs.toList.map (aggCopyOne T cs tab))
 
 /-- The bytes, from its start, that a whole read or assignment of the
 structure or union `c` accesses. A structure's are all its bytes,
@@ -149,17 +173,15 @@ leaves out that member's bytes), a bit-field the bytes its bits are in
 (its storage unit's layout, from the frontend; an unnamed one none, it
 is padding, 6.7.2.1p12), any other member all its bytes
 (`typeSize`; all the union's when it has no size here, an enumerated
-type). They are computed for the whole table at once, in rounds
-(`aggCopyTableGo`), from all the bytes of each: round `k` is right for
-those that nest unions at most `k` deep, and a union holds no union by
-value that holds it, so `cs.size` rounds reach every member, each
-visiting each member of each once; a table that did would be judged by
-all the bytes past them. These are the bytes `RedUB.volAgg` judges, not the
+type). They are computed once for each structure or union the copy
+reaches (`compMemo`), so a union whose members are two of another union
+costs no more than one; a table whose unions held themselves by value
+would be judged by all the bytes past `cs.size + 1` levels. These are the bytes `RedUB.volAgg` judges, not the
 bytes the copy reads or writes: `Mem.LoadAgg` and `Mem.StoreAgg` copy
 all `sizeof` bytes, a flexible array member's within them too
 (6.7.2.1p25). -/
 def aggCopyRanges (T : Target) (cs : Array Composite) (c : Nat) : List (Nat × Nat) :=
-  (aggCopyTableGo T cs cs.size (cs.toList.map fun d => wholeRange d.size))[c]?.getD []
+  (compMemo cs aggCopyDeps (fun d tab => aggCopyOne T cs tab d) (fun d => wholeRange d.size) [] (cs.size + 1) c []).1
 
 /-- The structures and unions an object of type `t` holds at its top
 level (itself, or its elements). -/
