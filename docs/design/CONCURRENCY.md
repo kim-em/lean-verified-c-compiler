@@ -994,8 +994,13 @@ call into the units at `start` with argument `arg`. So:
      then creates a second, and checks that the second blocks too. A handler may itself end the process, by
      `_Exit(s)` (7.22.4.5p2: no further handlers run, status `s`),
      `abort`, or `exit` (undefined, 7.22.4.4p2, as now). These are
-     external calls under their existing contracts, which end the
-     process with their own status. **When every handler has
+     external calls, and C4c supplies their terminal contracts (the
+     default `Contract.any` would allow any status): `_Exit(s)` ends
+     the process with status `s` and runs no handler and no stream
+     cleanup, and `abort` ends it abnormally. The regression has a
+     handler call `_Exit(7)` with a second handler registered, and
+     checks that status 7 is the only outcome and that the second
+     handler never runs. **When every handler has
      returned, the streams are cleaned up** (7.22.4.4p4: "all open
      streams with unwritten buffered data are flushed, all open streams
      are closed"): the pinned `exit` calls `_IO_cleanup`, which makes
@@ -1500,6 +1505,11 @@ coordinator ruling). For a live `mtx_t`, `cnd_t` or `once_flag`:
   writes and bookkeeping are not modelled: the whole-object access
   covers them, and the coordinator's ruling D14 settles findings about
   them;
+- `exitFuncs` and `streamList`, one each per process, for the
+  exit-handler list (2.1) and the stream list (2.6). They are
+  constructors of their own in C2e's `Key`, so they cannot coincide
+  with another key; a stream's own state uses `obj g` with the stream's
+  generation (2.6), like a mutex's;
 - `byte a g`, for the allocator, by address and **deallocation
   generation** (below). Ordering across lifetimes is the allocator's
   purpose (7.22.3p2), so these keys survive the objects. Each
@@ -4862,12 +4872,12 @@ behaviour of the source (5.1.2.4p35), so it is covered by the
 version with undefined behaviour: after a prefix at which some source
 execution races, the target is unconstrained. -/
 def ConcRefinesAt (T : Target) (compile : Compiler) : Prop :=
-  ∀ (E : C.Conc.EnvSpec) (units : List (Opts × Ast.Program)) (bases : List (List Nat))
+  ∀ (E : C.Conc.EnvSpec) (units : List (Opts × Ast.Program)) (sites : HelperSites) (bases : List (List Nat))
     (foreign : List Link.Component) (envRet : Label) (L : Link.Linked)
     (st : Link.Linked.Stack) (s₀ : MachineState) (tls : Tso.TlsArea),
-    LinkedFrom compile units bases foreign envRet L → (srcOf T units).WF →
+    LinkedFromSites compile units sites bases foreign envRet L → (srcOf T units).WF →
     Open.LinkLoaded L st (ifaceOf T units) s₀ → Tso.MainTls L st s₀ tls → Tso.PageMapped L st tls s₀ → E.LibatomicOK →
-    HelperRefsOK units L →
+    HelperRefsOK sites units L →
     (∀ x, Open.footprint L st (ifaceOf T units) x → E.imageArea x) →
     ∃ c₀, ConcImageStart T units L s₀ c₀ ∧
       Refines (Tso.lts (Tso.image L.tlsTemplate (Open.image L st (ifaceOf T units)))) (Tso.init s₀ st tls)
@@ -4875,10 +4885,10 @@ def ConcRefinesAt (T : Target) (compile : Compiler) : Prop :=
 
 /-- **No unexpected stuck states, concurrent.** As `NoStuckStatement`. -/
 def ConcNoStuckAt (T : Target) (compile : Compiler) : Prop :=
-  ∀ E units bases foreign envRet L st s₀ tls,
-    LinkedFrom compile units bases foreign envRet L → (srcOf T units).WF →
+  ∀ E units sites bases foreign envRet L st s₀ tls,
+    LinkedFromSites compile units sites bases foreign envRet L → (srcOf T units).WF →
     Open.LinkLoaded L st (ifaceOf T units) s₀ → Tso.MainTls L st s₀ tls → Tso.PageMapped L st tls s₀ → E.LibatomicOK →
-    HelperRefsOK units L →
+    HelperRefsOK sites units L →
     (∀ x, Open.footprint L st (ifaceOf T units) x → E.imageArea x) →
     (∀ u ∈ units, Intake u.2) →
     ∃ c₀, ConcImageStart T units L s₀ c₀ ∧
@@ -4893,10 +4903,10 @@ source behaviour, or extends a prefix after which the environment broke
 its contract (a race of the environment's among them), or is a
 stack-exhaustion fault after a source trace prefix. -/
 def ConcSafeAt (T : Target) (compile : Compiler) : Prop :=
-  ∀ E units bases foreign envRet L st s₀ tls,
-    LinkedFrom compile units bases foreign envRet L → (srcOf T units).WF →
+  ∀ E units sites bases foreign envRet L st s₀ tls,
+    LinkedFromSites compile units sites bases foreign envRet L → (srcOf T units).WF →
     Open.LinkLoaded L st (ifaceOf T units) s₀ → Tso.MainTls L st s₀ tls → Tso.PageMapped L st tls s₀ → E.LibatomicOK →
-    HelperRefsOK units L →
+    HelperRefsOK sites units L →
     (∀ x, Open.footprint L st (ifaceOf T units) x → E.imageArea x) →
     (∀ c₀, ConcImageStart T units L s₀ c₀ → Safe (C.Conc.lts (srcOf T units) E) c₀) →
     ∃ c₀, ConcImageStart T units L s₀ c₀ ∧
@@ -4997,8 +5007,15 @@ from a foreign component** is outside that check: a separately linked
 factory can return `&atomic_flag_clear`, and a compiled unit can call
 it with a visibly `volatile` flag. Such a call is an indirect call into
 the environment, and it is treated as the cast-hidden case is: an
-ordinary atomic access with no `Event.vol` (1.4, decision 72). A
-regression links such a factory, calls the returned pointer on a
+ordinary atomic access with no `Event.vol` (1.4, decision 72). **Its
+interception does not need a direct reference**: `Open.extOf` lists
+only the symbols a unit declares and uses, so C4c adds every
+out-of-line flag function and generic helper entry point that the link
+resolves to the interface, used by a unit or not. An indirect call to
+one of their addresses is then the named external call, with its
+`LibatomicOK` contract, through the same checked call boundary. A
+regression links such a factory, with no unit referring to the flag
+function, calls the returned pointer on a
 `volatile atomic_flag`, and checks that the program does not go
 `wrong`, that the flag is clear, and that there is no `Event.vol`. **What
 the static check cannot see is treated as non-`volatile`.**
@@ -5261,13 +5278,19 @@ The statements add to the trusted base `C.Conc.*`, `Tso.*`, the new
 **The generic helpers' provenance is a premise.** `E.LibatomicOK`
 constrains the `libatomic` contracts, not their call sites, and
 `LinkedFrom` runs `Link.link`, not the driver's checks. So the three
-statements take `HelperRefsOK units L`. It says that every reference in
+statements take `HelperRefsOK sites units L`, over **evidence the
+driver passes in**, because the lowered units cannot tell a generated
+call from a handwritten one (1.2.13) and `Link.Linked` keeps no dynamic
+relocations. `sites` is the list of call sites that lowering generated
+for builtins on types 1.2.13 accepts, recorded by the pre-lowering check
+and returned by `compile` with each unit, so `LinkedFromSites`, which is
+`LinkedFrom` that also returns those records, ties it to `units`. C4c adds the image's `R_X86_64_JUMP_SLOT` bindings to
+`Link.Linked`, filled by `Link.link` and checked by `Open.LinkLoaded`
+against the loaded memory. `HelperRefsOK` says that every reference in
 `L` to `__atomic_load`, `__atomic_store`, `__atomic_exchange` or
-`__atomic_compare_exchange` is a call site that some unit records as
-the lowering of a builtin on a type 1.2.13 accepts, or that symbol's
-validated `R_X86_64_JUMP_SLOT` binding. The pre-lowering refusal and the
-linked-image check of 1.2.13 establish it. The driver's check is proved
-to decide it. Its
+`__atomic_compare_exchange` is at a site in `sites`, or is that symbol's
+recorded binding. The pre-lowering check that produces `sites` is
+trusted, with its specification in the statement file. Its
 definition is trusted text for Kim's review.
 
 **The C17 corollary, with its scope.** Besides the three statements,
@@ -5485,10 +5508,13 @@ once, which the per-thread proofs plug into:
    a `syncRel`, `spawn`, `threadEnd`, and every external call or
    return), the target's bytes, buffered writes included, agree with the
    source's, through the memory bridge, at every location outside the
-   thread's unexposed private storage that the source wrote since the
-   last such event. A regression pass drops a store just before a
-   release store that publishes its address, and the obligation's check
-   must reject it.
+   thread's unexposed private storage **as it is after that event**, so
+   an event that exposes an object checks it, whenever it was written.
+   A location stays covered from then on, and the obligation is not
+   limited to the writes since the last event. A regression pass drops
+   a store just before a release store that publishes its address, and
+   the obligation's check must reject it. A variant puts a release
+   store of an unrelated flag between the write and the publication.
    **Footprints.** Each pass's
    per-thread simulation must also show that, in every interval
    between two consecutive sync events, **and in the open-ended
