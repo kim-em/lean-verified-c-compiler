@@ -841,7 +841,8 @@ with checksums, and never commit it.
      The test is evidence of robustness, not a verified bootstrap.
    - This test needs the header and compiler support that milestone 14
      lists for `lean.h` and Lean's emitted C (*Prerequisites* there:
-     `noreturn` intake, atomics, TLS, `<math.h>`), which must land before
+     `noreturn` intake, declarations without a prototype, atomics, TLS,
+     `<math.h>`), which must land before
      it exits; it does not wait for milestone 14's other parts
      (frozen-AST replay, Lake's shared-library checks).
    - From milestone 14, the emitted C of a pinned Lean package is a
@@ -1239,6 +1240,15 @@ frontend, report it to `lean-c-frontend` as an issue.
       library's own context. Tests compose
       libraries whose type tables have different indices, and a library
       with a type that no linked unit has.
+      Environment operations read and write concrete bytes (a write
+      stores `.int v`), so an environment `memcpy` cannot carry a
+      pointer's provenance or an indeterminate byte as the C copy
+      semantics does. The library's `memcpy` contract is therefore
+      restricted: its `pre` requires the source bytes to be fully
+      defined and to hold no pointer fragment, a documented "less defined
+      than C" point, until a provenance- and definedness-preserving copy
+      operation exists (a follow-up). Code that copies pointers or
+      padding uses the compiled `memcpy` builtin instead.
       Exit: a glibc library (`malloc`, `calloc`, `free`, `memcpy`,
       `memset`, `strlen`, `puts`, `exit`) checked against the pinned
       headers, and `SafeStatement` applied to a hello world under it.
@@ -1341,12 +1351,19 @@ frontend, report it to `lean-c-frontend` as an issue.
       logical path, with the AST, and the hash, the unit record and the
       proof identity cover both; the record also carries the
       post-intake digest, and the image check compares all of them with
-      the proof's identity. `frontendSlice`'s checks are listed, and each
-      one that needs more than the AST and `systemFiles` (source text,
-      tokens, the preprocessor) is either re-expressed over the AST or
-      run by the frontend's pinned elaboration, whose record says it
-      passed, so AST-only input gets every check the source path
-      applies. Every public entry
+      the proof's identity. `frontendSlice`'s checks are listed. Those
+      that replay can perform on the AST and `systemFiles` are run by
+      every AST-only entry and by replay. The others need source text,
+      tokens or the preprocessor (GNU case ranges are refused from the
+      preprocessed text because elaboration can erase an empty range).
+      They protect the correspondence between source and AST, and for a
+      frozen unit that correspondence is outside the theorem, which is
+      about the AST itself: the frontend's elaboration is trusted there,
+      as `lean-ffi-proofs` and `verified_extern` list it. The pinned
+      profile makes each such construct a frontend rejection at freeze
+      time, and the record names the profile; replay checks the profile
+      identity, not a claim that a check passed. The byte-identity exit
+      below therefore runs on programs that both paths accept. Every public entry
       point that takes a frozen AST, and the image check's replay, checks
       it with the frontend's `WellTyped` checker first, as the driver
       does after elaboration, since `compileProgram` alone accepts ASTs
@@ -1464,7 +1481,13 @@ frontend, report it to `lean-c-frontend` as an issue.
         startup as its boundary label. So this needs a shared-object
         reader and a checked dynamic-load model, with the RELRO
         follow-up (`docs/design/CODE-MODELS.md`), as part of milestone
-        6's PIC slice or of this one;
+        6's PIC slice or of this one. The RELRO model is needed by the
+        executable exit too: the default Lake executable link puts the
+        Lean runtime's vtables in `.data.rel.ro`, inside `PT_GNU_RELRO`,
+        even with eager binding and section GC disabled, and
+        `ImageCheck.dynamicProblemsWith` rejects object symbols in those
+        pages even in foreign code. So modelled RELRO is a prerequisite
+        of the checked PIE exit;
       - unwind information: `.eh_frame` for every function, with and
         without `-g`, so that unwinders, `gdb` and `perf` pass through
         compiled frames. This becomes the default. Turning off both
@@ -1553,7 +1576,14 @@ frontend, report it to `lean-c-frontend` as an issue.
       emitted C from its `c` facet, compiles it with `lean-cc` in its
       own object targets, and links the test executable from those
       objects and the runtime through the checking wrapper, in place of
-      Lake's default objects. Exit: the emitted C of a pinned small Lean
+      Lake's default objects. EmitC writes declarations with empty
+      parameter lists (`void lean_initialize_runtime_module();`), which
+      in the default GNU17 dialect are not prototypes, and
+      `Slice.checkFunType` refuses them. So intake of a function declared
+      without a prototype, called with no arguments and defined with no
+      parameters, is a prerequisite (*Prerequisites*), tested on the
+      unmodified emitted C of the fixture and of milestone 12's
+      bootstrap. Exit: the emitted C of a pinned small Lean
       package compiles with `lean-cc` this way, the link inventory shows a
       `lean-cc` unit record for every emitted-C object, and the package's
       tests pass. Milestone 12's bootstrap test is the
@@ -1579,6 +1609,9 @@ frontend, report it to `lean-c-frontend` as an issue.
         proof;
       - milestone 9's atomics, for C that includes `<stdatomic.h>`, and
         its TLS, for the runtime's `PT_TLS` in Lake's default link;
+      - declarations without a prototype in the intake, for EmitC's
+        empty parameter lists (*Lean's emitted C*), and the modelled
+        RELRO pages, for the Lake PIE link;
       - `noreturn` declarations in the intake: `lean.h` declares the
         `lean_internal_panic*` functions `LEAN_NORETURN`
         (`__attribute__((noreturn))`), and `Slice.checkFunction` refuses
