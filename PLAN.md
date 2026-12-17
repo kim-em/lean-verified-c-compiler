@@ -1205,7 +1205,12 @@ Csmith seeds with zero disagreements.
     statement, the concurrent counterpart of `CallInTotal`, which tells
     an invocation's own outcome from another thread ending the process
     (a `[from lean-ffi-proofs]` request; its image transport stays with
-    the concurrent per-call corollary). Its safety part is unconditional
+    the concurrent per-call corollary, which is neither this milestone's
+    exit nor #293's, which is sequential: it is a named compiler
+    follow-up, the concurrent image corollary, with its own exit, a
+    prerequisite of `verified_extern` milestone 8's threaded `lvcc`
+    exit, so completing this milestone or milestone 14 does not
+    unblock a threaded image guarantee). Its safety part is unconditional
     on progress; its totality part needs scheduling progress for the
     invocation's thread (another thread can otherwise run forever) as
     well as the environment's progress. Its environment interface exposes ordered foreign
@@ -1275,10 +1280,14 @@ frontend, report it to `lean-c-frontend` as an issue.
       consumers' coverage proofs use (a `[from lean-ffi-proofs]`
       request); that admission restriction is
       part of the scalar proofs' premise,
-      separate from backend acceptance. From the source-only literal
-      slice, two predicates are distinct: source admission (the checked
+      separate from backend acceptance. From the first source-only intake
+      change (the earliest is `lean-ffi-proofs` milestone 2's smoke-test
+      admission of `lean_thunk_get`'s atomic member and pointer cast,
+      before their lowering, below), not from the later literal slice,
+      two predicates are distinct, and their split is a prerequisite of
+      that first change: source admission (the checked
       intake result `FrozenUnits` and the `clang` certificate state,
-      which admits a retained literal) and backend acceptance (the slice
+      which admits a source-only construct such as a retained literal) and backend acceptance (the slice
       check that the frozen compile path and the totality theorem's
       compilation premise use, which refuses it until lowering lands),
       so a `clang`-eligible unit is not thereby an accepted `lvcc` input.
@@ -2157,6 +2166,14 @@ frontend, report it to `lean-c-frontend` as an issue.
         Lean frees between calls, so a reused address is a new block) come
         first, as a prerequisite of the downstream borrowed-binding exits,
         separately from transporting the step through the IRs and target;
+      - the generated-unit expected-record update step
+        (kim-em/lean-c-frontend#200): for each generated unit, the
+        consuming build runs the frontend's update command right after
+        source generation and after the verified-header selection (the pinned header tree
+        below),
+        writing the record as an unchecked-in build output that the
+        compile then checks; it is a prerequisite of the emitted-C exit
+        and milestone 12's bootstrap, owned here;
       - for the milestone 12 bootstrap on rc1, a pinned wide-integer
         choice: `Init.Data.Nat.Big`'s emitted C calls `lean_uint64_mul_hi`
         and `lean_uint64_div_wide`, which the pinned `lean.h` implements
@@ -2206,7 +2223,13 @@ frontend, report it to `lean-c-frontend` as an issue.
         entry (the emitted `main` passes `&run_main` to the runtime's
         `lean_run_main`, which `Slice.checkFunType` refuses today and which
         neither erasure nor environment-supplied pointers cover), tested
-        with the unmodified emitted `main`, for EmitC's output (*Lean's
+        with the unmodified emitted `main` (the default rc1 runtime's
+        `lean_run_main` runs `run_main` on a new thread through
+        `run_with_thread_stack` unless `LEAN_MAIN_USE_THREAD=0`, a thread
+        start the sequential theorem excludes, so the default launch is a
+        smoke test only, and the theorem-covered callback fixture runs
+        under a pinned sequential runtime profile with
+        `LEAN_MAIN_USE_THREAD=0`), for EmitC's output (*Lean's
         emitted C*; `leanc`'s flags compile it with `-fPIC`, and #266's
         first PIC slice refuses taking the external `run_main`'s address,
         so the emitted-C executable jobs are pinned to `-fPIE` until that
