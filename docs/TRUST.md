@@ -1212,13 +1212,15 @@ with the concurrency statements.
   code respects those contracts. Assumed, not modelled:
   - **stdio internals**: no stream a unit operates on is backed by storage a
     unit can reach (a foreign `fmemopen` on a unit's buffer is `envBad`);
-    each stream's internal lock makes the locking stream
-    functions' accesses (the units call no `_unlocked` one and install no buffer of their own, CONCURRENCY.md 2.6) to the stream's own state, and their accesses to caller objects
-    made under the lock (`fread`'s buffer, the `int` of `%n`), race-free
-    with each other (7.21.2p7–8) and orders nothing else; every stream a
-    unit operates on keeps that locking, a foreign-supplied one included
-    (a foreign `__fsetlocking` on it is `envBad`); the rest of the runtime's
-    stream locking is its own;
+    each stream's internal lock is the acquire and release on its
+    `stream s` key that CONCURRENCY.md 2.2 gives every locking stream call
+    (the units call no `_unlocked` one and install no buffer of their own,
+    CONCURRENCY.md 2.6), and makes those calls' accesses to the stream's
+    own state race-free with each other (7.21.2p7–8); a foreign
+    component's own calls on a stream a unit uses take the same lock;
+    every stream a unit operates on keeps that locking, a foreign-supplied
+    one included (a foreign `__fsetlocking` on it is `envBad`); the lock's
+    internals (the stream-list lock, `freopen`) are the runtime's own;
     exit-time flushing and closing attempts to write out each stream's pending
     bytes, the output being what the host accepts, and removes the files that `tmpfile` created (7.22.4.4p4; a runtime that unlinks such a file when creating it meets this);
   - **C++ runtimes**: foreign C++ code makes no callback into the units

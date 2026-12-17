@@ -121,7 +121,8 @@ below) are hypotheses of the C17 corollary, not source-check reasons. The list i
 * unit references to `pthread_*`: any identifier beginning with
   `pthread_` that a unit calls, takes the address of or otherwise
   references, whether POSIX.1-2017 defines it or it is a GNU extension
-  such as `pthread_setattr_default_np` (CONCURRENCY.md, 2.2; the
+  such as `pthread_setattr_default_np`, and any declaration whose
+  `__asm__` label names such a symbol (CONCURRENCY.md, 2.2; the
   2026-12-17 pthread ruling); units use the C11 `<threads.h>` calls.
   The prefix rule also refuses ordinary C17 identifiers that begin with
   `pthread_` (`static int pthread_count;`), a collateral gap that the
@@ -135,7 +136,7 @@ below) are hypotheses of the C17 corollary, not source-check reasons. The list i
   and the others (`fread_unlocked`, `fwrite_unlocked` and the like) GNU
   extensions (CONCURRENCY.md, 2.6; the 2026-12-17 narrowing ruling);
   likewise GNU `__fsetlocking`, which can turn a stream's locking off;
-  stream locking stays a runtime premise;
+  the stream lock is a modelled key, its internals a runtime premise;
 * the round-124 refusals (CONCURRENCY.md, 2.2): calls to, and the
   address of, `mtx_timedlock`, `cnd_timedwait`, `thrd_sleep` and
   `thrd_detach`; an `mtx_init` whose type is not an integer constant
