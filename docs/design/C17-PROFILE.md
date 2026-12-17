@@ -261,7 +261,17 @@ association compiled code makes afterwards from such a pointer keeps
 its known dependencies, so in a callback `cb(int *restrict q)` called
 with `&g`, `*q = 1; g = 2;` accesses `g` through `q` and independently
 by name, and that is a violation as in a closed execution (6.7.3.1p4):
-the access by name is not based on `q`, and the access through `q` is. That is more defined than C17,
+the access by name is not based on `q`, and the access through `q` is.
+Taking an unknown access (the environment's, or one through such a
+pointer) as based on whichever restrict pointer it could be only keeps
+it from being a violation itself and from conflicting with an
+obligation a known access set up; it never sets one up. An obligation
+for `P` (an object accessed through an lvalue based on `P` and modified)
+needs a known access based on `P`; an unknown write still counts as the
+modification. So when `f(int *restrict p)` is called with `&g`, never
+uses `p`, and foreign code independently obtains `&g` and passes it to
+a callback that writes through it before `f` writes `g` by name, there
+is no obligation for `p` and no violation, as in C17. That is more defined than C17,
 named under the convention, until the boundary carries based-on
 information. The
 semantics stays one relation, parameterised by the program, so no
@@ -723,12 +733,18 @@ unreachable, and decision 52 makes it exact.
   The semantics tells them apart by a per-object fresh flag, set when
   scope entry allocates the block and cleared by any store into the
   block or by the end of its initialisation, not by whether the
-  initialiser has run. So a byte
-  holding an initialised bit-field keeps its bits until the field's
-  step (today's `stepsCover` counts such a byte only when the field
-  fills it, so PR 3's coverage must count partial bit-field steps too); PR 4, whose bytes have per-bit determinacy, narrows this
-  deferred zeroing to the bits no step covers, for `Red.litStartAgg`
-  too (Open for PR 4). On fresh storage PR 4 keeps the full prefill,
+  initialiser has run. A byte that a
+  bit-field step covers only partly is zeroed before the initialiser's
+  steps, as today's `stepsCover` (which counts such a byte only when
+  the field fills it) has it, for `Step.initAgg` and `Red.litStartAgg`
+  alike, in PR 3 and in PR 4: zeroing only the bits no step covers
+  would leave a field's bits as the earlier pass left them until its
+  step, so after a `memcpy` of indeterminate bytes into the earlier
+  instance of a `struct { unsigned a:1; }` compound literal, an
+  initialiser branching on that byte through a pointer to it would go
+  `wrong` where today's zero is defined (c17-44 names that zero for
+  literals). Narrowing it to the uncovered bits is that entry's
+  retirement, a later PR (section 9). On fresh storage PR 4 keeps the full prefill,
   every bit outside the volatile members, those a partial bit-field
   step covers included, on the source and compiled sides alike: in
   `struct S { unsigned a:1, b:1; } s = { (((unsigned char *)&s)[0] >>
@@ -1127,9 +1143,11 @@ correlations within a value survive the store. Its `.fill` bits keep
 their identities, since today's copy of a filled byte copies the bits
 the fill fixed. A signed bit-field's
 promotion (`bfValue`, two's complement) makes the sign-extended bits
-copies of the field's sign bit, with its identity, so for an
-indeterminate `signed int x:1` the promoted `r = p->x` is 0 or -1 and
-`((unsigned)r + 1u) > 1u` stays false after `r` is stored; a representation copy the C semantics models
+copies of the field's sign bit, with its identity, so for a
+never-written `signed int x:1` the promoted `r = p->x`, stored and
+then passed in a structure to a foreign function, crosses as 0 or -1,
+never 1, the transfer concretising all its bits under one valuation
+(section 5.2; arithmetic on `r` itself is an indeterminate use); a representation copy the C semantics models
 (`Red.memcpy` for the `memcpy` builtin, `CasWriteBack`) keeps the
 identities too. A copy made by an external function (an ordinary call
 of `memmove`, or of `memcpy` not lowered to the builtin) is an
