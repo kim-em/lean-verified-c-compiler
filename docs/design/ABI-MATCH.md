@@ -644,7 +644,11 @@ review).
   *spent*, *expired* or *ended*. **Records are never removed**, only
   moved between states. So "no record at this location" always means our
   code never started or copied a list there (Codex's twenty-third review
-  of PR #230).
+  of PR #230). *Ended* is final until a new `va_start` or `va_copy` at the
+  location. Activation exit takes live and spent cursors to expired. A
+  write over the bytes takes a live cursor to spent. Neither changes an
+  ended record, so no second `va_end` is ever allowed without a new start
+  (Codex's twenty-fifth review of PR #230).
   c17-profile adds no ghost component, so the field is ours.
 - **`va_start`** writes a fresh token as the object's bytes and records a
   live cursor with the activation's arguments. **`va_arg`** needs a live

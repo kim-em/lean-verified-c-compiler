@@ -3856,7 +3856,13 @@ reaches the tests). Each mutant was run once (`scripts/mutation_check.py
 fifteen rows were added after its second to fourth reviews. `BSimBy` is
 untrusted proof machinery, sound because `BSimBy.refines` is proved from
 it; the `m50-bsimby-*` rows named after a `Sem/MatchSim` theorem are
-pinned by that proof, which a weakened obligation breaks.
+pinned by that proof, which a weakened obligation breaks. These rows, and
+the `m50-lblby-*` and `m50-bsimby-*` rows killed by direct tests, are an
+explicit exception to *Scope* above: `BSimBy` and `LblBy` are untrusted,
+but they sit in the trusted file `VerifiedCCSpec/Sem/Match.lean` beside
+the definitions they serve. Their mutants are kept as a cheap check that
+the proof machinery's obligations are load-bearing, and nothing depends
+on them.
 
 | id | file | mutation | killing test | trusted/untrusted |
 |---|---|---|---|---|
