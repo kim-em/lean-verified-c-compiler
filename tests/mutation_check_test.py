@@ -182,6 +182,45 @@ try:
            "opaque o : Nat\n")
     check("an argument line beginning with `ha` continues the span", span(tha) == (1, 6))
 
+    # --- #410's forms. Each ended no span (or was refused) before its fix,
+    #     so an error in the next command could be credited to `t`, or a
+    #     missing test file stopped the setup check with a traceback.
+    def tryspan(text, name="t"):
+        try:
+            return span(text, name)
+        except mc.SpanError:
+            return "refused"
+    tder = "theorem t : True := trivial\nderiving noncomputable instance Repr for S\nopaque o : Nat\n"
+    check("a column-0 `deriving noncomputable instance` ends the span", tryspan(tder) == (1, 2))
+    check("an indented `deriving noncomputable instance` ends the span",
+          tryspan(body + "  deriving noncomputable instance Repr for S\n") == (1, 3))
+    check("a column-0 `deriving Repr` clause still continues the span",
+          tryspan("inductive t where\n  | a\nderiving Repr\nopaque o : Nat\n", "t") == (1, 4))
+    tcom = "theorem t : True := by\n  trivial /- note\n-/ theorem u : True := trivial\n"
+    check("a command after a comment opened after a token ends the span", tryspan(tcom) == (1, 3))
+    tcom2 = "theorem t : True := by\n  trivial /- a\n  b\n  -/ exact h\nopaque o : Nat\n"
+    check("a tactic after such a comment continues the span", tryspan(tcom2) == (1, 5))
+    traw = ('theorem t : True := trivial\n'
+            'def s : String := r#"a "quote\n'
+            'opaque inside the string"#\n'
+            'theorem u : True := by\n'
+            '  trivial\n'
+            'opaque o : Nat\n')
+    check("a quote inside a raw string does not end the string", tryspan(traw, "u") == (4, 6))
+    check("a raw string without hashes is closed by its quote",
+          tryspan('def u : String := r"a\\"\nopaque o : Nat\n', "u") == (1, 2))
+    try:
+        errs = mc.test_span_errors(work, [dict(test=("T/Gone.lean", "t"))])
+    except OSError:
+        errs = None
+    check("a missing named-test file is a setup error, not a traceback",
+          errs is not None and len(errs) == 1 and "T/Gone.lean" in errs[0] and "cannot be read" in errs[0])
+    try:
+        st, _ = mc.classify(work, dict(test=("T/Gone.lean", "t")), 1, "")
+    except OSError:
+        st = None
+    check("classify reports a missing named-test file as NOTEST", st == "NOTEST")
+
     # Continuations in column 0, blank lines and comments do not end it.
     cont = ("def t : Nat → Nat\n"
             "| 0 => 0\n"

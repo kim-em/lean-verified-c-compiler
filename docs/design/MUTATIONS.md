@@ -100,7 +100,8 @@ commands, so two kinds of line end a span:
 
 * a line in column 0 that is not a continuation of the declaration (a `|`
   match arm, `where`, `termination_by`, `decreasing_by`, a `deriving`
-  clause, `with`, `by`, `:=`, a closing bracket, a `--` comment or a
+  clause (not `deriving instance` or `deriving noncomputable instance`,
+  which are commands), `with`, `by`, `:=`, a closing bracket, a `--` comment or a
   plain `/-` comment). Any other column-0 line starts a command
   (`opaque`, `axiom`, `instance`, `#guard`, a doc comment, `namespace`,
   `set_option`, a modifier, `macro`, ...), so no list of commands is
@@ -110,7 +111,8 @@ commands, so two kinds of line end a span:
   modifiers, is a keyword that only starts a command: `theorem`, `def`,
   `opaque`, `axiom`, `instance`, `example`, `structure`, `namespace`,
   `section`, `end`, `mutual`, `variable`, `universe`, `attribute`,
-  `macro`, `syntax`, `notation`, `elab`, `deriving instance`, ...
+  `macro`, `syntax`, `notation`, `elab`, `deriving instance`,
+  `deriving noncomputable instance`, ...
   (`COMMAND` in the script). No term, tactic or clause of a declaration
   starts with one (twenty-second review: an indented `opaque` after the
   named theorem used to stay in its span, so an error there was
@@ -146,7 +148,12 @@ as if that token began the line: in column 0 if the line where the
 comments began does, indented otherwise. So `/- note -/ opaque other`
 ends the span (twenty-third review: before it, such a line was read as a
 comment, a continuation, and an error in `other` was `KILLED`); a line
-that is only comments continues it. A span that runs into a block
+that is only comments continues it. A block comment opened after a
+token and closed on a later line is judged the same way, as indented:
+`trivial /- note` followed by `-/ theorem u` ends the span. Raw string
+literals (`r"..."`, `r#"..."#`) have no escapes and end only at a quote
+followed by as many `#` as opened them, so a quote inside one ends
+nothing. A span that runs into a block
 comment (or string) never closed by the end of the file has no
 determinable end and is refused like an ambiguous line.
 
@@ -156,7 +163,7 @@ tactics and terms; a `/--` or `/-!` comment, `@[...]` or a modifier
 alone, which may begin a structure field; a `#` command such as
 `#guard`, which may also be a tactic) is not guessed at: if one occurs
 inside a named test's span, or the test's name is declared more than
-once or not at all, the script refuses to run (setup error, exit 2,
+once or not at all, or its file cannot be read, the script refuses to run (setup error, exit 2,
 before any mutant is built), and a mutant's classification reports
 `NOSPAN`. The test files are written so that this does not happen (none
 of the current named tests needs it). An error in the following

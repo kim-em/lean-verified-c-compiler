@@ -6031,7 +6031,7 @@ def make_copy(dest):
 # never closed. The test files are written so that
 # neither happens (tests/mutation_check_test.py).
 CONTINUATION = re.compile(r"^(?:\||where\b|termination_by\b|decreasing_by\b|"
-                          r"deriving\b(?!\s+instance\b)|with\b|by\b|:=|<;>|·|[)\]}⟩]|--|/-(?![-!]))")
+                          r"deriving\b(?!\s+(?:noncomputable\s+)?instance\b)|with\b|by\b|:=|<;>|·|[)\]}⟩]|--|/-(?![-!]))")
 MODIFIERS = r"(?:(?:private|protected|noncomputable|partial|unsafe|nonrec)\s+)*"
 NAMED = r"(?:theorem|lemma|def|abbrev|instance|opaque|axiom|structure|inductive|class)"
 ATTRS = r"(?:@\[[^\]]*\]\s*)*"
@@ -6039,7 +6039,7 @@ COMMAND = re.compile(r"^\s+" + ATTRS + r"(?:(?:private|protected|noncomputable|p
                      r"local|scoped)\s+)*"
                      r"(?:theorem|lemma|def|abbrev|instance|opaque|axiom|structure|inductive|class|"
                      r"example|namespace|section|end|mutual|universe|variable|omit|include|export|"
-                     r"attribute|initialize|builtin_initialize|deriving\s+instance|"
+                     r"attribute|initialize|builtin_initialize|deriving\s+(?:noncomputable\s+)?instance|"
                      r"macro|macro_rules|syntax|notation|infix|infixl|infixr|prefix|postfix|"
                      r"elab|elab_rules|declare_syntax_cat)(?![\w'!?.])")
 AMBIGUOUS = re.compile(r"^\s+(?:(?:open|set_option|private|protected|noncomputable|partial|unsafe|"
@@ -6077,12 +6077,19 @@ class SpanError(Exception):
 def lex_state(line, depth, in_str):
     """The (block-comment depth, inside a string literal) after LINE, given
     those before it. Nested `/- -/` comments, `--` line comments, string
-    literals with escapes, and character literals such as '"' (so that
-    they open no string) are recognised."""
+    literals with escapes, raw string literals (`r"..."`, `r#"..."#`: no
+    escapes, closed by a quote and as many `#` as opened them; IN_STR is
+    then that closing delimiter), and character literals such as '"' (so
+    that they open no string) are recognised."""
     i, n = 0, len(line)
     while i < n:
         c = line[i]
-        if in_str:
+        if isinstance(in_str, str):
+            if line.startswith(in_str, i):
+                i += len(in_str)
+                in_str = False
+                continue
+        elif in_str:
             if c == "\\":
                 i += 2
                 continue
@@ -6105,6 +6112,12 @@ def lex_state(line, depth, in_str):
             continue
         elif c == '"':
             in_str = True
+        elif c == "r" and (i == 0 or not (line[i - 1].isalnum() or line[i - 1] in "_'!?.")) \
+                and re.match(r'r#*"', line[i:]):
+            hashes = re.match(r'r(#*)"', line[i:]).group(1)
+            in_str = '"' + hashes
+            i += 2 + len(hashes)
+            continue
         elif c == "'" and (i == 0 or not (line[i - 1].isalnum() or line[i - 1] in "_'!?")):
             m = re.match(r"'(?:\\(?:x[0-9a-fA-F]{2}|u[0-9a-fA-F]{4}|.)|[^\\'])'", line[i:])
             if m:
@@ -6202,6 +6215,11 @@ def decl_span_lines(lines, name):
                                 f"known term or tactic word (CONT_WORDS); cannot determine "
                                 f"where {name} ends")
         depth, in_str = lex_state(l, depth, in_str)
+        # A block comment opened after a token and still open at the end of
+        # the line: the first token after it, on a later line, is judged
+        # as indented (`trivial /- c` then `-/ theorem u` ends the span).
+        if depth > 0 and pending is None:
+            pending = "indent"
     if start is not None:
         if depth > 0 or in_str:
             raise SpanError(f"{name} runs into an unterminated block comment or string at the "
@@ -6420,6 +6438,8 @@ def test_span_errors(base, muts):
                 bad.append(f"no declaration {tdecl} in {tfile}")
         except SpanError as e:
             bad.append(f"{tfile}: {e}")
+        except OSError as e:
+            bad.append(f"{tfile}: cannot be read ({e.strerror or e})")
     return bad
 
 
@@ -6432,6 +6452,8 @@ def classify(scratch, m, rc, out):
         span = decl_span(os.path.join(scratch, tfile), tdecl)
     except SpanError as e:
         return "NOSPAN", f"{tfile}: {e}"
+    except OSError as e:
+        return "NOTEST", f"{tfile}: cannot be read ({e.strerror or e})"
     if span is None:
         return "NOTEST", f"no declaration {tdecl} in {tfile}"
     errs = []
