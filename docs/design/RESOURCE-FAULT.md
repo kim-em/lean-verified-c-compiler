@@ -10,7 +10,10 @@ then the proofs, is section 6.
 
 Declarations are cited by name, not line, except where a line is the
 only way to point at a proof branch. Line citations were taken at
-366dc4a1c; the note was last reviewed against `origin/main` 969c92002.
+366dc4a1c; the note was last reviewed against `origin/main` 969c92002,
+the implementation's merge base. The phase-2 claims cover that base;
+integration with later `main` is checked when the implementation
+merges it.
 
 ## 1. The problem
 
@@ -94,8 +97,8 @@ So the live objects of an execution may total at most about `2 ^ 47`
 bytes.
 
 The issue's first example, `int f(int n) { return f(n + 1); }`, overflows
-`n` after `2 ^ 31` calls (C17 6.5p5), long before the address space is
-full. This note uses an unsigned counter instead. On x86-64 LP64, the
+`n` (C17 6.5p5), from `f(0)` after `2 ^ 31` calls with a 32-bit `int`,
+long before the address space is full. This note uses an unsigned counter instead. On x86-64 LP64, the
 target, `unsigned long` has 64 bits.
 
 ```c
@@ -114,7 +117,7 @@ int main(void) { return (int)g(1UL << 50); }
 In C17's abstract machine, A runs for ever. B's `main` returns 0. In
 lvcc's source semantics both are undefined once their live parameters
 and locals fill `2 ^ 47` bytes: about `2 ^ 45` frames for A and `2 ^ 43`
-for B.
+for B when the environment has left the address range free.
 
 In the open semantics, `tr₀` is the trace up to the environment's
 accepted call of `main`. That call is the event `callIn` at `main`'s
@@ -204,7 +207,8 @@ Rejected because:
   next pass's release.
 * **It gains little even if repaired.** It releases the target after
   the fault, as undefined behaviour does.
-* **It changes the statement text of `SafeAt`.**
+* **Carrying the release through to `SafeAt` would require changing its
+  statement text.**
 
 ### Rejected: (ii), a source resource fault that the target must match
 
@@ -317,7 +321,8 @@ Notes on the definitions:
   stranded.
 * **Two allocations that are not the units' own keep the bound.** An
   environment allocation (`EnvOps.alloc` asks `ValidAddr` and `KeepsBound`
-  of its address; `allocBad` fires when that conjunction fails) and the
+  of its address; `allocBad` fires for a zero size, an overlap with the
+  image, or when that conjunction fails) and the
   placement of the program's arguments (`ArgsMem`) also ask
   `Mem.KeepsBound m m'`: if the memory before them has a bounded
   consistent placement, so does the memory after. This is the same
@@ -338,7 +343,11 @@ What this means:
   Every memory the semantics reached before #309 had a bounded
   placement. Allocations are not observations: an allocation of a
   fitting block that a bounded memory cannot hold below the bound used
-  to be undefined and is now a step. An environment allocation and
+  to fail its placement premise, which now succeeds; the step then
+  depends on its other premises. In a call `v(1, 1.0)` to an internal
+  variadic definition, binding used to fail and the call was `callUB`;
+  now binding succeeds, `VaCallOut` holds for the floating argument, and
+  the call is a refusal (stuck), as it is in a bounded memory. An environment allocation and
   `ArgsMem` instead keep a bounded memory bounded (`KeepsBound`).
 * **The rest is new, not lost.** A memory with no bounded placement is
   reached only by an allocation of the units' own objects that used to be
@@ -463,7 +472,10 @@ Each reveal site was checked for an undefined fallback:
   a reveal to decode has no undefined fallback at decoding:
   `VaPtrField.none` gives `.addr 0` instead, an exception to R1b; a
   `va_arg` that then uses the field can fail and take `exprUB`.
-  `VaListGet`'s integer `gp_offset` field has no such fallback.
+  `VaListGet`'s integer `gp_offset` field has no such fallback: when
+  its decoding needs a reveal that fails, `VaListGet` fails, and
+  `va_copy`, `va_arg` and `va_end` (without its `vaLive` alternative)
+  can reach `exprUB` or `RedUB.placed`.
 * **Asm operands and accesses.** An operand's evaluation can itself
   reveal (an integer register input `(long)&x`), with the fallbacks
   above. After every operand is evaluated, the start of the block
@@ -509,10 +521,10 @@ Each reveal site was checked for an undefined fallback:
     pointer byte into `flag`'s storage (C17 6.2.4p6, 7.24.2.1). The new
     rule has `bfSubobject`, `BFInit` and `Mem.FragsInBlock` of the kept
     bytes (each live fragment's pointer within its block, `PtrToInt`'s
-    offset check), and fires when no `BFWrite` exists. A fragment beyond
-    its block's end (a foreign `va_arg` cursor can leave one, #401)
-    fails the offset check, which is no exhaustion, so the rule does not
-    take it. A unit beyond the object (no `BFInit`) stays
+    offset check), and fires when no `BFWrite` exists. A live fragment
+    beyond its block's end (a foreign `va_arg` cursor can leave one,
+    #401) fails the offset check, which is no exhaustion, so this rule
+    does not take it; a dead fragment needs no exposure. A unit beyond the object (no `BFInit`) stays
     stuck, as before.
   * `RedUB.litZeroBFUB`, the same for a compound literal's pending zero
     step of a bit-field (`Red.litZeroBF`), which a re-evaluated literal
@@ -553,7 +565,8 @@ Each reveal site was checked for an undefined fallback:
     * both decodings in the memory before the operations, so a response
       with an unread argument, or a `_Bool` of 2, is not undefined (it is
       a violation when `EnvViolation` holds, and impossible otherwise);
-    * nothing of `exit` and `abort`, which are possible anywhere.
+    * no further frame or payload check of `exit` and `abort` (both
+      still start from `.wait` and ask `ContractOK`).
 
     `callInUncovered` is not in `envRespOps`, so it is never undefined.
     It is the environment's violation when its target is an uncovered
@@ -628,6 +641,9 @@ not refute it). Its conclusion keeps the `envBad` release.
   quantifier*, #375):
   * a conversion (`exprUB`, and `RedUB.placed` through `exprUBSome`), an external call
     (`callUB`), a return (`retOutUB`, `retOutShareUB`);
+  * a `va_list` operation whose `gp_offset` decoding needs a reveal
+    (`exprUB`, `RedUB.placed`; a pointer field instead decodes as
+    `.addr 0`, `VaPtrField.none`);
   * a volatile or atomic access, including read-modify-write (`volUB`,
     `volRMWUB`, `atomicUB`, `atomicVolUB`), a volatile complex load
     (`RedUB.volCplxLoad`), a `nullptr_t` load (`nullptrAccess`), a
@@ -738,10 +754,11 @@ a docs/TRUST.md entry.
 **Decision 72.** By the conservative extension, every observation in a
 memory with a bounded placement is exactly as defined as before, and the
 two allocations that are not the units' own keep a bounded memory
-bounded. The new UB rules fire only where a reveal fails: the exposure
-and bit-field rules ask `FragsInBlock`, so a fragment beyond its block's
-end, whose exposure fails at `PtrToInt`'s offset check on main as here,
-keeps the outcome it had on main (no transition). These cases are:
+bounded. `FragsInBlock` keeps `envPlaceUB` (through `readExpose`),
+`initZeroBFUB` and `litZeroBFUB` from a live fragment beyond its block's
+end, whose exposure fails at `PtrToInt`'s offset check on main as here:
+at that exposure or zero write, none of the three rules applies. These
+cases are:
 
 * the two-hole reveal;
 * a comparison with a raw pointer above the bound;
@@ -832,8 +849,8 @@ address is part of that work, not all of it.
 | B, matched | target released | target must fault (or did earlier) | target's trace has the `.retOut` of 0, or faults after a prefix, given no compatible release and every remaining witness reaching it |
 | new source state | yes | yes | no; seven UB rules for a failed reveal, and `KeepsBound` for two allocations |
 | `Behaviour.lean` | changes, and `Improves` stops composing | unchanged | unchanged |
-| `Correctness.lean` statement text | changes (`SafeAt`) | unchanged | unchanged |
-| decision 72 | more defined | more defined | conservative: observations unchanged in bounded memories, environment allocation and `argv` keep them bounded; allocations and startups that failed only for cumulative placement are defined |
+| `Correctness.lean` statement text | would change (`SafeAt`, to carry the release) | unchanged | unchanged |
+| decision 72 | more defined | more defined | conservative: observations unchanged in bounded memories, environment allocation and `argv` keep them bounded; allocations and startups that failed only for cumulative placement pass their placement premise |
 | milestone 8 | composition unresolved | a source fault justifies no target behaviour but a matching or earlier fault | removes the cumulative-allocation obstacle; comparison, reveal and lifetime obligations remain |
 | left undefined | placement-unrelated failures | placement-unrelated failures | the same, plus R1a (`¬ Block.Fits`) and R1b (no address left, only beyond a bounded memory) |
 
@@ -846,7 +863,7 @@ Option (iii), as a conservative extension:
   6.2.5p9, 6.5.2.2p11, 5.1.2.2.3p1). The compiled outcomes are then
   constrained by them, subject to the theorem's guard-fault and release
   clauses, and given that every relevant source behaviour is that
-  outcome (#350 and section 2.3).
+  outcome (section 2.3).
 * **It needs no statement-text review.** It changes trusted definitions
   in `Mem.lean`, `Env.lean` and `Args.lean`, six UB rules in
   `Step.lean` and one in `Expr.lean` (`RedUB.litZeroBFUB`), and neither
@@ -950,8 +967,9 @@ with proof work between them. The steps are:
      `SemTestsRecursion.Inv` (the memory invariant, `f`'s block, a live
      four-byte parameter holding an integer), not at `main`'s entry
      through an accepted `callIn`. It exhibits a UB-free infinite
-     execution, which before #309 did not exist: every execution was
-     undefined at about `2 ^ 45` frames. It does not show that *no*
+     execution, which before #309 did not exist: an execution that kept
+     entering recursive activations from that fixture was undefined at
+     about `2 ^ 45` frames. It does not show that *no*
      execution is undefined, nor reach the activation from startup
      (`InitMem` reveals and shares `f`'s block, which `Inv` excludes);
      both are #350.
