@@ -1054,6 +1054,10 @@ try:
                  demo_("d-num", "strings", status=1),
                  demo_("d-mlist", "strings", status=[], missing=["scripts/tracker/classics/d-mlist.c"]),
                  demo_("d-empty", "strings", status=""), demo_("d-other", "strings", status="crashed")]
+    for rec_ in (None, "ok", [1]):
+        whole_ = demo_("d-whole", "strings")
+        whole_["results"]["lean-cc"]["-O1"] = rec_
+        bad_rows_.append(whole_)
     nostat_ = demo_("d-nostat", "strings")
     del nostat_["results"]["lean-cc"]["-O1"]["status"]
     bad_rows_.append(nostat_)
@@ -1068,8 +1072,8 @@ try:
             bad_rcs_.append(type(e_).__name__)
     check("generate: a compiled demo with a witness that is not an unblocker, and a demo whose lean-cc -O1 "
           "status is null, a number, a list beside missing inputs, empty, not a collector verdict or absent "
-          "from its record, exit 1 and leave the earlier site exactly as it was",
-          bad_rcs_ == [1] * 7 and site_files_(os.path.join(work, "site-d4")) == before_site_)
+          "from its record, or whose -O1 record is null, a string or a list, exit 1 and leave the earlier site exactly as it was",
+          bad_rcs_ == [1] * 10 and site_files_(os.path.join(work, "site-d4")) == before_site_)
     # Both causes at once: each has its own summary line.
     with open(dpath_, "w") as f:
         json.dump(dict(results, programs=[demo_("d-off", "strings", "slice.string", "slice.function")]), f)
@@ -3565,7 +3569,7 @@ check("tracker.yml: the generation step, run with a stub generator checking its 
       "results.json (3 with a warning), 1 fails, and a wrong --out fails",
       "stubgen " in wf_stubbed_ and "generate.py" not in wf_stubbed_ and wf_wrong_ != wf_run_
       and wf_res_ == {"0": (0, False, True), "1": (1, False, False), "3": (0, True, True)}
-      and wf_step_(wf_stub_(wf_wrong_), "0")[0] != 0)
+      and wf_step_(wf_stub_(wf_wrong_), "0")[0] == 2)
 check("tracker.yml: only the generated site and results.json are published (no package binary or object)",
       re.findall(r"\bcp\b[^\n]*", gen_step_) == ['cp "$RUNNER_TEMP/tracker/results.json" "$RUNNER_TEMP/site/results.json"']
       and re.search(r"(?m)^          path: \$\{\{ runner\.temp \}\}/site$", wf))

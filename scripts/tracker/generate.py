@@ -536,6 +536,30 @@ def unwitnessed(ustats):
 COMPILE_STATUSES = ("ok", "refused", "error", "link-failed")
 
 
+def check_witness_rows(results, ubs):
+    """A DataError unless every demo row (a row with `witness`) names an
+    unblocker that can be witnessed and, if its lean-cc -O1 key is
+    present, has a record with one of the collector's verdicts
+    (collect.py), even beside missing inputs, which take precedence over
+    it in the verdict but not on the program page. Run before the rows
+    are analysed and before any page is written."""
+    for p in results.get("programs", []):
+        if "witness" not in p:
+            continue
+        w = p["witness"]
+        # `unclassified` is not an unblocker a demo can be written for
+        # (docs/TRACKER.md), so it is no demo's witness.
+        if not isinstance(w, str) or w not in ubs or w == "unclassified":
+            raise DataError(f"{p['name']}: witness {w!r} is not an unblocker id that can be witnessed")
+        lean = p.get("results", {}).get("lean-cc", {})
+        if "-O1" in lean:
+            r1 = lean["-O1"]
+            if not isinstance(r1, dict) or r1.get("status") not in COMPILE_STATUSES:
+                raise DataError(f"{p['name']}: lean-cc -O1 record "
+                                f"{(r1.get('status') if isinstance(r1, dict) else r1)!r} has none of the "
+                                "verdicts " + ", ".join(COMPILE_STATUSES))
+
+
 def off_target(results, per_prog, ubs):
     """The only-blocker demos (a row with `witness`, programs.toml) in
     RESULTS that do not show it (a row left out of the collection is not
@@ -546,25 +570,13 @@ def off_target(results, per_prog, ubs):
     no diagnostics dropped (`truncated`), and off target otherwise; one
     neither refused nor compiled (an error, a failed link, missing inputs,
     no lean-cc -O1 result collected) is off target."""
+    check_witness_rows(results, ubs)
     out = []
     for p in results.get("programs", []):
         if "witness" not in p:
             continue
         w = p["witness"]
-        # `unclassified` is not an unblocker a demo can be written for
-        # (docs/TRACKER.md), so it is no demo's witness.
-        if not isinstance(w, str) or w not in ubs or w == "unclassified":
-            raise DataError(f"{p['name']}: witness {w!r} is not an unblocker id that can be witnessed")
         st, rs = program_status(p), set(per_prog.get(p["name"], {}))
-        # Checked here, before any page is written: a present lean-cc -O1
-        # record has one of the collector's verdicts (collect.py), even
-        # beside missing inputs, which take precedence over it in the
-        # verdict but not on the program page.
-        r1 = p.get("results", {}).get("lean-cc", {}).get("-O1")
-        if r1 is not None and (not isinstance(r1, dict) or r1.get("status") not in COMPILE_STATUSES):
-            raise DataError(f"{p['name']}: lean-cc -O1 status "
-                            f"{(r1.get('status') if isinstance(r1, dict) else r1)!r} is not one of "
-                            + ", ".join(COMPILE_STATUSES))
         if st == "ok" or (st == "refused" and rs == {w} and not truncated(p)):
             continue
         if st == "refused":
@@ -1117,10 +1129,11 @@ def program_html(p, results, bench, ubs, rs, repo):
 def generate(results, bench, ubs, rules, out_dir, repo=REPO_URL):
     if not URL.fullmatch(repo):
         raise DataError(f"bad --repo-url {repo!r}")
+    # Every demo row is checked (a DataError) before it is analysed and
+    # before any page is written, so a bad one leaves an earlier site as
+    # it was.
+    check_witness_rows(results, ubs)
     per_prog, ustats, rstats = analyse(results, ubs, rules)
-    # Every witness is checked (a DataError) before any page is written,
-    # so a bad one leaves an earlier site as it was.
-    off_target(results, per_prog, ubs)
     os.makedirs(os.path.join(out_dir, "p"), exist_ok=True)
     os.makedirs(os.path.join(out_dir, "static"), exist_ok=True)
     for f in STATIC:
