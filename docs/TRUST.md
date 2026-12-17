@@ -1068,6 +1068,33 @@ its boundary assumes of the other code in the process:
   table is carried by the model link only; the linked-image check does
   not check it (the compiler lists no access until volatile part (c)).
   Automatic volatile objects have no range (*Known gaps* there).
+- **Distinct foreign definitions** (`C.LinkEnv`,
+  `VerifiedCCSpec/C/LinkAttrs.lean`, and the semantics without
+  attributes, which gives each symbol the environment defines its own
+  block): the environment's definitions of distinct external symbols the
+  units refer to are distinct objects and functions. A foreign component
+  that defines two of them at one address (an alias in a foreign unit,
+  glibc's `environ` and `__environ`, or a foreign strong alias of `v`
+  overriding a weak `w` of the units) makes `&w == &v` true in the
+  executable and false in the semantics. For objects of a nonzero
+  declared size the linked-image check enforces it among the objects of
+  its interface: `Open.declsFit` (`LinkLoaded.declsFit`) puts the objects
+  of `Iface.objs` at disjoint addresses. That interface is built from the
+  units (`Open.objsOf` leaves out every symbol a unit defines), so it
+  does not see the case above, a foreign definition overriding a weak
+  `w` that a unit defines: a check of an image of units with attributes
+  must build the interface from the resolved units
+  (`Linked.Resolves`), where `w` is the environment's, before it can
+  rely on this. No such check exists yet. The compiler's intake refuses
+  an attributed definition (it skips only declarations its unit does not
+  refer to, docs/C-SEMANTICS.md), so a unit-defined weak `w` never
+  reaches the compiler, and no compiled program reaches this. For
+  functions it does not yet (`declsFit` asks only that a
+  declared foreign function lie in foreign `.text`), so **a program that
+  compares the addresses of two foreign functions that are one function
+  gets no guarantee about the result**; a queued trusted-target
+  follow-up adds function distinctness to `declsFit`, with a reject test
+  of the image check.
 - **Volatile objects** (milestone 4, `C.VolStep`; docs/C-SEMANTICS.md,
   *Volatile accesses*): every volatile access is an event, and a
   volatile read returns the object's bytes in the modelled memory: the
