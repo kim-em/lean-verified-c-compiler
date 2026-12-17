@@ -19,8 +19,10 @@ is self-contained). Per function:
    with it (Chaitin's rule, except a 64-bit copy's two sides); a block's
    parameters and each other parameter or register live at the start of
    its body; the function's parameters pairwise;
-3. greedy colouring (`colourAll`) in the order of the function's
-   registers, each register taking a colour none of its coloured
+3. greedy colouring (`colourAll`) in dominance order (`domOrder`: the
+   blocks reachable from the entry in reverse postorder, each block's
+   definitions in program order), then the function's other registers,
+   each register taking a colour none of its coloured
    neighbours has, preferring the colour of a copy-related register (the
    other side of a 64-bit copy, an edge's argument and its parameter):
    the coalescing. It makes such a copy a move of a register to itself,
@@ -397,6 +399,27 @@ theorem mem_adjKeys {adj : Std.HashMap Nat (List VReg)} {a b : VReg} (h : b ∈ 
   rw [Std.HashMap.getD_eq_fallback hn] at h
   simp at h
 
+/-- The registers in **dominance order**: the function's parameters, then
+each block reachable from the entry in reverse postorder of a
+depth-first walk from the entry (`Mx.postGo`, which lists the blocks
+left last first), its parameters and then its instructions' definitions
+in program order. A block's dominators come before it in any reverse
+postorder of a walk from the entry (a dominator is an ancestor in the
+walk's tree), so in strict SSA every register's definition comes after
+the definitions that dominate it, which is what makes greedy colouring
+of a chordal interference graph optimal (docs/design/SSA.md, 5.2;
+Rastello and Bouchez Tichadou, *Register allocation*). The order is not
+part of correctness (`respects` holds for any order); the registers it
+misses (unreachable blocks, registers without a definition) are
+coloured after it. -/
+def domOrder (f : Func) (ix : Std.HashMap IR.Label Block)
+    (hall : ∀ {l b}, ix[l]? = some b → l ∈ f.blocks.map (·.1)) : List VReg :=
+  let rpo := postGo ix (f.blocks.map (·.1)) hall {} [.enter f.entry] []
+  f.params.map (·.2) ++ rpo.flatMap fun l =>
+    match ix[l]? with
+    | some b => b.params ++ b.body.flatMap (·.defs)
+    | none => []
+
 /-- The colouring: each register's id to its colour. -/
 def colouring (f : Func) : Std.HashMap Nat Nat :=
   -- Solve once: `liveIn f` would solve again at every lookup.
@@ -405,7 +428,7 @@ def colouring (f : Func) : Std.HashMap Nat Nat :=
   let ix := f.index
   let bk : Mx.Blocks := fun l => ix[l]?
   let g := funcIG f bk fun l => sol.get l
-  colourAll g.adj (prefOf f bk) (f.vregs ++ adjKeys g.adj)
+  colourAll g.adj (prefOf f bk) ((domOrder f ix f.index_mem ++ f.vregs) ++ adjKeys g.adj)
 
 /-- The colour of every register: register `v` becomes register `σ v`. -/
 def colour (f : Func) : VReg → VReg := fun v => ⟨(colouring f).getD v.id 0⟩
@@ -454,9 +477,10 @@ theorem mem_bodyScan {f : Func} {L : IR.Label → List VReg} {t : Term} {i : Mx.
 
 theorem colour_eq (f : Func) : colour f = fun v =>
     ⟨(colourAll (funcIG f f.block (liveIn f)).adj (prefOf f f.block)
-      (f.vregs ++ adjKeys (funcIG f f.block (liveIn f)).adj)).getD v.id 0⟩ := by
+      ((domOrder f f.index f.index_mem ++ f.vregs) ++ adjKeys (funcIG f f.block (liveIn f)).adj)).getD v.id 0⟩ := by
   show (fun v : VReg => (⟨(colourAll (funcIG f (fun l => f.index[l]?) (liveIn f)).adj (prefOf f (fun l => f.index[l]?))
-      (f.vregs ++ adjKeys (funcIG f (fun l => f.index[l]?) (liveIn f)).adj)).getD v.id 0⟩ : VReg)) = _
+      ((domOrder f f.index f.index_mem ++ f.vregs) ++ adjKeys (funcIG f (fun l => f.index[l]?) (liveIn f)).adj)).getD v.id 0⟩ :
+      VReg)) = _
   rw [f.index_lookup]
 
 theorem colour_sep {f : Func} {p : VReg × VReg} (hp : p ∈ funcPairs f f.block (liveIn f)) (hne : p.2 ≠ p.1) :
@@ -464,7 +488,7 @@ theorem colour_sep {f : Func} {p : VReg × VReg} (hp : p ∈ funcPairs f f.block
   obtain ⟨hinv, hmem⟩ := funcIG_spec f f.block (liveIn f)
   have hadj := hmem p hp
   obtain ⟨hpr, hall⟩ := colourAll_proper (pref := prefOf f f.block) hinv.symm
-    (f.vregs ++ adjKeys (funcIG f f.block (liveIn f)).adj)
+    ((domOrder f f.index f.index_mem ++ f.vregs) ++ adjKeys (funcIG f f.block (liveIn f)).adj)
   have c1 := hall p.1 (List.mem_append_right _ (mem_adjKeys hadj))
   have c2 := hall p.2 (List.mem_append_right _ (mem_adjKeys (hinv.symm _ _ hadj)))
   rw [Std.HashMap.contains_eq_isSome_getElem?, Option.isSome_iff_exists] at c1 c2

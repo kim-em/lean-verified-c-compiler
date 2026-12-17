@@ -110,6 +110,33 @@ def incAlloc : List (IR.Label × Mx.Block) :=
 #guard (Regalloc.unit (select SelectTests.allU)).check
 #guard ((select SelectTests.allU).funcs.map fun f => (regCount f, regCount (Regalloc.func f))) == [(38, 6), (4, 1)]
 
+/-! ## Dominance order -/
+
+/-- A diamond stored out of order, `3, 1, 2, 0`, with entry `0`: `0`
+branches to `1` and `2`, which both jump to `3`; each block defines one
+register (`r 10` to `r 13`), and `r 9` is a function parameter. -/
+def shuffled : Mx.Func :=
+  { name := { name := "sh" }, sig := { params := [.cint], ret := some .cint }, slots := [],
+    params := [(.b32, r 9)], entry := 0,
+    blocks := [
+      (3, { params := [r 20], body := [.alu .add .b64 (r 13) (r 20) (.imm 1)], term := .ret (some (.b32, r 13)) }),
+      (1, { params := [], body := [.mov .b64 (r 11) (.imm 1)], term := .jmp ⟨3, [r 11]⟩ }),
+      (2, { params := [], body := [.mov .b64 (r 12) (.imm 2)], term := .jmp ⟨3, [r 12]⟩ }),
+      (0, { params := [], body := [.mov .b64 (r 10) (.reg (r 9))],
+            term := .br .b64 .ne (r 10) (.imm 0) ⟨1, []⟩ ⟨2, []⟩ })] }
+
+/-- Where `v` is in the colouring's dominance order. -/
+def domPos (f : Mx.Func) (v : VReg) : Nat := (Regalloc.domOrder f f.index f.index_mem).idxOf v
+
+-- The parameter first, then the entry's definition, then each arm's,
+-- then the join's parameter and definition: every definition after the
+-- definitions of the blocks that dominate it, whatever the storage
+-- order (in `f.vregs` order the join's registers come first).
+#guard domPos shuffled (r 9) = 0 && domPos shuffled (r 10) = 1
+#guard [r 11, r 12].all fun v => domPos shuffled (r 10) < domPos shuffled v && domPos shuffled v < domPos shuffled (r 20)
+#guard domPos shuffled (r 20) < domPos shuffled (r 13)
+#guard (Regalloc.domOrder shuffled shuffled.index shuffled.index_mem).length = 6
+
 /-! ## Small functions -/
 
 /-- `r1 := 1; r3 := r1 + 1; r2 := 2; r4 := r2 + r3; ret r4`: `r1` dies
@@ -217,7 +244,7 @@ def unbiased (f : Mx.Func) : VReg → VReg :=
   let ix := f.index
   let bk : Mx.Blocks := fun l => ix[l]?
   let g := Regalloc.funcIG f bk fun l => sol.get l
-  let c := Regalloc.colourAll g.adj {} (f.vregs ++ Regalloc.adjKeys g.adj)
+  let c := Regalloc.colourAll g.adj {} ((Regalloc.domOrder f ix f.index_mem ++ f.vregs) ++ Regalloc.adjKeys g.adj)
   fun v => ⟨c.getD v.id 0⟩
 
 /-- As `edges`, but `b1(r5): ret r1` does not read its parameter: the
