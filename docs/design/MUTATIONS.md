@@ -4814,7 +4814,7 @@ on them.
 
 The intake refusals of `Slice.checkD72` (docs/C-SEMANTICS.md, *The
 decision-72 refusals*): `slice.union-addr`, `slice.union-unseq`,
-`slice.ptr-bytes` and `slice.builtin-rmw`, and the pass's place in
+`slice.ptr-bytes`, `slice.builtin-rmw` and `slice.call-order`, and the pass's place in
 `Slice.check`. Each mutant was run once (`scripts/mutation_check.py -j
 4`, without the artifact cache) and killed by the named test.
 
@@ -4827,6 +4827,8 @@ decision-72 refusals*): `slice.union-addr`, `slice.union-unseq`,
 | `m72-union-unseq-root` | Frontend/Slice | Slice.ExprNode.facts: a root assignment's write counts against it | tests/lean/StructsTests `d72_union_unseq` | not measured |
 | `m72-builtin-rmw` | Frontend/Slice | Slice.fullChecks: a callee-like builtin with a read-modify-write it may reach is not refused (slice.builtin-rmw) | tests/lean/StructsTests `d72_builtin_rmw` | tests/run.sh (not measured) |
 | `m72-builtin-rmw-addr` | Frontend/Slice | Slice.fullChecks: an automatic object counts as unreachable whether or not its address is taken | tests/lean/StructsTests `d72_builtin_rmw` | not measured |
+| `m72-call-order` | Frontend/Slice | Slice.fullChecks: a dereference of a pointer a call computes, with a write beside it, is not refused (slice.call-order) | tests/lean/StructsTests `d72_call_order` | tests/run.sh (not measured) |
+| `m72-call-order-size` | Frontend/Slice | Slice.sizeMayAlias: accesses of any two sizes count as possibly to one object | tests/lean/StructsTests `d72_call_order` | not measured |
 | `m72-ptr-bytes-union` | Frontend/Slice | Slice.unionPtrBad: a union holding a pointer is admitted (slice.ptr-bytes) | tests/lean/StructsTests `d72_ptr_bytes` | tests/run.sh (not measured) |
 | `m72-ptr-bytes-memcpy` | Frontend/Slice | Slice.memcpyPtrOk: a copy onto a pointer from other bytes is admitted (slice.ptr-bytes) | tests/lean/StructsTests `d72_ptr_bytes_memcpy` | tests/run.sh (not measured) |
 | `m72-check-hooked` | Frontend/Slice | Slice.checkAt: the decision-72 refusals are not part of the intake | tests/lean/StructsTests `d72_checked` | tests/run.sh (not measured) |

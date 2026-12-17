@@ -620,6 +620,21 @@ hand-made expressions over the table `cs` (entry 11 the union
 #guard ids? "int f(int *a) { int k = 0, r = 0; __builtin_memcpy(&a[k++], &a[3], sizeof a[0]); return k + (k += __builtin_add_overflow(1, 2, &r)); }" ==
   some []
 
+-- A dereference of a pointer a call computes, or a variable written in
+-- the expression holds, with a write of a size that may alias it
+-- (relayed from PR #283's review).
+#guard ids? "int x, y; int *pick(void);
+  void f(void) { *pick() += (x = 1, 1); }" == some ["slice.call-order"]
+#guard ids? "int x, y; int *pick(void);
+  int f(void) { return (*pick() += 1) + (x = 1); }" == some ["slice.call-order"]
+#guard ids? "int x, y; int *pick(void);
+  int f(void) { int *p; return (p = pick(), *p += 1) + (x = 1); }" == some ["slice.call-order"]
+-- With no write other than the root's, or only one the access cannot
+-- share bytes with (a pointer, against an `int`), it stays in.
+#guard ids? "int get(void); int *pick(void);
+  int f(int *q) { int buf[4]; int n = 0; buf[n++] = get(); *pick() = get(); q += *pick(); return n; }" == some []
+#guard ids? "int *idp(int *); int f(int *q) { q += *idp(q++); return *q; }" == some []
+
 def gU : Expr := .mk (.var (.global "g")) (compTy 11) .lvalue pos0
 def gM : Expr := .mk (.member gU 11 0) intTy .lvalue pos0
 def gC : Expr := .mk (.member gU 11 1) charTy .lvalue pos0
@@ -708,6 +723,22 @@ def d72Prog : Program :=
 
 /-- The decision-72 refusals are part of `Slice.check` (`checkD72`). -/
 theorem d72_checked : (Slice.check d72Prog).toList.map (·.id) = ["slice.union-addr"] := by
+  decide +kernel
+
+def ptrQ : QualType := .mk (.pointer intTy) {} none
+def pickE : Expr :=
+  .mk (.call (.mk (.conv .functionDecay (.mk (.var (.global "pick")) ptrQ .lvalue pos0) false false) ptrQ .rvalue
+      pos0) #[] (.mk ptrQ [] false true)) ptrQ .rvalue pos0
+def starPick : Expr := .mk (.deref pickE false) intTy .lvalue pos0
+def xG : Expr := .mk (.var (.global "x")) intTy .lvalue pos0
+def pL : Expr := .mk (.var (.local "p")) ptrQ .lvalue pos0
+
+/-- `(*pick() = 1) + (x = 1)` is refused (`Slice.fullChecks`); `*pick() =
+1` alone, and `*pick() + (p = pick())` with `p` a pointer, are not. -/
+theorem d72_call_order :
+    rejIds (Slice.fullChecks cs [] (addI (asg starPick one) (asg xG one))) = ["slice.call-order"] ∧
+      rejIds (Slice.fullChecks cs [] (asg starPick one)) = [] ∧
+      rejIds (Slice.fullChecks cs [] (addI (rv starPick) (rv (asg pL pickE)))) = [] := by
   decide +kernel
 
 end VerifiedCC.StructsTests

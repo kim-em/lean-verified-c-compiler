@@ -2066,6 +2066,35 @@ the way, does not. -/
 def Expr.mayOverlap (cs : Array Composite) (e : Expr) : Bool :=
   Expr.unionPath cs e || Expr.derefBase e
 
+/-- The object the lvalue names, if it is a variable (`x`, local or
+global, told apart by a prefix). -/
+def Expr.varName? : Expr → Option String
+  | .mk (.var (.local x)) _ _ _ => some ("l:" ++ x)
+  | .mk (.var (.global x)) _ _ _ => some ("g:" ++ x)
+  | _ => none
+
+/-- The size of an access of type `t`, when it is a slice scalar. -/
+def accessSize (t : QualType) : Option Nat := (QualType.slice? t).map Ty.size
+
+/-- The size of an access through a pointer of type `t`. -/
+def pointeeSize : QualType → Option Nat
+  | .mk (.pointer t) _ _ => accessSize t
+  | _ => none
+
+/-- Accesses of these sizes may be to the same object without a type
+mismatch C17 already makes undefined (6.5p7): the same size, a character
+access, or a size not known here. -/
+def sizeMayAlias : Option Nat → Option Nat → Bool
+  | some a, some b => a == b || a == 1 || b == 1
+  | _, _ => true
+
+/-- The variable a dereferenced pointer is read from, if it is one (`*p`,
+`p[i]`, `p->m`). -/
+def Expr.ptrVar? : Expr → Option String
+  | .mk (.conv .lvalue e _ _) _ _ _ => Expr.varName? e
+  | .mk (.ptrAdd (.mk (.conv .lvalue e _ _) _ _ _) _ _ _) _ _ _ => Expr.varName? e
+  | _ => none
+
 /-- The automatic object the lvalue names, if it is one (`x`). -/
 def Expr.localName? : Expr → Option String
   | .mk (.var (.local x)) _ _ _ => some x
@@ -2091,11 +2120,17 @@ structure FullFacts where
   riskyWrite : Bool := false
   builtin : Bool := false
   rmw : List (Option String) := []
+  call : Bool := false
+  derefs : List (Bool × Option String × Option Nat) := []
+  written : List String := []
+  nestedWrites : List (Option Nat) := []
 
 def FullFacts.join (a b : FullFacts) : FullFacts :=
   { unionAcc := a.unionAcc + b.unionAcc, unionWrite := a.unionWrite || b.unionWrite,
     deref := a.deref || b.deref, riskyWrite := a.riskyWrite || b.riskyWrite,
-    builtin := a.builtin || b.builtin, rmw := a.rmw ++ b.rmw }
+    builtin := a.builtin || b.builtin, rmw := a.rmw ++ b.rmw,
+    call := a.call || b.call, derefs := a.derefs ++ b.derefs,
+    written := a.written ++ b.written, nestedWrites := a.nestedWrites ++ b.nestedWrites }
 
 instance : Append FullFacts := ⟨FullFacts.join⟩
 
@@ -2110,17 +2145,25 @@ def ExprNode.facts (cs : Array Composite) : ExprNode → (root : Bool := false) 
   | .member e c _, _ => { unionAcc := if compIsUnion cs c then 1 else 0 } ++ Expr.facts cs e
   | .conv .toVoid e _ _, root => Expr.facts cs e root
   | .assign a b, root =>
-    { unionWrite := !root && Expr.unionPath cs a, riskyWrite := !root && Expr.mayOverlap cs a } ++ Expr.facts cs a ++ Expr.facts cs b
+    { unionWrite := !root && Expr.unionPath cs a, riskyWrite := !root && Expr.mayOverlap cs a,
+      nestedWrites := if root then [] else [accessSize a.ty],
+      written := (Expr.varName? a).toList } ++ Expr.facts cs a ++ Expr.facts cs b
   | .compoundAssign _ _ a b _ _ _ _, root | .ptrCompoundAssign a b _ _, root =>
     { unionWrite := !root && Expr.unionPath cs a, riskyWrite := !root && Expr.mayOverlap cs a,
-      rmw := if root then [] else [Expr.localName? a] } ++ Expr.facts cs a ++ Expr.facts cs b
+      rmw := if root then [] else [Expr.localName? a],
+      nestedWrites := if root then [] else [accessSize a.ty],
+      written := (Expr.varName? a).toList } ++ Expr.facts cs a ++ Expr.facts cs b
   | .incDec _ _ a _ _ _, root | .ptrIncDec _ _ a _, root =>
     { unionWrite := !root && Expr.unionPath cs a, riskyWrite := !root && Expr.mayOverlap cs a,
-      rmw := if root then [] else [Expr.localName? a] } ++ Expr.facts cs a
+      rmw := if root then [] else [Expr.localName? a],
+      nestedWrites := if root then [] else [accessSize a.ty],
+      written := (Expr.varName? a).toList } ++ Expr.facts cs a
   | .builtin b args _ _, _ =>
     { builtin := match b with | .memcpy | .overflow _ => true | _ => false } ++ Expr.argsFacts cs args
-  | .call f args _, _ => Expr.facts cs f ++ Expr.argsFacts cs args
-  | .deref e _, _ => { deref := true } ++ Expr.facts cs e
+  | .call f args _, _ => { call := true } ++ Expr.facts cs f ++ Expr.argsFacts cs args
+  | .deref e _, _ =>
+    let fe := Expr.facts cs e
+    { deref := true, derefs := [(fe.call, Expr.ptrVar? e, pointeeSize e.ty)] } ++ fe
   | .vlaSizeof _ e, _ | .conv _ e _ _, _ | .unary _ _ e, _ | .logNot e, _ | .addrOf e, _
   | .bitField e _ _, _ | .complexPart _ e, _ | .vaArg e, _ | .atomicLoad e _, _ => Expr.facts cs e
   | .arith _ _ a b _, _ | .cmp _ _ a b _, _ | .ptrAdd a b _ _, _ | .ptrDiff a b _, _ | .logAnd a b, _
@@ -2160,6 +2203,15 @@ initialiser's value).
   computed by the environment from `&g`, and a character access through
   it is a representation access (`C.lvRepr`; *A byte member reached
   through a pointer*).
+* `[slice.call-order]`: a call, a write other than at the root, and a
+  dereference of a pointer that a call computes (`*pick()`, `pick()->m`,
+  `a[f()]`) or that a variable written in the expression holds (`(p =
+  pick(), *p += v) + (x = 1)`). An access in a sibling made before the
+  call's body is sequenced before everything after the call (6.5.2.2p10,
+  5.1.2.3p3), but the footprints treat sibling accesses as unsequenced
+  unless the same call settled them (`byCall`), so `*pick() += (x = 1,
+  v, 1)` is undefined in the semantics when `pick` returns `&x` after
+  `x = 1`, where C17 defines it.
 * `[slice.builtin-rmw]`: `__builtin_memcpy` or an overflow builtin, and
   a `++`, `--` or compound assignment other than at the root, of an
   lvalue the builtin may reach: any but an automatic object whose address
@@ -2178,6 +2230,11 @@ def fullChecks (cs : Array Composite) (addr : List String) (e : Expr) : Result :
   (if f.builtin && f.rmw.any (fun | some x => addr.contains x | none => true) then
     reject "slice.builtin-rmw" e.loc
       "an expression with both __builtin_memcpy or an overflow builtin and a '++', '--' or compound assignment inside it: the semantics lets the builtin run between the read and the store of the read-modify-write, an outcome C17 excludes (docs/C-SEMANTICS.md, decision 72)"
+  else ok) ++
+  (if f.call && f.derefs.any (fun (byCall, v, sz) =>
+        (byCall || v.any (f.written.contains ·)) && f.nestedWrites.any (sizeMayAlias sz)) then
+    reject "slice.call-order" e.loc
+      "an expression that dereferences a pointer a call in it computes, with a write inside it: the semantics does not order an access made before the call before the accesses after it, where C17 does (docs/C-SEMANTICS.md, decision 72)"
   else ok)
 
 

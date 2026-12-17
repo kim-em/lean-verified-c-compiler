@@ -1970,7 +1970,11 @@ Each tagged conversion node of the frontend has one meaning:
   decays, so a null, dangling, one-past-the-end or misaligned `p` is an
   invalid indirection here (6.5.3.2p4, 6.5.6p8; `int (*p)[2] = 0; int *q
   = *p;` is undefined, `null_array_decay_ub`). `&*p` involves no decay
-  and stays defined (6.5.3.2p3, `addr_deref_null_ok`);
+  and stays defined (6.5.3.2p3, `addr_deref_null_ok`). The alignment
+  check makes the decay of a misaligned array member of a packed
+  structure (`int a[2]` at offset 1) undefined, where GNU C defines the
+  access. *Less defined than C17 (6.3.2.1p3, GNU `packed`): kept out by*
+  `slice.type` and `slice.member` (tests/intake/reject/packed.c, packed-array.c);
 * `functionDecay`: the function's pointer (6.3.2.1p4).
 
 A conversion in the slice with no result (an indeterminate operand, the
@@ -2694,7 +2698,14 @@ the operands of a byte swap, a bit count, an overflow-checking builtin or
 `__builtin_memcpy` when it returns (`Red.builtin`, `Red.overflow`,
 `Red.memcpy`, `Red.memcpyZero`, *Builtins*). Those settled by a call are
 marked so (`byCall`, `Footprint.settleCall`), which only the read of a
-compound assignment looks at (below). A call's return also marks, as
+compound assignment looks at (below). Every other access is still checked
+against them as unsequenced, though an access made before a call's body
+is sequenced before every access after the call (6.5.2.2p10, 5.1.2.3p3):
+with `x = y = 0` and `pick()` returning `x ? &x : &y`, `*pick() += (x =
+1, v, 1)`, `(*pick() += v) + (x = 1)` and `(p = pick(), *p += v) + (x =
+1)` are defined in C17, and undefined here when `pick` runs after `x =
+1` and returns `&x`. *Less defined than C17 (6.5.2.2p10, 6.5p2): kept
+out by* `slice.call-order` (tests/intake/reject/call-order.c). A call's return also marks, as
 settled by it, the evaluated first operand of every sequenced operator
 on the path from the root of the full expression to the call whose
 remaining operand is running (a `.seqd`; `PlugRet`, in
@@ -3876,7 +3887,7 @@ activation has none.
   structure's bytes indeterminate, the choice 7.16.1.3p2 allows ("may
   modify ap so that it is no longer usable"); a later `va_arg` or
   `va_end` on it, without a new `va_start` or `va_copy`, has no step
-  (`va_arg_after_end_no_step`). GCC's `va_end` does nothing.
+  (`va_arg_after_end_no_step`). GCC's `va_end` does nothing. A use of the bytes after `va_end` (a character read of `ap`, or `ap`'s bytes copied and then used) is then undefined as a use of an indeterminate value, where C17 gives them unspecified values (#267, round 18). *Less defined than C17 (7.16.1.3p2, 6.2.6.1p4): kept out by* `slice.function` (tests/intake/reject/variadic.c, va-end-bytes.c: no variadic definition, so no `va_start`) and `slice.expr` (`va_end` and the other varargs builtins are refused; tests/intake/reject/va-end-bytes.c).
 * `va_copy(dest, src)` (7.16.1.2; `Red.vaCopy`) needs bytes in `src`
   that read as a `va_list` (`VaListGet`: an integer `gp_offset`; an
   indeterminate one has no step) and copies its 24 bytes into `dest`: the structure holds no
@@ -8624,6 +8635,18 @@ over-approximation, and refuses more than the programs it is for:
   object whose address the function never takes (*Known imprecisions*,
   *Callee-like builtins and deferred read-modify-write stores*). Test:
   tests/intake/reject/builtin-rmw.c.
+* `[slice.call-order]`: a full expression with a call, a write other
+  than at its root, and a dereference of a pointer that a call in it
+  computes (`*pick()`, `pick()->m`, `a[f()]`) or that a variable
+  written in it holds (`(p = pick(), *p += v)`), when the write and the
+  dereferenced access may be to one object without a type mismatch (the
+  same size, or a character access, or a size the check does not know).
+  Accesses settled by a call are checked against later ones as
+  unsequenced (*Unsequenced accesses*, `byCall`), so `*pick() += (x = 1, 1)` is
+  undefined here when `pick` returns `&x` after `x = 1`, where C17
+  orders `x = 1` before the call's body and the compound assignment
+  after it. `buf[n++] = getc(fp)` and `q += *idp(q++)` stay in. Test:
+  tests/intake/reject/call-order.c.
 
 The regression tests are in tests/lean/StructsTests.lean (the
 decision-72 section), and the mutations `m72-*` of
@@ -8641,7 +8664,16 @@ common programs keeps them out; each waits for a ruling (decision 72):
   *q; }` with `&u.i` and `&u.u`. The units' code cannot see the union;
   keeping these out means refusing every unsequenced pair of accesses
   through pointers with a write, such as `s->buf[s->len++] = c` with a
-  `char *buf`.
+  `char *buf`. The same holds for a union of the units whose address
+  crosses the boundary (Codex round 2 of PR #279): with foreign helpers
+  `word(&g)` and `byte(&g)` returning `&g.i` and `&g.c`, `((*p = 2) !=
+  0) + *q` has no member selector. A refusal by type (any object or
+  function of external linkage, or call to a function not defined in
+  the unit, whose type reaches a union of two or more members) would
+  refuse every exported union and every interface mentioning one.
+  Inside the units, the pointers are kept out by `slice.union-addr`
+  (`unsigned char *p = &g.c; ((g.i = 2) != 0) + p[0]`, and `(unsigned
+  char *)&g` by `slice.conv`).
 * *Ambiguous pointers from the environment* (restriction 3). A pointer
   the environment stores into shared memory is integer bytes
   (`EnvOp.write`), and read by the units it has an integer-to-pointer
