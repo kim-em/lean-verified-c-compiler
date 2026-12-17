@@ -669,9 +669,10 @@ given only the target baseline, `-march=x86-64 -mtune=generic`).
 other option is not supported** (the coordinator, on #187's twelfth
 review). Two more probes give gcc the invocation's own preprocessing
 options (`-pthread`, `-D` and `-U`, `-include`, the profile's macros),
-one with the dependency options and the output options `-H`, `-P`,
-`-C` and `-CC` as the host preprocessing step gets them (#187's
-sixteenth review), one with the alias scan's `-M` instead (#187's thirteenth review),
+one with the dependency options, the output options `-H`, `-P`,
+`-C` and `-CC` and an `-o` as the host preprocessing step gets them
+(#187's sixteenth and seventeenth reviews), one with the alias scan's
+`-M` (and its `-MG`) instead (#187's thirteenth review),
 but none that reads a file or writes dependencies; unlike the baseline
 probe they read `stdc-predef.h` as the host passes do, so one on the
 include path (`CPATH`, say) that redefines `__PIE__` or `__PIC__`

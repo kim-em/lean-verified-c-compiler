@@ -849,6 +849,10 @@ def runPrePass (what : String) (args : Array String) : IO Unit := do
     IO.eprint out.stderr
     die s!"lean-cc: cannot list the files {what} reads (the host gcc failed on it, exit status {out.exitCode})"
 
+/-- Whether the alias scan (`inputReads`) gives its `-M` pass `-MG`: when
+the user gives `-MG`, directly or forwarded. -/
+def scanMg (o : Options) : Bool := (depArgsParsed o ++ cppFwdArgs o).any (·.name? == some "-MG")
+
 /-- The files the host tools read for the user's input `i`, found by
 running the reading part of the steps on their own in the private
 directory `tmp` (`n` numbers the pre-pass): the files a preprocessed
@@ -863,7 +867,7 @@ def inputReads (o : Options) (tmp : String) (n : Nat) (i : Input) : IO (List Str
   let preprocessed := i.lang == .c || i.lang == .asmCpp
   let assembled := (i.lang == .asm || i.lang == .asmCpp) && (o.mode == .compile || o.mode == .link)
     && !o.depsOnly
-  let mg := (depArgsParsed o ++ cppFwdArgs o).any (·.name? == some "-MG")
+  let mg := scanMg o
   let mut reads : List String := []
   if preprocessed then
     let d := tmp ++ s!"/reads{n}.d"
@@ -2045,9 +2049,10 @@ checks that this invocation's options do not change the host gcc's
 compile default: those of its host preprocessing step of C (`hostCpp`:
 `hostBaseline`, the profile's macros, `profileCppArgs`, the user's
 preprocessing flags and arguments, its output options `-H`, `-P`, `-C`
-and `-CC` (`cppOutForCompile`; not given to the scan, which reads none), `-std=`), and either the dependency
+and `-CC` (`cppOutForCompile`; not given to the scan, which reads none), its
+`-o`, to standard output, `-std=`), and either the dependency
 options that step gets (but `-MG`, which gcc takes only with `-M` or
-`-MM`) or, with `scan`, the alias scan's `-M` instead (`inputReads`,
+`-MM`) or, with `scan`, the alias scan's `-M` (and its `-MG`, `scanMg`) instead (`inputReads`,
 which gets no dependency option of the user's), each set probed apart
 (#187's thirteenth review), with a last `-MF /dev/null`, so that no
 dependency file is written (gcc writes the last `-MF`, and prints
@@ -2087,10 +2092,13 @@ def pieLevelArgs (o : Options) (flags : Bool := true) (scan : Bool := false) : A
   -- The preprocessing step's output options (`cppOutForCompile`: `-H`,
   -- `-P`, `-C`, `-CC`), which a `specs` file may select by too (#187's
   -- sixteenth review); the scan gets none.
-  let deps := if scan then #["-w", "-M", "-MF", "/dev/null", "-MT", "lean-cc-reads"]
-    else if !mode then cppOutForCompile o
+  -- The scan's `-MG` when it takes one, and the step's `-o`, to
+  -- standard output, which the probe reads (#187's seventeenth review).
+  let deps := if scan then #["-w", "-M"] ++ (if scanMg o then #["-MG"] else #[]) ++
+      #["-MF", "/dev/null", "-MT", "lean-cc-reads"]
+    else if !mode then cppOutForCompile o ++ #["-o", "-"]
     else cppOutForCompile o ++ deps ++ #["-MF", "/dev/null"] ++
-      (if userDepOpt o "-MT" || userDepOpt o "-MQ" then #[] else #["-MQ", "lean-cc-probe"])
+      (if userDepOpt o "-MT" || userDepOpt o "-MQ" then #[] else #["-MQ", "lean-cc-probe"]) ++ #["-o", "-"]
   return hostBaseline o ++ profileCppArgs ++ (if flags then o.cppFlags else #[]) ++ out ++
     deps ++ (match o.std with
     | some s => match CFrontend.Dialect.parse? s with

@@ -559,6 +559,11 @@ def main (args : List String) : IO UInt32 := do
           IO.eprintln s!"lean-cc: {o.output.getD "a.out"}: the build also writes '{f}' there (an auxiliary output aliasing the output: the time report); it is refused"
           return 1
       try
+        -- A link the build would refuse (`linkRefusal`) is refused before
+        -- the probe runs anything (docs/DRIVER.md; #187's seventeenth
+        -- review): with C compiled here, unit records do not change it.
+        if o.queries.isEmpty && o.needsPieLevel && !o.dryRun then
+          if let some e := linkRefusal o true then die e
         let o ← if o.queries.isEmpty && o.needsPieLevel then
             try pure { o with hostPieLevel := ← pieLevelOf o }
             catch e =>

@@ -119,7 +119,8 @@ def frontendFeatureMacros : List String :=
 
 /-- The first `-D` or `-U` among the preprocessor arguments `args`
 (joined, or separate with its operand) of a macro of `names`, as
-written, with the macro's name. -/
+written, with the macro's name. The separate operand of another option
+is not read as one. -/
 def macroArgIn? (names : List String) : List String → Option (String × String)
   | [] => none
   | a :: rest =>
@@ -128,6 +129,12 @@ def macroArgIn? (names : List String) : List String → Option (String × String
     if a == "-D" || a == "-U" then
       match rest with
       | v :: rest' => (hit s!"{a} {v}" v).orElse fun _ => macroArgIn? names rest'
+      | [] => none
+    -- Another option's separate operand (`-I '-D N'`, a directory) is
+    -- not one (#187's seventeenth review).
+    else if cppJoinable.contains a || cppSeparate.contains a then
+      match rest with
+      | _ :: rest' => macroArgIn? names rest'
       | [] => none
     else if a.startsWith "-D" || a.startsWith "-U" then
       (hit a (dropS a 2)).orElse fun _ => macroArgIn? names rest

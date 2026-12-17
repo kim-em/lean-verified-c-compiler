@@ -526,7 +526,7 @@ Then:
   default, `Driver.hostBaseline`). The default is read with the target
   baseline alone. A `specs` file that selects the code model by another
   option (`-pthread`, a `-D`, `-include`, a dependency option, `-H`,
-  the alias scan's `-M`) is an unsupported toolchain setup: two more
+  `-o`, the alias scan's `-M`) is an unsupported toolchain setup: two more
   probes with the invocation's options, as the host preprocessing step
   and as the alias scan get them, must give the same level, or the
   invocation is refused (`Driver.pieLevelOf`; the coordinator, on

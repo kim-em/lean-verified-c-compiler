@@ -492,6 +492,11 @@ def annexDRanges : List (Nat × Nat) :=
 /-- Whether code point `n` may appear in an identifier by Annex D.1. -/
 def annexD (n : Nat) : Bool := annexDRanges.any fun (lo, hi) => lo ≤ n && n ≤ hi
 
+/-- The ranges of C17 Annex D.2: the characters of Annex D.1 an
+identifier may not start with (combining marks; 6.4.2.1p3). -/
+def annexD2Ranges : List (Nat × Nat) :=
+  [(0x300, 0x36F), (0x1DC0, 0x1DFF), (0x20D0, 0x20FF), (0xFE20, 0xFE2F)]
+
 /-- The value of hexadecimal digits. -/
 def hexValue (cs : List Char) : Nat :=
   cs.foldl (fun n c => 16 * n + (if c.isDigit then c.toNat - '0'.toNat
@@ -527,6 +532,15 @@ def macroOperandName (v : String) : String :=
       | cs' => cs'
   let cs := go v.length v.toList
   let id := ident cs
+  -- An identifier does not start with a digit, nor with a character of
+  -- Annex D.2 (6.4.2.1p2 and p3; #187's seventeenth review): then the
+  -- operand names no macro, as gcc reads it.
+  let first : Option Nat := match id with
+    | '\\' :: 'u' :: a :: b :: c :: d :: _ => some (hexValue [a, b, c, d])
+    | '\\' :: 'U' :: a :: b :: c :: d :: e :: f :: g :: h :: _ => some (hexValue [a, b, c, d, e, f, g, h])
+    | c :: _ => some c.toNat
+    | [] => none
+  if first.any fun n => ('0'.toNat ≤ n && n ≤ '9'.toNat) || annexD2Ranges.any fun (lo, hi) => lo ≤ n && n ≤ hi then "" else
   -- A name that a complete but invalid universal character name ends
   -- (`__PIE__\u00A0`) names no macro: gcc refuses it (#187's fifteenth
   -- review). An incomplete one (`__PIE__\u00`, fewer hexadecimal digits
