@@ -162,7 +162,7 @@ theorem cc_compiled : True := by
           (q.foreign, reprStr q.kind, q.base, q.dirs.map fun d => (reprStr d.directive, d.size))
         expectEq (pieces L, L.externs, L.exported, L.envRet, reprStr L.symbols)
           (pieces ccL', ccL'.externs, ccL'.exported, ccL'.envRet, reprStr ccL'.symbols)
-    let F := Main.ifaceOf [(opts, p)]
+    let F := Main.ifaceOf .x86_64_linux [(opts, p)]
     expectEq (F.ext, F.entries, F.objs, F.objAligns) (ccF.ext, ccF.entries, ccF.objs, ccF.objAligns)
   trivial
 
@@ -615,12 +615,12 @@ satisfies the open loader assumption with the units' own interface, and
 the open process of that link takes the call/return trace
 `cc_call_return` from the loaded state. -/
 theorem cc_premises {p : CFrontend.Ast.Program} {o : Backend.X64.Object} (h : compileObj opts p = .ok o)
-    (hs : o.sections = [ccSec]) (hd : o.defs = ccDefs) (hw : o.writable = []) (hv : o.vols = []) (hF : Main.ifaceOf [(opts, p)] = ccF) :
+    (hs : o.sections = [ccSec]) (hd : o.defs = ccDefs) (hw : o.writable = []) (hv : o.vols = []) (hF : Main.ifaceOf .x86_64_linux [(opts, p)] = ccF) :
     Main.LinkedFrom compileObj [(opts, p)] [[0x401000]] [ccEnv] envRetL ccL ∧
-      Open.LinkLoaded ccL ccSt (Main.ifaceOf [(opts, p)]) ccState ∧
-      ∃ t, Star (Open.lts (Open.image ccL ccSt (Main.ifaceOf [(opts, p)]))) (Open.init ccState)
+      Open.LinkLoaded ccL ccSt (Main.ifaceOf .x86_64_linux [(opts, p)]) ccState ∧
+      ∃ t, Star (Open.lts (Open.image ccL ccSt (Main.ifaceOf .x86_64_linux [(opts, p)]))) (Open.init ccState)
         [.callIn 0x401000 [] [], .extCall "g" [], .extRet none [], .retOut none] t ∧
-        (Open.lts (Open.image ccL ccSt (Main.ifaceOf [(opts, p)]))).final t :=
+        (Open.lts (Open.image ccL ccSt (Main.ifaceOf .x86_64_linux [(opts, p)]))).final t :=
   ⟨cc_linkedFrom h hs hd hw hv, hF ▸ cc_loaded, hF ▸ cc_call_return⟩
 
 end VerifiedCC.Compile.CompiledLoadedTests

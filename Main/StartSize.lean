@@ -190,7 +190,7 @@ block of every symbol of the linked source has the symbol's size in the
 linearised units (`Bridge.symsOf`). -/
 theorem startSize : ∀ (units : List (Opts × Ast.Program)) lcs objs bases foreign envRet L st s₀,
     StartPremises units lcs objs bases foreign envRet L st s₀ →
-    ∀ s ∈ (srcOf units).syms, ∀ blk, C.InitBlock (srcOf units) s blk →
+    ∀ s ∈ (srcOf .x86_64_linux units).syms, ∀ blk, C.InitBlock (srcOf .x86_64_linux units) s blk →
       (s, blk.size) ∈ Bridge.symsOf (lcs.map linearise) := by
   intro units lcs objs bases foreign envRet L st s₀ hP
   have hl : (units.map (·.2)).mapM lower = .ok lcs := by rw [List.mapM_map]; exact hP.1.1

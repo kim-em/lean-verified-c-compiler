@@ -2987,7 +2987,7 @@ MUTATIONS += [
          what="ImageMem: a startup memory with blocks of the environment's own static storage matches the "
               "image, so the safety premise asks safety of states unrelated to it",
          file=MAIN_CORR,
-         hunks=[("  m.next = (srcOf units).syms.length ∧\n", "  True ∧\n")],
+         hunks=[("  m.next = (srcOf T units).syms.length ∧\n", "  True ∧\n")],
          test=("tests/lean/ImageStartTests.lean", "env_static_not_image")),
 ]
 
@@ -3227,7 +3227,7 @@ MUTATIONS += [
     dict(id="corr-pin-drop",
          what="Main.pin: the image's placement facts are dropped, so an unrevealed static may be placed anywhere",
          file=MAIN_CORR,
-         hunks=[("  { m with constraints := pins units L ++ m.constraints }", "  { m with constraints := m.constraints }")],
+         hunks=[("  { m with constraints := pins T units L ++ m.constraints }", "  { m with constraints := m.constraints }")],
          test=("tests/lean/ImageStartTests.lean", "pinned_image_placement")),
     dict(id="bounds1-align-check",
          what="Bounds.check: the alignment restriction is not part of the check, so alignment 3 is an internal error again",

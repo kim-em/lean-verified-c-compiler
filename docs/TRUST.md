@@ -199,12 +199,18 @@ instance per target: x86-64's is `VerifiedCCSpec/Target/X64/` (the
 machine and its SysV boundary, the link model, the open semantics with
 its ABI uses, the object interface); an AArch64 instance would be
 `VerifiedCCSpec/Target/AArch64/` with the same roles. The C semantics
-takes the frontend's `Target` as a parameter. Nothing is generalised
-yet; these places hard-code x86-64 where a target parameter would fit:
-- the statements (`Correctness.lean`): `srcOf` fixes `target :=
-  Target.x86_64_linux`, `TotalWTStatement` fixes `WellTyped
-  Target.x86_64_linux`, and they name the x86-64 instance directly
-  (`Open.lts`, `Open.image`, `Open.LinkLoaded`, `Open.footprint`,
+takes the frontend's `Target` as a parameter, and so do the statements
+(`Correctness.lean`, decision 53): `srcOf`, `ifaceOf`, `ImageMem`,
+`ImageStart`, `pins` and `pin` take the C-level target `T`, and the
+statements are stated for it (`RefinesAt`, `NoStuckAt`, `SafeAt`,
+`TotalWTAt`). The main theorems are about the x86-64 instance:
+`RefinesStatement`, `NoStuckStatement`, `SafeStatement` and
+`TotalWTStatement` are those at `Target.x86_64_linux`, and the proved
+theorems' types are checked to be exactly them
+(`scripts/CheckStatementType.lean`). Nothing else is generalised yet;
+these places hard-code x86-64 where a target parameter would fit:
+- the statements' machine side (`Correctness.lean`): they name the
+  x86-64 instance directly whatever `T` is (`Open.lts`, `Open.image`, `Open.LinkLoaded`, `Open.footprint`,
   `Open.ifaceOf`, `Link.Linked`, `Link.Component`, `MachineState`,
   `Label`, and `Object`, whose `asm` is a `VerifiedAsm.Program
   X86Asm.x86_64` and whose sections are Kraken directives);

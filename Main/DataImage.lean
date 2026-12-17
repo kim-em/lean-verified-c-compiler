@@ -548,9 +548,9 @@ theorem dataImagePiece : DataImagePiece := by
   obtain ⟨hp, hblen, hbs, -, -, hlink, hwf, hld⟩ := hP
   intro b s blk a i hs hb hobj ha hi
   have hlow : (units.map (·.2)).mapM lower = .ok lcs := by rw [List.mapM_map]; exact hp.1
-  have hsyms : IR.Cfg.syms (lcs.map linearise) = (srcOf units).syms := by
+  have hsyms : IR.Cfg.syms (lcs.map linearise) = (srcOf .x86_64_linux units).syms := by
     rw [Linearise.syms_linearise]; exact Proof.Lower.lower_syms hlow
-  have hs' : (srcOf units).syms[b]? = some s := by rw [← hsyms]; exact hs
+  have hs' : (srcOf .x86_64_linux units).syms[b]? = some s := by rw [← hsyms]; exact hs
   obtain ⟨blk', hb', hib, -⟩ := hm₀.blocks b s hs'
   rw [hb] at hb'; cases hb'
   cases hib with
@@ -562,9 +562,9 @@ theorem dataImagePiece : DataImagePiece := by
     exact ⟨w, hw, by rw [hc]; rfl⟩
   | @objUnit u g n bs _ hdefs hn hibs hsize _ _ _ hcont =>
     have hdm : (u, g) ∈ (srcL (units.map (·.2))).objDefs s := by
-      show (u, g) ∈ (srcOf units).objDefs s
+      show (u, g) ∈ (srcOf .x86_64_linux units).objDefs s
       rw [hdefs]; exact List.mem_singleton_self _
-    have hsm : s ∈ (srcOf units).syms := List.mem_of_getElem? hs'
+    have hsm : s ∈ (srcOf .x86_64_linux units).syms := List.mem_of_getElem? hs'
     obtain ⟨hdd, hst⟩ := objDefs_iff.1 hdm
     obtain ⟨P, hPu, hg, hsym⟩ := objDecls_inv hdd
     obtain ⟨U, hU, hPU⟩ := lower_get_left hlow hPu
@@ -573,7 +573,7 @@ theorem dataImagePiece : DataImagePiece := by
     obtain ⟨hyn, hysz, -, -⟩ := global_ok hgy
     have hyn' : y.size = n := by
       have : C.objSize Target.x86_64_linux P.composites g.type.ty = some n := by
-        rw [← VerifiedCC.Proof.CStep.comps_of_unit (L := srcOf units) hPu]; exact hn
+        rw [← VerifiedCC.Proof.CStep.comps_of_unit (L := srcOf .x86_64_linux units) hPu]; exact hn
       rw [hysz] at this; cases this; rfl
     have hyi := global_init hgy hst
     have ht : Frontend.Typed P := by
@@ -599,7 +599,7 @@ theorem dataImagePiece : DataImagePiece := by
     rw [ha] at hsa; cases hsa
     -- The startup bytes are the items' abstract bytes.
     obtain ⟨cl, hcl, hbsf⟩ : ∃ cl, ((g.init.map (·.flat)).getD #[.zeros y.size]).toList.mapM
-        (C.initItemBytes (srcOf units) u) = some cl ∧ bs = cl.flatten := by
+        (C.initItemBytes (srcOf .x86_64_linux units) u) = some cl ∧ bs = cl.flatten := by
       unfold C.initBytes at hibs
       cases hgi : g.init with
       | some ini =>
@@ -626,7 +626,7 @@ theorem dataImagePiece : DataImagePiece := by
       exact ⟨0, hbss hk i (Nat.lt_of_lt_of_le hi' (Nat.le_max_right _ _)), by rw [hci, h0]; rfl⟩
     · have hsome := addr_items_sym hlink hld.link.init hc heo rfl hlen' hy hyi hkeep hk
       have haddr : ∀ sy off b', DataItem.addr sy off ∈ ((g.init.map (·.flat)).getD #[.zeros y.size]).toList →
-          (srcOf units).resolve u sy = some b' → 0 ≤ off ∧
+          (srcOf .x86_64_linux units).resolve u sy = some b' → 0 ≤ off ∧
           ∃ blk a, m₀.blocks b' = some blk ∧ Bridge.startTa (lcs.map linearise) (Emit.layout L objs st) b' = some a ∧
             off.toNat ≤ blk.size ∧
             Proof.Emit.symNat L (refLabel (Proof.Emit.optsOf (units.map (·.1)) u) (prepare (select (linearise U))) sy) = some a := by
