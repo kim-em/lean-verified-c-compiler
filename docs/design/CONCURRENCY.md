@@ -693,37 +693,22 @@ anyway; section 5.3 and 7.2 give the argument.
    registration releases and the exiting thread takes before each
    handler (2.1), which gives that ordering; the contracts follow it with
    a channel, outside the C17 corollary (6.2). It binds only the runtime.
-28. **A condition wait on a recursive mutex held more than once keeps
-   the mutex (follows the pinned runtime).** 7.26.3.6p2 (`cnd_wait`) and
-   7.26.3.5p2 (`cnd_timedwait`) say that the
-   wait "atomically unlocks the mutex", and does not say what happens
-   when the caller holds a recursive mutex at more than one level. The
-   pinned glibc drops one level only, so the caller still owns the
-   mutex during the wait and no other thread can lock it. On return it
-   holds the original number of levels (observed: a peer's
-   `mtx_trylock` returns `thrd_busy` during a depth-two
-   `cnd_timedwait`, and two unlocks after it both succeed). The design
-   follows it (2.2). It binds only the runtime. An execution with a `cnd_wait` or `cnd_timedwait` called with its mutex held at depth above 1, whether or not the call enters the wait (a malformed deadline returns early, 2.2), is outside the C17
-   corollary (6.2), because C17 may require the wait to release the
-   mutex, and POSIX warns that it may not. Its `docs/C-SEMANTICS.md` entry is *Departure from C17 (7.26.3.5p2, 7.26.3.6p2), follows glibc*, at anchor c17-128.
-29. **Reinitialising a completed `once_flag` reruns its function
+28. **(Removed by the round-124 ruling.)** Units cannot create a
+   recursive mutex or call `cnd_timedwait` (2.2's refusals), so no
+   condition wait is entered with its mutex held more than once.
+29. **An initialiser that ends its thread resets its `once_flag`
    (follows the pinned runtime).** 7.26.2.1p2 says that `call_once`
    calls `func` "only the first time `call_once` is called with that
-   value of `flag`". A program's ordinary write of `ONCE_FLAG_INIT`'s bytes to a completed flag, in the same lifetime, with no waiter left and ordered after the completion (2.2: any other such write is `wrong` if its bytes are still there at the next library access to the flag, or if it races), does not change the
-   pointer, so C17 promises no second call. The pinned glibc calls the
-   function again (observed: assigning the value of a separate
-   `ONCE_FLAG_INIT` flag after a completed call reruns the
-   initialiser). The design follows it (2.2). It binds only the
-   runtime. **A second case is the reset during a `thrd_exit`
-   unwind**: when an effective call's function ends its thread by
-   `thrd_exit` (or `pthread_exit`), the pinned glibc resets the flag
-   and wakes the waiters during the unwind (2.2), with no program
-   write, and a later `call_once` runs the function again (observed:
-   the first thread exits inside its initialiser, and a second
-   `call_once` reruns it). Both cases are this one departure: the flag is reset (by the program's write in the first case, by glibc in the second) and the function reruns, against 7.26.2.1p2. An
-   execution that takes either reset path is outside the C17
-   corollary (6.2); a fresh object at a reused address is not a reset
-   and stays in.
+   value of `flag`". When an effective call's function ends its thread
+   by `thrd_exit`, the pinned glibc resets the flag and wakes the
+   waiters during the unwind (2.2), with no program write, and a later
+   `call_once` runs the function again (observed: the first thread
+   exits inside its initialiser, and a second `call_once` reruns it).
+   The design follows it (2.2). It binds only the runtime. An execution
+   that takes this reset is outside the C17 corollary (6.2). The other
+   reset, by a program write of `ONCE_FLAG_INIT`'s bytes, was removed by
+   the round-124 ruling: no program write reaches a flag a unit passes
+   to `call_once` (2.2's refusals).
 30. **A `thrd_exit` from inside a TSS destructor restarts the
    destructor passes (follows the pinned runtime).** 7.26.5.5p3 and 7.26.1p3 bound the destructor passes of a thread's termination by `TSS_DTOR_ITERATIONS`, and so the invocations of a re-arming key's destructor (each pass invokes every eligible key's, 7.26.5.5p2). On the pinned glibc a `thrd_exit` called from a destructor starts the passes again, so
    a destructor that re-arms its key runs up to `TSS_DTOR_ITERATIONS`
@@ -1086,24 +1071,12 @@ environment, during the call, start a new thread whose first action, for a compi
      visits that key; **a deletion concurrent with another thread's
      active pass** may or may not prevent an invocation that pass has
      already selected (7.26.6.2p2 leaves the number of invocations
-     unspecified), and the contract allows both. For each key with a non-null destructor and a non-null
-     value, it first sets the value to null and then calls the
-     destructor with the old value (7.26.5.5p2), in an unspecified
-     order; **each pass also sets a null-destructor key's non-null value to
-     null, in the same unspecified order** (departure 1.2.31, so a
-     `tss_get` of it from a destructor may return null; tests: deferred
-     to PR C4c). If keys with non-null destructors and values remain, it
-     repeats the pass, **at most `TSS_DTOR_ITERATIONS` passes in all,
-     the first one counted** (7.26.5.5p3, 7.26.1p3: the maximum number
-     of invocations; 4 on the pinned glibc). **A `thrd_exit` from inside a destructor restarts the passes** on the pinned glibc (observed), **and may skip the destructors the interrupted pass had not yet invoked** (the pinned pass loop clears its pending-work indicator at the start of each pass, so a nested call that set no new value can find none); the contract allows both. The cap therefore applies per
-     sequence of passes, and the nested `thrd_exit` result replaces the
-     earlier one. This paragraph is the contract; section 12 (round 106)
-     holds only its implementation and regression. **The restart is
-     departure 1.2.30**: 7.26.1p3 and 7.26.5.5p3 bound the destructor
-     invocations of the thread's termination, not of each nested
-     `thrd_exit`, and a destructor that writes a counter on each
-     invocation makes memory accesses C17 does not have. An execution in which a TSS destructor calls `thrd_exit`, whether that restarts the passes or truncates one, is outside the C17 corollary (6.2, citing 1.2.30). Tests: deferred to
-     PR C4c.
+     unspecified), and the contract allows both. **The destructor passes follow the pinned glibc** (decision 43,
+     a premise in `docs/TRUST.md`): C17's passes (7.26.5.5p2–3, at most
+     `TSS_DTOR_ITERATIONS` of them, 7.26.1p3) as that runtime runs them,
+     with its departures 1.2.30 (a destructor's `thrd_exit` restarts or
+     truncates the passes) and 1.2.31 (a pass also clears a
+     null-destructor key's value). Tests: deferred to PR C4c.
   2. `Event.threadEnd ops` then ends the thread. Its automatic and
      thread-local objects die here (6.2.4p4), the last thread's too;
   3. if it was the last thread, the process is in **exit processing**.
@@ -1116,13 +1089,9 @@ environment, during the call, start a new thread whose first action, for a compi
      handlers, while its automatic and thread-local objects are retired.
      In exit processing the environment may call in the `atexit`
      handlers (7.22.4.4p3), on the ended thread's identifier with a
-     fresh empty stack and no thread-local objects; its TSS values are
-     all null (the pinned runtime clears or discards them when the passes
-     end, an exhausted budget included), **except that after a TSS
-     destructor's `thrd_exit` truncated a pass, a key that pass did not
-     visit may keep its value** (an execution outside the C17 corollary
-     already, 1.2.30), `tss_get` returns null and
-     `tss_set` acts on that cleared state, and no further destructor pass runs
+     fresh empty stack and no thread-local objects; its TSS state is the
+     pinned runtime's after the passes (the same `docs/TRUST.md`
+     premise), and no further destructor pass runs
      (7.26.6.1p4). C17 runs these handlers after every thread has
      terminated (7.26.5.5p5), so it gives them no calling thread: an
      execution in which such a handler calls `tss_get` or `tss_set`, or
@@ -1170,7 +1139,7 @@ environment, during the call, start a new thread whose first action, for a compi
      `atexit` and `at_quick_exit` (one flag for both lists, as in the
      pinned `__new_exitfn`); from then on every registration returns
      nonzero and schedules nothing. A registration before it goes to the
-     front of its own API's list (`atexit`'s or `at_quick_exit`'s) and runs if that list is the active mode's, **unless it fails for lack of memory**: the pinned runtime keeps a static initial block of 32 entries per list and allocates once it is full. The `atexit` list's block also holds the runtime's own registration (the loader's finalizer), so an `atexit` registration can fail before 32 have succeeded, against 7.22.4.2p3 (departure 1.2.36); the `at_quick_exit` list's block starts empty, so only its 33rd and later registrations can fail;
+     front of its own API's list (`atexit`'s or `at_quick_exit`'s) and runs if that list is the active mode's, **unless it fails for lack of memory**, as the pinned glibc's capacity allows (decision 43, the `docs/TRUST.md` premise; departure 1.2.36):
      it returns nonzero (7.22.4.2p4, 7.22.4.3p4) with nothing queued,
      registration still open, and `errno` set to `ENOMEM` by 2.3's rule.
      A handler that uses a pointer into the ended thread's TLS uses a
@@ -1274,9 +1243,8 @@ C17 specifies synchronisation at several library calls:
 - the end of a thread synchronizes with the completion of `thrd_join`
   on it (7.26.5.6p2);
 - earlier unlocks of a mutex synchronize with a lock (7.26.4.3p2), and
-  with a **successful** `mtx_timedlock` or `mtx_trylock` (7.26.4.4p2,
-  7.26.4.5p2). Their busy, timed-out and error results perform no
-  `syncAcq`;
+  with a **successful** `mtx_trylock` (7.26.4.5p2). Its busy and error
+  results perform no `syncAcq`;
 - each deallocation synchronizes with the next allocation of the same
   region, in a total order of the calls that allocate or deallocate it
   (7.22.3p2).
@@ -1345,63 +1313,21 @@ hardware harness checks it at startup.
   completion or release; a mutex destroyed and initialised again in
   place has a new key too. **The response check sees the generation
   through the object's bytes** (D14: every call reads the object by its
-  `objAcc`), since block exits and `ONCE_FLAG_INIT` initialisation can
-  be silent. **The claim of a `once_flag` is exclusive in the contract's
-  state, not in the bytes**, and the `objAcc` has no `drain` (D14), so a
-  call can read `ONCE_FLAG_INIT`'s bytes from a flag an earlier call has
-  already claimed. The label of a `call_once`'s `objAcc` therefore
-  carries `fresh : Bool`, computed by each machine from its own state:
-  `true` when the write that supplied the bytes follows, in the flag's
-  modification order, the environment's last update at that address
-  (or that update was to a block whose lifetime has ended), `false`
-  otherwise. Stale initial bytes get `false`, so a call made while the
-  completion is still buffered waits and then acquires the completion,
-  and its race-checked `objAcc` comes after that `syncAcq`; a fresh
-  object at a reused slot gets `true` (write-write coherence,
-  5.1.2.4p23). Both machines compute the same flag for matching
-  executions. **A program write over a used flag is one write of the whole flag**:
-  at an address with no environment update in the live block, the
-  bytes are judged by their representation alone (`ONCE_FLAG_INIT`'s
-  bytes start a generation with `fresh = true`, whichever writes
-  supplied them, under the ordinary race checks, 6.5p7); but a
-  `call_once` that observes bytes supplied by more than one program write
-  since the environment's last update at that address (separate
-  character stores resetting a completed flag, say) is a **stated restriction**, `wrong`, less
-  defined than C17, and an execution that reaches it is outside the C17
-  corollary (6.2); otherwise `fresh` is computed from that one write.
-  **The contract's claimed and completed representations differ from
-  `ONCE_FLAG_INIT`'s bytes** (an obligation on the environment, which
-  the pinned glibc meets), so no write both continues a generation and
-  resets it. **Resets** (1.2.29): an initialiser that ends its thread
-  makes the runtime restore the initial bytes in the same block, with
-  `fresh = false` for its waiters, who retry in that generation; a
-  program's ordinary write of the current generation's bytes continues
-  it; a program write of `ONCE_FLAG_INIT` bytes over a completed
-  generation with no waiter left, ordered after its completion, starts
-  a new generation, so the next `call_once` reruns the initialiser
-  (departure 1.2.29, recorded in `docs/C-SEMANTICS.md`). Over a claimed
-  generation, or with other bytes, it is a representation mismatch if
-  the bytes are still there at the next library access to the flag (a
-  later `call_once`, or the claimed generation's completion), which is
-  then `wrong`; the check is on the bytes present at that access, so a
-  write restored before it is not a mismatch (as for every object,
-  below); a reset unordered with the completion races with it and is `wrong` (3.3); a reset while a waiter has not
-  returned races with the waiter's flag reads and is `wrong` (3.3).
-  **A copy carries no generation**: bytes copied to another address (by
+  `objAcc`), since block exits can be silent. **A `once_flag` has one
+  generation**: every flag a unit passes to `call_once` is a
+  static-storage object initialised with `ONCE_FLAG_INIT`, and no
+  program write reaches its bytes afterwards (2.2's refusals), so its
+  claim and completion are the contract's state alone, and the
+  contract's claimed and completed representations differ from
+  `ONCE_FLAG_INIT`'s bytes (an obligation on the environment, which the
+  pinned glibc meets). The one reset is the runtime's (1.2.29): an
+  initialiser that ends its thread makes the runtime restore the initial
+  bytes, and its waiters retry in the same generation.
+  **A copy of a mutex or condition variable carries no generation**: bytes copied to another address (by
   assignment, `memcpy`, or a `realloc` that moves the block), or kept
   by an in-place `realloc` (which makes a new object, 7.22.3.5p2), are
   not an initialisation there, so a call on a copied `mtx_t` or `cnd_t` is
-  `wrong`, and a `call_once` on a copied flag is `wrong` unless its
-  bytes are `ONCE_FLAG_INIT`'s, which start a generation like any
-  ordinary initialisation (7.26.2.1p2 and 7.26.1p4 give only
-  `ONCE_FLAG_INIT` and the init calls that meaning). For a copy of a
-  claimed or completed flag this is a **stated restriction**: C17 does
-  not forbid the copy (on the pinned glibc a copy of a completed flag
-  returns without calling the function, and a copy of a claimed one
-  waits in the in-progress path, possibly forever, since the completion
-  at the original address wakes no waiter on the copy), so the verdict
-  is less defined than C17, and an execution
-  that reaches it is outside the C17 corollary (6.2).
+  `wrong` (7.26.1p4 gives only the init calls that meaning).
   Tests: deferred to PR C4c.
 
 **Pointer arguments are checked at the call**: every pointer argument
@@ -1412,10 +1338,10 @@ state, performs no memory access and records no race unless the path
 taken accesses the object; the allocator ledger's validity checks
 (`free`, `realloc`) are placed the same way. It applies whether or not
 the path taken accesses the argument (an
-uncontended `mtx_timedlock(&m, NULL)`, a `call_once(&f, NULL)` on a
-completed flag, an output pointer on an early failure), per argument, except where a
-null is allowed (`thrd_join`'s `res`, `tss_create`'s destructor,
-`thrd_sleep`'s `remaining`, `free`'s and `realloc`'s pointer) and for
+`call_once(&f, NULL)` on a completed flag, an output pointer on an
+early failure), per argument, except where a null is allowed
+(`thrd_join`'s `res`, `tss_create`'s destructor, `free`'s and
+`realloc`'s pointer) and for
 arguments the library does not dereference (`thrd_create`'s `arg`,
 passed to the start routine, and `tss_set`'s value), which any value
 passes.
@@ -1427,13 +1353,12 @@ returns; the interleaving already allows any other thread to run.
 **Synchronisation objects are opaque and readable** (D14, a coordinator
 ruling). For a live `mtx_t`, `cnd_t` or `once_flag`:
   1. **every library call on the object** (`mtx_init`, `mtx_lock`,
-     `mtx_trylock`, `mtx_timedlock`, `mtx_unlock`, `mtx_destroy`,
-     `cnd_init`, `cnd_wait`, `cnd_timedwait`, `cnd_signal`,
+     `mtx_trylock`, `mtx_unlock`, `mtx_destroy`,
+     `cnd_init`, `cnd_wait`, `cnd_signal`,
      `cnd_broadcast`, `cnd_destroy`, `call_once`) makes one
      **synchronisation-object access** `EnvOp.objAcc a n k` over the
      object's whole size `n`, on each object it acts on, in each of its
-     steps (except `cnd_timedwait`'s malformed-deadline early error,
-     which accesses only `*ts`, below) (`cnd_wait` acts on the condition variable and the mutex, in
+     steps (`cnd_wait` acts on the condition variable and the mutex, in
      two steps, below). Its kind `k` is a read where the call
      changes nothing (`call_once` on a completed flag, and `cnd_signal`
      or `cnd_broadcast` with no waiter, which 7.26.3.4p2 and 7.26.3.1p2
@@ -1450,10 +1375,8 @@ ruling). For a live `mtx_t`, `cnd_t` or `once_flag`:
      (7.26.2.1p2). Updates make the object's own **representation
      history**, not an atomic location of 3.2: N3 does not apply to it,
      no fence or release-sequence rule reads it, and a program's
-     ordinary write of the bytes (a reset, 1.2.29) appends to it as an
-     ordinary access; `fresh` above takes the write that supplied the
-     bytes the call observed and compares it with the environment's last
-     update, never with a program write. It implies no ordering, which is the channels', and no barrier
+     ordinary write of a mutex's or condition variable's bytes appends to
+     it as an ordinary access. It implies no ordering, which is the channels', and no barrier
      (above). On the target, an update goes through the thread's
      buffer;
   2. **a program read of the object's bytes** (through `unsigned
@@ -1491,13 +1414,11 @@ ruling). For a live `mtx_t`, `cnd_t` or `once_flag`:
      an invalid value), since C17 gives a mutex no meaning other than
      the one `mtx_init` gives it, and not a departure. Tests: deferred
      to PR C4c;
-  4. **initialisation by the program**: a `once_flag` set by
-     `ONCE_FLAG_INIT` is an ordinary write, and its first `call_once`
-     starts its generation. So a mutex initialised by `mtx_init` and
-     published with a relaxed store races with another thread's first
-     lock, and does not with a release/acquire hand-off; an automatic
-     `once_flag` published with a relaxed store races with another
-     thread's `call_once` through the pointer. A read of a mutex's bytes
+  4. **initialisation by the program**: a static `once_flag`'s
+     `ONCE_FLAG_INIT` is part of the startup image, and its first
+     `call_once` starts its generation. So a mutex initialised by
+     `mtx_init` and published with a relaxed store races with another
+     thread's first lock, and does not with a release/acquire hand-off. A read of a mutex's bytes
      after `mtx_lock` on one thread, which the source allows to see any
      bytes; an unordered read of the bytes during another thread's lock,
      which races; a read of a completed `once_flag`'s bytes, by a thread
@@ -1555,14 +1476,13 @@ The contracts use them like this:
   takes a fresh `TId` every time, so no clock record or `thread t`
   release of an old thread is inherited. The contract chooses the
   handle written to `*thr`, and may reuse it once its thread has ended
-  and been joined or detached (7.26.5.1p2). Its history maps each live
+  and been joined (7.26.5.1p2; units cannot detach, 2.2's refusals). Its history maps each live
   handle to its `TId`, **seeded at startup with the initial thread's
   handle** (so `thrd_current()` resolves before any creation,
-  7.26.5.2p2); `thrd_join`, `thrd_detach`, `thrd_equal` and
-  `thrd_current` resolve through it; a unit's `thrd_create` enters the handle, its `TId` and its initial detach state at or before its `spawn`. A thread a foreign component created enters the map at a unit's first `thrd_current` on it; a unit's `thrd_join` or `thrd_detach` of such a thread, and a foreign join or detach of a thread a unit created, is `envBad` by the foreign-state premise (2). A join or detach of a detached
-  thread is undefined (7.26.5.6p2, 7.26.5.3p2), running or not, and **a `thrd_join` or `thrd_detach` of a thread that another join is
+  7.26.5.2p2); `thrd_join`, `thrd_equal` and
+  `thrd_current` resolve through it; a unit's `thrd_create` enters the handle and its `TId` at or before its `spawn`. A thread a foreign component created enters the map at a unit's first `thrd_current` on it; a unit's `thrd_join` of such a thread, and a foreign join or detach of a thread a unit created, is `envBad` by the foreign-state premise (2). **A `thrd_join` of a thread that another join is
   already waiting on is a stated restriction**: C17 forbids only a join
-  after a completed join or a detach (7.26.5.6p2, 7.26.5.3p2), and the
+  after a completed join (7.26.5.6p2), and the
   pinned runtime's outcome is not one the contract fixes, so the call goes
   `wrong`, less defined than C17, and an execution that reaches it is
   outside the C17 corollary (6.2). **The self-join check comes first**:
@@ -1571,7 +1491,7 @@ The contracts use them like this:
   join is no completed one, 7.26.5.6p2, and the pinned runtime checks
   self-join first). An entry
   retires, and its handle may be reused, only when its thread has ended
-  **and** been joined or detached. **The last thread's entry outlives
+  **and** been joined. **The last thread's entry outlives
   its `threadEnd` until `Event.exit`**: its `atexit` handlers run on it
   (2.1), so `thrd_current()` in a handler resolves to it, but its
   `threadEnd` release is not offered to joins during that exit
@@ -1596,7 +1516,7 @@ The contracts use them like this:
   with `res` null it writes nothing. The saved result is the latest
   termination request's value (the start routine's return or `thrd_exit`; a nested one from a
   destructor replaces it, 1.2.30); it is distinct from the join's own status. Tests: deferred to PR C4c.
-- `mtx_unlock` and `mtx_lock` use the mutex's current `obj` key, the lock acquiring every release so far. **An unlock makes its `objAcc` update before its `syncRel`**, and so does a condition wait's first step at depth one, so a locker that acquires the release is ordered after the update (7.26.4.3p2). **A successful lock, and a wait's
+- `mtx_unlock` and `mtx_lock` use the mutex's current `obj` key, the lock acquiring every release so far. **An unlock makes its `objAcc` update before its `syncRel`**, and so does a condition wait's first step, so a locker that acquires the release is ordered after the update (7.26.4.3p2). **A successful lock, and a wait's
   relock, makes its race-checked `objAcc` after its `syncAcq`**, so an
   initialisation that reaches the locker only through an earlier unlock
   (7.26.4.3p2) is ordered before the access; a waiting attempt's
@@ -1606,62 +1526,30 @@ The contracts use them like this:
   no acquire and no drain. The generation
   records the mutex's **type** from `mtx_init`; any other `type` value
   is `wrong` (7.26.4.2p2, 4p2), although the pinned glibc accepts it.
-  `mtx_timedlock` on a mutex without `mtx_timed` is undefined
-  (7.26.4.4p2), even when it is free, and so is `mtx_destroy` while a
-  thread is blocked on the mutex (7.26.4.1p2). **Ownership and depth are
-  contract state** of the generation: its owner (a `TId`, or none) and,
-  for an `mtx_recursive` mutex, its depth. A lock succeeds only when the
-  mutex has no owner, or is recursive and owned by the caller (depth +
-  1); otherwise it blocks, and `mtx_trylock` returns `thrd_busy`. An
-  unlock by a non-owner is undefined (7.26.4.6p2); an unlock decrements
-  the depth, and only the one that reaches zero clears the owner. A
-  non-recursive mutex relocked by its owner with `mtx_lock` is undefined
-  (7.26.4.3p2); `mtx_trylock` by its owner returns `thrd_busy` without
-  acquiring (7.26.4.5p2–3). **At the recursion limit** (`UINT_MAX`
-  levels) a recursive lock, trylock or timed lock returns `thrd_error`
-  with no change of owner or depth, as the pinned glibc does.
-  `mtx_trylock` may also return `thrd_busy` **spuriously** on a free
-  mutex (7.26.4.5p3), with no acquire and no change of owner. **A
-  blocked `mtx_timedlock` may time out**: once the environment's
-  `TIME_UTC` time reaches the deadline read from `*ts`, it may complete
-  with `thrd_timedout` (7.26.4.4p2–3), with no `syncAcq` and no change of
-  owner or depth. **A malformed deadline** (`tv_nsec` outside [0, 10⁹))
-  is checked only on the path that would wait: when the mutex is owned
-  by another thread, or is non-recursive and owned by the caller, the
-  call completes at once with `thrd_error` (7.26.4.4p3), or with
-  `thrd_timedout` when `tv_sec` is negative (the pinned `mtx_timedlock`
-  tests `tv_sec < 0` first, so `{ 1, 1000000000 }` gives `thrd_error`
-  although that time is past, and `{ -1, 1000000000 }` gives
-  `thrd_timedout`; this is a malformed-deadline result, distinct from
-  the expiry of a well-formed deadline, 7.26.4.4p2–3; `cnd_timedwait`
-  gives `thrd_error`), with no `syncAcq`, no change and no wait; a recursive
-  owner relocks whatever `*ts` holds. This follows the pinned glibc
-  (observed). Either way the contract reads the whole `*ts`, which
-  7.1.4p5 permits; a pinned path that skips a member is more defined
-  than the source, which the refinement allows. **The C17 preconditions come first**: an `mtx_timedlock` on a mutex without `mtx_timed`, and a `cnd_timedwait` on a mutex the caller does not own, are undefined whatever `*ts` holds (7.26.4.4p2, 7.26.3.5p2).
+  `mtx_destroy` while a
+  thread is blocked on the mutex is undefined (7.26.4.1p2). **Ownership is
+  contract state** of the generation: its owner (a `TId`, or none); no
+  mutex is recursive (2.2's refusals). A lock succeeds only when the
+  mutex has no owner; otherwise it blocks, and `mtx_trylock` returns
+  `thrd_busy`. An unlock by a non-owner is undefined (7.26.4.6p2), and
+  an unlock clears the owner. A mutex relocked by its owner with
+  `mtx_lock` is undefined (7.26.4.3p2); `mtx_trylock` by its owner
+  returns `thrd_busy` without acquiring (7.26.4.5p2–3). `mtx_trylock`
+  may also return `thrd_busy` **spuriously** on a free mutex
+  (7.26.4.5p3), with no acquire and no change of owner.
   The unlock and relock of a condition wait are such transitions, so a
-  wait on a mutex the caller does not own is undefined (7.26.3.6p2). **A
-  wait entered at depth `d > 1` does not hand off the mutex** (1.2.28):
-  as the pinned glibc's wait does, its first step makes its `objAcc`
-  updates of the condition variable and the mutex and sets the depth to
-  `d − 1`, keeping the owner, with no `syncRel`; its relock restores
-  depth `d` with no `syncAcq`. Every other thread's lock attempt fails
-  or waits for the whole wait.
+  wait on a mutex the caller does not own is undefined (7.26.3.6p2).
   Once-initialisation (`call_once`, 7.26.2.1p2) uses the flag's `obj`
   key. **The effective call completes** when its function returns: an `objAcc` update marks the generation complete and a `syncRel` on the flag's key publishes it, after which waiters may proceed and acquire it. **A call that finds the flag set acquires the completion first**:
   `syncAcq` on the flag's key, then the race-checked `objAcc` read, with
-  no drain; so a flag published after its completion is used without a
-  race with its `ONCE_FLAG_INIT` write. The unsynchronised first use's
-  `objAcc` comes first and races with the initialisation (above). A call
+  no drain (the flag's `ONCE_FLAG_INIT` is startup memory, with no
+  writer to race with, 3.2). A call
   that arrives **while the effective call is running** makes an
   unchecked read that finds the generation claimed, waits, then
-  `syncAcq` on the flag's key and its race-checked `objAcc`. **Timed
-  calls read the caller's deadline**: `cnd_timedwait` and
-  `mtx_timedlock` read `*ts`, an ordinary `prog` read, on the paths that
-  use it (7.26.3.5p2, 7.26.4.4p2), so it can race (5.1.2.4p35). **An
-  initialiser that ends its thread** (by `thrd_exit` or `pthread_exit`) does not complete
+  `syncAcq` on the flag's key and its race-checked `objAcc`. **An
+  initialiser that ends its thread** (by `thrd_exit`) does not complete
   the flag, which is reset and can be initialised again: a **runtime
-  departure**, the second case of 1.2.29, recorded in `docs/C-SEMANTICS.md` (`c17-125`).
+  departure** (1.2.29), recorded in `docs/C-SEMANTICS.md` (`c17-125`).
   Following the pinned glibc, that termination makes an `objAcc` update of
   the flag, with no `syncRel` on its key, during phase 1 of 2.1, before
   the TSS destructors and before the retirement of every automatic
@@ -1672,27 +1560,18 @@ The contracts use them like this:
   Tests: deferred to PR C4c.
 - **`cnd_broadcast` wakes every waiter still registered when it takes effect**
   (7.26.3.1p2: it "unblocks all of the threads that are blocked on the
-  condition variable"): the contract's history marks every waiter registered at that point woken; one that has already timed out is not. Tests: deferred to PR C4c.
+  condition variable"): the contract's history marks every waiter registered at that point woken. Tests: deferred to PR C4c.
 - **condition variables do not synchronise by themselves.** C17 gives
   `cnd_signal` and `cnd_broadcast` no synchronizes-with edge; `cnd_wait`
   unlocks the mutex, blocks until woken (or "unblocked due to an
   unspecified reason"), and relocks the mutex before it returns
-  (7.26.3.6p2, 7.26.3.5p2). `cnd_timedwait` may also expire at its
-  `TIME_UTC` deadline and still relocks, with the same `syncAcq`, before
-  returning `thrd_timedout` (7.26.3.5p2–3). **A malformed deadline fails
-  before the wait**: `tv_nsec` outside `[0, 1000000000)` gives
-  `thrd_error` after the `*ts` read with the mutex still held, with no
-  `syncRel`, no waiter registered and no `syncAcq` (the pinned glibc,
-  observed), and **no `objAcc` of either object**: the early-error path
-  accesses only `*ts` (the exception to item 1 of the opaque-object
-  rule below), after the pointer and ownership checks. The unlock and entry into the wait are one atomic action
+  (7.26.3.6p2). The unlock and entry into the wait are one atomic action
   (7.26.3.6p2), so `cnd_wait` has two steps. The first is one `envStep`:
   the waiter's whole-object `objAcc` of the condition variable,
-  **then**, at depth one, the mutex's `syncRel` (none deeper, above),
-  and the waiter's registration in the contract's history. **A woken
+  **then** the mutex's `syncRel`, and the waiter's registration in the contract's history. **A woken
   waiter's use of the condition variable ends at its wake-up**: the
   waking call (`cnd_signal`, `cnd_broadcast`, or the environment for a
-  spurious or timed-out wake-up) removes the registration within its own
+  spurious wake-up) removes the registration within its own
   `objAcc` update, and the waiter's later steps access only the mutex.
   **`cnd_destroy` acquires every waiter's accesses** through its `obj g`
   channel: a waiter's initial `objAcc` and an independent wake-up's
@@ -1702,12 +1581,12 @@ The contracts use them like this:
   references (decision 72; not a C17 witness, 6.2). So a thread that
   holds the mutex can destroy and free the condition variable after a
   broadcast (7.26.3.2p2) without a race or a dead-object access. The
-  second step, after a wake-up, is the relock: the mutex's `syncAcq` at
-  depth one, only the restored depth deeper. Both steps make `objAcc`
+  second step, after a wake-up, is the relock: the mutex's `syncAcq`.
+  Both steps make `objAcc`
   updates of the mutex. A `cnd_signal` that takes effect while the
   waiter is still registered wakes it or another registered waiter
-  (membership is tested at the signal step, as for broadcast; a timed
-  waiter that has already timed out and left is not woken, 7.26.3.4p2), so a signaler that takes the
+  (membership is tested at the signal step, as for broadcast,
+  7.26.3.4p2), so a signaler that takes the
   mutex just released cannot lose the wake-up; the wake-up is a
   scheduling fact with no channel, and a predicate written without the
   mutex gives the waiter no ordering, so its conflicting unordered accesses race if one is non-atomic, as in C17.
@@ -1822,6 +1701,31 @@ unaffected. Units reach the thread library only through the C11 calls
 of this section; the runtime's `pthread_create` and `pthread_exit`
 appear in 2.1 and here only as what those calls and foreign threads
 run, with no unit-callable contract.
+
+**The round-124 refusals.** `Intake` refuses a unit that does any of
+the following, each a completeness gap (`docs/COMPLETENESS.md`); taking
+the address of a refused function is refused with it:
+- **`mtx_timedlock`**: a unit that calls it or takes its address (the
+  round-124 ruling);
+- **`cnd_timedwait`**: a unit that calls it or takes its address (the
+  round-124 ruling);
+- **`thrd_sleep`**: a unit that calls it or takes its address (the
+  round-124 ruling);
+- **`mtx_recursive`**: an `mtx_init` call whose type argument is not an
+  integer constant expression equal to `mtx_plain` or `mtx_timed` (the
+  round-124 ruling), so no mutex is recursive;
+- **`thrd_detach`**: a unit that calls it or takes its address (the
+  round-124 ruling);
+- **`call_once` on any flag but a static one**: a `call_once` whose
+  first argument is not `&f` for a `once_flag` object `f` with static
+  storage duration and initialiser `ONCE_FLAG_INIT`, or a unit that
+  assigns to a `once_flag` object (the round-124 ruling); a program
+  write that reaches such a flag's bytes otherwise (through a character
+  pointer, `memcpy`) is a **stated restriction**, `wrong`, less defined
+  than C17 and outside the C17 corollary (6.2).
+
+The intake PR adds one positive test, one negative test and one mutant
+for each line.
 
 Tests for this section: deferred to PR C4c.
 
@@ -4604,10 +4508,6 @@ execution only under these hypotheses, each stated in 3.1:
   has there may be missing from the model, or the other way round.
   Examples are `tss_create`'s failure leaving `*key` untouched where
   C17 writes an indeterminate value (1.2.32, 2.1), and the pinned allocator's extra `errno` accesses beyond C17's (2.2). Matching synchronisation edges is not enough;
-- no `cnd_wait` or `cnd_timedwait` in it is called with its recursive
-  mutex held at depth above 1 (1.2.28), whether or not it enters the wait: the pinned wait keeps the
-  mutex, so a peer's lock can wait in the model where C17 may let it
-  proceed;
 - no TSS destructor in it calls `thrd_exit` (departure 1.2.30, 2.1), which
   can restart the passes, invoking a re-arming destructor more than
   `TSS_DTOR_ITERATIONS` times in one thread's termination, or truncate
@@ -4628,21 +4528,16 @@ execution only under these hypotheses, each stated in 3.1:
   null-destructor key (departure 1.2.31, 2.1): a null result whose key's
   last `tss_set` stored a non-null value, against 7.26.5.5p2; an
   explicit `tss_set(key, NULL)` is not such a clear;
-- it reaches none of 2.2's stated restrictions on the library's objects:
-  a `call_once` on bytes supplied by more than one program write, or on
-  a copy of a claimed or completed flag, and a `thrd_join` or
-  `thrd_detach` of a thread another join is waiting on, where C17 may
-  define what the model makes `wrong`;
-- it takes **neither reset path of 1.2.29**, whether or not a later
-  `call_once` reruns the function, since a finite prefix can take a
-  reset and stop before the next call: (a) a program write of
-  `ONCE_FLAG_INIT`'s bytes that resets a completed flag in the same
-  lifetime, and (b) the runtime's reset of a flag during the unwind of a
-  `thrd_exit` (or `pthread_exit`) called by an effective call's function
-  (2.2), which needs no program write and can run the initialiser's
-  writes twice. C17 7.26.2.1p2 forbids the rerun either way. A fresh
-  flag at a reused address is not a reset and stays in. Tests: deferred
-  to PR C6.
+- it reaches none of 2.2's stated restrictions on the library's objects
+  (a `thrd_join` of a thread another join is waiting on, and a program
+  write to a flag a unit passes to `call_once`), where C17 may define
+  what the model makes `wrong`;
+- it takes **no reset of 1.2.29**: the runtime's reset of a flag during
+  the unwind of a `thrd_exit` called by an effective call's function
+  (2.2), which can run the initialiser's writes twice, against
+  7.26.2.1p2, whether or not a later `call_once` reruns the function,
+  since a finite prefix can take a reset and stop before the next call.
+  Tests: deferred to PR C6.
 - it makes **no access to storage returned by an `aligned_alloc` with an
   unsupported alignment** (2.2): C17 requires such a call to return null
   (7.22.3.1p2), so it has no object for the access, whether or not any
@@ -5054,7 +4949,7 @@ base. Arrows show what each depends on.
 | **C3** | the access journal in `Mem` for ordinary accesses (4.1), including the direct byte accesses of `Red.memcpy`, with the check that no use of block contents escapes it | yes | atomics, coordinator's approval |
 | **C4a** | first, the TLS map in `Act` and `Red.globalVar` through `resolveIn` (4.3); then `C/Conc/`: threads, `spawn`, `threadEnd`, per-thread TLS, clocks, race detection with origins and the acquire-joined checking clock, histories, all load/store/RMW rules (3.2–3.5), the journal subtraction for atomic steps (4.1); `docs/C-SEMANTICS.md` section | yes | C2e, C3, tls |
 | **C4b** | fences and `seq_cst` (3.5–3.6) | yes | C4a |
-| **C4c** | the environment's atomic operations (the widths N5 accepts for `libatomic`: 1, 2, 4 and 8 bytes, naturally aligned) and races (2.6); the channels (2.2); the thread-aware `C.Conc.EnvSpec` and its lift (2.5); example contracts, each with its accesses' origins, for `thrd_create` (completion before start) and `thrd_join`, mutexes, `cnd_wait`, `call_once`, `malloc`/`free`/`realloc`, `thrd_exit` with its three phases (2.1), `__errno_location` (`tlsShare`), and `libatomic`'s sized entry points (`__atomic_load_4` and the like) and the lock-free query, and, **once kim-em/lean-c-frontend#228 reports sites**, every call to the four generic symbols (until then refused at intake, 1.2.13, 6.2); C4c also adds the dropped-`volatile`-event entries (1.4) to `docs/C-SEMANTICS.md`, *Known imprecisions*; `thrd_sleep`'s contract reads `*duration` (7.26.5.7p2) before the suspension as an access of the caller's buffer, with origin `prog`, writes `*remaining` only when it reports an interruption (an abstract response the contract may give; signal delivery and handlers stay outside the model, 5.4) and `remaining` is not null, and then writes the remaining interval (7.26.5.7p2–3), while a success means the requested interval has elapsed by `TIME_UTC` (7.26.5.7p2), an obligation on the environment, which the model does not time, and allows `remaining` to alias `duration`, with contract tests for success (no write), interruption with a null `remaining` and interruption with shared storage, and with a regression in which a peer's unordered write of the `timespec` races with the call | yes | C4a, C4b (the `scF` check of a failed compare-exchange's read, 2.6, and the out-of-line fence's `afence`, 6.2); kim-em/lean-c-frontend#228 for the generic forms; ABI-MATCH's PR C (decision 50:b's switch) for the address-matched foreign call (6.2), a post-switch stage of C4c that C6's pre-switch statements do not use |
+| **C4c** | the environment's atomic operations (the widths N5 accepts for `libatomic`: 1, 2, 4 and 8 bytes, naturally aligned) and races (2.6); the channels (2.2); the thread-aware `C.Conc.EnvSpec` and its lift (2.5); example contracts, each with its accesses' origins, for `thrd_create` (completion before start) and `thrd_join`, mutexes, `cnd_wait`, `call_once`, `malloc`/`free`/`realloc`, `thrd_exit` with its three phases (2.1), `__errno_location` (`tlsShare`), and `libatomic`'s sized entry points (`__atomic_load_4` and the like) and the lock-free query, and, **once kim-em/lean-c-frontend#228 reports sites**, every call to the four generic symbols (until then refused at intake, 1.2.13, 6.2); C4c also adds the dropped-`volatile`-event entries (1.4) to `docs/C-SEMANTICS.md`, *Known imprecisions* | yes | C4a, C4b (the `scF` check of a failed compare-exchange's read, 2.6, and the out-of-line fence's `afence`, 6.2); kim-em/lean-c-frontend#228 for the generic forms; ABI-MATCH's PR C (decision 50:b's switch) for the address-matched foreign call (6.2), a post-switch stage of C4c that C6's pre-switch statements do not use |
 | **C4d** | litmus tests and the decision procedure; frontend-generated tests for `atomic_init` (D13) | no | C4b, C4c; the frontend request of section 11 for R10 only if D13 is reopened and (b) chosen |
 | **C4e** | the axiomatic transcription and the soundness theorem: first for the channel-free core, then with the channel and `spawn` witnesses (3.1) | no | C4b; C4c for the witnessed part |
 | **C5** | `Target/X64/Tso.lean` (5.2–5.4), per-thread stacks and static TLS areas and the `spawn` checks (2.4); environment operation lists with in-step drains, deallocation and the overlay's domain (5.2, 5.5); volatile events through the checked correspondence (5.2); `docs/TARGET-SEMANTICS.md` section; the footprint lemma for the emitted instructions; the checked TLS link template (6.2): the static TLS resolver in `Target/X64/Link.lean`, each thread-local symbol's thread-pointer offset, layout and initial image, foreign definitions included, which C6 uses to build the initial source instances | yes | C1, C2e (parallel with C4) |

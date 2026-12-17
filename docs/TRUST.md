@@ -1251,6 +1251,15 @@ with the concurrency statements.
   enabled (CONCURRENCY.md 6.2). The
   once-flag reset is a semantic departure, recorded in
   `docs/C-SEMANTICS.md` (`c17-125`).
+- **Thread-termination and exit-handler detail follows the pinned glibc
+  (decision 43)** (CONCURRENCY.md 2.1; the round-124 ruling): the TSS
+  destructor passes (their order, their `TSS_DTOR_ITERATIONS` budget
+  and the TSS state an exit handler then sees) and the capacity of the
+  `atexit` and `at_quick_exit` handler lists are the pinned runtime's,
+  with the departures it takes from C17 recorded as 1.2.30 (a
+  destructor's `thrd_exit` restarts or truncates the passes), 1.2.31 (a
+  pass clears a null-destructor key's value) and 1.2.36 (an `atexit`
+  registration can fail for memory before 32 have succeeded).
 - **`libatomic` helper calls** are one atomic step each for their
   C-observable effects; the next subsection states that premise (the
   2026-12-17 scope ruling for #281).
