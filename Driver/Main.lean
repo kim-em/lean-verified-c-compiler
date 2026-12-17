@@ -675,12 +675,15 @@ def main (args : List String) : IO UInt32 := do
       -- a file the build reads, a header too (Codex round 9 on PR #213:
       -- `-C -c x.c -o x.c --time-report=h.h`). A query reads no input.
       -- (A query ignores its operands, so reads none: Codex round 12.)
-      let ref ← IO.mkRef ({ readsKnown := o.inputs.isEmpty || !o.queries.isEmpty } : Timing)
+      -- (A link of libraries only, `-lentry`, reads recorded sources too:
+      -- Codex round 14.)
+      let ref ← IO.mkRef ({ readsKnown := o.items.isEmpty || !o.queries.isEmpty } : Timing)
       -- The time report is written after the build, whatever its outcome:
       -- at the output, it would change the output after a failed check
       -- (PR 21's sixth review), so it is refused before anything runs.
       if let some f := o.timeReport then
-        if !o.dryRun && (o.output.isSome || o.mode == .link) && (← samePath f (o.output.getD "a.out")) then
+        -- (A query writes no output: Codex round 14 on PR #213.)
+        if !o.dryRun && o.queries.isEmpty && (o.output.isSome || o.mode == .link) && (← samePath f (o.output.getD "a.out")) then
           IO.eprintln s!"lean-cc: {o.output.getD "a.out"}: the build also writes '{f}' there (an auxiliary output aliasing the output: the time report); it is refused"
           return 1
       try

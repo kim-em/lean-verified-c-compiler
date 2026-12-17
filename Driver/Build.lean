@@ -1391,6 +1391,13 @@ def inputReads (o : Options) (tmp : String) (n : Nat) (i : Input) (cpp : Option 
       (#["-w", "-M"] ++ (if mg then #["-MG"] else #[]) ++ #["-MF", d, "-MT", "lean-cc-reads"])
     runPrePass s!"preprocessing '{i.path}'" args cmd sidePassEnv
     reads := reads ++ makePrereqs (← IO.FS.readFile d)
+    -- A file it read that is no regular file (a FIFO) is refused here,
+    -- before the frontend would open it again and block (Codex round 14
+    -- on PR #213).
+    for r in reads do
+      if let some m ← (try some <$> (System.FilePath.mk r).metadata catch _ => pure none) then
+        unless m.type == .file do
+          die s!"lean-cc: {i.path}: {r}, a file the unit reads, is not a regular file, which the check for directives the host preprocessor does not take in every dialect cannot read again; not supported"
   else if preprocessed then
     let d := tmp ++ s!"/reads{n}.d"
     -- For C, with the profile's macros where `hostCpp` puts them (#187's
