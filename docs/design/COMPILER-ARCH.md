@@ -27,7 +27,14 @@ exists, and otherwise the names the owning lane must use.
    │  linearise            ─────────  Compile/Linearise.lean      (lane B)
    ▼
  Cfg.Unit  (block memory)             basic blocks with block parameters, alloc/free of slots
-   │   ┊ [milestone 7: SSA construction; milestone 8: optimisations, all Cfg → Cfg]
+   │  ssa                  ─────────  Compile/Ssa.lean            (milestone 7)
+   ▼
+ Cfg.Unit  (block memory, SSA form)   the same unit, temporaries renamed, new block parameters;
+   │                                  proved: refines the input (Ssa.correct). SSA form is
+   │                                  checked in tests, not proved (construct_ssa, PR 7); floating
+   │                                  temporaries are not renamed, so it needs each to have at most
+   │                                  one definition, dominating its uses, already (SSA.md 3.4)
+   │   ┊ [milestone 8: optimisations, all Cfg → Cfg]
    │  (memory bridge: same program,   Bridge/*                    (lane C)
    │   blocks → flat bytes)
    ▼
@@ -754,8 +761,8 @@ the same PR (`docs/design/HYGIENE.md`).
 
 ### How they compose
 
-With `lcs = lower <$> units`, `gs = linearise <$> lcs`, `ms = select <$>
-gs`, the allocated, destructed units `as = prepare <$> ms` (`prepare =
+With `lcs = lower <$> units`, `ls = linearise <$> lcs`, `gs = ssa <$> ls`
+(the middle end, `Compile.middle`), `ms = select <$> gs`, the allocated, destructed units `as = prepare <$> ms` (`prepare =
 Destruct.unit ∘ Regalloc.unit`), `objs = emit …` of `as` (the components
 of `hc`; `compileWith` unfolds to them, the back end's `emit` allocating
 and destructing first), `FL = Emit.layout L objs st` and
@@ -768,14 +775,16 @@ Mx.lts as FL                    ⊑  Mx.lts ms FL             Destruct.correct, 
 Mx.lts ms FL                    ⊑  Cfg.flatLTS gs FL        Select.correct   (D)
 Cfg.flatLTS gs FL               ⊑  Cfg.lts gs E             Bridge.correct   (C), FL.WF from Emit.correct,
                                                             InitRel and m₀ from Bridge.init
-Cfg.lts gs E                    ⊑  Lc.lts lcs E             Linearise.correct (B)
+Cfg.lts gs E                    ⊑  Cfg.lts ls E             Ssa.correct      (milestone 7)
+Cfg.lts ls E                    ⊑  Lc.lts lcs E             Linearise.correct (B)
 Lc.lts lcs E                    ⊑  C.openLTS (srcOf units) E Lower.correct   (A)
 ```
 
 each a `Refines` from the related initial states, chained by
 `Sem.Refines.trans`. Theorem 2' adds `C.progress` to the source end, as
-`spike_no_stuck` does. Totality chains `Lower.total`, `Linearise.ok`,
-`Select.ok` and `Emit.total` (of the allocated, destructed unit:
+`spike_no_stuck` does. Totality chains `Lower.total`, `Linearise.ok`
+(with `Ssa.ssa_ok`, and `Ssa.ssa_shapeExtra` and `Ssa.ssa_progExtra` for
+the checks after the middle end), `Select.ok` and `Emit.total` (of the allocated, destructed unit:
 allocation and destruction keep `Mx.Ok`, the names and emission's checks
 against given sections, `Proof/Alloc/Keep.lean`, `Proof/Destruct/Keep.lean`
 and `Proof/Destruct/Names.lean`; the sections' own placeability,
@@ -814,6 +823,15 @@ first PR and agreed with lane G before its proof starts.
   callee-saved registers and the rest in spill slots, numbered densely
   by rank (a parallel copy's scratch colour is placed like any other);
   `Emit.correct` holds for every valid assignment (SSA.md section 5.6).
+  SSA construction (`Compile.ssa`, SSA.md section 3) runs
+  between `linearise` and `select`, and `checkLinearised` after it:
+  `Proof.Ssa.correct` is a `Refines` on `Cfg.lts`, from the backward
+  simulation `Proof.Ssa.bsim` (`Proof/Ssa/Correct.lean`), whose relation replays a
+  certificate of renaming environments, proved consistent for every
+  well-formed input with distinct block parameters; construction keeps
+  `Cfg.Ok`, `ShapeExtra`, `progExtra` and the bridge's premises
+  (`Proof/Ssa/Preserve.lean`, `Proof/Ssa/Fresh.lean`). SSA form is
+  `Cfg.Ssa` (`IR/Cfg/Ssa.lean`), decided soundly by `Cfg.Ssa.check`.
   Destruction's proof (`Proof/Destruct/*`) is a `BSim` with
   an index under which the destructed code runs the sequentialised
   moves one per step and the source runs the edge at their end; the

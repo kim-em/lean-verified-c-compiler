@@ -16,7 +16,7 @@ import VerifiedCC
 A `.c` input goes through `lean-c-frontend` and the first-slice intake
 (`Driver.Frontend`), then through the verified pipeline
 (`Compile.compileUnit`, the function both main theorems are about:
-lower, linearise, select, emit), whose program the asm library prints
+lower, linearise, ssa, select, emit), whose program the asm library prints
 as GNU `as` source (`Driver/CUnit.lean`). A unit outside the slice, or one
 the compiler rejects (`CompileError.rejected`), gets its reasons and a
 non-zero exit; an internal error (`CompileError.internal`, unreachable on
