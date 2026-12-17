@@ -1021,7 +1021,7 @@ requests.
 | `lean-verified-c-compiler` 6 (PIE, PIC) | `lean-verified-asm` 4 and 6 |
 | `lean-verified-c-compiler` 9 (VLAs, TLS, atomics, inline asm) | `lean-c-frontend` 9, 10 and 13, and `lean-verified-asm` 10 and 11 |
 | `lean-verified-c-compiler` 14, first exit (the C-level part) | nothing from another repository; obtaining occurrence roles from preprocessed source, and exercising occurrence-aware intake on mixed-role headers, wait on `lean-c-frontend` 16's occurrence list and per-definition origins |
-| `lean-verified-c-compiler` 14, C-level slices that do not consume the frozen-AST API (memory-aware contracts, contract libraries, foreign storage announcements) | nothing from another repository |
+| `lean-verified-c-compiler` 14, slices that do not consume the frozen-AST API (memory-aware contracts, contract libraries, foreign storage announcements, the source FOLLOWUP-7 step, and compiler-side `toImage` with its loaded-call fixture over post-intake units) | nothing from another repository |
 | `lean-verified-c-compiler` 14, the rest | `lean-c-frontend` 16 (published on v4.38.0-rc1, which this repository moves to in #253); for the emitted-C exit (and milestone 12's bootstrap), also the frontend's elaboration of GNU static flexible-array initialisers (kim-em/lean-c-frontend#214), landed and pinned; the lvcc CFrontend repin PR (to be opened) |
 
 `lean-verified-c-compiler` milestone 1 unblocks `lean-verified-asm`'s
@@ -2112,7 +2112,18 @@ frontend, report it to `lean-c-frontend` as an issue.
         the last top-level return. Lifting restriction 10 in full also
         needs top-level environment steps under `EnvSpec.topLevel`
         (FOLLOWUP-7) in every IR and the target, with their refinement
-        proof;
+        proof; the C-level step and its lifetime update (retiring a block
+        Lean frees between calls, so a reused address is a new block) come
+        first, as a prerequisite of the downstream borrowed-binding exits,
+        separately from transporting the step through the IRs and target;
+      - for the milestone 12 bootstrap on rc1, a pinned wide-integer
+        choice: `Init.Data.Nat.Big`'s emitted C calls `lean_uint64_mul_hi`
+        and `lean_uint64_div_wide`, which the pinned `lean.h` implements
+        with `__uint128_t` when `__SIZEOF_INT128__` is defined, and the
+        intake refuses 128-bit integers, so either verified 128-bit
+        support or a pinned bootstrap profile that leaves the macro
+        undefined and selects the header's 64-bit fallbacks, exercised on
+        the generated `BigNat` code;
       - milestone 9's atomics, for C that includes `<stdatomic.h>`, and
         its TLS, for the runtime's `PT_TLS` in Lake's default link; for
         the milestone 12 bootstrap on rc1 also atomic structure members,

@@ -4,9 +4,12 @@
 
 `leanprover/lean4:v4.37.0`, recorded in `lean-toolchain`.
 
-The same toolchain is used by all four repositories (`lean-hardware-float`,
-`lean-c-frontend`, `lean-verified-asm`, `lean-verified-c-compiler`) and by
-Kraken, so everything builds in one Lake process. The toolchain is bumped
+The revisions this repository pins of the four repositories
+(`lean-hardware-float`, `lean-c-frontend`, `lean-verified-asm`,
+`lean-verified-c-compiler`) and Kraken build together on this toolchain,
+in one Lake process; producer branches can be ahead (`lean-c-frontend`
+`main` is on `v4.38.0-rc1`, which this repository moves to in #253), so a
+producer interface published there can be pinned only after that move. The toolchain is bumped
 only for all four repositories and Kraken at once (PLAN.md, *Ground rules*).
 
 ## Dependencies
