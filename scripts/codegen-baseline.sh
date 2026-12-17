@@ -317,59 +317,64 @@ def children():  # this process's children, live and zombie
             (dead if f[0] == b"Z" else live).append(q)
     return live, dead
 # Every live child is killed and every zombie but CMD's reaped (CMD's is
-# reaped below), round after round, until a scan finds neither: a child
-# that dies leaves its children to this subreaper (at its exit, before
-# it is a zombie), so a scan that still sees a child, live or zombie,
-# is followed by another, and one that sees none has left no
-# descendant. A zombie is reaped without waiting: a thread-group leader
-# shows Z while its other threads still run, and is then killed instead
-# (SIGKILL ends the whole group). A child's ID cannot be reused while it
-# is unreaped, so only this tree is signalled; and one pass at a time
-# runs (`cleaning`), so no other pass reaps a child between this one
-# finding it and signalling it. A signal handler that interrupts this
-# thread's own pass leaves the work to it (`on_signal`).
+# reaped below), round after round, until a scan finds neither, taken
+# after CMD's exit was observed: a child that dies leaves its children to
+# this subreaper (at its exit, before it is a zombie), so a scan that
+# still sees a child, live or zombie, is followed by another, and an
+# empty one begun after CMD (and every other child) had exited has left
+# no descendant. A scan begun earlier can miss a child CMD's exit hands
+# over. A zombie is reaped without waiting: a thread-group leader shows Z
+# while its other threads still run, and is then killed instead (SIGKILL
+# ends the whole group). A child's ID cannot be reused while it is
+# unreaped, so only this tree is signalled; and one pass at a time runs
+# (`cleaning`: the watchdog's and the main thread's; a signal handler
+# runs none), so no other pass reaps a child between this one finding it
+# and signalling it.
 cleaning = threading.Lock()
-owner = []
 def killrest():
-    if threading.get_ident() in owner:
-        return
     with cleaning:
-        owner.append(threading.get_ident())
-        try:
-            lead = procs[0].pid if procs else None
-            for _ in range(10000):
-                live, dead = children()
-                dead = [q for q in dead if q != lead]
-                if not live and not dead:
+        lead = procs[0] if procs else None
+        for _ in range(10000):
+            done = lead is None or exited(lead)
+            live, dead = children()
+            dead = [q for q in dead if lead is None or q != lead.pid]
+            if not live and not dead:
+                if done:
                     break
-                for q in dead:
-                    try:
-                        if os.waitpid(q, os.WNOHANG) == (0, 0):
-                            live.append(q)
-                    except ChildProcessError:
-                        pass
-                for q in live:
-                    try:
-                        os.kill(q, signal.SIGKILL)
-                    except ProcessLookupError:
-                        pass
-                if live:
-                    time.sleep(0.01)
-        finally:
-            owner.clear()
+                time.sleep(0.01)
+                continue
+            for q in dead:
+                try:
+                    if os.waitpid(q, os.WNOHANG) == (0, 0):
+                        live.append(q)
+                except ChildProcessError:
+                    pass
+            for q in live:
+                try:
+                    os.kill(q, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+            if live:
+                time.sleep(0.01)
 def exited(p):  # without reaping it
     return os.waitid(os.P_PID, p.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is not None
 def die(n):
     signal.signal(n, signal.SIG_DFL)
     os.kill(os.getpid(), n)
+# A signal is recorded; while the compiler runs (before the final
+# cleanup) it also interrupts the main thread's wait (`Cancel`), whose
+# cleanup then runs and the process dies of the signal. The handler
+# itself cleans nothing, so it never waits on a pass it interrupted.
+class Cancel(Exception):
+    pass
+armed, final = [], []
 def on_signal(n, _):
     cancelled.append(n)
-    # Within this thread's own cleanup pass (the handler runs in the main
-    # thread), that pass finishes and the main flow dies of the signal
-    # after it; a pass of the watchdog's is waited for (`cleaning`).
-    if procs and threading.get_ident() not in owner:  # else the launch below finishes, then kills and dies
-        killgrp()
-        die(n)
+    # Only inside the guarded wait below (`armed`, not yet `final`): before
+    # it the launch finishes and the check of `cancelled` raises; after it
+    # the main flow dies of the signal.
+    if armed and not final:
+        raise Cancel()
 for n in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
     signal.signal(n, on_signal)
 timed = threading.Event()
@@ -388,24 +393,34 @@ with open(err, "w") as e:
     # group may outlive it (a host gcc or assembler still running after a
     # crash), so it is killed after a normal exit too: no work overlaps
     # the next file.
+    stop = threading.Event()
+    cleaned = []
     try:
-        if cancelled:  # interrupted during the launch, before `procs` held the compiler
+        try:
+            armed.append(True)
+            if cancelled:  # interrupted during the launch, before the wait was guarded
+                raise Cancel()
+            # A watchdog that is stopped and joined before the reap, so it is
+            # never inspecting or signalling the group as the leader is reaped.
+            timer = threading.Thread(target=lambda: stop.wait(secs) or expire(), daemon=True)
+            timer.start()
+            # Its exit observed but not reaped: the group is killed while the
+            # leader's ID still holds it, then the leader is reaped.
+            os.waitid(os.P_PID, procs[0].pid, os.WEXITED | os.WNOWAIT)
+            ns = time.perf_counter_ns() - t
+            stop.set()
+            timer.join()
+        finally:
+            final.append(True)
+            stop.set()
             killgrp()
-            die(cancelled[0])
-        # A watchdog that is stopped and joined before the reap, so it is
-        # never inspecting or signalling the group as the leader is reaped.
-        stop = threading.Event()
-        timer = threading.Thread(target=lambda: stop.wait(secs) or expire(), daemon=True)
-        timer.start()
-        # Its exit observed but not reaped: the group is killed while the
-        # leader's ID still holds it, then the leader is reaped.
-        os.waitid(os.P_PID, procs[0].pid, os.WEXITED | os.WNOWAIT)
-        ns = time.perf_counter_ns() - t
-        stop.set()
-        timer.join()
-    finally:
-        killgrp()
-    # A signal taken during the main thread's own cleanup pass.
+            cleaned.append(True)
+    except Cancel:
+        # Taken as the finally clause began, before `final`: clean here.
+        if not cleaned:
+            final.append(True)
+            stop.set()
+            killgrp()
     if cancelled:
         die(cancelled[0])
     p = procs.pop()

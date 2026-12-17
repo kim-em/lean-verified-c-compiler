@@ -185,6 +185,7 @@ private def feOk (args : List String) : Bool :=
 #guard stringPragmaIn "x.c" "int a;\nint b;\n#pragma \"v\"\n" == some "x.c:3"
 #guard stringPragmaIn "x.c" "#pragma pack(1)\nint a;\n" == none
 #guard stringPragmaIn "x.c" "# 4 \"a\\nb.c\"\n#pragma 8\"x\n" == some "a\\nb.c:4"
+#guard stringPragmaIn "x.c" "# 55 \"gen: p.c\"\n#pragma \"x\n" == some "gen:\\x20p.c:55"
 
 -- The C99 dialects stay refused with C input, though the pinned frontend
 -- parses them (#147): the semantics is referenced to C17 (decision 70 open).

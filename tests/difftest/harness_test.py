@@ -71,6 +71,8 @@ def driver_cases():
          "lean-cc's own refusal (a reason line, then its summary) is a rejection"),
         ([f"lean-cc: {P}:2: {REM}", SUM], "out", "a refusal at a position with no column is a rejection"),
         ([f"lean-cc: {P}:1: {PRAG}", SUM], "out", "the refusal of a string-first pragma (a prefixed _Pragma operand) is a rejection"),
+        (["lean-cc: generated:\\x20parser.c:55: " + PRAG, SUM], "out",
+         "a string-first pragma refusal at a #line name with ': ' (shown escaped) is a rejection"),
         ([f"lean-cc: {P}: {OVER}", SUM], "out", "an overflow refusal located by the input's path is a rejection"),
         ([f"lean-cc: {P}: {OVER_SYS}", SUM], "out", "an overflow refusal with its position is a rejection"),
         ([f"lean-cc: {P}: {INCOMPLETE}", SUM], "out", "an incomplete overflow check is a rejection"),

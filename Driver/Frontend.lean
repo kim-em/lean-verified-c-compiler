@@ -247,8 +247,10 @@ def stringPragmaIn (file text : String) : Option String := Id.run do
     else
       if l.startsWith "#" && stringPragmaLine (l.take 256).toString then
         -- The name as one line (a `#line` name can hold a line break),
-        -- so that the refusal stays one diagnostic line.
-        let shown := (f.replace "\\" "\\\\").replace "\n" "\\n" |>.replace "\r" "\\r"
+        -- so that the refusal stays one diagnostic line, and without
+        -- ": " (as `\x20` after the colon), so that the place ends at the
+        -- first one (tests/difftest/harness.py fails closed on another).
+        let shown := (f.replace "\\" "\\\\").replace "\n" "\\n" |>.replace "\r" "\\r" |>.replace ": " ":\\x20"
         return some s!"{shown}:{n}"
       n := n + 1
   return none

@@ -963,11 +963,15 @@ sys.exit(subprocess.call(sys.argv[1:]))' env CDPATH=. bash scripts/codegen-basel
   # Interrupted like Ctrl-C (SIGINT to the run's process group) while a
   # compilation runs: the compiler, in a group of its own, is killed too.
   stub sleeper "echo \$\$ > '$cb/sleeper.pid'; exec sleep 60"
+  # And a compiler waiting on a descendant in a session of its own (the
+  # frontend's host gcc -E, #252): the descendant is killed too.
+  stub sleepsess "setsid bash -c 'echo \$\$ > \"\$0\"; exec sleep 60' '$cb/sleeper.pid'"
   # One file, so that the one compiler tracked is the only one started.
   mkdir -p "$cb/one/tests"; echo 'int main(void) { return 0; }' > "$cb/one/tests/a.c"
+  for k in sleeper sleepsess; do
   for mode in group script; do
     rm -f "$cb/sleeper.pid"
-    rc=0; python3 -I - "$root" "$cb/cc-sleeper" "$rel/codegen/one" "$cb/sleeper.pid" "$cb/int.tsv" "$mode" <<'PY' || rc=$?
+    rc=0; python3 -I - "$root" "$cb/cc-$k" "$rel/codegen/one" "$cb/sleeper.pid" "$cb/int.tsv" "$mode" <<'PY' || rc=$?
 import os, signal, subprocess, sys, time
 root, cc, corpus, pidf, out, mode = sys.argv[1:]
 # SIGINT reset to its default for bash: a suite started in the background
@@ -1015,8 +1019,9 @@ finally:
     if running(pid):
         os.kill(pid, signal.SIGKILL)
 PY
-    [ $rc -eq 0 ] && pass "codegen-baseline: an interrupted run ($mode) leaves no compiler running" \
-      || fail "codegen-baseline left a compiler running after an interrupt ($mode, rc=$rc)"
+    [ $rc -eq 0 ] && pass "codegen-baseline: an interrupted run ($k, $mode) leaves no compiler or own-session descendant running" \
+      || fail "codegen-baseline left a compiler or descendant running after an interrupt ($k, $mode, rc=$rc)"
+  done
   done
   # Interrupted while a program is being generated, by SIGTERM to the
   # run's group or to the script alone: the run stops at once, the
