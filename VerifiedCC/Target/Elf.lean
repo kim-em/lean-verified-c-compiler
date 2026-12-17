@@ -836,8 +836,11 @@ review: the ranges `DT_HASH`, `DT_GNU_HASH`, `DT_VERSYM`, `DT_VERNEED` and
 `DT_VERDEF` name, from the tag's address over its table, at least a
 byte, and the program-header table at `AT_PHDR`). A relocation writing
 there could change an entry the loader has yet to consume, so that its
-actual writes would not be `dynTargets`. -/
-def loaderMeta : List (Nat × Nat) :=
+actual writes would not be `dynTargets`. `PT_INTERP`'s range is
+`[p_vaddr, interpEnd g)`: to `p_vaddr + p_memsz` here (`loaderMeta`),
+to the end of the name the loader reads (`p_filesz`) for the TLS
+initialization image (`tlsErrors`). -/
+def loaderMetaWith (interpEnd : Segment → Nat) : List (Nat × Nat) :=
   -- The dynamic symbol table found once, not once per section.
   let dsym := f.dynsymSection
   let dynsymLink (s : Section) := (dsym.map (·.link == s.index)).getD false
@@ -845,7 +848,8 @@ def loaderMeta : List (Nat × Nat) :=
       ([SHT_DYNAMIC, SHT_HASH, SHT_GNU_HASH, SHT_DYNSYM, SHT_GNU_VERDEF, SHT_GNU_VERNEED, SHT_GNU_VERSYM].contains s.type ||
         s.type == SHT_RELA && f.dynRelocs.any (·.index == s.index) ||
         s.type == SHT_STRTAB && dynsymLink s)).map fun s => (s.addr, s.addr + s.size)) ++
-  ((f.segments.filter fun g => g.type == PT_DYNAMIC || g.type == PT_INTERP).map fun g => (g.vaddr, g.vaddr + g.memsz)) ++
+  ((f.segments.filter fun g => g.type == PT_DYNAMIC).map fun g => (g.vaddr, g.vaddr + g.memsz)) ++
+  ((f.segments.filter fun g => g.type == PT_INTERP).map fun g => (g.vaddr, interpEnd g)) ++
   ([(7, 8), (23, 2), (5, 10)].filterMap fun (t, sz) => do
     let a ← f.tag t
     let n ← f.tag sz
@@ -853,6 +857,9 @@ def loaderMeta : List (Nat × Nat) :=
   (lookupTags.filterMap fun (t, ty, _) => (f.tag t).map fun a =>
     (a, a + max 1 (((f.tagSection t ty).map (·.size)).getD 1))) ++
   (f.phdrAddr.map fun a => (a, a + 56 * f.header.phnum)).toList
+
+/-- The loader's metadata (`loaderMetaWith`), `PT_INTERP` to its `p_memsz`. -/
+def loaderMeta : List (Nat × Nat) := f.loaderMetaWith fun g => g.vaddr + g.memsz
 
 /-! ### Foreign thread-local storage
 
@@ -950,11 +957,8 @@ def tlsErrors : R Unit := do
           g.offset == l.offset + (lo - l.vaddr)) do
         throw (.badSegment g.index s!"PT_TLS: its initialization image [{hex lo}, {hex mid}) is not mapped from the file, readable, at p_vaddr by one loadable segment")
       -- The interpreter's name as the loader reads it, `p_filesz` bytes
-      -- (`dynamicErrors`), in place of `loaderMeta`'s `p_memsz` range.
-      let interpSegs := f.segments.filter (·.type == PT_INTERP)
-      let interpMem := interpSegs.map fun i => (i.vaddr, i.vaddr + i.memsz)
-      let interps := interpSegs.map fun i => (i.vaddr, i.vaddr + i.filesz)
-      let ranges := (f.loaderMeta.filter (!interpMem.contains ·)) ++ interps
+      -- (`dynamicErrors`), not `loaderMeta`'s `p_memsz` range.
+      let ranges := f.loaderMetaWith fun i => i.vaddr + i.filesz
       if ranges.any (fun (a, b) => a < b && lo < b && a < mid) then
         throw (.badSegment g.index s!"PT_TLS: its initialization image [{hex lo}, {hex mid}) meets the dynamic loader's metadata")
     for s in f.sections do
