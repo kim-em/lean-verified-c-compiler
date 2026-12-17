@@ -27,8 +27,9 @@ memory, with the empty trace. `chain_form` is the statement in the shape
 of lane G's field (units with their options, `srcOf .x86_64_linux units = srcL
 (units.map (·.2))`).
 
-The proof is in progress; this file states it as a `Prop`, so that the
-statement is fixed and checked against the composition.
+This file states it as a `Prop`, so that the statement is fixed and
+checked against the composition; `Lower.correct` (`Proof/Lower/Final.lean`)
+proves it.
 -/
 
 namespace VerifiedCC.Proof.Lower

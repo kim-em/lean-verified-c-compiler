@@ -1245,8 +1245,8 @@ the first slice, `Typed` and `Scoped`; `Main.sourceCheck_ok_iff`).
 A unit outside the source domain is rejected with every reason
 (`sourceRejections`). A unit without the typing and scoping facts the
 lowering and the pipeline rely on (`Frontend.Typed` and
-`Proof.Progress.Scoped`, which the frontend's `WellTyped` is to imply)
-is an internal error: the lowering's correctness is proved for `Typed`
+`Proof.Progress.Scoped`, which the frontend's `WellTyped` implies with
+`InSlice`: `Proof.WellTyped.typed_of` and `scoped_of_wt`) is an internal error: the lowering's correctness is proved for `Typed`
 units only, so that a successful lowering carries them.
 
 A caller must check the frontend's `WellTyped` judgement first

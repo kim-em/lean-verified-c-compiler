@@ -34,9 +34,12 @@ label), lays out the unit's data from its `DataItem`s, and builds both
   unit's global symbol definitions.
 
 Both come from one list of `EItem`s per section, so they cannot drift
-apart. The asm library's checker (`Program.check`) is then run, and its
-failure is emission's one error branch (`emit_check`, to prove: it never
-fails on an `Mx.Ok` unit).
+apart. The asm library's checker (`Program.check`) is then run, then
+emission's checks (`unitChecks`) and the distinctness of the symbol
+definitions; each failure is an internal error (see `emit`). None
+happens on an `Mx.Ok` unit with `NamesOk'` and `unitChecks`, given the
+checker's specification `CheckSpec` (`Proof.Emit.Emit.total'`;
+`CheckSpec` is `Proof.Emit.checkSpec`).
 
 Data: a defined object goes to `.rodata` if read-only and holding no
 address, else to `.bss` if every item is zero fill, else to `.data`, aligned to its alignment and
@@ -739,9 +742,11 @@ theorem emitUnit_models (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment
 end Models
 
 /-- Emit one unit. The error branches: the asm library's checker
-rejects the program (`emit_check`: never, on an `Mx.Ok` unit), the
-unit fails `unitChecks`, or a symbol definition is named twice (never
-when the checker accepts, `emitUnit_defNames`; `Object.Models` needs it). -/
+rejects the program, the unit fails `unitChecks`, or a symbol
+definition is named twice (never when the checker accepts,
+`emitUnit_defNames`; `Object.Models` needs it). None is taken on an
+`Mx.Ok` unit with `NamesOk'` and `unitChecks` (`Proof.Emit.Emit.total'`,
+from the checker's `CheckSpec`). -/
 def emit (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment) : Except CompileError Obj :=
   let e := emitUnit o u alloc
   if h : e.asm.check.isEmpty = true then

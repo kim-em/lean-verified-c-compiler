@@ -17,10 +17,11 @@ or has a step (`SInvAt.progress`).
 
 `progress_units` has the shape of lane G's `ProgressStatement`, for the
 linked program `srcOf .x86_64_linux units`, with the hypotheses `Typed` and `Scoped`
-of each unit in place of `InSlice`: neither `InSlice` nor `Typed`
-requires a variable to be used inside its scope, and `Typed` admits an
-integer conversion between pointer types, both of which are stuck (see
-`Frontend/Scoped.lean`).
+of each unit in place of `InSlice`: `InSlice` does not require a
+variable to be used inside its scope, and such a use is stuck
+(`ScopeTests.checkGap`; see `Frontend/Scoped.lean`). `Typed` now checks
+scoping itself (`Typed.stmtScoped`) and, with `InSlice`, implies
+`Scoped` (`WellTyped.scoped_of_typed`); both stay hypotheses here.
 
 Owner: lane A.
 -/

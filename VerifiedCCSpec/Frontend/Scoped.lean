@@ -9,14 +9,16 @@ import VerifiedCCSpec.Frontend.Typed
 
 `C.progress` (`VerifiedCC/Proof/Progress/Main.lean`) holds of the
 units in the first slice with the typing facts of `Typed` and these two
-more, decidable facts about the AST, which the frontend's elaboration
-guarantees but `Typed` (made for the lowering's totality) does not
-state:
+decidable facts about the AST, which the frontend's elaboration
+guarantees. `Typed` now states both too (its scoping check
+`Typed.stmtScoped`, and integer conversions of integer operands only),
+so `Scoped` follows from `Typed` and `InSlice`
+(`WellTyped.scoped_of_typed`, `VerifiedCC/Proof/WellTyped/Scoped.lean`);
+the points below give each fact's reason:
 
 * **Scoping.** Every local a function's code names (a variable, or the
   object an initialisation initialises) is a parameter, or an object of
-  a block that encloses the use. `Typed` only asks that it be one of the
-  function's objects (`Typed.Ctx.varTy`). The C semantics binds a
+  a block that encloses the use. The C semantics binds a
   block's objects when the block is entered (`Step.block`,
   `AllocLocals`), so a use of an object outside its block has no rule
   (`Red.localVar` needs the binding) and no undefined-behaviour rule
@@ -26,9 +28,9 @@ state:
   this.
 * **No integer conversion of a pointer.** An integer conversion kind
   (`intPromotion`, `usualArith`, `defaultArgPromotion`, `assign`,
-  `cast`) is applied to integer operands only. `Typed` also admits one
-  between two identical pointer types, which the lowering treats as a
-  no-op; but the C semantics has no rule for it (`Conv.int` is for
+  `cast`) is applied to integer operands only. An AST may have one
+  between two identical pointer types, which the lowering would treat
+  as a no-op; but the C semantics has no rule for it (`Conv.int` is for
   integers) and does not count it as undefined (`ConvInSlice` asks for
   integer types), so `int *p, *q; p = (conv assign q);` would be stuck.
   The frontend emits one only for a cast of a pointer to its own type
@@ -40,7 +42,7 @@ state:
   the identity cast (`Slice.checkConv`), so this never refuses a unit in
   the slice.
 
-The first is a gap between `Typed` and the frontend's output, not between
+The first is a gap between an AST and the frontend's output, not between
 the C semantics and C: a C program never has that form.
 
 Owner: lane A.

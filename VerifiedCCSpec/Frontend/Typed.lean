@@ -8,13 +8,14 @@ import VerifiedCCSpec.C.Step
 /-!
 # `Typed`: the typing facts the first slice's lowering uses
 
-`docs/design/COMPILER-ARCH.md`, *Lowering*, *Totality*: until the
-frontend's `WellTyped` judgement exists (lean-c-frontend milestones 5
-and 6), the totality of the lowering is proved from this decidable
+`docs/design/COMPILER-ARCH.md`, *Lowering*, *Totality*: the totality
+of the lowering (`Proof.Lower.total`) is proved from this decidable
 predicate on the AST, which states exactly the typing facts the lowering
-relies on; later `WellTyped p → Typed p` is proved, and `Typed`
-disappears from the premises. It is about the AST only, never about the
-lowering's result.
+relies on, and keeps it as a premise. Against the frontend's `WellTyped`
+judgement, `WellTyped Target.x86_64_linux p → InSlice p → Typed p` is
+proved (`Proof.WellTyped.typed_of`), and `Main.compile_total_wt` takes
+`WellTyped` and `InSlice` in place of `Typed`. It is about the AST only,
+never about the lowering's result.
 
 The facts, all at the slice's types (`Slice.Ty`: the integer types of
 `Slice.intKindOk` and pointers; `QualType.slice?`):
