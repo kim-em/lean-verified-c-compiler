@@ -1067,7 +1067,8 @@ Csmith seeds with zero disagreements.
    - varargs;
    - volatile;
    - the builtins, including the object-size builtins.
-5. **Driver for real builds:** the full driver flag set, and the
+5. **Driver for real builds:** the driver flag set that real builds
+   need (the flags Lake and `leanc` pass are milestone 14's), and the
    Autoconf, CMake and Meson projects. This milestone comes early, so that
    real builds exercise every later slice.
 6. **Code-model slices:** PIE, then PIC shared libraries.
@@ -1160,10 +1161,13 @@ frontend, report it to `lean-c-frontend` as an issue.
       header's elaborated declaration (`Contract.type`, by
       compatibility), with `EnvSpec` built from disjoint libraries. A
       library carries its own type table, since `Contract.type`'s
-      struct, union and enum indices refer to a unit, and building an
-      `EnvSpec` rebases each library's signatures into the linked
-      program's types. A test composes libraries whose type tables have
-      different indices.
+      struct, union and enum indices refer to a unit. The compatibility
+      check against the header uses the library's own type context.
+      Building an `EnvSpec` rebases into the linked program's types only
+      the contracts the program uses; an unused contract whose types the
+      program lacks is kept in the library's context. Tests compose
+      libraries whose type tables have different indices, and a library
+      with a type that no linked unit has.
       Exit: a glibc library (`malloc`, `calloc`, `free`, `memcpy`,
       `memset`, `strlen`, `puts`, `exit`) checked against the pinned
       headers, and `SafeStatement` applied to a hello world under it.
@@ -1181,29 +1185,41 @@ frontend, report it to `lean-c-frontend` as an issue.
       is for an environment `E` and a relation on arguments, result and
       shared memory before and after. `ImageGuarantee` is what this
       means for the loaded image. It covers every call to `sym` reached
-      from a matching startup (`ImageStart`), where the call's entry
+      from a matching startup (`ImageStart`) through a prefix with no
+      contract violation by the environment, where the call's entry
       state is related to the source call's by the boundary relation
       (AbiMatch). Its premise is the one `compile_safe` needs: every
       source execution from every matching start is free of undefined
-      behaviour. When `E`'s top-level contract admits calls only to
-      symbols with a `CImplements` proof, `toImage` derives that premise
-      from those proofs. For such a call, under the same
+      behaviour. That has two parts:
+      - startup: `StartupOK` for every matching startup, since a static
+        initialiser with undefined behaviour makes startup itself go
+        wrong before any call. It is proved on its own, for example by
+        evaluation on the units' initialisers;
+      - calls: when `E`'s top-level contract admits calls only to
+        symbols with a `CImplements` proof, `toImage` derives the
+        premise for calls from those proofs. For such a call, under the same
       environment-progress premise, the image does one of four things:
       - returns as specified;
       - ends the process as the specification permits;
       - ends in a witnessed stack-exhaustion fault (*Finite stack*; a
         stack-bound certificate discharges it);
-      - ends in a contract violation by the environment during the
-        call (`envBad`), after which nothing is promised.
+      - meets a contract violation by the environment during the call
+        (`envBad`). That ends the guarantee, not necessarily the
+        execution: nothing more is promised about it.
 
       In `Main`: `CImplements.toImage`, proved from
-      `compile_safe` and `compile_refines`, so a user's proof about C
-      needs neither the frontend's elaboration nor the C semantics to be
-      trusted. In a new library `VerifiedCCLogic`, importing
+      `compile_safe` and `compile_refines`. A user's proof about the
+      frozen AST then holds of the image without trusting the frontend's
+      elaboration or the compiler. The C semantics stays trusted as the
+      meaning of the AST, and a claim about the C source text still needs
+      the source-to-AST correspondence, that is, the frontend (*Trusted
+      base*). In a new library `VerifiedCCLogic`, importing
       `VerifiedCCSpec` only: function specifications for internal
       functions, reused across units when the body and its resolved
-      bindings (the functions and objects it refers to, with their
-      types) are equal, or proved over those bindings as parameters;
+      dependencies are equal: the functions and objects it refers to,
+      with their types, and the composite types and layouts its type
+      references resolve to in the unit. Otherwise the proof is over
+      those dependencies as parameters;
       and `c_exec`, a
       symbolic executor with loop invariants. Exit: `toImage` with the
       standard axioms only and the independent-kernel check; with
@@ -1235,28 +1251,25 @@ frontend, report it to `lean-c-frontend` as an issue.
         upgrading it, rebuilds the object;
       - objects that link under `lld` with the toolchain's sysroot, and
         a standalone image check of an image linked by another driver,
-        against unit records. The documented link profile is Lake's
-        default link with `-Wl,-z,now` added, since the PIE check refuses
-        lazy binding. Source unit records, like frozen-AST ones, record
-        the effective code-generation settings, which replay uses.
-        Under `--gc-sections` the check accounts for every recorded
-        section as retained or discarded:
-        - every section that holds an entry of the theorem's interface
-          (`Open.ifaceOf`, which includes eligible internal functions)
-          must be retained, and a retained section may not refer to a
-          discarded one;
-        - default visibility is not a garbage-collection root in a PIE,
-          so the documented profile keeps those entries explicitly (for
-          example with `--export-dynamic-symbol` for each), and a test
-          checks that they survive;
-        - the checked discard then gives the linking premise of the
-          theorem (`LinkedFrom`) over the retained sections.
+        against unit records. The checked link profile is Lake's default
+        link with two changes:
+        - `-Wl,-z,now` is added, since the PIE check refuses lazy
+          binding;
+        - section garbage collection is turned off
+          (`-Wl,--no-gc-sections`), because the theorem's linking premise
+          (`LinkedFrom`) places every section of the compiler's output,
+          and there is no discard-aware link model. A discard-aware
+          model, with its refinement proof, is later work.
 
-        Records in the output can be dropped, so the check takes the
-        link's input inventory from the lakefile pattern, independently
-        of the output's notes, and requires a record for every input
-        that `lean-cc` compiled, as the driver-managed link does with its
-        link map. The default link of a Lake executable
+        Source unit records, like frozen-AST ones, record the effective
+        code-generation settings, which replay uses. Records in the
+        output can be dropped, and `lld` chooses which archive members
+        an `extern_lib` contributes. So the wrapper takes the link's
+        actual input inventory, archive members included, from the link
+        map (`-Wl,-Map`), independently of the output's notes, and
+        requires a record for every selected input that `lean-cc`
+        compiled, as the driver-managed link does. The default link of a
+        Lake executable
         includes the runtime's `PT_TLS` segment, so this needs the PIE
         reader to accept TLS from foreign code (milestone 9's TLS);
       - symbol visibility: `-fvisibility=hidden` and
@@ -1265,7 +1278,12 @@ frontend, report it to `lean-c-frontend` as an issue.
         preemptible. The source side changes too: `C.Linked.WF`, which
         refuses visibility attributes today, accepts them, with the same
         rules for interposition and for which symbols the environment
-        can reach, so that annotated files stay under the theorem;
+        can reach, so that annotated files stay under the theorem. Each
+        unit's effective default visibility (from `-fvisibility=`) and
+        its attribute overrides are inputs of both the source model
+        (`srcOf` and source startup's shared symbols) and the target's
+        interface rules, so the two sides agree about an unannotated
+        definition compiled with `-fvisibility=hidden`;
       - shared objects (`-shared` with PIC), with dynamic symbol
         resolution in the link model;
       - unwind information: `.eh_frame` for every function, with and
@@ -1292,8 +1310,12 @@ frontend, report it to `lean-c-frontend` as an issue.
       links through a checking wrapper. The wrapper runs the standalone
       check on the executable or shared library before Lake sees the
       artifact, so a mismatch fails the link and nothing loads the
-      library (Testing item 6). A test plants a mismatch and checks
-      that the library is never loaded.
+      library (Testing item 6). Lake can also restore an artifact from
+      its cache without linking. So the artifact's trace includes the
+      checker, the wrapper and the verification inputs, and a restored
+      artifact is checked again before Lake can load it. A test plants
+      a mismatch, on a fresh link and on a cache hit, and checks that
+      the library is never loaded.
     - **Lean's emitted C** (EmitC output, ordinary C against `lean.h`) is
       a tracker target from the start of the milestone. Exit: the
       emitted C of a pinned small Lean package compiles with `lean-cc`
