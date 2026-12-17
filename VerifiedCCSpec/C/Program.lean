@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCCSpec.C.Value
 import VerifiedCCSpec.C.Strings
+import VerifiedCCSpec.C.Volatile
 import VerifiedCCSpec.C.Profile
 
 /-!
@@ -542,22 +543,29 @@ exposure and sharing (which `InitMem` constrains):
   the environment chose (`EnvBytes`, constrained by `InitMem`), of
   positive size (C17 6.2.6.1p2, 6.7.6.2p1: an object has nonzero size).
 
-Writability comes from the declared type (`objKind`). -/
+Writability comes from the declared type (`objKind`), and so do the
+bytes of its volatile-qualified subobjects (`Block.volatile`,
+`volRanges`): of the definition's type, or for an object no unit
+defines, of every declaration's (compatible declarations have the same
+qualifiers, C17 6.2.7p2, 6.7.3p10); a function has none. -/
 inductive InitBlock (L : Linked) (s : Sym) : Block → Prop
   | fnUnit {u f body blk} : L.funDefs s = [(u, f, body)] → blk.kind = .function (some u) s.name →
-      blk.owner = .unit → blk.size = 1 → blk.align = 1 → InitBlock L s blk
+      blk.owner = .unit → blk.size = 1 → blk.align = 1 → blk.volatile = [] → InitBlock L s blk
   | fnEnv {blk} : L.funDecls s ≠ [] → L.funDefs s = [] → blk.kind = .function none s.name →
-      blk.owner = .env → blk.size = 1 → blk.align = 1 → InitBlock L s blk
+      blk.owner = .env → blk.size = 1 → blk.align = 1 → blk.volatile = [] → InitBlock L s blk
   | objUnit {u g n bs blk} : L.objDefs s = [(u, g)] → objSize L.target (L.comps u) g.type.ty = some n →
       initBytes L u g n = some bs → blk.size = n → blk.align = g.align →
       blk.kind = objKind g.type → blk.owner = .unit →
-      (∀ i, blk.contents i = bs.getD i .undef) → InitBlock L s blk
+      (∀ i, blk.contents i = bs.getD i .undef) → blk.volatile = volRanges L.target (L.comps u) n g.type →
+      InitBlock L s blk
   | objEnv {u g blk} : (u, g) ∈ L.objDecls s → L.objDefs s = [] →
       (∀ d ∈ L.objDecls s, ∀ n, objSize L.target (L.comps d.1) d.2.type.ty = some n → blk.size = n) →
       (∀ d ∈ L.objDecls s, ∀ e n, d.2.type.ty = .array e .incomplete → scalarSize L.target e.ty = some n →
         0 < blk.size ∧ blk.size % n = 0) →
       blk.align = g.align → (∀ d ∈ L.objDecls s, d.2.align ∣ blk.align) →
-      blk.kind = objKind g.type → blk.owner = .env → 0 < blk.size → InitBlock L s blk
+      blk.kind = objKind g.type → blk.owner = .env → 0 < blk.size →
+      blk.volatile = (L.objDecls s).flatMap (fun d => volRanges L.target (L.comps d.1) blk.size d.2.type) →
+      InitBlock L s blk
 
 /-- The blocks the environment can reach before any code runs: the
 symbols with external linkage (exported by the units or owned by the
@@ -575,9 +583,18 @@ the units names (the private static object of a foreign component, say),
 reachable at startup through the external objects (as a pointer `int *p`
 the environment defines to point to it): a live object the environment
 owns, born at time 0, of positive size (C17 6.2.6.1p2: an object is one
-or more bytes), holding integer bytes it chose. -/
+or more bytes), holding integer bytes it chose, and with no volatile bytes:
+the semantics records an object's volatile bytes only from a type of a
+linked symbol, and this block has none. So one the foreign code defines
+`volatile`, or one a unit only declares (a declaration of `volatile int v`
+with external linkage that is no definition: not the file-scope `volatile
+int v;`, a tentative definition, C17 6.9.2p2) but reaches only through a
+pointer foreign code passes, so that it has no symbol in
+the link, is not told apart (docs/C-SEMANTICS.md, *Volatile
+accesses*). -/
 def EnvStatic (blk : Block) : Prop :=
-  blk.isObject = true ∧ blk.owner = .env ∧ blk.alive = true ∧ blk.born = 0 ∧ blk.died = none ∧ 0 < blk.size
+  blk.isObject = true ∧ blk.owner = .env ∧ blk.alive = true ∧ blk.born = 0 ∧ blk.died = none ∧ 0 < blk.size ∧
+    blk.volatile = []
 
 /-- The startup bytes of an object of the environment (an external
 object, or its own static storage, `EnvStatic`): each an integer it

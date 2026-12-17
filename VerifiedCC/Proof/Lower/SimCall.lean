@@ -152,7 +152,8 @@ theorem lc_of_c (hS : Setting ps us) {a : C.Act} {a' : Lc.Act} {K stk' m₁ m' d
     have hsg := call_sig htf hf hpi hal hft hsig hcomp hargs (by
       simp only [Typed.funTypeOk, Bool.and_eq_true] at hft; simp [hft.1.1.2])
     have hids := entryIds_call habi hfits hok.entry.params hargs (slice_params htf) hpi (params_not_bool htf)
-    obtain ⟨σ', hbl⟩ := bindParams_c (σ := fun _ => none) hbind hok.entry.params hids
+    have hcs : (srcL ps).comps (C.Act.start u d body).unit = P.composites := by simp [C.Linked.comps, C.Act.start, hP]
+    obtain ⟨σ', hbl⟩ := bindParams_c (σ := fun _ => none) hbind (by rw [hcs]; exact hok.entry.params) hids
     have hbl' := hbl.ext m'.extDefs
     rw [hm₁] at hbl'
     exact ⟨_, _, .internal hcv hev ⟨p, blk, rfl, by rw [← hm₁]; exact hn, by rw [← hm₁.blocks]; exact hb, hal', hk⟩

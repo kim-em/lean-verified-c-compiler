@@ -120,9 +120,16 @@ theorem emitSim_extRet {E : ECtx} (hV : AlValid E) (hN : SlotsNodup E) (hEA : En
   | @pending c ret is t stk' _ l k _ _ _ w hok hcs hra hsp' hw hh hr =>
   have hsp2 : sp = sv.rsp.toNat + 8 := by rw [hsp]; rfl
   subst hsp2
+  subst hw
+  have hfits : Mx.resultFits ret (Open.retVal ((ret.map (·.1.n)).map .int) d') = true := by
+    cases ret with
+    | none => simp [Open.retVal, Open.abiOf, Mx.resultFits]
+    | some p =>
+      obtain ⟨w0, r⟩ := p
+      rw [Open.retVal_int]; simp [Open.abiOf, Mx.resultFits]
   obtain ⟨hheap, hgood | hbad⟩ := envMirror hEA (fun y hy => (hwf y hy).1) (fun y hy => (hwf y hy).2) hMA henv
   case inr =>
-    exact ⟨.envWrong, plus_one (L := E.src) (l := some _) (Mx.Step.envBad ⟨c, ret, is, t, stk', rfl, .inl hbad⟩),
+    exact ⟨.envWrong, plus_one (L := E.src) (l := some _) (Mx.Step.envBad ⟨c, ret, is, t, stk', rfl, hfits, hbad⟩),
       trivial⟩
   obtain ⟨m', hresp, hkeep, hMA', -⟩ := hgood
   have hin := hok.frameIn
@@ -130,18 +137,13 @@ theorem emitSim_extRet {E : ECtx} (hV : AlValid E) (hN : SlotsNodup E) (hEA : En
   have hclt : c.sp < 2 ^ 64 := by
     have := sp_le_ra hok; have := hok.size8; have := hin.2.2.1; have := hin.2.2.2; omega
   -- the result
-  have hfits : Mx.resultFits ret (Open.retVal (w.map .int) d') = true := by
-    cases ret with
-    | none => cases w <;> simp [Open.retVal, Open.abiOf, Mx.resultFits]
-    | some p =>
-      obtain ⟨w0, r⟩ := p
-      rw [Open.retVal_int, hw _ rfl]; simp [Open.abiOf, Mx.resultFits]
-  have hres : Mx.ResultIn c.regs (retRegs c.regs (d'.regs.get64 .rax) ret) ret (Open.retVal (w.map .int) d') := by
-    cases ret with
+  have hres : Mx.ResultIn c.regs (retRegs c.regs (d'.regs.get64 .rax) (Mx.Instr.retReg ret)) ret
+      (Open.retVal ((ret.map (·.1.n)).map .int) d') := by
+    match ret with
     | none => rfl
-    | some p =>
-      obtain ⟨w0, r⟩ := p
-      rw [Open.retVal_int, hw _ rfl]
+    | some (_, none) => rfl
+    | some (w0, some r) =>
+      rw [Open.retVal_int]
       refine ⟨Val.zext w0 (d'.regs.get64 .rax), rfl, fun x hx => ?_⟩
       simp only [Option.map_some, Open.abiOf, Option.some.injEq, C.AbiVal.mk.injEq, heq_eq_eq,
         true_and] at hx
@@ -169,13 +171,13 @@ theorem emitSim_extRet {E : ECtx} (hV : AlValid E) (hN : SlotsNodup E) (hEA : En
     rw [hrsp, UInt64.toBitVec_add, BitVec.toNat_add]
     show (sv.rsp.toNat + 8) % 2 ^ 64 = c.sp
     rw [hsp', Nat.mod_eq_of_lt hclt]
-  · intro w0 r hret; subst hret; simp [retRegs, Mx.Regs.set]
+  · intro w0 r hret; rw [hret]; simp [retRegs, Mx.Regs.set]
   · intro v' hv' hne
-    have hrv : retRegs c.regs (d'.regs.get64 .rax) ret v' = c.regs v' := by
-      cases ret with
+    have hrv : retRegs c.regs (d'.regs.get64 .rax) (Mx.Instr.retReg ret) v' = c.regs v' := by
+      cases hq : Mx.Instr.retReg ret with
       | none => rfl
-      | some p => obtain ⟨w0, r⟩ := p; simp [retRegs, Mx.Regs.set, (hne (w0, r) rfl).symm]
-    show HomeIn (fctx E c) _ _ c.sp v' (retRegs c.regs (d'.regs.get64 .rax) ret v')
+      | some p => obtain ⟨w0, r⟩ := p; simp [retRegs, Mx.Regs.set, (hne (w0, r) (by rw [hq]; rfl)).symm]
+    show HomeIn (fctx E c) _ _ c.sp v' (retRegs c.regs (d'.regs.get64 .rax) (Mx.Instr.retReg ret) v')
     rw [hrv, hd1]
     exact actHomes_congrR hV hok (fun y hy => hkeep y (by simp [Mx.stkReserved, hy])) hregs hh v' hv'
   · apply Rest.withRegsHeap

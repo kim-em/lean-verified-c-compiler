@@ -158,10 +158,10 @@ def ChkSpec.baseArgs {α : Type} (k : ChkSpec) (args : List α) : List α :=
 /-- The value of an ABI argument of class INTEGER, as a natural number.
 The arguments it is used for (`os`, `flag` and the lengths) have integer
 types in the checking functions' prototypes, so they are never of class
-SSE or aggregates; those give 0. -/
+SSE or aggregates, and the units pass them, so never `unread`; those give 0. -/
 def abiNat : AbiVal → Nat
   | .mk _ v => v.toNat
-  | .sse .. | .agg _ => 0
+  | .sse .. | .agg _ | .unread .. => 0
 
 /-- `(size_t)-1`, the unknown object size: `2 ^ 64 - 1` on x86-64. -/
 def sizeUnknown : Nat := 2 ^ 64 - 1

@@ -366,7 +366,7 @@ structure ExtIntercepted (E : ECtx) : Prop where
   indirect : ∀ u g args ret (x : BitVec 64) sym, CallIn E u (.callInd g args ret) →
     Mx.symAt E.P E.FL x.toNat = some sym → Mx.findDef E.P sym = none → sym.unit = none →
     Mx.declFits E.P sym.name args ret = true →
-    ∃ r, E.I.ext sym.name = some ⟨args.map (fun a => .int a.w.n), r.map .int⟩ ∧ (∀ p ∈ ret, r = some p.1.n) ∧
+    ∃ r, E.I.ext sym.name = some ⟨args.map (fun a => .int a.w.n), r.map .int⟩ ∧ r = ret.map (·.1.n) ∧
       args.length ≤ 6 ∧ E.I.base.addr sym.name = some (Int64.ofBitVec x)
   /-- No two foreign functions share an address (`Open.Boundary.extInj`). -/
   extInj : ∀ g g' sig sig' pc, E.I.ext g = some sig → E.I.ext g' = some sig' →
@@ -480,7 +480,7 @@ continuation's address) at a call of an internal function, at its entry
 `T`. -/
 theorem entry_match {E : ECtx} (hC : CallPlaced E) (hN : SlotsNodup E) (hV : AlValid E) {d : MachineData}
     {ctl : List Open.Ctl} {h : Open.Heap} {a : Mx.Act} {stk : List Mx.Frame} {m : Mx.FMem}
-    {l : IR.Label} {k : Nat} {ret : Option (Bits × Mx.VReg)} {is : List Mx.Instr} {t : Mx.Term}
+    {l : IR.Label} {k : Nat} {ret : Option (Bits × Option Mx.VReg)} {is : List Mx.Instr} {t : Mx.Term}
     {u : Nat} {un : Mx.Unit} {fn : Mx.Func} {fr : Bridge.FrameLayout} {b' : Mx.Block} {args : List Mx.Arg}
     {RA : BitVec 64} {T : Int64}
     (hshape : MemShape E.I d.dmem) (hdf : d.df = false) (hhp : a.heap = h)
@@ -605,14 +605,14 @@ theorem savedView_of (r : Reg64s) : ∀ R ∈ allocatable, savedView (Saved.of r
 call of a foreign function, the environment has control. -/
 theorem pend_match {E : ECtx} (hV : AlValid E) {d : MachineData}
     {ctl : List Open.Ctl} {h : Open.Heap} {a : Mx.Act} {stk : List Mx.Frame} {m : Mx.FMem}
-    {l : IR.Label} {k : Nat} {ret : Option (Bits × Mx.VReg)} {is : List Mx.Instr} {t : Mx.Term}
+    {l : IR.Label} {k : Nat} {ret : Option (Bits × Option Mx.VReg)} {is : List Mx.Instr} {t : Mx.Term}
     {g : _root_.Label} {RA : BitVec 64} {T : Int64}
     (hshape : MemShape E.I d.dmem) (hhp : a.heap = h)
     (hMA : MemAgree E h (fun x => a.reserved x || Mx.stkReserved stk x) d.dmem m)
     (hsp : (d.regs.get64 .rsp).toNat = a.sp) (hlo : E.I.base.stackLo + 8 ≤ a.sp)
     (hhomes : ActHomes E a d.regs.get64 d.dmem) (hrest : Rest E d.dmem a (callerView E a d.regs.get64 d.dmem) stk ctl)
     (hcs : CallSite a l k ret is t) (hRA : RA = contAddr E a l k) {w : Option Nat}
-    (hw : ∀ p ∈ ret, w = some p.1.n) :
+    (hw : w = ret.map (·.1.n)) :
     Match E (.wait ⟨pushed d RA, T⟩ (.ext g (Saved.of (pushed d RA).regs) RA (w.map .int) :: ctl) h)
       (.wait (.pending a ret is t :: stk) m a.sp a.heap) := by
   have hok := hrest.frameOK
@@ -819,7 +819,7 @@ theorem frameBase_mod16 (sp : Nat) : Bridge.Flat.frameBase sp % 16 = 0 := Nat.mu
 /-- **A direct call at its `call` instruction** (the arguments moved). -/
 theorem ev_call_direct {E : ECtx} (hP : Placed E) (hC : CallPlaced E) (hX : ExtIntercepted E) (hRX : RetNotExt E)
     (hN : SlotsNodup E) (hGB : GuardBig E) {t : MachineState} {ctl : List Open.Ctl} {h : Open.Heap}
-    {a : Mx.Act} {f : SymRef} {args : List Mx.Arg} {ret : Option (Bits × Mx.VReg)} {is : List Mx.Instr}
+    {a : Mx.Act} {f : SymRef} {args : List Mx.Arg} {ret : Option (Bits × Option Mx.VReg)} {is : List Mx.Instr}
     {term : Mx.Term} {stk : List Mx.Frame} {m : Mx.FMem} {l : IR.Label} {k jc : Nat}
     (hk : OInstrAt E.I ctl jc (.regular .W64 .W64 (.call (relTo (symLabel (E.opts a.unit) f)) false) false))
     (hc : E.I.base.exe.program[jc]? = some ⟨callRel (symLabel (E.opts a.unit) f), dirSize (callRel (symLabel (E.opts a.unit) f))⟩)
@@ -882,7 +882,7 @@ theorem ev_call_direct {E : ECtx} (hP : Placed E) (hC : CallPlaced E) (hX : ExtI
         rw [Option.map_map]; rfl
       show Match E (.wait _ (.ext _ _ RA (ret.map (fun p => Open.AbiSlot.int p.1.n)) :: ctl) h) _
       rw [hret]
-      exact pend_match hP.valid hst.shape hhp hst.agree hst.rsp hlo hst.homes hst.rest hcs hRA fun p hp => by rw [Option.mem_def.mp hp]; rfl
+      exact pend_match hP.valid hst.shape hhp hst.agree hst.rsp hlo hst.homes hst.rest hcs hRA rfl
   · -- internal
     have hargs := hfit u fn hfd
     obtain ⟨un, hu, hfn, hlab⟩ := hC.direct _ _ _ _ hfd
@@ -959,7 +959,7 @@ theorem drop_succ_of {α : Type _} {xs : List α} {k : Nat} {x : α} {rest : Lis
 theorem simAt_call_body {E : ECtx} (hP : Placed E) (hC : CallPlaced E) (hX : ExtIntercepted E)
     (hRX : RetNotExt E) (hN : SlotsNodup E) (hGB : GuardBig E)
     {s : MachineState} {ctl : List Open.Ctl} {h : Open.Heap} {a : Mx.Act} {f : SymRef} {args : List Mx.Arg}
-    {ret : Option (Bits × Mx.VReg)} {is : List Mx.Instr} {term : Mx.Term} {stk : List Mx.Frame} {m : Mx.FMem}
+    {ret : Option (Bits × Option Mx.VReg)} {is : List Mx.Instr} {term : Mx.Term} {stk : List Mx.Frame} {m : Mx.FMem}
     {l : IR.Label} {b : Mx.Block} {k : Nat}
     (hi : OInv E.I (.run s ctl h)) (hhp : a.heap = h) (hdf : s.data.df = false)
     (hMA : MemAgree E h (fun x => a.reserved x || Mx.stkReserved stk x) s.data.dmem m)
@@ -987,7 +987,7 @@ theorem simAt_call_body {E : ECtx} (hP : Placed E) (hC : CallPlaced E) (hX : Ext
   have hco : c.o = E.opts a.unit := by rw [← hcdef]; rfl
   have hsplit : sized ((b.body.drop k).flatMap c.instr ++ (c.term (2 * (blocksBefore l a.fn.blocks).length) b.term).1 ++ post) =
       sized (argMoves (fctx E a) args) ++ ⟨callRel (symLabel (E.opts a.unit) f), dirSize (callRel (symLabel (E.opts a.unit) f))⟩ ::
-        sized (callRet c.toFCtx ret ++ is.flatMap c.instr ++ (c.term (2 * (blocksBefore l a.fn.blocks).length) b.term).1 ++ post) := by
+        sized (callRet c.toFCtx (Mx.Instr.retReg ret) ++ is.flatMap c.instr ++ (c.term (2 * (blocksBefore l a.fn.blocks).length) b.term).1 ++ post) := by
     rw [hcode, List.flatMap_cons, instr_call]
     simp only [callPre, hcfr, hco, sized_append, List.append_assoc]
     rfl
@@ -1011,7 +1011,7 @@ theorem simAt_call_body {E : ECtx} (hP : Placed E) (hC : CallPlaced E) (hX : Ext
 the target in `r10`). -/
 theorem ev_call_indirect {E : ECtx} (hP : Placed E) (hC : CallPlaced E) (hX : ExtIntercepted E) (hRX : RetNotExt E)
     (hN : SlotsNodup E) (hGB : GuardBig E) {t : MachineState} {ctl : List Open.Ctl} {h : Open.Heap}
-    {a : Mx.Act} {g : Mx.VReg} {args : List Mx.Arg} {ret : Option (Bits × Mx.VReg)} {is : List Mx.Instr}
+    {a : Mx.Act} {g : Mx.VReg} {args : List Mx.Arg} {ret : Option (Bits × Option Mx.VReg)} {is : List Mx.Instr}
     {term : Mx.Term} {stk : List Mx.Frame} {m : Mx.FMem} {l : IR.Label} {k jc : Nat}
     (hk : OInstrAt E.I ctl jc (.regular .W64 .W64 (.call (.reg (r64 .r10)) false) false))
     (hc : E.I.base.exe.program[jc]? = some ⟨callReg .r10, dirSize (callReg .r10)⟩)
@@ -1085,7 +1085,7 @@ theorem ev_call_indirect {E : ECtx} (hP : Placed E) (hC : CallPlaced E) (hX : Ex
 theorem simAt_callInd_body {E : ECtx} (hP : Placed E) (hC : CallPlaced E) (hX : ExtIntercepted E)
     (hRX : RetNotExt E) (hN : SlotsNodup E) (hGB : GuardBig E)
     {s : MachineState} {ctl : List Open.Ctl} {h : Open.Heap} {a : Mx.Act} {g : Mx.VReg} {args : List Mx.Arg}
-    {ret : Option (Bits × Mx.VReg)} {is : List Mx.Instr} {term : Mx.Term} {stk : List Mx.Frame} {m : Mx.FMem}
+    {ret : Option (Bits × Option Mx.VReg)} {is : List Mx.Instr} {term : Mx.Term} {stk : List Mx.Frame} {m : Mx.FMem}
     {l : IR.Label} {b : Mx.Block} {k : Nat}
     (hi : OInv E.I (.run s ctl h)) (hhp : a.heap = h) (hdf : s.data.df = false)
     (hMA : MemAgree E h (fun x => a.reserved x || Mx.stkReserved stk x) s.data.dmem m)
@@ -1122,7 +1122,7 @@ theorem simAt_callInd_body {E : ECtx} (hP : Placed E) (hC : CallPlaced E) (hX : 
   have hcfr : c.toFCtx = fctx E a := by rw [← hcdef]; rfl
   have hsplit : sized ((b.body.drop k).flatMap c.instr ++ (c.term (2 * (blocksBefore l a.fn.blocks).length) b.term).1 ++ post) =
       sized (argMoves (fctx E a) args ++ (fctx E a).ldV .r10 g) ++ ⟨callReg .r10, dirSize (callReg .r10)⟩ ::
-        sized (callRet c.toFCtx ret ++ is.flatMap c.instr ++ (c.term (2 * (blocksBefore l a.fn.blocks).length) b.term).1 ++ post) := by
+        sized (callRet c.toFCtx (Mx.Instr.retReg ret) ++ is.flatMap c.instr ++ (c.term (2 * (blocksBefore l a.fn.blocks).length) b.term).1 ++ post) := by
     rw [hcode, List.flatMap_cons, instr_callInd]
     simp only [callPre, hcfr, sized_append, List.append_assoc]
     rfl

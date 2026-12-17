@@ -108,7 +108,9 @@ def incAlloc : List (IR.Label × Mx.Block) :=
 #guard regCount SelectTests.incMx = 4 && regCount (Regalloc.func SelectTests.incMx) = 1
 
 #guard (Regalloc.unit (select SelectTests.allU)).check
-#guard ((select SelectTests.allU).funcs.map fun f => (regCount f, regCount (Regalloc.func f))) == [(38, 6), (4, 1)]
+-- 36 registers: the optional `ptrAddImm` rule (`Rules.opt`) tiles `allB`'s
+-- `ptrAdd` by a constant as one `add`, with no scratch register (the baseline: two).
+#guard ((select SelectTests.allU).funcs.map fun f => (regCount f, regCount (Regalloc.func f))) == [(36, 6), (4, 1)]
 
 /-! ## Dominance order -/
 
