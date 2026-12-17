@@ -456,10 +456,12 @@ try:
     rows_by_name_ = {p_["name"]: p_ for p_ in progs}
     for name_, (src_, wit_) in DEMOS.items():
         r_ = rows_by_name_.get(name_, {})
-        check(f"demos: {name_} is a linked, run classic of {src_} alone",
+        check(f"demos: {name_} is a linked, run classic of {src_} alone, witness {wit_}",
               r_ == dict(name=name_, title=r_.get("title"), kind="classic", record="repo",
-                         root="scripts/tracker/classics", srcs=[src_], link=True, run=True)
+                         root="scripts/tracker/classics", srcs=[src_], link=True, run=True, witness=wit_)
               and isinstance(r_.get("title"), str))
+    check("demos: every row with a witness is one of the demos",
+          sorted(n_ for n_, p_ in rows_by_name_.items() if "witness" in p_) == sorted(DEMOS))
     for name_, (src_, wit_) in DEMOS.items():
         with open(os.path.join(demo_dir_, src_), encoding="utf-8") as f:
             head_ = f.read().split("*/", 1)[0]
@@ -482,8 +484,8 @@ try:
         VOIDP_ = r"\bvoid\b(?=(?:\s|\bconst\b|\bvolatile\b|\brestrict\b)*\*)|\btypedef\s+void\b"
         # What each unblocker's construct looks like in a demo, and the six
         # demos' constructs that the others stay clear of. A limited textual
-        # convention, not the intake's classification, which the index
-        # shows.
+        # convention, not the intake's classification, which generate.py
+        # checks (off_target).
         uses_ = {"varargs-calls": r"\bprintf\s*\(", "strings": r"[(,]\s*" + LIT_,
                  "string-init": r"\[\s*\]\s*=\s*" + LIT_, "void-ptr": r"^(?=(?s:.)*\bmalloc\s*\()(?=(?s:.)*\bfree\s*\()",
                  "floats": r"\bdouble\b",
@@ -730,6 +732,52 @@ try:
           wstc_["vla"]["programs"] == {"w-cap"} and wstc_["vla"]["only"] == set() and "vla" in gen.unwitnessed(wstc_)
           and wstc_["strings"]["only"] == {"w-full"}
           and gen.truncated(dict(diagnostics=[dict(repeats=3)], diagnostics_total=3)) is False)
+    # The only-blocker demos' witness (programs.toml): a demo is off target
+    # unless lean-cc compiles it or refuses it for its witness alone.
+    def demo_(name, witness, *codes, status="refused", **kw):
+        d_ = dict(refused_(name, *codes), witness=witness, **kw)
+        d_["results"]["lean-cc"]["-O1"]["status"] = status
+        return d_
+    dres_ = dict(results, programs=[
+        demo_("d-on", "strings", "slice.string"),
+        demo_("d-ok", "varargs-calls", status="ok"),
+        demo_("d-off", "strings", "slice.string", "slice.function"),
+        demo_("d-cap", "vla", "slice.vla", diagnostics_total=2),
+        demo_("d-err", "strings", "slice.string", status="error"),
+        refused_("plain", "slice.function", "slice.vla")])
+    dpp_, _, _ = gen.analyse(dres_, wubs_, wrules_)
+    check("off_target: a demo refused for its witness alone, or compiled, is on target; one refused for more, "
+          "with capped diagnostics, or failing is off target, with what is observed",
+          gen.off_target(dres_, dpp_, wubs_)
+          == [("d-off", "strings", ["strings", "functions"]), ("d-cap", "vla", ["vla", "capped diagnostics"]),
+              ("d-err", "strings", ["error"])])
+    try:
+        gen.off_target(dict(results, programs=[demo_("d-bad", "no-such", "slice.string")]), {}, wubs_)
+        bad_wit_ = False
+    except gen.DataError:
+        bad_wit_ = True
+    check("off_target: a witness that is not an unblocker is a data error", bad_wit_)
+    dpath_ = os.path.join(work, "d.json")
+    with open(dpath_, "w") as f:
+        json.dump(dict(results, programs=[demo_("d-off", "strings", "slice.string", "slice.function"),
+                                          refused_("w-s", "slice.string"), refused_("w-f", "slice.function")]), f)
+    derr_ = io.StringIO()
+    with contextlib.redirect_stderr(derr_):
+        drc_ = gen.main(["--results", dpath_, "--out", os.path.join(work, "site-d"), "--check-witnesses"])
+    didx_ = open(os.path.join(work, "site-d", "index.html"), encoding="utf-8").read()
+    check("generate --check-witnesses: an off-target demo exits 3 with one summary line, and the index names it",
+          drc_ == 3 and derr_.getvalue() == "generate: 1 only-blocker demo is off target (named on the page)\n"
+          and 'Only-blocker demos off target' in didx_
+          and '<a href="p/d-off.html">d-off</a> (strings): strings, functions' in didx_)
+    with open(dpath_, "w") as f:
+        json.dump(dict(results, programs=[demo_("d-on", "strings", "slice.string"),
+                                          demo_("d-ok", "varargs-calls", status="ok")]), f)
+    with contextlib.redirect_stderr(io.StringIO()):
+        drc2_ = gen.main(["--results", dpath_, "--out", os.path.join(work, "site-d2"), "--check-witnesses"])
+    check("generate --check-witnesses: exits 0 when every demo is on target and every blocker witnessed; "
+          "the index names no demo",
+          drc2_ == 0 and "Only-blocker demos off target"
+          not in open(os.path.join(work, "site-d2", "index.html"), encoding="utf-8").read())
     # Two messages that mask to the same reason but go to different
     # unblockers stay separate reason rows (rstats is keyed by unblocker).
     def refused_m_(name, code, message):
@@ -1586,6 +1634,18 @@ try:
           p47["results"]["lean-cc"]["-O1"]["status"] == "refused"
           and [d["code"] for d in p47["diagnostics"]] == ["slice.type"]
           and any("'-fcommon' is not supported" in x for x in p47["other_errors"]))
+    # A row's witness is carried into the results, for generate.py.
+    tw_ = os.path.join(work, "wc-witness.toml")
+    with open(tw_, "w") as f:
+        f.write('[[program]]\nname = "wc"\ntitle = "Word count"\nkind = "classic"\nrecord = "repo"\n'
+                'root = "scripts/tracker/classics"\nsrcs = ["wc.c"]\nlink = true\nrun = true\n'
+                'stdin = "scripts/tracker/classics/wc.input"\nwitness = "strings"\n')
+    _, cw_ = run_collect('echo "$src:1:2: error: m [slice.string]" >&2\n'
+                         'echo "lean-cc: $src: outside the slice (1 reason above)" >&2\nexit 1\n', "cw.json",
+                         extra=("--levels=-O1", "--programs", tw_))
+    _, cnw_ = run_collect('exit 1\n', "cnw.json")
+    check("collect: a row's witness is carried into its results; a row without one has none",
+          cw_["programs"][0].get("witness") == "strings" and "witness" not in cnw_["programs"][0])
     # A row's unset_env is removed from its runs' environment (sqlite3-shell:
     # SQLITE_DEBUG_BREAK).
     os.environ["VCC_TRACKER_TEST_UNSET"] = "set"

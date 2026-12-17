@@ -512,6 +512,31 @@ def unwitnessed(ustats):
     return sorted(u for u, s in ustats.items() if s["programs"] and not s["only"])
 
 
+def off_target(results, per_prog, ubs):
+    """The only-blocker demos (a row with `witness`, programs.toml) that do
+    not show it: [(name, witness, what is observed)]. A demo is on target
+    when lean-cc compiles it (its unblocker has landed) or refuses it for
+    its witness alone, with no diagnostics dropped (`truncated`); one
+    refused for anything else, or not refused or compiled (an error, a
+    failed link, missing inputs), is off target."""
+    out = []
+    for p in results.get("programs", []):
+        w = p.get("witness")
+        if w is None:
+            continue
+        if w not in ubs:
+            raise DataError(f"{p['name']}: witness {w!r} is not an unblocker")
+        st, rs = program_status(p), set(per_prog.get(p["name"], {}))
+        if st == "ok" or (st == "refused" and rs == {w} and not truncated(p)):
+            continue
+        if st == "refused":
+            got = sorted(rs, key=lambda u: ub_order(ubs, u)) + (["capped diagnostics"] if truncated(p) else [])
+        else:
+            got = [st]
+        out.append((p["name"], w, got))
+    return out
+
+
 def only_cell(only):
     """The only-blocker cell: how many, and which (linked), or the flag."""
     if not only:
@@ -780,6 +805,13 @@ def index_html(results, bench, ubs, per_prog, ustats, rstats, repo):
     if flagged:
         out.append("<p>Flagged, the only blocker of no program: "
                    + ", ".join(f'<a href="#u-{esc(u)}">{esc(u)}</a>' for u in sorted(flagged, key=lambda u: ub_order(ubs, u)))
+                   + ".</p>")
+    off = off_target(results, per_prog, ubs)
+    if off:
+        out.append("<p>Only-blocker demos off target (the demo, the unblocker it is written for, "
+                   "and what is observed): "
+                   + "; ".join(f'<a href="p/{esc(n)}.html">{esc(n)}</a> ({esc(w)}): {esc(", ".join(got))}'
+                               for n, w, got in off)
                    + ".</p>")
     out.append('<div class="sticky-table"><table class="striped"><thead><tr>'
                "<th>Unblocker</th><th class=\"num\">Programs</th><th>Only blocker</th>"
@@ -1055,7 +1087,7 @@ def main(argv=None):
     ap.add_argument("--out", required=True)
     ap.add_argument("--check-witnesses", action="store_true",
                     help="exit 3 (after writing the pages) if an unblocker that blocks some program "
-                         "is the only blocker of none")
+                         "is the only blocker of none, or an only-blocker demo is off target")
     a = ap.parse_args(argv)
     try:
         results = load_results(a.results)
@@ -1067,11 +1099,16 @@ def main(argv=None):
         return 1
     print(f"generate: wrote {a.out}/index.html and {len(results.get('programs', []))} program pages")
     if a.check_witnesses:
-        flagged = unwitnessed(analyse(results, ubs, rules)[1])
+        per_prog, ustats, _ = analyse(results, ubs, rules)
+        flagged, off = unwitnessed(ustats), off_target(results, per_prog, ubs)
         if flagged:
             # One summary line; the page names them.
             print(f"generate: {len(flagged)} unblocker{'s' if len(flagged) != 1 else ''} block programs "
                   "but are the only blocker of none (flagged on the page)", file=sys.stderr)
+        if off:
+            print(f"generate: {len(off)} only-blocker demo{'s are' if len(off) != 1 else ' is'} off target "
+                  "(named on the page)", file=sys.stderr)
+        if flagged or off:
             return 3
     return 0
 

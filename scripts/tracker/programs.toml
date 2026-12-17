@@ -37,6 +37,11 @@
 #   args     arguments of that run
 #   stdin    the file (in this repository) that run reads as its input
 #   unset_env  environment variables removed for that run
+#   witness  an only-blocker demo: the one unblocker (unblockers.toml id)
+#            it is written to be refused for; generate.py
+#            --check-witnesses exits 3, and the index names the demo, when
+#            lean-cc refuses it for anything else (or neither refuses nor
+#            compiles it)
 
 [[program]]
 name = "coremark"
@@ -390,14 +395,12 @@ run = true
 args = ["hello", "lean-cc"]
 
 # The only-blocker demos (docs/TRACKER.md, Unblockers): small programs of
-# our own, each written to be refused by lean-cc for one unblocker alone
-# (its header names it), so that when that unblocker lands the row can
-# turn green whatever order the others land in (that it then compiles is
-# to be seen, not promised: later stages may refuse it). Whether each is
-# refused for its unblocker alone is read off the index, which names an
-# unblocker's only-blocker programs; nothing checks it automatically.
-# mandel's waits on the intake naming the operand type of a refused
-# comparison (until then it also shows aggregates).
+# our own, each written to be refused by lean-cc for its `witness` alone,
+# so that when that unblocker lands the row can turn green whatever order
+# the others land in (that it then compiles is to be seen, not promised:
+# later stages may refuse it). mandel's witness waits on the intake naming
+# the operand type of a refused comparison (until then it also shows
+# aggregates, and is off target).
 
 [[program]]
 name = "collatz"
@@ -408,6 +411,7 @@ root = "scripts/tracker/classics"
 srcs = ["collatz.c"]
 link = true
 run = true
+witness = "varargs-calls"
 
 [[program]]
 name = "fizzbuzz"
@@ -418,6 +422,7 @@ root = "scripts/tracker/classics"
 srcs = ["fizzbuzz.c"]
 link = true
 run = true
+witness = "strings"
 
 [[program]]
 name = "roman"
@@ -428,6 +433,7 @@ root = "scripts/tracker/classics"
 srcs = ["roman.c"]
 link = true
 run = true
+witness = "string-init"
 
 [[program]]
 name = "listsort"
@@ -438,6 +444,7 @@ root = "scripts/tracker/classics"
 srcs = ["listsort.c"]
 link = true
 run = true
+witness = "void-ptr"
 
 [[program]]
 name = "mandel"
@@ -448,6 +455,7 @@ root = "scripts/tracker/classics"
 srcs = ["mandel.c"]
 link = true
 run = true
+witness = "floats"
 
 [[program]]
 name = "ticks"
@@ -458,3 +466,4 @@ root = "scripts/tracker/classics"
 srcs = ["ticks.c"]
 link = true
 run = true
+witness = "volatile"

@@ -400,7 +400,8 @@ index says so.
 
 The *only-blocker demos* among the classics give the unblockers expected
 to land soon such a program: small programs of our own, each written to
-be refused for one unblocker alone (its header names it), so
+be refused for one unblocker alone (its `witness` in `programs.toml`;
+its header names it too), so
 that its landing can turn a row green whatever order the others land in
 (whether it then compiles is to be seen, as above). A `printf` call with
 a string literal is both `varargs-calls` and `strings`, so each demo
@@ -410,11 +411,16 @@ avoids the others' constructs: `collatz.c` (`varargs-calls`) builds its
 variadic; `roman.c` (`string-init`) uses a string literal only to
 initialise an array; `listsort.c` (`void-ptr`) converts only at `malloc`
 and `free`; `mandel.c` (`floats`) and `ticks.c` (`volatile`) print with
-`putchar`. That each is refused for its unblocker alone is read off the
-index (the *only blocker* column), by inspection: nothing checks it
-automatically. `mandel.c` also shows `aggregates` until the intake names
-the operand type of a refused comparison (a floating comparison's
-refusal names none today, so it goes to the `slice.expr` catch-all).
+`putchar`. A demo is *off target* when lean-cc refuses it for anything
+but its witness, its diagnostics were capped, or it is neither refused
+nor compiled (an error, a failed link, inputs not found); once its
+witness lands and lean-cc compiles it, it is on target. The index names
+every demo off target, with what is observed, and `generate.py
+--check-witnesses` exits 3 for one as for a flagged unblocker (one
+summary line each). `mandel.c` is off target, also showing `aggregates`,
+until the intake names the operand type of a refused comparison (a
+floating comparison's refusal names none today, so it goes to the
+`slice.expr` catch-all).
 `tests/tracker_test.py`, which does not run lean-cc,
 checks the demos' rows, that their sources keep to these conventions
 (a textual check of the preprocessed code, not of the intake's
