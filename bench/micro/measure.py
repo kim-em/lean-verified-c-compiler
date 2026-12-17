@@ -14,8 +14,9 @@ the same levels, labelled `base-<L>`. Each compile has a deadline of
 `--build-timeout` seconds (default 600).
 
 The reference output of a program is what its `gcc -O0` build prints. If
-that build cannot be built or run (exit 0 within `--timeout`), each of
-the program's rows is `reference-failed` and the others are measured.
+that build cannot be built or run (exit 0 within `--timeout`, at most
+1 MiB of output), each of the program's rows is `reference-failed` and
+the others are measured.
 
 Every execution of every build (the output check, the profiled run, the
 warm-up and each timed repetition) must exit with status 0 within
@@ -23,26 +24,33 @@ warm-up and each timed repetition) must exit with status 0 within
 output; output longer than the reference is cut off there, as a
 mismatch, so a runaway workload cannot exhaust memory. Each execution
 runs in its own process group, which is killed on a timeout or an
-interruption (SIGINT or SIGTERM), and its direct child reaped (`perf`'s
-workload, a grandchild, is killed with the group). A row's status is
-the first failure:
+interruption (SIGINT or SIGTERM; one arriving while a child is being
+started is held until its cleanup is in place), and its direct child
+reaped (`perf`'s workload, a grandchild, is killed with the group). The
+profiled run is under `waitstatus` (bench/micro/waitstatus.c, built
+with gcc, without the C library: it adds about 130 instructions), which
+records the workload's own wait status, since `perf stat` exits 0 for a
+workload killed by a signal. A row's status is the first failure:
 * `build-failed` (the compile fails, cannot be launched or prints more
   than 16 MiB), `build-timeout`;
 * `launch-failed` (the executable cannot be started), `timeout`,
   `mismatch` (another exit status or output);
 * `no-counters` (`perf` gives no positive whole-run count of both
-  events, `instructions:uD,cycles:uD`: perf refuses the events, fails to
-  start, or reports a count not of the whole run; the events are pinned,
-  so a count is of the whole run or not given, never multiplexed and
-  scaled, and the 100 % running figure is read back as a safeguard).
-  This is decided before the profiled run's exit status and output,
-  so that a failure of `perf` itself is reported with its diagnostic,
-  not as the workload's; a profiled run with full counts that fails is
-  `mismatch`;
-* `no-size` (`size` cannot be run, fails, or gives no report with a
-  `.text` row).
-`gcc`, `perf` and `size` must be on PATH: without one the script stops
-before measuring (exit 1, no report).
+  events, `instructions:uD,cycles:uD`: perf refuses the events, cannot
+  be started, or reports a count not of the whole run; the events are
+  pinned, so a count is of the whole run or not given, never
+  multiplexed and scaled, and the 100 % running figure is read back as
+  a safeguard);
+* `no-size` (`size` cannot be run, fails, does not finish within
+  `--timeout`, or gives no report with a `.text` row).
+A profiled run cut off by the deadline or the output bound is
+`timeout` or `mismatch` at once. Of one that finishes, the counters
+are judged first (so that a failure of `perf` itself is reported with
+its diagnostic, not as the workload's), then the workload's wait status
+(a signal is `mismatch`), then perf's exit and the output.
+`gcc`, `perf` and `size` must be on PATH, and gcc must build
+waitstatus.c: otherwise the script stops before measuring (exit 1, no
+report).
 A row that is not `ok` has no measurements, enters no comparison, and
 makes the script exit 1, so a partial report is never a successful one.
 
@@ -61,8 +69,11 @@ The comparisons, on standard error:
   1.001, and `tie` otherwise (decided exactly, on the integer counts:
   the product of the candidate's counts against the product of the
   base's, times the cutoff to the number of programs); a tie is not a
-  positive result, and a comparison lacking any selected program is
-  `inconclusive`. The geometric mean over the programs of the
+  positive result. A comparison lacking any selected program, or in a
+  report that is incomplete, is `inconclusive`. The line names its
+  scope: the suite's six programs, or a subset, which is not an
+  enablement result (an enablement is decided on the whole suite, in a
+  complete report: docs/OPTIMISATIONS.md). The geometric mean over the programs of the
   per-program median wall-time ratios is printed beside it, labelled
   indicative: wall time never decides, since on the shared development
   host it moves with the host's load.
@@ -93,6 +104,7 @@ PROGRAMS = ["fib", "sieve", "matmul", "collatz", "interp", "isort"]
 LEVELS = ["O0", "O1", "O2", "O3", "Os", "Og"]
 EVENTS = ["instructions:uD", "cycles:uD"]
 LOW, HIGH = Fraction(999, 1000), Fraction(1001, 1000)
+TOOLS = {}
 
 
 class Failed(Exception):
@@ -108,6 +120,33 @@ class Overflow(Exception):
     """More standard output than the caller's bound."""
 
 
+class Interrupted(BaseException):
+    """SIGINT or SIGTERM: the script stops (exit 128 + the signal)."""
+
+    def __init__(self, signum):
+        super().__init__(signum)
+        self.signum = signum
+
+
+# While a child is being started and its cleanup set up, a SIGINT or
+# SIGTERM is held (`_held`) and raised once the cleanup is in place, so
+# no process group is left running whatever the moment of the signal.
+_deferring = [False]
+_held = []
+
+
+def _on_signal(signum, frame):
+    if _deferring[0]:
+        _held.append(signum)
+    else:
+        raise Interrupted(signum)
+
+
+def _raise_held():
+    if _held:
+        raise Interrupted(_held.pop(0))
+
+
 def run_group(argv, timeout, timeout_status="timeout", launch_status="launch-failed",
               cap=1 << 20, overflow_status="mismatch", env=None):
     """Run argv in its own process group. Its standard output is kept up
@@ -116,17 +155,28 @@ def run_group(argv, timeout, timeout_status="timeout", launch_status="launch-fai
     `main` makes SIGTERM an exception), kill the whole group and reap the
     direct child (a grandchild, such as perf's workload, is reaped by
     whichever process inherits it)."""
+    _deferring[0] = True
     try:
         p = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                              start_new_session=True, env=env)
     except OSError as e:
+        _deferring[0] = False
+        _raise_held()
         raise Failed(launch_status, f"cannot run {argv[0]}: {e}")
     out, err = bytearray(), bytearray()
     deadline = time.monotonic() + timeout
     sel = selectors.DefaultSelector()
-    sel.register(p.stdout, selectors.EVENT_READ, out)
-    sel.register(p.stderr, selectors.EVENT_READ, err)
     try:
+        sel.register(p.stdout, selectors.EVENT_READ, out)
+        sel.register(p.stderr, selectors.EVENT_READ, err)
+        hook = os.environ.get("MICRO_TEST_SIGNAL_AFTER_SPAWN")
+        if hook and argv[0].endswith(hook):
+            # Test only (tests/bench-smoke.sh): a SIGTERM inside the
+            # start-up window, which must still kill the group.
+            print(f"measure: test hook: SIGTERM after starting PID {p.pid}", file=sys.stderr, flush=True)
+            os.kill(os.getpid(), signal.SIGTERM)
+        _deferring[0] = False
+        _raise_held()
         while sel.get_map():
             left = deadline - time.monotonic()
             if left <= 0:
@@ -143,17 +193,22 @@ def run_group(argv, timeout, timeout_status="timeout", launch_status="launch-fai
                     del err[:-4096]
         p.wait(timeout=max(0.0, deadline - time.monotonic()))
     except BaseException as e:
+        _deferring[0] = True  # a second signal waits for the cleanup
         try:
             os.killpg(p.pid, signal.SIGKILL)
         except ProcessLookupError:
             pass
         p.wait()
+        _deferring[0] = False
+        if not isinstance(e, Interrupted):
+            _raise_held()
         if isinstance(e, subprocess.TimeoutExpired):
             raise Failed(timeout_status, f"no result in {timeout} s")
         if isinstance(e, Overflow):
             raise Failed(overflow_status, f"more than {cap} bytes of output")
         raise
     finally:
+        _deferring[0] = False
         sel.close()
         p.stdout.close()
         p.stderr.close()
@@ -180,14 +235,18 @@ def run_checked(argv, ref, timeout):
         raise Failed("mismatch", f"exit {rc}" if rc != 0 else "other output")
 
 
-def perf(exe, ref, timeout, d):
-    """User-space instructions and cycles of one checked run."""
+def perf(exe, ref, timeout, d, waiter):
+    """User-space instructions and cycles of one checked run, under
+    `waiter` (waitstatus.c), which records the workload's wait status:
+    perf stat exits 0 for a workload killed by a signal."""
     csv = os.path.join(d, "perf.csv")
-    if os.path.exists(csv):
-        os.remove(csv)
+    st = os.path.join(d, "status")
+    for f in (csv, st):
+        if os.path.exists(f):
+            os.remove(f)
     env = dict(os.environ, LC_ALL="C")  # perf's number format
-    rc, out, err = run_group(["perf", "stat", "-x,", "-o", csv, "-e", ",".join(EVENTS), exe], timeout,
-                             cap=len(ref), env=env)
+    rc, out, err = run_group([TOOLS["perf"], "stat", "-x,", "-o", csv, "-e", ",".join(EVENTS), waiter, st, exe], timeout,
+                             launch_status="no-counters", cap=len(ref), env=env)
     vals = {}
     if os.path.exists(csv):
         with open(csv) as f:
@@ -204,10 +263,19 @@ def perf(exe, ref, timeout, d):
         # count: its exit and diagnostic, not the workload's.
         raise Failed("no-counters", f"perf exit {rc}" + (f": {tail(err)}" if tail(err) else "")
                      + "; no full-run positive count for both events")
-    # perf stat exits with the child's status and passes its output
-    # through.
-    if rc != 0 or out != ref:
-        raise Failed("mismatch", f"profiled run: exit {rc}" if rc != 0 else "profiled run: other output")
+    # The workload's own wait status, then perf's exit (the wrapper's,
+    # passed through) and the output.
+    try:
+        with open(st) as f:
+            ws = int(f.read().strip())
+    except (OSError, ValueError):
+        raise Failed("mismatch", "profiled run: no wait status recorded")
+    if os.WIFSIGNALED(ws):
+        raise Failed("mismatch", f"profiled run: killed by signal {os.WTERMSIG(ws)}")
+    if not os.WIFEXITED(ws) or os.WEXITSTATUS(ws) != 0 or rc != 0:
+        raise Failed("mismatch", f"profiled run: exit {os.WEXITSTATUS(ws) if os.WIFEXITED(ws) else rc}")
+    if out != ref:
+        raise Failed("mismatch", "profiled run: other output")
     return i, c
 
 
@@ -221,14 +289,11 @@ def wall(exe, ref, reps, timeout):
     return int(statistics.median(ts))
 
 
-def text_bytes(exe):
-    try:
-        r = subprocess.run(["size", "-A", exe], capture_output=True, text=True)
-    except OSError as e:
-        raise Failed("no-size", f"cannot run size: {e}")
-    if r.returncode != 0:
-        raise Failed("no-size", r.stderr.strip())
-    rows = [l.split() for l in r.stdout.splitlines()]
+def text_bytes(exe, timeout):
+    rc, out, err = run_group([TOOLS["size"], "-A", exe], timeout, "no-size", "no-size", overflow_status="no-size")
+    if rc != 0:
+        raise Failed("no-size", tail(err) or f"exit {rc}")
+    rows = [l.split() for l in out.decode(errors="replace").splitlines()]
     text = [l for l in rows if l[:1] == [".text"]]
     # A report: its header and at least one `.text` row.
     if not any(l[:3] == ["section", "size", "addr"] for l in rows) or not text:
@@ -268,9 +333,16 @@ def main():
     ap.add_argument("programs", nargs="*")
     a = ap.parse_args()
 
-    def term(signum, frame):
-        raise SystemExit(128 + signum)
-    signal.signal(signal.SIGTERM, term)
+    signal.signal(signal.SIGINT, _on_signal)
+    signal.signal(signal.SIGTERM, _on_signal)
+    try:
+        run(a, ap)
+    except Interrupted as e:
+        print(f"measure: stopped by signal {e.signum}", file=sys.stderr)
+        sys.exit(128 + e.signum)
+
+
+def run(a, ap):
     if not 1 <= a.reps <= 100:
         ap.error("--reps is from 1 to 100")
     for name, v in (("--timeout", a.timeout), ("--build-timeout", a.build_timeout)):
@@ -285,21 +357,32 @@ def main():
             ap.error(f"no program '{p}' (the programs: {' '.join(PROGRAMS)})")
     if len(set(progs)) != len(progs):
         ap.error("a program is named twice")
+    # Each tool by the path PATH gives it now (`shutil.which`), so that
+    # one that cannot be started fails as such, and is not passed over
+    # for another of the same name later on PATH.
     for tool in ("gcc", "perf", "size"):
-        if shutil.which(tool) is None:
+        TOOLS[tool] = shutil.which(tool)
+        if TOOLS[tool] is None:
             sys.exit(f"measure: '{tool}' is not on PATH")
+    gcc = TOOLS["gcc"]
     builds = [(f"lean-cc-{l}", [a.cc, f"-{l}"]) for l in levels]
-    builds += [("gcc-O0", ["gcc", "-O0", "-w"]), ("gcc-O1", ["gcc", "-O1", "-w"])]
+    builds += [("gcc-O0", [gcc, "-O0", "-w"]), ("gcc-O1", [gcc, "-O1", "-w"])]
     if a.base_cc:
         builds += [(f"base-{l}", [a.base_cc, f"-{l}"]) for l in levels]
     rows = []
     meas = {}
     with tempfile.TemporaryDirectory(prefix="vcc-micro-") as d:
+        waiter = os.path.join(d, "waitstatus")
+        try:
+            build([gcc, "-O1", "-static", "-nostdlib", "-fno-stack-protector", "-fno-pie", "-no-pie", "-w",
+                   os.path.join(HERE, "waitstatus.c")], waiter, a.build_timeout)
+        except Failed as e:
+            sys.exit(f"measure: gcc cannot build bench/micro/waitstatus.c ({e.status}: {e.detail})")
         for p in progs:
             src = os.path.join(HERE, p + ".c")
             ref_exe = os.path.join(d, p + "-ref")
             try:
-                build(["gcc", "-O0", "-w", src], ref_exe, a.build_timeout)
+                build([gcc, "-O0", "-w", src], ref_exe, a.build_timeout)
                 rc, ref, _ = run_group([ref_exe], a.timeout, overflow_status="reference-failed")
                 if rc != 0:
                     raise Failed("reference-failed", f"exit {rc}")
@@ -313,9 +396,9 @@ def main():
                 try:
                     build(cmd + [src], exe, a.build_timeout)
                     run_checked([exe], ref, a.timeout)
-                    i, c = perf(exe, ref, a.timeout, d)
+                    i, c = perf(exe, ref, a.timeout, d, waiter)
                     w = wall(exe, ref, a.reps, a.timeout)
-                    t = text_bytes(exe)
+                    t = text_bytes(exe, a.timeout)
                 except Failed as e:
                     rows.append([p, name, e.status, "", "", "", ""])
                     print(f"measure: {p} {name}: {e.status}" + (f" ({e.detail})" if e.detail else ""), file=sys.stderr)
@@ -352,11 +435,16 @@ def main():
                       file=sys.stderr)
                 continue
             g = geomean([x / y for x, y in ps])
-            # A verdict only over every selected program: a partial
-            # comparison is diagnostic data, not a decision.
-            v = "inconclusive" if part(ps) else verdict(ps)
+            # A verdict only over every selected program of a complete
+            # report: a partial comparison is diagnostic data, not a
+            # decision. A subset of the suite is named so: an enablement
+            # is decided on the whole suite (docs/OPTIMISATIONS.md).
+            v = ("inconclusive" if part(ps) else
+                 "inconclusive (the report is incomplete)" if not complete else verdict(ps))
+            scope = (f"the suite's {len(PROGRAMS)} programs" if sorted(progs) == sorted(PROGRAMS) else
+                     f"{len(progs)} of the suite's {len(PROGRAMS)} programs, not an enablement result")
             ws = pairs(f"lean-cc-{l}", f"base-{l}", 1)
-            print(f"measure: {l}: candidate / base instructions, geometric mean {g:.4f}{part(ps)}: {v}; "
+            print(f"measure: {l}: candidate / base instructions, geometric mean {g:.4f}{part(ps)}: {v}; over {scope}; "
                   f"wall time, geometric mean of the per-program median ratios, "
                   f"{geomean([x / y for x, y in ws]):.3f} (indicative only, never deciding)", file=sys.stderr)
     print("measure: wall times are indicative only (not protocol-grade)", file=sys.stderr)

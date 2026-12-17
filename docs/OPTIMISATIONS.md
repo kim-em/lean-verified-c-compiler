@@ -25,7 +25,10 @@ shipped before it.
   below 0.999, `more` above 1.001, else `tie` (no positive result;
   decided exactly on the integer counts, so a mean at a cutoff is a tie);
   every run of every build is checked, and a build that fails, times
-  out or has no counters makes the report incomplete (exit 1).
+  out or has no counters makes the report incomplete (exit 1). An
+  enablement is decided only on the whole suite (no programs named) in
+  a complete report (exit 0); the verdict line names its scope, and in
+  an incomplete report it is `inconclusive`.
 * **Test corpus** (`scripts/codegen-baseline.sh`, on the corpus pinned at
   `8460710b`, the base and PR builds of `lean-cc` run from one directory): `.text` bytes,
   `compileUnit` time and the whole invocation's wall time (`wall_ns`) (docs/BENCHMARKS.md, *Code size and compile time on
@@ -35,16 +38,25 @@ shipped before it.
   and S1's historical row, measured at `-O0` before the compiler acted on
   the level.
 * **Compile-time caps** (docs/design/OPT.md section 5: all passes at
-  most 20 %, each pass at most 5 % net, of the whole `-O0` invocation).
-  A cap is checked on each of the two timing sets separately, the
-  corpus's `tests/` files and the generated programs, never on the
-  script's combined `TOTAL`. Each set's figure is over the paired
-  inputs, the files `ok` in both runs: the sum of the PR build's
-  `wall_ns` over them against the base's. A set where some file is `ok`
-  in one run only is *inconclusive* for the cap (its figure is still
-  reported). A cap holds when it is not exceeded by either set's
-  figure; with a set inconclusive, it is not decided. `compileUnit` is
-  reported beside `wall_ns` by the same rule, and does not decide.
+  most 20 %, each pass at most 5 % net, of the whole `-O0` invocation's
+  time). Three `codegen-baseline.sh` runs give the figures: the base
+  build at the pass's enabling level `L` (`B_L`), the PR build at `L`
+  (`P_L`), and the PR build at `--level O0` (`P_0`, the invocation no
+  pass runs in). The per-pass figure is `(P_L − B_L) / P_0`, the cost the
+  pass adds at the level it is enabled at, as a share of the `-O0`
+  invocation; the all-passes figure is `(P_L − P_0) / P_0` for the
+  highest level, with every pass the PR build has. Each figure is the
+  sum of `wall_ns` over a set's paired inputs, the files `ok` in all
+  the runs it uses. A cap is checked on each of the two timing sets
+  separately, the corpus's `tests/` files and the generated programs,
+  never on the script's combined `TOTAL`. A set's figure decides only
+  if every run it uses exited 0, its paired inputs are not empty, every
+  file `ok` in one of those runs is `ok` in all of them, and the
+  denominator is positive; otherwise that set is *inconclusive* (its
+  figure, if any, is still reported). A cap holds when neither set's
+  figure exceeds it, and is not decided while a set is inconclusive.
+  `compileUnit` is reported beside `wall_ns` by the same rule, and does
+  not decide.
 * **Protocol workloads** (docs/BENCHMARKS.md), on the pinned instance
   under the protocol, as each workload enters the intake. None does yet.
 

@@ -455,9 +455,11 @@ theorem Select.correct_per (us : List (Opts × Cfg.Unit)) {FL f₀}
       (Cfg.flatLTS (us.map (·.2)) FL) (Cfg.flatInit FL f₀)
 ```
 
-*(to prove, PR 1)*, where `selectFor o` is the selector the pipeline
-runs for options `o`: `selectWith (rules o)` in PR 1, and from B3 on
-also the unit's terminator mode. It takes the units paired with
+*(proved in PR 1a: `Select.correct_per`; the composition uses its
+form over a rule list per unit index, `Select.correct_units`)*, where
+`selectFor o` is the selector the pipeline runs for options `o`:
+`selectWith (rulesFor o)` since PR 1a, and from B3 on also the unit's
+terminator mode (still to come). It takes the units paired with
 their options, so no unit can be dropped by a length mismatch, and the
 composition in `Main/Compose.lean` and the mixed-level tests use the
 same pairing. The simulation
@@ -1282,8 +1284,10 @@ the dependency order. M-track PRs touch, for example, `Compile/Opt/*`,
    list; 1c M1. 1a changes no `-O1` generated code before the unit note (the macros do not depend on the level,
    F2), but it does change
    `-O0` code, by turning `Rules.opt` off there (F3); that change has its
-   own measured row. The base line of `docs/OPTIMISATIONS.md` predates
-   #292, so PR 1 re-measures it on its own base commit before M1's row.
+   own measured row. The base line of `docs/OPTIMISATIONS.md` predated
+   #292 (the table at `892236cc0`, kept as historical), so PR 1a
+   re-measured it on its merge base `8a10ad341`, after #292, before
+   M1's row.
 2. **Identity conversions (B1)** (2a) and **compare-and-branch (B3)**
    (2b), after 1.
 3. **SSA of the non-floating temporaries (M2)**, after 1.

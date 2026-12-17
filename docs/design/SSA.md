@@ -1971,9 +1971,11 @@ definition.
   and `Destruct.func`. Emission's `layout_wf` and `bridge_init` are about
   the emitted objects and the link, and are restated for `ms₂`.
 * **The interface and the data image** (`Main/Compose.lean`
-  `iface_lower`, `Main/DataImage.lean`) mention `select (linearise q)`
-  today; they become statements about the final units through the same
-  skeleton lemmas.
+  `iface_lower`, `Main/DataImage.lean`) are about the selected units of
+  8.1's chain: `selUnits` of the middle end's output (`selectWith` with
+  each unit's rules, after `middle`; before milestone 8's PR 1a,
+  `select (linearise q)`); they become statements about the final
+  units through the same skeleton lemmas.
 
 ### 8.3 The pipeline and totality
 

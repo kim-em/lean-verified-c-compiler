@@ -455,6 +455,11 @@ def optCode0 : List Mx.Instr := (selectFor (optsAt .O0) optU).funcs.flatMap fun 
 -- The rules themselves: none at `-O0`, `Rules.opt` at every other level.
 #guard (rulesFor (optsAt .O0)).isEmpty
 #guard [Compile.OptLevel.O1, .O2, .O3, .Os, .Og].all fun l => (rulesFor (optsAt l)).length == Rules.opt.length
+-- Exactly: the empty list at `-O0`, `Rules.opt` itself at every other
+-- level (rules hold functions, so by proof, not by `#guard`).
+example : rulesFor (optsAt .O0) = [] := rfl
+example (l : Compile.OptLevel) (h : l ≠ .O0) : rulesFor (optsAt l) = Rules.opt := by
+  simp [rulesFor, optsAt, h]
 -- At every nonzero level the pipeline's selection is `select`, with
 -- `Rules.opt`; at `-O0`, the baseline (`selectWith []`).
 #guard [Compile.OptLevel.O1, .O2, .O3, .Os, .Og].all fun l =>
