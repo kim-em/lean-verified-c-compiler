@@ -136,9 +136,9 @@ theorem lowArgs_plain {X : ECtx} {fl : Bool} {es n code vs n'} (h : LowArgsAt X 
 section
 variable {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem}
 
-theorem mr_plain {e n code r n'} (h : MR X G ρ m e n code r n') : Plain code := by
-  apply MR.rec (motive_1 := fun _ _ code _ _ _ => Plain code) (motive_2 := fun _ _ code _ _ _ => Plain code)
-    (motive_3 := fun _ _ code _ _ _ => Plain code) (motive_4 := fun _ _ code _ _ _ => Plain code) (t := h)
+theorem mr_plain {fl : Bool} {e n code r n'} (h : MRAt X G ρ m fl e n code r n') : Plain code := by
+  apply MRAt.rec (motive_1 := fun _ _ _ code _ _ _ => Plain code) (motive_2 := fun _ _ _ code _ _ _ => Plain code)
+    (motive_3 := fun _ _ _ code _ _ _ => Plain code) (motive_4 := fun _ _ _ code _ _ _ => Plain code) (t := h)
   all_goals plain_tac
 
 end
