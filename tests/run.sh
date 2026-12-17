@@ -1462,6 +1462,16 @@ printf '#ifndef VAL\n#define VAL 1\n#endif\nint main(void) { return VAL; }\n' > 
   && pass "--check-image --c-unit -DVAL=2 checks a unit compiled with -DVAL=2" || fail "--check-image -DVAL=2: $(head -3 "$out/stage.err")"
 "$cc" --check-image="$out/stage/val" --c-unit="$out/stage/val.c" 2>/dev/null \
   && fail "--check-image without -DVAL=2 must reject the unit compiled with it" || pass "--check-image without the unit's -DVAL=2 rejects it"
+#     Given units of declarations alone compare nothing: refused, as
+#     the image's records are (#447); beside a unit with code they check.
+printf 'int unused(int);\nextern int unused_decl;\n' > "$out/stage/decl.c"
+"$cc" --check-image="$out/stage/val" --c-unit="$out/stage/decl.c" 2>"$out/stage.err" \
+  && fail "--check-image --c-unit of declarations alone must fail" \
+  || { grep -q "the given units have no code or data" "$out/stage.err" && pass "--check-image --c-unit of declarations alone is refused (nothing would be compared)" \
+    || fail "--check-image --c-unit declarations alone: $(head -3 "$out/stage.err")"; }
+"$cc" --check-image="$out/stage/val" --c-unit="$out/stage/val.c" --c-unit="$out/stage/decl.c" -DVAL=2 2>"$out/stage.err" \
+  && pass "--check-image --c-unit of declarations alone beside a unit with code checks" \
+  || fail "--check-image declarations beside code: $(head -3 "$out/stage.err")"
 #     ... and -pthread (_REENTRANT; PR 50's first review): a unit compiled
 #     separately with -pthread, linked by the driver from its object (as
 #     build systems link), is checked with -pthread, and not without it.

@@ -485,7 +485,10 @@ default, so that a unit compiled at another PIE level gives its
 assembly; #187's first and tenth reviews), and with the foreign functions the units call declared with
 their prototypes' arities, as the post-link check declares them
 (`CUnit.foreignOf`; an explicit `--foreign=NAME:ARITY` that disagrees
-with the prototype is refused; PR 21's eleventh review). Like
+with the prototype is refused; PR 21's eleventh review). Given units
+with no code or data (declarations alone, `CUnit.hasCheckedBytes`) are
+refused, since nothing would be compared with the image (#447); beside
+a unit with code they are checked. Like
 `--emit-c-unit`, it refuses to run while `DEPENDENCIES_OUTPUT` or
 `SUNPRO_DEPENDENCIES` is set, to any value (the frontend's host preprocessor would
 write the file named there).
@@ -1140,7 +1143,9 @@ nothing published) and in an unused archive member (its record never replayed, t
 discarded note of `0xb.o`; a relative `CPATH`; a 32-bit `-l`
 candidate skipped, and an archive of 32- and 64-bit members refused; two
 members of one name; a `-Wl,-z,lazy` link whose recorded source is gone; units
-of declarations alone, linked and under `--check-image`; 3000 members of
+of declarations alone, linked, under `--check-image` from records, and
+as a `--check-image --c-unit` (refused alone, checked beside a unit
+with code); 3000 members of
 one archive in the map; `--check-image=FILE` from records on the
 fixtures linked by `ld`; and from PR 61's third review, a definition
 removed from a source since its compile (the link and `--check-image`
