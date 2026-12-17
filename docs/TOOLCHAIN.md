@@ -8,8 +8,9 @@ The revisions this repository pins of the four repositories
 (`lean-hardware-float`, `lean-c-frontend`, `lean-verified-asm`,
 `lean-verified-c-compiler`) and Kraken build together on this toolchain,
 in one Lake process; producer branches can be ahead (`lean-c-frontend`
-`main` is on `v4.38.0-rc1`, which this repository moves to in #253), so a
-producer interface published there can be pinned only after that move. The toolchain is bumped
+`main` has interfaces this repository's pins predate), so a producer
+interface published there is pinned by a separate repin, as the frontend's
+milestone 16 API is by the CFrontend repin PR. The toolchain is bumped
 only for all four repositories and Kraken at once (PLAN.md, *Ground rules*).
 
 ## Dependencies

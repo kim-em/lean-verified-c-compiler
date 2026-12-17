@@ -139,12 +139,12 @@ repository:
   from one, and agent context from other projects are never inputs.
 - **Language and dependencies:** Lean 4 and Lake, with Lean core, `Std`
   and the four libraries above. No Mathlib.
-  - **Toolchain: `leanprover/lean4:v4.37.0`.** This checkout and the
-    revisions of the other three repositories it pins
+  - **Toolchain: `leanprover/lean4:v4.38.0-rc1`** (since #253). This
+    checkout and the revisions of the other three repositories it pins
     (`lean-c-frontend`, `lean-verified-asm`, `lean-hardware-float`)
     and Kraken use this same toolchain, so everything builds in one
-    process; frontend `main` has moved to `v4.38.0-rc1`, and consuming
-    its milestone 16 waits for #253 and the CFrontend repin
+    process; consuming frontend milestone 16 waits for the CFrontend
+    repin, since #253 kept the old `CFrontend` pin
     (`docs/TOOLCHAIN.md`).
     - Upstream Kraken `main` is on an older nightly. Until it moves, take
       Kraken from the `integration` branch of `kim-em/kraken`, at the
@@ -1045,7 +1045,7 @@ requests.
 | `lean-verified-c-compiler` 9 (VLAs, TLS, atomics, inline asm) | `lean-c-frontend` 9, 10 and 13, and `lean-verified-asm` 10 and 11 |
 | `lean-verified-c-compiler` 14, first exit (the C-level part) | nothing from another repository (it tests the mixed-role rejection with supplied occurrence lists); deriving occurrence roles from real preprocessing, and origin-aware pruning of mixed-role inputs, wait on `lean-c-frontend` 16's occurrence list and per-definition origins |
 | `lean-verified-c-compiler` 14, slices that do not consume the frozen-AST API (memory-aware contracts, contract libraries, foreign storage announcements, the source FOLLOWUP-7 step, and compiler-side `toImage` with its loaded-call fixture over post-intake units) | nothing from another repository |
-| `lean-verified-c-compiler` 14, the rest | `lean-c-frontend` 16 (published on v4.38.0-rc1, which this repository moves to in #253); for the emitted-C exit (and milestone 12's bootstrap), also the frontend's elaboration of GNU static flexible-array initialisers (kim-em/lean-c-frontend#214), landed and pinned; the lvcc CFrontend repin PR (to be opened) |
+| `lean-verified-c-compiler` 14, the rest | `lean-c-frontend` 16 (published on v4.38.0-rc1, which this repository moved to in #253, merged); for the emitted-C exit (and milestone 12's bootstrap), also the frontend's elaboration of GNU static flexible-array initialisers (kim-em/lean-c-frontend#214), landed and pinned; the lvcc CFrontend repin PR (to be opened) |
 
 `lean-verified-c-compiler` milestone 1 unblocks `lean-verified-asm`'s
 integration gate, so it goes first. End-to-end tests of
@@ -1127,8 +1127,10 @@ Csmith seeds with zero disagreements.
    the mode in `fopen(filename, "r")`, which the intake refuses today),
    and `void *` values in parameters, locals and results
    (`ini_parse_stream` takes `void *` parameters, refused independently
-   of the rest, `docs/design/SLICES.md`), so the gate switches to
-   success only when all five, with that
+   of the rest, `docs/design/SLICES.md`), and uninitialised aggregate
+   locals (`ini_parse_string` declares `ini_parse_string_ctx ctx;` and
+   assigns both fields before use, which `Slice.checkCompInit` refuses),
+   so the gate switches to success only when all six, with that
    cast's lowering, have landed; passing inih's file-based tests does not claim theorem
    coverage of the call through the cast, which the external-call
    compatibility rule leaves undefined until it is discharged. This milestone comes early, so that
@@ -1307,7 +1309,12 @@ frontend, report it to `lean-c-frontend` as an issue.
       are available, intake rejects a unit with a header that has both
       user and system occurrences, rather than pruning by path (which
       could drop a user definition as though it were a system one), and
-      a test checks that rejection. A set of system occurrences cannot
+      a test checks that rejection. The rule applies to occurrence-bearing
+      inputs (a frozen unit, or the pinned-environment driver mode):
+      ordinary host-preprocessed `lean-cc -c` has only the
+      marker-derived system-file set, so it keeps today's path-based
+      pruning, outside the occurrence-aware guarantees and outside the
+      frozen-versus-source comparison. A set of system occurrences cannot
       show that a header also had a user occurrence (one that leaves no
       AST node), so the intake API takes every occurrence with its role
       and canonical file identity (two logical paths can alias one
@@ -1574,7 +1581,9 @@ frontend, report it to `lean-c-frontend` as an issue.
       follow-up.
       Exit: a glibc library (`malloc`, `calloc`, `free`, `memcpy`,
       `memset`, `strlen`, `puts`, `exit`) checked against the pinned
-      headers, and `SafeStatement` applied to a hello world under it,
+      headers (`<stdlib.h>`, `<string.h>` and `<stdio.h>` with their
+      transitive closure, added to the provisioned glibc tree, which
+      otherwise holds only `<math.h>`'s), and `SafeStatement` applied to a hello world under it,
       with a witness that hello world emits the expected bytes and
       terminates with no contract violation (safety alone holds even if
       `puts`' contract rejects every response, since the run then ends
@@ -2147,11 +2156,11 @@ frontend, report it to `lean-c-frontend` as an issue.
       large form.
     - **Prerequisites** (of the exits after the first; the first exit
       needs none of them):
-      - the lvcc CFrontend repin PR (to be opened): #253 moves this
-        repository to v4.38.0-rc1 but keeps its `CFrontend` pin at
+      - the lvcc CFrontend repin PR (to be opened): #253 (merged) moved this
+        repository to v4.38.0-rc1 but kept its `CFrontend` pin at
         `82abe900`, and Lake loads one revision of a package, so a
         separate PR moves the pin to the milestone 16 frontend API, after
-        #253 merges and frontend milestone 16 exists. It is the
+        frontend milestone 16 exists (#253 has merged). It is the
         separate TRUSTED PR #253's `docs/TOOLCHAIN.md` names: it adopts
         `lean-verified-asm` `main` together with the frontend's,
         ending #253's temporary compatibility pins (`lean-verified-asm`'s
@@ -2221,8 +2230,10 @@ frontend, report it to `lean-c-frontend` as an issue.
         its TLS, for the runtime's `PT_TLS` in Lake's default link;
         atomic structure members' C-level semantics and intake, earlier,
         for `lean-ffi-proofs` milestone 2's `lean.h` smoke test, which
-        retains `lean_thunk_get` (it reads the atomic `m_value` member),
-        a `clang` gate; for the milestone 12 bootstrap on rc1 also their
+        retains `lean_thunk_get` (it reads the atomic `m_value` member,
+        and calls `lean_to_thunk`, whose `lean_object *` to
+        `lean_thunk_object *` cast also needs source admission there,
+        ahead of its lowering below), a `clang` gate; for the milestone 12 bootstrap on rc1 also their
         initialisation and lowering (`lean_once_cell_t`
         globals initialised with `LEAN_ONCE_CELL_INITIALIZER` have two
         `_Atomic(int)` members, which `Slice.memberOk` and
@@ -2336,9 +2347,10 @@ frontend, report it to `lean-c-frontend` as an issue.
         `(ini_reader)fgets` until that cast's lowering lands, then the
         `slice.string` refusal of `ini.c`'s literals until string-literal
         intake and lowering land, then the `void *` refusal until `void *`
-        values land (the gate selects the expected refusal from the
+        values land, then the uninitialised-aggregate refusal until that
+        slice lands (the gate selects the expected refusal from the
         prerequisites still missing), and only
-        once all five have landed a successful build that passes the project's own tests, as
+        once all six have landed a successful build that passes the project's own tests, as
         Testing item 3 requires (this milestone's); a runner that tests
         the `lean-cc` build against untouched pinned baselines (inih's own
         script calls `gcc` and rewrites them; round 23);
