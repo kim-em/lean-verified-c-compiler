@@ -7,9 +7,9 @@ level three things:
 - the invocation, which writes the object and a sidecar *AST record*:
   the writer's account of the AST it compiled the object from;
 - the record's format, and how to check it;
-- exactly what the main theorems, `compile_refines` and
-  `compile_no_stuck`, give for such a unit, in the C semantics that
-  `C.CImplements` (#239) is to be stated in, with every hypothesis.
+- which theorems (`compile_refines`, `compile_no_stuck`, `compile_safe`)
+  apply to such a unit, where they are stated, and the assumptions a
+  consumer must meet.
 
 The frozen-AST compile API of #293 (section 5, *The frozen-AST compile
 API*) will emit the same record format, with `producer.input`
@@ -247,385 +247,96 @@ What this does and does not establish:
 
 ## What the theorems give for the unit
 
-The theorems are in `VerifiedCCSpec/Correctness.lean` and are proved in
-`Main/Theorems.lean` for the compiler `Compile.compileObj`:
+This section does not restate the theorems. Their text in Lean is the
+specification: `VerifiedCCSpec/Correctness.lean`, whose comments
+(*Reading the refinement statement*, *What the traces cover*, *What
+linking asks of the foreign components*) explain each premise and the
+excusals. The C semantics they are stated in, `C.openLTS` of
+`VerifiedCCSpec/C/Step.lean`, is described in docs/C-SEMANTICS.md
+(*The environment (open semantics)*, *Restrictions of the supported
+domain*). What follows is how a record's unit enters them.
 
-```lean
-theorem compile_refines : RefinesStatement Compile.compileObj
-theorem compile_no_stuck : NoStuckStatement Compile.compileObj
-```
+**The unit in the statements.** `Compile.compileObj o p` is
+`(compileUnit o p).map X64.Obj.toObject`, and the driver's compile
+returns `compileUnit`'s object unchanged (`Driver.CUnit.compileProgram_eq`,
+checked by `scripts/check-axioms.sh`; docs/TRUST.md, *The compiler the
+theorems are about*). The pair the statements quantify over is
+`(⟨tag, C.Profile.base⟩ : Opts, q)`, where `q` is the AST that
+`unit.document` encodes and `tag` is `config.unitTag.tag`.
 
-`Compile.compileObj o p` is `(compileUnit o p).map X64.Obj.toObject`, and
-the driver's compile function returns `compileUnit`'s object unchanged
-(`Driver.CUnit.compileProgram_eq`, checked by `scripts/check-axioms.sh`;
-docs/TRUST.md, *The compiler the theorems are about*). So for the unit
-of a record, the pair the statements quantify over is
+### The guarantees
 
-```lean
-(⟨tag, C.Profile.base⟩ : Opts, q)  -- q: the AST that `unit.document` encodes; tag: `config.unitTag.tag`
-```
+Each is proved for `Compile.compileObj` in `Main/Theorems.lean` and is
+stated in `VerifiedCCSpec/Correctness.lean`.
 
-and `compileObj ⟨tag, C.Profile.base⟩ q = .ok obj` holds for the object
-model `obj` the driver printed and assembled.
+| Theorem | Statement | Plain reading |
+|---|---|---|
+| `compile_refines` | `RefinesStatement` (`RefinesAt`) | Every behaviour of the loaded image is a behaviour of the linked C units in `E`, or extends a prefix after which the source reaches undefined behaviour or `E` breaks its contract, or is a stack-exhaustion fault after a source prefix (`Sem.Beh.Improves`). |
+| `compile_no_stuck` | `NoStuckStatement` | The same, with a source behaviour that is not stuck. |
+| `compile_safe` | `SafeStatement` (`SafeAt`) | If no source execution from any matching start reaches undefined behaviour, undefined behaviour is no longer an excuse. Environment violations and stack faults still are. |
 
-### The statements, quoted
+All three hold for every environment `E : C.EnvSpec`.
 
-```lean
-def RefinesAt (T : Target) (compile : Compiler) : Prop :=
-  ∀ (E : C.EnvSpec) (units : List (Opts × Ast.Program)) (bases : List (List Nat)) (foreign : List Link.Component)
-    (envRet : Label) (L : Link.Linked) (st : Link.Linked.Stack) (s₀ : MachineState),
-    LinkedFrom compile units bases foreign envRet L → (srcOf T units).WF → Open.LinkLoaded L st (ifaceOf T units) s₀ →
-    (∀ x, Open.footprint L st (ifaceOf T units) x → E.imageArea x) →
-    ∃ c₀, ImageStart T units L s₀ c₀ ∧
-      Refines (Open.lts (Open.image L st (ifaceOf T units))) (Open.init s₀) (C.openLTS (srcOf T units) E) c₀
+### The assumptions a consumer must meet
 
-def RefinesStatement (compile : Compiler) : Prop := RefinesAt Target.x86_64_linux compile
+For a unit compiled with a record, these are what the user must
+establish. Each item names the premise it discharges or leaves to the
+user.
 
-def NoStuckStatement (compile : Compiler) : Prop :=
-  ∀ (E : C.EnvSpec) (units : List (Opts × Ast.Program)) (bases : List (List Nat)) (foreign : List Link.Component)
-    (envRet : Label) (L : Link.Linked) (st : Link.Linked.Stack) (s₀ : MachineState),
-    LinkedFrom compile units bases foreign envRet L → (srcOf Target.x86_64_linux units).WF →
-    Open.LinkLoaded L st (ifaceOf Target.x86_64_linux units) s₀ →
-    (∀ x, Open.footprint L st (ifaceOf Target.x86_64_linux units) x → E.imageArea x) →
-    (∀ u ∈ units, Intake u.2) →
-    ∃ c₀, ImageStart Target.x86_64_linux units L s₀ c₀ ∧
-      ∀ bt, Behaves (Open.lts (Open.image L st (ifaceOf Target.x86_64_linux units))) (Open.init s₀) bt →
-        ∃ bs, Behaves (C.openLTS (srcOf Target.x86_64_linux units) E) c₀ bs ∧ bt.Improves bs ∧ ∀ tr, bs ≠ .stuck tr
-```
-
-Their conclusions use `Sem.Refines` and `Sem.Beh.Improves`
-(`VerifiedCCSpec/Sem/Behaviour.lean`):
-
-```lean
-def Beh.Improves (bt bs : Beh ε) : Prop :=
-  bt = bs ∨ (∃ tr, (bs = .ub tr ∨ bs = .envBad tr) ∧ bt.HasPrefix tr) ∨
-  -- A target fault is permitted after a trace the source can also produce.
-  (∃ tr, bt = .fault tr ∧ bs.HasPrefix tr)
-
-def Refines (T : LTS τ ε) (t : τ) (S : LTS σ ε) (s : σ) : Prop :=
-  ∀ bt, Behaves T t bt → ∃ bs, Behaves S s bs ∧ bt.Improves bs
-```
-
-### The C semantics they are stated in
-
-The source side of both statements is `C.openLTS (srcOf T units) E` from
-`c₀` (`VerifiedCCSpec/C/Step.lean`): the open small-step semantics
-`C.Step` of the linked C units `srcOf T units`, in the environment
-`E : C.EnvSpec`. Its states are a `C.State` and the trace so far, which
-the contracts see. Undefined behaviour is the state `.wrong`, reported
-as `Beh.ub`. A contract violation by the environment is the state
-`.envWrong`, reported as `Beh.envBad`. A process end is `.halted`, and a
-modelled trap is `.trapped`.
-
-```lean
-def srcOf (T : Target) (units : List (Opts × Ast.Program)) : C.Linked :=
-  { target := T, units := units.map (·.2),
-    profile := fun u => (units[u]?.map (·.1.profile)).getD C.Profile.base }
-```
-
-`C.CImplements units E sym spec` (#239, milestone 14's first exit; not
-yet in this repository) is planned in the same `VerifiedCCSpec`, about
-the same `C.Step`/`C.openLTS` of the same `C.Linked` and the same
-`C.EnvSpec` (#293, section 3). A proof about the unit `q` above, in that
-semantics, is about the source side of these statements, provided that
-it is about the post-intake `q` (`unit.document`), at the profile
-`C.Profile.base`, linked with the same other units.
-
-### The hypotheses, one by one
-
-For a link `L` whose `units` include the record's pair:
-
-1. **The link of the compiled units**: `LinkedFrom compileObj units bases
-   foreign envRet L`. All of its conjuncts: every unit compiles (for
-   this unit, by the compile the record names), giving the objects
-   `objs`; there is one base list per object (`bases.length =
-   objs.length`), with one base per section of the object, each a
-   multiple of that section's alignment (`ObjSection.align`); every
-   component of `foreign` is marked foreign (`c.foreign = true`); and the
-   objects, placed at `bases`, then the foreign components, link into
-   `L` by the link model (`Link.link … envRet = .ok L`). That the real linker's output is this `L` is not
-   proved. The linked-image check (`lean-cc --check-image`, or the
-   driver's own check of the links it makes) compares the image with
-   the model, and the Lake link used by verified_extern is outside it
-   until #293's AST-only image check (docs/TRUST.md, *Linked programs*,
-   *The linked-image check in the driver*).
-2. **The source units link**: `(srcOf Target.x86_64_linux units).WF`
-   (`C.Linked.WF`, `VerifiedCCSpec/C/Program.lean`). Among its fields:
-   each unit's target name is the link's (`target`, a comparison of
-   names), and, for the symbols the units define or use
-   (`Linked.syms`), a symbol has at most one definition, is an object or
-   a function, not both, and has declarations of compatible types
-   across units (the model's compatibility, `Linked.CompatTy`). It is
-   the model's well-formedness check, not a complete C17 link check:
-   declarations of a symbol no unit defines or uses are not compared
-   (`extern int x;` and `extern long x;` in two units, `x` unused, pass,
-   though C17 6.2.2p2 and 6.2.7p2 ask compatible types), and alignments
-   are compared by divisibility (`alignDef`), not the equivalent
-   specifiers C17 6.7.5p8 asks (docs/TRUST.md, *Known weakness of the
-   statements*). Divisibility is stricter than C17 in one case a
-   consumer can meet with valid records: `_Alignas(4) int g[6] = {0};` in
-   one unit and `extern int g[6];` in another. C17 allows the plain
-   declaration, but the model gives it the ABI alignment of 16, the
-   definition is less aligned, and `WF` fails, so the premise cannot be
-   established though each unit passes its intake (docs/C-SEMANTICS.md,
-   restrictions that make programs unlinkable; `def_align_unlinkable`). That a unit's sizes and layouts really are x86-64 Linux's is
-   not a field: for this unit the frontend elaborated it for that target;
-   for the consumer's other units it is the consumer's to establish.
-   The driver checks it (`CLinkCheck.wfCheck`) only of the links whose
-   image it checks; for every other link (a partial link `-r`, a link
-   outside the check's scope, a Lake link) it is the consumer's premise.
-   `WF` is about the modelled C units only. Of a definition supplied by
-   `foreign` (a GCC object, the Lean runtime), the link model asks the
-   name, the binding, a function's arity and an object's section, not
-   its C type: that it has a type compatible with the units'
-   declarations (C17 6.2.7p2) is the consumer's responsibility, and
-   matching names and ABI slots does not establish it
-   (`VerifiedCCSpec/Correctness.lean`, on `LinkedFrom`).
-3. **The loader**: `Open.LinkLoaded L st (ifaceOf … units) s₀`. The
-   initial machine state `s₀` is `L`'s image loaded, with the boundary's
-   addresses and a guard of at least a page below the stack `st`
-   (`Link.LinkLoaded`), and `Open.Boundary`: every foreign function of
-   the interface (`ifaceOf … .ext`: those the units use, with a
-   signature the boundary covers; an unused `extern int unused(void);`
-   needs no definition, C17 6.9p5) has an address, at a stub with no
-   instruction of ours, in the foreign code, and no two of them share an
-   address (`extInj`);
-   every signature, foreign and of the entries, fits the argument
-   registers (`fitsRegs`); every entry's label is fetchable
-   (`entryFetch`); the foreign code lies in the code range. And the
-   foreign definitions fit the units' declarations: objects at least as
-   large (`objsFit`); placed as declared (`declsFit`): each declared
-   foreign object an object symbol at an address that is a multiple of
-   its alignment, inside one foreign non-text piece, disjoint from the
-   other declared foreign objects, an object declared without a size at
-   an address aligned as declared, and each foreign function in foreign
-   code; and the volatile extents covered by their symbols (`volsFit`: an
-   incomplete foreign array whose symbol covers only part of an element
-   does not). These are ABI and image requirements of the model; C17
-   6.2.7p2 and 6.7.5p8 make a mismatched program undefined, which is why
-   refusing it is sound. This is trusted
-   (the loader assumption, docs/TRUST.md, section 3).
-4. **Footprint coverage**: `∀ x, Open.footprint L st (ifaceOf … units) x →
-   E.imageArea x`. `Open.footprint` (`VerifiedCCSpec/Target/X64/Open.lean`)
-   is `[st.stackLo - 16, st.top)` (the stack and the 16 bytes below
-   it), the `.text` hull, the units' pieces and the symbol table's
-   objects. The premise puts them in `E.imageArea`; it does not stop the
-   environment from allocating there. The source semantics classifies
-   such an allocation (`EnvOp.alloc` meeting `E.imageArea`, a foreign
-   callback announcing one of its stack objects, say) as the
-   environment's violation (`Mem.EnvBadOps.allocBad`, `Beh.envBad`),
-   and the theorems excuse what follows it (*The excusals*). A file
-   check cannot establish the premise for an arbitrary `E`, so it stays a
-   premise about `E`.
-5. **Intake** (`compile_no_stuck` only): `∀ u ∈ units, Intake u.2`, where
-
-   ```lean
-   def Intake (p : Ast.Program) : Prop :=
-     Frontend.Slice.InSlice p ∧ Frontend.Typed p ∧ Proof.Progress.Scoped p
-   ```
-
-   For the record's unit this follows from its compile:
-   `Main.intake_of_compileObj` (`Main/Total.lean`) proves
-   `compileObj o p = .ok obj → Intake p ∧ Frontend.Bounds p ∧ Frontend.Names p`,
-   because `compileObj` lowers first and the lowering refuses what
-   `sourceCheck` does not accept. A consumer that holds `q` as a Lean
-   term can also discharge it through `Main.sourceCheck_ok_iff`, or from
-   the frontend's `WellTyped` with `InSlice` (`Proof.WellTyped.typed_of`,
-   `Proof.WellTyped.scoped_of_wt`). Every other unit of `units` needs it
-   too.
-
-`E` is universally quantified. The statements hold for every environment
-`E : C.EnvSpec`: its external-call contracts (`E.contract`), its
-assembly contracts (`E.asm`), its top-level caller's contract
-(`E.topLevel`) and its `imageArea`.
-
-### What they conclude
-
-There is a source start `c₀` with `ImageStart Target.x86_64_linux units
-L s₀ c₀`: an initial state of `C.openInit` (the linked units, the empty
-trace, the environment in control with a startup memory `C.InitMem`, or
-`.wrong` if a static initialiser is undefined, `C.StartupOK`) whose
-startup memory matches the loaded image (`ImageMem`). The match has two
-limits, with consequences for both theorems and `compile_safe`
-(`VerifiedCCSpec/Correctness.lean`, on `ImageMem`; docs/C-SEMANTICS.md,
-*Restrictions of the supported domain*, item 7). A foreign object's
-startup bytes are integers there, and the foreign component's private
-static storage has no block: a foreign `static int x; int *p = &x;`
-dereferenced in our units is defined C (C17 6.2.4p3, 6.6p9, 6.5.3.2p4)
-but undefined in the source the theorems compare with, so the guarantee
-ends there. And only revealed blocks are placed at the image's
-addresses: the placement of an unrevealed internal static can differ
-from the linked image, so a comparison such as `&a + 1 == &b` (C17
-6.5.9p6) can go another way in the source than in the image. From `c₀`:
-
-- **`compile_refines`**: every behaviour `bt` of the machine
-  (`Open.lts` of the loaded image, from `Open.init s₀`) is permitted by a
-  behaviour `bs` of `C.openLTS (srcOf … units) E` from `c₀`
-  (`bt.Improves bs`). Either `bt = bs`, or `bs` reaches undefined
-  behaviour (`Beh.ub tr`) or an environment contract violation
-  (`Beh.envBad tr`) after a prefix `tr` of `bt`'s trace, and any `bt`
-  extending `tr` is then allowed, or `bt` is a stack-exhaustion fault
-  (`Beh.fault tr`) after a trace `tr` that `bs` also produces.
-- **`compile_no_stuck`**, with hypothesis 5: the same, with a `bs` that
-  is not stuck (`∀ tr, bs ≠ .stuck tr`). A stuck machine is then
-  possible only after a prefix at which the source reaches undefined
-  behaviour or the environment breaks its contract.
-
-**The excusals, explicitly.** Neither theorem says anything about the
-machine after a trace prefix at which some source execution reaches
-`Beh.ub` or `Beh.envBad`, that is, the semantics' `.wrong` or
-`.envWrong`. `Beh.envBad` is the environment's violation, by event
-(`EnvViolation` and `AsmViolation`, `VerifiedCCSpec/C/Step.lean`). In
-each, a guard on the event comes first: a return (`extRet`) or a call in
-(`callIn`) whose values have the ABI shapes of the pending result or the
-callee's parameters (`RetShape`, `CallInShape`), a `callInUncovered`
-whose target is a definition outside the ABI relation's domain, an
-`asmRet` with no `unread` output. An event that fails its guard is no
-violation, whatever its operations: `extRet none` for a pending `int`
-call is impossible, even with a double free among its operations. Then
-the operations: operations it may not make
-(`Mem.EnvBadOps`: a read or write outside live shared memory, a write
-to a read-only object, an allocation of zero bytes (a restriction of the
-model: C17 7.22.3p1 makes a zero-size request implementation-defined),
-one that meets `E.imageArea` or has no valid address, a free of what is
-not a live object it allocated, a second free included; a thread start
-and the end of the main thread are too, but see *Nothing outside the
-traces*) are a violation
-whatever the response; then, with permitted operations, the response:
-- a return (`extRet`): no pending call, a contract that forbids it
-  (`Contract.allowed`), or a value of the result's ABI shape that is no
-  value of its type (a `_Bool` of 2);
-- a call in (`callIn`): a contract that forbids it (`E.topLevel`, or the
-  pending call's), no function it may call there, or arguments of the
-  parameters' ABI shapes that are no values of their types (a `_Bool`
-  of 2, an argument it did not pass, `AbiVal.unread`). A call in to a
-  definition outside the ABI relation's domain is its own event,
-  `callInUncovered`, a violation once its operations are permitted;
-- `exit`, `abort` or an `envStep` its contract forbids (an `envStep`
-  with no pending call too);
-- an assembly block's end (`asmRet`) or step (`asmStep`): its operations
-  are checked against the block's permissions (`Mem.AsmOps`,
-  `Mem.AsmBadOps`, GNU extended-asm rules beyond C17): a read or write
-  outside its operands' memory without a `"memory"` clobber, or an
-  allocation or free without one, is a violation even where the
-  environment's own rules would permit it. Then a response its contract
-  forbids, an end that continues at a label, or outputs that are no
-  values of the outputs' types (the wrong number or width, a `_Bool`
-  other than 0 or 1). A callback, `exit` or `abort` while a block is
-  pending is checked as the environment's, with the block's contract and
-  permissions (`ContractOK`, `asmRespOK`). An `asmRet` or `asmStep` with
-  no block pending (at a top-level wait) is a violation once its
-  operations are the environment's permitted ones. A trap its contract
-  forbids has no step at all (`asmTrap` needs the contract's `trap`),
-  so it gives no `envBad` prefix.
-
-So a response that fails its guard is no violation but impossible, and
-so is one in which a read disagrees with memory before any violation: such a read never establishes `envBad`, whatever the
-response's contract says. Each excusing prefix is that of an execution
-from the same matching start `c₀`. A stack-exhaustion `fault` is allowed after any
-source trace prefix. If some source execution reaches undefined
-behaviour with the empty trace (at startup, say), the guarantee is
-vacuous for that environment (PLAN.md).
+1. **The invocation.** The unit was compiled as in *The invocation*
+   above. The profile is `C.Profile.base`, the only one the driver
+   compiles under.
+2. **The record check.** `lean-cc --check-ast-record=R O` passes, with
+   `--ast` given the AST the consumer's proof is about. Alternatively,
+   the consumer compares its unit and options with the record's
+   `identity`. This ties the object `O` to `q` (*Checking a record*).
+3. **The link** (`LinkedFrom`). Every unit of the link compiles under
+   `compileObj`, the bases are aligned, and the foreign components link
+   into `L` by the link model. That the real linker's output is `L` is
+   shown by `lean-cc --check-image` where it applies. It is a premise
+   for a link outside that check, including Lake's (docs/TRUST.md,
+   *Linked programs*, *The linked-image check in the driver*).
+4. **The source units link** (`(srcOf … units).WF`, `C.Linked.WF` in
+   `VerifiedCCSpec/C/Program.lean`). The driver checks it only for the
+   links whose image it checks. Of foreign definitions, only names,
+   bindings and arities are modelled. Their C types are the user's
+   responsibility (`Correctness.lean`, on `LinkedFrom`).
+5. **The loader** (`Open.LinkLoaded`, with `Open.Boundary`, `objsFit`,
+   `declsFit` and `volsFit` in `VerifiedCCSpec/Target/X64/Open.lean`).
+   This is trusted (docs/TRUST.md, the loader assumption).
+6. **Footprint coverage** (`∀ x, Open.footprint … x → E.imageArea x`).
+   This is a premise about `E`; no file check establishes it.
+7. **Intake** (`compile_no_stuck` only). For the record's unit this
+   follows from its compile (`Main.intake_of_compileObj`,
+   `Main/Total.lean`). Every other unit of the link needs it too.
 
 ### What they do not give
 
-- **No per-call statement.** Both theorems are about whole executions of
-  the loaded image from `ImageStart`. They do not say that a call into
-  `sym`, made at some point in an execution, behaves as the source call
-  does, separately from the rest of the execution. And a
-  `C.CImplements` proof about `sym` is not by itself a premise of
-  either theorem. Carrying a call-level proof to the image is
+These points are set out in `Correctness.lean` and
+docs/C-SEMANTICS.md, *Restrictions of the supported domain*.
+
+- **No per-call statement.** The theorems are about whole executions.
+  Carrying a `C.CImplements` proof (#239) to the image is
   `CImplements.toImage` (#293, section 4), which is not yet available.
-  Its premises keep three things apart: that `E`'s contract permits a
-  call (`Contract.allowed`, `E.topLevel`), that the call meets the
-  entry precondition the `CImplements` proof assumes, and that the
-  source admits it: a permitted call whose arguments decode can still
-  fail to bind its parameters (`callInUB`, `.wrong`). It needs startup
-  safety, and admission of every permitted call attempt in every
-  reachable source waiting state (nested ones too), with a
-  contract-valid prefix.
-- **No absence of undefined behaviour.** `compile_safe` (the safe-program
-  corollary, `SafeStatement`, `SafeAt`) takes as a premise that no
-  source execution from any matching start reaches undefined behaviour:
-  `∀ c₀, ImageStart … c₀ → Safe (C.openLTS … E) c₀`. That premise is
-  about all of `units` and every behaviour of `E`, not about one
-  function. Its conclusion removes undefined behaviour as an excuse, not
-  the others: every machine behaviour `bt` is a source behaviour `bs`,
-  or extends a prefix after which `bs` is `Beh.envBad`, or is a
-  stack-exhaustion fault after a source prefix (`bt = bs ∨ (∃ tr, bs =
-  .envBad tr ∧ bt.HasPrefix tr) ∨ ∃ tr, bt = .fault tr ∧ bs.HasPrefix
-  tr`). So a source-safe unit can still have a stuck machine behaviour
-  after a forbidden environment response.
 - **No claim about the C text.** The theorems are about the AST `q`.
-  That `q` is what the C source means is the frontend's elaboration,
-  which is trusted (docs/TRUST.md, *Trusted base*). The record ties the
-  object to `q`; it does not tie `q` to the consumer's theorem inputs
-  unless the consumer compares them with the record's `identity` (check
-  8 alone compares the elaborated AST, not the
-  post-intake unit or the options).
-- **Nothing outside the traces.** A thread start (`thrd_create`,
-  `pthread_create`) and the end of the main thread before the process
-  (`thrd_exit` on the sole thread, which still runs the termination
-  handlers, C17 7.26.5.5p5) are violations in the source, but the
-  machine (`Open.Ops`) has no event for them, so no machine trace has
-  the prefix that would excuse what follows: a real execution leaves
-  the guarantee at either (docs/C-SEMANTICS.md, *Restrictions of the
-  supported domain*, item 16). Top-level environment activity with no
-  later `callIn`, `exit` or `abort`, a foreign function handing out the
-  address of an undeclared foreign global, execution past the first
-  access below the initial stack mapping, and allocation in an unmapped
-  gap of the read-only hull are not covered
-  (`VerifiedCCSpec/Correctness.lean`, *What the traces cover*;
-  docs/C-SEMANTICS.md, *Restrictions of the supported domain*). Two
-  ordinary foreign interactions end the guarantee too (ibid., items 6
-  and 8): a foreign function handing a callback the address of its own
-  live automatic object (C17 6.2.4p6), whose announcement meets the
-  stack in `E.imageArea` and is a violation; and a foreign function
-  returning a pointer into read-only storage that has no block in the
-  source, a private string literal say (C17 6.4.5p6–7), which no
-  announcement can describe (an announced block is writable). Where the
-  contract allows the return unannounced, the pointer is in the trace as
-  an integer with no provenance: comparing it with a null pointer is
-  defined in the source too (C17 6.3.2.3p3, 6.5.9p5–6), and the
-  guarantee ends at a dereference (or any operation that needs its
-  provenance). Read-only foreign storage that the units declare and use
-  (`extern const char name[4];`, with a use a linked unit keeps, so that
-  `name` is in `Linked.syms`) has a block from startup and needs no
-  announcement; a declaration with no use kept gives it no block.
-- **No position-independent shared-object or Lake PIE link guarantee.**
-  Lake's links are PIE (#266, milestone 6), and the Lean runtime brings
-  a `PT_TLS` segment that the image check's reader does not yet accept
-  (#290, item 2). The theorems apply to such an image only once its
-  link is shown to be `L` and its loading `Open.LinkLoaded`.
+  That `q` is what the C source means rests on the frontend's
+  elaboration, which is trusted (docs/TRUST.md, *Trusted base*).
+- **No Lake PIE link guarantee yet.** The Lean runtime's `PT_TLS`
+  segment is not yet accepted by the image check (#290, item 2).
 
 ### What a consumer trusts at `lvcc-compile`
 
-With the record checked and the consumer's AST compared with it
-(`identity`, with check 8 comparing its elaborated AST), the object is the compiled model of the AST
-the consumer's proof is about, except for what the trusted base lists
-for every `lean-cc -c` object (docs/TRUST.md): Lean and the semantics as
-stated, the driver (including the record writer and this check), the
-asm library's printer and its encoder's instruction sizes (that the
-text printed assembles to the model's code and data,
-`VerifiedAsm.Program.print`, `dirSize?`), the host assembler, and, for
-a link, the link and loader premises 1–4 above. The record's check does
-not compare the object's bytes with the assembly: it checks the
-object's digest against the record, and the FNV-1a hash in the object's
-note against the replayed assembly. That the object's code is the
-assembly's rests on the host assembler (an object whose code differs,
-with the same note, would pass), and a printer that printed a wrong
-instruction of the same size would pass too; the
-linked-image check (`--check-image`) compares the loaded instructions
-and data with the model, so it can catch that, where it applies.
+The trusted base listed for every `lean-cc -c` object (docs/TRUST.md) is
+trusted here too, including the record writer and its check. The
+record's check compares the object's digest with the record, and the
+note's FNV-1a hash with the replayed assembly. It does not compare the
+object's code with the assembly. That rests on the asm library's
+printer and the host assembler, and `--check-image` compares the loaded
+code with the model where it applies.
 
-The proof's C semantics and the compiler's are the same definitions,
-`C.openLTS` of `VerifiedCCSpec`, when the consumer's proof is checked
-against definitions identical to those the `lean-cc` that wrote the
-record was built from. The way to establish that is the same revision
-of `VerifiedCCSpec` (two revisions that differ only in documentation
-would do too). Checking the record does
-not establish that: the executable digest compares the checking binary
-with the record, not the consumer's definitions with the producer's.
-Matching definitions are the consumer's obligation, met by using that
-one revision (the `lean-verified-c-compiler` revision the consumer
-pins, from which it also builds the `lean-cc` it runs).
+The consumer's proof and the compiler must use the same definitions of
+`VerifiedCCSpec`. Use one `lean-verified-c-compiler` revision for both
+the proof and the `lean-cc` that wrote the record. Checking the record
+does not establish this: the executable digest compares the checking
+binary with the record, not the consumer's definitions with the
+producer's.
