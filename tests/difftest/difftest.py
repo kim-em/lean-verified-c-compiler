@@ -736,16 +736,19 @@ def frontend_files():
     return files
 
 
+def dir_corpus_names(a):
+    """(name, directory) of each `--dir` corpus: one is the corpus `dir`;
+    with several, each keeps its identity (`dir:PATH`), so their counts
+    and exclusions are reported apart."""
+    dirs = a.dir or []
+    return [("dir" if len(dirs) == 1 else f"dir:{d}", d) for d in dirs]
+
+
 def corpus_files(a):
     """(corpus name, path) of every candidate file, and the excluded ones
     with their reasons."""
     out, excluded = [], {}
-    dirs = a.dir or []
-    for d in dirs:
-        # One `--dir` is the corpus `dir`; with several, each keeps its
-        # identity (`dir:PATH`), so their counts and exclusions are
-        # reported apart.
-        name = "dir" if len(dirs) == 1 else f"dir:{d}"
+    for name, d in dir_corpus_names(a):
         for p in sorted(glob.glob(os.path.join(d, "**", "*.c"), recursive=True)):
             out.append((name, os.path.abspath(p)))
     if a.frontend:
@@ -818,7 +821,9 @@ def run_corpus_file(item, cfg, out_dir, raw_dir=None):
 
 
 def finish_corpus_file(path, corpus, rec, cfg, out_dir, raw_dir):
-    name = f"{corpus}-{hashlib.sha256(path.encode()).hexdigest()[:12]}"
+    # The artifacts' file name: the corpus's kind (`dir`, not the label
+    # `dir:PATH`, which may hold `/`) and the path's hash, unique per file.
+    name = f"{corpus.split(':', 1)[0]}-{hashlib.sha256(path.encode()).hexdigest()[:12]}"
     if raw_dir and (rec["class"] in FAILURES or rec["class"] in INCONCLUSIVE):
         # The raw result (diagnostics and observations, which can quote the
         # file) only in the local --raw-out directory.
@@ -886,11 +891,13 @@ def cmd_corpus(a):
         selected = [(p, r, c) for p, r, c in results if r["class"] != "not-in-slice"]
         counts, failures, three = tally([(os.path.relpath(p, harness.REPO), r, c) for p, r, c in selected], "file")
         nfail = sum(counts.get(c, 0) for c in FAILURES)
-        by_corpus = {}
+        # Every requested `--dir` corpus is reported, an empty one with no
+        # candidates, so it is told apart from one never requested.
+        by_corpus = {n: {"candidates": 0, "in_slice": 0} for n, _ in dir_corpus_names(a)}
         # The files the slice check excluded, per corpus: with the lexical
         # fallback, which refuses what it cannot classify, a growing count
         # shows coverage lost (docs/TESTING.md, *Slice restriction*).
-        not_in = {}
+        not_in = {n: 0 for n in by_corpus}
         for _, r, _ in results:
             b = by_corpus.setdefault(r["corpus"], {"candidates": 0, "in_slice": 0})
             b["candidates"] += 1
