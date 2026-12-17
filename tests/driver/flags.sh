@@ -797,8 +797,7 @@ rm -rf "$work"; cp -a "$tmpl" "$work"
   && pass "-Wl,-e,f -o f rebuilt" || fail "-Wl,-e,f -o f rebuilt"
 mkdir "$tmpl/vs"; printf '{ global: *; };\n' > "$tmpl/vs/v.map"
 # Rebuilds: a source whose text has INPUT (it reaches ld as an object), a
-# thin archive with a member INPUT.o, a -T script overriding a missing
-# --default-script.
+# thin archive with a member INPUT.o.
 rm -rf "$work"; cp -a "$tmpl" "$work"
 printf '# INPUT GROUP\n\t.text\n\t.globl f\nf:\n\tret\n' > "$work/src.s"
 (cd "$work" && "$cc" -nostdlib src.s -Wl,-e,f -o s1 && "$cc" -nostdlib src.s -Wl,-e,f -o s1) \
@@ -906,6 +905,7 @@ refused_with "-Wl,-entr=main (joined)" "'-Wl,-entr=main' is not supported: '-ent
 # Read as ld reads it: after -entry, -entr is its operand, and the
 # -shared after it is the shared request.
 refused_with "-Wl,-entry,-entr,-shared (-shared a shared request)" "position-independent code for shared libraries" -nostdlib f.s -Wl,-entry,-entr,-shared -o f
+refused_with "-### -Wl,-entr,main (a link's plan too)" "is a prefix of a long option ld takes with one dash" -### -nostdlib f.s -Wl,-entr,main -o f
 # The argument named is the one the abbreviation came from.
 refused_with "-Wl,-entry,-entr -Xlinker -entr -Xlinker m (names -Xlinker -entr)" "'-Xlinker -entr' is not supported: '-entr' is a prefix of a long option" -nostdlib f.s -Wl,-entry,-entr -Xlinker -entr -Xlinker m -o f
 # At an operand position the word is the operand, not an abbreviation:

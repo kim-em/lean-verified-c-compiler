@@ -753,6 +753,10 @@ def freshTempDir (pre : String) (tmpdir : Option String := none) : IO (Except St
         | .inappropriateType _ 20 _ => pure "/tmp"
         | _ => pure t
     | none => pure "/tmp"
+  -- Made by the root's real path (absolute, so the name `mktemp` gives
+  -- is too; #378's seventh review); one that cannot be resolved is
+  -- passed as it is, and `mktemp` then says why.
+  let root ← try pure (← IO.FS.realPath root).toString catch _ => pure root
   let r ← IO.Process.output { cmd := "mktemp", args := #["-d", "-p", root, pre ++ "XXXXXX"] }
   if r.exitCode != 0 then return .error s!"cannot create a private directory in {root}: {r.stderr.trimAscii}"
   let d := if r.stdout.endsWith "\n" then String.ofList r.stdout.toList.dropLast else r.stdout
@@ -760,7 +764,9 @@ def freshTempDir (pre : String) (tmpdir : Option String := none) : IO (Except St
   -- directory is the same one after the replay enters the recorded
   -- directory (#378's second review).
   try return .ok (← IO.FS.realPath d).toString
-  catch e => return .error s!"cannot resolve the private directory {d}: {e}"
+  catch e =>
+    try IO.FS.removeDir d catch _ => pure ()
+    return .error s!"cannot resolve the private directory {d}: {e}"
 
 /-- The build's scratch directory (`freshTempDir`, `lean-cc.XXXXXX`). -/
 def mkTempDir (tmpdir : Option String := none) : IO String := do

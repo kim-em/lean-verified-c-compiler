@@ -228,6 +228,23 @@ def resolveProspective (p : String) : IO String := do
       cur := (← real next).getD next
   return cur
 
+/-- Can `p` name a file once its missing directories are made: it does
+not end with `/` (nor `.` or `..`), and no component before the last
+names an existing entry that is no directory (`README.md/../x`, as the
+system reads it, cannot be traversed). Only such names are compared as
+`resolveProspective`s (#378's seventh review). -/
+def namesFile (p : String) : IO Bool := do
+  let cs := p.splitOn "/"
+  if p.isEmpty || p.endsWith "/" || cs.getLast? == some "." || cs.getLast? == some ".." then return false
+  let mut cur := if p.startsWith "/" then "" else "."
+  for c in cs.dropLast do
+    cur := if cur.isEmpty then "/" ++ c else cur ++ "/" ++ c
+    if c == "" then continue
+    match ← (System.FilePath.mk cur).metadata.toBaseIO with
+    | .ok m => if m.type != .dir then return false
+    | .error _ => pure ()
+  return true
+
 /-- Why the destination `f` of an output of `-fvcc-ast-record=` (the
 object, or the record) cannot be written, if it cannot: it must be absent
 or a regular file, not a symbolic link or a device (`-o /dev/null` would
@@ -476,10 +493,13 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
   if free then cPreflight o fo
   let mapDir ← if readsMap then some <$> mkTempDir else pure none
   let mapFile := mapDir.map (· ++ "/link.map")
-  -- Where the user's map goes (ld writes a map given a directory into
-  -- it, named after the output). A staged link refuses a directory map
-  -- (`checkStagedLink`), so only an unstaged one publishes there; a
-  -- staged link publishes a map named as a file (#378's sixth review).
+  -- Where the driver copies the private map to, for a link whose map it
+  -- reads (`mapFile`): the user's `-Map` file, or, for a directory, the
+  -- file ld would write there (named after the output). A staged link
+  -- refuses a directory map (`checkStagedLink`), so its copy goes to a
+  -- file named explicitly; an unstaged one with records may copy into a
+  -- directory; a link whose map the driver does not read passes `-Map` to
+  -- ld, which writes it itself (#378's sixth and seventh reviews).
   let userMapDest ← match userMap, mapFile with
     | some um, some _ =>
       if um.endsWith "/" || (← System.FilePath.isDir um) then
@@ -683,7 +703,8 @@ def main (args : List String) : IO UInt32 := do
         -- paths): refused before anything is written, as GCC refuses an
         -- output named as an input. Other aliases (a hard link) are not
         -- followed (docs/DRIVER.md, *Inputs*).
-        if (← resolveProspective f) == (← resolveProspective (o.output.getD "")) then
+        let out := o.output.getD ""
+        if (← namesFile f) && (← namesFile out) && (← resolveProspective f) == (← resolveProspective out) then
           IO.eprintln s!"lean-cc: -fvcc-ast-record={f}: the record and the object (-o) name one file"; return 1
         for (d, isRec) in [(o.output.getD "", false), (f, true)] do
           if let some e ← astRecordDestRefusal? d isRec then IO.eprintln e; return 1

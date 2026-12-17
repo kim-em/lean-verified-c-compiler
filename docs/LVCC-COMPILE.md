@@ -39,9 +39,11 @@ lean-cc -c UNIT.c -o UNIT.o -fvcc-ast-record=UNIT.o.vcc.json [-std=…] [-I… -
   `Driver/Main.lean`). The driver does not compare `FILE` with the
   build's other writes (docs/DRIVER.md, *Inputs*), but `FILE` and `-o`
   naming one file by their real paths (as they will be once their
-  directories exist) is refused before anything runs, and an existing
-  object as `FILE` is refused by the prefix rule below; another name of
-  the object (a hard link) is not followed. And both
+  directories exist; names that cannot name a file, `x/` or
+  `README.md/../x`, are not compared) is refused before anything runs,
+  with that diagnostic even when the file exists; another existing
+  object as `FILE` (no record) is refused by the prefix rule below;
+  another name of the object (a hard link) is not followed. And both
   destinations, the object and `FILE`, must be absent or regular files,
   not symbolic links or devices (`-o /dev/null` is refused), and an
   existing `FILE` must be a file with the record prefix: it
@@ -68,8 +70,11 @@ lean-cc -c UNIT.c -o UNIT.o -fvcc-ast-record=UNIT.o.vcc.json [-std=…] [-I… -
   directory made in that directory (by its real path), flushed, synchronised (the host's
   `sync FILE`, which must be on `PATH` and succeed) and read back exactly,
   then renamed over `FILE` (`publishAstRecord`; a failure of any step
-  refuses the record after the object is written, the old record kept), and a symbolic link put at `FILE` meanwhile is replaced, not
-  followed. The record is a new file, as GNU ld's output is: its mode is
+  refuses the record after the object is written, the old record kept). The
+  destination is checked again after the read-back
+  (`astRecordDestRefusal?`), so a symbolic link at `FILE` then refuses
+  the record; one put there after that check is replaced by the rename,
+  not followed (a change during the build, outside the threat model). The record is a new file, as GNU ld's output is: its mode is
   that of a file created in that directory (the umask, or the directory's
   default access control list), not an existing `FILE`'s.
 - Every other flag is as for any `lean-cc -c` (docs/DRIVER.md). An

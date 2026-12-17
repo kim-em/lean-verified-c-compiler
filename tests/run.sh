@@ -900,6 +900,11 @@ printf 'INPUT(%s)\nOUTPUT(custom-app)\n' "$sl/b.o" > "$sl/outscr/out.ld"
   && gcc -c "$fx/b.c" -o "$sl/outscr/gb.o" && (cd "$sl/outscr" && "$cc" "$sl/ga.o" gb.o 2>"$out/stage.err") && [ -x "$sl/outscr/a.out" ] \
   && pass "separate link: -### shows the default -o a.out, and a foreign link without -o writes a.out" \
   || fail "separate link: the default -o a.out: $(head -3 "$out/stage.err")"
+#     A pure linker query gets no -o: its -### line is gcc's own.
+(cd "$sl/outscr" && "$cc" -### "$sl/ga.o" -Wl,--version 2>"$out/stage.err") && grep -q '^ "gcc" .*"-Wl,--version"' "$out/stage.err" \
+  && ! grep -q '"-o"' "$out/stage.err" \
+  && pass "separate link: -### of a pure linker query shows no -o" \
+  || fail "separate link: -### of a pure linker query: $(cat "$out/stage.err" | tail -2)"
 #     A relative TMPDIR: the replay's private directory is absolute, so it
 #     is found from the recorded directory too (#378's second review), for
 #     a link and for --check-image from records; nothing is left in it.
@@ -973,19 +978,31 @@ cmp -s "$sl/keep" "$sl/keep.orig" && pass "separate link: a linker query (-Wl,--
 #     is published (a false failure, never a false pass; docs/DRIVER.md).
 #     The control, the same link with the dependency file elsewhere,
 #     links checked; the output seeded before the clobbering link is
-#     left as it was, and the refusal is the replay's, of a.c.
+#     left as it was, and the refusal is the replay's, of a.c. (One -MT
+#     for both, so the clobbered header is the control's .d byte for
+#     byte.)
 cp "$sl/src/inc/h.h" "$sl/h.h.keep"
 printf 'int extra_c(void) { return 0; }\n' > "$sl/c.c"
 echo old > "$sl/app-clob"; cp "$sl/app-clob" "$out/app-clob.seed"
-if ! "$cc" -fvcc-require-image-check -MD -MF "$sl/c.d" "$sl/c.c" "$sl/a.o" "$sl/b.o" -o "$sl/app-ctl" 2>"$out/stage.err" || [ ! -x "$sl/app-ctl" ]; then
+if ! "$cc" -fvcc-require-image-check -MD -MT clob -MF "$sl/c.d" "$sl/c.c" "$sl/a.o" "$sl/b.o" -o "$sl/app-ctl" 2>"$out/stage.err" || [ ! -x "$sl/app-ctl" ]; then
   fail "separate link: the control link with the dependency file elsewhere: $(head -3 "$out/stage.err")"
-elif "$cc" -MD -MF "$sl/src/inc/h.h" "$sl/c.c" "$sl/a.o" "$sl/b.o" -o "$sl/app-clob" 2>"$out/stage.err"; then
+elif "$cc" -MD -MT clob -MF "$sl/src/inc/h.h" "$sl/c.c" "$sl/a.o" "$sl/b.o" -o "$sl/app-clob" 2>"$out/stage.err"; then
   fail "separate link: a dependency file written over a recorded unit's header must fail the check"
-elif ! cmp -s "$sl/src/inc/h.h" "$sl/h.h.keep" && cmp -s "$sl/app-clob" "$out/app-clob.seed" \
+elif cmp -s "$sl/src/inc/h.h" "$sl/c.d" && cmp -s "$sl/app-clob" "$out/app-clob.seed" \
    && grep -q "the unit [^ ]*a\.c (compiled in [^)]*) \(cannot be recompiled\|recompiles to other assembly\)" "$out/stage.err"; then
   pass "separate link: a build write over a header the replay reads fails a.c's replay, the output left as it was; with the dependency file elsewhere it links checked"
 else fail "separate link: a write over a replayed header: $(head -3 "$out/stage.err")"; fi
 cp "$sl/h.h.keep" "$sl/src/inc/h.h"
+#     A recorded unit whose source is gone (its directory still there)
+#     cannot be replayed: the checked link is refused, the output left as
+#     it was (#378's seventh review).
+mkdir -p "$sl/gone"; printf 'int main(void) { return 0; }\n' > "$sl/gone/g.c"
+echo old > "$sl/gone/app"; cp "$sl/gone/app" "$out/gone.seed"
+if ! (cd "$sl/gone" && "$cc" -c g.c 2>"$out/stage.err"); then fail "separate link: a gone source: the compile: $(head -3 "$out/stage.err")"
+elif rm "$sl/gone/g.c" && (cd "$sl/gone" && "$cc" g.o -o app 2>"$out/stage.err"); then fail "separate link: a recorded unit whose source is gone must fail the check"
+elif grep -q "the unit [^ ]*g\.c (compiled in [^)]*) cannot be recompiled" "$out/stage.err" && cmp -s "$sl/gone/app" "$out/gone.seed"; then
+  pass "separate link: a recorded unit whose source is gone refuses the checked link, the output left as it was"
+else fail "separate link: a gone source: $(head -3 "$out/stage.err")"; fi
 #     The replay writes no dependency file, whatever the environment says.
 rm -f "$sl/deps.out"
 SUNPRO_DEPENDENCIES="$sl/deps.out x" "$cc" "$sl/a.o" "$sl/b.o" -o "$sl/app-env" 2>"$out/stage.err" \
@@ -1019,15 +1036,15 @@ printf 'int foo(void);\nint main(void) { return foo(); }\n' > "$sl/lib7/m.c"
 #     builds link, checked (#378's first review: no overwrite refusal).
 #     The second build's dependency file is the new one: mm.c gains an
 #     include in between, which it names.
-rm -f "$sl/lib7/mdapp" "$sl/lib7/mdapp.d"; rc=1; cp "$sl/lib7/m.c" "$sl/lib7/mm.c"; printf '#define MMH 1\n' > "$sl/lib7/mmh.h"
+rm -f "$sl/lib7/mdapp" "$sl/lib7/mdapp.d"; rc=1; fresh=no; cp "$sl/lib7/m.c" "$sl/lib7/mm.c"; printf '#define MMH 1\n' > "$sl/lib7/mmh.h"
 if (cd "$sl/lib7" && "$cc" -fvcc-require-image-check -MD mm.c libfoo.a -o mdapp 2>"$out/stage.err") && "$sl/lib7/mdapp"; [ $? -eq 7 ] && [ -s "$sl/lib7/mdapp.d" ] \
    && ! has 'mmh\.h' < "$sl/lib7/mdapp.d"; then
   { printf '#include "mmh.h"\n'; cat "$sl/lib7/m.c"; } > "$sl/lib7/mm.c"
   (cd "$sl/lib7" && "$cc" -fvcc-require-image-check -MD mm.c libfoo.a -o mdapp 2>"$out/stage.err") && "$sl/lib7/mdapp"; rc=$?
-  has 'mmh\.h' < "$sl/lib7/mdapp.d" || rc="$rc, mdapp.d not refreshed"
+  has 'mmh\.h' < "$sl/lib7/mdapp.d" && fresh=yes
 fi
-[ "$rc" -eq 7 ] && pass "separate link: a -MD link of C and a recorded archive member rebuilds over its dependency file, checked" \
-  || fail "separate link: -MD rebuild with a recorded archive: exit $rc, $(head -3 "$out/stage.err")"
+[ "$rc" -eq 7 ] && [ "$fresh" = yes ] && pass "separate link: a -MD link of C and a recorded archive member rebuilds over its dependency file, checked" \
+  || fail "separate link: -MD rebuild with a recorded archive: exit $rc, mdapp.d refreshed: $fresh, $(head -3 "$out/stage.err")"
 #     ld also searches its default script's SEARCH_DIRs, after every -L,
 #     read against the sysroot (Codex round 6 on PR 61): a recorded
 #     archive in SYSROOT/usr/local/lib64 is scanned, not refused.
@@ -1635,7 +1652,7 @@ TMPDIR="$r12/reg/c" "$cc" -fvcc-require-image-check "$fx/a.c" "$fx/b.c" -o "$r12
 mkdir -p "$r12/ro"; chmod 0500 "$r12/ro"
 TMPDIR="$r12/ro" "$cc" -fvcc-require-image-check "$fx/a.c" "$fx/b.c" -o "$r12/tr" 2>"$r11/err" \
   && fail "delivery: a TMPDIR that cannot be written: linked" \
-  || { grep -q "cannot create a private directory in $r12/ro" "$r11/err" && [ ! -e "$r12/tr" ] && [ -z "$(ls -A "$r12/ro")" ] \
+  || { grep -q "cannot create a private directory in $(realpath "$r12/ro")" "$r11/err" && [ ! -e "$r12/tr" ] && [ -z "$(ls -A "$r12/ro")" ] \
        && pass "delivery: a TMPDIR that cannot be written refuses the build, nothing written" \
        || fail "delivery: a TMPDIR that cannot be written: $(head -3 "$r11/err")"; }
 chmod 0700 "$r12/ro"

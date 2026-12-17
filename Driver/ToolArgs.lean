@@ -508,8 +508,9 @@ not as the short option its first letter names, as the table reads it
 (`-e ntr`), so its operand would be another word (Codex round 13 on PR
 #155: `-Wl,-entr,--version` links, its entry `--version`, which the
 table reads as a query; #378's first review: for every link, not only
-a rebuild; its second: only when a link runs, as GCC ignores the
-linker's words otherwise). -/
+a rebuild; its second: only in a link, as GCC ignores the linker's
+words otherwise; a link's `-###` plan is refused too, as the table would
+misread it, #378's seventh review). -/
 def ldAbbreviationRefusal (ws : List (String × String)) : Except String Unit := do
   -- Each argument's words are the next ones of `ws`, in order, so the
   -- argument a word came from is the one at its position (#378's fifth

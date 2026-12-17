@@ -525,6 +525,19 @@ else fail "alias: the record and the object spelled otherwise: $(tail -2 r.log)"
 if "$cc" -c fnv1a.c -o fresh.o -fvcc-ast-record=fresh.o > r.log 2>&1; then fail "alias: the record and the object at one absent path accepted"
 elif [ ! -e fresh.o ] && has "the record and the object (-o) name one file" < r.log; then pass "alias: the record and the object at one absent path refused, nothing written"
 else fail "alias: the record and the object at one absent path wrote it"; fi
+# Through a symbolic link to a directory: the same file, refused.
+mkdir -p actual; ln -sfn actual alias; rm -f actual/fresh.o
+if "$cc" -c fnv1a.c -o actual/fresh.o -fvcc-ast-record=alias/fresh.o > r.log 2>&1; then fail "alias: the record through a symbolic link to the object's directory accepted"
+elif [ ! -e actual/fresh.o ] && has "the record and the object (-o) name one file" < r.log; then pass "alias: the record through a symbolic link to the object's directory refused, nothing written"
+else fail "alias: the record through a symbolic link: $(tail -2 r.log)"; fi
+# A name that cannot name a file (a trailing /, or a regular file as a
+# directory) is not reported as naming the object (#378's seventh review).
+for rec in fresh.o/ notes.txt/../fresh.o; do
+  rm -f fresh.o
+  if "$cc" -c fnv1a.c -o fresh.o -fvcc-ast-record=$rec > r.log 2>&1 && [ -e "$rec" ]; then fail "record: -fvcc-ast-record=$rec written"
+  elif has "name one file" < r.log; then fail "record: -fvcc-ast-record=$rec reported as the object: $(tail -1 r.log)"
+  else pass "record: -fvcc-ast-record=$rec is not reported as naming the object ($(tail -1 r.log | cut -c1-80))"; fi
+done
 cp fnv1a.o same.o; cp same.o same.o.keep
 if "$cc" -c fnv1a.c -o same.o -fvcc-ast-record=same.o > r.log 2>&1; then fail "alias: the record over the object accepted"
 elif cmp -s same.o same.o.keep; then pass "alias: the record over the object refused, the object intact"
@@ -591,11 +604,11 @@ else fail "record: 300 headers: $(tail -2 r.log)"; fi
 # A unit that embeds standard input from a pipe: rebuilt over its earlier
 # record (a pipe is no file the record could be).
 printf 'unsigned char d3[] = {\n#embed "/dev/stdin"\n};\nint pip(void) { return d3[0]; }\n' > pipe.c
-# (The object is removed before each compile: with an existing object, the
-# driver runs the host gcc's dependency prepass, which a gcc before 15
-# fails on, having no #embed.)
+# (The second compile is over both earlier outputs: the driver runs no
+# host dependency pass, which a gcc before 15, having no #embed, would
+# fail.)
 rm -f pipe.o pipe.rec
-if printf 'x' | "$cc" -c pipe.c -o pipe.o -fvcc-ast-record=pipe.rec > r.log 2>&1 && rm -f pipe.o \
+if printf 'x' | "$cc" -c pipe.c -o pipe.o -fvcc-ast-record=pipe.rec > r.log 2>&1 \
    && printf 'x' | "$cc" -c pipe.c -o pipe.o -fvcc-ast-record=pipe.rec > r.log 2>&1 \
    && "$cc" --check-ast-record=pipe.rec pipe.o > /dev/null 2>&1; then
   pass "record: a unit embedding piped standard input rebuilt over its earlier record"

@@ -537,17 +537,17 @@ name (`stagedLinkProblem`), with `maps` a directory: a map named by a
 directory or with `%`, the linker's dependency file and
 `--force-exe-suffix` are refused; a map named by a file, or written to
 standard output, is not. -/
-def stagedProblems : List Bool :=
+def stagedProblems : List (Option Bool) :=
   [["-Wl,-Map=maps", "a.c", "-o", "app"], ["-Xlinker", "-Map", "-Xlinker", "maps", "a.c"],
    ["-Wl,-Map,%.map", "a.c"], ["-Wl,--dependency-file=app.d", "a.c", "-o", "app"],
    ["-Wl,--force-exe-suffix", "a.c"],
    ["-Wl,-Map=app.map", "a.c", "-o", "app"], ["-Wl,-Map,-", "a.c"], ["a.c", "-o", "app"]].map fun args =>
     match ok args with
-    | some o => (stagedLinkProblem o (· == "maps")).isSome
-    | none => false
+    | some o => some (stagedLinkProblem o (· == "maps")).isSome
+    | none => none
 
 theorem staged_link_derived : True := by
-  run_tac expectEq stagedProblems [true, true, true, true, true, false, false, false]
+  run_tac expectEq stagedProblems [some true, some true, some true, some true, some true, some false, some false, some false]
   trivial
 
 /-- A scratch directory (`freshTempDir`: the user's, mode 0700, in

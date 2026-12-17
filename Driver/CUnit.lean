@@ -196,8 +196,10 @@ writes no dependency file (it may still write the frontend's own headers,
 `callerDirVars`, and its private scratch). -/
 def replayClearedEnv : List String := ["DEPENDENCIES_OUTPUT", "SUNPRO_DEPENDENCIES"]
 
-/-- The script through which the replay runs the frontend's external
-preprocessor `cc` (`CFrontend.Options.hostCC`), with `replayClearedEnv`
+/-- The script through which the replay runs the frontend's host
+compiler `cc` (`CFrontend.Options.hostCC`: for its probe of the
+environment; the built-in preprocessor, not this, supplies the text the
+replay elaborates), with `replayClearedEnv`
 cleared. It runs in the directory the replay has entered
 (`withRecordedCwd`), which it inherits: the recorded one, so that the
 source path and the arguments, passed as they were spelled, read as they
@@ -205,8 +207,7 @@ did at the compile (`-include` looking in the working directory first,
 `__FILE__` spelled as at the compile, the presumed file name, which a
 `#line` may set; PR 61's first review), in the same directory
 as the built-in preprocessor, which supplies the text the replay
-elaborates (no second entry by path). The external preprocessor is the frontend's probe of the
-host compiler. -/
+elaborates (no second entry by path). -/
 def replayCppScript (cc : String) : String :=
   "#!/bin/sh\n" ++ String.join (replayClearedEnv.map (s!"unset {·}\n")) ++
     s!"exec {shQuote cc} \"$@\"\n"

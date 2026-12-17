@@ -101,7 +101,10 @@ that is also an input is refused (`input file 'X' is the same as output
 file`), as GCC refuses it (the comparison is of `-o` alone: an output
 the driver derives, as `-c -x c generated.o` does, and
 `--emit-c-unit`'s file are not compared). Beyond that a
-build does what its command line says, as GCC does: a write over another
+build does what its command line says, as GCC does (but for the AST
+record of `-fvcc-ast-record=`, whose destination has its own rules,
+docs/LVCC-COMPILE.md: it replaces only an earlier record, not one the
+compile read): a write over another
 of its inputs (`-c -save-temps a.S a.s`, which GCC carries out by
 overwriting `a.s`), over a header an input includes, or over a file ld
 reads is not refused, and for that the driver does not follow which
@@ -112,7 +115,12 @@ whose note reaches the output, refuses the final link, and a shared
 library with records refuses a checked link, whose private map the
 driver reads; a link the check does not take, a foreign-only one say,
 reads no map, so a recorded shared library a script brings in is not
-seen there). When `DEPENDENCIES_OUTPUT` or
+seen there). One difference from GCC is deliberate: a link without `-o`
+is given `-o a.out` explicitly (`Driver.defaultLinkOut`, shown by `-###`
+too), so a linker script's `OUTPUT(name)`, which GCC's link would
+follow, does not move the output away from the file the driver reads
+for records; a pure linker query (`-Wl,--version`) gets no `-o`, its
+line gcc's own. When `DEPENDENCIES_OUTPUT` or
 `SUNPRO_DEPENDENCIES` is set, compiling or checking C through
 lean-c-frontend (`-c`, `-S`, linking, `-fsyntax-only`, `--emit-c-unit`,
 `--check-image --c-unit`) is refused while either is set, to any value
@@ -233,7 +241,7 @@ target, which ld 2.42 ignores with a warning; `-f`/`--auxiliary`,
 `--architecture`, which ld 2.41 refuses as ambiguous, while `-A` works);
 `-K`, which this assembler does not take; abbreviations of long
 options, which both tools accept (`--noexec` for `--noexecstack`) but the
-tables do not list (in a link, a one-dash abbreviation of a long option
+tables do not list (in a link, or its plan under `-###`, a one-dash abbreviation of a long option
 ld takes with one dash, `-entr` for `-entry`, is refused, as ld reads it
 as that option, or refuses a prefix several options share, and the table
 as `-e ntr`: spell it `-entry`;
