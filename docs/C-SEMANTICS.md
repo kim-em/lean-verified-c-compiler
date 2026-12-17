@@ -6112,7 +6112,10 @@ meets.
   `null_typed_refused`, `weak_fun_decay_typed_ok`, `weak_conv_typed_ok`,
   `frontend_weak_null`). The startup memory comes from the flattened
   initialiser, the same `.addr "w" 0` for each of these, which boots
-  as eight zero bytes (`weak_p_starts_null`); the typed form only has
+  as eight zero bytes (`weak_p_starts_null`), merged with any zero run
+  beside them so that the flattened form keeps its canonical shape
+  (`mergeZeros`, the frontend's `zerosMerged`; `int *ps[2] = { &w, 0 };`
+  becomes one run of 16 zero bytes, `weak_null_zeros_merged`); the typed form only has
   to evaluate without undefined behaviour (`InitExprsOK`). `int *p = ((int *)&w) + 0;`, arithmetic on
   the null pointer, is refused (**model restriction**: GCC folds it to
   the null address). `_Bool b = &w;` with `w` already declared
@@ -6220,7 +6223,10 @@ aliases of one target, must itself declare each alias it names with the
 attribute, naming the target that resolution selects
 (`ResolveOK.aliasSeen`, `Linked.aliasSeen`; `alias_unseen_refused`; a
 weak alias of another target that another unit's strong alias overrides
-does not count, `alias_seen_other_refused`). GCC documents such a unit as undefined: "in the
+does not count, `alias_seen_other_refused`). This is a **model
+restriction**, broader than the rule it guards: the check is on names,
+so a unit that only compares `&a == &t` is refused too, while GCC's
+documentation is about access through both names: "in the
 absence of the attribute GCC assumes that distinct declarations with
 external linkage denote distinct objects. Using both the alias and the
 alias target to access the same object is undefined in a translation
@@ -6626,7 +6632,12 @@ constraint violation no meaning.
 A called inline-only function needs an external definition (C17 6.9p5:
 it is used in an expression). If no unit and no environment component
 defines it, the units are refused (`ResolveOK.weakRefs`,
-`inline_no_external_refused`). The use may also be a reference that
+`inline_no_external_refused`). One GNU exception: a call that only an
+inline-only body using `__builtin_va_arg_pack_len()` or
+`__builtin_va_arg_pack()` makes, where no call of that body may use it,
+is not counted (`liveUsedSyms`). GCC emits nothing for that body, so the
+GNU link needs no definition, while C17 6.9p5 bases the requirement on
+use in an expression, not on what is emitted (`pack_refs_not_live`). The use may also be a reference that
 only a typed static initialiser keeps (`_Bool b = f;`, whose flat form
 is the byte 1). `weakRefs` and `noBounds` look at typed initialisers
 too (`typedRefs`, `typed_ref_undef_refused`). This holds even for a GNU `gnu_inline`,

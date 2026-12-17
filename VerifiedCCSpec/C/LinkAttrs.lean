@@ -320,9 +320,18 @@ def mapItem (r : RefMap) : DataItem → DataItem
   | .addr s off => if r.null s then .zeros 8 else .addr (r.ren s) off
   | i => i
 
+/-- Merge consecutive zero runs: a flattened initialiser has none
+(`DataItem.zeros`: "Consecutive runs are always merged"; the frontend's
+`zerosMerged`), and a null relocation `mapItem` makes eight zero bytes
+may sit next to another or to existing zeros (`int *ps[2] = { &w, 0 };`). -/
+def mergeZeros (l : List DataItem) : List DataItem :=
+  l.foldr (fun i acc => match i, acc with
+    | .zeros a, .zeros b :: rest => .zeros (a + b) :: rest
+    | i, acc => i :: acc) []
+
 /-- Rewrite the references of an object's initialiser, in both forms. -/
 def mapInit (r : RefMap) (i : GlobalInit) : GlobalInit :=
-  { i with typed := mapStatic r i.typed, flat := ⟨i.flat.toList.map (mapItem r)⟩ }
+  { i with typed := mapStatic r i.typed, flat := ⟨mergeZeros (i.flat.toList.map (mapItem r))⟩ }
 
 /-! ### Definitions and their resolution -/
 

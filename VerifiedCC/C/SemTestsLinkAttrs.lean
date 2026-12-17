@@ -32,7 +32,7 @@ reject their mutations. The frontend-parsed tests are in
   `weak_null_call_ub` and `weak_call_resolved_ub` (calling an
   undefined weak function is undefined, also as resolution rewrites the
   call), `weak_array_null` (an undefined weak array decays to a null
-  pointer), `weak_flat_null` (`int *p = &w;` holds a null pointer),
+  pointer), `weak_flat_null` (`int *p = &w;` holds a null pointer), `weak_null_zeros_merged`,
   `weak_env_defines` (when the environment defines it, it is an ordinary
   external symbol), `weak_unit_defines` (when a unit defines it, it is
   not null), `strong_undef_refused` (an undefined strong reference does
@@ -40,7 +40,7 @@ reject their mutations. The frontend-parsed tests are in
 * aliases: `alias_shared` (an alias and its target are one block, from
   every unit), `alias_fun_order` (a function alias declared before its
   target), `alias_weak_overridden` (a weak alias overridden by a strong
-  definition elsewhere), `alias_type_mismatch_unlinkable`,
+  definition elsewhere), `alias_type_mismatch_unlinkable`, `alias_float_mismatch_unlinkable`,
   `alias_internal_refused`, `alias_fun_internal_refused`,
   `alias_dup_refused`, `alias_undefined_target_refused`,
   `alias_static_clash_refused`, `alias_main_refused`;
@@ -436,6 +436,21 @@ def pW : GlobalVar := { gv "p" .external .definition with type := ptrTy, align :
 
 def LP : Linked := LOf [unitOf #[wDecl, pW] #[]]
 
+/-- `int *ps[2] = { &w, 0 };` for an undefined weak `w`: the flat form is
+the relocation and eight zero bytes. -/
+def psInit : GlobalInit := { typed := .zero, flat := #[.addr "w" 0, .zeros 8] }
+
+def psW : GlobalVar := { gv "ps" .external .definition with align := 8, init := some psInit }
+
+/-- **The null relocation's zeros merge with the zeros beside it**
+(`mergeZeros`): the resolved flat form is one run of 16 zero bytes, as
+the frontend's `zerosMerged` requires. -/
+theorem weak_null_zeros_merged :
+    ((LOf [unitOf #[wDecl, psW] #[]]).resolveWith (undefEnv "w") noInl).units.map (fun Q =>
+      Q.globals.toList.filterMap fun g => if g.symbol == "ps" then g.init.map (·.flat.toList) else none) =
+      [[[.zeros 16]]] := by
+  decide
+
 /-- A unit declaring `EXT int s __attribute__((weak));` and, if
 `use`, a function reading it. -/
 def LWeakSym (s : String) (use : Bool) : Linked :=
@@ -644,6 +659,25 @@ theorem alias_resolves : LAl.Resolves LinkEnv.plain LAl' := by
 type is not compatible with its target's. -/
 def LAlLong : Linked :=
   LOf [unitOf #[aAlias, { tDef with type := .mk (.int .long) {} none, align := 8 }] #[useA]]
+
+/-- `float t = 1; EXT int a __attribute__((alias("t")));`: the same size
+and alignment, incompatible types. -/
+def LAlFloat : Linked :=
+  LOf [unitOf #[aAlias, { tDef with type := .mk (.float .float) {} none }] #[useA]]
+
+/-- An alias of an incompatible type of the same size does not link
+either (`Linked.WF.sameObjType`, C17 6.2.7p2). -/
+theorem alias_float_mismatch_unlinkable : ¬ (LAlFloat.resolveWith LinkEnv.plain noInl).WF := by
+  intro h
+  have hl : 1 < ((LAlFloat.resolveWith LinkEnv.plain noInl).objDecls ⟨none, "t"⟩).length := by decide
+  have h0 : (((LAlFloat.resolveWith LinkEnv.plain noInl).objDecls ⟨none, "t"⟩)[0]'(by omega)).2.type.ty =
+      .float .float := rfl
+  have h1 : (((LAlFloat.resolveWith LinkEnv.plain noInl).objDecls ⟨none, "t"⟩)[1]'hl).2.type.ty = .int .int := rfl
+  obtain ⟨R, -, -, hc⟩ := (h.sameObjType ⟨none, "t"⟩ (by decide)
+    (((LAlFloat.resolveWith LinkEnv.plain noInl).objDecls ⟨none, "t"⟩)[0]'(by omega)) (List.getElem_mem (by omega))
+    (((LAlFloat.resolveWith LinkEnv.plain noInl).objDecls ⟨none, "t"⟩)[1]'hl) (List.getElem_mem hl)).2
+  rw [h0, h1] at hc
+  simp [tyCompatIn] at hc
 
 /-- An alias of an incompatible type does not link (C17 6.2.7p2: the
 alias is a declaration of its target's entity). -/
