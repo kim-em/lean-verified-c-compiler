@@ -4974,8 +4974,8 @@ execution only under these hypotheses, each stated in 3.1:
 - no operation in it of one orientation is on a stream that `fgets` or
   `fgetws` with `n` of 1 left unoriented after an operation of the other
   (departure 1.2.38, 2.6; 7.21.2p4–5);
-- no atomic action in it, a foreign contract's included, is on an object
-  that is not a C17 atomic object (5.1.2.4p7, 6.5p6–7; 3.1);
+- no atomic history action in it, a foreign contract's included, has a
+  span that is not exactly one C17 atomic object (a one-byte `__atomic_test_and_set_4` on an `_Atomic unsigned int` included; 5.1.2.4p7, p23, 6.5p6–7; 3.1);
 - it takes **no reset of 1.2.29**: the runtime's reset of a flag during
   the unwind of a termination of the thread of an effective call's
   function, by `thrd_exit` or by a foreign call (2.2), which can run the initialiser's writes twice, against
