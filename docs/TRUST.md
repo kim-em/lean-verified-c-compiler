@@ -1162,6 +1162,8 @@ its boundary assumes of the other code in the process:
 docs/design/CONCURRENCY.md specifies these; they enter the trusted base
 with the concurrency statements.
 
+- **Platform premises of the store-buffer model** (CONCURRENCY.md, 2.2, 5.2, 5.4). Thread creation drains the creating thread's buffer before the child runs, and a thread's end drains its buffer before its `threadEnd` release; unmapping a page happens only after every pending store to it has reached memory; a thread stopped on one processor and resumed on another has its earlier stores visible to every processor before it runs again, and no store buffer is shared by two threads; and glibc's lock elision is disabled (`glibc.elision.enable` unset, the default), since a transactional critical section is outside the TSO model. These are platform facts, not derived from the SDM.
+
 - **Foreign mutexes have supported attributes.** The `pthread_mutex_*`
   contracts cover a mutex with default attributes or a type set by
   `pthread_mutexattr_settype`, not robust, with protocol
@@ -1189,7 +1191,7 @@ with the concurrency statements.
     other (7.21.2p7–8) and orders nothing else; the rest of the runtime's
     stream locking is its own;
     exit-time flushing and closing attempts to write out each stream's pending
-    bytes, the output being what the host accepts (7.22.4.4p4);
+    bytes, the output being what the host accepts, and removes the files that `tmpfile` created (7.22.4.4p4; a runtime that unlinks such a file when creating it meets this);
   - **C++ runtimes**: foreign C++ code makes no callback into the units
     outside the modelled calls, and the cleanups (destructors and
     `catch` blocks) that `pthread_exit`'s forced unwind runs touch no

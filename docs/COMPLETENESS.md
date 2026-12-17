@@ -99,8 +99,7 @@ intake check (docs/design/CONCURRENCY.md), and each is a completeness gap. The l
   (`atomic_thread_fence`, `atomic_signal_fence`, `atomic_flag_*`), which
   C17 allows for library functions (7.1.4p1) (CONCURRENCY.md, 6.2).
   Taking the address of the generic functions, `atomic_is_lock_free`
-  among them, is not a gap: 7.17.1p6 makes suppressing their macros
-  undefined. The same refusal for the `libatomic` entry points is a
+  among them, is not a gap on the pinned GCC 11.5, which provides them as macros: 7.17.1p6 makes suppressing such a macro undefined (it also lets an implementation provide a generic function with external linkage instead, which the profile's does not). The same refusal for the `libatomic` entry points is a
   restriction on GNU symbols that C17 does not define. With it, every
   call from the units that gets one of these entry points' named contracts is direct; calls
   through environment-supplied addresses remain, under the generic
