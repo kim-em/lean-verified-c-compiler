@@ -636,12 +636,17 @@ def probePrereqs (r : String) : Option String :=
     cs.take 9 == "/dev/null".toList && (match cs.drop 9 with
       | [] | ' ' :: _ | '\t' :: _ | '\n' :: _ | '\\' :: '\n' :: _ => true
       | _ => false)
-  let rec go : List Char → Option (List Char)
-    | '\\' :: _ :: cs => go cs
-    | ':' :: cs => if isDevNull (blank cs) then some cs else go cs
-    | _ :: cs => go cs
-    | [] => none
-  (go r.toList).map String.ofList
+  -- `depth`: the `$(`/`${` references open (a Make expression, whose
+  -- colons are its own; #187's twenty-sixth review).
+  let rec go : Nat → List Char → Option (List Char)
+    | d, '\\' :: _ :: cs => go d cs
+    | d, '$' :: '$' :: cs => go d cs
+    | d, '$' :: '(' :: cs | d, '$' :: '{' :: cs => go (d + 1) cs
+    | d + 1, ')' :: cs | d + 1, '}' :: cs => go d cs
+    | 0, ':' :: cs => if isDevNull (blank cs) then some cs else go 0 cs
+    | d, _ :: cs => go d cs
+    | _, [] => none
+  (go 0 r.toList).map String.ofList
 
 /-- One step of the literal scan of `joinCommentLines` and `dumpCanon`
 in text: the state after `c` when `c` is not white space nor starts a
@@ -651,9 +656,13 @@ number character was last (`idc`). With `c23`, a `'` in a number is
 C23's digit separator, not a character literal (6.4.8; #187's
 twenty-third review); before C23 it begins one (#187's twenty-fifth
 review). -/
-def litStep (c23 num idc : Bool) (c : Char) : Nat × Bool × Bool :=
+def litStep (c23 num idc : Bool) (c : Char) (next : Option Char) : Nat × Bool × Bool :=
   if c == '"' then (2, false, false)
-  else if c == '\'' then if c23 && num then (0, true, true) else (3, false, false)
+  else if c == '\'' then
+    -- A separator only before a digit or a nondigit (C23 6.4.8: `pp-number
+    -- ' digit`, `pp-number ' nondigit`): `1'/*'` is a number and a
+    -- character constant (#187's twenty-sixth review).
+    if c23 && num && next.any (fun d => d.isAlphanum || d == '_') then (0, true, true) else (3, false, false)
   else if c.isDigit then (0, num || !idc, true)
   else if c.isAlphanum || c == '_' then (0, num, true)
   else if c == '.' then (0, num || !idc, true)
@@ -672,7 +681,7 @@ where
   | 0, _, _, '/' :: '*' :: r => '/' :: '*' :: go 1 false false r
   | 1, _, _, '*' :: '/' :: r => '*' :: '/' :: go 0 false false r
   | 1, _, _, c :: r => (if c == '\n' || c == '\r' then ' ' else c) :: go 1 false false r
-  | 0, num, idc, c :: r => let (st, n, i) := litStep c23 num idc c; c :: go st n i r
+  | 0, num, idc, c :: r => let (st, n, i) := litStep c23 num idc c r.head?; c :: go st n i r
   | st, _, _, '\\' :: d :: r => '\\' :: d :: go (if d == '\n' then 0 else st) false false r
   | st, _, _, c :: r => c :: go (if c == '\n' || (st == 2 && c == '"') || (st == 3 && c == '\'') then 0 else st) false false r
 
@@ -695,7 +704,7 @@ where
   | k + 1, 1, sp, _, _, _ :: r => go k 1 sp false false r
   | k + 1, 0, sp, num, idc, c :: r =>
     if c == ' ' || c == '\t' || c == '\x0c' || c == '\x0b' then (if sp then [] else [' ']) ++ go k 0 true false false r
-    else let (st, n, i) := litStep c23 num idc c; c :: go k st false n i r
+    else let (st, n, i) := litStep c23 num idc c r.head?; c :: go k st false n i r
   | k + 1, st, _, _, _, '\\' :: d :: r => '\\' :: d :: go k st false false false r
   | k + 1, st, _, _, _, c :: r =>
     c :: go k (if (st == 2 && c == '"') || (st == 3 && c == '\'') then 0 else st) false false false r
@@ -2248,8 +2257,10 @@ def pieLevelArgs (o : Options) (flags : Bool := true) (scan : Bool := false) : A
     else if !mode then cppOutForCompile o ++ #["-o", "-"]
     else cppOutForCompile o ++ deps ++ #["-MF", "/dev/null"] ++
       (if userDepOpt o "-MT" || userDepOpt o "-MQ" then #[] else #["-MQ", "lean-cc-probe"]) ++ #["-o", "-"]
-  return hostBaseline o ++ profileCppArgs ++ (if flags then o.cppFlags else #[]) ++ out ++
-    deps ++ probeStd o
+  -- The step's `-v`, which `execute` adds under `-v` (#187's
+  -- twenty-sixth review); the scan runs without it.
+  return (if o.verbose && !scan then #["-v"] else #[]) ++ hostBaseline o ++ profileCppArgs ++
+    (if flags then o.cppFlags else #[]) ++ out ++ deps ++ probeStd o
 
 /-- The refusal of an invocation whose options or headers change the host
 gcc's PIE macros (`pieLevelOf`): its level `base` without them, and

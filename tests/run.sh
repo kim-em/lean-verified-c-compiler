@@ -424,7 +424,7 @@ printf '#if __PIE__ == 1\n#include "one.h"\n#else\n#include "zero.h"\n#endif\nin
 printf '#define V 5\n' > "$out/fakepie/pt/one.h"; printf '#define V 6\n' > "$out/fakepie/pt/zero.h"
 cp "$out/fakepie/pt/one.h" "$out/fakepie/pt/one.keep"
 specs_ok=1
-for k in 0 1 2 3 4 5 6 7 8 9 10; do
+for k in 0 1 2 3 4 5 6 7 8 9 10 11; do
   case $k in
     0) word=-pthread opts=(-pthread) ;;
     1) word=-DSELECT_PIE=__PIE__ opts=(-DSELECT_PIE=__PIE__) ;;
@@ -437,6 +437,7 @@ for k in 0 1 2 3 4 5 6 7 8 9 10; do
     8) word=-H opts=(-H) ;;  # the preprocessing step's -H (#187's sixteenth review)
     9) word=-o opts=() ;;  # the preprocessing step's -o (#187's seventeenth review)
     10) word=-MG opts=(-MG) ;;  # the alias scan's -MG
+    11) word=-v opts=(-v -MD -MF "$out/fakepie/pt/sp.d") ;;  # the step's -v (#187's twenty-sixth review)
   esac
   rm -f "$out/fakepie/pt/sp.o" "$out/fakepie/pt/sp.d" "$out/fakepie/pt/sp.json"
   if FAKE_SEL_PIE=$word fp -no-pie "$cc" "${opts[@]}" -c "$out/fakepie/pt/pt.c" -o "$out/fakepie/pt/sp.o" \
@@ -451,7 +452,7 @@ if [ $specs_ok = 1 ] && FAKE_SEL_PIE=-pthread fp -no-pie "$cc" -c "$out/fakepie/
    && { "$out/fakepie/pt/sp"; [ $? = 6 ]; } && grep -q 'zero\.h' "$out/fakepie/pt/sp.d" && ! grep -q 'one\.h' "$out/fakepie/pt/sp.d" \
    && ! FAKE_SEL_PIE=-pthread fp -no-pie "$cc" --check-image="$out/fakepie/pt/sp" --c-unit="$out/fakepie/pt/pt.c" -pthread 2>"$out/fakepie/err" \
    && has 'depends on this invocation.s options' < "$out/fakepie/err"; then
-  pass "code model: a specs file selecting the code model by an option (-pthread, -D, -include, -MD, the profile's macros, -M, -H, -o, -MG) is refused, nothing written; without it the default applies"
+  pass "code model: a specs file selecting the code model by an option (-pthread, -D, -include, -MD, the profile's macros, -M, -H, -o, -MG, -v) is refused, nothing written; without it the default applies"
 else fail "code model: specs selecting by an option: $(head -3 "$out/fakepie/err")"; fi
 #     A -D__PIE__ of the user's is not read as gcc's level: under a
 #     non-PIE default, -D__PIE__=2 defines __PIE__ alone, as in gcc, and
@@ -530,6 +531,9 @@ if "$cc" -std=c17 -DLOCAL=3 -U 'LOCALé' -fsyntax-only "$out/fakepie/pt/ucn.c" 2
    && ! "$cc" -std=c17 -fPIE -DLOCAL -U 'LOCAL\u00\u0041' -fsyntax-only "$out/fakepie/pt/nl.c" 2>"$out/fakepie/err2" \
    && has 'C17 6.4.3p2 forbids' < "$out/fakepie/err2" \
    && ! gcc -std=c17 -fPIE -DLOCAL -U 'LOCAL\u00\u0041' -fsyntax-only "$out/fakepie/pt/nl.c" 2>/dev/null \
+   && ! "$cc" -std=c17 -fPIE -DLOCAL -U 'LOCAL \u00A0' -fsyntax-only "$out/fakepie/pt/nl.c" 2>"$out/fakepie/err2" \
+   && has 'Annex D does not list' < "$out/fakepie/err2" \
+   && ! gcc -std=c17 -fPIE -DLOCAL -U 'LOCAL \u00A0' -fsyntax-only "$out/fakepie/pt/nl.c" 2>/dev/null \
    && gcc -std=c17 -fPIE -DLOCAL -U "$(printf 'LOCAL\r/*')" -fsyntax-only "$out/fakepie/pt/nl.c" 2>>"$out/fakepie/err" \
    && mkdir -p "$out/fakepie/pt/-D __STDC_NO_THREADS__" \
    && (cd "$out/fakepie/pt" && "$cc" -I '-D __STDC_NO_THREADS__' -DLOCAL -fsyntax-only ucn.c) 2>>"$out/fakepie/err" \
@@ -626,6 +630,8 @@ dir" "$cc" -fsyntax-only "$out/fakepie/s.c" 2>"$out/fakepie/err2" \
    && "$cc" -c -MMD -MT 'foo\: bar' "$out/fakepie/s.c" -o "$out/fakepie/colon.o" 2>"$out/fakepie/err2" \
    && "$cc" -c -MMD -MT '$(ROOT:a=b)/m.o' "$out/fakepie/s.c" -o "$out/fakepie/subst.o" 2>"$out/fakepie/err2" \
    && "$cc" -c -MMD -MT 'build\:' -MT '/dev/null.stamp' "$out/fakepie/s.c" -o "$out/fakepie/stamp.o" 2>"$out/fakepie/err2" \
+   && "$cc" -c -MD -MT '$(if yes,app.o,: /dev/null fallback)' "$out/fakepie/s.c" -o "$out/fakepie/mkexpr.o" 2>"$out/fakepie/err2" \
+   && (cd "$out/fakepie" && "$cc" -std=c2x -CC -save-temps -D "__PIE__=1'/*' /**/ + 2" -c s.c -o c2x.o) 2>"$out/fakepie/err2" \
    && (cd "$out/fakepie" && "$cc" -std=c17 -CC -save-temps -D "__PIE__=1'/*' /**/ + 2" -c s.c -o c17.o) 2>"$out/fakepie/err2" \
    && mkdir -p "$out/fakepie/crA" "$out/fakepie/crA$(printf '\r')B" "$out/fakepie/B" \
    && cp "$out/fakepie/incok/keep" "$out/fakepie/crA$(printf '\r')B/stdc-predef.h" \
@@ -635,7 +641,7 @@ dir" "$cc" -fsyntax-only "$out/fakepie/s.c" 2>"$out/fakepie/err2" \
    && has 'not of --emit-unit' < "$out/fakepie/err2" && cmp -s "$out/fakepie/incok/stdc-predef.h" "$out/fakepie/incok/keep" \
    && "$cc" -std=c2x -CC -save-temps -D "__PIE__=1'000/* note */" -c "$out/fakepie/s.c" -o "$out/fakepie/sep.o" 2>"$out/fakepie/err2" \
    && "$cc" --emit-c-unit="$out/fakepie/s.c" -o - 2>"$out/fakepie/err2" | has 'globl f' && [ ! -e ./- ]; then
-  pass "code model: the compile-default probe takes no -fuse-ld=, and a stdc-predef.h from CPATH or C_INCLUDE_PATH redefining __PIE__ (function-like too, or under a -D of the user's), or __PIC__ alone, is refused; the user's -D of one is compared as gcc prints it (object- or function-like, digraphs); neither a time report, -S -o nor --emit-c-unit -o replaces a header the probes read, and one it cannot name (even with an existing prefix) is refused; an escaped colon, a substitution reference or a /dev/null-prefixed target in -MT, a C17 character constant after a number under -CC, a carriage return in a directory (refused), a C23 digit separator before a -CC comment and --emit-unit's -o are handled; -CC's comments (over lines too) are no difference; -MMD -MP compiles; a pure linker query with C is refused before the probes; --emit-c-unit -o - is standard output; an empty TMPDIR is no failure"
+  pass "code model: the compile-default probe takes no -fuse-ld=, and a stdc-predef.h from CPATH or C_INCLUDE_PATH redefining __PIE__ (function-like too, or under a -D of the user's), or __PIC__ alone, is refused; the user's -D of one is compared as gcc prints it (object- or function-like, digraphs); neither a time report, -S -o nor --emit-c-unit -o replaces a header the probes read, and one it cannot name (even with an existing prefix) is refused; an escaped colon, a substitution reference or a /dev/null-prefixed target or a Make expression in -MT, a C17 character constant after a number under -CC, a carriage return in a directory (refused), a C23 digit separator before a -CC comment and --emit-unit's -o are handled; -CC's comments (over lines too) are no difference; -MMD -MP compiles; a pure linker query with C is refused before the probes; --emit-c-unit -o - is standard output; an empty TMPDIR is no failure"
   mkdir -p "$out/fakepie/-Dinc"
   #   -I -Dinc is a directory (#187's seventh review): kept with its
   #   option, so no -I is left to take the probe's -nostdinc.

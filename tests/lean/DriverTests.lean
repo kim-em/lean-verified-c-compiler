@@ -1199,16 +1199,20 @@ theorem pie_probes : True := by
   -- A rule's prerequisites after its first unescaped colon, and C23's
   -- digit separator no character literal (#187's twenty-third review).
   run_tac (expectEq (["foo\\: bar: /dev/null b.h", "$(R:a=b)/m.o x: \\\n /dev/null a.h", "x: a.c",
-      "build\\: /dev/null.stamp: /dev/null a.h", "x\\: /dev/null y: /dev/null"].map probePrereqs)
-    [some " /dev/null b.h", some " \\\n /dev/null a.h", none, some " /dev/null a.h", some " /dev/null"])
+      "build\\: /dev/null.stamp: /dev/null a.h", "x\\: /dev/null y: /dev/null",
+      "$(if yes,app.o,: /dev/null fallback): /dev/null a.h"].map probePrereqs)
+    [some " /dev/null b.h", some " \\\n /dev/null a.h", none, some " /dev/null a.h", some " /dev/null", some " /dev/null a.h"])
   run_tac expectEq (dumpCanon true " 1'000/* note */") " 1'000"
   run_tac expectEq (dumpCanon true " u'/*' x/**/y") " u'/*' x y"
+  -- A separator only before a digit or nondigit (#187's twenty-sixth
+  -- review).
+  run_tac expectEq (dumpCanon true " 1'/*' /**/ + 2") " 1'/*' + 2"
   -- Before C23 a `'` after a number begins a character constant (#187's
   -- twenty-fifth review).
   run_tac expectEq (dumpCanon false " 1'/*' /**/ + 2") " 1'/*' + 2"
   run_tac (expectEq (["FLAG \\u0041", "FLAG \\u0024", "LOCAL\\u00E9", "FLAG \"\\u0041\"", "FLAG /* \\u0041 */",
-      "FLAG \\uD800", "FLAG \\u00", "LOCAL\\u00\\u0041", "LOCAL \"x\n\" \\u0041"].map badUcn)
-    [true, false, false, false, false, true, false, true, false])
+      "FLAG \\uD800", "FLAG \\u00", "LOCAL\\u00\\u0041", "LOCAL \"x\n\" \\u0041", "LOCAL \\u00A0", "LOCAL \\u00E9x"].map badUcn)
+    [true, false, false, false, false, true, false, true, false, true, false])
   -- Compared without comments and runs of white space, literals kept
   -- (#187's twenty-first review).
   run_tac (expectEq ([" 1/**/", " a/* x */b", " a  \t b ", "(x) + 1", " (x) + 1", " \"a  /**/ b\"", " '/*'  x"].map (dumpCanon false))

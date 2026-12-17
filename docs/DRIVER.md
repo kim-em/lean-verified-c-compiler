@@ -674,8 +674,8 @@ other option is not supported** (the coordinator, on #187's twelfth
 review). Two more probes (after the reference run below) give gcc the invocation's own preprocessing
 options (`-pthread`, `-D` and `-U`, `-include`, the profile's macros),
 one with the dependency options, the output options `-H`, `-P`,
-`-C` and `-CC` and an `-o` as the host preprocessing step gets them
-(#187's sixteenth and seventeenth reviews), one with the alias scan's
+`-C` and `-CC`, an `-o`, and `-v` under `-v`, as the host preprocessing
+step gets them (#187's sixteenth, seventeenth and twenty-sixth reviews), one with the alias scan's
 `-M` (and its `-MG`) instead (#187's thirteenth review),
 but no file the user names for `-include` or `-imacros` (`/dev/null`
 instead) and no dependency output of the user's (their own, private

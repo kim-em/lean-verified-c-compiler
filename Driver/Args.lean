@@ -543,10 +543,10 @@ where
   | st, [] => st == 1
 
 /-- Whether `v` holds, outside comments and literals, a complete
-universal character name that C17 6.4.3p2 forbids (a character below
-U+00A0 other than `$`, `@` and `` ` ``, a surrogate, or one beyond
-U+10FFFF): gcc refuses such a `-U` operand, wherever on the line
-(#187's twenty-third review). `st` as in `openComment`. -/
+universal character name that no identifier may hold: one C17 6.4.3p2
+forbids, or one outside Annex D (6.4.2.1p3): gcc refuses such a `-U`
+operand, wherever on the line (#187's twenty-third and twenty-sixth
+reviews). `st` as in `openComment`. -/
 def badUcn (v : String) : Bool := go (v.length + 1) 0 v.toList
 where
   /-- The digits of a complete UCN of `k` digits at the start, and the
@@ -556,8 +556,10 @@ where
   digits (k : Nat) (cs : List Char) : Option (Nat × List Char) :=
     let ds := cs.take k
     if ds.length == k && ds.all Char.isHexDigit then some (hexValue ds, cs.drop k) else none
-  bad (n : Nat) : Bool :=
-    (n < 0xA0 && n != 0x24 && n != 0x40 && n != 0x60) || (0xD800 ≤ n && n ≤ 0xDFFF) || n > 0x10FFFF
+  /-- Outside a literal a UCN can only be in an identifier, so it must be
+  of Annex D (or `$`; 6.4.2.1p3, `macroOperandName.ucnOk`; #187's
+  twenty-sixth review), which also excludes those 6.4.3p2 forbids. -/
+  bad (n : Nat) : Bool := !(annexD n || n == 0x24)
   /-- Fuel: the text's length, one character or more a step. `st` as in
   `openComment`; the line ends at a newline or carriage return outside a
   comment, in a literal too. -/
