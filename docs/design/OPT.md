@@ -386,15 +386,15 @@ symbol no object of the link uses, so a pass that deleted the link's last
 call to a shared-library function (SCCP removing `if (0) putchar(65)`) could
 turn an accepted link into a `foreignMissing` failure. So every pass
 keeps at least one reference to every foreign symbol its input refers to
-(`imports`, over `Opt.Foreign g`: every symbol the input IR's
-instructions and terminators reference that the unit does not define, decided per unit), one witness
-per symbol, kept with its reference kind (a direct call stays a direct
-call, as a PLT link needs). (A reference linearisation already discarded, after a
+(`imports`, over `Opt.Foreign g`: every pair of a symbol the input IR's
+instructions and terminators reference that the unit does not define and
+the kind of that reference, such as a direct call, which a PLT link
+needs; decided per unit), one witness per pair. (A reference linearisation already discarded, after a
 `return`, is outside it.) It is checked on the whole candidate output, not removal by
 removal (two deletions that are each harmless can together erase the
 last use), and since `run` decides function by function, the decisions
 must compose: `prep g` computes once from the input unit `g` a witness
-plan, one designated reference for each foreign symbol of `g`, which
+plan, one designated reference for each pair of `Opt.Foreign g`, which
 every function's `run` receives, and a candidate for `f`
 is accepted only if it keeps every designated reference in `f`. The
 accepted functions then compose into a unit that keeps every foreign
@@ -645,9 +645,10 @@ forgets the frames. The counts therefore come from the audited path
 outcomes of the runs that produced the bodies: the tally is trusted
 test instrumentation, docs/TRUST.md says so, and PR 1 tests it (section
 3.3). The passes run inside the pure
-`CUnit.emitText` call, and no
-second path from `lean-cc` to the compiler is added (the reachability
-audit forbids one). Per-pass times come from a separate tool, not
+`CUnit.emitText` call on the normal emission path, and `lean-cc` gains
+no compiler entry point besides the audited `compileProgram` (the
+reachability audit checks that compiler code is reached only through it
+or an allowed check). Per-pass times come from a separate tool, not
 `lean-cc` (`lake exe opt-timer`), which runs the pipeline stage by stage
 on a unit, in its own runs, following the compiler's pass schedule for
 the selected options: lowering, `checkLowered`, linearisation, SSA
@@ -1086,7 +1087,7 @@ verdict, `compare.py`'s soft check on the same protocol results to hold:
 the ratios of `size.exe.load_memsz`, candidate over `gcc -O1`, over the
 workloads' size records, one per distinct build (`build_id`;
 CoreMark's validation build is not one), and evidence that each `lean-cc` exit executable passed the
-linked-image check (collection deferred with the reports'), with every
+linked-image check (evidence collection deferred to the exit PR), with every
 timed workload's output check against an independently established
 expected output (not a `recorded` status from the candidate's own run;
 CoreMark's validation build keeps its seed-validation check). The exit
