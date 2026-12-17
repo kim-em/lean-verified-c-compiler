@@ -1175,11 +1175,12 @@ are open:
   combines the parts and the seams, its premises, which
   `exprMatch_step_all` supplies, with the heads' typing at the flag from
   `TInvAt ps fl` (`InvAt.typed`).
-  Two cases are new at `true`: a floating condition, related with no
-  code (`CondRAt.flt`), whose truth value is ready from the value's
-  (`ready_ftruth`, in `done_cond`); and a floating subobject of an
-  initialiser (`initTy`), whose access is its format's chunk
-  (`accessOf_initTy`). The paths of a `switch`'s jumps are at the flag
+  The relations of two cases were already at `true` (3b-2h1 and
+  earlier); this PR proves their full-expression steps: a floating
+  condition, related with no code (`CondRAt.flt`), whose truth value is
+  ready from the value's (`ready_ftruth`, in `done_cond`); and a
+  floating subobject of an initialiser (`initTy`), whose access is its
+  format's chunk (`accessOf_initTy`, in `done_init`). The paths of a `switch`'s jumps are at the flag
   too (`PathRAt`, `SeekRAt`, `lowS_seek`, `enterR`). The statement
   simulation (`SimStmt*`) stays at `false`: it is the assembly's;
 - the assembly (open): the statement simulation (`SimStmt*`), the
@@ -1192,7 +1193,11 @@ are open:
   instance at `true`, a unit with a closed `SettingAt true` and a
   concrete matched state with `InvAt true`, on which the expression
   step runs (`exprMatch_step_all`, and through it `done_cond`,
-  `done_init` and its `ZeroRun`, the seams of a floating compound
+  `done_init`, whose handoff (`HandoffAt`, C's `Step.initV` done, the
+  match `StRAt.zero` with a `ZeroRun`) leaves the lowered address and
+  store still to run, so the instance follows it into the statement
+  simulation (`SimStmtInit.zero_instr`) to run them, the seams of a
+  floating compound
   assignment, and `enterR` along a `switch`'s path). 3b-2h4's tests
   (`ExprStepAtTests`) check these cases below that level: truth values
   and single lowered steps (`Lc.Step.ite`, `InstrStep.farith`), the

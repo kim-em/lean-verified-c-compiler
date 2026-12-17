@@ -12,11 +12,14 @@ C catches up on the operand (`MRAt.catchUp`), then:
 
 * `done_discard`: an expression statement hands off to the
   continuation (C's `discardV`);
-* `done_cond`: a condition. For an integer, its truth value is ready at
-  once, which is `ready_step`, and so for a floating one at the flag
-  (`CondRAt.flt`: the lowered `ftruth` of the value, `ready_ftruth`).
-  For a pointer, the lowered `ptrTruth` leads to the ready state, and C
-  waits (a smaller index).
+* `done_cond`: a condition. For an integer, and for a floating one at
+  the flag (`CondRAt.flt`: the lowered `ftruth` of the value), no
+  separate truth instruction runs: when the value has a truth value,
+  the condition's is ready at once (`ready_step`; for a floating one
+  `ready_ftruth`); when it has none (an indeterminate value, `.undef`
+  or `.mixed`), C's branch is undefined (`reach_condUBD`, the
+  repository's rule, `docs/C-SEMANTICS.md`). For a pointer, the lowered
+  `ptrTruth` leads to the ready state, and C waits (a smaller index).
 
 Owner: lane A (`Lower.correct`).
 -/
