@@ -1147,20 +1147,40 @@ frontend, report it to `lean-c-frontend` as an issue.
       remove allocations. Pointer arguments (`List Val`) also carry block
       identifiers, so they are normalised the same way, but without
       losing provenance: a pointer is presented as its address together
-      with the base address and extent of the live shared block it points
-      into (or as having none). That form is invariant under renaming and
+      with the base address and extent of each live shared block its
+      provenance may designate: none, one, or, for an unresolved pointer
+      reconstructed at the boundary between two adjacent objects, both
+      candidates, which the boundary shares without choosing
+      (`docs/design/MEMORY-SPIKE.md`) until the semantics resolves it.
+      That form is invariant under renaming and
       still tells a one-past pointer from the base of an adjacent
-      allocation at the same address, so `pre` keeps provenance-sensitive
+      allocation at the same address, and an unresolved pointer from one
+      already committed to a block, so `pre` keeps provenance-sensitive
       obligations such as passing `free` a pointer an allocator returned
       (`docs/C-SEMANTICS.md`, *External contracts*). `pre` is a source-side check
       only. The ABI-facing response checks (`allowed`, `topLevel`) use
       raw addresses, which is what AbiMatch relates to the target.
-      Indeterminate bytes (uninitialised bytes and padding) are masked in
-      the view, so a contract cannot read a value that the source leaves
-      unspecified, and AbiMatch relates them to any target byte. An
+      Indeterminate bytes are masked in the view, by the source's byte
+      definedness, not by layout: padding is masked only where the
+      semantics leaves it indeterminate, since static initialisation
+      zeroes it and an aggregate store can give it a readable value
+      (`docs/C-SEMANTICS.md`). The target has no definedness, and a
+      concrete zero there could stand for either, so AbiMatch carries the
+      source's mask as ghost data in its boundary snapshots, and the
+      target view is the target's bytes under that carried mask. A masked
+      byte matches any target byte. An
       exposed `va_list` is not a byte region in the view: its
       representation is opaque (decision 50:b, `va_list` as an abstract
-      cursor), so the view presents it through a typed cursor projection,
+      cursor). The abstraction hides the `va_list` object and, on the
+      target, its backing storage, the register-save and overflow areas
+      that `ExposeClosure` shares today (`docs/C-SEMANTICS.md`); the
+      cursor design removes them from the source. A foreign traversal
+      (`vprintf` reading and advancing the cursor) is not a source event:
+      AbiMatch's `VaListAt` case matches the remaining arguments with the
+      machine representation at the call, the cursor is spent on return
+      (decision 50:b, *outbound calls consume*), and nothing the callee
+      does to the backing storage is visible to the source. So the view
+      presents the list through a typed cursor projection,
       the remaining arguments of the cursor its token names (the
       `AbiVal.vaList` value of a call that passes it), which is what
       `vprintf`'s contract needs. AbiMatch's `VaListAt` case matches that
@@ -1241,11 +1261,17 @@ frontend, report it to `lean-c-frontend` as an issue.
         initialiser with undefined behaviour makes startup itself go
         wrong before any call. It is proved on its own, for example by
         evaluation on the units' initialisers;
-      - calls: when `E`'s top-level contract admits a call only to a
-        symbol with a `CImplements` proof, and only with arguments and a
-        shared entry state that satisfy that proof's precondition,
-        `toImage` derives the premise for calls from those proofs. Each
-        proof must therefore cover every entry that `E` admits. Each proof covers the call
+      - calls: when `E` admits a call only to a symbol with a
+        `CImplements` proof, and only with arguments and a shared entry
+        state that satisfy that proof's precondition, `toImage` derives
+        the premise for calls from those proofs. `E` admits a call in two
+        ways: through `EnvSpec.topLevel` with no external call pending,
+        and, as a callback while one is pending, through that call's
+        `Contract.allowed`. Both are covered: the premise is that every
+        contract whose `allowed` permits a callback into a proved symbol
+        requires that proof's precondition, and that no contract permits
+        a callback into an unproved one. Each proof must therefore cover
+        every entry that `E` admits, top-level or nested. Each proof covers the call
         from the waiting state, including parameter binding, since an
         admitted call with decodable arguments can still go wrong
         (`callInUB`) before its body starts. For such a call, under the same
@@ -1279,7 +1305,15 @@ frontend, report it to `lean-c-frontend` as an issue.
     - **Compiling a frozen AST.** A library entry and a `lean-cc` mode
       that compile a given `Ast.Program` through exactly
       `Driver.CUnit.compileProgram`, and return the object, its unit
-      record for the image check and the AST's hash. Every public entry
+      record for the image check and the AST's hash. The source path
+      runs the intake (`frontendSlice`) before `compileProgram`, and the
+      intake drops unused system-header definitions. So the frozen path
+      runs the same intake, and the theorem's units are the post-intake
+      units: a proof library states its theorems about `intake ast` (a
+      deterministic function of the frozen AST), which is exactly what
+      `LinkedFrom` names. The hash names the frozen, pre-intake AST, the
+      unit record also carries the post-intake digest, and the image
+      check compares both with the proof's identity. Every public entry
       point that takes a frozen AST, and the image check's replay, checks
       it with the frontend's `WellTyped` checker first, as the driver
       does after elaboration, since `compileProgram` alone accepts ASTs
@@ -1366,7 +1400,15 @@ frontend, report it to `lean-c-frontend` as an issue.
         them is refused. On a restore the checker also reconstructs the
         placements from the image's anchors, as the standalone checker
         does (`docs/design/LINKING.md`), and requires them to agree with
-        the cached ones. The default link of a
+        the cached ones. Replay of a source unit (`lean-cc -c`) needs the
+        paths its record holds: the source path, working directory and
+        include paths (`docs/DRIVER.md`). So cache reuse is bound to
+        them: the artifact's trace includes those paths and the hashes of
+        the files there, and a restore in a checkout where they are absent
+        or differ is not reused but rebuilt and checked fresh. Frozen
+        units have only logical paths and replay anywhere. Tests cover a
+        valid restore in the same checkout, a restore after moving the
+        checkout (rebuilt, not reused) and the mismatch cases. The default link of a
         Lake executable
         includes the runtime's `PT_TLS` segment, so this needs the PIE
         reader to accept TLS from foreign code (milestone 9's TLS);
@@ -1495,6 +1537,15 @@ frontend, report it to `lean-c-frontend` as an issue.
         proof;
       - milestone 9's atomics, for C that includes `<stdatomic.h>`, and
         its TLS, for the runtime's `PT_TLS` in Lake's default link;
+      - `noreturn` declarations in the intake: `lean.h` declares the
+        `lean_internal_panic*` functions `LEAN_NORETURN`
+        (`__attribute__((noreturn))`), and `Slice.checkFunction` refuses
+        `f.noreturn` even on a declaration without a body, so including
+        the unmodified header fails. The semantics already makes a return
+        from such a function undefined (`Step.extRetNoreturnUB` for an
+        environment one); this slice accepts noreturn declarations and
+        calls through every IR with their proofs, tested against the
+        unmodified pinned `lean.h`;
       - `<math.h>` for C that includes `lean.h`. Unless all four Clang
         elementwise min/max builtins are advertised, `lean.h` includes
         it, and the toolchain's bundled sysroot lacks it. The fixtures
