@@ -80,7 +80,7 @@ A unit is *refused* when lean-cc exits with status 1, the last line of
 its output is one of the driver's rejections (a summary such as
 `outside the slice (N reasons above)`, or one of its own rejection
 lines; one that a newline in a `#line` name splits over lines is put
-back together first, if no line in between starts another `lean-cc: `
+back together first (over any number of lines), if no line in between starts another `lean-cc: `
 line or shows a failure: here `collect.py` is more lenient than
 `scripts/codegen-baseline.sh`, which reads lines one at a time), and no
 line shows a failure. The two are told apart as
@@ -180,8 +180,11 @@ as an operand, except `-o`):
   options, an `-O` among them, are not recorded. Clang 15 and earlier
   reject the option, and load such a file only for a target-prefixed
   driver name, so a Clang 15 file is labelled only if its driver is
-  plain `clang` or `clang-N`; a Clang file whose `cc_version` gives no
-  version is not labelled. The option is not counted as a flag
+  plain `clang` or `clang-N` (the driver it ran, `cc_argv`, not the
+  shell-quoted `--cc` string); a Clang file whose `cc_version` gives no
+  version is not labelled. A Clang file is labelled only if `bench/run.py`
+  cleared `CCC_OVERRIDE_OPTIONS`, which can rewrite the recorded flags
+  (`-O0` to `-O3`), before running it (`protocol.unset_env`). The option is not counted as a flag
   difference between Clang and the other compilers, in `cflags` or
   `ldflags`. (GCC's installed specs are taken
   as they are: a specs file that adds an `-O` would go unnoticed.)
@@ -198,7 +201,8 @@ not name. Such a file is not read at all
 
 `protocol.inputs` includes the sha256 of `tests/MANIFEST`, and of each
 repository-owned workload input (`bench/run.py`, `REPO_INPUTS`); a pair
-is compared only if both files record both (else "inputs not recorded"),
+is compared only if both files record both, with a fingerprint of every
+input `bench/run.py` lists (else "inputs not recorded"),
 with the same manifest and the same repository inputs (the page names
 those that differ). So any change
 to the manifest separates new results from the baselines measured before
@@ -238,20 +242,25 @@ CI on `main` is often cancelled by the next merge before it finishes, so
 a successful CI run, and with it the `workflow_run` trigger, can be days
 apart. It has no pull-request or other push trigger. A run for a failed
 or cancelled CI run builds nothing. Otherwise a first job checks that the
-run's revision is newer than the published one: the `commit` of the live
-site's `results.json` (fetched past the CDN's cache) must be the run's
-revision or an ancestor of it (GitHub's compare API: `identical` or
-`ahead`), or nothing is published yet (the site answers 404). An older or
-diverged revision, a failed comparison, or a published revision that
-cannot be read (a timeout or other HTTP failure after retries, malformed
-JSON) builds and publishes nothing: freshness unknown fails closed, and
+run's revision is newer than the published one, which is read from
+GitHub's own records rather than from the page (the Pages CDN may serve a
+stale `results.json` whatever the query string): the newest `github-pages`
+deployment whose latest status is a success, the workflow run that made
+it (from the status's log URL), and that run's title, which names the
+revision it collected (`run-name: Software tracker <sha>`; a run titled
+otherwise, from before `run-name`, counts as the deployment's own
+commit). That revision must be the run's revision or an ancestor of it
+(GitHub's compare API: `identical` or `ahead`), or nothing is published
+yet (no successful deployment). An older or diverged revision, a failed
+comparison, or a published revision that cannot be read (any API error,
+a deployment that names no run, no success among the newest 30
+deployments) builds and publishes nothing: freshness unknown fails closed, and
 the next run tries again. A revision that `main` has since passed still publishes if
 nothing newer has, so a busy `main`, whose newest commits may not have
 results yet, never starves the page. Builds are grouped by revision: a
 newer run of the same revision cancels an older one, and no run cancels
 another revision's build. The same check (one script, the same in all
-three jobs, which `tests/tracker_test.py` runs with stand-ins for `curl`
-and `gh`) runs again after generating, before the upload, and in the
+three jobs, which `tests/tracker_test.py` runs with a stand-in for `gh`) runs again after generating, before the upload, and in the
 deploy job just before `deploy-pages`, so a revision overtaken meanwhile
 by a newer published one publishes nothing. Deploy jobs run one at a
 time, never cancelled, in a first-in-first-out queue (`queue: max`: by
@@ -287,7 +296,9 @@ generates, and deploys with `actions/upload-pages-artifact` and
 is published with the page (`results.json`) and is never committed to
 `main`.
 
-- The workflow's permissions are `contents: read`. Only the deploy job
+- The workflow's permissions are `contents: read`, with `deployments:
+  read` and `actions: read` for the freshness check (which deployment is
+  live, and which run made it). Only the deploy job
   has `pages: write` and `id-token: write`, which `deploy-pages` needs.
   Checkout keeps no credentials, no secret is used, and every action is
   pinned by its full commit SHA.

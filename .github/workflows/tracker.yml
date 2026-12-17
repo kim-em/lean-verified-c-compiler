@@ -13,6 +13,10 @@ name: Software tracker
 # the next tracker run on that commit restores it; CI never does, and its
 # own key stays free for its full build. Hosted CI is main-only (ci.yml); this workflow adds no
 # pull-request or other push trigger.
+# The title names the revision the run collects, which the `newer`
+# checks read back from the run that made the live deployment.
+run-name: Software tracker ${{ github.event.workflow_run.head_sha || github.sha }}
+
 on:
   workflow_run:
     workflows: [CI]
@@ -22,16 +26,21 @@ on:
     - cron: '23 5 * * *'
   workflow_dispatch:
 
+# deployments and actions (read): the `newer` checks read which run made
+# the live github-pages deployment, and that run's title.
 permissions:
   contents: read
+  deployments: read
+  actions: read
 
 jobs:
   # An eligible run (a successful CI run on main, the daily run, or a
   # manual run on main) builds only if its revision is newer than the
-  # published one (the `commit` of the live results.json), or nothing is
-  # published yet (HTTP 404): it must descend from it (GitHub's compare:
-  # `ahead`) or be it (`identical`). If the published revision cannot be
-  # read otherwise (a timeout, a 5xx, malformed JSON), it fails closed and
+  # published one, or nothing is published yet (no successful github-pages
+  # deployment): it must descend from it (GitHub's compare: `ahead`) or be
+  # it (`identical`). The published revision is read from GitHub's
+  # deployment records, not from the page, which the Pages CDN may serve
+  # stale. If it cannot be read (an API error), it fails closed and
   # publishes nothing; the next run tries again. So a delayed CI completion for a revision older than
   # the page does nothing, while a revision that main has since passed
   # still publishes if nothing newer has: a busy main never starves the
@@ -55,19 +64,38 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
-          SITE: https://kim-em.github.io/lean-verified-c-compiler
         run: |
-          body="$RUNNER_TEMP/published-results.json"
-          code=$(curl -sSL --max-time 60 --retry 3 --retry-all-errors -o "$body" -w '%{http_code}' "$SITE/results.json?run=$GITHUB_RUN_ID-$(date +%s%N)") || code=000
-          live=""
-          if [ "$code" = 200 ]; then
-            live=$(python3 -I -c 'import json, sys; c = json.load(open(sys.argv[1])).get("commit"); print(c if isinstance(c, str) else "")' "$body") || live=""
+          # The published revision, from GitHub's own record (not the page,
+          # which the Pages CDN may serve stale): the newest github-pages
+          # deployment whose latest status is a success, the run that made
+          # it (its log URL), and that run's title, which names the revision
+          # it collected (run-name). A run titled otherwise (one from before
+          # run-name) counts as the deployment's own commit.
+          live=""; status=""; err=""
+          deps=$(gh api "repos/$REPO/deployments?environment=github-pages&per_page=30" --jq '.[] | "\(.id) \(.sha)"') || err="the deployments could not be listed"
+          n=0
+          if [ -z "$err" ]; then
+            while read -r id dsha; do
+              [ -n "$id" ] || continue
+              n=$((n + 1))
+              st=$(gh api "repos/$REPO/deployments/$id/statuses?per_page=1" --jq '.[0] | "\(.state) \(.log_url)"') || { err="deployment $id's status could not be read"; break; }
+              [ "${st%% *}" = success ] || continue
+              # (dsha first: each [[ =~ ]] resets BASH_REMATCH.)
+              if [[ "$dsha" =~ ^[0-9a-f]{40}$ ]] && [[ "${st#* }" =~ /actions/runs/([0-9]+)(/|$) ]]; then
+                title=$(gh api "repos/$REPO/actions/runs/${BASH_REMATCH[1]}" --jq .display_title) || { err="deployment $id's run could not be read"; break; }
+                if [[ "$title" =~ ^Software\ tracker\ ([0-9a-f]{40})$ ]]; then live=${BASH_REMATCH[1]}; else live=$dsha; fi
+              else
+                err="deployment $id names no run or commit"
+              fi
+              break
+            done <<< "$deps"
           fi
-          status=""
-          if [ "$code" = 404 ]; then
+          if [ -n "$err" ]; then
+            publish=false; why="$err: nothing to publish"
+          elif [ -z "$live" ] && [ "$n" -lt 30 ]; then
             publish=true; why="nothing is published yet"
-          elif ! [[ "$live" =~ ^[0-9a-f]{40}$ ]]; then
-            publish=false; why="the published revision could not be read (HTTP $code): nothing to publish"
+          elif [ -z "$live" ]; then
+            publish=false; why="no successful deployment among the newest 30: nothing to publish"
           elif status=$(gh api "repos/$REPO/compare/$live...$SHA" --jq .status) && { [ "$status" = ahead ] || [ "$status" = identical ]; }; then
             publish=true; why=""
           else
@@ -169,19 +197,38 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
-          SITE: https://kim-em.github.io/lean-verified-c-compiler
         run: |
-          body="$RUNNER_TEMP/published-results.json"
-          code=$(curl -sSL --max-time 60 --retry 3 --retry-all-errors -o "$body" -w '%{http_code}' "$SITE/results.json?run=$GITHUB_RUN_ID-$(date +%s%N)") || code=000
-          live=""
-          if [ "$code" = 200 ]; then
-            live=$(python3 -I -c 'import json, sys; c = json.load(open(sys.argv[1])).get("commit"); print(c if isinstance(c, str) else "")' "$body") || live=""
+          # The published revision, from GitHub's own record (not the page,
+          # which the Pages CDN may serve stale): the newest github-pages
+          # deployment whose latest status is a success, the run that made
+          # it (its log URL), and that run's title, which names the revision
+          # it collected (run-name). A run titled otherwise (one from before
+          # run-name) counts as the deployment's own commit.
+          live=""; status=""; err=""
+          deps=$(gh api "repos/$REPO/deployments?environment=github-pages&per_page=30" --jq '.[] | "\(.id) \(.sha)"') || err="the deployments could not be listed"
+          n=0
+          if [ -z "$err" ]; then
+            while read -r id dsha; do
+              [ -n "$id" ] || continue
+              n=$((n + 1))
+              st=$(gh api "repos/$REPO/deployments/$id/statuses?per_page=1" --jq '.[0] | "\(.state) \(.log_url)"') || { err="deployment $id's status could not be read"; break; }
+              [ "${st%% *}" = success ] || continue
+              # (dsha first: each [[ =~ ]] resets BASH_REMATCH.)
+              if [[ "$dsha" =~ ^[0-9a-f]{40}$ ]] && [[ "${st#* }" =~ /actions/runs/([0-9]+)(/|$) ]]; then
+                title=$(gh api "repos/$REPO/actions/runs/${BASH_REMATCH[1]}" --jq .display_title) || { err="deployment $id's run could not be read"; break; }
+                if [[ "$title" =~ ^Software\ tracker\ ([0-9a-f]{40})$ ]]; then live=${BASH_REMATCH[1]}; else live=$dsha; fi
+              else
+                err="deployment $id names no run or commit"
+              fi
+              break
+            done <<< "$deps"
           fi
-          status=""
-          if [ "$code" = 404 ]; then
+          if [ -n "$err" ]; then
+            publish=false; why="$err: nothing to publish"
+          elif [ -z "$live" ] && [ "$n" -lt 30 ]; then
             publish=true; why="nothing is published yet"
-          elif ! [[ "$live" =~ ^[0-9a-f]{40}$ ]]; then
-            publish=false; why="the published revision could not be read (HTTP $code): nothing to publish"
+          elif [ -z "$live" ]; then
+            publish=false; why="no successful deployment among the newest 30: nothing to publish"
           elif status=$(gh api "repos/$REPO/compare/$live...$SHA" --jq .status) && { [ "$status" = ahead ] || [ "$status" = identical ]; }; then
             publish=true; why=""
           else
@@ -211,6 +258,8 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      deployments: read
+      actions: read
       pages: write
       id-token: write
     environment:
@@ -224,19 +273,38 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
-          SITE: https://kim-em.github.io/lean-verified-c-compiler
         run: |
-          body="$RUNNER_TEMP/published-results.json"
-          code=$(curl -sSL --max-time 60 --retry 3 --retry-all-errors -o "$body" -w '%{http_code}' "$SITE/results.json?run=$GITHUB_RUN_ID-$(date +%s%N)") || code=000
-          live=""
-          if [ "$code" = 200 ]; then
-            live=$(python3 -I -c 'import json, sys; c = json.load(open(sys.argv[1])).get("commit"); print(c if isinstance(c, str) else "")' "$body") || live=""
+          # The published revision, from GitHub's own record (not the page,
+          # which the Pages CDN may serve stale): the newest github-pages
+          # deployment whose latest status is a success, the run that made
+          # it (its log URL), and that run's title, which names the revision
+          # it collected (run-name). A run titled otherwise (one from before
+          # run-name) counts as the deployment's own commit.
+          live=""; status=""; err=""
+          deps=$(gh api "repos/$REPO/deployments?environment=github-pages&per_page=30" --jq '.[] | "\(.id) \(.sha)"') || err="the deployments could not be listed"
+          n=0
+          if [ -z "$err" ]; then
+            while read -r id dsha; do
+              [ -n "$id" ] || continue
+              n=$((n + 1))
+              st=$(gh api "repos/$REPO/deployments/$id/statuses?per_page=1" --jq '.[0] | "\(.state) \(.log_url)"') || { err="deployment $id's status could not be read"; break; }
+              [ "${st%% *}" = success ] || continue
+              # (dsha first: each [[ =~ ]] resets BASH_REMATCH.)
+              if [[ "$dsha" =~ ^[0-9a-f]{40}$ ]] && [[ "${st#* }" =~ /actions/runs/([0-9]+)(/|$) ]]; then
+                title=$(gh api "repos/$REPO/actions/runs/${BASH_REMATCH[1]}" --jq .display_title) || { err="deployment $id's run could not be read"; break; }
+                if [[ "$title" =~ ^Software\ tracker\ ([0-9a-f]{40})$ ]]; then live=${BASH_REMATCH[1]}; else live=$dsha; fi
+              else
+                err="deployment $id names no run or commit"
+              fi
+              break
+            done <<< "$deps"
           fi
-          status=""
-          if [ "$code" = 404 ]; then
+          if [ -n "$err" ]; then
+            publish=false; why="$err: nothing to publish"
+          elif [ -z "$live" ] && [ "$n" -lt 30 ]; then
             publish=true; why="nothing is published yet"
-          elif ! [[ "$live" =~ ^[0-9a-f]{40}$ ]]; then
-            publish=false; why="the published revision could not be read (HTTP $code): nothing to publish"
+          elif [ -z "$live" ]; then
+            publish=false; why="no successful deployment among the newest 30: nothing to publish"
           elif status=$(gh api "repos/$REPO/compare/$live...$SHA" --jq .status) && { [ "$status" = ahead ] || [ "$status" = identical ]; }; then
             publish=true; why=""
           else

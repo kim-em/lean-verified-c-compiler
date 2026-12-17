@@ -17,6 +17,7 @@ Run with python3 -I. Usage:
 """
 import argparse
 import html
+import importlib.util
 import json
 import os
 import re
@@ -190,7 +191,11 @@ def clang_config_ruled_out(b, cflags):
         return False
     if int(m.group(1)) >= 16:
         return "--no-default-config" in cflags
-    return re.fullmatch(r"clang(-[0-9]+)?", os.path.basename(str(b.get("cc", "")))) is not None
+    # The driver as run: the single cc_argv element (bench_key has checked
+    # there is one), not the `--cc` string, which may be shell-quoted.
+    argv = b.get("cc_argv")
+    exe = argv[0] if isinstance(argv, list) and len(argv) == 1 and isinstance(argv[0], str) else ""
+    return re.fullmatch(r"clang(-[0-9]+)?", os.path.basename(exe)) is not None
 
 
 def bench_key(b):
@@ -220,6 +225,8 @@ def bench_key(b):
         return None
     if comp == "clang" and not clang_config_ruled_out(b, cflags):
         return None
+    if comp == "clang" and "CCC_OVERRIDE_OPTIONS" not in (b.get("protocol", {}).get("unset_env") or []):
+        return None  # Clang's CCC_OVERRIDE_OPTIONS may have rewritten the recorded flags
     opt, _ = split_flags(cflags)
     level = {"-O": "-O1"}.get(opt, opt) if opt else "-O0"
     return (comp, level) if level in SHOWN_LEVELS else None
@@ -290,6 +297,21 @@ def other_flags(b):
             [f for f in b.get("ldflags", []) if f != "--no-default-config"])
 
 
+_REPO_INPUTS = None
+
+
+def repo_inputs():
+    """bench/run.py's REPO_INPUTS: the repository-owned workload inputs
+    every results file must fingerprint."""
+    global _REPO_INPUTS
+    if _REPO_INPUTS is None:
+        spec = importlib.util.spec_from_file_location("bench_run", os.path.join(REPO, "bench", "run.py"))
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        _REPO_INPUTS = list(mod.REPO_INPUTS)
+    return _REPO_INPUTS
+
+
 def pair_problem(bench, new_key, base_key, workload, timed):
     """Why WORKLOAD's measurement under NEW_KEY cannot be compared with
     BASE_KEY's (None if it can): both files must be of one protocol
@@ -314,6 +336,9 @@ def pair_problem(bench, new_key, base_key, workload, timed):
     if not isinstance(ia, dict) or not isinstance(ib, dict) \
             or not isinstance(ia.get("repo"), dict) or not isinstance(ib.get("repo"), dict):
         return "inputs not recorded"  # the manifest's and the repository inputs' fingerprints
+    missing = [k for k in repo_inputs() for x in (ia, ib) if not re.fullmatch(r"[0-9a-f]{64}", str(x["repo"].get(k)))]
+    if missing:
+        return "inputs not recorded (no fingerprint of " + ", ".join(sorted(set(missing))) + ")"
     if ia.get("manifest_sha256") is None or ia.get("manifest_sha256") != ib.get("manifest_sha256"):
         return "different inputs (re-measure the baselines with the same tests/MANIFEST)"
     if ia != ib:

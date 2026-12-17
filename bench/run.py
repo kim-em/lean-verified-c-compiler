@@ -823,7 +823,17 @@ def host_info(cpu):
     return info
 
 
+# Environment variables that change a compiler's options behind its
+# command line (Clang's CCC_OVERRIDE_OPTIONS can rewrite -O0 to -O3), so
+# that the recorded flags would not be the flags used: removed from the
+# environment before any compiler runs, and recorded as removed
+# (protocol.unset_env), so a results file shows the check was applied.
+UNSET_ENV = ["CCC_OVERRIDE_OPTIONS"]
+
+
 def main():
+    for v in UNSET_ENV:
+        os.environ.pop(v, None)
     ap = argparse.ArgumentParser(
         prog="bench/run.sh", allow_abbrev=False,
         description="Build, run and check the benchmark suite with one compiler. "
@@ -964,6 +974,7 @@ def main():
                       # (BENCH_MANIFEST overrides it only in the tests).
                       manifest=os.environ.get("BENCH_MANIFEST", "tests/MANIFEST"),
                       inputs=input_fingerprints(),
+                      unset_env=list(UNSET_ENV),
                       doc="docs/BENCHMARKS.md"),
         workloads={}, failures={})
     try:

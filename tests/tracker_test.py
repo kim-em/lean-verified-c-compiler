@@ -532,11 +532,13 @@ try:
     with open(os.path.join(ROOT, "docs", "TRACKER.md"), encoding="utf-8") as f:
         tracker_doc_ = f.read()
 
+    UE_ = dict(unset_env=["CCC_OVERRIDE_OPTIONS"])  # bench/run.py cleared Clang's override variable
+
     def bk_(cflags, ldflags=(), cc="gcc"):
         # A Clang file needs --no-default-config to be labelled at all.
         extra = ["--no-default-config"] if cc == "clang" else []
         return gen.bench_key(dict(cc=cc, cc_argv=[cc], cc_version="clang version 18.1.8" if cc == "clang" else "",
-                                  cflags=extra + list(cflags), ldflags=list(ldflags)))
+                                  cflags=extra + list(cflags), ldflags=list(ldflags), protocol=UE_))
     check("bench_key: allowlisted flags keep the -O label (the last plain -O wins)",
           bk_(["-O2", "-O1", "-Ifoo/inc", "-DN=10", "-UX", "-std=c17", "-Wall", "-Wextra", "-Werror=format",
                "-Wpedantic", "-W", "-w", "-pedantic-errors", "-g", "-g2", "-c", "-o", "out.o",
@@ -864,6 +866,9 @@ try:
           and collect.join_refusals(["lean-cc: a", "lean-cc: b: outside the slice (1 reason above)"])
           == ["lean-cc: a", "lean-cc: b: outside the slice (1 reason above)"]
           and collect.join_refusals(["lean-cc: note", "other"]) == ["lean-cc: note", "other"])
+    long_ = ["lean-cc: p"] + [f"q{i}" for i in range(60)] + ["r.c:1:2: outside the slice (1 reason above)"]
+    check("join_refusals: no limit on the lines a #line name's newlines split a refusal over (62 here)",
+          collect.join_refusals(long_) == ["\n".join(long_)])
     # A lean-cc link that panics but exits 0 with a runnable executable.
     _, c26 = run_collect('case " $* " in *" -c "*|*" --version "*) ;; *) echo "PANIC at X.y X:1:2: link" >&2;; esac\n'
                          f'exec {host_gcc} "$@"\n', "c26.json")
@@ -1103,27 +1108,47 @@ try:
     bb[base_key] = {"runtime": [dict(g1, protocol=dict(g1["protocol"], inputs=norepo_))], "size": []}
     check("pair_problem: without the repository inputs' fingerprints (both sides), nothing is compared",
           gen.pair_problem(bb, lean_key, base_key, "coremark", True) == "inputs not recorded")
+    one_ = dict(g1["protocol"]["inputs"], repo={k: v for k, v in g1["protocol"]["inputs"]["repo"].items()
+                                                if k != "bench/lua/tables.lua"})
+    bb = bset_of(variant(protocol=dict(g1["protocol"], inputs=one_)))
+    bb[base_key] = {"runtime": [dict(g1, protocol=dict(g1["protocol"], inputs=one_))], "size": []}
+    check("pair_problem: both files missing the same repository input's fingerprint compare nothing",
+          gen.pair_problem(bb, lean_key, base_key, "coremark", True)
+          == "inputs not recorded (no fingerprint of bench/lua/tables.lua)")
     check("bench_key: lean-cc and clang recognised",
           gen.bench_key(dict(cc="/x/lean-cc", cc_argv=["/x/lean-cc"], cflags=["-O1"])) == ("lean-cc", "-O1")
-          and gen.bench_key(dict(cc="clang", cc_argv=["clang"], cc_version="clang version 18.1.8",
+          and gen.bench_key(dict(cc="clang", cc_argv=["clang"], protocol=UE_, cc_version="clang version 18.1.8",
                                  cflags=["--no-default-config", "-O2"])) == ("clang", "-O2"))
     c18_, c15_ = "Ubuntu clang version 18.1.8", "clang version 15.0.7 (AWS 15.0.7-3.amzn2023.0.1)"
     check("bench_key: a Clang 16+ file without --no-default-config (an implicit clang.cfg may set -O3) is not labelled",
-          gen.bench_key(dict(cc="clang", cc_argv=["clang"], cc_version=c18_, cflags=[], ldflags=[])) is None
-          and gen.bench_key(dict(cc="clang", cc_argv=["clang"], cc_version=c18_, cflags=["-O2"], ldflags=[])) is None
-          and gen.bench_key(dict(cc="clang", cc_argv=["clang"], cflags=["--no-default-config", "-O2"],
+          gen.bench_key(dict(cc="clang", cc_argv=["clang"], protocol=UE_, cc_version=c18_, cflags=[], ldflags=[])) is None
+          and gen.bench_key(dict(cc="clang", cc_argv=["clang"], protocol=UE_, cc_version=c18_, cflags=["-O2"], ldflags=[])) is None
+          and gen.bench_key(dict(cc="clang", cc_argv=["clang"], protocol=UE_, cflags=["--no-default-config", "-O2"],
                                  ldflags=[])) is None
           and gen.bench_key(dict(cc="gcc", cc_argv=["gcc"], cflags=["--no-default-config", "-O2"], ldflags=[]))
           == ("gcc", "-O2"))
     check("bench_key: Clang 15 (which rejects --no-default-config) is labelled under a plain driver name only",
-          gen.bench_key(dict(cc="clang", cc_argv=["clang"], cc_version=c15_, cflags=["-O2"], ldflags=[]))
+          gen.bench_key(dict(cc="clang", cc_argv=["clang"], protocol=UE_, cc_version=c15_, cflags=["-O2"], ldflags=[]))
           == ("clang", "-O2")
-          and gen.bench_key(dict(cc="/usr/bin/clang-15", cc_argv=["/usr/bin/clang-15"], cc_version=c15_,
+          and gen.bench_key(dict(cc="/usr/bin/clang-15", cc_argv=["/usr/bin/clang-15"], protocol=UE_, cc_version=c15_,
                                  cflags=["-O1"], ldflags=[])) == ("clang", "-O1")
-          and gen.bench_key(dict(cc="x86_64-linux-gnu-clang", cc_argv=["x86_64-linux-gnu-clang"],
+          and gen.bench_key(dict(cc="x86_64-linux-gnu-clang", cc_argv=["x86_64-linux-gnu-clang"], protocol=UE_,
                                  cc_version=c15_, cflags=["-O2"], ldflags=[])) is None
-          and gen.bench_key(dict(cc="clang", cc_argv=["clang"], cc_version="clang", cflags=["-O2"], ldflags=[]))
+          and gen.bench_key(dict(cc="clang", cc_argv=["clang"], protocol=UE_, cc_version="clang", cflags=["-O2"], ldflags=[]))
           is None)
+    check("bench_key: Clang 15 is judged by the driver it ran (cc_argv), not the shell-quoted --cc string",
+          gen.bench_key(dict(cc="'/opt/LLVM 15/bin/clang'", cc_argv=["/opt/LLVM 15/bin/clang"], protocol=UE_,
+                             cc_version=c15_, cflags=["-O2"], ldflags=[])) == ("clang", "-O2"))
+    check("bench_key: a Clang file from a run that did not clear CCC_OVERRIDE_OPTIONS is not labelled",
+          gen.bench_key(dict(cc="clang", cc_argv=["clang"], cc_version=c15_, cflags=["-O2"], ldflags=[])) is None
+          and gen.bench_key(dict(cc="clang", cc_argv=["clang"], cc_version=c15_, cflags=["-O2"], ldflags=[],
+                                 protocol=dict(unset_env=[]))) is None
+          and gen.bench_key(dict(cc="gcc", cc_argv=["gcc"], cflags=["-O2"], ldflags=[])) == ("gcc", "-O2"))
+    with open(os.path.join(ROOT, "bench", "run.py"), encoding="utf-8") as f:
+        runpy_ = f.read()
+    check("bench/run.py: clears CCC_OVERRIDE_OPTIONS before any compiler runs, and records it (protocol.unset_env)",
+          'UNSET_ENV = ["CCC_OVERRIDE_OPTIONS"]' in runpy_ and "unset_env=list(UNSET_ENV)," in runpy_
+          and re.search(r"def main\(\):\n    for v in UNSET_ENV:\n        os\.environ\.pop\(v, None\)\n", runpy_))
     check("other_flags: Clang's --no-default-config, in cflags or ldflags, is not a flag difference from lean-cc's",
           gen.other_flags(dict(cflags=["--no-default-config", "-O2", "-Wall"], ldflags=["--no-default-config"]))
           == gen.other_flags(dict(cflags=["-O1", "-Wall"], ldflags=[])))
@@ -1205,68 +1230,93 @@ check("tracker.yml: the deploy job checks inside its slot, just before configure
       < deploy_steps.find("actions/configure-pages@") < deploy_steps.find("actions/deploy-pages@")
       and len(re.findall(r"if: steps\.newer\.outputs\.publish == 'true'\n\s+(?:uses: actions/configure-pages@|"
                          r"uses: actions/deploy-pages@)", deploy_steps)) == 2
-      and re.search(r"permissions:\n\s+contents: read\n\s+pages: write\n\s+id-token: write\n", deploy_steps))
+      and re.search(r"permissions:\n\s+contents: read\n\s+deployments: read\n\s+actions: read\n"
+                    r"\s+pages: write\n\s+id-token: write\n", deploy_steps))
 
-# The `newer` script itself, run with stand-in curl and gh: a revision
-# publishes if no published revision can be read, or if it is the
+# The `newer` script itself, run with a stand-in gh that answers from
+# files (what gh prints after its --jq; a missing file is an API error):
+# a revision publishes if nothing is published yet, or if it is the
 # published one or descends from it; never if it is older or diverged,
-# or if the comparison fails. Each case runs every job's copy, and
-# passes only if all three agree.
+# or if anything it needs cannot be read. Each case runs every job's
+# copy, and passes only if all three agree.
 step_ = newer_steps["build"][0]
-env_ = dict(re.findall(r"(?m)^          ([A-Z_]+): (.*)$", step_))
 scripts_ = {k: "\n".join(ln[10:] for ln in newer_steps[k][0].split("        run: |\n", 1)[1].splitlines())
             for k in ("current", "build", "deploy") if len(newer_steps.get(k, [])) == 1}
 script_ = scripts_.get("build", "")
 nb = tempfile.mkdtemp(prefix="vcc-tracker-newer-")
+A_, B_, C_ = "a" * 40, "b" * 40, "c" * 40
 try:
-    def newer(live, status, code="200"):
-        """The scripts' common verdict when the site answers CODE with
-        the body LIVE (None: curl fails, as on a timeout) and gh's compare
-        says STATUS (None: gh fails); if the three jobs' copies disagree,
-        each job's verdict."""
-        got = {k: newer1(v, live, status, code) for k, v in scripts_.items()}
+    gh_ = ('case "$1 $3" in "api --jq") ;; *) exit 9;; esac\n'
+           'case "$2" in\n'
+           '  "repos/o/r/deployments?environment=github-pages&per_page=30") f=deps ;;\n'
+           '  repos/o/r/deployments/*/statuses?per_page=1) i=${2#repos/o/r/deployments/}; f=status_${i%%/*} ;;\n'
+           '  repos/o/r/actions/runs/*) f=run_${2#repos/o/r/actions/runs/} ;;\n'
+           '  repos/o/r/compare/*) f=compare_${2#repos/o/r/compare/} ;;\n'
+           '  *) exit 9 ;;\n'
+           'esac\n'
+           '[ -f "$DATA/$f" ] || exit 1\ncat "$DATA/$f"\n')
+    with open(os.path.join(nb, "gh"), "w") as f:
+        f.write("#!/bin/sh\n" + gh_)
+    os.chmod(os.path.join(nb, "gh"), 0o755)
+
+    def newer(files):
+        """The scripts' common verdict when gh answers with FILES ({name:
+        text}); if the three jobs' copies disagree, each job's verdict."""
+        got = {k: newer1(v, files) for k, v in scripts_.items()}
         vals = set(got.values())
         return vals.pop() if len(vals) == 1 and len(got) == 3 else repr(got)
 
-    def newer1(script, live, status, code):
-        curl_ = ('case "$*" in *results.json*) ;; *) exit 9;; esac\n'
-                 'for a; do [ "$prev" = -o ] && out=$a; prev=$a; done\n'
-                 + ("exit 28\n" if live is None else f"printf '%s' '{live}' > \"$out\"; printf '%s' {code}\n"))
-        gh_ = ('case "$*" in "api repos/o/r/compare/"*"...' + "b" * 40 + '"*) ;; *) exit 9;; esac\n'
-               + ('exit 1\n' if status is None else f"echo {status}\n"))
-        for name, body in (("curl", curl_), ("gh", gh_)):
-            with open(os.path.join(nb, name), "w") as f:
-                f.write("#!/bin/sh\n" + body)
-            os.chmod(os.path.join(nb, name), 0o755)
+    def newer1(script, files):
+        data = os.path.join(nb, "data")
+        shutil.rmtree(data, ignore_errors=True)
+        os.makedirs(data)
+        for name, text in files.items():
+            with open(os.path.join(data, name), "w") as f:
+                f.write(text + "\n")
         out_ = os.path.join(nb, "out")
         open(out_, "w").close()
         # As the runner runs a step (bash --noprofile --norc -eo pipefail),
-        # with no stdin, so that no startup file resets PATH. No jq: the
-        # script parses the JSON with python3, which the tests need anyway.
+        # with no stdin, so that no startup file resets PATH.
         r_ = subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", script],
                             stdin=subprocess.DEVNULL,
-                            env=dict(PATH=nb + os.pathsep + os.path.dirname(sys.executable) + os.pathsep
-                                     + "/usr/bin:/bin", GITHUB_OUTPUT=out_, GITHUB_RUN_ID="1", RUNNER_TEMP=nb,
-                                     REPO="o/r", SHA="b" * 40, SITE=env_.get("SITE", "")),
+                            env=dict(PATH=nb + os.pathsep + "/usr/bin:/bin", GITHUB_OUTPUT=out_, DATA=data,
+                                     RUNNER_TEMP=nb, REPO="o/r", SHA=B_),
                             capture_output=True, check=False)
         with open(out_) as f:
             return f.read().strip() if r_.returncode == 0 else f"exit {r_.returncode}: {r_.stderr[-300:]!r}"
-    live_ = '{"commit": "' + "a" * 40 + '"}'
-    got_ = [newer("<html>404</html>", None, "404")]
-    check("tracker.yml newer: nothing published yet (404) publishes" + ("" if got_ == ["publish=true"] else f": {got_}"),
-          got_ == ["publish=true"])
-    got_ = [newer(None, None), newer("<html>", None, "503"), newer("<html>", None), newer('{"commit": "x; rm -rf /"}', None),
-            newer("[]", None)]
-    check("tracker.yml newer: an unreadable published revision (timeout, 5xx, malformed) fails closed"
-          + ("" if got_ == ["publish=false"] * 5 else f": {got_}"), got_ == ["publish=false"] * 5)
-    check("tracker.yml newer: the published revision or a descendant publishes, even if main has moved on",
-          newer(live_, "identical") == "publish=true" and newer(live_, "ahead") == "publish=true")
+
+    def live(compare, title=f"Software tracker {A_}", extra=None):
+        # The newest deployment (7) succeeded, made by run 42.
+        fs = {"deps": f"7 {C_}", "status_7": "success https://github.com/o/r/actions/runs/42/job/9",
+              "run_42": title}
+        if compare is not None:
+            fs[f"compare_{A_ if title.endswith(A_) else C_}...{B_}"] = compare
+        fs.update(extra or {})
+        return fs
+    got_ = [newer({"deps": ""}), newer({"deps": f"7 {C_}\n6 {C_}", "status_7": "failure x", "status_6": "error y"})]
+    check("tracker.yml newer: no successful github-pages deployment yet publishes"
+          + ("" if got_ == ["publish=true"] * 2 else f": {got_}"), got_ == ["publish=true"] * 2)
+    got_ = [newer({}), newer({"deps": f"7 {C_}"}), newer({"deps": f"7 {C_}", "status_7": "success no-run-url"}),
+            newer({"deps": f"7 {C_}", "status_7": "success https://github.com/o/r/actions/runs/42/job/9"}),
+            newer({"deps": "\n".join(f"{i} {C_}" for i in range(30, 0, -1)),
+                   **{f"status_{i}": "failure x" for i in range(1, 31)}})]
+    check("tracker.yml newer: an unreadable published revision (API errors, no run, a full page of failures) "
+          "fails closed" + ("" if got_ == ["publish=false"] * 5 else f": {got_}"), got_ == ["publish=false"] * 5)
+    check("tracker.yml newer: the published revision (the deploying run's title) or a descendant publishes",
+          newer(live("identical")) == "publish=true" and newer(live("ahead")) == "publish=true")
     check("tracker.yml newer: an older or diverged revision, or a failed comparison, does not publish",
-          newer(live_, "behind") == "publish=false" and newer(live_, "diverged") == "publish=false"
-          and newer(live_, None) == "publish=false")
-    check("tracker.yml newer: uses no jq", "jq" not in re.sub(r"--jq \.status", "", script_))
-    check("tracker.yml newer: reads the site's own results.json",
-          env_.get("SITE") == "https://kim-em.github.io/lean-verified-c-compiler")
+          newer(live("behind")) == "publish=false" and newer(live("diverged")) == "publish=false"
+          and newer(live(None)) == "publish=false")
+    check("tracker.yml newer: a failed newer deployment is passed over for the live one before it",
+          newer(live("behind", extra={"deps": f"8 {C_}\n7 {C_}", "status_8": "failure x"})) == "publish=false"
+          and newer(live("ahead", extra={"deps": f"8 {C_}\n7 {C_}", "status_8": "failure x"})) == "publish=true")
+    check("tracker.yml newer: a run titled without a revision counts as the deployment's commit",
+          newer(live("ahead", title="Software tracker")) == "publish=true"
+          and newer(live("behind", title="Software tracker")) == "publish=false")
+    check("tracker.yml newer: reads no page (the CDN may serve it stale), only GitHub's records",
+          "curl" not in script_ and "github.io" not in script_)
+    check("tracker.yml: the run's title names the revision it collects, as the newer checks read it",
+          "run-name: Software tracker ${{ github.event.workflow_run.head_sha || github.sha }}\n" in wf)
 finally:
     shutil.rmtree(nb, ignore_errors=True)
 check("tracker.yml: no workflow-level concurrency; builds are grouped by revision (no run cancels another "
@@ -1305,8 +1355,9 @@ check("tracker.yml: uses the Pages actions",
       all(any(u.startswith(a + "@") for u in uses)
           for a in ("actions/configure-pages", "actions/upload-pages-artifact", "actions/deploy-pages")))
 top = re.search(r"(?ms)^permissions:\n(.*?)^\S", wf)
-check("tracker.yml: workflow permissions are contents: read only",
-      top and [ln.strip() for ln in top.group(1).splitlines() if ln.strip()] == ["contents: read"])
+check("tracker.yml: workflow permissions are read only: contents, and deployments and actions for the newer checks",
+      top and [ln.strip() for ln in top.group(1).splitlines() if ln.strip() and not ln.strip().startswith("#")]
+      == ["contents: read", "deployments: read", "actions: read"])
 jobs = re.split(r"(?m)^  (?=[a-z][a-z0-9-]*:\n)", wf.split("\njobs:\n", 1)[1])
 writes = [j.split(":", 1)[0] for j in jobs if re.search(r"(pages|id-token): write", j)]
 check("tracker.yml: pages and id-token write only in the deploy job", writes == ["deploy"])

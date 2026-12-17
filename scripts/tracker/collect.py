@@ -112,7 +112,7 @@ def join_refusals(lines):
     while i < len(lines):
         x, end = lines[i], None
         if x.startswith("lean-cc: ") and not REJECTED.search(x):
-            for j in range(i + 1, min(len(lines), i + 50)):
+            for j in range(i + 1, len(lines)):
                 if lines[j].startswith("lean-cc: ") or failure_line(lines[j]):
                     break
                 if REJECTED.search("\n".join(lines[i:j + 1])):
