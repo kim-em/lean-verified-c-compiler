@@ -5,5 +5,7 @@ import Main.StartSize
 import Main.StartMem
 import Main.DataImage
 import Main.StartBlocks
+import Main.LinkOk
+import Main.Links
 import Main.Total
 import Main.Theorems
