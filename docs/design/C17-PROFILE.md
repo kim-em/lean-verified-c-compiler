@@ -671,13 +671,19 @@ unreachable, and decision 52 makes it exact.
   that shares them (`VolatileAt` false there): in `union { volatile
   unsigned char v; unsigned char c; } u = { .v = *(&u.c) + 0 };` the
   initialiser reads `c`, which today's prefill makes a defined 0 and the
-  mask would leave indeterminate. PR 3 therefore keeps such cases out
+  mask would leave indeterminate. A volatile read of a
+  masked byte is the same case: in `struct S { volatile unsigned char x;
+  } s = { *(&s.x) };` today's prefill gives the read 0, and with the mask
+  `VolStep.load` has no byte to report, so the read is `Step.volUB`,
+  though the address is taken (no 6.3.2.1p2) and `unsigned char` has no
+  trap representation. PR 3 therefore keeps all such cases out
   by refusal: the intake refuses an automatic object's initialiser that
-  is not a constant expression throughout when a masked byte of the
-  selected alternatives is shared with a non-volatile designation (a
-  test pins it, and a less-defined tag in C-SEMANTICS names it), so no
-  accepted initialiser can read a masked byte through such an
-  alternative (static initialisers are constant) Main refuses every
+  is not a constant expression throughout when the object has a masked
+  byte (a test pins it, and a less-defined tag in C-SEMANTICS names it),
+  so no accepted initialiser can read a masked byte, volatilely or
+  through a non-volatile alternative (static initialisers are
+  constant). A volatile read that reports an unspecified byte without
+  writing the object would let a later PR lift the refusal. Main refuses every
   such program today, so the refusal takes nothing main accepts: the
   intake admits no `volatile` member of a structure or union
   (`Slice.memberOk`, `volatileHeld`) and no `volatile` object
@@ -1144,11 +1150,22 @@ copy's, and neither kind of copy turns a known bit into an unknown one. `Ptr` st
   exactly when every bit of the field is, and otherwise yields a
   `Val.mixed` of its bits with the known bits kept (section 6), so a
   copy of a field with only some bits written keeps those bits.
-  This replaces the model choice that gives a partly initialised byte's
-  other bits arbitrary determinate values (`fillIndet`,
-  `Step.initBFIndet`, `Red.litBFIndet`, `Red.bfAssignIndet`; the
-  #154 round-10 cases: a mixed copy into a bit-field stores its bits, still
-  indeterminate where they were). An ordinary read of a byte with any
+  This represents the model choice that gives a partly initialised
+  byte's other bits arbitrary determinate values (`fillIndet`,
+  `Step.initBFIndet`, `Red.litBFIndet`, `Red.bfAssignIndet`) as `.fill`
+  bits, without narrowing it. In particular a value that is not wholly
+  determinate, stored into a bit-field (`Red.bfAssignIndet`), gives
+  every stored bit a fresh `.fill` identity, its known bits included,
+  as today's rule makes the whole field arbitrary. Keeping the known
+  bits there would drop outcomes C17 allows. For an uninitialised
+  `union { unsigned char c; unsigned u; } v`, after 42 is written to
+  representation byte 1 and then `v.c = 1`, copying `v.u` into an
+  `unsigned a:16` field may give 1 today. C17 allows that too
+  (6.2.6.1p7: the store of `c` may make byte 1 zero), but a
+  mask-preserving copy would give only `0x2a01`. That narrowing waits
+  for the retirement of the member-store entry ("padding kept by a
+  member store") and of the bit-field entry for the copy, in that order
+  (section 9). An ordinary read of a byte with any
   indeterminate bit is indeterminate (`intByte` is `none`), as today,
   but PR 4 makes nothing undefined that is defined today. That is one
   proof obligation of PR 4, in its exit criteria (coordinator,
@@ -1164,10 +1181,9 @@ copy's, and neither kind of copy turns a known bit into an unknown one. `Ptr` st
   adds no variation today lacks (a per-use choice would let `if (p->b)
   sink(10 / p->b);` divide by zero where today's fixed fill cannot), and
   the C-SEMANTICS entries for fixed bit-field values stay (section 6).
-  It may drop behaviours C17 excludes: in `struct { unsigned a:8; } s =
-  {0};`, after 42 is written to the low byte of an otherwise
-  uninitialised `unsigned u`, `s.a = u; sink(s.a);` passes only 42
-  under PR 4, where today's `Red.bfAssignIndet` may also pass 0. PR 4's
+  It may drop only behaviours C17 excludes (a bit-field copy keeps
+  today's choice, above, since narrowing it would drop one C17
+  allows). PR 4's
   body tabulates every behaviour it adds or drops relative to today,
   each with its C17 citation: added ones must be ones C17 allows, dropped
   ones ones C17 excludes, and anything else is a stop; a compiler proof
@@ -1276,7 +1292,15 @@ an indeterminate byte and writing a bit-field in one copy, both bytes
 keep the identity for their untouched bits but differ in the machine in
 the written ones, which are determinate in the semantics. It holds
 because the only operations that duplicate an identity are byte copies
-the machine makes too.
+the machine makes too. Equality between copies is not enough for
+`.fill` bits the run has already committed (an earlier load, foreign
+read or comparison chose the value): the invariant also asks every
+machine occurrence of a committed `.fill` bit, including those only
+compiled code reads, to equal the run's value, so a later load, foreign
+read or compare-exchange matches the machine without revising the
+earlier choice. An uncommitted `.fill` bit is committed to its machine
+value when the run first draws it (the choice oracle draws lazily,
+section 5.1).
 
 ## 6. Bit-fields under the new bytes
 
@@ -1435,9 +1459,13 @@ After PR 4, with typed blocks and `ByteSame`:
   atomic aggregate's array member, until decision 52's designated
   subobject carries the restriction through the decay. The test passes when there is at least one
   declared subobject at the base's offset and every one is an atomic
-  aggregate, or, where the storage has none there (untyped storage,
-  whose effective type for the access is the lvalue's, 6.5p6), when the
-  lvalue's type is atomic; the designator's type does not override a
+  aggregate; where the storage has none there (untyped storage) it
+  fails: the lvalue's type is no proof of the object's atomicity, since
+  after `*p = (struct S){1}` through a non-atomic `struct S *p` into
+  allocated storage the effective type is the non-atomic `struct S`
+  (6.5p6) and `((_Atomic(struct S) *)p)->x` accesses no member of an
+  atomic object (it is left defined, with the gap below); the
+  designator's type does not override a
   known non-atomic object, so `((_Atomic(struct S) *)&s)->x` for an
   ordinary, suitably aligned `struct S { int x; } s` is not this
   undefined behaviour (an effective-type check is separate), and
