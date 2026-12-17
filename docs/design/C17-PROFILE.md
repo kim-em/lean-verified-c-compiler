@@ -625,8 +625,13 @@ unreachable, and decision 52 makes it exact.
   from either member has the same block, offset and lvalue type), so the
   interim rule is stated over the possible aggregate designations: the
   subobjects of the accessed type at that offset (`Sub`), and the access
-  is undefined only when every one of them is volatile-qualified (its
-  own qualifiers or those its path inherits). It is not `VolatileAt`
+  is undefined only when there is at least one and every one of them is
+  volatile-qualified (its own qualifiers or those its path inherits).
+  An empty candidate set is no evidence of volatility: a `struct S`
+  store through a cast into a large enough, aligned, non-volatile
+  character buffer has no `struct S` subobject in the declared layout
+  and stays defined, as `Red.assignAgg` has it today (the base profile
+  does not enforce effective types). It is not `VolatileAt`
   over their leaves, since an unqualified aggregate whose members are
   all volatile is not itself volatile. The `u` example is accepted:
   more defined than C17, named under the convention, until decision 52.
@@ -731,11 +736,16 @@ unreachable, and decision 52 makes it exact.
   (6.5p6's last sentence: the lvalue's type is the effective type for
   that access, so `memset` to zero, then an `int` read, is defined); the
   tagged bytes of the range must either carry tags of one object `O` at
-  consecutive offsets, the same check then being made in `O`, or agree
-  with the accessed type itself: each run of tags `(T, i)` starting at
-  offset `k` of the access matches when the lvalue's type has, at `k`,
-  a subobject whose type 6.5p7 allows `T` for (through `Sub`), at
-  offset `i` in it. So for a `malloc`-backed `struct S { int a, b; } *p`,
+  consecutive offsets, the same check then being made in `O`, or, only
+  when they carry tags of more than one object, agree with the accessed
+  type run by run: each run of tags `(T, i)` starting at offset `k` of
+  the access matches when the lvalue's type has, at `k`, a subobject
+  `U` that 6.5p7 allows as the access type for an object whose
+  effective type is the subobject of `T` at offset `i` (through `Sub`;
+  the lvalue's subobject is the access type, the tag's the effective
+  type, not the reverse). A range tagged as one object is checked by the
+  first case alone, so a full `struct S { int x; }` tag read through an
+  unrelated `struct T { int x; }` is rejected, as specified above. So for a `malloc`-backed `struct S { int a, b; } *p`,
   `p->a = 1; p->b = 2;` leaves two `int` runs, and `struct S copy =
   *p;` is defined, as each run is an `int` member of `S`; no prior
   whole-structure store is needed. A character-wise copy loop
