@@ -76,8 +76,8 @@ implementation-defined choices, docs/PROFILE.md), ends with
 
 > *More defined than C17 (clause): forbids* <the optimisation>.
 
-(or *forbids no optimisation* (<why>)), and an entry that is less
-defined than C17 names the tested intake refusal that keeps such
+(or *forbids no optimisation* (<why>)), and the less-defined part of
+an inventoried entry names the tested intake refusal that keeps such
 programs out, or a blocking follow-up refusal PR (decision 72: "*Less
 defined than C17 (clause): kept out by*" or "*: blocking*"). The section
 *The profile and its costs* lists every entry of both directions in a
@@ -191,8 +191,14 @@ design that PR implements:
    bits of `X`'s scalar leaves otherwise, without padding, `PadAt.flt`
    and `PadAt.cplx` included, 6.2.6.1p6). Any access by the semantics
    in the same execution, earlier or later, whatever its lvalue type
-   (character accesses and `memcpy` included), whose bits overlap them
-   and that is not based on `P`, is a violation; the check runs over
+   (character accesses and `memcpy` included), that accesses `X`
+   (designates `X` or a representation view of it, such as
+   `*(unsigned char *)&u.x`, judged by designation together with bit
+   coverage) over bits overlapping them and that is not based on `P`,
+   is a violation; a named distinct object over the same bits (`u.c`
+   beside `u.x` in a union) is not `X` (6.5.2.3p3), and an access whose
+   designation is lost is taken as not accessing `X` (more defined than
+   C17, named under the convention, until decision 52); the check runs over
    the execution's recorded accesses when the obligation becomes known.
 5. *The rest of 6.7.3.1p4.* A `const`-qualified pointee type, recorded
    from `P`'s declaration, makes any modification of `X` undefined.
@@ -323,8 +329,8 @@ defaults (the existing defaults of `kind` and `owner` go too).
 
 Read-only-ness of literals and mergeability are properties of the
 storage, not of the type (two `static const int` objects with equal
-values compare unequal, 6.5.9p6, and a string literal's type is
-`char[N]`, 6.4.5p6), so they are the `BlockKind` constructor
+values compare unequal, 6.5.9p6, and an ordinary string literal's
+type is `char[N]`, 6.4.5p6), so they are the `BlockKind` constructor
 `mergeable` (coordinator ruling on Q2; strings PR-A introduces it). It
 is for string literals, which have static storage wherever they appear
 (6.4.5p6), and for file-scope compound literals only: a block-scope
@@ -343,8 +349,12 @@ defined. Per-byte writability is "the kind allows writes ∧ ¬`ConstAt`"
 One relation describes where the subobjects of an object of type `O.type`
 and `n` bytes are, with the qualifiers each inherits (6.5.2.3p3: a member
 of a qualified structure or union has the qualified type; 6.7.3p9: the
-qualifiers of an array type are its element type's), and `Leaf` is its
-restriction to the leaves:
+qualifiers of an array type are its element type's), and `Leaf` gives
+the leaves: the scalar and bit-field subobjects of `Sub`, plus explicit
+representation witnesses for padding and for the bits of a union that a
+shorter alternative leaves uncovered, so every in-bounds bit has at
+least one leaf (6.2.6.1p4, p6, p7) and no universal qualifier check
+holds vacuously inside the object:
 
 ```lean
 /-- `Sub O n o t q`: the object of type `O.type` and size `n` has a
@@ -461,8 +471,11 @@ alternatives) waits for a further rule (section 8):
   and both permission branches of `AsmAccess`). A compare-exchange asks
   it of the whole atomic operand on failure too, as today; an aggregate
   compare-exchange (section 7) also asks it of `*expected` on both
-  outcomes (7.1.4p1: `C *expected` must point to modifiable storage),
-  the scalar rule staying as on main. Initialisation is not modification (6.7.9):
+  outcomes in the ISO generic form (7.1.4p1: `C *expected` must point
+  to modifiable storage), and only on failure in GCC's
+  `__atomic_compare_exchange` form, whose successful branch only reads
+  it (as #149 keeps it; admitting that form is PR 5b's), the scalar
+  rule staying as on main. Initialisation is not modification (6.7.9):
   the initialisation writes (`Initialise`/`InitAgg`, `Red.litZero*`,
   `Red.litString`, `Red.litStartAgg`, `Step.initAgg`'s prefill, the
   bit-field initialisation rules) ask no `WritableAt` and keep writing
@@ -572,9 +585,12 @@ alternatives) waits for a further rule (section 8):
   descends only into a subtree every volatile leaf of which has a
   volatile store rule: a subtree with a leaf that has none (an
   enumerated, x87 `long double` or complex member, a named bit-field)
-  keeps main's single `Step.initZero` over it, so the implicit zeroing
+  is zeroed by one plain write over it, a new permission of PR 3 (main's
+  `Step.initZero` requires `hasVolatile = false`, so today such a
+  subtree has no rule at all), so the implicit zeroing
   6.7.9p10 requires still happens, without that subtree's volatile
-  events, named as an imprecision (as on main).
+  events, named as an imprecision (main's missing rule was a stuck
+  execution, so this is more defined than main as well).
   A byte copy whose operand still names a member keeps #162's
   designation check (`RedUB.volCopy` with `addrObj`). An aggregate
   access through a non-volatile lvalue to an object defined volatile
@@ -729,7 +745,10 @@ bits of several, and no correlation is lost. `Mem` gets one counter,
    byte, with today's exposure (an integer read exposes; a pointer-typed
    read of a partly indeterminate pointer only reveals), and a dead
    block's becomes indeterminate bits, as this branch's main's
-   `intAByte` makes it `.undef`, unless the baseline's representation
+   `intAByte` makes it `.undef`, those bits taking fresh identities from
+   `Mem.undefNext`, which the read advances (one identity per lost
+   fragment byte, so a later copy keeps them correlated), unless the
+   baseline's representation
    read rule applies first (a #267 character read that gives the
    original address byte after the pointee dies), which then decides. A value read from a partly determinate byte is a
    `Val.mixed` of those bytes.
@@ -781,7 +800,8 @@ it.
   a scalar whose bits are all known or `.fill` is completed with the
   run's fills and then compared as main compares it (through
   `casChunk`, so a `_Bool` `expected` holding `0x02` is compared as a
-  raw byte and fails with a write-back, `cas_bool_bytes`), and one with
+  raw byte and fails, `cas_bool_bytes`, with a write-back the direct
+  write-back test is deferred to check, #355), and one with
   an `.indet` bit is indeterminate and rejected, as today.
 - **Per-bit determinacy.** A bit-field store into an indeterminate byte
   makes the field's bits determinate and fills the others (section
@@ -804,10 +824,11 @@ it.
   4 execution goes `wrong` or gets stuck, some execution of today's
   semantics from the related state does. There is no trace matching.
   The environment's contracts are related by one fixed construction,
-  `Contract.lift C`: `(lift C).pre log args' m' ↔ ∃ args m, args ≈
-  args' ∧ m ≈ m' ∧ C.pre log args m` (with `Mem.envView` on both sides;
-  arguments related jointly with the memory, since a structure passed by
-  value reaches `pre` as a `Val.agg`), every field that sees neither
+  `Contract.lift C`: `(lift C).pre log args' m' ↔ ∃ args m, (args, m)
+  ≈_ν (args', m') ∧ C.pre log args m`, one relation over the pair under
+  the run's single valuation `ν` (with `Mem.envView` on both sides; a
+  structure passed by value reaches `pre` as a `Val.agg`, and a `.fill`
+  bit copied into both gets one value), every field that sees neither
   memory nor source values being `C`'s own, and `AsmContract.pre`
   lifted the same way; the lemma is stated for `C` and `lift C`
   (coordinator, 2026-12-17). The inference about failed preconditions
@@ -971,8 +992,10 @@ the split). After PR 4, with typed blocks and `ReprSame`:
   rules: PR 5b needs a lean-c-frontend change keeping a typed atomic
   node for every size.
 - **Volatile atomic aggregates** have no step: the exclusion is a
-  shared, state-dependent coverage check read by both `AtomicStep` and
-  the failure rules (`Step.atomicUB`), judged by the object reached
+  shared, state-dependent coverage check that gates every success and
+  failure path of the operation (`AtomicStep`, `Step.atomicUB` and
+  `Step.atomicUBSome`, `AtomicUBSome.volExpected` included), judged at
+  the same placement as the access or failure judgment, judged by the object reached
   (`VolatileAt` and the known designation) and by the operand lvalue's
   own qualifier, as main's atomic policy reads it (a non-volatile
   object accessed through a `volatile _Atomic(struct S) *` is excluded
@@ -981,7 +1004,8 @@ the split). After PR 4, with typed blocks and `ReprSame`:
   (`VolatileAt` holds vacuously outside any object), so a null,
   dead, misaligned, one-past or straddling pointer to a covered type
   still reaches the failure rule,
-  and a cast-away-volatile `expected` keeps its own rule (6.7.3p6). They
+  and a cast-away-volatile `expected` keeps its own rule for an
+  otherwise covered operation (6.7.3p6). They
   are outside the semantics, not `Step.atomicVolUB`'s `wrong`: PR 5's
   atomic rules produce no aggregate volatile events, whatever event
   representation PR 3 chooses for volatile aggregate initialisation,
@@ -1023,8 +1047,10 @@ the split). After PR 4, with typed blocks and `ReprSame`:
 - **`AggsLaidOut`** checks the non-atomic type, closing #165 round 20's
   `retOutUB` gap.
 - **By-value parameters and returns.** PR 5 binds an atomic aggregate
-  parameter or return through the base layout (`BindParams.consAgg` on
-  `t.nonAtomic`), which fixes internal calls in the semantics. A
+  parameter through the base layout (`BindParams.consAgg` on
+  `t.nonAtomic`) and passes a returned one to the caller as the held
+  `Val.agg` (`Step.retInternal`, which binds no parameter), which fixes
+  internal calls in the semantics. A
   callback into such a definition is already uncovered on main (#284:
   `DefCovered` excludes it, and the call in is `Event.callInUncovered`),
   and stays so until the aggregate ABI dependency lands. PR 5b keeps them refused in foreign
@@ -1049,7 +1075,13 @@ the split). After PR 4, with typed blocks and `ReprSame`:
   }`, each bit writable in one), it stays defined, more defined than
   C17 (6.7.3p6, 7.24.2.1), named under the convention, until the
   semantics records which member a union last stored (Open after
-  decision 52).
+  decision 52). Likewise a copy or store of a whole structure whose
+  bytes include a `const` flexible array element within its size
+  (`memcpy(&s, src, sizeof s)`) designates the structure, so the
+  padding witness keeps it defined (6.7.2.1p18, 7.24.2.1), named under
+  the convention; neither 52 nor the union record decides it, and it
+  is a separate follow-up (Open after decision 52), while a copy or
+  store through `&s.a[0]` becomes exact with 52.
   Such a record would be set by a member store that names the member
   and by an initialiser that selects one (6.7.9p10, p19, static or
   automatic); whole-union assignments, byte copies and foreign writes leave
@@ -1074,11 +1106,15 @@ the split). After PR 4, with typed blocks and `ReprSame`:
   `L.profile u`; nothing in memory changes. For contraction the unit's
   field is only the default: `#pragma STDC FP_CONTRACT` overrides it in
   its scope (7.12.2), with one precedence: an explicit
-  `-ffp-contract=off` disables contraction whatever the pragmas say;
+  `-ffp-contract=off`, which the driver records in the unit's semantic
+  input beside the pragma state (carried through `srcOf`, as the
+  default `off` is not distinguishable from it), disables contraction
+  whatever the pragmas say;
   otherwise an in-scope `ON` or `OFF` decides; `DEFAULT`, or no pragma,
   takes the unit's default. The pinned frontend records no such state
-  today, and static initialisers are folded before any runtime rule
-  sees them (6.6p11): recording the state and honouring it at startup
+  today, and the pinned frontend folds static initialisers before any
+  runtime rule sees them, the contraction policy applying to the folded
+  expression (6.6p11): recording the state and honouring it at startup
   are frontend dependencies of the PR that adds `FpContract.within`.
 
 ## 9. Migration order, PRs, and what breaks
@@ -1091,9 +1127,7 @@ final head. PR 1 (#228) and PR 2 (#232) have landed.
 | PR | Content | Waits for | Proof impact |
 |---|---|---|---|
 | 3 | `Layout.lean`; `ObjType`, `Block.ty`, `Block.eff`, `BlockKind`; `Leaf` and the attributes; writability and volatility per bit (replacing #162's ranges); inherited qualifiers in initialisation; IR slots and parameters carry `ty` | approval | medium: the users of `isWritable`, `BlockKind`, `objKind`, `localKind` in the bridge and the lowering proofs, mostly a Boolean replaced by the per-byte predicate; the store simulation matches `WritableAt` of equal blocks |
-| 4 | `C/Bytes.lean`: `UndefId`, the new `AByte`, `Mem.undefNext`; `encode`/`Decode`/`intByte`/`intAByte`; fresh identities; per-bit determinacy; `ReprSame` | PR 3; the choice oracle's `Choice` (#267's PR 4), through which PR 4 draws its valuations | medium: the uses of `.undef`; `Bridge.ByteRel` one new case; C and IR create identities at the matching semantic operations, where
-a C step expands to several IR steps too (a zeroing loop's concrete
-stores need none). The spike is untouched |
+| 4 | `C/Bytes.lean`: `UndefId`, the new `AByte`, `Mem.undefNext`; `encode`/`Decode`/`intByte`/`intAByte`; fresh identities; per-bit determinacy; `ReprSame` | PR 3; the choice oracle's `Choice` (#267's PR 4), through which PR 4 draws its valuations | medium: the uses of `.undef`; `Bridge.ByteRel` one new case; C and IR create identities at the matching semantic operations, also where a C step expands to several IR steps (a zeroing loop's concrete stores need none). The spike is untouched |
 | 5 | atomic aggregates in the semantics (section 7); the intake still refuses them (the CAS-over-padding corollary is #149's, updated in CONCURRENCY.md only once both have landed) | PR 4 | medium: the new rules, `AggsLaidOut` with `nonAtomic` and its progress lemma |
 | 5b | admitting the supported atomic aggregates: lowering, the silent target transition, libatomic's correctness in docs/TRUST.md | PR 5; the lean-c-frontend change keeping typed atomic nodes; the items under *Deferred to PR 5b* | medium: the lowering and its simulation, the target transition |
 
@@ -1109,9 +1143,10 @@ later, one PR each"). Enforcing a rule is retiring a *More defined than
 C17* entry, so it is authorised; decision 72's "never less defined than
 main" guards against accidental weakening only. Each retirement is its
 own later PR, scoped to one named C-SEMANTICS entry. Its obligation is
-Safe today ⇒ Safe after the PR, in PR 4's program-level form (section
-5.2: if some execution after the PR goes `wrong` or gets stuck, some
-execution today does), except for new `wrong` executions that carry
+wrong-or-stuck preservation, in PR 4's program-level form (section 5.2), stated directly rather
+than with `Safe` (which excludes `.ub` only and lets an execution be
+stuck): if some execution after the PR goes `wrong` or gets stuck, some
+execution today does, except for new `wrong` executions that carry
 that entry's C17 clause and anchor, each listed in the PR's table; any
 other new `wrong` is a stop. This holds for every later entry, the
 fixed bit-field values included. Those anchors overlap (c17-115 covers
@@ -1131,6 +1166,9 @@ code (coordinator, 2026-12-17); sections 3 to 8 fix the design. One line
 each:
 
 **Deferred to PR 3**:
+- the asm write-back's volatility check (`Step.asmRetVolUB`, today's
+  direct `VolHit blk.volatile`) migrated to the per-bit attributes with
+  the same lost-designation fallback as the expression rules;
 - the exact list of definitions moved into `Layout.lean`, and the
   statement-deps golden updates their new module causes;
 - the per-file proof migration and the semantic-test edits (`Mem.alloc`
