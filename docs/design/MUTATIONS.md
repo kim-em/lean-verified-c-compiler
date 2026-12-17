@@ -2977,7 +2977,7 @@ not look at other declarations).
 | `la-ld-assign-emitted` | C/LinkAttrs | ResolveOK.ldAssign: a block-scope static GCC does not emit is checked | C/SemTestsLinkAttrs `dead_matrix_resolves` | not measured |
 | `la-alias-target-emitted` | C/LinkAttrs | aliasDefIn: a block-scope static GCC does not emit is an alias target | C/SemTestsLinkAttrs `dead_matrix_triggers` | not measured |
 | `la-dead-init` | C/LinkAttrs | ResolveOK.deadInit: the initialiser of a block-scope static GCC does not emit is not checked | C/SemTestsLinkAttrs `dead_init_refused` | not measured |
-| `la-copy-pack` | C/LinkAttrs | Linked.resolveUnit: a pack-using inline-only definition gets a copy | C/SemTestsLinkAttrs `pack_refs_not_live` | not measured |
+| `la-copy-pack` | C/LinkAttrs | Linked.resolveUnit: an inline-only definition GCC never emits (bodyDead) gets a copy | C/SemTestsLinkAttrs `pack_refs_not_live` | not measured |
 | `la-lit-ptr` | C/LinkAttrs | litConst: a literal converted to a pointer type counts as an initialiser that cannot be undefined | C/SemTestsLinkAttrs `dropped_init_refused` | not measured |
 | `la-lit-null` | C/LinkAttrs | litConst: a null pointer constant in a dropped initialiser is refused | C/SemTestsLinkAttrs `dropped_init_refused` | not measured |
 | `la-bounds-live` | C/LinkAttrs | Linked.boundsFree: a section bound read only by an unused inline-only body is a reference | C/SemTestsLinkAttrs `pack_bounds_not_live` | not measured |

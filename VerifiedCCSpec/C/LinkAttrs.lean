@@ -1609,7 +1609,8 @@ theorem resolveOK_plain {L : Linked} (h : L.plain = true) : Linked.ResolveOK Lin
   · intro P hP g _ hd
     exfalso
     simp only [deadStatic, bodyDead, List.any_eq_true, Bool.and_eq_true] at hd
-    obtain ⟨f, hf', ⟨hi, _⟩, _⟩ := hd
+    obtain ⟨f, hf', hb⟩ := hd
+    have hi : (f.definition == .inlineOnly) = true := by first | exact hb.1.1 | exact hb.1
     exact (hf P hP f hf').2 (by revert hi; cases f.definition <;> decide)
   · intro P _
     have hao : ∀ s, L.aliasOf? LinkEnv.plain s = none := by
