@@ -71,10 +71,11 @@ succeeds": each is a decidable predicate on the AST, stated without the
 compiler. A new predicate needs a stated reason here and in
 COMPILER-ARCH.md (*Open points*).
 
-**Planned rejections of the concurrency profile (milestone 10).** These
-will be reasons of the source check (row 1), added with the profile's
-intake check (docs/design/CONCURRENCY.md), and each is a completeness
-gap:
+**Planned rejections and exclusions of the concurrency profile
+(milestone 10).** Each is a completeness gap. The static ones will be
+reasons of the source check (row 1), added with the profile's intake
+check (docs/design/CONCURRENCY.md); the execution-level ones (marked
+below) are hypotheses of the C17 corollary, not source-check reasons:
 
 * the narrowing refusals of CONCURRENCY.md 1.4 (the 2026-12-17
   ruling), each a C17-defined use, a GNU extension or a runtime
@@ -103,10 +104,13 @@ gap:
   thread is live (N3); an in-place
   `realloc` of a block with an atomic history, whatever the live threads
   (N4); an unmapping of atomic storage while another thread is live
-  (N4); an inline (phased) pointer compare-exchange whose saved `*expected` pointee
-  dies between its phases (N6); and any step while an `asm` frame is
-  pending (a frame suspended below a callback included) and another
-  thread is live (N7).
+  (N4); an inline (phased) pointer compare-exchange whose saved
+  `*expected` pointee or atomic-entry pointee dies between its phases
+  (N6); any step while an `asm` frame is pending (a frame suspended
+  below a callback included), or an `asm` entry, while another thread is
+  live, and with one thread live an `asm` write-only memory operand over
+  atomic storage (N7). The static part of N7, an `asm` memory operand of
+  `_Atomic` type, is an intake refusal.
 
 ## Failures at their own boundaries
 
