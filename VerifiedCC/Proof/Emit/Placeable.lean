@@ -510,16 +510,21 @@ theorem enc_blocks (c : SCtx) (hs : ∀ p ∈ c.fr.saves, p.1 ≠ .rsp) (o : Opt
       (h2.append ht.2)
 
 /-- The context `emitFunc` emits a function in. -/
-def fnCtx (o : Opts) (fi : Nat) (f : Mx.Func) (a : Assignment) : SCtx :=
-  { fr := Frame.ofFunc f a, a := a, o := o, fi := fi,
-    params := fun l => ((f.blocks.lookup l).map (·.params)).getD [] }
+abbrev fnCtx (o : Opts) (fns : List IR.SymRef) (fi : Nat) (f : Mx.Func) (a : Assignment) : SCtx :=
+  SCtx.ofFunc o fns fi f a
 
-theorem enc_emitFunc (o : Opts) (fi : Nat) (f : Mx.Func) (a : Assignment) : Enc (emitFunc o fi f a) := by
-  unfold emitFunc
+theorem enc_emitFunc (o : Opts) (fns : List IR.SymRef) (fi : Nat) (f : Mx.Func) (a : Assignment) :
+    Enc (emitFunc o fns fi f a) := by
+  unfold emitFunc entryLabels
   have hs := saves_ne f a
-  have hb := enc_blocks (fnCtx o fi f a) hs o fi f.blocks ([], [], 0) Enc.nil Enc.nil
-  exact (((((Enc.one (Enc.label _)).append (enc_prologue _ _)).append (enc_jumpTo _)).append hb.1).append
-    hb.2).append (Enc.one (Enc.label _))
+  have hb := enc_blocks (fnCtx o fns fi f a) hs o fi f.blocks ([], [], 0) Enc.nil Enc.nil
+  have he : Enc (aliasCode o fi f) := by
+    unfold aliasCode
+    split
+    · exact Enc.one (Enc.label _)
+    · exact Enc.nil
+  refine (he.append (Enc.one (Enc.label _))).append ?_
+  exact ((((enc_prologue _ _).append (enc_jumpTo _)).append hb.1).append hb.2).append (Enc.one (Enc.label _))
 
 /-! ## Sections -/
 
@@ -615,7 +620,7 @@ theorem emitUnit_placeable' (o : Opts) (m : Mx.Unit) (alloc : Mx.Func → Assign
       obtain ⟨⟨f', fi⟩, -, hfc⟩ := List.mem_map.1 hfc
       simp only [Prod.mk.injEq] at hfc
       obtain ⟨rfl, rfl⟩ := hfc
-      exact ofCode_ok (enc_emitFunc o fi f' (alloc f')) e he'
+      exact ofCode_ok (enc_emitFunc o (funcNames m) fi f' (alloc f')) e he'
     all_goals
       obtain ⟨⟨g, items, kd⟩, -, he'⟩ := List.mem_flatMap.1 he'
       exact emitGlobal_ok o m g items _ e he'

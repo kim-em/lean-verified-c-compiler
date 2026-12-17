@@ -2905,6 +2905,7 @@ theorem cplx_to_enum_no_step {k : ConvKind} {x : Val} {m : Mem} (hk : k = .assig
   cases h with
   | pendLift _ hi => exact (pend_kid_false (by simp [RExpr.done]) hi).elim
   | conv hc => exact no_conv_cplx_enum hk hc
+  | convQualImplicit => rcases hk with h | h <;> cases h
   | convEnumFlt _ hs hc =>
     have e : enumFltConvTys (ctxE.L.enums ctxE.act.unit) (VerifiedCC.C.SemTestsEnumFloat.rv (.complex .double)).ty.ty (VerifiedCC.C.SemTestsEnumFloat.qt (.enum 0)).ty =
         some (.complex .double, .int .uint) := rfl
