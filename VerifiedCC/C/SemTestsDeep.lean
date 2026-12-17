@@ -370,4 +370,196 @@ theorem env_read_no_place_ub (log : List Event) (c : ExprCont) (k : Cont) (a : A
   cases h with
   | envPlaceUB he _ _ _ hn => simp only [envRespOps, Option.some.injEq] at he; subst he; exact hn hok
 
+/-! ### A return that one conversion completes (`Step.retOutShareUB`)
+
+Revealed shared blocks fill `[1, 8)` and `[24, 2 ^ 47)`. `x` (block 2,
+eight bytes aligned to 1) holds a pointer to `y` (block 3, eight bytes
+aligned to 8), stored whole; neither is revealed. Block 4, sixteen bytes
+aligned to 16, is dead but was alive with them (born 0, died 1), so a
+placement keeps it apart from them, and it has no room below the bound:
+the memory has no bounded placement, and `x` may be revealed anywhere in
+the hole `[8, 24)`. Returning `&x` reveals `x`, then shares `y`. If `x`
+went to 8, `y` goes to 16; if it went to 12, `y` has no room. -/
+
+def chL : Block :=
+  { size := 7, align := 1, contents := fun _ => .undef, alive := true, addr := some 1, exposed := true,
+    born := 0, died := none, volatile := [], shared := true }
+
+def chH : Block :=
+  { size := Mem.addrBound - 24, align := 1, contents := fun _ => .undef, alive := true, addr := some 24,
+    exposed := true, born := 0, died := none, volatile := [], shared := true }
+
+def chX : Block :=
+  { size := 8, align := 1, contents := fun i => .frag (.blk 3 0) i, alive := true, addr := none,
+    exposed := false, born := 0, died := none, volatile := [] }
+
+def chY : Block :=
+  { size := 8, align := 8, contents := fun _ => .undef, alive := true, addr := none, exposed := false,
+    born := 0, died := none, volatile := [] }
+
+def chZ : Block :=
+  { size := 16, align := 16, contents := fun _ => .undef, alive := false, addr := none, exposed := false,
+    born := 0, died := some 1, volatile := [] }
+
+def mCh : Mem :=
+  { blocks := fun b => if b = 0 then some chL else if b = 1 then some chH else if b = 2 then some chX
+      else if b = 3 then some chY else if b = 4 then some chZ else none,
+    next := 5, clock := 2, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+
+/-- The value returned: `&x`. -/
+def vCh : Val := .ptr (.blk 2 0)
+
+/-- An activation of a function returning `int *`. -/
+def actP : Act :=
+  { SemTests.actA with fn := { SemTests.actA.fn with type := .mk (.mk (.pointer SemTests.intTy) {} none) [] false true } }
+
+/-- Block 4 has no room below the bound, in any memory with it and the
+high block. -/
+theorem ch_unbounded {m : Mem} (h1 : m.blocks 1 = some chH) (h4 : m.blocks 4 = some chZ) :
+    ¬ ∃ pl, Mem.Consistent m pl ∧ Mem.Bounded m pl := by
+  rintro ⟨pl, hc, hbd⟩
+  have p1 := (hc.1 1 _ h1).2.2.2 24 rfl
+  have a4 := (hc.1 4 _ h4).1
+  have q4 := (hc.1 4 _ h4).2.1
+  have d := hc.2.1 1 4 _ _ (by decide) h1 h4 (by simp [Mem.lifetimesOverlap, chH, chZ]) trivial
+  have b4 := hbd 4 _ h4
+  simp only [chH, chZ, Mem.addrBound] at p1 a4 q4 d b4
+  omega
+
+/-- The placement with `x` at 8 and `y` at 16. -/
+def plCh (b : BlockId) : Nat :=
+  if b = 0 then 1 else if b = 1 then 24 else if b = 2 then 8 else if b = 3 then 16 else Mem.addrBound
+
+/-- The placement with `x` at 12, `y` and block 4 above the bound. -/
+def plBad (b : BlockId) : Nat :=
+  if b = 0 then 1 else if b = 1 then 24 else if b = 2 then 12 else if b = 3 then Mem.addrBound
+    else Mem.addrBound + 16
+
+/-- Consistency of a placement of `mCh`, or of `mCh` with some blocks
+updated, by cases on its blocks. -/
+macro "ch_cases" : tactic => `(tactic|
+  (refine ⟨fun b blk hb => ?_, fun b b' blk blk' hne hb hb' _ _ => ?_, fun c hc => by simp [Mem.update, mCh] at hc⟩
+   · rcases b with _ | _ | _ | _ | _ | b <;> simp [Mem.update, mCh] at hb <;> subst hb <;>
+       simp [plCh, plBad, chL, chH, chX, chY, chZ, Block.Fits, Mem.addrBound]
+   · rcases b with _ | _ | _ | _ | _ | b <;> rcases b' with _ | _ | _ | _ | _ | b' <;>
+       simp [Mem.update, mCh] at hb hb' hne <;> subst hb hb' <;>
+       simp [plCh, plBad, chL, chH, chX, chY, chZ, Mem.addrBound]))
+
+/-- `mCh` once `x` is revealed at 12, whether exposed or shared yet. -/
+def ChBad (m : Mem) : Prop :=
+  m.blocks 0 = some chL ∧ m.blocks 1 = some chH ∧
+    (∃ e s, m.blocks 2 = some { chX with addr := some 12, exposed := e, shared := s }) ∧
+    m.blocks 3 = some chY ∧ m.blocks 4 = some chZ ∧ ∀ b : Nat, 5 ≤ b → m.blocks b = none
+
+theorem chBad_no_reveal {m : Mem} (h : ChBad m) : ¬ ∃ m' a, m.Reveal 3 m' a := by
+  rintro ⟨m', a, hr⟩
+  obtain ⟨h0, h1, ⟨e, s, h2⟩, h3, -, -⟩ := h
+  cases hr with
+  | known hb _ ha => rw [h3] at hb; cases hb; cases ha
+  | fresh hb _ _ hv =>
+    rw [h3] at hb; cases hb
+    obtain ⟨hal, -, h1', hd, -⟩ := hv
+    have e0 := hd 0 _ 1 (by decide) h0 rfl trivial
+    have e1 := hd 1 _ 24 (by decide) h1 rfl trivial
+    have e2 := hd 2 _ 12 (by decide) h2 rfl trivial
+    simp only [chL, chH, chX, chY, Mem.addrBound] at hal h1' e0 e1 e2
+    omega
+
+theorem chBad_step {m m₁ : Mem} (h : ChBad m) (hs : Mem.ExposeStep [vCh] m m₁) : ChBad m₁ := by
+  obtain ⟨h0, h1, ⟨e, s, h2⟩, h3, h4, h5⟩ := h
+  cases hs with
+  | @mk b blk a hr hb hsh hshare =>
+    rcases b with _ | _ | _ | _ | _ | b
+    · rw [h0] at hb; cases hb; simp [chL] at hsh
+    · rw [h1] at hb; cases hb; simp [chH] at hsh
+    · rw [h2] at hb; cases hb
+      cases hshare with
+      | mk hrv hb' =>
+        cases hrv with
+        | known hb'' _ _ =>
+          rw [h2] at hb'; cases hb'
+          refine ⟨by simp [Mem.update, h0], by simp [Mem.update, h1], ⟨true, true, by simp [Mem.update]⟩,
+            by simp [Mem.update, h3], by simp [Mem.update, h4], fun b hb => ?_⟩
+          simp [Mem.update, show b ≠ 2 by omega, h5 b hb]
+        | fresh hb'' _ hna _ => rw [h2] at hb''; cases hb''; cases hna
+    · cases hshare with | mk hrv _ => exact absurd ⟨_, _, hrv⟩ (chBad_no_reveal ⟨h0, h1, ⟨e, s, h2⟩, h3, h4, h5⟩)
+    · obtain ⟨blk', hb', hal⟩ := hr.1
+      rw [h4] at hb'; cases hb'; simp [chZ] at hal
+    · rw [h5 (b + 1 + 1 + 1 + 1 + 1) (by omega)] at hb; cases hb
+
+/-- Once `x` is at 12, what `&x` reaches cannot all be shared. -/
+theorem chBad_no_closure {m m₃ : Mem} (h : ChBad m) (hc : m.ExposeClosure [vCh] m₃) : False := by
+  revert h
+  induction hc with
+  | done hd =>
+    intro h
+    obtain ⟨-, -, ⟨e, s, h2⟩, h3, -, -⟩ := h
+    cases s
+    · have := hd 2 _ ⟨⟨_, h2, rfl⟩, .inr (.inl ⟨vCh, List.mem_singleton_self _, .inl ⟨0, rfl⟩⟩)⟩ h2
+      cases this
+    · cases e <;>
+      · have := hd 3 _ ⟨⟨_, h3, rfl⟩, .inr (.inr ⟨2, _, 0, h2, rfl, rfl, by decide,
+          ⟨.blk 3 0, by decide, .inl ⟨0, rfl⟩⟩⟩)⟩ h3
+        simp [chY] at this
+  | step hs _ ih => intro h; exact ih (chBad_step h hs)
+
+/-- `mCh` with `x` revealed at `a` and exposed: what converting `&x`
+leaves. -/
+def chExposed (a : Nat) : Mem :=
+  (mCh.update 2 { chX with addr := some a }).update 2 { chX with addr := some a, exposed := true }
+
+theorem ch_toAbi (a : Nat) (hv : mCh.ValidAddr 2 chX a) :
+    ToAbiRet SemTests.L2 (SemTests.L2.comps actP.unit) (SemTests.L2.enums actP.unit) mCh
+      actP.fn.type.ret.ty.nonAtomic vCh (chExposed a) (some (.mk 64 (BitVec.ofNat 64 (a + 0)))) :=
+  .val (.ptr ⟨chX, rfl, rfl⟩ (.blk rfl (by decide) (.mk (blk := { chX with addr := some a }) (.fresh rfl rfl rfl hv) (by simp [Mem.update]))))
+
+/-- **A return is undefined only if no conversion is followed by a
+closure** (`Step.retOutShareUB` is existential, restriction 1 (b), issue
+#309): returning `&x` from `mCh` to the environment may reveal `x` at
+12, after which `y` cannot be shared, or at 8, after which it can. The
+return is not undefined. With the rule asking only that some conversion
+fail (mutant `rf-retoutshare-demonic`), it would be. -/
+theorem ret_choice_not_ub (E : EnvSpec) (log : List Event) :
+    (∃ m₁ r, ToAbiRet SemTests.L2 (SemTests.L2.comps actP.unit) (SemTests.L2.enums actP.unit) mCh
+        actP.fn.type.ret.ty.nonAtomic vCh m₁ r ∧ ¬ ∃ m₃, (m₁.freeAll Cont.stop.scopes).ExposeClosure [vCh] m₃) ∧
+      ¬ Step SemTests.L2 E log (.ret vCh .stop actP [] mCh) none .wrong := by
+  have hP : ∀ {m : Mem} {pl}, m.blocks 1 = some chH → m.blocks 4 = some chZ → Mem.Consistent m pl →
+      Mem.Placement m pl := fun h1 h4 hc => ⟨hc, fun h => absurd h (ch_unbounded h1 h4)⟩
+  have hv : ∀ a, (a = 8 ∨ a = 12) → mCh.ValidAddr 2 chX a := by
+    rintro a ha
+    refine ⟨Nat.mod_one a, by omega, by simp [chX, Mem.addrBound]; omega, fun b' blk' a' hne hb' ha' _ => ?_,
+      if a = 8 then plCh else plBad, hP rfl rfl ?_, by rcases ha with rfl | rfl <;> rfl⟩
+    · rcases b' with _ | _ | _ | _ | _ | b' <;> simp [mCh] at hb' hne <;> subst hb' <;>
+        simp [chL, chH, chY, chZ] at ha' <;> subst ha' <;> simp [chX, chL, chH, Mem.addrBound] <;> omega
+    · rcases ha with rfl | rfl
+      · show Mem.Consistent mCh plCh; ch_cases
+      · show Mem.Consistent mCh plBad; ch_cases
+  have hr8 := ch_toAbi 8 (hv 8 (.inl rfl))
+  -- The closure after `x` went to 8: share `x`, then `y` at 16.
+  have hcl : ∃ m₃, (chExposed 8).ExposeClosure [vCh] m₃ := by
+    refine ⟨_, .step (.mk (b := 2) ⟨⟨_, rfl, rfl⟩, .inr (.inl ⟨vCh, List.mem_singleton_self _, .inl ⟨0, rfl⟩⟩)⟩ rfl rfl
+      (.mk (.known rfl rfl rfl) rfl)) (.step (.mk (b := 3) (blk := chY) ?_ rfl rfl
+      (.mk (blk := { chY with addr := some 16 }) (.fresh (blk := chY) (a := 16) rfl rfl rfl ?_) rfl)) (.done ?_))⟩
+    · exact ⟨⟨_, rfl, rfl⟩, .inr (.inr ⟨2, _, 0, rfl, rfl, rfl, by decide, ⟨.blk 3 0, by decide, .inl ⟨0, rfl⟩⟩⟩)⟩
+    · refine ⟨by decide, by decide, by simp [chY, Mem.addrBound], fun b' blk' a' hne hb' ha' _ => ?_,
+        plCh, hP (by simp [chExposed, Mem.update, mCh]) (by simp [chExposed, Mem.update, mCh]) ?_, rfl⟩
+      · rcases b' with _ | _ | _ | _ | _ | b' <;> simp [chExposed, Mem.update, mCh] at hb' hne <;> subst hb' <;>
+          simp [chL, chH, chZ] at ha' <;> subst ha' <;> simp [chX, chY, chL, chH, Mem.addrBound]
+      · unfold chExposed; ch_cases
+    · intro b blk hrb hb
+      rcases b with _ | _ | _ | _ | _ | b <;> simp [chExposed, Mem.update, mCh] at hb <;> subst hb
+      all_goals first
+        | rfl
+        | (obtain ⟨blk', hb', hal⟩ := hrb.1
+           simp [chExposed, Mem.update, mCh] at hb'; subst hb'; simp [chZ] at hal)
+  refine ⟨⟨_, _, ch_toAbi 12 (hv 12 (.inr rfl)), fun ⟨m₃, hc⟩ => chBad_no_closure ?_ hc⟩, fun h => ?_⟩
+  · exact ⟨rfl, rfl, ⟨true, false, rfl⟩, rfl, rfl, fun b hb => by
+      simp [Mem.freeAll, Cont.scopes, chExposed, Mem.update, mCh, show b ≠ 0 by omega, show b ≠ 1 by omega,
+        show b ≠ 2 by omega, show b ≠ 3 by omega, show b ≠ 4 by omega]⟩
+  have hnr : ¬ SemTests.L2.NoreturnFn actP.fn := by unfold Linked.NoreturnFn; decide
+  cases h with
+  | retOutUB _ _ _ hno => exact hno ⟨_, _, hr8⟩
+  | retNoreturnUB hn => exact hnr hn
+  | retOutShareUB _ _ _ hno => exact hno ⟨_, _, _, hr8, by simpa [Cont.scopes, Mem.freeAll] using hcl.choose_spec⟩
+
 end VerifiedCC.C.SemTestsDeep
