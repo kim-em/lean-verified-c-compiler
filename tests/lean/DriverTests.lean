@@ -691,8 +691,8 @@ def scratchTemp : IO (List Bool) := do
     -- passed over too, as on main (#378's checkpoint before round 16).
     IO.FS.createDirAll (d ++ "/hid/c")
     discard <| IO.Process.output { cmd := "chmod", args := #["0000", d ++ "/hid"] }
-    let fh ← mkTempDir (tmpdir := some (d ++ "/hid/c"))
-    discard <| IO.Process.output { cmd := "chmod", args := #["0700", d ++ "/hid"] }
+    let fh ← try mkTempDir (tmpdir := some (d ++ "/hid/c"))
+      finally discard <| IO.Process.output { cmd := "chmod", args := #["0700", d ++ "/hid"] }
     let fellBackHid := parentOf fh == some (← IO.FS.realPath "/tmp").toString && (← System.FilePath.readDir (d ++ "/hid/c")).isEmpty
     IO.FS.removeDirAll fh
     return [ok, fellBack, fellBackReg, refused && (← System.FilePath.readDir (d ++ "/ro")).isEmpty,

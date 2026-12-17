@@ -904,7 +904,7 @@ refused_with "-Wl,-e,-flto,--version (collect2 drops -flto)" "gcc's collect2 rem
 refused_with "-Wl,-entr,--version (ld's -entry)" "is a prefix of a long option ld takes with one dash" -nostdlib f.s -Wl,-entr,--version -o f
 refused_with "-Wl,-entr,-r (ld's -entry)" "is a prefix of a long option ld takes with one dash" -nostdlib f.s -Wl,-entr,-r -o f
 refused_with "-Wl,-entr,-shared (the entry -shared, not a shared request)" "is a prefix of a long option ld takes with one dash" -nostdlib f.s -Wl,-entr,-shared -o f
-refused_with "-Wl,-entr=main (joined)" "'-Wl,-entr=main' is not supported: '-entr=main' is a prefix of a long option" -nostdlib f.s -Wl,-entr=main -o f
+refused_with "-Wl,-entr=main (joined)" "'-Wl,-entr=main' is not supported: '-entr' is a prefix of a long option" -nostdlib f.s -Wl,-entr=main -o f
 # Read as ld reads it: after -entry, -entr is its operand, and the
 # -shared after it is the shared request.
 refused_with "-Wl,-entry,-entr,-shared (-shared a shared request)" "position-independent code for shared libraries" -nostdlib f.s -Wl,-entry,-entr,-shared -o f

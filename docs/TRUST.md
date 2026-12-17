@@ -1932,7 +1932,8 @@ in `TMPDIR` or else `/tmp` (`Driver.stagingPath`,
 bytes published are the bytes the gate after the link passed, and every check of the image is in
 that directory; its cleanup removes the staged image and the directory,
 by `unlink` and `rmdir` only, PR #43's first review; a link to
-`/dev/null` publishes nothing and is checked in the build's scratch
+`/dev/null` discards its executable (the user's map is delivered as
+docs/DRIVER.md, *The threat model*, says) and is checked in the build's scratch
 directory, `lean-cc.XXXXXX`, removed recursively), runs the check on
 it when it took a recorded unit with code or data (otherwise the image
 is published with a note that nothing was checked, which
@@ -2002,8 +2003,7 @@ the driver's `-Wl,-z,now` overrides a `-z lazy`, and the image is eager
 and checked); `-static` has no negation in GCC. For those the check is **not run**; the driver says so on standard
 error (`Driver.uncheckedNote`), never silently, and
 `-fvcc-require-image-check` refuses such a link before any step of the
-build runs (under the compile default, after the PIE probe, which
-writes no file; docs/DRIVER.md).
+build runs (docs/DRIVER.md has the order).
 (Were one of them missed, the check itself refuses the image: lazy
 binding and a static glibc's relocations are reader errors, so the
 build fails, it does not pass unchecked. A PIE is not missed: the

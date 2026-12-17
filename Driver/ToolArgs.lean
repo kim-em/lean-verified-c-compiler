@@ -548,7 +548,7 @@ def ldAbbreviationRefusal (ws : List (String × String)) : Except String Unit :=
             if n == "-architecture" then
               throw (rejectMsg src s!"ld refuses '{w}' as ambiguous (a spelling of --architecture); use -A ARCH")
             throw (rejectMsg src s!"ld reads '{w}' as its option -{n}, which lean-cc does not support")
-        throw (rejectMsg src s!"'{w}' is a prefix of a long option ld takes with one dash, which ld may read as that option (or refuse as ambiguous), not as lean-cc reads it; spell the option in full")
+        throw (rejectMsg src s!"'{base}' is a prefix of a long option ld takes with one dash, which ld reads as that option (or refuses as ambiguous); spell the option in full")
     i := i + n
 
 /-! ## The gcc driver -/

@@ -1544,10 +1544,10 @@ for flags in "-Wl,-Map=$r6/maps" "-Wl,--dependency-file=$r6/app.d"; do
     pass "delivery: '${flags%%=*}' naming its output after the staging name is refused, nothing written"
   else fail "delivery: '$flags': $(head -3 "$r6/err")"; fi
 done
-#     A -Map that ld does not write, overridden by a later one, is not
-#     judged, even below a directory that cannot be searched: the link is
-#     checked and published, its map written at the later name (#378's
-#     fifteenth review).
+#     A -Map whose lookup fails (below a directory that cannot be
+#     searched) counts as no directory, as on main: overridden by a later
+#     one, which ld writes, the link is checked and published, its map
+#     written at the later name (#378's fifteenth and sixteenth reviews).
 mkdir -p "$r6/hid/maps"; chmod 0000 "$r6/hid"
 rm -f "$r6/app" "$r6/last.map"
 "$cc" -Wl,-Map="$r6/hid/maps" -Wl,-Map="$r6/last.map" "$fx/a.c" "$fx/b.c" -o "$r6/app" 2>"$r6/err" && [ -x "$r6/app" ] && [ -s "$r6/last.map" ] \
