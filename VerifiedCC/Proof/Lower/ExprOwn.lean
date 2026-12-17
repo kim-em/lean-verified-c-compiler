@@ -128,6 +128,7 @@ theorem conv_flt_wrongs {cf fe : Bool} {ck : ConvKind} {e : Ast.Expr} {ty : Qual
         first | (simp_all [TyOK]; done) | (cases x <;> (try cases ‹C.FFmt›) <;> simp_all [TyOK, C.fltToInt])
     | castAgg _ hty' => rw [hty] at hty'; cases hty'
     | convEnumFlt _ hs => rw [hty, enumFltConvTys_int] at hs; cases hs
+    | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   · exact hw.ctx (isCtx_one _ _)
 
 section
@@ -274,6 +275,7 @@ theorem cmp_nonInt_wrongs {fe : Bool} {op ck x y ty ka kb w s} {ea eb : Expr (.i
   have hxo : TyOK (.int w s) xv := hx.2
   rintro ⟨r', m', hred⟩
   cases hred <;> first | (simp_all; done) |
+    (rename_i hi; exact absurd (List.mem_of_getElem? hi) (by simp)) |
     (cases xv <;> cases yv <;> (try cases ‹C.FFmt›) <;> simp_all [TyOK, C.fltCmp])
 
 theorem head_cmpInt {fl fe : Bool} (hP : StepParts) {op ck x y ty ka kb n w s ea n₁ eb n₂} (hck : ck ≠ .pointer)
