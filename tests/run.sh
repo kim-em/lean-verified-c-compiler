@@ -1317,6 +1317,15 @@ PATH="$sl/cnt:$PATH" "$cc" "$sl/a.o" "$sl/b.o" -Wl,-Map="$sl/cnt/u.map" --time-r
   && python3 -I -c 'import json,sys; r=json.loads(open(sys.argv[1]).readline()); assert any(p["pass"] == "check-image" for p in r["passes"])' "$sl/cnt/t.json" 2>/dev/null \
   && pass "separate link: a checked link with a map and a time report asks gcc for no plan and runs no code-model probe" \
   || fail "separate link: a checked link with a map and a time report: exit $rc, gcc -### asked $n times (probe $probes): $(head -3 "$out/stage.err")"
+#     A rebuild of C with -MD over its earlier outputs (with a recorded
+#     archive member) asks gcc for no plan and no -M read either (#378's
+#     eighth review: no pre-pass comes back for rebuilds).
+rm -f "$sl/cnt/mdapp" "$sl/cnt/mdapp.d"
+(cd "$sl/lib7" && PATH="$sl/cnt:$PATH" "$cc" -MD mm.c libfoo.a -o "$sl/cnt/mdapp" 2>"$out/stage.err") && : > "$sl/cnt/log" \
+  && (cd "$sl/lib7" && PATH="$sl/cnt:$PATH" "$cc" -MD mm.c libfoo.a -o "$sl/cnt/mdapp" 2>"$out/stage.err"); rc=$?; n=$(plans)
+[ "$rc" -eq 0 ] && [ -x "$sl/cnt/mdapp" ] && has 'mm\.c' < "$sl/cnt/mdapp.d" && [ "$n" -eq 0 ] && [ "$(mreads)" -eq 0 ] \
+  && pass "separate link: a -MD rebuild over its earlier outputs asks gcc for no plan and no -M read" \
+  || fail "separate link: a -MD rebuild: exit $rc, gcc -### asked $n times, -M $(mreads) times: $(head -3 "$out/stage.err")"
 #     A link outside the check's scope (-z lazy) is not staged, so whether it
 #     wrote its output is judged by the output's stamp: a linker query
 #     with an earlier output there is no output of this link.

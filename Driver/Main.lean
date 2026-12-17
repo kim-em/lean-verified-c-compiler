@@ -208,42 +208,60 @@ def astRecordRefusal? (o : Options) : Option String := do
     if o.timeReport.isSome then no "not supported with --time-report" else none
   | _ => no "only with exactly one input, a C file"
 
-/-- The real path `p` would have once its missing directories are made:
-its components resolved left to right, each existing prefix by its real
-path (so symbolic links are followed), `..` as the parent of what is
-resolved so far, and empty and `.` components dropped. Two spellings of
-a directory not yet made (`a/missing/../b`, `a/b/`) compare equal. -/
-def resolveProspective (p : String) : IO String := do
-  let real (q : String) : IO (Option String) := do
-    try pure (some (← IO.FS.realPath (System.FilePath.mk q)).toString) catch _ => pure none
-  let start ← if p.startsWith "/" then pure "/" else pure ((← real ".").getD ".")
-  let mut cur := start
-  for c in p.splitOn "/" do
-    if c == "" || c == "." then continue
+/-- The walk of `resolveProspective`: `cs` resolved from `cur` (a real
+path, or one below a missing entry), following symbolic links (at most
+40, as the system does) whether or not their targets exist; `none` if
+the system could not traverse the name (a component that is no
+directory, one that cannot be searched, a link that cannot be read). -/
+partial def prospectiveWalk (cur : String) (cs : List String) (hops : Nat := 0) : IO (Option String) := do
+  match cs with
+  | [] => return some cur
+  | c :: rest =>
+    if c == "" || c == "." then return ← prospectiveWalk cur rest hops
     if c == ".." then
-      cur := ((System.FilePath.mk cur).parent.map (·.toString)).getD "/"
-      if cur.isEmpty then cur := "/"
-    else
-      let next := (System.FilePath.mk cur / c).toString
-      cur := (← real next).getD next
-  return cur
+      let up := ((System.FilePath.mk cur).parent.map (·.toString)).getD "/"
+      return ← prospectiveWalk (if up.isEmpty then "/" else up) rest hops
+    let next := if cur.endsWith "/" then cur ++ c else cur ++ "/" ++ c
+    match ← (System.FilePath.mk next).symlinkMetadata.toBaseIO with
+    | .error (.noFileOrDirectory ..) => prospectiveWalk next rest hops
+    | .error _ => return none
+    | .ok m =>
+      if m.type == .symlink then
+        if hops ≥ 40 then return none
+        let r ← IO.Process.output { cmd := "readlink", args := #["--", next] }
+        if r.exitCode != 0 then return none
+        let t := if r.stdout.endsWith "\n" then String.ofList r.stdout.toList.dropLast else r.stdout
+        prospectiveWalk (if t.startsWith "/" then "/" else cur) (t.splitOn "/" ++ rest) (hops + 1)
+      else if rest.isEmpty then return some next
+      else if m.type != .dir then return none
+      -- Traversed only if it can be searched (`stat DIR/.`).
+      else match ← (System.FilePath.mk (next ++ "/.")).metadata.toBaseIO with
+        | .ok _ => prospectiveWalk next rest hops
+        | .error _ => return none
 
-/-- Can `p` name a file once its missing directories are made: it does
-not end with `/` (nor `.` or `..`), and no component before the last
-names an existing entry that is no directory (`README.md/../x`, as the
-system reads it, cannot be traversed). Only such names are compared as
-`resolveProspective`s (#378's seventh review). -/
-def namesFile (p : String) : IO Bool := do
+/-- The real path `p` would have once its missing directories are made
+(`prospectiveWalk`: its components resolved left to right, symbolic
+links followed, `..` as the parent of what is resolved so far, empty and
+`.` components dropped), or `none` if the system could not traverse it
+(#378's seventh and eighth reviews). Two spellings of a directory not
+yet made (`a/missing/../b`, `a/b/`) compare equal. -/
+def resolveProspective (p : String) : IO (Option String) := do
+  let start ← if p.startsWith "/" then pure "/" else
+    try pure (← IO.FS.realPath ".").toString catch _ => return none
+  prospectiveWalk start (p.splitOn "/")
+
+/-- The file `p` would name once its missing directories are made
+(`resolveProspective`), if it can name a regular file: not ending with
+`/`, `.` or `..`, traversable, and not an existing entry of another type
+(a directory, a symbolic link or a device, which `astRecordDestRefusal?`
+refuses with its own diagnostic). -/
+def prospectiveFile (p : String) : IO (Option String) := do
   let cs := p.splitOn "/"
-  if p.isEmpty || p.endsWith "/" || cs.getLast? == some "." || cs.getLast? == some ".." then return false
-  let mut cur := if p.startsWith "/" then "" else "."
-  for c in cs.dropLast do
-    cur := if cur.isEmpty then "/" ++ c else cur ++ "/" ++ c
-    if c == "" then continue
-    match ← (System.FilePath.mk cur).metadata.toBaseIO with
-    | .ok m => if m.type != .dir then return false
-    | .error _ => pure ()
-  return true
+  if p.isEmpty || p.endsWith "/" || cs.getLast? == some "." || cs.getLast? == some ".." then return none
+  match ← (System.FilePath.mk p).symlinkMetadata.toBaseIO with
+  | .ok m => if m.type != .file then return none
+  | .error _ => pure ()
+  resolveProspective p
 
 /-- Why the destination `f` of an output of `-fvcc-ast-record=` (the
 object, or the record) cannot be written, if it cannot: it must be absent
@@ -263,7 +281,10 @@ def astRecordDestRefusal? (f : String) (isRecord : Bool) : IO (Option String) :=
   if isRecord then if let .ok hd ← CFrontend.Headers.directory then
     let parent := ((System.FilePath.mk f).parent.map (·.toString)).getD ""
     let parent := if parent.isEmpty then "." else parent
-    if (← resolveProspective parent) == (← resolveProspective hd.toString) then
+    let same := match ← resolveProspective parent, ← resolveProspective hd.toString with
+      | some a, some b => a == b
+      | _, _ => false
+    if same then
         return some s!"lean-cc: -fvcc-ast-record={f}: the file is in the directory the frontend writes its own headers into ({hd}); a record is not written there"
   let some md ← (try some <$> (System.FilePath.mk f).symlinkMetadata catch _ => pure none) | return none
   if md.type != .file then
@@ -495,11 +516,11 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
   let mapFile := mapDir.map (· ++ "/link.map")
   -- Where the driver copies the private map to, for a link whose map it
   -- reads (`mapFile`): the user's `-Map` file, or, for a directory, the
-  -- file ld would write there (named after the output). A staged link
-  -- refuses a directory map (`checkStagedLink`), so its copy goes to a
-  -- file named explicitly; an unstaged one with records may copy into a
-  -- directory; a link whose map the driver does not read passes `-Map` to
-  -- ld, which writes it itself (#378's sixth and seventh reviews).
+  -- file ld would write there (named after the output). Only a staged
+  -- link reads the map (`readsMap`), and it refuses a directory map
+  -- (`checkStagedLink`), so the copy goes to a file named explicitly; a
+  -- link whose map the driver does not read passes `-Map` to ld, which
+  -- writes it itself (#378's sixth to eighth reviews).
   let userMapDest ← match userMap, mapFile with
     | some um, some _ =>
       if um.endsWith "/" || (← System.FilePath.isDir um) then
@@ -704,7 +725,10 @@ def main (args : List String) : IO UInt32 := do
         -- output named as an input. Other aliases (a hard link) are not
         -- followed (docs/DRIVER.md, *Inputs*).
         let out := o.output.getD ""
-        if (← namesFile f) && (← namesFile out) && (← resolveProspective f) == (← resolveProspective out) then
+        let same := match ← prospectiveFile f, ← prospectiveFile out with
+          | some a, some b => a == b
+          | _, _ => false
+        if same then
           IO.eprintln s!"lean-cc: -fvcc-ast-record={f}: the record and the object (-o) name one file"; return 1
         for (d, isRec) in [(o.output.getD "", false), (f, true)] do
           if let some e ← astRecordDestRefusal? d isRec then IO.eprintln e; return 1

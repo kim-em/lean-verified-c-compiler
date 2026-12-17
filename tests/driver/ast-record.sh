@@ -530,13 +530,26 @@ mkdir -p actual; ln -sfn actual alias; rm -f actual/fresh.o
 if "$cc" -c fnv1a.c -o actual/fresh.o -fvcc-ast-record=alias/fresh.o > r.log 2>&1; then fail "alias: the record through a symbolic link to the object's directory accepted"
 elif [ ! -e actual/fresh.o ] && has "the record and the object (-o) name one file" < r.log; then pass "alias: the record through a symbolic link to the object's directory refused, nothing written"
 else fail "alias: the record through a symbolic link: $(tail -2 r.log)"; fi
-# A name that cannot name a file (a trailing /, or a regular file as a
-# directory) is not reported as naming the object (#378's seventh review).
-for rec in fresh.o/ notes.txt/../fresh.o; do
-  rm -f fresh.o
-  if "$cc" -c fnv1a.c -o fresh.o -fvcc-ast-record=$rec > r.log 2>&1 && [ -e "$rec" ]; then fail "record: -fvcc-ast-record=$rec written"
-  elif has "name one file" < r.log; then fail "record: -fvcc-ast-record=$rec reported as the object: $(tail -1 r.log)"
-  else pass "record: -fvcc-ast-record=$rec is not reported as naming the object ($(tail -1 r.log | cut -c1-80))"; fi
+# Through a symbolic link whose target does not exist yet (real/sub):
+# alias/../x.o is real/x.o once real/sub is made, the object's name.
+mkdir -p real; ln -sfn real/sub dang; rm -f real/x.o
+if "$cc" -c fnv1a.c -o real/x.o -fvcc-ast-record=dang/../x.o > r.log 2>&1; then fail "alias: the record through a link to a missing directory accepted"
+elif [ ! -e real/x.o ] && has "the record and the object (-o) name one file" < r.log; then pass "alias: the record through a link to a missing directory refused, nothing written"
+else fail "alias: the record through a link to a missing directory: $(tail -2 r.log)"; fi
+# A name that cannot name a file (a trailing /, a regular file as a
+# directory, also after a missing one; an existing directory), given as
+# the record or as the object, is refused, but not as naming the object
+# (#378's seventh and eighth reviews).
+mkdir -p dd
+for pair in "fresh.o fresh.o/" "fresh.o notes.txt/../fresh.o" "fresh.o missing/../notes.txt/../fresh.o" \
+            "missing/../notes.txt/../fresh.o fresh.o" "dd ./dd"; do
+  o=${pair%% *}; rec=${pair#* }; rm -f fresh.o
+  "$cc" -c fnv1a.c -o "$o" -fvcc-ast-record="$rec" > r.log 2>&1; rc=$?
+  if [ "$rc" -eq 0 ]; then fail "record: -o $o -fvcc-ast-record=$rec accepted"
+  elif has "name one file" < r.log; then fail "record: -o $o -fvcc-ast-record=$rec reported as one file: $(tail -1 r.log)"
+  elif [ -s r.log ] && ! has -F '"format":"vcc-ast-record"' < fresh.o 2>/dev/null; then
+    pass "record: -o $o -fvcc-ast-record=$rec refused (exit $rc), not as naming one file"
+  else fail "record: -o $o -fvcc-ast-record=$rec: exit $rc, $(tail -1 r.log)"; fi
 done
 cp fnv1a.o same.o; cp same.o same.o.keep
 if "$cc" -c fnv1a.c -o same.o -fvcc-ast-record=same.o > r.log 2>&1; then fail "alias: the record over the object accepted"

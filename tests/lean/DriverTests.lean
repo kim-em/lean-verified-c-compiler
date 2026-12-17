@@ -682,13 +682,17 @@ def scratchTemp : IO (List Bool) := do
     IO.FS.removeDirAll fr
     IO.FS.createDirAll (d ++ "/ro")
     discard <| IO.Process.output { cmd := "chmod", args := #["0500", d ++ "/ro"] }
-    let refused ← try discard <| mkTempDir (tmpdir := some (d ++ "/ro")); pure false catch _ => pure true
+    -- A directory made anyway (a regression) is removed, wherever it is.
+    let madeAnyway (x : String) : IO Bool := do
+      try IO.FS.removeDirAll x catch _ => pure ()
+      pure false
+    let refused ← try madeAnyway (← mkTempDir (tmpdir := some (d ++ "/ro"))) catch _ => pure true
     discard <| IO.Process.output { cmd := "chmod", args := #["0700", d ++ "/ro"] }
     -- One below a parent that cannot be searched exists but cannot be
     -- looked up: refused, not passed over (#378's fifth review).
     IO.FS.createDirAll (d ++ "/hid/c")
     discard <| IO.Process.output { cmd := "chmod", args := #["0000", d ++ "/hid"] }
-    let hidden ← try discard <| mkTempDir (tmpdir := some (d ++ "/hid/c")); pure false catch _ => pure true
+    let hidden ← try madeAnyway (← mkTempDir (tmpdir := some (d ++ "/hid/c"))) catch _ => pure true
     discard <| IO.Process.output { cmd := "chmod", args := #["0700", d ++ "/hid"] }
     return [ok, fellBack, fellBackReg, refused && (← System.FilePath.readDir (d ++ "/ro")).isEmpty,
       hidden && (← System.FilePath.readDir (d ++ "/hid/c")).isEmpty]

@@ -1892,7 +1892,9 @@ in `TMPDIR` or else `/tmp` (`Driver.stagingPath`,
 `Driver.freshTempDir`; PR 21's eleventh review and PR #43's third: so the
 file published is the file checked, and every check of the image is in
 that directory; its cleanup removes the staged image and the directory,
-by `unlink` and `rmdir` only, PR #43's first review), runs the check on
+by `unlink` and `rmdir` only, PR #43's first review; a link to
+`/dev/null` publishes nothing and is checked in the build's scratch
+directory, `lean-cc.XXXXXX`, removed recursively), runs the check on
 it, and only then publishes its bytes at the output (copied
 into a private (owner-only) directory made in the output's directory,
 and renamed from there onto it, by the output directory's real path;

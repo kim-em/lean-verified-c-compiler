@@ -425,15 +425,24 @@ def ldTable : List Spec :=
   ldLongFlags.flatMap (long · .flag) ++
   long "force-exe-suffix" .flag
 
+/-- GNU ld's long options that the table leaves out (docs on
+`ldLongFlags`) but that ld also reads with one dash, and whether each
+takes an operand: a prefix of one, or the full spelling, is no short
+option with its operand joined (`-aux` is `-auxiliary`, not `-a ux`;
+#378's eighth review). -/
+def ldExcludedOneDash : List (String × Bool) :=
+  [("-auxiliary", true), ("-filter", true), ("-architecture", true)]
+
 /-- Whether the one-dash word `w` (up to an `=`) is a prefix of a long
-option of ld's table that it takes with one dash (`-entr` of `-entry`),
+option of ld's table, or of one it leaves out (`ldExcludedOneDash`), that it takes with one dash (`-entr` of `-entry`),
 when it is no option of the table as spelled: ld reads such a prefix as
 that option when only one option has it, and refuses it as ambiguous
 otherwise (`-en`, #378's sixth review). -/
 def ldAbbreviates (w : String) : Bool :=
   let base := (w.splitOn "=").head!
   base.startsWith "-" && !base.startsWith "--" && base.length > 2 && !(ldTable.any (·.name == base)) &&
-    ldTable.any (fun s => !s.name.startsWith "--" && s.name.length > 2 && s.name.startsWith base)
+    (ldTable.any (fun s => !s.name.startsWith "--" && s.name.length > 2 && s.name.startsWith base) ||
+     ldExcludedOneDash.any fun (n, _) => n.startsWith base)
 
 /-- The name under which a one-dash abbreviation of a long ld option is
 read (`ldAbbrevPrefix` and the word up to its `=`), which
@@ -448,8 +457,8 @@ so that the operand is never read as an option of its own). -/
 def ldAbbrevArg (w : String) (rest : List String) : Arg × Nat :=
   let base := (w.splitOn "=").head!
   let spec : Spec := { name := ldAbbrevPrefix ++ base, arity := .sep }
-  let takesOperand := ldTable.any fun s => !s.name.startsWith "--" && s.name.startsWith base &&
-    (s.arity != .flag && s.arity != .flagOrEq)
+  let takesOperand := (ldTable.any fun s => !s.name.startsWith "--" && s.name.startsWith base &&
+    (s.arity != .flag && s.arity != .flagOrEq)) || ldExcludedOneDash.any fun (n, op) => op && n.startsWith base
   if w.contains '=' || !takesOperand then (.opt spec (w.splitOn "=").tail.head? [w], 1)
   else match rest with
     | v :: _ => (.opt spec (some v) [w, v], 2)

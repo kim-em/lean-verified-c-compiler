@@ -244,8 +244,11 @@ options, which both tools accept (`--noexec` for `--noexecstack`) but the
 tables do not list (in a link, or its plan under `-###`, a one-dash abbreviation of a long option
 ld takes with one dash, `-entr` for `-entry`, is refused, as ld reads it
 as that option, or refuses a prefix several options share, and the table
-as `-e ntr`: spell it `-entry`;
-`Driver.ldAbbreviationRefusal`); and, in every link, the forwarded linker words gcc's
+as `-e ntr`: spell it `-entry`; so is one of the long options left
+out above that ld reads with one dash, `-aux` or `-auxiliary` for
+`--auxiliary`, `-arch` for `--architecture`, `-fil` for `--filter`,
+which the table would read as `-a ux` or `-f il`;
+`Driver.ldAbbreviationRefusal`, `Driver.ldExcludedOneDash`); and, in every link, the forwarded linker words gcc's
 collect2 removes before it runs ld (those starting `-flto` or `-fno-lto`,
 `-fuse-ld=X`, and `-debug`), after which the words would reach ld
 otherwise than they are read. The driver option `-fuse-ld=X` itself is
@@ -475,7 +478,9 @@ the check fails, nothing is published (an existing output is left as it
 was, unless the user named another output of the build, a time report
 say, at the same path), so no rejected image is ever at the output.
 
-*Staging* (PR #43's third review). The staging is a directory
+*Staging* (PR #43's third review). For a link that publishes a file (a
+link to `/dev/null` is checked as `discarded.out` in the build's scratch
+directory instead, below), the staging is a directory
 `.lean-cc-XXXXXX` made by `mktemp -d` in `TMPDIR`, or in `/tmp` if
 `TMPDIR` is unset, empty, missing or no directory, itself or a
 component of it (the driver's own
@@ -567,9 +572,12 @@ link, and is checked. A partial link asked of the linker (`-Wl,-r`,
 The time report (`--time-report=FILE`) is appended after the build,
 whatever its outcome, for an invocation whose options are read (one
 refused as its options are read, and a `-###`, write none), in one write, so that invocations sharing a report
-do not split one another's lines (`Driver.writeTiming`); one that cannot
-be written gets a diagnostic and does not fail the build, which has
-already succeeded or failed on its own. The linker is run with the
+do not split one another's lines (`Driver.writeTiming`). A record that
+cannot be appended whole (the file cannot be opened, or the write fails
+part way, at a quota say, which can leave part of the line) gets the
+diagnostic `the time report is not written` (its wording is read by
+scripts/codegen-baseline.sh) and does not fail the build, which has already succeeded or
+failed on its own. The linker is run with the
 staging name as its `-o`, so the auxiliary outputs it derives from that
 name are refused for a checked link (`stagedLinkProblem`): a map named
 by a directory (`-Wl,-Map=DIR`, which would be `DIR/image.map`) or with

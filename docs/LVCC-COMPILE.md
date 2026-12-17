@@ -39,8 +39,10 @@ lean-cc -c UNIT.c -o UNIT.o -fvcc-ast-record=UNIT.o.vcc.json [-std=…] [-I… -
   `Driver/Main.lean`). The driver does not compare `FILE` with the
   build's other writes (docs/DRIVER.md, *Inputs*), but `FILE` and `-o`
   naming one file by their real paths (as they will be once their
-  directories exist; names that cannot name a file, `x/` or
-  `README.md/../x`, are not compared) is refused before anything runs,
+  directories exist, symbolic links followed, those to a directory not
+  yet made too; names that the system could not traverse or that cannot
+  name a regular file, `x/`, `README.md/../x`, an existing directory, are
+  not compared, and get their own diagnostic; `prospectiveFile`) is refused before anything runs,
   with that diagnostic even when the file exists; another existing
   object as `FILE` (no record) is refused by the prefix rule below;
   another name of the object (a hard link) is not followed. And both
