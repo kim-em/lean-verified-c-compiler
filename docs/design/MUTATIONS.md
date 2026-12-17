@@ -4833,6 +4833,7 @@ decision-72 refusals*): `slice.union-addr`, `slice.union-unseq`,
 | `m72-call-order-seq` | Frontend/Slice | Slice.NestedWrite.seq: accesses across a sequence point from a write count as unsequenced with it | tests/lean/StructsTests `d72_call_order` | not measured |
 | `m72-call-order-before` | Frontend/Slice | Slice.FullFacts.callee: a write in a call's arguments counts as unsequenced with the root's store | tests/lean/StructsTests `d72_call_order` | not measured |
 | `m72-call-order-sure` | Frontend/Slice | Slice.FullFacts.seq: a call in an operand that may be skipped counts as settling the writes before it | tests/lean/StructsTests `d72_call_order` | not measured |
+| `m72-call-order-many` | Frontend/Slice | Slice.fullChecks: an expression with more distinct accesses than are counted passes the call-order check | tests/lean/StructsTests `d72_call_order` | not measured |
 | `m72-call-order-size` | Frontend/Slice | Slice.sizeMayAlias: accesses of any two sizes count as possibly to one object | tests/lean/StructsTests `d72_call_order` | not measured |
 | `m72-ptr-bytes-union` | Frontend/Slice | Slice.unionPtrBad: a union holding a pointer is admitted (slice.ptr-bytes) | tests/lean/StructsTests `d72_ptr_bytes` | tests/run.sh (not measured) |
 | `m72-ptr-bytes-memcpy` | Frontend/Slice | Slice.memcpyPtrOk: a copy onto a pointer from other bytes is admitted (slice.ptr-bytes) | tests/lean/StructsTests `d72_ptr_bytes_memcpy` | tests/run.sh (not measured) |

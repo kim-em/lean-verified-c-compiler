@@ -2171,7 +2171,8 @@ the value computations of its operands, and C17 allows its read before or
 after a callee in its right operand. For `slice.call-order`: whether it
 has a call or a builtin (`call`), whether one is evaluated whenever the
 expression is (`sureCall`: not only in an operand of `&&`, `||` or `?:`
-that may be skipped), its accesses (`accs`), the root's store and, for a
+that may be skipped), its accesses (`accs`, only when counting, `track`; past 64 distinct
+ones it keeps none and sets `manyAccs`, which the check refuses), the root's store and, for a
 read-modify-write, read (`rootWrite`, `rootRead`), and its writes other
 than at its root (`nestedWrites`). -/
 structure FullFacts where
@@ -2185,6 +2186,7 @@ structure FullFacts where
   sureCall : Bool := false
   calls : Nat := 0
   accs : AccSet := []
+  manyAccs : Bool := false
   rootWrite : Option Access := none
   rootRead : Option Access := none
   nestedWrites : List NestedWrite := []
@@ -2194,7 +2196,8 @@ def FullFacts.join (a b : FullFacts) : FullFacts :=
     deref := a.deref || b.deref, riskyWrite := a.riskyWrite || b.riskyWrite,
     builtin := a.builtin || b.builtin, rmw := a.rmw ++ b.rmw,
     call := a.call || b.call, sureCall := a.sureCall || b.sureCall,
-    calls := a.calls + b.calls, accs := AccSet.union a.accs b.accs, rootWrite := a.rootWrite <|> b.rootWrite,
+    calls := a.calls + b.calls, accs := if a.manyAccs || b.manyAccs || 64 < a.accs.length + b.accs.length then [] else AccSet.union a.accs b.accs,
+    manyAccs := a.manyAccs || b.manyAccs || 64 < a.accs.length + b.accs.length, rootWrite := a.rootWrite <|> b.rootWrite,
     rootRead := a.rootRead <|> b.rootRead,
     nestedWrites := a.nestedWrites ++ b.nestedWrites }
 
@@ -2233,7 +2236,7 @@ def ExprNode.facts (cs : Array Composite) (addr : List String) (track : Bool) : 
     let fb := Expr.facts cs addr track b
     let w : Access := (Expr.varName? a, accessSize a.ty)
     { unionWrite := !root && Expr.unionPath cs a, riskyWrite := !root && Expr.mayOverlap cs a,
-      accs := if root then [] else [(w, 1)], rootWrite := if root then some w else none,
+      accs := if root || !track then [] else [(w, 1)], rootWrite := if root then some w else none,
       nestedWrites := if root then [] else [⟨w, if track then AccSet.meet addr w ((fa.accs.union fb.accs).add w 1) else 0, false, false, 0⟩] } ++ fa ++ fb
   | .compoundAssign _ _ a b _ _ _ _, root | .ptrCompoundAssign a b _ _, root =>
     let fa := Expr.facts cs addr track a
@@ -2241,7 +2244,7 @@ def ExprNode.facts (cs : Array Composite) (addr : List String) (track : Bool) : 
     let w : Access := (Expr.varName? a, accessSize a.ty)
     { unionWrite := !root && Expr.unionPath cs a, riskyWrite := !root && Expr.mayOverlap cs a,
       rmw := if root then [] else [Expr.localName? a],
-      accs := if root then [] else [(w, 1)], rootWrite := if root then some w else none,
+      accs := if root || !track then [] else [(w, 1)], rootWrite := if root then some w else none,
       rootRead := if root then some w else none,
       nestedWrites := if root then [] else [⟨w, if track then AccSet.meet addr w ((fa.accs.union fb.accs).add w 1) else 0, false, false, 0⟩] } ++ fa ++ fb
   | .incDec _ _ a _ _ _, root | .ptrIncDec _ _ a _, root =>
@@ -2249,7 +2252,7 @@ def ExprNode.facts (cs : Array Composite) (addr : List String) (track : Bool) : 
     let w : Access := (Expr.varName? a, accessSize a.ty)
     { unionWrite := !root && Expr.unionPath cs a, riskyWrite := !root && Expr.mayOverlap cs a,
       rmw := if root then [] else [Expr.localName? a],
-      accs := if root then [] else [(w, 1)], rootWrite := if root then some w else none,
+      accs := if root || !track then [] else [(w, 1)], rootWrite := if root then some w else none,
       rootRead := if root then some w else none,
       nestedWrites := if root then [] else [⟨w, if track then AccSet.meet addr w (fa.accs.add w 1) else 0, false, false, 0⟩] } ++ fa
   | .builtin b args _ _, _ =>
@@ -2257,7 +2260,7 @@ def ExprNode.facts (cs : Array Composite) (addr : List String) (track : Bool) : 
       (Expr.argsFacts cs addr track args).callee
   | .call f args _, _ => (Expr.facts cs addr track f ++ Expr.argsFacts cs addr track args).callee
   | .deref e _, _ => { deref := true } ++ Expr.facts cs addr track e
-  | .conv .lvalue e _ _, _ => { accs := [((Expr.varName? e, accessSize e.ty), 1)] } ++ Expr.facts cs addr track e
+  | .conv .lvalue e _ _, _ => { accs := if track then [((Expr.varName? e, accessSize e.ty), 1)] else [] } ++ Expr.facts cs addr track e
   | .logAnd a b, _ | .logOr a b, _ => FullFacts.seq addr track (Expr.facts cs addr track a) (Expr.facts cs addr track b) false
   | .comma a b, _ => FullFacts.seq addr track (Expr.facts cs addr track a) (Expr.facts cs addr track b) true
   | .cond c t e, _ =>
@@ -2344,11 +2347,11 @@ def fullChecks (cs : Array Composite) (addr : List String) (e : Expr) : Result :
     reject "slice.builtin-rmw" e.loc
       "an expression with both __builtin_memcpy or an overflow builtin and a '++', '--' or compound assignment inside it: the semantics lets the builtin run between the read and the store of the read-modify-write, an outcome C17 excludes (docs/C-SEMANTICS.md, decision 72)"
   else ok) ++
-  (if f.call && f.nestedWrites.any (fun w =>
+  (if f.call && (f.manyAccs && !f.nestedWrites.isEmpty || f.nestedWrites.any (fun w =>
        decide (w.ordered <
          AccSet.meet addr w.access f.accs +
            (if w.beforeRoot then 0 else (f.rootWrite.filter (mayMeet addr w.access)).toList.length) +
-           (if w.byCall || 0 < w.condCalls && w.condCalls == f.calls then 0 else (f.rootRead.filter (mayMeet addr w.access)).toList.length))) then
+           (if w.byCall || 0 < w.condCalls && w.condCalls == f.calls then 0 else (f.rootRead.filter (mayMeet addr w.access)).toList.length)))) then
     reject "slice.call-order" e.loc
       "an expression with a call, and a write inside it with another access that may be to the same object: the semantics treats the two as unsequenced even when the call's body orders them, where C17 does not (docs/C-SEMANTICS.md, decision 72)"
   else ok)
