@@ -1747,21 +1747,29 @@ below). The label `acc : AtomicAcc` is one of:
 - `signalFence o`.
 
 The concurrent machine refines `Step.atomic` by reading the label.
-- `casOk` is split into its two accesses, in one machine step, in the
-  concurrency layer's order, not the sequential rule's (above): the
+- **A compare-exchange is phased by the machine, and its first phase
+  does not depend on the outcome.** The phases are its target
+  instructions: the read of `*expected` (the `mov`), the comparison (the
+  `lock cmpxchg`) and, on failure, **the write-back, a pending phase**.
+  (1) **The expected-read phase**, common to `casOk` and `casFail`: the
   ordinary read of `*expected`, race-checked with `t`'s clock before the
-  step, then the atomic RMW, with its acquire, if any, joined before its
-  head is taken (3.3).
-- `casFail` is split by the machine into its three accesses: first
-  the ordinary read of `*expected`, race-checked with `t`'s clock before
-  the step; then the atomic read, a load from the history with the
-  failure order, whose acquire, if any, joins as for a load; then the
-  ordinary write of `*expected`, race-checked with the joined clock and
-  recorded as a non-atomic write (origin `prog`), with no modification
-  order and no synchronisation effect. **Each is its own phase**, as
-  each is its own instruction on the target: the read of `*expected`
-  (the `mov`), the comparison (the `lock cmpxchg`) and **the write-back,
-  a pending phase**; a successful compare-exchange has the first two.
+  step, whose bytes the machine saves as the operand. Its undefined
+  behaviour is checked here, before any atomic access: the access
+  failures of `*expected`, and `AtomicUBSome.volExpected` (origin/main,
+  `VerifiedCCSpec/C/Atomic.lean`), a `*expected` that touches an object
+  defined `volatile` through the non-volatile `C *` lvalue (6.7.3p6,
+  7.17.7.4p1), which needs no history entry (R12). (2) **The comparison
+  phase** selects the history entry (3.4) and compares it with the
+  saved operand, which decides the outcome: on success it is the atomic
+  RMW, with its acquire, if any, joined before its head is taken (3.3),
+  and the operation ends; on failure it is the atomic read, a load from
+  the history with the failure order, whose acquire, if any, joins as
+  for a load, and **it saves the entry's bytes** for (3). (3) On failure,
+  **the write-back phase**: the ordinary write of `*expected`,
+  race-checked with the joined clock and recorded as a non-atomic write
+  (origin `prog`), with no modification order and no synchronisation
+  effect. Each phase is checked and recorded in the concurrency layer's
+  order, not the sequential rule's (above).
   So a peer can write `*expected` and call `_Exit` after the `mov` and
   before the `lock cmpxchg`, leaving a prefix with the racing ordinary
   read and no comparison, which the source matches with the first
@@ -1770,9 +1778,16 @@ The concurrent machine refines `Step.atomic` by reading the label.
   the comparison**, not from `Mem.CasWriteBack`: the failed comparison
   gives the destination (`expected`) and the bytes (the entry read), so
   the wrapper has them even when `*expected` is read-only and
-  `AtomicStep.casFail`'s `Mem.CasWriteBack` premise fails. The pending
-  phase then applies `Mem.CasWriteBack`, or, when it fails, goes to
-  `wrong` (`AtomicUBSome.casFailBack`'s case, R12) only then. On the target the write-back is a separate `mov` after the
+  `AtomicStep.casFail`'s `Mem.CasWriteBack` premise fails. **The pending
+  phase writes the saved bytes**, not `Mem.CasWriteBack`, which rereads
+  the object from the memory it is given: by then a peer may have
+  stored to the object, and 7.17.7.4p3 copies the value the comparison
+  read. The phase writes the saved bytes to `*expected` under
+  `Mem.CasWriteBack`'s writability premise, or, when that fails, goes to
+  `wrong` (`AtomicUBSome.casFailBack`'s case, R12) only then. A
+  fixed-schedule regression has the failed comparison read `x == 1`, a
+  peer store 2 to `x` atomically before the write-back, and checks that
+  `*expected` receives 1. On the target the write-back is a separate `mov` after the
   `lock cmpxchg`, and a peer can read a shared `expected` and call
   `_Exit` between the two, so the target prefix has the failure read
   and no write. The pending phase lets the source match that prefix. A
@@ -2028,7 +2043,10 @@ One requirement is new:
   undefined behaviour are kept apart.** (i) *Access failures*, which do
   not depend on any value read: a null, dead or misaligned operand, an
   access outside its object, a store or compare-exchange on an object
-  that is not writable (1.2.7). These need no history entry; the label
+  that is not writable (1.2.7), and an inline compare-exchange's
+  `*expected` that touches an object defined `volatile`
+  (`AtomicUBSome.volExpected`), checked at its expected-read phase
+  (4.1), not at the comparison or the write-back. These need no history entry; the label
   names only the operation and its address (`AtomicUB.access o a n`),
   and the concurrent rule checks them against the view memory's blocks
   and permissions, as the sequential rule does today. **A dead operand
@@ -2103,9 +2121,12 @@ load. **The accesses
   does not go `wrong`. A third regression checks **RMW eligibility,
   not load eligibility**: a third thread reads the 0 with a relaxed
   load, which publishes it without advancing the incrementing thread's
-  view; an ordinary load of that thread may still see `INT_MAX`, but
-  the RMW cannot be inserted before the published 0 (3.4), so it reads
-  0 or later and `x += 1` must not go `wrong`. This goes to the coordinator for the `atomics`
+  view; the control, a separate run from the same pre-state, is a
+  relaxed atomic load of that thread, which may still read `INT_MAX`
+  (an ordinary load would race with the unordered atomic store and
+  read memory, not an older entry, 3.2), while the RMW cannot be
+  inserted before the published 0 (3.4), so it reads 0 or later and
+  `x += 1` must not go `wrong`. This goes to the coordinator for the `atomics`
   PR.
 - **R13. `_Atomic` aggregates reach the helper contracts.** On the
   `atomics` branch the sequential layer refuses atomic objects that
@@ -2977,12 +2998,17 @@ The C lifetime and the target mapping are kept apart:
   slots for reuse, and `threadEnd`, after which its stack and TLS area
   may be given to a new thread. A store pending in another thread's
   buffer to such storage does not happen before the end of the
-  lifetime, so the source has gone `wrong` there;
+  lifetime, so the source has gone `wrong` there when the end has
+  origin `prog`, and `envWrong` when it has origin `env` (1.2.10: a
+  foreign worker's exit on its own account ends its TLS and stack as
+  the environment);
 - the target model is still total there. A drain of a byte that is no
   longer mapped is discarded. If the region has been mapped again for
   a new allocation, the drain writes into it, as the hardware would.
-  Both happen only after the source's undefined behaviour, so the
-  refinement does not constrain them.
+  Both happen only after the source has gone `wrong` or `envWrong`,
+  so the refinement does not constrain them; after `envWrong` the
+  safety proof is excused by the environment's violation, not by
+  program undefined behaviour.
 The C lifetime change (the block dies, 7.22.3.3p2) is the source's;
 whether the environment unmaps the pages is the target's. They are
 different events, and the contract of `free` says the memory may stay
