@@ -865,11 +865,15 @@ with checksums, and never commit it.
      the `lean-cc` rebuild, calls
      `lean_cstr_to_nat("18446744073709551616")`; `lean-ffi-proofs`
      milestone 3's ByteArray map requests it earlier, through
-     `lean_alloc_sarray`'s panic branch), and the full Lean stage also
-     needs floating-point
-     pointers (`lean_float_array_uget` and `lean_float_array_uset`
-     dereference `double *`, which the floats slice refuses,
-     `docs/design/FLOATS.md`); the small EmitC fixture does not wait for
+     `lean_alloc_sarray`'s panic branch; it asks for a checked
+     source-only admission of retained literals first, for its `clang`
+     level, ahead of their lowering), and both stages also need
+     floating-point
+     pointers: the `lean-cc` rebuild recompiles the emitted C of
+     `Init.Data.FloatArray.Basic`, which the compiler binary includes,
+     and its `lean_float_array_uget` and `lean_float_array_uset`
+     dereference `double *`, which the floats slice refuses
+     (`docs/design/FLOATS.md`); the small EmitC fixture does not wait for
      them. The test does not wait for milestone 14's other parts
      (frozen-AST replay, Lake's shared-library checks).
    - From milestone 14, the emitted C of a pinned Lean package is a
@@ -1865,9 +1869,13 @@ frontend, report it to `lean-c-frontend` as an issue.
         actual input inventory, archive members included, from `lld`'s
         input-selection trace (`--trace`), and placement from the link map
         (`-Wl,-Map`). Both name a member as `archive(member-name)`, so
-        an archive with two members of one name, as the driver-managed
-        path already does (`docs/DRIVER.md`), is refused on fresh links
-        and restores. The map lists only contributions to output
+        an archive that contains `lean-cc` units and two members of one
+        name is refused on fresh links and restores, as the
+        driver-managed path already does (`docs/DRIVER.md`); a wholly
+        foreign archive may repeat member names (the default Lake link
+        selects many `libInit.a(Basic.c.o.export)` members), and the
+        independent inventory below establishes which archives are wholly
+        foreign. The map lists only contributions to output
         sections, so a selected member with no contribution would be
         missing from it. A map does not say which compiler made an
         input, and an object that lost its note would look foreign. So
@@ -2261,7 +2269,10 @@ frontend, report it to `lean-c-frontend` as an issue.
         `-fvisibility=hidden` (milestone 5's exit), then the intake's
         refusal of the function-pointer parameters until function-pointer
         intake and indirect-call lowering land, then the refusal of
-        `(ini_reader)fgets` until that cast's lowering lands, and only
+        `(ini_reader)fgets` until that cast's lowering lands, then the
+        `slice.string` refusal of `ini.c`'s literals until string-literal
+        intake and lowering land (the gate selects the expected refusal
+        from the prerequisites still missing), and only
         once all four have landed a successful build that passes the project's own tests, as
         Testing item 3 requires (this milestone's); a runner that tests
         the `lean-cc` build against untouched pinned baselines (inih's own
