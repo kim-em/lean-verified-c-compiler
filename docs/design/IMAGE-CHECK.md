@@ -250,7 +250,11 @@ frontend's per-definition origins (kim-em/lean-c-frontend#200):
   through a system root nested in a user package root can have a
   user-root identity; the role, not the identity's root, decides. A file
   the record shows reached through both a system and a user lookup has
-  conflicting roles, and its definitions are kept, as user ones. So is a
+  conflicting roles, and its definitions are kept, as user ones. The
+  primary file (`Pinned.Record.main`) enters as a user file with no
+  search lookup, so it is seeded as a user occurrence and that role
+  propagates through the identity mapping (a primary file also
+  included through a system entry has conflicting roles). So is a
   file whose role the record cannot recover: a quoted include found
   beside its includer inherits the includer's role, which the recorded
   query (directory and found path) does not keep, so a file reached
@@ -376,9 +380,13 @@ list from the proof's programs and the records' `Compile.Opts` and
 checks that each record's semantic profile is the proof's source-model
 setting. Tags taken from the records cannot be checked against an
 independent list, so the check claims only what placement detects: a
-unit with code or data binds its tag to the image through its section
-anchors, so a changed tag or a swap of two such units is caught; a
-declaration-only unit has no tag-dependent content in the image. The
+unit with code or data has its section anchors located by the tag
+replay supplies, so a tag change that invalidates placement is caught,
+but not every swap: two units with identical private data that differ
+only in an unused declaration place the same bytes at both anchors,
+which is sound for the reconstructed `LinkedFrom` (each unit's bytes are
+where its tag says) though not rejected; a declaration-only unit has no
+tag-dependent content in the image. The
 checker supplies evidence for the link premise only; instantiating
 `toImage` with the tagged list (with PR 4's lemma that `srcOf` does not
 depend on the tags) is the consumer's step, exercised in PR 7. This repository exports the identity encoding
@@ -388,14 +396,16 @@ ordered list to equal the proof's exactly, by canonical encoding (a
 digest is only a lookup key); a record of an input outside that list,
 such as an ordinary source record, is refused in the first version
 (modelling such an object as foreign code is later work), since an extra unit could turn an external call governed by `E` into an
-internal one. Enforcing that needs to know every linked input, not only
-the supplied records (a link can discard an extra unit's note, and
-unreplayed allocated sections are treated as foreign), so the refusal
-requires an independently reconciled link-input inventory, as the
-driver-managed link has (`Driver/Main.lean`) and #236's checking link
-wrapper supplies; a standalone check without one limits the refusal to
-the records it sees and says so, and the consumer's gate requires the
-inventory. A mismatch is rejected even when the image bytes match.
+internal one. The first version refuses only the records it sees: the
+driver-managed link (`Driver/Main.lean`) checks that notes found in its
+inputs survive, but cannot identify a `lean-cc` object whose note was
+already absent, which `docs/TRUST.md` treats as foreign code. Such an
+object is then modelled as foreign, opaque and intercepted at its
+labels, with its conformance to the contracts the environment's calls
+meet trusted as for any foreign code; so the guarantee holds with that
+trust, and the stronger claim (every compiled input is a proved unit)
+needs producer provenance reconciled against the selected inputs, later
+work, which the consumer's gate may require. A mismatch is rejected even when the image bytes match.
 The pre-intake AST and intake inputs are provenance, checked by replay
 (`intake ast inputs` gives the recorded unit); two inputs that give the
 same post-intake unit are the same theorem input, and accepting either
@@ -432,10 +442,9 @@ fixed-address executable the link addresses are the run-time ones.
 Exit: the check accepts a frozen fixture's image and rejects, with a
 message naming the unit: a changed post-intake unit with identical
 bytes (an unused user declaration added), a replayed list with an extra
-or missing unit or a different order, an extra linked object with a
-source record absent from the certificate (refused, not treated as
-foreign), a changed theorem option (the
-unit tag or the semantic profile, the whole of `Compile.Opts`), a
+or missing unit or a different order, an extra linked object whose
+source record is visible but absent from the certificate (refused), a
+changed semantic profile, a tag change that invalidates placement, a
 digest collision simulated by a substituted record, and a duplicate
 tag.
 
@@ -458,7 +467,7 @@ boundary states, not a kernel proof of the concrete link premise. It links with 
 
 | Needs | For |
 |---|---|
-| #239 (TRUSTED: `C.CallInTotal`, `CImplements`, `ImageGuarantee`) | the theorem chain (section 9, PRs 1–4) and the fixture; `ImageGuarantee` is designed here, the rest in #236's first exit, which ships the scalar statements without memory-aware contracts; the compile and replay chain (PRs 5–6) does not need it |
+| #239's C-level statements (TRUSTED: `C.CallInTotal`, `CImplements`, designed in #236's first exit, which ships the scalar statements without memory-aware contracts) | PRs 2–4 and the fixture, where they are consumed; not PR 1 (the snapshot work) nor the compile and replay chain (PRs 5–6). `ImageGuarantee` is an output of this series (PR 2), not a prerequisite |
 | #237 (memory-aware contracts) | only image work whose contracts read memory, such as section 7's memory postcondition if its contract reads environment memory; not the scalar statements or frozen compilation |
 | #36, the restriction-10 lift with the boundary relation's snapshots (decision 61:a) | the memory facts after `retOut` |
 | decision 50's full switchover (#230 merged; PR C1, #284, is the C side and leaves `Correctness.lean` unchanged; the later part of PR C switches `Open.lts` and the main statements to `RefinesBy`, `docs/design/ABI-MATCH.md` section 10) | the theorem chain: until the main statements relate `Abi.EvMatch` events, `compile_refines` does not give the boundary relation `toImage` states |
