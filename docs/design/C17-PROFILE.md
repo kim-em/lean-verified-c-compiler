@@ -744,7 +744,8 @@ unreachable, and decision 52 makes it exact.
   (6.2.4p6), so an initialiser sees the previous pass's bytes (for
   `union U { unsigned char a, bytes[2]; } u = { u.bytes[1] };`, after a
   pass that stored 42 in `u.bytes[1]`, the initialiser reads 42, and
-  the store of `a` keeps the tail), and an initialiser's own write into
+  the store of `a` then zeroes the tail, which this initialisation has
+  not written), and an initialiser's own write into
   those bytes survives the member store (`union { unsigned char c,
   bytes[2]; } u = { (u.bytes[1] = 1, 0) };` keeps 1 in byte 1, so `1 /
   u.bytes[1]` stays defined, as on main). On
