@@ -167,19 +167,21 @@ def str_units(lit):
 
 # The declaration specifiers of a `char` array the fallback admits, in any
 # order (C17 6.7.2p2): exactly one `char`, at most one of `signed` and
-# `unsigned`, and the storage classes and qualifier the slice has.
+# `unsigned`, at most one storage class (6.7.1p2), and the qualifier the
+# slice has.
 CHAR_SPECS = {"char", "signed", "unsigned", "static", "extern", "const"}
 
 
 def char_specs(toks, lo, hi, block):
     """Whether `toks[lo:hi]`, a run of `CHAR_SPECS` tokens, specifies a
-    character type: one `char`, at most one sign, and a storage class only
+    character type: one `char`, at most one sign, at most one storage
+    class (`static` or `extern`, C17 6.7.1p2), and a storage class only
     at file scope (`block[k]`: the number of braces open at token `k`).
     The real intake refuses a block-scope `static` array (`names.symbol`),
     and a block-scope `extern` may have no initialiser (C17 6.7.9p5)."""
     vals = [t[2] for t in toks[lo:hi]]
     return vals.count("char") == 1 and vals.count("signed") + vals.count("unsigned") <= 1 \
-        and all(vals.count(q) <= 1 for q in ("static", "extern")) \
+        and vals.count("static") + vals.count("extern") <= 1 \
         and not (block is not None and block[lo] > 0 and ("static" in vals or "extern" in vals))
 
 
@@ -255,10 +257,14 @@ def char_decl(toks, d, starts=None, block=None):
     starts[d] = k
     if k is None:
         return False
-    j = k + 1
-    while j < d and toks[j][2] in CHAR_SPECS:
-        j += 1
-    return k + 1 < j and char_specs(toks, k + 1, j, block)
+    # The verdict on the declaration's specifiers, cached by where it
+    # begins (a tuple key, apart from the commas' integer keys).
+    if ("specs", k) not in starts:
+        j = k + 1
+        while j < d and toks[j][2] in CHAR_SPECS:
+            j += 1
+        starts[("specs", k)] = k + 1 < j and char_specs(toks, k + 1, j, block)
+    return starts[("specs", k)]
 
 
 def str_context_ok(toks, i, starts=None, block=None):
@@ -274,7 +280,11 @@ def str_context_ok(toks, i, starts=None, block=None):
         e += 1
     prev = [t[2] for t in toks[max(0, j - 3):j]]
     after = toks[e + 1][2] if e + 1 < len(toks) else None
-    if prev[-1:] == ["sizeof"] or (prev[-2:] == ["sizeof", "("] and after == ")"):
+    # The operand of `sizeof`, in any number of parentheses (`sizeof (("ab"))`).
+    p = 0
+    while j - 1 - p >= 0 and e + 1 + p < len(toks) and toks[j - 1 - p][2] == "(" and toks[e + 1 + p][2] == ")":
+        p += 1
+    if j - 1 - p >= 0 and toks[j - 1 - p][2] == "sizeof":
         return all(str_units(t[2]) is not None for t in toks[j:e + 1])
     # The run of literals is the whole initialiser: `] = "..." ;` (or `,`),
     # `] = {"..."}` (or `{"...",}`); not `{"hi"[0]}`, an element indexing
@@ -289,8 +299,15 @@ def str_context_ok(toks, i, starts=None, block=None):
     # The `]` must end the declarator `char NAME[...]` (or `unsigned char`,
     # `signed char`): not `char *a[1] = {"hi"}` (an array of pointers) or
     # an assignment `p[0] = "hi"`.
-    while k >= 0 and toks[k][2] != "[":
+    # The bound is absent or one integer token, so the matching `[` is one
+    # or two tokens before this `]` (not an unrelated earlier `[`, as in
+    # `p[({ char s[] = "a"; sizeof s - 2; })] = "x"`).
+    if toks[k - 1][2] == "[":
         k -= 1
+    elif k >= 2 and toks[k - 1][1] == "num" and toks[k - 2][2] == "[":
+        k -= 2
+    else:
+        return False
     if not (k >= 2 and toks[k - 1][1] == "id" and char_decl(toks, k - 2, starts, block)):
         return False
     # A literal longer than the array by more than its null is a

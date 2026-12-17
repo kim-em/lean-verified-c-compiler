@@ -136,6 +136,11 @@ int main(void) {
   __builtin_memcpy(rb, &grw, sizeof grw);
   if (sizeof grw != 12 || rb[4] != 'a' || rb[5] != 'b' || rb[6] != 0 || rb[7] != 'c' || rb[8] != 0 || rb[9] != 0) return 30;
   if (grw.k != 9 || grw.z != -2) return 30;
+  /* A member at offset 1: its 8-byte piece goes to an unaligned
+     address, so the stores may not assume the store width's alignment. */
+  struct oddm { char c; char s[12]; } om = { 7, "abcdefghijk" };
+  if (om.c != 7 || om.s[11] != 0) return 32;
+  for (int i = 0; i < 11; i++) if (om.s[i] != 'a' + i) return 32;
   union ustr lus = { .s = "xyz" };
   if (gus.s[0] != 'a' || gus.s[1] != 'b' || gus.s[2] != 0 || gus.s[5] != 0) return 31;
   if (lus.s[0] != 'x' || lus.s[2] != 'z' || lus.s[3] != 0 || lus.s[4] != 0 || lus.s[5] != 0) return 31;

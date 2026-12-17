@@ -646,6 +646,17 @@ def run(d):
     t("lexical slice check: physical lines counted without splices, comments spanning lines",
       [ln for ln, _ in check_slice.check("/* x\n y */\n\nint f(void) { return 1.5; }\n", ())] == [4]
       and [ln for ln, _ in check_slice.check("int a;\\\nint b; int c = 1.5;\n", ())] == [2])
+    t("lexical slice check: the declarator's own brackets, one storage class, sizeof in nested parentheses (round 14)",
+      all(bool(check_slice.check(x, ("strinit",))) for x in (
+          "int f(char *p[1]) { p[({ char s[] = \"a\"; sizeof s - 2; })] = \"x\"; return 0; }\n",
+          "static extern char a[] = \"x\";\n"))
+      and not any(check_slice.check(x, ("strinit",)) for x in (
+          "int f(void) { return sizeof ((\"ab\")) + sizeof (((\"c\"))); }\n",
+          "static char a[] = \"x\"; extern char b[] = \"y\";\n")))
+    t("lexical slice check: malformed `] = \"x\";` lines and repeated const specifiers in linear time",
+      bool(check_slice.check("] = \"x\";\n" * 20000, ("strinit",)))
+      and not check_slice.check("const " * 20000 + "char " + ", ".join(f"a{i}[] = \"x\"" for i in range(20000)) + ";\n",
+                                ("strinit", "const")))
     t("lexical slice check: --allow strinit still refuses character literals",
       bool(check_slice.check("int f(void) { return 'a'; }\n", ("strinit",))))
     t("difftest: +strinit allows string literals in the lexical check",
