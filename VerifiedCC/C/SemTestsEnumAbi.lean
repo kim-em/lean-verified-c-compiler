@@ -39,7 +39,7 @@ enumerated type's compatible integer type (C17 6.7.2.2p4,
   callback's violation the callee's);
 * the parameters no rule binds (`EnumParams`): `enum_compat_ty` and
   `enum_fun_compat` (an enumerated type and its compatible integer type
-  are compatible, at any depth, `EnumCompatTy`, `eraseEnums`), `int_enum_param_not_ub`
+  are compatible, at any depth, by `Linked.CompatTy`), `int_enum_param_not_ub`
   (a call from the units into a definition with an `enum` parameter
   that could be valid is not undefined, `IntEnumCall` in `CallUBGuard`),
   `int_enum_incompat_ub` (one through an incompatible type is, and
@@ -530,55 +530,31 @@ theorem callIn_enum_unit_table (E : EnvSpec) (stk : List Frame) {m m₁ : Mem} {
 
 /-! ### Parameters no rule binds (`EnumParams`) -/
 
-/-- Unit 1's enum 0 erases to `unsigned int`, unit 0's to `unsigned char`
-(`eraseEnums`). -/
-theorem erase_e0 : eraseEnums (L2e.enums 1) (.enum 0) = .int .uint ∧
-    eraseEnums (L2e.enums 0) (.enum 0) = .int .uchar := ⟨rfl, rfl⟩
-
 /-- An enumerated type and its compatible integer type are compatible
-(C17 6.7.2.2p4, `EnumCompatTy`), either way round and under a pointer
-(`enum u *` and `unsigned *`, 6.7.6.1p2), as `Linked.CompatTy` now sees
-too (#220; `EnumCompatTy` is then redundant, a follow-up drops it);
-another integer type or `double` is not, nor is another
-enumerated type with the same compatible type (`enum u *` and `enum x
-*`: `alignEnums` keeps enumerated types facing each other), nor is an
-incomplete enumerated type compatible with its placeholder compatible
-type (`enum p *` and `unsigned *`: `eraseEnums` keeps it). -/
+(C17 6.7.2.2p4, `Linked.CompatTy` through `Linked.enumRel`'s
+`enumInt`), either way round and under a pointer (`enum u *` and
+`unsigned *`, 6.7.6.1p2); another integer type or `double` is not, nor
+is another enumerated type with the same compatible type (`enum u *` and
+`enum x *`), nor is an incomplete enumerated type compatible with its
+placeholder compatible type (`enum p *` and `unsigned *`: `enumInt` asks
+a complete entry). -/
 theorem enum_compat_ty :
-    EnumCompatTy L2e 1 1 (.enum 0) (.int .uint) ∧ EnumCompatTy L2e 1 1 (.int .uint) (.enum 0) ∧
-      EnumCompatTy L2e 1 1 (.pointer (eTy 0)) (.pointer (.mk (.int .uint) {} none)) ∧
-      L2e.CompatTy 1 1 (.enum 0) (.int .uint) ∧
-      ¬ EnumCompatTy L2e 1 1 (.enum 0) (.int .uchar) ∧ ¬ EnumCompatTy L2e 1 1 (.enum 0) (.float .double) ∧
-      ¬ EnumCompatTy L2e 1 1 (.pointer (eTy 0)) (.pointer (eTy 3)) ∧
-      ¬ EnumCompatTy L2e 1 1 (.pointer (eTy 4)) (.pointer (.mk (.int .uint) {} none)) := by
-  refine ⟨.inr (Linked.compatTy_none (by decide)), .inr (Linked.compatTy_none (by decide)),
-    .inr (Linked.compatTy_none (by decide)), Linked.compatTy_none (by decide), ?_, ?_, ?_, ?_⟩
-  · rintro (⟨R, -, -, h⟩ | ⟨R, -, -, h⟩)
-    · simp [tyCompatIn, Linked.enumRel, Linked.enumInt] at h; exact absurd h (by decide)
-    · rw [show alignEnums (L2e.enums 1) (.enum 0) (.int .uchar) = .int .uint from rfl,
-        show alignEnums (L2e.enums 1) (.int .uchar) (.enum 0) = .int .uchar from rfl] at h
-      simp [tyCompatIn] at h; exact absurd h (by decide)
-  · rintro (⟨R, -, -, h⟩ | ⟨R, -, -, h⟩)
-    · simp [tyCompatIn] at h
-    · rw [show alignEnums (L2e.enums 1) (.enum 0) (.float .double) = .int .uint from rfl,
-        show alignEnums (L2e.enums 1) (.float .double) (.enum 0) = .float .double from rfl] at h
-      simp [tyCompatIn] at h
-  · rintro (⟨R, -, -, h⟩ | ⟨R, -, -, h⟩)
-    · simp [eTy, tyCompatIn, qtCompatIn, Linked.enumRel] at h
-    · rw [show alignEnums (L2e.enums 1) (.pointer (eTy 3)) (.pointer (eTy 0)) = .pointer (eTy 3) from rfl,
-        show alignEnums (L2e.enums 1) (.pointer (eTy 0)) (.pointer (eTy 3)) = .pointer (eTy 0) from rfl] at h
-      simp [eTy, tyCompatIn, qtCompatIn, Linked.enumRel] at h
-  · rintro (⟨R, -, -, h⟩ | ⟨R, -, -, h⟩)
-    · simp [eTy, tyCompatIn, qtCompatIn, Linked.enumRel, Linked.enumInt] at h; exact absurd h (by decide)
-    · rw [show alignEnums (L2e.enums 1) (.pointer (eTy 4)) (.pointer (.mk (.int .uint) {} none)) =
-          .pointer (eTy 4) from rfl,
-        show alignEnums (L2e.enums 1) (.pointer (.mk (.int .uint) {} none)) (.pointer (eTy 4)) =
-          .pointer (.mk (.int .uint) {} none) from rfl] at h
-      simp [eTy, tyCompatIn, qtCompatIn, Linked.enumRel, Linked.enumInt] at h; exact absurd h (by decide)
+    L2e.CompatTy 1 1 (.enum 0) (.int .uint) ∧ L2e.CompatTy 1 1 (.int .uint) (.enum 0) ∧
+      L2e.CompatTy 1 1 (.pointer (eTy 0)) (.pointer (.mk (.int .uint) {} none)) ∧
+      ¬ L2e.CompatTy 1 1 (.enum 0) (.int .uchar) ∧ ¬ L2e.CompatTy 1 1 (.enum 0) (.float .double) ∧
+      ¬ L2e.CompatTy 1 1 (.pointer (eTy 0)) (.pointer (eTy 3)) ∧
+      ¬ L2e.CompatTy 1 1 (.pointer (eTy 4)) (.pointer (.mk (.int .uint) {} none)) := by
+  refine ⟨Linked.compatTy_none (by decide), Linked.compatTy_none (by decide),
+    Linked.compatTy_none (by decide), ?_, ?_, ?_, ?_⟩
+  · rintro ⟨R, -, -, h⟩
+    simp [tyCompatIn, Linked.enumRel, Linked.enumInt] at h; exact absurd h (by decide)
+  · rintro ⟨R, -, -, h⟩; simp [tyCompatIn] at h
+  · rintro ⟨R, -, -, h⟩; simp [eTy, tyCompatIn, qtCompatIn, Linked.enumRel] at h
+  · rintro ⟨R, -, -, h⟩
+    simp [eTy, tyCompatIn, qtCompatIn, Linked.enumRel, Linked.enumInt] at h; exact absurd h (by decide)
 
 /-- Function types against `cb`'s `void (enum u)`: `void (*)(unsigned)`
-is compatible (`EnumCompatTy`, and by `Linked.CompatTy` since #220);
-`void (*)(double)` by neither. `void (enum u, enum u *)` and
+is compatible (`Linked.CompatTy`); `void (*)(double)` is not. `void (enum u, enum u *)` and
 `void (unsigned, unsigned *)` are compatible, and so are `void (enum u,
 enum x *)` and `void (unsigned, enum x *)` (an enumerated type against
 its compatible type in one position, the same enumerated type in
@@ -596,27 +572,19 @@ def u3Ty : FunType := .mk (.mk .void {} none) [.mk (.int .uint) {} none, .mk (.p
 def npTy : FunType := .mk (.mk .void {} none) [] false false
 
 theorem enum_fun_compat :
-    EnumCompatTy L2e 1 1 (.function cbTy) (.function uTy) ∧ L2e.CompatTy 1 1 (.function cbTy) (.function uTy) ∧
-      ¬ EnumCompatTy L2e 1 1 (.function cbTy) (.function dTy) ∧
-      EnumCompatTy L2e 1 1 (.function cb2Ty) (.function u2Ty) ∧
-      EnumCompatTy L2e 1 1 (.function cbTy) (.function npTy) ∧
-      ¬ EnumCompatTy L2e 0 0 (.function cbTy) (.function npTy) ∧
-      EnumCompatTy L2e 1 1 (.function cb3Ty) (.function u3Ty) := by
-  refine ⟨.inr (Linked.compatTy_none (by decide)), Linked.compatTy_none (by decide), ?_,
-    .inr (Linked.compatTy_none (by decide)), .inr (Linked.compatTy_none (by decide)), ?_,
-    .inr (Linked.compatTy_none (by decide))⟩
-  · rintro (⟨R, -, -, h⟩ | ⟨R, -, -, h⟩)
-    · simp [cbTy, dTy, eTy, tyCompatIn, funCompatIn, qtCompatIn, paramsCompatIn] at h
-    · rw [show alignEnums (L2e.enums 1) (.function cbTy) (.function dTy) = .function uTy from rfl,
-        show alignEnums (L2e.enums 1) (.function dTy) (.function cbTy) = .function dTy from rfl] at h
-      simp [uTy, dTy, tyCompatIn, funCompatIn, qtCompatIn, paramsCompatIn] at h
-  · rintro (⟨R, -, -, h⟩ | ⟨R, -, -, h⟩)
-    · simp [cbTy, npTy, eTy, tyCompatIn, funCompatIn, qtCompatIn] at h; exact absurd h (by decide)
-    · rw [show alignEnums (L2e.enums 0) (.function cbTy) (.function npTy) =
-          .function (.mk (.mk .void {} none) [.mk (.int .uchar) {} none] false true) from rfl,
-        show alignEnums (L2e.enums 0) (.function npTy) (.function cbTy) = .function npTy from rfl] at h
-      simp [npTy, tyCompatIn, funCompatIn, qtCompatIn] at h
-      exact absurd h (by decide)
+    L2e.CompatTy 1 1 (.function cbTy) (.function uTy) ∧
+      ¬ L2e.CompatTy 1 1 (.function cbTy) (.function dTy) ∧
+      L2e.CompatTy 1 1 (.function cb2Ty) (.function u2Ty) ∧
+      L2e.CompatTy 1 1 (.function cbTy) (.function npTy) ∧
+      ¬ L2e.CompatTy 0 0 (.function cbTy) (.function npTy) ∧
+      L2e.CompatTy 1 1 (.function cb3Ty) (.function u3Ty) := by
+  refine ⟨Linked.compatTy_none (by decide), ?_, Linked.compatTy_none (by decide),
+    Linked.compatTy_none (by decide), ?_, Linked.compatTy_none (by decide)⟩
+  · rintro ⟨R, -, -, h⟩
+    simp [cbTy, dTy, eTy, tyCompatIn, funCompatIn, qtCompatIn, paramsCompatIn] at h
+  · rintro ⟨R, -, -, h⟩
+    simp [cbTy, npTy, eTy, tyCompatIn, funCompatIn, qtCompatIn] at h
+    exact absurd h (by decide)
 
 /-- A call from the units into a definition with a parameter of
 enumerated type that could be valid (`IntEnumCall`: through a function
@@ -642,7 +610,7 @@ theorem cb_noproto_not_ub (E : EnvSpec) {m args kids p fps b blk}
     IntEnumCall L2e 1 m args npTy kids ∧ ¬ CallUBGuard L2e E log 1 m args npTy kids := by
   have hx : IntEnumCall L2e 1 m args npTy kids := by
     refine ⟨p, [.int 1], fps, b, blk, 1, "cb", cbDecl, cbBody, hv, hnc, hn, hb, hal, ?_, hk, rfl,
-      ⟨cbBody.params[0], by simp [cbBody], 0, rfl⟩, enum_fun_compat.2.2.2.2.1, ?_⟩
+      ⟨cbBody.params[0], by simp [cbBody], 0, rfl⟩, enum_fun_compat.2.2.2.1, ?_⟩
     · intro v hv'
       simp only [List.mem_singleton] at hv'
       subst hv'
@@ -665,13 +633,13 @@ theorem cbk_knr_not_ub (E : EnvSpec) {m args kids p fps b blk}
     IntEnumCall L2e 1 m args uTy kids ∧ ¬ CallUBGuard L2e E log 1 m args uTy kids := by
   have hx : IntEnumCall L2e 1 m args uTy kids := by
     refine ⟨p, [.int 1], fps, b, blk, 1, "cbk", cbkDecl, cbkBody, hv, hnc, hn, hb, hal, ?_, hk, rfl,
-      ⟨cbkBody.params[0], by simp [cbkBody], 0, rfl⟩, .inl (Linked.compatTy_none (by decide)), ?_⟩
+      ⟨cbkBody.params[0], by simp [cbkBody], 0, rfl⟩, Linked.compatTy_none (by decide), ?_⟩
     · intro v hv'
       simp only [List.mem_singleton] at hv'
       subst hv'
       exact ⟨by simp, by simp [Passable, Val.Indet]⟩
     · rw [hargs]
-      exact .cons (.inl (.inl (.inl (Linked.compatTy_none (by decide))))) .nil
+      exact .cons (.inl (.inl (Linked.compatTy_none (by decide)))) .nil
   exact ⟨hx, int_enum_param_not_ub log L2e E hx⟩
 
 /-- `void cba(_Atomic enum u x, _Atomic int y) { return; }`, the only
@@ -708,14 +676,14 @@ theorem cba_atomic_not_ub (E : EnvSpec) {m args kids p fps b blk}
   have he : EnumParams cbaBody := ⟨cbaBody.params[0], by simp [cbaBody], 0, rfl⟩
   have hx : IntEnumCall L2a 1 m args cbaTy kids := by
     refine ⟨p, [.int 1, .int 1], fps, b, blk, 1, "cba", cbaDecl, cbaBody, hv, hnc, hn, hb, hal, ?_, hk, rfl,
-      he, .inl (Linked.compatTy_none (by decide)), ?_⟩
+      he, Linked.compatTy_none (by decide), ?_⟩
     · intro v hv'
       simp only [List.mem_cons, List.not_mem_nil, or_false, or_self] at hv'
       subst hv'
       exact ⟨by simp, by simp [Passable, Val.Indet]⟩
     · rw [hargs]
-      exact .cons (.inl (.inl (.inl (Linked.compatTy_none (by decide)))))
-        (.cons (.inl (.inl (.inl (Linked.compatTy_none (by decide))))) .nil)
+      exact .cons (.inl (.inl (Linked.compatTy_none (by decide))))
+        (.cons (.inl (.inl (Linked.compatTy_none (by decide)))) .nil)
   exact ⟨he, hx, int_enum_param_not_ub log L2a E hx⟩
 
 /-- `void cbka(x) _Atomic enum c x; {}`, old-style, of unit 1 of `L2b`:
@@ -763,31 +731,26 @@ theorem cbka_knr_atomic_not_ub (E : EnvSpec) {m args kids p fps b blk}
         simp only [List.mem_singleton] at hv'
         subst hv'
         exact ⟨by simp, by simp [Passable, Val.Indet]⟩,
-      hk, rfl, ⟨cbkaBody.params[0], by simp [cbkaBody], 2, rfl⟩, .inl (Linked.compatTy_none (by decide)),
+      hk, rfl, ⟨cbkaBody.params[0], by simp [cbkaBody], 2, rfl⟩, Linked.compatTy_none (by decide),
       by rw [hargs]; exact ArgsOK.cons (Or.inl (Or.inr ⟨rfl, rfl⟩)) ArgsOK.nil⟩
   exact ⟨hx, int_enum_param_not_ub log L2b E hx⟩
 
-/-- Through arrays and atomic types too (`alignEnums`): `enum u (*)[2]`
-and `unsigned (*)[2]`, and `_Atomic enum u` and `_Atomic unsigned`, are
-compatible up to enumerated types (and by `Linked.CompatTy` since
-#220). -/
+/-- Through arrays and atomic types too: `enum u (*)[2]` and `unsigned
+(*)[2]`, and `_Atomic enum u` and `_Atomic unsigned`, are compatible
+(`Linked.CompatTy`). -/
 theorem enum_compat_array_atomic :
-    EnumCompatTy L2e 1 1 (.pointer (.mk (.array (eTy 0) (.fixed 2)) {} none))
+    L2e.CompatTy 1 1 (.pointer (.mk (.array (eTy 0) (.fixed 2)) {} none))
         (.pointer (.mk (.array (.mk (.int .uint) {} none) (.fixed 2)) {} none)) ∧
-      L2e.CompatTy 1 1 (.pointer (.mk (.array (eTy 0) (.fixed 2)) {} none))
-        (.pointer (.mk (.array (.mk (.int .uint) {} none) (.fixed 2)) {} none)) ∧
-      EnumCompatTy L2e 1 1 (.atomic (.enum 0) 4 4) (.atomic (.int .uint) 4 4) ∧
       L2e.CompatTy 1 1 (.atomic (.enum 0) 4 4) (.atomic (.int .uint) 4 4) :=
-  ⟨.inr (Linked.compatTy_none (by decide)), Linked.compatTy_none (by decide),
-    .inr (Linked.compatTy_none (by decide)), Linked.compatTy_none (by decide)⟩
+  ⟨Linked.compatTy_none (by decide), Linked.compatTy_none (by decide)⟩
 
 /-- But one through an incompatible function type
-(`((void (*)(double))cb)(1.0)`, C17 6.5.2.2p9: `EnumCompatTy` fails,
+(`((void (*)(double))cb)(1.0)`, C17 6.5.2.2p9: `Linked.CompatTy` fails,
 `enum_fun_compat`) is undefined: the guard holds. -/
 theorem int_enum_incompat_ub (L : Linked) (E : EnvSpec) {u₀ m args fty kids p vs fps b blk u sym d body}
     (hv : valsOf kids = some (.ptr p :: vs, fps)) (hn : m.norm p = .blk b 0) (hb : m.blocks b = some blk)
     (hkind : blk.kind = .function (some u) sym) (hd : L.funDefIn u sym = some (d, body))
-    (hi : ¬ EnumCompatTy L u u₀ (.function d.type) (.function fty)) :
+    (hi : ¬ L.CompatTy u u₀ (.function d.type) (.function fty)) :
     CallUBGuard L E log u₀ m args fty kids := by
   refine ⟨.inr ?_, ?_⟩
   · rintro ⟨p', vs', fps', b', blk', hv', -, hn', hb', -, -, h⟩
@@ -798,7 +761,7 @@ theorem int_enum_incompat_ub (L : Linked) (E : EnvSpec) {u₀ m args fty kids p 
     · rw [hkind] at hk'; cases hk'
     · rw [hkind] at hk'; cases hk'
       rw [hd] at hd'; cases hd'
-      exact hi (.inl hc')
+      exact hi hc'
   · rintro ⟨p', vs', fps', b', blk', u', sym', d', body', hv', -, hn', hb', -, -, hk', hd', -, h, -⟩
     rw [hv] at hv'; cases hv'
     rw [hn] at hn'; cases hn'
@@ -884,8 +847,7 @@ theorem cbkm_knr_mixed_ub (E : EnvSpec) {m args kids p fps b blk z}
       [.atomic (.enum 2) 1 1, .int .int] from rfl] at ha
     cases ha with
     | cons _ ha => cases ha with
-      | cons h _ => rcases h with ((h | h) | ⟨-, h⟩) | ⟨-, h⟩
-                    · exact hc h
+      | cons h _ => rcases h with (h | ⟨-, h⟩) | ⟨-, h⟩
                     · exact hc h
                     · cases h
                     · exact hx _ h
@@ -904,10 +866,6 @@ theorem cbk_noproto_signed (E : EnvSpec) {m args kids p fps b blk}
   have hp : cbkBody.params.toList.map (·.incoming.ty) = [.int .uint] := rfl
   have hc : ¬ L2e.CompatTy 1 1 (.int .int) (.int .uint) := by
     rintro ⟨R, -, -, h⟩; simp [tyCompatIn] at h; exact absurd h (by decide)
-  have he : ¬ EnumCompatTy L2e 1 1 (.int .int) (.int .uint) := by
-    rintro (h | h)
-    · exact hc h
-    · exact hc h
   have hx : ¬ ArgExc T (.int .int) (.int .uint) (.int (-1)) := by
     rintro (⟨k, k', x, (⟨h₁, h₂⟩ | ⟨h₁, h₂⟩), hcu, hv, hr, hr'⟩ | ⟨h, -⟩)
     · cases h₁; cases h₂; cases hv; exact absurd hr' (by decide)
@@ -915,7 +873,7 @@ theorem cbk_noproto_signed (E : EnvSpec) {m args kids p fps b blk}
     · cases h
   refine ⟨fun hv => ?_, fun hv => ⟨.inr ?_, ?_⟩⟩
   · refine int_enum_param_not_ub log L2e E ⟨p, [.int 1], fps, b, blk, 1, "cbk", cbkDecl, cbkBody, hv, hnc, hn, hb,
-      hal, ?_, hk, rfl, ⟨cbkBody.params[0], by simp [cbkBody], 0, rfl⟩, .inl (Linked.compatTy_none (by decide)), ?_⟩
+      hal, ?_, hk, rfl, ⟨cbkBody.params[0], by simp [cbkBody], 0, rfl⟩, Linked.compatTy_none (by decide), ?_⟩
     · intro v hv'
       simp only [List.mem_singleton] at hv'
       subst hv'
@@ -944,7 +902,7 @@ theorem cbk_noproto_signed (E : EnvSpec) {m args kids p fps b blk}
     rw [hargs, hp] at ha
     cases ha with
     | cons h _ => rcases h with (h | ⟨-, h⟩) | ⟨-, h⟩
-                  · exact he h
+                  · exact hc h
                   · cases h
                   · exact hx h
 
@@ -960,12 +918,6 @@ theorem cb_noproto_double_ub (E : EnvSpec) {m args kids p fps b blk x}
     CallUBGuard L2e E log 1 m args npTy kids := by
   have hc : ¬ L2e.CompatTy 1 1 (.float .double) (.enum 0) := by
     rintro ⟨R, -, -, h⟩; simp [tyCompatIn] at h
-  have he : ¬ EnumCompatTy L2e 1 1 (.float .double) (.enum 0) := by
-    rintro (h | h)
-    · exact hc h
-    · rw [show alignEnums (L2e.enums 1) (.float .double) (.enum 0) = .float .double from rfl,
-        show alignEnums (L2e.enums 1) (.enum 0) (.float .double) = .int .uint from rfl] at h
-      obtain ⟨R, -, -, h⟩ := h; simp [tyCompatIn] at h
   have hp : cbBody.params.toList.map (·.incoming.ty) = [.enum 0] := rfl
   refine ⟨.inr ?_, ?_⟩
   · rintro ⟨p', vs', fps', b', blk', hv', -, hn', hb', -, -, h⟩
@@ -990,7 +942,7 @@ theorem cb_noproto_double_ub (E : EnvSpec) {m args kids p fps b blk x}
     rw [hargs, hp] at ha
     cases ha with
     | cons h _ => rcases h with (h | ⟨h, -⟩) | ⟨h, -⟩
-                  · exact he h
+                  · exact hc h
                   · cases h
                   · cases h
 
