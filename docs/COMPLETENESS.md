@@ -124,13 +124,17 @@ intake check (docs/design/CONCURRENCY.md), and each is a completeness gap. The l
   stream locking stays a runtime premise;
 * the round-124 refusals (CONCURRENCY.md, 2.2): calls to, and the
   address of, `mtx_timedlock`, `cnd_timedwait`, `thrd_sleep` and
-  `thrd_detach`; an `mtx_init` whose type is not a constant `mtx_plain`
-  or `mtx_timed`, so no recursive mutex; and a `call_once` whose flag is
-  not a static-storage `once_flag` initialised with `ONCE_FLAG_INIT`, or
-  an assignment to a `once_flag` (a program write that otherwise
-  reaches such a flag is a stated restriction, `wrong`), all of which
-  C17 defines (7.26.4.4, 7.26.3.5, 7.26.5.7, 7.26.4.2, 7.26.5.3,
-  7.26.2.1);
+  `thrd_detach`; an `mtx_init` whose type is not an integer constant
+  expression equal to `mtx_plain` or `mtx_timed` (which also refuses
+  defined calls, such as a runtime expression that evaluates to
+  `mtx_plain` or a permitted recursive combination), and any use of
+  `mtx_init` other than as a direct callee; and a `call_once` whose
+  first argument is not the expression `&f` for a static-storage
+  `once_flag f` initialised with `ONCE_FLAG_INIT` (a pointer to such an
+  `f` included), whose function is not defined in a linked unit, or that
+  is not a direct call, and any other use of a `once_flag` object. C17
+  defines these (7.1.4p1, 7.26.4.4, 7.26.3.5, 7.26.5.7, 7.26.4.2,
+  7.26.5.3, 7.26.2.1);
 * calls to `setbuf`, and to `setvbuf` with a buffer argument that is
   not a null pointer constant, and taking their addresses, which C17
   defines (7.21.5.5, 7.21.5.6) (CONCURRENCY.md, 2.6): a buffer the

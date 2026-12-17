@@ -306,13 +306,8 @@ entry less defined than C17 with no tested intake refusal):
   source before elaboration (`frontendProfile` without atomics), for
   c17-69's folded lock-free query; blocking, in the decision-72 audit
   PR (to be opened).
-- planned (milestone 10, #149): a program write that reaches a static
-  `once_flag`'s bytes, before or after its first `call_once`, is
-  `wrong` in the concurrency profile; blocking, on PR C6's
-  write-to-`once_flag` check (CONCURRENCY.md 2.2) or a memory-model
-  representation of the flag.
 - planned (milestone 10, #149): the profile's other stated restrictions
-  (a `thrd_join` of a thread another join is waiting on, a call on a
+  (a non-self `thrd_join` of a thread another join is waiting on, a call on a
   copied `mtx_t` or `cnd_t`, a use of a pointer to an automatic object
   that an explicit `thrd_exit` retired early); blocking, on the
   follow-ups that CONCURRENCY.md 12 lists for them.
