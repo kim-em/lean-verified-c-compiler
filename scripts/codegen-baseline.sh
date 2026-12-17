@@ -268,9 +268,16 @@ done
 # started), creates the file MARK and exits 124. Interrupted (SIGINT,
 # SIGTERM, SIGHUP: Ctrl-C reaches this script's group, not CMD's), it
 # kills CMD's group too before dying of the signal, so nothing is left
-# running.
+# running. A process CMD started in a session of its own (lean-c-frontend
+# runs the host preprocessor so, `setsid`) is outside that group: run.py
+# is a child subreaper (PR_SET_CHILD_SUBREAPER), so such a process,
+# orphaned by the kill, becomes its child, and it kills and reaps every
+# child left (with its group) before it exits.
 cat > "$work/run.py" <<'PY'
-import os, signal, subprocess, sys, threading, time
+import ctypes, os, signal, subprocess, sys, threading, time
+# PR_SET_CHILD_SUBREAPER (36): orphaned descendants are reparented here.
+if ctypes.CDLL(None, use_errno=True).prctl(36, 1, 0, 0, 0) != 0:
+    sys.exit("run.py: prctl(PR_SET_CHILD_SUBREAPER) failed")
 # An ignored SIGCHLD, inherited, would make the kernel reap the compiler
 # before waitid sees it: reset to the default.
 signal.signal(signal.SIGCHLD, signal.SIG_DFL)
@@ -288,7 +295,41 @@ def killgrp():
             pass
 def exited(p):  # without reaping it
     return os.waitid(os.P_PID, p.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is not None
+def children():
+    me, out = os.getpid(), []
+    for e in os.listdir("/proc"):
+        if e.isdigit():
+            try:
+                with open(f"/proc/{e}/stat") as f:
+                    st = f.read()
+            except OSError:
+                continue
+            # The parent is the second field after the parenthesised name.
+            if int(st[st.rindex(")") + 2:].split()[1]) == me:
+                out.append(int(e))
+    return out
+# Every child left (an orphan reparented here, maybe the leader of a group
+# of its own), killed with its group and reaped, until none is left; the
+# compiler itself is reaped by then. A child is unreaped while listed, so
+# its ID, and a group it leads, cannot have been reused.
+def reap_left():
+    while True:
+        ks = [k for k in children() if not procs or k != procs[0].pid]
+        if not ks:
+            return
+        for k in ks:
+            for f in (os.killpg, os.kill):
+                try:
+                    f(k, signal.SIGKILL)
+                except (ProcessLookupError, PermissionError):
+                    pass
+        for k in ks:
+            try:
+                os.waitpid(k, 0)
+            except ChildProcessError:
+                pass
 def die(n):
+    reap_left()
     signal.signal(n, signal.SIG_DFL)
     os.kill(os.getpid(), n)
 def on_signal(n, _):
@@ -333,6 +374,7 @@ with open(err, "w") as e:
         killgrp()
     p = procs.pop()
     r = p.wait()
+    reap_left()
 print(ns)
 # A timeout is the watchdog's kill: a compiler that exited by itself just
 # before the deadline keeps its status.
@@ -429,16 +471,19 @@ rows="$work/rows"
 # refusing the program but the compiler unable to take it, a failure to look at,
 # not a row 'rejected'), or `cpp.file-not-found` (the frontend could not
 # read a source the corpus lists: an unreadable file, not a rejection),
-# or the host preprocessor's failure to open a file, `NAME: No such file
-# or directory [cpp.error]` or `NAME: Permission denied [cpp.error]` (a
-# header the corpus's include search does not find or cannot read, as
-# lean-c-frontend's external preprocessor reports it; not a `#error`
-# directive's text, which starts with `#error` and is a rejection); a `lean-cc:` line ending in one of the driver's bug
+# or the host preprocessor's failure to open a file or its include-depth
+# limit, as lean-c-frontend's external preprocessor reports them
+# (`[cpp.error]`): `NAME: No such file or directory`, `NAME: Permission
+# denied` (a header the corpus's include search does not find or cannot
+# read, also one whose name starts with `#`; `lean-cfront: error: cc1:
+# SRC: Permission denied` for the source itself) and `#include nested
+# depth N exceeds maximum of N`; not a `#error` directive's text, which
+# starts with `#error ` and is the source's rejection; a `lean-cc:` line ending in one of the driver's bug
 # reports (Driver/: `(a bug in lean-cc: ...)`, `this is a bug in ...`)
 # or reporting a failed preprocessor probe or host gcc query, matched at
 # the line's end so that a source path cannot match. (A Lean panic and
 # Lean's uncaught exception: below.)
-bug=': error: .*\[(cpp\.(failed|probe|target|compiler|dialect|external-unavailable|file-not-found|diagnostic-limit|output-limit|expansion-limit|expansion-depth|include-depth|if-depth)|parse\.too-deeply-nested|init\.too-deep|unsupported\.(init-size|json-depth)|decl\.(array-too-large|type-too-large)|bounds\.size|internal\.[a-z0-9.-]+)\]$|^lean-cc: .*(\(a bug in lean-cc: [^)]*\)|; this is a bug in lean-c-frontend|; this is a bug in lean-cc.s intake)$|^lean-cc: .*: the frontend.s preprocessor probe failed: .*\[[a-z0-9.-]+\]$|^lean-cc: the host gcc failed to answer .* \(exit status -?[0-9]+\)$|: error: a member at an offset of 2\^62 bytes or more is outside the slice \[slice\.member\]$|:[0-9]+:[0-9]+: error: [^#].*: (No such file or directory|Permission denied) \[cpp\.error\]$'
+bug=': error: .*\[(cpp\.(failed|probe|target|compiler|dialect|external-unavailable|file-not-found|diagnostic-limit|output-limit|expansion-limit|expansion-depth|include-depth|if-depth)|parse\.too-deeply-nested|init\.too-deep|unsupported\.(init-size|json-depth)|decl\.(array-too-large|type-too-large)|bounds\.size|internal\.[a-z0-9.-]+)\]$|^lean-cc: .*(\(a bug in lean-cc: [^)]*\)|; this is a bug in lean-c-frontend|; this is a bug in lean-cc.s intake)$|^lean-cc: .*: the frontend.s preprocessor probe failed: .*\[[a-z0-9.-]+\]$|^lean-cc: the host gcc failed to answer .* \(exit status -?[0-9]+\)$|: error: a member at an offset of 2\^62 bytes or more is outside the slice \[slice\.member\]$|(:[0-9]+:[0-9]+|^lean-cfront): error: ([^#]|#[^e]|#e[^r]|#er[^r]|#err[^o]|#erro[^r]|#error[^ ]).*: (No such file or directory|Permission denied) \[cpp\.error\]$|:[0-9]+:[0-9]+: error: #include nested depth [0-9]+ exceeds maximum of [0-9]+ .*\[cpp\.error\]$'
 # A rendered diagnostic (`file:line:col: severity: text [id]`, or a note,
 # `file:line:col: note: text`, which has no identifier), which a
 # `#line` directive can give a file name that begins `PANIC at ` or

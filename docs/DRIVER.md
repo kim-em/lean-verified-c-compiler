@@ -654,10 +654,13 @@ preprocessed by the host gcc (lean-c-frontend's `--cpp=external`), so a
 C23 dialect with C input is refused unless the host preprocessor's
 `__STDC_VERSION__` under it is C23's `202311L` (GCC 11's `-std=c2x`
 gives `202000L`, and its `#if true` takes the `#else` arm; decision 43).
-`__has_attribute`, `__has_builtin` and the like are also the host gcc's
-answers, not lean-cc's: a source that takes a branch for an attribute
-gcc has and lean-cc does not (`vector_size`) is refused, not compiled
-another way (it fails closed).
+`__has_attribute` and `__has_c_attribute` are the host gcc's answers,
+not lean-cc's, while `__has_builtin`, `__has_feature` and
+`__has_extension` are lean-c-frontend's (its feature header, included
+first). A branch taken for an attribute gcc has and the frontend lacks
+either is refused, when the frontend rejects the attribute
+(`vector_size`), or compiles with the attribute ignored and a warning
+(`[attr.ignored]`, as for `nonstring`).
 
 **Queries**, answered without compiling (as in GCC, inputs are then
 ignored): `--version`, `-dumpversion`, `-dumpfullversion`, `-dumpmachine`,

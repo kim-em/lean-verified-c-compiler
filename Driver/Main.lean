@@ -150,6 +150,12 @@ def cPreflight (o : Options) (fo : Except String CFrontend.Options) : IO Unit :=
   if cs.isEmpty then return
   if let .error e := fo then die e
   unless o.dryRun do checkDepEnv
+  -- A C23 dialect the host preprocessor does not implement (decision 43;
+  -- `frontendSlice` checks it again for each unit), before any step writes
+  -- a file (`-save-temps`, an assembly input's object).
+  if let .ok f := fo then
+    unless o.dryRun do
+      if let some e ← c23HostRefusal f cs[0]!.path then die e
   -- (`-###` still shows how standard input would be read.)
   if cs.any (·.path == "-") && !o.dryRun then
     die "lean-cc: -: C from standard input is not supported yet (lean-c-frontend reads its input from a file)"

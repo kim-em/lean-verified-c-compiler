@@ -23,10 +23,11 @@ if command -v lake > /dev/null && ! (cd "$root" && lake --no-build build lean-cc
 # --- tests/MANIFEST records the lean-c-frontend revision that
 #     lake-manifest.json pins, with the checksums of its corpus files at it
 #     (difftest.py pins; the corpus mode refuses otherwise): checked first,
-#     as it is cheap and a repin must update the record.
+#     as it is cheap, and the suite stops there if it fails: a repin must
+#     update the record.
 if python3 -I "$root/tests/difftest/difftest.py" pins > "$out/pins.log" 2>&1; then
   pass "tests/MANIFEST's lean-c-frontend record matches lake-manifest.json"
-else fail "tests/MANIFEST's lean-c-frontend record: $(tail -1 "$out/pins.log")"; fi
+else fail "tests/MANIFEST's lean-c-frontend record: $(tail -1 "$out/pins.log")"; echo "---"; echo "$passes passed, $fails failed (stopped: update the record first)"; exit 1; fi
 
 # --- The foreign components of the freestanding links: putchar by a
 #     system call, and the startup code of tests/link-image (for links by
@@ -1700,10 +1701,20 @@ if [ "${c23v:-0}" -lt 202311 ]; then
   if "$cc" -std=c23 -c "$out/iftrue.c" -o "$out/iftrue.o" 2>"$out/s1.err"; then fail "intake: -std=c23 with a host preprocessor below C23 ($c23v) must be refused"
   else grep -q "is not supported with C input on this host: its preprocessor gives __STDC_VERSION__ ${c23v}L" "$out/s1.err" && [ ! -e "$out/iftrue.o" ] \
     && pass "intake: -std=c23 refused, the host preprocessor gives __STDC_VERSION__ ${c23v}L" || fail "intake: -std=c23 on this host: $(head -2 "$out/s1.err")"; fi
-  "$cc" -std=gnu2x -fsyntax-only "$out/iftrue.c" 2>/dev/null && fail "intake: -std=gnu2x below C23 must be refused" || pass "intake: -std=gnu2x refused on this host"
+  if "$cc" -std=gnu2x -fsyntax-only "$out/iftrue.c" 2>"$out/s1.err"; then fail "intake: -std=gnu2x below C23 must be refused"
+  else grep -q "'-std=gnu23' is not supported with C input on this host: its preprocessor gives __STDC_VERSION__ ${c23v}L" "$out/s1.err" \
+    && pass "intake: -std=gnu2x refused on this host" || fail "intake: -std=gnu2x on this host: $(head -2 "$out/s1.err")"; fi
+  # Before any step writes a file: -save-temps's .i, an assembly input's
+  # object.
+  mkdir -p "$out/c23st"; cp "$out/iftrue.c" "$out/c23st/"; printf '\t.text\n' > "$out/c23st/first.s"
+  if (cd "$out/c23st" && "$cc" -std=c2x -c -save-temps iftrue.c 2>/dev/null) || (cd "$out/c23st" && "$cc" -std=c2x -c first.s iftrue.c 2>/dev/null); then fail "intake: -std=c2x -c with -save-temps or an assembly input must be refused"
+  elif [ -n "$(ls "$out/c23st" | grep -v -e '^iftrue\.c$' -e '^first\.s$')" ]; then fail "intake: a refused -std=c2x build wrote $(ls "$out/c23st" | tr '\n' ' ')"
+  else pass "intake: -std=c2x is refused before any step writes a file (-save-temps, an assembly input)"; fi
 else
-  "$cc" -std=c23 "$out/iftrue.c" -o "$out/iftrue" 2>"$out/s1.err"; "$out/iftrue"; rc=$?
-  [ "$rc" -eq 17 ] && pass "intake: -std=c23 #if true takes its first arm" || fail "intake: -std=c23 #if true: exit $rc, $(head -2 "$out/s1.err")"
+  for s in c23 gnu23; do
+    "$cc" -std=$s "$out/iftrue.c" -o "$out/iftrue" 2>"$out/s1.err"; "$out/iftrue"; rc=$?
+    [ "$rc" -eq 17 ] && pass "intake: -std=$s #if true takes its first arm" || fail "intake: -std=$s #if true: exit $rc, $(head -2 "$out/s1.err")"
+  done
 fi
 if [ "${c23v:-0}" -lt 202311 ]; then pass "intake: booltypeof.c (-std=c23): skipped, C23 is refused on this host"
 elif "$cc" -std=c23 -fsyntax-only "$out/booltypeof.c" 2>"$out/s1.err"; then fail "intake: a pointer converted to typeof(true) in a static initialiser (booltypeof.c, -std=c23) must be refused"

@@ -485,6 +485,10 @@ if [ -x "$cc" ]; then
   echo 'int x;' > "$rc_/tests/unread.h"; chmod 000 "$rc_/tests/unread.h"
   printf '#include "unread.h"\nint main(void) { return 0; }\n' > "$rc_/tests/perm.c"
   if [ -r "$rc_/tests/unread.h" ]; then permok=skip; rm -f "$rc_/tests/perm.c"; else permok=check; fi
+  # A missing header whose name starts with '#', and the host
+  # preprocessor's include-depth limit: failures too.
+  printf '#include "#h.h"\nint main(void) { return 0; }\n' > "$rc_/tests/hashh.c"
+  printf '#include "deep.c"\n' > "$rc_/tests/deep.c"
   # An assembler selected through a relative COMPILER_PATH is the one used.
   mkdir -p "$rc_/tools"; rm -f "$rc_/as.used"
   printf '#!/usr/bin/env bash\ntouch %q\nexec %q "$@"\n' "$rc_/as.used" "$(command -v as)" > "$rc_/tools/as"; chmod +x "$rc_/tools/as"
@@ -513,9 +517,10 @@ if [ -x "$cc" ]; then
     && grep -q $'^tests/hdr2.c\tok\t[1-9]' "$rc_/t.tsv" && grep -q $'^tests/ovf.c\trejected' "$rc_/t.tsv" \
     && grep -q $'^tests/big.c\tfailed' "$rc_/t.tsv" && grep -q $'^tests/memoff.c\tfailed' "$rc_/t.tsv" \
     && grep -q $'^tests/errd.c\trejected' "$rc_/t.tsv" && { [ "$permok" = skip ] || grep -q $'^tests/perm.c\tfailed' "$rc_/t.tsv"; } \
+    && grep -q $'^tests/hashh.c\tfailed' "$rc_/t.tsv" && grep -q $'^tests/deep.c\tfailed' "$rc_/t.tsv" \
     && grep -q 'big.c:.*\[bounds\.size\]$' "$rc_/err" && grep -q 'memoff.c:.*\[slice\.member\]$' "$rc_/err" \
     && [ -e "$rc_/as.used" ] \
-    && pass "codegen-baseline with lean-cc: a compiled row, a rejected row ([bounds.params]), a failed row (missing include; an unreadable one, unless this process reads mode 000), an #error naming a missing file rejected, a relative CPATH (one through a link and ..), an overflowing bound rejected, an object past the size bound failed, an assembler from a relative COMPILER_PATH, LDEMULATION set, exit 1" \
+    && pass "codegen-baseline with lean-cc: a compiled row, a rejected row ([bounds.params]), a failed row (missing include; an unreadable one, unless this process reads mode 000), an #error naming a missing file rejected, a missing #-named header and the include-depth limit failed, a relative CPATH (one through a link and ..), an overflowing bound rejected, an object past the size bound failed, an assembler from a relative COMPILER_PATH, LDEMULATION set, exit 1" \
     || fail "codegen-baseline with lean-cc (rc=$rc): $(tail -n 3 "$rc_/err")"
 else
   echo "SKIP bench: per-pass compile time and codegen-baseline with lean-cc (lean-cc not built)"
@@ -856,6 +861,17 @@ cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", 
     && [ -s "$cb/hang.pid" ] && { for _ in $(seq 100); do running "$(cat "$cb/hang.pid")" || break; sleep 0.05; done; ! running "$(cat "$cb/hang.pid")"; } \
     && pass "codegen-baseline: a hanging compilation times out, fails its row, and the run goes on" \
     || fail "codegen-baseline with a hanging compiler (rc=$rc, $((SECONDS - start)) s)"
+  # A process the compiler started in a session of its own (as
+  # lean-c-frontend runs the host preprocessor) is killed too, when the
+  # compiler times out.
+  rm -f "$cb/sess.pid"
+  stub sess "case \$PWD in */tests) setsid bash -c 'echo \$\$ > \"\$0\"; exec sleep 60' '$cb/sess.pid' & sleep 60 ;; esac; cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", \"ns\": 5}]}' > \"\$r\""
+  rc=0; cbrun sess --seeds 0 --reps 1 --timeout 2 --out "$cb/sess.tsv" 2> "$cb/sess.err" || rc=$?
+  [ $rc -eq 1 ] && grep -q $'^tests/a.c\tfailed' "$cb/sess.tsv" && [ -s "$cb/sess.pid" ] \
+    && { for _ in $(seq 100); do running "$(cat "$cb/sess.pid")" || break; sleep 0.05; done; ! running "$(cat "$cb/sess.pid")"; } \
+    && pass "codegen-baseline: a timed-out compiler's process in a session of its own is killed too" \
+    || fail "codegen-baseline left a process of another session running (rc=$rc)"
+  [ -s "$cb/sess.pid" ] && kill -9 "$(cat "$cb/sess.pid")" 2> /dev/null
   # The wall column: a compiler that takes 0.3 s with a 5 ns compileUnit
   # pass; each row's wall time reflects the delay, the total sums them.
   stub slow "sleep 0.3; cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", \"ns\": 5}]}' > \"\$r\""
