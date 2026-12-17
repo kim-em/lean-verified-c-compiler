@@ -589,6 +589,16 @@ The trusted guarantee is in `AccsMatch`:
 - **Extra accesses:** a target access that matches no source event must not
   touch a static volatile range (`volRanges`, from the image).
 
+- **Objects, not just addresses** (Codex's twenty-eighth review of PR
+  #230). A `vol` event names an address. For that to identify the object,
+  every static volatile object's block, revealed or not, is placed at its
+  linked address from startup: the statement's `ImageMem` pins it there,
+  as it pins revealed blocks today. Otherwise the source could reveal one
+  unshared `static volatile int` at another's linked address, and a target
+  reading the wrong object would still match. PR C extends `ImageMem`
+  accordingly. The set of objects is the one `volRangesOf` already takes
+  from the source and the link.
+
 So the guarantee is exact for objects defined volatile with static storage:
 no extra, missing or reordered accesses, *on the part of the trace that is
 matched*. Two exceptions from §5 apply as they do to every event. A target
