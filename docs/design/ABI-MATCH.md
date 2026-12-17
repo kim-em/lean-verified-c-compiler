@@ -148,11 +148,16 @@ because `AbiMatch` uses the classifier directly.
 - `Iface.vols`, `volsOf`, `volRangesOf` and `volsFit`: the static volatile
   ranges, which are taken from the source and the link, not the compiler.
   They feed `Abi.Ctx.volRanges`, not `Open.lts`.
-- `ForeignRet`, but stated against the link alone, instead of `Iface.ext`:
-  a return address is in foreign code, and is neither a link-marked
+- `ForeignRet`, with its *exclusions* stated against the link alone,
+  instead of `Iface.ext`. Return addresses outside the linked image stay
+  in the domain as today, through `EnvCode` (which consults
+  `Image.visible`). That covers dynamic startup's return from `main` and a
+  `qsort` calling a compiled comparator (Codex's twenty-sixth review of PR
+  #230). Within the image, a return address is in foreign code, and is
+  neither a link-marked
   foreign function symbol nor the target of a relocation in our pieces,
-  whatever the target label's kind. That is a linked-image fact, so
-  callback admission depends on the machine and the link only (Codex's
+  whatever the target label's kind. These exclusions are linked-image
+  facts, so they depend on the machine and the link only (Codex's
   fifteenth review of PR #230). Other foreign labels may be return
   addresses. That keeps the driver's checked freestanding startup in the
   domain: it puts `__vcc_env_ret` at the return address of `call main`,
@@ -664,8 +669,9 @@ review).
   (C17 7.16.1.1p2). So is a missing record on an object of our own. A
   missing record on an object in environment memory is `envBad` (below).
 - **Lifetime.** A cursor belongs to the variadic activation whose
-  arguments it holds. When that activation ends, its cursors become
-  *expired*, the original and every `va_copy` alike: `va_arg` on an
+  arguments it holds. When that activation ends, its live and spent
+  cursors become *expired*, the original and every `va_copy` alike, and
+  ended ones stay ended: `va_arg` on an
   expired cursor is UB, wherever its object lives,
   as today, where the backing blocks are in the activation's cleanup scope
   (`CallStep.internalVa`, `Red.vaArgReg`/`vaArgOvf`). This holds whether
@@ -673,8 +679,10 @@ review).
   (Codex's thirteenth review of PR #230).
 - **Two separate facts.** Whether a list can supply another argument and
   whether it still needs `va_end` are tracked separately. A write over the
-  bytes, the environment's included, invalidates the token but keeps the
-  record, spent, so the `va_end` that C17 7.16p3 requires still works.
+  bytes, the environment's included, invalidates the token. It takes a
+  *live* record to spent and leaves any other state as it is, so the
+  `va_end` that C17 7.16p3 requires still works and an ended record stays
+  ended.
   Copying bytes never creates a record at a new location.
 - **Restriction: outbound calls consume.** A cursor passed to the
   environment (`vprintf`) is spent when the call returns, whether or not
@@ -723,8 +731,13 @@ review).
   a `void *` to a covered callback that casts it back. So `va_arg`,
   `va_copy` and `va_end` on a `va_list` object *with no cursor record*
   that is no object of our units go `envBad` in the C semantics: the
-  environment handed us a list it started. The object lies in environment
-  memory, which the C memory model tells apart from our own blocks. A
+  environment handed us a list it started. The `envBad` step must be
+  observable, so that the target's match of it shows the target really
+  attempted the operation. Otherwise a target stuck right after the
+  callback would match a silent violation (Codex's twenty-sixth review of
+  PR #230). Its encoding (an event, or the operation's machine access) is
+  PR F's. The object lies in environment memory, which the C memory model
+  tells apart from our own blocks. A
   missing cursor on an object of our own is program UB (Codex's
   twenty-first review of PR #230). A cursor our code creates is always
   usable, wherever its object lives. `va_start` into a writable
