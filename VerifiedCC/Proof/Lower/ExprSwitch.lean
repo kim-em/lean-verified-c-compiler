@@ -12,7 +12,8 @@ The step of the target from `switch (e) body` once the expression's
 lowered code has run (`FullRAt.switchCond` with no code left for the
 operand match), for `StepPartsAt.done`: the lowered `switch` on the
 integer result `x`. C catches up on what has no lowered code
-(`MRAt.catchUp`) to the value `x` evaluates to (`ValR`), then jumps as the
+(`MRAt.catchUp`) to the value `x` evaluates to (`ValR`), or goes wrong;
+after a successful catch-up it jumps as the
 lowered `switch` does: to the lowering of its target, along related
 paths whose entries match (`lowS_selectCase`, `enterR`), or past the
 body when neither has a target, or both are undefined: a failed

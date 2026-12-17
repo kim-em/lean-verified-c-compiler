@@ -29,16 +29,16 @@ the floats slice (`own_enter` at either flag), the heads of a floating
 compound assignment and of a floating `++`/`--` begin `FCompStage` and
 `FIncStage` (`enter_fcompound`, `enter_fincDec`); `Typed` gives the
 former's conversion kinds (`fcomp_kinds`). Or
-C's redex is undefined: an operand value of the wrong kind, conflicting
+C's redex is undefined: conflicting
 accesses (`compound_load`, `ptrCompound_conflict`), an unscaled index
-that is not representable (`OffFits`: the index and its negation in
+failing `OffFits` ( the index and its negation in
 signed 64-bit range, in `enter_ptrCompound`: `p += 0x8000000000000000ULL`;
 with the modelled address bound and a positive element size, no valid
 addition has such an index, C17 6.5.6p8), or no load at all. An index
 that passes `OffFits` but whose scaled displacement leaves the modelled
 block's permitted range (its bytes and one past them, as
-`p += 0x4000000000000000ULL` on an `int *`) fails at the later `ptrAdd`
-instead. That range is the whole block (`Mem.PtrAdd.blk`,
+`p += 0x4000000000000000ULL` on an `int *`) fails, after successful
+entry, at the later `ptrAdd`. That range is the whole block (`Mem.PtrAdd.blk`,
 `docs/C-SEMANTICS.md`), so `p += 3` from `s.a` in
 `struct S { int a[2], b[2]; } s;`, undefined in C17, stays in range.
 

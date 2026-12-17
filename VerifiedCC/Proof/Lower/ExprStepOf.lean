@@ -270,9 +270,8 @@ target's step (the head's load) is matched (`StepOutAt`). At the flag
 (`midEnter_holds`), whose proof reaches (`ReachAt`) one of two
 outcomes: C catches up on the operands, not yet taking the combined
 redex, and the match is the mid-stage `MidMAt fl`; or C silently goes
-wrong (an operand of the wrong kind, conflicting accesses, C17 6.5p2,
-an unscaled index that is not representable, `OffFits`, so no valid
-addition, 6.5.6p8, or no load, as through a null pointer, 6.5.3.2p4).
+wrong (conflicting accesses, C17 6.5p2, an unscaled index failing
+`OffFits`, so no valid addition, 6.5.6p8, or no load, as through a null pointer, 6.5.3.2p4).
 A scaled displacement outside the modelled block is the later
 `ptrAdd`'s failure, not this seam's.
 `StepOutAt` also admits a handoff, which that proof never takes. -/

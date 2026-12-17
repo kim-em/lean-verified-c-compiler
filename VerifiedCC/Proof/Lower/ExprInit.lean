@@ -8,11 +8,12 @@ import VerifiedCC.Proof.Lower.ExprDoneCond
 # Full-expression steps: an initialiser
 
 Toward `StepPartsAt.done`, for an initialiser (`FullRAt.init`) whose value's
-code has run: C catches up on the value and initialises the subobject
-(`C.Step.initV`), or the initialisation is undefined (`initUB`). The
+code has run: C catches up on the value or goes wrong; then it
+initialises the subobject (`C.Step.initV`), or the initialisation is
+undefined (`initUB`). The
 target has not stepped yet: the state is handed off to the statements
-(`HandoffAt`), matched by `StRAt.zero` with the address computation and the
-initialising store still to run (`ZeroRun`). Those reach C's memory: the
+(`HandoffAt`), matched by `StRAt.zero` with the initialising store and any address
+computation still to run (`ZeroRun`). Those reach C's memory: the
 subobject's address `ptrAdd` (when its offset is not `0`) has a result
 because C's initialisation does (`ptrAdd_of_initialise`) and keeps the
 memory (`commitAdd_blk`), and the lowered `init` is C's
@@ -196,7 +197,8 @@ end
 variable {ps : List Program} {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event} {fl : Bool}
 
 /-- **An initialiser whose value's code has run**: C initialises the
-subobject, and the target's address and store, still to run, follow
+subobject, and the target's store and any address calculation, still
+to run, follow
 (`StRAt.zero`); or the initialisation is undefined. -/
 theorem done_init (hS : SettingAt fl ps us) {i S K a' stk' m' e k a stk m P X n t v n' l t'}
     {b : C.BlockId} {off : Nat} {ty : QualType} {s : SlotId} {al : Nat} {co : List St} {addr : Expr .ptr}

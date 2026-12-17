@@ -8,7 +8,8 @@ import VerifiedCC.Proof.Lower.ExprDone
 # Full-expression steps once the operand's code has run
 
 Toward `StepPartsAt.done`: the operand match has no code left (`MRAt … []`).
-C catches up on the operand (`MRAt.catchUp`), then:
+C catches up on the operand (`MRAt.catchUp`) or goes wrong; after a
+successful catch-up:
 
 * `done_discard`: an expression statement hands off to the
   continuation (C's `discardV`);

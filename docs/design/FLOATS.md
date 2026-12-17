@@ -1038,8 +1038,7 @@ proved there in 3b-2h4 (below). What remains of floats PR 3b-2 is the
 assembly, listed below: the statement simulation, the calls' match
 (`exprMatch_call`) and the call step's simulation (`call_reach`), the
 returns' and the environment's
-steps (`ret_step`, `wait_step`: return delivery, external returns and
-callbacks), the startup memory's object sizes (`objPos_init`), the
+steps (`ret_step`, `wait_step`), the startup memory's object sizes (`objPos_init`), the
 target's progress (`exprMatch_codeOK`,
 `rel_progress`), the construction of `SettingAt` from a successful
 lowering at the flag and the linked source's premises (its
@@ -1174,7 +1173,7 @@ are open:
   `callUB` included, are the calls' proof's:
   the calls' match (`exprMatch_call`, which proves `CallReady`, a ready
   call or C's silent failure, or a handoff), the call step's simulation
-  (`call_reach`, the call transition and its event), and the target's
+  (`call_reach`, the call transition and its label), and the target's
   progress are still at `false`: `exprMatch_codeOK` (if the residual
   lowered code has a first statement, it is `StOK`; it can be empty, as
   after a true `do` condition, where the target continues by
@@ -1216,8 +1215,8 @@ are open:
   concrete matched state with `InvAt true`, on which the expression
   step runs (`exprMatch_step_all`, and through it `done_cond`,
   `done_init`, whose handoff (`HandoffAt`, C's `Step.initV` done, the
-  match `StRAt.zero` with a `ZeroRun`) leaves the lowered address and
-  store still to run, so the instance follows it into the statement
+  match `StRAt.zero` with a `ZeroRun`) leaves the store and any address calculation
+  still to run, so the instance follows it into the statement
   simulation (`SimStmtInit.zero_instr`) to run them, the seams of a
   floating compound
   assignment, and `enterR` along a `switch`'s path). 3b-2h4's tests

@@ -499,7 +499,7 @@ example {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event} {A B : Lc.Stmt}
     rw [ha]; simp only [Expr.eval, Cfg.Temps.set, VerifiedCC.IR.isFltOf]; decide +kernel
   exact Lc.Step.ite he h
 
-/-! ### A `switch` into a loop with a floating condition -/
+/-! ### Switch paths through floating tests and steps -/
 
 /-- The body of the first `switch` of a C statement. -/
 partial def cSwitch : Ast.Stmt → Option Ast.Stmt
