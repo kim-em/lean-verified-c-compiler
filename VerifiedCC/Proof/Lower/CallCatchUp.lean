@@ -96,8 +96,8 @@ theorem Own.callHead {h n₀ c₀ r₀ n₀'} (ho : Own X G ρ m h n₀ c₀ r�
          obtain ⟨rfl, -⟩ := he; simp [Cfg.isCall] at hi)
 
 /-- **C catches up on a code-less callee**, to its lowered value. -/
-theorem MCalleeAt.catchUp (hA : AtomR X G L a) {m₀ : C.Mem} {kf n callee n₁} (h : MCallee X G ρ m₀ kf n [] callee n₁)
-    (hg : GR L a kf) (ht : TR Y kf) :
+theorem MCalleeAt.catchUp (hA : AtomR X G L a) {m₀ : C.Mem} {fl : Bool} {kf n callee n₁}
+    (h : MCalleeAt X G ρ m₀ fl kf n [] callee n₁) (hg : GR L a kf) (ht : TRAt Y fl kf) :
     (∃ v fp, RStar L a kf m (.val v fp) m ∧ Cfg.calleeVal instrSem G ρ callee = some v) ∨ Wrongs L a kf m := by
   cases h with
   | val hv _ _ => exact .inl ⟨_, _, .refl, hv⟩
@@ -108,7 +108,7 @@ theorem MCalleeAt.catchUp (hA : AtomR X G L a) {m₀ : C.Mem} {kf n callee n₁}
   | src h =>
     cases h with
     | indirect _ h =>
-      rcases LowR.catchUp hA h rfl (gr_src hg) (tr_src ht) with ⟨v, fp, hs, hv⟩ | hw
+      rcases LowRAt.catchUp hA h rfl (gr_src hg) (tr_src ht) with ⟨v, fp, hs, hv⟩ | hw
       · exact .inl ⟨v, fp, hs, hv.1⟩
       · exact .inr hw
     | @direct _ fn f _ ln hd hl =>
@@ -129,14 +129,15 @@ theorem MCalleeAt.catchUp (hA : AtomR X G L a) {m₀ : C.Mem} {kf n callee n₁}
 /-- **C catches up on code-less arguments**, left to right, to their
 lowered values; they then match as values. -/
 theorem MArgsAt.catchUp (hA : AtomR X G L a) {m₀ : C.Mem} :
-    ∀ {ks n code vs n'}, MArgs X G ρ m₀ ks n code vs n' → code = [] → (∀ k ∈ ks, GR L a k) → (∀ k ∈ ks, TR Y k) →
+    ∀ {fl ks n code vs n'}, MArgsAt X G ρ m₀ fl ks n code vs n' → code = [] → (∀ k ∈ ks, GR L a k) →
+      (∀ k ∈ ks, TRAt Y fl k) →
       ∀ (nd : ExprNode) (ty : QualType) (pre : List C.RExpr),
       Wrongs L a (.op nd ty (pre ++ ks)) m ∨
         ∃ ks' ws fps, RStar L a (.op nd ty (pre ++ ks)) m (.op nd ty (pre ++ ks')) m ∧
           C.valsOf ks' = some (ws, fps) ∧ Pw (fun (v : AExpr) w => ValR G ρ w (some v)) vs ws ∧
-          ∀ ρ' m', AgreeBelow n' ρ ρ' → MArgs X G ρ' m' ks' n [] vs n'
-  | _, _, _, _, _, .nil, _, _, _, _, _, _ => .inr ⟨[], [], [], .refl, rfl, .nil, fun _ _ _ => .nil⟩
-  | _, _, _, _, _, .cons (k := k) (ks := ks) h hs _, hc, hg, ht, nd, ty, pre => by
+          ∀ ρ' m', AgreeBelow n' ρ ρ' → MArgsAt X G ρ' m' fl ks' n [] vs n'
+  | _, _, _, _, _, _, .nil, _, _, _, _, _, _ => .inr ⟨[], [], [], .refl, rfl, .nil, fun _ _ _ => .nil⟩
+  | _, _, _, _, _, _, .cons (k := k) (ks := ks) h hs _, hc, hg, ht, nd, ty, pre => by
     obtain ⟨h1, h2⟩ := nil_of_append_nil hc
     subst h1
     obtain ⟨hn, -, hrb⟩ := MRAt.bounds h
