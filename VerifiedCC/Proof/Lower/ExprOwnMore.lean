@@ -141,6 +141,7 @@ theorem toBool_wrongs {cf fe : Bool} {e ty} {w : C.Val} {fp} (hn : C.NodeInSlice
     | fltToFlt hk => rcases hk with h | h | h | h <;> cases h
     | wideToFlt hk => rcases hk with h | h | h <;> cases h
     | fltToWide hk => rcases hk with h | h <;> cases h
+  | convEnumFlt hk => rcases hk with h | h | h <;> cases h
 
 /-- **A conversion to `_Bool` at its `set`**, the truth value ready:
 the lowered `(v != 0)`, narrowed to the byte, is C's 0 or 1 (C17

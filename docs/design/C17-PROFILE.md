@@ -464,18 +464,34 @@ does. Decision 52's subobject provenance makes them exact (section 8).
   undefined. With a block and an offset only, a pointer one past a
   writable subobject and a pointer to a `const` one after it are the same
   pointer (`memcpy(s.a + 1, src, 0)` for `struct S { int a[1]; const int
-  b; } s;`), so the interim check accepts the copy when either reading
-  allows it: the byte at the offset is writable, or the byte before it
-  is (the pointer may be one past a writable subobject). That is more
+  b; } s;`), and a pointer to an enclosing object (`memcpy(&s, src, 0)`
+  for `struct S { const int tag; int value; } s;`, which modifies
+  nothing) is the same pointer as one to its first member. The interim
+  check therefore rejects a zero-length copy only when every object the
+  pointer may designate is `const`: when the declared type is `const`
+  at every subobject starting at the offset and at every one ending
+  there (`ConstAt` of all of them), so `memcpy((void *)&x, src, 0)` for
+  a `const int x` stays undefined, and the two examples are defined. That is more
   defined than C17 for a pointer to `b` itself, named under the
   convention; decision 52's designated subobject makes it exact.
-  `Step.initAgg`'s prefill changes with this: it zeroes only the bytes
+  `Step.initAgg`'s prefill changes with this: it zeroes only the bits
   no step of the initialiser covers (its padding, a union's bytes beyond
-  its initialised member: `stepsCover`, as `Red.litStartAgg` already
-  does), not the members' bytes, so it makes no silent write to a
+  its initialised member, and the bits of a byte that bit-field steps
+  leave unwritten), by a coverage mask per bit, not `stepsCover`, which
+  counts a bit-field's byte only when the field fills it (a
+  `struct S { unsigned a:1; unsigned b:1; }` would lose `a`'s old bit);
+  `Red.litStartAgg` takes the same mask and stops making a partly
+  covered indeterminate byte determinate before the field's write. It
+  writes not the members' bits, so it makes no silent write to a
   volatile member (on a backward jump, `volatile struct S v = { again ?
   v.x + 1 : 41 };` reads the old 41, not a silent zero) and an
   initialiser reading its own object reads what its own steps left.
+  The compiled side follows in the same PR: `C.initPre` and the
+  lowering's `Lower.initPreL`, which emit `.zero #[]` over the whole
+  object today, emit the zero steps of the uncovered bits only, and
+  `SimStmtMain`'s matching of that loop to the source prefill is redone
+  for them; otherwise the lowered code would write zeros the source no
+  longer writes, breaking the equal-memory simulation.
   `Initialise`/`InitAgg` still ask nothing (6.7.9: initialisation is not
   modification). `objKind`, `localKind` and `constObj` go: the block's
   type says it. **const-members**: `struct { const int k; int x; } s;
@@ -525,10 +541,16 @@ does. Decision 52's subobject provenance makes them exact (section 8).
   bytes and `VolatileAt` is false there. `VolatileAt`, every leaf, is for
   the accesses whose subobject is not known (an lvalue of another type,
   a byte copy), and
-  an aggregate access through a non-volatile lvalue to bytes that are
-  `VolatileAt` (`*(struct S *)&v = w` for `volatile struct S v;`) is
-  undefined (6.7.3p6) by the typed-block check in `Red.assignAgg` and
-  the aggregate loads, which today check only the lvalue's type and so
+  an aggregate access through a non-volatile lvalue to an object
+  defined volatile (`*(struct S *)&v = w` for `volatile struct S v;`) is
+  undefined (6.7.3p6): the check is on the designated object's
+  qualifiers, the qualifiers its path inherits from the declared type,
+  not on `VolatileAt` of the bytes, since `a = b` for `struct S {
+  volatile int x; } a, b;` strips no qualifier and is a copy of
+  aggregates with a volatile part (modelled, as today, by
+  `agg_vol_store_pending`'s rules or left out, as PLAN.md asks spurious
+  undefined behaviour to be accounted for, not made). The check is in
+  `Red.assignAgg` and the aggregate loads, which today check only the lvalue's type and so
   step as an ordinary copy (named in C-SEMANTICS, *Volatile accesses*,
   under the convention); an access through a volatile-qualified
   aggregate lvalue is the volatile aggregate access above. The order of those
@@ -572,7 +594,12 @@ does. Decision 52's subobject provenance makes them exact (section 8).
   at its offset of its size, the access matching if one of them allows
   it: more defined than C17 where only one is the designated object,
   named under the convention, until decision 52's designated subobject
-  makes it exact (PLAN.md's rule on spurious undefined behaviour is why
+  makes it exact. This deliberately allows the ambiguous case below
+  when the access comes through a pointer of lost designation: a
+  `struct T { int x; }` load at a stored `struct S { int x; }` of the
+  same size matches the `S.x` witness, since `T` contains an `int`;
+  only with the designation known (a declared `S` accessed through its
+  own name, or after decision 52) is it rejected (PLAN.md's rule on spurious undefined behaviour is why
   the interim errs this way).
   The access matches when 6.5p7 allows `T` for that object's type
   (compatible, its signed or unsigned variant, a character type, or an
@@ -666,7 +693,13 @@ scope entry, and the bit-field rules' undetermined bits. Loads keep
 determinacy: `Decode.indet` and `intAByte` return the bytes as they are,
 `ABit`s included, so a value read from a partly determinate byte (a
 structure whose bit-field was written, read whole or as a byte) is a
-`Val.mixed` of those bytes. Storing a value (`encode`: an assignment,
+`Val.mixed` of those bytes. A partial write (a bit-field store into a
+byte holding a pointer fragment, in a union) keeps the untouched bits of
+the fragment: the byte becomes a `bits` byte whose untouched bits are
+the fragment's bits under its block's placement (placing a live block
+as the comparison does, a dead block's kept or chosen address), so a
+later representation comparison sees the same untouched bits as before
+the write. Storing a value (`encode`: an assignment,
 an initialisation, a structure assignment's `Val.agg`) keeps its known
 bits and its mask but gives its unknown bits fresh identities, as any
 value store does; a representation copy (`memcpy`, `memmove`,
@@ -816,7 +849,11 @@ After PR 4, with typed blocks and `ByteSame`:
   helper's specified effect on memory and registers (both ABIs), an
   assumption about libatomic recorded with the target's (docs/PROFILE.md).
   Whether that fits PLAN.md's rule that external calls are matched by
-  their events is Q6, below.
+  their events was Q6: ruled (a), coordinator, 2026-12-17. The calls
+  are a private, silent target transition, not PLAN.md external calls,
+  and the correctness of the libatomic implementation is a trust
+  assumption, which PR 5 adds to docs/TRUST.md's list (as for CFI,
+  63:a).
 - The source layout and the redex coverage change with the rules, apart
   from the compiler's intake: `objSize` and `objAlign` of an
   `.atomic _ size align` type take the frontend's size and alignment
@@ -827,11 +864,18 @@ After PR 4, with typed blocks and `ByteSame`:
   `atomicScalarOk` stays the compiler intake's restriction.
 - A member access of an atomic structure or union is undefined
   (6.5.2.3p5), judged by the object, not only the lvalue's type: a
-  `RedUB` rule on `Red.member` when the lvalue's type is atomic or the
-  typed block has an atomic aggregate at the base's offset
-  (`AtomicAt` of the aggregate's bytes), so `((struct S *)&a)->x` for
-  `_Atomic(struct S) a` is undefined too, whatever the profile's
-  `aliasing`. A character access to the representation is not a member
+  `RedUB` rule on `Red.member` and on the bit-field designator path
+  (`BFAt` and the bit-field redex rules, which `((struct S *)&a)->x`
+  takes when `x` is a bit-field). It fires when the lvalue's type is
+  atomic, or when the base's designation is known (a declared object's
+  path) and designates an atomic aggregate, so `((struct S *)&a)->x` for
+  `_Atomic(struct S) a` is undefined whatever the profile's `aliasing`,
+  and in `union U { _Atomic(struct S) a; struct S s; } u`,
+  `((struct S *)&u.a)->x` is undefined and `u.s.x` is not. For a
+  pointer whose designation is lost, the interim rule fires only when
+  every subobject at the base's offset is an atomic aggregate (more
+  defined where only some are, named under the convention, until
+  decision 52). A character access to the representation is not a member
   access and stays defined.
 - `AggsLaidOut` checks the non-atomic type (`t.nonAtomic = .composite c →
   LaidOut …`), closing #165 round 20's `retOutUB` gap; that needs the
@@ -921,7 +965,7 @@ constructor, literal types kept faithful (section 4.2); Q3 (b), the
   but a field that is never right until then).
 - **Q4. Profile granularity.** Per unit (recommended, as GCC's flags are)
   or one per link.
-- **Q6 (open, for PR 5; Kim's, as PLAN.md is).** Are calls to
+- **Q6 (ruled (a), coordinator, 2026-12-17; concurrency rulings are the coordinator's).** Are calls to
   libatomic's entry points that the compiler emits for non-lock-free
   atomics "external calls" in PLAN.md's sense (matched by `extCall`
   events)? (a) No: they are the implementation of source atomic

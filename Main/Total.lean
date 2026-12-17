@@ -13,9 +13,10 @@ import VerifiedCC.Proof.Asm.CheckSpec
 
 `total_of_passes` (`Main/Compose.lean`) with every premise discharged:
 the lowering's totality (`Proof.Lower.total`, from the first slice,
-`Bounds`, `Names` and `Typed`), linearisation's and selection's
-(`Linearise.ok`, `Select.ok_of_cfgOk`), the checks after linearisation
-(`lin_checks_of_slice`), and emission's (`Emit.total'`, from the asm
+`Bounds`, `Names` and `Typed`), the middle end's and selection's
+(`middle_ok`: `Linearise.ok` and `Ssa.ssa_ok`; `Select.ok_of_cfgOk`), the
+checks after the middle end (`lin_checks_of_slice`, with
+`Ssa.ssa_shapeExtra` and `Ssa.ssa_progExtra`), and emission's (`Emit.total'`, from the asm
 library's checker's specification `checkSpec`, `NamesOk'` of the
 selected unit, `namesOk'_of`, and emission's checks, `unitChecks_of_lower`
 with `Placeable.emitUnit_placeable`, both kept by register allocation
@@ -36,7 +37,7 @@ theorem total_intake : TotalIntakeStatement compileObj :=
       X64.unitChecks m (X64.emitUnit o (X64.prepare m) X64.place).sections = true)
     (fun _ h => Proof.Lower.total h.1.1 h.2.1 h.2.2 h.1.2.1 h.1.2.2)
     (fun _ h => ⟨h.1.2.1, h.1.2.2⟩)
-    (fun _ h => Linearise.ok h)
+    (fun _ h => middle_ok h)
     (lin_checks_of_slice fun _ h => h.1.1)
     (fun _ h hx => X64.Select.Select.ok_of_cfgOk h hx)
     (fun _ _ _ ho _ hq => ⟨namesOk'_of hq ho, unitChecks_of_lower hq (Placeable.emitUnit_placeable' _ _ _)⟩)

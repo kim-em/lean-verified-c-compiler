@@ -8,6 +8,7 @@ import VerifiedCCSpec.C.Subobject
 import VerifiedCCSpec.C.Varargs
 import VerifiedCCSpec.C.FltCompound
 import VerifiedCCSpec.C.BitField
+import VerifiedCCSpec.C.EnumFloat
 
 /-!
 # Expressions
@@ -1633,6 +1634,21 @@ has a volatile member. -/
   | castAgg {e cst fe ty bs fp m c g} : e.ty.ty = .composite c → ty.ty = .composite c →
       TmpFp (X.L.comps X.act.unit) (.composite c) g →
       Red X (.op (.conv .cast e cst fe) ty [.val (.agg bs) fp]) m (.val (.agg bs) (fp ++ g)) m
+  -- Enumerated types and the floating types (docs/C-SEMANTICS.md,
+  -- *Enumerated types and the floating types*).
+  /-- A conversion between an enumerated type and a floating type (C17
+  6.3.1.4; an enumerated type is an integer type, 6.2.5p17): the
+  conversion between the enumerated type's compatible
+  integer type (6.7.2.2p4, `enumCompat`) and the floating type, by
+  `Conv` (`intToFlt`, `fltToInt`, `wideToFlt`, `fltToWide`): from the
+  enumerated type rounded to nearest, ties to even, as GCC; to it
+  truncated toward zero, undefined when the truncated value is not in the
+  compatible type's range, and for a NaN or an infinity (no result;
+  `RedUB.enumFlt`). `float f = e;`, `(double)e`, `enum E e = 2.9;`,
+  `(enum E)d`. The kinds are those of `Conv`'s floating rules. -/
+  | convEnumFlt {k e cst fe ty v fp m m' v' s d} : (k = .usualArith ∨ k = .assign ∨ k = .cast) →
+      enumFltConvTys (X.L.enums X.act.unit) e.ty.ty ty.ty = some (s, d) → Conv X.L.target m k s d v m' v' →
+      Red X (.op (.conv k e cst fe) ty [.val v fp]) m (.val v' fp) m'
 
 /-- A bit-field access with its operands evaluated, of a non-volatile
 bit-field of an integer type (`Red.bfLoad`, `bfAssign`, `bfCompound`,
@@ -1792,6 +1808,20 @@ inductive RedUB (X : Ctx) : RExpr → Mem → Prop
       memberOf (X.L.comps X.act.unit) c i = some mb → mb.bitField = some bf → mb.type.ty = .int k →
       (¬ ∃ b o, BFAt (X.L.comps X.act.unit) m₁ c i p bf b o) →
       RedUB X (.op (.bitField x c i) bty [.loc p fp]) m
+  -- Enumerated types and the floating types (docs/C-SEMANTICS.md,
+  -- *Enumerated types and the floating types*).
+  /-- A conversion between an enumerated type and a floating type
+  (`Red.convEnumFlt`) whose conversion on the compatible integer type is
+  of the slice (`ConvInSlice`, on the types `enumFltConvTys` gives) and
+  has no step is undefined: `(enum E)-1.0` for an `enum E` compatible
+  with `unsigned int`, `(enum E)NAN` (C17 6.3.1.4p1). Other kinds and
+  types, as `_Bool`'s (a C23 `enum E : bool`, whose conversion from a
+  floating type is `toBool`'s), are outside the slice: stuck. The kinds
+  are `Red.convEnumFlt`'s. -/
+  | enumFlt {k e cst fe ty v fp m s d} : (k = .usualArith ∨ k = .assign ∨ k = .cast) →
+      enumFltConvTys (X.L.enums X.act.unit) e.ty.ty ty.ty = some (s, d) →
+      ConvInSlice X.L.target k s d → (¬ ∃ r' m', Red X (.op (.conv k e cst fe) ty [.val v fp]) m r' m') →
+      RedUB X (.op (.conv k e cst fe) ty [.val v fp]) m
   -- Compound literals (docs/C-SEMANTICS.md, *Compound literals*).
   /-- The held value of a compound literal's first pending step, a store,
   that cannot be stored into its subobject (`Red.litStore`: the missing
