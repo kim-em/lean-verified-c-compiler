@@ -124,7 +124,9 @@ rows for the SDM sections and the GCC manual section to
 - **Objects that are not lock-free**: the frontend calls `libatomic`'s
   generic entry points (`__atomic_load` and the rest). These are
   external calls. Their contracts perform one indivisible operation on
-  the whole object (2.6), of any size.
+  the whole object (2.6), for the types 1.2.13 accepts: 1, 2, 4, 8 or
+  16 bytes and naturally aligned (the exact-width path), or over 16
+  bytes (the lock path).
 - **Mutexes, condition variables, thread creation and join, and
   allocation**: external calls whose contracts carry the
   synchronisation the standard specifies (7.26.4.3p2, 7.26.5.1p2,
@@ -4968,17 +4970,39 @@ statements are stated the same way, over thread-tagged events:
 - `Tso.lts` is labelled by `TId × X64Event`;
 - C2e's `threadEnd` and the other thread-level `Event` additions get
   their `X64Event` counterparts, which `AbiMatch` relates by identity;
-- the relation is the **thread-aware lift** `Abi.TEvMatch X (t, x) cs`.
-  It holds when every event of `cs` is tagged `t` and
-  `Abi.EvMatch X x (cs.map Prod.snd)` holds. That is, one machine event
-  of thread `t` matches the C events of the same thread, as in the
-  sequential relation.
+- the relation is the **thread-aware lift** `Abi.TEvMatch X live (t, x)
+  cs`. It holds when every event of `cs` is tagged `t` and
+  `Abi.EvMatch (X.withVols live) x (cs.map Prod.snd)` holds. That is,
+  one machine event of thread `t` matches the C events of the same
+  thread, as in the sequential relation;
+- **`live` is the set of volatile ranges of every TLS instance live at
+  that point of the machine trace**, not only the acting thread's.
+  The machine's `spawn` event carries the new thread's `fsBase`, a
+  machine fact that `AbiMatch`'s identity case ignores, and
+  `threadEnd` ends the instance. `live` is computed from the trace
+  prefix, from those events, the initial thread's area
+  (`Tso.MainTls`) and the TLS template's volatile offsets. So an access
+  by one thread to another thread's volatile TLS through a pointer is
+  matched against that instance's ranges, and it cannot be erased as an
+  ordinary access. That is the post-switch form of the live-TLS check
+  that `Open.NoVolTouch` gives today. Because `live` depends on the
+  prefix, C6 adds prefix-indexed forms of `Chop`, `SameBy` and
+  `HasPrefixBy`, which are trusted text for Kim's review;
+- **C2's `xchg` case carries over**: `Abi.AccsMatch` gains the case in
+  which one locked instruction reads and then writes the same volatile
+  span, as the `xchg` of a `seq_cst` store to a `volatile _Atomic`
+  object does. That case matches exactly one C volatile write event and
+  no read, as 5.2 requires. C2's volatile-store regression runs
+  against the post-switch matcher too.
 
 `ConcRefinesAt` becomes `RefinesBy (Abi.TEvMatch …)`. `ConcNoStuckAt`
 uses `ImprovesBy`. In `ConcSafeAt`, `bt = bs` becomes
-`SameBy (Abi.TEvMatch …) bt bs`, and the fault case becomes
-`Chop (Abi.TEvMatch …) tt tr ∧ bs.HasPrefix tr`, as in ABI-MATCH's
-sequential statements. The lift adds no ABI rule of its own, since
+`SameBy (Abi.TEvMatch …) bt bs`. The environment-failure case becomes
+`bs = .envBad tr ∧ bt.HasPrefixBy (Abi.TEvMatch …) tr`, which also
+covers a contract failure that falls inside a block matched by one
+machine event. The fault case becomes
+`Chop (Abi.TEvMatch …) tt tr ∧ bs.HasPrefix tr`. All three follow
+ABI-MATCH's sequential statements. The lift adds no ABI rule of its own, since
 each thread's events cross the boundary as in the sequential machine.
 It is trusted text, so it goes into C6's Correctness diff for Kim's
 review. The sketches above are written in the pre-switch form, and C6
@@ -5504,7 +5528,7 @@ base. Arrows show what each depends on.
 | **C3** | the access journal in `Mem` for ordinary accesses (4.1), including the direct byte accesses of `Red.memcpy`, with the check that no use of block contents escapes it | yes | atomics, coordinator's approval |
 | **C4a** | first, the TLS map in `Act` and `Red.globalVar` through `resolveIn` (4.3); then `C/Conc/`: threads, `spawn`, `threadEnd`, per-thread TLS, clocks, race detection with origins and the acquire-joined checking clock, histories, all load/store/RMW rules (3.2–3.5), the journal subtraction for atomic steps (4.1); `docs/C-SEMANTICS.md` section | yes | C2e, C3, tls |
 | **C4b** | fences and `seq_cst` (3.5–3.6) | yes | C4a |
-| **C4c** | the environment's atomic operations (any width for `libatomic`) and races (2.6); the channels (2.2); the thread-aware `C.Conc.EnvSpec` and its lift (2.5); example contracts, each with its accesses' origins, for `thrd_create` (completion before start) and `thrd_join`, mutexes, `cnd_wait`, `call_once`, `malloc`/`free`/`realloc`, `thrd_exit` with its three phases (2.1), `__errno_location` (`tlsShare`), and `libatomic` on the exact-width and lock paths (1.2.13) with the lock-free query; the `volatile` subobject range metadata on `Mem.Block` (6.2), accepted by the coordinator on the same terms as the access journal: it is additive, no sequential `Step` rule reads it, and contracts cannot observe it except through the helper-call check and the concurrent machine's inline atomic step (R11, 4.2; **interim**, until kim-em/lean-c-frontend#177 makes the inline `atomic_flag` lowering use the qualified parameter type, when that use goes away); C4c also adds the resulting spurious-UB entry (1.4) to `docs/C-SEMANTICS.md`, *Known imprecisions* | yes | C4a, C4b (the `scF` check of a failed compare-exchange's read, 2.6, and the out-of-line fence's `afence`, 6.2) |
+| **C4c** | the environment's atomic operations (the widths 1.2.13 accepts for `libatomic`: exact-width and over 16 bytes) and races (2.6); the channels (2.2); the thread-aware `C.Conc.EnvSpec` and its lift (2.5); example contracts, each with its accesses' origins, for `thrd_create` (completion before start) and `thrd_join`, mutexes, `cnd_wait`, `call_once`, `malloc`/`free`/`realloc`, `thrd_exit` with its three phases (2.1), `__errno_location` (`tlsShare`), and `libatomic` on the exact-width and lock paths (1.2.13) with the lock-free query; the `volatile` subobject range metadata on `Mem.Block` (6.2), accepted by the coordinator on the same terms as the access journal: it is additive, no sequential `Step` rule reads it, and contracts cannot observe it except through the helper-call check and the concurrent machine's inline atomic step (R11, 4.2; **interim**, until kim-em/lean-c-frontend#177 makes the inline `atomic_flag` lowering use the qualified parameter type, when that use goes away); C4c also adds the resulting spurious-UB entry (1.4) to `docs/C-SEMANTICS.md`, *Known imprecisions* | yes | C4a, C4b (the `scF` check of a failed compare-exchange's read, 2.6, and the out-of-line fence's `afence`, 6.2) |
 | **C4d** | litmus tests and the decision procedure; frontend-generated tests for `atomic_init` (D13) and runtime-order helpers (R11) | no | C4b, C4c, the frontend request of section 11 for R11 (and R10 under D13 (b)) |
 | **C4e** | the axiomatic transcription and the soundness theorem: first for the channel-free core, then with the channel and `spawn` witnesses (3.1) | no | C4b; C4c for the witnessed part |
 | **C5** | `Target/X64/Tso.lean` (5.2–5.4), per-thread stacks and static TLS areas and the `spawn` checks (2.4); environment operation lists with in-step drains, deallocation and the overlay's domain (5.2, 5.5); volatile events through the checked correspondence (5.2); `docs/TARGET-SEMANTICS.md` section; the footprint lemma for the emitted instructions | yes | C1, C2e (parallel with C4); C2 for the volatile part, which reuses its checked `xchg` write-event case |
