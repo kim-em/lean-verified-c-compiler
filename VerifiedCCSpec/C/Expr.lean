@@ -64,7 +64,9 @@ def qualOnlyPtrConv (src dst : QualType) : Bool :=
 
 /-- The pointer a chain of pointer conversions starts from: `pointerToPointer`
 conversions and identity casts (`.cast` of a pointer to its own type)
-removed, so `&u` for `(union U *)(void *)&u`. Each conversion keeps the
+removed, and comma expressions taken to their right operand, whose value
+they are (C17 6.5.17p2), so `&u` for `(union U *)(void *)&u` and for
+`(union U *)(0, (void *)&u)`. Each conversion keeps the
 pointer's value (`Conv.ptrToPtr`, `Conv.castPtr`), and a pointer converted
 to another type and back compares equal to the original (C17 6.3.2.3p1,
 p7), so the object such a chain points to is the one its start points to,
@@ -78,6 +80,7 @@ after the C17-profile redesign). -/
 def ptrConvBase : Ast.Expr → Ast.Expr
   | .mk (.conv .pointerToPointer x _ _) .. => ptrConvBase x
   | .mk (.conv .cast x _ _) .. => ptrConvBase x
+  | .mk (.comma _ r) .. => ptrConvBase r
   | e => e
 
 mutual
@@ -104,14 +107,15 @@ def ptrCast : Ast.Expr → Bool
   | _ => false
 
 /-- `ptrCast (ptrConvBase q)`, structurally: the pointer conversions and
-identity casts of the chain are passed through without a check of their
-own, the start's checked against the chain's last type by `ptrCast`. -/
+identity casts of the chain, and its comma expressions' left operands, are
+passed through without a check of their own, the start's checked against
+the chain's last type by `ptrCast`. -/
 def ptrCastBase : Ast.Expr → Bool
   | .mk (.conv .pointerToPointer x' _ _) .. => ptrCastBase x'
   | .mk (.conv .cast x' _ _) .. => ptrCastBase x'
   | .mk (.conv .intToPointer _ _ _) .. => true  -- as in `ptrCast`
   | .mk (.cond _ t' e') .. => ptrCast t' || ptrCast e'
-  | .mk (.comma _ r') .. => ptrCast r'
+  | .mk (.comma _ r') .. => ptrCastBase r'
   | .mk (.ptrAdd q' _ _ _) .. => ptrCast q'
   | .mk (.assign _ r') .. => ptrCast r'
   | .mk (.addrOf a') .. => memberBaseCast a'
@@ -177,7 +181,7 @@ def elemReprBase : Ast.Expr → Bool
   | .mk (.conv .cast x' _ _) .. => elemReprBase x'
   | .mk (.addrOf a') .. => lvRepr a'
   | .mk (.cond _ t' e') .. => elemRepr t' || elemRepr e'
-  | .mk (.comma _ r') .. => elemRepr r'
+  | .mk (.comma _ r') .. => elemReprBase r'
   | .mk (.conv .arrayDecay a' _ _) .. => lvRepr a'
   | .mk (.ptrAdd q' (.mk (.intConst 0) ..) _ _) .. => elemRepr q'
   | .mk (.ptrAdd q' _ _ _) .. => arrRepr q'
@@ -206,7 +210,7 @@ def arrReprBase : Ast.Expr → Bool
   | .mk (.ptrAdd q' _ _ _) .. => arrRepr q'
   | .mk (.addrOf (.mk (.deref q' _) ..)) .. => arrRepr q'
   | .mk (.cond _ t' e') .. => arrRepr t' || arrRepr e'
-  | .mk (.comma _ r') .. => arrRepr r'
+  | .mk (.comma _ r') .. => arrReprBase r'
   | _ => true
 end
 
@@ -401,6 +405,12 @@ def kidsOf : ExprNode → Option (List Ast.Expr)
   -- A bit-field member: its operand, the structure or union designator
   -- (`Red.bfLoad` and the other bit-field rules consume the node).
   | .bitField e _ _ => some [e]
+  -- Atomics (`AtomicStep`, `VerifiedCCSpec/C/Atomic.lean`): the object,
+  -- then the value operands, unsequenced; a fence has none.
+  | .atomicLoad obj _ => some [obj]
+  | .atomicStore obj v _ | .atomicExchange obj v _ | .atomicRMW _ obj v _ _ => some [obj, v]
+  | .atomicCompareExchange obj ex d _ _ _ => some [obj, ex, d]
+  | .atomicFence _ | .atomicSignalFence _ => some []
   | _ => none
 
 /-- `Plug e r r' e'`: `r` is a subexpression of `e` that may be evaluated

@@ -561,7 +561,11 @@ conv-align follow-up), and `nullToPointer` gives the null pointer for
   argument passing, return, the composite type of `?:` and of a
   comparison) or cast (lean-c-frontend `docs/AST.md`, *Conversions*: a
   cast between different pointer types is `pointerToPointer` with
-  `fromCast`). So `struct node *n = malloc(sizeof *n);`, `free(n)`,
+  `fromCast`). This is the slice's rule on the frontend's elaborated
+node: an implicit conversion still has to satisfy C's constraints, which
+the frontend checks first (returning an `int *` from a `long *` function
+without a cast violates C17 6.5.16.1p1 and is refused there; the cast is
+admitted). So `struct node *n = malloc(sizeof *n);`, `free(n)`,
   `(int *)v` and `(unsigned char *)&x` are in. A cast of a pointer to its
   own type, the frontend's identity `cast`, stays refused
   (`tests/intake/reject/ptrcast.c`), as do `pointerToInt` and
@@ -569,7 +573,10 @@ conv-align follow-up), and `nullToPointer` gives the null pointer for
 * `Slice.checkNoVoidArith`: `p + i`, `p - i`, `++p`, `p += i` on a
   `void *` are refused (`slice.expr`, `tests/intake/reject/voidptr.c`):
   C17 6.5.6p2 asks a pointer to a complete object type; GCC's arithmetic
-  on `void *` is an extension. `*p` of a `void *` has type `void`, no
+  on `void *` is an extension. The check sees the elaborated program, so
+  arithmetic in an unevaluated operand the frontend folds away is not
+  seen: `sizeof(p + 1)` is accepted, with GCC's value 8 (the size of a
+  `void *`). It is a constant, and no arithmetic is evaluated. `*p` of a `void *` has type `void`, no
   object type of the slice (`slice.type`), and so is refused also as the
   operand of `&`: `&*p`, which C17 6.5.3.2p3 makes `p` with neither
   operator evaluated, is outside the slice (write `p`).
