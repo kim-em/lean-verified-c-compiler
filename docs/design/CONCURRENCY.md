@@ -4864,8 +4864,9 @@ execution only under these hypotheses, each stated in 3.1:
   contract** at all: those channels are outside the corollary
   categorically (3.1), not tested for redundancy;
 - it has **no `spawn` by a foreign component's or a top-level contract** (3.1), whatever it relies on: this exclusion is separate from the edge rule above, since C17's thread-creation witness is `thrd_create`'s (7.26.5.1p2). Tests: deferred to PR C6;
-- no read in it takes an automatic atomic's implicit indeterminate
-  entry (1.2.12, 3.1);
+- no read in it takes an implicit initial entry that no C17 side
+  effect supplies (an automatic atomic's, or untouched `malloc`,
+  `aligned_alloc` or `realloc` bytes; 1.2.12, 3.1);
 - it makes no access to a zero-size allocation's result (1.2.19), and
   no compare-exchange in it compares padding or other undefined bytes,
   whether it succeeds or fails and whatever bits the padding holds
