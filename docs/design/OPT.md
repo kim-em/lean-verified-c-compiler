@@ -61,7 +61,7 @@ PR named in section 8. Lean names are provisional until that PR.
    │     each Cfg → Cfg, proved on Cfg.lts:
    │     constant folding, slot promotion, SCCP, DCE, GVN, LICM, inlining, …
    │  checkLinearised (ShapeExtra, progExtra)       unchanged, after the last pass
-   │  (memory bridge, on the passes' output)
+   │  (memory bridge: a proof step between the two semantics, no code)
    ▼
  Cfg.Unit, flat memory
    │  select (baseline rules; optional rules at every level but O0)
@@ -264,7 +264,7 @@ structure Opt.Pass where
   pre    : ∀ g, Opt.Pre g → Opt.Pre (unit g)
   /-- Emission's checks read only references the input already had. -/
   refs   : ∀ g, Opt.Refs (unit g) ⊆ Opt.Refs g
-  /-- The checked link still sees every foreign reference. -/
+  /-- The foreign references present in the input IR are kept. -/
   imports : ∀ g, Opt.Foreign g ⊆ Opt.Foreign (unit g)
   /-- Whether `correct` may assume SSA of the non-floating temporaries. -/
   needsSsa : Bool
@@ -303,20 +303,16 @@ statements.
 
 **Emission's facts.** Totality needs more than `Pre`: emission checks
 each direct call of a function the unit does not define against its
-declaration (`Emit.callDeclared`), every call's arguments
-(`Emit.callArgsOk`), and the names (`NamesOk`), on the bodies. `Opt.Refs g` is the set of
-references a unit's bodies make: every call, direct or indirect, with
-its signature (argument count and types, which `Emit.callArgsOk` bounds)
-and the presence and width of its result destination, and each symbol
-and slot named. The result matters because selection takes the machine
-call's result from the destination and, for a direct call of a function
-defined outside the unit, `Emit.callDeclared` compares it with the
-declaration: a pass that dropped an unused result of such a call would
-make emission reject the unit. `Opt.Refs` keeps the conservative rule
-for every call: a dead result is kept. Inclusion constrains reference
-keys, not call sites: a pass cannot introduce a call reference (callee
-or indirect signature, with its result destination) that its input did
-not have; a second call with an existing key is the refinement's to
+declaration's widths (`Emit.callDeclared`), every call's argument count
+against the registers (`Emit.callArgsOk`; type agreement is
+`Instr.sigOk`'s), and the names (`NamesOk`), on the bodies. `Opt.Refs g`
+is the set of references a unit's bodies make: every call, direct or
+indirect, with its ABI signature, and each symbol and slot named.
+Selection takes the call's result width from the signature
+(`sig.ret`), not from the destination, so a pass may drop a dead
+result destination. Inclusion constrains reference keys, not call
+sites: a pass cannot introduce a call reference (callee or indirect
+signature) that its input did not have; a second call with an existing key is the refinement's to
 justify. A pass's output refers to
 nothing its input did not (`refs`), so every reference-dependent fact
 that emission's totality takes of the selected unit carries over through
@@ -342,9 +338,10 @@ symbol no object of the link uses, so a pass that deleted the link's last
 call to a shared-library function (SCCP removing `if (0) putchar(65)`) could
 turn an accepted link into a `foreignMissing` failure. So every pass
 keeps at least one reference to every foreign symbol its input refers to
-(`imports`, over `Opt.Foreign g`: every symbol the bodies reference
-that the unit does not define, a per-unit, conservative superset of
-what `CUnit.foreignOf` selects at link time), one witness per symbol. It is checked on the whole candidate output, not removal by
+(`imports`, over `Opt.Foreign g`: every symbol the input IR's bodies
+reference that the unit does not define, decided per unit), one witness
+per symbol. (A reference the lowering already discarded, after a
+`return`, is outside it.) It is checked on the whole candidate output, not removal by
 removal (two deletions that are each harmless can together erase the
 last use), and since `run` decides function by function, the decisions
 must compose: `prep g` computes once from the input unit `g` a witness
@@ -430,6 +427,11 @@ the tag's, and docs/TRUST.md says so. So is the association of each
 unit's outcome report with the assembly written for that unit: the
 equations tie the counts to the returned `X64.Obj`, not to the driver's
 report output, and docs/TRUST.md lists it next to writing the assembly.
+PR 1's docs/TRUST.md update also says which parts of recording and
+replaying the level are proved (the equations, for the level they
+receive) and which the driver is trusted for (the level the record
+writer stores, the replay reader reads, and the explicit-source checker
+associates with each source).
 PR 1 adds a driver test that distinguishes the levels (section 3.3).
 
 **Separate links replay the level.** The driver checks a separate link
@@ -791,7 +793,7 @@ against its proof cost, subject to its dependencies:
    passes after it become worthwhile only once locals are temporaries.
 6. **M4 and M5** are cheap and work on real variables after M3.
 7. **B4 and B5** are back-end items scheduled by benefit; B5 changes
-   every sequence, so it follows B2.
+   the common emission sequences, so it follows B2.
 8. **M6, M7 and B6** are medium on both counts.
 9. **M8** is medium cost with a small benefit after M3, and **M9 and
    B7** are high cost with smaller or later benefit.
@@ -903,8 +905,8 @@ optimisation is measured on:
    bytes, `compileUnit` time and the whole invocation's wall time
    (`wall_ns`) per file, with the base and PR builds of
    `lean-cc` run from
-   one directory on the corpus pinned at `8460710b`, as every milestone-7
-   PR reported (docs/BENCHMARKS.md). The script runs at the driver's
+   one directory on the corpus pinned at `8460710b`, by the convention of
+   milestone 7's recorded comparisons (docs/BENCHMARKS.md). The script runs at the driver's
    default level, `-O0`, so PR 1 gives it a level option and each pass's
    row is measured at `-O1`. The one exception is PR 1's row for
    turning `Rules.opt` off at `-O0` (F3), measured at `-O0`. Each PR adds
@@ -1004,7 +1006,9 @@ recomputed when `sqlite3.c` compiles:
   allocation, rendering and assembly cheaper (live-entry zeroing,
   SSA.md PR 6b, cut `compileUnit` by 20 %), and the net figure is the
   one the target sees.
-* **Each pass** adds at most 5 % net. That its validator take no longer
+* **Each pass** adds at most 5 % net. Both caps compare the summed
+  whole-invocation time of each input set (the corpus, the generated
+  programs), and each set must clear each cap on its own. That its validator take no longer
   than the transformation it checks is a design preference, not a gate,
   since validators are not timed separately.
 * **Complexity**: every checker is one pass over the function and its
@@ -1044,9 +1048,10 @@ removed to pay for it without a measurement.
   and GCC link path), the differential driver, the ABI harness, the
   external-corpus scripts, the build-system and image-check tests
   (including their explicit-source replays, which pass the build's
-  level) and the corpus script. While every non-`O0` level runs the same
-  passes the `-O1` run covers them; once the lists diverge, the gate runs
-  at an enabling level for each distinct shipped pipeline. So the nightly workflow's direct
+  level) and the corpus script. While every non-`O0` level has the same
+  effective pipeline (passes, optional rules and stage modes) the `-O1`
+  run covers it; once they diverge, the gate runs at an enabling level
+  for each distinct shipped pipeline. So the nightly workflow's direct
   invocations are covered as well. They fail
   unless every unit's report has a record for every pass of the level,
   each pass's three counts sum to the number of functions it was
