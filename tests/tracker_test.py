@@ -224,15 +224,11 @@ check("classify: a qualified type is refused for what is not const",
       and gen.classify("slice.type", "'x' in 'f' has type 'const double', outside", rules) == "floats")
 # A refused comparison names its operands' type (Slice.lean, checkExpr):
 # double is floats, double _Complex complex (not floats, which its
-# 'double' would match), __int128 the catch-all. A source-text assertion
-# checks that Slice.lean has the interpolation these messages assume (the
-# intake tests in tests/run.sh pin the emitted wording).
-with open(os.path.join(ROOT, "VerifiedCCSpec", "Frontend", "Slice.lean"), encoding="utf-8") as f:
-    slice_src_ = f.read()
+# 'double' would match), __int128 the catch-all. The intake tests in
+# tests/run.sh pin the emitted wording.
 cmp_ = "a comparison of '{}' values outside the supported integer and pointer comparisons"
 check("classify: a refused comparison goes by its operands' type (floats, complex, the catch-all)",
-      's!"' + cmp_.format("{QualType.show a.ty}") + '"' in slice_src_
-      and gen.classify("slice.expr", cmp_.format("double"), rules) == "floats"
+      gen.classify("slice.expr", cmp_.format("double"), rules) == "floats"
       and gen.classify("slice.expr", cmp_.format("float"), rules) == "floats"
       and gen.classify("slice.expr", cmp_.format("double _Complex"), rules) == "complex"
       and gen.classify("slice.expr", cmp_.format("__int128"), rules) == "aggregates")

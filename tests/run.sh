@@ -2158,12 +2158,13 @@ for f in "$root"/tests/intake/reject/*.c; do
   n=${f#"$root"/tests/}; id=$(sed -n 's/.*expect: \([a-z0-9.-]*\).*/\1/p' "$f")
   [ -n "$id" ] || { fail "intake: $n has no expect: line"; continue; }
   why="outside the slice"; grep -q "expect: $id (frontend)" "$f" && why="rejected by lean-c-frontend"
-  if "$cc" -fsyntax-only "$f" 2>"$out/s1.err"; then fail "intake: rejects $n (it was accepted)"
-  elif grep -F -- "[$id]" "$out/s1.err" | has -F -- "$f:" \
-       && grep -q "lean-cc: .*: $why" "$out/s1.err"; then pass "intake: rejects $n ($id)"
-  else fail "intake: rejects $n: expected [$id] at a position in the file, got: $(head -3 "$out/s1.err")"; fi
-  # Kept for the comparison check below, which reads the same run.
-  case $n in intake/reject/compare-*.c) cp -- "$out/s1.err" "$out/reject-${n##*/}.err";; esac
+  # Each fixture's stderr is kept: the comparison check below reads the
+  # same run.
+  e="$out/reject-${n##*/}.err"; rm -f -- "$e"
+  if "$cc" -fsyntax-only "$f" 2>"$e"; then fail "intake: rejects $n (it was accepted)"; rm -f -- "$e"
+  elif grep -F -- "[$id]" "$e" | has -F -- "$f:" \
+       && grep -q "lean-cc: .*: $why" "$e"; then pass "intake: rejects $n ($id)"
+  else fail "intake: rejects $n: expected [$id] at a position in the file, got: $(head -3 "$e")"; fi
 done
 # A refused comparison names its operand type (Slice.lean, checkExpr), so
 # a floating one is told from an __int128 or complex one: the whole
