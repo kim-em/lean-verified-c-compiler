@@ -1677,11 +1677,26 @@ if plt=$(mktemp -d); then
   got=$("$root/scripts/pipefail-lint.sh" "$plt/forarith2.sh" "$plt/exgrp.sh" "$plt/fdstdin.sh" "$plt/fdhs.sh" < /dev/null 2>&1 | sed -E 's|^[^:]*/([^/:]+:[0-9]+): .*|\1|' | tr '\n' ' ')
   [ "$got" = "forarith2.sh:1 exgrp.sh:1 fdstdin.sh:1 fdhs.sh:1 " ] && pass "#104: the lint follows for((, a trailing group exemption, and takes 0<&3 as the pipe" \
     || fail "#104: the lint reports '$got' for forarith2.sh, exgrp.sh, fdstdin.sh and fdhs.sh"
-  for hd in ':<( : )' '"${x:-"a b"}"' '${END}' "\$'EOF'" '"E\qF"' "''"; do
-    printf 'cat <<%s\nbody\n' "$hd" > "$plt/hdword.sh"
-    "$root/scripts/pipefail-lint.sh" "$plt/hdword.sh" < /dev/null > /dev/null 2>&1; r=$?
-    [ "$r" -eq 2 ] && pass "#104: the lint fails closed on the here-document delimiter $hd" || fail "#104: the lint exits $r on the delimiter $hd"
+  # Each fixture ends with the delimiter as Bash reads it, so the refusal
+  # is of the delimiter, not of an unterminated here-document (Codex round
+  # 19 on PR #206).
+  for pair in ':<( : )|:' '"${x:-"a b"}"|${x:-a b}' '${END}|${END}' "\$'EOF'|EOF" '"E\qF"|E\qF' "''|"; do
+    hd=${pair%%|*}; term=${pair#*|}
+    printf 'cat <<%s\nbody\n%s\n' "$hd" "$term" > "$plt/hdword.sh"
+    msg=$("$root/scripts/pipefail-lint.sh" "$plt/hdword.sh" < /dev/null 2>&1 > /dev/null); r=$?
+    case $msg in *"here-document delimiter"*) dm=1;; *) dm=0;; esac
+    [ "$r" -eq 2 ] && [ "$dm" -eq 1 ] && pass "#104: the lint fails closed on the here-document delimiter $hd" || fail "#104: the lint exits $r on the delimiter $hd: $msg"
   done
+  # Codex round 19 on PR #206: a for variable named esac in a case arm,
+  # and /dev/stdin as an operand or a < target, still read the pipe.
+  printf 'seq 100000 | case x in x) for esac; do grep -q 1; done;; esac\n' > "$plt/foresac.sh"
+  printf 'seq 100000 | { env -i grep -q 1 /dev/stdin; }\n' > "$plt/devstdin.sh"
+  printf 'seq 100000 | { grep -q 1 </dev/stdin; }\n' > "$plt/ltstdin.sh"
+  printf 'seq 100000 | { grep -q 1 /proc/self/fd/0; }\n' > "$plt/procfd0.sh"
+  printf 'seq 100000 | { grep -q 1 </dev/null; }\n' > "$plt/ltnull.sh"
+  got=$("$root/scripts/pipefail-lint.sh" "$plt/foresac.sh" "$plt/devstdin.sh" "$plt/ltstdin.sh" "$plt/procfd0.sh" "$plt/ltnull.sh" < /dev/null 2>&1 | sed -E 's|^[^:]*/([^/:]+:[0-9]+): .*|\1|' | tr '\n' ' ')
+  [ "$got" = "foresac.sh:1 devstdin.sh:1 ltstdin.sh:1 procfd0.sh:1 " ] && pass "#104: the lint follows for esac in a case arm and /dev/stdin as the pipe" \
+    || fail "#104: the lint reports '$got' for foresac.sh, devstdin.sh, ltstdin.sh, procfd0.sh and ltnull.sh"
   printf 'producer | { printf x | grep -q x # pipefail-ok: one byte\ngrep -q x; }\n' > "$plt/grppipe.sh"
   lint_cannot "$plt/grppipe.sh"
   printf 'printf x | { seq 100000 | grep -q 1; } # pipefail-ok: printf writes one byte\n' > "$plt/grppipe2.sh"

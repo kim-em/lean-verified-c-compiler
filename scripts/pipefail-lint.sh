@@ -58,7 +58,9 @@
 # - an extended (extglob) case pattern, or a line continued inside a case
 #   pattern;
 # - an operator split by a continued line (`<\` then `<EOF`, `;\` then
-#   `;`), and a `\c` escape of a backslash in `$\047...\047`.
+#   `;`), and a `\c` escape of a backslash in `$\047...\047`, except
+#   `\c\\` (both backslashes), which the lint reads as Bash does: one
+#   byte, 0x1c.
 #
 # What it does not follow, it reports as `unsupported (...)`, with the
 # same exemption: a grep after a pipe run through a wrapper (timeout,
@@ -125,7 +127,7 @@ function code(t) { return t == "top" || t == "cmd" || t == "par" || t == "pst" |
 function owner(   k) { k = d; while (!code(T[k])) k--; return k }
 function addc(c,   k) { k = owner(); W[k] = W[k] c; INW[k] = 1 }
 function reset(k) { W[k] = ""; INW[k] = 0; NW[k] = 0; CL[k] = 0; PIPED[k] = 0; PS[k] = 0; PF[k] = 0
-  KW[k] = 0; KPL[k] = 0; KSD[k] = 0; OSUB[k] = 0; CASE[k] = 0; RED[k] = ""; SIN[k] = 0; DFD[k] = ""; FV[k] = 0; GD[k] = 0; CONT[k] = 0; QW[k] = 0; TK[k] = 0
+  KW[k] = 0; KPL[k] = 0; KSD[k] = 0; OSUB[k] = 0; CASE[k] = 0; RED[k] = ""; RSIN[k] = 0; SIN[k] = 0; DFD[k] = ""; FV[k] = 0; GD[k] = 0; CONT[k] = 0; QW[k] = 0; TK[k] = 0
   KST[k] = 0; PST[k] = 0; PLN[k] = ++NPL; PL0[k] = PLN[k]; PPL[k] = 0; PPLN[k] = 0; KPS[k] = 0 }
 # Whether a frame at or around k already reads a pipe: a group or
 # subshell after one (PF), an output substitution (OSUB) or a piped
@@ -157,6 +159,7 @@ function finding(l, e, kind,   x, o) { nf++; FL[nf] = l; FE[nf] = e; FK[nf] = ki
   # #206): no exemption of a frame outside it covers the finding.
   o = -1; for (x = 0; x <= FD[nf]; x++) if (code(T[x]) && (OSUB[x] || (KPL[x] && KW[x] >= KPL[x]))) o = x
   for (x = 0; x <= FD[nf]; x++) { FPS[nf, x] = x < o ? -3 : PLN[x]; FPC[nf, x] = x < o ? -3 : ((KPL[x] && KW[x] >= KPL[x]) ? KPN[x] : -2) } }
+function isstdin(w) { return w ~ /^\/(dev\/stdin|dev\/fd\/0+|proc\/self\/fd\/0+)$/ }
 function isgrep(w) { return w ~ /(^|\/)(e|f)?grep$/ }
 function base(w) { sub(/.*\//, "", w); return w }
 # GNU grep 3 long option a word names, resolving an unambiguous
@@ -196,7 +199,8 @@ function greparg(k, j,    w, c, x, pat, endop, rec, nops, i, std) {
     }
   }
   std = 0
-  for (i = pat ? 1 : 2; i <= nops; i++) if (OPS[i] == "-") std = 1
+  # /dev/stdin and its spellings name the pipe too (Codex round 19 on PR #206).
+  for (i = pat ? 1 : 2; i <= nops; i++) if (OPS[i] == "-" || isstdin(OPS[i])) std = 1
   FILEOP = !std && (rec || nops - (pat ? 0 : 1) > 0)
   return QUIET
 }
@@ -261,7 +265,7 @@ function check(k, direct,    i, w, n, j, l, e, wrap, b, r) {
 }
 function endcmd(k) {
   if (NW[k] > 0 && (PIPED[k] || inpiped(k))) check(k, PIPED[k])
-  NW[k] = 0; SIN[k] = 0; DFD[k] = ""; RED[k] = ""
+  NW[k] = 0; SIN[k] = 0; DFD[k] = ""; RED[k] = ""; RSIN[k] = 0
 }
 # Close a compound command (fi, done, esac): at the outermost, the
 # first line of the command is that of the compound (KST), so that a pipe after it
@@ -280,12 +284,15 @@ function closekw(k) {
 function endword(   k, w, r, q, st, fv) {
   k = owner(); if (!INW[k]) return
   w = W[k]; W[k] = ""; INW[k] = 0; q = QW[k]; QW[k] = 0
-  if (RED[k] != "") { RED[k] = ""; return }
+  # (A < from /dev/stdin keeps the pipe: Codex round 19 on PR #206.)
+  if (RED[k] != "") { if (RSIN[k] && isstdin(w)) SIN[k] = 0; RED[k] = ""; RSIN[k] = 0; return }
   CONT[k] = 0
   # A case command (#104): the words of its header up to `in`, then patterns
   # up to `)`, then a body up to `;;`, `;&`, `;;&` or `esac`; the header
   # and the patterns are not commands.
-  if (CASE[k] > 0) {
+  # (Not the variable of a for or select in an arm, `for esac`: Codex
+  # round 19 on PR #206.)
+  if (CASE[k] > 0 && !FV[k]) {
     st = CS[k, CASE[k]]
     if (st == "hdr") { if (w == "in" && !q) { CS[k, CASE[k]] = "pat"; CP[k, CASE[k]] = 0 } return }
     # Only a first pattern word, with no ( before it, ends the case: in
@@ -607,7 +614,7 @@ function scanline(line,    n, i, c, t, k, two, three, join, x, v, m, fd, toin, h
       # of the pipe (3>&0, 3</dev/stdin; Codex rounds 11 and 18 on PR #206):
       # only <&- and 0>&-, which close it, count as replacing it; any other
       # operand is taken to leave the pipe (0>&0, 0>& 0, 0>&"0", 0>&3).
-      if (c == "<" && toin && two != "<&") SIN[k] = 1
+      if (c == "<" && toin && two != "<&") { SIN[k] = 1; RSIN[k] = 1 }
       # Each copy rebinds: the last one into stdin decides (Codex round 15
       # on PR #206: 3>&0 4<<<x 0>&4 0>&3 reads the pipe again).
       if (two == "<&" || two == ">&") {
