@@ -240,14 +240,8 @@ theorem voidptr_outside : True := by
   run_tac expectEq (rejections "struct s { int a; }; struct o { struct s in; int z; }; struct o g; int f(void) { return ((struct s *)(void *)&g.in)->a; }") []
   run_tac expectEq (rejections "struct s { int a; }; struct o { struct s in; int z; }; struct o g; struct s *f(void) { return (struct s *)(0, (void *)&g.in); }") []
   run_tac expectEq (rejections "struct s { int a; }; struct o { struct s in; int z; }; struct o g; struct s *f(void) { return (struct s *)((char *)(void *)&g.in + 0); }") []
-  -- An access the semantics would classify as a possible representation
-  -- access because of a type-changing conversion written inline
-  -- (`slice.pun`, decision 72; the member access and its `*` each): a
-  -- character view, an index, a forward cast
-  -- to a first member (6.7.2.1p15), a round trip through byte arithmetic,
-  -- a member access through a cast of a variable. Not a round trip to the
-  -- start's type, or a conversion applied directly to a pointer read from
-  -- an object or returned by a call (`*(int *)p`).
+  -- Accesses through a type-changing conversion written inline
+  -- (`slice.pun`, decision 72): see `Slice.checkCondArms`.
   run_tac expectEq (rejections "union u { unsigned i; unsigned char c; }; union u g; unsigned char f(void) { return *(unsigned char *)&g.i; }") ["slice.pun"]
   run_tac expectEq (rejections "unsigned x; unsigned char f(void) { return ((unsigned char *)&x)[0]; }") ["slice.pun"]
   -- Under an index other than the literal 0, `Slice.mixedConv` judges the
