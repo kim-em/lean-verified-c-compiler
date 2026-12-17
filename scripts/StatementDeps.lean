@@ -251,6 +251,7 @@ partial def encExpr (e : Expr) : EncM Unit := do
   | .letE _ t v b _ => encByte 9; encExpr t; encExpr v; encExpr b
   | .lit (.natVal n) => encByte 10; encNat n
   | .lit (.strVal s) => encByte 11; encStr s
+  | .lit (.byteArrayVal b) => encByte 13; encNat b.size; b.data.forM encByte
   | .proj s i b => encByte 12; encConst s; encNat i; encExpr b
   | .mdata _ b => encExpr b
   modify fun st => { st with seen := st.seen.insert key st.next, next := st.next + 1 }
@@ -279,7 +280,8 @@ def fingerprint (ci : ConstantInfo) : String := digestOf do
   | .opaqueInfo d => encExpr d.value; encBool d.isUnsafe
   | .inductInfo i =>
     encNat i.numParams; encNat i.numIndices; encConsts i.all; encConsts i.ctors
-    encNat i.numNested; encBool i.isRec; encBool i.isUnsafe; encBool i.isReflexive
+    encNat i.numNested; encBool i.isRec; encBool i.isUnsafe
+    encBool i.isImpredicative; encBool i.isK; encBool i.hasProjections; encBool i.hasEta; encBool i.hasLargeElim
   | .ctorInfo c => encConst c.induct; encNat c.cidx; encNat c.numParams; encNat c.numFields; encBool c.isUnsafe
   | .recInfo r => encConsts r.all; encNat r.numParams; encNat r.numIndices; encNat r.numMotives; encNat r.numMinors
   | .axiomInfo a => encBool a.isUnsafe
