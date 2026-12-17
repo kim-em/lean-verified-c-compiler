@@ -226,6 +226,13 @@ theorem objPos_step (hO : ObjsPos ps)
     -- Nor a volatile read-modify-write (`GR.not_volRMW`).
     obtain ⟨-, -, -, -, -, he, -⟩ := hinv.sinv
     exact ((Progress.plug_GR hpl.plug he).1.not_volRMW hv).elim
+  | atomic _ hpl _ ha =>
+    -- No atomic operation in the slice (`GR.not_atomicStep`).
+    obtain ⟨-, -, -, -, -, he, -⟩ := hinv.sinv
+    exact ((Progress.plug_GR hpl.plug.choose_spec.1 he).1.not_atomicStep ha).elim
+  | atomicVol _ hpl hv =>
+    obtain ⟨-, -, -, -, -, he, -⟩ := hinv.sinv
+    exact ((Progress.plug_GR hpl.plug.choose_spec.1 he).1.not_atomicVolStep hv).elim
   | call _ hc =>
     cases hc with
     | internal _ _ _ _ _ _ _ hdef _ _ _ _ _ hb | internalVol _ _ _ _ _ _ _ hdef _ _ _ _ _ hb =>
