@@ -474,7 +474,7 @@ writer stores, the replay reader reads, and the explicit-source checker
 associates with each source).
 PR 1 adds a driver test that distinguishes the levels (section 3.3).
 
-**Separate links replay the level.** In a checked separate link the driver checks
+**Separate links replay the level.** The driver checks a separate link, when the link is checked,
 by recompiling each unit from its unit record (`CUnit.compileRecorded`,
 docs/DRIVER.md, *Checking separate links*) and publishes the image only
 if it matches. Once `-O1` changes the code, a unit replayed at another
