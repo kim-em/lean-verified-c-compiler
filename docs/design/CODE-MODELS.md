@@ -696,17 +696,33 @@ image as one.
   `PT_INTERP`, which `ld.so` maps at a bias of its choosing, as a
   `DT_NEEDED` dependency or through `dlopen`. `DT_SONAME` is optional,
   and `e_entry` is not read.
-* **The bias** is handled as for a PIE (sections 3 to 5): the
-  `R_X86_64_RELATIVE` relocations, the view at bias 0, and
-  `PieTransfer.checkFile_nil_at` carry over unchanged.
-* **There is no `main` and no boot.** The environment (the executable,
-  the other libraries, `ld.so`) calls our entries. That is `Open.lts`
-  with `Iface.entries` (`Open.entriesOf`: our external, non-variadic
-  functions whose signatures fit in registers), started from `.wait s0`
-  with no `mainEntry`.
-* **Initialisers.** The loader first runs the foreign `DT_INIT_ARRAY`
-  code (`crtbeginS.o`'s `frame_dummy`), which is environment code, as
-  the startup code is for an executable.
+* **The bias** is handled as for a PIE (sections 3 to 5), with the
+  same `R_X86_64_RELATIVE` relocations, view at bias 0, and relocation
+  and encoding lemmas. The transfer itself does not carry over
+  unchanged: `PieTransfer.checkFile_nil_at` goes through `AtBias.entry`,
+  which asks for executable bytes at `e_entry`, and a GNU ld shared
+  object has `e_entry = 0`. The library gets a transfer that does not
+  read the entry. Its bias premises (every `PT_LOAD` mapped at one
+  page-aligned bias, the relative layout kept) come from `ld.so`'s
+  mapping of a shared object, a loader fact in docs/TRUST.md, not from
+  the kernel's loading of an executable that the PIE argument uses.
+* **The environment calls our entries.** The executable, the other
+  libraries and `ld.so` are the environment. The existing statements
+  already start with the environment in control (`ImageStart`,
+  `Open.init`, `Open.lts`); `ImageStart` relates the source's startup
+  memory to the loaded image, not to a call of `main`. The environment
+  may enter at any entry of `Open.entriesOf` (our non-variadic functions
+  whose signatures fit in registers, internal-linkage ones too, since
+  their addresses can escape). The library's exports are a subset of
+  them (see the check, PR 4 below).
+* **Initialisers.** `ld.so` runs the foreign initialisers, `DT_INIT`
+  first (`crti.o`'s `_init`) and then `DT_INIT_ARRAY` (`crtbeginS.o`'s
+  `frame_dummy`), before `dlopen` returns. These are environment code,
+  as the startup code is for an executable. A foreign constructor may
+  call one of our exports. The library's initial state is therefore the
+  state after relocation, before any initialiser runs, and every call
+  an initialiser makes is an ordinary environment call in `Open.lts`
+  from that state. Our units contribute no initialiser of their own.
 
 ### What GCC emits (GCC 11, `-O1 -fPIC`)
 
@@ -724,19 +740,46 @@ The assembly library has the hooks this needs: `LinkModel`'s `pre`,
 `got`, `plt`, `inUnit`, `localBound` and `interpose` with their
 well-formedness, and the lowering theorems `gotAddr_runs`,
 `gotLoad_runs`, `gotCall_runs`, `call_correct` and `dataAddr_correct`
-for `CodeModel.pic` with `CodeModel.indirectName`. Today `Link.model`
-sets `got := none` and `pre := false`.
+for `CodeModel.pic` with `CodeModel.indirectName`. Today
+`Link.Linked.model` (`VerifiedCCSpec/Target/X64/Link.lean`) sets
+`got := none` and `pre := false`.
 
 ### Decisions
 
-* **D1. Our own global functions bind locally.** The compiler emits
-  `.set f.localalias,f` for each exported function and calls the alias,
-  as GCC does under `-fno-semantic-interposition`, so a call between
-  our units never leaves the library. Another module's definition of
-  the same name shadows the library's exported symbol for that module's
-  callers only. C17 has no interposition: two external definitions of
-  one name in a program are undefined (6.9p5), so the source semantics'
-  single binding is the faithful one. Not chosen: modelling
+* **D1. Our own global functions bind locally.** A call from our units
+  to one of our own functions reaches our definition, whatever other
+  module defines the same name. This is done in two parts:
+  * *In the defining unit*, the compiler emits `.set f.localalias,f`
+    for each exported function and calls the alias, as GCC does under
+    `-fno-semantic-interposition`.
+  * *Across units*, a caller compiled apart cannot name another
+    object's local alias: GCC 11 still emits `call f@PLT` there, under
+    `-fno-semantic-interposition` too, and a call of the other object's
+    alias would be an unresolved reference. The driver's `-shared` link
+    therefore adds `-Wl,-Bsymbolic-functions`. GNU ld then binds every
+    reference to a function the library defines to that definition,
+    and leaves a function it does not define (a real import) on the
+    PLT.
+  
+  The check confirms the result. Every call from our pieces to a
+  function defined in the library lands on its definition, with no
+  `R_X86_64_JUMP_SLOT` slot for it; a PLT slot is accepted only for a
+  name the library does not define. The tests get a two-unit library
+  whose units call each other, linked with an executable that defines
+  the same name: the library's calls must reach the library's
+  definition, and the executable's calls its own.
+  
+  Another module's definition of one of our names wins `ld.so`'s lookup
+  for every reference to the name outside the library: D1 fixes the
+  library's own calls, not other modules' callers. C17 gives an
+  identifier with external linkage at most one external definition in a
+  program (6.9p5); a `static` function, with internal linkage, is no
+  such identifier. Binding our external names locally is therefore the
+  faithful reading of the source semantics' single binding.
+  `-Bsymbolic-functions` would also bind locally an address `&f` taken
+  in the library. Function addresses through the GOT are part of the
+  GOT slice, which settles pointer equality with the executable's
+  canonical address. Not chosen: modelling
   interposition (the source call becomes possibly external, a semantics
   change and a premise in docs/TRUST.md), and a premise alone that no
   other module defines our names (unchecked, and `LD_PRELOAD` breaks
@@ -755,16 +798,28 @@ sets `got := none` and `pre := false`.
   declare no environment objects. Changing the `Open` footprint
   statement is a later slice, through Kim's review.
 * **D4. The library statement generalises the existing ones.** The
-  statements `Refines`, `NoStuck` and `Safe` are generalised over a
-  start predicate, so that one statement covers an executable (the
-  boot, `ImageStart`) and a library (entries only), if the existing
-  proofs factor through the open LTS. Otherwise a separate library
-  statement is added. Either way, the statement text goes to Kim's
-  review before any code.
+  existing statements (Theorem 2 and its companions) already run the
+  image as an open process from `ImageStart` with the environment in
+  control. For a library, the premises about how the image is loaded
+  differ:
+  * `Open.LinkLoaded` and `Link.LinkLoaded`: an executable loaded with
+    its stack; a shared object mapped by `ld.so` at a bias, running on
+    the caller's stack.
+  * The footprint's stack.
+  * The entries the environment may call.
+  
+  Those premises, the start predicate of the ruling, are generalised so
+  that one statement covers both, since the proofs factor through
+  `Open.lts`. The generalised statement text goes to Kim's review
+  before any code.
 * **D5. `PT_GNU_RELRO` in the model comes first** (section 8's required
   follow-up): a library's GOT and `.dynamic` lie in it. `Linked` carries
-  the image's `PT_GNU_RELRO` ranges, and `readOnly` includes them. It is
-  a trusted PR.
+  the image's `PT_GNU_RELRO` ranges, and `readOnly` includes them. The
+  ranges are offsets in the image that move with the load bias, as the
+  pieces do. `ld.so` protects a shared object's `PT_GNU_RELRO` pages
+  too, so the protection check (`ImageCheck.relroRanges`, which today
+  reads the ranges only with `PT_INTERP`) applies to the shared-object
+  case, which has no `PT_INTERP`. It is a trusted PR.
 
 ### Constraints
 
@@ -785,14 +840,33 @@ Each PR is reported before it starts.
    an `ET_DYN` file without `DF_1_PIE` or `PT_INTERP`, and makes our
    exported functions our entries. `dynExport` no longer refuses our
    own function symbols in `.dynsym`, but still refuses our exported
-   objects (D2). It accepts `R_X86_64_JUMP_SLOT` and
-   `R_X86_64_RELATIVE` relocations, and `R_X86_64_GLOB_DAT` only for
-   slots outside our pieces. It comes with `tests/link-image.sh`
-   fixtures and one mutant per new rule.
+   objects (D2). Each `.dynsym` symbol defined in our pieces must be an
+   entry: a function of `Open.entriesOf` with external linkage, under
+   its own name, at its checked address. Any other dynamic symbol there
+   is refused: another name at an entry's address (a dynamic alias,
+   which the duplicate-name check of `Elf.File.rawSymbols` does not
+   catch), or an object. The library statement takes its exports from
+   the same list.
+   
+   It accepts `R_X86_64_RELATIVE` relocations, `R_X86_64_JUMP_SLOT`
+   only for names the library does not define (D1), and
+   `R_X86_64_GLOB_DAT` only for slots outside our pieces.
+   
+   Eager binding carries over from the PIE check. The driver links with
+   `-Wl,-z,now`, and the check requires `DF_BIND_NOW` (or `DF_1_NOW`),
+   which makes `ld.so` bind the library's slots when it loads it, even
+   under `dlopen`'s `RTLD_LAZY`. docs/TRUST.md's loader-environment
+   premises (`LD_PROFILE` unset, no `LD_AUDIT` module) carry over too. A first PLT
+   call therefore never enters the resolver.
+   
+   It comes with `tests/link-image.sh` fixtures and one mutant per new
+   rule.
 5. The library statement (D4), through Kim's review.
 6. The driver: `-fpic` and `-fPIC` give `__pic__` and `__PIC__` without
-   `__PIE__`, and a `-shared` link is checked as a library.
-   `-fvisibility=` and `-Bsymbolic` are refused for now. docs/DRIVER.md.
+   `__PIE__`, and a `-shared` link (with `-Wl,-z,now` and
+   `-Wl,-Bsymbolic-functions`, D1) is checked as a library. The D1
+   two-unit test lands here.
+   The user's `-fvisibility=` and `-Bsymbolic` are refused for now. docs/DRIVER.md.
 
 Later: the GOT slice (D2's GOT access, D3's foreign objects), which also
 covers function addresses through the GOT (section 2's deferred cases).
