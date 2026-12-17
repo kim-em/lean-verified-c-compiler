@@ -5075,4 +5075,7 @@ was run once and killed by its named test.
 | `m4vc1-aggcopy-deps` | C/Volatile | aggCopyRanges: a union's structure member's ranges are not computed | C/SemTestsVolCases `agg_vol_flex_not_ub` | not measured |
 | `m4vc1-atomic-volexpected-plain` | C/Atomic | AtomicUBSome.volExpected: a compare-exchange is undefined whatever `*expected` touches | C/SemTestsAtomics `cas_weak_writable_no_ub` | not measured |
 | `m4vc1-early-volobj` | C/Expr | RedUB.earlyVolObj: a compound assignment's early read of a volatile object through a non-volatile lvalue is not undefined | C/SemTestsEvalOrder `early_read_vol_ub` | not measured |
+| `m4vc1-sign-void-trip` | C/Expr | ptrObj: a round trip through `void *` to the corresponding unsigned type loses the designation | C/SemTestsVolCases `sign_cast_designation` | not measured |
+| `m4vc1-addrobj-sign-void-trip` | C/Expr | addrObjP: `(unsigned int *)(void *)&u.i` names no object | C/SemTestsVolCases `sign_cast_designation` | not measured |
+| `m4vc1-early-volobj-calls` | C/Expr | RedUB.earlyVolObj: the early read is judged with a call left in the right operand | C/SemTestsEvalOrder `early_read_vol_call_not_ub` | not measured |
 | `m4vc1-addrobj-qual-conv` | C/Expr | addrObjP: a qualification conversion drops a pending conversion | C/SemTestsVolCases `first_member_deref_back` | not measured |

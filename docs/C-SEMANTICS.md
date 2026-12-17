@@ -4270,7 +4270,8 @@ corresponding signed or unsigned type (`signPointee`, 6.5p7:
 `*(unsigned int *)&u.i` is `u.i`, `sign_cast_designation`), a round trip
 through `void *`, also through qualified versions of it in between
 (`*(int *)(void *)&u.i`, `*(const int *)(const void *)(void *)&u.i`,
-`qual_void_trip_designation`) and a conversion to a
+`qual_void_trip_designation`; to the corresponding signed or unsigned
+type too, `*(unsigned int *)(void *)&u.i`, `sign_cast_designation`) and a conversion to a
 character pointer (`*(unsigned char *)&u.i`, `u.i`'s first byte,
 6.3.2.3p7; `char_and_void_trip_designation`) (not
 `*(int *)(union U *)&u.i`, which may be another member, 6.7.2.1p16,
@@ -4390,8 +4391,12 @@ any of the five: each needs a volatile member of
 a structure or union, which `Slice.memberOk` refuses wherever the
 structure or union is used (an object of it, `Slice.checkCompObj`; a
 member access, `Slice.checkMember`; pointer arithmetic on a pointer to
-it), and the storage of foreign code, the only other way to hold one,
-has no volatile bytes (tests `tests/intake/reject/union-volatile-member.c`,
+it). Foreign storage is the only other way to hold one: an object of
+the environment with a linked symbol has the volatile bytes its
+declarations in our units give (`InitBlock.objEnv`), and those name it
+with a type the intake has checked; untracked foreign storage (a
+foreign unit's private static, `EnvStatic`, and a block announced by
+`EnvOp.alloc`) has none (tests `tests/intake/reject/union-volatile-member.c`,
 `union-volatile-member-ptr.c`, `union-volatile-char-arith.c`, `nested-union-volatile.c`,
 `struct-volatile-enum-member.c`, `union-volatile-enum-member.c`, `flexarray-volatile-enum.c`,
 `union-flex-volatile-copy.c`,

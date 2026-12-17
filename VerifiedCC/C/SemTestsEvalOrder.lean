@@ -528,6 +528,16 @@ theorem early_read_vol_ub : RedUB X (.op cNq charTy [.loc (.blk 0 0) [], .src rh
     (.blk rfl rfl rfl (by show 0 + 1 ≤ 4; decide) (fun _ _ => Nat.mod_one _)) rfl
     (show VolHit _ _ _ from ⟨by decide, (0, 4), List.mem_singleton_self _, by decide, by decide, by decide⟩)
 
+/-- **With a call left in the right operand, no early read is judged**
+(`RExpr.earlyOk false`): `*(char *)q += add(40, 2)` with `g` volatile
+is not undefined before the call, which may not return; the compound's
+read comes after it, if it is made. -/
+theorem early_read_vol_call_not_ub :
+    ¬ RedUB X (.op cNq charTy [.loc (.blk 0 0) [], .src (rv SemTestsR1.callNodeI intTy)]) volU := by
+  intro h
+  have he : RExpr.earlyOk false (.src (rv SemTestsR1.callNodeI intTy)) = false := rfl
+  cases h <;> (try (cases ‹BFRedex _ _›; done)) <;> (try simp_all [RExpr.done, RedInSlice, NullptrRedex, accessed, bfAccessed, vaAccessed, cNq])
+
 /-- A `_Bool` lvalue at `g`'s first byte (`u.b` of a `union { int i;
 _Bool b; }`: the node's type, not the member table, gives the access),
 `u.b += (u.i = 1, 0)`, and the right operand unevaluated. -/

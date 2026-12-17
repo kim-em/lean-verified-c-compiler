@@ -405,17 +405,24 @@ theorem first_member_decay_zero_width :
 /-- `(unsigned int *)&u.i`. -/
 def uintOfUi : Ast.Expr := conv addrUi (.mk (.pointer (.mk (.int .uint) {} none)) {} none)
 
+/-- `(unsigned int *)(void *)&u.i`. -/
+def uintOfVUi : Ast.Expr :=
+  conv (conv addrUi (.mk (.pointer (.mk .void {} none)) {} none)) (.mk (.pointer (.mk (.int .uint) {} none)) {} none)
+
 /-- **A conversion to a pointer to the corresponding unsigned type keeps
 the designation** (C17 6.5p7: an object may be accessed through it;
 `signPointee`): `*(unsigned int *)&u.i` is `u.i`, and touches none of
-`u.v`'s bytes; a copy from `(unsigned int *)&u.i` copies from `u.i`. -/
+`u.v`'s bytes; a copy from `(unsigned int *)&u.i` copies from `u.i`; and
+so through `void *` (`*(unsigned int *)(void *)&u.i`). -/
 theorem sign_cast_designation :
     ¬ VolTouch XU (some (.mk (.deref uintOfUi true) (.mk (.int .uint) {} none) .lvalue default))
-      { blk 16 with volatile := [(0, 4)] } 0 4 ∧ addrObj uintOfUi = some ui := by
-  refine ⟨fun h => ?_, rfl⟩
-  rcases h with h | h
-  · cases h
-  · exact absurd h (by decide)
+      { blk 16 with volatile := [(0, 4)] } 0 4 ∧ addrObj uintOfUi = some ui ∧
+    ¬ VolTouch XU (some (.mk (.deref uintOfVUi true) (.mk (.int .uint) {} none) .lvalue default))
+      { blk 16 with volatile := [(0, 4)] } 0 4 ∧ addrObj uintOfVUi = some ui := by
+  refine ⟨fun h => ?_, rfl, fun h => ?_, rfl⟩ <;>
+  · rcases h with h | h
+    · cases h
+    · exact absurd h (by decide)
 
 /-- `(int *)(volatile int *)&u`. -/
 def intOfVintOfU : Ast.Expr :=

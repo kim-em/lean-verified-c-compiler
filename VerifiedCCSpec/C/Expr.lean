@@ -2123,7 +2123,7 @@ def addrObjP (pd : Option QualType) : Ast.Expr → Option Ast.Expr
     if pd.isSome && (ptrToVoid ty || ptrToChar ty) then addrObjP pd p
     else if pendKeeps pd ty then addrObjP none p else none
   | .mk (.conv _ e _ _) ty _ _ =>
-    if pd.any fun T => (ptrToVoid ty || ptrToChar ty) && samePointee e.ty T then addrObjP none e
+    if pd.any fun T => (ptrToVoid ty || ptrToChar ty) && (samePointee e.ty T || signPointee e.ty T) then addrObjP none e
     else if pd.isSome && (ptrToVoid ty || ptrToChar ty) && (ptrToVoid e.ty || ptrToChar e.ty) then addrObjP pd e
     else if pd.isSome && samePointee e.ty ty then addrObjP pd e
     else if pendKeeps pd ty then addrObjP (some ty) e else none
@@ -2503,7 +2503,7 @@ def ptrObj (X : Ctx) (acc : Option Int) (pd : Option QualType) :
             fun _ => parentObj X dst e
       else none
   | .mk (.conv _ p _ _) ty _ _ =>
-    if pd.any fun T => (ptrToVoid ty || ptrToChar ty) && samePointee p.ty T then ptrObj X acc none p
+    if pd.any fun T => (ptrToVoid ty || ptrToChar ty) && (samePointee p.ty T || signPointee p.ty T) then ptrObj X acc none p
     else if pd.isSome && (ptrToVoid ty || ptrToChar ty) && (ptrToVoid p.ty || ptrToChar p.ty) then ptrObj X acc pd p
     else if pd.isSome && samePointee p.ty ty then ptrObj X acc pd p
     else (pendAcc pd ty acc).bind fun acc => ptrObj X acc (some ty) p
