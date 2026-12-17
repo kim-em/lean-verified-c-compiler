@@ -43,6 +43,12 @@ theorem align_after_items :
     (itemsModel 0 [.zero 3, .align 3 .explicit, .kraken (.label "x")]).map (·.map (·.size)) = some [3, 5, 0] := by
   decide
 
+/-- Zero fill and padding are blank, not data of their size. -/
+theorem fill_is_blank :
+    (itemsModel 0 [.zero 3, .align 3 .explicit]).map (·.map (·.directive)) =
+      some [(Link.blank 3).directive, (Link.blank 5).directive] := by
+  decide
+
 /-- A `jmp` to a label is refused: the assembler chooses its size. -/
 theorem jmp_refused :
     (itemsModel 0 [.kraken (.instr (.regular .W64 .W64 (.jmp (.rel (.sub (.label "x") .after_current_instruction))
@@ -140,6 +146,27 @@ theorem until_size_rejected :
   simp at this
   have hm : mid = [] := List.eq_nil_of_length_eq_zero (by omega)
   subst hm; simp at hsum
+
+/-- A size up to an end label counts bytes, not directives. -/
+def spanSec : ObjSection :=
+  { kind := .text, start := "f",
+    dirs := [⟨.label "f", 0⟩, ⟨.byteArray ⟨#[1, 2, 3]⟩, 3⟩, ⟨.label "e", 0⟩] }
+
+theorem until_span_models :
+    SymDef.Models [spanSec] { defF with size := 3 } (symF "f" .global .function (some (.atLabel (.untilLabel "e")))) :=
+  ⟨rfl, rfl, rfl, .inr ⟨spanSec, List.mem_singleton_self _, [], [⟨.byteArray ⟨#[1, 2, 3]⟩, 3⟩], [], rfl, rfl⟩⟩
+
+theorem until_count_rejected :
+    ¬ SymDef.Models [spanSec] { defF with size := 1 } (symF "f" .global .function (some (.atLabel (.untilLabel "e")))) :=
+  fun h => by
+  rcases h.size with ⟨he, -⟩ | ⟨s, hs, pre, mid, post, hd, hsum⟩
+  · simp [defF] at he
+  · simp only [List.mem_singleton] at hs; subst hs
+    simp only [spanSec, List.append_eq_cons_iff, List.cons_eq_append_iff, List.cons.injEq,
+      List.append_assoc, List.cons_append] at hd
+    rcases hd with ⟨rfl, -, hd⟩ | ⟨p, rfl, hd⟩ <;> simp_all
+    obtain ⟨_, rfl, rfl, rfl⟩ := hd
+    simp at hsum
 
 /-- A size up to the symbol's own label is `0`, and only `0`. -/
 theorem until_self_models :

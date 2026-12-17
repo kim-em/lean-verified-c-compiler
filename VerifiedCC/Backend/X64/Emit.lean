@@ -26,8 +26,9 @@ label), lays out the unit's data from its `DataItem`s, and builds both
 * its model: the same sections as sized Kraken directives
   (`ObjSection`), with each instruction's size the asm library's encoder's
   (`Encode.encode`, near form; no emitted instruction is a
-  `layoutBranch` or at the 32-bit address size, so this is the size in
-  the object, `Object.Models`)
+  `layoutBranch` or at the 32-bit address size, so this is the size
+  `Object.Models` records; that GNU `as` emits that many bytes is an
+  assumption, docs/TRUST.md, "Known imprecision of the sizes")
   and the alignment padding of the data as zero fill, together with the
   unit's global symbol definitions.
 

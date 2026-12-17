@@ -245,8 +245,9 @@ follow-up issue). Both predate the specification library:
   emits another length than the asm library's encoder
   (`X86Asm.Elf.asLengthDiffers`):
   - an `xchg` of `%ax` or `%rax` with itself, which `as` writes as a `nop`;
-  - a memory operand whose displacement field `as` sizes from the value
-    as written, differently from the encoder.
+  - at the 64-bit address size, a memory operand whose displacement
+    field `as` sizes from the value as written, differently from the
+    encoder (the forms at the 32-bit address size `addr64` refuses).
 
   `Object.Models` does not refuse these yet, so on such a program the
   model's offsets after the instruction would be wrong. The emitter
