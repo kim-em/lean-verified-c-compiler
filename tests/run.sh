@@ -880,6 +880,16 @@ readelf -SW "$sl/a.o" 2>/dev/null | has "\.note\.vcc\.unit *NOTE" \
 sep_checked "objects compiled elsewhere, with a relative -I" "$sl/app" "$sl/a.o" "$sl/b.o"
 "$cc" --check-image="$sl/app" 2>"$out/stage.err" \
   && pass "separate link: --check-image=FILE alone checks the image against its records" || fail "--check-image from records: $(head -3 "$out/stage.err")"
+#     The replay enters each record's directory and returns (CUnit.withRecordedCwd):
+#     a link whose output path is relative, and a --check-image of it from a
+#     third directory by a relative path, both still find the output and the
+#     recorded sources.
+mkdir -p "$sl/third"
+(cd "$sl" && "$cc" -fvcc-require-image-check a.o b.o -o app-rel) 2>"$out/stage.err" \
+  && { "$sl/app-rel" > /dev/null; [ $? = "$exp_rc" ]; } \
+  && (cd "$sl/third" && "$cc" --check-image=../app-rel) 2>>"$out/stage.err" \
+  && pass "separate link: a link with a relative -o, and --check-image of it from a third directory by a relative path" \
+  || fail "separate link: relative -o and --check-image from a third directory: $(head -3 "$out/stage.err")"
 #     A gcc object among them is foreign, as before.
 gcc -c "$fx/b.c" -o "$sl/gb.o"
 sep_checked "a lean-cc object with a gcc object (foreign)" "$sl/app-g" "$sl/a.o" "$sl/gb.o"
@@ -2210,14 +2220,17 @@ for j in brk cnt cnts; do
     && pass "intake: $j.c (a jump outside its statement) rejected by the frontend, as by gcc" || fail "intake: $j.c: $(head -3 "$out/s1.err")"; fi
 done
 # A for clause 1 declares only auto or register objects (C17 6.8.5p3):
-# a function declarator there, which elaboration erases, is rejected from
-# the syntax tree, under -fsyntax-only and -c, as by gcc; a valid clause 1
-# with a typedef name is accepted.
+# a function declarator there is rejected by lean-c-frontend itself
+# ([stmt.for-decl], "declares no object"), under -fsyntax-only and -c, as
+# by gcc; a valid clause 1 with a typedef name is accepted. The driver's
+# own check of the syntax tree (forDeclFunctions, "violates a constraint
+# (C17 6.8.5p3)") stays behind it, and is tested on syntax trees in
+# tests/lean/DriverTests.lean (for_decl_functions).
 printf 'typedef int F(void);\nint main(void) { for (int x = 0; x < 1; x++) for (F g; 0;) ; return 0; }\n' > "$out/forfn.c"
 for m in -fsyntax-only -c; do
   if "$cc" -std=c17 $m "$out/forfn.c" -o "$out/forfn.o" 2>"$out/s1.err" || gcc -std=c17 -fsyntax-only "$out/forfn.c" 2>/dev/null; then fail "intake: forfn.c must be rejected by lean-cc $m and gcc"
-  else grep -q "^$out/forfn.c:2:.*\[stmt\.for-decl\]" "$out/s1.err" && grep -q "violates a constraint (C17 6.8.5p3)" "$out/s1.err" && [ ! -e "$out/forfn.o" ] \
-    && pass "intake: a function declared in a for clause 1 is rejected ($m), as by gcc" || fail "intake: forfn.c $m: $(head -3 "$out/s1.err")"; fi
+  else grep -q "^$out/forfn.c:2:.*\[stmt\.for-decl\]" "$out/s1.err" && grep -q "for' loop initial declaration declares no object" "$out/s1.err" && grep -q "^lean-cc: $out/forfn.c: rejected by lean-c-frontend$" "$out/s1.err" && [ ! -e "$out/forfn.o" ] \
+    && pass "intake: a function declared in a for clause 1 is rejected by the frontend ($m), as by gcc" || fail "intake: forfn.c $m: $(head -3 "$out/s1.err")"; fi
 done
 printf 'typedef int I;\nint main(void) { int s = 0; for (register I i = 0, j = 2; i < j; i++) s += i; return s; }\n' > "$out/forobj.c"
 "$cc" -std=c17 -fsyntax-only "$out/forobj.c" 2>"$out/s1.err" && [ ! -s "$out/s1.err" ] && gcc -std=c17 -fsyntax-only "$out/forobj.c" \
@@ -2450,7 +2463,11 @@ printf '#define T int\n' > "$out/inc.h"
 # Options and inputs the frontend path does not take are refused, not dropped.
 "$cc" -fsyntax-only -isystem "$out" "$s1/accept/control.c" 2>"$out/s1.err" && fail "intake: -isystem must be refused" \
   || { grep -q "not supported with C input" "$out/s1.err" && pass "intake: unsupported preprocessor option refused" || fail "intake: -isystem message"; }
-"$cc" -fsyntax-only -std=c99 "$s1/accept/control.c" 2>/dev/null && fail "intake: -std=c99 must be refused" || pass "intake: dialect the frontend lacks refused"
+# -std= takes the frontend's dialects (PLAN.md), C99 among them; C89,
+# which gcc has and the frontend does not, is refused.
+"$cc" -fsyntax-only -std=c99 "$s1/accept/control.c" && pass "intake: -std=c99 accepted" || fail "intake: -std=c99"
+"$cc" -fsyntax-only -std=c89 "$s1/accept/control.c" 2>"$out/s1.err" && fail "intake: -std=c89 must be refused" \
+  || { grep -q "^lean-cc: unsupported dialect '-std=c89'$" "$out/s1.err" && pass "intake: a dialect the frontend lacks (-std=c89) is refused" || fail "intake: -std=c89 message: $(head -3 "$out/s1.err")"; }
 "$cc" -fsyntax-only -std=c11 "$s1/accept/control.c" && pass "intake: -std=c11 accepted" || fail "intake: -std=c11"
 cp "$s1/accept/control.c" "$out/pre.i"
 "$cc" -c "$out/pre.i" -o "$out/pre.o" 2>"$out/s1.err" && fail "intake: .i input must be refused" \

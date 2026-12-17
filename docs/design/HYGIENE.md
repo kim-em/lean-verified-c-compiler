@@ -306,3 +306,15 @@ The fourth item, the inventory of native primitives reachable from the
 compiler executable, is not needed yet: the executable does not run the
 verified code generator (`docs/TRUST.md`, section 1). It is added when it
 does, in milestone 3.
+
+## The executable's imports
+
+`scripts/exe-imports.sh` (run by `scripts/audit.sh`) checks that the
+import closure of lean-cc's root module (lakefile.toml's `lean_exe`)
+contains no test module (a name component containing `Tests`) and not the
+umbrella `VerifiedCC`, which imports them all. Lean runs every module's
+initialisers, closed terms included, at each start of the program: through
+`import VerifiedCC` in `Driver/Main.lean`, the complex tests of #167
+(`VerifiedCC/C/SemTestsComplex.lean`) cost about 1.8 s per lean-cc
+invocation, and hosted CI ran about ten times slower. The self-test refuses
+a test module imported transitively and the umbrella, each for its reason.

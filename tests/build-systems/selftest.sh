@@ -214,6 +214,14 @@ inv oldfe; fake_rec "$I" 1 "y.c:3:4: error: a switch statement [slice1.stmt]\nle
 clean_failure "oldfe" "$I" 2; expect fail "clean_failure: an old intake id ([slice1.stmt]) is no frontend error for a frontend rejection"
 inv badspell; fake_rec "$I" 1 "y.c:3:4: error: a switch statement [slicex.stmt]\nlean-cc: y.c: outside the slice (1 reason above)\n"
 clean_failure "badspell" "$I" 2; expect fail "clean_failure: a rejection whose reason has another prefix ([slicex.*]) fails"
+# A reason of the whole unit has no location (the intake's [slice.string]):
+# it counts toward the summary, and a summary short of it still fails.
+inv unloc; fake_rec "$I" 1 "y.c:5:18: error: string literals are outside the slice [slice.expr]\nerror: string literals are outside the slice [slice.string]\nlean-cc: y.c: outside the slice (2 reasons above)\n"
+clean_failure "unloc" "$I" 2; expect pass "clean_failure: a reason without a location ([slice.string]) counts toward the summary"
+inv unloc1; fake_rec "$I" 1 "y.c:5:18: error: string literals are outside the slice [slice.expr]\nerror: string literals are outside the slice [slice.string]\nlean-cc: y.c: outside the slice (1 reason above)\n"
+clean_failure "unloc1" "$I" 2; expect fail "clean_failure: a summary that leaves out a reason without a location fails"
+inv unlocbad; fake_rec "$I" 1 "error: string literals [slicex.string]\nlean-cc: y.c: outside the slice (1 reason above)\n"
+clean_failure "unlocbad" "$I" 2; expect fail "clean_failure: a reason without a location and another prefix ([slicex.*]) fails"
 inv crashcfg; LEANCC_REAL="$out/crashing/lean-cc" "$wrap" -c x.c 2>/dev/null
 configure_ok "crashcfg" "$I"; expect fail "configure_ok: a crash during configure fails"
 inv lost; rej; fake_rec "$I" 1 "lean-cc: y.c: outside the slice (2 reasons above)\n"

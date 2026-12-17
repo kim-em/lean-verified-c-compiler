@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# The executable lean-cc links no test module and not the umbrella module
+# VerifiedCC (scripts/ExeImports.lean): Lean runs the initialisers of its
+# whole import closure at every start, so a test module's closed terms are
+# computed by every lean-cc invocation (#167's complex tests cost 1.8 s a
+# start through Driver.Main's `import VerifiedCC`). The root module is the
+# one lakefile.toml gives the executable lean-cc. Then self-test, in a
+# private scratch directory (nothing is written to the checkout), that the
+# check fails on a test module imported transitively and on the umbrella,
+# each for its reason, and passes a closure without them.
+# Run by scripts/audit.sh.
+set -uo pipefail
+root=$(cd "$(dirname "$0")/.." && pwd); cd "$root"
+exe_root=$(python3 -I -c 'import tomllib
+exes = [e for e in tomllib.load(open("lakefile.toml", "rb")).get("lean_exe", []) if e.get("name") == "lean-cc"]
+if len(exes) != 1 or "root" not in exes[0]: raise SystemExit(1)
+print(exes[0]["root"])') || { echo "exe-imports: lakefile.toml has no one lean_exe lean-cc with a root" >&2; exit 2; }
+status=0
+LAKE_RESTORE_ARTIFACTS=true lake build "$exe_root" >/dev/null 2>&1 || { echo "exe-imports: $exe_root does not build" >&2; exit 2; }
+lake env lean --run scripts/ExeImports.lean "$exe_root" || status=1
+
+# Self-test: probe modules compiled in the scratch directory with `lean -o`.
+scratch=$(mktemp -d)
+trap 'rm -rf "$scratch"' EXIT
+mkdir -p "$scratch/src/ExeProbe" "$scratch/lib/ExeProbe"
+printf 'import Driver.UnitRecord\n' > "$scratch/src/ExeProbe/Ok.lean"
+printf 'import VerifiedCC.C.SemTestsInts\n' > "$scratch/src/ExeProbe/Mid.lean"
+printf 'import Driver.UnitRecord\nimport ExeProbe.Mid\n' > "$scratch/src/ExeProbe/Trans.lean"
+printf 'import VerifiedCC\n' > "$scratch/src/ExeProbe/Umbrella.lean"
+LAKE_RESTORE_ARTIFACTS=true lake build Driver.UnitRecord VerifiedCC.C.SemTestsInts VerifiedCC >/dev/null 2>&1 \
+  || { echo "FAIL exe-imports selftest: the probes' imports do not build"; exit 1; }
+for m in Ok Mid Trans Umbrella; do
+  lake env sh -c 'LEAN_PATH="$1:$LEAN_PATH" exec lean --root="$4" -o "$2.olean" -i "$2.ilean" "$3"' sh \
+    "$scratch/lib" "$scratch/lib/ExeProbe/$m" "$scratch/src/ExeProbe/$m.lean" "$scratch/src" >/dev/null 2>&1 \
+    || { echo "FAIL exe-imports selftest: the probe ExeProbe.$m did not build"; exit 1; }
+done
+selftest() { # description, expected (accept|reject), reason (regex, for a refusal), module
+  local d=$1 want=$2 pat=$3 r out why=
+  if out=$(lake env sh -c 'LEAN_PATH="$1:$LEAN_PATH"; export LEAN_PATH; shift; exec lean --run "$@"' sh "$scratch/lib" \
+      scripts/ExeImports.lean "$4" 2>&1); then r=accept; else r=reject; why=$(grep -m1 -E -- "FAIL.*$pat" <<<"$out" || grep -m1 FAIL <<<"$out"); fi
+  if [ $r = "$want" ] && { [ $r = accept ] || grep -qE -- "$pat" <<<"$why"; }; then
+    echo "PASS exe-imports selftest: $d${why:+ [$why]}"
+  else echo "FAIL exe-imports selftest: $d (got $r, want $want${pat:+ for '$pat'})${why:+ [$why]}"; status=1; fi
+}
+selftest "a closure without test modules passes" accept "" ExeProbe.Ok
+selftest "a test module imported through another module is refused" reject "contains VerifiedCC\\.C\\.SemTestsInts: a test module" ExeProbe.Trans
+selftest "the umbrella VerifiedCC is refused" reject "contains VerifiedCC: the umbrella module" ExeProbe.Umbrella
+exit $status

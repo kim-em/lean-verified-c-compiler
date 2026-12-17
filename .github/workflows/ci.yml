@@ -163,7 +163,11 @@ jobs:
       # seccomp profile denies, so some runs fail at start-up
       # ("CHECK failed: msan_linux.cpp"), whatever the program. The
       # pinned host (docs/TOOLCHAIN.md) runs the harness with MSan.
+      # About twice the step's normal time (23 minutes on 2026-12-17): a
+      # hung test fails the run instead of holding main's queue, whose
+      # runs are not cancelled, for the default 360 minutes.
       - name: Test suite
+        timeout-minutes: 60
         env:
           DIFFTEST_SANITIZERS: gcc-asan-ubsan,clang-asan-ubsan
         run: |

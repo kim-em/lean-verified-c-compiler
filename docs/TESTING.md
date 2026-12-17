@@ -990,7 +990,7 @@ the documented workaround is used:
 
 | Tool | Default that fails | Why | Workaround | Until |
 |---|---|---|---|---|
-| Autoconf >= 2.70 | "checking whether we are cross compiling" runs a program with `FILE *` | a pointer to a structure is outside the slice | configure as a cross build (`--build=x86_64-unknown-linux-gnu --host=x86_64-pc-linux-gnu`), which skips that one run | the structs slice |
+| Autoconf >= 2.70 | "checking whether we are cross compiling" runs a program that calls `fopen ("conftest.out", "w")` | string literals are outside the slice (`[slice.string]`, #175) | configure as a cross build (`--build=x86_64-unknown-linux-gnu --host=x86_64-pc-linux-gnu`), which skips that one run | the strings slice |
 | Meson | `b_staticpic` compiles static libraries with `-fPIC`; the default `debug` build type passes `-g` | `-fPIC` arrives in milestone 6; the verified backend emits no debug information (milestone 11) | `-Db_staticpic=false -Ddebug=false` | milestones 6 and 11 |
 
 Autoconf 2.69 is skipped (its test program `int main ()` has no
