@@ -9,7 +9,7 @@ regression tests must catch. `scripts/mutation-check.sh` does this.
 The mutations change trusted code only (`trusted` in
 `scripts/mutation_check.py`): the specification (`VerifiedCCSpec/`: the C
 semantics, the intake's checks, the x86-64 model, linking and the open
-loader assumption), the pinned frontend it includes (`CFrontend`), and the
+loader assumption), the pinned frontend it includes (`LeanCFrontend`), and the
 linked-image check (`VerifiedCC/Target/ImageCheck.lean`, `ImageUnits.lean`,
 `LinkCheck.lean`, `Elf.lean`, `Disasm.lean`; docs/TRUST.md, *Trusted tooling outside the
 specification*). For that code the regression tests are the only check
@@ -1948,15 +1948,15 @@ breaks `Linearise.correct`.
 
 A `switch` on a missing value, the blocks `switchV` enters, the
 frontend's conversion of `case` values and its duplicate check (mutated
-in the scratch copy's CFrontend package, which the check does not
+in the scratch copy's LeanCFrontend package, which the check does not
 change).
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
 | `m4-switch-void` | C/Step | Step.switchUB: a switch on the missing value of a call is not undefined | C/SemTestsJump `switch_void_ub` | not measured |
 | `m4-switchv-path` | C/Step | Step.switchV: the jump enters none of the blocks on its path | C/SemTestsJump `switch_enters_scope` | not measured |
-| `m4-fe-case-noconv` | CFrontend Elab/Body | addCase: case values not converted to the promoted controlling type | C/SemTestsJumpFrontend `frontend_case_converted` | not measured |
-| `m4-fe-case-nodup` | CFrontend Elab/Body | addCase: duplicate case values accepted | C/SemTestsJumpFrontend `frontend_case_duplicate` | not measured |
+| `m4-fe-case-noconv` | LeanCFrontend Elab/Body | addCase: case values not converted to the promoted controlling type | C/SemTestsJumpFrontend `frontend_case_converted` | not measured |
+| `m4-fe-case-nodup` | LeanCFrontend Elab/Body | addCase: duplicate case values accepted | C/SemTestsJumpFrontend `frontend_case_duplicate` | not measured |
 
 ## Issue 55 (`switch` from its statement, placed jumps)
 
@@ -2495,7 +2495,7 @@ The intake is unchanged (closing is not in the main theorems).
 | `m4v-callin-entry` | C/Step | Step.callInVol: the callback enters the body without writing the volatile parameters | C/SemTestsVolatile `callIn_vol_param_entry` | not measured |
 | `m4v-param-all` | C/Step | volEntry: every parameter is written, not only the volatile ones | C/SemTestsVolatile `vol_param_entry` | not measured |
 | `m4v-param-read-vol` | C/Step | paramRead: the bound value is read through a volatile lvalue (an extra read event) | C/SemTestsVolatile `vol_param_entry` | not measured |
-| `m4v-fe-discard` | CFrontend Elab/Body (scratch copy) | an expression statement without lvalue conversion, so `v;` does not read `v` | C/SemTestsVolatileFrontend `frontend_discarded_volatile_read` | not measured |
+| `m4v-fe-discard` | LeanCFrontend Elab/Body (scratch copy) | an expression statement without lvalue conversion, so `v;` does not read `v` | C/SemTestsVolatileFrontend `frontend_discarded_volatile_read` | not measured |
 | `m4v-ptr-expose-init` | C/Step | Step.initVol: the event's value is `ToAbi`'s, which exposes a pointer's pointee | C/SemTestsVolatile `vol_ptr_init_private` | not measured |
 | `m4v-ptr-expose-load` | C/Step | VolStep.load: the event's value is `ToAbi`'s, which exposes a pointer's pointee | C/SemTestsVolatile `vol_ptr_load_private` | not measured |
 | `m4v-ptr-expose-store` | C/Step | VolStep.store: the event's value is `ToAbi`'s, which exposes a pointer's pointee | C/SemTestsVolatile `vol_ptr_store_private` | not measured |
@@ -3000,7 +3000,7 @@ definition now after it (`arrayBase`); rerun once, killed in
 | `cx-div64-min-eq` | C/Complex | cdiv64: a ratio of magnitude exactly DBL_MIN takes Smith's ordinary formula (\|c\| < \|d\|) | C/SemTestsComplex `gcc_boundaries` | not measured |
 | `cx-div64-min-eq2` | C/Complex | cdiv64: a ratio of magnitude exactly DBL_MIN takes Smith's ordinary formula (\|c\| >= \|d\|) | C/SemTestsComplex `gcc_boundaries` | not measured |
 
-## The CFrontend repin (lean-c-frontend's current AST)
+## The CFrontend repin, before 521a0a90 (lean-c-frontend's AST then)
 
 The repin binds the frontend's new fields in every rule and refuses its
 new nodes at intake. The new premises of the semantics, and the intake's
@@ -4051,7 +4051,7 @@ VerifiedCC/Proof/Progress/Pres.lean passes to `plugRet_GR`).
 | `vla-ptradd-conflict` | C/Expr | Red.vmPtrAdd: conflicting operands are not undefined | VerifiedCC/C/SemTestsVla `vm_ptr_add_conflict_ub` | not measured |
 | `vla-ptrdiff-exact` | C/Expr | Red.vmPtrDiff: pointers not a whole number of elements apart may be subtracted | VerifiedCC/C/SemTestsVla `vm_ptr_diff_inexact_ub` | not measured |
 | `vla-ptrdiff-value` | C/Expr | Red.vmPtrDiff: the difference is in bytes, not elements | VerifiedCC/C/SemTestsVla `vm_ptr_diff_value` | not measured |
-| `vla-inslice` | C/Expr | NodeInSlice: a VLA node with no step is stuck, not undefined | VerifiedCC/C/SemTestsVla `vm_nodes_inSlice` | not measured |
+| `vla-inslice` | C/Expr | NodeInSlice: a vlaSizeof, vmPtrAdd or vmPtrDiff node with no step is stuck, not undefined | VerifiedCC/C/SemTestsVla `vm_nodes_inSlice` | not measured |
 | `vla-lenruntime` | C/Vla | lenRuntime: an unspecified length [*] does not make an array variably modified | VerifiedCC/C/SemTestsVla `vla_runtime_array` | not measured |
 | `vla-alloca-base` | C/Step | Step.alloca: the allocation is freed at the end of the innermost block, not at return | VerifiedCC/C/SemTestsVla `alloca_allocates` | not measured |
 | `vla-alloca-settle` | C/Step | Step.alloca: the operand's accesses are not settled by the call | VerifiedCC/C/SemTestsVla `alloca_allocates` | not measured |
@@ -4087,17 +4087,13 @@ VerifiedCC/Proof/Progress/Pres.lean passes to `plugRet_GR`).
 | `vla-anynode-complit` | Frontend/Slice | Slice.Expr.anyNode: a compound literal's initialiser is not searched | tests/lean/IntakeTests `vla_ret_stmt_expr_rejected` | not measured |
 | `vla-ptrdiff-fixed-refused` | Frontend/Slice | Slice: a fixed-stride pointer subtraction with a variably modified pointee is not refused as `slice.vla` | tests/lean/IntakeTests `vm_ptr_diff_fixed_rejected` | not measured |
 | `vla-vmtype-pointer` | Frontend/Slice | Slice.vmType: a pointer to a variably modified type is not variably modified | tests/lean/IntakeTests `vm_ptr_diff_fixed_rejected` | not measured |
-| `vla-atomic-ptradd-refused` | Frontend/Slice | Slice: an atomic addition to a pointer to a VLA is not refused as `slice.vla` | tests/lean/IntakeTests `vm_atomic_ptr_add_rejected` | not measured |
-| `vla-atomic-vmsized` | Frontend/Slice | ExprNode.vmAtomicPtrAdd: a fixed-stride atomic pointer addition with a variably modified pointee is refused as slice.vla | tests/lean/IntakeTests `vm_atomic_ptr_add_rejected` | not measured |
-| `vla-rmw-call-refused` | Frontend/Slice | Slice.checkFunction: a full expression with a VLA pointer update and a call is not refused | VerifiedCC/C/SemTestsVlaFrontend `frontend_vm_rmw_call_refused` | not measured |
 | `vla-lift-vm-ptr-add` | C/EvalOrder | liftThrough: a pending store is not lifted out of pointer addition on a pointer to a VLA | VerifiedCC/C/SemTestsVla `vm_ptr_add_lifts_pend` | not measured |
 | `vla-lift-vm-ptr-diff` | C/EvalOrder | liftThrough: a pending store is not lifted out of pointer subtraction on pointers to a VLA | VerifiedCC/C/SemTestsVla `vm_ptr_add_lifts_pend` | not measured |
 | `vla-early-sizeof-src` | C/EvalOrder | nodeEarlyOk: an unevaluated vlaSizeof fails the early-read check | VerifiedCC/C/SemTestsVla `compound_early_past_vla` | not measured |
 | `vla-early-vm-ptr-src` | C/EvalOrder | nodeEarlyOk: unevaluated VLA pointer arithmetic fails the early-read check | VerifiedCC/C/SemTestsVla `compound_early_past_vla` | not measured |
 | `vla-early-vm-op` | C/Expr | RExpr.earlyOk: an unfolded vlaSizeof fails the early-read check | VerifiedCC/C/SemTestsVla `compound_early_past_vla` | not measured |
 | `vla-early-stride` | C/Expr | RExpr.earlyOk: the element size of VLA pointer arithmetic is not checked before it is started | VerifiedCC/C/SemTestsVla `compound_early_past_vla` | not measured |
-| `vla-rmw-call-builtin` | Frontend/Slice | ExprNode.isCall: a builtin (sequenced as a call) does not count as a call | VerifiedCC/C/SemTestsVlaFrontend `frontend_vm_rmw_call_refused` | not measured |
-| `vla-rmw-effect-refused` | Frontend/Slice | Slice: the frontend's `p = p + e` for a VLA pointer is not refused when `e` may have a side effect | tests/lean/IntakeTests `vm_rmw_effect_rejected` | not measured |
+| `vla-early-stride-held` | C/Expr | RExpr.earlyOk: a VLA compound assignment's element-size source is not checked while a read is held | VerifiedCC/C/SemTestsVla `vm_compound_held_early_stride` | not measured |
 | `vla-decay-packed-refused` | C/Expr | decayExtent: a member asks the alignment its structure's layout gives it (packed layouts modelled, not refused) | VerifiedCC/C/SemTestsVla `packed_member_decay_natural` | not measured |
 | `vla-decay-quals` | C/Expr | decayExtent: an aligned typedef of the designator's type is not asked | VerifiedCC/C/SemTestsVla `vm_ptr_align_typedef` | not measured |
 | `vla-alloca-plugret` | C/Step | Step.alloca: the sequenced operands before the call are not settled by it | VerifiedCC/C/SemTestsVla `alloca_settles_comma` | not measured |
@@ -4133,6 +4129,29 @@ VerifiedCC/Proof/Progress/Pres.lean passes to `plugRet_GR`).
 | `vla-alloca-decl` | C/Vla | allocaDecl: alloca's operand is an int, not a size_t | VerifiedCC/C/SemTestsVlaFrontend `frontend_alloca` | not measured |
 | `vla-alloca-bycall` | C/Step | Step.alloca: the return settles the operand as a sequence point, not as a call's | VerifiedCC/C/SemTestsVla `alloca_allocates` | not measured |
 | `vla-addbase` | C/Step | Cont.addBase: the block is not added to the function's outermost block | VerifiedCC/C/SemTestsVla `alloca_survives_break` | not measured |
+| `vla-boundexpr-settle` | C/Expr | Red.vlaBoundL: the size's accesses are dropped once the bound is stored | VerifiedCC/C/SemTestsVla `vla_bound_expr_stores` | not measured |
+| `vla-boundexpr-val-fp` | C/Expr | Red.vlaBoundR: the node's value drops the size's accesses | VerifiedCC/C/SemTestsVla `vla_bound_expr_value` | not measured |
+| `vla-compound-stride` | C/Expr | Red.vmCompoundStride: the index is started as the element size | VerifiedCC/C/SemTestsVolRMW `vm_rmw_stride` | not measured |
+| `vla-incdec-stride` | C/Expr | Red.vmIncDecStride: the lvalue is started as the element size | VerifiedCC/C/SemTestsVolRMW `vm_rmw_stride` | not measured |
+| `vla-vm-ptr-compound-value` | C/Expr | Red.vmPtrCompound: the value of p += n is the pointer read, not the one stored | VerifiedCC/C/SemTestsVolRMW `vm_ptr_add` | not measured |
+| `vla-vm-ptr-incdec-post` | C/Expr | Red.vmPtrIncDec: prefix and postfix values swapped | VerifiedCC/C/SemTestsVolRMW `vm_ptr_inc` | not measured |
+| `vla-vol-vm-ptr-compound-order` | C/VolRMW | VolRMW.vmPtrCompound: the write's event before the read's | VerifiedCC/C/SemTestsVolRMW `vol_vm_ptr_add_events` | not measured |
+| `vla-vol-vm-ptr-incdec-post` | C/VolRMW | VolRMW.vmPtrIncDec: a postfix operator's value is the new pointer | VerifiedCC/C/SemTestsVolRMW `vol_vm_ptr_postinc_events` | not measured |
+| `s1-range-hoisted` | Frontend/Slice | Slice.replicatedAt?: the reads of a GNU range's hoisted temporaries count as replicated values | tests/lean/IntakeTests `range_hoisted_accepted` | not measured |
+| `vla-vm-ptr-compound-nc` | C/Expr | Red.vmPtrCompound: the read of the pointer need not be unsequenced-conflict-free with the index | VerifiedCC/C/SemTestsVolRMW `vm_ptr_add_conflict` | not measured |
+| `vla-accessed-vm-compound` | C/Expr | accessed: a completed += on a pointer to a VLA accesses nothing | VerifiedCC/C/SemTestsVolCases `vm_ptr_compound_vol_obj_ub` | not measured |
+| `vla-accessed-vm-held` | C/Expr | accessed: a completed += on a pointer to a VLA with its read held accesses nothing | VerifiedCC/C/SemTestsVolCases `vm_ptr_compound_held_vol_obj_ub` | not measured |
+| `vla-accessed-vm-incdec` | C/Expr | accessed: a completed ++ of a pointer to a VLA accesses nothing | VerifiedCC/C/SemTestsVolCases `vm_ptr_incdec_vol_obj_ub` | not measured |
+| `vla-compoundlhs-vm` | C/EvalOrder | compoundLhs: += on a pointer to a VLA has no early read | VerifiedCC/C/SemTestsVolRMW `vm_rmw_early_read` | not measured |
+| `vla-compound-stride-held` | C/Expr | Red.vmCompoundStrideHeld: the index is started as the element size | VerifiedCC/C/SemTestsVolRMW `vm_rmw_held_stride` | not measured |
+| `vla-compound-held-mem` | C/Expr | Red.vmCompoundHeld: the update reads the memory as it is now, not the held bytes | VerifiedCC/C/SemTestsVolRMW `vm_ptr_sub_held` | not measured |
+| `vla-compound-drop-keeps` | C/Expr | Red.vmCompoundDrop: the held read is kept when the element size has a call ready | VerifiedCC/C/SemTestsVolRMW `vm_rmw_held_drop` | not measured |
+| `vla-heldread-stride` | C/Expr | heldRead: a held read with the element size started is not a read-modify-write in progress | VerifiedCC/C/SemTestsVolRMW `vm_rmw_held_open` | not measured |
+| `atom-volstep-exchange-event` | C/Step | AtomicVolStep.exchange: the event's read and written values swapped | VerifiedCC/C/SemTestsAtomics `tas_void_steps` | not measured |
+| `atom-volredex-exchange` | C/Atomic | AtomicVolRedex: a volatile exchange is not a volatile atomic redex (a silent step) | VerifiedCC/C/SemTestsAtomics `tas_vol_redex` | not measured |
+| `atom-exchange-nv` | C/Atomic | AtomicStep.exchange: a volatile object has no exchange | VerifiedCC/C/SemTestsAtomics `tas_void_steps` | not measured |
+| `atom-nodein-exchange-nv` | C/Atomic | AtomicNodeIn: a volatile exchange is not an atomic redex; a valid one still steps (`Step.atomicVol`, `tas_void_steps`), and one with no volatile step (through a null object pointer, say) loses `Step.atomicVolUB` and is stuck, not undefined | VerifiedCC/C/SemTestsAtomics `tas_vol_redex` | not measured |
+| `s1-user-initv` | Frontend/Slice | Slice.checkLocal: a C local renamed __initv.N is not refused | tests/lean/IntakeTests `user_initv_rejected` | not measured |
 
 ## Milestone 6, PR 2 (PIEs)
 
@@ -4869,6 +4888,95 @@ their named tests.
 | `s1-names-local-call` | Frontend/Slice | Slice.ExprNode.namesLocal: a call's arguments are not looked at | tests/lean/IntakeTests `init_order_names_rejected` | the `set(&s.a.x)` guard |
 | `s1-names-local-comma` | Frontend/Slice | Slice.ExprNode.namesLocal: the operands of a binary operator, a comma among them, are not looked at | tests/lean/IntakeTests `init_order_names_rejected` | |
 | `cl-zero-agg-foot` | C/Expr | Red.litZeroAgg: the zero step of a structure or union leaves its writes out of the footprint | C/SemTestsCompLit `lit_zero_split` | |
+
+### The lean-c-frontend 521a0a90 repin
+
+The frontend now gives an initialiser's steps in list order
+(lean-c-frontend#166), where the pinned GCC uses layout order in these
+examples (decision 43), so `Slice.checkInitOrder` sorts the stores into layout order
+(`layoutStores`, by `pathLayoutLE`) before looking for a descent. On a
+list with no hoisted value it refuses exactly what it refused before. It
+no longer keeps `init-hoisted.c` refused on its own: `Slice.checkHoisted`
+does (below). `s1-init-order-no-sort`,
+`s1-path-layout-head` and `s1-path-layout-rest` were added, killed by
+`init_order_list_steps`, and `s1-init-order` and
+`s1-init-order-adjacent` (hunks unchanged) were run again
+(`s1-init-order-pure` got a new hunk in round 2, below). The frontend
+evaluates a value that names the object, in a store after the first
+elaborated step (which may be an implicit zero), into a
+temporary before the object's stores (`hoistSelfReads`), so
+`Slice.checkHoisted` refuses such a value unless it is an address whose
+evaluation cannot be undefined (`Expr.hoistSafe`, Codex round 6): `s1-hoisted-block`, `s1-hoisted-reads` and `s1-hoisted-names`
+were added, killed by `init_hoisted_rejected`, and `s1-hoisted-unsafe-add`
+in round 6, killed by `hoisted_unsafe_rejected`. Round 7: `&a[k]` is
+accepted up to one past the end, as `a + k` is (6.5.3.2p3), and a
+converted index only when the constant is in 0..127, which the conversions
+`constIdx?` follows (not one to `_Bool`) keep (6.3.1.3p1;
+`(unsigned int)(signed char)255` is refused): `s1-hoisted-idx-conv` and
+`s1-hoisted-addr-one-past` were added, killed by
+`hoisted_unsafe_rejected`. `entryVal` converts from the frontend's `_Atomic int` incoming
+type of a K&R `_Atomic _Bool` parameter too: `atom-entry-atomic-incoming`
+was added. Codex round 2: `layoutStores` is a natural merge sort
+(`storeRuns`, `mergeStores`), so `s1-init-order-no-sort` got a new hunk
+and `s1-store-runs` and `s1-merge-stable` were added; the read of a
+hoisted temporary counts as the value it stands for (`Expr.initPure`):
+`s1-init-pure-hoisted`, `s1-hoisted-read-volatile`, and a new hunk for
+`s1-init-order-pure`; `prune` keeps the other `__asm__` names of a
+symbol with their entry: `s1-prune-shared-globals`, `-strs` and
+`-refs`; the compare-exchange with write-back has rules
+(`AtomicStep.casOkWB`, `casFail` for either): `atom-casokwb-nowb` and
+`atom-casfail-nowb` were added, and `atom-kids-cas`,
+`atom-casok-expected` and `atom-casok-expected-val` got new hunks. A reference
+through another name of a symbol `__asm__` labels share
+(`VarRef.global _ (some n)`) is refused under `slice.asm-shared`
+(`s1-asm-shared-forbidden`, `s1-asm-shared-node`,
+`s1-asm-shared-callee`), and the frontend's three new VLA nodes under
+`slice.vla` (`s1-vla-bound-expr`, `s1-vla-ptr-rmw`). The atomic nodes
+gained `buffer` (and a compare-exchange `writeBack`), and the rules of
+the C semantics match the forms with `buffer` false (the compare-exchange
+rules cover either `writeBack`, `casOk` without it and `casOkWB` with it): `atom-nodein-vol-load`,
+`atom-volredex`, `atom-volredex-store`, `atom-vol-load-addr`,
+`atom-vol-store-read`, `atom-volstore-mem` and `atom-kids-cas` got
+hunks with the `false` fields; `la-null-arr-type` and
+`la-null-fun-decay` got hunks naming the entry's own name
+(`.global s none`). Run once with `LAKE_ARTIFACT_CACHE=false -j 4`: all
+killed in their named tests.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `s1-init-order-no-sort` | Frontend/Slice | Slice.layoutStores: the stores are kept in list order, not sorted into layout order | tests/lean/IntakeTests `init_order_list_steps` | |
+| `s1-path-layout-head` | Frontend/Slice | Slice.pathLayoutLE: an earlier first step does not put a path first | tests/lean/IntakeTests `init_order_list_steps` | |
+| `s1-path-layout-rest` | Frontend/Slice | Slice.pathLayoutLE: the steps after an equal first step are not compared | tests/lean/IntakeTests `init_order_list_steps` | |
+| `s1-store-runs` | Frontend/Slice | Slice.storeRuns: a store out of layout order continues the run | tests/lean/IntakeTests `init_order_list_steps` | |
+| `s1-merge-stable` | Frontend/Slice | Slice.mergeStores: of two stores of one place, the later run's comes first | tests/lean/IntakeTests `init_order_list_steps` | |
+| `s1-init-pure-hoisted` | Frontend/Slice | Slice.Expr.initPure: the read of a hoisted temporary counts as a read | tests/lean/IntakeTests `init_order_hoisted_read` | |
+| `s1-hoisted-read-volatile` | Frontend/Slice | Slice.Expr.hoistedRead: a volatile object's read is taken for a hoisted temporary's | tests/lean/IntakeTests `init_order_hoisted_read` | |
+| `s1-prune-shared-globals` | Frontend/Slice | Slice.prune: the other names of a removed object's symbol are kept | tests/lean/IntakeTests `prune_shared_names` | |
+| `s1-prune-shared-strs` | Frontend/Slice | Slice.prune: the literals of a kept other name's inline body are removed | tests/lean/IntakeTests `prune_shared_names` | |
+| `s1-prune-shared-refs` | Frontend/Slice | Slice.prune: what a kept other name's inline body refers to may be removed | tests/lean/IntakeTests `prune_shared_names` | |
+| `atom-casokwb-nowb` | C/Atomic | AtomicStep.casOkWB: a compare-exchange with write-back that succeeds does not copy the old value into *expected | C/SemTestsAtomics `cas_writeback_provenance` | |
+| `atom-casokwbback-none` | C/Atomic | AtomicUBSome.casOkWBBack: the premise that `*expected` cannot be written back is reversed (the rule then applies when the write-back can be made, not when it cannot) | C/SemTestsAtomics `cas_writeback_readonly_ub`, which proves `AtomicUBSome.casOkWBBack` of a read-only `*expected` directly | |
+| `atom-casfail-nowb` | C/Atomic | AtomicStep.casFail: a failing compare-exchange with write-back has no step | C/SemTestsAtomics `cas_writeback_failure` | |
+| `atom-entry-atomic-incoming` | C/Step | entryVal: an argument to a K&R atomic integer parameter whose incoming type is atomic (the frontend's, lean-c-frontend#143) is not converted | C/SemTestsAtomics `knr_atomic_bool_bind_atomic_incoming` | |
+| `s1-hoisted-block` | Frontend/Slice | Slice.checkStmt: a block's values evaluated before the stores of the object they name are not looked at | tests/lean/IntakeTests `init_hoisted_rejected` | the hoisted-value guards |
+| `s1-hoisted-reads` | Frontend/Slice | Slice.hoistedSelfRef?: a hoisted value that is an address that cannot be undefined (`Expr.hoistSafe`) is refused | tests/lean/IntakeTests `init_hoisted_rejected` | |
+| `s1-hoisted-unsafe-add` | Frontend/Slice | Slice.Expr.hoistSafe: a hoisted pointer addition of a constant is taken to be defined past one past the end | tests/lean/IntakeTests `hoisted_unsafe_rejected` | |
+| `s1-hoisted-idx-conv` | Frontend/Slice | Slice.Expr.constIdx?: a converted index is taken at its unconverted value | tests/lean/IntakeTests `hoisted_unsafe_rejected` | |
+| `s1-hoisted-addr-one-past` | Frontend/Slice | Slice.Expr.hoistSafe: `&` of a subscript one past the end is refused | tests/lean/IntakeTests `hoisted_unsafe_rejected` | |
+| `s1-hoisted-names` | Frontend/Slice | Slice.hoistedSelfRef?: a value naming the object the run after it initialises is not taken for a hoisted one | tests/lean/IntakeTests `init_hoisted_rejected` | |
+| `s1-hoisted-temp-only` | Frontend/Slice | Slice.hoistedSelfRef?: any local's initialiser naming the next object (a compound literal, say) is taken for a hoisted temporary (Codex round 9) | tests/lean/IntakeTests `init_hoisted_rejected` | |
+| `s1-asm-shared-forbidden` | Frontend/Slice | Slice.ExprNode.forbidden?: a reference through another name of a shared symbol is not forbidden | tests/lean/IntakeTests `asm_shared_rejected` | |
+| `s1-asm-shared-node` | Frontend/Slice | Slice.checkNode: a reference through another name of a shared symbol is in the slice | tests/lean/IntakeTests `asm_shared_rejected` | |
+| `s1-asm-shared-callee` | Frontend/Slice | Slice.checkCallee: a call through another name of a shared symbol is in the slice | tests/lean/IntakeTests `asm_shared_rejected` | |
+| `s1-vla-bound-expr` | Frontend/Slice | Slice.ExprNode.forbidden?: a variable length array bound in a type name is not forbidden | tests/lean/IntakeTests `vla_nodes_forbidden` | |
+| `s1-vla-ptr-rmw` | Frontend/Slice | Slice.ExprNode.forbidden?: a compound assignment, '++' or '--' on a pointer to a variable length array is not forbidden | tests/lean/IntakeTests `vla_nodes_forbidden` | |
+| `vlab-ptrcast` | C/Expr | ptrCast: a pointer conversion under a VLA type name's bound (`vlaBoundExpr`) is not seen | C/SemTestsCharMember `vla_bound_transparent` | |
+| `vlab-elemrepr` | C/Expr | elemRepr: a member's address under the bound is taken for a representation access | C/SemTestsCharMember `vla_bound_transparent` | |
+| `vlab-arrrepr` | C/Expr | arrRepr: a pointer into a member array under the bound is taken for one into a representation | C/SemTestsCharMember `vla_bound_transparent` | |
+| `vlab-lvthrough` | C/Expr | lvThrough: an address under the bound is not followed | C/SemTestsCharMember `vla_bound_transparent` | |
+| `vlab-addrtarget` | C/Expr | addrTarget: the designator of an address under the bound is lost | C/SemTestsCharMember `vla_bound_addr` | |
+| `vlab-addrobj` | C/Expr | addrObjP: a copy through the bound designates nothing (Codex round 14) | C/SemTestsCharMember `vla_bound_addr` | |
+| `vlab-ptrobj` | C/Expr | ptrObj: the object a pointer under the bound designates is lost | C/SemTestsCharMember `vla_bound_ptrObj` | |
 
 ## Bit-level footprints
 

@@ -669,9 +669,9 @@ def cmd_run(a):
 
 # ---- corpora ----
 
-# The Lake package of lean-c-frontend is `CFrontend` (its checkout directory and
+# The Lake package of lean-c-frontend is `LeanCFrontend` (its checkout directory and
 # its name in lake-manifest.json); the repository keeps its name.
-FRONTEND = os.path.join(harness.REPO, ".lake", "packages", "CFrontend")
+FRONTEND = os.path.join(harness.REPO, ".lake", "packages", "LeanCFrontend")
 
 
 def bench_cache():
@@ -735,8 +735,8 @@ def frontend_files():
         corpus_die("--frontend: tests/MANIFEST has no [lean-c-frontend-corpus] record with a git revision")
     with open(os.path.join(harness.REPO, "lake-manifest.json")) as f:
         pins = {p.get("name", "").strip("\u00ab\u00bb"): p.get("rev") for p in json.load(f).get("packages", [])}
-    if pins.get("CFrontend") != rev:
-        corpus_die(f"--frontend: lake-manifest.json pins lean-c-frontend (package CFrontend) at {pins.get('CFrontend')}, "
+    if pins.get("LeanCFrontend") != rev:
+        corpus_die(f"--frontend: lake-manifest.json pins lean-c-frontend (package LeanCFrontend) at {pins.get('LeanCFrontend')}, "
                    f"tests/MANIFEST records {rev}; update the record first")
     st, out, _ = harness.run(["git", "-C", FRONTEND, "rev-parse", "HEAD"], timeout=60)
     if st != 0 or out.decode().strip() != rev:

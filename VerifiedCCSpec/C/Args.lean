@@ -3,7 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCCSpec.C.Mem
-import CFrontend.Ast.Program
+import LeanCFrontend.Ast.Program
 
 /-!
 # The program's arguments: `int main(int argc, char *argv[])`
@@ -34,7 +34,7 @@ docs/C-SEMANTICS.md, *The program's arguments*.
 
 namespace VerifiedCC.C
 
-open CFrontend CFrontend.Ast
+open LeanCFrontend LeanCFrontend.Ast
 
 /-- The arguments of the program, `argv[0]` first: each string as its
 bytes, without the terminating null character. `argc` is the length of

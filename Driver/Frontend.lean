@@ -8,10 +8,10 @@ import Driver.BoolInit
 import Driver.VolInit
 import Driver.CaseRange
 import Driver.Overflow
-import CFrontend.Frontend
-import CFrontend.Check.Checker
-import CFrontend.Syntax.Print
-import CFrontend.Syntax.Lexer
+import LeanCFrontend.Frontend
+import LeanCFrontend.Check.Checker
+import LeanCFrontend.Syntax.Print
+import LeanCFrontend.Syntax.Lexer
 import VerifiedCCSpec.Frontend.Slice
 import VerifiedCC.Compile.Lower
 
@@ -33,7 +33,7 @@ bounds, `Bounds.check`, its symbol names, `Names.check`, and the facts
 `Typed` and `Scoped`; exactly the accepted set of
 `Main.TotalIntakeStatement`, `Main.sourceCheck_ok_iff`), so that
 `-fsyntax-only` accepts exactly what compilation does not reject. Before that, the
-frontend's own checker (`CFrontend.Check.checkWellTyped`, the `WellTyped`
+frontend's own checker (`LeanCFrontend.Check.checkWellTyped`, the `WellTyped`
 judgement that `lean-cfront` runs on every output) must accept it.
 
 A constant expression whose signed arithmetic overflows (the frontend's
@@ -106,7 +106,7 @@ and `__PIC__` (`pieMacros`), which the frontend leaves undefined.
 
 namespace Driver
 
-open CFrontend
+open LeanCFrontend
 
 /-- The name of the macro of a `-D` argument (`N`, `N=v` or `N(x)=v`) or
 a `-U` argument, as gcc reads it (`macroOperandName`: `-U ' /**/N'`
@@ -118,7 +118,7 @@ def macroName (arg : String) : String :=
   if n.isEmpty then String.ofList (arg.toList.takeWhile fun c => c != '=' && c != '(') else n
 
 /-- The macros that the frontend's force-included header
-(`CFrontend.Headers.features`, `__lean_cfront_features.h`) defines or
+(`LeanCFrontend.Headers.features`, `__lean_cfront_features.h`) defines or
 undefines: `__has_builtin`, `__has_extension`, `__has_feature` and the
 `__lean_cfront_has_builtin_…` table. The frontend processes the
 command line's `-D` and `-U` before that header, so it would silently
@@ -188,7 +188,7 @@ def pthreadIn : List String → Bool
 `pthread` holds: `_REENTRANT` defined (to `1`) before every macro of the
 command line (GCC 11's Linux specs: `%{pthread:-D_REENTRANT}` in
 `cpp_options`, which come before `%{D*&U*&A*}`). -/
-def pthreadFirst (pthread : Bool) (f : CFrontend.Options) : CFrontend.Options :=
+def pthreadFirst (pthread : Bool) (f : LeanCFrontend.Options) : LeanCFrontend.Options :=
   if pthread then { f with macros := #[.define "_REENTRANT"] ++ f.macros } else f
 
 /-- lean-c-frontend's profile for C input. Without Annex F (no
@@ -203,14 +203,14 @@ profile, since the frontend's `<tgmath.h>` names them in its real
 functions' macros too; `frontendMacros` defines `__STDC_NO_COMPLEX__`,
 and the slice refuses a use (`slice.type`, `slice.complex`). The host
 preprocessing pass predefines the same (`profileCppArgs`). -/
-def frontendProfile : CFrontend.Profile := .ofList [.annexF, .vla, .atomics]
+def frontendProfile : LeanCFrontend.Profile := .ofList [.annexF, .vla, .atomics]
 
 /-- The macros the driver defines for the frontend, before the user's:
 `__STDC_NO_COMPLEX__` (see `frontendProfile`) and `__STDC_NO_THREADS__`
 (C17 6.10.8.3): the slice has no thread-local storage (`slice.global`),
 so a program that has a fallback without `<threads.h>`'s facilities
 selects it. -/
-def frontendMacros : Array CFrontend.MacroOption := #[.define "__STDC_NO_COMPLEX__=1", .define "__STDC_NO_THREADS__=1"]
+def frontendMacros : Array LeanCFrontend.MacroOption := #[.define "__STDC_NO_COMPLEX__=1", .define "__STDC_NO_THREADS__=1"]
 
 /-- The refusal of a `-U` whose operand names no macro, as gcc refuses
 it ("macro names must be identifiers"; an invalid universal character
@@ -268,11 +268,11 @@ leaves them to the driver): `__pic__`, `__PIC__`, `__pie__` and
 compile default (`Options.hostPieLevel`), so
 the host preprocessing pass, which gets the user's flags and gcc's own
 default, agrees. -/
-def pieMacros (level : Nat) : Array CFrontend.MacroOption :=
+def pieMacros (level : Nat) : Array LeanCFrontend.MacroOption :=
   if level == 0 then #[] else
     #["__pic__", "__PIC__", "__pie__", "__PIE__"].map fun m => .define s!"{m}={level}"
 
-def frontendOptions (o : Options) : Except String CFrontend.Options := do
+def frontendOptions (o : Options) : Except String LeanCFrontend.Options := do
   let dialect ← match o.std with
     | none => pure Dialect.default
     | some s => match Dialect.parse? s with
@@ -309,7 +309,7 @@ def frontendOptions (o : Options) : Except String CFrontend.Options := do
 
   if let some (a, n) := reservedMacroArg? o.cppArgs.toList then
     throw s!"lean-cc: '{a}' is not supported with C input: lean-c-frontend defines '{n}' itself (in its __lean_cfront_features.h, read after the command line), so the option would be overridden"
-  let rec go : List String → CFrontend.Options → Except String CFrontend.Options
+  let rec go : List String → LeanCFrontend.Options → Except String LeanCFrontend.Options
     | [], f => pure f
     | a :: rest, f =>
       -- `-pthread` is GCC's `-D_REENTRANT` at preprocessing (its Linux
@@ -360,7 +360,7 @@ def intakeMessage (path : String) : VerifiedCC.Compile.CompileError → String
     s!"lean-cc: {path}: internal compiler error in {pass}: {msg} (a bug in lean-cc: this error branch is unreachable for units in the slice, docs/COMPLETENESS.md)"
 
 section ForDecl
-open CFrontend.Syntax
+open LeanCFrontend.Syntax
 
 /-- What a declarator makes of the identifier it declares, from the
 derivation nearest to the name: `0` nothing (the type is the specifiers'),
@@ -372,7 +372,7 @@ def declKind : Declarator → Nat
 where
   directKind : DirectDecl → Nat
     | .name .. | .abstract => 0
-    | .paren _ d => declKind d
+    | .paren _ _ d => declKind d
     | .array _ inner .. => let k := directKind inner; if k == 0 then 1 else k
     | .func _ inner .. => let k := directKind inner; if k == 0 then 2 else k
 
@@ -409,7 +409,7 @@ where
   directName? : DirectDecl → Option String
     | .name _ n _ => some n
     | .abstract => none
-    | .paren _ d => declName? d
+    | .paren _ _ d => declName? d
     | .array _ inner .. | .func _ inner .. => directName? inner
 
 /-- The `for` clause-1 declarators of the statement that may declare a
@@ -628,7 +628,7 @@ caller, `--check-image --c-unit` and `--emit-c-unit` among them (PR 21's
 eleventh review). `getEnv` reads the environment (the tests give
 another). The result names every stage (`Intake`); `frontendSlice` is its
 unit. -/
-def frontendSliceFull (fo : CFrontend.Options) (path : String)
+def frontendSliceFull (fo : LeanCFrontend.Options) (path : String)
     (getEnv : String → IO (Option String) := fun v => IO.getEnv v) (macroMaps : List String := []) :
     IO (Except String Intake) := do
   if let some m := macroMaps.head? then
@@ -640,11 +640,11 @@ def frontendSliceFull (fo : CFrontend.Options) (path : String)
     | .ok c => pure c
   -- The frontend always reports its warnings to us (it drops them under
   -- its `noWarnings`); `-w` only hides them from the output.
-  -- `elaborateFile`, keeping the files that the preprocessor flags as
-  -- system headers, which the intake needs (`Slice.prune`).
-  let fo' : CFrontend.Options := { fo with noWarnings := false }
-  -- `parseFile`, keeping the preprocessed text for the check of folded
-  -- remainders (`FoldedRem.foldedRemsIn`).
+  let fo' : LeanCFrontend.Options := { fo with noWarnings := false }
+  -- `preprocessFile` (the built-in preprocessor by default), keeping the
+  -- preprocessed text for the case-range scan and the check of folded
+  -- remainders (`FoldedRem.foldedRemsIn`); parsing it (`parseTextFull`)
+  -- gives the system files (`Intake.systemFiles`).
   -- With the built-in preprocessor, as `preprocessFile` runs it, but
   -- recording the files it reads (`Intake.reads`: a later write of the
   -- driver, the AST record, must replace none of them).
@@ -657,26 +657,25 @@ def frontendSliceFull (fo : CFrontend.Options) (path : String)
       match checked.mismatch? fo' with
       | some d => pure (#[d], none, none)
       | none =>
-        -- `InternalCpp.run` (as `preprocessFile` calls it), with the host's
-        -- `readFile` noting its path.
+        -- `InternalCpp.run` (as `preprocessFile` calls it, recording no
+        -- provenance), with the host's `readFile` noting its path.
         let env ← InternalCpp.envOf checked.env fo'
         let base := InternalCpp.ioHost env.lookup none
         let host : InternalCpp.Host IO.RealWorld :=
           { base with readFile := fun p => do readsRef.modify (·.push p); base.readFile p }
-        let (r, _) ← InternalCpp.runCore host (env.config true false {}) env.predefined env.macros
+        let (r, _) ← InternalCpp.runCore host (env.config (track := false) (collect := false) {}) env.predefined env.macros
           env.preIncludes path (← InternalCpp.readMain path)
         pure (r.diagnostics, if r.ok then some r.text else none, some (← readsRef.get).toList)
     else
       let (ds, t) ← preprocessFile checked fo' path
       pure (ds, t, none)
   if let some text := text? then
-    -- A GNU `case` range the frontend found empty before converting its
-    -- endpoints is dropped from the elaborated program (`Driver.CaseRange`,
-    -- kim-em/lean-c-frontend#92): every one is refused, before elaboration,
-    -- whose diagnostics for the range (a duplicate case, say) it would
-    -- otherwise meet first.
+    -- GNU `case` ranges are a restriction (`Driver.CaseRange`, issue #72;
+    -- added for kim-em/lean-c-frontend#92, fixed in the pinned frontend):
+    -- every one is refused, before elaboration, whose diagnostics for the
+    -- range (a duplicate case, say) it would otherwise meet first.
     if let some pos := (CaseRange.caseRangesIn fo'.dialect (displayName path) text).head? then
-      return .error s!"{pos}: error: a GNU case range (case lo ... hi) is outside the slice: the frontend tests it for emptiness before converting its endpoints to the controlling type, and drops it (kim-em/lean-c-frontend#92) [slice.case-range]\nlean-cc: {path}: outside the slice (1 reason above)"
+      return .error s!"{pos}: error: a GNU case range (case lo ... hi) is outside the slice [slice.case-range]\nlean-cc: {path}: outside the slice (1 reason above)"
   let r : FrontendResult := match text? with
     | none => { diagnostics := pdiags, tu := none }
     | some text =>
@@ -740,12 +739,13 @@ def frontendSliceFull (fo : CFrontend.Options) (path : String)
   -- (`Main.sourceCheck_ok_iff`).
   let q := VerifiedCC.Frontend.Slice.prune r.systemFiles.contains p
   -- A designator in the initialiser of an automatic object with a volatile
-  -- part: the frontend emits its steps in layout order, not the list's
-  -- (`Driver.VolInit`). Checked of the pruned unit, so that an unused
-  -- definition in a system header (a `static inline` helper) cannot refuse
-  -- a unit that does not use it.
+  -- part: a restriction (decision 43; `Driver.VolInit`). Checked of the pruned unit's function
+  -- bodies, so that a definition the pruning removes (an unused `static
+  -- inline` helper of a system header) cannot refuse a unit that does not
+  -- use it; one it keeps (`__attribute__((used))`, an explicit section) is
+  -- checked, and a shared-name body (`sharedFunctions`) is not scanned.
   if let some pos := (VolInit.volDesignatorsIn fo'.dialect (displayName path) (text?.getD "") q).head? then
-    return .error s!"{pos}: error: a designator in the initialiser of an automatic object with a volatile part is outside the slice: the frontend orders the initialisation by the object's layout, not by the initialiser list (C17 6.7.9p19), so its volatile writes could be made out of order [slice.volatile-designator]\nlean-cc: {path}: outside the slice (1 reason above)"
+    return .error s!"{pos}: error: a designator in the initialiser of an automatic object with a volatile part is outside the slice: the pinned GCC's volatile accesses there can differ in order, width and number [slice.volatile-designator]\nlean-cc: {path}: outside the slice (1 reason above)"
   -- `WellTyped` is a conjunct of `TotalWTStatement`'s acceptance premise
   -- (`compile_no_stuck` takes `Intake`: `sourceCheck` decides
   -- `Intake ∧ Bounds ∧ Names`, and its success supplies the `Intake`
@@ -768,7 +768,7 @@ def frontendSliceFull (fo : CFrontend.Options) (path : String)
 
 /-- Elaborate the C file `path` and check it against the first slice
 (`frontendSliceFull`): the unit compiled, or why there is none. -/
-def frontendSlice (fo : CFrontend.Options) (path : String)
+def frontendSlice (fo : LeanCFrontend.Options) (path : String)
     (getEnv : String → IO (Option String) := fun v => IO.getEnv v) (macroMaps : List String := []) :
     IO (Except String Ast.Program) :=
   return (← frontendSliceFull fo path getEnv macroMaps).map (·.unit)

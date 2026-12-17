@@ -96,6 +96,14 @@ inductive Event where
   object's bytes in the modelled memory: changes outside the modelled
   steps (6.7.3p7) are outside the model (docs/PROFILE.md, *Volatile*). -/
   | vol (write : Bool) (addr : Nat) (v : AbiVal)
+  /-- A volatile atomic read-modify-write by the units (C17 7.17.7.3,
+  5.1.2.3p6): one indivisible access to the object at address `addr`,
+  which reads `old` and writes `new`, as ABI values (`VolAbi`). It is one
+  event, not a read and a write, since no other access can come between
+  the two (GCC emits one locked `xchg`; `Step.atomicVol`,
+  `AtomicVolStep.exchange`). The target relation (`Target.Abi.AccsMatch`)
+  has no case for it yet: the intake refuses every atomic operation. -/
+  | volRMW (addr : Nat) (old new : AbiVal)
   -- GNU inline assembly (docs/C-SEMANTICS.md, *Inline assembly*): an
   -- `asm` statement is foreign code, an interaction with the environment.
   /-- An `asm` statement of the units starts (GCC manual, *Extended
@@ -110,7 +118,7 @@ inductive Event where
   address of a memory operand (which exposes its object); `none` for a
   write-only (`=`) register output. The environment then has control,
   until the block ends (`asmRet`), terminates the process, or diverges. -/
-  | asm (info : CFrontend.Ast.AsmInfo) (ins : List (Option AbiVal))
+  | asm (info : LeanCFrontend.Ast.AsmInfo) (ins : List (Option AbiVal))
   /-- The innermost pending `asm` block ends, after its operations `ops`
   (on the memory its contract lets it access: `Mem.AsmOps`), with the
   values `outs` of its register outputs, in order, as ABI values, and
@@ -227,7 +235,7 @@ executions apart by the definitions they bound
 def envView (m : Mem) : Mem := { m with extDefs := fun _ => none }
 
 /-- The environment's view does not depend on `extDefs`. -/
-@[simp] theorem envView_extDefs (m : Mem) (d : String → Option (Nat × CFrontend.Ast.FunType × Bool)) :
+@[simp] theorem envView_extDefs (m : Mem) (d : String → Option (Nat × LeanCFrontend.Ast.FunType × Bool)) :
     envView { m with extDefs := d } = envView m := rfl
 
 end Mem
@@ -291,7 +299,7 @@ structure Contract where
   undefined. With the type, the unit of the linked program in whose
   composite and enumeration tables it is read (the definition's home,
   `ExtDefOK`): the environment's definition belongs to no unit. -/
-  type : Option (Nat × CFrontend.Ast.FunType) := none
+  type : Option (Nat × LeanCFrontend.Ast.FunType) := none
   /-- The definition is old-style (K&R), and `type` is the prototype of
   its promoted parameter types: a call through a type without a
   prototype may then pass an argument of the corresponding signed or
@@ -376,7 +384,7 @@ structure EnvSpec where
   (`AsmInfo`: its template, operands' constraints, clobbers and position,
   so two blocks with the same text at different places may have
   different contracts). -/
-  asm : CFrontend.Ast.AsmInfo → AsmContract := fun _ => AsmContract.any
+  asm : LeanCFrontend.Ast.AsmInfo → AsmContract := fun _ => AsmContract.any
   /-- **The image's area**: the addresses the program occupies once it
   is linked and loaded, at which the environment never allocates: the
   stack, and the static storage and code of the image (the units' objects

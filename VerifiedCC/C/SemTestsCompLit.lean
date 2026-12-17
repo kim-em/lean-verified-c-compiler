@@ -108,7 +108,7 @@ Statement expressions:
 
 namespace VerifiedCC.C.SemTestsCompLit
 
-open CFrontend CFrontend.Ast
+open LeanCFrontend LeanCFrontend.Ast
 open VerifiedCC.C.SemTests (T intTy ex plusNode)
 open VerifiedCC.C.SemTestsMemcpy (obj16 voidTy)
 open VerifiedCC.C.SemTestsR1 (aligned_of ptrTy)

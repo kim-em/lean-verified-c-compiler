@@ -19,7 +19,7 @@ Owner: lane A (`Lower.correct`).
 
 namespace VerifiedCC.Proof.Lower
 
-open VerifiedCC.IR CFrontend.Ast
+open VerifiedCC.IR LeanCFrontend.Ast
 
 theorem bits_ge8 (w : Bits) : 8 ≤ w.n := by cases w <;> decide
 

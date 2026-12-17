@@ -30,7 +30,7 @@ mutations:
 
 namespace VerifiedCC.C.SemTestsOverflow
 
-open CFrontend CFrontend.Ast
+open LeanCFrontend LeanCFrontend.Ast
 open VerifiedCC.C.SemTests VerifiedCC.C.SemTestsR1
 
 def boolTy : QualType := .mk (.int .bool) {} none

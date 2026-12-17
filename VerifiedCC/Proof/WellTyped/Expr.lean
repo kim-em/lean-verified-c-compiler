@@ -37,7 +37,7 @@ Owner: lane T (totality).
 
 namespace VerifiedCC.Proof.WellTyped
 
-open CFrontend CFrontend.Ast CFrontend.Check VerifiedCC.Frontend
+open LeanCFrontend LeanCFrontend.Ast LeanCFrontend.Check VerifiedCC.Frontend
 open VerifiedCC.Frontend.Slice (Ty plainQuals isVoidTy checkExpr checkNode compExpr compNode)
 open VerifiedCC.Proof.Lower.SliceCheck (rej_append isEmpty_append reject_ne)
 
@@ -430,7 +430,7 @@ theorem res_comma (_hS : Setting Γ X) {a b : Expr} {ty : QualType} {c : ValueCa
   simp only [compExpr, compNode, rej_append, isEmpty_append] at hc
   cases hw with
   | comma hC hok ha hb =>
-    obtain ⟨hcat, hbc, hTe⟩ := hok
+    obtain ⟨hcat, _hac, hbc, hTe⟩ := hok
     have hae := iha ha (hs.child hn.1.2 hc.1 (by intro s h; simp [C.exprRefs, C.nodeRefs, h])) (discarded_rvalue hn.1.1)
     obtain ⟨hbe, hbv⟩ := (ihb hb (hs.child hn.2 hc.2 (by intro s h; simp [C.exprRefs, C.nodeRefs, h]))).1 hbc
     refine Res.rv hcat ?_ hv
@@ -656,7 +656,7 @@ theorem res_compoundAssign (hS : Setting Γ X) {op : ArithOp} {k : ArithKind} {l
   | compoundAssign hC hok hconst hl hr =>
     obtain ⟨hcat, ⟨hlc, -, -⟩, hrc, -, hTe, hm⟩ := hok
     rw [intKind_complexOf hkk] at hm
-    obtain ⟨hlr, -, -, hak, hsh, -⟩ := hm
+    obtain ⟨hlr, -, -, hak, -, -, hsh, -⟩ := hm
     obtain ⟨hll, hlo⟩ := (ihl hl (hs.child hn.1.2 hc.1 (by intro s h; simp [C.exprRefs, C.nodeRefs, h]))).2 hlc
     obtain ⟨hre, hrv⟩ := (ihr hr (hs.child hn.2 hc.2 (by intro s h; simp [C.exprRefs, C.nodeRefs, h]))).1 hrc
     refine Res.rv hcat ?_ hv
@@ -1171,7 +1171,7 @@ theorem callee_shape {loc : SrcPos} {fn : Expr} {fty : FunType}
   split at h
   · simp only [rej_append, isEmpty_append] at h
     exact ⟨_, _, _, _, _, _, _, _, _, rfl, h.2⟩
-  · simp [reject_ne] at h
+  all_goals simp [reject_ne] at h
 
 theorem prototyped_erase (f : FunType) : f.erase.prototyped = f.prototyped := by
   obtain ⟨⟩ := f; rfl
@@ -1595,7 +1595,9 @@ theorem res_node (hS : Setting Γ X) : ∀ (n : ExprNode) (ty : QualType) (c : V
   | .stmtExpr .., _, _, _, _ | .atomicLoad .., _, _, _, _ | .atomicStore .., _, _, _, _
   | .atomicExchange .., _, _, _, _ | .atomicRMW .., _, _, _, _
   | .atomicCompareExchange .., _, _, _, _ | .atomicFence _, _, _, _, _
-  | .atomicSignalFence _, _, _, _, _ => .forbidden (by simp [Slice.ExprNode.forbidden?]; try (split <;> simp))
+  | .atomicSignalFence _, _, _, _, _ | .var (.global _ (some _)), _, _, _, _
+  | .vlaBoundExpr .., _, _, _, _ | .vmPtrCompoundAssign .., _, _, _, _
+  | .vmPtrIncDec .., _, _, _, _ => .forbidden (by simp [Slice.ExprNode.forbidden?]; try (split <;> simp))
 
 theorem res_list (hS : Setting Γ X) : ∀ es : List Expr, ∀ a ∈ es, ExprWT Γ a → SOk X a → Res X a
   | [], _, h => by cases h

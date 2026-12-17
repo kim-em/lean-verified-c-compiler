@@ -16,7 +16,7 @@ arithmetic is over `Rat`, so the tests evaluate it with `decide +kernel`
 
 namespace VerifiedCC.C.SemTestsFloat
 
-open CFrontend CFrontend.Ast
+open LeanCFrontend LeanCFrontend.Ast
 
 abbrev T : Target := Target.x86_64_linux
 
@@ -1043,10 +1043,10 @@ theorem toAbi_ldouble (m m' : Mem) (v : Val) (a : AbiVal) : ¬ ToAbi T #[] #[] m
 distinct type of class X87 (`abiFmt`), as the target's slots have it
 (`Target.Open.abiSlot`). -/
 theorem toAbi_ldouble_ldbl64 (m m' : Mem) (v : Val) (a : AbiVal) (b : BitVec 64) :
-    fltFmt CFrontend.Target.x86_64_linux_ldbl64 .longDouble = some .f64 ∧
-      ¬ ToAbi CFrontend.Target.x86_64_linux_ldbl64 #[] #[] m (.float .longDouble) v m' a ∧
-      (∀ v', ¬ OfAbi CFrontend.Target.x86_64_linux_ldbl64 #[] #[] m (.float .longDouble) (.sse 64 b) m' v') ∧
-      noAbiTy CFrontend.Target.x86_64_linux_ldbl64 (.float .longDouble) = true := by
+    fltFmt LeanCFrontend.Target.x86_64_linux_ldbl64 .longDouble = some .f64 ∧
+      ¬ ToAbi LeanCFrontend.Target.x86_64_linux_ldbl64 #[] #[] m (.float .longDouble) v m' a ∧
+      (∀ v', ¬ OfAbi LeanCFrontend.Target.x86_64_linux_ldbl64 #[] #[] m (.float .longDouble) (.sse 64 b) m' v') ∧
+      noAbiTy LeanCFrontend.Target.x86_64_linux_ldbl64 (.float .longDouble) = true := by
   refine ⟨by decide, ?_, ?_, by decide⟩
   · intro h; cases h with
     | f32 h => cases h

@@ -23,7 +23,7 @@ mutations.
 
 namespace VerifiedCC.C.SemTestsR5
 
-open CFrontend CFrontend.Ast
+open LeanCFrontend LeanCFrontend.Ast
 open VerifiedCC.C.SemTests VerifiedCC.C.SemTestsR1
 
 variable (log : List Event)

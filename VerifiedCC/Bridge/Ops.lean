@@ -20,7 +20,7 @@ blocks, per-block alignment, ownership).
 
 namespace VerifiedCC.Bridge
 
-open C Flat CFrontend CFrontend.Ast
+open C Flat LeanCFrontend LeanCFrontend.Ast
 
 /-- `blk` with the given address and exposure and sharing flags. -/
 abbrev _root_.VerifiedCC.C.Block.flags (blk : Block) (addr : Option Nat) (e s : Bool) : Block :=

@@ -5,7 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import Lean.Elab.Tactic
 import VerifiedCC.Compile.Lower
 import VerifiedCCSpec.Frontend.Typed
-import CFrontend.Frontend
+import LeanCFrontend.Frontend
 
 /-! Unit tests of `void *` in the intake (milestone 4, decision 46):
 `void *` objects, parameters and results, the conversions between `void *`
@@ -19,7 +19,7 @@ killed by its named test. -/
 
 namespace VerifiedCC.VoidPtrTests
 
-open CFrontend CFrontend.Ast VerifiedCC.Compile VerifiedCC.Frontend
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.Compile VerifiedCC.Frontend
 
 open Lean Elab Tactic in
 def expectEq {α : Type} [BEq α] [Repr α] (a b : α) : TacticM Unit :=

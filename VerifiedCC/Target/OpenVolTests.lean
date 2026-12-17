@@ -437,7 +437,7 @@ theorem linked_vol_table (L : Link.Linked) (st : Link.Linked.Stack) (F : Iface) 
 /-- A compiled unit's component carries its table. -/
 theorem component_vols (o : VerifiedCC.Backend.X64.Object) (bases : List Nat) : (o.component bases).vols = o.vols := rfl
 
-open CFrontend CFrontend.Ast OpenTests
+open LeanCFrontend LeanCFrontend.Ast OpenTests
 
 def volIntTy : QualType := .mk (.int .int) { volatile := true } none
 def volArrTy : QualType := .mk (.array volIntTy (.fixed 2)) {} none
