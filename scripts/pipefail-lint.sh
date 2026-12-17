@@ -49,6 +49,8 @@
 # - a pipeline of its own inside a substitution, group or subshell whose
 #   command or frame reads a pipe (`printf x | v=$(a | b)`, `a | { b |
 #   c; }`), and an input process substitution there;
+# - an array assignment, `a=(...)`, in a command that reads a pipe
+#   (`seq 100000 | a=("$(grep -q 1)")`);
 # - a here-document opened inside a command, process or backquote
 #   substitution, or still pending while a substitution is open across
 #   lines (`cat <<END "$(...` then `)"`);
@@ -246,7 +248,7 @@ function envopt(w,    nm, c, ch) {
   }
   return 0
 }
-function check(k, direct,    i, w, n, j, l, e, wrap, b, r) {
+function check(k, direct,    i, w, n, j, l, e, wrap, b, r, ve, qt) {
   l = direct ? PS[k] : (pstart(k) ? pstart(k) : CL[k]); e = FNR; n = NW[k]; i = 1
   while (i <= n && WD[k, i] ~ /^[A-Za-z_][A-Za-z_0-9]*(\[[^]]*\])?\+?=/) i++
   if (base(WD[k, i]) == "command") {
@@ -256,7 +258,7 @@ function check(k, direct,    i, w, n, j, l, e, wrap, b, r) {
   # Options, then assignments, then the command, which may be env again
   # (Codex round 5 on PR #206).
   while (base(WD[k, i]) == "env") {
-    i++
+    i++; ve = 1
     while (i <= n && WD[k, i] ~ /^-/ && WD[k, i] != "-") {
       if (WD[k, i] == "--") { i++; break }
       r = envopt(WD[k, i])
@@ -272,8 +274,13 @@ function check(k, direct,    i, w, n, j, l, e, wrap, b, r) {
   }
   w = WD[k, i]
   if (isgrep(w)) {
-    if (greparg(k, i + 1) && (direct || (!SIN[k] && !FILEOP)))
+    qt = greparg(k, i + 1)
+    if (qt && (direct || (!SIN[k] && !FILEOP)))
       finding(l, e, direct ? "" : "a quiet grep in a compound command that reads a pipe", direct)
+    # Under env, an expanded word before -- may be -q: reported as
+    # unsupported, as before env was followed (Codex round 23 on PR #206).
+    if (!qt && ve && (direct || (!SIN[k] && !FILEOP)))
+      for (j = i + 1; j <= n && WD[k, j] != "--"; j++) if (WD[k, j] ~ /\001/) { finding(l, e, "unsupported (grep under env with an expanded word)", direct); break }
     return
   }
   b = base(w)
@@ -575,6 +582,9 @@ function scanline(line,    n, i, c, t, k, two, three, join, x, v, m, fd, toin, h
     # and 22 on PR #206: =~ x|y, =~ (x|y)), up to the closing ]] word,
     # which an operator straight after it ends (`]]|cat`, `]])`).
     if (DB[k] && (c == "(" || c == ")" || (c == "|" && two != "||")) && !(INW[k] && !QW[k] && W[k] == "]]")) { addc(c); i++; continue }
+    # And && and || in it join its operands, separating no commands, as a
+    # line end does not either (Codex round 23: [[ x && case ]]).
+    if (DB[k] && (two == "&&" || two == "||") && !(INW[k] && !QW[k] && W[k] == "]]")) { endword(); i += 2; continue }
     # An extended pattern (extglob: @(...), ?(...), *(...), +(...), !(...))
     # is not followed (Codex round 9 on PR #206): the scan fails.
     if (CASE[k] > 0 && CS[k, CASE[k]] == "pat" && c == "(" && i > 1 && index("@?*+!", substr(line, i - 1, 1))) { printf "pipefail-lint: %s:%d: cannot scan: an extended pattern in a case pattern\n", fname, FNR > "/dev/stderr"; bad = 1 }
@@ -597,6 +607,8 @@ function scanline(line,    n, i, c, t, k, two, three, join, x, v, m, fd, toin, h
       if (INW[k] && !QW[k] && W[k] == "in" && CASE[k] > 0 && CS[k, CASE[k]] == "hdr") { endword(); CP[k, CASE[k]] = 1; i++; continue }
       # `for((` is an arithmetic for (Codex round 18 on PR #206).
       if (INW[k] && !QW[k] && W[k] == "for" && NW[k] == 0 && two == "((") { endword(); FV[k] = 0; push("arith"); AP[d] = 2; i += 2; continue }
+      # (An array assignment that reads a pipe: Codex round 23 on PR #206.)
+      if (INW[k] && !QW[k] && W[k] ~ /=$/ && inpiped(k)) nested("an array assignment")
       if (INW[k]) { pushcode("par", 0); i++; continue }     # an array or the () of a function
       endword(); if (!CL[k]) CL[k] = FNR
       pushcode("par", inpiped(k)); i++; continue
@@ -681,7 +693,7 @@ function scanline(line,    n, i, c, t, k, two, three, join, x, v, m, fd, toin, h
   if (t == "sq" || t == "dq" || t == "param" || t == "ansi") { addc("\n"); return }
   if (t == "arith") return
   endword(); k = owner()
-  if (!CONT[k]) sep("\n")
+  if (!CONT[k] && !DB[k]) sep("\n")
   # Pending here-documents are read after a newline of the frame that
   # opened them, not one inside a substitution still open (#104).
   if (nh > 0) {

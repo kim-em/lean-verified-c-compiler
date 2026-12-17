@@ -1723,6 +1723,19 @@ if plt=$(mktemp -d); then
   got=$("$root/scripts/pipefail-lint.sh" "$plt/dbpipe.sh" "$plt/expopt.sh" "$plt/dbgrp.sh" "$plt/expend.sh" < /dev/null 2>&1 | sed -E 's|^[^:]*/([^/:]+:[0-9]+): .*|\1|' | tr '\n' ' ')
   [ "$got" = "dbpipe.sh:2 expopt.sh:1 " ] && pass "#104: the lint ends [[ ]] before a pipe, takes an expansion for a possible option, and keeps (x|y) in [[ ]]" \
     || fail "#104: the lint reports '$got' for dbpipe.sh, expopt.sh, dbgrp.sh and expend.sh"
+  # Codex round 23 on PR #206: && and a line end inside [[ ]] separate no
+  # commands, an array assignment that reads a pipe fails closed, and an
+  # expanded word under env may be -q.
+  printf '[[ x == x && case ]]\nseq 100000 | grep -q 1\n' > "$plt/dband.sh"
+  printf '[[ x == x &&\ncase ]]\nseq 100000 | grep -q 1\n' > "$plt/dbnl.sh"
+  printf 'quiet=-q; seq 100000 | env -i grep "$quiet" 1\n' > "$plt/envexp.sh"
+  got=$("$root/scripts/pipefail-lint.sh" "$plt/dband.sh" "$plt/dbnl.sh" "$plt/envexp.sh" < /dev/null 2>&1 | sed -E 's|^[^:]*/([^/:]+:[0-9]+): .*|\1|' | tr '\n' ' ')
+  [ "$got" = "dband.sh:2 dbnl.sh:3 envexp.sh:1 " ] && pass "#104: the lint keeps [[ ]] operands out of commands and reports an expanded word under env" \
+    || fail "#104: the lint reports '$got' for dband.sh, dbnl.sh and envexp.sh"
+  printf 'seq 100000 | a=("$(grep -q 1)")\n' > "$plt/arrpipe.sh"
+  lint_cannot "$plt/arrpipe.sh"
+  printf 'printf z | a=("$(seq 100000 | grep -q 1)") # pipefail-ok: printf writes one byte\n' > "$plt/arrpipe2.sh"
+  lint_cannot "$plt/arrpipe2.sh"
   got=$("$root/scripts/pipefail-lint.sh" "$plt/foresac.sh" "$plt/devstdin.sh" "$plt/ltstdin.sh" "$plt/procfd0.sh" "$plt/ltnull.sh" < /dev/null 2>&1 | sed -E 's|^[^:]*/([^/:]+:[0-9]+): .*|\1|' | tr '\n' ' ')
   [ "$got" = "foresac.sh:1 devstdin.sh:1 ltstdin.sh:1 procfd0.sh:1 " ] && pass "#104: the lint follows for esac in a case arm and /dev/stdin as the pipe" \
     || fail "#104: the lint reports '$got' for foresac.sh, devstdin.sh, ltstdin.sh, procfd0.sh and ltnull.sh"
