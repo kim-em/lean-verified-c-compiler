@@ -389,15 +389,6 @@ theorem step_loadBool {cf fe : Bool} {e : Ast.Expr} {ty : QualType} {k : C.RExpr
       | indet h₁ h₂ he hi =>
         exact CUm.red (.load hv hacc (.mk hres hb (.indet (by simp) (by simp) he hi)) hc) hok
 
-/-- A floating lvalue's access, with the flag: its format's chunk. -/
-theorem flt_access {T : Target} {q : QualType} {fk : FloatKind} {fl : Bool} {t : Sty} {al : Nat}
-    (hq : q.ty = .float fk) (hs : styOf? T q.ty fl = some t) (hal : C.alignOf T q.ty = some al) :
-    C.accessOf T q = some (Cfg.chunkOf t, al) := by
-  have hs' : styOf? T q.ty true = some t := by cases fl <;> simp_all [styOf?]
-  refine accessOf_styT hs' (by rw [hq]; exact fun h => by cases h) ?_ hal
-  rw [hq] at hs'; simp only [styOf?, Option.map_eq_some_iff] at hs'
-  obtain ⟨_, -, rfl⟩ := hs'; exact fun h => by cases h
-
 section
 variable (hA : AtomR X G L a)
 include hA

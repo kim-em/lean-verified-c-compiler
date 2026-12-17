@@ -7,17 +7,19 @@ import VerifiedCC.Proof.Lower.ExprDoneCond
 /-!
 # Full-expression steps: an initialiser
 
-Toward `StepPartsAt.done`, for an initialiser (`FullR.init`) whose value's
+Toward `StepPartsAt.done`, for an initialiser (`FullRAt.init`) whose value's
 code has run: C catches up on the value and initialises the subobject
 (`C.Step.initV`), or the initialisation is undefined (`initUB`). The
 target has not stepped yet: the state is handed off to the statements
-(`Handoff`), matched by `StR.zero` with the address computation and the
+(`Handoff`), matched by `StRAt.zero` with the address computation and the
 initialising store still to run (`ZeroRun`). Those reach C's memory: the
 subobject's address `ptrAdd` (when its offset is not `0`) has a result
 because C's initialisation does (`ptrAdd_of_initialise`) and keeps the
 memory (`commitAdd_blk`), and the lowered `init` is C's
 (`initialise_memEq`, `initialise_det`). The C access of the subobject is
-the lowered type's chunk, its type being a slice type (`accessOf_slice`).
+the lowered type's chunk, its type being a slice type (`accessOf_slice`)
+or, at the flag, a floating type, of its format's chunk (`initTy`,
+`accessOf_initTy`).
 
 Owner: lane A (`Lower.correct`).
 -/
@@ -111,6 +113,32 @@ theorem accessOf_slice {ty : QualType} {t : Sty} {al : Nat} (hs : (Slice.QualTyp
     obtain ⟨qt, qq, qw⟩ := q
     cases qt <;> first | (exact absurd rfl (hq _)) | rfl
 
+/-- **The C access of a subobject an initialiser's step matches**
+(`initTy`): not volatile, and the chunk of its lowered type; a floating
+one's is its format's (`flt_access`). -/
+theorem accessOf_initTy {fl : Bool} {ty : QualType} {t : Sty} {al : Nat} (hi : initTy fl ty = true)
+    (ht : styOf? Target.x86_64_linux ty.ty fl = some t) (ha : C.alignOf Target.x86_64_linux ty.ty = some al) :
+    ty.quals.volatile = false ∧ ∃ c, C.accessOf Target.x86_64_linux ty = some (c, al) ∧ ChunkR c t := by
+  have hsl : (Slice.QualType.slice? ty).isSome = true →
+      ty.quals.volatile = false ∧ ∃ c, C.accessOf Target.x86_64_linux ty = some (c, al) ∧ ChunkR c t := by
+    intro hs
+    have ht' : styOf? Target.x86_64_linux ty.ty = some t := by
+      cases fl
+      · exact ht
+      · obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 hs
+        obtain ⟨t', qs, w, rfl, -, hs'⟩ := slice_ty hτ
+        rcases ctype_slice hs' with ⟨k, -, rfl, -⟩ | ⟨q, τ', rfl, -⟩ <;>
+          rw [styOf?_true (fun _ h => by simp [QualType.ty] at h)] at ht <;> exact ht
+    exact ⟨(Progress.scalar_access hs).1, accessOf_slice hs ht' ha⟩
+  cases fl
+  · exact hsl hi
+  · simp only [initTy, Bool.or_eq_true] at hi
+    rcases hi with hs | hf
+    · exact hsl hs
+    · obtain ⟨k, hk⟩ := Option.isSome_iff_exists.1 hf
+      obtain ⟨hq, -, hv⟩ := Progress.flt?_inv hk
+      exact ⟨hv, _, flt_access hq ht ha, .refl _⟩
+
 /-! ### The lowered address and store -/
 
 section
@@ -161,27 +189,26 @@ end
 
 /-! ### The initialiser's step -/
 
-variable {ps : List Program} {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event}
+variable {ps : List Program} {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event} {fl : Bool}
 
 /-- **An initialiser whose value's code has run**: C initialises the
 subobject, and the target's address and store, still to run, follow
-(`StR.zero`); or the initialisation is undefined. -/
-theorem done_init (hS : Setting ps us) {i S K a' stk' m' e k a stk m P X n t v n' l t'}
+(`StRAt.zero`); or the initialisation is undefined. -/
+theorem done_init (hS : SettingAt fl ps us) {i S K a' stk' m' e k a stk m P X n t v n' l t'}
     {b : C.BlockId} {off : Nat} {ty : QualType} {s : SlotId} {al : Nat} {co : List St} {addr : Expr .ptr}
     {n₁ : Nat} {ty₀ : QualType} {rest : List InitStep} {n₂ : Nat} {sts : List St} {n₃ : Nat} {k' : C.Cont}
     {L : List St} {B : Lc.Cont}
-    (hx : ExprAt ps us i S K a' stk' m' a stk m P X) (hinv : Inv ps (.expr e (.init b off ty) k a stk m))
-    (hmr : MR X.E (a'.ctx us) a'.temps m e n [] (some ⟨t, v⟩) n')
-    (hb : (a'.ctx us).slot s = some b) (hst : styOf? X.E.T ty.ty = some t) (hal : C.alignOf X.E.T ty.ty = some al)
-    (ho : OffR (.slot s) off n' co addr n₁) (his : LowIs X s ty₀ rest n₂ sts n₃) (hk : LowK X k' L B)
-    (hsl : (Slice.QualType.slice? ty).isSome = true) (hkk : k = .initRest b ty₀ rest k')
+    (hx : ExprAtAt fl ps us i S K a' stk' m' a stk m P X) (hinv : InvAt fl ps (.expr e (.init b off ty) k a stk m))
+    (hmr : MRAt X.E (a'.ctx us) a'.temps m fl e n [] (some ⟨t, v⟩) n')
+    (hb : (a'.ctx us).slot s = some b) (hst : styOf? X.E.T ty.ty fl = some t) (hal : C.alignOf X.E.T ty.ty = some al)
+    (ho : OffR (.slot s) off n' co addr n₁) (his : LowIsAt fl X s ty₀ rest n₂ sts n₃) (hk : LowKAt fl X k' L B)
+    (hsl : initTy fl ty = true) (hkk : k = .initRest b ty₀ rest k')
     (hT : (cfg S K).1 = co ++ [.instr (.init addr v al)] ++ (sts.flatMap flatS ++ L)) (hB : (cfg S K).2 = B) :
-    StepOut ps us E i e (.init b off ty) k a stk m log S K a' stk' m' l t' := by
+    StepOutAt fl ps us E i e (.init b off ty) k a stk m log S K a' stk' m' l t' := by
   subst hkk
   have hA := hx.act.atomR hS.lower
   rw [← hx.ctx] at hA
-  obtain ⟨c, hacc, hcr⟩ : ∃ c, C.accessOf (srcL ps).target ty = some (c, al) ∧ ChunkR c t :=
-    accessOf_slice hsl (hA.T ▸ hst) (hA.T ▸ hal)
+  obtain ⟨hvol, c, hacc, hcr⟩ := accessOf_initTy hsl (hA.T ▸ hst) (hA.T ▸ hal)
   have hw : MInv m := hinv.sinv.1.1
   have hrv : ReadsBelow n' v := (MRAt.bounds hmr).2.2 _ rfl
   rcases CU.run (E := E) (K := fun x => x) IsCtx.id (c := .init b off ty) (kk := .initRest b ty₀ rest k')
@@ -190,7 +217,7 @@ theorem done_init (hS : Setting ps us) {i S K a' stk' m' e k a stk m P X n t v n
   · exact .inl (.inl hbad)
   by_cases hI : ∃ m'', m.Initialise (Cfg.chunkOf t) al (.blk b off) x b off m''
   · obtain ⟨m'', hI⟩ := hI
-    refine .inr ⟨_, hs.trans (cstep_plusD (.initV hacc (Progress.scalar_access hsl).1 (hcr.init_iff.2 hI))).star,
+    refine .inr ⟨_, hs.trans (cstep_plusD (.initV hacc hvol (hcr.init_iff.2 hI))).star,
       .stmt hx.act hx.ctx hx.vars (.zero hb his hk ?_ (zeroRun_offInit hw ho hb hx.mem hrv hv.1 hI)) hx.meas
         hx.stk hx.dst, ⟨_, _, _, _, _, rfl⟩, ?_⟩
     · exact Prod.ext (by rw [hT]; simp) hB

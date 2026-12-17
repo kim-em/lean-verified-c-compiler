@@ -8,7 +8,7 @@ import VerifiedCC.Proof.Lower.ExprMid
 /-!
 # A combined redex's lowered load
 
-`midEnter : MidEnter`. At a head that is a combined redex
+`midEnter_holds fl : MidEnterAt fl`, at either flag. At a head that is a combined redex
 (`compoundAssign`, `incDec`, `ptrCompoundAssign`, `ptrIncDec`), the
 target's step is the head's lowered load. C catches up on the operands
 (`CUL`, `CU`); the operands' values are those the lowered code has. The
@@ -466,10 +466,10 @@ theorem own_enter {fl : Bool} {h : C.RExpr} {n₀ c₀ r₀ n₀' mL} (hAt : Ato
 
 end
 
-/-- **`MidEnter`**: a combined head's load leads to the mid-stage
+/-- **`MidEnterAt`**, at either flag: a combined head's load leads to the mid-stage
 `MidM`, C not having stepped (or caught up on the operands), or C
 silently goes wrong. -/
-theorem midEnter_holds : MidEnter := by
+theorem midEnter_holds (fl : Bool) : MidEnterAt fl := by
   intro ps us hS E log i S K a' stk' m' e c k a stk m l t' P X n code₀ r n' tail Kx h n₀ c₀ r₀ n₀' tail₀
     hx hinv hnc hns hmr hcode hf hK hrs hc hlo ho hcomb hgh hth hmc hst
   have hAt := hx.act.atomR hS.lower
@@ -495,12 +495,13 @@ theorem midEnter_holds : MidEnter := by
   | callUB hc' => rw [hic] at hc'; cases hc'
 
 /-- **The expression-step theorem** for the expression match, with every
-part proved (`stepParts`, `midStep_holds`, `midEnter_holds`). -/
-theorem exprMatch_step_all {ps us} (hS : Setting ps us) {E log i S K a' stk' m' e c k a stk m l t'}
-    (hms : MS (exprMatch us) ps us i (.stmt S K a' stk' m') (.expr e c k a stk m)) (hinv : Inv ps (.expr e c k a stk m))
+part proved (`stepPartsAt`, `midStep_holds`, `midEnter_holds`), at
+either flag. -/
+theorem exprMatch_step_all {fl : Bool} {ps us} (hS : SettingAt fl ps us) {E log i S K a' stk' m' e c k a stk m l t'}
+    (hms : MSAt (exprMatchAt fl us) ps us fl i (.stmt S K a' stk' m') (.expr e c k a stk m)) (hinv : InvAt fl ps (.expr e c k a stk m))
     (hnc : NotCall S) (hst : Lc.Step us E log (.stmt S K a' stk' m') l t') :
-    Reach (exprMatch us) ps us E i (.expr e c k a stk m, log) l t' ∨
-      Handoff (exprMatch us) ps us E i (.expr e c k a stk m, log) (.stmt S K a' stk' m') :=
-  exprMatch_step midStep_holds midEnter_holds hS hms hinv hnc hst
+    ReachAt fl (exprMatchAt fl us) ps us E i (.expr e c k a stk m, log) l t' ∨
+      HandoffAt fl (exprMatchAt fl us) ps us E i (.expr e c k a stk m, log) (.stmt S K a' stk' m') :=
+  exprMatch_step (midStep_holds fl) (midEnter_holds fl) hS hms hinv hnc hst
 
 end VerifiedCC.Proof.Lower

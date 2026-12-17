@@ -1144,12 +1144,20 @@ The rest of floats PR 3b-2, and where each assumption is discharged:
   `double f(void) { return 1.0; }` and its lowering at `true`). Open
   item: its proof from the lowering at `true` for every unit, as
   `sliceFacts_setting` is at `false`, is the assembly PR's below;
-- floats PR 3b-2h4: the proofs at `true` of the expression step's parts
-  (`StepPartsAt`' `done`, `dec` and `ready`: `ExprDone`,
-  `ExprDoneCond`, `ExprRet`) and of the seams (`MidEnterAt`,
-  `MidStepAt`, `exprMatch_step_of`), with the heads' typing at `true`
-  from `TInvAt ps true`. The statement simulation (`SimStmt*`) stays at
-  `false`: it is the assembly's;
+- floats PR 3b-2h4: the expression step's parts and seams at either
+  flag, so the expression-step theorem at `true` takes no hypothesis but
+  `SettingAt true` (`exprMatch_step_all`). `StepPartsAt`' `done`, `dec`
+  and `ready` (`ExprDone`, `ExprDoneCond`, `ExprRet`, `ExprInit`,
+  `ExprSwitch`) hold at either flag (`stepPartsAt`), and so do the
+  seams (`midStep_holds`, `midEnter_holds`, `exprMatch_step_of`), with
+  the heads' typing at the flag from `TInvAt ps fl` (`InvAt.typed`).
+  Two cases are new at `true`: a floating condition, related with no
+  code (`CondRAt.flt`), whose truth value is ready from the value's
+  (`ready_ftruth`, in `done_cond`); and a floating subobject of an
+  initialiser (`initTy`), whose access is its format's chunk
+  (`accessOf_initTy`). The paths of a `switch`'s jumps are at the flag
+  too (`PathRAt`, `SeekRAt`, `lowS_seek`, `enterR`). The statement
+  simulation (`SimStmt*`) stays at `false`: it is the assembly's;
 - the assembly: `Lower.correct` at the flag, its units' typing as
   `∀ P ∈ L.units, TypedAt fl P` (`Progress.UnitsAt.typed`), and
   `DefsOKAt fl` of the lowering at the flag;

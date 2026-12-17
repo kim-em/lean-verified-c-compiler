@@ -10,7 +10,8 @@ import VerifiedCC.Proof.Lower.MatchSeqEq
 /-!
 # The target's steps from a combined redex between its load and store
 
-`midStep`: from a state whose expression match is `MidM` (a combined
+`midStep`, at either flag: from a state whose expression match is
+`MidMAt fl` (a combined
 redex between its lowered load and store), the target's step is the next
 instruction of the redex's stage (`MidHAt.step`). A `set` or `ptrAdd`
 keeps C where it is, and the match is `MidM` again, at a smaller index.
@@ -29,13 +30,13 @@ open VerifiedCC.Sem VerifiedCC.C.Mem VerifiedCC.Proof.CStep VerifiedCC.Proof.Pro
 
 /-- **The target's step from a combined redex between its load and
 store.** -/
-theorem midStep {ps us} (hS : Setting ps us) {E log i S K a' stk' m' e c k a stk m l t' P X}
-    (hA : ActR ps us P a a') (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E) (hV : X.vars = funcVars a.body)
-    (hi : meas S K ≤ i) (hstk : StkR (exprMatch us) ps us stk stk') (hdc : DstChain a'.fn.sig.ret stk')
-    (hinv : Inv ps (.expr e c k a stk m)) (_hnc : NotCall S) (hns : NoStutter S K)
-    (hmid : MidM us X e c k m m' (cfg S K).1 (cfg S K).2 a')
+theorem midStep {fl : Bool} {ps us} (hS : SettingAt fl ps us) {E log i S K a' stk' m' e c k a stk m l t' P X}
+    (hA : ActRAt fl ps us P a a') (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E) (hV : X.vars = funcVars a.body)
+    (hi : meas S K ≤ i) (hstk : StkRAt (exprMatchAt fl us) ps us fl stk stk') (hdc : DstChain a'.fn.sig.ret stk')
+    (hinv : InvAt fl ps (.expr e c k a stk m)) (_hnc : NotCall S) (hns : NoStutter S K)
+    (hmid : MidMAt fl us X e c k m m' (cfg S K).1 (cfg S K).2 a')
     (hst : Lc.Step us E log (.stmt S K a' stk' m') l t') :
-    StepOut ps us E i e c k a stk m log S K a' stk' m' l t' := by
+    StepOutAt fl ps us E i e c k a stk m log S K a' stk' m' l t' := by
   obtain ⟨n, _, r, n', tail, ⟨Kc, hd, ρ₀, n₀, cs, r₀, n₀', tail₀, hK, rfl, rfl, hH, hctx⟩, hcode, hfull⟩ := hmid
   obtain ⟨i₀, rest, rfl, hic⟩ := hH.head
   obtain ⟨rfl, hkf⟩ := cfg_consD (by rw [hcode]; rfl) hns
@@ -67,7 +68,7 @@ theorem midStep {ps us} (hS : Setting ps us) {E log i S K a' stk' m' e c k a stk
   | call hc => cases hc <;> simp [Cfg.isCall] at hic
   | callUB hc => rw [hic] at hc; cases hc
 
-/-- **`StepParts`' `MidStep`.** -/
-theorem midStep_holds : MidStep := fun hS => midStep hS
+/-- **`StepParts`' `MidStepAt`**, at either flag. -/
+theorem midStep_holds (fl : Bool) : MidStepAt fl := fun hS => midStep hS
 
 end VerifiedCC.Proof.Lower

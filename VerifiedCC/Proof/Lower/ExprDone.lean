@@ -39,7 +39,7 @@ theorem cstep_plusD {L : C.Linked} {E : C.EnvSpec} {log : List C.Event} {s s' : 
   simpa using Plus.step (L := C.openLTS L E) (l := none) (s' := (s', log))
     (show (C.openLTS L E).step (s, log) none (s', log) from ⟨h, by simp⟩) (.refl _)
 
-theorem condR_detD {r n cc cv n₁ cc' cv' n₁'} (h : CondR r n cc cv n₁) (h' : CondR r n cc' cv' n₁') :
+theorem condR_detD {fl : Bool} {r n cc cv n₁ cc' cv' n₁'} (h : CondRAt fl r n cc cv n₁) (h' : CondRAt fl r n cc' cv' n₁') :
     cc = cc' ∧ cv = cv' := by
   cases h <;> cases h' <;> exact ⟨rfl, rfl⟩
 
@@ -72,12 +72,12 @@ theorem cfg_nilD {S : St} {K : Lc.Cont} (h : (cfg S K).1 = []) (hn : NoStutter S
   | seq a b => exact absurd (.inl ⟨a, b, rfl⟩) hn
   | _ => simp [cfg, flatS] at h
 
-variable {ps : List Program} {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event}
+variable {ps : List Program} {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event} {fl : Bool}
 
 /-- A silent prefix keeps what a target step reaches. -/
 theorem reach_preD {i : Nat} {s s₁ : C.State × List C.Event} {l t'}
-    (h : Star (C.openLTS (srcL ps) E) s [] s₁) (hr : Reach (exprMatch us) ps us E i s₁ l t') :
-    Reach (exprMatch us) ps us E i s l t' := by
+    (h : Star (C.openLTS (srcL ps) E) s [] s₁) (hr : ReachAt fl (exprMatchAt fl us) ps us E i s₁ l t') :
+    ReachAt fl (exprMatchAt fl us) ps us E i s l t' := by
   rcases hr with ⟨s₂, h₂, hb⟩ | ⟨i', s', hp | ⟨hp, hi⟩, hr⟩
   · exact .inl ⟨s₂, by simpa using h.trans h₂, hb⟩
   · exact .inr ⟨i', s', .inl (by simpa using h.trans_plus hp), hr⟩
@@ -85,15 +85,15 @@ theorem reach_preD {i : Nat} {s s₁ : C.State × List C.Event} {l t'}
 
 theorem stepOut_preD {i : Nat} {e₀ e c k a stk m S K a' stk' m' l t'}
     (h : Star (C.openLTS (srcL ps) E) (.expr e₀ c k a stk m, log) [] (.expr e c k a stk m, log))
-    (hr : StepOut ps us E i e c k a stk m log S K a' stk' m' l t') :
-    StepOut ps us E i e₀ c k a stk m log S K a' stk' m' l t' := by
+    (hr : StepOutAt fl ps us E i e c k a stk m log S K a' stk' m' l t') :
+    StepOutAt fl ps us E i e₀ c k a stk m log S K a' stk' m' l t' := by
   rcases hr with hr | ⟨s₁, h₁, hms, hst⟩
   · exact .inl (reach_preD h hr)
   · exact .inr ⟨s₁, by simpa using h.trans h₁, hms, hst⟩
 
 /-- C branches on a value of no truth value: undefined. -/
 theorem reach_condUBD {i : Nat} {v : C.Val} {fp c k a stk m l t'} (hc : IsCond c) (ht : C.truth m v = none) :
-    Reach (exprMatch us) ps us E i (.expr (.val v fp) c k a stk m, log) l t' := by
+    ReachAt fl (exprMatchAt fl us) ps us E i (.expr (.val v fp) c k a stk m, log) l t' := by
   refine .inl ⟨(.wrong, log), (cstep_plusD (.condUB ?_ ht)).star, .inl trivial⟩
   cases c <;> simp only [IsCond] at hc
   · exact .inl ⟨_, _, rfl⟩
@@ -106,11 +106,11 @@ theorem reach_condUBD {i : Nat} {v : C.Val} {fp c k a stk m l t'} (hc : IsCond c
 /-- **A ready condition**: `if` branches as C does; the test of `while`
 branches and C waits, decided (`DecR`). -/
 theorem ready_step {i S K a' stk' m' v fp c k a stk m l t' P X r n cc cv n₁}
-    (hx : ExprAt ps us i S K a' stk' m' a stk m P X) (hinv : Inv ps (.expr (.val v fp) c k a stk m))
-    (hns : NoStutter S K) (hr : Ready (a'.ctx us) a'.temps m v cv) (hc : CondR r n cc cv n₁) (hcond : IsCond c)
-    (hf : FullR (a'.ctx us) a'.fn.sig.ret X c k (some r) n (cc ++ (cfg S K).1) (cfg S K).2)
+    (hx : ExprAtAt fl ps us i S K a' stk' m' a stk m P X) (hinv : InvAt fl ps (.expr (.val v fp) c k a stk m))
+    (hns : NoStutter S K) (hr : Ready (a'.ctx us) a'.temps m v cv) (hc : CondRAt fl r n cc cv n₁) (hcond : IsCond c)
+    (hf : FullRAt fl (a'.ctx us) a'.fn.sig.ret X c k (some r) n (cc ++ (cfg S K).1) (cfg S K).2)
     (hst : Lc.Step us E log (.stmt S K a' stk' m') l t') :
-    Reach (exprMatch us) ps us E i (.expr (.val v fp) c k a stk m, log) l t' := by
+    ReachAt fl (exprMatchAt fl us) ps us E i (.expr (.val v fp) c k a stk m, log) l t' := by
   obtain ⟨z, b', hz, htz, hw⟩ := hr
   generalize hT : cc ++ (cfg S K).1 = tl at hf
   generalize hB : (cfg S K).2 = B at hf
@@ -132,7 +132,7 @@ theorem ready_step {i S K a' stk' m' v fp c k a stk m l t' P X r n cc cv n₁}
       refine .inr ⟨meas (if b' then .skip else .exit 0) K, _, .inr ⟨.refl _, ?_⟩, .inl ?_⟩
       · cases b' <;> simp only [meas, stSize, ite_true, ite_false, Bool.false_eq_true] at hm₀ ⊢ <;> omega
       refine .expr hx.act hx.ctx hx.vars (.inl ⟨.inr (.inl ⟨v, fp, b', rfl, hw, ?_⟩), hx.mem⟩) (Nat.le_refl _) hx.stk hx.dst
-      have hd := DecR.doCond (t := b') hb hl hc' hk
+      have hd := DecRAt.doCond (t := b') hb hl hc' hk
       have hc₁ : ∀ S', (cfg S' K).1 = flatS S' := fun S' => by simp only [cfg, hK, List.append_nil]
       have hc₂ : ∀ S', (cfg S' K).2 = (cfg (.ite ce .skip (.exit 0)) K).2 := fun _ => rfl
       rw [hc₁, hc₂, hB]
@@ -155,7 +155,7 @@ theorem ready_step {i S K a' stk' m' v fp c k a stk m l t' P X r n cc cv n₁}
       refine .inr ⟨meas (if b' then .skip else .exit 0) K, _, .inr ⟨.refl _, ?_⟩, .inl ?_⟩
       · cases b' <;> simp only [meas, stSize, ite_true, ite_false, Bool.false_eq_true] at hm₀ ⊢ <;> omega
       refine .expr hx.act hx.ctx hx.vars (.inl ⟨.inr (.inl ⟨v, fp, b', rfl, hw, ?_⟩), hx.mem⟩) (Nat.le_refl _) hx.stk hx.dst
-      have hd := DecR.forCond (t := b') (fi := fi) hl hc' hb hs hk
+      have hd := DecRAt.forCond (t := b') (fi := fi) hl hc' hb hs hk
       have hc₁ : ∀ S', (cfg S' K).1 = flatS S' ++ (.block bb :: flatS st) := fun S' => by simp only [cfg, hK]
       have hc₂ : ∀ S', (cfg S' K).2 = (cfg (.ite ce .skip (.exit 0)) K).2 := fun _ => rfl
       rw [hc₁, hc₂, hB]
@@ -195,7 +195,7 @@ theorem ready_step {i S K a' stk' m' v fp c k a stk m l t' P X r n cc cv n₁}
       refine .inr ⟨meas (if b' then .skip else .exit 0) K, _, .inr ⟨.refl _, ?_⟩, .inl ?_⟩
       · cases b' <;> simp only [meas, stSize, ite_true, ite_false, Bool.false_eq_true] at hm₀ ⊢ <;> omega
       refine .expr hx.act hx.ctx hx.vars (.inl ⟨.inr (.inl ⟨v, fp, b', rfl, hw, ?_⟩), hx.mem⟩) (Nat.le_refl _) hx.stk hx.dst
-      have hd := DecR.whileCond (t := b') hl hc' hb hk
+      have hd := DecRAt.whileCond (t := b') hl hc' hb hk
       have hc₁ : ∀ S', (cfg S' K).1 = flatS S' ++ [.block bb] := fun S' => by simp only [cfg, hK]
       have hc₂ : ∀ S', (cfg S' K).2 = (cfg (.ite ce .skip (.exit 0)) K).2 := fun _ => rfl
       rw [hc₁, hc₂, hB]
@@ -209,10 +209,10 @@ theorem ready_step {i S K a' stk' m' v fp c k a stk m l t' P X r n cc cv n₁}
 /-- **A decided `while` condition**: into the body's `block` when true,
 out of the loop by `exit 0` when false; C takes its `whileV`. -/
 theorem dec_step {i S K a' stk' m' v fp c k a stk m l t' P X t}
-    (hx : ExprAt ps us i S K a' stk' m' a stk m P X) (hinv : Inv ps (.expr (.val v fp) c k a stk m))
-    (hns : NoStutter S K) (ht : C.truth m v = some t) (hd : DecR X c k t (cfg S K).1 (cfg S K).2)
+    (hx : ExprAtAt fl ps us i S K a' stk' m' a stk m P X) (hinv : InvAt fl ps (.expr (.val v fp) c k a stk m))
+    (hns : NoStutter S K) (ht : C.truth m v = some t) (hd : DecRAt fl X c k t (cfg S K).1 (cfg S K).2)
     (hst : Lc.Step us E log (.stmt S K a' stk' m') l t') :
-    Reach (exprMatch us) ps us E i (.expr (.val v fp) c k a stk m, log) l t' := by
+    ReachAt fl (exprMatchAt fl us) ps us E i (.expr (.val v fp) c k a stk m, log) l t' := by
   generalize hT : (cfg S K).1 = tl at hd
   generalize hB : (cfg S K).2 = B at hd
   cases hd with

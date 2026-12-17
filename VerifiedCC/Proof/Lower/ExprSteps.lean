@@ -21,16 +21,16 @@ namespace VerifiedCC.Proof.Lower
 open CFrontend CFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
 open VerifiedCC.Sem VerifiedCC.C.Mem VerifiedCC.Proof.CStep
 
-variable {ps : List Program} {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event}
+variable {ps : List Program} {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event} {fl : Bool}
 
 /-- **The target's stuttering steps** keep the expression match (the
 code still to run and the boundary are unchanged), at a smaller index;
 C does not step. -/
 theorem exprStep_stutter {i S K a' stk' m' e c k a stk m l t'}
-    (hms : MS (exprMatch us) ps us i (.stmt S K a' stk' m') (.expr e c k a stk m))
+    (hms : MSAt (exprMatchAt fl us) ps us fl i (.stmt S K a' stk' m') (.expr e c k a stk m))
     (hst : Lc.Step us E log (.stmt S K a' stk' m') l t')
     (hs : (∃ a b, S = .seq a b) ∨ (S = .skip ∧ ∃ s k', K = .seq s k')) :
-    Reach (exprMatch us) ps us E i (.expr e c k a stk m, log) l t' := by
+    ReachAt fl (exprMatchAt fl us) ps us E i (.expr e c k a stk m, log) l t' := by
   obtain ⟨rfl, S', K', rfl, hcfg, hlt⟩ := stutter_cfg hst hs
   cases hms with
   | expr hA hX hV hcur hi hstk hdc =>

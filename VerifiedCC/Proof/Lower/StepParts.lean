@@ -9,10 +9,10 @@ import VerifiedCC.Proof.Lower.CombinedPtr
 /-!
 # The parts of the expression-step theorem proved apart
 
-`exprMatch_step_of (h : StepParts)` (lane A11) proves `ExprFacts.step`
+`exprMatch_step_of (h : StepPartsAt fl)` (lane A11) proves `ExprFacts.step`
 for `exprMatch`. It finds the node of the expression that the target's
 next statement belongs to and rebuilds the match around it. What it takes
-as hypotheses, the fields of `StepParts`, are proved separately (lane
+as hypotheses, the fields of `StepPartsAt`, are proved separately (lane
 A12):
 
 * the full-expression steps, once the expression's lowered code has run
@@ -295,8 +295,7 @@ abbrev StepOut := StepOutAt false
 
 /-- **The parts of the expression-step theorem proved apart** (lane A12),
 with the expression's own parts (`done`, `dec`, `ready`) at the flag
-`fl`. At `true` these are statements only: their proofs at `true` are
-floats PR 3b-2h4's (`FLOATS.md`). -/
+`fl`. They hold at either flag (`stepPartsAt`). -/
 structure StepPartsAt (fl : Bool) : Prop where
   /-- The expression's lowered code has run: C catches up, then uses the
   value (`FullR`). -/
@@ -373,8 +372,7 @@ abbrev StepParts := StepPartsAt false
 /-- **The step of a combined redex between its lowered load and store**
 (`MidM`, lane A21): the parts of a matched expression state
 (`MS.expr`) but for `MemEq`, the expression match being `MidM`. At the
-flag `fl` (`MidMAt`); at `true` a statement only, proved in floats PR
-3b-2h4 (`StepPartsAt`). -/
+flag `fl` (`MidMAt`); it holds at either flag (`midStep_holds`). -/
 def MidStepAt (fl : Bool) : Prop :=
   ∀ {ps us}, SettingAt fl ps us → ∀ {E log i S K a' stk' m' e c k a stk m l t' P X},
     ActRAt fl ps us P a a' → X.E = (funcCtx Target.x86_64_linux P a.body).E → X.vars = funcVars a.body →

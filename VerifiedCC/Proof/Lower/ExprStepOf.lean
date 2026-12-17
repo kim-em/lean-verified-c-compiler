@@ -10,9 +10,11 @@ import VerifiedCC.Proof.Lower.StepPartsProof
 /-!
 # The expression-step theorem from its parts
 
-`exprMatch_step_of (h : StepParts) (hMid : MidStep) (hEnter : MidEnter)`
-proves `ExprFacts.step` for `exprMatch`. From a matched expression state
-(`MS.expr`) and a target step that is not a call:
+`exprMatch_step_of (h : StepPartsAt fl) (hMid : MidStepAt fl)
+(hEnter : MidEnterAt fl)` proves `ExprFacts.step` for `exprMatchAt fl`,
+at either flag: the heads' typing at the flag is the invariant's
+(`InvAt.typed`, `TInvAt ps fl`). From a matched expression state
+(`MSAt.expr`) and a target step that is not a call:
 
 * a stuttering target step keeps the match (`exprStep_stutter`);
 * the mid-stage of a combined redex (`MidM`) is `hMid` (lane A21);
@@ -171,11 +173,11 @@ variable {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx} {Y : Typed.Ctx} {ρ
 
 /-- **A member's `ptrAdd`** (the head of a designator, `OwnL`): C's
 `Red.member`, unless it has no rule (the result is outside the object). -/
-theorem ownL_step (hA : AtomR X G L a) (hw : MInv m) (hcs : L.comps a.unit = X.P.composites)
-    {h n c p n'} (ho : OwnL X G ρ m h n c p n') (hg : GR L a h) (ht : TR Y h) :
+theorem ownL_step {fl : Bool} (hA : AtomR X G L a) (hw : MInv m) (hcs : L.comps a.unit = X.P.composites)
+    {h n c p n'} (ho : OwnLAt X G ρ m fl h n c p n') (hg : GR L a h) (ht : TRAt Y fl h) :
     ∃ s, c = [s] ∧ WritesIn n n' [s] ∧ CodeHead s ∧ NotCall s ∧
       (∀ ρ' m' s', CodeStep G ρ m s ρ' m' s' →
-        Wrongs L a h m ∨ ∃ h', RStar L a h m h' m' ∧ ML X G ρ' m' h' n (flatS s') p n') ∧
+        Wrongs L a h m ∨ ∃ h', RStar L a h m h' m' ∧ MLAt X G ρ' m' fl h' n (flatS s') p n') ∧
       (CodeStuck G ρ m s → Wrongs L a h m) := by
   cases ho with
   | @member e cc i ty k n p₀ n₁ mb hk hmb =>
@@ -240,8 +242,8 @@ end
 /-- **A combined redex's load** (lane A21): at a head that is a combined
 redex (`CombinedHead`), found by the decomposition of the operand, the
 target's step (the head's load) is matched, through the mid-stage
-`MidM`, or hands off. At the flag `fl` (`OwnAt`, `TRAt`, `MCtxAt`); at
-`true` a statement only, proved in floats PR 3b-2h4 (`StepPartsAt`). -/
+`MidM`, or hands off. At the flag `fl` (`OwnAt`, `TRAt`, `MCtxAt`); it
+holds at either flag (`midEnter_holds`). -/
 def MidEnterAt (fl : Bool) : Prop :=
   ∀ {ps us}, SettingAt fl ps us → ∀ {E log i S K a' stk' m' e c k a stk m l t' P X n code₀ r n' tail Kx h n₀ c₀ r₀ n₀'
       tail₀},
@@ -260,17 +262,17 @@ abbrev MidEnter := MidEnterAt false
 /-! ### A step of an operand's code -/
 
 section
-variable {ps : List Program} {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event}
+variable {ps : List Program} {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event} {fl : Bool}
 
 /-- **A step of an operand's lowered code**, other than at a combined
 redex's load: the head's `HeadOK`, lifted through the decomposition. -/
-theorem exprCode_step (hP : StepParts) (hEnter : MidEnter) (hS : Setting ps us)
+theorem exprCode_step (hEnter : MidEnterAt fl) (hS : SettingAt fl ps us)
     {i S K a' stk' m' e c k a stk m l t' P X n code₀ r n' tail}
-    (hx : ExprAt ps us i S K a' stk' m' a stk m P X) (hinv : Inv ps (.expr e c k a stk m)) (hnc : NotCall S)
-    (hns : NoStutter S K) (hmr : MR X.E (a'.ctx us) a'.temps m e n code₀ r n') (hne : code₀ ≠ [])
-    (hcode : (cfg S K).1 = code₀ ++ tail) (hf : FullR (a'.ctx us) a'.fn.sig.ret X c k r n' tail (cfg S K).2)
+    (hx : ExprAtAt fl ps us i S K a' stk' m' a stk m P X) (hinv : InvAt fl ps (.expr e c k a stk m)) (hnc : NotCall S)
+    (hns : NoStutter S K) (hmr : MRAt X.E (a'.ctx us) a'.temps m fl e n code₀ r n') (hne : code₀ ≠ [])
+    (hcode : (cfg S K).1 = code₀ ++ tail) (hf : FullRAt fl (a'.ctx us) a'.fn.sig.ret X c k r n' tail (cfg S K).2)
     (hst : Lc.Step us E log (.stmt S K a' stk' m') l t') :
-    StepOut ps us E i e c k a stk m log S K a' stk' m' l t' := by
+    StepOutAt fl ps us E i e c k a stk m log S K a' stk' m' l t' := by
   have hAt := hx.act.atomR hS.lower
   rw [← hx.ctx] at hAt
   have hmi : MInv m := hinv.sinv.1.1
@@ -319,7 +321,7 @@ theorem exprCode_step (hP : StepParts) (hEnter : MidEnter) (hS : Setting ps us)
   rw [hc] at hcode
   obtain ⟨rfl, hK₁⟩ := cfg_consD (by simpa using hcode) hns
   have henv : NodeEnv X.E (a'.ctx us) (srcL ps) a m := ⟨hAt, rfl, hmi, hinv.pos m rfl⟩
-  have hok := own_headOK hP henv hgh hth ho hcomb (by rintro rfl; exact hsh)
+  have hok := own_headOK (stepPartsAt false) henv hgh hth ho hcomb (by rintro rfl; exact hsh)
   obtain ⟨-, hwr, -⟩ := MRAt.bounds ho.toMR
   obtain ⟨rfl, hstep | ⟨hstuck, rfl⟩⟩ := lcStep_code hsh hnc hst
   rotate_left
@@ -342,28 +344,28 @@ theorem exprCode_step (hP : StepParts) (hEnter : MidEnter) (hS : Setting ps us)
 
 
 /-- **The expression-step theorem** for the expression match, from its
-parts (`StepParts`) and the seams of the combined redexes (`MidStep`,
-`MidEnter`, lane A21). -/
-theorem exprMatch_step_of (hP : StepParts) (hMid : MidStep) (hEnter : MidEnter) {ps us} (hS : Setting ps us)
+parts (`StepPartsAt`) and the seams of the combined redexes (`MidStepAt`,
+`MidEnterAt`, lane A21), at the flag `fl`. -/
+theorem exprMatch_step_of (hP : StepPartsAt fl) (hMid : MidStepAt fl) (hEnter : MidEnterAt fl) {ps us} (hS : SettingAt fl ps us)
     {E log i S K a' stk' m' e c k a stk m l t'}
-    (hms : MS (exprMatch us) ps us i (.stmt S K a' stk' m') (.expr e c k a stk m)) (hinv : Inv ps (.expr e c k a stk m))
+    (hms : MSAt (exprMatchAt fl us) ps us fl i (.stmt S K a' stk' m') (.expr e c k a stk m)) (hinv : InvAt fl ps (.expr e c k a stk m))
     (hnc : NotCall S) (hst : Lc.Step us E log (.stmt S K a' stk' m') l t') :
-    Reach (exprMatch us) ps us E i (.expr e c k a stk m, log) l t' ∨
-      Handoff (exprMatch us) ps us E i (.expr e c k a stk m, log) (.stmt S K a' stk' m') := by
+    ReachAt fl (exprMatchAt fl us) ps us E i (.expr e c k a stk m, log) l t' ∨
+      HandoffAt fl (exprMatchAt fl us) ps us E i (.expr e c k a stk m, log) (.stmt S K a' stk' m') := by
   by_cases hstut : (∃ a b, S = .seq a b) ∨ (S = .skip ∧ ∃ s k', K = .seq s k')
   · exact .inl (exprStep_stutter hms hst hstut)
   have hns : NoStutter S K := hstut
   cases hms with
   | expr hA hX hV hcur hi hstk hdc =>
     rcases hcur with ⟨hfm, hmem⟩ | hmid
-    · have hx : ExprAt ps us i S K a' stk' m' a stk m _ _ := ⟨hA, hX, hV, hi, hstk, hdc, hmem⟩
+    · have hx : ExprAtAt fl ps us i S K a' stk' m' a stk m _ _ := ⟨hA, hX, hV, hi, hstk, hdc, hmem⟩
       rcases hfm with ⟨n, code₀, r, n', tail, hmr, hcode, hf⟩ | ⟨v, fp, t, he, ht, hd⟩ |
         ⟨v, fp, r, n, cc, cv, n₁, he, hr, hc, hcond, hf⟩
       · by_cases hne : code₀ = []
         · subst hne
           simp only [List.nil_append] at hcode
           exact hP.done hS hx hinv hnc hns hmr (hcode ▸ hf) hst
-        · exact exprCode_step hP hEnter hS hx hinv hnc hns hmr hne hcode hf hst
+        · exact exprCode_step hEnter hS hx hinv hnc hns hmr hne hcode hf hst
       · exact hP.dec hS hx hinv hnc hns he ht hd hst
       · exact hP.ready hS hx hinv hnc hns he hr hc hcond hf hst
     · exact hMid hS hA hX hV hi hstk hdc hinv hnc hns hmid hst
@@ -371,14 +373,14 @@ theorem exprMatch_step_of (hP : StepParts) (hMid : MidStep) (hEnter : MidEnter) 
 end
 
 
-/-- `exprMatch_step_of` with the proved parts (`stepParts`): what is left
+/-- `exprMatch_step_of` with the proved parts (`stepPartsAt`): what is left
 of `ExprFacts.step` is the mid-stage of the combined redexes (lane A21). -/
-theorem exprMatch_step (hMid : MidStep) (hEnter : MidEnter) {ps us} (hS : Setting ps us)
+theorem exprMatch_step {fl : Bool} (hMid : MidStepAt fl) (hEnter : MidEnterAt fl) {ps us} (hS : SettingAt fl ps us)
     {E log i S K a' stk' m' e c k a stk m l t'}
-    (hms : MS (exprMatch us) ps us i (.stmt S K a' stk' m') (.expr e c k a stk m)) (hinv : Inv ps (.expr e c k a stk m))
+    (hms : MSAt (exprMatchAt fl us) ps us fl i (.stmt S K a' stk' m') (.expr e c k a stk m)) (hinv : InvAt fl ps (.expr e c k a stk m))
     (hnc : NotCall S) (hst : Lc.Step us E log (.stmt S K a' stk' m') l t') :
-    Reach (exprMatch us) ps us E i (.expr e c k a stk m, log) l t' ∨
-      Handoff (exprMatch us) ps us E i (.expr e c k a stk m, log) (.stmt S K a' stk' m') :=
-  exprMatch_step_of stepParts hMid hEnter hS hms hinv hnc hst
+    ReachAt fl (exprMatchAt fl us) ps us E i (.expr e c k a stk m, log) l t' ∨
+      HandoffAt fl (exprMatchAt fl us) ps us E i (.expr e c k a stk m, log) (.stmt S K a' stk' m') :=
+  exprMatch_step_of (stepPartsAt fl) hMid hEnter hS hms hinv hnc hst
 
 end VerifiedCC.Proof.Lower
