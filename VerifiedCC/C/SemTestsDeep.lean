@@ -308,4 +308,66 @@ theorem ret_out_share_ub (E : EnvSpec) (log : List Event) :
       cases h with
       | int _ => exact mSh_no_closure _ ⟨m₃, by simpa [Cont.scopes, Mem.freeAll] using hcl⟩
 
+/-- The byte at `2 ^ 47 - 8`, one fragment of the pointer to the object,
+cannot be exposed: the object has no address left. -/
+theorem mSh_no_expose (i : Nat) : ¬ ∃ m₁, Mem.ExposeFrags mSh [.frag (.blk 2 0) i] m₁ := by
+  rintro ⟨m₁, h⟩
+  cases h with
+  | fragLive _ hp _ =>
+    cases hp with
+    | blk _ _ he => cases he with | mk hr _ => exact mSh_no_reveal ⟨_, _, hr⟩
+  | fragDead hnl => exact hnl ⟨oneBlk, rfl, rfl⟩
+  | other h => exact h _ _ rfl
+
+theorem mSh_shared_at : Mem.SharedAt mSh (Mem.addrBound - 8) 1 ptrSh (Mem.addrBound - 8) :=
+  ⟨rfl, rfl, rfl, rfl, rfl, Nat.le_refl _, by simp [ptrSh, Mem.addrBound]⟩
+
+/-- A pending call of `g`, returning `int`. -/
+def gFrame (c : ExprCont) (k : Cont) (a : Act) : Frame := .pending "g" [] [] SemTests.intTy (.hole []) c k a
+
+/-- **An environment read that needs an address the units have no room
+for is undefined** (`Step.envPlaceUB`, restriction 1 (b), issue #309):
+during a call, the environment reads the shared byte at `2 ^ 47 - 8`,
+one fragment of a pointer to an object with no address left; its
+contract allows that. The response is neither permitted (`EnvOps`) nor
+the environment's violation (`EnvBadOps`). -/
+theorem env_read_place_ub (log : List Event) (c : ExprCont) (k : Cont) (a : Act) (v : BitVec 8) :
+    Step SemTests.L2 {} log (.wait [gFrame c k a] mSh) (some (.envStep [.read (Mem.addrBound - 8) v])) .wrong := by
+  refine .envPlaceUB rfl trivial trivial (.readPlace mSh_shared_at fun ⟨m₁, _, he, _⟩ => ?_) fun ⟨m', h⟩ => ?_
+  · exact mSh_no_expose _ ⟨m₁, by simpa [ptrSh] using he⟩
+  · cases h with
+    | read hr _ =>
+      obtain ⟨b, blk, base, m₁, hsa, he, -⟩ := hr
+      obtain ⟨hb, -, -, hsh, ha, hle, hlt⟩ := hsa
+      rcases b with _ | _ | _ | b
+      · simp [mSh] at hb; subst hb; simp [bigSh] at ha; subst ha; simp [bigSh, Mem.addrBound] at hlt
+      · simp [mSh] at hb; subst hb; simp [ptrSh] at ha; subst ha
+        exact mSh_no_expose _ ⟨m₁, by simpa [ptrSh] using he⟩
+      · simp [mSh] at hb; subst hb; simp [oneBlk] at hsh
+      · simp [mSh] at hb
+
+/-- A shared byte holding the integer 7, at 1. -/
+def intSh : Block :=
+  { size := 1, align := 1, contents := fun _ => .int 7, alive := true, addr := some 1, exposed := true,
+    born := 0, died := none, volatile := [], shared := true }
+
+def mInt : Mem :=
+  { blocks := fun b => if b = 0 then some intSh else none, next := 1, clock := 1, vaSlots := fun _ _ => none,
+    vaLive := fun _ _ => false }
+
+/-- **A read that needs no address is not undefined** (`Step.envPlaceUB`
+asks that no `EnvOps` succeed, issue #309): the byte at 1 is an integer,
+so the read is permitted and the response is no undefined behaviour. -/
+theorem env_read_no_place_ub (log : List Event) (c : ExprCont) (k : Cont) (a : Act) :
+    ¬ Step SemTests.L2 {} log (.wait [gFrame c k a] mInt) (some (.envStep [.read 1 7])) .wrong := by
+  intro h
+  have hok : ∃ m₁, mInt.EnvOps ({} : EnvSpec).imageArea [.read 1 7] m₁ :=
+    ⟨_, .read ⟨0, intSh, 1, mInt, ⟨rfl, rfl, rfl, rfl, rfl, Nat.le_refl _, by decide⟩, .other (fun _ _ h => by cases h) .nil,
+      .inl rfl, .done fun b blk _ hb => by
+        rcases b with _ | b
+        · simp [mInt] at hb; subst hb; rfl
+        · simp [mInt] at hb⟩ .nil⟩
+  cases h with
+  | envPlaceUB he _ _ _ hn => simp only [envRespOps, Option.some.injEq] at he; subst he; exact hn hok
+
 end VerifiedCC.C.SemTestsDeep
