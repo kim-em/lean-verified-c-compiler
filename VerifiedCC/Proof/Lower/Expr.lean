@@ -33,6 +33,7 @@ def sty : Ty → Sty
   | .int k => .int (kbits k) (Target.x86_64_linux.isSigned k)
   | .ptr _ => .ptr
   | .comp _ => .ptr
+  | .void => .ptr
 
 theorem slice_ty {q : QualType} {τ : Ty} (h : Slice.QualType.slice? q = some τ) :
     ∃ t qs w, q = .mk t qs w ∧ qs.volatile = false ∧ Slice.CType.slice? t = some τ := by
@@ -55,7 +56,10 @@ theorem ctype_slice {t : CType} {τ : Ty} (h : Slice.CType.slice? t = some τ) :
   · split at h
     · cases h; exact .inr ⟨_, _, rfl, rfl⟩
     · cases h
-  · rename_i q _
+  · split at h
+    · cases h; exact .inr ⟨_, _, rfl, rfl⟩
+    · cases h
+  · rename_i q _ _
     cases h' : Slice.QualType.slice? q <;> simp [h'] at h
     exact .inr ⟨q, _, rfl, h.symm⟩
   · cases h
@@ -65,9 +69,16 @@ theorem slice_ne_comp {q : QualType} {c : Nat} (h : Slice.QualType.slice? q = so
   obtain ⟨t, qs, w, -, -, ht⟩ := slice_ty h
   rcases ctype_slice ht with ⟨_, -, -, h'⟩ | ⟨_, _, -, h'⟩ <;> cases h'
 
-/-- A pointer of the slice: to a structure or union, or to a slice type. -/
+/-- A slice type is not `void` (which is only a pointee). -/
+theorem slice_ne_voidTy {q : QualType} (h : Slice.QualType.slice? q = some .void) : False := by
+  obtain ⟨t, qs, w, -, -, ht⟩ := slice_ty h
+  rcases ctype_slice ht with ⟨_, -, -, h'⟩ | ⟨_, _, -, h'⟩ <;> cases h'
+
+/-- A pointer of the slice: to a structure or union, to `void`, or to a
+slice type. -/
 theorem ptr_slice {q : QualType} {τ : Ty} (h : Slice.CType.slice? (.pointer q) = some τ) :
     (∃ c qs w, q = .mk (.composite c) qs w ∧ τ = .ptr (.comp c)) ∨
+      (∃ qs w, q = .mk .void qs w ∧ τ = .ptr .void) ∨
       ∃ τ', Slice.QualType.slice? q = some τ' ∧ τ = .ptr τ' := by
   obtain ⟨t, qs, w⟩ := q
   cases t
@@ -77,8 +88,14 @@ theorem ptr_slice {q : QualType} {τ : Ty} (h : Slice.CType.slice? (.pointer q) 
     split at h
     · cases h; exact ⟨c, qs, w, rfl, rfl⟩
     · cases h
+  case void =>
+    right; left
+    simp only [Slice.CType.slice?] at h
+    split at h
+    · cases h; exact ⟨qs, w, rfl, rfl⟩
+    · cases h
   all_goals
-    right
+    right; right
     simp only [Slice.CType.slice?, Option.map_eq_some_iff] at h
     obtain ⟨σ, h1, h2⟩ := h
     exact ⟨σ, h1, h2.symm⟩
@@ -199,6 +216,7 @@ theorem kindR_of_arithOk {k : ArithKind} {τ : Ty} (hk : Typed.arithOk k (some �
   | int ik => exact ⟨ik, rfl, by simp only [Typed.arithOk, Bool.and_eq_true, decide_eq_true_eq] at hk; exact hk.2⟩
   | ptr _ => simp [Typed.arithOk] at hk
   | comp _ => simp [Typed.arithOk] at hk
+  | void => simp [Typed.arithOk] at hk
 
 /-- An operation is never performed in `_Bool` (`Typed.arithOk`). -/
 theorem arithOk_not_bool {k : ArithKind} {ik : IntKind} (hk : Typed.arithOk k (some (.int ik)) = true) :
@@ -317,6 +335,7 @@ theorem valOk_get {ty : QualType} {τ : Ty} {r : Option AExpr} (h : ValOk ty r)
 theorem sty_scalar (τ : Ty) : IsIntSty (sty τ) ∨ sty τ = .ptr := by
   cases τ
   · exact .inl ⟨_, _, rfl⟩
+  · exact .inr rfl
   · exact .inr rfl
   · exact .inr rfl
 
@@ -444,16 +463,30 @@ theorem int_of {e : Ast.Expr} (h : Typed.isInt e = true) : Slice.QualType.slice?
 theorem intTy_of {e : Ast.Expr} (h : Typed.isIntTy e = true) : ∃ k, Slice.QualType.slice? e.ty = some (.int k) :=
   tyOf_intTy h
 
-/-- A pointer to `void` is not a slice type. -/
-theorem voidPtr_slice {q : QualType} (h : Typed.qIsVoidPtr q = true) : Slice.QualType.slice? q = none := by
+/-- A pointer to `void` that is a slice type is `void *` (`Slice.Ty`
+forgets the qualifiers of the slice: `const void *` too); `volatile void *`
+is no slice type. -/
+theorem voidPtr_slice {q : QualType} {τ : Ty} (h : Typed.qIsVoidPtr q = true)
+    (hτ : Slice.QualType.slice? q = some τ) : τ = .ptr .void := by
   obtain ⟨t, qs, w⟩ := q
   cases t with
   | pointer q' =>
     obtain ⟨t', qs', w'⟩ := q'
     cases t' with
-    | void => simp only [Slice.QualType.slice?, Slice.CType.slice?]; split <;> simp
+    | void =>
+      simp only [Slice.QualType.slice?, Slice.CType.slice?] at hτ
+      split at hτ
+      · split at hτ
+        · cases hτ; rfl
+        · cases hτ
+      · cases hτ
     | _ => simp [Typed.qIsVoidPtr, C.fromVoidPtr, QualType.ty] at h
   | _ => simp [Typed.qIsVoidPtr, C.fromVoidPtr, QualType.ty] at h
+
+/-- A pointer value, for an expression of type `void *` or `const void *`. -/
+theorem valOk_voidPtr {ty : QualType} (h : Typed.qIsVoidPtr ty = true) (e : Expr .ptr) :
+    ValOk ty (some ⟨.ptr, e⟩) :=
+  valOk_some fun τ hτ => by rw [voidPtr_slice h hτ]; rfl
 
 theorem memcpySize_some {ty : QualType} {v w : Int} (h : Slice.memcpySize? ty v = some w) :
     w = v ∧ Slice.QualType.slice? ty = some (.int .ulong) ∧ 0 ≤ v ∧ v ≤ 4096 := by
