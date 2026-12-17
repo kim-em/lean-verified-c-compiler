@@ -340,8 +340,8 @@ slots to the caller. Its PR changes this contract: the slot part of
 obligations on symbols and calls stay as stated.
 
 **Imports are kept.** The reverse inclusion matters too, for foreign
-symbols. The linked-image check requires each foreign function the
-source names (`CUnit.foreignOf`), and GNU `ld` makes no PLT entry for a
+symbols. The linked-image check requires each foreign function that
+`CUnit.foreignOf` selects, and GNU `ld` makes no PLT entry for a
 symbol no object of the link uses, so a pass that deleted the link's last
 call to a shared-library function (SCCP removing `if (0) putchar(65)`) could
 turn an accepted link into a `foreignMissing` failure. So every pass
@@ -416,7 +416,11 @@ their options, so no unit can be dropped by a length mismatch, and the
 composition in `Main/Compose.lean` and the mixed-level tests use the
 same pairing. The simulation
 is per activation and each rule carries its own proofs, so this is the
-same proof with the unit's list looked up where it is used. `Main/Theorems.lean` proves the statements of
+same proof with the unit's list looked up where it is used. The same
+holds after selection: the unit-to-options pairing is kept through
+every level-dependent stage (B6's allocation, B7), and each such
+stage's refinement is proved for the actual per-unit choices, in its
+PR. `Main/Theorems.lean` proves the statements of
 `Compile.compileObj` that `scripts/main-proved.txt` lists, as before. Its type, `Compiler`, is unchanged. The
 driver audit is not unaffected, though: `scripts/CheckStatementType.lean`
 also checks the pinned `compileProgram_eq` and `emitText_eq` equations in
@@ -454,7 +458,8 @@ trusted change.
 ### 2.2 `FreshAllocs'` from a slot discipline
 
 `Bridge.FreshAllocs'` says that in every state the linked program can
-reach, an `alloc` finds no live instance of its slots. SSA construction
+reach, an `alloc` names distinct slots and finds no live instance of
+them. SSA construction
 proves it by `Proof.Ssa.reach`: every reachable output state is related
 to a reachable input state, because the output takes a step only where
 the input takes the matching one. That argument fails for any pass that
@@ -552,7 +557,7 @@ The checker verifies, in **one pass over the blocks**, that these facts
 are a post-fixpoint of the transfer functions and that each rewritten
 instruction is justified by the fact at its point. It never iterates.
 The analysis, which iterates, is native unverified code. Only its
-completeness is at stake, and that is tested, not proved (section 6).
+completeness is at stake, and that is observed and measured, not proved (section 6).
 
 **Reporting.** `X64.Obj` gains a compiler-side field with each pass's
 counts of the three outcomes (F6), which `Obj.toObject` forgets as it
@@ -582,7 +587,7 @@ argument about one block at a time. Termination is not left to the
 checker, which runs only after the analysis returns: every iterative
 analysis is a total Lean function whose worklist terminates by a
 well-founded measure,
-with no fuel and no iteration cap (PLAN.md, *Algorithms*): the pair of
+with no fuel and no iteration cap (PLAN.md, *Ground rules*, *No fuel and no iteration caps*): the pair of
 the facts' total remaining lattice height and the worklist's length,
 ordered lexicographically. A pop that raises a fact lowers the first
 component (and may push successors); a pop that changes nothing leaves
@@ -637,7 +642,8 @@ row and its unreachability proof.
 The same contract on `Mx`: `Mx.Ok` and `NamesOk'` at the unit's own
 `Opts`, the checks that can be stated on the machine unit, as `Pre`
 (placeability is derived after allocation and emission, as for a `Cfg`
-pass), a `BSim` on `Mx.lts` for any choice of units, and the unit's
+pass), the body-dependent emission checks kept (return widths, call
+checks, as `refs` does for a `Cfg` pass), a `BSim` on `Mx.lts` for any choice of units, and the unit's
 headers kept: the target, the globals with their initialisers (and the
 symbol order derived from them), the declarations, and for each function its name, parameter widths,
 signature and slot layout (what `IfaceMx`, the data image and emission
@@ -911,12 +917,14 @@ As each protocol workload enters the intake, its `lean-cc -O1` ratio
 against `gcc -O1` is measured on the pinned instance under the protocol
 (docs/BENCHMARKS.md, *Running*: target mode, five runs, the idle rule of
 load at most 1 at the start and 2 at the end) and reported informally,
-without `--targets`. The tracker shows it. An admitted workload that
-misses a target is profiled (PLAN.md, *Optimisations*), and the profile
-informs the order of the remaining repertoire; the micro suite guides
-the initial order. Measurements and differential checks run at `-O1`
-while every non-`O0` level runs the same pipeline, and also at an
-enabling level for each pipeline that diverges (section 6). From the blocker lists, the
+without `--targets`. The tracker shows it. When an admitted workload, or
+the suite's geometric mean, misses a target, the workloads are profiled
+(PLAN.md, *Optimisations*), and the profiles inform the order of the
+remaining repertoire; the micro suite guides the initial order. Local
+measurements, differential runs and resource reports use `-O1` while
+every non-`O0` level runs the same pipeline; a pass enabled only at
+another level is measured at that level, so labelled. The protocol
+verdict stays at `-O1`. From the blocker lists, the
 first candidates are the Embench workloads and `bg-fannkuchredux`,
 which wait for further language slices.
 
@@ -1049,8 +1057,8 @@ removed to pay for it without a measurement.
   builds are checked the same way. "No change" decisions are counted separately and are not
   failures. A pass whose analysis always found nothing would pass that
   check, so every enablement has a positive observation that fails
-  unless it fires (section 3.3). That observation, with the corpus counts of `changed`, is the test
-  of the analysis's completeness.
+  unless it fires (section 3.3). That observation, with the corpus counts of `changed`, is evidence
+  that the analysis fires and a measurement that can reveal regressions.
 * **Concurrency (milestone 10).** PLAN.md asks that the concurrency
   theorem be preserved by every optimisation, so every enabled pass
   owes a concurrent refinement argument, or an applicable generic
@@ -1072,9 +1080,9 @@ removed to pay for it without a measurement.
   instead would be a PLAN.md amendment.
 * **Volatile.** Once the volatile slice gives a volatile access its own
   `Cfg` instruction, with its event (COMPILER-ARCH.md, section 6), the
-  passes keep it, and a stage that changes layout or relocation (B2,
-  B5) keeps the checked correspondence of each access to the instruction
-  that performs it (PLAN.md). No pass changes the volatile accesses
+  passes keep it, and every stage that can change instruction placement
+  (B2, B3, B5, B6, B7) keeps the checked correspondence of each access
+  to its instruction and its PC after relocation (PLAN.md). No pass changes the volatile accesses
   an execution performs or their order (C17 5.1.2.3p6, 6.7.3), up to
   the refinement's escapes (`Beh.Improves`): after a prefix on which the
   input has undefined behaviour (a removed dead `1/x` with `x == 0`), or
