@@ -907,6 +907,19 @@ theorem qualified_types :
   some []
 -- `volatile` stays outside, and so does a structure with a `const` member.
 #guard ids? "int f(volatile int *p) { return *p; }" == some ["slice.type", "slice.type", "slice.type", "slice.type"]
+#guard (ids? "struct s { const int a; int b; }; int f(struct s *p) { return p->b; }").map (·.contains "slice.member") ==
+  some true
+-- The slice forgets qualifiers, so the qualifier constraints are the
+-- frontend's, and it refuses their violations before the intake: an
+-- implicit `int **` to `const int **` conversion (the pointees are not
+-- compatible, C17 6.5.16.1p1), and an assignment to a parameter that is
+-- `const` in the definition though not in the prototype (6.5.16p2; the
+-- qualifier of the definition's parameter applies in the body, 6.7.6.3p15).
+-- Their valid neighbours (`const` on the outer pointee; a read) elaborate.
+#guard elab? "int f(int **p) { const int **q = p; return q != 0; }" |>.isNone
+#guard elab? "int f(int **p) { int *const *q = p; return q != 0; }" |>.isSome
+#guard elab? "int f(int *p); int f(int *const p) { p = 0; return 0; }" |>.isNone
+#guard elab? "int f(int *p); int f(int *const p) { *p = 0; return 0; }" |>.isSome
 
 /-- The variable length array expression nodes, each alone in a body of
 the slice (operands an `int *` and integer constants), each refused for

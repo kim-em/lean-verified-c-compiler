@@ -6230,8 +6230,8 @@ the judgement asks only an unsigned type of the width of each),
 `return e;` with a `void` `e` (`[slice.return-void]`; a constraint
 violation in a `void` function, C17 6.8.6.4p1, which the frontend
 refuses), a `__builtin_memcpy` size that converts an integer constant
-whose type is not an unqualified integer type of the slice (an
-enumerated, `__int128` or qualified one; `memcpyLen?`: the frontend
+whose type is not an integer type of the slice, `const` or not (an
+enumerated, `__int128` or `volatile` one; `memcpyLen?`: the frontend
 gives an integer literal an unqualified standard type, and a C17
 enumeration constant type `int`, 6.7.2.2p3; but a constant of a C23
 enumeration with a fixed underlying type has the enumerated type (C23,

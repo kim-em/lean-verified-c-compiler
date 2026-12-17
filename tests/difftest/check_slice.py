@@ -83,10 +83,45 @@ def tokens(text):
 
 
 def fnptr_name(toks, j):
-    """After `( *`: qualifiers (`int (*const p)(void)`), a name, then `) (`."""
-    while j < len(toks) and toks[j][2] in ("const", "volatile", "restrict"):
+    """After `( *`: the rest of a declarator, then `) (`. The declarator may
+    carry qualifiers, parentheses and array suffixes (`int (*const p)(void)`,
+    `int (*const (p))(void)`, `int (*const p[1])(void)`); it holds a name and
+    only declarator tokens."""
+    depth = 1
+    named = False
+    while j < len(toks):
+        kind, val = toks[j][1], toks[j][2]
+        if val in ("(", "["):
+            depth += 1
+        elif val in (")", "]"):
+            depth -= 1
+            if depth == 0:
+                return named and val == ")" and [t[2] for t in toks[j + 1:j + 2]] == ["("]
+        elif kind == "id" and val not in C_KEYWORDS:
+            named = True
+        elif not (val in ("*", "const", "volatile", "restrict") or kind == "num"):
+            return False
         j += 1
-    return [t[1] for t in toks[j:j + 1]] == ["id"] and [t[2] for t in toks[j + 1:j + 3]] == [")", "("]
+    return False
+
+
+def literal_value(val):
+    """The value of an integer literal token, its suffix dropped."""
+    digits = re.match(r"^(0[xX][0-9a-fA-F]+|[0-9]+)", val).group()
+    return int(digits, 16) if digits[:2] in ("0x", "0X") else int(digits, 8 if digits.startswith("0") else 10)
+
+
+def cast_operand_ok(toks, j):
+    """The operand of a `(const int *)` cast: a pointer expression, or an
+    integer literal (under parentheses and signs) whose value is 0."""
+    signed = False
+    while j < len(toks) and toks[j][2] in ("(", "-", "+"):
+        signed = signed or toks[j][2] != "("
+        j += 1
+    if j < len(toks) and toks[j][1] == "num":
+        return literal_value(toks[j][2]) == 0
+    # A signed operand that is not a literal is an integer, not a pointer.
+    return not signed
 
 
 def check(text, allow=()):
@@ -177,11 +212,12 @@ def check(text, allow=()):
                     # The one pointer cast in the slice the generator writes:
                     # to `const int *`, a qualification conversion of an
                     # `int *` (C17 6.3.2.3p2).
-                    # Not of an integer constant other than 0 (`(const int *)1`
-                    # is an integer-to-pointer conversion).
-                    nxt = toks[j + 1] if j + 1 < len(toks) else None
+                    # Of an integer literal only when its value is 0, a null
+                    # pointer constant however spelt (`0x0`, `(0)`, `-0`;
+                    # C17 6.3.2.3p3); `(const int *)(1)` or `-1` is an
+                    # integer-to-pointer conversion.
                     if quals and stars == 1 and sorted(base) == ["const", "int"] and toks[j - 1][2] == "*" \
-                            and not (nxt and nxt[1] == "num" and nxt[2] != "0"):
+                            and cast_operand_ok(toks, j + 1):
                         pass
                     elif not ints:
                         errs.append((ln, "cast"))

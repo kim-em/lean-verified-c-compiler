@@ -117,10 +117,10 @@ prologue's extensions) were already width-general.
 * A conversion to `_Bool` (the frontend's `toBool` conversion: from an
   integer or pointer type, by assignment, cast, argument passing or
   return, C17 6.3.1.2) is in the intake when its source type is in the
-  slice (`Slice.QualType.slice?`: an unqualified integer type of the
-  supported kinds above, `_Bool` included (`Slice.intKindOk`: not
-  `__int128` or `unsigned __int128`), or an unqualified pointer to a
-  slice type; so not from an enumerated type, which C17 counts among the
+  slice (`Slice.QualType.slice?`: an integer type of the supported
+  kinds above, `const` or not but not `volatile` (`Slice.sliceQuals`),
+  `_Bool` included (`Slice.intKindOk`: not `__int128` or
+  `unsigned __int128`), or such a pointer to a slice type; so not from an enumerated type, which C17 counts among the
   integer types but the slice does not take, a floating type, a
   structure or a `void *`; issues #54, #62)
   (`Slice.toBoolConv`,
@@ -523,8 +523,13 @@ tests/intake/accept/overflow-forms.c, tests/intake/reject/overflow-p.c.
 Their semantics is `Red.overflow` (*Builtins* in `docs/C-SEMANTICS.md`).
 
 * `Typed.node'`: two integer operands, a pointer whose pointee is an
-  unqualified integer type of the slice other than `_Bool`
+  integer type of the slice other than `_Bool`, not `volatile`
   (`ovfTargetOk`, so the store is not volatile), and type `_Bool`.
+  `ovfTargetOk` does not itself refuse a `const` pointee: the frontend
+  does, as GCC does (argument 3 must point to a non-`const` integer
+  type, `[expr.builtin-args]`), and a store through a converted
+  pointer to a `const` object has no behaviour in the semantics
+  (`Mem.Store`'s `isWritable`).
 * The lowering (`Compile/Overflow.lean`) reads each operand, of 64 bits
   at most, as a 128-bit two's-complement pair `(hi, lo)` of
   `unsigned long` words, adds or subtracts the pairs with a carry or

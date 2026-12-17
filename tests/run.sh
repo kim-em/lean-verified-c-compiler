@@ -1456,7 +1456,8 @@ for f in "$root"/tests/intake/accept/*.c "$root"/tests/fixtures/*/[ab].c; do
 done
 # glibc's <string.h>, <stdio.h> and <stdlib.h> declarations with const and
 # restrict parameters are in the slice when called (the qualifiers slice,
-# docs/design/SLICES.md, *Qualifiers*); hosted, so checked, not linked.
+# docs/design/SLICES.md, *Qualifiers*); hosted, so this one is checked,
+# not linked.
 cat > "$out/libc-const.c" <<'EOF'
 #include <string.h>
 #include <stdio.h>
@@ -1477,6 +1478,24 @@ EOF
 if "$cc" -fsyntax-only "$out/libc-const.c" 2>"$out/s1.err" && [ ! -s "$out/s1.err" ]; then
   pass "intake: calls of glibc's string.h, stdio.h and stdlib.h functions with const and restrict parameters are in the slice"
 else fail "intake: glibc const declarations: $(head -3 "$out/s1.err")"; fi
+# And a linked one: calls through the qualified prototypes reach glibc's
+# code (the slice's ABI guidance, docs/design/SLICES.md) and return what
+# gcc's build of the same file returns (status 0).
+cat > "$out/libc-const-run.c" <<'EOF'
+#include <string.h>
+int main(void) {
+  const char s[6] = {'h', 'e', 'l', 'l', 'o', 0};
+  char d[8];
+  strcpy(d, s);
+  const char *l = strchr(s, 'l');
+  return strlen(s) == 5 && strcmp(d, s) == 0 && l == s + 2 && strncmp(l, d + 2, 3) == 0 ? 0 : 1;
+}
+EOF
+if "$cc" -fvcc-require-image-check "$out/libc-const-run.c" -o "$out/libc-const-run" 2>"$out/s1.err" && [ ! -s "$out/s1.err" ] \
+   && gcc "$out/libc-const-run.c" -o "$out/libc-const-run-gcc" && "$out/libc-const-run-gcc"; then
+  if "$out/libc-const-run"; then pass "intake: lean-cc's code calls glibc's strcpy, strchr, strlen, strcmp and strncmp through const prototypes, linked and run"
+  else fail "intake: the glibc const calls returned $? (gcc's build returns 0)"; fi
+else fail "intake: glibc const calls, compiled and linked: $(head -3 "$out/s1.err")"; fi
 for f in "$root"/tests/intake/reject/*.c; do
   n=${f#"$root"/tests/}; id=$(sed -n 's/.*expect: \([a-z0-9.-]*\).*/\1/p' "$f")
   [ -n "$id" ] || { fail "intake: $n has no expect: line"; continue; }
