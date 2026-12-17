@@ -727,7 +727,7 @@ else fail "the zero-length foreign-TLS PIE must pass and run: $(head -5 "$out/er
 : >"$out/err"
 if gcc -c -O2 -fpie "$src/tls-big.c" -o "$out/tls-big.o" \
   && pie "$out/ad-a.o" "$out/ad-b.o" "$out/tls-big.o" -o "$out/tlsbig" \
-  && [ "$(LC_ALL=C readelf -lW "$out/tlsbig" | awk '$1 == "TLS" { print $6 }')" == 0x100000001 ] \
+  && [ "$(LC_ALL=C readelf -lW "$out/tlsbig" | awk '$1 == "TLS" { print $5, $6 }')" == "0x000000 0x100000001" ] \
   && timeout 120 "$cc" --check-image="$out/tlsbig" --c-unit="$fxa/a.c" --c-unit="$fxa/b.c" --foreign=putchar:1 2>"$out/err"; then
   pass "a PIE with a foreign zero-filled TLS template above 4 GiB passes"
 else fail "the 4 GiB foreign-TLS PIE must pass: $(head -5 "$out/err")"; fi
@@ -747,7 +747,8 @@ else fail "the TLS-bounds PIE must pass and run: $(head -5 "$out/err")"; fi
 # dynamic symbols too; it passes.
 : >"$out/err"
 if pie -Wl,--export-dynamic-symbol=__start_my_tls,--export-dynamic-symbol=__stop_my_tls "$out/ad-a.o" "$out/ad-b.o" "$out/tls-bound.o" -o "$out/tlsbounddyn" \
-  && LC_ALL=C readelf -W --dyn-syms "$out/tlsbounddyn" | awk -v i="$mti" '($8 == "__start_my_tls" || $8 == "__stop_my_tls") && $4 == "NOTYPE" && $7 == i { n++ } END { exit n != 2 }' \
+  && mtd=$(LC_ALL=C readelf -SW "$out/tlsbounddyn" | sed -n 's/^ *\[ *\([0-9]*\)\] my_tls .* WAT .*/\1/p') && [ -n "$mtd" ] \
+  && LC_ALL=C readelf -W --dyn-syms "$out/tlsbounddyn" | awk -v i="$mtd" '($8 == "__start_my_tls" || $8 == "__stop_my_tls") && $4 == "NOTYPE" && $7 == i { n++ } END { exit n != 2 }' \
   && checka "$out/tlsbounddyn" 2>"$out/err" && runad "$out/tlsbounddyn"; then
   pass "exported TLS section bounds pass, and addr-data runs"
 else fail "the PIE exporting TLS section bounds must pass and run: $(head -5 "$out/err")"; fi

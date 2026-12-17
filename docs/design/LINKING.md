@@ -323,7 +323,7 @@ review).
   maps below `.text`, and are not part of the program. Mapped bytes
   outside every section are environment memory: the model never reads,
   writes or executes them (`X64.Fetch` and the permissions refuse);
-* the symbols are the defined global and weak ones, each name once.
+* each symbol name once.
 
 ### The model of a linked file (`Target/ImageCheck.lean`)
 
@@ -748,9 +748,8 @@ The model:
   rejected (`tests/link-image.sh`, `Target/ElfTests.lean` `plt_symbols`,
   `plt_got`);
 * **the shared libraries' objects are the executable's copies**
-  (`dynDefSymbols`): the dynamic symbols the executable defines (the
-  `R_X86_64_COPY` targets, under each name; not GNU ld's thread-local
-  markers) are image symbols, so our
+  (`dynDefSymbols`): the dynamic symbols the executable defines (not
+  GNU ld's thread-local markers) are image symbols, so our
   `environ` is the copy; the symbol table's versioned names of them
   (`environ@GLIBC_2.2.5`) are left out (`versionedDynName`);
 * **`.dynamic`, `.got`/`.got.plt`** are foreign opaque `.data` pieces, as

@@ -1864,8 +1864,8 @@ have it, and a Lake executable always does (the Lean runtime's), so the
 image has a `PT_TLS` segment and thread-local sections: `.tdata` within
 its initialization image and `.tbss` within its zero-filled range,
 either of which may be absent or empty. The reader refuses such an image unless
-it meets these rules (`Elf.File.tlsErrors`; *Foreign thread-local
-storage* in `Target/Elf.lean`, which lists them); meeting them removes
+it meets these rules (*Foreign thread-local storage* in
+`Target/Elf.lean`, which lists them); meeting them removes
 only the TLS-specific refusal, and the image's other checks (its pieces
 against the model, its sections, symbols and relocations) still decide
 whether it passes:
@@ -1938,7 +1938,7 @@ its contents. Trusted, beyond the cases above:
   thread control block, would be the thread library's (possibly in
   storage a foreign component supplies, such as a thread stack it
   allocates), but the current guarantee is single-threaded: a thread
-  start that can affect the units (a successful `pthread_create`, or a
+  start (a successful `pthread_create`, or a
   foreign component's own thread) is to be announced in the first
   response it can affect, possibly a call into the units before
   `pthread_create` returns, as the bad operation `EnvOp.threadStart`

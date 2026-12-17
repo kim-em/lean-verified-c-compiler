@@ -5284,7 +5284,8 @@ the twelfth moved `elf-tls-sec-type` to `parse` and added the rows from
 `elf-tls-bound-dyn` and `elf-tls-bound-dynview`; the twentieth
 `elf-tls-bound-dynscan`; the twenty-first `elf-tls-end-marker`,
 `elf-tls-end-marker-value`, `elf-tls-dropped-bounds` and
-`elf-tls-dropped-bounds-value`. `m6-nobits-empty` and
+`elf-tls-dropped-bounds-value`; the twenty-third
+`elf-tls-sym-meets-empty`. `m6-nobits-empty` and
 `m6-dso-size` gained the `.tbss` (and, for `m6-dso-size`, thread-local)
 exclusion in their hunks. "Elsewhere" is "not measured" where the run
 had no `--full` build. Several named tests
@@ -5367,6 +5368,7 @@ changes, a test of the rules' precedence.
 | `elf-tls-end-marker-value` | Elf | File.tlsBound: a size-0 symbol at the image's start counts as a marker whether or not its own section ends there | ElfTests `tls_sym_value` | not measured |
 | `elf-tls-dropped-bounds` | Elf | File.tlsBound: the bounds of a dropped empty section, under a thread-local section's index at its end, are refused as ordinary symbols | ElfTests `tls_sym_value` | not measured |
 | `elf-tls-dropped-bounds-value` | Elf | File.tlsBound: a __start_/__stop_ symbol anywhere in a thread-local section counts as a marker | ElfTests `tls_sym_value` | not measured |
+| `elf-tls-sym-meets-empty` | Elf | File.tlsErrors: a symbol across an empty initialization image's address labels it | ElfTests `tls_ok` | not measured |
 | `elf-tls-bound-view` | Elf | File.definedSymbols: a thread-local section's bounds are symbols of the view | ElfTests `tls_sym_value` | not measured |
 | `elf-tls-dynsym-tls-scan` | Elf | File.tlsErrors: a thread-local dynamic definition's value (an offset) is taken as an address | ElfTests `tls_sym_value` | not measured |
 | `img-anchor-tls` | ImageCheck | place: an anchor may be in a thread-local section | ImageTests `place_tls` | not measured |

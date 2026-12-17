@@ -903,12 +903,12 @@ glibc's dynamic loader allocates the thread control block of every
 dynamically linked executable, `PT_TLS` or not (a static glibc's
 startup sets up its own; the driver's freestanding startup sets up
 neither, docs/DRIVER.md), and copies the
-initialization image `[p_vaddr, p_vaddr + p_filesz)` into it, reading
-the image's memory there and writing nothing in the image (trusted).
+initialization image into it, reading the image's memory and writing
+nothing in the image (trusted).
 A later thread's block would be the thread library's (possibly in
 storage a foreign component supplies, such as a thread stack it
 allocates), but the current guarantee is single-threaded: a thread
-start that can affect the units (a successful `pthread_create`, or a
+start (a successful `pthread_create`, or a
 foreign component's own thread) is to be announced in the first
 response it can affect, possibly a call into the units before
 `pthread_create` returns, as the bad operation `EnvOp.threadStart`,
@@ -1036,8 +1036,7 @@ def definedSymbols : List Symbol :=
       !f.tlsBound s
 
 /-- The global and weak symbols the executable defines in its dynamic
-symbol table (a shared library's object copied into it by
-`R_X86_64_COPY`, under each of its names). -/
+symbol table. -/
 def dynDefs : List Symbol := f.dynsyms.filter fun d => d.index != 0 && d.defined && d.isGlobal
 
 /-- The `PT_TLS` program headers. -/
@@ -1078,9 +1077,8 @@ def tlsErrors : R Unit := do
     let mid := g.vaddr + g.filesz
     let hi := g.vaddr + g.memsz
     if g.filesz > 0 then
-      -- glibc takes a null initialization image for none (it rebases
-      -- `l_tls_initimage` only when nonzero), so a PIE's image at 0
-      -- would be copied from address 0.
+      -- glibc rebases `l_tls_initimage` only when nonzero, so a PIE's
+      -- image at 0 would be copied from address 0.
       if lo == 0 then throw (.badSegment g.index "PT_TLS: a nonempty initialization image at address 0")
       unless f.loads.any (fun l => l.read && l.vaddr ≤ lo && mid ≤ l.vaddr + l.filesz &&
           g.offset == l.offset + (lo - l.vaddr)) do

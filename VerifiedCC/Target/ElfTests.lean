@@ -2082,6 +2082,13 @@ def tlsEhdrF : Elf.File :=
     (tbss := fun s => { s with addr := 0x400018 })
   { f with segments := f.segments.map fun g => if g.index == 0 then { g with flags := 4 } else g }
 
+/-- An empty initialization image at 0x401204, inside `.data` (not
+thread-local), with `loc` across that address. -/
+def tlsEmptyLocF : Elf.File :=
+  let f := tlsF { tlsSeg with filesz := 0, memsz := 4, vaddr := 0x401204, offset := 0x204, align := 4 } (tdataFlags := 3)
+    (tbss := fun s => { s with addr := 0x401204, size := 4 }) (xAt := some 0)
+  { f with symbols := f.symbols.map fun y => if y.name == "loc" then { y with value := 0x401202 } else y }
+
 /-- The loader's view of `tlsF`: `.tdata` a section like `.data` was,
 `.tbss` left out (so its addresses, `.bss`'s, are no overlap), the
 thread-local `x` no symbol (its value is no address). -/
@@ -2092,11 +2099,10 @@ theorem tls_ok : True := by
   -- No thread-local symbol, local ones included, is left for placement.
   run_tac expectEq ((tlsF.symbols.any (·.type == 6)), (tlsF.definedSymbols.any (·.type == 6))) (true, false)
   -- An empty initialization image, and `p_align` 1; one at an address
-  -- inside `.tdata` (not thread-local), which it does not meet.
-  -- (`x` at offset 0 of the block, which is `.tbss`.)
+  -- inside `.tdata` (not thread-local), which it, and `loc` across it,
+  -- do not meet. (`x` at offset 0 of the block, which is `.tbss`.)
   run_tac expectEq (tlsErr (tlsF { tlsSeg with filesz := 0, memsz := 8, vaddr := 0x401208, offset := 0x208, align := 1 } (tdataFlags := 3) (xAt := some 0))) none
-  run_tac (expectEq (tlsErr (tlsF { tlsSeg with filesz := 0, memsz := 4, vaddr := 0x401204, offset := 0x204, align := 4 } (tdataFlags := 3)
-    (tbss := fun s => { s with addr := 0x401204, size := 4 }) (xAt := some 0))) none)
+  run_tac expectEq (tlsErr tlsEmptyLocF) none
   trivial
 
 /-- At most one `PT_TLS`. -/
@@ -2139,7 +2145,7 @@ theorem tls_align : True := by
   run_tac expectEq (tlsErr (tlsF (tbss := fun s => { s with align := 16 }))) (some (.badSection 7 "thread-local section .tbss: its alignment 16 is not met in PT_TLS (p_align 8)"))
   run_tac expectEq (tlsErr (tlsF (tbss := fun s => { s with addr := 0x40120c, size := 4, align := 8 }))) (some (.badSection 7 "thread-local section .tbss: its alignment 8 is not met in PT_TLS (p_align 8)"))
   run_tac expectEq (tlsErr (tlsF (tbss := fun s => { s with addr := 0x40120c, size := 3, align := 3 }))) (some (.badSection 7 "thread-local section .tbss: sh_addralign 3 is not 0 or a power of two"))
-  -- A nonempty initialization image at 0, which glibc takes for none.
+  -- A nonempty initialization image at 0.
   run_tac expectEq (tlsErr (tlsF { tlsSeg with vaddr := 0, offset := 0, filesz := 8, memsz := 8 })) (some (.badSegment 2 "PT_TLS: a nonempty initialization image at address 0"))
   trivial
 
@@ -2181,7 +2187,6 @@ theorem tls_inside : True := by
   -- A thread-local symbol defined outside a thread-local section.
   run_tac (expectEq (tlsErr { tlsF with symbols := tlsF.symbols.map fun y => if y.name == "x" then { y with shndx := 1 } else y })
     (some (.badSymbol 3 "thread-local symbol x is not defined in a thread-local section")))
-  -- The same in the dynamic symbol table.
   run_tac (expectEq (tlsErr { tlsF with dynsyms := [{ index := 1, name := "d", bind := 1, type := 1, shndx := 7, value := 0x401208, size := 8 }] })
     (some (.dynamic "dynamic symbol d (entry 1) is defined in a thread-local section but is not STT_TLS")))
   -- No field the check reads (a GOT slot's lazy stub address) is read
