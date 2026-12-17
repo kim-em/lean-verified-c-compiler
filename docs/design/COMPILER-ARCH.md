@@ -1165,7 +1165,9 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
     `env_alloc_over_unit_bad`), and `TermStep.RetNoneVoid` (lane D2: the
     flat and `Mx` semantics leave a missing return value arbitrary).
   - `Select.correct_units` (lane D2; `Select.correct` before milestone
-    8's PR 1a, now its corollary for one rule list) takes `∀ g ∈ gs, Cfg.Ok g ∧
+    8's PR 1a; its corollaries for one rule list are `Select.correct_with`,
+    `correct_with []` for `-O0`, and `Select.correct`, `Rules.opt` for the
+    other levels) takes `∀ g ∈ gs, Cfg.Ok g ∧
     ShapeExtra g`, `FL.WF gs` and the stack mapped in `f₀`: `Linearise.ok`,
     `Main.shapeExtra_of_pipeline` (the pipeline's check after
     linearisation, `Compile.checkLinearised`), `layout_wf` and

@@ -70,7 +70,7 @@ PR named in section 8. Lean names are provisional until that PR.
    │  (memory bridge: a proof step between the two semantics, no code)
    ▼
  Cfg.Unit, flat memory
-   │  select (baseline rules; optional rules at every level but O0)
+   │  selectFor o (baseline rules; optional rules at every level but O0)
    ▼
  Mx.Unit
    │  ── Mx passes, by level ──                     new, proved on Mx.lts

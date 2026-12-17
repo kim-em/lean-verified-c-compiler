@@ -45,7 +45,9 @@ function.
   `swap_two_literals` (only the right literal moved); `nested_swaps` (a swap tile under a swap tile: order,
   scratch registers and the next index); `optU` (`#guard`s): the pipeline's selection at `-O1`
   (`selectFor`, which is `select` at every nonzero level) picks the `lea`,
-  the swapped `add` and the mirrored `setcc`, and at `-O0` none of them;
+  the swapped `add` and the mirrored `setcc`; at `-O0` its code is the
+  baseline's (`selectWith []`) and has no indexed `lea`, and `rulesFor`
+  is empty (`rfl`) there and `Rules.opt` at every other level (proved);
 * `all_select_ok` (a `#guard`): a function using every instruction and every
   expression former selects to a unit `Mx.Unit.check` accepts;
 * `call_args_signedness`: call arguments carry their widths and

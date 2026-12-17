@@ -912,7 +912,7 @@ lvl_s() {  # FILE.s LEVEL: the assembly is that level's (imul at -O0, the indexe
   esac
 }
 if "$cc" -O0 -S "$lv/a.c" -o "$lv/a0.s" && "$cc" -O1 -S "$lv/a.c" -o "$lv/a1.s" && lvl_s "$lv/a0.s" O0 && lvl_s "$lv/a1.s" O1; then
-  pass "level: -O0 selects no optional rule (imul and add), -O1 the indexed lea"
+  pass "level: -O0 selects no optional rule (an imulq and no indexed lea), -O1 the indexed lea (and no imulq)"
 else fail "level: -O0 and -O1 of p[i] do not differ as expected"; fi
 #     The aliases: -O is -O1, no level is -O0, and every nonzero level
 #     selects the optional rules (-O2, -O3, -Os, -Og); the last level given wins.

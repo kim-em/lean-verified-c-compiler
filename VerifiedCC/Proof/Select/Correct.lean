@@ -486,8 +486,8 @@ end
 /-- **Instruction selection is correct, each unit with its own optional
 rules**: for units that pass `Cfg.check` and `ShapeExtra.check`, a
 well-formed layout, and an initial memory that maps the stack
-(`Bridge.InitRel`'s `stackMapped`), the units selected unit `u` with
-optional rules `O u` refine the flat `Cfg` semantics. -/
+(`Bridge.InitRel`'s `stackMapped`), the list obtained by selecting each
+unit `u` with optional rules `O u` refines the flat `Cfg` semantics. -/
 theorem correct_units (O : Nat → List Rules.Rule) {gs : List Cfg.Unit} {FL : FlatLayout} {f₀ : FMem}
     (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g)
     (hwf : FL.WF gs) (hmap : ∀ x, FL.stackLo ≤ x → x < FL.top → (f₀ x).isSome) :

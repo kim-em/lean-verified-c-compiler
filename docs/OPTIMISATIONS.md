@@ -43,17 +43,21 @@ shipped before it.
   most 20 %, each pass at most 5 % net, of the whole `-O0` invocation's
   time). The figures come from `codegen-baseline.sh` runs of the base
   and PR builds at the levels concerned, and of the PR build at
-  `--level O0` (`P_0`, the invocation no pass runs in). A *schedule* is
-  the list of passes a level runs; levels with the same schedule are
-  measured once, at any one of them. For the PR's pass, at each level
-  `L` whose schedule it joins, the per-pass figure is
-  `(P_L − B_L) / P_0` (`B_L`, `P_L`: the base and PR builds at `L`),
-  and the per-pass cap must hold at every such level. The all-passes
-  figure is `(P_L − P_0) / P_0` for each distinct non-empty schedule of
-  the PR build (one run at a level of each), and the all-passes cap must
-  hold for every one of them. Each figure is the
-  sum of `wall_ns` over a set's paired inputs, the files `ok` in all
-  the runs it uses. A cap is checked on each of the two timing sets
+  `--level O0` (`P_0`, the invocation no pass runs in). A *pipeline* is
+  everything a level decides in a build: its `Cfg` and `Mx` passes, its
+  selection rules (`X64.rulesFor`) and any level-dependent backend mode.
+  Levels may share one measurement only where their pipelines agree, in
+  every build the figure uses. For the PR's pass, at each level `L`
+  whose pipeline it joins, the per-pass figure is
+  `(P_L − B_L) / P_0` (`B_L`, `P_L`: the base and PR builds at `L`;
+  two levels share a `B_L` and `P_L` only if both builds' pipelines
+  agree at them), and the per-pass cap must hold at every such level.
+  The all-passes figure is `(P_L − P_0) / P_0` for each distinct
+  pipeline of the PR build other than `-O0`'s (one run at a level of
+  each), and the all-passes cap must hold for every one of them. Each
+  of `P_L`, `B_L` and `P_0` is the sum of a run's `wall_ns` over a set's
+  paired inputs, the files `ok` in all the runs the figure uses; the
+  figure is then taken from the sums. A cap is checked on each of the two timing sets
   separately, the corpus's `tests/` files and the generated programs,
   never on the script's combined `TOTAL`. A set's figure decides only
   if every run it uses exited 0, its paired inputs are not empty, every

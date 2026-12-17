@@ -1119,6 +1119,7 @@ BODY
 # MPERF_FAIL fails as perf does when the events are refused (a
 # diagnostic, exit 255, nothing run). MPERF_RC0 exits 0 whatever the
 # workload did, as perf does for a workload killed by a signal.
+# MPERF_RCX exits with that status whatever the workload did.
 # MPERF_EXECFAIL gives the wrapper an executable that cannot be started.
 cat > "$mm/bin/perf" <<'PERF'
 #!/usr/bin/env bash
@@ -1136,15 +1137,17 @@ line() {  # EVENT VALUE
 }
 { printf '# started on\n\n'; line instructions:uD "$n"; line cycles:uD "$((n+7))"; } > "$o"
 [ -n "${MPERF_RC0:-}" ] && exit 0
+[ -n "${MPERF_RCX:-}" ] && exit "$MPERF_RCX"
 exit $rc
 PERF
 chmod +x "$mm/bin/perf"
-# size, except that under MSIZE_EMPTY it succeeds with no report, under
+# size, except that under MSIZE_RC it gives its report and exits with
+# that status, under MSIZE_EMPTY it succeeds with no report, under
 # MSIZE_NOTEXT with a report that has no .text row, and under MSIZE_HANG
 # it records its PID and does not finish.
 # Under MSIZE_REAL, an executable that is a script around $exe.real
 # (cc-phase's) has the size of $exe.real.
-printf '#!/usr/bin/env bash\n[ -n "${MSIZE_EMPTY:-}" ] && exit 0\n[ -n "${MSIZE_HANG:-}" ] && { echo $$ > "$MM/size.pid"; exec sleep 1000; }\n[ -n "${MSIZE_NOTEXT:-}" ] && { printf "x  :\\nsection   size   addr\\n.data   16   0\\nTotal   16\\n"; exit 0; }\n[ -n "${MSIZE_REAL:-}" ] && [ -e "${*: -1}.real" ] && set -- "${@:1:$#-1}" "${*: -1}.real"\nexec %q "$@"\n' "$(command -v size)" > "$mm/bin/size"
+printf '#!/usr/bin/env bash\n[ -n "${MSIZE_RC:-}" ] && { %q "$@"; exit "$MSIZE_RC"; }\n[ -n "${MSIZE_EMPTY:-}" ] && exit 0\n[ -n "${MSIZE_HANG:-}" ] && { echo $$ > "$MM/size.pid"; exec sleep 1000; }\n[ -n "${MSIZE_NOTEXT:-}" ] && { printf "x  :\\nsection   size   addr\\n.data   16   0\\nTotal   16\\n"; exit 0; }\n[ -n "${MSIZE_REAL:-}" ] && [ -e "${*: -1}.real" ] && set -- "${@:1:$#-1}" "${*: -1}.real"\nexec %q "$@"\n' "$(command -v size)" "$(command -v size)" > "$mm/bin/size"
 chmod +x "$mm/bin/size"
 # gone PID: the process has exited (a zombie not yet reaped counts),
 # waiting up to 5 s for the kill to land.
@@ -1346,11 +1349,45 @@ done
 grep -q "fib lean-cc-O1: build-failed (failc: refused)" "$mm/failc.err" && pass "micro measure: a failing compile's diagnostic is reported" || fail "micro measure: failc diagnostic"
 # A failed gcc row makes the candidate/base verdict inconclusive (the
 # report is incomplete), though every candidate/base pair was measured.
-counts 'fib-lean-cc-O1 900'
-MGCC_FAIL=O1fib mrun gccfail --cc "$mm/cc-good" --base-cc "$mm/cc-good" --levels O1 fib
-[ $mrc -eq 1 ] && grep -q "fib gcc-O1: build-failed" "$mm/gccfail.err" && grep -q "O1: candidate / base instructions, geometric mean 0.9000: inconclusive (the report is incomplete)" "$mm/gccfail.err" \
-  && pass "micro measure: in an incomplete report the candidate/base verdict is 'inconclusive'" || fail "micro measure: gcc row failure (rc=$mrc): $(tail -n 3 "$mm/gccfail.err")"
+counts '*-lean-cc-O1 900'
+MGCC_FAIL=O1fib mrun gccfail --cc "$mm/cc-good" --base-cc "$mm/cc-good" --levels O1
+[ $mrc -eq 1 ] && grep -q "fib gcc-O1: build-failed" "$mm/gccfail.err" && [ "$(grep -c $'\tbase-O1\tok\t' "$mm/gccfail.tsv")" -eq 6 ] \
+  && grep -q "O1: candidate / base instructions, geometric mean 0.9000: inconclusive (the report is incomplete); over the suite's 6 programs;" "$mm/gccfail.err" \
+  && ! grep -q ": fewer;" "$mm/gccfail.err" \
+  && pass "micro measure: in an incomplete whole-suite report (every candidate/base pair measured) the verdict is 'inconclusive'" || fail "micro measure: gcc row failure (rc=$mrc): $(tail -n 3 "$mm/gccfail.err")"
 rm -f "$mm/counts"
+# A report that cannot reach its destination (stdout a pipe whose reader
+# has gone) gives no comparison, and exit 1.
+counts '*-lean-cc-O1 900'
+mrc=0; PATH="$mm/bin:$mm/gccbin:$PATH" "$root/bench/micro/measure.sh" --reps 1 --cc "$mm/cc-good" --base-cc "$mm/cc-good" --levels O1 2> "$mm/epipe.err" | true
+mrc=${PIPESTATUS[0]}
+[ "$mrc" -eq 1 ] && grep -q "the report could not be written" "$mm/epipe.err" && ! grep -q "candidate / base instructions" "$mm/epipe.err" \
+  && pass "micro measure: a report that cannot be written gives no verdict" || fail "micro measure: broken stdout (rc=$mrc): $(tail -n 2 "$mm/epipe.err")"
+rm -f "$mm/counts"
+# A compiler that exits, leaving a helper holding its output: the
+# deadline passes, and the group, the helper with it, is killed.
+mstub helper 'sleep 1000 & echo $! > "$MM/helper.pid"; exit 0'
+rm -f "$mm/helper.pid"
+mrc=0; PATH="$mm/bin:$mm/gccbin:$PATH" "$root/bench/micro/measure.sh" --reps 1 --build-timeout 2 --cc "$mm/cc-helper" --levels O1 --out "$mm/helper.tsv" fib 2> "$mm/helper.err" || mrc=$?
+[ $mrc -eq 1 ] && grep -q "fib lean-cc-O1: build-timeout" "$mm/helper.err" && [ -s "$mm/helper.pid" ] && gone "$(cat "$mm/helper.pid")" \
+  && pass "micro measure: a helper left holding a compile's output is killed with its group at the deadline" || fail "micro measure: leftover helper (rc=$mrc)"
+# perf's own nonzero exit, all else right: 'mismatch'.
+MPERF_RCX=5 mrun perfrc --cc "$mm/cc-good" --levels O1 fib
+[ $mrc -eq 1 ] && grep -q "fib lean-cc-O1: mismatch (profiled run: the workload exited 0, perf exit 5)" "$mm/perfrc.err" \
+  && pass "micro measure: perf exiting nonzero, with full counts and the workload's exit 0, is 'mismatch'" || fail "micro measure: perf exit (rc=$mrc): $(tail -n 2 "$mm/perfrc.err")"
+# size giving its report but exiting nonzero: 'no-size'.
+MSIZE_RC=1 mrun sizerc --cc "$mm/cc-good" --levels O1 fib
+[ $mrc -eq 1 ] && grep -q $'^fib\tlean-cc-O1\tno-size\t\t\t\t$' "$mm/sizerc.tsv" \
+  && pass "micro measure: a size that reports and exits nonzero is 'no-size'" || fail "micro measure: size exit (rc=$mrc): $(tail -n 2 "$mm/sizerc.err")"
+# Output of the reference's length, other bytes, exit 0, in an unprofiled
+# run (the output check, the warm-up).
+for k in 1 3; do
+  rm -f "$mm/exec.log"
+  MPHASE_K=$k MPHASE_MODE=swap mrun "swap$k" --cc "$mm/cc-phase" --levels O1 fib
+  [ $mrc -eq 1 ] && grep -q "fib lean-cc-O1: mismatch (other output)" "$mm/swap$k.err" && [ "$(tail -n 1 "$mm/exec.log")" = $k ] \
+    && pass "micro measure: other bytes of the reference's length at execution $k are 'mismatch'" || fail "micro measure: same-length output at $k (rc=$mrc): $(tail -n 2 "$mm/swap$k.err")"
+done
+rm -f "$mm/exec.log"
 # The same for SIGTERM (a CI cancellation, an outer timeout).
 rm -f "$mm/hang.pid"
 MPHASE_K=1 MPHASE_MODE=hang PATH="$mm/bin:$PATH" "$root/bench/micro/measure.sh" --reps 1 --timeout 60 --cc "$mm/cc-phase" --levels O1 --out "$mm/term.tsv" fib 2> "$mm/term.err" &

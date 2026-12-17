@@ -32,7 +32,8 @@ with gcc, without the C library: it adds about 130 instructions), which
 records the workload's own wait status, since `perf stat` exits 0 for a
 workload killed by a signal. A row's status is the first failure:
 * `build-failed` (the compile fails, cannot be launched or prints more
-  than 16 MiB), `build-timeout`;
+  than 16 MiB on its standard output; of its standard error only the
+  last 4 KiB are kept, for the diagnostic), `build-timeout`;
 * `launch-failed` (the executable cannot be started), `timeout`,
   `mismatch` (another exit status or output);
 * `no-counters` (`perf` gives no positive whole-run count of both
@@ -48,9 +49,10 @@ A profiled run cut off by the deadline or the output bound is
 are judged first (so that a failure of `perf` itself is reported with
 its diagnostic, not as the workload's), then the workload's wait status
 (a signal is `mismatch`; an executable the wrapper could not start is
-`launch-failed`), then perf's exit and the output. A deadline covers
-the output and the exit together: an exit observed after it is a
-timeout.
+`launch-failed`), then perf's exit and the output. A deadline runs from
+before the launch and covers the output and the exit together: output
+or an exit observed after it is a timeout. If the report cannot be
+written, no comparison is printed (exit 1).
 `gcc`, `perf` and `size` must be on PATH, and gcc must build
 waitstatus.c: otherwise the script stops before measuring (exit 1, no
 report).
@@ -159,19 +161,34 @@ def _raise_held():
         raise Interrupted(_held.pop(0))
 
 
+def _spawn(argv, env):
+    p = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                         start_new_session=True, env=env)
+    hook = os.environ.get("MICRO_TEST_SIGNAL_AFTER_SPAWN")
+    if hook and argv[0].endswith(hook):
+        # Test only (tests/bench-smoke.sh): a SIGTERM once the child
+        # exists, before `run_group` has it (`_active`), which must still
+        # kill its group.
+        print(f"measure: test hook: SIGTERM after starting PID {p.pid}", file=sys.stderr, flush=True)
+        os.kill(os.getpid(), signal.SIGTERM)
+    return p
+
+
 def run_group(argv, timeout, timeout_status="timeout", launch_status="launch-failed",
               cap=1 << 20, overflow_status="mismatch", env=None):
     """Run argv in its own process group, within one deadline (`timeout`
-    seconds) for its output and its exit together. Its standard output is
-    kept up to `cap` bytes (more is `overflow_status`), its standard
-    error's last 4 KiB. On a timeout, an overflow or a signal (SIGINT,
-    SIGTERM), kill the whole group and reap the direct child (a
-    grandchild, such as perf's workload, is killed with the group and
-    reaped by whichever process inherits it)."""
+    seconds from before its launch) for its output and its exit
+    together. Its standard output is kept up to `cap` bytes (more is
+    `overflow_status`); of its standard error only a rolling 4 KiB tail
+    is kept, for the diagnostic, with no bound. On a timeout, an overflow
+    or a signal (SIGINT, SIGTERM), kill the whole group (whether or not
+    its leader has exited: a descendant may hold the output) and reap the
+    direct child (a grandchild, such as perf's workload, is killed with
+    the group and reaped by whichever process inherits it)."""
+    deadline = time.monotonic() + timeout
     _starting[0] = True
     try:
-        p = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                             start_new_session=True, env=env)
+        p = _spawn(argv, env)
     except OSError as e:
         _starting[0] = False
         _raise_held()
@@ -179,26 +196,25 @@ def run_group(argv, timeout, timeout_status="timeout", launch_status="launch-fai
     _active[0] = p.pid
     _starting[0] = False
     out, err = bytearray(), bytearray()
-    deadline = time.monotonic() + timeout
     failure = None
+    done = False
+    late = Failed(timeout_status, f"no result in {timeout} s")
     sel = selectors.DefaultSelector()
     try:
         if _held:  # a signal while it was being started
             os.killpg(p.pid, signal.SIGKILL)
-        hook = os.environ.get("MICRO_TEST_SIGNAL_AFTER_SPAWN")
-        if hook and argv[0].endswith(hook):
-            # Test only (tests/bench-smoke.sh): a SIGTERM as soon as the
-            # child exists, which must still kill its group.
-            print(f"measure: test hook: SIGTERM after starting PID {p.pid}", file=sys.stderr, flush=True)
-            os.kill(os.getpid(), signal.SIGTERM)
         sel.register(p.stdout, selectors.EVENT_READ, out)
         sel.register(p.stderr, selectors.EVENT_READ, err)
         while sel.get_map() and failure is None:
             left = deadline - time.monotonic()
             if left <= 0:
-                failure = Failed(timeout_status, f"no result in {timeout} s")
+                failure = late
                 break
-            for key, _ in sel.select(left):
+            ready = sel.select(left)
+            if time.monotonic() > deadline:  # what is read now is late
+                failure = late
+                break
+            for key, _ in ready:
                 data = os.read(key.fd, 65536)
                 if not data:
                     sel.unregister(key.fileobj)
@@ -213,12 +229,13 @@ def run_group(argv, timeout, timeout_status="timeout", launch_status="launch-fai
             try:
                 p.wait(timeout=max(0.0, deadline - time.monotonic()))
             except subprocess.TimeoutExpired:
-                failure = Failed(timeout_status, f"no result in {timeout} s")
+                failure = late
             # An exit observed after the deadline is not in time.
             if failure is None and time.monotonic() > deadline:
-                failure = Failed(timeout_status, f"no result in {timeout} s")
+                failure = late
+        done = failure is None
     finally:
-        if p.poll() is None:
+        if not done or _held:
             try:
                 os.killpg(p.pid, signal.SIGKILL)
             except ProcessLookupError:
@@ -438,11 +455,20 @@ def run(a, ap):
                 rows.append([p, name, "ok", str(i), str(c), str(w), str(t)])
     hdr = ["program", "build", "status", "instructions", "cycles", "wall_ns_median_indicative", "text_bytes"]
     text = "\n".join("\t".join(r) for r in [hdr] + rows) + "\n"
-    if a.out:
-        with open(a.out, "w") as f:
-            f.write(text)
-    else:
-        sys.stdout.write(text)
+    # The report reaches its destination before any comparison is
+    # printed: if it cannot be written, there is no verdict.
+    try:
+        if a.out:
+            with open(a.out, "w") as f:
+                f.write(text)
+        else:
+            sys.stdout.write(text)
+            sys.stdout.flush()
+    except OSError as e:
+        if not a.out:  # stdout is broken: no further writes to it
+            os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+        print(f"measure: the report could not be written ({e}); no comparison is given", file=sys.stderr)
+        sys.exit(1)
     complete = all(r[2] == "ok" for r in rows)
 
     def pairs(num, den, k):
