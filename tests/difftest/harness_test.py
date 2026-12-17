@@ -202,6 +202,19 @@ def run(d):
             ('echo "lean-cc: $2: a constant expression overflows (C11 6.6p4); the frontend folded it, so it is outside the verified subset" >&2\n'
              'echo "lean-cc: 1 of 1 C inputs rejected" >&2\nexit 1\n', "out",
              "an overflow refusal located by the input's path is a rejection"),
+            ('echo "lean-cc: $2.inc:3:9: a \'%\' (or \'%=\') that the program does not evaluate at run time is outside the verified subset: ..." >&2\n'
+             'echo "lean-cc: 1 of 1 C inputs rejected" >&2\nexit 1\n', "out",
+             "a subset refusal in an included file whose name starts with the input's is a rejection"),
+            ('echo "lean-cc: odd:1:2: name.h:42:15: a \'%\' (or \'%=\') that the program does not evaluate at run time is outside the verified subset: ..." >&2\n'
+             'echo "lean-cc: 1 of 1 C inputs rejected" >&2\nexit 1\n', "out",
+             "a subset refusal at a #line name holding location-like text is a rejection"),
+            ('echo "lean-cc: generated.h:1:9: warning: ignoring #pragma foo [pragma.unknown]" >&2\n'
+             'echo "lean-cc: $2:2:12: a \'%\' (or \'%=\') that the program does not evaluate at run time is outside the verified subset: ..." >&2\n'
+             'echo "lean-cc: 1 of 1 C inputs rejected" >&2\nexit 1\n', "out",
+             "a warning at a #line name starting lean-cc: does not stop a subset refusal"),
+            ('echo "lean-cc: $2.inc:3:9: warning: x" >&2\n'
+             'echo "lean-cc: 1 of 1 C inputs rejected" >&2\nexit 1\n', "error",
+             "warnings alone with the driver's summary are a checker error"),
             ('echo "$2:1:1: error: x" >&2\nexit 2\n', "error", "another exit status is a checker error"),
             ("sleep 30\n", "error", "a timeout is a checker error")):
         chk = script(d, "chk-" + want + str(len(body)), body)

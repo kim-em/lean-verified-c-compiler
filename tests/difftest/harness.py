@@ -249,8 +249,12 @@ SUBSET_STEMS = (
     "could convert a pointer to _Bool",
 )
 # Diagnostics the frontend prints and still accepts the unit: warnings and
-# notes, before the driver's refusal (never a `lean-cc: ` line).
-NONFATAL = re.compile(r"^(?!lean-cc: ).+?:\d+:\d+: (warning|note): ")
+# notes, before the driver's refusal. (A file may be named "lean-cc: x"
+# by #line, so the prefix alone does not tell them apart: a line is a
+# refusal if subset_reason says so, else a warning or note if it has
+# this form.)
+NONFATAL = re.compile(r"^.+?:\d+:\d+: (warning|note): ")
+LOCATION_END = re.compile(r":\d+:\d+: ")
 
 
 def subset_reason(line, path):
@@ -261,13 +265,17 @@ def subset_reason(line, path):
     if not line.startswith("lean-cc: "):
         return False
     rest = line[len("lean-cc: "):]
+    ok = lambda msg: msg.startswith(SUBSET_STEMS) and SUBSET_REFUSAL in msg
     if path and rest.startswith(path):
         m = re.match(r"(?::\d+:\d+)?: ", rest[len(path):])
-        msg = rest[len(path) + m.end():] if m else ""
-    else:
-        m = re.match(r".+?:\d+:\d+: ", rest)
-        msg = rest[m.end():] if m else ""
-    return msg.startswith(SUBSET_STEMS) and SUBSET_REFUSAL in msg
+        if m:
+            # Located at the input itself: its message decides, whatever
+            # text it quotes later.
+            return ok(rest[len(path) + m.end():])
+        # Another file whose name starts with the input's (unit.c.inc).
+    # FILE:L:C, where FILE (an included file or a #line name) may itself
+    # hold ":N:N: ": some split must leave a refusal's message.
+    return any(ok(rest[m.end():]) for m in LOCATION_END.finditer(rest))
 
 
 def is_driver_refusal(st, err, path=None):
@@ -280,8 +288,13 @@ def is_driver_refusal(st, err, path=None):
     lines = [l for l in text.splitlines() if l.strip()]
     if st != 1 or len(lines) < 2 or not DRIVER_REFUSED.match(lines[-1]):
         return False
-    reasons = [l for l in lines[:-1] if not NONFATAL.match(l)]
-    return bool(reasons) and all(subset_reason(l, path) for l in reasons)
+    refusals = 0
+    for l in lines[:-1]:
+        if subset_reason(l, path):
+            refusals += 1
+        elif not NONFATAL.match(l):
+            return False
+    return refusals > 0
 
 
 def slice_check(argv, path, timeout=120, exempt=()):

@@ -113,9 +113,12 @@ from then on:
 A file is out of the slice only if the checker exits 1 with at least one
 `file:line:col: error:` diagnostic (the path is printed unquoted, so it
 may contain spaces), or exits 1 with lean-cc's own refusal: one or more
-`lean-cc: ` reason lines, each saying that its input is outside the
+`lean-cc: LOCATION: MESSAGE` reason lines (besides the frontend's
+warnings and notes) whose message, read after its location, is one of
+the driver's subset refusals and says that the input is outside the
 verified subset, and, last, the summary `lean-cc: N of M C inputs
-rejected`. Those are the driver's refusals of a unit that lean-c-frontend
+rejected` (`harness.subset_reason`; no path or `#line` name can change
+the verdict). Those are the driver's refusals of a unit that lean-c-frontend
 accepted (`Driver/Frontend.lean`, `frontendSlice`: a folded `%`, a
 pointer that may be converted to `_Bool` in a static initialiser, an
 overflowing constant), which are not printed as diagnostics. The
