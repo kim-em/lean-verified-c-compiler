@@ -88,3 +88,14 @@ EF
 cat <<$'E\cAF'
 producer | grep -q inside
 EF
+# In a double-quoted delimiter a backslash before an ordinary character
+# stays (#104).
+cat <<"E\qF"
+EqF
+producer | grep -q inside
+E\qF
+printf x | if true; then grep -q x; fi # pipefail-ok: printf writes one byte (the incoming pipe, after the compound)
+# Hexadecimal escapes are bytes (#104).
+cat <<$'\xc3\xa9'
+producer | grep -q inside
+é

@@ -102,9 +102,11 @@ the `initialize` and `builtin_initialize` actions, which run before
 `main`, and closed `unsafe` definitions and `unsafe opaque` values, which
 may run an action as they are computed; from these only the no-bypass
 rule is checked (they need not reach the driver or the emission path). A module's initialiser also computes its other closed
-definitions, which are pure (`audit.sh` refuses `implemented_by` and
-foreign implementations), so they have no effect unless `main` uses
-them, which the check from `main` sees. It
+definitions, which are pure: in this repository's modules `audit.sh`
+refuses `implemented_by` and foreign implementations; in the
+dependencies' (lean-c-frontend's, Lean's) native implementations are
+trusted, as everywhere else, not ruled out by the audit. So they have no
+effect unless `main` uses them, which the check from `main` sees. It
 counts a use of `compileUnit` or `compileObj` as forbidden wherever they
 are defined, not only in the pipeline's modules (issue #110). It does
 not follow native implementations (the runtime's primitives, compiled

@@ -1429,6 +1429,10 @@ if plt=$(mktemp -d); then
   # line (Codex round 5 on PR #206).
   printf 'cat <<"EO\\\nF"\nbody\nEOF\nproducer | grep -q pat\n' > "$plt/hdcont3.sh"
   lint_cannot "$plt/hdcont3.sh"
+  # A here-document opened in a substitution while another is pending
+  # (Codex round 7 on PR #206).
+  printf 'cat <<OUTER $(cat <<INNER\ninner\nINNER\n)\nouter\nOUTER\n' > "$plt/hdnest.sh"
+  lint_cannot "$plt/hdnest.sh"
   printf 'producer | grep -q pat\n' > "$plt/nogit/mode=other.sh"
   got=$(cd "$plt/nogit" && "$root/scripts/pipefail-lint.sh" mode=other.sh); r=$?
   [ "$r" -eq 1 ] && [ "$got" = "mode=other.sh:1: producer | grep -q pat" ] \

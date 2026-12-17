@@ -90,7 +90,9 @@ for f in "$@"; do
   case $f in /*|./*) names+=("$f") ;; *) names+=("./$f") ;; esac
 done
 set -- "${names[@]}"
-awk '
+# Bytes, not characters: an ANSI-C escape gives a byte (Codex round 7 on
+# PR #206: <<$\047\\xc3\\xa9\047 ends at a line of those two bytes).
+LC_ALL=C awk '
 # --- The scanner (see the header). State per open frame k: T[k] its
 # type; for a code frame (top, cmd $(...), par (...), pst <(...)/>(...),
 # bt `...`, brace {...}): W/INW the word being read, NW and WD[k,i] the
@@ -104,12 +106,12 @@ function code(t) { return t == "top" || t == "cmd" || t == "par" || t == "pst" |
 function owner(   k) { k = d; while (!code(T[k])) k--; return k }
 function addc(c,   k) { k = owner(); W[k] = W[k] c; INW[k] = 1 }
 function reset(k) { W[k] = ""; INW[k] = 0; NW[k] = 0; CL[k] = 0; PIPED[k] = 0; PS[k] = 0; PF[k] = 0
-  KW[k] = 0; KPL[k] = 0; KSD[k] = 0; CASE[k] = 0; RED[k] = ""; SIN[k] = 0; CONT[k] = 0; QW[k] = 0; TK[k] = 0
+  KW[k] = 0; KPL[k] = 0; KSD[k] = 0; OSUB[k] = 0; CASE[k] = 0; RED[k] = ""; SIN[k] = 0; CONT[k] = 0; QW[k] = 0; TK[k] = 0
   KST[k] = 0; PST[k] = 0; PLN[k] = ++NPL; PL0[k] = PLN[k]; PPL[k] = 0; PPLN[k] = 0; KPS[k] = 0 }
 function inpiped(k) { return PIPED[k] || PF[k] || (KPL[k] && KW[k] >= KPL[k]) }
 # The first line of the pipeline a command of frame k reads: that of the frame
 # (PST), else that of a piped compound it is in (KPS), else its own line.
-function pstart(k) { return PST[k] ? PST[k] : ((KPL[k] && KW[k] >= KPL[k] && KPS[k]) ? KPS[k] : 0) }
+function pstart(k) { return (KPL[k] && KW[k] >= KPL[k] && KPS[k]) ? KPS[k] : (PST[k] ? PST[k] : 0) }
 function push(t,   p) { p = d; d++; T[d] = t; if (code(t)) { reset(d); PF[d] = (t == "pst2") } }
 # A frame reading its owner pipe starts at that pipeline (PST), so that a
 # finding inside it is reported, and exempted, from the pipeline start (#104).
@@ -122,8 +124,9 @@ function pop() { if (code(T[d])) closeframe(); else d-- }
 # compound do not change), so an exemption in an outer frame exempts it
 # only when it follows the pipeline of that frame the finding is inside
 # (#104).
-function finding(l, e, kind,   x) { nf++; FL[nf] = l; FE[nf] = e; FK[nf] = kind; FD[nf] = owner(); FP[nf] = PLN[owner()]
-  for (x = 0; x <= FD[nf]; x++) { FPS[nf, x] = PLN[x]; FPC[nf, x] = (KPL[x] && KW[x] >= KPL[x]) ? KPN[x] : -2 } }
+function finding(l, e, kind,   x, o) { nf++; FL[nf] = l; FE[nf] = e; FK[nf] = kind; FD[nf] = owner(); FP[nf] = PLN[owner()]
+  o = -1; for (x = 0; x <= FD[nf]; x++) if (code(T[x]) && OSUB[x]) o = x
+  for (x = 0; x <= FD[nf]; x++) { FPS[nf, x] = x < o ? -3 : PLN[x]; FPC[nf, x] = x < o ? -3 : ((KPL[x] && KW[x] >= KPL[x]) ? KPN[x] : -2) } }
 function isgrep(w) { return w ~ /(^|\/)(e|f)?grep$/ }
 function base(w) { sub(/.*\//, "", w); return w }
 # GNU grep 3 long option a word names, resolving an unambiguous
@@ -235,6 +238,8 @@ function endcmd(k) {
 # starts its pipeline there (#104).
 function closekw(k) {
   if (KPL[k] && KW[k] <= KPL[k]) {
+    # The incoming pipeline goes on after the compound (Codex round 7).
+    PLN[k] = KPN[k]
     if (KSD[k]) { KPL[k] = KSL[k, KSD[k]]; KPS[k] = KSS[k, KSD[k]]; KPN[k] = KSN[k, KSD[k]]; KSD[k]-- } else KPL[k] = 0
   }
   if (KW[k] > 0) KW[k]--
@@ -304,17 +309,24 @@ function sep(op,   k) {
 # the frames inside the frame, not of the pipelines around it (a comment
 # inside a substitution) nor of another pipeline of its frame (#104).
 function comment(s,   k) { if (s ~ /^#[ \t]*pipefail-ok:[ \t]*[^ \t]/) { k = owner(); if (!(FNR in EX) || k < EX[FNR]) { EX[FNR] = k; EXP[FNR] = PLN[k]
-  EXO[FNR] = (PLN[k] == PL0[k] && NW[k] == 0 && !INW[k])
+  EXO[FNR] = (T[k] ~ /^(brace|par)$/ && PLN[k] == PL0[k] && NW[k] == 0 && !INW[k])
   EXQ[FNR] = (NW[k] == 0 && !INW[k] && PPLN[k] == FNR) ? PPL[k] : -1 } } }
 function addq() { addc(""); QW[owner()] = 1 }
 function oddbs(line,   n) { n = 0; while (n < length(line) && substr(line, length(line) - n, 1) == "\\") n++; return n % 2 }
+# The UTF-8 bytes of the code point v, as Bash writes a \u escape.
+function utf8(v) {
+  if (v < 128) return sprintf("%c", v)
+  if (v < 2048) return sprintf("%c%c", 192 + int(v / 64), 128 + v % 64)
+  if (v < 65536) return sprintf("%c%c%c", 224 + int(v / 4096), 128 + int(v / 64) % 64, 128 + v % 64)
+  return sprintf("%c%c%c%c", 240 + int(v / 262144), 128 + int(v / 4096) % 64, 128 + int(v / 64) % 64, 128 + v % 64)
+}
 function hexv(c) { return index("0123456789abcdef", tolower(c)) - 1 }
 # The ANSI-C escape at i of line (a backslash, not the last character),
 # decoded as Bash decodes it: sets AV and returns the index after it.
 function ansiesc(line, i,   x, v, m) {
   x = substr(line, i + 1, 1); i += 2
   if (x == "x") { v = 0; m = 0; while (m < 2 && hexv(substr(line, i, 1)) >= 0) { v = v * 16 + hexv(substr(line, i, 1)); i++; m++ } AV = m ? sprintf("%c", v) : "\\x"; return i }
-  if (x == "u" || x == "U") { v = 0; m = 0; while (m < (x == "u" ? 4 : 8) && hexv(substr(line, i, 1)) >= 0) { v = v * 16 + hexv(substr(line, i, 1)); i++; m++ } AV = m ? sprintf("%c", v) : "\\" x; return i }
+  if (x == "u" || x == "U") { v = 0; m = 0; while (m < (x == "u" ? 4 : 8) && hexv(substr(line, i, 1)) >= 0) { v = v * 16 + hexv(substr(line, i, 1)); i++; m++ } AV = m ? utf8(v) : "\\" x; return i }
   if (x ~ /[0-7]/) { v = x + 0; m = 1; while (m < 3 && substr(line, i, 1) ~ /[0-7]/) { v = v * 8 + substr(line, i, 1); i++; m++ } AV = sprintf("%c", v); return i }
   if (x == "c" && i <= length(line)) { v = index("@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_", toupper(substr(line, i, 1))); AV = v ? sprintf("%c", v - 1) : "\\c"; return v ? i + 1 : i }
   if (x == "n") AV = "\n"; else if (x == "t") AV = "\t"; else if (x == "e" || x == "E") AV = "\033"
@@ -333,7 +345,9 @@ function hdword(line, i,   n, c, q) {
     c = substr(line, i, 1)
     # $\047...\047 with its escapes decoded (`<<$\047EO\\\047F\047` ends at EO\047F).
     if (q == "$") { if (c == "\047") q = ""; else if (c == "\\" && i < n) { i = ansiesc(line, i); HDW = HDW AV; continue } else HDW = HDW c; i++; continue }
-    if (q != "") { if (c == q) q = ""; else if (q == "\"" && c == "\\" && i < n) { i++; HDW = HDW substr(line, i, 1) } else HDW = HDW c; i++; continue }
+    # In double quotes a backslash goes only before $, `, " or \ (Codex
+    # round 7 on PR #206: <<"E\qF" ends at E\qF).
+    if (q != "") { if (c == q) q = ""; else if (q == "\"" && c == "\\" && i < n) { i++; HDW = HDW (index("$`\"\\", substr(line, i, 1)) ? "" : "\\") substr(line, i, 1) } else HDW = HDW c; i++; continue }
     if (c == "$" && i < n && substr(line, i + 1, 1) == "\047") { q = "$"; HDQW = 1; i += 2; continue }
     if (c == "$" && i < n && substr(line, i + 1, 1) == "\"") { i++; continue }
     if (c == "\047" || c == "\"") { q = c; HDQW = 1; i++; continue }
@@ -441,7 +455,9 @@ function scanline(line,    n, i, c, t, k, two, three, join, x, v, m, fd, toin, h
       sep(")"); i++; continue
     }
     if (c == "<" || c == ">") {
-      if (two == "<(" || two == ">(") { addc("\001"); pushcode("pst", c == ">"); i += 2; continue }
+      # An output substitution reads a pipe of its own, from the command
+      # (Codex round 7 on PR #206): no exemption around it covers it.
+      if (two == "<(" || two == ">(") { addc("\001"); pushcode("pst", c == ">"); OSUB[d] = (c == ">"); if (c == ">") PST[d] = FNR; i += 2; continue }
       # A descriptor prefix (2>, 3<, {fd}<) is no word of the command, and
       # input to another descriptor than 0 leaves stdin on the pipe (#104).
       fd = ""
@@ -454,13 +470,17 @@ function scanline(line,    n, i, c, t, k, two, three, join, x, v, m, fd, toin, h
         HDCONT = 0; i = hdword(line, i + (three == "<<-" ? 3 : 2))
         # Not followed: the scan fails, as the document it ends is not known (#104).
         if (HDCONT) { printf "pipefail-lint: %s:%d: cannot scan: a here-document delimiter continued on the next line\n", fname, FNR > "/dev/stderr"; bad = 1 }
+        # One opened in a substitution while one of another frame is
+        # pending is read first by Bash: not followed (Codex round 7 on PR #206).
+        if (nh > 0 && HDD[1] != d) { printf "pipefail-lint: %s:%d: cannot scan: a here-document opened in a substitution while another is pending\n", fname, FNR > "/dev/stderr"; bad = 1 }
         nh++; HD[nh] = HDW; HDT[nh] = (three == "<<-"); HDQ[nh] = HDQW; HDD[nh] = d
         if (toin) SIN[k] = 1
         continue
       }
-      if (c == "<" && toin) SIN[k] = 1
+      if (c == "<" && toin && !(two == "<&" && substr(line, i + 2) ~ /^0+([^0-9]|$)/)) SIN[k] = 1
       # 0>&N makes another descriptor stdin (#104).
-      if (two == ">&" && fd ~ /^0+$/) SIN[k] = 1
+      # (Not 0>&0, which leaves it; Codex round 7 on PR #206.)
+      if (two == ">&" && fd ~ /^0+$/ && substr(line, i + 2) !~ /^0+([^0-9]|$)/) SIN[k] = 1
       RED[k] = "skip"; i++
       while (i <= n && index(">&|", substr(line, i, 1))) i++
       continue
