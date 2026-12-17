@@ -138,7 +138,7 @@ below) are hypotheses of the C17 corollary, not source-check reasons. The list i
   the stream lock is a modelled key, its internals a runtime premise;
 * the round-124 refusals (CONCURRENCY.md, 2.2): calls to, and the
   address of, `mtx_timedlock`, `cnd_timedwait`, `thrd_sleep` and
-  `thrd_detach`; an `mtx_init` whose type is not an integer constant
+  `thrd_detach`, and the round-133 refusal of `tss_delete`; an `mtx_init` whose type is not an integer constant
   expression equal to `mtx_plain` or `mtx_timed` (which also refuses
   defined calls, such as a runtime expression that evaluates to
   `mtx_plain` or a permitted recursive combination), and any use of
@@ -150,7 +150,7 @@ below) are hypotheses of the C17 corollary, not source-check reasons. The list i
   is not a direct call, any other use of a `once_flag` object, and any
   type with a `once_flag` member or element. These include
   C17-defined uses (7.1.4p1, 7.26.4.4, 7.26.3.5, 7.26.5.7, 7.26.4.2,
-  7.26.5.3, 7.26.2.1);
+  7.26.5.3, 7.26.2.1, 7.26.6.2);
 * the round-129 refusal (CONCURRENCY.md, 2.2): every by-value use of an
   `mtx_t` or `cnd_t` object (lvalue conversion, assignment to one,
   initialising one from another, and copying an aggregate that

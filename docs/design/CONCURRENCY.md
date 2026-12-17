@@ -1112,20 +1112,16 @@ environment, during the call, start a new thread whose first action, for a compi
      That failure also leaves `errno` at the failed `calloc`'s `ENOMEM`
      (observed), a write that the contract performs by 2.3's rule, as
      for the failed `atexit` registration) sets the calling thread's value for a live key,
-     `tss_get` reads it, and `tss_delete` removes the key. Using a
-     deleted key is undefined. **Destructor-phase rules**: each thread
+     and `tss_get` reads it; `tss_delete` is refused at intake (2.2's
+     round-133 refusal), so every key stays live. **Destructor-phase rules**: each thread
      records when it began its destructor passes; `tss_create` called
      from a destructor is undefined (7.26.6.1p5), and a key passed to
-     `tss_delete`, `tss_get` or `tss_set` **while the calling thread is
+     `tss_get` or `tss_set` **while the calling thread is
      in its destructor passes** must have been created before it began
-     them (7.26.6.2–4), else undefined. The cutoff ends with the passes:
+     them (7.26.6.3–4), else undefined. The cutoff ends with the passes:
      a last-thread exit handler on the retained identifier may create a
      key and use it (the pinned runtime accepts this), under the
-     exit-handler TSS rule below. A deletion before a thread's passes begin means no pass
-     visits that key; **a deletion concurrent with another thread's
-     active pass** may or may not prevent an invocation that pass has
-     already selected (7.26.6.2p2 leaves the number of invocations
-     unspecified), and the contract allows both. **The destructor passes follow the pinned glibc** (decision 43,
+     exit-handler TSS rule below. **The destructor passes follow the pinned glibc** (decision 43,
      a premise in `docs/TRUST.md`): C17's passes (7.26.5.5p2–3, at most
      `TSS_DTOR_ITERATIONS` of them, 7.26.1p3) as that runtime runs them,
      with its departures 1.2.30 (a destructor's `thrd_exit` restarts or
@@ -1815,7 +1811,7 @@ of this section; the runtime's `pthread_create` and `pthread_exit`
 appear in 2.1 and here only as what those calls and foreign threads
 run, with no unit-callable contract.
 
-**The round-124 refusals.** `Intake` refuses a unit that does any of
+**The round-124 refusals** (and round 133's). `Intake` refuses a unit that does any of
 the following, each a completeness gap (`docs/COMPLETENESS.md`); taking
 the address of a refused function is refused with it, and a function is
 identified by the symbol its declaration resolves to (an `__asm__` label
@@ -1832,6 +1828,11 @@ naming a refused function or a `pthread_` symbol is refused with it):
   round-124 ruling), so no mutex is recursive;
 - **`thrd_detach`**: a unit that calls it or takes its address (the
   round-124 ruling);
+- **`tss_delete`**: a unit that calls it or takes its address (the
+  round-133 ruling: on the pinned glibc a deletion and a
+  `tss_create` that reuses the slot during another thread's
+  destructor pass can run the new destructor on the old value, which
+  7.26.6.2 does not allow);
 - **`call_once` on any flag but a static one**: a direct `call_once`
   call whose first argument is not the expression `&f` for a
   `once_flag` object `f` with static storage duration and initialiser
@@ -2447,12 +2448,11 @@ gives:
   key**: the string `fputs` or `puts` reads, `fread`'s buffer and the
   `int` of `%n` race as ordinary accesses with any access not otherwise
   ordered with the call, since the pinned glibc makes some of them
-  outside the lock (`fputs` reads its string before it locks). They are
-  made as if by a helper that starts from the calling thread's clock at
-  the call's entry, before its `syncAcq`, and that the thread joins at
-  exit, after its `syncRel`: they follow the thread's earlier accesses
-  and precede its later ones, and neither the acquire's import nor the
-  release's export covers them. This is
+  outside the lock (`fputs` reads its string before it locks). They
+  carry the calling thread's clock at the call's entry, without the
+  key's acquire, and are recorded at the thread's epoch after the
+  release at its exit, so that release does not publish them; the
+  code after the call is ordered after them by program order. This is
   sound wherever glibc makes them, and which side of the lock each
   function's accesses fall on is not modelled. *Less defined than C17
   (7.21.2p7–8): blocking* #420 (`docs/C-SEMANTICS.md`'s less-defined
@@ -4860,6 +4860,8 @@ execution only under these hypotheses, each stated in 3.1:
   contract** at all: those channels are outside the corollary
   categorically (3.1), not tested for redundancy;
 - it has **no `spawn` by a foreign component's or a top-level contract** (3.1), whatever it relies on: this exclusion is separate from the edge rule above, since C17's thread-creation witness is `thrd_create`'s (7.26.5.1p2). Tests: deferred to PR C6;
+- no read in it takes an automatic atomic's implicit indeterminate
+  entry (1.2.12, 3.1);
 - it makes no access to a zero-size allocation's result (1.2.19), and
   no compare-exchange in it compares padding or other undefined bytes,
   whether it succeeds or fails and whatever bits the padding holds
