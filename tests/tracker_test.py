@@ -32,6 +32,18 @@ import tomlsubset  # noqa: E402
 
 fails = 0
 
+# The only-blocker demos (docs/TRACKER.md, Unblockers): each row, its source
+# and its witness, the one unblocker it is written to be refused for.
+DEMOS = {
+    "collatz": ("collatz.c", "varargs-calls"),
+    "fizzbuzz": ("fizzbuzz.c", "strings"),
+    "roman": ("roman.c", "string-init"),
+    "listsort": ("listsort.c", "void-ptr"),
+    "mandel": ("mandel.c", "floats"),
+    "ticks": ("ticks.c", "volatile"),
+    "vfilter": ("vfilter.c", "abi-domain"),
+}
+
 
 def check(name, ok):
     global fails
@@ -467,6 +479,270 @@ try:
               and not compiles("scripts/tracker/classics/hanoi.c", "-DDISCS=2.5")
               and compiles("scripts/tracker/classics/hanoi.c", "-DDISCS=(__COUNTER__ + 1)")
               and compiles("scripts/tracker/classics/fib.c", "-DFIB_MAX=(__LINE__ - __LINE__ + 46)"))
+    # --- The only-blocker demos (docs/TRACKER.md, Unblockers) -----------------
+    demo_dir_ = os.path.join(ROOT, "scripts", "tracker", "classics")
+    rows_by_name_ = {p_["name"]: p_ for p_ in progs}
+    for name_, (src_, wit_) in DEMOS.items():
+        r_ = rows_by_name_.get(name_, {})
+        check(f"demos: {name_} is a linked, run classic of {src_} alone, witness {wit_}",
+              r_ == dict(name=name_, title=r_.get("title"), kind="classic", record="repo",
+                         root="scripts/tracker/classics", srcs=[src_], link=True, run=True, witness=wit_)
+              and isinstance(r_.get("title"), str) and r_["title"].strip() != ""
+              and r_["link"] is True and r_["run"] is True)
+    check("demos: every row with a witness is one of the demos",
+          sorted(n_ for n_, p_ in rows_by_name_.items() if "witness" in p_) == sorted(DEMOS))
+    for name_, (src_, wit_) in DEMOS.items():
+        with open(os.path.join(demo_dir_, src_), encoding="utf-8") as f:
+            head_m_ = re.match(r"\s*/\*(.*?)\*/", f.read(), re.S)
+        check(f"demos: {src_}'s leading comment names its unblocker ({wit_})",
+              head_m_ is not None and f"The {wit_} demo:" in head_m_.group(1))
+    if shutil.which("gcc"):
+        def run_bounded(cmd, timeout, **kw):
+            """subprocess.run(CMD, capture_output=True) in a session of its
+            own, so that on a timeout or an interrupt the whole process
+            group (a compiler driver's cc1, as and ld too) is killed, its
+            leader not yet reaped, before the exception goes on."""
+            with subprocess.Popen(cmd, stdin=subprocess.PIPE if "input" in kw else None,
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True,
+                                  text=kw.get("text", False)) as pr:
+                try:
+                    out, err = pr.communicate(kw.get("input"), timeout=timeout)
+                except BaseException:
+                    os.killpg(pr.pid, signal.SIGKILL)
+                    pr.communicate()
+                    raise
+                return subprocess.CompletedProcess(cmd, pr.returncode, out, err)
+
+        # Its group is killed on a timeout and on an interrupt alike: a
+        # shell that leaves a sleep behind, stopped either way, leaves none.
+        def group_left_(how):
+            pidf = os.path.join(work, "run-bounded.pid")
+            cmd = ["sh", "-c", f'echo $$ > "{pidf}"; sleep 77 & sleep 77; wait']
+
+            def interrupt(*_):
+                raise KeyboardInterrupt
+            old_h = signal.signal(signal.SIGALRM, interrupt)
+            try:
+                if how == "interrupt":
+                    signal.setitimer(signal.ITIMER_REAL, 0.5)
+                run_bounded(cmd, 1 if how == "timeout" else 30)
+            except (subprocess.TimeoutExpired, KeyboardInterrupt):
+                pass
+            finally:
+                signal.setitimer(signal.ITIMER_REAL, 0)
+                signal.signal(signal.SIGALRM, old_h)
+            with open(pidf) as f:
+                pg = int(f.read())
+            for _ in range(50):
+                try:
+                    os.killpg(pg, 0)
+                except ProcessLookupError:
+                    return False
+                time.sleep(0.1)
+            os.killpg(pg, signal.SIGKILL)
+            return True
+        check("demos: run_bounded kills the whole process group on a timeout and on an interrupt",
+              not group_left_("timeout") and not group_left_("interrupt"))
+
+        def demo_tokens(src):
+            """SRC's code as compiled: preprocessed without its #include
+            lines (so no header's declarations), so comments and #if 0 are
+            gone; character constants become 0, string literals stay."""
+            with open(os.path.join(demo_dir_, src), encoding="utf-8") as f:
+                text = "".join(ln for ln in f if not ln.lstrip().startswith("#include"))
+            try:
+                r = run_bounded(["gcc", "-std=c17", "-E", "-P", "-x", "c", "-"], 60, input=text, text=True)
+            except subprocess.TimeoutExpired:
+                return None
+            if r.returncode != 0:
+                return None
+            return re.sub(r"'(\\.|[^'\\])'", "0", r.stdout)
+        LIT_ = r'"(?:\\.|[^"\\])*"'
+        FLOAT_ = (r"(?<![\w.])(\d+\.\d*|\.\d+|\d+[eE][+-]?\d+|0[xX][0-9a-fA-F]*\.?[0-9a-fA-F]*[pP][+-]?\d+)"
+                  r"|\b(float|double|float_t|double_t)\b")
+        VOIDP_ = r"\bvoid\b(?=(?:\s|\bconst\b|\bvolatile\b|\brestrict\b)*\*)|\btypedef\s+void\b"
+        # What each unblocker's construct looks like in a demo, and the
+        # demos' constructs that the others stay clear of. A limited textual
+        # convention, not the intake's classification, which generate.py
+        # checks (off_target).
+        # An array initialised from a string literal, braced or not (C17
+        # 6.7.9p14); a pointer initialised from one is the strings case.
+        ARRINIT_ = r"\[[^\]]*\]\s*=\s*\{?\s*" + LIT_
+        uses_ = {"varargs-calls": r"\bprintf\s*\(", "strings": r"[(,]\s*" + LIT_,
+                 "string-init": ARRINIT_, "void-ptr": r"^(?=(?s:.)*\bmalloc\s*\()(?=(?s:.)*\bfree\s*\()",
+                 "floats": r"\bdouble\b",
+                 "volatile": r"\bvolatile\s+unsigned\s+char\s+status\s*;(?s:.)*\bvolatile\s+unsigned\s+char\s+data\s*;",
+                 "abi-domain": r"\bstatic\s+int\s+keep\s*\(\s*unsigned\s+n\s*,\s*va_list\s+options\s*\)\s*\{"}
+        for name_, (src_, wit_) in DEMOS.items():
+            code_ = demo_tokens(src_) or ""
+            lits_ = re.findall(LIT_, code_)
+            bad_ = []
+            if not code_:
+                bad_.append("does not preprocess (gcc -E failed or timed out)")
+            if not re.search(uses_[wit_], code_):
+                bad_.append("its own construct")
+            # The printf and scanf families only: a header's variadic
+            # declaration (open, fcntl) is not seen here.
+            if wit_ != "varargs-calls" and re.search(r"\b\w*(printf|scanf)\b", code_):
+                bad_.append("a printf or scanf")
+            if wit_ == "strings" and re.search(ARRINIT_, code_):
+                bad_.append("an array initialised from a string literal")
+            if wit_ == "string-init" and (len(lits_) != len(re.findall(ARRINIT_, code_))):
+                bad_.append("a string literal other than an array's initialiser")
+            if wit_ not in ("strings", "string-init") and lits_:
+                bad_.append("a string literal")
+            if wit_ != "floats" and re.search(FLOAT_, code_):
+                bad_.append("a floating type or constant")
+            if wit_ != "volatile" and re.search(r"\bvolatile\b", code_):
+                bad_.append("volatile")
+            if wit_ != "abi-domain" and re.search(r"\bva_list\b", code_):
+                bad_.append("va_list")
+            if re.search(r"\bva_(start|arg|end|copy)\b|\.\.\.", code_):
+                bad_.append("a variadic ellipsis or a <stdarg.h> macro")
+            if wit_ != "void-ptr" and (re.search(VOIDP_, code_)
+                                       or re.search(r"\b(malloc|calloc|realloc|free)\b", code_)):
+                bad_.append("void *")
+            check(f"demos: {src_} spells its own construct and none of the others' (a convention on its code, "
+                  "not the intake's verdict)"
+                  + (f": {bad_}" if bad_ else ""), not bad_)
+        strict_bad_ = []
+        for s_, _ in DEMOS.values():
+            try:
+                if run_bounded(["gcc", "-std=c17", "-pedantic-errors", "-fsyntax-only",
+                                os.path.join(demo_dir_, s_)], 60).returncode != 0:
+                    strict_bad_.append(f"{s_}: rejected")
+            except subprocess.TimeoutExpired:
+                strict_bad_.append(f"{s_}: the strict check timed out")
+        check("demos: the demos compile as strict C17 (-std=c17 -pedantic-errors)"
+              + (f": {strict_bad_}" if strict_bad_ else ""), not strict_bad_)
+
+        # The outputs, byte for byte, from Python references.
+        def collatz_ref():
+            def steps(n):
+                k = 0
+                while n != 1:
+                    n = n // 2 if n % 2 == 0 else 3 * n + 1
+                    k += 1
+                return k
+            # Records among the starts above 1 (the header's rule): the
+            # first must beat start 1's own count.
+            out, best, best_k = [], 1, steps(1)
+            for n in range(2, 100000):
+                k = steps(n)
+                if k > best_k:
+                    best, best_k = n, k
+                    out.append(f"{n:6d} {k:4d}\n")
+            return "".join(out) + f"longest below 100000: {best} ({best_k} steps)\n"
+
+        def fizzbuzz_ref():
+            return "".join(("FizzBuzz" if i % 15 == 0 else "Fizz" if i % 3 == 0 else "Buzz" if i % 5 == 0
+                            else str(i)) + "\n" for i in range(1, 101))
+
+        def roman_ref():
+            table = [(1000, "M"), (900, "CM"), (500, "D"), (400, "CD"), (100, "C"), (90, "XC"), (50, "L"),
+                     (40, "XL"), (10, "X"), (9, "IX"), (5, "V"), (4, "IV"), (1, "I")]
+            out, total = [], 0
+            for n in range(1, 4000):
+                m, r = n, ""
+                for v, sym in table:
+                    while m >= v:
+                        r, m = r + sym, m - v
+                for c in r:
+                    total = (total * 31 + ord(c)) % 2 ** 32
+                if n <= 50 or n % 500 == 0 or n == 3999:
+                    out.append(r + "\n")
+            return "".join(out) + f"{total}\n"
+
+        def listsort_ref():
+            seed, keys = 12345, []
+            for _ in range(20000):
+                seed = (seed * 1664525 + 1013904223) % 2 ** 32
+                keys.append(seed >> 8)
+            keys.sort()
+            total = 0
+            for k in keys:
+                total = (total * 31 + k) % 2 ** 32
+            return "".join(f"{k}\n" for k in keys[:10]) + f"20000 {total} y\n"
+
+        def mandel_ref():
+            # Python's floats are binary64, each operation rounded to nearest:
+            # the dialect mandel.c's header assumes.
+            shades, rows = " .:-=+*%#@", []
+            for y in range(32):
+                ci = -1.2 + 2.4 * y / 31
+                row = ""
+                for x in range(78):
+                    cr = -2.1 + 2.7 * x / 77
+                    zr = zi = 0.0
+                    k = 0
+                    while k < 200:
+                        zr2, zi2 = zr * zr, zi * zi
+                        if zr2 + zi2 > 4.0:
+                            break
+                        zi = 2.0 * zr * zi + ci
+                        zr = zr2 - zi2 + cr
+                        k += 1
+                    row += shades[9 if k >= 200 else k * 9 // 200]
+                rows.append(row + "\n")
+            return "".join(rows)
+
+        def ticks_ref():
+            x, total = 7, 0
+            for _ in range(64):
+                x = (x * 75 + 74) % 65537
+                total = (total * 33 + x % 256) % 2 ** 32
+            return f"{total:08x}\n"
+
+        def vfilter_ref():
+            prime = [False, False] + [True] * 9998
+            for i in range(2, 100):
+                if prime[i]:
+                    for j in range(i * i, 10000, i):
+                        prime[j] = False
+            out, kept, total = [], 0, 0
+            for i in range(10000):
+                if prime[i] and sum(map(int, str(i))) % 2 == 1:
+                    kept += 1
+                    total += i
+                    if kept % 100 == 0:
+                        out.append(f"{i}\n")
+            return "".join(out) + f"{kept} {total}\n"
+
+        refs_ = dict(collatz=collatz_ref, fizzbuzz=fizzbuzz_ref, roman=roman_ref, listsort=listsort_ref,
+                     mandel=mandel_ref, ticks=ticks_ref, vfilter=vfilter_ref)
+        compilers_ = [("gcc", lv_) for lv_ in ("-O0", "-O1", "-O2", "-O3", "-Os")]
+        if shutil.which("clang"):
+            compilers_ += [("clang", lv_) for lv_ in ("-O0", "-O1", "-O2", "-O3", "-Os")]
+
+        def demo_run(src, cc, lv):
+            """(stdout bytes, exit status, what failed) of SRC built by CC at LV."""
+            bd = tempfile.mkdtemp(prefix="vcc-tracker-demo-", dir=work)
+            try:
+                exe = os.path.join(bd, "a.out")
+                try:
+                    b = run_bounded([cc, "-std=gnu17", lv, os.path.join(demo_dir_, src), "-o", exe], 300,
+                                    text=True)
+                except subprocess.TimeoutExpired:
+                    return None, None, f"{cc} {lv}: the compile timed out"
+                if b.returncode != 0:
+                    return None, None, f"{cc} {lv}: {b.stderr.strip()[:200]}"
+                try:
+                    r = run_bounded([exe], 60)
+                except subprocess.TimeoutExpired:
+                    return None, None, f"{cc} {lv}: the run timed out"
+                return r.stdout, r.returncode, (f"{cc} {lv}: exit {r.returncode}" if r.returncode else "")
+            finally:
+                shutil.rmtree(bd, ignore_errors=True)
+        for name_, (src_, _) in DEMOS.items():
+            want_ = refs_[name_]().encode("ascii")
+            wrong_ = []
+            for cc_, lv_ in compilers_:
+                out_, st_, why_ = demo_run(src_, cc_, lv_)
+                if why_ or out_ != want_:
+                    wrong_.append(why_ or f"{cc_} {lv_}: output differs")
+            check(f"demos: {src_} prints its reference output and exits 0 under "
+                  + ("gcc and clang" if shutil.which("clang") else "gcc") + " at -O0 to -Os"
+                  + (f": {wrong_[:3]}" if wrong_ else ""), not wrong_)
 
     # --- generate.py: output and escaping ------------------------------------
     evil = '<script>alert("x")</script>&\'"'
@@ -580,6 +856,56 @@ try:
     check("generate --check-witnesses: exits 0 when every blocking unblocker has an only-blocker program",
           gen.main(["--results", wpath_, "--out", wout_ + "3", "--check-witnesses"]) == 0
           and gen.unwitnessed(gen.analyse(wres2_, wubs_, wrules_)[1]) == [])
+    # Each demo's distinct refusals, as lean-cc -O1 writes them (every
+    # distinct message, since a rule sees it before names are masked), classified by the real
+    # rules: each demo's set is its witness alone (mandel's comparison
+    # refusal names 'double').
+    V_ = ("only the integer types other than __int128, and pointers to slice types, const or not, not volatile")
+    G_ = ("only the integer types other than __int128, pointers to slice types and to structures and unions, "
+          "structures and unions, and one-dimensional arrays of them, const or not, not volatile")
+    demo_diags_ = {
+        "collatz": [("slice.function", "function 'printf' is variadic; varargs are a later slice")],
+        "fizzbuzz": [("slice.string", "string literals are outside the slice"),
+                     ("slice.expr", "string literals are outside the slice")],
+        "roman": [("slice.init", "string initialisers are outside the slice")],
+        "listsort": [("slice.type", f"a call has type 'pointer to void', outside the slice ({V_})"),
+                     ("slice.type", f"a parameter of 'free' has type 'pointer to void', outside the slice ({V_})"),
+                     ("slice.type", "the conversion between different pointer types has type 'pointer to void', "
+                                    f"outside the slice ({V_})"),
+                     ("slice.conv", "a conversion between different pointer types from 'pointer to void' to "
+                                    "'pointer to a structure or union type' is outside the slice "
+                                    "(only between identical slice types)")],
+        "ticks": [("slice.type", f"a variable has type 'volatile unsigned char', outside the slice ({G_})")]
+        + [("slice.type", f"the global '{g_}' has type 'volatile unsigned char', outside the slice ({G_})")
+           for g_ in ("status", "data")]
+        + [("bounds.volatile", f"the global '{g_}' has a volatile part, which the compiler does not lower "
+                               "yet (milestone 4, volatile part (c))") for g_ in ("status", "data")],
+        "vfilter": [("slice.abi", "the function 'keep' has a parameter or result outside the ABI relation's "
+                                  "domain (such as a va_list parameter), outside the slice")],
+        "mandel": [("slice.type", f"'{v_}' in '{fn_}' has type 'double', outside the slice ({G_})")
+                   for v_, fn_ in (("ci", "escape"), ("ci", "main"), ("cr", "escape"), ("cr", "main"),
+                                   ("zi", "escape"), ("zi2", "escape"), ("zr", "escape"), ("zr2", "escape"))]
+        + [("slice.type", f"a parameter of 'escape' has type 'double', outside the slice ({V_})"),
+                   ("slice.type", f"an arithmetic operator has type 'double', outside the slice ({V_})"),
+                   ("slice.type", f"an assignment has type 'double', outside the slice ({V_})"),
+                   ("slice.type", f"the lvalue conversion has type 'double', outside the slice ({V_})"),
+                   ("slice.expr", "floating constants are outside the slice"),
+                   ("slice.expr", "a comparison of 'double' values outside the supported integer and pointer "
+                                  "comparisons")],
+    }
+
+    def demo_fix_(name, pairs):
+        # diagnostics_total as collect.py writes it: the kept diagnostics'
+        # repeats, nothing dropped.
+        return dict(refused_(name), witness=DEMOS[name][1], diagnostics_total=len(pairs),
+                    diagnostics=[dict(code=c, message=m, repeats=1) for c, m in pairs])
+    dfx_ = dict(wres_, programs=[demo_fix_(n_, demo_diags_[n_]) for n_ in DEMOS])
+    dfpp_, _, _ = gen.analyse(dfx_, wubs_, wrules_)
+    check("analyse: each demo's refusals make its witness the "
+          "only blocker, and no demo is off target",
+          sorted(dfpp_) == sorted(DEMOS)
+          and all(set(dfpp_[n_]) == {DEMOS[n_][1]} for n_ in DEMOS)
+          and gen.off_target(dfx_, dfpp_, wubs_) == [])
     # A program whose diagnostics were capped (diagnostics_total above the
     # retained count) is not credited as anyone's only-blocker witness.
     wcap_ = dict(refused_("w-cap", "slice.vla"), diagnostics_total=2)
@@ -588,6 +914,286 @@ try:
           wstc_["vla"]["programs"] == {"w-cap"} and wstc_["vla"]["only"] == set() and "vla" in gen.unwitnessed(wstc_)
           and wstc_["strings"]["only"] == {"w-full"}
           and gen.truncated(dict(diagnostics=[dict(repeats=3)], diagnostics_total=3)) is False)
+    # The only-blocker demos' witness (programs.toml): a demo is off target
+    # unless lean-cc -O1 compiles it or refuses it for its witness alone
+    # with no diagnostics dropped.
+    def demo_(name, witness, *codes, status="refused", **kw):
+        d_ = dict(refused_(name, *codes), witness=witness, **kw)
+        d_["results"]["lean-cc"]["-O1"]["status"] = status
+        return d_
+    dres_ = dict(results, programs=[
+        demo_("d-on", "strings", "slice.string", diagnostics_total=1),
+        dict(demo_("d-onrep", "strings"), diagnostics=[dict(code="slice.string", message="m", repeats=3)],
+             diagnostics_total=3),
+        demo_("d-ok", "varargs-calls", status="ok"),
+        demo_("d-okcap", "strings", "slice.vla", status="ok", diagnostics_total=5),
+        demo_("d-off", "strings", "slice.string", "slice.function"),
+        demo_("d-cap", "vla", "slice.vla", diagnostics_total=2),
+        demo_("d-cap2", "strings", "slice.string", "slice.function", diagnostics_total=5),
+        demo_("d-err", "strings", "slice.string", status="error"),
+        demo_("d-wrong", "strings", "slice.vla"),
+        demo_("d-nocode", "strings"),
+        demo_("d-link", "strings", status="link-failed"),
+        demo_("d-miss", "strings", missing=["scripts/tracker/classics/d-miss.c"]),
+        dict(demo_("d-noO1", "strings"), results={"gcc": {"-O1": dict(status="ok", compile_seconds=0.1, units={})},
+                                                  "lean-cc": {"-O0": dict(status="ok", compile_seconds=0.1,
+                                                                           units={})}}),
+        refused_("plain", "slice.function", "slice.vla")])
+    # Two units: one refused for strings, one without a code (collect.py's
+    # unit record), so unclassified is observed beside the witness.
+    dun_ = demo_("d-uncoded", "strings", "slice.string", diagnostics_total=1)
+    dun_["results"]["lean-cc"]["-O1"]["units"] = {"a.c": dict(rc=1, refused=True, coded=True),
+                                                  "b.c": dict(rc=1, refused=True, coded=False)}
+    dres_["programs"].insert(-1, dun_)
+    dpp_, _, _ = gen.analyse(dres_, wubs_, wrules_)
+    check("off_target: a demo refused for its witness alone, or compiled (capped diagnostics or not), is on "
+          "target; one refused for more, without a code "
+          "or for another alone, with capped diagnostics, failing, failing to link or missing is off target, "
+          "with what is observed (missing inputs told from an -O1 result not collected)",
+          gen.off_target(dres_, dpp_, wubs_)
+          == [("d-off", "strings", ["strings", "functions"]), ("d-cap", "vla", ["vla", "capped diagnostics"]),
+              ("d-cap2", "strings", ["strings", "functions", "capped diagnostics"]),
+              ("d-err", "strings", ["error"]), ("d-wrong", "strings", ["vla"]),
+              ("d-nocode", "strings", ["unclassified"]),
+              ("d-link", "strings", ["link-failed"]), ("d-miss", "strings", ["inputs missing"]),
+              ("d-noO1", "strings", ["lean-cc -O1 not collected"]),
+              ("d-uncoded", "strings", ["strings", "unclassified"])])
+    # The same matrix published: the index names each off-target demo with
+    # its observations and links its page, and names no on-target one
+    # (d-noO1 renamed, as a published name is lower case).
+    dpub_ = dict(dres_, programs=[dict(p_, name=p_["name"].lower()) for p_ in dres_["programs"]])
+    dpubpp_ = gen.analyse(dpub_, wubs_, wrules_)[0]
+    with open(os.path.join(work, "dm.json"), "w") as f:
+        json.dump(dpub_, f)
+    dmerr_ = io.StringIO()
+    with contextlib.redirect_stderr(dmerr_):
+        dmrc_ = gen.main(["--results", os.path.join(work, "dm.json"), "--out", os.path.join(work, "site-dm")])
+    dmidx_ = (open(os.path.join(work, "site-dm", "index.html"), encoding="utf-8").read() if dmrc_ == 0
+              else dmerr_.getvalue())
+    dmoff_ = re.search(r"<p>Only-blocker demos off target[^:]*: (.*?)\.</p>", dmidx_, re.S)
+    check("generate: the index names every off-target demo of the matrix, with its observations, linking a "
+          "written page, and no on-target demo",
+          dmrc_ == 0 and dmoff_ is not None
+          and dmoff_.group(1) == "; ".join(
+              f'<a href="p/{n_}.html">{n_}</a> ({w_}): {", ".join(g_)}'
+              for n_, w_, g_ in gen.off_target(dpub_, dpubpp_, wubs_))
+          and len(gen.off_target(dpub_, dpubpp_, wubs_)) == 10
+          and '<a href="p/d-uncoded.html">d-uncoded</a> (strings): strings, unclassified' in dmoff_.group(1)
+          and all(os.path.isfile(os.path.join(work, "site-dm", "p", f"{n_}.html"))
+                  for n_, _, _ in gen.off_target(dpub_, dpubpp_, wubs_))
+          and not any(f'p/{n_}.html">{n_}</a> (' in dmoff_.group(1) for n_ in ("d-on", "d-onrep", "d-ok", "d-okcap")))
+    bad_wits_ = []
+    for bw_ in (["strings"], None, 3, "unclassified"):
+        try:
+            gen.off_target(dict(results, programs=[demo_("d-bad", bw_, "slice.string")]), {}, wubs_)
+        except gen.DataError:
+            bad_wits_.append(bw_)
+    check("off_target: a witness that is not a string naming an unblocker (a list, null, a number), or is "
+          "unclassified, is a data error",
+          bad_wits_ == [["strings"], None, 3, "unclassified"])
+    try:
+        gen.off_target(dict(results, programs=[demo_("d-bad", "no-such", "slice.string")]), {}, wubs_)
+        bad_wit_ = False
+    except gen.DataError:
+        bad_wit_ = True
+    check("off_target: a witness that is not an unblocker is a data error", bad_wit_)
+    dpath_ = os.path.join(work, "d.json")
+    with open(dpath_, "w") as f:
+        json.dump(dict(results, programs=[demo_("d-off", "strings", "slice.string", "slice.function"),
+                                          refused_("w-s", "slice.string"), refused_("w-f", "slice.function")]), f)
+    derr_ = io.StringIO()
+    with contextlib.redirect_stderr(derr_):
+        drc_ = gen.main(["--results", dpath_, "--out", os.path.join(work, "site-d"), "--check-witnesses"])
+    didx_ = open(os.path.join(work, "site-d", "index.html"), encoding="utf-8").read()
+    check("generate --check-witnesses: an off-target demo exits 3 with one summary line, and the index names it, "
+          "every program page it links written",
+          drc_ == 3 and derr_.getvalue() == "generate: 1 only-blocker demo is off target (named on the page)\n"
+          and 'Only-blocker demos off target' in didx_
+          and '<a href="p/d-off.html">d-off</a> (strings): strings, functions' in didx_
+          and all(os.path.isfile(os.path.join(work, "site-d", h_))
+                  for h_ in set(re.findall(r'href="(p/[a-z0-9-]+\.html)"', didx_)) | {"p/d-off.html"}))
+    with open(dpath_, "w") as f:
+        json.dump(dict(results, programs=[demo_("d-on", "strings", "slice.string"),
+                                          demo_("d-ok", "varargs-calls", status="ok")]), f)
+    derr2_ = io.StringIO()
+    with contextlib.redirect_stderr(derr2_):
+        drc2_ = gen.main(["--results", dpath_, "--out", os.path.join(work, "site-d2"), "--check-witnesses"])
+    check("generate --check-witnesses: exits 0 with nothing on stderr when every demo is on target and every "
+          "blocker witnessed; the index names no demo",
+          drc2_ == 0 and derr2_.getvalue() == "" and "Only-blocker demos off target"
+          not in open(os.path.join(work, "site-d2", "index.html"), encoding="utf-8").read())
+    # Off target without a refusal (an error, a failed link, missing
+    # inputs), with no unblocker flagged to mask a wrong exit: 3, with the
+    # demo summary alone. A compiled demo whose run differs from gcc's (a
+    # row as collect.py writes it) is on target: exit 0, not named.
+    nr_rcs_ = {}
+    for nr_ in (demo_("d-err", "strings", status="error"), demo_("d-link", "strings", status="link-failed"),
+                demo_("d-miss", "strings", missing=["scripts/tracker/classics/d-miss.c"]),
+                demo_("d-differs", "strings", status="ok")):
+        if nr_["name"] == "d-differs":
+            nr_["results"]["lean-cc"]["-O1"].update(link="ok", run="differs")
+        with open(dpath_, "w") as f:
+            json.dump(dict(results, programs=[nr_]), f)
+        nrerr_ = io.StringIO()
+        with contextlib.redirect_stderr(nrerr_):
+            nrrc_ = gen.main(["--results", dpath_, "--out", os.path.join(work, "site-nr"), "--check-witnesses"])
+        nridx_ = open(os.path.join(work, "site-nr", "index.html"), encoding="utf-8").read()
+        nr_rcs_[nr_["name"]] = (nrrc_, nrerr_.getvalue(), f'<a href="p/{nr_["name"]}.html">{nr_["name"]}</a> ('
+                                in nridx_)
+    one_off_ = "generate: 1 only-blocker demo is off target (named on the page)\n"
+    check("generate --check-witnesses: a demo off target by an error, a failed link or missing inputs exits 3 "
+          "with the demo summary alone and is named; a compiled one whose run differs exits 0 and is not",
+          nr_rcs_ == {"d-err": (3, one_off_, True), "d-link": (3, one_off_, True), "d-miss": (3, one_off_, True),
+                      "d-differs": (0, "", False)})
+    # Two off-target demos: both named on the page, the count plural.
+    with open(dpath_, "w") as f:
+        json.dump(dict(results, programs=[demo_("d-off", "strings", "slice.string", "slice.function"),
+                                          demo_("d-off2", "vla", "slice.function"),
+                                          refused_("w-s", "slice.string"), refused_("w-f", "slice.function"),
+                                          refused_("w-v", "slice.vla")]), f)
+    derr6_ = io.StringIO()
+    with contextlib.redirect_stderr(derr6_):
+        drc6_ = gen.main(["--results", dpath_, "--out", os.path.join(work, "site-d6"), "--check-witnesses"])
+    didx6_ = open(os.path.join(work, "site-d6", "index.html"), encoding="utf-8").read()
+    check("generate --check-witnesses: two off-target demos are both named, with a plural count, and exit 3, "
+          "every program page linked written",
+          drc6_ == 3 and derr6_.getvalue() == "generate: 2 only-blocker demos are off target (named on the page)\n"
+          and '<a href="p/d-off.html">d-off</a> (strings): strings, functions' in didx6_
+          and '<a href="p/d-off2.html">d-off2</a> (vla): functions' in didx6_
+          and all(os.path.isfile(os.path.join(work, "site-d6", h_))
+                  for h_ in set(re.findall(r'href="(p/[a-z0-9-]+\.html)"', didx6_)) | {"p/d-off.html", "p/d-off2.html"}))
+    # Unblockers with the same order and title are listed by id.
+    tie_ubs_ = {u_: dict(order=1, title="t") for u_ in ("b", "a", "w")}
+    tie_r_ = dict(results, programs=[demo_("d-tie", "w")])
+    # With the same order, a title decides before the id.
+    tit_ubs_ = dict(tie_ubs_, b=dict(order=1, title="A title"), a=dict(order=1, title="Z title"))
+    # The id tie-break is checked under several hash seeds, among which a
+    # set of the two ids iterates in both orders, so that the check does
+    # not pass by the set's own order.
+    tie_code_ = (
+        "import sys; sys.path.insert(0, sys.argv[1]); import generate as gen\n"
+        "ubs = {u: dict(order=1, title='t') for u in ('b', 'a', 'w')}\n"
+        "pp = {'d-tie': {'b': {}, 'a': {}}}\n"
+        "r = dict(programs=[dict(name='d-tie', witness='w', results={'lean-cc': {'-O1': dict(status='refused')}},"
+        " diagnostics=[])])\n"
+        "print(list(set(pp['d-tie']))[0], gen.off_target(r, pp, ubs)[0][2])\n")
+    # Not -I or -E, which ignore PYTHONHASHSEED; -s and a bare environment
+    # instead, from the scratch directory.
+    tie_runs_ = [subprocess.run([sys.executable, "-s", "-c", tie_code_, os.path.join(ROOT, "scripts", "tracker")],
+                                capture_output=True, text=True, cwd=work, timeout=60,
+                                env={"PATH": os.environ.get("PATH", ""), "PYTHONHASHSEED": str(seed_)}).stdout
+                 .split(" ", 1)
+                 for seed_ in range(1, 9)]
+    check("off_target: the observed unblockers are in order, then title, then id (under hash seeds giving "
+          "both set orders)",
+          gen.off_target(tie_r_, {"d-tie": {"b": {}, "a": {}}}, tie_ubs_) == [("d-tie", "w", ["a", "b"])]
+          and gen.off_target(tie_r_, {"d-tie": {"b": {}, "a": {}}}, tit_ubs_) == [("d-tie", "w", ["b", "a"])]
+          and {t_[0] for t_ in tie_runs_} == {"a", "b"}
+          and all(t_[1] == "['a', 'b']\n" for t_ in tie_runs_))
+    # Without --check-witnesses the index still names an off-target demo,
+    # and generation succeeds.
+    with open(dpath_, "w") as f:
+        json.dump(dict(results, programs=[demo_("d-off", "strings", "slice.string", "slice.function")]), f)
+    derr4_ = io.StringIO()
+    with contextlib.redirect_stderr(derr4_):
+        drc4_ = gen.main(["--results", dpath_, "--out", os.path.join(work, "site-d4")])
+    check("generate: without --check-witnesses, exit 0 with no summary on stderr, and the index still names "
+          "the off-target demo, linking its page",
+          drc4_ == 0 and derr4_.getvalue() == "" and '<a href="p/d-off.html">d-off</a> (strings)'
+          in open(os.path.join(work, "site-d4", "index.html"), encoding="utf-8").read()
+          and os.path.isfile(os.path.join(work, "site-d4", "p", "d-off.html")))
+    # The verdict is lean-cc -O1's, whatever other levels or compilers say:
+    # compiled at -O0 (recorded first) and by gcc, refused at -O1 for
+    # another unblocker, it is off target.
+    dlv_ = demo_("d-levels", "strings", "slice.vla")
+    dlv_["results"] = {"gcc": {"-O1": dict(status="ok", compile_seconds=0.1, units={})},
+                       "lean-cc": {"-O0": dict(status="ok", compile_seconds=0.1, units={}),
+                                   **dlv_["results"]["lean-cc"]}}
+    dlvr_ = dict(results, programs=[dlv_])
+    check("off_target: the verdict is lean-cc -O1's (an -O0 build or gcc's success does not count)",
+          list(dlv_["results"]["lean-cc"]) == ["-O0", "-O1"]
+          and gen.off_target(dlvr_, gen.analyse(dlvr_, wubs_, wrules_)[0], wubs_)
+          == [("d-levels", "strings", ["vla"])])
+    # A bad witness is a data error before any page is written: an earlier
+    # site is left as it was.
+    def site_files_(d):
+        out = {}
+        for dp_, _, fs_ in os.walk(d):
+            for f_ in fs_:
+                with open(os.path.join(dp_, f_), "rb") as fh_:
+                    out[os.path.relpath(os.path.join(dp_, f_), d)] = fh_.read()
+        return out
+    # Sentinels in an earlier site: its index, a program page and a static
+    # asset, as another revision might have left them.
+    for rel_ in ("index.html", os.path.join("p", "d-off.html"), os.path.join("static", gen.STATIC[0])):
+        with open(os.path.join(work, "site-d4", rel_), "w", encoding="utf-8") as f:
+            f.write("sentinel " + rel_)
+    before_site_ = site_files_(os.path.join(work, "site-d4"))
+    with open(dpath_, "w") as f:
+        json.dump(dict(results, programs=[demo_("d-typo", "float", "slice.string")]), f)
+    derr5_ = io.StringIO()
+    with contextlib.redirect_stderr(derr5_):
+        drc5_ = gen.main(["--results", dpath_, "--out", os.path.join(work, "site-d4")])
+    check("generate: a witness that is not an unblocker exits 1, naming the row and its witness, and leaves the "
+          "earlier site exactly as it was (no file changed or added)",
+          drc5_ == 1 and derr5_.getvalue().startswith("generate: d-typo: witness 'float' ") and site_files_(os.path.join(work, "site-d4")) == before_site_)
+    # The same for a compiled demo (validated before its verdict is
+    # looked at), and for a verdict that is not a string (null, a number).
+    bad_rows_ = [demo_("d-typo", "float", status="ok"), demo_("d-null", "strings", status=None),
+                 demo_("d-num", "strings", status=1),
+                 demo_("d-mlist", "strings", status=[], missing=["scripts/tracker/classics/d-mlist.c"]),
+                 demo_("d-empty", "strings", status=""), demo_("d-other", "strings", status="crashed")]
+    # A valid demo ahead of the bad one: every row is checked, not only the
+    # first.
+    bad_rows_.append([demo_("d-good", "strings", "slice.string"), demo_("d-later", "float", "slice.string")])
+    for rec_ in (None, "ok", [1]):
+        whole_ = demo_("d-whole", "strings")
+        whole_["results"]["lean-cc"]["-O1"] = rec_
+        bad_rows_.append(whole_)
+    for res_ in (dict(results=None), dict(results={"lean-cc": None}), dict(results={"lean-cc": []})):
+        bad_rows_.append(dict(demo_("d-map", "strings", missing=["scripts/tracker/classics/d-map.c"]), **res_))
+    nostat_ = demo_("d-nostat", "strings")
+    del nostat_["results"]["lean-cc"]["-O1"]["status"]
+    bad_rows_.append(nostat_)
+    bad_rcs_ = []
+    for br_ in bad_rows_:
+        rows_ = br_ if isinstance(br_, list) else [br_]
+        br_ = rows_[-1]
+        with open(dpath_, "w") as f:
+            json.dump(dict(results, programs=rows_), f)
+        berr_ = io.StringIO()
+        try:
+            with contextlib.redirect_stderr(berr_):
+                brc_ = gen.main(["--results", dpath_, "--out", os.path.join(work, "site-d4")])
+        except Exception as e_:
+            brc_ = type(e_).__name__
+        # The message names the row and what is wrong with it.
+        field_ = ("witness" if br_["witness"] == "float"
+                  else "its results, or their lean-cc entry" if br_["name"] == "d-map" else "lean-cc -O1 record")
+        bad_rcs_.append(brc_ if berr_.getvalue().startswith(f"generate: {br_['name']}: {field_}") else "silent")
+    check("generate: a compiled demo with a witness that is not an unblocker, and a demo whose lean-cc -O1 "
+          "status is null, a number, a list beside missing inputs, empty, not a collector verdict or absent "
+          "from its record, or whose -O1 record is null, a string or a list, or whose results or lean-cc entry "
+          "is not an object (also after a valid demo), exit 1, naming the row and field, and leave the earlier site "
+          "exactly as it was",
+          bad_rcs_ == [1] * 14 and site_files_(os.path.join(work, "site-d4")) == before_site_)
+    # Both causes at once: each has its own summary line.
+    with open(dpath_, "w") as f:
+        json.dump(dict(results, programs=[demo_("d-off", "strings", "slice.string", "slice.function")]), f)
+    derr3_ = io.StringIO()
+    with contextlib.redirect_stderr(derr3_):
+        drc3_ = gen.main(["--results", dpath_, "--out", os.path.join(work, "site-d3"), "--check-witnesses"])
+    didx3_ = open(os.path.join(work, "site-d3", "index.html"), encoding="utf-8").read()
+    check("generate --check-witnesses: an unwitnessed unblocker and an off-target demo together give both summaries, "
+          "and the index both notices with their links",
+          drc3_ == 3
+          and re.search(r'<p>Flagged, the only blocker of no program: <a href="#u-strings">strings</a>, '
+                        r'<a href="#u-functions">functions</a>\.</p>', didx3_) is not None
+          and '<a href="p/d-off.html">d-off</a> (strings): strings, functions' in didx3_
+          and 'id="u-strings"' in didx3_ and 'id="u-functions"' in didx3_
+          and derr3_.getvalue()
+          == "generate: 2 unblockers block programs but are the only blocker of none (flagged on the page)\n"
+             "generate: 1 only-blocker demo is off target (named on the page)\n")
     # One unit refused with a code, another without one: the program has
     # an unknown reason too, so the coded unblocker is not its only
     # blocker, and the check warns.
@@ -1624,6 +2230,28 @@ try:
           p47["results"]["lean-cc"]["-O1"]["status"] == "refused"
           and [d["code"] for d in p47["diagnostics"]] == ["slice.type"]
           and any("'-fcommon' is not supported" in x for x in p47["other_errors"]))
+    # A row's witness is carried into the results, for generate.py.
+    tw_ = os.path.join(work, "wc-witness.toml")
+    with open(tw_, "w") as f:
+        f.write('[[program]]\nname = "wc"\ntitle = "Word count"\nkind = "classic"\nrecord = "repo"\n'
+                'root = "scripts/tracker/classics"\nsrcs = ["wc.c"]\nlink = true\nrun = true\n'
+                'stdin = "scripts/tracker/classics/wc.input"\nwitness = "strings"\n')
+    _, cw_ = run_collect('echo "$src:1:2: error: m [slice.string]" >&2\n'
+                         'echo "lean-cc: $src: outside the slice (1 reason above)" >&2\nexit 1\n', "cw.json",
+                         extra=("--levels=-O1", "--programs", tw_))
+    _, cnw_ = run_collect('exit 1\n', "cnw.json")
+    with open(tw_, "w") as f:
+        f.write('[[program]]\nname = "wc"\ntitle = "Word count"\nkind = "classic"\nrecord = "repo"\n'
+                'root = "scripts/tracker/classics"\nsrcs = ["no-such-demo.c"]\nlink = true\nrun = true\n'
+                'witness = "volatile"\n')
+    _, cwm_ = run_collect('exit 1\n', "cwm.json", extra=("--levels=-O1", "--programs", tw_))
+    cwm_p_ = cwm_["programs"][0]
+    cwm_pp_ = gen.analyse(cwm_, wubs_, wrules_)[0]
+    check("collect: a row's witness is carried into its results, also when its source is missing (and the "
+          "demo is then off target); a row without one has none",
+          cw_["programs"][0].get("witness") == "strings" and "witness" not in cnw_["programs"][0]
+          and cwm_p_.get("witness") == "volatile" and cwm_p_.get("missing")
+          and gen.off_target(cwm_, cwm_pp_, wubs_) == [("wc", "volatile", ["inputs missing"])])
     # A row's unset_env is removed from its runs' environment (sqlite3-shell:
     # SQLITE_DEBUG_BREAK).
     os.environ["VCC_TRACKER_TEST_UNSET"] = "set"
@@ -3008,7 +3636,67 @@ check("docs/TRACKER.md: the packages are compile inputs only, not reference mate
 gen_step_ = re.search(r"(?ms)- name: Generate the pages\n(.*?)\n\n", wf).group(1)
 check("tracker.yml: the witness check warns, and never fails the build (only another exit status does)",
       "--check-witnesses || rc=$?" in gen_step_ and 'if [ "$rc" = 3 ]; then\n            echo "::warning::' in gen_step_
+      and [ln_.strip() for ln_ in gen_step_.splitlines() if "::warning::" in ln_]
+      == ['echo "::warning::some unblockers that block programs are the only blocker of none, or some only-blocker demos '
+          'are off target (flagged on the page)"']
       and 'elif [ "$rc" != 0 ]; then\n            exit "$rc"' in gen_step_)
+# The step itself, with the generator replaced by a stub that checks the
+# step's --results and --out, creates the --out directory, and exits 0, 1
+# or 3: 3 (a flagged unblocker or an off-target demo) warns and still
+# copies results.json for publishing; 1 fails the step. The same step with
+# its --out changed fails (the stub refuses it), so the check depends on
+# the step's real arguments.
+wf_run_ = re.search(r"(?ms)^        run: \|\n(.*)", gen_step_).group(1)
+wf_run_ = "\n".join(ln_[10:] for ln_ in wf_run_.splitlines())
+# The real parser first (generate.main with its loaders and generation
+# stubbed out): an argument it refuses fails the stub as it would the step.
+WF_PARSE_ = ("import sys; sys.path.insert(0, sys.argv[1]); import generate as g\n"
+             "g.load_results = g.load_bench = lambda *a: {}\n"
+             "g.load_unblockers = lambda *a: ({}, [])\n"
+             "g.generate = lambda *a, **k: None\n"
+             "g.analyse = lambda *a: ({}, {}, {})\n"
+             "g.off_target = lambda *a: []\n"
+             "sys.exit(g.main(sys.argv[2:]))\n")
+WF_STUB_ = (f'stubgen() {{ python3 -I -c {shlex.quote(WF_PARSE_)} {shlex.quote(os.path.join(ROOT, "scripts", "tracker"))} '
+            '"$@" >/dev/null 2>&1 || return 2; '
+            'res= out= cw=; while [ $# -gt 0 ]; do case $1 in --) break;; '
+            '--results) res=$2; shift;; --out) out=$2; shift;; --check-witnesses) cw=1;; esac; shift; done; '
+            '[ "$res" = "$RUNNER_TEMP/tracker/results.json" ] && [ "$out" = "$RUNNER_TEMP/site" ] '
+            '&& [ "$cw" = 1 ] || return 2; '
+            'mkdir -p "$out"; return "$STUB_RC"; }\n')
+
+
+def wf_stub_(run):
+    return WF_STUB_ + run.replace("python3 -I scripts/tracker/generate.py ", "stubgen ", 1)
+
+
+def wf_step_(script, rc):
+    rt = tempfile.mkdtemp(prefix="vcc-tracker-wf-")
+    try:
+        os.makedirs(os.path.join(rt, "tracker"))
+        with open(os.path.join(rt, "tracker", "results.json"), "w") as f:
+            f.write("{}")
+        # -e, as GitHub Actions runs a Linux step (bash -e {0}).
+        r = subprocess.run(["bash", "-e", "-c", script], capture_output=True, text=True,
+                           env=dict(os.environ, RUNNER_TEMP=rt, STUB_RC=rc), timeout=60)
+        return (r.returncode, "::warning::" in r.stdout, os.path.isfile(os.path.join(rt, "site", "results.json")))
+    finally:
+        shutil.rmtree(rt, ignore_errors=True)
+
+
+wf_stubbed_ = wf_stub_(wf_run_)
+wf_res_ = {rc_: wf_step_(wf_stubbed_, rc_) for rc_ in ("0", "1", "3")}
+wf_wrong_ = wf_run_.replace('--out "$RUNNER_TEMP/site"', '--out "$RUNNER_TEMP/wrong"')
+wf_dashdash_ = wf_run_.replace(" --check-witnesses ", " -- --check-witnesses ")
+wf_benches_ = wf_run_.replace(" --bench ", " --benches ")
+check("tracker.yml: the generation step, run with a stub generator checking its arguments: 0 and 3 publish "
+      "results.json (3 with a warning), 1 fails, and a wrong --out, --check-witnesses after -- or an option "
+      "the generator's parser refuses fails",
+      "stubgen " in wf_stubbed_ and "generate.py" not in wf_stubbed_ and wf_wrong_ != wf_run_
+      and wf_dashdash_ != wf_run_ and wf_step_(wf_stub_(wf_dashdash_), "0")[0] == 2
+      and wf_benches_ != wf_run_ and wf_step_(wf_stub_(wf_benches_), "0")[0] == 2
+      and wf_res_ == {"0": (0, False, True), "1": (1, False, False), "3": (0, True, True)}
+      and wf_step_(wf_stub_(wf_wrong_), "0")[0] == 2)
 check("tracker.yml: only the generated site and results.json are published (no package binary or object)",
       re.findall(r"\bcp\b[^\n]*", gen_step_) == ['cp "$RUNNER_TEMP/tracker/results.json" "$RUNNER_TEMP/site/results.json"']
       and re.search(r"(?m)^          path: \$\{\{ runner\.temp \}\}/site$", wf))
