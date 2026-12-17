@@ -255,7 +255,13 @@ may forward `p` to a compiled callback, whose read of `*q` is then
 based on `p`, and the address alone cannot tell forwarding from an
 independent route. Accesses through such a pointer are taken as based
 on whichever restrict pointer they could be, so they are no violation
-either. That is more defined than C17,
+either. The uncertainty is per association: it covers only associations
+active when the pointer arrived, whose relation the boundary hides. An
+association compiled code makes afterwards from such a pointer keeps
+its known dependencies, so in a callback `cb(int *restrict q)` called
+with `&g`, `*q = 1; g = 2;` accesses `g` through `q` and independently
+by name, and that is a violation as in a closed execution (6.7.3.1p4):
+the access by name is not based on `q`, and the access through `q` is. That is more defined than C17,
 named under the convention, until the boundary carries based-on
 information. The
 semantics stays one relation, parameterised by the program, so no
@@ -484,7 +490,12 @@ qualifiers of an array type are its element type's):
 with those of every structure, union and array enclosing it, are `q`, and
 that is a leaf: a scalar (or atomic) object, a named bit-field (the bytes
 holding its bits, `memberCovers`), or the padding of the innermost
-structure or union covering `j` (a byte no member covers). A byte of a
+structure or union covering `j`, per bit (a bit no member covers, so a
+byte partly occupied by bit-fields has a padding leaf, with the
+enclosing qualifiers, for its other bits: in `struct S { unsigned a:1;
+} s = {0};` bits 1 to 7 of byte 0 are padding of `S`, unqualified, so
+`ConstAt` is false there and a character store to byte 0 is
+writable). A byte of a
 union has a leaf through each member covering it, and, for each bit
 some member does not cover (attributes are tested per bit, `LeafBit`),
 also one for the union's own representation (an `unsigned char` view
@@ -759,7 +770,14 @@ unreachable, and decision 52 makes it exact.
   run-time offset, not by the syntactic designation; (3) the padding
   after a volatile enumerated member, and a flexible array of enumerated
   elements, are sized from the enum table in `ObjType`.
-  **struct-inherited-volatility** and **init-inherited-vol**: `Leaf`
+  **struct-inherited-volatility** and **init-inherited-vol**: volatile
+  bit-fields keep today's exclusion (C-SEMANTICS *Outside the semantics*,
+  `bf_volatile_stuck`, `lit_bf_volatile_stuck`): `bfSubobject` still
+  gives no bit-field on a path with a volatile qualifier, inherited ones
+  included, so `volatile struct S { unsigned x:1; } s = {1};` stays
+  stuck in PR 3 rather than making a silent write, and an eventful
+  bit-field store (a read-modify-write, two events) is a later PR's.
+  Otherwise `Leaf`
   carries the inherited qualifiers, so `Step.initStore`, `initZero`,
   `initZeroVol` and `initZeroSplit` make a volatile write exactly where
   the initialised subobject is volatile, judged by its path: the
@@ -1665,8 +1683,9 @@ code, where its review can check them.
 - the per-bit prefill mask for `Step.initAgg` and `Red.litStartAgg`;
 - when a dead, never-placed block's address used by `ReprSame` becomes
   fixed (recorded when first observable, consistent with
-  `Mem.Consistent`, or kept symbolic through partial writes), so that a
-  later comparison sees the bits a partial write kept;
+  `Mem.Consistent`), so that two comparisons of its fragments agree (a
+  partial write gives a dead fragment's untouched bits fresh `.fill`
+  identities, section 5.1, so this concerns only whole fragments);
 - mask-preserving `Decode` and `encode`, and fresh identities at every
   direct reset;
 - PR 4's valuations are drawn through #267's `Choice`, read
