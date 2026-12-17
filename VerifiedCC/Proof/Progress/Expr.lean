@@ -321,9 +321,11 @@ def ParamsNotComp (L : Linked) : Prop :=
 theorem intVolAgg_none {L : Linked} (hP : ParamsNotComp L) {m : Mem} {kids : List RExpr} : ¬ IntVolAgg L m kids :=
   fun ⟨_, _, _, _, _, u, sym, d, body, _, _, _, _, hd, q, hq, ⟨c, hc⟩, _⟩ => hP u sym d body hd q hq c hc
 
-/-- No definition of the units has a parameter of enumerated type. -/
+/-- No definition of the units has a parameter of enumerated type, or
+of an atomic one. -/
 def ParamsNotEnum (L : Linked) : Prop :=
-  ∀ u sym d body, L.funDefIn u sym = some (d, body) → ∀ q ∈ body.params.toList, ∀ e, q.var.type.ty ≠ .enum e
+  ∀ u sym d body, L.funDefIn u sym = some (d, body) → ∀ q ∈ body.params.toList, ∀ e,
+    q.var.type.ty.nonAtomic ≠ .enum e
 
 /-- Nor a call into a function with an enumerated parameter (`IntEnumCall`). -/
 theorem intEnumCall_none {L : Linked} (hP : ParamsNotEnum L) {u₀ : Nat} {m : Mem} {args : Array Expr}

@@ -458,12 +458,16 @@ theorem extRet_step (hU : Progress.Units (srcL ps)) (hres : ResumesExt EM)
 object has a size (`ParamOK`). -/
 theorem paramOK_notEnum {T : Target} {slotOf decls} :
     ∀ {params : List Param} {lps : List (SlotId × Sty)}, Pw (ParamOK T slotOf decls) params lps →
-      ∀ q ∈ params, ∀ e, q.var.type.ty ≠ .enum e
+      ∀ q ∈ params, ∀ e, q.var.type.ty.nonAtomic ≠ .enum e
   | [], [], .nil, _, hq, _, _ => by cases hq
   | p :: _, _ :: _, .cons hp hps, q, hq, e, he => by
     rcases List.mem_cons.1 hq with rfl | hq
-    · obtain ⟨_, _, hsz, _⟩ := hp.2.2.1
-      rw [he] at hsz; simp [C.sizeOf, C.scalarSize] at hsz
+    · obtain ⟨_, _, _, _, hacc, _⟩ := hp.2.2.1
+      unfold C.accessOf at hacc
+      generalize q.var.type.ty = t at he hacc
+      cases t <;> simp only [CType.nonAtomic, reduceCtorEq] at he
+      · simp [C.chunkOf] at hacc
+      · subst he; simp [C.chunkOf] at hacc
     · exact paramOK_notEnum hps q hq e he
 
 /-- The arguments of a call read from the ABI need no conversion at

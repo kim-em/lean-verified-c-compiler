@@ -32,6 +32,13 @@ def compatOf (mode src : String) : Except String (List IntKind) :=
   | .error ids => .error s!"rejected: {ids}"
   | .ok p => .ok (p.enums.toList.map (·.compatible))
 
+/-- The compatible types and completeness flags of the program's enum
+entries, in order. -/
+def completeOf (mode src : String) : Except String (List (IntKind × Bool)) :=
+  match parse mode src with
+  | .error ids => .error s!"rejected: {ids}"
+  | .ok p => .ok (p.enums.toList.map fun i => (i.compatible, i.complete))
+
 /-- The result type of the function `get` and its parameters' types. -/
 def getSig (src : String) : Except String (CType × List CType) :=
   match parse "" src with
@@ -57,6 +64,22 @@ theorem frontend_enum_compatible : True := by
 /-- `SemTestsEnumAbi.enums` has these compatible types. -/
 theorem enums_compatible :
     SemTestsEnumAbi.enums.toList.map (·.compatible) = [.uint, .int, .uchar, .uint, .uint] := rfl
+
+/-- The completeness flag that `OfAbi.enum`, `ToAbi.enum` and
+`ToAbiRet.missingEnum` ask (`EnumInfo.complete`): an enumeration with
+its list is complete, and so is a C23 forward declaration with a fixed
+underlying type (`enum e : unsigned int;`, C23 6.7.2.2p5), while a GNU
+forward declaration (`enum p;`) is not, though both entries record
+`unsigned int`. -/
+theorem frontend_enum_complete : True := by
+  run_tac do
+    expectOk (completeOf "" "enum u { A, B }; enum p;") [(.uint, true), (.uint, false)]
+    expectOk (completeOf "c23" "enum e : unsigned int;") [(.uint, true)]
+  trivial
+
+/-- `SemTestsEnumAbi.enums` has these completeness flags. -/
+theorem enums_complete :
+    SemTestsEnumAbi.enums.toList.map (·.complete) = [true, true, true, true, false] := rfl
 
 theorem frontend_enum_result : True := by
   run_tac do

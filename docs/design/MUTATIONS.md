@@ -4119,6 +4119,19 @@ After round 9 (and merging main's thread-local storage, #156, whose
 `SemTestsTls` return proofs took the enum table), the new
 `ea-noreturn-enums` (`Step.extRetNoreturnUB` reading with unit 0's table),
 run once with `LAKE_ARTIFACT_CACHE=false -j 4`: killed.
+After merging main's atomics (#165, `.nonAtomic` at the ABI sites), the
+anchors that now carry both changes (the six `atom-*-nonatomic` ones,
+`ea-retoutub-enums`, `ea-noreturn-enums`, `c-contract-extret`,
+`extret-decode-before-ops`, `m4v-ptr-expose-init`, `flt-callin-bad`,
+`cc-extret-bycall`, `cc-extret-plugret`, `sg-noreturn-ext-abi` and the
+five `m4sv-*-unit` ones), run once with `LAKE_ARTIFACT_CACHE=false -j 4`:
+all twenty killed.
+After round 11, `EnumParams` asks the non-atomic type of a parameter
+(`_Atomic enum E`) and `IntEnumCall` compares the arguments with the
+parameters' non-atomic types, as `CallReady` does: `ea-intenumcall-args`
+re-anchored and the new `ea-enumparams-atomic` and
+`ea-intenumcall-atomic`, run once with `LAKE_ARTIFACT_CACHE=false -j 4`:
+all three killed.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
@@ -4143,3 +4156,5 @@ run once with `LAKE_ARTIFACT_CACHE=false -j 4`: killed.
 | `ea-intenumcall-passable` | C/Step | IntEnumCall: an indeterminate or dangling argument into such a definition is stuck | C/SemTestsEnumAbi `int_enum_param_unpassable_ub` | not measured |
 | `ea-callin-violation-enums` | C/Step | EnvViolation.callIn: a callback's arguments checked with unit 0's enum table | C/SemTestsEnumAbi `callIn_enum_unit_table` | not measured |
 | `ea-callinub-enumparam` | C/Step | Step.callInUB: a callback with an enumerated parameter is undefined | C/SemTestsEnumAbi `callIn_enum_param_no_ub` | not measured |
+| `ea-enumparams-atomic` | C/Step | EnumParams: an `_Atomic enum` parameter not counted | C/SemTestsEnumAbi `cba_atomic_not_ub` | not measured |
+| `ea-intenumcall-atomic` | C/Step | IntEnumCall: arguments compared with the atomic parameter types | C/SemTestsEnumAbi `cba_atomic_not_ub` | not measured |

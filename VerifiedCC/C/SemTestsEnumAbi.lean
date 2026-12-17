@@ -674,6 +674,50 @@ theorem cbk_knr_not_ub (E : EnvSpec) {m args kids p fps b blk}
       exact .cons (.inl (.inl (Linked.compatTy_none (by decide)))) .nil
   exact ⟨hx, int_enum_param_not_ub log L2e E hx⟩
 
+/-- `void cba(_Atomic enum u x, _Atomic int y) { return; }`, the only
+function of unit 1 of `L2a` (unit 0 as in `L2e`). -/
+def cbaTy : FunType :=
+  .mk (.mk .void {} none) [.mk (.atomic (.enum 0) 4 4) {} none, .mk (.atomic (.int .int) 4 4) {} none] false true
+
+def cbaBody : FunctionBody :=
+  { params := #[⟨{ name := "x", type := .mk (.atomic (.enum 0) 4 4) {} none, align := 4, loc := default },
+      .mk (.atomic (.enum 0) 4 4) {} none, false⟩,
+      ⟨{ name := "y", type := .mk (.atomic (.int .int) 4 4) {} none, align := 4, loc := default },
+        .mk (.atomic (.int .int) 4 4) {} none, false⟩],
+    locals := #[], body := .ret none }
+
+def cbaDecl : FunctionDecl := { fd "cba" .external .external (some cbaBody) with type := cbaTy }
+
+def L2a : Linked :=
+  { target := T,
+    units := [{ unitA with enums := #[eInfo .uchar #[("C", 200)]] }, { unitE with functions := #[cbaDecl] }] }
+
+/-- **`cba(get(), 1)` from unit 1 is not undefined**: `cba`'s `_Atomic
+enum u` parameter is one no rule binds (`EnumParams` asks the declared
+type's non-atomic type, `CType.nonAtomic`), and the arguments, of types
+`enum u` and `int`, agree with the parameters' non-atomic types (as
+`CallReady` compares them), so `IntEnumCall` holds and the guard of
+`Step.callUB` fails (outside the domain). A callback into `cba` has no
+step to undefined behaviour either (`callIn_enum_param_no_ub`). -/
+theorem cba_atomic_not_ub (E : EnvSpec) {m args kids p fps b blk}
+    (hargs : args.toList.map (·.ty.ty) = [.enum 0, .int .int])
+    (hv : valsOf kids = some (.ptr p :: [.int 1, .int 1], fps)) (hnc : NoConflict fps)
+    (hn : m.norm p = .blk b 0) (hb : m.blocks b = some blk) (hal : blk.alive = true)
+    (hk : blk.kind = .function (some 1) "cba") :
+    EnumParams cbaBody ∧ IntEnumCall L2a 1 m args cbaTy kids ∧ ¬ CallUBGuard L2a E log 1 m args cbaTy kids := by
+  have he : EnumParams cbaBody := ⟨cbaBody.params[0], by simp [cbaBody], 0, rfl⟩
+  have hx : IntEnumCall L2a 1 m args cbaTy kids := by
+    refine ⟨p, [.int 1, .int 1], fps, b, blk, 1, "cba", cbaDecl, cbaBody, hv, hnc, hn, hb, hal, ?_, hk, rfl,
+      he, .inl (Linked.compatTy_none (by decide)), ?_⟩
+    · intro v hv'
+      simp only [List.mem_cons, List.not_mem_nil, or_false, or_self] at hv'
+      subst hv'
+      exact ⟨by simp, by simp [Passable, Val.Indet]⟩
+    · rw [hargs]
+      exact .cons (.inl (.inl (Linked.compatTy_none (by decide))))
+        (.cons (.inl (.inl (Linked.compatTy_none (by decide)))) .nil)
+  exact ⟨he, hx, int_enum_param_not_ub log L2a E hx⟩
+
 /-- But one through an incompatible function type
 (`((void (*)(double))cb)(1.0)`, C17 6.5.2.2p9: `EnumCompatTy` fails,
 `enum_fun_compat`) is undefined: the guard holds. -/

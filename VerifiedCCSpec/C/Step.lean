@@ -833,14 +833,15 @@ def IntVolAgg (m : Mem) (kids : List RExpr) : Prop :=
 
 -- Enumerated types at the boundary (enum-abi): parameters no rule binds.
 /-- A function some parameter of which is declared with an enumerated
-type: no rule binds it, as enumerated objects are outside the semantics
+type, or an atomic one (`_Atomic enum E`, its non-atomic type
+`CType.nonAtomic` enumerated): no rule binds it, as enumerated objects are outside the semantics
 (`accessOf` has none, so `BindParams` cannot store the argument). A call
 into one, by the units (`IntEnumCall`) or by the environment
 (`Step.callInUB`), is outside the domain, not undefined: a value of
 enumerated type can be passed (`ToAbi.enum`, `OfAbi.enum`), and
 C17 6.9.1p10 assigns it to the parameter. -/
 def EnumParams (body : FunctionBody) : Prop :=
-  ∃ q ∈ body.params.toList, ∃ e, q.var.type.ty = .enum e
+  ∃ q ∈ body.params.toList, ∃ e, q.var.type.ty.nonAtomic = .enum e
 
 mutual
 /-- `t` with every complete enumerated type of the enum table `es` it
@@ -947,7 +948,7 @@ def IntEnumCall (u₀ : Nat) (m : Mem) (args : Array Expr) (fty : FunType) (kids
     blk.kind = .function (some u) sym ∧ L.funDefIn u sym = some (d, body) ∧ EnumParams body ∧
     EnumCompatTy L u u₀ (.function d.type) (.function fty) ∧
     ArgsOK L.target (EnumCompatTy L u₀ u) (!fty.prototyped && body.knr) d.type.variadic (args.toList.map (·.ty.ty))
-      (body.params.toList.map (·.incoming.ty)) vs
+      (body.params.toList.map (·.incoming.ty.nonAtomic)) vs
 
 /-- The calls `Step.callUB` may make undefined when they have no step:
 all but those that could be made but for a structure or union argument

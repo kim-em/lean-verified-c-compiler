@@ -4830,7 +4830,12 @@ argument promotions (6.7.6.3p15), and an old-style definition with an
 `enum u` parameter (whose incoming type is its promoted type) is compared
 as `CallReady` compares it, and is exempt too, since its parameter is
 declared `enum u` (`EnumParams` asks the declared type; `cbk_knr_not_ub`:
-`((void (*)(unsigned))cbk)(1u)` for `void cbk(x) enum u x; {}`). Two distinct enumerated types with one
+`((void (*)(unsigned))cbk)(1u)` for `void cbk(x) enum u x; {}`). An
+`_Atomic enum u` parameter is one no rule binds as well (`EnumParams`
+asks the declared type's non-atomic type), and the arguments are
+compared with the parameters' non-atomic types, as `CallReady` compares
+them, so `cba(get(), 1)` for `void cba(_Atomic enum u x, _Atomic int y)`
+is outside the domain (`cba_atomic_not_ub`). Two distinct enumerated types with one
 compatible integer type are not compatible (`enum u *` and `enum x *`,
 `enum_compat_ty`), nor are they in C (6.7.2.2p4 relates each only to
 its compatible type). A call that could not be valid stays undefined: through an
@@ -4874,8 +4879,10 @@ It keeps what involves no such value: the enumeration constants of an
 enumeration without a fixed underlying type whose constants all fit in
 `int`, which have type `int` (C17 6.7.2.2p2–p3; `enum E { A }; int
 f(void) { return A; }`). The pinned frontend gives the constants of
-other enumerations the enumerated type, so a use of one as a value is
-refused: those of a C23 enumeration with a fixed underlying type (`enum
+other enumerations the enumerated type, so a use of one as a value that
+reaches the slice is refused (one the frontend folds into a constant
+first, as in the static initializer of `enum E : int { A = 7 }; struct
+S { int x; }; struct S s = {A};`, is kept, as the integer it folds to): those of a C23 enumeration with a fixed underlying type (`enum
 E : int { A }; int f(void) { return A; }`) and, in GNU mode, those of an
 enumeration with a constant outside `int` (even `A` of `enum E { A = 1,
 WIDE = 4294967296UL };`). It also keeps a
