@@ -987,6 +987,29 @@ try:
           "blocker witnessed; the index names no demo",
           drc2_ == 0 and derr2_.getvalue() == "" and "Only-blocker demos off target"
           not in open(os.path.join(work, "site-d2", "index.html"), encoding="utf-8").read())
+    # Off target without a refusal (an error, a failed link, missing
+    # inputs), with no unblocker flagged to mask a wrong exit: 3, with the
+    # demo summary alone. A compiled demo whose run differs from gcc's (a
+    # row as collect.py writes it) is on target: exit 0, not named.
+    nr_rcs_ = {}
+    for nr_ in (demo_("d-err", "strings", status="error"), demo_("d-link", "strings", status="link-failed"),
+                demo_("d-miss", "strings", missing=["scripts/tracker/classics/d-miss.c"]),
+                demo_("d-differs", "strings", status="ok")):
+        if nr_["name"] == "d-differs":
+            nr_["results"]["lean-cc"]["-O1"].update(link="ok", run="differs")
+        with open(dpath_, "w") as f:
+            json.dump(dict(results, programs=[nr_]), f)
+        nrerr_ = io.StringIO()
+        with contextlib.redirect_stderr(nrerr_):
+            nrrc_ = gen.main(["--results", dpath_, "--out", os.path.join(work, "site-nr"), "--check-witnesses"])
+        nridx_ = open(os.path.join(work, "site-nr", "index.html"), encoding="utf-8").read()
+        nr_rcs_[nr_["name"]] = (nrrc_, nrerr_.getvalue(), f'<a href="p/{nr_["name"]}.html">{nr_["name"]}</a> ('
+                                in nridx_)
+    one_off_ = "generate: 1 only-blocker demo is off target (named on the page)\n"
+    check("generate --check-witnesses: a demo off target by an error, a failed link or missing inputs exits 3 "
+          "with the demo summary alone and is named; a compiled one whose run differs exits 0 and is not",
+          nr_rcs_ == {"d-err": (3, one_off_, True), "d-link": (3, one_off_, True), "d-miss": (3, one_off_, True),
+                      "d-differs": (0, "", False)})
     # Two off-target demos: both named on the page, the count plural.
     with open(dpath_, "w") as f:
         json.dump(dict(results, programs=[demo_("d-off", "strings", "slice.string", "slice.function"),
@@ -3573,7 +3596,7 @@ gen_step_ = re.search(r"(?ms)- name: Generate the pages\n(.*?)\n\n", wf).group(1
 check("tracker.yml: the witness check warns, and never fails the build (only another exit status does)",
       "--check-witnesses || rc=$?" in gen_step_ and 'if [ "$rc" = 3 ]; then\n            echo "::warning::' in gen_step_
       and [ln_.strip() for ln_ in gen_step_.splitlines() if "::warning::" in ln_]
-      == ['echo "::warning::some unblockers are the only blocker of no program, or some only-blocker demos '
+      == ['echo "::warning::some unblockers that block programs are the only blocker of none, or some only-blocker demos '
           'are off target (flagged on the page)"']
       and 'elif [ "$rc" != 0 ]; then\n            exit "$rc"' in gen_step_)
 # The step itself, with the generator replaced by a stub that checks the
@@ -3584,9 +3607,10 @@ check("tracker.yml: the witness check warns, and never fails the build (only ano
 # the step's real arguments.
 wf_run_ = re.search(r"(?ms)^        run: \|\n(.*)", gen_step_).group(1)
 wf_run_ = "\n".join(ln_[10:] for ln_ in wf_run_.splitlines())
-WF_STUB_ = ('stubgen() { res= out=; while [ $# -gt 0 ]; do case $1 in --results) res=$2; shift;; '
-            '--out) out=$2; shift;; esac; shift; done; '
-            '[ "$res" = "$RUNNER_TEMP/tracker/results.json" ] && [ "$out" = "$RUNNER_TEMP/site" ] || return 2; '
+WF_STUB_ = ('stubgen() { res= out= cw=; while [ $# -gt 0 ]; do case $1 in --) break;; '
+            '--results) res=$2; shift;; --out) out=$2; shift;; --check-witnesses) cw=1;; esac; shift; done; '
+            '[ "$res" = "$RUNNER_TEMP/tracker/results.json" ] && [ "$out" = "$RUNNER_TEMP/site" ] '
+            '&& [ "$cw" = 1 ] || return 2; '
             'mkdir -p "$out"; return "$STUB_RC"; }\n')
 
 
@@ -3611,9 +3635,11 @@ def wf_step_(script, rc):
 wf_stubbed_ = wf_stub_(wf_run_)
 wf_res_ = {rc_: wf_step_(wf_stubbed_, rc_) for rc_ in ("0", "1", "3")}
 wf_wrong_ = wf_run_.replace('--out "$RUNNER_TEMP/site"', '--out "$RUNNER_TEMP/wrong"')
+wf_dashdash_ = wf_run_.replace(" --check-witnesses ", " -- --check-witnesses ")
 check("tracker.yml: the generation step, run with a stub generator checking its arguments: 0 and 3 publish "
-      "results.json (3 with a warning), 1 fails, and a wrong --out fails",
+      "results.json (3 with a warning), 1 fails, and a wrong --out or --check-witnesses after -- fails",
       "stubgen " in wf_stubbed_ and "generate.py" not in wf_stubbed_ and wf_wrong_ != wf_run_
+      and wf_dashdash_ != wf_run_ and wf_step_(wf_stub_(wf_dashdash_), "0")[0] == 2
       and wf_res_ == {"0": (0, False, True), "1": (1, False, False), "3": (0, True, True)}
       and wf_step_(wf_stub_(wf_wrong_), "0")[0] == 2)
 check("tracker.yml: only the generated site and results.json are published (no package binary or object)",
