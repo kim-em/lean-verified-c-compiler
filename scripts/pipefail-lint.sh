@@ -28,8 +28,9 @@
 # its backslash, `$'\x2dq'` is `-q`, and a quoted word is no reserved
 # word. Inside a compound command that reads a pipe (a loop, an `if`, a
 # group or a subshell after `|`, and a command substitution in one, or in
-# the piped command itself), a quiet grep is reported unless it reads a
-# file operand other than `-` or its own redirected standard input. An
+# the piped command itself), a quiet grep is reported unless it cannot
+# read the pipe: its operands are all files other than `-`, or its
+# standard input is redirected. An
 # output process substitution, `>(...)`, is outside the subset (below):
 # refused, exit 2, whatever it holds. A finding is reported, and exempted, from
 # the first line of its pipeline, a compound command's first line
@@ -43,7 +44,8 @@
 # tag outside the allowlist below (ALLOW, the constructs this
 # repository's scripts use) is a lint error: exit 2, `pipefail-lint:
 # FILE:LINE: cannot scan: CONSTRUCT is outside the subset the lint
-# follows; rewrite it`.
+# follows; rewrite it`. Words and the plain separators (newline, `!`
+# before a pipeline) are read without a tag.
 # The scripts are the repository's own, trusted input: the lint guards
 # them against accidents, not against adversarial shell. Outside the
 # allowlist, among others: select, coproc, the function keyword, |&, ;&

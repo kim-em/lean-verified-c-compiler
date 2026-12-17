@@ -2495,7 +2495,9 @@ assert fs[8] in (b"0", b"1", b"2"), fs[8]
 # No preprocessor arguments, so the count is exactly "0"; the tag is the
 # one the anchors of the text carry (Codex round 46 on PR #206).
 assert fs[11] == b"0" and len(fs) == 12, fs[11:]
-assert fs[4] in open(sys.argv[2], "rb").read(), fs[4]
+# The whole tag: the label of the static fib of the fixture is TAG.fib
+# (Codex round 47 on PR #206).
+assert b"\n" + fs[4] + b".fib:\n" in open(sys.argv[2], "rb").read(), fs[4]
 assert len(fs) >= 12 and len(fs) == 12 + int(fs[11]), fs
 # Field 5 is the FNV-1a 64 hash of the text before the note, the
 # standalone emission (CUnit.recordOf; Codex round 40 on PR #206).
@@ -2503,8 +2505,11 @@ h = 0xcbf29ce484222325
 for b in open(sys.argv[2], "rb").read():
     h = ((h ^ b) * 0x100000001b3) & 0xffffffffffffffff
 assert fs[5] == b"%016x" % h, (fs[5], "%016x" % h)
-' "$out/emitS.note" "$out/emitU.s" "$s1/accept/control.c"; then
+' "$out/emitS.note" "$out/emitU.s" "$s1/accept/control.c" 2>"$out/emitS.why"; then
     pass "-S writes --emit-c-unit's text (emitText) and the unit's note"
+  elif [ "$n" -gt 0 ] && cmp -s -n "$n" "$out/emitS.s" "$out/emitU.s"; then
+    # The text agrees, the note does not (Codex round 47 on PR #206).
+    fail "-S: the note after --emit-c-unit's text is not the unit's record: $(tail -1 "$out/emitS.why")"
   else fail "-S and --emit-c-unit differ: $(cmp "$out/emitS.s" "$out/emitU.s" 2>&1 | head -1)"; fi
 else fail "-S / --emit-c-unit of control.c"; fi
 # Without -o, --emit-c-unit prints the same text, and only it, on

@@ -329,6 +329,9 @@ selftest_list "an executable that runs the compiler outside the pipeline's modul
 selftest_list "an executable that runs the entry point of a data module is refused" reject \
   'other than through probeDriver: main → probeMainBypass → probeEntry' "$ok" \
   "$(set_line exe probe-bypass AxiomProbeExe.Bypass)\ndata AxiomProbe\n"
+selftest_list "an executable that runs the compiler of a data module is refused" reject \
+  'other than through probeDriver: main → probeMainBypassC → probeCompiler$' "$ok" \
+  "$(set_line exe probe-bypassc AxiomProbeExe.BypassC)\ndata AxiomProbe\n"
 selftest_list "an executable whose partial def runs the entry point is refused" reject \
   'probeLoop._unsafe_rec → probeEntry' "$ok" "$(set_line exe probe-loop AxiomProbeExe.Loop)"
 selftest_list "an executable that never reaches the driver is refused" reject 'executable.s main does not reach probeDriver' "$ok" \
