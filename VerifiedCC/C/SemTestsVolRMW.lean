@@ -191,8 +191,11 @@ theorem vol_add_only (evs : List Event) (r' : RExpr) (m' : Mem) (h : VolRMW T (v
 /-- **No redex rule makes `v += 3` silently** (`Red.compound` asks a
 non-volatile lvalue): it has its events or no step. -/
 theorem vol_add_not_silent (a : Act) (r' : RExpr) (m' : Mem) : ¬ Red ⟨L, a⟩ (vadd 3) (mem 8 seven) r' m' := by
-  intro h
+  refine VerifiedCC.C.noStep_of_imm (by simp [RExpr.done]) (by simp) (fun r' m' h hnp => ?_) _ _
   cases h with
+  | defer => exact hnp _ _ rfl
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+  | compoundRead _ _ _ hd => simp [RExpr.done] at hd
   | compound hv => revert hv; decide
   | fcompound hv => revert hv; decide
 
@@ -216,6 +219,18 @@ theorem vol_add_step_trace (E : EnvSpec) (log : List Event) (a : Act) (k : Cont)
         [.pending f args [rdEv, .vol true 20 (.mk 32 10)] rt e c k' a'] m'), log) :=
     ⟨.volRMW (noConflict_le1 _ (by decide)) .here hv noConflict_val nofun, by simp⟩
   simpa using Star.step h₁ (emit_drain L E _ _ log)
+
+/-- **A volatile read-modify-write steps under a pending store**
+(`Plug2.pend`): with the store `st` of an unrelated assignment pending
+over it (`Red.defer`, `Red.pendLift`), `v += 3` makes its read and its
+write without the store being made first, as C17 allows the store after
+both (6.5.16p3). -/
+theorem vol_add_under_pend (E : EnvSpec) (log : List Event) (a : Act) (k : Cont) (st : PendStore) :
+    ∃ m', Step L E log (.expr (.pend st (vadd 3)) .discard k a [] (mem 8 seven)) none
+      (.emit [rdEv, .vol true 20 (.mk 32 10)] (.expr (.pend st (.val (.int 10) [rd, wr])) .discard k a [] m')) := by
+  obtain ⟨m', hv, -⟩ := vol_add_events
+  exact ⟨m', .volRMW (noConflict_le1 _ (by simp [RExpr.touched]; decide)) (.pend .here) hv
+    (noConflict_le1 _ (by simp [RExpr.touched, rmwAfterRead])) nofun⟩
 
 /-! ### `v++` and `--v` -/
 
@@ -453,7 +468,11 @@ theorem vol_add_overflow_steps (E : EnvSpec) (log : List Event) (a : Act) (k : C
   | exprStep _ hp hr =>
     obtain ⟨_, hp⟩ := hp.plug
     rcases plug_vadd hp with rfl | ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩ <;> cases hr
-    all_goals exact absurd ‹(lv vintTy).ty.quals.volatile = false› (by decide)
+    all_goals first
+      | exact absurd ‹(lv vintTy).ty.quals.volatile = false› (by decide)
+      | exact absurd (List.mem_of_getElem? ‹_ = some (RExpr.pend _ _)›) (by simp)
+      | (simp_all [RExpr.done]; done)
+      | (cases ‹Red _ (.op _ _ _) _ (.val _ _) _› <;> exact absurd ‹(lv vintTy).ty.quals.volatile = false› (by decide))
   | exprUB hp hin =>
     rcases plug_vadd hp with rfl | ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩
     · exact absurd hin.2.1 (by decide)
@@ -468,6 +487,10 @@ theorem vol_add_overflow_steps (E : EnvSpec) (log : List Event) (a : Act) (k : C
     | bitField _ hb _ => rcases plug_vadd hp with rfl | ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩ <;> cases hb
     | bitFieldAt => rcases plug_vadd hp with h | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h
     | bfFcompoundBack => rcases plug_vadd hp with h | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h
+    | held => rcases plug_vadd hp with h | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h
+    | earlyRead hl hv =>
+      rcases plug_vadd hp with h | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h
+      all_goals first | exact absurd hv (by decide) | simp_all [compoundLhs, RExpr.done]
     | enumFlt => rcases plug_vadd hp with h | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h
     | placed _ hin _ =>
       rcases plug_vadd hp with rfl | ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩

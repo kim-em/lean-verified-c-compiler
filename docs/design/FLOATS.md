@@ -1001,12 +1001,9 @@ code (`CondRAt.flt`; `ready_ftruth`): `!e` and `(_Bool)e` take their
 steps at either flag (`head_logNot`, `head_toBool`), `&&`, `||` and
 `?:` their branch on the condition (`cond_headsAt`), and the second
 operand of `&&` and `||` its `ftruth` (`TruthRAt.flt`, `head_logRight`).
-The copy of a `?:`'s chosen value into its result
-(`head_condValRight`) is still at `false`. A `void` expression has no lowered
+A `void` expression has no lowered
 result at either flag (`lowR_void`, for the chosen operand of a `void`
-`?:`). The other heads, and `OwnAt.headOf`, are still at `false`; the
-combined floating redexes and the assembly are the rest of floats PR
-3b-2.
+`?:`). The remaining heads went to the flag in floats PR 3b-2g (below).
 
 **Status (floats PR 3b-2f, the floating combined redexes).** A
 floating compound assignment (`Red.fcompound`) and a floating `++`/`--`
@@ -1036,6 +1033,32 @@ so are their steps (`MidHAt.step`) and the combined heads' loads
 (`MidEnter`, `MidStep`) and the expression match they serve (`MidM`,
 `exprMatch`) are still at `false`; they are the assembly, the rest of
 floats PR 3b-2.
+
+**Status (floats PR 3b-2g, the heads at the flag).** Every head's own
+steps hold at either flag (`HeadOKAt`): the integer heads of
+`Proof/Lower/ExprOwn.lean` (a value's `set`, the load, the integer and
+pointer conversions, `-`/`~`, the bit builtins, arithmetic, comparisons,
+pointer difference, assignment, the call), the `ptrAdd` of pointer
+arithmetic and the copy of a `?:`'s chosen value (`head_ptrAddLast`,
+`head_condValRight`), and the head parts of `StepParts` (`cond`,
+`ptrConv`, `ovf`, `copy`, each `∀ fl, HeadStepsAt fl …`; the stuck parts
+need no flag). `own_headOK` takes `OwnAt` at either flag and gives
+`HeadOKAt` for every head but two kinds: a combined redex
+(`CombinedHead`, the floating ones included), whose load enters the
+mid-stage (`own_enter`, `MidHAt`), and the `trap` of `__builtin_trap()`,
+which the expression step handles apart. The floating heads are
+`Proof/Lower/ExprFlt.lean`'s, and `OwnAt.headOf` covers `OwnAt.fltConv`. A load or an assignment of a
+floating object takes its access from the object's floating type
+(`flt_access`). At the flag an integer head can meet the floating typing
+(`Typed.nodeF`, `tr_nodeFl`): an integer conversion or comparison of a
+floating operand whose lowered operands are integers. There C goes
+wrong, since C converts or compares a floating operand only when its
+value is a floating one, and the operands' values have their lowered
+integer types (`conv_flt_wrongs`, `cmp_nonInt_wrongs`). Pointer
+conversions have no floating typing (`Slice.fltConvOk`). The statement
+relations and the expression match at the flag (`LowS`, `LowK`, `FullR`,
+`FullM`, `MidM`, `exprMatch`) and the seams (`MidEnter`, `MidStep`) are
+the rest of floats PR 3b-2.
 
 The progress invariant these take, `Progress.GE`/`GR`, does not yet
 admit the floats slice: it has no floating constant, and `NodeOK` no

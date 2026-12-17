@@ -325,8 +325,8 @@ theorem link_refusals : True := by
   run_tac expectEq ((linkRef ["-fvcc-require-image-check", "a.c"]).isSome,
     (linkRef ["-fvcc-require-image-check", "-nostdlib", "a.c"]).isSome) (false, false)
   run_tac expectEq (["-pie", "-static", "-Wl,-z,lazy"].map (fun a =>
-    (linkRef ["-fvcc-require-image-check", a, "a.c"]).isSome)) [true, true, true]
-  run_tac expectEq (uncheckedCases.map (fun a => unchecked (a ++ ["a.c"]))) [true, true, true, true, false, true, false, false, false]
+    (linkRef ["-fvcc-require-image-check", a, "a.c"]).isSome)) [false, true, true]
+  run_tac expectEq (uncheckedCases.map (fun a => unchecked (a ++ ["a.c"]))) [false, true, true, true, false, true, false, false, false]
   run_tac expectEq ((linkRef ["-nostdlib", "-pie", "a.c"]).isSome, (linkRef ["a.c"]).isSome,
     (linkRef ["a.o"]).isSome) (true, false, false)
   trivial
@@ -358,17 +358,19 @@ theorem object_only_links : True := by
   trivial
 
 /-- The effective link options decide (`uncheckedReason`, PR 21's fourth
-review): the last of `-pie` and `-no-pie` wins, and the last of the
-linker's `-z lazy` and `-z now`; `-static` holds wherever it is. A
+review): the last of the linker's `-z lazy` and `-z now` wins, and
+`-static` holds wherever it is; a PIE and a non-PIE (the last of `-pie`
+and `-no-pie`) are both checked (milestone 6), but `-pie` stays refused
+for a freestanding link. A
 partial link (`-r`) is neither refused nor checked (`isPartialLink`). -/
 def effectiveCases : List (List String) :=
   [["-pie", "-no-pie"], ["-no-pie", "-pie"], ["-Wl,-z,lazy,-z,now"], ["-Wl,-z,now", "-Wl,-z,lazy"],
    ["-Wl,-z,lazy", "-Xlinker", "-z", "-Xlinker", "now"], ["-static", "-no-pie"], ["-no-pie", "-static"]]
 
 theorem effective_link_options : True := by
-  run_tac expectEq (effectiveCases.map (fun a => unchecked (a ++ ["a.c"]))) [false, true, false, true, false, true, true]
+  run_tac expectEq (effectiveCases.map (fun a => unchecked (a ++ ["a.c"]))) [false, false, false, true, false, true, true]
   run_tac expectEq (["-pie", "-no-pie"].map (fun a =>
-    (linkRef ["-fvcc-require-image-check", "-pie", a, "a.c"]).isSome)) [true, false]
+    (linkRef ["-fvcc-require-image-check", "-pie", a, "a.c"]).isSome)) [false, false]
   run_tac expectEq ((linkRef ["-nostdlib", "-pie", "-no-pie", "a.c"]).isSome,
     (linkRef ["-nostdlib", "-no-pie", "-pie", "a.c"]).isSome) (false, true)
   run_tac expectEq ((linkRef ["-fvcc-require-image-check", "-r", "-pie", "a.c"]).isSome,
@@ -407,17 +409,20 @@ theorem freestanding_main : True := by
   run_tac expectEq mainProblems (some [false, false, true, true, true])
   trivial
 
-/-- The link of C compiled here with the host C library (`hostLink`): a
-non-PIE executable with eager binding and its relocations kept, the
-driver's arguments before the user's so that the user's (`-pie`,
-`-Wl,-z,lazy`) win. -/
+/-- The link of C compiled here with the host C library (`hostLink`):
+eager binding and the relocations kept, the driver's arguments before
+the user's so that the user's (`-Wl,-z,lazy`) win; no `-pie` or
+`-no-pie`, so gcc's own default, or the user's, is the kind (#187's
+sixth review). -/
 def hostItems (args : List String) : Array String :=
   match parse args with
   | .ok o => (hostLink o).items.filterMap fun | .arg a => some a | _ => none
   | .error _ => #["parse"]
 
 theorem host_link_args : True := by
-  run_tac expectEq (hostItems ["a.c", "-pie"]) #["-no-pie", "-Wl,-z,now", "-Wl,--emit-relocs", "-pie"]
+  run_tac expectEq (hostItems ["a.c", "-no-pie"]) #["-Wl,-z,now", "-Wl,--emit-relocs", "-no-pie"]
+  run_tac expectEq (hostItems ["a.c"]) #["-Wl,-z,now", "-Wl,--emit-relocs"]
+  run_tac expectEq (hostItems ["a.c", "-pie"]) #["-Wl,-z,now", "-Wl,--emit-relocs", "-pie"]
   trivial
 
 /-! The intake's one decision (`Compile.sourceCheck`, which both the
@@ -469,7 +474,7 @@ def frontendArgCases : List Bool :=
 
 def replayedMacros : Option Nat :=
   match parse ["-DVAL=2"] with
-  | .ok o => (frontendOptions o).toOption.map (·.macros.size - frontendMacros.size)
+  | .ok o => (frontendOptions o).toOption.map (·.macros.size - frontendMacros.size - (pieMacros 2).size)
   | .error _ => none
 
 theorem check_image_frontend_args : True := by
@@ -1050,15 +1055,16 @@ before every `-D` and `-U` of the command line, as GCC's specs put it,
 whatever its position; an operand `-pthread` (`-include -pthread`, a file)
 is not the option. (The driver's own `frontendMacros` are left out.) -/
 def feMacros (args : List String) : Option (Array CFrontend.MacroOption) :=
-  (ok args).bind fun o => (frontendOptions o).toOption.map (·.macros.filter (!frontendMacros.contains ·))
+  (ok args).bind fun o => (frontendOptions o).toOption.map
+    (·.macros.filter fun m => !frontendMacros.contains m && !(pieMacros 2).contains m)
 
 /-- The frontend is told `__STDC_NO_COMPLEX__` and `__STDC_NO_THREADS__`
 (`frontendMacros`) before the user's macros, and a user's `-D` or `-U`
 of a profile macro (`profileMacroNames`), joined or separate, is refused
 (Codex review of PR 147, round 2: the host's `stdc-predef.h` would
 derive `__STDC_IEC_559__` from an overridden `__GCC_IEC_559`). -/
-def allMacros (args : List String) : Option (Array CFrontend.MacroOption) :=
-  (ok args).bind fun o => (frontendOptions o).toOption.map (·.macros)
+def allMacros (args : List String) (hostPie : Bool := true) : Option (Array CFrontend.MacroOption) :=
+  (ok args).bind fun o => (frontendOptions { o with hostPieLevel := if hostPie then 2 else 0 }).toOption.map (·.macros)
 
 def macroRefused (args : List String) : Option Bool :=
   (ok args).map fun o => (frontendOptions o).toOption.isNone
@@ -1068,10 +1074,163 @@ def refusedCases : List String :=
 
 theorem profile_macros : True := by
   run_tac expectEq frontendMacros #[.define "__STDC_NO_COMPLEX__=1", .define "__STDC_NO_THREADS__=1"]
-  run_tac expectEq (allMacros ["-DA", "x.c"]) (some (frontendMacros.push (.define "A")))
+  run_tac expectEq (allMacros ["-DA", "x.c"]) (some ((frontendMacros ++ pieMacros 2).push (.define "A")))
   run_tac expectEq (refusedCases.map fun a => macroRefused [a, "x.c"]) (refusedCases.map fun _ => some true)
   run_tac expectEq (macroRefused ["-D", "__STDC_NO_VLA__=0", "x.c"]) (some true)
   run_tac expectEq (macroRefused ["-D__GCC_IEC_5590", "x.c"]) (some false)
+  trivial
+
+/-- The code model's macros (`pieMacros`), as GCC's: `__pic__`, `__PIC__`,
+`__pie__` and `__PIE__` are 2 under `-fPIE`, 1 under `-fpie`, and
+undefined under `-fno-pie` or `-fno-pic`; the last flag wins. With none
+of these they are the host gcc's default (`Options.hostPieLevel`): 2 if it
+makes PIEs by default, else undefined. -/
+theorem pie_macros : True := by
+  run_tac expectEq (pieMacros 2) #[.define "__pic__=2", .define "__PIC__=2", .define "__pie__=2", .define "__PIE__=2"]
+  run_tac (expectEq ([["x.c"], ["-fPIE", "x.c"], ["-fpie", "x.c"], ["-fno-pie", "x.c"], ["-fno-pic", "x.c"],
+      ["-fno-pie", "-fpie", "x.c"]].map fun a => (allMacros a).map fun ms => ms.filter fun m => !frontendMacros.contains m)
+    [some (pieMacros 2), some (pieMacros 2), some (pieMacros 1), some #[], some #[], some (pieMacros 1)])
+  run_tac (expectEq ([["x.c"], ["-fPIE", "x.c"], ["-fpie", "x.c"], ["-fno-pie", "x.c"]].map fun a =>
+      (allMacros a false).map fun ms => ms.filter fun m => !frontendMacros.contains m)
+    [some #[], some (pieMacros 2), some (pieMacros 1), some #[]])
+  trivial
+
+/-- Macro names as gcc reads them: after white space and comments, a
+whole C17 identifier, universal character names and UTF-8 included
+(#187's twelfth and thirteenth reviews). -/
+theorem macro_names : True := by
+  run_tac expectEq (macroOperandName "LOCAL\\u00E9") "LOCAL\\u00E9"
+  run_tac expectEq (macroOperandName "LOCAL\\U000000E9=1") "LOCAL\\U000000E9"
+  run_tac expectEq (macroOperandName "LOCALé(x)") "LOCALé"
+  -- An incomplete UCN is none: the name ends before it (#187's
+  -- sixteenth review).
+  run_tac expectEq (macroOperandName "LOCAL\\u00") "LOCAL"
+  run_tac expectEq (macroOperandName "__PIE__\\U0000=1") "__PIE__"
+  run_tac expectEq (macroOperandName "__PIE__\\u00g0") "__PIE__"
+  run_tac expectEq (macroName " /**/__STDC_NO_THREADS__") "__STDC_NO_THREADS__"
+  run_tac expectEq (macroName "1x") "1x"
+  -- Annex D bounds an identifier: U+00A0 is not in it (#187's fourteenth
+  -- review); a UCN of a character outside it ends the name too.
+  run_tac expectEq (macroOperandName "__PIE__\u00A0") "__PIE__"
+  run_tac expectEq (macroOperandName "__PIE__\\u00A0") ""
+  run_tac expectEq (macroOperandName "LOCAL\\u0024") "LOCAL\\u0024"
+  run_tac expectEq (undefOperands ["-I", "-Ux", "-UY", "-U", "Z"]) ["Y", "Z"]
+  -- Not a digit nor a mark of Annex D.2 first (#187's seventeenth review).
+  run_tac expectEq (macroOperandName "\\u0301foo") ""
+  -- An unterminated comment, outside literals and `//` comments
+  -- (#187's eighteenth review).
+  run_tac (expectEq (["__PIE__ /*", "__PIE__ /* x */", "__PIE__ \"/*\"", "__PIE__ // /*", "__PIE__ /* */ /*", "__PIE__",
+      "LOCAL\n/*", "LOCAL /*\n*/", "LOCAL\r/*", "LOCAL \"x\\\n\" /*", "LOCAL 'x\\\r' /*"].map (openComment false))
+    [true, false, false, false, true, false, false, false, false, false, false])
+  run_tac expectEq (macroOperandName "a\\u0301") "a\\u0301"
+  run_tac expectEq (macroOperandName "1x") ""
+  -- Another option's operand is not a macro option.
+  run_tac expectEq (macroArgIn? profileMacroNames ["-I", "-D __STDC_NO_THREADS__"]) none
+  run_tac (expectEq (macroArgIn? profileMacroNames ["-include", "-U__STDC_NO_THREADS__", "-D", " __STDC_NO_THREADS__"])
+    (some ("-D  __STDC_NO_THREADS__", "__STDC_NO_THREADS__")))
+  run_tac expectEq (undefName "LOCAL\\u00E9") "LOCAL\u00E9"
+  trivial
+
+/-- **The compile-default probe runs only when the frontend uses it**
+(#187's third to fifth reviews): C it compiles or checks without a
+code-model flag, not a plan, `-E` or `-M` alone, assembly or a link of
+objects. The options probe's arguments (`pieLevelArgs`, which only
+check that the bare baseline's level is unchanged; #187's twelfth
+review) are the preprocessing step's, without file-reading or forwarded
+words (a `-D` or `-U` of a PIE macro is kept; #187's eighteenth review), each option with
+its operand, and with `-std=` as the frontend's host preprocessor spells
+it (#187's sixth and seventh reviews); without the code-generation flags
+for `pieLevelOf`'s second try. -/
+theorem pie_probes : True := by
+  run_tac (expectEq ([["-c", "x.c"], ["-c", "-fpie", "x.c"], ["x.o"], ["-c", "x.S"], ["-E", "x.c"],
+      ["-fsyntax-only", "-fpie", "x.c"], ["-fsyntax-only", "x.c"], ["-###", "-S", "x.c"], ["-M", "x.c"]].map fun a =>
+      (ok a).map (·.needsPieLevel))
+    [some true, some false, some false, some false, some false, some false, some true, some false, some false])
+  run_tac (expectEq ((ok ["-c", "-pthread", "-DA=1", "-U", "B", "-Ui", "-include", "h.h", "-Wp,-MD,x.d", "-Iinc",
+      "-D__PIE__=2", "-U", "__pic__", "-D__PIC__(x)=1", "-I", "-Dinc", "-mno-ibt", "-std=c23", "x.c"]).map pieLevelArgs)
+    (some (#["-march=x86-64", "-mtune=generic"] ++ profileCppArgs ++ #["-mno-ibt", "-pthread", "-DA=1", "-U", "B", "-Ui", "-include", "/dev/null",
+      "-Iinc", "-D__PIE__=2", "-U", "__pic__", "-D__PIC__(x)=1", "-I", "-Dinc", "-o", "-", "-std=c2x"])))
+  run_tac (expectEq ((ok ["-c", "-D", " __PIE__ =1", "-D__pic__\t=2", "-U\t__PIC__", "-D", "__PIE__X", "-imacros", "m.h",
+      "x.c"]).map pieLevelArgs)
+    (some (#["-march=x86-64", "-mtune=generic"] ++ profileCppArgs ++ #["-D", " __PIE__ =1", "-D__pic__\t=2", "-U\t__PIC__",
+      "-D", "__PIE__X", "-imacros", "/dev/null", "-o", "-"])))
+  run_tac (expectEq ((ok ["-c", "-D", "/**/__PIE__=1", "-D\x0c__pic__", "-D/* a */ /**/\x0b__PIC__", "-DX=__PIC__", "-DY",
+      "x.c"]).map pieLevelArgs)
+    (some (#["-march=x86-64", "-mtune=generic"] ++ profileCppArgs ++ #["-D", "/**/__PIE__=1", "-D\x0c__pic__",
+      "-D/* a */ /**/\x0b__PIC__", "-DX=__PIC__", "-DY", "-o", "-"])))
+  run_tac (expectEq ((ok ["-c", "-mno-ibt", "-DA", "x.c"]).map (pieLevelArgs · false))
+    (some (#["-march=x86-64", "-mtune=generic"] ++ profileCppArgs ++ #["-DA", "-o", "-"])))
+  run_tac expectEq ((ok ["-c", "-std=gnu17", "x.c"]).map pieLevelArgs) (some (#["-march=x86-64", "-mtune=generic"] ++ profileCppArgs ++ #["-o", "-", "-std=gnu17"]))
+  -- The dependency options, but `-MG`, with a last `-MF /dev/null`
+  -- (#187's eleventh review).
+  run_tac (expectEq ((ok ["-c", "-MD", "-MF", "x.d", "-MG", "-MT", "-MG", "x.c"]).map pieLevelArgs)
+    (some (#["-march=x86-64", "-mtune=generic"] ++ profileCppArgs ++ #["-MD", "-MF", "x.d", "-MT", "-MG", "-MF", "/dev/null", "-o", "-"])))
+  -- As the alias scan: its `-M`, not the user's dependency options
+  -- (#187's thirteenth review).
+  run_tac (expectEq ((ok ["-c", "-MD", "-MF", "x.d", "x.c"]).map (pieLevelArgs · true true))
+    (some (#["-march=x86-64", "-mtune=generic"] ++ profileCppArgs ++ #["-w", "-M", "-MF", "/dev/null", "-MT", "lean-cc-reads"])))
+  -- The driver's own target, and no dependency option out of a
+  -- dependency mode (#187's fifteenth review).
+  run_tac (expectEq ((ok ["-c", "-MD", "x.c"]).map pieLevelArgs)
+    (some (#["-march=x86-64", "-mtune=generic"] ++ profileCppArgs ++ #["-MD", "-MF", "/dev/null", "-MQ", "lean-cc-probe", "-o", "-"])))
+  run_tac (expectEq ((ok ["-c", "-MP", "x.c"]).map pieLevelArgs)
+    (some (#["-march=x86-64", "-mtune=generic"] ++ profileCppArgs ++ #["-o", "-"])))
+  -- The step's output options, not the scan's (#187's sixteenth review).
+  run_tac (expectEq ((ok ["-c", "-H", "x.c"]).map pieLevelArgs)
+    (some (#["-march=x86-64", "-mtune=generic"] ++ profileCppArgs ++ #["-H", "-o", "-"])))
+  run_tac (expectEq ((ok ["-c", "-H", "-MD", "x.c"]).map pieLevelArgs)
+    (some (#["-march=x86-64", "-mtune=generic"] ++ profileCppArgs ++ #["-H", "-MD", "-MF", "/dev/null", "-MQ", "lean-cc-probe", "-o", "-"])))
+  run_tac (expectEq ((ok ["-c", "-H", "-MD", "x.c"]).map (pieLevelArgs · true true))
+    (some (#["-march=x86-64", "-mtune=generic"] ++ profileCppArgs ++ #["-w", "-M", "-MF", "/dev/null", "-MT", "lean-cc-reads"])))
+  -- The reference run: the frontend's PIE macros, the level and then
+  -- the user's `-D` and `-U` of them, in order, all to the preprocessor
+  -- (#187's eighteenth to twentieth reviews).
+  run_tac (expectEq (pieUserArgs ["-D__PIE__=7", "-U", "__pic__", "-I", "-D__PIC__", "-DA", "-D", " __PIC__ =1"])
+    ["-D__PIE__=7", "-U__pic__", "-D __PIC__ =1"])
+  run_tac (expectEq ((ok ["-c", "-U__PIE__", "-D__PIE__(x)=x", "-std=c17", "x.c"]).map (pieRefArgs · 2))
+    (some (#["-undef", "-D__pie__=2", "-D__PIE__=2", "-D__pic__=2", "-D__PIC__=2", "-U__PIE__", "-D__PIE__(x)=x"].flatMap
+      (#["-Xpreprocessor", ·]) ++ #["-Xpreprocessor", "-std=c17"])))
+  run_tac (expectEq ((ok ["-c", "x.c"]).map (pieRefArgs · 0)) (some #["-Xpreprocessor", "-undef"]))
+  -- The first rule of a dependency file, not `-MP`'s phony ones, and a
+  -- dump's definitions one line each (#187's twenty-second review).
+  run_tac (expectEq (firstRule "x: /dev/null \\\n /i/stdc-predef.h\n\n/i/stdc-predef.h:\n")
+    "x: /dev/null \\\n /i/stdc-predef.h")
+  run_tac (expectEq (["A", "B", "C"].map (dumpVal ["#define AB 0", "#define A 1/* x", " z */ + 2", "", "#define B(x) x", ""]))
+    [some " 1/* x\n z */ + 2", some "(x) x", none])
+  -- A rule's prerequisites after its first unescaped colon, and C23's
+  -- digit separator no character literal (#187's twenty-third review).
+  run_tac (expectEq (["foo\\: bar: /dev/null b.h", "$(R:a=b)/m.o x: \\\n /dev/null a.h", "x: a.c",
+      "build\\: /dev/null.stamp: /dev/null a.h", "x\\: /dev/null y: /dev/null",
+      "$(if yes,app.o,: /dev/null fallback): /dev/null a.h"].map probePrereqs)
+    [some " /dev/null b.h", some " \\\n /dev/null a.h", none, some " /dev/null a.h", some " /dev/null", some " /dev/null a.h"])
+  -- A `.` begins a number after an identifier too; a C23 `-U` line's
+  -- separators; Annex D.2 at an identifier's start; Make's delimiters
+  -- matched (#187's twenty-seventh review).
+  run_tac expectEq ([openComment true "LOCAL 1'000 /*", openComment false "LOCAL 1'000 /*"]) [true, false]
+  run_tac (expectEq (["LOCAL \\u0301", "LOCAL a\\u0301", "LOCAL 1\\u0301", "LOCAL\\u0301"].map (badUcn false))
+    [true, false, false, false])
+  run_tac expectEq (probePrereqs "$(if yes,app.o,}: /dev/null fallback): /dev/null a.h") (some " /dev/null a.h")
+  -- A one-character Make reference, an exponent's sign in a number, and
+  -- UTF-8 at an identifier's start (#187's twenty-eighth review).
+  run_tac expectEq (probePrereqs "app.o$: /dev/null other.o: /dev/null a.h") (some " /dev/null a.h")
+  run_tac (expectEq (["LOCAL 1e+\\u0301", "LOCAL \u0301", "LOCAL a\u0301", "LOCAL 1p-\u0301"].map (badUcn false))
+    [false, true, false, false])
+  run_tac (expectEq (["FLAG \\u0041", "FLAG \\u0024", "LOCAL\\u00E9", "FLAG \"\\u0041\"", "FLAG /* \\u0041 */",
+      "FLAG \\uD800", "FLAG \\u00", "LOCAL\\u00\\u0041", "LOCAL \"x\n\" \\u0041", "LOCAL \\u00A0", "LOCAL \\u00E9x"].map (badUcn false))
+    [true, false, false, false, false, true, false, true, false, true, false])
+  -- `\$(` opens a Make reference; the nondigit after a C23 separator
+  -- is no exponent; a trailing UTF-8 character outside Annex D is a
+  -- token of its own; the reference run gets the step probe's `-CC`
+  -- (#187's twenty-ninth review).
+  run_tac expectEq (probePrereqs "\\$(if yes,app.o,: /dev/null fallback): /dev/null a.h") (some " /dev/null a.h")
+  run_tac (expectEq ([openComment true "LOCAL 1'e+'a*/' /* x", openComment true "LOCAL 1'ee+'a*/' /* x",
+      openComment false "LOCAL 1'e+'a*/' /* x"]) [true, false, false])
+  run_tac (expectEq (["LOCAL \u00A0", "LOCAL\u00A0", "LOCAL \u0301"].map (badUcn false)) [false, false, true])
+  run_tac (expectEq ((ok ["-E", "-CC", "x.c"]).map fun o => (pieRefArgs o 0, pieRefArgs o 0 true))
+    (some (#["-Xpreprocessor", "-undef", "-Xpreprocessor", "-CC"], #["-Xpreprocessor", "-undef"])))
+  -- The scan's `-MG` (#187's seventeenth review).
+  run_tac (expectEq ((ok ["-c", "-MD", "-MG", "x.c"]).map (pieLevelArgs · true true))
+    (some (#["-march=x86-64", "-mtune=generic"] ++ profileCppArgs ++ #["-w", "-M", "-MG", "-MF", "/dev/null", "-MT", "lean-cc-reads"])))
   trivial
 
 theorem pthread_reentrant : True := by
@@ -1365,13 +1524,13 @@ theorem bool_init_linear : True := by
 /-! PR 21's eleventh review (issue #40). -/
 
 /-- Only a link the check reads is staged (`stagedLink`): a link of C with
-the C library or freestanding; not one the user puts outside the check's
-scope (`-pie`, `-static`, `-z lazy`), and no `-c`, `-r` or link without C
-here. -/
+the C library (a PIE or not, as the host gcc's default is or `-pie`/`-no-pie` say) or freestanding; not one
+the user puts outside the check's scope (`-static`, `-z lazy`), and no
+`-c`, `-r` or link without C here. -/
 theorem staged_only_checked : True := by
   run_tac (expectEq ([["a.c"], ["-nostdlib", "a.c"], ["-pie", "-no-pie", "a.c"], ["-pie", "a.c"], ["-static", "a.c"],
       ["-Wl,-z,lazy", "a.c"], ["-c", "a.c"], ["-r", "a.c"], ["a.o"]].map fun a => (ok a).map stagedLink)
-    [some true, some true, some true, some false, some false, some false, some false, some false, some false])
+    [some true, some true, some true, some true, some false, some false, some false, some false, some false])
   trivial
 
 /-- The replay's foreign functions (`CheckImage.replayForeign`): the
@@ -2368,7 +2527,7 @@ and a record names the working directory only when one of its paths is
 relative (`CUnit.relativeIn`). -/
 def sampleRecord : UnitRecord.Record :=
   { path := "src/a.c", canonical := "/w/src/a.c", cwd := "/w", tag := "a_0123", hash := "00ff00ff00ff00ff",
-    std := "c99", noWarnings := true, cppArgs := ["-I", "inc", "-DX=1 2", ""] }
+    std := "c99", noWarnings := true, pie := 1, cppArgs := ["-I", "inc", "-DX=1 2", ""] }
 
 def linkRefWith (args : List String) (records : Bool) : Option Bool :=
   (ok args).map fun o => (linkRefusal o records).isSome
@@ -2382,6 +2541,16 @@ theorem unit_records : True := by
   run_tac expectEq (UnitRecord.decode { sampleRecord with cppArgs := ["x"] }.encode).toOption.isSome true
   run_tac expectEq ((UnitRecord.decode (sampleRecord.encode ++ "extra\x00")).toOption.isNone) true
   run_tac expectEq ((UnitRecord.decode { sampleRecord with tag := "" }.encode).toOption.isNone) true
+  -- The PIE level the compile predefined (#187's first review): 0, 1 or
+  -- 2, read back, and nothing else.
+  run_tac expectEq ((UnitRecord.decode { sampleRecord with pie := 2 }.encode).toOption.map (·.pie)) (some 2)
+  run_tac expectEq ((UnitRecord.decode { sampleRecord with pie := 3 }.encode).toOption.isNone) true
+  -- A record of an older format is named as one, however short (#187's
+  -- second review).
+  run_tac (expectEq (match UnitRecord.decode "vcc-unit-2\x00a.c\x00" with | .error e => e | .ok _ => "")
+    "a unit record of format 'vcc-unit-2', not this lean-cc's 'vcc-unit-3' (rebuild the objects and archives an older lean-cc compiled)")
+  run_tac expectEq ((CUnit.replayOptions { sampleRecord with cppArgs := [] }).toOption.map (·.macros == frontendMacros ++ pieMacros 1)) (some true)
+  run_tac expectEq ((CUnit.replayOptions { sampleRecord with cppArgs := [], pie := 0 }).toOption.map (·.macros == frontendMacros ++ pieMacros 0)) (some true)
   run_tac expectEq ((UnitRecord.decode "").toOption.isNone) true
   run_tac (expectEq (UnitRecord.notesOfAsm ("\t.text\nf:\n\tret\n" ++ UnitRecord.noteAsm sampleRecord.encode))
     [sampleRecord.encode])

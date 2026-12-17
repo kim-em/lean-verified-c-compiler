@@ -247,8 +247,11 @@ theorem compound_load {ρ' : Cfg.Temps} (hT : L.target = T) (hty : CompTy T k l 
       · subst hT
         refine ⟨hv, by rw [hacc]; rfl, .inl ⟨?_, ⟨_, hty.hl⟩, ⟨_, hty.hct⟩⟩⟩
         rw [kindR_arith hty.kind]; rfl
-      · rintro ⟨r', m', hr⟩
+      · refine Red.noStep_of_imm (by simp [C.RExpr.done]) (by simp) fun r' m' hr hnp => ?_
         cases hr with
+        | defer => exact hnp _ _ rfl
+        | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+        | compoundRead _ _ _ hd => simp [C.RExpr.done] at hd
         | compound _ hacc' hnc' hl' =>
           subst hT
           rw [hacc] at hacc'; cases hacc'

@@ -44,10 +44,10 @@ section
 variable {gs : List Cfg.Unit} {opt : List Rules.Rule} {FL : FlatLayout}
 
 /-- Every boundary has its `ItemOK`. -/
-theorem itemOK (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF gs) {a : Act} {code : List Mx.Instr}
+theorem itemOK (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF gs) {k : Nat} {a : Act} {code : List Mx.Instr}
     {term : Mx.Term} {stk : List Mx.Frame} {m : FMem} {fa : Cfg.FAct} {fterm : Cfg.Term} {fstk : List Cfg.FFrame} :
-    ∀ {body : List Cfg.Inst}, Bnd gs opt FL a code term stk m fa body fterm fstk →
-      ItemOK gs opt FL a code term stk m fa body fterm fstk
+    ∀ {body : List Cfg.Inst}, Bnd gs opt FL k a code term stk m fa body fterm fstk →
+      ItemOK gs opt FL k a code term stk m fa body fterm fstk
   | [], hB => by
     cases fterm with
     | jump e => exact item_jump hgs hB
@@ -63,11 +63,11 @@ theorem itemOK (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF gs) 
     · exact item_instr hgs hB fun dst f sig args h => hc ⟨dst, f, sig, args, h⟩
 
 /-- The steps of `Mx` at `R.run`. -/
-theorem run_cases (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF gs) {a : Act} {code : List Mx.Instr}
+theorem run_cases (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF gs) {k : Nat} {a : Act} {code : List Mx.Instr}
     {term : Mx.Term} {stk : List Mx.Frame} {m : FMem} {fa : Cfg.FAct} {body : List Cfg.Inst} {fterm : Cfg.Term}
     {fstk : List Cfg.FFrame} {done rest : List Mx.Instr} {ρ : Regs} {m' : FMem}
-    (hB : Bnd gs opt FL a code term stk m fa body fterm fstk) (hcode : code = done ++ rest)
-    (hpre : done <+: stut opt body fterm) (hex : execs (gs.map (selectWith opt)) FL (rsv a stk) a m done = .ok (ρ, m')) :
+    (hB : Bnd gs opt FL k a code term stk m fa body fterm fstk) (hcode : code = done ++ rest)
+    (hpre : done <+: stut opt k body fterm) (hex : execs (gs.map (selectWith opt)) FL (rsv a stk) a m done = .ok (ρ, m')) :
     SilentBad (Cfg.flatLTS gs FL) (.run fa body fterm fstk m) ∨
       ((∃ l t', Step (gs.map (selectWith opt)) FL (.run { a with regs := ρ } rest term stk m') l t') ∧
         ∀ l t', Step (gs.map (selectWith opt)) FL (.run { a with regs := ρ } rest term stk m') l t' →
@@ -95,22 +95,23 @@ theorem run_cases (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF g
     simp
 
 /-- The steps of `Mx` in the selected entry block. -/
-theorem entry_cases {a : Act} {rest : List Mx.Instr} {stk : List Mx.Frame} {m : FMem} {ρ' : Regs} {m' : FMem}
+theorem entry_cases {k : Nat} {a : Act} {rest : List Mx.Instr} {stk : List Mx.Frame} {m : FMem} {ρ' : Regs} {m' : FMem}
     {fa : Cfg.FAct} {blk : Cfg.Block} {fstk : List Cfg.FFrame}
     (hex : execs (gs.map (selectWith opt)) FL (rsv a stk) a m rest = .ok (ρ', m')) (hfn : a.fn = selFunc opt fa.fn)
     (hblk : fa.fn.block fa.fn.entry = some blk) (hpar : blk.params = [])
-    (hB : Bnd gs opt FL { a with regs := ρ' } (selBlock opt blk).body (selBlock opt blk).term stk m' fa blk.body blk.term fstk) :
+    (hsb : (selFunc opt fa.fn).block fa.fn.entry = some (selBlock opt blk k).1)
+    (hB : Bnd gs opt FL k { a with regs := ρ' } (selBlock opt blk k).1.body (selBlock opt blk k).1.term stk m' fa blk.body
+      blk.term fstk) :
     (∃ l t', Step (gs.map (selectWith opt)) FL (.run a rest (.jmp ⟨fa.fn.entry, []⟩) stk m) l t') ∧
       ∀ l t', Step (gs.map (selectWith opt)) FL (.run a rest (.jmp ⟨fa.fn.entry, []⟩) stk m) l t' →
         ∃ i' s', RS gs opt FL i' t' s' ∧ (Plus (Cfg.flatLTS gs FL) (.run fa blk.body blk.term fstk m') l.toList s' ∨
           (Star (Cfg.flatLTS gs FL) (.run fa blk.body blk.term fstk m') l.toList s' ∧
-            i' < rest.length + 1 + (selBlock opt blk).body.length)) := by
+            i' < rest.length + 1 + (selBlock opt blk k).1.body.length)) := by
   cases rest with
   | nil =>
     obtain ⟨rfl, rfl⟩ := execs_nil_inv hex
-    have htk : takeEdge a ⟨fa.fn.entry, []⟩ = some (a.regs, selBlock opt blk) := by
-      have hb : a.fn.block fa.fn.entry = some (selBlock opt blk) := by
-        rw [hfn]; exact selFunc_block_of_lookup (by rw [lookup_eq_block]; exact hblk)
+    have htk : takeEdge a ⟨fa.fn.entry, []⟩ = some (a.regs, (selBlock opt blk k).1) := by
+      have hb : a.fn.block fa.fn.entry = some (selBlock opt blk k).1 := by rw [hfn]; exact hsb
       simp [takeEdge, hb, selBlock, hpar, assignParams]
     refine ⟨⟨_, _, Step.jmp htk⟩, fun l t' hs => ?_⟩
     cases hs with
@@ -121,7 +122,7 @@ theorem entry_cases {a : Act} {rest : List Mx.Instr} {stk : List Mx.Frame} {m : 
     obtain ⟨ρ₁, m₁, h1, h2⟩ := execs_cons_inv hex
     refine ⟨⟨_, _, Step.exec h1⟩, fun l t' hs => ?_⟩
     obtain ⟨rfl, rfl⟩ := step_exec_det h1 hs
-    exact ⟨_, _, (R.entry (a := { a with regs := ρ₁ }) h2 hfn hblk hpar hB).rs, .inr ⟨Star.refl _, by simp⟩⟩
+    exact ⟨_, _, (R.entry (a := { a with regs := ρ₁ }) h2 hfn hblk hpar hsb hB).rs, .inr ⟨Star.refl _, by simp⟩⟩
 
 /-! ### The environment -/
 
@@ -248,7 +249,7 @@ theorem wait_step (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF g
     cases hs with
     | cons hfr hrest hout =>
       cases hfr with
-      | @pending _ fa dst fret f rest fterm hA hbody hdst hdf =>
+      | @pending kk _ fa dst fret f rest fterm hA hbody hdst hdf =>
         rcases resp_widen (.cons (.pending hA hbody hdst hdf) hrest hout) hresp with hr | hr
         · cases hres : Cfg.ofAbiRet fret v with
           | none =>
@@ -256,7 +257,7 @@ theorem wait_step (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF g
               (Cfg.FStep.envWrong ⟨_, _, _, _, _, _, _, rfl, .inr ⟨_, hr, hres⟩⟩)⟩
           | some res =>
             obtain ⟨temps, hset, hreg⟩ := ext_set (env := fa.temps) (ρ0 := a.regs) (S := funcTemps fa.fn) hdst hdf hres
-            refine ⟨_, _, R.rs <| R.bnd (a := { a with regs := ρ, heap := heapAfter h ops }) ?_,
+            refine ⟨_, _, R.rs <| R.bnd (k := kk) (a := { a with regs := ρ, heap := heapAfter h ops }) ?_,
               Plus.single' (l := some _) (Cfg.FStep.extRet hr hres hset)⟩
             exact { code := rfl, term := rfl, act := hA.updateH (hreg ρ hρ hA.on.regs) rfl, body := hbody,
                     srel := hrest, sinv := hi.2, ainv := hi.1, out := hout, mem := resp_mapped hmap hresp }
@@ -456,8 +457,8 @@ def bsim (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF gs) :
       rcases run_cases hgs hwf hB hc hp hex with hbad | ⟨⟨l, t', hst⟩, -⟩
       · exact .inl hbad
       · exact .inr (.inr (.inr (.inr ⟨l, t', hst⟩)))
-    | entry hex hfn hblk hpar hB =>
-      obtain ⟨⟨l, t', hst⟩, -⟩ := entry_cases hex hfn hblk hpar hB
+    | entry hex hfn hblk hpar hsb hB =>
+      obtain ⟨⟨l, t', hst⟩, -⟩ := entry_cases hex hfn hblk hpar hsb hB
       exact .inr (.inr (.inr (.inr ⟨l, t', hst⟩)))
   step := by
     rintro i t s l t' ⟨s₀, hE, hR⟩ hst
@@ -476,8 +477,8 @@ def bsim (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF gs) :
       rcases run_cases hgs hwf hB hc hp hex with hbad | ⟨-, hm⟩
       · exact .inl hbad
       · exact .inr (hm l t' hst)
-    | entry hex hfn hblk hpar hB =>
-      obtain ⟨-, hm⟩ := entry_cases hex hfn hblk hpar hB
+    | entry hex hfn hblk hpar hsb hB =>
+      obtain ⟨-, hm⟩ := entry_cases hex hfn hblk hpar hsb hB
       exact .inr (hm l t' hst)
 
 end

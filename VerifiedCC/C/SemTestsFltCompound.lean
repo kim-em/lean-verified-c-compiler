@@ -375,7 +375,11 @@ of: the `double` sum `0.0 + y`, converted back to `int`. -/
 theorem fcompound_int_parts {y : BitVec 64} {r' : RExpr} {m' : Mem}
     (h : Red ctxA (.op (caN .add .double intTy dQT) intTy [.loc (.blk 0 0) [], .val (.f64 y) []]) dObj r' m') :
     ∃ z m₃ z', FltArith .f64 .add (.f64 0) (.f64 y) z ∧ Conv T dObj .assign (.float .double) (.int .int) z m₃ z' := by
+  obtain ⟨_, _, h, hnp⟩ := VerifiedCC.C.nonPend_of_imm (by simp [RExpr.done]) (by simp) h
   cases h with
+  | defer => exact absurd rfl (hnp _ _)
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+  | compoundRead _ _ _ hd => simp [RExpr.done] at hd
   | fcompound _ hacc _ hl hc₁ hk ha hc₂ =>
     rw [show accessOf ctxA.L.target (lvx intTy).ty = some (.int 4 true, 4) from rfl] at hacc; cases hacc
     obtain ⟨rfl, rfl, rfl, rfl⟩ := load_i_det hl
@@ -447,8 +451,11 @@ its comma, but the read of `d` that `+=` makes is unsequenced with it
 theorem fcompound_read_conflict_ub (r' : RExpr) (m' : Mem) :
     ¬ Red ctxA (.op (caN .add .double dQT dQT) dQT [.loc (.blk 0 0) [], .val (.f64 one64) [⟨true, 0, 0, 8, true, false, false⟩]])
       dObj r' m' := by
-  intro h
+  refine VerifiedCC.C.noStep_of_imm (by simp [RExpr.done]) (by simp) (fun r' m' h hnp => ?_) _ _
   cases h with
+  | defer => exact hnp _ _ rfl
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+  | compoundRead _ _ _ hd => simp [RExpr.done] at hd
   | fcompound _ hacc hnc hl =>
     rw [show accessOf ctxA.L.target (lvx dQT).ty = some (.flt .f64, 8) from rfl] at hacc; cases hacc
     obtain ⟨rfl, rfl, -, -⟩ := load_d_det hl
@@ -460,8 +467,11 @@ store to `a[0]` (6.5.16p3, 6.5p2): no step. -/
 theorem fcompound_clash_ub (r' : RExpr) (m' : Mem) :
     ¬ Red ctxA (.op (caN .add .double dQT dQT) dQT [.loc (.blk 0 0) [⟨true, 0, 0, 8, false, false, false⟩], .val (.f64 one64) []])
       dObj r' m' := by
-  intro h
+  refine VerifiedCC.C.noStep_of_imm (by simp [RExpr.done]) (by simp) (fun r' m' h hnp => ?_) _ _
   cases h with
+  | defer => exact hnp _ _ rfl
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+  | compoundRead _ _ _ hd => simp [RExpr.done] at hd
   | fcompound _ hacc _ hl _ _ _ _ _ hcl =>
     rw [show accessOf ctxA.L.target (lvx dQT).ty = some (.flt .f64, 8) from rfl] at hacc; cases hacc
     obtain ⟨rfl, rfl, -, -⟩ := load_d_det hl
@@ -472,8 +482,10 @@ unsettled write of `a[0]` in the operand is unsequenced with the update
 (6.5p2, 6.5.2.4p2): no step. -/
 theorem fincDec_clash_ub (r' : RExpr) (m' : Mem) :
     ¬ Red ctxA (.op (idN false true .double dQT) dQT [.loc (.blk 0 0) [⟨true, 0, 0, 8, false, false, false⟩]]) dObj r' m' := by
-  intro h
+  refine VerifiedCC.C.noStep_of_imm (by simp [RExpr.done]) (by simp) (fun r' m' h hnp => ?_) _ _
   cases h with
+  | defer => exact hnp _ _ rfl
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | fincDec _ hacc _ hl _ _ hcl =>
     rw [show accessOf ctxA.L.target (lvx dQT).ty = some (.flt .f64, 8) from rfl] at hacc; cases hacc
     obtain ⟨rfl, rfl, -, -⟩ := load_d_det hl
@@ -485,8 +497,11 @@ node the frontend never makes with `double` operands) has no step on
 binary64 values, as `fneg_mismatch` for unary minus. -/
 theorem fcompound_kind_mismatch (r' : RExpr) (m' : Mem) :
     ¬ Red ctxA (.op (caN .add .float dQT dQT) dQT [.loc (.blk 0 0) [], .val (.f64 one64) []]) dObj r' m' := by
-  intro h
+  refine VerifiedCC.C.noStep_of_imm (by simp [RExpr.done]) (by simp) (fun r' m' h hnp => ?_) _ _
   cases h with
+  | defer => exact hnp _ _ rfl
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+  | compoundRead _ _ _ hd => simp [RExpr.done] at hd
   | fcompound _ _ _ _ _ hk ha =>
     rw [show arithFltOf ctxA.L.target .float = some .f32 from rfl] at hk; cases hk
     cases ha
@@ -497,10 +512,16 @@ non-volatile lvalue; volatile compound assignment has no semantics yet,
 theorem fcompound_volatile_stuck (r' : RExpr) (m' : Mem) :
     ¬ Red ctxA (.op (caN .add .double vdQT dQT) vdQT [.loc (.blk 0 0) [], .val (.f64 one64) []]) dObj r' m' ∧
       ¬ Red ctxA (.op (idN true true .double vdQT) vdQT [.loc (.blk 0 0) []]) dObj r' m' := by
-  refine ⟨fun h => ?_, fun h => ?_⟩
+  refine ⟨VerifiedCC.C.noStep_of_imm (by simp [RExpr.done]) (by simp) (fun r' m' h hnp => ?_) _ _,
+    VerifiedCC.C.noStep_of_imm (by simp [RExpr.done]) (by simp) (fun r' m' h hnp => ?_) _ _⟩
   · cases h with
+    | defer => exact hnp _ _ rfl
+    | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+    | compoundRead _ _ _ hd => simp [RExpr.done] at hd
     | fcompound hv => exact Bool.noConfusion hv
   · cases h with
+    | defer => exact hnp _ _ rfl
+    | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
     | fincDec hv => exact Bool.noConfusion hv
     | incDec hv => exact Bool.noConfusion hv
 
@@ -632,6 +653,7 @@ theorem fcompound_back_out_no_ub :
   | fcompoundBack hs => exact fcompound_back_out ⟨rfl, rfl, .inr hs⟩
   | nullptrAccess h => exact h.elim
   | bitField _ hb _ => cases hb
+  | earlyRead _ _ _ _ hd => simp [RExpr.done] at hd
 
 /-- `x += 4.0` on `SemTestsR3`'s `int x` whose low byte is the low byte of
 a pointer to block 1: the read exposes block 1, and in the executions
@@ -649,8 +671,12 @@ theorem fcompound_placement_ub :
   · by_cases h0 : b' = 0
     · subst h0; simp [SemTestsR3.fragMem] at hb; subst hb; simp [SemTestsR3.fragBlk, blk0] at *
     · simp [SemTestsR3.fragMem, h0, hne] at hb
-  · rintro ⟨r', m', h⟩
+  · rintro ⟨_, _, h₀⟩
+    refine VerifiedCC.C.noStep_of_imm (by simp [RExpr.done]) (by simp) (fun r' m' h hnp => ?_) _ _ h₀
     cases h with
+    | defer => exact hnp _ _ rfl
+    | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+    | compoundRead _ _ _ hd => simp [RExpr.done] at hd
     | fcompound _ hacc _ hl hc₁ hk ha hc₂ =>
       rw [show accessOf ctxA.L.target (lvx intTy).ty = some (.int 4 true, 4) from rfl] at hacc; cases hacc
       rw [show arithFltOf ctxA.L.target .double = some .f64 from rfl] at hk; cases hk
@@ -736,6 +762,7 @@ theorem fcompound_bool_back_total
   | placed hm _ hn => exact ⟨_, hm, hn⟩
   | nullptrAccess h => exact h.elim
   | bitField _ hb _ => cases hb
+  | earlyRead _ _ _ _ hd => simp [RExpr.done] at hd
   | fcompoundBack _ _ _ _ _ _ ha hn =>
     cases ha with
     | f64 _ _ => exact absurd ⟨_, _, .toBool (t := X86Float.C.Double.ne _ 0) rfl⟩ hn
