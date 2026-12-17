@@ -65,9 +65,9 @@ its output is one of the driver's rejections (a summary such as
 `outside the slice (N reasons above)`, or one of its own rejection
 lines), and no line shows a failure. The two are told apart as
 `scripts/codegen-baseline.sh` tells them apart (its `bug` and `rejected`
-patterns, which `collect.py`'s `BUG` and `REJECTED` follow, with
-`[cpp.include-not-found]` also a failure, since a missing header is a
-fault of the configuration, not a reason lean-cc refuses C): a bug
+patterns, which `collect.py`'s `BUG` and `REJECTED` follow, and its
+check that a missing include, `[cpp.include-not-found]`, is a failure,
+which `BUG` includes): a bug
 report, a failure of the host preprocessor or a probe, a missing include,
 or an implementation limit (C17 5.2.4.1) makes the unit an *error*, and
 so does any other failure. An error's coded diagnostics are listed on its
