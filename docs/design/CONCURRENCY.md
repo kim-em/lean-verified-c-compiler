@@ -911,12 +911,16 @@ call into the units at `start` with argument `arg`. So:
   the environment, 2.2) makes no `callIn` and no `retOut`; its
   completion is the environment's: the contract lets the environment
   end the thread after running the destructor phase on it.
-  `threadEnd` carries no result, so **the environment chooses the
-  result at the join**: `thrd_join`'s contract writes to `*res` a value
+  When the thread ends through a compiled callback's `thrd_exit(r)`,
+  the result `r` is visible in the tagged trace, and the join delivers
+  it, as 7.26.5.6p2 requires. Otherwise `threadEnd` carries no
+  result, so **the environment chooses the result at the join**: `thrd_join`'s contract writes to `*res` a value
   of its choice for a foreign worker (the foreign code's return value
   on the target). A thread can be joined only once (7.26.5.6p2, a
   second join is undefined), so choosing at the join is equivalent to
-  choosing at the end. A
+  choosing at the end. A mixed-unit regression has a foreign start
+  routine call a compiled callback that calls `thrd_exit(7)`, and
+  checks that the join gives 7. A
   mixed-unit test creates a worker whose start routine is a foreign
   function returning 42, joins it, and checks `*res`;
 - the start routine's return is `Event.retOut v` on `t`. **The start
@@ -2693,13 +2697,20 @@ rejecting it. Both are frontend departures recorded in
 driver refuses every atomic builtin before elaboration
 (`frontendProfile`, `__STDC_NO_ATOMICS__`), and under this design the
 generic compare-exchange stays refused at intake until
-kim-em/lean-c-frontend#228 (1.2.13). Lifting that gate for
-`__atomic_compare_exchange` also needs #160 fixed, or a targeted
-refusal of a non-constant or side-effecting `weak` argument, made where
-the argument is still visible (before elaboration, as main's refusal
-is). Driver tests pin main's refusal of a runtime `weak` variable
-and of `weak = (n++, 1)` on a 24-byte compare-exchange, and, once the
-gate lifts, the targeted refusal of both. The call's `extRet` must return `ok` (7.17.7.4p8: the
+kim-em/lean-c-frontend#228 (1.2.13). The inline path loses it too: the pinned frontend's `weakOf` also
+serves `__atomic_compare_exchange_n` and generic calls that lower
+inline, so a naturally aligned `int` compare-exchange with constant
+orders and a plain runtime `weak` variable loses the read with no
+helper reference for #228 to gate. So **the refusal is made before
+lowering for both builtin spellings**, whatever path they lower to: a
+non-constant or side-effecting `weak` argument of
+`__atomic_compare_exchange` or `__atomic_compare_exchange_n` is refused
+where it is still visible (before elaboration, as main's refusal is),
+until the frontend preserves or rejects the read; fixing #160's
+large-object side effects alone does not lift it (1.4). Driver tests pin main's refusal of a runtime `weak` variable
+and of `weak = (n++, 1)` on a 24-byte compare-exchange, and the
+targeted refusal of a runtime `weak` on an inline `int`
+`__atomic_compare_exchange_n`. The call's `extRet` must return `ok` (7.17.7.4p8: the
 result of the comparison), which `Contract.allowed` checks against the
 operation in the trace. A test makes the comparison fail and checks
 that no response reporting success is allowed. **Which buffers are
@@ -5210,14 +5221,23 @@ startup, so `Mem.IntToFunPtr` resolves the returned pointer to it.
 linker model uses as the symbol's address (`docs/design/LINKING.md`),
 and its implementation address in the loaded library, which `dlsym`
 returns (they differ for `__atomic_load` on the pinned runtime). C4c
-records both: the implementation address is the target of the symbol's
-`R_X86_64_JUMP_SLOT` binding, which `Open.LinkLoaded` checks against
-the loaded memory. On the target, an indirect call to either address
-is the named external call. On the source, the function block is
-pinned to the PLT address, and `Mem.IntToFunPtr` also maps the
-implementation address to that block, an alias exposed at startup. A
-regression calls one entry point through `&atomic_flag_clear` and
-through the pointer `dlsym` returns, in one linked image.
+records both. The implementation address comes from **the loaded
+library's dynamic symbol table** (its `.dynsym` entry plus the load
+base, which `Open.LinkLoaded` checks against the loaded memory), so it
+is known even when the image has no PLT entry and no relocation for the
+symbol, the case where a foreign factory obtains `atomic_flag_clear`
+only through `dlsym`. The `R_X86_64_JUMP_SLOT` binding, where there is
+one, must agree with it. On the target, an indirect call to either
+address is the named external call. On the source, **each address has
+its own function block**, pinned to that address and exposed at
+startup, and both dispatch as the same entry point, so a function
+pointer round-tripped through an integer keeps the address the program
+received (`Mem.PtrToInt` gives back the implementation address for the
+`dlsym` pointer, and the PLT address for `&atomic_flag_clear`).
+Regressions call one entry point through `&atomic_flag_clear` and
+through the pointer `dlsym` returns, in one linked image, and check
+the integer round-trip of each; another obtains `atomic_flag_clear`
+only through `dlsym`, with no reference to it elsewhere in the image.
 **An indirect call of a generic helper** (`__atomic_load`,
 `__atomic_store`, `__atomic_exchange` or `__atomic_compare_exchange`)
 through a pointer the environment supplied (from `dlsym` or a foreign
@@ -5248,7 +5268,17 @@ RMW is not race-checked on the bytes outside the call's object that it
 leaves unchanged**, and neither is an environment read of bytes outside
 the object whose values the call discards (the AVX path's `vmovdqa` of
 the containing 16-byte word, through `__atomic_load_16`, reads its
-neighbours and keeps only the requested span). **Histories and overlap
+neighbours and keeps only the requested span). **An indirect call is
+not indivisible**: the indivisibility 2.6 states is for generated helper
+calls. Under the foreign-call rule each shared access is its own step,
+so an indirect 9-byte `__atomic_load` (one `vmovdqa`) can run between
+the byte stores of an indirect `__atomic_compare_exchange` on the same
+span, which copies under a mutex the load never takes (the mixed
+path). That is an unordered pair of environment accesses, at least one
+a plain store, so it is the environment's race, `envWrong`: the
+guarantee is excused from there, as for any foreign code, and it is not
+undefined behaviour of the program. A fixed-schedule regression runs
+the load between two of the copy's stores and expects `envWrong`. **Histories and overlap
 checks use the object's span too**: the call's atomic location is
 `[ptr, ptr + size)`, not the physical width of the instruction, so a
 4-byte `lock cmpxchg` for a three-byte field does not overlap an
@@ -5626,8 +5656,11 @@ execution only under these hypotheses, each stated in 3.1:
   wake-up (2.2), foreign components'
   channels, and the split edges of a lock-path helper RMW;
 - it makes no access to a zero-size allocation's result (1.2.19), and
-  no strong compare-exchange in it fails only through resolved
-  undefined bytes (2.6);
+  no compare-exchange in it compares padding or other undefined bytes,
+  whether it succeeds or fails and whatever bits the padding holds
+  (the settled exclusion of 3.1, with `AByte.undef` unchanged; among
+  them a strong compare-exchange that fails only through resolved
+  undefined bytes, 2.6);
 - lifetime-end verdicts are lifetime violations, not races (1.2.10);
 - it has no overlap verdict (1.2.6), for the GNU builtins or for an
   unordered change of a union's `_Atomic` member;
