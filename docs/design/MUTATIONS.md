@@ -4134,13 +4134,22 @@ VerifiedCC/Proof/Progress/Pres.lean passes to `plugRet_GR`).
 | `vla-addbase` | C/Step | Cont.addBase: the block is not added to the function's outermost block | VerifiedCC/C/SemTestsVla `alloca_survives_break` | not measured |
 | `vla-boundexpr-settle` | C/Expr | Red.vlaBoundL: the size's accesses are dropped once the bound is stored | VerifiedCC/C/SemTestsVla `vla_bound_expr_stores` | not measured |
 | `vla-boundexpr-val-fp` | C/Expr | Red.vlaBoundR: the node's value drops the size's accesses | VerifiedCC/C/SemTestsVla `vla_bound_expr_value` | not measured |
-| `vla-boundexpr-loc-fp` | C/Expr | Red.vlaBoundLoc: the designated object drops the size's accesses | VerifiedCC/C/SemTestsVla `vla_bound_expr_loc` | not measured |
 | `vla-compound-stride` | C/Expr | Red.vmCompoundStride: the index is started as the element size | VerifiedCC/C/SemTestsVolRMW `vm_rmw_stride` | not measured |
 | `vla-incdec-stride` | C/Expr | Red.vmIncDecStride: the lvalue is started as the element size | VerifiedCC/C/SemTestsVolRMW `vm_rmw_stride` | not measured |
 | `vla-vm-ptr-compound-value` | C/Expr | Red.vmPtrCompound: the value of p += n is the pointer read, not the one stored | VerifiedCC/C/SemTestsVolRMW `vm_ptr_add` | not measured |
 | `vla-vm-ptr-incdec-post` | C/Expr | Red.vmPtrIncDec: prefix and postfix values swapped | VerifiedCC/C/SemTestsVolRMW `vm_ptr_inc` | not measured |
 | `vla-vol-vm-ptr-compound-order` | C/VolRMW | VolRMW.vmPtrCompound: the write's event before the read's | VerifiedCC/C/SemTestsVolRMW `vol_vm_ptr_add_events` | not measured |
 | `vla-vol-vm-ptr-incdec-post` | C/VolRMW | VolRMW.vmPtrIncDec: a postfix operator's value is the new pointer | VerifiedCC/C/SemTestsVolRMW `vol_vm_ptr_postinc_events` | not measured |
+| `vla-compoundlhs-vm` | C/EvalOrder | compoundLhs: += on a pointer to a VLA has no early read | VerifiedCC/C/SemTestsVolRMW `vm_rmw_early_read` | not measured |
+| `vla-compound-stride-held` | C/Expr | Red.vmCompoundStrideHeld: the index is started as the element size | VerifiedCC/C/SemTestsVolRMW `vm_rmw_held_stride` | not measured |
+| `vla-compound-held-mem` | C/Expr | Red.vmCompoundHeld: the update reads the memory as it is now, not the held bytes | VerifiedCC/C/SemTestsVolRMW `vm_ptr_sub_held` | not measured |
+| `vla-compound-drop-keeps` | C/Expr | Red.vmCompoundDrop: the held read is kept when the element size has a call ready | VerifiedCC/C/SemTestsVolRMW `vm_rmw_held_drop` | not measured |
+| `vla-heldread-stride` | C/Expr | heldRead: a held read with the element size started is not a read-modify-write in progress | VerifiedCC/C/SemTestsVolRMW `vm_rmw_held_open` | not measured |
+| `atom-volstep-exchange-event` | C/Step | AtomicVolStep.exchange: the event's read and written values swapped | VerifiedCC/C/SemTestsAtomics `tas_void_steps` | not measured |
+| `atom-volredex-exchange` | C/Atomic | AtomicVolRedex: a volatile exchange is not a volatile atomic redex (a silent step) | VerifiedCC/C/SemTestsAtomics `tas_vol_redex` | not measured |
+| `atom-exchange-nv` | C/Atomic | AtomicStep.exchange: a volatile object has no exchange | VerifiedCC/C/SemTestsAtomics `tas_void_steps` | not measured |
+| `atom-nodein-exchange-nv` | C/Atomic | AtomicNodeIn: a volatile exchange is not an atomic redex (stuck, not undefined) | VerifiedCC/C/SemTestsAtomics `tas_vol_redex` | not measured |
+| `s1-user-initv` | Frontend/Slice | Slice.checkLocal: a C local renamed __initv.N is not refused | tests/lean/IntakeTests `user_initv_rejected` | not measured |
 
 ## Milestone 6, PR 2 (PIEs)
 

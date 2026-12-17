@@ -310,6 +310,8 @@ theorem funBack_red {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') 
   | pendFire hb => exact funBack_update_of hb rfl
   | @compoundHeld _ _ _ _ _ _ bs _ _ _ _ _ off blk _ _ _ _ _ _ hb _ ih =>
     exact (funBack_update_of (blk := Mem.setBytes blk off bs) hb rfl).trans ih
+  | @vmCompoundHeld _ _ _ _ _ _ _ _ _ bs _ _ _ _ _ _ off blk _ _ _ _ _ hb _ ih =>
+    exact (funBack_update_of (blk := Mem.setBytes blk off bs) hb rfl).trans ih
   | _ => first | exact .refl _ | exact .of_blocks rfl
 
 theorem funBack_toAbi {T : Target} {cs es} {m m' : Mem} {t v a} (h : ToAbi T cs es m t v m' a) : FunBack m m' := by
@@ -406,6 +408,8 @@ theorem funBack_atomicVolStep {L : Linked} {a : Act} {r r' : RExpr} {m m' : Mem}
   cases h with
   | load _ ha hr ht => exact (funBack_atomicStep ha).trans ((funBack_reveal hr).trans (funBack_volAbi ht))
   | store _ ha hr ht => exact (funBack_atomicStep ha).trans ((funBack_reveal hr).trans (funBack_volAbi ht))
+  | exchange _ ha hr ht₁ ht₂ =>
+    exact (funBack_atomicStep ha).trans ((funBack_reveal hr).trans ((funBack_volAbi ht₁).trans (funBack_volAbi ht₂)))
 
 theorem funBack_ofAbiList {T : Target} {cs es} {m m' : Mem} {ts as vs} (h : OfAbiList T cs es m ts as m' vs) : FunBack m m' := by
   induction h with

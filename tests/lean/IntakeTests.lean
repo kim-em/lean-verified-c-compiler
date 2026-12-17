@@ -781,6 +781,20 @@ theorem init_order_hoisted_read : True := by
     unless r == ([], ["slice.init-order"], ["slice.init-order"]) do throwError m!"got {repr r}"
   trivial
 
+/-- A C local named `__initv` that shadows another, which the frontend
+renames `__initv.N`, the name of a hoisted temporary: refused, so that its
+read does not pass for a temporary's in `checkInitOrder` (the same
+initialiser with the locals named `normal` is refused as out of layout
+order; C17 7.1.3: the identifier is reserved). -/
+theorem user_initv_rejected : True := by
+  run_tac do
+    let a := ids? "int f(int __initv) { { int __initv = 7; int a[2] = {[1] = __initv, [0] = 0}; return a[1]; } }"
+    let b := ids? "int f(int normal) { { int normal = 7; int a[2] = {[1] = normal, [0] = 0}; return a[1]; } }"
+    let c := ids? "int f(int __initv) { return __initv; }"
+    unless (a, b, c) == (some ["slice.init-order"], some ["slice.init-order"], some []) do
+      throwError m!"got {repr (a, b, c)}"
+  trivial
+
 theorem fun_align_rejected :
     idsOf (check (unit #[mkFn "f" "t.c" .external [] #[] ret0 (some 64)])) = ["slice.align"] := by
   decide +kernel

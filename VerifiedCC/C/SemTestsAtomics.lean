@@ -1429,6 +1429,74 @@ theorem atomic_vol_store :
   subst h
   decide
 
+/-! #### Volatile atomic exchange: `__atomic_test_and_set` through `void *`
+
+The frontend gives `__atomic_test_and_set(p, o)` as an exchange of the
+byte at `p` with 1, as an `unsigned char` that is `volatile` when `*p` is,
+and also when `p` is a `void *` (lean-c-frontend#177: GCC's builtin takes
+a `volatile void *`; `SemTestsAtomicsFrontend.frontend_test_and_set_void`).
+Both forms step, with the outcome main gives the non-volatile one (the old
+byte, 7 here, and the byte set to 1): the plain one silently
+(`AtomicStep.exchange`), the volatile one with one read-modify-write event,
+the old and the new byte at the object's address (`AtomicVolStep.exchange`,
+`Event.volRMW`; C17 7.17.7.3: one indivisible access). -/
+
+def ucTy (vol : Bool) : QualType := .mk (.int .uchar) { volatile := vol } none
+def tasR (vol : Bool) : RExpr :=
+  .op (.atomicExchange (lv (ucTy vol)) vE .seqCst false) (ucTy false) [.loc (.blk 0 4) [], .val (.int 1) []]
+
+theorem tas_resolve : (SemTestsVolatile.mem 8 SemTestsVolatile.seven).Resolve (.blk 0 4) 1 1 0 4 :=
+  .blk rfl rfl rfl (by simp [SemTestsVolatile.blk]) (SemTestsVolatile.aligned0 rfl rfl (by decide))
+
+theorem tas_decode :
+    Mem.Decode ((SemTestsVolatile.mem 8 SemTestsVolatile.seven).commit (.blk 0 4) true) (.int 1 false)
+      (Mem.getBytes (SemTestsVolatile.blk 8 SemTestsVolatile.seven) 4 1) (SemTestsVolatile.mem 8 SemTestsVolatile.seven)
+      (.int 7) :=
+  .int (SemTestsVolatile.exposeInts _ [7]) rfl
+
+theorem tas_atomicStep (vol : Bool) :
+    ∃ m', AtomicStep ⟨SemTestsVolatile.L, actA⟩ (tasR vol) (SemTestsVolatile.mem 8 SemTestsVolatile.seven)
+      (.access .seqCst 0 4 1 (some (.int 7)) (some (.int 1))) (.val (.int 7) []) m' ∧
+      ∀ blk', m'.blocks 0 = some blk' → Mem.getBytes blk' 4 1 = [.int 1] := by
+  refine ⟨_, .exchange (c := .int 1 false) (al := 1) (f₁ := []) (f₂ := []) (by cases vol <;> rfl)
+    (noConflict_nil_right _) ⟨.mk tas_resolve rfl tas_decode, .mk tas_resolve rfl rfl rfl⟩, ?_⟩
+  intro blk' h
+  simp only [Mem.update, Mem.commit, ↓reduceIte, Option.some.injEq] at h
+  subst h
+  decide
+
+/-- `__atomic_test_and_set(&x, 0)` on a plain `unsigned char x`: a silent
+step (`Step.atomic`) to the old byte, which sets the byte. -/
+theorem tas_plain_steps (E : EnvSpec) (log : List Event) (k : Cont) :
+    ∃ m', Step SemTestsVolatile.L E log (.expr (tasR false) .discard k actA [] (SemTestsVolatile.mem 8 SemTestsVolatile.seven))
+      none (.expr (.val (.int 7) []) .discard k actA [] m') ∧
+      ∀ blk', m'.blocks 0 = some blk' → Mem.getBytes blk' 4 1 = [.int 1] := by
+  obtain ⟨m', h, hb⟩ := tas_atomicStep false
+  exact ⟨m', .atomic (SemTestsVolatile.noConflict_le1 _ (by decide)) .here (fun h => by cases h) h rfl, hb⟩
+
+/-- The volatile form is an `AtomicVolRedex`: it has no silent step. It
+is an `AtomicRedex` too, so with no step it is undefined
+(`Step.atomicVolUB`). -/
+theorem tas_vol_redex : AtomicVolRedex (tasR true) ∧ AtomicRedex SemTestsVolatile.L.target (tasR true) :=
+  ⟨rfl, by simp [AtomicRedex, tasR, RExpr.done], by simp [AtomicRedex, AtomicNodeIn, tasR]; rfl⟩
+
+/-- `__atomic_test_and_set((void *)&x, 0)`: the volatile exchange, one
+step with one event, the byte 7 read and 1 written at address 20 (the
+block's 16 plus 4), to the old byte, which sets the byte. -/
+theorem tas_void_steps (E : EnvSpec) (log : List Event) (k : Cont) :
+    ∃ m', Step SemTestsVolatile.L E log (.expr (tasR true) .discard k actA [] (SemTestsVolatile.mem 8 SemTestsVolatile.seven))
+      (some (.volRMW 20 (.mk 8 7) (.mk 8 1))) (.expr (.val (.int 7) []) .discard k actA [] m') ∧
+      ∀ blk', m'.blocks 0 = some blk' → Mem.getBytes blk' 4 1 = [.int 1] := by
+  refine ⟨_, .atomicVol (SemTestsVolatile.noConflict_le1 _ (by decide)) .here
+    (.exchange (b := 0) (off := 4) (base := 16) rfl
+      (.exchange (c := .int 1 false) (al := 1) (f₁ := []) (f₂ := []) rfl
+        (noConflict_nil_right _) ⟨.mk tas_resolve rfl tas_decode, .mk tas_resolve rfl rfl rfl⟩)
+      (.known rfl rfl rfl) (.int rfl) (.int rfl)) rfl, ?_⟩
+  intro blk' h
+  simp only [Mem.update, Mem.commit, ↓reduceIte, Option.some.injEq] at h
+  subst h
+  decide
+
 /-- **A volatile atomic load is not a silent step:** `Step.atomic` asks
 an operation that is not a volatile load or store (`AtomicVolRedex`), so
 the load has no step to its value without its event. -/
@@ -2295,12 +2363,12 @@ theorem kids_atomic (o : MemOrder) (op : AtomicRMWOp) (old weak : Bool) :
   ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 /-- Outside the semantics (not `AtomicRedex`, so stuck, not undefined):
-a read-modify-write, exchange or compare-exchange on a volatile object; an
+a read-modify-write or compare-exchange on a volatile object (a volatile
+exchange has a step, `tas_void_steps`); an
 object that is not lock-free (a misaligned `long`, an `__int128`); GCC's
 `x += p` on an atomic integer. -/
 theorem stuck_outside :
     ¬ AtomicRedex T (rmwR addOp false 1 vaIntTy) ∧
-    ¬ AtomicRedex T (.op (.atomicExchange (lv vaIntTy) vE .seqCst false) intTy [.loc (.blk 0 0) [], .val (.int 1) []]) ∧
     ¬ AtomicRedex T (.op (.atomicCompareExchange (lv vaIntTy) (lv intTy) vE false .seqCst .seqCst false false) intTy
         [.loc (.blk 0 0) [], .loc (.blk 1 0) [], .val (.int 1) []]) ∧
     ¬ AtomicRedex T (.op (.atomicCompareExchange (lv aIntTy) (lv (.mk (.int .int) { volatile := true } none)) vE
@@ -2310,12 +2378,11 @@ theorem stuck_outside :
     ¬ AtomicRedex T (rmwR (.intPtrAdd 4 .pointerToInt) false 1) ∧
     -- Operands not evaluated yet: not a redex.
     ¬ AtomicRedex T (.op (.atomicLoad (lv aIntTy) .seqCst false) intTy [.src (lv aIntTy)]) := by
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
-  rotate_left 7
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  rotate_left 6
   · rintro ⟨h, -⟩; simp [RExpr.done] at h
   all_goals rintro ⟨-, h⟩
   · exact absurd h.1 (by decide)
-  · unfold AtomicNodeIn at h; exact absurd h (by decide)
   · obtain ⟨_, _, _, h, -⟩ := h; cases h
   · obtain ⟨_, _, _, -, h, -⟩ := h; cases h
   · unfold AtomicNodeIn at h; exact absurd h (by decide)

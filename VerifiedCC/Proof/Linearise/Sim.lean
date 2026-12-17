@@ -256,6 +256,7 @@ theorem envViolation {lg stk stk' m ev} (hs : StackR stk stk')
   | extCall => exact h.elim
   | retOut => exact h.elim
   | vol => exact h.elim
+  | volRMW => exact h.elim
   | asm => exact h.elim
   | asmRet => exact h.elim
   | asmStep => exact h.elim
@@ -295,6 +296,7 @@ theorem envViolation' {lg stk stk' m ev} (hs : StackR stk stk')
   | extCall => exact h.elim
   | retOut => exact h.elim
   | vol => exact h.elim
+  | volRMW => exact h.elim
   | asm => exact h.elim
   | asmRet => exact h.elim
   | asmStep => exact h.elim

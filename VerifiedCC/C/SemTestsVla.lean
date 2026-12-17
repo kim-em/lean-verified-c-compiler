@@ -60,7 +60,7 @@ for them.
   (`vlaBoundExpr`) evaluates its size first (`vla_bound_expr_kids`),
   stores a positive one in its bound (`vla_bound_expr_stores`; not
   positive, no step, `vla_bound_expr_zero_no_step`), then gives `rest`'s
-  value or object (`vla_bound_expr_value`, `vla_bound_expr_loc`), the
+  value (`vla_bound_expr_value`), the
   size unsequenced with the node's siblings
   (`vla_bound_expr_unseq_ub`); a designator of VLA rows one past the
   object does not decay (`vla_rows_extent`, `fixed_rows_extent`, `vla_outer_rows_extent`,
@@ -1401,8 +1401,8 @@ other type names of a variable length array in an expression as
 `vlaBoundExpr bound size rest` (`frontend_vla_typename`): `size` is
 evaluated first (`kidsOf`), its positive value is stored in the bound
 (`Red.vlaBoundL`), and `rest`, sequenced after it as the right operand
-of a comma is, gives the value (`Red.vlaBoundR`) or the object
-(`Red.vlaBoundLoc`). -/
+of a comma is, gives the value (`Red.vlaBoundR`; `rest` is an rvalue,
+lean-c-frontend `VlaBoundExprOK`). -/
 
 /-- `sizeof` of the type, reading the bound. -/
 def restE : Ast.Expr := .mk (.vlaSizeof vlaTy sizeE) ulongTy .rvalue default
@@ -1434,13 +1434,6 @@ of `rest`. -/
 theorem vla_bound_expr_value (fp fp' : Footprint) (m : Mem) :
     Red ctxV (.seqd vbN ulongTy fp (.val (.int 12) fp')) m (.val (.int 12) (fp ++ fp' ++ [])) m :=
   .vlaBoundR (.inr ⟨fun h => (by cases h), rfl⟩)
-
-/-- A `rest` that designates an object (a compound literal of a
-pointer-to-VLA type, `&(int (*)[n]){ 0 }`) leaves the object, with both
-footprints. -/
-theorem vla_bound_expr_loc (fp fp' : Footprint) (p : Ptr) (m : Mem) :
-    Red ctxV (.seqd vbN ulongTy fp (.loc p fp')) m (.loc p (fp ++ fp')) m :=
-  .vlaBoundLoc
 
 /-- `sizeof(int[i++]) + i` (C17 6.5p2: the increment, in the size
 expression, and the read of `i`, the other operand, are unsequenced):

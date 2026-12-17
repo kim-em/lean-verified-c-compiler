@@ -1155,6 +1155,64 @@ theorem vm_ptr_add (a : Act) :
     (.blk rfl rfl rfl (by decide) (by decide) (by decide))
     (.mk (.blk rfl rfl rfl (by decide) (aligned0 rfl rfl (by decide))) rfl rfl rfl) (noClash_nil _)⟩
 
+/-! #### The early read of `p += n` on a pointer to a VLA
+
+As for `ptrCompound` (`Red.compoundRead`), `p += n` may read `p` while
+`n` is being evaluated and hold the bytes; with `n` a value its element
+size is then started after the held read (`Red.vmCompoundStrideHeld`),
+and the update is the one on the held bytes (`Red.vmCompoundHeld`). A
+call ready in the element size gives the held read up
+(`Red.vmCompoundDrop`), as `compoundDrop` does. -/
+
+def vmSubN (l : Ast.Expr) : ExprNode := .vmPtrCompoundAssign l (rv intTy) szE true
+
+/-- The bytes of a pointer to `x`'s one-past address, read early. -/
+def heldP4 : List AByte := (List.range 8).map fun i => .frag (.blk 1 4) i
+
+/-- `p -= n` reads `p` early, while `n` is still to be evaluated
+(`Red.compoundRead`), holding its bytes. -/
+theorem vm_rmw_early_read (a : Act) :
+    Red ⟨L, a⟩ (.op (vmSubN (lv ptrTy)) ptrTy [.loc (.blk 0 0) [], .src (rv intTy)]) memP
+      (.op (vmSubN (lv ptrTy)) ptrTy [.loc (.blk 0 0) [], .src (rv intTy), .val (.agg (Mem.getBytes blkP 0 8)) []]) memP :=
+  .compoundRead (blk := blkP) rfl rfl rfl rfl rfl (fun ⟨_, _, _, _, _, _, _, hp, _⟩ => by cases hp) memP_load rfl rfl
+    (by decide)
+
+/-- The element size starts after the held read. -/
+theorem vm_rmw_held_stride (X : Ctx) (m : Mem) :
+    Red X (.op (vmSubN (lv ptrTy)) ptrTy [.loc (.blk 0 0) [], .val (.int 1) [], .val (.agg heldP4) []]) m
+      (.op (vmSubN (lv ptrTy)) ptrTy [.loc (.blk 0 0) [], .val (.int 1) [], .val (.agg heldP4) [], .src szE]) m :=
+  .vmCompoundStrideHeld
+
+/-- **`p -= 1` with `p` read early, holding `&x + 1`** while the memory
+now holds `&x`: the update is that of the held pointer, `&x + 1 - 1`,
+so `&x` (read now it would be `&x - 1`, out of bounds). -/
+theorem vm_ptr_sub_held (a : Act) :
+    ∃ m', Red ⟨L, a⟩ (.op (vmSubN (lv ptrTy)) ptrTy
+        [.loc (.blk 0 0) [], .val (.int 1) [], .val (.agg heldP4) [], .val (.int 4) []]) memP
+      (.val (.ptr (.blk 1 0)) [rdP, wrP]) m' :=
+  ⟨_, .vmCompoundHeld (c := .ptr) (al := 8) (b := 0) (off := 0) rfl
+    (.blk rfl rfl rfl (by decide) (aligned0 rfl rfl (by decide))) rfl
+    (.vmPtrCompound (al := 8) (b := 0) (off := 0) (q := .blk 1 4) (q' := .blk 1 0) rfl rfl
+      (compoundNC_of (noConflict_reads _ (by decide)))
+      (.mk (.blk rfl rfl rfl (by decide) (aligned0 rfl rfl (by decide))) rfl (.ptrWhole (by decide)))
+      (.blk rfl rfl rfl (by decide) (by decide) (by decide))
+      (.mk (.blk rfl rfl rfl (by decide) (aligned0 rfl rfl (by decide))) rfl rfl rfl) (noClash_nil _))⟩
+
+/-- A call with no operands, ready. -/
+def readyC : RExpr := .op (.call (rv intTy) #[] (.mk intTy [] false true)) intTy []
+
+/-- A call ready in the element size gives the held read up. -/
+theorem vm_rmw_held_drop (X : Ctx) (m : Mem) :
+    Red X (.op (vmSubN (lv ptrTy)) ptrTy [.loc (.blk 0 0) [], .val (.int 1) [], .val (.agg heldP4) [], readyC]) m
+      (.op (vmSubN (lv ptrTy)) ptrTy [.loc (.blk 0 0) [], .val (.int 1) [], readyC]) m :=
+  .vmCompoundDrop ⟨_, _, _, _, _, .hole [], .hole [], .here, by simp⟩
+
+/-- The held read is a read-modify-write in progress, with its element
+size started too (`heldRead`): no call starts then. -/
+theorem vm_rmw_held_open :
+    RExpr.rmwOpen (.op (vmSubN (lv ptrTy)) ptrTy [.loc (.blk 0 0) [], .val (.int 1) [], .val (.agg heldP4) [], .src szE]) = true :=
+  rfl
+
 /-- **Of a `volatile` pointer, `p++` is one volatile read-modify-write**:
 the read's event and the write's, consecutive, and the value is the
 pointer read. -/

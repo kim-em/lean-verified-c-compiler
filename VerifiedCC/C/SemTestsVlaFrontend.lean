@@ -283,6 +283,21 @@ theorem frontend_sizeof_vla_evaluates : True := by
         s!"{src}: something is evaluated"
   trivial
 
+/-- A compound literal of a pointer-to-VLA type, `(int (*)[n]){ 0 }`, is
+`*` of a `vlaBoundExpr` whose `rest` is the literal's address, an rvalue
+(lean-c-frontend `VlaBoundExprOK`): the node yields a value
+(`Red.vlaBoundR`), never an object. -/
+theorem frontend_vla_lit_shape : True := by
+  run_tac expectOk do
+    let (_, b) ← fnOf {} "f" "void *f(int n) { return (int (*)[n]){ 0 }; }"
+    let ss : Array Stmt ← blockOf b.body
+    let some (Stmt.ret (some e)) := ss[0]? | .error "not a return"
+    let .conv _ (.mk (.conv .lvalue (.mk (.deref (.mk (.vlaBoundExpr _ _ rest) _ _ _) _) _ _ _) _ _) _ _ _) _ _ := e.node
+      | .error "not * of a vlaBoundExpr"
+    check (rest.cat == .rvalue) "rest is not an rvalue"
+    let .addrOf (.mk (.compoundLit _ _) _ _ _) := rest.node | .error "rest is not the literal's address"
+  trivial
+
 /-- A `goto` or a `switch` into the scope of a variable length array is a
 constraint violation, and so is one into the scope of a pointer to one
 (`vmDecl`, no bound saved or array allocated at the declaration, C17
@@ -522,6 +537,19 @@ theorem frontend_vm_param : True := by
     check (b.params.size == 2 && (b.params.toList.zip args.toList).all fun (q, x) => tyCompat x.ty.ty q.incoming.ty)
       "an argument's type is not compatible with the definition's incoming parameter type"
     check (args.toList.any fun x => x.ty == pt) "the argument is not converted to the prototype's int (*)[*]"
+  trivial
+
+/-- The outermost bound of an array parameter, `int a[n++]`, adjusted
+away from the type (`int *a`, 6.7.6.3p7), is still evaluated on entry
+(6.9.1p10): the body's first statement is its `vlaBound`, with the
+increment, which `Step.vlaBoundS`/`vlaBoundV` run and `Step.vlaBoundUB`
+makes undefined when the value is not positive (6.7.6.2p5). -/
+theorem frontend_vm_param_outer : True := by
+  run_tac expectOk do
+    let (_, b) ← fnOf {} "f" "int f(int n, int a[n++]) { return a[0]; }"
+    let ss : Array Stmt ← blockOf b.body
+    let some (Stmt.vlaBound _ e) := ss[0]? | .error "first: not a vlaBound"
+    check ((reprStr e).contains "ExprNode.incDec") "the bound has no increment"
   trivial
 
 /-- The `va_arg` of an expression: its type, and the bound a

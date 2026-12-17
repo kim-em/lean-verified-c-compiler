@@ -371,6 +371,7 @@ theorem envViolation_lc (hl : ps.mapM lower = .ok us) (hD : DefsOK ps) {stk stk'
   | extCall => cases h
   | retOut => cases h
   | vol => cases h
+  | volRMW => cases h
   | asm => cases h
   | asmRet => cases h
   | asmStep => cases h

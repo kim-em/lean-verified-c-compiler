@@ -126,8 +126,8 @@ def NotLv : RExpr → Prop
   | .op (.compoundLit _ _) _ _ => False
   | .pend _ e => NotLv e
   | .seqd (.compoundLit _ _) _ _ _ => False
-  -- A type name's bound before its `rest`, which may be an lvalue
-  -- (`Red.vlaBoundLoc`; outside the slice, `slice.vla`).
+  -- A type name's bound before its `rest` (an rvalue; conservatively,
+  -- as the node is outside the slice, `slice.vla`).
   | .src (.mk (.vlaBoundExpr ..) _ _ _) => False
   | .op (.vlaBoundExpr ..) _ _ => False
   | .seqd (.vlaBoundExpr ..) _ _ _ => False

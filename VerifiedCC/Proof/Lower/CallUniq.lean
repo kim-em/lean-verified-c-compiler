@@ -109,10 +109,11 @@ theorem rmwOpenList_false : ∀ {ks : List C.RExpr}, (∀ k ∈ ks, k.rmwOpen = 
 
 /-- Only a compound assignment's node holds a read (`C.Red.compoundRead`). -/
 theorem heldRead_none {n : ExprNode} {ks : List C.RExpr} (h : C.compoundLhs n = none) : C.heldRead n ks = false := by
-  unfold C.heldRead; split <;> simp [h]
+  unfold C.heldRead; split <;> (try split) <;> simp_all [C.compoundLhs]
 
-/-- A held read is the third operand of a node with three. -/
-theorem heldRead_len {n : ExprNode} {ks : List C.RExpr} (h : ks.length ≠ 3) : C.heldRead n ks = false := by
+/-- A held read is the third operand of a node with three (or four, with
+the element size of `+=` on a pointer to a VLA after it). -/
+theorem heldRead_len {n : ExprNode} {ks : List C.RExpr} (h : ks.length < 3) : C.heldRead n ks = false := by
   unfold C.heldRead; split <;> simp_all
 
 theorem hf_op {n ty kids} (hn : C.heldRead n kids = false) (h : ∀ k ∈ kids, HF k) : HF (.op n ty kids) := by

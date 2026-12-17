@@ -487,10 +487,10 @@ on a `volatile _Atomic _Bool` they are volatile accesses, as
 `<stdatomic.h>` defines `atomic_flag` as an atomic structure (`_Atomic
 struct { _Bool __val; }`, as `__GCC_ATOMIC_TEST_AND_SET_TRUEVAL` is 1
 on this target): the builtins access it through a `volatile unsigned
-char` (lean-c-frontend#177), a store the rules have an access for and an
-exchange they have none for (a volatile read-modify-write,
-`atomicAccessNV`); an object of that type has no size in the semantics
-anyway, so it is outside. -/
+char` (lean-c-frontend#177), a store and an exchange the rules have
+volatile accesses for (`AtomicVolStep.store`, `AtomicVolStep.exchange`);
+an object of that type has no size in the semantics anyway, so it is
+outside. -/
 theorem frontend_flags : True := by
   run_tac do
     expectOk (objTysOf ("volatile _Atomic _Bool flag; volatile int x; int f(void) { __atomic_clear(&flag, 5); " ++
@@ -526,6 +526,21 @@ theorem frontend_flags : True := by
         "int f(void) { __atomic_test_and_set(&g, 5); __atomic_clear(&g, 5); return 0; }"))
       ["LeanCFrontend.Ast.CType.int (LeanCFrontend.IntKind.uchar) volatile",
        "LeanCFrontend.Ast.CType.int (LeanCFrontend.IntKind.uchar) volatile"]
+  trivial
+
+/-- `__atomic_test_and_set` on a plain `unsigned char x`: through `&x` a
+non-volatile byte exchange, and through `(void *)&x` a volatile one (a
+`void *` may hide a volatile flag, lean-c-frontend#177; GCC's builtin
+takes a `volatile void *`). Both step (`SemTestsAtomics.tas_plain_steps`,
+`tas_void_steps`). -/
+theorem frontend_test_and_set_void : True := by
+  run_tac do
+    expectOk (objTysOf "unsigned char x; int f(void) { __atomic_test_and_set((void *)&x, 0); return 0; }")
+      ["LeanCFrontend.Ast.CType.int (LeanCFrontend.IntKind.uchar) volatile"]
+    expectOk (objTysOf "unsigned char x; int f(void) { __atomic_test_and_set(&x, 0); return 0; }")
+      ["LeanCFrontend.Ast.CType.int (LeanCFrontend.IntKind.uchar)"]
+    expectOk (atomicsOf "unsigned char x; int f(void) { __atomic_test_and_set((void *)&x, 0); return 0; }")
+      ["xchg relaxed false"]
   trivial
 
 /-- `__c11_atomic_init` (Clang's `atomic_init`, 7.17.2.2) is a `relaxed`

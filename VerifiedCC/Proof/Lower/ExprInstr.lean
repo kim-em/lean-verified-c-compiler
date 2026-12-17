@@ -494,14 +494,13 @@ theorem red_TR {fl : Bool} {Y : Typed.Ctx} {X : C.Ctx} {r r' : C.RExpr} {m m' : 
   | @vmStride n _ _ _ _ _ _ _ hk =>
     obtain ⟨⟨c, l, hs⟩, -⟩ := tr_op hr
     cases n <;> simp [C.vmStride] at hk <;> exact absurd hs (not_srcT_vm rfl)
-  | vmCompoundStride | vmIncDecStride =>
+  | vmCompoundStride | vmIncDecStride | vmCompoundStrideHeld | vmCompoundDrop | vmCompoundHeld =>
     obtain ⟨⟨c, l, hs⟩, -⟩ := tr_op hr
     exact absurd hs (not_srcT_vm rfl)
   | vlaBoundL =>
     obtain ⟨⟨c, l, hs⟩, -⟩ := tr_op hr
     exact absurd hs not_srcT_vlaBound
   | vlaBoundR | vmPtrCompound | vmPtrIncDec => exact .val
-  | vlaBoundLoc => exact .loc
   | allocaUnfold => exact absurd (tr_src hr) not_srcT_embedder
   | logAndL =>
     obtain ⟨⟨c, l, hs⟩, -⟩ := tr_op hr

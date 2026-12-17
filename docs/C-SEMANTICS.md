@@ -96,7 +96,7 @@ a trace prefix, and a trap after a trace (`Beh.trap`, `__builtin_trap()`).
 ## The input: the frontend's elaborated AST
 
 The semantics is defined directly over `LeanCFrontend.Ast` (lean-c-frontend,
-Lake package `LeanCFrontend`, at `16f7e47` on its `main`; its `docs/AST.md`
+Lake package `LeanCFrontend`, at `521a0a90` on its `main`, docs/TOOLCHAIN.md; its `docs/AST.md`
 and `docs/INTERFACE.md`). The frontend makes
 every implicit conversion an explicit, tagged `conv` node and resolves
 every operator to a typed form (`ArithKind`, `CmpKind`), so the semantics
@@ -3935,15 +3935,23 @@ typedef that sets no bound (*Excluded* below).
   full expression runs before or after it, not between its read and its
   write (6.5.2.2p10). As for `vmPtrAdd`, the element size is evaluated
   after the operands (`vm_rmw_stride`): the lvalue may save a bound
-  that the size reads (`*(int (**)[n])q += 1`). A `volatile` pointer's
+  that the size reads (`*(int (**)[n])q += 1`). As for `ptrCompound`,
+  `p += i` may read `p` early, while `i` is being evaluated
+  (`Red.compoundRead`, `compoundLhs`): the read is held, the element size
+  is started after it (`Red.vmCompoundStrideHeld`), and the update is
+  that of the held bytes (`Red.vmCompoundHeld`; `vm_rmw_held_stride`,
+  `vm_ptr_sub_held`, `vm_rmw_held_open`); a call ready in the size gives
+  the held read up (`Red.vmCompoundDrop`, `vm_rmw_held_drop`). The two
+  orders differ when `i` stores to a union member of another size that
+  overlaps `p`, which is no conflict (*Structures and unions*), as for
+  any compound assignment. A `volatile` pointer's
   update is a volatile read-modify-write, its two events consecutive
   (`VolRMW.vmPtrCompound`, `VolRMW.vmPtrIncDec`;
   `vol_vm_ptr_postinc_events`, `vol_vm_ptr_add_events`,
   `vol_vm_rmw_redex`; *Volatile read-modify-write*). With its operands
   evaluated each node is a redex of the slice (`NodeInSlice`), so one
   with no step is undefined.
-* **Bounds in type names** (`Red.vlaBoundL`, `vlaBoundR`,
-  `vlaBoundLoc`). `vlaBoundExpr bnd size rest` evaluates `size` as an
+* **Bounds in type names** (`Red.vlaBoundL`, `vlaBoundR`). `vlaBoundExpr bnd size rest` evaluates `size` as an
   ordinary operand, unsequenced with its siblings (6.5p2: `sizeof(int[i++])
   + i` is undefined, `vla_bound_expr_unseq_ub`), stores a positive value
   that `size_t` holds in the bound, as `Step.vlaBoundV` does at a
@@ -3951,10 +3959,9 @@ typedef that sets no bound (*Excluded* below).
   after it as a comma's second operand is (6.7.6.2p5). A value that is 0
   or negative, too large or indeterminate has no step, and the node is
   a redex of the slice, so this is undefined (6.7.6.2p5;
-  `vla_bound_expr_zero_no_step`). The node's value, or the object it
-  designates (a compound literal of pointer-to-VLA type), is `rest`'s,
-  with the size's accesses kept in its footprint (`vla_bound_expr_value`,
-  `vla_bound_expr_loc`). The frontend emits the node exactly when C17
+  `vla_bound_expr_zero_no_step`). The node's value is `rest`'s, an
+  rvalue, with the size's accesses kept in its footprint
+  (`vla_bound_expr_value`). The frontend emits the node exactly when C17
   6.5.3.4p2 evaluates the operand: `sizeof(int[n++])` and
   `sizeof(int[3][n++])` are `vlaBoundExpr`s whose size has the
   increment, and `sizeof(n++)` and `sizeof(int[3])`, of types that are
@@ -3966,13 +3973,12 @@ typedef that sets no bound (*Excluded* below).
   body a variable one, whose bound the body's leading `vlaBound`
   statements set from the parameters (`frontend_vm_param`). The outermost
   dimension is adjusted away (6.7.6.3p7: `int a[n][m]` is
-  `int (*)[m]`). The frontend evaluates its size expression at entry
-  only if it has side effects, as an expression statement whose value is
-  discarded (6.9.1p10 evaluates it; GCC does), so it is never checked
-  positive: `int f(int n, int a[n++])` called with `n == 0` returns 1,
-  where C17 makes the zero bound undefined (6.7.6.2p5). This is more
-  defined than C, a frontend and model choice (*Known imprecisions*);
-  checking it needs the frontend to keep the evaluated bound. <a id="c17-122"></a>*More defined than C17 (6.7.6.2p5): forbids* assuming that the evaluated bound of a variably modified parameter is positive. Type
+  `int (*)[m]`). Its size expression is still evaluated on entry
+  (6.9.1p10): the pinned frontend keeps it (`Param.outerBound`) and
+  saves it in a hidden bound by a leading `vlaBound` statement
+  (`frontend_vm_param_outer`), which the *Bounds* rules run, so it is
+  checked positive: `int f(int n, int a[n++])` called with `n == 0` is
+  undefined (`Step.vlaBoundUB`, 6.7.6.2p5). <a id="c17-122"></a>*No longer more defined than C17 (6.7.6.2p5):* the frontend before lean-c-frontend 9e5af26 evaluated the bound only for its side effects and never checked it; since then it is evaluated and checked, and the item is withdrawn. Type
   compatibility (`tyCompat`, `tyCompatIn`) treats a variable or
   unspecified length as compatible with any length (6.7.6.2p6). So a call
   through the prototype and a definition with `int a[n][n]` match
@@ -4045,9 +4051,9 @@ typedef's declaration saved, which is a plain `vlaSizeof`) is a
 So is a compound literal of a variably modified type (`(int (*)[n]){ 0
 }`; one whose type is itself a VLA violates a constraint, C17
 6.5.2.5p1, and the frontend rejects it, `frontend_vla_compound_literal`):
-its `rest` is the literal, of a pointer type of fixed size, an object as
-any compound literal is (*Compound literals and statement expressions*;
-`vla_bound_expr_loc`). `++*q`, `*q += 1` and the like on an lvalue of
+its `rest` is the literal's address, and the literal, of a pointer type
+of fixed size, is `*` of the node, an object as any compound literal is
+(*Compound literals and statement expressions*; `frontend_vla_lit_shape`). `++*q`, `*q += 1` and the like on an lvalue of
 pointer-to-VLA type that is not a plain variable are the update nodes
 above with that lvalue (`frontend_vm_ptr_incdec`).
 
@@ -5978,10 +5984,19 @@ revealed, and the value as an ABI value), recorded as `Step.vol` records
 its events (`atomic_vol_load`, `step_atomicVol`), and `Step.atomic`
 excludes it, so it has no step without the event
 (`atomic_vol_not_silent`, `atomic_vol_store_not_silent`); with no step it is
-undefined (`Step.atomicVolUB`, `step_atomicVolUB`). *Model choice:*
-read-modify-writes, exchanges and compare-exchanges of a volatile object,
-and a volatile `expected`, are outside (stuck). A read-modify-write or
-exchange of a volatile object is a read and a write of it. For a
+undefined (`Step.atomicVolUB`, `step_atomicVolUB`). A volatile atomic
+exchange is one step too, with one event that carries the value read and
+the value written (`Event.volRMW`, `AtomicVolStep.exchange`): the
+operation is one indivisible access (7.17.7.3), which GCC emits as one
+locked `xchg`, so no other event can come between its read and its
+write. This is the form the pinned frontend gives
+`__atomic_test_and_set` through a `void *` (`tas_void_steps`; through
+`&x` on a non-volatile object it is the plain exchange,
+`tas_plain_steps`, with the same value and store). The target relation
+(`Target.Abi.AccsMatch`) has no case for `Event.volRMW` yet: the intake
+refuses every atomic operation (`slice.atomic`). *Model choice:*
+read-modify-writes other than exchange and compare-exchanges of a
+volatile object, and a volatile `expected`, are outside (stuck). For a
 compare-exchange the volatile accesses depend on the outcome. If the
 object is volatile, success reads and writes it and failure only reads
 it. If `*expected` is volatile, success reads it once and failure reads
@@ -6035,8 +6050,8 @@ that keeps the object's `volatile` qualifier, and is volatile also on an
 `atomic_flag` or through a `void *` (kim-em/lean-c-frontend#144 and
 #177, fixed in lean-c-frontend 83f9764 and 88eb88a; `frontend_flags`):
 `__atomic_clear` on a volatile flag is a volatile atomic store with its
-event, and `__atomic_test_and_set` a volatile exchange, outside
-(*Volatile*). Three more gaps of the frontend before 83f9764 are fixed
+event, and `__atomic_test_and_set` a volatile exchange with its one
+read-modify-write event (*Volatile*). Three more gaps of the frontend before 83f9764 are fixed
 there and pinned by tests: GCC's fetch builtins on a pointer convert
 their operand to `size_t` directly, where they went through `(long)(T
 *)n`, undefined for a negative `n` (6.3.2.3p6;
@@ -9246,10 +9261,11 @@ numbers here are C17's (unchanged from C11).
   positive (6.7.6.2p5). Since lean-c-frontend 9e5af26 the frontend keeps
   the bound (`Param.outerBound`, a `variable` length) and evaluates it at
   the body's entry into a hidden bound, by a `vlaBound` statement, which
-  the source steps have no rule for: such a `main` is stuck on entry,
-  outside the supported domain, where the frontend before it adjusted the
+  the source semantics runs (`Step.vlaBoundS`, `vlaBoundV`; *Variable
+  length arrays and `alloca`*, *Bounds*): a bound that is not positive is
+  undefined (`Step.vlaBoundUB`), where the frontend before it adjusted the
   type to `char **`, kept the bound only for its side effects and left it
-  unchecked. <a id="c17-79"></a>*No longer more defined than C17 (6.7.6.2p5, 6.9.1p10):* the bound is evaluated (lean-c-frontend 9e5af26), and the semantics has no rule for that evaluation yet, so it gives such a body no meaning rather than one C does not. The same holds of
+  unchecked. <a id="c17-79"></a>*No longer more defined than C17 (6.7.6.2p5, 6.9.1p10):* the bound is evaluated (lean-c-frontend 9e5af26) and checked by the source semantics. The compiler's intake refuses such a `main` (`profile.vla`). The same holds of
   the outermost variable bound of every array parameter (*Known imprecisions*).
   An inner bound (`int a[1][n]`) stays in the adjusted, variably
   modified type, and the frontend emits a `vlaBound` entry statement for
@@ -9581,7 +9597,7 @@ that will read the fields, with their further values, come later
 | [Variable length arrays and `alloca`](#c17-119) | 6.7.6.2p5 | skipping the evaluation of a size expression that does not change a `sizeof` result of VLA type, or evaluating one under a `sizeof` of fixed size |
 | [Variable length arrays and `alloca`](#c17-120) | 6.5.3.4p2, 6.5p5 | assuming that the element size of pointer arithmetic on a pointer to a VLA type is representable (deducing `p + 1 != p`) |
 | [Variable length arrays and `alloca`](#c17-121) | 6.5p2 | treating as undefined, or reordering, a side effect in an evaluated `sizeof` operand of VLA type that is unsequenced with another access to the same object in the full expression |
-| [Variable length arrays and `alloca`](#c17-122) | 6.7.6.2p5 | assuming that the evaluated bound of a variably modified parameter is positive |
+| [Variable length arrays and `alloca`](#c17-122) | 6.7.6.2p5 | (withdrawn: the bound is evaluated by a `vlaBound` entry statement, which the semantics checks positive) |
 | [Variable length arrays and `alloca`](#c17-123) | 6.7.6.2p6 | assuming that variably modified operands whose types must be compatible have equal evaluated lengths (folding a comparison, or a difference's scaling, on that assumption) |
 | [Compound literals](#c17-41) | 6.2.4p6, 6.7.9p10 | giving the field different values at different uses: the model fixes its bits at the copy, where C17 leaves it indeterminate (an unspecified value at each use, or undefined to use where 6.3.2.1p2 applies); per-bit determinacy removes the choice |
 | [Compound literals](#c17-42) | 6.7.9p23 | evaluating another initialiser between the writes of a zero step over a structure or union, or over an array of scalars (`Red.litZero` zeroes an omitted `int a[2]` member in one step, so an initialiser reaching the earlier instance never sees one element zeroed and the other still holding its old value), and splitting a string initialiser's character writes from its zero-filled tail so that a sibling initialiser runs between them (`Red.litString` writes both in one `Mem.setBytes`: on a re-evaluation of a literal whose `char a[4]` member is initialised by `"x"`, a sibling never sees the new `a[0]` with the old `a[3]`, though 6.7.9p14 and p21 do not tie the explicit characters to the implicit zeros; `Step.initString` does the same for a declared array, *Arrays initialised from a literal*), and moving a zero step relative to the explicit stores: `Red.litZero` takes only the first pending step, so on a re-evaluation of a literal with steps for `.a`, an omitted `.b` and `.c`, a sibling reading the earlier instance never sees the new `c` with the old `b`, though 6.7.9p19 does not place the implicit zero relative to the explicit stores |
@@ -9621,7 +9637,7 @@ that will read the fields, with their further values, come later
 | [The startup state](#c17-76) | 6.7.9p9, 6.7.9p10, 6.2.6.1p6 | emitting other values for those bytes, or folding a character read of one to a value other than zero: the padding of an explicitly initialised object (an implicitly initialised object's padding is zero under 6.7.9p10 already), and, for any static union, the bytes beyond its initialised member (the first named member when 6.7.9p10 initialises it implicitly, the designated one otherwise), which 6.2.6.1p7 leaves unspecified (`static union { unsigned char c; unsigned char a[2]; } u;`, the second byte of `a`; with `= { .a = {1, 2} }` that byte is initialised to 2 and not in the tail) |
 | [The program's arguments](#c17-77) | 5.1.2.2.1p2 | treating a path that overwrites an element of the `argv` pointer array (`argv[0] = p`) as unreachable on the ground that the array need not be writable (Linux gives it writable stack memory, which is why the choice is sound, not why it costs nothing) |
 | [The program's arguments](#c17-78) | 6.7.6.3p7 | assuming that `argv` points to the `[static n]` minimum |
-| [The program's arguments](#c17-79) | 6.7.6.2p5, 6.9.1p10 | (withdrawn: lean-c-frontend 9e5af26 evaluates the bound by a `vlaBound` entry statement, which has no rule: outside the supported domain) |
+| [The program's arguments](#c17-79) | 6.7.6.2p5, 6.9.1p10 | (withdrawn: lean-c-frontend 9e5af26 evaluates the bound by a `vlaBound` entry statement, which the semantics checks positive; refused by the intake) |
 | [Small constructs](#c17-80) | 6.2.4p2 | treating the copy of a pointer to a dead object, or its conversion to another pointer type, as grounds to discard the execution (a conversion to an integer or to `_Bool` has no step, `Conv.ptrToInt` asking `Mem.LivePtr` and `Mem.ptrTruth` a live pointer) (eliminating such a copy as a dead store, when nothing uses it, stays allowed) |
 | [Small constructs](#c17-81) | 6.3.1.4p2 | treating the conversion of an `unsigned __int128` beyond `float`'s range as unreachable |
 | [Small constructs](#c17-82) | 7.12.2p2 | treating a body with a misplaced `FP_CONTRACT` pragma as unreachable, even with no floating expression to contract |
@@ -9645,7 +9661,7 @@ that will read the fields, with their further values, come later
 | [Known imprecisions (TODO)](#c17-100) | 6.5.2.3p4, 6.5p2 | treating such a byte read and an unsequenced store to the other object as undefined, or assuming that they do not overlap; either order of the two stays allowed |
 | [Known imprecisions (TODO)](#c17-101) | 6.5p2 | reordering a bit-field's store or compound read past an overlapping member's access that the semantics orders before or after it, which changes the result (`u.a += (u.c = 1, 1)`) or the element incremented, and treating the execution as undefined on the basis of an order the semantics does not take (*Volatile and bit-field compound assignments read last*, *Stores made when the node reduces*) |
 | [Known imprecisions (TODO)](#c17-102) | 6.7.6.3p7 | assuming that a `[static n]` parameter points to `n` elements (speculative loads, hoisting them out of conditionals) |
-| [Known imprecisions (TODO)](#c17-103) | 6.7.6.2p5, 6.5.5p5 | (withdrawn: lean-c-frontend 9e5af26 evaluates the bound by a `vlaBound` entry statement, which has no rule: outside the supported domain) |
+| [Known imprecisions (TODO)](#c17-103) | 6.7.6.2p5, 6.5.5p5 | (withdrawn: lean-c-frontend 9e5af26 evaluates the bound by a `vlaBound` entry statement, which the semantics checks positive) |
 | [Known imprecisions (TODO)](#c17-104) | 6.3.2.1p1, p3, 6.5.6p8 | using row bounds (dependence analysis per row), and treating as unreachable the decay of an array designator that designates no array object (a path where it is reached, even if the resulting pointer is never used) |
 | [Known imprecisions (TODO)](#c17-105) | 6.7.5p8 | treating a program whose declarations of one object have different alignment specifiers, or whose other declaration has a specifier where the definition has none (`int g = 1;` with `extern _Alignas(4) int g;`, which `Linked.WF.alignDef` accepts as the alignments agree), as unreachable (the emitted layout makes its accesses work; it does not restore 6.7.5p8's requirement) |
 | [Known imprecisions (TODO)](#c17-106) | 6.3.2.3p7 | inferring a structure's, union's, enumerated, atomic-aggregate, complex or x87 `long double` type's alignment from the conversion alone (folding a later test of the pointer's low bits, or a vector access the conversion alone would justify), and treating the conversion itself as undefined; a whole-aggregate load or store through the pointer still checks `objAlign` (`Red.loadAgg`, `Red.assignAgg`, `Mem.Resolve`), so alignment-based accesses at such an access stay allowed |
@@ -10486,13 +10502,13 @@ checked for compatibility (*Type compatibility*).
   `T *a` (an inner bound is not erased: *The program's arguments*) and,
   since lean-c-frontend 9e5af26, keeps the bound (`Param.outerBound`, a
   `variable` length), which the body's entry evaluates into a hidden
-  bound by a `vlaBound` statement. The source steps have no rule for it,
-  so such a body is stuck on entry: outside the supported domain, where
-  before the bound went unchecked. <a id="c17-103"></a>*No longer more defined than C17 (6.7.6.2p5, 6.5.5p5):* the frontend evaluates the bound (lean-c-frontend 9e5af26), and the semantics gives such a body no meaning until it has a rule for that evaluation. This includes `int main(int argc, char *argv[argc -
+  bound by a `vlaBound` statement. The source semantics runs it (*Variable
+  length arrays and `alloca`*, *Bounds*: `Step.vlaBoundS`, `vlaBoundV`),
+  undefined behaviour of the evaluation included, and a value that is not
+  positive is undefined (`Step.vlaBoundUB`; `frontend_vm_param_outer`),
+  where before the bound went unchecked. <a id="c17-103"></a>*No longer more defined than C17 (6.7.6.2p5, 6.5.5p5):* the frontend evaluates the bound (lean-c-frontend 9e5af26) and the source semantics checks it (#157). This includes `int main(int argc, char *argv[argc -
   1])` (*The program's arguments*). The compiler's intake refuses such
-  parameters (`profile.vla`). TODO: the semantics to evaluate the bound
-  on entry, undefined behaviour of the evaluation included, and check
-  its value (#157).
+  parameters (`profile.vla`).
 
 * Pointer arithmetic within a row of an array of arrays is bounded by the
   whole object, not the row: `a[0][3]` for `int a[2][3]` is `a[1][0]`,

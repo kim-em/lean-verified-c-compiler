@@ -121,3 +121,7 @@ compiles; no internal error occurs across the test suite.
   after the store of 1). Lifting it needs the frontend to keep the value
   in place or to mark the hoisting (kim-em/lean-c-frontend#233), or the
   semantics to give GCC's order.
+  A C local named `__initv` that shadows another, which the frontend
+  renames `__initv.N`, the temporaries' form, is refused with it
+  (`Slice.isUserInitvName`, `user_initv_rejected`), so that its read does
+  not pass for a temporary's; the identifier is reserved (C17 7.1.3).
