@@ -29,11 +29,11 @@ compare traces through it (`Sem.RefinesBy`, `Sem/Match.lean`):
 * `envStep`, `exit` and `abort` carry the same operations and status;
 * one instruction's data accesses are the volatile accesses `vol` it
   performs, in order, each of the same kind, address and bytes; an access
-  that performs none touches no volatile range of the image
-  (`Ctx.volRanges`: the objects defined volatile with static storage
-  duration). So for those objects every access is a source volatile
+  that performs none touches no range of `Ctx.volRanges` (the volatile
+  objects with static storage duration the units define, or declare and
+  use). So for an object in `volRanges` every access is a source volatile
   access, in order, and none is missing; for an automatic volatile
-  object, and a volatile access to an object not defined volatile, every
+  object, and a volatile access to an object outside `volRanges`, every
   source access is made in order, and the target may make others.
 
 The argument and result values are scalars here, of class INTEGER (an

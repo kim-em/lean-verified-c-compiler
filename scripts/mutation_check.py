@@ -12178,7 +12178,7 @@ MUTATIONS += [
     dict(id="m50-sig-enum-in",
          what='DefCovered: a definition may bind an enumerated parameter',
          file=ABI_DOM,
-         hunks=[('    !isEnum q.var.type.ty.nonAtomic)', '    true)')],
+         hunks=[('!isEnum q.var.type.ty.nonAtomic &&', 'true &&')],
          test=(ABI_TESTS, "not_defCovered_enum_param")),
     dict(id="m50-sig-valist-atomic",
          what='SigCovered: an atomic va_list parameter is not a va_list parameter',
@@ -12250,6 +12250,11 @@ MUTATIONS += [
          file=ABI_DOM,
          hunks=[('    abiScalar T es q.incoming.ty &&', '    true &&')],
          test=(ABI_TESTS, "not_defCovered_struct_param")),
+    dict(id="m50-defcov-knr-atomic",
+         what="DefCovered: a K&R parameter recorded with an atomic passed type is covered",
+         file=ABI_DOM,
+         hunks=[('!isEnum q.var.type.ty.nonAtomic && !(body.knr && q.incoming.ty.isAtomic))', '!isEnum q.var.type.ty.nonAtomic && true)')],
+         test=(ABI_TESTS, "not_defCovered_knr_atomic")),
 ]
 
 if __name__ == "__main__":

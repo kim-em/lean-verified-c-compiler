@@ -129,9 +129,10 @@ The audit's "bounded stack window" is the restriction of this snapshot to
   the machine call uniquely (Codex's sixth and seventh reviews of PR
   #230). The three cases are disjoint:
   - `¬ CallInTarget`: the canonical `callIn fa [] ops`;
-  - `CallInTarget` but not `DefCovered` (its result, prototype and
-    variadicity from its type, its parameters from its body; Codex's
-    seventh and ninth reviews of PR #260): `callInUncovered fa ops`;
+  - `CallInTarget` but not `DefCovered` (its result and variadicity from
+    its type, its parameters from its body, with or without a prototype;
+    Codex's seventh, ninth and tenth reviews of PR #260):
+    `callInUncovered fa ops`;
   - otherwise, `callIn fa vs ops` with the callee's shapes.
 - `retOut`: as now, labelled `.retOut (retState s)`.
 - `exit`, `abort`, `envStep`, `envIdle`: unchanged, apart from the label type.
@@ -423,8 +424,8 @@ Notes:
   a large struct look the same. `Ctx` has no signatures, and keeps none
   (decision 50:b). So the C semantics emits a distinct event for this
   call, `C.Event.callInUncovered fa ops`, only when the definition at `fa`
-  is not covered (`DefCovered`: its result, prototype and variadicity
-  from its type, and the parameters its body binds, which can differ from
+  is not covered (`DefCovered`: its result and variadicity from its
+  type, and the parameters its body binds, which can differ from
   an earlier compatible declaration's), and then goes `envBad`. A covered definition's call
   in emits `callIn`, never this event. `AbiMatch` matches a machine
   `callIn` at `fa` with the same `ops` to it. It says nothing about the
@@ -487,8 +488,10 @@ Notes:
 - `C.Event.forbidden`'s exact form, and the theorem that no C step emits
   it.
 - an instruction-kind tag on `X64Event.mem`, checked by `EvMatch.mem`, so
-  that after the switch only an `xchg` matches a single volatile write
-  (#149 §4, its Codex round 85);
+  that after the switch only an `xchg` may collapse a machine read and
+  write of the same span into one source volatile write; an instruction
+  that makes only the matching write needs no exception (#149 §4, its
+  Codex round 85);
 - the TLS base of a spawned thread (`fsBase`), carried in a machine-only
   `tls` field of the `envStep` event, not in the `spawn` op. `AbiMatch`
   ignores the field, so the operations are compared as now (#149 §4, its

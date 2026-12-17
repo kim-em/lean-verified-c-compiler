@@ -111,13 +111,16 @@ not the type's: the type can be an earlier compatible declaration's
 (`int cb(enum E);` then `int cb(int x) {...}`, or the other way round),
 or have no prototype (a K&R definition, or `int cb() {...}`, C17
 6.7.6.3p14, which binds nothing), and a call in passes what the body
-takes. -/
+takes. A K&R parameter whose recorded passed type is atomic is not
+covered: the pinned frontend records `_Atomic float` there, not the
+promoted `double` (6.5.2.2p6; docs/C-SEMANTICS.md, *Frontend gap*,
+kim-em/lean-c-frontend#143), so its ABI value would be misread. -/
 def DefCovered (T : Target) (cs : Array Composite) (es : Array EnumInfo) (ft : FunType) (body : FunctionBody) :
     Bool :=
   (match ft with | .mk r _ v _ => RetCovered T es r && !v) &&
   body.params.toList.all (fun q =>
     abiScalar T es q.incoming.ty &&
     !isVaListParam cs q.incoming.ty.nonAtomic && !isVaListParam cs q.var.type.ty.nonAtomic &&
-    !isEnum q.var.type.ty.nonAtomic)
+    !isEnum q.var.type.ty.nonAtomic && !(body.knr && q.incoming.ty.isAtomic))
 
 end VerifiedCC.C

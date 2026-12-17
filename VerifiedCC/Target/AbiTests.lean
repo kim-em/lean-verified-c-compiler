@@ -918,6 +918,25 @@ theorem not_defCovered_struct_ret :
     DefCovered CFrontend.Target.x86_64_linux #[] es (.mk (.ofType (.composite 0)) [] false true) default = false := by
   decide
 
+open CFrontend.Ast in
+/-- A K&R `float` parameter, passed as a `double`. -/
+def knrFloat : Param := { param (.float .float) with incoming := .ofType (.float .double) }
+
+open CFrontend.Ast in
+/-- `int cb(x) float x; { ... }` with no prototype: the caller passes a
+`double`, which the body binds as a `float`; covered. -/
+theorem defCovered_knr_float :
+    DefCovered CFrontend.Target.x86_64_linux #[] es (.mk (.ofType (.int .int)) [] false false)
+      { (default : FunctionBody) with knr := true, params := #[knrFloat] } = true := by decide
+
+open CFrontend.Ast in
+/-- `float cb(x) _Atomic float x; { ... }`: the pinned frontend records
+`_Atomic float` as the passed type, not `double`, so it is not covered. -/
+theorem not_defCovered_knr_atomic :
+    DefCovered CFrontend.Target.x86_64_linux #[] es (.mk (.ofType (.float .float)) [] false false)
+      { (default : FunctionBody) with knr := true, params := #[param (.atomic (.float .float) 4 4)] } = false := by
+  decide
+
 /-- An empty volatile range touches nothing. -/
 def Xe : Ctx := { addr := fun _ => none, volRanges := [(0x3001, 0x3001)] }
 
