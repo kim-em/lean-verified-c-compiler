@@ -1,0 +1,96 @@
+name: Software tracker
+
+# The public software tracker page (docs/TRACKER.md), deployed to GitHub
+# Pages with the Pages actions: there is no gh-pages branch, and the
+# collected data is published with the page, never committed to main.
+#
+# It runs after CI has passed on main, and on demand on main. It builds
+# nothing CI has not built: CI's Lake cache is restored (never saved), so
+# `lake build lean-cc` is a no-op on that commit. Hosted CI is main-only
+# (ci.yml); this workflow adds no pull-request or other push trigger.
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    if: >-
+      github.repository == 'kim-em/lean-verified-c-compiler' &&
+      ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+       (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          persist-credentials: false
+
+      # The key is ci.yml's, on the same commit, so this restores the cache
+      # CI's build saved. Restore only: this workflow never writes a cache.
+      - name: Restore CI's elan and Lake cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            ~/.elan
+            .lake
+          key: lean-${{ runner.os }}-${{ hashFiles('lean-toolchain') }}-${{ hashFiles('lake-manifest.json') }}-${{ hashFiles('**/*.lean', 'lakefile.toml') }}
+          restore-keys: |
+            lean-${{ runner.os }}-${{ hashFiles('lean-toolchain') }}-${{ hashFiles('lake-manifest.json') }}-
+
+      - name: Install elan (toolchain from lean-toolchain)
+        run: |
+          if [ ! -x "$HOME/.elan/bin/elan" ]; then
+            curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh -o elan-init.sh
+            bash elan-init.sh -y --default-toolchain none
+          fi
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+
+      - name: lean-cc (from CI's cache)
+        run: lake build lean-cc
+
+      # gcc 11, the pinned baseline (docs/BENCHMARKS.md), and the runner's
+      # clang; collect.py records both versions.
+      - name: Install gcc 11 and clang
+        run: sudo apt-get update -q && sudo apt-get install -y --no-install-recommends gcc-11 clang
+
+      - name: Fetch the programs (tests/MANIFEST, checksums verified)
+        run: bench/fetch.sh coremark embench-iot benchmarksgame sqlite lua expat zlib inih
+
+      - name: Collect
+        run: python3 -I scripts/tracker/collect.py --lean-cc .lake/build/bin/lean-cc --gcc gcc-11 --clang auto --out "$RUNNER_TEMP/tracker/results.json"
+
+      # Runtimes and sizes: the benchmark protocol's results files on main.
+      - name: Generate the pages
+        run: |
+          python3 -I scripts/tracker/generate.py --results "$RUNNER_TEMP/tracker/results.json" --bench bench/results/*.json --out "$RUNNER_TEMP/site"
+          cp "$RUNNER_TEMP/tracker/results.json" "$RUNNER_TEMP/site/results.json"
+
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: ${{ runner.temp }}/site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      # Here rather than in build, which runs with read-only permissions.
+      - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

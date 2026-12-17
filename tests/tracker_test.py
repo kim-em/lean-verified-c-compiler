@@ -1,0 +1,277 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Lean FRO, LLC.
+"""Unit tests of the software tracker (scripts/tracker, docs/TRACKER.md;
+run by tests/run.sh): collect.py's diagnostic parsing, path display and
+deduplication; generate.py's classification, escaping and output; the
+checked-in tables (programs.toml, unblockers.toml, which must have a rule
+for every intake diagnostic code in the Lean sources); and the deploy
+workflow's triggers, permissions and action pins. Needs no Lean build and
+no fetched inputs. Prints one PASS/FAIL line per test; exits non-zero if
+any fails.
+Usage: python3 -I tests/tracker_test.py"""
+import glob
+import json
+import os
+import re
+import shutil
+import sys
+import tempfile
+import tomllib
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "scripts", "tracker"))
+import collect  # noqa: E402
+import generate as gen  # noqa: E402
+
+fails = 0
+
+
+def check(name, ok):
+    global fails
+    print(("PASS " if ok else "FAIL ") + "tracker: " + name)
+    if not ok:
+        fails += 1
+
+
+def raises(f, exc=gen.DataError):
+    try:
+        f()
+    except exc:
+        return True
+    return False
+
+
+# --- collect.py: diagnostics ------------------------------------------------
+err = ("hello.c:2:24: error: function 'printf' is variadic; varargs are a later slice [slice.function]\n"
+       "/usr/include/stdio.h:350:12: error: a parameter of 'printf' has type 'pointer to const char', "
+       "outside the slice [slice.type]\n"
+       "error: string literals are outside the slice [slice.string]\n"
+       "x.c:1:1: error: the elaboration profile rejects atomic types and operations (__atomic_load_n) "
+       "[profile.atomics]\n"
+       "x.c:3:1: error: something without a code\n"
+       "lean-cc: hello.c: outside the slice (6 reasons above)\n")
+d, o = collect.parse_diagnostics(err)
+check("parse_diagnostics: four coded diagnostics",
+      [x["code"] for x in d] == ["slice.function", "slice.type", "slice.string", "profile.atomics"])
+check("parse_diagnostics: location and message",
+      d[0] == dict(code="slice.function", message="function 'printf' is variadic; varargs are a later slice",
+                   file="hello.c", line=2, col=24))
+check("parse_diagnostics: a diagnostic without a location", "file" not in d[2])
+check("parse_diagnostics: an uncoded error is kept as another line, the summary is dropped",
+      o == ["x.c:3:1: error: something without a code"])
+
+cache = "/c/bench"
+roots = [(cache + "/zlib/unpacked/zlib-1.3.1", "zlib"), (ROOT, "")]
+check("display_path: under the record root",
+      collect.display_path(cache + "/zlib/unpacked/zlib-1.3.1/sub/../deflate.c", roots) == "zlib/deflate.c")
+check("display_path: in the repository",
+      collect.display_path(os.path.join(ROOT, "scripts/tracker/classics/hello.c"), roots)
+      == "scripts/tracker/classics/hello.c")
+check("display_path: a system header as it is",
+      collect.display_path("/usr/include/stdio.h", roots) == "/usr/include/stdio.h")
+check("display_path: any other host path by its base name only",
+      collect.display_path("/home/runner/work/secret/x.h", roots) == "x.h")
+check("display_path: a prefix of a directory name is not that directory",
+      collect.display_path(cache + "/zlib/unpacked/zlib-1.3.1x/a.c", roots) == "a.c")
+
+dd = collect.dedupe([dict(code="a.b", message="m", file="h.h", line=1, col=1, unit="u1"),
+                     dict(code="a.b", message="m", file="h.h", line=1, col=1, unit="u2"),
+                     dict(code="a.b", message="m", file="h.h", line=2, col=1, unit="u2")])
+check("dedupe: a header's diagnostic in two units counts twice, once listed",
+      [x["repeats"] for x in dd] == [2, 1] and all("unit" not in x for x in dd))
+
+# --- generate.py: classification ----------------------------------------------
+ubs, rules = gen.load_unblockers(os.path.join(ROOT, "scripts", "tracker", "unblockers.toml"))
+check("classify: variadic slice.function is varargs-calls",
+      gen.classify("slice.function", "function 'printf' is variadic; varargs are a later slice", rules)
+      == "varargs-calls")
+check("classify: other slice.function falls to its catch-all",
+      gen.classify("slice.function", "function 'f' has no prototype", rules) == "functions")
+check("classify: const pointer type is const",
+      gen.classify("slice.type", "a parameter of 'f' has type 'pointer to const char', outside", rules)
+      == "const")
+check("classify: a prefix rule (names.*)", gen.classify("names.symbol", "x", rules) == "names")
+check("classify: an unknown frontend code falls to '*'", gen.classify("expr.cast", "x", rules) == "frontend")
+check("classify: no code is unclassified", gen.classify(None, "x", rules) == "unclassified")
+check("norm: identifiers masked, quoted types kept",
+      gen.norm("a parameter of 'printf' has type 'pointer to const char'")
+      == "a parameter of '…' has type 'pointer to const char'")
+
+# Every intake diagnostic code of this repository has a rule without a
+# match (its catch-all), so no reason of ours is left unclassified.
+codes = set()
+for d_ in ("VerifiedCCSpec", "VerifiedCC", "Driver"):
+    for path in glob.glob(os.path.join(ROOT, d_, "**", "*.lean"), recursive=True):
+        if "Tests" in os.path.basename(path):
+            continue
+        with open(path, encoding="utf-8") as f:
+            codes |= set(re.findall(r'"((?:slice|bounds|names)\.[a-z0-9-]+)"', f.read()))
+catch_all = {r["code"] for r in rules if r["match"] is None}
+uncovered = sorted(c for c in codes
+                   if c not in catch_all and not any(p.endswith(".*") and c.startswith(p[:-1]) for p in catch_all))
+check(f"unblockers.toml: a catch-all rule for each of the {len(codes)} intake codes"
+      + (f" (missing: {', '.join(uncovered)})" if uncovered else ""), len(codes) > 20 and not uncovered)
+check("unblockers.toml: a final '*' rule", rules[-1]["code"] == "*" and rules[-1]["match"] is None)
+work = tempfile.mkdtemp(prefix="vcc-tracker-test-")
+try:
+    bad = os.path.join(work, "bad.toml")
+    with open(bad, "w") as f:
+        f.write('[[unblocker]]\nid = "unclassified"\ntitle = "u"\norder = 1\nprs = ["1"]\n')
+    check("load_unblockers: a PR that is not a number is refused", raises(lambda: gen.load_unblockers(bad)))
+    with open(bad, "w") as f:
+        f.write('[[unblocker]]\nid = "unclassified"\ntitle = "u"\norder = 1\n'
+                '[[rule]]\ncode = "*"\nunblocker = "nope"\n')
+    check("load_unblockers: a rule naming an unknown unblocker is refused",
+          raises(lambda: gen.load_unblockers(bad)))
+    with open(bad, "w") as f:
+        f.write('[[unblocker]]\nid = "unclassified"\ntitle = "u"\norder = 1\nplan = "x\\" onclick=\\"y"\n')
+    check("load_unblockers: a plan anchor that is not a slug is refused",
+          raises(lambda: gen.load_unblockers(bad)))
+
+    # --- programs.toml -----------------------------------------------------
+    with open(os.path.join(ROOT, "scripts", "tracker", "programs.toml"), "rb") as f:
+        progs = tomllib.load(f)["program"]
+    br = collect.load_bench_run()
+    wnames = {w["name"] for w in br.WORKLOADS}
+    names = [p["name"] for p in progs]
+    check("programs.toml: names unique and valid",
+          len(set(names)) == len(names) and all(gen.NAME.match(n) for n in names))
+    check("programs.toml: kinds valid",
+          all(p["kind"] in ("benchmark", "software", "classic") for p in progs))
+    check("programs.toml: every bench/run.py workload is some program's",
+          wnames == {b for p in progs for b in p.get("bench", [])})
+    check("programs.toml: every benchmark program's workloads share one build",
+          all(len({br.build_id(w) for w in br.WORKLOADS if w["name"] in p["bench"]}) == 1
+              for p in progs if "bench" in p))
+    man = collect.parse_manifest(os.path.join(ROOT, "tests", "MANIFEST"))
+    check("programs.toml: every record is in tests/MANIFEST",
+          all(p.get("record", "repo") == "repo" or p["record"] in man for p in progs))
+    check("programs.toml: this repository's sources exist",
+          all(os.path.isfile(os.path.join(ROOT, p["root"], s))
+              for p in progs if p.get("record") == "repo" for s in p["srcs"]))
+    check("programs.toml: includes hello world", "hello" in names)
+
+    # --- generate.py: output and escaping ------------------------------------
+    evil = '<script>alert("x")</script>&\'"'
+    results = dict(
+        schema=gen.RESULTS_SCHEMA, date=evil, commit="0123456789abcdef0123456789abcdef01234567",
+        levels=["-O0", "-O1"], diag_level="-O1",
+        compilers={"lean-cc": dict(version=evil, available=True), "gcc": dict(version="gcc 11", available=True),
+                   "clang": dict(version=None, available=False, note=evil)},
+        host=dict(cpu_model=evil, os="os"),
+        programs=[
+            dict(name="evil", title=evil, kind="software", record="zlib", bench=[],
+                 upstream="javascript:alert(1)", revision=evil, licence=evil, units=[evil],
+                 results={"lean-cc": {"-O1": dict(status="refused", compile_seconds=0.1, units={})},
+                          "gcc": {"-O0": dict(status="ok", compile_seconds=0.05, units={}),
+                                  "-O1": dict(status="ok", compile_seconds=0.05, units={})}},
+                 diagnostics=[dict(code="slice.function", message="function " + evil + " is variadic",
+                                   file=evil, line=1, col=2, repeats=3),
+                              dict(code="weird.code", message=evil, repeats=1)],
+                 diagnostics_total=4, other_errors=[evil]),
+            dict(name="fib", title="Fib", kind="classic", record="repo", bench=[], units=["a.c"],
+                 results={"lean-cc": {"-O1": dict(status="ok", compile_seconds=0.2, units={}, run="same")},
+                          "gcc": {"-O1": dict(status="ok", compile_seconds=0.1, units={}, run="reference")}},
+                 diagnostics=[], other_errors=[]),
+            dict(name="coremark", title="CoreMark", kind="benchmark", record="coremark", bench=["coremark"],
+                 units=[], results={}, diagnostics=[], other_errors=[], missing=["coremark/core_main.c"]),
+        ])
+    rpath = os.path.join(work, "r.json")
+    with open(rpath, "w") as f:
+        json.dump(results, f)
+    benchfiles = sorted(glob.glob(os.path.join(ROOT, "bench", "results", "*.json")))
+    outdir = os.path.join(work, "site")
+    rc = gen.main(["--results", rpath, "--out", outdir, "--bench"] + benchfiles)
+    check("generate: exits 0", rc == 0)
+    pages = sorted(glob.glob(os.path.join(outdir, "**", "*.html"), recursive=True))
+    check("generate: index and one page per program",
+          sorted(os.path.relpath(p, outdir) for p in pages)
+          == ["index.html", "p/coremark.html", "p/evil.html", "p/fib.html"])
+    text = {os.path.relpath(p, outdir): open(p, encoding="utf-8").read() for p in pages}
+    allt = "\n".join(text.values())
+    check("generate: no tool string reaches the page unescaped",
+          "<script" not in allt and "alert(\"x\")" not in allt and "&lt;script&gt;" in text["p/evil.html"])
+    check("generate: every page is escaped, including the index's toolchain notes",
+          "&lt;script&gt;" in text["index.html"] and "<script" not in text["index.html"])
+    check("generate: an upstream that is not https is not a link", 'href="javascript' not in allt)
+    tags = re.findall(r"<(?:link|script|img|iframe|object|embed|form)\b[^>]*>", allt)
+    check("generate: no script, frame or form, and every stylesheet is local",
+          tags and all(t.startswith("<link") and re.search(r'href="(\.\./)?static/', t) for t in tags))
+    check("generate: a content security policy without scripts",
+          all("default-src 'none'" in t and "script-src" not in t for t in text.values()))
+    check("generate: the arena and chota are credited",
+          "Lean Kernel Arena" in text["index.html"] and "LICENSE-chota.txt" in text["index.html"])
+    check("generate: static files copied",
+          all(os.path.isfile(os.path.join(outdir, "static", f)) for f in gen.STATIC)
+          and os.path.isfile(os.path.join(outdir, ".nojekyll")))
+    check("generate: clang columns explained when clang is missing", "clang: not available" in text["index.html"])
+    check("generate: the varargs unblocker is listed with its plan link",
+          'id="u-varargs-calls"' in text["index.html"] and "PLAN.md#milestones" in text["index.html"])
+    check("generate: an unmapped frontend code goes to the frontend unblocker", 'id="u-frontend"' in text["index.html"])
+    check("generate: repeats count in the diagnostics", re.search(r'<td class="text-right">3</td>', text["p/evil.html"]))
+    check("generate: a compiled program shows a compile time ratio",
+          re.search(r"<td class=\"text-right\">2\.00×</td>", text["index.html"]) is not None)
+    check("generate: the gcc baselines from bench/results are shown on a benchmark page",
+          "coremark" in text["p/coremark.html"] and re.search(r"\d+ B", text["p/coremark.html"]))
+    check("generate: CompCert appears nowhere", "compcert" not in allt.lower())
+
+    for bad_name in ("../x", "A", ""):
+        r2 = dict(results, programs=[dict(results["programs"][1], name=bad_name)])
+        with open(rpath, "w") as f:
+            json.dump(r2, f)
+        check(f"load_results: program name {bad_name!r} refused", raises(lambda: gen.load_results(rpath)))
+    check("generate: a repository URL that is not GitHub's is refused",
+          gen.main(["--results", os.path.join(work, "nope.json"), "--out", outdir]) == 1
+          and raises(lambda: gen.generate(results, {}, ubs, rules, outdir, "https://evil/\"x")))
+    with open(rpath, "w") as f:
+        json.dump(dict(results, schema="other"), f)
+    check("load_results: another schema is refused", raises(lambda: gen.load_results(rpath)))
+
+    # bench/run.py results: keys by compiler and level; size-only files give sizes only.
+    b = gen.load_bench(benchfiles)
+    check("load_bench: gcc -O0 and -O1 timed, -Os sizes",
+          {("gcc", "-O0"), ("gcc", "-O1"), ("gcc", "-Os")} <= set(b)
+          and "runtime" in b[("gcc", "-O1")] and "runtime" not in b[("gcc", "-Os")])
+    check("bench_key: lean-cc and clang recognised",
+          gen.bench_key(dict(cc="/x/lean-cc", cflags=["-O1"])) == ("lean-cc", "-O1")
+          and gen.bench_key(dict(cc="clang", cflags=["-O2"])) == ("clang", "-O2"))
+finally:
+    shutil.rmtree(work, ignore_errors=True)
+
+# --- Static files: nothing loaded from elsewhere ---------------------------------
+for f in gen.STATIC:
+    if f.endswith(".css"):
+        with open(os.path.join(ROOT, "scripts", "tracker", "static", f), encoding="utf-8") as h:
+            css = h.read()
+        check(f"static/{f}: no @import and no remote url()",
+              "@import" not in css and not re.search(r"url\(\s*['\"]?(https?:)?//", css))
+
+# --- The workflow ------------------------------------------------------------------
+wf_path = os.path.join(ROOT, ".github", "workflows", "tracker.yml")
+with open(wf_path, encoding="utf-8") as f:
+    wf = f.read()
+on_block = re.search(r"(?ms)^on:\n(.*?)^\S", wf).group(1)
+triggers = re.findall(r"(?m)^  ([a-z_]+):", on_block)
+check("tracker.yml: triggered only by CI's completion on main and by hand",
+      sorted(triggers) == ["workflow_dispatch", "workflow_run"]
+      and re.search(r"workflows: \[CI\]", on_block) and re.search(r"branches: \[main\]", on_block)
+      and re.search(r"types: \[completed\]", on_block))
+check("tracker.yml: concurrency cancels in progress", re.search(r"(?m)^  cancel-in-progress: true", wf))
+uses = re.findall(r"(?m)^\s*(?:- )?uses:\s*(\S+)", wf)
+check(f"tracker.yml: every action ({len(uses)}) pinned by a full commit SHA",
+      uses and all(re.match(r"^[\w.-]+/[\w.-]+(/[\w./-]+)?@[0-9a-f]{40}$", u) for u in uses))
+check("tracker.yml: uses the Pages actions",
+      all(any(u.startswith(a + "@") for u in uses)
+          for a in ("actions/configure-pages", "actions/upload-pages-artifact", "actions/deploy-pages")))
+top = re.search(r"(?ms)^permissions:\n(.*?)^\S", wf)
+check("tracker.yml: workflow permissions are contents: read only",
+      top and [ln.strip() for ln in top.group(1).splitlines() if ln.strip()] == ["contents: read"])
+jobs = re.split(r"(?m)^  (?=[a-z][a-z0-9-]*:\n)", wf.split("\njobs:\n", 1)[1])
+writes = [j.split(":", 1)[0] for j in jobs if re.search(r"(pages|id-token): write", j)]
+check("tracker.yml: pages and id-token write only in the deploy job", writes == ["deploy"])
+check("tracker.yml: no secrets used", "secrets." not in wf)
+check("tracker.yml: checkout does not keep credentials",
+      all("persist-credentials: false" in j for j in jobs if "actions/checkout@" in j))
+check("tracker.yml: CompCert appears nowhere", "compcert" not in wf.lower())
+
+sys.exit(1 if fails else 0)

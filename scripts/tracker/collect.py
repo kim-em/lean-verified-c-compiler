@@ -1,0 +1,382 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Lean FRO, LLC.
+"""scripts/tracker/collect.py: compile the tracker's programs with lean-cc,
+gcc and clang and record what happened (docs/TRACKER.md).
+
+For each program of scripts/tracker/programs.toml and each optimisation
+level, every source is compiled separately with -c by each compiler, and
+timed. Where every unit compiles and the program links, it is linked; a
+classic is also run, and its output is compared with gcc -O1's. lean-cc's
+diagnostics at -O1 (the "... [CODE]" error lines) are recorded, with their
+locations relative to the program's record. The inputs come from
+bench/fetch.sh's cache ($BENCH_CACHE, default .cache/bench), which is
+verified (bench/fetch.sh --verify-only) before anything is compiled.
+
+Run with python3 -I. Usage:
+  collect.py --lean-cc PATH --out FILE [--gcc gcc] [--clang auto|none|PATH]
+             [--levels=-O0,-O1,-O2,-O3,-Os] [--reps N] [--only a,b]
+"""
+import argparse
+import datetime
+import importlib.util
+import json
+import os
+import platform
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import tomllib
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.dirname(os.path.dirname(HERE))
+SCHEMA = "lvcc-tracker-results/1"
+LEVELS = ["-O0", "-O1", "-O2", "-O3", "-Os"]
+DIAG_LEVEL = "-O1"
+TIMEOUT = 900
+# A diagnostic line: "FILE:LINE:COL: error: MESSAGE [CODE]" or
+# "error: MESSAGE [CODE]".
+DIAG = re.compile(r"^(?:(?P<file>.*?):(?P<line>\d+):(?P<col>\d+): )?error: "
+                  r"(?P<msg>.*?)\s*\[(?P<code>[a-z][a-z0-9-]*(?:\.[a-z0-9-]+)+)\]\s*$")
+MAX_DIAGS = 5000
+MAX_OTHER = 20
+
+
+def load_bench_run():
+    """bench/run.py as a module, for its workload table."""
+    spec = importlib.util.spec_from_file_location("bench_run", os.path.join(REPO, "bench", "run.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def parse_manifest(path):
+    """{record: {key: value}} of tests/MANIFEST (single-valued keys only)."""
+    recs, cur = {}, None
+    with open(path, encoding="utf-8") as f:
+        for line in f:
+            line = line.rstrip("\n")
+            if not line.strip() or line.startswith("#"):
+                continue
+            m = re.match(r"^\[([a-z0-9-]+)\]$", line)
+            if m:
+                cur = recs.setdefault(m.group(1), {})
+                continue
+            m = re.match(r"^([a-z-]+):\s*(.*)$", line)
+            if m and cur is not None and m.group(1) in ("kind", "upstream", "revision", "licence"):
+                cur.setdefault(m.group(1), m.group(2))
+    return recs
+
+
+def parse_diagnostics(text):
+    """The diagnostics in lean-cc's stderr TEXT, and the other lines."""
+    diags, other = [], []
+    for line in text.splitlines():
+        m = DIAG.match(line)
+        if m:
+            d = dict(code=m.group("code"), message=m.group("msg"))
+            if m.group("file") is not None:
+                d.update(file=m.group("file"), line=int(m.group("line")), col=int(m.group("col")))
+            diags.append(d)
+        elif line.strip() and not line.startswith("lean-cc: "):
+            other.append(line)
+    return diags, other
+
+
+def display_path(path, roots):
+    """PATH as shown on the page: relative to the first of ROOTS
+    ([(prefix, label)]) that contains it; system headers as they are;
+    anything else by its base name, so no host path is published."""
+    p = os.path.normpath(path)
+    for prefix, label in roots:
+        prefix = os.path.normpath(prefix)
+        if p == prefix or p.startswith(prefix + os.sep):
+            rel = os.path.relpath(p, prefix)
+            return f"{label}/{rel}" if label else rel
+    if p.startswith("/usr/include/") or p.startswith("/usr/lib/gcc/"):
+        return p
+    return os.path.basename(p)
+
+
+def compiler_version(cc):
+    try:
+        out = subprocess.run([cc, "--version"], capture_output=True, text=True, timeout=60)
+    except OSError:
+        return None
+    first = out.stdout.splitlines()[:1]
+    return first[0].strip() if out.returncode == 0 and first else None
+
+
+def run_timed(cmd, cwd, stdin=subprocess.DEVNULL):
+    t0 = time.perf_counter()
+    try:
+        p = subprocess.run(cmd, cwd=cwd, stdin=stdin, capture_output=True, timeout=TIMEOUT)
+        rc, out, err = p.returncode, p.stdout, p.stderr
+    except subprocess.TimeoutExpired as e:
+        rc, out, err = "timeout", e.stdout or b"", e.stderr or b""
+    return rc, time.perf_counter() - t0, out, err.decode("utf-8", "replace")
+
+
+class Program:
+    def __init__(self, spec, br, cache):
+        self.name = spec["name"]
+        self.spec = spec
+        if "bench" in spec:
+            ws = {w["name"]: w for w in br.WORKLOADS}
+            builds = {br.build_id(ws[b]) for b in spec["bench"]}
+            if len(builds) != 1:
+                raise SystemExit(f"collect: {self.name}: its workloads have different builds")
+            w = ws[spec["bench"][0]]
+            self.record = w["record"]
+            self.srcs = [br.resolve(s) for s in w["srcs"]]
+            self.incs = [br.resolve(i) for i in w.get("incs", [])]
+            self.defs = list(w.get("defs", []))
+            self.flags_str = bool(w.get("flags_str"))
+            self.libs = list(w.get("libs", []))
+            self.link, self.run, self.args = True, False, []
+            self.roots = [(os.path.join(cache, self.record), self.record), (REPO, "")]
+        else:
+            self.record = spec["record"]
+            base = REPO if self.record == "repo" else cache
+            root = os.path.join(base, spec["root"])
+            self.srcs = [os.path.join(root, s) for s in spec["srcs"]]
+            self.incs = [os.path.join(root, i) for i in spec.get("incs", [])]
+            self.defs = list(spec.get("defs", []))
+            self.flags_str = False
+            self.libs = list(spec.get("libs", []))
+            self.link = bool(spec.get("link", False))
+            self.run = bool(spec.get("run", False))
+            self.args = list(spec.get("args", []))
+            self.roots = ([(REPO, "")] if self.record == "repo" else
+                          [(root, self.record), (REPO, "")])
+
+    def compile_cmd(self, cc, level, src, obj):
+        cmd = [cc, level] + ["-I" + i for i in self.incs] + self.defs
+        if self.flags_str:
+            cmd.append(f'-DFLAGS_STR="{level}"')
+        return cmd + ["-c", "-x", "c", src, "-o", obj]
+
+
+def build(prog, cc, level, bdir, reps, keep_diags, lean=False):
+    """Compile (and link) PROG with CC at LEVEL in BDIR."""
+    res = dict(units={}, compile_seconds=0.0)
+    objs, diags, other, ok = [], [], [], True
+    for k, src in enumerate(prog.srcs):
+        obj = os.path.join(bdir, f"{k:02d}-{os.path.basename(src)}.o")
+        unit = display_path(src, prog.roots)
+        best, rc, err = None, None, ""
+        for _ in range(max(1, reps)):
+            rc, sec, _, err = run_timed(prog.compile_cmd(cc, level, src, obj), bdir)
+            best = sec if best is None else min(best, sec)
+            if rc != 0:
+                break
+        res["units"][unit] = dict(rc=rc, seconds=round(best, 4))
+        res["compile_seconds"] += best
+        if rc != 0:
+            ok = False
+        if keep_diags:
+            d, o = parse_diagnostics(err)
+            for x in d:
+                if "file" in x:
+                    x["file"] = display_path(x["file"], prog.roots)
+                x["unit"] = unit
+            diags += d
+            other += [f"{unit}: {line}" for line in o]
+        objs.append(obj)
+    res["compile_seconds"] = round(res["compile_seconds"], 4)
+    rcs = [u["rc"] for u in res["units"].values()]
+    if ok:
+        res["status"] = "ok"
+    elif lean and all(r in (0, 1) for r in rcs):
+        res["status"] = "refused"
+    else:
+        res["status"] = "error"
+    exe = None
+    if ok and prog.link:
+        exe = os.path.join(bdir, prog.name)
+        rc, sec, _, err = run_timed([cc, level] + objs + ["-o", exe] + prog.libs, bdir)
+        res["link"] = "ok" if rc == 0 else "failed"
+        res["link_seconds"] = round(sec, 4)
+        if rc != 0:
+            exe = None
+            res["status"] = "link-failed"
+            if keep_diags:
+                other += [f"link: {line}" for line in err.splitlines() if line.strip()]
+    return res, exe, diags, other
+
+
+def run_exe(exe, args, cwd):
+    rc, sec, out, _ = run_timed([exe] + args, cwd)
+    return rc, out
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(prog="collect.py", allow_abbrev=False)
+    ap.add_argument("--lean-cc", required=True)
+    ap.add_argument("--gcc", default="gcc")
+    ap.add_argument("--clang", default="auto", help="auto (clang on PATH, if any), none, or a path")
+    ap.add_argument("--levels", default=",".join(LEVELS))
+    ap.add_argument("--reps", type=int, default=1, help="compiles per unit; the fastest is kept")
+    ap.add_argument("--only", help="comma-separated program names")
+    ap.add_argument("--programs", default=os.path.join(HERE, "programs.toml"))
+    ap.add_argument("--no-verify", action="store_true",
+                    help="testing only: do not run bench/fetch.sh --verify-only")
+    ap.add_argument("--out", required=True)
+    a = ap.parse_args(argv)
+    levels = [x for x in a.levels.split(",") if x]
+    for lv in levels:
+        if lv not in LEVELS:
+            ap.error(f"unknown level {lv}")
+    if DIAG_LEVEL not in levels:
+        ap.error(f"--levels must include {DIAG_LEVEL}")
+    cache = os.path.realpath(os.environ.get("BENCH_CACHE", os.path.join(REPO, ".cache", "bench")))
+    os.environ["BENCH_CACHE"] = cache
+    br = load_bench_run()
+    with open(a.programs, "rb") as f:
+        specs = tomllib.load(f)["program"]
+    if a.only:
+        names = set(a.only.split(","))
+        unknown = names - {s["name"] for s in specs}
+        if unknown:
+            ap.error(f"unknown programs: {', '.join(sorted(unknown))}")
+        specs = [s for s in specs if s["name"] in names]
+    progs = [Program(s, br, cache) for s in specs]
+    manifest = parse_manifest(os.path.join(REPO, "tests", "MANIFEST"))
+    records = sorted({p.record for p in progs if p.record != "repo"})
+    if records and not a.no_verify:
+        v = subprocess.run(["bash", os.path.join(REPO, "bench", "fetch.sh"), "--verify-only"] + records)
+        if v.returncode != 0:
+            print("collect: the cached inputs do not verify; run bench/fetch.sh " + " ".join(records),
+                  file=sys.stderr)
+            return 1
+
+    lean_cc = os.path.abspath(a.lean_cc)
+    clang = None
+    if a.clang == "auto":
+        clang = shutil.which("clang")
+    elif a.clang != "none":
+        clang = a.clang
+    compilers = {"lean-cc": dict(path=lean_cc, version=compiler_version(lean_cc),
+                                  available=os.access(lean_cc, os.X_OK)),
+                 "gcc": dict(path=a.gcc, version=compiler_version(a.gcc), available=True),
+                 "clang": dict(path=clang, version=compiler_version(clang) if clang else None,
+                               available=clang is not None)}
+    if not compilers["lean-cc"]["available"]:
+        print(f"collect: {lean_cc} is not executable", file=sys.stderr)
+        return 1
+    if compilers["gcc"]["version"] is None:
+        print(f"collect: cannot run {a.gcc}", file=sys.stderr)
+        return 1
+    if clang and compilers["clang"]["version"] is None:
+        compilers["clang"]["available"] = False
+    if not compilers["clang"]["available"]:
+        compilers["clang"]["note"] = "no clang on the host that collected these results"
+
+    git = subprocess.run(["git", "-C", REPO, "rev-parse", "HEAD"], capture_output=True, text=True)
+    out = dict(schema=SCHEMA,
+               date=datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+               commit=git.stdout.strip() if git.returncode == 0 else None,
+               levels=levels, diag_level=DIAG_LEVEL, reps=a.reps,
+               compilers={k: {kk: vv for kk, vv in v.items() if kk != "path"} for k, v in compilers.items()},
+               host=dict(machine=platform.machine(), kernel=platform.release(),
+                         os=os_name(), cpu_model=cpu_model()),
+               programs=[])
+    tmp = tempfile.mkdtemp(prefix="lvcc-tracker-", dir=os.environ.get("TMPDIR", "/var/tmp"))
+    try:
+        for prog in progs:
+            print(f"== {prog.name}", flush=True)
+            rec = manifest.get(prog.record, {})
+            entry = dict(name=prog.name, title=prog.spec["title"], kind=prog.spec["kind"],
+                         record=prog.record, bench=list(prog.spec.get("bench", [])),
+                         upstream=rec.get("upstream"), revision=rec.get("revision"),
+                         licence=rec.get("licence"),
+                         units=[display_path(s, prog.roots) for s in prog.srcs],
+                         results={}, diagnostics=[], other_errors=[])
+            missing = [s for s in prog.srcs if not os.path.isfile(s)]
+            if missing:
+                entry["missing"] = [display_path(s, prog.roots) for s in missing]
+                out["programs"].append(entry)
+                print(f"  missing inputs; run bench/fetch.sh {prog.record}", flush=True)
+                continue
+            ref_out = None
+            order = ["gcc", "clang", "lean-cc"]
+            for cname in order:
+                c = compilers[cname]
+                if not c["available"]:
+                    continue
+                entry["results"][cname] = {}
+                for lv in levels:
+                    bdir = os.path.join(tmp, prog.name, cname, lv.lstrip("-"))
+                    os.makedirs(bdir)
+                    keep = cname == "lean-cc" and lv == DIAG_LEVEL
+                    res, exe, diags, other = build(prog, c["path"], lv, bdir, a.reps, keep,
+                                                   lean=cname == "lean-cc")
+                    if keep:
+                        entry["diagnostics"] = dedupe(diags)[:MAX_DIAGS]
+                        entry["diagnostics_total"] = len(diags)
+                        entry["other_errors"] = other[:MAX_OTHER]
+                    if prog.run and exe and lv == "-O1":
+                        rc, stdout = run_exe(exe, prog.args, bdir)
+                        if cname == "gcc":
+                            ref_out = (rc, stdout)
+                            res["run"] = "reference"
+                        elif ref_out is None:
+                            res["run"] = "no reference"
+                        else:
+                            res["run"] = "same" if (rc, stdout) == ref_out else "differs"
+                    entry["results"][cname][lv] = res
+                    shutil.rmtree(bdir, ignore_errors=True)
+                    print(f"  {cname} {lv}: {res['status']} {res['compile_seconds']:.3f}s", flush=True)
+            out["programs"].append(entry)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
+    with open(a.out, "w", encoding="utf-8") as f:
+        json.dump(out, f, indent=1)
+        f.write("\n")
+    print(f"collect: wrote {a.out}")
+    return 0
+
+
+def dedupe(diags):
+    """DIAGS without repeats (a header's diagnostic recurs in every unit
+    that includes it), in their first order; `units` counts the repeats."""
+    seen, out = {}, []
+    for d in diags:
+        key = (d["code"], d["message"], d.get("file"), d.get("line"), d.get("col"))
+        if key in seen:
+            seen[key]["repeats"] += 1
+            continue
+        e = {k: v for k, v in d.items() if k != "unit"}
+        e["repeats"] = 1
+        seen[key] = e
+        out.append(e)
+    return out
+
+
+def os_name():
+    try:
+        with open("/etc/os-release", encoding="utf-8") as f:
+            for line in f:
+                if line.startswith("PRETTY_NAME="):
+                    return line.split("=", 1)[1].strip().strip('"')
+    except OSError:
+        pass
+    return platform.system()
+
+
+def cpu_model():
+    try:
+        with open("/proc/cpuinfo", encoding="utf-8") as f:
+            for line in f:
+                if line.startswith("model name"):
+                    return line.split(":", 1)[1].strip()
+    except OSError:
+        pass
+    return platform.processor() or None
+
+
+if __name__ == "__main__":
+    sys.exit(main())

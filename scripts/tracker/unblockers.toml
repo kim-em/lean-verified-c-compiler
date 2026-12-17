@@ -1,0 +1,561 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Lean FRO, LLC.
+#
+# scripts/tracker/unblockers.toml: what unblocks each of lean-cc's refusal
+# reasons, for the software tracker page (docs/TRACKER.md).
+#
+# [[unblocker]]: a piece of work that removes some refusals.
+#   id         unique key, referenced by the rules below
+#   title      what the work is
+#   order      rough order in which we will get to it (lower is sooner);
+#              the page sorts by it
+#   plan       PLAN.md section anchor (the GitHub slug of its heading)
+#   milestone  the PLAN.md milestone, as text ("" if none)
+#   prs        open pull requests (numbers) that carry the work
+#   issues     open issues (numbers) about it
+#   note       optional, one line shown on the page
+#
+# [[rule]]: maps a diagnostic to an unblocker. A diagnostic is lean-cc's
+# error line "... [CODE]" (CODE is slice.*, bounds.*, names.* from this
+# repository's intake, or profile.* and the like from lean-c-frontend).
+#   code       the diagnostic code, exactly; or "PREFIX.*" for every code
+#              with that prefix; or "*" for any code
+#   match      optional regex (Python syntax), searched in the message
+#   unblocker  the [[unblocker]] id
+# The first rule whose code and match fit wins, so specific rules come
+# before the catch-all of their code. tests/tracker_test.py checks that
+# every intake code in the Lean sources has a rule without `match`.
+#
+# When a PR merges or a new one opens, update `prs` here.
+
+# --- Intake PRs in flight ---------------------------------------------------
+
+[[unblocker]]
+id = "const"
+title = "const-qualified types in the intake"
+order = 10
+plan = "milestones"
+milestone = "4 (language slices)"
+prs = []
+issues = []
+
+[[unblocker]]
+id = "strings"
+title = "String literals in the intake"
+order = 11
+plan = "milestones"
+milestone = "4 (language slices)"
+prs = []
+issues = []
+
+[[unblocker]]
+id = "void-ptr"
+title = "Conversions to and from void * (and other pointer conversions)"
+order = 12
+plan = "milestones"
+milestone = "4 (language slices)"
+prs = []
+issues = []
+
+[[unblocker]]
+id = "varargs-calls"
+title = "Calls of variadic functions (printf and friends)"
+order = 13
+plan = "milestones"
+milestone = "4 (varargs)"
+prs = []
+issues = []
+
+[[unblocker]]
+id = "floats"
+title = "Floating types (float, double) through the compiler"
+order = 14
+plan = "milestones"
+milestone = "4 (floats)"
+prs = [216]
+issues = []
+
+# --- The rest of milestone 4 ------------------------------------------------
+
+[[unblocker]]
+id = "varargs-defs"
+title = "Variadic function definitions (va_start, va_arg)"
+order = 20
+plan = "milestones"
+milestone = "4 (varargs)"
+prs = []
+issues = []
+
+[[unblocker]]
+id = "aggregates"
+title = "Structures, unions and arrays as values, and their initialisers"
+order = 21
+plan = "milestones"
+milestone = "4 (structs and unions)"
+prs = [212]
+issues = []
+
+[[unblocker]]
+id = "fn-ptr"
+title = "Function pointers (indirect calls, callbacks)"
+order = 21
+plan = "milestones"
+milestone = "4 (language slices)"
+prs = []
+issues = []
+
+[[unblocker]]
+id = "functions"
+title = "Further function forms (_Noreturn, unprototyped functions)"
+order = 22
+plan = "language-scope"
+milestone = "4 (language slices)"
+prs = []
+issues = []
+
+[[unblocker]]
+id = "jumps"
+title = "goto into and out of blocks with initialised objects"
+order = 23
+plan = "milestones"
+milestone = "4 (switch/goto)"
+prs = []
+issues = [72]
+
+[[unblocker]]
+id = "volatile"
+title = "volatile"
+order = 24
+plan = "milestones"
+milestone = "4 (volatile)"
+prs = [162]
+issues = []
+
+[[unblocker]]
+id = "builtins"
+title = "The remaining builtins (object size, libc string builtins, __builtin_*)"
+order = 25
+plan = "milestones"
+milestone = "4 (the builtins)"
+prs = [168]
+issues = []
+
+[[unblocker]]
+id = "enums-abi"
+title = "Enumerated types at the ABI boundary"
+order = 26
+plan = "milestones"
+milestone = "4 (language slices)"
+prs = [205]
+issues = []
+
+[[unblocker]]
+id = "attributes"
+title = "GNU attributes, linkage attributes and inline-only definitions"
+order = 27
+plan = "language-scope"
+milestone = "4 (language slices)"
+prs = [171]
+issues = []
+
+[[unblocker]]
+id = "gnu-ext"
+title = "GNU extensions (statement expressions, range designators, casts, mode)"
+order = 28
+plan = "language-scope"
+milestone = "4 (language slices)"
+prs = []
+issues = []
+
+[[unblocker]]
+id = "pragma"
+title = "#pragma in function bodies, FENV_ACCESS"
+order = 29
+plan = "language-scope"
+milestone = "4 (floats)"
+prs = []
+issues = []
+
+[[unblocker]]
+id = "names"
+title = "Symbol names the slice does not take (block-scope statics, reserved names)"
+order = 30
+plan = "the-compiler"
+milestone = "4 (language slices)"
+prs = []
+issues = []
+
+[[unblocker]]
+id = "bounds"
+title = "Size, alignment and parameter bounds of the intake"
+order = 31
+plan = "the-compiler"
+milestone = ""
+prs = []
+issues = []
+
+# --- Code models and later language slices ----------------------------------
+
+[[unblocker]]
+id = "pic"
+title = "PIE and PIC (code models)"
+order = 40
+plan = "milestones"
+milestone = "6 (code models)"
+prs = [169, 187]
+issues = []
+
+[[unblocker]]
+id = "vla"
+title = "VLAs and alloca"
+order = 50
+plan = "milestones"
+milestone = "9 (VLAs and alloca)"
+prs = [157]
+issues = [26]
+
+[[unblocker]]
+id = "tls"
+title = "Thread-local storage"
+order = 51
+plan = "milestones"
+milestone = "9 (TLS)"
+prs = [156]
+issues = []
+
+[[unblocker]]
+id = "atomics"
+title = "Atomics (_Atomic and the __atomic builtins)"
+order = 52
+plan = "milestones"
+milestone = "9 (atomics); 10 (concurrency)"
+prs = [165, 149]
+issues = []
+
+[[unblocker]]
+id = "asm"
+title = "Inline assembly and explicit register variables"
+order = 53
+plan = "milestones"
+milestone = "9 (inline assembly)"
+prs = []
+issues = [23]
+
+[[unblocker]]
+id = "complex"
+title = "float _Complex and double _Complex"
+order = 54
+plan = "milestones"
+milestone = "9 (complex numbers)"
+prs = [167]
+issues = []
+
+# --- Outside the plan -------------------------------------------------------
+
+[[unblocker]]
+id = "unsupported"
+title = "Not supported (long double, _BitInt, __int128, other targets)"
+order = 90
+plan = "language-scope"
+milestone = ""
+prs = []
+issues = []
+note = "PLAN.md, Language scope, Not supported: rejected by design."
+
+[[unblocker]]
+id = "frontend"
+title = "Other lean-c-frontend rejections"
+order = 95
+plan = "coordination-between-the-four-repositories"
+milestone = ""
+prs = []
+issues = []
+note = "Report to lean-c-frontend if the program is valid C17 for the target."
+
+[[unblocker]]
+id = "unclassified"
+title = "Unclassified: add a rule to scripts/tracker/unblockers.toml"
+order = 99
+plan = ""
+milestone = ""
+prs = []
+issues = []
+
+# --- Rules ------------------------------------------------------------------
+
+[[rule]]
+code = "slice.function"
+match = "variadic"
+unblocker = "varargs-calls"
+
+[[rule]]
+code = "slice.function"
+unblocker = "functions"
+
+[[rule]]
+code = "slice.string"
+unblocker = "strings"
+
+[[rule]]
+code = "slice.type"
+match = "\\bconst\\b"
+unblocker = "const"
+
+[[rule]]
+code = "slice.type"
+match = "\\bvolatile\\b"
+unblocker = "volatile"
+
+[[rule]]
+code = "slice.type"
+match = "_Complex"
+unblocker = "complex"
+
+[[rule]]
+code = "slice.type"
+match = "_Atomic"
+unblocker = "atomics"
+
+[[rule]]
+code = "slice.type"
+match = "function type"
+unblocker = "fn-ptr"
+
+[[rule]]
+code = "slice.type"
+match = "\\b(float|double)\\b"
+unblocker = "floats"
+
+[[rule]]
+code = "slice.type"
+match = "\\bvoid\\b"
+unblocker = "void-ptr"
+
+[[rule]]
+code = "slice.type"
+match = "\\benum\\b"
+unblocker = "enums-abi"
+
+[[rule]]
+code = "slice.type"
+unblocker = "aggregates"
+
+[[rule]]
+code = "slice.conv"
+match = "pointer"
+unblocker = "void-ptr"
+
+[[rule]]
+code = "slice.conv"
+match = "\\b(float|double)\\b|floating"
+unblocker = "floats"
+
+[[rule]]
+code = "slice.conv"
+unblocker = "aggregates"
+
+[[rule]]
+code = "slice.expr"
+match = "__builtin|builtin"
+unblocker = "builtins"
+
+[[rule]]
+code = "slice.expr"
+match = "\\b(float|double)\\b|floating"
+unblocker = "floats"
+
+[[rule]]
+code = "slice.expr"
+match = "statement expression"
+unblocker = "gnu-ext"
+
+[[rule]]
+code = "slice.expr"
+match = "volatile"
+unblocker = "volatile"
+
+[[rule]]
+code = "slice.expr"
+unblocker = "aggregates"
+
+[[rule]]
+code = "slice.init"
+match = "floating"
+unblocker = "floats"
+
+[[rule]]
+code = "slice.init"
+unblocker = "aggregates"
+
+[[rule]]
+code = "slice.member"
+unblocker = "aggregates"
+
+[[rule]]
+code = "slice.member-align"
+unblocker = "aggregates"
+
+[[rule]]
+code = "slice.discarded-lvalue"
+unblocker = "aggregates"
+
+[[rule]]
+code = "slice.return-void"
+unblocker = "functions"
+
+[[rule]]
+code = "slice.global"
+match = "thread-local"
+unblocker = "tls"
+
+[[rule]]
+code = "slice.global"
+unblocker = "attributes"
+
+[[rule]]
+code = "slice.static"
+unblocker = "attributes"
+
+[[rule]]
+code = "slice.attribute"
+unblocker = "attributes"
+
+[[rule]]
+code = "slice.align"
+unblocker = "attributes"
+
+[[rule]]
+code = "slice.builtin"
+unblocker = "builtins"
+
+[[rule]]
+code = "slice.range"
+unblocker = "gnu-ext"
+
+[[rule]]
+code = "slice.goto"
+unblocker = "jumps"
+
+[[rule]]
+code = "slice.goto-back"
+unblocker = "jumps"
+
+[[rule]]
+code = "slice.goto-reinit"
+unblocker = "jumps"
+
+[[rule]]
+code = "slice.jump-init"
+unblocker = "jumps"
+
+[[rule]]
+code = "slice.pragma"
+unblocker = "pragma"
+
+[[rule]]
+code = "slice.fenv"
+unblocker = "pragma"
+
+[[rule]]
+code = "slice.vla"
+unblocker = "vla"
+
+[[rule]]
+code = "slice.atomic"
+unblocker = "atomics"
+
+[[rule]]
+code = "slice.complex"
+unblocker = "complex"
+
+[[rule]]
+code = "slice.asm"
+match = "range designator"
+unblocker = "gnu-ext"
+
+[[rule]]
+code = "slice.asm"
+unblocker = "asm"
+
+[[rule]]
+code = "slice.target"
+unblocker = "unsupported"
+
+[[rule]]
+code = "names.*"
+unblocker = "names"
+
+[[rule]]
+code = "bounds.volatile"
+unblocker = "volatile"
+
+[[rule]]
+code = "bounds.*"
+unblocker = "bounds"
+
+# lean-c-frontend's elaboration profile (CFrontend/Profile.lean: the
+# classes the verified compiler asks the frontend to reject).
+
+[[rule]]
+code = "profile.atomics"
+unblocker = "atomics"
+
+[[rule]]
+code = "profile.vla"
+unblocker = "vla"
+
+[[rule]]
+code = "profile.thread-local"
+unblocker = "tls"
+
+[[rule]]
+code = "profile.complex"
+unblocker = "complex"
+
+[[rule]]
+code = "profile.int128"
+unblocker = "unsupported"
+
+[[rule]]
+code = "profile.long-double"
+unblocker = "unsupported"
+
+[[rule]]
+code = "profile.bitint"
+unblocker = "unsupported"
+
+[[rule]]
+code = "profile.switch"
+unblocker = "jumps"
+
+[[rule]]
+code = "profile.memcpy"
+unblocker = "builtins"
+
+[[rule]]
+code = "profile.libc-builtin"
+unblocker = "builtins"
+
+[[rule]]
+code = "profile.asm-label"
+unblocker = "asm"
+
+[[rule]]
+code = "profile.register-variable"
+unblocker = "asm"
+
+[[rule]]
+code = "profile.machine-constraint"
+unblocker = "asm"
+
+[[rule]]
+code = "profile.annex-f"
+unblocker = "floats"
+
+[[rule]]
+code = "profile.*"
+unblocker = "gnu-ext"
+
+[[rule]]
+code = "*"
+unblocker = "frontend"

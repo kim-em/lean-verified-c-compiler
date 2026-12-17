@@ -1,0 +1,550 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Lean FRO, LLC.
+"""scripts/tracker/generate.py: write the software tracker's static pages
+(docs/TRACKER.md).
+
+Reads the results of scripts/tracker/collect.py, any number of
+bench/run.py results files (runtimes and code sizes), and the unblocker
+table scripts/tracker/unblockers.toml, and writes index.html, one page per
+program (p/NAME.html) and the stylesheets into the output directory. The
+pages are static HTML: no script, no form, nothing loaded from another
+site. Every string that comes from a tool's output or a data file is
+HTML-escaped.
+
+Run with python3 -I. Usage:
+  generate.py --results FILE --out DIR [--bench FILE...] [--unblockers FILE]
+              [--repo-url URL]
+"""
+import argparse
+import html
+import json
+import os
+import re
+import shutil
+import sys
+import tomllib
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO_URL = "https://github.com/kim-em/lean-verified-c-compiler"
+RESULTS_SCHEMA = "lvcc-tracker-results/1"
+BENCH_SCHEMA = "lvcc-bench-results/1"
+NAME = re.compile(r"^[a-z0-9][a-z0-9-]*$")
+URL = re.compile(r"^https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+COMPILERS = ["lean-cc", "gcc", "clang"]
+RUN_LEVELS = ["-O0", "-O1", "-O2", "-O3"]
+STATIC = ["chota.min.css", "style.css", "tracker.css", "LICENSE-chota.txt"]
+# An identifier in quotes, in a diagnostic: masked when reasons are
+# grouped, so that "function 'printf' is variadic" and "function 'scanf'
+# is variadic" are one reason. Quoted types ('pointer to const char')
+# contain spaces and are kept.
+QUOTED_IDENT = re.compile(r"'[A-Za-z_$][A-Za-z0-9_$.]*'")
+
+
+def esc(x):
+    return html.escape("" if x is None else str(x), quote=True)
+
+
+class DataError(Exception):
+    pass
+
+
+# --- Inputs --------------------------------------------------------------
+
+def load_results(path):
+    with open(path, encoding="utf-8") as f:
+        r = json.load(f)
+    if not isinstance(r, dict) or r.get("schema") != RESULTS_SCHEMA:
+        raise DataError(f"{path}: not a {RESULTS_SCHEMA} file")
+    seen = set()
+    for p in r.get("programs", []):
+        n = p.get("name")
+        if not isinstance(n, str) or not NAME.match(n) or n in seen:
+            raise DataError(f"{path}: bad or repeated program name {n!r}")
+        seen.add(n)
+    return r
+
+
+def load_unblockers(path):
+    with open(path, "rb") as f:
+        t = tomllib.load(f)
+    ubs = {}
+    for u in t.get("unblocker", []):
+        uid = u.get("id")
+        if not isinstance(uid, str) or uid in ubs:
+            raise DataError(f"{path}: bad or repeated unblocker id {uid!r}")
+        for k in ("prs", "issues"):
+            if not all(isinstance(n, int) and not isinstance(n, bool) and n > 0 for n in u.get(k, [])):
+                raise DataError(f"{path}: {uid}: {k} must be positive integers")
+        if not isinstance(u.get("order"), int):
+            raise DataError(f"{path}: {uid}: order must be an integer")
+        if u.get("plan") and not re.match(r"^[a-z0-9-]+$", u["plan"]):
+            raise DataError(f"{path}: {uid}: plan must be a heading slug")
+        ubs[uid] = u
+    rules = []
+    for r in t.get("rule", []):
+        if r.get("unblocker") not in ubs:
+            raise DataError(f"{path}: rule for {r.get('code')!r}: unknown unblocker {r.get('unblocker')!r}")
+        rules.append(dict(code=r["code"], match=re.compile(r["match"]) if r.get("match") else None,
+                          unblocker=r["unblocker"]))
+    if "unclassified" not in ubs:
+        raise DataError(f"{path}: no 'unclassified' unblocker")
+    return ubs, rules
+
+
+def classify(code, message, rules):
+    """The unblocker id of the diagnostic CODE/MESSAGE: the first rule that fits."""
+    if not code:
+        return "unclassified"
+    for r in rules:
+        c = r["code"]
+        fits = (c == "*" or c == code or
+                (c.endswith(".*") and code.startswith(c[:-1])))
+        if fits and (r["match"] is None or r["match"].search(message)):
+            return r["unblocker"]
+    return "unclassified"
+
+
+def bench_key(b):
+    """(compiler, level) of a bench/run.py results file."""
+    cc = os.path.basename(str(b.get("cc", "")))
+    ver = str(b.get("cc_version", ""))
+    if "lean-cc" in cc or ver.startswith("lean-cc"):
+        comp = "lean-cc"
+    elif "clang" in cc or "clang" in ver:
+        comp = "clang"
+    elif "gcc" in cc or ver.startswith("gcc"):
+        comp = "gcc"
+    else:
+        return None
+    levels = [f for f in b.get("cflags", []) if isinstance(f, str) and re.match(r"^-O[0-3s]$", f)]
+    return (comp, levels[-1] if levels else "-O0")
+
+
+def load_bench(paths):
+    """{(compiler, level): {"runtime": file, "size": file}}: the timed and
+    the size results of each configuration (the last file given wins)."""
+    out = {}
+    for path in paths:
+        with open(path, encoding="utf-8") as f:
+            b = json.load(f)
+        if not isinstance(b, dict) or b.get("schema") != BENCH_SCHEMA:
+            raise DataError(f"{path}: not a {BENCH_SCHEMA} file")
+        key = bench_key(b)
+        if key is None:
+            continue
+        slot = out.setdefault(key, {})
+        slot["size"] = b
+        if not b.get("protocol", {}).get("size_only"):
+            slot["runtime"] = b
+    return out
+
+
+def median(bench, key, workload):
+    b = bench.get(key, {}).get("runtime")
+    w = b and b.get("workloads", {}).get(workload)
+    v = w and w.get("runtime", {}).get("median")
+    return v if isinstance(v, (int, float)) and v > 0 else None
+
+
+def size(bench, key, workload, metric=("exe", "load_memsz")):
+    b = bench.get(key, {}).get("size")
+    w = b and b.get("workloads", {}).get(workload)
+    v = w and w.get("size", {}).get(metric[0], {}).get(metric[1])
+    return v if isinstance(v, int) and v > 0 else None
+
+
+# --- Analysis ------------------------------------------------------------
+
+def norm(message):
+    return QUOTED_IDENT.sub("'…'", message)
+
+
+def program_status(p):
+    if p.get("missing"):
+        return "missing"
+    r = p.get("results", {}).get("lean-cc", {}).get("-O1")
+    return r.get("status", "error") if r else "missing"
+
+
+def reasons(p, rules):
+    """{unblocker: {(code, normalised message): [diagnostics]}} of P."""
+    out = {}
+    for d in p.get("diagnostics", []):
+        u = classify(d.get("code"), d.get("message", ""), rules)
+        out.setdefault(u, {}).setdefault((d.get("code"), norm(d.get("message", ""))), []).append(d)
+    if program_status(p) in ("refused", "error") and not out:
+        out["unclassified"] = {(None, "refused without a diagnostic code"): []}
+    return out
+
+
+def analyse(results, ubs, rules):
+    per_prog = {p["name"]: reasons(p, rules) for p in results.get("programs", [])}
+    ustats = {u: dict(programs=set(), only=set(), diags=0, codes=set()) for u in ubs}
+    rstats = {}
+    for name, rs in per_prog.items():
+        for u, groups in rs.items():
+            s = ustats[u]
+            s["programs"].add(name)
+            if len(rs) == 1:
+                s["only"].add(name)
+            for (code, msg), ds in groups.items():
+                n = sum(d.get("repeats", 1) for d in ds)
+                s["diags"] += n
+                if code:
+                    s["codes"].add(code)
+                r = rstats.setdefault((code, msg), dict(unblocker=u, programs=set(), count=0))
+                r["programs"].add(name)
+                r["count"] += n
+    return per_prog, ustats, rstats
+
+
+def ub_order(ubs, u):
+    return (ubs[u]["order"], ubs[u]["title"])
+
+
+# --- HTML ----------------------------------------------------------------
+
+def page(title, body, root, results, repo):
+    rev = results.get("commit")
+    foot = [f"Generated from results of {esc(results.get('date'))}"]
+    if isinstance(rev, str) and re.match(r"^[0-9a-f]{7,40}$", rev):
+        foot.append(f'<a href="{esc(repo)}/commit/{esc(rev)}">revision {esc(rev[:9])}</a>')
+    foot.append(f'<a href="{esc(repo)}">source</a>')
+    return f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<title>{esc(title)}</title>
+<link rel="stylesheet" href="{root}static/chota.min.css">
+<link rel="stylesheet" href="{root}static/style.css">
+<link rel="stylesheet" href="{root}static/tracker.css">
+</head>
+<body>
+<div class="container">
+<header class="is-center"><h1>{esc(title)}</h1></header>
+<main>
+{body}
+</main>
+<footer class="is-center text-grey">
+<p class="small">{" · ".join(foot)}</p>
+<p class="small">Look adapted from the <a href="https://arena.lean-lang.org/">Lean Kernel Arena</a>
+(<a href="https://github.com/leanprover/lean-kernel-arena">source</a>, Apache-2.0);
+<a href="https://github.com/jenil/chota">chota.css</a> (<a href="{root}static/LICENSE-chota.txt">MIT</a>).</p>
+</footer>
+</div>
+</body>
+</html>
+"""
+
+
+def link_pr(repo, n):
+    return f'<a href="{esc(repo)}/pull/{int(n)}">#{int(n)}</a>'
+
+
+def link_issue(repo, n):
+    return f'<a href="{esc(repo)}/issues/{int(n)}">#{int(n)}</a>'
+
+
+def ub_links(repo, u):
+    parts = []
+    if u.get("plan"):
+        label = "PLAN.md" + (f", milestone {u['milestone']}" if u.get("milestone") else "")
+        parts.append(f'<a href="{esc(repo)}/blob/main/PLAN.md#{esc(u["plan"])}">{esc(label)}</a>')
+    if u.get("prs"):
+        parts.append("PRs " + ", ".join(link_pr(repo, n) for n in u["prs"]))
+    if u.get("issues"):
+        parts.append("issues " + ", ".join(link_issue(repo, n) for n in u["issues"]))
+    return " · ".join(parts) or "—"
+
+
+def fmt_s(x):
+    if x is None:
+        return "—"
+    return f"{x * 1000:.0f} ms" if x < 1 else f"{x:.2f} s"
+
+
+def fmt_ratio(x):
+    return "—" if x is None else f"{x:.2f}×"
+
+
+def ratio(a, b):
+    return a / b if a is not None and b else None
+
+
+def status_cell(st):
+    label = {"ok": "compiles", "refused": "refused", "error": "error",
+             "link-failed": "link failed", "missing": "not collected"}.get(st, st)
+    cls = {"ok": "bg-success", "refused": "bg-error", "missing": "", "error": "bg-warning",
+           "link-failed": "bg-warning"}.get(st, "bg-warning")
+    return f'<td class="text-center {cls}">{esc(label)}</td>'
+
+
+def ctime(p, comp, level):
+    r = p.get("results", {}).get(comp, {}).get(level)
+    return r.get("compile_seconds") if r and r.get("status") == "ok" else None
+
+
+def bench_workload(p):
+    b = p.get("bench") or []
+    return b[0] if b else None
+
+
+def index_html(results, bench, ubs, per_prog, ustats, rstats, repo):
+    comps = results.get("compilers", {})
+    progs = results.get("programs", [])
+    n_ok = sum(1 for p in progs if program_status(p) == "ok")
+    clang_ok = comps.get("clang", {}).get("available")
+    out = []
+    out.append('<p class="intro">Standard programs and benchmarks, compiled with <code>lean-cc</code>, '
+               'the verified C compiler. <code>lean-cc</code> has only verified compilation: a program '
+               'outside what its verified pipeline covers (its <em>intake</em>) is refused, with the '
+               'reasons below, and each reason is mapped to the work that removes it.</p>')
+    out.append(f'<p class="is-center"><span class="tag is-large bg-success">{n_ok} compile</span> '
+               f'<span class="tag is-large bg-error">{len(progs) - n_ok} refused</span> '
+               f'<span class="tag is-large">{len(progs)} programs</span></p>')
+    tool = [f"<li>lean-cc: {esc(comps.get('lean-cc', {}).get('version') or 'unknown')}</li>",
+            f"<li>gcc: {esc(comps.get('gcc', {}).get('version') or 'unknown')}</li>"]
+    if clang_ok:
+        tool.append(f"<li>clang: {esc(comps['clang'].get('version'))}</li>")
+    else:
+        tool.append("<li>clang: not available; the clang columns are empty ("
+                    f"{esc(comps.get('clang', {}).get('note', 'not recorded'))})</li>")
+    host = results.get("host", {})
+    tool.append(f"<li>Compile times measured on: {esc(host.get('cpu_model'))}, "
+                f"{esc(host.get('os'))}; each source compiled separately with <code>-c</code></li>")
+    out.append('<details class="description"><summary>Toolchains and method</summary><ul>'
+               + "".join(tool) + "<li>Runtimes and code sizes come from the benchmark protocol "
+               f'(<a href="{esc(repo)}/blob/main/docs/BENCHMARKS.md">docs/BENCHMARKS.md</a>) on its '
+               "pinned machine: median wall-clock time, lean-cc's <code>-O1</code> build against "
+               "each baseline level; code size is the total loadable size (PT_LOAD memsz).</li>"
+               "<li>Refusal reasons are lean-cc's diagnostics at <code>-O1</code>. The frontend and the "
+               "intake check in stages, so a program can show only the reasons of the first stage "
+               "that refuses it; more may appear once those are removed.</li></ul></details>")
+
+    # Programs table.
+    out.append("<h2>Programs</h2>")
+    out.append('<div class="sticky-table"><table class="striped">')
+    out.append("<thead><tr><th rowspan=2>Program</th><th rowspan=2>lean-cc</th>"
+               "<th colspan=2 class=\"text-center\">compile time vs</th>"
+               "<th colspan=4 class=\"text-center\">runtime vs gcc</th>"
+               "<th colspan=4 class=\"text-center\">runtime vs clang</th>"
+               "<th colspan=2 class=\"text-center\">size vs gcc</th>"
+               "<th rowspan=2>Blocked by</th><th rowspan=2 class=\"spacer-col\"></th></tr><tr>"
+               "<th>gcc</th><th>clang</th>"
+               + "".join(f"<th>{lv}</th>" for lv in RUN_LEVELS) * 2 +
+               "<th>-O1</th><th>-Os</th></tr></thead>")
+    kinds = [("benchmark", "Benchmarks"), ("software", "Software"), ("classic", "Classics")]
+    for kind, label in kinds:
+        group = [p for p in progs if p.get("kind") == kind]
+        if not group:
+            continue
+        out.append(f'<tbody><tr class="kind-row"><th colspan=17>{esc(label)}</th></tr>')
+        for p in group:
+            name = p["name"]
+            st = program_status(p)
+            lc = ctime(p, "lean-cc", "-O1")
+            cells = [f'<td><a href="p/{esc(name)}.html">{esc(p.get("title", name))}</a></td>',
+                     status_cell(st),
+                     f"<td class=\"text-right\">{fmt_ratio(ratio(lc, ctime(p, 'gcc', '-O1')))}</td>",
+                     f"<td class=\"text-right\">{fmt_ratio(ratio(lc, ctime(p, 'clang', '-O1')))}</td>"]
+            w = bench_workload(p)
+            mine = median(bench, ("lean-cc", "-O1"), w) if w else None
+            for comp in ("gcc", "clang"):
+                for lv in RUN_LEVELS:
+                    base = median(bench, (comp, lv), w) if w else None
+                    cells.append(f'<td class="text-right">{fmt_ratio(ratio(mine, base))}</td>')
+            mysize = size(bench, ("lean-cc", "-O1"), w) if w else None
+            for lv in ("-O1", "-Os"):
+                base = size(bench, ("gcc", lv), w) if w else None
+                cells.append(f'<td class="text-right">{fmt_ratio(ratio(mysize, base))}</td>')
+            rs = per_prog.get(name, {})
+            tags = " ".join(f'<span class="tag" title="{esc(ubs[u]["title"])}">{esc(u)}</span>'
+                            for u in sorted(rs, key=lambda u: ub_order(ubs, u)))
+            cells.append(f"<td>{tags}</td><td class=\"spacer-col\"></td>")
+            out.append("<tr>" + "".join(cells) + "</tr>")
+        out.append("</tbody>")
+    out.append("</table></div>")
+
+    # Unblockers.
+    out.append("<h2>What unblocks the refused programs</h2>")
+    out.append("<p>In roughly the order the work will land. <em>Programs</em> counts the programs "
+               "with at least one reason of this kind; <em>only blocker</em> those it is the only "
+               "remaining kind for (as far as the first refusing stage shows).</p>")
+    out.append('<div class="sticky-table"><table class="striped"><thead><tr>'
+               "<th>Unblocker</th><th>Programs</th><th>Only blocker</th><th>Diagnostics</th>"
+               "<th>Codes</th><th>Plan, PRs and issues</th><th class=\"spacer-col\"></th>"
+               "</tr></thead><tbody>")
+    for u in sorted((u for u in ubs if ustats[u]["programs"]), key=lambda u: ub_order(ubs, u)):
+        s, ub = ustats[u], ubs[u]
+        note = f'<br><span class="text-grey small">{esc(ub["note"])}</span>' if ub.get("note") else ""
+        out.append(f'<tr id="u-{esc(u)}"><td><span class="tag">{esc(u)}</span> {esc(ub["title"])}{note}</td>'
+                   f'<td class="text-right">{len(s["programs"])}</td>'
+                   f'<td class="text-right">{len(s["only"])}</td>'
+                   f'<td class="text-right">{s["diags"]}</td>'
+                   f"<td>{' '.join(f'<code>{esc(c)}</code>' for c in sorted(s['codes']))}</td>"
+                   f"<td>{ub_links(repo, ub)}</td><td class=\"spacer-col\"></td></tr>")
+    out.append("</tbody></table></div>")
+
+    # Reasons.
+    out.append("<h2>Refusal reasons</h2>")
+    out.append("<p>lean-cc's diagnostics, deduplicated: a reason is a diagnostic code and its "
+               "message with the identifiers masked; <em>Count</em> is the number of diagnostics.</p>")
+    out.append('<div class="sticky-table"><table class="striped"><thead><tr>'
+               "<th>Code</th><th>Reason</th><th>Count</th><th>Programs</th><th>Unblocker</th>"
+               "<th class=\"spacer-col\"></th></tr></thead><tbody>")
+    for (code, msg), r in sorted(rstats.items(),
+                                 key=lambda kv: (ub_order(ubs, kv[1]["unblocker"]), -kv[1]["count"],
+                                                 kv[0][0] or "", kv[0][1])):
+        progs_l = ", ".join(f'<a href="p/{esc(n)}.html">{esc(n)}</a>' for n in sorted(r["programs"]))
+        out.append(f"<tr><td><code>{esc(code or '—')}</code></td><td class=\"wrap\">{esc(msg)}</td>"
+                   f'<td class="text-right">{r["count"]}</td><td class="wrap">{progs_l}</td>'
+                   f'<td><a href="#u-{esc(r["unblocker"])}">{esc(r["unblocker"])}</a></td>'
+                   "<td class=\"spacer-col\"></td></tr>")
+    out.append("</tbody></table></div>")
+    return page("lean-cc software tracker", "\n".join(out), "", results, repo)
+
+
+def program_html(p, results, bench, ubs, rs, repo):
+    comps = results.get("compilers", {})
+    levels = results.get("levels", [])
+    out = ['<p><a href="../index.html">&larr; all programs</a></p>']
+    meta = [("Kind", p.get("kind")), ("lean-cc at -O1", {"ok": "compiles"}.get(program_status(p), program_status(p)))]
+    if p.get("record") and p["record"] != "repo":
+        meta.append(("Source", None))
+    out.append('<table class="meta"><tbody>')
+    for k, v in meta:
+        if k == "Source":
+            up = p.get("upstream")
+            src = (f'<a href="{esc(up)}">{esc(up)}</a>' if isinstance(up, str) and up.startswith("https://")
+                   else esc(up))
+            v_html = (f"{src}, revision <code>{esc(p.get('revision'))}</code>, licence "
+                      f"{esc(p.get('licence'))} (<code>tests/MANIFEST</code> record "
+                      f"<code>[{esc(p['record'])}]</code>)")
+            out.append(f"<tr><th>{esc(k)}</th><td>{v_html}</td></tr>")
+        else:
+            out.append(f"<tr><th>{esc(k)}</th><td>{esc(v)}</td></tr>")
+    if p.get("record") == "repo":
+        units = ", ".join(f'<a href="{esc(repo)}/blob/main/{esc(u)}"><code>{esc(u)}</code></a>'
+                          for u in p.get("units", []))
+        out.append(f"<tr><th>Source</th><td>{units} (this repository)</td></tr>")
+    if p.get("bench"):
+        out.append(f"<tr><th>Benchmark workloads</th><td>{esc(', '.join(p['bench']))}</td></tr>")
+    out.append(f"<tr><th>Units</th><td>{len(p.get('units', []))}</td></tr>")
+    out.append("</tbody></table>")
+    if p.get("missing"):
+        out.append("<p>Inputs were not fetched when the results were collected: "
+                   + esc(", ".join(p["missing"])) + "</p>")
+
+    # Compile times.
+    out.append("<h2>Compile time</h2><p>Sum over the units, each compiled separately with "
+               "<code>-c</code>; only shown where every unit compiled.</p>")
+    out.append('<table class="striped"><thead><tr><th>Compiler</th>'
+               + "".join(f"<th>{esc(lv)}</th>" for lv in levels) + "</tr></thead><tbody>")
+    for comp in COMPILERS:
+        if not comps.get(comp, {}).get("available"):
+            out.append(f"<tr><td>{esc(comp)}</td><td colspan={len(levels)} class=\"text-grey\">"
+                       f"{esc(comps.get(comp, {}).get('note', 'not available'))}</td></tr>")
+            continue
+        cells = []
+        for lv in levels:
+            r = p.get("results", {}).get(comp, {}).get(lv)
+            if not r:
+                cells.append("<td>—</td>")
+            elif r.get("status") == "ok":
+                cells.append(f'<td class="text-right">{fmt_s(r.get("compile_seconds"))}</td>')
+            else:
+                cells.append(status_cell(r.get("status")))
+        out.append(f"<tr><td>{esc(comp)}</td>{''.join(cells)}</tr>")
+    out.append("</tbody></table>")
+    runs = {c: p.get("results", {}).get(c, {}).get("-O1", {}).get("run") for c in COMPILERS}
+    if any(runs.values()):
+        out.append("<p>Output at -O1 against gcc -O1's: "
+                   + ", ".join(f"{esc(c)}: {esc(v)}" for c, v in runs.items() if v) + "</p>")
+
+    # Runtimes.
+    w = bench_workload(p)
+    if w:
+        out.append("<h2>Runtime and size</h2><p>From the benchmark protocol's results files "
+                   "(median wall-clock seconds; total loadable size in bytes).</p>")
+        for wl in p.get("bench", []):
+            out.append(f"<h3>{esc(wl)}</h3>")
+            out.append('<table class="striped"><thead><tr><th>Compiler</th>'
+                       + "".join(f"<th>{esc(lv)}</th>" for lv in RUN_LEVELS + ["-Os"])
+                       + "</tr></thead><tbody>")
+            for comp in COMPILERS:
+                cells = []
+                for lv in RUN_LEVELS + ["-Os"]:
+                    m, s = median(bench, (comp, lv), wl), size(bench, (comp, lv), wl)
+                    txt = " / ".join(x for x in (fmt_s(m) if m else None, f"{s} B" if s else None) if x)
+                    cells.append(f'<td class="text-right">{esc(txt or "—")}</td>')
+                out.append(f"<tr><td>{esc(comp)}</td>{''.join(cells)}</tr>")
+            out.append("</tbody></table>")
+
+    # Reasons.
+    if rs:
+        total = p.get("diagnostics_total", sum(len(v) for g in rs.values() for v in g.values()))
+        out.append(f"<h2>Why lean-cc refuses it</h2><p>{esc(total)} diagnostics at -O1, by unblocker.</p>")
+        for u in sorted(rs, key=lambda u: ub_order(ubs, u)):
+            ub = ubs[u]
+            out.append(f'<h3><span class="tag">{esc(u)}</span> {esc(ub["title"])}</h3>'
+                       f"<p class=\"small\">{ub_links(repo, ub)}</p>")
+            out.append('<table class="striped"><thead><tr><th>Code</th><th>Reason</th><th>Count</th>'
+                       "<th>First locations</th></tr></thead><tbody>")
+            for (code, msg), ds in sorted(rs[u].items(), key=lambda kv: -len(kv[1])):
+                locs = []
+                for d in ds[:5]:
+                    if d.get("file"):
+                        locs.append(f"<code>{esc(d['file'])}:{esc(d.get('line'))}:{esc(d.get('col'))}</code>")
+                more = f" and {len(ds) - 5} more" if len(ds) > 5 else ""
+                n = sum(d.get("repeats", 1) for d in ds)
+                out.append(f"<tr><td><code>{esc(code or '—')}</code></td><td class=\"wrap\">{esc(msg)}</td>"
+                           f'<td class="text-right">{n}</td><td class="wrap">{"<br>".join(locs)}{esc(more)}</td></tr>')
+            out.append("</tbody></table>")
+    if p.get("other_errors"):
+        out.append("<h2>Other messages</h2><pre>" + esc("\n".join(p["other_errors"])) + "</pre>")
+    return page(f"{p.get('title', p['name'])} · lean-cc software tracker", "\n".join(out), "../",
+                results, repo)
+
+
+def generate(results, bench, ubs, rules, out_dir, repo=REPO_URL):
+    if not URL.match(repo):
+        raise DataError(f"bad --repo-url {repo!r}")
+    per_prog, ustats, rstats = analyse(results, ubs, rules)
+    os.makedirs(os.path.join(out_dir, "p"), exist_ok=True)
+    os.makedirs(os.path.join(out_dir, "static"), exist_ok=True)
+    for f in STATIC:
+        shutil.copyfile(os.path.join(HERE, "static", f), os.path.join(out_dir, "static", f))
+    with open(os.path.join(out_dir, "index.html"), "w", encoding="utf-8") as f:
+        f.write(index_html(results, bench, ubs, per_prog, ustats, rstats, repo))
+    for p in results.get("programs", []):
+        with open(os.path.join(out_dir, "p", p["name"] + ".html"), "w", encoding="utf-8") as f:
+            f.write(program_html(p, results, bench, ubs, per_prog.get(p["name"], {}), repo))
+    # GitHub Pages: serve the files as they are (no Jekyll).
+    open(os.path.join(out_dir, ".nojekyll"), "w").close()
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(prog="generate.py", allow_abbrev=False)
+    ap.add_argument("--results", required=True)
+    ap.add_argument("--bench", nargs="*", default=[])
+    ap.add_argument("--unblockers", default=os.path.join(HERE, "unblockers.toml"))
+    ap.add_argument("--repo-url", default=REPO_URL)
+    ap.add_argument("--out", required=True)
+    a = ap.parse_args(argv)
+    try:
+        results = load_results(a.results)
+        bench = load_bench(a.bench)
+        ubs, rules = load_unblockers(a.unblockers)
+        generate(results, bench, ubs, rules, a.out, a.repo_url)
+    except (DataError, OSError, ValueError, tomllib.TOMLDecodeError) as e:
+        print(f"generate: {e}", file=sys.stderr)
+        return 1
+    print(f"generate: wrote {a.out}/index.html and {len(results.get('programs', []))} program pages")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
