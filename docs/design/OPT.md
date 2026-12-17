@@ -434,9 +434,13 @@ structure). Proving the algorithm itself would mean proving its result's
 fixpoint property for each lattice. Checking a post-fixpoint is a local
 argument about one block at a time. Termination is not left to the
 checker, which runs only after the analysis returns: every analysis is a
-total Lean function, its worklist driven by fuel bounded by the
-lattice's height times the number of points (pops that change nothing
-included), and running out of fuel is a fallback, which the gate counts.
+total Lean function whose worklist terminates by a well-founded measure,
+with no fuel and no iteration cap (PLAN.md, *Algorithms*): the pair of
+the facts' total remaining lattice height and the worklist's length,
+ordered lexicographically. A pop that raises a fact lowers the first
+component (and may push successors); a pop that changes nothing leaves
+the first and shortens the second. Only the analysis's soundness is left
+to the checker.
 A pass whose analysis is already proved (liveness), or that has none, is
 proved outright. Each pass's choice is in section 3.
 
@@ -778,8 +782,11 @@ current instance exists anywhere, by provenance (the address is never
 revealed), and no other function and no environment operation can reach
 it. Each access becomes a temporary's definition or use. A parameter's
 slot is promoted only when every access to it is at the parameter's own
-type, the one `Cfg.BindParams` binds it at, and it is then read once at
-the entry. A load is not free of effects in general: loading pointer
+type, the one `Cfg.BindParams` binds it at, and it is then read once per activation, in a new prologue
+block that the pass inserts before the entry and that has no
+predecessors. A valid `Cfg` may have back edges to its entry block, so a
+load placed in the entry block itself could run again after a store
+without a write-back. A load is not free of effects in general: loading pointer
 bytes at an integer type exposes the pointee (`Mem.Decode.int`,
 `ExposeFrags`), which a later contract can see. So the promoted loads,
 including the one moved to the entry, must leave all of memory
@@ -928,10 +935,13 @@ every defined integer of its type (unsigned and bitwise arithmetic,
 comparisons, conversions, right shifts and unsigned left shifts by a
 constant in range). A signed left shift is not total (`C.intArith`
 rejects a negative operand or an unrepresentable result) and is hoisted
-only with M5's certificate that its operands are constants for which it
-is defined. A division is
-hoisted only when M5 certifies both operands constant and the quotient
-defined. The certificate is the
+only with a certificate that its operands are constants for which it is
+defined. A division is hoisted only with a certificate that both
+operands are constants and the quotient defined. M7a computes those
+constants itself on its own input, with M5's analysis, and its checker
+validates them as part of its own certificate: a certificate from an
+earlier pass would not describe M7a's input, since passes in between
+rewrite the body and a level may skip M5. The certificate is the
 loop's blocks, header and preheader. Induction-variable simplification
 rewrites an address recomputed from the loop counter (`v + 4 * j`) into
 an incremented pointer where the increment stays in bounds of the
@@ -1139,6 +1149,11 @@ that is the budget:
   height, with the bound stated in its PR. A stress test of large
   generated functions (deep loop nests, many live temporaries, as SSA.md
   3.4 tested construction) records each pass's growth.
+* **Peak memory**: PLAN.md asks for peak memory to be measured from the
+  first milestone. Every enablement PR reports peak resident memory
+  (`/usr/bin/time -v`) of the test corpus and of the generated programs
+  at `-O1`, before and after, next to the times, so that a pass cannot
+  land with a memory regression that leaves the time unchanged.
 * **Per pass, reported**: `opt-timer` (section 2.3) reports each pass's
   and each back-end stage's time on a unit, in runs separate from the timed compiles, and is run
   on `sqlite3.c` alongside the protocol once `sqlite3.c` compiles.
@@ -1174,7 +1189,11 @@ removed to pay for it without a measurement.
   unless every unit's report has a record for every pass of the level
   (so a pass that did not run is caught) and the fallback count of every
   pass is zero. "No change" decisions are counted separately and are not
-  failures.
+  failures. A pass whose analysis always found nothing would pass that
+  check, so every enablement PR also adds a positive fixture: a program
+  that fails unless the pass reports `changed` on it and the emitted code
+  shows the intended rewrite. That fixture, with the corpus counts of
+  `changed`, is the test of the analysis's completeness.
 * **Concurrency (milestone 10).** PLAN.md asks that the concurrency
   theorem be preserved by every optimisation. Until milestone 10 states
   it, each memory-touching pass keeps a rule that its PR records: no pass
