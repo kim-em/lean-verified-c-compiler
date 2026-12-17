@@ -427,16 +427,7 @@ the tag's, and docs/TRUST.md says so. So is the association of each
 unit's outcome report with the assembly written for that unit: the
 equations tie the counts to the returned `X64.Obj`, not to the driver's
 report output, and docs/TRUST.md lists it next to writing the assembly.
-PR 1 adds a driver test that distinguishes the levels (the macros do
-not depend on the level, F2). It observes, in the emitted code, a
-`Rules.opt` tile at `-O1` that is absent at `-O0`, and a specific fold of
-M1 at `-O1`, so that a driver forwarding a fixed level, or a pipeline
-that counts M1's result but selects the old body, fails it. At `-O1` the
-object's report has every pass's record, at `-O0` none, with two source
-units in one invocation whose expected outcome counts differ, each
-asserted against its own unit's report. If PR 1 splits (section 8), the
-`Rules.opt` observation lands in 1a and the M1 fold and the two-unit
-counts in 1b.
+PR 1 adds a driver test that distinguishes the levels (section 3.3).
 
 **Separate links replay the level.** The driver checks a separate link
 by recompiling each unit from its unit record (`CUnit.compileRecorded`,
@@ -445,21 +436,16 @@ if it matches. Once `-O1` changes the code, a unit replayed at another
 level would not match. So PR 1 adds the level to the unit record and
 bumps its format word (`vcc-unit-3` to `vcc-unit-4`), so that an older
 record, which has no level, is refused by name with the existing
-rebuild diagnostic, and not replayed at a guessed level. The fixtures
-that name the format word (the separate-link tests in `tests/run.sh`,
-the decoder test in `tests/lean/DriverTests.lean`) move to the new word,
-and one test keeps the old-format refusal. PR 1 replays each unit at its
-recorded level, and tests a checked separate link of an `-O0` object
-with an `-O1` object, both of whose emitted code differs between the
-levels, asserting that the link ran the image check. The explicit-source image
+rebuild diagnostic, and not replayed at a guessed level. PR 1 replays
+each unit at its recorded level, and tests a checked separate link of
+an `-O0` object with an `-O1` object (section 3.3). The explicit-source image
 check (`lean-cc --check-image --c-unit=FILE.c`, `Driver/CheckImage.lean`)
 recompiles through its own option parser, which rejects `-O1` today, so
 PR 1 makes it accept every level the driver accepts, **per source unit**
 (today it parses one option set and reuses it for every `--c-unit`), so
 that a recordless image assembled from `-O0` and `-O1` outputs can be
 checked. PR 1 fixes the syntax, and tests a two-source image whose
-units were compiled at different levels, on fixtures whose code differs
-between the levels.
+units were compiled at different levels.
 The statement-deps goldens move with `Opts`, as they move with every
 trusted change.
 
@@ -569,9 +555,8 @@ forgets the frames. The counts therefore come from the audited path
 (`compileProgram`, docs/TRUST.md) and the object that is written, and
 `--time-report` prints them. No theorem says the counts tally the
 outcomes of the runs that produced the bodies: the tally is trusted
-test instrumentation, docs/TRUST.md says so, and PR 1 tests it with a
-test-only pass whose check always refuses, whose fallbacks must reach
-the report as fallbacks. The passes run inside the pure
+test instrumentation, docs/TRUST.md says so, and PR 1 tests it (section
+3.3). The passes run inside the pure
 `CUnit.emitText` call, which the driver times only as a whole, and no
 second path from `lean-cc` to the compiler is added (the reachability
 audit forbids one). Per-pass times come from a separate tool, not
@@ -803,6 +788,18 @@ split, and how it meets the framework's obligations (section 2). The
 items below were found while reviewing this design. Each named PR
 states and proves it, or answers it; none changes the framework.
 
+* **PR 1, the framework**, its tests:
+  * the driver test observes in the emitted code a `Rules.opt` tile
+    absent at `-O0` (in 1a if PR 1 splits) and an M1 fold, and checks two
+    units' differing outcome counts against their own reports;
+  * the replayed separate link uses level-sensitive code in both units
+    and asserts that the image check ran;
+  * the fixtures naming `vcc-unit-3` move to the new word, and one keeps
+    the old-format refusal;
+  * a test-only pass that always refuses shows fallbacks reaching the
+    report as fallbacks;
+  * each enablement, each lettered entry separately, has its own
+    positive observation (one fixture may assert several).
 * **M1**: folding only where `Expr.eval` is defined; negative fixtures
   checked on the pass's input and output in Lean.
 * **B1**: proved at the operand's width; nothing may take its result as
@@ -814,6 +811,8 @@ states and proves it, or answers it; none changes the framework.
   across interface, object model, Kraken and read-back; reach checked in
   the object model, in sections whose forms all have GNU `as`'s sizes;
   the emitter's size and section eligibility.
+* **B3, B6**: the register-allocation corpus is made to use the level's
+  selector and allocator, counting spills under the actual placement.
 * **B3**: one target step against two source steps; no substitution
   into edge arguments; before B2 it is emitted with the present `cmov`
   sequence.
@@ -889,11 +888,7 @@ optimisation is measured on:
    turning `Rules.opt` off at `-O0` (F3), measured at `-O0`. Each PR adds
    a row to that table.
 3. **The register-allocation corpus** (`tests/regalloc-corpus.sh`):
-   colours and spills, for the back-end items. It selects with `select`
-   and counts slots under `spillAll` today, so the first back-end PR that
-   reports it (B3, B6) makes it select with the level's selector,
-   allocate with the allocator of the measured level and enablement, and
-   count spills under the actual placement.
+   colours and spills, for the back-end items (section 3.3, B3 and B6).
 4. **Generated programs** (`tests/difftest/gen_slice.py`): every pass's
    correctness on the difftest seeds at `-O1` (PLAN.md, *Testing* item
    1), and compile time on the largest functions, for the speed budget
@@ -1032,10 +1027,8 @@ removed to pay for it without a measurement.
   expected-refusal or reference-rejects handling. The milestone exit
   builds are checked the same way. "No change" decisions are counted separately and are not
   failures. A pass whose analysis always found nothing would pass that
-  check, so every enablement (each lettered entry separately) has a
-  positive observation that fails unless that optimisation fires; one
-  fixture may serve several if it asserts each effect independently, and
-  the PR states how each is observed. That fixture, with the corpus counts of `changed`, is the test
+  check, so every enablement has a positive observation that fails
+  unless it fires (section 3.3). That observation, with the corpus counts of `changed`, is the test
   of the analysis's completeness.
 * **Concurrency (milestone 10).** PLAN.md asks that the concurrency
   theorem be preserved by every optimisation, so every enabled pass
