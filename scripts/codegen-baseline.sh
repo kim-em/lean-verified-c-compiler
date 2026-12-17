@@ -321,27 +321,42 @@ def children():  # this process's children, live and zombie
 # that dies leaves its children to this subreaper (at its exit, before
 # it is a zombie), so a scan that still sees a child, live or zombie,
 # is followed by another, and one that sees none has left no
-# descendant. A child's ID cannot be reused while it is unreaped, so only
-# this tree is signalled.
+# descendant. A zombie is reaped without waiting: a thread-group leader
+# shows Z while its other threads still run, and is then killed instead
+# (SIGKILL ends the whole group). A child's ID cannot be reused while it
+# is unreaped, so only this tree is signalled; and one pass at a time
+# runs (`cleaning`), so no other pass reaps a child between this one
+# finding it and signalling it. A signal handler that interrupts this
+# thread's own pass leaves the work to it (`on_signal`).
+cleaning = threading.Lock()
+owner = []
 def killrest():
-    lead = procs[0].pid if procs else None
-    for _ in range(10000):
-        live, dead = children()
-        dead = [q for q in dead if q != lead]
-        if not live and not dead:
-            break
-        for q in live:
-            try:
-                os.kill(q, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
-        for q in dead:
-            try:
-                os.waitpid(q, 0)
-            except ChildProcessError:
-                pass
-        if live:
-            time.sleep(0.01)
+    if threading.get_ident() in owner:
+        return
+    with cleaning:
+        owner.append(threading.get_ident())
+        try:
+            lead = procs[0].pid if procs else None
+            for _ in range(10000):
+                live, dead = children()
+                dead = [q for q in dead if q != lead]
+                if not live and not dead:
+                    break
+                for q in dead:
+                    try:
+                        if os.waitpid(q, os.WNOHANG) == (0, 0):
+                            live.append(q)
+                    except ChildProcessError:
+                        pass
+                for q in live:
+                    try:
+                        os.kill(q, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+                if live:
+                    time.sleep(0.01)
+        finally:
+            owner.clear()
 def exited(p):  # without reaping it
     return os.waitid(os.P_PID, p.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is not None
 def die(n):
@@ -349,7 +364,10 @@ def die(n):
     os.kill(os.getpid(), n)
 def on_signal(n, _):
     cancelled.append(n)
-    if procs:  # else the launch below finishes, then kills and dies
+    # Within this thread's own cleanup pass (the handler runs in the main
+    # thread), that pass finishes and the main flow dies of the signal
+    # after it; a pass of the watchdog's is waited for (`cleaning`).
+    if procs and threading.get_ident() not in owner:  # else the launch below finishes, then kills and dies
         killgrp()
         die(n)
 for n in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
@@ -387,6 +405,9 @@ with open(err, "w") as e:
         timer.join()
     finally:
         killgrp()
+    # A signal taken during the main thread's own cleanup pass.
+    if cancelled:
+        die(cancelled[0])
     p = procs.pop()
     r = p.wait()
 print(ns)

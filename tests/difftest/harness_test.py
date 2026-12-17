@@ -49,6 +49,7 @@ def driver_cases():
     H = harness
     P, SUM = "{P}", "lean-cc: 1 of 1 C inputs rejected"
     REM, BOOL, OVER = H.FOLDED_REM_MSG, H.BOOL_INIT_MSG, H.OVERFLOW_MSG
+    PRAG = H.STRING_PRAGMA_MSG
     OVER_SYS = ("a constant expression overflows (C11 6.6p4) at {P}:3:9; the frontend folded it, "
                 "so it is outside the verified subset (checked in system headers too)")
     INCOMPLETE = ("the check for overflowing constant expressions (C11 6.6p4) could not be "
@@ -69,6 +70,7 @@ def driver_cases():
         ([f"lean-cc: {P}:2:12: {BOOL}", SUM], "out",
          "lean-cc's own refusal (a reason line, then its summary) is a rejection"),
         ([f"lean-cc: {P}:2: {REM}", SUM], "out", "a refusal at a position with no column is a rejection"),
+        ([f"lean-cc: {P}:1: {PRAG}", SUM], "out", "the refusal of a string-first pragma (a prefixed _Pragma operand) is a rejection"),
         ([f"lean-cc: {P}: {OVER}", SUM], "out", "an overflow refusal located by the input's path is a rejection"),
         ([f"lean-cc: {P}: {OVER_SYS}", SUM], "out", "an overflow refusal with its position is a rejection"),
         ([f"lean-cc: {P}: {INCOMPLETE}", SUM], "out", "an incomplete overflow check is a rejection"),
@@ -272,7 +274,7 @@ def run(d):
     t("slice check: the driver's failure texts are Driver/Frontend.lean's",
       all(m in fe for m in harness.FAILURE_STARTS + harness.FAILURE_ENDS))
     t("slice check: the refusal texts are Driver/Frontend.lean's",
-      all(m in fe for m in (harness.OVERFLOW_MSG, harness.FOLDED_REM_MSG, harness.BOOL_INIT_MSG,
+      all(m in fe for m in (harness.OVERFLOW_MSG, harness.FOLDED_REM_MSG, harness.BOOL_INIT_MSG, harness.STRING_PRAGMA_MSG,
                             "; the frontend folded it, so it is outside the verified subset (checked in system headers too)",
                             "the check for overflowing constant expressions (C11 6.6p4) could not be completed: "
                             "the program depends on the leniency the frontend gives system headers, and elaborated "

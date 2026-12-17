@@ -258,10 +258,11 @@ def stringPragmaMsg (loc : String) : String :=
   s!"lean-cc: {loc}: a pragma whose text begins with a string literal is ignored by lean-c-frontend (the host gcc -E leaves one for a _Pragma operand with a u8, u or U prefix, which C17 6.10.9p1 deletes); outside the verified subset"
 
 /-- The refusal of a C23 dialect (`-std=c23`, `c2x`, `gnu23`, `gnu2x`) for
-C input: the host preprocessor lean-cc uses (`gcc -E`) does not preprocess
-C23 reliably. -/
+C input: lean-cc preprocesses it with the host's `gcc -E`, and the pinned
+GCC 11's C23 preprocessing is unreliable (refused whatever the installed
+GCC). -/
 def c23Msg (s : String) : String :=
-  s!"lean-cc: '-std={s}' is not supported with C input (a C23 dialect): lean-cc preprocesses it with the host's gcc -E, which has no reliable C23 preprocessing (an #elifdef can be skipped without a diagnostic), so lean-cc accepts c11, c17 and their gnu forms"
+  s!"lean-cc: '-std={s}' is not supported with C input (a C23 dialect): lean-cc preprocesses C input with the host's gcc -E and takes no C23 dialect through it (the pinned GCC 11's C23 preprocessing is unreliable: it can skip an #elifdef without a diagnostic), so lean-cc accepts c11, c17 and their gnu forms"
 
 /-- The refusal of a `-U` whose operand names no macro, as gcc refuses
 it ("macro names must be identifiers"; an invalid universal character

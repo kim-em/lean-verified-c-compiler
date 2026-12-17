@@ -277,6 +277,10 @@ BOOL_INIT_MSG = (
     "keyword (_Bool, C23 bool, typeof, typeof_unqual, GNU __typeof__ or __typeof) outside the "
     "operand of sizeof or an alignof, a structure or union's none of those keywords and no "
     "typedef name of _Bool)")
+STRING_PRAGMA_MSG = (
+    "a pragma whose text begins with a string literal is ignored by lean-c-frontend (the host "
+    "gcc -E leaves one for a _Pragma operand with a u8, u or U prefix, which C17 6.10.9p1 "
+    "deletes); outside the verified subset")
 POSITION = re.compile(r".*:\d+(:\d+)?")
 # The frontend's warnings and notes, which it prints before the driver's
 # verdict on the unit.
@@ -309,8 +313,9 @@ def driver_failed(err, path=None):
 def subset_reason(line, path):
     """Is LINE, in full, one of lean-cc's subset refusals of the input
     PATH? `lean-cc: PATH: ` and one of the overflow messages, or
-    `lean-cc: FILE:L[:C]: ` (FILE holding no ": ") and the folded-'%'
-    or _Bool-initialiser message, to the end of the line."""
+    `lean-cc: FILE:L[:C]: ` (FILE holding no ": ") and the folded-'%',
+    _Bool-initialiser or string-first pragma message, to the end of the
+    line."""
     if not line.startswith("lean-cc: "):
         return False
     rest = line[len("lean-cc: "):]
@@ -322,7 +327,7 @@ def subset_reason(line, path):
     # FILE may be a #line name, but one holding ": " fails closed: every
     # other driver message starts `lean-cc: X: `, so its own text, with
     # a #line name it quotes, could otherwise pass for FILE.
-    for m in (FOLDED_REM_MSG, BOOL_INIT_MSG):
+    for m in (FOLDED_REM_MSG, BOOL_INIT_MSG, STRING_PRAGMA_MSG):
         loc = rest[:-len(m) - 2]
         if rest.endswith(": " + m) and ": " not in loc and POSITION.fullmatch(loc):
             return True

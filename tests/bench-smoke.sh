@@ -890,6 +890,20 @@ cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", 
   [ $rc -eq 0 ] && [ -s "$cb/chain.pids" ] && [ -z "$left" ] && [ "$(wc -l < "$cb/chain.pids")" -lt 2001 ] \
     && pass "codegen-baseline: a detached chain that spawns while cleanup runs is killed to its last link" \
     || fail "codegen-baseline left a detached chain running (rc=$rc, left:$left)"
+  # A detached multithreaded descendant whose main thread has exited: its
+  # leader shows Z while a worker runs, so it is killed, not waited for
+  # (a hung worker would stall the run).
+  printf '#include <pthread.h>\n#include <stdio.h>\n#include <unistd.h>\nstatic void *w(void *a) { (void)a; sleep(60); return 0; }\nint main(int c, char **v) { pthread_t t; pthread_create(&t, 0, w, 0); FILE *f = fopen(v[c - 1], "w"); fprintf(f, "%%d\\n", (int)getpid()); fclose(f); pthread_exit(0); }\n' > "$cb/mt.c"
+  rm -f "$cb/mt.pid"
+  if gcc -pthread -o "$cb/mt" "$cb/mt.c"; then
+    stub mtzombie "case \$PWD in */tests) setsid -f '$cb/mt' '$cb/mt.pid'; for _ in \$(seq 100); do [ -s '$cb/mt.pid' ] && break; sleep 0.05; done ;; esac; cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", \"ns\": 5}]}' > \"\$r\""
+    rc=0; start=$SECONDS
+    cbrun mtzombie --seeds 0 --reps 1 --out "$cb/mt.tsv" 2> "$cb/mt.err" || rc=$?
+    [ $rc -eq 0 ] && [ $((SECONDS - start)) -lt 30 ] && [ -s "$cb/mt.pid" ] \
+      && { for _ in $(seq 100); do [ -e "/proc/$(cat "$cb/mt.pid")" ] || break; sleep 0.05; done; [ ! -e "/proc/$(cat "$cb/mt.pid")" ]; } \
+      && pass "codegen-baseline: a detached descendant with a zombie leader and a live thread is killed, not waited for" \
+      || fail "codegen-baseline with a detached multithreaded descendant (rc=$rc, $((SECONDS - start)) s)"
+  else fail "codegen-baseline: cannot build the multithreaded descendant (mt.c)"; fi
   # The wall column: a compiler that takes 0.3 s with a 5 ns compileUnit
   # pass; each row's wall time reflects the delay, the total sums them.
   stub slow "sleep 0.3; cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", \"ns\": 5}]}' > \"\$r\""

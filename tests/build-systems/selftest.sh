@@ -228,7 +228,7 @@ clean_failure "drv" "$I" 2; expect pass "clean_failure: the driver's refusal of 
 # driver's own words (Frontend.c99Msg, c23Msg, stringPragmaMsg), are clean.
 inv c99ref; fake_rec "$I" 1 "lean-cc: '-std=c99' is not supported with C input (a C99 dialect): the C semantics is referenced to C17, so lean-cc accepts c11, c17 and their gnu forms\n"
 clean_failure "c99ref" "$I" 1; expect pass "clean_failure: the refusal of a C99 dialect is clean"
-inv c23ref; fake_rec "$I" 1 "lean-cc: '-std=c2x' is not supported with C input (a C23 dialect): lean-cc preprocesses it with the host's gcc -E, which has no reliable C23 preprocessing (an #elifdef can be skipped without a diagnostic), so lean-cc accepts c11, c17 and their gnu forms\n"
+inv c23ref; fake_rec "$I" 1 "lean-cc: '-std=c2x' is not supported with C input (a C23 dialect): lean-cc preprocesses C input with the host's gcc -E and takes no C23 dialect through it (the pinned GCC 11's C23 preprocessing is unreliable: it can skip an #elifdef without a diagnostic), so lean-cc accepts c11, c17 and their gnu forms\n"
 clean_failure "c23ref" "$I" 1; expect pass "clean_failure: the refusal of a C23 dialect is clean"
 inv upragma; fake_rec "$I" 1 "lean-cc: y.c:2: a pragma whose text begins with a string literal is ignored by lean-c-frontend (the host gcc -E leaves one for a _Pragma operand with a u8, u or U prefix, which C17 6.10.9p1 deletes); outside the verified subset\n"
 clean_failure "upragma" "$I" 1; expect pass "clean_failure: the refusal of a prefixed _Pragma operand is clean"
