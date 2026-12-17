@@ -2177,7 +2177,18 @@ if plt=$(mktemp -d); then
   printf 'o=${v:-$\047\\cA\047}\n' > "$plt/paramc.sh"
   printf 'o=${v:-$"hi"}\n' > "$plt/paramdq.sh"
   printf 'grep x /dev/stdin\n' > "$plt/grepdev.sh"
-  for f in fd0.sh fd0b.sh esacpat.sh esacpat2.sh fddup.sh inparen.sh fdrebind.sh ansic.sh fdlast.sh forcase.sh fdpre.sh locgrep.sh fdstdin.sh fdhs.sh foresac.sh devstdin.sh ltstdin.sh procfd0.sh devdot.sh forvdo.sh forxdo.sh reopen.sh dbre.sh dbgrp.sh dbnl.sh dblt.sh hdplain.sh hdtab.sh hddq.sh eval.sh select.sh coproc.sh shopt.sh alias.sh fd3.sh fd3in.sh fdvar.sh rw.sh casehdr.sh envexpopt.sh casesp.sh extarg.sh fd22.sh evalq.sh cmdeval.sh envempty.sh envat.sh extcont3.sh extcont2.sh extparam.sh clobber.sh andapp.sh dbsub.sh nestgrp.sh grepat.sh grepsplit.sh envuat.sh envasat.sh cmdexp.sh dbparen.sh btbs.sh paramc.sh paramdq.sh grepdev.sh; do
+  # Codex round 28 on PR #206: a function defined in a piped group, globs
+  # in option words, a leading expansion after env or command, a globbed
+  # input target, brace expansion, and a backslash in quotes in `...`.
+  printf 'seq 100000 | { f() { :; }; grep -q 1; }\n' > "$plt/fnpipe.sh"
+  printf 'seq 100000 | env -[iu] NAME grep -q 1\n' > "$plt/envglob.sh"
+  printf 'opt=-S; seq 100000 | env "$opt" \047grep -q 1\047\n' > "$plt/envlead.sh"
+  printf 'v=-p; seq 100000 | command "$v" grep -q 1\n' > "$plt/cmdlead.sh"
+  printf 'seq 100000 | { grep -q 1 </[d]ev/stdin; }\n' > "$plt/globin.sh"
+  printf 'seq 100000 | grep -e {1,-q}\n' > "$plt/brace.sh"
+  printf 'seq 100000 | grep -e x{1..3}\n' > "$plt/brace2.sh"
+  printf 'v=`printf "%%s" "\\$(seq 100000 | grep -q 1)"`\n' > "$plt/btdq.sh"
+  for f in fd0.sh fd0b.sh esacpat.sh esacpat2.sh fddup.sh inparen.sh fdrebind.sh ansic.sh fdlast.sh forcase.sh fdpre.sh locgrep.sh fdstdin.sh fdhs.sh foresac.sh devstdin.sh ltstdin.sh procfd0.sh devdot.sh forvdo.sh forxdo.sh reopen.sh dbre.sh dbgrp.sh dbnl.sh dblt.sh hdplain.sh hdtab.sh hddq.sh eval.sh select.sh coproc.sh shopt.sh alias.sh fd3.sh fd3in.sh fdvar.sh rw.sh casehdr.sh envexpopt.sh casesp.sh extarg.sh fd22.sh evalq.sh cmdeval.sh envempty.sh envat.sh extcont3.sh extcont2.sh extparam.sh clobber.sh andapp.sh dbsub.sh nestgrp.sh grepat.sh grepsplit.sh envuat.sh envasat.sh cmdexp.sh dbparen.sh btbs.sh paramc.sh paramdq.sh grepdev.sh fnpipe.sh envglob.sh envlead.sh cmdlead.sh globin.sh brace.sh brace2.sh btdq.sh; do
     outside_cannot "$f"
   done
   # Inside the subset: <<'WORD', 2>&1, >&2, 2>/dev/null, </dev/null.
@@ -2286,13 +2297,14 @@ if plt=$(mktemp -d); then
   printf 'opt=q; yes x | grep "-$opt" x\n' > "$plt/grepdash.sh"
   printf 'opt=quiet; yes x | grep "--$opt" x\n' > "$plt/grepdd.sh"
   printf 'yes x | grep x ?q\n' > "$plt/grepglob.sh"
+  printf 'seq 100000 | grep --quie? 1\n' > "$plt/grepoptglob.sh"
   printf 'yes x | /bin/sh -c \047g""rep -q x\047\n' > "$plt/shc.sh"
   printf 'yes x | command command -p grep -q x\n' > "$plt/cmdcmd.sh"
   printf 'input=/dev/null; yes x | { grep -q x < "$input"; }\n' > "$plt/ltexp.sh"
   printf 'yes x | grep -v -e "$pat"\n' > "$plt/grepe.sh"
-  got=$("$root/scripts/pipefail-lint.sh" "$plt/grepopt.sh" "$plt/grepdash.sh" "$plt/grepdd.sh" "$plt/grepglob.sh" "$plt/shc.sh" "$plt/cmdcmd.sh" "$plt/ltexp.sh" "$plt/grepe.sh" < /dev/null 2>&1 | sed -E 's|^[^:]*/([^/:]+:[0-9]+): .*|\1|' | tr '\n' ' ')
-  [ "$got" = "grepopt.sh:1 grepdash.sh:1 grepdd.sh:1 grepglob.sh:1 shc.sh:1 cmdcmd.sh:1 ltexp.sh:1 " ] && pass "#104: the lint reports an operand or option word that may be an option, command command, and < from an expansion" \
-    || fail "#104: the lint reports '$got' for grepopt.sh, grepdash.sh, grepdd.sh, grepglob.sh, shc.sh, cmdcmd.sh, ltexp.sh and grepe.sh"
+  got=$("$root/scripts/pipefail-lint.sh" "$plt/grepopt.sh" "$plt/grepdash.sh" "$plt/grepdd.sh" "$plt/grepglob.sh" "$plt/grepoptglob.sh" "$plt/shc.sh" "$plt/cmdcmd.sh" "$plt/ltexp.sh" "$plt/grepe.sh" < /dev/null 2>&1 | sed -E 's|^[^:]*/([^/:]+:[0-9]+): .*|\1|' | tr '\n' ' ')
+  [ "$got" = "grepopt.sh:1 grepdash.sh:1 grepdd.sh:1 grepglob.sh:1 grepoptglob.sh:1 shc.sh:1 cmdcmd.sh:1 ltexp.sh:1 " ] && pass "#104: the lint reports an operand or option word that may be an option, command command, and < from an expansion" \
+    || fail "#104: the lint reports '$got' for grepopt.sh, grepdash.sh, grepdd.sh, grepglob.sh, grepoptglob.sh, shc.sh, cmdcmd.sh, ltexp.sh and grepe.sh"
   printf 'producer | { printf x | grep -q x # pipefail-ok: one byte\ngrep -q x; }\n' > "$plt/grppipe.sh"
   lint_cannot "$plt/grppipe.sh"
   printf 'printf x | { seq 100000 | grep -q 1; } # pipefail-ok: printf writes one byte\n' > "$plt/grppipe2.sh"
