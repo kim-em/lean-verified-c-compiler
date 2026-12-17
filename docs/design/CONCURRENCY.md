@@ -1215,7 +1215,10 @@ environment, during the call, start a new thread whose first action, for a compi
   machines see only a `retOut`. The call that is converted is **the
   hosted invocation of `main`**, not the first call into the units: a
   foreign `main` can call an exported function, and startup code can
-  call a compiled callback before `main`. So the startup contract
+  call a compiled callback before `main` (a thread-ending call on the
+  initial thread from such a callback, before the hosted `main` is
+  entered, is `wrong`: C17 runs no code before `main`, 5.1.2.2.1, and the
+  pinned runtime has not yet installed the thread's termination context). So the startup contract
   (`__libc_start_main`'s) makes a call-in to the unit symbol `main` on
   the initial thread, that call-in is marked in the thread's state on
   both sides, and the contract answers its `retOut`, and only its, by
@@ -1704,8 +1707,9 @@ dispatch: PR C4c):
   Any other argument (static storage, an interior pointer, a dead allocation) is not a live ledger block, and a unit's `free` or `realloc` of it is `wrong`, so the model needs no allocator provenance beyond the ledger; except that an argument whose ledger block ended unordered with the call (no end happens before it) is the call's attempted lifetime end on that block, the ended-block candidate, and takes 3.3's lifetime verdict (`envWrong` against a foreign end on its own account). **The ordering of a wrapped allocation is the underlying call's**: each allocation that a foreign call of `malloc`, `calloc`, `realloc` or `aligned_alloc` makes carries the acquire, and each deallocation a foreign `free` or `realloc` makes the release (none for `free(NULL)` or a failed `realloc`), on the same `byte a g` keys as the named contracts (7.22.3p2), **whether or not the block is a ledger block or is ever exposed** (a foreign routine that allocates and frees a private chunk still hands its bytes on to the next allocation, by a unit or not); this is part of the foreign component's contract obligation, a missing one is `envBad`, and ledger registration still governs only which blocks units may deallocate. A generic
   `EnvOp.alloc` block is not in the ledger unless so registered.
   `free(NULL)` is a no-op with no release; an argument that is neither
-  null nor the base of a live ledger block is `wrong` (the program's UB,
-  not `Mem.EnvBadOps.freeBad`); only a valid argument reaches the
+  null nor the base of a live ledger block takes the ledger rule above
+  (`wrong`, or 3.3's lifetime verdict for a block ended unordered with
+  the call; never `Mem.EnvBadOps.freeBad`); only a valid argument reaches the
   lifetime end and the release. **A successful non-null `free` reads and
   restores `errno`**, the read before its release and the restore after it, as the pinned `__libc_free` does (it restores after `_int_free` or `munmap_chunk`) and 7.5p3
   permits: accesses of the calling thread's own `errno` (7.5p2), sequenced
@@ -2176,7 +2180,7 @@ sees the events of the acting thread only, projected to the sequential
 `Event`s (the call metadata's thread and concurrency fields dropped,
 and every concurrent-only operation removed from each earlier event's
 operation list, so an event a C4c contract produced, `tlsShare` and all,
-projects to the sequential event of its remaining operations (an `envStep` left with none is dropped; a call or return event keeps its place, its value included, with an empty list), and
+projects to the sequential event of its remaining operations (an `envStep` left with none is dropped; a call or return event keeps its place, its value included, with an empty list; a call with no symbol, 6.2's address-matched foreign call, is dropped with its return and their operations, whose effects stay in the concurrent history), and
 every standalone concurrent event, `threadEnd` among them (a `spawn` is
 an operation, removed from its carrier above), and every top-level
 `envStep` with no pending call (a foreign `main`'s `exitEnter`, or its
@@ -4850,8 +4854,8 @@ Kim's review. Tests: deferred to PR C6.
 the validation theorem (3.1) has a C17 corollary: every **finite**
 execution of the source machine (every finite prefix of a run, as 3.1
 states it) has a completed access graph that, under the call results
-the documented contracts gave (which C17 need not allow: a successful
-`aligned_alloc(3, 12)`), is a consistent C17 execution graph
+the documented contracts gave (which C17 need not allow: a failed
+`tss_set` returning `thrd_nomem`, 1.2.33), is a consistent C17 execution graph
 (`C17Exec.Consistent` of 3.1's transcription), and a racing step it
 rejects is a C17 data race of that graph extended by the accesses the
 step actually makes (3.1: an access its permission check prevents is
@@ -5409,7 +5413,7 @@ base. Arrows show what each depends on.
 | **C7c** | the mapping theorem: TSO executions of mapped sync events are allowed by the C machine (7.2, 3(b)) | no | C7a, building-block access sequences (section 11) |
 | **C7d** | the DRF composition theorem (7.2, 3(c)), and `ConcRefinesStatement` | no | C7b, C7c |
 | **C8** | per optimisation pass: its footprint obligation, as each lands (milestone 8) | no | C7b |
-| **C9** | `ConcNoStuck`, `ConcSafe`; exit tests (the pinned-runtime claim also needs C5c's checks) | statements | C7d, C5c |
+| **C9** | `ConcNoStuck`, `ConcSafe`; exit tests (the pinned-runtime claim also needs C5c's checks); it opens the profile only once C4c's post-switch stage (6.2's address-matched foreign call) has landed | statements | C7d, C5c, C4c's post-switch stage |
 
 C4 and C5 are independent and can run in parallel once their prerequisites in the table land. The
 compiler side of atomics (milestone 9: lowering the atomic nodes to the
@@ -5806,3 +5810,7 @@ wording is a line here; the implementing PR settles it in Lean.
 - Round 141, part 2 #8: 2.3's seeded-record example publishes `&errno` before any library call accesses the slot's value (`__errno_location` itself is one).
 - Round 141, part 2 #9: an admitted `__assert_fail` reaches 2.1's `abort` rule after its diagnostic (in a `quick_exit` handler, undefined by 7.22.4.7p2); C6's terminal-event test keeps that verdict.
 - Round 141, part 2 #10: the `thrd_create` departure is status-only; the late path's ordinary `*thr` write (7.1.4p5, 7.26.5.1p2) stays under 6.2's race hypotheses, whose summary names the early and late paths.
+- Round 142, part 2 P3 #1: 2.3's foreign `strtol` regression orders the seeded `errno` initialisation before the peer (release/acquire), so only the `strtol` write record can supply the race.
+- Round 142, part 2 P3 #2: 2.3's private-read regression uses a model fixture with a private `tlsPriv` read and no later write before sharing, and asserts the read–write pair.
+- Round 142, part 2 P3 #3: C6's stdio census includes diagnostics outside `<stdio.h>` (POSIX `getopt` with `opterr` set), refused by 2.6's principle, with a test.
+- Round 142, part 2 P3 #6: `docs/SOURCES.md`'s destructor-pass entry gives the normal-return route (`start_thread`, `0x8b169`) and the `pthread_exit` forced-unwind route separately.
