@@ -58,6 +58,16 @@ theorem foldl_empty' {α : Type} (st : Result → α → Result)
 theorem reject_ne (id : String) (loc : SrcPos) (msg : String) : (reject id loc msg).rejections.isEmpty = false :=
   rfl
 
+/-- A result ending in a rejection has a rejection. -/
+theorem append_reject_ne (a : Result) (id : String) (loc : SrcPos) (msg : String) :
+    (a ++ reject id loc msg).rejections.isEmpty = false := by
+  cases h : (a ++ reject id loc msg).rejections.isEmpty
+  · rfl
+  · rw [rej_append] at h
+    have := (isEmpty_append.1 h).2
+    rw [reject_ne] at this
+    cases this
+
 /-- The definitions of an accepted unit pass `checkFunction` and
 `checkCovered`. -/
 theorem check_function' {p : Program} (h : (check p).isEmpty = true) {f : FunctionDecl}
@@ -132,7 +142,7 @@ theorem checkFunction_facts {f : FunctionDecl} {b : FunctionBody} (hb : f.body =
         QualType.slice? p.incoming = QualType.slice? p.var.type) ∧
       ∀ v ∈ b.locals.toList, (checkLocal f.name v).rejections.isEmpty = true := by
   simp only [checkFunction, hb, rej_append, isEmpty_append] at h
-  obtain ⟨⟨⟨⟨⟨hft, -⟩, -⟩, -⟩, -⟩, ⟨⟨⟨-, hps⟩, hls⟩, -⟩, -⟩ := h
+  obtain ⟨⟨⟨⟨⟨hft, -⟩, -⟩, -⟩, -⟩, ⟨⟨⟨⟨-, hps⟩, hls⟩, -⟩, -⟩, -⟩ := h
   refine ⟨?_, ?_, ?_⟩
   · simp only [checkFunType, rej_append, isEmpty_append] at hft
     obtain ⟨⟨⟨-, hv⟩, -⟩, -⟩ := hft

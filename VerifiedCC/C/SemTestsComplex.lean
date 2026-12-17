@@ -669,6 +669,7 @@ theorem complexConst_double (X : Ctx) (hX : X.L.target = T) (c : ValueCat) (l : 
     rw [e] at hf; cases hf
     rw [show cplxConst .f64 (.binary32 one32) (.binary32 two32) = none from rfl] at hv; cases hv
   | unfold hk => simp [kidsOf] at hk
+  | vmUnfold hk => cases hk
 
 /-- The parts of a complex rvalue (`Red.complexPartVal`): `__imag__ (1 +
 2i)` is `2`, `__real__` is `1`. -/
@@ -1654,7 +1655,11 @@ theorem vol_cplx_valid_stuck (L : Linked) (E : EnvSpec) (log : List Event) (hT :
           have h := List.mem_of_getElem? hi
           simp only [List.mem_cons, List.not_mem_nil, or_false] at h
           rcases h with rfl | rfl <;> cases hp)
-      (fun _ _ _ _ _ r' e' hp => ?_) (fun _ _ _ _ _ _ _ _ hp => by
+      (fun _ _ _ _ _ r' e' hp => ?_) (fun _ _ _ _ _ _ _ hp => by
+      cases hp with | kid hi hp =>
+        have h := List.mem_of_getElem? hi
+        simp only [List.mem_cons, List.not_mem_nil, or_false] at h
+        rcases h with rfl | rfl <;> cases hp) (fun _ _ _ _ _ _ _ _ hp => by
       cases hp with | kid hi hp =>
         have h := List.mem_of_getElem? hi
         simp only [List.mem_cons, List.not_mem_nil, or_false] at h
@@ -1677,7 +1682,11 @@ theorem vol_cplx_valid_stuck (L : Linked) (E : EnvSpec) (log : List Event) (hT :
           have h := List.mem_of_getElem? hi
           simp only [List.mem_cons, List.not_mem_nil, or_false] at h
           rcases h with rfl | rfl <;> cases hp)
-      (fun _ _ _ _ _ r' e' hp => ?_) (fun _ _ _ _ _ _ _ _ hp => by
+      (fun _ _ _ _ _ r' e' hp => ?_) (fun _ _ _ _ _ _ _ hp => by
+      cases hp with | kid hi hp =>
+        have h := List.mem_of_getElem? hi
+        simp only [List.mem_cons, List.not_mem_nil, or_false] at h
+        rcases h with rfl | rfl <;> cases hp) (fun _ _ _ _ _ _ _ _ hp => by
       cases hp with | kid hi hp =>
         have h := List.mem_of_getElem? hi
         simp only [List.mem_cons, List.not_mem_nil, or_false] at h
@@ -1796,6 +1805,11 @@ theorem vol_cplx_no_step (L : Linked) (E : EnvSpec) (log : List Event) (hT : L.t
       cases hp with
       | here => cases hs
       | kid hi hp => obtain ⟨_, _, rfl | ⟨_, rfl⟩⟩ := kidl _ _ _ hl1 hi <;> cases hp <;> cases hs
+    | alloca _ _ _ hp _ =>
+      obtain ⟨_, hp⟩ := plugRet_plug hp
+      cases hp with | kid hi hp => obtain ⟨_, _, rfl | ⟨_, rfl⟩⟩ := kidl _ _ _ hl1 hi <;> cases hp
+    | allocaUB _ _ hp _ _ =>
+      cases hp with | kid hi hp => obtain ⟨_, _, rfl | ⟨_, rfl⟩⟩ := kidl _ _ _ hl1 hi <;> cases hp
     | _ => exact hne ⟨rfl, rfl⟩
   · have hw := (vol_cplx_valid_stuck L E log hT c hasm k a stk r).2
     rcases Classical.em (ev = none ∧ s = .wrong) with ⟨rfl, rfl⟩ | hne
@@ -1844,6 +1858,11 @@ theorem vol_cplx_no_step (L : Linked) (E : EnvSpec) (log : List Event) (hT : L.t
       cases hp with
       | here => cases hs
       | kid hi hp => obtain ⟨_, _, rfl | ⟨_, rfl⟩⟩ := kidl _ _ _ hl2 hi <;> cases hp <;> cases hs
+    | alloca _ _ _ hp _ =>
+      obtain ⟨_, hp⟩ := plugRet_plug hp
+      cases hp with | kid hi hp => obtain ⟨_, _, rfl | ⟨_, rfl⟩⟩ := kidl _ _ _ hl2 hi <;> cases hp
+    | allocaUB _ _ hp _ _ =>
+      cases hp with | kid hi hp => obtain ⟨_, _, rfl | ⟨_, rfl⟩⟩ := kidl _ _ _ hl2 hi <;> cases hp
     | _ => exact hne ⟨rfl, rfl⟩
 /-- A read of a whole `double _Complex` object records an access of the
 whole object (`TouchKind.whole`), which conflicts with an access of a part
@@ -2055,6 +2074,8 @@ theorem initVol_cplx_not_ub (L : Linked) (E : EnvSpec) (log : List Event) (hT : 
   | atomicUB hp hr => cases hp; simp [AtomicRedex] at hr
   | atomicVolUB hp hr => cases hp; simp [AtomicRedex] at hr
   | atomicUBSome hp hu => cases hp; cases hu
+  | exprConflictUB hx => obtain ⟨_, _, _, _, _, hp, -⟩ := hx; cases hp
+  | allocaUB _ _ hp _ _ => cases hp
   | _ => first
     | (simp_all; done)
     | (cases ‹Plug (.val v fp) _ _ _› <;> first | (simp_all [RedInSlice, VolRedex]; done) | (cases ‹RedUB _ _ _› <;> first | exact absurd ‹RedInSlice _ (.val v fp)› (by simp [RedInSlice]) | exact ‹NullptrRedex _›))

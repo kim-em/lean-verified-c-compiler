@@ -125,7 +125,10 @@ theorem node_rc : ∀ (n : ExprNode) (ty : QualType) (c : ValueCat) (loc : SrcPo
   | .arith _ k a b _, _, _, _, _ => rc_mk (by simp) fun _ => RC.app (RC.skip (expr_rc a)) (expr_rc b)
   | .cmp _ k a b _, _, _, _, _ => rc_mk (by simp) fun _ => RC.app (RC.skip (expr_rc a)) (expr_rc b)
   | .ptrAdd a b _ _, _, _, _, _ => rc_mk (by simp) fun _ => RC.app (expr_rc a) (expr_rc b)
-  | .ptrDiff _ _ _, _, _, _, _ => by unfold checkExpr; exact RC.reject _
+  | .ptrDiff a b k, _, _, _, _ => by
+    unfold checkExpr
+    cases h : ExprNode.vmPtrDiffFixed (.ptrDiff a b k) <;>
+      simp only [ExprNode.forbidden?, h, if_true, if_false, Bool.false_eq_true] <;> exact RC.reject _
   | .logAnd a b, _, _, _, _ => rc_mk (by simp) fun _ => RC.app (expr_rc a) (expr_rc b)
   | .logOr a b, _, _, _, _ => rc_mk (by simp) fun _ => RC.app (expr_rc a) (expr_rc b)
   | .comma a b, _, _, _, _ => rc_mk (by simp) fun _ => RC.app (RC.skip (expr_rc a)) (expr_rc b)
@@ -160,7 +163,10 @@ theorem node_rc : ∀ (n : ExprNode) (ty : QualType) (c : ValueCat) (loc : SrcPo
   | .atomicLoad .., _, _, _, _ => by unfold checkExpr; exact RC.reject _
   | .atomicStore .., _, _, _, _ => by unfold checkExpr; exact RC.reject _
   | .atomicExchange .., _, _, _, _ => by unfold checkExpr; exact RC.reject _
-  | .atomicRMW .., _, _, _, _ => by unfold checkExpr; exact RC.reject _
+  | .atomicRMW op o v f r, _, _, _, _ => by
+    unfold checkExpr
+    cases h : ExprNode.vmAtomicPtrAdd (.atomicRMW op o v f r) <;>
+      simp only [ExprNode.forbidden?, h, if_true, if_false, Bool.false_eq_true] <;> exact RC.reject _
   | .atomicCompareExchange .., _, _, _, _ => by unfold checkExpr; exact RC.reject _
   | .atomicFence .., _, _, _, _ => by unfold checkExpr; exact RC.reject _
   | .atomicSignalFence .., _, _, _, _ => by unfold checkExpr; exact RC.reject _
@@ -240,7 +246,8 @@ theorem stmt_rc : ∀ (loc : SrcPos) (st : Stmt), RC (checkStmt loc st) (C.stmtR
   | _, .goto _ => RC.nil _
   | _, .break => RC.nil _
   | _, .continue => RC.nil _
-  | _, .vlaBound .. | _, .vlaAlloc .. | _, .vlaFree _ | _, .vlaExit .. | _, .vmDecl _ | _, .vmStatic ..
+  | _, .vlaExit .. => by unfold checkStmt; exact RC.skip (RC.reject _)
+  | _, .vlaBound .. | _, .vlaAlloc .. | _, .vlaFree _ | _, .vmDecl _ | _, .vmStatic ..
   | _, .asm .. | _, .pragma _ => by unfold checkStmt; exact RC.reject _
 
 theorem stmtList_rc : ∀ (loc : SrcPos) (ss : List Stmt), RC (checkStmtList loc ss) (C.stmtListRefs ss)
@@ -300,7 +307,7 @@ theorem function_rc (f : FunctionDecl) : RC (checkFunction f) (bodyRefs f) := by
   unfold checkFunction bodyRefs
   cases f.body with
   | none => exact RC.nil _
-  | some b => exact RC.skip (RC.skipR (RC.skip (stmt_rc _ _)))
+  | some b => exact RC.skip (RC.skipR (RC.skipR (RC.skip (stmt_rc _ _))))
 
 theorem dataItem_rc (d : DataItem) : RC (DataItem.refs d) (addrRefs d) := by
   cases d <;> first | exact RC.refer _ | exact RC.nil _

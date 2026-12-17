@@ -480,6 +480,7 @@ theorem lit_agg_zeroes (steps : Array InitStep) (r' : RExpr) (m' : Mem)
       m' = (litMem).update 0 (aggStart steps (fun _ => .undef)) := by
   cases h with
   | unfold hk => cases hk
+  | vmUnfold hk => cases hk
   | litStart _ hl hc =>
     have e : (XL ptTy).act.localVar litName = some (lvOf ptTy) := rfl
     rw [e] at hl; cases hl; cases hc
@@ -531,7 +532,7 @@ theorem lit_zero_conflicts_alias (E : EnvSpec) (log : List Event) (c : ExprCont)
           [.op (.member le 0 2) SemTestsStructs.longTy [.op (litN #[.store #[.member 0 2] seven]) ptTy
             [.val .void (byteWrites 0 4 4), op1 ptTy]]],
         .val (.int 0) [⟨false, 0, 4, 4, false, false, false, .plain⟩]]) c k (actOf ptTy) stk m) none .wrong :=
-  .exprConflictUB (r' := .val .void []) (e' := .val .void []) .here ⟨0, 1, _, _, by decide, rfl, rfl,
+  .exprConflictUB ⟨_, _, _, .val .void [], .val .void [], .here, 0, 1, _, _, by decide, rfl, rfl,
     ⟨⟨true, 0, 4, 1, true, false, true, .plain⟩, by simp [RExpr.touched, touchedList, byteWrites, List.range, List.range.loop], _,
       List.mem_singleton_self _,
       ⟨rfl, .inr (.inl ⟨rfl, rfl, by decide, by decide⟩)⟩, .inl rfl⟩⟩
@@ -593,7 +594,7 @@ theorem lit_zero_array_alias (E : EnvSpec) (log : List Event) (c : ExprCont) (k 
     (m : Mem) :
     Step LS E log (.expr (.op plusNode intTy [.op (litN ⟨[]⟩) int2Ty [.val .void (byteWrites 0 0 8)],
         .val (.int 0) [⟨false, 0, 4, 4, false, false, false, .plain⟩]]) c k (actOf int2Ty) stk m) none .wrong :=
-  .exprConflictUB (r' := .val .void []) (e' := .val .void []) .here ⟨0, 1, _, _, by decide, rfl, rfl,
+  .exprConflictUB ⟨_, _, _, .val .void [], .val .void [], .here, 0, 1, _, _, by decide, rfl, rfl,
     ⟨⟨true, 0, 4, 1, true, false, true, .plain⟩, by simp [RExpr.touched, touchedList, byteWrites, List.range, List.range.loop], _,
       List.mem_singleton_self _,
       ⟨rfl, .inr (.inl ⟨rfl, rfl, by decide, by decide⟩)⟩, .inl rfl⟩⟩
@@ -663,6 +664,7 @@ theorem lit_const_member_stuck (steps : Array InitStep) (m : Mem) :
   have e : XC.act.localVar litName = some (lvOf cmTy) := rfl
   cases h with
   | unfold hk => cases hk
+  | vmUnfold hk => cases hk
   | litStart _ hl hc => rw [e] at hl; cases hl; cases hc
   | litStartAgg _ hl _ _ hc =>
     rw [e] at hl; cases hl
@@ -758,6 +760,7 @@ theorem lit_volatile_member_stuck (steps : Array InitStep) (m : Mem) :
   have e : (XV vmTy).act.localVar litName = some { lvOf vmTy with align := 1 } := rfl
   cases h with
   | unfold hk => cases hk
+  | vmUnfold hk => cases hk
   | litStart _ hl hc => rw [e] at hl; cases hl; cases hc
   | litStartAgg _ hl _ hv =>
     rw [e] at hl; cases hl
@@ -774,6 +777,7 @@ theorem lit_packed_union_stuck (m : Mem) :
   have e : (XV pkuTy).act.localVar litName = some { lvOf pkuTy with align := 1 } := rfl
   cases h with
   | unfold hk => cases hk
+  | vmUnfold hk => cases hk
   | litStart _ hl hc => rw [e] at hl; cases hl; cases hc
   | litStartAgg _ hl _ _ _ _ _ _ _ hm =>
     rw [e] at hl; cases hl
@@ -792,6 +796,7 @@ theorem lit_range_temp_stuck (v : Ast.Expr) (m : Mem) :
   rintro ⟨r', m', h⟩
   cases h with
   | unfold hk => cases hk
+  | vmUnfold hk => cases hk
   | litStart _ _ _ _ hr => exact hr ⟨0, _, "__range.1", _, _, _, v, _, _, _, rfl, by simp⟩
   | litStartAgg _ hl hc => cases hl; cases hc
 
@@ -806,6 +811,7 @@ theorem lit_flex_stuck (m : Mem) :
   have e : (XV famTy).act.localVar litName = some { lvOf famTy with align := 1 } := rfl
   cases h with
   | unfold hk => cases hk
+  | vmUnfold hk => cases hk
   | litStart _ hl hc => rw [e] at hl; cases hl; cases hc
   | litStartAgg _ hl _ _ _ _ _ _ _ _ _ hf =>
     rw [e] at hl; cases hl
@@ -1343,7 +1349,7 @@ operand (the initialiser is not a full expression, 6.8p4), so undefined
 theorem lit_init_conflict_ub (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Cont) (stk : List Frame) (m : Mem) :
     Step LS E log (.expr (.op plusNode intTy [.op (litN ⟨[]⟩) intTy [.val .void [⟨true, 1, 0, 4, false, false, false, .plain⟩]],
         .val (.int 0) [⟨false, 1, 0, 4, false, false, false, .plain⟩]]) c k (actOf intTy) stk m) none .wrong :=
-  .exprConflictUB (r' := .val .void []) (e' := .val .void []) .here ⟨0, 1, _, _, by decide, rfl, rfl,
+  .exprConflictUB ⟨_, _, _, .val .void [], .val .void [], .here, 0, 1, _, _, by decide, rfl, rfl,
     by simp [Conflict, RExpr.touched, touchedList, Touch.Same]⟩
 
 /-- `(int[2]){i++, i++}`: the initialisers are indeterminately sequenced
@@ -1362,6 +1368,7 @@ theorem lit_inits_no_conflict (e : Ast.Expr) :
         litMem := by
   refine ⟨?_, .litEval⟩
   rintro ⟨n, ty, kids, r', e', hp, i, j, ki, kj, hne, hi, hj, hc⟩
+  replace hi := unseqKids_getElem? hi; replace hj := unseqKids_getElem? hj
   cases hp with
   | here =>
     rcases i with _ | _ | i <;> rcases j with _ | _ | j <;> simp at hi hj <;> subst hi hj <;>
@@ -1404,6 +1411,7 @@ theorem lit_void_store_ub :
   | litString _ _ hs => simp [st7] at hs
   | litBFIndet _ _ _ _ hi => simp [bfIndetVal] at hi
   | litZeroBF _ _ hs => simp [st7] at hs
+  | vmStride hk => simp [vmStride, litN] at hk
 
 /-- A literal with a volatile part is outside the domain: its store is
 never picked (no step), and the node is not in the slice, so it is stuck,
@@ -1448,6 +1456,7 @@ not conflict. -/
 theorem noConflict_src (n : ExprNode) (ty : QualType) (a : Ast.Expr) (v : Val) :
     ¬ ExprConflict (.op n ty [.src a, .val v []]) := by
   rintro ⟨n', ty', kids, r', e', hp, i, j, ki, kj, hne, hi, hj, hc⟩
+  replace hi := unseqKids_getElem? hi; replace hj := unseqKids_getElem? hj
   cases hp with
   | here =>
     obtain ⟨x, hx, -⟩ := hc
@@ -1563,7 +1572,8 @@ theorem stmt_expr_volatile_lvalue_stuck (E : EnvSpec) (log : List Event) (n : Ex
   intro h
   cases h
   case exprStep _ hp hr => obtain ⟨_, hp⟩ := hp.plug; cases hp; cases hr
-  all_goals (try cases ‹CallStep _ _ _ _ _ _ _ _ _ _ _›) <;> (try cases ‹Plug _ _ _ _›) <;>
+  case exprConflictUB hx => obtain ⟨_, _, _, _, _, hp, -⟩ := hx; cases hp
+  all_goals (try cases ‹CallStep _ _ _ _ _ _ _ _ _ _ _›) <;> (try cases ‹Plug _ _ _ _›) <;> (try cases ‹PlugRet _ _ _ _›) <;>
     (try simp_all [RedInSlice, VolRedex, Mem.norm]) <;> (try cases ‹Red _ _ _ _ _›) <;> (try cases ‹RedUB _ _ _›) <;>
     (try cases ‹BFRedex _ _›) <;> (try cases ‹VolStep _ _ _ _ _ _›) <;> (try cases ‹Plug2 _ _ _ _ _ _›) <;> (try cases ‹VolRMW _ _ _ _ _ _›) <;>
     (try simp [RedInSlice, VolRMWRedex, NullptrRedex] at *) <;>
@@ -1594,7 +1604,8 @@ theorem stmt_expr_own_lvalue_stuck (E : EnvSpec) (log : List Event) (n : ExprNod
   intro h
   cases h
   case exprStep _ hp hr => obtain ⟨_, hp⟩ := hp.plug; cases hp; cases hr
-  all_goals (try cases ‹CallStep _ _ _ _ _ _ _ _ _ _ _›) <;> (try cases ‹Plug _ _ _ _›) <;>
+  case exprConflictUB hx => obtain ⟨_, _, _, _, _, hp, -⟩ := hx; cases hp
+  all_goals (try cases ‹CallStep _ _ _ _ _ _ _ _ _ _ _›) <;> (try cases ‹Plug _ _ _ _›) <;> (try cases ‹PlugRet _ _ _ _›) <;>
     (try simp_all [RedInSlice, VolRedex, Mem.norm]) <;> (try cases ‹Red _ _ _ _ _›) <;> (try cases ‹RedUB _ _ _›) <;>
     (try cases ‹BFRedex _ _›) <;> (try cases ‹VolStep _ _ _ _ _ _›) <;> (try cases ‹Plug2 _ _ _ _ _ _›) <;> (try cases ‹VolRMW _ _ _ _ _ _›) <;>
     (try simp [RedInSlice, VolRMWRedex, NullptrRedex] at *) <;>
@@ -1612,6 +1623,7 @@ theorem stmt_expr_void_comma (E : EnvSpec) (log : List Event) (body : List Stmt)
       (.expr (.seqd (.comma a b) intTy [] (.src b)) c k act stk (m.freeAll [])) := by
   refine ⟨.stmtExprVoid (.kid (i := 0) rfl .here), .exprStep ?_ (.of_plug (by rfl) .here) (.commaL (fp := []) rfl)⟩
   rintro ⟨n', ty', kids, r', e', hp, i, j, ki, kj, hne, hi, hj, -⟩
+  replace hi := unseqKids_getElem? hi; replace hj := unseqKids_getElem? hj
   cases hp with
   | here => rcases i with _ | i <;> rcases j with _ | j <;> simp_all
   | kid hk hp => rename_i i' _ _; rcases i' with _ | i' <;> simp at hk; subst hk; cases hp

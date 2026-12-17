@@ -284,6 +284,17 @@ theorem SInv.step (hU : Units L) {log : List Event} {s s' : State} {l : Option E
       by rw [af.unit]; exact hP, goodS_null, .inl ⟨fun s hs => (hbody s hs).congr af.body af.fn, xs.toList, B, rfl,
       af.bound, .inr (hk.congr af.body af.fn fun x hx => af.other x fun h => hfresh x h hx)⟩⟩
   | blockUB => trivial
+  -- Variable length arrays and `alloca` are outside the slice.
+  | vlaBoundS | vlaAllocS | vlaFreeS | vlaExitS | vmDeclS | vmStaticS =>
+    obtain ⟨-, -, P, B, -, hg, -⟩ := hs
+    simp [GoodS, Typed.stmt] at hg
+  | vlaBoundV | vlaAllocV =>
+    obtain ⟨-, -, P, B, -, -, -, -, hc, -⟩ := hs
+    exact hc.elim
+  | vlaBoundUB | vlaAllocUB | allocaUB => trivial
+  | alloca _ _ _ hp =>
+    obtain ⟨-, -, -, -, -, he, -⟩ := hs
+    exact (not_GR_embedder (plugRet_GR hp he).1).elim
   | @initS x steps k a stk m b lv hb hlv _ =>
     obtain ⟨hm, hact, P, B, hP, hg, hk⟩ := hs
     replace hk := goodK_of hk (by nostop)

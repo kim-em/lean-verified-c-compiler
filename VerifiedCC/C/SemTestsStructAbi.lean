@@ -2200,6 +2200,7 @@ theorem ret_agg_internal (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Co
 theorem noExprConflict_one (n : ExprNode) (ty : QualType) (k : RExpr)
     (hk : ∀ n' ty' kids' r' e', ¬ Plug k (.op n' ty' kids') r' e') : ¬ ExprConflict (.op n ty [k]) := by
   rintro ⟨n', ty', kids', r', e', hp, i, j, ki, kj, hij, hi, hj, -⟩
+  replace hi := unseqKids_getElem? hi; replace hj := unseqKids_getElem? hj
   cases hp with
   | here => rcases i with _ | _ | i <;> rcases j with _ | _ | j <;> simp at hi hj hij
   | kid hk' hp' =>
@@ -2273,7 +2274,8 @@ theorem call_missing_variadic_ub (E : EnvSpec) (log : List Event) (c : ExprCont)
       | here =>
         obtain ⟨rfl, rfl⟩ := hvals hv
         obtain ⟨rfl, rfl⟩ := lv_callee hn hb hk hd
-        simp [vaArgsOf, vaLayout, vaWords, missingE, SemTestsVarargs.bodyV, Ast.Expr.ty, ptTy, QualType.ty] at hl
+        have hs : ∀ m, snapLens a m (.composite 0) = .composite 0 := fun _ => rfl
+        simp [vaArgsOf, vaLayout, vaWords, missingE, SemTestsVarargs.bodyV, Ast.Expr.ty, ptTy, QualType.ty, hs] at hl
       | kid hi hp' =>
         rename_i i _ _
         rcases i with _ | _ | _ | i <;> simp at hi <;> subst hi <;> cases hp'

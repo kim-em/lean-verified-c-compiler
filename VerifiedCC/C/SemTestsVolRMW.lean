@@ -521,10 +521,11 @@ theorem vol_add_overflow_steps (E : EnvSpec) (log : List Event) (a : Act) (k : C
   | exprAggUB hp _ hn _ _ =>
     rcases plug_vadd hp with h | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h
     simp [AggNodeIn, addN] at hn
-  | exprConflictUB hp hk =>
+  | exprConflictUB hx =>
+    obtain ⟨_, _, _, _, _, hp, hk⟩ := hx
     rcases plug_vadd hp with h | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h
     obtain ⟨i, j, ki, kj, -, hi, -, x, hx, -⟩ := hk
-    have := List.mem_of_getElem? hi
+    have := List.mem_of_getElem? (unseqKids_getElem? hi)
     simp only [List.mem_cons, List.not_mem_nil, or_false] at this
     rcases this with rfl | rfl <;> simp [RExpr.touched] at hx
   | call _ hc =>
@@ -550,6 +551,8 @@ theorem vol_add_overflow_steps (E : EnvSpec) (log : List Event) (a : Act) (k : C
     · exact absurd ⟨_, _, _, hv⟩ vol_add_overflow_no_step
     · cases hv
     · cases hv
+  | alloca _ _ _ hp _ => rcases plugRet_vadd hp with h | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h
+  | allocaUB _ _ hp _ _ => rcases plug_vadd hp with h | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h
   | atomic _ hp _ ha => rcases plugRet_vadd hp with rfl | ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩ <;> cases ha
   | atomicVol _ hp hv => rcases plugRet_vadd hp with rfl | ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩ <;> cases hv
   | atomicUB hp har | atomicVolUB hp har =>
@@ -802,6 +805,7 @@ def wrConfAfter : RExpr := .op plusN intTy [.val (.int 7) [rd, wr], .val (.int 7
 
 theorem rds_no_conflict : ¬ ExprConflict (.op plusN intTy [.val (.int 7) [rd], .val (.int 7) [rd]]) := by
   rintro ⟨n, ty, kids, r', e', hp, i, j, ki, kj, -, hi, hj, x, hx, y, hy, -, hw⟩
+  replace hi := unseqKids_getElem? hi; replace hj := unseqKids_getElem? hj
   cases hp with
   | here =>
     have hki := List.mem_of_getElem? hi
@@ -828,7 +832,7 @@ theorem vol_rmw_write_conflict_events (E : EnvSpec) (log : List Event) (a : Act)
 /-- **Then the write conflicts, and the expression is undefined.** -/
 theorem vol_rmw_write_conflict_ub (E : EnvSpec) (log : List Event) (a : Act) (k : Cont) (stk : List Frame) (m : Mem) :
     Step L E log (.expr wrConfAfter .discard k a stk m) none .wrong :=
-  .exprConflictUB (r' := .hole []) .here ⟨0, 1, _, _, by decide, rfl, rfl,
+  .exprConflictUB ⟨_, _, _, .hole [], _, .here, 0, 1, _, _, by decide, rfl, rfl,
     ⟨wr, by simp [RExpr.touched], rd, by simp [RExpr.touched], ⟨rfl, .inl ⟨rfl, rfl, by decide, by decide⟩⟩, .inl rfl⟩⟩
 
 /-! ### The lvalue is evaluated once: `*p++ += 3`
@@ -870,6 +874,7 @@ lvalue has touched anything. -/
 theorem onceE_no_conflict (l : RExpr) (hl : ∀ n ty kids r' e', Plug l (.op n ty kids) r' e' → ¬ KidsConflict kids) :
     ¬ ExprConflict (.op addN intTy [l, .val (.int 3) []]) := by
   rintro ⟨n, ty, kids, r', e', hp, hk⟩
+  replace hk := hk.of_unseq
   cases hp with
   | here => exact kids_nil_right rfl hk
   | kid hi hp' =>
