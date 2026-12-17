@@ -136,6 +136,17 @@ OPERAND_OPTS = {"-o", "-x", "-I", "-D", "-U", "-L", "-l", "-B", "--sysroot", "-i
 OPERAND_PREFIXES = ("-Xopenmp-target=", "-Xarch_")
 
 
+def option_file(flags):
+    """Whether FLAGS load options from a file whose contents the results
+    file does not record: Clang's `--config FILE` / `--config=FILE`, or a
+    linker response file (`-Wl,@FILE`, `-Xlinker @FILE`)."""
+    fl = [f for f in flags if isinstance(f, str)] if isinstance(flags, list) else []
+    return any(f in ("--config", "--config-system-dir", "--config-user-dir")
+               or f.startswith(("--config=", "--config-system-dir=", "--config-user-dir="))
+               or (f.startswith("-Wl,") and any(w.startswith("@") for w in f[4:].split(",")))
+               for f in fl)
+
+
 def response_file(flags):
     """Whether FLAGS name a response file (`@FILE`, in any position: GCC,
     Clang and lean-cc expand response files before they parse options, so
@@ -184,7 +195,7 @@ def bench_key(b):
     argv = b.get("cc_argv")
     if not isinstance(argv, list) or len(argv) != 1:
         return None  # flags given in --cc are not in cflags, so unchecked (compare.py: no verdict)
-    if response_file(b.get("cflags", [])) or response_file(b.get("ldflags", [])):
+    if any(response_file(b.get(k, [])) or option_file(b.get(k, [])) for k in ("cflags", "ldflags")):
         return None  # an @file's flags are not recorded, so neither its level nor its flags are known
     if forwarded_level(b.get("cflags", [])):
         return None  # -Xclang -O3 sets the frontend's level behind the driver's: not labelled

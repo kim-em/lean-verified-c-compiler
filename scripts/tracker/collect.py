@@ -127,6 +127,11 @@ def parse_manifest(path):
 # `:LINE:COL: `, so a file name may contain colons and spaces (`#line 7
 # "part: example.c"`); else the file is the prefix before the first `: `.
 DRIVER_LINE = re.compile(r"^lean-cc: (?P<file>.+?):(?P<line>\d+):(?P<col>\d+): (?P<msg>.*)$")
+# The driver's located refusals (Driver/Frontend.lean, `{pos}`), matched
+# against the known start of their message, so that the file (a `#line`
+# name may hold `:12:3: ` itself) is everything before the last location.
+DRIVER_LOCATED = re.compile(r"^lean-cc: (?P<file>.+):(?P<line>\d+):(?P<col>\d+): "
+                            r"(?P<msg>(?:a '%' \(or '%='\) that the program|this token of the initialiser ).*)$")
 DRIVER_FILE_LINE = re.compile(r"^lean-cc: (?P<file>.+?): (?P<msg>.*)$")
 
 
@@ -138,7 +143,7 @@ def driver_refusal(line, src=None):
     diagnostic, coordinates and all: Driver/Frontend.lean)."""
     if src is not None and line.startswith(f"lean-cc: {src}: "):
         return dict(code=DRIVER_CODE, message=line[len(f"lean-cc: {src}: "):], file=src)
-    m = DRIVER_LINE.match(line)
+    m = DRIVER_LOCATED.match(line) or DRIVER_LINE.match(line)
     if m:
         return dict(code=DRIVER_CODE, message=m.group("msg"), file=m.group("file"),
                     line=int(m.group("line")), col=int(m.group("col")))

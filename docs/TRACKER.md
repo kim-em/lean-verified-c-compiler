@@ -56,10 +56,11 @@ indicative only, and the page labels them so. The index shows lean-cc
 `-O1`'s against gcc `-O1` and clang `-O1`, and each program page all
 levels. The classics' inputs (`FIB_MAX`, `DISCS` in `programs.toml`)
 are sized for runs of about 0.2 s or more at gcc `-O1`; each source
-rejects a value outside its range with `_Static_assert` (a C constant
-expression, evaluated as the program evaluates it, not with `#if`, whose
-signed and unsigned integers act as `intmax_t` and `uintmax_t`, C17
-6.10.1p4).
+rejects a value outside its range with `_Static_assert`: the override is
+macro-replaced once (as a macro argument, C17 6.10.3.1), checked as a C
+constant expression in its own type (not with `#if`, whose signed and
+unsigned integers act as `intmax_t` and `uintmax_t`, C17 6.10.1p4), and
+only then made the `int` enumerator the program uses.
 Every compiler gets `-std=gnu17`, lean-cc's default dialect, which pins
 the language whatever a compiler's own default is (GCC 15 and later
 default to GNU C23).
@@ -142,7 +143,8 @@ ignored entirely, since those flags are not in `cflags` (stricter than
 `compare.py`, which still compares such a file informally and only
 withholds the protocol verdict of `--targets`); so is a file whose `cflags` or `ldflags` name a response file
 (`@FILE`, in any position, since compilers expand response files before
-they parse options), whose contents are not recorded. Both files must
+they parse options), or loads one (Clang's `--config FILE`, a linker's
+`-Wl,@FILE`), whose contents are not recorded. Both files must
 record `cflags` and `ldflags` (a missing list is not an empty one).
 
 `protocol.inputs` includes the sha256 of `tests/MANIFEST`, so any change

@@ -11,15 +11,17 @@
 #ifndef FIB_MAX
 #define FIB_MAX 25
 #endif
-/* fib(46) is the largest that fits a 32-bit int (C17 6.5p5). Checked as
-   the C constant expression the loop uses, not with #if, where signed
-   and unsigned integers act as intmax_t and uintmax_t (C17 6.10.1p4). */
-/* Evaluated once, into an int constant, so the check and the loop see the
-   same value (an override using __LINE__ expands differently at each use). */
-/* The enumerator must equal the value it was given, so a wide override that
-   would narrow to int (GNU C may truncate it, C17 6.7.2.2p2) is refused;
-   on one line, so __LINE__ is the same throughout. */
-enum { fib_max = (FIB_MAX) }; _Static_assert((FIB_MAX) == fib_max && fib_max >= 0 && fib_max <= 46, "FIB_MAX must be between 0 and 46");
+/* fib(46) is the largest that fits a 32-bit int (C17 6.5p5).
+   The override is checked as a C constant expression in its own (possibly
+   wider) type, before it becomes the int enumerator the program uses: not
+   with #if, where signed and unsigned integers act as intmax_t and
+   uintmax_t (C17 6.10.1p4), and not after the enumerator's conversion,
+   which GNU C may narrow (C17 6.7.2.2p2). IN_RANGE's argument is
+   macro-replaced once, before substitution (C17 6.10.3.1), so every use
+   of X sees the same tokens, even for __LINE__ or __COUNTER__. */
+#define IN_RANGE(x, lo, hi) ((x) >= (lo) && (x) <= (hi) ? (x) : -1)
+enum { fib_max = IN_RANGE(FIB_MAX, 0, 46) };
+_Static_assert(fib_max >= 0, "FIB_MAX must be between 0 and 46");
 
 static int fib(int n) { return n < 2 ? n : fib(n - 1) + fib(n - 2); }
 
