@@ -103,11 +103,11 @@ private def range : String := "int g(void); int f(void) { int a[4] = {[0 ... 3] 
 -- The side effect between the two reads in layout order, and a range
 -- whose elements are written out of order.
 #guard ids? "struct P { int x, y; }; int f(void) { int i = 0; struct P p[2] = {[0 ... 1].x = i, [0].y = ++i}; return p[0].x; }" ==
-  some ["slice.range"]
+  some ["slice.range", "slice.init-order"]
 #guard ids? "int f(int n) { int a[3] = {[2] = n + 1, [0 ... 1] = n}; return a[0]; }" ==
   some ["slice.range", "slice.init-order"]
 #guard ids? "struct P { int x, y; }; int f(int n) { struct P p[2] = {[0 ... 1] = {n, 1}}; return p[0].x; }" ==
-  some ["slice.range"]
+  some ["slice.range", "slice.init-order"]
 -- A value that reads nothing (a constant expression, an address) is in,
 -- as are the same object read by distinct initialisers, and a range with
 -- one element left after the overrides.
@@ -143,12 +143,27 @@ private def range : String := "int g(void); int f(void) { int a[4] = {[0 ... 3] 
   some ["slice.init-order"]
 -- Out of order but reading nothing, or in order with side effects: in.
 #guard ids? "int f(void) { int a[3] = {[2] = 3, [0] = 1, [1] = 2 * 4}; return a[0]; }" == some []
--- A range's replicated values repeat their positions in layout order:
--- not out of order.
+-- A range whose replicated constant is written, in layout order, after
+-- a later initialiser with a side effect: list order writes it first, so
+-- the side effect's write of `p[1].x` survives (Codex round 3).
+#guard ids? "struct P { int x, y; }; int f(void) { struct P p[2] = {[0 ... 1].x = 1, [0].y = (p[1].x = 9, 2)}; return p[1].x; }" ==
+  some ["slice.init-order"]
+-- A range of a structure's members repeats their positions: refused, as
+-- a precaution, when a value has a side effect.
 #guard ids? "struct P { int x, y; }; int g(void); int f(void) { struct P p[3] = {[0 ... 1] = {7, 1}, [2].x = g()}; return p[0].x; }" ==
-  some []
+  some ["slice.init-order"]
 #guard ids? "struct P { int x, y; }; int f(void) { int x = 0; struct P p = {.y = 1, .x = 2}; int *a[2] = {[1] = &x, [0] = 0}; return p.x + (a[0] == 0); }" == some []
 #guard ids? "int g(void); int f(void) { int a[2] = {g(), [1] = g()}; return a[0]; }" == some []
+-- A value with a side effect naming the object, with a zero or string
+-- step, whose place in the list is unknown (Codex round 3): refused.
+#guard ids? "struct A { int x; }; struct S { struct A a; int b; }; int f(void) { struct S s = {.b = (s.a.x = 9, 2), .a = {}}; return s.a.x; }" ==
+  some ["slice.init-order"]
+-- (String initialisers are outside the slice too, `slice.init`.)
+#guard (ids? "struct S { int b; char s[4]; }; int f(void) { struct S s = {.s = \"ab\", .b = (s.s[0] = 'z', 1)}; return s.s[0]; }").map
+  (·.contains "slice.init-order") == some true
+-- No value names the object: accepted.
+#guard ids? "int g(void); int f(void) { int a[4] = {g()}; return a[0]; }" == some []
+#guard ids? "struct S { int m, n; }; int f(int n) { struct S s = {.n = n}; return s.m; }" == some []
 
 -- GNU `aligned(N)` on a function, on its definition or on another
 -- declaration (the frontend keeps the largest in `FunctionDecl.align`).
@@ -590,16 +605,36 @@ private def readAt (o : Nat) : Expr :=
 private def zeroAt (o : Nat) : Expr := .mk (.intConst 0) intQ .rvalue { file := "t.c", line := 1, col := o, offset := o }
 
 /-- Element 1's read written before element 0's (`{[1] = i, [0] = i}`)
-is refused; in order, with constants out of order, or with a range's
-replicated value repeated after a later one (`{[0 ... 2].x = i, [1].y =
-i}`'s offsets), accepted. -/
+is refused, as is a range's replicated value repeated after a later one
+(`{[0 ... 1].x = i, [0].y = i}`'s offsets: element 1's `x` is written
+after `p[0].y` in layout order, before it in list order); in order, or
+with constants out of order, accepted. -/
 theorem init_order_rejected :
-    (idsOf (checkInitOrder #[.store #[.element 0] (readAt 9), .store #[.element 1] (readAt 5)]).rejections,
-      idsOf (checkInitOrder #[.store #[.element 0] (readAt 5), .store #[.element 1] (readAt 9)]).rejections,
-      idsOf (checkInitOrder #[.store #[.element 0] (zeroAt 9), .store #[.element 1] (zeroAt 5)]).rejections,
-      idsOf (checkInitOrder #[.store #[.element 0] (readAt 5), .store #[.element 1] (readAt 9),
-        .store #[.element 2] (readAt 5)]).rejections) =
-    (["slice.init-order"], [], [], []) := by
+    (idsOf (checkInitOrder "a" #[.store #[.element 0] (readAt 9), .store #[.element 1] (readAt 5)]).rejections,
+      idsOf (checkInitOrder "a" #[.store #[.element 0] (readAt 5), .store #[.element 1] (readAt 9)]).rejections,
+      idsOf (checkInitOrder "a" #[.store #[.element 0] (zeroAt 9), .store #[.element 1] (zeroAt 5)]).rejections,
+      idsOf (checkInitOrder "a" #[.store #[.element 0] (readAt 5), .store #[.element 1] (readAt 9),
+        .store #[.element 2] (readAt 5)]).rejections,
+      idsOf (checkInitOrder "a" #[.store #[.element 0] (readAt 5), .store #[.element 1] (readAt 5)]).rejections) =
+    (["slice.init-order"], [], [], ["slice.init-order"], []) := by
+  decide +kernel
+
+/-- `(s.x = 9, 2)` at byte offset 5: a value with a side effect that
+names `s`. -/
+private def setS : Expr :=
+  .mk (.comma (.mk (.assign (.mk (.member (.mk (.var (.local "s")) intQ .lvalue (at_ "t.c")) 0 0) intQ .lvalue (at_ "t.c"))
+      i0) intQ .rvalue (at_ "t.c")) (zeroAt 6)) intQ .rvalue { file := "t.c", line := 1, col := 5, offset := 5 }
+
+/-- A zero step (`.a = {}`) before a store whose value has a side effect
+naming `s` is refused, as is a string step after it; the same value
+initialising another object `t`, or with no zero or string step, is
+accepted (`int a[4] = {f()};`: no value can reach the zero steps). -/
+theorem init_order_names_rejected :
+    (idsOf (checkInitOrder "s" #[.zero #[.member 0 0], .store #[.member 0 1] setS]).rejections,
+      idsOf (checkInitOrder "s" #[.store #[.member 0 0] setS, .string #[.member 0 1] #[97, 98] 2]).rejections,
+      idsOf (checkInitOrder "t" #[.zero #[.member 0 0], .store #[.member 0 1] setS]).rejections,
+      idsOf (checkInitOrder "s" #[.store #[.member 0 1] setS]).rejections) =
+    (["slice.init-order"], ["slice.init-order"], [], []) := by
   decide +kernel
 
 theorem fun_align_rejected :

@@ -30,9 +30,8 @@ fixtures of `SemTestsCompLit` and `SemTestsBitfields`.
   ordinary member comes first;
 * `lit_bf_nested_store`, `lit_bf_nested_zero`: `(struct Outer){.inner.b
   = 2}`, the field through a member at offset 8, and `(struct Outer){.c
-  = 'x'}`, whose zero step of `inner` splits into its members' (the
-  unnamed bit-field left out, 6.7.9p9), the bit-fields among them
-  zeroed by `Red.litZeroBF`, the bits around them kept;
+  = 'x'}`, whose zero step of `inner` zeroes it whole in one step
+  (`Red.litZeroAgg`), its bit-fields with it;
 * `lit_bf_zero_keeps_neighbour`: a zero step keeps the other bits of its
   bytes (`b` beside `a` in `struct S1`);
 * `lit_bf_store_keeps_fp`: the footprints before the store and of its
@@ -267,36 +266,21 @@ theorem lit_bf_zero_keeps_neighbour :
       (.mk (fill := [0]) rfl (exposeFrags_ints _ _ rfl) rfl rfl) slots_nil,
     bfRead_ints rfl rfl (by decide), bfRead_ints rfl rfl (by decide)⟩
 
-/-- The zero steps of `struct S1`'s named members at `inner` (`zeroParts`:
-the unnamed zero-width bit-field, member 4, left out, 6.7.9p9). -/
-def innerParts : List InitStep :=
-  [.zero #[.member 2 1, .member 0 0], .zero #[.member 2 1, .member 0 1], .zero #[.member 2 1, .member 0 2],
-    .zero #[.member 2 1, .member 0 3], .zero #[.member 2 1, .member 0 5], .zero #[.member 2 1, .member 0 6]]
-
 /-- **Nested zero-filled bit-fields**, `(struct Outer){.c = 'x'}`: the
-zero step of `inner` (a structure) zeroes its padding and splits into
-its named members' zero steps (`Red.litZeroSplit`), and the first of
-them, the bit-field `inner.a`, is taken by `Red.litZeroBF` at offset 8,
-with its footprint there. Here `inner` held GCC's `g1` bytes (`a` −1,
-`b` 7) before the split, as on a re-evaluation; the split keeps its
-members' determinate bytes (each member is zeroed once, by its own step,
-6.7.9p10, p21), so the zero step of `a` makes it zero and keeps `b` (in
-the same byte) 7 until `b`'s step. -/
+zero step of `inner` (a structure) zeroes all its 16 bytes at offset 8
+in one step (`Red.litZeroAgg`), its bit-fields `a` and `b` (sharing a
+byte) with them, the writes in the footprint byte by byte, and `c`
+before it kept. Here `inner` held GCC's `g1` bytes (`a` −1, `b` 7)
+before, as on a re-evaluation: no initialiser can see one zeroed and the
+other not (6.7.9p10, p21). -/
 theorem lit_bf_nested_zero :
-    zeroParts SemTestsBitfields.cs #[.member 2 1] s1Ty.ty = innerParts ∧
-    ∃ m₁, Red (XB outerTy) (.op (litN #[.zero #[.member 2 1]]) outerTy [.val .void [], litOpen litName outerTy])
+    ∃ m', Red (XB outerTy) (.op (litN #[.zero #[.member 2 1]]) outerTy [.val .void [], litOpen litName outerTy])
         (memO ([120, 0, 0, 0, 0, 0, 0, 0] ++ SemTestsBitfields.gccS1))
-      (.op (litN ⟨innerParts⟩) outerTy (.val .void [] :: litSlots litName outerTy innerParts)) m₁ ∧
-    ∃ m', Red (XB outerTy) (.op (litN ⟨innerParts⟩) outerTy (.val .void [] :: litSlots litName outerTy innerParts)) m₁
-        (.op (litN ⟨innerParts.drop 1⟩) outerTy
-          (.val .void (bfInitFoot bfA 0 8) :: litSlots litName outerTy (innerParts.drop 1))) m' ∧
-      Mem.BFRead m' bfA 0 8 m' (.int 0) ∧ Mem.BFRead m' bfB 0 8 m' (.int 7) ∧
+      (.op (litN ⟨[]⟩) outerTy [.val .void (byteWrites 0 8 16)]) m' ∧
+      Mem.BFRead m' bfA 0 8 m' (.int 0) ∧ Mem.BFRead m' bfB 0 8 m' (.int 0) ∧
       (m'.blocks 0).map (·.contents 0) = some (.int 120) :=
-  ⟨rfl, _,
-    .litZeroSplit (n := 16) (off := 8) (sty := s1Ty) (b := 0) (rest := []) rfl rfl rfl rfl rfl rfl rfl rfl
-      (by decide) rfl slots_nil, _,
-    .litZeroBF rfl rfl rfl rfl ⟨_, rfl, rfl, rfl, by decide⟩
-      (.mk (fill := [0]) rfl (exposeFrags_ints _ _ rfl) rfl rfl) (slots_lit _ _ _),
+  ⟨_, .litZeroAgg (n := 16) (off := 8) (sty := s1Ty) (b := 0) (rest := []) rfl rfl rfl rfl rfl rfl rfl rfl
+      (by decide) rfl slots_nil,
     bfRead_ints rfl rfl (by decide), bfRead_ints rfl rfl (by decide), rfl⟩
 
 /-! ### Values -/
@@ -338,7 +322,7 @@ theorem bf_store_none (e : Ast.Expr) (v : Val) (m : Mem)
     exact hs _ _ _ rfl hin hf hw
   | litBFIndet _ _ _ _ hv => rw [hi] at hv; cases hv
   | litZero _ _ hs => simp at hs
-  | litZeroSplit _ _ hs => simp at hs
+  | litZeroAgg _ _ hs => simp at hs
   | litString _ _ hs => simp at hs
   | litZeroBF _ _ hs => simp at hs
 
@@ -438,7 +422,7 @@ theorem lit_bf_zero_bounds_stuck :
     rw [el_bfs] at hl; cases hl
     simp at hs; obtain ⟨rfl, rfl⟩ := hs
     exact bfNone hsub bfs_a_sub
-  | litZeroSplit _ hl hs hsub =>
+  | litZeroAgg _ hl hs hsub =>
     rw [el_bfs] at hl; cases hl
     simp at hs; obtain ⟨rfl, rfl⟩ := hs
     exact bfNone hsub bfs_a_sub
@@ -477,7 +461,7 @@ theorem lit_bf_volatile_stuck (e : Ast.Expr) (m : Mem) :
     obtain ⟨rfl, rfl⟩ := hst
     exact bfNone hbf rfl
   | litZero _ _ hs => simp at hs
-  | litZeroSplit _ _ hs => simp at hs
+  | litZeroAgg _ _ hs => simp at hs
   | litString _ _ hs => simp at hs
   | litZeroBF _ _ hs => simp at hs
 

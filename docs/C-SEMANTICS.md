@@ -1502,9 +1502,9 @@ for other members, which gives none for a bit-field) evaluates its
 initialiser for the field (`Step.initStoreBF`, then `Step.initBFV`
 stores it as `Mem.BFWrite` does, `bf_init_store`), or zeroes it
 (`Step.initZeroBF`, `bf_init_zero`), the other steps kept for later
-(`bf_init_store`), in any order among those remaining as `Step.initStore`
-takes them, a bit-field step never being volatile (6.7.9p23;
-*Known imprecisions*); the frontend gives no step for an unnamed bit-field
+(`bf_init_store`), the first pending step only, as `Step.initStore`
+takes them (in the frontend's order, layout order; *Known
+imprecisions*); the frontend gives no step for an unnamed bit-field
 (6.7.9p9; `frontend_init_steps`). An initialiser of indeterminate
 value is copied (`Step.initBFIndet`, `bf_init_indet`: the field takes an
 arbitrary value of its width, the model choice above); the missing value
@@ -2481,7 +2481,7 @@ the intake and the semantics. Strict C17 rejects it at file scope
   (`Red.litPick`, `Red.litPickBF`; `lit_any_order`, `lit_both_picks`),
   one at a time, and its value is then held in its slot. The writes are
   made one at a time, the first pending step's first, each once its
-  value is held (`Red.litStore`, `Red.litZero`, `Red.litZeroSplit`,
+  value is held (`Red.litStore`, `Red.litZero`, `Red.litZeroAgg`,
   `Red.litString`, `Red.litStoreBF`, `Red.litBFIndet`, `Red.litZeroBF`;
   `lit_write_waits`, `lit_write_first`). So `int i = 0;
   ((int[2]){i++, i++})[0]` is 0 or 1, as p23 allows. The effects of the
@@ -2543,16 +2543,16 @@ the intake and the semantics. Strict C17 rejects it at file scope
   assignment; `lit_bf_store_runs`, `lit_bf_int_wraps`), also into a
   `const` literal, as a store is. A zero step makes the field zero
   (`Red.litZeroBF`; `lit_bf_zero_runs`), the first pending step, as
-  `Red.litZero` takes it; that includes the zero steps of the named
-  bit-fields that `zeroParts` makes for a zeroed structure
-  (`lit_bf_nested_zero`, through `struct Outer`'s `inner` at offset 8;
+  `Red.litZero` takes it. A zero step of a structure holding bit-fields
+  zeroes them with it, in one step (`Red.litZeroAgg`;
+  `lit_bf_nested_zero`, through `struct Outer`'s `inner` at offset 8;
   `lit_bf_nested_store` stores through it). A bit-field is written byte
   by byte, keeping the other bits of its bytes, so no access or
   alignment is asked. A byte that the field holds only some bits of is
   zeroed by the literal's start (`Red.litStartAgg`) when no other step
   covers it (`stepsCover`), as `Step.initAgg` does for a declared object,
-  or, when indeterminate, by the zero step of a structure holding the
-  field (`Red.litZeroSplit`). A byte every bit of which is the field's is
+  or by the zero step of a structure holding the field
+  (`Red.litZeroAgg`). A byte every bit of which is the field's is
   covered by the field's step, which writes all of it (`stepsCover`,
   `bfByteMask`; `lit_bf_cover`), so the start leaves it alone. The writes are in the
   footprint as a bit-field store's (`bfFoot`: the field's bits and a
@@ -2611,26 +2611,18 @@ the intake and the semantics. Strict C17 rejects it at file scope
   the first instance, starts and zeroes it with those writes
   (`lit_reeval_zero_runs`), and the read of `p[1]` conflicts, as for
   `lit_zero_conflicts_alias`'s shape on a re-evaluation. A zero step over a subobject that holds a
-  structure or union first sets its indeterminate bytes to zero (on a
-  first evaluation all of them, which zeroes its padding; zero being a
-  value a read of one may give). These writes are no scalar's, so they
-  are not in the footprint. Its determinate bytes, on a re-evaluation,
-  keep their values until the parts' own steps, so that each part is
-  zeroed once (6.7.9p10, p21), and the padding and the bytes of a union's
-  other members keep the values they had (unspecified once a member is
-  written, 6.2.6.1p6, p7): an initialiser evaluated between the split and
-  a part's step, through a pointer to the earlier instance, sees neither
-  a part zeroed and then zeroed again after it writes it, nor a union
-  member's value half zeroed (`lit_zero_split_keeps`;
-  `lit_bf_nested_zero`: `b`, in the byte of the bit-field `a` zeroed
-  before it, keeps its old value until its step). The step is then
-  replaced by the zero steps of its parts (`Red.litZeroSplit`,
-  `zeroParts`; `lit_zero_split`, `lit_zero_parts`): an array's elements,
-  a structure's members except its unnamed bit-fields (6.7.9p9) and a
-  flexible array member (no elements, 6.7.2.1p18; a literal holding one
-  is refused, below), and a union's first
-  named member (6.7.9p10). Every scalar it covers is thus
-  written in the footprint. A literal of structure or union type, or
+  structure or union sets all its bytes to zero in one step, its members
+  (recursively, a union's first named member and the bytes beyond it)
+  and its padding (6.7.9p10, p21), with the writes in the footprint byte
+  by byte, so that every scalar or bit-field it covers is written there
+  (`Red.litZeroAgg`; `lit_zero_split`). No initialiser is evaluated
+  between those writes, so on a re-evaluation one reaching the earlier
+  instance through a pointer sees neither a member zeroed and then zeroed
+  again after it writes it, nor a union member zeroed in part
+  (`lit_zero_split_keeps`, `lit_bf_nested_zero`). This is one of the
+  orders C17 allows: fewer behaviours, none undefined that C17 defines
+  (a literal with a misaligned part, which could make a later access to
+  a zeroed member undefined, is refused at its start). A literal of structure or union type, or
   an array of them, first zeroes the indeterminate bytes that no step
   initialises (`Red.litStartAgg`, `stepsCover`): its padding and the
   bytes of a union's other members, which take unspecified values
@@ -2642,8 +2634,8 @@ the intake and the semantics. Strict C17 rejects it at file scope
   the start zeroes those bytes and no others of the field (a field of 12
   bits from bit 0, on a first evaluation, keeps its first byte, which it
   fills, and has its second zeroed), unless a zero step of a structure
-  holding the field covers them, which zeroes them later if
-  indeterminate (`Red.litZeroSplit`). A determinate byte keeps its other
+  holding the field covers them, which zeroes them later
+  (`Red.litZeroAgg`). A determinate byte keeps its other
   bits through the field's step, padding bits taking unspecified values
   (6.2.6.1p6). The other members,
   and the bytes a bit-field fills, are not touched before their own steps
@@ -4640,18 +4632,15 @@ identity cannot be observed, and the elaborated program leaves it out
 `N` elements of the (sub)object at `path` in one step, as `initZero`
 does: the first `count` units, then zeros to the end (6.7.9p21, the
 elements left over are initialised as for static storage, 6.7.9p10).
-Like `Step.initStore`, the step may be taken before or after the other
-steps of the declaration's list (*Statements*, the semantics' reading of
-6.7.9p23). An initialiser that itself writes into a later subobject
-(`{ (x.s[0] = 'X', 1), "ab" }`) can therefore have its write overwritten
-or not. That is the existing treatment of every initialisation step, not
-one particular to strings, and it admits more than C17 does. 6.7.9p19
-puts the initialisations in list order, and only the evaluations of the
-initialiser expressions are indeterminately sequenced (p23, footnote
-152). So
-`{ "A", "B", (x.b[0] = 'Y', x.a[0] = 'X', 0) }` for `char a[2], b[2];
-int i;` cannot end with `a[0] == 'A'` and `b[0] == 'Y'`, which the
-semantics allows (*Known imprecisions*).
+Like `Step.initStore`, the step is taken when it is the first pending
+step of the declaration's list (*Statements*), so before a later
+store's initialiser is evaluated (`init_string_before_store`): in
+`{ (x.s[0] = 'X', 1), "ab" }` the store comes first and the string then
+overwrites the write, as list order (6.7.9p19) has it. A string step
+carries no position, so where the designators could put it out of list
+order relative to a value with a side effect that names the object, the
+intake refuses the initialiser (`Slice.checkInitOrder`; *Known
+imprecisions*).
 `count` is `min N units.size`: all the units, null included
 (`init_string_full`, `char s[4] = "abc"`), or exactly `N` when the
 literal without its null fills the array, in which case the null is
@@ -5968,13 +5957,36 @@ checked for compatibility (*Type compatibility*).
   tests/intake/reject/init-order.c, init-order-struct.c), and accepts
   such a list of values that read nothing
   (tests/intake/accept/init-order-const.c), for which the two orders give
-  the same object. A compound literal's writes follow the same order;
-  compound literals are outside the slice (`slice.expr`). `lean-cc`
+  the same object. Zero steps (for an explicit `{}`, GNU and C23, as for
+  a member left out) and string steps carry no position, so their place
+  in the list is not known: `struct S s = {.b = (s.a.x = 9, 2), .a =
+  {}};` zeroes `s.a` last in list order, first in layout order. The
+  intake refuses an initialiser of `x` with such a step and a value with
+  a side effect that names `x` (`Expr.namesLocal`;
+  `init_order_names_rejected`, tests/intake/reject/init-order-empty.c,
+  init-order-string.c). That is the only way to reach `x` during its
+  initialiser in the slice (the escape argument): its address cannot be
+  taken before its declarator, whose scope begins there (6.2.1p7); a jump
+  back to the declaration in its block, or into its scope past it, is
+  refused (`slice.goto-reinit`, `slice.jump-init`); statement
+  expressions and compound literals are outside the slice; and a pointer
+  to the instance of an earlier iteration of a loop around its block is
+  to an object whose lifetime has ended (6.2.4p2). So `int a[4] =
+  {f()};` and `struct S s = {.n = n};` are accepted
+  (tests/intake/accept/init-zero-call.c). A compound literal's writes
+  follow the same order; compound literals are outside the slice
+  (`slice.expr`). Their evaluation again reaches the earlier instance
+  through a pointer, so there the layout order is observable: in
+  `(struct S){.y = 2, .x = 1, .seen = p ? (p->x == 1 && p->y == 7) :
+  0}`, evaluated again with `p` pointing to the earlier instance (both
+  members 7, `x` laid out first), `Red.litStore` writes `x` before `y`,
+  so `seen` can be 1, which list order (`y` first) does not allow: an
+  extra behaviour, outside the slice. `lean-cc`
   also refuses designators in initialisers of volatile objects
   (*Volatile accesses*). Queued, as its own trusted follow-up once
   lean-c-frontend#166 lands: the steps in list order (or their list
   places in the steps), `Step.initStore` and `Red.litStore` writing in
-  that order, and `checkInitOrder` removed.
+  that order (a compound literal's too), and `checkInitOrder` removed.
 * A structure or union declaration with an initialiser, reached again
   by a backward `goto`, is zeroed before its stores (`Step.initAgg`), so
   an initialiser that reads the object's earlier value reads 0: `struct
@@ -6311,11 +6323,11 @@ discarded volatile lvalues, and the initialisation steps it emits for
 volatile arrays (in strict C17 too, and in layout order for designators).
 `VerifiedCC/C/SemTestsCompLit.lean` covers compound literals and
 statement expressions (*Compound literals and statement expressions*):
-the initialisation of a literal with its stores in any order (as a
-declared object's), the refusal of a
-literal evaluated again with more than one step (and the single
-covering step it allows, as in 6.5.2.5p15), its aggregate zeroing and
-the splitting of a zero step into scalars, a new object for each
+the initialisation of a literal with its values evaluated in any
+order and written in the steps' order, a GNU range's value evaluated
+once, a literal evaluated again over its earlier instance's bytes (as
+in 6.5.2.5p15), its aggregate zeroing and the zero step of a structure
+in one step, a new object for each
 iteration of a loop body, a `const` literal, the initialisers' conflicts with the enclosing
 expression and their absence among themselves, refused volatile
 literals, the value, lvalue and `void` results of a statement
@@ -6325,7 +6337,7 @@ of both (the block a literal belongs to, file-scope literals, the
 frontend's own literals and statement expressions, refused jumps into
 a statement expression). `SemTestsCompLitBF.lean` covers the bit-fields
 of literals: the frontend's steps at a bit-field, a store and a zero
-step, through a member and from a split zero step, the copied
+step, through a member and within a zeroed structure, the copied
 indeterminate value, the undefined void and out-of-range floating
 values, the refused volatile bit-field, and the settled footprint.
 `VerifiedCC/C/SemTestsVarargs.lean` covers variadic functions (*Variadic

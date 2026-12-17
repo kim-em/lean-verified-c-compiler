@@ -179,31 +179,4 @@ def stepsCover (T : Target) (cs : Array Composite) (ty : QualType) (steps : List
             bfByteMask bf (j - (off + bfCoverOff bf)) == 255
         | none => false
 
-/-- An array of unknown size: a flexible array member (C17 6.7.2.1p18),
-which has no elements to initialise. -/
-def isFlexible : CType → Bool
-  | .array _ .incomplete => true
-  | _ => false
-
-/-- The zero steps that a zero step at `path` over a subobject of type
-`t` that holds a structure or union (`holdsComp`) is made of (6.7.9p10):
-one for each element of an array; one for each member of a structure,
-but for its unnamed bit-fields (6.7.9p9: they are no members to
-initialise; their bits are padding) and a flexible array member (no
-elements, 6.7.2.1p18); for a union, one for its first
-named member (an unnamed bit-field is not one). A named bit-field
-member's step has no subobject (`subobject`): it is a bit-field's zero
-step (`bfSubobject`, `Red.litZeroBF`). -/
-def zeroParts (cs : Array Composite) (path : Array SubobjectStep) : CType → List InitStep
-  | .composite c => match cs[c]? with
-    | some d =>
-      let named := (List.range d.members.size).filter fun i => match d.members[i]? with
-        | some mb => !(mb.name.isNone && mb.bitField.isSome) && !isFlexible mb.type.ty
-        | none => false
-      if d.isUnion then (named.take 1).map fun i => .zero (path.push (.member c i))
-      else named.map fun i => .zero (path.push (.member c i))
-    | none => []
-  | .array _ (.fixed n) => (List.range n).map fun j => .zero (path.push (.element j))
-  | _ => []
-
 end VerifiedCC.C

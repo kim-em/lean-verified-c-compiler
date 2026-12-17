@@ -926,50 +926,109 @@ def checkReplicated (steps : Array InitStep) : Result :=
       "a GNU range designator's value is stored into several elements, each store evaluating it again (or reading its __range temporary), and the slice cannot establish that the evaluations read no object and have no side effect: another initialiser's side effect may come between them"
   | none => ok
 
-/-- The first of the positions that comes before one before it (a
-smaller byte `offset` than `top`, the largest so far), skipping a position
-at an offset already seen (`seen`): a GNU range's replicated value, whose
-elements' stores repeat it. -/
-def descentAt? (seen : List Nat) (top : Nat) : List SrcPos → Option SrcPos
-  | [] => none
-  | p :: ps =>
-    if seen.contains p.offset then descentAt? seen top ps
-    else if p.offset < top then some p
-    else descentAt? (p.offset :: seen) p.offset ps
+/-- The first of the positions that comes before the position before it
+(a smaller byte `offset`). -/
+def descentAt? : List SrcPos → Option SrcPos
+  | a :: b :: rest => if b.offset < a.offset then some b else descentAt? (b :: rest)
+  | _ => none
 
 /-- The position of a store's value written in the source before the
 value of the store before it: an initialiser list whose designators put
 its source order out of the order of the frontend's steps, which is the
 layout order (`int a[2] = {[1] = x, [0] = y}`). The source order of two
-values is that of their positions' byte offsets (see `replicatedAt?`); a
-GNU range's replicated values share one, and a repeat is skipped: a
-replicated value that reads an object or has a side effect is refused by
-`checkReplicated`, and one that does not gives the same value at any
-point of the initialisation. -/
+values is that of their positions' byte offsets (see `replicatedAt?`).
+A GNU range's replicated value, which repeats one position at each of
+its elements, is a descent too when a later initialiser comes between
+two of its elements in layout order: its stores are written then on
+either side of that initialiser's (`{[0 ... 1].x = 1, [0].y = ...}`). -/
 def layoutDescentAt? (steps : List InitStep) : Option SrcPos :=
-  descentAt? [] 0 (steps.filterMap fun
+  descentAt? (steps.filterMap fun
     | .store _ v => some v.loc
     | _ => none)
+
+mutual
+/-- Does the expression name the automatic object `x` (`var (.local
+x)`) anywhere in it, in every form the frontend has, under `sizeof` of
+an expression too (syntactic and conservative: a statement expression
+or a compound literal counts as naming it, being refused anyway)?
+
+This is how `checkInitOrder` tells which initialisers can reach the
+object being initialised. Inside the slice, nothing but an expression
+naming `x` can reach `x` during its own initialiser (the escape
+argument): its address cannot have been taken before its declarator,
+whose scope starts there (C17 6.2.1p7); a jump back to the declaration
+in its block, or into its scope past it, is refused (`slice.goto-reinit`,
+`slice.jump-init`); statement expressions and compound literals are
+outside the slice; and a pointer to an earlier instance, from an earlier
+iteration of a loop around its block, is to an object whose lifetime has
+ended (6.2.4p2: a use of it is undefined). So a function called by an
+initialiser reaches `x` only through an address that the initialiser
+itself takes by naming `x`. -/
+def Expr.namesLocal (x : String) : Expr → Bool
+  | .mk n _ _ _ => ExprNode.namesLocal x n
+
+def ExprNode.namesLocal (x : String) : ExprNode → Bool
+  | .var (.local y) => y == x
+  | .var (.global _) | .intConst _ | .floatConst _ | .complexConst .. | .stringLit _ | .sizeofType ..
+  | .alignofType .. | .atomicFence _ | .atomicSignalFence _ => false
+  | .vlaSizeof _ e | .conv _ e _ _ | .unary _ _ e | .logNot e | .deref e _ | .addrOf e | .member e _ _
+  | .bitField e _ _ | .complexPart _ e | .incDec _ _ e _ _ _ | .ptrIncDec _ _ e _ | .vaArg e
+  | .atomicLoad e _ => Expr.namesLocal x e
+  | .arith _ _ a b _ | .cmp _ _ a b _ | .ptrAdd a b _ _ | .ptrDiff a b _ | .logAnd a b | .logOr a b
+  | .comma a b | .assign a b | .compoundAssign _ _ a b _ _ _ _ | .ptrCompoundAssign a b _ _
+  | .intPtrAddAssign a b _ _ | .atomicStore a b _ | .atomicExchange a b _ | .atomicRMW _ a b _ _ =>
+      Expr.namesLocal x a || Expr.namesLocal x b
+  | .cond c t e | .vmPtrAdd c t e _ | .vmPtrDiff c t e | .atomicCompareExchange c t e _ _ _ =>
+      Expr.namesLocal x c || Expr.namesLocal x t || Expr.namesLocal x e
+  | .call f args _ => Expr.namesLocal x f || Expr.argsNameLocal x args
+  | .builtin _ args _ _ => Expr.argsNameLocal x args
+  | .compoundLit _ _ | .stmtExpr _ _ _ => true
+
+def Expr.argsNameLocal (x : String) : Array Expr → Bool
+  | ⟨es⟩ => Expr.listNamesLocal x es
+
+def Expr.listNamesLocal (x : String) : List Expr → Bool
+  | [] => false
+  | e :: es => Expr.namesLocal x e || Expr.listNamesLocal x es
+end
 
 /-- C17 6.7.9p19 initialises the subobjects in initialiser list order,
 and the frontend gives a local's initialisation steps in layout order,
 not the list's, which the semantics follows (`Step.initStore`: the first
-pending step). Where the designators put the two out of order and a value
-may have a side effect or read an object (`Expr.readsNothing`), the
-orders can give different results: in
+pending step). Where the two differ the results can differ: in
 `int a[2] = {[1] = (a[0] = 9, 2), [0] = 1};` C17 initialises `a[0]`
 after `a[1]`'s value is evaluated, so `a[0] == 1`, while layout order
-gives 9. Such an initialiser is refused until the frontend gives the
-list order (lean-c-frontend#166). An out-of-order list whose values read
-nothing is accepted: its values are fixed for the whole initialiser. A
-value at a position the frontend made up (offset 0) after a source one is
-refused too, as a precaution. -/
-def checkInitOrder (steps : Array InitStep) : Result :=
+gives 9. Such an initialiser of `x` is refused until the frontend gives
+the list order (lean-c-frontend#166), when a value may have a side
+effect or read an object (`Expr.readsNothing`) and either
+
+* the stores' values are out of layout order (`layoutDescentAt?`), or
+* a value with a side effect names `x` (`Expr.namesLocal`: the only way
+  to reach `x` during its initialiser) and there is a zero step or a
+  string step, which carry no position, so their place in the list is
+  not known: `struct S s = {.b = (s.a.x = 9, 2), .a = {}};` (GNU, C23)
+  zeroes `s.a` last in list order, first in layout order, and
+  `{.b = (s.s[0] = 'z', 1), .s = "ab"}` initialises `s.s` last.
+
+An out-of-order list whose values read nothing is accepted: its values
+are fixed for the whole initialiser; so is `int a[4] = {f()};`, whose
+zero steps no value can reach. A value at a position the frontend made
+up (offset 0) after a source one is refused too, as a precaution. -/
+def checkInitOrder (x : String) (steps : Array InitStep) : Result :=
   if steps.toList.all (fun | .store _ v => Expr.readsNothing v | _ => true) then ok else
   match layoutDescentAt? steps.toList with
   | some pos => reject "slice.init-order" pos
       "the designators initialise the subobjects out of their layout order, and an initialiser may have a side effect or read an object: C17 initialises in list order, which lean-c-frontend does not yet give (lean-c-frontend#166)"
-  | none => ok
+  | none =>
+    match steps.toList.findSome? (fun
+        | .store _ v => if !Expr.readsNothing v && Expr.namesLocal x v then some v.loc else none
+        | _ => none) with
+    | some pos =>
+      if steps.toList.any (fun | .zero _ | .string _ _ _ => true | _ => false) then
+        reject "slice.init-order" pos
+          "an initialiser with a side effect names the object it initialises, and the initialisation has a zero or string step, whose place in the initialiser list lean-c-frontend does not yet give (lean-c-frontend#166): C17 initialises in list order"
+      else ok
+    | none => ok
 
 /-- The position of a statement's first expression, if it has one at its
 top: the best position for a rejection of the statement, or of the
@@ -1150,8 +1209,8 @@ mutual
 before it that has one. -/
 def checkStmt (loc : SrcPos) : Stmt → (floats : Bool := false) → Result
   | .expr e, fl => checkDiscarded e ++ checkExpr e (discarded := true) (floats := fl)
-  | .init _ steps, fl =>
-    steps.foldl (fun acc st => acc ++ checkInitStep loc st fl) ok ++ checkReplicated steps ++ checkInitOrder steps
+  | .init x steps, fl =>
+    steps.foldl (fun acc st => acc ++ checkInitStep loc st fl) ok ++ checkReplicated steps ++ checkInitOrder x steps
   | .block _ body, fl => checkStmts loc body fl
   | .ite c t e, fl => checkExpr c (floats := fl) ++ checkStmt c.loc t fl ++ checkStmt c.loc e fl
   | .while c b, fl => checkExpr c (floats := fl) ++ checkStmt c.loc b fl

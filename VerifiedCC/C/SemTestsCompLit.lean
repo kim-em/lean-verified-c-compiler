@@ -46,10 +46,8 @@ Compound literals:
   step initialises, and only so), `lit_agg_keeps_members` (its members
   keep their old bytes until their steps), `lit_zero_step` (a zero step
   zeroes its subobject), `lit_zero_split`, `lit_zero_split_keeps` (over a
-  structure, its indeterminate bytes at once, its determinate ones kept
-  for each member's step), `lit_zero_parts` (a zero step
-  over a structure is split into its members', a union's into its first
-  named member's);
+  structure: all its bytes in one step, over an earlier instance's too),
+  `lit_zero_keeps_held` (a later held value kept through it);
 * `lit_string_runs` (`((char[4]){"ab"})[1]`: a string step),
   `lit_wstring_member_runs` (a wide string into a member at offset 4,
   the member before it unchanged),
@@ -319,7 +317,7 @@ theorem lit_any_order (a b : Ast.Expr) (fp : Footprint) (r' : RExpr) (m' : Mem)
     · obtain ⟨rfl, rfl⟩ := hst; exact ⟨.inl rfl, rfl⟩
     · obtain ⟨rfl, rfl⟩ := hst; exact ⟨.inr rfl, rfl⟩
   | litZero _ _ hs => simp [stA] at hs
-  | litZeroSplit _ _ hs => simp [stA] at hs
+  | litZeroAgg _ _ hs => simp [stA] at hs
   | litString _ _ hs => simp [stA] at hs
   | @litPickBF x steps hs ty fp m lv path e off bf i _ hst =>
     rcases i with _ | _ | i <;> simp [stA, stB] at hst
@@ -349,7 +347,7 @@ theorem lit_write_waits (a b : Ast.Expr) (v : Val) (fp : Footprint) (r' : RExpr)
     · obtain ⟨rfl, rfl⟩ := hst; exact ⟨rfl, rfl⟩
     · simp [litOpen] at hsl
   | litZero _ _ hs => simp [stA] at hs
-  | litZeroSplit _ _ hs => simp [stA] at hs
+  | litZeroAgg _ _ hs => simp [stA] at hs
   | litString _ _ hs => simp [stA] at hs
   | @litPickBF x steps hs ty fp m lv path e off bf i _ hst hsl =>
     rcases i with _ | _ | i <;> simp [stA, stB] at hst
@@ -377,7 +375,7 @@ theorem lit_write_first (a b : Ast.Expr) (u v : Val) (fp : Footprint) (r' : RExp
     have ea : accessOf (XL int2Ty).L.target intTy = some (.int 4 true, 4) := rfl
     rw [ea] at hacc; cases hacc; rfl
   | litZero _ _ hs => simp [stA] at hs
-  | litZeroSplit _ _ hs => simp [stA] at hs
+  | litZeroAgg _ _ hs => simp [stA] at hs
   | litString _ _ hs => simp [stA] at hs
   | litStoreBF _ hl hs hbf =>
     have e : (XL int2Ty).act.localVar litName = some (lvOf int2Ty) := rfl
@@ -516,64 +514,46 @@ theorem lit_zero_conflicts_alias (E : EnvSpec) (log : List Event) (c : ExprCont)
       ⟨rfl, .inr (.inl ⟨rfl, rfl, by decide, by decide⟩)⟩, .inl rfl⟩⟩
 
 /-- A zero step over a subobject that holds a structure, here the whole
-`struct pt` (`(struct pt){}`), first evaluated (its bytes indeterminate),
-sets its 16 bytes to zero with no write in the footprint (its padding is
-no scalar) and is replaced by the zero steps of its members
-(`zeroParts`), so that the zero step of `x` then writes bytes 4 to 7 in
-the footprint (6.5p2: they meet an access to `x` unsequenced with the
-literal). Determinate bytes are kept (`lit_zero_split_keeps`,
-`lit_bf_nested_zero`). -/
+`struct pt` (`(struct pt){}`), sets its 16 bytes, padding included
+(6.7.9p10), to zero in one step (`Red.litZeroAgg`), with the writes in
+the footprint byte by byte, so that they meet an access to `x` (bytes 4
+to 7) unsequenced with the literal (6.5p2). -/
 theorem lit_zero_split :
     Red (XL ptTy) (.op (litN #[.zero #[]]) ptTy [.val .void [], op1 ptTy]) (litMem)
-        (.op (litN ⟨[.zero #[.member 0 0], .zero #[.member 0 1], .zero #[.member 0 2]]⟩) ptTy
-          [.val .void [], op1 ptTy, op1 ptTy, op1 ptTy])
-        ((litMem).update 0 (Mem.setBytes (obj16 (fun _ => .undef)) 0 (List.replicate 16 (.int 0)))) ∧
-      Red (XL ptTy) (.op (litN ⟨[.zero #[.member 0 1], .zero #[.member 0 2]]⟩) ptTy [.val .void [], op1 ptTy, op1 ptTy])
-        (litMem)
-        (.op (litN ⟨[.zero #[.member 0 2]]⟩) ptTy [.val .void (byteWrites 0 4 4), op1 ptTy])
-        ((litMem).update 0 (Mem.setBytes (obj16 (fun _ => .undef)) 4 (List.replicate 4 (.int 0)))) :=
-  ⟨by
-    have e : (List.range 16).map (fun j => if (obj16 (fun _ => .undef)).contents (0 + j) != .undef
-        then (obj16 (fun _ => .undef)).contents (0 + j) else .int 0) = List.replicate 16 (.int 0) := by
-      simp [obj16, List.range, List.range.loop]
-    rw [← e]
-    exact .litZeroSplit (n := 16) (off := 0) (sty := ptTy) (b := 0) (blk := obj16 (fun _ => .undef)) (rest := [])
-      (lv := lvOf ptTy) (path := #[]) (x := litName) (m := litMem) (fp := []) (ty := ptTy)
-      rfl rfl rfl rfl rfl rfl rfl (by decide) (by decide) rfl slots_nil,
-    .litZero (n := 4) (off := 4) (sty := intTy) (fp := []) (b := 0) (blk := obj16 (fun _ => .undef))
-      rfl rfl rfl rfl rfl rfl rfl (by decide) (by decide) rfl ⟨4, rfl, aligned_of _ 0 _ _ _ rfl (by decide) (by decide)⟩
-      (slots_open slots_nil)⟩
+        (.op (litN ⟨[]⟩) ptTy [.val .void (byteWrites 0 0 16)])
+        ((litMem).update 0 (Mem.setBytes (obj16 (fun _ => .undef)) 0 (List.replicate 16 (.int 0)))) :=
+  .litZeroAgg (n := 16) (off := 0) (sty := ptTy) (b := 0) (blk := obj16 (fun _ => .undef)) (rest := [])
+    rfl rfl rfl rfl rfl rfl rfl (by decide) (by decide) rfl slots_nil
+
+/-- **A zero step keeps a later held value**: with the value of a later
+store (`x`, 7) already evaluated and held, the zero step of a structure
+before it (here the slot shape only: the whole `struct pt`) takes its
+own slot and leaves the held one, so the store then writes 7 without
+evaluating its initialiser again (`Red.litStore` takes it next). -/
+theorem lit_zero_keeps_held :
+    Red (XL ptTy) (.op (litN #[.zero #[], .store #[.member 0 1] seven]) ptTy
+        [.val .void [], op1 ptTy, .val (.int 7) []]) (litMem)
+      (.op (litN ⟨[.store #[.member 0 1] seven]⟩) ptTy [.val .void (byteWrites 0 0 16), .val (.int 7) []])
+      ((litMem).update 0 (Mem.setBytes (obj16 (fun _ => .undef)) 0 (List.replicate 16 (.int 0)))) :=
+  .litZeroAgg (n := 16) (off := 0) (sty := ptTy) (b := 0) (blk := obj16 (fun _ => .undef))
+    (rest := [.store #[.member 0 1] seven])
+    rfl rfl rfl rfl rfl rfl rfl (by decide) (by decide) rfl (slots_val slots_nil)
 
 /-- `litMem` with the literal's block holding 5 in every byte: an
 earlier instance's. -/
 def litMem5 : Mem := { litMem with blocks := fun b => if b = 0 then some (obj16 (fun _ => .int 5)) else litMem.blocks b }
 
-/-- **A split keeps the determinate bytes** (on a re-evaluation of
-`(struct pt){}`): the zero step of the whole `struct pt` over an earlier
-instance's bytes leaves all of them, its members' and its padding, for
-the members' own zero steps (each zeroed once, 6.7.9p10, p21); as for a
-union's bytes beyond its first member, which keep the other member's
-value until the first is written (6.2.6.1p7). -/
+/-- **The zero step of a structure is one step** (on a re-evaluation of
+`(struct pt){}`, over an earlier instance's bytes): its members and its
+padding are zeroed together, so no initialiser sees a member zeroed and
+then zeroed again after it writes it, nor a union's member zeroed in
+part, and the padding is zeroed (6.7.9p10, p21). -/
 theorem lit_zero_split_keeps :
     Red (XL ptTy) (.op (litN #[.zero #[]]) ptTy [.val .void [], op1 ptTy]) litMem5
-        (.op (litN ⟨[.zero #[.member 0 0], .zero #[.member 0 1], .zero #[.member 0 2]]⟩) ptTy
-          [.val .void [], op1 ptTy, op1 ptTy, op1 ptTy])
-        (litMem5.update 0 (Mem.setBytes (obj16 (fun _ => .int 5)) 0 (List.replicate 16 (.int 5)))) := by
-  have e : (List.range 16).map (fun j => if (obj16 (fun _ => .int 5)).contents (0 + j) != .undef
-      then (obj16 (fun _ => .int 5)).contents (0 + j) else .int 0) = List.replicate 16 (.int 5) := by
-    simp [obj16, List.range, List.range.loop]
-  rw [← e]
-  exact .litZeroSplit (n := 16) (off := 0) (sty := ptTy) (b := 0) (blk := obj16 (fun _ => .int 5)) (rest := [])
-    (lv := lvOf ptTy) (path := #[]) (x := litName) (m := litMem5) (fp := []) (ty := ptTy)
+        (.op (litN ⟨[]⟩) ptTy [.val .void (byteWrites 0 0 16)])
+        (litMem5.update 0 (Mem.setBytes (obj16 (fun _ => .int 5)) 0 (List.replicate 16 (.int 0)))) :=
+  .litZeroAgg (n := 16) (off := 0) (sty := ptTy) (b := 0) (blk := obj16 (fun _ => .int 5)) (rest := [])
     rfl rfl rfl rfl rfl rfl rfl (by decide) (by decide) rfl slots_nil
-
-/-- A structure with an unnamed bit-field before a member `b`
-(`struct { int : 3; int b; }`), and the union with the same members. -/
-def ubComp (u : Bool) : Composite :=
-  { tag := none, isUnion := u,
-    members := #[{ name := none, type := intTy, offset := 0, bitField := SemTestsStructs.bf3, align := 4 },
-      { name := some "b", type := intTy, offset := 4, align := 4 }],
-    size := 8, align := 4, complete := true, hasFlexibleArray := false, packed := false }
 
 /-- A structure with a flexible array member, `struct { int n; int
 tail[]; }` (GNU C allows `(struct S){}` of it). -/
@@ -582,20 +562,6 @@ def famComp : Composite :=
     members := #[{ name := some "n", type := intTy, offset := 0, align := 4 },
       { name := some "tail", type := .mk (.array intTy .incomplete) {} none, offset := 4, align := 4 }],
     size := 4, align := 4, complete := true, hasFlexibleArray := true, packed := false }
-
-/-- The parts of a zero step (6.7.9p10): a union's first named member
-only (`union u { int i; char c; }`: `i`), a structure's members but its
-unnamed bit-fields (6.7.9p9), also as a union's first named member, an
-array's elements, and no step for a flexible array member (6.7.2.1p18:
-no elements). -/
-theorem lit_zero_parts :
-    zeroParts SemTestsStructs.cs #[] (.composite 3) = [.zero #[.member 3 0]] ∧
-      zeroParts #[ubComp false, ubComp true] #[] (.composite 0) = [.zero #[.member 0 1]] ∧
-      zeroParts #[ubComp false, ubComp true] #[] (.composite 1) = [.zero #[.member 1 1]] ∧
-      zeroParts SemTestsStructs.cs #[.element 1] (.array ptTy (.fixed 2)) =
-        [.zero #[.element 1, .element 0], .zero #[.element 1, .element 1]] ∧
-      zeroParts #[famComp] #[] (.composite 0) = [.zero #[.member 0 0]] :=
-  ⟨rfl, rfl, rfl, rfl, rfl⟩
 
 /-- A footprint test, as `lit_zero_conflicts_alias`: the zero step over the whole array writes its 8 bytes
 in the footprint, byte by byte, so they meet the 4-byte read of element
@@ -699,7 +665,7 @@ theorem lit_no_access_stuck (e : Ast.Expr) :
     obtain ⟨c, al, hacc, -⟩ := hal 0 rfl
     cases hacc
   | litZero _ _ hs => simp at hs
-  | litZeroSplit _ _ hs => simp at hs
+  | litZeroAgg _ _ hs => simp at hs
   | litString _ _ hs => simp at hs
   | @litPickBF x steps hs ty fp m lv path e' off bf i hl hst _ hbf =>
     have el : (XL ptTy).act.localVar litName = some _ := rfl
@@ -851,7 +817,7 @@ theorem lit_packed_stuck (e : Ast.Expr) :
       (SemTests.consistent_one _ 8 (by decide) (by decide) (by decide) (by simp [SemTests.blk0]))
     simp [Mem.locOf] at ha
   | litZero _ _ hs => simp at hs
-  | litZeroSplit _ _ hs => simp at hs
+  | litZeroAgg _ _ hs => simp at hs
   | litString _ _ hs => simp at hs
   | @litPickBF x steps hs ty fp m lv path e' off bf i hl hst _ hbf =>
     have el : (XV pkTy).act.localVar litName = some _ := rfl
@@ -889,7 +855,7 @@ theorem lit_packed_zero_stuck :
     have ha := ha (fun _ => 8)
       (SemTests.consistent_one _ 8 (by decide) (by decide) (by decide) (by simp [SemTests.blk0]))
     simp [Mem.locOf] at ha
-  | litZeroSplit _ hl hs hsub _ _ _ _ _ hc =>
+  | litZeroAgg _ hl hs hsub _ _ _ _ _ hc =>
     rw [el] at hl; cases hl
     simp at hs; obtain ⟨rfl, rfl⟩ := hs
     simp only [lvOf] at hsub
@@ -919,7 +885,7 @@ theorem lit_packed_wstring_stuck :
   cases h with
   | @litPick x steps hs ty fp m lv path e' off sty i _ hst => rcases i with _ | i <;> simp at hst
   | litZero _ _ hs => simp at hs
-  | litZeroSplit _ _ hs => simp at hs
+  | litZeroAgg _ _ hs => simp at hs
   | litString hb hl hs hsub _ _ _ _ _ _ _ _ ha =>
     rw [el] at hl; cases hl
     simp at hs; obtain ⟨⟨rfl, rfl, rfl⟩, rfl⟩ := hs
@@ -1406,7 +1372,7 @@ theorem lit_void_store_ub :
     cases hi with
     | mk _ _ he => cases he
   | litZero _ _ hs => simp [st7] at hs
-  | litZeroSplit _ _ hs => simp [st7] at hs
+  | litZeroAgg _ _ hs => simp [st7] at hs
   | litString _ _ hs => simp [st7] at hs
   | litBFIndet _ _ _ _ hi => simp [bfIndetVal] at hi
   | litZeroBF _ _ hs => simp [st7] at hs
@@ -1430,7 +1396,7 @@ theorem lit_volatile_stuck :
     subst h1 h2
     simp [hasVolatile, volIntTy] at hv
   | litZero _ _ hs => simp [st7] at hs
-  | litZeroSplit _ _ hs => simp [st7] at hs
+  | litZeroAgg _ _ hs => simp [st7] at hs
   | litString _ _ hs => simp [st7] at hs
   | @litPickBF x steps hs ty fp m lv path e off bf i hl hst _ hbf =>
     have el : (XL volIntTy).act.localVar litName = some _ := rfl

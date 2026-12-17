@@ -81,7 +81,7 @@ theorem red_GR {r r' : RExpr} {m m' : Mem} (h : Red ⟨L, a⟩ r m r' m') (hr : 
   | litStart | litStartAgg => cases hr with | src he => cases he with | node hk => simp [kidsOf] at hk
   | litPick | litZero | litDone | litHold | litStore => cases hr with | op hn => simp [NodeOK, NodeInSlice] at hn
   | litEval => cases hr with | seqd hn => exact absurd rfl (hn _ _)
-  | litZeroSplit | litString => cases hr with | op hn => simp [NodeOK, NodeInSlice] at hn
+  | litZeroAgg | litString => cases hr with | op hn => simp [NodeOK, NodeInSlice] at hn
   | litPickBF | litZeroBF | litStoreBF | litBFIndet => cases hr with | op hn => simp [NodeOK, NodeInSlice] at hn
   | vaStart | vaEnd | vaCopy | vaArgReg | vaArgOvf => exact .val
   | intPtrAdd | loadNullptr | assignNullptr | cmpNullptr | loadAgg | assignAgg | memberVal | memberValAgg | castAgg => exact .val
@@ -126,13 +126,9 @@ theorem red_holes {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') : 
   cases h with
   | unfold => simp only [RExpr.holes, holesL_map_src]
   | litStart | litStartAgg => simp only [RExpr.holes, holesL, holesL_litSlots]
-  | litPick | litPickBF | litStore | litZero | litString | litStoreBF | litBFIndet | litZeroBF =>
+  | litPick | litPickBF | litStore | litZero | litZeroAgg | litString | litStoreBF | litBFIndet | litZeroBF =>
     simp only [RExpr.holes, holesL]; rw [holesL_slots (by assumption)]
   | litHold => simp only [RExpr.holes, holesL]; rw [holesL_litHold (by assumption)]
-  | litZeroSplit _ _ _ _ _ _ _ _ _ _ hsl =>
-    simp only [RExpr.holes]
-    rw [holesL_append, holesL_slots hsl]
-    simp only [holesL, RExpr.holes, holesL_litSlots]
   | logAndL => split <;> rfl
   | logOrL => split <;> rfl
   | _ => rfl
@@ -170,7 +166,7 @@ theorem red_pres {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') : P
   | ptrIncDec _ _ hl _ hs => exact (load_pres hl).trans ((commitAdd_pres _ _ _).trans (store_pres hs))
   | litStartAgg _ _ _ _ _ _ hblk => exact pres_update hblk ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ rfl
   | litZero _ _ _ _ _ _ hblk => exact pres_update hblk ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ rfl
-  | litZeroSplit _ _ _ _ _ _ hblk => exact pres_update hblk ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ rfl
+  | litZeroAgg _ _ _ _ _ _ hblk => exact pres_update hblk ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ rfl
   | litString _ _ _ _ _ _ _ _ _ hblk => exact pres_update hblk ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ rfl
   | litStore _ _ _ _ _ _ hst => exact initialise_pres hst
   | litStoreBF _ _ _ _ _ _ hw => exact bfWrite_pres hw

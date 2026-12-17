@@ -1112,31 +1112,26 @@ format has no rule). -/
       Red X (.op (.compoundLit x steps) ty (.val .void fp :: h :: hs)) m
         (.op (.compoundLit x ⟨rest⟩) ty (.val .void (fp ++ byteWrites b off n) :: hs))
         (m.update b (Mem.setBytes blk off (List.replicate n (.int 0))))
-  /-- A zero step over a subobject that holds a structure or union: its
-  indeterminate bytes are set to zero (as `Red.litStartAgg` does: on a
-  first evaluation all of them, which zeroes its padding, 6.7.9p10; no
-  scalar's, so no write in the footprint), and the step is replaced by
-  the zero steps of its parts (`zeroParts`: the elements, the members, a
-  union's first named member), taken next, so that every scalar it
-  covers is written in the footprint (`Red.litZero`). A determinate byte
-  keeps its value (on a re-evaluation of the literal), so that each part
-  is zeroed once, by its own step (6.7.9p10, p21), and the bytes of a
-  union's other members and the padding keep the values they had until
-  the first member is written (6.2.6.1p6, p7): an initialiser evaluated
-  in between, through a pointer to the literal's earlier instance, sees
-  neither a part zeroed that its step then zeroes again nor a member's
-  value half zeroed. -/
-  | litZeroSplit {x steps rest ty fp h hs m b lv path off sty n blk} : X.act.locals x = some b →
+  /-- A zero step over a subobject that holds a structure or union
+  (6.7.9p10, p21: its members zero, recursively, a union's first named
+  member, and its padding zero bits), all its bytes at once, with the
+  writes in the footprint, byte by byte (`byteWrites`), so that they meet
+  an access to any scalar or bit-field they cover. One step: no
+  initialiser is evaluated between the writes, so on a re-evaluation of
+  the literal (through a pointer to its earlier instance) none sees a
+  part zeroed and then zeroed again after it writes it, nor a union's
+  member zeroed in part, and the padding is zeroed too. The literal's
+  start refuses a misaligned part (`MisalignedPart`), so no member
+  zeroed here is one. -/
+  | litZeroAgg {x steps rest ty fp h hs m b lv path off sty n blk} : X.act.locals x = some b →
       X.act.localVar x = some lv → steps.toList = .zero path :: rest →
       subobject X.L.target (X.L.comps X.act.unit) lv.type path.toList = some (off, sty) → hasVolatile sty = false →
       objSize X.L.target (X.L.comps X.act.unit) sty.ty = some n → m.blocks b = some blk → blk.alive →
       off + n ≤ blk.size → holdsComp sty.ty = true →
       LitSlots x ty hs →
       Red X (.op (.compoundLit x steps) ty (.val .void fp :: h :: hs)) m
-        (.op (.compoundLit x ⟨zeroParts (X.L.comps X.act.unit) path sty.ty ++ rest⟩) ty
-          (.val .void fp :: litSlots x ty (zeroParts (X.L.comps X.act.unit) path sty.ty) ++ hs))
-        (m.update b (Mem.setBytes blk off ((List.range n).map fun j =>
-          if blk.contents (off + j) != .undef then blk.contents (off + j) else .int 0)))
+        (.op (.compoundLit x ⟨rest⟩) ty (.val .void (fp ++ byteWrites b off n) :: hs))
+        (m.update b (Mem.setBytes blk off (List.replicate n (.int 0))))
   /-- Initialise the character (or wide character) array of the first
   pending step from a string literal (6.7.9p14, p15; the frontend's
   `InitStep.string path units count`), all its elements in one step, as
@@ -1207,8 +1202,7 @@ format has no rule). -/
       Red X (.op (.compoundLit x steps) ty (.val .void fp :: .val v hfp :: hs)) m
         (.op (.compoundLit x ⟨rest⟩) ty (.val .void (fp ++ bfInitFoot bf b off) :: hs)) m'
   /-- The first pending step, a zero step of a bit-field (6.7.9p10, p21:
-  a member not explicitly initialised, or a member of a zeroed subobject,
-  `zeroParts`), makes the field zero, as `Step.initZeroBF`, with the
+  a member not explicitly initialised), makes the field zero, as `Step.initZeroBF`, with the
   field's store footprint, settled. A unit beyond the object (`BFInit`)
   has no step, stuck as `Step.initZeroBF` is. -/
   | litZeroBF {x steps rest ty fp h hs m b lv path off bf m'} : X.act.locals x = some b →
