@@ -884,6 +884,16 @@ try:
           and [(d["code"], d.get("file"), d.get("line")) for d in c33["programs"][0]["diagnostics"]]
           == [("driver.refusal", "chapter: rejected by lean-c-frontend\nexample.c", 17)]
           and c33["programs"][0]["other_errors"] == [])
+    # The misleading ending on a middle line of the name
+    # (`a\nchapter: rejected by lean-c-frontend\nexample.c`): the last ending wins.
+    _, c34 = run_collect('printf \'lean-cc: a\\nchapter: rejected by lean-c-frontend\\nexample.c:17:13: a %s (or %s) '
+                         'that the program does not evaluate at run time is outside the verified subset: x (as of '
+                         'sizeof), which is discarded\\n\' "\'%\'" "\'%=\'" >&2\nexit 1\n', "c34.json")
+    check("collect: a split refusal whose middle line has a rejection's ending is joined to its real end",
+          c34["programs"][0]["results"]["lean-cc"]["-O1"]["status"] == "refused"
+          and [(d["code"], d.get("file"), d.get("line")) for d in c34["programs"][0]["diagnostics"]]
+          == [("driver.refusal", "a\nchapter: rejected by lean-c-frontend\nexample.c", 17)]
+          and c34["programs"][0]["other_errors"] == [])
     huge_ = ["lean-cc: p"] + [f"q{i}" for i in range(20000)] + ["r.c:1:2: outside the slice (1 reason above)"]
     t0_ = time.perf_counter()
     jh_ = collect.join_refusals(huge_)

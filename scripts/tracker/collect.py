@@ -110,24 +110,25 @@ def join_refusals(lines):
     """LINES with each driver rejection that a newline in a `#line` name
     (C17 6.10.4: an escaped `\\n` in the string literal) split over lines
     put back together: a `lean-cc: ` line (even one that is itself one
-    of REJECTED), and the lines after it, up to the first that completes a
+    of REJECTED), and the lines after it, up to the last that completes a
     REJECTED rejection, if none of them starts another `lean-cc: ` line
     or shows a failure. Other lines are kept as they are."""
     out, i = [], 0
     while i < len(lines):
         x, end = lines[i], None
         if x.startswith("lean-cc: "):
-            # Even a line that is a whole rejection may be only the start
-            # of one: a `#line` name may itself hold `: rejected by
-            # lean-c-frontend` before its newline. The longest rejection
-            # wins. Linear: only a line with REJECTED's ending is a
-            # candidate end, and the lines are joined once for it.
+            # Even a line that is a whole rejection, or a later line with a
+            # rejection's ending, may be only part of one: a `#line` name
+            # may itself hold `: rejected by lean-c-frontend` before one of
+            # its newlines. The longest rejection wins: the last line with
+            # REJECTED's ending before the next `lean-cc: ` line or
+            # failure. (From a `lean-cc: ` line to a line with that ending
+            # is a REJECTED match, so no join need be tested: linear.)
             for j in range(i + 1, len(lines)):
                 if lines[j].startswith("lean-cc: ") or failure_line(lines[j]):
                     break
-                if REJECTED_END.search(lines[j]) and REJECTED.search("\n".join(lines[i:j + 1])):
+                if REJECTED_END.search(lines[j]):
                     end = j
-                    break
         if end is None:
             out.append(x)
             i += 1

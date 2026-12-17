@@ -287,8 +287,12 @@ up instead (its polling times out, or the Pages API keeps failing), it
 fails the job and asks Pages to cancel the deployment, but if that request
 fails too, the slot is released while the deployment may still be pending
 on GitHub's side, and could in principle finish after a later one. Such a
-failed deploy job shows on the run; re-running the workflow for `main`'s
-head (or the next daily run) deploys that head again after it.
+failed deploy job shows on the run. Before re-running the workflow for
+`main`'s head, confirm in the repository's Deployments (the
+`github-pages` environment) that the outstanding deployment has settled
+(finished or cancelled), since a retry that starts while it is pending may
+finish before it; after the retry, check that the live `results.json`
+names `main`'s head.
 
 The argument holds for runs of this workflow as it now is. A run of an
 earlier version (one in progress when this version reached `main`, or a

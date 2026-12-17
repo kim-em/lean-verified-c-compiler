@@ -221,6 +221,17 @@ cp "$t/core_util.c.good" "$t/cache/coremark/core_util.c"
 # A compiler named by a relative path (a wrapper around gcc).
 printf '#!/bin/sh\nexec gcc "$@"\n' > "$t/bin/mycc"; chmod +x "$t/bin/mycc"
 
+# CCC_OVERRIDE_OPTIONS (which can rewrite Clang's options behind its
+# command line) never reaches the compiler: not its version probe, not a
+# compile, not the link; and the results record that run.py cleared it.
+printf '#!/bin/sh\n[ -z "${CCC_OVERRIDE_OPTIONS+x}" ] || echo "$*" >> "%s/envcc.seen"\nexec gcc "$@"\n' "$t" > "$t/bin/envcc"
+chmod +x "$t/bin/envcc"; rm -f "$t/envcc.seen"
+if CCC_OVERRIDE_OPTIONS=O3 bench/run.sh --cc "$t/bin/envcc" -O1 --workloads coremark --mode smoke --cpu -1 --reps 1 \
+     --warmup 0 --out "$rel/envcc.json" > "$t/envcc.log" 2>&1 && [ ! -e "$t/envcc.seen" ] \
+   && json_has "$t/envcc.json" 'd["protocol"]["unset_env"] == ["CCC_OVERRIDE_OPTIONS"] and d["workloads"]["coremark"]'; then
+  pass "run.sh clears CCC_OVERRIDE_OPTIONS for every compiler call, and records it"
+else fail "run.sh CCC_OVERRIDE_OPTIONS: $(cat "$t/envcc.seen" 2>/dev/null | head -2) $(tail -2 "$t/envcc.log")"; fi
+
 # --- Relative paths: the build runs in its own directory, so a relative
 #     compiler path and a relative BENCH_CACHE must be resolved first.
 bench/run.sh --cc "$rel/bin/mycc" -O1 --compile-time-only --compile-reps 1 --cpu -1 \
