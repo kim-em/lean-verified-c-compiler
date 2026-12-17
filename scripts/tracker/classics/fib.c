@@ -11,10 +11,10 @@
 #ifndef FIB_MAX
 #define FIB_MAX 25
 #endif
-/* fib(46) is the largest that fits a 32-bit int (C17 6.5p5). */
-#if (FIB_MAX) < 0 || (FIB_MAX) > 46
-#error "FIB_MAX must be between 0 and 46"
-#endif
+/* fib(46) is the largest that fits a 32-bit int (C17 6.5p5). Checked as
+   the C constant expression the loop uses, not with #if, whose arithmetic
+   is intmax_t's (C17 6.10.1p4). */
+_Static_assert((FIB_MAX) >= 0 && (FIB_MAX) <= 46, "FIB_MAX must be between 0 and 46");
 
 static int fib(int n) { return n < 2 ? n : fib(n - 1) + fib(n - 2); }
 

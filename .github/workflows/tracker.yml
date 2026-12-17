@@ -25,21 +25,44 @@ on:
 permissions:
   contents: read
 
-# A newer eligible run (a successful CI run on main, the daily run, or a
-# manual run on main: the build job's condition) cancels an older one. A
-# run that publishes nothing (CI failed or was cancelled) gets a group of
-# its own, so it cannot cancel a deployment.
-concurrency:
-  group: ${{ github.workflow }}-${{ ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') || github.event_name == 'schedule' || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success')) && 'publish' || github.run_id }}
-  cancel-in-progress: true
-
 jobs:
-  build:
+  # An eligible run (a successful CI run on main, the daily run, or a
+  # manual run on main) builds only while its revision is still main's
+  # head: a delayed CI completion for a superseded revision does nothing,
+  # so it can neither publish a stale page nor, through the build's
+  # concurrency group below, cancel a run of the newer revision.
+  current:
     if: >-
       github.repository == 'kim-em/lean-verified-c-compiler' &&
       ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
        github.event_name == 'schedule' ||
        (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      head: ${{ steps.head.outputs.head }}
+    steps:
+      - id: head
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+        run: |
+          tip=$(gh api "repos/$REPO/commits/main" --jq .sha)
+          if [ "$tip" = "$SHA" ]; then echo "head=true" >> "$GITHUB_OUTPUT"; else
+            echo "head=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::$SHA is no longer main's head ($tip): nothing to publish"
+          fi
+
+  build:
+    needs: current
+    if: needs.current.outputs.head == 'true'
+    # A newer run of main's head cancels an older one. The group is the
+    # build job's, not the workflow's, so a run that publishes nothing
+    # (CI failed or was cancelled, or a superseded revision) never joins it.
+    concurrency:
+      group: ${{ github.workflow }}-publish
+      cancel-in-progress: true
     runs-on: ubuntu-latest
     # Room for a cold build of lean-cc, when no usable cache is restored.
     timeout-minutes: 240
@@ -121,6 +144,10 @@ jobs:
 
   deploy:
     needs: build
+    # One deployment at a time, never cancelled midway.
+    concurrency:
+      group: ${{ github.workflow }}-deploy
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     permissions:
       pages: write

@@ -12,10 +12,10 @@
 #ifndef DISCS
 #define DISCS 20
 #endif
-/* hanoi() stops at 0 discs; 40 already takes days. */
-#if (DISCS) < 0 || (DISCS) > 40
-#error "DISCS must be between 0 and 40"
-#endif
+/* hanoi() stops at 0 discs; 40 already takes days. Checked as the C
+   constant expression the call uses, not with #if, whose arithmetic is
+   intmax_t's (C17 6.10.1p4). */
+_Static_assert((DISCS) >= 0 && (DISCS) <= 40, "DISCS must be between 0 and 40");
 
 static unsigned long moves;
 static unsigned long check;

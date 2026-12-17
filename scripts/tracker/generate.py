@@ -123,7 +123,7 @@ OPT = re.compile(r"^-O")
 OPERAND_OPTS = {"-o", "-x", "-I", "-D", "-U", "-L", "-l", "-B", "--sysroot", "-include", "-imacros",
                 "-isystem", "-iquote", "-idirafter", "-iprefix", "-iwithprefix", "-iwithprefixbefore",
                 "-isysroot", "-imultilib", "-MF", "-MT", "-MQ", "-T", "-Xlinker", "-Xassembler", "-Xclang", "-mllvm",
-                "-Xpreprocessor", "-aux-info", "-u", "-z", "-e", "--param"}
+                "-Xpreprocessor", "-aux-info", "-dumpbase", "-dumpbase-ext", "-dumpdir", "-u", "-z", "-e", "--param"}
 
 
 def response_file(flags):
@@ -710,7 +710,8 @@ def program_html(p, results, bench, ubs, rs, repo):
     w = bench_workload(p)
     if w:
         out.append("<h2>Runtime and size</h2><p>From the benchmark protocol's results files, the "
-                   "authoritative numbers "
+                   "authoritative numbers where a median is in target mode; a smoke-mode or other "
+                   "median is labelled as such "
                    "(median wall-clock seconds; total loadable size in bytes).</p>")
         for wl in p.get("bench", []):
             out.append(f"<h3>{esc(wl)}</h3>")
@@ -721,7 +722,11 @@ def program_html(p, results, bench, ubs, rs, repo):
                 cells = []
                 for lv in RUN_LEVELS + ["-Os"]:
                     m, s = median(bench, (comp, lv), wl), size(bench, (comp, lv), wl)
-                    txt = " / ".join(x for x in (fmt_s(m) if m else None, f"{s} B" if s else None) if x)
+                    # Only a target-mode median is a protocol measurement.
+                    mode = (bench_file(bench, (comp, lv), "runtime", wl) or {}).get("protocol", {}).get("mode")
+                    mt = (fmt_s(m) + ("" if mode == "target" else f" ({mode or 'mode not recorded'}, not protocol-grade)")
+                          if m else None)
+                    txt = " / ".join(x for x in (mt, f"{s} B" if s else None) if x)
                     cells.append(f'<td class="num">{esc(txt or "—")}</td>')
                 out.append(f"<tr><td>{esc(comp)}</td>{''.join(cells)}</tr>")
             out.append("</tbody></table>")

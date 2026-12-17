@@ -498,6 +498,10 @@ def main(argv=None):
                             res["run"] = run_verdict(ref_out, got)
                         if res["run"] in ("reference", "same") and a.run_reps > 0:
                             res["runtime"] = time_runs(exe, prog.args, bdir, prog.stdin, a.run_reps, got)
+                            if res["run"] == "reference" and res["runtime"]["median"] is None:
+                                # gcc -O1 disagreed with itself: no reference.
+                                ref_out = None
+                                res["run"] = "unstable"
                     entry["results"][cname][lv] = res
                     shutil.rmtree(bdir, ignore_errors=True)
                     print(f"  {cname} {lv}: {res['status']} {res['compile_seconds']:.3f}s", flush=True)

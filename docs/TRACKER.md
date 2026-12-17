@@ -47,7 +47,8 @@ timed). A run whose output matches is then
 timed `--run-reps` more times (default 5; the checked run is the
 warm-up), each timed run's output and status checked again, and the
 median wall-clock time is recorded with the samples (none, and why, if a
-timed run differs or times out). The program page shows each level's
+timed run differs or times out; if that happens to gcc `-O1`'s timed
+runs, its output is `unstable` and is no reference). The program page shows each level's
 verdict where there is no time.
 These *host runtimes* are measured on the collection host (a GitHub
 runner, or a local machine), not under the benchmark protocol: they are
@@ -55,7 +56,8 @@ indicative only, and the page labels them so. The index shows lean-cc
 `-O1`'s against gcc `-O1` and clang `-O1`, and each program page all
 levels. The classics' inputs (`FIB_MAX`, `DISCS` in `programs.toml`)
 are sized for runs of about 0.2 s or more at gcc `-O1`; each source
-rejects a value outside its range with `#error`.
+rejects a value outside its range with `_Static_assert` (a C constant
+expression, as the program evaluates it, not `#if`'s `intmax_t` arithmetic).
 Every compiler gets `-std=gnu17`, lean-cc's default dialect, which pins
 the language whatever a compiler's own default is (GCC 15 and later
 default to GNU C23).
@@ -79,9 +81,11 @@ an implementation limit (C17 5.2.4.1), or a Lean panic or uncaught
 exception (a rendered diagnostic whose file name begins so is not one),
 in any of the `--reps` attempts and whatever lean-cc's exit status, makes
 the unit an *error*, and so does any other failure. Uncoded failure lines
-are kept ahead of the cap on other messages (20). An error's coded diagnostics are listed on its page,
-under *Diagnostics*, the failures first and marked, so the display limit
-(50) never hides the cause. An error is shown as
+are kept ahead of the cap on other messages (20). Messages are kept
+for `lean-cc -O1` only (the diagnostic level): an error's coded
+diagnostics at `-O1` are listed on its page, under *Diagnostics*, the
+failures first and marked, so the display limit (50) never hides the
+cause; an error at another level shows its status only. An error is shown as
 such on the page, with its messages, and adds nothing to the refusal and
 unblocker tables. The driver's rejection lines that carry no code (a
 folded `%`, an overflowing constant expression) are recorded with the code
@@ -142,8 +146,10 @@ it: the baselines (`bench/results/`) and the `lean-cc` results must be
 measured as a matched set, with the same manifest. Program pages list the
 pairs that were not compared, and why. A pair that does
 not match shows no ratio, and each program page lists the files it read
-(by file name), with their mode and host. These protocol numbers are the
-authoritative runtimes; the host runtimes above are not a substitute. The runtime and size columns appear once a
+(by file name), with their mode and host. A target-mode median is the
+authoritative runtime; a median from a smoke-mode (or unrecorded-mode)
+file is labelled so next to its value, and the index never uses it in a
+ratio. The host runtimes above are not a substitute for either. The runtime and size columns appear once a
 `lean-cc` results file is given. Until
 a `lean-cc` results file exists, these columns are empty and the program
 pages show the baselines.
@@ -168,10 +174,14 @@ unblocker, and a refusal with no code goes to `unclassified`.
 on demand (`workflow_dispatch`, on `main`). The daily run is there because
 CI on `main` is often cancelled by the next merge before it finishes, so
 a successful CI run, and with it the `workflow_run` trigger, can be days
-apart. It has no pull-request or other push trigger. A newer run that
-publishes cancels an older one; a run for a failed or cancelled CI run
-publishes nothing and is in a concurrency group of its own, so it cancels
-nothing.
+apart. It has no pull-request or other push trigger. A first job checks
+that the run's revision is still `main`'s head (with the GitHub API); a
+run for a failed or cancelled CI run, or for a revision a later merge
+has superseded, builds and publishes nothing. Only then does the build
+job join the publish concurrency group, where a newer run cancels an
+older one, so a delayed CI completion for an old revision can never
+cancel the build of a newer one. Deployments run one at a time and are
+never cancelled midway.
 
 It restores CI's Lake cache, under CI's key. When CI has saved the cache
 for that commit (after a successful CI run), `lake build lean-cc`

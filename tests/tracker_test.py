@@ -295,7 +295,10 @@ try:
               and not compiles("scripts/tracker/classics/fib.c", "-DFIB_MAX=0 ? 0 : 47")
               and compiles("scripts/tracker/classics/hanoi.c", "-DDISCS=26")
               and not compiles("scripts/tracker/classics/hanoi.c", "-DDISCS=-1")
-              and not compiles("scripts/tracker/classics/hanoi.c", "-DDISCS=0 ? 0 : -1"))
+              and not compiles("scripts/tracker/classics/hanoi.c", "-DDISCS=0 ? 0 : -1")
+              # Zero in C's unsigned int, nonzero in #if's uintmax_t (C17 6.10.1p4).
+              and not compiles("scripts/tracker/classics/fib.c", "-DFIB_MAX=(0xffffffffU + 1U ? 36 : 47)")
+              and not compiles("scripts/tracker/classics/hanoi.c", "-DDISCS=(0xffffffffU + 1U ? 26 : -1)"))
 
     # --- generate.py: output and escaping ------------------------------------
     evil = '<script>alert("x")</script>&\'"'
@@ -432,6 +435,7 @@ try:
           gen.split_flags(["-O0", "-Xlinker", "-O"]) == ("-O0", ["-Xlinker", "-O"])
           and gen.split_flags(["-O2", "-O"]) == ("-O", [])
           and gen.split_flags(["-O0", "-B", "-O2"]) == ("-O0", ["-B", "-O2"])
+          and gen.bench_key(dict(cc="gcc", cc_argv=["gcc"], cflags=["-O1", "-dumpbase", "-Og"])) == ("gcc", "-O1")
           and gen.split_flags(["-O0", "-Xclang", "-main-file-name", "-Xclang", "-O"])
           == ("-O0", ["-Xclang", "-main-file-name", "-Xclang", "-O"])
           and gen.split_flags(["-O0", "--sysroot", "-O2", "-iwithprefix", "-O3"])
@@ -470,6 +474,16 @@ try:
     noargs["workloads"]["coremark"].pop("args", None)
     noldf = json.loads(json.dumps(fake))
     noldf.pop("ldflags", None)
+    with open(fpath, "w") as f:
+        json.dump(smoke, f)
+    out6 = os.path.join(work, "site6")
+    gen.main(["--results", rpath, "--out", out6, "--bench"] + benchfiles + [fpath])
+    pg6 = open(os.path.join(out6, "p", "coremark.html"), encoding="utf-8").read()
+    sect6 = pg6.split("<h3>coremark</h3>", 1)[-1]
+    row6 = re.search(r"(?s)<tr><td>lean-cc</td>.*?</tr>", sect6).group(0)
+    rowg = re.search(r"(?s)<tr><td>gcc</td>.*?</tr>", sect6).group(0)
+    check("generate: a smoke-mode median is labelled as not protocol-grade; a target-mode one is not",
+          "(smoke, not protocol-grade)" in row6 and "protocol-grade" not in rowg)
     for label, d_, why in (("a smoke-mode run", smoke, "not both target mode"),
                            ("a file without recorded link flags", noldf, "flags not recorded"),
                            ("a file without a protocol version", nover, "different protocol versions"),
@@ -609,9 +623,10 @@ try:
                          'printf \'#!/bin/sh\\nif [ -e ran ]; then echo b; else : > ran; echo a; fi\\n\' > "$out"; '
                          'chmod +x "$out"\n')
     rt13 = c13["programs"][0]["results"]["gcc"]["-O1"]
-    check("collect: a timed run whose output differs from the checked run's gives no time",
-          rt13["run"] == "reference" and rt13["runtime"]["median"] is None
-          and rt13["runtime"]["failed"] == "differs")
+    check("collect: a timed run whose output differs from the checked run's gives no time, and no reference",
+          rt13["run"] == "unstable" and rt13["runtime"]["median"] is None
+          and rt13["runtime"]["failed"] == "differs"
+          and c13["programs"][0]["results"]["lean-cc"]["-O1"]["run"] == "no reference")
     _, c14 = run_collect('echo "$src:1:2: error: \'x.h\' file not found [cpp.include-not-found]" >&2\n'
                          'exec ' + host_gcc + ' "$@"\n', "c14.json")
     check("collect: a failure diagnostic makes an error even when lean-cc exits 0",
@@ -644,7 +659,10 @@ try:
     _, c19 = run_collect(f'exec {host_gcc} "$@"\n', "c19.json", gcc_body=late)
     r19 = c19["programs"][0]["results"]["gcc"]["-O1"]
     check("collect: a timed run killed by a signal is reported as crashed, with no time",
-          r19["run"] == "reference" and r19["runtime"]["median"] is None and r19["runtime"]["failed"] == "crashed")
+          r19["run"] == "unstable" and r19["runtime"]["median"] is None and r19["runtime"]["failed"] == "crashed")
+    check("collect: gcc -O1 failing a timed run is no reference for the others",
+          c19["programs"][0]["results"]["lean-cc"]["-O1"]["run"] == "no reference"
+          and "runtime" not in c19["programs"][0]["results"]["lean-cc"]["-O1"])
     check("run_verdict: a crash is never agreement", collect.run_verdict((-11, b""), (-11, b"")) == "crashed")
     bylevel = ('case " $* " in *" -c "*|*" --version "*) exec ' + host_gcc + ' "$@";; esac\n'
                'for a; do [ "$prev" = -o ] && out=$a; case $a in -O*) lv=$a;; esac; prev=$a; done\n'
@@ -807,12 +825,24 @@ check("tracker.yml: triggered only by CI's completion on main, daily and by hand
       and re.search(r"(?m)^    - cron: '[0-9]+ [0-9]+ \* \* \*'$", on_block)
       and re.search(r"workflows: \[CI\]", on_block) and re.search(r"branches: \[main\]", on_block)
       and re.search(r"types: \[completed\]", on_block))
-group = re.search(r"(?m)^  group: (.*)$", wf).group(1)
-cond = re.sub(r"\s+", " ", re.search(r"(?ms)^    if: >-\n(.*?)\n    runs-on:", wf).group(1)).strip()
-eligible = cond.split(" && ", 1)[1]  # after the repository check
-check("tracker.yml: concurrency cancels in progress; only a run the build job accepts joins the publish group",
-      re.search(r"(?m)^  cancel-in-progress: true", wf)
-      and group == "${{ github.workflow }}-${{ " + eligible + " && 'publish' || github.run_id }}")
+job_text = {m.group(1): m.group(2) for m in re.finditer(r"(?ms)^  ([a-z]+):\n(.*?)(?=^  [a-z]+:\n|\Z)",
+                                                        wf.split("\njobs:\n", 1)[1])}
+cond = re.sub(r"\s+", " ", re.search(r"(?ms)^    if: >-\n(.*?)\n    runs-on:", job_text.get("current", ""))
+              .group(1)).strip()
+check("tracker.yml: only an eligible run of main's head builds (a superseded CI completion does nothing)",
+      cond.startswith("github.repository == 'kim-em/lean-verified-c-compiler' && ((github.event_name == "
+                      "'workflow_dispatch' && github.ref == 'refs/heads/main') || github.event_name == 'schedule'"
+                      " || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == "
+                      "'success'))")
+      and 'gh api "repos/$REPO/commits/main" --jq .sha' in job_text["current"]
+      and "    needs: current\n    if: needs.current.outputs.head == 'true'\n" in job_text.get("build", ""))
+check("tracker.yml: no workflow-level concurrency; the build job's publish group cancels in progress, "
+      "the deploy job's never does",
+      not re.search(r"(?m)^concurrency:", wf)
+      and re.search(r"concurrency:\n\s+group: \$\{\{ github\.workflow \}\}-publish\n\s+cancel-in-progress: true",
+                    job_text["build"])
+      and re.search(r"concurrency:\n\s+group: \$\{\{ github\.workflow \}\}-deploy\n\s+cancel-in-progress: false",
+                    job_text.get("deploy", "")))
 uses = re.findall(r"(?m)^\s*(?:- )?uses:\s*(\S+)", wf)
 check(f"tracker.yml: every action ({len(uses)}) pinned by a full commit SHA",
       uses and all(re.match(r"^[\w.-]+/[\w.-]+(/[\w./-]+)?@[0-9a-f]{40}$", u) for u in uses))
