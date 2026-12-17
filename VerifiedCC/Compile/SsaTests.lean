@@ -410,6 +410,17 @@ def intTwice : Func :=
 
 #guard Cfg.checkFunc floatTwice && !Ssa.check (ssaOf floatTwice)
 
+/-- The instructions of `u` that define register `r`. -/
+def mxDefs (u : Backend.X64.Mx.Unit) (r : Backend.X64.Mx.VReg) : Nat :=
+  (u.funcs.flatMap fun f => f.blocks.flatMap (·.2.body)).countP (·.defs.contains r)
+
+/- Past selection too (SSA.md S3): the constructed `floatTwice` passes the
+pipeline's checks after construction (`checkLinearised`), and selection
+gives `fx`'s one virtual register two definitions, so the allocator sees
+it outside machine SSA. -/
+#guard (Compile.checkLinearised (unitOf (ssaOf floatTwice))).toBool
+#guard mxDefs (Backend.X64.select (unitOf (ssaOf floatTwice))) (Backend.X64.Select.tempReg fx) == 2
+
 /-- `fx` loaded in one arm of a diamond and stored after the join: one
 definition, not dominating the use. Construction gives the join no
 parameter for it, so the output keeps the one definition and still fails
