@@ -15784,6 +15784,72 @@ MUTATIONS += [
          file=C_STEP,
          hunks=[("      (¬ ∃ m₁ base, (m.update b (Mem.setBytes blk off (List.replicate n (.int 0)))).Reveal b m₁ base) →\n", "      False →\n")],
          test=(C_TESTS_DEEP, "init_zero_vol_full_ub")),
+    dict(id="rf-envalloc-keepsbound",
+         what="EnvOps.alloc: an environment allocation may take the only bounded room a local needs",
+         file=C_ENV,
+         hunks=[("      KeepsBound m ((m.alloc n 1 [] (.object true) .envHeap).1.update m.next\n"
+                 "        { blk with addr := some a, exposed := true, shared := true }) →\n"
+                 "      EnvOps A ((m.alloc n 1 [] (.object true) .envHeap).1.update m.next\n",
+                 "      EnvOps A ((m.alloc n 1 [] (.object true) .envHeap).1.update m.next\n")],
+         test=(C_TESTS_PLACE, "env_alloc_keeps_bound")),
+    dict(id="rf-envalloc-bounded",
+         what="EnvOps.alloc: an environment allocation must leave a bounded placement, even in a memory that had none",
+         file=C_ENV,
+         hunks=[("      KeepsBound m ((m.alloc n 1 [] (.object true) .envHeap).1.update m.next\n"
+                 "        { blk with addr := some a, exposed := true, shared := true }) →\n"
+                 "      EnvOps A ((m.alloc n 1 [] (.object true) .envHeap).1.update m.next\n",
+                 "      (∃ pl, Consistent ((m.alloc n 1 [] (.object true) .envHeap).1.update m.next\n"
+                 "        { blk with addr := some a, exposed := true, shared := true }) pl ∧ Bounded ((m.alloc n 1 [] (.object true) .envHeap).1.update m.next\n"
+                 "        { blk with addr := some a, exposed := true, shared := true }) pl) →\n"
+                 "      EnvOps A ((m.alloc n 1 [] (.object true) .envHeap).1.update m.next\n")],
+         test=(C_TESTS_PLACE, "env_alloc_unbounded_ok")),
+    dict(id="rf-argsmem-keepsbound",
+         what="ArgsMem: the program's arguments may take the only bounded room an object needs",
+         file=C_ARGS,
+         hunks=[("      m.KeepsBound (m₁.allocArg (8 * (args.length + 1)) 8 (argvBytes bs) a).1 →\n", "")],
+         test=(C_TESTS_PLACE, "argv_keeps_bound")),
+    dict(id="rf-asms0place-ub",
+         what="Step.asmS0PlaceUB: an asm statement without operands whose live objects cannot all be placed is never undefined",
+         file=C_STEP,
+         hunks=[("outs.size + ins.size = 0 →\n      (¬ ∃ m₀, Mem.RevealMore m m₀ ∧ m₀.AllPlaced) →\n",
+                 "outs.size + ins.size = 0 →\n      False →\n")],
+         test=(C_TESTS_DEEP, "asm_s0_place_ub")),
+    dict(id="rf-asmplace-ub",
+         what="Step.asmPlaceUB: an asm block whose live objects cannot all be placed is never undefined",
+         file=C_STEP,
+         hunks=[("      res.set i (some r) = rs.map some → (¬ ∃ m₀, Mem.RevealMore m m₀ ∧ m₀.AllPlaced) →\n",
+                 "      res.set i (some r) = rs.map some → False →\n")],
+         test=(C_TESTS_DEEP, "asm_place_ub")),
+    dict(id="rf-retoutshare-ub",
+         what="Step.retOutShareUB: a return to the environment whose reachable objects cannot be shared is never undefined",
+         file=C_STEP,
+         hunks=[("      (¬ ∃ m₁ r m₃, ToAbiRet L (L.comps a.unit) (L.enums a.unit) m a.fn.type.ret.ty.nonAtomic v m₁ r ∧\n"
+                 "        (m₁.freeAll k.scopes).ExposeClosure [v] m₃) → Step (.ret v k a stk m) none .wrong\n",
+                 "      False → Step (.ret v k a stk m) none .wrong\n")],
+         test=(C_TESTS_DEEP, "ret_out_share_ub")),
+    dict(id="rf-retoutshare-demonic",
+         what="Step.retOutShareUB: a return is undefined when some conversion is followed by no closure, though another is",
+         file=C_STEP,
+         hunks=[("      (¬ ∃ m₁ r m₃, ToAbiRet L (L.comps a.unit) (L.enums a.unit) m a.fn.type.ret.ty.nonAtomic v m₁ r ∧\n"
+                 "        (m₁.freeAll k.scopes).ExposeClosure [v] m₃) → Step (.ret v k a stk m) none .wrong\n",
+                 "      (∃ m₁ r, ToAbiRet L (L.comps a.unit) (L.enums a.unit) m a.fn.type.ret.ty.nonAtomic v m₁ r ∧\n"
+                 "        ¬ ∃ m₃, (m₁.freeAll k.scopes).ExposeClosure [v] m₃) → Step (.ret v k a stk m) none .wrong\n")],
+         test=(C_TESTS_DEEP, "ret_choice_not_ub")),
+    dict(id="rf-envplace-ub",
+         what="Step.envPlaceUB: an environment response that needs an address the units have no room for is never undefined",
+         file=C_STEP,
+         hunks=[("      m.EnvPlaceFail E.imageArea ops → (¬ ∃ m₁, m.EnvOps E.imageArea ops m₁) →\n", "      False →\n")],
+         test=(C_TESTS_DEEP, "env_read_place_ub")),
+    dict(id="rf-fits-align",
+         what="Block.Fits: a block fits if its size alone is below the bound, ignoring the least address its alignment allows",
+         file=C_MEM,
+         hunks=[("  0 < blk.align ∧ blk.align + blk.size ≤ addrBound ∧", "  0 < blk.align ∧ blk.size ≤ addrBound ∧")],
+         test=(VLA_TESTS, "alloca_fits_exactly")),
+    dict(id="rf-fits-strict",
+         what="Block.Fits: one past the end of a block must lie strictly below the bound",
+         file=C_MEM,
+         hunks=[("  0 < blk.align ∧ blk.align + blk.size ≤ addrBound ∧", "  0 < blk.align ∧ blk.align + blk.size < addrBound ∧")],
+         test=(VLA_TESTS, "alloca_fits_exactly")),
 ]
 
 if __name__ == "__main__":
