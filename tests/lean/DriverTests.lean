@@ -2592,8 +2592,10 @@ file with extended section numbering (`e_shnum` 0, `e_shstrndx`
 archive's reference into a regular archive (`/NAMEOFFSET:MEMBEROFFSET`)
 is a nested member; the files of a linker map's input sections are read
 (`mapOwners`, which also keeps spaces in paths and skips output sections
-and fill); and the replay's preprocessor runs in the recorded directory,
-with the dependency-output variables cleared (`replayCppScript`). -/
+and fill); and the replay's preprocessor script clears the dependency-output
+variables and runs the compiler, quoted (`replayCppScript`; that the
+replay runs in the recorded directory is tested end to end, by
+tests/run.sh's separate-link fixtures). -/
 def leBytes (n w : Nat) : List UInt8 := (List.range w).map fun i => (n / 256 ^ i % 256).toUInt8
 
 /-- A relocatable ELF file whose only note section holds the descriptor

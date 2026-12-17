@@ -85,7 +85,7 @@ sandbox buys nothing, and `bwrap` is not available on every Linux runner.
 ## Host tools
 
 The driver delegates assembly and linking to the host `gcc` (and through
-it `as` and `ld`), and explicit preprocessing (`-E`, `-M`) to the host
+it `as` and `ld`), and explicit preprocessing (`-E`, `-M`, `-MM`) to the host
 `gcc` as well; C input for compilation is preprocessed by
 `lean-c-frontend` (below). `scripts/kernel-check.sh` needs the host's
 `python3`, 3.8 or later, for its export scan and theorem-name check (other

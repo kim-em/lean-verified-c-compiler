@@ -205,7 +205,8 @@ cleared. It runs in the directory the replay has entered
 (`withRecordedCwd`), which it inherits: the recorded one, so that the
 source path and the arguments, passed as they were spelled, read as they
 did at the compile (`-include` looking in the working directory first,
-`__FILE__` spelled as given; PR 61's first review), in the same directory
+`__FILE__` spelled as at the compile, the presumed file name, which a
+`#line` may set; PR 61's first review), in the same directory
 as the built-in preprocessor, which supplies the text the replay
 elaborates (no second entry by path). The external preprocessor is the frontend's probe of the
 host compiler and the dependency listing (`replayDeps`). -/
@@ -270,7 +271,8 @@ reads the source, the `-include` files and the relative directories of
 `-I` and of the include-path variables against the process's working
 directory, and the frontend's options have none, so the replay runs in
 the recorded one: the paths are read as spelled, as at the compile, and
-`__FILE__` is spelled as given. A relative `XDG_CACHE_HOME`, `HOME` or
+`__FILE__` (the presumed file name, which a `#line` may set) is spelled as
+at the compile. A relative `XDG_CACHE_HOME`, `HOME` or
 `TZDIR` (`callerDirVars`) is the caller's: it is read against the
 driver's directory for the replay, and set back afterwards. Within `act`,
 no path relative to the caller's directory may be resolved. A directory

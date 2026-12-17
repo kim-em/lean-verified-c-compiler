@@ -19,13 +19,14 @@ import VerifiedCC.Compile.Lower
 # C input through `lean-c-frontend`
 
 A `.c` input is preprocessed, parsed and elaborated by `lean-c-frontend`
-(`frontendSlice`: the frontend's `preprocessFile`, then the driver's own
-scans of the preprocessed text, which can refuse the unit before parsing,
-such as a GNU case range, `[slice.case-range]`, then
-`Syntax.parseTextFull` and `Elab.elaborate`; with its built-in
+(`frontendSlice`: the frontend's `preprocessFile`, then the driver's scan
+of the preprocessed text for a GNU case range, which refuses the unit
+before parsing, `[slice.case-range]`, then `Syntax.parseTextFull` and
+`Elab.elaborate`, after which the driver's other checks run on the
+syntax tree and the elaborated program; with its built-in
 preprocessor, its default;
 the host `gcc` is the frontend's probe of the host compiler, and does the
-driver's explicit preprocessing, `-E` and `-M`), and the elaborated program is then checked against the
+driver's explicit preprocessing, `-E`, `-M` and `-MM`), and the elaborated program is then checked against the
 source domain: the decidable source predicates that `lower` itself
 decides (`Compile.sourceCheck`: the first slice, `Slice.check`, its
 bounds, `Bounds.check`, its symbol names, `Names.check`, and the facts

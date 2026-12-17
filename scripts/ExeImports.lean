@@ -5,8 +5,8 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import Lean
 
 /-!
-The executable lean-cc links only what its code needs: the import closure
-of its root module (`scripts/exe-imports.sh` reads it from lakefile.toml)
+The executable lean-cc links no test module: the import closure of its
+root module (`scripts/exe-imports.sh` reads it from lakefile.toml)
 holds no test module (one with a name component containing `Tests`,
 `Example` or `Fixture`, `testWords`, or one of `witnessModules`, the
 witness probes' tests and their fixtures; a module named otherwise is not
