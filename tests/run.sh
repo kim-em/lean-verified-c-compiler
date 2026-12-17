@@ -2198,6 +2198,14 @@ fails=$((fails + $(grep -c '^FAIL ' "$out/mutation-check-test.log")))
 if [ "$mrc" -ne 0 ] && ! grep -q '^FAIL ' "$out/mutation-check-test.log"; then
   fail "mutation-check unit tests exited $mrc: $(tail -3 "$out/mutation-check-test.log")"; fi
 
+# --- The software tracker's scripts (scripts/tracker, docs/TRACKER.md).
+python3 -I "$root/tests/tracker_test.py" > "$out/tracker-test.log" 2>&1; trc=$?
+grep -E '^(PASS|FAIL) ' "$out/tracker-test.log"
+passes=$((passes + $(grep -c '^PASS ' "$out/tracker-test.log")))
+fails=$((fails + $(grep -c '^FAIL ' "$out/tracker-test.log")))
+if [ "$trc" -ne 0 ] && ! grep -q '^FAIL ' "$out/tracker-test.log"; then
+  fail "tracker unit tests exited $trc: $(tail -3 "$out/tracker-test.log")"; fi
+
 # --- The linked-image check end to end (tests/link-image.sh).
 "$root/tests/link-image.sh" > "$out/link-image.log" 2>&1; lrc=$?
 grep -E '^(PASS|FAIL) ' "$out/link-image.log"
