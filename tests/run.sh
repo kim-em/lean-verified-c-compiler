@@ -1963,10 +1963,26 @@ else fail "intake: -E -std=c2x: $(head -3 "$out/s1.err")"; fi
 # recognised by GCC 11, so the structure gets the default layout, as with
 # gcc, also under -w. This pins that behaviour until #258.
 printf '_Pragma(u8"pack(1)")\nstruct s { char c; int i; };\nint main(void) { return sizeof(struct s); }\n' > "$out/upragma.c"
-"$cc" -w "$out/upragma.c" -o "$out/upragma" 2>/dev/null; "$out/upragma"; lrc=$?
-gcc -w "$out/upragma.c" -o "$out/upragma-gcc" 2>/dev/null; "$out/upragma-gcc"; grc=$?
-[ "$lrc" -eq "$grc" ] && pass "intake: _Pragma(u8\"pack(1)\") gives gcc's layout under -w (sizeof $lrc; known limitation, #258)" \
-  || fail "intake: _Pragma(u8\"pack(1)\") layout differs from gcc ($lrc vs $grc)"
+rm -f "$out/upragma" "$out/upragma-gcc"
+if "$cc" -w "$out/upragma.c" -o "$out/upragma" 2>"$out/s1.err" && gcc -w "$out/upragma.c" -o "$out/upragma-gcc"; then
+  "$out/upragma"; lrc=$?; "$out/upragma-gcc"; grc=$?
+  [ "$lrc" -eq 8 ] && [ "$grc" -eq 8 ] && pass "intake: _Pragma(u8\"pack(1)\") gives gcc's default layout under -w (sizeof 8; known limitation, #258)" \
+    || fail "intake: _Pragma(u8\"pack(1)\") layout: lean-cc $lrc, gcc $grc (expected 8)"
+else fail "intake: _Pragma(u8\"pack(1)\") under -w did not compile: $(head -3 "$out/s1.err")"; fi
+# C23 directives are not directives in C17 or gnu17: in a skipped group a
+# line '#elifdef X' is skipped (C17 6.10.1p6, 6.10p4), so this program's
+# C17 meaning returns 2, as with the pinned gcc 11 (decision 43), under
+# the default dialect and -std=gnu17. (The frontend's built-in
+# preprocessor takes #elifdef as an extension in C17 mode: #258.)
+printf '#if 0\nint main(void) { return 1; }\n#elifdef __STDC__\nint main(void) { return 0; }\n#else\nint main(void) { return 2; }\n#endif\n' > "$out/elifdef17.c"
+for s in "" -std=gnu17; do
+  rm -f "$out/elifdef17" "$out/elifdef17-gcc"
+  if "$cc" $s "$out/elifdef17.c" -o "$out/elifdef17" 2>"$out/s1.err" && gcc $s "$out/elifdef17.c" -o "$out/elifdef17-gcc"; then
+    "$out/elifdef17"; lrc=$?; "$out/elifdef17-gcc"; grc=$?
+    [ "$lrc" -eq 2 ] && [ "$grc" -eq 2 ] && pass "intake: #elifdef in a skipped group is skipped as in C17 (${s:-default dialect}; lean-cc = gcc = 2)" \
+      || fail "intake: #elifdef in a skipped group (${s:-default}): lean-cc $lrc, gcc $grc (expected 2)"
+  else fail "intake: elifdef17.c ${s:-default} did not compile: $(head -3 "$out/s1.err")"; fi
+done
 for d in iso9899:2024 c9x iso9899:199x gnu9x; do
   if "$cc" -fsyntax-only -std=$d "$s1/accept/control.c" 2>"$out/s1.err"; then fail "intake: -std=$d must be refused"
   elif grep -q "unsupported dialect '-std=$d'" "$out/s1.err"; then pass "intake: -std=$d refused by name"

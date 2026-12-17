@@ -415,7 +415,9 @@ rows="$work/rows"
 # identifier, the line's last bracket, is one of tests/build-systems/lib.sh's
 # bug identifiers or one of the preprocessor's resource limits
 # (`cpp.expansion-limit`, `cpp.expansion-depth`, `cpp.include-depth`,
-# `cpp.if-depth`, and the parser's `parse.too-deeply-nested`, the elaborator's `init.too-deep`, and the
+# `cpp.if-depth`, the host gcc -E's include-depth error relayed as `cpp.error`
+# ("#include nested depth N exceeds maximum of N", the driver's
+# cpp := .external), and the parser's `parse.too-deeply-nested`, the elaborator's `init.too-deep`, and the
 # frontend's size limits `unsupported.init-size`, `unsupported.json-depth`,
 # `decl.array-too-large`, `decl.type-too-large`, the backend's
 # `bounds.size` (VerifiedCCSpec/Frontend/Bounds.lean) and the slice's
@@ -433,7 +435,7 @@ rows="$work/rows"
 # or reporting a failed preprocessor probe or host gcc query, matched at
 # the line's end so that a source path cannot match. (A Lean panic and
 # Lean's uncaught exception: below.)
-bug=': error: .*\[(cpp\.(failed|probe|target|compiler|dialect|external-unavailable|file-not-found|diagnostic-limit|output-limit|expansion-limit|expansion-depth|include-depth|if-depth)|parse\.too-deeply-nested|init\.too-deep|unsupported\.(init-size|json-depth)|decl\.(array-too-large|type-too-large)|bounds\.size|internal\.[a-z0-9.-]+)\]$|^lean-cc: .*(\(a bug in lean-cc: [^)]*\)|; this is a bug in lean-c-frontend|; this is a bug in lean-cc.s intake)$|^lean-cc: .*: the frontend.s preprocessor probe failed: .*\[[a-z0-9.-]+\]$|^lean-cc: the host gcc failed to answer .* \(exit status -?[0-9]+\)$|: error: a member at an offset of 2\^62 bytes or more is outside the slice \[slice\.member\]$'
+bug=': error: .*\[(cpp\.(failed|probe|target|compiler|dialect|external-unavailable|file-not-found|diagnostic-limit|output-limit|expansion-limit|expansion-depth|include-depth|if-depth)|parse\.too-deeply-nested|init\.too-deep|unsupported\.(init-size|json-depth)|decl\.(array-too-large|type-too-large)|bounds\.size|internal\.[a-z0-9.-]+)\]$|^lean-cc: .*(\(a bug in lean-cc: [^)]*\)|; this is a bug in lean-c-frontend|; this is a bug in lean-cc.s intake)$|^lean-cc: .*: the frontend.s preprocessor probe failed: .*\[[a-z0-9.-]+\]$|^lean-cc: the host gcc failed to answer .* \(exit status -?[0-9]+\)$|: error: a member at an offset of 2\^62 bytes or more is outside the slice \[slice\.member\]$|: error: #include nested depth [0-9]+ exceeds maximum of [0-9]+ .*\[cpp\.error\]$'
 # A rendered diagnostic (`file:line:col: severity: text [id]`, or a note,
 # `file:line:col: note: text`, which has no identifier), which a
 # `#line` directive can give a file name that begins `PANIC at ` or
@@ -499,8 +501,10 @@ while IFS= read -r f; do
     fi
     # A missing include: the built-in preprocessor's error
     # [cpp.include-not-found], or the host gcc -E's "No such file or
-    # directory" relayed as [cpp.error] (the driver's cpp := .external).
-    noinc=': error: (.*\[cpp\.include-not-found\]|.*: No such file or directory \[cpp\.error\])$'
+    # directory" relayed as [cpp.error] (the driver's cpp := .external),
+    # whose message starts with the file name; a source's own #error
+    # (message "#error ...") stays a rejection.
+    noinc=': error: (.*\[cpp\.include-not-found\]|[^#][^ ]*: No such file or directory \[cpp\.error\])$'
     if grep -Eq "$noinc" "$work/err"; then
       # A missing include is an error identified as such (the line's last
       # bracket), not a warning's text that mentions it; a failure even
