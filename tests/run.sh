@@ -2380,6 +2380,22 @@ if plt=$(mktemp -d); then
   for f in fired.sh tilde.sh fnarith.sh; do outside_cannot "$f"; done
   got=$("$root/scripts/pipefail-lint.sh" "$plt/wrapenv.sh" < /dev/null 2>&1 | sed -E 's|^[^:]*/([^/:]+:[0-9]+): .*|\1|' | tr '\n' ' ')
   [ "$got" = "wrapenv.sh:1 " ] && pass "#104: the lint reports env -S run by a wrapper" || fail "#104: the lint reports '$got' for wrapenv.sh"
+  # Codex round 33 on PR #206: substitutions in redirections of a piped
+  # compound (in arithmetic, a process substitution, after a group), an
+  # expanded command running a string, an env word with an expansion, a
+  # glob under a wrapper; done < <(...) of an unpiped loop and 2>> are in
+  # the subset.
+  printf 'seq 100000 | if true; then :; fi >$(( $(grep -q 1; echo 0) ))\n' > "$plt/firedar.sh"
+  printf 'seq 100000 | if true; then cat; fi < <(grep -q 1; printf x)\n' > "$plt/firedps.sh"
+  printf 'seq 100000 | { cat; } < <(grep -q 1; printf x)\n' > "$plt/grpps.sh"
+  printf 'tail==1; seq 100000 | env "X$tail" env -S \047grep -q 1\047\n' > "$plt/envtail.sh"
+  printf 'seq 100000 | timeout 2 /usr/bin/gr[e]p -q 1\n' > "$plt/wrapglob.sh"
+  for f in firedar.sh firedps.sh grpps.sh envtail.sh wrapglob.sh; do outside_cannot "$f"; done
+  printf 'runner=env; seq 100000 | "$runner" -S \047grep -q 1\047\n' > "$plt/runner.sh"
+  got=$("$root/scripts/pipefail-lint.sh" "$plt/runner.sh" < /dev/null 2>&1 | sed -E 's|^[^:]*/([^/:]+:[0-9]+): .*|\1|' | tr '\n' ' ')
+  [ "$got" = "runner.sh:1 " ] && pass "#104: the lint reports an expanded command running a grep string" || fail "#104: the lint reports '$got' for runner.sh"
+  printf 'while read -r l; do :; done < <(seq 3)\ntrue 2>>trace\n' > "$plt/unpps.sh"
+  "$root/scripts/pipefail-lint.sh" "$plt/unpps.sh" < /dev/null > /dev/null 2>&1 && pass "#104: done < <(...) of an unpiped loop and 2>> are in the subset" || fail "#104: unpps.sh refused"
   got=$("$root/scripts/pipefail-lint.sh" "$plt/grepopt.sh" "$plt/grepdash.sh" "$plt/grepdd.sh" "$plt/devdot2.sh" "$plt/cmdname.sh" "$plt/shc.sh" "$plt/cmdcmd.sh" "$plt/ltexp.sh" "$plt/grepe.sh" < /dev/null 2>&1 | sed -E 's|^[^:]*/([^/:]+:[0-9]+): .*|\1|' | tr '\n' ' ')
   [ "$got" = "grepopt.sh:1 grepdash.sh:1 grepdd.sh:1 devdot2.sh:1 cmdname.sh:1 shc.sh:1 cmdcmd.sh:1 ltexp.sh:1 " ] && pass "#104: the lint reports an operand or option word that may be an option, command command, and < from an expansion" \
     || fail "#104: the lint reports '$got' for grepopt.sh, grepdash.sh, grepdd.sh, devdot2.sh, cmdname.sh, shc.sh, cmdcmd.sh, ltexp.sh and grepe.sh"

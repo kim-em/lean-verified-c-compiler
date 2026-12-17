@@ -65,13 +65,14 @@
 # - \047...\047, "...", $\047...\047 without \c; backslash escapes and continued
 #   lines; comments; $NAME, ${...}, $(...), $((...)), <(...);
 # - here-documents written <<\047WORD\047 (WORD a name), here-strings (<<<);
-#   redirections >, >>, 2>, >&2, 2>&1 and < from a file; a grep
+#   redirections >, >>, 2>, 2>>, >&2, 2>&1 and < from a file; a grep
 #   operand or a redirection naming something under /dev or /proc is
 #   outside but /dev/null, /dev/stdout and /dev/stderr.
 # Not among them, so outside: until, |&, ;& and ;;&, for ((...)), time,
 # >(...), `...`, &>, 1> and 1>&2, NAME () and NAME ( ), a function body
-# other than { ...; }, a command substitution in a redirection after fi,
-# done, esac, } or ), the function keyword, and
+# other than { ...; }, a command or process substitution in a redirection
+# after the fi, done, esac, } or ) of a compound that reads a pipe, the
+# function keyword, and
 # anything else the scanner does not tag.
 #
 # THE WORD SHAPES (the coordinator on PR #206). In a command that reads
@@ -200,7 +201,7 @@ function push(t,   p) { p = d; d++; T[d] = t; PM[d] = 0; ARC[d] = 0; SH[d] = 0; 
 # finding inside it is reported, and exempted, from the pipeline start (#104).
 function pushcode(t, piped,   o) { o = owner(); if (piped && (PIPED[o] || t == "pst") && inpipedframe(o)) nested("a piped group, subshell or process substitution"); push(t); PF[d] = piped
   if (piped) PST[d] = (PIPED[o] && PS[o]) ? PS[o] : pstart(o) ? pstart(o) : (PS[o] ? PS[o] : (pstart(o) ? pstart(o) : (CL[o] ? CL[o] : FNR))) }
-function closeframe(   k) { k = d; endword(); endcmd(k); d--; GD[owner()] = 1 }
+function closeframe(   k) { k = d; endword(); endcmd(k); d--; GD[owner()] = 1; GDP[owner()] = inpiped(owner()) || inpipedframe(owner()) }
 function pop() { if (code(T[d])) closeframe(); else d-- }
 # A finding, with the pipeline each frame around it was in (FPS, and FPC
 # that of a piped compound it is in, which the separators inside the
@@ -392,7 +393,8 @@ function check(k, direct,    i, w, n, j, l, e, wrap, b, r, ve, qt) {
     if (i <= n && WD[k, i] == "-") i++
     # (By a literal =, not one in an expansion: ${x:=y}; Codex round 30.)
     while (i <= n && WD[k, i] ~ /^[^\001\005]*=/) i++
-    if (i <= n && WD[k, i] ~ /^[\001\005]/) { outside("a word after env that starts with an expansion"); return }
+    # (Anywhere in it: "X$tail" may be an assignment; Codex round 33.)
+    if (i <= n && WD[k, i] ~ /[\001\005]/) { outside("a word after env with an expansion in it"); return }
     # An unquoted expansion may vanish or split, so the option boundary is
     # not known (Codex round 25 on PR #206: env -i $empty -S ...).
     if (i <= n && WD[k, i] ~ /\005/) { outside("an unquoted expansion among env words"); return }
@@ -412,7 +414,9 @@ function check(k, direct,    i, w, n, j, l, e, wrap, b, r, ve, qt) {
   # anywhere in it, -1q: Codex round 31 on PR #206.)
   if (w ~ /[\001\005]/) for (j = i + 1; j <= n; j++) {
     if (!shapeok(k, j)) { outside("a word of a command named by an expansion that is not a literal word, a \047...\047 string or a \"...\" string with only $NAME or ${NAME} in it"); return }
-    if (WD[k, j] ~ /[\001\005]/ || (WD[k, j] ~ /^-[^-]/ && index(WD[k, j], "q")) || longopt(WD[k, j]) ~ /^--(quiet|silent)$/) { finding(l, e, "unsupported (a command named by an expansion, with a word that is not literal or may be -q)", direct); return } }
+    # (Nor one with grep in it, a string env -S or bash -c may run; Codex
+    # round 33.)
+    if (WD[k, j] ~ /[\001\005]/ || WD[k, j] ~ /grep/ || (WD[k, j] ~ /^-[^-]/ && index(WD[k, j], "q")) || longopt(WD[k, j]) ~ /^--(quiet|silent)$/) { finding(l, e, "unsupported (a command named by an expansion, with a word that is not literal, may be -q or names grep)", direct); return } }
   if (isgrep(w)) {
     qt = greparg(k, i + 1)
     if (qt && (direct || (!SIN[k] && !FILEOP)))
@@ -427,6 +431,8 @@ function check(k, direct,    i, w, n, j, l, e, wrap, b, r, ve, qt) {
   b = base(w)
   wrap = b ~ /^(timeout|nice|stdbuf|nohup|sudo|setsid|ionice|taskset|flock|chronic|unbuffer|time|exec|builtin)$/
   for (j = i + 1; j <= n; j++) {
+    # (In the word shapes: a glob, /usr/bin/gr[e]p; Codex round 33.)
+    if (wrap && !shapeok(k, j)) { outside("a word of a wrapped command that is not a literal word, a \047...\047 string or a \"...\" string with only $NAME or ${NAME} in it"); return }
     if (wrap && isgrep(WD[k, j])) { finding(l, e, "unsupported (grep run by " w ")", direct); return }
     # (Nor a command run by a wrapper that may run grep from a string or
     # an expansion, env -S \047grep -q\047: Codex round 32 on PR #206.)
@@ -449,10 +455,14 @@ function endcmd(k,   i) {
 # A command substitution in a redirection of a compound command (fi >
 # "$(...)") runs with the standard input of the compound, which the scan has
 # left by then (Codex round 32 on PR #206): outside the subset.
-function csubred(   k) { k = owner(); if (GD[k] && RED[k] != "") outside("a command substitution in a redirection of a compound command") }
+# (Also in arithmetic, and a process substitution: Codex round 33.)
+# Only after a compound that reads a pipe (done < <(...) of an unpiped
+# loop is in the subset).
+function csubred(   k) { k = owner(); if (GD[k] && GDP[k] && RED[k] != "") outside("a substitution in a redirection of a compound command that reads a pipe") }
 function closekw(k) {
-  GD[k] = 1
+  GD[k] = 1; GDP[k] = 0
   if (KPL[k] && KW[k] <= KPL[k]) {
+    GDP[k] = 1
     # The incoming pipeline goes on after the compound (Codex round 7).
     PLN[k] = KPN[k]
     if (KSD[k]) { KPL[k] = KSL[k, KSD[k]]; KPS[k] = KSS[k, KSD[k]]; KPN[k] = KSN[k, KSD[k]]; KSD[k]-- } else KPL[k] = 0
@@ -543,7 +553,7 @@ function endword(   k, w, r, q, st, fv, lv, ug, wa) {
     if (w == "!") use("! (negation)")
     if (w ~ /^(then|do|else|elif|in|!)$/) { CL[k] = 0; return }
     if (w == "{") { use("{ ...; } (a group)"); if (!CL[k]) CL[k] = FNR; pushcode("brace", inpiped(k)); return }
-    if (w == "}" && T[k] == "brace") { endcmd(k); d--; GD[owner()] = 1; return }
+    if (w == "}" && T[k] == "brace") { endcmd(k); d--; GD[owner()] = 1; GDP[owner()] = inpiped(owner()) || inpipedframe(owner()); return }
   }
   TK[k] = 0
   if (NW[k] == 0 && !CL[k]) CL[k] = FNR
@@ -711,7 +721,7 @@ function scanline(line,    n, i, c, t, k, two, three, join, x, v, m, fd, toin, h
     if (t == "arith") {
       # Substitutions and quotes inside arithmetic (#104).
       if (three == "$((") { push("arith"); AP[d] = 2; ARC[d] = 1; i += 3; continue }
-      if (two == "$(") { pushcode("cmd", inpiped(owner())); i += 2; continue }
+      if (two == "$(") { use("$(...)"); csubred(); pushcode("cmd", inpiped(owner())); i += 2; continue }
       if (two == "${") { push("param"); i += 2; continue }
       if (c == "`") { use("`...`"); pushcode("bt", inpiped(owner())); i++; continue }
       if (c == "\047") { push("sq"); i++; continue }
@@ -842,7 +852,7 @@ function scanline(line,    n, i, c, t, k, two, three, join, x, v, m, fd, toin, h
       # be a pipe (Codex round 10 on PR #206): outside the subset there.
       # (In a command that reads the pipe itself too: Codex round 11.)
       if (two == "<(" && (inpiped(k) || inpipedframe(k))) nested("a process substitution")
-      if (two == "<(" || two == ">(") { use(two "...)"); addc("\001\006"); pushcode("pst", c == ">"); OSUB[d] = (c == ">"); if (c == ">") PST[d] = FNR; i += 2; continue }
+      if (two == "<(" || two == ">(") { use(two "...)"); csubred(); addc("\001\006"); pushcode("pst", c == ">"); OSUB[d] = (c == ">"); if (c == ">") PST[d] = FNR; i += 2; continue }
       # A descriptor prefix (2>, 3<, {fd}<) is no word of the command, and
       # input to another descriptor than 0 leaves stdin on the pipe (#104).
       fd = ""
@@ -907,7 +917,9 @@ function scanline(line,    n, i, c, t, k, two, three, join, x, v, m, fd, toin, h
       # (>| is outside it: Codex round 26 on PR #206.)
       if (two == ">|" || substr(line, i, 3) == ">>|") outside("a >| redirection")
       use(two == ">>" ? "a >> redirection" : (two == ">&" || two == "<&") ? "a " two " redirection" : "a " c " redirection")
-      if (fd != "") use("a " fd c " redirection")
+      # (2>> as one form, which the subset lists: Codex round 33.)
+      if (fd != "" && two == ">>") use("a " fd ">> redirection")
+      else if (fd != "") use("a " fd c " redirection")
       RED[k] = "skip"; i++
       while (i <= n && index(">&|", substr(line, i, 1))) i++
       continue
@@ -972,7 +984,7 @@ function endfile(   i, l, ex) {
 }
 BEGIN {
   SURVEY = ENVIRON["PIPEFAIL_LINT_SURVEY"] != ""
-  nal = split("! (negation)\n$((...))\n$(...)\n$NAME\n${...}\n& (a background command)\n&&\n( ... ) (a subshell)\n;\n;;\n<(...)\n<<< (a here-string)\nNAME() (a function)\n[[ ... ]]\na \"...\" string\na $\047...\047 string\na \047...\047 string\na ((...)) command\na 2> redirection\na < redirection\na > redirection\na >& redirection\na >> redirection\na backslash escape\na comment\na continued line\na here-document\na pipe |\nan array assignment\ncase\nfor\nif\nwhile\n{ ...; } (a group)\n||", ALW, "\n"); for (oi = 1; oi <= nal; oi++) if (ALW[oi] != "") ALLOW[ALW[oi]] = 1
+  nal = split("! (negation)\n$((...))\n$(...)\n$NAME\n${...}\n& (a background command)\n&&\n( ... ) (a subshell)\n;\n;;\n<(...)\n<<< (a here-string)\nNAME() (a function)\n[[ ... ]]\na \"...\" string\na $\047...\047 string\na \047...\047 string\na ((...)) command\na 2> redirection\na 2>> redirection\na < redirection\na > redirection\na >& redirection\na >> redirection\na backslash escape\na comment\na continued line\na here-document\na pipe |\nan array assignment\ncase\nfor\nif\nwhile\n{ ...; } (a group)\n||", ALW, "\n"); for (oi = 1; oi <= nal; oi++) if (ALW[oi] != "") ALLOW[ALW[oi]] = 1
   RESERVED = "^(if|then|else|elif|fi|case|esac|for|select|while|until|do|done|in|function|time|coproc|[{}!]|\\[\\[|\\]\\])$"
   for (oi = 1; oi < 256; oi++) ORD[sprintf("%c", oi)] = oi
   # GNU grep 3 long options, for abbreviations (#104).
