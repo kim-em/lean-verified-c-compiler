@@ -5,7 +5,9 @@
 if, else, while, do, for, break, continue, switch, case, default, goto, return,
 static and extern; there are no string,
 character or floating literals, no integer suffixes, no preprocessing
-directives (nor digraphs), no casts or array compound literals, no `...`, no `.` or `->`, and (unless allowed) no
+directives (nor digraphs), no casts or array compound literals (but a
+GNU whole initialiser `int a[2] = (int[2]){1, 2};` of the declarator's
+own type), no `...`, no `.` or `->`, and (unless allowed) no
 function-pointer declarators `( * name ) (`.
 
 This is only an approximation: the authority on slice membership is the
@@ -441,12 +443,34 @@ def decl_comma(toks, d, starts, block):
     return k is not None and k + 1 < d and toks[k + 1][2] in DECL_KEYWORDS | {"extern"}
 
 
+def decl_specs(toks, d, starts, block):
+    """The declaration specifiers before a declarator whose name follows
+    token `d`: the run of keywords ending at `d`, or, when `d` is a `,`
+    between declarators (`int a = 0, b = (int){1};`), the run that starts
+    the declaration. None when `d` ends no declaration specifiers."""
+    if toks[d][2] == ",":
+        if not decl_comma(toks, d, starts, block):
+            return None
+        k = starts[d] + 1
+        e = k
+        while e < d and toks[e][2] in DECL_KEYWORDS | {"extern"}:
+            e += 1
+        return [t[2] for t in toks[k:e]]
+    if toks[d][2] not in DECL_KEYWORDS:
+        return None
+    k = d
+    while k >= 0 and toks[k][2] in DECL_KEYWORDS | {"extern"}:
+        k -= 1
+    return [t[2] for t in toks[k + 1:d + 1]]
+
+
 def same_bound(toks, lb, rb, suffix, brace):
     """Whether the compound literal's array suffix (`suffix`, its braces
     at `brace`) gives the type of the declarator's bound `toks[lb:rb + 1]`:
-    equal values (`[02]` and `[2]`), or none in the declarator, or none in
-    the literal and as many elements in its list as the declarator's
-    bound (`int a[2] = (int[]){3, 4};`), without designators."""
+    equal values (`[02]` and `[2]`), or none in the literal and as many
+    elements in its list as the declarator's bound (`int a[2] =
+    (int[]){3, 4};`), without designators. A declarator without a bound
+    is refused."""
     vals = [t[2] for t in suffix]
     if not (len(vals) in (2, 3) and vals[0] == "[" and vals[-1] == "]"):
         return False
@@ -454,7 +478,9 @@ def same_bound(toks, lb, rb, suffix, brace):
     if len(vals) == 3 and lit is None:
         return False
     if lb == rb - 1:
-        return True
+        # The declarator's bound stays unknown: the pinned frontend does not
+        # complete it from the compound literal (decl.incomplete-object).
+        return False
     dec = int_value(toks[lb + 1][2])
     if lit is not None:
         return lit == dec
@@ -525,6 +551,9 @@ def skip_unary(toks, k):
         k += 1
     if k < len(toks) and toks[k][2] == "(":
         k = skip_group(toks, k)
+        if k < len(toks) and toks[k][2] == "{":
+            # A compound literal `(int){n}`.
+            k = skip_group(toks, k)
     else:
         k += 1
     while k < len(toks) and toks[k][2] in ("[", "(", "++", "--"):
@@ -551,7 +580,10 @@ def vla_bound(toks, i):
         n += {"[": 1, "]": -1}.get(v, 0)
         if n == 0:
             return False
-        if is_name(toks[k]):
+        # A name, or an operator no integer constant expression has
+        # (6.6p3: comma, assignment, increment, decrement), outside sizeof.
+        if is_name(toks[k]) or v in (",", "++", "--") \
+                or v.endswith("=") and v not in ("==", "!=", "<=", ">="):
             return True
         k += 1
     return False
@@ -776,7 +808,7 @@ def check(text, allow=()):
                         lb = rb - 1 if toks[rb - 1][2] == "[" else rb - 2
                         decl = toks[rb][2] == "]" and lb >= 2 and toks[lb][2] == "[" \
                             and (lb == rb - 1 or toks[rb - 1][1] == "num") \
-                            and is_name(toks[lb - 1]) and toks[lb - 2][2] in DECL_KEYWORDS
+                            and is_name(toks[lb - 1]) and decl_specs(toks, lb - 2, starts, block) is not None
                         # And the types must agree (GNU C asks compatible
                         # array types; `char a[2] = (unsigned char[2]){1, 2};`
                         # is init.array): the same type keywords and
@@ -784,10 +816,7 @@ def check(text, allow=()):
                         # `const char` array), and the same bound or none in
                         # the declarator.
                         if decl:
-                            sp = lb - 2
-                            while sp >= 0 and toks[sp][2] in DECL_KEYWORDS | {"extern"}:
-                                sp -= 1
-                            specs = [t[2] for t in toks[sp + 1:lb - 1]]
+                            specs = decl_specs(toks, lb - 2, starts, block)
                             kinds = sorted(v for v in specs if v not in ("static", "extern"))
                             suffix = toks[i + 1 + len(base):j]
                             # A block-scope static or extern array is refused
@@ -797,9 +826,10 @@ def check(text, allow=()):
                                 and same_bound(toks, lb, rb, suffix, j + 1)
                         if not (whole and decl):
                             errs.append((ln, "compound literal or cast to an array type"))
-                    elif clit and ints and not (whole and is_name(toks[i - 2]) and toks[i - 3][2] in DECL_KEYWORDS):
-                        # A scalar one outside a first declarator's
-                        # initialiser: `1 + (int){1}`, `x = (int){1};`.
+                    elif clit and ints and not (whole and is_name(toks[i - 2])
+                                                and decl_specs(toks, i - 3, starts, block) is not None):
+                        # A scalar one outside a declarator's initialiser:
+                        # `1 + (int){1}`, `x = (int){1};`.
                         errs.append((ln, "compound literal"))
                     # The one pointer cast in the slice the generator writes:
                     # to `const int *`, a qualification conversion of an

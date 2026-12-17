@@ -750,6 +750,16 @@ def run(d):
           ("int f(int *p) { int a[sizeof *p]; return sizeof a; }\n", ("ints",)),
           ("int f(int *b, int i) { int a[sizeof b[i]]; return sizeof a; }\n", ("ints",)),
           ("int f(void) { return sizeof (int[]){1, 2}; }\n", ("ints",)))))
+    t("lexical slice check: unknown bounds from compound literals, non-constant bounds without names, sizeof of compound literals, later-declarator compound initialisers (round 23)",
+      all(bool(check_slice.check(x, a)) for x, a in (
+          ("char a[] = (char[2]){1, 2};\n", ("strinit",)),
+          ("int f(void) { char s[] = \"x\", a[(1, 2)]; return 0; }\n", ("strinit",)),
+          ("int f(int x) { int a[2]; x = 0, a[0] = (int){1}; return x; }\n", ("ints",))))
+      and not any(check_slice.check(x, a) for x, a in (
+          ("int f(int n) { int a[sizeof (int){n}]; return sizeof a; }\n", ("ints",)),
+          ("int a = 0, b = (int){1};\n", ("ints",)),
+          ("char c, a[2] = (char[2]){1, 2};\n", ("strinit",)),
+          ("int a[2 == 2];\n", ()))))
     t("lexical slice check: --allow strinit still refuses character literals",
       bool(check_slice.check("int f(void) { return 'a'; }\n", ("strinit",))))
     t("difftest: +strinit allows string literals in the lexical check",

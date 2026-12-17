@@ -151,6 +151,10 @@ int main(void) {
   int lw[2] = L"\xffffffff";
   unsigned int lU[3] = U"\xff000001\x80000000";
   if (gL[0] != -1 || lw[0] != -1 || lw[1] != 0 || lU[0] != 0xff000001u || lU[1] != 0x80000000u || lU[2] != 0) return 34;
+  /* An ordinary token takes the prefix of an adjacent u token (6.4.5p5):
+     four UTF-16 units, an exact fit, no null between or after them. */
+  unsigned short cs[4] = "A" u"\U0001F600" "B";
+  if (cs[0] != 0x41 || cs[1] != 0xD83D || cs[2] != 0xDE00 || cs[3] != 0x42) return 35;
   union ustr lus = { .s = "xyz" };
   if (gus.s[0] != 'a' || gus.s[1] != 'b' || gus.s[2] != 0 || gus.s[5] != 0) return 31;
   if (lus.s[0] != 'x' || lus.s[2] != 'z' || lus.s[3] != 0 || lus.s[4] != 0 || lus.s[5] != 0) return 31;
