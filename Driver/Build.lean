@@ -980,9 +980,22 @@ def refuseLdBinding (ldArgs : List Arg) (why : String) : IO Unit := do
   -- `-fuse-ld=`, `-flto` or `-fno-lto` of the driver, which it consumes;
   -- Codex round 21 on PR #155.)
   for a in ldArgs do
-    let ws := match a with | .opt _ v (_ :: ws) => v.toList ++ ws | _ => []
+    -- Whole words only: collect2 leaves a joined `--opt=-flto.map` (Codex
+    -- round 22 on PR #155).
+    let ws := match a with | .opt _ _ (_ :: ws) => ws | _ => []
     if let some w := ws.find? collect2Drops then
       die s!"lean-cc: {why}, and gcc's collect2 removes the linker word '{w}', so the words after it would reach ld otherwise than lean-cc reads them; not supported"
+
+/-- Refuse ld's words `ldArgs` (`why` says which build) when ld reads
+another file than the one named: relative to its sysroot (`=`,
+`$SYSROOT`; Codex round 14 on PR #155), or remapped (`--remap-inputs`,
+`--remap-inputs-file`). -/
+def refuseLdIndirection (ldArgs : List Arg) (made : List String) (why : String) : IO Unit := do
+  for f in ldPlanReads ldArgs made do
+    if f.startsWith "=" || f.startsWith "$SYSROOT" then
+      die s!"lean-cc: {why}, and ld reads '{f}' relative to its sysroot, which lean-cc does not follow; not supported (name the file by its path)"
+  if ldArgs.any (fun a => ["-remap-inputs", "--remap-inputs", "-remap-inputs-file", "--remap-inputs-file"].contains (a.name?.getD "")) then
+    die s!"lean-cc: {why}, and with ld's inputs remapped (--remap-inputs, --remap-inputs-file) which files ld reads is not followed; not supported"
 
 /-- The linker scripts the user gives ld in its words `ldArgs` (but the
 objects the build makes, `made`): the operands of `ldScriptNames`
@@ -1033,21 +1046,13 @@ def refuseLinkSearch (o : Options) (p : Plan) (plan : Option (Except String (Lis
   refuseLdBinding ldArgs "this build replaces an existing file"
   -- The objects the build itself makes are no input of the user's to scan.
   let made := madeObjects p
-  -- A file named relative to the sysroot is another file than the one
-  -- named (Codex round 14 on PR #155).
-  for f in ldPlanReads ldArgs made do
-    if f.startsWith "=" || f.startsWith "$SYSROOT" then
-      die s!"lean-cc: this build replaces an existing file, and ld reads '{f}' relative to its sysroot, which lean-cc does not follow; not supported (name the file by its path)"
+  refuseLdIndirection ldArgs made "this build replaces an existing file"
   let opsOf (names : List String) : List String :=
     ldArgs.filterMap fun | .opt s (some v) _ => if names.contains s.name then some v else none | _ => none
   unless (opsOf ldMriNames).isEmpty do
     die "lean-cc: this build replaces an existing file, and the files an MRI linker script (-c, --mri-script) makes ld read are not followed; not supported"
   if ldArgs.any (fun a => a.name? == some "-b" || a.name? == some "--format") then
     die "lean-cc: this build replaces an existing file, and with an input format chosen (-b, --format) which inputs ld reads as linker scripts is not followed; not supported"
-  -- An input remapped (`--remap-inputs`, `--remap-inputs-file`) is another
-  -- file than the one named, which the check would not see.
-  if ldArgs.any (fun a => ["-remap-inputs", "--remap-inputs", "-remap-inputs-file", "--remap-inputs-file"].contains (a.name?.getD "")) then
-    die "lean-cc: this build replaces an existing file, and with ld's inputs remapped (--remap-inputs, --remap-inputs-file) which files ld reads is not followed; not supported"
   -- Every linker script the user gives ld is refused (the coordinator's
   -- ruling (b) on PR #155): its grammar names files in more ways than
   -- lean-cc follows (INCLUDE, INSERT with the default script, OUTPUT, a
@@ -1302,6 +1307,7 @@ def checkWritesNotInputs (o : Options) (p : Plan) (extra : List String := [])
       if let some (.ok as) ← linkPlan o p cache then
         -- Bound as ld binds them first (Codex round 21 on PR #155).
         refuseLdBinding as "this link has no -o"
+        refuseLdIndirection as (madeObjects p) "this link has no -o"
         if let some f := (← linkScripts as (madeObjects p)).head? then
           die s!"lean-cc: this link has no -o, and ld reads the linker script '{f}', which may name the output (OUTPUT) where lean-cc does not look; not supported (give -o)"
     return

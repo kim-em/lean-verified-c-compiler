@@ -744,10 +744,13 @@ refused_with() {
 # rebuild every user-supplied linker script is refused).
 rebuild_refused() {
   local desc=$1 pat=$2; shift 2
-  if ! (cd "$work" && "$cc" "$@" >/dev/null 2>"$out/r6.err" </dev/null); then fail "$desc: the first build failed: $(head -1 "$out/r6.err")"
-  elif (cd "$work" && "$cc" "$@" >/dev/null 2>"$out/r6.err" </dev/null); then fail "$desc: the rebuild was accepted"
+  if ! (cd "$work" && "$cc" "$@" >/dev/null 2>"$out/r6.err" </dev/null); then fail "$desc: the first build failed: $(head -1 "$out/r6.err")"; return; fi
+  # The refused rebuild changes nothing (Codex round 22 on PR #155).
+  rm -rf "$out/r6.snap"; cp -a "$work" "$out/r6.snap"
+  if (cd "$work" && "$cc" "$@" >/dev/null 2>"$out/r6.err" </dev/null); then fail "$desc: the rebuild was accepted"
   elif ! grep -q -- "$pat" "$out/r6.err"; then fail "$desc: $(head -1 "$out/r6.err")"
-  else pass "$desc: built, then refused on the rebuild"; fi
+  elif ! diff -r "$out/r6.snap" "$work" >/dev/null; then fail "$desc: refused, but files changed: $(diff -rq "$out/r6.snap" "$work" | head -1)"
+  else pass "$desc: built, then refused on the rebuild, nothing changed"; fi
 }
 # -ffreestanding changes __STDC_HOSTED__, which the frontend predefines as
 # 1, so C is not checked under it; -fhosted undoes it; -E keeps it.
@@ -886,6 +889,17 @@ rm -f "$tmpl/name.mri"
 printf 'OUTPUT(f.s)\n' > "$tmpl/layout.ld"
 refused_with "-Wl,-entr,-e,-Tlayout.ld, no -o" "this link has no -o, and ld reads '-entr' as an abbreviation" -nostdlib -r f.s -Wl,-entr,-e,-Tlayout.ld
 rm -f "$tmpl/layout.ld"
+# A joined operand that starts like a collect2 word reaches ld whole: a
+# rebuild with it is no refusal (Codex round 22 on PR #155).
+rm -rf "$work"; cp -a "$tmpl" "$work"; printf '{ global: f; local: *; };\n' > "$work/-flto.map"
+(cd "$work" && "$cc" -nostdlib f.s -Wl,-e,f -Wl,--version-script=-flto.map -o jv && "$cc" -nostdlib f.s -Wl,-e,f -Wl,--version-script=-flto.map -o jv) \
+  && pass "a rebuild with --version-script=-flto.map" || fail "a rebuild with --version-script=-flto.map"
+# Without -o, a remapped input and a sysroot-relative one are refused, a
+# first build too (Codex round 22 on PR #155).
+printf 'OUTPUT(f.s)\n' > "$tmpl/r.ld"; : > "$tmpl/x.o"
+refused_with "-r with --remap-inputs, no -o" "this link has no -o, and with ld's inputs remapped" -nostdlib -r f.s -Wl,--remap-inputs=x.o=r.ld x.o
+refused_with "-r with a sysroot-relative input, no -o" "this link has no -o, and ld reads '=/r.ld' relative to its sysroot" -nostdlib -r f.s -Wl,=/r.ld
+rm -f "$tmpl/r.ld" "$tmpl/x.o"
 # gcc passes collect2 the driver's own -fuse-ld=bfd, which it consumes:
 # an ordinary rebuild with it is no refusal (Codex round 21 on PR #155).
 rm -rf "$work"; cp -a "$tmpl" "$work"

@@ -138,9 +138,12 @@ which runs first, reads the inputs as ld does, and so waits on a FIFO
 as ld would). A script's grammar names files in more ways than
 lean-cc follows (`INCLUDE`, `INPUT`, `GROUP`, `SEARCH_DIR`, `INSERT`
 with the default script, `OUTPUT`, a file name as an input-section
-selector). A first build with `-o`, which replaces nothing, links with
-them as gcc does; a link without `-o` and with such a script is refused,
-a first build too, as the script's `OUTPUT` may name the output. A
+selector). This guard lets a first build with `-o`, which replaces
+nothing, link with them as gcc does (the restrictions of *Checking
+separate links* and the linked-image check still apply); a link without `-o` and with such a script is refused,
+a first build too, as the script's `OUTPUT` may name the output, and
+so is such a link whose ld words bind otherwise than lean-cc reads them,
+or that remaps its inputs or names one relative to the sysroot. A
 rebuild (a build that replaces an existing file) is also refused if ld would search its
 directories (the `-L` ones, gcc's) for another file it reads that is
 not readable as named (a relative name in the current directory, where
