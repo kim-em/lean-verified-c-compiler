@@ -134,19 +134,27 @@ theorem params_not_bool {P : Program} {d : FunctionDecl} {body : FunctionBody}
   simp only [Typed.func, Bool.and_eq_true, List.all_eq_true, Bool.not_eq_true'] at ht
   exact ht.1.1.1.1.1.1.1.1.1.1
 
+theorem hft_proto {f : FunType} (h : Typed.funTypeOk f = true) : f.prototyped = true := by
+  simp only [Typed.funTypeOk, Bool.and_eq_true] at h; exact h.1.1.2
+
 /-- **Whenever C can make the call, so can `Lc`.** -/
 theorem lc_of_c (hS : Setting ps us) {a : C.Act} {a' : Lc.Act} {K stk' m₁ m' dst f sig args
     cargs fty vp vs fps Y} (hm₁ : MemEq m₁ m')
     (hcv : Cfg.calleeVal instrSem (a'.ctx us) a'.temps f = some vp)
     (hev : Cfg.evalList instrSem (a'.ctx us) a'.temps args = some vs)
     (habi : Pw (AbiTyR Target.x86_64_linux) (cargs.toList.map (·.ty.ty)) (args.map (·.1)))
-    (hfits : Pw ArgFits (args.map (·.1)) vs) (hsig : sigOf? Target.x86_64_linux fty = some sig)
-    (hal : Typed.argList Y cargs.toList fty.params = true) (hft : Typed.funTypeOk fty = true)
+    (hfits : Pw ArgFits (args.map (·.1)) vs) (hsig : sigOf? Target.x86_64_linux (Frontend.Slice.callType fty cargs) = some sig)
+    (hal : Typed.argList Y cargs.toList (Frontend.Slice.callType fty cargs).params = true)
+    (hft : Typed.funTypeOk (Frontend.Slice.callType fty cargs) = true)
     (h : CInt (srcL ps) a m₁ cargs fty vp vs fps ∨ CExt (srcL ps) E log a m₁ cargs fty vp vs fps) :
     ∃ l s, Lc.CallStep us E log a' K stk' m' (.call dst f sig args) l s := by
   rcases h with ⟨p, b, blk, u, sym, d, body, a'', m'', bs, rfl, -, hn, hb, hal', hk, hdef, hcomp, hargs, hpass,
     hbind⟩ | ⟨p, b, blk, sym, hu, t, knr, m₂, abis, m₃, rfl, -, hn, hb, hal', hk, hext, hpre, hta, hlen, hx⟩
   · obtain ⟨P, fn, hP, hfi, hf, hok, htf⟩ := def_facts hS hdef
+    -- A call into a definition of the units is through a type that is not
+    -- variadic (the definition is not), so it passes its arguments as it.
+    have hnv := Proof.Common.compatTy_fun_not_variadic hcomp hok.variadic (by simpa using hft_proto hft)
+    rw [Frontend.Slice.callType_of_not_variadic hnv] at hsig hal hft
     rw [hok.variadic] at hargs
     have hpi := incoming_slice hS hdef
     have hsg := call_sig htf hf hpi hal hft hsig hcomp hargs (by
@@ -163,8 +171,7 @@ theorem lc_of_c (hS : Setting ps us) {a : C.Act} {a' : Lc.Act} {K stk' m₁ m' d
     rw [hm₁] at hta'
     -- Lane E6's check of the call's signature against the units'
     -- declarations, from C's check against the environment's definition.
-    have hproto : fty.prototyped = true := by
-      simp only [Typed.funTypeOk, Bool.and_eq_true] at hft; exact hft.1.1.2
+    have hproto : fty.prototyped = true := by simpa using hft_proto hft
     have hes := Proof.Common.extSigOK_of_extCallOK Target.x86_64_linux hext hproto hsig (us.map (·.decls))
       (decls_proto hS.lower sym)
     exact ⟨_, _, .external hcv hev ⟨p, blk, rfl, by rw [← hm₁]; exact hn, by rw [← hm₁.blocks]; exact hb, hal', hk⟩
@@ -202,7 +209,7 @@ theorem call_reach (hS : Setting ps us) {i dst f sig args K a' stk' m' e c k a s
   case neg =>
     exact .inl ⟨(.wrong, log), hst.trans (Star.single (l := none) ⟨C.Step.callUB hpe'
       (Progress.not_fltCallOut (Progress.argList_notFlt hal)
-        (Progress.funType_notFlt hft))
+        (by have := Progress.funType_notFlt hft; rwa [Frontend.Slice.callType_ret] at this))
       (Progress.not_vaCallOut fun hd => by obtain ⟨_, _, _, _, _, hok, _⟩ := def_facts hS hd; exact hok.variadic)
       (Or.inl ⟨Progress.aggsLaidOut_args (Progress.argList_notComp hal),
           Progress.extVarAggs_args (Progress.argList_notComp hal),
@@ -252,9 +259,9 @@ theorem call_reach (hS : Setting ps us) {i dst f sig args K a' stk' m' e c k a s
       have hta' := (toAbiList_lc (tb := (srcL ps).comps a.unit) habi hta).ext m₁.extDefs
       rw [← hm₁.eq_withExt] at hta'
       have hstC := C.Step.call hnc (C.CallStep.external (L := srcL ps) (E := E) (log := log) (c := c) (k := k) (stk := stk) hpe' hvals hncf hn hbk hal' hk hext
-        (CStep.noAbiTy_false (Progress.funType_notFlt hft)) (Progress.varAggs_args (Progress.argList_notComp hal)) hpre hta'
+        (CStep.noAbiTy_false (by have := Progress.funType_notFlt hft; rwa [Frontend.Slice.callType_ret] at this)) (Progress.varAggs_args (Progress.argList_notComp hal)) hpre hta'
         hlen (hx.ext m₁.extDefs))
-      exact .inr ⟨i, (_, log ++ [.extCall _ _]), .inl (plus_of_star_step hst ⟨hstC, rfl⟩), .inl <| .wait (.cons (.pending hsusp' (retTyR_of_sig hft hsig)) hstk) (fun _ => ⟨hdst, hdc⟩)
+      exact .inr ⟨i, (_, log ++ [.extCall _ _]), .inl (plus_of_star_step hst ⟨hstC, rfl⟩), .inl <| .wait (.cons (.pending hsusp' (by have := retTyR_of_sig hft hsig; rwa [Frontend.Slice.callType_ret] at this)) hstk) (fun _ => ⟨hdst, hdc⟩)
         ((memEq_withExt _ _).bindExt _ _ _ _)⟩
 
 /-- **`StmtFacts`, from the steps at statements**: the calls are

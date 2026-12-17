@@ -107,6 +107,71 @@ theorem sigOf?_compatIn (T : Target) {R E : Nat → Nat → Bool} {f g : FunType
     have hs := styOf?_compatIn T hr
     cases r <;> cases r' <;> simp_all [C.tyCompatIn]
 
+/-- Compatible prototyped function types are both variadic or neither
+(C17 6.7.6.3p15). -/
+theorem funCompatIn_variadic {R E : Nat → Nat → Bool} {f g : FunType} (h : C.funCompatIn R E f g = true)
+    (hf : f.prototyped = true) (hg : g.prototyped = true) : f.variadic = g.variadic := by
+  obtain ⟨r, ps, v, p⟩ := f
+  obtain ⟨r', ps', v', p'⟩ := g
+  simp only [FunType.prototyped] at hf hg
+  subst hf hg
+  simp only [C.funCompatIn, Bool.and_eq_true, ite_true, Bool.true_and, beq_iff_eq] at h
+  exact h.2.1
+
+/-- Compatible function types across units: both variadic or neither. -/
+theorem compatTy_fun_variadic {L : C.Linked} {u₁ u₂ : Nat} {f g : FunType}
+    (h : L.CompatTy u₁ u₂ (.function f) (.function g)) (hf : f.prototyped = true) (hg : g.prototyped = true) :
+    f.variadic = g.variadic := by
+  obtain ⟨R, -, -, h⟩ := h
+  simp only [C.tyCompatIn] at h
+  exact funCompatIn_variadic h hf hg
+
+/-- A prototyped function type compatible with one that is not variadic
+is not variadic (C17 6.7.6.3p15). -/
+theorem compatTy_fun_not_variadic {L : C.Linked} {u₁ u₂ : Nat} {f g : FunType}
+    (h : L.CompatTy u₁ u₂ (.function f) (.function g)) (hf : f.variadic = false) (hg : g.prototyped = true) :
+    g.variadic = false := by
+  obtain ⟨R, -, -, h⟩ := h
+  simp only [C.tyCompatIn] at h
+  obtain ⟨r, ps, v, p⟩ := f
+  obtain ⟨r', ps', v', p'⟩ := g
+  simp only [FunType.prototyped, FunType.variadic] at hf hg ⊢
+  subst hf hg
+  cases p <;> simp_all [C.funCompatIn]
+
+/-- **The signature of a call starts with its type's** (`Slice.callType`):
+the call's signature has the parameters of `sigOf? T fty` first (for a
+variadic `fty`, the trailing arguments after them), and its result. -/
+theorem sigOf?_callType {T : Target} {fty : FunType} {args : Array Expr} {sig : Sig}
+    (h : sigOf? T (Frontend.Slice.callType fty args) = some sig) :
+    ∃ s, sigOf? T fty = some s ∧ s.params <+: sig.params ∧ s.ret = sig.ret := by
+  cases hv : fty.variadic
+  · rw [Frontend.Slice.callType_of_not_variadic hv] at h
+    exact ⟨sig, h, List.prefix_refl _, rfl⟩
+  · obtain ⟨r, ps, v, p⟩ := fty
+    simp only [FunType.variadic] at hv
+    subst hv
+    simp only [Frontend.Slice.callType, FunType.variadic, ite_true, FunType.params, FunType.ret] at h
+    simp only [sigOf?, FunType.params, FunType.ret, List.mapM_append] at h ⊢
+    generalize ((args.toList.drop ps.length).map (·.ty)).mapM (fun q => styOf? T q.ty) = e at h
+    cases h1 : ps.mapM (fun q => styOf? T q.ty) with
+    | none => simp [h1] at h
+    | some xs =>
+      cases e with
+      | none => simp [h1] at h
+      | some ys =>
+        simp only [h1, Option.bind_eq_bind, Option.bind_some, Option.pure_def] at h ⊢
+        split at h
+        · simp only [Option.some.injEq] at h
+          subst h
+          exact ⟨_, rfl, List.prefix_append _ _, rfl⟩
+        · cases h3 : styOf? T r.ty with
+          | none => simp [h3] at h
+          | some y =>
+            simp only [h3, Option.bind_some, Option.some.injEq] at h ⊢
+            subst h
+            exact ⟨_, rfl, List.prefix_append _ _, rfl⟩
+
 /-- **C's check of an external call gives `Lc`'s** (`Lc.ExtSigOK`): if the
 C call of the environment's function `sym` through the prototyped type
 `fty` is checked against the definition type `t` (`C.ExtCallOK`), then
@@ -117,19 +182,30 @@ fact `hd`). The declaration is compatible with `t` (`ExtDefOK`, C17
 prototyped (`t` by `ExtDefOK`), so all three lower to one signature. -/
 theorem extSigOK_of_extCallOK {L : C.Linked} {E : C.EnvSpec} {m : C.Mem} {u : Nat} {sym : String}
     {fty : FunType} {argTys : List CType} {vs : List C.Val} {h' : Nat} {t : FunType} {knr : Bool} (T : Target)
-    (h : C.ExtCallOK L E m u sym fty argTys vs h' t knr) (hp : fty.prototyped = true) {sig : Sig}
-    (hsig : sigOf? T fty = some sig) (decls : List (List Lc.FuncDecl))
+    (h : C.ExtCallOK L E m u sym fty argTys vs h' t knr) (hp : fty.prototyped = true) {args : Array Expr}
+    {sig : Sig} (hsig : sigOf? T (Frontend.Slice.callType fty args) = some sig) (decls : List (List Lc.FuncDecl))
     (hd : ∀ ds ∈ decls, ∀ d ∈ ds, d.name = { name := sym, internal := false } →
-      ∃ x ∈ L.funDecls ⟨none, sym⟩, x.2.type.prototyped = true ∧ sigOf? T x.2.type = some d.sig) :
+      ∃ x ∈ L.funDecls ⟨none, sym⟩, x.2.type.prototyped = true ∧ sigOf? T x.2.type = some d.sig ∧
+        d.variadic = x.2.type.variadic) :
     Lc.ExtSigOK decls sym sig := by
   intro ds hds d hdm hname
-  obtain ⟨x, hx, hxp, hxs⟩ := hd ds hds d hdm hname
+  obtain ⟨x, hx, hxp, hxs, hxv⟩ := hd ds hds d hdm hname
   obtain ⟨⟨-, htp, -, -, hdecl⟩, -, ⟨hcall, -⟩⟩ := h
   obtain ⟨R₁, -, -, h1⟩ := hdecl x hx
   obtain ⟨R₂, -, -, h2⟩ := hcall
   simp only [C.tyCompatIn] at h1 h2
-  have := (sigOf?_compatIn T h1 hxp htp).trans ((sigOf?_compatIn T h2 htp hp).trans hsig)
+  obtain ⟨s, hs, hpre, hret⟩ := sigOf?_callType hsig
+  have := (sigOf?_compatIn T h1 hxp htp).trans ((sigOf?_compatIn T h2 htp hp).trans hs)
   rw [hxs] at this
-  exact Option.some.inj this
+  cases this
+  have hvar : d.variadic = fty.variadic :=
+    hxv.trans ((funCompatIn_variadic h1 hxp htp).trans (funCompatIn_variadic h2 htp hp))
+  unfold Lc.DeclSigOK
+  cases hfv : fty.variadic
+  · rw [hvar, hfv]
+    rw [Frontend.Slice.callType_of_not_variadic hfv] at hsig
+    rw [hs] at hsig
+    simpa using hsig
+  · rw [hvar, hfv]; exact ⟨hpre, hret⟩
 
 end VerifiedCC.Proof.Common

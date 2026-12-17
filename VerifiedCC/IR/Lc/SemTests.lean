@@ -739,7 +739,7 @@ theorem lc_ext_pre_blind (us : List Lc.Unit) (log : List Event) (a : Act) (k : C
 
 /-- A unit declaring `void h(void)`. -/
 def unitDeclH : Lc.Unit :=
-  { target := "x86_64-linux", syms := [⟨"h", false⟩], globals := [], decls := [⟨⟨"h", false⟩, ⟨[], none⟩⟩], funcs := [] }
+  { target := "x86_64-linux", syms := [⟨"h", false⟩], globals := [], decls := [⟨⟨"h", false⟩, ⟨[], none⟩, false⟩], funcs := [] }
 
 /-- **An external call agrees with the declarations** (`ExtSigOK`, lane
 E6): a call of `h` with another signature than its declaration's is no

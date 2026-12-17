@@ -112,7 +112,7 @@ theorem argList_abi {Y : Typed.Ctx} :
   | _ :: _, [], _, h, _ => by simp [Typed.argList] at h
 
 theorem call_argList {Y : Typed.Ctx} {fn args fty ty c l} (h : SrcT Y (.mk (.call fn args fty) ty c l)) :
-    Typed.argList Y args.toList fty.params = true := by
+    Typed.argList Y args.toList (Frontend.Slice.callType fty args).params = true := by
   rcases h with h | h | h
   · simp only [Typed.expr, Typed.node', Bool.and_eq_true] at h
     exact h.1.2

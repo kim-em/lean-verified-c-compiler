@@ -31,7 +31,7 @@ theorem Typed.globalSize (h : Typed p) :
   exact fun g hg hk => h.1.1.2 g ⟨hg, hk⟩
 theorem Typed.funcs (h : Typed p) : ∀ f ∈ p.functions.toList, (match f.body with
     | some b => Typed.func Target.x86_64_linux p f b
-    | none => !(C.usedSyms p).contains f.symbol || (f.type.prototyped && !f.type.variadic)) = true := by
+    | none => !(C.usedSyms p).contains f.symbol || f.type.prototyped) = true := by
   simp only [Typed, Typed.check, Typed.checkAt, Bool.and_eq_true, List.all_eq_true] at h; exact h.1.2
 theorem Typed.usedDecls (h : Typed p) : Typed.usedDeclsOk p = true := by
   simp only [Typed, Typed.check, Typed.checkAt, Bool.and_eq_true] at h; exact h.2

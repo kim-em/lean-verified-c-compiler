@@ -178,11 +178,11 @@ theorem lowR_valOk {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx} :
     | callVoid _ _ hsig hr =>
       simp only [Typed.node', Typed.retMatches, Bool.and_eq_true, beq_iff_eq] at ht
       intro τ hτ
-      rw [sigOf?_ret (hT ▸ hsig) (ht.1.1.1.2.1.trans hτ)] at hr; cases hr
+      rw [sigOf?_ret (hT ▸ hsig) (by rw [Frontend.Slice.callType_ret]; exact ht.1.1.1.2.1.trans hτ)] at hr; cases hr
     | callVal _ _ hsig hr =>
       simp only [Typed.node', Typed.retMatches, Bool.and_eq_true, beq_iff_eq] at ht
       intro τ hτ
-      rw [sigOf?_ret (hT ▸ hsig) (ht.1.1.1.2.1.trans hτ)] at hr; cases hr
+      rw [sigOf?_ret (hT ▸ hsig) (by rw [Frontend.Slice.callType_ret]; exact ht.1.1.1.2.1.trans hτ)] at hr; cases hr
       exact ⟨_, rfl, rfl⟩
 
 end VerifiedCC.Proof.Lower

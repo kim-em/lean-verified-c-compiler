@@ -204,7 +204,7 @@ def CallReady (EM : EMatch) (ps : List Program) (us : List Lc.Unit) (E : C.EnvSp
     Cfg.calleeVal instrSem (a'.ctx us) a'.temps f = some vp ∧
     Cfg.evalList instrSem (a'.ctx us) a'.temps args = some vs ∧
     Pw (AbiTyR Target.x86_64_linux) (cargs.toList.map (·.ty.ty)) (args.map (·.1)) ∧
-    Pw ArgFits (args.map (·.1)) vs ∧ sigOf? Target.x86_64_linux fty = some sig ∧ DstTy dst sig.ret ∧
+    Pw ArgFits (args.map (·.1)) vs ∧ sigOf? Target.x86_64_linux (Frontend.Slice.callType fty cargs) = some sig ∧ DstTy dst sig.ret ∧
     (∀ P, ps[a.unit]? = some P → X.E = (funcCtx Target.x86_64_linux P a.body).E) ∧ X.vars = funcVars a.body ∧
     ∀ e', C.Plug e₁ (.op (.call fn cargs fty) ty kids) (.hole fps.flatten) e' →
       EM.susp X e' c k a dst (kflat K).1 (kflat K).2 a'

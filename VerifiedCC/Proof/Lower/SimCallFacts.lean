@@ -45,7 +45,8 @@ theorem valsOf_done_kids : ∀ {kids : List C.RExpr} {vs fps}, C.valsOf kids = s
 `Typed`. -/
 theorem call_typed {ps : List Program} {e₁ : C.RExpr} {c k a stk m fn cargs fty ty kids x e'}
     (hinv : Inv ps (.expr e₁ c k a stk m)) (hp : C.Plug e₁ (.op (.call fn cargs fty) ty kids) x e') :
-    ∃ Y, Typed.argList Y cargs.toList fty.params = true ∧ Typed.funTypeOk fty = true := by
+    ∃ Y, Typed.argList Y cargs.toList (Frontend.Slice.callType fty cargs).params = true ∧
+      Typed.funTypeOk (Frontend.Slice.callType fty cargs) = true := by
   obtain ⟨⟨P, -, htr, -⟩, -⟩ := hinv.typed
   obtain ⟨⟨c', l', hs⟩, -⟩ := tr_op (plug_TR hp htr).1
   refine ⟨actY P a, ?_⟩

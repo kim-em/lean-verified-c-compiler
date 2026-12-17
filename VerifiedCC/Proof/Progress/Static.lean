@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Progress.Expr
+import VerifiedCC.Frontend.CallTypeFacts
 
 /-!
 # From the source predicates to the expression invariant
@@ -437,11 +438,12 @@ theorem ge_node (hc : SCtx L a P B) : ∀ (ty : QualType) (c : ValueCat) (l : Sr
     simp only [scN, Bool.and_eq_true] at h₂
     simp only [nodeRefs] at h₃
     obtain ⟨⟨⟨⟨⟨hf, hft⟩, hrm⟩, -⟩, hargs⟩, -⟩ := h₁
-    refine .node rfl (.inr (.inl ⟨_, _, _, rfl, argList_notFlt hargs, argList_notComp hargs, funType_notFlt hft⟩)) (fun e he => ?_)
+    refine .node rfl (.inr (.inl ⟨_, _, _, rfl, argList_notFlt hargs, argList_notComp hargs,
+      by have := funType_notFlt hft; rwa [Frontend.Slice.callType_ret] at this⟩)) (fun e he => ?_)
       (by simp [seqRest])
     rcases List.mem_cons.1 he with rfl | he
     · exact ge_callee hc hf (refs_sub h₃).1
-    · exact ge_args hc args fty.params hargs h₂.2 (refs_sub h₃).2 e he
+    · exact ge_args hc args _ hargs h₂.2 (refs_sub h₃).2 e he
   | _, _, _, .var _, h, _, _ => by simp [Typed.node'] at h
   | _, _, _, .floatConst _, h, _, _ => by simp [Typed.node'] at h
   | _, _, _, .stringLit _, h, _, _ => by simp [Typed.node'] at h

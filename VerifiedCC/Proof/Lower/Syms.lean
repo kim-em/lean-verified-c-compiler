@@ -370,7 +370,8 @@ theorem funDefIn_of_funcIn {ps : List Program} {us : List Lc.Unit} (h : ps.mapM 
 theorem unit_decls {T : Target} {P : Program} {U : Lc.Unit} (h : Lower.unit T P = .ok U) :
     U.decls = P.functions.toList.filterMap fun f =>
       if f.body.isNone && (C.usedSyms P).contains f.symbol then
-        (Lower.sigOf? T f.type).map fun sig => ({ name := Lower.refOf f.symbol f.linkage, sig } : Lc.FuncDecl)
+        (Lower.sigOf? T f.type).map fun sig =>
+          ({ name := Lower.refOf f.symbol f.linkage, sig, variadic := f.type.variadic } : Lc.FuncDecl)
       else none := by
   unfold Lower.unit at h
   simp only [bind, Except.bind] at h
@@ -387,7 +388,7 @@ declarations, which `Typed` asks to be prototyped. -/
 theorem decls_proto {ps : List Program} {us : List Lc.Unit} (h : ps.mapM lower = .ok us) (sym : String) :
     ∀ ds ∈ us.map (·.decls), ∀ d ∈ ds, d.name = { name := sym, internal := false } →
       ∃ x ∈ (srcL ps).funDecls ⟨none, sym⟩, x.2.type.prototyped = true ∧
-        Lower.sigOf? Target.x86_64_linux x.2.type = some d.sig := by
+        Lower.sigOf? Target.x86_64_linux x.2.type = some d.sig ∧ d.variadic = x.2.type.variadic := by
   intro ds hds d hd hn
   obtain ⟨U, hU, rfl⟩ := List.mem_map.1 hds
   obtain ⟨i, hi⟩ := List.mem_iff_getElem?.1 hU
@@ -408,7 +409,7 @@ theorem decls_proto {ps : List Program} {us : List Lc.Unit} (h : ps.mapM lower =
       have hp := ht.funcs f hf
       have hb : f.body = none := Option.isNone_iff_eq_none.1 hc.1
       rw [hb, hc.2] at hp
-      refine ⟨(i, f), ?_, by simpa using (by simpa using hp : _ ∧ _).1, hsig⟩
+      refine ⟨(i, f), ?_, by simpa using hp, hsig, rfl⟩
       simp only [C.Linked.funDecls, C.Linked.unitsOf, List.mem_flatMap, List.mem_map, List.mem_filter]
       refine ⟨(i, P), ⟨(P, i), List.mk_mem_zipIdx_iff_getElem?.2 h1, rfl⟩, f, ⟨hf, ?_⟩, rfl⟩
       simp [C.symOf, hlk']

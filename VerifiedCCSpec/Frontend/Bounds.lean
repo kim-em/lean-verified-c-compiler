@@ -68,7 +68,9 @@ def checkNode (loc : SrcPos) : ExprNode → Array Rejection
       checkExpr a ++ checkExpr b
   | .cond c a b | .vmPtrAdd c a b _ | .vmPtrDiff c a b | .atomicCompareExchange c a b _ _ _ =>
       checkExpr c ++ checkExpr a ++ checkExpr b
-  | .call fn args fty => tooMany loc "a call" fty ++ checkExpr fn ++ checkArgs args
+  -- A variadic call is bounded at the type it passes its arguments as
+  -- (`Slice.callType`: its trailing arguments too, all in registers).
+  | .call fn args fty => tooMany loc "a call" (Slice.callType fty args) ++ checkExpr fn ++ checkArgs args
   | .builtin _ args _ _ => checkArgs args
   | .compoundLit _ _ | .stmtExpr _ _ _ => #[]
 

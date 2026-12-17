@@ -137,7 +137,7 @@ inductive Own : C.RExpr → Nat → List St → Option AExpr → Nat → Prop
 whose result goes to the temporary `n₂` after the operands'
 (`CallRes`); the arguments' lowered values are of their types. -/
   | call {fn args fty ty kf ks n callee n₁ vs n₂ sig dst r n'} : MCallee X G ρ m kf n [] callee n₁ →
-      MArgs X G ρ m ks n₁ [] vs n₂ → sigOf? X.T fty = some sig → CallRes sig dst n₂ r n' →
+      MArgs X G ρ m ks n₁ [] vs n₂ → sigOf? X.T (Frontend.Slice.callType fty args) = some sig → CallRes sig dst n₂ r n' →
       Pw (fun (e : Ast.Expr) (v : AExpr) => ValOk e.ty (some v)) args.toList vs →
       Own (.op (.call fn args fty) ty (kf :: ks)) n [.instr (.call dst callee sig vs)] r n'
 

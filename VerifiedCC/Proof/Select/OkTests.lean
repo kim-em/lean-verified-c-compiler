@@ -80,7 +80,7 @@ theorem mx_flt_sig_refused :
 
 /-- A unit declaring `r g(p)`, defining nothing. -/
 def declUnit (p r : Sty) : Mx.Unit :=
-  { target := "x86_64-linux", globals := [], decls := [{ name := ⟨"g", false⟩, sig := { params := [p], ret := some r } }],
+  { target := "x86_64-linux", globals := [], decls := [{ name := ⟨"g", false⟩, sig := { params := [p], ret := some r }, variadic := false }],
     funcs := [] }
 
 theorem mx_flt_decl_refused :

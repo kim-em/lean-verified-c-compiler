@@ -394,11 +394,11 @@ inductive MR : C.RExpr → Nat → List St → Option AExpr → Nat → Prop
   -- Calls: the callee, then the arguments, left to right.
   | callVoid {fn args fty ty kf ks n cc callee n₁ ca vs n₂ sig} :
       MCallee kf n cc callee n₁ → MArgs ks n₁ ca vs n₂ → (cc = [] ∨ ∀ k ∈ ks, IsSrc k) →
-      sigOf? X.T fty = some sig → sig.ret = none → Pw (fun (e : Ast.Expr) (v : AExpr) => ValOk e.ty (some v)) args.toList vs →
+      sigOf? X.T (Frontend.Slice.callType fty args) = some sig → sig.ret = none → Pw (fun (e : Ast.Expr) (v : AExpr) => ValOk e.ty (some v)) args.toList vs →
       MR (.op (.call fn args fty) ty (kf :: ks)) n (cc ++ ca ++ [.instr (.call none callee sig vs)]) none n₂
   | callVal {fn args fty ty kf ks n cc callee n₁ ca vs n₂ sig t} :
       MCallee kf n cc callee n₁ → MArgs ks n₁ ca vs n₂ → (cc = [] ∨ ∀ k ∈ ks, IsSrc k) →
-      sigOf? X.T fty = some sig → sig.ret = some t → Pw (fun (e : Ast.Expr) (v : AExpr) => ValOk e.ty (some v)) args.toList vs →
+      sigOf? X.T (Frontend.Slice.callType fty args) = some sig → sig.ret = some t → Pw (fun (e : Ast.Expr) (v : AExpr) => ValOk e.ty (some v)) args.toList vs →
       MR (.op (.call fn args fty) ty (kf :: ks)) n
         (cc ++ ca ++ [.instr (.call (some ⟨t, ⟨n₂⟩⟩) callee sig vs)]) (some ⟨t, .temp ⟨n₂⟩⟩) (n₂ + 1)
 

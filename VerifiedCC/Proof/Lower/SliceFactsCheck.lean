@@ -114,11 +114,9 @@ theorem checkFunction_facts {f : FunctionDecl} {b : FunctionBody} (hb : f.body =
         QualType.slice? p.incoming = QualType.slice? p.var.type) ∧
       ∀ v ∈ b.locals.toList, (checkLocal f.name v).rejections.isEmpty = true := by
   simp only [checkFunction, hb, rej_append, isEmpty_append] at h
-  obtain ⟨⟨⟨⟨⟨hft, -⟩, -⟩, -⟩, -⟩, ⟨⟨⟨-, hps⟩, hls⟩, -⟩, -⟩ := h
+  obtain ⟨⟨⟨⟨⟨⟨-, -⟩, hv⟩, -⟩, -⟩, -⟩, ⟨⟨⟨-, hps⟩, hls⟩, -⟩, -⟩ := h
   refine ⟨?_, ?_, ?_⟩
-  · simp only [checkFunType, rej_append, isEmpty_append] at hft
-    obtain ⟨⟨⟨-, hv⟩, -⟩, -⟩ := hft
-    cases hvar : f.type.variadic with
+  · cases hvar : f.type.variadic with
     | false => rfl
     | true => rw [hvar] at hv; simp [reject_ne] at hv
   · rw [← Array.foldl_toList] at hps

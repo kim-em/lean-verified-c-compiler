@@ -80,15 +80,16 @@ theorem lowR_void {X : ECtx} {Y : Typed.Ctx} :
     simp only [Typed.expr, Typed.node', Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at ht
     exact ht.2.elim (fun h3 => lowR_void hb ht.1.2 (isVoidTy_ty h3.2))
       (fun h3 => by have hs := h3.1; rw [slice_none_of_void hv] at hs; cases hs)
-  | _, _, _, _, _, .callVal (fty := fty) (ty := ty) _ _ hs hr, ht, hv => by
+  | _, _, _, _, _, .callVal (fty := fty) (args := args) (ty := ty) _ _ hs hr, ht, hv => by
     simp only [Ast.Expr.ty] at hv
-    have hf : Typed.funTypeOk fty = true ∧ Typed.retMatches fty ty = true := by
+    have hf : Typed.funTypeOk (Frontend.Slice.callType fty args) = true ∧
+        Typed.retMatches (Frontend.Slice.callType fty args) ty = true := by
       simp only [Typed.expr, Typed.node', Bool.and_eq_true] at ht
-      exact ⟨ht.1.1.1.1.2, ht.1.1.1.2⟩
+      exact ⟨ht.1.1.1.1.2, by simpa [Typed.retMatches] using ht.1.1.1.2⟩
     obtain ⟨hf₁, hf₂⟩ := hf
     simp only [Typed.funTypeOk, Typed.retMatches, Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq,
       slice_none_of_void hv] at hf₁ hf₂
-    have hfv : fty.ret.ty = .void := by
+    have hfv : (Frontend.Slice.callType fty args).ret.ty = .void := by
       rcases hf₁.2 with h | h
       · rw [hf₂.1] at h; cases h
       · exact isVoidTy_ty h

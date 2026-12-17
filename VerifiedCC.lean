@@ -382,3 +382,4 @@ import VerifiedCC.Proof.Destruct.Keep
 import VerifiedCC.Proof.Destruct.Prepare
 import VerifiedCC.Proof.Destruct.Names
 import VerifiedCC.C.SemTestsCharMember
+import VerifiedCC.Frontend.CallTypeFacts

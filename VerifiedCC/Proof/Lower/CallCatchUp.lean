@@ -44,7 +44,7 @@ theorem Own.callHead {h n₀ c₀ r₀ n₀'} (ho : Own X G ρ m h n₀ c₀ r�
     {tl : List St} (he : c₀ ++ tail = .instr i :: tl) (hi : Cfg.isCall i = true) :
     ∃ fn args fty ty kf ks callee n₁ vs n₂ sig dst, h = .op (.call fn args fty) ty (kf :: ks) ∧
       i = .call dst callee sig vs ∧ c₀ = [.instr i] ∧ MCallee X G ρ m kf n₀ [] callee n₁ ∧
-      MArgs X G ρ m ks n₁ [] vs n₂ ∧ sigOf? X.T fty = some sig ∧ CallRes sig dst n₂ r₀ n₀' ∧
+      MArgs X G ρ m ks n₁ [] vs n₂ ∧ sigOf? X.T (Frontend.Slice.callType fty args) = some sig ∧ CallRes sig dst n₂ r₀ n₀' ∧
       Pw (fun (e : Ast.Expr) (v : AExpr) => ValOk e.ty (some v)) args.toList vs := by
   cases ho
   case call =>
