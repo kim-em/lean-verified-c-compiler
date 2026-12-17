@@ -4,7 +4,7 @@
 
 `leanprover/lean4:v4.37.0`, recorded in `lean-toolchain`.
 
-The same toolchain is used by all four repositories (`lean-x86-float`,
+The same toolchain is used by all four repositories (`lean-hardware-float`,
 `lean-c-frontend`, `lean-verified-asm`, `lean-verified-c-compiler`) and by
 Kraken, so everything builds in one Lake process. The toolchain is bumped
 only for all four repositories and Kraken at once (PLAN.md, *Ground rules*).

@@ -397,9 +397,10 @@ Requirements:
   it, not only on the trace: `strlen`'s result, or a reference-count
   decrement that frees at zero. Unshared memory stays invisible to
   contracts, so the compiler keeps its freedom over it.
-  The contract format is shared with the frontend interpreter's libc
-  model (a cross-repository proposal, `docs/C-SEMANTICS.md`; milestone 14
-  does not wait for it). Contracts come in **contract libraries**: the contracts of the
+  The goal is one contract format shared with the frontend
+  interpreter's libc model; unifying the two is follow-up work (a
+  cross-repository proposal, `docs/C-SEMANTICS.md`). Milestone 14
+  consumes this compiler's own format and does not wait for it. Contracts come in **contract libraries**: the contracts of the
   functions a header declares, each checked against that header's
   declaration, combined into an environment with disjoint symbols.
 - **The reference interpreter is the frontend's.** The frontend provides
@@ -1141,7 +1142,12 @@ frontend, report it to `lean-c-frontend` as an issue.
       needs). `Mem.envView` erases only `extDefs` and still shows private
       blocks, so it is not that projection, and `Contract.pre` moves to
       the new projection too: no external-call or top-level contract sees
-      private memory. Inline assembly's `AsmContract.pre` is unchanged. Each check sees the memory when control passes to
+      private memory. Inline assembly's `AsmContract.pre` is unchanged.
+      Today `pre` is checked before `ToAbi` and `ExposeClosure` share an
+      external call's argument blocks. With the shared-only view, `pre`
+      and `allowed` see memory after that exposure, in both the
+      successful-call rule and the UB rule, so that a local buffer
+      passed to `strlen` is visible to its contract on the first call. Each check sees the memory when control passes to
       the environment, except that the check of a `callIn` sees it after
       the memory operations the event carries, where its arguments are
       decoded. A `docs/C-SEMANTICS.md` change, re-proved through every
@@ -1175,14 +1181,22 @@ frontend, report it to `lean-c-frontend` as an issue.
       is for an environment `E` and a relation on arguments, result and
       shared memory before and after. `ImageGuarantee` is what this
       means for the loaded image. It covers every call to `sym` reached
-      from a matching startup (`ImageStart`) through a prefix that a
-      source execution produces with no undefined behaviour and no
-      `envBad`, where the call's entry state is related to that source
-      call's by the boundary relation (AbiMatch). For such a call, under
-      the same environment-progress premise, the image either returns
-      as specified, ends the process as the specification permits, or
-      ends in a witnessed stack-exhaustion fault (*Finite stack*; a
-      stack-bound certificate discharges it). In `Main`: `CImplements.toImage`, proved from
+      from a matching startup (`ImageStart`), where the call's entry
+      state is related to the source call's by the boundary relation
+      (AbiMatch). Its premise is the one `compile_safe` needs: every
+      source execution from every matching start is free of undefined
+      behaviour. When `E`'s top-level contract admits calls only to
+      symbols with a `CImplements` proof, `toImage` derives that premise
+      from those proofs. For such a call, under the same
+      environment-progress premise, the image does one of four things:
+      - returns as specified;
+      - ends the process as the specification permits;
+      - ends in a witnessed stack-exhaustion fault (*Finite stack*; a
+        stack-bound certificate discharges it);
+      - ends in a contract violation by the environment during the
+        call (`envBad`), after which nothing is promised.
+
+      In `Main`: `CImplements.toImage`, proved from
       `compile_safe` and `compile_refines`, so a user's proof about C
       needs neither the frontend's elaboration nor the C semantics to be
       trusted. In a new library `VerifiedCCLogic`, importing
@@ -1203,8 +1217,9 @@ frontend, report it to `lean-c-frontend` as an issue.
       it with the frontend's `WellTyped` checker first, as the driver
       does after elaboration, since `compileProgram` alone accepts ASTs
       that describe no valid C program. The unit record of
-      a frozen AST names the AST by its hash and records the compile
-      settings, and the image check replays compilation from that AST,
+      a frozen AST names the AST by its hash and records the effective
+      code-generation settings (code model, visibility, per-function and
+      per-data sections and the optimisation level), and the image check replays compilation from that AST,
       supplied with its hash, never by re-elaborating source. Exit: on
       the test corpus, its objects' code and data are byte-identical to
       `lean-cc -c` on the same source (the unit records differ, since
@@ -1222,13 +1237,26 @@ frontend, report it to `lean-c-frontend` as an issue.
         a standalone image check of an image linked by another driver,
         against unit records. The documented link profile is Lake's
         default link with `-Wl,-z,now` added, since the PIE check refuses
-        lazy binding. Under `--gc-sections` the check accounts for every
-        recorded section as retained or discarded. The roots that must be
-        retained are every entry the environment can call (the unit
-        record's exported and default-visibility symbols), and a retained
-        section may not refer to a discarded one. The checked discard
-        then gives the linking premise of the theorem (`LinkedFrom`) over
-        the retained sections. The default link of a Lake executable
+        lazy binding. Source unit records, like frozen-AST ones, record
+        the effective code-generation settings, which replay uses.
+        Under `--gc-sections` the check accounts for every recorded
+        section as retained or discarded:
+        - every section that holds an entry of the theorem's interface
+          (`Open.ifaceOf`, which includes eligible internal functions)
+          must be retained, and a retained section may not refer to a
+          discarded one;
+        - default visibility is not a garbage-collection root in a PIE,
+          so the documented profile keeps those entries explicitly (for
+          example with `--export-dynamic-symbol` for each), and a test
+          checks that they survive;
+        - the checked discard then gives the linking premise of the
+          theorem (`LinkedFrom`) over the retained sections.
+
+        Records in the output can be dropped, so the check takes the
+        link's input inventory from the lakefile pattern, independently
+        of the output's notes, and requires a record for every input
+        that `lean-cc` compiled, as the driver-managed link does with its
+        link map. The default link of a Lake executable
         includes the runtime's `PT_TLS` segment, so this needs the PIE
         reader to accept TLS from foreign code (milestone 9's TLS);
       - symbol visibility: `-fvisibility=hidden` and
@@ -1261,9 +1289,11 @@ frontend, report it to `lean-c-frontend` as an issue.
       passes its tests and the standalone image check; `gdb bt` unwinds
       through its frames; with `precompileModules` its shared library
       loads. Lake links outside `lean-cc`, so the documented lakefile
-      runs the standalone check after each link, of the executable and
-      of the shared library, and a mismatch fails the build (Testing
-      item 6).
+      links through a checking wrapper. The wrapper runs the standalone
+      check on the executable or shared library before Lake sees the
+      artifact, so a mismatch fails the link and nothing loads the
+      library (Testing item 6). A test plants a mismatch and checks
+      that the library is never loaded.
     - **Lean's emitted C** (EmitC output, ordinary C against `lean.h`) is
       a tracker target from the start of the milestone. Exit: the
       emitted C of a pinned small Lean package compiles with `lean-cc`
@@ -1280,9 +1310,14 @@ frontend, report it to `lean-c-frontend` as an issue.
       - milestone 6 (PIE, then PIC): Lake links PIE and compiles C with
         `-fPIC` (#150, #169, #187);
       - #36 (restriction 10), lifted with AbiMatch's memory snapshots
-        at boundary events (decision 61): the memory at `retOut` is part
-        of the matched events, and `toImage`'s facts about memory after
-        a return follow from it, with no separate statement conjunct;
+        at boundary events (decision 61), with no separate statement
+        conjunct. The memory at `retOut` is part of the matched events,
+        which gives `toImage` its facts about memory after a return. The
+        snapshot alone does not cover what the environment does after
+        the last top-level return. Lifting restriction 10 in full also
+        needs top-level environment steps under `EnvSpec.topLevel`
+        (FOLLOWUP-7) in every IR and the target, with their refinement
+        proof;
       - milestone 9's atomics, for C that includes `<stdatomic.h>`, and
         its TLS, for the runtime's `PT_TLS` in Lake's default link;
       - `-fstack-clash-protection` is accepted before milestone 11
