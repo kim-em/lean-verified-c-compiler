@@ -74,47 +74,60 @@ structure Setting (ps : List Program) (us : List Lc.Unit) : Prop where
 /-- **The ways a statement starts a full expression**, with the code
 the lowering runs for the expression, its use and the C continuation,
 then a boundary (`MatchCont.lean`). `G` is the evaluation context of the
-`Lc` activation (for the slot of an initialised object). -/
-inductive Start (G : Cfg.Ctx) : SCtx → Ast.Expr → C.ExprCont → C.Cont → List St → Lc.Cont → Prop
+`Lc` activation (for the slot of an initialised object). At the flag
+`fl` of the lowering, of the statement relations at that flag; `Start`
+is the `false` instance. -/
+inductive StartAt (fl : Bool) (G : Cfg.Ctx) : SCtx → Ast.Expr → C.ExprCont → C.Cont → List St → Lc.Cont → Prop
   /-- An expression statement (`C.Step.exprS`). -/
-  | discard {X e k n code r n₁ L B} : LowR X.E e n code r n₁ → LowK X k L B →
-      Start G X e .discard k (code ++ L) B
+  | discard {X e k n code r n₁ L B} : LowRAt X.E fl e n code r n₁ → LowKAt fl X k L B →
+      StartAt fl G X e .discard k (code ++ L) B
   /-- The condition of `if` (`C.Step.iteS`). -/
-  | ite {X c t e k n sc cv n₁ st n₂ se n₃ L B} : CondS X c n sc cv n₁ → LowS X t n₁ st n₂ →
-      LowS X e n₂ se n₃ → LowK X k L B → Start G X c (.ite t e) k (flatS sc ++ .ite cv.2.2 st se :: L) B
+  | ite {X c t e k n sc cv n₁ st n₂ se n₃ L B} : CondSAt fl X c n sc cv n₁ → LowSAt fl X t n₁ st n₂ →
+      LowSAt fl X e n₂ se n₃ → LowKAt fl X k L B → StartAt fl G X c (.ite t e) k (flatS sc ++ .ite cv.2.2 st se :: L) B
   /-- The condition of `while`, inside the loop the `while` is lowered
   to, after its `Lc.Step.loop` (`C.Step.whileS`). -/
-  | whileCond {X c body k n test n₁ b n₂ K} : TestS X c n test n₁ → LowS X.loopBody body n₁ b n₂ →
-      LowK X k (kflat K).1 (kflat K).2 →
-      Start G X.loopBody c (.whileCond c body) k (flatS test ++ [.block b]) (.loop (.seq test (.block b)) K)
+  | whileCond {X c body k n test n₁ b n₂ K} : TestSAt fl X c n test n₁ → LowSAt fl X.loopBody body n₁ b n₂ →
+      LowKAt fl X k (kflat K).1 (kflat K).2 →
+      StartAt fl G X.loopBody c (.whileCond c body) k (flatS test ++ [.block b]) (.loop (.seq test (.block b)) K)
   /-- The condition of `do … while`, after the body's `block`
   (`C.Step.nullDo`). -/
-  | doCond {X body c k n b n₁ test n₂ K} : LowS X.loopBody body n b n₁ → TestS X c n₁ test n₂ →
-      LowK X k (kflat K).1 (kflat K).2 →
-      Start G X.loopBody c (.doCond body c) k (flatS test) (.loop (.seq (.block b) test) K)
+  | doCond {X body c k n b n₁ test n₂ K} : LowSAt fl X.loopBody body n b n₁ → TestSAt fl X c n₁ test n₂ →
+      LowKAt fl X k (kflat K).1 (kflat K).2 →
+      StartAt fl G X.loopBody c (.doCond body c) k (flatS test) (.loop (.seq (.block b) test) K)
   /-- The condition of `for`, inside its loop (`C.Step.forS`). -/
-  | forCond {X c step body k n test n₁ b n₂ st n₃ K fi} : TestS X c n test n₁ → LowS X.loopBody body n₁ b n₂ →
-      LowStep X step n₂ st n₃ → LowK X k (kflat K).1 (kflat K).2 →
-      Start G X.loopBody c (.forCond (some c) step body fi) k (flatS test ++ .block b :: flatS st)
+  | forCond {X c step body k n test n₁ b n₂ st n₃ K fi} : TestSAt fl X c n test n₁ → LowSAt fl X.loopBody body n₁ b n₂ →
+      LowStepAt fl X step n₂ st n₃ → LowKAt fl X k (kflat K).1 (kflat K).2 →
+      StartAt fl G X.loopBody c (.forCond (some c) step body fi) k (flatS test ++ .block b :: flatS st)
         (.loop (.seq test (.seq (.block b) st)) K)
   /-- The step of `for`, after the body's `block` (`C.Step.nullForStep`). -/
-  | forStep {X cond e body k n code r n₁ n₀ body' n' K fi} : LowR X.E e n code r n₁ →
-      LowS X (.for cond (some e) body fi) n₀ (.loop body') n' → LowK X k (kflat K).1 (kflat K).2 →
-      Start G X e (.forStep cond (some e) body fi) k code (.loop body' K)
+  | forStep {X cond e body k n code r n₁ n₀ body' n' K fi} : LowRAt X.E fl e n code r n₁ →
+      LowSAt fl X (.for cond (some e) body fi) n₀ (.loop body') n' → LowKAt fl X k (kflat K).1 (kflat K).2 →
+      StartAt fl G X e (.forStep cond (some e) body fi) k code (.loop body' K)
   /-- The value of `return` (`C.Step.retSome`). -/
-  | ret {X e k n code r n₁ L B} : LowR X.E e n code r n₁ → LowK X k L B → Start G X e .ret k (code ++ .ret r :: L) B
+  | ret {X e k n code r n₁ L B} : LowRAt X.E fl e n code r n₁ → LowKAt fl X k L B → StartAt fl G X e .ret k (code ++ .ret r :: L) B
   /-- The first remaining initialiser of an automatic object, in slot
   `s` of block `b` (`C.Step.initStore` of the first step). -/
   | init {X b ty} {path : Array SubobjectStep} {e rest k s n off sty t al code v n₁ co addr n₂ sts n₃ L B} : G.slot s = some b →
-      C.subobject X.E.T X.E.P.composites ty path.toList = some (off, sty) → styOf? X.E.T sty.ty = some t →
-      C.alignOf X.E.T sty.ty = some al → LowR X.E e n code (some ⟨t, v⟩) n₁ → OffR (.slot s) off n₁ co addr n₂ →
-      LowIs X s ty rest n₂ sts n₃ → LowK X k L B → (VerifiedCC.Frontend.Slice.QualType.slice? sty).isSome = true →
-      Start G X e (.init b off sty) (.initRest b ty rest k)
+      C.subobject X.E.T X.E.P.composites ty path.toList = some (off, sty) → styOf? X.E.T sty.ty fl = some t →
+      C.alignOf X.E.T sty.ty = some al → LowRAt X.E fl e n code (some ⟨t, v⟩) n₁ → OffR (.slot s) off n₁ co addr n₂ →
+      LowIsAt fl X s ty rest n₂ sts n₃ → LowKAt fl X k L B → initTy fl sty = true →
+      StartAt fl G X e (.init b off sty) (.initRest b ty rest k)
         (code ++ co ++ [.instr (.init addr v al)] ++ sts.flatMap flatS ++ L) B
   /-- The controlling expression of `switch` (`C.Step.switchS`), of
   integer result `x`. -/
-  | switchCond {X e body k n code w sg x n₁ b n₂ L B} : LowR X.E e n code (some ⟨.int w sg, x⟩) n₁ →
-      LowS X.switchBody body n₁ b n₂ → LowK X k L B → Start G X e (.switchCond body) k (code ++ .switch x b :: L) B
+  | switchCond {X e body k n code w sg x n₁ b n₂ L B} : LowRAt X.E fl e n code (some ⟨.int w sg, x⟩) n₁ →
+      LowSAt fl X.switchBody body n₁ b n₂ → LowKAt fl X k L B → StartAt fl G X e (.switchCond body) k (code ++ .switch x b :: L) B
+
+/-- `StartAt` without the floats slice. -/
+abbrev Start := StartAt false
+abbrev Start.ite := @StartAt.ite false
+abbrev Start.whileCond := @StartAt.whileCond false
+abbrev Start.doCond := @StartAt.doCond false
+abbrev Start.forCond := @StartAt.forCond false
+abbrev Start.forStep := @StartAt.forStep false
+abbrev Start.ret := @StartAt.ret false
+abbrev Start.init := @StartAt.init false
+abbrev Start.switchCond := @StartAt.switchCond false
 
 /-- **What a target step is matched by**, from the C state `s` (with
 its trace): C silently goes wrong; or it reaches, with the target's
