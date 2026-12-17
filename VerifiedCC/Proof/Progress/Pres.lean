@@ -695,6 +695,7 @@ theorem SInvAt.step (hU : UnitsAt fl L) {log : List Event} {s s' : State} {l : O
   | asmPlaceUB => trivial
   | asmS0PlaceUB => trivial
   | initZeroVolUB => trivial
+  | initZeroBFUB => trivial
   | envPlaceUB => trivial
   | asmRet => exact (hs.2.2 _ (List.mem_cons_self ..)).elim
   | asmStoreUB => trivial

@@ -127,7 +127,8 @@ theorem ptr_compound_read_conflict_ub (m' : Mem) (r' : RExpr) :
 /-- The only steps from the environment's control to undefined behaviour
 are a callback that was made, a return from an external `_Noreturn`
 function (`extRetNoreturnUB`), the end of an `asm` block whose output
-cannot be stored (`asmStoreUB`), and a response whose operations need an
+cannot be stored (`asmStoreUB`) or is stored through a non-volatile
+lvalue into a volatile object (`asmRetVolUB`), and a response whose operations need an
 address the units have no room for (`envPlaceUB`): each has its event
 (PLAN.md, *The correctness theorems*: undefined behaviour after the trace
 prefix that includes it). -/

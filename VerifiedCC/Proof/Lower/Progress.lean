@@ -15,9 +15,12 @@ gone wrong, or C is stuck, or `Lc` has a step.
   or a `scope` with an undeclared slot, which the first statement of
   the code still to run is not (`CodeOK`): for a statement match from
   `StRAt.allOK`, for an expression match from `ExprFacts.codeOK`;
-* a returning activation steps unless what the environment would be
-  given cannot be shared (no `ExposeClosure`); C then has no step either
-  (it passes the same value at the related type), so it is stuck;
+* a returning activation steps, or C goes wrong silently: when the
+  function is `_Noreturn` (`retNoreturnUB`), or when it is a supported
+  external return that some conversion completes and none can share
+  after `freeAll` (`retOutShareUB`, issue #309). Otherwise, if no
+  `ExposeClosure` exists, C has no step either (it passes the same value
+  at the related type), so it is stuck;
 * the environment, with a call pending, computes silently (or breaks
   the call's contract); with an internal caller on top it may always
   terminate the process (`exit`, no operations).
@@ -108,8 +111,8 @@ theorem lc_stmt_step {S : St} {K : Lc.Cont} {a : Lc.Act} {stk : List Lc.Frame} {
         · exact ⟨_, _, .switchEnterUB hv hsel (hd n fs t hsel) he⟩
     · exact ⟨_, _, .switchUB fun n h => hv ⟨n, h⟩⟩
 
-/-- A returning activation with no step: C, at the related state, is
-stuck. -/
+/-- A returning activation: C goes wrong silently (`retNoreturnUB`,
+`retOutShareUB`), or C is stuck at the related state, or `Lc` steps. -/
 theorem ret_progress (hR : RetsOK ps) {i v k a stk m K a' stk' m'}
     (hms : MS EM ps us i (.ret v K a' stk' m') (.ret v k a stk m)) :
     SilentBad (C.openLTS (srcL ps) E) (.ret v k a stk m, log) ∨
@@ -117,7 +120,8 @@ theorem ret_progress (hR : RetsOK ps) {i v k a stk m K a' stk' m'}
   -- Returning from a `_Noreturn` function is undefined (`Step.retNoreturnUB`).
   by_cases hnr : (srcL ps).NoreturnFn a.fn
   · exact .inl ⟨(.wrong, log), Star.single (l := none) ⟨.retNoreturnUB hnr, by simp⟩, .inl trivial⟩
-  -- Returning to the environment a value whose closure cannot be shared
+  -- A supported external return (`noAbiTy` false) that some conversion
+  -- completes, but whose closure no conversion can share after `freeAll`,
   -- is undefined (`Step.retOutShareUB`, issue #309).
   by_cases hbad : (∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk') ∧
       C.noAbiTy (srcL ps).target a.fn.type.ret.ty = false ∧

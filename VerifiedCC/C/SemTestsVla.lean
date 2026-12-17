@@ -74,7 +74,8 @@ for them.
   when the function returns (`alloca_allocates`, `alloca_survives_break`,
   `alloca_freed_on_return`); a size of 0 gives a non-null pointer to a
   block of its own of one byte (`alloca_zero_unique`); one that no placement holds is
-  undefined (`alloca_huge_ub`), exactly at the bound (`alloca_fits_exactly`,
+  undefined (`alloca_huge_ub`), and at alignment 16, `2 ^ 47 - 16` bytes
+  step normally while `2 ^ 47 - 15` are undefined (`alloca_fits_exactly`,
   issue #309), as is an indeterminate one
   (`alloca_indet_ub`); its operand's accesses are settled
   (`alloca_settles`); it survives leaving the scope of a VLA declared

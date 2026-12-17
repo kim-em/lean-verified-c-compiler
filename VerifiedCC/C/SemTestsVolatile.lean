@@ -810,6 +810,7 @@ theorem vol_zero_not_silent (E : EnvSpec) (log : List Event) (a : Act) (k : Cont
   intro h
   cases h with
   | initZeroBF hsub => simp [bfSubobject, arrTy] at hsub
+  | initZeroBFUB hsub => simp [bfSubobject, arrTy] at hsub
   | initZero hsub hv =>
     cases hsub.symm.trans (rfl : subobject L.target (L.comps a.unit) arrTy [.element 1] = some (4, vintTy))
     exact absurd hv (by decide)
@@ -859,6 +860,7 @@ theorem vol_zero_all_in_order (E : EnvSpec) (log : List Event) (a : Act) (k : Co
   unfold z0 at h
   cases h with
   | initZeroBF hsub => simp [bfSubobject, arrTy] at hsub
+  | initZeroBFUB hsub => simp [bfSubobject, arrTy] at hsub
   | initZero hsub hv =>
     cases hsub.symm.trans (rfl : subobject L.target (L.comps a.unit) arrTy [.element 0] = some (0, vintTy))
     exact absurd hv (by decide)
@@ -925,6 +927,7 @@ theorem vol_mixed_zero_first (E : EnvSpec) (log : List Event) (b : BlockId) (a :
   unfold z1 at h
   cases h with
   | initZeroBF hsub => simp [bfSubobject, arr3Ty] at hsub
+  | initZeroBFUB hsub => simp [bfSubobject, arr3Ty] at hsub
   | initZero hsub hv =>
     cases hsub.symm.trans (rfl : subobject L.target (L.comps a.unit) arr3Ty [.element 1] = some (4, vintTy))
     exact absurd hv (by decide)

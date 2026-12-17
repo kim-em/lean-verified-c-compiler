@@ -1273,6 +1273,9 @@ theorem bf_init_head_only (E : EnvSpec) (log : List Event) (k : Cont) (l : Optio
   · intro h
     cases h with
     | initZeroBF => exact ⟨_, rfl⟩
+    | initZeroBFUB hbf _ hn =>
+      cases hbf.symm.trans (rfl : bfSubobject X.L.target (X.L.comps actS.unit) s1Ty [.member 0 0] = _)
+      exact (hn ⟨_, .mk (fill := [0]) rfl (exposeFrags_ints _ _ rfl) rfl rfl⟩).elim
     | initZero hsub => rw [ha] at hsub; cases hsub
     | initZeroVol hsub => rw [ha] at hsub; cases hsub
     | initZeroVolUB hsub => rw [ha] at hsub; cases hsub

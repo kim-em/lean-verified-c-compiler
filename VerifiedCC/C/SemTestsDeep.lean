@@ -146,15 +146,19 @@ theorem reveal_below_bound {m m' : Mem} {pl : BlockId → Nat} {b : BlockId} {bl
 /-- **`(long)&x` is below the bound**: converting a pointer into a block
 to an integer reveals the block's address (`Mem.PtrToInt`, `Expose`),
 which lies below `Mem.addrBound` with the whole block, as before issue
-#309; only unrevealed blocks may be placed above it. -/
+#309; only unrevealed blocks may be placed above it. So the converted
+value, one past the end included (C17 6.5.6p8), is at most the bound,
+and it is representable (6.3.2.3p6). -/
 theorem ptrToInt_below_bound {m m' : Mem} {pl : BlockId → Nat} {b : BlockId} {blk : Block} {off : Nat}
     {v : BitVec 64} (hc : Mem.Consistent m pl) (hb : m.blocks b = some blk) (h : m.PtrToInt (.blk b off) m' v) :
-    ∃ a, v = BitVec.ofNat 64 (a + off) ∧ a + blk.size ≤ Mem.addrBound := by
+    ∃ a, v = BitVec.ofNat 64 (a + off) ∧ a + blk.size ≤ Mem.addrBound ∧ a + off ≤ Mem.addrBound := by
   cases h with
-  | blk hb' _ he =>
+  | blk hb' hoff he =>
     rw [hb] at hb'; cases hb'
     cases he with
-    | mk hr _ => exact ⟨_, rfl, reveal_below_bound hc hb hr⟩
+    | mk hr _ =>
+      have h := reveal_below_bound hc hb hr
+      exact ⟨_, rfl, h, Nat.le_trans (Nat.add_le_add_left hoff _) h⟩
 
 /-! ### No address left: restriction 1 (b) -/
 
@@ -196,7 +200,8 @@ theorem reveal_full_none : (∃ pl, Mem.Consistent mFullR pl) ∧ ¬ ∃ m' a, m
 
 /-- A live `volatile int` (block 1), not revealed, beside `fullBlk`. -/
 def mFullV : Mem :=
-  { blocks := fun b => if b = 0 then some fullBlk else if b = 1 then some { oneBlk with size := 4, align := 4 } else none,
+  { blocks := fun b => if b = 0 then some fullBlk
+      else if b = 1 then some { oneBlk with size := 4, align := 4, volatile := [(0, 4)] } else none,
     next := 2, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
 
 /-- **The zero initialisation of a volatile object with no address left
@@ -325,43 +330,69 @@ theorem ret_out_share_ub (E : EnvSpec) (log : List Event) :
       cases h with
       | int _ => exact mSh_no_closure _ ⟨m₃, by simpa [Cont.scopes, Mem.freeAll] using hcl⟩
 
-/-- The byte at `2 ^ 47 - 8`, one fragment of the pointer to the object,
+/-- A shared eight-byte block at `2 ^ 47 - 8` whose first byte is one
+fragment of a pointer to block 2 and whose other bytes are integers. A
+lone fragment is not a pointer, so the call's sharing closure does not
+reach block 2 through it (C17 6.2.6.1p4). The environment can still read
+the byte. -/
+def fragSh : Block := { ptrSh with contents := fun i => if i = 0 then .frag (.blk 2 0) 0 else .int 0 }
+
+/-- `mSh` with `fragSh` in place of `ptrSh`. -/
+def mFr : Mem :=
+  { blocks := fun b => if b = 0 then some bigSh else if b = 1 then some fragSh else if b = 2 then some oneBlk
+      else none, next := 3, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+
+theorem mFr_no_reveal : ¬ ∃ m' a, mFr.Reveal 2 m' a := by
+  rintro ⟨m', a, h⟩
+  cases h with
+  | known hb _ ha => simp [mFr] at hb; subst hb; cases ha
+  | fresh hb _ _ hv =>
+    simp [mFr] at hb; subst hb
+    obtain ⟨-, h0, h1, hd, -⟩ := hv
+    have e0 := hd 0 bigSh 1 (by decide) rfl rfl trivial
+    have e1 := hd 1 fragSh (Mem.addrBound - 8) (by decide) rfl rfl trivial
+    simp [bigSh, fragSh, ptrSh, oneBlk, Mem.addrBound] at h1 e0 e1
+    omega
+
+/-- The byte at `2 ^ 47 - 8`, the fragment of the pointer to the object,
 cannot be exposed: the object has no address left. -/
-theorem mSh_no_expose (i : Nat) : ¬ ∃ m₁, Mem.ExposeFrags mSh [.frag (.blk 2 0) i] m₁ := by
+theorem mFr_no_expose (i : Nat) : ¬ ∃ m₁, Mem.ExposeFrags mFr [.frag (.blk 2 0) i] m₁ := by
   rintro ⟨m₁, h⟩
   cases h with
   | fragLive _ hp _ =>
     cases hp with
-    | blk _ _ he => cases he with | mk hr _ => exact mSh_no_reveal ⟨_, _, hr⟩
+    | blk _ _ he => cases he with | mk hr _ => exact mFr_no_reveal ⟨_, _, hr⟩
   | fragDead hnl => exact hnl ⟨oneBlk, rfl, rfl⟩
   | other h => exact h _ _ rfl
 
-theorem mSh_shared_at : Mem.SharedAt mSh (Mem.addrBound - 8) 1 ptrSh (Mem.addrBound - 8) :=
-  ⟨rfl, rfl, rfl, rfl, rfl, Nat.le_refl _, by simp [ptrSh, Mem.addrBound]⟩
+theorem mFr_shared_at : Mem.SharedAt mFr (Mem.addrBound - 8) 1 fragSh (Mem.addrBound - 8) :=
+  ⟨rfl, rfl, rfl, rfl, rfl, Nat.le_refl _, by simp [fragSh, ptrSh, Mem.addrBound]⟩
 
 /-- A pending call of `g`, returning `int`. -/
 def gFrame (c : ExprCont) (k : Cont) (a : Act) : Frame := .pending "g" [] [] SemTests.intTy (.hole []) c k a
 
 /-- **An environment read that needs an address the units have no room
-for is undefined** (`Step.envPlaceUB`, restriction 1 (b), issue #309):
-during a call, the environment reads the shared byte at `2 ^ 47 - 8`,
-one fragment of a pointer to an object with no address left; its
+for is undefined** (`Step.envPlaceUB`, restriction 1 (b), issue #309).
+This is a step witness from a synthetic waiting state. During a call to
+`g`, the environment reads the shared byte at `2 ^ 47 - 8`, the lone
+fragment of a pointer to an object with no address left, and its
 contract allows that. The response is neither permitted (`EnvOps`) nor
 the environment's violation (`EnvBadOps`). -/
 theorem env_read_place_ub (log : List Event) (c : ExprCont) (k : Cont) (a : Act) (v : BitVec 8) :
-    Step SemTests.L2 {} log (.wait [gFrame c k a] mSh) (some (.envStep [.read (Mem.addrBound - 8) v])) .wrong := by
-  refine .envPlaceUB rfl trivial trivial (.readPlace mSh_shared_at fun ⟨m₁, _, he, _⟩ => ?_) fun ⟨m', h⟩ => ?_
-  · exact mSh_no_expose _ ⟨m₁, by simpa [ptrSh] using he⟩
+    Step SemTests.L2 {} log (.wait [gFrame c k a] mFr) (some (.envStep [.read (Mem.addrBound - 8) v])) .wrong := by
+  refine .envPlaceUB rfl trivial ⟨_, _, _, _, _, _, _, _, _, rfl⟩ (.readExpose mFr_shared_at fun ⟨m₁, he⟩ => ?_)
+    fun ⟨m', h⟩ => ?_
+  · exact mFr_no_expose _ ⟨m₁, by simpa [fragSh] using he⟩
   · cases h with
     | read hr _ =>
       obtain ⟨b, blk, base, m₁, hsa, he, -⟩ := hr
       obtain ⟨hb, -, -, hsh, ha, hle, hlt⟩ := hsa
       rcases b with _ | _ | _ | b
-      · simp [mSh] at hb; subst hb; simp [bigSh] at ha; subst ha; simp [bigSh, Mem.addrBound] at hlt
-      · simp [mSh] at hb; subst hb; simp [ptrSh] at ha; subst ha
-        exact mSh_no_expose _ ⟨m₁, by simpa [ptrSh] using he⟩
-      · simp [mSh] at hb; subst hb; simp [oneBlk] at hsh
-      · simp [mSh] at hb
+      · simp [mFr] at hb; subst hb; simp [bigSh] at ha; subst ha; simp [bigSh, Mem.addrBound] at hlt
+      · simp [mFr] at hb; subst hb; simp [fragSh, ptrSh] at ha; subst ha
+        exact mFr_no_expose _ ⟨m₁, by simpa [fragSh] using he⟩
+      · simp [mFr] at hb; subst hb; simp [oneBlk] at hsh
+      · simp [mFr] at hb
 
 /-- A shared byte holding the integer 7, at 1. -/
 def intSh : Block :=
@@ -394,8 +425,8 @@ eight bytes aligned to 1) holds a pointer to `y` (block 3, eight bytes
 aligned to 8), stored whole; neither is revealed. Block 4, sixteen bytes
 aligned to 16, is dead but was alive with them (born 0, died 1), so a
 placement keeps it apart from them, and it has no room below the bound:
-the memory has no bounded placement, and `x` may be revealed anywhere in
-the hole `[8, 24)`. Returning `&x` reveals `x`, then shares `y`. If `x`
+the memory has no bounded placement, and `x` may be revealed at any
+base from 8 to 16, inside the hole `[8, 24)`. Returning `&x` reveals `x`, then shares `y`. If `x`
 went to 8, `y` goes to 16; if it went to 12, `y` has no room. -/
 
 def chL : Block :=

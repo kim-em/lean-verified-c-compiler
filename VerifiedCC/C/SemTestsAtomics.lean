@@ -1907,12 +1907,12 @@ theorem atomic_ub_some_rmw_blocked (E : EnvSpec) (log : List Event) (k : Cont) (
     | exact h5 ‹_›
     | exact h6 ‹_› ‹_›
 
-/-- `({ char big[2^47]; })`, whose object cannot be placed
+/-- `({ char big[1UL << 47]; })`, whose object cannot be placed
 (`SemTestsCompLit.stmt_expr_alloc_ub`). -/
 def bigSE : Ast.Expr := .mk (.stmtExpr #["big"] #[] none) intTy .rvalue default
 
 /-- **Nor of a statement expression whose objects cannot be placed**
-(`Step.stmtExprUB`): in `x++ + ({ char big[2^47]; })` with `x++`'s store
+(`Step.stmtExprUB`): in `x++ + ({ char big[1UL << 47]; })` with `x++`'s store
 pending, the statement expression, which cannot start, does not make
 the expression undefined until the store is made; nothing else does
 either. -/

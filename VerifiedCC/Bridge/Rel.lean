@@ -350,9 +350,9 @@ theorem placement (hI : MemInv ta m f) : Mem.Placement m (taTot ta) :=
     obtain ⟨a, ha, -, -, hlt⟩ := hI.placed b blk hb
     simp only [taTot, ha, Option.getD_some]; exact hlt
 
-/-- A memory related to a target memory is reached by a step that keeps
-the bound (`Mem.KeepsBound`): the target addresses are a bounded
-placement of it. -/
+/-- The target addresses are a bounded consistent placement of a memory
+related to a target memory. That is enough for `Mem.KeepsBound` from
+any predecessor `m₀`. -/
 theorem keepsBound (hI : MemInv ta m f) {m₀ : Mem} : Mem.KeepsBound m₀ m :=
   Mem.keepsBound_of_bounded ⟨taTot ta, hI.consistent, fun b blk hb => by
     obtain ⟨a, ha, -, -, hlt⟩ := hI.placed b blk hb

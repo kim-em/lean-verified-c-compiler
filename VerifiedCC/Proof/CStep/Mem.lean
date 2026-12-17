@@ -127,7 +127,8 @@ theorem overlap_mono {a a' c c' : Block} (h₁ : a.born = a'.born) (h₂ : c.die
 
 /-- A placement stays consistent when the blocks keep their sizes,
 alignments and births, die only if they were alive, the revealed
-addresses agree with it, and so do the recorded comparisons. -/
+addresses agree with it and leave the block below the bound
+(`a + size ≤ addrBound`), and the recorded comparisons agree with it. -/
 theorem consistent_of {m m' : Mem} {pl : BlockId → Nat} (hc : Consistent m pl)
     (hback : ∀ b blk', m'.blocks b = some blk' → ∃ blk, m.blocks b = some blk ∧ blk'.size = blk.size ∧
       blk'.align = blk.align ∧ blk'.born = blk.born ∧ (blk'.died = blk.died ∨ blk.died = none))
@@ -167,10 +168,13 @@ theorem le_placedEnd {m : Mem} {pl : BlockId → Nat} {b : BlockId} {blk : Block
 
 /-- **An allocation of a block that fits the address space on its own
 keeps a placement** (issue #309): put the new block above every existing
-one. Unrevealed blocks have no bound on their position, so running out
-of address space is never a property of the live objects together. The
-recorded comparisons must not mention the new block's identifier, which
-holds when they mention only allocated blocks. -/
+one. Unrevealed blocks have no bound on their position, so the live
+objects' cumulative size never stops the allocation from having a
+consistent placement. Later reveals and completed placements still need
+addresses below the bound, and they can fail (restriction 1 (b)). Each
+recorded comparison's operand locations must not depend on the new
+block's position `pl m.next`. That holds when the comparisons refer only
+to allocated blocks. -/
 theorem alloc_consistent {m : Mem} {pl : BlockId → Nat} (hc : Consistent m pl)
     (hb : ∀ b, m.next ≤ b → m.blocks b = none) {size align : Nat} {vr : List (Nat × Nat)} {k : BlockKind}
     {o : Owner} (hal : 0 < align) (hfit : align + size ≤ addrBound)
@@ -350,8 +354,9 @@ theorem bounded_reveal {m : Mem} {pl : BlockId → Nat} {b : BlockId} {blk : Blo
 /-- **In a memory with a bounded placement, a live block can always be
 revealed** (issue #309), at its position there, and the memory keeps
 that bounded placement. So restriction 1 (b), a reveal with no address
-left, needs a memory whose blocks no longer fit below the bound
-together, which the semantics never reached before #309. -/
+left, needs a memory with no bounded consistent placement, counting the
+recorded comparisons and the retained lifetimes. The semantics never
+reached such a memory before #309. -/
 theorem reveal_exists_of_bounded {m : Mem} {pl : BlockId → Nat} {b : BlockId} {blk : Block}
     (hc : Consistent m pl) (hbd : Bounded m pl) (hb : m.blocks b = some blk) (hal : blk.alive = true)
     (hd : blk.died = none) :
@@ -786,38 +791,6 @@ theorem ofAbiRet_pres {L : Linked} {cs es} {m m' : Mem} {t : CType} {r : Option 
   cases h with
   | void => exact Pres.refl m
   | val h => exact ofAbi_pres h
-
-/-! ### The sharing closure exists -/
-
-/-- The number of unshared blocks. -/
-def unshared (m : Mem) : Nat :=
-  ((List.range m.next).filter fun b => match m.blocks b with
-    | some blk => !blk.shared
-    | none => false).length
-
-theorem filter_length_lt {α : Type} (p q : α → Bool) :
-    ∀ (l : List α), (∀ x ∈ l, q x = true → p x = true) → ∀ y ∈ l, p y = true → q y = false →
-      (l.filter q).length < (l.filter p).length
-  | [], _, _, hy, _, _ => by cases hy
-  | x :: l, h, y, hy, hp, hq => by
-    have hle : ∀ (l : List α), (∀ x ∈ l, q x = true → p x = true) → (l.filter q).length ≤ (l.filter p).length := by
-      intro l h
-      induction l with
-      | nil => simp
-      | cons z l ih =>
-        simp only [List.filter_cons]
-        have ih' := ih fun x hx => h x (List.mem_cons_of_mem _ hx)
-        by_cases hz : q z = true
-        · simp only [hz, h z (List.mem_cons_self ..) hz, ↓reduceIte]; simpa using ih'
-        · simp only [hz, Bool.false_eq_true, ↓reduceIte]; split <;> simp <;> omega
-    rcases List.mem_cons.1 hy with rfl | hy'
-    · simp only [List.filter_cons, hp, hq, ↓reduceIte, List.length_cons, Bool.false_eq_true]
-      exact Nat.lt_succ_of_le (hle l fun x hx => h x (List.mem_cons_of_mem _ hx))
-    · have ih := filter_length_lt p q l (fun x hx => h x (List.mem_cons_of_mem _ hx)) y hy' hp hq
-      simp only [List.filter_cons]
-      by_cases hx : q x = true
-      · simp only [hx, h x (List.mem_cons_self ..) hx, ↓reduceIte]; simpa using ih
-      · simp only [hx, Bool.false_eq_true, ↓reduceIte]; split <;> simp <;> omega
 
 
 end VerifiedCC.Proof.CStep

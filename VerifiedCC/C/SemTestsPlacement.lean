@@ -15,14 +15,14 @@ count (`Mem.Placement`), so these memories behave as before #309:
 * `two_holes_reveal`: a reveal of `x` does not take the hole `y` needs:
   it is at 4, and `y` can still be revealed (`ValidAddr`);
 * `cmp_high_false`, `cmp_high_made`, `cmp_high_then_reveal`:
-  `&x == (char *)(2 ^ 47 + 1)` is false, and `(long)&x` is defined
+  `&x == (char *)((1UL << 47) + 1UL)` is false, and `(long)&x` is defined
   afterwards (`PlaceWith`);
 * `env_alloc_hole_invalid`: an environment allocation cannot take the
   hole an unrevealed local needs (`ValidAddr`);
 * `env_alloc_keeps_bound`, `argv_keeps_bound`: nor can one at an address
   outside every revealed block, nor `argv` (`Mem.KeepsBound`, in
-  `EnvOps.alloc` and `ArgsMem`); where no bounded placement is left, an
-  environment allocation is as before (`env_alloc_unbounded_ok`);
+  `EnvOps.alloc` and `ArgsMem`); where no bounded placement is left,
+  `KeepsBound` asks nothing (`env_alloc_unbounded_ok`);
 * `unbounded_reveal`, `unbounded_cmp_true`, `unbounded_misaligned`: in a
   memory with no bounded placement, any consistent placement counts;
 * `forced_aligned`: an access the bounded placements align is aligned
@@ -144,7 +144,7 @@ def high : Ptr := .addr (BitVec.ofNat 64 (2 ^ 47 + 1))
 theorem mCmp_consistent : Mem.Consistent mCmp (fun _ => 1) := by unfold mCmp; mem_cases
 theorem mCmp_bounded : Mem.Bounded mCmp (fun _ => 1) := by unfold mCmp; mem_cases
 
-/-- **`&x == (char *)(2 ^ 47 + 1)` is false** (issue #309): no placement
+/-- **`&x == (char *)((1UL << 47) + 1UL)` is false** (issue #309): no placement
 that counts puts `x` above the bound while one below it exists. -/
 theorem cmp_high_false (r : Bool) (h : mCmp.PtrEq (.blk 0 0) high r) : r = false := by
   cases h with
@@ -317,10 +317,10 @@ def argvB (a : Nat) : Block :=
   { size := 8, align := 8, contents := argvBytes [], alive := true, addr := some a, exposed := true,
     born := 1, died := none, volatile := [], shared := true, kind := .object true, owner := .env }
 
-/-- **Where no bounded placement is left, an environment allocation is as
-before** (`EnvOps.alloc`, issue #309): `mU` has none, so `KeepsBound`
-asks nothing, and eight bytes at 8 are permitted, with both locals above
-the bound. -/
+/-- **Where no bounded placement is left, an environment allocation may
+take the units' hole** (`EnvOps.alloc`, issue #309): `mU` has none, so
+`KeepsBound` asks nothing, and eight bytes at 8 are permitted, because
+both locals may be placed above the bound. -/
 theorem env_alloc_unbounded_ok : ∃ m', Mem.EnvOps (fun _ => False) mU [.alloc 8 8] m' := by
   have hn : mU.next = 4 := rfl
   let pl : BlockId → Nat := fun b =>
@@ -389,8 +389,8 @@ theorem unbounded_reveal : ∃ m', mU.Reveal 2 m' 8 :=
     plU, ⟨mU_consistent, fun h => absurd h mU_unbounded⟩, rfl⟩⟩
 
 /-- **A comparison true only above the bound** (`PlaceWith`, issue #309):
-the second local (block 3) may be at `2 ^ 47 + 8`, so `&y == (char
-*)(2 ^ 47 + 8)` may be true. -/
+the second local (block 3) may be at `2 ^ 47 + 8`, so `(char *)&y ==
+(char *)((1UL << 47) + 8UL)` may be true. -/
 theorem unbounded_cmp_true : mU.PtrEq (.blk 3 0) (.addr (BitVec.ofNat 64 (2 ^ 47 + 8))) true :=
   .unknownMay ⟨_, rfl, rfl⟩ trivial (fun _ _ _ h => by cases h.2) (.inl (by simp [Mem.ptrAddr, mU, memOf, ublk]))
     ⟨plU, ⟨mU_consistent, fun h => absurd h mU_unbounded⟩, by simp [Mem.locOf, plU]⟩

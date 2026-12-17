@@ -41,8 +41,9 @@ and the array `argv` at `0x2000`, `0x3000` and `0x4000`:
 * a parameter that does not fit the address space on its own:
   `params_unfit_ub` (startup is undefined, `CStep.bootParamsUB`);
 * an argument filling the address space below `Mem.addrBound`: `mFill`,
-  beside which `SemTestsDeep.params_place_beyond` still places `main`'s
-  parameters, above the bound (issue #309);
+  beside which `SemTestsDeep.params_place_beyond` still satisfies the
+  placement premise of a four-byte `argc`, above the bound (issue #309;
+  the full boot is #350);
 * `volatile int argc`: `vol_argc_booted` (booted, the parameter written
   by a volatile write first, `volEntry`);
 * no arguments: `boot_no_args` (from an initial state of the closed
@@ -359,8 +360,9 @@ theorem args2_initial : closedInit (LAV) (.start m₀ args2) :=
 
 /-! ### Arguments that fill the address space
 
-`SemTestsDeep.params_place_beyond` places `main`'s parameters beside
-them (issue #309). -/
+Beside them, the fixture leaves a consistent placement above the bound
+for an `argc`-sized block (`SemTestsDeep.params_place_beyond`, issue
+#309). Binding both parameters, the full boot, is #350. -/
 
 /-- `main`'s block at address 1. -/
 def mainBlk1 : Block := { mainBlk with addr := some 1 }
@@ -406,9 +408,10 @@ def pArgc0 : Param := ⟨{ name := "argc", type := intTy, align := 0, loc := def
 
 /-- **Startup is undefined when a parameter of `main` does not fit the
 address space on its own** (`CStep.bootParamsUB`): `argc` of alignment
-0 has no placement, so it cannot be bound. A parameter that fits is
-always placed, beside any arguments (`SemTestsDeep.params_place_beyond`,
-issue #309). -/
+0 has no placement, so it cannot be bound. A parameter that fits always
+meets the placement premise, beside any arguments
+(`SemTestsDeep.params_place_beyond`, issue #309); its initialisation is
+another premise. -/
 theorem params_unfit_ub (E : EnvSpec) : CStep (LAV #[pArgc0, pArgv]) E (.start m₀ args2) none (.run .wrong []) := by
   have hd : MainDef (LAV #[pArgc0, pArgv]) m₀ 0 (avMain #[pArgc0, pArgv]) (avBody #[pArgc0, pArgv]) :=
     ⟨0, _, blockOf_main _, rfl, rfl, rfl, .inr ⟨_, _, _, _, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩, rfl, rfl⟩

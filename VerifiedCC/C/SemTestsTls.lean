@@ -845,6 +845,7 @@ theorem lvs_not_wrong {X : Ctx} {r : RExpr} {m : Mem} (h : LVS r) : ¬ RedWrong 
     | enumFlt => cases h
     | litStoreUB => cases h
     | litStoreBFUB => cases h
+    | litZeroBFUB => cases h
     | volCplxLoad => cases h
     | volCplxStore => cases h
     | sqrtOperand => cases h
@@ -1601,7 +1602,7 @@ theorem threadStart_room_beyond : ThreadStart LV mFull (mFull.threadStart LV).1 
     have : (mFull.threadStart LV).1.constraints = [] := by decide
     rw [this] at hc; cases hc
 
-/-- `_Thread_local char big[2 ^ 47]`, the one object of a program, with a
+/-- `_Thread_local char big[1UL << 47]`, the one object of a program, with a
 synthetic initialiser used only to test its size and placement: one
 typed item and no flat items, which the frontend would not produce for
 `= { 0 }`. Its bytes are not materialised (`initBytes` is `some []`, and
