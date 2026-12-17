@@ -779,6 +779,9 @@ def manyVars : List String := ["v0", "v1", "v2", "v3", "v4", "v5", "v6", "v7", "
 def manyE : Expr :=
   manyVars.foldl (fun e v => addI e (rv (.mk (.var (.global v)) intTy .lvalue pos0))) one
 
+/-- `(1, x = 1, x = 1, ...)`, with 70 writes. -/
+def manyW : Expr := manyVars.foldl (fun e _ => cm e (asg xG one)) one
+
 /-- `(*pick() = 1) + (x = 1)` is refused (`Slice.fullChecks`), and `*pick()
 = 1` alone and `*pick() + (p = pick())` with `p` a pointer are not;
 with `n` automatic, `*pick() + (n = 1)` is only when `n`'s address is
@@ -790,7 +793,8 @@ h(x = 1)` is not (an argument's write before the root's store), and `x =
 not (the semantics settles the write by the call), nor is `x += (x = 1,
 skip && pick())` (a run that skips the only call is undefined in C17
 too), but `*pick() += (x = 1, skip && pick())` is; past 64 distinct accesses,
-a call with a nested write is refused, without one it is not. -/
+or 64 nested writes, a call with a nested write is refused, without one
+it is not. -/
 theorem d72_call_order :
     rejIds (Slice.fullChecks cs [] (addI (asg starPick one) (asg xG one))) = ["slice.call-order"] ∧
       rejIds (Slice.fullChecks cs [] (asg starPick one)) = [] ∧
@@ -811,7 +815,9 @@ theorem d72_call_order :
       rejIds (Slice.fullChecks cs [] (cAdd starPick (cm (asg xG one) (.mk (.logAnd (rv skG) pickE) intTy .rvalue pos0)))) =
         ["slice.call-order"] ∧
       rejIds (Slice.fullChecks cs [] (addI manyE (asg xG pickE))) = ["slice.call-order"] ∧
-      rejIds (Slice.fullChecks cs [] (addI manyE (rv starPick))) = [] := by
+      rejIds (Slice.fullChecks cs [] (addI manyE (rv starPick))) = [] ∧
+      rejIds (Slice.fullChecks cs [] (addI manyW pickE)) = ["slice.call-order"] ∧
+      rejIds (Slice.fullChecks cs [] (addI manyW one)) = [] := by
   decide +kernel
 
 end VerifiedCC.StructsTests

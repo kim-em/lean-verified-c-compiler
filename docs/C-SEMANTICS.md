@@ -3894,7 +3894,7 @@ activation has none.
   structure's bytes indeterminate, the choice 7.16.1.3p2 allows ("may
   modify ap so that it is no longer usable"); a later `va_arg` or
   `va_end` on it, without a new `va_start` or `va_copy`, has no step
-  (`va_arg_after_end_no_step`). GCC's `va_end` does nothing. A use of the bytes after `va_end` (a character read of `ap`, or `ap`'s bytes copied and then used) is then undefined as a use of an indeterminate value, where C17 gives them unspecified values (#267, round 18). *Less defined than C17 (7.16.1.3p2, 6.2.6.1p4): kept out by* `slice.function` (tests/intake/reject/variadic.c, va-end-bytes.c: no variadic definition, so no `va_start`) and `slice.expr` (`va_end` and the other varargs builtins are refused; tests/intake/reject/va-end-bytes.c).
+  (`va_arg_after_end_no_step`). GCC's `va_end` does nothing. A use of the bytes after `va_end` (a character read of `ap`, or `ap`'s bytes copied and then used) is then undefined as a use of an indeterminate value, where C17 gives them unspecified values (#267, round 18). *Less defined than C17 (7.16.1.3p2, 6.2.6.1p4): kept out by* `slice.function` (tests/intake/reject/variadic.c, va-end-bytes.c: no variadic definition, so no `va_start`) and `slice.expr` (`va_end` and the other varargs builtins are refused; tests/intake/reject/va-end-builtin.c).
 * `va_copy(dest, src)` (7.16.1.2; `Red.vaCopy`) needs bytes in `src`
   that read as a `va_list` (`VaListGet`: an integer `gp_offset`; an
   indeterminate one has no step) and copies its 24 bytes into `dest`: the structure holds no
