@@ -5622,7 +5622,9 @@ another integer object's no identifier, no `_Bool` (or C23 `bool`) and
 no `typeof`, `typeof_unqual` or GNU `__typeof__`/`__typeof` (C23
 `(typeof(true))p` converts to `_Bool`: issue #62) outside the operand of
 `sizeof`, `_Alignof`, C23 `alignof` or GNU `__alignof__`, which is not
-evaluated (also `sizeof _Generic(...)`; so `unsigned long n =
+evaluated (a conservative token scan: a parenthesised operand, or a
+unary one of primary expressions and postfix operators, is skipped, and
+anything else, such as `__alignof__ __extension__ g`, is scanned) (also `sizeof _Generic(...)`; so `unsigned long n =
 alignof(typeof(true));` passes in C23, issue #54),
 and a structure or union's none of these `_Bool` and `typeof`
 keywords (any spelling above) and no typedef name declared with one (`compInitBad`: its initialiser may name
