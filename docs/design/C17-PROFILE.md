@@ -619,12 +619,16 @@ unreachable, and decision 52 makes it exact.
   union's tail unspecified again, so no final sweep overwrites it. On
   the first entry into fresh storage, when nothing has written the
   object's bytes in its lifetime, today's prefill stays: every bit of the object outside its volatile
-  subobjects is zeroed before the initialiser's steps. The mask is
+  scalar leaves is zeroed before the initialiser's steps (a volatile
+  aggregate's padding is no leaf: it is zeroed by a plain write with no
+  event, padding being no scalar object, so `((volatile unsigned char
+  *)&v)[1]` for `volatile struct S { char c; int n; } v = {1, 2};` reads
+  a defined 0, 6.2.6.1p6). The mask is
   derived recursively along the initialiser's paths: at a union, the
   alternative the initialiser selects (its designated member, or the
-  first named one) is followed, and every volatile-qualified subobject
-  on the selected alternatives (its own qualifiers or inherited ones,
-  however deep) is masked; where no alternative is selected (an
+  first named one) is followed, and the scalar leaves of every
+  volatile-qualified subobject on the selected alternatives (its own
+  qualifiers or inherited ones, however deep) are masked; where no alternative is selected (an
   inactive tail), the bits where `VolatileAt` holds are masked. So in
   section 4.3's `union U { unsigned char c; volatile unsigned char
   v[2]; } u = { .c = 1 };` byte 1, an inactive tail the union
@@ -720,8 +724,9 @@ unreachable, and decision 52 makes it exact.
   initialises (its first named member, 6.7.9p10), not its alternatives.
   The split also zeroes the padding of every aggregate it zeroes,
   volatile ones included, by plain writes in layout order (6.7.9p10,
-  p21; padding is no scalar object, so the write has no event), without
-  relying on the fresh prefill, which masks volatile subobjects whole:
+  p21; padding is no scalar object, so the write has no event): on fresh
+  storage the prefill has zeroed that padding already, and on a re-entry
+  the split's writes do:
   in `struct S { char c; int n; }; volatile struct S a[2] = {{1, 2}};`
   padding byte 1 of `a[1]` is zero.
   Here a structure's members are a real decomposition, not alternative
@@ -1123,7 +1128,8 @@ copy's, and neither kind of copy turns a known bit into an unknown one. `Ptr` st
   keeps the uninitialised-read rule, so `*q = *p; out = *q;` for an
   uninitialised `unsigned *p` still has no volatile write, as today),
   when
-  every completion of the unknown bits consistent with the known ones is
+  every completion of the unknown bits consistent with the known ones and
+  with the values the run has already chosen for those identities is
   a valid representation of the type (always for the integer types but
   `_Bool`, and for `float` and `double`; for `_Bool` when the known bits
   leave only 0 and 1, as after `u.flag = 0` and a one-bit `_Bool`
@@ -1224,8 +1230,12 @@ never taken), the lvalue conversion itself is undefined, so the read is
 checked there, not at a later use (a read that is only copied or
 discarded is undefined too, and the C-SEMANTICS 6.3.2.1p2 annotation
 stays until that check lands); otherwise a field of a
-type with no trap representation (an `unsigned` field) has an
-unspecified value, so the use takes its unknown bits from the run's
+type with no trap representation (an `unsigned` field) whose unknown
+bits are `UndefSrc.fill` (bits today's rules fill: the field's
+neighbours written, `fillIndet`; a field never written since
+allocation, `UndefSrc.indet`, keeps today's `Step.condUB`, so `if
+(p->b) sink(1);` on an untouched `malloc` block still goes `wrong`) has
+an unspecified value, so the use takes its unknown bits from the run's
 stable per-identity choice (section 5.1: today's `fillIndet` fixes
 them once at the write, so two uses agree, and two volatile stores
 `out = p->b` emit the same value) rather than reaching `Step.condUB`: branching on `b`
