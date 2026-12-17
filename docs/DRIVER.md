@@ -655,7 +655,11 @@ take (GCC 11 takes `-std=c2x`, not `-std=c23`). C input is
 preprocessed by the host gcc (lean-c-frontend's `--cpp=external`), so a
 C23 dialect with C input is refused unless the host preprocessor's
 `__STDC_VERSION__` under it is C23's `202311L` (GCC 11's `-std=c2x`
-gives `202000L`, and its `#if true` takes the `#else` arm; decision 43).
+gives `202000L`, and its `#if true` takes the `#else` arm; decision 43),
+and also when it defines `__STDC_EMBED_FOUND__` (it implements `#embed`,
+whose result macros lean-c-frontend's command removes, so
+`__has_embed(...) == __STDC_EMBED_FOUND__` would take the wrong arm). This
+is checked before the frontend's headers are written.
 `__has_attribute` and `__has_c_attribute` are the host gcc's answers,
 not lean-cc's, while `__has_builtin`, `__has_feature` and
 `__has_extension` are lean-c-frontend's (its feature header, included
@@ -675,8 +679,11 @@ the dependency file, `-save-temps`'s `.i` and `-H`'s list, and the
 pre-pass that lists the files the build reads for the alias checks. So a
 header included only under the frontend's answers (`#if
 !__has_builtin(__builtin_apply)`) is in the dependency file and is
-protected from the build's outputs, and the dependency file also lists
-the frontend's own headers (a system directory, so not under `-MMD`).
+protected from the build's outputs. The preprocessor also reads the
+frontend's own headers (from its cache directory), but the published
+dependency file leaves them out, so a cleared cache does not break an
+incremental build; the rule's target is kept as written. `-C` and `-CC`
+are refused with C input.
 Preprocessing alone (`-E`, `-M`, `-MM`) is the host gcc's, with the
 user's options.
 

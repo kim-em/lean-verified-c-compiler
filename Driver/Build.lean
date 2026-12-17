@@ -242,12 +242,25 @@ def dropWordsStarting (pre : String) (l : String) : String := Id.run do
 and as the targets of `-MP`'s rules. A continuation line left empty is
 dropped, and the line before it ends the rule when it was its last. -/
 def dropPrereqsUnder (dir : String) (s : String) : String := Id.run do
-  let pre := dir ++ "/"
+  -- The directory as GCC spells it in a dependency rule (Codex round 7 on
+  -- PR #213: a cache directory with a space is written with `\ `).
+  let pre := String.join ((dir ++ "/").toList.map fun
+    | ' ' => "\\ " | '\t' => "\\\t" | '#' => "\\#" | '$' => "$$" | c => c.toString)
   let mut out : Array String := #[]
+  let mut first := true
   for l in s.splitOn "\n" do
     let cont := l.endsWith "\\"
     let body := if cont then (l.dropEnd 1).toString else l
-    let nb := dropWordsStarting pre body
+    -- The first rule's targets are kept as written (Codex round 7 on PR
+    -- #213: a `-MT` target under the directory).
+    let (keep, body) := if first then
+        match body.splitOn ": " with
+        | t :: rest@(_ :: _) => (t ++ ": ", ": ".intercalate rest)
+        | _ => if body.endsWith ":" then (body, "") else ("", body)
+      else ("", body)
+    first := false
+    let nb := keep ++ dropWordsStarting pre body
+    let body := keep ++ body
     if nb.trimAscii.isEmpty && !body.trimAscii.isEmpty then
       if !cont then
         if let some last := out.back? then

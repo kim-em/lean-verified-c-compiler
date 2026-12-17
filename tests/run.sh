@@ -1573,9 +1573,15 @@ else fail "intake: -fsyntax-only --time-report=defs.h: $(head -2 "$out/s1.err")"
 # when compiling C (Codex round 6 on PR #213).
 if grep -q cfrontend "$out/fcpp/x.d"; then fail "intake: -MD names the frontend's own headers: $(tr '\n' ' ' < "$out/fcpp/x.d")"
 else pass "intake: -MD names none of the frontend's own headers"; fi
-if (cd "$out/fcpp" && "$cc" -C -save-temps -c x.c -o xc.o 2>"$out/s1.err"); then fail "intake: -C -save-temps -c of C must be refused"
-elif grep -q "'-C' is not supported when compiling C" "$out/s1.err" && [ ! -e "$out/fcpp/x.i" ]; then pass "intake: -C -save-temps -c of C refused, nothing written"
-else fail "intake: -C -save-temps: $(head -2 "$out/s1.err")"; fi
+# Neither the saved intermediates (xc.i, xc.s) nor a time report over the
+# input are written (Codex round 7 on PR #213).
+for f in -C -CC; do
+  cp "$out/fcpp/x.c" "$out/fcpp/x.keep"
+  if (cd "$out/fcpp" && "$cc" $f -save-temps -c --time-report=x.c x.c -o xc.o 2>"$out/s1.err"); then fail "intake: $f -save-temps -c of C must be refused"
+  elif grep -q "'$f' is not supported when compiling C" "$out/s1.err" && [ ! -e "$out/fcpp/xc.i" ] && [ ! -e "$out/fcpp/xc.s" ] && [ ! -e "$out/fcpp/xc.o" ] && cmp -s "$out/fcpp/x.c" "$out/fcpp/x.keep"; then pass "intake: $f -save-temps -c --time-report=x.c of C refused, nothing written"
+  else fail "intake: $f -save-temps: $(head -2 "$out/s1.err")"; fi
+  rm -f "$out/fcpp/x.keep"
+done
 # -### probes nothing: no cache needed.
 (cd "$out/fcpp" && env -u HOME -u XDG_CACHE_HOME "$cc" -### -MD -c x.c 2>"$out/s1.err") && grep -q '"lean-cc" "-cc1"' "$out/s1.err" \
   && pass "intake: -### with no cache directory prints the plan" || fail "intake: -### with no cache: $(head -2 "$out/s1.err")"
@@ -1760,6 +1766,9 @@ printf 'int x = (typeof(true))((int *)0 + 1);\nint main(void) { return x; }\n' >
 { env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH gcc -std=c23 -nostdinc -dM -E -x c /dev/null 2>/dev/null \
   || env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH gcc -std=c2x -nostdinc -dM -E -x c /dev/null; } > "$out/c23.dm"
 c23v=$(sed -n 's/^#define __STDC_VERSION__ \([0-9]*\)L$/\1/p' "$out/c23.dm")
+# A C23 host that implements #embed is refused too (its result macros
+# would be removed; Codex round 7 on PR #213).
+if grep -q '^#define __STDC_EMBED_FOUND__ ' "$out/c23.dm"; then c23embed=1; else c23embed=0; fi
 printf '#if true\nint main(void) { return 17; }\n#else\nint main(void) { return 19; }\n#endif\n' > "$out/iftrue.c"
 if [ "${c23v:-0}" -lt 202311 ]; then
   if "$cc" -std=c23 -c "$out/iftrue.c" -o "$out/iftrue.o" 2>"$out/s1.err"; then fail "intake: -std=c23 with a host preprocessor below C23 ($c23v) must be refused"
@@ -1791,6 +1800,10 @@ if [ "${c23v:-0}" -lt 202311 ]; then
   if (cd "$out/c23st" && TMPDIR="$out/c23st/tmp" && mkdir -p "$TMPDIR" && export TMPDIR && "$cc" -std=c2x -nostdlib tr.c -o tr.out 2>"$out/s1.err"); then fail "intake: -std=c2x -nostdlib must be refused"
   elif grep -q "is not supported with C input on this host" "$out/s1.err" && [ -z "$(ls -A "$out/c23st/tmp")" ] && [ ! -e "$out/c23st/tr.out" ]; then pass "intake: -std=c2x -nostdlib refused before its startup object"
   else fail "intake: -std=c2x -nostdlib: $(head -1 "$out/s1.err") $(ls -A "$out/c23st/tmp")"; fi
+elif [ "$c23embed" -eq 1 ]; then
+  if "$cc" -std=c23 -c "$out/iftrue.c" -o "$out/iftrue.o" 2>"$out/s1.err"; then fail "intake: -std=c23 on a host that implements #embed must be refused"
+  else grep -q "its preprocessor implements #embed" "$out/s1.err" && [ ! -e "$out/iftrue.o" ] \
+    && pass "intake: -std=c23 refused, the host preprocessor implements #embed" || fail "intake: -std=c23 on an #embed host: $(head -2 "$out/s1.err")"; fi
 else
   for s in c23 gnu23; do
     rm -f "$out/iftrue-$s"
@@ -1799,7 +1812,7 @@ else
     else fail "intake: -std=$s on a C23 host: $(head -2 "$out/s1.err")"; fi
   done
 fi
-if [ "${c23v:-0}" -lt 202311 ]; then pass "intake: booltypeof.c (-std=c23): skipped, C23 is refused on this host"
+if [ "${c23v:-0}" -lt 202311 ] || [ "$c23embed" -eq 1 ]; then pass "intake: booltypeof.c (-std=c23): skipped, C23 is refused on this host"
 elif "$cc" -std=c23 -fsyntax-only "$out/booltypeof.c" 2>"$out/s1.err"; then fail "intake: a pointer converted to typeof(true) in a static initialiser (booltypeof.c, -std=c23) must be refused"
 else grep -q "^lean-cc: $out/booltypeof.c:1:10: this token of the initialiser of an integer, structure or union object with static storage could convert a pointer to _Bool" "$out/s1.err" \
   && pass "intake: a pointer converted to typeof(true) in a static initialiser refused (-std=c23)" || fail "intake: booltypeof.c: $(head -3 "$out/s1.err")"; fi

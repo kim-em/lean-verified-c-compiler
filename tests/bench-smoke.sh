@@ -483,6 +483,9 @@ if [ -x "$cc" ]; then
   # source's rejection.
   printf '#error fixture unavailable: No such file or directory\nint main(void) { return 0; }\n' > "$rc_/tests/errd.c"
   printf '#error fixture unavailable: Too many levels of symbolic links\nint main(void) { return 0; }\n' > "$rc_/tests/errl.c"
+  # The driver's refusal of a pragma starting with a string literal is a
+  # rejection (Codex round 7 on PR #213).
+  printf '#pragma "note"\nint main(void) { return 0; }\n' > "$rc_/tests/pragstr.c"
   echo 'int x;' > "$rc_/tests/unread.h"; chmod 000 "$rc_/tests/unread.h"
   printf '#include "unread.h"\nint main(void) { return 0; }\n' > "$rc_/tests/perm.c"
   if [ -r "$rc_/tests/unread.h" ]; then permok=skip; rm -f "$rc_/tests/perm.c"; else permok=check; fi
@@ -521,7 +524,7 @@ if [ -x "$cc" ]; then
     && grep -q $'^tests/inc.c\tfailed' "$rc_/t.tsv" && grep -q $'^tests/hdr.c\tok\t[1-9]' "$rc_/t.tsv" \
     && grep -q $'^tests/hdr2.c\tok\t[1-9]' "$rc_/t.tsv" && grep -q $'^tests/ovf.c\trejected' "$rc_/t.tsv" \
     && grep -q $'^tests/big.c\tfailed' "$rc_/t.tsv" && grep -q $'^tests/memoff.c\tfailed' "$rc_/t.tsv" \
-    && grep -q $'^tests/errd.c\trejected' "$rc_/t.tsv" && grep -q $'^tests/errl.c\trejected' "$rc_/t.tsv" && grep -q $'^tests/hash1.c\tfailed' "$rc_/t.tsv" && grep -q $'^tests/longh.c\tfailed' "$rc_/t.tsv" && { [ "$permok" = skip ] || grep -q $'^tests/perm.c\tfailed' "$rc_/t.tsv"; } \
+    && grep -q $'^tests/errd.c\trejected' "$rc_/t.tsv" && grep -q $'^tests/errl.c\trejected' "$rc_/t.tsv" && grep -q $'^tests/pragstr.c\trejected' "$rc_/t.tsv" && grep -q $'^tests/hash1.c\tfailed' "$rc_/t.tsv" && grep -q $'^tests/longh.c\tfailed' "$rc_/t.tsv" && { [ "$permok" = skip ] || grep -q $'^tests/perm.c\tfailed' "$rc_/t.tsv"; } \
     && grep -q $'^tests/hashh.c\tfailed' "$rc_/t.tsv" && grep -q $'^tests/deep.c\tfailed' "$rc_/t.tsv" && grep -q $'^tests/loopy.c\tfailed' "$rc_/t.tsv" \
     && grep -q 'big.c:.*\[bounds\.size\]$' "$rc_/err" && grep -q 'memoff.c:.*\[slice\.member\]$' "$rc_/err" \
     && [ -e "$rc_/as.used" ] \

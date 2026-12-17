@@ -148,6 +148,10 @@ invocation that cannot succeed: options the frontend cannot take
 def cPreflight (o : Options) (fo : Except String CFrontend.Options) : IO Unit := do
   let cs := o.inputs.filter (·.lang == .c)
   if cs.isEmpty then return
+  -- The plan's own refusal of a forwarded dependency output, before the
+  -- frontend's more general one.
+  if let some w := forwardedDepOutput o then
+    die (rejectMsg w "a dependency-output option given through -Wp, or -Xpreprocessor cannot be kept private until the compilation of C succeeds; give it directly (-MD, -MMD, -MF FILE)")
   if let .error e := fo then die e
   unless o.dryRun do checkDepEnv
   -- A C23 dialect the host preprocessor does not implement (decision 43;
@@ -156,6 +160,12 @@ def cPreflight (o : Options) (fo : Except String CFrontend.Options) : IO Unit :=
   if let .ok f := fo then
     unless o.dryRun do
       if let some e ← c23HostRefusal f cs[0]!.path then die e
+  -- With `-C` or `-CC`, a comment is a token, which can change which
+  -- headers the preprocessing pass reads, so it would not preprocess as
+  -- the frontend does (Codex round 6 on PR #213); refused here, before
+  -- planning, so that no time report is written (Codex round 7).
+  if let some a := o.cppOutArgs.find? (["-C", "-CC"].contains ·) then
+    die s!"lean-cc: '{a}' is not supported when compiling C (comments kept as tokens would make its preprocessing pass read otherwise than lean-c-frontend's)"
   -- (`-###` still shows how standard input would be read.)
   if cs.any (·.path == "-") && !o.dryRun then
     die "lean-cc: -: C from standard input is not supported yet (lean-c-frontend reads its input from a file)"
@@ -428,7 +438,9 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
     -- the check passes (`build`'s `stage`); a link the check will not read
     -- (`unchecked`) is not staged, so the restrictions of staging
     -- (`checkStagedLink`) do not apply to it (PR 21's eleventh review).
-    let (cpp, own) ← withoutReport ref (cCpp o fo)
+    -- What compiling C refuses, before the probe writes the frontend's
+    -- headers and before planning (Codex round 7 on PR #213).
+    let (cpp, own) ← withoutReport ref (do cPreflight o fo; cCpp o fo)
     let o := { o with ownHeaders := own }
     build ref o (compileToAsm ref units o fo) verifiedRefusal (cpp := cpp) (preflight := cPreflight o fo)
       (stage := staged)

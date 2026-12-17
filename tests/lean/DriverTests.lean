@@ -1085,6 +1085,10 @@ def feMacros (args : List String) : Option (Array CFrontend.MacroOption) :=
 #guard dropPrereqsUnder "/c" "x.o: x.c \\\n /c/f.h\n" == "x.o: x.c\n"
 #guard dropPrereqsUnder "/c" "x.o: x.c /c/f.h\n\n/c/f.h:\n" == "x.o: x.c\n\n"
 #guard dropPrereqsUnder "/c" "x.o: /cx.h a\\ /c/b.h\n" == "x.o: /cx.h a\\ /c/b.h\n"
+-- A directory GCC writes escaped, and a first target under the directory
+-- (Codex round 7 on PR #213).
+#guard dropPrereqsUnder "/a b" "x.o: x.c /a\\ b/f.h\n" == "x.o: x.c\n"
+#guard dropPrereqsUnder "/c" "/c/t.o: x.c /c/f.h\n" == "/c/t.o: x.c\n"
 
 /-- The frontend is told `__STDC_NO_COMPLEX__` and `__STDC_NO_THREADS__`
 (`frontendMacros`) before the user's macros, and a user's `-D` or `-U`
