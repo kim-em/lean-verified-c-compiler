@@ -1907,6 +1907,15 @@ def tlsView (f : Elf.File) : Except Elf.Error (List (String × Nat × Nat × Boo
 def tlsErr (f : Elf.File) : Option Elf.Error :=
   match tlsView f with | .error e => some e | .ok _ => none
 
+/-- `tlsF` with `x` at the reserved index `SHN_ABS` (`0xfff1`), and a
+thread-local section at that position of the section table. -/
+def tlsAbsF : Elf.File :=
+  let f := tlsF
+  let pad := (List.range (0xfff1 - 8)).map fun i => ({ ImageTests.sec0 with index := 8 + i } : Elf.Section)
+  { f with
+    symbols := f.symbols.map (fun y => if y.name == "x" then { y with shndx := 0xfff1 } else y)
+    sections := f.sections ++ pad ++ [{ tbssSec with index := 0xfff1, size := 0 }] }
+
 /-- The loader's view of `tlsF`: `.tdata` a section like `.data` was,
 `.tbss` left out (so its addresses, `.bss`'s, are no overlap), the
 thread-local `x` no symbol (its value is no address). -/
@@ -1974,6 +1983,13 @@ theorem tls_inside : True := by
   run_tac expectEq (tlsErr (tlsF (tbss := fun s => { s with addr := 0x401200 }))) (some (.badSection 7 "thread-local SHT_NOBITS section .tbss is not inside PT_TLS's zero-filled tail [0x401208, 0x401210)"))
   run_tac (expectEq (tlsErr (let f := tlsF; { f with segments := f.segments.filter (·.type != 7), header := { f.header with phnum := 2 } }))
     (some (.badSection 2 "thread-local section .tdata without a PT_TLS segment")))
+  -- `.tdata` at another file offset than `PT_TLS` maps to its address.
+  run_tac (expectEq (tlsErr { tlsF with sections := tlsF.sections.map fun s => if s.index == 2 then { s with offset := 0x208 } else s })
+    (some (.badSection 2 "thread-local section .tdata: its file offset 0x208 is not the one PT_TLS maps to its address")))
+  -- A thread-local symbol with a reserved index (`SHN_ABS`), whatever
+  -- the section at that position.
+  run_tac (expectEq (tlsErr tlsAbsF)
+    (some (.badSymbol 3 "thread-local symbol x is not defined in a thread-local section")))
   -- A thread-local symbol defined outside a thread-local section.
   run_tac (expectEq (tlsErr { tlsF with symbols := tlsF.symbols.map fun y => if y.name == "x" then { y with shndx := 1 } else y })
     (some (.badSymbol 3 "thread-local symbol x is not defined in a thread-local section")))
@@ -1993,9 +2009,11 @@ theorem tls_meets : True := by
   run_tac (expectEq (tlsErr (tlsF { tlsSeg with vaddr := 0x400040, offset := 0x40, filesz := 8, memsz := 8 }))
     (some (.badSegment 2 "PT_TLS: its initialization image [0x400040, 0x400048) meets the dynamic loader's metadata")))
   -- The interpreter's name over it, read for its `p_filesz` bytes though
-  -- `p_memsz` says 0.
+  -- `p_memsz` says 0; but not a `p_memsz` tail past the name.
   run_tac (expectEq (tlsErr (tlsF (extra := [{ tlsSeg with index := 3, type := 3, filesz := 8, memsz := 0 }])))
     (some (.badSegment 2 "PT_TLS: its initialization image [0x401200, 0x401208) meets the dynamic loader's metadata")))
+  run_tac (expectEq ((tlsF (extra := [{ tlsSeg with index := 3, type := 3, vaddr := 0x4011f8, offset := 0x1f8, filesz := 8, memsz := 16 }])).tlsErrors.toOption)
+    (some ()))
   run_tac expectEq (tlsErr (tlsF (tdataFlags := 3))) (some (.badSection 2 "section .tdata meets PT_TLS's initialization image [0x401200, 0x401208)"))
   run_tac expectEq (tlsErr (tlsF (tbss := fun s => { s with flags := 3, addr := 0x401204, size := 4 }))) (some (.badSection 7 "section .tbss meets PT_TLS's initialization image [0x401200, 0x401208)"))
   trivial

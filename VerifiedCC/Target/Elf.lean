@@ -892,7 +892,8 @@ asks (`tlsErrors`; each refusal names its program or section header):
   (`loaderMeta`, which includes the program-header table at `AT_PHDR`,
   and the interpreter's name, `p_filesz` bytes at `PT_INTERP`'s address);
 * every thread-local section (`SHF_TLS`) allocated and inside `PT_TLS`:
-  one with contents (`.tdata`) in the initialization image, a
+  one with contents (`.tdata`) in the initialization image, at the file
+  offset `PT_TLS` maps there, a
   `SHT_NOBITS` one (`.tbss`) in the zero-filled tail
   `[p_vaddr + p_filesz, p_vaddr + p_memsz)`, each with its alignment
   (`sh_addralign`, 0 or a power of two) at most `p_align` and met by its address, so met in
@@ -948,10 +949,13 @@ def tlsErrors : R Unit := do
       unless f.loads.any (fun l => l.read && l.vaddr ≤ lo && mid ≤ l.vaddr + l.filesz &&
           g.offset == l.offset + (lo - l.vaddr)) do
         throw (.badSegment g.index s!"PT_TLS: its initialization image [{hex lo}, {hex mid}) is not mapped from the file, readable, at p_vaddr by one loadable segment")
-      -- With the interpreter's name as the loader reads it, `p_filesz`
-      -- bytes (`dynamicErrors`), whatever `p_memsz` says.
-      let interps := (f.segments.filter (·.type == PT_INTERP)).map fun i => (i.vaddr, i.vaddr + i.filesz)
-      if (f.loaderMeta ++ interps).any (fun (a, b) => a < b && lo < b && a < mid) then
+      -- The interpreter's name as the loader reads it, `p_filesz` bytes
+      -- (`dynamicErrors`), in place of `loaderMeta`'s `p_memsz` range.
+      let interpSegs := f.segments.filter (·.type == PT_INTERP)
+      let interpMem := interpSegs.map fun i => (i.vaddr, i.vaddr + i.memsz)
+      let interps := interpSegs.map fun i => (i.vaddr, i.vaddr + i.filesz)
+      let ranges := (f.loaderMeta.filter (!interpMem.contains ·)) ++ interps
+      if ranges.any (fun (a, b) => a < b && lo < b && a < mid) then
         throw (.badSegment g.index s!"PT_TLS: its initialization image [{hex lo}, {hex mid}) meets the dynamic loader's metadata")
     for s in f.sections do
       if s.tls then
@@ -965,6 +969,8 @@ def tlsErrors : R Unit := do
         else
           unless lo ≤ s.addr && s.addr + s.size ≤ mid do
             throw (.badSection s.index s!"thread-local section {s.name} is not inside PT_TLS's initialization image [{hex lo}, {hex mid})")
+          unless s.offset == g.offset + (s.addr - lo) do
+            throw (.badSection s.index s!"thread-local section {s.name}: its file offset {hex s.offset} is not the one PT_TLS maps to its address")
       else if g.filesz > 0 && s.alloc && s.size > 0 && s.addr < mid && lo < s.addr + s.size then
         throw (.badSection s.index s!"section {s.name} meets PT_TLS's initialization image [{hex lo}, {hex mid})")
   | g :: h :: _ => throw (.badSegment h.index s!"a second PT_TLS (the first is program header {g.index})")
@@ -972,7 +978,7 @@ def tlsErrors : R Unit := do
   -- (`definedSymbols`), names a thread-local section.
   let secs := f.sections.toArray
   for y in f.symbols do
-    if y.type == STT_TLS && y.defined && !((secs[y.shndx]?.map (·.tls)).getD false) then
+    if y.type == STT_TLS && y.defined && (y.shndx ≥ SHN_LORESERVE || !((secs[y.shndx]?.map (·.tls)).getD false)) then
       throw (.badSymbol y.index s!"thread-local symbol {y.name} is not defined in a thread-local section")
 
 /-! ### Position-independent executables (milestone 6)
