@@ -1244,6 +1244,9 @@ open; its branch has `tests/intake/reject/atomic-lock-free.c`).
   `fwrite`, `fgets` with `n` at most 1, `ungetc(EOF, s)`,
   `perror` on its temporary-stream path) give no 7.21.2p8 edge
   (CONCURRENCY.md 2.2); blocking, on #422.
+- planned (milestone 10, #149): a successful `free`'s `errno` restore
+  follows its allocator release, as in the pinned glibc, so the 7.22.3p2
+  edge does not order it (CONCURRENCY.md 2.2); blocking, on #428.
 
 **Open for the inventory**: complete docs/C-SEMANTICS.md's inventory
 with a mechanical check where possible; later finds are added in
