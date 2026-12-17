@@ -1493,8 +1493,8 @@ want=$(sed -n 's/^# expect: //p' "$pl/reported.txt")
 "$root/scripts/pipefail-lint.sh" "$pl/reported.txt" > "$out/pl.out"; r=$?
 [ "$r" -eq 1 ] && pass "#68: the lint exits 1 on findings" || fail "#68: the lint exits $r on findings"
 got=$(grep -F ': unsupported (' "$out/pl.out" | cut -d: -f2 | tr '\n' ' ')
-[ "$got" = "38 39 40 58 59 60 81 86 " ] && pass "#84, #104: a wrapper, a command named by an expansion and sh -c, path-qualified or not, and env -S are reported as unsupported" \
-  || fail "#84, #104: the lint reports unsupported at lines '$got', not '38 39 40 58 59 60 81 86 '"
+[ "$got" = "38 39 40 58 59 60 75 80 " ] && pass "#84, #104: a wrapper, a command named by an expansion and sh -c, path-qualified or not, and env -S are reported as unsupported" \
+  || fail "#84, #104: the lint reports unsupported at lines '$got', not '38 39 40 58 59 60 75 80 '"
 "$root/scripts/pipefail-lint.sh" "$pl/clean.txt" > "$out/pl.out" 2>&1 \
   && [ ! -s "$out/pl.out" ] && pass "#68, #84: has, other greps, ||, process substitution, here-strings and here-documents, comments, quoted text, case patterns, arithmetic, greps reading a file in a loop and reasoned exemptions are not reported" \
   || fail "#68, #84: the lint reports clean sites: $(head -3 "$out/pl.out")"
@@ -1574,13 +1574,11 @@ if plt=$(mktemp -d); then
   # command that reads the pipe, and an operator split by a continued
   # line fail closed.
   printf 'seq 100000 | if true; then case x in (esac) :;; esac; grep -q 1; fi\nseq 100000 | if true; then case x in a|esac) :;; esac; grep -q 1; fi\n' > "$plt/esacpat.sh"
-  printf 'cat <<${a:-foo bar}\n${a:-foo\n${a:-foo bar}\nseq 100000 | grep -q 1\n' > "$plt/hdexp.sh"
   printf 'yes -- - | { grep -q -- - 0>&3; } 3>&0\n' > "$plt/fddup.sh"
-  printf "cat <<\$'E\\\\c\\\\\\\\F'\nbody\nE\034F\nseq 1 | grep -q 1\n" > "$plt/hdfs.sh"
-  got=$("$root/scripts/pipefail-lint.sh" "$plt/esacpat.sh" "$plt/hdexp.sh" "$plt/fddup.sh" "$plt/hdfs.sh" < /dev/null 2>&1 | sed 's|^.*/||; s|: .*||' | tr '\n' ' ')
-  [ "$got" = "esacpat.sh:1 esacpat.sh:2 hdexp.sh:4 fddup.sh:1 hdfs.sh:4 " ] \
-    && pass "#104: the lint follows (esac), an expansion in a delimiter, 3>&0 and \$'\\c\\\\'" \
-    || fail "#104: the lint reports '$got' for esacpat.sh, hdexp.sh, fddup.sh and hdfs.sh"
+  got=$("$root/scripts/pipefail-lint.sh" "$plt/esacpat.sh" "$plt/fddup.sh" < /dev/null 2>&1 | sed 's|^.*/||; s|: .*||' | tr '\n' ' ')
+  [ "$got" = "esacpat.sh:1 esacpat.sh:2 fddup.sh:1 " ] \
+    && pass "#104: the lint follows (esac) and 3>&0" \
+    || fail "#104: the lint reports '$got' for esacpat.sh and fddup.sh"
   printf 'cat <<${a:-"x"}\nbody\n${a:-"x"}\n' > "$plt/hdexpq.sh"
   lint_cannot "$plt/hdexpq.sh"
   printf 'seq 100000 | cat <(grep -q 1)\n' > "$plt/inpst2.sh"
@@ -1647,8 +1645,8 @@ if plt=$(mktemp -d); then
   printf 'for case in x; do yes x | grep -q x; done\n' > "$plt/forcase.sh"
   printf 'yes x | { grep -q x 3<<<other 30<&0 0<&3"0"; }\n' > "$plt/fdpre.sh"
   printf 'seq 100000 | { grep -q x 3<<<x 3<&3 0<&3; cat >/dev/null; }\n' > "$plt/fdself.sh"
-  got=$("$root/scripts/pipefail-lint.sh" "$plt/forcase.sh" "$plt/fdpre.sh" "$plt/fdself.sh" < /dev/null 2>&1 | sed 's|^.*/||; s|: .*||' | tr '\n' ' ')
-  [ "$got" = "forcase.sh:1 fdpre.sh:1 " ] && pass "#104: the lint reads for case, 3<&3 and 0<&3\"0\" as Bash does" \
+  got=$("$root/scripts/pipefail-lint.sh" "$plt/forcase.sh" "$plt/fdpre.sh" "$plt/fdself.sh" < /dev/null 2>&1 | sed -E 's|^[^:]*/([^/:]+:[0-9]+): .*|\1|' | tr '\n' ' ')
+  [ "$got" = "forcase.sh:1 fdpre.sh:1 fdself.sh:1 " ] && pass "#104: the lint reads for case and 0<&3\"0\" as Bash does, and 3<&3 0<&3 as the pipe" \
     || fail "#104: the lint reports '$got' for forcase.sh, fdpre.sh and fdself.sh"
   printf 'cat <<${a:-$( echo hi )}\n${a:-$(echo hi)}\nyes | grep -q y\n' > "$plt/hdcmd2.sh"
   lint_cannot "$plt/hdcmd2.sh"
@@ -1667,6 +1665,29 @@ if plt=$(mktemp -d); then
   lint_cannot "$plt/hddqcmd.sh"
   printf 'cat << <( : )\n<(:)\nyes | grep -q y\n' > "$plt/hdpsub.sh"
   lint_cannot "$plt/hdpsub.sh"
+  # Codex round 18 on PR #206: for(( is an arithmetic for; an exemption
+  # after a group binds to its own pipeline only. Only a plain here-document
+  # delimiter is followed; a pipeline in a group that reads a pipe, and a
+  # pending here-document across a continued line in a substitution, fail
+  # closed; any copy into stdin but <&- is taken to be the pipe.
+  printf 'seq 100000 | for((i=0;i<1;i++)); do grep -q 1; done\n' > "$plt/forarith2.sh"
+  printf 'seq 100000 | grep -q 1; printf x | { grep -q x; } # pipefail-ok: printf writes one byte\n' > "$plt/exgrp.sh"
+  printf 'seq 100000 | { env -i grep -q 1 3</dev/stdin 0<&3; }\n' > "$plt/fdstdin.sh"
+  printf 'producer | { grep -q pat 3<<<pat 0>&3; }\n' > "$plt/fdhs.sh"
+  got=$("$root/scripts/pipefail-lint.sh" "$plt/forarith2.sh" "$plt/exgrp.sh" "$plt/fdstdin.sh" "$plt/fdhs.sh" < /dev/null 2>&1 | sed -E 's|^[^:]*/([^/:]+:[0-9]+): .*|\1|' | tr '\n' ' ')
+  [ "$got" = "forarith2.sh:1 exgrp.sh:1 fdstdin.sh:1 fdhs.sh:1 " ] && pass "#104: the lint follows for((, a trailing group exemption, and takes 0<&3 as the pipe" \
+    || fail "#104: the lint reports '$got' for forarith2.sh, exgrp.sh, fdstdin.sh and fdhs.sh"
+  for hd in ':<( : )' '"${x:-"a b"}"' '${END}' "\$'EOF'" '"E\qF"' "''"; do
+    printf 'cat <<%s\nbody\n' "$hd" > "$plt/hdword.sh"
+    "$root/scripts/pipefail-lint.sh" "$plt/hdword.sh" < /dev/null > /dev/null 2>&1; r=$?
+    [ "$r" -eq 2 ] && pass "#104: the lint fails closed on the here-document delimiter $hd" || fail "#104: the lint exits $r on the delimiter $hd"
+  done
+  printf 'producer | { printf x | grep -q x # pipefail-ok: one byte\ngrep -q x; }\n' > "$plt/grppipe.sh"
+  lint_cannot "$plt/grppipe.sh"
+  printf 'printf x | { seq 100000 | grep -q 1; } # pipefail-ok: printf writes one byte\n' > "$plt/grppipe2.sh"
+  lint_cannot "$plt/grppipe2.sh"
+  printf 'cat <<EOF "$(printf x\\\n)"\nbody\nEOF\n' > "$plt/hdjoin.sh"
+  lint_cannot "$plt/hdjoin.sh"
   printf 'producer | grep -q pat\n' > "$plt/nogit/mode=other.sh"
   got=$(cd "$plt/nogit" && "$root/scripts/pipefail-lint.sh" mode=other.sh); r=$?
   [ "$r" -eq 1 ] && [ "$got" = "mode=other.sh:1: producer | grep -q pat" ] \

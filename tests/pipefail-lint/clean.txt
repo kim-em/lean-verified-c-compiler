@@ -33,9 +33,6 @@ producer | grep "\-q"                    # the pattern \-q, not -q (#104)
 x=$(case x in esac)                      # an empty case (#104)
 case x in case) echo ;; esac             # a pattern spelled like a reserved word (#104)
 n=$(( $(echo '(' > /dev/null; echo 1) + 1 ))   # a quoted ( in a substitution in arithmetic (#104)
-cat <<${END}
-producer | grep -q pat (an expansion-shaped delimiter, #104)
-${END}
 cat <<END
 a continued line \
 END
@@ -53,9 +50,6 @@ producer | grep -q pat (a here-document read before the group, #104)
 EOF
   wc -l
 }
-cat <<$'EOF'
-producer | grep -q pat (an ANSI-C quoted delimiter, #104)
-EOF
 cat <<EOF
 \
 EOF
@@ -73,42 +67,16 @@ producer | { grep -q pat 2>&1</dev/null; }   # the 1 is the operand of 2>&, stdi
 { # pipefail-ok: writes one short line (an exemption opening the producer group, #104)
   echo x
 } | grep -q x
-producer | { grep -q pat 3<<<pat 0>&3; }   # 0>&3: stdin is the here-string (#104)
-cat <<$'\u0045OF'
-producer | grep -q pat (a Unicode-escaped delimiter, #104)
-EOF
-# An ANSI-C delimiter with a \a escape, decoded as Bash does (#104).
-cat <<$'E\aF'
-producer | grep -q inside
-EF
-# In a double-quoted delimiter a backslash before an ordinary character
-# stays (#104).
-cat <<"E\qF"
-EqF
-producer | grep -q inside
-E\qF
 printf x | if true; then grep -q x; fi # pipefail-ok: printf writes one byte (the incoming pipe, after the compound)
-# Hexadecimal escapes are bytes (#104).
-cat <<$'\xc3\xa9'
-producer | grep -q inside
-é
-# Here-documents pending across an ordinary group, read in order; and a
-# delimiter Bash ends at a decoded NUL (#104).
+# Here-documents pending across an ordinary group, read in order (#104).
 cat <<A | { cat <<B; }
 producer | grep -q inside
 A
 producer | grep -q inside
 B
-cat <<$'END\0ignored'
-producer | grep -q inside
-END
-# Here-documents pending across a closed group, and a control escape of a
-# digit (#104).
+# Here-documents pending across a closed group (#104).
 { cat <<A; } | cat <<B
 producer | grep -q inside
 A
 producer | grep -q inside
 B
-cat <<$'E\c2F'
-producer | grep -q inside
-EF

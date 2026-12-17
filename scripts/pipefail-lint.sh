@@ -46,16 +46,15 @@
 # - a piped group, subshell, process substitution or compound command
 #   opened inside a frame that already reads a pipe (`a | { b | { ...; };
 #   }`, `a | while ...; do b | if ...; fi; done`);
-# - a pipeline of its own inside a substitution whose command or frame
-#   reads a pipe (`printf x | v=$(a | b)`), and an input process
-#   substitution there;
+# - a pipeline of its own inside a substitution, group or subshell whose
+#   command or frame reads a pipe (`printf x | v=$(a | b)`, `a | { b |
+#   c; }`), and an input process substitution there;
 # - a here-document opened inside a command, process or backquote
 #   substitution, or still pending while a substitution is open across
 #   lines (`cat <<END "$(...` then `)"`);
-# - a here-document delimiter that is continued, is empty or a process
-#   substitution, has a command substitution, a quote in an expansion, a
-#   non-ASCII `\u` escape or a decoded 0x01 or 0x7f byte (which Bash
-#   escapes);
+# - a here-document delimiter other than a plain word of letters, digits,
+#   `_`, `.` and `-`, whole, quoted whole with \047 or ", or after one
+#   backslash (Bash respells or extends others);
 # - an extended (extglob) case pattern, or a line continued inside a case
 #   pattern;
 # - an operator split by a continued line (`<\` then `<EOF`, `;\` then
@@ -126,7 +125,7 @@ function code(t) { return t == "top" || t == "cmd" || t == "par" || t == "pst" |
 function owner(   k) { k = d; while (!code(T[k])) k--; return k }
 function addc(c,   k) { k = owner(); W[k] = W[k] c; INW[k] = 1 }
 function reset(k) { W[k] = ""; INW[k] = 0; NW[k] = 0; CL[k] = 0; PIPED[k] = 0; PS[k] = 0; PF[k] = 0
-  KW[k] = 0; KPL[k] = 0; KSD[k] = 0; OSUB[k] = 0; CASE[k] = 0; RED[k] = ""; SIN[k] = 0; DFD[k] = ""; FV[k] = 0; CONT[k] = 0; QW[k] = 0; TK[k] = 0
+  KW[k] = 0; KPL[k] = 0; KSD[k] = 0; OSUB[k] = 0; CASE[k] = 0; RED[k] = ""; SIN[k] = 0; DFD[k] = ""; FV[k] = 0; GD[k] = 0; CONT[k] = 0; QW[k] = 0; TK[k] = 0
   KST[k] = 0; PST[k] = 0; PLN[k] = ++NPL; PL0[k] = PLN[k]; PPL[k] = 0; PPLN[k] = 0; KPS[k] = 0 }
 # Whether a frame at or around k already reads a pipe: a group or
 # subshell after one (PF), an output substitution (OSUB) or a piped
@@ -145,7 +144,7 @@ function push(t,   p) { p = d; d++; T[d] = t; if (code(t)) { reset(d); PF[d] = (
 # finding inside it is reported, and exempted, from the pipeline start (#104).
 function pushcode(t, piped,   o) { o = owner(); if (piped && (PIPED[o] || t == "pst") && inpipedframe(o)) nested("a piped group, subshell or process substitution"); push(t); PF[d] = piped
   if (piped) PST[d] = (PIPED[o] && PS[o]) ? PS[o] : pstart(o) ? pstart(o) : (PS[o] ? PS[o] : (pstart(o) ? pstart(o) : (CL[o] ? CL[o] : FNR))) }
-function closeframe(   k) { k = d; endword(); endcmd(k); d-- }
+function closeframe(   k) { k = d; endword(); endcmd(k); d--; GD[owner()] = 1 }
 function pop() { if (code(T[d])) closeframe(); else d-- }
 # A finding, with the pipeline each frame around it was in (FPS, and FPC
 # that of a piped compound it is in, which the separators inside the
@@ -268,6 +267,7 @@ function endcmd(k) {
 # first line of the command is that of the compound (KST), so that a pipe after it
 # starts its pipeline there (#104).
 function closekw(k) {
+  GD[k] = 1
   if (KPL[k] && KW[k] <= KPL[k]) {
     # The incoming pipeline goes on after the compound (Codex round 7).
     PLN[k] = KPN[k]
@@ -323,7 +323,7 @@ function endword(   k, w, r, q, st, fv) {
     if (w == "time") { TK[k] = 1; CL[k] = 0; return }
     if (w ~ /^(then|do|else|elif|in|!)$/) { CL[k] = 0; return }
     if (w == "{") { if (!CL[k]) CL[k] = FNR; pushcode("brace", inpiped(k)); return }
-    if (w == "}" && T[k] == "brace") { endcmd(k); d--; return }
+    if (w == "}" && T[k] == "brace") { endcmd(k); d--; GD[owner()] = 1; return }
   }
   TK[k] = 0
   if (NW[k] == 0 && !CL[k]) CL[k] = FNR
@@ -335,7 +335,9 @@ function pipe(   k) {
   # outside the subset (Codex round 15 on PR #206: an exemption of the
   # outer pipe would cover it).
   # (Through groups inside the substitution too: Codex round 16.)
+  # (Or in a group or subshell that reads one: Codex round 18.)
   if (!PIPED[k] && insubpiped(k)) nested("a pipeline in a substitution")
+  else if (!PIPED[k] && k > 0 && T[k] ~ /^(brace|par)$/ && inpipedframe(k)) nested("a pipeline in a group")
   if (!PS[k]) PS[k] = CL[k] ? CL[k] : FNR
   endcmd(k); PIPED[k] = 1; CL[k] = 0; CONT[k] = 1
 }
@@ -344,7 +346,7 @@ function sep(op,   k) {
   # The pipeline just ended, and its line: a comment later on that line,
   # before another command starts, still follows it (`a | grep -q x; #
   # pipefail-ok: ...`).
-  PPL[k] = PLN[k]; PPLN[k] = FNR
+  PPL[k] = PLN[k]; PPLN[k] = FNR; GD[k] = 0
   PIPED[k] = 0; PS[k] = 0; CL[k] = 0; CONT[k] = (op == "&&" || op == "||"); PLN[k] = ++NPL
 }
 # An exemption, with the depth of the frame it is in and the pipeline of
@@ -356,7 +358,8 @@ function comment(s,   k, p) { if (s ~ /^#[ \t]*pipefail-ok:[ \t]*[^ \t]/) { k = 
   # The pipeline of the frame around the group, which the group is a
   # producer of (Codex round 9 on PR #206).
   if (EXO[FNR]) { p = k - 1; while (p > 0 && !code(T[p])) p--; EXOD[FNR] = p; EXOP[FNR] = PLN[p] }
-  EXQ[FNR] = (NW[k] == 0 && !INW[k] && PPLN[k] == FNR) ? PPL[k] : -1
+  # (No group closed since either: Codex round 18 on PR #206.)
+  EXQ[FNR] = (NW[k] == 0 && !INW[k] && !GD[k] && PPLN[k] == FNR) ? PPL[k] : -1
   # After a pipeline ended on its line (`a | grep -q x &&`), it exempts that
   # one only, not the next (Codex round 8 on PR #206).
   if (EXQ[FNR] != -1 && !PIPED[k]) EXP[FNR] = -1 } } }
@@ -395,9 +398,10 @@ function ansiesc(line, i,   x, v, m) {
 # The here-document delimiter word at i of line, as Bash reads it: quote
 # removal only, no expansion (`<<${END}` ends at the line ${END}; #104).
 # Sets HDW, HDQW (whether it was quoted) and returns the index after it.
-function hdword(line, i,   n, c, q, nul, x, m, v) {
+function hdword(line, i,   n, c, q, nul, x, m, v, s0) {
   n = length(line); HDW = ""; HDQW = 0; q = ""
   while (i <= n && index(" \t", substr(line, i, 1))) i++
+  s0 = i
   while (i <= n) {
     c = substr(line, i, 1)
     # $\047...\047 with its escapes decoded (`<<$\047EO\\\047F\047` ends at EO\047F).
@@ -438,9 +442,10 @@ function hdword(line, i,   n, c, q, nul, x, m, v) {
   # A quote still open at the end of the line continues the word on the
   # next (Codex round 5 on PR #206).
   if (q != "") HDCONT = 1
-  # No word (`<< <( : )`, a process substitution): not followed (Codex
-  # round 17 on PR #206).
-  if (HDW == "" && !HDQW) HDX = 1
+  # Only a plain word, whole, quoted whole, or after one backslash, is
+  # followed (Codex round 18 on PR #206: Bash respells or extends others,
+  # `<<:<( : )`, `<<"${x:-"a b"}"`): any other delimiter fails the scan.
+  if (substr(line, s0, i - s0) !~ /^(\\?[A-Za-z0-9_.-]+|\047[A-Za-z0-9_.-]+\047|"[A-Za-z0-9_.-]+")$/) HDX = 1
   return i
 }
 function scanline(line,    n, i, c, t, k, two, three, join, x, v, m, fd, toin, hs) {
@@ -544,6 +549,8 @@ function scanline(line,    n, i, c, t, k, two, three, join, x, v, m, fd, toin, h
       if (!INW[k] && NW[k] == 0 && two == "((") { FV[k] = 0; push("arith"); AP[d] = 2; i += 2; continue }
       # `in(` opens the first pattern (Codex round 12 on PR #206).
       if (INW[k] && !QW[k] && W[k] == "in" && CASE[k] > 0 && CS[k, CASE[k]] == "hdr") { endword(); CP[k, CASE[k]] = 1; i++; continue }
+      # `for((` is an arithmetic for (Codex round 18 on PR #206).
+      if (INW[k] && !QW[k] && W[k] == "for" && NW[k] == 0 && two == "((") { endword(); FV[k] = 0; push("arith"); AP[d] = 2; i += 2; continue }
       if (INW[k]) { pushcode("par", 0); i++; continue }     # an array or the () of a function
       endword(); if (!CL[k]) CL[k] = FNR
       pushcode("par", inpiped(k)); i++; continue
@@ -597,10 +604,9 @@ function scanline(line,    n, i, c, t, k, two, three, join, x, v, m, fd, toin, h
         continue
       }
       # <&N and 0>&N make descriptor N stdin (#104), which may be a copy
-      # of the pipe (3>&0; Codex round 11 on PR #206): only <&- and 0>&-,
-      # which close it, and a descriptor the command opened before on other
-      # input (3<<<x 0>&3), count as replacing it; any other operand is taken
-      # to leave the pipe (0>&0, 0>& 0, 0>&"0": Codex rounds 7 and 10).
+      # of the pipe (3>&0, 3</dev/stdin; Codex rounds 11 and 18 on PR #206):
+      # only <&- and 0>&-, which close it, count as replacing it; any other
+      # operand is taken to leave the pipe (0>&0, 0>& 0, 0>&"0", 0>&3).
       if (c == "<" && toin && two != "<&") SIN[k] = 1
       # Each copy rebinds: the last one into stdin decides (Codex round 15
       # on PR #206: 3>&0 4<<<x 0>&4 0>&3 reads the pipe again).
@@ -609,7 +615,9 @@ function scanline(line,    n, i, c, t, k, two, three, join, x, v, m, fd, toin, h
         v = ""; if (match(substr(line, i + 2), /^[0-9]+([ \t;|&<>()]|$)/)) v = substr(line, i + 2, RLENGTH) + 0
         if (toin && (two == "<&" || fd ~ /^0+$/)) {
           if (substr(line, i + 2) ~ /^-([^0-9A-Za-z_]|$)/) SIN[k] = 1
-          else if (v == "" || v != 0) SIN[k] = (v != "" && index(DFD[k], " " v " ")) ? 1 : 0
+          # Any other descriptor is taken to be the pipe (Codex round 18:
+          # 3</dev/stdin is the pipe again), conservatively.
+          else if (v == "" || v != 0) SIN[k] = 0
         } else if (fd ~ /^[0-9]+$/ && v != "" && ((v == 0 && SIN[k]) || (v != 0 && index(DFD[k], " " v " ")))) DFD[k] = DFD[k] " " (fd + 0) " "
       }
       RED[k] = "skip"; i++
@@ -618,11 +626,12 @@ function scanline(line,    n, i, c, t, k, two, three, join, x, v, m, fd, toin, h
     }
     addc(c); i++
   }
-  if (join) return
   t = T[d]
-  # Also inside a quote (Codex round 15 on PR #206).
-  if (nh > 0 && t ~ /^(sq|dq|param|ansi|arith)$/) { hs = 0; for (x = 1; x <= d; x++) if (T[x] ~ /^(cmd|bt|pst|pst2)$/) hs = 1
+  # Also inside a quote (Codex round 15 on PR #206), and across a
+  # continued line (round 18).
+  if (nh > 0 && (join || t ~ /^(sq|dq|param|ansi|arith)$/)) { hs = 0; for (x = 1; x <= d; x++) if (T[x] ~ /^(cmd|bt|pst|pst2)$/) hs = 1
     if (hs) { printf "pipefail-lint: %s:%d: cannot scan: a here-document pending while a substitution is open across lines (outside the subset the lint follows)\n", fname, FNR > "/dev/stderr"; bad = 1 } }
+  if (join) return
   if (t == "sq" || t == "dq" || t == "param" || t == "ansi") { addc("\n"); return }
   if (t == "arith") return
   endword(); k = owner()
