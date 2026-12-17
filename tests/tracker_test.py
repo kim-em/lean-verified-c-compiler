@@ -1183,6 +1183,26 @@ try:
     check("collect: a generation step that times out is killed with its children; the row is not collected",
           rcs_ == 0 and cs_["programs"][0]["missing"] == ["generated inputs (gen-slow.sh: TimeoutExpired)"]
           and not os.path.exists(late_))
+    # A step that succeeds but leaves a child holding its output open is not
+    # waited for past its own exit: the row is collected, promptly, and the
+    # child is killed with the step's process group.
+    late2_ = os.path.join(work, "gen-linger-marker")
+    lingergen_ = os.path.join(work, "gen-linger.sh")
+    with open(lingergen_, "w") as f:
+        f.write(open(genscript_).read() + f'(sleep 3; touch "{late2_}") &\n')
+    gen_programs(lingergen_)
+    collect.TIMEOUT = 20
+    try:
+        t0_ = time.monotonic()
+        rcl_, cl_ = run_gen(f'exec {host_gcc} "$@"\n', "cl.json")
+        tl_ = time.monotonic() - t0_
+    finally:
+        collect.TIMEOUT = old_timeout_
+    time.sleep(4)
+    check("collect: a successful step with a lingering child is collected without waiting for it; the child is killed",
+          rcl_ == 0 and "missing" not in cl_["programs"][0]
+          and cl_["programs"][0]["results"]["gcc"]["-O1"]["status"] == "ok"
+          and tl_ < 15 and not os.path.exists(late2_))
     # The page says a generation step failed, not that inputs were not fetched.
     gen.main(["--results", os.path.join(work, "cb.json"), "--out", os.path.join(work, "site-cb")])
     pcb_ = open(os.path.join(work, "site-cb", "p", "gentest.html"), encoding="utf-8").read()
@@ -1285,6 +1305,24 @@ try:
           and p48["diagnostics"][0]["message"].startswith("'" + sp_ + "' is not supported: ")
           and c49["programs"][0]["results"]["lean-cc"]["-O1"]["status"] == "error"
           and collect.option_refusal("lean-cc: '-fcommon' is not supported: ", ["-fcommon"]) is False)
+    # The verified backend names the setting, not the spelling: '-g' for
+    # -g2, -ggdb or -gdwarf-4. That counts when the unit has a -g option,
+    # and not otherwise.
+    bk_ = ("lean-cc: '-g' is not supported: the verified backend that compiles 'a.c' does not implement it "
+           "(docs/DRIVER.md, Code-generation settings)")
+    bkv_ = bk_.replace("'-g'", "'-fvisibility=hidden'")
+    check("collect: the verified backend's refusal in its canonical spelling counts for the option that chose it",
+          all(collect.option_refusal(bk_, ["-O1", g_, "-c"]) for g_ in ("-g2", "-ggdb", "-gdwarf-4", "-g"))
+          and not collect.option_refusal(bk_, ["-O1", "-c"])
+          and collect.option_refusal(bkv_, ["-fvisibility=hidden"])
+          and not collect.option_refusal(bkv_, ["-g"])
+          and not collect.option_refusal(bk_.replace("verified backend", "other backend"), ["-g2"]))
+    _, c50 = run_collect("echo \"lean-cc: '-g' is not supported: the verified backend that compiles '$src' does not "
+                         "implement it (docs/DRIVER.md, Code-generation settings)\" >&2\nexit 1\n", "c50.json",
+                         extra=wc_with_(["-ggdb"]))
+    check("collect: a row given -ggdb, refused as '-g' by the verified backend, is refused (driver.option)",
+          c50["programs"][0]["results"]["lean-cc"]["-O1"]["status"] == "refused"
+          and [d["code"] for d in c50["programs"][0]["diagnostics"]] == ["driver.option"])
     # The runtime's bounds-check panic: it prints its message, returns a
     # default value, and lean-cc may still exit 0.
     for tag_, msg_ in (("c41", "Error: index out of bounds"),

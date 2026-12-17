@@ -434,14 +434,32 @@ DRIVER_CODE = "driver.refusal"
 OPTION_CODE = "driver.option"
 
 
+# The verified backend's refusal (Driver/Build.lean, verifiedRefusal)
+# names the code-generation setting in its canonical spelling, not the
+# argument that chose it: `-g` for -g2, -ggdb or -gdwarf-4, `-gN` for
+# another level, `-fvisibility=X`. Such a refusal counts when the unit was
+# given an option of that setting's family.
+BACKEND_REFUSAL = re.compile(
+    r"lean-cc: '(-g[0-9]?|-fvisibility=[a-z]+|-ffunction-sections|-fdata-sections|-fno-omit-frame-pointer"
+    r"|-funwind-tables|-fasynchronous-unwind-tables|-fexceptions|-fno-plt)' is not supported: "
+    r"the verified backend that compiles '[^\n]+' does not implement it "
+    r"\(docs/DRIVER\.md, Code-generation settings\)")
+
+
 def option_refusal(line, argv):
-    """Whether LINE is the driver's refusal of one of ARGV's options."""
+    """Whether LINE is the driver's refusal of one of ARGV's options: by
+    its own spelling, or (the verified backend's) by its setting's."""
     if "\n" in line:
         return False
     for a in argv:
         head = f"lean-cc: '{a}' is not supported: "
         if a.startswith("-") and line.startswith(head) and line[len(head):].strip():
             return True
+    m = BACKEND_REFUSAL.fullmatch(line)
+    if m:
+        flag = m.group(1)
+        family = "-g" if flag.startswith("-g") else "-fvisibility=" if flag.startswith("-fvisibility=") else None
+        return any(a.startswith(family) for a in argv) if family else flag in argv
     return False
 
 
@@ -749,30 +767,34 @@ class Program:
             else os.path.basename(g)
         cmd = ["bash", g, self.root, gendir] + self.gen[1:]
         # In its own process group (session), which is killed when the step
-        # ends or times out, so that no compiler or generator it started
-        # keeps running (or writing into GENDIR) after it.
-        try:
-            p = subprocess.Popen(cmd, cwd=REPO, env=env, stdin=subprocess.DEVNULL,
-                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                 text=True, errors="replace", start_new_session=True)
-        except OSError as e:
-            return f"{shown}: {type(e).__name__}"
-        try:
-            out, err = p.communicate(timeout=TIMEOUT)
-            timed_out = False
-        except subprocess.TimeoutExpired:
-            timed_out = True
-        finally:
+        # exits or times out, so that no compiler or generator it started
+        # keeps running (or writing into GENDIR) after it. Its output goes
+        # to files, not pipes, so the wait is for the step itself: a child
+        # left holding the output open cannot hold it up.
+        with tempfile.TemporaryFile(dir=tmp) as fo, tempfile.TemporaryFile(dir=tmp) as fe:
             try:
-                os.killpg(p.pid, signal.SIGKILL)
-            except (ProcessLookupError, PermissionError):
-                pass
-        if timed_out:
-            p.communicate()
-            return f"{shown}: TimeoutExpired"
-        if p.returncode != 0:
-            sys.stderr.write(out[-4000:] + err[-4000:])
-            return f"{shown} exited with status {p.returncode}"
+                p = subprocess.Popen(cmd, cwd=REPO, env=env, stdin=subprocess.DEVNULL,
+                                     stdout=fo, stderr=fe, start_new_session=True)
+            except OSError as e:
+                return f"{shown}: {type(e).__name__}"
+            try:
+                p.wait(timeout=TIMEOUT)
+                timed_out = False
+            except subprocess.TimeoutExpired:
+                timed_out = True
+            finally:
+                try:
+                    os.killpg(p.pid, signal.SIGKILL)
+                except (ProcessLookupError, PermissionError):
+                    pass
+                p.wait()
+            if timed_out:
+                return f"{shown}: TimeoutExpired"
+            if p.returncode != 0:
+                for fh in (fo, fe):
+                    fh.seek(0)
+                    sys.stderr.write(fh.read()[-4000:].decode("utf-8", "replace"))
+                return f"{shown} exited with status {p.returncode}"
         absent = [s for s in self.gen_srcs if not os.path.isfile(os.path.join(gendir, s))]
         if absent:
             return f"{shown} did not write {', '.join(absent)}"

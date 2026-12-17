@@ -110,7 +110,7 @@ static void test_sort(void)
 	for (i = 0; i < M; i++) {
 		r[i].key = (int)(lcg() % 50);
 		r[i].seq = i;
-		r[i].pad = 0;
+		r[i].pad = i * 7 + 3; /* tied to the record, so a dropped third word shows */
 	}
 	sort_r(r, M, sizeof r[0], cmp_rec_r, NULL, &dir);
 	h = 0;
@@ -118,6 +118,8 @@ static void test_sort(void)
 	for (i = 0; i < M; i++) {
 		if (i > 0 && (r[i - 1].key < r[i].key ||
 			      (r[i - 1].key == r[i].key && r[i - 1].seq > r[i].seq)))
+			ok = 0;
+		if (r[i].pad != r[i].seq * 7 + 3)
 			ok = 0;
 		h = mix(h, (unsigned long)r[i].key * 1000UL + (unsigned long)r[i].seq);
 	}
