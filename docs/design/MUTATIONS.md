@@ -4821,12 +4821,14 @@ decision-72 refusals*): `slice.union-addr`, `slice.union-unseq`,
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
 | `m72-union-addr` | Frontend/Slice | Slice.unionAddr: the address of a union's member is not refused (slice.union-addr) | tests/lean/StructsTests `d72_union_addr` | tests/run.sh (not measured) |
+| `m72-union-addr-arith` | Frontend/Slice | Slice.d72Ptr: pointer arithmetic on any address under * is exempt from slice.union-addr | tests/lean/StructsTests `d72_union_addr` | not measured |
 | `m72-union-path-member` | Frontend/Slice | Slice.Expr.unionPath: a member of a union is not seen | tests/lean/StructsTests `d72_union_addr` | not measured |
 | `m72-union-unseq` | Frontend/Slice | Slice.fullChecks: a write through a union member unsequenced with another union member access is not refused (slice.union-unseq) | tests/lean/StructsTests `d72_union_unseq` | tests/run.sh (not measured) |
 | `m72-union-unseq-deref` | Frontend/Slice | Slice.fullChecks: a union member access, a dereference and a write through either are not refused (slice.union-unseq) | tests/lean/StructsTests `d72_union_unseq` | not measured |
 | `m72-union-unseq-root` | Frontend/Slice | Slice.ExprNode.facts: a root assignment's write counts against it | tests/lean/StructsTests `d72_union_unseq` | not measured |
 | `m72-builtin-rmw` | Frontend/Slice | Slice.fullChecks: a callee-like builtin with a read-modify-write it may reach is not refused (slice.builtin-rmw) | tests/lean/StructsTests `d72_builtin_rmw` | tests/run.sh (not measured) |
 | `m72-builtin-rmw-addr` | Frontend/Slice | Slice.fullChecks: an automatic object counts as unreachable whether or not its address is taken | tests/lean/StructsTests `d72_builtin_rmw` | not measured |
+| `m72-builtin-rmw-memcpy` | Frontend/Slice | Slice.ExprNode.facts: __builtin_memcpy does not count as a callee-like builtin for slice.builtin-rmw | tests/lean/StructsTests `d72_builtin_rmw` | not measured |
 | `m72-call-order` | Frontend/Slice | Slice.fullChecks: a call, with a write and another access that may meet it, is not refused (slice.call-order) | tests/lean/StructsTests `d72_call_order` | tests/run.sh (not measured) |
 | `m72-call-order-local` | Frontend/Slice | Slice.Access.unreached: an automatic object whose address is never taken counts as reachable through a pointer | tests/lean/StructsTests `d72_call_order` | not measured |
 | `m72-call-order-inner` | Frontend/Slice | Slice.ExprNode.facts: an assignment's own operands count as unsequenced with it | tests/lean/StructsTests `d72_call_order` | not measured |
@@ -4838,4 +4840,6 @@ decision-72 refusals*): `slice.union-addr`, `slice.union-unseq`,
 | `m72-ptr-bytes-union` | Frontend/Slice | Slice.unionPtrBad: a union holding a pointer is admitted (slice.ptr-bytes) | tests/lean/StructsTests `d72_ptr_bytes` | tests/run.sh (not measured) |
 | `m72-ptr-bytes-memcpy` | Frontend/Slice | Slice.memcpyPtrOk: a copy onto a pointer from other bytes is admitted (slice.ptr-bytes) | tests/lean/StructsTests `d72_ptr_bytes_memcpy` | tests/run.sh (not measured) |
 | `m72-ptr-bytes-incomplete` | Frontend/Slice | Slice.compHoldsPtr: an incomplete structure or union counts as holding no pointer | tests/lean/StructsTests `d72_ptr_bytes` | not measured |
+| `m72-ptr-bytes-deep` | Frontend/Slice | Slice.compHoldsPtr: only the composite's own members are looked at, not those it holds by value | tests/lean/StructsTests `d72_ptr_bytes` | not measured |
+| `m72-ptr-bytes-array` | Frontend/Slice | Slice.CType.ptrElem: an array of pointers counts as holding no pointer | tests/lean/StructsTests `d72_ptr_bytes` | not measured |
 | `m72-check-hooked` | Frontend/Slice | Slice.checkAt: the decision-72 refusals are not part of the intake | tests/lean/StructsTests `d72_checked` | tests/run.sh (not measured) |

@@ -1130,6 +1130,9 @@ private def idsPerm? (src : String) : Option (List String) :=
 -- C23 `nullptr_t`: an object, a volatile one, and a volatile array
 -- zero-initialised.
 #guard ((ids23? "void f(void) { typeof(nullptr) x = nullptr; (void)x; }").map (·.contains "slice.type")) == some true
+-- ... and in signatures: a parameter and a result (decision 72).
+#guard ((ids23? "void f(typeof(nullptr) p) { (void)p; }").map (·.contains "slice.type")) == some true
+#guard ((ids23? "typeof(nullptr) g(void); void f(void) { (void)g(); }").map (·.contains "slice.type")) == some true
 #guard ((ids23? "void f(void) { volatile typeof(nullptr) x = nullptr; (void)x; }").map
   (·.contains "slice.type")) == some true
 #guard ((ids23? "void f(void) { volatile typeof(nullptr) a[2] = {}; (void)a; }").map

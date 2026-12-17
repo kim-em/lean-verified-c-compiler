@@ -4,7 +4,7 @@
    and with respect to it i++ is a single evaluation (C17 6.5.2.4p2):
    i ends 5 or 6. The semantics lets the builtin run between the read of
    i++ and its deferred store, which leaves i 1 too, an outcome C17
-   excludes (docs/C-SEMANTICS.md, Known imprecisions, "Callee-like
+   excludes under the profile's reading of GCC's builtins as callees (docs/C-SEMANTICS.md, Known imprecisions, "Callee-like
    builtins and deferred read-modify-write stores"; decision 72). The
    slice refuses __builtin_memcpy or an overflow builtin in a full
    expression with a ++, -- or compound assignment, other than at its

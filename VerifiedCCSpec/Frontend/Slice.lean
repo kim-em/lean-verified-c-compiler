@@ -129,13 +129,25 @@ docs/design/SLICES.md).
 
 * **Decision 72.** Programs on which the semantics is less defined
   than C17 are kept out (`checkD72`; docs/C-SEMANTICS.md, *The
-  decision-72 refusals*): the address of a union's member, unless only
-  dereferenced (`slice.union-addr`); a full expression writing through a
-  union member, not at its root, with another union member access
-  (`slice.union-unseq`); a member access to a union holding a pointer, and
-  a `__builtin_memcpy` that could make a pointer from other bytes
-  (`slice.ptr-bytes`); a callee-like builtin with a read-modify-write it
-  may reach (`slice.builtin-rmw`).
+  decision-72 refusals*):
+  - `slice.union-addr`: the address of a union's member or a subobject
+    of one, unless only dereferenced (under pointer arithmetic, only an
+    array's elements);
+  - `slice.union-unseq`: a full expression writing through a union
+    member, not at its root, with another union member access; or with
+    a union member access, a dereference, and a write not at its root
+    through a union member or a dereference;
+  - `slice.ptr-bytes`: a member access to a union of two or more
+    members holding a pointer (a one-member union is admitted), and a
+    `__builtin_memcpy` to or from an object holding a pointer (an
+    incomplete structure or union counts as one) other than between
+    objects of one type in a multiple of its size;
+  - `slice.builtin-rmw`: a callee-like builtin with a read-modify-write,
+    not at the root, that it may reach;
+  - `slice.call-order`: a call or builtin, and a write not at the root
+    with another access unsequenced with it that may be to the same
+    object; also any call with a write not at the root once the
+    expression has more than 64 distinct accesses or 64 such writes.
 
 * **The floats slice, behind a flag** (`checkAt true`, floats PR 3b-1;
   docs/design/FLOATS.md). Also the floating scalars: unqualified `float`
@@ -1949,9 +1961,13 @@ def checkLinkReach (p : Program) (used : String → Bool) : Result :=
 /-! ### Programs on which the semantics is less defined than C17 (decision 72)
 
 The semantics may resolve a choice C17 leaves open, but must never be
-less defined than C17: an undefined behaviour C17 does not have makes the
-main theorems vacuous for the program, and an outcome C17 excludes lets a
-wrong result count as correct. Where it is, the intake keeps the programs
+less defined than C17. An undefined behaviour C17 does not have weakens
+the main theorems for the program: the safety statements (`SafeAt`)
+assume no source execution reaches undefined behaviour, so they say
+nothing about it, and the version with undefined behaviour lets the
+target do anything after the trace prefix of a source execution that
+reaches it (nothing at all when that prefix is empty). An outcome C17
+excludes lets a wrong result count as correct. Where it is, the intake keeps the programs
 out, by the coarse syntactic over-approximations below
 (docs/C-SEMANTICS.md, *Restrictions of the supported domain*, the
 decision-72 refusals). Each refuses more than the programs it is for. -/
@@ -2174,14 +2190,22 @@ with a distinct object), whether it has a builtin that acts
 as a callee (`__builtin_memcpy` and the overflow builtins: `builtin`),
 and whether it has a read-modify-write (`++`, `--`, a compound
 assignment) other than at its root (`rmw`, each by its target: the
-automatic object it names, or `none` for another lvalue): the root's store comes after
-the value computations of its operands, and C17 allows its read before or
-after a callee in its right operand. For `slice.call-order`: whether it
+automatic object it names, or `none` for another lvalue). The root's own
+read-modify-write is exempt: its store comes after the value
+computations of its operands, and with respect to a call in its right
+operand it is a single evaluation, sequenced after the call
+(6.5.16.2p3, 6.5.2.2p10), as the semantics models (`Red.compoundRead`
+gives up an early read when a call is ready). A read-modify-write in a
+sibling of a builtin is what `slice.builtin-rmw` refuses: the builtin,
+modelled as a callee, may run between its read and its deferred store.
+For `slice.call-order`: whether it
 has a call or a builtin (`call`), whether one is evaluated whenever the
 expression is (`sureCall`: not only in an operand of `&&`, `||` or `?:`
 that may be skipped), its accesses (`accs`, only when counting, `track`; past 64 distinct
 ones, or 64 writes other than at the root (`nWrites`), it keeps none
-and sets `manyAccs`, which the check refuses), the root's store and, for a
+and sets `manyAccs`, which the check refuses; the cap is tested on the
+two operands' sets before they are merged, so it is conservative: two
+operands with the same 40 accesses set it too), the root's store and, for a
 read-modify-write, read (`rootWrite`, `rootRead`), and its writes other
 than at its root (`nestedWrites`). -/
 structure FullFacts where
@@ -2334,8 +2358,13 @@ initialiser's value).
   returning `x ? &x : &y`), `(x = 1) + (peek() && x)`, `((x = 1) +
   mark()) + (flag && x)` (`mark` doing `flag = x`), `(x = 1, y = 1) + (x
   = get())` and `(n = 1, set()) + (flag && n)` are defined in C17. The
-  footprints treat sibling accesses as unsequenced unless the same call
-  settled them (`byCall`), so each is undefined in the semantics.
+  semantics checks sibling operands' footprints against each other
+  whatever settled them (`Conflict`), a store against its operands' side
+  effects unless a sequence point settled them (`WriteClash`), and a
+  compound assignment's read against its right operand's unless a call
+  settled them (`CompoundNoConflict`, `byCall`), so each of these can go
+  wrong in the semantics on an execution C17 defines (`peek()` running
+  after `x = 1` and returning it).
   Sequenced pairs are not counted: a write's own operands, accesses
   across a sequence point from it (`NestedWrite.seq`), the root's store
   after a write before a sequence point or in a call's arguments, and the
@@ -2356,7 +2385,7 @@ def fullChecks (cs : Array Composite) (addr : List String) (e : Expr) : Result :
   let f := if f0.call then Expr.facts cs addr true e (root := true) else f0
   (if f.unionAcc ≥ 2 && f.unionWrite || f.unionAcc ≥ 1 && f.deref && f.riskyWrite then
     reject "slice.union-unseq" e.loc
-      "an expression that writes a member of a union and accesses a union member elsewhere, the two possibly unsequenced: the semantics takes two members with the same bytes for one object, where C17 has two (docs/C-SEMANTICS.md, decision 72)"
+      "an expression with a write, not at its root, through a union member or a pointer, and a union member access that may overlap it, the two possibly unsequenced: the semantics takes two members with the same bytes for one object, where C17 has two (docs/C-SEMANTICS.md, decision 72)"
   else ok) ++
   (if f.builtin && f.rmw.any (fun | some x => addr.contains x | none => true) then
     reject "slice.builtin-rmw" e.loc
@@ -2368,7 +2397,7 @@ def fullChecks (cs : Array Composite) (addr : List String) (e : Expr) : Result :
            (if w.beforeRoot then 0 else (f.rootWrite.filter (mayMeet w.access)).toList.length) +
            (if w.byCall || 0 < w.condCalls && w.condCalls == f.calls then 0 else (f.rootRead.filter (mayMeet w.access)).toList.length)))) then
     reject "slice.call-order" e.loc
-      "an expression with a call, and a write inside it with another access that may be to the same object: the semantics treats the two as unsequenced even when the call's body orders them, where C17 does not (docs/C-SEMANTICS.md, decision 72)"
+      "an expression with a call, and a write inside it with another access that may be to the same object (or, past the check's cap of 64 distinct accesses or 64 writes, any write inside it): the semantics treats the two as unsequenced even when the call's body orders them, where C17 does not (docs/C-SEMANTICS.md, decision 72)"
   else ok)
 
 
@@ -2480,12 +2509,26 @@ def d72Node (cs : Array Composite) (loc : SrcPos) : ExprNode → Result
   termination_by structural x => x
 
 /-- The pointer operand of `*`: an address taken there only to be
-dereferenced (`g.b[1]`, `*(&g.b[0] + 1)`, `(&g.s)->a`) designates the
-subobject (*Byte accesses through a member*), so it is no
-`[slice.union-addr]`; its operands are checked. -/
+dereferenced (`g.b[1]`, `*(&g.b[0] + 1)`, `(&g.s)->a`, `*&g.c`)
+designates the subobject (*Byte accesses through a member*), so it is no
+`[slice.union-addr]`; its operands are checked. Under pointer arithmetic,
+only an array's elements are exempt (`d72PtrArith`). -/
 def d72Ptr (cs : Array Composite) : Expr → Result
   | .mk (.conv .arrayDecay e _ _) _ _ _ | .mk (.addrOf e) _ _ _ => d72Expr cs e
-  | .mk (.ptrAdd q i _ _) _ _ _ => d72Ptr cs q ++ d72Expr cs i
+  | .mk (.ptrAdd q i _ _) _ _ _ => d72PtrArith cs q ++ d72Expr cs i
+  | .mk n _ _ loc => d72Node cs loc n
+  termination_by structural x => x
+
+/-- The pointer operand of pointer arithmetic under `*`: an array's decay
+(`g.b + 1`) or the address of an array element (`&g.b[0] + 1`) moves
+within the array, whose elements are designated (`C.elemRepr`); the
+address of any other subobject (`&g.c + 0`, a scalar byte member) is
+classified a representation access through it, so it is
+`[slice.union-addr]` (`d72Node`). -/
+def d72PtrArith (cs : Array Composite) : Expr → Result
+  | .mk (.conv .arrayDecay e _ _) _ _ _ => d72Expr cs e
+  | .mk (.addrOf (.mk (.deref p _) _ _ _)) _ _ _ => d72Ptr cs p
+  | .mk (.ptrAdd q i _ _) _ _ _ => d72PtrArith cs q ++ d72Expr cs i
   | .mk n _ _ loc => d72Node cs loc n
   termination_by structural x => x
 

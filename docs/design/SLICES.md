@@ -315,7 +315,14 @@ composite table, read through `Linked.comps` (docs/C-SEMANTICS.md,
   structure or union of `compOk`, even through a pointer
   (`Slice.checkMember`, `Typed.memberOk`: the member exists and its
   offset is below `2 ^ 62`), its value read and written as the member's
-  scalar type, and decayed when it is an array;
+  scalar type, and decayed when it is an array; except, by the
+  decision-72 refusals (`Slice.checkD72`; docs/C-SEMANTICS.md, *The
+  decision-72 refusals*), a member access to a union of two or more
+  members holding a pointer at some depth (`slice.ptr-bytes`), the
+  address of a union's member or a subobject of one other than where it
+  is only dereferenced (`slice.union-addr`), and a union member access in
+  a full expression with a possibly overlapping write not at its root
+  (`slice.union-unseq`);
 * `sizeof`, `_Alignof` and `offsetof` (the frontend folds them);
 * initialisers: the frontend's store and zero steps at any path of
   elements and members (`C.subobject`, recursive, `Typed.fits`), and
@@ -608,6 +615,18 @@ Its semantics is `Red.memcpy` and, for 0 bytes,
   pointer of the slice. `void *` itself is not a slice type, so a
   `void *` variable is refused. `Typed`'s `pointerToPointer` rule admits
   an unqualified `void *` or `const void *` result for this.
+* The decision-72 refusals (`Slice.checkD72`; docs/C-SEMANTICS.md, *The
+  decision-72 refusals*): when either pointer's target holds a pointer
+  at some depth (an incomplete structure or union counts as one), both
+  must point to the same type and `n` be a multiple of its size, or the
+  copy is refused (`slice.ptr-bytes`: `__builtin_memcpy(&q, &n, 8)` with
+  `int *q` and `long n`); a full expression with the copy and a `++`,
+  `--` or compound assignment not at its root that the copy may reach is
+  refused (`slice.builtin-rmw`); and the copy counts as a call for
+  `slice.call-order`, which refuses a call with a write not at the root
+  and another access unsequenced with it that may be to the same object,
+  and any call with a write not at the root in a full expression past
+  its cap of 64 distinct accesses or 64 such writes.
 * The value (a `void *`): `Slice.checkExpr` admits the builtin only where
   its value is discarded (its `discarded` flag): as an expression
   statement, the third clause of a `for`, the operand of a cast to `void`

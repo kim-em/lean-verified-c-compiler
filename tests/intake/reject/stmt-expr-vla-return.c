@@ -1,9 +1,8 @@
 /* Outside the slice: a jump out of a statement expression in a `return`
    to a label still in a VLA's scope, which then reads it (original
-   work, Apache-2.0; decision 72, issue #299). The semantics frees the
-   VLA `a` on the jump though the label is in its scope; the driver's
-   frontend profile has no VLAs, and statement expressions are outside
-   the slice.
+   work, Apache-2.0; decision 72, issue #299). Issue #299 is against the
+   VLA semantics of #157, which frees `a` on the jump though the label is
+   in its scope; here the driver's frontend profile refuses every VLA.
    expect: profile.vla (frontend) */
 int f(int n) {
   int a[n];

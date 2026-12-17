@@ -580,6 +580,10 @@ hand-made expressions over the table `cs` (entry 11 the union
 -- the member's (not flagged), and stays in.
 #guard ids? "union u { unsigned i; unsigned char b[4]; } g;
   int f(int k) { return g.b[k] + *(&g.b[0] + 1) + (&g)->b[2]; }" == some []
+-- Pointer arithmetic on the address of a scalar member is not an array's
+-- element (Codex round 11 of PR #279).
+#guard ids? "union u { unsigned i; unsigned char c; } g; int f(void) { return *(&g.c + (1 - 1)); }" ==
+  some ["slice.union-addr"]
 -- Two members with the same bytes, one written, unsequenced.
 #guard ids? "union U { int i; unsigned u; } g; int f(void) { return (g.i = 1) + g.u; }" ==
   some ["slice.union-unseq"]
@@ -599,17 +603,24 @@ hand-made expressions over the table `cs` (entry 11 the union
 -- A write at the root of the full expression is sequenced after its
 -- operands' value computations, and stays in.
 #guard ids? "union U { int i; unsigned u; } g;
-  int f(void) { g.i = g.u; g.i += g.u; g.u++; return g.i; }" == some []
--- A pointer read from an integer's or a character array's bytes.
+  int f(void) { g.i = (g.u != 0); g.i += (g.u != 0); g.u++; return g.i; }" == some []
+-- A member access to a union of two members holding a pointer (a pointer
+-- stored, then the integer member read); `__builtin_memcpy` onto a
+-- pointer from a `long`, and a partial copy of a structure holding one.
 #guard ids? "int a[1]; union P { int *p; unsigned long n; };
   int f(void) { union P x = {0}; x.p = a + 1; unsigned long v = x.n; return v != 0; }" ==
   some ["slice.ptr-bytes", "slice.ptr-bytes"]
 #guard ids? "int a; long n = 5;
   int f(void) { int *q; __builtin_memcpy(&q, &n, 8); return q == &a; }" == some ["slice.ptr-bytes"]
 #guard ids? "struct s { int x; int *p; };
-  int f(struct s *a, struct s *b) { __builtin_memcpy(a, b, 8); return 0; }" == some ["slice.ptr-bytes"]
+  int f(struct s *a, struct s *b) { __builtin_memcpy(a, b, 12); return 0; }" == some ["slice.ptr-bytes"]
+-- Through nested members and arrays of pointers (Codex round 11).
+#guard ids? "struct in { int x; int *p[2]; }; struct t { struct in in; };
+  int f(struct t *a, struct t *b) { __builtin_memcpy(a, b, 4); return 0; }" == some ["slice.ptr-bytes"]
+#guard ids? "struct in { int *p[2]; }; union u { struct in s; long n; } g;
+  long f(void) { return g.n; }" == some ["slice.ptr-bytes"]
 -- An incomplete structure may hold a pointer (Codex round 8).
-#guard ids? "struct O; void cp(struct O *d, struct O *s) { __builtin_memcpy(d, s, 8); }" == some ["slice.ptr-bytes"]
+#guard ids? "struct O; void cp(struct O *d, struct O *s) { __builtin_memcpy(d, s, 1); }" == some ["slice.ptr-bytes"]
 -- A pointer copied whole onto a pointer of its type stays in.
 #guard ids? "struct s { int x; int *p; };
   int f(int **q, int **r, struct s *a, struct s *b) { __builtin_memcpy(q, r, 16); __builtin_memcpy(a, b, sizeof *a); return 0; }" ==
@@ -617,6 +628,10 @@ hand-made expressions over the table `cs` (entry 11 the union
 -- A builtin that acts as a callee and a read-modify-write it may reach.
 #guard ids? "int f(void) { int i = 0; return i++ + __builtin_add_overflow(5, 0, &i); }" == some ["slice.builtin-rmw"]
 #guard ids? "int f(int *p) { int r = 0; return (*p)++ + __builtin_mul_overflow(5, 1, &r); }" == some ["slice.builtin-rmw"]
+-- `__builtin_memcpy` and a pointer's `++` (Codex round 11).
+#guard ids? "int a[2], b[2];
+  int f(void) { int *p = a, *q = b; return (p++, 0) + ((void)__builtin_memcpy(&p, &q, sizeof p), 0); }" ==
+  some ["slice.builtin-rmw"]
 -- One it cannot reach (an automatic object whose address is never
 -- taken), or at the root, stays in.
 #guard ids? "int f(int *a) { int k = 0, r = 0; __builtin_memcpy(&a[k++], &a[3], sizeof a[0]); return (k += __builtin_add_overflow(1, 2, &r)) + 1; }" ==
@@ -669,15 +684,19 @@ def rv (e : Expr) : Expr := .mk (.conv .lvalue e false false) e.ty .rvalue pos0
 def cpTy : QualType := .mk (.pointer charTy) {} none
 def addrGC : Expr := .mk (.addrOf gC) cpTy .rvalue pos0
 def one : Expr := .mk (.intConst 1) intTy .rvalue pos0
+def zero : Expr := .mk (.intConst 0) intTy .rvalue pos0
 def addI (a b : Expr) : Expr := .mk (.arith .add (.signed 32) a b false) intTy .rvalue pos0
 def asg (a b : Expr) : Expr := .mk (.assign a b) a.ty .rvalue pos0
 def rejIds (r : Slice.Result) : List String := r.rejections.toList.map (·.id)
 
-/-- `&g.c` is refused (`Slice.unionAddr`), `*&g.c` and `&g` are not. -/
+/-- `&g.c` is refused (`Slice.unionAddr`), `*&g.c` and `&g` are not, and
+`*(&g.c + 0)` is (`Slice.d72PtrArith`). -/
 theorem d72_union_addr :
     rejIds (Slice.d72Expr cs addrGC) = ["slice.union-addr"] ∧
       rejIds (Slice.d72Expr cs (.mk (.deref addrGC false) charTy .lvalue pos0)) = [] ∧
-      rejIds (Slice.d72Expr cs (.mk (.addrOf gU) (.mk (.pointer (compTy 11)) {} none) .rvalue pos0)) = [] := by
+      rejIds (Slice.d72Expr cs (.mk (.addrOf gU) (.mk (.pointer (compTy 11)) {} none) .rvalue pos0)) = [] ∧
+      rejIds (Slice.d72Expr cs (.mk (.deref (.mk (.ptrAdd addrGC zero 1 false) cpTy .rvalue pos0) false) charTy .lvalue pos0)) =
+        ["slice.union-addr"] := by
   decide +kernel
 
 def qL : Expr := .mk (.var (.local "q")) cpTy .lvalue pos0
@@ -695,23 +714,29 @@ theorem d72_union_unseq :
 def iL : Expr := .mk (.var (.local "i")) intTy .lvalue pos0
 def iPP : Expr := .mk (.incDec false true iL (.signed 32) intTy false) intTy .rvalue pos0
 def ovf : Expr := .mk (.builtin (.overflow .add) #[] "" false) (.mk (.int .bool) {} none) .rvalue pos0
+def mcpy : Expr := .mk (.builtin .memcpy #[] "" false) intTy .rvalue pos0
 
 /-- `i++ + __builtin_add_overflow(...)` is refused when `i`'s address is
 taken (`Slice.fullChecks`), not otherwise. -/
 theorem d72_builtin_rmw :
     rejIds (Slice.fullChecks cs ["i"] (addI iPP ovf)) = ["slice.builtin-rmw"] ∧
       rejIds (Slice.fullChecks cs [] (addI iPP ovf)) = [] ∧
-      rejIds (Slice.fullChecks cs ["i"] (addI (rv iL) ovf)) = [] := by
+      rejIds (Slice.fullChecks cs ["i"] (addI (rv iL) ovf)) = [] ∧
+      rejIds (Slice.fullChecks cs ["i"] (addI iPP mcpy)) = ["slice.builtin-rmw"] := by
   decide +kernel
 
 def ipTy : QualType := .mk (.pointer intTy) {} none
 /-- 0: `union { int *p; long n; }`; 1: `union { int *p; }`; 2: an
-incomplete `struct O`. -/
+incomplete `struct O`; 3: `struct { int *p[2]; }`; 4: `union { struct 3 s;
+long n; }`. -/
 def ptrCs : Array Composite :=
   #[{ comp #[{ name := some "p", type := ipTy, offset := 0, align := 8 },
       { name := some "n", type := longTy, offset := 0, align := 8 }] 8 8 with isUnion := true },
     { comp #[{ name := some "p", type := ipTy, offset := 0, align := 8 }] 8 8 with isUnion := true },
-    comp #[] 0 1 (complete := false)]
+    comp #[] 0 1 (complete := false),
+    comp #[{ name := some "p", type := .mk (.array ipTy (.fixed 2)) {} none, offset := 0, align := 8 }] 16 8,
+    { comp #[{ name := some "s", type := compTy 3, offset := 0, align := 8 },
+      { name := some "n", type := longTy, offset := 0, align := 8 }] 16 8 with isUnion := true }]
 def voidPtr : QualType := .mk (.pointer (.mk .void {} none)) {} none
 def toVoid (t : QualType) (n : String) : Expr :=
   .mk (.conv .pointerToPointer (.mk (.var (.local n)) (.mk (.pointer t) {} none) .rvalue pos0) false false) voidPtr .rvalue pos0
@@ -719,13 +744,16 @@ def n8 : Expr := .mk (.intConst 8) (.mk (.int .ulong) {} none) .rvalue pos0
 
 /-- A member access to a union of two members holding a pointer is
 refused (`Slice.unionPtrBad`), to one of one member or of no pointer
-not; `__builtin_memcpy` onto a pointer from a `long` is refused
-(`Slice.memcpyPtrOk`), between two `int *`, or two `long`, not. -/
+not, also for a pointer held through a structure's array member; an
+incomplete structure counts as holding a pointer (`Slice.compHoldsPtr`). -/
 theorem d72_ptr_bytes :
     Slice.unionPtrBad ptrCs 0 = true ∧ Slice.unionPtrBad ptrCs 1 = false ∧ Slice.unionPtrBad cs 11 = false ∧
-      Slice.compHoldsPtr ptrCs 2 = true ∧ Slice.compHoldsPtr cs 11 = false := by
+      Slice.compHoldsPtr ptrCs 2 = true ∧ Slice.compHoldsPtr cs 11 = false ∧
+      Slice.compHoldsPtr ptrCs 3 = true ∧ Slice.unionPtrBad ptrCs 4 = true := by
   decide +kernel
 
+/-- `__builtin_memcpy` onto a pointer from a `long` is refused
+(`Slice.memcpyPtrOk`), between two `int *`, or two `long`, not. -/
 theorem d72_ptr_bytes_memcpy :
       Slice.memcpyPtrOk cs (toVoid ipTy "q") (toVoid longTy "n") n8 = false ∧
       Slice.memcpyPtrOk cs (toVoid ipTy "q") (toVoid ipTy "r") n8 = true ∧
@@ -778,9 +806,14 @@ def manyVars : List String := ["v0", "v1", "v2", "v3", "v4", "v5", "v6", "v7", "
 /-- `v0 + v1 + ... + v69 + 1`. -/
 def manyE : Expr :=
   manyVars.foldl (fun e v => addI e (rv (.mk (.var (.global v)) intTy .lvalue pos0))) one
+/-- `v0 + ... + v(n-1) + 1`: `n` distinct accesses. -/
+def manyEn (n : Nat) : Expr :=
+  (manyVars.take n).foldl (fun e v => addI e (rv (.mk (.var (.global v)) intTy .lvalue pos0))) one
 
 /-- `(1, x = 1, x = 1, ...)`, with 70 writes. -/
 def manyW : Expr := manyVars.foldl (fun e _ => cm e (asg xG one)) one
+/-- `(1, x = 1, ..., x = 1)`, with `n` writes. -/
+def manyWn (n : Nat) : Expr := (manyVars.take n).foldl (fun e _ => cm e (asg xG one)) one
 
 /-- `(*pick() = 1) + (x = 1)` is refused (`Slice.fullChecks`), and `*pick()
 = 1` alone and `*pick() + (p = pick())` with `p` a pointer are not;
@@ -794,7 +827,8 @@ not (the semantics settles the write by the call), nor is `x += (x = 1,
 skip && pick())` (a run that skips the only call is undefined in C17
 too), but `*pick() += (x = 1, skip && pick())` is; past 64 distinct accesses,
 or 64 nested writes, a call with a nested write is refused, without one
-it is not. -/
+it is not: 64 accesses (63 reads and a write) or 64 writes are counted,
+65 are refused. -/
 theorem d72_call_order :
     rejIds (Slice.fullChecks cs [] (addI (asg starPick one) (asg xG one))) = ["slice.call-order"] ∧
       rejIds (Slice.fullChecks cs [] (asg starPick one)) = [] ∧
@@ -817,7 +851,11 @@ theorem d72_call_order :
       rejIds (Slice.fullChecks cs [] (addI manyE (asg xG pickE))) = ["slice.call-order"] ∧
       rejIds (Slice.fullChecks cs [] (addI manyE (rv starPick))) = [] ∧
       rejIds (Slice.fullChecks cs [] (addI manyW pickE)) = ["slice.call-order"] ∧
-      rejIds (Slice.fullChecks cs [] (addI manyW one)) = [] := by
+      rejIds (Slice.fullChecks cs [] (addI manyW one)) = [] ∧
+      rejIds (Slice.fullChecks cs [] (addI (manyEn 63) (asg pG pickE))) = [] ∧
+      rejIds (Slice.fullChecks cs [] (addI (manyEn 64) (asg pG pickE))) = ["slice.call-order"] ∧
+      rejIds (Slice.fullChecks cs [] (addI (manyWn 64) pickE)) = [] ∧
+      rejIds (Slice.fullChecks cs [] (addI (manyWn 65) pickE)) = ["slice.call-order"] := by
   decide +kernel
 
 end VerifiedCC.StructsTests
