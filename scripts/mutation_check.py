@@ -15298,6 +15298,7 @@ MUTATIONS += [
          file=SLICE,
          hunks=[("(strs ++ (checkD72 p used).rejections)", "(strs ++ #[])")],
          test=(STRUCTS_TESTS, "d72_checked")),
+]
 
 # The ABI relation and its domain (decision 50, PR B;
 # docs/design/ABI-MATCH.md, section 4): Target/X64/Abi.lean and
