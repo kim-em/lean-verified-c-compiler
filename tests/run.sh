@@ -2423,6 +2423,17 @@ if plt=$(mktemp -d); then
   [ "$r" -eq 2 ] && pass "#104: the survey does not lift the refusals" || fail "#104: the lint exits $r on survey.sh under PIPEFAIL_LINT_SURVEY"
   printf 'set -euo pipefail\nset -- a b\n' > "$plt/setok.sh"
   "$root/scripts/pipefail-lint.sh" "$plt/setok.sh" < /dev/null > /dev/null 2>&1 && pass "#104: set -euo pipefail and set -- are in the subset" || fail "#104: setok.sh refused"
+  # Codex round 36 on PR #206: an outer exemption does not cover a pipe in
+  # a substitution; namerefs, command -p set -k, indexed assignments and
+  # arithmetic in a piped compound's redirection are outside.
+  printf 'v=$(seq 100000 | grep -q 1) | cat # pipefail-ok: assignment writes nothing\n' > "$plt/inexempt.sh"
+  got=$("$root/scripts/pipefail-lint.sh" "$plt/inexempt.sh" < /dev/null 2>&1 | sed -E 's|^[^:]*/([^/:]+:[0-9]+): .*|\1|' | tr '\n' ' ')
+  [ "$got" = "inexempt.sh:1 " ] && pass "#104: an outer exemption does not cover the pipe of a substitution" || fail "#104: the lint reports '$got' for inexempt.sh"
+  printf 'a=(1 -q); declare -n ref=\047a[@]\047\n' > "$plt/nameref.sh"
+  printf 'command -p set -k\n' > "$plt/kwcmdp.sh"
+  printf 'seq 100000 | { a[i]=3; }\n' > "$plt/idxasg.sh"
+  printf 'seq 100000 | if :; then :; fi > "$((v))"\n' > "$plt/firedarn.sh"
+  for f in nameref.sh kwcmdp.sh idxasg.sh firedarn.sh; do outside_cannot "$f"; done
   got=$("$root/scripts/pipefail-lint.sh" "$plt/grepopt.sh" "$plt/grepdash.sh" "$plt/grepdd.sh" "$plt/devdot2.sh" "$plt/cmdname.sh" "$plt/shc.sh" "$plt/cmdcmd.sh" "$plt/ltexp.sh" "$plt/grepe.sh" < /dev/null 2>&1 | sed -E 's|^[^:]*/([^/:]+:[0-9]+): .*|\1|' | tr '\n' ' ')
   [ "$got" = "grepopt.sh:1 grepdash.sh:1 grepdd.sh:1 devdot2.sh:1 cmdname.sh:1 shc.sh:1 cmdcmd.sh:1 ltexp.sh:1 " ] && pass "#104: the lint reports an operand or option word that may be an option, command command, and < from an expansion" \
     || fail "#104: the lint reports '$got' for grepopt.sh, grepdash.sh, grepdd.sh, devdot2.sh, cmdname.sh, shc.sh, cmdcmd.sh, ltexp.sh and grepe.sh"

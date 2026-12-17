@@ -89,9 +89,11 @@
 # select, coproc, alias, shopt and the function keyword; keyword mode
 # (set -k, however spelt, and a set option with an expansion); $"..." (in
 # arithmetic too); a process substitution in a parameter expansion; in a
-# frame that reads a pipe, a name or expansion in arithmetic, an array
-# subscript, an arithmetic test in [[ ]], and let, declare, typeset, local
-# and readonly (each evaluates names as arithmetic, recursively); for NAME
+# frame that reads a pipe (or in a redirection of a compound that does),
+# a name or expansion in arithmetic, an array subscript, an indexed
+# assignment, an arithmetic test in [[ ]], and let, declare, typeset,
+# local and readonly (each evaluates names as arithmetic, recursively); a
+# nameref (declare -n, or a declare option with an expansion); for NAME
 # do; a case header of
 # more than one word; extended (extglob) patterns; among the words of
 # grep, env or command, an expansion that may give no word or several
@@ -220,6 +222,10 @@ function finding(l, e, kind, direct,   x, o) { nf++; FL[nf] = l; FE[nf] = e; FK[
   # substitution, or a piped compound in it; Codex rounds 7 and 9 on PR
   # #206): no exemption of a frame outside it covers the finding.
   o = -1; for (x = 0; x <= FD[nf]; x++) if (code(T[x]) && (OSUB[x] || (KPL[x] && KW[x] >= KPL[x]))) o = x
+  # (A grep piped in its own frame reads that pipe, not an outer one:
+  # v=$(seq | grep -q 1) | cat # pipefail-ok ... exempts only the outer
+  # pipeline; Codex round 36 on PR #206.)
+  if (direct) o = FD[nf]
   for (x = 0; x <= FD[nf]; x++) { FPS[nf, x] = x < o ? -3 : PLN[x]; FPC[nf, x] = x < o ? -3 : ((!direct && KPL[x] && KW[x] >= KPL[x]) ? KPN[x] : -2) } }
 # Whether w names something under /dev or /proc (by a dev or proc
 # component) but /dev/null, /dev/stdout and /dev/stderr: outside the subset
@@ -456,18 +462,28 @@ function check(k, direct,    i, w, n, j, l, e, wrap, b, r, ve, qt) {
 # A name in arithmetic is evaluated recursively (v=\047a[$(...)]\047; $((v))
 # runs the substitution), so in a frame that reads a pipe only numbers
 # and operators are in the subset there (Codex round 35 on PR #206).
-function pipedarith(   k) { k = owner(); return inpiped(k) || inpipedframe(k) }
+# (Also in a redirection of a compound that reads a pipe: Codex round 36.)
+function pipedarith(   k) { k = owner(); return inpiped(k) || inpipedframe(k) || (GD[k] && GDP[k] && RED[k] != "") }
 function endcmd(k,   i, j) {
   # Keyword mode (set -k, set -o keyword) moves assignment words out of
   # the arguments: outside the subset, by the words of any set command,
   # after command or builtin too (Codex rounds 34 and 35 on PR #206).
-  if (NW[k] > 0) { i = 1; while (i < NW[k] && WD[k, i] ~ /^[A-Za-z_][A-Za-z_0-9]*(\[[^]]*\])?\+?=/) i++
-    while (i < NW[k] && WD[k, i] ~ /^(command|builtin)$/) i++
+  if (NW[k] > 0) { i = 1
+    # (An indexed assignment evaluates its subscript as arithmetic: Codex
+    # round 36 on PR #206.)
+    for (j = 1; j <= NW[k] && WD[k, j] ~ /^[A-Za-z_][A-Za-z_0-9]*(\[[^]]*\])?\+?=/; j++) if (WD[k, j] ~ /^[A-Za-z_][A-Za-z_0-9]*\[/ && (inpiped(k) || inpipedframe(k))) { outside("an indexed assignment in a frame that reads a pipe"); break }
+    while (i < NW[k] && WD[k, i] ~ /^[A-Za-z_][A-Za-z_0-9]*(\[[^]]*\])?\+?=/) i++
+    # (And the options of command, command -p set -k: Codex round 36.)
+    while (i < NW[k] && (WD[k, i] ~ /^(command|builtin)$/ || (WD[k, i] ~ /^-/ && WD[k, i - 1] ~ /^(command|-.*)$/ && WD[k, 1] != "set"))) i++
     # (Its options only: set -- ARGS sets the positional parameters.)
     if (WD[k, i] == "set") for (j = i + 1; j <= NW[k] && WD[k, j] != "--"; j++) {
       if (WD[k, j] ~ /[\001\005]/ || WD[k, j] ~ /^[-+][A-Za-z]*k/ || WD[k, j] == "keyword") { outside("keyword mode, or a set option that may be it"); break }
       if (WD[k, j] !~ /^[-+]/ && WD[k, j - 1] !~ /^[-+]o$/) break }
-    if (WD[k, i] ~ /^(let|declare|typeset|local|readonly)$/ && (inpiped(k) || inpipedframe(k))) outside(WD[k, i] " in a frame that reads a pipe") }
+    if (WD[k, i] ~ /^(let|declare|typeset|local|readonly)$/ && (inpiped(k) || inpipedframe(k))) outside(WD[k, i] " in a frame that reads a pipe")
+    # A nameref ("$ref" may give several words) anywhere, or options of
+    # declare that may be one (Codex round 36 on PR #206).
+    if (WD[k, i] ~ /^(declare|typeset|local)$/) for (j = i + 1; j <= NW[k] && WD[k, j] ~ /^([-+]|[\001\005])/; j++)
+      if (WD[k, j] ~ /^[\001\005]/ || WD[k, j] ~ /^[-+][A-Za-z]*n/) { outside("a nameref, or a declare option that may be one"); break } }
   if (NW[k] > 0 && (PIPED[k] || inpiped(k))) check(k, PIPED[k])
   # The subset holds outside a pipe too (Codex round 27: grep x /dev/stdin).
   else if (NW[k] > 0) { i = 1; while (i < NW[k] && WD[k, i] ~ /^[A-Za-z_][A-Za-z_0-9]*(\[[^]]*\])?\+?=/) i++

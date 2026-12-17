@@ -290,7 +290,8 @@ rm -rf "$work"; cp -a "$tmpl" "$work"
   && [ "$(grep -c '"-x" "c" "-"$' "$out/si-dry.err")" -eq 1 ] && ! grep -q '"-cc1" "-"' "$out/si-dry.err" \
   && pass "-x c -MD -c -: standard input is read once, for both the compilation and the dependencies" \
   || fail "-x c -MD -c -: standard input is not read exactly once: $(grep -c '"-"' "$out/si-dry.err") steps name it"
-if (cd "$work" && printf '#include "hdr.h"\nint v;\n' | "$cc" -x c -MD -c - -o si.o 2>"$out/si.err"); then # pipefail-ok: lean-cc reads all of its standard input
+printf '#include "hdr.h"\nint v;\n' > "$work/si.in"
+if (cd "$work" && "$cc" -x c -MD -c - -o si.o < si.in 2>"$out/si.err"); then
   if grep -q '^si.o: .*hdr.h' "$work/si.d"; then pass "-x c -MD -c -: the rule lists the headers"
   else fail "-x c -MD -c -: the rule omits the headers"; fi
 elif grep -q "lean-c-frontend" "$out/si.err" && [ ! -e "$work/si.d" ] && [ ! -e "$work/si.o" ]; then
