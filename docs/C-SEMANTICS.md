@@ -2698,6 +2698,16 @@ Not covered, stuck:
   `return`'s VLA cleanup). The intake refuses these programs
   (tests/lean/IntakeTests.lean: the `goto` and `break` forms are
   `slice.vla`), so no program it accepts reaches it;
+* a statement expression of `void` value that allocates a variable
+  length array (`({ int a[n]; a[0] = 42; (void)(r = a[0]); })`): the
+  frontend lists a result temporary of type `void` among its locals and
+  initialises it with the `(void)` value, and `Step.stmtExprS`'s
+  `AllocLocals` has no size for a `void` object (`objSize`), so there is
+  no step where GCC assigns 42 to `r`. A frontend issue
+  (lean-c-frontend#173) asks for the final expression as a statement
+  with no temporary; `frontend_stmt_expr_void_vla` pins today's form.
+  The intake refuses the program (tests/lean/IntakeTests.lean:
+  `slice.type` and `slice.expr`);
 * `__builtin_alloca_with_align`, like any embedder builtin other than
   `__builtin_alloca`;
 
@@ -3151,7 +3161,8 @@ the intake and the semantics. Strict C17 rejects it at file scope
   statements that allocate `a` (`vlaAlloc`), save the result in a
   temporary and free `a` (`vlaFree`) before the value is the temporary's
   (*Variable length arrays and `alloca`*), except for the pending-return
-  corner documented there (*Not covered, stuck*); the compiler's intake
+  corner and a `void` value (`(void)(r = a[0])` last), both documented
+  there (*Not covered, stuck*); the compiler's intake
   refuses both.
 * **Jumps inside.** A `goto` to a label in the statements of an
   enclosing statement expression finds it with `Cont.seekIn` and enters
@@ -6433,17 +6444,17 @@ checked for compatibility (*Type compatibility*).
   of incomplete array type, which the decay cannot tell from `*p` for
   `int (*p)[] = &a + 1`, one past an object (which designates no array,
   6.5.6p8), so it asks one element (`arrayExtent`) and has no step when
-  the member is empty. So does `*(&s.data)` for `struct S { int tag;
-  int data[]; } s;`: the frontend gives it as a `deref` of `&s.data`,
-  not as the member, so `int *q = *(&s.data);` asks one `int` past the
-  end of `s` where `int *p = s.data;` asks nothing (C17 6.5.3.2p3 makes
-  `*&E` equivalent to `E`). Less defined than C; the intake refuses every
+  the member is empty. (`*(&s.data)`, a `deref` of the member's
+  address in the frontend, is the member, C17 6.5.3.2p3, and asks
+  nothing, `derefAddr`; `flex_member_decay_deref_addr`,
+  `frontend_flex_and_incomplete_rows`. A pointer to the member held in
+  an object is not.) Less defined than C; the intake refuses every
   structure with a flexible array member (`Slice.compShallowOk`;
   tests/lean/StructsTests: `struct s { int n; int a[]; } g;`, `struct S
   { long n; char c; int rows[][3]; } s;`, and the pointer decay itself,
   `struct S { int tag; int data[]; } s; int f(void) { int (*p)[] =
-  &s.data; return *p != 0; }`, and `int *q = *(&s.data);` in such a
-  function, are `slice.type`), so the spurious
+  &s.data; return *p != 0; }`, are `slice.type`, as is `int *q =
+  *(&s.data);`), so the spurious
   undefined behaviour is unreachable from accepted programs. The fix
   needs a pointer value to remember that it points to a flexible array
   member (its provenance), which no pointer value has; it is queued.
@@ -6916,10 +6927,13 @@ checked for compatibility (*Type compatibility*).
   elements' (`int a[1]` after a `char` in a packed structure asks 1,
   `member_decay_packed_layout`; for a member the table lacks, the
   innermost element type's own alignment, `baseAlign`, without kept
-  `Quals.align`: `A a` and `A a[1]` for an aligned `A`,
-  `member_decay_layout_align`). The rows of such a member are not
-  members: `s.a[0]` for `A a[1]` in a packed structure decays through
-  `*`, and that decay asks `A`'s kept 32 though GCC places the row at
+  `Quals.align`: `A a` for `typedef int A[4]
+  __attribute__((aligned(32)))` and `B a[1]` for `typedef int B[8]
+  __attribute__((aligned(32)))`, `member_decay_layout_align`; GCC
+  refuses an array of `A`, whose element size 16 is below its
+  alignment). The rows of such a member are not members: `s.a[0]` for
+  `B a[1]` in a packed structure decays through `*`, and that decay
+  asks `B`'s kept 32 though GCC places the row at
   offset 4, so `s.a[0][0]` is undefined here and defined with GCC:
   spurious undefined behaviour, a Known imprecision of the source
   semantics. No program the intake accepts reaches it: the intake
@@ -6951,7 +6965,8 @@ checked for compatibility (*Type compatibility*).
   it had one element, so `int (*p)[3] = s.data;` is defined for `struct S
   { long tag; char flag; int data[][3]; }`. The decay knows it from the
   operand, a member of incomplete array type, which only a flexible
-  array member can be (6.7.2.1p3).
+  array member can be (6.7.2.1p3), also through `*&` (`*(&s.data)`,
+  6.5.3.2p3; `derefAddr`, `flex_member_decay_deref_addr`).
 * No proofs about the semantics yet (progress, the interpreter soundness
   and adequacy results of PLAN.md).
 

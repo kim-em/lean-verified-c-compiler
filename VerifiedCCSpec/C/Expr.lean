@@ -668,6 +668,12 @@ def vlaExact (T : Target) (P : Program) (a : Act) (m : Mem) : CType → Option N
   | t => CFrontend.Check.sizeOfTy T P t
   termination_by structural t => t
 
+/-- The designator `*&e` is `e` (C17 6.5.3.2p3: `&` and `*` cancel), at
+any depth: `*(&s.data)` designates the member `s.data`. A conversion
+between them (`*(int (*)[])&s.data`) is kept. -/
+def derefAddr : Expr → Expr
+  | .mk (.deref (.mk (.addrOf x) ..) _) .. => derefAddr x
+  | e => e
 
 /-- The extent a decay of the designator `e` checks in the activation
 `a` (`Red.arrayDecay`). A member of a structure of incomplete array type,
@@ -693,8 +699,10 @@ layout gives it, the member's `align` in the composite table (GNU
 explicit alignment alone, 1 when it has none, GCC), which `Red.member`
 reached at its offset; for a member the table does not have, which
 `Red.member` never reaches, the innermost element type's own alignment
-(`baseAlign`, without any `Quals.align`). -/
+(`baseAlign`, without any `Quals.align`). A designator `*&e` is `e`'s
+(C17 6.5.3.2p3; `derefAddr`), so `*(&s.data)` decays as `s.data` does. -/
 def decayExtent (L : Linked) (a : Act) (m : Mem) (e : Expr) : Nat × Nat :=
+  let e := derefAddr e
   let P := L.prog a.unit
   let t := e.ty.ty
   let al := match e.node with

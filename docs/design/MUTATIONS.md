@@ -3613,6 +3613,8 @@ constructs, so no proof rejects the mutants: each is killed by its test.
 | `vla-shape-function` | C/Expr | SameShape: lengths behind function return types are not compared | VerifiedCC/C/SemTestsVla `vla_shape_atomic_function_mismatch` | not measured |
 | `vla-lenval-bound` | C/Expr | lenVal: a variable length is never known | VerifiedCC/C/SemTestsVla `vm_ptr_diff_bounds_mismatch_ub` | not measured |
 | `vla-decay-member-align` | C/Expr | decayExtent: a member asks its type's kept alignment, not its layout's | VerifiedCC/C/SemTestsVla `member_decay_layout_align` | not measured |
+| `vla-decay-derefaddr` | C/Expr | decayExtent: `*&e` is not `e`'s designator (`*(&s.data)` asks an element past a flexible member) | VerifiedCC/C/SemTestsVla `flex_member_decay_deref_addr` | not measured |
+| `vla-derefaddr-depth` | C/Expr | derefAddr: only one `*&` is cancelled | VerifiedCC/C/SemTestsVla `flex_member_decay_deref_addr` | not measured |
 | `vla-decay-member-layout` | C/Expr | decayExtent: a member asks its element type's alignment, not the layout's member alignment | VerifiedCC/C/SemTestsVla `member_decay_packed_layout` | not measured |
 | `vla-basealign-quals` | C/Expr | baseAlign: a member's elements ask their types' kept alignments | VerifiedCC/C/SemTestsVla `member_decay_layout_align` | not measured |
 | `vla-decay-flex` | C/Expr | decayExtent: a flexible array member asks one row, so its decay is undefined when no row fits | VerifiedCC/C/SemTestsVla `flex_member_decay_extent` | not measured |

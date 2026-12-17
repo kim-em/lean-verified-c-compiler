@@ -47,7 +47,10 @@ source and check that it gives them:
 * `va_arg(ap, P)` for `typedef int (*P)[n]` reads the bound the typedef
   set and evaluates none, while `__builtin_va_arg(ap, int (*)[n])` sets a
   fresh bound in a synthesised statement expression first
-  (`frontend_va_arg_bounds`).
+  (`frontend_va_arg_bounds`);
+* a statement expression of `void` value that allocates a VLA has a
+  result temporary of type `void`, on which the semantics is stuck
+  (`frontend_stmt_expr_void_vla`, lean-c-frontend#173).
 
 The checks run in the interpreter when the file is elaborated
 (`run_tac`), so a failure is an error inside the test.
@@ -267,7 +270,8 @@ partial def decayOperand (e : Ast.Expr) : Option Ast.Expr :=
 
 /-- A flexible array member (`int data[]`) is a member of type
 `.array _ .incomplete`, and its decay asks no size (`decayExtent`, C17
-6.7.2.1p18), so `s->data` is defined even with no room for an element;
+6.7.2.1p18), so `s->data` is defined even with no room for an element,
+and so is `*(&s->data)`, a `deref` of the member's address (`derefAddr`);
 `Row (*p)[]` for `typedef int Row[n]` points to an `.incomplete` array of
 VLA rows, whose decay asks one row (`vla_decay_incomplete_rows`). -/
 theorem frontend_flex_and_incomplete_rows : True := by
@@ -285,6 +289,19 @@ theorem frontend_flex_and_incomplete_rows : True := by
     let a : Act := { unit := 0, fn := fd, body := b, locals := fun _ => none, va := none }
     check (decayExtent { target := Target.x86_64_linux, units := [p] } a Mem.empty x == (0, 4))
       "the flexible member's decay asks a size"
+    let src2 := "struct S { int tag; int data[]; }; int *f(struct S *s) { return *(&s->data); }"
+    let p2 ← match parseWith {} src2 with
+      | .ok p => pure p
+      | .error ids => .error s!"rejected: {ids}"
+    let (fd2, b2) ← fnOf {} "f" src2
+    let ss2 : Array Stmt ← blockOf b2.body
+    let some (Stmt.ret (some e2)) := ss2[0]? | .error "*&: not a return"
+    let some x2 := decayOperand e2 | .error "*&: no decay"
+    let .deref (.mk (.addrOf (.mk (.member ..) _ _ _)) _ _ _) _ := x2.node
+      | .error "*&: the decay's operand is not a deref of the member's address"
+    let a2 : Act := { unit := 0, fn := fd2, body := b2, locals := fun _ => none, va := none }
+    check (decayExtent { target := Target.x86_64_linux, units := [p2] } a2 Mem.empty x2 == (0, 4))
+      "*(&s->data) asks a size"
     let (_, b) ← fnOf {} "g" "int g(int n) { typedef int Row[n]; Row (*p)[] = 0; return p == 0; }"
     let some lv := b.locals.find? (·.name == "p") | .error "no local p"
     let .pointer (.mk (.array (.mk (.array _ (.variable _)) _ _) .incomplete) _ _) := lv.type.ty
@@ -464,6 +481,29 @@ theorem frontend_va_arg_bounds : True := by
     let some (t, some vb) := findVaArg y | .error "inline: no bound set before the va_arg"
     let .pointer (.mk (.array _ (.variable vb')) _ _) := t.ty | .error "inline: the va_arg's type"
     check (vb == vb' && vb != qb) "inline: the va_arg's type does not read its own bound"
+  trivial
+
+/-- A statement expression of `void` value that allocates a variable
+length array: the frontend lists a result temporary of type `void` among
+its locals and initialises it with the `(void)` value, which
+`Step.stmtExprS`'s `AllocLocals` cannot size (`objSize` of `void` is
+none), so the semantics is stuck there (docs/C-SEMANTICS.md, *Not
+covered, stuck*; lean-c-frontend#173). Without a VLA the same value is
+the statement expression's own, with no temporary. -/
+theorem frontend_stmt_expr_void_vla : True := by
+  run_tac expectOk do
+    let (_, b) ← fnOf {} "f" "int f(int n) { int r = 0; ({ int a[n]; a[0] = 42; (void)(r = a[0]); }); return r; }"
+    let ss : Array Stmt ← blockOf b.body
+    let some (Stmt.expr e) := ss[1]? | .error "no statement expression"
+    let .stmtExpr ls _ _ := e.node | .error "not a statement expression"
+    let some tmp := ls.toList.find? (fun x => b.locals.any fun lv => lv.name == x && lv.type.ty == .void)
+      | .error "no void temporary"
+    check (objSize Target.x86_64_linux #[] .void == none) "void has a size"
+    let .stmtExpr _ body _ := e.node | .error "not a statement expression"
+    check (body.any fun st => match st with | .init x _ => x == tmp | _ => false)
+      "the void temporary is not initialised"
+    let (_, c) ← fnOf {} "f" "int f(int n) { int r = 0; ({ int x = 1; (void)(r = x); }); return r; }"
+    check (!c.locals.any (·.type.ty == .void)) "a void local without a VLA"
   trivial
 
 end VerifiedCC.C.SemTestsVlaFrontend

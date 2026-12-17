@@ -591,11 +591,16 @@ def kAfterLabel : Cont :=
   .seq [.vlaBound bnd sizeV, .vlaAlloc "a" sizeV 4, .vlaExit #["a"] (.goto "l"), .vlaFree #["a"]]
     (.endBlock [0] (.endBlock [] .stop))
 
-/-- After the `goto` back of `vla_goto_back_fresh`, execution reaches
-the label, then the bound's declaration, whose size expression is
-evaluated again (not skipped): a new value (2) is stored in the bound,
-and `a`'s declaration evaluates its size expression again, allocating a
-new block (2) of the new size (8 bytes), not the old one's 12. -/
+/-- The rules that re-run a VLA's declarations after the `goto` back of
+`vla_goto_back_fresh`, each as its own step (not one execution: the size
+expression here is the literal `sizeV`, and the values it would give, 2
+for the bound and 8 for the size, are supplied): the `goto` reaches the
+label, then the bound's declaration, whose size expression is started
+again (not skipped); a value of 2 is stored in the bound; and `a`'s
+declaration starts its size expression again, and with a size of 8
+allocates a new block (2) of 8 bytes, not the old one's 12. One
+connected execution from the label, reading `n` and the bound, is
+`vla_goto_back_reads_bound`. -/
 theorem vla_goto_back_reevaluates (E : EnvSpec) (stk : List Frame) :
     Step LV E log (.stmt (.goto "l") kAfterLabel (actG.bind "a" 1) stk mGoto) none
         (.stmt (.label "l" .null) kAfterLabel (actG.bind "a" 1) stk mGoto) ∧
@@ -611,8 +616,10 @@ theorem vla_goto_back_reevaluates (E : EnvSpec) (stk : List Frame) :
           (.endBlock [0] (.endBlock [] .stop))) (actG.bind "a" 1) stk (mGotoB 2)) none
         (.expr (.src sizeV) (.vlaAlloc "a" 4) (.seq [.vlaExit #["a"] (.goto "l"), .vlaFree #["a"]]
           (.endBlock [0] (.endBlock [] .stop))) (actG.bind "a" 1) stk (mGotoB 2)) ∧
-      Step LV E log (.expr (.val (.int 8) []) (.vlaAlloc "a" 4) .stop (actG.bind "a" 1) stk (mGotoB 2)) none
-        (.stmt .null .stop ((actG.bind "a" 1).bind "a" 2) stk ((mGotoB 2).alloc 8 16).1) ∧
+      Step LV E log (.expr (.val (.int 8) []) (.vlaAlloc "a" 4) (.seq [.vlaExit #["a"] (.goto "l"), .vlaFree #["a"]]
+          (.endBlock [0] (.endBlock [] .stop))) (actG.bind "a" 1) stk (mGotoB 2)) none
+        (.stmt .null (.seq [.vlaExit #["a"] (.goto "l"), .vlaFree #["a"]]
+          (.endBlock [0] (.endBlock [] .stop))) ((actG.bind "a" 1).bind "a" 2) stk ((mGotoB 2).alloc 8 16).1) ∧
       (∃ blk, ((mGotoB 2).alloc 8 16).1.blocks 2 = some blk ∧ blk.size = 8 ∧ blk.alive = true) := by
   have hs : Spread mGoto :=
     spread_free _ _ _ (spread_alloc _ _ _ _ spread_m0 (by decide) (by decide) (by decide)) rfl
@@ -1312,6 +1319,20 @@ theorem flex_member_decay_extent :
     decayExtent LV actA mAp (.mk (.member (dz (.mk (.composite 0) {} none)) 0 2) flexTy .lvalue default) = (0, 4) ∧
       decayExtent LV actA mAp (dz flexTy) = (12, 4) := ⟨rfl, rfl⟩
 
+/-- `*(&s.data)` for the flexible array member `s.data` designates the
+member (C17 6.5.3.2p3), so it asks no size either (`derefAddr`), and nor
+does `*&*&s.data`; `*q` for any other pointer `q` asks one row. -/
+def flexM : Ast.Expr := .mk (.member (dz (.mk (.composite 0) {} none)) 0 2) flexTy .lvalue default
+def flexPtrTy : QualType := .mk (.pointer flexTy) {} none
+def derefAddrOf (x : Ast.Expr) : Ast.Expr :=
+  .mk (.deref (.mk (.addrOf x) flexPtrTy .rvalue default) false) flexTy .lvalue default
+
+theorem flex_member_decay_deref_addr :
+    decayExtent LV actA mAp (derefAddrOf flexM) = (0, 4) ∧
+      decayExtent LV actA mAp (derefAddrOf (derefAddrOf flexM)) = (0, 4) ∧
+      decayExtent LV actA mAp (.mk (.deref (dz flexPtrTy) false) flexTy .lvalue default) = (12, 4) :=
+  ⟨rfl, rfl, rfl⟩
+
 /-- A pointer to a VLA type, or to an array with VLA rows, asks the
 alignment of the innermost element at a conversion (6.3.2.3p7), which
 needs no run-time length (`innerAlign`), in the frontend's layout for
@@ -1343,7 +1364,9 @@ __attribute__((aligned(32)))`) asks only its elements' alignment at its
 decay: its alignment is the structure layout's, which a packed structure
 may place below the type's (`struct __attribute__((packed)) S { int x; A
 a; }` puts `a` at offset 4, GCC). So does a member whose elements are of
-such a type (`A a[1]`). -/
+such a type, here `B a[1]` for `typedef int B[8]
+__attribute__((aligned(32)))` (`elemA`; GCC refuses an array of `A`,
+whose element size 16 is below its alignment). -/
 theorem member_decay_layout_align :
     decayExtent LV actA mAp (.mk (.member (dz (.mk (.composite 0) {} none)) 0 1)
       (.mk (.array intTy (.fixed 4)) { align := 32 } none) .lvalue default) = (16, 4) ∧

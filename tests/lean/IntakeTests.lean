@@ -808,6 +808,10 @@ private def has (id : String) (src : String) : Bool :=
 -- refused.
 #guard has "slice.vla" "int f(int n) { int a[n]; a[0] = 42; return ({ goto out; 0; }); out: return a[0]; }"
 #guard has "slice.vla" "int f(int n) { int a[n]; a[0] = 42; for (;;) { return ({ break; 0; }); } return a[0]; }"
+-- A statement expression of `void` value that allocates a VLA (C-SEMANTICS.md,
+-- Not covered, stuck; lean-c-frontend#173): refused.
+#guard ids? "int f(int n) { int r = 0; ({ int a[n]; a[0] = 42; (void)(r = a[0]); }); return r; }" ==
+  some ["slice.type", "slice.type", "slice.expr"]
 -- (pointer arithmetic on a pointer to one: `vla_nodes_rejected` below,
 -- since the declaration of the pointer is refused already.)
 -- Complex constants, `__real__` and `__builtin_complex`.
