@@ -207,7 +207,7 @@ theorem call_reach (hS : Setting ps us) {i dst f sig args K a' stk' m' e c k a s
       (Or.inl ⟨Progress.aggsLaidOut_args (Progress.argList_notComp hal),
           Progress.extVarAggs_args (Progress.argList_notComp hal),
           Progress.intVolAgg_none (Progress.units_paramsNotComp hS.units)⟩)
-      (valsOf_done_kids hvals) hC,
+      (valsOf_done_kids hvals) hC hrmw,
       by simp⟩), .inl trivial⟩
   obtain ⟨_, _, hcs⟩ := hC
   have hinfo := cstep_at huniq hvals (fun hd => by obtain ⟨_, _, _, _, _, hok, _⟩ := def_facts hS hd; exact hok.variadic) hcs
