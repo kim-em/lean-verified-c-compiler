@@ -82,7 +82,7 @@ theorem Plug2.plug {e r a ea b eb : RExpr} (h : Plug2 e r a ea b eb) : Plug e r 
   | here => exact .here
   | kid hk _ ih => exact .kid hk ih
   | seqd _ ih => exact .seqd ih
-  | pend _ ih => exact .pend ih
+  | pend => exact .pend ‹Plug _ _ _ _›
 
 /-- A read-modify-write's result after its read only: the footprint
 without the write, its last access (`Step.volRMW`,
