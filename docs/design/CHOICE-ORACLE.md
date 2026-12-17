@@ -868,23 +868,24 @@ Two conditions hold:
   is revealed, the first read of its address bytes records a placement
   constraint, like `Mem.observe`'s, without exposing the block. Later
   reads then agree. The committed-placement alternative (section 11)
-  gives the same result. Such a constraint could teach facts about
-  other, live blocks. If an earlier comparison recorded `dead + 1 ==
-  live` for two character arrays, then a low address byte of `dead` equal
-  to 3 modulo 4 would make `live` 4-byte aligned. Ruling 17 forbids the
-  read from making anything later defined. So a constraint recorded by a
-  dead-byte read is kept apart from the constraints definedness tests
-  read. It keeps later reads of the same bytes stable, and the run's
-  placement satisfies it, but `Mem.Aligned` and the other
-  placement-quantified tests quantify over placements consistent with
-  the other constraints only. The cast of `live` to `int *` therefore
-  stays undefined, as it is today without the read. That is less defined
-  than this run's placement would allow, but no less defined than today,
-  and the more-defined reading belongs to the widening. The test checks
-  three things. Repeated reads of `dead`'s address bytes agree. The cast
-  of `live` stays undefined after the read, as before it. An access, or a
-  pointer made from an integer, through `dead`'s address stays
-  undefined.
+  gives the same result. Such a constraint can teach facts about other,
+  live blocks. If an earlier comparison recorded `dead + 1 == live` for
+  two character arrays, then a low address byte of `dead` equal to 3
+  modulo 4 makes `live` 4-byte aligned. `dead`'s address
+  legitimises nothing about `dead` itself: the read exposes nothing,
+  makes no provenance candidate for `dead`, and an access through `dead`'s
+  address, or through an integer made from it, stays undefined. The
+  constraint does join the run's placement constraints, and the
+  placement-quantified tests about live objects read it. So the cast of
+  `live` to `int *` is defined exactly when every consistent placement
+  aligns `live`, which is C17's answer (6.3.2.3p7): on the branch where
+  the byte is 3 modulo 4 it is defined, and elsewhere it stays undefined
+  as today. Adding a constraint only shrinks the consistent set, so the
+  quantified tests stay antitone, and PR 4's antitonicity lemma covers
+  these constraints too. The test checks both sides: the cast of `live`
+  is defined on that branch, and an access, or a pointer made from an
+  integer, through `dead`'s address stays undefined. It also checks that
+  repeated reads of `dead`'s address bytes agree.
 
 Its tests are:
 
@@ -1086,7 +1087,10 @@ to keep.
    * proves two lemmas for each placement-quantified test that reads σ
      (section 2). The first is antitonicity: if σ ⊆ σ' and the test
      holds at σ', it holds at σ, so restricting σ never adds a
-     `Step.exprUB` step. The second is that at σ_gcc the test is exactly
+     `Step.exprUB` step. The lemma's statement covers the placement
+     constraints that dead-byte reads record: with more
+     constraints the test still holds, since the consistent set only
+     shrinks. The second is that at σ_gcc the test is exactly
      today's (`Mem.Aligned`);
    * adds a transition test of the guards with a test oracle, beside
      the unchanged σ_gcc tests. For `v++ + w` with `v` overflowing and
