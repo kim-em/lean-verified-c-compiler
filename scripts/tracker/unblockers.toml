@@ -79,7 +79,7 @@ order = 32
 plan = "the-compiler"
 milestone = ""
 prs = []
-issues = []
+issues = [361]
 
 [[unblocker]]
 id = "varargs-calls"
@@ -374,13 +374,18 @@ unblocker = "provenance"
 
 [[rule]]
 code = "slice.conv"
-match = "pointer into a member"
+match = "until subobject provenance"
 unblocker = "provenance"
 
 [[rule]]
 code = "slice.expr"
-match = "arms point to objects of different kinds"
+match = "arms the semantics classifies differently"
 unblocker = "provenance"
+
+[[rule]]
+code = "slice.expr"
+match = "arithmetic on a 'void \\*'"
+unblocker = "gnu-ext"
 
 [[rule]]
 code = "slice.conv"

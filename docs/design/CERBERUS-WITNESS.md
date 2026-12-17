@@ -566,15 +566,23 @@ unspecified, 6.2.6.1p6); an array of structures with a designated
 initialiser, walked by a pointer (p35, `Specified(1)`).
 
 Probe p40 (milestone 4, the void-pointer intake, #221) is outside the
-overlap too: the spike has no `void *`. It is a reference check of the
+overlap too: the spike's untyped pointer values could express the
+value-preserving conversion of the `int` case, but not p40's structure
+initialisation, member accesses through the converted pointer, or call.
+It is a reference check of the
 hand-written C17 expectation against Cerberus, which matches it: pointers
 to an `int` and to a structure converted to `void *` and back, implicitly
 and by casts, compare equal to the originals and designate the same
 objects (6.3.2.3p1, 6.5.9p6), so the program returns 7 (`Specified(7)`).
 As for every probe outside the overlap, no verdict of this repository's
-semantics is checked, so it does not test `Conv.ptrToPtr`; the model side
-is pinned by the Lean tests (`VoidPtrTests`, `SemTestsCharMember`
-`void_roundtrip_lvalues`) and the `+voidptr` difftest feature.
+semantics is checked, so it does not test `Conv.ptrToPtr`. Nor does any
+other test run the C semantics on p40's operations: `VoidPtrTests`
+checks the intake and the lowering of the conversions (no code),
+`SemTestsCharMember` `void_roundtrip_lvalues` the syntactic access
+flags of round trips, and the `+voidptr` difftest feature compares
+lean-cc's executables with gcc's on `int` round trips; the narrower
+conversion rule (a `void *` round trip, `Conv.ptrToPtr` from `void *`)
+is stepped by `SemTestsR4` `void_ptr_round_trip`.
 
 ## The probes
 

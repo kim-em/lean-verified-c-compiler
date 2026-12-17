@@ -5,7 +5,8 @@
    pointer types (C17 6.3.2.3p1), implicit and cast, and null pointer
    constants, 0 and (void *)0. A linked list is built from malloc'd nodes,
    summed and freed; a structure is cleared by memset and copied by
-   __builtin_memcpy (the C library's memcpy: memcpy.c). */
+   __builtin_memcpy (the C library's memcpy: memcpy.c).
+   calls: malloc free memset */
 #include <stdlib.h>
 #include <string.h>
 int putchar(int c);
@@ -74,6 +75,11 @@ int main(void) {
   if (r != &p || p.x != 0 || p.y != 0 || p.c != 0) return 7;
   __builtin_memcpy(&p, &q, sizeof q);
   if (p.x != 7 || p.y != 8 || p.c != 9) return 8;
+  /* A nonzero memset: the int argument converted to unsigned char (C17
+     7.24.6.1p2), only the first n bytes written. */
+  unsigned char buf[4] = { 1, 2, 3, 4 };
+  memset(buf, 0x1a5, 3);
+  if (buf[0] != 0xa5 || buf[1] != 0xa5 || buf[2] != 0xa5 || buf[3] != 4) return 9;
 
   /* A struct pointer through void * and back. */
   void *pv = &q;

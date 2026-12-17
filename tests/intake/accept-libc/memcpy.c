@@ -2,7 +2,8 @@
    the C library only (tests/run.sh, accept-libc): the C library's memcpy
    through <string.h> (C17 7.24.2.1), whose source parameter is a
    const void *, the conversions of int * and struct pt * to void * and
-   const void *, and a const void * of the program's own. */
+   const void *, and a const void * of the program's own.
+   calls: memcpy */
 #include <string.h>
 int putchar(int c);
 
@@ -17,12 +18,14 @@ int main(void) {
   if (r != &dst || dst.x != 3 || dst.y != 4 || dst.c != 5) return 1;
   int a[4] = { 1, 2, 3, 4 }, b[4] = { 0, 0, 0, 0 };
   memcpy(b, a, sizeof a);
-  if (b[0] != 1 || b[3] != 4) return 2;
+  if (b[0] != 1 || b[1] != 2 || b[2] != 3 || b[3] != 4) return 2;
   const void *cv = &src;
   if (cv != (const void *)&src) return 3;
-  dst.x = 9;
+  /* A member copy writes only its n bytes (C17 7.24.2.1p2): the other
+     members keep their sentinels. */
+  dst.x = 9; dst.y = 10; dst.c = 11;
   memcpy(&dst.x, cv, sizeof dst.x);
-  if (dst.x != 3) return 4;
+  if (dst.x != 3 || dst.y != 10 || dst.c != 11) return 4;
   unsigned char one = 7;
   putchar('0' + first_byte(&one));
   putchar('0' + dst.x + b[3]);

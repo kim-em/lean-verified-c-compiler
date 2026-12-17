@@ -74,7 +74,9 @@ expression is taken to its right operand, whose value it is (C17
 6.5.17p2), an assignment to its converted right operand, whose value it
 stores and is (6.5.16p3, `Red.assign`), a conditional to both of its arms, one of whose values it
 is (6.5.15p4), each judged on its own, `&*q` to `q`, which it is
-(6.5.3.2p3), and `q + 0` to `q`, which it is (6.5.6p8): so `&u` for `(union U *)(void *)&u`,
+(6.5.3.2p3), and `q + 0` to `q`, which it is when it is defined (6.5.6p8:
+`q` points into an object or is one past it; for a null `q` it is
+undefined, whatever its classification): so `&u` for `(union U *)(void *)&u`,
 `(union U *)(0, (void *)&u)`, `(union U *)(k ? (void *)&u : (void
 *)&u)`, `(union U *)&*(unsigned char *)(void *)&u` and `(union U
 *)((unsigned char *)&u + 0)`. Each conversion keeps the pointer's value (`Conv.ptrToPtr`,

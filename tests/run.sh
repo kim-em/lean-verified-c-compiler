@@ -1843,6 +1843,13 @@ for f in "$root"/tests/intake/accept/*.c; do
   nm "$o/gcc.o" "${env[@]}" > "$o/nm.txt"; grep -q " T main$" "$o/nm.txt" || { fail "accept $n: no main in the unit or its foreign component"; continue; }
   gcc "$o/gcc.o" "${env[@]}" -o "$o/gcc-run" || { fail "accept $n: gcc link"; continue; }
   "$o/gcc-run" > "$o/exp.stdout"; echo $? > "$o/exp.exit"
+  # A unit with a fixed observation (NAME.stdout): gcc's program must exit
+  # 0 printing it, so that a foreign component doing nothing cannot pass.
+  if [ -e "${f%.c}.stdout" ]; then
+    if [ "$(cat "$o/exp.exit")" = 0 ] && cmp -s "$o/exp.stdout" "${f%.c}.stdout"; then
+      pass "accept $n: gcc's program exits 0 printing $n.stdout"
+    else fail "accept $n: gcc's program does not exit 0 printing $n.stdout"; continue; fi
+  fi
   exp_out="$o/exp.stdout"; exp_rc=$(cat "$o/exp.exit")
   [ "$n" = trap ] && trap_run "accept trap: gcc's program terminates abnormally after printing 0123456789:T" "$o/gcc-run" abnormal
   "$cc" -c "$f" -o "$o/lean.o" && gcc "$o/lean.o" "${env[@]}" -o "$o/lean-run" \
@@ -1869,10 +1876,13 @@ done
 #     freestanding: each compiled by lean-cc (-c, and linked by lean-cc with
 #     the image checked) and by gcc; gcc's program must exit 0 printing
 #     NAME.stdout (so that it reached its end), and lean-cc's must print and
-#     exit as gcc's.
+#     exit as gcc's. gcc's reference is built with -fno-builtin, so that it
+#     calls the library too, and lean-cc's object must have an undefined
+#     reference to each function the unit's `calls:` line names (the calls
+#     reach the C library, not an inline copy).
 for f in "$root"/tests/intake/accept-libc/*.c; do
   n=$(basename "$f" .c); o="$out/accept-libc-$n"; mkdir -p "$o"
-  gcc -O0 "$f" -o "$o/gcc-run" || { fail "accept-libc $n: gcc"; continue; }
+  gcc -O0 -fno-builtin "$f" -o "$o/gcc-run" || { fail "accept-libc $n: gcc"; continue; }
   "$o/gcc-run" > "$o/exp.stdout"; echo $? > "$o/exp.exit"
   if [ "$(cat "$o/exp.exit")" = 0 ] && cmp -s "$o/exp.stdout" "${f%.c}.stdout"; then
     pass "accept-libc $n: gcc's program exits 0 printing $n.stdout"
@@ -1881,6 +1891,13 @@ for f in "$root"/tests/intake/accept-libc/*.c; do
   "$cc" -c "$f" -o "$o/lean.o" && gcc "$o/lean.o" -o "$o/lean-run" \
     && check_run "accept-libc $n: compiled by lean-cc (-c), linked by gcc with the C library, runs as gcc's" "$o/lean-run" \
     || fail "accept-libc $n: lean-cc -c and gcc link"
+  calls=$(sed -n 's/^ *calls: \(.*\) \*\/$/\1/p' "$f")
+  if [ -z "$calls" ]; then fail "accept-libc $n: no calls: line"
+  elif nm -u "$o/lean.o" > "$o/undef.txt" 2>/dev/null; then
+    miss=""; for c in $calls; do grep -qE " U $c\$" "$o/undef.txt" || miss="$miss $c"; done
+    if [ -z "$miss" ]; then pass "accept-libc $n: lean-cc's object calls the C library's $calls"
+    else fail "accept-libc $n: lean-cc's object has no undefined reference to$miss"; fi
+  else fail "accept-libc $n: nm -u of lean-cc's object"; fi
   "$cc" -fvcc-require-image-check "$f" -o "$o/dyn" 2>"$o/dyn.err" \
     && check_run "accept-libc $n: lean-cc link with the C library, the image checked, runs as gcc's" "$o/dyn" \
     || fail "accept-libc $n: link with the C library: $(head -3 "$o/dyn.err")"
@@ -2112,7 +2129,8 @@ fi # scripts
 
 if area intake; then
 # --- C input: lean-c-frontend and the first-slice check (tests/intake).
-# Every file in accept/ (and every fixture source) is in the slice; every
+# Every file in accept/ and accept-libc/ (and every fixture source) is in
+# the slice; every
 # file in reject/ is not, for the reason its `expect:` line names. An
 # `expect: ID (frontend)` line means lean-c-frontend itself rejects it,
 # before the slice check.
@@ -2147,7 +2165,7 @@ int main(void) {
   strcpy(b, a); strcat(b, a); strncpy(b, a, 2);
   const char *c = strchr(b, 'i');
   int r = (int)strlen(b) + strcmp(a, b) + strncmp(a, b, 2) + (c != 0) + (strstr(b, a) != 0);
-  r += atoi(a) + (int)strtol(a, 0, 10) + (getenv(a) != 0);
+  r += atoi(a) + (int)strtol(a, 0, 10) + (int)strtol(a, NULL, 10) + (getenv(a) != 0);
   FILE *f = fopen(a, a);
   if (f) { fputs(a, f); fclose(f); }
   puts(b);

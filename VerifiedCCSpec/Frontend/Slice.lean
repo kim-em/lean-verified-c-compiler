@@ -1086,11 +1086,14 @@ be to a representation (`*(char *)(k ? (void *)&g.c : (void *)&g.i)`).
 The semantics classifies the access syntactically, before an arm is
 chosen, so it would flag the access even when the arm chosen designates
 a member (C17 6.5.15p4 evaluates only that arm): a spurious unsequenced
-conflict, kept out of the intake. Starts classified alike stay in
-(`*(char *)(k ? (void *)&g.c : (void *)&g.c)`), and so does a conditional
-no conversion is applied to, unless an arm goes through a conversion
-between different types (`convIn`: `*(k ? &g.c : (char *)&g.i)` is
-refused, `*(k ? &g.c : q)` stays in, as before the void-pointer intake). `*q` is checked as
+conflict, kept out of the intake. Starts classified alike pass this
+check (`*(char *)(k ? (void *)&g.c : (void *)&g.c)`), and so does a
+conditional no conversion is applied to, unless an arm goes through a
+conversion between different types (`convIn`: `*(k ? &g.c : (char *)&g.i)`
+is refused, `*(k ? &g.c : q)` stays in, as before the void-pointer
+intake); passing it, the access may still be refused by the `slice.pun`
+check below (`*(k ? (unsigned char *)v : (unsigned char *)w)`, a
+conditional outside `goodPun`). `*q` is checked as
 `ReprMode.elem` also when it is the operand of a member access, where
 the semantics classifies by `C.ptrCast` (both are checked there):
 conservative, as the intake does not see the context of `*q`.
@@ -1109,13 +1112,20 @@ type-changing conversion (`((struct s *)v)->a`). C17 makes many of these
 designate a declared member, which the semantics' syntactic
 classification cannot tell from a representation access, so an
 unsequenced store to an overlapping member would be a spurious conflict.
-Round trips (`*(int *)(void *)p`, `((union u *)(void *)&g)->c`,
-`*(int *const *)&p`) and the same accesses through a variable stay in.
-Subobject provenance (ledger decision 52) widens both lists. -/
+Round trips through `void *` alone (`*(int *)(void *)p`,
+`((union u *)(void *)&g)->c`) and qualifier-only conversions
+(`*(int *const *)&p`) stay in, and so do the same accesses through a
+variable. A round trip through an intermediate object pointer type
+(`*(unsigned char *)(char *)(void *)&g.c`: `tcIn` judges the inner
+conversion to `char *` on its own) and an access whose address is taken
+again (`&*(unsigned char *)(void *)&x`, whose `*` C17 6.5.3.2p3 cancels:
+the operand of `&` is checked as an access) are refused too, as are
+other spellings C17 defines. Subobject provenance (ledger decision 52)
+widens both lists. -/
 def checkCondArms (m : ReprMode) (loc : SrcPos) (q : Expr) : Result :=
   if mixedConv false m q then
     reject "slice.expr" loc
-      "a pointer conversion of a conditional whose arms point to objects of different kinds (a member and a representation) is outside the slice"
+      "a pointer conversion of a conditional whose arms the semantics classifies differently (one a member access, the other a possible representation access) is outside the slice"
   else if tcIn q && !goodPun m q then
     reject "slice.pun" loc
       "a type-changing pointer conversion used inline for an access (one the semantics would take as a representation access) is outside the slice until subobject provenance"
@@ -1128,9 +1138,21 @@ def checkMemberCondArms (loc : SrcPos) : Expr → Result
   | .mk (.deref q _) .. => checkCondArms .base loc q
   | _ => ok
 
+/-- Whether `q` is a null pointer constant converted to a pointer
+(`(void *)0`, C17 6.3.2.3p3), possibly through a chain of pointer
+conversions and identity casts: a pointer that points to no object. -/
+def nullStart : Expr → Bool
+  | .mk (.conv .pointerToPointer x _ _) .. => nullStart x
+  | .mk (.conv .cast x _ _) .. => nullStart x
+  | .mk (.conv .nullToPointer _ _ _) .. => true
+  | _ => false
+termination_by structural q => q
+
 /-- Interim refusal (#221, Codex rounds 13 to 16; decision 72): a
 conversion to a pointer to a structure or union (`dst`) is accepted only
-in recognised forms: a round trip, every start of its chain (as
+in recognised forms: a null pointer constant (`nullStart`: the frontend
+converts the right operand of `p == (void *)0` to the type of `p`, C17
+6.5.9p5), a round trip, every start of its chain (as
 `C.ptrConvQualOnly` follows it) of `dst`'s type up to qualifiers
 (`startsTC` false: `(union u *)(void *)&g`, `(struct s *)(void *)&o.in`),
 or a chain of conversions applied directly to a pointer read from an
@@ -1144,14 +1166,34 @@ these point to an enclosing or first-member object, so a member access
 through them designates a declared member, which the semantics
 classifies by syntax as a possible representation access (`C.ptrCast`):
 a spurious unsequenced conflict. The list is conservative, refusing
-defined forms too; subobject provenance (ledger decision 52) widens it. -/
+defined forms too; subobject provenance (ledger decision 52) widens it.
+
+Also (#221, Codex round 17; decision 72): a conversion from a pointer
+to an object type other than `void` to a pointer to an integer or
+pointer type of a stricter alignment (`Ty.size`, which is the alignment
+of a scalar of the slice; a structure or union, or `void`, counts as 1,
+so a structure or union destination is never stricter, and a structure
+or union source is weaker than any other) is refused. `C.Conv.ptrToPtr` checks the destination's alignment, so a
+pointer to `T` not aligned for `T` (from a foreign caller) converted to
+`unsigned char *` and back would be undefined at the conversion back,
+where C17 6.3.2.3p7 defines it (docs/C-SEMANTICS.md, *Known
+imprecisions*). A conversion from `void *` checks no alignment
+(`fromVoidPtr`) and stays in. -/
 def checkBackCast (loc : SrcPos) (k : ConvKind) (e : Expr) (dst : QualType) : Result :=
   match k, dst.ty with
   | .pointerToPointer, .pointer (.mk (.composite _) _ _) =>
-    if !directBase e && startsTC dst e then
+    if !directBase e && !nullStart e && startsTC dst e then
       reject "slice.conv" loc
         s!"a conversion to '{QualType.show dst}' of a pointer that is neither of that type nor a pointer read from an object or returned by a call (an address, pointer arithmetic, C17 6.7.2.1p15, p16) is outside the slice until subobject provenance"
     else ok
+  | .pointerToPointer, _ =>
+    match QualType.slice? e.ty, QualType.slice? dst with
+    | some (.ptr t), some (.ptr d) =>
+      if t != .void && t.size < d.size then
+        reject "slice.conv" loc
+          s!"a conversion from '{QualType.show e.ty}' to '{QualType.show dst}', a pointer type of a stricter alignment, from a pointer other than 'void *', is outside the slice (the semantics checks the destination's alignment, where C17 6.3.2.3p7 also defines the conversion back of a pointer that was not aligned; convert through 'void *')"
+      else ok
+    | _, _ => ok
   | _, _ => ok
 
 mutual

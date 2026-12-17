@@ -124,11 +124,15 @@ waiting for the language slices.
   `void *` across the ABI to a foreign allocator), with `const void *`
   as the const slice admits it. Still outside: arithmetic on `void *`,
   `volatile void *`, pointer–integer conversions. The library functions
-  have no specific contracts yet (`Contract.any`): refinement covers the
-  calls, and the safety corollary holds in any environment in which the
-  program is safe, but no libc environment guaranteeing, say, that a
-  non-null `malloc` result is writable is defined yet, so the safety
-  premise cannot be established for such programs. Tests:
+  have no specific contracts in the repository (an environment that gives
+  none has the default `Contract.any`): refinement covers the calls, and
+  the safety corollary holds in any environment in which the program is
+  safe, but the repository defines no libc environment guaranteeing, say,
+  that a non-null result of `malloc(n)` with `n > 0` is writable, and the
+  default does not, so the safety premise is the user's to establish
+  for such programs. A comparison of a structure pointer with a
+  converted `void *` on its right (`p == (0, v)`) is refused, the
+  reverse order and a null pointer constant are in. Tests:
   `tests/lean/VoidPtrTests.lean` with its mutations
   (docs/design/SLICES.md, *`void *`*).
 - *(milestone 1; full flag set from milestone 5's driver work)* `lean-cc`:

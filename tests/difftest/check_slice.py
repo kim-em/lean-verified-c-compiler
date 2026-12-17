@@ -307,7 +307,9 @@ def check(text, allow=()):
                             opened += toks[k][2] == "("
                             k += 1
                         e = k + 1 + opened
-                        if k < len(toks) and toks[k][1] == "num" and literal_is_zero(toks[k][2]) is not True \
+                        # A malformed or floating token (`(void *)1.0`) is
+                        # reported by the token check, not as an integer.
+                        if k < len(toks) and toks[k][1] == "num" and literal_is_zero(toks[k][2]) is False \
                                 and [t[2] for t in toks[k + 1:e]] == [")"] * opened \
                                 and (e >= len(toks) or toks[e][2] not in ("(", "[", ".", "->", "++", "--")):
                             errs.append((ln, "cast of a nonzero integer constant to a pointer type"))

@@ -118,13 +118,16 @@ if [ "$rc" -eq 1 ] && [ "$(grep -c 'not a plain int literal' "$out/constnum.log"
 then pass "feature const: the lexical check reports malformed numbers after a const int * cast"
 else fail "feature const: the lexical check on malformed numbers after a cast (exit $rc): $(head -3 "$out/constnum.log")"; fi
 py "$here/gen_slice.py" --seed 3 --features +voidptr --size large > "$out/voidptr.c"
-if grep -q 'void \*' "$out/voidptr.c" && ! py "$here/check_slice.py" "$out/voidptr.c" >/dev/null \
+py "$here/check_slice.py" "$out/voidptr.c" > "$out/voidptr-noallow.log" 2>&1; rc=$?
+if grep -q 'void \*' "$out/voidptr.c" && [ "$rc" -eq 1 ] && grep -q ': cast' "$out/voidptr-noallow.log" \
+   && ! grep -q Traceback "$out/voidptr-noallow.log" \
    && py "$here/check_slice.py" --allow voidptr "$out/voidptr.c" >/dev/null
-then pass "feature voidptr: void * round trips, admitted lexically only with --allow voidptr"; else fail "feature voidptr: generator or lexical check"; fi
+then pass "feature voidptr: the generated explicit void * casts are admitted lexically only with --allow voidptr"
+else fail "feature voidptr: generator or lexical check (exit $rc without --allow voidptr)"; fi
 printf 'void *f(void) { return (void *)1; }\nint *g(void) { return (int *)(-2); }\n' > "$out/vpint.c"
 printf 'void *h(int *p) { return (void *)p; }\nvoid *z(void) { return (void *)0; }\nint a[2];\nvoid *w(void) { return (void *)(1 + &a[0]); }\n' > "$out/vpptr.c"
-py "$here/check_slice.py" --allow voidptr "$out/vpint.c" > "$out/vpint.log" 2>&1
-if [ "$(wc -l < "$out/vpint.log")" -eq 2 ] && [ "$(grep -c 'nonzero integer constant' "$out/vpint.log")" -eq 2 ] \
+py "$here/check_slice.py" --allow voidptr "$out/vpint.c" > "$out/vpint.log" 2>&1; rc=$?
+if [ "$rc" -eq 1 ] && [ "$(wc -l < "$out/vpint.log")" -eq 2 ] && [ "$(grep -c 'nonzero integer constant' "$out/vpint.log")" -eq 2 ] \
    && py "$here/check_slice.py" --allow voidptr "$out/vpptr.c" >/dev/null
 then pass "feature voidptr: the lexical check refuses a nonzero integer constant cast to a pointer, admits a pointer, 0 and pointer arithmetic led by an integer"
 else fail "feature voidptr: the lexical check on integer constants cast to pointers"; fi

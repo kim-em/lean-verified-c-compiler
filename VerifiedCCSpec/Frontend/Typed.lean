@@ -41,8 +41,11 @@ The facts, all at the slice's types (`Slice.Ty`: the integer types of
   `void *` and `const void *`, and its size a constant from 0 to 4096
   (`memcpyPtrOk`, `Slice.memcpyLen?`); `void *` and `const void *` are
   pointer types of the slice (`Slice.Ty.void`, typed by `qIsPtr` like the
-  others), and the builtin's restriction is on the shape of its operands
-  (a conversion node), not on their type;
+  others), and each operand must be both a `pointerToPointer` conversion
+  node and of type `void *` or `const void *` (`qIsVoidPtr`): an operand
+  already of the parameter's type, which the frontend does not convert,
+  has no such node and is refused, and a conversion to another pointer
+  type has the node but not the type;
 * an lvalue conversion, `&`, an assignment or an increment is applied to
   a designator (a variable or `*e`); a call is to a named function;
 * an expression used for its value has a value (a slice type, not

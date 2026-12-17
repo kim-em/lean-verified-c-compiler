@@ -149,6 +149,7 @@ def src : String :=
   "  ((g.i = 2) != 0) + ((union u *)((unsigned char *)&g + 0))->c;\n" ++
   "  ((g.i = 2) != 0) + ((unsigned char *)((char *)g.b + 0))[1];\n" ++
   "  ((g.i = 2) != 0) + *(unsigned char *)((char *)&g.i + 0);\n" ++
+  "  ((g.i = 2) != 0) + (q = g.b)[1];\n" ++
   "}\n"
 
 /-- The accesses of each expression statement of `f`. -/
@@ -261,20 +262,24 @@ and through a conditional both of whose arms are such chains (6.5.15p4:
 `*(char *)(k ? (void *)&g.c : (void *)&g.c)`, and so for `&g` and
 `g.b`), and through an assignment, whose value is the pointer it stores
 (6.5.16p3: `*(char *)(v = &g.c)`, `*(cp = &g.c)`, and so for `g.b` and
-`&g`), and through `&*q`, which is `q` (6.5.3.2p3:
+`&g`; `(q = g.b)[1]`, by `C.arrRepr`, with no conversion), and through
+`&*q`, which is `q` (6.5.3.2p3:
 `((union u *)&*(unsigned char *)(void *)&g)->c`,
 `*(char *)&*(unsigned char *)(void *)&g.c`,
 `((unsigned char *)&*(char *)(void *)g.b)[1]`), and through `q + 0`,
-which is `q` (6.5.6p8: `*(char *)((unsigned char *)&g.c + 0)`,
+which, when defined, is `q` (6.5.6p8, for `q` pointing into an object;
+the classifier looks through the literal 0 whatever `q` is:
+`*(char *)((unsigned char *)&g.c + 0)`,
 `((union u *)((unsigned char *)&g + 0))->c`,
 `((unsigned char *)((char *)g.b + 0))[1]`),
 as `g.c` and `g.b[1]` are (their reads do not conflict with the store to
 `g.i`: `member_byte_read_step`), while `*(unsigned char *)(void *)&g.i`
 (and `*(unsigned char *)(0, (void *)&g.i)`, and
-`*(char *)(k ? (void *)&g.c : (void *)&g.i)`, one of whose arms points
-into `g.i`, which the intake refuses, `Slice.checkCondArms`, and
 `*(unsigned char *)(v = &g.i)`, and `*(unsigned char *)&*(char *)(void
-*)&g.i`, and `*(unsigned char *)((char *)&g.i + 0)`) is still a character view of `g.i`, and `((union u *)(void *)&x)->c`
+*)&g.i`, and `*(unsigned char *)((char *)&g.i + 0)`) is still a character view of `g.i`,
+`*(char *)(k ? (void *)&g.c : (void *)&g.i)` is flagged conservatively
+because one of its arms points into `g.i` (whichever arm is chosen; the
+intake refuses it, `Slice.checkCondArms`), and `((union u *)(void *)&x)->c`
 reaches a union through a pointer converted from another type (both
 flagged: `repr_byte_read_ub`). -/
 theorem void_roundtrip_lvalues : True := by
@@ -307,6 +312,7 @@ theorem void_roundtrip_lvalues : True := by
     expectStmt 71 ["w", "r"]
     expectStmt 72 ["w", "r"]
     expectStmt 73 ["w", "r*"]
+    expectStmt 74 ["w", "w", "r"]
   trivial
 
 /-! ### Unsequenced accesses -/

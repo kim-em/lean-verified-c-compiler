@@ -3,11 +3,14 @@
    p7), implicit and cast; null pointer constants, 0 and (void *)0; void *
    objects, parameters, results, comparisons and truth values; and void *
    arguments and results across the ABI, to and from the foreign component
-   (accept-env/voidptr.c: an allocator of struct node objects and a byte
-   fill). */
+   (accept-env/voidptr.c: an allocator of struct node objects, which
+   returns a null pointer when it cannot allocate, and a byte fill). Its
+   output is fixed (voidptr.stdout, exit 0), so that a foreign function
+   that does nothing cannot pass by doing nothing under gcc too. */
 int putchar(int c);
 void *pool_alloc(unsigned long n);
 void pool_free(void *p);
+int pool_freed(void);
 void *fill(void *p, int c, unsigned long n);
 
 struct node { int v; struct node *next; };
@@ -61,7 +64,19 @@ int main(void) {
     pool_free(n);
   }
   if (s != 54321 || len != 5) return 2;
+  /* pool_free was given each node, as the pointer pool_alloc returned. */
+  if (pool_freed() != 5) return 12;
   digit(len);
+
+  /* The foreign allocator's null result survives the conversion to an
+     object pointer as a null pointer (C17 6.3.2.3p4): an oversized
+     request, then the pool's exhaustion (8 nodes; 5 taken). */
+  struct node *big = pool_alloc(sizeof *big + 1);
+  if (big != 0) return 13;
+  for (int i = 0; i < 3; i++)
+    if (pool_alloc(sizeof(struct node)) == 0) return 14;
+  struct node *none = pool_alloc(sizeof *none);
+  if (none != 0 || none) return 15;
 
   /* Null pointers: 0, (void *)0, a void * result, and their comparisons. */
   void *v = nothing();
@@ -74,6 +89,8 @@ int main(void) {
   int a = 3, b = 4;
   v = &a;
   if ((int *)v != &a || pass(&a) != v || (int *)pass(v) != &a) return 4;
+  /* Mixed equality with the void * on the right, equal and unequal. */
+  if (!(&a == v) || &b == v || !(&b != v)) return 16;
   *gvp = v;
   if (gv != &a || *(int *)*gvp != 3) return 5;
   swap_int(&a, &b);
@@ -91,6 +108,10 @@ int main(void) {
   struct pt p = { 1, 2, 3 }, q = { 7, 8, 9 };
   void *r = fill(&p, 0, sizeof p);
   if (r != &p || p.x != 0 || p.y != 0 || p.c != 0) return 8;
+  /* A nonzero fill: the int argument converted to unsigned char. */
+  unsigned char bytes[4] = { 1, 2, 3, 4 };
+  fill(bytes, 0x1a5, 3);
+  if (bytes[0] != 0xa5 || bytes[1] != 0xa5 || bytes[2] != 0xa5 || bytes[3] != 4) return 17;
   __builtin_memcpy(&p, &q, sizeof q);
   if (p.x != 7 || p.y != 8 || p.c != 9) return 9;
 

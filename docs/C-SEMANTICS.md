@@ -3469,7 +3469,10 @@ conversions and identity casts, through the right operands of comma
 expressions (whose value is that operand's, 6.5.17p2) and of assignments
 (whose value is the pointer stored, 6.5.16p3), both arms of
 conditionals (each judged on its own, 6.5.15p4), and the operand `q` of
-`&*q` and `q + 0` (each of which is `q`, 6.5.3.2p3, 6.5.6p8), is judged by the
+`&*q` (which is `q`, 6.5.3.2p3) and of a literal `q + 0` (which is `q`
+when it is defined: its evaluation still needs `q` to point into an
+object or one past it, 6.5.6p8; the classifier looks through it
+regardless), is judged by the
 pointer it starts from
 (`ptrConvQualOnly`, `ptrCastBase`, `elemReprBase`, `arrReprBase`): a pointer
 converted to another type and back compares equal to the original
@@ -3478,8 +3481,11 @@ object (`Conv.ptrToPtr` and `Conv.castPtr` keep the value, provenance
 included), so `((union u *)(void *)&g)->c` and `*(char *)(void *)&g.c` are member
 accesses as `g.c` is, while `*(unsigned char *)(void *)&g.i` is a
 character view of `g.i` (`void_roundtrip_lvalues`). The void-pointer
-intake, #221, admits the round trips, which access what their start
-designates (the first two); it refuses the character view written inline
+intake, #221, admits the round trips through `void *` alone, which
+access what their start designates (the first two; a round trip through
+an intermediate object pointer type, `*(unsigned char *)(char *)(void
+*)&g.c`, is refused too, conservatively: its inner conversion is judged
+on its own); it refuses the character view written inline
 (`slice.pun`, a type-changing conversion used inline for an access,
 docs/design/SLICES.md, *`void *`*), as it refuses every access the
 classification flags only because of such a conversion. This syntactic classification is a
@@ -11009,7 +11015,13 @@ checked for compatibility (*Type compatibility*).
   fix, queued as one trusted follow-up, gives `Conv` the unit's table so
   that `ptrAlign` uses the composite's alignment.
   Since the `void *` slice (docs/design/SLICES.md, *`void *`*) the
-  intake accepts such conversions (`(struct S *)p` for a `char *p`); the
+  intake accepts some conversions to a structure or union pointer:
+  those `Slice.checkBackCast` recognises, a round trip (`(struct S
+  *)(void *)&s`), a chain of conversions of a pointer read from an
+  object or returned by a call (`(struct S *)p` for a `char *p`,
+  `(struct S *)malloc(n)`), and a null pointer constant; the
+  enumerated, atomic, complex and x87 pointees above, and pointers to
+  arrays of structures, stay outside the slice; the
   compiled code keeps the pointer unchanged, as `Conv.ptrToPtr` does
   where it is defined, so the gap only makes C more defined than it is
   and does not affect what is compiled. The queued conv-align follow-up
@@ -11279,7 +11291,11 @@ checked for compatibility (*Type compatibility*).
   non-`void` type and back is undefined at the conversion back, although
   C17 6.3.2.3p7 defines that round trip when the intermediate pointer is
   aligned: the semantics does not record the type a pointer value came
-  from.
+  from. The intake keeps this out of reach (#221, decision 72): it
+  refuses a conversion from a pointer other than `void *` to a pointer
+  type of a stricter alignment (`Slice.checkBackCast`: `(int
+  *)(unsigned char *)p`), while `(int *)(void *)(unsigned char *)p`,
+  checked by no alignment, is in.
 * The target lifting (`Target/X64/Open.lean`, docs/TARGET-SEMANTICS.md)
   carries these events (lanes G2 and G3): the `EnvOp.alloc`/`EnvOp.free`
   annotations and the silent environment step, the callee address of

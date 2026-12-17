@@ -136,8 +136,10 @@ class Config:
 
     def lexical_unreducible(self):
         """Why a case of this run cannot be reduced under the lexical
-        check, or None. The lexical check admits a cast to `int *` or
-        `void *` under voidptr whatever its operand, so a reducer could
+        check, or None. Under voidptr the lexical check admits a cast to
+        `int *` or `void *` of any operand but a nonzero integer constant:
+        it cannot tell an identity pointer cast from the permitted
+        conversions, so a reducer could
         turn `*(int *)(void *)&x` into `*(int *)&x`, an identity cast the
         intake refuses, and keep a cut-compile-fail for the wrong reason:
         a +voidptr case is reduced under the real slice check only."""
