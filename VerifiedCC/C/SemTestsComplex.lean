@@ -13,8 +13,8 @@ import VerifiedCC.C.SemTestsBitfields
 import VerifiedCC.C.SemTestsVarargs
 import VerifiedCC.C.SemTestsEnumFloat
 import VerifiedCC.C.SemTestsCompLitBF
-import CFrontend.Float.Complex
-import CFrontend.Frontend
+import LeanCFrontend.Float.Complex
+import LeanCFrontend.Frontend
 import Lean.Elab.Tactic
 
 /-!
@@ -30,7 +30,7 @@ floating operations may each give any result the C view permits
 operation (`X86Float.C.BinOp.eval`, which the C view permits:
 `runX86_results`), so a concrete product or quotient is a permitted
 result once `runX86` computes it. `runX86` is checked against the
-frontend's interpreter (`CFrontend.Float.Complex`, the agreed profile
+frontend's interpreter (`LeanCFrontend.Float.Complex`, the agreed profile
 entry, validated against GCC 13 and 15) on the operands of the
 frontend's `tests/interp/progs/complex_muldiv.c`: every combination of
 special parts, the ends of the range, and pseudo-random operands from
@@ -46,7 +46,7 @@ refuses (`frontend_refused`).
 
 namespace VerifiedCC.C.SemTestsComplex
 
-open CFrontend CFrontend.Ast VerifiedCC.C IEEEFloat
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.C IEEEFloat
 open VerifiedCC.C.SemTests (blk0 mem1)
 
 /-- No operand of a redex whose operands are all evaluated has a
@@ -83,7 +83,7 @@ theorem runX86_results {α : Type} : ∀ c : FComp α, c.Results c.runX86
 section Differential
 
 open Lean Elab Tactic
-open CFrontend.Float.Complex (mul divFloat divDouble)
+open LeanCFrontend.Float.Complex (mul divFloat divDouble)
 
 /-- Whether a part of the x86 run is the interpreter's: the same bit
 pattern, or both NaNs (the C view leaves a NaN result's sign and payload
@@ -406,10 +406,10 @@ theorem layout :
 (`x86_64_linux_ldbl64`), `long double _Complex` still has no values:
 no part format, no chunk, no scalar size. -/
 theorem layout_ldbl64 :
-    cplxFmt CFrontend.Target.x86_64_linux_ldbl64 .longDouble = none ∧
-      chunkOf CFrontend.Target.x86_64_linux_ldbl64 (.complex .longDouble) = none ∧
-      scalarSize CFrontend.Target.x86_64_linux_ldbl64 (.complex .longDouble) = none ∧
-      cplxFmt CFrontend.Target.x86_64_linux_ldbl64 .double = some .f64 := by
+    cplxFmt LeanCFrontend.Target.x86_64_linux_ldbl64 .longDouble = none ∧
+      chunkOf LeanCFrontend.Target.x86_64_linux_ldbl64 (.complex .longDouble) = none ∧
+      scalarSize LeanCFrontend.Target.x86_64_linux_ldbl64 (.complex .longDouble) = none ∧
+      cplxFmt LeanCFrontend.Target.x86_64_linux_ldbl64 .double = some .f64 := by
   decide
 
 /-- Two complex types are compatible only when their real types are
@@ -788,7 +788,7 @@ theorem packed_qualcast_ub (m' : Mem) (v : Val) :
 /-- `&__real__ ({ s.z; })`, the packed member of `complexPart_packed_member`
 through an lvalue statement expression, is its address too, as GCC 14
 gives it (`isMemberLv`). -/
-theorem complexPart_packed_stmtExpr (X : Ctx) (hX : X.L.target = T) (loc : CFrontend.SrcPos) :
+theorem complexPart_packed_stmtExpr (X : Ctx) (hX : X.L.target = T) (loc : LeanCFrontend.SrcPos) :
     Red X (.op (.complexPart false (.mk (.stmtExpr #[] #[] (some (ex (.member (ex (.var (.local "s")) cdTy) 0 1) cdTy)))
         cdTy .lvalue loc)) dblTy [.loc (.blk 0 1) []]) (cObj 24)
       (.loc (.blk 0 1) []) ((cObj 24).commitAdd (.blk 0 1) 16) := by
@@ -1211,20 +1211,20 @@ admitted; no AArch64 result is checked here, the recovery path's
 included. -/
 theorem cplx_div_target (a : Ast.Expr) (ty : QualType) :
     NodeInSlice T (.arith .div .complexDouble a zLv false) ty ∧
-      ¬ NodeInSlice CFrontend.Target.aarch64_linux (.arith .div .complexDouble a zLv false) ty ∧
-      NodeInSlice CFrontend.Target.aarch64_linux (.arith .div .complexDouble a (ex (.var (.local "d")) dblTy) false) ty ∧
-      NodeInSlice CFrontend.Target.aarch64_linux (.arith .div .complexFloat a wLv false) ty ∧
-      NodeInSlice CFrontend.Target.aarch64_linux (.arith .mul .complexDouble a zLv false) ty := by
+      ¬ NodeInSlice LeanCFrontend.Target.aarch64_linux (.arith .div .complexDouble a zLv false) ty ∧
+      NodeInSlice LeanCFrontend.Target.aarch64_linux (.arith .div .complexDouble a (ex (.var (.local "d")) dblTy) false) ty ∧
+      NodeInSlice LeanCFrontend.Target.aarch64_linux (.arith .div .complexFloat a wLv false) ty ∧
+      NodeInSlice LeanCFrontend.Target.aarch64_linux (.arith .mul .complexDouble a zLv false) ty := by
   have hz : zLv.ty.ty = .complex .double := rfl
   have hw : wLv.ty.ty = .complex .float := rfl
   have hd : (ex (.var (.local "d")) dblTy).ty.ty = .float .double := rfl
   simp [NodeInSlice, arithIntOf, fltBinOp, arithFltOf, cplxArithOf, CplxOpOk, T, fltFmt, hz, hw, hd,
-    CFrontend.Target.aarch64_linux, CFrontend.Target.x86_64_linux]
+    LeanCFrontend.Target.aarch64_linux, LeanCFrontend.Target.x86_64_linux]
 
 /-- At reduction: on AArch64, `(1 + 2i) / (3 + 4i)` in `double _Complex`
 has no step (`Red.carith` asks `CplxOpOk`), while the quotient by a real
 `double` is not excluded by it. -/
-theorem carith_div_aarch64 (X : Ctx) (hX : X.L.target = CFrontend.Target.aarch64_linux) (a : Ast.Expr)
+theorem carith_div_aarch64 (X : Ctx) (hX : X.L.target = LeanCFrontend.Target.aarch64_linux) (a : Ast.Expr)
     (m : Mem) (r' : RExpr) (m' : Mem) :
     ¬ Red X (.op (.arith .div .complexDouble a zLv false) cdTy
         [.val (.c64 one64 two64) [], .val (.c64 three64 four64) []]) m r' m' ∧
@@ -1239,7 +1239,7 @@ theorem carith_div_aarch64 (X : Ctx) (hX : X.L.target = CFrontend.Target.aarch64
 /-- ... and on AArch64 the quotient by a real `double` steps:
 `(1 + 2i) / 2.0` is `0.5 + 1i` (`Red.carith`, its `CplxOpOk` holding for
 a real divisor), so the restriction is to complex divisors only. -/
-theorem carith_div_real_aarch64 (X : Ctx) (hX : X.L.target = CFrontend.Target.aarch64_linux) (a : Ast.Expr)
+theorem carith_div_real_aarch64 (X : Ctx) (hX : X.L.target = LeanCFrontend.Target.aarch64_linux) (a : Ast.Expr)
     (m : Mem) :
     Red X (.op (.arith .div .complexDouble a (ex (.var (.local "d")) dblTy) false) cdTy
         [.val (.c64 one64 two64) [], .val (.f64 two64) []]) m (.val (.c64 0x3FE0000000000000 one64) []) m := by
@@ -1250,7 +1250,7 @@ theorem carith_div_real_aarch64 (X : Ctx) (hX : X.L.target = CFrontend.Target.aa
 divisor (`wLv`, as the frontend types `w / w`) steps too: `(2 + 4i) /
 (1 + 1i)` is `3 + 1i` (`Red.carith`, `CplxOpOk` holding for the
 `complexFloat` kind). -/
-theorem carith_div_float_aarch64 (X : Ctx) (hX : X.L.target = CFrontend.Target.aarch64_linux) (a : Ast.Expr)
+theorem carith_div_float_aarch64 (X : Ctx) (hX : X.L.target = LeanCFrontend.Target.aarch64_linux) (a : Ast.Expr)
     (m : Mem) :
     Red X (.op (.arith .div .complexFloat a wLv false) cfTy
         [.val (.c32 two32 0x40800000) [], .val (.c32 one32 one32) []]) m (.val (.c32 0x40400000 one32) []) m := by
@@ -2082,7 +2082,7 @@ open Lean Elab Tactic
 /-- Parse and elaborate a C source: its program, or the identifiers of
 its error diagnostics. -/
 def parse (src : String) : Except (List String) Ast.Program :=
-  let opts : CFrontend.Options := {}
+  let opts : LeanCFrontend.Options := {}
   let (tu, ds, sys) := Syntax.parseTextFull opts.dialect "test.c" src
   if ds.any (·.severity == .error) then .error ((ds.filter (·.severity == .error)).map (·.id)).toList else
   let (p, ds) := Elab.elaborate opts sys tu
@@ -2672,7 +2672,7 @@ theorem lit_cplx_zero_nested :
 access of a part (`touchKind`, `isPartLv`), as `__real__ z` is: so `(z
 = w) + ({ __real__ z; })` is undefined (6.5p2) as `(z = w) + __real__ z`
 is. -/
-theorem stmtExpr_part_touch (loc : CFrontend.SrcPos) :
+theorem stmtExpr_part_touch (loc : LeanCFrontend.SrcPos) :
     touchKind (.flt .f64) (.mk (.stmtExpr #[] #[] (some (ex (.complexPart false zLv) dblTy))) dblTy .lvalue loc)
       = .part := rfl
 

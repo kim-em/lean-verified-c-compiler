@@ -44,7 +44,7 @@ with no conflict yet (`nc_of`); the last is a `Step.exprConflictUB`:
 
 namespace VerifiedCC.C.SemTestsEvalOrderSteps
 
-open CFrontend CFrontend.Ast VerifiedCC.C
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.C
 open VerifiedCC.C.SemTests (T intTy)
 open VerifiedCC.C.SemTestsStructs (ex charTy ptComp)
 open VerifiedCC.C.SemTestsCharMember (rv ptrTo)

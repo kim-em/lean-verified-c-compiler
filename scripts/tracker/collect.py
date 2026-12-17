@@ -46,7 +46,7 @@ TIMEOUT = 900
 STD = "-std=gnu17"
 # A diagnostic line: "FILE:LINE:COL: error: MESSAGE [CODE]", or without a
 # location "error: MESSAGE [CODE]" or "TOOL: error: MESSAGE [CODE]" (the
-# frontend's form, "lean-cfront: error: ...", CFrontend/Diagnostic.lean).
+# frontend's form, "lean-cfront: error: ...", LeanCFrontend/Diagnostic.lean).
 DIAG_RE = re.compile(r"^(?:(?P<file>.*?):(?P<line>\d+):(?P<col>\d+): |[A-Za-z][\w-]*: )?error: "
                      r"(?P<msg>.*?)\s*\[(?P<code>[a-z][a-z0-9-]*(?:\.[a-z0-9-]+)+)\]\s*$")
 DIAG_CODE = re.compile(r"\[(?P<code>[a-z][a-z0-9-]*(?:\.[a-z0-9-]+)+)\]\s*$")

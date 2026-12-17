@@ -2323,7 +2323,7 @@ results are those of a GCC-compiled program in the profile's dialect.
   expression: `e` is still evaluated, so `__imag__ f()` calls `f`), and
   as `0` alone otherwise, with no `complexPart`: `__imag__ (*p)` with a
   `double *p` has no dereference in the elaborated AST, so it is `0`
-  even for a null `p` (lean-c-frontend, `CFrontend/Elab/Body.lean`).
+  even for a null `p` (lean-c-frontend, `LeanCFrontend/Elab/Body.lean`).
   C17 does not specify the GNU `__imag__`, so whether its operand is
   evaluated is the dialect's: the pinned frontend evaluates no
   dereference there, and GCC 11 at `-O0` emits no load, so the result
@@ -2515,7 +2515,7 @@ results are those of a GCC-compiled program in the profile's dialect.
   The run of `cmul` and `cdiv` that takes x86's result for every
   operation (`FComp.runX86`, a result the semantics permits,
   `runX86_results`) is checked against the frontend's interpreter
-  (`CFrontend.Float.Complex`, validated against GCC 13 and 15) on every
+  (`LeanCFrontend.Float.Complex`, validated against GCC 13 and 15) on every
   combination of special parts, the ends of the range and pseudo-random
   operands of the frontend's `tests/interp/progs/complex_muldiv.c`
   (`differential`). Some of these inputs take different branches in
