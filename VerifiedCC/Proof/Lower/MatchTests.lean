@@ -17,7 +17,11 @@ executable tests of the lowering (`LowerTests.lean`) do not reach:
 - with the flag, an argument of a `double` expression must be a binary64
   value (`FltOk`; `ValOk` says nothing of a floating type), so a binary32
   value that the prototype's conversion should have widened (C17
-  6.5.2.2p7) does not match.
+  6.5.2.2p7) does not match, in `ArgsTy` and in the call match itself;
+- `x++` of a floating object has the value loaded, `++x` the value stored
+  (C17 6.5.2.4p2, 6.5.3.1p2);
+- `x && y` of floating operands: the branch tests `ftruth x` (`CondRAt.flt`)
+  and the result is `ftruth y` (`TruthRAt.flt`), an `int` (C17 6.5.13).
 
 Owner: lane A (`Lower.correct`).
 -/
@@ -57,7 +61,7 @@ example : ArgsTy true [dblE] [⟨.flt .f64, .temp ⟨0⟩⟩] := by
     fltOk_styOf (ty := dblQ) (by decide) _⟩ .nil
 
 /-- A binary32 argument of a `double` expression does not. -/
-example : ¬ ArgsTy true [dblE] [⟨.flt .f32, .temp ⟨0⟩⟩] := by
+theorem f32_notDbl : ¬ ArgsTy true [dblE] [⟨.flt .f32, .temp ⟨0⟩⟩] := by
   intro h
   cases h with
   | cons h _ =>
@@ -65,5 +69,59 @@ example : ¬ ArgsTy true [dblE] [⟨.flt .f32, .temp ⟨0⟩⟩] := by
     cases hv
     revert hs
     decide
+
+/-- The argument types of a call's match. -/
+theorem call_argsTy {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {fl fn args fty ty kf ks n code r n'}
+    (h : MRAt X G ρ m fl (.op (.call fn args fty) ty (kf :: ks)) n code r n') :
+    ∃ pre dst callee sig vs, code = pre ++ [.instr (.call dst callee sig vs)] ∧ ArgsTy fl args.toList vs := by
+  cases h with
+  | callVoid _ _ _ _ _ hty => exact ⟨_, _, _, _, _, rfl, hty⟩
+  | callVal _ _ _ _ _ hty => exact ⟨_, _, _, _, _, rfl, hty⟩
+
+/-- With the flag, no call of a `double` argument matches code passing a
+binary32 value: both call constructors ask for `ArgsTy true`. -/
+example {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {fn fty ty kf ks n pre dst callee sig r n'}
+    (h : MRAt X G ρ m true (.op (.call fn #[dblE] fty) ty (kf :: ks)) n
+      (pre ++ [.instr (.call dst callee sig [⟨.flt .f32, .temp ⟨0⟩⟩])]) r n') : False := by
+  obtain ⟨pre', dst', callee', sig', vs, hc, hty⟩ := call_argsTy h
+  have hl := congrArg List.getLast? hc
+  simp at hl
+  obtain ⟨-, -, -, rfl⟩ := hl
+  exact f32_notDbl hty
+
+/-- `x++` of a floating object: the value loaded, `n₁`. -/
+example {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {inc lv ak ct ty kl n cl a n₁ f al fe}
+    (hl : MLAt X G ρ m true kl n cl a n₁) (h₁ : styOf? X.T lv.ty.ty true = some (.flt f))
+    (h₂ : styOf? X.T ct.ty true = some (.flt f)) (h₃ : C.alignOf X.T lv.ty.ty = some al)
+    (h₄ : C.arithFltOf X.T ak = some f) :
+    MRAt X G ρ m true (.op (.incDec false inc lv ak ct fe) ty [kl]) n
+      (cl ++ [.instr (.load (⟨n₁⟩ : Temp (.flt f)) a al),
+        .instr (.farith ⟨n₁ + 1⟩ (if inc then .add else .sub) (.temp ⟨n₁⟩) (fltOneE f)),
+        .instr (.store a (.temp (⟨n₁ + 1⟩ : Temp (.flt f))) al)])
+      (some ⟨.flt f, .temp ⟨n₁⟩⟩) (n₁ + 2) :=
+  .fincDec hl h₁ h₂ h₃ h₄
+
+/-- `++x` of a floating object: the value stored, `n₁ + 1`. -/
+example {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {inc lv ak ct ty kl n cl a n₁ f al fe}
+    (hl : MLAt X G ρ m true kl n cl a n₁) (h₁ : styOf? X.T lv.ty.ty true = some (.flt f))
+    (h₂ : styOf? X.T ct.ty true = some (.flt f)) (h₃ : C.alignOf X.T lv.ty.ty = some al)
+    (h₄ : C.arithFltOf X.T ak = some f) :
+    MRAt X G ρ m true (.op (.incDec true inc lv ak ct fe) ty [kl]) n
+      (cl ++ [.instr (.load (⟨n₁⟩ : Temp (.flt f)) a al),
+        .instr (.farith ⟨n₁ + 1⟩ (if inc then .add else .sub) (.temp ⟨n₁⟩) (fltOneE f)),
+        .instr (.store a (.temp (⟨n₁ + 1⟩ : Temp (.flt f))) al)])
+      (some ⟨.flt f, .temp ⟨n₁ + 1⟩⟩) (n₁ + 2) :=
+  .fincDec hl h₁ h₂ h₃ h₄
+
+/-- `x && y` of floating operands, `x` evaluated: the `ite` on `ftruth x`,
+and in its true branch `y`'s code and its truth value `ftruth y` set into
+the result temporary. -/
+example {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {a b ty ka n ca f x n₁ cb f' y n₃}
+    (ha : MRAt X G ρ m true ka n ca (some ⟨.flt f, x⟩) n₁) (hb : LowRAt X true b (n₁ + 1) cb (some ⟨.flt f', y⟩) n₃) :
+    MRAt X G ρ m true (.op (.logAnd a b) ty [ka]) n
+      (ca ++ [] ++ [.ite (.ftruth x) (seqList (cb ++ [.instr (.set (⟨n₁⟩ : Temp .cint) (.ftruth y))]))
+        (.instr (.set (⟨n₁⟩ : Temp .cint) (constOf .b32 true 0)))])
+      (some ⟨.cint, .temp ⟨n₁⟩⟩) n₃ :=
+  .logAnd ha .flt hb .flt
 
 end VerifiedCC.Proof.Lower.MatchTests
