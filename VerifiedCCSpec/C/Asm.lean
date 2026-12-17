@@ -254,8 +254,8 @@ immediate input (an rvalue) is of one of these types or a `bits` one
 (`asmAbiType`), and a
 memory operand (a memory output, or an input that is an lvalue) is of a
 type with a size and alignment. A block with another operand is outside
-the semantics (it is stuck, a documented refusal, unless no complete
-placement exists, which is `Step.asmPlaceUB` and comes first): a register output of
+the semantics (once its operands are evaluated and a complete placement
+exists, it is stuck, a documented refusal): a register output of
 a volatile object would be a volatile store made by the block's end; a
 register operand of another type is refused by `asmOutType` and
 `asmAbiType`: most such types have no ABI value in the semantics yet,

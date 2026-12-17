@@ -375,9 +375,9 @@ def recordEv : List Frame → Event → List Frame
 checks, and that the units' running out of address space can make
 undefined (`Step.envPlaceUB`): every such response but an `asm` block's
 (`Mem.AsmOps`) and a call in to a definition outside the ABI relation's
-domain (`Event.callInUncovered`), which is never undefined. It is the
-environment's violation when its operations are `EnvOps` or `EnvBadOps`
-(`EnvViolation`), and impossible otherwise. -/
+domain (`Event.callInUncovered`), which is never undefined: it is the
+environment's violation when `EnvViolation` holds, and impossible
+otherwise. -/
 def envRespOps : Event → Option (List EnvOp)
   | .extRet _ ops | .callIn _ _ ops | .exit _ ops | .abort ops | .envStep ops => some ops
   | _ => none
@@ -542,8 +542,8 @@ def initPre (ty : QualType) (steps : Array InitStep) : List InitStep :=
 entry creates new instances, with indeterminate values, 6.7.9p10). An
 object that no placement can hold is undefined, as an explicit
 restriction of the supported domain ("object too large to place", the
-spike's rule). An unrevealed block may be placed at any address, above
-`Mem.addrBound` too (`Mem.Consistent`, issue #309), so an object that
+spike's rule). `Mem.Consistent` lets an unrevealed block be placed above
+`Mem.addrBound` too, subject to its other checks (issue #309), so an object that
 does not fit the address space on its own (`Block.Fits`;
 docs/C-SEMANTICS.md, *Restrictions*, 1 (a)) is one case, and, in a
 consistent memory with no block at or beyond `next` whose recorded

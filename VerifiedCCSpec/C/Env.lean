@@ -184,7 +184,7 @@ inductive EnvOps (A : Nat → Prop) : Mem → List EnvOp → Mem → Prop
 /-- The environment's operations break its contract: the first operation
 that is not permitted (a read or write outside live shared memory, a
 write to a read-only object, an allocation that meets the image's area
-or has no valid address that keeps the bound, a free of something that is not a live object
+or whose requested address is not valid or does not keep the bound, a free of something that is not a live object
 it allocated) comes after operations that were. As in the spike, a read that disagrees with the
 memory before any violation makes the response impossible: it is neither
 accepted nor a violation. -/

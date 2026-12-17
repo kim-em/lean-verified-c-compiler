@@ -368,8 +368,7 @@ its end may be the bound itself); and if its address is revealed, it
 lies below the bound there. It does not depend on where the
 other blocks are: an unrevealed block need not be below the bound in a
 placement (`Consistent`), so the live automatic objects of an execution
-are not bounded in total, and a recursion as deep as C17's abstract
-machine allows has a placement (issue #309). -/
+are not bounded in total (issue #309). -/
 def _root_.VerifiedCC.C.Block.Fits (blk : Block) : Prop :=
   0 < blk.align ∧ blk.align + blk.size ≤ addrBound ∧ ∀ a ∈ blk.addr, a + blk.size ≤ addrBound
 
