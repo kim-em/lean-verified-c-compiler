@@ -99,8 +99,9 @@ main theorems). The reachability check follows the Lean definitions'
 values, from `main` and from every module initialiser outside the
 toolchain's modules (those under Lean's sysroot, whatever their name):
 the `initialize` and `builtin_initialize` actions, which run before
-`main`, and closed `unsafe` definitions, which may run an action as
-they are computed. A module's initialiser also computes its other closed
+`main`, and closed `unsafe` definitions and `unsafe opaque` values, which
+may run an action as they are computed; from these only the no-bypass
+rule is checked (they need not reach the driver or the emission path). A module's initialiser also computes its other closed
 definitions, which are pure (`audit.sh` refuses `implemented_by` and
 foreign implementations), so they have no effect unless `main` uses
 them, which the check from `main` sees. It

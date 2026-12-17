@@ -255,6 +255,12 @@ cat > "$scratch/src/Lake/AxiomProbeShadow.lean" <<'LEAN'
 import AxiomProbeDrv
 initialize probeShadowRun : Nat ← pure ((probeEntry 1 1).toOption.getD 0)
 LEAN
+# An unsafe opaque value, computed at startup (Codex round 6 on PR #206).
+cat > "$scratch/src/AxiomProbeOpaque.lean" <<'LEAN'
+import AxiomProbeDrv
+unsafe opaque probeOpaqueRun : Nat := (probeEntry 1 1).toOption.getD 0
+LEAN
+printf 'import AxiomProbeOpaque\ndef main : IO Unit := probeMain\n' > "$scratch/src/AxiomProbeExe/Opaque.lean"
 # An anonymous builtin_initialize action (Codex round 5 on PR #206).
 cat > "$scratch/src/AxiomProbeBuiltin.lean" <<'LEAN'
 import AxiomProbeDrv
@@ -270,6 +276,7 @@ cat > "$scratch/src/AxiomProbeUnsafe.lean" <<'LEAN'
 import AxiomProbeDrv
 abbrev ProbeUnary := Nat → Nat
 unsafe def probeUnsafeFn : ProbeUnary := fun n => (probeEntry n 1).toOption.getD 0
+unsafe def probeUnsafeLetFn : let T := Nat; T → T := fun n => (probeEntry n 1).toOption.getD 0
 unsafe def probeUnsafeRun : Nat := unsafeBaseIO (pure ((probeEntry 1 1).toOption.getD 0))
 LEAN
 printf 'import AxiomProbeUnsafe\ndef main : IO Unit := probeMain\n' > "$scratch/src/AxiomProbeExe/Unsafe.lean"
@@ -295,7 +302,7 @@ probe_build() { # MODULE
   lake env sh -c 'LEAN_PATH="$1:$LEAN_PATH" exec lean --root="$4" -o "$2.olean" "$3"' sh \
     "$probe_lib" "$probe_lib/$f" "$scratch/src/$f.lean" "$scratch/src"
 }
-for m in AxiomProbe AxiomProbeDrv AxiomProbeInit AxiomProbeInitLate Lake.AxiomProbeShadow AxiomProbeUnsafe AxiomProbeBuiltin AxiomProbeProofInit AxiomProbeExe.LateInit AxiomProbeExe.Shadow AxiomProbeExe.Unsafe AxiomProbeExe.Builtin AxiomProbeExe.Main AxiomProbeExe.Mention AxiomProbeExe.None AxiomProbeExe.NoEmit \
+for m in AxiomProbe AxiomProbeDrv AxiomProbeInit AxiomProbeInitLate Lake.AxiomProbeShadow AxiomProbeUnsafe AxiomProbeBuiltin AxiomProbeOpaque AxiomProbeProofInit AxiomProbeExe.LateInit AxiomProbeExe.Shadow AxiomProbeExe.Unsafe AxiomProbeExe.Builtin AxiomProbeExe.Opaque AxiomProbeExe.Main AxiomProbeExe.Mention AxiomProbeExe.None AxiomProbeExe.NoEmit \
     AxiomProbeExe.Aside AxiomProbeExe.Bypass AxiomProbeExe.Loop AxiomProbeExe.Decoy; do
   probe_build $m >"$scratch/build.log" 2>&1 || { echo "check-axioms selftest: probe $m did not build: $(head -5 "$scratch/build.log")"; exit 1; }
 done
@@ -308,7 +315,7 @@ done
 # The probes' executables, for the lakefile check of the exe line.
 mkdir -p "$scratch/lake"
 lakefile=$scratch/lake/lakefile.toml
-{ for x in Main Mention None NoEmit Aside Bypass Loop Decoy LateInit Shadow Unsafe Builtin; do
+{ for x in Main Mention None NoEmit Aside Bypass Loop Decoy LateInit Shadow Unsafe Builtin Opaque; do
     printf '[[lean_exe]]\nname = "probe-%s"\nroot = "AxiomProbeExe.%s"\n\n' "$(tr '[:upper:]' '[:lower:]' <<<"$x")" "$x"
   done
   printf '[[lean_exe]]\nname = "probe-drv"\nroot = "AxiomProbeDrv"\n\n[[lean_exe]]\nname = "probe-init"\nroot = "AxiomProbeInit"\n\n[[lean_exe]]\nname = "probe-noroot"\n'
@@ -406,6 +413,9 @@ selftest_list "an initialiser of a project module named under Lake. is refused" 
 selftest_list "an executable whose anonymous builtin_initialize action runs the entry point is refused" reject \
   'a module initialiser reaches the compiler other than through probeDriver: .*probeEntry' "$ok" \
   "$(set_line exe probe-builtin AxiomProbeExe.Builtin)"
+selftest_list "an executable importing an unsafe opaque value that runs the entry point is refused" reject \
+  'a module initialiser reaches the compiler other than through probeDriver: probeOpaqueRun.*probeEntry' "$ok" \
+  "$(set_line exe probe-opaque AxiomProbeExe.Opaque)"
 selftest_list "an executable importing a closed unsafe definition that runs the entry point is refused" reject \
   'a module initialiser reaches the compiler other than through probeDriver: probeUnsafeRun.*probeEntry' "$ok" \
   "$(set_line exe probe-unsafe AxiomProbeExe.Unsafe)"

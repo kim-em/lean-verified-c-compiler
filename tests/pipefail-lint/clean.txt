@@ -81,3 +81,10 @@ producer | { grep -q pat 3<<<pat 0>&3; }   # 0>&3: stdin is the here-string (#10
 cat <<$'\u0045OF'
 producer | grep -q pat (a Unicode-escaped delimiter, #104)
 EOF
+# ANSI-C delimiters with \a and \c escapes, decoded as Bash does (#104).
+cat <<$'E\aF'
+producer | grep -q inside
+EF
+cat <<$'E\cAF'
+producer | grep -q inside
+EF

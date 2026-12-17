@@ -114,7 +114,7 @@ function push(t,   p) { p = d; d++; T[d] = t; if (code(t)) { reset(d); PF[d] = (
 # A frame reading its owner pipe starts at that pipeline (PST), so that a
 # finding inside it is reported, and exempted, from the pipeline start (#104).
 function pushcode(t, piped,   o) { o = owner(); push(t); PF[d] = piped
-  if (piped) PST[d] = PST[o] ? PST[o] : (PS[o] ? PS[o] : (pstart(o) ? pstart(o) : (CL[o] ? CL[o] : FNR))) }
+  if (piped) PST[d] = (PIPED[o] && PS[o]) ? PS[o] : PST[o] ? PST[o] : (PS[o] ? PS[o] : (pstart(o) ? pstart(o) : (CL[o] ? CL[o] : FNR))) }
 function closeframe(   k) { k = d; endword(); endcmd(k); d-- }
 function pop() { if (code(T[d])) closeframe(); else d-- }
 # A finding, with the pipeline each frame around it was in (FPS, and FPC
@@ -270,7 +270,10 @@ function endword(   k, w, r, q, st) {
       # The first line of the incoming pipeline, which the separators inside the
       # compound do not reset: a finding inside it is reported, and
       # exempted, from there.
-      if (PIPED[k] && KPL[k] == KW[k]) { KPS[k] = PS[k]; KPN[k] = PLN[k] }
+      # The commands of the compound start a pipeline of their own (Codex
+      # round 6 on PR #206: an exemption on the condition is no exemption
+      # of the body).
+      if (PIPED[k] && KPL[k] == KW[k]) { KPS[k] = PS[k]; KPN[k] = PLN[k]; PLN[k] = ++NPL }
       PIPED[k] = 0; CL[k] = 0; return
     }
     if (w ~ /^(fi|done)$/ || (w == "esac" && CASE[k] == 0)) { closekw(k); return }
@@ -313,7 +316,10 @@ function ansiesc(line, i,   x, v, m) {
   if (x == "x") { v = 0; m = 0; while (m < 2 && hexv(substr(line, i, 1)) >= 0) { v = v * 16 + hexv(substr(line, i, 1)); i++; m++ } AV = m ? sprintf("%c", v) : "\\x"; return i }
   if (x == "u" || x == "U") { v = 0; m = 0; while (m < (x == "u" ? 4 : 8) && hexv(substr(line, i, 1)) >= 0) { v = v * 16 + hexv(substr(line, i, 1)); i++; m++ } AV = m ? sprintf("%c", v) : "\\" x; return i }
   if (x ~ /[0-7]/) { v = x + 0; m = 1; while (m < 3 && substr(line, i, 1) ~ /[0-7]/) { v = v * 8 + substr(line, i, 1); i++; m++ } AV = sprintf("%c", v); return i }
+  if (x == "c" && i <= length(line)) { v = index("@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_", toupper(substr(line, i, 1))); AV = v ? sprintf("%c", v - 1) : "\\c"; return v ? i + 1 : i }
   if (x == "n") AV = "\n"; else if (x == "t") AV = "\t"; else if (x == "e" || x == "E") AV = "\033"
+  else if (x == "a") AV = "\007"; else if (x == "b") AV = "\010"; else if (x == "f") AV = "\014"
+  else if (x == "r") AV = "\015"; else if (x == "v") AV = "\013"
   else if (index("\\\047\"?", x)) AV = x; else AV = "\\" x
   return i
 }

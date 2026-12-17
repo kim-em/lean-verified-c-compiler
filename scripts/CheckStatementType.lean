@@ -45,8 +45,10 @@ about*):
   reached other than through `D` or a listed
   check that produces no object (`--allow=`), and `D` is reached; and the
   normal emission path (`--emit-path=`, `compileToAsm`) reaches `T`.
-  The same holds from every module initialiser outside Lean's own
-  (`initRoots`), which runs before `main`. That the emission path's IO
+  From every module initialiser outside the toolchain's (`initRoots`),
+  which runs before `main`, the first rule holds: no such constant is
+  reached other than through `D` or a listed check (an initialiser need
+  not reach `D` or `T`; Codex round 6 on PR #206). That the emission path's IO
   writes what `T` returns is not checked (a reference check cannot see
   data flow; docs/TRUST.md), nor are `@[csimp]` replacements followed
   (each is a theorem `f = g`, so `g` computes what `f` does).
@@ -202,6 +204,8 @@ def isFunType (env : Environment) (ty : Expr) : Bool := Id.run do
   for _ in [0:32] do
     match t.consumeMData with
     | .forallE .. => return true
+    -- `let T := Nat; T → T` (Codex round 6 on PR #206).
+    | .letE _ _ v b _ => t := b.instantiate1 v
     | e =>
       match e.getAppFn with
       | .const n ls =>
@@ -220,7 +224,7 @@ toolchain's own (`toolchain`: those found under Lean's sysroot, which
 cannot reach this repository's code; Codex round 4 on PR #206: by where
 a module is, not by its name): the functions an `initialize` or
 `builtin_initialize` declaration runs, and its closed `unsafe`
-definitions. A module's initialiser also computes its other closed
+definitions and `unsafe opaque` values. A module's initialiser also computes its other closed
 definitions, but a safe definition is pure (`implemented_by` and foreign
 implementations are refused by `audit.sh`), so what it computes has no
 effect unless `main` uses it, which `reach` from `main` sees; an
@@ -238,8 +242,14 @@ def initRoots (env : Environment) (root : Name) (toolchain : Name → Bool) : Ar
         out := out.push (if fn.isAnonymous then decl else fn)
     if let some d := env.header.moduleData[i]? then
       for c in d.constNames do
-        if let some (.defnInfo v) := env.find? c then
+        match env.find? c with
+        | some (.defnInfo v) =>
           if v.safety == .unsafe && !(isFunType env v.type) then out := out.push c
+        -- An `unsafe opaque` value is computed at startup too (Codex round
+        -- 6 on PR #206).
+        | some (.opaqueInfo v) =>
+          if v.isUnsafe && !(isFunType env v.type) then out := out.push c
+        | _ => pure ()
   return out
 
 unsafe def main (args : List String) : IO UInt32 := do
