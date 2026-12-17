@@ -739,7 +739,9 @@ for this project, within these requirements:
       exhaustion stays a witnessed fault under the theorem, so no
       guarantee is lost; what waits is the flag's own guarantee above.
       The PR that accepts the flag lists the exception in `docs/TRUST.md`
-      and moves the flag out of `docs/DRIVER.md`'s refused list. The
+      and moves the flag out of `docs/DRIVER.md`'s refused list, and in
+      the same change replaces the rejection assertion in
+      `tests/driver/flags.sh` with a test of the temporary acceptance. The
       exception ends when milestone 11 gives the guarantee.
   - `-fcf-protection`: the CET targets and the ELF GNU property bits match
     the selected IBT or shadow-stack mode. A property note alone does not
@@ -1078,7 +1080,11 @@ Csmith seeds with zero disagreements.
    need, and the Autoconf, CMake and Meson projects. Each flag arrives
    with the slice that implements it: `-fPIC` with milestone 6, for
    example. Milestone 14 adds the remaining flags that Lake and `leanc`
-   pass, the combined Lake integration and its exit tests. This milestone comes early, so that
+   pass, the combined Lake integration and its exit tests. The pinned
+   Meson project (inih) needs `-fvisibility=hidden`
+   (`docs/TESTING.md`), which milestone 14 schedules, so this
+   milestone's exit for it is a clean rejection naming the flag; its
+   passing build is part of milestone 14's exit. This milestone comes early, so that
    real builds exercise every later slice.
 6. **Code-model slices:** PIE, then PIC shared libraries.
 7. **SSA and the proved allocator:** SSA construction and destruction, the
@@ -1298,11 +1304,14 @@ frontend, report it to `lean-c-frontend` as an issue.
         state that satisfy that proof's precondition, `toImage` derives
         the premise for calls from those proofs. `E` admits a call in two
         ways: through `EnvSpec.topLevel` with no external call pending,
-        and, as a callback while one is pending, through that call's
-        `Contract.allowed`. Both are covered: the premise is that every
-        contract whose `allowed` permits a callback into a proved symbol
-        requires that proof's precondition, and that no contract permits
-        a callback into an unproved one. Each proof must therefore cover
+        and, as a callback while something is pending, through every
+        `ContractOK` path: a pending external call's `Contract.allowed`,
+        and a pending inline-assembly block with a `memory` clobber,
+        whose `AsmContract` admits callbacks through `asmRespOK`
+        (`docs/C-SEMANTICS.md`). All are covered: the premise is that
+        every contract, `AsmContract` included, that permits a callback
+        into a proved symbol requires that proof's precondition, and that
+        none permits a callback into an unproved one. Each proof must therefore cover
         every entry that `E` admits, top-level or nested. Each proof covers the call
         from the waiting state, including parameter binding, since an
         admitted call with decodable arguments can still go wrong
@@ -1363,11 +1372,19 @@ frontend, report it to `lean-c-frontend` as an issue.
       They protect the correspondence between source and AST, and for a
       frozen unit that correspondence is outside the theorem, which is
       about the AST itself: the frontend's elaboration is trusted there,
-      as `lean-ffi-proofs` and `verified_extern` list it. The pinned
-      profile makes each such construct a frontend rejection at freeze
-      time, and the record names the profile; replay checks the profile
-      identity, not a claim that a check passed. The byte-identity exit
-      below therefore runs on programs that both paths accept. Every public entry
+      as `lean-ffi-proofs` and `verified_extern` list it. So that both
+      paths still apply the same checks to the same kept definitions,
+      the frontend's pinned elaboration records in the frozen AST the
+      source facts each such check needs (frontend milestone 16: that a
+      GNU case range was written, a member's written alignment
+      specifier, a designator list's written order, a folded remainder,
+      and so on), and this repository runs every check itself, over the
+      pruned unit, as the source path does: the pruning policy
+      (`Slice.prune`) and the checks stay here, and the frontend only
+      supplies facts. Pruning is keyed by the per-definition pruning
+      origin the frozen AST carries (an occurrence of a file, with its
+      role), not by the presumed `loc.file`. The byte-identity exit
+      below runs on programs that both paths accept. Every public entry
       point that takes a frozen AST, and the image check's replay, checks
       it with the frontend's `WellTyped` checker first, as the driver
       does after elaboration, since `compileProgram` alone accepts ASTs
@@ -1482,7 +1499,13 @@ frontend, report it to `lean-c-frontend` as an issue.
       - symbol visibility: `-fvisibility=hidden` and
         `visibility("default")` (`LEAN_EXPORT`), the ELF `st_other`
         bits, and a link-model rule that hidden symbols are not
-        preemptible. The source side changes too: `C.Linked.WF`, which
+        preemptible. The bundled `lld` turns an input `GLOBAL HIDDEN`
+        definition into `LOCAL HIDDEN` in the output's `.symtab`; the
+        reader filters local definitions and the checker requires a
+        global anchor to stay global (`docs/design/LINKING.md`). So the
+        reader and checker accept that localisation for a definition the
+        unit record says is a hidden global, while the link model keeps
+        its cross-unit C linkage. The source side changes too: `C.Linked.WF`, which
         refuses visibility attributes today, accepts them, with the same
         rules for interposition and for which symbols the environment
         can reach, so that annotated files stay under the theorem. Each
@@ -1605,9 +1628,15 @@ frontend, report it to `lean-c-frontend` as an issue.
       compiled unit supplies a prototype, `Open.extOf` omits such a
       declaration, and the image check takes its foreign-function
       inventory from that interface (`docs/TRUST.md`). So the foreign
-      signature comes from a checked source, the Lean runtime's contract
-      library (`Contract.type`), and is used in both the target interface
-      and the image check. EmitC also emits static string objects with a
+      signature comes from a checked source, and is used in both the
+      target interface and the image check. The pinned `lean.h` does not
+      declare `lean_initialize_runtime_module`, and the Lean runtime's
+      contracts belong downstream (*Components*), so this milestone pins
+      its own small table of runtime entry prototypes, owned here: each
+      entry is elaborated from the declaration in the pinned Lean
+      source's runtime headers and checked against the symbol the pinned
+      runtime archive defines. It lands with this slice, before both this
+      exit and milestone 12's bootstrap. EmitC also emits static string objects with a
       flexible-array initialiser (`.m_data = "hello"` in a
       `lean_string_object`), even for a one-line `IO.println`, which the
       frontend rejects today (`unsupported.flexible-init`). Static
