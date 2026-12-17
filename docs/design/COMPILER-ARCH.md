@@ -216,14 +216,16 @@ the target of its simulation).
   block that binds it (`{ { int x; } x = 1; }` as an AST is stuck: no
   binding of `x`), and `Typed` admits an integer conversion kind between
   identical pointer types (stuck: `Conv.int` is for integers). The
-  frontend emits neither (`ScopeTests`), so `Scoped` is to follow from
-  the frontend's `WellTyped`, as `Typed` is.
-* **Totality.** `Lower.total` *(to prove)*: `Accepted p → ∃ q, lower p =
-  .ok q ∧ Lc.Ok q`. Until the frontend's `WellTyped` exists
-  (lean-c-frontend milestones 5 and 6), lane A proves it from a decidable
-  typing predicate on the AST that states exactly the typing facts the
-  lowering uses (`Frontend.Typed`), and later `WellTyped p → Typed p`;
-  `Typed` is about the AST, never about the lowering's result.
+  frontend emits neither (`ScopeTests`): both follow from the frontend's
+  `WellTyped` with `InSlice` (`WellTyped.typed_of`, `WellTyped.scoped_of_wt`,
+  `Proof/WellTyped/`).
+* **Totality.** `Lower.total` *(proved, `Proof/Lower/Total.lean`)*:
+  `Slice.InSlice p → Frontend.Bounds p → Frontend.Names p →
+  Frontend.Typed p → Progress.Scoped p → ∃ q, lower p = .ok q ∧ Lc.Ok q`.
+  `Frontend.Typed` is a decidable typing predicate on the AST that states
+  exactly the typing facts the lowering uses, and `WellTyped p → InSlice
+  p → Typed p` is `WellTyped.typed_of`; `Typed` is about the AST, never
+  about the lowering's result.
   The pinned frontend's `WellTyped` says nothing of alignments, so
   every global's alignment, declarations included, used or not, being a
   positive power of two (C17 6.2.8p4; the frontend's elaborator checks
@@ -539,7 +541,11 @@ the target of its simulation).
   storing the arguments; the relation covers only the function's
   temporaries, and holds of a flat state that agrees with the
   semantics' on the live ones (SSA.md 5.4, *As implemented*).
-* **Totality.** `Select.ok` *(to prove)*: `Cfg.Ok g → Mx.Ok (select g)`.
+* **Totality.** `Select.ok_of_cfgOk` *(proved, `Proof/Select/Ok.lean`)*:
+  `Cfg.Ok g → ShapeExtra g → (selectWith opt g).Ok`, for every rule list
+  `opt` (`select` is `selectWith Rules.opt`), through `Select.ok`, which
+  takes `Shape g` (`Shape.of_ok`). `Cfg.Ok` alone is not enough: see
+  `ShapeExtra` and `selectWith`.
 
 ### 3.5 Assignment and emission (lane E): `emit : Opts → Mx.Unit → (Mx.Func → Assignment) → Except CompileError Obj`
 
