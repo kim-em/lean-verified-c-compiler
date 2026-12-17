@@ -2027,7 +2027,12 @@ link to the output itself. The output is a write of the build, checked
 against its inputs (`checkWritesNotInputs`), and no other write of the
 build may be it (`checkAuxNotFinal`: a linker map, a dependency file, the
 time report), nor may the linker derive an auxiliary output from the
-staging name (`checkStagedLink`; PR 21's sixth review); a link to `/dev/null` is staged
+staging name (`checkStagedLink`; PR 21's sixth review). The writes
+`deferredUnread` (the AST record) are deferred writes too, checked
+against the build's writes, but not against its reads: the caller makes
+sure they replace no file the build reads (`astRecordDestRefusal?`: only
+an earlier AST record is replaced), so that an existing one does not
+make the host's dependency scan a condition of the build. A link to `/dev/null` is staged
 privately, checked and discarded, and one to another non-regular file is
 refused (`publishMode`; PR 21's fifth review). -/
 def build (ref : IO.Ref Timing) (o : Options) (compile : Codegen → Input → IO String)
@@ -2037,7 +2042,7 @@ def build (ref : IO.Ref Timing) (o : Options) (compile : Codegen → Input → I
     (stage : Bool := false) (extraReads : IO (List String) := pure [])
     (auxWrites : List String → IO Unit := fun _ => pure ())
     (deferred : List String := []) (beforePublish : IO Unit := pure ())
-    (readsAfterLink : Bool := false) :
+    (readsAfterLink : Bool := false) (deferredUnread : List String := []) :
     IO Unit := do
   -- `-v` (or `-###`) alone reports the version, as GCC does.
   if o.items.isEmpty && (o.verbose || o.dryRun) then return
@@ -2100,14 +2105,14 @@ def build (ref : IO.Ref Timing) (o : Options) (compile : Codegen → Input → I
       unless readsAfterLink do ref.modify fun t => { t with readsKnown := true }
       -- No planned write may be a write the driver makes after the build
       -- (PR 61's fourth review): that one would be checked too late.
-      checkDeferredAliases ref o p deferred plans
+      checkDeferredAliases ref o p (deferred ++ deferredUnread) plans
       -- The writes of the build that exist already, the outputs aside
       -- (`auxWrites`: the driver refuses those it cannot check before
       -- they are written).
       auxWrites ((← buildWrites o p (cache := plans)).toList.map (·.1) |>.filter (· != final))
       if let some s := pre then
         checkStagedLink o
-        unless publish == .discard do checkAuxNotFinal o p s target deferred plans
+        unless publish == .discard do checkAuxNotFinal o p s target (deferred ++ deferredUnread) plans
       let stg ← if !staging || publish == .discard then pure none
         else some <$> stagingPath final (resolved := resolved)
       stagedRef.set stg

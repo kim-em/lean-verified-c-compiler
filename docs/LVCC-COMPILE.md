@@ -71,10 +71,11 @@ checks this). The preprocessing environment includes the environment
 variables the preprocessor reads (`CPATH`, `C_INCLUDE_PATH`), and the time
 of translation where the unit uses `__DATE__` or `__TIME__` (C17
 6.10.8.1), which `SOURCE_DATE_EPOCH` can fix. The record holds
-host-dependent data: the resolved source path, the paths of the headers
-the preprocessor read (in the AST's `files` table and in
-`intakeInputs`), and the source path as given, which the AST's
-locations carry. So the AST digest changes with the spelling of the
+host-dependent data: the resolved source path, the paths of files the
+AST's locations refer to (its `files` table), the system headers the
+intake prunes by (`intakeInputs`), and the source path as given. Neither
+table is a list of every header read: a header that only defines macros
+can change the unit and appear in neither. So the AST digest changes with the spelling of the
 source path and with the host's headers. Compile from the same
 directory with the same relative path to reproduce it.
 
@@ -155,7 +156,8 @@ exits 1, naming the first check that failed (`AstRecord.checkWith`):
    resolved path (`CUnit.tagOf`), and `config.unitTag.namespace` and
    `root` are null. The other `codegen` settings (`optLevel`,
    `visibility`, the section flags) are informational: they change no
-   compiled code, and the note does not record them;
+   compiled code, and the note does not record them, so the check
+   requires only that they are present, of their types;
 8. with `--ast=FILE` (an AST in the frontend's encoding, for instance
    the consumer's own elaboration of the unit): its canonical encoding
    is exactly `ast.document`.
@@ -274,10 +276,14 @@ it is about the post-intake `q` (`unit.document`), at the profile
 For a link `L` whose `units` include the record's pair:
 
 1. **The link of the compiled units**: `LinkedFrom compileObj units bases
-   foreign envRet L`. Every unit compiles (for this unit, by the
-   compile the record names), and the objects, placed at `bases`, link
-   with the foreign components `foreign` into `L` by the link model
-   (`Link.link`). That the real linker's output is this `L` is not
+   foreign envRet L`. All of its conjuncts: every unit compiles (for
+   this unit, by the compile the record names), giving the objects
+   `objs`; there is one base list per object (`bases.length =
+   objs.length`), with one base per section of the object, each a
+   multiple of that section's alignment (`ObjSection.align`); every
+   component of `foreign` is marked foreign (`c.foreign = true`); and the
+   objects, placed at `bases`, then the foreign components, link into
+   `L` by the link model (`Link.link … envRet = .ok L`). That the real linker's output is this `L` is not
    proved. The linked-image check (`lean-cc --check-image`, or the
    driver's own check of the links it makes) compares the image with
    the model, and the Lake link used by verified_extern is outside it

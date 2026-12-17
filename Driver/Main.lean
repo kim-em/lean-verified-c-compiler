@@ -244,7 +244,8 @@ def astRecordDestRefusal? (f : String) (isRecord : Bool) : IO (Option String) :=
   return none
 
 /-- Publish the record `text` at `f` (`writeAstRecord`), as
-`Staging.publish` publishes a checked image: in `f`'s directory a
+`Staging.publish` publishes a checked image: in `f`'s directory (by its
+real path, which must be stable, `stableDir`) a
 private directory is made under a fresh name (`mkdir -m 0700`, checked
 `privateStaging`), the record written to a new file in it
 (`.writeNew`) through that one handle and flushed (an error writing or
@@ -260,6 +261,13 @@ def publishAstRecord (f text : String) : IO Unit := do
   let fp := System.FilePath.mk f
   let dir := (fp.parent.map (·.toString)).getD ""
   let dir := if dir.isEmpty then "." else dir
+  -- By its real path, which must be stable: no other user can rename or
+  -- remove entries on the way to the private directory (`stableDir`).
+  let dir ← match ← stableDir dir with
+    | .ok r => pure r
+    | .error why => die s!"lean-cc: -fvcc-ast-record={f}: an AST record is published only into a directory no other user can change, and {why}; refused (docs/DRIVER.md, *The threat model*)"
+  let some base := fp.fileName | die s!"lean-cc: -fvcc-ast-record={f}: the name names no file"
+  let dest := (System.FilePath.mk dir / base).toString
   let euid ← effectiveUid
   let mut made : Option (String × EntryInfo) := none
   for _ in [0:64] do
@@ -280,10 +288,10 @@ def publishAstRecord (f text : String) : IO Unit := do
       match ← (IO.FS.withFile tmp .writeNew fun h => do h.putStr text; h.flush).toBaseIO with
       | .error e => pure (.error s!"the record cannot be written: {e}")
       | .ok _ =>
-        match ← astRecordDestRefusal? f true with
+        match ← astRecordDestRefusal? dest true with
         | some e => pure (.error e)
         | none =>
-          match ← (IO.FS.rename tmp f).toBaseIO with
+          match ← (IO.FS.rename tmp dest).toBaseIO with
           | .ok _ => pure (.ok ())
           | .error e => pure (.error s!"{tmp} to {f}: {e}")
     catch e => pure (.error (toString e))
@@ -539,7 +547,10 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
     build ref o (compileToAsm ref units o fo) verifiedRefusal (preflight := cPreflight o fo)
       (stage := staged)
       -- The AST record is written after the build too (`writeAstRecord`).
-      (extraReads := replayReads) (auxWrites := auxWrites) (deferred := userMapDest.toList ++ o.astRecord.toList)
+      -- It is checked against the build's writes, not its reads: it
+      -- replaces only an earlier record (`astRecordDestRefusal?`).
+      (extraReads := replayReads) (auxWrites := auxWrites) (deferred := userMapDest.toList)
+      (deferredUnread := o.astRecord.toList)
       -- The members' headers are found only after the link: until then
       -- the reads are not all known (PR 61's fifth review).
       (readsAfterLink := memberRecords)

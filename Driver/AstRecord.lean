@@ -75,10 +75,14 @@ def profileJson (p : C.Profile) : Json :=
          ("loops", .str (match p.loops with | .preserved => "preserved")),
          ("overflow", .str (match p.overflow with | .undefined => "undefined"))]
 
-/-- The profile a record names, if it is one (`profileJson`): today only
-`C.Profile.base`, the one profile there is. -/
+/-- The profile a record names, if it is one (`profileJson`, its members
+in any order): today only `C.Profile.base`, the one profile there is. -/
 def profileOf? (j : Json) : Option C.Profile :=
-  if j.render == (profileJson C.Profile.base).render then some C.Profile.base else none
+  match j, profileJson C.Profile.base with
+  | .obj fs, .obj gs =>
+    if fs.size == gs.size && gs.all (fun (k, v) => (fs.filter (·.1 == k)).map (·.2.render) == #[v.render])
+    then some C.Profile.base else none
+  | _, _ => none
 
 def optLevelName : OptLevel → String
   | .O0 => "O0" | .O1 => "O1" | .O2 => "O2" | .O3 => "O3" | .Os => "Os" | .Og => "Og"
@@ -191,9 +195,11 @@ units'. -/
 def identity (j : Json) : Except String String := do
   unless noRepeats j do throw "the record repeats a member name"
   let doc ← strField j ["unit", "document"]
+  let some prof := profileOf? (← field j ["config", "profile"])
+    | throw "the record's profile is not one this lean-cc knows"
   return (Json.obj #[("unit", .str doc),
     ("opts", .obj #[("unitTag", .str (← strField j ["config", "unitTag", "tag"])),
-                    ("profile", ← field j ["config", "profile"])])]).render
+                    ("profile", profileJson prof)])]).render
 
 /-- Do two records name the same unit (`identity`)? -/
 def sameIdentity (a b : Json) : Except String Bool := return (← identity a) == (← identity b)
@@ -291,6 +297,15 @@ def checkWith (rec : String) (obj : ByteArray) (exe version : String)
       (← strings "preprocessor arguments" (← field j ["source", "cppArgs"])) == d.cppArgs &&
       (← strField j ["source", "cpath"]) == d.cpath && (← strField j ["source", "cIncludePath"]) == d.cIncludePath)
     "the object's unit record names another source, directory, dialect, PIE level or preprocessing than the record"
+  -- The informational code-generation settings: present, of their types
+  -- (their values are not checked: they change no compiled code).
+  let cg ← field j ["config", "codegen"]
+  let isStr (k : String) (ok : List String) := match cg.get? k with | some (.str v) => ok.contains v | _ => false
+  let isBool (k : String) := match cg.get? k with | some (.bool _) => true | _ => false
+  ensure (isStr "optLevel" ([OptLevel.O0, .O1, .O2, .O3, .Os, .Og].map optLevelName) &&
+      isStr "visibility" ([Visibility.default, .hidden, .internal, .protected].map visibilityName) &&
+      isBool "functionSections" && isBool "dataSections")
+    "the record's code-generation settings are not all present, of their types"
   -- The tag of a C source unit: derived from its resolved path, with no
   -- namespace or root (those are a frozen unit's, #293).
   ensure (tag == CUnit.tagOf d.canonical && (← field j ["config", "unitTag", "namespace"]) == .null &&

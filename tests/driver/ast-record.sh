@@ -164,6 +164,20 @@ import json
 r = json.load(open("fnv1a.rec")); r["config"]["unitTag"]["namespace"] = "Foo"
 open("ns.rec","w").write(json.dumps(r, separators=(",",":"), ensure_ascii=False) + "\n")'
 expect_refused "a C source unit tag with a namespace" "not the one lean-cc derives" --check-ast-record=ns.rec fnv1a.o
+# The profile's members in another order: the same profile.
+py '
+import json
+r = json.load(open("fnv1a.rec")); r["config"]["profile"] = dict(reversed(list(r["config"]["profile"].items())))
+open("reorder.rec","w").write(json.dumps(r, separators=(",",":"), ensure_ascii=False) + "\n")'
+"$cc" --check-ast-record=reorder.rec fnv1a.o > r.log 2>&1 && has "matches fnv1a.o" < r.log \
+  && pass "check: the profile's members in another order" || fail "check: reordered profile ($(tail -2 r.log))"
+# A code-generation setting missing.
+py '
+import json
+r = json.load(open("fnv1a.rec")); del r["config"]["codegen"]["visibility"]
+open("nocg.rec","w").write(json.dumps(r, separators=(",",":"), ensure_ascii=False) + "\n")'
+expect_refused "a record missing a code-generation setting" "code-generation settings are not all present" \
+  --check-ast-record=nocg.rec fnv1a.o
 # A record whose unit is another unit's, with every digest made consistent:
 # the replayed compilation is not the object's.
 py '
@@ -264,6 +278,27 @@ if (trap '' XFSZ; ulimit -f "$lim"; "$cc" -c fnv1a.c -o lim.o -fvcc-ast-record=l
 elif cmp -s lim.rec fnv1a.rec && has -- "-fvcc-ast-record=lim.rec: the record cannot be written" < r.log && ! ls -d .lean-cc-* > /dev/null 2>&1; then
   pass "record: a short write fails, the old record intact, no staging file left"
 else fail "record: short write: $(tail -2 r.log)"; fi
+# Only the record left from an earlier compile: the host's dependency
+# scan, which the record does not need, is no condition of the rebuild
+# (GCC takes a branch the frontend does not, and fails in it).
+cat > gnuc.c <<'C'
+#if __GNUC__ > 4
+#include "no-such-header.h"
+#endif
+int gnuc(void) { return 1; }
+C
+rm -f gnuc.o gnuc.rec
+if "$cc" -c gnuc.c -o gnuc.o -fvcc-ast-record=gnuc.rec > r.log 2>&1 && rm -f gnuc.o \
+   && "$cc" -c gnuc.c -o gnuc.o -fvcc-ast-record=gnuc.rec > r2.log 2>&1 \
+   && "$cc" --check-ast-record=gnuc.rec gnuc.o > /dev/null 2>&1; then
+  pass "record: a rebuild with only the record left needs no host dependency scan"
+else fail "record: rebuild with the record left ($(tail -2 r.log r2.log))"; fi
+# A record into a directory others can change: refused.
+mkdir -p gw; chmod 775 gw
+if "$cc" -c fnv1a.c -o gw.o -fvcc-ast-record=gw/x.rec > r.log 2>&1; then fail "record: into a group-writable directory accepted"
+elif [ ! -e gw/x.rec ] && has "no other user can change" < r.log && ! ls -d gw/.lean-cc-* > /dev/null 2>&1; then
+  pass "record: into a group-writable directory refused, nothing left there"
+else fail "record: group-writable directory: $(tail -2 r.log)"; fi
 echo 'not a record' > notes.txt
 alias_refused "the record over a file that is not a record" notes.txt -c fnv1a.c -o notes.o -fvcc-ast-record=notes.txt
 rm -f fresh.o
