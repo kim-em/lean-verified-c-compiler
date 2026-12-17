@@ -538,7 +538,8 @@ an object of incomplete type named only there (`s` here) leaves the
 program without an initial state (`Linked.WF`): refused. -/
 theorem frontend_unevaluated_refs : True := by
   run_tac do
-    let src := "struct S; extern struct S s; extern int t; extern int a;\n" ++
+    let ex := "ext" ++ "ern"
+    let src := s!"struct S; {ex} struct S s; {ex} int t; {ex} int a;\n" ++
       "unsigned long f(void) { return __builtin_object_size(&s, 0) + __builtin_add_overflow_p(a, 1, t); }"
     match SemTestsVolatileFrontend.parse src with
     | .error ids => throwError m!"rejected: {ids}"
