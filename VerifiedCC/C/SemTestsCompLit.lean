@@ -128,7 +128,7 @@ def actOf (ty : QualType) : Act :=
     locals := fun x => if x = litName then some 0 else if x = "i" then some 1 else none, va := none }
 
 /-- The unit has the structures of `SemTestsStructs` (`struct pt` at 0). -/
-def LS : Linked := { target := T, units := [SemTestsStructs.P] }
+def LS : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [SemTestsStructs.P] }
 
 def XL (ty : QualType) : Ctx := { L := LS, act := actOf ty }
 
@@ -620,7 +620,7 @@ def twComp : Composite :=
       { name := some "w", type := int2Ty, offset := 4, align := 4 }],
     size := 12, align := 4, complete := true, hasFlexibleArray := false, packed := false }
 
-def LT : Linked := { target := T, units := [{ SemTestsStructs.P with composites := #[twComp] }] }
+def LT : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [{ SemTestsStructs.P with composites := #[twComp] }] }
 def twTy : QualType := .mk (.composite 0) {} none
 def XT : Ctx := { L := LT, act := actOf twTy }
 def twBlk : Block := obj16 (fun j => if j = 0 then .int 120 else .undef)
@@ -649,7 +649,7 @@ def cmComp : Composite :=
     members := #[{ name := some "c", type := constIntTy, offset := 0, align := 4 }],
     size := 4, align := 4, complete := true, hasFlexibleArray := false, packed := false }
 
-def LC : Linked := { target := T, units := [{ SemTestsStructs.P with composites := #[cmComp] }] }
+def LC : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [{ SemTestsStructs.P with composites := #[cmComp] }] }
 def cmTy : QualType := .mk (.composite 0) {} none
 def XC : Ctx := { L := LC, act := actOf cmTy }
 
@@ -738,7 +738,7 @@ def bfsComp : Composite :=
     size := 8, align := 4, complete := true, hasFlexibleArray := false, packed := false }
 
 def LV : Linked :=
-  { target := T, units := [{ SemTestsStructs.P with composites := #[vmComp, pkComp, pkwComp, pkuComp, famComp, bfsComp] }] }
+  { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [{ SemTestsStructs.P with composites := #[vmComp, pkComp, pkwComp, pkuComp, famComp, bfsComp] }] }
 def vmTy : QualType := .mk (.composite 0) {} none
 def pkTy : QualType := .mk (.composite 1) {} none
 def pkwTy : QualType := .mk (.composite 2) {} none
@@ -1084,7 +1084,7 @@ def ulComp : Composite :=
       { name := some "l", type := SemTestsStructs.longTy, offset := 0, align := 8 }],
     size := 8, align := 8, complete := true, hasFlexibleArray := false, packed := false }
 
-def LSs : Linked := { target := T, units := [{ SemTestsStructs.P with composites := #[sComp, ulComp] }] }
+def LSs : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [{ SemTestsStructs.P with composites := #[sComp, ulComp] }] }
 def sTy : QualType := .mk (.composite 0) {} none
 def ulTy : QualType := .mk (.composite 1) {} none
 def XS : Ctx := { L := LSs, act := actOf sTy }

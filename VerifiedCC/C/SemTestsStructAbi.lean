@@ -159,7 +159,7 @@ def P : Program where
   globals := #[]
   functions := #[]
 
-def L : Linked := { target := T, units := [P] }
+def L : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [P] }
 
 def X : Ctx := { L, act := { unit := 0, fn := default, body := default, locals := fun _ => none, va := none } }
 
@@ -703,7 +703,7 @@ def haComp : Composite :=
     size := 24, align := 8, complete := true, hasFlexibleArray := false, packed := false }
 
 def Xh : Ctx :=
-  { L := { target := T, units := [{ P with composites := cs2.push haComp }] },
+  { L := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [{ P with composites := cs2.push haComp }] },
     act := { unit := 0, fn := default, body := default, locals := fun _ => none, va := none } }
 
 def haTy : QualType := .mk (.composite 13) {} none
@@ -1007,7 +1007,7 @@ def vwTy : QualType := .mk (.composite 13) {} none
 def vwCall : Ast.Expr := .mk (.var (.local "f")) vwTy .rvalue default
 
 def Xw : Ctx :=
-  { L := { target := T, units := [{ P with composites := cs2.push vwComp }] },
+  { L := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [{ P with composites := cs2.push vwComp }] },
     act := { unit := 0, fn := default, body := default, locals := fun _ => none, va := none } }
 
 theorem vw_noArr : ¬ ArrIn (cs2.push vwComp) (.composite 13) := by
@@ -1132,7 +1132,7 @@ theorem o3_noArr : ¬ ArrIn (cs2.push o3Comp) (.composite 13) := by
     · exact a_noArr rfl ha
 
 def Xm : Ctx :=
-  { L := { target := T, units := [{ P with composites := cs2.push o3Comp }] },
+  { L := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [{ P with composites := cs2.push o3Comp }] },
     act := { unit := 0, fn := default, body := default, locals := fun _ => none, va := none } }
 
 def bytes12 : List AByte := (List.range 12).map fun i => .int (BitVec.ofNat 8 i)
@@ -1327,7 +1327,7 @@ def gBody : FunctionBody := { params := #[uParam], locals := #[], body := .ret n
 def gF : FunctionDecl := { VerifiedCC.C.SemTests.fd "g" .external .external (some gBody) with type := .mk intTy [uTy] false true }
 
 def L2u : Linked :=
-  { target := T, units := [P, { P with composites := #[VerifiedCC.C.SemTestsStructs.uComp], functions := #[gF] }] }
+  { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [P, { P with composites := #[VerifiedCC.C.SemTestsStructs.uComp], functions := #[gF] }] }
 
 /-- `g`, exported, shared at 64. -/
 def gMem : Mem := mem1 (blk0 1 1 (.function (some 1) "g") .unit (some 64) true)
@@ -1959,7 +1959,7 @@ def hBody : FunctionBody := { params := #[ptParam], locals := #[], body := .ret 
 def hTy : FunType := .mk ptTy [ptTy] false true
 def hF : FunctionDecl := { VerifiedCC.C.SemTests.fd "h" .external .external (some hBody) with type := hTy }
 
-def Lh : Linked := { target := T, units := [{ P with functions := #[hF] }] }
+def Lh : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [{ P with functions := #[hF] }] }
 
 /-- `h` as block 0. -/
 def hMem : Mem :=
@@ -2008,7 +2008,7 @@ def vgBody : FunctionBody := { params := #[ptParam], locals := #[], body := .ret
 def vgTy : FunType := .mk intTy [ptTy] true true
 def vgF : FunctionDecl := { VerifiedCC.C.SemTests.fd "h" .external .external (some vgBody) with type := vgTy }
 
-def Lv : Linked := { target := T, units := [{ P with functions := #[vgF] }] }
+def Lv : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [{ P with functions := #[vgF] }] }
 
 theorem lv_compat {t₁ t₂ : CType} (h : tyCompatIn r00 (Lv.enumRel 0 0) t₁ t₂ = true) : Lv.CompatTy 0 0 t₁ t₂ :=
   ⟨r00, fun a b hr => by
@@ -2053,7 +2053,7 @@ def o2Comp : Composite :=
       { name := some "inner", type := vsTy, offset := 4, align := 4 }],
     size := 8, align := 4, complete := true, hasFlexibleArray := false, packed := false }
 
-def Lo : Linked := { target := T, units := [{ P with composites := cs2.push o2Comp }] }
+def Lo : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [{ P with composites := cs2.push o2Comp }] }
 def o2Ty : QualType := .mk (.composite 13) {} none
 
 theorem init_vol_inner_waits (E : EnvSpec) (log : List Event) (k : Cont) (stk : List Frame) (m : Mem)

@@ -305,7 +305,7 @@ def unitB : Program where
   globals := #[gv "counter" .external .definition, gv "s" .internal .tentative]
   functions := #[fd "add" .external .external (some addBody)]
 
-def L2 : Linked := { target := T, units := [unitA, unitB] }
+def L2 : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitA, unitB] }
 
 /-- The symbols: `counter` and `add` once each, the two `s` apart. -/
 theorem L2_syms : L2.syms = [⟨none, "counter"⟩, ⟨some 0, "s"⟩, ⟨none, "add"⟩, ⟨none, "main"⟩, ⟨some 1, "s"⟩] := by

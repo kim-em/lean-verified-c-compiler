@@ -80,7 +80,7 @@ def enums : Array EnumInfo :=
 /-- A unit with these enumerations. -/
 def unitE : Program := { unitA with enums }
 
-def LE : Linked := { target := T, units := [unitE] }
+def LE : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitE] }
 
 /-- The enumerated type of entry `e`. -/
 def eTy (e : Nat) : QualType := .mk (.enum e) {} none
@@ -269,6 +269,7 @@ declares `take`, `get` and the `_Noreturn` `stop`, and defines the
 old-style `cbk`. -/
 def L2e : Linked :=
   { target := T,
+    profile := fun _ => VerifiedCC.C.Profile.base,
     units := [{ unitA with enums := #[eInfo .uchar #[("C", 200)]] }, { unitE with functions := #[cbDecl, takeDecl, getDecl, cbkDecl, stopDecl] }] }
 
 /-- An activation of unit 1, of a function returning its enum 0. -/
@@ -690,6 +691,7 @@ def cbaDecl : FunctionDecl := { fd "cba" .external .external (some cbaBody) with
 
 def L2a : Linked :=
   { target := T,
+    profile := fun _ => VerifiedCC.C.Profile.base,
     units := [{ unitA with enums := #[eInfo .uchar #[("C", 200)]] }, { unitE with functions := #[cbaDecl] }] }
 
 /-- **`cba(get(), 1)` from unit 1 is not undefined**: `cba`'s `_Atomic
@@ -743,6 +745,7 @@ def cbkmDecl : FunctionDecl :=
 
 def L2b : Linked :=
   { target := T,
+    profile := fun _ => VerifiedCC.C.Profile.base,
     units := [{ unitA with enums := #[eInfo .uchar #[("C", 200)]] }, { unitE with functions := #[cbkaDecl, cbkmDecl] }] }
 
 /-- **`((void (*)())cbka)(1)` is not undefined** (C17 6.5.2.2p6: the

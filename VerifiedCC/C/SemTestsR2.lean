@@ -167,7 +167,7 @@ def unitPA : Program where
   globals := #[gA, gPA]
   functions := #[]
 
-def LPA : Linked := { target := T, units := [unitPA] }
+def LPA : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitPA] }
 
 /-- `a + 3` is outside `a` (C11 6.5.6p8), so the initialiser is undefined
 (6.6p9), in any memory in which `a` (block 0) is its 8-byte object,
@@ -279,7 +279,7 @@ def unitKD : Program where
   globals := #[]
   functions := #[knrF]
 
-def LK : Linked := { target := T, units := [unitKP, unitKD] }
+def LK : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitKP, unitKD] }
 
 /-- The prototype has one parameter and the definition two (C11
 6.7.6.3p15): the units do not link, though `funCompat` alone accepts the
@@ -312,7 +312,7 @@ def unitG : Program where
   globals := #[]
   functions := #[{ fd "g" .external .none none with type := .mk intTy [pa2] false true }]
 
-def LG : Linked := { target := T, units := [unitG] }
+def LG : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitG] }
 
 /-- The environment defines `int g(int (*)[])`. -/
 def gSpec : EnvSpec :=
@@ -352,7 +352,7 @@ def unitH : Program where
   globals := #[]
   functions := #[hF]
 
-def LH : Linked := { target := T, units := [unitH] }
+def LH : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitH] }
 
 /-- `h`, exported, shared at 64. -/
 def hMem : Mem := mem1 (blk0 1 1 (.function (some 0) "h") .unit (some 64) true)
@@ -389,7 +389,7 @@ def unitAI : Program where
   globals := #[gAI]
   functions := #[]
 
-def LAI : Linked := { target := T, units := [unitAI] }
+def LAI : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitAI] }
 
 /-- The environment's `a` cannot be one byte long: any definition of it
 holds a whole number of `int`s, at least one (C11 6.7.6.2p1). -/
@@ -418,7 +418,7 @@ def unitSF : Program where
   globals := #[]
   functions := #[sF, mainFd { mainRet0 with body := .ret (some (ex callSF)) }]
 
-def LSF : Linked := { target := T, units := [unitSF] }
+def LSF : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitSF] }
 
 /-- `f` has internal linkage and no definition in its unit (C11 6.9p3):
 the units do not link, so the environment cannot supply it. -/

@@ -284,7 +284,7 @@ unit 1. -/
 def sInc : Composite := { SemTestsCompat.sX with tag := some "S", members := #[], size := 0, align := 1, complete := false }
 def sCom : Composite := { SemTestsCompat.sX with tag := some "S" }
 def LSI : Linked :=
-  { target := T, units := [{ SemTestsCompat.P with composites := #[sInc] }, { SemTestsCompat.P with composites := #[sCom] }] }
+  { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [{ SemTestsCompat.P with composites := #[sInc] }, { SemTestsCompat.P with composites := #[sCom] }] }
 
 /-- Across the two units, `_Atomic(struct S) *` with the frontend's size
 0 for the incomplete structure is compatible with the completed one's
@@ -1893,7 +1893,7 @@ theorem stmt_expr_ub_rmw_blocked (E : EnvSpec) (log : List Event) (k : Cont) (v 
     have hp := ‹Plug _ _ _ _›; have hv := ‹VolRedex _ _›
     rcases hpos hp with rfl | rfl | rfl | rfl <;> simp [VolRedex, plusNode] at hv
 
-def LG : Linked := { target := T, units := [unitG] }
+def LG : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitG] }
 
 def actG : Act := Act.start 0 (fd "main" .external .external (some gMainBody)) gMainBody
 
@@ -1937,7 +1937,7 @@ def unitLd : Program :=
   { unitG with functions := #[{ fd "h" .external .external (some ldBody) with type := ldFTy },
     fd "main" .external .external (some gMainBody)] }
 
-def LLd : Linked := { target := Target.x86_64_linux_ldbl64, units := [unitLd] }
+def LLd : Linked := { target := Target.x86_64_linux_ldbl64, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitLd] }
 
 def mLd : Mem := { mG with blocks := fun b => if b = 2 then some (blk0 1 1 (.function (some 0) "h") .unit none false) else none }
 
@@ -1971,7 +1971,7 @@ theorem call_atomic_ldbl64_param (E : EnvSpec) (log : List Event) (c : ExprCont)
 
 /-- A program on the default target, and an enum table whose entry 0
 is `enum E { A }`, of compatible type `unsigned int`. -/
-def LT0 : Linked := { target := T, units := [] }
+def LT0 : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [] }
 
 def esU : Array EnumInfo :=
   #[{ tag := some "E", compatible := .uint, fixedUnderlying := false, enumerators := #[("A", 0)], complete := true }]
@@ -2092,7 +2092,7 @@ def unitGv : Program := { unitG with
   functions := #[{ fd "g" .external .external (some gvBody) with type := gvTy },
     fd "main" .external .external (some gMainBody)] }
 
-def LGv : Linked := { target := T, units := [unitGv] }
+def LGv : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitGv] }
 
 /-- A callback into `int g(volatile _Atomic int x)` with a 32-bit `int`
 argument: `Step.callInVol` reads it as the unqualified base type
@@ -2258,7 +2258,7 @@ def fVA : FunType := .mk intTy [aIntTy] true true
 def bodyVA : FunctionBody := { params := #[paramAN], locals := #[], body := .ret none }
 def fdVA : FunctionDecl := { SemTestsVarargs.fdV with type := fVA, body := some bodyVA }
 def unitAV : Program := { SemTestsVarargs.unitV with functions := #[fdVA] }
-def LAV : Linked := { target := T, units := [unitAV] }
+def LAV : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitAV] }
 def callAF (a : Ast.Expr) : ExprNode :=
   .call (SemTestsVarargs.exI (.var (.global "f"))) #[SemTestsVarargs.exI (.intConst 1), a] fVA
 
@@ -2351,7 +2351,7 @@ atomic version of a 4-byte structure). -/
 def fSA : FunType := .mk (.mk (.atomic (.composite 0) 4 4) {} none) [intTy] true true
 def fdSA : FunctionDecl := { SemTestsVarargs.fdV with type := fSA }
 def LVSA : Linked :=
-  { target := T, units := [{ SemTestsVarargs.unitV with composites := #[SemTestsVarargs.compS (.enum 0)], functions := #[fdSA] }] }
+  { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [{ SemTestsVarargs.unitV with composites := #[SemTestsVarargs.compS (.enum 0)], functions := #[fdSA] }] }
 
 theorem compat_fSA : LVSA.CompatTy 0 0 (.function fSA) (.function fSA) :=
   ⟨fun a b => a == 0 && b == 0, fun a b h => ⟨SemTestsVarargs.compS (.enum 0), SemTestsVarargs.compS (.enum 0), by
@@ -2387,7 +2387,7 @@ theorem call_va_atomic_struct_ret_out :
 
 /-- The unit that only declares `struct fwd`, with no declaration of `f`,
 so that completeness alone decides the result half. -/
-def LIA : Linked := { target := T, units := [{ SemTestsExtDef.unitI with functions := #[] }] }
+def LIA : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [{ SemTestsExtDef.unitI with functions := #[] }] }
 
 /-- **An atomic by-value parameter or result of the environment's
 definition is complete in its home's table** (C17 6.7.6.3p4, 6.9.1p3;

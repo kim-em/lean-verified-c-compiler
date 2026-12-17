@@ -227,7 +227,7 @@ theorem lit_bf_any_order (fp : Footprint) :
 
 /-! ### Through members: `struct Outer { char c; struct S1 inner; }` -/
 
-def LB : Linked := { target := T, units := [SemTestsBitfields.P] }
+def LB : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [SemTestsBitfields.P] }
 def XB (ty : QualType) : Ctx := { L := LB, act := actOf ty }
 
 /-- The `struct Outer` literal's block, holding the bytes `bs`. -/
@@ -515,7 +515,7 @@ def mComp : Composite :=
     size := 4, align := 4, complete := true, hasFlexibleArray := false, packed := false }
 
 def PF : Program := { SemTestsBitfields.P with composites := #[fComp, gComp, hComp, mComp] }
-def XF : Ctx := { L := { target := T, units := [PF] }, act := actOf (.mk (.composite 0) {} none) }
+def XF : Ctx := { L := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [PF] }, act := actOf (.mk (.composite 0) {} none) }
 def fTy : QualType := .mk (.composite 0) {} none
 
 /-- **The bytes a bit-field fills are covered by its step** (`stepsCover`),
@@ -677,7 +677,7 @@ theorem frontend_lit_bf_union_array : True := by
 /-! ### Picking the bit-field after a literal's start -/
 
 def hTy : QualType := .mk (.composite 2) {} none
-def XH : Ctx := { L := { target := T, units := [PF] }, act := actOf hTy }
+def XH : Ctx := { L := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [PF] }, act := actOf hTy }
 
 theorem noVol_h : ¬ VolPart (XH.L.comps XH.act.unit) hTy := by
   intro h
