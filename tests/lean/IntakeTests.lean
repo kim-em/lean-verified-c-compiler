@@ -568,6 +568,37 @@ theorem range_temp_rejected :
     ["slice.range"] := by
   decide +kernel
 
+/-- A definition of `int cb(Q p)`, in a unit whose composite 0 has the
+tag `tag` (incomplete). -/
+private def covUnit (tag : String) (q : QualType) : Program × FunctionDecl :=
+  let v : LocalVar := { name := "p", type := q, align := 8, loc := at_ "t.c" }
+  let p : Param := { var := v, incoming := q }
+  let f : FunctionDecl := { (mkFn "cb" "t.c" .external [q] #[] ret0) with
+    body := some { params := #[p], locals := #[], body := ret0 } }
+  let c : Composite :=
+    { tag := some tag, isUnion := false, members := #[], size := 0, align := 1, complete := false,
+      hasFlexibleArray := false, packed := false }
+  ({ (unit #[f]) with composites := #[c] }, f)
+
+private def vaQ : QualType := .mk (.pointer (.mk (.composite 0) {} none)) {} none
+
+/-- **A definition outside the ABI relation's domain is refused**
+(`slice.abi`, `C.DefCovered`, decision 50): a `va_list` parameter, a
+pointer to the built-in `__va_list_tag` (composite 0). -/
+theorem valist_param_rejected :
+    idsOf (checkCovered (covUnit "__va_list_tag" vaQ).1 (covUnit "__va_list_tag" vaQ).2).rejections = ["slice.abi"] := by
+  decide +kernel
+
+/-- The intake's decision runs it on every definition. -/
+theorem valist_param_check :
+    "slice.abi" ∈ idsOf (check (covUnit "__va_list_tag" vaQ).1) := by
+  decide +kernel
+
+/-- A pointer to a structure of another tag is covered. -/
+theorem struct_ptr_param_covered :
+    idsOf (checkCovered (covUnit "S" vaQ).1 (covUnit "S" vaQ).2).rejections = [] := by
+  decide +kernel
+
 theorem user_range_name_accepted :
     idsOf (check (unit #[mkFn "f" "t.c" .external []
       #[{ name := "__range.0", source := "__range", type := intQ, align := 4, loc := at_ "t.c" }] ret0])) =
@@ -898,7 +929,37 @@ private def has (id : String) (src : String) : Bool :=
 -- Variable length arrays and variably modified types: the declaration,
 -- `sizeof` of one and pointer arithmetic on a pointer to one.
 #guard has "slice.vla" "int f(int n) { int a[n]; a[0] = 1; return a[0]; }"
+-- A definition outside the ABI relation's domain (`DefCovered`, decision
+-- 50): a `va_list` parameter. A pointer to a structure of the program's
+-- own named `__va_list_tag` is an ordinary parameter.
+#guard ids? "typedef __builtin_va_list va_list; int cb(va_list ap) { return 0; }" == some ["slice.abi"]
+-- A variadic definition is outside the ABI relation's domain as a whole,
+-- and the `slice.abi` message says so rather than naming a parameter.
+#guard (elab? "int f(int x, ...) { return x; }").map (fun p => (check p).toList.filterMap fun r =>
+  if r.id == "slice.abi" then some (decide ((r.message.splitOn "is variadic").length > 1)) else none) == some [true]
+#guard ids? "struct __va_list_tag { int x; }; int cb(struct __va_list_tag *p) { return 0; }" == some []
 #guard has "slice.vla" "int f(int n) { return sizeof(int[n]); }"
+-- An inline type name whose bound has a side effect, unsequenced with the
+-- other operand (docs/C-SEMANTICS.md, Known imprecisions: its synthesised
+-- statement expression drops the sequencing): refused.
+#guard has "slice.vla" "int f(int i) { return sizeof(int[i++]) + i; }"
+-- A `goto` out of a statement expression in a `return` inside a VLA's
+-- scope, to a label still in it (C-SEMANTICS.md, Not covered, stuck):
+-- refused.
+#guard has "slice.vla" "int f(int n) { int a[n]; a[0] = 42; return ({ goto out; 0; }); out: return a[0]; }"
+#guard has "slice.vla" "int f(int n) { int a[n]; a[0] = 42; for (;;) { return ({ break; 0; }); } return a[0]; }"
+-- A statement expression of `void` value that allocates a VLA (C-SEMANTICS.md,
+-- Not covered, stuck; lean-c-frontend#173): refused.
+#guard ids? "int f(int n) { int r = 0; ({ int a[n]; a[0] = 42; (void)(r = a[0]); }); return r; }" ==
+  some ["slice.type", "slice.type", "slice.expr"]
+-- A `goto` out of a statement expression in an `asm` operand, from a VLA's
+-- scope, which gets no `vlaExit` (C-SEMANTICS.md, Intake refusals for VLAs;
+-- lean-c-frontend#197): refused, as an `asm` statement.
+#guard has "slice.asm" "void f(int n) { { int a[n]; asm volatile(\"\" : : \"r\" (({ goto out; 0; }))); } out: ; }"
+-- An update of a `volatile` pointer to a VLA, whose read and write the
+-- frontend's `p = p + 1` lets other events come between (C-SEMANTICS.md,
+-- Intake refusals for VLAs): refused, as a `volatile` type.
+#guard has "slice.type" "int f(int n, volatile int *t) { int a[4][n]; int (*volatile p)[n] = a; (void)((p++, 0) + *t); return 0; }"
 -- (pointer arithmetic on a pointer to one: `vla_nodes_rejected` below,
 -- since the declaration of the pointer is refused already.)
 -- Complex constants, `__real__` and `__builtin_complex`.
@@ -914,7 +975,7 @@ private def has (id : String) (src : String) : Bool :=
 -- undefined behaviour in the semantics, docs/C-SEMANTICS.md, *Known
 -- imprecisions*): refused in a definition and in a called external
 -- declaration (its storage-class keyword spelled in pieces for the audit).
-#guard ids? "struct S { int a; }; int g(_Atomic(struct S) arg) { return 0; }" == some ["slice.type", "slice.type"]
+#guard ids? "struct S { int a; }; int g(_Atomic(struct S) arg) { return 0; }" == some ["slice.type", "slice.type", "slice.abi"]
 #guard has "slice.type" ("struct S { int a; }; " ++ "ext" ++ "ern" ++
   " int g(_Atomic(struct S) arg); int f(void) { _Atomic(struct S) s; return g(s); }")
 -- And a result of atomic structure type (`Step.retOutUB`, same entry).
@@ -1053,6 +1114,78 @@ theorem vla_nodes_rejected :
       (["slice.vla"], ["slice.vla"], ["slice.vla"], ["slice.vla"]) := by
   decide +kernel
 
+/-- The frontend's form of `p += e` on a pointer to a variable length
+array, `p = p + e` (`ExprNode.vmRmwUnsafe`), refused for itself when the
+index `e` may have a side effect or read an object (here `p += *p`, an
+index read through `p`; `p += one(p = a + 1)` is the case C17 defines and
+the form would make undefined, lean-c-frontend#142), and not when the
+index is a constant (`p += 0`, `p++`), where only the `vmPtrAdd` is
+refused (`slice.vla`, `vla_nodes_rejected`). -/
+def vmRmw (i : Expr) : Program :=
+  withP #[.expr (ex (.assign pLv (ex (.vmPtrAdd pV i (ex (.intConst 4) ulQ) false) ipQ)) ipQ)]
+
+theorem vm_rmw_effect_rejected :
+    ((check (vmRmw (.mk (.conv .lvalue (.mk (.deref pV false) intQ .lvalue (at_ "t.c")) false false)
+        intQ .rvalue (at_ "t.c")))).toList.map fun r => (r.id, r.message),
+      (check (vmRmw i0)).toList.map fun r => (r.id, r.message)) =
+      ([("slice.vla", "a compound assignment or '++'/'--' of a pointer to a variable length array whose index may have a side effect or read an object is outside the slice: the frontend's form 'p = p + e' makes its load of p unsequenced with e (lean-c-frontend#142)")],
+       [("slice.vla", "pointer arithmetic on a pointer to a variable length array is outside the slice")]) := by
+  decide +kernel
+
+/-- `return ({ ...; 0; })` in the scope of a VLA (the frontend's `vlaExit`
+around the `return`): refused for itself (`vlaExitRetStmtExpr`), as a jump
+out of the statement expression would free the arrays though it stays in
+their scope (docs/C-SEMANTICS.md, *Not covered, stuck*), besides the
+`vlaExit`'s own refusal, also inside a compound literal's initialiser
+(`return (int){ ({ goto out; 0; }) };`); `return 0;` there has the
+latter only. -/
+def vlaRet (e : Expr) : Program := withP #[.vlaExit #["a"] (.ret (some e))]
+
+theorem vla_ret_stmt_expr_rejected :
+    ((check (vlaRet (ex (.stmtExpr #[] #[.goto "out"] (some i0)) intQ))).toList.map (·.message),
+      (check (vlaRet (ex (.compoundLit "__lit.0" #[.store #[] (ex (.stmtExpr #[] #[.goto "out"] (some i0)) intQ)])
+        intQ))).toList.map (·.message),
+      (check (vlaRet i0)).toList.map (·.message)) =
+      (["a return whose value has a statement expression, in the scope of a variable length array, is outside the slice: a jump out of the statement expression would free the arrays though it stays in their scope",
+        "variable length arrays and variably modified types are outside the slice"],
+       ["a return whose value has a statement expression, in the scope of a variable length array, is outside the slice: a jump out of the statement expression would free the arrays though it stays in their scope",
+        "variable length arrays and variably modified types are outside the slice"],
+       ["variable length arrays and variably modified types are outside the slice"]) := by
+  decide +kernel
+
+/-- `p - q` for `Row **p, **q` (`typedef int Row[n]`; the stride is a
+pointer's, so the frontend gives the ordinary `ptrDiff`): refused for
+itself (`vmPtrDiffFixed`), as the semantics does not compare the rows'
+lengths (C17 6.5.6p3, 6.7.6.2p6); `p - q` for `int **` is the
+ordinary refusal of pointer subtraction. -/
+def rowQ : QualType := .mk (.array intQ (.variable "n.0")) {} none
+def rowPPQ : QualType := .mk (.pointer (.mk (.pointer rowQ) {} none)) {} none
+def ppQ : QualType := .mk (.pointer ipQ) {} none
+
+theorem vm_ptr_diff_fixed_rejected :
+    (idsOf (check (withP #[.expr (ex (.ptrDiff (ex (.intConst 0) rowPPQ) (ex (.intConst 0) rowPPQ) 8)
+        (.mk (.int .long) {} none))])),
+      idsOf (check (withP #[.expr (ex (.ptrDiff (ex (.intConst 0) ppQ) (ex (.intConst 0) ppQ) 8)
+        (.mk (.int .long) {} none))]))) =
+      (["slice.vla"], ["slice.expr"]) := by
+  decide +kernel
+
+/-- `p += -1` for `int (*_Atomic p)[n]`, the frontend's atomic byte
+addition on the object: refused for itself (`vmAtomicPtrAdd`,
+lean-c-frontend#186) as `slice.vla`; on `int *_Atomic` it is the
+refusal of atomics, and so on `Row **_Atomic`, whose stride is a
+pointer's size (the frontend's ordinary fixed-stride atomic addition). -/
+def atomicAdd (objTy : QualType) : Program :=
+  withP #[.expr (ex (.atomicRMW (.ptrAdd 1 false) (ex (.intConst 0) objTy) i0 false .seqCst) ipQ)]
+
+theorem vm_atomic_ptr_add_rejected :
+    (idsOf (check (atomicAdd (.mk (.pointer (.mk (.atomic (.pointer rowQ) 8 8) {} none)) {} none))),
+      idsOf (check (atomicAdd (.mk (.pointer (.mk (.atomic (.pointer intQ) 8 8) {} none)) {} none))),
+      idsOf (check (atomicAdd (.mk (.pointer (.mk (.atomic (.pointer (.mk (.pointer rowQ) {} none)) 8 8) {} none))
+        {} none)))) =
+      (["slice.vla"], ["slice.atomic"], ["slice.atomic"]) := by
+  decide +kernel
+
 /-- An lvalue whose value is discarded without its lvalue conversion (an
 expression statement, which a `for` loop's first clause also is, the
 loop's third clause, a comma's left operand) is refused (`checkDiscarded`, issue #28: `WellTyped` admits it,
@@ -1118,7 +1251,7 @@ private def idsPerm? (src : String) : Option (List String) :=
 
 -- An enumerated parameter: of a definition, and of a declaration a call uses
 -- (`Step.callUB` has no binding for it).
-#guard onlyType "enum e { A }; int f(enum e x) { return 0; }"
+#guard ids? "enum e { A }; int f(enum e x) { return 0; }" == some ["slice.type", "slice.type", "slice.abi"]
 #guard ((ids? "enum e { A }; int g(enum e); int f(void) { return g(A); }").map (·.contains "slice.type")) == some true
 -- GNU `i += p`: an error without `-fpermissive` (which `lean-cc` does not
 -- pass), and with it refused, for a narrowing `int` and for a function pointer.

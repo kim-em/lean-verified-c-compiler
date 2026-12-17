@@ -37,6 +37,10 @@ theorem notLv_op_of_src {n : ExprNode} {ty : QualType} {c : ValueCat} {l : SrcPo
     (h : NotLv (.src (.mk n ty c l))) : NotLv (.op n ty ks) := by
   cases n <;> simp_all [NotLv]
 
+/-- The nodes of variably modified types are not `kidsOf`'s (`Red.vmUnfold`). -/
+theorem kidsOf_of_vmKids {n : ExprNode} {es : List Ast.Expr} (h : vmKids n = some es) : kidsOf n = none := by
+  cases n <;> simp [vmKids, kidsOf] at h ⊢
+
 /-- `NotLv` of a node does not depend on its operands. -/
 theorem notLv_op_set {n : ExprNode} {ty : QualType} {ks ks' : List RExpr} (h : NotLv (.op n ty ks)) :
     NotLv (.op n ty ks') := by
@@ -51,6 +55,7 @@ theorem red_GR {r r' : RExpr} {m m' : Mem} (h : Red ⟨L, a⟩ r m r' m') (hr : 
       | localVar => simp [kidsOf] at hk
       | globalVar => simp [kidsOf] at hk
       | intConst => simp [kidsOf] at hk
+      | floatConst => simp [kidsOf] at hk
       | sizeofType => simp [kidsOf] at hk
       | alignofType => simp [kidsOf] at hk
       | node hk' hn hes hseq =>
@@ -59,6 +64,25 @@ theorem red_GR {r r' : RExpr} {m m' : Mem} (h : Red ⟨L, a⟩ r m r' m') (hr : 
         · obtain ⟨e, he, rfl⟩ := List.mem_map.1 hk
           exact .src (hes e he)
         · subst h; simp [kidsOf, builtinKids] at hk; subst hk; rfl
+  | vmUnfold hk =>
+    cases hr with
+    | src he =>
+      cases he with
+      | node hk' => rw [kidsOf_of_vmKids hk] at hk'; cases hk'
+      | _ => simp [vmKids] at hk
+  | allocaUnfold =>
+    cases hr with
+    | src he => cases he with | node hk' => simp [kidsOf, builtinKids, bitWidthOk] at hk'
+  | @vmStride n _ sz _ _ _ _ _ hk =>
+    cases hr with
+    | op hn hseq hks htr =>
+      have hsz : sz ∈ seqRest n := by cases n <;> simp [vmStride] at hk <;> simp [seqRest, hk]
+      refine .op hn hseq (fun k hk' => ?_) fun _ _ h => by subst h; simp [vmStride] at hk
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at hk'
+      rcases hk' with rfl | rfl | rfl
+      · exact hks _ (by simp)
+      · exact hks _ (by simp)
+      · exact .src (hseq _ hsz)
   | logAndL =>
     cases hr with
     | op _ hseq _ =>
@@ -82,6 +106,8 @@ theorem red_GR {r r' : RExpr} {m m' : Mem} (h : Red ⟨L, a⟩ r m r' m') (hr : 
   | stringLit => exact .loc
   | deref => exact .loc
   | member => exact .loc
+  | complexPartLoc => exact .loc
+  | complexConst | complexPartVal | builtinComplex | carith | cneg | cmpCplx => exact .val
   | intConst | sizeofType | alignofType | floatConst | load | arrayDecay | funDecay | conv | unary | fneg | logNot | arith | farith
   | cmpInt | cmpFlt | ptrEq | ptrRel | ptrAdd | ptrDiff | logR | valR | addrOf | assign | compound | ptrCompound | incDec
   | ptrIncDec | builtin | overflow | memcpy | memcpyZero | fcompound | fincDec => exact .val
@@ -93,6 +119,7 @@ theorem red_GR {r r' : RExpr} {m m' : Mem} (h : Red ⟨L, a⟩ r m r' m') (hr : 
   | vaStart | vaEnd | vaCopy | vaArgReg | vaArgOvf => exact .val
   | intPtrAdd | loadNullptr | assignNullptr | cmpNullptr | loadAgg | assignAgg | memberVal | memberValAgg | castAgg => exact .val
   | bfLoad | bfAssign | bfAssignIndet | bfCompound | bfFCompound | bfIncDec => exact .val
+  | vlaSizeof | vmPtrAdd | vmPtrDiff => exact .val
   | defer => exact .pend .val
   | pendFire => cases hr with | pend h => exact h
   | pendLift _ hi =>
@@ -170,6 +197,7 @@ theorem red_holes {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') (h
     r'.holes = 0 := by
   induction h with
   | unfold => simp only [RExpr.holes, holesL_map_src]
+  | vmUnfold | allocaUnfold => simp only [RExpr.holes, holesL_map_src]
   | litStart | litStartAgg => simp only [RExpr.holes, holesL, holesL_litSlots]
   | litPick | litPickBF | litStore | litZero | litZeroAgg | litString | litStoreBF | litBFIndet | litZeroBF =>
     simp only [RExpr.holes, holesL]; rw [holesL_slots (by assumption)]
@@ -194,9 +222,12 @@ theorem red_notLv {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') (h
   | stringLit => simp [NotLv] at hr
   | deref => simp [NotLv] at hr
   | member => simp [NotLv] at hr
+  | complexPartLoc => simp [NotLv] at hr
   | litStart | litStartAgg | litDone => simp [NotLv] at hr
   | litEval => simp [NotLv] at hr
   | unfold => exact notLv_op_of_src hr
+  | vmUnfold => exact notLv_op_of_src hr
+  | @vmStride n _ _ _ _ _ _ _ hk => cases n <;> simp [vmStride] at hk <;> trivial
   | logAndL => split <;> trivial
   | logOrL => split <;> trivial
   | pendFire => exact hr
@@ -216,8 +247,11 @@ theorem red_pres {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') : P
   | ptrRel _ _ hs => exact sameObj_pres hs
   | ptrAdd => exact commitAdd_pres _ _ _
   | member => exact commitAdd_pres _ _ _
+  | complexPartLoc => exact commitAdd_pres _ _ _
   | ptrDiff _ hs => exact sameObj_pres hs
   | assign _ _ _ hs => exact store_pres hs
+  | vmPtrAdd => exact commitAdd_pres _ _ _
+  | vmPtrDiff _ hs => exact sameObj_pres hs
   | overflow _ _ _ _ hs => exact store_pres hs
   | memcpy _ _ _ _ hb => exact copy_pres _ _ _ hb _ _
   | compound _ _ _ hl hc₁ _ _ hc₂ hs =>
@@ -350,6 +384,13 @@ theorem GR.not_atomicRedex {r : RExpr} (h : GR L a r) (hv : AtomicRedex L.target
 
 /-! ### `Plug` -/
 
+/-- No embedder builtin has a rule of the slice (`__builtin_alloca` is
+outside it, `Step.alloca`). -/
+theorem not_GR_embedder {args nm fe ty kids} : ¬ GR L a (.op (.builtin .embedder args nm fe) ty kids) := by
+  intro h
+  cases h with
+  | op hn => rcases hn with hn | ⟨_, _, _, hn⟩ | ⟨_, _, hn⟩ <;> simp [NodeInSlice, bitWidthOk] at hn
+
 theorem plug_GR {e r r' e' : RExpr} (h : Plug e r r' e') (he : GR L a e) : GR L a r ∧ (GR L a r' → GR L a e') := by
   induction h with
   | here => exact ⟨he, id⟩
@@ -437,6 +478,18 @@ def ParamsNotComp (L : Linked) : Prop :=
 theorem intVolAgg_none {L : Linked} (hP : ParamsNotComp L) {m : Mem} {kids : List RExpr} : ¬ IntVolAgg L m kids :=
   fun ⟨_, _, _, _, _, u, sym, d, body, _, _, _, _, hd, q, hq, ⟨c, hc⟩, _⟩ => hP u sym d body hd q hq c hc
 
+/-- No definition of the units has a parameter of atomic complex
+type. -/
+def ParamsNotAtomicCplx (L : Linked) : Prop :=
+  ∀ u sym d body, L.funDefIn u sym = some (d, body) → ∀ q ∈ body.params.toList, ∀ fk sz al,
+    q.var.type.ty ≠ .atomic (.complex fk) sz al
+
+/-- Nor a call into a function with an atomic complex parameter
+(`IntAtomicCplx`). -/
+theorem intAtomicCplx_none {L : Linked} (hP : ParamsNotAtomicCplx L) {m : Mem} {kids : List RExpr} :
+    ¬ IntAtomicCplx L m kids :=
+  fun ⟨_, _, _, _, _, u, sym, d, body, _, _, _, _, hd, q, hq, fk, sz, al, he⟩ => hP u sym d body hd q hq fk sz al he
+
 /-- No definition of the units has a parameter of enumerated type, or
 of an atomic one. -/
 def ParamsNotEnum (L : Linked) : Prop :=
@@ -448,14 +501,14 @@ theorem intEnumCall_none {L : Linked} (hP : ParamsNotEnum L) {u₀ : Nat} {m : M
     {fty : FunType} {kids : List RExpr} : ¬ IntEnumCall L u₀ m args fty kids :=
   fun ⟨_, _, _, _, _, u, sym, d, body, _, _, _, _, _, _, _, hd, ⟨q, hq, e, he⟩, _⟩ => hP u sym d body hd q hq e he
 
-/-- A call with no floating argument or result is not outside the
-domain. -/
+/-- A call with no argument or result of a type without an ABI value
+(`noAbiTy`) is not outside the domain. -/
 theorem not_fltCallOut {L : Linked} {E : EnvSpec} {log : List Event} {u₀ : Nat} {m : Mem}
-    {args : Array Ast.Expr} {fty : FunType} {kids : List RExpr} (ha : ∀ x ∈ args.toList, isFltTy x.ty.ty = false)
-    (hr : isFltTy fty.ret.ty = false) : ¬ FltCallOut L E log u₀ m args fty kids := by
+    {args : Array Ast.Expr} {fty : FunType} {kids : List RExpr} (ha : ∀ x ∈ args.toList, noAbiTy L.target x.ty.ty = false)
+    (hr : noAbiTy L.target fty.ret.ty = false) : ¬ FltCallOut L E log u₀ m args fty kids := by
   rintro ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, ⟨x, hx, h⟩ | h⟩
-  · rw [CStep.noAbiTy_false (ha x hx)] at h; cases h
-  · rw [CStep.noAbiTy_false hr] at h; cases h
+  · rw [ha x hx] at h; cases h
+  · rw [hr] at h; cases h
 
 -- Varargs.
 /-- Nor, in units with no variadic definition, a variadic call
@@ -486,8 +539,8 @@ theorem aggsLaidOut_args {T : Target} {cs : Array Composite} {args : Array Ast.E
 /-- What a full expression that is not a value can do next. -/
 def Next (L : Linked) (a : Act) (m : Mem) (r : RExpr) : Prop :=
   (∃ r'' m', Red ⟨L, a⟩ r m r'' m') ∨ RedInSlice L.target r ∨
-    (∃ fn args fty ty kids, r = .op (.call fn args fty) ty kids ∧ (∀ x ∈ args.toList, isFltTy x.ty.ty = false) ∧
-      (∀ x ∈ args.toList, ∀ c, x.ty.ty ≠ .composite c) ∧ isFltTy fty.ret.ty = false ∧ ∀ k ∈ kids, k.done.isSome) ∨
+    (∃ fn args fty ty kids, r = .op (.call fn args fty) ty kids ∧ (∀ x ∈ args.toList, noAbiTy L.target x.ty.ty = false) ∧
+      (∀ x ∈ args.toList, ∀ c, x.ty.ty ≠ .composite c) ∧ noAbiTy L.target fty.ret.ty = false ∧ ∀ k ∈ kids, k.done.isSome) ∨
     ∃ ty nm fe, r = .op (.builtin .trap ⟨[]⟩ nm fe) ty []
 
 theorem holesL_zero : ∀ {ks : List RExpr}, holesL ks = 0 → ∀ k ∈ ks, k.holes = 0
@@ -503,6 +556,7 @@ theorem ge_red {m : Mem} {e : Ast.Expr} (h : GE L a e) : ∃ r'' m', Red ⟨L, a
   | localVar hx => obtain ⟨b, hb⟩ := Option.isSome_iff_exists.1 hx; exact ⟨_, _, .localVar hb⟩
   | globalVar hs => obtain ⟨b, hb⟩ := Option.isSome_iff_exists.1 hs; exact ⟨_, _, .globalVar hb⟩
   | intConst => exact ⟨_, _, .intConst⟩
+  | floatConst ht hf hv => exact ⟨_, _, .floatConst ht hf hv⟩
   | sizeofType => exact ⟨_, _, .sizeofType⟩
   | alignofType => exact ⟨_, _, .alignofType⟩
   | node hk => exact ⟨_, _, .unfold hk⟩
@@ -595,11 +649,10 @@ theorem rmw_next (m : Mem) {e N : RExpr} (he : GR L a e) (hh : e.holes = 0)
 /-- **Progress of a full expression**: one that is not a value steps. -/
 theorem expr_step (E : EnvSpec) {log : List Event} {e : RExpr} {c : ExprCont} {k : Cont} {stk : List Frame}
     {m : Mem} (hV : ∀ {u sym d body}, L.funDefIn u sym = some (d, body) → d.type.variadic = false)
-    (hP : ParamsNotComp L) (hPE : ParamsNotEnum L) (he : GR L a e) (hh : e.holes = 0) (hd : e.done = none) :
+    (hP : ParamsNotComp L) (hPE : ParamsNotEnum L) (hPA : ParamsNotAtomicCplx L) (he : GR L a e) (hh : e.holes = 0) (hd : e.done = none) :
     ∃ l s', Step L E log (.expr e c k a stk m) l s' := by
   by_cases hx : ExprConflict e
-  · obtain ⟨n, ty, kids, r', e', hp, hk⟩ := hx
-    exact ⟨_, _, .exprConflictUB hp hk⟩
+  · exact ⟨_, _, .exprConflictUB hx⟩
   obtain ⟨r, hr, hn⟩ := decomp m he hh hd
   rcases hn with ⟨r'', m', hred⟩ | hin | ⟨fn, args, fty, ty, kids, rfl, ha, hac, hty, hall⟩ | ⟨ty, nm, fe, rfl⟩
   · obtain ⟨e', hp⟩ := hr r''
@@ -633,7 +686,7 @@ theorem expr_step (E : EnvSpec) {log : List Event} {e : RExpr} {c : ExprCont} {k
       exact ⟨_, _, .call hx hc (by simpa using hrmw)⟩
     · obtain ⟨e', hp⟩ := hr (.hole [])
       exact ⟨_, _, .callUB hp (not_fltCallOut ha hty) (not_vaCallOut hV)
-        ⟨Or.inl ⟨aggsLaidOut_args hac, extVarAggs_args hac, intVolAgg_none hP⟩, intEnumCall_none hPE⟩ hall hc (by simpa using hrmw)⟩
+        ⟨Or.inl ⟨aggsLaidOut_args hac, extVarAggs_args hac, intVolAgg_none hP, intAtomicCplx_none hPA⟩, intEnumCall_none hPE⟩ hall hc (by simpa using hrmw)⟩
   · obtain ⟨e', hp⟩ := hr (.hole [])
     exact ⟨_, _, .trap hx hp⟩
 

@@ -12,10 +12,12 @@ compiles C in the first language slice through the milestone-3 pipeline
 
 ## Lean toolchain
 
-Pinned in `lean-toolchain`, currently `leanprover/lean4:v4.37.0`, tracking every Lean release
+Pinned in `lean-toolchain`, currently `leanprover/lean4:v4.38.0-rc1`, tracking every Lean release
 candidate and stable release. This repository, lean-hardware-float, lean-verified-asm,
 lean-c-frontend and Kraken share one toolchain and are bumped together (PLAN.md,
-*Ground rules*). The bumps are kept current by an AI agent, see
+*Ground rules*). Lake builds the whole workspace with this repository's toolchain;
+during the `v4.38.0-rc1` bump some pinned companion commits still name an older
+toolchain for their own standalone builds (`docs/TOOLCHAIN.md`, *Dependencies*). The bumps are kept current by an AI agent, see
 [kim-em/toolchain-bumps](https://github.com/kim-em/toolchain-bumps).
 
 ## Building
@@ -69,7 +71,8 @@ scripts/spec-imports.sh    # the specification (VerifiedCCSpec) imports nothing 
 python3 -I scripts/dep_pins.py  # after lake build: each lake-manifest.json package's checkout is at its rev, clean, with origin configured as its URL
 scripts/check-axioms.sh    # #print axioms of the main theorems (scripts/main-theorems.txt)
 scripts/statement-deps.sh  # what the main theorems' statements depend on is unchanged
-scripts/kernel-check.sh    # the main theorems' closure, rechecked by nanoda, lean4lean and Lean
+TMPDIR=/var/tmp scripts/kernel-check.sh  # the main theorems' closure, rechecked by con-leche, con-ron and Lean
+                           # (its export is about 800 MB: give it a disk-backed TMPDIR where /tmp is tmpfs)
 ```
 
 See `docs/design/HYGIENE.md` for what each proof-hygiene check does.

@@ -113,7 +113,7 @@ theorem long_ptrToInt_defined (m' : Mem) (a : BitVec 64) (hp : intObj.PtrToInt (
 /-! ### Unsequenced conflicts before later calls: `(i++, add(40, 2)) + (i++, add(40, 2))` -/
 
 /-- The settled write of `i` that `i++` made in a comma's first operand. -/
-def wI : Touch := ⟨true, 0, 0, 4, true, false, false⟩
+def wI : Touch := ⟨true, 0, 0, 4, true, false, false, .plain⟩
 
 def callE : Ast.Expr := ex callNode
 
@@ -122,8 +122,8 @@ is undefined already, before either call's event. -/
 theorem conflict_before_calls_ub (E : EnvSpec) (c : ExprCont) (k : Cont) (stk : List Frame) (m : Mem) :
     Step L2 E log (.expr (.op plusNode intTy [.seqd commaNode intTy [wI] (.src callE),
       .seqd commaNode intTy [wI] (.src callE)]) c k actA stk m) none .wrong :=
-  .exprConflictUB (r' := .hole []) .here ⟨0, 1, _, _, by decide, rfl, rfl,
-    ⟨wI, by simp [RExpr.touched], wI, by simp [RExpr.touched], ⟨rfl, .inl ⟨rfl, rfl⟩⟩, .inl rfl⟩⟩
+  .exprConflictUB ⟨_, _, _, .hole [], _, .here, 0, 1, _, _, by decide, rfl, rfl,
+    ⟨wI, by simp [RExpr.touched], wI, by simp [RExpr.touched], by unfold Touch.Same; decide, .inl rfl⟩⟩
 
 /-! ### Observable operations before a call diverges -/
 
@@ -235,7 +235,7 @@ theorem one_past_incomplete_decay_ub (m' : Mem) (r' : RExpr) :
   | defer => exact hnp _ _ rfl
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | arrayDecay hext hr =>
-    have : arrayExtent ctxA.L.target (ctxA.L.comps ctxA.act.unit) derefInc.ty.ty = (4, 4) := rfl
+    have : decayExtent ctxA.L ctxA.act intObj derefInc = (4, 4) := rfl
     rw [this] at hext; cases hext
     cases hr with
     | blk hb _ _ hle => simp [intObj, mem1] at hb; subst hb; exact absurd hle (by decide)
@@ -436,6 +436,7 @@ theorem compound_placement_ub :
             | fltToFlt _ hsrc => cases hsrc
             | wideToFlt _ _ _ hdst => cases hdst
             | fltToWide _ hsrc => cases hsrc
+            | _ => contradiction
           | indet _ _ he hi =>
             rw [frag_expose _ he] at hi
             rw [frag_bytes] at hi; exact absurd hi (by decide)

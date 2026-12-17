@@ -1,8 +1,43 @@
 # SSA, the proved allocator and rule-based selection (milestone 7)
 
-Status: **design for milestone 7**. Nothing here is in Lean yet. The
-baseline measurement (section 9), a shell script and its measured
-table, is a separate PR, #184. This design fixes where SSA form sits in
+Status: **implemented; milestone 7 is complete.** Every pull request
+of section 10 has landed, proved, and each pass is in the pipeline; the
+*As implemented* notes record where the code departs from or refines
+this design. The baseline measurement (section 9), a shell script and
+its measured table, was a separate PR, #184. What milestone 7 leaves
+open, and where each item now lives:
+
+* the refused signatures of the coverage check (6.2), the floating
+  operations: decision 41 (PLAN.md, *The compiler*), to be emptied by
+  the floats slice (PLAN.md milestone 4), not by this milestone;
+* floating temporaries are not renamed by construction (3.4), so a unit
+  with a floating temporary defined twice (`SsaTests.floatTwice`), or
+  whose definition does not dominate one of its reachable uses
+  (`SsaTests.floatArm`), leaves construction outside `Cfg.Ssa` (a
+  floating temporary with no definition is allowed);
+  `Ssa.construct_ssa` is stated under
+  `FloatSsa` for that reason, until floats are renamed once selection
+  takes them (3.4). That is separate from emptying the refused list:
+  an empty list would not make construction rename floats;
+* local colouring of registers live over a single instruction, against
+  the interference growth of per-function scratch registers: issue
+  #262 (6.3, *As implemented*);
+* that no scratch register is written twice in a whole function is
+  tested, not proved (6.3, *As implemented*): what is proved is
+  refinement (`Select.correct_with`);
+* the work deliberately left out (section 11: live-range splitting,
+  rematerialisation, caller-saved registers, iterated coalescing,
+  cross-instruction selection such as folding a `ptrAdd` into an
+  address, slot promotion): milestone 8, whose design is separate;
+* the parameter placement is not minimal in general: an unreachable
+  predecessor can keep a redundant parameter at a reachable join (3.1).
+  That the **new** parameters are the minimal pruned placement for the
+  renamed (non-floating) temporaries when every block is reachable and
+  the graph is reducible is not proved
+  and not scheduled: it stays a measured quality property (section 11;
+  the tests count block parameters).
+
+This design fixes where SSA form sits in
 the pipeline, the SSA invariant and its checker, SSA construction and
 destruction, the register allocator and its proof, instruction selection
 from proved rules with its coverage check, how the new passes compose
@@ -26,8 +61,9 @@ unchanged; the main theorems keep their statements and get new links in
 the chain that proves them (section 8). If a later step finds that it
 needs a trusted change, it stops and asks first.
 
-Statements marked *(to prove)* are not in Lean yet. Each is owed by the
-PR named in section 10.
+Statements were marked *(to prove)* while not yet in Lean, each owed by
+the PR named in section 10; every one has landed, and the marks now
+name the PR that proved it (*proved, PR n*).
 
 ## 1. Where SSA sits in the pipeline
 
@@ -82,7 +118,21 @@ PR named in section 10.
   entry block's zeroing of every temporary (removed by PR 6b, which
   zeroes only the temporaries live at the entry), and tile scratch
   registers reused across tiles (removed by PR 7a, which numbers them
-  per function).
+  per function). Floating temporaries are the exception: construction
+  does not rename them (3.4), and selection maps each to one register,
+  so a function with a floating temporary defined twice (floating
+  loads and stores pass selection's checks) reaches the allocator
+  outside machine SSA: `SsaTests.floatTwice` passes `checkLinearised`
+  after construction, and selection gives its floating temporary's
+  register two definitions. Only a `Cfg` unit given to the back end
+  directly can do so today: the C pipeline produces no floating
+  temporary, since the intake refuses floating values at run time (a
+  constant the frontend folds, as in `int g = 0.5 + 0.25 > 0;`, is an
+  integer before the intake) and the lowering has floats off
+  (`Compile/Lower.lean`, `styOf?`), until the floats slice turns them
+  on. Chordality and the
+  colouring's optimality then do not apply to it; the allocator's
+  refinement proof (A3) does not need SSA.
 * **S4. Destruction comes after allocation, on `Mx`.** The copies an
   edge needs depend on the colours: a parameter coloured like its
   argument needs no copy. So the parallel copies are sequentialised after
@@ -190,10 +240,12 @@ states its proof against `Cfg.lts` under `Cfg.Ssa`. Neither construction
 nor the allocator needs it for correctness (sections 3.3 and 5.5); the
 allocator needs it only for the optimality of its colouring. A
 milestone-8 pass obtains `Cfg.Ssa` from `ssa`'s output theorem,
-`Ssa.construct_ssa` *(to prove, PR 7)*; until that theorem exists it runs
-`Ssa.check` and, if the check fails, takes its explicit "no change"
-decision (PLAN.md, *Verified optimisation*). That is a decision of the
-pass, not a malformed certificate.
+`Ssa.construct_ssa` *(proved, PR 7c; 3.5)*, whose premise `FloatSsa`
+asks that the input's floating temporaries already be in SSA form
+(3.4). A pass whose input is not known to satisfy that runs `Ssa.check`
+and, if the check fails, takes its explicit "no change" decision
+(PLAN.md, *Verified optimisation*). That is a decision of the pass, not
+a malformed certificate.
 
 ## 3. Construction
 
@@ -270,7 +322,8 @@ measures.
    parameter is needed; the algorithm keeps one for `x` at `live`,
    because the unreachable edge passes a different version. When every
    block is reachable and the graph is reducible, the **new** parameters
-   are the minimal pruned placement (the input's own block parameters
+   are the minimal pruned placement for the renamed temporaries
+   (floating temporaries are not renamed and get none, 3.4; the input's own block parameters
    are all kept, read or not, since the pass preserves them: a jump
    passing a constant to a parameter its target never reads keeps it), the one Cytron et al.'s algorithm computes;
    for an irreducible graph it may keep redundant parameters. Every
@@ -467,16 +520,17 @@ passed `v` or `p`.
 no fallback: `Ssa.correct` with the consistency theorem gives the
 refinement for every input.
 
-**`Ssa.construct_ssa`** *(to prove, PR 7)*: `Cfg.Ok g → (∀ f ∈ g.funcs,
+**`Ssa.construct_ssa`** *(proved, PR 7c; 3.5)*: `Cfg.Ok g → (∀ f ∈ g.funcs,
 ∀ lb ∈ f.blocks, lb.2.params.Nodup) → FloatSsa g → Cfg.Unit.Ssa (ssa g)` (the
 distinct-parameter premise above: a function with a repeated block
 parameter is returned unchanged and keeps its two definitions; and,
 since floating temporaries are not renamed (section 3.4), `FloatSsa g`:
-each floating temporary of `g` has at most one definition, and it
-dominates the temporary's uses). One definition holds by construction (fresh versions). Dominance
-is the dominance theory that consistency avoided, and it is needed only
-by milestone 8, so it comes last; until then milestone-8 passes check
-(section 2).
+each floating temporary of `g` has at most one definition site, and if
+it has one, that site dominates the temporary's uses in blocks reachable
+from the entry, as `Cfg.Ssa` asks). One definition holds by construction
+(fresh versions). Dominance is the dominance theory that consistency
+avoided; it is needed only by milestone 8, and is proved by induction on
+paths from the certificate's conditions (3.5).
 
 ### 3.4 As implemented (PR 5)
 
@@ -523,9 +577,9 @@ what the code does.
   output is `Cfg.Ssa` only if each floating temporary already has at
   most one definition and it dominates the temporary's uses (a float
   assigned twice, or loaded in one arm and read after the join, stays
-  so): `Ssa.construct_ssa` (PR 7) is stated for units whose floating
-  temporaries satisfy that, or floats are renamed once selection takes
-  them.
+  so): `Ssa.construct_ssa` (PR 7c, 3.5) is stated for units whose
+  floating temporaries satisfy that (`FloatSsa`), until floats are
+  renamed once selection takes them.
 * **Trivial parameters** are removed on the certificate, not on the
   code: `substAt` replaces the parameter's version by its one other
   incoming version `v` in every environment (`tryRemove`), and
@@ -637,6 +691,70 @@ what the code does.
   `Cfg.transferFastIn`, one forward pass per block with hash-set tests
   (the same members as `transferIn`, `mem_transferFastIn`), so a block
   with many live temporaries is not quadratic.
+
+### 3.5 As implemented (PR 7c): `Ssa.construct_ssa`
+
+`Proof/Ssa/Form.lean`. The statement is 3.3's, with `FloatSsa g`
+(`FloatSsaF` of every function: `Cfg.Ssa`'s `oneDef` and `dom`
+restricted to floating temporaries). `func_ssa` proves `Cfg.Ssa (func
+f)` for one `Cfg.FuncOk` function with distinct block parameters, and
+`construct_ssa` maps it over the unit. `FuncOk` of the output is
+`func_ok` (`Proof/Ssa/Preserve.lean`), and distinct block parameters
+are `rwBlock_params_nodup`.
+
+* **The certificate's new conditions.** `CertOk` (the invariant of the
+  construction, `Proof/Ssa/Construct.lean`) gains three fields, with
+  the statement of `cert_consistent` unchanged: every non-floating
+  parameter, original or new, has an odd version (`pver`); no two blocks
+  give one non-floating temporary's parameters one version (`puniq`);
+  and the entry's environment gives version 0 to every temporary other
+  than its parameters (`eenv`). The visit's invariant (`Inv`) carries
+  them, with the counter's range so far: a block's parameters take
+  versions `2c + 1` for counter values `c` not used before. A removal
+  keeps them because the only parameter with the removed version for
+  its temporary is the removed one (`puniq`), so every remaining
+  parameter keeps its version (`removeAt_ok`, which now takes the
+  removed temporary's membership in the block's list; `removeBlock_ok`
+  carries, over its fold, that the temporaries still to try are in the
+  list and not yet removed).
+* **One definition** (`oneDef_func`). A definition site of the output
+  is a version `verT N y k` of a temporary `y` of the input below the
+  modulus, so the version determines `y` and `k` (`verT_inj`). For a
+  non-floating `y`, two parameter sites with one version are one block
+  (`puniq`); a parameter's version is odd and a definition's,
+  `defK (base + i)`, even; and two definitions with one version are at
+  one position of one block, since `bases` gives distinct blocks
+  disjoint ranges of positions (`fold_bstep_disj`). A floating `y` keeps
+  version 0, its output sites are its input sites (`defAt_flt`), and
+  `FloatSsa` gives the rest.
+* **Dominance** (`dom_func`). The output has the graph of `pre f`, the
+  input with its added entry if it has one (`path_func`), so its paths
+  may pass a label the input does not have. A use reads the version its block's environment has at
+  that point: a definition earlier in the block, which gives the first
+  case of `dom` (`envAfter_cases`), or the block's starting version, in
+  which case the temporary is live at the block's start (`live_at`,
+  `liveIn_fix`; a new parameter's argument on an edge is live at the
+  target). `envSite` proves, by induction on a path from the entry, that
+  if the starting version of a temporary live at `l` has a definition
+  site, that site is `l`'s parameter or lies at a block earlier on the
+  path (a version may have none: version 0, read by `undefRet`): at the entry it is a
+  parameter or version 0, which nothing defines (`eenv`, `no_def_zero`);
+  along an edge into `l`, if `l` has no parameter for it, C4 gives it
+  the predecessor's version at its end, defined in the predecessor's
+  body or, by induction, earlier still. On a path that reaches the use's
+  block only at its end (`path_simple`), an earlier block is another
+  block; on every path it is an earlier block, so it dominates. No step
+  reasons about the removal loop: the conditions are those of the
+  final certificate (`cf_ok`). Floating temporaries take `FloatSsa`
+  through `pre` (`floatSsa_pre`: a path from the added entry is the
+  entry followed by a path of the input).
+* **Tests** (`SsaTests`, *Floating temporaries*): `floatTwice`, a
+  floating temporary loaded twice, stays defined twice and fails
+  `Ssa.check` after construction (the case `FloatSsa` excludes), while
+  `intTwice`, the same with an integer, passes it; `floatArm`, a
+  floating temporary loaded in one arm and stored after the join, keeps
+  its one definition and fails the check on dominance, while `mixed`,
+  whose load precedes the diamond, passes it.
 
 ## 4. Destruction
 
@@ -840,8 +958,32 @@ totality would have to prove unreachable, which is the same proof again.
    does not depend on the visiting order (5.5), so the dominator tree
    needs no proof: an unproved approximation of it only costs colours.
    (PR 2's order is the function's registers in `f.vregs` order, then
-   every register of a pair, which covers the whole graph; PR 7 puts the
-   dominator-tree preorder first.)
+   every register of a pair, which covers the whole graph; PR 7b puts
+   a dominance order first.)
+
+   **As implemented** (PR 7b; `Regalloc.domOrder`). The order put first
+   is not a dominator-tree preorder but a reverse postorder of the
+   depth-first walk from the entry (`Mx.postGo`, the walk liveness
+   already uses), each block's parameters and then its instructions'
+   definitions in program order, after the function's parameters. What
+   the optimality argument needs of the order is only that every block
+   comes after the blocks that dominate it, and any reverse postorder
+   of a walk from the entry has that property (a dominator of a block
+   is an ancestor of it in the walk's tree), so no dominator tree is
+   computed: the walk is linear and already proved to terminate. Blocks
+   the walk does not reach and registers with no definition follow, in
+   `f.vregs` order and then the adjacency's keys, as before; `respects`
+   is unchanged, since it holds for any order. Tests
+   (`RegallocTests`, *Dominance order*): a diamond stored out of order
+   (`3, 1, 2, 0`) lists the parameter, then the entry's definition, then
+   the arms', then the join's; and a chain stored out of order
+   (`chainShuffled`), whose interference is a path, gets two colours
+   through `Regalloc.func` where colouring in storage order gives
+   three. Measured on two corpora (BENCHMARKS.md): on the regalloc
+   corpus (`tests/regalloc-corpus.sh`, the intake and regalloc sources)
+   the colour total is unchanged (281 over 122 functions; per-function
+   counts are not compared); on the codegen baseline's corpus (pinned
+   at `8460710b`) `.text` shrinks by 0.03 %.
 4. **Renaming**: the output is `f.rename σ`, every virtual register `v`
    replaced by `⟨σ v⟩` everywhere (operands, parameters, edges, call
    arguments and results). `rename` is a structural map that changes
@@ -1016,12 +1158,15 @@ greedy colouring is merely a heuristic; correctness does not change.
 * **A1. Liveness is sound**: the solver's result is a post-fixpoint
   (section 7).
 * **A2. The colouring is proper**: for every interfering pair `v ≠ w`,
-  `σ v ≠ σ w` *(to prove, PR 2)*. Greedy colouring keeps the invariant
+  `σ v ≠ σ w` *(proved, PR 2: `Regalloc.colour_sep`)*. Greedy colouring keeps the invariant
   "the coloured registers are properly coloured", since each new register
   avoids its coloured neighbours, and the interference relation is
   symmetric; the bias only chooses among the colours that keep it.
 * **A3. Renaming by a proper colouring refines** `Alloc.correct`
-  *(to prove, PR 2)*: for every `FL` and `f₀`,
+  *(proved, PR 2: in general `Proof.Alloc.correct_gen`, for any renaming
+  that respects liveness, `Regalloc.Respects`; for the allocator,
+  `Proof.Alloc.correct`, over `Regalloc.unit`, the implementation's name
+  for the `Alloc.unit` below)*: for every `FL` and `f₀`,
 
   ```lean
   Refines (Mx.lts (ms.map Alloc.unit) FL) (Mx.init FL f₀) (Mx.lts ms FL) (Mx.init FL f₀)
@@ -1541,8 +1686,10 @@ subexpressions recursively, and otherwise uses the baseline rule.
   temporary with a definition is not also defined at the entry.
 
 The first optional rules are those that need nothing but one expression
-tree: immediates in more operand positions, and `lea` for integer
-additions with a scaled operand. Folding a `ptrAdd` into the address of
+tree or one instruction: immediates in more operand positions, and `lea`
+for additions with a scaled operand (as implemented, PR 6c below: the
+`ptrAdd` instruction's scaled offset; an integer `+` has no scale in
+`Cfg`). Folding a `ptrAdd` into the address of
 a load or store is not among them: `ptrAdd` is an instruction
 (`IR/Instr.lean`), not an `Expr .ptr` constructor, so the load sees only
 the temporary that holds its result, and no single expression tree
@@ -1570,8 +1717,9 @@ settled details:
   (`Pat.matchTop_size`). A temporary is a leaf: no rule is tried at it,
   so its operand is always its own register with no code (a branch's
   edge arguments, temporaries, have no code whatever `opt` is).
-  `selectWith opt` is selection with the rules `opt`, and `select` is
-  `selectWith []`.
+  `selectWith opt` is selection with the rules `opt`, and `select` was
+  `selectWith []` until PR 6c, which made it `selectWith Rules.opt`
+  (below).
 * Besides `?e`, a hole `?r` tiles the subexpression and puts it in a
   register (`toReg`) at once, so that a constant child's move comes
   right after the child's code, as the tiles before the rules had it.
@@ -1586,7 +1734,8 @@ settled details:
   in order (`Pat.Binds`), which every match does.
 * `Select.correct_with` is `Select.correct` for any list of sound
   optional rules (every `Rule` carries its proofs), and `correct` is its
-  instance at `[]`. The simulation's relations take `opt`.
+  instance at the pipeline's rules: `[]` until PR 6c, `Rules.opt` since
+  (below). The simulation's relations take `opt`.
 * The slot and symbol facts of the selected code (`Proof/Select/Refs.lean`)
   come from each rule's `RefsOk` through one predicate, `CodeIn`, rather
   than tile by tile; a straight-line instruction's symbols are
@@ -1636,6 +1785,67 @@ settled details:
   registers change the allocator's interference, so the code after
   allocation can differ in its spill slots (on the corpus, `memcpy.c`
   and `compound-seq-builtin.c`, with the same instructions otherwise).
+
+**As implemented** (PR 6c; `Backend/X64/Rules/Opt.lean`,
+`Proof/Select/OptSound.lean`). The pipeline's `select` is `selectWith
+Rules.opt`, and `Select.correct` is `correct_with Rules.opt`. The
+optional rules, in list order:
+
+* `ptrAddImm`, `x := p + c * scale` with a literal constant offset `c`
+  in the `ptrAdd` (`Expr.const`): one 64-bit `Mx` `add` of the immediate
+  `c * scale`, wrapping at 64 bits as the flat semantics' `ptrAdd` does
+  (the baseline: `c` into a register, `imul` by the scale, `add`: three
+  instructions and two scratch registers). Lowering gives a literal
+  offset for a member's address and for `++`/`--` on a pointer
+  (`Compile/Lower.lean`); C pointer arithmetic `p + k`, even for a
+  constant `k`, converts `k` into a temporary first (`ptrAddFresh`), so it
+  takes `ptrAddLea` (or the baseline), not this rule. The saving is in
+  `Mx`: emission today loads every ALU operand that is an immediate into a
+  register (`SCtx.ldOp`, `Backend/X64/Seq.lean`): the emitter
+  materialises the immediate in a register (`ldImm`) before the
+  register `add`, besides loading the base and storing the result to
+  their homes, so the x86 saving is the baseline's `imul` and its
+  registers' moves, not a one-instruction native tile.
+* `ptrAddLea`, `x := p + n * scale` with a scale of 1, 2, 4 or 8 (the
+  side condition `leaScale`): one `lea` with `n` as the scaled index
+  (the baseline: `imul` and `add`). It has the size of `ptrAddImm`'s
+  pattern, so a constant offset takes `ptrAddImm`, the first in the
+  list.
+* `binSwap`, `c op b` for a commutative `op` (`+`, `*`, `&`, `|`, `^`)
+  and a literal constant `c` (`Expr.const`), at every integer type
+  (`Rules.ints`): `b op c`, with `c` as the immediate (the
+  baseline: `c` into a register first). Subtraction, division,
+  remainder and the shifts keep the baseline.
+* `cmpSwap`, the integer comparison `c op b` (`Expr.cmp`, at every
+  integer type) for a literal constant `c`: `b op' c` with `op'` the
+  mirrored comparison (`cmpMirror`: `<` and `>` exchanged, so are `<=`
+  and `>=`; `==` and `!=` kept), `c` as the immediate. Pointer comparisons
+  (`ptrCmp`) and floating operations (refused before selection) match
+  neither swap rule.
+
+The swap rules tile the operands in the same order as the baseline
+(left, then right), but with the holes `?c ?r` in place of the
+baseline's `?r ?e`: the left constant becomes the immediate with no
+`Mx` move, and the right operand is put in a register. That saves a
+virtual register when the right operand's tile already gives one (a
+temporary, or a tile computing into a scratch register); when it gives
+an immediate (a literal, or a narrowing conversion of one, which
+`convCode` forwards unchanged), the right operand is moved instead of
+the left, with no net saving. Native emission still loads
+the immediate into `rcx` (`SCtx.ldOp` and `ldImm`, as for `ptrAddImm`):
+the `.text` saving comes from the virtual register and its moves to and
+from its home, not from an x86 immediate encoding. On the corpus
+(BENCHMARKS.md), `.text` shrinks by 4.0 %: 124 files smaller, none
+larger; `compileUnit` time is 3.9 % higher, not separable from the
+host's noise. The tiler tries all 90 rules (`ptrAddImm`, `ptrAddLea`, and
+`binSwap` and `cmpSwap` at each integer type) at every node the tiler
+visits: each straight-line instruction (`Select.ipick`), and each
+expression it tiles (`Select.pick`), the operands of calls and
+terminators included, except a temporary (a leaf), a constant a
+`?c` hole binds, and a symbol or slot an `?a` hole binds (`tileHoleR`
+makes it the memory operand's base directly, so a load's or store's
+direct address costs no scan). A call's or terminator's own root takes its fixed
+lowering and tries none.
 
 ## 7. Liveness: one solver, two languages
 
@@ -1849,15 +2059,20 @@ generalisation is the largest proof, so the order is:
    live at the entry (5.4) with `solve_least`; the first optional
    rules, measured. Split as 6a (the rules, the baseline and the tiler,
    code unchanged; *proved*), 6b (live-entry zeroing and `solve_least`;
-   *proved*) and 6c (optional rules); see 6.3 and 5.4, *As
-   implemented*. Per-function scratch registers moved to PR 7.
+   *proved*) and 6c (the first optional rules: a constant or scaled
+   `ptrAdd` offset, a constant left operand; *proved*); see 6.3 and 5.4,
+   *As implemented*. Per-function scratch registers moved to PR 7.
 7. **Per-function scratch registers** (S3, 5.4; moved here from PR 6
    as this PR's prerequisite: machine SSA needs them), then
    **`Ssa.construct_ssa`** and the dominance-order colouring, the
    prerequisites of milestone 8's SSA passes. Split as 7a (per-function
-   scratch numbering only; 6.3, *As implemented*) and 7b
-   (`Ssa.construct_ssa` and the dominance-order colouring), which
-   follows 7a. The colouring changes
+   scratch numbering only; 6.3, *As implemented*; #259), 7b (the
+   dominance-order colouring alone; 5.2, *As implemented*; #272) and 7c
+   (`Ssa.construct_ssa`, *proved*; 3.5, *As implemented*: one definition
+   per version from the certificate's numbering, and dominance by
+   induction on paths from the proved consistency and liveness), in that
+   order.
+   The colouring changes
    only the visiting order. Optimality is guaranteed for the full
    interference graph, but the allocator colours the copy-aware graph
    with a bias (5.3), so its colour count stays a measured quality

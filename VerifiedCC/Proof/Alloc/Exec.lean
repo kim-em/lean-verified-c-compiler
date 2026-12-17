@@ -228,6 +228,7 @@ theorem argsFit_rename : ∀ (ps : List (Bits × VReg)) (vs : List C.AbiVal),
     rw [argsFit_rename ps vs]
   | _ :: _, .sse _ _ :: _ => rfl
   | _ :: _, .agg _ :: _ => rfl
+  | _ :: _, .unread _ _ :: _ => rfl
 
 theorem argsIn_rename {ρ' : Regs} : ∀ (ps : List (Bits × VReg)) (vs : List C.AbiVal),
     ArgsIn (ps.map fun p => (p.1, σ p.2)) vs ρ' ↔ ArgsIn ps vs (fun v => ρ' (σ v))
@@ -239,6 +240,7 @@ theorem argsIn_rename {ρ' : Regs} : ∀ (ps : List (Bits × VReg)) (vs : List C
     rw [argsIn_rename ps vs]
   | _ :: _, .sse _ _ :: _ => Iff.rfl
   | _ :: _, .agg _ :: _ => Iff.rfl
+  | _ :: _, .unread _ _ :: _ => Iff.rfl
 
 theorem argsIn_congr {ρ₁ ρ₂ : Regs} : ∀ (ps : List (Bits × VReg)) (vs : List C.AbiVal),
     (∀ p ∈ ps, ρ₁ p.2 = ρ₂ p.2) → ArgsIn ps vs ρ₁ → ArgsIn ps vs ρ₂

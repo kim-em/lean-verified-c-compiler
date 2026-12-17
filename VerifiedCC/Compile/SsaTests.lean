@@ -52,6 +52,12 @@ Independent of the proofs (`Proof/Ssa`). Direct `Cfg` tests
 * `mixed`: at a join where an integer and a floating temporary are
   both live, only the integer gets a parameter; the floating one keeps
   its identity, and `ShapeExtra` still holds;
+* `floatTwice`: a floating temporary defined twice stays so, and the
+  output fails the checker (the premise `FloatSsa` of
+  `Proof.Ssa.construct_ssa`); `intTwice`, the same with an integer,
+  passes it after construction; `floatArm`, a floating temporary
+  defined once in one arm and used after the join, keeps its one
+  definition and fails the checker on dominance;
 * C programs: `?:` gets a parameter for its result (`cond`), and so does
   the counter of the loop that zeroes `int a[100] = {1};` (`agg`); a
   pointer-valued `?:`, one arm a null pointer constant or not, gets a
@@ -356,7 +362,7 @@ def mixed : Func :=
        (1, blk [] [.op (.set x (c 2))] (go 3)),
        (2, blk [] [] (go 3)),
        (3, blk [] [.op (.store (.slot 0) (.temp fx) 8)] (.ret (some ⟨.cint, tx⟩)))]
-    with slots := [{ id := 0, size := 8, align := 8 }] }
+    with slots := [{ id := 0, size := 8, align := 8, volatile := [] }] }
 
 def unitOf (f : Func) : Cfg.Unit := { target := "x86_64", globals := [], decls := [], funcs := [f] }
 
@@ -384,6 +390,57 @@ def loadIdx (f : Func) (l : IR.Label) : List Nat :=
 /- The load still defines `fx` itself, the temporary the store reads. -/
 #guard loadIdx (ssaOf mixed) 0 == [fx.idx]
 #guard Backend.X64.Select.ShapeExtra.check (unitOf (ssaOf mixed))
+
+/-- `fx` loaded in both blocks of a chain: a floating temporary with two
+definitions. Construction keeps both (floats are not renamed), so the
+output is not in SSA form; `Proof.Ssa.construct_ssa` excludes this input
+by its premise `FloatSsa`, and the integer version of the same chain is
+in SSA form after construction. -/
+def floatTwice : Func :=
+  { fn 0
+      [(0, blk [] [.op (.load fx (.slot 0) 8)] (go 1)),
+       (1, blk [] [.op (.load fx (.slot 0) 8), .op (.store (.slot 0) (.temp fx) 8)] (.ret (some ⟨.cint, c 0⟩)))]
+    with slots := [{ id := 0, size := 8, align := 8, volatile := [] }] }
+
+def intTwice : Func :=
+  { fn 0
+      [(0, blk [] [.op (.load x (.slot 0) 4)] (go 1)),
+       (1, blk [] [.op (.load x (.slot 0) 4), .op (.store (.slot 0) (.temp x) 4)] (.ret (some ⟨.cint, tx⟩)))]
+    with slots := [{ id := 0, size := 8, align := 8, volatile := [] }] }
+
+#guard Cfg.checkFunc floatTwice && !Ssa.check (ssaOf floatTwice)
+
+/-- The instructions of `u` that define register `r`. -/
+def mxDefs (u : Backend.X64.Mx.Unit) (r : Backend.X64.Mx.VReg) : Nat :=
+  (u.funcs.flatMap fun f => f.blocks.flatMap (·.2.body)).countP (·.defs.contains r)
+
+/- Past selection too (SSA.md S3): the constructed `floatTwice` is well formed
+(`Cfg.checkFunc`) and passes the pipeline's checks after construction (`checkLinearised`), and selection
+gives `fx`'s one virtual register two definitions, so the allocator sees
+it outside machine SSA. -/
+#guard Cfg.checkFunc (ssaOf floatTwice) && (Compile.checkLinearised (unitOf (ssaOf floatTwice))).toBool
+#guard mxDefs (Backend.X64.select (unitOf (ssaOf floatTwice))) (Backend.X64.Select.tempReg fx) == 2
+
+/-- `fx` loaded in one arm of a diamond and stored after the join: one
+definition, not dominating the use. Construction gives the join no
+parameter for it, so the output keeps the one definition and still fails
+`Ssa.check`, on dominance (`mixed`, whose load precedes the diamond,
+passes it). -/
+def floatArm : Func :=
+  { fn 0
+      [(0, blk [] [] (.branch (.temp y) ⟨1, []⟩ ⟨2, []⟩)),
+       (1, blk [] [.op (.load fx (.slot 0) 8)] (go 3)),
+       (2, blk [] [] (go 3)),
+       (3, blk [] [.op (.store (.slot 0) (.temp fx) 8)] (.ret (some ⟨.cint, c 0⟩)))]
+    with slots := [{ id := 0, size := 8, align := 8, volatile := [] }] }
+
+/-- The definition sites of `t` in `f`. -/
+def siteCount (f : Func) (t : ATemp) : Nat := ((Ssa.defSites f).filter (·.1 == t)).length
+
+#guard Cfg.checkFunc floatArm && Cfg.checkFunc (ssaOf floatArm)
+#guard siteCount (ssaOf floatArm) ⟨.flt .f64, fx⟩ == 1 && !Ssa.check (ssaOf floatArm)
+#guard Ssa.check (ssaOf mixed)
+#guard Cfg.checkFunc intTwice && !Ssa.check intTwice && Ssa.check (ssaOf intTwice)
 
 /-! ### C programs -/
 

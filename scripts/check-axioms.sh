@@ -93,7 +93,7 @@ check_lists() {
   # With `probe_lib` (the self-test), the modules are probes compiled
   # there, outside the checkout, and not lake targets.
   if [ -z "${probe_lib-}" ]; then
-    LAKE_ARTIFACT_CACHE=false lake build "${mods[@]}" >/dev/null 2>&1 || { echo "check-axioms: the main theorems' modules do not build" >&2; return 2; }
+    LAKE_RESTORE_ARTIFACTS=true lake build "${mods[@]}" >/dev/null 2>&1 || { echo "check-axioms: the main theorems' modules do not build" >&2; return 2; }
   fi
   local modules; modules=$(IFS=,; echo "${mods[*]}")
   lean_run scripts/CheckAxioms.lean "$modules" "${names[@]}" || rc=1
@@ -144,6 +144,10 @@ cat > "$scratch/src/AxiomProbe.lean" <<'LEAN'
 theorem probeGood (p : Prop) : p ∨ ¬p := Classical.em p
 axiom probeAx : 1 = 2
 theorem probeBad : 1 = 2 := probeAx
+-- From v4.38.0-rc1 `native_decide` needs `trustEvalAsAxioms`; its proof
+-- rests on a generated, non-standard axiom
+-- (probeNative._native.native_decide.ax_1_1).
+set_option trustEvalAsAxioms true in
 theorem probeNative : 2 + 2 = 4 := by native_decide
 def probeStmt : Prop := 1 = 1
 theorem probeExact : probeStmt := rfl

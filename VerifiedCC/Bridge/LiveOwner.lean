@@ -61,7 +61,7 @@ theorem update {m : Mem} {b : BlockId} {blk blk' : C.Block} (hb : m.blocks b = s
     · subst e; rw [hb] at h; cases h; exact ⟨blk', by simp [Mem.update], ho⟩
     · exact ⟨blk'', by simp [Mem.update, e, h], rfl⟩⟩
 
-theorem alloc (m : Mem) (n al : Nat) (k : BlockKind) (o : Owner) : OwnK m (m.alloc n al k o).1 :=
+theorem alloc (m : Mem) (n al : Nat) (v : List (Nat × Nat)) (k : BlockKind) (o : Owner) : OwnK m (m.alloc n al v k o).1 :=
   ⟨by simp [Mem.alloc, Mem.update], fun b blk hlt h =>
     ⟨blk, by simp [Mem.alloc, Mem.update, Nat.ne_of_lt hlt, h], rfl⟩⟩
 
@@ -117,6 +117,7 @@ theorem decode {m : Mem} {c : Chunk} {bs : List AByte} {m' : Mem} {v : Val} (h :
   | int he _ => exact ofGrow (exposeFrags_grow he)
   | bool he _ _ => exact ofGrow (exposeFrags_grow he)
   | flt he _ => exact ofGrow (exposeFrags_grow he)
+  | cplx he _ => exact ofGrow (exposeFrags_grow he)
   | indet _ _ he _ => exact ofGrow (exposeFrags_grow he)
   | ptrIndet _ hr _ => exact ofGrow (revealFrags_grow hr)
   | fnWhole => exact refl _
@@ -171,7 +172,7 @@ theorem envOps {A : Nat → Prop} {m : Mem} {ops : List EnvOp} {m' : Mem} (h : M
   | write hs _ _ ih => exact (update hs.1 (by rfl)).trans ih
   | alloc _ _ hb _ _ ih =>
     refine OwnK.trans ?_ ih
-    exact (alloc _ _ _ _ _).trans (update hb (by rfl))
+    exact (alloc _ _ _ _ _ _).trans (update hb (by rfl))
   | free hb _ _ _ _ ih => exact (free hb).trans ih
   | output _ ih => exact ih
   | input _ ih => exact ih
@@ -232,8 +233,8 @@ theorem Good.append {m : Mem} {L₁ L₂ : List BlockId} (h₁ : Good m L₁) (h
 theorem Good.sub {m : Mem} {L L' : List BlockId} (hs : ∀ x ∈ L', x ∈ L) (h : Good m L) : Good m L' :=
   fun b hb => h b (hs b hb)
 
-theorem good_alloc (m : Mem) (n al : Nat) (k : BlockKind := .object true) :
-    Good (m.alloc n al k).1 [(m.alloc n al k).2] := by
+theorem good_alloc (m : Mem) (n al : Nat) (v : List (Nat × Nat)) (k : BlockKind := .object true) :
+    Good (m.alloc n al v k).1 [(m.alloc n al v k).2] := by
   intro b hb
   simp only [List.mem_singleton] at hb
   subst hb
@@ -247,8 +248,8 @@ theorem allocSlots {f : Func} {σ : SlotId → Option BlockId} {m : Mem} {ss : L
   | nil => exact ⟨OwnK.refl _, good_nil _⟩
   | @cons σ m s ss d σ' m' bs _ _ _ ih =>
     obtain ⟨hk, hg⟩ := ih
-    refine ⟨(OwnK.alloc _ _ _ _ _).trans hk, ?_⟩
-    exact Good.append (L₁ := [_]) ((good_alloc m d.size d.align (.object d.writable)).mono hk) hg
+    refine ⟨(OwnK.alloc _ _ _ _ _ _).trans hk, ?_⟩
+    exact Good.append (L₁ := [_]) ((good_alloc m d.size d.align d.volatile (.object d.writable)).mono hk) hg
 
 theorem bindParams {f : Func} {σ : SlotId → Option BlockId} {m : Mem} {ps : List (SlotId × Sty)} {vs : List Val}
     {σ' : SlotId → Option BlockId} {m' : Mem} {bs : List BlockId} (h : Cfg.BindParams f σ m ps vs σ' m' bs) :
@@ -258,8 +259,8 @@ theorem bindParams {f : Func} {σ : SlotId → Option BlockId} {m : Mem} {ps : L
   | @cons σ m s t ps v vs d m₂ σ' m' bs _ _ hS _ ih =>
     obtain ⟨hk, hg⟩ := ih
     have hk' := (OwnK.initialise hS).trans hk
-    refine ⟨(OwnK.alloc _ _ _ _ _).trans hk', ?_⟩
-    exact Good.append (L₁ := [_]) ((good_alloc m d.size d.align (.object d.writable)).mono hk') hg
+    refine ⟨(OwnK.alloc _ _ _ _ _ _).trans hk', ?_⟩
+    exact Good.append (L₁ := [_]) ((good_alloc m d.size d.align d.volatile (.object d.writable)).mono hk') hg
 
 theorem stkLive_cons (fr : Cfg.Frame) (stk : List Cfg.Frame) :
     stkLive (fr :: stk) = (frameAct fr).live ++ stkLive stk := by

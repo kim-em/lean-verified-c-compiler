@@ -80,6 +80,7 @@ theorem step_unary_stuck {op : UnaryArith} {ak : ArithKind} {e : Ast.Expr} {ty :
     rw [kindR_arith hka] at hk'; cases hk'
     cases op <;> exact h ⟨_, _, .set (v := .int r) (by simp only [Expr.eval, hx.1, IR.asInt]; exact congrArg (Option.map _) hz)⟩
   | fneg hf => cases hka <;> simp [C.arithFltOf] at hf
+  | cneg hf => cases hka <;> simp [C.cplxArithOf] at hf
 
 /-- **An integer comparison with no lowered step**: the operands are not
 both integers, and C's redex has no rule either. -/
@@ -91,6 +92,7 @@ theorem step_cmpInt_stuck {fe : Bool} {op : CmpOp} {ck : CmpKind} {x y : Ast.Exp
   refine Wrongs.op2 ha hb fun xv fx yv fy hx hy => Wrongs.of_nored (inSlice2 rfl rfl hn) ?_
   rintro ⟨r', m'', hr⟩
   cases hr with
+  | vmStride hk => simp_all [C.vmStride]
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | @cmpInt _ _ _ _ _ _ xi yi =>
     exact h ⟨_, _, .set (v := .int (if C.cmpNum op xi yi then 1 else 0))
@@ -98,6 +100,7 @@ theorem step_cmpInt_stuck {fe : Bool} {op : CmpOp} {ck : CmpKind} {x y : Ast.Exp
   | ptrEq => simp [C.cmpIsInt] at hck
   | ptrRel => simp [C.cmpIsInt] at hck
   | cmpFlt hf => cases ck <;> simp [C.cmpIsInt] at hck <;> simp [C.cmpFltOf] at hf
+  | cmpCplx _ hf => cases ck <;> simp [C.cmpIsInt] at hck <;> simp [C.cmpCplxOf] at hf
   | cmpNullptr => simp [C.cmpIsInt] at hck
 
 /-- **A pointer comparison with no lowered step**: C's `Red.ptrEq` or
@@ -110,6 +113,7 @@ theorem step_cmpPtr_stuck {fe : Bool} {op : CmpOp} {x y : Ast.Expr} {ty : QualTy
   refine Wrongs.op2 ha hb fun xv fx yv fy hx hy => Wrongs.of_nored (inSlice2 rfl rfl hn) ?_
   rintro ⟨r', m'', hr⟩
   cases hr with
+  | vmStride hk => simp_all [C.vmStride]
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | cmpInt hck => simp [C.cmpIsInt] at hck
   | ptrEq hop _ he =>
@@ -121,6 +125,7 @@ theorem step_cmpPtr_stuck {fe : Bool} {op : CmpOp} {x y : Ast.Expr} {ty : QualTy
       rcases hop with rfl | rfl | rfl | rfl <;> simp [cmpOf]
     exact h ⟨_, _, .ptrRel hop' hx.1 hy.1 he⟩
   | cmpFlt hf => simp [C.cmpFltOf] at hf
+  | cmpCplx _ hf => simp [C.cmpCplxOf] at hf
   | cmpNullptr _ _ _ _ _ h0 =>
     rcases h0 with rfl | rfl
     · exact hx.2 0 rfl

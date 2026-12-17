@@ -555,6 +555,21 @@ dependencies (through `checkAt`), but `checkAt false` never takes them;
 floats PR 3b-2 states its lowering proofs over `InSliceAt true` and
 `TypedAt true`.
 
+**Definitions the ABI relation covers** (decision 50, PR C1; a trusted
+narrowing of `InSlice`). `Slice.checkAt` rejects every function
+definition that `C.DefCovered` (with `Target.x86_64_linux` and the
+unit's composite and enum tables) does not cover, with the id
+`slice.abi` (`Slice.checkCovered`). The predicate is `DefCovered`
+itself, not an approximation of it, so the two cannot drift apart. The
+environment may call any shared definition, and the C semantics makes a
+call in to an uncovered one the environment's violation
+(`callInUncovered`), so the compiled code's behaviour there would be
+unconstrained. Most of what `DefCovered` excludes the slice already
+rejects; what it adds in practice is a `va_list` parameter. The
+correctness proofs read `DefCovered` from `InSlice`. Mutants
+`c1-slice-abi` and `c1-slice-abi-unchecked`, killed by
+`IntakeTests.valist_param_rejected` and `valist_param_check`.
+
 **Totality against the frontend's `WellTyped`** (PLAN.md, *Totality*;
 PR 21's fourth review). `TotalWTStatement compile := TotalStatement compile (fun p =>
 WellTyped x86_64_linux p ∧ InSlice p ∧ Bounds p ∧ Names p)` states it
@@ -641,24 +656,29 @@ constraints in `Typed` itself, so the API boundary enforces them.)
 - **Independent kernels.** `scripts/kernel-check.sh` (nightly) exports
   the full declaration closure of the main theorems (definitions,
   inductives, axioms and the statements themselves) with the toolchain's
-  `leanexport`, and checks the export with nanoda (an independent kernel
-  in Rust), lean4lean (an independent kernel in Lean) and Lean's own kernel
-  replaying it into a fresh environment. So a proof is trusted if *any one*
+  `leanexport`, and checks the export with con-leche (an independent
+  checker in Lean), con-ron (con-leche's checker ported to Rust) and Lean's
+  own kernel replaying it into a fresh environment. (Through `v4.37.0` it
+  used nanoda and lean4lean, which `v4.38.0-rc1` no longer bundles; PLAN.md,
+  *Proofs*.) So a proof is trusted if *any one*
   of these kernels is sound and the exporter is faithful; a bug in the
   elaborator-side kernel alone cannot admit a false theorem. The exporter
-  itself is trusted (a faithful export is what is checked); nanoda reads
-  the statements back from the export and the script checks they are
-  present. The pinned versions are in `docs/TOOLCHAIN.md`, *Proof
+  itself is trusted (a faithful export is what is checked); the script
+  reads the export and checks that each main theorem is a theorem of it. The pinned versions are in `docs/TOOLCHAIN.md`, *Proof
   checkers*; design in `docs/design/HYGIENE.md`.
 - **Axioms.** Only the standard three: `propext`, `Classical.choice`
   and `Quot.sound`. `#print axioms VerifiedCC.Spike.EndToEnd.spike_correct`
   lists exactly these. `scripts/audit.sh` checks every tracked module:
   no `sorry`, no declared axiom, transitive axioms only the standard
-  three, so no `Lean.ofReduceBool` from `native_decide`, and no native
+  three, so no axiom from `native_decide` (one generated per use, which
+  from `v4.38.0-rc1` also needs the option `trustEvalAsAxioms`), and no native
   implementation attributes. `scripts/check-axioms.sh` (CI) checks the
   main theorems listed in `scripts/main-theorems.txt` and
-  `scripts/main-proved.txt`, and nanoda refuses any other axiom in their
-  exported closure.
+  `scripts/main-proved.txt`, and `scripts/kernel-check.sh` refuses any
+  other axiom in their exported closure (its own scan of the export
+  enforces the three-axiom allowlist; con-leche and con-ron also decline
+  non-standard axioms, with exceptions such as an unused `sorryAx`
+  declaration).
 - **Which list each check reads.** `scripts/main-theorems.txt` (the
   spike's theorems) is read by `check-axioms.sh`, `kernel-check.sh` and
   `statement-deps.sh`. `scripts/main-proved.txt` (the proved milestone-3
@@ -896,6 +916,42 @@ its boundary assumes of the other code in the process:
   libraries: `main` returns into `libc.so.6`'s `__libc_start_call_main`
   (lane D). The single `envRet` of the milestone-2 lifting
   is not used.
+- **The shape of a call in or a return (decision 50).** A call in whose
+  argument count or shapes (`AbiShape`: an integer width, an SSE width,
+  an aggregate size) differ from the definition's parameters, and a
+  return from the environment (`extRet`) whose shape differs from the
+  pending call's result type,
+  cannot happen (`CallInShape`, `RetShape`, `tyShape`): the register
+  file always holds some value of the right shape, so such an event is
+  not an environment violation, it is no event at all. A call in where
+  no function may be called (`CallInTarget` fails: the middle of a
+  function, or a static function's address the environment never saw)
+  is the environment's violation with any arguments, as before decision
+  50. This is the case "call-in at a non-exported entry; removed by C2
+  via AbiMatch": the trusted `Open.entriesOf` still offers static
+  functions as entries, and until `AbiMatch` relates machine call ins
+  to C events, this excused violation is how such a call in is matched.
+  C2 must turn it back into a real guarantee (follow-up on #248).
+  Mutants `c1-callinshape-no-target` and `c1-callinshape-any`. A call in to a
+  definition outside the covered domain (`DefCovered` false, e.g. a
+  `long double`, aggregate or enum parameter) at an address
+  `CallInTarget` accepts is the event `callInUncovered`, which carries no
+  arguments and is an environment violation unless a read in its
+  operations disagrees with memory before any violation (then, as for
+  every response, it is impossible; a mismatch after an earlier violation,
+  such as a zero-length allocation, is excused with the rest). A definition `CallInTarget` refuses (a variadic one, or a
+  static one the environment never saw) is a no-target `callIn`
+  violation instead. `AbiVal.unread` is a covered callback's stack argument whose
+  slot is not readable (unmapped, or outside the window the callee may
+  read), with the slot's shape; register slots are always readable. No
+  C step makes one and `OfAbi` reads none, so a call in that passes one
+  is the environment's violation, whether or not the callee uses the
+  parameter; a return or an `asm` block's end carrying one is impossible,
+  and `AccsMatch.vol` matches no volatile event of an `unread` value
+  (mutant `c1-accs-unread`).
+  `Event.forbidden` is never produced by a C step. Both are C-side
+  vocabulary for the trusted `AbiMatch` relation (PR C2), so they are
+  trusted text.
 - **Memory.** Unlisted, the environment changes only the free stack and
   bytes private to it (`Private`: outside the code, the guard, the stack,
   our units' pieces, the extent of every object symbol our units declare,
@@ -1068,6 +1124,33 @@ its boundary assumes of the other code in the process:
   table is carried by the model link only; the linked-image check does
   not check it (the compiler lists no access until volatile part (c)).
   Automatic volatile objects have no range (*Known gaps* there).
+- **Distinct foreign definitions** (`C.LinkEnv`,
+  `VerifiedCCSpec/C/LinkAttrs.lean`, and the semantics without
+  attributes, which gives each symbol the environment defines its own
+  block): the environment's definitions of distinct external symbols the
+  units refer to are distinct objects and functions. A foreign component
+  that defines two of them at one address (an alias in a foreign unit,
+  glibc's `environ` and `__environ`, or a foreign strong alias of `v`
+  overriding a weak `w` of the units) makes `&w == &v` true in the
+  executable and false in the semantics. For objects of a nonzero
+  declared size the linked-image check enforces it among the objects of
+  its interface: `Open.declsFit` (`LinkLoaded.declsFit`) puts the objects
+  of `Iface.objs` at disjoint addresses. That interface is built from the
+  units (`Open.objsOf` leaves out every symbol a unit defines), so it
+  does not see the case above, a foreign definition overriding a weak
+  `w` that a unit defines: a check of an image of units with attributes
+  must build the interface from the resolved units
+  (`Linked.Resolves`), where `w` is the environment's, before it can
+  rely on this. No such check exists yet. The compiler's intake refuses
+  an attributed definition (it skips only declarations its unit does not
+  refer to, docs/C-SEMANTICS.md), so a unit-defined weak `w` never
+  reaches the compiler, and no compiled program reaches this. For
+  functions it does not yet (`declsFit` asks only that a
+  declared foreign function lie in foreign `.text`), so **a program that
+  compares the addresses of two foreign functions that are one function
+  gets no guarantee about the result**; a queued trusted-target
+  follow-up adds function distinctness to `declsFit`, with a reject test
+  of the image check.
 - **Volatile objects** (milestone 4, `C.VolStep`; docs/C-SEMANTICS.md,
   *Volatile accesses*): every volatile access is an event, and a
   volatile read returns the object's bytes in the modelled memory: the
@@ -1079,7 +1162,32 @@ its boundary assumes of the other code in the process:
   handler) are not modelled, so **a program that relies on a volatile
   object changing outside the modelled steps gets no guarantee about the
   values it reads**. The initialisation of a static volatile object is
-  not in the trace (its bytes are in the startup memory).
+  not in the trace (its bytes are in the startup memory). An access
+  through a non-volatile lvalue to an object defined `volatile` is
+  undefined (C17 6.7.3p6, `C.RedUB.volObj`), so a program that makes one,
+  `*(int *)&v` say, gets no guarantee. The check covers the storage the
+  semantics tracks: the units' objects, automatic and static (those with
+  a startup block), and an object foreign code defines that a unit
+  declares and names, whose linked symbol carries the volatile bytes the
+  unit's declarations give it (`InitBlock.objEnv`). The environment's own static
+  storage (`EnvStatic`: the private statics of foreign code, and an
+  object a unit declares but reaches only through a pointer foreign code
+  passes, so that it has no symbol in the link) has no volatile bytes,
+  though such an object may be defined `volatile`: an access to one
+  through a non-volatile lvalue is not undefined here, as 6.7.3p6 makes
+  it (docs/C-SEMANTICS.md, *Volatile accesses*). The environment's
+  allocations (`EnvOp.alloc`) have no volatile bytes for another reason,
+  which loses nothing for a genuine allocation: allocated storage has no
+  declared type (6.5p6), so it holds no object defined `volatile`. An
+  `EnvOp.alloc` that announces an existing foreign static
+  (docs/C-SEMANTICS.md, *Foreign static storage exposed through a call*) gets no volatile
+  bytes either, so an access to one defined `volatile` through a
+  non-volatile lvalue is not undefined here, as for `EnvStatic`. A lvalue that names its object
+  (`u.i`, `(&u)->i`) is judged by the member it designates, so `u.i = 1`
+  is defined beside a volatile `u.v`; one through any other pointer is
+  judged by the bytes it touches, so `int *p = &u.i; *p = 1;` is
+  undefined here, though C17 defines it (`C.VolTouch`;
+  docs/C-SEMANTICS.md, *Volatile accesses*).
 - **The floating-point environment** (the floats slice, the ABI;
   docs/design/FLOATS.md, section 3, ledger decision 16; docs/PROFILE.md,
   *MXCSR* and *Floating point at external calls*). Kraken has no MXCSR

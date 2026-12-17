@@ -154,6 +154,8 @@ theorem toBool_wrongs {cf fe : Bool} {e ty} {w : C.Val} {fp} (hn : C.NodeInSlice
     | intToFlt hk => rcases hk with h | h | h <;> cases h
     | fltToInt hk => rcases hk with h | h <;> cases h
     | fltToFlt hk => rcases hk with h | h | h | h <;> cases h
+    | intToCplx hk | fltToCplx hk | cplxToCplx hk | wideToCplx hk => rcases hk with h | h | h <;> cases h
+    | cplxToFlt hk | cplxToInt hk | cplxToWide hk => rcases hk with h | h <;> cases h
     | wideToFlt hk => rcases hk with h | h | h <;> cases h
     | fltToWide hk => rcases hk with h | h <;> cases h
   | convEnumFlt hk => rcases hk with h | h | h <;> cases h
@@ -265,7 +267,9 @@ theorem head_logRight {fl : Bool} {nd ty fp kb n n₂ vb n₃ sb} (hg : GR L a (
         have hv1 : e.eval G ρ = some v := hv.1
         rcases v with _ | z | _ <;> try rfl
         all_goals try exact (hv.2.2.2.1 _ rfl).elim
-        all_goals try exact (hv.2.2.2.2 _ rfl).elim
+        all_goals try exact (hv.2.2.2.2.1 _ rfl).elim
+        all_goals try exact (hv.2.2.2.2.2.1 _ _ rfl).elim
+        all_goals try exact (hv.2.2.2.2.2.2 _ _ rfl).elim
         · exact (h ⟨_, _, .set (by simp [Expr.eval, hv1, eval_constOf_zero, IR.asInt]; rfl)⟩).elim
         · exact (hv.2.notPtr _ rfl).elim
       · exact hw.ctx (IsCtx.seqd _ _ _)
@@ -321,14 +325,14 @@ theorem head_ptrAddLast {fl : Bool} {p i sz sub ty q f₁ j f₂ n n₀ vp o x n
           cases ptrAdd_det hpa hpa'
           exact CUm.red (.ptrAdd hnc hpa') ⟨eval_temp_set, fun z h => by cases h⟩
         | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
-        | _ => simp_all
+        | _ => simp_all [C.vmStride]
       · exact CUm.wrong (inSlice2 rfl rfl trivial) hr
   · refine Wrongs.of_nored (inSlice2 rfl rfl trivial) ?_
     rintro ⟨r', m'', hr⟩
     cases hr with
     | ptrAdd _ hpa => exact h ⟨_, _, .ptrAdd hv ho (fun _ h => by cases h) hpa⟩
     | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
-    | _ => simp_all
+    | _ => simp_all [C.vmStride]
 
 /-! ### A head matches its own code -/
 
