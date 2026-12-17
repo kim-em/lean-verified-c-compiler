@@ -522,7 +522,10 @@ to keep.
 2. **TRUSTED: the edition** (decision 70(b)). It adds:
    * `C.Std` and `Profile.std`;
    * the driver's `-std=c11`, `gnu11`, `c17` and `gnu17` (with their ISO
-     spellings) mapped to `.c17`; C99 and C23 modes refused (section 4);
+     spellings) mapped to `.c17`; C99 and C23 modes refused (section 4),
+     with the driver's stale error text in `Driver/Frontend.lean`
+     corrected (it says the frontend accepts only c11, c17 and c23; the
+     frontend also has c99 and gnu99);
    * the C99 citation mapping table in docs/C-SEMANTICS.md;
    * edition-indexed library contracts.
 
@@ -530,8 +533,8 @@ to keep.
    editions already. The statements are unchanged: `srcOf` takes the
    profile from `Opts.profile`.
 2a. **C99 units** (later, separately). It enables `-std=c99` and
-   `gnu99` with `Profile.std = .c99` on the frontend's C11 dialect, and
-   refuses `<threads.h>` in C99 units. Its precondition is in section 11.
+   `gnu99` with `Profile.std = .c99` on the frontend's native C99
+   dialects, and refuses `<threads.h>` in C99 units. Its precondition is in section 11.
 3. **TRUSTED: the choice record.** It adds `C.Choice` with the fields of
    section 3, the `C17.*` freedoms, `C.Allowed`, `C.Choice.gcc` and the
    proof of `gcc_allowed`. No rule reads σ yet, and the statements are
@@ -558,12 +561,12 @@ to keep.
 
 ## 11. Open for implementing PRs
 
-* The PR that enables C99 units maps them to the frontend's C11 dialect
-  with `Profile.std = .c99`. Its precondition is that the frontend
-  predefines `__STDC_VERSION__` as `199901L`, with the rest of
-  `-std=c99`'s macro set, for those units, because preprocessing must
-  match `-std`. If the frontend cannot do that yet, the change goes to
-  the frontend first.
+* The PR that enables C99 units (2a) uses the frontend's native `c99`
+  and `gnu99` dialects with `Profile.std = .c99`. It tests a syntax
+  distinction, such as `u8"x"`, which strict C99 does not have, as well
+  as the predefined macros. Its precondition is that the native
+  dialect's macro set matches `gcc -std=c99` and `-std=gnu99` (GCC 11).
+  Any mismatch is fixed in the frontend first.
 
 * The exact Lean types of `P_f` and `O_f` for each field. Examples are
   the position and the redex for `order.interleave`, a pending store's
