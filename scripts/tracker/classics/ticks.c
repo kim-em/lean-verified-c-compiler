@@ -8,6 +8,8 @@
  * The volatile demo: its only construct outside lean-cc's intake is the
  * volatile qualifier. No string literal is used and no variadic function
  * is called.
+ *
+ * It prints a checksum of the 64 bytes passed, in hexadecimal.
  */
 #include <stdio.h>
 
@@ -34,18 +36,22 @@ static unsigned char driver_get(void) {
 }
 
 int main(void) {
-  unsigned sum = 0, x = 7;
+  /* Each digit's character, without a string literal: C17 5.2.1 makes
+     only '0' to '9' consecutive. */
+  char hex[] = {'0', '1', '2', '3', '4', '5', '6', '7',
+                '8', '9', 'a', 'b', 'c', 'd', 'e', 'f'};
+  /* unsigned long has at least 32 bits (C17 5.2.4.2.1): x * 75 stays
+     below 2^23, and the checksum is reduced modulo 2^32 explicitly. */
+  unsigned long sum = 0, x = 7;
   int i;
   for (i = 0; i < BYTES; i++) {
-    x = (x * 75u + 74u) % 65537u;
-    device_put((unsigned char)x);
-    sum = sum * 33u + driver_get();
+    x = (x * 75ul + 74ul) % 65537ul;
+    /* The low eight bits, whatever CHAR_BIT is. */
+    device_put((unsigned char)(x & 0xfful));
+    sum = (sum * 33ul + driver_get()) & 0xfffffffful;
   }
-  /* The checksum in hexadecimal. */
-  for (i = 28; i >= 0; i -= 4) {
-    int d = (int)((sum >> i) & 15u);
-    putchar(d < 10 ? '0' + d : 'a' + (d - 10));
-  }
+  for (i = 28; i >= 0; i -= 4)
+    putchar(hex[(sum >> i) & 15ul]);
   putchar('\n');
   return 0;
 }

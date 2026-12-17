@@ -9,6 +9,11 @@
  * string literal is used as an expression and no variadic function is
  * called, so it does not also need the strings or varargs-calls
  * unblockers.
+ *
+ * It prints 1 to 50, every multiple of 500 and 3999, then a checksum of
+ * all 3999 numerals: their letters' character codes, so its value is the
+ * one for ASCII, the execution character set of gcc, clang and lean-cc on
+ * x86-64 Linux (C17 5.2.1 leaves the codes to the implementation).
  */
 #include <stdio.h>
 
@@ -17,7 +22,8 @@ static const char letters[] = "IVXLCDM";
 
 /* Writes the numeral of n (1 to 3999) into out, which has room for 16
    characters (the longest, MMMDCCCLXXXVIII, has 15), and returns its
-   length. */
+   length. The thousands digit is at most 3, so only letters[6] is read
+   for it. */
 static int roman(int n, char *out) {
   int len = 0, place = 6, unit = 1000;
   while (unit > 0) {
@@ -43,27 +49,29 @@ static int roman(int n, char *out) {
   return len;
 }
 
-static void print_uint(unsigned v) {
+static void print_ulong(unsigned long v) {
   if (v >= 10)
-    print_uint(v / 10);
+    print_ulong(v / 10);
   putchar('0' + (int)(v % 10));
 }
 
 int main(void) {
   char buf[16];
-  unsigned sum = 0;
-  int n, i, len;
+  /* Reduced modulo 2^32 explicitly: unsigned long may be wider. */
+  unsigned long sum = 0;
+  int n, i, len, shown;
   for (n = 1; n < 4000; n++) {
     len = roman(n, buf);
+    shown = n <= 50 || n % 500 == 0 || n == 3999;
     for (i = 0; i < len; i++) {
-      sum = sum * 31u + (unsigned char)buf[i];
-      if (n <= 50 || n % 500 == 0 || n == 3999)
+      sum = (sum * 31u + (unsigned char)buf[i]) & 0xffffffffUL;
+      if (shown)
         putchar(buf[i]);
     }
-    if (n <= 50 || n % 500 == 0 || n == 3999)
+    if (shown)
       putchar('\n');
   }
-  print_uint(sum);
+  print_ulong(sum);
   putchar('\n');
   return 0;
 }

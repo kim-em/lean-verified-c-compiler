@@ -7,6 +7,9 @@
  * The void-ptr demo: its only constructs outside lean-cc's intake are the
  * conversions to and from void * at malloc and free. No string literal
  * is used and no variadic function is called.
+ *
+ * It prints the ten smallest keys, then the count, a checksum of the
+ * sorted keys and whether they are in order (y or n).
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -14,16 +17,19 @@
 #define COUNT 20000
 
 struct node {
-  unsigned key;
+  unsigned long key;
   struct node *next;
 };
 
-/* A linear congruential generator (the constants of Numerical Recipes),
-   modulo 2^32 as unsigned arithmetic is (C17 6.2.5p9). */
+/* A linear congruential generator (the constants of Numerical Recipes)
+   with a 32-bit state: unsigned long has at least 32 bits (C17
+   5.2.4.2.1) and its arithmetic wraps modulo a power of two at least 2^32
+   (6.2.5p9), so the mask leaves the state modulo 2^32. A key is the
+   state's top 24 bits. */
 static unsigned long seed = 12345;
-static unsigned next_key(void) {
+static unsigned long next_key(void) {
   seed = (seed * 1664525ul + 1013904223ul) & 0xfffffffful;
-  return (unsigned)(seed >> 8);
+  return seed >> 8;
 }
 
 static struct node *merge(struct node *a, struct node *b) {
@@ -57,44 +63,51 @@ static struct node *sort(struct node *list) {
   return merge(sort(list), sort(back));
 }
 
-static void print_uint(unsigned v) {
+static void print_ulong(unsigned long v) {
   if (v >= 10)
-    print_uint(v / 10);
+    print_ulong(v / 10);
   putchar('0' + (int)(v % 10));
 }
 
-int main(void) {
-  struct node *list = 0, *n;
-  unsigned long sum = 0;
-  int i, sorted = 1;
-  for (i = 0; i < COUNT; i++) {
-    n = malloc(sizeof *n);
-    if (!n)
-      return 1;
-    n->key = next_key();
-    n->next = list;
-    list = n;
-  }
-  list = sort(list);
-  for (i = 0, n = list; n; n = n->next, i++) {
-    if (n->next && n->key > n->next->key)
-      sorted = 0;
-    sum = (sum * 31ul + n->key) & 0xfffffffful;
-    if (i < 10) {
-      print_uint(n->key);
-      putchar('\n');
-    }
-  }
-  print_uint((unsigned)i);
-  putchar(' ');
-  print_uint((unsigned)sum);
-  putchar(' ');
-  putchar(sorted ? 'y' : 'n');
-  putchar('\n');
+static void free_list(struct node *list) {
+  struct node *n;
   while (list) {
     n = list->next;
     free(list);
     list = n;
   }
+}
+
+int main(void) {
+  struct node *list = 0, *n;
+  unsigned long sum = 0, count = 0;
+  int i, sorted = 1;
+  for (i = 0; i < COUNT; i++) {
+    n = malloc(sizeof *n);
+    if (!n) {
+      free_list(list);
+      return 1;
+    }
+    n->key = next_key();
+    n->next = list;
+    list = n;
+  }
+  list = sort(list);
+  for (n = list; n; n = n->next, count++) {
+    if (n->next && n->key > n->next->key)
+      sorted = 0;
+    sum = (sum * 31ul + n->key) & 0xfffffffful;
+    if (count < 10) {
+      print_ulong(n->key);
+      putchar('\n');
+    }
+  }
+  print_ulong(count);
+  putchar(' ');
+  print_ulong(sum);
+  putchar(' ');
+  putchar(sorted ? 'y' : 'n');
+  putchar('\n');
+  free_list(list);
   return sorted ? 0 : 1;
 }

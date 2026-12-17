@@ -77,9 +77,9 @@ These *host runtimes* are measured on the collection host (a GitHub
 runner, or a local machine), not under the benchmark protocol: they are
 indicative only, and the page labels them so. The index shows lean-cc
 `-O1`'s against gcc `-O1` and clang `-O1`, and each program page all
-levels. The classics' inputs (`FIB_MAX`, `DISCS` in `programs.toml`)
-are sized for runs of about 0.2 s or more at gcc `-O1`; each source
-rejects a value outside its range with `_Static_assert`: the override is
+levels. The inputs of two classics, `fib.c` and `hanoi.c` (`FIB_MAX`,
+`DISCS` in `programs.toml`), are sized for runs of about 0.2 s or more
+at gcc `-O1`; each of the two rejects a value outside its range with `_Static_assert`: the override is
 macro-replaced once (as a macro argument, C17 6.10.3.1), checked as a C
 constant expression in its own type (not with `#if`, whose signed and
 unsigned integers act as `intmax_t` and `uintmax_t`, C17 6.10.1p4), and
@@ -377,21 +377,7 @@ dropped ones could be another unblocker's);
 `generate.py --check-witnesses` exits 3 when any is; the tracker workflow
 turns that into a warning annotation, never a failure, since a failing
 step would stop the page from publishing.
-The *only-blocker demos* among the classics are there so that the
-unblockers expected to land soon each have such a program: small programs
-of our own, each outside the intake for one unblocker alone, so that its
-landing turns a row green whatever order the others land in. Real software
-rarely needs one alone (nearly every program calls `printf` with a string
-literal, which is both `varargs-calls` and `strings`), so each demo avoids
-the others' constructs: `collatz.c` (`varargs-calls`) builds its `printf`
-formats as brace-initialised `char` arrays, not string literals;
-`fizzbuzz.c` (`strings`) prints its words with `fputs`, which is not
-variadic; `roman.c` (`string-init`) uses a string literal only to
-initialise an array; `listsort.c` (`void-ptr`) converts only at `malloc`
-and `free`; `mandel.c` (`floats`) and `ticks.c` (`volatile`) print with
-`putchar`. Each header says which unblocker it is for; that the observed
-set is that one alone is checked on the page, not by the tests, which do
-not run lean-cc. The rows keep their order. A reason is a diagnostic
+The rows keep their order. A reason is a diagnostic
 code with its message, with quoted identifiers masked (`function '…' is
 variadic`), so the same refusal in different functions is one row; two
 messages that mask alike but go to different unblockers (`__builtin_floor`
@@ -411,6 +397,28 @@ codes have rules of their own: `profile.atomics`, for one, goes to
 A unit the frontend refuses shows only the frontend's reasons: lean-cc's
 own intake reasons for it appear once the frontend accepts it, and the
 index says so.
+
+The *only-blocker demos* among the classics give the unblockers expected
+to land soon such a program: small programs of our own, each written to
+be refused for one unblocker alone (its header names it), so
+that its landing can turn a row green whatever order the others land in
+(whether it then compiles is to be seen, as above). A `printf` call with
+a string literal is both `varargs-calls` and `strings`, so each demo
+avoids the others' constructs: `collatz.c` (`varargs-calls`) builds its
+`printf` formats as brace-initialised `char` arrays, not string literals;
+`fizzbuzz.c` (`strings`) prints its words with `fputs`, which is not
+variadic; `roman.c` (`string-init`) uses a string literal only to
+initialise an array; `listsort.c` (`void-ptr`) converts only at `malloc`
+and `free`; `mandel.c` (`floats`) and `ticks.c` (`volatile`) print with
+`putchar`. That each is refused for its unblocker alone is read off the
+index (the *only blocker* column), by inspection: nothing checks it
+automatically. `mandel.c` also shows `aggregates` until the intake names
+the operand type of a refused comparison (a floating comparison's
+refusal names none today, so it goes to the `slice.expr` catch-all).
+`tests/tracker_test.py`, which does not run lean-cc,
+checks the demos' rows, that their sources keep to these conventions
+(a textual check of the preprocessed code, not of the intake's
+classification) and that they run to their expected outputs.
 
 ## Deployment and security
 

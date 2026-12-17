@@ -390,10 +390,14 @@ run = true
 args = ["hello", "lean-cc"]
 
 # The only-blocker demos (docs/TRACKER.md, Unblockers): small programs of
-# our own, each outside lean-cc's intake for one unblocker alone (as its
-# header says), so that the unblocker landing turns a row green whatever
-# order the others land in. `generate.py --check-witnesses` lists the
-# unblockers that still have none.
+# our own, each written to be refused by lean-cc for one unblocker alone
+# (its header names it), so that when that unblocker lands the row can
+# turn green whatever order the others land in (that it then compiles is
+# to be seen, not promised: later stages may refuse it). Whether each is
+# refused for its unblocker alone is read off the index, which names an
+# unblocker's only-blocker programs; nothing checks it automatically.
+# mandel's waits on the intake naming the operand type of a refused
+# comparison (until then it also shows aggregates).
 
 [[program]]
 name = "collatz"
@@ -437,7 +441,7 @@ run = true
 
 [[program]]
 name = "mandel"
-title = "Mandelbrot set as text (double)"
+title = "Mandelbrot set as text, 200 iterations (double)"
 kind = "classic"
 record = "repo"
 root = "scripts/tracker/classics"

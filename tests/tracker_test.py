@@ -32,15 +32,15 @@ import tomlsubset  # noqa: E402
 
 fails = 0
 
-# The only-blocker demos (docs/TRACKER.md, Unblockers): each classic and
-# the one unblocker it is outside the intake for.
+# The only-blocker demos (docs/TRACKER.md, Unblockers): each row, its source
+# and its witness, the one unblocker it is written to be refused for.
 DEMOS = {
-    "collatz.c": "varargs-calls",
-    "fizzbuzz.c": "strings",
-    "roman.c": "string-init",
-    "listsort.c": "void-ptr",
-    "mandel.c": "floats",
-    "ticks.c": "volatile",
+    "collatz": ("collatz.c", "varargs-calls"),
+    "fizzbuzz": ("fizzbuzz.c", "strings"),
+    "roman": ("roman.c", "string-init"),
+    "listsort": ("listsort.c", "void-ptr"),
+    "mandel": ("mandel.c", "floats"),
+    "ticks": ("ticks.c", "volatile"),
 }
 
 
@@ -359,49 +359,6 @@ try:
         occ_ = sum(len(re.findall(rf"\b{knob}\b(?!\s+must)", ln)) for ln in uses_)
         check(f"classics: {src_} names {knob} once, as IN_RANGE's argument, for the constant its check and use share",
               len(uses_) == 1 and occ_ == 1 and uses_[0].startswith(f"enum {{ {const} = IN_RANGE({knob}, 0, "))
-    # The only-blocker demos avoid the constructs of the other demos'
-    # unblockers, so that each is outside the intake for its own alone (the
-    # observed sets are on the page; these tests do not run lean-cc).
-    def demo_code(name):
-        with open(os.path.join(ROOT, "scripts", "tracker", "classics", name), encoding="utf-8") as f:
-            text = f.read()
-        # Comments and character constants out; string literals stay.
-        text = re.sub(r"/\*.*?\*/", " ", text, flags=re.S)
-        return re.sub(r"'(\\.|[^'\\])'", "0", text)
-    demo_rows_ = {p["srcs"][0]: p for p in progs if p.get("root") == "scripts/tracker/classics"}
-    check("classics: every only-blocker demo is a linked, run classic row",
-          all(d in demo_rows_ and demo_rows_[d]["kind"] == "classic" and demo_rows_[d].get("link")
-              and demo_rows_[d].get("run") for d in DEMOS))
-    demo_bad_ = []
-    for d, u in DEMOS.items():
-        code_ = demo_code(d)
-        lits_ = re.findall(r'"(?:\\.|[^"\\])*"', code_)
-        # Every demo includes with <...>, so any string literal is in the code.
-        if (u != "varargs-calls") and re.search(r"\b[a-z]*printf\s*\(", code_):
-            demo_bad_.append((d, "printf"))
-        # And each uses its own construct, so it still needs its unblocker.
-        uses_ = {"varargs-calls": r"\bprintf\s*\(", "strings": r'"', "string-init": r'\[\]\s*=\s*"',
-                 "void-ptr": r"\bmalloc\s*\(.*?\bfree\s*\(", "floats": r"\bdouble\b",
-                 "volatile": r"\bvolatile\b"}[u]
-        if not re.search(uses_, code_, re.S):
-            demo_bad_.append((d, "own construct"))
-        if u == "string-init" and len(lits_) != 1:
-            demo_bad_.append((d, "string literals"))
-        if u not in ("strings", "string-init") and lits_:
-            demo_bad_.append((d, "string literal"))
-        if u != "floats" and re.search(r"\b(float|double)\b|\d\.\d", code_):
-            demo_bad_.append((d, "floating"))
-        if u != "volatile" and re.search(r"\bvolatile\b", code_):
-            demo_bad_.append((d, "volatile"))
-        if u != "void-ptr" and re.search(r"\bvoid\s*\*|\b(malloc|calloc|realloc|free)\b", code_):
-            demo_bad_.append((d, "void *"))
-        if f"The {u} demo:" not in open(os.path.join(ROOT, "scripts", "tracker", "classics", d),
-                                         encoding="utf-8").read():
-            demo_bad_.append((d, "header"))
-    check("classics: each only-blocker demo uses no other demo's construct and names its unblocker",
-          not demo_bad_)
-    if demo_bad_:
-        print(f"  demos: {demo_bad_}")
     if shutil.which("gcc"):
         def compiles(src, d):
             return subprocess.run(["gcc", "-std=gnu17", "-fsyntax-only", d, os.path.join(ROOT, src)],
@@ -494,54 +451,179 @@ try:
               and not compiles("scripts/tracker/classics/hanoi.c", "-DDISCS=2.5")
               and compiles("scripts/tracker/classics/hanoi.c", "-DDISCS=(__COUNTER__ + 1)")
               and compiles("scripts/tracker/classics/fib.c", "-DFIB_MAX=(__LINE__ - __LINE__ + 46)"))
-        # The only-blocker demos (docs/TRACKER.md, Unblockers): strict C17,
-        # and they run to the outputs their headers describe.
-        check("classics: the only-blocker demos compile as strict C17 (-std=c17 -pedantic-errors)",
-              all(strict(f"scripts/tracker/classics/{d}", None) for d in DEMOS))
-        collatz_ = runs("scripts/tracker/classics/collatz.c", None) or ""
-        fizz_ = (runs("scripts/tracker/classics/fizzbuzz.c", None) or "").splitlines()
-        roman_ = (runs("scripts/tracker/classics/roman.c", None) or "").splitlines()
-        list_ = (runs("scripts/tracker/classics/listsort.c", None) or "").splitlines()
-        mandel_ = (runs("scripts/tracker/classics/mandel.c", None) or "").splitlines()
-        ticks_ = runs("scripts/tracker/classics/ticks.c", None) or ""
-        # Python references for the demos' checksums, the same computations
-        # modulo 2^32.
-        def roman_ref(n):
-            out_, place_, unit_ = "", 6, 1000
-            while unit_:
-                d_, n = n // unit_, n % unit_
-                if d_ == 9:
-                    out_ += "IVXLCDM"[place_] + "IVXLCDM"[place_ + 2]
-                elif d_ == 4:
-                    out_ += "IVXLCDM"[place_] + "IVXLCDM"[place_ + 1]
-                else:
-                    out_ += ("IVXLCDM"[place_ + 1] if d_ >= 5 else "") + "IVXLCDM"[place_] * (d_ % 5)
-                unit_, place_ = unit_ // 10, place_ - 2
-            return out_
-        rsum_ = 0
-        for n_ in range(1, 4000):
-            for c_ in roman_ref(n_):
-                rsum_ = (rsum_ * 31 + ord(c_)) % 2 ** 32
-        seed_, keys_ = 12345, []
-        for _ in range(20000):
-            seed_ = (seed_ * 1664525 + 1013904223) % 2 ** 32
-            keys_.append(seed_ >> 8)
-        keys_.sort()
-        lsum_ = 0
-        for k_ in keys_:
-            lsum_ = (lsum_ * 31 + k_) % 2 ** 32
-        x_, tsum_ = 7, 0
-        for _ in range(64):
-            x_ = (x_ * 75 + 74) % 65537
-            tsum_ = (tsum_ * 33 + x_ % 256) % 2 ** 32
-        check("classics: the only-blocker demos run (gcc -O1) to the outputs they describe",
-              collatz_.endswith("longest below 100000: 77031 (350 steps)\n")
-              and len(fizz_) == 100 and fizz_[14] == "FizzBuzz" and fizz_[2] == "Fizz" and fizz_[3] == "4"
-              and roman_[:4] == ["I", "II", "III", "IV"] and roman_[-2] == "MMMCMXCIX"
-              and roman_[-1] == str(rsum_)
-              and list_ == [str(k_) for k_ in keys_[:10]] + [f"20000 {lsum_} y"]
-              and len(mandel_) == 32 and all(len(ln) == 78 for ln in mandel_) and "@" in "".join(mandel_)
-              and ticks_ == f"{tsum_:08x}\n")
+    # --- The only-blocker demos (docs/TRACKER.md, Unblockers) -----------------
+    demo_dir_ = os.path.join(ROOT, "scripts", "tracker", "classics")
+    rows_by_name_ = {p_["name"]: p_ for p_ in progs}
+    for name_, (src_, wit_) in DEMOS.items():
+        r_ = rows_by_name_.get(name_, {})
+        check(f"demos: {name_} is a linked, run classic of {src_} alone",
+              r_ == dict(name=name_, title=r_.get("title"), kind="classic", record="repo",
+                         root="scripts/tracker/classics", srcs=[src_], link=True, run=True)
+              and isinstance(r_.get("title"), str))
+    for name_, (src_, wit_) in DEMOS.items():
+        with open(os.path.join(demo_dir_, src_), encoding="utf-8") as f:
+            head_ = f.read().split("*/", 1)[0]
+        check(f"demos: {src_}'s leading comment names its unblocker ({wit_})", f"The {wit_} demo:" in head_)
+    if shutil.which("gcc"):
+        def demo_tokens(src):
+            """SRC's code as compiled: preprocessed without its #include
+            lines (so no header's declarations), so comments and #if 0 are
+            gone; character constants become 0, string literals stay."""
+            with open(os.path.join(demo_dir_, src), encoding="utf-8") as f:
+                text = "".join(ln for ln in f if not ln.lstrip().startswith("#include"))
+            r = subprocess.run(["gcc", "-std=c17", "-E", "-P", "-x", "c", "-"], input=text,
+                               capture_output=True, text=True)
+            if r.returncode != 0:
+                return None
+            return re.sub(r"'(\\.|[^'\\])'", "0", r.stdout)
+        LIT_ = r'"(?:\\.|[^"\\])*"'
+        FLOAT_ = (r"(?<![\w.])(\d+\.\d*|\.\d+|\d+[eE][+-]?\d+|0[xX][0-9a-fA-F]*\.?[0-9a-fA-F]*[pP][+-]?\d+)"
+                  r"|\b(float|double)\b")
+        VOIDP_ = r"\bvoid\b(?=(?:\s|\bconst\b|\bvolatile\b|\brestrict\b)*\*)|\btypedef\s+void\b"
+        # What each unblocker's construct looks like in a demo, and the six
+        # demos' constructs that the others stay clear of. A limited textual
+        # convention, not the intake's classification, which the index
+        # shows.
+        uses_ = {"varargs-calls": r"\bprintf\s*\(", "strings": r"[(,]\s*" + LIT_,
+                 "string-init": r"\[\s*\]\s*=\s*" + LIT_, "void-ptr": r"^(?=(?s:.)*\bmalloc\s*\()(?=(?s:.)*\bfree\s*\()",
+                 "floats": r"\bdouble\b",
+                 "volatile": r"\bvolatile\s+unsigned\s+char\s+status\s*;(?s:.)*\bvolatile\s+unsigned\s+char\s+data\s*;"}
+        for name_, (src_, wit_) in DEMOS.items():
+            code_ = demo_tokens(src_) or ""
+            lits_ = re.findall(LIT_, code_)
+            bad_ = []
+            if not code_:
+                bad_.append("does not preprocess")
+            if not re.search(uses_[wit_], code_):
+                bad_.append("its own construct")
+            if wit_ != "varargs-calls" and re.search(r"\b\w*(printf|scanf)\b", code_):
+                bad_.append("a printf or scanf")
+            if "..." in code_:
+                bad_.append("a variadic declaration")
+            if wit_ == "strings" and re.search(r"[={]\s*" + LIT_, code_):
+                bad_.append("a string literal initialiser")
+            if wit_ == "string-init" and (len(lits_) != 1 or not re.search(r"=\s*" + LIT_, code_)):
+                bad_.append("string literals other than its one initialiser")
+            if wit_ not in ("strings", "string-init") and lits_:
+                bad_.append("a string literal")
+            if wit_ != "floats" and re.search(FLOAT_, code_):
+                bad_.append("a floating type or constant")
+            if wit_ != "volatile" and re.search(r"\bvolatile\b", code_):
+                bad_.append("volatile")
+            if wit_ != "void-ptr" and (re.search(VOIDP_, code_)
+                                       or re.search(r"\b(malloc|calloc|realloc|free)\b", code_)):
+                bad_.append("void *")
+            check(f"demos: {src_} uses its own construct and none of the others' (source convention)"
+                  + (f": {bad_}" if bad_ else ""), not bad_)
+        check("demos: the demos compile as strict C17 (-std=c17 -pedantic-errors)",
+              all(subprocess.run(["gcc", "-std=c17", "-pedantic-errors", "-fsyntax-only",
+                                  os.path.join(demo_dir_, s_)], capture_output=True).returncode == 0
+                  for s_, _ in DEMOS.values()))
+
+        # The outputs, byte for byte, from Python references.
+        def collatz_ref():
+            def steps(n):
+                k = 0
+                while n != 1:
+                    n = n // 2 if n % 2 == 0 else 3 * n + 1
+                    k += 1
+                return k
+            out, best, best_k = [], 1, 0
+            for n in range(1, 100000):
+                k = steps(n)
+                if k > best_k:
+                    best, best_k = n, k
+                    out.append(f"{n:6d} {k:4d}\n")
+            return "".join(out) + f"longest below 100000: {best} ({best_k} steps)\n"
+
+        def fizzbuzz_ref():
+            return "".join(("FizzBuzz" if i % 15 == 0 else "Fizz" if i % 3 == 0 else "Buzz" if i % 5 == 0
+                            else str(i)) + "\n" for i in range(1, 101))
+
+        def roman_ref():
+            table = [(1000, "M"), (900, "CM"), (500, "D"), (400, "CD"), (100, "C"), (90, "XC"), (50, "L"),
+                     (40, "XL"), (10, "X"), (9, "IX"), (5, "V"), (4, "IV"), (1, "I")]
+            out, total = [], 0
+            for n in range(1, 4000):
+                m, r = n, ""
+                for v, sym in table:
+                    while m >= v:
+                        r, m = r + sym, m - v
+                for c in r:
+                    total = (total * 31 + ord(c)) % 2 ** 32
+                if n <= 50 or n % 500 == 0 or n == 3999:
+                    out.append(r + "\n")
+            return "".join(out) + f"{total}\n"
+
+        def listsort_ref():
+            seed, keys = 12345, []
+            for _ in range(20000):
+                seed = (seed * 1664525 + 1013904223) % 2 ** 32
+                keys.append(seed >> 8)
+            keys.sort()
+            total = 0
+            for k in keys:
+                total = (total * 31 + k) % 2 ** 32
+            return "".join(f"{k}\n" for k in keys[:10]) + f"20000 {total} y\n"
+
+        def mandel_ref():
+            # Python's floats are binary64, each operation rounded to nearest:
+            # the dialect mandel.c's header assumes.
+            shades, rows = " .:-=+*%#@", []
+            for y in range(32):
+                ci = -1.2 + 2.4 * y / 31
+                row = ""
+                for x in range(78):
+                    cr = -2.1 + 2.7 * x / 77
+                    zr = zi = 0.0
+                    k = 0
+                    while k < 200:
+                        zr2, zi2 = zr * zr, zi * zi
+                        if zr2 + zi2 > 4.0:
+                            break
+                        zi = 2.0 * zr * zi + ci
+                        zr = zr2 - zi2 + cr
+                        k += 1
+                    row += shades[9 if k >= 200 else k * 9 // 200]
+                rows.append(row + "\n")
+            return "".join(rows)
+
+        def ticks_ref():
+            x, total = 7, 0
+            for _ in range(64):
+                x = (x * 75 + 74) % 65537
+                total = (total * 33 + x % 256) % 2 ** 32
+            return f"{total:08x}\n"
+
+        refs_ = dict(collatz=collatz_ref, fizzbuzz=fizzbuzz_ref, roman=roman_ref, listsort=listsort_ref,
+                     mandel=mandel_ref, ticks=ticks_ref)
+        compilers_ = [("gcc", lv_) for lv_ in ("-O0", "-O1", "-O2", "-O3", "-Os")]
+        if shutil.which("clang"):
+            compilers_ += [("clang", lv_) for lv_ in ("-O0", "-O1", "-O2", "-O3", "-Os")]
+
+        def demo_run(src, cc, lv):
+            """(stdout bytes, exit status, what failed) of SRC built by CC at LV."""
+            bd = tempfile.mkdtemp(prefix="vcc-tracker-demo-", dir="/var/tmp")
+            try:
+                exe = os.path.join(bd, "a.out")
+                b = subprocess.run([cc, "-std=gnu17", lv, os.path.join(demo_dir_, src), "-o", exe],
+                                   capture_output=True, text=True)
+                if b.returncode != 0:
+                    return None, None, f"{cc} {lv}: {b.stderr.strip()[:200]}"
+                r = subprocess.run([exe], capture_output=True, timeout=60)
+                return r.stdout, r.returncode, (f"{cc} {lv}: exit {r.returncode}" if r.returncode else "")
+            finally:
+                shutil.rmtree(bd, ignore_errors=True)
+        for name_, (src_, _) in DEMOS.items():
+            want_ = refs_[name_]().encode("ascii")
+            wrong_ = []
+            for cc_, lv_ in compilers_:
+                out_, st_, why_ = demo_run(src_, cc_, lv_)
+                if why_ or out_ != want_:
+                    wrong_.append(why_ or f"{cc_} {lv_}: output differs")
+            check(f"demos: {src_} prints its reference output and exits 0 under "
+                  + ("gcc and clang" if shutil.which("clang") else "gcc") + " at -O0 to -Os"
+                  + (f": {wrong_[:3]}" if wrong_ else ""), not wrong_)
 
     # --- generate.py: output and escaping ------------------------------------
     evil = '<script>alert("x")</script>&\'"'
@@ -630,16 +712,16 @@ try:
           and gen.unwitnessed(gen.analyse(wres2_, wubs_, wrules_)[1]) == [])
     # The floats demo's refusals (mandel.c): a floating type, and a
     # comparison refused in double, whose message names the operand type
-    # (the intake names it from the message PR on; until then it names
-    # none and falls to aggregates). Both are floats, so the program is
+    # (exactly as the intake writes it once the message PR lands; until
+    # then it names none and falls to aggregates). Both are floats, so the program is
     # floats' only-blocker witness, not also blocked by aggregates.
     wflt_ = dict(refused_("w-flt"), diagnostics=[
         dict(code="slice.type", message="'zr' in 'escape' has type 'double', outside the slice", repeats=1),
         dict(code="slice.expr", message="a comparison of 'double' values outside integer and pointer comparison",
              repeats=1)])
-    _, wstf_, _ = gen.analyse(dict(wres_, programs=[wflt_]), wubs_, wrules_)
+    wppf_, wstf_, _ = gen.analyse(dict(wres_, programs=[wflt_]), wubs_, wrules_)
     check("analyse: a floating type and a comparison refused in double make floats the only blocker",
-          wstf_["floats"]["only"] == {"w-flt"} and wstf_["aggregates"]["programs"] == set())
+          set(wppf_["w-flt"]) == {"floats"} and wstf_["floats"]["only"] == {"w-flt"})
     # A program whose diagnostics were capped (diagnostics_total above the
     # retained count) is not credited as anyone's only-blocker witness.
     wcap_ = dict(refused_("w-cap", "slice.vla"), diagnostics_total=2)

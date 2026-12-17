@@ -13,10 +13,9 @@
 
 #define LIMIT 100000
 
-/* The steps of the Collatz map from n to 1. Every start below LIMIT
-   stays below 2^40 on the way (the largest value reached from a start
-   below 10^5 is about 1.6 * 10^10), so an unsigned long of 64 bits does
-   not wrap; the program targets x86-64, where unsigned long has 64. */
+/* The steps of the Collatz map from n to 1. The largest value reached
+   from a start below LIMIT is 1,570,824,736 (from 77671), below 2^32 - 1,
+   the least ULONG_MAX allows (C17 5.2.4.2.1), so no step wraps. */
 static int steps(unsigned long n) {
   int k = 0;
   while (n != 1) {
