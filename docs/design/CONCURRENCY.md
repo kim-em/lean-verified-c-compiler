@@ -776,8 +776,16 @@ call into the units at `start` with argument `arg`. So:
   `thrd_join` writes through `int *res`; a `pthread_create` start
   routine returns `void *`, which `pthread_join` writes through
   `void **`, with the pointer's provenance kept, and `pthread_exit(v)`
-  takes a `void *` likewise. The termination phases are shared; only
-  the result's representation differs. A test returns a heap pointer
+  takes a `void *` likewise. The termination phases are shared; the
+  result's representation differs, and so do **the destructor-phase
+  rules**: the C17 rules below (no `tss_create` from a destructor, no
+  use of a key created after the thread began its passes) bind the
+  `tss_*` functions only. POSIX has no such restriction, and on the
+  pinned glibc a pthread destructor can call `pthread_key_create` and
+  `pthread_setspecific`, and the new key's destructor then runs in a
+  later pass before `pthread_join` returns (observed), so the contract
+  allows that for the `pthread_key_*` functions; a POSIX regression
+  checks it. A test returns a heap pointer
   from a pthread worker, joins it, and dereferences the joined result; no other `callIn` on `t`
   may come first, and `threadEnd` comes only after the destructors. A
   return from any other call-in on `t` (a callback) is an ordinary
@@ -1519,7 +1527,11 @@ The contracts use them like this:
   non-recursive and owned by the caller, and `*ts` has `tv_nsec` outside
   [0, 10⁹), the contract completes the call with `thrd_error`, with no
   `syncAcq`, no change of owner or depth, and no wait; a recursive
-  owner's call succeeds with depth + 1. A fixed-schedule regression
+  owner's call succeeds with depth + 1, **except at the recursion
+  limit**, where the pinned glibc's timed-lock path returns `EAGAIN`,
+  which `mtx_timedlock` maps to `thrd_error`, with no change of depth,
+  as for `mtx_lock` and `mtx_trylock` (below); the limit's contract test
+  covers `mtx_timedlock` too. A fixed-schedule regression
   holds the mutex on one thread and makes that call on another, and a
   second relocks an owned `mtx_timed | mtx_recursive` mutex with that
   deadline and checks the success and that two unlocks are needed
@@ -2050,7 +2062,19 @@ may write them silently, including after the user-level `free`, as
 glibc's housekeeping does (a worker that exits with chunks in its
 cache passes them back to `__libc_free` from
 `__malloc_arena_thread_freeres`, which updates their metadata with no
-allocation in between). What must not happen is such a write
+allocation in between). **Except next to a live block's helper
+word**: an unallocated byte that shares a containing word of a live
+block's partial-word helper access (the aligned word of at most 8
+bytes, or the 16-byte word, around a supported access to the block,
+as the fourth byte of the word holding `malloc(3)`'s three bytes) may
+not be written silently while the block lives. Such a write could drain
+between the helper's snapshot and its locked attempt and force a
+retry that no source write justifies (2.6). The pinned glibc keeps
+those bytes inside the live chunk's usable space and writes none of
+them while the chunk is allocated, so this is a premise of the same
+kind, recorded in `docs/TRUST.md`; a fixed-schedule test checks that
+the target has no silent write to that fourth byte while the block
+lives. What must not happen is such a write
 draining into the chunk after another thread has reused it, and that
 is checked **at the reuse**, the one place it matters. A cross-thread
 test frees a chunk on A, reuses it on B through the allocator's
