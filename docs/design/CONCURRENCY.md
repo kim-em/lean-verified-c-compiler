@@ -1537,7 +1537,12 @@ The contracts use them like this:
   `mtx_trylock` by its owner is not, and returns `thrd_busy` without
   acquiring (7.26.4.5p2–3), which a test checks. On a **recursive**
   mutex the owner's `mtx_trylock` succeeds and adds a level (depth + 1),
-  by the ownership rule above, as the pinned glibc does (observed: two
+  by the ownership rule above, **unless the depth is at its limit**:
+  at `UINT_MAX` levels the pinned glibc's recursive lock and trylock
+  return `EAGAIN` (`0x8f5eb`, `0x8f900`), which the C wrappers map to
+  `thrd_error`, with no change of owner or depth (a contract test starts
+  at the limit and checks `thrd_error` for `mtx_lock` and `mtx_trylock`);
+  otherwise it behaves as the pinned glibc does (observed: two
   `mtx_trylock` calls after `mtx_lock` on an `mtx_plain | mtx_recursive`
   mutex both return `thrd_success`); a test checks that, and that three
   unlocks are then needed before another thread's `mtx_trylock`
@@ -1827,7 +1832,15 @@ thread is started". So:
   of the linked units (and each thread-local symbol of the environment
   that a unit declares) to a block. The startup memory has the instances
   for the initial thread. `EnvOp.spawn t` allocates fresh blocks for `t`,
-  initialised from the symbol's initialiser, the units' or the
+  **sharing those of exported symbols** at once, as the initial thread's
+  are (a separately compiled component can name an exported
+  `_Thread_local` symbol and reach the new thread's instance with no
+  pointer from compiled code; the sequential `ThreadStart` helper leaves
+  new instances unshared, `VerifiedCCSpec/C/Tls.lean`, and `Mem.EnvOps`
+  reaches only shared blocks, so without this a valid foreign access
+  would be an environment violation; a mixed-link regression has a
+  foreign worker read and write an exported thread-local by name with
+  no prior hand-off), initialised from the symbol's initialiser, the units' or the
   environment's bytes, as static objects are (`InitMem`). **The
   initialisation is recorded as non-atomic writes of the new thread**,
   with origin `prog`, at the start of its clock (just after the
@@ -2339,12 +2352,23 @@ compares the word it got back with `*pe` again and, if the object's
 bytes still match, reads `*pd` again and attempts again. Another
 thread's store to a neighbouring byte, which is not part of `a`'s
 location and does not race with the call, can cause that. So a retry
-needs a **failed full-word attempt**: it is allowed only when some
-other step has written a byte of the containing word since the
-attempt's snapshot (in the source, the neighbour's write is that
-interference; with none, the pinned helper's strong `lock cmpxchg`
-succeeds or fails on the object's own bytes, and cannot loop), and
-it re-observes an entry of `a`'s history that still equals `*pe`
+needs a **failed full-word attempt**, justified in the source by
+a distinct **earlier write by another thread** to a byte of the
+containing word (outside the object, or the object itself for a store
+or exchange): each failed attempt of the call is matched to its own
+such write, made at any point before the attempt, **not necessarily
+after the snapshot**, and not matched to an earlier failed attempt of
+the call. A store executes (and makes its event, for a `volatile` one)
+when it enters its thread's buffer, but becomes visible when it
+drains, which can be after the helper's snapshot; the source fixes the
+store's place in the trace but not its drain, so it cannot require the
+write to come after the snapshot. The helper's own thread's stores do
+not count (the call drains them first). The number of failed attempts
+is thus bounded by the writes other threads have made to the word, and
+a thread whose word no other thread writes takes none (the pinned
+helper's strong `lock cmpxchg` then succeeds or fails on the object's
+own bytes, and cannot loop). A retry then
+re-observes an entry of `a`'s history that still equals `*pe`
 (coherence-at-or-after the last observation), reads `*pd`, and
 continues the call with another attempt step; like the snapshot, a
 re-observation is not a C17 read. **Each retry reads `*pe` again**,
@@ -2594,7 +2618,15 @@ gives:
   one thread's `fwrite` to the fully buffered `stdout` and a read after
   another thread's later `fgetc` on unbuffered `stdin` do not race. **`fflush(NULL)` acts on
   every stream** (7.21.5.2p3: all streams for which the behaviour is
-  defined): its contract is, for each open output or update stream
+  defined), **and returns `EOF` if any of them failed** (7.21.5.2p4):
+  the pinned `_IO_flush_all` keeps an `EOF` from a stream's write
+  (`0x85d25` to `0x85d2d`) and a nonzero result of an input sync
+  (`0x85c32` to `0x85c39`) as its result while it goes on to the later
+  streams, so the contract's result is `EOF` when any stream's flush
+  fails or any input sync returns nonzero, and 0 otherwise, with every
+  later stream still flushed; a regression has a failing stream (a
+  foreign cookie stream whose write fails) before a buffered one, and
+  checks the `EOF` result and the later stream's output. Its traversal: its contract is, for each open output or update stream
   whose last operation was not input, in an order the environment
   chooses, that stream's steps as for a one-stream call (its `syncAcq`,
   its accesses to the stream's state and to a `setvbuf` buffer, its
@@ -3439,8 +3471,14 @@ one follows from the rules above and the paragraphs cited.
 The milestone-9 slices give atomics and TLS their sequential meaning
 first (PLAN.md, milestone 9: "atomics under the sequential semantics").
 The concurrent machine reuses their rules unchanged. For that, they must
-have the shape below. These requirements go to the coordinator for the
-PRs in flight (slugs `atomics` and `tls`).
+have the shape below. **Both have since merged**: the sequential
+atomics as #165 (`e53fc60b7`) and TLS as #156 (`0f69aad87`), so 4.2
+and 4.3 were written against those branches and now refer to the
+merged definitions on `origin/main` (where a merged definition differs
+from what they describe, the requirement applies to the merged one), and their
+requirements (R1 to R13) are follow-ups on those definitions, queued
+with the coordinator and taken up by the PRs of section 9 that need
+them.
 
 ### 4.1 Atomic accesses are labelled; ordinary accesses are journalled
 
@@ -3763,10 +3801,13 @@ which is a trusted change:
   bytes holding its run of adjacent non-zero-width bit-fields (3.14).
   **C3 records it from the struct layout, not from the access.** On
   `origin/main`, `Mem.BFRead` and `Mem.BFWrite`
-  (`VerifiedCCSpec/C/BitField.lean`) touch only the bytes of the
-  field's own storage unit, so journalling those would miss a race
-  between adjacent fields in different storage units, which are one
-  memory location. C3 adds a layout function giving, for a bit-field
+  (`VerifiedCCSpec/C/BitField.lean`) touch only `bfBytes`, the bytes
+  covering the field's own bits (`bfCoverOff`, `bfCoverLen`), not its
+  whole storage unit, so journalling those would miss a race between
+  adjacent fields in different bytes of one run, which are one memory
+  location. C3 must widen only the race footprint, to the run, and must
+  not reintroduce storage-unit accesses, which could cover an adjacent
+  ordinary member that is a separate memory location. C3 adds a layout function giving, for a bit-field
   member, the byte range of its run (the maximal sequence of adjacent
   non-zero-width bit-field members, ended by a zero-width bit-field or
   a member that is not a bit-field), and the bit-field rules journal
@@ -4073,12 +4114,16 @@ Steps:
     object's location, whose bytes the neighbours do not touch. In the
     source a failed attempt changes nothing and needs no justification
     from `a`'s history (it is caused by bytes outside the location), but
-    it **needs an intervening change**: a failed attempt is allowed only
-    when some other step has written a byte of the containing word
-    since the attempt's snapshot (a neighbour, or the object itself),
-    since with no such write the pinned helper's strong `cmpxchg`
-    succeeds. So a lone thread's supported partial-word store or
-    exchange takes no failed attempt and cannot retry forever; it reads `*val` (an ordinary
+    it **needs an intervening change**, by the same rule as the
+    partial-word compare-exchange (2.6): each failed attempt is matched
+    to a distinct earlier write by another thread to a byte of the
+    containing word, made at any point before the attempt (a buffered
+    store can drain after the snapshot), so a lone thread's supported
+    partial-word store or exchange takes no failed attempt and cannot
+    retry forever. A fixed schedule for each of the three helpers has
+    another thread make a `volatile` store to a neighbouring byte before
+    the snapshot and drain it between the snapshot and the locked
+    attempt, and checks that the source allows the resulting retry; it reads `*val` (an ordinary
     access), and the successful attempt is the `astoreR` or `armwR`.
     A quiescent schedule (no other thread steps during the call)
     checks for each helper, the partial-word compare-exchange included,
@@ -4120,9 +4165,14 @@ Steps:
     `lock cmpxchg16b` paths**. Two CPUID bits are not enough: the
     pinned resolver also checks the vendor string, and clears the AVX
     bit it dispatches on unless the vendor is Intel or AMD, and AVX
-    must be enabled by the operating system. So the premise, recorded
-    in `docs/TRUST.md`, is the resolved path itself, and the hardware
-    harness checks it at startup (the bench machine takes it). **Atomicity
+    must be enabled by the operating system, **which the resolver (at
+    `0x30a0`) does not check** (it reads neither OSXSAVE nor `XCR0`), so
+    it can select the `vmovdqa` path where the AVX state is not enabled
+    and the helper would fault. So there are two premises, recorded in
+    `docs/TRUST.md`: the resolved path itself, and **OS enablement of the
+    AVX state** (CPUID.1:ECX.OSXSAVE set, and `XCR0` bits 1 and 2 set, as
+    read by `xgetbv`); the hardware harness checks both at startup (the
+    bench machine takes them). **Atomicity
     is a separate premise from dispatch**: SDM 11.1.1 guarantees aligned
     16-byte AVX loads and stores to be atomic on Intel processors that
     support AVX, and the resolver also admits AMD, for which no
@@ -5368,8 +5418,9 @@ simulation proof, not of a particular pass:
   thread's inline relaxed store and inline load: allowed. With a
   16-byte helper load there: allowed, on the AVX and `CMPXCHG16B`
   processor the theorem assumes (5.2). The hardware run first checks
-  that the processor enumerates both, and that the helper took the
-  `vmovdqa` path.
+  that the processor enumerates both, that the OS has enabled the AVX
+  state (OSXSAVE and `XCR0` bits 1 and 2, by `xgetbv`), and that the
+  helper took the `vmovdqa` path.
 - **Granularity and boundaries**: two threads writing different bytes
   of one `int` through `unsigned char *`, and different elements of an
   `unsigned char` array, both race-free (1.2.11), and both writes
@@ -5437,7 +5488,7 @@ base. Arrows show what each depends on.
 |---|---|---|---|
 | **C0** | this note | review | — |
 | **C1** | `docs/PROFILE.md`: the x86 atomics mapping with the store-side barrier; cross-thread TLS and automatic access; `consume` as `acquire` | docs | C0 |
-| (in flight) | sequential atomics (slug `atomics`: `AtomicStep` and its labels, 4.1–4.2); TLS (slug `tls`: `TlsMap`, `resolveIn`, `mainTls`, 4.3) | yes | — |
+| (merged) | sequential atomics (#165, `e53fc60b7`: `AtomicStep` and its labels, 4.1–4.2); TLS (#156, `0f69aad87`: `TlsMap`, `resolveIn`, `mainTls`, 4.3); "atomics" and "tls" below name these merged slices | yes | — |
 | **C2** | `Open.Step.vol`: the same-span read and write case for `xchg`, emitting one volatile write event (5.2); its test with the `seq_cst` `volatile _Atomic` store | yes | atomics |
 | **C2e** | the shared concurrent event interface: `TId`, `TEvent`, `Event.threadEnd`, and the `EnvOp` additions (`spawn`, `syncRel`, `syncAcq`, `Key`, `drain`, `aload`, `aobserve`, `tlsPriv`, `astore` (with a `locked` flag for a store the target performs as a locked instruction), `armw`, the copy-register forms `aloadR`, `astoreR` and `armwR`, `objAcc`, `acas` (with its outcome), `acasFail`, `afence`, `readRep`, `writeRep` with addresses and lengths only and the copy registers, `tlsShare`, origins), with no semantics, so that C4 and C5 use one definition (6.2) | yes | C1 |
 | **C3** | the access journal in `Mem` for ordinary accesses (4.1), including the direct byte accesses of `Red.memcpy`, with the check that no use of block contents escapes it | yes | atomics, coordinator's approval |
