@@ -1013,7 +1013,7 @@ requests.
 | `lean-verified-c-compiler` 6 (PIE, PIC) | `lean-verified-asm` 4 and 6 |
 | `lean-verified-c-compiler` 9 (VLAs, TLS, atomics, inline asm) | `lean-c-frontend` 9, 10 and 13, and `lean-verified-asm` 10 and 11 |
 | `lean-verified-c-compiler` 14, first exit (the C-level part) | nothing from another repository |
-| `lean-verified-c-compiler` 14, the rest | `lean-c-frontend` 16 |
+| `lean-verified-c-compiler` 14, the rest | `lean-c-frontend` 16; for the emitted-C exit (and milestone 12's bootstrap), also the frontend's elaboration of GNU static flexible-array initialisers, landed and pinned |
 
 `lean-verified-c-compiler` milestone 1 unblocks `lean-verified-asm`'s
 integration gate, so it goes first. End-to-end tests of
@@ -1170,8 +1170,18 @@ frontend, report it to `lean-c-frontend` as an issue.
       with `toImage`. Memory-aware contracts and contract libraries
       are not prerequisites of the first exit: scalar specifications use
       today's contracts, and the specifications that read environment
-      memory follow when the memory-aware slice lands. Exit: `C.CallInTotal`
-      and `C.CImplements` in `VerifiedCCSpec`, and `c_exec` proving a
+      memory follow when the memory-aware slice lands. The first exit
+      includes the invariant-relative forms its consumers need, since
+      arguments and shared entry memory cannot express a precondition on
+      a private `static` (a divisor an earlier call initialises):
+      `C.CImplementsFrom units E Inv sym spec`, which proves the call from
+      every state satisfying a private-state invariant `Inv` at an
+      admitted entry, callbacks included, and preserves `Inv`; and
+      `StartupEstablishes units Inv`, that source startup establishes it.
+      Both are C-level statements. The trace-aware form (`ends` as a
+      predicate on the invocation's trace, carried by `CallInTotal`) is
+      part of it too (`lean-ffi-proofs`' requests). Exit: `C.CallInTotal`,
+      `C.CImplements` and these forms in `VerifiedCCSpec`, and `c_exec` proving a
       scalar loop with a non-vacuity theorem, with the standard axioms
       only and the independent-kernel check.
 
@@ -1180,21 +1190,29 @@ frontend, report it to `lean-c-frontend` as an issue.
       explicit outcome: a step to the state `wrong`
       (`VerifiedCCSpec/C/Step.lean`, `State.wrong`), which the LTS reports
       as `ub` and a behaviour as `Beh.ub` (`VerifiedCCSpec/Sem/Behaviour.lean`),
-      distinct from a stuck state (`LTS.Stuck` excludes `ub`). The compiler
-      theorems are conditional on the source never reaching it:
-      `Beh.Improves` permits any target behaviour that extends a trace
-      prefix at which the source reaches `Beh.ub`, so after undefined
-      behaviour any continuation is permitted, and `SafeAt` takes
-      `Sem.Safe`, that no source execution reaches `ub`, as a premise
-      (`VerifiedCCSpec/Correctness.lean`). So `C.CallInTotal`, and with it
+      distinct from a stuck state (`LTS.Stuck` excludes `ub`). The
+      refinement theorem applies to unsafe sources too: `Beh.Improves`
+      permits any target behaviour that extends a trace prefix at which
+      the source reaches `Beh.ub`, so deviations start only after
+      undefined behaviour, and after it any continuation is permitted.
+      The safe-program corollary is the one that needs a no-UB proof:
+      `SafeAt` takes `Sem.Safe`, that no source execution reaches `ub`, as
+      a premise (`VerifiedCCSpec/Correctness.lean`), and so does `toImage`. So `C.CallInTotal`, and with it
       `C.CImplements`, states that no execution of an admitted call
       reaches undefined behaviour, which the user's proof establishes.
       A consumer that compiles the unit with another compiler, such as
       `verified_extern`'s `clang` level, relies on exactly that, since
       such compilers optimise on the absence of undefined behaviour.
-      Where a profile defines what ISO C leaves undefined (the profile
-      without strict aliasing), that consumer's pinned flags must match
-      it (`-fno-strict-aliasing`).
+      That reliance holds only where the semantics is no more defined
+      than the other compiler: a `CallInTotal` proof does not establish
+      the absence of undefined behaviour under clang's semantics where
+      this semantics defines more than ISO C (`docs/C-SEMANTICS.md`
+      lists each place). Some are matched by flags (the profile without
+      strict aliasing, `-fno-strict-aliasing`); others have no flag (this
+      semantics ignores `restrict`, whose promise clang exploits), so
+      such a consumer rejects units that use them or discharges the
+      extra obligation separately. `docs/C-SEMANTICS.md` keeps that list
+      complete, as a deliverable of the first exit.
     - **Memory-aware contracts.** `Contract.allowed` and
       `EnvSpec.topLevel` also receive memory, through a new projection
       onto the live shared blocks. The view is keyed by address, not by
@@ -1438,7 +1456,11 @@ frontend, report it to `lean-c-frontend` as an issue.
         (`envBad`). That ends the guarantee, not necessarily the
         execution: nothing more is promised about it.
 
-      In `Main`: `CImplements.toImage`, proved from
+      `toImage` is sequential. Threaded calls need a concurrent per-call
+      corollary, which milestone 10's whole-program concurrency theorem
+      does not supply; it is a separate producer deliverable (requested
+      by `verified_extern` and `lean-ffi-proofs`), outside this
+      milestone. In `Main`: `CImplements.toImage`, proved from
       `compile_safe` and `compile_refines` together with a call-local
       refinement theorem, a new obligation of this milestone (#240):
       `compile_safe` and `compile_refines` match whole-image behaviours
@@ -1493,8 +1515,11 @@ frontend, report it to `lean-c-frontend` as an issue.
       `intake ast systemFiles`, which is exactly what `LinkedFrom` names.
       The intake is not a function of the AST alone: `Slice.prune` takes
       the preprocessor's classification of system headers
-      (`systemFiles`). So the frozen artifact carries that set, by
-      logical path, with the AST, and the hash, the unit record and the
+      (`systemFiles`). So the frozen artifact carries that set, keyed by
+      occurrence as the frontend freezes it (logical path and inclusion
+      index, since a path-only set cannot tell two inclusions of one
+      header with different roles apart), with the AST, and intake, the
+      unit record and replay use that same encoding, and the hash, the unit record and the
       proof identity cover both; the record also carries the
       post-intake digest, and the image check compares all of them with
       the proof's identity. `frontendSlice`'s checks are listed. Those
@@ -1537,10 +1562,12 @@ frontend, report it to `lean-c-frontend` as an issue.
       pinned-environment `-c`) derive it from the logical root and path
       instead, so a frozen artifact replays in another checkout. A
       logical root name alone is not link-wide unique (two separately
-      frozen packages can each use `project` and `src/ffi.c`), so the tag
-      also includes a replayable package namespace (the package name
-      from the manifest), and a test links two separately compiled units
-      with the same root name and relative path. The image check replays compilation from that AST,
+      frozen packages can each use `project` and `src/ffi.c`), and nor is
+      a package name, so the tag also includes a replayable namespace
+      unique among the linked inputs (the package name with its
+      manifest's digest), duplicates are a link error naming both, and a
+      test links two separately compiled units with the same package
+      name, root name and relative path. The image check replays compilation from that AST,
       supplied with its hash, never by re-elaborating source. The checker
       recomputes the digest from a versioned encoding of the exact AST it
       replays, and compares it with the unit record and with the identity
@@ -1912,7 +1939,8 @@ frontend, report it to `lean-c-frontend` as an issue.
         assertion, which today accepts a build or any clean refusal:
         until visibility lands it requires the refusal naming
         `-fvisibility=hidden` (milestone 5's exit), and from then a
-        successful build (this milestone's);
+        successful build that passes the project's own tests, as
+        Testing item 3 requires (this milestone's);
       - #249: the provisioned glibc tree sits behind the frontend's
         `math.h` overlay (which wraps glibc through `#include_next`), in
         the same search order on replay, so `isnan` keeps the overlay's
