@@ -77,6 +77,20 @@ def trampLabel (o : Opts) (fi : Nat) (n : Nat) : String :=
 /-- The local label after the last instruction of function `fi`. -/
 def endLabel (o : Opts) (fi : Nat) : String := s!".Lv{encTag o.unitTag}_{fi}_end"
 
+/-- The local alias of function `fi`, at its entry (D1,
+docs/design/CODE-MODELS.md: our own functions bind locally). -/
+def aliasLabel (o : Opts) (fi : Nat) : String := s!".Lv{encTag o.unitTag}_{fi}_a"
+
+/-- Whether function `g` of a unit gets a local alias: in a PIC compile,
+when it has external linkage. -/
+def hasAlias (o : Opts) (g : SymRef) : Bool := o.codeModel == .pic && !g.internal
+
+/-- The label a call of `g` from a unit whose functions are `fns` (in
+order) uses: the alias of the unit's own function `g` when it has one
+(`hasAlias`), otherwise `g`'s label. -/
+def callLabel (o : Opts) (fns : List SymRef) (g : SymRef) : String :=
+  if hasAlias o g && fns.contains g then aliasLabel o (fns.idxOf g) else symLabel o g
+
 /-! ### Values
 
 What each sequence computes, on 64-bit register values. -/
@@ -142,6 +156,8 @@ structure SCtx extends FCtx where
   o : Opts
   /-- The function's number in the unit (for local labels). -/
   fi : Nat
+  /-- The unit's functions, in order (for the calls' labels, `callLabel`). -/
+  fns : List SymRef
   /-- The parameters of each block. -/
   params : IR.Label → List Mx.VReg
 
@@ -280,7 +296,7 @@ def SCtx.instr (c : SCtx) : Mx.Instr → Code
   | .setcc w cc d a b =>
       c.ldOp w .rcx b ++ c.ldV .rax a ++ cmpCore w ++
       [i64 (w := .W8) (.setcc (kcond cc) (.reg (rw .W8 .rax)))] ++ zext .b8 .rax ++ c.stV d .rax
-  | .call f args ret => callSeq c.toFCtx (symLabel c.o f) args (Mx.Instr.retReg ret)
+  | .call f args ret => callSeq c.toFCtx (callLabel c.o c.fns f) args (Mx.Instr.retReg ret)
   | .callInd f args ret => callIndSeq c.toFCtx f args (Mx.Instr.retReg ret)
 
 /-- Jump to label `l`. -/

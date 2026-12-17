@@ -93,17 +93,40 @@ def EItem.ofCode (c : Code) : List EItem := c.map .dir
 
 /-! ### Functions -/
 
-/-- The code of one function: its label, prologue, a jump to the entry
-block, its blocks, its trampolines, its end label. -/
-def emitFunc (o : Opts) (fi : Nat) (f : Mx.Func) (a : Assignment) : Code :=
-  let c : SCtx := { fr := Frame.ofFunc f a, a, o, fi,
+/-- The names of the unit's functions, in order. -/
+def funcNames (u : Mx.Unit) : List SymRef := u.funcs.map Mx.Func.name
+
+/-- The function a name of `funcNames` is at, by `idxOf`. -/
+theorem funcNames_idxOf {m : Mx.Unit} {g : SymRef} (h : g ∈ funcNames m) :
+    ∃ f, m.funcs[(funcNames m).idxOf g]? = some f ∧ f.name = g := by
+  have hlt := List.idxOf_lt_length_of_mem h
+  have hl : (funcNames m).length = m.funcs.length := by simp [funcNames]
+  refine ⟨m.funcs[(funcNames m).idxOf g]'(hl ▸ hlt), by simp, ?_⟩
+  have := List.getElem_idxOf hlt
+  simp only [funcNames, List.getElem_map] at this
+  exact this
+
+/-- The alias label of function `fi`, if it has one (`hasAlias`). -/
+def aliasCode (o : Opts) (fi : Nat) (f : Mx.Func) : Code :=
+  if hasAlias o f.name then [.label (aliasLabel o fi)] else []
+
+/-- The labels at the entry of function `fi`: its alias if it has one,
+then its symbol's. -/
+def entryLabels (o : Opts) (fi : Nat) (f : Mx.Func) : Code :=
+  aliasCode o fi f ++ [.label (symLabel o f.name)]
+
+/-- The code of one function of a unit whose functions are `fns`: its
+entry labels, prologue, a jump to the entry block, its blocks, its
+trampolines, its end label. -/
+def emitFunc (o : Opts) (fns : List SymRef) (fi : Nat) (f : Mx.Func) (a : Assignment) : Code :=
+  let c : SCtx := { fr := Frame.ofFunc f a, a, o, fi, fns,
                     params := fun l => ((f.blocks.lookup l).map (·.params)).getD [] }
   let (blocks, tramps, _) := f.blocks.foldl (fun (acc : Code × Code × Nat) (l, b) =>
     let (bs, ts, n) := acc
     let (tc, tt) := c.term n b.term
     (bs ++ [.label (blockLabel o fi l)] ++ b.body.flatMap c.instr ++ tc, ts ++ tt, n + 2)) ([], [], 0)
-  [.label (symLabel o f.name)] ++ prologue c.toFCtx f.params ++ jumpTo (blockLabel o fi f.entry) ++
-    blocks ++ tramps ++ [.label (endLabel o fi)]
+  aliasCode o fi f ++ ([.label (symLabel o f.name)] ++ prologue c.toFCtx f.params ++
+    jumpTo (blockLabel o fi f.entry) ++ blocks ++ tramps ++ [.label (endLabel o fi)])
 
 /-! ### Data -/
 
@@ -207,7 +230,7 @@ structure Emitted where
   writable : List (String × Nat) := []
 
 def emitUnit (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment) : Emitted :=
-  let codes := u.funcs.zipIdx.map fun (f, fi) => (f, emitFunc o fi f (alloc f))
+  let codes := u.funcs.zipIdx.map fun (f, fi) => (f, emitFunc o (funcNames u) fi f (alloc f))
   let text : List EItem := codes.flatMap fun (_, c) => EItem.ofCode c
   let defined := u.globals.filterMap fun g => g.init.map fun items => (g, items, globalKind g items)
   let dataOf (k : Link.SecKind) : List EItem :=
@@ -468,8 +491,8 @@ theorem secAlign_eq (o : Opts) (u : Mx.Unit) (k : Link.SecKind) (bss : Bool) :
     (u.globals.filter fun g => g.init.any fun items => globalKind g items == k)
   omega
 
-theorem emitFunc_shape (o : Opts) (fi : Nat) (f : Mx.Func) (a : Assignment) :
-    ∃ X, emitFunc o fi f a = .label (symLabel o f.name) :: X ++ [.label (endLabel o fi)] := by
+theorem emitFunc_shape (o : Opts) (fns : List SymRef) (fi : Nat) (f : Mx.Func) (a : Assignment) :
+    ∃ X, emitFunc o fns fi f a = aliasCode o fi f ++ (.label (symLabel o f.name) :: X ++ [.label (endLabel o fi)]) := by
   unfold emitFunc
   dsimp only
   exact ⟨_, rfl⟩
@@ -551,9 +574,9 @@ theorem emitUnit_syms (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment) 
     · simp only [emitUnit, List.mem_append, List.mem_map]
       exact Or.inl (Or.inl (Or.inl ⟨(f', fi), hfi, rfl⟩))
     · refine .inr ?_
-      obtain ⟨X, hX⟩ := emitFunc_shape o fi f' (alloc f')
-      let codes := u.funcs.zipIdx.map fun x => (x.1, emitFunc o x.2 x.1 (alloc x.1))
-      have hmem : (f', emitFunc o fi f' (alloc f')) ∈ codes := List.mem_map.mpr ⟨(f', fi), hfi, rfl⟩
+      obtain ⟨X, hX⟩ := emitFunc_shape o (funcNames u) fi f' (alloc f')
+      let codes := u.funcs.zipIdx.map fun x => (x.1, emitFunc o (funcNames u) x.2 x.1 (alloc x.1))
+      have hmem : (f', emitFunc o (funcNames u) fi f' (alloc f')) ∈ codes := List.mem_map.mpr ⟨(f', fi), hfi, rfl⟩
       obtain ⟨A, B, hAB⟩ := List.append_of_mem hmem
       let text := codes.flatMap fun x => EItem.ofCode x.2
       have htext : EItem.dir (.label (startLabel o .text)) :: text =
@@ -565,12 +588,13 @@ theorem emitUnit_syms (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment) 
         refine ⟨(.text, text), List.mem_filter.mpr ⟨List.mem_cons_self .., ?_⟩, rfl⟩
         simp only [text, hAB, hX, List.flatMap_append, List.flatMap_cons, EItem.ofCode]
         simp
-      · refine ⟨((.label (startLabel o .text) :: A.flatMap (·.2)).map fun d => ⟨d, dirSize d⟩),
+      · refine ⟨((.label (startLabel o .text) :: A.flatMap (·.2) ++ aliasCode o fi f').map fun d => ⟨d, dirSize d⟩),
           X.map (fun d => ⟨d, dirSize d⟩), (B.flatMap (·.2)).map (fun d => ⟨d, dirSize d⟩), ?_, ?_⟩
         · simp only []
           rw [htext, lower_ofCode_snd, hAB]
           simp [hX, hname, dirSize]
-        · simp [hX, Function.comp_def, show ∀ l, dirSize (.label l) = 0 from fun _ => rfl]
+        · have h0 : (List.map dirSize (aliasCode o fi f')).sum = 0 := by unfold aliasCode; split <;> rfl
+          simp [hX, h0, Function.comp_def, show ∀ l, dirSize (.label l) = 0 from fun _ => rfl]
   · obtain ⟨g', hg', he⟩ := List.mem_filterMap.mp hg
     cases hi : g'.init with
     | none => simp [hi] at he
@@ -592,7 +616,7 @@ theorem emitUnit_globals (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignmen
   rcases hs with ((⟨⟨f, fi⟩, hfi, rfl⟩ | ⟨⟨g, items, k⟩, hg, rfl⟩) | ⟨_, _, rfl⟩) | ⟨_, _, rfl⟩
   · have hint : f.name.internal = false := by
       cases h : f.name.internal <;> simp_all [binding]
-    refine ⟨_, Or.inl ⟨(f, emitFunc o fi f (alloc f)), List.mem_filter.mpr
+    refine ⟨_, Or.inl ⟨(f, emitFunc o (funcNames u) fi f (alloc f)), List.mem_filter.mpr
       ⟨List.mem_map.mpr ⟨(f, fi), hfi, rfl⟩, by simp [hint]⟩, rfl⟩, ?_⟩
     simp [symLabel, hint]
   · have hint : g.name.internal = false := by

@@ -382,7 +382,7 @@ structure CallPlaced (E : ECtx) : Prop where
   the call's label resolves to its entry. -/
   direct : ∀ u f u' fn, Mx.findDirect E.P u f = some (u', fn) →
     ∃ un, E.P[u']? = some un ∧ fn ∈ un.funcs ∧
-      E.I.base.exe.labels.label? (symLabel (E.opts u) f) = some (E.addr (E.pl.entry u' (un.funcs.idxOf fn)))
+      E.I.base.exe.labels.label? (callLabel (E.opts u) (E.fns u) f) = some (E.addr (E.pl.entry u' (un.funcs.idxOf fn)))
   /-- An indirect call's callee of the units is a function of its unit,
   and the address is its entry's. -/
   indirect : ∀ (x : BitVec 64) sym u' fn, Mx.symAt E.P E.FL x.toNat = some sym →
@@ -816,20 +816,48 @@ theorem push_ok {E : ECtx} (hP : Placed E) {d : MachineData} {sp : Nat} (hsp : (
 
 theorem frameBase_mod16 (sp : Nat) : Bridge.Flat.frameBase sp % 16 = 0 := Nat.mul_mod_left _ _
 
+theorem mx_findDef_none {P : List Mx.Unit} {s : C.Sym} (h : Mx.findDef P s = none) {u : Nat} {un : Mx.Unit}
+    {fn : Mx.Func} (hu : P[u]? = some un) (hf : fn ∈ un.funcs) : Cfg.symOfRef u fn.name ≠ s := by
+  intro he
+  unfold Mx.findDef at h
+  have hm : (u, fn) ∈ Mx.funcsOf P := by
+    unfold Mx.funcsOf
+    refine List.mem_flatMap.mpr ⟨(un, u), ?_, List.mem_map.mpr ⟨fn, hf, rfl⟩⟩
+    rw [List.mem_zipIdx_iff_getElem?]; simpa using hu
+  have := List.find?_eq_none.mp h _ hm
+  simp [he] at this
+
+/-- **A call of a function no unit defines uses its name** (no alias:
+`callLabel`), the label of its PLT entry or definition in the image. -/
+theorem callLabel_foreign {E : ECtx} {u : Nat} {f : SymRef} (h : Mx.findDirect E.P u f = none)
+    (hint : f.internal = false) : callLabel (E.opts u) (E.fns u) f = f.name := by
+  unfold callLabel
+  split
+  · next hc =>
+    simp only [Bool.and_eq_true, List.contains_iff_mem] at hc
+    cases hU : E.P[u]? with
+    | none => have := hc.2; simp [ECtx.fns, fnsOf, hU] at this
+    | some uu =>
+      have hm := hc.2
+      rw [ECtx.fns_of hU] at hm
+      obtain ⟨f', hget, hname⟩ := funcNames_idxOf hm
+      exact absurd (by rw [hname]) (mx_findDef_none h hU (List.mem_of_getElem? hget))
+  · simp [symLabel, hint]
+
 /-- **A direct call at its `call` instruction** (the arguments moved). -/
 theorem ev_call_direct {E : ECtx} (hP : Placed E) (hC : CallPlaced E) (hX : ExtIntercepted E) (hRX : RetNotExt E)
     (hN : SlotsNodup E) (hGB : GuardBig E) {t : MachineState} {ctl : List Open.Ctl} {h : Open.Heap}
     {a : Mx.Act} {f : SymRef} {args : List Mx.Arg} {ret : Option (Bits × Option Mx.VReg)} {is : List Mx.Instr}
     {term : Mx.Term} {stk : List Mx.Frame} {m : Mx.FMem} {l : IR.Label} {k jc : Nat}
-    (hk : OInstrAt E.I ctl jc (.regular .W64 .W64 (.call (relTo (symLabel (E.opts a.unit) f)) false) false))
-    (hc : E.I.base.exe.program[jc]? = some ⟨callRel (symLabel (E.opts a.unit) f), dirSize (callRel (symLabel (E.opts a.unit) f))⟩)
+    (hk : OInstrAt E.I ctl jc (.regular .W64 .W64 (.call (relTo (callLabel (E.opts a.unit) (E.fns a.unit) f)) false) false))
+    (hc : E.I.base.exe.program[jc]? = some ⟨callRel (callLabel (E.opts a.unit) (E.fns a.unit) f), dirSize (callRel (callLabel (E.opts a.unit) (E.fns a.unit) f))⟩)
     (hpc : t.pc = E.I.base.exe.addrOf jc)
     (hcont : E.pl.cont a.unit (fidx E a) l k = jc + 1)
     (hcs : CallSite a l k ret is term) (hcall : CallIn E a.unit (.call f args ret))
     (hhp : a.heap = h) (hst : CallState E h a stk ctl m args t.data)
     (hfit : ∀ u fn, Mx.findDirect E.P a.unit f = some (u, fn) → Mx.argsFit fn.params (Mx.abiArgs a.regs args) = true) :
     Ev (Open.lts E.I) E.src (Match E) (.run a (.call f args ret :: is) term stk m) 2 (.run t ctl h) := by
-  have hRA : (E.I.base.exe.addrOf jc + .ofNat (dirSize (callRel (symLabel (E.opts a.unit) f)))).toBitVec =
+  have hRA : (E.I.base.exe.addrOf jc + .ofNat (dirSize (callRel (callLabel (E.opts a.unit) (E.fns a.unit) f)))).toBitVec =
       contAddr E a l k := by
     unfold contAddr ECtx.addr; rw [hcont, ← addrOf_succ_eq hc]
   have hok := hst.rest.frameOK
@@ -837,7 +865,7 @@ theorem ev_call_direct {E : ECtx} (hP : Placed E) (hC : CallPlaced E) (hX : ExtI
   have hB : Bridge.Flat.frameBase a.sp = a.sp := sp_aligned hok
   have htopsp : a.sp ≤ E.I.base.top := by have := hin.2.2.1; unfold Mx.Act.sp; omega
   have henv := hst.rest.envForeign
-  generalize hL : symLabel (E.opts a.unit) f = L at hk hc hRA
+  generalize hL : callLabel (E.opts a.unit) (E.fns a.unit) f = L at hk hc hRA
   have hex := hk.at_.exec
   rw [← addrOf_succ_eq hc] at hex
   simp only [] at hex
@@ -859,7 +887,7 @@ theorem ev_call_direct {E : ECtx} (hP : Placed E) (hC : CallPlaced E) (hX : ExtI
   · -- foreign
     have hint := hC.noUndefInternal _ _ _ _ hcall hfd
     obtain ⟨hext, hlen, pc0, haddr⟩ := hX.direct _ _ _ _ hcall hint hfd
-    have hLf : L = f.name := by rw [← hL]; simp [symLabel, hint]
+    have hLf : L = f.name := by rw [← hL]; exact callLabel_foreign hfd hint
     subst hLf
     have hlab : @Kraken.label! E.I.base.exe.labels f.name = pc0 := Kraken.Labels.label!_of_label? haddr
     rw [hlab]
@@ -985,11 +1013,12 @@ theorem simAt_call_body {E : ECtx} (hP : Placed E) (hC : CallPlaced E) (hX : Ext
   generalize hcdef : ectxOf E a.unit (fidx E a) a.fn = c at hpl hrun
   have hcfr : c.toFCtx = fctx E a := by rw [← hcdef]; rfl
   have hco : c.o = E.opts a.unit := by rw [← hcdef]; rfl
+  have hcf : c.fns = E.fns a.unit := by rw [← hcdef]; rfl
   have hsplit : sized ((b.body.drop k).flatMap c.instr ++ (c.term (2 * (blocksBefore l a.fn.blocks).length) b.term).1 ++ post) =
-      sized (argMoves (fctx E a) args) ++ ⟨callRel (symLabel (E.opts a.unit) f), dirSize (callRel (symLabel (E.opts a.unit) f))⟩ ::
+      sized (argMoves (fctx E a) args) ++ ⟨callRel (callLabel (E.opts a.unit) (E.fns a.unit) f), dirSize (callRel (callLabel (E.opts a.unit) (E.fns a.unit) f))⟩ ::
         sized (callRet c.toFCtx (Mx.Instr.retReg ret) ++ is.flatMap c.instr ++ (c.term (2 * (blocksBefore l a.fn.blocks).length) b.term).1 ++ post) := by
     rw [hcode, List.flatMap_cons, instr_call]
-    simp only [callPre, hcfr, hco, sized_append, List.append_assoc]
+    simp only [callPre, hcfr, hco, hcf, sized_append, List.append_assoc]
     rfl
   rw [hsplit] at hpl hrun
   have hvr : ∀ x ∈ args, x.reg ∈ a.fn.vregs := fun x hx =>
