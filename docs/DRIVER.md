@@ -473,6 +473,16 @@ otherwise `lean-cc` fails listing every problem:
   is refused in a PIE, where the loader would bind it at run time, and
   passes in a `-no-pie` link, where `ld` resolves it to the copy. On a
   PIE-default host such a program links checked with `-no-pie`.
+* in either link, another object's thread-local storage is accepted
+  (issue #290, item 2), under the reader's rules: see `Elf.File.tlsErrors`
+  (*Foreign thread-local storage* in `VerifiedCC/Target/Elf.lean`;
+  docs/TRUST.md). Each refusal names its program or section header, or
+  its symbol. What lean-cc refuses in its own units: see
+  `slice.global` (milestone 9). A known limit: the driver's
+  freestanding startup (`-nostdlib`, `Driver.startupAsm`) leaves TLS
+  unset, so a foreign object's access to its thread-local storage
+  before anything sets it up can fault, and the image check, which does
+  not model TLS set-up, can pass such a link.
 
 Only a link the user asks to be outside the check's scope is not
 checked (`Driver.uncheckedReason`): their `-static` (a static glibc; it
