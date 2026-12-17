@@ -1050,7 +1050,7 @@ requests.
 | `lean-verified-c-compiler` 9 (VLAs, TLS, atomics, inline asm) | `lean-c-frontend` 9, 10 and 13, and `lean-verified-asm` 10 and 11 |
 | `lean-verified-c-compiler` 14, first exit (the C-level part) | nothing from another repository (it tests the mixed-role rejection with supplied occurrence lists); deriving occurrence roles from real preprocessing, and origin-aware pruning of mixed-role inputs, wait on `lean-c-frontend` 16's occurrence list and per-definition origins |
 | `lean-verified-c-compiler` 14, slices that do not consume the frozen-AST API (memory-aware contracts, contract libraries, foreign storage announcements, the source FOLLOWUP-7 step, and compiler-side `toImage` with its loaded-call fixture over post-intake units) | nothing from another repository |
-| `lean-verified-c-compiler` 14, the rest | `lean-c-frontend` 16, which is only in part on its `main` (#225 has the pinned environment and the freeze), so the exits that use the outstanding kim-em/lean-c-frontend#200 deliverables (the occurrence list with origins, `elaboratePinned` with its source facts, the sidecar resolver and revalidation) need a later repin to the frontend commit that completes milestone 16, not the published freeze alone; for the emitted-C exit (and milestone 12's bootstrap), also the frontend's elaboration of GNU static flexible-array initialisers (kim-em/lean-c-frontend#214), landed and pinned; the lvcc CFrontend repin PR (to be opened) |
+| `lean-verified-c-compiler` 14, the exits that consume the frontend's frozen-AST or pinned-elaboration API (the frozen-unit, emitted-C, parity and image exits; not the inih exit, which needs only the visibility and ordinary intake and lowering rows above) | `lean-c-frontend` 16, which is only in part on its `main` (#225 has the pinned environment and the freeze), so the exits that use the outstanding kim-em/lean-c-frontend#200 deliverables (the occurrence list with origins, `elaboratePinned` with its source facts, the sidecar resolver and revalidation) need a later repin to the frontend commit that completes milestone 16, not the published freeze alone; for the emitted-C exit (and milestone 12's bootstrap), also the frontend's elaboration of GNU static flexible-array initialisers (kim-em/lean-c-frontend#214), landed and pinned; the lvcc CFrontend repin PR (to be opened) |
 
 `lean-verified-c-compiler` milestone 1 unblocks `lean-verified-asm`'s
 integration gate, so it goes first. End-to-end tests of
@@ -1321,9 +1321,15 @@ frontend, report it to `lean-c-frontend` as an issue.
       are available, intake rejects a unit with a header that has both
       user and system occurrences, rather than pruning by path (which
       could drop a user definition as though it were a system one), and
-      a test checks that rejection. The rule applies to occurrence-bearing
+      a test checks that rejection. Nor does a passing role check make
+      path-based pruning safe: `#line` can give a user definition a
+      system header's presumed file name, so until per-definition origins
+      exist, the first-exit API keeps every definition whose origin it
+      cannot establish from the occurrence list (it prunes only those
+      whose presumed file and occurrence agree), or refuses the unit; it
+      never drops one by `loc.file` alone. The rule applies to occurrence-bearing
       inputs (a frozen unit, or the pinned-environment driver mode):
-      ordinary host-preprocessed `lean-cc -c` has only the
+      ordinary unpinned `lean-cc -c` has only the
       marker-derived system-file set, so it keeps today's path-based
       pruning, outside the occurrence-aware guarantees and outside the
       frozen-versus-source comparison. A set of system occurrences cannot
@@ -1594,8 +1600,8 @@ frontend, report it to `lean-c-frontend` as an issue.
       Exit: a glibc library (`malloc`, `calloc`, `free`, `memcpy`,
       `memset`, `strlen`, `puts`, `exit`) checked against the pinned
       headers (`<stdlib.h>`, `<string.h>` and `<stdio.h>` with their
-      transitive closure, added to the provisioned glibc tree, which
-      otherwise holds only `<math.h>`'s), and `SafeStatement` applied to a hello world under it,
+      transitive closure, in the one shared pinned header tree of the
+      EmitC fixtures' prerequisite below, published before this exit), and `SafeStatement` applied to a hello world under it,
       with a witness that hello world emits the expected bytes and
       terminates with no contract violation (safety alone holds even if
       `puts`' contract rejects every response, since the run then ends
@@ -1857,18 +1863,20 @@ frontend, report it to `lean-c-frontend` as an issue.
       meaningful symbol entries, since two calls to different externals
       can differ only in the relocation target (the unit records differ, since
       `-c` records the source path and working directory). Ordinary
-      `lean-cc -c` preprocesses with the host GCC preprocessor
-      (`docs/TOOLCHAIN.md`), while a frozen AST comes from the frontend's
-      built-in preprocessor under a pinned environment with logical root
-      names (`lean-c-frontend` milestone 16). So the comparison side is
+      unpinned `lean-cc -c` preprocesses (with the frontend's built-in
+      preprocessor, `docs/TOOLCHAIN.md`; the host GCC serves only the
+      host probes and the `-E -M` scan) against host paths, with no Env
+      manifest, while a frozen AST comes from the frontend's built-in
+      preprocessor under a pinned environment with logical root names
+      (`lean-c-frontend` milestone 16). So the comparison side is
       `lean-cc -c` in a pinned-environment mode that preprocesses with
       the frontend's built-in preprocessor and the same Env manifest,
       giving the same inputs and logical paths. That mode builds on the
       driver's built-in-preprocessor path (#215) and on the frontend's
       `elaboratePinned`, a prerequisite of this slice; it is not compared
-      against the host-preprocessor path. An object it makes is still a
-      source-record object, and today's replay runs the host GCC
-      preprocessor in the recorded directory (`docs/DRIVER.md`), which can
+      against ordinary unpinned compilation. An object it makes is still a
+      source-record object, and today's replay preprocesses unpinned, in
+      the recorded directory against host paths (`docs/DRIVER.md`), which can
       change `__FILE__` or pick other headers. So its unit record names
       the preprocessing mode, the Env manifest's identity and the identity
       (digest) of the original expected record of source bytes, headers
@@ -2320,12 +2328,16 @@ frontend, report it to `lean-c-frontend` as an issue.
         headers, hashed (decision 64). Hashing detects drift but cannot
         supply the expected headers on another host or after a runner
         image update, so CI provisions the pinned tree (the transitive
-        set `<math.h>` reaches, `bits/` headers included, and the full
+        set `<math.h>` reaches, `bits/` headers included, the full
         glibc set the `lean.h` profiles of this repository's and
         `lean-ffi-proofs`' fixtures reach, including what the bundled
         Clang `<stdint.h>` and `<limits.h>` reach through
-        `#include_next`, from a pinned package version fetched by hash), as for any pinned CI input,
-        published (package and hash) ahead of the image exits, since
+        `#include_next`, and the closures of `<stdlib.h>`, `<string.h>`
+        and `<stdio.h>` the contract-library exit checks against, from a
+        pinned package version fetched by hash), as for any pinned CI
+        input: one shared header artifact, published (package and hash)
+        before the first exit that consumes it (the contract-library
+        exit and the source-level EmitC fixtures, then the image exits), since
         `lean-ffi-proofs` milestone 2 provisions the same tree (a `[from
         lean-ffi-proofs]` request); a
         local host whose headers differ gets the error naming the file.
@@ -2334,8 +2346,8 @@ frontend, report it to `lean-c-frontend` as an issue.
         a prerequisite of the emitted-C and bootstrap fixtures when the
         elementwise builtins are not advertised, since the standard
         overlay's helpers carry pragmas the intake rejects. Ordinary
-        `lean-cc -c` preprocesses with the host GCC preprocessor, which
-        cannot select a frontend virtual header, so these builds use the
+        unpinned `lean-cc -c` has no Env manifest, so it cannot select a
+        frontend virtual header, so these builds use the
         pinned-environment built-in-preprocessor mode (#215 and the
         frontend's `elaboratePinned`) with an Env manifest that enables
         the overlay, a prerequisite of the same fixtures. The fallback, `isnan` and

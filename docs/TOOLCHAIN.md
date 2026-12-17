@@ -9,8 +9,12 @@ The revisions this repository pins of the four repositories
 `lean-verified-c-compiler`) and Kraken build together on this toolchain,
 in one Lake process; producer branches can be ahead (`lean-c-frontend`
 `main` has interfaces this repository's pins predate), so a producer
-interface published there is pinned by a separate repin, as the frontend's
-milestone 16 API is by the CFrontend repin PR. The toolchain is bumped
+interface published there is pinned by a separate repin. The CFrontend
+repin PR pins the frontend's published `main` (`521a0a90`): the rename to
+`LeanCFrontend`, the pinned environment and the freeze. The rest of the
+frontend's milestone 16 API (`elaboratePinned`, the occurrence list with
+origins, the sidecar resolver) comes with a later repin to the frontend
+commit that completes milestone 16 (PLAN.md, *Coordination*). The toolchain is bumped
 only for all four repositories and Kraken at once (PLAN.md, *Ground rules*).
 
 ## Dependencies
