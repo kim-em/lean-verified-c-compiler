@@ -24,7 +24,7 @@ open CFrontend CFrontend.Ast
 
 abbrev T : Target := Target.x86_64_linux
 
-def L : Linked := { target := T, units := [] }
+def L : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [] }
 
 def intTy : QualType := .mk (.int .int) {} none
 def vintTy : QualType := .mk (.int .int) { volatile := true } none
@@ -1045,7 +1045,7 @@ def unitK : Program where
   strings := #[]
   globals := #[]
   functions := #[knrDecl]
-def LK : Linked := { target := T, units := [unitK] }
+def LK : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitK] }
 /-- `g`'s block, shared with the environment, at 64. -/
 def gBlk : Block :=
   { size := 1, align := 1, contents := fun _ => .int 0, alive := true, addr := some 64, exposed := true, born := 0,

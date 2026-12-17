@@ -136,7 +136,7 @@ def unitOf (gs : Array GlobalVar) (fs : Array FunctionDecl) : Program where
 /-- `_Thread_local int x = 3;` in unit 0; in unit 1 a declaration of
 `int x` without a definition, and `int main(void) { return x; }`. -/
 def LM : Linked :=
-  { target := T, units := [unitOf #[gv "x" .external .definition true init3] #[],
+  { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitOf #[gv "x" .external .definition true init3] #[],
       unitOf #[gv "x" .external .declaration false] #[useFd "main" "x"]] }
 
 /-- **A thread-local definition does not link with a non-thread-local
@@ -153,7 +153,7 @@ theorem tls_mismatch_unlinkable : ¬ LM.WF := by
 /-- A declaration of `_Thread_local int x` used in unit 0, one of `int x`
 used in unit 1, neither defining it. -/
 def LR : Linked :=
-  { target := T, units := [unitOf #[gv "x" .external .declaration true] #[useFd "f" "x"],
+  { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitOf #[gv "x" .external .declaration true] #[useFd "f" "x"],
       unitOf #[gv "x" .external .declaration false] #[useFd "main" "x"]] }
 
 /-- **Two references that disagree do not link either** (6.7.1p3: every
@@ -171,7 +171,7 @@ theorem tls_refs_mismatch_unlinkable : ¬ LR.WF := by
 declaration of `_Thread_local int x`, `int main(void) { return x; }` and a
 plain `int g;`. -/
 def LA : Linked :=
-  { target := T, units := [unitOf #[gv "x" .external .definition true init3] #[],
+  { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitOf #[gv "x" .external .definition true init3] #[],
       unitOf #[gv "x" .external .declaration true, gv "g" .external .tentative false] #[useFd "main" "x"]] }
 
 theorem LA_syms : LA.syms = [⟨none, "x"⟩, ⟨none, "g"⟩, ⟨none, "main"⟩] := by decide
@@ -205,7 +205,7 @@ def pAddrT : GlobalVar :=
   { gv "p" .external .definition false (some { typed := .zero, flat := #[.addr "t" 0] })
     with type := intPtrTy, align := 8 }
 
-def LP : Linked := { target := T, units := [unitOf #[gv "t" .external .tentative true, pAddrT] #[]] }
+def LP : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitOf #[gv "t" .external .tentative true, pAddrT] #[]] }
 
 /-- **A static initialiser may not take a thread-local object's address**
 (C11 6.6p9: an address constant designates an object of static storage
@@ -275,7 +275,7 @@ def bRefT : GlobalVar :=
               flat := #[.int 1 1] })
     with type := boolTy, align := 1 }
 
-def LB : Linked := { target := T, units := [unitOf #[gv "t" .external .declaration true, bRefT] #[]] }
+def LB : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitOf #[gv "t" .external .declaration true, bRefT] #[]] }
 
 /-- **Nor may the typed form of a static initialiser name a thread-local
 object** (6.6p7, p9): the units do not link. -/
@@ -332,7 +332,7 @@ def bAgg (ty : QualType) (typed : StaticInit) (flat : Array DataItem) : GlobalVa
 
 /-- The units `_Thread_local int t;` and that `b`. -/
 def LAgg (ty : QualType) (typed : StaticInit) (flat : Array DataItem) : Linked :=
-  { target := T, units := [{ unitOf #[gv "t" .external .declaration true, bAgg ty typed flat] #[] with
+  { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [{ unitOf #[gv "t" .external .declaration true, bAgg ty typed flat] #[] with
       composites := aggComps }] }
 
 theorem lAgg_unlinkable (ty : QualType) (typed : StaticInit) (flat : Array DataItem)
@@ -425,7 +425,7 @@ def qAddrG : GlobalVar :=
       (some { typed := .scalar addrG, flat := #[.addr "g" 0] })
     with type := intPtrTy, align := 8 }
 
-def LQ : Linked := { target := T, units := [unitOf #[gv "g" .external .tentative false, qAddrG] #[]] }
+def LQ : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitOf #[gv "g" .external .tentative false, qAddrG] #[]] }
 
 /-- **A thread-local object's initialiser may take the address of a
 static object** (an address constant, 6.6p9): `tlsNoAddr` holds. -/
@@ -459,7 +459,7 @@ theorem tls_init_static_addr_ok :
 /-- Two units, each with a function-scope `static _Thread_local int d;`
 (no linkage, lifted to a global of its unit). -/
 def LS : Linked :=
-  { target := T, units := [unitOf #[gv "d" .none .tentative true] #[useFd "f" "d"],
+  { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitOf #[gv "d" .none .tentative true] #[useFd "f" "d"],
       unitOf #[gv "d" .none .tentative true] #[useFd "main" "d"]] }
 
 /-- **A block-scope thread-local object is its unit's own** (6.2.2p6):
@@ -475,7 +475,7 @@ x; }`. Strict C17 accepts both units. -/
 def unitV0 : Program := unitOf #[gv "x" .external .definition true init3, gv "g" .external .tentative false, qAddrG] #[]
 def unitV1 : Program := unitOf #[gv "x" .external .declaration true] #[useFd "f" "x"]
 
-def LV : Linked := { target := T, units := [unitV0, unitV1] }
+def LV : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitV0, unitV1] }
 
 theorem LV_syms : LV.syms = [⟨none, "x"⟩, ⟨none, "g"⟩, ⟨none, "q"⟩, ⟨none, "f"⟩] := by decide
 
@@ -559,7 +559,7 @@ theorem LV_wf : LV.WF := by
 
 /-- `_Thread_local int x = 3; int g; int main(void) { return x; }`. -/
 def LT : Linked :=
-  { target := T, units := [unitOf #[gv "x" .external .definition true init3, gv "g" .external .tentative false]
+  { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitOf #[gv "x" .external .definition true init3, gv "g" .external .tentative false]
       #[useFd "main" "x"]] }
 
 /-- The bytes of `x`'s initialiser. -/
@@ -1173,7 +1173,7 @@ def mainHFd : FunctionDecl := { useFd "main" "x" with body := some mainHBody }
 /-- `_Thread_local int x = 3; int g; int main(void) { x = 7; atexit(h);
 return 0; }`, with the handler `h`. -/
 def LH : Linked :=
-  { target := T, units := [unitOf #[gv "x" .external .definition true init3, gv "g" .external .tentative false]
+  { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitOf #[gv "x" .external .definition true init3, gv "g" .external .tentative false]
       #[mainHFd, hFd, atexitFd]] }
 
 def aMain : Act := { unit := 0, fn := mainHFd, body := mainHBody, locals := fun _ => none, va := none }
@@ -1588,7 +1588,7 @@ the empty memory of the empty program, where the other premises hold
 vacuously, `ThreadStart` does not hold (such a thread could not end,
 `tls_exit_not_main`). -/
 theorem threadStart_not_at_zero (m' : Mem) (t : Nat) (inst : TlsMap) :
-    ¬ ThreadStart { target := T, units := [] } Mem.empty m' t inst := by
+    ¬ ThreadStart { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [] } Mem.empty m' t inst := by
   rintro ⟨h, -⟩
   exact absurd h (by decide)
 
@@ -1694,7 +1694,7 @@ theorem other_thread_read_after_exit_ub (E : EnvSpec) (m' : Mem) (hx : TlsExit L
     (other_thread_read_after_exit m' hx)
 
 /-- A thread-local `int e` that the unit only declares, defined by the environment, used by `f`. -/
-def LE : Linked := { target := T, units := [unitOf #[gv "e" .external .declaration true] #[useFd "f" "e"]] }
+def LE : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitOf #[gv "e" .external .declaration true] #[useFd "f" "e"]] }
 
 /-- **Nor to the environment's own thread-local objects**: `e` is only
 declared, so the environment owns its startup block, and still no
@@ -1865,7 +1865,7 @@ theorem frontend_block_tls_distinct : True := by
     if ds.any (·.severity == .error) then throwError m!"elaborate: {(ds.map (·.id)).toList}"
     let tls := p.globals.toList.filter (·.threadLocal)
     unless tls.length == 2 && tls.all (·.linkage == .none) do throwError m!"globals: {repr p.globals}"
-    let L : Linked := { target := T, units := [p] }
+    let L : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [p] }
     let refOf (fn : String) : MetaM String := do
       let some f := p.functions.toList.find? (·.name == fn) | throwError m!"no {fn}"
       let some b := f.body | throwError m!"{fn}: no body"
@@ -1894,7 +1894,7 @@ theorem frontend_bare_tls_zero : True := by
       let some g := p.globals.toList.find? (·.name == "a") | throwError "no a"
       unless g.threadLocal && g.status != .declaration && g.init.isNone do
         throwError m!"a: {repr g.status}"
-      let L : Linked := { target := T, units := [p] }
+      let L : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [p] }
       unless (L.objDefs ⟨none, g.symbol⟩).length == 1 do throwError "a is not defined once"
       match L.tlsBlockOf ⟨none, g.symbol⟩ 0 with
       | some blk =>
@@ -1917,7 +1917,7 @@ theorem frontend_sizeof_tls_links : True := by
       let some i := n.init | throwError "n: no initialiser"
       unless (staticInitRefs i.typed).isEmpty do throwError m!"n refers to {staticInitRefs i.typed}"
       unless i.flat == #[.int 4 4] do throwError m!"n: {repr i.flat}"
-      let L : Linked := { target := T, units := [p] }
+      let L : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [p] }
       unless L.syms.all (·.name != "t") do throwError "t is a symbol"
   trivial
 

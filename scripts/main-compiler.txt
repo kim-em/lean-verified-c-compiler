@@ -23,9 +23,9 @@ compiler VerifiedCC.Compile.compileObj
 entry VerifiedCC.Compile.compileUnit
 forget VerifiedCC.Backend.X64.Obj.toObject
 driver Driver.CUnit Driver.CUnit.compileProgram
-driver-eq Driver.CUnit.compileProgram_eq ∀ (path tag : String) (p : CFrontend.Ast.Program), Driver.CUnit.compileProgram path tag p = Except.mapError (Driver.CUnit.errorMessage path) (VerifiedCC.Compile.compileUnit { unitTag := tag } p)
+driver-eq Driver.CUnit.compileProgram_eq ∀ (path tag : String) (prof : VerifiedCC.C.Profile) (p : CFrontend.Ast.Program), Driver.CUnit.compileProgram path tag prof p = Except.mapError (Driver.CUnit.errorMessage path) (VerifiedCC.Compile.compileUnit { unitTag := tag, profile := prof } p)
 emit Driver.CUnit.emitText
-emit-eq Driver.CUnit.emitText_eq ∀ (path tag : String) (p : CFrontend.Ast.Program), Driver.CUnit.emitText path tag p = Except.map (fun (o : VerifiedCC.Backend.X64.Obj) => (o, o.asm.print)) (Driver.CUnit.compileProgram path tag p)
+emit-eq Driver.CUnit.emitText_eq ∀ (path tag : String) (prof : VerifiedCC.C.Profile) (p : CFrontend.Ast.Program), Driver.CUnit.emitText path tag prof p = Except.map (fun (o : VerifiedCC.Backend.X64.Obj) => (o, o.asm.print)) (Driver.CUnit.compileProgram path tag prof p)
 emit-path compileToAsm
 exe lean-cc Driver.Main
 pipeline VerifiedCC.Compile VerifiedCC.IR VerifiedCC.Bridge VerifiedCC.Backend

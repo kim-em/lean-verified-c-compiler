@@ -74,7 +74,19 @@ private def has (xs : Array String) (w : List String) : Bool :=
 #guard rejected ["-fno-strict-overflow", "x.c"]
 #guard rejected ["-ffast-math", "x.c"]
 #guard rejected ["-Ofast", "x.c"]
-#guard rejected ["-ffp-contract=fast", "x.c"]
+-- The profile (docs/DRIVER.md, *The profile*): flags that ask for less
+-- defined semantics than the one profile are compiled under it (sound by
+-- refinement); `-fwrapv` needs a profile value that does not exist yet.
+#guard (cg ["-ffp-contract=fast", "x.c"]).map (·.profile) == some VerifiedCC.C.Profile.base
+#guard (cg ["-ffinite-loops", "x.c"]).map (·.profile) == some VerifiedCC.C.Profile.base
+#guard (cg ["-fno-finite-loops", "-fstrict-aliasing", "-fno-strict-aliasing", "x.c"]).map (·.profile) ==
+  some VerifiedCC.C.Profile.base
+#guard (cg ["-O2", "-fstrict-overflow", "-fno-wrapv", "-ffp-contract=on", "x.c"]).map (·.profile) ==
+  some VerifiedCC.C.Profile.base
+#guard (msg ["-fwrapv", "x.c"]).startsWith "lean-cc: '-fwrapv' is not supported: it makes signed addition, subtraction and multiplication wrap"
+#guard (msg ["-ftrapv", "x.c"]).startsWith "lean-cc: '-ftrapv' is not supported: it traps on overflow"
+#guard (msg ["-fwrapv-pointer", "x.c"]).startsWith "lean-cc: '-fwrapv-pointer' is not supported: it makes pointer addition and subtraction wrap"
+#guard (cg ["-fno-wrapv-pointer", "x.c"]).map (·.profile) == some VerifiedCC.C.Profile.base
 #guard rejected ["-funsigned-char", "x.c"]
 #guard rejected ["-fcommon", "x.c"]
 #guard rejected ["-m32", "x.c"]
