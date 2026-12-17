@@ -797,7 +797,7 @@ theorem wf_of (hO : OursOk units ours) (hF : ForeignFor units foreign envRet)
     · rfl
     · rw [hb]; rfl
 
-/-- **Our modifiable objects are after the read-only data**: at a
+/-- **Our modifiable objects are after the `.rodata` hull**: at a
 `.data` or `.bss` piece of the link. -/
 theorem writable_after (hO : OursOk units ours) (hF : ForeignFor units foreign envRet)
     (L : Link.Linked) (hp : L.pieces = Link.sortBy (·.base) (placedPieces (ours ++ foreign)))
@@ -850,7 +850,7 @@ theorem writable_after (hO : OursOk units ours) (hF : ForeignFor units foreign e
   simp only [Option.map_some, Option.some.injEq] at hpl
   rw [hpl]
   have hqk : q.kind = .data ∨ q.kind = .bss := hk
-  -- Every read-only piece ends before `q`.
+  -- Every `.rodata` piece ends before `q`.
   unfold Link.Linked.hull
   split
   · exact Nat.zero_le _

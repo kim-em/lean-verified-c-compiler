@@ -32,6 +32,7 @@ open VerifiedCC.Target VerifiedCC.Target.Link VerifiedCC.Target.LinkTests
 /-- The foreign component: the environment's return label in `.text`
 after our code, and `y` (4 bytes) in a piece of kind `k`. -/
 def foreignY (k : SecKind) (base : Nat) : Component where
+  relro := []
   foreign := true
   pieces := [opaquePiece .text 0x401800 16 [(envRetL, 0)], opaquePiece k base 4 [("y", 0)]]
   defs := [{ name := envRetL }, { name := "y", func := false, size := 4 }]
@@ -96,6 +97,7 @@ review). -/
 /-- The foreign startup component: the environment's return label in
 `.text` after our code. -/
 def startC : Component where
+  relro := []
   foreign := true
   pieces := [opaquePiece .text 0x401800 16 [(envRetL, 0)]]
   defs := [{ name := envRetL }]

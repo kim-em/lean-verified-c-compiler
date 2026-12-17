@@ -10,7 +10,7 @@ its final draft N2176 numbers a few paragraphs differently (6.7.3p6 and
 p9 here are its p7 and p10). Citations, the *More defined than C17*
 annotations' included, use N1570's numbers, except these, which use
 C17's: 6.7.5p8 (N1570's 6.7.5p7), footnote 97 (N1570's footnote 95),
-and 7.17.7.4p2 where it is cited for comparing memory contents (C17's
+and 7.17.7.4p3 where it is cited for comparing memory contents (C17's
 normative wording; N1570's p2 compares values, with `memcmp` only in the
 note in p3). Making this list complete is part of the inventory's
 mechanical check (docs/design/C17-PROFILE.md, *Open for the
@@ -97,7 +97,7 @@ a trace prefix, and a trap after a trace (`Beh.trap`, `__builtin_trap()`).
 ## The input: the frontend's elaborated AST
 
 The semantics is defined directly over `CFrontend.Ast` (lean-c-frontend,
-Lake package `CFrontend`, at `16f7e47` on its `main`; its `docs/AST.md`
+Lake package `CFrontend`, at `82abe90` on its `main`; its `docs/AST.md`
 and `docs/INTERFACE.md`). The frontend makes
 every implicit conversion an explicit, tagged `conv` node and resolves
 every operator to a typed form (`ArithKind`, `CmpKind`), so the semantics
@@ -382,7 +382,7 @@ undefined; the caller receives a dangling pointer.
 The semantics does **not** make reading an uninitialised automatic object
 whose address is never taken undefined (6.3.2.1p2 does): it yields an
 indeterminate value as for any object. This is more defined than C, so it
-only restricts the compiler, which must not exploit 6.3.2.1p2. <a id="c17-2"></a>*More defined than C17 (6.3.2.1p2): forbids* treating the read of an uninitialised automatic object whose address is never taken as undefined (deleting the path that makes it, even when the value read is discarded or only copied).
+only restricts the compiler, which must not exploit 6.3.2.1p2. <a id="c17-2"></a>*More defined than C17 (6.3.2.1p2): forbids* treating the read of an uninitialised automatic object whose address is never taken as undefined (deleting the path that makes it, even when the value read is discarded or only copied). <a id="c17-127"></a>*Less defined than C99 (N1256 6.7.8p10, 6.2.6.1p3), a C99-only departure:* in a C99 unit (a `-std=c99`, `-std=gnu99` or `-std=iso9899:1999` input today; `Profile.std = .c99` once the edition PR lands, docs/design/CHOICE-ORACLE.md, section 10), a use that needs a determinate value (`x + 1`; a copy or a discarded value stays defined when no read or write in the operation needs a determinate value, as a volatile source or destination does for its event) of an uninitialised automatic `unsigned char` object whose address is never taken goes `wrong`, as in C11/17 units (the departure is that rejection; a use undefined in C99 whatever the value, such as `1 / (0 * x)`, is not part of it), although C99 has no 6.3.2.1p2 rule and gives the object an unspecified value. It is deliberate. The pre-PR-3 indeterminate-read fix keeps it (its 6.3.2.1p2 case is edition-independent), and the widening milestone decides it: either an lvcc-side C99 rule that defines these uses, or an explicit exclusion from the domain of the internal bridge, the widened statements and the external C99 bridge (docs/design/CHOICE-ORACLE.md, sections 4 and 9). The widening's strict 6.3.2.1p2 rule is C11/C17-only.
 
 `_Bool` (`Chunk.bool`): a byte other than 0 or 1 read as `_Bool` is a
 non-value representation (6.2.6.1p5, 6.2.5p2), and the read is undefined
@@ -436,14 +436,15 @@ converted to `void *`, which converts back to a pointer equal to it
 (`void_ptr_round_trip`). This is more defined than C for every
 misaligned result, the round trip included: 6.3.2.3p7 applies to a
 conversion from `void *` whatever the value's history, so it only
-restricts the compiler. <a id="c17-4"></a>*More defined than C17 (6.3.2.3p1, p7): forbids* inferring the destination type's alignment from the conversion alone (folding a later test of the pointer's low bits, say); a direct load or store of the destination type through the pointer still has that alignment (`Mem.Aligned`), so alignment-based loads and stores at such an access stay allowed; a member access does not (`Red.member` forms the member's designator from a misaligned structure pointer and `Mem.Load` checks only the member's alignment, *Pointer arithmetic within a structure*), so a `char` member read through a `struct S *` from `void *` is no evidence of `struct S`'s alignment. A qualification-only conversion (`int *` to `const int *`,
-6.3.2.3p2) is checked too, a model choice: `const int` is a type
-distinct from `int` (6.2.5p26), so the conversion is to "a different
-object type" in the letter of 6.3.2.3p7, and its alignment is the same,
-so a misaligned `int *` (from the integer 1, 6.3.2.3p5) gives undefined
-behaviour when converted, even if the result is only compared with a
-null pointer. This is stricter than GCC, which does nothing at the
-conversion (*Known imprecisions*). The check is also made at the access, which a
+restricts the compiler. <a id="c17-4"></a>*More defined than C17 (6.3.2.3p1, p7): forbids* inferring the destination type's alignment from the conversion alone (folding a later test of the pointer's low bits, say); a direct load or store of the destination type through the pointer still has that alignment (`Mem.Aligned`), so alignment-based loads and stores at such an access stay allowed; a member access does not (`Red.member` forms the member's designator from a misaligned structure pointer and `Mem.Load` checks only the member's alignment, *Pointer arithmetic within a structure*), so a `char` member read through a `struct S *` from `void *` is no evidence of `struct S`'s alignment. A
+conversion to the same pointee type with at least its qualifiers and
+the same GNU alignment (`int *` to `const int *`) is not checked either
+(`addsQuals`): 6.3.2.3p2 defines it, so a misaligned `int *` (from the
+integer 1, 6.3.2.3p5, or from a foreign function) converts to `const
+int *` (`qual_conv_misaligned_ok`); `int *` to `const unsigned *` and
+`const int *` to `int *` are checked (`qual_conv_other_type_ub`,
+`qual_conv_drop_ub`).
+The check is also made at the access, which a
 pointer from an integer or from bytes can still fail. Since
 the placement is unspecified, a program whose access is aligned in one
 placement and misaligned in another has an execution with undefined
@@ -714,7 +715,7 @@ nonempty copy checks only the block too (`Red.memcpy`,
 `blkd.isWritable`), so `memcpy((void *)&s.x, &src, sizeof s.x)` changes
 the `const` member, where 6.7.3p6 makes it undefined (the intake's
 refusal of `const` members limits reachability, not the semantic
-difference). <a id="c17-6"></a>*More defined than C17 (6.7.3p6): forbids* discarding the path of a nonempty copy into a `const` member of a writable object, or assuming the member unchanged across it (PR 3's `WritableAt` makes the structure case undefined; a union whose overlapping member is writable, `union { const int x; int y; } u` copied into through `(void *)&u.x`, still passes until decision 52). <a id="c17-7"></a>*More defined than C17 (7.1.4p1, 7.24.1p2): forbids* using a zero-length copy's `const`-member destination to discard the path (PR 3 keeps it for a pointer that may also designate a writable enclosing object, and decision 52's designated subobject makes it exact; the stacked design PR, #280). A nonempty copy picks the upper block of
+difference). <a id="c17-6"></a>*More defined than C17 (6.7.3p6): forbids* discarding the path of a nonempty copy into a `const` member of a writable object, or assuming the member unchanged across it (PR 3's `WritableAt` makes the structure case undefined; a union whose overlapping member is writable, `union { const int x; int y; } u` copied into through `(void *)&u.x`, still passes until decision 52 (whose designation, kept apart from a `void *` cast's widened bounds, judges it), though the expression names `u.x`, and a copy of the whole union whose writable witnesses come from an alternative other than the one last stored (`{ .x = 1 }` copied to through `&u`, or bits spread over alternatives) stays defined beyond it, until the semantics records the union's last-stored member, and so does a copy into a `const` flexible array element that lies within the structure's size, which also has an unqualified padding witness (a copy through `&s.a[0]` until decision 52; a copy of the whole structure through `&s` beyond it, a separate follow-up): PR 3 keeps #162's designation check for volatility only, and adds none for `const`). <a id="c17-7"></a>*More defined than C17 (7.1.4p1, 7.24.1p2): forbids* using a zero-length copy's `const`-member destination to discard the path (PR 3 keeps it for a pointer that may also designate a writable enclosing object, and decision 52's designated subobject makes it exact; docs/design/C17-PROFILE.md section 4.4). A nonempty copy picks the upper block of
 each ambiguous operand (`memcpy_commits_amb`, with the two operands the
 casts of two boundaries of three adjacent exposed objects,
 `chain_casts`). Any
@@ -1165,7 +1166,7 @@ declaration is reached, so a loop body entered again (`while`, `do`,
 members than the initialised one take unspecified values (6.2.6.1p6,
 p7), not indeterminate ones, and zero is the value chosen, so a read of
 another member of an initialised union (`union u v = { .c = 1 }; v.i`)
-is defined, as C17 has it (`union_init_zeroes`). The zeroing also covers the members the initialiser then stores, so an initialiser reading its own object reads zero: in `struct S { int x; } s = { s.x + 1 };` it reads 0 and stores 1, where C17 supplies no prior zero for `x`. <a id="c17-11"></a>*More defined than C17 (6.7.9p10, p23): forbids* leaving out the zero write to an explicitly initialised member when an initialiser can observe it. That covers a first entry only. A backward `goto` within the block that reaches the declaration again does not end the object's lifetime (6.2.4p6), so C17 reads the previous value there (`struct S s = { again ? s.x + 1 : 41 };` reads 41 and stores 42), where the prefill would read 0 and store 1: a mismatch on defined input, not a refinement. The same holds for a first run after a jump past the declaration and a store into the object (`goto set; init: ; struct S { int x; } s = { s.x }; return s.x; set: s.x = 42; goto init;` returns 42 in C17, 6.8p3, and 0 here). *Less defined than C17 (6.2.4p6, 6.8p3): kept out by* `slice.goto-reinit` (tests/intake/reject/goto-reinit.c) and `slice.jump-init` (tests/intake/reject/goto.c). The PR 3 prefill change of the stacked design PR (#280) removes it. <a id="c17-12"></a>*More defined than C17 (6.2.6.1p6, p7): forbids* leaving out the zero stores to an initialised automatic aggregate's padding and to a union's bytes beyond its initialised member, when a later byte read can observe them, for the bytes whose observed value the prefill determines (padding inside a member written by a whole-value step, `Step.initAggV` with `PadStore` in `struct Outer { struct S s; } o = { .s = seed };`, may hold any value), and the zeroing of an omitted union subobject's whole representation by its implicit zero step (`Step.initZero`: in `struct Outer { int tag; union { unsigned char c; unsigned char bytes[2]; } u; } o = { (o.u.bytes[1] = 42, 1) };` it overwrites the 42, which 6.2.6.1p7 lets the byte beyond `c` keep; the intake's refusal of that initialiser limits reachability, not the semantic cost). An automatic object
+is defined, as C17 has it (`union_init_zeroes`). The zeroing also covers the members the initialiser then stores, so an initialiser reading its own object reads zero: in `struct S { int x; } s = { s.x + 1 };` it reads 0 and stores 1, where C17 supplies no prior zero for `x`. <a id="c17-11"></a>*More defined than C17 (6.7.9p10, p23): forbids* leaving out the zero write to an explicitly initialised member when an initialiser can observe it. On main, that covers a first entry only. A backward `goto` within the block that reaches the declaration again does not end the object's lifetime (6.2.4p6), so C17 reads the previous value there (`struct S s = { again ? s.x + 1 : 41 };` reads 41 and stores 42), where the prefill would read 0 and store 1: a mismatch on defined input, not a refinement. The same holds for a first run after a jump past the declaration and a store into the object (`goto set; init: ; struct S { int x; } s = { s.x }; return s.x; set: s.x = 42; goto init;` returns 42 in C17, 6.8p3, and 0 here). *Less defined than C17 (6.2.4p6, 6.8p3): kept out by* `slice.goto-reinit` (tests/intake/reject/goto-reinit.c) and `slice.jump-init` (tests/intake/reject/goto.c). The PR 3 prefill change of docs/design/C17-PROFILE.md removes it, keeping determinate bytes on re-entry; it still zeroes bytes C17 leaves indeterminate there (6.2.4p6, 6.7.9p10), which this entry then also covers. <a id="c17-12"></a>*More defined than C17 (6.2.6.1p6, p7): forbids* leaving out the zero stores to an initialised automatic aggregate's padding and to a union's bytes beyond its initialised member, when a later byte read can observe them, for the bytes whose observed value the prefill determines (padding inside a member written by a whole-value step, `Step.initAggV` with `PadStore` in `struct Outer { struct S s; } o = { .s = seed };`, may hold any value), and the zeroing of an omitted union subobject's whole representation by its implicit zero step (`Step.initZero`: in `struct Outer { int tag; union { unsigned char c; unsigned char bytes[2]; } u; } o = { (o.u.bytes[1] = 42, 1) };` it overwrites the 42, which 6.2.6.1p7 lets the byte beyond `c` keep; the intake's refusal of that initialiser limits reachability, not the semantic cost). An automatic object
 of structure or union type (or an array of them) without an initialiser
 is outside the intake (`Slice.checkCompInit`). In the semantics,
 reaching its declaration runs the frontend's initialisation with no
@@ -1201,7 +1202,7 @@ which would make a store to the `const` member through a pointer
 (`*(int *)&s.k = 1`, undefined by 6.7.3p6) defined. Such structures and
 unions, with a `const` member at any depth, are therefore outside the
 intake (`Slice.memberOk`), until the semantics tracks `const` per
-member. <a id="c17-15"></a>*More defined than C17 (6.7.3p6): forbids* assuming that a `const` member keeps its value across a store through a pointer to the enclosing object (no compiled program pays it: the intake refuses such members; the typed blocks of the stacked design PR (#280) make the store undefined).
+member. <a id="c17-15"></a>*More defined than C17 (6.7.3p6): forbids* assuming that a `const` member keeps its value across a store through a pointer to the enclosing object (no compiled program pays it: the intake refuses such members; the typed blocks of docs/design/C17-PROFILE.md make the store undefined, except where overlapping union alternatives supply a writable witness for each bit written, or into a flexible array element within the structure's size, as for a copy (*Builtins*); decision 52 makes a store through a member pointer, `&s.a[0]` included, exact (its designation, not a cast's widened bounds, judging the qualifiers), a byte write over a whole union with writable witnesses from an alternative other than the one last stored waits for a record of the union's last-stored member, and a byte write through the whole structure over the flexible element's bytes for a separate follow-up; a typed whole-object assignment to either is already a constraint violation, 6.3.2.1p1, 6.5.16p2).
 
 **Alignment checks.** A conversion to a pointer to a structure or union,
 or to an array (of arrays) of them, checks no alignment (`ptrAlign` is 1 for types without a scalar
@@ -1841,7 +1842,7 @@ indeterminate, its bits outside the field take arbitrary values
 (`bf_store_indet_fill`). C leaves those bits' representation as it was
 (indeterminate), so this is more defined than C, and holds of the
 compiler, whose read-modify-write of the unit writes some value into
-them. <a id="c17-26"></a>*More defined than C17 (6.2.4p6, 6.7.9p10): forbids* giving the never-written neighbouring bits different values at different uses: the model fixes them at the store, where C17 leaves them indeterminate (an unspecified value at each use, or undefined to use where 6.3.2.1p2 applies); per-bit determinacy (the stacked design PR, #280) removes the choice. Objects without an initialiser have their bits settled in this way
+them. <a id="c17-26"></a>*More defined than C17 (6.2.4p6, 6.7.9p10): forbids* giving the never-written neighbouring bits different values at different uses: the model fixes them at the store, where C17 leaves them indeterminate (an unspecified value at each use, or undefined to use where 6.3.2.1p2 applies); PR 4's per-bit determinacy (docs/design/C17-PROFILE.md, section 6) keeps the choice, and retiring it is a later PR of its own (section 9 there, the retirement obligation). Objects without an initialiser have their bits settled in this way
 too: when a `goto` jumps past the declaration of an automatic structure,
 its bytes stay indeterminate (6.2.4p6, 6.8p3), as they are after
 `Step.initIndet`. A store to `s.a` then gives
@@ -2084,8 +2085,10 @@ undefined cases above) is undefined.
 
 `float` and `double` are IEEE 754 binary32 and binary64 (C17 6.2.5p10,
 F.2; docs/PROFILE.md, *Floating point*), of 4 and 8 bytes, aligned to
-their size; `long double` has no values here (no size or chunk: the
-frontend refuses it as a value). The operations are those of
+their size; `long double` has no values on the default target (no
+chunk: the frontend refuses it as a value there); on
+`x86_64_linux_ldbl64` it is binary64 (`fltFmt`), and the ABI excludes it
+on every target (`abiFmt`). The operations are those of
 `lean-hardware-float`'s C view (`X86Float.C`, `IEEEFloat.C`), which
 models the profile's dialect: `FLT_EVAL_METHOD == 0`, round to nearest,
 ties to even, no `FENV_ACCESS`. The control modes are fixed: they are
@@ -2234,26 +2237,25 @@ outside the dialect (C17 7.6.1p2); reading the rounding mode
 (`fegetround`) and writing flags are not (docs/design/FLOATS.md,
 section 3). The intake does not refuse any of them yet: today `lean-cc`
 compiles a call of `fegetround` or `fesetround` as an ordinary call of
-an external function. A foreign function that changes a control mode
-and returns breaks the profile's premise on concrete executions
+an external function. A return or call from foreign code into compiled
+code with a control mode not at its default breaks the profile's premise on concrete executions
 (docs/PROFILE.md, *Floating point at external calls*), so such an
 execution is outside the theorems. Refusing the mode-setting and
-flag-testing functions in the intake is planned (the intake PR of this
-slice). Until then a call of `fetestexcept(FE_INVALID)` with
+flag-testing functions in the intake is proposed, not implemented
+(docs/design/FLOATS.md, section 3). Until then a call of `fetestexcept(FE_INVALID)` with
 `FENV_ACCESS` off, undefined under 7.6.1p2, is an ordinary external call
 that `CallStep.external` admits under `Contract.any`. <a id="c17-32"></a>*More defined than C17 (7.6.1p2): forbids* discarding a path because it tests status flags or sets control modes with `FENV_ACCESS` off (reading the rounding mode, `fegetround`, or clearing flags, `feclearexcept`, is not undefined on that ground), and treating as undefined a function of a unit whose `FENV_ACCESS` state is off, entered from a foreign caller under a non-default mode (`Step.callIn` does not check the mode, and `FltArith` evaluates in the default one; docs/PROFILE.md's concrete-execution premise keeps that callback out of the theorem, not out of the source relation).
-`__STDC_IEC_559__` is still defined on both preprocessing paths,
-although the profile claims no Annex F conformance (docs/PROFILE.md):
-the pinned frontend predefines it until its repin, and `lean-cc -E` and
-the dependency modes (`-M`...) run the host GCC, whose `stdc-predef.h`
-defines it from `__GCC_IEC_559`. The repin alone would leave the two
-paths on different `#ifdef` branches. So a separate change to the
-trusted driver, planned and not part of this one, is to pass
-`-U__GCC_IEC_559 -D__GCC_IEC_559=0 -U__GCC_IEC_559_COMPLEX
--D__GCC_IEC_559_COMPLEX=0` to the host preprocessor (each built-in
-undefined first, so that `-Werror` does not reject the redefinition),
-with a test that checks the two paths' macros together
-(docs/design/FLOATS.md, section 3).
+By default `__STDC_IEC_559__` is defined on neither preprocessing path,
+as the profile claims no Annex F conformance (docs/PROFILE.md): the driver
+selects the frontend's profile without Annex F
+(`Driver.Frontend.frontendProfile`), and passes `-U__GCC_IEC_559
+-D__GCC_IEC_559=0 -U__GCC_IEC_559_COMPLEX -D__GCC_IEC_559_COMPLEX=0` to
+the host preprocessor of `lean-cc -E` and the dependency modes
+(`Driver.Args.profileCppArgs`), so that its `stdc-predef.h` does not
+define it either (docs/design/FLOATS.md, section 3). A user's `-D` or
+`-U` of these macros is refused when compiling
+(`Driver.Frontend.profileMacroNames`), not by `lean-cc -E` or the
+dependency-only modes, where `-D__GCC_IEC_559=2` restores the macro.
 
 ## Complex types (`Complex.lean`, milestone 4)
 
@@ -2330,9 +2332,10 @@ results are those of a GCC-compiled program in the profile's dialect.
   imprecisions*; `complexPart_packed_member`,
   `complexPart_packed_stmtExpr`, `complexPart_packed_derefAddr`,
   `frontend_member_part_forms`). A conversion of the misaligned address
-  is undefined itself, before any part is designated: `&__real__ *(const
-  double _Complex *)&s.z` is undefined (6.3.2.3p7, `Conv.ptrToPtr`;
-  `packed_qualcast_ub`), though `isMemberLv` recognises its operand. The
+  that only adds qualifiers is defined (6.3.2.3p2, `Conv.ptrToPtr`;
+  `packed_qualcast_ok`), and
+  `isMemberLv` recognises the operand of `&__real__ *(const double
+  _Complex *)&s.z`. The
   operand is recognised by its form: through a pointer object, as in
   `p = &s.z, &__real__ *p`, the part designation is undefined, since
   `*p` with `p` misaligned designates no complex object. An access of the part is decided by
@@ -2684,7 +2687,7 @@ signed-zero rules are docs/PROFILE.md's (*NaN results*):
   `sqrt(-0.0)` is `-0.0`, and `sqrt(+inf)` is `+inf` (F.10.4.5). A
   negative operand, including `-inf`, is an invalid operation. It gives a
   quiet NaN, and the C view permits any quiet NaN, of either sign and with
-  any payload, but such a call is refused (see below). A quiet NaN
+  any payload, but `__builtin_sqrt` on it is stuck (see below). A quiet NaN
   operand gives any quiet NaN. A signalling NaN operand may give
   anything, a non-NaN included (`sqrt_values`). As for the arithmetic, the choice is
   made at the operation, and the value is then data.
@@ -2693,7 +2696,7 @@ signed-zero rules are docs/PROFILE.md's (*NaN results*):
   for any use of an indeterminate value. The operand's accesses are
   settled when the builtin returns, as for the other builtins (C17
   6.5.2.2p10).
-- **Refused: a `sqrt` with a domain error** (`sqrtDomainError`: a
+- **Stuck: a `__builtin_sqrt` with a domain error** (`sqrtDomainError`: a
   negative operand other than `-0.0`, `-inf` included; C17 7.12.7.5p2).
   The profile has `math_errhandling & MATH_ERRNO`: `lean-cc` accepts
   `-fmath-errno`, GCC's default, and rejects `-fno-math-errno`. So such a
@@ -2704,16 +2707,18 @@ signed-zero rules are docs/PROFILE.md's (*NaN results*):
   outside the semantics, not undefined (`sqrt_step`). A NaN operand of
   either kind is no domain error and leaves `errno` alone; only a quiet
   one is sure to give a quiet NaN.
-  - **This is a known gap, not a property of C.** C17 defines such a
-    call: it returns an implementation-defined value, a NaN on this
-    profile, and sets `errno` to `EDOM` (7.12.1p2, 7.12.7.5p2). Being
+  - **This is a known gap, not a property of C.** C17 defines the
+    library function's call, and GCC's builtin means it: it returns an
+    implementation-defined value, a NaN on this profile, and with
+    `math_errhandling & MATH_ERRNO`, as on this profile, sets `errno` to
+    `EDOM` (7.12.1p2, 7.12.7.5p2). Being
     stuck makes a defined program fall outside the semantics. No program
     of the theorems' domain reaches it, because the intake refuses
     `__builtin_sqrt` (`slice.expr`). It stays stuck until `errno` is
     modelled, which belongs with the contracts of the C library's
     functions (math domain errors set `errno`), and gets a step then.
-- A `sqrt` on an indeterminate operand (`.undef`, `.mixed`) is undefined,
-  as for `fabs` and any use of an indeterminate value. As `sqrt` is not in
+- A `__builtin_sqrt` on an indeterminate operand (`.undef`, `.mixed`) is
+  undefined, as for `fabs` and any use of an indeterminate value. As it is not in
   `NodeInSlice`, this is a rule of its own, `RedUB.sqrtOperand`, for an
   operand that is not a `double` value (`sqrt_indet_ub`).
 - `__builtin_inf()`, `__builtin_huge_val()` and their `f` forms, and
@@ -2744,8 +2749,8 @@ result back to `l`'s type. For the operators with a floating form
 usual arithmetic conversions of `l`'s type and `r`'s (6.3.1.8p1), a
 floating type, and `r` is already converted to it
 (`SemTestsFltCompoundFrontend`); the shifts promote their operands
-separately (6.5.7p3), but have no floating form. When `ct` is `float` or `double`,
-the node has the floating rules, separate from the integer ones
+separately (6.5.7p3), but have no floating form. When `ct` is a floating
+type with a modelled target format (`fltFmt`), the node has the floating rules, separate from the integer ones
 (`Red.compound`, `Red.incDec`) but with the same accesses:
 
 * **Compound assignment** (`Red.fcompound`): `l` is read once
@@ -2828,10 +2833,9 @@ The rules are relations, through `FltArith` and `FltConv`: where the
 C view permits several results (a NaN of either sign, anything for a
 signalling-NaN operand), the step may take any of them (*Floating
 point*). The choice is the implementation's, not the program's, so it
-is not angelic: if some permitted result of the operation has no
-conversion back, the compound assignment is undefined, even though a
-step takes another result (`RedUB.fcompoundBack`, used through
-`Step.exprUBSome`; docs/design/FLOATS.md, *The compound step's undefined
+is not angelic: `Step.exprUBSome` can add an undefined branch when some
+permitted result has no conversion back (under `RedUB.fcompoundBack`'s
+premises; docs/design/FLOATS.md, *The compound step's undefined
 branches*). `int i = 0; i += x;` with `x` a signalling NaN may compute
 `0.0`, which converts back, or a NaN, which does not: undefined
 (`fcompound_snan_ub`). `RedUB.fcompoundBack` applies only to a node of
@@ -2847,12 +2851,12 @@ to an integer type other than `_Bool`.
 
 `NodeInSlice` covers a floating compound assignment when, besides the
 non-volatile lvalue with an access, `op` has a floating form, `ct` is
-`float` or `double` in the kind's format, and both conversions are
+a floating type whose modelled target format (`fltFmt`) is the kind's, and both conversions are
 conversions of the slice (`FltCompoundInSlice`, `ConvInSlice`, the
 conversion back taken as `fltBack`; `fcompound_back_out`,
 `fcompound_tc_out`); and a
-floating `++`/`--` when `l`'s type is `float` or `double`, `ct` is that
-type and the kind is its format (`FltIncDecInSlice`). So such a node
+floating `++`/`--` when `l`'s type is a floating type with a modelled
+target format (`fltFmt`), `ct` is that type and the kind is its format (`FltIncDecInSlice`). So such a node
 with no step is undefined (`fcompound_inSlice`, `fincDec_inSlice`; an
 `__int128` left operand too, whose floating conversions are in *Small
 constructs*, `fcompound_int128_inSlice`).
@@ -2862,7 +2866,8 @@ refusal, not a claim about C):
 * a volatile left operand (`fcompound_volatile_out`), as for integers
   (*Volatile accesses*): the rules ask a non-volatile lvalue, so such a
   node has no step (`fcompound_volatile_stuck`);
-* `long double`, which has no values here.
+* a floating type with no modelled format (`fltFmt` is `none`: `long
+  double` on the default target, x87 extended).
 
 The `fenvAccess` flag of the nodes is ignored, as for `arith`: a
 floating operation in the scope of `#pragma STDC FENV_ACCESS ON` is
@@ -2908,8 +2913,9 @@ frontend records it as `EnumInfo.compatible`, and
   `negPoint9_to_enum`, `double_to_senum`, `double_to_penum`,
   `double_to_wenum`), as GCC gives. Otherwise the integral part cannot
   be represented by the type, which is undefined (6.3.1.4p1): `(enum
-  U)-1.0`, `enum U e = 0x1p32;`, `256.0` to the packed enumeration, a
-  NaN, an infinity, and an indeterminate value (`negOne_to_enum_ub`,
+  U)-1.0`, `enum U e = 0x1p32;`, `256.0` to the packed enumeration; so
+  are a NaN and an infinity (4p2) and, by the model's rule for
+  indeterminate values, an indeterminate value (`negOne_to_enum_ub`,
   `two32_to_enum_ub`, `two56_to_penum_ub`, `nan_to_enum_ub`,
   `undef_to_enum_ub`). The range is the compatible type's, not the
   constants': a value that no constant names is a value of the type
@@ -2947,7 +2953,7 @@ imaginary part `+0` to the complex type and discarded from it (6.3.1.7):
 `(enum U)(2.9 + 1i)` is `2` (`enum_to_cplx`, `senum_to_cplx`,
 `cplx_to_enum`, `frontend_enum_cplx_conv`). The real part is truncated
 toward zero first and only the integral part is checked (6.3.1.7p2,
-6.3.1.4p1; `fltToInt`): it is undefined when that integral part is out
+6.3.1.4p1, and 4p2 for an infinity or a NaN; `fltToInt`): it is undefined when that integral part is out
 of the compatible type's range, or the real part is an infinity or a NaN,
 as from a real floating type (`cplx_to_enum_ub`), so for an enum
 compatible with `unsigned int` a real part `-0.5` converts to `0`. From a complex type to a C23 `enum
@@ -3583,8 +3589,10 @@ object.
   indeterminate value or a dead pointer is undefined (`Step.condUB`). An
   omitted `for` condition is true (6.8.5.3p2). An iteration statement
   that does not terminate diverges, also one 6.8.5p6 lets an
-  implementation assume terminates. <a id="c17-40"></a>*More defined than C17 (6.8.5p6): forbids* deleting such a loop, or hoisting code past it on the assumption that it terminates (the profile's `loops`, *The profile and its costs*). `break` and `continue`
-  leave the innermost loop (6.8.6.2, 6.8.6.3).
+  implementation assume terminates. <a id="c17-40"></a>*More defined than C17 (6.8.5p6): forbids* deleting such a loop, or hoisting code past it on the assumption that it terminates (the profile's `loops`, *The profile and its costs*). `break` leaves
+  the innermost loop or `switch`, and `continue` goes to the innermost
+  loop's continuation (a `for`'s step, if present, first, 6.8.5.3p1;
+  6.8.6.2, 6.8.6.3; below).
 * **`return`** (6.8.6.4): the value (already converted by the frontend)
   is returned after the activation's objects are freed. Reaching the `}`
   of a function returns no value (`.void`, `Step.nullStop`), also from a
@@ -4462,7 +4470,7 @@ the intake and the semantics. Strict C17 rejects it at file scope
   without a conversion when it has the field's declared type, is copied,
   the field taking an arbitrary value of its width (`Red.litBFIndet`;
   `lit_bf_indet_copied`): the model choice of `Step.initBFIndet`, more
-  defined than C (*Known imprecisions*). <a id="c17-41"></a>*More defined than C17 (6.2.4p6, 6.7.9p10): forbids* giving the field different values at different uses: the model fixes its bits at the copy, where C17 leaves it indeterminate (an unspecified value at each use, or undefined to use where 6.3.2.1p2 applies); per-bit determinacy removes the choice. Undefined, a held value with no
+  defined than C (*Known imprecisions*). <a id="c17-41"></a>*More defined than C17 (6.2.4p6, 6.7.9p10): forbids* giving the field different values at different uses: the model fixes its bits at the copy, where C17 leaves it indeterminate (an unspecified value at each use, or undefined to use where 6.3.2.1p2 applies); PR 4's per-bit determinacy keeps the choice, and retiring it is a later PR of its own (docs/design/C17-PROFILE.md, section 9). Undefined, a held value with no
   write (`RedUB.litStoreBFUB`), as `Step.initBFUB`: the missing value of a call
   (6.9.1p12; `lit_bf_void_ub`), a floating initialiser whose value does
   not fit the field (6.3.1.4p1, `bfFromFloat`; `lit_bf_float_ub`), and a
@@ -6160,11 +6168,13 @@ where C17 7.17.7.5p3 with 6.5.6 has the element size,
 address is exposed, and the result designates an object only as an
 integer-to-pointer conversion of it does (TS 6010; `rmw_ptr_address`).
 An indeterminate old value has no conversion, so no step (`rmw_indet_ub`).
-A floating operation may permit several results (`FltArith`: a NaN
-operand, F.3), and some of them may have no conversion back to an
-integer object (a NaN, an infinity, an out-of-range value, 6.3.1.4p1):
-then the operation is undefined although other results have a step
-(`AtomicUBSome.farithBack`, `Step.atomicUBSome`; `rmw_snan_ub`), as
+A floating read-modify-write of the slice through a nonvolatile lvalue
+(a volatile-qualified one is stuck, *Volatile*) has an undefined branch, beside any
+normal step, if a result the floating operation permits for the loaded
+value (`FltArith`; several for a NaN operand, F.3) has no conversion
+back to an integer object other than a `_Bool` (a truncated value out of
+range, 6.3.1.4p1; a NaN or an infinity, 4p2); the premises are
+`AtomicUBSome.farithBack`'s and `Step.atomicUBSome`'s (`rmw_snan_ub`), as
 `RedUB.fcompoundBack` has it for the non-atomic operator; the result of
 the operation is not angelic.
 The value is the old value for the fetch-then-operate forms and postfix
@@ -9951,8 +9961,7 @@ profile record that names them (`C.Profile`, one per unit,
 flags that select them (docs/DRIVER.md, *The profile*) have landed
 (#232); each field has one value, so no rule reads it yet. The rules
 that will read the fields, with their further values, come later
-(docs/design/C17-PROFILE.md, section 3, and the stacked design PR,
-#280).
+(docs/design/C17-PROFILE.md, sections 3 and 8).
 
 | Choice | C17 | Forbids |
 |---|---|---|
@@ -9971,16 +9980,16 @@ that will read the fields, with their further values, come later
 | [Effective types](#c17-3) | 6.5p7 | type-based alias analysis (GCC's `-fstrict-aliasing`, on from `-O2`), the profile field `aliasing` (*The profile and its costs*) |
 | [Alignment](#c17-4) | 6.3.2.3p1, p7 | inferring the destination type's alignment from the conversion alone (folding a later test of the pointer's low bits, say); a direct load or store of the destination type through the pointer still has that alignment (`Mem.Aligned`), so alignment-based loads and stores at such an access stay allowed; a member access does not (`Red.member` forms the member's designator from a misaligned structure pointer and `Mem.Load` checks only the member's alignment, *Pointer arithmetic within a structure*), so a `char` member read through a `struct S *` from `void *` is no evidence of `struct S`'s alignment |
 | [Pointer operations](#c17-5) | 6.3.2.3p7, 6.5.6p8 | using the first element's representation as the bound of a character pointer derived from it (`(unsigned char *)&a[0] + 5` for `int a[2]`), to rule out its reaching the next element; the library's rule for `memcpy` covers only the library's accesses, not ordinary character-pointer arithmetic |
-| [Builtins](#c17-6) | 6.7.3p6 | discarding the path of a nonempty copy into a `const` member of a writable object, or assuming the member unchanged across it (PR 3's `WritableAt` makes the structure case undefined; a union whose overlapping member is writable, `union { const int x; int y; } u` copied into through `(void *)&u.x`, still passes until decision 52) |
-| [Builtins](#c17-7) | 7.1.4p1, 7.24.1p2 | using a zero-length copy's `const`-member destination to discard the path (PR 3 keeps it for a pointer that may also designate a writable enclosing object, and decision 52's designated subobject makes it exact; the stacked design PR, #280) |
+| [Builtins](#c17-6) | 6.7.3p6 | discarding the path of a nonempty copy into a `const` member of a writable object, or assuming the member unchanged across it (PR 3's `WritableAt` makes the structure case undefined; a union whose overlapping member is writable, `union { const int x; int y; } u` copied into through `(void *)&u.x`, still passes until decision 52 (whose designation, kept apart from a `void *` cast's widened bounds, judges it), though the expression names `u.x`, and a copy of the whole union whose writable witnesses come from an alternative other than the one last stored (`{ .x = 1 }` copied to through `&u`, or bits spread over alternatives) stays defined beyond it, until the semantics records the union's last-stored member, and so does a copy into a `const` flexible array element that lies within the structure's size, which also has an unqualified padding witness (a copy through `&s.a[0]` until decision 52; a copy of the whole structure through `&s` beyond it, a separate follow-up): PR 3 keeps #162's designation check for volatility only, and adds none for `const`) |
+| [Builtins](#c17-7) | 7.1.4p1, 7.24.1p2 | using a zero-length copy's `const`-member destination to discard the path (PR 3 keeps it for a pointer that may also designate a writable enclosing object, and decision 52's designated subobject makes it exact; docs/design/C17-PROFILE.md section 4.4) |
 | [Atomics](#c17-8) | 6.7.3p6 | treating an atomic access through a non-volatile `_Atomic` lvalue of a volatile object (`*(_Atomic int *)(void *)&v`) as unreachable; the semantics gives it a non-volatile atomic step |
 | [Structures and unions](#c17-9) | 6.2.6.1p6, p7 | a store wider than the member that changes the padding next to it, or the bytes of a union beyond the stored member, when a character read can observe them |
 | [Structures and unions](#c17-10) | 6.7.9p9, 6.7.9p10, 6.2.6.1p6 | emitting other values for those bytes, or folding a character read of one (byte 1 of a static `struct { char tag; int value; } s = { 1, 2 };`, explicitly initialised, say; an implicitly initialised one already has zero padding under 6.7.9p10) to a value other than zero |
-| [Structures and unions](#c17-11) | 6.7.9p10, p23 | leaving out the zero write to an explicitly initialised member when an initialiser can observe it |
+| [Structures and unions](#c17-11) | 6.7.9p10, p23, 6.2.4p6 | leaving out the zero write to an explicitly initialised member when an initialiser can observe it, and, after PR 3, assuming on a re-entry a value other than zero for a byte C17 still leaves indeterminate that the prefill zeroes |
 | [Structures and unions](#c17-12) | 6.2.6.1p6, p7 | leaving out the zero stores to an initialised automatic aggregate's padding and to a union's bytes beyond its initialised member, when a later byte read can observe them, for the bytes whose observed value the prefill determines (padding inside a member written by a whole-value step, `Step.initAggV` with `PadStore` in `struct Outer { struct S s; } o = { .s = seed };`, may hold any value), and the zeroing of an omitted union subobject's whole representation by its implicit zero step (`Step.initZero`: in `struct Outer { int tag; union { unsigned char c; unsigned char bytes[2]; } u; } o = { (o.u.bytes[1] = 42, 1) };` it overwrites the 42, which 6.2.6.1p7 lets the byte beyond `c` keep; the intake's refusal of that initialiser limits reachability, not the semantic cost) |
 | [Structures and unions](#c17-13) | 6.7.9p10 | nothing (`Step.initIndet` stays an alternative, so a compiler may leave the bytes as they are; `Step.initAgg` only adds behaviours) |
 | [Structures and unions](#c17-14) | 6.5.6p8, J.2 | field-sensitive alias analysis (`s.a[i]` does not alias `s.b`), treating as unreachable the formation of a pointer past a member array's bounds without an access (`s.a + 3` evaluated and discarded for `struct { int a[2], b[2]; } s` has a step under `Red.ptrAdd` and `Mem.PtrAdd.blk`), treating as unreachable the subtraction of pointers to distinct members (`&s.b - &s.a` for `struct { int a, b; } s`, defined by `Red.ptrDiff` and `Mem.SameObj.blk` as both are in one block, where 6.5.6p9 asks for one array), treating as unreachable a relational comparison of pointers into different member arrays (`&s.a[0] < &s.b[0]` for `struct { int a[2], b[2]; } s` steps under `Red.ptrRel` and `Mem.SameObj.blk`, where 6.5.8p5 orders only members of one structure and elements of one array), and using a subobject's size (what `__builtin_object_size(p, 1)` reports; the intake refuses the builtin) as a bound on later accesses, which decision 52's subobject provenance will allow |
-| [Structures and unions](#c17-15) | 6.7.3p6 | assuming that a `const` member keeps its value across a store through a pointer to the enclosing object (no compiled program pays it: the intake refuses such members; the typed blocks of the stacked design PR (#280) make the store undefined) |
+| [Structures and unions](#c17-15) | 6.7.3p6 | assuming that a `const` member keeps its value across a store through a pointer to the enclosing object (no compiled program pays it: the intake refuses such members; the typed blocks of docs/design/C17-PROFILE.md make the store undefined, except where overlapping union alternatives supply a writable witness for each bit written, or into a flexible array element within the structure's size, as for a copy (*Builtins*); decision 52 makes a store through a member pointer, `&s.a[0]` included, exact (its designation, not a cast's widened bounds, judging the qualifiers), a byte write over a whole union with writable witnesses from an alternative other than the one last stored waits for a record of the union's last-stored member, and a byte write through the whole structure over the flexible element's bytes for a separate follow-up; a typed whole-object assignment to either is already a constraint violation, 6.3.2.1p1, 6.5.16p2) |
 | [Structures and unions](#c17-16) | 6.3.2.3p7, 6.5.2.3p4, 6.5.3.2p4 | using the enclosing structure's alignment, rather than the accessed member's, at an access through a member (widening or merging accesses to a `char` member to the structure's alignment, say) |
 | [Arrays of arrays](#c17-17) | 6.5.6p8, p9, 6.5.8p5, J.2 | assuming that an index, a pointer difference or a relational comparison stays within one row (dependence analysis that interchanges or vectorises loops over `a[i][j]`, or treating `&a[1][0] - &a[0][0]` or `&a[0][0] < &a[1][0]` as undefined) |
 | [Arrays of arrays](#c17-18) | 6.7.9p10 | nothing (`Step.initIndet` stays an alternative for these objects too, its `objSize` premise covering nested arrays, so a compiler may leave the bytes as they are; `Step.initAgg` only adds behaviours) |
@@ -9991,7 +10000,7 @@ that will read the fields, with their further values, come later
 | [Structures and unions as values](#c17-23) | 6.2.4p2 | assuming that a pointer member received from the environment is dead after its object's lifetime ends (dead-pointer reasoning on such values) |
 | [Structures and unions as values](#c17-24) | 6.7.3p6 | assuming that a `const` member keeps its value across a whole store into it through a cast |
 | [Structures and unions as values](#c17-25) | 6.2.4p2, 6.5.6p9, 6.5.3.2p4 | the same lifetime assumption for pointers the environment stores in a structure, and carrying the provenance one use of such a pointer resolved to another use of it (each load resolves afresh, so `s.p - a` and `*s.p` are both defined) |
-| [Bit-fields](#c17-26) | 6.2.4p6, 6.7.9p10 | giving the never-written neighbouring bits different values at different uses: the model fixes them at the store, where C17 leaves them indeterminate (an unspecified value at each use, or undefined to use where 6.3.2.1p2 applies); per-bit determinacy (the stacked design PR, #280) removes the choice |
+| [Bit-fields](#c17-26) | 6.2.4p6, 6.7.9p10 | giving the never-written neighbouring bits different values at different uses: the model fixes them at the store, where C17 leaves them indeterminate (an unspecified value at each use, or undefined to use where 6.3.2.1p2 applies); PR 4's per-bit determinacy (docs/design/C17-PROFILE.md, section 6) keeps the choice, and retiring it is a later PR of its own (section 9 there, the retirement obligation) |
 | [Bit-fields](#c17-27) | 6.2.4p6, 6.7.9p10 | giving the field different values at different uses: the model fixes its bits at the copy, where C17 leaves it indeterminate (an unspecified value at each use, or undefined to use where 6.3.2.1p2 applies): the field holds determinate bits in the model |
 | [Bit-fields](#c17-28) | 6.3.2.3p7, 6.5.2.3p4, 6.5.3.2p4 | assuming a structure's alignment for a bit-field access through a misaligned structure pointer |
 | [Bit-fields](#c17-29) | 6.5p2 | treating an unsequenced character access to a byte holding a bit-field, in either direction, as undefined when the character lvalue is the structure's representation |
@@ -10013,7 +10022,7 @@ that will read the fields, with their further values, come later
 | [Variable length arrays and `alloca`](#c17-121) | 6.5p2 | treating as undefined, or reordering, a side effect in an evaluated `sizeof` operand of VLA type that is unsequenced with another access to the same object in the full expression |
 | [Variable length arrays and `alloca`](#c17-122) | 6.7.6.2p5 | assuming that the evaluated bound of a variably modified parameter is positive |
 | [Variable length arrays and `alloca`](#c17-123) | 6.7.6.2p6 | assuming that variably modified operands whose types must be compatible have equal evaluated lengths (folding a comparison, or a difference's scaling, on that assumption) |
-| [Compound literals](#c17-41) | 6.2.4p6, 6.7.9p10 | giving the field different values at different uses: the model fixes its bits at the copy, where C17 leaves it indeterminate (an unspecified value at each use, or undefined to use where 6.3.2.1p2 applies); per-bit determinacy removes the choice |
+| [Compound literals](#c17-41) | 6.2.4p6, 6.7.9p10 | giving the field different values at different uses: the model fixes its bits at the copy, where C17 leaves it indeterminate (an unspecified value at each use, or undefined to use where 6.3.2.1p2 applies); PR 4's per-bit determinacy keeps the choice, and retiring it is a later PR of its own (docs/design/C17-PROFILE.md, section 9) |
 | [Compound literals](#c17-42) | 6.7.9p23 | evaluating another initialiser between the writes of a zero step over a structure or union, or over an array of scalars (`Red.litZero` zeroes an omitted `int a[2]` member in one step, so an initialiser reaching the earlier instance never sees one element zeroed and the other still holding its old value), and splitting a string initialiser's character writes from its zero-filled tail so that a sibling initialiser runs between them (`Red.litString` writes both in one `Mem.setBytes`: on a re-evaluation of a literal whose `char a[4]` member is initialised by `"x"`, a sibling never sees the new `a[0]` with the old `a[3]`, though 6.7.9p14 and p21 do not tie the explicit characters to the implicit zeros; `Step.initString` does the same for a declared array, *Arrays initialised from a literal*), and moving a zero step relative to the explicit stores: `Red.litZero` takes only the first pending step, so on a re-evaluation of a literal with steps for `.a`, an omitted `.b` and `.c`, a sibling reading the earlier instance never sees the new `c` with the old `b`, though 6.7.9p19 does not place the implicit zero relative to the explicit stores |
 | [Compound literals](#c17-43) | 6.2.6.1p6, p7 | leaving out the zero stores to a compound literal's padding and to a union's bytes beyond its initialised member, when a later byte read can observe them, and, for an omitted nested union member, leaving another member's bytes beyond the first named member unchanged (`Red.litZeroAgg` zeroes the whole union, so a previously nonzero `a[1]` of `union { unsigned char c; unsigned char a[2]; }` reads 0 after a re-evaluation, where 6.7.9p10 and p21 initialise only the first named member and padding), and, on a re-evaluation, changing the value of those bytes once they are determinate, for the bytes no step covers (a store of a different value, a fresh zero over a nonzero byte included; writing back the value a byte already holds changes nothing a read sees) |
 | [Compound literals](#c17-44) | 6.7.9p10, p23 | leaving out the start's zero write to the field bits of such a byte when an initialiser can observe it (through a pointer to an earlier instance, after a byte copy made the byte indeterminate) |
@@ -10088,13 +10097,14 @@ that will read the fields, with their further values, come later
 | [Known imprecisions (TODO)](#c17-112) | TS 6010, 6.5.2.3, 6.5.16p3 | committing the ambiguous pointer at the designator, before `f(p)` runs: `Red.member` commits at designation, so a designator-first schedule chooses the block then, and `f`'s `p - 1` becomes the undefined use, after `f`'s earlier events; the model's later commitment lets `f`'s subtraction choose the other block, so the cost is the earlier commitment, not an earlier undefined behaviour (the intake refuses bit-field accesses, so no compiled program meets it) |
 | [Known imprecisions (TODO)](#c17-113) | 6.5.16.1p3 | assuming that the source and destination of a bit-field or member assignment do not overlap inexactly, or overlap exactly only with compatible types (an initialised `unsigned int n:3` assigned to an overlapping `signed int i:3` of the same union has a step under `Red.bfAssign`) |
 | [Known imprecisions (TODO)](#c17-114) | 6.5p2 | treating such an unsequenced character access as undefined (or the execution as unreachable), and reordering the field's read-modify-write past the character access so that the result is none of the semantics' orders (a character store lost on the write-back) |
-| [Known imprecisions (TODO)](#c17-115) | 6.2.4p6, 6.7.9p10 | giving the field different values at different uses: the model fixes its bits at the copy, where C17 leaves it indeterminate (an unspecified value at each use, or undefined to use where 6.3.2.1p2 applies); per-bit determinacy (the stacked design PR, #280) removes the choice |
-| [Known imprecisions (TODO)](#c17-116) | 6.2.4p6, 6.7.9p10 | giving the never-written neighbour different values at different uses, or, where 6.3.2.1p2 applies, treating a branch on it as undefined |
+| [Known imprecisions (TODO)](#c17-115) | 6.2.4p6, 6.7.9p10 | giving the field different values at different uses: the model fixes its bits at the copy, where C17 leaves it indeterminate (an unspecified value at each use, or undefined to use where 6.3.2.1p2 applies); PR 4's per-bit determinacy (docs/design/C17-PROFILE.md, section 6) keeps the choice, and retiring it is a later PR of its own (section 9 there, the retirement obligation) |
+| [Known imprecisions (TODO)](#c17-116) | 6.2.4p6, 6.7.9p10 | giving the never-written neighbour different values at different uses, or, where 6.3.2.1p2 applies, treating a branch on it as undefined (retiring it lets uses differ, and makes the branch undefined only there) |
 
 **Less defined than C17**: the parts of the entries above that are
 undefined where C17 is defined, or allow an outcome C17 excludes, each
 kept out of the compiler's domain by an intake refusal or blocked on a
-named refusal PR (decision 72; *Conventions*). The other entries in
+named refusal PR (decision 72; *Conventions*). One row, `c17-127`, is
+less defined than C99, not C17: a C99-only departure. The other entries in
 that direction are under *Restrictions of the supported domain* and
 *Known imprecisions*.
 
@@ -10110,6 +10120,7 @@ that direction are under *Restrictions of the supported domain* and
 | [Variable length arrays and `alloca`](#intake-refusals-for-vlas) | 6.2.4p7, 6.3.2.3p6, 6.5.2.4p2, 6.5.6p9, 6.5.16.2p3, 6.7.2.1p18 | `slice.vla` (tests/lean/IntakeTests.lean `vla_nodes_rejected`), and the dedicated refusals of *Intake refusals for VLAs*, each with its test and mutant, that stay when it is lifted |
 | Known imprecisions (TODO) | 6.7.9p19 | `slice.init-order` (tests/intake/reject/init-order.c, init-order-struct.c) |
 | Known imprecisions (TODO) | 6.7.9p19 | `slice.expr`, which refuses compound literals (tests/intake/reject/complit-bitfield.c) |
+| [Bytes and the uninitialised-read rule](#c17-127) | N1256 6.7.8p10, 6.2.6.1p3 (C99 units only) | blocking: the widening milestone, which defines these uses in C99 units or excludes them from the domain of the internal bridge, the widened statements and the external C99 bridge (docs/design/CHOICE-ORACLE.md, section 9); a deliberate C99-only departure, which the pre-PR-3 indeterminate-read fix keeps |
 
 
 ## Restrictions of the supported domain
@@ -10272,12 +10283,15 @@ justified*):
    `setup_arg_pages` maps 128 KiB beyond the arguments and environment,
    less if `RLIMIT_STACK` is smaller) are covered in full. TODO: a startup that runs our units on a fixed
    stack with a mapped-out guard, or a model of growth (FOLLOWUP-2).
-12. **Allocations in gaps of the read-only data** (restricting the
+12. **Allocations in gaps inside the `.rodata` hull** (restricting the
    guarantee; PR 21's eighth review). The target image takes as
-   read-only one range, the hull of the image's `.rodata` pieces
-   (`Link.Linked.toImage`), and an environment allocation touching it is
-   no `Open.Ops.alloc` step. When the read-only data lies in two
-   loadable segments with unmapped pages between them (a far read-only
+   read-only the hull of the image's `.rodata` pieces, one range when the
+   image has `.rodata` pieces (`Link.Linked.toImage`; besides it the kept `PT_GNU_RELRO` ranges,
+   `Linked.relro`, each page of which the image check requires a
+   `PT_LOAD` to map at startup, `ImageCheck.relroMapProblems`), and an environment
+   allocation touching it is no `Open.Ops.alloc` step. When the
+   `.rodata` pieces lie in two loadable segments with unmapped pages
+   between them (a far read-only
    section, `-Wl,--section-start`), Linux leaves those pages free, and
    an allocator that maps writable storage there and hands it out has
    a response outside the target's traces: such an execution is not
@@ -10473,9 +10487,14 @@ subobjects and emits the initialisation steps in layout order, so for
 (`frontend_designators_layout_order`); `lean-cc` refuses every designator
 there, in order or not (TODO: the frontend keeps the list's order, then a
 repin, lifts it); a function declared
-in a `for` clause 1 (a constraint violation, 6.8.5p3, which the
-frontend's elaboration erases: `lean-cc` rejects it from the syntax
-tree, `[stmt.for-decl]`, also through a `typedef` name or `typeof`);
+in a `for` clause 1 (a constraint violation, 6.8.5p3): a clause 1 that
+declares no object, only a function (also through a `typedef` name or
+`typeof`), is rejected by the frontend itself (`[stmt.for-decl]`,
+"declares no object"); a function declarator beside an object, which the
+frontend's elaboration erases, is rejected by `lean-cc` from the syntax
+tree (`[stmt.for-decl]`, `Driver/Frontend.lean`: in the statements its
+walk reaches, which does not descend into expressions, so a `for` inside
+a statement expression is not checked, issue #316);
 static objects
 that no placement fits below `2 ^ 47` (`Mem.addrBound`: there is no
 startup memory, as no image of them can be loaded); enumerated types of different units,
@@ -10553,11 +10572,11 @@ checked for compatibility (*Type compatibility*).
 
 * **Block-scope `const` compound literals stay distinct** (6.5.2.5p7,
   which lets literals with `const`-qualified types share storage). The
-  mergeable storage of decision 49:d (the stacked design PR,
-  #280) covers string literals and file-scope `const` compound
+  mergeable storage of decision 49:d (docs/design/C17-PROFILE.md,
+  section 4.2) covers string literals and file-scope `const` compound
   literals, which are initialised once before the program starts. A
   block-scope literal is initialised again each time its expression is
-  evaluated (6.5.2.5p16), so two that agreed when placed can come to
+  evaluated (6.5.2.5p5, p6, and p15's example), so two that agreed when placed can come to
   differ after their shared address was observed, and the semantics
   would need the merged blocks to stay byte-compatible for their shared
   lifetime. It keeps them distinct, which is more defined than C. <a id="c17-88"></a>*More defined than C17 (6.5.2.5p7): forbids* merging block-scope `const` compound literals with equal values or overlapping representations.
@@ -11224,12 +11243,20 @@ checked for compatibility (*Type compatibility*).
   it a volatile write in list order. This is not a refinement: the
   trace misses an event C17 requires, so it is an imprecision, which the
   intake keeps out of reach by refusing volatile structures (the typed
-  blocks of the stacked design PR, #280, fix it). Only a string step (`Step.initString`) and a structure
+  blocks of docs/design/C17-PROFILE.md fix it for scalar members with a
+  volatile store rule: PR 3 makes their stores and zeroing take the
+  inherited qualifier, as volatile writes in list order; an
+  inherited-volatile complex member keeps this plain write, enumerated
+  and x87 `long double` members keep having no leaf rule, and volatile string and bit-field steps stay
+  without a rule; an implicit zero step over a subtree containing such a
+  leaf is zeroed by one plain write over it, without its volatile
+  events (main's silent `Step.initZero` transitions are kept, and the
+  fallback can supply one where main has none), its section 4.4). Only a string step (`Step.initString`) and a structure
   or union store (`Step.initStore`) inside a volatile object check
   `volAbove`, and they have no rule. The intake refuses volatile
   structures and unions, so no compiled program has such an
-  initialiser. The fix, a PR of its own, is for `initStore` and
-  `initZero` to take the inherited qualifier.
+  initialiser. The fix for scalar members, in PR 3, is for `initStore`
+  and `initZero` to take the inherited qualifier.
 * A conversion from `void *` is not checked for alignment, and a pointer
   to `T` not aligned for `T` (only an implementation-defined integer
   conversion or bytes make one) converted to a pointer to another
@@ -11472,13 +11499,13 @@ checked for compatibility (*Type compatibility*).
 * An indeterminate value copied into a bit-field (`Red.bfAssignIndet`,
   `Step.initBFIndet`, `Red.litBFIndet`) gives the field an arbitrary determinate value of
   its width, where C leaves it indeterminate: more defined than C, as
-  for the neighbouring bits below. <a id="c17-115"></a>*More defined than C17 (6.2.4p6, 6.7.9p10): forbids* giving the field different values at different uses: the model fixes its bits at the copy, where C17 leaves it indeterminate (an unspecified value at each use, or undefined to use where 6.3.2.1p2 applies); per-bit determinacy (the stacked design PR, #280) removes the choice.
+  for the neighbouring bits below. <a id="c17-115"></a>*More defined than C17 (6.2.4p6, 6.7.9p10): forbids* giving the field different values at different uses: the model fixes its bits at the copy, where C17 leaves it indeterminate (an unspecified value at each use, or undefined to use where 6.3.2.1p2 applies); PR 4's per-bit determinacy (docs/design/C17-PROFILE.md, section 6) keeps the choice, and retiring it is a later PR of its own (section 9 there, the retirement obligation).
 * A bit-field store into indeterminate bytes gives the other bits of
   those bytes arbitrary determinate values (`fillIndet`; *Bit-fields*,
   *Model choice (indeterminate neighbours)*). After a `goto` past the
   declaration of `struct S s;`, a store to `s.a` makes `s.b` in the same
   byte determinate, so branching on `s.b` is defined, more defined than
-  C. <a id="c17-116"></a>*More defined than C17 (6.2.4p6, 6.7.9p10): forbids* giving the never-written neighbour different values at different uses, or, where 6.3.2.1p2 applies, treating a branch on it as undefined. Per-bit determinacy in `Mem` would make it undefined.
+  C. <a id="c17-116"></a>*More defined than C17 (6.2.4p6, 6.7.9p10): forbids* giving the never-written neighbour different values at different uses, or, where 6.3.2.1p2 applies, treating a branch on it as undefined. PR 4's per-bit determinacy keeps this; retiring it, which lets uses differ and makes such a branch undefined only where 6.3.2.1p2 applies, is a later PR (docs/design/C17-PROFILE.md, section 9).
 * Bit-field accesses are value-level about indeterminacy, where the byte
   model would keep more. A read of a partly initialised field is wholly
   indeterminate (`bfVal` gives `undef`, not a `mixed` value): copying a
@@ -11489,8 +11516,10 @@ checked for compatibility (*Type compatibility*).
   (`Red.bfAssignIndet`, `Step.initBFIndet`) stores arbitrary bits, even
   those whose source bytes are known (`u` with only its low byte 42,
   assigned to `unsigned a:8`, may store any byte). C17 makes both values
-  wholly indeterminate, so neither is undefined where C is not. The
-  per-bit determinacy above would give both precisely.
+  wholly indeterminate, so neither is undefined where C is not. PR 4's
+  per-bit determinacy keeps this, and a later narrowing PR can make a
+  read or store case precise only where each outcome it drops is one
+  C17 excludes (docs/design/C17-PROFILE.md, section 6).
 * **Variable length arrays** (*Variable length arrays and `alloca`*)
   are more defined than C17 in these places. An array type with a
   variable length is compatible with any array type of compatible
@@ -11673,22 +11702,6 @@ checked for compatibility (*Type compatibility*).
   an address that is a comma expression's value, through any chain of
   right operands (`*((void)0, &s.data)`, `*((void)0, ((void)0,
   &s.data))`, 6.5.17p2; `addrTarget`, `flex_member_decay_comma_addr`).
-* **Stricter than GCC: qualification-only pointer conversions.**
-  `Conv.ptrToPtr` checks the referenced type's alignment (`ptrAlign`)
-  for every pointer-to-pointer conversion not from `void *`, including
-  one that only adds qualifiers (`int *` to `const int *`, 6.3.2.3p2;
-  *Alignment*). `ptrAlign` is 1, no requirement, for a structure or
-  union (as for any type without an alignment there), so `struct S *`
-  to `const struct S *` is not checked; an access through it is.
-  This follows the letter of 6.3.2.3p7 with 6.2.5p26, but GCC does
-  nothing at the conversion, and 6.3.2.3p2 can be read as defining it
-  (the result compares equal to the original). So converting a
-  misaligned `int *` (`(int *)1`, from the integer, or from a foreign
-  function) to `const int *` is undefined here though it has an
-  effect-free compiled meaning. Relaxing the rule for conversions whose
-  pointees agree after erasing qualifiers would only add defined
-  behaviour, and the lowering leaves the value unchanged; that is a
-  possible later semantics pull request.
 * Atomics (*Atomics*): the operators on `_Atomic` objects are sequenced
   like the generic functions, which is more defined than C17 6.5p2; the
   atomic versions of structures, unions and (on the baseline target)

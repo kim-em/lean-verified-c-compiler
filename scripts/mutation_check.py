@@ -870,7 +870,7 @@ MUTATIONS += [
     dict(id="link-ro-none",
          what="toImage: the image has no read-only data, so .rodata is writable",
          file=LINK,
-         hunks=[("  readOnly := if L.ofKind .rodata = [] then [] else [L.hull .rodata]\n",
+         hunks=[("  readOnly := (if L.ofKind .rodata = [] then [] else [L.hull .rodata]) ++ L.relro\n",
                  "  readOnly := []\n")],
          test=(LINKTESTS, "fixture_image")),
     dict(id="tgt-ro-ignored",
@@ -1207,8 +1207,8 @@ MUTATIONS += [
     dict(id="c-r1-conv-align",
          what="Conv.ptrToPtr: a conversion to a misaligned pointer is defined (only accesses check alignment)",
          file=C_VAL,
-         hunks=[("(fromVoidPtr src = true ∨ m.Aligned (m.norm p) (ptrAlign T q)) →",
-                 "(fromVoidPtr src = true ∨ m.Aligned (m.norm p) 1) →")],
+         hunks=[("∨ addsQuals src q = true ∨ m.Aligned (m.norm p) (ptrAlign T q)) →",
+                 "∨ addsQuals src q = true ∨ m.Aligned (m.norm p) 1) →")],
          test=(C_TESTS_R1, "ptr_conv_misaligned_ub")),
     dict(id="c-r1-fallthrough",
          what="Step.nullStop: falling off a non-void function returns an indeterminate value, so returning "
@@ -1735,8 +1735,7 @@ MUTATIONS += [
          what="Conv.ptrToPtr: a conversion from void * is checked for alignment, so a void * round trip of a "
               "misaligned int * is undefined",
          file=C_VAL,
-         hunks=[("(fromVoidPtr src = true ∨ m.Aligned (m.norm p) (ptrAlign T q)) →",
-                 "(False ∨ m.Aligned (m.norm p) (ptrAlign T q)) →")],
+         hunks=[("(fromVoidPtr src = true ∨ addsQuals src q = true ∨", "(False ∨ addsQuals src q = true ∨")],
          test=(C_TESTS_R4, "void_ptr_round_trip")),
     dict(id="c-r4-env-align",
          what="InitBlock.objEnv: the alignment is the witness declaration's, so _Alignas(32) on another "
@@ -3260,15 +3259,17 @@ MUTATIONS += [
          hunks=[("    if meetsOurs s.addr (s.addr + s.size) then some (.dynSection", "    if false then some (.dynSection")],
          test=(ELFTESTS, "dyn_section_foreign")),
     dict(id="img-relro-static",
-         what="dynamicProblems: PT_GNU_RELRO is checked in a static file, where no dynamic loader applies it",
+         what="relroRanges: a static file's PT_GNU_RELRO counts (in dynamicProblems, the loader's view and the model), though no dynamic loader applies it",
          file=IMGCHECK,
-         hunks=[("g.type == Elf.PT_GNU_RELRO && f.segments.any (·.type == Elf.PT_INTERP)", "g.type == Elf.PT_GNU_RELRO")],
-         test=(ELFTESTS, "dyn_relro_static")),
+         hunks=[("(f.segments.any (·.type == Elf.PT_INTERP) || f.header.type == Elf.ET_DYN)", "true")],
+         # ImageTests, which ElfTests imports, is built first.
+         test=(IMGTESTS, "model_relro")),
     dict(id="img-relro-dynamic",
-         what="dynamicProblems: PT_GNU_RELRO is never checked",
+         what="relroRanges: no file's PT_GNU_RELRO counts (in dynamicProblems, the loader's view and the model)",
          file=IMGCHECK,
-         hunks=[("g.type == Elf.PT_GNU_RELRO && f.segments.any (·.type == Elf.PT_INTERP)", "g.type == Elf.PT_GNU_RELRO && false")],
-         test=(ELFTESTS, "dyn_relro_static")),
+         hunks=[("(f.segments.any (·.type == Elf.PT_INTERP) || f.header.type == Elf.ET_DYN)", "false")],
+         # ImageTests, which ElfTests imports, is built first.
+         test=(IMGTESTS, "model_relro")),
 ]
 
 # PR 21's fourth review (R4): the image's placement of the blocks (the
@@ -3319,10 +3320,11 @@ MUTATIONS += [
          hunks=[("23, 24, 25, 26, 27, 28, 29, 30,\n", "23, 24, 25, 26, 27, 28, 29, 30, 32, 33,\n")],
          test=(ELFTESTS, "dyn_preinit")),
     dict(id="r5-relro-round",
-         what="dynamicProblems: PT_GNU_RELRO's end is not rounded down (a trailing partial page counts as protected)",
+         what="relroRanges: PT_GNU_RELRO's end is not rounded down (a trailing partial page counts as protected)",
          file=IMGCHECK,
          hunks=[("    let hi := (g.vaddr + g.memsz) / 4096 * 4096\n", "    let hi := g.vaddr + g.memsz\n")],
-         test=(ELFTESTS, "dyn_relro_partial")),
+         # ImageTests, which ElfTests imports, is built first.
+         test=(IMGTESTS, "model_relro")),
     dict(id="r5-relro-piece-code",
          what="dynamicProblems: PT_GNU_RELRO may cover a foreign .text piece",
          file=IMGCHECK,
@@ -5537,8 +5539,8 @@ MUTATIONS += [
     dict(id="m4vb-link-foreign",
          what="Link.link: a foreign component's table entries are kept",
          file=LINK,
-         hunks=[("      vols := (cs.filter (!·.foreign)).flatMap Component.ownVols }",
-                 "      vols := cs.flatMap Component.ownVols }")],
+         hunks=[("      vols := (cs.filter (!·.foreign)).flatMap Component.ownVols\n",
+                 "      vols := cs.flatMap Component.ownVols\n")],
          test=(OPEN_VOL_TESTS, "link_vols_ours")),
     dict(id="m4vb-ownvols-symbol",
          what="Component.ownVols: an entry at a symbol's label (erased when preempted) is kept",
@@ -6067,7 +6069,7 @@ CONT_WORDS = frozenset("""
     by_contra contradiction trivial assumption congr ext funext specialize generalize
     change conv injection left right exists use skip done and_intros bv_decide grind
     norm_cast push_cast clear rename_i show_term absurd calc_step nth_rewrite
-    truth subobject check c m stk h byte resolve run_tac
+    truth subobject check c m stk h ha byte resolve run_tac replace
     """.split())
 
 
@@ -15547,6 +15549,118 @@ MUTATIONS += [
          test=(ABI_TESTS, "not_defCovered_atomic_vaList_body")),
 ]
 
+# PIC PR 2 (docs/design/CODE-MODELS.md, D5): RELRO ranges in the model.
+# Link.link keeps a component's PT_GNU_RELRO ranges only where they meet
+# no other component's piece and no object our units may modify
+# (Linked.relroKept); toImage adds the kept ones to Image.readOnly; the image
+# check refuses more than one PT_GNU_RELRO header in a dynamically loaded
+# file, and refuses a range the link dropped (modelWith); relroRanges
+# treats an ET_DYN file without a PT_INTERP (a shared object, or a static
+# PIE) as dynamically loaded (the helper only, on a constructed Elf.File:
+# the reader refuses such a file; PIC PR 4 is to admit shared objects).
+MUTATIONS += [
+    dict(id="d5-relro-ro",
+         what="toImage: the kept RELRO ranges are not read-only",
+         file=LINK,
+         hunks=[("  readOnly := (if L.ofKind .rodata = [] then [] else [L.hull .rodata]) ++ L.relro\n",
+                 "  readOnly := (if L.ofKind .rodata = [] then [] else [L.hull .rodata])\n")],
+         test=(LINKTESTS, "relro_kept")),
+    dict(id="d5-relro-none",
+         what="Link.link: no RELRO range is kept",
+         file=LINK,
+         hunks=[("  if errs.isEmpty then .ok { L with relro := Linked.relroKept cs L } else .error errs\n",
+                 "  if errs.isEmpty then .ok { L with relro := [] } else .error errs\n")],
+         test=(LINKTESTS, "relro_kept")),
+    dict(id="d5-relro-pieces",
+         what="relroCandidates: a range may meet another component's piece",
+         file=LINK,
+         hunks=[("      !(cs.zipIdx.any fun (c', j) => j != i && c'.pieces.any fun p => p.base < p.hi && lo < p.hi && p.base < hi)\n",
+                 "      true\n")],
+         test=(LINKTESTS, "relro_over_our_data_dropped")),
+    dict(id="d5-relro-writable",
+         what="relroKept: a range may meet an object our units may modify",
+         file=LINK,
+         hunks=[("    rs.filter fun (lo, hi) => ws.all fun (a, b) => b ≤ a || b ≤ lo || hi ≤ a\n",
+                 "    rs.filter fun (lo, hi) => true\n"),
+                # relroKept_eq, restated for the mutant
+                ("      (Linked.relroCandidates cs).filter fun (lo, hi) => (L.writableExtents cs).all fun (a, b) => b ≤ a || b ≤ lo || hi ≤ a := by\n",
+                 "      (Linked.relroCandidates cs).filter fun (lo, hi) => true := by\n")],
+         test=(LINKTESTS, "relro_over_writable_dropped")),
+    dict(id="d5-relro-empty",
+         what="relroCandidates: an empty range is kept",
+         file=LINK,
+         hunks=[("    lo < hi &&\n      !(cs.zipIdx.any", "    true &&\n      !(cs.zipIdx.any")],
+         test=(LINKTESTS, "relro_empty_dropped")),
+    dict(id="d5-relro-count",
+         what="relroCountProblems: several PT_GNU_RELRO headers pass",
+         file=IMGCHECK,
+         hunks=[("  if n ≤ 1 then [] else [.relroMultiple n]", "  if true then [] else [.relroMultiple n]")],
+         test=(ELFTESTS, "relro_multiple")),
+    dict(id="d5-relro-count-map",
+         what="relroMapProblems: the PT_GNU_RELRO header count is not checked",
+         file=IMGCHECK,
+         hunks=[("  relroCountProblems f ++ (relroRanges f).filterMap", "  (relroRanges f).filterMap")],
+         test=(ELFTESTS, "relro_multiple")),
+    dict(id="d5-relro-shared",
+         what="relroRanges: a shared object without PT_INTERP has no RELRO",
+         file=IMGCHECK,
+         hunks=[(" || f.header.type == Elf.ET_DYN)).map", ")).map")],
+         test=(ELFTESTS, "relro_shared_object")),
+    dict(id="d5-relro-label",
+         what="relroCandidates: a label-only piece of another component drops a range around it",
+         file=LINK,
+         hunks=[("c'.pieces.any fun p => p.base < p.hi && lo < p.hi && p.base < hi", "c'.pieces.any fun p => lo < p.hi && p.base < hi")],
+         test=(LINKTESTS, "relro_label_piece_kept")),
+    dict(id="d5-relro-reversed",
+         what="relroCandidates: a reversed range is kept",
+         file=LINK,
+         hunks=[("    lo < hi &&\n      !(cs.zipIdx.any", "    lo != hi &&\n      !(cs.zipIdx.any")],
+         test=(LINKTESTS, "relro_reversed_dropped")),
+    dict(id="d5-relro-closed",
+         what="relroCandidates: a piece meets a range at its endpoints",
+         file=LINK,
+         hunks=[("p.base < p.hi && lo < p.hi && p.base < hi", "p.base < p.hi && lo ≤ p.hi && p.base ≤ hi")],
+         test=(LINKTESTS, "relro_piece_endpoints_kept")),
+    dict(id="d5-relro-empty-writable",
+         what="relroKept: a zero-length writable extent drops a range with its address strictly inside",
+         file=LINK,
+         hunks=[("    rs.filter fun (lo, hi) => ws.all fun (a, b) => b ≤ a || b ≤ lo || hi ≤ a\n",
+                 "    rs.filter fun (lo, hi) => ws.all fun (a, b) => b ≤ lo || hi ≤ a\n"),
+                ("      (Linked.relroCandidates cs).filter fun (lo, hi) => (L.writableExtents cs).all fun (a, b) => b ≤ a || b ≤ lo || hi ≤ a := by\n",
+                 "      (Linked.relroCandidates cs).filter fun (lo, hi) => (L.writableExtents cs).all fun (a, b) => b ≤ lo || hi ≤ a := by\n")],
+         test=(LINKTESTS, "relro_empty_writable_kept")),
+    dict(id="d5-relro-foreign",
+         what="relroCandidates: only our components' pieces drop a range",
+         file=LINK,
+         hunks=[("cs.zipIdx.any fun (c', j) => j != i && c'.pieces.any", "cs.zipIdx.any fun (c', j) => j != i && !c'.foreign && c'.pieces.any")],
+         test=(LINKTESTS, "relro_other_foreign_dropped")),
+    dict(id="d5-relro-foreign-writable",
+         what="writableExtents: a foreign component's writable entries drop ranges too",
+         file=LINK,
+         hunks=[("  match (cs.filter (!·.foreign)).flatMap Component.writable with\n",
+                 "  match cs.flatMap Component.writable with\n"),
+                ("    L.writableExtents cs = ((cs.filter (!·.foreign)).flatMap Component.writable).filterMap fun (l, n) =>\n",
+                 "    L.writableExtents cs = (cs.flatMap Component.writable).filterMap fun (l, n) =>\n"),
+                ("  generalize (cs.filter (!·.foreign)).flatMap Component.writable = ws\n",
+                 "  generalize cs.flatMap Component.writable = ws\n")],
+         test=(LINKTESTS, "relro_foreign_writable_kept")),
+    dict(id="d5-model-relro",
+         what="modelWith: the foreign component carries none of the file's RELRO ranges",
+         file=IMGCHECK,
+         hunks=[("      defs := fdefs, relro := (relroRanges f).filter fun (lo, hi) => lo < hi }", "      defs := fdefs, relro := [] }")],
+         test=(IMGTESTS, "model_relro")),
+    dict(id="d5-model-nonempty",
+         what="modelWith: the foreign component carries the file's empty RELRO ranges too",
+         file=IMGCHECK,
+         hunks=[("      defs := fdefs, relro := (relroRanges f).filter fun (lo, hi) => lo < hi }", "      defs := fdefs, relro := relroRanges f }")],
+         test=(IMGTESTS, "model_relro")),
+    dict(id="d5-model-dropped",
+         what="modelWith: a RELRO range the link dropped is not refused",
+         file=IMGCHECK,
+         hunks=[("  | .ok L => pure (missing ++ (fc.relro.filter (!L.relro.contains ·)).map (fun (lo, hi) => .relroDropped lo hi), L)", "  | .ok L => pure (missing, L)")],
+         test=(IMGTESTS, "model_relro")),
+]
+
 
 # The ABI relation's C side (decision 50, PR C1; docs/design/ABI-MATCH.md,
 # section 4): the shape rule, callInUncovered and the call-in steps'
@@ -15746,6 +15860,32 @@ MUTATIONS += [
          file=C_TLS,
          hunks=[("blk.contents = blk₀.contents ∧ blk.volatile = blk₀.volatile", "blk.contents = blk₀.contents ∧ True")],
          test=(TLS_TESTS, "allocTls_instance")),
+]
+
+# --- Issue #359: a conversion that only adds qualifiers is not checked
+# for alignment (C17 6.3.2.3p2).
+MUTATIONS += [
+    dict(id="c359-qual-conv-checked",
+         what="Conv.ptrToPtr: a conversion that only adds qualifiers is checked for alignment, so a misaligned "
+              "foreign int * does not convert to const int *",
+         file=C_VAL,
+         hunks=[("(fromVoidPtr src = true ∨ addsQuals src q = true ∨", "(fromVoidPtr src = true ∨ False ∨")],
+         test=(C_TESTS_R4, "qual_conv_misaligned_ok")),
+    dict(id="c359-qual-conv-any-type",
+         what="addsQuals: any pointee type counts, so (int *)((char *)&x + 1) is not checked for alignment",
+         file=C_VAL,
+         hunks=[("  | .pointer q' => CType.same q'.ty q.ty && q.quals.includes", "  | .pointer q' => true && q.quals.includes")],
+         test=(C_TESTS_R1, "ptr_conv_misaligned_ub")),
+    dict(id="c359-qual-conv-drop",
+         what="addsQuals: qualifiers may be removed, so a misaligned foreign const int * converts to int *",
+         file=C_VAL,
+         hunks=[("CType.same q'.ty q.ty && q.quals.includes q'.quals &&", "CType.same q'.ty q.ty && true &&")],
+         test=(C_TESTS_R4, "qual_conv_drop_ub")),
+    dict(id="c359-qual-conv-align",
+         what="addsQuals: another GNU alignment counts, so a misaligned int * converts to a pointer to an aligned(16) typedef",
+         file=C_VAL,
+         hunks=[("&& q.quals.align == q'.quals.align", "&& true")],
+         test=(C_TESTS_R4, "qual_conv_align_ub")),
 ]
 
 if __name__ == "__main__":

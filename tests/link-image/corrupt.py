@@ -45,6 +45,7 @@ usage: corrupt.py IN OUT KIND ARG...
   hashloop          in .hash, make the chain of the first nonempty bucket's symbol y
                     point back to y (a cycle reachable from a bucket)
   relroentry        set PT_GNU_RELRO to the page holding e_entry (p_vaddr, p_memsz 0x1000)
+  relrodup          turn PT_GNU_STACK into a copy of PT_GNU_RELRO (a second header)
   reladdat RELA SYM D  add D to r_addend of the relocation of RELA whose r_offset is SYM's value
   relmove RELA SYM SYM2  set r_offset of the relocation of RELA at SYM's value to SYM2's value
   phdrnull          set the type of PT_PHDR to PT_NULL
@@ -249,6 +250,13 @@ def main():
                  if struct.unpack_from("<I", b, phoff + 56 * i)[0] == 0x6474E552)
         memsz, = struct.unpack_from("<Q", b, o + 40)
         struct.pack_into("<Q", b, o + 40, memsz + int(args[0], 0))
+    elif kind == "relrodup":
+        phoff, = struct.unpack_from("<Q", b, 32)
+        phnum, = struct.unpack_from("<H", b, 56)
+        offs = [phoff + 56 * i for i in range(phnum)]
+        r = next(o for o in offs if struct.unpack_from("<I", b, o)[0] == 0x6474E552)
+        g = next(o for o in offs if struct.unpack_from("<I", b, o)[0] == 0x6474E551)
+        b[g:g + 56] = b[r:r + 56]
     elif kind == "phdrvaddr":
         phoff, = struct.unpack_from("<Q", b, 32)
         phnum, = struct.unpack_from("<H", b, 56)
