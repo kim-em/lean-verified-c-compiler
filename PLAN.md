@@ -839,6 +839,11 @@ with checksums, and never commit it.
      Lean's test suite on it.
    - Lean's runtime and native components stay in the execution chain.
      The test is evidence of robustness, not a verified bootstrap.
+   - This test needs the header and compiler support that milestone 14
+     lists for `lean.h` and Lean's emitted C (*Prerequisites* there:
+     `noreturn` intake, atomics, TLS, `<math.h>`), which must land before
+     it exits; it does not wait for milestone 14's other parts
+     (frozen-AST replay, Lake's shared-library checks).
    - From milestone 14, the emitted C of a pinned Lean package is a
      software-tracker target (`docs/TRACKER.md`), so what blocks it is
      visible before this test can run.
@@ -1168,7 +1173,15 @@ frontend, report it to `lean-c-frontend` as an issue.
       concrete zero there could stand for either, so AbiMatch carries the
       source's mask as ghost data in its boundary snapshots, and the
       target view is the target's bytes under that carried mask. A masked
-      byte matches any target byte. An
+      byte matches any target byte. A lone pointer fragment in a shared
+      buffer whose pointee is neither shared nor revealed
+      (`docs/design/MEMORY-SPIKE.md`) is not indeterminate, but its
+      concrete value depends on a placement the source may not have
+      chosen. Snapshot capture is not a read: it neither exposes the
+      pointee nor widens what the environment may access. The view
+      presents such a fragment abstractly (masked to contracts, like an
+      indeterminate byte), and AbiMatch relates it to the target bytes
+      under the placement once that is fixed. An
       exposed `va_list` is not a byte region in the view: its
       representation is opaque (decision 50:b, `va_list` as an abstract
       cursor). The abstraction hides the `va_list` object and, on the
@@ -1179,7 +1192,12 @@ frontend, report it to `lean-c-frontend` as an issue.
       AbiMatch's `VaListAt` case matches the remaining arguments with the
       machine representation at the call, the cursor is spent on return
       (decision 50:b, *outbound calls consume*), and nothing the callee
-      does to the backing storage is visible to the source. So the view
+      does to the backing storage is visible to the source. Removing the
+      backing blocks also removes the path by which `ExposeClosure`
+      reaches pointers stored in them, so the cursor's pointer-valued
+      remaining arguments are sharing roots of the call (a local string
+      passed only as a `%s` argument is shared, and `vprintf` can read
+      it), without exposing the cursor or its storage. So the view
       presents the list through a typed cursor projection,
       the remaining arguments of the cursor its token names (the
       `AbiVal.vaList` value of a call that passes it), which is what
@@ -1302,6 +1320,12 @@ frontend, report it to `lean-c-frontend` as an issue.
       standard axioms only and the independent-kernel check; with
       `c_exec`, a scalar loop and a read of environment memory under a
       memory-aware top-level contract, each with a non-vacuity theorem.
+      On the image side too: one linked fixture that discharges
+      `toImage`'s premises together (startup, footprint coverage and the
+      boundary relation) for an admitted call in a loaded image and
+      transfers a memory postcondition through a matching return,
+      following the loaded-call witnesses of `docs/TRUST.md`
+      (`cc_premises`, `cc_call_return`).
     - **Compiling a frozen AST.** A library entry and a `lean-cc` mode
       that compile a given `Ast.Program` through exactly
       `Driver.CUnit.compileProgram`, and return the object, its unit
@@ -1309,11 +1333,20 @@ frontend, report it to `lean-c-frontend` as an issue.
       runs the intake (`frontendSlice`) before `compileProgram`, and the
       intake drops unused system-header definitions. So the frozen path
       runs the same intake, and the theorem's units are the post-intake
-      units: a proof library states its theorems about `intake ast` (a
-      deterministic function of the frozen AST), which is exactly what
-      `LinkedFrom` names. The hash names the frozen, pre-intake AST, the
-      unit record also carries the post-intake digest, and the image
-      check compares both with the proof's identity. Every public entry
+      units: a proof library states its theorems about
+      `intake ast systemFiles`, which is exactly what `LinkedFrom` names.
+      The intake is not a function of the AST alone: `Slice.prune` takes
+      the preprocessor's classification of system headers
+      (`systemFiles`). So the frozen artifact carries that set, by
+      logical path, with the AST, and the hash, the unit record and the
+      proof identity cover both; the record also carries the
+      post-intake digest, and the image check compares all of them with
+      the proof's identity. `frontendSlice`'s checks are listed, and each
+      one that needs more than the AST and `systemFiles` (source text,
+      tokens, the preprocessor) is either re-expressed over the AST or
+      run by the frontend's pinned elaboration, whose record says it
+      passed, so AST-only input gets every check the source path
+      applies. Every public entry
       point that takes a frozen AST, and the image check's replay, checks
       it with the frontend's `WellTyped` checker first, as the driver
       does after elaboration, since `compileProgram` alone accepts ASTs
@@ -1464,7 +1497,7 @@ frontend, report it to `lean-c-frontend` as an issue.
       `-fvisibility=hidden`, `LEAN_EXPORT` expands to nothing without
       that define, and a custom object job does not inherit it.
 
-      Exit: a pinned Lake package whose `extern_lib` C file is compiled
+      Exit: a pinned Lake package whose C file is compiled
       by `lean-cc` under an unmodified Lake links as a PIE with `lld`,
       passes its tests and the standalone image check; `gdb bt` unwinds
       through its frames; with `precompileModules` its shared library
@@ -1476,7 +1509,16 @@ frontend, report it to `lean-c-frontend` as an issue.
       does not use that facet: the package declares the shared library
       as its own target, whose job links through the wrapper and
       verifies the artifact, fresh or restored, before returning it to
-      any consumer. If the pinned Lake has no supported way to make
+      any consumer. Lake's `Module.recBuildDynlib` builds the `dynlib`
+      of every `extern_lib` the package declares, so the precompiled
+      fixture declares no `extern_lib`: its C objects reach the module
+      library only through the checked target. Fresh executable links
+      have the same problem: `LeanExe.recBuildExe` links through
+      `buildLeanExeSync`, which calls `getLeanCc`, so the fixture's
+      executable is a custom link target that links through the wrapper
+      (with the checked link profile, section GC disabled, and the
+      selection and placement data the verification job needs), not a
+      `lean_exe`. If the pinned Lake has no supported way to make
       `precompileModules` use that target, the exit is narrowed to
       executables plus a standalone shared-library fixture that the
       package links through the wrapper and loads itself, the
