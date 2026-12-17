@@ -515,7 +515,12 @@ anyway; section 5.3 and 7.2 give the argument.
    reloads it with acquire inside `atomic_is_lock_free` must, by
    read-read coherence, see the publication and synchronize with it; the
    folded form does not, so a later relaxed payload load could read the
-   old value). A driver test pins that the folded form of
+   old value). **The fold also erases undefined evaluations**: with
+   `_Atomic int **pp` null, `atomic_is_lock_free(*pp)` evaluates `*pp`,
+   which is undefined (6.5.3.2p4), while the folded form, which needs
+   only `*pp`'s type, is defined; such a program is outside the fragment
+   too (its argument's evaluation is undefined), and a driver test pins
+   that the folded form of that call has no load. A driver test pins that the folded form of
    `atomic_is_lock_free(atomic_load_explicit(&pp, memory_order_acquire))`
    has no load, so a frontend change shows. Driver tests pin
    today's behaviour (`p` is unchanged after `atomic_is_lock_free(p++)`,
@@ -869,15 +874,20 @@ call into the units at `start` with argument `arg`. So:
      (2.6) on the exiting thread. The second retakes the stream-list
      lock (`0x85e95`) and walks the streams again, taking each
      default-mode stream's lock (`0x85f7a`, skipped for
-     `_IO_USER_LOCK`) and making the stream unbuffered through its
-     `setbuf` operation (the call at `0x8604e`), which writes any output
-     buffered since the first pass, and releasing the lock (`0x85f30`);
-     it releases the list lock at `0x860a6`. So the contract performs a
-     second traversal under `streamList`: for each open stream, its
-     `syncAcq` and `syncRel` in default mode and, between them, the
-     output event of its pending bytes and the switch to unbuffered
-     output, after which a write by a thread still running is written
-     at once. Every step of both passes may block on a stream lock, or
+     `_IO_USER_LOCK`) and, **only for a stream that is buffered and has
+     an orientation** (`_mode` nonzero, tested at `0x85efe`: a stream
+     that no input or output operation has used yet is skipped), making
+     it unbuffered through its `setbuf` operation (the call at
+     `0x8604e`), which writes any output buffered since the first pass,
+     and releasing the lock (`0x85f30`); it releases the list lock at
+     `0x860a6`. So the contract performs a second traversal under
+     `streamList`: for each open stream, its `syncAcq` and `syncRel` in
+     default mode and, between them, for an oriented buffered stream
+     only, the output event of its pending bytes and the switch to
+     unbuffered output, after which a write by a thread still running is
+     written at once. A stream unoriented when the pass visits it stays
+     buffered, so a first write to it after the visit stays in its
+     buffer, and is lost at `Event.exit` unless the writer flushes it. Every step of both passes may block on a stream lock, or
      on the list lock, that another thread holds, while the other
      threads keep their steps. Regressions: a worker holds the
      default-mode `stdout` through `flockfile`, with output pending,
@@ -886,7 +896,10 @@ call into the units at `start` with argument `arg`. So:
      fixed schedule in which the first pass has visited stream `A` and
      blocks on a later stream `B` that a worker holds, the worker writes
      to `A` and releases `B`, and the bytes written to `A` appear before
-     the process ends. **Only after that cleanup** does the environment perform `Event.exit 0 ops` (0, as
+     the process ends; and a fixed schedule in which the second pass
+     visits a stream `C` that no thread has used, then blocks on a
+     stream a worker holds, the worker makes `C`'s first write and
+     releases its stream, and the process ends without `C`'s bytes. **Only after that cleanup** does the environment perform `Event.exit 0 ops` (0, as
      for `exit(EXIT_SUCCESS)`; an `exit` call or a return from `main`
      carries its own status, 5.2). The
      handler order is a **live list** (7.22.4.4p3: reverse order of
@@ -897,7 +910,18 @@ call into the units at `start` with argument `arg`. So:
      the front of the pending list, and the next handler called is
      always the front. So with `A` and then `B` registered, and `B`
      registering `C`, the order is `B`, `C`, `A`. A test checks that
-     order, and the same holds for an `exit` call (2.1). A test registers a handler that
+     order, and the same holds for an `exit` call (2.1). **Registration
+     closes when the list is found empty**: the pinned
+     `__run_exit_handlers` sets `__exit_funcs_done` (the store at `0x41db0`) when
+     it finds no pending handler, before the stream cleanup, and
+     `__new_exitfn` (its test at `0x415c4`) refuses every registration from
+     then on. So once the last handler has returned, the contract makes
+     an `atexit` call on any thread return nonzero and schedule
+     nothing, while a registration made while a handler runs still goes
+     to the front of the list. A regression has a worker call `atexit`
+     while the exiting thread is blocked in the stream cleanup on a lock
+     the worker held, and checks the nonzero result and that the
+     handler never runs. A test registers a handler that
      calls `_Exit(7)` and checks that the process ends with status 7
      and that earlier-registered handlers do not run. A
      handler that uses a pointer into the ended thread's TLS uses a
@@ -2412,7 +2436,18 @@ gives:
   syncs input streams**, a runtime departure recorded in
   `docs/TRUST.md`: C17's null flush covers output and update streams
   only, but the pinned `_IO_flush_all` calls the stream's sync
-  operation (at `0x85c2f`) on input streams too, which drops pushed-back
+  operation (at `0x85c2f`) on input streams too, **only when unread
+  input remains** in the stream's buffer, pushed-back characters
+  included (the read pointer is below the read end); a stream whose
+  buffered input is exhausted is still locked and released by the
+  traversal, but not synced (observed with a pipe: after reading its
+  only byte, `fflush(NULL)` leaves a cleared `errno` at 0; with one byte
+  unread, or with a byte pushed back by `ungetc` after reading the only
+  one, it sets `ESPIPE`). A regression flushes an exhausted pipe stream
+  with `errno` shared and cleared, and checks that `errno` stays 0 and
+  that no race is reported against a concurrent read of `errno` after
+  a release, and that the lock hand-off still orders a payload. When
+  input remains, the sync drops pushed-back
   characters and buffered input and repositions the file at the
   logical position (observed: after reading `a` from a seekable file
   holding `abcdef` and `ungetc('X')`, `fflush(NULL)` makes the next
@@ -3487,7 +3522,18 @@ which is a trusted change:
   keeps the qualifier, or refuses `atomic_flag_clear` and
   `atomic_flag_test_and_set` (and their `_explicit` forms) on a
   `volatile` flag. Tests use the public macros on a `volatile
-  atomic_flag`. This is the first item of the frontend request (11).
+  atomic_flag`. **The static refusal is backed by a resolved-object
+  check here too**: a `volatile atomic_flag` passed through a `void *`
+  variable reaches the inline lowering with no qualifier in sight, and
+  7.17.8.1 and 7.17.8.2 take `volatile atomic_flag *`, so the call is
+  defined in C17. The concurrent machine's inline atomic step (3.3, not
+  a sequential `Step` rule) checks the `volatile` range metadata of
+  `Mem.Block` (6.2) for the bytes it accesses, and goes `wrong` when
+  they are in a `volatile` range and the access's lvalue type is not
+  `volatile`, a restriction alongside R11's refusal, since the
+  compiled byte access makes no `Event.vol`. A regression stores
+  `&vflag` into a `void *`, passes it to `atomic_flag_clear` and to
+  `atomic_flag_test_and_set`, and expects `wrong` for each. This is the first item of the frontend request (11).
 
 ## 5. The target side: x86-TSO over Kraken
 
