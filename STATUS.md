@@ -68,8 +68,10 @@ waiting for the language slices.
   refused.
 
 - *(milestone 4, qualifiers)* The intake accepts `const` and `restrict`
-  at any level of a type (`Slice.sliceQuals`): `const` objects, static
-  (in `.rodata` unless the initialiser holds an address) and automatic, `const` parameters, arrays of `const`
+  at any level of a type (`Slice.sliceQuals`): `const` objects at file
+  scope (in `.rodata` unless the initialiser holds an address) and
+  automatic locals (block-scope statics, `const` or not, stay refused:
+  `names.symbol`), `const` parameters, arrays of `const`
   elements, `const` structures and unions, pointers to `const`, `const`
   pointers, `restrict` pointers, and the qualification conversions
   (`char *` to `const char *`, C17 6.3.2.3p2). Calls of glibc's

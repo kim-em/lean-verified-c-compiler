@@ -97,7 +97,7 @@ def fnptr_name(toks, j):
     # Only in a declaration: the outermost wrapper follows the declaration
     # specifiers or a `*`, not a control keyword or a call
     # (`if ((*p)) (p = 0);`).
-    while wrap and not (j - 3 - wrap >= 0 and toks[j - 3 - wrap][2] in DECL_KEYWORDS | {"*"}):
+    while wrap and not (j - 3 - wrap >= 0 and toks[j - 3 - wrap][2] in DECL_KEYWORDS | {"*", "restrict"}):
         wrap -= 1
     depth = 1
     named = False
@@ -273,8 +273,10 @@ def check(text, allow=()):
                         toks[j][2] in ("*", "(") + quals or toks[j][2] == ")" and depth > 0
                         or toks[j][2] == "[" and stars):
                     if toks[j][2] == "[":
-                        while j + 1 < len(toks) and toks[j][2] != "]":
+                        nest = 1
+                        while nest and j + 1 < len(toks):
                             j += 1
+                            nest += {"[": 1, "]": -1}.get(toks[j][2], 0)
                     stars += toks[j][2] == "*"
                     depth += {"(": 1, ")": -1}.get(toks[j][2], 0)
                     j += 1

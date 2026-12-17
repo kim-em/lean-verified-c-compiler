@@ -1,5 +1,5 @@
 /* In the slice: const and restrict (milestone 4, qualifiers). const
-   objects (static, automatic, parameters, arrays and structures), pointers
+   objects (file scope, automatic, parameters, arrays and structures), pointers
    to const, const pointers, the qualification conversions of C17
    6.3.2.3p2 (char * to const char *, as an argument, by assignment, a
    cast and in ?:), restrict pointers, and calls through prototypes whose
@@ -56,6 +56,10 @@ int main(void) {
   const int *cp = (const int *)&counter;
   const struct pt local = {7, 8};
   int r = len(m) + len(cm) + len(ccm) + z + k + tab[4] + (int)tentative;
+  struct pt mut = {9, 10};
+  /* A struct pt * converted to const struct pt * (C17 6.3.2.3p2); 19
+     taken back off below. */
+  r += ptsum(&mut) - 19;
   r += sum(arr, 3) + sum(w, 3) + *cp + ptsum(&origin) + ptsum(&pts[1]) + ptsum(&local);
   r += *pick(0, &z, &counter) + *pick(1, &arr[1], w) + local.y + origin.x;
   r += early();
