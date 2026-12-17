@@ -75,7 +75,12 @@ BUG = re.compile(
 # A Lean panic or uncaught exception is a failure even when lean-cc then
 # exits 0, unless the line is a rendered diagnostic (a `#line` directive
 # can name a file `PANIC at ...`), as in scripts/codegen-baseline.sh.
-PANIC = re.compile(r"^((INTERNAL )?PANIC at |uncaught exception)")
+# Lean's own formats: `PANIC at DECL MODULE:LINE:COL: MESSAGE` and
+# `uncaught exception: MESSAGE`. Matched in full, so that a fragment of a
+# diagnostic split over lines by a newline in a #line name (C17 6.10.4)
+# that merely begins `PANIC at ` is not one; a name crafted to reproduce
+# the whole format still would be (as in codegen-baseline.sh, looser).
+PANIC = re.compile(r"^((INTERNAL )?PANIC at \S+ \S+:\d+:\d+: |uncaught exception: )")
 DIAGLINE = re.compile(r":[0-9]+:[0-9]+: ((warning|error|fatal error): .*\[[^]]+\]|note: .*)$")
 
 

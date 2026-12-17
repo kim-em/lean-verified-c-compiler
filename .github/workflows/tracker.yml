@@ -177,15 +177,19 @@ jobs:
         with:
           path: ${{ runner.temp }}/site
 
-  # No concurrency group. GitHub's groups hold one pending job and let any
-  # later one replace it, so a stale job queued after the current one (a
-  # re-run of an old deploy, say) would evict it. Without a group, the
-  # `newer` check just before deploy-pages decides: a stale job can still
-  # deploy only if a newer revision deploys in the seconds between that
-  # check and its own submission, and the next run then publishes again.
+  # One deploy job at a time, in a FIFO queue (`queue: max`: up to 100
+  # pending jobs, none replacing another, where the default would cancel
+  # a pending job when the next arrives), never cancelled midway. The
+  # `newer` check runs inside the slot and deploy-pages waits for its
+  # deployment to finish, so each job checks against the page the jobs
+  # before it published: an older revision behind a newer one skips.
   deploy:
     needs: build
     if: needs.build.outputs.publish == 'true'
+    concurrency:
+      group: ${{ github.workflow }}-deploy
+      cancel-in-progress: false
+      queue: max
     runs-on: ubuntu-latest
     permissions:
       contents: read

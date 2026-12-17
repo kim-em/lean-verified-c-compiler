@@ -60,7 +60,11 @@ rejects a value outside its range with `_Static_assert`: the override is
 macro-replaced once (as a macro argument, C17 6.10.3.1), checked as a C
 constant expression in its own type (not with `#if`, whose signed and
 unsigned integers act as `intmax_t` and `uintmax_t`, C17 6.10.1p4), and
-only then made the `int` enumerator the program uses.
+only then made the `int` enumerator the program uses. An override must
+itself be a C17 integer constant expression (6.6p6): GCC and Clang also
+accept some that are not, such as `((1.0 + 2.0) == 3.0 ? 1 : 0)`, which
+lean-cc rightly rejects, so such an override would show as a lean-cc
+refusal of the classic.
 Every compiler gets `-std=gnu17`, lean-cc's default dialect, which pins
 the language whatever a compiler's own default is (GCC 15 and later
 default to GNU C23).
@@ -81,7 +85,10 @@ check that a missing include, `[cpp.include-not-found]`, is a failure,
 which `BUG` includes): a bug
 report, a failure of the host preprocessor or a probe, a missing include,
 an implementation limit (C17 5.2.4.1), or a Lean panic or uncaught
-exception (a rendered diagnostic whose file name begins so is not one),
+exception (Lean's formats in full, `PANIC at DECL MODULE:LINE:COL: ` and
+`uncaught exception: `; a rendered diagnostic whose file name begins so,
+or a fragment of one split over lines by a newline in a `#line` name, is
+not one),
 in any of the `--reps` attempts and whatever lean-cc's exit status, makes
 the unit an *error*, and so does any other failure. Uncoded failure lines
 are kept ahead of the cap on other messages (20). Messages are kept
@@ -198,13 +205,16 @@ another revision's build. The same check (one script, the same in all
 three jobs, which `tests/tracker_test.py` runs with stand-ins for `curl`
 and `gh`) runs again after generating, before the upload, and in the
 deploy job just before `deploy-pages`, so a revision overtaken meanwhile
-by a newer published one publishes nothing. The deploy job has no
-concurrency group: GitHub's groups hold one pending job and let a later
-one replace it, so a stale deploy job queued later (a re-run of an old
-deploy, which reuses its finished build) would evict the current
-revision's. Without a group, a stale job can deploy only if a newer
-revision deploys within the seconds between that job's check and its
-submission; the next run then publishes again.
+by a newer published one publishes nothing. Deploy jobs run one at a
+time, never cancelled, in a first-in-first-out queue (`queue: max`: by
+default a group holds one pending job and a later one replaces it, so a
+stale job, such as a re-run of an old deploy, could evict the current
+one). The check runs inside the slot and `deploy-pages` waits for its
+deployment to finish, so each job compares against the page its
+predecessors published, and an older revision queued behind a newer one
+skips. actionlint (1.7.12, the latest) does not know the `queue` key yet:
+`.github/actionlint.yaml` ignores exactly that message, in this workflow
+only.
 
 It restores CI's Lake cache, under CI's key. When CI has saved the cache
 for that commit (after a successful CI run), `lake build lean-cc`

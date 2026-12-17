@@ -498,6 +498,12 @@ try:
           gen.bench_key(dict(cc="gcc", cc_argv=["gcc"], cflags=["-O1", "@opts.rsp"])) is None
           and gen.bench_key(dict(cc="gcc", cc_argv=["gcc"], cflags=["-O1"], ldflags=["@l.rsp"])) is None
           and gen.bench_key(dict(cc="gcc", cc_argv=["gcc"], cflags=["-O1", "-o", "@x"])) is None)
+    check("bench_key: Clang's -ObjC is not an optimisation level; a GCC-only operand option leaves a Clang run unlabelled",
+          gen.bench_key(dict(cc="clang", cc_argv=["clang"], cflags=["-O1", "-ObjC"], ldflags=[])) == ("clang", "-O1")
+          and gen.bench_key(dict(cc="clang", cc_argv=["clang"], cflags=["-O2", "-ObjC++"], ldflags=[])) == ("clang", "-O2")
+          and gen.bench_key(dict(cc="clang", cc_argv=["clang"], cflags=["-O1", "-dumpbase", "-O2"], ldflags=[])) is None
+          and gen.bench_key(dict(cc="gcc", cc_argv=["gcc"], cflags=["-O1", "-dumpbase", "-O2"], ldflags=[]))
+          == ("gcc", "-O1"))
     check("bench_key: an option's operand is not read as an option file or a forwarded level",
           gen.bench_key(dict(cc="clang", cc_argv=["clang"], cflags=["-O1", "-I", "--config"], ldflags=[]))
           == ("clang", "-O1")
@@ -704,6 +710,12 @@ try:
           c10["programs"][0]["results"]["lean-cc"]["-O1"]["status"] == "error")
     _, c11 = run_collect('echo "PANIC at x.c:1:2: error: x [slice.string]" >&2\n'
                          'echo "lean-cc: $src: outside the slice (1 reason above)" >&2\nexit 1\n', "c11.json")
+    _, c23 = run_collect('printf "%s\\nPANIC at the disco\\nc.c:1:2: warning: w [attr.ignored]\\n" "$src" >&2\n'
+                         'exec ' + host_gcc + ' "$@"\n', "c23.json")
+    check("collect: a fragment of a diagnostic split by a newline in a #line name, beginning 'PANIC at', is no panic",
+          c23["programs"][0]["results"]["lean-cc"]["-O1"]["status"] == "ok"
+          and collect.PANIC.match("PANIC at Foo.bar Foo:1:2: oops")
+          and not collect.PANIC.match("PANIC at the disco"))
     check("collect: a diagnostic whose file name begins 'PANIC at' is no panic",
           c11["programs"][0]["results"]["lean-cc"]["-O1"]["status"] == "refused")
     _, c12 = run_collect("".join(f'echo "$src:{i}:1: error: r{i} [slice.string]" >&2\n' for i in range(2, 70))
@@ -1012,7 +1024,7 @@ check("tracker.yml: the build checks again after generating, and uploads and dep
       and "publish: ${{ steps.newer.outputs.publish }}" in build_steps
       and "    needs: build\n    if: needs.build.outputs.publish == 'true'\n" in job_text.get("deploy", ""))
 deploy_steps = job_text.get("deploy", "")
-check("tracker.yml: the deploy job checks just before configure-pages and deploy-pages",
+check("tracker.yml: the deploy job checks inside its slot, just before configure-pages and deploy-pages",
       0 <= deploy_steps.find("- id: newer")
       < deploy_steps.find("actions/configure-pages@") < deploy_steps.find("actions/deploy-pages@")
       and len(re.findall(r"if: steps\.newer\.outputs\.publish == 'true'\n\s+(?:uses: actions/configure-pages@|"
@@ -1062,12 +1074,20 @@ try:
 finally:
     shutil.rmtree(nb, ignore_errors=True)
 check("tracker.yml: no workflow-level concurrency; builds are grouped by revision (no run cancels another "
-      "revision's); the deploy job has no group (no pending job, e.g. a stale re-run, can evict another)",
+      "revision's); deployments one at a time in a FIFO queue (queue: max, none evicting another)",
       not re.search(r"(?m)^concurrency:", wf)
       and re.search(r"concurrency:\n\s+group: \$\{\{ github\.workflow \}\}-build-\$\{\{ "
                     r"github\.event\.workflow_run\.head_sha \|\| github\.sha \}\}\n\s+cancel-in-progress: true",
                     job_text["build"])
-      and "concurrency:" not in job_text.get("deploy", "x concurrency:"))
+      and re.search(r"concurrency:\n\s+group: \$\{\{ github\.workflow \}\}-deploy\n\s+cancel-in-progress: false\n"
+                    r"\s+queue: max\n", job_text.get("deploy", "")))
+with open(os.path.join(ROOT, ".github", "actionlint.yaml"), encoding="utf-8") as f:
+    alcfg = f.read()
+check("actionlint.yaml: the only ignore is the concurrency `queue` key, in tracker.yml only",
+      re.findall(r"(?m)^\s+- '(.*)'$", alcfg)
+      == ['unexpected key "queue" for "concurrency" section\\. expected one of "cancel-in-progress", "group"']
+      and re.findall(r"(?m)^  (\S+):$", alcfg.split("paths:", 1)[1].split("self-hosted-runner:", 1)[0])
+      == [".github/workflows/tracker.yml"])
 uses = re.findall(r"(?m)^\s*(?:- )?uses:\s*(\S+)", wf)
 check(f"tracker.yml: every action ({len(uses)}) pinned by a full commit SHA",
       uses and all(re.match(r"^[\w.-]+/[\w.-]+(/[\w./-]+)?@[0-9a-f]{40}$", u) for u in uses))

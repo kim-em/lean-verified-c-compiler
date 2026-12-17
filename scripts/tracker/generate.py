@@ -114,7 +114,13 @@ def classify(code, message, rules):
     return "unclassified"
 
 
-OPT = re.compile(r"^-O")
+# An optimisation option: -O, -O<digits>, -Os, -Oz, -Og, -Ofast (not
+# Clang's -ObjC or -ObjC++, which select a language).
+OPT = re.compile(r"^-O([0-9]+|s|z|g|fast)?$")
+# Options that take an operand in GCC's driver but not in Clang's, which
+# ignores them (`clang -O1 -dumpbase -O2` compiles at -O2): a Clang run
+# with one is not labelled, since its level depends on which reading holds.
+GCC_ONLY_OPERAND_OPTS = {"-dumpbase", "-dumpbase-ext", "-dumpdir", "-aux-info"}
 # GCC options whose operand is the next argument, so that an operand that
 # looks like a flag (`-Xlinker -O`, `-o -O1`) is not read as one.
 # The options whose operand may be the next argument: the driver's
@@ -252,6 +258,8 @@ def bench_key(b):
     elif "gcc" in cc or ver.startswith("gcc"):
         comp = "gcc"
     else:
+        return None
+    if comp == "clang" and any(f in GCC_ONLY_OPERAND_OPTS for f in b.get("cflags", []) if isinstance(f, str)):
         return None
     opt, _ = split_flags(b.get("cflags", []))
     level = {"-O": "-O1"}.get(opt, opt) if opt else "-O0"
