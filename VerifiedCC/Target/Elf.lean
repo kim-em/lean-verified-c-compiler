@@ -27,11 +27,8 @@ used.
   position-independent executable (`ET_DYN` with `DF_1_PIE`, read at
   bias 0; *Position-independent executables* below); no shared objects
   (milestone 6's PIC slice), no indirect-function (`STT_GNU_IFUNC`)
-  symbols; thread-local storage only another object's, at most one
-  `PT_TLS` whose initialization image meets, by address, no allocated
-  section that is not thread-local and, by file offset, no other
-  section's contents, its `.tbss` and thread-local symbols left out (*Foreign thread-local
-  storage* below; TLS in our units is milestone 9);
+  symbols; thread-local storage only another object's (see `tlsErrors`,
+  *Foreign thread-local storage* below; TLS in our units is milestone 9);
 * the loadable segments (`PT_LOAD`) ascend by `p_vaddr` in the header
   table, as the loader's zero-filling assumes, and do not overlap, even
   at page granularity (the loader maps whole 4 KiB pages, so two
@@ -40,8 +37,7 @@ used.
   section with file contents lies in the segment's file part, at the file
   offset the segment maps to its address (so its bytes are the ones
   loaded there), and a `SHT_NOBITS` section lies in the zero-filled part
-  (but a `.tbss`, a thread-local `SHT_NOBITS` section, which is no
-  memory of the image and needs no loadable segment);
+  (but a `.tbss`: see `tlsErrors`);
 * a section's permissions are its segment's (`PF_W`, `PF_X`: what the
   loader maps), and the segment grants what the section's flags ask for
   (`PF_R` always, `PF_W` for `SHF_WRITE`, `PF_X` for `SHF_EXECINSTR`;
@@ -72,8 +68,7 @@ used.
 * a loadable segment's file contents lie in the file (when it has any:
   a segment with `p_filesz = 0` may have its offset past the end);
 * the allocated sections do not overlap, checked before their bytes are
-  copied (but a `.tbss`, whose link addresses `ld` also gives to the
-  sections after it);
+  copied (but a `.tbss`: see `sectionOverlapErrors`);
 * a retained relocation of an allocated section has its address in that
   section (`sh_info`; not checked for a section that is not allocated,
   whose `r_offset` is an address from its `sh_addr` and whose `sh_size`

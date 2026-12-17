@@ -474,32 +474,11 @@ otherwise `lean-cc` fails listing every problem:
   passes in a `-no-pie` link, where `ld` resolves it to the copy. On a
   PIE-default host such a program links checked with `-no-pie`.
 * in either link, another object's thread-local storage is accepted
-  (issue #290, item 2): a foreign object with thread-local data (gcc's,
-  or the Lean runtime's in a Lake executable) gives the
-  image one `PT_TLS` segment and its thread-local sections (`.tdata`
-  within its initialization image, `.tbss` within its zero-filled range,
-  either possibly absent or empty). On top of the image's other
-  checks, which still apply, the TLS-specific restrictions are, in
-  summary (*Foreign thread-local storage* in `VerifiedCC/Target/Elf.lean`
-  is the complete list; docs/TRUST.md): at most one `PT_TLS`, its `p_align` a
-  power of two that `p_vaddr` and `p_offset` are congruent modulo, its
-  `p_filesz` at most its `p_memsz`, both bounded by `2 ^ 47`; its initialization image, if not empty, bytes that one
-  readable, not executable, loadable segment maps (in no other
-  loadable segment's declared file range), sharing no address with an
-  allocated section that is not thread-local or the loader's
-  relocation-time metadata (the ranges `loaderMetaWith` lists), no
-  address or file byte with the range a program header describes, but
-  for a `PT_NULL`, `PT_LOAD`, `PT_GNU_STACK`, `PT_GNU_RELRO` or the
-  `PT_TLS` itself, and no file byte with another section's contents,
-  the file header or a header table; every thread-local section inside `PT_TLS`, none
-  without one; and no symbol of the view, and no piece of our units, in
-  a thread-local section or its image. Each refusal names its program or
-  section header, or its symbol. Thread-local dynamic symbols and TLS
-  dynamic relocations (a TLS block a shared library defines or binds
-  to) stay refused, and so do, in a unit lean-cc compiles, every
-  thread-local definition and every reference that needs a thread-local
-  symbol left after elaboration and pruning (`slice.global`; an unused
-  `extern _Thread_local` declaration passes; milestone 9). A known limit: the driver's
+  (issue #290, item 2), under the reader's rules: see `Elf.File.tlsErrors`
+  (*Foreign thread-local storage* in `VerifiedCC/Target/Elf.lean`;
+  docs/TRUST.md). Each refusal names its program or section header, or
+  its symbol. What lean-cc refuses in its own units: see
+  `slice.global` (milestone 9). A known limit: the driver's
   freestanding startup (`-nostdlib`, `Driver.startupAsm`) leaves TLS
   unset, so a foreign object's access to its thread-local storage
   before anything sets it up can fault, and the image check, which does

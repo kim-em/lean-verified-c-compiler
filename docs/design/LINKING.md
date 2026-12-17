@@ -268,13 +268,8 @@ review).
   `DF_1_PIE`, eagerly bound, read at its link addresses, by the driver's
   post-link check and by `lean-cc --check-image`;
   docs/design/CODE-MODELS.md); no `STT_GNU_IFUNC`; thread-local storage
-  only another object's (at most one `PT_TLS`; its initialization image,
-  holding the `.tdata` sections if any, foreign, meeting by address no
-  allocated section that is not thread-local and by file offset no other
-  section's contents; `.tbss`, if any, the thread-local
-  symbols, whose values are TLS-block offsets, and the symbols
-  `File.tlsBound` accepts left out: *Foreign thread-local storage* in
-  `Target/Elf.lean`; issue #290, item 2);
+  only another object's (see `File.tlsErrors`, *Foreign thread-local
+  storage* in `Target/Elf.lean`; issue #290, item 2);
 * a program-header table Linux loads: one to 73 entries. Linux reads the
   table into one buffer of at most 64 KiB and at most a page (4 KiB on
   x86-64, so 73 entries of 56 bytes); with 74 it refuses the file

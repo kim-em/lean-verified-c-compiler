@@ -1852,75 +1852,20 @@ at its link addresses, together with the reader's PIE rules
 
 ### Foreign thread-local storage (issue #290, item 2)
 
-Our units have no thread-local storage: lean-cc refuses, at intake
-(`slice.global`), every thread-local definition it retains and every
-reference that needs a thread-local symbol, after elaboration and
-pruning (`sizeof own` needs none; a `static _Thread_local`
-definition in a system header with no symbol attribute (no `used`,
-`section`, ...), like such a header helper that alone refers to one,
-is pruned unless a retained definition reaches it, `Slice.prune`; an unused `extern _Thread_local`
-declaration, which needs no object, passes; milestone 9). Another object of the link may
-have it, and a Lake executable always does (the Lean runtime's), so the
-image has a `PT_TLS` segment and thread-local sections: `.tdata` within
-its initialization image and `.tbss` within its zero-filled range,
-either of which may be absent or empty. The reader refuses such an image unless
-it meets these rules (*Foreign thread-local storage* in
-`Target/Elf.lean`, which lists them); meeting them removes
-only the TLS-specific refusal, and the image's other checks (its pieces
-against the model, its sections, symbols and relocations) still decide
-whether it passes:
-
-- at most one `PT_TLS`, with `p_filesz ≤ p_memsz`, `p_align` a power of
-  two (not 0, which the gABI allows), `p_vaddr` and `p_offset`
-  congruent modulo it, and `p_align` and `p_memsz` at most `2 ^ 47`;
-- its initialization image `[p_vaddr, p_vaddr + p_filesz)`, if not
-  empty, mapped from the file at `p_vaddr` by one readable loadable
-  segment that is not executable (`PF_X`), its file bytes in no other
-  loadable segment's declared file range (the kernel may still map a
-  file page shared with a neighbouring segment twice, as padding no
-  check reads), not at address 0, and sharing no byte used for checking or as loader metadata,
-  other than its own (the reader reads `.tdata` as a foreign section,
-  and the loader copies the image into the main thread's block): by address,
-  none of the loader's metadata (`Elf.File.loaderMetaWith`: the ranges
-  the loader reads while it applies the relocations, which it lists,
-  with `PT_INTERP`'s `p_filesz` bytes, the interpreter's name; the
-  program-header table included; ranges read later, such as
-  `DT_INIT_ARRAY`'s, are not listed: in GNU ld's layout they are
-  ordinary sections, and what the startup reads there is the
-  environment's, *The dynamic loader* above), no nonempty allocated
-  section that is not thread-local, and no range a program header
-  describes (by `p_vaddr` or `p_offset`, `p_filesz` bytes) but those of
-  a `PT_NULL`, a loadable one, `PT_GNU_STACK`, `PT_GNU_RELRO` or
-  `PT_TLS` itself (so not a note's payload); by file offset, not the file
-  header, the program- or section-header table, another section's
-  contents or such a described range;
-- every thread-local section allocated, `SHT_PROGBITS` or `SHT_NOBITS`
-  and not executable, inside `PT_TLS` (a `.tdata` within the image at
-  the file offset `PT_TLS` maps to its address, a `.tbss` within the
-  zero-filled range), its
-  alignment (0 or a power of two) at most `p_align` and met by its
-  address, no two of them sharing bytes of the TLS block, and none
-  without a `PT_TLS`;
-- every defined thread-local symbol of nonzero size in a thread-local
-  section or at `SHN_ABS` (GNU ld's absolute alias of one, also a TLS
-  offset); no other symbol in one, in the symbol table or the dynamic
-  one, but GNU ld's markers `Elf.File.tlsBound` lists (left out of the
-  view) and, in the symbol table, a section or file symbol; and no symbol the view
-  keeps labelling a byte of the image, whatever its section index;
-- no field the reader reads (a GOT slot's lazy stub address,
-  `Elf.File.readAddr`) read from a thread-local section, and no extent
-  of `__dso_handle` taken from one (`Elf.File.dsoHandleSize`).
-
-`.tdata` is then a foreign section of the reader's view like any other,
-its contents opaque to the model (`ImageCheck.foreignPieces`); `.tbss`
-is left out of the view (its link addresses only place it in the TLS
-block); a thread-local
-symbol is no symbol of the view (its value is an offset in the TLS
-block, not an address; `Elf.File.definedSymbols`); and the check
-refuses a piece of ours anchored in a thread-local section
-(`ImageCheck.place`, `.anchorTls`). So no byte the check relies on is a
-byte of the initialization image, and no proof reads
-its contents. Trusted, beyond the cases above:
+Our units have no thread-local storage: see `slice.global` and
+`Slice.prune` for what lean-cc refuses at intake (milestone 9). Another
+object of the link may have it, and a Lake executable always does (the
+Lean runtime's), so the image has a `PT_TLS` segment and thread-local
+sections. The reader's rules for them: see `Elf.parse`,
+`Elf.File.tlsErrors`, `Elf.File.tlsBound`, `Elf.File.definedSymbols`,
+`Elf.File.dynDefSymbols`, `Elf.File.readAddr` and
+`Elf.File.dsoHandleSize` (*Foreign thread-local storage* in
+`Target/Elf.lean`). Meeting them removes only the TLS-specific refusal;
+the image's other checks still decide whether it passes. With them, and
+`ImageCheck.place`'s refusal of an anchor in a thread-local section
+(`.anchorTls`), no byte the check relies on is a byte of the
+initialization image, and no proof reads its contents. Trusted, beyond
+the cases above:
 
 - **The kernel** ignores `PT_TLS`: it maps the loadable segments only.
 - **The dynamic loader** reads `PT_TLS` to lay out the static TLS of
@@ -1934,24 +1879,11 @@ its contents. Trusted, beyond the cases above:
   `e_entry` it applies the dynamic relocations, among them any in
   `.tdata` (checked as every other: foreign, outside our pieces), and
   then copies the initialization image from the image's memory into the
-  main thread's block, zero-filling the tail. A later thread's block, and its
-  thread control block, would be the thread library's (possibly in
-  storage a foreign component supplies, such as a thread stack it
-  allocates), but the current guarantee is single-threaded: a thread
-  start (a successful `pthread_create`, or a
-  foreign component's own thread) is to be announced in the first
-  response it can affect, possibly a call into the units before
-  `pthread_create` returns, as the bad operation `EnvOp.threadStart`
-  (`EnvBadOps`), which the target's `Open.Ops` has no rule for (and the
-  contract of a thread-creating function such as `thrd_create` or
-  `pthread_create` is to require the announcement in its success
-  responses; docs/C-SEMANTICS.md, *Restrictions*, 16, has the
-  exceptions). The end of the
-  main thread before the process (`thrd_exit` or `pthread_exit` on the
-  only thread, after which the `atexit` handlers run with its
-  thread-local objects dead) is likewise to be announced, as
-  `EnvOp.threadExit`, which has no rule either: such an execution is
-  not covered from the exit on. `%fs` and the TLS blocks are the
+  main thread's block, zero-filling the tail. Later threads, and the
+  main thread's end before the process, are outside the single-threaded
+  guarantee: see docs/C-SEMANTICS.md, *Restrictions*, 16
+  (`EnvOp.threadStart`, `EnvOp.threadExit`, which the target's
+  `Open.Ops` has no rule for). `%fs` and the TLS blocks are the
   environment's: our units have no thread-local symbol reference and
   no compiler-generated TLS access; an access of ours through a pointer
   foreign code supplies (`&x` of its own `_Thread_local int x`, which
