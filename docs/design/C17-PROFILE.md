@@ -322,7 +322,17 @@ by any means (an environment write included, whose own provenance is
 still not checked), also counts as modifying `P` itself, so the
 bookkeeping marks `P`'s own object modified for every association that
 covers it (a compiled read of `*q` followed by a foreign write to `g`
-modifies `q` too): with `int *restrict q = &g; int *restrict
+modifies `q` too). The obligation can be set up after the write (6.7.3.1p4
+holds over the whole block execution), so each modification is recorded
+with the associations active when it happened, and the inferred
+modification of `P` is checked against those, not only the ones active
+when the obligation is discovered: with an outer `int *restrict q = &g`
+and an inner block running `int *restrict *restrict p = &q; int *old =
+*p; foreign(q);`, where `foreign` writes `g` through its argument, a
+read of `*q` after the inner block exits completes `q`'s obligation,
+and the write, made inside `p`'s block execution, then counts as a
+modification of `q` there, where `q` was read through `*p` and by name,
+a violation of `p`'s association: with `int *restrict q = &g; int *restrict
 *restrict p = &q;`, a read of `*p` followed by `*q = 1` violates `p`'s
 association, since the write to `g` modifies `q` and `*q` reads `q`
 by name, not through `p`. And each association records the block
@@ -1283,8 +1293,12 @@ scope entry, and the bit-field rules' undetermined bits. Loads keep
 determinacy: `Decode.indet` and `intAByte` return the bytes as they are,
 `ABit`s included, except a live block's pointer fragment in a scalar
 read that is not a whole pointer, which becomes its concrete address
-byte (exposing the block) as today's `intAByte` makes it even when
-another byte of the scalar is indeterminate: one byte of a pointer to a
+byte as today's decoders make it even when another byte of the scalar
+is indeterminate, with today's exposure: an integer read exposes the
+block (`intAByte`), while a pointer-typed read of a partly
+indeterminate pointer only reveals it, without exposure
+(`Mem.Decode.ptrIndet`, `fnIndet`, `RevealFrags`), so a later
+`Mem.IntToPtr` recovers no provenance that main would not: one byte of a pointer to a
 live local copied into an otherwise unwritten `unsigned long u`, then
 `v = u`, leaves a concrete byte in `v`, readable through `unsigned char
 *` after the local dies, as on main, so a value read from a partly determinate byte (a
@@ -1889,10 +1903,14 @@ After PR 4, with typed blocks and `ByteSame`:
   distinct arrays `a` and `b` and `p == a`, `int *q = p == a ? a : b;
   *p = 1; *q = 2;` gives `q` a value based on `p`, since repointing `p`
   to a copy of `a` would change it, though the value comes from `a`).
-  The enforcing PR tracks that dependency (values computed under a
-  control or data dependency on `P`), or treats such a value as of
-  unknown relation (section 3.2), so the defined execution above is
-  not rejected.
+  A dependency edge is not enough to establish the relation either:
+  for a non-null restricted `p`, `int *q = p ? &g : &h; *q = 1; return
+  g;` is defined, since repointing `p` to a copy of its pointee leaves
+  `q` unchanged. So the enforcing PR treats a value computed under a
+  control or data dependency on `P` (other than by pointer arithmetic
+  and the operations 6.7.3.1p3 counts directly) as of unknown relation
+  (section 3.2), unless it can show that repointing `P` changes it:
+  neither example above is rejected, and neither sets up an obligation.
 - **FP contraction, loop termination, wrapping.** Rules read
   `L.profile u`; nothing in memory changes. For contraction the unit's
   field is only the default: C17 7.12.2 lets a lexical `#pragma STDC
