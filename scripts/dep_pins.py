@@ -81,7 +81,43 @@ def git(path, *args, input=None, raw=False):
     # start a daemon) and no untracked cache.
     r = subprocess.run(["git", "-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false", "-C", path, *args],
                        capture_output=True, input=input, env=env)
-    return r.returncode, (r.stdout if raw else r.stdout.decode("utf-8", "replace").strip())
+    # Only the record terminator is removed: a path may end in spaces.
+    return r.returncode, (r.stdout if raw else r.stdout.decode("utf-8", "replace").rstrip("\n"))
+
+
+IDENT = re.compile(r"[^\W\d][\w'!?]*")
+
+
+def lean_name(s):
+    """The components of S read as Lean's String.toName reads it
+    (`«…»` quotes a component, `.` separates them), or None where that
+    gives the anonymous name (a component that is not an identifier)."""
+    comps, i = [], 0
+    while True:
+        if s.startswith("«", i):
+            j = s.find("»", i + 1)
+            if j < 0:
+                return None
+            comps.append(s[i + 1:j])
+            i = j + 1
+        else:
+            j = s.find(".", i)
+            j = len(s) if j < 0 else j
+            if not IDENT.fullmatch(s[i:j]):
+                return None
+            comps.append(s[i:j])
+            i = j
+        if i == len(s):
+            return tuple(comps)
+        if s[i] != ".":
+            return None
+        i += 1
+
+
+def require_name(s):
+    # Lake's stringToLegalOrSimpleName: the parsed name, or else S itself
+    # as one component.
+    return lean_name(s) or (s,)
 
 
 def strip_name(n):
@@ -249,11 +285,12 @@ def check_checkout(name, d, rev, url):
         problems.append(f"{name}: the checkout has an untracked .gitignore"
                         + (f" ({ignores[0].decode(errors='replace')!r})" if ignores else " (or git ls-files failed)"))
     # Untracked files, filtered by the checkout's .gitignore files only.
-    rc, others = git(d, "ls-files", "--others", "--exclude-per-directory=.gitignore")
+    rc, out = git(d, "ls-files", "--others", "-z", "--exclude-per-directory=.gitignore", raw=True)
+    others = [x for x in out.split(b"\0") if x]
     if rc != 0:
         problems.append(f"{name}: git ls-files --others failed in the checkout")
     elif others:
-        problems.append(f"{name}: the checkout has untracked files ({len(others.splitlines())}, first: {others.splitlines()[0]!r})")
+        problems.append(f"{name}: the checkout has untracked files ({len(others)}, first: {others[0].decode(errors='replace')!r})")
     return problems
 
 
@@ -276,7 +313,11 @@ def check(root):
         problems.append("lakefile.lean exists: Lake would load it instead of lakefile.toml")
     for p in pkgs:
         name, rev = strip_name(p["name"]), p.get("rev")
-        by_name[name] = p
+        key = lean_name(p["name"])
+        if key is None:
+            problems.append(f"{p['name']!r}: lake-manifest.json gives a package name that is not a Lean name")
+            continue
+        by_name[key] = p
         if not name or "/" in name or "\\" in name or name in (".", ".."):
             problems.append(f"{p['name']!r}: a package name this check cannot map to a directory")
             continue
@@ -293,23 +334,23 @@ def check(root):
         if not os.path.isdir(d):
             problems.append(f"{name}: {os.path.join(pkgs_dir, name)} is absent (run lake build)")
             continue
-        # The configuration file Lake would load: the name as given, or
-        # with no extension, NAME.lean and NAME.toml.
+        # The configuration file Lake loads: the name as given when it has
+        # an extension; otherwise NAME.lean if it exists, else NAME.toml.
         cfg = p.get("configFile", "lakefile")
-        # Lake loads the name as given when it has an extension, and
-        # otherwise NAME.lean or NAME.toml.
-        cands = [cfg] if isinstance(cfg, str) and os.path.splitext(cfg)[1] else \
-            ([cfg + ".lean", cfg + ".toml"] if isinstance(cfg, str) else [cfg])
-        if not all(inside(d, c) for c in cands):
+        if not isinstance(cfg, str):
+            sel = None
+        elif os.path.splitext(cfg)[1]:
+            sel = cfg
+        else:
+            sel = next((c for c in (cfg + ".lean", cfg + ".toml") if os.path.lexists(os.path.join(d, c))), cfg + ".toml")
+        if sel is None or not inside(d, sel):
             problems.append(f"{name}: lake-manifest.json's configFile {cfg!r} is not inside the checkout")
         else:
-            # The one Lake loads must come from the pinned commit, not be
-            # an ignored local file.
+            # It must be a file of the pinned commit, not an ignored local one.
             tracked = tree_entries(d) or {}
-            present = [c for c in cands if os.path.lexists(os.path.join(d, c))]
-            real_d = os.path.realpath(d)
-            if not present or any(os.fsencode(os.path.relpath(os.path.realpath(os.path.join(d, c)), real_d)) not in tracked
-                                  for c in present):
+            real = os.path.realpath(os.path.join(d, sel))
+            if not os.path.lexists(os.path.join(d, sel)) or \
+                    os.fsencode(os.path.relpath(real, os.path.realpath(d))) not in tracked:
                 problems.append(f"{name}: lake-manifest.json's configFile {cfg!r} is not a file of the pinned commit")
         problems += check_checkout(name, d, rev, url)
     for req in requires or []:
@@ -317,7 +358,7 @@ def check(root):
         if not isinstance(name, str):
             problems.append(f"lakefile.toml has a requirement with no name: {req!r}")
             continue
-        p = by_name.get(name)
+        p = by_name.get(require_name(name))
         if p is None:
             problems.append(f"{name}: lakefile.toml requires it, but lake-manifest.json has no such package (run lake update {name})")
             continue
@@ -494,14 +535,31 @@ def selftest_cases():
         expect("a configFile that is an ignored local file fails", root, "is not a file of the pinned commit")
         write(new, extra={"configFile": "lakefile"})
         expect("an extensionless configFile with a tracked NAME.toml passes", root, None)
-        write(new, extra={"configFile": "A"})
-        os.remove(os.path.join(pkg, "A.lean"))
-        with open(os.path.join(pkg, "A"), "w") as fh:
+        with open(os.path.join(pkg, "Z"), "w") as fh:
             fh.write("x")
-        expect("an extensionless configFile with neither NAME.lean nor NAME.toml fails", root, "is not a file of the pinned commit")
-        os.remove(os.path.join(pkg, "A"))
-        g("checkout", "-q", "-f", "--", "A.lean")
+        g("add", "Z")
+        g("commit", "-qm", "Z")
+        write(git(pkg, "rev-parse", "HEAD")[1], extra={"configFile": "Z"})
+        expect("an extensionless configFile with only a tracked NAME fails", root, "is not a file of the pinned commit")
+        g("reset", "-q", "--hard", new)
+        with open(os.path.join(pkg, "lakefile.lean"), "w") as fh:
+            fh.write("-- x\n")
+        g("add", "lakefile.lean")
+        g("rm", "-q", "--cached", "lakefile.toml")
+        g("commit", "-qm", "lean config")
+        with open(os.path.join(pkg, ".lake", "lakefile.toml"), "w") as fh:
+            fh.write("x")
+        os.rename(os.path.join(pkg, ".lake", "lakefile.toml"), os.path.join(pkg, "lakefile.toml"))
+        write(git(pkg, "rev-parse", "HEAD")[1], extra={"configFile": "lakefile"})
+        expect("an extensionless configFile selects a tracked NAME.lean over NAME.toml", root, "untracked files (1, first: 'lakefile.toml')")
+        os.remove(os.path.join(pkg, "lakefile.toml"))
+        expect("a tracked NAME.lean alone is the selected config", root, None)
+        g("reset", "-q", "--hard", new)
         write(new)
+        with open(os.path.join(pkg, "B C .lean"), "w") as fh:
+            fh.write("x")
+        expect("an untracked file whose name has spaces fails", root, "untracked files (1, first: 'B C .lean')")
+        os.remove(os.path.join(pkg, "B C .lean"))
         os.symlink(".lake/local.toml", os.path.join(pkg, "L.toml"))
         g("add", "L.toml")
         g("commit", "-qm", "link")
@@ -576,8 +634,12 @@ def selftest_cases():
         with open(os.path.join(root, "lake-manifest.json"), "w") as fh:
             json.dump(m, fh)
         with open(os.path.join(root, "lakefile.toml"), "w") as fh:
-            fh.write(f'name = "t"\n\n[[require]]\nname = "A-B.Dep"\ngit = "{gh}"\nrev = "{new}"\n')
+            fh.write(f'name = "t"\n\n[[require]]\nname = "«A-B».Dep"\ngit = "{gh}"\nrev = "{new}"\n')
         expect("a quoted name component maps to Lake's directory", root, None)
+        with open(os.path.join(root, "lakefile.toml"), "w") as fh:
+            fh.write(f'name = "t"\n\n[[require]]\nname = "A-B.Dep"\ngit = "{gh}"\nrev = "{new}"\n')
+        expect("a requirement A-B.Dep (one component) does not match «A-B».Dep", root,
+               "A-B.Dep: lakefile.toml requires it, but lake-manifest.json has no such package", toml=True)
         with open(os.path.join(qd, "A.lean"), "w") as fh:
             fh.write("def a := 6\n")
         expect("an edit in the quoted-name checkout fails", root, "A-B.Dep: the checkout has local changes")
@@ -637,10 +699,18 @@ def selftest_cases():
         # git status trusts its stat cache and calls the file clean.
         g("config", "core.trustctime", "false")
         f = os.path.join(pkg, "A.lean")
+        # Backdate the file and refresh the index, so that its entry is not
+        # racily clean and git status trusts the stat data.
+        os.utime(f, (1000000000, 1000000000))
+        g("update-index", "--refresh")
         st = os.stat(f)
         with open(f, "w") as fh:
             fh.write("def a := 7\n")
         os.utime(f, ns=(st.st_atime_ns, st.st_mtime_ns))
+        r = subprocess.run(["git", "-C", pkg, "status", "--porcelain", "--untracked-files=no"], capture_output=True, env=env)
+        ok = r.stdout == b""
+        print(f"{'PASS' if ok else 'FAIL'} dep-pins selftest: git status calls the same-size, same-mtime edit clean (the fixture's premise)")
+        fails += not ok
         expect("a same-size edit that keeps the mtime fails", root, "has local changes")
         g("checkout", "-q", "-f", "--", "A.lean")
         g("config", "--unset", "core.trustctime")

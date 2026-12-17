@@ -102,6 +102,7 @@ has() { local r; grep -q "$@"; r=$?; cat > /dev/null; return $r; }
 # which would move (and git clean) a checkout to its pin first.
 if ! pins=$(cd "$root" && python3 -I scripts/dep_pins.py 2>&1); then
   echo "$pins"; echo "the dependency checkouts are not the pinned ones (scripts/dep_pins.py); run lake build"; exit 1; fi
+case $pins in *"note:"*) echo "$pins" ;; esac
 if command -v lake > /dev/null && ! (cd "$root" && lake --no-build build lean-cc > /dev/null 2>&1); then
   echo "lean-cc is not up to date with the sources (lake --no-build build lean-cc fails); run lake build"; exit 1; fi
 
