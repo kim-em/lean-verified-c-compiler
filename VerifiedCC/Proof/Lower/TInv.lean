@@ -45,9 +45,11 @@ open VerifiedCC.Frontend VerifiedCC.Proof.CStep
 def actY (P : Program) (a : C.Act) : Typed.Ctx :=
   { T := Target.x86_64_linux, P, vars := a.body.params.toList.map (·.var) ++ a.body.locals.toList }
 
-/-- The type of a controlling expression `Typed.stmt` asks at the flag:
-a scalar, or with `floats` also a floating type (C17 6.8.4.1p1,
-6.8.5p2). -/
+/-- The type of an `if`'s or a loop's controlling expression that
+`Typed.stmt` asks at the flag: one of the slice's integer and pointer
+types (`isScalar`), or with `floats` also unqualified `float` and `double`
+(`isFlt`). All are C17 scalar types (6.2.5p21; 6.8.4.1p1, 6.8.5p2); a
+`switch` takes an integer one (6.8.4.2p1). -/
 def condTy : Bool → Ast.Expr → Bool
   | false, c => Typed.isScalar c
   | true, c => Typed.isScalar c || Typed.isFlt c

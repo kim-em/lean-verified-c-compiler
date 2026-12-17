@@ -1064,9 +1064,11 @@ the rest of floats PR 3b-2.
 typing invariant is indexed by the flag (`TInvAt ps fl`, with
 `TypedKAt`, `TypedCAt`, `ExprTAt`, `TypedFAt`; `Proof/Lower/TInv.lean`).
 Its expression part is `TRAt` at the flag, which gives the heads their
-typing at `true`. A controlling expression's type is `condTy fl`: a
-scalar, and with the flag also a floating type (C17 6.8.4.1p1,
-6.8.5p2). Every C step keeps it for units with `TypedAt fl`
+typing at `true`. The type of an `if`'s or a loop's controlling
+expression is `condTy fl`: one of the slice's integer and pointer types,
+and with the flag also unqualified `float` and `double`. All of these
+are C17 scalar types (6.2.5p21; 6.8.4.1p1, 6.8.5p2). A `switch` still
+takes an integer controlling expression (6.8.4.2p1). Every C step keeps it for units with `TypedAt fl`
 (`TInvAt.cstep`), as before. That covers entering a definition
 (`tinv_entry`, `Typed.func … fl`), the statements and their
 continuations, the redex steps (`red_TR`, `plug_TR`, `RStepA.tr`, now
@@ -1094,6 +1096,15 @@ not yet admit the floats slice. It has no floating constant, and
 `NodeOK` no call with a floating argument or result. With the flag the
 theorems above hold, but only of expressions without either, until the
 C invariant is extended.
+
+Deferred too, for the assembly: the rest of the progress invariant,
+`Progress.SInv`, is at `false`. Its statements and initialisation steps
+are checked by `Typed` without the flag (`GoodS`, `GoodStep`), and its
+returning state excludes a floating result type (`SInv`'s `.ret` case).
+So `double f(double x) { return x; }`, which has `TypedAt true`, has no
+`SInv` state yet. `TInvAt.cstep` takes `SInv`, so at `true` it applies
+only to the states `SInv` admits until that is extended. The redex steps
+(`red_TR`, `RStepA.tr`, `TInvAt.rstep`) do not take it.
 
 Not yet: `Lower.correct` and the lowering's totality with the flag on
 (the rest of floats PR 3b-2). The other proofs hold at `floats = false`

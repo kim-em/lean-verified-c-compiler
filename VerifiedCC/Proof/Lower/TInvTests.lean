@@ -18,7 +18,10 @@ Regressions for `TInvAt` with the floats slice (`fl = true`):
   (`TypedCAt … .ret`), not at `false`;
 - entering `double f(void) { return 1.0; }`, whose unit has
   `TypedAt true` but not `Typed` (`LowerTests.typed_check_pin`), gives
-  its body the typing at `true` (`tinv_entry`).
+  its body the typing at `true` (`tinv_entry`);
+- a state of the full expression `-1.0` has `TInvAt true` but not
+  `TInv`, and its unfolding (`Red.unfold`) keeps `TInvAt true`
+  (`TInvAt.rstep`), with the operand `1.0` typed at the flag.
 
 Owner: lane A (`Lower.correct`).
 -/
@@ -39,8 +42,9 @@ example : ¬ TypedK ctxPv voidTy (.loopWhile oneD .null .stop) := fun h => by
   have h₁ : Typed.expr ctxPv oneD = true := h.1
   revert h₁; decide
 
-/-- The `while` step at the flag: the condition and body of a typed
-`while (1.0) ;` are typed (`stmt_while`), its condition floating. -/
+/-- The condition and body of a typed `while (1.0) ;` are typed at the
+flag (`stmt_while`, which `TInvAt.cstep`'s `while` step uses), its
+condition floating. -/
 example : TypedCAt ctxPv voidTy true (.src oneD) (.whileCond oneD .null) :=
   stmt_while (fl := true) (by decide)
 
@@ -68,5 +72,35 @@ example {a : C.Act} (hu : a.unit = 0) (hf : a.fn = dblFn) (hb : a.body = jumpBod
 example : ¬ Typed dblUnit := fun h => by
   have := congrArg Prod.fst typed_check_pin
   simp only at this; rw [show Typed.check dblUnit = true from h] at this; cases this
+
+/-! ### A redex step of a state typed only at `true` -/
+
+/-- `-1.0`, a `double`. -/
+def negOne : Ast.Expr := .mk (.unary .neg .double oneD) dblTy .rvalue pos0
+
+/-- An activation of `double f(void) { return 1.0; }`. -/
+def dblAct : C.Act :=
+  { unit := 0, fn := dblFn, body := jumpBody (.block #[] #[.ret (some oneD)]), locals := fun _ => none, va := none }
+
+/-- The full expression `-1.0`, unevaluated, of `dblAct`, discarded:
+typed at `true`, not at `false`. -/
+theorem negOne_tinv (m : C.Mem) : TInvAt [dblUnit] true (.expr (.src negOne) .discard .stop dblAct [] m) :=
+  ⟨⟨dblUnit, rfl, .src (.inl (by decide)), trivial, trivial⟩, fun _ h => nomatch h⟩
+
+example (m : C.Mem) : ¬ TInv [dblUnit] (.expr (.src negOne) .discard .stop dblAct [] m) := by
+  rintro ⟨⟨P, hP, ht, -⟩, -⟩
+  cases hP
+  cases ht with
+  | src h => rcases h with h | h | h <;> revert h <;> decide
+
+/-- Unfolding `-1.0` (`Red.unfold`) keeps the invariant at `true`
+(`TInvAt.rstep`): the floating operand `1.0`, still unevaluated, keeps
+its typing at the flag. -/
+example {L : C.Linked} (m : C.Mem) :
+    TInvAt [dblUnit] true (.expr (.op (.unary .neg .double oneD) dblTy [.src oneD]) .discard .stop dblAct [] m) := by
+  have hr : C.Red ⟨L, dblAct⟩ (.src negOne) m (.op (.unary .neg .double oneD) dblTy ([oneD].map .src)) m :=
+    .unfold rfl
+  refine TInvAt.rstep (negOne_tinv m) (L := L) ⟨_, _, ?_, hr⟩
+  unfold C.PlugRed; split <;> exact .here
 
 end VerifiedCC.Proof.Lower.TInvTests
