@@ -28,8 +28,8 @@ itself (`Main/Theorems.lean`: `theorem compile_refines : RefinesStatement
 Compile.compileObj`, and so on; `scripts/main-proved.txt`), where
 `Compile.compileObj` is the driver's `Compile.compileUnit` with the
 compiler-side fields of its output forgotten (`Backend.X64.Obj.toObject`;
-`scripts/CheckStatementType.lean` checks both). The statements are
-The refinement statements are stated for a C-level target `T`
+`scripts/CheckStatementType.lean` checks both). The refinement statements are
+stated for a C-level target `T`, one of the frontend's profiles
 (`RefinesAt T compile` and `SafeAt`: the target the source units are
 read for, `srcOf`, which `C.Linked.WF` asks every unit to have been
 elaborated for), and `RefinesStatement` and `SafeStatement` are their
@@ -120,9 +120,11 @@ open CFrontend VerifiedCC.Sem VerifiedCC.Target VerifiedCC.Compile
 the C-level target `T` (the frontend's `Target`: its type sizes, layouts
 and ABI facts). It does not retarget a unit: the units must already be
 elaborated for `T`, which `C.Linked.WF` asks (`target`, by the target's
-name), so the values the frontend computed for the unit (`sizeof`, the
-layouts) are `T`'s. The refinement statements take `T` as a parameter
-(`RefinesAt`, `SafeAt`); the main theorems are about the x86-64
+name). The name determines the profile only among the frontend's
+profiles (`Target.all`), so the refinement statements, which take `T` as
+a parameter (`RefinesAt`, `SafeAt`), ask `T ∈ Target.all`: then the
+values the frontend computed for the units (`sizeof`, the layouts) are
+`T`'s. The main theorems are about the x86-64
 instance, `Target.x86_64_linux` (docs/TRUST.md, *Target genericity*). -/
 def srcOf (T : Target) (units : List (Opts × Ast.Program)) : C.Linked :=
   { target := T, units := units.map (·.2) }
@@ -293,12 +295,15 @@ components: the primary form), for a C-level target.** See the module
 documentation, and *What the traces cover* there: the environment's
 activity at the top level is related only as the operations of its next
 call in, `exit` or `abort`. The source units are read for the C-level
-target `T`, for which `(srcOf T units).WF` asks them to have been
-elaborated (`srcOf`); the machine is the x86-64 instance (docs/TRUST.md,
+target `T`, one of the frontend's profiles (`Target.all`, whose names
+are distinct), for which `(srcOf T units).WF` asks them to have been
+elaborated (`srcOf`; it compares the names, so with `T` a profile the
+frontend's values in the units, `sizeof` and the layouts, are `T`'s);
+the machine is the x86-64 instance (docs/TRUST.md,
 *Target genericity*), and the main theorem is about
 `Target.x86_64_linux` (`RefinesStatement`). -/
 def RefinesAt (T : Target) (compile : Compiler) : Prop :=
-  ∀ (E : C.EnvSpec) (units : List (Opts × Ast.Program)) (bases : List (List Nat)) (foreign : List Link.Component)
+  T ∈ Target.all → ∀ (E : C.EnvSpec) (units : List (Opts × Ast.Program)) (bases : List (List Nat)) (foreign : List Link.Component)
     (envRet : Label) (L : Link.Linked) (st : Link.Linked.Stack) (s₀ : MachineState),
     LinkedFrom compile units bases foreign envRet L → (srcOf T units).WF → Open.LinkLoaded L st (ifaceOf T units) s₀ →
     (∀ x, Open.footprint L st (ifaceOf T units) x → E.imageArea x) →
@@ -319,8 +324,9 @@ activity at the top level is related only as the operations of its next
 call in, `exit` or `abort` (module documentation, *What the traces
 cover*). The C-level target is x86-64 Linux, not a parameter as in
 `RefinesAt`: the intake's `InSlice` asks it (`Slice.targetName`), so
-with `(srcOf T units).WF` at another target `T` the statement would hold
-vacuously (docs/TRUST.md, *Target genericity*). -/
+with `(srcOf T units).WF` at a target `T` of another name the statement
+would say nothing of any link with a unit of ours (only of the
+foreign-only links, `units = []`; docs/TRUST.md, *Target genericity*). -/
 def NoStuckStatement (compile : Compiler) : Prop :=
   ∀ (E : C.EnvSpec) (units : List (Opts × Ast.Program)) (bases : List (List Nat)) (foreign : List Link.Component)
     (envRet : Label) (L : Link.Linked) (st : Link.Linked.Stack) (s₀ : MachineState),
@@ -346,10 +352,10 @@ whose top-level caller never passes `0`, a call it forbids being the
 environment's violation (`Beh.envBad`), not undefined behaviour. The
 environment's activity at the top level is related only as the
 operations of its next call in, `exit` or `abort` (module documentation,
-*What the traces cover*). The C-level target `T` is a parameter, as in
-`RefinesAt`. -/
+*What the traces cover*). The C-level target `T` is a parameter, one of
+the frontend's profiles, as in `RefinesAt`. -/
 def SafeAt (T : Target) (compile : Compiler) : Prop :=
-  ∀ (E : C.EnvSpec) (units : List (Opts × Ast.Program)) (bases : List (List Nat)) (foreign : List Link.Component)
+  T ∈ Target.all → ∀ (E : C.EnvSpec) (units : List (Opts × Ast.Program)) (bases : List (List Nat)) (foreign : List Link.Component)
     (envRet : Label) (L : Link.Linked) (st : Link.Linked.Stack) (s₀ : MachineState),
     LinkedFrom compile units bases foreign envRet L → (srcOf T units).WF → Open.LinkLoaded L st (ifaceOf T units) s₀ →
     (∀ x, Open.footprint L st (ifaceOf T units) x → E.imageArea x) →

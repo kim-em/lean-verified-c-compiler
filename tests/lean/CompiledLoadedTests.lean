@@ -172,24 +172,42 @@ theorem cc_compiled : True := by
 /-- A unit that uses a declared `long double` object. -/
 def ldSrc : String := "extern long double ld; void *get(void) { return &ld; }"
 
+/-- Parse and elaborate `src` for the frontend's target profile `T`, without
+preprocessing (`IR.Lc.LowerTests.parse`, at `T`). -/
+def parseFor (T : CFrontend.Target) (src : String) : Except String CFrontend.Ast.Program :=
+  let opts : CFrontend.Options := { target := T }
+  let (tu, ds, sys) := CFrontend.Syntax.parseTextFull opts.dialect "test.c" src
+  if ds.any (·.severity == .error) then .error s!"parse: {(ds.map (·.render)).toList}" else
+  let (p, ds) := CFrontend.Elab.elaborate opts sys tu
+  if ds.any (·.severity == .error) then .error s!"elaborate: {(ds.map (·.render)).toList}" else .ok p
+
 open VerifiedCC.Compile.LinkPipelineTests (expectEq) in
 /-- `Main.ifaceOf` reads the units for the C-level target it is given
-(decision 53, item 6). For x86-64 Linux the declared `long double`
-object `ld` has no size (the C semantics gives the x87 format none,
-`C.fltFmt`), so the environment is asked only its alignment
-(`objAligns`); for the `-mlong-double-64` profile
-(`Target.x86_64_linux_ldbl64`) it is an 8-byte object (`objs`). The
-alignment, 16, is the frontend's (`GlobalVar.align`). -/
+(decision 53, item 6). The unit `ldSrc`, elaborated for each profile and
+read at it (`C.Linked.WF`'s target premise holds): for x86-64 Linux the
+declared `long double` object `ld` has no size (the C semantics gives
+the x87 format none, `C.fltFmt`), so the environment is asked only its
+alignment, 16 (`objAligns`); for the `-mlong-double-64` profile
+(`Target.x86_64_linux_ldbl64`) it is an 8-byte object of alignment 8
+(`objs`). -/
 theorem iface_reads_target : True := by
   run_tac do
-    let p ← match IR.Lc.LowerTests.parse ldSrc with
-      | .ok p => pure p
+    let ofE {α} : Except String α → Lean.Elab.Tactic.TacticM α
+      | .ok a => pure a
       | .error e => throw (.error .missing s!"{e}")
+    let p ← ofE (parseFor .x86_64_linux ldSrc)
+    let p' ← ofE (parseFor .x86_64_linux_ldbl64 ldSrc)
+    expectEq (p.target, p'.target) (CFrontend.Target.x86_64_linux.name, CFrontend.Target.x86_64_linux_ldbl64.name)
     let F := Main.ifaceOf .x86_64_linux [(opts, p)]
-    let F' := Main.ifaceOf .x86_64_linux_ldbl64 [(opts, p)]
+    let F' := Main.ifaceOf .x86_64_linux_ldbl64 [(opts, p')]
     expectEq (F.objs, F.objAligns) ([], [("ld", 16, 1)])
-    expectEq (F'.objs, F'.objAligns) ([("ld", 8, 16)], [])
+    expectEq (F'.objs, F'.objAligns) ([("ld", 8, 8)], [])
   trivial
+
+/-- The frontend's profiles have distinct names, so a unit's recorded
+target name (`C.Linked.WF`'s `target`) determines the profile among them
+(`Main.RefinesAt`'s `T ∈ Target.all`). -/
+example : (CFrontend.Target.all.map (·.name)) = ["x86_64-linux", "aarch64-linux", "x86_64-linux-ldbl64"] := rfl
 
 
 /-! ### The loaded program -/
