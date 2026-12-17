@@ -905,25 +905,34 @@ rm -f "$sl/gone/app"
 if (cd "$sl/gone/src" && "$cc" -c -Iinc "$sl/gone/keep/a.c" -o "$sl/gone/a.o") 2>"$out/stage.err" \
    && rm -rf "$sl/gone/src" \
    && ! "$cc" -fvcc-require-image-check "$sl/gone/a.o" "$sl/b.o" -o "$sl/gone/app" 2>"$out/stage.err" \
-   && has "its working directory $sl/gone/src cannot be entered" < "$out/stage.err" && [ ! -e "$sl/gone/app" ]; then
+   && has "its working directory $(cd "$sl" && pwd -P)/gone/src cannot be entered" < "$out/stage.err" && [ ! -e "$sl/gone/app" ]; then
   pass "separate link: a recorded directory that is gone is refused (cannot be entered), and nothing is published"
 else fail "separate link: a gone recorded directory: $(head -3 "$out/stage.err")"; fi
 #     The caller's directory replaced at its path during the replay (by a
 #     gcc that the replay's preprocessor script runs in the recorded
-#     directory, which happens only after the link, when the time
-#     report's reads are known; claimed once with an atomic mkdir, as the
+#     directory, only once the real link has run: its output, the staged
+#     .lean-cc-* file, written; claimed once with an atomic mkdir, as the
 #     probe runs several at once): lean-cc stops at once, writing neither
 #     the output nor a relative time report in either directory, also
-#     when its standard error cannot be written (/dev/full).
+#     when its standard error cannot be written (/dev/full). Paths are
+#     physical (the replay's script enters the recorded directory with
+#     cd -P); the runs' scratch, which the immediate exit leaves, is a
+#     private TMPDIR of the test's, removed after.
+slp=$(cd "$sl" && pwd -P)
 mkdir -p "$sl/rgcc"
-python3 -I - "$sl" "$(command -v gcc)" > "$sl/rgcc/gcc" <<'PY'
+python3 -I - "$slp" "$(command -v gcc)" > "$sl/rgcc/gcc" <<'PY'
 import shlex, sys
 sl, gcc = sys.argv[1:]
 q = shlex.quote
 d, src, caller = sl + "/rgcc", sl + "/src", sl + "/caller"
 print(f"""#!/bin/sh
-echo "$PWD" >> {q(d + "/dirs")}
-if [ "$PWD" = {q(src)} ] && mkdir {q(d + "/done")} 2>/dev/null; then
+if [ "$PWD" = {q(caller)} ]; then
+  out=; prev=; for a in "$@"; do [ "$prev" = -o ] && out=$a; prev=$a; done
+  {q(gcc)} "$@"; rc=$?
+  case "$out" in */.lean-cc-*/*) [ $rc = 0 ] && [ -s "$out" ] && : > {q(d + "/linked")} ;; esac
+  exit $rc
+fi
+if [ "$PWD" = {q(src)} ] && [ -e {q(d + "/linked")} ] && mkdir {q(d + "/done")} 2>/dev/null; then
   mv {q(caller)} {q(caller + ".old")} && mkdir {q(caller)}
 fi
 exec {q(gcc)} "$@"
@@ -932,12 +941,11 @@ PY
 chmod +x "$sl/rgcc/gcc"
 rcs=
 for e in "$out/stage.err" /dev/full; do
-  rm -rf "$sl/caller" "$sl/caller.old" "$sl/rgcc/done" "$sl/rgcc/dirs"; mkdir "$sl/caller"
-  (cd "$sl/caller" && PATH="$sl/rgcc:$PATH" "$cc" -fvcc-require-image-check ../a.o ../b.o -o app --time-report=rep.jsonl) 2>"$e"; rcs="$rcs $?"
-  [ -d "$sl/rgcc/done" ] && [ -d "$sl/caller.old" ] && [ -z "$(ls -A "$sl/caller")" ] && [ -z "$(ls -A "$sl/caller.old")" ] || rcs="$rcs wrote"
-  # The link ran first (gcc in the caller's directory), then the replay.
-  [ "$(head -1 "$sl/rgcc/dirs")" = "$sl/caller" ] && has -x "$sl/src" < "$sl/rgcc/dirs" || rcs="$rcs order"
+  rm -rf "$sl/caller" "$sl/caller.old" "$sl/rgcc/done" "$sl/rgcc/linked" "$sl/rtmp"; mkdir "$sl/caller"; mkdir -m 0700 "$sl/rtmp"
+  (cd "$sl/caller" && TMPDIR="$slp/rtmp" PATH="$sl/rgcc:$PATH" "$cc" -fvcc-require-image-check ../a.o ../b.o -o app --time-report=rep.jsonl) 2>"$e"; rcs="$rcs $?"
+  [ -e "$sl/rgcc/linked" ] && [ -d "$sl/rgcc/done" ] && [ -d "$sl/caller.old" ] && [ -z "$(ls -A "$sl/caller")" ] && [ -z "$(ls -A "$sl/caller.old")" ] || rcs="$rcs wrote"
   [ "$e" = /dev/full ] || has "was replaced during the replay; stopping before any other write" < "$e" || rcs="$rcs no-message"
+  rm -rf "$sl/rtmp"
 done
 [ "$rcs" = " 1 1" ] && pass "separate link: the caller's directory replaced during the replay after the link stops lean-cc, with nothing written (stderr writable or full)" \
   || fail "separate link: the caller's directory replaced during the replay:$rcs $(head -3 "$out/stage.err")"
