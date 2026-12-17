@@ -717,10 +717,14 @@ makes a defined C17 program undefined, until a named fix.
   there, so its guarantee is weaker for such an access**: the theorems
   do not promise that event, which C17 requires. It is not undefined
   behaviour (going `wrong` would reject the defined access to the
-  non-`volatile` member). The fix is kim-em/lean-c-frontend#177: once
-  the lowering keeps the qualified type, the access carries its
-  qualifier and the entry goes away. C4c records it with the entry
-  above.
+  non-`volatile` member). The fix is kim-em/lean-c-frontend#177 for
+  the inline lowering: once it keeps the qualified type, the inline
+  access carries its qualifier. **The runtime-order helper case stays
+  open after that**: a `void *` that holds `&u.v` or `&u.x`, chosen at
+  run time, reaches the helper as the same address and width, so
+  neither the qualified type nor the range metadata names the member;
+  the entry stays until the helper interface carries that distinction
+  (or such calls are refused). C4c records it with the entry above.
 
 ## 2. Threads in the open semantics
 
@@ -971,9 +975,19 @@ call into the units at `start` with argument `arg`. So:
      1.2.27): a successful `atexit` or `at_quick_exit` releases the
      handler list's lock (`__exit_funcs_lock`, the `xchg` at `0x41739`),
      and the exiting thread takes that lock (the `lock cmpxchg` at
-     `0x41cf6`) before it selects each handler, so the contract
+     `0x41cf6`) before it selects each handler, and releases it again
+     before calling the handler (the `xchg` at `0x41e1a`) and after
+     closing registration (the `xchg` at `0x41db9`). So the contract
      performs `syncAcq` and `syncRel` on an `exitFuncs` key in each
-     registration and `syncAcq` on it before calling each handler. A
+     registration, successful or refused, and, on the exiting thread,
+     `syncAcq` before selecting each handler, `syncRel` before calling
+     it, and `syncRel` at the cutoff step. The ordering then runs both
+     ways: a handler's earlier writes are ordered before a later
+     registration's reads. A fixed-schedule regression has one handler
+     write a plain payload and a worker register after the next release
+     and then read the payload, with no race, and a variant in which the
+     worker's registration comes after the cutoff and fails, and its
+     read is still ordered. A
      fixed-schedule regression has a worker relaxed-store a payload and
      register a handler that reads it, with no join or other
      synchronisation, while the main thread returns from `main`, and
@@ -1089,7 +1103,15 @@ call into the units at `start` with argument `arg`. So:
   acquires included. Threads interleave between such steps. So a
   foreign worker can publish a release, let a compiled worker observe it
   and respond, and read the response, all before its next call-in or
-  its `threadEnd`. The target has the same rule (5.2). That keeps the
+  its `threadEnd`. **The environment may also run such a thread
+  silently**: `envTop` has a silent form, a step with no event (by
+  `E.diverge`, as for a blocked call), so a foreign worker that loops
+  forever (`for (;;) {}`) with nothing pending is a silent divergence,
+  not a trace with invented `envStep` events. The target has the same
+  rule (5.2), so the run in which `main` starts such a worker and calls
+  `thrd_exit` is a silent divergence on both sides; a regression runs
+  it, with no join and no other thread that could take the silent
+  steps instead. That keeps the
   separately linked foreign components of PLAN.md's *Separate
   compilation* in scope with their own threads. A validation test (8)
   runs that exchange.
@@ -2820,7 +2842,20 @@ copy independently (2.6: the over-approximation that lets the first
 such attempt fail, which 7.17.7.4p3 does not). They take 7.17.3p13 in its acyclicity reading (1.2.2, D15), not its literal one. And they use **byte-level memory locations**
 (1.2.11): the transcription `C17Exec.Consistent` takes as memory
 locations the bytes, and the runs of adjacent bit-fields (3.14's
-second case), not C17's scalar objects. The validation theorem states
+second case), not C17's scalar objects. **Lifetime ends are not C17
+races**: the synthetic writes of 1.2.10 at an object's lifetime end
+(`MemAccess.kill`) are the machine's way of checking 6.2.4p2, and C17
+5.1.2.4p4 does not count a scope exit as a conflicting modification,
+so the transcription separates them. A verdict caused by such a write
+(a worker's read of another thread's automatic object, its completion
+signalled by a relaxed atomic, before the owner leaves the scope) is a
+**lifetime violation**, stated apart from the race verdicts; the
+validation theorem's race-exactness claim is over the other accesses
+only, and its lifetime claim says that each lifetime-end verdict is an
+access not happening before the end of its object's lifetime
+(1.2.10's restriction). A regression has that relaxed-signal program
+and checks that the verdict is classified as a lifetime violation, not
+a data race. The validation theorem states
 them for the normalised program under that transcription. It agrees
 with C17's own conflict relation on executions in which no two
 accesses of different threads touch different bytes of one scalar
