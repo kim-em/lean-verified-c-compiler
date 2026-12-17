@@ -360,9 +360,10 @@ else the command line says (Codex round 2 on PR #128): the pure queries
 (`ldQueryNames`), and `--target-help` and `--print-sysroot` (either
 dash), which ld answers and then exits without linking, as measured with
 the host's ld (`-v`, `-V`, `--verbose`, `--print-output-format`,
-`--print-memory-usage` and `--print-map` print and link). Only for
-deciding whether a link to `/dev/null` wrote its output
-(`linkerNoOutput`, `linkProduced`), where no stamp can tell. -/
+`--print-memory-usage` and `--print-map` print and link). For deciding whether a link to `/dev/null` wrote its
+output (`linkerNoOutput`, `linkProduced`), where no stamp can tell, and
+whether an unstaged link's dependency file named after its output is
+written (`depNamesLinkOutput`). -/
 def ldNoOutputNames : List String :=
   ldQueryNames ++ ["--target-help", "-target-help", "--print-sysroot", "-print-sysroot"]
 
@@ -379,11 +380,13 @@ then it is not written there (`/dev/null`, or the private copy not
 published), as the link replaces it, so that a staged link or check
 that fails leaves an earlier output as it was (#378's third review; an
 unstaged link's output is ld's, which may remove it on failure). A link
-that succeeds ends as GCC's, with the link's output; a linker query
-that writes none (`linkerNoOutput`) leaves the dependency file, as GCC
-does (#378's twentieth review). -/
-def depNamesLinkOutput (o : Options) (i : Input) : Bool :=
-  o.mode == .link && !linkerNoOutput o && hasDepFile o && !userDepOpt o "-MF" &&
+that succeeds ends as GCC's, with the link's output; an unstaged
+linker query that writes none (`linkerNoOutput`) leaves the dependency
+file, as GCC does (#378's twentieth review), while a staged one
+(`staged`) does not write it, as it fails after the link (#378's
+twenty-first review). -/
+def depNamesLinkOutput (o : Options) (i : Input) (staged : Bool := false) : Bool :=
+  o.mode == .link && (staged || !linkerNoOutput o) && hasDepFile o && !userDepOpt o "-MF" &&
     o.output.any fun out => normPath (depFileDefault o i) == normPath out
 
 /-- The refusal of a dependency-output option `w` forwarded to the
@@ -405,7 +408,7 @@ to its place only after the compilation (and the assembly) succeeded, as
 GCC leaves none after a failed compilation; with `-c`, GCC's object
 replaces a dependency file of the same name, so none is copied then. -/
 def compileSteps (o : Options) (cpp : CppCommand) (i : Input) (scratch asmFile : String)
-    (obj : Option String) : Except String (Array Step) := do
+    (obj : Option String) (staged : Bool := false) : Except String (Array Step) := do
   let mut s : Array Step := #[]
   let mut src := i
   let mut publish : Array Step := #[]
@@ -419,7 +422,7 @@ def compileSteps (o : Options) (cpp : CppCommand) (i : Input) (scratch asmFile :
       let (cmd, args) := cpp { o with depArgs := depArgsWithoutMF o } i
         (cppOutForCompile o ++ #["-MF", depTmp] ++ depTargetDefault o i ++ #["-o", pp])
       s := s.push (.host "preprocess" cmd args true)
-      if obj.map normPath != some (normPath (depFile o i)) && !depNamesLinkOutput o i then
+      if obj.map normPath != some (normPath (depFile o i)) && !depNamesLinkOutput o i staged then
         publish := #[.copy depTmp (depFile o i)]
     else
       let (cmd, args) := cpp o i (cppOutForCompile o ++ #["-o", pp])
@@ -457,7 +460,8 @@ def planPreprocess (o : Options) (cpp : CppCommand) : Except String Plan := do
 directory. `linkOut`, if given, is where the link step writes instead of
 the output (`build`'s staging path, published only after the post-link
 step passes); nothing else derived from the output changes. -/
-def planBuild (o : Options) (cpp : CppCommand) (tmp : String) (linkOut : Option String := none) :
+def planBuild (o : Options) (cpp : CppCommand) (tmp : String) (linkOut : Option String := none)
+    (staged : Bool := false) :
     Except String Plan := do
   if o.stdinNoLang then throw "lean-cc: -E or -x required when input is from standard input"
   let ins := o.inputs
@@ -513,14 +517,14 @@ def planBuild (o : Options) (cpp : CppCommand) (tmp : String) (linkOut : Option 
         let base := if save then auxBase o i else scratch
         if isCompilable i then
           n := n + 1
-          for s in ← compileSteps o cpp i scratch (base ++ ".s") (some (base ++ ".o")) do
+          for s in ← compileSteps o cpp i scratch (base ++ ".s") (some (base ++ ".o")) staged do
             p := p.push s
           linkArgs := linkArgs.push (base ++ ".o")
         else if i.lang == .asm || i.lang == .asmCpp then
           n := n + 1
           p := p.push (.host "assemble" "gcc"
             (#["-c"] ++ cppCommon o ++ o.cppOutArgs ++
-              (if depNamesLinkOutput o i then #["-MF", "/dev/null"] ++ depTargetDefault o i else depDefaults o i) ++
+              (if depNamesLinkOutput o i staged then #["-MF", "/dev/null"] ++ depTargetDefault o i else depDefaults o i) ++
               o.asmArgs ++ saveTempsArgs o ++ #["-x", langFlag i.lang, i.path, "-o", base ++ ".o"]))
           linkArgs := linkArgs.push (base ++ ".o")
         else
@@ -1069,7 +1073,7 @@ def build (ref : IO.Ref Timing) (o : Options) (compile : Codegen → Input → I
     if let some e := refusal o.codegen i then die e
   -- `-###` prints the plan: no input need exist and no scratch directory is made.
   if o.dryRun then
-    match planBuild o cpp dryRunScratch (defaultLinkOut o) with
+    match planBuild o cpp dryRunScratch (defaultLinkOut o) (staged := stage && o.mode == .link) with
     | .error e => die e
     | .ok p => preflight; execute ref o (compile o.codegen) p
     return
@@ -1088,7 +1092,7 @@ def build (ref : IO.Ref Timing) (o : Options) (compile : Codegen → Input → I
   -- `stagingPath` makes a directory in the staging root).
   let stagedRef ← IO.mkRef (none : Option Staging)
   try
-    match planBuild o cpp tmp with
+    match planBuild o cpp tmp (staged := staging) with
     | .error e => die e
     | .ok _ =>
       preflight
@@ -1102,7 +1106,7 @@ def build (ref : IO.Ref Timing) (o : Options) (compile : Codegen → Input → I
         | some g => some g.path
         | none => if staging then some (tmp ++ "/discarded.out") else none
       let linkOut := staged <|> defaultLinkOut o
-      let p ← match planBuild o cpp tmp linkOut with
+      let p ← match planBuild o cpp tmp linkOut (staged := staging) with
         | .ok p => pure p
         | .error e => die e
       execute ref o (compile o.codegen) p

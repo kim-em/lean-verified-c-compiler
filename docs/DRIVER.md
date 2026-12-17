@@ -163,10 +163,10 @@ GCC 11: with `-MD`/`-MMD` the file is `OUT.d` for `-o OUT` (the suffix
 from the last `.` of its file name replaced; when that is the output
 itself, as in `-MD x.c -o .d`, the result is GCC's: a link keeps its
 output (`Driver.depNamesLinkOutput` has the cases), `-c` the object and
-`-S` the dependency file. In a link
-the driver does not write the dependency file there
-(`Driver.depNamesLinkOutput`), so a staged link that fails leaves an
-earlier file of that name as it was, while an unstaged one, outside the
+`-S` the dependency file. In a staged
+link, and an unstaged one that writes an output, the driver does not
+write the dependency file there (`Driver.depNamesLinkOutput`), so a
+staged link that fails leaves an earlier file of that name as it was, while an unstaged one, outside the
 check's scope, is ld's, which may remove it, as with gcc), else `STEM.d`, or `a-STEM.d` when linking without `-o`; the
 target is `OUT` (with `-c`, `-S` or linking), else `STEM.o`; with `-M` or
 `-MM`, which select dependency output whatever else is asked
