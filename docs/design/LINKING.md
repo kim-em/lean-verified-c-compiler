@@ -748,9 +748,7 @@ The model:
   rejected (`tests/link-image.sh`, `Target/ElfTests.lean` `plt_symbols`,
   `plt_got`);
 * **the shared libraries' objects are the executable's copies**
-  (`dynDefSymbols`): the dynamic symbols the executable defines (not
-  GNU ld's thread-local markers) are image symbols, so our
-  `environ` is the copy; the symbol table's versioned names of them
+  (`dynDefSymbols`): our `environ` is the copy; the symbol table's versioned names of them
   (`environ@GLIBC_2.2.5`) are left out (`versionedDynName`);
 * **`.dynamic`, `.got`/`.got.plt`** are foreign opaque `.data` pieces, as
   any foreign data; **`.interp`, the hash and version tables, `.dynsym`,

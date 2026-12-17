@@ -2103,6 +2103,9 @@ theorem tls_ok : True := by
   -- do not meet. (`x` at offset 0 of the block, which is `.tbss`.)
   run_tac expectEq (tlsErr (tlsF { tlsSeg with filesz := 0, memsz := 8, vaddr := 0x401208, offset := 0x208, align := 1 } (tdataFlags := 3) (xAt := some 0))) none
   run_tac expectEq (tlsErr tlsEmptyLocF) none
+  -- An empty one outside every loadable segment (a `.tbss` alone).
+  run_tac expectEq (tlsErr (tlsF { tlsSeg with filesz := 0, memsz := 8, vaddr := 0x500000, offset := 0x500000 } (tdataFlags := 3)
+    (tbss := fun s => { s with addr := 0x500000 }) (xAt := some 0))) none
   trivial
 
 /-- At most one `PT_TLS`. -/

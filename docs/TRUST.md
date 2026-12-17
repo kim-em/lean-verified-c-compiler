@@ -1629,7 +1629,7 @@ executables*) passes the linked-image check when the reader
     table at that address (PR 21's seventh review);
   - gives `__dso_handle`, whose symbol records size 0, the 8 bytes of
     the pointer GCC's `crtstuff.c` defines it as (`void *__dso_handle =
-    &__dso_handle;`), where they lie in one section
+    &__dso_handle;`), where they lie in one section, not a `.tbss`
     (`Elf.File.dsoHandleSize`, in the symbols the check reads; trusted,
     as the symbol table's other extents are): the model's footprint then holds that storage, which
     the environment never allocates over, so a foreign function cannot
@@ -2062,7 +2062,7 @@ checked in a private file and discarded (PR 21's fifth review).
 
 The deviation is limited to the links the user explicitly asks to be
 outside the check's scope (`Driver.uncheckedReason`): a **static
-glibc** (`-static`: IFUNC and IRELATIVE relocations, which the
+glibc** (`-static`: IRELATIVE relocations, which the
 reader refuses; its own `PT_TLS`, which it sets up itself, is not why) and **lazy binding** (the user's `-z lazy`, as
 `-Wl,-z,lazy` or `-Xlinker -z -Xlinker lazy`), each decided on the
 effective options of the link the driver runs, in link order

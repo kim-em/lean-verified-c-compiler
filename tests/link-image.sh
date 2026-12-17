@@ -695,13 +695,16 @@ else fail "the driver's foreign-TLS link must be checked and run: $(head -5 "$ou
 # check ran, so the link fails for it.
 reject "the driver's foreign-TLS link runs the image check" "independent disassembler: cannot run /nonexistent/objdump" \
   env VCC_OBJDUMP=/nonexistent/objdump "$cc" -fvcc-require-image-check "$fxa/a.c" "$fxa/b.c" "$out/tls.o" -o "$out/tlsdrv-noobj"
-# A .tbss aligned to 64 after a 4-byte .tdata: PT_TLS's p_align is 64,
+# A .tbss aligned to 64 after a 4-byte .tdata, with padding between: PT_TLS's p_align is 64,
 # and the run checks the main thread's copy (status 95 otherwise) and
 # leaves its mark.
 : >"$out/err"
 if gcc -c -O2 -fpie "$src/tls-align.c" -o "$out/tls-align.o" \
   && pie "$out/ad-a.o" "$out/ad-b.o" "$out/tls-align.o" -o "$out/tlsalign" \
   && [ "$(LC_ALL=C readelf -lW "$out/tlsalign" | awk '$1 == "TLS" { print $NF }')" == 0x40 ] \
+  && read -r tav taf < <(LC_ALL=C readelf -lW "$out/tlsalign" | awk '$1 == "TLS" { print $3, $5 }') \
+  && tab=$(LC_ALL=C readelf -SW "$out/tlsalign" | sed -n 's/^ *\[ *[0-9]*\] //p' | awk '$1 == ".tbss" { print $3 }') && [ -n "$tab" ] \
+  && (( 16#${tav#0x} + 16#${taf#0x} < 16#$tab )) \
   && checka "$out/tlsalign" 2>"$out/err" && tlsrun "$out/tlsalign" && tls_ran; then
   pass "a PIE with a foreign object's 64-byte-aligned TLS passes (and runs)"
 else fail "the 64-byte-aligned foreign-TLS PIE must pass and run: $(head -5 "$out/err")"; fi
@@ -739,7 +742,7 @@ else fail "the 4 GiB foreign-TLS PIE must pass: $(head -5 "$out/err")"; fi
 if gcc -c -O2 -fpie "$src/tls-bound.c" -o "$out/tls-bound.o" \
   && pie "$out/ad-a.o" "$out/ad-b.o" "$out/tls-bound.o" -o "$out/tlsbound" \
   && mti=$(LC_ALL=C readelf -SW "$out/tlsbound" | sed -n 's/^ *\[ *\([0-9]*\)\] my_tls .* WAT .*/\1/p') && [ -n "$mti" ] \
-  && LC_ALL=C readelf -sW "$out/tlsbound" | awk -v i="$mti" '(($8 == "__start_my_tls" || $8 == "__stop_my_tls") && $7 == i || $8 == "__tdata_start") && $4 == "NOTYPE" && $3 == 0 { n++ } END { exit n != 3 }' \
+  && LC_ALL=C readelf -sW "$out/tlsbound" | awk -v i="$mti" '(($8 == "__start_my_tls" || $8 == "__stop_my_tls") && $7 == i || $8 == "__tdata_start" && $7 != i) && $4 == "NOTYPE" && $3 == 0 { n++ } END { exit n != 3 }' \
   && checka "$out/tlsbound" 2>"$out/err" && runad "$out/tlsbound"; then
   pass "a PIE whose foreign object refers to TLS section bounds (__start/__stop, __tdata_start) passes, and addr-data runs"
 else fail "the TLS-bounds PIE must pass and run: $(head -5 "$out/err")"; fi

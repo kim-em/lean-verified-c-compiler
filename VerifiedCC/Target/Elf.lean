@@ -742,8 +742,7 @@ against an undefined function `f` is the address of `f`. The loader fills
 consistency check the field's initial contents are what `ld` writes
 there, the entry's lazy stub (`push $i` of the relocation's index `i`,
 after an `endbr64`), though eager binding overwrites them. And it gains
-the dynamic symbols the executable defines but those `tlsBound`
-accepts (`dynDefSymbols`), whose versioned names in the symbol table
+`dynDefSymbols`, whose versioned names in the symbol table
 (`environ@GLIBC_2.2.5`) are left out. The dynamic-linking metadata
 (`.interp`, the hash tables, `.dynsym`, `.dynstr`, the version tables,
 the dynamic relocation tables) is, like the notes, not part of the
@@ -2047,7 +2046,7 @@ def dynDefSymbols : List RawSym :=
 
 /-- A symbol-table name `n@VERSION` (or `n@@VERSION`) of a dynamic symbol
 `n` the executable defines at the same address: `ld`'s versioned name of
-it, left out of the loader's view (`dynDefSymbols` has `n`). -/
+it, left out of the loader's view. -/
 def versionedDynName (s : Symbol) : Bool :=
   match s.name.splitOn "@" with
   | n :: _ :: _ => f.dynDefs.any fun d => d.name == n && d.value == s.value
