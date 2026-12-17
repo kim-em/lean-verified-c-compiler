@@ -58,7 +58,7 @@ already have a home and stay there.
 | dialect decisions of the profile: contraction (6.5p8) and loop termination (6.8.5p6) are C17 latitude; effective types (6.5p7) and signed overflow (6.5p5) are relaxations of undefined behaviour that GCC makes selectable by flags; ignoring `restrict` (6.7.3.1) is lvcc's own dialect decision, which no GCC flag selects; and now the edition | 6.5p8, 6.8.5p6; dialect: 6.5p5, 6.5p7, 6.7.3.1 | the per-unit `C.Profile` (decision 51; `Profile.std` added by decision 70(b)) |
 | undefined behaviour | 3.4.3 | the rules (`RedUB`, `Step.*UB`), each citing its clause; edition-gated UB reads `std` (section 4) |
 | the environment's results (library calls, the top-level caller) | 7, 5.1.2.2 | `C.EnvSpec` and its contracts; σ filters only the placement-dependent witnesses of a response (section 4) |
-| TS 6010's ambiguous provenance | TS 6010 | `Mem.ambChoice`: TS 6010 resolves it by the program's next use, not by the implementation |
+| TS 6010's ambiguous provenance | TS 6010 | `Mem.ambChoice`: TS 6010 resolves it by the first use that tells the candidates apart, not by the implementation |
 
 The table holds two rules:
 
@@ -80,8 +80,8 @@ operations are defined, and σ restricts only which transition is taken.
 That includes undefined-behaviour transitions and the events they make
 first: in `v++ + w`, a σ that reads `w` first must also keep an
 overflowing volatile `v++` from reading `v` and going wrong before `w`
-is read. An oracle that rejects every transition at some point therefore
-makes the source stuck, not undefined, and `Allowed`'s liveness excludes
+is read. An oracle that rejects every transition at some nonterminal state
+therefore makes the source stuck (`LTS.Stuck`), not undefined, and `Allowed`'s liveness excludes
 that (section 4).
 
 The exception is a definedness test that quantifies over placements,
@@ -121,7 +121,7 @@ where docs/C-SEMANTICS.md uses N1570 numbering, it lists the exceptions.
 | `order.interleave` | 6.5p2, p3, 5.1.2.3p3; 6.5.2.2p10 | any interleaving of unsequenced operands' steps, except that a called function's body runs as a whole, before or after the caller's other evaluations | all of them |
 | `order.store` | 6.5.16p3, 6.5.2.4p2, 6.5.3.1p2, 5.1.2.3p3 | a side effect made at once or deferred, up to the evaluations it is sequenced before; a simple assignment's store may follow an indeterminately sequenced sibling call; a read-modify-write is a single evaluation with respect to such a call (6.5.2.4p2, 6.5.16.2p3), so the call never comes between its read and its store | **partly fixed**: a scalar non-volatile store may be deferred (#229); aggregate, simple volatile and provenance-resolving stores are made at once |
 | `order.compoundRead` | 6.5.16.2p3, 6.5.2.2p10 | a compound assignment's read of its left operand at any point after the left operand's evaluation, and after any call in the right operand | **partly fixed**: the early reads #229 allows; the others at the operation |
-| `order.volRMW` | 6.5p2, 6.5.16.2p3, 6.5.2.4p2, 5.1.2.3p6 | the volatile read at any point of the right operand's evaluation, after any call in it; an unsequenced sibling's access before, between or after the read and the write | **fixed to GCC's** (decision 26): right operand first, read and write consecutive |
+| `order.volRMW` | 6.5p2, 6.5.16.2p3, 6.5.2.4p2, 5.1.2.3p6 | the volatile read at any point of the right operand's evaluation, once the left operand's designator identifies the object and after any call in the right operand; an unsequenced sibling's access before, between or after the read and the write | **fixed to GCC's** (decision 26): right operand first, read and write consecutive |
 | `assignReread` | the footnote to 6.5.16p3 | an assignment's value (simple, compound, prefix `++`/`--`) taken from the stored value, or read back after the write, for volatile and ordinary objects; not postfix `++`/`--`, whose value is the old one (6.5.2.4p2); a compound assignment's reread stays inside its single evaluation | **fixed**: the stored value, no reread |
 | `order.bitField` | 6.5p2, 6.5.16p3, 6.5.16.2p3 | a bit-field store deferred as any store; a compound assignment's read early or late, as `order.compoundRead` | **fixed**: made at once; a compound assignment reads last |
 | `order.init` | 6.7.9p23, p19 and its footnote, p10, p21 | the initialiser evaluations in any order, each indeterminately sequenced with the others (not interleaved); an overridden initialiser evaluated or not, but never stored (one that a nested designator overrides only in part is evaluated); the implicit zeroing of an omitted subobject at any point relative to them, written scalar by scalar (a union through its first named member, 6.7.9p10) | **fixed** for a declared object: the frontend's step order, the zero steps among the stores in layout order; an overridden initialiser not evaluated |
@@ -247,9 +247,10 @@ operator, and together they permit no step.
 
 `Live` is `Step` without the idle steps (`Step.envIdle`, `Step.asmIdle`)
 and the violation steps (`Step.envBad`, `Step.asmBad`, which go to
-`.envWrong`). Those exist whatever the contracts permit, so counting them would let an oracle
-suppress every response a contract permits (by excluding the only
-address the contract allows, say) while the call idles forever. With
+`.envWrong`). The idle steps exist unconditionally, so counting them
+would let an oracle suppress every response a contract permits (by excluding the only
+address the contract allows, say) while the call idles forever; the
+violation steps are left out wherever they exist. With
 them left out, wherever `Choice.top` has a response to a pending
 external call or an inline `asm` block, σ has one too. The environment's results still live in
 `EnvSpec`: σ filters only the placement-dependent witnesses of a response
@@ -318,12 +319,13 @@ which C11/17 6.7.9p10 adds, so the zero-padding requirements of the
 padding fields are C11/17's, not carried over to C99 when the relation
 is widened.
 
-**Edition-gated undefined behaviour reads `std` directly, not σ.**
+**Edition-sensitive rules and contract obligations read `std` directly,
+not σ.**
 
 | Rule | C99 | C11/17 | Today |
 |---|---|---|---|
 | `INT_MIN % -1` (and `/`) | undefined, by decision 70(b) (N1256 6.5.5p6 states its identity only when the quotient is representable) | undefined, 6.5.5p6 | undefined in both: no change |
-| uninitialised automatic object whose address is never taken | no such clause: an `unsigned char` one has an unspecified value (N1256 6.7.8p10, 6.2.6.1p3) | undefined, 6.3.2.1p2 | a copy is defined and other uses are `wrong`, in both editions: more defined than C11/17, but for C99 the `wrong` uses of an `unsigned char` object are less defined than C99, a recorded C99 limitation (section 9); the strict rule, `S_std`'s, is C11/17-only and reads `std` |
+| uninitialised automatic object whose address is never taken | no such clause: an `unsigned char` one has an unspecified value (N1256 6.7.8p10, 6.2.6.1p3) | undefined, 6.3.2.1p2 | a copy is defined and other uses are `wrong`, in both editions: more defined than C11/17, but for C99 the `wrong` uses of an `unsigned char` object are less defined than C99, the deliberate C99-only departure `c17-127` (section 9); the strict rule, `S_std`'s, is C11/17-only and reads `std` |
 | loops assumed to terminate | no such clause | 6.8.5p6 | not assumed (`Profile.loops = .preserved`); a later `assumed` value reads `std` |
 | `realloc(p, 0)`, as an obligation on a supplied library contract (`EnvSpec.contract` is caller-supplied and defaults to `Contract.any`) | valid nonnull `p`: implementation-defined, a null pointer or a pointer that may not be used to access an object (N1256 7.20.3p1); null `p`: `malloc(0)`; invalid `p`: undefined whatever the size (7.20.3.4p3) | the same (7.22.3p1, 7.22.3.5p3); C17 alone adds that whether the old object is deallocated when no new one is allocated is implementation-defined, which N1570 lacks | no edition-gated rule; undefined for valid nonnull `p` only in C23, which comes with C23 |
 
@@ -343,15 +345,16 @@ Two dialect rulings apply to those PRs:
   and `constexpr` exist), and C23 is deferred (decision 70's option d).
 * **C99 modes** (ruling 29). The driver accepts `c99`, `gnu99` and
   `iso9899:1999` on main and passes them to the frontend, which accepts
-  them (PLAN.md), and they stay accepted: nothing in this design depends
-  on refusing them. A valid C99 program means the same under the C17
-  semantics, apart from the recorded C99-only departure (the
-  uninitialised `unsigned char` row of the table above, docs/C-SEMANTICS.md
-  `c17-127`); the external C99 bridge accounts for the editions'
-  differences. A `-std=c99` unit gets the C17 semantics with its own
-  edition: PR 2 maps those spellings to `Profile.std = .c99`, and since
-  every `C17.f` is the same at both editions today, only the
-  edition-indexed contracts and the edition-gated rules tell them apart.
+  them (`Driver/Args.lean`, `knownStd`; the frontend's native C99
+  dialects; docs/DRIVER.md), and they stay accepted: nothing in this design depends
+  on refusing them. A `-std=c99` unit gets lvcc's
+  current rules with its own edition: PR 2 maps those spellings to
+  `Profile.std = .c99`, and since every `C17.f` is the same at both
+  editions today, only the edition-indexed contracts and the
+  edition-gated rules tell them apart. That equality is of the relations
+  implemented at this stage, not of ISO C99 and C17: their differences
+  (the C99-only departure `c17-127`, the padding of implicitly
+  initialised subobjects above) are the external C99 bridge's.
 
 ## 5. σ_gcc and its lemma
 
@@ -394,7 +397,9 @@ today's `Step`, `CStep`, `openInitA`, `closedInitA`, `InitMem` and
   resolution, each `ArgsMem` witness) is related to a refactored start
   at σ_gcc, and conversely;
 * the equivalence relates states through a projection that erases any
-  bookkeeping PR 4 adds (origin keys, the unstable-read cache), and is a bisimulation on related reachable states: from
+  bookkeeping PR 4 adds (origin keys, the unstable-read cache), and that
+  bookkeeping stays out of every contract input (`Mem.envView`), so both
+  sides present the same inputs to the same contract; it is a bisimulation on related reachable states: from
   related states, each labelled transition on either side has one with
   the same label on the other, to related states (on arbitrary states it
   fails, since today's rules accept inconsistent memories that the
@@ -509,7 +514,7 @@ def ImageStart (T : Target) (σ : C.Choice) (units : List (Opts × Ast.Program))
     (s₀ : MachineState) (c : C.State × List C.Event) : Prop :=
   (srcOf T units).WF ∧ c.2 = [] ∧ ∃ m, C.InitMem (srcOf T units) m ∧ C.StartsAt (srcOf T units) σ m ∧
     ImageMem T units L s₀ m ∧
-    ((C.StartupOK (srcOf T units) σ m ∧ c.1 = .wait [] m) ∨ (¬ C.StartupOK (srcOf T units) σ m ∧ c.1 = .wrong))
+    ((C.StartupOK (srcOf T units) σ m ∧ c.1 = .wait [] m) ∨ (C.StartupUB (srcOf T units) σ m ∧ c.1 = .wrong))
 ```
 
 The other definitions:
@@ -524,10 +529,18 @@ The other definitions:
   unrevealed statics. Runtime instances of a field (an automatic const
   compound literal's sharing, say) are checked by the rules that select
   them.
-* `C.StartupOK S σ m` takes σ: its placement-quantified tests range over
-  the placements σ permits, antitonically (section 2), and the
-  witnesses `StaticExprUB` selects along its `RedStar` prefix and at its
-  terminal step are guarded.
+* `C.StartupOK S σ m` is today's `StartupOK` with σ read only by its
+  placement-quantified tests, antitonically (section 2): it negates a
+  static-initialiser UB search (`StaticExprUB`) that ordinary outcome
+  guards never enter, so an oracle cannot erase an initialiser's
+  undefined behaviour (`int *p = (a + 3) - 2;`, 6.5.6p8) by refusing the
+  steps that reach it.
+* `C.StartupUB S σ m` (new) is the positive undefined branch: a
+  `StaticExprUB` witness whose selections along its `RedStar` prefix and
+  at its terminal step σ permits. A memory with an undefined initialiser
+  but no permitted witness has neither branch: it is no start (an
+  unavailable choice, not undefined behaviour). The same pair replaces
+  the startup check in `openInit` and in closed boot.
 * `ImageMem` is unchanged. `C.InitMem` takes no σ until placement
   pinning (section 9); the startup fields (`strings`, `padding.static`,
   `placement`'s startup constraints) are consulted only
@@ -535,9 +548,15 @@ The other definitions:
 * `TotalStatement`, `TotalIntakeStatement` and `TotalWTStatement` are
   unchanged.
 
-Lemmas PR 4 proves about them: at σ_gcc, `C.StartsAt` holds of every
-startup memory and `C.StartupOK` is today's predicate, so the GCC
-instances lose nothing.
+Lemmas PR 4 proves about them: at σ_gcc, `C.StartupOK` is today's
+predicate, `C.StartupUB` is its negation, and `C.StartsAt` holds of
+every startup memory of a well-formed link. That last needs an
+initialiser invariant: `InitMem` takes an object's bytes from the
+frontend's flattened initialiser, and `Linked.WF.initOK` checks only
+that they cover the object, so PR 4 adds the check that the padding
+C17 requires to be zero (6.7.9p10, p19, p21) is zero in the flattened
+data. The pinned frontend zero-fills, so the GCC instances lose
+nothing for the links it produces.
 
 **Placement.** The design of the `placement` field:
 
@@ -671,8 +690,10 @@ event is an environment violation today, `VerifiedCCSpec/C/Env.lean`,
 and a contract that lets thread creation succeed unannounced is outside
 the domain) and the constructs the semantics covers, with the theorem
 premises and the bridge stated on that domain. S_std is relative to the
-supplied environment `E`; it is C17's behaviour set only when `E`'s
-library contracts conform to C17 (under `Contract.any`, `getchar()` may
+supplied environment `E`; it is C17's behaviour set only for programs in
+the ISO subset (extensions such as `asm` and GNU builtins keep their
+dialect and contract meaning, `AsmContract`, and the bridge covers them
+too) and only when `E`'s library contracts conform to C17 (under `Contract.any`, `getchar()` may
 return `INT_MAX`, which 7.21.7.1 excludes, and no σ removes it). For
 each `E`, S_std consists of:
 
@@ -684,10 +705,12 @@ each `E`, S_std consists of:
   realises the defined cast execution);
 * runs that idle for ever at a pending call (`Step.envIdle`,
   `Step.asmIdle`) are kept as today: where the contract forbids
-  divergence (`Contract.diverge` false, as for `_Exit`, 7.22.4.5p2), such
-  a run is the environment's violation of the infinite execution,
-  modelled as a silent divergence that only a silently diverging target
-  matches (`Step.envIdle`'s documentation). A conforming environment
+  divergence (`Contract.diverge` false for a call, as for `_Exit`,
+  7.22.4.5p2, or `AsmContract.diverge` false for an `asm` block), such a
+  run is the environment's violation of the infinite execution, modelled
+  as a silent divergence, which a target matches only by diverging
+  silently after the same trace or by faulting after a prefix of it
+  (`Beh.Improves`; `Step.envIdle`'s documentation). A conforming environment
   never takes it, so it adds no C17 behaviour, and the C17-equivalence
   claim is over the runs that keep the contracts' divergence
   obligations; the bridge relates S_lvcc and S_std on the same runs,
@@ -698,7 +721,7 @@ each `E`, S_std consists of:
   defined continuation in S_std.
 
 docs/C-SEMANTICS.md's *More defined than C17* table is the inventory of
-the second item; the widening sorts its entries into choice
+the strict undefined behaviour; the widening sorts its entries into choice
 restrictions, strict undefined behaviour and restrictions of the
 supported domain. One example of strict undefined behaviour: the
 misaligned round trip through `void *` that lvcc defines (`c17-4`) is
@@ -774,12 +797,18 @@ it should meet:
 * internal statics not pinned (#29, above): more placements than the
   loaded image has, not more than C17 allows (6.2.4p2), so #29 removes no
   C17 outcome from S_std;
-* `rmw_builtin_outcomes` and the spurious distinct-member conflict UB,
-  which exceed C17;
+* `rmw_builtin_outcomes`, which exceeds the GNU builtin's callee-like
+  contract (it adopts C17's RMW sequencing, 6.5.2.4p2, 6.5.16.2p3; ISO
+  C17 does not specify the builtin), and the spurious distinct-member
+  conflict UB, which exceeds C17;
 * indeterminate `unsigned char` arithmetic being undefined, which
-  exceeds C17 too, including,
-  in C99 units, the uses of a never-address-taken uninitialised
-  `unsigned char` object, which C99 leaves defined (section 4).
+  exceeds C17 too.
+
+The C99-only departure (`c17-127`: in C99 units, the uses of a
+never-address-taken uninitialised `unsigned char` object, which C99
+leaves defined) is not among them: the indeterminate-read fix keeps it,
+and the widening decides it, by an lvcc-side C99 rule or an explicit
+exclusion from the C99 bridge's domain.
 
 **The indeterminate-read fix** (the last of these, before PR 3; rulings
 15, 17, 17′, 19, 22, 23, 27). Its scope:
@@ -821,7 +850,9 @@ Each PR's obligations are listed; the test kinds named are illustrative,
 and each PR chooses its fixtures, reviewed there.
 
 1. **This design PR.** This document, the PLAN.md note (section 8) and
-   two docs/SOURCES.md rows (WG14 N1256; DR 260 and DR 451). No code.
+   two docs/SOURCES.md rows (WG14 N1256; DR 260 and DR 451), and the
+   `c17-127` entry and its *Less defined* row in docs/C-SEMANTICS.md. No
+   code.
 2. **TRUSTED: the edition** (decision 70(b)). Obligations:
    * `C.Std` and `Profile.std`; the driver maps `c99`, `gnu99` and
      `iso9899:1999` to `.c99`, and `c11`, `gnu11`, `c17`, `gnu17`, `c18`,
@@ -900,7 +931,6 @@ Field and plumbing decisions:
   assumptions and stay inside `Sound`.
 * The exact `C17.f .c99` for each field, from the C99 citation table
   (PR 2, PR 3).
-* The representation of `padding.static`, a fixed choice.
 * What constitutes a volatile access (C17 6.7.3p8, implementation-defined)
   belongs to the `Target`, separately from `assignReread`.
 * Whether bit-field storage-unit alignment (6.7.2.1p11, unspecified)
