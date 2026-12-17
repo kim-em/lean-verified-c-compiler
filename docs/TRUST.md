@@ -1342,7 +1342,7 @@ with the concurrency statements.
   the thread count, and the runtime calling a unit's registered start
   routine, destructor or exit handler are modelled (CONCURRENCY.md, 2.1);
   only foreign registration into the units' handler lists stays `envBad`.
-- **The named library contracts describe the pinned glibc** (CONCURRENCY.md 6.2): a unit's call to a function that has a C4c contract (the `<threads.h>` calls, the allocator, `__errno_location`, the exit functions) binds to the pinned glibc's definition, not to an interposed one, as the `libatomic` link premise binds the helpers; the statements do not check it, and 7.2 uses it where it maps a real execution.
+- **The named library contracts describe the pinned glibc** (CONCURRENCY.md 6.2): a unit's call to a function that has a C4c contract (the `<threads.h>` calls, the allocator, `__errno_location`, the exit functions) binds to the pinned glibc's definition, not to an interposed one, and so does every call the pinned glibc makes internally on those paths (`calloc`, `malloc`, `free` through its PLT): a foreign interposition on any symbol glibc calls is outside the premise, as the `libatomic` link premise binds the helpers; the statements do not check it, and 7.2 uses it where it maps a real execution.
 - **Foreign components register an allocation before granting its
   deallocation** (CONCURRENCY.md 2.2; the round-129 ruling): a foreign
   component whose contract lets a unit free or reallocate a
@@ -1379,8 +1379,8 @@ with the concurrency statements.
     object the units use and have no observable effect except through ordinary environment operations;
   - **foreign thread-local destructors**: no foreign component registers
     a C++ thread-local destructor (`__cxa_thread_atexit_impl`,
-    `__cxa_thread_atexit`) or a cleanup handler, and none cancels a
-    thread.
+    `__cxa_thread_atexit`), a cleanup handler or a destructor for a
+    POSIX TSS key it creates, and none cancels a thread.
   The separate-link driver refuses foreign objects that reference the
   cancellation and cleanup symbols (`-fexceptions` cleanup builds'
   `__gcc_personality_v0` and `__pthread_cleanup_routine` included, and
