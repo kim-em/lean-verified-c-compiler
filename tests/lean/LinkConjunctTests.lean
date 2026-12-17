@@ -306,18 +306,20 @@ end decide
 /-! ### Two compiled units -/
 
 def src1 : String := "extern int w;\nint h(void);\nint f(void) { w = 1; return h(); }\n"
-def src2 : String := "int h(void) { return 2; }\n"
+def src2 : String := "int counter;\nint h(void) { return 2; }\n"
 
 /-- `w` in foreign `.data`; the return label in foreign `.text`. -/
 def env2 : List Link.Component :=
-  [{ foreign := true, pieces := [Link.opaquePiece .data 0x600000 4 [("w", 0)]],
+  [{ foreign := true, pieces := [Link.opaquePiece .data 0x680000 4 [("w", 0)]],
      defs := [{ name := "w", func := false, size := 4 }] },
-   { foreign := true, pieces := [Link.opaquePiece .text 0x500000 16 [("__vcc_env_ret", 0)]],
+   { foreign := true, pieces := [Link.opaquePiece .text 0x480000 16 [("__vcc_env_ret", 0)]],
      defs := [{ name := "__vcc_env_ret" }] }]
 
-/-- Each section of object `i` at its own base. -/
+/-- Each section of object `i` at its own base, in the area of its kind
+(`.text` from `0x400000`, `.rodata`, `.data` and `.bss` each `0x100000`
+higher). -/
 def basesFor (objs : List Backend.X64.Object) : List (List Nat) :=
-  objs.zipIdx.map fun (o, i) => (List.range o.sections.length).map fun k => 0x400000 + 0x10000 * (4 * i + k)
+  objs.zipIdx.map fun (o, i) => o.sections.map fun s => 0x400000 + 0x100000 * s.kind.rank + 0x10000 * i
 
 open VerifiedCC.Compile.LinkPipelineTests (expectEq) in
 theorem two_units : True := by
@@ -329,7 +331,7 @@ theorem two_units : True := by
     let p1 ← parse src1
     let p2 ← parse src2
     let units : List (Opts × CFrontend.Ast.Program) := [({ unitTag := "u1" }, p1), ({ unitTag := "u2" }, p2)]
-    expectEq (definedNames units, foreignSyms units, writableNames units) (["h", "f"], ["w"], ["w"])
+    expectEq (definedNames units, foreignSyms units, writableNames units) (["h", "f", "counter"], ["w"], ["w"])
     expectEq (definedFuns units) ["h", "f"]
     -- The source premise: the units link as C units (`wfCore_sound`).
     expectEq (Driver.CLinkCheck.wfCore (srcOf CFrontend.Target.x86_64_linux units)) true
@@ -338,10 +340,14 @@ theorem two_units : True := by
     | .ok objs =>
       let bases := basesFor objs
       expectEq (decide (ForeignFor units env2 "__vcc_env_ret")) true
+      -- The unreferenced tentative definition `counter` is a strong object symbol of the second object.
+      expectEq ((definedNames units).contains "counter") true
+      expectEq (objs.map fun o => o.defs.filter (·.name == "counter") |>.map fun d => (d.weak, d.func))
+        [[], [(false, false)]]
       -- Without `w`'s definition (`defines`), or with it in `.rodata` (`writable`), they are not fit.
       expectEq (decide (ForeignFor units (env2.drop 1) "__vcc_env_ret")) false
       let roW : Link.Component :=
-        ⟨true, [Link.opaquePiece .rodata 0x600000 4 [("w", 0)]], [{ name := "w", func := false, size := 4 }], [], []⟩
+        ⟨true, [Link.opaquePiece .rodata 0x580000 4 [("w", 0)]], [{ name := "w", func := false, size := 4 }], [], []⟩
       expectEq (decide (ForeignFor units (roW :: env2.drop 1) "__vcc_env_ret")) false
       expectEq (decide (Placed objs bases env2)) true
       match Link.link (placedComps objs bases ++ env2) "__vcc_env_ret" with

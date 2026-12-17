@@ -404,7 +404,7 @@ declarations of a name only among the symbols the units define or use
 (`Linked.syms`), so `extern int x;` in one unit and `extern long x;` in
 another, with `x` unused, pass, though C17 6.2.2p2 and 6.2.7p2 ask
 compatible types. And it compares alignments by divisibility
-(`Linked.WF.alignDef`), not the specifiers C17 6.7.5p7 asks to be
+(`Linked.WF.alignDef`), not the specifiers C17 6.7.5p8 asks to be
 equivalent, so `_Alignas(16) int g[6] = {1};` with `extern
 _Alignas(4) int g[6];` in another unit passes the intake and the link
 check: inside the totality domain (docs/C-SEMANTICS.md, the note on
@@ -439,8 +439,11 @@ alignment specifiers across units). The premises:
   foreign function that wins resolution takes at most six arguments) and
   `noArity` (one that wins resolution of a name the units refer to gives
   its arity), which go with the boundary's comparison through `AbiMatch`
-  (decision 50, abi-match PR C). Two fields are stricter than their
-  checks: `opaqueDirs` asks labels of size zero (the check takes any
+  (decision 50, abi-match PR C). Three fields are stricter than their
+  checks: `labelsApart` keeps every surviving foreign label out of the
+  whole namespace (`Reserved`), where the check refuses only an actual
+  duplicate (a foreign `.Lvunused` that no unit emits links), so the
+  namespace stays the compiler's whatever it emits; `opaqueDirs` asks labels of size zero (the check takes any
   size; a restriction of the representation, `Link.opaquePiece`, that
   the proof relies on), and `writable` asks `.data` or `.bss` of a
   writable foreign object's section, where the check asks only that

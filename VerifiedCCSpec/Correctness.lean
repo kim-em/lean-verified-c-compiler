@@ -300,7 +300,7 @@ def foreignSyms (units : List (Opts × Ast.Program)) : List Label :=
 
 /-- The objects of external linkage that some unit declares with a type
 that is not `const` (`C.constObj`) and no unit defines: a unit may store
-to them (C17 6.7.3p6), so their foreign definitions must be writable
+to them (C17 6.7.3p7), so their foreign definitions must be writable
 (`ForeignFor.writable`). -/
 def writableNames (units : List (Opts × Ast.Program)) : List Label :=
   ((srcOf Target.x86_64_linux units).syms.filter fun s =>
@@ -448,7 +448,8 @@ define, `foreignSyms`), at any placement apart from them (`Placed`),
 and the link exports exactly the functions the units define
 (`definedFuns`); and the objects define, strongly and with its kind,
 every name the units define, so it wins resolution in every link of
-them. The statement takes the premise as a parameter: `TotalIntakeStatement`
+them, and no other name (so a symbol the units leave to foreign code
+resolves to foreign code). The statement takes the premise as a parameter: `TotalIntakeStatement`
 instantiates it with the intake, and `TotalWTStatement` with the pinned
 frontend's `WellTyped` judgement and the named source predicates
 (PLAN.md, *Totality*); both instances are proved (`Main.compile_total`,
@@ -464,6 +465,7 @@ def TotalStatement (compile : Compiler) (Accepted : Ast.Program → Prop) : Prop
     ∃ objs, units.mapM (fun u => compile u.1 u.2) = .ok objs ∧
       (∀ n ∈ definedNames units, ∃ o ∈ objs, ∃ d ∈ o.defs, d.name = n ∧ d.weak = false ∧
         (d.func = true ↔ n ∈ definedFuns units)) ∧
+      (∀ o ∈ objs, ∀ d ∈ o.defs, d.name ∈ definedNames units) ∧
       ∀ (bases : List (List Nat)) (foreign : List Link.Component) (envRet : Label),
         Placed objs bases foreign → ForeignFor units foreign envRet →
         ∃ L, Link.link (placedComps objs bases ++ foreign) envRet = .ok L ∧
