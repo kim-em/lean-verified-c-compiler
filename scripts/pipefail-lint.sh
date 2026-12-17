@@ -45,8 +45,11 @@
 # subset of Bash. Anything outside it is a lint error (exit 2, `cannot
 # scan: ... is outside the subset the lint follows; rewrite it`), not
 # something the lint tries to parse: rewrite the script into the subset.
-# The only lint bug is a false acceptance, a script in the subset whose
-# pipe into a quiet grep is not reported.
+# The only lint bug is a false acceptance: a script that the lint scans
+# without a refusal (exit 0 or 1) although it is outside the subset, or a
+# script in the subset whose pipe into a quiet grep is not reported, but
+# a pipe into a function that calls grep -q (see the limitations below:
+# the lint does not follow calls).
 #
 # THE GRAMMAR (the coordinator on PR #206: refuse unless recognised).
 # The scanner tags each construct it meets (`use`) and accepts only these,
@@ -98,13 +101,15 @@
 # operator that is not literal, a compound test or an operand that may
 # split or glob, a subscript or an expansion in an operand of read,
 # mapfile, readarray, unset, getopts, wait, export or readonly, printf -v
-# with a subscript or an expansion, and a parameter expansion other than
+# with a subscript or an expansion, printf with an expanded first word, a
+# mapfile or readarray callback (-C), and a parameter expansion other than
 # ${NAME}, ${#NAME} or ${NAME OP WORD} with OP one of :- - := = :+ + :?
 # ? # % / ^ , (a substring offset is arithmetic, ${x@P} a prompt expansion,
 # ${!x} an indirection); $[...] (in arithmetic too); in a frame that
 # reads a pipe, a quote in arithmetic; an apostrophe in a double-quoted
 # parameter expansion but in the WORD of ${NAME:-WORD} and the like (in
-# a trimming pattern Bash honours it); a file that ends inside a
+# a trimming pattern Bash honours it); a redirection with no target; a
+# file that ends inside a
 # pipeline, list, compound command or function definition; a tilde as a
 # redirection target; ${ command; } and ${| command; } (Bash 5.3); for NAME
 # do; a case header of
@@ -281,7 +286,7 @@ function longopt(x,   n, i, m, hit) {
 # other than `-` (standard input; #104), the first operand being the
 # pattern unless -e or -f gave one.
 function greparg(k, j,    w, c, x, pat, endop, rec, nops, i, std) {
-  QUIET = 0; pat = 0; endop = 0; rec = 0; nops = 0; GX = 0
+  QUIET = 0; pat = 0; endop = 0; rec = 0; nops = 0; GX = 0; FOP = 0
   # A glob anywhere among the words, an option value too (-e -?*), may give
   # several words or an option (Codex round 29 on PR #206).
   for (x = j; x <= NW[k]; x++) if (WG[k, x]) GX = 1
@@ -291,7 +296,7 @@ function greparg(k, j,    w, c, x, pat, endop, rec, nops, i, std) {
     # expanded command may turn on ("$mode" -k), takes it out of the
     # arguments (Codex round 40 on PR #206).
     if (w ~ /^[A-Za-z_][A-Za-z_0-9]*\+?=/) continue
-    if (endop || w == "-" || w !~ /^-/) { if (devname(w)) outside("a grep operand " w); OPS[++nops] = w; OPE[nops] = endop; OPG[nops] = WG[k, j]; continue }
+    if (endop || w == "-" || w !~ /^-/) { if (devname(w)) outside("a grep operand " w); if (!FOP) FOP = j; OPS[++nops] = w; OPE[nops] = endop; OPG[nops] = WG[k, j]; continue }
     if (w == "--") { endop = 1; continue }
     # An option word with an expansion may be any option ("-$opt" is -q
     # if opt=q; Codex round 26 on PR #206).
@@ -325,6 +330,10 @@ function greparg(k, j,    w, c, x, pat, endop, rec, nops, i, std) {
   # ("$input" may be -, "$l.txt" may not; Codex round 20 on PR #206).
   # (And a pattern, ?, * or [, may match a file named -: Codex round 24.)
   for (i = pat ? 1 : 2; i <= nops; i++) if (OPS[i] == "-" || isstdin(OPS[i]) || maystdin(OPS[i]) || OPS[i] ~ /[*?[]/) std = 1
+  # Under POSIXLY_CORRECT, which the environment may set, every word after
+  # the first operand is an operand (grep -q x -e - reads -; Codex round
+  # 41 on PR #206).
+  if (FOP) for (x = FOP + 1; x <= NW[k]; x++) if (WD[k, x] == "-" || isstdin(WD[k, x]) || maystdin(WD[k, x])) std = 1
   # Before --, a word that starts with an expansion may be an option, GNU
   # grep taking options after operands too ("$prefix"-F; Codex round 22).
   # (So may a glob, a file named -q matching ?q: Codex round 27.)
@@ -464,6 +473,10 @@ function check(k, direct,    i, w, n, j, l, e, wrap, b, r, ve, qt) {
   }
   b = base(w)
   wrap = b ~ /^(timeout|nice|stdbuf|nohup|sudo|setsid|ionice|taskset|flock|chronic|unbuffer|time|exec|builtin)$/
+  # xargs with an argument file leaves its standard input to the command
+  # it runs (xargs -a FILE grep -q; Codex round 41 on PR #206).
+  # (Its own words, those before the command it runs.)
+  if (b == "xargs") for (j = i + 1; j <= NW[k] && !isgrep(WD[k, j]); j++) if (WD[k, j] ~ /^-[^-]*a|^--a(r(g(-(f(i(l(e)?)?)?)?)?)?)?(=|$)|[\001\005]/) wrap = 1
   for (j = i + 1; j <= n; j++) {
     # (In the word shapes: a glob, /usr/bin/gr[e]p; Codex round 33.)
     if (wrap && !shapeok(k, j)) { outside("a word of a wrapped command that is not a literal word, a \047...\047 string or a \"...\" string with only $NAME or ${NAME} in it"); return }
@@ -523,7 +536,14 @@ function endcmd(k,   i, j, m) {
     # a[i], unset, ...) in a frame that reads a pipe (Codex round 38), or
     # in an expanded one (unset "$target": Codex round 39).
     if ((inpiped(k) || inpipedframe(k)) && WD[k, i] ~ /^(read|mapfile|readarray|unset|getopts|wait|export|readonly)$/) for (j = i + 1; j <= NW[k]; j++) if (WD[k, j] ~ /[\[\001\005]/) { outside("a subscript or an expansion in an operand of " WD[k, i] " in a frame that reads a pipe"); break }
-    if ((inpiped(k) || inpipedframe(k)) && WD[k, i] == "printf") for (j = i + 1; j < NW[k]; j++) if (WD[k, j] == "-v" && WD[k, j + 1] ~ /[\[\001\005]/) { outside("printf -v with a subscript or an expansion in a frame that reads a pipe"); break } }
+    if ((inpiped(k) || inpipedframe(k)) && WD[k, i] == "printf") for (j = i + 1; j < NW[k]; j++) if (WD[k, j] == "-v" && WD[k, j + 1] ~ /[\[\001\005]/) { outside("printf -v with a subscript or an expansion in a frame that reads a pipe"); break }
+    # (Nor an expanded first word, which may be -v: "-$opt"; Codex round 41.)
+    if ((inpiped(k) || inpipedframe(k)) && WD[k, i] == "printf" && WD[k, i + 1] ~ /[\001\005]/) outside("printf with an expanded first word in a frame that reads a pipe")
+    # A mapfile callback (-C) runs code on the pipe (Codex round 41).
+    if ((inpiped(k) || inpipedframe(k)) && WD[k, i] ~ /^(mapfile|readarray)$/) for (j = i + 1; j <= NW[k]; j++) if (WD[k, j] ~ /^-[A-Za-z]*C/) { outside("a " WD[k, i] " callback (-C) in a frame that reads a pipe"); break } }
+  # A redirection operator with no target word (`echo one >` at the end
+  # of a line; Codex round 41 on PR #206).
+  if (RED[k] != "") outside("a redirection with no target")
   if (NW[k] > 0 && (PIPED[k] || inpiped(k))) check(k, PIPED[k])
   # The subset holds outside a pipe too (Codex round 27: grep x /dev/stdin).
   else if (NW[k] > 0) { i = 1; while (i < NW[k] && WD[k, i] ~ /^[A-Za-z_][A-Za-z_0-9]*(\[[^]]*\])?\+?=/) i++

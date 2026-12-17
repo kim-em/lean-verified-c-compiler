@@ -2473,8 +2473,19 @@ if plt=$(mktemp -d); then
   printf 'printf "%%s\\n" "$(( $[1+2] + 3 ))"\n' > "$plt/arithold.sh"
   for f in trimq.sh kwexp.sh arithq.sh arithold.sh; do outside_cannot "$f"; done
   printf 'yes x | { grep -q x ignored=1; }\n' > "$plt/kwarg.sh"
-  if bash "$root/scripts/pipefail-lint.sh" "$plt/kwarg.sh" > "$out/plt.out" 2>&1; then fail "pipefail-lint: grep with an assignment-shaped operand in a piped group must be reported"
-  else grep -q "kwarg.sh:1:" "$out/plt.out" && pass "pipefail-lint: an assignment-shaped grep word is no file operand (keyword mode may remove it)" || fail "pipefail-lint: kwarg.sh: $(head -2 "$out/plt.out")"; fi
+  # Codex round 41 on PR #206: the finding, exit 1, on standard output.
+  # (POSIXLY_CORRECT order and xargs -a too.)
+  printf 'yes x | { env -i POSIXLY_CORRECT=1 grep -q x -e -; }\n' > "$plt/posixo.sh"
+  printf 'seq 100000 | xargs -a /dev/null grep -q 1\n' > "$plt/xargsa.sh"
+  for f in kwarg.sh posixo.sh xargsa.sh; do
+    bash "$root/scripts/pipefail-lint.sh" "$plt/$f" > "$out/plt.out" 2>"$out/plt.err"; rr=$?
+    if [ "$rr" -eq 1 ] && grep -q "$f:1:" "$out/plt.out"; then pass "pipefail-lint: $f is reported (exit 1, a finding)"
+    else fail "pipefail-lint: $f: exit $rr, $(head -2 "$out/plt.out") $(head -2 "$out/plt.err")"; fi
+  done
+  printf 'opt=v; seq 100000 | { printf "-$opt" "$target" value; cat; }\n' > "$plt/printfopt.sh"
+  printf 'yes x | mapfile -n 1 -C \047grep -q x; :\047 -c 1\n' > "$plt/mapcb.sh"
+  printf 'echo one >\n' > "$plt/rednotgt.sh"
+  for f in printfopt.sh mapcb.sh rednotgt.sh; do outside_cannot "$f"; done
   printf 'case x in x) : ;; y) : ; esac\n' > "$plt/caseesac.sh"
   if bash "$root/scripts/pipefail-lint.sh" "$plt/caseesac.sh" > "$out/plt.out" 2>&1; then pass "pipefail-lint: a last case arm ending at esac is in the subset"
   else fail "pipefail-lint: caseesac.sh: $(head -2 "$out/plt.out")"; fi
