@@ -2128,7 +2128,14 @@ frontend, report it to `lean-c-frontend` as an issue.
       consumer's clang-level audit in place of it, and for a mixed link
       both, the clang-level audit and the standalone `lvcc` check, before
       a fresh or restored artifact reaches Lake, on fresh links and
-      restores (a `[from verified_extern]` request). This repository
+      restores (a `[from verified_extern]` request). A module library's
+      `lvcc` references can need load-time providers (earlier libraries
+      in an importer's load order, not link inputs); making the
+      importer gate's resolution of the actual ordered load scope
+      evidence for the theorem's linking premise is a further `[from
+      verified_extern]` request (its milestone 8), outside this
+      milestone's exit, which keeps such references out of the `lvcc`
+      check until it lands. This repository
       ships a generic audit hook for those modes; the clang-level audit
       itself is `verified_extern`'s (its milestone 1), a prerequisite
       of the modes' end-to-end tests only, so neither this milestone
