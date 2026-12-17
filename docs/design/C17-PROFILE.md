@@ -239,7 +239,16 @@ p)` calling `foreign(p)`, a foreign read through the argument and one
 through the name of the same object look alike. The environment's
 accesses are therefore never a `restrict` violation (each is taken as
 based on whichever restrict pointer it could be); only the accesses the
-semantics makes itself are checked. That is more defined than C17,
+semantics makes itself are checked, and of those only the ones whose
+based-on relation the semantics knows. A pointer that reaches compiled
+code from the environment (a callback's arguments, rebuilt from ABI
+addresses by `Step.callIn`'s `OfAbiList`, a foreign call's result, or
+bytes the environment wrote) has an unknown relation: `foreign(p)`
+may forward `p` to a compiled callback, whose read of `*q` is then
+based on `p`, and the address alone cannot tell forwarding from an
+independent route. Accesses through such a pointer are taken as based
+on whichever restrict pointer they could be, so they are no violation
+either. That is more defined than C17,
 named under the convention, until the boundary carries based-on
 information. The
 semantics stays one relation, parameterised by the program, so no
@@ -551,7 +560,11 @@ unreachable, and decision 52 makes it exact.
   relations (`Red.memcpy`, which checks `blkd.isWritable` and calls
   `Mem.setBytes`, and the other `setBytes` callers in `Expr.lean`, the
   bit-field stores of `BitField.lean`), ask it of the bits written when
-  the write is a modification, in place of `blk.isWritable`. The
+  the write is a modification, in place of `blk.isWritable`. A
+  compare-exchange is the exception: it asks it of the whole atomic
+  operand's range on failure too (`AtomicStep.casFail`, as today), though
+  a failure writes only `*expected`, so a declared `const _Atomic int`,
+  now `object true`, is still rejected as the operand. The
   exemption is by what the write is, not by which relation makes it: a
   write that initialises an object (6.7.9: initialisation is not
   modification) asks no `WritableAt`, whether it goes through
@@ -701,16 +714,17 @@ unreachable, and decision 52 makes it exact.
   qualifiers. Until decision 52 a saved pointer can lose the designation
   (for `union { volatile struct S v; struct S n; } u`, a `struct S *`
   from either member has the same block, offset and lvalue type), so the
-  interim rule is stated over the possible aggregate designations: the
-  subobjects of the accessed type at that offset (`Sub`), and the access
-  is undefined only when there is at least one and every one of them is
-  volatile-qualified (its own qualifiers or those its path inherits).
-  An empty candidate set falls back to the innermost declared
-  subobjects (or the object) whose extent contains the access, all of
-  them where overlapping union members are equally innermost, under the
-  same all-candidates test: the access is undefined only when every one
-  of them is volatile-qualified (its own qualifiers or those its path
-  inherits), so a same-sized `struct B` access cast from `&u.a` in
+  interim rule is stated over the possible designations: the
+  subobjects of the accessed type at that offset (`Sub`), together with
+  the innermost declared subobjects (or the object) whose extent
+  contains the access, all of them where overlapping union members are
+  equally innermost, and the access is undefined only when every
+  candidate is volatile-qualified (its own qualifiers or those its path
+  inherits). A matching volatile type does not exclude an overlapping
+  non-volatile designation: in `union { volatile struct S v; unsigned
+  char buf[sizeof (struct S)]; } u`, a store through `(struct S *)u.buf`
+  has the `S` candidate `v` and the candidate `buf`, so it stays
+  defined, so a same-sized `struct B` access cast from `&u.a` in
   `union { volatile struct A v; struct A a; } u` stays defined (and so
   does one cast from `&u.v`, more defined, the lost-designation case
   above). So a whole-aggregate load
@@ -1033,7 +1047,13 @@ copy's, and neither kind of copy turns a known bit into an unknown one. `Ptr` st
   `Step.initBFIndet`, `Red.litBFIndet`, `Red.bfAssignIndet`; the
   #154 round-10 cases: a mixed copy into a bit-field stores its bits, still
   indeterminate where they were). An ordinary read of a byte with any
-  indeterminate bit is indeterminate (`intByte` is `none`), as today.
+  indeterminate bit is indeterminate (`intByte` is `none`), as today,
+  but a character-typed read used in an expression (where 6.3.2.1p2
+  does not apply) chooses its unknown bits consistently with the known
+  ones, as section 6's bit-field uses do, rather than reaching
+  `Step.exprUB`: after `p->a = 1` in a `malloc`-backed `struct S {
+  unsigned a:1, b:7; }`, `*(unsigned char *)p & 1` is 1, as it is today,
+  when the old bit-field store made the byte determinate.
   Where `none` now means "any byte" at a boundary, it becomes "any byte
   agreeing with the determinate bits": `Mem.ReadOK` (the environment's
   reads), `Mem.AsmOps.read` and `Mem.AsmBadOps.read` (an assembly
@@ -1049,7 +1069,9 @@ copy's, and neither kind of copy turns a known bit into an unknown one. `Ptr` st
   assembly reads take one byte per operation and cannot show which
   bytes form one foreign load, one valuation per foreign activation
   (from the call event to its return, shared by every environment read
-  in it) and per assembly block, so bits that
+  in it), one per top-level `EnvOps` list that `Step.callIn` processes
+  with an empty stack (a host's reads before its next callback), and one
+  per assembly block, so bits that
   share an identity get the same value: a structure passed by value to
   a foreign function, holding the promoted value of an indeterminate
   `signed int x:1` in an `int` member, passes 0 or -1, never 1.
@@ -1125,7 +1147,10 @@ check on both paths: an internal return (`Step.retInternal` checks
 internal call (`CallStep.internal` checks `Passable` before
 `BindParams`), a variadic argument (which may never be bound), and the
 foreign paths, so an unspecified `unsigned` bit-field value does not
-become undefined because of who calls the function. The C-SEMANTICS *Bit-fields* entries at
+become undefined because of who calls the function. A volatile scalar store
+is one too: `out = p->b` for `volatile unsigned out` chooses one
+permitted value before `VolStep.store`, and that value is both the
+memory write and the event's (`VolAbi` needs no `.mixed` case). The C-SEMANTICS *Bit-fields* entries at
 lines 1406–1427, 1515, 2591 and 6810–6826 change from "arbitrary
 determinate" to "indeterminate", which removes their "more defined"
 rows; #217's footprints are untouched (they number bits already).
@@ -1228,11 +1253,16 @@ After PR 4, with typed blocks and `ByteSame`:
   (6.5.2.3p5), named under the convention, as for the lost designations
   below: it forbids discarding the path of such an element access of an
   atomic aggregate's array member, until decision 52's designated
-  subobject carries the restriction through the decay. The test passes when the lvalue's type is
-  atomic, or when there is at least one subobject at the base's offset
-  and every one is an atomic aggregate (an untyped `malloc` block has
-  none, so `p->x = 1` through a non-atomic `struct S *p` into it stays
-  defined), so `((struct S *)&a)->x` for `_Atomic(struct S) a` is
+  subobject carries the restriction through the decay. The test passes when there is at least one
+  declared subobject at the base's offset and every one is an atomic
+  aggregate, or, where the storage has none there (untyped storage,
+  whose effective type for the access is the lvalue's, 6.5p6), when the
+  lvalue's type is atomic; the designator's type does not override a
+  known non-atomic object, so `((_Atomic(struct S) *)&s)->x` for an
+  ordinary, suitably aligned `struct S { int x; } s` is not this
+  undefined behaviour (an effective-type check is separate), and
+  `p->x = 1` through a non-atomic `struct S *p` into an untyped `malloc`
+  block stays defined, while `((struct S *)&a)->x` for `_Atomic(struct S) a` is
   undefined whatever the profile's `aliasing`. The base's member path
   does not survive to the access (`Red.member`, `Red.addrOf` and
   `Red.deref` pass a location and a footprint only), so in `union U {
