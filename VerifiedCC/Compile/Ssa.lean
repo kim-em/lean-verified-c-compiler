@@ -54,7 +54,8 @@ them, and no join gets a parameter for one): selection does not yet
 accept a floating block parameter or edge argument (`FuncExtra.fltFree`),
 so renaming them would turn a unit the pipeline accepts into one it
 refuses. Correctness (`Ssa.correct`) holds for any renaming, so this only
-leaves those temporaries out of SSA form.
+leaves those temporaries out of SSA form: the output is in SSA form
+when they already are (`Proof.Ssa.construct_ssa`, premise `FloatSsa`).
 
 A function that is not `Cfg.FuncOk`, has a repeated block parameter, or
 whose entry still has a predecessor after `addEntry` is returned
@@ -62,7 +63,7 @@ unchanged; no unit the pipeline builds is one.
 
 The correctness of the result is `Proof.Ssa.correct` (any consistent
 certificate refines) with the consistency of the certificate the
-construction computes (`Proof.Ssa.consistent`).
+construction computes (`Proof.Ssa.cert_consistent`).
 -/
 
 namespace VerifiedCC.Compile

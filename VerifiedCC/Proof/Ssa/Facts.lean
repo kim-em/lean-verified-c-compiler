@@ -183,6 +183,36 @@ theorem addParams_get {xs : List ATemp} {p : Env × Nat} {y : ATemp} (h : y ∉ 
     Env.get (xs.foldl addParam p).1 y = Env.get p.1 y := by
   simp only [Env.get, Std.HashMap.getD_eq_getD_getElem?, addParams_getElem xs p h]
 
+theorem addParams_snd : ∀ (xs : List ATemp) (p : Env × Nat), (xs.foldl addParam p).2 = p.2 + xs.length
+  | [], _ => rfl
+  | x :: xs, p => by
+    simp only [List.foldl_cons, List.length_cons]
+    rw [addParams_snd xs]; simp only [addParam]; omega
+
+/-- A parameter's version is odd, from the counter's range over its list. -/
+theorem addParams_mem : ∀ (xs : List ATemp) (p : Env × Nat) {y : ATemp}, y ∈ xs →
+    ∃ c, p.2 ≤ c ∧ c < p.2 + xs.length ∧ (xs.foldl addParam p).1[y]? = some (2 * c + 1)
+  | [], _, _, h => by cases h
+  | x :: xs, p, y, h => by
+    simp only [List.foldl_cons, List.length_cons]
+    by_cases hy : y ∈ xs
+    · obtain ⟨c, h1, h2, h3⟩ := addParams_mem xs (addParam p x) hy
+      exact ⟨c, by simp only [addParam] at h1; omega, by simp only [addParam] at h2; omega, h3⟩
+    · have hyx : y = x := by
+        rcases List.mem_cons.mp h with h | h
+        · exact h
+        · exact absurd h hy
+      subst hyx
+      refine ⟨p.2, Nat.le_refl _, by omega, ?_⟩
+      rw [addParams_getElem xs _ hy]
+      simp [addParam]
+
+theorem addParams_get_mem {xs : List ATemp} {p : Env × Nat} {y : ATemp} (h : y ∈ xs) (hf : y.1.isFlt = false) :
+    ∃ c, p.2 ≤ c ∧ c < (xs.foldl addParam p).2 ∧ Env.get (xs.foldl addParam p).1 y = 2 * c + 1 := by
+  obtain ⟨c, h1, h2, h3⟩ := addParams_mem xs p h
+  refine ⟨c, h1, by rw [addParams_snd]; exact h2, ?_⟩
+  simp only [Env.get, hf, Bool.false_eq_true, ↓reduceIte, Std.HashMap.getD_eq_getD_getElem?, h3, Option.getD_some]
+
 /-- The environment a single-predecessor block starts from, before its
 parameters: each live temporary other than a parameter gets `g x`. -/
 theorem inherit_getElem (ps : List ATemp) (g : ATemp → Nat) :
