@@ -799,10 +799,10 @@ def fdTy : FunType := .mk (.ofType (.float .double)) [.ofType (.float .float)] f
 theorem sigCovered_float_out : SigCovered .outbound CFrontend.Target.x86_64_linux #[] #[] fdTy = true := by decide
 theorem sigCovered_float_in : SigCovered .inbound CFrontend.Target.x86_64_linux #[] #[] fdTy = true := by decide
 
-/-- An enum table: a complete `enum E` compatible with `unsigned int`, and
-an incomplete one. -/
+/-- An enum table: a complete `enum E` compatible with `int`, and an
+incomplete one. -/
 def es : Array CFrontend.Ast.EnumInfo :=
-  #[{ tag := some "E", compatible := .uint, fixedUnderlying := false, enumerators := #[("A", 0)], complete := true },
+  #[{ tag := some "E", compatible := .int, fixedUnderlying := false, enumerators := #[("A", 0)], complete := true },
     { tag := some "P", compatible := .uint, fixedUnderlying := false, enumerators := #[], complete := false }]
 
 open CFrontend.Ast in
@@ -898,7 +898,7 @@ the parameter's type): the type keeps the enumeration, but the body binds
 an integer, so a call in is covered. -/
 theorem defCovered_enum_type_int_body :
     DefCovered CFrontend.Target.x86_64_linux #[] es (.mk (.ofType (.int .int)) [.ofType (.enum 0)] false true)
-      { (default : FunctionBody) with params := #[param (.int .uint)] } = true := by decide
+      { (default : FunctionBody) with params := #[param (.int .int)] } = true := by decide
 
 open CFrontend.Ast in
 /-- An empty-list definition `int cb() { ... }` binds nothing: covered,
@@ -935,6 +935,14 @@ open CFrontend.Ast in
 theorem not_defCovered_knr_atomic :
     DefCovered CFrontend.Target.x86_64_linux #[] es (.mk (.ofType (.float .float)) [] false false)
       { (default : FunctionBody) with knr := true, params := #[param (.atomic (.float .float) 4 4)] } = false := by
+  decide
+
+open CFrontend.Ast in
+/-- `int cb(x) _Atomic int x; { ... }`: the promotions leave `_Atomic int`
+alone, so it is covered. -/
+theorem defCovered_knr_atomic_int :
+    DefCovered CFrontend.Target.x86_64_linux #[] es (.mk (.ofType (.int .int)) [] false false)
+      { (default : FunctionBody) with knr := true, params := #[param (.atomic (.int .int) 4 4)] } = true := by
   decide
 
 /-- An empty volatile range touches nothing. -/

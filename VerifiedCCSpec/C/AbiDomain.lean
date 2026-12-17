@@ -9,20 +9,24 @@ import VerifiedCCSpec.C.Value
 
 `Abi.AbiMatch` (`Target/X64/Abi.lean`) covers calls whose parameters and
 result are scalars of the slice: integers, enumerations and pointers
-(class INTEGER), and `float` and `double` (class SSE), atomic or not. `SigCovered` is the one place this
-domain is stated (docs/design/ABI-MATCH.md, section 4). Each new case of
-`AbiMatch` widens it in the same change.
+(class INTEGER), and `float` and `double` (class SSE), atomic or not.
+This file is the one place the domain is stated (docs/design/ABI-MATCH.md,
+section 4): `SigCovered .outbound` for a call out, through the callee's
+type, and `DefCovered` for a call in, through the definition it reaches
+(its parameters are the body's). Each new case of `AbiMatch` widens them
+in the same change.
 
-The predicate has a direction (section 8). A call *in* to one of our
+Coverage has a direction (section 8). A call *in* to one of our
 definitions takes no `va_list` parameter, because the environment started
 such a list and our model has no cursor for it (Q4). A call *out* may
 pass one, as `vprintf` takes it. An outbound call may be variadic
 (`printf`). An inbound one cannot, since a variadic definition is no call
 target (`CallInTarget`).
 
-Until PR C, nothing uses this predicate. Then the C semantics' environment
-rules make a call in to an uncovered definition a violation, and the
-compiler refuses a call out of an uncovered type.
+Until PR C, nothing uses these predicates. Then the C semantics'
+environment rules make a call in to a definition that is not `DefCovered`
+a violation, and the compiler refuses a call out of a type that is not
+`SigCovered .outbound`.
 -/
 
 namespace VerifiedCC.C
@@ -111,16 +115,19 @@ not the type's: the type can be an earlier compatible declaration's
 (`int cb(enum E);` then `int cb(int x) {...}`, or the other way round),
 or have no prototype (a K&R definition, or `int cb() {...}`, C17
 6.7.6.3p14, which binds nothing), and a call in passes what the body
-takes. A K&R parameter whose recorded passed type is atomic is not
-covered: the pinned frontend records `_Atomic float` there, not the
-promoted `double` (6.5.2.2p6; docs/C-SEMANTICS.md, *Frontend gap*,
-kim-em/lean-c-frontend#143), so its ABI value would be misread. -/
+takes. A K&R parameter whose recorded passed type is an atomic type the
+promotions change (`promoChanges`: `_Atomic float`, `_Atomic short`, ...)
+is not covered: the pinned frontend records the atomic type there, not
+the promoted one (6.5.2.2p6; docs/C-SEMANTICS.md, *Frontend gap*,
+kim-em/lean-c-frontend#143), so its ABI value would be misread. One the
+promotions leave alone (`_Atomic int`, `_Atomic(int *)`) is covered, as
+`Linked.WF.knrProto` distinguishes them. -/
 def DefCovered (T : Target) (cs : Array Composite) (es : Array EnumInfo) (ft : FunType) (body : FunctionBody) :
     Bool :=
   (match ft with | .mk r _ v _ => RetCovered T es r && !v) &&
   body.params.toList.all (fun q =>
     abiScalar T es q.incoming.ty &&
     !isVaListParam cs q.incoming.ty.nonAtomic && !isVaListParam cs q.var.type.ty.nonAtomic &&
-    !isEnum q.var.type.ty.nonAtomic && !(body.knr && q.incoming.ty.isAtomic))
+    !isEnum q.var.type.ty.nonAtomic && !(body.knr && q.incoming.ty.isAtomic && promoChanges q.incoming.ty))
 
 end VerifiedCC.C

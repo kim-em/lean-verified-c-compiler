@@ -4559,8 +4559,9 @@ docs/design/ABI-MATCH.md, section 4), tested directly by
 `m50-defcov-*`, `m50-accs-rest` and `m50-accs-missing` after its
 eighth, and the `m50-sig-*`/`m50-defcov-*` rows of the restructured
 predicates and `m50-touches-range` after its ninth, and the
-`m50-defcov-*` rows again after its tenth and eleventh; each was killed
-by the named test.
+`m50-defcov-*` rows again after its tenth to twelfth, with the
+`m50-sig-enum-*` rows after its twelfth; each was killed by the named
+test.
 
 | id | file | mutation | killing test | trusted/untrusted |
 |---|---|---|---|---|
@@ -4635,3 +4636,4 @@ by the named test.
 | `m50-defcov-ret` | C/AbiDomain | DefCovered: any result type is covered | Target/AbiTests `not_defCovered_struct_ret` | not measured |
 | `m50-defcov-scalar` | C/AbiDomain | DefCovered: a bound parameter need not be a scalar of the slice | Target/AbiTests `not_defCovered_struct_param` | not measured |
 | `m50-defcov-knr-atomic` | C/AbiDomain | DefCovered: a K&R parameter recorded with an atomic passed type is covered | Target/AbiTests `not_defCovered_knr_atomic` | not measured |
+| `m50-defcov-knr-promo` | C/AbiDomain | DefCovered: every K&R parameter recorded with an atomic passed type is refused | Target/AbiTests `defCovered_knr_atomic_int` | not measured |

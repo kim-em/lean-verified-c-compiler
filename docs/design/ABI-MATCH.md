@@ -604,6 +604,12 @@ The trusted guarantee is in `AccsMatch`:
   access with the same kind, address and bytes.
 - **Extra accesses:** a target access that matches no source event must not
   touch a static volatile range (`volRanges`, from the image).
+- **The `xchg` exception (PR C; #149 §4, its Codex round 85).** One
+  `xchg`'s read and write of the same span of a static volatile object
+  may match one source volatile write, through the instruction-kind tag
+  `EvMatch.mem` checks. No other instruction may, and a plain matching
+  write needs no exception. PR B's `AccsMatch` has no such case: until
+  PR C a volatile atomic store lowered to `xchg` does not match.
 
 - **Objects, not just addresses** (Codex's twenty-eighth review of PR
   #230). A `vol` event names an address. For that to identify the object,
@@ -775,7 +781,8 @@ review).
   a cursor, and that record makes our later `va_arg` and `va_end` on it
   ordinary (Codex's twenty-second review of PR #230). Either way the direct case goes `envBad`
   at the boundary and the body never runs, so this is not program UB.
-  Coverage has a direction (`SigCovered : Dir → …`, `Dir := in | out`).
+  Coverage has a direction (`SigCovered : Dir → …`, `Dir := in | out`;
+  a call in is gated by `DefCovered`, over the definition's body).
   `.in` excludes `va_list` parameters, and `.out` admits them through
   `vaList`, so a call out to `vprintf` is covered while an exported
   `myvprintf` of the same type is not. A later `AbiMatch` case can lift
@@ -965,7 +972,8 @@ counterparts; see the bullet above).
     outside the stack needs a C-level restriction.
   - **Recommend (a).**
 - **Q4. An environment-started `va_list` passed in.**
-  - (a) Restriction for now (envBad via `SigCovered`).
+  - (a) Restriction for now (envBad via `DefCovered`, which takes
+    `SigCovered .in`'s `va_list` exclusion to the body's parameters).
   - (b) Keep `VaEnvArea`-style reading of the environment's bytes, which
     reintroduces layout in C.
   - **Recommend (a).** A later `AbiMatch` case can lift it.

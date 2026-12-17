@@ -12253,8 +12253,13 @@ MUTATIONS += [
     dict(id="m50-defcov-knr-atomic",
          what="DefCovered: a K&R parameter recorded with an atomic passed type is covered",
          file=ABI_DOM,
-         hunks=[('!isEnum q.var.type.ty.nonAtomic && !(body.knr && q.incoming.ty.isAtomic))', '!isEnum q.var.type.ty.nonAtomic && true)')],
+         hunks=[('!(body.knr && q.incoming.ty.isAtomic && promoChanges q.incoming.ty))', 'true)')],
          test=(ABI_TESTS, "not_defCovered_knr_atomic")),
+    dict(id="m50-defcov-knr-promo",
+         what="DefCovered: every K&R parameter recorded with an atomic passed type is refused",
+         file=ABI_DOM,
+         hunks=[('!(body.knr && q.incoming.ty.isAtomic && promoChanges q.incoming.ty))', '!(body.knr && q.incoming.ty.isAtomic))')],
+         test=(ABI_TESTS, "defCovered_knr_atomic_int")),
 ]
 
 if __name__ == "__main__":
