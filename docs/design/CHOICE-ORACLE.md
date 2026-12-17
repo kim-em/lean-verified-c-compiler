@@ -685,10 +685,15 @@ covers both, within this scope:
 
 The unspecified bytes are chosen once and then kept. The store chooses
 them, as `PadStore` does, or a lazy representation keeps the first
-choice. A byte that held a pointer fragment becomes a concrete byte at
-that store. It is not kept as a fragment, so a later character read is
-still defined after the pointed-to object dies (`Mem.intByte` treats a
-dead fragment as indeterminate). That way two reads with no write between them agree (6.2.6.1p7
+choice. A byte that holds a pointer fragment stays a fragment in memory, so
+σ_gcc's "kept" outcome matches what GCC's code leaves there, and a later
+read of the pointer member while its object is alive still sees the
+pointer. The fix is on the read side, and it applies everywhere, not
+only after a union member store. A character-typed read of a
+pointer-fragment byte whose object is dead yields an unspecified byte.
+That is C17's answer: 6.2.4p2 makes the pointer value indeterminate, and
+an indeterminate `unsigned char` is unspecified. Today `Mem.intByte`
+treats a dead fragment as indeterminate. That way two reads with no write between them agree (6.2.6.1p7
 makes the bytes unspecified at the store, not afresh at each read).
 
 Its tests are:
@@ -709,7 +714,9 @@ Its tests are:
   reachable;
 * a union that first holds `&x`, then gets a store to a shorter
   character member. After `x` dies, a character read of the remaining
-  bytes is still defined. With it, σ_gcc's "kept"
+  bytes is defined, and yields unspecified bytes;
+* plain `char` reads of a stored pointer's bytes after its object dies,
+  which are defined, and yield unspecified bytes. With it, σ_gcc's "kept"
 outcome for `padding.member` and `padding.memberEnclosing` reads as an
 unspecified value, which C17 allows. The fix comes before PR 3, whose
 sound-half proof for σ_gcc needs it.
