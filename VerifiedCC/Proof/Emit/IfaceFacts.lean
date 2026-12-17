@@ -85,7 +85,7 @@ theorem extDirect_of_iface {os : List Opts} {ms : List Mx.Unit} {objs : List Obj
 /-- **`EmitGaps.extDecl`** (`ExtDecl`) of a link's context: the units'
 declared foreign functions of at most six parameters are the
 interface's, at their declared widths (`IfaceMx.extDecl`; `F :=
-ifaceOf units`, `Open.extOf`). -/
+ifaceOf .x86_64_linux units`, `Open.extOf`). -/
 theorem extDecl_of_iface {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {L : Link.Linked}
     {st : Link.Linked.Stack} {F : Open.Iface} {pl : Placement} (hI : IfaceMx os ms F) :
     ExtDecl (ctxOf os ms al objs L st F pl) := by

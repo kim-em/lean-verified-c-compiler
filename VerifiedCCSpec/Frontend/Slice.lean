@@ -1714,9 +1714,8 @@ rather than modelling at the granularity of members); not `volatile`
 `volatile` member would otherwise be zeroed, initialised and copied by
 accesses that are not the member's volatile ones); of a type naming
 no enumerated type (`CType.hasEnum`: the semantics has no values of an
-enumerated type, and does not relate one to its compatible integer
-type, C17 6.7.2.2p4, so the slice keeps them out of structures and
-unions, as it does elsewhere);
+enumerated type, so the slice keeps them out of structures and unions,
+as it does elsewhere);
 not `_Bool`, nor an array of `_Bool` (`CType.boolHeld`: a `_Bool`
 member's byte is reachable through another member of a union or through
 the padding-preserving stores of its structure, and the zero runs and
@@ -1990,9 +1989,8 @@ member naming an enumerated type, or holding a complex or atomic type
 (`linkFree`): none reachable (`reachAll`) from the type of any global or
 function the unit defines, or declares and uses (`used`; its symbols of
 `C.unitSyms`). A restriction: the semantics compares these types across
-units as C17 6.2.7p1 does (`C.tyCompatIn`, `C.enumMatch`), but has no values of them
-(nor relates an enumerated type to its compatible integer type,
-6.7.2.2p4), and `memberOk` keeps them out of the entries held by value
+units as C17 6.2.7p1 does (`C.tyCompatIn`, `C.enumMatch`, an enumerated
+type with its compatible integer type too, 6.7.2.2p4), but has no values of them, and `memberOk` keeps them out of the entries held by value
 but not of those reached through a pointer member. An unused declaration's type
 is compared only if another unit defines or uses its symbol: the
 driver's link check refuses such a declaration then
