@@ -7,8 +7,9 @@ import VerifiedCC.Proof.Lower.ExprMatch
 /-!
 # The expression-step theorem, by the kind of target step
 
-The steps of `Lc` from a state matched to a C expression (`MS.expr`,
-with `exprMatch`), toward `ExprFacts.step`:
+The steps of `Lc` from a state matched to a C expression (`MSAt.expr`,
+with `exprMatchAt`), toward the expression-step theorem
+(`exprMatch_step_of`, at `false` `ExprFacts.step`):
 
 * the target's stuttering steps (`seq`, `skip` before a `seq`) keep the
   match, at a smaller index (`exprStep_stutter`).

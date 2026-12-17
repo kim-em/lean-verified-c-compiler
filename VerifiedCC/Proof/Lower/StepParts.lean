@@ -9,23 +9,27 @@ import VerifiedCC.Proof.Lower.CombinedPtr
 /-!
 # The parts of the expression-step theorem proved apart
 
-`exprMatch_step_of (h : StepPartsAt fl)` (lane A11) proves the
-expression-step theorem for `exprMatchAt fl` (at `false`,
-`ExprFacts.step` for `exprMatch`). It finds the node of the expression that the target's
-next statement belongs to and rebuilds the match around it. What it takes
-as hypotheses, the fields of `StepPartsAt`, are proved separately (lane
-A12):
+`exprMatch_step_of (h : StepPartsAt fl) (hMid : MidStepAt fl)
+(hEnter : MidEnterAt fl)` (lane A11) proves the expression-step theorem
+for `exprMatchAt fl` (at `false`, `ExprFacts.step` for `exprMatch`, with
+the `false` setting). It finds the node of the expression that the
+target's next statement belongs to and rebuilds the match around it.
+What it takes as hypotheses are proved separately: the fields of
+`StepPartsAt` (lane A12, `stepPartsAt`), and the seams `MidStepAt` and
+`MidEnterAt` (lane A21, `midStep_holds`, `midEnter_holds`; all three
+together in `exprMatch_step_all`). The fields of `StepPartsAt` are:
 
 * the full-expression steps, once the expression's lowered code has run
-  (`done`: `FullM`'s first case with no code left for the operand
-  match), a decided loop condition (`dec`, `FullM`'s second case) and a
-  condition whose truth value is ready (`ready`, its third case). Each
-  is matched (`Reach`) or hands off to the statements (`Handoff`);
+  (`done`: `FullMAt`'s first case with no code left for the operand
+  match), a decided loop condition (`dec`, `FullMAt`'s second case) and
+  a condition whose truth value is ready (`ready`, its third case). Each
+  is matched (`ReachAt`) or hands off to the statements (`HandoffAt`);
 * the own code of the nodes of `&&`, `||` and `?:` once their first
-  operand's code has run (`CondHead`: the pointer truth value of
-  `CondR` and the lowered `ite`), and the offset conversion and negation
-  of pointer arithmetic (`PtrConvHead`). One step of that code gives an
-  `Adv`; a statement with no step makes C go wrong (`HeadSteps`);
+  operand's code has run (`CondHeadAt`: the pointer truth value of
+  `CondRAt` and the lowered `ite`), and the offset conversion and
+  negation of pointer arithmetic (`PtrConvHeadAt`). One step of that
+  code gives an `AdvAt`; a statement with no step makes C go wrong
+  (`HeadStepsAt`);
 * the forms with no lowered step of loads, `-`/`~`, comparisons,
   integer to pointer conversions and assignments: C goes wrong
   (`Wrongs`).
@@ -258,8 +262,8 @@ abbrev CopyHead (X : ECtx) (G : Cfg.Ctx) (ρ : Cfg.Temps) (m : C.Mem) := CopyHea
 def NoStutter (S : St) (K : Lc.Cont) : Prop :=
   ¬ ((∃ a b, S = .seq a b) ∨ (S = .skip ∧ ∃ s k', K = .seq s k'))
 
-/-- The parts of a matched expression state (`MS.expr` with
-`exprMatch`) other than the expression match itself, with the memories
+/-- The parts of a matched expression state (`MSAt.expr` with
+`exprMatchAt`) other than the expression match itself, with the memories
 equal but for `extDefs`, at the flag `fl` (`ActRAt`, `StkRAt`,
 `exprMatchAt`). -/
 structure ExprAtAt (fl : Bool) (ps : List Program) (us : List Lc.Unit) (i : Nat) (S : St) (K : Lc.Cont) (a' : Lc.Act)
@@ -299,7 +303,7 @@ with the expression's own parts (`done`, `dec`, `ready`) at the flag
 `fl`. They hold at either flag (`stepPartsAt`). -/
 structure StepPartsAt (fl : Bool) : Prop where
   /-- The expression's lowered code has run: C catches up, then uses the
-  value (`FullR`). -/
+  value (`FullRAt`). -/
   done : ∀ {ps us}, SettingAt fl ps us → ∀ {E log i S K a' stk' m' e c k a stk m l t' P X n r n'},
     ExprAtAt fl ps us i S K a' stk' m' a stk m P X → InvAt fl ps (.expr e c k a stk m) → NotCall S → NoStutter S K →
     MRAt X.E (a'.ctx us) a'.temps m fl e n [] r n' → FullRAt fl (a'.ctx us) a'.fn.sig.ret X c k r n' (cfg S K).1 (cfg S K).2 →
@@ -371,9 +375,9 @@ abbrev StepParts := StepPartsAt false
 /-! ### The mid-stage of a combined redex -/
 
 /-- **The step of a combined redex between its lowered load and store**
-(`MidM`, lane A21): the parts of a matched expression state
-(`MS.expr`) but for `MemEq`, the expression match being `MidM`. At the
-flag `fl` (`MidMAt`); it holds at either flag (`midStep_holds`). -/
+(`MidMAt`, lane A21): the parts of a matched expression state
+(`MSAt.expr`) but for `MemEq`, the expression match being `MidMAt`, at
+the flag `fl`. It holds at either flag (`midStep_holds`). -/
 def MidStepAt (fl : Bool) : Prop :=
   ∀ {ps us}, SettingAt fl ps us → ∀ {E log i S K a' stk' m' e c k a stk m l t' P X},
     ActRAt fl ps us P a a' → X.E = (funcCtx Target.x86_64_linux P a.body).E → X.vars = funcVars a.body →

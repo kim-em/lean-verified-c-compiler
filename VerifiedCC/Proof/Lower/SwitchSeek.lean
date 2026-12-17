@@ -8,11 +8,11 @@ import VerifiedCC.Proof.Lower.CodeStmt
 # The targets of a `switch` in a statement and in its lowering
 
 A `switch` jumps to a `case` or `default` label of its body (`C.seek`,
-`Lc.seek`, `selectCase`). In a lowered statement (`LowS`) the jump finds
+`Lc.seek`, `selectCase`). In a lowered statement (`LowSAt`) the jump finds
 the lowering of the label C's jump finds, or neither finds one
 (`lowS_seek`, `lowS_selectCase`): the lowered code of expressions and
 initialisers has no labels (`JFree`), and the frames of the two paths
-correspond (`PathR`): the rest of a compound statement to the `seq` of
+correspond (`PathRAt`): the rest of a compound statement to the `seq` of
 the rest's lowering (none for its last statement), a block to the
 `scope` of its objects' slots, a loop's body to the `loop` and `block`
 (and the `seq` of the test or step after the body) of its lowering.
@@ -205,7 +205,7 @@ theorem setPaths_seqList_jf (B : St) {l : List St} (h : JFree l) : setPaths B (s
   setPaths_id_of_jf B h.seqJF
 
 /-- The lowering of a statement is still one once its `goto`s' paths are
-set (`LowS.goto` takes any path). -/
+set (`LowSAt.goto` takes any path). -/
 theorem lowS_setPaths (B : St) {fl : Bool} {X : SCtx} {s : Stmt} {n : Nat} {S : St} {n' : Nat}
     (h : LowSAt fl X s n S n') : LowSAt fl X s n (setPaths B S) n' := by
   apply LowSAt.rec
@@ -265,7 +265,7 @@ inductive SwJ (lab : String → Option Nat) : C.JumpTo → Lc.JumpTo → Prop
   | label {x : String} {l : Nat} : lab x = some l → (∀ y, lab y = some l → y = x) →
       SwJ lab (.label x) (.label l)
 
-/-- `PathR X fs fs' Y`: the frames `fs` of a path into a C statement
+/-- `PathRAt fl X fs fs' Y`: the frames `fs` of a path into a C statement
 lowered in the context `X`, and the frames `fs'` of the path into its
 lowering, to a target lowered in the context `Y`. -/
 inductive PathRAt (fl : Bool) : SCtx → List C.PathFrame → List Lc.PathFrame → SCtx → Prop

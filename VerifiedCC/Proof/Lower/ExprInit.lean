@@ -11,7 +11,7 @@ Toward `StepPartsAt.done`, for an initialiser (`FullRAt.init`) whose value's
 code has run: C catches up on the value and initialises the subobject
 (`C.Step.initV`), or the initialisation is undefined (`initUB`). The
 target has not stepped yet: the state is handed off to the statements
-(`Handoff`), matched by `StRAt.zero` with the address computation and the
+(`HandoffAt`), matched by `StRAt.zero` with the address computation and the
 initialising store still to run (`ZeroRun`). Those reach C's memory: the
 subobject's address `ptrAdd` (when its offset is not `0`) has a result
 because C's initialisation does (`ptrAdd_of_initialise`) and keeps the
@@ -126,9 +126,7 @@ theorem accessOf_initTy {fl : Bool} {ty : QualType} {t : Sty} {al : Nat} (hi : i
       cases fl
       · exact ht
       · obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 hs
-        obtain ⟨t', qs, w, rfl, -, hs'⟩ := slice_ty hτ
-        rcases ctype_slice hs' with ⟨k, -, rfl, -⟩ | ⟨q, τ', rfl, -⟩ <;>
-          rw [styOf?_true (fun _ h => by simp [QualType.ty] at h)] at ht <;> exact ht
+        rwa [styOf?_true (slice_not_float hτ)] at ht
     exact ⟨(Progress.scalar_access hs).1, accessOf_slice hs ht' ha⟩
   cases fl
   · exact hsl hi

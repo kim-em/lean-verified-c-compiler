@@ -12,24 +12,30 @@ import VerifiedCC.Proof.Lower.StepPartsProof
 
 `exprMatch_step_of (h : StepPartsAt fl) (hMid : MidStepAt fl)
 (hEnter : MidEnterAt fl)` proves the expression-step theorem for
-`exprMatchAt fl`, at either flag: the heads' typing at the flag is the
-invariant's (`InvAt.typed`, `TInvAt ps fl`). Its `false` instance is
-`ExprFacts.step` (which takes no flag); at `true` it is a theorem of its
-own, for the assembly. From a matched expression state
-(`MSAt.expr`) and a target step that is not a call:
+`exprMatchAt fl`, at either flag, from the parts `h` and the two seams
+`hMid` and `hEnter`: the heads' typing at the flag is the invariant's
+(`InvAt.typed`, `TInvAt ps fl`). `exprMatch_step` supplies the parts
+(`stepPartsAt`), leaving the seams, and `exprMatch_step_all`
+(`ExprMidEnter.lean`) the seams too (`midStep_holds`, `midEnter_holds`).
+Its `false` instance gives `ExprFacts.step`, which takes the `false`
+setting (`Setting`); at `true` it is a theorem of its own, for the
+assembly. From a matched expression state (`MSAt.expr`) and a target
+step that is not a call:
 
 * a stuttering target step keeps the match (`exprStep_stutter`);
-* the mid-stage of a combined redex (`MidM`) is `hMid` (lane A21);
-* `FullM`'s decided loop condition and ready condition are `h.dec` and
-  `h.ready`; with the operand's code all run, `h.done`;
+* the mid-stage of a combined redex (`MidMAt`) is `hMid` (lane A21);
+* `FullMAt`'s decided loop condition and ready condition are `h.dec`
+  and `h.ready`; with the operand's code all run, `h.done`;
 * otherwise the operand's code has a first statement. `MRAt.decomp` finds
   its head: C goes wrong on the way, or reaches the head by
-  memory-preserving redex steps. A combined head's load is `hEnter`
-  (lane A21: it leads to `MidM`). Every other head has `HeadOK`
+  memory-preserving redex steps. A member designator's `ptrAdd`
+  (`OwnLAt`) is C's `Red.member` (`ownL_step`). A combined head's load
+  is `hEnter` (lane A21: it leads to `MidMAt`). `__builtin_trap()` traps
+  in both (`RStar.trap`). Every other head has `HeadOKAt`
   (`own_headOK`): the target's step, in the lowered memory, is one in
   C's (`codeStep_memEq`), so C goes wrong, or reaches an expression that
   matches the code after the step, which the decomposition's context
-  (`MCtx`) lifts to the whole operand. The target's index decreases
+  (`MCtxAt`) lifts to the whole operand. The target's index decreases
   (`codeStep_meas`), so C's steps (`RStar.star`) may be none.
 
 Owner: lane A (`Lower.correct`).
@@ -375,8 +381,10 @@ theorem exprMatch_step_of (hP : StepPartsAt fl) (hMid : MidStepAt fl) (hEnter : 
 end
 
 
-/-- `exprMatch_step_of` with the proved parts (`stepPartsAt`): what is left
-of `ExprFacts.step` is the mid-stage of the combined redexes (lane A21). -/
+/-- `exprMatch_step_of` with the proved parts (`stepPartsAt fl`), at the
+flag `fl`: its premises left are the two seams of the combined redexes,
+`MidStepAt fl` and `MidEnterAt fl` (lane A21), which `exprMatch_step_all`
+discharges (`midStep_holds`, `midEnter_holds`). -/
 theorem exprMatch_step {fl : Bool} (hMid : MidStepAt fl) (hEnter : MidEnterAt fl) {ps us} (hS : SettingAt fl ps us)
     {E log i S K a' stk' m' e c k a stk m l t'}
     (hms : MSAt (exprMatchAt fl us) ps us fl i (.stmt S K a' stk' m') (.expr e c k a stk m)) (hinv : InvAt fl ps (.expr e c k a stk m))

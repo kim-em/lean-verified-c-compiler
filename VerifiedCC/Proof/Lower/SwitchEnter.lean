@@ -8,11 +8,11 @@ import VerifiedCC.Proof.Lower.MemExt
 /-!
 # Entering the path of a `switch`'s jump
 
-Along related paths (`PathR`), the lowered `switch`'s entry
+Along related paths (`PathRAt`), the lowered `switch`'s entry
 (`Lc.Enter`, from the `block` around the body) is C's (`C.Enter`, from
 `C.Cont.endSwitch`): each `scope` allocates its slots as C's block
 allocates its objects (`allocSlots_allocLocals`), the entered
-continuations are related (`LowK`), the memories equal but for
+continuations are related (`LowKAt`), the memories equal but for
 `extDefs` (`enterR`); and C's entry has a lowered one, so both are
 undefined together (`enterR_c`).
 

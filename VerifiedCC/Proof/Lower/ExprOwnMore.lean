@@ -25,7 +25,9 @@ import VerifiedCC.Proof.Lower.ExprFlt
 All of them hold at either flag (`HeadOKAt`). Then `OwnAt.toMR` (a head
 matches its own code) and `own_headOK`: at either flag, every head other
 than a combined redex (`CombinedHead`, whose load enters the mid-stage,
-`MidHAt`) has `HeadOKAt`; the floating heads are `ExprFlt.lean`'s.
+`MidHAt`) and `__builtin_trap()` (whose `trap` statement
+`exprCode_step` takes apart, `RStar.trap`) has `HeadOKAt`; the floating
+heads are `ExprFlt.lean`'s.
 
 Owner: lane A (`Lower.correct`).
 -/
@@ -417,8 +419,8 @@ def CombinedHead : C.RExpr → Prop
   | .op (.ptrIncDec ..) _ _ => True
   | _ => False
 
-/-- **Every head other than a combined redex has `HeadOKAt`**, at either
-flag. -/
+/-- **Every head other than a combined redex and `__builtin_trap()`
+(`s ≠ .trap`) has `HeadOKAt`**, at either flag. -/
 theorem own_headOK {fl : Bool} {fl₀ : Bool} (hP : StepPartsAt fl₀) {k n s rest r n'} (henv : NodeEnv X G L a m) (hg : GR L a k)
     (ht : TRAt Y fl k) (ho : OwnAt X G ρ m fl k n (s :: rest) r n') (hnc : ¬ CombinedHead k) (hh : s ≠ .trap) :
     HeadOKAt L a X G ρ m fl k n s rest r n' := by

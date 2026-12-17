@@ -11,15 +11,19 @@ import VerifiedCC.Proof.Lower.InvStep
 The steps of the target from a full expression whose operand code has
 run, toward `StepPartsAt.ready` and `StepPartsAt.dec`:
 
-* `ready_step`: a condition whose truth value is ready (`FullM`'s third
-  case). For `if`, the lowered `ite` is C's `iteV`. For `while`, the
-  lowered test's `ite` branches, and C waits with its value (`DecR`).
-* `dec_step`: a decided `while` condition. When true, entering the
-  body's `block` is C's `whileV` into the body. When false, the `exit 0`
-  out of the loop is C's `whileV` to the end of the loop.
+* `ready_step`: a condition whose truth value is ready (`FullMAt`'s
+  third case). For `if`, the lowered `ite` is C's `iteV`. For the
+  condition of `while`, `do` and `for`, the lowered test's `ite`
+  branches, and C waits with its value (`DecRAt`).
+* `dec_step`: a decided loop condition (C17 6.8.5p4). When the
+  condition of `while` or `for` is true, entering the body's `block` is
+  C's `whileV` or `forV` into the body; when that of `do` is true, the
+  lowered `loop` starts its body again (`skipLoop`), as C's `doV` does
+  (6.8.5.2p1). When false, the `exit 0` out of the loop is C's step to
+  the end of the loop.
 
-`do` and `for` conditions and the step of a `for` are outside the first
-slice's typing invariant (`TypedC`), so their cases are vacuous.
+The step of a `for` (`forStep`) is no condition: `done_forStep` takes
+it (`StepPartsProof.lean`).
 
 Owner: lane A (`Lower.correct`).
 -/
@@ -103,8 +107,8 @@ theorem reach_condUBD {i : Nat} {v : C.Val} {fp c k a stk m l t'} (hc : IsCond c
 
 /-! ### A condition whose truth value is ready -/
 
-/-- **A ready condition**: `if` branches as C does; the test of `while`
-branches and C waits, decided (`DecR`). -/
+/-- **A ready condition**: `if` branches as C does; the test of `while`,
+`do` or `for` branches and C waits, decided (`DecRAt`). -/
 theorem ready_step {i S K a' stk' m' v fp c k a stk m l t' P X r n cc cv n₁}
     (hx : ExprAtAt fl ps us i S K a' stk' m' a stk m P X) (hinv : InvAt fl ps (.expr (.val v fp) c k a stk m))
     (hns : NoStutter S K) (hr : Ready (a'.ctx us) a'.temps m v cv) (hc : CondRAt fl r n cc cv n₁) (hcond : IsCond c)
@@ -206,8 +210,9 @@ theorem ready_step {i S K a' stk' m' v fp c k a stk m l t' P X r n cc cv n₁}
 
 /-! ### A decided loop condition -/
 
-/-- **A decided `while` condition**: into the body's `block` when true,
-out of the loop by `exit 0` when false; C takes its `whileV`. -/
+/-- **A decided loop condition**: when true, into the body's `block`
+(`while`, `for`) or the body again (`do`); out of the loop by `exit 0`
+when false. C takes the loop's step on its value. -/
 theorem dec_step {i S K a' stk' m' v fp c k a stk m l t' P X t}
     (hx : ExprAtAt fl ps us i S K a' stk' m' a stk m P X) (hinv : InvAt fl ps (.expr (.val v fp) c k a stk m))
     (hns : NoStutter S K) (ht : C.truth m v = some t) (hd : DecRAt fl X c k t (cfg S K).1 (cfg S K).2)

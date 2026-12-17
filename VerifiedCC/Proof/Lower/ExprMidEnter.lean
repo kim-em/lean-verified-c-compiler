@@ -15,7 +15,9 @@ target's step is the head's lowered load. C catches up on the operands
 lowered load, in the lowered memory, is one in C's (`InstrStep.memEq`)
 and is C's load of the redex (`compound_load`, `load_inv`): the stage
 begins (`MidH`, with `CompStage.s₁`, `ptrCompound_start`,
-`ptrIncDec_start`), and the match is `MidM`, C not having stepped. With
+`ptrIncDec_start`), and the match is `MidMAt`: C has caught up on the
+operands (`RStar`) but has not yet taken the combined redex itself,
+which it takes at the lowered store (`midStep`). With
 the floats slice (`own_enter` at either flag), the heads of a floating
 compound assignment and of a floating `++`/`--` begin `FCompStage` and
 `FIncStage` (`enter_fcompound`, `enter_fincDec`); `Typed` gives the
@@ -466,9 +468,9 @@ theorem own_enter {fl : Bool} {h : C.RExpr} {n₀ c₀ r₀ n₀' mL} (hAt : Ato
 
 end
 
-/-- **`MidEnterAt`**, at either flag: a combined head's load leads to the mid-stage
-`MidM`, C not having stepped (or caught up on the operands), or C
-silently goes wrong. -/
+/-- **`MidEnterAt`**, at either flag: a combined head's load leads to the
+mid-stage `MidMAt`, C having caught up on the operands (its steps before
+the redex) but not taken the combined redex, or C silently goes wrong. -/
 theorem midEnter_holds (fl : Bool) : MidEnterAt fl := by
   intro ps us hS E log i S K a' stk' m' e c k a stk m l t' P X n code₀ r n' tail Kx h n₀ c₀ r₀ n₀' tail₀
     hx hinv hnc hns hmr hcode hf hK hrs hc hlo ho hcomb hgh hth hmc hst

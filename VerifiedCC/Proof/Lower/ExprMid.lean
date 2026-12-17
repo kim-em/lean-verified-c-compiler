@@ -13,10 +13,11 @@ import VerifiedCC.Proof.Lower.MatchSeqEq
 `midStep`, at either flag: from a state whose expression match is
 `MidMAt fl` (a combined
 redex between its lowered load and store), the target's step is the next
-instruction of the redex's stage (`MidHAt.step`). A `set` or `ptrAdd`
-keeps C where it is, and the match is `MidM` again, at a smaller index.
-The `store` is C's combined step (`C.Red`, in the context of the redex),
-and the match is `FullM` again, with the memories equal but for
+instruction of the redex's stage (`MidHAt.step`). A `set` or `ptrAdd`,
+and with the floats slice a format conversion (`fconv`) or a floating
+operation (`farith`), keeps C where it is, and the match is `MidMAt`
+again, at a smaller index. The `store` is C's combined step (`C.Red`, in
+the context of the redex), and the match is `FullMAt` again, with the memories equal but for
 `extDefs`. An instruction with no step makes the redex undefined, so C
 silently goes wrong.
 

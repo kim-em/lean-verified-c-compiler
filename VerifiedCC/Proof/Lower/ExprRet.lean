@@ -12,7 +12,7 @@ code has run (`FullRAt.ret` with no code left for the operand match), for
 `StepPartsAt.done`. C catches up on what has no lowered code
 (`MRAt.catchUp`) and returns the value (`C.Step.retV`), or goes wrong. The
 lowered `ret` returns the same value (`Lc.Step.retSome`, `retNone`), and
-the returns match (`MS.ret`). The returned value has the function's
+the returns match (`MSAt.ret`). The returned value has the function's
 lowered result type (`RetVal`): the result's type is that type
 (`RetR`, which `FullRAt.ret` keeps) and the value is of its type (`ValR`).
 
