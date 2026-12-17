@@ -5697,7 +5697,8 @@ was run once and killed by its named test.
 | `rf-litzerobf-inblock` | C/Expr | RedUB.litZeroBFUB without FragsInBlock: a literal's bit-field zero step whose kept fragment is beyond its block is undefined | C/SemTestsCompLitBF `lit_bf_zero_oob_not_ub` | not measured |
 | `rf-envplace-inblock` | C/Env | EnvPlaceFail.readExpose without FragsInBlock: a read whose fragment is beyond its block is undefined | C/SemTestsDeep `env_read_oob_not_ub` | not measured |
 | `rf-envplace-expose-byte` | C/Env | EnvPlaceFail.readExpose without ByteMayRead: a read of a byte no placement gives is undefined | C/SemTestsDeep `env_read_expose_wrong_byte` | not measured |
-| `rf-bytemayread-bound` | C/Mem | ByteMayRead with Block.Fits for the bound: a fragment's byte from a base beyond addrBound may be read | C/SemTestsDeep `mFr_no_read_high` | not measured |
+| `rf-bytemayread-bound` | C/Mem | ByteMayRead without the bound on the fragment's block: a fragment's byte from a base beyond addrBound may be read | C/SemTestsDeep `mFr_no_read_high` | not measured |
+| `rf-bytemayread-own` | C/Mem | ByteMayRead bounding every block: a recorded comparison placing another block beyond addrBound makes a fragment read vanish | C/SemTestsDeep `mFrU_may_read` | not measured |
 | `rf-bytemayread-observed` | C/Mem | ByteMayRead without the recorded comparisons: a fragment's byte whose only base below the bound contradicts a recorded comparison may be read | C/SemTestsDeep `mFrC_no_read` | not measured |
 | `rf-envplace-expose` | C/Env | EnvPlaceFail.readExpose dropped: a read whose fragment's block has no address left is never undefined | C/SemTestsDeep `env_read_place_ub` | not measured |
 | `rf-envplace-closure` | C/Env | EnvPlaceFail.readClosure dropped: a read whose closure has no address left is never undefined | C/SemTestsDeep `env_read_closure_ub` | not measured |

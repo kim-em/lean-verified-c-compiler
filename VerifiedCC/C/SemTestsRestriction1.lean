@@ -125,9 +125,8 @@ def table : List (Name × Class) := [
   (``AtomicUBSome.casOkWBBack, neither),
   (``AtomicUBSome.volExpected, neither)]
 
-/-- The other constructors of `Step` and `CStep`: none reaches
-`State.wrong`, and `Step.call`'s `CallStep` gives a `.stmt` or `.wait`
-state. -/
+/-- The other constructors of `Step` and `CStep` (for `Step.call`, see
+`CallStep`). -/
 def excluded : List Name := [
   ``Step.nullSeq, ``Step.nullSeqEnd, ``Step.nullEnd, ``Step.nullWhile, ``Step.nullDo, ``Step.nullForStep,
   ``Step.nullFor, ``Step.nullStop, ``Step.exprS, ``Step.block, ``Step.initS, ``Step.initAgg, ``Step.initNil,
@@ -159,10 +158,27 @@ run_meta do
   for n in names do
     unless ctors.contains n do throwError "{n} is not a constructor of the four relations"
   for c in excluded do
+    unless [``Step, ``CStep].contains c.getPrefix do
+      throwError "{c} is excluded, but every constructor of its relation is UB"
     let some ci := (← getEnv).find? c | throwError "no constructor {c}"
-    let wrong ← forallTelescope ci.type fun _ concl => do
+    let (wrong, passes) ← forallTelescope ci.type fun _ concl => do
       let tgt ← reduce concl.getAppArgs.back!
-      pure (tgt.find? (·.isConstOf ``State.wrong)).isSome
+      let passes ← (Lean.collectFVars {} tgt).fvarIds.anyM fun fv => do
+        pure ((← whnf (← fv.getType)).isConstOf ``State)
+      pure ((tgt.find? (·.isConstOf ``State.wrong)).isSome, passes)
     if wrong then throwError "the excluded constructor {c} reaches State.wrong"
+    -- A rule whose target is a state another relation chose passes that
+    -- state on; `Step.call`'s `CallStep` never chooses `.wrong`.
+    if passes && c != ``Step.call then throwError "the excluded constructor {c} passes on a state"
+  -- `Step.call` passes on `CallStep`'s state, which is never `.wrong`.
+  let some (.inductInfo cv) := (← getEnv).find? ``CallStep | throwError "CallStep is not an inductive"
+  for c in cv.ctors do
+    let some ci := (← getEnv).find? c | throwError "no constructor {c}"
+    let bad ← forallTelescope ci.type fun _ concl => do
+      let tgt ← reduce concl.getAppArgs.back!
+      let passes ← (Lean.collectFVars {} tgt).fvarIds.anyM fun fv => do
+        pure ((← whnf (← fv.getType)).isConstOf ``State)
+      pure ((tgt.find? (·.isConstOf ``State.wrong)).isSome || passes)
+    if bad then throwError "{c} may give `.wrong`, so `Step.call` cannot be excluded"
 
 end VerifiedCC.C.SemTestsRestriction1

@@ -826,10 +826,9 @@ theorem dup_not_placed : ¬ ∃ m₀, Mem.RevealMore dupMem m₀ ∧ m₀.AllPla
 def dupInfo : AsmInfo := SemTestsAsm.mkInfo #[SemTestsAsm.oR .write, SemTestsAsm.oR .write] #[]
 def dupOuts : Array Ast.Expr := #[SemTestsAsm.lv SemTestsAsm.intTy, SemTestsAsm.lv SemTestsAsm.intTy]
 
-/-- **Overlapping register outputs stay a refusal when no placement is
-left** (`Step.asmPlaceUB`, `AsmOutsApart`; mutant `rf-asmplace-apart`):
-in `dupMem` no `Mem.Aligned` holds of the object, yet its two outputs
-overlap. -/
+/-- **No silent step to `.wrong` for overlapping register outputs in
+`dupMem`** (see `Step.asmPlaceUB` and `AsmOutsApart`; mutant
+`rf-asmplace-apart`). -/
 theorem asm_place_overlap_not_ub (log : List Event) (k : Cont) (a : Act) (stk : List Frame) :
     ¬ Step SemTestsAsm.L .any log
       (.expr (.loc (.blk 1 0) []) (.asmOp dupInfo dupOuts #[] [some (.loc (.blk 1 0) []), none] 1) k a stk dupMem)
@@ -843,8 +842,8 @@ theorem asm_place_overlap_not_ub (log : List Event) (k : Cont) (a : Act) (stk : 
   cases h with
   | asmPlaceUB _ hr _ hd _ =>
     obtain rfl := hrs hr
-    have := hd 0 1 _ _ (.blk 1 0) [] (.blk 1 0) [] _ _ _ _ 1 0 1 0 (by decide) rfl rfl rfl rfl rfl rfl rfl rfl
-      hres hres
+    have := hd 0 1 _ _ (.blk 1 0) [] (.blk 1 0) [] _ _ _ _ 1 0 1 0 (by decide) rfl rfl rfl rfl rfl rfl rfl rfl hres
+      (hres)
     simp [Chunk.size] at this; exact absurd this (by decide)
   | asmUB _ _ _ hrm hpl => exact dup_not_placed ⟨_, hrm, hpl⟩
   | asmVolUB _ _ _ _ _ _ _ _ _ _ _ _ _ _ hrm hpl => exact dup_not_placed ⟨_, hrm, hpl⟩

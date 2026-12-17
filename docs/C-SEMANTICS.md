@@ -314,17 +314,16 @@ Generalisations of the spike, each needed by C:
 ### Lazy addresses, exposure, placements
 
 Unchanged from the spike (MEMORY-SPIKE.md, *Addresses are revealed
-lazily*, *Pointer equality never reveals*): an address is chosen only when
-observed (pointer-to-integer conversion, reading a pointer's bytes as
-integers, passing it to the environment), nondeterministically; for the
-conditions see `Mem.ValidAddr` (the bound `Mem.addrBound` is the lower
+lazily*, *Pointer equality never reveals*): an address is chosen
+lazily and nondeterministically; for when, see `Mem.Reveal` and its
+users, among them the `asm` entry rules (`Step.asmEnter`, `Step.asmS0`),
+and for the conditions, `Mem.ValidAddr` (the bound `Mem.addrBound` is the lower
 canonical half, the only memory a loaded x86-64 image maps,
 `Target.X64.Canonical`). A successful reveal gives an address a `long`
 represents (C17 6.3.2.3p6), so `RedUB.ptrToIntRange` cannot make
 `(long)&x` undefined (`long_ptrToInt_defined`; it still applies to
-narrower types, as `(int)&x` at `2 ^ 32`). For when an address is
-recorded, see `Mem.Reveal`, `Mem.observe` and the `asm` entry rules
-(`Step.asmEnter`, `Step.asmS0`). For where blocks may lie, see `Block.Fits`,
+narrower types, as `(int)&x` at `2 ^ 32`). For recorded comparisons,
+see `Mem.observe`. For where blocks may lie, see `Block.Fits`,
 `Mem.Consistent` and `Mem.Placement` (issue #309,
 docs/design/RESOURCE-FAULT.md). A recursion
 as deep as C17's abstract machine allows
@@ -470,10 +469,8 @@ int *` (`qual_conv_misaligned_ok`); `int *` to `const unsigned *` and
 `const int *` to `int *` are checked (`qual_conv_other_type_ub`,
 `qual_conv_drop_ub`).
 The check is also made at the access, which a
-pointer from an integer or from bytes can still fail. Since
-the placement is unspecified, a program whose access is aligned in one
-placement and misaligned in another has an execution with undefined
-behaviour; see `Mem.Aligned` (`misaligned_int_ub`,
+pointer from an integer or from bytes can still fail; see `Mem.Aligned`
+(C17 6.3.2.3p7, 6.5.3.2p4; `misaligned_int_ub`,
 `byte_access_unaligned_ok`).
 
 ### Accesses (`Mem.Load`, `Mem.Store`, `Mem.Resolve`)
@@ -6997,9 +6994,7 @@ through the addresses they are given), and frees of objects it allocated
 `EnvOp.input fd v`: a byte written to or read from a file, 5.1.2.3p6),
 which do not touch the units' memory. The first operation that is not
 permitted, after operations that were: see `Mem.ReadOK`,
-`Mem.EnvBadOps`, `EnvViolation` and `Step.envPlaceUB` (a read of a
-shared byte holding a pointer's fragment is a copy byte by byte, C17
-6.2.6.1p4, 7.24.2.1). An
+`Mem.EnvBadOps`, `EnvViolation` and `Step.envPlaceUB`. An
 allocation at an address that overlaps a live block already placed
 there, an object of the units revealed at its address among them, is not
 permitted (`Mem.ValidAddr`), so it is a contract violation
