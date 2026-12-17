@@ -125,7 +125,7 @@ hexadecimal digits, of the bytes named. Any SHA-256 implementation,
 | Member | Contents |
 |---|---|
 | `format`, `version` | `"vcc-ast-record"`, `1`. A change of meaning bumps the version, and the check refuses any other version. The numeric members (`version`, `object.size`, `ast.encodingVersion`, `source.pie`, `config.codegen.pie`) are compared by value: `1`, `1.0` and `10e-1` are the same. |
-| `producer` | `tool` `"lean-cc"`; `version` (lean-cc's version string); `input` `"c-source"` (this path) or `"frozen-ast"` (#293); `executableSha256`, the digest of the `lean-cc` executable that wrote the record (the running file, through `/proc/self/exe`: on Linux the writer refuses before compiling where there is no `/proc`, or when lean-cc was started through the dynamic loader (`ld-linux-x86-64.so.2 lean-cc …`), whose file `/proc/self/exe` would name; the shared lookup falls back to `IO.appPath`; hashed by the host's `sha256sum`). |
+| `producer` | `tool` `"lean-cc"`; `version` (lean-cc's version string); `input` `"c-source"` (this path) or `"frozen-ast"` (#293); `executableSha256`, the digest of the `lean-cc` executable that wrote the record (the running file, through `/proc/self/exe`: on Linux the writer refuses before compiling where there is no `/proc`, or when the process's executable has no program interpreter (`PT_INTERP`), as lean-cc, a dynamically linked program, has: lean-cc was then started through a dynamic loader (`ld-linux-x86-64.so.2 lean-cc …`, a glibc build tree's `elf/ld.so`), whose file `/proc/self/exe` names; the shared lookup falls back to `IO.appPath`; hashed by the host's `sha256sum`). |
 | `toolchain` | `pinned`, the contents of `lean-toolchain` without its trailing newline; `leanVersion` and `leanGithash`, those of the Lean runtime the executable was built with (`Lean.versionString`, `Lean.githash`). |
 | `pins` | Every package of `lake-manifest.json` with its revision, in the manifest's order: `CFrontend` (lean-c-frontend) among them. They are written out in `Driver/Pins.lean`, and `scripts/check-pins.sh` (run by `scripts/audit.sh`) checks that they match the manifest. |
 | `ast` | `encoding` `"cfrontend/ast"` and `encodingVersion` `1`: the frontend's JSON encoding of `Ast.Program` (`CFrontend.Ast.JsonCodec.encodeChecked`, `docs/AST.md` in lean-c-frontend). `sha256` is the digest of that encoding of the program the frontend elaborated, before the intake, and `document` that encoding itself. |
@@ -254,7 +254,8 @@ What this does and does not establish:
   recorded system files, the compilation, the object's digest and
   note). It takes the system-file list itself from the record, without
   recovering the preprocessor's classification, and it accepts the
-  informational code-generation settings by their types only. A consumer that wants the guarantee about its
+  informational code-generation settings by their types and, for
+  `optLevel` and `visibility`, their spellings (check 7). A consumer that wants the guarantee about its
   own AST must compare the theorems' inputs it uses with the record's
   `identity`: the post-intake unit (`unit.document`) and the options
   (`config.unitTag.tag`, `config.profile`). Check 8 alone shows only

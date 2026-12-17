@@ -162,6 +162,16 @@ def toJson (s : Source) : Except String Json := do
 /-- The record's text: its JSON, then a newline. -/
 def encode (s : Source) : Except String String := return (← toJson s).render ++ "\n"
 
+/-- Whether the ELF64 little-endian file whose first bytes are `b` has a
+`PT_INTERP` program header (within those bytes). -/
+def hasInterp (b : ByteArray) : Bool :=
+  let byte (k : Nat) : Nat := if h : k < b.size then (b.get k h).toNat else 0
+  let le (o n : Nat) : Nat := (List.range n).foldr (fun i acc => acc * 256 + byte (o + i)) 0
+  if b.size < 64 || b.extract 0 4 != ⟨#[0x7f, 0x45, 0x4c, 0x46]⟩ || byte 4 != 2 || byte 5 != 1 then false
+  else
+    let phoff := le 32 8; let phentsize := le 54 2; let phnum := le 56 2
+    phentsize ≥ 4 && (List.range phnum).any fun i => le (phoff + i * phentsize) 4 == 3
+
 /-- The running `lean-cc` executable, whose SHA-256 a record names (`/proc/self/exe`,
 through the process directory `/proc/self` resolves to, so that a `/proc`
 of another PID namespace names this process too; the
@@ -170,7 +180,8 @@ file the process runs even if its path was replaced meanwhile; else
 host's `sha256sum` (coreutils): the executable is large (about 150 MB),
 which `Sha256.hashBytes` takes seconds for. Not trusted for soundness:
 the record names the compiler, and the check compares it with its own.
-Refused when lean-cc was started through the dynamic loader. -/
+Refused when the executable has no program interpreter: lean-cc was
+started through a dynamic loader. -/
 def executablePath : IO (Except String String) := do
   let procSelf : Option System.FilePath ←
     try pure (some (← IO.FS.realPath (System.FilePath.mk "/proc/self"))) catch _ => pure none
@@ -180,12 +191,14 @@ def executablePath : IO (Except String String) := do
       let e : System.FilePath := d / "exe"
       if ← e.pathExists then pure e.toString else pure (← IO.appPath).toString
     | none => pure (← IO.appPath).toString
-  -- Started through the dynamic loader (`ld-linux-x86-64.so.2 lean-cc …`),
-  -- the process's executable is the loader, not lean-cc: refused.
+  -- Started through a dynamic loader (`ld-linux-x86-64.so.2 lean-cc …`, or
+  -- a glibc build tree's `elf/ld.so`), the process's executable is the
+  -- loader, not lean-cc. lean-cc is a dynamically linked program, with a
+  -- program interpreter (`PT_INTERP`); a loader has none: refused.
   let real ← try pure (← IO.FS.realPath (System.FilePath.mk exe)).toString catch _ => pure exe
-  let base := ((System.FilePath.mk real).fileName).getD ""
-  if base.startsWith "ld-" && (base.splitOn ".so").length > 1 then
-    return .error s!"lean-cc was started through the dynamic loader ({real}), so its executable cannot be named; run it directly"
+  let hdr ← try IO.FS.withFile exe .read (fun h => h.read 65536) catch _ => pure ByteArray.empty
+  if !hasInterp hdr then
+    return .error s!"the process's executable ({real}) has no program interpreter, as lean-cc has: lean-cc was started through a dynamic loader, so its executable cannot be named; run it directly"
   return .ok exe
 
 /-- The SHA-256 of `executablePath`'s file, by `sha256sum`. -/
