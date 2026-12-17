@@ -13,13 +13,17 @@ Along related paths (`PathRAt`), the lowered `switch`'s entry
 `C.Cont.endSwitch`): each `scope` allocates its slots as C's block
 allocates its objects (`allocSlots_allocLocals`), the entered
 continuations are related (`LowKAt`), the memories equal but for
-`extDefs` (`enterR`); and C's entry has a lowered one, so both are
-undefined together (`enterR_c`). Each takes premises beyond the related
-paths. `enterR`: the slots the context gives the objects (`SlotsOK`,
-`SlotR`), each block's objects among the activation's locals, the
-memories equal (`MemEq`), the continuations related (`LowKAt`) and a
-lowered entry. `enterR_c`: `SlotsOK`, `MemEq` and C's entry, which gives
-a lowered entry with any target continuation.
+`extDefs` (`enterR`); and C's entry has a lowered one (`enterR_c`).
+These transfer the existence of an entry; that a missing entry is
+undefined in C (`switchEnterUB`) takes `PathSized` besides, which
+`done_switch` gets from the progress invariant. Each takes premises
+beyond the related paths. `enterR`: the slots the context gives the
+objects (`SlotsOK`, `SlotR`), a declaration in the activation's body of
+each block object (`a.localVar`; the entry itself allocates its live
+instance, C17 6.2.4p6), the memories equal (`MemEq`), the continuations
+related (`LowKAt`) and a lowered entry. `enterR_c`: `SlotsOK`, `MemEq`
+and C's entry, which gives a lowered entry with any target
+continuation.
 
 Owner: lane A (`Lower.correct`).
 -/

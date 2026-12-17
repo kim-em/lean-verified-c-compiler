@@ -17,18 +17,22 @@ and is C's load of the redex (`compound_load`, `load_inv`): the stage
 begins (`MidHAt`, with `CompStage.s₁`, `ptrCompound_start`,
 `ptrIncDec_start`), and the match is `MidMAt`: C has caught up on the
 operands (`RStar`) but has not yet taken the combined redex itself. At
-the lowered store `midStep` takes it when the redex's premises hold and
-the whole expression before that step has no conflicting accesses, and
-otherwise establishes that C silently goes wrong (an unsettled write in
-the operand's footprint, or a conflict already in the enclosing
-expression; C17 6.5p2). A conflict the redex's own step creates is found
-by a later C step. With
+a lowered store that succeeds, `midStep` takes it when the redex's
+premises hold and the whole expression before that step has no
+conflicting accesses, and otherwise establishes that C silently goes
+wrong (an unsettled write in the operand's footprint, or a conflict
+already in the enclosing expression; C17 6.5p2); a conflict the redex's
+own step creates is found by a later C step. A lowered store with no
+step (as through a pointer to a `const` object, 6.7.3p6) makes C's
+redex undefined too (`instrUB`). With
 the floats slice (`own_enter` at either flag), the heads of a floating
 compound assignment and of a floating `++`/`--` begin `FCompStage` and
 `FIncStage` (`enter_fcompound`, `enter_fincDec`); `Typed` gives the
 former's conversion kinds (`fcomp_kinds`). Or
 C's redex is undefined: an operand value of the wrong kind, conflicting
-accesses (`compound_load`, `ptrCompound_conflict`), or no load at all.
+accesses (`compound_load`, `ptrCompound_conflict`), a pointer offset
+out of range (`OffFits`, in `enter_ptrCompound`: `p += 0x8000000000000000ULL`,
+C17 6.5.6p8), or no load at all.
 
 Owner: lane A (`Lower.correct`).
 -/

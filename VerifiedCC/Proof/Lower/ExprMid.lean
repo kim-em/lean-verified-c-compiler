@@ -30,9 +30,12 @@ the match is `FullMAt` again, and a later C step finds it
 (`exprConflictUB`).
 An instruction with no step gives an undefined execution of the redex,
 the one with the intermediate values the target's steps chose (as a NaN
-from a signalling-NaN operand that the conversion back to `int` cannot
-take, C17 6.3.1.4p1, F.2.1), so C silently goes wrong along it, though
-another execution may complete.
+sum from a signalling-NaN operand, which the conversion back to `int`
+cannot take: 6.3.1.4p1 covers finite values only, and C17 4p2 leaves the
+rest undefined, the dialect not adopting Annex F.4, `FLOATS.md`
+section 5), so C silently goes wrong along it, though another execution
+may complete. That covers a store that fails with no conflict too, as
+through a pointer to a `const` object (6.7.3p6, `instrUB`).
 
 Owner: lane A (`Lower.correct`).
 -/
