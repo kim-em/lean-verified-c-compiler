@@ -250,8 +250,12 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      # The last check, inside the deploy slot, just before deploying:
-      # main may have moved on while this waited.
+      # Here rather than in build, which runs with read-only permissions;
+      # before the last check, so that no API call comes between that
+      # check and deploy-pages.
+      - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
+      # The last check, inside the deploy slot, immediately before
+      # deploy-pages: main may have moved on while this waited.
       - id: newer
         env:
           GH_TOKEN: ${{ github.token }}
@@ -272,9 +276,6 @@ jobs:
           fi
           echo "publish=$publish" >> "$GITHUB_OUTPUT"
           if [ -n "$why" ]; then echo "::notice::$SHA: $why"; fi
-      # Here rather than in build, which runs with read-only permissions.
-      - if: steps.newer.outputs.publish == 'true'
-        uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
       - id: deployment
         if: steps.newer.outputs.publish == 'true'
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

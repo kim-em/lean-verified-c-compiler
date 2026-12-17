@@ -1134,6 +1134,16 @@ try:
           p53["results"]["lean-cc"]["-O1"]["status"] == "refused" and p53["other_errors"] == []
           and [(d["code"], d.get("file"), d.get("line")) for d in p53["diagnostics"]]
           == [("driver.refusal", "chapter: rejected by lean-c-frontend\nlean-cc: part.c", 25)])
+    # The refusal's last line itself looks like a note (`#line 50
+    # "chapter\nlean-cc: example.c:2:3: note: tail.c"`): still its end.
+    _, c55 = run_collect('printf \'lean-cc: chapter\\nlean-cc: example.c:2:3: note: tail.c:50:1: a %s (or %s) that the '
+                         'program does not evaluate at run time is outside the verified subset: x (as of sizeof), which '
+                         'is discarded\\n\' "\'%\'" "\'%=\'" >&2\nexit 1\n', "c55.json")
+    p55 = c55["programs"][0]
+    check("collect: a located refusal whose last line looks like a note keeps the whole name",
+          p55["results"]["lean-cc"]["-O1"]["status"] == "refused" and p55["other_errors"] == []
+          and [(d["code"], d.get("file"), d.get("line")) for d in p55["diagnostics"]]
+          == [("driver.refusal", "chapter\nlean-cc: example.c:2:3: note: tail.c", 50)])
     check("join_refusals: a failure before the refusal's last lean-cc line (a real panic) stays separate",
           collect.join_refusals(["lean-cc: a", "PANIC at M:1:2: x", "lean-cc: chapter", "file.c" + loc_])
           == ["lean-cc: a", "PANIC at M:1:2: x", "lean-cc: chapter\nfile.c" + loc_]
@@ -1706,11 +1716,16 @@ check("tracker.yml: a `ready` job checks again after the upload, outside the dep
       and "      attempt: ${{ github.run_attempt }}\n" in ready_
       and list(job_text) == ["current", "build", "ready", "deploy"])
 deploy_steps = job_text.get("deploy", "")
-check("tracker.yml: the deploy job checks inside its slot, just before configure-pages and deploy-pages",
-      0 <= deploy_steps.find("- id: newer")
-      < deploy_steps.find("uses: actions/configure-pages@") < deploy_steps.find("uses: actions/deploy-pages@")
-      and len(re.findall(r"if: steps\.newer\.outputs\.publish == 'true'\n\s+(?:uses: actions/configure-pages@|"
-                         r"uses: actions/deploy-pages@)", deploy_steps)) == 2
+# The last check is the step immediately before deploy-pages: no other
+# step (configure-pages's API call among them) comes between.
+dsteps_ = re.findall(r"(?m)^      - (.*)$", deploy_steps)
+check("tracker.yml: the deploy job checks inside its slot, configure-pages first, deploy-pages immediately after",
+      0 <= deploy_steps.find("uses: actions/configure-pages@") < deploy_steps.find("- id: newer")
+      < deploy_steps.find("uses: actions/deploy-pages@")
+      and [d.split(":")[0] for d in dsteps_] == ["uses", "id", "id"]
+      and dsteps_[1] == "id: newer" and dsteps_[2] == "id: deployment"
+      and re.search(r"- id: deployment\n\s+if: steps\.newer\.outputs\.publish == 'true'\n\s+"
+                    r"uses: actions/deploy-pages@", deploy_steps)
       and re.search(r"permissions:\n\s+contents: read\n\s+pages: write\n\s+id-token: write\n", deploy_steps))
 
 # The `newer` script itself, run with a stand-in gh that answers main's

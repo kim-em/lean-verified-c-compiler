@@ -303,7 +303,6 @@ def join_refusals(lines, src=None):
     # A rendered diagnostic, an error or a warning or a note (DIAG,
     # DIAGLINE), ends a record too: a `#line` name may begin `lean-cc: `.
     rendered = [bool(DIAG.match(x)) or bool(DIAGLINE.search(x)) for x in lines]
-    ldiag = [lcc[j] and rendered[j] for j in range(n)]
     loc = [bool(LOCATED_REFUSAL_TAIL.search(x)) for x in lines]
     # A line with REJECTED's ending; but one with only a located refusal's
     # ending and no located start is a fragment of a name, not an end
@@ -321,6 +320,10 @@ def join_refusals(lines, src=None):
     # of a refusal, not a failure, whatever its first part (a fragment of
     # the name, `PANIC: example.c` of `chapter\nPANIC: example.c`) looks like.
     fail = [failure_line(x) and not (loc[j] and rend[j]) for j, x in enumerate(lines)]
+    # A rendered `lean-cc: ` diagnostic stops a record, but not a located
+    # refusal's last line, whatever its first part looks like (the note of
+    # `chapter\nlean-cc: example.c:2:3: note: tail.c`).
+    ldiag = [lcc[j] and rendered[j] and not (loc[j] and rend[j]) for j in range(n)]
     # next_*[j]: the first index >= j with the property (n if none);
     # last_rend[j]: the last index <= j with REJECTED's ending (-1 if none).
     next_lcc, next_fail, next_rend, next_ldiag = ([n] * (n + 1) for _ in range(4))
