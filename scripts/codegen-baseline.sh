@@ -64,22 +64,20 @@
 # diagnostic's text or file name reads like one of the driver's bug,
 # panic or rejection lines, or a malformed object that `ld -r` accepts;
 # the cases above that go beyond that assumption are kept, but more are
-# not sought. Signal and interrupt robustness covers SIGINT and SIGTERM
-# to the script's process group only; other ways of stopping the run are
-# out of scope (a SIGTERM or SIGHUP to the script alone is forwarded as
-# well). A run started in the background by a non-interactive shell
-# inherits SIGINT ignored, which bash cannot trap: stop such a run with
-# SIGTERM. Misuse of the script's own arguments is also out of scope:
-# an --out or --corpus that aliases the script, a measured source or
-# each other; an empty or odd corpus; an unwritable or special output
-# path. A hostile or unusual inherited environment is out of scope too:
-# ignored or blocked signals, binutils or GCC environment variables
-# (GNUTARGET, GCC_EXEC_PREFIX and the like), a launch directory with odd
-# characters, a runner that dies at startup. The guards already present
-# for some of these are kept, but no more are sought. A finding that could make a correct invocation
+# not sought. The script measures the code size and compile time of the
+# listed sources on the bench machine (#325); cancellation and hostile
+# or unusual environments are out of scope. A compilation still running
+# after --timeout seconds is stopped by `timeout --kill-after`; Ctrl-C
+# or SIGTERM stops the run once the compilation in progress ends, and
+# nothing else about stopping a run is handled. Search-path variables
+# are passed to the compiler as they are; TMPDIR is set to this run's
+# own directory. Misuse of the script's own arguments is also out of
+# scope: an --out or --corpus that aliases the script, a measured source
+# or each other; an empty or odd corpus; an unwritable or special output
+# path. The guards already present for some of these are kept,
+# but no more are sought. A finding that could make a correct invocation
 # report a wrong number or a wrong classification is in scope.
 set -euo pipefail
-unset CDPATH   # `cd` would print the directory it found through CDPATH
 
 root=$(cd -P "$(dirname "$0")/.." && pwd -P)   # physically, as the filesystem resolves `link/..`
 corpus=$root
@@ -114,6 +112,7 @@ reps=$((10#$reps)); seeds=$((10#$seeds)); timeout=$((10#$timeout))
 case "$cc" in /*) ;; *) cc="$PWD/$cc" ;; esac
 [ -x "$cc" ] || { echo "$cc: not built; run lake build lean-cc" >&2; exit 1; }
 command -v ld > /dev/null || { echo "ld: not found (each object is checked with ld -r)" >&2; exit 2; }
+command -v timeout > /dev/null || { echo "timeout: not found (each compilation runs under it)" >&2; exit 2; }
 # Resolved physically first (`cd -P`), so that the checks below and the
 # scan see the same tree: a logical `cd` would collapse `link/..` to the
 # directory holding the link, while the file system follows the link.
@@ -129,63 +128,12 @@ work=$(mktemp -d "${TMPDIR:-/var/tmp}/codegen-baseline.XXXXXX")
 # with its PID), removed if the run stops while writing it.
 stage=
 trap 'rm -rf "$work" ${stage:+"$stage"}' EXIT
-# Cancellation: the runner (run.py, below) is waited for in the
-# background, so that a signal to this script alone runs the trap at
-# once rather than after the compilation; the trap forwards it as
-# SIGTERM to the runner, which kills the compiler's process group, and
-# exits with the signal's status. A signal that arrives while the
-# runner is being launched, before its PID is known, is held (`pending`)
-# and acted on as soon as `runner` is set.
-runner=
-launching=
-pending=
-cancel() {
-  if [ -n "$runner" ]; then
-    # Signalled only while bash still lists it as a running job: once
-    # bash has reaped it (it may exit just as the signal arrives), its
-    # PID could be another process's.
-    local live
-    live=$(jobs -rp)
-    case $'\n'"$live"$'\n' in *$'\n'"$runner"$'\n'*) kill -TERM "$runner" 2> /dev/null || true ;; esac
-    wait "$runner" 2> /dev/null || true
-  elif [ -n "$launching" ]; then pending=$1; return 0
-  fi
-  exit "$1"
-}
-trap 'cancel 129' HUP
-trap 'cancel 130' INT
-trap 'cancel 143' TERM
-work=$(cd "$work" && pwd)   # absolute (TMPDIR may be relative): compilations run elsewhere
+# Ctrl-C does not reach a compilation in progress (timeout runs it in a
+# group of its own): the run stops when that compilation ends.
+trap 'exit 130' INT
+trap 'exit 143' TERM
 mkdir -p "$work/tmp"
-export TMPDIR="$work/tmp"   # the compiler's, absolute: it runs in its source's directory
-# The search paths of the environment (tools, include files, GCC's own
-# tool and library directories), relative
-# entries anchored at where the script was started: each compilation
-# runs in its source's directory. An empty entry is the current
-# directory. Prefixed, not normalised: `link/..` is resolved by the
-# filesystem, through the link, as it would be without the script.
-# An entirely empty CPATH or C_INCLUDE_PATH names no directory (the
-# frontend's splitSearchPath), so it is left as it is; for the others an
-# empty value, set, is the current directory, as for GCC.
-for v in PATH CPATH C_INCLUDE_PATH COMPILER_PATH LIBRARY_PATH; do
-  [ -n "${!v+x}" ] || continue
-  case "$v:${!v}" in CPATH: | C_INCLUDE_PATH:) continue ;; esac
-  # A relative entry cannot be anchored at a directory whose name holds
-  # the separator `:`: refused rather than split into two entries.
-  val=$(python3 -I -c '
-import os, sys
-c = os.getcwd()
-es = sys.argv[1].split(":")
-if ":" in c and any(not e.startswith("/") for e in es):
-    sys.exit("codegen-baseline: %s has a relative entry, which cannot be anchored at %s (a \":\" in its name)" % (sys.argv[2], c))
-print(":".join(e if e.startswith("/") else os.path.join(c, e) if e else c for e in es))' "${!v}" "$v") || exit 2
-  export "$v=$val"
-done
-# GCC_EXEC_PREFIX is one prefix, not a list: a relative one is anchored
-# the same way, its trailing slash kept.
-if [ -n "${GCC_EXEC_PREFIX-}" ] && [ "${GCC_EXEC_PREFIX#/}" = "$GCC_EXEC_PREFIX" ]; then
-  export GCC_EXEC_PREFIX="$PWD/$GCC_EXEC_PREFIX"
-fi
+export TMPDIR="$work/tmp"   # the compiler's
 
 # The corpus.
 list="$work/list"
@@ -236,18 +184,9 @@ while [ "$s" -le "$seeds" ]; do
   for v in "slice:" "ctl:--features +loops,+switch,+goto"; do
     name=${v%%:*}
     stage="$gendir/.$name-$s.c.$$"
-    # Waited for in the background, as the compiler's runner is, so that
-    # a signal to this script alone is acted on at once (`cancel` stops
-    # the generator) rather than after the generator exits.
     grc=0
-    launching=1
     # shellcheck disable=SC2086
-    python3 -I "$gen" --seed "$s" ${v#*:} > "$stage" &
-    runner=$!
-    launching=
-    if [ -n "$pending" ]; then cancel "$pending"; fi
-    wait "$runner" || grc=$?
-    runner=
+    python3 -I "$gen" --seed "$s" ${v#*:} < /dev/null > "$stage" || grc=$?
     if [ "$grc" -ne 0 ] || ! mv -f "$stage" "$gendir/$name-$s.c"; then
       echo "codegen-baseline: the generator failed for $name-$s.c" >&2; exit 2
     fi
@@ -259,86 +198,22 @@ done
 # An empty corpus (a wrong --corpus, say) is not a measurement.
 [ -s "$list" ] || { echo "codegen-baseline: no sources to measure in $corpus/tests (and --seeds 0)" >&2; exit 2; }
 
-# run.py DIR ERR MARK SECS CMD...: runs CMD in DIR with stdin empty (not
-# the corpus list the loop reads), stdout discarded and stderr to ERR,
-# prints its wall time in ns on a monotonic clock (a blocking wait, so the
-# time has no polling delay), exits with its status (128 + the signal if
-# killed). CMD runs in a process group of its own; after SECS seconds a
-# timer kills that group (CMD and the assembler or preprocessor it
-# started), creates the file MARK and exits 124. Interrupted (SIGINT,
-# SIGTERM, SIGHUP: Ctrl-C reaches this script's group, not CMD's), it
-# kills CMD's group too before dying of the signal, so nothing is left
-# running.
+# run.py DIR ERR CMD...: runs CMD in DIR with stdin empty (not the
+# corpus list the loop reads), stdout discarded and stderr to ERR, prints
+# its wall time in ns on a monotonic clock (a blocking wait, so the time
+# has no polling delay), exits with its status (128 + the signal if
+# killed). It runs under `timeout`, outside the interval it measures.
 cat > "$work/run.py" <<'PY'
-import os, signal, subprocess, sys, threading, time
-# An ignored SIGCHLD, inherited, would make the kernel reap the compiler
-# before waitid sees it: reset to the default.
-signal.signal(signal.SIGCHLD, signal.SIG_DFL)
-d, err, mark, secs, cmd = sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4]), sys.argv[5:]
-procs = []
-cancelled = []
-# The group is signalled only while its leader is unreaped (running or a
-# zombie), so its ID cannot have been reused by an unrelated group:
-# after the reap `procs` is emptied, and killgrp does nothing.
-def killgrp():
-    for p in procs:
-        try:
-            os.killpg(p.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
-def exited(p):  # without reaping it
-    return os.waitid(os.P_PID, p.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is not None
-def die(n):
-    signal.signal(n, signal.SIG_DFL)
-    os.kill(os.getpid(), n)
-def on_signal(n, _):
-    cancelled.append(n)
-    if procs:  # else the launch below finishes, then kills and dies
-        killgrp()
-        die(n)
-for n in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
-    signal.signal(n, on_signal)
-timed = threading.Event()
-def expire():
-    # Only a compiler still running is timed out; one that has just
-    # exited keeps its own status.
-    if procs and not exited(procs[0]):
-        timed.set()
-        killgrp()
+import os, subprocess, sys, time
+d, err, cmd = sys.argv[1], sys.argv[2], sys.argv[3:]
 with open(err, "w") as e:
     t = time.perf_counter_ns()
-    procs.append(subprocess.Popen(cmd, cwd=d, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=e,
-                                  start_new_session=True))
-    # Whatever happens after the launch (the timer failing to start, say),
-    # the compiler's group is killed on the way out; and the driver's
-    # group may outlive it (a host gcc or assembler still running after a
-    # crash), so it is killed after a normal exit too: no work overlaps
-    # the next file.
-    try:
-        if cancelled:  # interrupted during the launch, before `procs` held the compiler
-            killgrp()
-            die(cancelled[0])
-        # A watchdog that is stopped and joined before the reap, so it is
-        # never inspecting or signalling the group as the leader is reaped.
-        stop = threading.Event()
-        timer = threading.Thread(target=lambda: stop.wait(secs) or expire(), daemon=True)
-        timer.start()
-        # Its exit observed but not reaped: the group is killed while the
-        # leader's ID still holds it, then the leader is reaped.
-        os.waitid(os.P_PID, procs[0].pid, os.WEXITED | os.WNOWAIT)
-        ns = time.perf_counter_ns() - t
-        stop.set()
-        timer.join()
-    finally:
-        killgrp()
-    p = procs.pop()
+    p = subprocess.Popen(cmd, cwd=d, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=e)
+    # The interval ends when the exit is observed, before the reap.
+    os.waitid(os.P_PID, p.pid, os.WEXITED | os.WNOWAIT)
+    ns = time.perf_counter_ns() - t
     r = p.wait()
 print(ns)
-# A timeout is the watchdog's kill: a compiler that exited by itself just
-# before the deadline keeps its status.
-if timed.is_set() and r == -signal.SIGKILL:
-    open(mark, "w").close()
-    sys.exit(124)
 sys.exit(r if r >= 0 else 128 - r)
 PY
 # elf.py OBJ: OBJ is one ELF64 relocatable object (not an archive, not an
@@ -461,18 +336,18 @@ while IFS= read -r f; do
     r=$((r + 1))
     rm -f "$obj" "$rep"
     rc=0
-    rm -f "$work/timedout"
-    # Fresh for each attempt: a runner that fails before opening it must
-    # not leave the previous file's diagnostics, or none, to be scanned.
-    : > "$work/err"
-    launching=1
-    python3 -I "$work/run.py" "$(dirname "$src")" "$work/err" "$work/timedout" "$timeout" "$cc" -c "$src" -o "$obj" --time-report="$rep" \
-      > "$work/ns" &
-    runner=$!
-    launching=
-    if [ -n "$pending" ]; then cancel "$pending"; fi
-    wait "$runner" || rc=$?
-    runner=
+    # Fresh for each attempt, so that no earlier diagnostics are scanned.
+    : > "$work/err"; : > "$work/ns"
+    # `timeout` runs its command in a process group of its own and, after
+    # SECS seconds, signals the whole group (the runner, the compiler and
+    # the assembler or preprocessor it started) with SIGTERM, and with
+    # SIGKILL if the runner is still running 10 seconds later. It then
+    # exits 124 (137 if SIGKILL was needed). The
+    # deadline counts from the runner's start, a few tens of milliseconds
+    # before the compiler's; the wall time is the compiler's alone.
+    timeout --kill-after=10 "$timeout" \
+      python3 -I "$work/run.py" "$(dirname "$src")" "$work/err" "$cc" -c "$src" -o "$obj" --time-report="$rep" \
+      > "$work/ns" || rc=$?
     D="$diagline" awk '/^((INTERNAL )?PANIC at |uncaught exception)/ && $0 !~ ENVIRON["D"] && n < 5 { print; n++ }' \
       "$work/err" > "$work/panics"
     if [ -s "$work/panics" ]; then
@@ -484,13 +359,13 @@ while IFS= read -r f; do
       # reports a rejection.
       fail "lean-cc reported a bug or an infrastructure failure (exit $rc)"; grep -E -m 5 "$bug" "$work/err" >> "$work/failures"; break
     fi
-    if [ -e "$work/timedout" ]; then
-      fail "lean-cc timed out (--timeout $timeout)"; tail -n 20 "$work/err" >> "$work/failures"; break
-    fi
     # The runner's completion record (its wall time): without it the exit
-    # status is the runner's, not the compiler's, whatever the compiler
-    # printed, so no rejection is read from it.
+    # status is timeout's or the runner's, not the compiler's, whatever the
+    # compiler printed, so no rejection is read from it.
     if ! grep -Eqx '[0-9]+' "$work/ns"; then
+      if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then
+        fail "lean-cc timed out (--timeout $timeout)"; tail -n 20 "$work/err" >> "$work/failures"; break
+      fi
       fail "the runner did not complete (exit $rc)"; tail -n 20 "$work/err" >> "$work/failures"; break
     fi
     # The driver's own line, naming the report path this script chose.
@@ -517,9 +392,7 @@ while IFS= read -r f; do
       fi
       # The checks above are of what the size needs; ld checks the rest
       # (symbol and relocation tables, ...), so a malformed object fails.
-      # x86-64 explicitly: ld would otherwise follow LDEMULATION.
-      # The input format too (-b): it would otherwise follow GNUTARGET.
-      if ! ld -m elf_x86_64 -b elf64-x86-64 -r -o "$work/r.o" "$obj" 2> "$work/perr"; then
+      if ! ld -r -o "$work/r.o" "$obj" 2> "$work/perr"; then
         fail "ld -r refuses the object: $(head -n 3 "$work/perr")"; break
       fi
       if [ -n "$text" ] && [ "${t:-0}" != "$text" ]; then

@@ -28,8 +28,9 @@ so far (`FCompStage`, `FIncStage`). The lemmas:
 * the lowered `store` is the C step (`fcompStage_store`,
   `fincStage_store`), unless the store clashes with an unsettled write
   of an operand, which is undefined;
-* an instruction with no step makes the C redex undefined
-  (`fcompStage_stuck`, `fincStage_stuck`): no conversion back of the
+* an instruction with no step gives an undefined execution of the C
+  redex, the one with the values the stages chose (`fcompStage_stuck`,
+  `fincStage_stuck`): no conversion back of the
   lowered result is `RedUB.fcompoundBack` (`int i = 0; i += 3e9;`, C17
   6.3.1.4p1); otherwise this result of the load has no completion, and
   `CombinedLoadUB` applies.
@@ -308,6 +309,15 @@ theorem accessOf_styT {T : Target} {q : QualType} {t : Sty} {al : Nat} (hs : sty
     | ptr => exact absurd rfl hp
     | flt f => exact absurd ⟨f, rfl⟩ hf
 
+/-- A floating lvalue's access, with the flag: its format's chunk. -/
+theorem flt_access {T : Target} {q : QualType} {fk : FloatKind} {fl : Bool} {t : Sty} {al : Nat}
+    (hq : q.ty = .float fk) (hs : styOf? T q.ty fl = some t) (hal : C.alignOf T q.ty = some al) :
+    C.accessOf T q = some (Cfg.chunkOf t, al) := by
+  have hs' : styOf? T q.ty true = some t := by cases fl <;> simp_all [styOf?]
+  refine accessOf_styT hs' (by rw [hq]; exact fun h => by cases h) ?_ hal
+  rw [hq] at hs'; simp only [styOf?, Option.map_eq_some_iff] at hs'
+  obtain ⟨_, -, rfl⟩ := hs'; exact fun h => by cases h
+
 /-! ### Floating compound assignment -/
 
 section FCompound
@@ -480,8 +490,8 @@ theorem fcompTail_inv (hty : FCompTy L.target k o l ct tc fc tl f fo)
   rw [hty.kind] at hk; cases hk
   exact ⟨av, zv, zv', m₄, hav, hfa, hzv, hst, hwc⟩
 
-/-- **An instruction of the stages with no step makes the C redex
-undefined**: no conversion back of the lowered result
+/-- **An instruction of the stages with no step gives an undefined
+execution of the C redex**, the one with the values the stages chose: no conversion back of the lowered result
 (`RedUB.fcompoundBack`), or no completion of this result of the load
 (`CombinedLoadUB`). -/
 theorem fcompStage_stuck {ρ' : Cfg.Temps} {cs cs' : List St} {i : Instr}
@@ -644,7 +654,8 @@ theorem fincTail_inv (hk : C.arithFltOf L.target k = some f) {c : C.Chunk}
   exact ⟨r, m₂, hfa, hst, hwc⟩
 
 /-- **An instruction of the stages with no step**: this result of the
-load has no completion, so the C redex is undefined (`CombinedLoadUB`). -/
+load has no completion, so C's redex with it is undefined
+(`CombinedLoadUB`). -/
 theorem fincStage_stuck {ρ' : Cfg.Temps} {cs cs' : List St} {i : Instr}
     (hw : MInv m) (hpos : ObjPos m) (hv : l.ty.quals.volatile = false)
     (hacc : C.accessOf L.target l.ty = some (.flt f, al)) (hk : C.arithFltOf L.target k = some f)
