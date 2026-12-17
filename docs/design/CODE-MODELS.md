@@ -779,9 +779,11 @@ image as one.
   state after relocation, before any initialiser runs, and every call
   an initialiser makes is an ordinary environment call in `Open.lts`
   from that state. Our units contribute no initialiser of their own.
-  A positive fixture tests that boundary: a foreign constructor calls a
-  checked export that updates a `static` object, and a call after
-  `dlopen` returns sees the update.
+  A positive fixture tests that boundary. A foreign constructor, in a
+  separate dependency (a first-slice library holds no foreign object
+  but the CRT's, D1), calls a checked export during the same `dlopen`,
+  after relocation and before `dlopen` returns. The export updates a
+  `static` object, and a call after `dlopen` returns sees the update.
 * **Initialiser and finaliser targets.** GNU ld's `-init` and `-fini`
   can name one of our functions, which need not be in `.dynsym` (a
   version script can make it local), so the export check does not cover
@@ -858,12 +860,21 @@ image as one.
   argument has no provenance in the source. A smaller fixed stack does
   not help: a shallow call can need a stack top above a later, deeper
   caller's local. So the D4 statement takes each call's stack top from
-  the caller's stack pointer at that call. The footprint's stack is the
-  part below the current call's top while our code runs, and the
-  memory above it is the environment's, which it may announce. This is
+  the caller's stack pointer at that call. Calls nest: an export may
+  call a host function that creates a buffer and passes it to a second
+  export. So ownership is per call. The footprint's stack is, for each
+  active call into our units, the range from that call's top down to
+  the lowest point its frames reach. While a nested call runs, the
+  outer call's frames are suspended but stay ours, so the environment
+  cannot announce or change them. The ranges between active calls,
+  which hold the host's frames and buffers, are the environment's,
+  and the environment may announce them (`C.EnvOps.alloc`). This is
   the proposed shape of the statement, not settled text: it changes the
   loading premises, and it goes to Kim with the D4 statement text. A
-  fixture passes a buffer the caller owns to an export.
+  fixture passes a buffer the caller owns to an export. A reentrant
+  fixture has an export call a host function, which passes its own
+  local buffer to a second export, and then checks the first export's
+  frame after it resumes.
 
 ### What GCC emits (GCC 11, `-O1 -fPIC`)
 
@@ -951,6 +962,11 @@ for `CodeModel.pic` with `CodeModel.indirectName`. Today
   although C17 6.5.9p6 makes pointers to the same function equal. The
   first slice therefore refuses, in a `-shared` build, taking the
   address of a function the library exports. Calls are unaffected.
+  A `-fPIC -c` compile cannot know what a later `-shared` link exports.
+  So in a PIC compile the compiler refuses taking the address of any
+  function with external linkage, in its own unit or another. The
+  address of a `static` function, which no link exports, is unaffected.
+  A test compiles the cross-unit case separately and sees the refusal.
   `-Bsymbolic-functions` would also bind the address references, and
   the calls through GOT slots, of foreign units in the same library. A
   check of the retained relocations cannot see them all: the assembler
@@ -1135,7 +1151,7 @@ Each PR is reported before it starts.
    assembly that `CUnit.compileRecorded` hashes. Tests compile a unit
    that calls one of its own definitions with `-fPIC -c`, then make a
    separate checked `-shared` link, and build the same library in one
-   `-fPIC -shared` invocation. A consumer link rechecks both.
+   `-fPIC -shared` invocation. Both are checked by their own `-shared` link.
    The user's `-fvisibility=` and `-Bsymbolic` are refused for now. docs/DRIVER.md.
    
    A checked library also carries its units' records (`.note.vcc.unit`,
@@ -1143,24 +1159,23 @@ Each PR is reported before it starts.
    shared library with records is refused, both when it is named
    (`Driver/UnitRecord.lean`, the refusal of a shared library with
    lean-cc's units) and when it is loaded through a linker script
-   (`Driver/Main.lean`, after the map). A consumer link against a checked
-   library treats it as a separate image: its records are not replayed
-   as part of the consumer. The records alone prove nothing about the
-   library: they are written before linking, so an ordinary `gcc
-   -shared` link of a recorded `-fPIC -c` object carries them though no
-   shared-image check ran. The consumer link therefore runs the
-   shared-object check on the library's final bytes itself, and relaxes
-   those refusals only for a library that passes it. The consumer's
-   check then sees the library's code as foreign. Fixtures link a
+   (`Driver/Main.lean`, after the map). A consumer link against such a
+   library treats it as foreign, as any shared library is: part of the
+   consumer's environment. Its records are ignored, neither replayed
+   nor trusted. The consumer's guarantee does not rest on the library's,
+   so the consumer link does not recheck it. A recheck could not
+   establish the library's guarantee anyway. From the final bytes it
+   cannot tell that every byte outside the recorded units came from the
+   CRT objects (GNU ld merges their `.text` with the rest), and it would
+   need the recorded sources at their recorded paths
+   (`CUnit.compileRecorded`), which an installed library does not ship.
+   The library's own guarantee comes from the check of its `-shared`
+   link, which has the link map. The refusals above are therefore
+   relaxed for a shared library in a consumer link. Fixtures link a
    checked consumer against a checked library, directly and through a
-   linker script. A negative fixture links a recorded object into a
-   library that the check refuses, with plain `gcc -shared` and lazy
-   binding, and the consumer link is refused. A second negative fixture
-   distinguishes a full recheck from a check of the loader flags alone.
-   It is an eager-bound recorded library, `-Wl,-z,now`, that passes the
-   loader-only checks but fails the unit-aware one: its object was
-   changed after compilation, so the replay's assembly does not match
-   the bytes. The consumer link is refused for it too.
+   linker script, and against a library linked by plain `gcc -shared`
+   from recorded objects: the consumer is checked the same way in each
+   case.
 
 Later: the GOT slice (D2's GOT access, D3's foreign objects), which also
 covers function addresses through the GOT (section 2's deferred cases).
