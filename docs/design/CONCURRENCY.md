@@ -713,9 +713,14 @@ makes a defined C17 program undefined, until a named fix.
   int x; }`), is treated as an access to the non-`volatile` member and
   makes no `Event.vol` (6.2), although C17 makes it a `volatile` access.
   The resolved-object checks see only bytes and a size, which do not
-  name the member. It is a lost observable event, not new undefined
-  behaviour, pending the same frontend fix (the lowering keeping the
-  qualified type), and C4c records it with the entry above.
+  name the member. **The specification drops the `volatile` event
+  there, so its guarantee is weaker for such an access**: the theorems
+  do not promise that event, which C17 requires. It is not undefined
+  behaviour (going `wrong` would reject the defined access to the
+  non-`volatile` member). The fix is kim-em/lean-c-frontend#177: once
+  the lowering keeps the qualified type, the access carries its
+  qualifier and the entry goes away. C4c records it with the entry
+  above.
 
 ## 2. Threads in the open semantics
 
