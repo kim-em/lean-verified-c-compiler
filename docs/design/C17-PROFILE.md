@@ -186,12 +186,15 @@ of the five families is classified by the profile it selects.
 | `-fno-strict-aliasing` | `aliasing` | `unchecked` | accepted (as now) |
 | `-fstrict-aliasing`, `-O2` and above | `aliasing` | `unchecked`, which refines the requested profile (it defines more programs) | accepted (as now) |
 | `-ffp-contract=off`, `-ffp-contract=on` | `fpContract` | `off` (for `on`, a refinement: it allows fewer results) | accepted (as now) |
-| `-ffp-contract=fast` | `fpContract` | `off` would refine it | rejected (as now; section 9, Q5) |
+| `-ffp-contract=fast` | `fpContract` | `off`: requested contraction, compiled under the stricter `off`, sound by refinement | accepted (newly; Q5) |
 | `-fno-wrapv`, `-fstrict-overflow`, `-fno-trapv` | `overflow` | `undefined` | accepted (as now) |
 | `-fwrapv`, `-ftrapv`, `-fno-strict-overflow` | `overflow` | unsupported (`wraps`) | rejected (as now), with the reason naming the profile field |
-| `-ffinite-loops` | `loops` | `preserved` would refine it | rejected as an unknown flag (as now; Q5) |
+| `-ffinite-loops`, `-fno-finite-loops` | `loops` | `preserved`: requested 6.8.5p6, compiled under the stricter `preserved`, sound by refinement | accepted (newly; Q5) |
 
-So no verdict changes in this task; the driver's rejection messages name
+So two verdicts change (Q5): `-ffp-contract=fast` and `-ffinite-loops`
+are accepted, since the supported profile is more defined than what
+they ask for, so the output is one of the behaviours the requested
+semantics allows. The rejection messages for `-fwrapv` and its kin name
 the field and the missing constructor, and `docs/DRIVER.md` gets the
 table.
 
@@ -250,6 +253,11 @@ Carrying the tables makes every attribute a function of the block alone
 ```lean
 inductive BlockKind where
   | object                                  -- was `object (writable : Bool)`
+  /-- Mergeable read-only storage (decision 49:d): a string literal
+  (6.4.5p7) or a compound literal of `const` type (6.5.2.5p7). Writing
+  it is undefined because of the kind; two such blocks may overlap where
+  their bytes agree. Its type stays as declared (`char[N]`). -/
+  | mergeable
   | function (unit : Option Nat) (sym : String)
 
 structure Block where
@@ -261,11 +269,12 @@ structure Block where
   the program's argument strings) and for a function. -/
   ty : Option ObjType
   /-- The effective type of each byte of storage with no declared type
-  (6.5p6): the type and the offset in it of the last non-character store
-  that wrote it, copied by `memcpy` and by a compare-exchange's
-  write-back; `none` when no such store has written it. Unused for a block
-  with a declared type, whose effective type is the declared one. Not
-  enforced (`Aliasing.unchecked`). -/
+  (6.5p6), as a type and an offset in it. Representation only: every
+  allocation sets `fun _ => none`, and no rule sets or reads it until the
+  PR that first enforces 6.5p7 (`Aliasing.effective`) makes the stores,
+  `memcpy` and a compare-exchange's write-back maintain it (coordinator
+  ruling on Q3: unread tracking would be trusted logic no mutant can
+  kill). -/
   eff : Nat → Option (ObjType × Nat)
 ```
 
@@ -275,18 +284,16 @@ of `kind` and `owner` go too, since `kind` changes shape). Allocation sets
 `eff := fun _ => none`. #162's `Block.volatile : List (Nat × Nat)`
 disappears (section 4.4).
 
-Mergeability (decision 49:d) is not a function of the type: two distinct
-`static const int` objects with equal values must still compare unequal
-(6.5.9p6). It is a property of the storage (a string literal, or a
-compound literal of `const` type, 6.4.5p7, 6.5.2.5p7) and goes in the kind:
-`BlockKind.object (mergeable : Bool)`. Strings PR-A should introduce it
-there, and not through the writable flag; which bytes of a mergeable
-block may overlap another's is then type-derived: those that are
-read-only (`ConstAt`, below) in both. A string literal's block gets the
-type `const char[N]` (resp. the wide element type): the array is not
-`const`-qualified in C (6.4.5p6), but modifying it is undefined (p7), and
-`const` affects nothing else here (qualifiers do not matter to 6.5p7).
-This is documented as a model choice.
+Read-only-ness of literals and mergeability (decision 49:d) are not
+functions of the type: two distinct `static const int` objects with equal
+values must still compare unequal (6.5.9p6), and a string literal's type
+is `char[N]` (6.4.5p6), which must stay faithful because types feed
+effective types, `_Generic` and compatibility. They are properties of the
+storage, so they are a `BlockKind` constructor, `mergeable` (coordinator
+ruling on Q2; strings PR-A introduces it). A string literal's block and a
+`const` compound literal's have that kind and their declared types.
+Per-byte writability is "the kind allows writes ∧ ¬`ConstAt`"
+(section 4.3).
 
 ### 4.3 Subobjects and per-byte attributes
 
@@ -329,7 +336,7 @@ and the block-level forms, with the untyped case:
 def Block.ConstAt (blk : Block) (j : Nat) : Prop :=
   match blk.ty with | some O => C.ConstAt O blk.size j | none => False
 def Block.WritableAt (blk : Block) (off n : Nat) : Prop :=
-  blk.kind.isObject ∧ ∀ j, off ≤ j → j < off + n → ¬ blk.ConstAt j
+  blk.kind = .object ∧ ∀ j, off ≤ j → j < off + n → ¬ blk.ConstAt j
 -- likewise Block.VolatileAt, Block.AtomicAt, Block.MemLoc
 ```
 
@@ -386,31 +393,32 @@ does. Decision 52's subobject provenance makes them exact (section 8).
   milestone needs (#149, 3.3 and 4.4: race checks per memory location,
   histories per atomic location). **m10-memory-location** is `MemLoc`.
   Sequencing (6.5p2) stays per scalar object, as #217 has it: 3.14 is
-  about races between threads, not unsequenced evaluation.
-- **Effective type** (`Block.eff`): `Mem.Store` and `Mem.StoreAgg` of a
-  non-character lvalue into a block with `ty = none` set the bytes
-  written to `(T, i)` for the lvalue's type `T` (so they take the lvalue's
-  `ObjType`; the call sites have it from `accessOf`'s argument); `memcpy`
-  and `CasWriteBack` copy the source bytes' tags (6.5p6: "copied ... using
-  `memcpy` or `memmove`"); a character store leaves the tag (a copy "as an
-  array of character type" is not tracked, the safe direction for the
-  later check: an untagged byte constrains no read). Nothing reads `eff`
-  until `Aliasing.effective` exists. Tests check that stores set it.
+  about races between threads, not unsequenced evaluation. #217's interim
+  rule (a bit-field access never conflicts with a character-type access
+  through a declared member) is revisited with decision 52 (section 8),
+  not here: telling a character view of the field's bytes from a
+  declared `char` member needs the pointer's designated subobject, which
+  `Leaf` will supply.
+- **Effective type** (`Block.eff`): the field only, `none` everywhere
+  (Q3 ruling). The PR that enforces 6.5p7 makes `Mem.Store` and
+  `Mem.StoreAgg` of a non-character lvalue into a block with `ty = none`
+  set the bytes written to `(T, i)`, and `memcpy` and `CasWriteBack` copy
+  the source's tags (6.5p6), with the `Load` premise that reads them.
 
 ### 4.5 Allocation sites
 
 | Site | `ty` | `kind` |
 |---|---|---|
-| symbol defined by a unit (`InitBlock.objUnit`) | its definition's type | `object false` |
-| object no unit defines (`InitBlock.objEnv`) | the declaration's type (all compatible, same qualifiers, 6.2.7p2) | `object false` |
+| symbol defined by a unit (`InitBlock.objUnit`) | its definition's type | `object` |
+| object no unit defines (`InitBlock.objEnv`) | the declaration's type (all compatible, same qualifiers, 6.2.7p2) | `object` |
 | function (`fnUnit`, `fnEnv`) | `none` | `function` |
-| string literal (`StrBlock`) | `const char[N]` | `object true` |
-| automatic object, parameter (`AllocLocals`, `BindParams`) | its type | `object false` |
-| compound literal (`Red.litStart*`) | its type | `object (const-typed)` (PR-A decides) |
-| VLA (#157) | its type, the block's size giving the length | `object false` |
-| `alloca` (#157), environment allocation (`EnvOps.alloc`), environment's private static storage (`EnvStatic`), argument strings (`Mem.allocArg`) | `none` | `object false` |
-| TLS instances (#156) | their template's type | `object false` |
-| IR slots (`AllocSlots`, both IRs) | the source object's type, copied by lowering (replaces `SlotDecl.writable`) | `object false` |
+| string literal (`StrBlock`) | `char[N]` (6.4.5p6) | `mergeable` |
+| automatic object, parameter (`AllocLocals`, `BindParams`) | its type | `object` |
+| compound literal (`Red.litStart*`) | its type | `mergeable` if its type is `const` (6.5.2.5p7), else `object` |
+| VLA (#157) | its type, the block's size giving the length | `object` |
+| `alloca` (#157), environment allocation (`EnvOps.alloc`), environment's private static storage (`EnvStatic`), argument strings (`Mem.allocArg`) | `none` | `object` |
+| TLS instances (#156) | their template's type | `object` |
+| IR slots (`AllocSlots`, both IRs) | the source object's type, copied by lowering (replaces `SlotDecl.writable`) | `object` |
 
 ## 5. Part 4: one `AByte` redesign
 
@@ -536,6 +544,11 @@ After PR 4, with typed blocks and `ByteSame`:
   attributes of the designated leaf rather than of every leaf, which
   removes section 4.3's two "more defined" cases; `ty` is what 52 needs
   to widen a pointer back to the whole object.
+- **#217's bit-field/character interim rule.** With 52's designated
+  subobject, a character access is a view of a bit-field's representation
+  exactly when it designates a byte of the enclosing object rather than a
+  declared member; `Touch.BitsMeet` then reads that from the pointer, not
+  from `Touch.repr`'s syntactic classification.
 - **Strict aliasing.** `Aliasing.effective` adds one premise to `Load`:
   the lvalue's type is allowed by 6.5p7 against the byte's effective type
   (`ty`-derived for a declared object, `eff` otherwise).
@@ -555,7 +568,7 @@ final head.
 |---|---|---|---|
 | 1 | the convention, applied to every entry; *The profile and its costs* table | approval | none (docs only) |
 | 2 | `C.Profile`, `Linked.profiles` and its `WF` conjunct, `Opts.profile`, the driver's classification, **the Correctness.lean `srcOf` change** under "Statement change (needs Kim)" at the top of its body | approval; Kim, for the statement | small: every `C.Linked` literal (about 10 test sites, `srcOf`), `WF` producers get a `length_map` conjunct; statement-deps goldens |
-| 3 | `Layout.lean` (moves, no renames); `ObjType`, `Block.ty`, `Block.eff`, `BlockKind` without `writable`; `Leaf` and the attributes; writability per byte; volatility per byte (replacing #162's ranges if it has landed); inherited qualifiers in initialisation; `eff` maintenance; IR slots carry `ty` | approval; #165 merged; #162 settled (Q1) | medium: about 90 lines in 22 proof files that use `isWritable`, `BlockKind`, `localKind`, `objKind`, `.object true/false` (Bridge `Access`, `Lemmas`, `StepWait`, `SlotLemmas`, `LiveOwner`, `EnvLemmas`; Proof `Lower/ScopeObjs`, `SimAlloc`, `Activation`, `CStep/Mem`, `CStep/Alloc`; `Main/StartBlocks`, `StartMem`, `DataImage`), mostly replacing a Boolean by the per-byte predicate with the same proof; the two IR semantics and lowering (slot types copied, so the C/IR memory equality still holds); about 300 mechanical edits in the semantic tests (`Mem.alloc` arity, block literals). The risky spot is the lowering simulation of stores, which today matches `isWritable` of equal blocks; with equal `ty` it matches `WritableAt` the same way |
+| 3 | `Layout.lean` (moves, no renames); `ObjType`, `Block.ty`, `Block.eff`, `BlockKind` without `writable`; `Leaf` and the attributes; writability per byte; volatility per byte (replacing #162's ranges if it has landed); inherited qualifiers in initialisation; IR slots carry `ty` | approval; #165 merged; #162 settled (Q1) | medium: about 90 lines in 22 proof files that use `isWritable`, `BlockKind`, `localKind`, `objKind`, `.object true/false` (Bridge `Access`, `Lemmas`, `StepWait`, `SlotLemmas`, `LiveOwner`, `EnvLemmas`; Proof `Lower/ScopeObjs`, `SimAlloc`, `Activation`, `CStep/Mem`, `CStep/Alloc`; `Main/StartBlocks`, `StartMem`, `DataImage`), mostly replacing a Boolean by the per-byte predicate with the same proof; the two IR semantics and lowering (slot types copied, so the C/IR memory equality still holds); about 300 mechanical edits in the semantic tests (`Mem.alloc` arity, block literals). The risky spot is the lowering simulation of stores, which today matches `isWritable` of equal blocks; with equal `ty` it matches `WritableAt` the same way |
 | 4 | `C/Bytes.lean`: `UndefId`, the new `AByte`, `Mem.undefNext`; `encode`/`Decode`/`intByte`/`intAByte`; fresh identities on value stores; per-bit determinacy in `BitField.lean` and the bit-field initialisation rules; `ByteSame` | PR 3 | medium: `.undef` appears about 200 times (about 130 in tests; the rest in `CStep/Mem`, `Lower/ExprOwn`, `Linearise/Sim`, `Progress/Pres`, both IR semantics, `Bridge/Rel`, `Bridge/Lemmas`, `Main/StartMem`); `Bridge.ByteRel` one new case; the C/IR memory equality needs both to advance `undefNext` alike, which they do while every C store is one IR store (an optimisation that splits or drops stores will need the memory relation up to renaming of identities, which it needs anyway for placements). The spike is untouched |
 | 5 | atomic aggregates (section 7) and the CAS-over-padding corollary in CONCURRENCY.md | PR 4; #165 merged | small to medium: new rules only (refused by the intake), `AggsLaidOut` with `nonAtomic` and its progress lemma (`Proof/Progress/Expr.lean`) |
 
@@ -567,7 +580,22 @@ mechanical update (the eval-order-nondet branch's `PendStore` holds
 `AByte`s and fires a store; #212's initialisation rules call `Initialise`
 and the new volatile initialisation writes; #217 touches neither).
 
+### Other in-flight work on `Mem`
+
+The abi-match task (decision 50:b) removes `Mem.vaSlots`, `Mem.vaLive`
+and the System V `va_list` layout. This task never touches them. PR 3
+changes `Block` and `Mem.alloc`, not `Mem`'s fields; PR 4 adds one `Mem`
+field (`undefNext`), so it and abi-match both edit `Mem`'s structure and
+`Mem.empty` (a textual conflict only), and PR 4's new `AByte` reaches
+`Varargs.lean`'s byte code (`vaListBytes`) mechanically, which abi-match
+deletes; whichever lands second resolves it.
+
 ## 10. Questions for the coordinator
+
+Rulings (coordinator, 2026-12-17): Q1 (a); Q2 a `BlockKind.mergeable`
+constructor, literal types kept faithful (section 4.2); Q3 (b), the
+`eff` field only; Q4 per unit; Q5 (b), accept both flags as refinements
+(section 3.3). The questions as asked:
 
 - **Q1. #162 and typed blocks.** (a) #162 lands first with its
   `Block.volatile` ranges; PR 3 replaces them with `VolatileAt` and fixes
@@ -577,7 +605,7 @@ and the new volatile initialisation writes; #217 touches neither).
   still has several rounds to go).
 - **Q2. Strings PR-A and mergeability.** Ask the PR-A agent to add
   `BlockKind.object (mergeable : Bool)` (or a `mergeable` field) rather
-  than encode literals through `object false`; PR 3 then gives literal
+  than encode literals through `object`; PR 3 then gives literal
   blocks the type `const char[N]` and drops the writable flag. If PR-A
   lands after PR 3, it adds the field to the new `BlockKind` directly.
   Recommendation: tell PR-A now.
