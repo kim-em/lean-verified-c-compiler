@@ -417,8 +417,8 @@ named under the convention (it forbids using 6.7.3p6 to eliminate a
 path that makes such an access), in these cases; decision 52's
 subobject provenance makes those with a member designation exact, and
 a copy or store of a whole object (a structure over its flexible
-member, a union whose bits take writable witnesses from different
-alternatives) waits for a further rule (section 8):
+member, a union whose writable witnesses come from any alternative
+other than the one last stored) waits for a further rule (section 8):
 - a volatile designation actually lost (a pointer to `u.v` for `union
   { int i; volatile int v; } u` saved and used through `int *`);
 - a `const` leaf with an overlapping writable one, known designation or
@@ -612,7 +612,7 @@ alternatives) waits for a further rule (section 8):
 | compound literal at file scope (a synthetic static object of the frontend) | its type | `mergeable` if its type is `const` or an array of `const` elements (6.5.2.5p7), once the frontend marks such objects and strings PR-A has introduced `mergeable`; else `object true` |
 | VLA (#157) | its type instantiated with the bounds' values at the declaration (6.7.6.2p5); the block's extent stays `vlaBytes`, at least one byte: GNU's zero-size `int a[n][0]` keeps its reserved byte, with a leaf of its own carrying the element type's `const` (as `vlaKind` reads it) and never `volatile`, as on main | `object true` |
 | `alloca`, argument strings and the `argv` array (`Mem.allocArg`) | `untyped` | `object true` |
-| an environment announcement (`EnvOps.alloc`), which can denote a fresh allocation or an existing foreign static | `unknown`, like the environment's static storage, unless its contract classifies it as storage with no declared type | `object true` |
+| an environment announcement (`EnvOps.alloc`), which can denote a fresh allocation or an existing foreign static | `unknown`, like the environment's static storage (`EnvOps` sees no contract classification; that mechanism is the 6.5p7 PR's) | `object true` |
 | a variadic call's register save and overflow areas (`CallStep.internalVa`, until the abi-match task removes them) | `untyped` | `object true` |
 | environment's private static storage (`EnvStatic`) | `unknown` | as today: `object true`, or `object false` for read-only storage |
 | TLS instances (#156) | their template's type | `object true` |
@@ -634,7 +634,8 @@ spike keeps its own, and its proofs are untouched. A new module
 /-- The identity of an indeterminate byte: the event that made it and the
 byte's index. A copy of the byte's representation (`memcpy`, a
 compare-exchange's write-back) keeps it, so the copy holds the same
-unknown bits; a store of an indeterminate value gets a fresh one. -/
+unknown bits; a store of an indeterminate value gets a fresh one,
+except for bits whose value #267's oracle keeps (rule 4). -/
 /-- Where an identity comes from, by what today's semantics does with
 those bits: `indet`, bits today keeps indeterminate (allocation, and a
 value store or copy of an indeterminate value, `Mem.Decode.indet` and
@@ -679,7 +680,8 @@ bits of several, and no correlation is lost. `Mem` gets one counter,
 `undefNext : Nat` (no default). The rules:
 1. *Fresh identities.* `Mem.alloc` gives byte `j` of the new block
    `AByte.undef ⟨.indet m.undefNext, j⟩` and advances it. So does every
-   rule that writes indeterminate bytes: a store of an indeterminate or
+   rule that writes indeterminate bytes (apart from rule 4's
+   oracle-stable bits): a store of an indeterminate or
    partly determinate value (`encode` of `undef`, `mixed`, `agg`; an
    aggregate's padding keeps `PadStore`'s integer bytes), `Step.initIndet`,
    the zeroing-free paths of scope entry, and the bit-field rules'
@@ -752,8 +754,14 @@ it.
   a scalar whose bits are all known or `.fill` is completed with the
   run's fills and then compared as main compares it (through
   `casChunk`, so a `_Bool` `expected` holding `0x02` is compared as a
-  raw byte and fails, `cas_bool_bytes`), and one with
-  an `.indet` bit is indeterminate and rejected, as today.
+  raw byte and fails, `cas_bool_bytes`). On both operands the
+  baseline's typed-read rule (#267) reads the `.indet` bits it makes
+  readable first, as for loads and bit-fields; one with an `.indet`
+  bit left is indeterminate and rejected, as today. An aggregate
+  compare-exchange whose failure write-back the writability check
+  refuses has its own failure rule, the counterpart of scalar
+  `AtomicUBSome.casFailBack`, under the same coverage gate, so a
+  valuation that fails reaches it even when another succeeds.
 - **Per-bit determinacy.** A bit-field store into an indeterminate byte
   makes the field's bits determinate and fills the others (section
   5.1); a bit-field read is determinate when its covering bytes have no
@@ -771,7 +779,9 @@ it.
   related by `≈` (today's concrete bits agree with PR 4's known bits,
   PR 4's unknown bits are consistent with them, and reads are
   classified alike: a byte today reads as determinate is matched only
-  by a PR 4 byte with no `.indet` bit, giving the same byte), if some PR
+  by a PR 4 byte whose read, after the baseline's read rules and under
+  the shared valuation, gives the same byte, oracle-readable `.indet`
+  bits included), if some PR
   4 execution goes `wrong` or gets stuck, some execution of today's
   semantics from the related state does. There is no trace matching.
   The environment's contracts are related by one fixed construction,
@@ -1012,7 +1022,8 @@ the split). After PR 4, with typed blocks and `ReprSame`:
   every-leaf cases with a member designation. A copy or store of a
   whole object stays defined, more defined than C17 (6.7.3p6,
   7.24.2.1), named under the convention: a union's (after a volatile
-  member's store, or with `const` members spread over alternatives)
+  member's store, or with writable witnesses from an alternative other
+  than the one last stored)
   until the semantics records which member it last stored, and a
   structure's over a `const` flexible array element within its size,
   a separate follow-up (both Open after decision 52).
@@ -1131,7 +1142,8 @@ each:
   #267's representation read;
 - the regressions found in review (the dead-fragment orders, a byte
   that is `.int` today against `.indet`, scalar CAS with `.fill` and
-  with `.indet` bits, `ReprSame` and the write-back's copy relation
+  with `.indet` bits, oracle-readable against genuinely indeterminate
+  bytes, `ReprSame` and the write-back's copy relation
   tested directly, #267's foreign-first read);
 - when a dead, never-placed block's address used by `ReprSame` becomes
   fixed, consistent with `Mem.Consistent`;
@@ -1144,6 +1156,8 @@ each:
   make a defined execution undefined (the PR 4 checklist).
 
 **Deferred to PR 5**:
+- the mixed-outcome compare-exchange regression (one valuation
+  succeeds, another needs a refused write-back);
 - the coverage check's witness conditions (live, in-bounds, aligned)
   and its precedence over `Step.atomicUBSome`, and the member-access
   candidates in untyped storage and enclosing structures;
@@ -1196,7 +1210,8 @@ CAS-over-padding corollary PR 5 changes, and target refinement for the
 partial-word helpers (referred and declined here); how accesses to
 overlapping union alternatives conflict (`MemLoc`).
 
-**Deferred to the PR that enforces 6.5p7**: the copy's source
+**Deferred to the PR that enforces 6.5p7**: classifying environment
+allocations (`EnvOps.alloc`) as untyped storage; the copy's source
 designation for the tags, the character-wise copy, the access-object
 selection where designation is known.
 
