@@ -161,11 +161,8 @@ structure Component where
   pieces : List Piece
   defs : List SymDef
   /-- For one of our units: the objects it defines or declares that its
-  code may modify (C17 6.7.3p6: not `const`), by label, with their sizes.
-  None may overlap the `.rodata` hull (`LinkError.readOnlyObject`), and on
-  a successful link a `PT_GNU_RELRO` range one meets is dropped (`Linked.relroKept`, where
-  an entry of size 0 has no byte and meets no range: the slice admits no
-  array of unknown size that the code uses, C17 6.7.6.2p4). -/
+  code may modify (C17 6.7.3p6: not `const`), by label, with their sizes;
+  see `LinkError.readOnlyObject` and `Linked.relroKept`. -/
   writable : List (Label × Nat) := []
   /-- For one of our units, its table of volatile accesses: for each
   instruction of its code that makes a volatile access, a label of the
@@ -174,20 +171,10 @@ structure Component where
   the layout like every other, so the table follows the code through
   relocation. Ignored for a foreign component. -/
   vols : List (Label × VolAcc) := []
-  /-- The component's candidate `PT_GNU_RELRO` ranges `[lo, hi)` (its
-  ends rounded to pages as glibc rounds them; docs/design/CODE-MODELS.md, D5): for the
-  foreign component, what the link layout puts there, typically the
-  GOT, `.dynamic` and any foreign `.data.rel.ro`; none for one of our
-  units. The link keeps the nonempty ones (`lo < hi`) that
-  meet no other component's piece and no object our units may modify
-  (`Linked.relroKept`), and they join the image's read-only data
-  (`Linked.toImage`). The link does not check their bounds (a PIE's
-  rebase moves them with the pieces, `Linked.rebase`): `X64.Loaded`
-  asks every read-only range to end at most at `2 ^ 47` and to miss the
-  guard and the stack, `[guardLo, top)` (at the chosen load bias), so a
-  direct caller of `Link.link` supplies such ranges; the
-  image check keeps them in the loadable segments' pages
-  (`ImageCheck.relroMapProblems`). -/
+  /-- The component's candidate `PT_GNU_RELRO` ranges `[lo, hi)`
+  (docs/design/CODE-MODELS.md, D5); none for one of our units. See
+  `Linked.relroKept` for the ones the link keeps, and `X64.Loaded.readOnly`
+  for their bounds, which the link does not check. -/
   relro : List (Nat × Nat)
 
 namespace Component
@@ -305,8 +292,7 @@ structure Linked where
   /-- The table of our units' volatile accesses (`Component.ownVols`, in
   link order): the open process's `Open.Image.vol`. -/
   vols : List (Label × VolAcc) := []
-  /-- The candidate ranges (`Component.relro`) the link keeps
-  (`Linked.relroKept`, in link order). -/
+  /-- The candidate ranges the link keeps; see `Linked.relroKept`. -/
   relro : List (Nat × Nat)
 
 /-! ## Symbol resolution -/
@@ -630,8 +616,7 @@ foreign functions our units call as the boundary's externals, our
 exported functions, the environment's return label, the `.text` range as
 the code, the `.rodata` range as read-only data (the hull of the
 `.rodata` pieces, gaps included: docs/C-SEMANTICS.md, *Restrictions*,
-12), with the kept `PT_GNU_RELRO` ranges (`relro`), and the loader's
-stack. -/
+12), with `relro`, and the loader's stack. -/
 def toImage (st : Stack) : Image where
   exe := L.exe
   extArity g := L.externs.lookup g
@@ -736,30 +721,18 @@ theorem Linked.writableExtents_eq (L : Linked) (cs : List Component) :
     · simp [Linked.labelFrom]
     · simp only [← Linked.pieceIndex_eq, Linked.labelIndex_get, Std.TreeMap.getElem?_emptyc, Option.none_or]
 
-/-- Each component's nonempty ranges (`Component.relro`) that meet no
-piece of another component (a piece of no bytes, a label only, meets
-none): the ranges `Linked.relroKept` then checks against the objects our
-units may modify. -/
+/-- The first filter of `Linked.relroKept`: the candidates that meet no
+other component's piece. -/
 def Linked.relroCandidates (cs : List Component) : List (Nat × Nat) :=
   cs.zipIdx.flatMap fun (c, i) => c.relro.filter fun (lo, hi) =>
     lo < hi &&
       !(cs.zipIdx.any fun (c', j) => j != i && c'.pieces.any fun p => p.base < p.hi && lo < p.hi && p.base < hi)
 
-/-- **The candidate ranges the link keeps** (`PT_GNU_RELRO`; docs/design/CODE-MODELS.md, D5): each
-component's nonempty ranges (`Component.relro`) that meet no piece of
-another component and no object one of our units may modify
-(`Component.writable`, at its address in `L`). A foreign component
-could otherwise make our units' data read-only, and a store the source
-permits would then be refused. A dropped candidate contributes no
-entry; the
-linked-image check refuses every image whose `PT_GNU_RELRO` would be
-dropped (`ImageCheck.modelWith`, `relroDropped`, which compares the
-kept ranges with the file's; `ImageCheck.dynamicProblems` refuses most
-such images already: a range meeting our pieces or an object's
-extent), so for a
-checked image nothing is dropped. A piece of no bytes (a label only)
-meets no range, nor does an object of size 0. The objects' extents are computed only when a candidate
-range remains (`Linked.relroCandidates`), and once (`relroKept_eq`). -/
+/-- **The candidate ranges the link keeps** (docs/design/CODE-MODELS.md,
+D5), so that a foreign range never makes our units' storage read-only.
+The image check refuses an image whose model dropped one
+(`ImageCheck.modelWith`). The extents are computed only when a candidate
+remains; `relroKept_eq` states the filter. -/
 def Linked.relroKept (cs : List Component) (L : Linked) : List (Nat × Nat) :=
   match Linked.relroCandidates cs with
   | [] => []
@@ -784,14 +757,9 @@ stuck). The names are all those mentioned (`Component.mentions`), not
 only the undefined ones (`Component.refs`): a unit's call of a weak
 function it defines itself binds to the foreign winner when that
 definition loses (PR 18's third review). No object our units may modify
-overlaps the `.rodata` hull (`LinkError.readOnlyObject`). The ranges the
-components mark read-only (`Component.relro`) are kept only where they
-meet no other component's piece and no object our units may modify
-(`Linked.relroKept`, for a link that succeeds): a kept range holds no
-byte of another component's piece, so a foreign component's range
-makes none of our pieces read-only, and none of a nonempty extent of an
-object our units may modify. Our units' components carry no ranges. Fails with every error found, including those of
-`Linked.wfErrors`. -/
+overlaps the `.rodata` hull (`LinkError.readOnlyObject`). A link that
+succeeds keeps `Linked.relroKept` of the candidate ranges. Fails with
+every error found, including those of `Linked.wfErrors`. -/
 def link (cs : List Component) (envRet : Label) : Except (List LinkError) Linked :=
   let names := (cs.flatMap (·.defs)).map (·.name) |>.eraseDups
   let multi := names.filterMap fun l =>
@@ -825,8 +793,7 @@ def link (cs : List Component) (envRet : Label) : Except (List LinkError) Linked
         else some (LinkError.readOnlyObject l)
       | none => none
   let errs := multi ++ undef ++ notLabel ++ noArity ++ L.wfErrors ++ env ++ roObj
-  -- The candidate ranges are filtered only for a link that
-  -- succeeds (`Linked.relroKept`, which no check above reads).
+  -- No check above reads `relro`.
   if errs.isEmpty then .ok { L with relro := Linked.relroKept cs L } else .error errs
 
 /-! ## The loader assumption for a linked program -/
