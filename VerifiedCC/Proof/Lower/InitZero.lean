@@ -32,7 +32,7 @@ loop of stores, `ZeroL`) runs to C's memory (`ZeroRunS`).
   loop (`LowIs.zrun`): C's step of each (`zero_cstep`), which together
   zero the run's bytes (`zrun_cstar`), then the loop (`zeroRunH`);
 * `zeroH_of_obj`: `ZeroH` from the fact that the block of the object is
-  an object (not a function's block); `zeroH`: from `Inv.objs`;
+  an object (not a function's block); `zeroH`: from `InvAt.objs`;
   `stmtFacts_stmt_of_call`: `StmtFacts.stmt` from the calls' step lemmas.
 
 Owner: lane A (`Lower.correct`).
@@ -672,7 +672,7 @@ theorem zeroAggH (hS : Setting ps us) : ZeroAggH ps us E := by
   exact ⟨_, hF S K hc⟩
 
 /-- **The start of a zero initialisation** (`ZeroH`): the object's block
-is a block of a scope, so an object (`Inv.objs`). -/
+is a block of a scope, so an object (`InvAt.objs`). -/
 theorem zeroH (hS : Setting ps us) : ZeroH ps us E :=
   ⟨zeroH_of_obj hS fun hinv b hb blk h => hinv.objs b (List.mem_append_left _ hb) blk h, zeroAggH hS, zeroRunH hS⟩
 

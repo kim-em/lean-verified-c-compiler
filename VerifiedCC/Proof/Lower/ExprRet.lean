@@ -9,7 +9,7 @@ import VerifiedCC.Proof.Lower.ExprDone
 
 The step of the target from `return e` once the expression's lowered
 code has run (`FullR.ret` with no code left for the operand match), for
-`StepParts.done`. C catches up on what has no lowered code
+`StepPartsAt.done`. C catches up on what has no lowered code
 (`MRAt.catchUp`) and returns the value (`C.Step.retV`), or goes wrong. The
 lowered `ret` returns the same value (`Lc.Step.retSome`, `retNone`), and
 the returns match (`MS.ret`). The returned value has the function's

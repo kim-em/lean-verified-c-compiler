@@ -7,7 +7,7 @@ import VerifiedCC.Proof.Lower.ExprDoneCond
 /-!
 # Full-expression steps: an initialiser
 
-Toward `StepParts.done`, for an initialiser (`FullR.init`) whose value's
+Toward `StepPartsAt.done`, for an initialiser (`FullR.init`) whose value's
 code has run: C catches up on the value and initialises the subobject
 (`C.Step.initV`), or the initialisation is undefined (`initUB`). The
 target has not stepped yet: the state is handed off to the statements

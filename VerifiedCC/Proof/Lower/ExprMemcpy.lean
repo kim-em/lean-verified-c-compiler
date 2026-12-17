@@ -7,7 +7,7 @@ import VerifiedCC.Proof.Lower.ExprOverflow
 /-!
 # The own code of `__builtin_memcpy`
 
-`StepParts.copy`, at either flag, as `copy_headsAt`. The operands'
+`StepPartsAt.copy`, at either flag, as `copy_headsAt`. The operands'
 code has run (`CopyHeadAt.start`): C catches up on the operands
 (`MArgsAt.catchUp`). If the first two are not pointers, `Red.memcpy` has
 no rule and C goes wrong. Otherwise the lowered `copy` of the constant
