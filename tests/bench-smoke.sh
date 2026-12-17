@@ -489,6 +489,8 @@ if [ -x "$cc" ]; then
   # preprocessor's include-depth limit: failures too.
   printf '#include "#h.h"\nint main(void) { return 0; }\n' > "$rc_/tests/hashh.c"
   printf '#include "deep.c"\n' > "$rc_/tests/deep.c"
+  # A header behind a symbolic link loop: a failure.
+  ln -sfn loop.h "$rc_/tests/loop.h"; printf '#include "loop.h"\nint main(void) { return 0; }\n' > "$rc_/tests/loopy.c"
   # An assembler selected through a relative COMPILER_PATH is the one used.
   mkdir -p "$rc_/tools"; rm -f "$rc_/as.used"
   printf '#!/usr/bin/env bash\ntouch %q\nexec %q "$@"\n' "$rc_/as.used" "$(command -v as)" > "$rc_/tools/as"; chmod +x "$rc_/tools/as"
@@ -517,10 +519,10 @@ if [ -x "$cc" ]; then
     && grep -q $'^tests/hdr2.c\tok\t[1-9]' "$rc_/t.tsv" && grep -q $'^tests/ovf.c\trejected' "$rc_/t.tsv" \
     && grep -q $'^tests/big.c\tfailed' "$rc_/t.tsv" && grep -q $'^tests/memoff.c\tfailed' "$rc_/t.tsv" \
     && grep -q $'^tests/errd.c\trejected' "$rc_/t.tsv" && { [ "$permok" = skip ] || grep -q $'^tests/perm.c\tfailed' "$rc_/t.tsv"; } \
-    && grep -q $'^tests/hashh.c\tfailed' "$rc_/t.tsv" && grep -q $'^tests/deep.c\tfailed' "$rc_/t.tsv" \
+    && grep -q $'^tests/hashh.c\tfailed' "$rc_/t.tsv" && grep -q $'^tests/deep.c\tfailed' "$rc_/t.tsv" && grep -q $'^tests/loopy.c\tfailed' "$rc_/t.tsv" \
     && grep -q 'big.c:.*\[bounds\.size\]$' "$rc_/err" && grep -q 'memoff.c:.*\[slice\.member\]$' "$rc_/err" \
     && [ -e "$rc_/as.used" ] \
-    && pass "codegen-baseline with lean-cc: a compiled row, a rejected row ([bounds.params]), a failed row (missing include; an unreadable one, unless this process reads mode 000), an #error naming a missing file rejected, a missing #-named header and the include-depth limit failed, a relative CPATH (one through a link and ..), an overflowing bound rejected, an object past the size bound failed, an assembler from a relative COMPILER_PATH, LDEMULATION set, exit 1" \
+    && pass "codegen-baseline with lean-cc: a compiled row, a rejected row ([bounds.params]), a failed row (missing include; an unreadable one, unless this process reads mode 000), an #error naming a missing file rejected, a missing #-named header, a symbolic link loop and the include-depth limit failed, a relative CPATH (one through a link and ..), an overflowing bound rejected, an object past the size bound failed, an assembler from a relative COMPILER_PATH, LDEMULATION set, exit 1" \
     || fail "codegen-baseline with lean-cc (rc=$rc): $(tail -n 3 "$rc_/err")"
 else
   echo "SKIP bench: per-pass compile time and codegen-baseline with lean-cc (lean-cc not built)"
@@ -871,7 +873,9 @@ cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", 
     && { for _ in $(seq 100); do running "$(cat "$cb/sess.pid")" || break; sleep 0.05; done; ! running "$(cat "$cb/sess.pid")"; } \
     && pass "codegen-baseline: a timed-out compiler's process in a session of its own is killed too" \
     || fail "codegen-baseline left a process of another session running (rc=$rc)"
-  [ -s "$cb/sess.pid" ] && kill -9 "$(cat "$cb/sess.pid")" 2> /dev/null
+  # Only a fixture process still running, and still the sleep it started.
+  if [ -s "$cb/sess.pid" ] && running "$(cat "$cb/sess.pid")" && tr '\0' ' ' < "/proc/$(cat "$cb/sess.pid")/cmdline" 2> /dev/null | has -x 'sleep 60 '; then
+    kill -9 "$(cat "$cb/sess.pid")" 2> /dev/null; fi
   # The wall column: a compiler that takes 0.3 s with a 5 ns compileUnit
   # pass; each row's wall time reflects the delay, the total sums them.
   stub slow "sleep 0.3; cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", \"ns\": 5}]}' > \"\$r\""
@@ -931,11 +935,15 @@ sys.exit(subprocess.call(sys.argv[1:]))' env CDPATH=. bash scripts/codegen-basel
   # Interrupted like Ctrl-C (SIGINT to the run's process group) while a
   # compilation runs: the compiler, in a group of its own, is killed too.
   stub sleeper "echo \$\$ > '$cb/sleeper.pid'; exec sleep 60"
+  # And a process the compiler started in a session of its own (as the
+  # frontend runs the host preprocessor), tracked instead.
+  stub sesscancel "setsid bash -c 'echo \$\$ > \"\$0\"; exec sleep 60' '$cb/sesscancel.pid' & exec sleep 60"
   # One file, so that the one compiler tracked is the only one started.
   mkdir -p "$cb/one/tests"; echo 'int main(void) { return 0; }' > "$cb/one/tests/a.c"
-  for mode in group script; do
-    rm -f "$cb/sleeper.pid"
-    rc=0; python3 -I - "$root" "$cb/cc-sleeper" "$rel/codegen/one" "$cb/sleeper.pid" "$cb/int.tsv" "$mode" <<'PY' || rc=$?
+  for run in "sleeper group" "sleeper script" "sesscancel group" "sesscancel script"; do
+    set -- $run; st=$1 mode=$2
+    rm -f "$cb/$st.pid"
+    rc=0; python3 -I - "$root" "$cb/cc-$st" "$rel/codegen/one" "$cb/$st.pid" "$cb/int.tsv" "$mode" <<'PY' || rc=$?
 import os, signal, subprocess, sys, time
 root, cc, corpus, pidf, out, mode = sys.argv[1:]
 # SIGINT reset to its default for bash: a suite started in the background
@@ -983,8 +991,8 @@ finally:
     if running(pid):
         os.kill(pid, signal.SIGKILL)
 PY
-    [ $rc -eq 0 ] && pass "codegen-baseline: an interrupted run ($mode) leaves no compiler running" \
-      || fail "codegen-baseline left a compiler running after an interrupt ($mode, rc=$rc)"
+    [ $rc -eq 0 ] && pass "codegen-baseline: an interrupted run ($mode) leaves no compiler running ($st)" \
+      || fail "codegen-baseline left a compiler running after an interrupt ($mode, $st, rc=$rc)"
   done
   # Interrupted while a program is being generated, by SIGTERM to the
   # run's group or to the script alone: the run stops at once, the

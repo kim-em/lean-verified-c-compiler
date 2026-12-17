@@ -1518,6 +1518,20 @@ for j in brk cnt cnts; do
   else grep -q "^$out/$j.c:1:.*\[stmt\.\(break\|continue\)-outside\]" "$out/s1.err" && grep -q "rejected by lean-c-frontend" "$out/s1.err" \
     && pass "intake: $j.c (a jump outside its statement) rejected by the frontend, as by gcc" || fail "intake: $j.c: $(head -3 "$out/s1.err")"; fi
 done
+# _Pragma of a u8, u or U string literal: GCC before 12 leaves
+# `#pragma 8"pack(1)` (C17 6.10.9p1 drops the prefix), which the frontend
+# would ignore, so it is refused; the unprefixed form reaches the frontend.
+printf '_Pragma(u8"pack(1)")\nstruct s { char c; int i; };\nint main(void) { return sizeof(struct s); }\n' > "$out/pragu8.c"
+printf '_Pragma(u8"GCC diagnostic push")\nint main(void) { return 0; }\n' > "$out/pragu8b.c"
+{ gcc -E "$out/pragu8b.c" 2>/dev/null | grep -x '#pragma GCC diagnostic push' > /dev/null; } && gccprag=ok || gccprag=old
+if [ "$gccprag" = old ]; then
+  if "$cc" -c "$out/pragu8.c" -o "$out/pragu8.o" 2>"$out/s1.err"; then fail "intake: _Pragma(u8\"pack(1)\") must be refused"
+  else grep -q "a _Pragma of a u, U or u8 string literal that it did not destringize" "$out/s1.err" && [ ! -e "$out/pragu8.o" ] \
+    && pass "intake: _Pragma(u8\"...\") the host preprocessor mangles is refused" || fail "intake: pragu8.c: $(head -2 "$out/s1.err")"; fi
+else
+  "$cc" -c "$out/pragu8.c" -o "$out/pragu8.o" 2>"$out/s1.err" && fail "intake: _Pragma(u8\"pack(1)\") must be refused (as pack)" \
+    || { grep -q "unsupported.pragma-pack" "$out/s1.err" && pass "intake: _Pragma(u8\"pack(1)\") reaches the frontend as #pragma pack" || fail "intake: pragu8.c: $(head -2 "$out/s1.err")"; }
+fi
 # A for clause 1 declares only auto or register objects (C17 6.8.5p3):
 # a function declarator there is rejected (by the frontend's own
 # [stmt.for-decl] since its pin 82abe900; lean-cc's check of the syntax
@@ -1710,10 +1724,16 @@ if [ "${c23v:-0}" -lt 202311 ]; then
   if (cd "$out/c23st" && "$cc" -std=c2x -c -save-temps iftrue.c 2>/dev/null) || (cd "$out/c23st" && "$cc" -std=c2x -c first.s iftrue.c 2>/dev/null); then fail "intake: -std=c2x -c with -save-temps or an assembly input must be refused"
   elif [ -n "$(ls "$out/c23st" | grep -v -e '^iftrue\.c$' -e '^first\.s$')" ]; then fail "intake: a refused -std=c2x build wrote $(ls "$out/c23st" | tr '\n' ' ')"
   else pass "intake: -std=c2x is refused before any step writes a file (-save-temps, an assembly input)"; fi
+  # Nor the time report, even where it names an input.
+  cp "$out/iftrue.c" "$out/c23st/tr.c"; cp "$out/iftrue.c" "$out/c23st/tr.keep"
+  (cd "$out/c23st" && "$cc" -std=c2x -c --time-report=tr.c tr.c 2>/dev/null) && fail "intake: -std=c2x --time-report=tr.c tr.c must be refused" \
+    || { cmp -s "$out/c23st/tr.c" "$out/c23st/tr.keep" && pass "intake: a refused -std=c2x build writes no time report over its input" || fail "intake: a refused -std=c2x build changed its input"; }
 else
   for s in c23 gnu23; do
-    "$cc" -std=$s "$out/iftrue.c" -o "$out/iftrue" 2>"$out/s1.err"; "$out/iftrue"; rc=$?
-    [ "$rc" -eq 17 ] && pass "intake: -std=$s #if true takes its first arm" || fail "intake: -std=$s #if true: exit $rc, $(head -2 "$out/s1.err")"
+    rm -f "$out/iftrue-$s"
+    if "$cc" -std=$s "$out/iftrue.c" -o "$out/iftrue-$s" 2>"$out/s1.err"; then "$out/iftrue-$s"; rc=$?
+      [ "$rc" -eq 17 ] && pass "intake: -std=$s #if true takes its first arm" || fail "intake: -std=$s #if true: exit $rc"
+    else fail "intake: -std=$s on a C23 host: $(head -2 "$out/s1.err")"; fi
   done
 fi
 if [ "${c23v:-0}" -lt 202311 ]; then pass "intake: booltypeof.c (-std=c23): skipped, C23 is refused on this host"

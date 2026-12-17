@@ -496,6 +496,18 @@ def depEnvSet (getEnv : String → IO (Option String) := fun v => IO.getEnv v) :
     if (← getEnv v).isSome then return some v
   return none
 
+/-- Is the preprocessed line `l` a `#pragma` whose text does not start
+with a name (an identifier: `pack`, `GCC`, `STDC`) or is empty, as GCC 11
+leaves `_Pragma(u8"pack(1)")` (`#pragma 8"pack(1)`)? -/
+def badPragma? (l : String) : Bool :=
+  let t := l.trimAsciiStart.toString
+  if !t.startsWith "#pragma" then false else
+  let r := (t.drop 7).toString
+  if !(r.isEmpty || r.front == ' ' || r.front == '\t') then false else
+  match r.trimAsciiStart.toString.toList with
+  | c :: _ => !(c.isAlpha || c == '_')
+  | [] => false
+
 /-- Under a C23 dialect, why the host preprocessor that preprocesses C
 input (`cpp := .external`) cannot be used: its `__STDC_VERSION__` for that
 `-std=` is below C23's `202311L` (GCC 11's `-std=c2x` gives `202000L`, and
@@ -549,6 +561,12 @@ def frontendSlice (fo : CFrontend.Options) (path : String)
   -- remainders (`FoldedRem.foldedRemsIn`).
   let (pdiags, text?) ← preprocessFile checked fo' path
   if let some text := text? then
+    -- GCC before 12 destringizes `_Pragma(u8"pack(1)")` (also `u"…"`,
+    -- `U"…"`) into `#pragma 8"pack(1)` instead of dropping the prefix (C17
+    -- 6.10.9p1), and the frontend then ignores a pragma it would have
+    -- acted on or refused: a pragma not starting with a name is refused.
+    if let some l := (text.splitOn "\n").find? (badPragma? ·) then
+      return .error s!"lean-cc: {path}: the host preprocessor gave the pragma '{l.trimAscii}', which does not start with a name: a _Pragma of a u, U or u8 string literal that it did not destringize as C17 6.10.9p1 requires; not supported"
     -- A GNU `case` range the frontend found empty before converting its
     -- endpoints is dropped from the elaborated program (`Driver.CaseRange`,
     -- kim-em/lean-c-frontend#92): every one is refused, before elaboration,

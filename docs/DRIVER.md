@@ -649,7 +649,8 @@ defaults.
 forms. With C input checked or compiled, C99 and its GNU forms are
 refused (lean-c-frontend takes them, lean-cc keeps to C11, C17 and C23),
 and the frontend decides which others it accepts; preprocessing alone
-(`-E`, `-M`) and assembly are the host's, under any of them. C input is
+(`-E`, `-M`) and assembly are the host's, under the spellings the host
+gcc takes (GCC 11 takes `-std=c2x`, not `-std=c23`, there). C input is
 preprocessed by the host gcc (lean-c-frontend's `--cpp=external`), so a
 C23 dialect with C input is refused unless the host preprocessor's
 `__STDC_VERSION__` under it is C23's `202311L` (GCC 11's `-std=c2x`

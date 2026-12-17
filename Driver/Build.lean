@@ -1628,6 +1628,10 @@ def build (ref : IO.Ref Timing) (o : Options) (compile : Codegen → Input → I
     match planBuild o cpp tmp pre with
     | .error e => die e
     | .ok p =>
+      -- A refusal of the preflight comes before the alias checks, so the
+      -- reads are not known then and no time report is written (Codex
+      -- round 3 on PR #213: `--time-report=x.c x.c` under a refused C23).
+      ref.modify fun t => { t with readsKnown := false }
       preflight
       -- The final output is written too, by the rename (PR 21's fifth
       -- review), and the time report and the driver's `deferred` writes

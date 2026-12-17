@@ -300,12 +300,13 @@ def children():
     for e in os.listdir("/proc"):
         if e.isdigit():
             try:
-                with open(f"/proc/{e}/stat") as f:
+                with open(f"/proc/{e}/stat", "rb") as f:
                     st = f.read()
             except OSError:
                 continue
-            # The parent is the second field after the parenthesised name.
-            if int(st[st.rindex(")") + 2:].split()[1]) == me:
+            # The parent is the second field after the parenthesised name,
+            # read as bytes (a name need not be UTF-8).
+            if int(st[st.rindex(b")") + 2:].split()[1]) == me:
                 out.append(int(e))
     return out
 # Every child left (an orphan reparented here, maybe the leader of a group
@@ -329,6 +330,13 @@ def reap_left():
             except ChildProcessError:
                 pass
 def die(n):
+    # The compiler, killed, has exited before its orphans are looked for
+    # (they are reparented here only once it has).
+    if procs:
+        try:
+            os.waitid(os.P_PID, procs[0].pid, os.WEXITED | os.WNOWAIT)
+        except ChildProcessError:
+            pass
     reap_left()
     signal.signal(n, signal.SIG_DFL)
     os.kill(os.getpid(), n)
@@ -476,14 +484,15 @@ rows="$work/rows"
 # (`[cpp.error]`): `NAME: No such file or directory`, `NAME: Permission
 # denied` (a header the corpus's include search does not find or cannot
 # read, also one whose name starts with `#`; `lean-cfront: error: cc1:
-# SRC: Permission denied` for the source itself) and `#include nested
+# SRC: Permission denied` for the source itself), `NAME: Too many levels
+# of symbolic links` (a loop) and `#include nested
 # depth N exceeds maximum of N`; not a `#error` directive's text, which
 # starts with `#error ` and is the source's rejection; a `lean-cc:` line ending in one of the driver's bug
 # reports (Driver/: `(a bug in lean-cc: ...)`, `this is a bug in ...`)
 # or reporting a failed preprocessor probe or host gcc query, matched at
 # the line's end so that a source path cannot match. (A Lean panic and
 # Lean's uncaught exception: below.)
-bug=': error: .*\[(cpp\.(failed|probe|target|compiler|dialect|external-unavailable|file-not-found|diagnostic-limit|output-limit|expansion-limit|expansion-depth|include-depth|if-depth)|parse\.too-deeply-nested|init\.too-deep|unsupported\.(init-size|json-depth)|decl\.(array-too-large|type-too-large)|bounds\.size|internal\.[a-z0-9.-]+)\]$|^lean-cc: .*(\(a bug in lean-cc: [^)]*\)|; this is a bug in lean-c-frontend|; this is a bug in lean-cc.s intake)$|^lean-cc: .*: the frontend.s preprocessor probe failed: .*\[[a-z0-9.-]+\]$|^lean-cc: the host gcc failed to answer .* \(exit status -?[0-9]+\)$|: error: a member at an offset of 2\^62 bytes or more is outside the slice \[slice\.member\]$|(:[0-9]+:[0-9]+|^lean-cfront): error: ([^#]|#[^e]|#e[^r]|#er[^r]|#err[^o]|#erro[^r]|#error[^ ]).*: (No such file or directory|Permission denied) \[cpp\.error\]$|:[0-9]+:[0-9]+: error: #include nested depth [0-9]+ exceeds maximum of [0-9]+ .*\[cpp\.error\]$'
+bug=': error: .*\[(cpp\.(failed|probe|target|compiler|dialect|external-unavailable|file-not-found|diagnostic-limit|output-limit|expansion-limit|expansion-depth|include-depth|if-depth)|parse\.too-deeply-nested|init\.too-deep|unsupported\.(init-size|json-depth)|decl\.(array-too-large|type-too-large)|bounds\.size|internal\.[a-z0-9.-]+)\]$|^lean-cc: .*(\(a bug in lean-cc: [^)]*\)|; this is a bug in lean-c-frontend|; this is a bug in lean-cc.s intake)$|^lean-cc: .*: the frontend.s preprocessor probe failed: .*\[[a-z0-9.-]+\]$|^lean-cc: the host gcc failed to answer .* \(exit status -?[0-9]+\)$|: error: a member at an offset of 2\^62 bytes or more is outside the slice \[slice\.member\]$|(:[0-9]+:[0-9]+|^lean-cfront): error: ([^#]|#[^e]|#e[^r]|#er[^r]|#err[^o]|#erro[^r]|#error[^ ]).*: (No such file or directory|Permission denied) \[cpp\.error\]$|(:[0-9]+:[0-9]+|^lean-cfront): error: .*: Too many levels of symbolic links \[cpp\.error\]$|:[0-9]+:[0-9]+: error: #include nested depth [0-9]+ exceeds maximum of [0-9]+ .*\[cpp\.error\]$'
 # A rendered diagnostic (`file:line:col: severity: text [id]`, or a note,
 # `file:line:col: note: text`, which has no identifier), which a
 # `#line` directive can give a file name that begins `PANIC at ` or
