@@ -598,13 +598,17 @@ theorem linked_global {cs : List Link.Component} {envRet : Kraken.Label} {L : Li
 
 /-! ## Permissions -/
 
-/-- A defined global goes to `.rodata` exactly when it is read-only. -/
+/-- A defined global goes to `.rodata` exactly when it is read-only and
+its initialiser holds no address (`hasAddr`). -/
 theorem globalKind_rodata_iff (g : Lc.Global) (items : Array CFrontend.Ast.DataItem) :
-    globalKind g items = .rodata ↔ g.readOnly = true := by
+    globalKind g items = .rodata ↔ g.readOnly = true ∧ hasAddr items = false := by
   unfold globalKind
-  cases g.readOnly
-  · simp only [Bool.false_eq_true, ite_false, iff_false]; split <;> simp
+  cases g.readOnly <;> cases hasAddr items
+  · simp only [Bool.false_and, Bool.false_eq_true, ite_false, false_and, iff_false]; split <;> simp
+  · simp only [Bool.false_and, Bool.false_eq_true, ite_false, false_and, iff_false]; split <;> simp
   · simp
+  · simp only [Bool.not_true, Bool.and_false, Bool.false_eq_true, ite_false, and_false, iff_false]
+    split <;> simp
 
 /-- The pieces' order: each ends before the next starts, in section order. -/
 def PieceLe (p q : Link.Piece) : Prop := p.hi ≤ q.base ∧ p.kind.rank ≤ q.kind.rank

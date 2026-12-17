@@ -7,6 +7,7 @@ import VerifiedCC.Proof.Emit.Names
 import VerifiedCC.Backend.X64.Mx.Sem
 import VerifiedCC.Backend.X64.Emit
 import VerifiedCC.Proof.Emit.WfSim
+import VerifiedCC.Target.OpenIface
 
 /-!
 # The shape of `Emit.correct`
@@ -297,6 +298,10 @@ structure ECtx where
   opts : Nat → Opts
   FL : Bridge.FlatLayout
   pl : Placement
+  /-- The assignment emission used for each function (`emitUnit`'s
+  `alloc`); the obligations' proofs assume it `Assignment.Valid`
+  (`Placed.valid`). -/
+  al : Mx.Func → Assignment
 
 /-- The options of the `u`-th unit. -/
 def optsOf (os : List Opts) (u : Nat) : Opts := os[u]?.getD default
@@ -313,9 +318,9 @@ def fidx (E : ECtx) (a : Mx.Act) : Nat := ((E.P[a.unit]?).map fun un => un.funcs
 /-- The address of executable index `k`. -/
 def ECtx.addr (E : ECtx) (k : Nat) : Int64 := E.I.base.exe.addrOf k
 
-/-- Emission's context of the activation's function (milestone 3:
-`spillAll`). -/
-def fctx (a : Mx.Act) : FCtx := { fr := Frame.ofFunc a.fn (spillAll a.fn), a := spillAll a.fn }
+/-- Emission's context of the activation's function: its frame and
+assignment under the context's `al`. -/
+def fctx (E : ECtx) (a : Mx.Act) : FCtx := { fr := Frame.ofFunc a.fn (E.al a.fn), a := E.al a.fn }
 
 /-- The home of `v`, with registers `ρ`, memory `M` and stack pointer
 `sp`, holds `x` (`HomeVal` with the registers and `rsp` given apart). -/
@@ -328,8 +333,8 @@ theorem homeVal_iff (c : FCtx) (d : MachineData) (v : Mx.VReg) (x : BitVec 64) :
     HomeVal c d v x ↔ HomeIn c d.regs.get64 d.dmem (d.regs.get64 .rsp).toNat v x := Iff.rfl
 
 /-- Every virtual register of the activation's function holds its value. -/
-def ActHomes (a : Mx.Act) (ρ : Reg64 → BitVec 64) (M : DataMem) : Prop :=
-  ∀ v ∈ a.fn.vregs, HomeIn (fctx a) ρ M a.sp v (a.regs v)
+def ActHomes (E : ECtx) (a : Mx.Act) (ρ : Reg64 → BitVec 64) (M : DataMem) : Prop :=
+  ∀ v ∈ a.fn.vregs, HomeIn (fctx E a) ρ M a.sp v (a.regs v)
 
 /-- The activation's frame lies in the stack, which ends below `2 ^ 64`. -/
 def FrameIn (E : ECtx) (a : Mx.Act) : Prop :=
@@ -339,12 +344,21 @@ def FrameIn (E : ECtx) (a : Mx.Act) : Prop :=
 at a 16-byte aligned base, in the stack. -/
 def FrameOK (E : ECtx) (a : Mx.Act) : Prop :=
   (∃ un, E.P[a.unit]? = some un ∧ a.fn ∈ un.funcs) ∧
-    a.frame = frameOf a.fn (spillAll a.fn) ∧ a.base % 16 = 0 ∧ FrameIn E a
+    a.frame = frameOf a.fn (E.al a.fn) ∧ a.base % 16 = 0 ∧ FrameIn E a
+
+/-- The context's assignment is valid (`Assignment.Valid`) for every
+function of its units. -/
+def AlValid (E : ECtx) : Prop :=
+  ∀ (u : Nat) (un : Mx.Unit) (f : Mx.Func), E.P[u]? = some un → f ∈ un.funcs → (E.al f).Valid f
+
+theorem AlValid.of {E : ECtx} (hV : AlValid E) {a : Mx.Act} (h : FrameOK E a) : (E.al a.fn).Valid a.fn := by
+  obtain ⟨un, hu, hf⟩ := h.1
+  exact hV _ _ _ hu hf
 
 /-- The registers of the activation's caller, as the epilogue will
 restore them from the frame's save area: `ρ` elsewhere. -/
-def callerView (a : Mx.Act) (ρ : Reg64 → BitVec 64) (M : DataMem) : Reg64 → BitVec 64 := fun r =>
-  match (fctx a).fr.saves.lookup r with
+def callerView (E : ECtx) (a : Mx.Act) (ρ : Reg64 → BitVec 64) (M : DataMem) : Reg64 → BitVec 64 := fun r =>
+  match (fctx E a).fr.saves.lookup r with
   | some o => (load64 M (a.base - o)).getD 0
   | none => ρ r
 
@@ -391,7 +405,7 @@ inductive Rest (E : ECtx) (M : DataMem) :
   | internal {a ρc c ret is t stk ctl l k ra} :
       FrameOK E a → load64 M (a.base - 8) = some ra →
       CallSite c l k ret is t → ra = contAddr E c l k → a.base = Bridge.Flat.frameBase c.sp →
-      ActHomes c ρc M → Rest E M c (callerView c ρc M) stk ctl →
+      ActHomes E c ρc M → Rest E M c (callerView E c ρc M) stk ctl →
       Rest E M a ρc (.internal c ret is t :: stk) ctl
   | env {a ρc stk ctl sv ra w} :
       FrameOK E a → load64 M (a.base - 8) = some ra →
@@ -399,15 +413,15 @@ inductive Rest (E : ECtx) (M : DataMem) :
       SavedAgree sv ρc → sv.rsp.toNat = a.base → a.outSP = Open.bound E.I ctl → RetW a w →
       Open.ForeignRet E.I ra → a.base ≤ a.outSP →
       Pend E M stk ctl →
-      Rest E M a ρc stk (.env sv ra w :: ctl)
+      Rest E M a ρc stk (.env sv ra (w.map .int) :: ctl)
 /-- The pending external calls and what lies below them. -/
 inductive Pend (E : ECtx) (M : DataMem) : List Mx.Frame → List Open.Ctl → Prop
   | nil : Pend E M [] []
   | pending {c ret is t stk ctl l k g sv ra w} :
       FrameOK E c → CallSite c l k ret is t → ra = contAddr E c l k → sv.rsp.toNat + 8 = c.sp →
       (∀ p ∈ ret, w = some p.1.n) →
-      ActHomes c (savedView sv) M → Rest E M c (callerView c (savedView sv) M) stk ctl →
-      Pend E M (.pending c ret is t :: stk) (.ext g sv ra w :: ctl)
+      ActHomes E c (savedView sv) M → Rest E M c (callerView E c (savedView sv) M) stk ctl →
+      Pend E M (.pending c ret is t :: stk) (.ext g sv ra (w.map .int) :: ctl)
 end
 
 /-- The source's memory is mapped on the whole stack `[stackLo, top)`. -/
@@ -455,8 +469,8 @@ theorem MemAgree.mono {E : ECtx} {h h' : Open.Heap} {R R' : Nat → Bool} {M M' 
 def BodyAt (E : ECtx) (s : MachineState) (a : Mx.Act) (l : IR.Label) (k : Nat) (stk : List Mx.Frame)
     (ctl : List Open.Ctl) : Prop :=
   s.pc = E.addr (E.pl.body a.unit (fidx E a) l k) ∧ (s.data.regs.get64 .rsp).toNat = a.sp ∧
-    ActHomes a s.data.regs.get64 s.data.dmem ∧
-    Rest E s.data.dmem a (callerView a s.data.regs.get64 s.data.dmem) stk ctl
+    ActHomes E a s.data.regs.get64 s.data.dmem ∧
+    Rest E s.data.dmem a (callerView E a s.data.regs.get64 s.data.dmem) stk ctl
 
 /-- At the function's label, after a call in: the return address at
 `rsp`, the parameters in the argument registers (zero-extended, as the
@@ -469,7 +483,7 @@ def EntryAt (E : ECtx) (s : MachineState) (a : Mx.Act) (l : IR.Label) (k : Nat) 
     (∀ (j : Nat) (p : Bits × Mx.VReg) (r : Reg64), a.fn.params[j]? = some p → Backend.X64.argRegs[j]? = some r →
       a.regs p.2 = Val.zext p.1 (s.data.regs.get64 r)) ∧
     (∀ v ∈ a.fn.vregs, (∀ p : Bits × Mx.VReg, p ∈ a.fn.params → p.2 ≠ v) →
-      HomeIn (fctx a) s.data.regs.get64 s.data.dmem a.sp v (a.regs v)) ∧
+      HomeIn (fctx E a) s.data.regs.get64 s.data.dmem a.sp v (a.regs v)) ∧
     Rest E s.data.dmem a s.data.regs.get64 stk ctl
 
 /-- Just after the `call` of instruction `k - 1`, its callee returned:
@@ -481,8 +495,8 @@ def ContAt (E : ECtx) (s : MachineState) (a : Mx.Act) (l : IR.Label) (k : Nat) (
     (s.data.regs.get64 .rsp).toNat = a.sp ∧
     (∀ w r, ret = some (w, r) → a.regs r = Val.zext w (s.data.regs.get64 .rax)) ∧
     (∀ v ∈ a.fn.vregs, (∀ p : Bits × Mx.VReg, p ∈ ret → p.2 ≠ v) →
-      HomeIn (fctx a) s.data.regs.get64 s.data.dmem a.sp v (a.regs v)) ∧
-    Rest E s.data.dmem a (callerView a s.data.regs.get64 s.data.dmem) stk ctl
+      HomeIn (fctx E a) s.data.regs.get64 s.data.dmem a.sp v (a.regs v)) ∧
+    Rest E s.data.dmem a (callerView E a s.data.regs.get64 s.data.dmem) stk ctl
 
 /-- The machine's stack, as the loader left it: the guard unmapped, the
 stack mapped, the last byte unmapped (`X64.Loaded`'s `guard`, `stack`,
@@ -519,7 +533,7 @@ def PFault (E : ECtx) (s : MachineState) (ctl : List Open.Ctl) : Prop :=
   ∃ u un fi f, E.P[u]? = some un ∧ un.funcs[fi]? = some f ∧ s.pc = E.addr (E.pl.entry u fi) ∧
     (∀ sv ra w ctl', ctl = .env sv ra w :: ctl' → Open.ForeignRet E.I ra) ∧
     E.I.base.stackLo ≤ (s.data.regs.get64 .rsp).toNat ∧ (s.data.regs.get64 .rsp).toNat + 8 ≤ E.I.base.top ∧
-    (s.data.regs.get64 .rsp).toNat + 8 < E.I.base.stackLo + (Frame.ofFunc f (spillAll f)).size
+    (s.data.regs.get64 .rsp).toNat + 8 < E.I.base.stackLo + (Frame.ofFunc f (E.al f)).size
 
 /-- **The simulation relation** of emission. -/
 def Match (E : ECtx) : Open.OState → Mx.State → Prop
@@ -718,9 +732,9 @@ theorem init_match (E : ECtx) (htop : E.FL.top = E.I.base.top) (s₀ : MachineSt
   ⟨.nil, MemAgree.wait (h := []) ⟨fun _ _ => rfl, fun x h1 h2 => hi.2.1 x h1 h2⟩ _, htop, rfl⟩
 
 /-- The context of a link of emitted units. -/
-def ctxOf (os : List Opts) (ms : List Mx.Unit) (objs : List Obj) (L : Link.Linked) (st : Link.Linked.Stack)
-    (F : Open.Iface) (pl : Placement) : ECtx :=
-  { I := Open.image L st F, P := ms, opts := optsOf os, FL := Emit.layout L objs st, pl }
+def ctxOf (os : List Opts) (ms : List Mx.Unit) (al : Mx.Func → Assignment) (objs : List Obj) (L : Link.Linked)
+    (st : Link.Linked.Stack) (F : Open.Iface) (pl : Placement) : ECtx :=
+  { I := Open.image L st F, P := ms, opts := optsOf os, FL := Emit.layout L objs st, pl, al }
 
 /-- **`Emit.correct` from its obligations**, for one context. -/
 theorem correct_of_sim {E : ECtx} (hs : EmitSim E) (htop : E.FL.top = E.I.base.top) (s₀ : MachineState)
@@ -735,8 +749,9 @@ theorem memShape_init {L : Link.Linked} {st : Link.Linked.Stack} {F : Open.Iface
   ⟨h.link.loaded.guard, h.link.loaded.stack, h.link.loaded.last⟩
 
 /-- The top of the stack of `Emit.layout` is the image's. -/
-theorem ctx_top (os : List Opts) (ms : List Mx.Unit) (objs : List Obj) (L : Link.Linked) (st : Link.Linked.Stack)
-    (F : Open.Iface) (pl : Placement) : (ctxOf os ms objs L st F pl).FL.top = (ctxOf os ms objs L st F pl).I.base.top :=
+theorem ctx_top (os : List Opts) (ms : List Mx.Unit) (al : Mx.Func → Assignment) (objs : List Obj) (L : Link.Linked)
+    (st : Link.Linked.Stack) (F : Open.Iface) (pl : Placement) :
+    (ctxOf os ms al objs L st F pl).FL.top = (ctxOf os ms al objs L st F pl).I.base.top :=
   rfl
 
 /-! ## The statement -/
@@ -758,9 +773,22 @@ declared functions' prototypes (intake rejects functions without one,
 -/
 
 
-/-- The ABI widths of a signature (`Open.AbiSig` of `Mx.width`). -/
+/-- The ABI slots of a signature (`Open.AbiSig` of `Mx.width`, every
+slot INTEGER: the compiler has no floating values yet). -/
 def abiOfSig (s : Sig) : Open.AbiSig :=
-  ⟨s.params.map fun t => (Mx.width t).n, s.ret.map fun t => (Mx.width t).n⟩
+  ⟨s.params.map fun t => .int (Mx.width t).n, s.ret.map fun t => .int (Mx.width t).n⟩
+
+theorem abiOfSig_eq (s : Sig) : abiOfSig s =
+    ⟨(s.params.map fun t => (Mx.width t).n).map .int, (s.ret.map fun t => (Mx.width t).n).map .int⟩ := by
+  simp only [abiOfSig, List.map_map, Option.map_map]; rfl
+
+/-- A signature of at most six parameters fits the registers: every width
+of the selected code is at most 64 bits. -/
+theorem abiOfSig_fitsRegs (s : Sig) (h : s.params.length ≤ 6) : (abiOfSig s).fitsRegs = true := by
+  rw [abiOfSig_eq, Open.fitsRegs_int]
+  refine ⟨by simpa using h, fun w hw => ?_⟩
+  simp only [List.mem_append, List.mem_map, Option.mem_toList, Option.mem_def, Option.map_eq_some_iff] at hw
+  rcases hw with ⟨t, -, rfl⟩ | ⟨t, -, rfl⟩ <;> cases Mx.width t <;> decide
 
 /-- **The interface `F` against the selected units `ms`** (options
 `os`): every entry is a function of a unit, at its label, with its
@@ -769,8 +797,8 @@ and no unit defines is a foreign function of `F` with the declaration's
 widths. -/
 structure IfaceMx (os : List Opts) (ms : List Mx.Unit) (F : Open.Iface) : Prop where
   entries : ∀ e ∈ F.entries, ∃ (u : Nat) (un : Mx.Unit) (fn : Mx.Func), ms[u]? = some un ∧ fn ∈ un.funcs ∧
-    e.label = symLabel (optsOf os u) fn.name ∧ e.sig.args = fn.params.map (·.1.n) ∧
-    e.sig.ret = fn.sig.ret.map (fun t => (Mx.width t).n)
+    e.label = symLabel (optsOf os u) fn.name ∧ e.sig.args = fn.params.map (fun p => .int p.1.n) ∧
+    e.sig.ret = fn.sig.ret.map (fun t => .int (Mx.width t).n)
   /-- An external function a unit declares and no unit defines, with at
   most six parameters, is a foreign function of `F` (`Open.extOf`: the
   units' declarations are the used ones, `C.usedSyms`). -/
@@ -785,7 +813,8 @@ structure IfaceMx (os : List Opts) (ms : List Mx.Unit) (F : Open.Iface) : Prop w
     (f : SymRef) (args : List Mx.Arg) (ret : Option (Bits × Mx.VReg)),
     ms[u]? = some un → fn ∈ un.funcs → fn.block l = some b → b.body[k]? = some (.call f args ret) →
     f.internal = false → Mx.findDef ms (Cfg.symOfRef u f) = none →
-    ∃ d ∈ un.decls, d.name = f ∧ (abiOfSig d.sig).args = args.map (·.w.n) ∧ (abiOfSig d.sig).ret = ret.map (·.1.n)
+    ∃ d ∈ un.decls, d.name = f ∧ (abiOfSig d.sig).args = args.map (fun a => .int a.w.n) ∧
+      (abiOfSig d.sig).ret = ret.map (fun p => .int p.1.n)
   /-- Every function a unit declares without defining it has external
   linkage (intake rejects a `static` function the unit does not define,
   C17 6.9p3). -/
@@ -821,16 +850,18 @@ structure IfaceMx (os : List Opts) (ms : List Mx.Unit) (F : Open.Iface) : Prop w
   noVol : F.vols = []
 
 /-- **`Emit.correct`, its statement** (the former chain field `emit_correct` without the
-`WF` conjunct, for the selected units `ms` with options `os`): the units
-emit to `objs` (with `spillAll`), which, placed at `bases`, link with
+`WF` conjunct, for the units `ms` with options `os`): the units
+emit to `objs` with an assignment `al` valid for each of their functions
+(`Assignment.Valid`: injective, registers only from `allocatable`), which, placed at `bases`, link with
 foreign components into `L`, loaded with interface `F`; then the open
 process of `L` refines `Mx.lts` of the units under `Emit.layout`, from
 the loaded machine's memory and the layout's top of the stack. -/
 def EmitCorrectStatement : Prop :=
-  ∀ (os : List Opts) (ms : List Mx.Unit) (objs : List Obj) (bases : List (List Nat))
+  ∀ (os : List Opts) (ms : List Mx.Unit) (al : Mx.Func → Assignment) (objs : List Obj) (bases : List (List Nat))
     (foreign : List Link.Component) (envRet : _root_.Label) (L : Link.Linked) (st : Link.Linked.Stack)
     (F : Open.Iface) (s₀ : MachineState),
-    (os.zip ms).mapM (fun p => emit p.1 p.2 spillAll) = .ok objs → (∀ m ∈ ms, m.Ok) →
+    (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs → (∀ m ∈ ms, m.Ok) →
+    (∀ m ∈ ms, ∀ f ∈ m.funcs, (al f).Valid f) →
     os.length = ms.length → bases.length = objs.length →
     (∀ (i : Nat) (o : Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b → b.length = o.sections.length) →
     (∀ c ∈ foreign, c.foreign = true) →
@@ -844,18 +875,19 @@ obligations for every link of emitted units. The obligations may assume
 `WriteWZext` (`Proof/Emit/SeqInstr.lean`: `setW` zero-extends), which
 `writeWZext` proves (lane D's 6a8cbd8). -/
 theorem correct_of_sims (hw : WriteWZext)
-    (h : WriteWZext → ∀ (os : List Opts) (ms : List Mx.Unit) (objs : List Obj) (bases : List (List Nat))
-      (foreign : List Link.Component) (envRet : _root_.Label) (L : Link.Linked) (st : Link.Linked.Stack)
-      (F : Open.Iface) (s₀ : MachineState),
-      (os.zip ms).mapM (fun p => emit p.1 p.2 spillAll) = .ok objs → (∀ m ∈ ms, m.Ok) →
+    (h : WriteWZext → ∀ (os : List Opts) (ms : List Mx.Unit) (al : Mx.Func → Assignment) (objs : List Obj)
+      (bases : List (List Nat)) (foreign : List Link.Component) (envRet : _root_.Label) (L : Link.Linked)
+      (st : Link.Linked.Stack) (F : Open.Iface) (s₀ : MachineState),
+      (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs → (∀ m ∈ ms, m.Ok) →
+      (∀ m ∈ ms, ∀ f ∈ m.funcs, (al f).Valid f) →
       os.length = ms.length → bases.length = objs.length →
       (∀ (i : Nat) (o : Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b → b.length = o.sections.length) →
       (∀ c ∈ foreign, c.foreign = true) →
       Link.link ((objs.zip bases).map (fun (o, b) => o.component b) ++ foreign) envRet = .ok L →
-      Open.LinkLoaded L st F s₀ → IfaceMx os ms F → ∃ pl, EmitSim (ctxOf os ms objs L st F pl)) :
+      Open.LinkLoaded L st F s₀ → IfaceMx os ms F → ∃ pl, EmitSim (ctxOf os ms al objs L st F pl)) :
     EmitCorrectStatement := by
-  intro os ms objs bases foreign envRet L st F s₀ he hok hl hb hbs hf hL hld hif
-  obtain ⟨pl, hs⟩ := h hw os ms objs bases foreign envRet L st F s₀ he hok hl hb hbs hf hL hld hif
-  exact correct_of_sim hs (ctx_top os ms objs L st F pl) s₀ (memShape_init hld)
+  intro os ms al objs bases foreign envRet L st F s₀ he hok hv hl hb hbs hf hL hld hif
+  obtain ⟨pl, hs⟩ := h hw os ms al objs bases foreign envRet L st F s₀ he hok hv hl hb hbs hf hL hld hif
+  exact correct_of_sim hs (ctx_top os ms al objs L st F pl) s₀ (memShape_init hld)
 
 end VerifiedCC.Proof.Emit

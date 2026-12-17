@@ -105,6 +105,36 @@ theorem lower_ok {p : Program} {U : Lc.Unit} (h : lower p = .ok U) :
     exact ⟨(sourceCheck_ok hc).1, (sourceCheck_ok hc).2.1, h⟩
   · cases h
 
+/-- A unit that lowers has no string literals (the intake's
+`slice.string`, `Frontend.Slice.InSlice.strings`). -/
+theorem lower_strings {p : Program} {U : Lc.Unit} (h : lower p = .ok U) : p.strings = #[] := by
+  have hs := congrArg Array.size (Array.isEmpty_iff.1 (lower_ok h).1)
+  unfold sourceRejections at hs
+  simp only [Array.size_append, List.size_toArray, List.length_nil] at hs
+  apply Frontend.Slice.InSlice.strings
+  unfold Frontend.Slice.InSlice
+  rw [Array.isEmpty_iff, ← Array.size_eq_zero_iff]; omega
+
+/-- Units that lower have no string literals, so their startup memories
+have no blocks of them (`C.Linked.strs`, `C.InitMem.strs`). -/
+theorem strs_nil_of_lower {T : Target} {ps : List Program} {us : List Lc.Unit} (h : ps.mapM lower = .ok us) :
+    (⟨T, ps⟩ : C.Linked).strs = [] := by
+  have hall : ∀ p ∈ ps, p.strings = #[] := by
+    have hpw := forall₂_of_mapM h
+    clear h
+    induction hpw with
+    | nil => intro p hp; cases hp
+    | cons hab _ ih =>
+      intro p hp
+      rcases List.mem_cons.1 hp with rfl | hp
+      · exact lower_strings hab
+      · exact ih p hp
+  unfold C.Linked.strs
+  rw [List.flatMap_eq_nil_iff]
+  intro y hy
+  have hm : y.1 ∈ ps := List.mem_of_getElem? (List.mk_mem_zipIdx_iff_getElem?.1 hy)
+  simp [hall _ hm]
+
 theorem lower_syms_unit {p : Program} {U : Lc.Unit} (h : lower p = .ok U) : U.syms = Lower.unitRefs p :=
   unit_syms (lower_ok h).2.2
 
@@ -378,7 +408,7 @@ theorem decls_proto {ps : List Program} {us : List Lc.Unit} (h : ps.mapM lower =
       have hp := ht.funcs f hf
       have hb : f.body = none := Option.isNone_iff_eq_none.1 hc.1
       rw [hb, hc.2] at hp
-      refine ⟨(i, f), ?_, by simpa using hp, hsig⟩
+      refine ⟨(i, f), ?_, by simpa using (by simpa using hp : _ ∧ _).1, hsig⟩
       simp only [C.Linked.funDecls, C.Linked.unitsOf, List.mem_flatMap, List.mem_map, List.mem_filter]
       refine ⟨(i, P), ⟨(P, i), List.mk_mem_zipIdx_iff_getElem?.2 h1, rfl⟩, f, ⟨hf, ?_⟩, rfl⟩
       simp [C.symOf, hlk']

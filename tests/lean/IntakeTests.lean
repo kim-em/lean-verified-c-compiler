@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import CFrontend.Syntax.Parser
 import CFrontend.Elab.Decl
 import CFrontend.Elab.Dump
+import CFrontend.Check.Checker
 import VerifiedCCSpec.Frontend.Slice
 import VerifiedCCSpec.Frontend.Names
 import VerifiedCCSpec.Frontend.Bounds
@@ -75,7 +76,13 @@ private def initialised : String :=
 -- any order, so a read could precede the assignment: outside the slice
 -- (Codex review of PR 15, round 1).
 private def range : String := "int g(void); int f(void) { int a[4] = {[0 ... 3] = g()}; return a[0]; }"
-#guard ids? range == some ["slice.range"]
+-- Refused for the temporary, and for the replicated read of it
+-- (`checkReplicated`).
+#guard ids? range == some ["slice.range", "slice.range"]
+-- A user's shadowed `__range`, renamed `__range.N` but no temporary, read
+-- by a replicated range value.
+#guard ids? "int f(void) { int __range = 0; { int __range = 0; int a[3] = {[0 ... 1] = __range, [2] = ++__range}; return a[0]; } }" ==
+  some ["slice.range"]
 #guard (elab? range).map (fun p => p.functions.any fun f =>
   f.body.any fun b => b.locals.any isRangeTemp) == some true
 -- A range without side effects is a store per element, with no temporary.
@@ -83,6 +90,43 @@ private def range : String := "int g(void); int f(void) { int a[4] = {[0 ... 3] 
 -- A user's shadowed `__range` is renamed `__range.N` too, but keeps its
 -- source name: not a range temporary.
 #guard ids? "int f(void) { int __range = 1; { int __range = 2; return __range; } }" == some []
+-- A range whose value has no side effect but reads an object: one store
+-- per element, each evaluating the value, which the semantics may do on
+-- either side of another initialiser's side effect (GCC evaluates it
+-- once): outside the slice (`checkReplicated`), with or without such a
+-- side effect, in an array or in a member of its elements.
+#guard ids? "int f(void) { int i = 0; int a[3] = {[0 ... 1] = i, [2] = ++i}; return 1 / (a[0] == a[1]); }" ==
+  some ["slice.range"]
+#guard ids? "struct P { int x, y; }; int f(void) { int i = 0; struct P p[2] = {[0 ... 1].x = i, [1].y = ++i}; return p[0].x; }" ==
+  some ["slice.range"]
+#guard ids? "int f(int n) { int a[2] = {[0 ... 1] = n + 1}; return a[0]; }" == some ["slice.range"]
+-- The side effect between the two reads in layout order, and a range
+-- whose elements are written out of order.
+#guard ids? "struct P { int x, y; }; int f(void) { int i = 0; struct P p[2] = {[0 ... 1].x = i, [0].y = ++i}; return p[0].x; }" ==
+  some ["slice.range"]
+#guard ids? "int f(int n) { int a[3] = {[2] = n + 1, [0 ... 1] = n}; return a[0]; }" == some ["slice.range"]
+#guard ids? "struct P { int x, y; }; int f(int n) { struct P p[2] = {[0 ... 1] = {n, 1}}; return p[0].x; }" ==
+  some ["slice.range"]
+-- A value that reads nothing (a constant expression, an address) is in,
+-- as are the same object read by distinct initialisers, designators out
+-- of order, and a range with one element left after the overrides.
+#guard ids? "int f(void) { int a[3] = {[0 ... 1] = 2 * 3 + (int)sizeof(long), [2] = 1}; return a[0]; }" == some []
+#guard ids? "int f(void) { int x = 0; int *a[2] = {[0 ... 1] = &x}; return a[0] == a[1]; }" == some []
+#guard ids? "int f(void) { int i = 0; int a[3] = {i, i, ++i}; return a[0]; }" == some []
+#guard ids? "int f(int x, int y) { int a[2] = {[1] = x, [0] = y}; return a[0]; }" == some []
+#guard ids? "int f(int n) { int a[2] = {[0 ... 1] = n, [1] = 0}; return a[0]; }" == some []
+-- A byte swap or bit count reads what its operand reads.
+#guard ids? "int f(void) { unsigned i = 0; unsigned a[3] = {[0 ... 1] = __builtin_bswap32(i), [2] = ++i}; return a[0] == a[1]; }" ==
+  some ["slice.range"]
+-- A byte swap or bit count of a constant reads nothing either.
+#guard ids? "int f(void) { unsigned a[2] = {[0 ... 1] = __builtin_bswap32(0x01020304U)}; return a[0] == a[1]; }" == some []
+#guard ids? "int f(void) { int a[2] = {[0 ... 1] = __builtin_popcount(7U) + __builtin_clz(1U)}; return a[0]; }" == some []
+-- Distinct initialisers that `#line` gives the same file, line and column
+-- differ in their offsets.
+#guard ids? "int f(int n) { int a[2] = {\n# 5 \"t.c\"\nn,\n# 5 \"t.c\"\nn}; return a[0]; }" == some []
+-- A displaced designator before many reads: one sort, no rescans.
+#guard ids? ("int f(int x) { int a[200] = {" ++ String.intercalate ", "
+  ((List.range 199).map fun k => s!"[{k + 1}] = x") ++ ", [0] = x}; return a[0]; }") == some []
 
 -- GNU `aligned(N)` on a function, on its definition or on another
 -- declaration (the frontend keeps the largest in `FunctionDecl.align`).
@@ -218,11 +262,132 @@ theorem overflow_builtins :
       idsOf (check (inBody #[.expr (bi (.overflow .mul) #[u0, u0, u0] boolQ)]))) = ([], []) := by
   decide +kernel
 
+/-- The varargs builtins are refused; `__builtin_memcpy` is refused
+unless its pointers are converted to `void *` and its size is a constant
+`size_t` from 0 to 4096 (`Slice.memcpyLen?`): here all three operands
+are `unsigned int` zeros. -/
 theorem other_builtins_rejected :
     (idsOf (check (inBody #[.expr (bi .vaEnd #[u0] voidQ)])),
-      idsOf (check (inBody #[.expr (bi .memcpy #[u0, u0, u0] voidQ)]))) =
-      (["slice.expr"], ["slice.expr"]) := by
+      idsOf (check (inBody #[.expr (bi .memcpy #[u0, u0, u0] (.mk (.pointer voidQ) {} none))]))) =
+      (["slice.expr"], ["slice.expr", "slice.expr", "slice.expr"]) := by
   decide +kernel
+
+private def sizeQ : QualType := .mk (.int .ulong) {} none
+private def ulc (v : Int) : Expr := .mk (.intConst v) sizeQ .rvalue (at_ "t.c")
+private def sizeofQ (v : Nat) : Expr := .mk (.sizeofType intQ v) sizeQ .rvalue (at_ "t.c")
+private def convUl (k : ConvKind) (v : Int) (cast : Bool := false) : Expr :=
+  .mk (.conv k (.mk (.intConst v) intQ .rvalue (at_ "t.c")) cast false) sizeQ .rvalue (at_ "t.c")
+
+/-- The sizes of `__builtin_memcpy` the slice admits (`memcpyLen?`): a
+constant or `sizeof` of type `size_t` from 0 to 4096 (`16UL`, `sizeof x`),
+or an `int` constant converted to `size_t` as if by assignment (a
+literal `16`) or by a cast; not a negative one, one above 4096, or one
+under another conversion. -/
+theorem memcpy_sizes :
+    [memcpyLen? (ulc 0), memcpyLen? (ulc 4096), memcpyLen? (ulc 4097), memcpyLen? (ulc (-1)),
+      memcpyLen? (sizeofQ 8), memcpyLen? (sizeofQ 4097),
+      memcpyLen? (convUl .assign 16), memcpyLen? (convUl .cast 4096 true), memcpyLen? (convUl .assign 4097),
+      memcpyLen? (convUl .intPromotion 16), memcpyLen? u0] =
+      [some 0, some 4096, none, none, some 8, none, some 16, some 4096, none, none, none] := by
+  decide +kernel
+
+private def vpQ : QualType := .mk (.pointer voidQ) {} none
+private def mcIntPtrQ : QualType := .mk (.pointer intQ) {} none
+/-- A null `int *` converted to `void *`: a `__builtin_memcpy` pointer. -/
+private def vp0 : Expr :=
+  .mk (.conv .pointerToPointer (.mk (.conv .nullToPointer i0 false false) mcIntPtrQ .rvalue (at_ "t.c")) false false)
+    vpQ .rvalue (at_ "t.c")
+private def mc : Expr := bi .memcpy #[vp0, vp0, ulc 0] vpQ
+/-- `e` converted to `const void *`, as a source operand is. -/
+private def cvp (e : Expr) : Expr :=
+  .mk (.conv .pointerToPointer e false false) (.mk (.pointer (.mk .void { const := true } none)) {} none) .rvalue (at_ "t.c")
+private def toVoid (e : Expr) : Expr := .mk (.conv .toVoid e true false) voidQ .rvalue (at_ "t.c")
+
+/-- The value of `__builtin_memcpy` (a `void *`, outside the slice's
+types) is admitted only where it is discarded (`checkExpr`'s
+`discarded`): as an expression statement, the third clause of a `for`,
+the operand of a cast to `void`, or the left operand of a comma. Used as
+a condition or as another copy's source, it is refused. -/
+theorem memcpy_value_discarded :
+    [idsOf (check (inBody #[.expr mc, .expr (toVoid mc), .expr (.mk (.comma mc i0) intQ .rvalue (at_ "t.c")),
+        .for (some i0) (some mc) .null .none])),
+      idsOf (check (inBody #[.ite mc .null .null])),
+      idsOf (check (inBody #[.expr (bi .memcpy #[vp0, cvp mc, ulc 0] vpQ)]))] =
+      [[], ["slice.expr"], ["slice.expr"]] := by
+  decide +kernel
+
+private def convOf (q : QualType) : Expr :=
+  .mk (.conv .cast (.mk (.intConst 16) q .rvalue (at_ "t.c")) true false) sizeQ .rvalue (at_ "t.c")
+
+/-- A size of `__builtin_memcpy` that converts a constant has it of an
+unqualified integer type of the slice (issue #28: the judgement also
+admits an enumerated, `__int128` or `const` one, which `Typed` does not
+and the frontend never gives a literal). -/
+theorem memcpy_size_const_type :
+    [memcpyLen? (convOf intQ), memcpyLen? (convOf (.mk (.enum 0) {} none)),
+      memcpyLen? (convOf (.mk (.int .int128) {} none)), memcpyLen? (convOf (.mk (.int .int) { const := true } none))] =
+      [some 16, none, none, none] := by
+  decide +kernel
+
+/-- `__builtin_memcpy` has type `void *` (issue #28: the judgement
+admits a qualified or aligned pointer, `Typed` does not; and `const void *`,
+which C17 7.24.2.1p1 does not). -/
+theorem memcpy_type_unqualified :
+    [idsOf (check (inBody #[.expr (bi .memcpy #[vp0, vp0, ulc 0] (.mk (.pointer voidQ) { const := true } none))])),
+      idsOf (check (inBody #[.expr (bi .memcpy #[vp0, vp0, ulc 0]
+        (.mk (.pointer (.mk .void { const := true } none)) {} none))])),
+      idsOf (check (inBody #[.expr (bi .memcpy #[vp0, vp0, ulc 0] (.mk (.pointer voidQ) { align := 16 } none))]))] =
+      [["slice.expr"], ["slice.expr"], ["slice.expr"]] := by
+  decide +kernel
+
+/-- The rejection identifiers of `check` of a C23 unit (GNU), or `none`
+if elaboration failed. -/
+private def ids23? (src : String) : Option (List String) :=
+  let d : Dialect := { std := .c23, gnu := true }
+  let (tu, ds, sys) := Syntax.parseTextFull d "t.c" src
+  if ds.any (·.severity == .error) then none else
+  let (p, ds') := Elab.elaborate { dialect := d } sys tu
+  if ds'.any (·.severity == .error) then none else some ((check p).toList.map (·.id))
+
+-- A C23 enumeration with a fixed underlying type gives its constants
+-- the enumerated type (C23, *Enumeration specifiers*), so a size `N` of it reaches the
+-- restriction from source, whatever the underlying type; and so does an
+-- enumeration without one with a constant outside the range of `int`,
+-- whose constants all have the enumerated type after its closing brace
+-- (C23; the frontend does it in GNU17 too, with a warning). A C17
+-- enumeration constant has type `int` (C17 6.7.2.2p3), and is in.
+#guard ids23? "enum count : unsigned int { N = 1 }; void f(int *d, int *s) { __builtin_memcpy(d, s, N); }" =
+  some ["slice.expr"]
+#guard ids23? "enum count : unsigned long { N = 1 }; void f(int *d, int *s) { __builtin_memcpy(d, s, N); }" =
+  some ["slice.expr"]
+#guard ids23? "enum count { N = 1, WIDE = 4294967296UL }; void f(int *d, int *s) { __builtin_memcpy(d, s, N); }" =
+  some ["slice.expr"]
+#guard ids? "enum count { N = 1 }; void f(int *d, int *s) { __builtin_memcpy(d, s, N); }" = some []
+
+/-! String literals (the strings slice) are outside the slice: a unit
+with any is refused (`slice.string`), since the semantics gives each its
+startup block (`C.InitMem.strs`) and the compiler emits none yet. `check`
+refuses a literal no definition evaluates too (the literal of `sizeof
+"abc"` is still an object of the elaborated unit, `Program.strings`);
+`prune` removes the literals no kept definition designates, so the
+intake accepts that unit, and one whose only literal is in an unused
+header helper. -/
+
+theorem string_unit_rejected :
+    (idsOf (check { inBody #[] with strings := #[{ symbol := ".str.0", elem := .char, units := #[0] }] }),
+      idsOf (check (inBody #[]))) = (["slice.string"], []) := by
+  decide +kernel
+
+#guard ids? "int f(void) { return sizeof \"abc\"; }" == some ["slice.string"]
+#guard (ids? "const char *s = \"hi\";").map (·.contains "slice.string") == some true
+#guard (intake? "int f(void) { return sizeof \"abc\"; }").map (·.1) == some []
+#guard (intake? "const char *s = \"hi\";").map (·.1.contains "slice.string") == some true
+#guard (intake? ("# 1 \"/usr/include/h.h\" 1 3\nstatic const char *h_p = \"ab\";\n" ++
+  "# 2 \"t.c\" 2\nint f(void) { return h_p != 0; }\n")).map (·.1.contains "slice.string") == some true
+#guard (intake? ("# 1 \"/usr/include/h.h\" 1 3\nstatic inline char h_s(void) { return \"ab\"[0]; }\n" ++
+  "# 2 \"t.c\" 2\nint f(void) { return 0; }\n")) == some ([], ["f"])
+#guard (intake? ("# 1 \"/usr/include/h.h\" 1 3\nstatic inline char h_s(void) { return \"ab\"[0]; }\n" ++
+  "# 2 \"t.c\" 2\nint f(void) { return h_s(); }\n")).map (·.1.contains "slice.string") == some true
 
 /-! `switch`, `case` and `default` (C17 6.8.4.2, milestone 4) are in the
 slice; the controlling expression and the body are checked; and a
@@ -368,6 +533,33 @@ theorem user_range_name_accepted :
     [] := by
   decide +kernel
 
+/-- `i`, read: a replicated range value. -/
+private def readI : Expr :=
+  .mk (.conv .lvalue (.mk (.var (.local "i")) intQ .lvalue (at_ "t.c")) false false) intQ .rvalue (at_ "t.c")
+
+/-- Two stores of one read of `i`, at one position, and two of a constant. -/
+private def twoReads : List InitStep := [.store #[.element 0] readI, .store #[.element 1] readI]
+private def twoConsts : List InitStep := [.store #[.element 0] i0, .store #[.element 1] i0]
+
+/-- Sorting two equal positions gives them back (`List.mergeSort` is
+well-founded recursion, which the kernel does not reduce: its
+permutation lemma instead). -/
+private theorem sort_two (p : SrcPos) (le : SrcPos → SrcPos → Bool) : [p, p].mergeSort le = [p, p] :=
+  (List.perm_replicate (n := 2) (a := p)).mp (List.mergeSort_perm [p, p] le)
+
+theorem range_replicated_rejected :
+    (idsOf (checkStmt (at_ "t.c") (.init "a" twoReads.toArray)).rejections,
+      idsOf (checkStmt (at_ "t.c") (.init "a" twoConsts.toArray)).rejections) =
+    (["slice.range"], []) := by
+  have hr : replicatedAt? twoReads = some (at_ "t.c") := by
+    unfold replicatedAt?
+    rw [show twoReads.filterMap _ = [at_ "t.c", at_ "t.c"] from rfl]; dsimp only; rw [sort_two]; rfl
+  have hc : replicatedAt? twoConsts = none := by
+    unfold replicatedAt?
+    rw [show twoConsts.filterMap _ = [] from rfl]; dsimp only; rw [List.mergeSort_nil]; rfl
+  simp only [checkStmt, checkReplicated, hr, hc]
+  decide +kernel
+
 theorem fun_align_rejected :
     idsOf (check (unit #[mkFn "f" "t.c" .external [] #[] ret0 (some 64)])) = ["slice.align"] := by
   decide +kernel
@@ -379,6 +571,27 @@ private def sysM (f : String) : Bool := f == "/usr/include/m.h"
 
 theorem unused_helper_pruned :
     idsOf (intake sysM (unit #[helper, mkFn "f" "t.c" .external [] #[] ret0])).2 = [] := by
+  decide +kernel
+
+/-- A header helper that evaluates the literal `.str.0` (`"a"`). -/
+private def strHelper : FunctionDecl :=
+  mkFn "h" "/usr/include/m.h" .internal [] #[] (.block #[] #[.expr (.mk (.stringLit ".str.0")
+    (.mk (.array (.mk (.int .char) {} none) (.fixed 2)) {} none) .lvalue (at_ "/usr/include/m.h")), .ret none])
+
+private def strUnit (f : FunctionDecl) : Program :=
+  { unit #[strHelper, f] with strings := #[{ symbol := ".str.0", elem := .char, units := #[97, 0] }] }
+
+/-- `prune` removes the literal of the helper it removes (so the unit has
+none, and is in the slice), and keeps it with the helper. -/
+theorem unused_helper_string_pruned :
+    (idsOf (intake sysM (strUnit (mkFn "f" "t.c" .external [] #[] ret0))).2,
+      (intake sysM (strUnit (mkFn "f" "t.c" .external [] #[] ret0))).1.strings.size) = ([], 0) := by
+  decide +kernel
+
+theorem used_helper_string_kept :
+    ((intake sysM (strUnit (mkFn "f" "t.c" .external [] #[] (retCall "h")))).1.strings.size,
+      (idsOf (intake sysM (strUnit (mkFn "f" "t.c" .external [] #[] (retCall "h")))).2).contains
+        "slice.string") = (1, true) := by
   decide +kernel
 
 theorem used_helper_kept :
@@ -594,6 +807,23 @@ private def has (id : String) (src : String) : Bool :=
 -- Atomic operations, also without an atomic object.
 #guard ids? "int f(void) { __atomic_thread_fence(5); return 0; }" == some ["slice.atomic"]
 #guard has "slice.atomic" "_Atomic int g; int f(void) { return g; }"
+-- GCC's buffer form on `_Bool`, which the pinned frontend lowers as a
+-- typed load (docs/C-SEMANTICS.md, *Known imprecisions*): refused.
+#guard has "slice.atomic" "_Bool x; int f(void) { _Bool out; __atomic_load(&x, &out, 0); return out; }"
+-- A parameter of atomic structure type, which no rule binds (spurious
+-- undefined behaviour in the semantics, docs/C-SEMANTICS.md, *Known
+-- imprecisions*): refused in a definition and in a called external
+-- declaration (its storage-class keyword spelled in pieces for the audit).
+#guard ids? "struct S { int a; }; int g(_Atomic(struct S) arg) { return 0; }" == some ["slice.type", "slice.type"]
+#guard has "slice.type" ("struct S { int a; }; " ++ "ext" ++ "ern" ++
+  " int g(_Atomic(struct S) arg); int f(void) { _Atomic(struct S) s; return g(s); }")
+-- And a result of atomic structure type (`Step.retOutUB`, same entry).
+#guard has "slice.type" "struct S { int a; }; _Atomic(struct S) g(void) { struct S s = {1}; return s; }"
+-- A lock-free query the frontend folds to a constant leaves no atomic
+-- node, so `check` alone accepts it, its dropped side effect included
+-- (kim-em/lean-c-frontend#147); the driver's profile (`frontendProfile`,
+-- without atomics) refuses the builtin before the fold.
+#guard ids? "int x, side; int f(void) { return __atomic_is_lock_free(4, (++side, &x)); }" == some []
 -- `asm`: a statement, at file scope, and an explicit register variable.
 #guard ids? "int f(void) { __asm__(\"nop\"); return 0; }" == some ["slice.asm"]
 #guard ids? "__asm__(\".globl x\"); int f(void) { return 0; }" == some ["slice.asm"]
@@ -683,4 +913,178 @@ theorem vla_nodes_rejected :
       idsOf (check (withP #[.expr (ex (.vmPtrAdd pV i0 (ex (.intConst 4) ulQ) true) ipQ)])),
       idsOf (check (withP #[.expr (ex (.vmPtrDiff pV pV (ex (.intConst 4) ulQ)) (.mk (.int .long) {} none))]))) =
       (["slice.vla"], ["slice.vla"], ["slice.vla"], ["slice.vla"]) := by
+  decide +kernel
+
+/-- An lvalue whose value is discarded without its lvalue conversion (an
+expression statement, which a `for` loop's first clause also is, the
+loop's third clause, a comma's left operand) is refused (`checkDiscarded`, issue #28: `WellTyped` admits it,
+`Typed` does not); each converted is accepted. -/
+theorem discarded_lvalue_rejected :
+    (idsOf (check (withP #[.expr pLv])),
+      idsOf (check (withP #[.for none (some pLv) .break .none])),
+      idsOf (check (withP #[.expr (ex (.comma pLv i0) intQ)])),
+      idsOf (check (withP #[.expr pV, .for none (some pV) .break .none, .expr (ex (.comma pV i0) intQ)]))) =
+      (["slice.discarded-lvalue"], ["slice.discarded-lvalue"], ["slice.discarded-lvalue"], []) := by
+  decide +kernel
+
+/-- `void f(void) { return __builtin_trap(); }` -/
+private def voidRetTrap : Program :=
+  unit #[{ mkFn "f" "t.c" .external [] #[] (.block #[] #[.ret (some (bi .trap #[] voidQ))]) with
+    type := .mk voidQ [] false true }]
+
+-- A discarded array decays (C17 6.3.2.1p3; the frontend emits
+-- `.arrayDecay`), so it is in, in each discarded context: an expression
+-- statement, a `for` loop's first and third clauses, a comma's left operand.
+#guard ids? "int f(void) { int a[1] = {0}; a; for (a;;a) break; (a, 0); return 0; }" = some []
+
+private def derefP : Expr := .mk (.deref pV false) intQ .lvalue (at_ "t.c")
+private def opAssign (op : ArithOp) (toC fromC : ConvKind) : Expr :=
+  ex (.compoundAssign op (.signed 32) derefP i0 intQ toC fromC false) intQ
+private def addAssign : ConvKind → ConvKind → Expr := opAssign .add
+
+/-- A compound assignment converts to its computation type by the usual
+arithmetic conversions or the integer promotions and back as if by
+assignment (`compoundConvOk`, an allowlist of conversion tags that does
+not look at the operator; issue #28: `WellTyped` also admits other
+tags, such as `.cast`); a byte swap has its operand's type
+(`checkBuiltinTy`); `return e` with a `void` `e` is refused
+(`[slice.return-void]`). -/
+theorem compound_bswap_return_restricted :
+    (idsOf (check (withP #[.expr (addAssign .usualArith .assign), .expr (opAssign .shl .intPromotion .assign)])),
+      idsOf (check (withP #[.expr (addAssign .usualArith .cast), .expr (addAssign .cast .assign)])),
+      idsOf (check (withP #[.expr (addAssign .assign .assign)])),
+      idsOf (check (inBody #[.expr (bi (.bswap 64) #[ex (.intConst 0) ulQ] ulQ)])),
+      idsOf (check (inBody #[.expr (bi (.bswap 64) #[ex (.intConst 0) ulQ] (.mk (.int .ullong) {} none))])),
+      idsOf (check voidRetTrap)) =
+      ([], ["slice.expr", "slice.expr"], ["slice.expr"], [], ["slice.builtin"], ["slice.return-void"]) := by
+  decide +kernel
+
+/- The frontend's checker accepts `void f(void) { return __builtin_trap(); }`
+(C17 6.8.6.4p1 makes it a constraint violation, but the judgement does not
+ask it), so the slice is what refuses it. -/
+#guard (Check.checkWellTyped Target.x86_64_linux voidRetTrap matches .ok ())
+
+/-! ### The small constructs the semantics has rules for (PR #176)
+
+Each form the semantics leaves stuck or undefined where C or GCC defines
+it (docs/C-SEMANTICS.md, *Small constructs*) is refused here, so no
+program the intake accepts reaches it. -/
+
+/-- The rejection identifiers of `check` for a GNU permissive
+elaboration (`-fpermissive`, which accepts `i += p`), or `none`. -/
+private def idsPerm? (src : String) : Option (List String) :=
+  let (tu, ds, sys) := Syntax.parseTextFull Dialect.default "t.c" src
+  if ds.any (·.severity == .error) then none else
+  let (p, ds') := Elab.elaborate { permissive := true } sys tu
+  if ds'.any (·.severity == .error) then none else some ((check p).toList.map (·.id))
+
+-- An enumerated parameter: of a definition, and of a declaration a call uses
+-- (`Step.callUB` has no binding for it).
+#guard onlyType "enum e { A }; int f(enum e x) { return 0; }"
+#guard ((ids? "enum e { A }; int g(enum e); int f(void) { return g(A); }").map (·.contains "slice.type")) == some true
+-- GNU `i += p`: an error without `-fpermissive` (which `lean-cc` does not
+-- pass), and with it refused, for a narrowing `int` and for a function pointer.
+#guard ids? "long f(int *p) { long i = 0; i += p; return i; }" == none
+#guard ((idsPerm? "long f(int *p) { long i = 0; i += p; return i; }").map (·.contains "slice.expr")) == some true
+#guard ((idsPerm? "int f(int *p) { int i = 0; i += p; return i; }").map (·.contains "slice.expr")) == some true
+#guard ((idsPerm? "void g(void); long f(void) { long i = 0; i += g; return i; }").map
+  (·.contains "slice.expr")) == some true
+-- C23 `nullptr_t`: an object, a volatile one, and a volatile array
+-- zero-initialised.
+#guard ((ids23? "void f(void) { typeof(nullptr) x = nullptr; (void)x; }").map (·.contains "slice.type")) == some true
+#guard ((ids23? "void f(void) { volatile typeof(nullptr) x = nullptr; (void)x; }").map
+  (·.contains "slice.type")) == some true
+#guard ((ids23? "void f(void) { volatile typeof(nullptr) a[2] = {}; (void)a; }").map
+  (·.contains "slice.type")) == some true
+-- The floating-environment pragmas in a function body (`Step.pragmaS` has
+-- no step for them).
+#guard ids? "int f(void) {\n#pragma STDC FENV_ACCESS ON\n  return 0; }" == some ["slice.pragma"]
+#guard ids? "int f(void) {\n#pragma STDC\tFENV_ACCESS ON\n  return 0; }" == some ["slice.pragma"]
+#guard ids23? "int f(void) {\n#pragma STDC FENV_DEC_ROUND FE_DEC_UPWARD\n  return 0; }" == some ["slice.pragma"]
+-- `STDC FENV_ROUND` the frontend itself refuses (an error diagnostic), in
+-- both dialects, so it never reaches the slice check.
+#guard ids23? "int f(void) {\n#pragma STDC FENV_ROUND FE_UPWARD\n  return 0; }" == none
+#guard ids? "int f(void) {\n#pragma STDC FENV_ROUND FE_UPWARD\n  return 0; }" == none
+
+/-! ### The floats slice behind its flag (floats PR 3b-1)
+
+`check` is the intake of the language the compiler accepts, pinned off
+the floats slice (`checkAt false`); `checkAt true` admits floating
+scalars: `float` and `double` objects, parameters and results, their
+arithmetic, comparisons, conversions, truth values, compound assignments
+and increments. Arrays of them, pointers to them, qualified ones and the
+floating builtins stay outside it even with the flag. -/
+
+/-- The rejection identifiers of `checkAt floats`. -/
+private def idsAt? (floats : Bool) (src : String) : Option (List String) :=
+  (elab? src).map fun p => (checkAt floats p).toList.map (·.id)
+
+/-- Refused by `check`, accepted by `checkAt true`. -/
+private def floatsOnly (src : String) : Bool :=
+  (ids? src).map (fun ids => !ids.isEmpty && ids.all (· ∈ ["slice.type", "slice.expr", "slice.conv"])) == some true &&
+    idsAt? true src == some []
+
+#guard floatsOnly "double f(double x, double y) { return x * y + 1.0; }"
+#guard floatsOnly "int f(float x) { return x > 0.5f; }"
+#guard floatsOnly
+  "double g; float h = 1.5f; int f(int i) { double d = i; d += 2.0; d++; g = d; return (int)d + (h < g); }"
+#guard floatsOnly
+  "float f(double x) { if (x) return (float)x; while (x < 3.0) x = x + 1.0; return x != 0.0 && !x ? 1 : -x; }"
+#guard floatsOnly "double g(double); double f(float x) { return g(x); }"
+#guard floatsOnly "int f(double x) { int i = 0; i += x; i++; return i; }"
+#guard floatsOnly "int f(double x) { return (int)x % 2; }"
+-- A `double` global's initialiser of a unique value is in the floats
+-- slice (`DataItem.inSlice`: `float64`), one C does not fix (`0.0 / 0.0`,
+-- whose NaN's sign and payload are unspecified) is not.
+#guard idsAt? true "double g = -0.0; int f(void) { return 0; }" == some []
+#guard (idsAt? true "double g = 0.0 / 0.0; int f(void) { return 0; }").map (·.contains "slice.init") == some true
+-- Outside the floats slice too: an array of `double`, a pointer to one,
+-- a qualified one, `__builtin_fabs`, compound assignment to a `_Bool`.
+#guard idsAt? true "double a[2]; int f(void) { return 0; }" == some ["slice.type"]
+#guard idsAt? true "int f(double *p) { return 0; }" == some ["slice.type", "slice.type"]
+#guard idsAt? true "const double c = 2.0; double f(void) { return c; }" == some ["slice.type", "slice.type"]
+#guard idsAt? true "double f(double x) { return __builtin_fabs(x); }" == some ["slice.expr"]
+#guard idsAt? true "int f(double x) { _Bool b = 0; b += x; return b; }" == some ["slice.expr"]
+-- With floats, `#pragma STDC FENV_ACCESS` at file scope is refused in
+-- any state (`fenvPragmas`): the frontend does not flag an implicit truth
+-- test (`!x`) in its scope. Without floats the flags suffice.
+#guard (idsAt? true "#pragma STDC FENV_ACCESS ON\ndouble x; int f(void) { return !x; }").map
+  (·.contains "slice.fenv") == some true
+#guard idsAt? true "#pragma STDC FENV_ACCESS OFF\nint f(double x) { return x > 1.0; }" == some ["slice.fenv"]
+#guard (idsAt? true "#pragma STDC\tFENV_ACCESS ON\ndouble x; int f(void) { return !x; }").map
+  (·.contains "slice.fenv") == some true
+#guard idsAt? false "#pragma STDC FENV_ACCESS OFF\nint f(int x) { return x + 1; }" == some []
+-- An array member of a structure may be of a floating type, and its
+-- elements initialised (stores at their offsets); an expression on
+-- them (`s.a[0]`, through a `float *`) is outside the floats slice.
+#guard idsAt? true "struct S { float a[2]; }; int f(void) { struct S s = {{1.0f, 2.0f}}; return 0; }" == some []
+#guard (idsAt? true "struct S { float a[2]; }; int f(void) { struct S s = {{1.0f, 2.0f}}; return s.a[0] > 0; }").map
+  (· != []) == some true
+
+/-- **The pin** (`check` is `checkAt false`): a function with a `double`
+local is refused by the intake of the language the compiler accepts,
+and accepted by the floats slice's. -/
+theorem float_unit_rejected :
+    (idsOf (check (unit #[mkFn "f" "t.c" .external []
+        #[{ name := "d", type := dblQ, align := 8, loc := at_ "t.c" }] ret0])),
+      idsOf (checkAt true (unit #[mkFn "f" "t.c" .external []
+        #[{ name := "d", type := dblQ, align := 8, loc := at_ "t.c" }] ret0]))) = (["slice.type"], []) := by
+  decide +kernel
+
+/-- With floats, a file-scope `#pragma STDC FENV_ACCESS` (in any state)
+is refused (`fenvPragmas`); without them it is not. -/
+theorem fenv_pragma_floats_rejected :
+    (idsOf (checkAt true { unit #[] with pragmas := #[{ text := "STDC FENV_ACCESS OFF", loc := at_ "t.c" }] }),
+      idsOf (check { unit #[] with pragmas := #[{ text := "STDC FENV_ACCESS OFF", loc := at_ "t.c" }] })) =
+      (["slice.fenv"], []) := by
+  decide +kernel
+
+/-- The pragma is recognised by its words, as the frontend reads them
+(`Pragma.words`, and the vertical tab and form feed of C17 6.4p3): any white
+space between them, and the second word whole. -/
+theorem fenv_pragma_words :
+    ["STDC\tFENV_ACCESS ON", "  STDC   FENV_ACCESS ON", "STDC FENV_ACCESS", "STDC FP_CONTRACT ON",
+      "STDCFENV_ACCESS ON", "STDC FENV_ACCESSORY ON", "STDC\x0BFENV_ACCESS ON",
+      "STDC\x0CFENV_ACCESS\x0CON"].map isFenvAccess =
+      [true, true, true, false, false, false, true, true] := by
   decide +kernel

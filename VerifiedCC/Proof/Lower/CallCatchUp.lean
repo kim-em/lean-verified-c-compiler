@@ -71,6 +71,10 @@ theorem Own.callHead {h n₀ c₀ r₀ n₀'} (ho : Own X G ρ m h n₀ c₀ r�
     · rcases setsFrom_append_head (by simpa only [Overflow.code] using he) with h | h
       · rw [h] at hi; cases hi
       · cases h; simp [Cfg.isCall] at hi
+  case copy hp =>
+    exfalso
+    cases hp
+    simp at he; obtain ⟨rfl, -⟩ := he; simp [Cfg.isCall] at hi
   case logRight =>
     exfalso
     cases ‹TruthR _ _ _› <;> simp at he <;> obtain ⟨rfl, -⟩ := he <;> simp [Cfg.isCall] at hi
@@ -107,7 +111,7 @@ theorem MCallee.catchUp (hA : AtomR X G L a) {m₀ : C.Mem} {kf n callee n₁} (
       rcases LowR.catchUp hA h rfl (gr_src hg) (tr_src ht) with ⟨v, fp, hs, hv⟩ | hw
       · exact .inl ⟨v, fp, hs, hv.1⟩
       · exact .inr hw
-    | @direct fn f _ ln hd hl =>
+    | @direct _ fn f _ ln hd hl =>
       obtain ⟨ty₁, c₁, l₁, cf, fe, ty, c, l, rfl⟩ := directOf_some hd
       have hk : C.kidsOf (.conv .functionDecay (.mk (.var (.global f)) ty₁ c₁ l₁) cf fe) =
           some [.mk (.var (.global f)) ty₁ c₁ l₁] := rfl

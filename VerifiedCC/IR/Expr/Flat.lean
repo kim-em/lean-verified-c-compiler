@@ -37,6 +37,7 @@ namespace VerifiedCC.IR
 @[reducible] def Sty.width : Sty → Nat
   | .int w _ => w.n
   | .ptr => 64
+  | .flt f => f.bits
 
 /-- The value a bit vector denotes at signedness `s`. -/
 def ival {n : Nat} (s : Bool) (x : BitVec n) : Int := if s then x.toInt else x.toNat
@@ -59,6 +60,39 @@ abbrev FVal := Σ t : Sty, BitVec t.width
 
 /-- A C `int` 0 or 1. -/
 def boolBits (b : Bool) : BitVec 32 := if b then 1 else 0
+
+/-! ### Floating values below the bridge (the floats slice)
+
+A floating temporary holds its value's bit pattern, which is what the C
+semantics' value is (`C.Val.f32`, `C.Val.f64`): the deterministic
+floating operations are the C semantics' on the value of the bits
+(`fltVal`). -/
+
+/-- The bit pattern of a value of format `f`. -/
+def fltBits : (f : C.FFmt) → C.Val → Option (BitVec f.bits)
+  | .f32, .f32 b => some b
+  | .f64, .f64 b => some b
+  | _, _ => none
+
+/-- The C view's operator of a floating arithmetic operator. -/
+def FBin.cop : FBin → IEEEFloat.C.BinOp
+  | .add => .add | .sub => .sub | .mul => .mul | .div => .div
+
+/-- Floating arithmetic below the bridge: the x86 result (`addss`,
+`addsd`, …, in the default environment), one of the results the C view
+permits (`X86Float.C.BinOp.eval_permitted`). -/
+def farithBits (op : FBin) : (f : C.FFmt) → BitVec f.bits → BitVec f.bits → BitVec f.bits
+  | .f32, a, b => X86Float.C.BinOp.eval IEEEFloat.Format.binary32 op.cop a b
+  | .f64, a, b => X86Float.C.BinOp.eval IEEEFloat.Format.binary64 op.cop a b
+
+/-- A conversion between the floating formats below the bridge: the
+identity to the same format (no instruction), else the x86 result
+(`cvtss2sd`, `cvtsd2ss`). -/
+def fconvBits : (f f' : C.FFmt) → BitVec f.bits → BitVec f'.bits
+  | .f32, .f32, a => a
+  | .f64, .f64, a => a
+  | .f32, .f64, a => X86Float.C.Single.toDouble a
+  | .f64, .f32, a => X86Float.C.Double.toFloat a
 
 /-- Flat evaluation. `none`: the C operator is undefined, or a symbol or
 slot has no address. -/
@@ -93,6 +127,24 @@ def Expr.feval (sym : SymRef → Option Nat) (slot : SlotId → Option Nat) (env
   | _, .sym g => (sym g).map (BitVec.ofNat 64)
   | _, .slot s => (slot s).map (BitVec.ofNat 64)
   | _, .null => some 0
+  | _, .fconst b => some b
+  | _, @Expr.fneg f a => do
+      let x ← a.feval sym slot env
+      fltBits f (← C.fltNeg f (fltVal f x))
+  | _, @Expr.fcmp f op a b => do
+      let x ← a.feval sym slot env
+      let y ← b.feval sym slot env
+      pure (boolBits (← C.fltCmp f op.op (fltVal f x) (fltVal f y)))
+  | _, @Expr.ftruth f a => do
+      let x ← a.feval sym slot env
+      pure (boolBits (← C.fltTruth (fltVal f x)))
+  | _, @Expr.itof _ s f a => do
+      let x ← a.feval sym slot env
+      fltBits f (intToFltS s f (ival s x))
+  | _, @Expr.ftoi f w s a => do
+      let x ← a.feval sym slot env
+      let r ← fltToIntS w s f (fltVal f x)
+      pure (BitVec.ofInt w.n r)
 
 /-- Evaluate a list of expressions of any types. -/
 def Expr.fevalList (sym : SymRef → Option Nat) (slot : SlotId → Option Nat) (env : FTemps) :

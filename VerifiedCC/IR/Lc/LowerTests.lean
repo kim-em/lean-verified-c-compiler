@@ -64,18 +64,27 @@ def Instr.tag : Instr → String
   | .set _ (.conv _) => "set conv"
   | .set _ (.un op _) => s!"set {reprStr op}"
   | .set _ (.lnot _) => "set lnot"
+  | .set _ (.fconst _) => "set fconst"
+  | .set _ (.fneg _) => "set fneg"
+  | .set _ (.fcmp op _ _) => s!"set fcmp {reprStr op}"
+  | .set _ (.ftruth _) => "set ftruth"
+  | .set _ (.itof _) => "set itof"
+  | .set _ (.ftoi _) => "set ftoi"
   | .set _ _ => "set"
   | .load (t := t) _ _ _ => s!"load {reprStr t}"
   | .store (t := t) _ _ _ => s!"store {reprStr t}"
   | .init (t := t) _ _ _ => s!"init {reprStr t}"
-  | .ptrAdd _ _ _ sc => s!"ptrAdd {sc}"
+  | .ptrAdd _ _ _ sc _ => s!"ptrAdd {sc}"
   | .ptrCmp _ op _ _ => s!"ptrCmp {reprStr op}"
   | .ptrDiff .. => "ptrDiff"
   | .ptrToInt .. => "ptrToInt"
   | .intToPtr .. => "intToPtr"
   | .ptrTruth .. => "ptrTruth"
+  | .copy _ _ n => s!"copy {n}"
   | .call _ (.direct f) _ args => s!"call {f.name}/{args.length}"
   | .call .. => "call indirect"
+  | .farith _ op _ _ => s!"farith {reprStr op}"
+  | .fconv .. => "fconv"
 
 def tags : Lc.Stmt → List String
   | .skip => []
@@ -113,6 +122,112 @@ def bodyTagsAny (src : String) (f : String) : List String :=
       | some fn => tags fn.body
       | none => ["no function"]
     | .error e => [reprStr e]
+
+/-- The same, for a source of the floats slice: the lowering at
+`floats` (`Lower.unit … true`), without the source predicates, which
+refuse floating types (`Slice.check`, `Typed.check`). -/
+def bodyTagsF (src : String) (f : String) : List String :=
+  match parse src with
+  | .error e => [e]
+  | .ok p => match Lower.unit Target.x86_64_linux p true with
+    | .ok u => match u.funcs.find? (·.name.name == f) with
+      | some fn => tags fn.body
+      | none => ["no function"]
+    | .error e => [reprStr e]
+
+/-- The shape of an expression: its operators and operands, with each
+temporary `t` and each integer constant `c`. -/
+def eShape {t : Sty} : Expr t → String
+  | .temp _ => "t"
+  | .const _ => "c"
+  | .fconst b => s!"fconst {b.toNat}"
+  | .ftruth a => s!"ftruth({eShape a})"
+  | .lnot a => s!"lnot({eShape a})"
+  | .conv a => s!"conv({eShape a})"
+  | .cmp _ a b => s!"cmp({eShape a}, {eShape b})"
+  | .fcmp _ a b => s!"fcmp({eShape a}, {eShape b})"
+  | .fneg a => s!"fneg({eShape a})"
+  | .itof a => s!"itof({eShape a})"
+  | .ftoi a => s!"ftoi({eShape a})"
+  | _ => "e"
+
+/-- The conditions of a statement's branches and the values of its
+`set`s, in order. -/
+def shapes : Lc.Stmt → List String
+  | .instr (.set _ e) => [s!"set {eShape e}"]
+  | .ite c a b => [s!"ite {eShape c}"] ++ shapes a ++ shapes b
+  | .seq a b => shapes a ++ shapes b
+  | .block b | .loop b | .scope _ b | .label _ b | .case _ _ _ b | .dflt _ b | .switch _ b => shapes b
+  | _ => []
+
+/-- An expression with its temporaries (`t0`, `t1`, …; `k` a constant). -/
+def eNum {t : Sty} : Expr t → String
+  | .temp x => s!"t{x.idx}"
+  | .const _ => "k"
+  | .fconst b => s!"f{b.toNat}"
+  | .itof a => s!"itof({eNum a})"
+  | .ftoi a => s!"ftoi({eNum a})"
+  | _ => "e"
+
+/-- The flow of values through the instructions: what each defines from
+what, and what is stored and returned. -/
+def flow : Lc.Stmt → List String
+  | .instr (.set x e) => [s!"t{x.idx} := {eNum e}"]
+  | .instr (.load x _ _) => [s!"t{x.idx} := load"]
+  | .instr (.store _ v _) => [s!"store {eNum v}"]
+  | .instr (.farith x op a b) =>
+    let o := match op with | .add => "add" | .sub => "sub" | .mul => "mul" | .div => "div"
+    [s!"t{x.idx} := farith {o} {eNum a} {eNum b}"]
+  | .instr (.fconv x a) => [s!"t{x.idx} := fconv {eNum a}"]
+  | .instr (.call (some ⟨_, x⟩) (.direct g) _ _) => [s!"t{x.idx} := call {g.name}"]
+  | .ret (some ⟨_, e⟩) => [s!"ret {eNum e}"]
+  | .seq a b => flow a ++ flow b
+  | .block b | .scope _ b => flow b
+  | _ => []
+
+/-- The same, for function `f` of a source of the floats slice, lowered
+at `floats`. -/
+def bodyFlowF (src : String) (f : String) : List String :=
+  match parse src with
+  | .error e => [e]
+  | .ok p => match Lower.unit Target.x86_64_linux p true with
+    | .ok u => match u.funcs.find? (·.name.name == f) with
+      | some fn => flow fn.body
+      | none => ["no function"]
+    | .error e => [reprStr e]
+
+/-- The same, for function `f` of a source of the floats slice, lowered
+at `floats`. -/
+def bodyShapesF (src : String) (f : String) : List String :=
+  match parse src with
+  | .error e => [e]
+  | .ok p => match Lower.unit Target.x86_64_linux p true with
+    | .ok u => match u.funcs.find? (·.name.name == f) with
+      | some fn => shapes fn.body
+      | none => ["no function"]
+    | .error e => [reprStr e]
+
+/-- The `whole` hints of the `ptrAdd`s of a statement, in order. -/
+def wholes : Lc.Stmt → List (Option Nat)
+  | .instr (.ptrAdd _ _ _ _ w) => [w]
+  | .seq a b | .ite _ a b => wholes a ++ wholes b
+  | .block b | .loop b | .scope _ b | .label _ b | .case _ _ _ b | .dflt _ b | .switch _ b => wholes b
+  | _ => []
+
+/-- The same, for function `f` of a lowered source. -/
+def bodyWholes (src : String) (f : String) : List (Option Nat) :=
+  match lowerSrc src with
+  | .ok u => match u.funcs.find? (·.name.name == f) with
+    | some fn => wholes fn.body
+    | none => []
+  | .error _ => []
+
+/- A member access commits an ambiguous base by the size of the whole
+structure (`Red.member`), also at offset 0; pointer arithmetic commits
+by its offset. -/
+#guard bodyWholes "struct s { int a; long b; }; long f(struct s *p) { return p->a + p->b; }" "f" =
+  [some 16, some 16]
+#guard bodyWholes "int f(int *p) { return *(p + 1); }" "f" = [none]
 
 /-! ### Expressions: one instruction per operator, left to right -/
 
@@ -588,10 +703,13 @@ of a tree of `unsigned long` operations (`Compile.BitOps`); so is
 undefined); `__builtin_trap`, lowered to `trap`; and the overflow-checking
 builtins, lowered to `set`s of two-word `unsigned long` arithmetic (eleven
 for `__builtin_add_overflow` and `__builtin_sub_overflow`, fifteen for
-`__builtin_mul_overflow`) and the store (`Compile.Overflow`).
+`__builtin_mul_overflow`) and the store (`Compile.Overflow`); and
+`__builtin_memcpy` of a constant size from 0 to 4096 (`Slice.memcpyLen?`:
+an integer literal, possibly converted, or `sizeof`), whose value is
+discarded, lowered to one `copy`.
 `__builtin_expect`, `__builtin_constant_p` and offsetof are elaborated
-away by the frontend. The other builtins (`__builtin_memcpy`, the
-varargs and floating ones) are rejected. -/
+away by the frontend. The other builtins (the varargs and floating ones)
+are rejected. -/
 
 #guard bodyTags "int f(unsigned x) { return __builtin_popcount(x); }" "f" =
   ["scope []", "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) false", "set conv", "ret value", "end"]
@@ -604,7 +722,45 @@ varargs and floating ones) are rejected. -/
 #guard rejections "void f(void) { __builtin_trap(); }" = []
 #guard bodyTags "void f(int x) { if (x) __builtin_trap(); }" "f" =
   ["scope []", "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true", "ite", "trap", "else", "fi", "end"]
-#guard rejections "void f(char *p, char *q) { __builtin_memcpy(p, q, 1); }" = ["slice.expr"]
+-- `__builtin_memcpy`: a literal size (`int`, converted to `size_t`), an
+-- `unsigned long` literal and `sizeof` are accepted, each lowered to one
+-- `copy`; a size that is not a constant, or above 4096, is rejected, as is
+-- a destination that is not converted from a pointer of the slice.
+#guard rejections "void f(char *p, char *q) { __builtin_memcpy(p, q, 1); }" = []
+#guard bodyTags "void f(char *p, char *q) { __builtin_memcpy(p, q, 13); }" "f" =
+  ["scope []", "load VerifiedCC.IR.Sty.ptr", "load VerifiedCC.IR.Sty.ptr", "copy 13", "end"]
+#guard (bodyTags "void f(int *p, long *q) { __builtin_memcpy(p, q, 0); __builtin_memcpy(p, q, 4096UL);
+  __builtin_memcpy(q, p, sizeof *q); }" "f").filter (·.startsWith "copy") = ["copy 0", "copy 4096", "copy 8"]
+#guard rejections "void f(char *p, char *q, unsigned long n) { __builtin_memcpy(p, q, n); }" = ["slice.expr"]
+#guard rejections "void f(char *p, char *q) { __builtin_memcpy(p, q, 4097); }" = ["slice.expr"]
+#guard rejections "void f(char *p, char *q) { __builtin_memcpy(p, q, 4096 + 1); }" = ["slice.expr"]
+-- The pattern is on the operand as the frontend gives it: an in-range
+-- constant expression is refused too, while an enumeration constant, which
+-- the frontend gives as an integer constant, is accepted.
+#guard rejections "void f(char *p, char *q) { __builtin_memcpy(p, q, 1 + 1); }" = ["slice.expr"]
+#guard rejections "void f(char *p, char *q) { __builtin_memcpy(p, q, _Alignof(int)); }" = ["slice.expr"]
+#guard rejections "void f(char *p, char *q) { __builtin_memcpy(p, q, (unsigned)4); }" = ["slice.expr"]
+#guard (bodyTags "enum { N = 4 }; void f(char *p, char *q) { __builtin_memcpy(p, q, N); }" "f").filter
+  (·.startsWith "copy") = ["copy 4"]
+#guard (bodyTags "void f(char *p, char *q) { for (__builtin_memcpy(p, q, 5); 0;) ; }" "f").filter
+  (·.startsWith "copy") = ["copy 5"]
+#guard rejections "void f(char *p, char *q) { __builtin_memcpy(p, q, -1); }" = ["slice.expr"]
+#guard (rejections "void f(void *p, char *q) { __builtin_memcpy(p, q, 1); }").contains "slice.expr"
+-- Its value (of type `void *`) is admitted only where it is discarded: as
+-- a statement, the third clause of a `for`, the operand of a cast to
+-- `void`, or the left operand of a comma. A use of it is rejected.
+#guard (bodyTags "void f(char *p, char *q, int n) { (void)__builtin_memcpy(p, q, 2);
+  (__builtin_memcpy(p, q, 3), n); for (; n; __builtin_memcpy(p, q, 4)) n--; }" "f").filter
+  (·.startsWith "copy") = ["copy 2", "copy 3", "copy 4"]
+#guard rejections "void f(char *p, char *q) { if (__builtin_memcpy(p, q, 4)) ; }" = ["slice.expr"]
+#guard rejections "void f(char *p, char *q) { __builtin_memcpy(p, __builtin_memcpy(p, q, 4), 4); }" =
+  ["slice.expr"]
+#guard rejections "char *f(char *p, char *q) { return __builtin_memcpy(p, q, 4); }" =
+  ["slice.conv", "slice.expr"]
+-- A comma of type `void *` (its right operand is the copy) is outside the
+-- slice's types.
+#guard rejections "void f(char *p, char *q, int n) { n = (n, __builtin_memcpy(p, q, 4)) != 0; }" =
+  ["slice.type", "slice.type"]
 #guard rejections "int f(int a, int b) { int r; return __builtin_add_overflow(a, b, &r); }" = []
 #guard bodyTags "int f(int a, int b) { int r; return __builtin_add_overflow(a, b, &r); }" "f" =
   ["scope [2]", "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true",
@@ -1092,6 +1248,22 @@ theorem typed_decl_proto :
       Frontend.Typed.check (declsUnproto "unused")) = (true, false, true) := by
   decide +kernel
 
+/-- `declsProg` with the declaration `name` given one `int` parameter,
+variadic if `v` (`int name(int, ...)`, C17 6.7.6.3: a parameter before
+the ellipsis). -/
+def declsVariadic (v : Bool) (name : String) : Ast.Program :=
+  { declsProg with functions := declsProg.functions.map fun f =>
+      if f.name == name then { f with type := match f.type with | .mk r _ _ p => .mk r [intTy] v p } else f }
+
+/-- A used declaration is not variadic (`Typed.check`, for
+`Target.Open.extOf_lookup`: the interface intercepts no variadic
+function); an unused one may be, and the used one with the same fixed
+parameter and no ellipsis is accepted. -/
+theorem typed_decl_variadic :
+    (Frontend.Typed.check (declsVariadic true "used"), Frontend.Typed.check (declsVariadic true "unused"),
+      Frontend.Typed.check (declsVariadic false "used")) = (false, true, true) := by
+  decide +kernel
+
 theorem typed_funType_proto :
     (Frontend.Typed.funTypeOk (.mk intTy [] false true), Frontend.Typed.funTypeOk (.mk intTy [] false false)) =
       (true, false) := by
@@ -1212,7 +1384,7 @@ def cInt? : {t : Sty} → IR.Expr t → Option Int
 counter, the size of the elements, the value stored, the step. -/
 def zeroLoops : Lc.Stmt → List (Option Int × Nat × Option Int × Option Int)
   | .loop (.seq (.ite (.cmp _ _ k) _ _)
-      (.seq (.instr (.ptrAdd _ _ _ es)) (.seq (.instr (.init _ v _)) (.instr (.set _ (.bin _ _ c)))))) =>
+      (.seq (.instr (.ptrAdd _ _ _ es _)) (.seq (.instr (.init _ v _)) (.instr (.set _ (.bin _ _ c)))))) =>
       [(cInt? k, es, cInt? v, cInt? c)]
   | .seq a b | .ite _ a b => zeroLoops a ++ zeroLoops b
   | .block b | .loop b | .scope _ b => zeroLoops b
@@ -1285,5 +1457,210 @@ theorem lower_zero_run :
       | .ok fn => (UnionZero.zeroLoops fn.body, UnionZero.consts fn.body)
       | .error _ => ([], [], [])) = ([(some 64, 1, some 0, some 1), (some 63, 1, some 0, some 1)], [0, 0], [0, 1, 0]) := by
   decide +kernel
+
+/-! ### The floats slice behind its flag (floats PR 3b-1)
+
+The lowering of floating expressions, at `floats` (`Lower.unit … true`,
+`bodyTagsF`). `lower` refuses them: the source predicates are pinned off
+the floats slice (`Slice.check`, `Typed.check`), and so is the lowering's
+own flag (`Lower.unit`'s default). -/
+
+/- Arithmetic is `farith`, left to right; a constant is an operand. -/
+#guard bodyTagsF "double f(double x, double y) { return x * y + 1.0; }" "f" =
+  ["scope []", "load VerifiedCC.IR.Sty.flt (VerifiedCC.C.FFmt.f64)", "load VerifiedCC.IR.Sty.flt (VerifiedCC.C.FFmt.f64)",
+   "farith VerifiedCC.IR.FBin.mul", "farith VerifiedCC.IR.FBin.add", "ret value", "end"]
+/- Comparison is `fcmp`, at the operands' format. -/
+#guard bodyTagsF "int f(float x) { return x > 0.5f; }" "f" =
+  ["scope []", "load VerifiedCC.IR.Sty.flt (VerifiedCC.C.FFmt.f32)", "set fcmp VerifiedCC.IR.Cmp.gt", "ret value", "end"]
+/- Conversions: between the formats `fconv`, to and from integers `ftoi`
+and `itof`. -/
+#guard bodyTagsF "float f(double x) { return (float)x; }" "f" =
+  ["scope []", "load VerifiedCC.IR.Sty.flt (VerifiedCC.C.FFmt.f64)", "fconv", "ret value", "end"]
+#guard bodyTagsF "double f(float x) { return x; }" "f" =
+  ["scope []", "load VerifiedCC.IR.Sty.flt (VerifiedCC.C.FFmt.f32)", "fconv", "ret value", "end"]
+#guard bodyTagsF "int f(double x) { return (int)x; }" "f" =
+  ["scope []", "load VerifiedCC.IR.Sty.flt (VerifiedCC.C.FFmt.f64)", "set ftoi", "ret value", "end"]
+#guard bodyTagsF "double f(long i) { return i; }" "f" =
+  ["scope []", "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b64) true", "set itof", "ret value", "end"]
+/- Truth values (`ftruth`, an operand of the branch, `!` and the
+conversion to `_Bool`), negation `fneg`. -/
+#guard bodyTagsF "int f(double x) { if (x) return 1; return !x; }" "f" =
+  ["scope []", "load VerifiedCC.IR.Sty.flt (VerifiedCC.C.FFmt.f64)", "ite", "ret value", "else", "fi",
+   "load VerifiedCC.IR.Sty.flt (VerifiedCC.C.FFmt.f64)", "set lnot", "ret value", "end"]
+#guard bodyTagsF "_Bool f(double x) { return x; }" "f" =
+  ["scope []", "load VerifiedCC.IR.Sty.flt (VerifiedCC.C.FFmt.f64)", "set conv", "ret value", "end"]
+#guard bodyTagsF "int f(double x) { return x && 1; }" "f" =
+  ["scope []", "load VerifiedCC.IR.Sty.flt (VerifiedCC.C.FFmt.f64)", "ite", "set VerifiedCC.IR.Cmp.ne", "else", "set",
+   "fi", "ret value", "end"]
+/- The operands: the truth value of a floating operand is `ftruth` of it
+(never an `ftoi`, which would take `0.5` to `0`), in a branch's
+condition, under `!`, before the conversion to `_Bool`, and as either
+operand of `&&` and `||`. -/
+#guard bodyShapesF "int f(double x) { if (x) return 1; return !x; }" "f" = ["ite ftruth(t)", "set lnot(ftruth(t))"]
+#guard bodyShapesF "_Bool f(double x) { return x; }" "f" = ["set conv(cmp(ftruth(t), c))"]
+#guard bodyShapesF "int f(double x, float y) { return x && y; }" "f" = ["ite ftruth(t)", "set ftruth(t)", "set c"]
+#guard bodyShapesF "int f(double x, float y) { return x || y; }" "f" = ["ite ftruth(t)", "set c", "set ftruth(t)"]
+#guard bodyShapesF "int f(void) { double h = 0.5; return !h; }" "f" = ["set lnot(ftruth(t))"]
+#guard bodyTagsF "double f(double x) { return -x; }" "f" =
+  ["scope []", "load VerifiedCC.IR.Sty.flt (VerifiedCC.C.FFmt.f64)", "set fneg", "ret value", "end"]
+/- Compound assignment at the floating computation type, converting the
+right operand first and the result back to the object's type; postfix
+`++` adds `1.0`. -/
+#guard bodyTagsF "double f(double d) { d += 2; return d++; }" "f" =
+  ["scope []", "set itof", "load VerifiedCC.IR.Sty.flt (VerifiedCC.C.FFmt.f64)", "fconv", "farith VerifiedCC.IR.FBin.add",
+   "fconv", "store VerifiedCC.IR.Sty.flt (VerifiedCC.C.FFmt.f64)", "load VerifiedCC.IR.Sty.flt (VerifiedCC.C.FFmt.f64)",
+   "farith VerifiedCC.IR.FBin.add", "store VerifiedCC.IR.Sty.flt (VerifiedCC.C.FFmt.f64)", "ret value", "end"]
+/- A `float` lvalue computed in `double`: widened, added in binary64,
+narrowed, and the narrowed value both stored and the result
+(C17 6.3.1.8, 6.5.16.2p3). -/
+#guard bodyFlowF "float f(float x, double y) { return x += y; }" "f" =
+  ["t0 := load", "t1 := load", "t2 := fconv t1", "t3 := farith add t2 t0", "t4 := fconv t3", "store t4", "ret t4"]
+
+/- The controlling expression of each loop is `ftruth` of a floating
+operand (`loopTest`). -/
+#guard (bodyShapesF "int f(double x) { while (x) x = x - 1.0; return 0; }" "f").contains "ite ftruth(t)"
+#guard (bodyShapesF "int f(double x) { do x = x - 1.0; while (x); return 0; }" "f").contains "ite ftruth(t)"
+#guard (bodyShapesF "int f(double x) { for (; x; x = x - 1.0) ; return 0; }" "f").contains "ite ftruth(t)"
+
+/-- The initial data of global `g` of a source of the floats slice,
+lowered at `floats`. -/
+def globalInitF (src : String) (g : String) : Option (Array Ast.DataItem) :=
+  match parse src with
+  | .error _ => none
+  | .ok p => match Lower.unit Target.x86_64_linux p true with
+    | .ok u => (u.globals.find? (·.name.name == g)).bind (·.init)
+    | .error _ => none
+
+/- A global's floating initialiser keeps its bits: `-0.0` in binary64 and
+the least binary32 subnormal. -/
+#guard (globalInitF "double g = -0.0;" "g").map (·.toList) = some [.float64 0x8000000000000000]
+#guard (globalInitF "float g = 0x1p-149f;" "g").map (·.toList) = some [.float32 0x00000001]
+
+/- A floating condition choosing between a `float` and a `double` call:
+`ftruth` of the condition, each call in its own arm, the `float` one
+widened to the result's `double` (C17 6.5.15p3, p5). -/
+#guard bodyShapesF "float g(void); double h(void); double f(double c) { return c ? g() : h(); }" "f" =
+  ["ite ftruth(t)", "set t", "set t"]
+#guard bodyTagsF "float g(void); double h(void); double f(double c) { return c ? g() : h(); }" "f" =
+  ["scope []", "load VerifiedCC.IR.Sty.flt (VerifiedCC.C.FFmt.f64)", "ite", "call g/0", "fconv", "set", "else",
+   "call h/0", "set", "fi", "ret value", "end"]
+
+/- Postfix `++` returns the value loaded, prefix `++` the sum stored, of
+`1.0` in the object's format (`--` subtracts it)
+(C17 6.5.2.4p2, 6.5.3.1p2); `x += g()` loads `x` after the call, as the
+integer compound assignment does (the call may store to `x`). -/
+#guard bodyFlowF "double f(double d) { return d++; }" "f" = ["t0 := load", "t1 := farith add t0 f4607182418800017408", "store t1", "ret t0"]
+#guard bodyFlowF "float f(float d) { return d--; }" "f" =
+  ["t0 := load", "t1 := farith sub t0 f1065353216", "store t1", "ret t0"]
+#guard bodyFlowF "double f(double d) { return ++d; }" "f" = ["t0 := load", "t1 := farith add t0 f4607182418800017408", "store t1", "ret t1"]
+#guard bodyFlowF "double x; double g(void) { x = 2.0; return 1.0; } double f(void) { x += g(); return x; }" "f" =
+  ["t0 := call g", "t1 := load", "t2 := fconv t1", "t3 := farith add t2 t0", "t4 := fconv t3", "store t4", "t5 := load",
+   "ret t5"]
+#guard bodyTagsF "int f(int i) { i *= 2.5; return i; }" "f" =
+  ["scope []", "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true", "set itof", "farith VerifiedCC.IR.FBin.mul",
+   "set ftoi", "store VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true",
+   "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true", "ret value", "end"]
+/- Division keeps its operands' order: `x / y` divides `x` by `y`. -/
+#guard bodyFlowF "float f(float x, float y) { return x / y; }" "f" =
+  ["t0 := load", "t1 := load", "t2 := farith div t0 t1", "ret t2"]
+
+/-- The signature of the declaration `g` of a source of the floats slice,
+lowered at `floats`. -/
+def declSigF (src : String) (g : String) : Option Sig :=
+  match parse src with
+  | .error _ => none
+  | .ok p => match Lower.unit Target.x86_64_linux p true with
+    | .ok u => (u.decls.find? (·.name.name == g)).map (·.sig)
+    | .error _ => none
+
+/- A used declaration of floating signature is kept, with it. -/
+#guard declSigF "double g(double); double f(float x) { return g(x); }" "g" =
+  some ⟨[.flt .f64], some (.flt .f64)⟩
+#guard declSigF "float g(float, int); float f(float x) { return g(x, 1); }" "g" =
+  some ⟨[.flt .f32, .int .b32 true], some (.flt .f32)⟩
+
+/-- The signature, and the types and operands of the arguments, of each
+call of a body. -/
+def callArgs : Lc.Stmt → List (Sig × List (Sty × String))
+  | .instr (.call _ _ sig vs) => [(sig, vs.map fun v => (v.1, eNum v.2))]
+  | .seq a b | .ite _ a b => callArgs a ++ callArgs b
+  | .block b | .scope _ b | .loop b | .switch _ b => callArgs b
+  | .label _ b | .case _ _ _ b | .dflt _ b => callArgs b
+  | .skip | .instr _ | .exit _ | .ret _ | .goto _ _ | .trap => []
+
+/-- The same, for function `f` of a source of the floats slice, lowered
+at `floats`. -/
+def callArgsF (src : String) (f : String) : List (Sig × List (Sty × String)) :=
+  match parse src with
+  | .error _ => []
+  | .ok p => match Lower.unit Target.x86_64_linux p true with
+    | .ok u => match u.funcs.find? (·.name.name == f) with
+      | some fn => callArgs fn.body
+      | none => []
+    | .error _ => []
+
+/- A call of a mixed prototype passes its arguments at the parameters'
+types (C17 6.5.2.2p7): the `float` argument converted to `double` (the
+`fconv`'s result `t1`, not the loaded `t0`), then the `int`, and the
+call carries the signature `(double, int) -> double`; so does a call in
+a `switch`'s `case`. -/
+#guard callArgsF "double g(double, int); double f(float x) { return g(x, 1); }" "f" =
+  [(⟨[.flt .f64, .int .b32 true], some (.flt .f64)⟩, [(.flt .f64, "t1"), (.int .b32 true, "k")])]
+#guard callArgsF "double g(double, int); double f(float x, int i) { switch (i) { case 0: return g(x, 1); } return 0.0; }" "f" =
+  [(⟨[.flt .f64, .int .b32 true], some (.flt .f64)⟩, [(.flt .f64, "t2"), (.int .b32 true, "k")])]
+#guard bodyFlowF "double g(double, int); double f(float x) { return g(x, 1); }" "f" =
+  ["t0 := load", "t1 := fconv t0", "t2 := call g", "ret t2"]
+
+/- A call converts a `float` argument to the parameter's `double`. -/
+#guard bodyTagsF "double g(double); double f(float x) { return g(x); }" "f" =
+  ["scope []", "load VerifiedCC.IR.Sty.flt (VerifiedCC.C.FFmt.f32)", "fconv", "call g/1", "ret value", "end"]
+/- Without the flag the lowering refuses floating types, and `lower`
+rejects them. -/
+#guard bodyTagsAny "double f(double x) { return x; }" "f" =
+  ["VerifiedCC.Compile.CompileError.internal \"lower\" \"the parameter 'x' has a type outside the lowering's\""]
+#guard rejections "double f(double x) { return x; }" != []
+
+/-- `Typed.check` and `Typed.checkAt true` of a source. -/
+def typedAt (src : String) : Option (Bool × Bool) :=
+  match parse src with
+  | .ok p => some (Frontend.Typed.check p, Frontend.Typed.checkAt true p)
+  | .error _ => none
+
+/- The typing facts: pinned off the floats slice (`Typed.check`), and
+with it (`Typed.checkAt true`). -/
+#guard typedAt "double f(double x, double y) { return x * y + 1.0; }" = some (false, true)
+#guard typedAt "double g; float h = 1.5f; int f(int i) { double d = i; d += 2.0; d++; g = d; return (int)d + (h < g); }" =
+  some (false, true)
+#guard typedAt "double g(double); double f(float x) { return g(x); }" = some (false, true)
+#guard typedAt "int f(double *p) { return 0; }" = some (false, false)
+/-- `double`, and the constant `1.0`. -/
+def dblTy : Ast.QualType := .mk (.float .double) {} none
+def oneD : Ast.Expr := .mk (.floatConst (.binary64 0x3FF0000000000000)) dblTy .rvalue pos0
+
+/-- With floats, `(p, 1.0)` of type `double` is a node of the floats slice
+(`Typed.fltNode`), and `(void)1.0` one of `node'`; without them the
+comma is refused. -/
+theorem typed_flt_nodes :
+    (Frontend.Typed.expr ctxPv (.mk (.comma readP oneD) dblTy .rvalue pos0) true = true ∧
+      Frontend.Typed.expr ctxPv (.mk (.comma readP oneD) dblTy .rvalue pos0) = false) ∧
+    Frontend.Typed.expr ctxPv (.mk (.conv .toVoid oneD false false) voidTy .rvalue pos0) true = true := by
+  decide
+
+/-- `double f(void) { return 1.0; }`, alone in a unit. -/
+def dblFn : Ast.FunctionDecl :=
+  { constFn with type := Ast.FunType.mk dblTy [] false true, body := some (jumpBody (.block #[] #[.ret (some oneD)])) }
+
+def dblUnit : Ast.Program := { (default : Ast.Program) with functions := #[dblFn] }
+
+/-- **The typing facts' pin** (`Typed.check` is `checkAt false`): a
+floating result is refused by the typing facts of the language the
+compiler accepts, and accepted by the floats slice's. -/
+theorem typed_check_pin : (Frontend.Typed.check dblUnit, Frontend.Typed.checkAt true dblUnit) = (false, true) := by
+  decide
+
+/- Each operand is checked once (`Typed.fltNode`): 40 nested floating
+conditionals check in linear time. -/
+#guard typedAt ("double f(int c) { return " ++ String.join (List.replicate 40 "c ? 0.0 : (") ++ "1.0" ++
+  String.join (List.replicate 40 ")") ++ "; }") = some (false, true)
 
 end VerifiedCC.IR.Lc.LowerTests

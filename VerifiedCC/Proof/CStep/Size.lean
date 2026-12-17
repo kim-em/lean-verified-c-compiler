@@ -16,13 +16,16 @@ namespace VerifiedCC.Proof.CStep
 
 open CFrontend CFrontend.Ast VerifiedCC.C
 
-theorem elemSize_of_scalar {T : Target} {cs : Array Composite} {t : CType} {n : Nat}
-    (h : scalarSize T t = some n) : elemSize T cs t = some n := by
-  cases t <;> simp_all [elemSize, scalarSize]
+/-- A scalar's size. -/
+theorem objSize_scalar {T : Target} {cs : Array Composite} {t : CType} {n : Nat}
+    (h : scalarSize T t = some n) : objSize T cs t = some n := by
+  cases t <;> simp_all [objSize, scalarSize]
+  all_goals (obtain ⟨h1, rfl⟩ := h; exact h1)
 
-theorem elemAlign_of_scalar {T : Target} {cs : Array Composite} {t : CType} {n : Nat}
-    (h : scalarAlign T t = some n) : elemAlign T cs t = some n := by
-  cases t <;> simp_all [elemAlign, scalarAlign]
+/-- A scalar's alignment. -/
+theorem objAlign_scalar {T : Target} {cs : Array Composite} {t : CType} {n : Nat}
+    (h : scalarAlign T t = some n) : objAlign T cs t = some n := by
+  cases t <;> simp_all [objAlign, scalarAlign]
 
 /-- `objSize` is `sizeOf` where that has a size. -/
 theorem objSize_of_sizeOf {T : Target} {cs : Array Composite} {t : CType} {n : Nat}
@@ -31,10 +34,12 @@ theorem objSize_of_sizeOf {T : Target} {cs : Array Composite} {t : CType} {n : N
   | .array (.mk e _ _) (.fixed k), h =>
     simp only [C.sizeOf, objSize] at h ⊢
     obtain ⟨n', h1, rfl⟩ := Option.map_eq_some_iff.1 h
-    rw [elemSize_of_scalar h1]; rfl
-  | .array _ .incomplete, h => simp [C.sizeOf, scalarSize] at h
-  | .int _, h | .pointer _, h | .float _, h => simpa [C.sizeOf, objSize, elemSize] using h
-  | .void, h | .enum _, h | .function _, h | .composite _, h | .nullptr, h =>
+    rw [objSize_scalar h1]; rfl
+  | .array _ .incomplete, h | .array _ (.variable _), h | .array _ .unspecified, h =>
+    simp [C.sizeOf, scalarSize] at h
+  | .int _, h | .pointer _, h | .float _, h | .nullptr, h => simpa [C.sizeOf, objSize] using h
+  | .atomic .., h => simpa [C.sizeOf, objSize] using h
+  | .void, h | .enum _, h | .function _, h | .composite _, h =>
     simp [C.sizeOf, scalarSize] at h
 
 /-- `objAlign` is `alignOf` where that has an alignment. -/
@@ -43,16 +48,13 @@ theorem objAlign_of_alignOf {T : Target} {cs : Array Composite} {t : CType} {n :
   match t, h with
   | .array (.mk e _ _) (.fixed k), h =>
     simp only [alignOf, objAlign] at h ⊢
-    exact elemAlign_of_scalar h
-  | .array _ .incomplete, h => simp [alignOf, scalarAlign] at h
-  | .int _, h | .pointer _, h | .float _, h => simpa [alignOf, objAlign, elemAlign] using h
-  | .void, h | .enum _, h | .function _, h | .composite _, h | .nullptr, h =>
+    exact objAlign_scalar h
+  | .array _ .incomplete, h | .array _ (.variable _), h | .array _ .unspecified, h =>
     simp [alignOf, scalarAlign] at h
-
-/-- A scalar's size. -/
-theorem objSize_scalar {T : Target} {cs : Array Composite} {t : CType} {n : Nat}
-    (h : scalarSize T t = some n) : objSize T cs t = some n := by
-  cases t <;> simp_all [objSize, elemSize, scalarSize]
+  | .int _, h | .pointer _, h | .float _, h | .nullptr, h => simpa [alignOf, objAlign] using h
+  | .atomic .., h => simpa [alignOf, objAlign] using h
+  | .void, h | .enum _, h | .function _, h | .composite _, h =>
+    simp [alignOf, scalarAlign] at h
 
 end VerifiedCC.Proof.CStep
 

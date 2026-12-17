@@ -9,9 +9,11 @@ import VerifiedCC.Target.OpenIface
 /-!
 # The interface against the selected units (`IfaceMx`)
 
-**`ifaceMx`**: for C units `ps` that lower to `lcs`, whose selected
-linearisations emit (with options `os`), and that link
-(`C.Linked.WF`), `Proof.Emit.IfaceMx` holds of the selected units and
+**`ifaceMx`**: for C units `ps` that lower to `lcs`, whose allocated
+selected linearisations, allocated and destructed (`prepare`, as the
+back end emits them)
+emit (with options `os`), and that link (`C.Linked.WF`),
+`Proof.Emit.IfaceMx` holds of the allocated units and
 the C units' interface `Open.ifaceOf` (with the options' unit tags). The
 chain's `iface_lower` (`Main/Compose.lean`) is this theorem.
 
@@ -40,7 +42,7 @@ namespace VerifiedCC.Proof.Iface
 
 open CFrontend CFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower VerifiedCC.Backend.X64
 open VerifiedCC.Proof.Lower (Pw lower_ok unit_funcs srcL func_inv)
-open VerifiedCC.Proof.Emit (IfaceMx abiOfSig optsOf mx_funcsOf_mem unitChecks_of unitChecks_callDeclared
+open VerifiedCC.Proof.Emit (IfaceMx abiOfSig abiOfSig_fitsRegs optsOf mx_funcsOf_mem unitChecks_of unitChecks_callDeclared
   unitChecks_globals block_mem)
 
 /-! ### Symbols -/
@@ -177,17 +179,17 @@ end
 
 variable {os : List Opts} {ps : List Ast.Program} {lcs : List Lc.Unit} {objs : List Obj}
 
-/-- Unit `u` of the selected units, with its source and lowering. -/
+/-- Unit `u` of the allocated selected units, with its source and lowering. -/
 theorem unit_of (hl : ps.mapM lower = .ok lcs) {u : Nat} {un : Mx.Unit}
-    (hu : ((lcs.map linearise).map select)[u]? = some un) :
-    ∃ P U, ps[u]? = some P ∧ lcs[u]? = some U ∧ lower P = .ok U ∧ un = select (linearise U) := by
+    (hu : (((lcs.map linearise).map select).map prepare)[u]? = some un) :
+    ∃ P U, ps[u]? = some P ∧ lcs[u]? = some U ∧ lower P = .ok U ∧ un = prepare (select (linearise U)) := by
   obtain ⟨U, hU, rfl⟩ := ms_get hu
   obtain ⟨P, hP, hlow⟩ := lower_get_right hl hU
   exact ⟨P, U, hP, hU, hlow, rfl⟩
 
 /-- No definition of an external function no selected unit defines. -/
 theorem funDefs_nil (hl : ps.mapM lower = .ok lcs) {n : String}
-    (h : Mx.findDef ((lcs.map linearise).map select) ⟨none, n⟩ = none) : (srcL ps).funDefs ⟨none, n⟩ = [] := by
+    (h : Mx.findDef (((lcs.map linearise).map select).map prepare) ⟨none, n⟩ = none) : (srcL ps).funDefs ⟨none, n⟩ = [] := by
   apply List.eq_nil_iff_forall_not_mem.2
   intro x hx
   obtain ⟨hfd, hb⟩ := funDefs_inv hx
@@ -197,8 +199,8 @@ theorem funDefs_nil (hl : ps.mapM lower = .ok lcs) {n : String}
   obtain ⟨hlk, rfl⟩ := symOf_none hs
   obtain ⟨U, hU, hlow⟩ := lower_get_left hl hP
   obtain ⟨lf, hlf, hfn⟩ := funcsOf_mem_left (unit_funcs (lower_ok hlow).2.2) f hf b hb
-  have hm := mx_funcsOf_mem (ms_get_of hU) (fn := Select.selFunc (lineariseFunc lf))
-    (by rw [(select_linearise U).2.2]; exact List.mem_map_of_mem hlf)
+  have hm := mx_funcsOf_mem (ms_get_of hU) (fn := prepareFunc (Select.selFunc [] (lineariseFunc lf)))
+    (by rw [(unit_select_linearise U).2.2]; exact List.mem_map_of_mem hlf)
   have := List.find?_eq_none.1 h _ hm
   simp [selFunc_lin, (func_inv hfn).1, cfg_symOfRef_refOf, hlk, C.symOf] at this
 
@@ -206,14 +208,20 @@ theorem funDefs_nil (hl : ps.mapM lower = .ok lcs) {n : String}
 
 theorem entries_of (hl : ps.mapM lower = .ok lcs) :
     ∀ e ∈ (VerifiedCC.Target.Open.ifaceOf (srcL ps) (os.map (·.unitTag))).entries, ∃ (u : Nat) (un : Mx.Unit) (fn : Mx.Func),
-      ((lcs.map linearise).map select)[u]? = some un ∧ fn ∈ un.funcs ∧
-      e.label = symLabel (optsOf os u) fn.name ∧ e.sig.args = fn.params.map (·.1.n) ∧
-      e.sig.ret = fn.sig.ret.map (fun t => (Mx.width t).n) := by
+      (((lcs.map linearise).map select).map prepare)[u]? = some un ∧ fn ∈ un.funcs ∧
+      e.label = symLabel (optsOf os u) fn.name ∧ e.sig.args = fn.params.map (fun p => .int p.1.n) ∧
+      e.sig.ret = fn.sig.ret.map (fun t => .int (Mx.width t).n) := by
   intro e he
   simp only [VerifiedCC.Target.Open.ifaceOf, VerifiedCC.Target.Open.entriesOf, List.mem_flatMap, List.mem_filterMap] at he
   obtain ⟨⟨P, tag⟩, hPt, f, hf, hfe⟩ := he
+  split at hfe
+  · cases hfe
   obtain ⟨b, hb, hfe⟩ := Option.bind_eq_some_iff.1 hfe
-  obtain ⟨sig, hsig, rfl⟩ := Option.map_eq_some_iff.1 hfe
+  obtain ⟨sig, hsig, hfe⟩ := Option.bind_eq_some_iff.1 hfe
+  split at hfe
+  rotate_left
+  · cases hfe
+  cases hfe
   obtain ⟨u, hu⟩ := List.mem_iff_getElem?.1 hPt
   rw [List.getElem?_zip_eq_some] at hu
   obtain ⟨hP, htag⟩ := hu
@@ -223,9 +231,9 @@ theorem entries_of (hl : ps.mapM lower = .ok lcs) :
   obtain ⟨hrej, ht, hunit⟩ := lower_ok hlow
   obtain ⟨lf, hlf, hfn⟩ := funcsOf_mem_left (unit_funcs hunit) f hf b hb
   obtain ⟨hname, hsigf, -, hparams, -⟩ := func_inv hfn
-  refine ⟨u, _, Select.selFunc (lineariseFunc lf), ms_get_of hU,
-    by rw [(select_linearise U).2.2]; exact List.mem_map_of_mem hlf, ?_, ?_⟩
-  · simp only [selFunc_lin, hname, optsOf, ho, Option.getD_some]
+  refine ⟨u, _, prepareFunc (Select.selFunc [] (lineariseFunc lf)), ms_get_of hU,
+    by rw [(unit_select_linearise U).2.2]; exact List.mem_map_of_mem hlf, ?_, ?_⟩
+  · simp only [funcA_lin, hname, optsOf, ho, Option.getD_some]
     cases f.linkage <;> rfl
   -- The parameters as passed have the declared types' slice types.
   have hS : (Frontend.Slice.check P).isEmpty = true := by
@@ -240,8 +248,8 @@ theorem entries_of (hl : ps.mapM lower = .ok lcs) :
   have hpsl : ∀ p ∈ b.params.toList, (Frontend.Slice.QualType.slice? p.var.type).isSome = true := by
     simp only [Frontend.Typed.func, Bool.and_eq_true, List.all_eq_true] at htf
     exact htf.1.1.1.1.1.1.1.2
-  have hA : (b.params.toList.map (·.incoming.ty)).mapM (C.abiWidth Target.x86_64_linux) =
-      some (lf.params.map fun p => (Mx.width p.2).n) := by
+  have hA : (b.params.toList.map (·.incoming.ty)).mapM (VerifiedCC.Target.Open.abiSlot Target.x86_64_linux) =
+      some (lf.params.map fun p => .int (Mx.width p.2).n) := by
     apply mapM_some_of_get
     · simp [Proof.Lower.SF.params_length hfn]
     · intro i a w ha hw
@@ -253,12 +261,14 @@ theorem entries_of (hl : ps.mapM lower = .ok lcs) :
       obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 (hpsl p (List.mem_of_getElem? hp))
       have hin := ((hcf.2.1 p (List.mem_of_getElem? hp)).2).trans hτ
       rw [styOf?_slice hτ] at ht'; cases ht'
-      exact abiWidth_of_styOf (styOf?_slice hin)
+      exact abiSlot_of_styOf (styOf?_slice hin)
   have hsig' := abiSig_of hA (sigOf?_inv hsigf).2
   rw [hsig] at hsig'
   cases hsig'
   refine ⟨?_, rfl⟩
-  simp [selFunc_lin, List.map_map, Function.comp_def]
+  rw [show (prepareFunc (Select.selFunc [] (lineariseFunc lf))).params.map (fun p => VerifiedCC.Target.Open.AbiSlot.int p.1.n) =
+      ((prepareFunc (Select.selFunc [] (lineariseFunc lf))).params.map (·.1)).map (fun w => VerifiedCC.Target.Open.AbiSlot.int w.n) from
+    by rw [List.map_map]; rfl, (funcA_lin lf).2.2, List.map_map]
   conv => lhs; rw [← List.zipIdx_map_fst 0 lf.params]
   rw [List.map_map]; rfl
 
@@ -271,10 +281,20 @@ theorem typed_decl {P : Ast.Program} (ht : Frontend.Typed P) {f : FunctionDecl} 
     (hb : f.body = none) (hu : (C.usedSyms P).contains f.symbol = true) : f.type.prototyped = true := by
   have := ht.funcs f hf
   rw [hb] at this
-  simp only [Bool.or_eq_true, Bool.not_eq_true'] at this
+  simp only [Bool.or_eq_true, Bool.not_eq_true', Bool.and_eq_true] at this
   rcases this with h | h
   · rw [hu] at h; cases h
-  · exact h
+  · exact h.1
+
+/-- A declaration the unit uses is not variadic (`Typed.check`). -/
+theorem typed_decl_variadic {P : Ast.Program} (ht : Frontend.Typed P) {f : FunctionDecl} (hf : f ∈ P.functions.toList)
+    (hb : f.body = none) (hu : (C.usedSyms P).contains f.symbol = true) : f.type.variadic = false := by
+  have := ht.funcs f hf
+  rw [hb] at this
+  simp only [Bool.or_eq_true, Bool.not_eq_true', Bool.and_eq_true] at this
+  rcases this with h | h
+  · rw [hu] at h; cases h
+  · simpa using h.2
 
 theorem bne_external {l : Linkage} (h : l ≠ .external) : (l != .external) = true := by
   cases l with
@@ -306,13 +326,7 @@ theorem sizeOf_compat {T : Target} {a b : CType} {n m : Nat} (h : C.tyCompat a b
       | fixed ka =>
         cases lb with
         | fixed kb =>
-          have hk : ka = kb := by
-            have := h.2
-            simp only [Bool.or_eq_true] at this
-            rcases this with (e | e) | e
-            · exact beq_iff_eq.1 (e : (ka == kb) = true)
-            · cases e
-            · cases e
+          have hk : ka = kb := by simpa [C.arrayLenCompat] using h.2
           subst hk
           simp only [C.sizeOf] at ha hb
           rw [VerifiedCC.Target.Open.scalarSize_of_compat T h.1.2, hb] at ha
@@ -328,8 +342,8 @@ theorem sizeOf_compat {T : Target} {a b : CType} {n m : Nat} (h : C.tyCompat a b
 /-! ### The fields, continued -/
 
 theorem extDecl_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF) :
-    ∀ (u : Nat) (un : Mx.Unit) (d : Lc.FuncDecl), ((lcs.map linearise).map select)[u]? = some un → d ∈ un.decls →
-      d.name.internal = false → Mx.findDef ((lcs.map linearise).map select) (Cfg.symOfRef u d.name) = none →
+    ∀ (u : Nat) (un : Mx.Unit) (d : Lc.FuncDecl), (((lcs.map linearise).map select).map prepare)[u]? = some un → d ∈ un.decls →
+      d.name.internal = false → Mx.findDef (((lcs.map linearise).map select).map prepare) (Cfg.symOfRef u d.name) = none →
       d.sig.params.length ≤ 6 →
       (VerifiedCC.Target.Open.ifaceOf (srcL ps) (os.map (·.unitTag))).ext.lookup d.name.name =
         some (abiOfSig d.sig) := by
@@ -346,20 +360,21 @@ theorem extDecl_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF) :
     have := mem_syms hP (func_unitSyms (u := u) hf (by rw [hused, Bool.or_true]))
     simpa [C.symOf, hlk] using this
   have hfd' := VerifiedCC.Target.Open.mem_funDecls (S := srcL ps) hP hf hlk
-  exact VerifiedCC.Target.Open.extOf_lookup hwf hs hfd' (typed_decl ht hf hb hused) hnd (abiSig_of_sigOf hsig)
+  exact VerifiedCC.Target.Open.extOf_lookup hwf hs hfd' (typed_decl ht hf hb hused)
+    (typed_decl_variadic ht hf hb hused) hnd (abiSig_of_sigOf hsig)
     (fun P' hP' => by
       have : P' = P := Option.some.inj (hP'.symm.trans hP)
       subst this; exact hused)
-    (by simpa [abiOfSig] using hlen)
+    (abiOfSig_fitsRegs d.sig hlen)
 
 theorem callDecl_of {ms : List Mx.Unit}
-    (he : (os.zip ms).mapM (fun p => emit p.1 p.2 spillAll) = .ok objs) (hlen : os.length = ms.length) :
+    (he : (os.zip ms).mapM (fun p => emit p.1 p.2 place) = .ok objs) (hlen : os.length = ms.length) :
     ∀ (u : Nat) (un : Mx.Unit) (fn : Mx.Func) (l : IR.Label) (b : Mx.Block) (k : Nat)
       (f : SymRef) (args : List Mx.Arg) (ret : Option (Bits × Mx.VReg)),
       ms[u]? = some un → fn ∈ un.funcs → fn.block l = some b → b.body[k]? = some (.call f args ret) →
       f.internal = false → Mx.findDef ms (Cfg.symOfRef u f) = none →
-      ∃ d ∈ un.decls, d.name = f ∧ (abiOfSig d.sig).args = args.map (·.w.n) ∧
-        (abiOfSig d.sig).ret = ret.map (·.1.n) := by
+      ∃ d ∈ un.decls, d.name = f ∧ (abiOfSig d.sig).args = args.map (fun a => .int a.w.n) ∧
+        (abiOfSig d.sig).ret = ret.map (fun p => .int p.1.n) := by
   intro u un fn l b k f args ret hu hfn hb hk hint hfd
   have h := unitChecks_callDeclared (unitChecks_of he hlen hu) fn hfn (l, b) (block_mem hb) _
     (List.mem_of_getElem? hk)
@@ -369,10 +384,14 @@ theorem callDecl_of {ms : List Mx.Unit}
   · exfalso
     have := List.find?_eq_none.1 hfd (u, g) (mx_funcsOf_mem hu hg)
     simp [hgf] at this
-  · exact ⟨d, hd, hn, ha, hr⟩
+  · refine ⟨d, hd, hn, ?_, ?_⟩
+    · have := congrArg (List.map Target.Open.AbiSlot.int) ha
+      simpa only [abiOfSig, List.map_map, Function.comp_def] using this
+    · have := congrArg (Option.map Target.Open.AbiSlot.int) hr
+      simpa only [abiOfSig, Option.map_map, Function.comp_def] using this
 
 theorem declExt_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF) :
-    ∀ (u : Nat) (un : Mx.Unit) (d : Lc.FuncDecl), ((lcs.map linearise).map select)[u]? = some un →
+    ∀ (u : Nat) (un : Mx.Unit) (d : Lc.FuncDecl), (((lcs.map linearise).map select).map prepare)[u]? = some un →
       d ∈ un.decls → d.name.internal = false := by
   intro u un d hu hd
   obtain ⟨P, U, hP, hU, hlow, rfl⟩ := unit_of hl hu
@@ -406,9 +425,9 @@ theorem declExt_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF) :
     cases this
 
 theorem objDecl_of (hl : ps.mapM lower = .ok lcs) :
-    ∀ (u : Nat) (un : Mx.Unit) (y : Lc.Global), ((lcs.map linearise).map select)[u]? = some un →
+    ∀ (u : Nat) (un : Mx.Unit) (y : Lc.Global), (((lcs.map linearise).map select).map prepare)[u]? = some un →
       y ∈ un.globals → y.init = none → y.name.internal = false →
-      (∀ (u' : Nat) (un' : Mx.Unit) (y' : Lc.Global), ((lcs.map linearise).map select)[u']? = some un' →
+      (∀ (u' : Nat) (un' : Mx.Unit) (y' : Lc.Global), (((lcs.map linearise).map select).map prepare)[u']? = some un' →
         y' ∈ un'.globals → y'.name = y.name → y'.init = none) →
       (y.name.name, y.size, y.align) ∈ (VerifiedCC.Target.Open.ifaceOf (srcL ps) (os.map (·.unitTag))).objs := by
   intro u un y hu hy hi hint hall
@@ -444,7 +463,7 @@ theorem objDecl_of (hl : ps.mapM lower = .ok lcs) :
   rfl
 
 theorem objLocalDef_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF) :
-    ∀ (u : Nat) (un : Mx.Unit) (y : Lc.Global), ((lcs.map linearise).map select)[u]? = some un →
+    ∀ (u : Nat) (un : Mx.Unit) (y : Lc.Global), (((lcs.map linearise).map select).map prepare)[u]? = some un →
       y ∈ un.globals → y.name.internal = true → ∃ y' ∈ un.globals, y'.name = y.name ∧ y'.init.isSome := by
   intro u un y hu hy hint
   obtain ⟨P, U, hP, hU, hlow, rfl⟩ := unit_of hl hu
@@ -483,8 +502,8 @@ theorem objLocalDef_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF) :
   rw [bne_external hlk, bne_external hlk']
 
 theorem sameSize_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF) :
-    ∀ (u u' : Nat) (un un' : Mx.Unit) (y y' : Lc.Global), ((lcs.map linearise).map select)[u]? = some un →
-      ((lcs.map linearise).map select)[u']? = some un' → y ∈ un.globals → y' ∈ un'.globals →
+    ∀ (u u' : Nat) (un un' : Mx.Unit) (y y' : Lc.Global), (((lcs.map linearise).map select).map prepare)[u]? = some un →
+      (((lcs.map linearise).map select).map prepare)[u']? = some un' → y ∈ un.globals → y' ∈ un'.globals →
       Cfg.symOfRef u y.name = Cfg.symOfRef u' y'.name → y.size = y'.size := by
   intro u u' un un' y y' hu hu' hy hy' hsym
   obtain ⟨P, U, hP, hU, hlow, rfl⟩ := unit_of hl hu
@@ -502,10 +521,10 @@ theorem sameSize_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF) :
     (by rw [VerifiedCC.Proof.CStep.comps_of_unit (L := srcL ps) hP']; exact hsz')
 
 theorem alignDiv_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF)
-    (he : (os.zip ((lcs.map linearise).map select)).mapM (fun p => emit p.1 p.2 spillAll) = .ok objs)
-    (hlen : os.length = ((lcs.map linearise).map select).length) :
-    ∀ (u u' : Nat) (un un' : Mx.Unit) (y y' : Lc.Global), ((lcs.map linearise).map select)[u]? = some un →
-      ((lcs.map linearise).map select)[u']? = some un' → y ∈ un.globals → y' ∈ un'.globals →
+    (he : (os.zip (((lcs.map linearise).map select).map prepare)).mapM (fun p => emit p.1 p.2 place) = .ok objs)
+    (hlen : os.length = (((lcs.map linearise).map select).map prepare).length) :
+    ∀ (u u' : Nat) (un un' : Mx.Unit) (y y' : Lc.Global), (((lcs.map linearise).map select).map prepare)[u]? = some un →
+      (((lcs.map linearise).map select).map prepare)[u']? = some un' → y ∈ un.globals → y' ∈ un'.globals →
       Cfg.symOfRef u y.name = Cfg.symOfRef u' y'.name → y'.init.isSome → 0 < y.align ∧ y.align ∣ y'.align := by
   intro u u' un un' y y' hu hu' hy hy' hsym hi
   obtain ⟨items, hitems⟩ := Option.isSome_iff_exists.1 hi
@@ -528,8 +547,8 @@ theorem alignDiv_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF)
   exact ⟨Nat.pos_of_dvd_of_pos hd hpos, hd⟩
 
 theorem oneKind_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF) :
-    ∀ (u u' : Nat) (un un' : Mx.Unit) (y : Lc.Global) (r : SymRef), ((lcs.map linearise).map select)[u]? = some un →
-      ((lcs.map linearise).map select)[u']? = some un' → y ∈ un.globals →
+    ∀ (u u' : Nat) (un un' : Mx.Unit) (y : Lc.Global) (r : SymRef), (((lcs.map linearise).map select).map prepare)[u]? = some un →
+      (((lcs.map linearise).map select).map prepare)[u']? = some un' → y ∈ un.globals →
       (r ∈ un'.decls.map (·.name) ∨ r ∈ un'.funcs.map (·.name)) → Cfg.symOfRef u y.name ≠ Cfg.symOfRef u' r := by
   intro u u' un un' y r hu hu' hy hr heq
   obtain ⟨P, U, hP, hU, hlow, rfl⟩ := unit_of hl hu
@@ -543,7 +562,7 @@ theorem oneKind_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF) :
       obtain ⟨f, hf, -, -, -, hname⟩ := decl_of_mem hunit' hd
       exact ⟨f, hf, hname⟩
     · obtain ⟨fn, hfn, rfl⟩ := List.mem_map.1 hr
-      rw [(select_linearise U').2.2] at hfn
+      rw [(unit_select_linearise U').2.2] at hfn
       obtain ⟨lf, hlf, rfl⟩ := List.mem_map.1 hfn
       obtain ⟨f, hf, b, -, hfb⟩ := funcsOf_mem_right (unit_funcs hunit') lf hlf
       exact ⟨f, hf, (func_inv hfb).1⟩
@@ -575,12 +594,12 @@ theorem vols_of (hl : ps.mapM lower = .ok lcs) (tags : List String) :
     exact absurd hc.1 (by simp)
   · rfl
 
-/-- **`IfaceMx` of the lowered, linearised and selected units**, with the
+/-- **`IfaceMx` of the lowered, linearised, selected and allocated units**, with the
 C units' interface (`Open.ifaceOf`, with the options' unit tags). -/
 theorem ifaceMx (hl : ps.mapM lower = .ok lcs)
-    (he : (os.zip ((lcs.map linearise).map select)).mapM (fun p => emit p.1 p.2 spillAll) = .ok objs)
-    (hlen : os.length = ((lcs.map linearise).map select).length) (hwf : (srcL ps).WF) :
-    IfaceMx os ((lcs.map linearise).map select)
+    (he : (os.zip (((lcs.map linearise).map select).map prepare)).mapM (fun p => emit p.1 p.2 place) = .ok objs)
+    (hlen : os.length = (((lcs.map linearise).map select).map prepare).length) (hwf : (srcL ps).WF) :
+    IfaceMx os (((lcs.map linearise).map select).map prepare)
       (VerifiedCC.Target.Open.ifaceOf (srcL ps) (os.map (·.unitTag))) where
   entries := entries_of hl
   extDecl := extDecl_of hl hwf

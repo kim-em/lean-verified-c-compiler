@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCCSpec.C.Mem
 import VerifiedCCSpec.C.Float
+import VerifiedCCSpec.C.SmallGaps
 import CFrontend.Ast.Program
 
 /-!
@@ -25,11 +26,34 @@ open CFrontend CFrontend.Ast
 
 /-! ### Scalar types -/
 
+/-- Atomics: the base of an atomic type that the semantics accesses as a
+scalar, an integer, pointer or floating type with a format the
+semantics has (`fltFmt`: `float` and `double`, and `long double` on
+`x86_64_linux_ldbl64`, where it is binary64; not the baseline's x87
+`long double`), with the size `sz` the frontend gives the atomic type,
+which is the base's (C11 6.2.5p27 lets them differ; GCC's x86-64 sizes
+do not, lean-c-frontend `docs/AST.md`, *Atomic types*). The atomic
+versions of other types (structures, unions, complex types) are outside
+the semantics (docs/C-SEMANTICS.md, *Atomics*). This is the memory
+access only: a floating type passed or returned at a call has a separate
+condition (`noAbiTy`), under which `long double` has no ABI value on
+either target. -/
+def atomicScalarOk (T : Target) : CType → Nat → Bool
+  | .int k, sz => (T.intLayout k).size == sz
+  | .pointer _, sz => T.pointer.size == sz
+  | .float k, sz => (fltFmt T k).isSome && (T.floatLayout k).size == sz
+  | _, _ => false
+
 /-- The size in bytes of a scalar type of the slice. -/
 def scalarSize (T : Target) : CType → Option Nat
   | .int k => some (T.intLayout k).size
   | .pointer _ => some T.pointer.size
   | .float k => (fltFmt T k).map fun _ => (T.floatLayout k).size
+  -- C23 `nullptr_t`: the size of a pointer to a character type (C23 7.21.2).
+  | .nullptr => some T.pointer.size
+  -- Atomics: the atomic version of an integer or pointer type, of the
+  -- frontend's size, which is its base's (docs/C-SEMANTICS.md, *Atomics*).
+  | .atomic b sz _ => if atomicScalarOk T b sz then some sz else none
   | _ => none
 
 /-- The alignment in bytes of a scalar type of the slice. -/
@@ -37,6 +61,10 @@ def scalarAlign (T : Target) : CType → Option Nat
   | .int k => some (T.intLayout k).align
   | .pointer _ => some T.pointer.align
   | .float k => (fltFmt T k).map fun _ => (T.floatLayout k).align
+  -- C23 `nullptr_t`: the alignment of a pointer to a character type (C23 7.21.2).
+  | .nullptr => some T.pointer.align
+  -- Atomics: the frontend's alignment of the atomic type (`Target.atomicAlign`).
+  | .atomic b sz al => if atomicScalarOk T b sz then some al else none
   | _ => none
 
 /-- The size in bytes of an object type of the slice: a scalar, or a
@@ -80,30 +108,28 @@ def memberOf (cs : Array Composite) (c : CompositeId) (i : Nat) : Option Member 
   | some d => d.members[i]?
   | none => none
 
-/-- The size of an element of an array object: a scalar, or a complete
-structure or union. -/
-def elemSize (T : Target) (cs : Array Composite) : CType → Option Nat
+/-- The size in bytes of an object type, with the unit's composite table
+`cs`: a scalar, a complete structure or union, or an array of a fixed
+number `n` of elements of an object type, which is `n` times the
+element's size (C11 6.2.5p20: `n` contiguous elements, with no padding
+between them, 6.5.3.4p6: `sizeof a / sizeof a[0]` is the number of
+elements). The element may itself be an array (6.7.6.2p3: `int a[2][3]`
+is an array of two arrays of three `int`s), to any depth. It is `sizeOf`
+on the types without structures and unions that `sizeOf` gives a size
+(`Proof.CStep.objSize_of_sizeOf`). -/
+def objSize (T : Target) (cs : Array Composite) : CType → Option Nat
+  | .array (.mk t _ _) (.fixed n) => (objSize T cs t).map (n * ·)
   | .composite c => compSize cs c
   | t => scalarSize T t
 
-/-- The alignment of an element of an array object. -/
-def elemAlign (T : Target) (cs : Array Composite) : CType → Option Nat
+/-- The alignment of an object type, with the unit's composite table: an
+array's is its element type's, to any depth (C11 6.2.5p20, 6.7.6.2p3;
+System V AMD64 ABI §3.1.2: "an array uses the same alignment as its
+elements"). -/
+def objAlign (T : Target) (cs : Array Composite) : CType → Option Nat
+  | .array (.mk t _ _) (.fixed _) => objAlign T cs t
   | .composite c => compAlign cs c
   | t => scalarAlign T t
-
-/-- The size in bytes of an object type, with the unit's composite table
-`cs`: a scalar, a complete structure or union, or a one-dimensional
-array of a fixed number of either (C11 6.2.5p20). It is `sizeOf` on the
-types without structures and unions (`Proof.CStep.objSize_of_sizeOf`). -/
-def objSize (T : Target) (cs : Array Composite) : CType → Option Nat
-  | .array (.mk t _ _) (.fixed n) => (elemSize T cs t).map (n * ·)
-  | t => elemSize T cs t
-
-/-- The alignment of an object type, with the unit's composite table (an
-array's is its element type's). -/
-def objAlign (T : Target) (cs : Array Composite) : CType → Option Nat
-  | .array (.mk t _ _) (.fixed _) => elemAlign T cs t
-  | t => elemAlign T cs t
 
 /-- The memory chunk an object of this type is accessed with. -/
 def chunkOf (T : Target) : CType → Option Chunk
@@ -112,6 +138,13 @@ def chunkOf (T : Target) : CType → Option Chunk
   | .pointer (.mk (.function _) _ _) => some .fnPtr
   | .pointer _ => some .ptr
   | .float k => (fltFmt T k).map .flt
+  -- Atomics: an atomic integer, pointer or floating object is accessed with
+  -- its base's chunk.
+  | .atomic (.int .bool) sz _ => if atomicScalarOk T (.int .bool) sz then some .bool else none
+  | .atomic (.int k) sz _ => if atomicScalarOk T (.int k) sz then some (.int (T.intLayout k).size (T.isSigned k)) else none
+  | .atomic (.pointer (.mk (.function _) _ _)) sz _ => if T.pointer.size = sz then some .fnPtr else none
+  | .atomic (.pointer _) sz _ => if T.pointer.size = sz then some .ptr else none
+  | .atomic (.float k) sz _ => if atomicScalarOk T (.float k) sz then (fltFmt T k).map .flt else none
   | _ => none
 
 /-! ### Type compatibility (C11 6.2.7)
@@ -125,31 +158,59 @@ actually asks for between declarations and calls, compatibility. -/
 
 /-- A type that the default argument promotions change (C11 6.5.2.2p6):
 the integer types of rank below `int`, and `float`. An enumerated type
-counts as changed (its compatible type is not known here). -/
+counts as changed (its compatible type is not known here; an atomic
+enumerated type too: docs/C-SEMANTICS.md, *Known imprecisions*). An
+atomic type counts as changed when its non-atomic type does: GCC's
+resolution of a point C17 leaves unclear (docs/C-SEMANTICS.md, *Type
+compatibility*), under which `int f();` and `int f(_Atomic int x) { ... }`
+are compatible and `int f(_Atomic short x) { ... }` is not. -/
 def promoChanges : CType → Bool
   | .int .bool | .int .char | .int .schar | .int .uchar | .int .short | .int .ushort => true
   | .float .float | .enum _ => true
+  | .atomic b _ _ => promoChanges b
   | _ => false
+
+/-- Array lengths that let two arrays of compatible element types be
+compatible (C17 6.7.6.2p6): unless both are integer constant expressions
+(`fixed`), when they must be equal, any two: an incomplete length, a
+variable one or `[*]` is compatible with every length. -/
+def arrayLenCompat : ArrayLen → ArrayLen → Bool
+  | .fixed n, .fixed n' => n == n'
+  | _, _ => true
 
 mutual
 /-- Compatible unqualified types (C11 6.2.7p1, 6.7.2p5: `int` and
 `signed int` are one type; 6.7.6.1p2: pointers to compatible types with
 identical qualifiers; 6.7.6.2p6: arrays of compatible element types whose
-lengths, if both known, agree; 6.7.6.3p15: functions). Structures,
-unions and enumerations are compared by their entry in the table, which
-is exact within one translation unit. Across units, the entries are the
-units' own, and structures and unions are compared member by member
-(`tyCompatIn`, `compMatch`, `Linked.CompatTy`). -/
+lengths, if both are constant, agree, `arrayLenCompat`; 6.7.6.3p15:
+functions; 6.2.5p27, 6.7.3p11: the atomic versions of compatible types,
+of one recorded size: a model requirement, not a consequence of 6.2.7p1,
+which can make two units' structures of different sizes compatible
+(`char data[]` with `char data[8]` as last members, 6.7.6.2p6), a pair
+`CompMatch` excludes as well; for the other bases the frontend's size is
+the base's, so the condition costs nothing. `tyCompatIn` also lets an
+incomplete atomic structure or union, of size 0, match). Structures, unions and enumerations are compared by
+their entry in the table, which is exact within one translation unit. Across units, the
+entries are the units' own, structures and unions are compared member by
+member (`tyCompatIn`, `CompMatch`, `Linked.CompatTy`), and enumerated types by
+their constants (`enumMatch`, `Linked.enumRel`). An enumerated type is
+not compatible here with its compatible integer type (C11 6.7.2.2p4
+makes them compatible): a restriction, as enumerated types have no
+values yet (docs/C-SEMANTICS.md, *Restrictions*). -/
 def tyCompat : CType → CType → Bool
   | .void, .void => true
   | .int a, .int b => a == b
   | .enum a, .enum b => a == b
   | .float a, .float b => a == b
+  | .complex a, .complex b => a == b
   | .pointer a, .pointer b => qtCompat a b
-  | .array a n, .array b n' => qtCompat a b && (n == n' || n == .incomplete || n' == .incomplete)
+  | .array a n, .array b n' => qtCompat a b && arrayLenCompat n n'
   | .function f, .function g => funCompat f g
   | .composite a, .composite b => a == b
   | .nullptr, .nullptr => true
+  -- Atomics: atomic versions of compatible types (C17 6.2.7p1, 6.2.5p27),
+  -- of one size (the frontend's alignments may differ, `docs/AST.md`).
+  | .atomic a sz _, .atomic b sz' _ => tyCompat a b && sz == sz'
   | _, _ => false
   termination_by structural t => t
 
@@ -186,63 +247,103 @@ end
 mutual
 /-- `tyCompat` across translation units (C11 6.2.7p1): structures and
 unions, whose table entries are the units' own, are compared through a
-relation `R` between the entries of the two units' tables, which
+relation `R` between the entries of the two units' composite tables, which
 `Linked.CompatBy` asks to relate only member-by-member compatible
-entries (`compMatch`). Otherwise as `tyCompat`. -/
-def tyCompatIn (R : Nat → Nat → Bool) : CType → CType → Bool
+entries (`CompMatch`), and enumerated types through the relation `E`
+between the entries of their enum tables (`Linked.enumRel`: by their
+constants, `enumMatch`). Otherwise as `tyCompat`. -/
+def tyCompatIn (R E : Nat → Nat → Bool) : CType → CType → Bool
   | .void, .void => true
   | .int a, .int b => a == b
-  | .enum a, .enum b => a == b
+  | .enum a, .enum b => E a b
   | .float a, .float b => a == b
-  | .pointer a, .pointer b => qtCompatIn R a b
-  | .array a n, .array b n' => qtCompatIn R a b && (n == n' || n == .incomplete || n' == .incomplete)
-  | .function f, .function g => funCompatIn R f g
+  | .complex a, .complex b => a == b
+  | .pointer a, .pointer b => qtCompatIn R E a b
+  | .array a n, .array b n' => qtCompatIn R E a b && arrayLenCompat n n'
+  | .function f, .function g => funCompatIn R E f g
   | .composite a, .composite b => R a b
   | .nullptr, .nullptr => true
+  -- Atomics: atomic versions of compatible types (C17 6.2.7p1, 6.2.5p27),
+  -- of one size; the frontend gives an atomic structure or union whose
+  -- type is incomplete in its unit the size 0, which a completed one in
+  -- another unit matches (`struct S; _Atomic(struct S) *p;`).
+  | .atomic a sz _, .atomic b sz' _ =>
+      tyCompatIn R E a b && (sz == sz' || (match a with | .composite _ => sz == 0 || sz' == 0 | _ => false))
   | _, _ => false
   termination_by structural t => t
 
 /-- `qtCompat` across units. -/
-def qtCompatIn (R : Nat → Nat → Bool) : QualType → QualType → Bool
-  | .mk t q _, .mk t' q' _ => q == q' && tyCompatIn R t t'
+def qtCompatIn (R E : Nat → Nat → Bool) : QualType → QualType → Bool
+  | .mk t q _, .mk t' q' _ => q == q' && tyCompatIn R E t t'
   termination_by structural q => q
 
 /-- `funCompat` across units. -/
-def funCompatIn (R : Nat → Nat → Bool) : FunType → FunType → Bool
+def funCompatIn (R E : Nat → Nat → Bool) : FunType → FunType → Bool
   | .mk r ps v p, .mk r' ps' v' p' =>
-    qtCompatIn R r r' &&
-      (if p && p' then v == v' && paramsCompatIn R ps ps'
+    qtCompatIn R E r r' &&
+      (if p && p' then v == v' && paramsCompatIn R E ps ps'
        else if p then !v && ps.all (fun q => !promoChanges q.ty)
        else if p' then !v' && ps'.all (fun q => !promoChanges q.ty)
        else true)
   termination_by structural f => f
 
 /-- `paramsCompat` across units. -/
-def paramsCompatIn (R : Nat → Nat → Bool) : List QualType → List QualType → Bool
+def paramsCompatIn (R E : Nat → Nat → Bool) : List QualType → List QualType → Bool
   | [], [] => true
-  | .mk t _ _ :: qs, .mk t' _ _ :: qs' => tyCompatIn R t t' && paramsCompatIn R qs qs'
+  | .mk t _ _ :: qs, .mk t' _ _ :: qs' => tyCompatIn R E t t' && paramsCompatIn R E qs qs'
   | _, _ => false
   termination_by structural qs => qs
 end
 
+/-- Corresponding members `m` and `m'` of two compatible structure or
+union types (C11 6.2.7p1), given the relations `R` and `E` for the
+entries their types name: the same name (or none for both), bit-field
+layout (width included), the same offset, and compatible types. The
+recorded alignment (`Member.align`) takes no part: in the driver's units
+it is GNU layout data (`packed`, `aligned`, an atomic type's), as the
+driver refuses alignment specifiers on members, and the layout is
+compared through the offsets, the bit-field data and the structure or
+union's size and alignment (`CompMatch`). So two members that differ
+only in an alignment specifier match, where C17 6.2.7p1 makes the types
+incompatible (docs/C-SEMANTICS.md, *Known imprecisions*). -/
+def memberMatch (R E : Nat → Nat → Bool) (m m' : Member) : Bool :=
+  m.name == m'.name && m.offset == m'.offset && m.bitField == m'.bitField &&
+    qtCompatIn R E m.type m'.type
+
+/-- The members `ms` of a union correspond one to one to the members
+`ms'` of another (C17 6.2.7p1, which lets a union list them in any
+order): some reordering `σ` of `ms'` matches `ms` member by member
+(`memberMatch`). -/
+def MembersCorrespond (R E : Nat → Nat → Bool) (ms ms' : List Member) : Prop :=
+  ∃ σ, σ.Perm ms' ∧ ms.length = σ.length ∧ (ms.zip σ).all (fun mm => memberMatch R E mm.1 mm.2) = true
+
 /-- Entries `c` and `c'` of two units' tables are compatible structure or
 union types (C11 6.2.7p1), given the relation `R` for the entries their
-members name: the same tag (or none for both) and kind; and, if both are
-complete, the same members in the same order (for unions too, which C
-lets list them in any order: a restriction, so that two declarations of
-one union are compared in time linear in its members), with the same
-names, bit-field layouts and compatible types, and the same layout
-(offsets, sizes, alignments, packing: which compatible types have on one
-target). An incomplete entry is compatible with any of its tag and kind
-(6.2.7p1: the further requirements are of types completed in both). -/
-def compMatch (R : Nat → Nat → Bool) (c c' : Composite) : Bool :=
-  c.tag == c'.tag && c.isUnion == c'.isUnion &&
-    (!(c.complete && c'.complete) ||
-      (c.size == c'.size && c.align == c'.align && c.packed == c'.packed &&
-        c.hasFlexibleArray == c'.hasFlexibleArray && c.members.size == c'.members.size &&
-        (c.members.toList.zip c'.members.toList).all fun mm =>
-          mm.1.name == mm.2.name && mm.1.offset == mm.2.offset && mm.1.bitField == mm.2.bitField &&
-            mm.1.align == mm.2.align && qtCompatIn R mm.1.type mm.2.type))
+members name (and `E` for the enumerated types they name): the same tag
+(or none for both) and kind; and, if both are complete, a one-to-one
+correspondence between their members (`memberMatch`: names, offsets,
+bit-field layouts and types, not recorded alignments), and the
+same size and alignment. The layout is a requirement of this model, not
+of 6.2.7p1, which asks only that the members correspond: compatible
+types usually share a layout on one target, but not always (`struct S
+{ char tag; char data[]; }` and the same with `char data[1]` have
+compatible members, 6.7.6.2p6, and sizes 1 and 2 on x86-64), so such
+pairs are refused (docs/C-SEMANTICS.md, *Type compatibility*). Whether GCC's
+`packed` attribute was written takes no part: it is no C type
+information, and the layout it gives is compared (offsets, alignments,
+size). A
+structure's members correspond in order; a union's in any order
+(`MembersCorrespond`). An incomplete entry is compatible with any of its
+tag and kind (6.2.7p1: the further requirements are of types completed
+in both). -/
+def CompMatch (R E : Nat → Nat → Bool) (c c' : Composite) : Prop :=
+  c.tag = c'.tag ∧ c.isUnion = c'.isUnion ∧
+    ((c.complete && c'.complete) = true →
+      c.size = c'.size ∧ c.align = c'.align ∧
+        c.hasFlexibleArray = c'.hasFlexibleArray ∧
+        if c.isUnion then MembersCorrespond R E c.members.toList c'.members.toList
+        else c.members.size = c'.members.size ∧
+          (c.members.toList.zip c'.members.toList).all (fun mm => memberMatch R E mm.1 mm.2) = true)
 
 /-- `v` is a value of the integer type `k` (C11 6.2.5, 6.2.6.2). -/
 def InRange (T : Target) (k : IntKind) (v : Int) : Prop := T.intMin k ≤ v ∧ v ≤ (T.intMax k : Int)
@@ -409,10 +510,21 @@ def IsScalar (T : Target) : CType → Prop
   | .float k => (fltFmt T k).isSome
   | _ => False
 
+/-- The element type of an array, through arrays of arrays at any depth
+and of any length (`int` for `int [2][3]` and for `int [][3]`): an
+array's alignment is its element's (System V AMD64 ABI §3.1.2), also
+when its length is unknown; any other type itself. -/
+def arrayBase : CType → CType
+  | .array (.mk t _ _) _ => arrayBase t
+  | t => t
+
 /-- The alignment a pointer to `q` must have (C11 6.3.2.3p7): that of an
-object type of the slice; 1 for the types without one here (`void`, a
-function type, the types of later slices), which asks nothing. -/
-def ptrAlign (T : Target) (q : QualType) : Nat := (alignOf T q.ty).getD 1
+object type of the slice, an array's its element's at any depth
+(`arrayBase`: a pointer to `int [2][3]`, or to `int []`, must be aligned
+for `int`); 1 for
+the types without one here (`void`, a function type, the types of later
+slices), which asks nothing. -/
+def ptrAlign (T : Target) (q : QualType) : Nat := (alignOf T (arrayBase q.ty)).getD 1
 
 /-- A pointer to (qualified or unqualified) `void`. -/
 def fromVoidPtr : CType → Bool
@@ -471,8 +583,8 @@ inductive Conv (T : Target) (m : Mem) : ConvKind → CType → CType → Val →
       T.intWidth k₁ ≤ 64 → dst = .float fk → fltFmt T fk = some f → intToFlt T k₁ f v = r →
       Conv T m k src dst (.int v) m r
   /-- A floating value to an integer type of at most 64 bits other than
-  `_Bool` (C11 6.3.1.4p1, `fltToInt`; `__int128` is outside the slice, as
-  for `intToFlt`): undefined when the truncated value is out of
+  `_Bool` (C11 6.3.1.4p1, `fltToInt`; the wider types are `fltToWide`,
+  as for `intToFlt` and `wideToFlt`): undefined when the truncated value is out of
   range, and for a NaN or an infinity, so there is no rule for those.
   Conversion to `_Bool` is `toBool` (6.3.1.2). -/
   | fltToInt {k src dst fk f k₂ v r} : (k = .assign ∨ k = .cast) → src = .float fk → fltFmt T fk = some f →
@@ -484,6 +596,33 @@ inductive Conv (T : Target) (m : Mem) : ConvKind → CType → CType → Val →
       (k = .usualArith ∨ k = .assign ∨ k = .cast ∨ k = .defaultArgPromotion) → src = .float fk₁ →
       fltFmt T fk₁ = some f₁ → dst = .float fk₂ → fltFmt T fk₂ = some f₂ → FltConv f₁ f₂ v v' →
       Conv T m k src dst v m v'
+  -- Small constructs (docs/C-SEMANTICS.md, *Small constructs*): identity
+  -- casts, and the integer types wider than 64 bits to and from the
+  -- floating types.
+  /-- A cast of a pointer to its own type (`(int *)p` for an `int *p`; the
+  frontend's identity `cast`, `ConvKind.cast` with `fromCast`): the value
+  is unchanged (C11 6.5.4p5; 6.3p2: a conversion to a compatible type does
+  not change the value). The operand already has the type, so no
+  alignment is asked. An indeterminate operand has no rule (undefined, as
+  for `pointerToPointer`). The type is the operand's own or a compatible
+  one (`tyCompat`, which relates a type to itself, a pointer to an atomic
+  or complex type included). -/
+  | castPtr {src dst q p} : src = .pointer q → tyCompat src dst = true →
+      Conv T m .cast src dst (.ptr p) m (.ptr p)
+  /-- An integer of more than 64 bits (`__int128`, `unsigned __int128`) to a
+  floating type (C11 6.3.1.4p2, `wideIntToFlt`): rounded to nearest, never
+  undefined (F.3: a value that rounds beyond `float`'s range, from
+  `2^128 - 2^103` up, becomes an infinity; one between the largest
+  finite `float` and that bound rounds to it). -/
+  | wideToFlt {k src dst k₁ fk f v r} : (k = .usualArith ∨ k = .assign ∨ k = .cast) → src = .int k₁ →
+      64 < T.intWidth k₁ → dst = .float fk → fltFmt T fk = some f → wideIntToFlt f v = r →
+      Conv T m k src dst (.int v) m r
+  /-- A floating value to an integer type of more than 64 bits (C11
+  6.3.1.4p1, `fltToInt`, whose range is the type's): undefined when the
+  truncated value is out of range, and for a NaN or an infinity. -/
+  | fltToWide {k src dst fk f k₂ v r} : (k = .assign ∨ k = .cast) → src = .float fk → fltFmt T fk = some f →
+      dst = .int k₂ → 64 < T.intWidth k₂ → fltToInt T k₂ f v = some r →
+      Conv T m k src dst v m (.int r)
 
 /-- A floating type with values on the target. -/
 def IsFlt (T : Target) : CType → Prop
@@ -496,6 +635,17 @@ def IsInt64 (T : Target) : CType → Prop
   | .int k => T.intWidth k ≤ 64
   | _ => False
 
+/-- An integer type of more than 64 bits (`__int128`, `unsigned __int128`). -/
+def IsWideInt (T : Target) : CType → Prop
+  | .int k => 64 < T.intWidth k
+  | _ => False
+
+/-- A cast to the operand's own type that is no arithmetic conversion: of
+a pointer (`Conv.castPtr`), or of a structure or union (`Red.castAgg`). -/
+def CastSame (src dst : CType) : Prop :=
+  (∃ q, src = .pointer q ∧ tyCompat src dst = true) ∨
+    ∃ c, src = .composite c ∧ dst = .composite c
+
 /-- The conversions the slice covers: every conversion in this domain
 either has a result (`Conv`) or is undefined. -/
 def ConvInSlice (T : Target) (k : ConvKind) (src dst : CType) : Prop :=
@@ -504,9 +654,15 @@ def ConvInSlice (T : Target) (k : ConvKind) (src dst : CType) : Prop :=
       ((∃ k₁, src = .int k₁) ∧ ∃ k₂, dst = .int k₂) ∨
       ((k = .usualArith ∨ k = .assign ∨ k = .cast) ∧ IsInt64 T src ∧ IsFlt T dst) ∨
       ((k = .assign ∨ k = .cast) ∧ IsFlt T src ∧ IsInt64 T dst ∧ dst ≠ .int .bool) ∨
-      ((k = .usualArith ∨ k = .assign ∨ k = .cast ∨ k = .defaultArgPromotion) ∧ IsFlt T src ∧ IsFlt T dst)
-  | .toBool => IsScalar T src
-  | .nullToPointer => ∃ q, dst = .pointer q
+      ((k = .usualArith ∨ k = .assign ∨ k = .cast ∨ k = .defaultArgPromotion) ∧ IsFlt T src ∧ IsFlt T dst) ∨
+      ((k = .usualArith ∨ k = .assign ∨ k = .cast) ∧ IsWideInt T src ∧ IsFlt T dst) ∨
+      ((k = .assign ∨ k = .cast) ∧ IsFlt T src ∧ IsWideInt T dst) ∨
+      (k = .cast ∧ CastSame src dst)
+  -- C23 6.3.1.2, 6.3.2.4: `nullptr_t` converts to `_Bool` (false) and a
+  -- null pointer constant to `nullptr_t` (`nullptr`); a missing value
+  -- (`.void`) has no conversion, so using it is undefined (6.9.1p12).
+  | .toBool => IsScalar T src ∨ src = .nullptr
+  | .nullToPointer => (∃ q, dst = .pointer q) ∨ dst = .nullptr
   | .pointerToInt => (∃ q, src = .pointer q) ∧ ∃ k, dst = .int k
   | .intToPointer => (∃ k, src = .int k) ∧ ∃ q, dst = .pointer q
   | .pointerToPointer => (∃ q, src = .pointer q) ∧ ∃ q, dst = .pointer q
@@ -517,26 +673,187 @@ def ConvInSlice (T : Target) (k : ConvKind) (src dst : CType) : Prop :=
 
 /-- A value crossing the boundary with the environment, at the ABI level:
 the `w` bits of an integer or pointer argument or result (an `int` is 32
-bits, a pointer 64 bits as its address). -/
+bits, a pointer 64 bits as its address), or the `w` bits of a value of
+class SSE (psABI §3.2.3). -/
 inductive AbiVal where
   | mk (w : Nat) (v : BitVec w)
+  /-- **The floats slice, the ABI (PR 2).** A value of class SSE: the
+  bit pattern of a `float` (`w = 32`) or a `double` (`w = 64`), passed in
+  the low `w` bits of an `%xmm` register (psABI §3.2.3). The event
+  records the class, so an `int` and a `float` of one width, which
+  travel in different registers, are different values (a call through
+  a mismatched declaration cannot match a trace of the other class).
+  `ToAbi` and `OfAbi` convert a `float` or `double` to and from one; the
+  target reads them (`Target.Open.argVals`, `Target.Open.retVal`). -/
+  | sse (w : Nat) (v : BitVec w)
+  /-- A structure or union argument or result: its bytes, in memory
+  order (the object representation, C11 6.2.6.1p4). Where the System V
+  ABI puts them (registers, the stack, the hidden result pointer) is the
+  target's business (docs/TARGET-SEMANTICS.md); the class of each
+  eightbyte follows from the type, which both sides agree on. -/
+  | agg (bytes : List (BitVec 8))
   deriving DecidableEq, Repr
 
-/-- The width in bits of the ABI value of an integer or pointer type. -/
+/-- The width in bits of the ABI value of an integer or pointer type
+(class INTEGER, `AbiVal.mk`). -/
 def abiWidth (T : Target) (t : CType) : Option Nat :=
   match t with
   | .int _ | .pointer _ => (scalarSize T t).map (8 * ·)
-  -- Floating values cross the boundary in SSE registers, which these
-  -- integer-register ABI values do not describe: none yet.
+  -- Floating values cross the boundary in SSE registers (`AbiVal.sse`,
+  -- `fltFmt`): none.
   | _ => none
+
+/-! #### Structures and unions at the boundary (milestone 4, the ABI step) -/
+
+/-- The bytes of a structure or union value as the environment receives
+them: each byte's integer value (`Mem.intByte`, once its fragments are
+exposed), or, for an indeterminate byte, any byte. -/
+inductive AbiBytes (m : Mem) : List AByte → List (BitVec 8) → Prop
+  | nil : AbiBytes m [] []
+  | cons {b bs v vs} : (m.intByte b = some v ∨ m.intByte b = none) → AbiBytes m bs vs →
+      AbiBytes m (b :: bs) (v :: vs)
+
+/-- The size of an object type for the padding rules: its storage in the
+target's layout, as the frontend lays out composites, so as `objSize`
+with arrays of any dimension and every floating type (a `long double`
+member occupies its 16 bytes though no rule reads it). -/
+def layoutSize (T : Target) (cs : Array Composite) : CType → Option Nat
+  | .array (.mk t _ _) (.fixed n) => (layoutSize T cs t).map (n * ·)
+  | .composite c => compSize cs c
+  | .float k => some (T.floatLayout k).size
+  | .complex k => some (2 * (T.floatLayout k).size)
+  | .atomic _ size _ => some size
+  | .nullptr => some T.pointer.size
+  | t => scalarSize T t
+
+/-- Member `mb` of a structure or union covers byte `o` of it: a named
+bit-field the bytes holding its bits (an unnamed one none: its bits are
+padding, C17 6.7.2.1p12), another member its bytes (all those from its
+offset on if its size is unknown: a flexible array member's bytes within
+the structure are padding, `PadAt.fam`; `LaidOut` rules out the other
+members of unknown size where padding matters). -/
+def memberCovers (T : Target) (cs : Array Composite) (mb : Member) (o : Nat) : Prop :=
+  match mb.bitField with
+  | some bf => mb.name.isSome = true ∧
+      bf.unitOffset + bf.bitPos / 8 ≤ o ∧ o * 8 < bf.unitOffset * 8 + bf.bitPos + bf.width
+  | none => mb.offset ≤ o ∧ ∀ s, layoutSize T cs mb.type.ty = some s → o < mb.offset + s
+
+/-- The bytes of a floating format's value representation: the x87
+extended format's 80 bits are 10 bytes of the 16 a `long double` takes
+on x86-64 (System V ABI, 3.1.2), the others fill their storage. -/
+def fmtBytes : FloatFormat → Nat
+  | .binary32 => 4
+  | .binary64 => 8
+  | .x87Extended => 10
+  | .binary128 => 16
+
+/-- Byte `o` of an object of type `t` is a padding byte (C11 6.2.6.1p6),
+with the unit's table `cs`: in a structure or union, a byte within its
+size that no member covers, or that every member covering it covers as
+padding (a member of a union may cover another's padding, which is then
+no padding of the union); in an array, an element's padding; in a
+floating object, a byte past its format's value representation (the six
+bytes after an x87 `long double`'s ten, in each part of a complex one). A
+bit-field covers the bytes holding its bits (C11 6.7.2.1p11: the rest of
+its storage unit holds other bit-fields or padding). -/
+inductive PadAt (T : Target) (cs : Array Composite) : CType → Nat → Prop
+  | comp {c : CompositeId} {d : Composite} {o : Nat} : cs[c]? = some d → o < d.size →
+      (∀ mb ∈ d.members, memberCovers T cs mb o → mb.bitField = none) →
+      (∀ mb ∈ d.members, memberCovers T cs mb o → PadAt T cs mb.type.ty (o - mb.offset)) →
+      PadAt T cs (.composite c) o
+  | elem {q n i sz o} : layoutSize T cs q.ty = some sz → i < n → o < sz → PadAt T cs q.ty o →
+      PadAt T cs (.array q (.fixed n)) (i * sz + o)
+  | flt {k o} : fmtBytes (T.floatFormat k) ≤ o → o < (T.floatLayout k).size → PadAt T cs (.float k) o
+  | cplx {k i o} : i < 2 → fmtBytes (T.floatFormat k) ≤ o → o < (T.floatLayout k).size →
+      PadAt T cs (.complex k) (i * (T.floatLayout k).size + o)
+  /-- A byte of a structure from a flexible array member's offset on
+  (`PadAt.comp` bounds it by the structure's size): a copy ignores the
+  member (C11 6.7.2.1p18), so the byte is padding. Elements that lie
+  within the structure's size (`struct S { _Alignas(16) int n; void *p[];
+  }`, `p[0]` at offset 8 of 16) "might be copied or simply overwritten
+  with indeterminate values" (6.7.2.1, EXAMPLE 2); the model takes the
+  second, so a pointer element's provenance is not kept (`PadStore`),
+  and a compiler that copies the bytes, as GCC does, refines it. -/
+  | fam {q o} : PadAt T cs (.array q .incomplete) o
+
+/-- Where the padding bytes of an object of type `t` are is known: every
+member of a structure or union (at any depth, bit-fields aside, whose
+storage units are their own) has a storage size `layoutSize` gives. Not
+so for a member of enumerated type, whose size is the enum table's: the
+rules that store a structure or union value (`PadStore`) leave such
+types out (outside the domain; the intake refuses enumerated members). A
+flexible array member needs no size: the structure is copied without it
+(C11 6.7.2.1p18), and the bytes from its offset to the structure's size
+are padding (`PadAt.fam`). -/
+inductive LaidOut (T : Target) (cs : Array Composite) : CType → Prop
+  | comp {c : CompositeId} {d : Composite} : cs[c]? = some d →
+      (∀ mb ∈ d.members, mb.bitField = none → (∀ q, mb.type.ty ≠ .array q .incomplete) →
+        (layoutSize T cs mb.type.ty).isSome) →
+      (∀ mb ∈ d.members, mb.bitField = none → LaidOut T cs mb.type.ty) →
+      LaidOut T cs (.composite c)
+  | elem {q n} : LaidOut T cs q.ty → LaidOut T cs (.array q (.fixed n))
+  | leaf {t} : (∀ c, t ≠ .composite c) → (∀ q n, t ≠ .array q (.fixed n)) → LaidOut T cs t
+
+/-- The bytes `bs'` that storing the structure or union value `bs` of
+type `t` writes (C11 6.2.6.1p6: when a value is stored in an object of
+structure or union type, the bytes corresponding to padding take
+unspecified values): each member byte as it is; a padding byte either
+as it is, if it is an integer byte, or as any integer byte, whatever it
+was (so a padding byte `0xA5` may become `0`, `toAbi_agg_pad_any`). C17
+calls an unspecified value indeterminate too (3.19.2); this semantics
+chooses a concrete integer byte for it, which later reads use, so
+reading it through a character type is defined whatever happens later
+(a pointer fragment kept there would be uninitialised once its object
+dies). -/
+def PadStore (T : Target) (cs : Array Composite) (t : CType) (bs bs' : List AByte) : Prop :=
+  LaidOut T cs t ∧ bs'.length = bs.length ∧ ∀ i b b', bs[i]? = some b → bs'[i]? = some b' →
+    (b' = b ∧ (PadAt T cs t i → ∃ v, b = .int v)) ∨ (PadAt T cs t i ∧ ∃ v, b' = .int v)
+
+/-- The type `q` has a volatile part: it is volatile-qualified, or an
+element or member of it at any depth is (`cs` is the unit's table). A
+whole access to such a structure or union would access its volatile
+members, whose accesses are events (docs/C-SEMANTICS.md, *Volatile
+accesses*): the rules for structure and union values leave them out.
+The elements counted are those of a fixed-length array: a whole copy
+ignores a flexible array member (C11 6.7.2.1p18; its bytes are padding,
+`PadAt.fam`), so its volatile elements are not accessed. The members
+counted are not unnamed bit-fields, which have no value to access (their
+bits are padding, C17 6.7.2.1p12, `memberCovers`), whatever their
+qualifiers; an anonymous structure or union member is counted. -/
+inductive VolIn (cs : Array Composite) : QualType → Prop
+  | here {q} : q.quals.volatile = true → VolIn cs q
+  | elem {q e n} : q.ty = .array e (.fixed n) → VolIn cs e → VolIn cs q
+  | member {q : QualType} {c i} {mb : Member} : q.ty = .composite c → memberOf cs c i = some mb → VolIn cs mb.type →
+      (mb.bitField = none ∨ mb.name.isSome = true) → VolIn cs q
 
 /-- A unit value of type `t` as an ABI value. A pointer becomes its
 address, exposing its block (TS 6010: the environment may convert it).
-An indeterminate value has none: passing one to the environment is
-undefined (docs/C-SEMANTICS.md, *Restrictions*). -/
-inductive ToAbi (T : Target) (m : Mem) : CType → Val → Mem → AbiVal → Prop
-  | int {k v n} : scalarSize T (.int k) = some n → ToAbi T m (.int k) (.int v) m (.mk (8 * n) (BitVec.ofInt (8 * n) v))
-  | ptr {q p m' a} : m.LivePtr (m.norm p) → m.PtrToInt (m.norm p) m' a → ToAbi T m (.pointer q) (.ptr p) m' (.mk 64 a)
+A `float` or `double` becomes its bit pattern, of class SSE (psABI
+§3.2.3), unchanged (a NaN keeps its sign and payload; the conversion to
+the parameter type, if any, is the caller's, C11 6.5.2.2p7). A `long
+double` has none (`noAbiTy`). An indeterminate value has none: passing
+one to the environment is undefined (docs/C-SEMANTICS.md,
+*Restrictions*). -/
+inductive ToAbi (T : Target) (cs : Array Composite) (m : Mem) : CType → Val → Mem → AbiVal → Prop
+  | int {k v n} : scalarSize T (.int k) = some n → ToAbi T cs m (.int k) (.int v) m (.mk (8 * n) (BitVec.ofInt (8 * n) v))
+  | ptr {q p m' a} : m.LivePtr (m.norm p) → m.PtrToInt (m.norm p) m' a → ToAbi T cs m (.pointer q) (.ptr p) m' (.mk 64 a)
+  -- The floats slice, the C side of the ABI: SSE values.
+  | f32 {k b} : abiFmt T k = some .f32 → ToAbi T cs m (.float k) (.f32 b) m (.sse 32 b)
+  | f64 {k b} : abiFmt T k = some .f64 → ToAbi T cs m (.float k) (.f64 b) m (.sse 64 b)
+  /-- A structure or union: as many bytes as its size in the unit's
+  table `cs` (as `OfAbi.agg` reads them), its bytes (`AbiBytes`), after exposing the
+  block of every live pointer fragment among them, as the environment
+  may use the pointers it receives (TS 6010). The bytes are those of the
+  parameter or result object the value initialises, so its padding bytes
+  take unspecified values (`PadStore`, C11 6.2.6.1p6, 6.5.2.2p4): a
+  padding byte written through a character type need not reach the
+  environment. An indeterminate byte (an uninitialised member, a
+  fragment of a pointer to a dead object) is any byte: passing the
+  value is defined (6.2.6.1p6), and what the environment sees there is
+  unspecified. -/
+  | agg {c bs bs' m' vs} : objSize T cs (.composite c) = some vs.length →
+      PadStore T cs (.composite c) bs bs' → Mem.ExposeFrags m bs' m' → AbiBytes m' bs' vs →
+      ToAbi T cs m (.composite c) (.agg bs) m' (.agg vs)
 
 /-- The value of a volatile access's event (`Event.vol`) as an ABI value:
 an integer as `ToAbi` has it; a floating value as its bit pattern; a pointer as its address, revealed but not
@@ -557,10 +874,10 @@ inductive VolAbi (T : Target) (m : Mem) : CType → Val → Mem → AbiVal → P
   | f64 {k b} : fltFmt T k = some .f64 → VolAbi T m (.float k) (.f64 b) m (.mk 64 b)
 
 /-- Convert a list of values (with their types). -/
-inductive ToAbiList (T : Target) : Mem → List (CType × Val) → Mem → List AbiVal → Prop
-  | nil {m} : ToAbiList T m [] m []
-  | cons {m m₁ m' t v vs a as} : ToAbi T m t v m₁ a → ToAbiList T m₁ vs m' as →
-      ToAbiList T m ((t, v) :: vs) m' (a :: as)
+inductive ToAbiList (T : Target) (cs : Array Composite) : Mem → List (CType × Val) → Mem → List AbiVal → Prop
+  | nil {m} : ToAbiList T cs m [] m []
+  | cons {m m₁ m' t v vs a as} : ToAbi T cs m t v m₁ a → ToAbiList T cs m₁ vs m' as →
+      ToAbiList T cs m ((t, v) :: vs) m' (a :: as)
 
 /-- An ABI value from the environment as a unit value of type `t`. The
 width must be the type's; an integer is read with the type's signedness;
@@ -571,18 +888,34 @@ are found (`Mem.IntToPtr`); a pointer to a function type designates the
 function exposed at that address (`Mem.IntToFunPtr`), so a function
 pointer passed to the environment and given back is the same pointer.
 A bit-field width type (`IntKind.bits`) is no parameter or result type,
-so none is read from the ABI. -/
-inductive OfAbi (T : Target) (m : Mem) : CType → AbiVal → Mem → Val → Prop
+so none is read from the ABI. A `float` or `double` is read from an SSE
+value of its width, any bit pattern, unchanged, a signalling NaN
+included (the dialect's choice, docs/PROFILE.md, *NaN results*: Annex F
+leaves signalling NaNs undefined, F.2.1); an INTEGER value is none, nor is an SSE one an
+integer or a pointer. -/
+inductive OfAbi (T : Target) (cs : Array Composite) (m : Mem) : CType → AbiVal → Mem → Val → Prop
   | int {k n} {v : BitVec (8 * n)} : k ≠ .bool → k.isBits = false → scalarSize T (.int k) = some n →
-      OfAbi T m (.int k) (.mk (8 * n) v) m (.int (if T.isSigned k then v.toInt else v.toNat))
-  | bool {v : BitVec 8} : v.toNat ≤ 1 → OfAbi T m (.int .bool) (.mk 8 v) m (.int v.toNat)
-  | ptr {q a p} : (∀ f, q.ty ≠ .function f) → m.IntToPtr a p → OfAbi T m (.pointer q) (.mk 64 a) m.bumpAmb (.ptr p)
-  | funPtr {q f a p} : q.ty = .function f → m.IntToFunPtr a p → OfAbi T m (.pointer q) (.mk 64 a) m (.ptr p)
+      OfAbi T cs m (.int k) (.mk (8 * n) v) m (.int (if T.isSigned k then v.toInt else v.toNat))
+  | bool {v : BitVec 8} : v.toNat ≤ 1 → OfAbi T cs m (.int .bool) (.mk 8 v) m (.int v.toNat)
+  | ptr {q a p} : (∀ f, q.ty ≠ .function f) → m.IntToPtr a p → OfAbi T cs m (.pointer q) (.mk 64 a) m.bumpAmb (.ptr p)
+  | funPtr {q f a p} : q.ty = .function f → m.IntToFunPtr a p → OfAbi T cs m (.pointer q) (.mk 64 a) m (.ptr p)
+  -- The floats slice, the C side of the ABI: SSE values.
+  | f32 {k} {b : BitVec 32} : abiFmt T k = some .f32 → OfAbi T cs m (.float k) (.sse 32 b) m (.f32 b)
+  | f64 {k} {b : BitVec 64} : abiFmt T k = some .f64 → OfAbi T cs m (.float k) (.sse 64 b) m (.f64 b)
+  /-- A structure or union of the unit's table `cs`: as many bytes as its
+  size, each an integer byte (a pointer member read later gets its
+  provenance as from an integer, `Mem.Decode.ptrInts`, as `ptr` has it).
+  The bytes of a `_Bool` member are not checked: a structure holding a
+  `_Bool` member's non-value representation (written through a character
+  type) is no trap representation (6.2.6.1p6), and reading the member is
+  what is undefined (`Mem.Decode`). -/
+  | agg {c vs} : objSize T cs (.composite c) = some vs.length →
+      OfAbi T cs m (.composite c) (.agg vs) m (.agg (vs.map .int))
 
-inductive OfAbiList (T : Target) : Mem → List CType → List AbiVal → Mem → List Val → Prop
-  | nil {m} : OfAbiList T m [] [] m []
-  | cons {m m₁ m' t ts a as v vs} : OfAbi T m t a m₁ v → OfAbiList T m₁ ts as m' vs →
-      OfAbiList T m (t :: ts) (a :: as) m' (v :: vs)
+inductive OfAbiList (T : Target) (cs : Array Composite) : Mem → List CType → List AbiVal → Mem → List Val → Prop
+  | nil {m} : OfAbiList T cs m [] [] m []
+  | cons {m m₁ m' t ts a as v vs} : OfAbi T cs m t a m₁ v → OfAbiList T cs m₁ ts as m' vs →
+      OfAbiList T cs m (t :: ts) (a :: as) m' (v :: vs)
 
 /-! ### Arguments of calls (C11 6.5.2.2p6) -/
 

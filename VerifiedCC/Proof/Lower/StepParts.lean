@@ -58,12 +58,13 @@ def CodeStuck (G : Cfg.Ctx) (ρ : Cfg.Temps) (m : C.Mem) : St → Prop
   | _ => False
 
 /-- **What a node gives for one step of its own lowered code**: C goes
-wrong from it, or reaches by redex steps, from the memory before the
-step to the one after it, an expression that matches the code that
-follows (in the temporaries after the step). -/
+wrong from it, or reaches by redex steps (the last perhaps a builtin's,
+`RStarB`), from the memory before the step to the one after it, an
+expression that matches the code that follows (in the temporaries after
+the step). -/
 def Adv (X : ECtx) (L : C.Linked) (a : C.Act) (G : Cfg.Ctx) (ρ' : Cfg.Temps) (k : C.RExpr) (m m' : C.Mem)
     (n : Nat) (code : List St) (r : Option AExpr) (n' : Nat) : Prop :=
-  Wrongs L a k m ∨ ∃ k', RStar L a k m k' m' ∧ MR X G ρ' m' k' n code r n'
+  Wrongs L a k m ∨ ∃ k', RStarB L a k m k' m' ∧ MR X G ρ' m' k' n code r n'
 
 /-- The setting of a node-level step: the lowered activation's slots and
 symbols are C's (`AtomR`), the memory has the invariants, the target is
@@ -170,10 +171,10 @@ inductive PtrConvHead : C.RExpr → Nat → List St → Option AExpr → Nat →
   | neg {p i sz sub ty q f₁ j f₂ n n₀ vp o x n₃} : vp.eval G ρ = some (.ptr q) → n ≤ n₀ → ReadsBelow n₀ vp →
       sub = true → (Expr.temp (⟨o⟩ : Temp .offset)).eval G ρ = some (.int j) → C.FitsSigned 64 (-j) → n₀ ≤ n₃ →
       WritesIn n₀ n₃ [.instr (.set (⟨o + 1⟩ : Temp .offset) (.un .neg (.temp ⟨o⟩))),
-        .instr (.ptrAdd ⟨x⟩ vp (.temp ⟨o + 1⟩) sz)] →
+        .instr (.ptrAdd ⟨x⟩ vp (.temp ⟨o + 1⟩) sz none)] →
       ReadsBelow n₃ (.temp (⟨x⟩ : Temp .ptr)) →
       PtrConvHead (.op (.ptrAdd p i sz sub) ty [.val (.ptr q) f₁, .val (.int j) f₂]) n
-        [.instr (.set (⟨o + 1⟩ : Temp .offset) (.un .neg (.temp ⟨o⟩))), .instr (.ptrAdd ⟨x⟩ vp (.temp ⟨o + 1⟩) sz)]
+        [.instr (.set (⟨o + 1⟩ : Temp .offset) (.un .neg (.temp ⟨o⟩))), .instr (.ptrAdd ⟨x⟩ vp (.temp ⟨o + 1⟩) sz none)]
         (some ⟨.ptr, .temp ⟨x⟩⟩) n₃
 
 /-- **An overflow-checking builtin at its own code**: its operands' code
@@ -194,6 +195,14 @@ inductive OvfHead : C.RExpr → Nat → List St → Option AExpr → Nat → Pro
         (Overflow.setsFrom (n₀ + i) (es.drop i) ++
           [.instr (.store ep (.temp (⟨n₀ + Overflow.rkOff o⟩ : Temp (.int wk sk))) al)])
         (some ⟨.int .b8 false, .temp ⟨n₀ + es.length - 1⟩⟩) (n₀ + es.length)
+
+/-- **`__builtin_memcpy` at its own code**: its operands' code has run
+(`MR.memcpy`), and the `copy` is next. -/
+inductive CopyHead : C.RExpr → Nat → List St → Option AExpr → Nat → Prop
+  | start {d s k ty ks n pd ps v n₁ nm fe} : Frontend.Slice.memcpyLen? k = some v →
+      MArgs X G ρ m ks n [] [⟨.ptr, pd⟩, ⟨.ptr, ps⟩, ⟨.int .b64 false, constOf .b64 false v⟩] n₁ →
+      CopyHead (.op (.builtin .memcpy ⟨[d, s, k]⟩ nm fe) ty ks) n [.instr (.copy pd ps (BitVec.ofInt 64 v).toNat)]
+        (some ⟨.ptr, pd⟩) n₁
 
 end
 
@@ -257,6 +266,8 @@ structure StepParts : Prop where
   ptrConv : HeadSteps PtrConvHead
   /-- The `set`s and the store of the overflow-checking builtins. -/
   ovf : HeadSteps OvfHead
+  /-- The `copy` of `__builtin_memcpy`. -/
+  copy : HeadSteps CopyHead
   /-- A load with no lowered step. -/
   loadStuck : ∀ {L : C.Linked} {a : C.Act} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {e : Ast.Expr} {ty : QualType}
     {k : C.RExpr} {t : Sty} {n₁ al : Nat} {pa : Expr .ptr} {c : C.Chunk} {cf fe : Bool}, e.ty.quals.volatile = false →

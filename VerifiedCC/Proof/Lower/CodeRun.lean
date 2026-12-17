@@ -100,8 +100,8 @@ theorem run_sub {x : LM α} {s st a s'} (h : (sub x).run s = .ok ((st, a), s')) 
   | error e => simp [hx] at h; cases h
   | ok p => simp [hx] at h; cases h; exact ⟨p.2, rfl, rfl, rfl, rfl⟩
 
-theorem run_styOf {T : Target} {q : QualType} {s t s'} (h : (styOf T q).run s = .ok (t, s')) :
-    styOf? T q.ty = some t ∧ s' = s := by
+theorem run_styOf {T : Target} {q : QualType} {fl : Bool} {s t s'} (h : (styOf T q fl).run s = .ok (t, s')) :
+    styOf? T q.ty fl = some t ∧ s' = s := by
   unfold styOf at h; split at h
   · cases h; exact ⟨by assumption, rfl⟩
   · cases h
@@ -112,8 +112,8 @@ theorem run_alignOfQ {T : Target} {q : QualType} {s al s'} (h : (alignOfQ T q).r
   · cases h; exact ⟨by assumption, rfl⟩
   · cases h
 
-theorem run_sigOf {T : Target} {f : FunType} {s sig s'} (h : (sigOf T f).run s = .ok (sig, s')) :
-    sigOf? T f = some sig ∧ s' = s := by
+theorem run_sigOf {T : Target} {f : FunType} {fl : Bool} {s sig s'} (h : (sigOf T f fl).run s = .ok (sig, s')) :
+    sigOf? T f fl = some sig ∧ s' = s := by
   unfold sigOf at h; split at h
   · cases h; exact ⟨by assumption, rfl⟩
   · cases h
@@ -154,9 +154,9 @@ theorem run_symRef {X : ECtx} {g s r s'} (h : (symRef X g).run s = .ok (r, s')) 
   · cases h; exact ⟨_, by assumption, rfl, rfl⟩
   · cases h
 
-theorem run_condOf {v : AExpr} {s a s'} (h : (condOf v).run s = .ok (a, s')) :
-    ∃ code, Em s s' code ∧ CondR v s.next code a s'.next := by
-  unfold condOf at h; split at h
+theorem run_condOf {v : AExpr} {fl : Bool} {s a s'} (h : (condOf v fl).run s = .ok (a, s')) :
+    ∃ code, Em s s' code ∧ CondRAt fl v s.next code a s'.next := by
+  cases fl <;> unfold condOf at h <;> dsimp only at h <;> split at h
   · cases h; exact ⟨[], Em.refl rfl, .int⟩
   · obtain ⟨x, s₁, h₁, h⟩ := run_bind h
     obtain ⟨rfl, hn₁, ho₁⟩ := run_fresh h₁
@@ -165,12 +165,26 @@ theorem run_condOf {v : AExpr} {s a s'} (h : (condOf v).run s = .ok (a, s')) :
     obtain ⟨rfl, rfl⟩ := run_pure h
     refine ⟨_, Em.push (by rw [ho₂, ho₁]), ?_⟩
     rw [hn₂, hn₁]; exact .ptr
+  · exact (run_fail h).elim
+  · cases h; exact ⟨[], Em.refl rfl, .int⟩
+  · obtain ⟨x, s₁, h₁, h⟩ := run_bind h
+    obtain ⟨rfl, hn₁, ho₁⟩ := run_fresh h₁
+    obtain ⟨u, s₂, h₂, h⟩ := run_bind h
+    obtain ⟨hn₂, ho₂⟩ := run_emitI h₂
+    obtain ⟨rfl, rfl⟩ := run_pure h
+    refine ⟨_, Em.push (by rw [ho₂, ho₁]), ?_⟩
+    rw [hn₂, hn₁]; exact .ptr
+  · cases h; exact ⟨[], Em.refl rfl, .flt⟩
 
-theorem run_truthInto {x : Temp .cint} {v : AExpr} {s u s'} (h : (truthInto x v).run s = .ok (u, s')) :
-    ∃ st, Em s s' [st] ∧ TruthR x v st ∧ s'.next = s.next := by
-  unfold truthInto at h; split at h
+theorem run_truthInto {x : Temp .cint} {v : AExpr} {fl : Bool} {s u s'} (h : (truthInto x v fl).run s = .ok (u, s')) :
+    ∃ st, Em s s' [st] ∧ TruthRAt x fl v st ∧ s'.next = s.next := by
+  cases fl <;> unfold truthInto at h <;> dsimp only at h <;> split at h
   · obtain ⟨hn, ho⟩ := run_emitI h; exact ⟨_, Em.push ho, .int, hn⟩
   · obtain ⟨hn, ho⟩ := run_emitI h; exact ⟨_, Em.push ho, .ptr, hn⟩
+  · exact (run_fail h).elim
+  · obtain ⟨hn, ho⟩ := run_emitI h; exact ⟨_, Em.push ho, .int, hn⟩
+  · obtain ⟨hn, ho⟩ := run_emitI h; exact ⟨_, Em.push ho, .ptr, hn⟩
+  · obtain ⟨hn, ho⟩ := run_emitI h; exact ⟨_, Em.push ho, .flt, hn⟩
 
 theorem run_setFresh {e : AExpr} {s a s'} (h : (setFresh e).run s = .ok (a, s')) :
     a = ⟨e.1, .temp ⟨s.next⟩⟩ ∧ s'.next = s.next + 1 ∧ Em s s' [.instr (.set (⟨s.next⟩ : Temp e.1) e.2)] := by
@@ -189,6 +203,7 @@ theorem run_convFresh {t : Sty} {v : AExpr} {s a s'} (h : (convFresh t v).run s 
   obtain ⟨tv, e⟩ := v
   cases tv with
   | ptr => simp only [convFresh, Lower.asInt] at h; exact (run_fail_bind h).elim
+  | flt _ => simp only [convFresh, Lower.asInt] at h; exact (run_fail_bind h).elim
   | int w sg =>
   simp only [convFresh, Lower.asInt, pure_bind] at h
   cases t with
@@ -196,12 +211,14 @@ theorem run_convFresh {t : Sty} {v : AExpr} {s a s'} (h : (convFresh t v).run s 
     obtain ⟨rfl, hn, hem⟩ := run_setFresh h
     exact ⟨_, _, _, _, _, rfl, rfl, rfl, hn, hem⟩
   | ptr => exact (run_fail h).elim
+  | flt _ => exact (run_fail h).elim
 
 theorem run_arithExpr {op : ArithOp} {a b : AExpr} {s r s'} (h : (arithExpr op a b).run s = .ok (r, s')) :
     ArithR op a b r ∧ s' = s := by
   obtain ⟨ta, ea⟩ := a
   cases ta with
   | ptr => simp only [arithExpr, Lower.asInt] at h; exact (run_fail_bind h).elim
+  | flt _ => simp only [arithExpr, Lower.asInt] at h; exact (run_fail_bind h).elim
   | int w sg =>
   simp only [arithExpr, Lower.asInt, pure_bind] at h
   cases hs : shiftOf op with
@@ -210,6 +227,7 @@ theorem run_arithExpr {op : ArithOp} {a b : AExpr} {s r s'} (h : (arithExpr op a
     obtain ⟨tb, eb⟩ := b
     cases tb with
     | ptr => simp only at h; exact (run_fail_bind h).elim
+    | flt _ => simp only at h; exact (run_fail_bind h).elim
     | int w' sg' =>
     simp only [pure_bind] at h
     obtain ⟨rfl, rfl⟩ := run_pure h
@@ -231,6 +249,7 @@ theorem run_ptrAddFresh {p : Expr .ptr} {k : AExpr} {scale : Nat} {sb : Bool} {s
   obtain ⟨tk, ek⟩ := k
   cases tk with
   | ptr => simp only [ptrAddFresh, Lower.asInt] at h; exact (run_fail_bind h).elim
+  | flt _ => simp only [ptrAddFresh, Lower.asInt] at h; exact (run_fail_bind h).elim
   | int w sg =>
   simp only [ptrAddFresh, Lower.asInt, pure_bind] at h
   obtain ⟨o, s₂, h₂, h⟩ := run_bind h
@@ -262,5 +281,39 @@ theorem run_ptrAddFresh {p : Expr .ptr} {k : AExpr} {scale : Nat} {sb : Bool} {s
       ((Em.push (by rw [ho₈, ho₇])).trans ((Em.refl ho₅).trans (Em.push ho₆))), ?_⟩
     simp only [List.nil_append, List.singleton_append]
     rw [hn₆, hn₅, hn₈, hn₇, hn₃, hn₂]; exact .sub
+
+/-! ### The floats slice's primitives -/
+
+theorem run_checkFltKind {T : Target} {k : ArithKind} {f : C.FFmt} {s u s'}
+    (h : (checkFltKind T k f).run s = .ok (u, s')) : C.arithFltOf T k = some f ∧ s' = s := by
+  unfold checkFltKind at h; split at h
+  · cases h; exact ⟨by assumption, rfl⟩
+  · cases h
+
+theorem run_fltConvFresh {t : Sty} {v : AExpr} {s a s'} (h : (fltConvFresh t v).run s = .ok (a, s')) :
+    ∃ st, FltConvR v t s.next st ∧ a = ⟨t, .temp ⟨s.next⟩⟩ ∧ s'.next = s.next + 1 ∧ Em s s' [st] := by
+  obtain ⟨tv, x⟩ := v
+  cases tv with
+  | ptr => cases t <;> exact (run_fail h).elim
+  | int w sg =>
+    cases t with
+    | flt f =>
+      obtain ⟨rfl, hn, hem⟩ := run_setFresh h
+      exact ⟨_, .itof, rfl, hn, hem⟩
+    | _ => exact (run_fail h).elim
+  | flt f =>
+    cases t with
+    | ptr => exact (run_fail h).elim
+    | int w sg =>
+      obtain ⟨rfl, hn, hem⟩ := run_setFresh h
+      exact ⟨_, .ftoi, rfl, hn, hem⟩
+    | flt f' =>
+      simp only [fltConvFresh] at h
+      obtain ⟨y, s₁, h₁, h⟩ := run_bind h
+      obtain ⟨rfl, hn₁, ho₁⟩ := run_fresh h₁
+      obtain ⟨u, s₂, h₂, h⟩ := run_bind h
+      obtain ⟨hn₂, ho₂⟩ := run_emitI h₂
+      obtain ⟨rfl, rfl⟩ := run_pure h
+      exact ⟨_, .fconv, rfl, by rw [hn₂, hn₁], Em.push (by rw [ho₂, ho₁])⟩
 
 end VerifiedCC.Proof.Lower

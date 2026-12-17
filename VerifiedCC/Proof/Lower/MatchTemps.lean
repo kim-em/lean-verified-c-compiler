@@ -26,8 +26,8 @@ open CFrontend CFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile
 /-- The temporary an instruction sets, if any. -/
 def Instr.dst : Instr → Option Nat
   | .set x _ | .load x _ _ | .ptrAdd x .. | .ptrCmp x .. | .ptrDiff x .. | .ptrToInt x _ | .intToPtr x _
-  | .ptrTruth x _ => some x.idx
-  | .store .. | .init .. => none
+  | .ptrTruth x _ | .farith x .. | .fconv x _ => some x.idx
+  | .store .. | .init .. | .copy .. => none
   | .call d .. => d.map (·.2.idx)
 
 /-- The temporaries a statement sets. -/
@@ -87,13 +87,14 @@ theorem ReadsBelow.temp {t : Sty} {x hi} (h : x < hi) : ReadsBelow hi (Expr.temp
 theorem ReadsBelow.const {w s v hi} : ReadsBelow hi (constOf w s v) := by
   intro p hp; simp [constOf, Expr.temps] at hp
 
-theorem condR_temps {v n cc cv n'} (h : CondR v n cc cv n') (hv : ReadsBelow n v.2) :
+theorem condR_temps {fl v n cc cv n'} (h : CondRAt fl v n cc cv n') (hv : ReadsBelow n v.2) :
     n ≤ n' ∧ WritesIn n n' cc ∧ ReadsBelow n' cv.2.2 := by
   cases h with
   | int => exact ⟨Nat.le_refl _, .nil, hv⟩
   | ptr => exact ⟨by omega, .instr (by simp [Instr.dst]), .temp (by omega)⟩
+  | flt => exact ⟨Nat.le_refl _, .nil, fun p hp => hv p (by simpa [Expr.temps] using hp)⟩
 
-theorem truthR_temps {x v sb hi} (h : TruthR x v sb) (hx : x.idx < hi) (lo) (hlo : lo ≤ x.idx) :
+theorem truthR_temps {fl x v sb hi} (h : TruthRAt x fl v sb) (hx : x.idx < hi) (lo) (hlo : lo ≤ x.idx) :
     ∀ i ∈ stWrites sb, lo ≤ i ∧ i < hi := by
   cases h <;> simp [stWrites, Instr.dst] <;> omega
 
@@ -137,7 +138,7 @@ theorem ovfCode_writes (n : Nat) (es : List AExpr) (wk sk rk ep al) :
   (setsFrom_writes n es).append (.instr (by simp [Instr.dst]))
 
 mutual
-theorem lowR_temps {X : ECtx} {e n code r n'} : LowR X e n code r n' →
+theorem lowR_temps {fl : Bool} {X : ECtx} {e n code r n'} : LowRAt X fl e n code r n' →
     n ≤ n' ∧ WritesIn n n' code ∧ RB n' r
   | .intConst _ | .sizeofType _ | .alignofType _ => ⟨Nat.le_refl _, .nil, .some .const⟩
   | .load h _ _ => by
@@ -153,7 +154,7 @@ theorem lowR_temps {X : ECtx} {e n code r n'} : LowR X e n code r n' →
     obtain ⟨h₁, h₂, -⟩ := lowR_temps h
     exact ⟨h₁, h₂, .some (fun p hp => by simp [Expr.temps] at hp)⟩
   | .ptrPtr h | .convPtr _ h _ | .nullKeep h => lowR_temps h
-  | .ptrToInt h _ | .intToPtr h | .convInt _ h _ | .unary h _ | .builtin h _ => by
+  | .ptrToInt h _ | .intToPtr h | .convInt _ h _ | .unary h _ | .builtin h _ | .fneg h _ => by
     obtain ⟨h₁, h₂, -⟩ := lowR_temps h
     exact ⟨by omega, (h₂.mono (by omega) (by omega)).append (.instr (by simp [Instr.dst]; omega)), .some (.temp (by omega))⟩
   | .unreachable => ⟨Nat.le_refl _, .nil, .none⟩
@@ -163,12 +164,16 @@ theorem lowR_temps {X : ECtx} {e n code r n'} : LowR X e n code r n' →
     have hl := ovfSets_length hs
     exact ⟨by omega, (h₂.mono (by omega) (by omega)).append ((ovfCode_writes _ _ _ _ _ _ _).mono (by omega) (by omega)),
       .some (.temp (by omega))⟩
+  | .memcpyLen _ => ⟨Nat.le_refl _, .nil, .some .const⟩
+  | .memcpy _ ha => by
+    obtain ⟨h₁, h₂, h₃⟩ := lowArgs_temps ha
+    exact ⟨h₁, h₂.append (.instr (by simp [Instr.dst])), .some (h₃ _ (by simp))⟩
   | .logNot h hc | .toBool h hc => by
     obtain ⟨h₁, h₂, h₃⟩ := lowR_temps h
     obtain ⟨h₄, h₅, -⟩ := condR_temps hc (h₃ _ rfl)
     exact ⟨by omega, ((h₂.mono (by omega) (by omega)).append (h₅.mono (by omega) (by omega))).append
       (.set (by omega) (by omega)), .some (.temp (by omega))⟩
-  | .arith ha hb _ _ | .cmpPtr ha hb | .cmpInt _ ha hb | .ptrDiff ha hb _ => by
+  | .arith ha hb _ _ | .cmpPtr ha hb | .cmpInt _ ha hb | .ptrDiff ha hb _ | .farith ha hb _ _ | .fcmp _ ha hb _ => by
     obtain ⟨h₁, h₂, -⟩ := lowR_temps ha
     obtain ⟨h₄, h₅, -⟩ := lowR_temps hb
     exact ⟨by omega, ((h₂.mono (by omega) (by omega)).append (h₅.mono (by omega) (by omega))).append
@@ -255,7 +260,28 @@ theorem lowR_temps {X : ECtx} {e n code r n'} : LowR X e n code r n' →
     obtain ⟨h₄, h₅, -⟩ := lowArgs_temps ha
     exact ⟨by omega, ((h₂.mono (by omega) (by omega)).append (h₅.mono (by omega) (by omega))).append
       (.instr (by simp [Instr.dst]; omega)), .some (.temp (by omega))⟩
-theorem lowL_temps {X : ECtx} {e n code a n'} : LowL X e n code a n' →
+  | .fconst32 _ | .fconst64 _ => ⟨Nat.le_refl _, .nil, .some (fun p hp => by simp [Expr.temps] at hp)⟩
+  | .fltConv _ h _ _ hst => by
+    obtain ⟨h₁, h₂, -⟩ := lowR_temps h
+    refine ⟨by omega, (h₂.mono (by omega) (by omega)).append ?_, .some (.temp (by omega))⟩
+    cases hst <;> exact .instr (by simp [Instr.dst]; omega)
+  | .fcompound hl hr _ _ _ _ _ _ hy hz => by
+    obtain ⟨h₁, h₂, -⟩ := lowL_temps hl
+    obtain ⟨h₄, h₅, -⟩ := lowR_temps hr
+    refine ⟨by omega, ((h₂.mono (by omega) (by omega)).append (h₅.mono (by omega) (by omega))).append ?_,
+      .some (.temp (by omega))⟩
+    intro c hc i hi
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at hc
+    cases hy <;> cases hz <;>
+      rcases hc with rfl | rfl | rfl | rfl | rfl <;> simp [stWrites, Instr.dst] at hi <;> omega
+  | .fincDec (pre := pre) hl _ _ _ _ => by
+    obtain ⟨h₁, h₂, -⟩ := lowL_temps hl
+    refine ⟨by omega, (h₂.mono (by omega) (by omega)).append ?_, ?_⟩
+    · intro c hc i hi
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at hc
+      rcases hc with rfl | rfl | rfl <;> simp [stWrites, Instr.dst] at hi <;> omega
+    · cases pre <;> exact .some (.temp (by omega))
+theorem lowL_temps {fl : Bool} {X : ECtx} {e n code a n'} : LowLAt X fl e n code a n' →
     n ≤ n' ∧ WritesIn n n' code ∧ ReadsBelow n' a
   | .local _ => ⟨Nat.le_refl _, .nil, fun p hp => by simp [Expr.temps] at hp⟩
   | .global _ => ⟨Nat.le_refl _, .nil, fun p hp => by simp [Expr.temps] at hp⟩
@@ -266,13 +292,13 @@ theorem lowL_temps {X : ECtx} {e n code a n'} : LowL X e n code a n' →
     obtain ⟨h₁, h₂, -⟩ := lowL_temps h
     exact ⟨by omega, (h₂.mono (by omega) (by omega)).append (.instr (by simp [Instr.dst]; omega)),
       .temp (by omega)⟩
-theorem calleeR_temps {X : ECtx} {e n code c n'} : CalleeR X e n code c n' →
+theorem calleeR_temps {fl : Bool} {X : ECtx} {e n code c n'} : CalleeRAt X fl e n code c n' →
     n ≤ n' ∧ WritesIn n n' code ∧ ∀ p, c = .indirect p → ReadsBelow n' p
   | .direct _ _ => ⟨Nat.le_refl _, .nil, fun _ h => by cases h⟩
   | .indirect _ h => by
     obtain ⟨h₁, h₂, h₃⟩ := lowR_temps h
     exact ⟨h₁, h₂, fun _ e => by cases e; exact h₃ _ rfl⟩
-theorem lowArgs_temps {X : ECtx} {es n code vs n'} : LowArgs X es n code vs n' →
+theorem lowArgs_temps {fl : Bool} {X : ECtx} {es n code vs n'} : LowArgsAt X fl es n code vs n' →
     n ≤ n' ∧ WritesIn n n' code ∧ ∀ v ∈ vs, ReadsBelow n' v.2
   | .nil => ⟨Nat.le_refl _, .nil, fun _ h => by cases h⟩
   | .cons h hs => by
@@ -319,6 +345,14 @@ theorem eval_agree {X : Cfg.Ctx} {ρ ρ' : Cfg.Temps} {hi : Nat} (h : AgreeBelow
     rw [eval_agree h a (fun p hp => hr p (by simp [Expr.temps, hp])),
       eval_agree h b (fun p hp => hr p (by simp [Expr.temps, hp]))]
   | _, .un _ a, hr | _, .lnot a, hr | _, .conv a, hr => by
+    simp only [Expr.eval]
+    rw [eval_agree h a (fun p hp => hr p (by simp [Expr.temps, hp]))]
+  | _, .fconst _, _ => rfl
+  | _, .fcmp _ a b, hr => by
+    simp only [Expr.eval]
+    rw [eval_agree h a (fun p hp => hr p (by simp [Expr.temps, hp])),
+      eval_agree h b (fun p hp => hr p (by simp [Expr.temps, hp]))]
+  | _, .fneg a, hr | _, .ftruth a, hr | _, .itof a, hr | _, .ftoi a, hr => by
     simp only [Expr.eval]
     rw [eval_agree h a (fun p hp => hr p (by simp [Expr.temps, hp]))]
 

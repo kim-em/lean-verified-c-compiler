@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCC.Proof.Lower.SliceFacts
 import VerifiedCC.Proof.Progress.Unit
 import VerifiedCC.Compile.Pipeline
+import VerifiedCC.Proof.Destruct.Prepare
 import VerifiedCCSpec.Target.X64.Open
 
 /-!
@@ -21,8 +22,9 @@ linearisation and the selection:
   its parameters' types and `sigOf?` of its type (`func_inv`); every
   declaration a used declaration, with `sigOf?` of its type
   (`unit_decls`);
-* **linearisation and selection** keep the globals, the declarations and
-  the functions' names, signatures and parameters (`select_linearise`:
+* **linearisation, selection and register allocation** keep the
+  globals, the declarations and the functions' names, signatures and
+  parameters' widths (`select_linearise`, `unit_select_linearise`:
   definitional);
 * **the types of the slice**: `styOf?` and `C.abiWidth` agree
   (`abiWidth_of_styOf`), so the signature `abiSig` the interface gives a
@@ -184,24 +186,46 @@ theorem decl_of_mem {T : Target} {P : Ast.Program} {U : Lc.Unit} (h : Lower.unit
 and the selection of the linearisation of each of its functions. -/
 theorem select_linearise (U : Lc.Unit) :
     (select (linearise U)).globals = U.globals ∧ (select (linearise U)).decls = U.decls ∧
-      (select (linearise U)).funcs = U.funcs.map fun f => Select.selFunc (lineariseFunc f) := by
+      (select (linearise U)).funcs = U.funcs.map fun f => Select.selFunc [] (lineariseFunc f) := by
   refine ⟨rfl, rfl, ?_⟩
-  simp [select, linearise, List.map_map, Function.comp_def]
+  simp [select, selectWith, linearise, List.map_map, Function.comp_def]
 
 theorem selFunc_lin (f : Lc.Func) :
-    (Select.selFunc (lineariseFunc f)).name = f.name ∧ (Select.selFunc (lineariseFunc f)).sig = f.sig ∧
-      (Select.selFunc (lineariseFunc f)).params = f.params.zipIdx.map fun p => (Mx.width p.1.2, Select.paramReg p.2) :=
+    (Select.selFunc [] (lineariseFunc f)).name = f.name ∧ (Select.selFunc [] (lineariseFunc f)).sig = f.sig ∧
+      (Select.selFunc [] (lineariseFunc f)).params = f.params.zipIdx.map fun p => (Mx.width p.1.2, Select.paramReg p.2) :=
   ⟨rfl, rfl, rfl⟩
 
-/-- Unit `u` of the selected linearisations. -/
-theorem ms_get {lcs : List Lc.Unit} {u : Nat} {un : Mx.Unit} (h : ((lcs.map linearise).map select)[u]? = some un) :
-    ∃ U, lcs[u]? = some U ∧ un = select (linearise U) := by
+/-- The allocated selection of a unit's linearisation: its globals and
+declarations, and the allocation of the selection of the linearisation of
+each of its functions (`prepare`: allocation renames registers and
+destruction turns block parameters into moves, neither touches names or
+signatures). -/
+theorem unit_select_linearise (U : Lc.Unit) :
+    (prepare (select (linearise U))).globals = U.globals ∧
+      (prepare (select (linearise U))).decls = U.decls ∧
+      (prepare (select (linearise U))).funcs =
+        U.funcs.map fun f => prepareFunc (Select.selFunc [] (lineariseFunc f)) := by
+  refine ⟨rfl, rfl, ?_⟩
+  simp [prepare, select, selectWith, linearise, List.map_map, Function.comp_def]
+
+theorem funcA_lin (f : Lc.Func) :
+    (prepareFunc (Select.selFunc [] (lineariseFunc f))).name = f.name ∧
+      (prepareFunc (Select.selFunc [] (lineariseFunc f))).sig = f.sig ∧
+      (prepareFunc (Select.selFunc [] (lineariseFunc f))).params.map (·.1) =
+        f.params.zipIdx.map fun p => Mx.width p.1.2 := by
+  refine ⟨rfl, rfl, ?_⟩
+  rw [Destruct.prepareFunc_params_fst, (selFunc_lin f).2.2, List.map_map]; rfl
+
+/-- Unit `u` of the allocated selected linearisations. -/
+theorem ms_get {lcs : List Lc.Unit} {u : Nat} {un : Mx.Unit}
+    (h : (((lcs.map linearise).map select).map prepare)[u]? = some un) :
+    ∃ U, lcs[u]? = some U ∧ un = prepare (select (linearise U)) := by
   simp only [List.getElem?_map, Option.map_eq_some_iff] at h
-  obtain ⟨g, ⟨U, hU, rfl⟩, rfl⟩ := h
+  obtain ⟨m, ⟨g, ⟨U, hU, rfl⟩, rfl⟩, rfl⟩ := h
   exact ⟨U, hU, rfl⟩
 
 theorem ms_get_of {lcs : List Lc.Unit} {u : Nat} {U : Lc.Unit} (h : lcs[u]? = some U) :
-    ((lcs.map linearise).map select)[u]? = some (select (linearise U)) := by
+    (((lcs.map linearise).map select).map prepare)[u]? = some (prepare (select (linearise U))) := by
   simp [List.getElem?_map, h]
 
 /-! ### Types of the slice -/
@@ -218,6 +242,27 @@ theorem abiWidth_of_styOf {t : CType} {s : Sty} (h : styOf? Target.x86_64_linux 
     · rw [h] at h'; exact h'.symm
   | pointer q => simp only [styOf?, Option.some.injEq] at h; subst h; rfl
   | _ => simp [styOf?] at h
+
+/-- A type of the lowering has an INTEGER slot of its width. -/
+theorem abiSlot_of_styOf {t : CType} {s : Sty} (h : styOf? Target.x86_64_linux t = some s) :
+    VerifiedCC.Target.Open.abiSlot Target.x86_64_linux t = some (.int (Mx.width s).n) := by
+  have hw := abiWidth_of_styOf h
+  cases t with
+  | float k => simp [styOf?] at h
+  | _ => simp [VerifiedCC.Target.Open.abiSlot, hw]
+
+/-- The slots of a list of types of the lowering. -/
+theorem mapM_abiSlot {l : List CType} {ss : List Sty} :
+    l.mapM (styOf? Target.x86_64_linux) = some ss →
+      l.mapM (VerifiedCC.Target.Open.abiSlot Target.x86_64_linux) = some (ss.map fun t => .int (Mx.width t).n) := by
+  induction l generalizing ss with
+  | nil => intro h; simp only [List.mapM_nil, pure, Option.some.injEq] at h; subst h; rfl
+  | cons t l ih =>
+    intro h
+    simp only [List.mapM_cons, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
+      Option.some.injEq] at h
+    obtain ⟨s, hs, ss', hss, rfl⟩ := h
+    simp [List.mapM_cons, abiSlot_of_styOf hs, ih hss]
 
 /-- The widths of a list of types of the lowering. -/
 theorem mapM_abiWidth {l : List CType} {ss : List Sty} :
@@ -251,22 +296,27 @@ theorem sigOf?_inv {f : FunType} {s : Sig} (h : sigOf? Target.x86_64_linux f = s
     obtain ⟨t, ht, rfl⟩ := h
     exact ⟨hps', .inr ⟨hv, t, ht, rfl⟩⟩
 
-/-- `abiSig` from the argument widths and the result of `sigOf?`. -/
-theorem abiSig_of {ps : List CType} {r : CType} {A : List Nat} {s : Sig}
-    (hA : ps.mapM (C.abiWidth Target.x86_64_linux) = some A)
+/-- `abiSig` from the argument slots and the result of `sigOf?`. -/
+theorem abiSig_of {ps : List CType} {r : CType} {A : List VerifiedCC.Target.Open.AbiSlot} {s : Sig}
+    (hA : ps.mapM (VerifiedCC.Target.Open.abiSlot Target.x86_64_linux) = some A)
     (hr : (r = .void ∧ s.ret = none) ∨ (r ≠ .void ∧ ∃ t, styOf? Target.x86_64_linux r = some t ∧ s.ret = some t)) :
-    VerifiedCC.Target.Open.abiSig Target.x86_64_linux ps r = some ⟨A, s.ret.map fun t => (Mx.width t).n⟩ := by
+    VerifiedCC.Target.Open.abiSig Target.x86_64_linux ps r = some ⟨A, s.ret.map fun t => .int (Mx.width t).n⟩ := by
   unfold VerifiedCC.Target.Open.abiSig
   rw [hA]
   rcases hr with ⟨rfl, hs⟩ | ⟨hv, t, ht, hs⟩
   · simp [hs]
-  · simp [abiWidth_of_styOf ht, hs]
+  · have e : (match r with
+        | .void => (pure none : Option (Option VerifiedCC.Target.Open.AbiSlot))
+        | t => (VerifiedCC.Target.Open.abiSlot Target.x86_64_linux t).map some) =
+        (VerifiedCC.Target.Open.abiSlot Target.x86_64_linux r).map some := by
+      cases r <;> first | exact absurd rfl hv | rfl
+    simp [e, abiSlot_of_styOf ht, hs]
 
 /-- **The interface's signature of a declaration is its lowering's.** -/
 theorem abiSig_of_sigOf {f : FunType} {s : Sig} (h : sigOf? Target.x86_64_linux f = some s) :
     VerifiedCC.Target.Open.abiSig Target.x86_64_linux (f.params.map (·.ty)) f.ret.ty =
-      some ⟨s.params.map fun t => (Mx.width t).n, s.ret.map fun t => (Mx.width t).n⟩ :=
-  abiSig_of (mapM_abiWidth (sigOf?_inv h).1) (sigOf?_inv h).2
+      some ⟨s.params.map fun t => .int (Mx.width t).n, s.ret.map fun t => .int (Mx.width t).n⟩ :=
+  abiSig_of (mapM_abiSlot (sigOf?_inv h).1) (sigOf?_inv h).2
 
 /-- The lowering's type of a slice type. -/
 def stySl : Frontend.Slice.Ty → Sty

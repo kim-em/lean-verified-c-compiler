@@ -34,6 +34,8 @@ namespace VerifiedCC.Proof.Emit
 open VerifiedCC.Sem VerifiedCC.IR VerifiedCC.Target VerifiedCC.Target.X64 VerifiedCC.Backend.X64
   VerifiedCC.Compile
 
+variable {al : Mx.Func → Assignment}
+
 /-! ## Runs -/
 
 /-- The label `l` of the linked piece `p`, followed by at least `n` bytes
@@ -166,7 +168,7 @@ that is a multiple of `2 ^ Nat.log2 g.align`, followed by at least
 `g.size` bytes with no label. -/
 theorem global_run {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {bases : List (List Nat)}
     {foreign : List Link.Component} {envRet : _root_.Label} {L : Link.Linked}
-    (he : (os.zip ms).mapM (fun p => emit p.1 p.2 spillAll) = .ok objs) (hl : os.length = ms.length)
+    (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs) (hl : os.length = ms.length)
     (hb : bases.length = objs.length)
     (hbs : ∀ (i : Nat) (o : Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b → b.length = o.sections.length)
     (hL : Link.link (compsOf objs bases foreign) envRet = .ok L)
@@ -178,7 +180,7 @@ theorem global_run {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {bases
       (∀ d ∈ G, NoLabel d) ∧ g.size ≤ sizeOf G ∧ sizeOf A % 2 ^ Nat.log2 g.align = 0 ∧
       o.sections[j]?.map (·.align) = some (secAlign un (globalKind g items)) := by
   obtain ⟨o, ho, heo⟩ := objs_get os ms objs he hl u un hu
-  obtain ⟨s, hs, hk, hsa, pre, post, pad, hd, hpad⟩ := section_of_global (optsOf os u) un spillAll hg hi
+  obtain ⟨s, hs, hk, hsa, pre, post, pad, hd, hpad⟩ := section_of_global (optsOf os u) un al hg hi
   rw [← (emit_ok_eq heo).2.1] at hs
   obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem hs
   obtain ⟨b, base, hbu, hbj, hmem⟩ := our_piece hb hL hbs ho (emit_defs_strong heo) hj
@@ -194,7 +196,7 @@ piece of its kind, at an address `a` with `(a - base) % 2 ^ Nat.log2 g.align = 0
 from the piece's base. -/
 theorem global_runIn {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {bases : List (List Nat)}
     {foreign : List Link.Component} {envRet : _root_.Label} {L : Link.Linked}
-    (he : (os.zip ms).mapM (fun p => emit p.1 p.2 spillAll) = .ok objs) (hl : os.length = ms.length)
+    (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs) (hl : os.length = ms.length)
     (hb : bases.length = objs.length)
     (hbs : ∀ (i : Nat) (o : Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b → b.length = o.sections.length)
     (hL : Link.link (compsOf objs bases foreign) envRet = .ok L) (hwf : L.wfErrors = [])
@@ -228,7 +230,7 @@ least one byte of instructions (its prologue and the jump to its entry
 block). -/
 theorem func_runIn {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {bases : List (List Nat)}
     {foreign : List Link.Component} {envRet : _root_.Label} {L : Link.Linked}
-    (he : (os.zip ms).mapM (fun p => emit p.1 p.2 spillAll) = .ok objs) (hl : os.length = ms.length)
+    (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs) (hl : os.length = ms.length)
     (hb : bases.length = objs.length)
     (hbs : ∀ (i : Nat) (o : Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b → b.length = o.sections.length)
     (hf : ∀ c ∈ foreign, c.foreign = true)
@@ -236,11 +238,11 @@ theorem func_runIn {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {bases
     {u : Nat} {un : Mx.Unit} (hu : ms[u]? = some un) {fi : Nat} {fn : Mx.Func} (hfn : un.funcs[fi]? = some fn) :
     ∃ p, LabelRunIn L (symLabel (optsOf os u) fn.name) 1 p ∧ p.foreign = false ∧ p.kind = .text := by
   obtain ⟨o, ho, heo⟩ := objs_get os ms objs he hl u un hu
-  obtain ⟨s, hs, hk, -, pre, post, hd⟩ := section_of_func (optsOf os u) un spillAll hfn
+  obtain ⟨s, hs, hk, -, pre, post, hd⟩ := section_of_func (optsOf os u) un al hfn
   rw [← (emit_ok_eq heo).2.1] at hs
   obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem hs
   obtain ⟨b, base, hbu, hbj, hmem⟩ := our_piece hb hL hbs ho (emit_defs_strong heo) hj
-  let c := sctxOf (optsOf os u) fi fn (spillAll fn)
+  let c := sctxOf (optsOf os u) fi fn (al fn)
   let G := sized (prologue c.toFCtx fn.params ++ jumpTo (blockLabel (optsOf os u) fi fn.entry))
   let C := sized (blocksCode c 0 fn.blocks ++ trampsCode c 0 fn.blocks ++ [.label (endLabel (optsOf os u) fi)]) ++ post
   have hdirs : o.sections[j].dirs = (⟨.label (startLabel (optsOf os u) .text), 0⟩ :: pre) ++
@@ -270,7 +272,7 @@ theorem func_runIn {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {bases
 /-- **Two of our functions at one address have one label.** -/
 theorem funcAddr_inj {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {bases : List (List Nat)}
     {foreign : List Link.Component} {envRet : _root_.Label} {L : Link.Linked}
-    (he : (os.zip ms).mapM (fun p => emit p.1 p.2 spillAll) = .ok objs) (hl : os.length = ms.length)
+    (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs) (hl : os.length = ms.length)
     (hb : bases.length = objs.length)
     (hbs : ∀ (i : Nat) (o : Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b → b.length = o.sections.length)
     (hf : ∀ c ∈ foreign, c.foreign = true)
@@ -289,7 +291,7 @@ theorem funcAddr_inj {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {bas
 the units' functions only it is at its symbol's address. -/
 theorem findByAddr_at {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {bases : List (List Nat)}
     {foreign : List Link.Component} {envRet : _root_.Label} {L : Link.Linked} {st : Link.Linked.Stack}
-    (he : (os.zip ms).mapM (fun p => emit p.1 p.2 spillAll) = .ok objs) (hl : os.length = ms.length)
+    (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs) (hl : os.length = ms.length)
     (hb : bases.length = objs.length)
     (hbs : ∀ (i : Nat) (o : Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b → b.length = o.sections.length)
     (hf : ∀ c ∈ foreign, c.foreign = true)
@@ -330,12 +332,12 @@ is what `Mx.findByAddr` finds at its symbol's address. -/
 theorem findByAddr_of {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {bases : List (List Nat)}
     {foreign : List Link.Component} {envRet : _root_.Label} {L : Link.Linked} {st : Link.Linked.Stack}
     {F : Open.Iface} {pl : Placement}
-    (he : (os.zip ms).mapM (fun p => emit p.1 p.2 spillAll) = .ok objs) (hl : os.length = ms.length)
+    (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs) (hl : os.length = ms.length)
     (hb : bases.length = objs.length)
     (hbs : ∀ (i : Nat) (o : Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b → b.length = o.sections.length)
     (hf : ∀ c ∈ foreign, c.foreign = true)
     (hL : Link.link (compsOf objs bases foreign) envRet = .ok L) (hwf : L.wfErrors = []) :
-    let E := ctxOf os ms objs L st F pl
+    let E := ctxOf os ms al objs L st F pl
     ∀ (u : Nat) (un : Mx.Unit) (fn : Mx.Func) (a : Nat), E.P[u]? = some un → fn ∈ un.funcs →
       E.FL.symAddr (Cfg.symOfRef u fn.name) = some a → Mx.findByAddr E.P E.FL a = some (u, fn) :=
   fun u un fn a hu hfn ha => findByAddr_at he hl hb hbs hf hL hwf hu hfn ha

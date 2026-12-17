@@ -338,6 +338,33 @@ theorem varTy_localVar {P : Program} {a : Act} {x : String} {ty : QualType} (h :
   obtain ⟨lv, hlv, rfl⟩ := Option.map_eq_some_iff.1 h
   exact ⟨lv, hlv, rfl⟩
 
+/-- No initialiser of the intake is a single expression for a whole
+structure or union (`wholeInit`): a store's value has a slice type. -/
+theorem wholeInit_false {P : Program} {a : Act} {B : List String} {ty : QualType} {steps : Array InitStep}
+    (hc : holdsComp ty.ty = true) (h : ∀ st ∈ steps.toList, GoodStep P a B ty st) : wholeInit steps = false := by
+  unfold wholeInit
+  split
+  · rename_i path e heq
+    cases hp : path.isEmpty
+    · rfl
+    · have hg := (h _ (by rw [heq]; exact List.mem_singleton_self _)).1
+      have hp' : path.toList = [] := by simpa using hp
+      simp only [Typed.initStep, hp', C.subobject] at hg
+      have hs : Slice.QualType.slice? ty = none := by
+        obtain ⟨t, q, w⟩ := ty
+        simp only [Slice.QualType.slice?]
+        split
+        · change holdsComp t = true at hc
+          cases t with
+          | composite => rfl
+          | array e n =>
+            obtain ⟨te, _, _⟩ := e
+            cases te <;> first | rfl | simp [holdsComp] at hc
+          | _ => simp [holdsComp] at hc
+        · rfl
+      simp [hs] at hg
+  · rfl
+
 theorem localVar_mem {a : Act} {x : String} {lv : LocalVar} (h : a.localVar x = some lv) :
     lv ∈ a.body.params.toList.map (·.var) ++ a.body.locals.toList :=
   List.mem_of_find?_eq_some h

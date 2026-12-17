@@ -40,6 +40,23 @@ inductive EnvOp where
   | free (a : Nat)
   | output (fd : Nat) (v : BitVec 8)
   | input (fd : Nat) (v : BitVec 8)
+  -- Thread-local storage (docs/C-SEMANTICS.md, *Thread-local storage*).
+  /-- The environment starts a thread of execution (C11 5.1.2.4p1):
+  `thrd_create` or `pthread_create` succeeding, or a thread of a foreign
+  component's own. The semantics has one thread, the main one, so the
+  environment may not do this: it is a contract violation
+  (`EnvBadOps.threadStart`), refused until the concurrency milestone
+  gives threads their own instances of the thread-local objects
+  (`C.TlsInstance`). -/
+  | threadStart
+  /-- The environment ends the main thread while the process goes on:
+  `thrd_exit` or `pthread_exit` called on the only thread, after which
+  the process terminates as if by `exit` (C17 7.26.5.5p5), with the
+  main thread's instances of the thread-local objects already dead
+  (6.2.4p4) while the `atexit` handlers run. The semantics, whose main
+  thread ends only with the process, does not model this: it is a
+  contract violation (`EnvBadOps.threadExit`). -/
+  | threadExit
   deriving DecidableEq, Repr
 
 /-- Trace events. `none` values are the results of `void` functions. -/
@@ -79,6 +96,35 @@ inductive Event where
   object's bytes in the modelled memory: changes outside the modelled
   steps (6.7.3p7) are outside the model (docs/PROFILE.md, *Volatile*). -/
   | vol (write : Bool) (addr : Nat) (v : AbiVal)
+  -- GNU inline assembly (docs/C-SEMANTICS.md, *Inline assembly*): an
+  -- `asm` statement is foreign code, an interaction with the environment.
+  /-- An `asm` statement of the units starts (GCC manual, *Extended
+  Asm*), with its operands evaluated: `info` identifies the block (its
+  template, constraints, clobbers and position, `AsmInfo`), and `ins`
+  holds what the block receives for each written operand, outputs then
+  inputs, one slot each (`AsmArgs`; GCC's implicit input for a `+`
+  output, numbered after the written operands, has no slot: its value is
+  in the output's): the current value of a read-write (`+`)
+  register output and the value of a register or immediate input, as ABI
+  values (`ToAbi`: a pointer is its address, and exposes its block); the
+  address of a memory operand (which exposes its object); `none` for a
+  write-only (`=`) register output. The environment then has control,
+  until the block ends (`asmRet`), terminates the process, or diverges. -/
+  | asm (info : CFrontend.Ast.AsmInfo) (ins : List (Option AbiVal))
+  /-- The innermost pending `asm` block ends, after its operations `ops`
+  (on the memory its contract lets it access: `Mem.AsmOps`), with the
+  values `outs` of its register outputs, in order, as ABI values, and
+  the label it continues at: `none` to fall through to the next
+  statement, `some i` for the `i`-th label of an `asm goto` (which the
+  pinned frontend rejects: no block has labels yet, so `some i` is a
+  contract violation, `AsmViolation`). -/
+  | asmRet (outs : List AbiVal) (ops : List EnvOp) (label : Option Nat)
+  /-- During the innermost pending `asm` block, the environment makes the
+  operations `ops` and keeps control: the block has not ended (a system
+  call that writes a byte, then a loop that never ends). The analogue of
+  `envStep` for an `asm` block, whose operations are checked against the
+  block's memory permissions (`Mem.AsmOps`), not the external calls'. -/
+  | asmStep (ops : List EnvOp)
   deriving DecidableEq, Repr
 
 namespace Mem
@@ -140,6 +186,15 @@ inductive EnvBadOps (A : Nat → Prop) : Mem → List EnvOp → Prop
       EnvBadOps A (m.free b blk) ops → EnvBadOps A m (.free a :: ops)
   | output {m fd v ops} : EnvBadOps A m ops → EnvBadOps A m (.output fd v :: ops)
   | input {m fd v ops} : EnvBadOps A m ops → EnvBadOps A m (.input fd v :: ops)
+  -- Thread-local storage (docs/C-SEMANTICS.md, *Thread-local storage*).
+  /-- Starting a thread is never permitted (`EnvOp.threadStart`): the
+  single-threaded semantics cannot give the new thread its instances of
+  the thread-local objects, nor run the units in it. `EnvOps` has no
+  rule for it. -/
+  | threadStart {m ops} : EnvBadOps A m (.threadStart :: ops)
+  /-- Ending the main thread before the process (`EnvOp.threadExit`) is
+  never permitted either. -/
+  | threadExit {m ops} : EnvBadOps A m (.threadExit :: ops)
 
 /-- **The memory as the environment sees it**: `m` with the definitions
 the execution's external calls fixed (`Mem.extDefs`) erased. They are
@@ -152,7 +207,7 @@ executions apart by the definitions they bound
 def envView (m : Mem) : Mem := { m with extDefs := fun _ => none }
 
 /-- The environment's view does not depend on `extDefs`. -/
-@[simp] theorem envView_extDefs (m : Mem) (d : String → Option (CFrontend.Ast.FunType × Bool)) :
+@[simp] theorem envView_extDefs (m : Mem) (d : String → Option (Nat × CFrontend.Ast.FunType × Bool)) :
     envView { m with extDefs := d } = envView m := rfl
 
 end Mem
@@ -213,8 +268,10 @@ structure Contract where
   prototype (a definition has a definite parameter list; for a K&R
   definition, give the prototype of its promoted parameter types,
   6.7.6.3p15, and set `knr`); a type without one makes every call
-  undefined. -/
-  type : Option CFrontend.Ast.FunType := none
+  undefined. With the type, the unit of the linked program in whose
+  composite and enumeration tables it is read (the definition's home,
+  `ExtDefOK`): the environment's definition belongs to no unit. -/
+  type : Option (Nat × CFrontend.Ast.FunType) := none
   /-- The definition is old-style (K&R), and `type` is the prototype of
   its promoted parameter types: a call through a type without a
   prototype may then pass an argument of the corresponding signed or
@@ -246,9 +303,60 @@ structure Contract where
 response, or none (divergence), and no precondition. -/
 def Contract.any : Contract := {}
 
+/-! ### Contracts of inline assembly
+
+An `asm` statement is foreign code inside a function of the units
+(docs/C-SEMANTICS.md, *Inline assembly*). Its meaning is not C's: the
+compiler passes the template to the assembler, and GCC treats the block as
+opaque, knowing only its operands, clobbers and qualifiers. The semantics
+therefore treats each block as an interaction with the environment, an
+external event specified by a trusted contract of the same format as an
+external function's (`Contract`): `pre` is the units' obligation, and
+`allowed`, `diverge` and `trap` the environment's. The memory the block may
+access is fixed by the semantics, from the block's operands and its
+`"memory"` clobber (`Mem.AsmOps`), and so are its effects on its outputs
+(`Step.asmRet`): a contract can only narrow them. -/
+
+/-- The contract of one `asm` block. -/
+structure AsmContract where
+  /-- The units' precondition on the block (`pre log args m`): given the
+  trace before it, the values of its operands, outputs then inputs, as
+  `Event.asm` lists them but as unit values with their provenance (a
+  register or immediate input's value; a read-write register output's
+  current value; a memory operand's pointer to its object; `none` for a
+  write-only register output), and the memory as the environment sees it
+  (`Mem.envView`). A block whose precondition fails is undefined behaviour
+  of the units: the contract says what the block needs (an `asm` that
+  divides needs a nonzero divisor). -/
+  pre : List Event → List (Option Val) → Mem → Prop := fun _ _ _ => True
+  /-- The environment's permitted responses while the block runs
+  (`allowed log ins hist e`): its end (`asmRet`), its operations
+  (`asmStep`), a callback (`callIn`), or the end of the process (`exit`,
+  `abort`), given the trace so far (`log`), what the block received
+  (`ins`, as in `Event.asm`) and what has happened during it (`hist`). A
+  response that is not allowed is a contract violation. -/
+  allowed : List Event → List (Option AbiVal) → List Event → Event → Prop := fun _ _ _ _ => True
+  /-- Whether the block may run for ever without responding, as
+  `Contract.diverge`; not checked by the semantics (`Step.asmIdle`). -/
+  diverge : List Event → List (Option AbiVal) → List Event → Prop := fun _ _ _ => True
+  /-- Whether the block may trap (`trap log ins hist`): end the process
+  abnormally by an instruction that traps (`ud2`, as `__builtin_trap()`
+  does, `Step.asmTrap`). A block whose contract does not allow it has
+  no trap. -/
+  trap : List Event → List (Option AbiVal) → List Event → Prop := fun _ _ _ => True
+
+/-- The contract of an `asm` block about which nothing is known beyond
+its operands and clobbers. -/
+def AsmContract.any : AsmContract := {}
+
 /-- The contracts of the environment's functions, and the image's area. -/
 structure EnvSpec where
   contract : String → Contract := fun _ => Contract.any
+  /-- The contract of each `asm` statement of the units, by the block
+  (`AsmInfo`: its template, operands' constraints, clobbers and position,
+  so two blocks with the same text at different places may have
+  different contracts). -/
+  asm : CFrontend.Ast.AsmInfo → AsmContract := fun _ => AsmContract.any
   /-- **The image's area**: the addresses the program occupies once it
   is linked and loaded, at which the environment never allocates: the
   stack, and the static storage and code of the image (the units' objects

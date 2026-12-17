@@ -292,7 +292,7 @@ theorem Atoms.nil : Atoms [] := rfl
 theorem Atoms.instr (i : Instr) : Atoms [.instr i] := rfl
 theorem Atoms.ite {w s} (c : Expr (.int w s)) (a b : St) : Atoms [.ite c a b] := rfl
 
-theorem condR_atoms {v n cc cv n'} (h : CondR v n cc cv n') : Atoms cc := by
+theorem condR_atoms {fl v n cc cv n'} (h : CondRAt fl v n cc cv n') : Atoms cc := by
   cases h <;> rfl
 
 theorem ptrAddR_atoms {p sc v sub n c x n'} (h : PtrAddR p sc v sub n c x n') : Atoms c := by
@@ -306,7 +306,7 @@ theorem ovfCode_atoms (n : Nat) (es : List AExpr) (wk sk rk ep al) : Atoms (Over
   (setsFrom_atoms n es).append (.instr _)
 
 mutual
-theorem lowR_atoms {X : ECtx} {e n code r n'} : LowR X e n code r n' → Atoms code
+theorem lowR_atoms {fl : Bool} {X : ECtx} {e n code r n'} : LowRAt X fl e n code r n' → Atoms code
   | .intConst _ | .sizeofType _ | .alignofType _ => .nil
   | .load h _ _ => (lowL_atoms h).append (.instr _)
   | .arrayDecay h | .funDecay h => lowL_atoms h
@@ -320,6 +320,8 @@ theorem lowR_atoms {X : ECtx} {e n code r n'} : LowR X e n code r n' → Atoms c
   | .unreachable => .nil
   | .trap => rfl
   | .overflow _ ha _ _ _ => (lowArgs_atoms ha).append (ovfCode_atoms _ _ _ _ _ _ _)
+  | .memcpyLen _ => .nil
+  | .memcpy _ ha => (lowArgs_atoms ha).append (.instr _)
   | .logNot h hc => ((lowR_atoms h).append (condR_atoms hc)).append (.instr _)
   | .toBool h hc => ((lowR_atoms h).append (condR_atoms hc)).append (.instr _)
   | .arith ha hb _ _ => ((lowR_atoms ha).append (lowR_atoms hb)).append (.instr _)
@@ -341,14 +343,23 @@ theorem lowR_atoms {X : ECtx} {e n code r n'} : LowR X e n code r n' → Atoms c
   | .ptrIncDec hl _ => (lowL_atoms hl).append (by rfl)
   | .callVoid hc ha _ _ => ((calleeR_atoms hc).append (lowArgs_atoms ha)).append (.instr _)
   | .callVal hc ha _ _ => ((calleeR_atoms hc).append (lowArgs_atoms ha)).append (.instr _)
-theorem lowL_atoms {X : ECtx} {e n code a n'} : LowL X e n code a n' → Atoms code
+  | .fconst32 _ | .fconst64 _ => .nil
+  | .fltConv _ h _ _ hst => (lowR_atoms h).append (by cases hst <;> rfl)
+  | .fneg h _ => (lowR_atoms h).append (.instr _)
+  | .farith ha hb _ _ => ((lowR_atoms ha).append (lowR_atoms hb)).append (.instr _)
+  | .fcmp _ ha hb _ => ((lowR_atoms ha).append (lowR_atoms hb)).append (.instr _)
+  | .fcompound hl hr _ _ _ _ _ _ hy hz => by
+    refine ((lowL_atoms hl).append (lowR_atoms hr)).append ?_
+    cases hy <;> cases hz <;> rfl
+  | .fincDec hl _ _ _ _ => (lowL_atoms hl).append rfl
+theorem lowL_atoms {fl : Bool} {X : ECtx} {e n code a n'} : LowLAt X fl e n code a n' → Atoms code
   | .local _ | .global _ => .nil
   | .deref h => lowR_atoms h
   | .member h _ => (lowL_atoms h).append (.instr _)
-theorem calleeR_atoms {X : ECtx} {e n code c n'} : CalleeR X e n code c n' → Atoms code
+theorem calleeR_atoms {fl : Bool} {X : ECtx} {e n code c n'} : CalleeRAt X fl e n code c n' → Atoms code
   | .direct _ _ => .nil
   | .indirect _ h => lowR_atoms h
-theorem lowArgs_atoms {X : ECtx} {es n code vs n'} : LowArgs X es n code vs n' → Atoms code
+theorem lowArgs_atoms {fl : Bool} {X : ECtx} {es n code vs n'} : LowArgsAt X fl es n code vs n' → Atoms code
   | .nil => .nil
   | .cons h hs => (lowR_atoms h).append (lowArgs_atoms hs)
 end

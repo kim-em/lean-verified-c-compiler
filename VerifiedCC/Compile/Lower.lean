@@ -140,36 +140,62 @@ def bitsOf : Nat → Option Bits
 is an unsigned byte holding 0 or 1: it is accessed as one (the C
 semantics' `.bool` chunk reads the same byte, and is undefined where the
 byte is neither, C17 6.2.6.1p5), and a conversion to it compares with 0
-(`toBool`). (A target whose `_Bool` is not one byte has none.) -/
-def styOf? (T : Target) : CType → Option Sty
-  | .int .bool => if (T.intLayout .bool).size = 1 then some (.int .b8 false) else none
-  -- A bit-field width type (`IntKind.bits`), which the intake refuses
-  -- (`Slice.intKindOk`): its width is not its size's.
-  | .int (.bits ..) => none
-  | .int k => (bitsOf (T.intWidth k)).map fun w => .int w (T.isSigned k)
-  | .pointer _ => some .ptr
-  | _ => none
+(`toBool`). (A target whose `_Bool` is not one byte has none.)
 
-def styOf (T : Target) (q : QualType) : LM Sty :=
-  match styOf? T q.ty with
+With `floats` (the floats slice, docs/design/FLOATS.md, *Status (floats
+PR 3b-1)*), a floating type with values (`float`, `double`; `C.fltFmt`)
+is `.flt` of its format. Without it, `styOf?` has no floating type, so
+what needs one is an internal error of the lowering: a floating
+parameter or result, a floating value (its constant, operation, load or
+store). What needs only a layout lowers without it: `sizeof (double)`
+(an integer constant), the slot of a `double` local, and a global, from
+its flattened initial bytes (`global`), so `Lower.unit` alone lowers a
+`double` global. `lower` refuses, through the intake (`Slice.check`,
+`Typed.check`), every object of a floating type and every floating
+value; a structure or union with a floating member is in the slice as
+storage (its members are not read or written as values, and it is not
+copied: `struct S { double x; } g;` lowers). The flag is the lowering's own,
+until the compiler compiles floating code (it goes with 3b-2 or with
+selection's step). -/
+def styOf? (T : Target) (c : CType) : (floats : Bool := false) → Option Sty
+  | false =>
+    match c with
+    | .int .bool => if (T.intLayout .bool).size = 1 then some (.int .b8 false) else none
+    -- A bit-field width type (`IntKind.bits`), which the intake refuses
+    -- (`Slice.intKindOk`): its width is not its size's.
+    | .int (.bits ..) => none
+    | .int k => (bitsOf (T.intWidth k)).map fun w => .int w (T.isSigned k)
+    | .pointer _ => some .ptr
+    | _ => none
+  | true =>
+    match c with
+    | .int .bool => if (T.intLayout .bool).size = 1 then some (.int .b8 false) else none
+    | .int (.bits ..) => none
+    | .int k => (bitsOf (T.intWidth k)).map fun w => .int w (T.isSigned k)
+    | .pointer _ => some .ptr
+    | .float k => (C.fltFmt T k).map .flt
+    | _ => none
+
+def styOf (T : Target) (q : QualType) (floats : Bool := false) : LM Sty :=
+  match styOf? T q.ty floats with
   | some t => pure t
   | none => fail "a type outside the lowering's scalar types"
 
 /-- The result type of a function type (`none` for `void`). -/
-def retOf (T : Target) (q : QualType) : LM (Option Sty) :=
+def retOf (T : Target) (q : QualType) (floats : Bool := false) : LM (Option Sty) :=
   match q.ty with
   | .void => pure none
-  | _ => some <$> styOf T q
+  | _ => some <$> styOf T q floats
 
 /-- The signature of a function type. -/
-def sigOf? (T : Target) (f : FunType) : Option Sig := do
-  let ps ← f.params.mapM fun q => styOf? T q.ty
+def sigOf? (T : Target) (f : FunType) (floats : Bool := false) : Option Sig := do
+  let ps ← f.params.mapM fun q => styOf? T q.ty floats
   match f.ret.ty with
   | .void => pure ⟨ps, none⟩
-  | t => pure ⟨ps, some (← styOf? T t)⟩
+  | t => pure ⟨ps, some (← styOf? T t floats)⟩
 
-def sigOf (T : Target) (f : FunType) : LM Sig :=
-  match sigOf? T f with
+def sigOf (T : Target) (f : FunType) (floats : Bool := false) : LM Sig :=
+  match sigOf? T f floats with
   | some s => pure s
   | none => fail "a function type outside the lowering's scalar types"
 
@@ -199,20 +225,39 @@ def needVal : Option AExpr → LM AExpr
 def constOf (w : Bits) (s : Bool) (v : Int) : Expr (.int w s) := .const (BitVec.ofInt w.n v)
 
 /-- The truth value of a scalar as an integer to branch on: an integer
-itself, a pointer through `ptrTruth` (`C.truth`). -/
-def condOf (v : AExpr) : LM ((w : Bits) × (s : Bool) × Expr (.int w s)) :=
-  match v with
-  | ⟨.int w s, x⟩ => pure ⟨w, s, x⟩
-  | ⟨.ptr, p⟩ => do
-    let t ← fresh .cint
-    emitI (.ptrTruth t p)
-    pure ⟨.b32, true, .temp t⟩
+itself, a pointer through `ptrTruth` (`C.truth`); with `floats`, a
+floating value through `ftruth` (`C.fltTruth`), no code. -/
+def condOf (v : AExpr) : (floats : Bool := false) → LM ((w : Bits) × (s : Bool) × Expr (.int w s))
+  | false =>
+    match v with
+    | ⟨.int w s, x⟩ => pure ⟨w, s, x⟩
+    | ⟨.ptr, p⟩ => do
+      let t ← fresh .cint
+      emitI (.ptrTruth t p)
+      pure ⟨.b32, true, .temp t⟩
+    | ⟨.flt _, _⟩ => fail "a floating condition"
+  | true =>
+    match v with
+    | ⟨.int w s, x⟩ => pure ⟨w, s, x⟩
+    | ⟨.ptr, p⟩ => do
+      let t ← fresh .cint
+      emitI (.ptrTruth t p)
+      pure ⟨.b32, true, .temp t⟩
+    | ⟨.flt _, x⟩ => pure ⟨.b32, true, .ftruth x⟩
 
-/-- `x := (v != 0)`, 1 or 0 (`Red.logR`). -/
-def truthInto (x : Temp .cint) (v : AExpr) : LM Unit :=
-  match v with
-  | ⟨.int _ _, e⟩ => emitI (.set x (.cmp .ne e (constOf _ _ 0)))
-  | ⟨.ptr, p⟩ => emitI (.ptrTruth x p)
+/-- `x := (v != 0)`, 1 or 0 (`Red.logR`); with `floats`, `ftruth` of a
+floating value. -/
+def truthInto (x : Temp .cint) (v : AExpr) : (floats : Bool := false) → LM Unit
+  | false =>
+    match v with
+    | ⟨.int _ _, e⟩ => emitI (.set x (.cmp .ne e (constOf _ _ 0)))
+    | ⟨.ptr, p⟩ => emitI (.ptrTruth x p)
+    | ⟨.flt _, _⟩ => fail "a floating truth value"
+  | true =>
+    match v with
+    | ⟨.int _ _, e⟩ => emitI (.set x (.cmp .ne e (constOf _ _ 0)))
+    | ⟨.ptr, p⟩ => emitI (.ptrTruth x p)
+    | ⟨.flt _, e⟩ => emitI (.set x (.ftruth e))
 
 /-- The binary operator of an `ArithOp` that is not a shift. -/
 def binOf : ArithOp → Option IntBin
@@ -260,6 +305,41 @@ def convFresh (t : Sty) (v : AExpr) : LM AExpr := do
   match t with
   | .int w' s' => setFresh ⟨.int w' s', .conv e⟩
   | .ptr => fail "an integer conversion to a pointer type"
+  | .flt _ => fail "an integer conversion to a floating type"
+
+/-! #### The floats slice (with `floats`) -/
+
+/-- The floating instruction of an `ArithOp` (`C.fltBinOp`). -/
+def fbinOf : ArithOp → Option FBin
+  | .add => some .add | .sub => some .sub | .mul => some .mul | .div => some .div
+  | _ => none
+
+/-- The floating arithmetic of an `ArithKind` is in format `f`
+(`C.arithFltOf`). -/
+def checkFltKind (T : Target) (k : ArithKind) (f : C.FFmt) : LM Unit :=
+  if C.arithFltOf T k = some f then pure () else fail "a floating arithmetic kind of another format"
+
+/-- A conversion involving a floating type, into a fresh temporary of
+type `t` (`C.Conv.intToFlt`, `fltToInt`, `fltToFlt`): an integer to a
+floating type is `itof`, a floating value to an integer type (never
+`_Bool`, whose conversion is `toBool`: the caller checks it) is `ftoi`,
+both pure; one between floating formats is the instruction `fconv`, even
+to the same format (`C.FltConv`). -/
+def fltConvFresh (t : Sty) (v : AExpr) : LM AExpr :=
+  match v, t with
+  | ⟨.int _ _, x⟩, .flt f => setFresh ⟨.flt f, .itof x⟩
+  | ⟨.flt _, x⟩, .int w s => setFresh ⟨.int w s, .ftoi x⟩
+  | ⟨.flt _, x⟩, .flt f' => do
+    let y ← fresh (.flt f')
+    emitI (.fconv y x)
+    pure ⟨.flt f', .temp y⟩
+  | _, _ => fail "a floating conversion between unexpected types"
+
+/-- `1.0` in the format (`C.fltOne`), the operand of a floating `++` or
+`--`. -/
+def fltOneE : (f : C.FFmt) → Expr (.flt f)
+  | .f32 => .fconst 0x3F800000
+  | .f64 => .fconst 0x3FF0000000000000
 
 /-- `o`, or `-o` in a fresh temporary for a subtraction. -/
 def negIf (o : Temp .offset) : Bool → LM (Temp .offset)
@@ -276,7 +356,7 @@ def ptrAddFresh (p : Expr .ptr) (k : AExpr) (scale : Nat) (sub : Bool) : LM (Exp
   emitI (.set o (.conv ek))
   let o' ← negIf o sub
   let x ← fresh .ptr
-  emitI (.ptrAdd x p (.temp o') scale)
+  emitI (.ptrAdd x p (.temp o') scale none)
   pure (.temp x)
 
 /-- The address `off` bytes into the object at `base`: `base` itself, or
@@ -284,8 +364,14 @@ a fresh temporary. -/
 def offsetAddr (base : Expr .ptr) (off : Nat) : LM (Expr .ptr) :=
   if off = 0 then pure base else do
     let x ← fresh .ptr
-    emitI (.ptrAdd x base (constOf .b64 true off) 1)
+    emitI (.ptrAdd x base (constOf .b64 true off) 1 none)
     pure (Expr.temp x)
+
+/-- The `whole` hint of a member's address in structure or union `c` of
+the table `cs` (`Instr.ptrAdd`): its size, if it is complete and
+positive. -/
+def memberWhole (cs : Array Ast.Composite) (c : Nat) : Option Nat :=
+  (C.compSize cs c).filter (0 < ·)
 
 /-! ### Expressions -/
 
@@ -308,63 +394,78 @@ def symRef (X : ECtx) (s : String) : LM SymRef :=
 
 mutual
 /-- Lower an expression as a value: emit its instructions, in the chosen
-order, and return its value as an atom (`none` for `void`). -/
-def rvalue (X : ECtx) : Ast.Expr → LM (Option AExpr)
-  | .mk node ty _ _ => rvalueNode X ty node
+order, and return its value as an atom (`none` for `void`). With
+`floats`, also the floats slice's constructs (`styOf?`): floating
+constants (`fconst`), loads and stores of floating objects, the floating
+conversions (`fltConvFresh`), `-` (`fneg`), `+ - * /` (the instruction
+`farith`), comparisons (`fcmp`), truth values (`ftruth`, `condOf`), and
+compound assignment and `++`/`--` computed in a floating type. -/
+def rvalue (X : ECtx) : Ast.Expr → (floats : Bool := false) → LM (Option AExpr)
+  | .mk node ty _ _, fl => rvalueNode X ty node fl
 
-def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → LM (Option AExpr)
-  | .intConst v => do
-    match ← styOf X.T ty with
+def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → (floats : Bool := false) → LM (Option AExpr)
+  | .intConst v, fl => do
+    match ← styOf X.T ty fl with
     | .int w s => pure (some ⟨.int w s, constOf w s v⟩)
     | .ptr => fail "a pointer-typed integer constant"
-  | .sizeofType _ v | .alignofType _ v => do
+    | .flt _ => fail "a floating-typed integer constant"
+  | .sizeofType _ v, fl | .alignofType _ v, fl => do
     -- `sizeof` and `_Alignof` (`Red.sizeofType`, `Red.alignofType`): the
     -- frontend's constant, as an integer constant.
-    match ← styOf X.T ty with
+    match ← styOf X.T ty fl with
     | .int w s => pure (some ⟨.int w s, constOf w s v⟩)
     | .ptr => fail "a pointer-typed integer constant"
-  | .conv .lvalue e _ _ => do
-    let a ← lvalue X e
-    let t ← styOf X.T ty
+    | .flt _ => fail "a floating-typed integer constant"
+  -- A floating constant (`Red.floatConst`, `C.fltConst`): its bit pattern,
+  -- of its type's format.
+  | .floatConst v, true => do
+    match ← styOf X.T ty true, v with
+    | .flt .f32, .binary32 b => pure (some ⟨.flt .f32, .fconst (f := .f32) b⟩)
+    | .flt .f64, .binary64 b => pure (some ⟨.flt .f64, .fconst (f := .f64) b⟩)
+    | _, _ => fail "a floating constant of another format than its type's"
+  | .conv .lvalue e _ _, fl => do
+    let a ← lvalue X e fl
+    let t ← styOf X.T ty fl
     let al ← alignOfQ X.T e.ty
     let x ← fresh t
     emitI (.load x a al)
     pure (some ⟨t, .temp x⟩)
-  | .conv .arrayDecay e _ _ | .conv .functionDecay e _ _ => do
-    pure (some ⟨.ptr, ← lvalue X e⟩)
-  | .conv .toVoid e _ _ => do
-    let _ ← rvalue X e
+  | .conv .arrayDecay e _ _, fl | .conv .functionDecay e _ _, fl => do
+    pure (some ⟨.ptr, ← lvalue X e fl⟩)
+  | .conv .toVoid e _ _, fl => do
+    let _ ← rvalue X e fl
     pure none
-  | .conv .nullToPointer e _ _ => do
+  | .conv .nullToPointer e _ _, fl => do
     -- A pointer operand (a null pointer constant of pointer type) is
     -- kept, as the C semantics keeps it (`Conv.nullPtr`); any other gives
     -- the null pointer (`Conv.nullInt`: the integer must be 0).
-    match ← rvalue X e with
+    match ← rvalue X e fl with
     | some ⟨.ptr, p⟩ => pure (some ⟨.ptr, p⟩)
     | _ => pure (some ⟨.ptr, .null⟩)
-  | .conv .pointerToPointer e _ _ => do
-    pure (some ⟨.ptr, ← asTy .ptr (← needVal (← rvalue X e))⟩)
-  | .conv .pointerToInt e _ _ => do
-    let p ← asTy .ptr (← needVal (← rvalue X e))
-    match ← styOf X.T ty with
+  | .conv .pointerToPointer e _ _, fl => do
+    pure (some ⟨.ptr, ← asTy .ptr (← needVal (← rvalue X e fl))⟩)
+  | .conv .pointerToInt e _ _, fl => do
+    let p ← asTy .ptr (← needVal (← rvalue X e fl))
+    match ← styOf X.T ty fl with
     | .int w s =>
       let x ← fresh (.int w s)
       emitI (.ptrToInt x p)
       pure (some ⟨.int w s, .temp x⟩)
     | .ptr => fail "a pointer-to-integer conversion to a pointer"
-  | .conv .intToPointer e _ _ => do
-    let ⟨_, _, v⟩ ← asInt (← needVal (← rvalue X e))
+    | .flt _ => fail "a pointer-to-integer conversion to a floating type"
+  | .conv .intToPointer e _ _, fl => do
+    let ⟨_, _, v⟩ ← asInt (← needVal (← rvalue X e fl))
     let x ← fresh .ptr
     emitI (.intToPtr x v)
     pure (some ⟨.ptr, .temp x⟩)
-  | .conv .toBool e _ _ => do
+  | .conv .toBool e _ _, fl => do
     -- `(v != 0)` as a `_Bool` (`C.Conv.toBool`): as `!`, on the truth
-    -- value of an integer or a pointer (`condOf`).
-    let v ← needVal (← rvalue X e)
-    let ⟨_, _, c⟩ ← condOf v
+    -- value of an integer, a pointer or a floating value (`condOf`).
+    let v ← needVal (← rvalue X e fl)
+    let ⟨_, _, c⟩ ← condOf v fl
     some <$> setFresh ⟨.int .b8 false, .conv (.cmp .ne c (constOf _ _ 0))⟩
-  | .conv .toTransparentUnion _ _ _ => fail "a conversion to a transparent union"
-  | .conv _ e _ _ => do
+  | .conv .toTransparentUnion _ _ _, _ => fail "a conversion to a transparent union"
+  | .conv _ e _ _, false => do
     -- Integer to integer: promotions, usual arithmetic conversions,
     -- default argument promotions, assignment conversions and casts.
     let v ← needVal (← rvalue X e)
@@ -372,82 +473,140 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → LM (Option AExpr)
     match v.1, t with
     | .ptr, .ptr => pure (some v)
     | _, _ => some <$> convFresh t v
-  | .unary op k e => do
+  | .conv _ e _ _, true => do
+    -- As without `floats`, and the conversions involving a floating
+    -- type (`fltConvFresh`); one to `_Bool` is `toBool`, never these.
+    let v ← needVal (← rvalue X e true)
+    let t ← styOf X.T ty true
+    match v.1, t with
+    | .ptr, .ptr => pure (some v)
+    | .flt _, _ | _, .flt _ =>
+      match ty.ty with
+      | .int .bool => fail "a floating conversion to _Bool that is not toBool"
+      | _ => some <$> fltConvFresh t v
+    | _, _ => some <$> convFresh t v
+  | .unary op k e, false => do
     let ⟨w, s, v⟩ ← asInt (← needVal (← rvalue X e))
     checkKind X.T k (.int w s)
     let o := match op with | .neg => IntUn.neg | .bitNot => IntUn.not
     some <$> setFresh ⟨.int w s, .un o v⟩
-  | .logNot e => do
-    let v ← needVal (← rvalue X e)
-    let ⟨_, _, c⟩ ← condOf v
+  | .unary op k e, true => do
+    match ← needVal (← rvalue X e true) with
+    -- `-x` on a floating value (`Red.fneg`): the sign bit flipped.
+    | ⟨.flt f, x⟩ =>
+      match op with
+      | .neg =>
+        checkFltKind X.T k f
+        some <$> setFresh ⟨.flt f, .fneg x⟩
+      | .bitNot => fail "~ of a floating value"
+    | v =>
+      let ⟨w, s, v⟩ ← asInt v
+      checkKind X.T k (.int w s)
+      let o := match op with | .neg => IntUn.neg | .bitNot => IntUn.not
+      some <$> setFresh ⟨.int w s, .un o v⟩
+  | .logNot e, fl => do
+    let v ← needVal (← rvalue X e fl)
+    let ⟨_, _, c⟩ ← condOf v fl
     some <$> setFresh ⟨.cint, .lnot c⟩
-  | .arith op k a b _ => do
+  | .arith op k a b _, false => do
     let va ← needVal (← rvalue X a)
     let vb ← needVal (← rvalue X b)
     checkKind X.T k va.1
     some <$> setFresh (← arithExpr op va vb)
-  | .cmp op .pointer a b _ => do
-    let pa ← asTy .ptr (← needVal (← rvalue X a))
-    let pb ← asTy .ptr (← needVal (← rvalue X b))
+  | .arith op k a b _, true => do
+    let va ← needVal (← rvalue X a true)
+    let vb ← needVal (← rvalue X b true)
+    match va with
+    -- `+ - * /` on floating values (`Red.farith`): the instruction
+    -- `farith`, which chooses among the results the C view permits.
+    | ⟨.flt f, ea⟩ =>
+      checkFltKind X.T k f
+      let eb ← asTy (.flt f) vb
+      match fbinOf op with
+      | some o =>
+        let x ← fresh (.flt f)
+        emitI (.farith x o ea eb)
+        pure (some ⟨.flt f, .temp x⟩)
+      | none => fail "a floating arithmetic operator other than + - * /"
+    | _ =>
+      checkKind X.T k va.1
+      some <$> setFresh (← arithExpr op va vb)
+  | .cmp op .pointer a b _, fl => do
+    let pa ← asTy .ptr (← needVal (← rvalue X a fl))
+    let pb ← asTy .ptr (← needVal (← rvalue X b fl))
     let x ← fresh .cint
     emitI (.ptrCmp x (cmpOf op) pa pb)
     pure (some ⟨.cint, .temp x⟩)
-  | .cmp op _ a b _ => do
+  | .cmp op _ a b _, false => do
     let va ← needVal (← rvalue X a)
     let vb ← needVal (← rvalue X b)
     let ⟨w, s, ea⟩ ← asInt va
     let eb ← asTy (.int w s) vb
     some <$> setFresh ⟨.cint, .cmp (cmpOf op) ea eb⟩
-  | .ptrAdd p i sz sub => do
-    let vp ← asTy .ptr (← needVal (← rvalue X p))
-    let vi ← needVal (← rvalue X i)
+  | .cmp op k a b _, true => do
+    let va ← needVal (← rvalue X a true)
+    let vb ← needVal (← rvalue X b true)
+    match va with
+    -- A floating comparison (`Red.cmpFlt`, `C.fltCmp`).
+    | ⟨.flt f, ea⟩ =>
+      if C.cmpFltOf X.T k = some f then
+        let eb ← asTy (.flt f) vb
+        some <$> setFresh ⟨.cint, .fcmp (cmpOf op) ea eb⟩
+      else fail "a floating comparison kind of another format"
+    | _ =>
+      let ⟨w, s, ea⟩ ← asInt va
+      let eb ← asTy (.int w s) vb
+      some <$> setFresh ⟨.cint, .cmp (cmpOf op) ea eb⟩
+  | .ptrAdd p i sz sub, fl => do
+    let vp ← asTy .ptr (← needVal (← rvalue X p fl))
+    let vi ← needVal (← rvalue X i fl)
     pure (some ⟨.ptr, ← ptrAddFresh vp vi sz sub⟩)
-  | .ptrDiff a b sz => do
-    let pa ← asTy .ptr (← needVal (← rvalue X a))
-    let pb ← asTy .ptr (← needVal (← rvalue X b))
+  | .ptrDiff a b sz, fl => do
+    let pa ← asTy .ptr (← needVal (← rvalue X a fl))
+    let pb ← asTy .ptr (← needVal (← rvalue X b fl))
     let x ← fresh .offset
     emitI (.ptrDiff x pa pb sz)
-    let t ← styOf X.T ty
+    let t ← styOf X.T ty fl
     pure (some ⟨t, ← asTy t ⟨.offset, .temp x⟩⟩)
-  | .logAnd a b => do
-    let ⟨_, _, c⟩ ← condOf (← needVal (← rvalue X a))
+  | .logAnd a b, fl => do
+    let ⟨_, _, c⟩ ← condOf (← needVal (← rvalue X a fl)) fl
     let x ← fresh .cint
-    let (sb, _) ← sub do truthInto x (← needVal (← rvalue X b))
+    let (sb, _) ← sub do truthInto x (← needVal (← rvalue X b fl)) fl
     emit (.ite c sb (.instr (.set x (constOf .b32 true 0))))
     pure (some ⟨.cint, .temp x⟩)
-  | .logOr a b => do
-    let ⟨_, _, c⟩ ← condOf (← needVal (← rvalue X a))
+  | .logOr a b, fl => do
+    let ⟨_, _, c⟩ ← condOf (← needVal (← rvalue X a fl)) fl
     let x ← fresh .cint
-    let (sb, _) ← sub do truthInto x (← needVal (← rvalue X b))
+    let (sb, _) ← sub do truthInto x (← needVal (← rvalue X b fl)) fl
     emit (.ite c (.instr (.set x (constOf .b32 true 1))) sb)
     pure (some ⟨.cint, .temp x⟩)
-  | .cond c a b => do
-    let ⟨_, _, ec⟩ ← condOf (← needVal (← rvalue X c))
+  | .cond c a b, fl => do
+    let ⟨_, _, ec⟩ ← condOf (← needVal (← rvalue X c fl)) fl
     match ty.ty with
     | .void =>
-      let (sa, _) ← sub (rvalue X a)
-      let (sb, _) ← sub (rvalue X b)
+      let (sa, _) ← sub (rvalue X a fl)
+      let (sb, _) ← sub (rvalue X b fl)
       emit (.ite ec sa sb)
       pure none
     | _ =>
-      let t ← styOf X.T ty
+      let t ← styOf X.T ty fl
       let x ← fresh t
-      let (sa, _) ← sub do emitI (.set x (← asTy t (← needVal (← rvalue X a))))
-      let (sb, _) ← sub do emitI (.set x (← asTy t (← needVal (← rvalue X b))))
+      let (sa, _) ← sub do emitI (.set x (← asTy t (← needVal (← rvalue X a fl))))
+      let (sb, _) ← sub do emitI (.set x (← asTy t (← needVal (← rvalue X b fl))))
       emit (.ite ec sa sb)
       pure (some ⟨t, .temp x⟩)
-  | .comma a b => do
-    let _ ← rvalue X a
-    rvalue X b
-  | .addrOf e => do
-    pure (some ⟨.ptr, ← lvalue X e⟩)
-  | .assign l r => do
-    let a ← lvalue X l
-    let t ← styOf X.T l.ty
-    let v ← asTy t (← needVal (← rvalue X r))
+  | .comma a b, fl => do
+    let _ ← rvalue X a fl
+    rvalue X b fl
+  | .addrOf e, fl => do
+    pure (some ⟨.ptr, ← lvalue X e fl⟩)
+  | .assign l r, fl => do
+    let a ← lvalue X l fl
+    let t ← styOf X.T l.ty fl
+    let v ← asTy t (← needVal (← rvalue X r fl))
     emitI (.store a v (← alignOfQ X.T l.ty))
     pure (some ⟨t, v⟩)
-  | .compoundAssign op k l r ct _ _ _ => do
+  | .compoundAssign op k l r ct _ _ _, false => do
     let a ← lvalue X l
     let vr ← needVal (← rvalue X r)
     let tl ← styOf X.T l.ty
@@ -461,16 +620,51 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → LM (Option AExpr)
     let z' ← convFresh tl z
     emitI (.store a z'.2 al)
     pure (some z')
-  | .ptrCompoundAssign l i sz sub => do
-    let a ← lvalue X l
-    let vi ← needVal (← rvalue X i)
+  | .compoundAssign op k l r ct _ _ _, true => do
+    let a ← lvalue X l true
+    let vr ← needVal (← rvalue X r true)
+    let tl ← styOf X.T l.ty true
+    let tc ← styOf X.T ct true
+    let al ← alignOfQ X.T l.ty
+    let x ← fresh tl
+    emitI (.load x a al)
+    match tc with
+    -- Computed in a floating type (`Red.fcompound`): `l`'s value to the
+    -- computation type, `farith`, and back to `l`'s type, never `_Bool`
+    -- (the intake keeps it out; its conversion back would be `toBool`).
+    | .flt f =>
+      match l.ty.ty with
+      | .int .bool => fail "a floating compound assignment to a _Bool"
+      | _ =>
+        let y ← fltConvFresh (.flt f) ⟨tl, .temp x⟩
+        let ey ← asTy (.flt f) y
+        let er ← asTy (.flt f) vr
+        checkFltKind X.T k f
+        match fbinOf op with
+        | some o =>
+          let z ← fresh (.flt f)
+          emitI (.farith z o ey er)
+          let z' ← fltConvFresh tl ⟨.flt f, .temp z⟩
+          emitI (.store a z'.2 al)
+          pure (some z')
+        | none => fail "a floating compound assignment other than + - * /"
+    | _ =>
+      let y ← convFresh tc ⟨tl, .temp x⟩
+      checkKind X.T k tc
+      let z ← setFresh (← arithExpr op y vr)
+      let z' ← convFresh tl z
+      emitI (.store a z'.2 al)
+      pure (some z')
+  | .ptrCompoundAssign l i sz sub, fl => do
+    let a ← lvalue X l fl
+    let vi ← needVal (← rvalue X i fl)
     let al ← alignOfQ X.T l.ty
     let q ← fresh .ptr
     emitI (.load q a al)
     let q' ← ptrAddFresh (.temp q) vi sz sub
     emitI (.store a q' al)
     pure (some ⟨.ptr, q'⟩)
-  | .incDec pre inc l k ct _ => do
+  | .incDec pre inc l k ct _, false => do
     let a ← lvalue X l
     let tl ← styOf X.T l.ty
     let tc ← styOf X.T ct
@@ -484,22 +678,49 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → LM (Option AExpr)
     let r' ← convFresh tl r
     emitI (.store a r'.2 al)
     pure (some (if pre then r' else ⟨tl, .temp x⟩))
-  | .ptrIncDec pre inc l sz => do
-    let a ← lvalue X l
+  | .incDec pre inc l k ct _, true => do
+    let a ← lvalue X l true
+    let tl ← styOf X.T l.ty true
+    let tc ← styOf X.T ct true
+    let al ← alignOfQ X.T l.ty
+    let x ← fresh tl
+    emitI (.load x a al)
+    match tl with
+    -- On a floating object (`Red.fincDec`): `x ± 1.0` in its format,
+    -- stored; the value is the new or the old one.
+    | .flt f =>
+      if tc = .flt f then
+        checkFltKind X.T k f
+        let ex ← asTy (.flt f) ⟨tl, .temp x⟩
+        let r ← fresh (.flt f)
+        emitI (.farith r (if inc then .add else .sub) ex (fltOneE f))
+        emitI (.store a (.temp r) al)
+        pure (some (if pre then ⟨.flt f, .temp r⟩ else ⟨.flt f, ex⟩))
+      else fail "'++' or '--' of a floating object in another type"
+    | _ =>
+      let y ← convFresh tc ⟨tl, .temp x⟩
+      checkKind X.T k tc
+      let ⟨w, s, ey⟩ ← asInt y
+      let r ← setFresh ⟨.int w s, .bin (if inc then .add else .sub) ey (constOf w s 1)⟩
+      let r' ← convFresh tl r
+      emitI (.store a r'.2 al)
+      pure (some (if pre then r' else ⟨tl, .temp x⟩))
+  | .ptrIncDec pre inc l sz, fl => do
+    let a ← lvalue X l fl
     let al ← alignOfQ X.T l.ty
     let q ← fresh .ptr
     emitI (.load q a al)
     let q' ← fresh .ptr
-    emitI (.ptrAdd q' (.temp q) (constOf .b64 true (if inc then 1 else -1)) sz)
+    emitI (.ptrAdd q' (.temp q) (constOf .b64 true (if inc then 1 else -1)) sz none)
     emitI (.store a (.temp q') al)
     pure (some ⟨.ptr, .temp (if pre then q' else q)⟩)
-  | .call fn args fty => do
+  | .call fn args fty, fl => do
     let callee ← match fn with
       | .mk (.conv .functionDecay (.mk (.var (.global f)) _ _ _) _ _) _ _ _ => do
         pure (Callee.direct (← symRef X f))
-      | _ => do pure (Callee.indirect (← asTy .ptr (← needVal (← rvalue X fn))))
-    let vs ← rvalueArgs X args
-    let sig ← sigOf X.T fty
+      | _ => do pure (Callee.indirect (← asTy .ptr (← needVal (← rvalue X fn fl))))
+    let vs ← rvalueArgs X args fl
+    let sig ← sigOf X.T fty fl
     match sig.ret with
     | none =>
       emitI (.call none callee sig vs)
@@ -508,22 +729,22 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → LM (Option AExpr)
       let x ← fresh t
       emitI (.call (some ⟨t, x⟩) callee sig vs)
       pure (some ⟨t, .temp x⟩)
-  | .builtin b ⟨[e]⟩ _ _ => do
+  | .builtin b ⟨[e]⟩ _ _, fl => do
     -- A byte swap or bit count (`Red.builtin`, `C.bitBuiltin`): one `set`
     -- of its tree (`BitOps.bitExpr?`).
-    let ⟨_, _, v⟩ ← asInt (← needVal (← rvalue X e))
+    let ⟨_, _, v⟩ ← asInt (← needVal (← rvalue X e fl))
     match BitOps.bitExpr? b v with
     | some r => some <$> setFresh r
     | none => fail "a builtin outside the lowering's scope"
-  | .builtin .unreachable ⟨[]⟩ _ _ =>
+  | .builtin .unreachable ⟨[]⟩ _ _, _ =>
     -- `__builtin_unreachable()` has no `Red` rule (reaching it is
     -- undefined), so it needs no code.
     pure none
-  | .builtin .trap ⟨[]⟩ _ _ => do
+  | .builtin .trap ⟨[]⟩ _ _, _ => do
     -- `__builtin_trap()` traps (`C.Step.trap`): `Lc.Stmt.trap`.
     emit .trap
     pure none
-  | .builtin (.overflow o) args _ _ => do
+  | .builtin (.overflow o) args _ _, fl => do
     -- `__builtin_add_overflow(a, b, p)`, `sub` and `mul` (`Red.overflow`): the
     -- operands, then one `set` per intermediate of the two-word
     -- arithmetic (`Overflow.sets`), the store to `*p`, and the `_Bool`
@@ -531,8 +752,8 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → LM (Option AExpr)
     match C.ovfTarget args.toList with
     | none => fail "an overflow builtin of an unexpected form"
     | some (_, pq) =>
-      let vs ← rvalueArgs X args
-      let t ← styOf X.T pq
+      let vs ← rvalueArgs X args fl
+      let t ← styOf X.T pq fl
       let al ← alignOfQ X.T pq
       match vs, t with
       | [⟨.int _ _, ea⟩, ⟨.int _ _, eb⟩, ⟨.ptr, ep⟩], .int wk sk =>
@@ -544,46 +765,60 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → LM (Option AExpr)
           emitList (Overflow.code n es wk sk (Overflow.rkOff o) ep al)
           pure (some ⟨.int .b8 false, .temp ⟨n + es.length - 1⟩⟩)
       | _, _ => fail "an overflow builtin with operands of unexpected types"
-  | .var _ => fail "a designator used as a value"
-  | .deref .. => fail "a dereference used as a value"
-  | .floatConst _ | .complexConst .. | .stringLit _ | .vlaSizeof .. | .vmPtrAdd .. | .vmPtrDiff ..
-  | .member _ _ _ | .bitField _ _ _ | .complexPart .. | .intPtrAddAssign .. | .builtin .. | .vaArg _
-  | .compoundLit _ _ | .stmtExpr _ _ _ | .atomicLoad .. | .atomicStore .. | .atomicExchange ..
-  | .atomicRMW .. | .atomicCompareExchange .. | .atomicFence _ | .atomicSignalFence _ =>
+  | .builtin .memcpy ⟨[d, s, k]⟩ _ _, fl => do
+    -- `__builtin_memcpy(d, s, n)` (`Red.memcpy`, `Red.memcpyZero`): the
+    -- pointers, then a `copy` of the constant size (`Slice.memcpyLen?`,
+    -- taken from the literal: the size emits no code); the value is `d`.
+    match Frontend.Slice.memcpyLen? k with
+    | none => fail "a __builtin_memcpy size that is not a constant"
+    | some v =>
+      let pd ← asTy .ptr (← needVal (← rvalue X d fl))
+      let ps ← asTy .ptr (← needVal (← rvalue X s fl))
+      emitI (.copy pd ps (BitVec.ofInt 64 v).toNat)
+      pure (some ⟨.ptr, pd⟩)
+  | .var _, _ => fail "a designator used as a value"
+  | .deref .., _ => fail "a dereference used as a value"
+  | .floatConst _, false | .complexConst .., _ | .stringLit _, _ | .vlaSizeof .., _ | .vmPtrAdd .., _
+  | .vmPtrDiff .., _ | .member _ _ _, _ | .bitField _ _ _, _ | .complexPart .., _ | .intPtrAddAssign .., _
+  | .builtin .., _ | .vaArg _, _ | .compoundLit _ _, _ | .stmtExpr _ _ _, _ | .atomicLoad .., _
+  | .atomicStore .., _ | .atomicExchange .., _ | .atomicRMW .., _ | .atomicCompareExchange .., _
+  | .atomicFence _, _ | .atomicSignalFence _, _ =>
     fail "an expression outside the lowering's scope"
 
 /-- Lower an lvalue (or function designator) to its address. -/
-def lvalue (X : ECtx) : Ast.Expr → LM (Expr .ptr)
-  | .mk node _ _ _ => lvalueNode X node
+def lvalue (X : ECtx) : Ast.Expr → (floats : Bool := false) → LM (Expr .ptr)
+  | .mk node _ _ _, fl => lvalueNode X node fl
 
-def lvalueNode (X : ECtx) : ExprNode → LM (Expr .ptr)
-  | .var (.local x) =>
+def lvalueNode (X : ECtx) : ExprNode → (floats : Bool := false) → LM (Expr .ptr)
+  | .var (.local x), _ =>
     match X.slotOf x with
     | some s => pure (.slot s)
     | none => fail s!"the local '{x}' is not an object of the function"
-  | .var (.global s) => do pure (.sym (← symRef X s))
-  | .deref e _ => do asTy .ptr (← needVal (← rvalue X e))
-  | .member e c i => do
+  | .var (.global s), _ => do pure (.sym (← symRef X s))
+  | .deref e _, fl => do asTy .ptr (← needVal (← rvalue X e fl))
+  | .member e c i, fl => do
     -- The member at its offset in the unit's composite table
-    -- (`Red.member`: `Mem.PtrAdd` by the offset, as `ptrAdd` with scale 1).
-    let base ← lvalue X e
+    -- (`Red.member`: `Mem.PtrAdd` by the offset, as `ptrAdd` with scale 1),
+    -- committing an ambiguous base by the size of the whole object, as
+    -- `Red.member` does (`whole`; an incomplete one has no `Red.member`).
+    let base ← lvalue X e fl
     match C.memberOf X.P.composites c i with
     | some mb =>
       let x ← fresh .ptr
-      emitI (.ptrAdd x base (constOf .b64 true mb.offset) 1)
+      emitI (.ptrAdd x base (constOf .b64 true mb.offset) 1 (memberWhole X.P.composites c))
       pure (.temp x)
     | none => fail "a member the structure or union does not have"
-  | _ => fail "an lvalue outside the lowering's scope"
+  | _, _ => fail "an lvalue outside the lowering's scope"
 
 /-- Lower a call's arguments, left to right. -/
-def rvalueArgs (X : ECtx) : Array Ast.Expr → LM (List AExpr)
-  | ⟨es⟩ => rvalueList X es
+def rvalueArgs (X : ECtx) : Array Ast.Expr → (floats : Bool := false) → LM (List AExpr)
+  | ⟨es⟩, fl => rvalueList X es fl
 
-def rvalueList (X : ECtx) : List Ast.Expr → LM (List AExpr)
-  | [] => pure []
-  | e :: es => do
-    let v ← needVal (← rvalue X e)
-    let vs ← rvalueList X es
+def rvalueList (X : ECtx) : List Ast.Expr → (floats : Bool := false) → LM (List AExpr)
+  | [], _ => pure []
+  | e :: es, fl => do
+    let v ← needVal (← rvalue X e fl)
+    let vs ← rvalueList X es fl
     pure (v :: vs)
 end
 
@@ -679,26 +914,29 @@ def setPaths (B : Lc.Stmt) : Lc.Stmt → Lc.Stmt
   | .trap => .trap
 
 /-- A full expression as a statement (its value discarded). -/
-def exprStmt (X : SCtx) (e : Ast.Expr) : LM Lc.Stmt := do
-  let (s, _) ← sub (rvalue X.E e)
+def exprStmt (X : SCtx) (e : Ast.Expr) (floats : Bool := false) : LM Lc.Stmt := do
+  let (s, _) ← sub (rvalue X.E e floats)
   pure s
 
 /-- The condition of a selection or iteration statement: its statements
 and the integer it branches on. -/
-def condStmt (X : SCtx) (c : Ast.Expr) : LM (Lc.Stmt × ((w : Bits) × (s : Bool) × Expr (.int w s))) :=
-  sub do condOf (← needVal (← rvalue X.E c))
+def condStmt (X : SCtx) (c : Ast.Expr) (floats : Bool := false) :
+    LM (Lc.Stmt × ((w : Bits) × (s : Bool) × Expr (.int w s))) :=
+  sub do condOf (← needVal (← rvalue X.E c floats)) floats
 
 /-- The controlling expression of a `switch`: its statements and its
 integer value (an integer type: the frontend promotes it). -/
-def switchVal (X : SCtx) (e : Ast.Expr) : LM (Lc.Stmt × ((w : Bits) × (s : Bool) × Expr (.int w s))) :=
+def switchVal (X : SCtx) (e : Ast.Expr) (floats : Bool := false) :
+    LM (Lc.Stmt × ((w : Bits) × (s : Bool) × Expr (.int w s))) :=
   sub do
-    match ← needVal (← rvalue X.E e) with
+    match ← needVal (← rvalue X.E e floats) with
     | ⟨.int w s, x⟩ => pure ⟨w, s, x⟩
     | ⟨.ptr, _⟩ => fail "a switch on a pointer"
+    | ⟨.flt _, _⟩ => fail "a switch on a floating value"
 
 /-- Leave the loop unless the condition holds. -/
-def loopTest (X : SCtx) (c : Ast.Expr) : LM Lc.Stmt := do
-  let (sc, ⟨_, _, ec⟩) ← condStmt X c
+def loopTest (X : SCtx) (c : Ast.Expr) (floats : Bool := false) : LM Lc.Stmt := do
+  let (sc, ⟨_, _, ec⟩) ← condStmt X c floats
   pure (.seq sc (.ite ec .skip (.exit 0)))
 
 /-- The body of the loop of a zero initialisation of `k` elements of
@@ -707,7 +945,7 @@ temporary `p`: leave the loop once `i` is `k`; store a zero of `es` bytes
 at `base + i * es`; count. -/
 def zeroBody (base : Expr .ptr) (es k : Nat) (w : Bits) (i : Temp .offset) (p : Temp .ptr) : Lc.Stmt :=
   .seq (.ite (.cmp .lt (.temp i) (constOf .b64 true k)) .skip (.exit 0))
-    (.seq (.instr (.ptrAdd p base (.temp i) es))
+    (.seq (.instr (.ptrAdd p base (.temp i) es none))
       (.seq (.instr (.init (.temp p) (constOf w false 0) 1))
         (.instr (.set i (.bin .add (.temp i) (constOf .b64 true 1))))))
 
@@ -739,18 +977,18 @@ def zeroShape (T : Target) (cs : Array Composite) (q : QualType) : Option (Nat �
 
 /-- One initialisation step of the automatic object `x` (slot `s`, type
 `ty`). -/
-def initStep (X : SCtx) (s : SlotId) (ty : QualType) : InitStep → LM Lc.Stmt
-  | .store path e => do
+def initStep (X : SCtx) (s : SlotId) (ty : QualType) : InitStep → (floats : Bool := false) → LM Lc.Stmt
+  | .store path e, fl => do
     let some (off, sty) := C.subobject X.E.T X.E.P.composites ty path.toList
       | fail "an initialiser of a subobject outside the lowering's scope"
-    let t ← styOf X.E.T sty
+    let t ← styOf X.E.T sty fl
     let al ← alignOfQ X.E.T sty
     let (st, _) ← sub do
-      let v ← asTy t (← needVal (← rvalue X.E e))
+      let v ← asTy t (← needVal (← rvalue X.E e fl))
       let addr ← offsetAddr (.slot s) off
       emitI (.init addr v al)
     pure st
-  | .zero path => do
+  | .zero path, _ => do
     let some (off, sty) := C.subobject X.E.T X.E.P.composites ty path.toList
       | fail "a zero initialisation of a subobject outside the lowering's scope"
     let some (n, es) := zeroShape X.E.T X.E.P.composites sty
@@ -759,7 +997,7 @@ def initStep (X : SCtx) (s : SlotId) (ty : QualType) : InitStep → LM Lc.Stmt
       let base ← offsetAddr (.slot s) off
       zeroLoop base es n
     pure st
-  | .string _ _ _ => fail "string initialisers are outside the lowering's scope"
+  | .string _ _ _, _ => fail "string initialisers are outside the lowering's scope"
 
 /-- An initialisation step, or a run of zero initialisations of adjacent
 subobjects lowered as one: from offset `off`, `k` elements of `es` bytes. -/
@@ -803,9 +1041,9 @@ def initGroups (T : Target) (cs : Array Composite) (ty : QualType) : List InitSt
 
 /-- One group of initialisation steps of the object of slot `s`, of type
 `ty`: a step (`initStep`), or a run of zeros as one loop. -/
-def initGroup (X : SCtx) (s : SlotId) (ty : QualType) : InitGroup → LM Lc.Stmt
-  | .one i => initStep X s ty i
-  | .run off es k => do
+def initGroup (X : SCtx) (s : SlotId) (ty : QualType) : InitGroup → (floats : Bool := false) → LM Lc.Stmt
+  | .one i, fl => initStep X s ty i fl
+  | .run off es k, _ => do
     let (st, _) ← sub do
       let base ← offsetAddr (.slot s) off
       zeroLoop base es k
@@ -820,74 +1058,74 @@ def initPreL (X : SCtx) (s : SlotId) (ty : QualType) : LM (List Lc.Stmt) :=
   else pure []
 
 mutual
-/-- Lower a statement. -/
-def stmt (X : SCtx) : Ast.Stmt → LM Lc.Stmt
-  | .expr e => exprStmt X e
-  | .init x steps => do
+/-- Lower a statement (with `floats`, the floats slice: `rvalue`). -/
+def stmt (X : SCtx) : Ast.Stmt → (floats : Bool := false) → LM Lc.Stmt
+  | .expr e, fl => exprStmt X e fl
+  | .init x steps, fl => do
     let some s := X.E.slotOf x | fail s!"the initialised object '{x}' is not an object of the function"
     let some lv := X.vars.find? (·.name == x) | fail s!"the initialised object '{x}' has no declaration"
     -- A structure or union is zeroed first (`C.Step.initAgg`, `C.initPre`).
     let pre ← initPreL X s lv.type
-    let ss ← (initGroups X.E.T X.E.P.composites lv.type steps.toList).mapM (initGroup X s lv.type)
+    let ss ← (initGroups X.E.T X.E.P.composites lv.type steps.toList).mapM (initGroup X s lv.type · fl)
     pure (seqList (pre ++ ss))
-  | .block xs body => do
+  | .block xs body, fl => do
     let ss ← xs.toList.mapM fun x => match X.E.slotOf x with
       | some s => pure s
       | none => fail s!"the block's object '{x}' is not an object of the function"
-    pure (.scope ss (← stmts X body))
-  | .ite c t e => do
-    let (sc, ⟨_, _, ec⟩) ← condStmt X c
-    pure (.seq sc (.ite ec (← stmt X t) (← stmt (X.shift (nlabels t)) e)))
-  | .while c body => do
-    let test ← loopTest X c
-    let b ← stmt X.loopBody body
+    pure (.scope ss (← stmts X body fl))
+  | .ite c t e, fl => do
+    let (sc, ⟨_, _, ec⟩) ← condStmt X c fl
+    pure (.seq sc (.ite ec (← stmt X t fl) (← stmt (X.shift (nlabels t)) e fl)))
+  | .while c body, fl => do
+    let test ← loopTest X c fl
+    let b ← stmt X.loopBody body fl
     pure (.loop (.seq test (.block b)))
-  | .doWhile body c => do
-    let b ← stmt X.loopBody body
-    let test ← loopTest X c
+  | .doWhile body c, fl => do
+    let b ← stmt X.loopBody body fl
+    let test ← loopTest X c fl
     pure (.loop (.seq (.block b) test))
-  | .for c step body _ => do
+  | .for c step body _, fl => do
     let test ← match c with
-      | some c => loopTest X c
+      | some c => loopTest X c fl
       | none => pure .skip
-    let b ← stmt X.loopBody body
+    let b ← stmt X.loopBody body fl
     let st ← match step with
-      | some e => exprStmt X e
+      | some e => exprStmt X e fl
       | none => pure .skip
     pure (.loop (.seq test (.seq (.block b) st)))
-  | .break => match X.brk with
+  | .break, _ => match X.brk with
     | some n => pure (.exit n)
     | none => fail "break outside a loop"
-  | .continue => match X.cont with
+  | .continue, _ => match X.cont with
     | some n => pure (.exit n)
     | none => fail "continue outside a loop"
-  | .ret (some e) => do
-    let (s, v) ← sub (rvalue X.E e)
+  | .ret (some e), fl => do
+    let (s, v) ← sub (rvalue X.E e fl)
     pure (.seq s (.ret v))
-  | .ret none => pure (.ret none)
-  | .null => pure .skip
-  | .switch e body => do
-    let (sc, ⟨_, _, ev⟩) ← switchVal X e
-    pure (.seq sc (.switch ev (← stmt X.switchBody body)))
-  | .case lo hi t => do pure (.case X.lb lo hi (← stmt (X.shift 1) t))
-  | .default t => do pure (.dflt X.lb (← stmt (X.shift 1) t))
-  | .label l t => do
-    if X.lab l = some X.lb then pure (.label X.lb (← stmt (X.shift 1) t))
+  | .ret none, _ => pure (.ret none)
+  | .null, _ => pure .skip
+  | .switch e body, fl => do
+    let (sc, ⟨_, _, ev⟩) ← switchVal X e fl
+    pure (.seq sc (.switch ev (← stmt X.switchBody body fl)))
+  | .case lo hi t, fl => do pure (.case X.lb lo hi (← stmt (X.shift 1) t fl))
+  | .default t, fl => do pure (.dflt X.lb (← stmt (X.shift 1) t fl))
+  | .label l t, fl => do
+    if X.lab l = some X.lb then pure (.label X.lb (← stmt (X.shift 1) t fl))
     else fail s!"the label '{l}' is not numbered in source order"
-  | .goto l => match X.lab l with
+  | .goto l, _ => match X.lab l with
     | some n => pure (.goto n [])
     | none => fail s!"'goto {l}' has no label in the function"
-  | .vlaBound .. | .vlaAlloc .. | .vlaFree _ | .vlaExit .. | .vmDecl _ | .vmStatic .. | .asm ..
-  | .pragma _ => fail "a statement outside the lowering's scope"
+  | .vlaBound .., _ | .vlaAlloc .., _ | .vlaFree _, _ | .vlaExit .., _ | .vmDecl _, _ | .vmStatic .., _
+  | .asm .., _ | .pragma _, _ => fail "a statement outside the lowering's scope"
 
-def stmts (X : SCtx) : Array Ast.Stmt → LM Lc.Stmt
-  | ⟨ss⟩ => do pure (seqList (← stmtList X ss))
+def stmts (X : SCtx) : Array Ast.Stmt → (floats : Bool := false) → LM Lc.Stmt
+  | ⟨ss⟩, fl => do pure (seqList (← stmtList X ss fl))
 
-def stmtList (X : SCtx) : List Ast.Stmt → LM (List Lc.Stmt)
-  | [] => pure []
-  | s :: ss => do
-    let s' ← stmt X s
-    pure (s' :: (← stmtList (X.shift (nlabels s)) ss))
+def stmtList (X : SCtx) : List Ast.Stmt → (floats : Bool := false) → LM (List Lc.Stmt)
+  | [], _ => pure []
+  | s :: ss, fl => do
+    let s' ← stmt X s fl
+    pure (s' :: (← stmtList (X.shift (nlabels s)) ss fl))
 end
 
 /-! ### Functions and units -/
@@ -914,20 +1152,21 @@ def retFnPtr (q : QualType) : Bool :=
 `0, 1, …` in the order of the frontend's `params` and `locals`, a
 `const` object's read-only (`C.localKind`), of the alignment of the
 object's block (`C.localAlign`). -/
-def func (T : Target) (P : Program) (f : FunctionDecl) (body : FunctionBody) : Except CompileError Lc.Func := do
+def func (T : Target) (P : Program) (f : FunctionDecl) (body : FunctionBody) (floats : Bool := false) :
+    Except CompileError Lc.Func := do
   let vars := body.params.toList.map (·.var) ++ body.locals.toList
   let slots ← vars.zipIdx.mapM fun (v, i) => do
     let size ← liftOpt s!"the object '{v.name}' has a type of no size" (C.objSize T P.composites v.type.ty)
     pure ({ id := i, size, align := C.localAlign T P.composites v, writable := !C.constObj v.type } : SlotDecl)
   let params ← body.params.toList.zipIdx.mapM fun (p, i) => do
-    let t ← liftOpt s!"the parameter '{p.var.name}' has a type outside the lowering's" (styOf? T p.var.type.ty)
+    let t ← liftOpt s!"the parameter '{p.var.name}' has a type outside the lowering's" (styOf? T p.var.type.ty floats)
     pure (i, t)
   let sig ← liftOpt s!"the function '{f.name}' has a type outside the lowering's"
-    (if retFnPtr f.type.ret then none else sigOf? T f.type)
+    (if retFnPtr f.type.ret then none else sigOf? T f.type floats)
   let L := labs body.body
   let X : SCtx := { E := { T, P, slotOf := fun x => vars.findIdx? (·.name == x),
                            lab := fun x => L.idxOf? (some x) }, vars }
-  let b ← run (stmt X body.body)
+  let b ← run (stmt X body.body floats)
   -- The `goto`s' paths, from the lowered body (`Lc.Func.check`'s `gotosOk`).
   let b := setPaths b b
   pure { name := refOf f.symbol f.linkage, sig, slots, params, body := b }
@@ -965,8 +1204,8 @@ def unitRefs (P : Program) : List SymRef :=
     (P.functions.toList.filter fun f => f.body.isSome || (C.usedSyms P).contains f.symbol).map
       (fun f => refOf f.symbol f.linkage)
 
-/-- Lower a translation unit. -/
-def unit (T : Target) (P : Program) : Except CompileError Lc.Unit := do
+/-- Lower a translation unit (with `floats`, the floats slice: `styOf?`). -/
+def unit (T : Target) (P : Program) (floats : Bool := false) : Except CompileError Lc.Unit := do
   let syms := unitRefs P
   -- The objects the unit defines, or declares and uses (as `unitRefs`: an
   -- unused declaration, one from a header, say, is no symbol of the
@@ -981,10 +1220,10 @@ def unit (T : Target) (P : Program) : Except CompileError Lc.Unit := do
   -- left out too.
   let decls := P.functions.toList.filterMap fun f =>
     if f.body.isNone && (C.usedSyms P).contains f.symbol then
-      (sigOf? T f.type).map fun sig => ({ name := refOf f.symbol f.linkage, sig } : Lc.FuncDecl)
+      (sigOf? T f.type floats).map fun sig => ({ name := refOf f.symbol f.linkage, sig } : Lc.FuncDecl)
     else none
   let funcs ← P.functions.toList.filterMapM fun f => match f.body with
-    | some b => some <$> func T P f b
+    | some b => some <$> func T P f b floats
     | none => pure none
   pure { target := P.target, syms, globals, decls, funcs }
 

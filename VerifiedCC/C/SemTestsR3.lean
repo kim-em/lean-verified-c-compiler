@@ -113,7 +113,7 @@ theorem long_ptrToInt_defined (m' : Mem) (a : BitVec 64) (hp : intObj.PtrToInt (
 /-! ### Unsequenced conflicts before later calls: `(i++, add(40, 2)) + (i++, add(40, 2))` -/
 
 /-- The settled write of `i` that `i++` made in a comma's first operand. -/
-def wI : Touch := ⟨true, 0, 0, 4, true⟩
+def wI : Touch := ⟨true, 0, 0, 4, true, false, false⟩
 
 def callE : Ast.Expr := ex callNode
 
@@ -168,20 +168,20 @@ def LNP : Linked := { target := T, units := [unitNP] }
 
 /-- The environment defines `int f(x) int x; { return x; }`. -/
 def knrSpec : EnvSpec :=
-  { contract := fun f => if f = "f" then { type := some (.mk intTy [intTy] false true), knr := true }
+  { contract := fun f => if f = "f" then { type := some (0, .mk intTy [intTy] false true), knr := true }
     else Contract.any }
 
 /-- `1u` for the `int` parameter of the old-style definition, through a
 type without a prototype: both types represent 1 (C11 6.5.2.2p6), so the
 call matches. -/
 theorem ext_knr_arg_exception :
-    ExtCallOK LNP knrSpec Mem.empty 0 "f" noProtoTy [uintTy.ty] [.int 1] (.mk intTy [intTy] false true) true := by
-  refine ⟨⟨rfl, fun t' ht => ?_, fun d hd => ?_⟩, by first | trivial | (intro d hd; simp [Mem.empty] at hd), ?_,
+    ExtCallOK LNP knrSpec Mem.empty 0 "f" noProtoTy [uintTy.ty] [.int 1] 0 (.mk intTy [intTy] false true) true := by
+  refine ⟨⟨by decide, rfl, by decide, fun h' t' ht => ?_, fun d hd => ?_⟩, by first | trivial | (intro d hd; simp [Mem.empty] at hd), ?_,
     fun _ => ?_⟩
   rotate_left 2
   · exact Linked.compatTy_none (by decide)
   · exact .cons (.inr ⟨rfl, .inl ⟨.int, .uint, 1, .inr ⟨rfl, rfl⟩, rfl, rfl, by decide, by decide⟩⟩) .nil
-  · simp [knrSpec] at ht; exact ⟨ht, by simp [knrSpec]⟩
+  · simp [knrSpec] at ht; exact ⟨ht.1, ht.2, by simp [knrSpec]⟩
   · have : LNP.funDecls ⟨none, "f"⟩ = [(0, { fd "f" .external .none none with type := noProtoTy })] := rfl
     rw [this, List.mem_singleton] at hd; subst hd; exact Linked.compatTy_none (by decide)
 
@@ -212,7 +212,7 @@ theorem empty_oldstyle_proto_unlinkable : funCompat protoF.type emptyF.type = tr
   have hdecl : LED.funDecls ⟨none, "f"⟩ = [(0, protoF), (1, emptyF)] := rfl
   have := hwf.knrProto ⟨none, "f"⟩ (by decide) _ (by rw [hdef]; exact List.mem_singleton_self _) (.inr rfl)
     (0, protoF) (by rw [hdecl]; simp) rfl
-  obtain ⟨R, -, -, h⟩ := this.2
+  obtain ⟨R, -, -, h⟩ := this.2.1
   revert h
   simp only [protoF, emptyBody, intTy]
   intro h; exact absurd h (by rw [Bool.not_eq_true]; rfl)
@@ -273,6 +273,7 @@ theorem const_param_readonly (m : Mem) (a a' : Act) (m' : Mem) (bs : List BlockI
     (h : BindParams L2 a m [constParam] [.int 1] a' m' bs) :
     ∃ b, bs = [b] ∧ ∀ c al v b' off m'', ¬ m'.Store c al (.blk b 0) v b' off m'' := by
   cases h with
+  | consFlt _ _ _ _ hty => cases hty
   | cons _ _ _ hi hrest =>
     cases hrest
     refine ⟨_, rfl, fun c al v b' off m'' hs => ?_⟩
@@ -331,7 +332,7 @@ def fragBlk : Block :=
 def tgtBlk : Block := blk0 4 4 (.object true) .unit none false
 
 def fragMem : Mem :=
-  { blocks := fun b => if b = 0 then some fragBlk else if b = 1 then some tgtBlk else none, next := 2, clock := 1 }
+  { blocks := fun b => if b = 0 then some fragBlk else if b = 1 then some tgtBlk else none, next := 2, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
 
 /-- Block 1 placed at `0x7ffffffc`. -/
 def fragMem₁ : Mem := fragMem.update 1 { tgtBlk with addr := some 0x7FFFFFFC }
@@ -395,7 +396,7 @@ theorem compound_placement_ub :
     RedUB ctxA (.op compNode intTy [.loc (.blk 0 0) [], .val (.int 4) []]) fragMem := by
   refine .placed (.step (b := 1) (a := 0x7FFFFFFC) (.fresh (blk := tgtBlk) (by simp [fragMem]) rfl rfl
     ⟨by decide, by decide, by decide, fun b' blk' a' hne hb _ _ => ?_, _, fragMem_consistent, rfl⟩) .refl)
-    ⟨by simp [RExpr.done], rfl, rfl, rfl, ⟨_, rfl⟩, _, rfl⟩ ?_
+    ⟨by simp [RExpr.done], rfl, rfl, .inl ⟨rfl, ⟨_, rfl⟩, _, rfl⟩⟩ ?_
   · by_cases h0 : b' = 0
     · subst h0; simp [fragMem] at hb; subst hb; simp [fragBlk, blk0] at *
     · simp [fragMem, h0, hne] at hb
@@ -427,8 +428,11 @@ theorem compound_placement_ub :
             | intToFlt _ _ _ hdst => cases hdst
             | fltToInt _ hsrc => cases hsrc
             | fltToFlt _ hsrc => cases hsrc
+            | wideToFlt _ _ _ hdst => cases hdst
+            | fltToWide _ hsrc => cases hsrc
           | indet _ _ he hi =>
             rw [frag_expose _ he] at hi
             rw [frag_bytes] at hi; exact absurd hi (by decide)
+    | fcompound _ _ _ _ _ _ ha => cases ha
 
 end VerifiedCC.C.SemTestsR3

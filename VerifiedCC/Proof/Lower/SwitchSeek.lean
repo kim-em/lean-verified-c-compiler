@@ -50,10 +50,13 @@ theorem jumpFree_seqList : ∀ l : List St, (seqList l).jumpFree = l.all (·.jum
 theorem JFree.seqJF {l : List St} (h : JFree l) : (seqList l).jumpFree = true := by
   rw [jumpFree_seqList]; exact h
 
-theorem condR_jf {v n cc cv n'} (h : CondR v n cc cv n') : JFree cc := by
+theorem condR_jf {fl v n cc cv n'} (h : CondRAt fl v n cc cv n') : JFree cc := by
   cases h <;> rfl
 
-theorem truthR_jf {x v st} (h : TruthR x v st) : JFree [st] := by
+theorem truthR_jf {fl x v st} (h : TruthRAt x fl v st) : JFree [st] := by
+  cases h <;> rfl
+
+theorem fltConvR_jf {v t n st} (h : FltConvR v t n st) : JFree [st] := by
   cases h <;> rfl
 
 theorem ptrAddR_jf {p sc v sub n c x n'} (h : PtrAddR p sc v sub n c x n') : JFree c := by
@@ -70,7 +73,7 @@ theorem ovfCode_jf (n : Nat) (es : List AExpr) (wk sk rk ep al) : JFree (Overflo
   (setsFrom_jf n es).append (.instr _)
 
 mutual
-theorem lowR_jf {X : ECtx} {e n code r n'} : LowR X e n code r n' → JFree code
+theorem lowR_jf {fl : Bool} {X : ECtx} {e n code r n'} : LowRAt X fl e n code r n' → JFree code
   | .intConst _ | .sizeofType _ | .alignofType _ => .nil
   | .load h _ _ => (lowL_jf h).append (.instr _)
   | .arrayDecay h | .funDecay h => lowL_jf h
@@ -84,6 +87,8 @@ theorem lowR_jf {X : ECtx} {e n code r n'} : LowR X e n code r n' → JFree code
   | .unreachable => .nil
   | .trap => rfl
   | .overflow _ ha _ _ _ => (lowArgs_jf ha).append (ovfCode_jf _ _ _ _ _ _ _)
+  | .memcpyLen _ => .nil
+  | .memcpy _ ha => (lowArgs_jf ha).append (.instr _)
   | .logNot h hc => ((lowR_jf h).append (condR_jf hc)).append (.instr _)
   | .toBool h hc => ((lowR_jf h).append (condR_jf hc)).append (.instr _)
   | .arith ha hb _ _ => ((lowR_jf ha).append (lowR_jf hb)).append (.instr _)
@@ -110,14 +115,23 @@ theorem lowR_jf {X : ECtx} {e n code r n'} : LowR X e n code r n' → JFree code
   | .ptrIncDec hl _ => (lowL_jf hl).append rfl
   | .callVoid hc ha _ _ => ((calleeR_jf hc).append (lowArgs_jf ha)).append (.instr _)
   | .callVal hc ha _ _ => ((calleeR_jf hc).append (lowArgs_jf ha)).append (.instr _)
-theorem lowL_jf {X : ECtx} {e n code a n'} : LowL X e n code a n' → JFree code
+  | .fconst32 _ | .fconst64 _ => .nil
+  | .fltConv _ h _ _ hst => (lowR_jf h).append (fltConvR_jf hst)
+  | .fneg h _ => (lowR_jf h).append (.instr _)
+  | .farith ha hb _ _ => ((lowR_jf ha).append (lowR_jf hb)).append (.instr _)
+  | .fcmp _ ha hb _ => ((lowR_jf ha).append (lowR_jf hb)).append (.instr _)
+  | .fcompound hl hr _ _ _ _ _ _ hy hz => by
+    refine ((lowL_jf hl).append (lowR_jf hr)).append ?_
+    cases hy <;> cases hz <;> rfl
+  | .fincDec hl _ _ _ _ => (lowL_jf hl).append rfl
+theorem lowL_jf {fl : Bool} {X : ECtx} {e n code a n'} : LowLAt X fl e n code a n' → JFree code
   | .local _ | .global _ => .nil
   | .deref h => lowR_jf h
   | .member h _ => (lowL_jf h).append (.instr _)
-theorem calleeR_jf {X : ECtx} {e n code c n'} : CalleeR X e n code c n' → JFree code
+theorem calleeR_jf {fl : Bool} {X : ECtx} {e n code c n'} : CalleeRAt X fl e n code c n' → JFree code
   | .direct _ _ => .nil
   | .indirect _ h => lowR_jf h
-theorem lowArgs_jf {X : ECtx} {es n code vs n'} : LowArgs X es n code vs n' → JFree code
+theorem lowArgs_jf {fl : Bool} {X : ECtx} {es n code vs n'} : LowArgsAt X fl es n code vs n' → JFree code
   | .nil => .nil
   | .cons h hs => (lowR_jf h).append (lowArgs_jf hs)
 end

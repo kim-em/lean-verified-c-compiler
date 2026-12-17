@@ -56,6 +56,7 @@ theorem ActR.atomR {ps : List Program} {us : List Lc.Unit} (h : ps.mapM lower = 
     {a : C.Act} {a' : Lc.Act} (hr : ActR ps us P a a') :
     AtomR (funcCtx Target.x86_64_linux P a.body).E (a'.ctx us) (srcL ps) a where
   T := rfl
+  LT := rfl
   slot := fun x s hx => hr.slots x s hx
   sym := fun g ln hl => by
     show Lc.resolve us a'.unit (refOf g ln) = _
@@ -103,7 +104,8 @@ def ParamOK (T : Target) (slotOf : String → Option SlotId) (decls : List SlotD
   slotOf p.var.name = some st.1 ∧ C.entryVal T p.incoming.ty p.var.type.ty = C.entryVal T p.incoming.ty p.incoming.ty ∧
     (∃ d, slotDecl decls st.1 = some d ∧ C.sizeOf T p.var.type.ty = some d.size ∧ d.align = p.var.align ∧
       C.accessOf T p.var.type = some (Cfg.chunkOf st.2, d.align) ∧
-      C.localKind p.var.type = .object d.writable)
+      C.localKind p.var.type = .object d.writable) ∧
+    st.2.isFlt = false
 
 /-- An argument that is its own value at entry (`C.entryVal`): no
 conversion changes it. -/
@@ -119,6 +121,22 @@ theorem initialise_store {m : C.Mem} {c al p v b off m'} (h : m.Initialise c al 
   cases h with
   | mk hr hb he => exact .mk hr hb (hw _ hb) he
 
+/-- A parameter whose access is the chunk of a non-floating slot type is
+not of a floating type. -/
+theorem access_not_flt {T : Target} {q : QualType} {fk : FloatKind} {t : Sty} {al : Nat}
+    (hq : q.ty.nonAtomic = .float fk) (ht : t.isFlt = false) (h : C.accessOf T q = some (Cfg.chunkOf t, al)) : False := by
+  unfold C.accessOf at h
+  cases hty : q.ty with
+  | float =>
+    rw [hty] at hq h; cases hq
+    cases hf : C.fltFmt T fk <;> cases ha : C.alignOf T (.float fk) <;> cases t <;>
+      simp_all [C.chunkOf, Cfg.chunkOf, Sty.isFlt]
+  | atomic b sz =>
+    rw [hty] at hq h; simp only [CType.nonAtomic] at hq; subst hq
+    simp only [C.chunkOf] at h
+    split at h <;> cases hf : C.fltFmt T fk <;> cases t <;> simp_all [Cfg.chunkOf, Sty.isFlt] <;> split at h <;> simp_all
+  | _ => rw [hty] at hq; cases hq
+
 /-- **Entry, from the lowered binding.** -/
 theorem bindParams_lc {L : C.Linked} {slotOf : String → Option SlotId} {decls : List SlotDecl} :
     ∀ {params : List Param} {lps : List (SlotId × Sty)} {vs : List C.Val} {σ σ' : Slots} {a : C.Act}
@@ -131,7 +149,7 @@ theorem bindParams_lc {L : C.Linked} {slotOf : String → Option SlotId} {decls 
   | [], [], [], _, _, a, _, _, _, .nil, .nil, _, hr, h => by
     cases h; exact ⟨a, .nil, hr, rfl, rfl, rfl⟩
   | p :: params, (s, t) :: lps, v :: vs, σ, σ', a, m, m', bs, .cons hp hps, .cons hv hvs, hinj, hr, h => by
-    obtain ⟨hs, hinc, d, hd, hsz, hal, hacc, hk⟩ := hp
+    obtain ⟨hs, hinc, ⟨d, hd, hsz, hal, hacc, hk⟩, -⟩ := hp
     cases h with
     | cons hd' hpl hst h =>
       rw [hd] at hd'; cases hd'
@@ -164,7 +182,7 @@ theorem bindParams_c {L : C.Linked} {slotOf : String → Option SlotId} {decls :
     | @cons _ st _ lps hp hps =>
       cases hv with
       | cons hv hvs =>
-        obtain ⟨hs, hinc, d, hd, hsz', hal, hacc', hk⟩ := hp
+        obtain ⟨hs, hinc, ⟨d, hd, hsz', hal, hacc', hk⟩, -⟩ := hp
         rw [hsz] at hsz'; cases hsz'
         rw [hacc] at hacc'; cases hacc'
         have hev : C.entryVal L.target p.incoming.ty p.var.type.ty v = v := hv
@@ -172,6 +190,20 @@ theorem bindParams_c {L : C.Linked} {slotOf : String → Option SlotId} {decls :
         rw [hev] at hin
         obtain ⟨σ', h'⟩ := ih (σ := σ.bind st.1 (m.alloc d.size d.align (.object d.writable)).2) hps hvs
         exact ⟨σ', .cons hd hpl hin h'⟩
+  | consFlt _ hacc _ _ hty =>
+    intro lps σ hp _
+    cases hp with
+    | cons hp _ =>
+      obtain ⟨-, -, ⟨d, -, -, -, hacc', -⟩, hnf⟩ := hp
+      rw [hacc] at hacc'
+      cases hacc'
+      exact (access_not_flt hty hnf hacc).elim
+  | consAgg hc =>
+    intro lps σ hp _
+    cases hp with
+    | cons hp _ =>
+      obtain ⟨-, -, ⟨_, _, hsz', _⟩, -⟩ := hp
+      rw [hc] at hsz'; simp [C.sizeOf, C.scalarSize] at hsz'
 
 /-- The parameters of a definition bound as its lowering binds them, and
 its objects described by the slot declarations: what `actR_entry`

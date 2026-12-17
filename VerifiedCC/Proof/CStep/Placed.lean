@@ -45,7 +45,7 @@ theorem fillAddr_blocks (m m' : Mem) (b : BlockId) :
 
 theorem mem_ext {m n : Mem} (h₁ : m.blocks = n.blocks) (h₂ : m.next = n.next) (h₃ : m.clock = n.clock)
     (h₄ : m.ambChoice = n.ambChoice) (h₅ : m.ambNext = n.ambNext) (h₆ : m.constraints = n.constraints)
-    (h₇ : m.extDefs = n.extDefs) : m = n := by
+    (h₇ : m.extDefs = n.extDefs) (h₈ : m.vaSlots = n.vaSlots) (h₉ : m.vaLive = n.vaLive) : m = n := by
   cases m; cases n; simp_all
 
 
@@ -130,12 +130,12 @@ theorem fillAddr_commit (m X : Mem) (p : Ptr) (s : Bool) : (fillAddr m X).commit
 theorem fillAddr_bumpAmb (m X : Mem) : fillAddr m X.bumpAmb = fillAddr m X := rfl
 
 theorem fillAddr_self (m : Mem) : fillAddr m m = m := by
-  refine mem_ext (funext fun b => ?_) rfl rfl rfl rfl rfl rfl
+  refine mem_ext (funext fun b => ?_) rfl rfl rfl rfl rfl rfl rfl rfl
   simp only [fillAddr_blocks, addrAt]
   cases m.blocks b <;> rfl
 
 theorem PlaceEq.fillAddr_self {m n : Mem} (h : PlaceEq m n) : fillAddr n m = n := by
-  refine mem_ext (funext fun b => ?_) rfl rfl rfl rfl rfl rfl
+  refine mem_ext (funext fun b => ?_) rfl rfl rfl rfl rfl rfl rfl rfl
   simp only [fillAddr_blocks, addrAt]
   cases hn : n.blocks b with
   | none => rfl
@@ -147,7 +147,7 @@ theorem PlaceEq.fillAddr_self {m n : Mem} (h : PlaceEq m n) : fillAddr n m = n :
 /-- Changing one block's address does not change `fillAddr`. -/
 theorem fillAddr_update_addr (m X : Mem) {b : BlockId} {blk : Block} (hb : m.blocks b = some blk) (a : Option Nat) :
     fillAddr (m.update b { blk with addr := a }) X = fillAddr m X := by
-  refine mem_ext (funext fun b' => ?_) rfl rfl rfl rfl rfl rfl
+  refine mem_ext (funext fun b' => ?_) rfl rfl rfl rfl rfl rfl rfl rfl
   simp only [fillAddr_blocks, update_blocks]
   split
   · subst b'; rw [hb]; rfl
@@ -319,7 +319,7 @@ theorem decode_more {M M₁ : Mem} {c : Chunk} {bs : List AByte} {v : Val} (h : 
 
 theorem fillAddr_update (M X : Mem) (b : BlockId) (B : Block) :
     fillAddr (M.update b B) X = (fillAddr M X).update b { B with addr := addrAt X b } := by
-  refine mem_ext (funext fun b' => ?_) rfl rfl rfl rfl rfl rfl
+  refine mem_ext (funext fun b' => ?_) rfl rfl rfl rfl rfl rfl rfl rfl
   simp only [fillAddr_blocks, update_blocks]
   split
   · subst b'; rfl
@@ -691,7 +691,7 @@ result `m₁`, `x`, which has no completion, so the redex has no step. -/
 theorem combinedLoadUB (X : Ctx) : CombinedLoadUB X where
   compound {o k l r ct tc fc fe ty p y f₁ f₂ m c al b off m₁ x} hw hpos hv hacc hk hkl hkc hnc hl ht := by
     obtain ⟨hmore, hdet⟩ := load_placed hw hpos hl
-    refine .inr (.placed hmore ⟨fun k hk => ?_, hv, by rw [hacc]; rfl, hk, hkl, hkc⟩ ?_)
+    refine .inr (.placed hmore ⟨fun k hk => ?_, hv, by rw [hacc]; rfl, .inl ⟨hk, hkl, hkc⟩⟩ ?_)
     · simp only [List.mem_cons, List.not_mem_nil, or_false] at hk
       rcases hk with rfl | rfl <;> rfl
     · rintro ⟨r', m', hred⟩
@@ -700,6 +700,7 @@ theorem combinedLoadUB (X : Ctx) : CombinedLoadUB X where
         rw [hacc] at hacc'; cases hacc'
         obtain ⟨rfl, rfl, rfl, rfl⟩ := hdet _ _ _ _ hl'
         exact ht ⟨_, _, _, _, _, _, _, _, hc₁, ha, hi, hc₂, hs, hwc⟩
+      | fcompound _ _ _ _ _ hf => cases k <;> simp [arithIntOf, arithFltOf] at hk hf
   ptrCompound {l i sz sub ty p n f₁ f₂ m al b off m₁ x} hw hpos hv hacc hnc hl ht := by
     obtain ⟨hmore, hdet⟩ := load_placed hw hpos hl
     refine .inr (.placed hmore ⟨fun k hk => ?_, hv, by rw [hacc]; rfl⟩ ?_)
@@ -713,7 +714,7 @@ theorem combinedLoadUB (X : Ctx) : CombinedLoadUB X where
         exact ht ⟨_, _, _, rfl, ha, hs, hwc⟩
   incDec {pre inc l k ct fe ty p fp m c al b off m₁ x} hw hpos hv hacc hk hkl hkc hl ht := by
     obtain ⟨hmore, hdet⟩ := load_placed hw hpos hl
-    refine .inr (.placed hmore ⟨fun k hk => ?_, hv, by rw [hacc]; rfl, hk, hkl, hkc⟩ ?_)
+    refine .inr (.placed hmore ⟨fun k hk => ?_, hv, by rw [hacc]; rfl, .inl ⟨hk, hkl, hkc⟩⟩ ?_)
     · simp only [List.mem_cons, List.not_mem_nil, or_false] at hk
       subst hk; rfl
     · rintro ⟨r', m', hred⟩
@@ -722,6 +723,7 @@ theorem combinedLoadUB (X : Ctx) : CombinedLoadUB X where
         rw [hacc] at hacc'; cases hacc'
         obtain ⟨rfl, rfl, rfl, rfl⟩ := hdet _ _ _ _ hl'
         exact ht ⟨_, _, _, _, _, _, _, hl₁, hc₁, ha, rfl, hi, hs, hwc⟩
+      | fincDec _ _ hf => cases k <;> simp [arithIntOf, arithFltOf] at hk hf
   ptrIncDec {pre inc l sz ty p fp m al b off m₁ x} hw hpos hv hacc hl ht := by
     obtain ⟨hmore, hdet⟩ := load_placed hw hpos hl
     refine .inr (.placed hmore ⟨fun k hk => ?_, hv, by rw [hacc]; rfl⟩ ?_)

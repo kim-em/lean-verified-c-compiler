@@ -81,7 +81,7 @@ def pBlk : Block :=
 def fBlk : Block := blk0 1 1 (.function (some 0) "f") .unit none false
 
 def mFP : Mem :=
-  { blocks := fun b => if b = 0 then some fBlk else if b = 1 then some pBlk else none, next := 2, clock := 1 }
+  { blocks := fun b => if b = 0 then some fBlk else if b = 1 then some pBlk else none, next := 2, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
 
 /-- The environment's `p` may hold `f`'s address as a whole pointer, with
 its provenance: a load of `p` then gives a pointer to `f`'s block, which
@@ -92,7 +92,10 @@ theorem foreign_fnptr_bytes :
   have hg : Mem.getBytes pBlk 0 8 = (List.range 8).map (fun k => (.frag (.blk 0 0) k : AByte)) := by
     simp [Mem.getBytes, pBlk]
   refine ⟨fun i hi => .inr ⟨0, 0, 0, fBlk, Nat.zero_le _, by simp [pBlk, blk0] at hi; omega, by decide, hg, rfl,
-    .inl ⟨_, by rw [hs]; rfl, rfl⟩, by decide⟩, .fnWhole (by rw [hg]; decide)⟩
+    .inl ⟨_, by rw [hs]; rfl, rfl⟩, by decide, fun s h d hd => ?_⟩, .fnWhole (by rw [hg]; decide)⟩
+  rw [hs] at h; cases h
+  have : LFP.objDecls ⟨none, "f"⟩ = [] := by decide
+  rw [this] at hd; cases hd
 
 /-- Integer bytes as a list of abstract bytes reveal nothing. -/
 theorem revealFrags_ints (m : Mem) : ∀ ws : List (BitVec 8), Mem.RevealFrags m (ws.map .int) m
@@ -123,12 +126,12 @@ theorem env_callback_bytes :
 /-- After a call of `f` found the definition `int f(void)`, a call `f(1)`
 is checked against the same definition, not a fresh one (C11 6.5.2.2p6):
 no definition matches it. -/
-theorem ext_def_fixed (t : FunType) (knr : Bool) :
-    ¬ ExtCallOK LNP EnvSpec.any (Mem.empty.bindExt "f" voidFty false) 0 "f" noProtoTy [intTy.ty] [.int 1] t knr := by
+theorem ext_def_fixed (h : Nat) (t : FunType) (knr : Bool) :
+    ¬ ExtCallOK LNP EnvSpec.any (Mem.empty.bindExt "f" 0 voidFty false) 0 "f" noProtoTy [intTy.ty] [.int 1] h t knr := by
   rintro ⟨-, hag, -, hargs⟩
-  have h := hag (voidFty, false) (by simp [Mem.bindExt])
+  have h := hag (0, voidFty, false) (by simp [Mem.bindExt])
   simp only [Prod.mk.injEq] at h
-  obtain ⟨rfl, rfl⟩ := h
+  obtain ⟨rfl, rfl, rfl⟩ := h
   cases hargs rfl with
   | extra hv => cases hv
 
@@ -164,7 +167,7 @@ theorem second_call_pre_ub (c : ExprCont) (k : Cont) (a : Act) (stk : List Frame
     ¬ CallStep LO onceSpec [.extCall "f" []] (.op callF intTy [.val (.ptr (.blk 0 0)) []]) c k a stk fMem l s' := by
   intro h
   cases h with
-  | internal hp _ _ _ hb _ hk | internalVol hp _ _ _ hb _ hk =>
+  | internal hp _ _ _ hb _ hk | internalVol hp _ _ _ hb _ hk | internalVa hp _ _ _ hb _ hk =>
     cases hp with
     | here =>
       simp only [fMem, mem1] at hb
@@ -175,7 +178,7 @@ theorem second_call_pre_ub (c : ExprCont) (k : Cont) (a : Act) (stk : List Frame
       rename_i i _ _
       match i, hi with
       | 0, hi => cases hi; cases hp'
-  | external hp hv _ hn hb _ hk _ _ hpre =>
+  | external hp hv _ hn hb _ hk _ _ _ hpre =>
     cases hp with
     | here =>
       simp only [valsOf, Option.map, Option.some.injEq, Prod.mk.injEq, List.cons.injEq, Val.ptr.injEq] at hv
@@ -228,20 +231,25 @@ theorem conflict_only_ub (E : EnvSpec) (c : ExprCont) (k : Cont) (stk : List Fra
   | call hn => exact absurd hc hn
   | vol hn => exact absurd hc hn
   | trap hn => exact absurd hc hn
+  | stmtExprS hn => exact absurd hc hn
+  | asmNext hd => cases hd
+  | asmEnter hd => cases hd
+  | volRMW hn | volRMWUB hn | volRMWReadConflictUB hn | asmVolRMWConflictUB hn => exact absurd hc hn
+  | atomic hn => exact absurd hc hn
+  | atomicVol hn => exact absurd hc hn
   | _ => rfl
 
 /-! ### Character aliases of a scalar: `(x = 1) + (*(unsigned char *)&x = 2)` -/
 
 /-- The write of `int x` and a write of one of its bytes are to the same
 scalar object (C11 6.5p2). -/
-theorem char_alias_conflicts : Conflict [⟨true, 0, 0, 4, false⟩] [⟨true, 0, 1, 1, false⟩] :=
-  ⟨_, List.mem_singleton_self _, _, List.mem_singleton_self _, ⟨rfl, .inr (.inr ⟨rfl, by decide, by decide⟩)⟩,
-    .inl rfl⟩
+theorem char_alias_conflicts : Conflict [⟨true, 0, 0, 4, false, false, false⟩] [⟨true, 0, 1, 1, false, false, true⟩] := by
+  unfold Conflict Touch.Same; decide
 
 /-- Distinct elements of an array, and a byte of another element, are
 not. -/
 theorem elements_independent :
-    ¬ Conflict [⟨true, 0, 0, 4, false⟩] [⟨true, 0, 4, 4, false⟩, ⟨true, 0, 5, 1, false⟩] := by
+    ¬ Conflict [⟨true, 0, 0, 4, false, false, false⟩] [⟨true, 0, 4, 4, false, false, false⟩, ⟨true, 0, 5, 1, false, false, true⟩] := by
   rintro ⟨x, hx, y, hy, hs, -⟩
   simp only [List.mem_cons, List.not_mem_nil, or_false] at hx hy
   subst hx
@@ -433,7 +441,7 @@ def LS : Linked := { target := T, units := [unitS, unitS] }
 def mS : Mem :=
   { blocks := fun b => if b = 0 then some (blk0 1 1 (.function (some 0) "f") .unit (some 64) true)
       else if b = 1 then some (blk0 1 1 (.function (some 1) "f") .unit (some 128) true) else none,
-    next := 2, clock := 1 }
+    next := 2, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
 
 /-- A call-in at 128 is unit 1's `f`, not unit 0's. -/
 theorem callIn_by_address (u : Nat) (d : FunctionDecl) (body : FunctionBody) (h : CallInTarget LS mS 128 u d body) :
@@ -589,7 +597,7 @@ def unboundSpec : EnvSpec :=
 /-- The view forgets the bookkeeping: changing `extDefs` does not change
 what any precondition sees. -/
 theorem env_view_ignores_extDefs (c : Contract) (vs : List Val) (m : Mem)
-    (d : String → Option (FunType × Bool)) :
+    (d : String → Option (Nat × FunType × Bool)) :
     c.pre log vs (Mem.envView { m with extDefs := d }) ↔ c.pre log vs m.envView := Iff.rfl
 
 /-- ... and has none: `boundSpec`'s precondition never holds, so no call
@@ -600,10 +608,10 @@ theorem ext_pre_blind (L : Linked) (e : RExpr) (c : ExprCont) (k : Cont) (a : Ac
     ¬ CallStep L boundSpec log e c k a stk m (some (.extCall "f" abis)) s' := by
   intro h
   cases h with
-  | external _ _ _ _ _ _ _ _ _ hpre => exact hpre rfl
+  | external _ _ _ _ _ _ _ _ _ _ hpre => exact hpre rfl
 
 /-- The memory after a call bound `int f(void)`. -/
-def boundMem : Mem := Mem.empty.bindExt "f" voidFty false
+def boundMem : Mem := Mem.empty.bindExt "f" 0 voidFty false
 
 /-- Returning 0 from `main` after a call bound `f` calls `exit` under
 `unboundSpec`: its precondition sees no binding (`CStep.mainRet`). -/

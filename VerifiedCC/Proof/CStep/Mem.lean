@@ -225,8 +225,8 @@ theorem commitAdd_pres (m : Mem) (p : Ptr) (k : Int) : Pres m (m.commitAdd p k) 
 
 theorem bumpAmb_pres (m : Mem) : Pres m m.bumpAmb := pres_of_blocks rfl rfl rfl
 
-theorem bindExt_pres (m : Mem) (sym : String) (t : CFrontend.Ast.FunType) (knr : Bool) :
-    Pres m (m.bindExt sym t knr) := pres_of_blocks rfl rfl rfl
+theorem bindExt_pres (m : Mem) (sym : String) (h : Nat) (t : CFrontend.Ast.FunType) (knr : Bool) :
+    Pres m (m.bindExt sym h t knr) := pres_of_blocks rfl rfl rfl
 
 /-! ### Revealing, exposing and sharing -/
 
@@ -331,6 +331,51 @@ theorem copy_pres (m : Mem) (d s : Ptr) {bd : BlockId} {blkd : Block} (hb : m.bl
   ((commit_pres m d true).trans (commit_pres _ s true)).trans
     (pres_update (blk := blkd) (blk' := setBytes blkd od bs) (by rw [commit_blocks, commit_blocks]; exact hb)
       ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ rfl)
+
+-- Varargs.
+theorem setAt_pres (m : Mem) (b : BlockId) (off : Nat) (bs : List AByte) : Pres m (m.setAt b off bs) := by
+  unfold Mem.setAt
+  split
+  · next blk hb => exact pres_update (blk := blk) (blk' := setBytes blk off bs) hb ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ rfl
+  · exact Pres.refl m
+
+theorem setLive_pres (m : Mem) (b : BlockId) (off : Nat) (x : Bool) : Pres m (m.setLive b off x) :=
+  pres_of_blocks rfl rfl rfl
+
+theorem vaPtrField_pres {m m' : Mem} {bs : List AByte} {q : Ptr} (h : VaPtrField m bs m' q) : Pres m m' := by
+  cases h with
+  | dec h => exact decode_pres h
+  | none _ => exact Pres.refl m
+
+theorem vaListGet_pres {m m' : Mem} {p : Ptr} {b : BlockId} {off gp : Nat} {ovf reg : Ptr}
+    (h : VaListGet m p b off m' gp ovf reg) : Pres m m' := by
+  cases h with
+  | mk _ _ h₁ h₂ h₃ =>
+    exact (commit_pres m p true).trans ((decode_pres h₁).trans ((vaPtrField_pres h₂).trans (vaPtrField_pres h₃)))
+
+/-- A bit-field read keeps the invariant: it only exposes (`Mem.BFRead`). -/
+theorem bfRead_pres {m m' : Mem} {bf : BitFieldLayout} {b : BlockId} {o : Nat} {v : Val}
+    (h : BFRead m bf b o m' v) : Pres m m' := by
+  cases h with
+  | mk _ he => exact exposeFrags_pres he
+
+/-- A bit-field write keeps the invariant: it exposes, then rewrites the
+bytes of one block (`Mem.BFWrite`). -/
+theorem bfWrite_pres {m m' : Mem} {bf : BitFieldLayout} {b : BlockId} {o : Nat} {x : Int}
+    (h : BFWrite m bf b o x m') : Pres m m' := by
+  cases h with
+  | mk _ he hb₁ _ => exact (exposeFrags_pres he).trans (pres_update hb₁ ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ rfl)
+theorem loadAgg_pres {m m' : Mem} {n al : Nat} {p : Ptr} {b : BlockId} {off : Nat} {bs : List AByte}
+    (h : LoadAgg m n al p b off m' bs) : Pres m m' := by
+  cases h with
+  | mk _ _ => exact commit_pres m p true
+
+theorem storeAgg_pres {m m' : Mem} {n al : Nat} {p : Ptr} {bs : List AByte} {b : BlockId} {off : Nat}
+    (h : StoreAgg m n al p bs b off m') : Pres m m' := by
+  cases h with
+  | @mk blk _ hb _ _ =>
+    exact (commit_pres m p true).trans
+      (pres_update (blk := blk) (blk' := setBytes blk off bs) (by rw [commit_blocks]; exact hb) ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ rfl)
 
 theorem locOf_of_ptrAddr {m : Mem} {pl : BlockId → Nat} (hc : Consistent m pl) {p : Ptr} {a : Nat}
     (h : m.ptrAddr p = some a) : locOf pl p = a := by
@@ -524,28 +569,36 @@ theorem envOps_pres {A : Nat → Prop} {m m' : Mem} {ops : List EnvOp} (h : EnvO
 
 /-! ### Values crossing the boundary -/
 
-theorem toAbi_pres {T : Target} {m m' : Mem} {t : CType} {v : Val} {a : AbiVal} (h : ToAbi T m t v m' a) :
+/-- A type that is not floating is not one without an ABI value. -/
+theorem noAbiTy_false {T : Target} {t : CType} (h : isFltTy t = false) : noAbiTy T t = false := by
+  cases t with
+  | atomic b => exact noAbiTy_false (t := b) h
+  | _ => simp_all [isFltTy, noAbiTy]
+
+theorem toAbi_pres {T : Target} {cs} {m m' : Mem} {t : CType} {v : Val} {a : AbiVal} (h : ToAbi T cs m t v m' a) :
     Pres m m' := by
   cases h with
-  | int => exact Pres.refl m
+  | int | f32 | f64 => exact Pres.refl m
   | ptr _ hp => exact ptrToInt_pres hp
+  | agg _ _ hx _ => exact exposeFrags_pres hx
 
-theorem toAbiList_pres {T : Target} {m m' : Mem} {vs : List (CType × Val)} {as : List AbiVal}
-    (h : ToAbiList T m vs m' as) : Pres m m' := by
+theorem toAbiList_pres {T : Target} {cs} {m m' : Mem} {vs : List (CType × Val)} {as : List AbiVal}
+    (h : ToAbiList T cs m vs m' as) : Pres m m' := by
   induction h with
   | nil => exact Pres.refl _
   | cons h₁ _ ih => exact (toAbi_pres h₁).trans ih
 
-theorem ofAbi_pres {T : Target} {m m' : Mem} {t : CType} {a : AbiVal} {v : Val} (h : OfAbi T m t a m' v) :
+theorem ofAbi_pres {T : Target} {cs} {m m' : Mem} {t : CType} {a : AbiVal} {v : Val} (h : OfAbi T cs m t a m' v) :
     Pres m m' := by
   cases h with
   | int => exact Pres.refl m
   | bool => exact Pres.refl m
   | ptr => exact bumpAmb_pres m
-  | funPtr => exact Pres.refl m
+  | funPtr | f32 | f64 => exact Pres.refl m
+  | agg => exact Pres.refl m
 
-theorem ofAbiList_pres {T : Target} {m m' : Mem} {ts : List CType} {as : List AbiVal} {vs : List Val}
-    (h : OfAbiList T m ts as m' vs) : Pres m m' := by
+theorem ofAbiList_pres {T : Target} {cs} {m m' : Mem} {ts : List CType} {as : List AbiVal} {vs : List Val}
+    (h : OfAbiList T cs m ts as m' vs) : Pres m m' := by
   induction h with
   | nil => exact Pres.refl _
   | cons h₁ _ ih => exact (ofAbi_pres h₁).trans ih
@@ -557,15 +610,16 @@ theorem conv_pres {T : Target} {m m' : Mem} {k : CFrontend.Ast.ConvKind} {s d : 
   | intToPtr => exact bumpAmb_pres m
   | _ => exact Pres.refl m
 
-theorem toAbiRet_pres {L : Linked} {m m' : Mem} {t : CType} {v : Val} {r : Option AbiVal}
-    (h : ToAbiRet L m t v m' r) : Pres m m' := by
+theorem toAbiRet_pres {L : Linked} {cs} {m m' : Mem} {t : CType} {v : Val} {r : Option AbiVal}
+    (h : ToAbiRet L cs m t v m' r) : Pres m m' := by
   cases h with
   | void => exact Pres.refl m
   | val h => exact toAbi_pres h
-  | missing => exact Pres.refl m
+  | missing | missingFlt => exact Pres.refl m
+  | missingAgg => exact Pres.refl m
 
-theorem ofAbiRet_pres {L : Linked} {m m' : Mem} {t : CType} {r : Option AbiVal} {v : Val}
-    (h : OfAbiRet L m t r m' v) : Pres m m' := by
+theorem ofAbiRet_pres {L : Linked} {cs} {m m' : Mem} {t : CType} {r : Option AbiVal} {v : Val}
+    (h : OfAbiRet L cs m t r m' v) : Pres m m' := by
   cases h with
   | void => exact Pres.refl m
   | val h => exact ofAbi_pres h
