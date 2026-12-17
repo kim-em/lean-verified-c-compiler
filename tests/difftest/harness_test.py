@@ -579,6 +579,25 @@ def run(d):
         return True
     t("generator: +strinit prints every local string array's elements (units, null, zero fill) after its declaration",
       all(str_obs_ok(x) for x in strs) and sum(len(re.findall(r"^ +(?:unsigned )?char s", x, re.M)) for x in strs) > 40)
+    def str_global_obs_ok(x):
+        # Each file-scope string array (`static` too) is observed at the end
+        # of `main`, after its last statement: its expected elements, in order.
+        lines = x.splitlines()
+        tail = "\n".join(lines[len(lines) - 1 - lines[::-1].index("  dt_budget = 500;"):])
+        for ln in lines:
+            m = re.match(r"^(?:static )?(?:unsigned )?char (s[0-9]+)\[([0-9]*)\] = ", ln)
+            if not m:
+                continue
+            units = sum(check_slice.str_units(v) for _, kd, v in check_slice.tokens(ln.split("=", 1)[1]) if kd == "str")
+            n = int(m.group(2)) if m.group(2) else units + 1
+            want = list(range(n)) if n <= 16 else list(range(8)) + list(range(n - 8, n))
+            if "\n".join(f"  dt_out({m.group(1)}[{j}]);" for j in want) not in tail:
+                return False
+        return True
+    t("generator: +strinit observes every global string array's elements, static ones too, at the end of main",
+      all(str_global_obs_ok(x) for x in strs)
+      and sum(len(re.findall(r"^static (?:unsigned )?char s", x, re.M)) for x in strs) > 5
+      and sum(len(re.findall(r"^(?:unsigned )?char s", x, re.M)) for x in strs) > 5)
     t("lexical slice check: --allow strinit checks bounds by value, later declarators, physical lines",
       bool(check_slice.check("char a[4611686018427387904] = \"a\";\n", ("strinit",)))
       and not check_slice.check("char a[0x00000000000000000000002] = \"a\";\n", ("strinit",))
@@ -617,6 +636,16 @@ def run(d):
           "unsigned a[] = \"x\";\n", "unsigned signed char a[] = \"x\";\n", "char *const a[1] = {\"x\"};\n",
           "int f(char *p[1]) { int i; for (i = 0, p[0] = \"x\"; i; ) ; return 0; }\n",
           "int f(int x) { return (char)x; }\n")))
+    t("lexical slice check: --allow strinit refuses block-scope static and extern arrays, keeps file-scope ones (round 13)",
+      all(bool(check_slice.check(x, ("strinit",))) for x in (
+          "int f(void) { static char a[2] = \"a\"; return a[0]; }\n",
+          "int f(void) { char b[] = \"b\"; static unsigned char a[] = \"a\", c[] = \"c\"; return a[0] + b[0] + c[0]; }\n",
+          "int f(void) { extern char a[2] = \"a\"; return a[0]; }\n"))
+      and not check_slice.check("static char a[2] = \"a\";\nextern char e[] = \"e\", g[] = \"g\";\n"
+                                "int f(void) { char b[] = \"b\", d[] = \"d\"; return b[0] + d[0] + a[0]; }\n", ("strinit",)))
+    t("lexical slice check: physical lines counted without splices, comments spanning lines",
+      [ln for ln, _ in check_slice.check("/* x\n y */\n\nint f(void) { return 1.5; }\n", ())] == [4]
+      and [ln for ln, _ in check_slice.check("int a;\\\nint b; int c = 1.5;\n", ())] == [2])
     t("lexical slice check: --allow strinit still refuses character literals",
       bool(check_slice.check("int f(void) { return 'a'; }\n", ("strinit",))))
     t("difftest: +strinit allows string literals in the lexical check",

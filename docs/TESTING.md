@@ -226,10 +226,11 @@ escapes (each ended by an empty literal, `"\x41" ""`). The arrays are only
 read, through `dt_idx`, so every read is in bounds; each local array's
 elements (all of them up to 16, else the first and last eight) are
 passed to `dt_out` right after its declaration, and each global one's at
-the end of `main`. `dt_out` folds every value into the checksum but
-prints only the first 4,000 (`DT_PRINT_LIMIT`, rt.c), so a wrong
-initialiser byte always changes the output, and is shown individually
-when it comes early enough. `sizeof` of a literal
+the end of `main`, whenever the run reaches the declaration (for a
+local) or the end of `main`. `dt_out` folds every value into the
+checksum but prints only the first 4,000 (`DT_PRINT_LIMIT`, rt.c): a
+wrong byte among the printed values shows directly, and one observed
+later shows only through the 32-bit checksum, which may collide. `sizeof` of a literal
 is a `size_t` (6.5.3.4p5), converted to `int` by `dt_add`'s parameter
 (a small value, so the conversion keeps it). With `--allow strinit`
 (`difftest.py` passes it for `+strinit`), the lexical check admits the
@@ -243,7 +244,9 @@ It does not admit character literals, prefixed literals (`u8`, `L`, `u`,
 `U`, which the real intake accepts as array initialisers) or escapes
 lean-cc rejects, and it does not model trigraphs (they are off in GNU
 C). It refuses every digraph (C17 6.4.6p3), `%:` like the `#` that
-starts a directive. The lexical check is a conservative stand-in for the real slice
+starts a directive. It recognises an array's declarator only as a bare
+name (`char a[2]`, not the equivalent `char (a)[2]`), and refuses a
+block-scope `static` or `extern` array, as the real intake does. The lexical check is a conservative stand-in for the real slice
 check, not its equal.
 The quick mode runs the compiler under test on all seven (`+loops`,
 `+switch,+loops`, `+goto,+switch,+loops`, `+bits,+loops,+switch`,

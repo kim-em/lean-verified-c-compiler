@@ -78,9 +78,9 @@ def tokens(text):
     Translation phase 2 (C17 5.1.1.2) comes first: a backslash-newline is
     spliced away before tokenization. Phase 1's trigraphs are not
     modelled (the harness's programs are GNU C, where they are off)."""
-    lines = []
+    lines = None
     if "\\\n" in text:
-        out, k, ln = [], 0, 1
+        lines, out, k, ln = [], [], 0, 1
         while k < len(text):
             if text.startswith("\\\n", k):
                 k += 2
@@ -92,23 +92,23 @@ def tokens(text):
                     ln += 1
                 k += 1
         text = "".join(out)
-    else:
-        ln = 1
-        for c in text:
-            lines.append(ln)
-            if c == "\n":
-                ln += 1
+    # Without splices the physical line is counted token by token.
+    ln = 1
     pos = 0
     while pos < len(text):
+        line = lines[pos] if lines is not None else ln
         m = TOKEN.match(text, pos)
         if not m:
-            yield lines[pos], "bad", text[pos]
+            yield line, "bad", text[pos]
+            ln += text[pos] == "\n"
             pos += 1
             continue
         kind = m.lastgroup
         val = m.group()
         if kind not in ("ws", "comment"):
-            yield lines[pos], kind, val
+            yield line, kind, val
+        if lines is None:
+            ln += val.count("\n")
         pos = m.end()
 
 
@@ -171,14 +171,19 @@ def str_units(lit):
 CHAR_SPECS = {"char", "signed", "unsigned", "static", "extern", "const"}
 
 
-def char_specs(vals):
-    """Whether `vals`, a run of `CHAR_SPECS` tokens, specifies a character
-    type: one `char`, at most one sign."""
+def char_specs(toks, lo, hi, block):
+    """Whether `toks[lo:hi]`, a run of `CHAR_SPECS` tokens, specifies a
+    character type: one `char`, at most one sign, and a storage class only
+    at file scope (`block[k]`: the number of braces open at token `k`).
+    The real intake refuses a block-scope `static` array (`names.symbol`),
+    and a block-scope `extern` may have no initialiser (C17 6.7.9p5)."""
+    vals = [t[2] for t in toks[lo:hi]]
     return vals.count("char") == 1 and vals.count("signed") + vals.count("unsigned") <= 1 \
-        and all(vals.count(q) <= 1 for q in ("static", "extern"))
+        and all(vals.count(q) <= 1 for q in ("static", "extern")) \
+        and not (block is not None and block[lo] > 0 and ("static" in vals or "extern" in vals))
 
 
-def char_decl(toks, d, starts=None):
+def char_decl(toks, d, starts=None, block=None):
     """Whether token `d`, just before a declarator's name, ends the
     declaration specifiers of a character type (`char`, `unsigned char`,
     `char unsigned`, possibly `static`, `extern` or `const`, in any
@@ -192,7 +197,7 @@ def char_decl(toks, d, starts=None):
         k = d
         while k >= 0 and toks[k][2] in CHAR_SPECS:
             k -= 1
-        return char_specs([t[2] for t in toks[k + 1:d + 1]])
+        return char_specs(toks, k + 1, d + 1, block)
     if toks[d][2] != ",":
         return False
     if starts is None:
@@ -253,10 +258,10 @@ def char_decl(toks, d, starts=None):
     j = k + 1
     while j < d and toks[j][2] in CHAR_SPECS:
         j += 1
-    return char_specs([t[2] for t in toks[k + 1:j]])
+    return k + 1 < j and char_specs(toks, k + 1, j, block)
 
 
-def str_context_ok(toks, i, starts=None):
+def str_context_ok(toks, i, starts=None, block=None):
     """With strinit: a string literal (or a run of adjacent ones) is in the
     slice only as an array's initialiser, `] = "..."` or `] = {"..."`, or
     as the operand of `sizeof`; the real intake refuses it as an
@@ -286,7 +291,7 @@ def str_context_ok(toks, i, starts=None):
     # an assignment `p[0] = "hi"`.
     while k >= 0 and toks[k][2] != "[":
         k -= 1
-    if not (k >= 2 and toks[k - 1][1] == "id" and char_decl(toks, k - 2, starts)):
+    if not (k >= 2 and toks[k - 1][1] == "id" and char_decl(toks, k - 2, starts, block)):
         return False
     # A literal longer than the array by more than its null is a
     # constraint violation (C17 6.7.9p2), which lean-cc rejects
@@ -430,6 +435,11 @@ def check(text, allow=()):
     # Each run of adjacent literals is checked once (`str_context_ok`
     # walks and counts the whole run), keyed by its first token.
     runs, starts = {}, {}
+    # The braces open at each token: positive inside a function body.
+    block, open_ = [], 0
+    for t in toks:
+        block.append(open_)
+        open_ += {"{": 1, "}": -1}.get(t[2], 0)
     start = []
     for k, t in enumerate(toks):
         start.append(start[k - 1] if k and t[1] == "str" and toks[k - 1][1] == "str" else k)
@@ -437,7 +447,7 @@ def check(text, allow=()):
     def run_ok(i):
         j = start[i]
         if j not in runs:
-            runs[j] = str_context_ok(toks, j, starts)
+            runs[j] = str_context_ok(toks, j, starts, block)
         return runs[j]
     for i, (ln, kind, val) in enumerate(toks):
         if kind == "bad":
