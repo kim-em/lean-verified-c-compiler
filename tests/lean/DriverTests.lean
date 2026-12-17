@@ -179,6 +179,7 @@ private def feOk (args : List String) : Bool :=
 #guard lineMarker? "# 3 \"a.c\"" == some (3, "a.c")
 #guard lineMarker? "# 1 \"sys/h.h\" 1 3" == some (1, "sys/h.h")
 #guard lineMarker? "#pragma 8\"x" == none
+#guard lineMarker? "# 10 \"gen\\\"name.c\"" == some (10, "gen\"name.c")
 #guard stringPragmaIn "x.c" "int a;\n# 1 \"s.h\" 1 3\nint b;\n#pragma 8\"pack(1)\n# 3 \"x.c\" 2\n" == some "s.h:2"
 #guard stringPragmaIn "x.c" "int a;\nint b;\n#pragma \"v\"\n" == some "x.c:3"
 #guard stringPragmaIn "x.c" "#pragma pack(1)\nint a;\n" == none

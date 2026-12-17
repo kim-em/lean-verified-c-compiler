@@ -681,9 +681,11 @@ C23 (above):
   `pack`, `STDC`) would be lost. lean-cc refuses such a unit instead,
   finding the pragma in the preprocessed text, system headers included
   (`Frontend.stringPragmaIn`, "outside the verified subset"). A `#pragma`
-  written with a string literal first (`#pragma "vendor"`, which C17
-  6.10.6p1 lets an implementation ignore) reads the same after
-  preprocessing and is refused too. An `L` prefix, which GCC deletes, is
+  written with an unprefixed string literal first (`#pragma "vendor"`,
+  which C17 6.10.6p1 lets an implementation ignore) or with `8"` first
+  reads the same after preprocessing and is refused too; one written
+  with a prefixed literal first (`#pragma u8"vendor"`), which GCC keeps
+  as written, is an unknown pragma the frontend ignores, as GCC does. An `L` prefix, which GCC deletes, is
   accepted.
 * `__has_attribute` and `__has_c_attribute` are answered by the host
   GCC, not the frontend, in every dialect, strict `-std=c17` included,

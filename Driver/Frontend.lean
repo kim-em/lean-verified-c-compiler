@@ -208,17 +208,12 @@ def stringPragmaLine (l : String) : Bool :=
         t.startsWith "\"" || t.startsWith "8\""
 
 /-- The line number and file name a GCC line marker `# N "file" ...` gives
-the next line. -/
-def lineMarker? (l : String) : Option (Nat × String) :=
-  if !l.startsWith "# " then none else
-  let r := (dropS l 2).toList
-  let n := r.takeWhile Char.isDigit
-  match (String.ofList n).toNat? with
-  | none => none
-  | some k =>
-    match (r.drop n.length).dropWhile (· == ' ') with
-    | '"' :: rest => some (k, String.ofList (rest.takeWhile (· != '"')))
-    | _ => none
+the next line, the name decoded as the frontend decodes it (GCC escapes
+quotes, backslashes and non-printing bytes: `ExternalCpp.lineMarkerFile?`). -/
+def lineMarker? (l : String) : Option (Nat × String) := do
+  let f ← CFrontend.ExternalCpp.lineMarkerFile? l
+  let k ← (String.ofList ((dropS l 2).toList.takeWhile Char.isDigit)).toNat?
+  pure (k, f)
 
 /-- The place (`file:line`, by the line markers) of the first
 `stringPragmaLine` in the host preprocessor's output `text` for `file`:

@@ -506,6 +506,11 @@ while IFS= read -r f; do
     # with #) and "cc1: NAME: STRERROR" for the source itself. A source's
     # own #error, whose message is "#error ...", stays a rejection (so
     # does a header literally named "#error ...", which reads the same).
+    # A source's '#pragma GCC error' whose text ends in a file error also
+    # counts as a failure: lean-c-frontend relays GCC's 'error' and
+    # 'fatal error' alike as [cpp.error], so the two cannot be told apart
+    # here, and a false failure is the safe side (it is seen; a false
+    # rejection would hide a missing dependency).
     noinc=': error: (.*\[cpp\.include-not-found\]|.*: (No such file or directory|Permission denied|Is a directory|Not a directory|Input/output error|File name too long|Too many levels of symbolic links|Too many open files|No such device or address|Value too large for defined data type) \[cpp\.error\])$'
     # (Read whole, not with grep -q: under pipefail an early exit would
     # fail the first grep.)

@@ -1987,6 +1987,19 @@ if C_INCLUDE_PATH="$out/upsys" "$cc" -std=c17 "$out/upragma6.c" -o "$out/upragma
 elif grep -q "^lean-cc: $out/upsys/up6.h:1: a pragma whose text begins with a string literal is ignored by lean-c-frontend" "$out/s1.err" && [ ! -e "$out/upragma6" ]; then
   pass "intake: a prefixed _Pragma operand in a system header (upragma6.c) is refused, at its line in the header"
 else fail "intake: upragma6.c: $(head -3 "$out/s1.err")"; fi
+# The place comes from GCC's line markers, the presumed name decoded
+# (#line can give one with a quote, which GCC escapes in the marker).
+printf '#line 10 "gen\\"name.c"\n_Pragma(u8"pack(1)")\nint main(void) { return 0; }\n' > "$out/upragma7.c"
+rm -f "$out/upragma7"
+if "$cc" -std=c17 "$out/upragma7.c" -o "$out/upragma7" 2>"$out/s1.err"; then fail "intake: upragma7.c (a prefixed _Pragma operand after #line) must be refused"
+elif grep -qF 'lean-cc: gen"name.c:10: a pragma whose text begins with a string literal' "$out/s1.err" && [ ! -e "$out/upragma7" ]; then
+  pass "intake: a pragma refusal is placed by the line markers, the presumed name decoded (upragma7.c)"
+else fail "intake: upragma7.c: $(head -3 "$out/s1.err")"; fi
+# A pragma written with a prefixed literal first, which GCC keeps as
+# written, is an unknown pragma, ignored by the frontend as by GCC.
+printf '#pragma u8"vendor"\nint main(void) { return 0; }\n' > "$out/u8direct.c"
+"$cc" -w -std=c17 "$out/u8direct.c" -o "$out/u8direct" 2>"$out/s1.err" && "$out/u8direct" \
+  && pass "intake: '#pragma u8\"vendor\"' (a prefixed literal first, kept as written) is accepted and ignored" || fail "intake: u8direct.c: $(head -3 "$out/s1.err")"
 printf '_Pragma(L"GCC diagnostic push")\nint main(void) { return 0; }\n' > "$out/lpragma.c"
 "$cc" -std=c17 "$out/lpragma.c" -o "$out/lpragma" 2>"$out/s1.err" && "$out/lpragma" \
   && pass "intake: an L-prefixed _Pragma operand, which the host preprocessor deletes, is accepted" || fail "intake: lpragma.c: $(head -3 "$out/s1.err")"
