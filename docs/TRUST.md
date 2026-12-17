@@ -1161,9 +1161,10 @@ its boundary assumes of the other code in the process:
 
 docs/design/CONCURRENCY.md, 5.2, specifies these; they bind once the
 concurrency PRs land.
-- **Each direct `libatomic` helper call is one atomic step for its
-  C-observable effects** (a call through an environment-supplied
-  pointer is an ordinary foreign call, CONCURRENCY.md 2.6): its access to the atomic object and its
+- **Each `libatomic` helper call is one atomic step for its
+  C-observable effects**, whether the call is direct or through an
+  environment-supplied pointer under the generic foreign-call contract
+  (the premise is about the helper, not the call form): its access to the atomic object and its
   copies to and from the caller's buffers (`*val`, `*ret`, `*out`,
   `*expected`, `*desired`) take effect together, in one environment
   step of the calling thread while the call is pending, keeping the
