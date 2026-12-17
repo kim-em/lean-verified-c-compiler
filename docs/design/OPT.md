@@ -794,8 +794,12 @@ size would depend on the layout. B2 has three steps:
    target has the size `as` gives it. `Object.Models` still admits forms
    whose model size differs from `as`'s (a `lea` whose displacement the
    encoder shrinks but `as` does not, docs/TRUST.md), so the object model
-   admits a forced-near branch only when no such form lies in its span,
-   or B2 first makes the model refuse those forms. It gets one mutation entry
+   admits a forced-near branch only in a section that contains no such
+   form anywhere, or B2 first makes the model refuse those forms. A
+   mismatch before the branch would shift the section offsets, and with
+   them the alignment padding (`Obj.itemDir`) inside the branch's span,
+   so the check is on the whole section's layout, padding included, not
+   only on the span's instructions. It gets one mutation entry
    (docs/design/MUTATIONS.md), and the linked-image check, which compares
    resolved branch targets (PLAN.md, *Testing* item 6), covers the bytes.
 3. Each terminator's sequence and its Kraken proof change
@@ -1181,7 +1185,12 @@ conversions, varargs, floats, aggregates, function pointers, further
 function forms, `volatile`, attributes, GNU extensions), and milestone
 9's VLAs (`bg-fannkuchredux`, `bg-spectralnorm`) and atomics (SQLite).
 The compile-time target needs `sqlite3.c`, which needs nearly the same
-set.
+set. The language slices are not all: both Lua workloads link with
+`-Wl,-E` (`bench/run.py`), and the mandatory linked-image check refuses
+a compiled unit's definitions in the executable's dynamic symbol table
+(`Target/ImageCheck.lean`). So checked support for that export
+configuration is an exit prerequisite as well, or the Lua workloads stay
+excluded and no verdict is possible.
 
 **The code-size target is checked separately.** Milestone 8 runs until
 the performance, code-size and compile-time targets are met (PLAN.md,
