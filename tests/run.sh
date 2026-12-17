@@ -2163,6 +2163,15 @@ for f in "$root"/tests/intake/reject/*.c; do
        && grep -q "lean-cc: .*: $why" "$out/s1.err"; then pass "intake: rejects $n ($id)"
   else fail "intake: rejects $n: expected [$id] at a position in the file, got: $(head -3 "$out/s1.err")"; fi
 done
+# A refused comparison names its operand type (Slice.lean, checkExpr), so
+# a floating one is told from an __int128 or complex one.
+for t in "double:compare-double" "__int128:compare-int128"; do
+  ty=${t%%:*}; f="$root/tests/intake/reject/${t#*:}.c"
+  "$cc" -fsyntax-only "$f" 2>"$out/s1.err"
+  if grep -F -- "error: a comparison of '$ty' values outside integer and pointer comparison [slice.expr]" "$out/s1.err" \
+       | has -F -- "$f:"; then pass "intake: a refused comparison of $ty names its operand type"
+  else fail "intake: a refused comparison of $ty: expected its operand type named, got: $(grep -F -- '[slice.expr]' "$out/s1.err" | head -2)"; fi
+done
 # The frontend's profile (Driver.Frontend.frontendProfile, frontendMacros)
 # has no Annex F, VLAs, atomics, complex types or threads, and says so (C17
 # 6.10.8.3): a program selects its fallbacks; the host preprocessing pass

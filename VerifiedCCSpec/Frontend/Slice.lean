@@ -916,7 +916,8 @@ def checkNode (loc : SrcPos) (ty : QualType) : ExprNode → (floats : Bool := fa
   | .conv .toVoid e _ _, fl => checkConv loc .toVoid e.ty ty fl ++ checkExpr e (discarded := true) (floats := fl)
   | .conv k e _ _, fl => checkConv loc k e.ty ty fl ++ checkExpr e (floats := fl)
   | .unary _ k e, false =>
-    (if intKind k then ok else reject "slice.expr" loc "a unary operator outside integer arithmetic") ++
+    (if intKind k then ok else
+      reject "slice.expr" loc s!"a unary operator on a '{QualType.show e.ty}' value outside integer arithmetic") ++
       checkExpr e
   -- With `floats`, also `-x` on a floating operand (`C.Red.fneg`).
   | .unary op k e, true =>
@@ -925,7 +926,8 @@ def checkNode (loc : SrcPos) (ty : QualType) : ExprNode → (floats : Bool := fa
       checkExpr e (floats := true)
   | .logNot e, fl => checkExpr e (floats := fl)
   | .arith _ k a b _, false =>
-    (if intKind k then ok else reject "slice.expr" loc "an arithmetic operator outside integer arithmetic") ++
+    (if intKind k then ok else
+      reject "slice.expr" loc s!"an arithmetic operator on '{QualType.show a.ty}' values outside integer arithmetic") ++
       checkExpr a ++ checkExpr b
   -- With `floats`, also `+ - * /` in a floating type (`C.Red.farith`).
   | .arith op k a b _, true =>
@@ -933,7 +935,8 @@ def checkNode (loc : SrcPos) (ty : QualType) : ExprNode → (floats : Bool := fa
       reject "slice.expr" loc "an arithmetic operator outside integer arithmetic and floating + - * /") ++
       checkExpr a (floats := true) ++ checkExpr b (floats := true)
   | .cmp _ k a b _, false =>
-    (if cmpKind k then ok else reject "slice.expr" loc "a comparison outside integer and pointer comparison") ++
+    (if cmpKind k then ok else
+      reject "slice.expr" loc s!"a comparison of '{QualType.show a.ty}' values outside integer and pointer comparison") ++
       checkExpr a ++ checkExpr b
   -- With `floats`, also a floating comparison (`C.Red.cmpFlt`).
   | .cmp _ k a b _, true =>
