@@ -90,7 +90,7 @@ J.2 is checked). Representative rows:
 | padding kept by a member store | 6.2.6.1p6–p7 | a store wider than the member that changes the padding (or a union's other bytes) next to it, when a character read can observe them |
 | bounds are the whole object | 6.5.6p8, J.2 | field-sensitive alias analysis; `__builtin_object_size(p, 1)` (decision 52) |
 | string literals distinct | 6.4.5p7 | merging literals (decision 49:d) |
-| fixed order inside `Red.compound`, `incDec`, `assign` | 6.5.16p3 | scheduling the implicit read and the postfix store (eval-order-nondet) |
+| the evaluation orders #229 leaves fixed (volatile, bit-field and aggregate stores, a compound literal's pending stores, late compound reads, stores through unresolved pointers; ordinary scalar stores and eligible compound reads are free, `Red.defer`, `Red.compoundRead`) | 6.5p2, 6.5.16p3, 6.5.2.4p2 | the schedules listed under C-SEMANTICS *Deferred stores and early reads* and *Known imprecisions* |
 | a bit-field's indeterminate bits made determinate | 6.2.4p6, 6.7.9p10 | treating a later use of the field as a use of an indeterminate value (section 6 removes it) |
 
 PR 1 is documentation only: it applies the convention to every entry and
@@ -565,7 +565,15 @@ unreachable, and decision 52 makes it exact.
   the store of `a` then zeroes the tail), and a later sibling's
   initialiser that writes into those bytes after the store keeps its
   write: a later store to another member does not make the nested
-  union's tail unspecified again, so no final sweep overwrites it. So a byte
+  union's tail unspecified again, so no final sweep overwrites it. On
+  the first entry, when no previous pass left bytes to preserve, the
+  uncovered bytes are zeroed before the initialiser's steps, as today,
+  so an initialiser reading them sees a defined zero: `struct S { char
+  c; int n; } s = { ((unsigned char *)&s)[1] == 0, 0 };` reads padding
+  byte 1 as 0 (C17 makes it an unspecified value there, the object's
+  address being taken, so 6.3.2.1p2 does not apply). Only a re-entry,
+  whose bytes the previous pass left, defers the zeroing to the member
+  stores. So a byte
   holding an initialised bit-field keeps its bits until the field's
   step (today's `stepsCover` counts such a byte only when the field
   fills it, so PR 3's coverage must count partial bit-field steps too); PR 4, whose bytes have per-bit determinacy, narrows it to
@@ -711,7 +719,7 @@ unreachable, and decision 52 makes it exact.
   `&s` with `S`), otherwise the enclosing object that does (`memcpy(dst,
   &a[0], sizeof a)` for `int a[2]` tags with `int[2]`, as the copy
   covers both elements; *Pointer operations* in C-SEMANTICS), and the
-  complete object when the designation is not known, and an untyped source byte passes its tag on. The check reads a tag `(O, i)`
+  complete object when the designation is not known, and an untyped source byte passes its tag on, re-based to the designated source subobject when the designation is known: copying `&p->b` for `sizeof p->b` from a `malloc` block tagged `(S, _)` by a whole-structure store gives `(int, 0)`, through `Sub` of `S` at `offsetof(S, b)`, as the same copy from a declared `S` does; with the designation lost the tags pass unchanged. The check reads a tag `(O, i)`
   through `Sub`, a relation of every subobject of `O` (aggregates and
   their members included, of which `Leaf` is the leaves). The check is of
   the access as a whole, loads and stores alike, and first selects the
