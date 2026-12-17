@@ -45,18 +45,18 @@ theorem good_of_slice {cs : Array Composite} {q : QualType} {τ : Ty} (h : Slice
   have hq := slice_quals h
   obtain ⟨t, qs, w, rfl, -, ht⟩ := Lower.slice_ty h
   simp only [QualType.quals] at hq
-  subst hq
+  have hv := sliceQuals_vol hq
   rcases Lower.ctype_slice ht with ⟨k, -, rfl, rfl⟩ | ⟨q', τ', rfl, rfl⟩
   all_goals
-    refine ⟨by simp [hasVolatile_eq, Slice.QualType.volatileHeld, Slice.CType.volatileElem], ?_⟩
+    refine ⟨by simp [hasVolatile_eq, Slice.QualType.volatileHeld, Slice.CType.volatileElem, hv], ?_⟩
     intro c hc; cases hc
 
-theorem good_array {cs : Array Composite} {e : QualType} {n : ArrayLen} {w : Option String}
-    (h : Good cs e) : Good cs ⟨.array e n, {}, w⟩ := by
+theorem good_array {cs : Array Composite} {e : QualType} {n : ArrayLen} {qs : Quals} {w : Option String}
+    (hv : qs.volatile = false) (h : Good cs e) : Good cs ⟨.array e n, qs, w⟩ := by
   refine ⟨?_, fun c hc => h.2 c ((heldComp_ty e).symm.trans hc)⟩
   have := h.1
   rw [hasVolatile_eq] at this ⊢
-  simp [Slice.QualType.volatileHeld, Slice.CType.volatileElem, this]
+  simp [Slice.QualType.volatileHeld, Slice.CType.volatileElem, this, hv]
 
 theorem good_of_object {cs : Array Composite} {q : QualType} {τ : Ty} {n : Nat}
     (h : Slice.QualType.object? q = some (τ, n)) : Good cs q ∧ 16 % τ.size = 0 := by
@@ -70,8 +70,7 @@ theorem good_of_object {cs : Array Composite} {q : QualType} {τ : Ty} {n : Nat}
       simp only [Bool.and_eq_true] at hc
       obtain ⟨τ', hτ, he⟩ := Option.map_eq_some_iff.1 h
       cases he
-      rw [plain_iff.1 hc.1]
-      exact ⟨good_array (good_of_slice hτ), slice_size_dvd hτ⟩
+      exact ⟨good_array (sliceQuals_vol hc.1) (good_of_slice hτ), slice_size_dvd hτ⟩
     · cases h
   · obtain ⟨τ', hτ, he⟩ := Option.map_eq_some_iff.1 h
     cases he
@@ -89,8 +88,7 @@ theorem good_of_comp {cs : Array Composite} {q : QualType} {c n : Nat}
     split at hco
     · rename_i hp
       cases hco
-      rw [plain_iff.1 hp]
-      refine ⟨by simp [hasVolatile_eq, Slice.QualType.volatileHeld, Slice.CType.volatileElem], ?_⟩
+      refine ⟨by simp [hasVolatile_eq, Slice.QualType.volatileHeld, Slice.CType.volatileElem, sliceQuals_vol hp], ?_⟩
       intro c₀ h₀
       cases h₀; exact reach
     · cases hco
@@ -100,8 +98,8 @@ theorem good_of_comp {cs : Array Composite} {q : QualType} {c n : Nat}
     · rename_i hp
       cases hco
       simp only [Bool.and_eq_true] at hp
-      rw [plain_iff.1 hp.1.1, plain_iff.1 hp.1.2]
-      refine ⟨by simp [hasVolatile_eq, Slice.QualType.volatileHeld, Slice.CType.volatileElem], ?_⟩
+      refine ⟨by simp [hasVolatile_eq, Slice.QualType.volatileHeld, Slice.CType.volatileElem,
+        sliceQuals_vol hp.1.1, sliceQuals_vol hp.1.2], ?_⟩
       intro c₀ h₀
       cases h₀; exact reach
     · cases hco

@@ -99,9 +99,13 @@ check("classify: variadic slice.function is varargs-calls",
       == "varargs-calls")
 check("classify: other slice.function falls to its catch-all",
       gen.classify("slice.function", "function 'f' has no prototype", rules) == "functions")
-check("classify: const pointer type is const",
-      gen.classify("slice.type", "a parameter of 'f' has type 'pointer to const char', outside", rules)
-      == "const")
+# const and restrict are in the intake (#222): a refused type that quotes
+# const is refused for its other part.
+check("classify: a qualified type is refused for what is not const",
+      gen.classify("slice.type", "a parameter of 'f' has type 'pointer to const void', outside", rules)
+      == "void-ptr"
+      and gen.classify("slice.type", "'x' in 'f' has type 'const volatile int', outside", rules) == "volatile"
+      and gen.classify("slice.type", "'x' in 'f' has type 'const double', outside", rules) == "floats")
 check("classify: a prefix rule (names.*)", gen.classify("names.symbol", "x", rules) == "names")
 check("classify: an unknown frontend code falls to '*'", gen.classify("expr.cast", "x", rules) == "frontend")
 check("classify: no code is unclassified", gen.classify(None, "x", rules) == "unclassified")

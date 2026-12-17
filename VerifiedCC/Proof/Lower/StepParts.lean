@@ -66,10 +66,13 @@ def CodeStuck (G : Cfg.Ctx) (ρ : Cfg.Temps) (m : C.Mem) : St → Prop
 wrong from it, or reaches by redex steps (the last perhaps a builtin's,
 `RStarB`), from the memory before the step to the one after it, an
 expression that matches the code that follows (in the temporaries after
-the step). -/
-def Adv (X : ECtx) (L : C.Linked) (a : C.Act) (G : Cfg.Ctx) (ρ' : Cfg.Temps) (k : C.RExpr) (m m' : C.Mem)
-    (n : Nat) (code : List St) (r : Option AExpr) (n' : Nat) : Prop :=
-  Wrongs L a k m ∨ ∃ k', RStarB L a k m k' m' ∧ MR X G ρ' m' k' n code r n'
+the step). With `floats` (`fl`), the match is `MRAt` at the flag. -/
+def AdvAt (X : ECtx) (L : C.Linked) (a : C.Act) (G : Cfg.Ctx) (fl : Bool) (ρ' : Cfg.Temps) (k : C.RExpr)
+    (m m' : C.Mem) (n : Nat) (code : List St) (r : Option AExpr) (n' : Nat) : Prop :=
+  Wrongs L a k m ∨ ∃ k', RStarB L a k m k' m' ∧ MRAt X G ρ' m' fl k' n code r n'
+
+/-- `AdvAt` without `floats`. -/
+abbrev Adv (X : ECtx) (L : C.Linked) (a : C.Act) (G : Cfg.Ctx) := AdvAt X L a G false
 
 /-- The setting of a node-level step: the lowered activation's slots and
 symbols are C's (`AtomR`), the memory has the invariants, the target is
@@ -83,14 +86,18 @@ structure NodeEnv (X : ECtx) (G : Cfg.Ctx) (L : C.Linked) (a : C.Act) (m : C.Mem
 /-- **The steps of a node's own code**, for the node shapes `H`: every
 step of the first statement gives an `Adv`, and a first statement with
 no step makes C go wrong. The node has a rule everywhere (`GR`) and is
-typed (`TR`). -/
-def HeadSteps (H : ECtx → Cfg.Ctx → Cfg.Temps → C.Mem → C.RExpr → Nat → List St → Option AExpr → Nat → Prop) :
-    Prop :=
+typed (`TR`). With `floats` (`fl`), typed and matched at the flag
+(`TRAt`, `AdvAt`). -/
+def HeadStepsAt (fl : Bool)
+    (H : ECtx → Cfg.Ctx → Cfg.Temps → C.Mem → C.RExpr → Nat → List St → Option AExpr → Nat → Prop) : Prop :=
   ∀ {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx} {Y : Typed.Ctx} {ρ : Cfg.Temps} {m : C.Mem}
     {k : C.RExpr} {n : Nat} {s : St} {rest : List St} {r : Option AExpr} {n' : Nat},
-    NodeEnv X G L a m → GR L a k → TR Y k → H X G ρ m k n (s :: rest) r n' →
-    (∀ ρ' m' s', CodeStep G ρ m s ρ' m' s' → Adv X L a G ρ' k m m' n (flatS s' ++ rest) r n') ∧
+    NodeEnv X G L a m → GR L a k → TRAt Y fl k → H X G ρ m k n (s :: rest) r n' →
+    (∀ ρ' m' s', CodeStep G ρ m s ρ' m' s' → AdvAt X L a G fl ρ' k m m' n (flatS s' ++ rest) r n') ∧
       (CodeStuck G ρ m s → Wrongs L a k m)
+
+/-- `HeadStepsAt` without `floats`. -/
+abbrev HeadSteps := HeadStepsAt false
 
 section
 variable (X : ECtx) (G : Cfg.Ctx) (ρ : Cfg.Temps) (m : C.Mem) (fl : Bool)
@@ -167,6 +174,27 @@ theorem ptrAdd_idx_valOk {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.
       SrcTAt Y fl (.mk (.ptrAdd p i sz sub) ty c l) → ValOk i.ty (some vi)
   | false, hb, h => lowR_valOk hT i hb (ptrAdd_idx h).1
   | true, hb, h => (lowR_valOkT hT i hb (ptrAdd_idx h).1).1
+
+/-- The operand of a typed value conversion is typed. -/
+theorem conv_kid {fl : Bool} {Y : Typed.Ctx} {ck e cf fe ty c l}
+    (hck : ck = .intPromotion ∨ ck = .usualArith ∨ ck = .defaultArgPromotion ∨ ck = .assign ∨ ck = .cast)
+    (h : SrcTAt Y fl (.mk (.conv ck e cf fe) ty c l)) : Typed.expr Y e fl = true := by
+  rcases h with h | h | h <;> rcases hck with rfl | rfl | rfl | rfl | rfl
+  all_goals first
+    | (simp [Typed.lvalue] at h; done)
+    | (simp [Typed.callee] at h; done)
+    | (cases fl
+       · simp only [Typed.expr, Typed.node', Bool.and_eq_true] at h; simp_all
+       · simp only [Typed.expr, Typed.fltNode] at h
+         cases hx : (Typed.isFlt e || (Slice.QualType.flt? ty).isSome) <;> simp_all [Typed.nodeF, Typed.node'])
+
+/-- The lowered value of a floating conversion's operand has its type's
+scalar type, or its floating type's format (`lowR_valOkT`). -/
+theorem fltConv_valOk {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx} {ck e cf fe ty c l n code v n'}
+    (hck : ck = .intPromotion ∨ ck = .usualArith ∨ ck = .defaultArgPromotion ∨ ck = .assign ∨ ck = .cast)
+    (hb : LowRAt X true e n code (some v) n') (h : SrcTAt Y true (.mk (.conv ck e cf fe) ty c l)) :
+    ValOk e.ty (some v) ∧ FltOk e.ty (some v) :=
+  lowR_valOkT hT e hb (conv_kid hck h)
 
 /-- **Pointer arithmetic at the conversion of its offset** (both
 operands' code has run, `MRAt.ptrAdd`; the conversion of the integer
