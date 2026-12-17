@@ -1116,8 +1116,9 @@ its boundary assumes of the other code in the process:
   bounds unrevealed blocks by the address space, only by fitting it on
   their own (`Block.Fits`); only a revealed block must end at or below
   `Mem.addrBound`. So the placement premise of an
-  allocation of a fresh unrevealed block that fits alone holds whenever
-  no recorded comparison depends on the new block's position
+  allocation of a fresh unrevealed block that fits alone holds in a
+  memory with a consistent placement, no block at or beyond `next`, and
+  no recorded comparison that depends on the new block's position
   (`Proof.CStep.alloc_consistent`) (a
   recursion of any depth; `main`'s parameters of the ordinary layouts, or
 any satisfying `Block.Fits`, beside any arguments),

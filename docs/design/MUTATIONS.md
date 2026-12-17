@@ -3626,7 +3626,8 @@ floating values at the boundary now concern `long double` only
 `flt-retoutub-indet` above mutate the narrowed rules and their tests use
 `long double`; the four `flt-callinflt-*` mutations went with
 `Step.callInFltUB`, and the test `callIn_unreadable_no_ub` with them
-(`callIn_flt_no_ub` now covers every unreadable callback). Each new mutation is killed by a definitions-only
+(`callIn_flt_no_ub` now covers an unreadable callback whose operations
+are `EnvOps`). Each new mutation is killed by a definitions-only
 test in `VerifiedCC/C/SemTestsFloat.lean`; run once (`-j 8`, with the
 ten older ones whose hunks or tests changed, and `flt-callin-bad`,
 `flt-readable-len`, `flt-callub-out`): all killed in their named tests

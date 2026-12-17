@@ -327,7 +327,8 @@ which a `long` represents (C17 6.3.2.3p6), so `RedUB.ptrToIntRange`
 cannot make `(long)&x` undefined (`long_ptrToInt_defined`; it still
 applies to narrower types, as `(int)&x` at `2 ^ 32`). The conversion can
 still fail for want of an address (*Restrictions*, 1 (b)). An address
-that is never observed is never recorded, which is what lets the
+is recorded only when a step needs it (a reveal, a comparison, or the
+complete placement of an `asm` block), which is what lets the
 compiler keep objects in registers, merge slots, or remove allocations
 (an unrecorded block still takes room other placements need, and can
 constrain `Aligned`). So the bound applies to revealed blocks only (`Mem.Consistent`, `Block.Fits`; issue #309,
@@ -398,7 +399,7 @@ or a completed placement, makes its choice of addresses inside one atomic
 relation (`CallStep`, `ToAbiRet` with its closure, `RevealMore` with
 `AllPlaced`, `EnvOps`, `Reveal`, `BFWrite`). A choice that fails part way
 is not a state. So the step is taken whenever some choice succeeds, and
-the undefined fallbacks whose only failure is running out of addresses
+the undefined fallbacks for running out of addresses
 (`callUB`'s placement case, `retOutShareUB`, `asmPlaceUB`,
 `asmS0PlaceUB`, `initZeroVolUB`, `initZeroBFUB`, `RedUB.litZeroBFUB`,
 `envPlaceUB`) fire only when no choice succeeds: in
@@ -533,7 +534,7 @@ null pointer. This is stricter than GCC, which does nothing at the
 conversion (*Known imprecisions*). The check is also made at the access, which a
 pointer from an integer or from bytes can still fail. Since
 the placement is unspecified, a program whose access is aligned in one
-placement and misaligned in another has an execution with undefined
+placement that counts and misaligned in another has an execution with undefined
 behaviour; the semantics makes the access undefined in that case. For a
 pointer into an object whose alignment is a multiple of `al`, the
 condition is just that `al` divides the offset (`misaligned_int_ub`,
@@ -5556,8 +5557,7 @@ node is of `AtomicNodeIn`; and an `asm` register output (`Step.asmVolUB`,
 and its register outputs do not overlap (`AsmOutsDisjoint`). So GNU
 `v += &g` with `g` a function, `va_arg` of a `double`, `(*p).f += 1.0L`
 and an `asm` statement with an operand that has no meaning or with
-overlapping register outputs stay refusals (unless no complete placement
-exists, `asmPlaceUB`, which comes first) (`vol_fnptr_add_not_ub`,
+overlapping register outputs stay refusals (`vol_fnptr_add_not_ub`,
 `va_vol_double_not_ub`, `bf_vol_ld_not_ub`, `asm_vol_mixed_not_ub`,
 `asm_vol_overlap_not_ub`). When the lvalue names its object, a variable or a member
 of one (`s.a.b`; `(&s)->a`, since `*&s` designates `s`; `a[k].b`,
@@ -6938,8 +6938,9 @@ environment has control (`State.wait`), it may:
   read with the types it receives (the promoted ones, `Param.incoming`),
   which is how a caller with a matching prototype passes them (a foreign
   `int f(void);` calling `int f() { ... }`, `callIn_knr_ok`). A callback
-  with a parameter that does not fit the address space on its own is
-  undefined after its event
+  to a covered definition (`DefCovered`), whose operations succeed and
+  whose arguments decode, with a parameter that does not fit the address
+  space on its own is undefined after its event
   (`Step.callInUB`, restriction 1): the callback was made, so the trace
   prefix before the undefined behaviour includes it (PLAN.md, *The
   correctness theorems*; `callIn_ub_has_event`);
@@ -7752,7 +7753,7 @@ these refusals:
 * two register outputs whose objects share a byte, whatever their widths
   (an `int` and a `short` member of one union, `asm_disjoint_widths`):
   their stores after the block would conflict, and GCC leaves their
-  order open. The refusal comes first: `asmUB` asks for disjoint
+  order open. The refusal comes before `asmUB`, which asks for disjoint
   outputs too, checked on the operands' lvalues alone
   (`AsmOutsDisjoint`), so such a block is stuck whatever its contract's
   precondition (`asm_overlap_stuck`, for every `EnvSpec`) and whether or
@@ -10286,6 +10287,9 @@ justified*):
    * `Step.exprUBSome` through `RedUB.placed` (even where another `Red`
      step exists, as for every per-placement rule), and `Step.exprUB`
      when no `Red` step exists;
+   * the per-placement load and read rules (`RedUB.bitField`,
+     `volCplxLoad`, `nullptrAccess`, `earlyRead`, `held`), through
+     `Step.exprUBSome` (*Lazy addresses*);
    * `Step.callUB`, `Step.retOutUB` and `Step.retOutShareUB`;
    * the volatile and atomic rules (`volUB`, `volRMWUB`, `atomicUB`,
      `atomicVolUB`, `initVolUB`), and `exprAggUB`;

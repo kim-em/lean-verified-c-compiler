@@ -408,10 +408,9 @@ def pArgc0 : Param := ⟨{ name := "argc", type := intTy, align := 0, loc := def
 
 /-- **Startup is undefined when a parameter of `main` does not fit the
 address space on its own** (`CStep.bootParamsUB`): `argc` of alignment
-0 has no placement, so it cannot be bound. A parameter that fits always
-meets the placement premise, beside any arguments
-(`SemTestsDeep.params_place_beyond`, issue #309); its initialisation is
-another premise. -/
+0 has no placement, so it cannot be bound. One four-byte allocation
+aligned to 4 has a placement beside arguments that fill the address
+space (`SemTestsDeep.params_place_beyond`, issue #309). -/
 theorem params_unfit_ub (E : EnvSpec) : CStep (LAV #[pArgc0, pArgv]) E (.start m₀ args2) none (.run .wrong []) := by
   have hd : MainDef (LAV #[pArgc0, pArgv]) m₀ 0 (avMain #[pArgc0, pArgv]) (avBody #[pArgc0, pArgv]) :=
     ⟨0, _, blockOf_main _, rfl, rfl, rfl, .inr ⟨_, _, _, _, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩, rfl, rfl⟩

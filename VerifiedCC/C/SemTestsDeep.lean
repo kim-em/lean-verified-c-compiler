@@ -260,9 +260,9 @@ theorem asm_s0_place_ub (L : Linked) (E : EnvSpec) (log : List Event) (info : CF
     Step L E log (.stmt (.asm info #[] #[]) k a stk mFullR) none .wrong :=
   .asmS0PlaceUB rfl full_not_placed
 
-/-- **An `asm` statement whose operands are evaluated, with no complete
-placement, is undefined** (`Step.asmPlaceUB`, restriction 1 (b), issue
-#309): a witness with one finished operand slot. -/
+/-- **An `asm` continuation with no complete placement is undefined**
+(`Step.asmPlaceUB`, restriction 1 (b), issue #309): a synthetic
+continuation with one finished slot, whatever `outs` and `ins` are. -/
 theorem asm_place_ub (L : Linked) (E : EnvSpec) (log : List Event) (info : CFrontend.Ast.AsmInfo)
     (outs ins : Array CFrontend.Ast.Expr) (k : Cont) (a : Act)
     (stk : List Frame) :
@@ -838,8 +838,7 @@ closure** (`Step.retOutShareUB` is existential, restriction 1 (b), issue
 #309): returning `&x` from `mCh` to the environment may reveal `x` at
 12, after which `y` cannot be shared, or at 8, after which it can. The
 return, from a function that is not `_Noreturn`, is not undefined, and
-returning at 8 is a step. With the rule asking only that some conversion
-fail (mutant `rf-retoutshare-demonic`), it would be undefined. -/
+returning at 8 is a step (mutant `rf-retoutshare-demonic`). -/
 theorem ret_choice_not_ub (E : EnvSpec) (log : List Event) :
     (∃ m₁ r, ToAbiRet SemTests.L2 (SemTests.L2.comps actP.unit) (SemTests.L2.enums actP.unit) mCh
         actP.fn.type.ret.ty.nonAtomic vCh m₁ r ∧ ¬ ∃ m₃, (m₁.freeAll Cont.stop.scopes).ExposeClosure [vCh] m₃) ∧

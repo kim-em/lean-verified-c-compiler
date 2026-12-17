@@ -15,7 +15,7 @@ count (`Mem.Placement`):
 * `two_holes_reveal`: a reveal of `x` does not take the hole `y` needs:
   it is at 4, and `y` can still be revealed (`ValidAddr`);
 * `cmp_high_false`, `cmp_high_made`, `cmp_high_then_reveal`:
-  `&x == (char *)((1UL << 47) + 1UL)` is false, and `(long)&x` is defined
+  `&x == (char *)((1UL << 47) + 1UL)` is false, and `x` can be revealed
   afterwards (`PlaceWith`);
 * `env_alloc_hole_invalid`: an environment allocation cannot take the
   hole an unrevealed local needs (`ValidAddr`);
@@ -89,9 +89,8 @@ def plTwo (b : BlockId) : Nat := if b = 0 then 9 else if b = 1 then 2 ^ 32 + 8 e
 theorem mTwo_consistent : Mem.Consistent mTwo plTwo := by unfold mTwo plTwo; mem_cases
 theorem mTwo_bounded : Mem.Bounded mTwo plTwo := by unfold mTwo plTwo; mem_cases
 
-/-- **Two holes** (issue #309): `x` can be revealed (`(long)&x`), and
-however it is, it is revealed at 4, and `y` can still be revealed
-afterwards (`(long)&y` stays defined). Without the conservative extension
+/-- **Two holes** (issue #309): `x` can be revealed, and however it is,
+it is revealed at 4, and `y` can still be revealed afterwards. Without the conservative extension
 (`ValidAddr` asking a consistent placement only) `x` could be revealed at
 `2 ^ 32`, leaving `y` only above the bound. -/
 theorem two_holes_reveal : (∃ m', mTwo.Reveal 2 m' 4) ∧
@@ -167,7 +166,7 @@ theorem cmp_high_made : mCmp.PtrEq (.blk 0 0) high false :=
       simp only [Mem.addrBound] at hb
       omega
 
-/-- **And `(long)&x` is then defined**: the comparison is made
+/-- **And `x` can then be revealed**: the comparison is made
 (`cmp_high_made`), its result `false` is recorded (`observe`), and `x`
 can still be revealed, at 1. -/
 theorem cmp_high_then_reveal : mCmp.PtrEq (.blk 0 0) high false ∧
