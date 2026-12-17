@@ -34,8 +34,10 @@ int main(void) {
   --t;
   --t;
   if (t->a != 1 || t != ts) bad = bad | 64;
-  t++;
-  if (t->b != 5) bad = bad | 128;
+  {
+    struct trio *old = t++;
+    if (old != ts || old->c != 3 || t->b != 5) bad = bad | 128;
+  }
   lend--;
   if (*lend != 40) bad = bad | 128;
   return bad;

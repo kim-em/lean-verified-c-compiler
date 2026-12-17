@@ -1632,8 +1632,10 @@ subexpressions recursively, and otherwise uses the baseline rule.
   temporary with a definition is not also defined at the entry.
 
 The first optional rules are those that need nothing but one expression
-tree: immediates in more operand positions, and `lea` for integer
-additions with a scaled operand. Folding a `ptrAdd` into the address of
+tree or one instruction: immediates in more operand positions, and `lea`
+for additions with a scaled operand (as implemented, PR 6c below: the
+`ptrAdd` instruction's scaled offset; an integer `+` has no scale in
+`Cfg`). Folding a `ptrAdd` into the address of
 a load or store is not among them: `ptrAdd` is an instruction
 (`IR/Instr.lean`), not an `Expr .ptr` constructor, so the load sees only
 the temporary that holds its result, and no single expression tree
@@ -1661,8 +1663,9 @@ settled details:
   (`Pat.matchTop_size`). A temporary is a leaf: no rule is tried at it,
   so its operand is always its own register with no code (a branch's
   edge arguments, temporaries, have no code whatever `opt` is).
-  `selectWith opt` is selection with the rules `opt`, and `select` is
-  `selectWith []`.
+  `selectWith opt` is selection with the rules `opt`, and `select` was
+  `selectWith []` until PR 6c, which made it `selectWith Rules.opt`
+  (below).
 * Besides `?e`, a hole `?r` tiles the subexpression and puts it in a
   register (`toReg`) at once, so that a constant child's move comes
   right after the child's code, as the tiles before the rules had it.
