@@ -279,6 +279,13 @@ import ctypes, os, signal, subprocess, sys, threading, time
 # unreusable until reaped here).
 if ctypes.CDLL(None, use_errno=True).prctl(36, 1, 0, 0, 0) != 0:
     sys.exit("run.py: cannot become a subreaper (prctl PR_SET_CHILD_SUBREAPER)")
+# The children are found by the tasks' `children` files (`children`),
+# which a kernel without CONFIG_PROC_CHILDREN lacks: then an empty list
+# would prove nothing, so the run is refused before CMD starts.
+try:
+    open(f"/proc/self/task/{os.getpid()}/children", "rb").close()
+except OSError as x:
+    sys.exit(f"run.py: cannot list this process's children (/proc/self/task/*/children: {x.strerror}; a kernel with CONFIG_PROC_CHILDREN is needed)")
 # An ignored SIGCHLD, inherited, would make the kernel reap the compiler
 # before waitid sees it: reset to the default.
 signal.signal(signal.SIGCHLD, signal.SIG_DFL)
@@ -303,8 +310,8 @@ def children():  # this process's children, live and zombie
     for t in os.listdir("/proc/self/task"):
         try:
             ks.update(int(x) for x in open(f"/proc/self/task/{t}/children", "rb").read().split())
-        except OSError:
-            pass
+        except FileNotFoundError:
+            pass  # a thread that has just exited
     for q in ks:
         try:
             # Bytes: a process name (comm, truncated at a byte) need not
@@ -601,8 +608,10 @@ while IFS= read -r f; do
     # file error relayed as [cpp.error] (the driver's cpp := .external),
     # "NAME: STRERROR" for a header (NAME may contain spaces or begin
     # with #) and "cc1: NAME: STRERROR" for the source itself. A source's
-    # own #error, whose message is "#error ...", stays a rejection (so
-    # does a header literally named "#error ...", which reads the same).
+    # own #error relayed so, whose message is "#error ...", stays a
+    # rejection (so does a header literally named "#error ...", which
+    # reads the same there; the built-in preprocessor's
+    # [cpp.include-not-found] is a failure whatever the name).
     # A source's '#pragma GCC error' whose text ends in a file error also
     # counts as a failure: lean-c-frontend relays GCC's 'error' and
     # 'fatal error' alike as [cpp.error], so the two cannot be told apart
@@ -611,7 +620,7 @@ while IFS= read -r f; do
     noinc=': error: (.*\[cpp\.include-not-found\]|.*: (No such file or directory|Permission denied|Is a directory|Not a directory|Input/output error|File name too long|Too many levels of symbolic links|Too many open files|No such device or address|Value too large for defined data type) \[cpp\.error\])$'
     # (Read whole, not with grep -q: under pipefail an early exit would
     # fail the first grep.)
-    noinchits=$(grep -E "$noinc" "$work/err" | grep -Ev ': error: #error ' || true)
+    noinchits=$(grep -E "$noinc" "$work/err" | grep -Ev ': error: #error .*\[cpp\.error\]$' || true)
     if [ -n "$noinchits" ]; then
       # A missing include is an error identified as such (the line's last
       # bracket), not a warning's text that mentions it; a failure even

@@ -655,6 +655,7 @@ stub upragma 'echo "lean-cc: x.c:3: a pragma whose text begins with a string lit
 stub cppkill 'echo "lean-cfront: error: gcc: Killed signal terminated program cc1 [cpp.error]" >&2; echo "lean-cc: x.c: rejected by lean-c-frontend" >&2; exit 1'
 stub cppsig 'echo "lean-cfront: error: gcc: program cc1 got fatal signal 11 [cpp.error]" >&2; echo "lean-cc: x.c: rejected by lean-c-frontend" >&2; exit 1'
 stub cppice 'echo "lean-cfront: error: cc1: internal compiler error: Segmentation fault [cpp.error]" >&2; echo "lean-cc: x.c: rejected by lean-c-frontend" >&2; exit 1'
+stub noinctag 'echo "x.c:1:10: error: #error config.h: file not found [cpp.include-not-found]" >&2; echo "lean-cc: x.c: rejected by lean-c-frontend" >&2; exit 1'
 # A source's own #error naming a missing file is the source's rejection.
 stub errormsg 'echo "x.c:1:2: error: #error config.h: No such file or directory [cpp.error]" >&2; echo "lean-cc: x.c: rejected by lean-c-frontend" >&2; exit 1'
 stub refusal 'echo "lean-cc: x.c:1:16: a '"'"'%'"'"' (or '"'"'%='"'"') that the program does not evaluate at run time is outside the verified subset: lean-cc conservatively refuses every one the frontend folds in a constant expression, rather than depend on how completely its fold checks for undefined behaviour (C17 6.5.5p6), and one in an operand that is never evaluated (as of sizeof), which is discarded" >&2; exit 1'
@@ -893,10 +894,23 @@ cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", 
   # A detached multithreaded descendant whose main thread has exited: its
   # leader shows Z while a worker runs, so it is killed, not waited for
   # (a hung worker would stall the run).
-  printf '#include <pthread.h>\n#include <stdio.h>\n#include <unistd.h>\nstatic void *w(void *a) { (void)a; sleep(60); return 0; }\nint main(int c, char **v) { pthread_t t; pthread_create(&t, 0, w, 0); FILE *f = fopen(v[c - 1], "w"); fprintf(f, "%%d\\n", (int)getpid()); fclose(f); pthread_exit(0); }\n' > "$cb/mt.c"
+  printf '#include <pthread.h>\n#include <stdio.h>\n#include <unistd.h>\nstatic void *w(void *a) { (void)a; sleep(60); return 0; }\nint main(int c, char **v) { pthread_t t; if (pthread_create(&t, 0, w, 0) != 0) return 1; FILE *f = fopen(v[c - 1], "w"); fprintf(f, "%%d\\n", (int)getpid()); fclose(f); pthread_exit(0); }\n' > "$cb/mt.c"
   rm -f "$cb/mt.pid"
   if gcc -pthread -o "$cb/mt" "$cb/mt.c"; then
-    stub mtzombie "case \$PWD in */tests) setsid -f '$cb/mt' '$cb/mt.pid'; for _ in \$(seq 100); do [ -s '$cb/mt.pid' ] && break; sleep 0.05; done ;; esac; cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", \"ns\": 5}]}' > \"\$r\""
+    # The stub exits only once the leader shows Z (its main thread gone,
+    # the worker running), so cleanup meets that state.
+    cat > "$cb/waitz.sh" <<'WZ'
+for _ in $(seq 200); do [ -s "$1" ] && break; sleep 0.05; done
+q=$(cat "$1")
+for _ in $(seq 200); do
+  st=$(cat "/proc/$q/stat" 2> /dev/null) || exit 1
+  st=${st##*) }
+  [ "${st%% *}" = Z ] && [ "$(ls "/proc/$q/task" | wc -l)" -ge 2 ] && exit 0
+  sleep 0.05
+done
+exit 1
+WZ
+    stub mtzombie "case \$PWD in */tests) setsid -f '$cb/mt' '$cb/mt.pid'; bash '$cb/waitz.sh' '$cb/mt.pid' || exit 3 ;; esac; cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", \"ns\": 5}]}' > \"\$r\""
     rc=0; start=$SECONDS
     cbrun mtzombie --seeds 0 --reps 1 --out "$cb/mt.tsv" 2> "$cb/mt.err" || rc=$?
     [ $rc -eq 0 ] && [ $((SECONDS - start)) -lt 30 ] && [ -s "$cb/mt.pid" ] \
@@ -1256,7 +1270,7 @@ for k in reject refusal overflow forcon warnincl errormsg upragma; do
     && pass "codegen-baseline: the driver's rejections ($k) are rows 'rejected', and the run succeeds" \
     || fail "codegen-baseline with a rejecting stub ($k, rc=$rc)"
 done
-for k in crash other noinclude noincext noincspace noinchash unreadable incdepthext cppkill cppsig cppice panicrej hostgcc uncaught filenf rejword rejword2 cppfail expdepth explimit incdepth ifdepth parsedepth initdepth typesize initsize reprej ice icelc checker corrupt $fstubs; do
+for k in crash other noinclude noincext noincspace noinchash noinctag unreadable incdepthext cppkill cppsig cppice panicrej hostgcc uncaught filenf rejword rejword2 cppfail expdepth explimit incdepth ifdepth parsedepth initdepth typesize initsize reprej ice icelc checker corrupt $fstubs; do
   rc=0; cbrun $k --seeds 0 --reps 2 --out "$cb/$k.tsv" 2> "$cb/$k.err" || rc=$?
   [ $rc -eq 1 ] && [ "$(cut -f2 "$cb/$k.tsv" | sed '1d;$d' | sort -u)" = failed ] \
     && has 'file(s) failed' < "$cb/$k.err" \
