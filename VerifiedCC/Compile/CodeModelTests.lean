@@ -87,26 +87,56 @@ int f(int x) { if (x) return localalias(x) + f(x - 1); return 0; }
 
 /-! ### In the link model
 
-`src` compiled under PIC (tag `u1`, `.text` at `0x401000`) linked with a
-non-PIC unit (tag `u2`, `.text` at `0x402000`) that defines `imp` and calls
-`g`, and a foreign startup component. -/
+`src` compiled under PIC (tag `u1`, `.text` at `0x401000`) is linked with
+a second unit (tag `u2`, `.text` at `0x402000`), and with a foreign
+startup component, in three ways:
+* the second unit is PIC and defines `imp`;
+* the second unit is non-PIC and defines `imp`;
+* `imp` comes from the foreign component (`0x403100`).
 
-/-- The second unit. -/
+The direct calls of the linked program are read with their placed
+targets (`L.addr` of the call's label). -/
+
+/-- The second unit: a static function and `imp`, which calls `g` and
+the static function (under PIC, `imp`'s alias is `.Lvu2_1_a`, at the
+same index as `g`'s `.Lvu1_1_a`). -/
 def src2 : String := "
 int g(int);
-int imp(int x) { return g(x); }
+static int s2(int x) { return x; }
+int imp(int x) { return g(x) + s2(x); }
 "
 
-/-- The foreign startup component. -/
-def startC : Component where
+/-- The foreign startup component, with `imp` at `0x403100` when `withImp`. -/
+def startC (withImp : Bool) : Component where
   relro := []
   foreign := true
-  pieces := [opaquePiece .text 0x403000 16 [(envRetL, 0)]]
-  defs := [{ name := envRetL }]
+  pieces := [opaquePiece .text 0x403000 16 [(envRetL, 0)]] ++
+    (if withImp then [opaquePiece .text 0x403100 16 [("imp", 0)]] else [])
+  defs := [{ name := envRetL }] ++ (if withImp then [{ name := "imp", arity := some 1 }] else [])
 
-/-- The link's errors, the two units' public definitions, the second
-unit's assembly, and the addresses of `g`, its alias, `imp` and `f`. -/
-def mixedLink : IO (List LinkError × List String × List String × List String × List (Option Nat)) := do
+/-- The label of a direct call `call l`. -/
+def callTarget? : Kraken.Directive _root_.Instr ConstExpr → Option String
+  | .instr (.regular _ _ (.call (.rel (.sub (.label l) .after_current_instruction)) _) _) => some l
+  | _ => none
+
+/-- The direct calls of a linked program: each call's address, its label,
+and its label's address. -/
+def calls (L : Linked) : List (Nat × String × Option Nat) :=
+  let rec go (a : Nat) : List (Kraken.Sized (Kraken.Directive _root_.Instr ConstExpr)) → List (Nat × String × Option Nat)
+    | [] => []
+    | d :: ds =>
+      let rest := go (a + d.size) ds
+      match callTarget? d.directive with
+      | some l => (a, l, Open.addrNat L l) :: rest
+      | none => rest
+  go L.exe.startAddr.toBitVec.toNat L.exe.program
+
+/-- A link of `src` (PIC, `u1`) with, if `second` is given, `src2` compiled
+under it (`u2`), and the foreign component: its errors, the public
+definitions of both units, and the linked program's calls with the
+addresses of `g`, `g`'s alias, `imp` and `f`. -/
+def linkWith (second : Option VerifiedAsm.CodeModel) :
+    IO (List LinkError × List String × List (Nat × String × Option Nat) × List (Option Nat)) := do
   let parse (s : String) := match VerifiedCC.IR.Lc.LowerTests.parse s with
     | .ok p => pure p
     | .error e => throw (IO.userError s!"parse: {e}")
@@ -114,34 +144,80 @@ def mixedLink : IO (List LinkError × List String × List String × List String 
     | .ok o => pure o
     | .error e => throw (IO.userError s!"compileUnit fails: {reprStr e}")
   let o1 ← comp (opts .pic "u1") (← parse src)
-  let o2 ← comp (opts .nonPic "u2") (← parse src2)
-  let r := link [o1.component (o1.sections.map fun _ => 0x401000),
-    o2.component (o2.sections.map fun _ => 0x402000), startC] envRetL
-  let addrs := match r with
-    | .ok L => ["g", ".Lvu1_1_a", "imp", "f"].map (Open.addrNat L)
-    | .error _ => []
-  return (errors r, o1.defs.map (·.name), o2.defs.map (·.name), o2.asm.print.splitOn "\n", addrs)
+  let ours ← match second with
+    | some cm => do
+      let o2 ← comp (opts cm "u2") (← parse src2)
+      pure [(o1, 0x401000), (o2, 0x402000)]
+    | none => pure [(o1, 0x401000)]
+  let r := link (ours.map (fun (o, b) => o.component (o.sections.map fun _ => b)) ++ [startC second.isNone]) envRetL
+  match r with
+  | .ok L =>
+    return ([], ours.flatMap (fun (o, _) => o.defs.map (·.name)), calls L,
+      ["g", ".Lvu1_1_a", "imp", "f"].map (Open.addrNat L))
+  | .error es => return (es, [], [], [])
 
 open Lean Elab Tactic in
 def expectEq {α : Type} [BEq α] [Repr α] (a b : α) : TacticM Unit :=
   unless a == b do throwError m!"got {repr a}, want {repr b}"
 
-/-- The link succeeds; the alias is at `g`'s address and is no public
-definition; the second unit's call of `g` names `g`; `imp` resolves to
-the second unit's definition and `f` to the first's. -/
-theorem mixed_link : True := by
+/-- The calls with label `l`, by their targets. -/
+def targetsOf (cs : List (Nat × String × Option Nat)) (l : String) : List (Option Nat) :=
+  (cs.filter (·.2.1 == l)).map (·.2.2)
+
+open Lean Elab Tactic in
+/-- The checks common to the three links: no link error, no `.Lv` label
+public, every call's label resolved, and `f`'s call of its unit's `g`
+placed at `g` through `g`'s alias, with no call in `u1` naming `g`. -/
+def common (es : List LinkError) (ds : List String) (cs : List (Nat × String × Option Nat))
+    (ag aa : Option Nat) : TacticM Unit := do
+  expectEq es []
+  expectEq (ds.any (·.startsWith ".Lv")) false
+  expectEq (cs.all (·.2.2.isSome)) true
+  expectEq (aa == ag && ag.isSome) true
+  expectEq (targetsOf cs ".Lvu1_1_a") [ag]
+  expectEq ((cs.filter (·.1 < 0x402000)).any (·.2.1 == "g")) false
+
+/-- Both units PIC: each unit's own calls take its aliases, the cross-unit
+calls name the public symbols, and those land at the other unit's
+definitions. -/
+theorem pic_pic_link : True := by
   run_tac do
-    let (es, d1, d2, asm2, addrs) ← mixedLink
+    let (es, ds, cs, as) ← linkWith (some .pic)
+    match as with
+    | [ag, aa, ai, _] =>
+      common es ds cs ag aa
+      expectEq (targetsOf cs "imp") [ai]
+      expectEq (ai.any (fun a => 0x402000 ≤ a && a < 0x403000)) true
+      expectEq (targetsOf cs "g") [ag]
+      expectEq (targetsOf cs "u2.s2").length 1
+      expectEq (cs.any (·.2.1.startsWith ".Lvu2")) false
+    | _ => throwError m!"addresses: {repr as}"
+  trivial
+
+/-- The second unit non-PIC: the same, with no alias in it. -/
+theorem pic_nonPic_link : True := by
+  run_tac do
+    let (es, ds, cs, as) ← linkWith (some .nonPic)
+    match as with
+    | [ag, aa, ai, _] =>
+      common es ds cs ag aa
+      expectEq (targetsOf cs "imp") [ai]
+      expectEq (targetsOf cs "g") [ag]
+    | _ => throwError m!"addresses: {repr as}"
+  trivial
+
+/-- `imp` foreign: the PIC unit's call of it names `imp` and is placed at
+the foreign entry, `0x403100` (`importCall_lowering`'s `Image.addr`). -/
+theorem pic_foreign_link : True := by
+  run_tac do
+    let (es, ds, cs, as) ← linkWith none
     expectEq es []
-    expectEq (d1.any (·.startsWith ".Lv")) false
-    expectEq (d1.contains "g" && d1.contains "f" && d2.contains "imp") true
-    expectEq (asm2.contains "\tcall g") true
-    match addrs with
-    | [some ag, some aa, some ai, some af] =>
-      expectEq (aa == ag) true
-      expectEq (0x402000 ≤ ai && ai < 0x403000) true
-      expectEq (0x401000 ≤ af && af < 0x402000) true
-    | _ => throwError m!"addresses: {repr addrs}"
+    match as with
+    | [ag, aa, ai, _] =>
+      common es ds cs ag aa
+      expectEq ai (some 0x403100)
+      expectEq (targetsOf cs "imp") [some 0x403100]
+    | _ => throwError m!"addresses: {repr as}"
   trivial
 
 end VerifiedCC.Compile.CodeModelTests

@@ -365,7 +365,7 @@ asks of the backend:
 |---|---|
 | `optLevel` | run no optional pass at `O0` |
 | `debugLevel`, `dwarfVersion` | emit line information and CFI from level 1 (milestone 11 for variable locations) |
-| `pie` | nothing: the level (`some 0`, `1` or `2`, from `-fno-pie` (or `-fno-PIE`, `-fno-pic`, `-fno-PIC`), `-fpie`, `-fPIE`; `none` for the host's default, `Options.pieLevel`) selects only the predefined `__pie__`/`__PIE__`/`__pic__`/`__PIC__` macros and the code model (`Compile.Opts.codeModel`, `CUnit.codeModelOf`: `nonPic` at level 0, `pie` otherwise), whose code is the same for one elaborated unit, as the backend's code is position-independent at every level (milestone 6) |
+| `pie` | compile under the level's code model: the level (`some 0`, `1` or `2`, from `-fno-pie` (or `-fno-PIE`, `-fno-pic`, `-fno-PIC`), `-fpie`, `-fPIE`; `none` for the host's default, `Options.pieLevel`) selects the predefined `__pie__`/`__PIE__`/`__pic__`/`__PIC__` macros and `Compile.Opts.codeModel` (`CUnit.codeModelOf`: `nonPic` at level 0, `pie` otherwise). For one elaborated unit the two models give the same code, since neither has aliases (milestone 6) |
 | `visibility` | give definitions that default visibility (matters for shared objects, milestone 6) |
 | `functionSections`, `dataSections` | place each function / object in its own section |
 | `omitFramePointer`, `unwindTables`, `asyncUnwindTables`, `exceptions` | keep or omit the frame pointer; emit (asynchronous) unwind tables |
@@ -1142,7 +1142,7 @@ replays nothing: it gets the note, and `-fvcc-require-image-check`
 refused it before it ran. Each other record is replayed
 (`CUnit.compileRecorded`): the frontend runs with the recorded options,
 and the unit is compiled with the recorded tag rather than a fresh
-`uniqueTag`. A unit compiled in the
+`uniqueTag`, and with the code model of the recorded PIE level. A unit compiled in the
 invocation is taken from memory and not replayed. Then the same
 `postLink` runs as for C compiled in the invocation: `CLinkCheck`
 across all the C units, `ifaceProblems`, the image check, and for

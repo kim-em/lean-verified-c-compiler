@@ -958,12 +958,12 @@ theorem ev_call_direct {E : ECtx} (hP : Placed E) (hC : CallPlaced E) (hX : ExtI
       rw [hB, hC.stackLo, frameOf_size] at hfits; omega
 
 /-- **An import call's lowering.** A placed direct call of an external
-function that no unit defines is `call f.name`, `f.name` has the contract
-`I.ext f.name` and the address `Image.addr f.name`, and when the push
-succeeds the call's step pushes the return address and lands there. The
-step that follows, `Open`'s `extCall`, is `ev_extAt`'s, under its own
-premises. That `Image.addr f.name` is the import's PLT entry is the image
-model's fact (`Elf.File.pltSymbols`), not this theorem's. -/
+function that no unit defines is `call f.name`, `f.name` has the ABI
+signature `I.ext f.name` and the address `Image.addr f.name`, and when the
+push succeeds the call's step pushes the return address and lands there.
+The step that follows, `Open`'s `extCall`, is `ev_extAt`'s, under its own
+premises. For a dynamic import, that `Image.addr f.name` is its PLT entry
+is the image model's fact (`Elf.File.pltSymbols`), not this theorem's. -/
 theorem importCall_lowering {E : ECtx} (hP : Placed E) (hX : ExtIntercepted E) {t : MachineState}
     {ctl : List Open.Ctl} {h : Open.Heap} {u : Nat} {f : SymRef} {args : List Mx.Arg}
     {ret : Option (Bits × Option Mx.VReg)} {jc : Nat} {old : List (BitVec 8)}

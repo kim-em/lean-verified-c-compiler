@@ -137,6 +137,9 @@ def intakeInputsJson (sys : Std.HashSet String) : Json :=
 
 /-- **The record** of a unit compiled from C source, as JSON. -/
 def toJson (s : Source) : Except String Json := do
+  -- The record names the code model by the PIE level (`identity`).
+  unless s.opts.codeModel == CUnit.codeModelOf s.pieLevel do
+    throw "the unit's code model is not the one of its PIE level"
   let elaborated ← (Ast.JsonCodec.encodeChecked s.intake.elaborated).mapError
     (s!"the elaborated program cannot be encoded: {·}")
   let n := s.note

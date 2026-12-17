@@ -59,8 +59,8 @@ structure Codegen where
   debugLevel : Nat := 0
   /-- `-gdwarf-N`. -/
   dwarfVersion : Option Nat := none
-  /-- The PIE level of `-fpie` (1), `-fPIE` (2) or `-fno-pie`/`-fno-pic`
-  (0), the last given; none (the host gcc's default,
+  /-- The PIE level of `-fpie` (1), `-fPIE` (2) or `-fno-pie`,
+  `-fno-PIE`, `-fno-pic`, `-fno-PIC` (0), the last given; none (the host gcc's default,
   `Options.hostPieLevel`) if none is. It selects the predefined PIE macros
   (`Options.pieLevel`, `Frontend.pieMacros`) and the code model
   (`CUnit.codeModelOf`), whose code is the same at every level. -/

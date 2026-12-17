@@ -221,7 +221,9 @@ naming the first check that failed (`AstRecord.checkWith`):
    (`frontendSliceFull`, docs/DRIVER.md);
 6. compiling the unit with `config.unitTag.tag`, `config.profile` and
    the code model of `config.codegen.pie` (`CUnit.compileProgram`, the
-   driver's compile function, with `CUnit.codeModelOf`) prints
+   driver's compile function, with `CUnit.codeModelOf`; a
+   `config.codegen.pie` that is not a natural number is refused here)
+   prints
    assembly whose digest is `object.asmSha256`;
 7. the object's bytes (the same bytes as check 3) carry exactly one
    lean-cc unit record. Its tag is the record's, its assembly hash
@@ -266,7 +268,8 @@ What this does and does not establish:
   `optLevel` and `visibility`, their spellings (check 7). A consumer that wants the guarantee about its
   own AST must compare the theorems' inputs it uses with the record's
   `identity`: the post-intake unit (`unit.document`) and the options
-  (`config.unitTag.tag`, `config.profile`). Check 8 alone shows only
+  (`config.unitTag.tag`, `config.profile`, and the code model of
+  `config.codegen.pie`). Check 8 alone shows only
   that its elaborated AST equals the record's `ast.document`. The check
   recomputes the relations it can (the pruning, the compilation, the
   object); it does not authenticate that lean-cc elaborated that AST,

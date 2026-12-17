@@ -77,8 +77,7 @@ def codeModelOf (pie : Nat) : VerifiedAsm.CodeModel :=
   if pie == 0 then .nonPic else .pie
 
 /-- Compile an elaborated unit with tag `tag`, under the profile `prof`
-its flags select (`Codegen.profile`) and the code model `cm`, or the
-diagnostic. -/
+and the code model `cm` it is given, or the diagnostic. -/
 def compileProgram (path tag : String) (prof : VerifiedCC.C.Profile) (cm : VerifiedAsm.CodeModel)
     (p : CFrontend.Ast.Program) : Except String Backend.X64.Obj :=
   match Compile.compileUnit { unitTag := tag, profile := prof, codeModel := cm } p with

@@ -560,8 +560,10 @@ Then:
   `-U` of the PIE macros too, and must define the four macros exactly as
   a reference run of gcc's preprocessor prints the frontend's (the level
   with those applied over it; docs/DRIVER.md, *Known restriction*;
-  #187's sixteenth to twentieth reviews). The flags change nothing else: for the same
-  preprocessed translation unit the code is the same (section 1), though
+  #187's sixteenth to twentieth reviews). The flags change nothing else
+  but `Opts.codeModel` (`nonPic` at level 0, `pie` otherwise; PIC PR 3):
+  for the same preprocessed translation unit the code is the same
+  (section 1), though
   a source that branches on these macros compiles the branch its level
   selects. `-fpic`/`-fPIC` and `-shared` stay refused until the PIC
   slice;
@@ -1567,10 +1569,10 @@ Each PR is reported before it starts.
    `-Bsymbolic-functions` binds it to the definition that won.
    Status: implemented. `Opts.codeModel` is the asm library's
    `CodeModel`, with no default; the driver sets `nonPic` or `pie`
-   (`CUnit.codeModelOf`) until PR 6 selects `pic`. Under `pic`,
-   `Emit.aliasCode` puts the alias `.Lv<encTag tag>_<fi>_a` (`fi` the
+   (`Driver.CUnit.codeModelOf`) until PR 6 selects `pic`. Under `pic`,
+   `aliasCode` (`Backend/X64/Emit.lean`) puts the alias `.Lv<encTag tag>_<fi>_a` (`fi` the
    function's index in the unit, from 0) just before an external
-   function's label, and `Seq.callLabel` sends the unit's direct calls of
+   function's label, and `callLabel` (`Backend/X64/Seq.lean`) sends the unit's direct calls of
    its own external functions to it. The compiler emits no weak
    definition. The call lowering theorem is `importCall_lowering`
    (`Proof/Emit/SimCall.lean`); tests: `Compile/CodeModelTests.lean`.

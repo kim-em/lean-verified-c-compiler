@@ -11,8 +11,10 @@ import VerifiedCC.Proof.Emit.SimCallIn
 From the functions' labels (`FuncLabels`, proved of the link's
 placement by `funcLabels`):
 
-* **direct calls** (`callDirect_of`): the callee `Mx.findDirect` finds
-  has the call's label (`symLabel`), which resolves to its entry;
+* **direct calls** (`callDirect_of`): the call's label (`callLabel`:
+  the alias of a function of its own unit that has one, otherwise the
+  callee's `symLabel`) resolves to the entry of the callee
+  `Mx.findDirect` finds;
 * **indirect calls** (`callIndirect_of`): the function symbol at the
   called address (`Mx.symAt`) of a function the units define is at its
   label's address under `Emit.layout`, which is its entry's.

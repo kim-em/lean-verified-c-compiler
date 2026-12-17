@@ -259,7 +259,7 @@ open("huge.rec","w").write(s.replace("\"version\":1,", "\"version\":1e1000000000
   expect_refused "a version spelled with a huge exponent (not expanded)" "another version" --check-ast-record=huge.rec fnv1a.o
 else fail "mismatch: the huge-exponent fixture"; fi
 refused_by "a fractional PIE level in source" "another source, directory, dialect, PIE level" fnv1a.rec fnv1a.o 'r["source"]["pie"] = r["source"]["pie"] + 0.5'
-refused_by "a fractional PIE level in codegen" "another source, directory, dialect, PIE level" fnv1a.rec fnv1a.o 'r["config"]["codegen"]["pie"] = r["config"]["codegen"]["pie"] + 0.5'
+refused_by "a fractional PIE level in codegen" "the record's PIE level is not a natural number" fnv1a.rec fnv1a.o 'r["config"]["codegen"]["pie"] = r["config"]["codegen"]["pie"] + 0.5'
 # The unit ill typed (the canonical text edited in place, its digest and
 # the AST's made to match): check 4's checker refuses it.
 refused_by "a unit that is not well typed" "the record's unit is not well typed" fnv1a.rec fnv1a.o '

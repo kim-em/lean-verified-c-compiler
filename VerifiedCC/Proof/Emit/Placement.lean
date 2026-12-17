@@ -10,8 +10,8 @@ import VerifiedCC.Proof.Emit.OpenRun
 Two parts.
 
 * **Inside a function** (proved): the code `emitFunc` gives a function
-  is its entry labels (`entryLabels`: in a PIC compile its alias, then
-  its symbol's label), prologue, the jump to the entry block, then each block
+  is its entry labels (`entryLabels`: its symbol's label, preceded by
+  its alias in a PIC compile when it has external linkage), prologue, the jump to the entry block, then each block
   (its label, its instructions' code, its terminator's code) in the
   order of `f.blocks`, then the trampolines and the end label
   (`emitFunc_eq`, `blocks_fold`). The block found by `Mx.Func.block l`
