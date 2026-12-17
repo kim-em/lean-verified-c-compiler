@@ -555,6 +555,11 @@ Their semantics is `Red.overflow` (*Builtins* in `docs/C-SEMANTICS.md`).
   type, `[expr.builtin-args]`), and a store through a converted
   pointer to a `const` object has no behaviour in the semantics
   (`Mem.Store`'s `isWritable`).
+* The decision-72 refusals (`Slice.checkD72`; docs/C-SEMANTICS.md, *The
+  decision-72 refusals*): a full expression with the builtin and a `++`,
+  `--` or compound assignment not at its root that the builtin may reach
+  is refused (`slice.builtin-rmw`: `i++ + __builtin_add_overflow(5, 0,
+  &i)`), and the builtin counts as a call for `slice.call-order`.
 * The lowering (`Compile/Overflow.lean`) reads each operand, of 64 bits
   at most, as a 128-bit two's-complement pair `(hi, lo)` of
   `unsigned long` words, adds or subtracts the pairs with a carry or
@@ -618,7 +623,8 @@ Its semantics is `Red.memcpy` and, for 0 bytes,
 * The decision-72 refusals (`Slice.checkD72`; docs/C-SEMANTICS.md, *The
   decision-72 refusals*): when either pointer's target holds a pointer
   at some depth (an incomplete structure or union counts as one), both
-  must point to the same type and `n` be a multiple of its size, or the
+  must point to the same type up to qualifiers (the same slice type) and
+  `n` be a multiple of its size, or the
   copy is refused (`slice.ptr-bytes`: `__builtin_memcpy(&q, &n, 8)` with
   `int *q` and `long n`); a full expression with the copy and a `++`,
   `--` or compound assignment not at its root that the copy may reach is
@@ -626,7 +632,8 @@ Its semantics is `Red.memcpy` and, for 0 bytes,
   `slice.call-order`, which refuses a call with a write not at the root
   and another access unsequenced with it that may be to the same object,
   and any call with a write not at the root in a full expression past
-  its cap of 64 distinct accesses or 64 such writes.
+  its cap of 64 distinct accesses or 64 such writes in an operand
+  (counted before the operands' sets are merged, so conservatively).
 * The value (a `void *`): `Slice.checkExpr` admits the builtin only where
   its value is discarded (its `discarded` flag): as an expression
   statement, the third clause of a `for`, the operand of a cast to `void`

@@ -3,8 +3,9 @@
    structure, which the semantics, borrowing one unit's type identities
    for the external definition, makes undefined where another unit's
    definition may be compatible with both (docs/C-SEMANTICS.md, Known
-   imprecisions, the home of an external definition).
-   expect: slice.conv */
+   imprecisions, the home of an external definition). The intake's
+   direct-call check refuses the call.
+   expect: slice.expr */
 struct S { int a; };
 void f(struct S *);
-void g(void *p) { struct S { int a; }; ((void (*)(struct S *))f)(p); }
+void g(void) { struct S { int a; } t = {0}; ((void (*)(struct S *))f)(&t); }

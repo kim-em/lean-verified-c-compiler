@@ -584,10 +584,13 @@ hand-made expressions over the table `cs` (entry 11 the union
 -- element (Codex round 11 of PR #279).
 #guard ids? "union u { unsigned i; unsigned char c; } g; int f(void) { return *(&g.c + (1 - 1)); }" ==
   some ["slice.union-addr"]
+-- Nor is it through `&*`, which cancels (C17 6.5.3.2p3; Codex round 12).
+#guard ids? "union u { unsigned i; unsigned char c; } g; int f(void) { return *(&*(&g.c) + (1 - 1)); }" ==
+  some ["slice.union-addr"]
 -- Two members with the same bytes, one written, unsequenced.
 #guard ids? "union U { int i; unsigned u; } g; int f(void) { return (g.i = 1) + g.u; }" ==
   some ["slice.union-unseq"]
-#guard ids? "union U { int i; unsigned u; } g; int f(void) { return g.i = g.u++; }" ==
+#guard ids? "union U { int i; unsigned u; } g; int f(void) { return g.i = (g.u++ != 0); }" ==
   some ["slice.union-unseq"]
 #guard ids? "union U { int i; unsigned u; } g; int h(int, unsigned);
   int f(void) { return h(g.i = 1, g.u); }" == some ["slice.union-unseq", "slice.call-order"]
@@ -606,12 +609,18 @@ hand-made expressions over the table `cs` (entry 11 the union
   int f(void) { g.i = (g.u != 0); g.i += (g.u != 0); g.u++; return g.i; }" == some []
 -- A member access to a union of two members holding a pointer (a pointer
 -- stored, then the integer member read); `__builtin_memcpy` onto a
--- pointer from a `long`, and a partial copy of a structure holding one.
+-- pointer from a `long` (the refusal path only: the equality is not the
+-- relational use of restriction 3), and a partial copy of a structure
+-- holding one.
 #guard ids? "int a[1]; union P { int *p; unsigned long n; };
   int f(void) { union P x = {0}; x.p = a + 1; unsigned long v = x.n; return v != 0; }" ==
   some ["slice.ptr-bytes", "slice.ptr-bytes"]
 #guard ids? "int a; long n = 5;
   int f(void) { int *q; __builtin_memcpy(&q, &n, 8); return q == &a; }" == some ["slice.ptr-bytes"]
+-- Pointers to qualified and unqualified versions of a type have one
+-- representation (C17 6.2.5p28): the types are compared up to qualifiers.
+#guard ids? "int a[1];
+  int f(void) { int *q = a; const int *p; __builtin_memcpy(&p, &q, sizeof q); return *p; }" == some []
 #guard ids? "struct s { int x; int *p; };
   int f(struct s *a, struct s *b) { __builtin_memcpy(a, b, 12); return 0; }" == some ["slice.ptr-bytes"]
 -- Through nested members and arrays of pointers (Codex round 11).
@@ -635,6 +644,10 @@ hand-made expressions over the table `cs` (entry 11 the union
 -- One it cannot reach (an automatic object whose address is never
 -- taken), or at the root, stays in.
 #guard ids? "int f(int *a) { int k = 0, r = 0; __builtin_memcpy(&a[k++], &a[3], sizeof a[0]); return (k += __builtin_add_overflow(1, 2, &r)) + 1; }" ==
+  some []
+-- At the root, with the builtin reaching the object (Codex round 12).
+#guard ids? "int f(void) { int k = 1; k += __builtin_add_overflow(1, 2, &k); return k; }" == some []
+#guard ids? "int f(void) { int k = 1, j = 2; k += ((void)__builtin_memcpy(&k, &j, sizeof k), 0); return k; }" ==
   some []
 
 -- A call, and a write with another access that may be to the same
@@ -690,20 +703,26 @@ def asg (a b : Expr) : Expr := .mk (.assign a b) a.ty .rvalue pos0
 def rejIds (r : Slice.Result) : List String := r.rejections.toList.map (·.id)
 
 /-- `&g.c` is refused (`Slice.unionAddr`), `*&g.c` and `&g` are not, and
-`*(&g.c + 0)` is (`Slice.d72PtrArith`). -/
+`*(&g.c + 0)` and `*(&*(&g.c) + 0)` are (`Slice.d72PtrArith`). -/
 theorem d72_union_addr :
     rejIds (Slice.d72Expr cs addrGC) = ["slice.union-addr"] ∧
       rejIds (Slice.d72Expr cs (.mk (.deref addrGC false) charTy .lvalue pos0)) = [] ∧
       rejIds (Slice.d72Expr cs (.mk (.addrOf gU) (.mk (.pointer (compTy 11)) {} none) .rvalue pos0)) = [] ∧
       rejIds (Slice.d72Expr cs (.mk (.deref (.mk (.ptrAdd addrGC zero 1 false) cpTy .rvalue pos0) false) charTy .lvalue pos0)) =
-        ["slice.union-addr"] := by
+        ["slice.union-addr"] ∧
+      rejIds (Slice.d72Expr cs (.mk (.deref (.mk (.ptrAdd
+        (.mk (.addrOf (.mk (.deref addrGC false) charTy .lvalue pos0)) cpTy .rvalue pos0) zero 1 false)
+        cpTy .rvalue pos0) false) charTy .lvalue pos0)) = ["slice.union-addr"] := by
   decide +kernel
 
 def qL : Expr := .mk (.var (.local "q")) cpTy .lvalue pos0
 def starQ : Expr := .mk (.deref (rv qL) false) charTy .lvalue pos0
 
 /-- `(g.m = 1) + g.c` and `(g.m = 1) + *q` are refused
-(`Slice.fullChecks`), `g.m = g.c` and `g.m = *q` are not. -/
+(`Slice.fullChecks`), `g.m = g.c` and `g.m = *q` are not: these check
+the root's exemption as a shape only (a store from an overlapping object
+is a separate matter, C17 6.5.16.1p3; the source guards use computed
+right operands such as `g.i = (g.u != 0)`). -/
 theorem d72_union_unseq :
     rejIds (Slice.fullChecks cs [] (addI (asg gM one) (rv gC))) = ["slice.union-unseq"] ∧
       rejIds (Slice.fullChecks cs [] (asg gM (rv gC))) = [] ∧
@@ -713,8 +732,20 @@ theorem d72_union_unseq :
 
 def iL : Expr := .mk (.var (.local "i")) intTy .lvalue pos0
 def iPP : Expr := .mk (.incDec false true iL (.signed 32) intTy false) intTy .rvalue pos0
-def ovf : Expr := .mk (.builtin (.overflow .add) #[] "" false) (.mk (.int .bool) {} none) .rvalue pos0
-def mcpy : Expr := .mk (.builtin .memcpy #[] "" false) intTy .rvalue pos0
+def rL : Expr := .mk (.var (.local "r")) intTy .lvalue pos0
+def ipTy0 : QualType := .mk (.pointer intTy) {} none
+def addrR : Expr := .mk (.addrOf rL) ipTy0 .rvalue pos0
+/-- `__builtin_add_overflow(1, 1, &r)`. -/
+def ovf : Expr := .mk (.builtin (.overflow .add) #[one, one, addrR] "__builtin_add_overflow" false)
+  (.mk (.int .bool) {} none) .rvalue pos0
+def voidPtr0 : QualType := .mk (.pointer (.mk .void {} none)) {} none
+def toVoid0 (e : Expr) : Expr := .mk (.conv .pointerToPointer e false false) voidPtr0 .rvalue pos0
+/-- `(void)__builtin_memcpy(&r, &r, 4)`, as an `int` operand `((void)..., 0)`
+would be; its value is discarded. -/
+def mcpy : Expr :=
+  .mk (.comma (.mk (.builtin .memcpy #[toVoid0 addrR, toVoid0 addrR,
+      .mk (.intConst 4) (.mk (.int .ulong) {} none) .rvalue pos0] "__builtin_memcpy" false) voidPtr0 .rvalue pos0)
+    zero) intTy .rvalue pos0
 
 /-- `i++ + __builtin_add_overflow(...)` is refused when `i`'s address is
 taken (`Slice.fullChecks`), not otherwise. -/
@@ -796,10 +827,13 @@ def skG : Expr := .mk (.var (.global "skip")) intTy .lvalue pos0
 /-- `a += b`. -/
 def cAdd (a b : Expr) : Expr :=
   .mk (.compoundAssign .add (.signed 32) a b intTy .lvalue .lvalue false) intTy .rvalue pos0
-/-- `h(a)`. -/
+/-- `h(a)`, with `int h(int)`. -/
 def callOf (a : Expr) : Expr :=
   .mk (.call (.mk (.conv .functionDecay (.mk (.var (.global "h")) intTy .lvalue pos0) false false) intTy .rvalue
-      pos0) #[a] (.mk intTy [] false true)) intTy .rvalue pos0
+      pos0) #[a] (.mk intTy [intTy] false true)) intTy .rvalue pos0
+/-- `a + q` for an integer `a` and a pointer `q` (pointer arithmetic,
+C17 6.5.6p2). -/
+def addP (a q : Expr) : Expr := .mk (.ptrAdd q a 4 false) ptrQ .rvalue pos0
 
 /-- 70 distinct globals. -/
 def manyVars : List String := ["v0", "v1", "v2", "v3", "v4", "v5", "v6", "v7", "v8", "v9", "v10", "v11", "v12", "v13", "v14", "v15", "v16", "v17", "v18", "v19", "v20", "v21", "v22", "v23", "v24", "v25", "v26", "v27", "v28", "v29", "v30", "v31", "v32", "v33", "v34", "v35", "v36", "v37", "v38", "v39", "v40", "v41", "v42", "v43", "v44", "v45", "v46", "v47", "v48", "v49", "v50", "v51", "v52", "v53", "v54", "v55", "v56", "v57", "v58", "v59", "v60", "v61", "v62", "v63", "v64", "v65", "v66", "v67", "v68", "v69"]
@@ -832,7 +866,7 @@ it is not: 64 accesses (63 reads and a write) or 64 writes are counted,
 theorem d72_call_order :
     rejIds (Slice.fullChecks cs [] (addI (asg starPick one) (asg xG one))) = ["slice.call-order"] ∧
       rejIds (Slice.fullChecks cs [] (asg starPick one)) = [] ∧
-      rejIds (Slice.fullChecks cs [] (addI (rv starPick) (asg pG pickE))) = [] ∧
+      rejIds (Slice.fullChecks cs [] (addP (rv starPick) (asg pG pickE))) = [] ∧
       rejIds (Slice.fullChecks cs [] (addI (rv starPick) (asg nL one))) = [] ∧
       rejIds (Slice.fullChecks cs ["n"] (addI (rv starPick) (asg nL one))) = ["slice.call-order"] ∧
       rejIds (Slice.fullChecks cs [] (addI (asg xG one) (.mk (.comma pickE (rv xG)) intTy .rvalue pos0))) =
@@ -852,8 +886,8 @@ theorem d72_call_order :
       rejIds (Slice.fullChecks cs [] (addI manyE (rv starPick))) = [] ∧
       rejIds (Slice.fullChecks cs [] (addI manyW pickE)) = ["slice.call-order"] ∧
       rejIds (Slice.fullChecks cs [] (addI manyW one)) = [] ∧
-      rejIds (Slice.fullChecks cs [] (addI (manyEn 63) (asg pG pickE))) = [] ∧
-      rejIds (Slice.fullChecks cs [] (addI (manyEn 64) (asg pG pickE))) = ["slice.call-order"] ∧
+      rejIds (Slice.fullChecks cs [] (addP (manyEn 63) (asg pG pickE))) = [] ∧
+      rejIds (Slice.fullChecks cs [] (addP (manyEn 64) (asg pG pickE))) = ["slice.call-order"] ∧
       rejIds (Slice.fullChecks cs [] (addI (manyWn 64) pickE)) = [] ∧
       rejIds (Slice.fullChecks cs [] (addI (manyWn 65) pickE)) = ["slice.call-order"] := by
   decide +kernel

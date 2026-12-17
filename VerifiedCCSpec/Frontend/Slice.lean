@@ -128,11 +128,12 @@ docs/design/SLICES.md).
   `vlaAlloc`, `vlaFree`, `vlaExit`, `vmDecl`, `vmStatic`).
 
 * **Decision 72.** Programs on which the semantics is less defined
-  than C17 are kept out (`checkD72`; docs/C-SEMANTICS.md, *The
-  decision-72 refusals*):
+  than C17 are kept out, apart from the open cases docs/C-SEMANTICS.md
+  lists (`checkD72`; docs/C-SEMANTICS.md, *The decision-72 refusals*,
+  *Not yet kept out*):
   - `slice.union-addr`: the address of a union's member or a subobject
     of one, unless only dereferenced (under pointer arithmetic, only an
-    array's elements);
+    array's elements, also through `&*`);
   - `slice.union-unseq`: a full expression writing through a union
     member, not at its root, with another union member access; or with
     a union member access, a dereference, and a write not at its root
@@ -141,13 +142,14 @@ docs/design/SLICES.md).
     members holding a pointer (a one-member union is admitted), and a
     `__builtin_memcpy` to or from an object holding a pointer (an
     incomplete structure or union counts as one) other than between
-    objects of one type in a multiple of its size;
+    objects of one type, up to qualifiers, in a multiple of its size;
   - `slice.builtin-rmw`: a callee-like builtin with a read-modify-write,
     not at the root, that it may reach;
   - `slice.call-order`: a call or builtin, and a write not at the root
     with another access unsequenced with it that may be to the same
-    object; also any call with a write not at the root once the
-    expression has more than 64 distinct accesses or 64 such writes.
+    object; also any call with a write not at the root once an
+    operand has more than 64 distinct accesses or 64 such writes (counted
+    before the operands' sets are merged, so conservatively).
 
 * **The floats slice, behind a flag** (`checkAt true`, floats PR 3b-1;
   docs/design/FLOATS.md). Also the floating scalars: unqualified `float`
@@ -1966,9 +1968,11 @@ the main theorems for the program: the safety statements (`SafeAt`)
 assume no source execution reaches undefined behaviour, so they say
 nothing about it, and the version with undefined behaviour lets the
 target do anything after the trace prefix of a source execution that
-reaches it (nothing at all when that prefix is empty). An outcome C17
-excludes lets a wrong result count as correct. Where it is, the intake keeps the programs
-out, by the coarse syntactic over-approximations below
+reaches it (when that prefix is empty, the target is not constrained
+at all). An outcome C17 excludes lets a wrong result count as correct.
+Where it is, the intake keeps the programs out, except for the open
+cases docs/C-SEMANTICS.md lists (*Not yet kept out*), by the coarse
+syntactic over-approximations below
 (docs/C-SEMANTICS.md, *Restrictions of the supported domain*, the
 decision-72 refusals). Each refuses more than the programs it is for. -/
 
@@ -2051,8 +2055,10 @@ def memcpyPointee : Expr → Option QualType
   | _ => none
 
 /-- `[slice.ptr-bytes]`, for `__builtin_memcpy(d, s, n)`: when either
-side holds a pointer, both point to the same type (the same slice type,
-`QualType.slice?`, or the same structure or union, `QualType.compObject?`)
+side holds a pointer, both point to the same type up to qualifiers (the
+same slice type, `QualType.slice?`, which drops qualifiers, as pointers
+to qualified and unqualified versions of a type have one representation,
+C17 6.2.5p28; or the same structure or union, `QualType.compObject?`)
 and `n` is a multiple of its size, so that every pointer copied is copied whole, onto a
 pointer. Otherwise the bytes of a pointer can come from an integer's, as
 for `unionPtrBad`. An operand of another form is refused by
@@ -2397,7 +2403,7 @@ def fullChecks (cs : Array Composite) (addr : List String) (e : Expr) : Result :
            (if w.beforeRoot then 0 else (f.rootWrite.filter (mayMeet w.access)).toList.length) +
            (if w.byCall || 0 < w.condCalls && w.condCalls == f.calls then 0 else (f.rootRead.filter (mayMeet w.access)).toList.length)))) then
     reject "slice.call-order" e.loc
-      "an expression with a call, and a write inside it with another access that may be to the same object (or, past the check's cap of 64 distinct accesses or 64 writes, any write inside it): the semantics treats the two as unsequenced even when the call's body orders them, where C17 does not (docs/C-SEMANTICS.md, decision 72)"
+      "an expression with a call, and a write inside it with another access that may be to the same object (or, past the check's cap of 64 accesses or 64 writes in an operand, counted conservatively, any write inside it): the semantics treats the two as unsequenced even when the call's body orders them, where C17 does not (docs/C-SEMANTICS.md, decision 72)"
   else ok)
 
 
@@ -2491,7 +2497,7 @@ def d72Node (cs : Array Composite) (loc : SrcPos) : ExprNode → Result
   | .builtin .memcpy ⟨[d, s, n]⟩ _ _ =>
     (if memcpyPtrOk cs d s n then ok else
       reject "slice.ptr-bytes" loc
-        "a __builtin_memcpy that copies to or from an object holding a pointer, other than between objects of the same type in a multiple of its size: a pointer's bytes could come from an integer's (docs/C-SEMANTICS.md, decision 72)") ++
+        "a __builtin_memcpy that copies to or from an object holding a pointer, other than between objects of the same type (up to qualifiers) in a multiple of its size: a pointer's bytes could come from an integer's (docs/C-SEMANTICS.md, decision 72)") ++
     d72Expr cs d ++ d72Expr cs s ++ d72Expr cs n
   | .builtin _ args _ _ => d72Args cs args
   | .call f args _ => d72Expr cs f ++ d72Args cs args
@@ -2527,7 +2533,7 @@ classified a representation access through it, so it is
 `[slice.union-addr]` (`d72Node`). -/
 def d72PtrArith (cs : Array Composite) : Expr → Result
   | .mk (.conv .arrayDecay e _ _) _ _ _ => d72Expr cs e
-  | .mk (.addrOf (.mk (.deref p _) _ _ _)) _ _ _ => d72Ptr cs p
+  | .mk (.addrOf (.mk (.deref p _) _ _ _)) _ _ _ => d72PtrArith cs p
   | .mk (.ptrAdd q i _ _) _ _ _ => d72PtrArith cs q ++ d72Expr cs i
   | .mk n _ _ loc => d72Node cs loc n
   termination_by structural x => x

@@ -5,7 +5,8 @@
    program would lose the call of f, which GCC evaluates (as C17
    7.1.4p1 does the argument of the library's atomic_is_lock_free). The
    driver's frontend profile has no atomics (Driver/Frontend.lean,
-   frontendProfile), so the builtin is refused before elaboration and
+   frontendProfile), so the builtin is refused during elaboration,
+   before it is folded, and
    no folded program reaches the slice check (docs/C-SEMANTICS.md,
    *Atomics*, c17-69).
    expect: profile.atomics (frontend) */

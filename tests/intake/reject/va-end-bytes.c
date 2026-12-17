@@ -1,7 +1,9 @@
 /* Outside the slice (original work, Apache-2.0): the bytes of a va_list
    read after va_end. The semantics' va_end makes them indeterminate, so
-   a use of them is undefined there, where C17 gives them unspecified
-   values (7.16.1.3p2, 6.2.6.1p4; docs/C-SEMANTICS.md, Variadic
+   a use of them is undefined there, where C17 lets va_end make ap
+   unusable as a va_list but leaves its bytes readable as characters,
+   and GCC's no-op va_end leaves the initialised bytes unchanged
+   (7.16.1.3p2, 6.2.6.1p4; docs/C-SEMANTICS.md, Variadic
    functions; decision 72). Variadic definitions (slice.function) and the
    varargs builtins (slice.expr) are outside the slice.
    expect: slice.function */
