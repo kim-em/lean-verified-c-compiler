@@ -45,8 +45,9 @@ docs/design/C17-PROFILE.md's Open items, or "*Less defined than C17
 (clause): not yet kept out*", for a case no syntactic refusal short of
 refusing common programs keeps out, listed under *The decision-72
 refusals*, *Not yet kept out*. Where the baseline is not C17 the
-sentence names it (GCC's builtins or images, GNU C, TS 6010's
-disambiguation, C23, the loaded image). *The profile and its costs*
+sentence names it (for example GCC's builtins, `asm` or images, GNU C
+or the project's GNU sequencing convention, TS 6010's disambiguation,
+C23, the loaded image, or the environment's contract). *The profile and its costs*
 indexes a selection of them in its less-defined table; the in-place
 sentences are the inventory, as far as the decision-72 audit has tagged
 it (later finds are added in batches: docs/design/C17-PROFILE.md, *Open
@@ -1201,8 +1202,10 @@ after a store to
 a shorter one (6.2.6.1p7). Nothing else leaves an object's padding
 indeterminate in the intake: static objects are zero, whole-object
 assignment, copies, arguments and results are outside the step, and the
-intake refuses a jump past an initialiser (`slice.jump-init`, C17
-6.8.4.2, 6.8.6.1; a block entered again runs its initialisers again). *Less defined than C17 (6.2.6.1p6, p7): kept out by* `slice.init` (`Slice.checkCompInit`; tests/intake/reject/struct-uninit-padding.c, struct-union-uninit.c, `comp_init`) and `slice.jump-init` (tests/intake/reject/goto.c). An uninitialised scalar
+intake refuses a jump past an initialiser (`slice.jump-init`, which C17
+permits, leaving the object indeterminate, 6.2.4p6, 6.8p3; 6.8.4.2 and
+6.8.6.1 constrain only jumps into a variably modified object's scope; a
+block entered again runs its initialisers again). *Less defined than C17 (6.2.6.1p6, p7): kept out by* `slice.init` (`Slice.checkCompInit`; tests/intake/reject/struct-uninit-padding.c, struct-union-uninit.c, `comp_init`) and `slice.jump-init` (tests/intake/reject/goto.c). An uninitialised scalar
 (an `unsigned char` buffer, say) is still indeterminate and its read
 undefined, the semantics' general choice (*Bytes and the uninitialised-read rule*).
 
@@ -10413,7 +10416,7 @@ justified*):
 3. **A relational comparison or subtraction of two different unresolved
    ambiguous pointers** (`Mem.SameObj`). Kept: TS 6010's user
    disambiguation resolves an ambiguous value by its use, and a use that
-   does not tell the candidates apart resolves neither. *Less defined than TS 6010's user disambiguation (C17 6.3.2.3p5–6 leaves the mapping implementation-defined): kept out by* `slice.conv` (tests/intake/reject/inttoptr.c, which checks the refusal of the integer-to-pointer conversion only) and `slice.ptr-bytes` (tests/intake/reject/ptr-bytes-union.c, with a relational witness; ptr-bytes-memcpy.c, which checks the refusal path only; ptr-bytes-memcpy-cast.c, a relational witness with each operand cast to `char *`) for the pointers the units make from integers by a conversion, a union member or a direct `__builtin_memcpy`; not yet kept out for a `__builtin_memcpy` through a pointer read from an object or returned by a call, aimed past a member (*Not yet kept out*, that entry); for subtraction, of any two pointers, by `slice.expr` (`Slice.checkExpr` refuses every pointer subtraction; `slice.vla` for variably modified pointees); not yet kept out for relational comparisons of the pointers from the environment: those read from bytes it writes, those its calls return, and those the units' own character writes reshape through a character pointer the environment handed over (*The decision-72 refusals*, *Not yet kept out*, the second entry).
+   does not tell the candidates apart resolves neither. *Less defined than TS 6010's user disambiguation (C17 6.3.2.3p5–6 leaves the mapping implementation-defined): kept out by* `slice.conv` (tests/intake/reject/inttoptr.c, which checks the refusal of the integer-to-pointer conversion only) and `slice.ptr-bytes` (tests/intake/reject/ptr-bytes-union.c, with a relational witness; ptr-bytes-memcpy.c, which checks the refusal path only; ptr-bytes-memcpy-cast.c, a relational witness with each pointer-holding operand cast to `char *`) for the pointers the units make from integers by a conversion, a union member or a direct `__builtin_memcpy`; not yet kept out for a `__builtin_memcpy` through a pointer read from an object or returned by a call, aimed past a member (*Not yet kept out*, that entry), and for a copy or character store through a converted pointer held in a variable or returned by a call (*Not yet kept out*, #440); for subtraction, of any two pointers, by `slice.expr` (`Slice.checkExpr` refuses every pointer subtraction; `slice.vla` for variably modified pointees); not yet kept out for relational comparisons of the pointers from the environment: those read from bytes it writes, those its calls return, and those the units' own character writes reshape through a character pointer the environment handed over (*The decision-72 refusals*, *Not yet kept out*, the second entry).
 4. **Calling a function pointer with empty provenance**: one read from
    bytes through an object pointer type (`Mem.Decode.ptrInts` never
    yields a function block; through a function pointer type,
@@ -10761,8 +10764,8 @@ over-approximation, and refuses more than the programs it is for:
   pointer has one 8-byte representation, not by 6.2.5p28), in a multiple
   of its size; and a copy through the address of a subobject `e` of a
   structure or union holding a pointer, as the operand itself computes
-  it (`&e`, `e` decayed, and through `&*`, `->`, pointer arithmetic by a
-  constant, comma, assignment and conditional operands: `&*(&s.tag)`,
+  it (`&e`, `e` decayed, and through `&*`, `->`, casts, pointer arithmetic by a
+  constant, comma, assignment and conditional operands: `&*(&s.tag)`, `(char *)&s.tag`,
   `&s.tag + 0`, `(q = &s.tag)`, `flag ? &s.tag : w`, `(&s.head)->tag`,
   `s.tags + 1`; `Slice.copyWithin`), past `e` (beyond `sizeof e` from
   the computed offset: `__builtin_memcpy(&s.tag, words, sizeof s)`
@@ -10777,8 +10780,9 @@ over-approximation, and refuses more than the programs it is for:
   refused, conservatively (issue #369); a pointer read from an object,
   or returned by a call, aimed at the subobject is not seen (*Not yet
   kept out*), nor is a copy through a converted pointer held in a
-  variable (*Not yet kept out*, #440). The type rule is checked at
-  every type the operand is computed through (`Slice.memcpyChainOk`:
+  variable or returned by a call (*Not yet kept out*, #440). The type
+  rule is checked at every type the operand is computed through, down
+  to a pointer read from an object or returned by a call (`Slice.memcpyChainOk`:
   its casts, the frontend's conversions, pointer arithmetic, comma,
   assignment and both arms of a conditional), so a cast below the
   conversion to `void *` hides no pointer: `(long *)&q`, `(unsigned
@@ -10885,8 +10889,8 @@ profile refusal):
   conversion is admitted since #221. A type-changing access written
   inline through one is refused by `slice.pun` (tests/lean/VoidPtrTests
   `voidptr_outside`, `((unsigned char *)&x)[0]`). Views through a
-  converted pointer held in a variable, or through a `void *` round
-  trip, are the entry *Byte, member and union views through converted
+  converted pointer held in a variable or returned by a call are the
+  entry *Byte, member and union views through converted
   pointers* below (#440).
 * *Ambiguous pointers from the environment* (restriction 3). A pointer
   the environment stores into shared memory is integer bytes
@@ -10986,35 +10990,40 @@ profile refusal):
   through `void *` and between scalar pointee types of no stricter
   alignment). The decision-72 guards
   recognise a union member by its selector and pointer storage by its
-  type, and a conversion hides both, direct or through `void *` (a
-  character-pointer view of pointer storage by any conversion is in this
-  entry: a character store into it loses the pointer's provenance):
-  - `(int *)(void *)&g` and `(unsigned *)(void *)&g` of a union `g`
-    designate its members (C17 6.7.2.1p16), with no member selector,
-    so `(*p = 1) + (*q = 2)` meets `Touch.Same`'s one-object reading:
-    the possible spurious undefined behaviour of *Union members of the
-    same size at the same offset*, by a route `slice.union-unseq` and
-    `slice.union-addr` do not see;
-  - a character store `v[7] = v[7]` with `v = (unsigned char *)(void
-    *)&p`, or a `__builtin_memcpy` through such a `v` (a copy whose
-    operand shows the conversion, `(unsigned char *)(void *)&p + 7`,
-    is refused by `slice.ptr-bytes`, `Slice.memcpyChainOk`), replace a
-    pointer's fragment with an integer byte, so a later `*p` has an address-only pointer (`Decode.ptrInts`)
-    and is undefined, where C17 defines the copy and the load
-    (6.2.6.1p4–5, 6.5p7, 7.24.2.1p2);
-  - `*(int **)(void *)&u` of a union holding a pointer is no member
-    access, so it gets past `slice.ptr-bytes`, and two loads of the
-    pointer member decode its integer bytes afresh (`*slot < *slot` has
-    no `Mem.SameObj` rule, 6.5.8p5).
+  type. A pointer that went through a conversion and is then held in a
+  variable or returned by a call shows neither where it is used. An
+  access written inline through the conversion is refused (`slice.pun`:
+  `*(int **)(void *)&u`, `*(int *)(void *)&g = 1`; a direct `(int *)&g`
+  of a union is `slice.conv`), and so is a `__builtin_memcpy` operand
+  that shows it (`slice.ptr-bytes`, `Slice.memcpyChainOk`). The forms
+  left in:
+  - with `int *p = (int *)(void *)&g; unsigned *q = (unsigned *)(void
+    *)&g;` for a union `g`, the pointers designate its members (C17
+    6.7.2.1p16) with no member selector, so `(*p = 1) + (*q = 2)` meets
+    `Touch.Same`'s one-object reading: the possible spurious undefined
+    behaviour of *Union members of the same size at the same offset*,
+    by a route `slice.union-unseq` and `slice.union-addr` do not see;
+  - a character-pointer view of pointer storage obtained by any
+    conversion, direct or through `void *`: with `unsigned char *v =
+    (unsigned char *)&p;`, a store `v[7] = v[7]`, or a
+    `__builtin_memcpy` through `v` or through `id((char *)&p)` for a
+    function returning its argument, replaces a pointer's fragment with
+    an integer byte, so a later `*p` has an address-only pointer
+    (`Decode.ptrInts`) and is undefined, where C17 defines the copy and
+    the load (6.2.6.1p4–5, 6.5p7, 7.24.2.1p2);
+  - with `int **slot = (int **)(void *)&u;` for a union holding a
+    pointer, `*slot` is no member access, so it gets past
+    `slice.ptr-bytes`, and two loads of the pointer member decode its
+    integer bytes afresh (`*slot < *slot` has no `Mem.SameObj` rule,
+    6.5.8p5).
 
-  The same views through a converted pointer held in a variable show
-  no conversion where the view is used: through a `void *` (`void *v =
-  &g; int *p = v;`), or through a direct cast to a character type
-  (`unsigned char *v = (unsigned char *)&p; v[7] = v[7]; return *p;`,
-  a store inline through the cast being `slice.pun`). Keeping the first
-  out would mean refusing `void *` to `T *` conversions of loaded
-  pointers, such as `int *p = malloc(n)`. The memcpy pointer-variable
-  case (`t = &s.tag`) is the same kind. *Less defined than C17
+  Keeping the `void *` forms out would mean refusing `void *` to `T *`
+  conversions of loaded pointers, such as `int *p = malloc(n)`. Keeping
+  the direct character views out would mean refusing the visible
+  conversion, and so the defined read-only uses that the semantics
+  handles, such as hashing or printing a pointer's bytes. Following a
+  call's arguments would not see a callee that converts itself. The
+  memcpy pointer-variable case (`t = &s.tag`) is the same kind. *Less defined than C17
   (6.7.2.1p16, 6.2.6.1p4–5, 6.5p7, 7.24.2.1p2): not yet kept out*
   (#440 records the candidate fixes, visible-form refusals as a
   stopgap and the semantic fix).

@@ -152,8 +152,9 @@ docs/design/SLICES.md).
     `__builtin_memcpy` to or from an object holding a pointer (an
     incomplete structure or union counts as one) other than between
     objects of one type, up to qualifiers, in a multiple of its size
-    (checked at every type the operand is computed through, so a cast
-    such as `(char *)&q` hides nothing, `memcpyChainOk`), or
+    (checked at every type the operand is computed through, down to a
+    pointer read from an object or returned by a call, so a cast such as
+    `(char *)&q` in the operand hides nothing, `memcpyChainOk`), or
     past a subobject of a structure or union holding one;
   - `slice.builtin-rmw`: a callee-like builtin with a read-modify-write,
     not at the root, that it may reach;
@@ -2776,7 +2777,10 @@ computed: the pointee of each pointer-typed node through conversions
 (the program's casts and the frontend's), pointer arithmetic, a comma's
 or an assignment's value, and both arms of a conditional, down to the
 address or pointer it starts from (`(char *)&q` gives `char` and `q`'s
-type). `memcpyPtrOk` asks that, where one of them holds a pointer, all
+type). The chain ends at any other node: a pointer read from an object
+(also just after an assignment to it in the operand, `(v = (char *)&q,
+v)`) or returned by a call (`id((char *)&q)`) is not followed, and such
+a view is docs/C-SEMANTICS.md's *Not yet kept out* entry (#440). `memcpyPtrOk` asks that, where one of them holds a pointer, all
 of them agree with the type it checks. -/
 def memcpyChain : Expr → List QualType
   | .mk n ty _ _ =>

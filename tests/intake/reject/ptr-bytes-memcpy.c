@@ -4,8 +4,9 @@
    (ptr-bytes-union.c; docs/C-SEMANTICS.md, Restrictions, 3; decision
    72). The slice refuses a copy to or from an object holding a pointer
    other than between objects of the same type (up to qualifiers, the
-   same slice type) in a multiple of its size, and one past a member of
-   a structure or union holding a pointer (the whole-object reading of
+   same slice type) in a multiple of its size, and a copy through a
+   member's address that extends past the member, within a structure or
+   union holding a pointer (the whole-object reading of
    7.24.2.1p2; that range rule is tested by the &s.tag guards of
    tests/lean/StructsTests.lean, d72_ptr_bytes_range). This fixture
    checks the pointee-type rule only (8 bytes of a long into an int *);

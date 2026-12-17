@@ -648,15 +648,15 @@ Its semantics is `Red.memcpy` and, for 0 bytes,
   refused). Second, whatever the targets' types, an operand that is the
   address of a subobject `e` of a structure or union holding a pointer,
   as the operand computes it (`&e`, `e` decayed, also through `&*`,
-  `->`, constant pointer arithmetic, comma, assignment and both arms of
-  a conditional), stays within `e` from its offset
+  `->`, casts, constant pointer arithmetic, comma, assignment and both
+  arms of a conditional), stays within `e` from its offset
   (`__builtin_memcpy(&s.tag, words, sizeof s)` with `unsigned long tag`
   and `unsigned long words[2]` is refused). The first rule is checked
   at every type the operand is computed through (`Slice.memcpyChainOk`),
   so a cast below the conversion to `void *` (`(long *)&q`, `(unsigned
   char *)&s`, `(unsigned char *)(void *)&p`) hides no pointer; a
-  converted pointer held in a variable is docs/C-SEMANTICS.md's *Not
-  yet kept out* case (#440); a full expression with the copy and a `++`,
+  converted pointer held in a variable or returned by a call is
+  docs/C-SEMANTICS.md's *Not yet kept out* case (#440); a full expression with the copy and a `++`,
   `--` or compound assignment not at its root that the copy may reach is
   refused (`slice.builtin-rmw`); and the copy counts as a call for
   `slice.call-order`, which refuses a call with a write not at the root

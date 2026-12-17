@@ -696,6 +696,8 @@ hand-made expressions over the table `cs` (entry 11 the union
 #guard ids? "struct S { unsigned long tag; int *p; } s; unsigned long w[2];
   int f(void) { __builtin_memcpy((unsigned char *)&s, w, sizeof s); return 0; }" == some ["slice.ptr-bytes"]
 #guard ids? "long n; char buf[8]; int f(int k) { int *q; __builtin_memcpy(k ? (char *)&q : buf, &n, 8); return 0; }" == some ["slice.ptr-bytes"]
+#guard ids? "long n; int f(int k) { int *q; __builtin_memcpy((k, (char *)&q), &n, 8); return 0; }" == some ["slice.ptr-bytes"]
+#guard ids? "long n; int f(void) { int *q; char *c; __builtin_memcpy((c = (char *)&q), &n, 8); return 0; }" == some ["slice.ptr-bytes"]
 #guard ids? "int f(void) { int x = 1; unsigned char b[4]; __builtin_memcpy(b, (char *)&x, 4); return b[0]; }" == some []
 -- A builtin that acts as a callee and a read-modify-write it may reach.
 #guard ids? "int f(void) { int i = 0; return i++ + __builtin_add_overflow(5, 0, &i); }" == some ["slice.builtin-rmw"]
@@ -956,10 +958,12 @@ theorem d72_ptr_bytes_node :
   decide +kernel
 
 /-- `(void *)(char *)&q` for a variable `q` of type `t`: a cast to another
-type below the conversion to `void *` (Claude review, round 22). -/
+type below the conversion to `void *` (Claude review, round 22), as the
+frontend builds it, a `pointerToPointer` conversion with the cast flag
+(round 23). -/
 def viaChar (t : QualType) (n : String) : Expr :=
   let addr : Expr := .mk (.addrOf (.mk (.var (.local n)) t .lvalue pos0)) (.mk (.pointer t) {} none) .rvalue pos0
-  let c : Expr := .mk (.conv .cast addr false false) (.mk (.pointer charTy) {} none) .rvalue pos0
+  let c : Expr := .mk (.conv .pointerToPointer addr true false) (.mk (.pointer charTy) {} none) .rvalue pos0
   .mk (.conv .pointerToPointer c false false) voidPtr .rvalue pos0
 
 /-- `__builtin_memcpy` onto a pointer from a `long`, or onto a `long` from
