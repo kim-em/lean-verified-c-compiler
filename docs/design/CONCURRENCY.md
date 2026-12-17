@@ -824,7 +824,14 @@ outside the fragment, not given a different meaning.
     dereference can tell apart when the two are different pointers at
     one address);
   - `__atomic_is_lock_free` and `atomic_is_lock_free` whose pointer
-    argument has side effects (#147: a folded query drops some, such as `p++`);
+    argument has side effects (#147: a folded query drops some, such as `p++`)
+    or contains an atomic access, an implicit atomic load of an `_Atomic`
+    lvalue included (`atomic_is_lock_free(slot)` for an
+    `_Atomic(_Atomic int *) slot`), checked on the typed operand before
+    folding (1.2.15);
+  - the inline GNU `__atomic_test_and_set`, whose result the pinned
+    frontend converts to `_Bool` where GCC 11.5 returns the old byte
+    zero-extended, so the two differ for an old byte above 1;
   - `__atomic_always_lock_free` whose pointer argument is not a null
     pointer constant (GCC 11.5 gives 0 for `(n, &x)` with a file-scope `_Atomic int x`,
     where the frontend's fold from the pointee type gives 1);
@@ -2403,9 +2410,8 @@ both the GNU helper's reading.
 On the target a compare-exchange helper is a locked instruction, which drains
 the buffer (5.2), a premise about the pinned `libatomic`. The sized entry points require natural alignment at
 the width they access (one byte for `__atomic_test_and_set_N`, 5.2), and a misaligned sized call by the units is `wrong`; it is
-a GNU entry point outside C17. `__atomic_test_and_set` on byte storage
-follows what GCC 11 emits for it (decision 43), and is refused at intake
-where that is not obvious. Non-atomic accesses
+a GNU entry point outside C17. The inline `__atomic_test_and_set` is
+refused at intake (1.4). Non-atomic accesses
 are constrained only by 3.2's rules. A lock-free object may be reached
 both inline and through the helper at the same width (1.2.9), sharing
 one modification order. Tests: deferred to PR C4c.
@@ -2626,7 +2632,7 @@ the trusted definition to the standard's own formulation. Decision D1.
 The machine allows a subset of C17's executions (section 1.2). **Under
 the hypotheses below and in 6.2**, every execution it allows is one
 C17's **memory model** allows, and it detects every race in every
-execution it allows, extended by the attempted access where it occurs as an access, as above; an execution outside them (one with a narrowing verdict of 1.4, say) is covered by the refinement theorems only. The
+execution it allows, extended by the attempted access where it occurs as an access, as above; an execution outside them (one with a narrowing verdict of 1.4, say) is covered by the refinement theorems only, under their own hypotheses (Part B 6.2's `AsmFree units` leaves N7's executions to the assembly-covered form). The
 internal transcription `C17Exec.Consistent` uses byte-level locations
 (below); the C17 corollary adds the hypotheses that tie it to C17's own
 conflict relation. These are claims of memory-model consistency, not of
@@ -5720,7 +5726,21 @@ checkpoint, for the implementing PR to fix where Lean checks the rule):
   order) also need the `.compoundLit` refusal lifted, beside #228;
 - round 136 #14: R14's regression uses a value form
   (`__c11_atomic_compare_exchange_strong` or a `buffer = false` node),
-  since the public macro hits the wrapper and buffer refusals.
+  since the public macro hits the wrapper and buffer refusals;
+- round 137 #1: 1.2.8's clock invariant is stated over the normalized
+  sequencing 3.1 uses, not the original program (6.5.16p3);
+- round 137 #2: 1.2.9's dropped runtime `weak` is historical; at the
+  current pin it is evaluated at the supported sizes (#160 stays);
+- round 137 #3: 1.4's `__atomic_always_lock_free` example uses
+  `(_Atomic int *)p` from a `void *p`, where GCC gives 0 and the fold 1;
+- round 137 #4: 2.2's explicit `EnvOp.drain` versus the locked
+  instructions that drain (5.2's helper forms);
+- round 137 #5: 3.1's `aligned_alloc` example names both allocator
+  witness endpoints, the later `free`'s release included (7.22.3p2);
+- round 137 #6: 5.2's generic word-path observation is the runtime
+  binary's, its grouping a premise, not a C5 check;
+- round 137 #7: 7.3's speculative load cites 5.2's x86 load rule for
+  the target and C17's NOTE 20 only for the source caveat.
 
 ### Deferred to implementation (Part B)
 
