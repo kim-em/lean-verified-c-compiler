@@ -842,11 +842,11 @@ rm -rf "$work"; cp -a "$tmpl" "$work"
   && "$cc" -nostdlib f.s thin.a -Wl,-e,f -o t1 && "$cc" -nostdlib f.s thin.a -Wl,-e,f -o t1) \
   && pass "a thin archive with a member INPUT.o rebuilt" || fail "a thin archive rebuilt"
 rm -rf "$work"; cp -a "$tmpl" "$work"; printf 'SECTIONS { .text : { *(.text) } }\n' > "$work/lay.ld"
-rebuild_refused "a -T script overriding a missing --default-script" "ld reads the linker script 'absent.ld'" -nostdlib f.s -Wl,-e,f -T lay.ld -Wl,--default-script=absent.ld -o d1
+rebuild_refused "a -T script overriding a missing --default-script" "ld reads the linker script 'absent.ld'" -nostdlib -no-pie f.s -Wl,-e,f -T lay.ld -Wl,--default-script=absent.ld -o d1
 # ld reads only the last --default-script: a missing earlier one is no
 # search (Codex round 6 on PR #155).
 rm -rf "$work"; cp -a "$tmpl" "$work"; printf 'SECTIONS { .text : { *(.text) } }\n' > "$work/lay.ld"
-rebuild_refused "a missing --default-script before the last one" "ld reads the linker script 'absent.ld'" -nostdlib f.s -Wl,-e,f -Wl,--default-script=absent.ld -Wl,--default-script=lay.ld -o d2
+rebuild_refused "a missing --default-script before the last one" "ld reads the linker script 'absent.ld'" -nostdlib -no-pie f.s -Wl,-e,f -Wl,--default-script=absent.ld -Wl,--default-script=lay.ld -o d2
 # A -T script with INSERT augments the default script, which ld still
 # reads: a default script found through -L is refused.
 printf 'SECTIONS { .t2 : { *(.t2) } } INSERT AFTER .text;\n' > "$tmpl/aug.ld"; printf 'SECTIONS { .text : { *(.text) } }\n' > "$tmpl/vs/dflt.ld"
@@ -878,11 +878,24 @@ rm -f "$tmpl/out.ld" "$tmpl/a.out"
 printf 'OUTPUT(custom.bin)\nSECTIONS { .text : { *(.text) } }\n' > "$tmpl/out.ld"
 refused_with "-T with OUTPUT(custom.bin), no -o, no a.out" "this link has no -o, and ld reads the linker script 'out.ld'" -nostdlib f.s -Wl,-e,f -T out.ld
 rm -f "$tmpl/out.ld"
+# Also an MRI script, and a script an abbreviated option hides (Codex
+# round 21 on PR #155: NAME x.s replaced the assembly source).
+printf 'NAME f.s\n' > "$tmpl/name.mri"
+refused_with "-r with an MRI script naming f.s, no -o" "this link has no -o, and ld reads the linker script 'name.mri'" -nostdlib -r f.s -Wl,-c,name.mri
+rm -f "$tmpl/name.mri"
+printf 'OUTPUT(f.s)\n' > "$tmpl/layout.ld"
+refused_with "-Wl,-entr,-e,-Tlayout.ld, no -o" "this link has no -o, and ld reads '-entr' as an abbreviation" -nostdlib -r f.s -Wl,-entr,-e,-Tlayout.ld
+rm -f "$tmpl/layout.ld"
+# gcc passes collect2 the driver's own -fuse-ld=bfd, which it consumes:
+# an ordinary rebuild with it is no refusal (Codex round 21 on PR #155).
+rm -rf "$work"; cp -a "$tmpl" "$work"
+(cd "$work" && "$cc" -nostdlib f.s -Wl,-e,f -fuse-ld=bfd -o fl && "$cc" -nostdlib f.s -Wl,-e,f -fuse-ld=bfd -o fl) \
+  && pass "a rebuild with the driver's -fuse-ld=bfd" || fail "a rebuild with the driver's -fuse-ld=bfd"
 # A -T script with INSERT beside a plain one: the plain one replaces the
 # default script, which ld does not read (Codex round 7 on PR #155).
 rm -rf "$work"; cp -a "$tmpl" "$work"; printf 'SECTIONS { .t2 : { *(.t2) } } INSERT AFTER .text;\n' > "$work/aug.ld"
 printf 'SECTIONS { .text : { *(.text) } }\n' > "$work/lay.ld"
-rebuild_refused "-T with INSERT beside a plain -T, a missing --default-script" "ld reads the linker script 'absent.ld'" -nostdlib f.s -Wl,-e,f -T aug.ld -T lay.ld -Wl,--default-script=absent.ld -o d3
+rebuild_refused "-T with INSERT beside a plain -T, a missing --default-script" "ld reads the linker script 'absent.ld'" -nostdlib -no-pie f.s -Wl,-e,f -T aug.ld -T lay.ld -Wl,--default-script=absent.ld -o d3
 # An absolute name ld cannot open is searched for too.
 refused_with "an absolute version script that does not exist, -Lvs, replacing a file" "ld would search its directories for '/nonexistent-vcc/v.map'" -nostdlib -Lvs -Wl,--version-script,/nonexistent-vcc/v.map f.s -Wl,-e,f -o vs/v.map
 # A link with a linker query is checked as any other: collect2 may drop a
@@ -1019,7 +1032,7 @@ rm -rf "$work"; cp -a "$tmpl" "$work"; printf 'INPUT(nothing.o)\n' > "$work/f"
 # INSERT only in a comment of a -T script: the script replaces the default
 # script, which ld does not read.
 rm -rf "$work"; cp -a "$tmpl" "$work"; printf '/* no INSERT AFTER here */\nSECTIONS { .text : { *(.text) } }\n' > "$work/lay.ld"
-rebuild_refused "-T with INSERT only in a comment, a missing --default-script" "ld reads the linker script 'absent.ld'" -nostdlib f.s -Wl,-e,f -T lay.ld -Wl,--default-script=absent.ld -o d4
+rebuild_refused "-T with INSERT only in a comment, a missing --default-script" "ld reads the linker script 'absent.ld'" -nostdlib -no-pie f.s -Wl,-e,f -T lay.ld -Wl,--default-script=absent.ld -o d4
 # A positional input that is a FIFO is not opened by the guard (its bytes
 # would be consumed): a relocatable rebuild is refused, not hung. (A final
 # link's unit-record pre-scan reads its inputs as ld does, and so waits on

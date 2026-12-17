@@ -958,14 +958,40 @@ def ldPlanReads (as : List Arg) (made : List String) : List String :=
     | .opt _ none _ => none
     | .operand w => if made.contains w then none else some w
 
+/-- Refuse ld's words `ldArgs` when a word binds otherwise for ld than
+the table reads it (`why` says which build): an abbreviation of a long
+option ld takes with one dash, or an operand collect2 removes. -/
+def refuseLdBinding (ldArgs : List Arg) (why : String) : IO Unit := do
+  -- A one-dash word that abbreviates a long option ld takes with one dash
+  -- is that option to ld (`-entr` is `-entry`), not the short option its
+  -- first letter names, as the table reads it (`-e ntr`): its operand
+  -- would be another word (Codex round 13 on PR #155: `-Wl,-entr,--version`
+  -- links, its entry `--version`). Refused.
+  for a in ldArgs do
+    if let .opt _ _ (w :: _) := a then
+      let base := (w.splitOn "=").head!
+      if base.startsWith "-" && !base.startsWith "--" && base.length > 2 && !(ldTable.any (·.name == base)) &&
+          ldTable.any (fun s => !s.name.startsWith "--" && s.name.length > 2 && s.name.startsWith base) then
+        die s!"lean-cc: {why}, and ld reads '{w}' as an abbreviation of a long option, which lean-cc does not follow; not supported (spell the option in full)"
+  -- collect2 removes a word of gcc's plan (`collect2Drops`) wherever it
+  -- is, the operand of the driver's `-T` too, so the words after it bind
+  -- otherwise than the plan shows (Codex round 18 on PR #155). Refused.
+  -- (As an operand only: gcc itself passes collect2 a standalone
+  -- `-fuse-ld=`, `-flto` or `-fno-lto` of the driver, which it consumes;
+  -- Codex round 21 on PR #155.)
+  for a in ldArgs do
+    let ws := match a with | .opt _ v (_ :: ws) => v.toList ++ ws | _ => []
+    if let some w := ws.find? collect2Drops then
+      die s!"lean-cc: {why}, and gcc's collect2 removes the linker word '{w}', so the words after it would reach ld otherwise than lean-cc reads them; not supported"
+
 /-- The linker scripts the user gives ld in its words `ldArgs` (but the
 objects the build makes, `made`): the operands of `ldScriptNames`
-(`-T`, `--default-script`), section-ordering files, and the inputs that
+(`-T`, `--default-script`) and `ldMriNames` (MRI scripts), section-ordering files, and the inputs that
 reach ld that are no ELF file, archive, COFF object nor PE file, which
 ld reads as scripts. -/
 def linkScripts (ldArgs : List Arg) (made : List String) : IO (List String) := do
   let named := ldArgs.filterMap fun
-    | .opt s (some v) _ => if (ldScriptNames ++ ["-section-ordering-file", "--section-ordering-file"]).contains s.name then some v else none
+    | .opt s (some v) _ => if (ldScriptNames ++ ldMriNames ++ ["-section-ordering-file", "--section-ordering-file"]).contains s.name then some v else none
     | _ => none
   let positional := ldArgs.filterMap fun | .operand w => if made.contains w then none else some w | _ => none
   let inputs ← positional.filterM fun (f : String) => do
@@ -1004,24 +1030,7 @@ def refuseLinkSearch (o : Options) (p : Plan) (plan : Option (Except String (Lis
   let ldArgs ← match plan with
     | .ok as => pure as
     | .error e => die s!"lean-cc: this build replaces an existing file, and {e}, so which files ld reads cannot be checked; not supported"
-  -- A one-dash word that abbreviates a long option ld takes with one dash
-  -- is that option to ld (`-entr` is `-entry`), not the short option its
-  -- first letter names, as the table reads it (`-e ntr`): its operand
-  -- would be another word (Codex round 13 on PR #155: `-Wl,-entr,--version`
-  -- links, its entry `--version`). Refused.
-  for a in ldArgs do
-    if let .opt _ _ (w :: _) := a then
-      let base := (w.splitOn "=").head!
-      if base.startsWith "-" && !base.startsWith "--" && base.length > 2 && !(ldTable.any (·.name == base)) &&
-          ldTable.any (fun s => !s.name.startsWith "--" && s.name.length > 2 && s.name.startsWith base) then
-        die s!"lean-cc: this build replaces an existing file, and ld reads '{w}' as an abbreviation of a long option, which lean-cc does not follow; not supported (spell the option in full)"
-  -- collect2 removes a word of gcc's plan (`collect2Drops`) wherever it
-  -- is, the operand of the driver's `-T` too, so the words after it bind
-  -- otherwise than the plan shows (Codex round 18 on PR #155). Refused.
-  for a in ldArgs do
-    let ws := match a with | .opt _ _ ws => ws | .operand w => [w]
-    if let some w := ws.find? collect2Drops then
-      die s!"lean-cc: this build replaces an existing file, and gcc's collect2 removes the linker word '{w}', so the words after it would reach ld otherwise than lean-cc reads them; not supported"
+  refuseLdBinding ldArgs "this build replaces an existing file"
   -- The objects the build itself makes are no input of the user's to scan.
   let made := madeObjects p
   -- A file named relative to the sysroot is another file than the one
@@ -1291,6 +1300,8 @@ def checkWritesNotInputs (o : Options) (p : Plan) (extra : List String := [])
     -- a link with a user linker script is refused, a first build too.
     if runsLinker o && o.output.isNone then
       if let some (.ok as) ← linkPlan o p cache then
+        -- Bound as ld binds them first (Codex round 21 on PR #155).
+        refuseLdBinding as "this link has no -o"
         if let some f := (← linkScripts as (madeObjects p)).head? then
           die s!"lean-cc: this link has no -o, and ld reads the linker script '{f}', which may name the output (OUTPUT) where lean-cc does not look; not supported (give -o)"
     return

@@ -88,7 +88,44 @@ inputs: the files named by the words forwarded to the assembler and the
 linker (an assembler source given with `-Xassembler`, a version script,
 a linker script given with `-T`; only the operands of the options that
 read a file, so the symbol of `-Wl,-e,main` is no file read, issue #19;
-as named). When the build links and replaces an existing file, every
+as named; the linker restrictions are below),
+`-include` and `-imacros` files, and,
+when some file the build writes exists already (as in a rebuild), the
+files the host tools read for each input, found by running the reading
+part of each step on its own in a private directory: a `-M` pass of the
+host preprocessor (with the build's preprocessor arguments, without any
+dependency output) lists the headers a C or `.S` input includes, and a
+pass of the assembler with `--MD` lists what an assembly input reads with
+`.include` and `.incbin`. So `-c -save-temps a.c`, where `a.c` includes
+`a.i`, and `-c x.s -Wa,--MD=inc.s`, where `x.s` includes `inc.s`, are
+refused before anything runs. The dependency output is read back as GCC
+escapes it (`makeWords`, PR 61's fourth review: a space or tab after
+2N+1 backslashes is N backslashes and the blank, after 2N it ends the
+name with N; `\#` is `#`; `$$` is `$`). A listed file that does not
+exist (a name the dependency syntax cannot spell back) refuses the
+build, but a missing header that `-MG` accepts. Known restrictions: standard input can be
+read only once, so the headers it includes are not listed. Of gcc's own
+link inputs, the files its link plan names (`gcc -###`: the start files,
+the plugin) are listed for a link that replaces an existing file
+(`ldPlanReads`), the libraries its `-l` options find are not. The libraries
+`-l` finds and the members of thin archives are listed for a link the
+pre-scan reads (a final link: `UnitRecord.prescan`'s `files`, PR 61's
+fifth review); in other builds they are not. `-` is standard output where the tool reads it
+so (the preprocessor's `-o -` and `-MF -`, ld's `-Map -`), and a file
+named `-` where it does not (as's `--MD -` and listings, ld's `-o -` and
+`--dependency-file -`). When `DEPENDENCIES_OUTPUT` or
+`SUNPRO_DEPENDENCIES` is set, the dependency file it names counts as a
+write of every host step that runs the preprocessor; the host
+preprocessing of compiled C runs without them, and C input is refused
+while either is set, to any value (an empty one too, with which GCC
+fails to open the empty name; issue #65), because `lean-c-frontend`'s host preprocessor would
+write that file outside any plan. An argument containing a newline is
+refused: `gcc -###` prints it across lines, so the plan could not be read
+back. A link map with `%` is read with GNU ld's (BFD's) substitution
+only: with another linker (`-fuse-ld=gold`, which takes `%` literally,
+or any program whose `--version` is not GNU ld's) such a map is refused.
+
+**Linker scripts and ld's reads.** When the build links and replaces an existing file, every
 linker script the user gives ld is refused, whatever it holds ("ld reads
 the linker script 'X', whose reads lean-cc does not follow"): the
 operand of `-T`, `-dT` or `--default-script`, a section-ordering file,
@@ -125,42 +162,7 @@ check that no output names a file the build reads counts every named
 `--default-script`. Known gaps: a
 library that `-l` finds and that is a linker script, and a
 `-R`/`--just-symbols` operand that is no object (ld reads it as a
-script), are not scanned),
-`-include` and `-imacros` files, and,
-when some file the build writes exists already (as in a rebuild), the
-files the host tools read for each input, found by running the reading
-part of each step on its own in a private directory: a `-M` pass of the
-host preprocessor (with the build's preprocessor arguments, without any
-dependency output) lists the headers a C or `.S` input includes, and a
-pass of the assembler with `--MD` lists what an assembly input reads with
-`.include` and `.incbin`. So `-c -save-temps a.c`, where `a.c` includes
-`a.i`, and `-c x.s -Wa,--MD=inc.s`, where `x.s` includes `inc.s`, are
-refused before anything runs. The dependency output is read back as GCC
-escapes it (`makeWords`, PR 61's fourth review: a space or tab after
-2N+1 backslashes is N backslashes and the blank, after 2N it ends the
-name with N; `\#` is `#`; `$$` is `$`). A listed file that does not
-exist (a name the dependency syntax cannot spell back) refuses the
-build, but a missing header that `-MG` accepts. Known restrictions: standard input can be
-read only once, so the headers it includes are not listed. Of gcc's own
-link inputs, the files its link plan names (`gcc -###`: the start files,
-the plugin) are listed for a link that replaces an existing file
-(`ldPlanReads`), the libraries its `-l` options find are not. The libraries
-`-l` finds and the members of thin archives are listed for a link the
-pre-scan reads (a final link: `UnitRecord.prescan`'s `files`, PR 61's
-fifth review); in other builds they are not. `-` is standard output where the tool reads it
-so (the preprocessor's `-o -` and `-MF -`, ld's `-Map -`), and a file
-named `-` where it does not (as's `--MD -` and listings, ld's `-o -` and
-`--dependency-file -`). When `DEPENDENCIES_OUTPUT` or
-`SUNPRO_DEPENDENCIES` is set, the dependency file it names counts as a
-write of every host step that runs the preprocessor; the host
-preprocessing of compiled C runs without them, and C input is refused
-while either is set, to any value (an empty one too, with which GCC
-fails to open the empty name; issue #65), because `lean-c-frontend`'s host preprocessor would
-write that file outside any plan. An argument containing a newline is
-refused: `gcc -###` prints it across lines, so the plan could not be read
-back. A link map with `%` is read with GNU ld's (BFD's) substitution
-only: with another linker (`-fuse-ld=gold`, which takes `%` literally,
-or any program whose `--version` is not GNU ld's) such a map is refused.
+script), are not scanned.
 
 **Preprocessor.** `-I`, `-D`, `-U` (joined or separate), `-include`,
 `-imacros`, `-isystem`, `-iquote`, `-idirafter`, `-iprefix`,
