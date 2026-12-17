@@ -6183,13 +6183,15 @@ CONTINUATION = re.compile(r"^(?:\||where\b|termination_by\b|decreasing_by\b|"
 # A line beginning with `deriving` (in column 0 or indented) is judged
 # alone: the commands `deriving instance` and `deriving noncomputable
 # instance`, with only spaces between the words, end the span; a clause
-# `deriving C, ...`, with a class after spaces (possibly after `@[...]`), continues it; any
-# other (a comment or a line break after `deriving` or `noncomputable`)
-# is refused.
+# `deriving C, ...` in column 0 continues it (as on main: a class list
+# continued on the next column-0 line is not seen); an indented clause is
+# not decided and is refused (as on main); any other spelling (a comment,
+# a line break or whitespace other than spaces after `deriving` or
+# `noncomputable`) is refused.
 # The keyword boundaries are ASCII (a non-ASCII character after a
 # keyword, which may continue an identifier, is refused).
 DERIVING = re.compile(r"deriving(?![A-Za-z0-9_'!?.])")
-DERIVING_COMMAND = re.compile(r"deriving[ \t]+(noncomputable[ \t]+)?instance(?![A-Za-z0-9_'!?.])")
+DERIVING_COMMAND = re.compile(r"deriving +(noncomputable +)?instance(?![A-Za-z0-9_'!?.])")
 MODIFIERS = r"(?:(?:private|protected|noncomputable|partial|unsafe|nonrec)\s+)*"
 NAMED = r"(?:theorem|lemma|def|abbrev|instance|opaque|axiom|structure|inductive|class)"
 ATTRS = r"(?:@\[[^\]]*\]\s*)*"
@@ -6333,13 +6335,18 @@ RAW_TEXT = re.compile(r'r#+"')
 
 def refused_form(lines):
     """The first form in LINES that the span parser refuses rather than
-    lexes, as (line number, description), or None: a raw string literal
-    (an `r"`, `r#"`, ... outside comments and strings, whatever precedes
-    the `r`, or an `r#"`, `r##"`, ... anywhere), or a block comment opened
-    after a token and still open at the end of its line (closed on a later
-    line, it may hide or expose a command: `trivial /- c` then `-/ theorem
-    u`). Under the accidental threat model a form refused is a loud setup
-    error; no test file uses either (#411, ruling C)."""
+    lexes, as (line number, description), or None. The forms: a raw
+    string literal (an `r"`, `r#"`, ... outside comments and strings,
+    whatever precedes the `r`, or an `r#"`, `r##"`, ... anywhere); a block
+    comment still open at the end of the line where it opened, after a
+    token on that line or on a line that began inside a comment or string
+    (at any depth; closed on a later line, it may hide or expose a
+    command: `trivial /- c` then `-/ theorem u`); a `/-`, `--`, `r#` or
+    non-identifier `r"` inside an interpolated string's `{...}` (see
+    lex_state; best effort, #417). The line is the earliest that holds
+    one; on that line the checks run in the order above. Under the
+    accidental threat model a form refused is a loud setup error; no test
+    file uses any (#411, ruling C)."""
     depth, in_str, ev = 0, False, {}
     for i, l in enumerate(lines):
         m = RAW_TEXT.search(l)
@@ -6543,8 +6550,10 @@ def decl_span_lines(lines, name):
     the line where the comments began) does, indented otherwise.
 
     A file holding a form the scan refuses rather than lexes (see
-    refused_form: a raw string, a block comment opened after a token and
-    still open at the end of its line) gives a SpanError for every name. Main's
+    refused_form: a raw string, a block comment still open at the end of
+    its line after a token or on a line that began inside a comment or
+    string, a comment or raw-string opener in an interpolation's
+    `{...}`) gives a SpanError for every name. Main's
     parser before #411 (`_main_decl_span_lines`) referees the rest: its
     refusal of a duplicate declaration stands, and in a file whose text
     the quote toggling may misplace, or with syntax the scan does not
@@ -6553,7 +6562,7 @@ def decl_span_lines(lines, name):
     is refused. So the `deriving` rules give a span of their own only in
     files the toggling reads as Lean does, with Lean's own syntax."""
     key = hashlib.sha256("\n".join(lines).encode("utf-8", "surrogatepass")).digest()
-    if key not in _REFUSED_FORMS:  # one scan per file content and run
+    if key not in _REFUSED_FORMS:  # reused once published (not locked: concurrent first queries may both scan)
         _REFUSED_FORMS[key] = refused_form(lines)
     form = _REFUSED_FORMS[key]
     if form is not None:
@@ -6618,16 +6627,25 @@ def _head_span_lines(lines, name):
                     raise SpanError(f"line {i + 1} ({tok[:40]!r}) inside {name} has a non-ASCII "
                                     f"character next to a `deriving` keyword, which may continue "
                                     f"an identifier; cannot determine where {name} ends")
+                if re.match(r"deriving(?: +noncomputable(?![A-Za-z0-9_'!?.]))? *[^\S ]", tok):
+                    raise SpanError(f"line {i + 1} ({tok[:40]!r}) inside {name} has whitespace "
+                                    f"other than spaces after a `deriving` keyword; cannot "
+                                    f"determine where {name} ends")
                 if dc:
                     span, start = (start + 1, i + 1), None
                 elif eff[:1] not in ("", " ", "\t") and not re.match(
-                        r"deriving[ \t]*(?:$|/-|--)|deriving[ \t]+noncomputable(?![A-Za-z0-9_'!?.])", tok):
+                        r"deriving *(?:$|/-|--)|deriving +noncomputable(?![A-Za-z0-9_'!?.])", tok):
                     pass  # a column-0 clause continues the span, as on main
+                elif eff[:1] in (" ", "\t"):
+                    raise SpanError(f"line {i + 1} ({tok[:40]!r}) inside {name} is an indented "
+                                    f"`deriving` line other than `deriving instance` or `deriving "
+                                    f"noncomputable instance`: an indented clause is not "
+                                    f"supported (as on main); cannot determine where {name} ends")
                 else:
                     raise SpanError(f"line {i + 1} ({tok[:40]!r}) inside {name} begins with "
-                                    f"`deriving` not followed on the line by `instance`, "
-                                    f"`noncomputable instance` or a whole clause; cannot "
-                                    f"determine where {name} ends")
+                                    f"`deriving` not followed on the line by `instance` or "
+                                    f"`noncomputable instance` after spaces, nor by a class; "
+                                    f"cannot determine where {name} ends")
             elif (eff[:1] not in ("", " ", "\t") and not CONTINUATION.match(eff)) or COMMAND.match(eff):
                 span, start = (start + 1, i + 1), None
             elif AMBIGUOUS.match(eff):

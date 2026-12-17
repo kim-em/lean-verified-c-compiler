@@ -286,8 +286,8 @@ try:
     e = refusal('theorem t : True := by\n/- outer\n  /- inner\n  -/\n-/  trivial\naxiom o : Nat\n')
     check('a nested comment opened inside a comment and open at the end of its line refuses the file',
           e is not None and e.startswith('line 3 has a block comment opened on a line that began inside a comment'))
-    e = refusal('theorem t : True := by\n/- outer\n  /- inner -/ still the outer\n-/  trivial\naxiom o : Nat\n')
-    check('still: a nested comment closed on its line, inside a comment, is no trigger', e is None or 'line 3' not in e)
+    check('still: a nested comment closed on its line, inside a comment, is no trigger (the span is main\'s)',
+          tryspan('theorem t : True := by\n/- outer\n  /- inner -/ still the outer\n-/  trivial\naxiom o : Nat\n') == (1, 4))
     for src, line in (('def t : String := s!"{r"one\nopaque inside\nmore"}"\naxiom o : Nat\n', 1),
                       ('def t : String := s!"{1 /- example quote: "\nopaque inside\n-/ + 1}"\naxiom o : Nat\n', 1),
                       ('def t : String := s!"{1 -- a "quote\n  + 1}"\naxiom o : Nat\n', 1),
@@ -296,9 +296,9 @@ try:
         check(f'an opener in an interpolated string\'s `{{...}}` refuses the file: {src.splitlines()[line - 1][-22:]!r}',
               e is not None and e.startswith(f'line {line} has a `/-`, `--`'))
     for src in ('def t : String := "int f(int n) { if (n--) return 0; }"\naxiom o : Nat\n',
-                'def g := 0\ndef t : String := s!"{g}: a byte that is no integer"\naxiom o : Nat\n'):
+                'def t : String := s!"{1} -- literal suffix"\naxiom o : Nat\n'):
         check(f'still: no trigger in an ordinary string or after an interpolation closes: {src.splitlines()[-2][-28:]!r}',
-              tryspan(src) == ((1, 2) if src.startswith('def t') else (2, 3)))
+              tryspan(src) == (1, 2))
     check('a second comment on a line, left open, refuses the file',
           tryspan('theorem t : True := trivial /- first -/ /- second\n-/ theorem u : True := trivial\naxiom o : Nat\n', 't') == 'refused')
     e = refusal('theorem t : True := trivial\n/- first\n-/ /- second\n-/ theorem u : True := trivial\naxiom o : Nat\n')
@@ -368,6 +368,10 @@ try:
               tryspan('import Lean\nopen Lean Parser\n@[term_parser] def derivingLookalike : Parser :=\n'
                       '  node `Lean.Parser.Term.sorry (symbol "deriving" >> symbol "noncomputable" >> symbol "instance")\n'
                       'def t : Nat :=\n' + ind + 'deriving noncomputable instance\naxiom o : Nat\n') == 'refused')
+    for sep in ("\f", "\r", "\t"):
+        for cmd in (f"deriving{sep}instance Repr for S", f"deriving noncomputable{sep}instance Repr for S"):
+            check(f"whitespace other than spaces in {cmd!r} is refused",
+                  tryspan("structure S where\n  x : Nat\ntheorem t : True := trivial\n" + cmd + "\naxiom o : Nat\n") == "refused")
     check('a Unicode letter continuing `deriving` is refused',
           tryspan('def derivingα : Nat := 0\ndef t : Nat :=\nderivingα\naxiom o : Nat\n') == 'refused')
     for ind in ("  ", ""):

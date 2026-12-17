@@ -181,14 +181,16 @@ A line beginning with `deriving`, in column 0 or indented, is judged
 alone: `deriving instance` and `deriving noncomputable instance`, with
 only spaces between the words, are commands and end the span. A
 clause `deriving C, ...` continues it in column 0 and is refused when
-indented, as before (an indented clause, a class list on several lines
-or a term after it is not decided).
+indented, both as on main (an indented clause, a class list on several
+lines or a term after it is not decided; a column-0 class list continued
+on a column-0 line, `deriving Repr,` then `BEq`, ends the span there, as
+on main).
 A column-0 identifier such as `deriving.x` or `deriving'` continues the
 span, as before; a non-ASCII character next to `deriving` or
 `deriving instance` (`deriving℀`, `derivingα`, `deriving§`,
 `deriving instanceα`) may continue an identifier and is refused.
-Any other spelling (a comment or a line break after `deriving` or
-`noncomputable`) is refused. This rule
+Any other spelling (a comment, a line break or whitespace other than
+spaces after `deriving` or `noncomputable`) is refused. This rule
 comes before the column-0 rule above: a column-0 `deriving` line that it
 refuses is not taken for a command.
 
