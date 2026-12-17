@@ -74,7 +74,8 @@ theorem SInv.progress (hU : Units L) {log : List Event} {s : State} (hs : SInv L
     refine .inr (.inr (.inr (.inr ?_)))
     obtain ⟨-, hact, P, B, -, he, hh, hl, hc, -⟩ := hs
     cases hd : e.done with
-    | none => exact expr_step E (fun h => def_noVariadic hU h) (units_paramsNotComp hU) (units_paramsNotEnum hU) he hh hd
+    | none => exact expr_step E (fun h => def_noVariadic hU h) (units_paramsNotComp hU) (units_paramsNotEnum hU)
+                (units_paramsNotAtomicCplx hU) he hh hd
     | some fp₀ =>
       cases e with
       | val v fp =>
@@ -125,6 +126,7 @@ theorem SInv.progress (hU : Units L) {log : List Event} {s : State} (hs : SInv L
         | stmtVal => exact hc.elim
         | asmOp => exact hc.elim
         | initBF _ _ _ _ => exact hc.elim
+        | vlaBound | vlaAlloc => exact hc.elim
       | loc p fp =>
         cases c with
         | discard => exact ⟨_, _, .discardL⟩

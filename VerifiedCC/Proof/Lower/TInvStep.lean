@@ -319,6 +319,17 @@ theorem TInvAt.cstep (hT : ∀ P ∈ ps, TypedAt fl P) {E : C.EnvSpec} {log : Li
     simp only [Typed.stmt, Typed.stmts, Bool.and_eq_true] at h₁; exact h₁.2
   | blockUB => trivial
   | trap => trivial
+  -- Variable length arrays and `alloca` are outside the slice.
+  | vlaBoundS | vlaAllocS | vlaFreeS | vlaExitS | vmDeclS | vmStaticS =>
+    obtain ⟨-, -, P, B, -, hg, -⟩ := hsi
+    simp [Progress.GoodS, Typed.stmt] at hg
+  | vlaBoundV | vlaAllocV =>
+    obtain ⟨-, -, P, B, -, -, -, -, hc, -⟩ := hsi
+    exact hc.elim
+  | vlaBoundUB | vlaAllocUB | allocaUB => trivial
+  | alloca _ _ _ hp =>
+    obtain ⟨-, -, -, -, -, he, -⟩ := hsi
+    exact (Progress.not_GR_embedder (Progress.plugRet_GR hp he).1).elim
   | @initS x steps _ a _ _ _ lv _ hlv =>
     obtain ⟨⟨P, hP, h₁, h⟩, hf⟩ := hs
     refine ⟨⟨P, hP, rfl, ?_, h⟩, hf⟩
@@ -498,7 +509,7 @@ theorem TInvAt.cstep (hT : ∀ P ∈ ps, TypedAt fl P) {E : C.EnvSpec} {log : Li
     · exact ⟨hs.1.mono fun _ _ ⟨_, hc, h⟩ => ⟨(stmt_for hc).2.2, hc, h⟩, hs.2⟩
     · exact ⟨hs.1.mono fun _ _ ⟨_, _, h⟩ => ⟨rfl, h⟩, hs.2⟩
   | forStepV => exact ⟨hs.1.mono fun _ _ ⟨_, hc, h⟩ => ⟨hc, h⟩, hs.2⟩
-  | condUB | retMissingUB | initUB | initVolUB => trivial
+  | condUB | retMissingUB | initUB | initVolUB | initVolCplxUB => trivial
   | retV => exact hs.2
   | initV => exact ⟨hs.1.mono fun _ _ ⟨_, _, h⟩ => ⟨rfl, h⟩, hs.2⟩
   | initNullptr => exact ⟨hs.1.mono fun _ _ ⟨_, _, h⟩ => ⟨rfl, h⟩, hs.2⟩

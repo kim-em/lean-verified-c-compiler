@@ -56,6 +56,7 @@ summarised here, not re-argued.
 | `BitField.lean` | bit-field reads and read-modify-write stores (`Mem.BFRead`, `Mem.BFWrite`), the bounds of a bit-field's initialisation (`BFInit`) |
 | `Mem.lean` | blocks, pointer values, bytes, values, placements, loads and stores, pointer operations, sharing with the environment |
 | `Float.lean` | floating point: formats, constants, arithmetic, negation, comparisons, truth values, conversions (the C view of `lean-hardware-float`) |
+| `Complex.lean` | the complex types: values, negation, equality, truth values, GCC's multiplication and division as nondeterministic floating computations (`FComp`) |
 | `FltCompound.lean` | floating compound assignment and `++`/`--`: the constant `1.0` of each format, the nodes of the slice |
 | `Value.lean` | the slice's types, type compatibility, integer arithmetic, conversions, truth values, ABI-level values, the arguments of calls |
 | `Program.lean` | linked translation units, symbols, linking checks (`Linked.WF`), the startup memory (`InitMem`) |
@@ -71,14 +72,15 @@ summarised here, not re-argued.
 | `Step.lean` | statements, calls, returns, volatile accesses, atomic operations, the environment's steps, multi-event steps (`State.emit`); the open semantics `openLTS` |
 | `VolRMW.lean` | volatile read-modify-write: compound assignment and `++`/`--` of a volatile lvalue (`VolRMW`) |
 | `Args.lean` | the program's arguments (`ProgArgs`), their objects at startup (`ArgsMem`), the parameters of `int main(int argc, char *argv[])` (`ArgvParams`) |
+| `Vla.lean` | helpers of the variable length array and `alloca` rules: run-time lengths, the operands of the VLA nodes, alignments, the declaration of `__builtin_alloca` |
 | `Closed.lean` | linking (`Linked.link`) and closing: the whole-program semantics `closedLTS` |
 | `EnumFloat.lean` | the conversions between the enumerated types and the floating types: the compatible integer type (`enumCompat`), the types of the conversion (`enumFltConvTys`) |
 | `SmallGaps.lean` | helpers of the small constructs (*Small constructs*): enumerated types across units, the 128-bit integer types' floating conversions, `nullptr_t`'s value, range designators' temporaries |
 | `LinkAttrs.lean` | GNU linkage attributes and inline-only definitions: symbol resolution (`Linked.Resolves`) and the semantics of units that have them (`openLTSA`, `closedLTSA`) |
 | `Tls.lean` | thread storage duration: the threads' instances of the thread-local objects (`TlsMap`, `TlsInstance`), the designation of a name by the evaluating thread (`Linked.resolveIn`), the end of a thread (`TlsExit`) |
-| `SemTests.lean`, `SemTestsR1.lean`, `SemTestsR2.lean`, `SemTestsR3.lean`, `SemTestsR4.lean`, `SemTestsR5.lean`, `SemTestsOverflow.lean`, `SemTestsBuiltins2.lean`, `SemTestsJump.lean`, `SemTestsVolatile.lean`, `SemTestsVolRMW.lean`, `SemTestsFloat.lean`, `SemTestsFltCompound.lean`, `SemTestsVarargs.lean`, `SemTestsStrings.lean`, `SemTestsMainArgv.lean`, `SemTestsCompoundCall.lean`, `SemTestsSmallGaps.lean`, `SemTestsInt128Float.lean`, `SemTestsAsm.lean`, `SemTestsCompLit.lean`, `SemTestsCompat.lean`, `SemTestsCompLitBF.lean`, `SemTestsAtomics.lean`, `SemTestsEnumAbi.lean` | definitions-only regression tests (see *Validation*) |
+| `SemTests.lean`, `SemTestsR1.lean`, `SemTestsR2.lean`, `SemTestsR3.lean`, `SemTestsR4.lean`, `SemTestsR5.lean`, `SemTestsOverflow.lean`, `SemTestsBuiltins2.lean`, `SemTestsJump.lean`, `SemTestsVolatile.lean`, `SemTestsVolRMW.lean`, `SemTestsFloat.lean`, `SemTestsFltCompound.lean`, `SemTestsComplex.lean`, `SemTestsVarargs.lean`, `SemTestsStrings.lean`, `SemTestsMainArgv.lean`, `SemTestsCompoundCall.lean`, `SemTestsSmallGaps.lean`, `SemTestsInt128Float.lean`, `SemTestsAsm.lean`, `SemTestsCompLit.lean`, `SemTestsCompat.lean`, `SemTestsCompLitBF.lean`, `SemTestsAtomics.lean`, `SemTestsEnumAbi.lean`, `SemTestsVla.lean` | definitions-only regression tests (see *Validation*) |
 | `SemTestsLinkAttrs.lean` | definitions-only regression tests of symbol resolution |
-| `SemTestsJumpFrontend.lean`, `SemTestsVolatileFrontend.lean`, `SemTestsVolRMWFrontend.lean`, `SemTestsFloatFrontend.lean`, `SemTestsFltCompoundFrontend.lean`, `SemTestsVarargsFrontend.lean`, `SemTestsMainArgvFrontend.lean`, `SemTestsSmallGapsFrontend.lean`, `SemTestsAsmFrontend.lean`, `SemTestsCompLitFrontend.lean`, `SemTestsLinkAttrsFrontend.lean`, `SemTestsAtomicsFrontend.lean`, `SemTestsEnumAbiFrontend.lean` | tests at the frontend boundary, on C source run through the pinned frontend |
+| `SemTestsJumpFrontend.lean`, `SemTestsVolatileFrontend.lean`, `SemTestsVolRMWFrontend.lean`, `SemTestsFloatFrontend.lean`, `SemTestsFltCompoundFrontend.lean`, `SemTestsVarargsFrontend.lean`, `SemTestsMainArgvFrontend.lean`, `SemTestsSmallGapsFrontend.lean`, `SemTestsAsmFrontend.lean`, `SemTestsCompLitFrontend.lean`, `SemTestsLinkAttrsFrontend.lean`, `SemTestsAtomicsFrontend.lean`, `SemTestsEnumAbiFrontend.lean`, `SemTestsVlaFrontend.lean` | tests at the frontend boundary, on C source run through the pinned frontend |
 | `SemTestsMultidim.lean` | arrays of arrays: definitions-only tests, and tests at the frontend boundary |
 | `SemTestsEnumFloat.lean` | the conversions between the enumerated types and the floating types: definitions-only tests, and tests at the frontend boundary |
 | `SemTestsBitfields.lean` | bit-fields, at the frontend boundary (layouts and startup bytes against GCC's) and on the rules |
@@ -117,14 +119,26 @@ globals, external calls and callbacks.
 Precisely, the expression nodes with rules are: variables, integer
 constants and `float` and `double` constants, the conversions `lvalue`,
 `arrayDecay`, `functionDecay`, `intPromotion`, `usualArith`,
-`defaultArgPromotion`, `assign`, `cast` (between integer types, and
-between `float`, `double` and the integer types, and a `cast` to the
+`defaultArgPromotion`, `assign`, `cast` (between integer types;
+between `float`, `double` and the integer types; between `float
+_Complex` or `double _Complex` and each other, those real types or the
+integer types, as for `assign`, while under `usualArith` a complex
+operand converts only to a complex type, never discarding an imaginary
+part, and for `+`, `-`, `*` and `/` a real operand stays real, though it
+may widen to another real type (`float x + double _Complex z` converts
+`x` to `double`), 6.3.1.8p1, while for `==`, `!=` and the arms of `?:`
+it converts to the complex type (`z == x`, `c ? z : x`; 6.5.9p4,
+6.5.15p5);
+*Complex types*, though the intake refuses complex types; and a `cast` to the
 operand's own pointer or structure type: *Small constructs*), `toBool`,
 `nullToPointer`, `pointerToInt`, `intToPointer`, `pointerToPointer`,
 `toVoid`; `unary`, `logNot`, `arith` and `cmp` on integers and on
 `float` and `double` (*Floating point*: of the `unary` operators only `-`,
 not `long double`, and no
-floating `%`), `cmp` on pointers,
+floating `%`) and on `float _Complex`
+and `double _Complex` (*Complex types*: `+ - * /`, unary `-`, `==` and
+`!=`), complex constants, `__real__`/`__imag__` (`complexPart`) and
+`__builtin_complex`, `cmp` on pointers,
 `ptrAdd`, `ptrDiff`, `logAnd`,
 `logOr`, `cond`, `comma`, `deref`, `addrOf`, `assign`, `compoundAssign`,
 `ptrCompoundAssign`, `incDec`, `ptrIncDec` (`compoundAssign` and `incDec`
@@ -246,6 +260,8 @@ storage*) ahead of the compiler, whose intake still refuses it.
 * `f32 b`, `f64 b`: a `float` or `double`, its IEEE 754 binary32 or
   binary64 bit pattern (*Floating point*). Every NaN keeps its sign and
   payload.
+* `c32 re im`, `c64 re im`: a `float _Complex` or `double _Complex`, the
+  bit patterns of its real and imaginary parts (*Complex types*).
 * `void`: the value of an expression of type `void`.
 * `agg bs`: a structure or union, its object representation: its
   `objSize` bytes, padding and indeterminate bytes included (*Structures
@@ -720,11 +736,13 @@ The varargs builtins (`va_start`, `va_end`, `va_copy`) and `va_arg`
 have rules: *Variadic functions*. The object sizes and the overflow
 predicates have rules of their own (*Object sizes, overflow predicates
 and the checking functions*), and so do `__builtin_fabs` and
-`__builtin_sqrt` (*Floating builtins*). The other builtins
-(`__builtin_va_arg_pack`, `__builtin_complex` and the embedder's) are
-outside the slice (`Slice`, `ExprNode.forbidden?`: `slice.builtin` for
-the varargs packs and the embedder's builtins, `slice.complex` for
-`__builtin_complex`), and outside the semantics
+`__builtin_sqrt` (*Floating builtins*). `__builtin_complex` has a rule
+too, `Red.builtinComplex` (*Complex types*): `kidsOf` unfolds it, so its
+operands are evaluated, with the same conflict checks as any operator's;
+the intake still refuses it, like every complex form (`Slice`,
+`ExprNode.forbidden?`: `slice.complex`). The other builtins
+(`__builtin_va_arg_pack` and the embedder's) are outside the slice
+(`slice.builtin`), and outside the semantics
 too: `kidsOf` does not unfold them, so their operands are not evaluated
 and an execution that reaches one is stuck, not undefined in an operand
 (`unsupported_builtin_stuck`). The same holds for a byte swap or bit
@@ -784,8 +802,9 @@ This part (builtins2) gives a semantics to `__builtin_object_size` and
 `__builtin_fabs` and `__builtin_sqrt` (under *Floating point*, *Floating
 builtins*), and the contract shape of the checking functions. It leaves
 without a rule the varargs builtins, `__builtin_va_arg_pack` and
-`__builtin_va_arg_pack_len`, `__builtin_complex` and the embedder's
-builtins. The intake still refuses all of these (`Frontend/Slice`:
+`__builtin_va_arg_pack_len`, and the embedder's builtins
+(`__builtin_complex` has its own rule, `Red.builtinComplex`, under
+*Complex types*). The intake still refuses all of these (`Frontend/Slice`:
 `slice.builtin` for the object sizes and the overflow predicates,
 `slice.expr` for `fabs` and `sqrt`), so no compiled program reaches the
 new rules yet. Semantics tests:
@@ -1257,7 +1276,7 @@ is unchanged.
 | alignment: the element type's, to any depth, for arrays of fixed length (`objAlign` of `int [][3]` is `none`, as of `int []`); a pointer's alignment reads the innermost element type through any lengths (`ptrAlign` of `int (*)[][3]` is 4) | System V AMD64 ABI §3.1.2 ("an array uses the same alignment as its elements") | `objAlign`; `ptrAlign`, `arrayBase` |
 | a local array of at least 16 bytes, of any rank, is 16-aligned | System V AMD64 ABI §3.1.2 | `localAlign` (the whole object's `objSize`) |
 | `a[i][j]` is `*(*(a + i) + j)`: `a` decays to `int (*)[3]`, `a + i` moves `i` rows of 12 bytes, `*(a + i)` designates the row, an `int [3]`, which decays to `int *` | 6.5.2.1p2, p3, 6.3.2.1p3, 6.5.6p8 | the frontend's nodes (its `ptrAdd` scale), `Red.ptrAdd`, `Red.deref`, `Red.arrayDecay` |
-| a row designator decays only if a whole row's bytes are there, aligned for the element: `a[2]`, one past the last row, does not (so `a[2][0]` is undefined, `&a[2][0]` too); neither does a designator with fewer than 12 bytes left. This is a check of a byte range, not that a row starts there (*Known imprecisions*) | 6.5.6p8, 6.5.3.2p4 | `arrayExtent` (the row's `objSize`), `Mem.Resolve` |
+| a row designator decays only if a whole row's bytes are there, aligned for the element: `a[2]`, one past the last row, does not (so `a[2][0]` is undefined, `&a[2][0]` too); neither does a designator with fewer than 12 bytes left. This is a check of a byte range, not that a row starts there (*Known imprecisions*) | 6.5.6p8, 6.5.3.2p4 | `arrayExtent` (the row's `rowSize`), `Mem.Resolve` |
 | a conversion from an object pointer other than `void *` to a pointer to an array of arrays (`(int (*)[2][3])(char *)p`) is undefined unless the pointer is aligned for the element type at its innermost depth (a conversion from `void *` is not checked, as for any pointer type: *Alignment*); for structures or unions there, none is checked, as for a pointer to a structure (*Structures and unions*, *Alignment checks*) | 6.3.2.3p7 | `Conv.ptrToPtr`, `ptrAlign`, `arrayBase` |
 | `p - q` of row pointers counts rows, and is undefined unless the distance is a whole number of rows | 6.5.6p9 | `Red.ptrDiff` (the frontend's scale) |
 | `sizeof a`, `sizeof a[0]`: integer constants | 6.5.3.4p2 | the frontend folds them |
@@ -2209,6 +2228,415 @@ undefined first, so that `-Werror` does not reject the redefinition),
 with a test that checks the two paths' macros together
 (docs/design/FLOATS.md, section 3).
 
+## Complex types (`Complex.lean`, milestone 4)
+
+`float _Complex` and `double _Complex` (C17 6.2.5p11) have the
+representation and alignment of an array of two elements of the
+corresponding real type, the real part first (6.2.5p13; they are not
+array types): 8 bytes aligned to 4, and 16 aligned to 8 (the frontend's
+`Target.complexLayout`; `layout`). A value is its two parts' bit patterns
+(`Val.c32`, `Val.c64`), each a value of the real type's format
+(*Floating point*); a load reads the bytes as the two patterns, real
+first, without canonicalising (`Chunk.cplx`, `Decode.cplx`,
+`cplxOfBytes`), and a store writes them (`Mem.encode`; `encode_parts`,
+`decode_parts`). `long double _Complex` has no values here, on every
+target (`cplxFmt`; the frontend refuses it as a value): on the default
+one, as `long double` has none (no size or chunk); and also where `long
+double` has the format of a `double` (`x86_64_linux_ldbl64`), although
+there a real `long double` does have a size, a chunk and values (it is
+only kept from the environment boundary, `abiFmt`), while `long double
+_Complex` has none (`layout_ldbl64`).
+The operations follow Annex G as GCC applies it by default (`-O0`, no
+`-ffast-math`, `-fcx-fortran-rules` or `-fcx-limited-range`), where GCC
+departs from Annex G too (**model choice**, GCC compatibility:
+`(FLT_MAX + FLT_MAX i)/(∞ + ∞i)` is `NaN + 0i` as GCC 14 computes it,
+the binary32 recovery's sum overflowing before its product with zero,
+though G.5.1p4 asks for a complex zero; `annexG_f32_overflow`), as
+lean-c-frontend's `docs/AST.md` (*Complex arithmetic*) and `docs/INTERP.md`
+(*Complex multiplication and division*, the agreed profile entry,
+lean-c-frontend issue #11) describe them, which match GCC 13 and 15 on
+x86-64 (the frontend's tests), except at three boundaries of `double
+_Complex` division, where the semantics follows GCC (**model choice**:
+GCC 14's results, measured black-box, not the profile entry's; below,
+and lean-c-frontend issue #145); older GCCs differ in both formats:
+GCC 11's libgcc divides `double _Complex` without the scaling, so
+`(DBL_MAX + DBL_MAX i)/(DBL_MAX + DBL_MAX i)` is `NaN + 0i` there and
+`1 + 0i` here, and divides `float _Complex` in binary32, without the
+widening to binary64, so a run-time `(FLT_MAX + FLT_MAX i)/(FLT_MAX +
+FLT_MAX i)` is `NaN + 0i` with the host's GCC 11.5 at `-O0` and `1 +
+0i` here and with GCC 14 (both checked black-box on x86-64). The semantics does not claim
+Annex G conformance (docs/PROFILE.md); like the floats' operations, its
+results are those of a GCC-compiled program in the profile's dialect.
+
+* **Constants** (6.4.4.2; GNU imaginary constants): the frontend's two
+  bit patterns, in the format of the type's parts (`Red.complexConst`,
+  `complexConst_double`); `2.0i` is `+0 + 2i` (`frontend_parts`).
+* **Parts** (GNU `__real__`, `__imag__`; lean-c-frontend `docs/AST.md`,
+  *Parts*): of a complex rvalue, its part (`Red.complexPartVal`,
+  `complexPart_rvalue`); of a complex lvalue, the part's object, the real
+  part at offset 0 and the imaginary part at the size of the real type
+  (6.2.5p13: the second element; `Red.complexPartLoc`,
+  `complexPart_lvalue`). As for a member, the operand must designate a
+  whole complex object, as far as the model's bounds see one: a range of
+  the complex type's size and alignment within the allocated block
+  (`Mem.PtrAdd` by its size); the model does not check the extent of
+  the complex subobject itself, so for `struct { double _Complex z[1];
+  double pad[2]; } s`, `&__real__ *(s.z + 1)` gives the address of
+  `pad`, though `*` on the one-past pointer is undefined (6.5.6p8), as
+  pointer arithmetic within a block is in general here:
+  `__real__ *p` with `p` pointing to an 8-byte object is undefined, as
+  `(*p)` designates no `double _Complex` (6.5.3.2p4, 6.5.6p8;
+  `complexPart_small_ub`), and so is `__real__ *p` with `p` not aligned
+  for the complex type, though the whole object fits and no access
+  follows (6.3.2.3p7: `(*p)` designates no object of that type;
+  `complexPart_misaligned_ub`). A member operand is not checked for
+  alignment, as `Red.member` checks none: for `struct
+  __attribute__((packed)) { char c; double _Complex z; } s`, `&__real__
+  s.z` is the address at offset 1, as GCC 14 gives it, and so are
+  `&__real__ ({ s.z; })`, `&__real__ *&s.z` (`*&E` is `E`, 6.5.3.2p4
+  and its footnote) and `&__real__ *((&s.z + 0) + 0)` (`isMemberLv`, the
+  forms of `lvThrough`), and so is an element of a member array
+  (`&__imag__ s.w[1]` for `double _Complex w[2]`, 6.5.2.1p2: `lvThrough`'s
+  decayed array plus an index), though the array's decay itself checks
+  the array's alignment (`Red.arrayDecay`), so a misaligned packed member
+  array is undefined before any part is designated (*Known
+  imprecisions*; `complexPart_packed_member`,
+  `complexPart_packed_stmtExpr`, `complexPart_packed_derefAddr`,
+  `frontend_member_part_forms`). A conversion of the misaligned address
+  is undefined itself, before any part is designated: `&__real__ *(const
+  double _Complex *)&s.z` is undefined (6.3.2.3p7, `Conv.ptrToPtr`;
+  `packed_qualcast_ub`), though `isMemberLv` recognises its operand. The
+  operand is recognised by its form: through a pointer object, as in
+  `p = &s.z, &__real__ *p`, the part designation is undefined, since
+  `*p` with `p` misaligned designates no complex object. An access of the part is decided by
+  the access, as for any packed member: a load or store of the `double`
+  at offset 1 asks for its type's alignment (`Mem.Load`, `Mem.Store`),
+  so it is undefined here where GCC reads and writes it. This is the
+  existing treatment of every misaligned packed scalar member (packed
+  members are outside the semantics' structures, and the intake refuses
+  packed structures), not a rule of the complex types. An ambiguous `p` (one past one object and the
+  start of another) is committed to the object after it, the one that
+  holds the whole complex object (`complexPart_amb_commits`). The
+  frontend gives `__real__ e` of a real operand as `e` itself, and
+  `__imag__ e` as `(void)e, 0` when `e` has side effects (a comma
+  expression: `e` is still evaluated, so `__imag__ f()` calls `f`), and
+  as `0` alone otherwise, with no `complexPart`: `__imag__ (*p)` with a
+  `double *p` has no dereference in the elaborated AST, so it is `0`
+  even for a null `p` (lean-c-frontend, `CFrontend/Elab/Body.lean`).
+  C17 does not specify the GNU `__imag__`, so whether its operand is
+  evaluated is the dialect's: the pinned frontend evaluates no
+  dereference there, and GCC 11 at `-O0` emits no load, so the result
+  is `0`. The dereference would be undefined (6.5.3.2p4) only if it
+  were evaluated.
+* **`__builtin_complex(x, y)`** (GCC's manual, *Other Builtins*): the
+  complex value with parts `x` and `y`, of one real type, without
+  arithmetic (`Red.builtinComplex`, `builtinComplex_pair`). Its operands
+  are unsequenced, so a conflict between them is undefined (6.5p2,
+  `builtinComplex_conflict_ub`). GCC documents it as a built-in
+  function, so it is sequenced as the other builtins are (*Builtins*,
+  `RExpr.isBuiltin`): its value settles the sequenced operators before
+  it as a call's return does, and `x += (x = 3.0, __real__
+  __builtin_complex(y, 0.0))` is defined, as `x += (x = 3,
+  __builtin_popcount(15u))` is (`builtinComplex_settles`); like them it
+  lets no pending store pass and admits no early compound read
+  (`liftThrough`, `exprEarlyOk`, `builtin_complex_holds_order`, *Deferred
+  stores and early reads*), so that read comes after the store. (GCC 14's
+  `-Wsequence-point` warns on both alike.) The sequencing is the
+  builtin's, and the semantics sees only what the frontend leaves: the
+  pinned frontend folds `__builtin_complex` of two constants into a
+  complex constant (`frontend_builtin_fold`), so `x += (x = 3.0, __real__
+  __builtin_complex(2.0, 0.0))` has no builtin and is undefined, though
+  GCC 14 gives `5.0`. C17 does not specify `__builtin_complex`, so it
+  does not classify the source expression: 6.5.16p3 (the operands of
+  `+=` are unsequenced) and 6.5p2 make undefined only the folded
+  expression, with a constant in the builtin's place. That is not a
+  refusal: the program is classified undefined (`.wrong`), so the
+  compiler may do anything with it, where the model's builtin sequencing
+  would define it. The elaboration loses the sequencing the model gives
+  the builtin, so the classification is spurious undefined behaviour.
+  This is listed with the known imprecisions. `creal` and `cimag` are library
+  functions here, not builtins: calls to the environment, which pass a
+  complex argument, so they are outside the domain (`FltCallOut`, the
+  environment boundary below) and no program of the domain calls them;
+  `__real__` and `__imag__` are the slice's way to a part.
+* **Conversions** (6.3.1.6, 6.3.1.7): an integer of at most 64 bits or a
+  real floating value converts to a complex type as to the corresponding
+  real type, with an imaginary part of `+0` (`Conv.intToCplx`,
+  `fltToCplx`; `int_to_cplx`, `flt_to_cplx`); between the complex types
+  each part converts as between the real types (`cplxToCplx`,
+  `cplx_to_cplx`); to a real floating or integer type the imaginary part
+  is discarded and the real part converted (`cplxToFlt`, `cplxToInt`,
+  `cplx_to_real`), undefined where that conversion is (an out-of-range
+  real part to an integer type, 6.3.1.4p1; `cplx_to_int_ub`). The
+  implicit conversion to a bit-field (assignment, initialiser) is to the
+  field itself (6.7.2.1p10), so its truncated real part must fit the
+  field's width, as for a real floating source (`bfFromFloat`,
+  `bf_from_cplx`, and from C source `frontend_bf_from_cplx`); an
+  explicit cast converts to its own type first. That check is of the
+  assignment and of the run-time initialisation (`Red.bfAssign`,
+  `Step.initBFV`). A static initialiser is the frontend's bytes, as every
+  static object's is (`InitBlock.objUnit`), and no rule of the semantics
+  checks it: for `static struct { unsigned a : 3; } x = {
+  __builtin_complex(8.0, 1.0) };` (a constant out of the field's range,
+  against 6.6p4) the frontend gives zero bytes, as it does for the real
+  initialiser `8.0`. The
+  integers of more than 64 bits (`__int128`, `unsigned __int128`)
+  convert the same way, through the real conversions of *Small
+  constructs* (`wideIntToFlt` to, `fltToInt` from: `Conv.wideToCplx`,
+  `cplxToWide`; `wide_to_cplx`, `cplx_to_wide`,
+  `int128_toCplx_not_low64`). An enumerated type converts as its
+  compatible integer type (`Red.convEnumFlt`, `enumFltConvTys`; *Enumerated
+  types and the floating types*). To `_Bool`
+  the conversion is `toBool` (6.3.1.2): true when either part is nonzero
+  (`cplxTruth`, `cplx_to_bool`). The usual arithmetic conversions of
+  `+ - * /` keep each operand's domain (6.3.1.8p1): a complex operand
+  converts to a complex type, a real or integer one to the real type
+  (`usualArith_keeps_domain`, `frontend_mixed`). Where the operation
+  needs one complex type, the real operand does convert to it, with an
+  imaginary part of `+0`: the operands of `==` and `!=` (`z == 1`
+  compares `z` with `1 + 0i`, 6.5.9p4), the arms of `?:` with a complex
+  and a real arm (the result has the common type, 6.5.15p5;
+  `frontend_ops`), and the right operand of an assignment (6.5.16.1p2;
+  `frontend_convs`); the default argument
+  promotions do not apply to a complex value (6.5.2.2p6 promotes only
+  `float`; `slice_convs`).
+* **Arithmetic** `+ - * /` (6.5.5, 6.5.6, G.5.1, G.5.2; `Red.carith`,
+  `CplxArith`): the frontend's `arith op complexFloat|complexDouble`, each
+  operand of the complex type or of its corresponding real type. The
+  computation is GCC's on x86-64. Off x86-64 a `double _Complex`
+  quotient by a complex value (`z / w`, `x / z`) evaluated at run time
+  is outside the slice, so it is stuck (`CplxOpOk`, `cplx_div_target`);
+  a quotient of constants the frontend folds (`(8.0 + 4.0i) / (2.0 +
+  1.0i)`, a complex constant in the AST) has no division node and is
+  not affected, while `x / (2.0 + 1.0i)` is a division and is: AArch64 GCC contracts
+  the multiply-adds of that algorithm into fused ones, which `CplxArith`
+  does not model (lean-c-frontend `docs/INTERP.md`). The quotient by a
+  real value (`z / x`, two divisions), the product, and the `float
+  _Complex` quotient (computed in binary64) are the same on both
+  targets. A real
+  operand takes part as a real value, not as a complex value with a zero
+  imaginary part (the formulas for a real and a complex operand, as GCC
+  computes them: G.5.1p2 for multiplication, G.5.1p3 for division by a
+  real operand, G.5.2p2 for addition and subtraction): `x + (a + bi)` is `(x + a) + bi`, `x - (a +
+  bi)` is `(x - a) - bi`, `x · (a + bi)` is `xa + xbi`, `(a + bi)/x` is
+  `a/x + (b/x)i`; so `1.0 + (2 - 0i)` keeps the imaginary part `-0`, where
+  `(1 + 0i) + (2 - 0i)` has `+0` (`mixed_table`). Two complex values add
+  and subtract part by part. The product of two complex values, their
+  quotient, and a real value divided by a complex one are GCC's
+  algorithms (**model choice**, GCC's: `x / z` is computed as `(x +
+  0i)/z`, by the complex division) (`cmul`, `cdiv`), exactly as
+  lean-c-frontend's `docs/INTERP.md` specifies them for x86-64, except
+  as said for `double _Complex` `/`: for `*`,
+  the products and sums of the textbook formula, then, when both parts
+  are NaN, G.5.1 Example 1's recovery of infinite factors and of an
+  overflowed product (`(∞ + NaN i)(1 + 0i)` is infinite, `muldiv`); for
+  `float _Complex` `/`, the formula in binary64 with each part narrowed,
+  then G.5.1 Example 2's recovery in binary32 on the original parts; for
+  `double _Complex` `/`, GCC's scaling by the divisor's larger part as
+  Smith's branch picks it (`|d|` if `|c| < |d|`, else `|c|`, a NaN `c`
+  included): all four parts halved when it is at least `DBL_MAX/2`;
+  multiplied by `2^52` when it is below `2^-52`, or when it is below
+  `DBL_MAX/2/2^52` and one dividend part's magnitude is below `DBL_MIN` while the
+  other is below `DBL_MAX/2/2^52`. Then Smith's algorithm, with GCC's
+  alternative formula unless the ratio's magnitude is above `DBL_MIN`,
+  each `p·q + s` a product and then a sum (no fused multiply-add), and
+  then the recovery on the scaled values (`(DBL_MAX + DBL_MAX i)/(DBL_MAX
+  + DBL_MAX i)` is `1 + 0i`, `muldiv`). The profile entry (and so the
+  pinned frontend's interpreter) differs from GCC in three places, and
+  the semantics follows GCC. The entry scales by `max(|c|, |d|)`; it
+  scales up whenever both operands' larger parts are below
+  `DBL_MAX/2/2^52`; and it takes the alternative formula only when the
+  ratio is below `DBL_MIN`. `gcc_boundaries` has a quotient for each,
+  for the ratio one in each of Smith's branches, with GCC 14's bits:
+  `(0 + DBL_MAX i)/(DBL_TRUE_MIN + DBL_EPSILON i)` is `∞ + ∞i`.
+  `tests/complex-gcc/profile.c` restates the whole profile, both formats'
+  `*` and `/` and the mixed real/complex operations (a real operand
+  taking part as a real value: `(∞ + 1i)·2.0` is `∞ + 2i`, while `(∞ +
+  1i)·(2 + 0i)` is `∞ + NaN i`, `mixed_vs_complex`), in C and compares
+  it with the compiler's results. These are cross-checks against a host
+  compiler, not lvcc's reference compiler (the pinned GCC 11 of decision
+  43, which divides without the scaling, so the profile is not its
+  arithmetic). Which division lvcc's compiled code follows is decided
+  when complex arithmetic reaches the compiler (the slice refuses complex
+  types until then), under three constraints: decision 43 points to the
+  pinned GCC 11, but C17 Annex G does not fix the algorithm, so a
+  semantics permitting the outcomes of both GCC 11's and the scaled
+  algorithm would be faithful too, as a GCC-compatibility choice
+  (**model choice**) and not as Annex G conformance: G.5.1p4 still asks
+  for a complex zero from a finite value divided by a complex infinity,
+  and `(DBL_MAX + DBL_MAX i)/(∞ + ∞i)` is `NaN + 0i` with the host's GCC
+  11.5 at `-O0` (`0 + 0i` with GCC 14), as the binary32 case already is
+  here (`annexG_f32_overflow`); lvcc's runtime routine, like this
+  semantics, is clean-room (libgcc is GPL: neither may be derived from
+  its source, only from public papers and black-box behaviour); and the
+  compiled routine must refine the semantics. With the host's
+  GCC 14.2 at `-O0` on x86-64 there is no mismatch on 20 million operand
+  quadruples (special values, the ends of the range, these boundaries,
+  random bit patterns and random powers of two; the `float` operands
+  narrowed from these, or one time in four a random binary32 pattern,
+  signalling NaNs included), nor on the fixed
+  quotients of `gcc_boundaries`, `nan_sign_scaled` and
+  `annexG_f32_overflow` and `mixed_vs_complex`, which it checks first,
+  nor on the eight mixed operations of each quadruple (`z * x`, `x *
+  z`, `z / x`, `x / z`, and `z + x`, `x + z`, `z - x`, `x - z` in both
+  orders, whose real part is computed and whose imaginary part is
+  copied or negated), nor on the parts that those copy or negate
+  (compared bit for bit, a signalling and a quiet NaN with a payload in
+  each format: `sub_copy_table`). The profile entry as
+  written had 2245 mismatches on the quadruples, as sampled before the
+  raw binary32 patterns were added. Since the C restatement could
+  agree with GCC while the Lean computation does not, the compiler's
+  bits on the first 48 quadruples of each format (`profile.c --corpus`,
+  the host's GCC 14 at `-O0`, a cross-check as above) are checked in as `gccCorpus64` and `gccCorpus32`,
+  and `gcc_corpus` runs the semantics' `cmul` and `cdiv` on them
+  (`FComp.runX86`) and compares, every NaN one value. The corpus records
+  a NaN result as the default quiet NaN and draws each operand in its
+  own statement, so it does not depend on the compiler's NaN payloads or
+  evaluation order, and `run.sh` checks the checked-in block is the
+  output of the compiler under test.
+  Each floating operation of these computations has the results the C
+  view permits (*Floating point*: the correctly rounded result where it
+  is not a NaN, any quiet NaN where it is, any result for a signalling
+  NaN operand), chosen independently (`FComp.Results`: `results_nan`,
+  `results_widen`), and the branches follow the chosen results; where no
+  choice arises the result is the correctly rounded one
+  (`carith_add_only`). The scaling keeps a NaN part as that NaN,
+  quietened, its sign and payload kept (the profile entry; x86's
+  multiplication of a NaN does so). This is not left to the NaN choice
+  rule, because the recovery reads the sign: `(-0 + 1i)/(∞ + NaN i)` has
+  the real part `+0` for a positive NaN (`nan_sign_scaled`). Never undefined, except on an indeterminate operand (no
+  rule): division by zero, overflow and invalid operations have their
+  IEEE results, then the recovery (`(1 + 1i)/(0 + 0i)` is `∞ + ∞i`,
+  `muldiv`). The kind of the operator gives the format: a
+  `complexFloat` operation on `double _Complex` values has no step
+  (`carith_mismatch`). Conflicting unsequenced accesses in the operands
+  are undefined, as for real operands (6.5p2, `carith_conflict_ub`).
+  The run of `cmul` and `cdiv` that takes x86's result for every
+  operation (`FComp.runX86`, a result the semantics permits,
+  `runX86_results`) is checked against the frontend's interpreter
+  (`CFrontend.Float.Complex`, validated against GCC 13 and 15) on every
+  combination of special parts, the ends of the range and pseudo-random
+  operands of the frontend's `tests/interp/progs/complex_muldiv.c`
+  (`differential`). Some of these inputs take different branches in
+  the two algorithms (`specialChecks`' `c = NaN, d = +∞`: the
+  interpreter's `fmax` picks the infinity and scales, `cdiv64` the NaN
+  and does not), but none gives a different result; the three
+  boundaries where the results differ are `gcc_boundaries`' and the GCC
+  harness's.
+* **Unary minus** (6.5.3.3p3): both parts' signs flipped, NaNs included
+  (`cplxNeg`, `Red.cneg`): `-(0 + 0i)` is `-0 - 0i` (`neg`, `cneg_zero`).
+* **Equality** (6.5.9p4; `Red.cmpCplx`, `cplxEq`): two complex
+  values are equal when both parts are (a NaN part is unequal to
+  everything, `-0 == +0`; `eq_values`, `cmpCplx_nan`, `cmpCplx_zero`); a
+  real operand is converted to the complex type first (`usualArith`,
+  `frontend_ops`). The ordered comparisons are constraint violations
+  (6.5.8p2), so no node of the slice (`slice_nodes`).
+* **Truth values** (6.3.1.2, 6.8.4.1p2): true when either part is
+  nonzero (a NaN part is nonzero, `-0` is zero; `truth`, `cplxTruth`,
+  `truth_values`), so `!z`, `if (z)`, `z && w` take it.
+* **Calls within the units**: a complex parameter is bound and a complex
+  value passed and returned as any scalar is (`bind_complex_param`;
+  bound, read back from the parameter and returned to an internal
+  caller, `cplx_param_call`; its bytes read back as the value,
+  `cplx_round_trip`). This is for a non-variadic
+  definition (`CallStep.internal`, `cplx_call_enters`). A variadic
+  definition of the units may return a complex value: `double _Complex
+  f(int n, ...)` called as `f(0)` enters and returns as a non-variadic one
+  does on x86-64 (`CallStep.internalVa`, which asks the System V
+  `va_list`, `L.target.vaList = .sysvX86_64`, and excludes structure and
+  union results only); on AArch64 every call to a variadic definition of
+  the units is outside the domain, `f(0)` included.
+  A call to a variadic definition of the units with a complex argument,
+  named or variadic, is outside the domain (stuck, `VaCallOut`: a complex type is
+  a floating one for it, `isFltTy`, and `vaWords` has no layout for it),
+  whether or not the function reads the argument, and so is `va_arg(ap,
+  double _Complex)` (outside the slice: no `vaWords`).
+* **Static initialisers**: the frontend gives a complex object's
+  initialiser as its two parts' items, real first (`frontend_static`,
+  `init_complex_bytes`).
+
+Restrictions: the intake refuses complex types (`slice.complex`, and
+complex types as `CType.unmodelled`). In the semantics, these are outside
+the domain (stuck, not undefined), each where it would otherwise be
+defined:
+
+* the calls and returns that pass a complex value to or from the
+  environment (a call of a function of the environment with a complex
+  argument or result, a return of a complex value to the environment, the
+  environment's call of a function with a complex parameter): complex
+  types have no ABI value yet, so they are excluded as `long double`
+  is for `FltCallOut`, `Step.retOutUB` and `ArgsReadable` (`noAbiTy`,
+  `noAbiTy_complex`), with the same exceptions (an indeterminate value
+  stays undefined; `cplx_boundary`), though `float` and `double` now
+  cross the boundary as SSE values (*Floating point*). The SysV ABI
+  passes a `float _Complex` in one SSE register and a `double _Complex`
+  in two; that comes in a later PR;
+* volatile accesses of a complex object, and the run-time
+  initialisation of a volatile one with automatic storage duration
+  (implicit zeros included): they have no event yet (`VolRedex`,
+  `Step.initVolUB`, `Step.initZeroVol`; `vol_cplx_outside`,
+  `initVol_cplx_not_ub`, `initZeroVol_cplx_none`). That is a zero step
+  of the volatile complex object itself (or of an aggregate whose element
+  type is volatile). A zero step of an enclosing structure is not: for
+  `struct I { volatile double _Complex z; }; struct S { int n; struct I
+  i; };`, `struct S s = {1};` zeroes `s.i` by one step of `struct I`,
+  which `Step.initZero` takes without an event, since `hasVolatile` does
+  not look into members. That is the existing treatment of every
+  volatile member under an omitted aggregate, shared with the volatile
+  scalars, not a rule of the complex types. A volatile complex
+  object with static storage duration is initialised before program
+  startup with its initialiser's bytes, as every static object is
+  (`InitBlock.objUnit`, 5.1.2p1, 6.7.9p10), with no event:
+  `static volatile double _Complex z = 1.0;` is in the domain.
+  An access that would be undefined without the volatile qualifier
+  stays undefined, as far as the access itself shows: a read that no load can make, or that clashes with
+  an unsettled write of the object in its designator (C17 6.5p2, as
+  `Red.load`; `vol_cplx_load_clash_ub`), or a store that no
+  store can make or whose operands conflict, for some placement
+  (`RedUB.volCplxLoad`, `RedUB.volCplxStore`, through `Step.exprUBSome`;
+  `*(volatile double _Complex *)0`, `vol_cplx_null_ub`); a read of an
+  indeterminate value and a store of one, as for a volatile scalar
+  (restriction 2: no ABI value; `vol_cplx_indet_ub`); an
+  initialisation that cannot be stored (`Step.initUB`); and an
+  initialisation with an indeterminate value, as for a volatile scalar
+  (`Step.initVolCplxUB`; `double _Complex x; volatile double _Complex y
+  = *&x;`, `vol_cplx_init_indet_ub`). A valid one is
+  stuck: no step to `.wrong` (`vol_cplx_valid_stuck`), and no other
+  step, with or without an event (`vol_cplx_no_step`), outside an `asm`
+  operand (where a conflict with an operand evaluated before is still
+  undefined, `Step.asmConflictUB`). Since the access has no step, a
+  conflict with a sibling operand that only the enclosing operator would
+  check is not seen: for a volatile `z`, `z + (__real__ z = 1.0)` is
+  stuck, though without the qualifier its unsequenced whole read and
+  part write make it undefined (6.5p2). That is in the safe direction
+  (outside the domain, not given a meaning) and goes with the volatile
+  complex events;
+* compound assignment with a complex kind (`y *= z`, `d += z`), and
+  atomic complex objects (`_Atomic double _Complex`; the non-complex
+  atomic objects have their rules, `Step.atomic`, `Step.atomicVol`,
+  *Atomics*): no rule (`slice_nodes`; an atomic complex object has no
+  chunk, `atomic_cplx_no_chunk`, so `BindParams` binds no atomic complex
+  parameter, and a call into a definition with one that `CallReady`
+  admits, `f(1.0)` into `int f(_Atomic(double _Complex) z)`, is outside
+  the domain, not undefined: `AtomicCplxParams`, `IntAtomicCplx`,
+  `CallUBGuard`, `atomic_cplx_call_not_ub`,
+  `frontend_atomic_cplx_param`), and the intake refuses them as
+  it refuses every complex type (`tests/intake/reject/complex-compound.c`,
+  `complex-compound-real.c`), so no program the theorems cover has one;
+  complex compound assignment is left to its own change. A
+  part is a floating lvalue, so for a non-volatile `z`, `__real__ z +=
+  1.0` and `(__imag__ z)++` are floating compound assignments (`Red.fcompound`, `Red.fincDec`,
+  *Floating compound assignment and `++`/`--`*) whose accesses are
+  `.part` touches (`touchKind`), conflicting with an unsequenced access
+  of the whole of `z` as any other part access does. For a volatile `z`
+  the part keeps the qualifier, and these updates are outside the domain
+  (`Red.fcompound` and `Red.fincDec` take non-volatile lvalues, and
+  `VolRMW` has no floating case).
+
+The frontend refuses `~z` (GCC's conjugation), `++` and `--` on a complex
+lvalue, integer complex types (`_Complex int`), and `long double _Complex`
+values (`frontend_refused`).
+
 ### Floating builtins (`Red.fltBuiltin`, `fltBuiltinOp`; builtins2)
 
 `__builtin_fabs(x)` and `__builtin_sqrt(x)` (`Builtin.fabs`,
@@ -2482,6 +2910,22 @@ unit's: `unit1_to_enum`, `unit1_to_enum_ub`;
 `enum_to_double_not_ub`: a defined one is not undefined). This is the
 pattern of `RedUB.nullptrAccess` and `RedUB.bitField`.
 
+A complex type is a floating type too (6.2.5p11), so a conversion
+between an enumerated type and a complex type is the same replacement:
+`Conv` between the compatible type and the complex type (`intToCplx`,
+`wideToCplx`, `cplxToInt`, `cplxToWide`; *Complex types*), the
+imaginary part `+0` to the complex type and discarded from it (6.3.1.7):
+`(double _Complex)e` for an `enum U` `e` holding `2` is `2 + 0i`, and
+`(enum U)(2.9 + 1i)` is `2` (`enum_to_cplx`, `senum_to_cplx`,
+`cplx_to_enum`, `frontend_enum_cplx_conv`). The real part is truncated
+toward zero first and only the integral part is checked (6.3.1.7p2,
+6.3.1.4p1; `fltToInt`): it is undefined when that integral part is out
+of the compatible type's range, or the real part is an infinity or a NaN,
+as from a real floating type (`cplx_to_enum_ub`), so for an enum
+compatible with `unsigned int` a real part `-0.5` converts to `0`. From a complex type to a C23 `enum
+B : bool` the conversion is `_Bool`'s (`toBool`), stuck as from a real
+floating type.
+
 Refused (stuck, not undefined; *Restrictions*):
 
 * an incomplete enumerated type (a GNU forward declaration `enum F;`
@@ -2490,14 +2934,12 @@ Refused (stuck, not undefined; *Restrictions*):
   refuses a conversion to it ("conversion to incomplete type"); the
   frontend accepts the cast (`incomplete_enum_stuck`,
   `frontend_enum_compat`);
-* a floating value converted to a C23 enumeration with the fixed
-  underlying type `bool`: the frontend tags it `assign`, and `Conv` has
+* a floating value (real or complex) converted to a C23 enumeration
+  with the fixed underlying type `bool`: the frontend tags it `assign`, and `Conv` has
   the conversion of a floating value to `_Bool` (6.3.1.2) by `toBool`
   only, so `ConvInSlice` refuses it (`benum_from_double_stuck`). GCC
   gives the truth value (`0.5` gives `1`). From such an enumeration to a
   floating type is defined (`benum_to_double`);
-* the complex types: `Conv` has no conversion to or from a complex type
-  yet, so the enumerated types have none either;
 * `long double` where it has no format: on `x86_64_linux` it is x87's
   80-bit type, which has no values here (the frontend refuses it as a
   value). On a target whose `long double` is binary64
@@ -2577,7 +3019,8 @@ the operators make the store when the node reduces, and the read once
 the right operand is a value. Two generic rules give the other orders,
 except those listed in *Known imprecisions*.
 They change no footprint, so the conflict checks are those of the
-step they reorder. The tests are in `C/SemTestsEvalOrder.lean`.
+step they reorder. The tests are in `C/SemTestsEvalOrder.lean` and
+`C/SemTestsEvalOrderSteps.lean`.
 
 * **A deferred store** (`Red.defer`). A step of a non-volatile store to
   a scalar object (`storeLhs`: `=`, `op=`, `+=` on a pointer, GNU `i +=
@@ -2605,7 +3048,10 @@ step they reorder. The tests are in `C/SemTestsEvalOrder.lean`.
   waits, unless the store is lifted out of it. It is lifted out of an
   operand of an unsequenced operator (`liftThrough`: conversions,
   arithmetic, comparisons, `*`, `&`, members, pointer arithmetic,
-  assignments, `++`/`--`) and out of the last operand of `&&`, `||`,
+  also on a pointer to a VLA, whose element size reads only the saved
+  bounds (`vm_ptr_add_lifts_pend`), assignments, `++`/`--`, and the
+  parts `__real__` and `__imag__`: `u.d = __real__ (u.z = 2.0) + 1.0`
+  may store to `u.z` last, `pend_lift_part`) and out of the last operand of `&&`, `||`,
   `?:` and the comma (`liftSeqd`), after which no sequence point comes.
   It is not lifted out of a call's designator or arguments or a
   builtin's operands, which come before the call (6.5.2.2p10), nor out
@@ -2690,8 +3136,15 @@ step they reorder. The tests are in `C/SemTestsEvalOrder.lean`.
   later operands of a sequenced operator past its first,
   `seqRestEarlyOk`: conservatively, in both arms of `?:`, and no
   statement expression or atomic operation either, but a compound
-  literal's initialisers are looked into, `compound_read_lit`;
-  `compound_read_builtin_refused`, `seq_rest_call`). A call it may still
+  literal's initialisers are looked into, `compound_read_lit`; a
+  complex constant has no effect and a part is as its operand, so
+  `u.d += (u.z = 2.0, (double)1.0i)` may read `u.d` first,
+  `early_ok_cplx_const`, though `__builtin_complex` is a builtin;
+  `compound_read_builtin_refused`, `seq_rest_call`). The nodes of a
+  variable length array (`vlaSizeof`, `vmPtrAdd`, `vmPtrDiff`) are looked
+  into too, with the element size until it is started
+  (`SemTestsVla.compound_early_past_vla`: `g.c += (g.i = 2, sizeof a >
+  0)` may read `g.c` before the store). A call it may still
   make does not hold the read back, as the call may not be made
   (`compound_read_cond_call`: `g.c += ((g.i = 2, 0) ? f() : 1)`), but
   the read comes after any call in it that is made: when one is ready
@@ -2724,7 +3177,12 @@ a[1]` are undefined (6.5p2), each in the order that reads 0 or 1
 (`order_postfix_member_ub`, `order_assign_member_ub`,
 `order_compound_member_ub`): the pending store is lifted along the whole
 path to the `+` (`pend_lift_path`), where `Step.exprConflictUB` finds
-the conflict (`order_postfix_member_conflict_ub`).
+the conflict (`order_postfix_member_conflict_ub`). For the first, a
+trace from the frontend's expression reads `g.b[0]` under the pending
+store, then makes the store (`Red.pendFire`) before the increment of
+`a[0]`, which is no less an order that reads 0. Its steps are each a
+`Step.exprStep` with no conflict yet, until the read of `a[0]`, after
+which `Step.exprConflictUB` gives `.wrong` (`deferred_order_wrong`).
 
 Not reordered (fewer orders than C17, and undefined executions are
 missed: *Known imprecisions*, *Stores made when the node reduces* and
@@ -2774,7 +3232,8 @@ whose remaining operand is running, and no operand of an unsequenced
 node (`x += (x = 3) + __builtin_popcount(15u)` stays undefined,
 `sibling_before_builtin_ub`), under
 the profile's reading of GCC's builtins as functions, sequenced as
-calls are (*Builtins*): `Step.exprStep` fills the position of a
+calls are (*Builtins*; `__builtin_complex` too, *Complex types*):
+`Step.exprStep` fills the position of a
 builtin's redex by `PlugRet`, and that of any other redex by `Plug`
 (`PlugRed`, `RExpr.isBuiltin`). So `x += (x = 3,
 __builtin_popcount(15u))` is defined, as GCC gives, and so are its
@@ -2900,6 +3359,59 @@ shared bytes is no C17 outcome either, and this is exactly C17. The
 freedom to change the bytes of a union outside the member stored is
 6.2.6.1p7's (*Bytes and the uninitialised-read rule*).
 
+Each access records its kind (`Touch.kind`, `touchKind`). It is `whole` for a
+load or store of a whole complex object (`cplx_load_touch`; also a
+compound literal's initialisation of a complex subobject, `Red.litStore`,
+`lit_cplx_store_whole`, and its zero step over a complex subobject or an
+array of them, one write of each complex object, `zeroWrites`,
+`lit_cplx_zero_whole`, `lit_cplx_zero_nested`) and `part`
+for an access through `__real__` or `__imag__` (`cplx_part_touch`), or
+through an lvalue statement expression whose value is one (`isPartLv`:
+`({ __real__ z; })`, whose access `Step.stmtExprLoc` leaves to the
+enclosing expression, `stmtExpr_part_touch`; and `*({ &__real__ z; })`,
+through a statement expression whose value is a pointer to one), or `*&` of one (`*&E` is
+`E`, 6.5.3.2p4 and its footnote; `derefAddr_part_touch`), or through
+`+ 0` or a qualifier-only or identity cast of its address, or a comma
+whose last operand is such an address (`*((void)0, &__real__ z)`), or an
+assignment of one (`*(q = &__real__ z)`: its value is the pointer
+stored, 6.5.16p3, not a read of `q`; so `(z = w) + *(q = &__real__ z)`
+is undefined, and `&__imag__ *(p = &s.z)` for a packed `s` is at the
+member's offset, not undefined for its alignment), or a
+conditional both of whose arms are (`*(c ? &__real__ z : &__imag__ z)`,
+so `z + (*(c ? &__real__ z : &__imag__ z) = 1.0)` is undefined; with one
+arm not a part the access is `plain`, *Known imprecisions*) (`lvThrough`;
+`qualcast_part_conflict`, `frontend_member_part_forms`), the
+parts being the elements of the complex object (6.2.5p13). Otherwise it
+is `plain`. A `whole` access and a `part` access at one of its parts'
+places (half its size, at its start or its middle) are to the same
+object: `z + (__real__ z = 3.0)` and `(z = w) + __real__ z` are
+undefined (`SemTestsComplex.part_conflicts`,
+`carith_part_conflict_ub`, `carith_whole_part_ub`). Other accesses that
+do not cover the same bytes are to different objects: distinct elements
+of an array, a byte of one element and another element, the two parts
+of a complex object (`elements_independent`), and overlapping union
+members of other types (6.5.2.3p3). So `((u.l = 0x100000000L) != 0) +
+u.a[1]`, for `union { long l; int a[2]; } u`, is defined, and so is
+`((u.z = 2.0) == 2.0) + (u.bits != 0)`, for `union { double _Complex z;
+unsigned long bits; } u` (`union_members_defined`), and
+`((u.d = 2.0) != 0.0) + (__imag__ u.f != 0.0f)`, for `union { double
+_Complex d; float _Complex f; } u`: a part of `u.f` is 4 bytes, not
+one of `u.d`'s parts; nor is `__real__ u.d` the object `u.f`, though
+it has the same 8 bytes, so `(u.f = 1.0f) + __real__ u.d` is defined
+too: a whole access and a part access are related only by the part's
+place; and `((u.z = 2.0f) != 0.0f) + (u.bits != 0)`, for `union {
+float _Complex z; unsigned long bits; } u`, is defined: a whole complex
+access is the same object as another access of its bytes only if that
+one is of a whole complex object too (`union_cplx_members_defined`).
+Model choice:
+as for the other accesses, a scalar object is identified by its bytes,
+so a part at the place of one of a whole access's parts is that part,
+even when it belongs to another union member: for `union { double
+_Complex d; struct { double x; double _Complex z; } s; } u`, `(u.d =
+1.0) + __real__ u.s.z` is undefined (that part is at the place of
+`u.d`'s imaginary part), as two `double` members at one place are one
+object here (`(u.a = 1.0) + u.b`).
+
 **Byte accesses through a member** (`Touch.repr`, `lvRepr`; tests in
 `C/SemTestsCharMember.lean`). Each access records whether its lvalue may
 access the representation of another object, from the lvalue's syntax
@@ -2979,8 +3491,11 @@ see *Known imprecisions*.
 
 The conflict is undefined as soon as both conflicting accesses have
 been made, not only when the node combining the operands reduces
-(`Step.exprConflictUB`, `KidsConflict`: two operands of a node at an
-evaluable position whose accesses so far, `RExpr.touched`, conflict). In
+(`Step.exprConflictUB`, `ExprConflict`, `KidsConflict`: two operands of
+a node at an evaluable position whose accesses so far, `RExpr.touched`,
+conflict; the element size of VLA pointer arithmetic, which is sequenced
+after the two operands, is not one of them, `unseqKids`, *Variable
+length arrays and `alloca`*). In
 `(i++, f()) + (i++, g())`, both increments may be made before either
 call, and that execution is undefined before the event of either call,
 whether or not the calls return (`conflict_before_calls_ub`). Once a
@@ -3069,9 +3584,13 @@ type (6.8.4.2p1), no two `case` values of one `switch` are equal after
 conversion and there is at most one `default` (6.8.4.2p3), `case` and
 `default` only inside a `switch` (6.8.1p2), labels unique in the function
 (6.8.1p3) and every `goto`'s label defined in it (6.8.6.1p1). The one
-constraint the slice does not need is the jump into the scope of a
-variably modified object (6.8.4.2p2, 6.8.6.1p1): VLAs are outside the
-slice.
+constraint the compiler's slice does not need is the jump into the
+scope of an identifier of variably modified type, typedef names
+included (6.8.4.2p2, 6.8.6.1p1): the compiler's intake refuses VLAs. The
+source semantics models them (*Variable length arrays and `alloca`*),
+and its `gotoS` and `switchV` do not check the constraint: they follow
+any path the tree gives, and rely on the frontend, which rejects such a
+jump except over a typedef that sets no bound (lean-c-frontend#150).
 
 The rules are the same for every integer type. After the promotions
 (6.3.1.1p2) the controlling type is `int`, `unsigned int`, `long` or
@@ -3202,6 +3721,552 @@ integers.
   A scalar's initialiser is one store of a value computed first, so it
   reads the old value as gcc does (`tests/intake/accept/goto-reinit-scalar.c`,
   which returns 42 under both).
+
+## Variable length arrays and `alloca` (`Vla.lean`, `Step.lean`, milestone 9)
+
+The semantics covers variably modified types as lean-c-frontend gives
+them (its `docs/AST.md`, *Variably modified types*), and GCC's
+`__builtin_alloca`. PLAN.md places VLAs and `alloca` in milestone 9
+(*Further language slices*); this is their semantics, landing ahead of
+the compiler's support. The intake still refuses both: the source
+profile refuses VLA syntax before elaboration (`profile.vla`), which also
+catches what elaboration erases (a parameter `int a[static n]` is
+adjusted to `int *`, with no VLA node left), and the AST slice check
+refuses the VLA constructs the elaborated program keeps
+(`Frontend/Slice`: `slice.vla`, and `slice.builtin` for an embedder
+builtin; `vla_nodes_rejected`), so no
+proof covers them yet: the rules below are the specification a later
+slice is proved against. Tests: `VerifiedCC/C/SemTestsVla.lean`, and
+`SemTestsVlaFrontend.lean` on C source through the pinned frontend.
+
+**What the frontend gives.** For a declarator `T a[e]` the frontend
+saves each size expression in a hidden block-scope object
+`__vla_bound.N` of type `size_t`, set by a statement `vlaBound bnd e`
+where the declarator is reached; array types refer to the bound by name
+(`ArrayLen.variable bnd`). A variable length array object is then
+`vlaAlloc a size al`, where `size` is the frontend's canonical
+expression of `sizeof(T[e])` (of type `size_t`, reading the saved
+bounds) and `al` the declared object's alignment: the element's, or a
+stronger explicit one (`_Alignas(32) int a[n]` gives 32). The semantics
+places the array at `vlaAlign al`, `al` raised to the ABI's minimum of
+16 for a variable length array and never lowered, so an explicit
+alignment above 16 is kept. The block that declares it ends
+with `vlaFree names`, and every jump out of the arrays' scope (`goto`,
+`break`, `continue`, `return`) is wrapped as `vlaExit names j`, except a
+`goto` in a statement expression in an `asm` operand, which the frontend
+leaves bare (*Known imprecisions*, lean-c-frontend#197,
+`frontend_asm_goto_no_vla_exit`). The
+other declarations of variably modified type (a pointer to a VLA, a
+block-scope `static` one) are `vmDecl x` and `vmStatic g T`,
+which do nothing at run time. `sizeof` of a VLA is `vlaSizeof T size`,
+and arithmetic on a pointer to a VLA is `vmPtrAdd p i elemSize sub` and
+`vmPtrDiff p q elemSize`, with the element size an expression too
+(C17 6.5.6p10's example, `p += 1; (*p)[2] = 99; n = p - a;`: its steps
+in one memory, the advance, the store's address from `p`'s new value
+through `*p` and the row's decay, the store, the subtraction and the
+read, `vla_std_example` and `vla_std_example_row`; the store of `p`'s
+new value in `p` and its reload before the subtraction,
+`vla_std_example_writeback`; and the frontend's
+nodes for it, `frontend_std_example`; not one run of the elaborated
+function, as no test here runs a parsed program). The
+bounds' blocks are listed by the blocks that declare them, as for any
+object. The arrays' blocks are listed by none: they begin at `vlaAlloc`.
+C17 forbids a jump into the scope of an identifier of variably
+modified type (6.8.6.1p1, 6.8.4.2p2: a constraint on every such
+identifier, typedef names included). The semantics relies on the
+frontend's validation and does not enforce it: `gotoS` and `switchV`
+check no variably modified scope, and would follow a path into one as
+into any block. The frontend rejects such jumps
+(`stmt.jump-into-vm-scope`, `frontend_jump_into_vla`), except over a
+typedef that sets no bound (*Excluded* below).
+
+* **Bounds** (`Step.vlaBoundS`, `vlaBoundV`, `vlaBoundUB`). The size
+  expression is evaluated where the declarator is reached (6.7.6.2p5,
+  6.8p3), as its own statement, settled before the next bound. This is a
+  frontend and model choice: an expression in a declarator is not a full
+  expression (6.8p4), and C17 has a sequence point only at the end of
+  the full declarator (6.7.6p3; *Known imprecisions*). <a id="c17-41"></a>*More defined than C17 (6.7.6p3, 6.8p4): forbids* treating as undefined, or interleaving, unsequenced side effects on one object in the size expressions of one full declarator (`int a[i++][i++]`). A positive value
+  that `size_t` can hold is stored in the bound (`vla_bound_stores`). A
+  larger one (only a 128-bit size expression has one) is undefined
+  (`vla_bound_too_large_ub`), as the frontend's documentation and its
+  interpreter say. A value that is 0 or
+  negative is undefined (6.7.6.2p5: "each time it is evaluated it shall
+  have a value greater than zero"; `vla_bound_zero_ub`,
+  `vla_bound_neg_ub`), as is an indeterminate one (*Uninitialised
+  reads*; `vla_bound_indet_ub`).
+* **Allocation** (`Step.vlaAllocS`, `vlaAllocV`). The size is evaluated
+  as a full expression, and a new block of that many bytes is
+  allocated and given to the array in the activation (6.2.4p7: the
+  lifetime begins at the declaration, not at the block's entry). Its
+  contents are indeterminate (6.7.9p10), it is read-only if the element
+  type is `const` at any depth (`vlaKind`, `vlaConst`, 6.7.3p9;
+  `vla_alloc_const_readonly`, `vla_alloc_const_2d`), and its
+  alignment is `vlaAlign al = max al 16`. **Model choice:** the System V
+  AMD64 psABI (§3.1.2) makes every C99 variable length array at least
+  16-byte aligned. GCC follows it, and code compiled by GCC may rely on
+  it (`vla_alloc_block`). The continuation does not change: the
+  array's block is freed by `vlaFree` or `vlaExit`, not by the end of
+  the enclosing block's objects, so a `goto` that stays inside the
+  array's scope keeps it (`vla_alloc_keeps_cont`). A `goto` back to a
+  label before the declaration leaves the scope (6.2.4p7), and the
+  frontend wraps it in `vlaExit` (`frontend_vla_goto_back`), so it frees
+  the array, and reaching the declaration again allocates a new instance
+  of the size computed again (`vla_goto_back_fresh`).
+* **Exact sizes** (`VlaSizeOk`, `VlaSizeKnown`, `vlaExact`, `boundVal`).
+  The size expression is computed in `size_t`, modulo 2^64, so a product
+  of bounds can wrap. An allocation whose computed size is not the exact
+  size (the product in ℕ of the saved bounds, the constant lengths and
+  the innermost element's size in the frontend's layout, `sizeOfTy`,
+  which sizes `long double` too, `vla_alloc_long_double_wrapped_ub`) or
+  exceeds `PTRDIFF_MAX` is undefined (`Step.vlaAllocUB`;
+  `vla_alloc_wrapped_ub` for `char a[2^32][2^32]`,
+  `vla_alloc_too_large_ub`). These are two different limits. A size
+  that `size_t` cannot represent is C17's: `sizeof` of such an array
+  would have to be its true byte count (6.5.3.4p2, p4), so the size
+  computation is undefined (6.5p5). `PTRDIFF_MAX` is an implementation
+  limit on objects, the frontend's and the model's (GCC's too, which
+  rejects larger static objects): C17 does not make the declaration of
+  a larger array undefined, only an evaluated pointer subtraction whose
+  result does not fit in `ptrdiff_t` (6.5.6p9). **Model choice:** an
+  allocation above it is undefined, as the frontend's documentation
+  says and its interpreter checks, so the two agree. `sizeof` of a VLA type
+  with no object (a typedef name whose declaration saved the bounds,
+  `sizeof(Row)`, or an inline type name such as `sizeof(int[n])`, whose
+  bound a synthesised statement expression saves first, below) is the computed `size_t`
+  value, which wraps: C17 would make it undefined (6.5p5), and the
+  interpreter computes it the same way, so this is a model choice, more
+  defined than C. <a id="c17-42"></a>*More defined than C17 (6.5p5): forbids* assuming that the size of a VLA type is representable in `size_t` (folding a comparison of `sizeof(Row)` on that assumption). C17 6.7.6.2p5 leaves unspecified whether a size
+  expression that does not affect the result is evaluated, and the
+  frontend makes two different choices. **Model choice 1:** when the
+  `sizeof` operand's type is a variable length array type, every size
+  expression in it is evaluated, also one that does not change the result:
+  for `sizeof(int (*[n])[m++])`, whose size is `n` pointers, the frontend
+  emits a `vlaBound` for both dimensions, so `m` is incremented and
+  `m == 0` is undefined. **Model choice 2:** when the operand's type has
+  a fixed size (`sizeof(int (*)[m++])`, a pointer), the frontend gives a
+  constant and evaluates no size expression, so `m` is unchanged and
+  `m == 0` is not undefined. Each choice is one of the alternatives that
+  C allows, and the semantics admits fewer behaviours than C (choice 1
+  drops the execution that leaves `m` unchanged, choice 2 the one that
+  evaluates it), so the compiler is held to the frontend's choice in
+  each case. <a id="c17-43"></a>*More defined than C17 (6.7.6.2p5): forbids* skipping the evaluation of a size expression that does not change a `sizeof` result of VLA type, or evaluating one under a `sizeof` of fixed size. The exact size reads the saved bounds without an
+  access (`boundVal`). An allocation whose exact size nothing computes
+  (an element type the frontend does not size) has no step: it is
+  stuck, outside the slice (`vla_alloc_unknown_stuck`).
+  Pointer arithmetic on a pointer to a VLA type scales by the computed
+  `size_t` element size, which can wrap too (`typedef int Row[n];` with
+  `n = 2^62` has a stride of 0, so `p + 1 == p`). **Model choice:** no
+  exact-stride check, as in GCC and in the frontend's interpreter, which
+  both use the wrapped value: C17 makes the size of such a type
+  unrepresentable (6.5.3.4p2, 6.5p5) and the arithmetic undefined, so
+  this is more defined than C. A pointer difference divides by the same
+  wrapped stride (`vmPtrDiff`). <a id="c17-44"></a>*More defined than C17 (6.5.3.4p2, 6.5p5): forbids* assuming that the element size of pointer arithmetic on a pointer to a VLA type is representable (deducing `p + 1 != p`).
+* **Too large** (`Step.vlaAllocUB`). A size that no placement can hold
+  is undefined, as for any automatic object (*Restrictions*, 1;
+  `vla_alloc_unplaceable_ub`). Nothing else bounds the stack on the C
+  side. A target that runs out of stack faults, which the refinement
+  theorem allows as a machine-side behaviour after a prefix of a source
+  trace (PLAN.md, *Finite stack*). A size of 0 bytes (an array of
+  zero-sized elements, a GNU extension) is a block of one byte (`vlaBytes`,
+  `vla_alloc_empty_ok`; see `alloca(0)` below for why).
+* **Deallocation** (`Step.vlaFreeS`, `vlaExitS`). The end of the block
+  frees its arrays (6.2.4p7, `vla_free_ends`). A jump out of their scope
+  pushes their blocks on the continuation as a block being left
+  (`.endBlock bs k`, `vla_exit_cont`). The jump rules then free them as
+  they free a block's objects: `break` and `continue` at once
+  (`breakOut`, `continueAt`; `vla_exit_break_frees`), `goto` when it
+  leaves (`gotoLeave`), and `return` after its value is computed and
+  checked (`retInternal`, `retOut`; `vla_exit_return_scopes`), so that
+  `return a[0];` reads a live array. `vlaExitS` requires the blocks to
+  be live objects. In a well-formed program they always are, since the
+  jump is inside their scope. The premise records this so that every
+  block on the continuation stays an object.
+* **`sizeof`** (`Red.vlaSizeof`, `vmUnfold`, `vmKids`). `sizeof` of a VLA
+  type evaluates its operand's size expression (6.5.3.4p2: the result is
+  not a constant, and the operand is evaluated). Its value is the size
+  computed from the saved bounds, which are the values at the
+  declaration even if the variables in the bound expressions have
+  changed since (6.7.6.2p5: the size of a VLA type does not change
+  during its lifetime; `vla_sizeof_value`, and `vla_sizeof_saved_bound`,
+  where the bound holds 3 and `n` now 1). An operand that is evaluated
+  is a `(void)` comma before the node, which settles the operand's side
+  effects before the size is used. `sizeof` has no sequence point, so
+  `i = sizeof a[i++]` is undefined in C17 (6.5p2, 6.5.16p3) and defined
+  here: a model choice, more defined than C (*Known imprecisions*). <a id="c17-45"></a>*More defined than C17 (6.5p2): forbids* treating as undefined, or reordering, a side effect in an evaluated `sizeof` operand of VLA type that is unsequenced with another access to the same object in the full expression.
+* **Pointer arithmetic** (`Red.vmPtrAdd`, `vmPtrDiff`). This is
+  `ptrAdd` and `ptrDiff` with the element size computed at run time
+  (6.5.6p8, p9): bounded by the object, defined one past its end
+  (`vm_ptr_add_one_past`; only a decay or an access there is undefined),
+  undefined beyond (`vm_ptr_add_oob_ub`) and for a difference that is not a whole
+  number of elements (`vm_ptr_diff_inexact_ub`). The two operands
+  are unsequenced, so conflicting accesses in them are undefined
+  (`vm_ptr_add_conflict_ub`). The element size, the frontend's size
+  expression over the pointee type's saved bounds, is evaluated after
+  both (`Red.vmStride`, `vmStride`; `vm_ptr_add_unfolds`,
+  `vm_ptr_diff_unfolds`): an operand may save a bound it reads, as
+  `((int (*)[n])a)[1]` does, whose cast's type name saves a fresh bound
+  inside the pointer operand (`frontend_vm_stride_reads_operand_bound`),
+  and the size is a property of the operands' types rather than an
+  operand of its own (6.5.6p8). So its reads do not conflict with the
+  operands' accesses, neither in the node's rule
+  (`vm_ptr_add_stride_after_operand`) nor in the check every step makes
+  (`ExprConflict` leaves the stride out, `unseqKids`;
+  `vm_ptr_add_stride_no_conflict`, `vm_ptr_add_stride_step`). With their operands evaluated, the three
+  nodes are redexes of the slice (`NodeInSlice`), so one with no step is
+  undefined, not stuck (`vm_nodes_inSlice`). Increments and compound
+  assignments of such a pointer are, from the frontend, assignments of
+  a `vmPtrAdd`, which are not one evaluation with respect to a call as
+  C requires (*Known imprecisions*; lean-c-frontend issue
+  [#142](https://github.com/kim-em/lean-c-frontend/issues/142)).
+* **Parameters.** In the function's type a variably modified parameter
+  has an unspecified length `[*]` (`ArrayLen.unspecified`), and in the
+  body a variable one, whose bound the body's leading `vlaBound`
+  statements set from the parameters (`frontend_vm_param`). The outermost
+  dimension is adjusted away (6.7.6.3p7: `int a[n][m]` is
+  `int (*)[m]`). The frontend evaluates its size expression at entry
+  only if it has side effects, as an expression statement whose value is
+  discarded (6.9.1p10 evaluates it; GCC does), so it is never checked
+  positive: `int f(int n, int a[n++])` called with `n == 0` returns 1,
+  where C17 makes the zero bound undefined (6.7.6.2p5). This is more
+  defined than C, a frontend and model choice (*Known imprecisions*);
+  checking it needs the frontend to keep the evaluated bound. <a id="c17-46"></a>*More defined than C17 (6.7.6.2p5): forbids* assuming that the evaluated bound of a variably modified parameter is positive. Type
+  compatibility (`tyCompat`, `tyCompatIn`) treats a variable or
+  unspecified length as compatible with any length (6.7.6.2p6). So a call
+  through the prototype and a definition with `int a[n][n]` match
+  (`vla_len_compat`), while two different constant lengths still do not
+  (`fixed_len_incompat`). Evaluated lengths are never compared: a comparison, subtraction,
+  assignment or conditional of variably modified pointers whose lengths
+  evaluate unequal is defined here (a subtraction scales by its own
+  stride, `vmPtrDiff`), where C17 asks the types compatible and makes such
+  a use undefined (6.7.6.2p6; 6.5.6p3, 6.5.8p2, 6.5.9p2, 6.5.16.1p1); a
+  fixed-stride subtraction of `Row **` pointers is refused for it
+  (`vmPtrDiffFixed`, *Intake refusals for VLAs*). <a id="c17-47"></a>*More defined than C17 (6.7.6.2p6): forbids* assuming that variably modified operands whose types must be compatible have equal evaluated lengths (folding a comparison, or a difference's scaling, on that assumption).
+* **`__builtin_alloca`** (`Step.alloca`, `allocaUB`, `Red.allocaUnfold`,
+  `IsAlloca`). The frontend knows no `alloca` and rejects the call
+  (`unsupported.builtin`). An embedder that declares it
+  (`Options.builtins`, with the declaration `allocaDecl`:
+  `void *__builtin_alloca(unsigned long)`) gets an embedder builtin
+  node, `.builtin .embedder args "__builtin_alloca"`, with its operand
+  converted to `unsigned long` (`frontend_alloca`). **Model choice:**
+  the semantics gives that node, in a unit whose `builtins` contain
+  `allocaDecl` (`Program.builtins`), the meaning of GCC's builtin
+  (GCC manual, *Other Builtins*). Every other embedder builtin stays
+  stuck (`alloca_needs_decl`). The operand is evaluated
+  (`alloca_unfolds`). The call allocates a new block of `n` bytes,
+  indeterminate, aligned to `allocaAlign = 16`, which is
+  `__BIGGEST_ALIGNMENT__` on the baseline target without AVX (GCC
+  aligns `alloca` to it). The value is a pointer to the block's first
+  byte (`alloca_allocates`). The block's lifetime ends when the function
+  returns, even if the call is in a nested block or a loop (GCC manual).
+  `Cont.addBase` adds the block to the activation's outermost block,
+  so `break`, `continue`, `goto` and the ends of inner blocks keep it
+  (`alloca_survives_break`) and the return frees it with the
+  function's other objects (`alloca_freed_on_return`). **Model
+  choice, as in the target profile** (`docs/PROFILE.md`, *`alloca`*):
+  storage allocated by `alloca` after a VLA's declaration also survives
+  leaving that VLA's scope. As a call, the builtin is a sequence point
+  (6.5.2.2p10): the result carries the operand's accesses, settled
+  (`alloca_settles`).
+* **`alloca(0)`** gives a block of its own of one byte (`vlaBytes`,
+  `alloca_zero_unique`). **Model choice:** the pointer is unique, not null,
+  with its own provenance and an address no other live object of positive
+  size has (`Mem.Consistent` lets a block of no bytes, a GNU `char z[0]`,
+  sit at the start of any object, this one included). The guarantee is
+  a distinct base, not a unique provenance for an integer round trip:
+  an object that ends exactly at the new block's address makes that
+  address also its one-past address, and `Mem.IntToPtr` may resolve the
+  two ambiguously, as for any two adjacent objects. Blocks of no bytes
+  would also let several `alloca(0)` results share one address, which
+  makes more than the two candidates `Mem.IntToPtr` resolves. GCC returns equal pointers for two
+  `alloca(0)` calls in a row; lean-cc reserves the byte. The byte is
+  indeterminate, and an access to it is defined, more than GCC
+  promises.
+* **Too large** (`Step.allocaUB`). An `alloca` that no placement can hold
+  is undefined (*Restrictions*, 1; `alloca_huge_ub`), as is one of an
+  indeterminate size (`alloca_indet_ub`). As for VLAs, the C side has no
+  other stack bound, and stack exhaustion is the target's permitted
+  fault.
+* **The stack-bound certificate is compiler side.** PLAN.md (*Finite
+  stack*) asks for a certificate bounding the stack of programs without
+  unbounded recursion whose VLAs and `alloca` sizes are bounded. The
+  certificate discharges the exhaustion case of the refinement for
+  them. It is a statement about the compiled code's frames and belongs
+  to the compiler and the target, not to the C semantics. The semantics
+  deliberately has no stack size, so it is not part of this section.
+
+Through the statement-expression and compound-literal rules
+(*Compound literals and statement expressions*):
+
+* a variable length array type name inside an expression that
+  introduces bounds (`sizeof(int[n])`, a cast to `int (*)[n]`; not a
+  typedef name such as `sizeof(Row)` for `typedef int Row[n];`, whose
+  bound the typedef's declaration saved, which is a plain `vlaSizeof`).
+  The frontend sets its bounds in a GNU statement expression it
+  synthesises, the first operand of a comma (`frontend_vla_typename`),
+  which runs as any statement expression does, its `vlaBound` statement
+  saving the bound for the `vlaSizeof` or conversion after the comma
+  (`vla_typename_runs`, then `vla_bound_stores` and
+  `vla_sizeof_saved_bound`);
+* a compound literal of a variably modified type (`(int (*)[n]){ 0 }`;
+  one whose type is itself a VLA violates a constraint, C17 6.5.2.5p1,
+  and the frontend rejects it, `frontend_vla_compound_literal`): its
+  bounds are set in a statement expression as above, and the literal, of
+  a pointer type of fixed size, is an object as any compound literal is;
+* `++*q`, `*q += 1` and the like on an lvalue of pointer-to-VLA type
+  that is not a plain variable: the frontend saves the lvalue's address
+  in a synthesised compound literal, as above, and the `vmPtrAdd` and the
+  store go through it. These two cases have no VLA-specific end-to-end
+  test here: they compose the compound-literal rules' tests
+  (`SemTestsCompLit`) with the VLA nodes'.
+
+Not covered, stuck:
+
+* a `goto`, `break` or `continue` out of a statement expression in the
+  value of a `return` inside a VLA's scope, that stays in the scope
+  (`int a[n]; a[0] = 42; return ({ goto out; 0; }); out: return a[0];`,
+  or `return ({ break; 0; });` in a loop inside the scope): the frontend wraps the
+  `return` in `vlaExit`, whose rule (`Step.vlaExitS`) puts the arrays on
+  a block frame before the value is evaluated, so the jump, leaving
+  that frame (`gotoLeave`, `breakOut`, `continueAt`), frees them though
+  it stays in their scope: a later access to them is then undefined
+  here (`.wrong`, a read of a dead object), and the next `vlaExit` has
+  no step (its arrays are dead). GCC returns 42. This is spurious
+  undefined behaviour of the source semantics. Keeping the pending
+  return's cleanup apart from the scopes jumps leave needs a frame of
+  its own, a queued follow-up (a dedicated `Cont` frame for a
+  `return`'s VLA cleanup). The intake refuses these programs for
+  themselves (*Intake refusals for VLAs*), so no program it accepts
+  reaches it;
+* a statement expression of `void` value that allocates a variable
+  length array (`({ int a[n]; a[0] = 42; (void)(r = a[0]); })`): the
+  frontend lists a result temporary of type `void` among its locals and
+  initialises it with the `(void)` value, and `Step.stmtExprS`'s
+  `AllocLocals` has no size for a `void` object (`objSize`), so there is
+  no step where GCC assigns 42 to `r`. A frontend issue
+  (lean-c-frontend#173) asks for the final expression as a statement
+  with no temporary; `frontend_stmt_expr_void_vla` pins today's form.
+  The intake refuses the program (tests/lean/IntakeTests.lean:
+  `slice.type` and `slice.expr`);
+* `__builtin_alloca_with_align`, like any embedder builtin other than
+  `__builtin_alloca`;
+
+Excluded, wrong until the frontend is fixed:
+
+* the `sizeof` operands of VLA type that read a pointer and that the
+  frontend does not evaluate (`trivialSizeofOperand`, a syntactic
+  check): `*p`, `p[0]` and chains of them where `p` is a named pointer
+  variable read by lvalue conversion (`sizeof *p`, `sizeof p[0][0]`).
+  (A bare VLA name, `sizeof a`, is also not evaluated, which is right:
+  designating `a` reads nothing, and its size is the saved bounds'.) For
+  these the frontend gives only the size computation, although 6.5.3.4p2
+  evaluates the operand. So the semantics makes no read of `p`: no volatile event if `p` is `volatile` (an
+observable difference, 5.1.2.3p6), and no undefined behaviour if `p` is
+null, dangling or indeterminate (6.5.3.2p4). Any other operand, such as
+`*(0, p)`, is evaluated, volatile reads included;
+* a `register` VLA: `register int a[n]; a[0] = 1;` decays `a`, which
+  6.3.2.1p3 makes undefined. The frontend rejects an explicit `&a` but
+  keeps no `register` mark in `LocalVar`, so the decay is an ordinary
+  one here (as for a fixed `register` array);
+* a jump into the scope of a typedef name of variably modified type that
+  sets no bound (`typedef int Row[n]; goto l; typedef Row Alias; l:
+  ...`). C17 forbids it (6.8.6.1p1, 6.8.4.2p2: the constraint is on
+  every identifier of variably modified type), and the semantics relies
+  on the frontend's rejection. The frontend rejects jumps over the
+  declarations it marks in the AST: those that set bounds or allocate,
+  and the declarations of other variably modified objects (`vmDecl`,
+  `vmStatic`: `typedef int Row[n]; goto l; Row *p; l: ...` is rejected).
+  A typedef that sets no bound has no marker, so a jump over it is
+  accepted and runs as an ordinary jump (lean-c-frontend issue
+  [#150](https://github.com/kim-em/lean-c-frontend/issues/150)).
+
+Frontend issues are filed; until they are fixed, the intake must keep
+refusing such programs, as it refuses all VLAs.
+
+### Intake refusals for VLAs
+
+Each case below is one where the semantics, or the frontend's form of the
+program, is more undefined than C17 or admits an outcome C17 excludes (or, for the fixed-stride
+subtraction, does not check what C17 asks), and each has an intake
+refusal of its own, so that lifting the blanket `slice.vla` refusal
+cannot expose it. Each dedicated refusal has a test and a mutant
+(docs/design/MUTATIONS.md). The last entries (the flexible member, the
+`asm` jump, the `void` statement expression and the update of a
+`volatile` pointer) are inherited from rules
+independent of `slice.vla`, with their own tests: `comp_ok` and the
+mutant `m4s-compok-fam` for the flexible member, and the intake tests
+for `slice.asm`, for the `void` statement expression and for the
+`volatile` pointer (tests/lean/IntakeTests.lean); those three have no
+VLA-specific mutant.
+
+**Lifting `slice.vla`.** The PR that admits VLAs into the slice must
+keep every refusal in this list, or fix its cause and drop the refusal
+with its entry here: all VLA more-UB and extra-outcome cases have dedicated refusals,
+`ExprNode.vmRmwUnsafe`, `Stmt.vmRmwCall`, `vlaExitRetStmtExpr`, `ExprNode.vmPtrDiffFixed`
+and `ExprNode.vmAtomicPtrAdd` (`Frontend/Slice.lean`), the packed and
+flexible-member refusals of `Slice.compShallowOk`, and the `asm` and
+`void` statement-expression refusals below. One case has no AST trace
+and so no refusal of its own: a `sizeof` operand of VLA type that reads
+a `volatile` pointer and that the frontend does not evaluate (*Excluded,
+wrong until the frontend is fixed* above: the semantics lacks the
+volatile read event). Lifting `slice.vla` requires the frontend to keep
+`sizeof`'s VM operand (volatile read events) first (C17 6.5.3.4p2;
+lean-c-frontend
+[#219](https://github.com/kim-em/lean-c-frontend/issues/219)).
+`Frontend/Slice.lean`'s `slice.vla` rule points here.
+
+* **A `return` with a statement expression in a VLA's scope**
+  (`vlaExitRetStmtExpr`; tests/lean/IntakeTests.lean
+  `vla_ret_stmt_expr_rejected`, mutant `vla-ret-stmtexpr-refused`):
+  `int a[n]; a[0] = 42; return ({ goto out; 0; }); out: return a[0];`
+  frees the arrays at the jump (*Not covered, stuck* above), where GCC
+  returns 42. Every `vlaExit` around a `return` whose value has a
+  statement expression is refused, jump or not, also inside a compound
+  literal's initialiser (`return (int){ ({ goto out; 0; }) };`;
+  `Expr.anyNode`, mutant `vla-anynode-complit`).
+* **VLA pointer updates with an effectful index** (mutant
+  `vla-rmw-effect-refused`). The frontend
+  gives `p += e`, `p -= e`, `++p`, `--p`, `p++` and `p--` for a pointer
+  `p` to a VLA (and `*q += e` through a saved address) as an assignment
+  to `p` of a `vmPtrAdd` whose left operand is a load of `p` it inserts.
+  With `e` writing `p`, as in `p += one(p = a + 1)` where `one` returns
+  1, C17 sequences the argument's store before the call and the compound
+  update after it, so `p == a + 2` (6.5.2.2p10, 6.5.16.2p3); in the
+  frontend's form the inserted load and the store are unsequenced
+  operands of `vmPtrAdd`, a conflict (6.5p2), so the semantics would make
+  a defined program undefined. The intake refuses the form whenever its
+  index may have a side effect or read an object (`ExprNode.vmRmwUnsafe`,
+  by `Expr.readsNothing`; `slice.vla`, tests/lean/IntakeTests.lean
+  `vm_rmw_effect_rejected`), with the plain assignment `p = q + e` of
+  the same form. A constant index (`p++`, `p += 1`) is not refused by
+  this rule. The frontend's dedicated node for the update
+  (lean-c-frontend
+  [#142](https://github.com/kim-em/lean-c-frontend/issues/142)) lifts
+  the refusal. Like every VLA construct, all of these are also refused
+  as `slice.vla` already.
+* **VLA pointer updates in a full expression with a call**
+  (`Stmt.vmRmwCall`, `fullVmRmwCall`, in `Slice.checkFunction`;
+  `frontend_vm_rmw_call_refused`, mutant `vla-rmw-call-refused`).
+  `p++`, `p--`, `p += n` and `p -= n` on a pointer to a VLA are, from
+  the frontend, an assignment of a `vmPtrAdd` to `p`: a load, the
+  addition and a store, with a call able to run between the load and the
+  store. C17 makes each one evaluation with respect to an
+  indeterminately sequenced call (6.5.2.4p2, 6.5.16.2p3, 6.5.2.2p10), so
+  the semantics would admit an outcome C17 excludes: in `(p++, 0) +
+  (put(&p), 0)`, where `put` stores `a + 2` to `p` that pointed to
+  `a[0]`, it admits `p == a + 1` besides C's `a + 2` and `a + 3`. The
+  intake refuses every full expression (C17 6.8p4) that has both such an
+  update and a call or a builtin (sequenced as a call: `Red.memcpy`,
+  `Step.alloca`), counting a statement expression's statements with
+  the full expression around them and an initialiser's steps as one.
+  The common row loop, `for (int (*row)[n] = a; row < a + 3; row++)`,
+  whose `row++` is a full expression of its own, is not refused by this
+  rule (the same test). The frontend's dedicated update node
+  (lean-c-frontend
+  [#142](https://github.com/kim-em/lean-c-frontend/issues/142)) lifts
+  the refusal.
+* **A fixed-stride pointer subtraction with a variably modified pointee**
+  (`ExprNode.vmPtrDiffFixed`; `vm_ptr_diff_fixed_rejected`, mutants
+  `vla-ptrdiff-fixed-refused`, `vla-vmtype-pointer`): `p - q` for `Row
+  **p, **q` (`typedef int Row[n]`) is the ordinary `ptrDiff`, which does
+  not compare the rows' lengths (C17 6.5.6p3, 6.7.6.2p6; *Known
+  imprecisions*). Refused as `slice.vla` (any pointer subtraction is
+  refused too, as `slice.expr`).
+* **An atomic addition to a pointer to a VLA**
+  (`ExprNode.vmAtomicPtrAdd`; `vm_atomic_ptr_add_rejected`, mutant
+  `vla-atomic-ptradd-refused`). A compound assignment of an `_Atomic` pointer to
+  a VLA type with a negative index (`p += -1` for `int (*_Atomic p)[n]`)
+  is, from the frontend, an atomic byte addition whose operand is
+  `(long)(void *)` of the `unsigned long` product of the index and the
+  stride, a pointer-to-integer conversion out of range, undefined
+  (6.3.2.3p6), where C17 defines the update (6.5.16.2p3, 6.5.6p8):
+  spurious undefined behaviour, the mechanism of the atomics' frontend
+  gap kim-em/lean-c-frontend#146, here from the C operator
+  (lean-c-frontend issue
+  [#186](https://github.com/kim-em/lean-c-frontend/issues/186),
+  `frontend_atomic_vm_ptr_add`). Refused as `slice.vla`, besides the refusal of atomics,
+  when the stride is of run-time size (`vmSized`, mutant
+  `vla-atomic-vmsized`): `p += -1` for `Row **_Atomic p` advances by a
+  pointer's size, ordinary fixed-stride atomic arithmetic, left to the
+  refusal of atomics (the same test).
+* **Packed and under-aligned members** (mutant
+  `vla-decay-packed-refused`). A decay asks the
+  designator type's natural alignment whatever the structure's layout,
+  so a designator that a packed or under-aligned member places below it
+  is not modelled: its decay is undefined here where GCC reads it. In
+  `struct __attribute__((packed)) P { char c; int a[1]; R r[1]; }` for
+  `typedef char R[32] __attribute__((aligned(32)))`, GCC places `a` at
+  offset 1 and `r` at 5, but `s.a` asks `int`'s 4, and `s.r` and its row
+  `s.r[0]` ask `R`'s kept 32 (`packed_member_decay_natural`). This is a
+  fail-closed refusal, not a model of packed layouts: the semantics
+  promises less than GCC gives, never more. Modelling these layouts
+  (the least member alignment along the access path, through
+  subscripts, pointer additions, comma expressions and addresses) is the
+  follow-up [#263](https://github.com/kim-em/lean-verified-c-compiler/issues/263).
+  The intake refuses packed structures, also combined with VLAs
+  (tests/lean/StructsTests.lean: `struct __attribute__((packed)) s {
+  char c; int a; } g;` is `slice.type`, and so are a VLA pointer into a
+  packed member and a packed row's decay), as
+  well as VLAs.
+* **An empty flexible array member's decay through a pointer or a
+  conditional** (`Slice.compShallowOk`: every structure with a flexible array
+  member is `slice.type`; tests/lean/StructsTests `comp_ok`, mutant
+  `m4s-compok-fam`). The member itself asks nothing (`decayExtent`:
+  a member of incomplete array type; `flex_member_decay_extent`,
+  `frontend_flex_and_incomplete_rows`), so for `struct S { long n; int
+  r[]; } s;` (size 8, `r` at 8) or `struct S { long n; char c; int
+  rows[][3]; } s;` (size 16, `rows` at 12), `s.r` and `s.rows` decay,
+  as C17 6.7.2.1p18 allows (the member behaves as an array of one
+  element whose pointer may be formed; only its access, and a pointer
+  past it, are undefined). But `*p` for `int (*p)[] = &s.r` is a `deref`
+  of incomplete array type, which the decay cannot tell from `*p` for
+  `int (*p)[] = &a + 1`, one past an object (which designates no array,
+  6.5.6p8), so it asks one element (`arrayExtent`) and has no step when
+  the member is empty. (`*(&s.data)`, a `deref` of the member's
+  address in the frontend, is the member, C17 6.5.3.2p3, and asks
+  nothing, `derefAddr`; `flex_member_decay_deref_addr`,
+  `frontend_flex_and_incomplete_rows`. A pointer to the member held in
+  an object is not.) *Less defined than C17 (6.7.2.1p18): kept out by* `slice.type`. The intake refuses every
+  structure with a flexible array member (`Slice.compShallowOk`;
+  tests/lean/StructsTests: `struct s { int n; int a[]; } g;`, `struct S
+  { long n; char c; int rows[][3]; } s;`, and the pointer decay itself,
+  `struct S { int tag; int data[]; } s; int f(void) { int (*p)[] =
+  &s.data; return *p != 0; }`, are `slice.type`, as is `int *q =
+  *(&s.data);`), so the spurious
+  undefined behaviour is unreachable from accepted programs. The fix
+  needs a pointer value to remember that it points to a flexible array
+  member (its provenance), which no pointer value has; it is queued.
+  Likewise `*(flag ? &s.data : &s.data)`: `addrTarget` follows `&` and
+  commas, not conditionals, so it asks one element where C17 6.7.2.1p18
+  allows forming the pointer.
+* **A jump from an `asm` operand out of a VLA's scope** (lean-c-frontend
+  #197; *Known imprecisions*): refused by a rule independent of
+  `slice.vla`, the refusal of `asm` statements (`slice.asm`).
+* **A statement expression of `void` value that allocates a VLA**
+  (lean-c-frontend#173; *Not covered, stuck* above): refused by rules
+  independent of `slice.vla`, for the `void` result temporary
+  (`slice.type`) and for statement expressions (`slice.expr`).
+* **An update of a `volatile` pointer to a VLA** (`int (*volatile
+  p)[n]`): the frontend's form `p = p + 1` of `p++` is two volatile
+  accesses, a read and a write, with the other operands' events free to
+  come between them, so `(p++, 0) + tick`, `tick` volatile, may read
+  `tick` between the read and the write of `p`. C17 permits that order
+  (6.5p2, 5.1.2.3p6), but it is not the repository's policy for a
+  volatile read-modify-write, whose read and write are consecutive
+  events as GCC emits them (`VolRMW`, *Volatile read-modify-write*).
+  Neither dedicated update refusal above catches it (the index is
+  constant and there is no call). It is refused by a rule independent
+  of `slice.vla`, the refusal of `volatile` types (`slice.type`;
+  tests/lean/IntakeTests.lean). The frontend's dedicated update node
+  (lean-c-frontend
+  [#142](https://github.com/kim-em/lean-c-frontend/issues/142)), given
+  `VolRMW`'s events, lifts it.
+
+`alloca` through the libc name (a macro for `__builtin_alloca` in
+glibc's `<alloca.h>`) is the builtin once the embedder declares it.
+`IsAlloca` checks the declaration the frontend used, the first of the
+unit's embedder builtins named `__builtin_alloca`, so a unit elaborated
+with another declaration of that name first (one taking an `int`, say)
+does not get this rule.
 
 ## Compound literals and statement expressions (`Expr.lean`, `Step.lean`)
 
@@ -3362,7 +4427,7 @@ the intake and the semantics. Strict C17 rejects it at file scope
   without a conversion when it has the field's declared type, is copied,
   the field taking an arbitrary value of its width (`Red.litBFIndet`;
   `lit_bf_indet_copied`): the model choice of `Step.initBFIndet`, more
-  defined than C (*Known imprecisions*). <a id="c17-41"></a>*More defined than C17 (6.2.4p6, 6.7.9p10): forbids* giving the field different values at different uses: the model fixes its bits at the copy, where C17 leaves it indeterminate (an unspecified value at each use, or undefined to use where 6.3.2.1p2 applies); PR 4's per-bit determinacy keeps the choice, and retiring it is a later PR of its own (docs/design/C17-PROFILE.md, section 9). Undefined, a held value with no
+  defined than C (*Known imprecisions*). <a id="c17-48"></a>*More defined than C17 (6.2.4p6, 6.7.9p10): forbids* giving the field different values at different uses: the model fixes its bits at the copy, where C17 leaves it indeterminate (an unspecified value at each use, or undefined to use where 6.3.2.1p2 applies); PR 4's per-bit determinacy keeps the choice, and retiring it is a later PR of its own (docs/design/C17-PROFILE.md, section 9). Undefined, a held value with no
   write (`RedUB.litStoreBFUB`), as `Step.initBFUB`: the missing value of a call
   (6.9.1p12; `lit_bf_void_ub`), a floating initialiser whose value does
   not fit the field (6.3.1.4p1, `bfFromFloat`; `lit_bf_float_ub`), and a
@@ -3419,11 +4484,11 @@ the intake and the semantics. Strict C17 rejects it at file scope
   and the bytes beyond a union's first named member, which no scalar
   of the literal occupies, so an unsequenced read of them through a
   pointer to the earlier instance conflicts with the zeroing, where C17
-  does not make it undefined (*Known imprecisions*). *Less defined than C17 (6.5p2): kept out by* `slice.expr`, which refuses compound literals (tests/intake/reject/complit-bitfield.c). <a id="c17-42"></a>*More defined than C17 (6.7.9p23): forbids* evaluating another initialiser between the writes of a zero step over a structure or union, or over an array of scalars (`Red.litZero` zeroes an omitted `int a[2]` member in one step, so an initialiser reaching the earlier instance never sees one element zeroed and the other still holding its old value), and splitting a string initialiser's character writes from its zero-filled tail so that a sibling initialiser runs between them (`Red.litString` writes both in one `Mem.setBytes`: on a re-evaluation of a literal whose `char a[4]` member is initialised by `"x"`, a sibling never sees the new `a[0]` with the old `a[3]`, though 6.7.9p14 and p21 do not tie the explicit characters to the implicit zeros; `Step.initString` does the same for a declared array, *Arrays initialised from a literal*), and moving a zero step relative to the explicit stores: `Red.litZero` takes only the first pending step, so on a re-evaluation of a literal with steps for `.a`, an omitted `.b` and `.c`, a sibling reading the earlier instance never sees the new `c` with the old `b`, though 6.7.9p19 does not place the implicit zero relative to the explicit stores. A literal of structure or union type, or
+  does not make it undefined (*Known imprecisions*). *Less defined than C17 (6.5p2): kept out by* `slice.expr`, which refuses compound literals (tests/intake/reject/complit-bitfield.c). <a id="c17-49"></a>*More defined than C17 (6.7.9p23): forbids* evaluating another initialiser between the writes of a zero step over a structure or union, or over an array of scalars (`Red.litZero` zeroes an omitted `int a[2]` member in one step, so an initialiser reaching the earlier instance never sees one element zeroed and the other still holding its old value), and splitting a string initialiser's character writes from its zero-filled tail so that a sibling initialiser runs between them (`Red.litString` writes both in one `Mem.setBytes`: on a re-evaluation of a literal whose `char a[4]` member is initialised by `"x"`, a sibling never sees the new `a[0]` with the old `a[3]`, though 6.7.9p14 and p21 do not tie the explicit characters to the implicit zeros; `Step.initString` does the same for a declared array, *Arrays initialised from a literal*), and moving a zero step relative to the explicit stores: `Red.litZero` takes only the first pending step, so on a re-evaluation of a literal with steps for `.a`, an omitted `.b` and `.c`, a sibling reading the earlier instance never sees the new `c` with the old `b`, though 6.7.9p19 does not place the implicit zero relative to the explicit stores. A literal of structure or union type, or
   an array of them, first zeroes the indeterminate bytes that no step
   initialises (`Red.litStartAgg`, `stepsCover`): its padding and the
   bytes of a union's other members, which take unspecified values
-  (6.2.6.1p6, p7); zero is the model's choice, as for `Step.initAgg`. <a id="c17-43"></a>*More defined than C17 (6.2.6.1p6, p7): forbids* leaving out the zero stores to a compound literal's padding and to a union's bytes beyond its initialised member, when a later byte read can observe them, and, for an omitted nested union member, leaving another member's bytes beyond the first named member unchanged (`Red.litZeroAgg` zeroes the whole union, so a previously nonzero `a[1]` of `union { unsigned char c; unsigned char a[2]; }` reads 0 after a re-evaluation, where 6.7.9p10 and p21 initialise only the first named member and padding), and, on a re-evaluation, changing the value of those bytes once they are determinate, for the bytes no step covers (a store of a different value, a fresh zero over a nonzero byte included; writing back the value a byte already holds changes nothing a read sees). Padding inside an omitted nested aggregate is covered by that member's zero step (`stepsCover`, `Red.litZeroAgg`), which zeroes it afresh, so the cost does not reach it. On
+  (6.2.6.1p6, p7); zero is the model's choice, as for `Step.initAgg`. <a id="c17-50"></a>*More defined than C17 (6.2.6.1p6, p7): forbids* leaving out the zero stores to a compound literal's padding and to a union's bytes beyond its initialised member, when a later byte read can observe them, and, for an omitted nested union member, leaving another member's bytes beyond the first named member unchanged (`Red.litZeroAgg` zeroes the whole union, so a previously nonzero `a[1]` of `union { unsigned char c; unsigned char a[2]; }` reads 0 after a re-evaluation, where 6.7.9p10 and p21 initialise only the first named member and padding), and, on a re-evaluation, changing the value of those bytes once they are determinate, for the bytes no step covers (a store of a different value, a fresh zero over a nonzero byte included; writing back the value a byte already holds changes nothing a read sees). Padding inside an omitted nested aggregate is covered by that member's zero step (`stepsCover`, `Red.litZeroAgg`), which zeroes it afresh, so the cost does not reach it. On
   a re-evaluation those bytes are determinate and keep their values: a
   character store that set a padding byte to a nonzero value before a
   backward jump re-evaluates the literal is read back after it, where
@@ -3435,7 +4500,7 @@ the intake and the semantics. Strict C17 rejects it at file scope
   bits from bit 0, on a first evaluation, keeps its first byte, which it
   fills, and has its second zeroed), unless a zero step of a structure
   holding the field covers them, which zeroes them later
-  (`Red.litZeroAgg`). <a id="c17-44"></a>*More defined than C17 (6.7.9p10, p23): forbids* leaving out the start's zero write to the field bits of such a byte when an initialiser can observe it (through a pointer to an earlier instance, after a byte copy made the byte indeterminate). A determinate byte keeps its other
+  (`Red.litZeroAgg`). <a id="c17-51"></a>*More defined than C17 (6.7.9p10, p23): forbids* leaving out the start's zero write to the field bits of such a byte when an initialiser can observe it (through a pointer to an earlier instance, after a byte copy made the byte indeterminate). A determinate byte keeps its other
   bits through the field's step, padding bits taking unspecified values
   (6.2.6.1p6). The other members,
   and the bytes a bit-field fills, are not touched before their own steps
@@ -3461,7 +4526,7 @@ the intake and the semantics. Strict C17 rejects it at file scope
   it is undefined (6.7.3p6; `lit_const_init`). *Model choice:* 6.5.2.5p7
   allows const literals with equal values to share storage. Here every
   literal is a distinct object, so the addresses of two such literals
-  never compare equal. That is one of the outcomes C allows. <a id="c17-45"></a>*More defined than C17 (6.5.2.5p7): forbids* sharing storage between `const` compound literals with equal values or overlapping representations (the tail of `(const int[]){1, 2}` holding `(const int[]){2}`), and between a `const` compound literal and a string literal (6.5.2.5's EXAMPLE 6: `(const char []){"abc"} == "abc"`, which may yield 1, yields 0 here, as the two are distinct blocks); decision 49:d's mergeable storage lifts it for file-scope ones only, and whether it covers tail sharing is strings PR-A's (*Known imprecisions*).
+  never compare equal. That is one of the outcomes C allows. <a id="c17-52"></a>*More defined than C17 (6.5.2.5p7): forbids* sharing storage between `const` compound literals with equal values or overlapping representations (the tail of `(const int[]){1, 2}` holding `(const int[]){2}`), and between a `const` compound literal and a string literal (6.5.2.5's EXAMPLE 6: `(const char []){"abc"} == "abc"`, which may yield 1, yields 0 here, as the two are distinct blocks); decision 49:d's mergeable storage lifts it for file-scope ones only, and whether it covers tail sharing is strings PR-A's (*Known imprecisions*).
 * **The frontend's literals.** For `++*q`, where `q` points to a pointer
   to a VLA, the frontend makes the literal `(T **){&*q}`
   (`frontend_lit_vla_incr`), which these rules run (`lit_ptr_runs`).
@@ -3583,10 +4648,11 @@ the intake and the semantics. Strict C17 rejects it at file scope
   (6.5.15p3). An example is the comma of `(({ __vla_bound.0 = n; }), rest)`, the shape the
   frontend emits for a VLA type name (`frontend_stmt_expr_vla_sizeof`):
   `stmt_expr_void_comma` runs that comma for any statements. The VLA
-  statement and node themselves (`vlaBound`, `vlaSizeof`) have no rule on
-  this branch (their semantics is the VLA pull request's, #157), so the
-  `sizeof(int[n])` example itself stays outside the modelled domain
-  here.
+  statement and node themselves (`vlaBound`, `vlaSizeof`) have their
+  rules in *Variable length arrays and `alloca`*, so the
+  `sizeof(int[n])` example runs in the source semantics
+  (`SemTestsVla.vla_typename_runs`); the compiler's intake still
+  refuses both statement expressions and VLAs.
 * **Jumping out** (GCC: permitted). `return`, `break`, `continue` and a
   `goto` to a label outside leave the statement expression. Its objects
   end with the blocks the jump leaves (`Cont.scopes`, `Cont.breakOut`,
@@ -3596,8 +4662,15 @@ the intake and the semantics. Strict C17 rejects it at file scope
   A `break` or `continue` in a statement expression in a loop's
   controlling expression or `for` step belongs to the enclosing loop or
   `switch`, not to that loop (GCC; `stmt_expr_break_outer`,
-  `stmt_expr_continue_outer`). The `cleanup` attribute and VLAs
-  allocated inside a statement expression are outside this semantics.
+  `stmt_expr_continue_outer`). The `cleanup` attribute is outside this
+  semantics. A VLA allocated inside a statement expression follows the
+  VLA rules: the frontend lowers `({ int a[n]; a[0] = 42; a[0]; })` to
+  statements that allocate `a` (`vlaAlloc`), save the result in a
+  temporary and free `a` (`vlaFree`) before the value is the temporary's
+  (*Variable length arrays and `alloca`*), except for the pending-return
+  corner and a `void` value (`(void)(r = a[0])` last), both documented
+  there (*Not covered, stuck*); the compiler's intake
+  refuses both.
 * **Jumps inside.** A `goto` to a label in the statements of an
   enclosing statement expression finds it with `Cont.seekIn` and enters
   the path to it, as `goto` does in a function body
@@ -3676,7 +4749,7 @@ A call node whose operands are all evaluated is either:
   then fixed for the rest of the execution (`Mem.extDefs`, recorded by
   the call, `Mem.bindExt`; `ExtDefAgrees`), since the environment defines
   the function once: with only `int f();` declared, `f()` and then
-  `f(1)` cannot both be defined (`ext_def_fixed`, `ext_call_binds`). <a id="c17-46"></a>*More defined than C17 (6.5.2.2p6, p9): forbids* treating an external call without a contract type as undefined when the environment's actual definition is incompatible with it (`int f();` called as `f(1)` with a foreign `int f(double)`, undefined under 6.5.2.2p6), since the model may choose a compatible definition (`int f(int)`) and take the call step; the call must keep the ABI of such a definition.
+  `f(1)` cannot both be defined (`ext_def_fixed`, `ext_call_binds`). <a id="c17-53"></a>*More defined than C17 (6.5.2.2p6, p9): forbids* treating an external call without a contract type as undefined when the environment's actual definition is incompatible with it (`int f();` called as `f(1)` with a foreign `int f(double)`, undefined under 6.5.2.2p6), since the model may choose a compatible definition (`int f(int)`) and take the call step; the call must keep the ABI of such a definition.
   The environment's definition belongs to no unit, so `t`, whose
   structure, union and enumerated types are indices into a unit's
   tables, is read in the tables of a unit `h` of the linked program,
@@ -3869,7 +4942,7 @@ activation has none.
   to `gp_offset`; otherwise it reads at `overflow_arg_area`, rounded up
   to 16 for a 16-byte `T`, and moves `overflow_arg_area` past it. The
   value is a load at `T` (`va_arg_first`, `va_arg_overflow`,
-  `va_arg_overflow_int128`). <a id="c17-47"></a>*More defined than C17 (7.16.1.1p2, 6.7.3p10): forbids* treating `va_arg` at a qualified or atomic type of an unqualified argument as unreachable, or one whose type name is an inline declarator to which appending `*` gives no type (`int (*)(void)`), which is read as the typedef spelling. It is undefined (no step) if:
+  `va_arg_overflow_int128`). <a id="c17-54"></a>*More defined than C17 (7.16.1.1p2, 6.7.3p10): forbids* treating `va_arg` at a qualified or atomic type of an unqualified argument as unreachable, or one whose type name is an inline declarator to which appending `*` gives no type (`int (*)(void)`), which is read as the typedef spelling. It is undefined (no step) if:
   * the slot read holds no argument: reading past the last argument
     (7.16.1.1p2, "if there is no actual next argument";
     `va_arg_past_last_no_step`, `va_arg_ovf_past_last_no_step`);
@@ -3919,7 +4992,26 @@ activation has none.
     types whose layouts the frontend gives differently are not
     compatible here (the layout `CompMatch` asks, a requirement of the
     model; *Known imprecisions*, the atomic structure of two
-    alignments);
+    alignments).
+    A variable length array's pointer is compatible by its type with any
+    length (`arrayLenCompat`): `int (*)[n]` read as `int (*)[2]` agrees
+    (`ok_vla_ptr`), `int (*)[n]` read as `char (*)[2]` does not
+    (`not_ok_vla_elem`). The lengths are compared by value where both
+    are known at the `va_arg`: a length of `T` from its saved bound in
+    the callee against a constant length of the argument's recorded type
+    (`VaShape`, a premise of `Red.vaArgReg` and `Red.vaArgOvf`), so
+    `va_arg(ap, P)` for `typedef int (*P)[n]` with `n = 2` of `&row` for
+    `int row[3]` is undefined (7.16.1.1p2, 6.7.6.2p6; `va_shape_vla`,
+    `va_arg_vla_reg_mismatch_no_step`). The call records a variable
+    length of the argument's type evaluated in the caller (`snapLens`,
+    `CallStep.internalVa`; `vla_snap_lens`), so `&a` for `int a[m]` with
+    `m == 3` read as `int (*)[n]` with `n == 2` is undefined too. The
+    lengths are compared only where both are known: a length unknown on
+    either side (`[*]`, a bound the caller or the callee does not have,
+    or one in a function parameter type, which neither `snapLens` nor
+    `VaShape` enters) agrees with any length on the other, known or
+    not, so a recorded `int (*)[3]` read as `int (*)[*]`, or a recorded
+    unknown length read as `int (*)[2]`, is defined;
   * `ap` holds no `va_list`: never set by `va_start` or `va_copy`
     (indeterminate, `va_arg_without_start_no_step`; or, as a `static
     va_list` is, zero, both pointers null: `Red.vaArgReg` adds to
@@ -3939,11 +5031,23 @@ activation has none.
   compatible type (6.7.2.2p4, 7.16.1.1p2), is stuck (outside the slice,
   not undefined) even if its result is discarded, as enumerated objects
   have no rules yet (*Small constructs*).
-  A pointer type whose type name has a runtime bound (`va_arg(ap, int
-  (*)[n])`) is limited too: the frontend elaborates the type name's
-  evaluation of `n` as the left operand of a comma, a statement
-  expression, which has no rule (statement expressions are outside the
-  slice), so the evaluation is stuck before `va_arg`'s rules apply. A
+  A pointer type with a runtime bound comes in two forms, which evaluate
+  the bound at different points (`frontend_va_arg_bounds`). Through a
+  typedef (`typedef int (*P)[n]; va_arg(ap, P)`, as C17's `va_arg` asks
+  a type name to which `*` appends to give a pointer type, 7.16.1.1p2),
+  the bound is evaluated and saved when the typedef's declaration is
+  reached (6.7.8p3, a `vlaBound` statement there), and the `va_arg`
+  evaluates nothing: its type reads the saved bound, so a later `n = 7;`
+  does not change it, and a side effect in the bound happens once, at
+  the typedef. Inline, in the frontend's `__builtin_va_arg(ap, int
+  (*)[n])`, the frontend elaborates the type name's evaluation of `n`
+  into a fresh bound, set in a synthesised statement expression that is
+  the left operand of a comma whose right operand is the `va_arg`; the
+  source semantics runs it (*Compound literals and statement
+  expressions*, *Variable length arrays and `alloca`*) before `va_arg`'s
+  rules apply. Either way `VaShape` compares the saved length with the
+  argument's. The compiler's intake refuses both statement expressions
+  and VLAs. A
   `[*]` bound in a prototype (`int (*)(int, int (*)[*])`, the
   compatibility example below) evaluates nothing and is covered.
 * `va_end(ap)` (7.16.1.3; `Red.vaEnd`) needs a structure that a
@@ -3970,21 +5074,21 @@ activation has none.
 
 The macros' accesses to the structure are not in the footprints (C does
 not say how they are sequenced; leaving them out makes no unsequenced use
-of them undefined). <a id="c17-48"></a>*More defined than C17 (7.16.1.1p2, 6.5p2): forbids* discarding an expression with two `va_arg` on the same `ap` that an implementation's unsequenced cursor updates would make undefined (`va_arg(ap, int) + va_arg(ap, int)` takes both steps: `Red.vaArgReg` updates the cursor and returns the operand's footprint unchanged).
+of them undefined). <a id="c17-55"></a>*More defined than C17 (7.16.1.1p2, 6.5p2): forbids* discarding an expression with two `va_arg` on the same `ap` that an implementation's unsequenced cursor updates would make undefined (`va_arg(ap, int) + va_arg(ap, int)` takes both steps: `Red.vaArgReg` updates the cursor and returns the operand's footprint unchanged).
 
 **Model choices** (refinements: each makes defined what C leaves
 undefined or indeterminate, as GCC does on x86-64). Each forbids treating
 the case as unreachable, and some forbid more, as said:
 
-* returning without `va_end` (undefined, 7.16.1.3p2, 7.16.1p1) is defined. <a id="c17-49"></a>*More defined than C17 (7.16.1.3p2): forbids* treating a return without `va_end` as unreachable;
+* returning without `va_end` (undefined, 7.16.1.3p2, 7.16.1p1) is defined. <a id="c17-56"></a>*More defined than C17 (7.16.1.3p2): forbids* treating a return without `va_end` as unreachable;
 * a `va_end` in another function than the `va_start` or `va_copy` it
   matches (7.16.1p1 asks the same function; undefined otherwise) is
   defined: the record of initialised lists (`Mem.vaLive`) is by the
   structure's location, not by activation, so a helper given `ap` may
-  end it, as with GCC, whose `va_end` does nothing. <a id="c17-50"></a>*More defined than C17 (7.16.1p1): forbids* treating a `va_end` in another function as unreachable;
+  end it, as with GCC, whose `va_end` does nothing. <a id="c17-57"></a>*More defined than C17 (7.16.1p1): forbids* treating a `va_end` in another function as unreachable;
 * a second `va_start` on `ap` without a `va_end` in between (undefined,
   7.16.1.4p3), and reinitialising `dest` with `va_copy` without one
-  (7.16.1.2p2), are defined: the structure is set again. <a id="c17-51"></a>*More defined than C17 (7.16.1.4p3, 7.16.1.2p2): forbids* treating a repeated `va_start` or `va_copy` as unreachable;
+  (7.16.1.2p2), are defined: the structure is set again. <a id="c17-58"></a>*More defined than C17 (7.16.1.4p3, 7.16.1.2p2): forbids* treating a repeated `va_start` or `va_copy` as unreachable;
 * `va_start` does not depend on `parmN` (the frontend drops it): a
   `parmN` that is not the rightmost named parameter, or one declared
   `register`, with an array or function type, or with a type not
@@ -3992,7 +5096,7 @@ the case as unreachable, and some forbid more, as said:
   (`short`), is undefined (7.16.1.4p4) and defined here, as with GCC.
   (A `float` `parmN` would be too, but a call to a function with a
   floating parameter is outside the domain, `VaCallOut`, so it never
-  reaches `va_start`). <a id="c17-52"></a>*More defined than C17 (7.16.1.4p4): forbids* treating a `va_start` whose `parmN` is not the last named parameter, or is `register`, an array, a function or of a type that promotes, as unreachable;
+  reaches `va_start`). <a id="c17-59"></a>*More defined than C17 (7.16.1.4p4): forbids* treating a `va_start` whose `parmN` is not the last named parameter, or is `register`, an array, a function or of a type that promotes, as unreachable;
 * a copy of a `va_list`'s bytes by other means (`memcpy`, or assigning
   the structure, `*d = *s` with `d` and `s` of type `__va_list_tag *`,
   which `Red.assignAgg` copies byte for byte, its pointers' provenance
@@ -4004,7 +5108,7 @@ the case as unreachable, and some forbid more, as said:
   record that a structure was initialised (`Mem.vaLive`, which only
   `va_start` and `va_copy` set), so a list whose bytes do not show it
   (neither pointer with provenance) is one for `va_copy`, which asks no
-  provenance, but not for `va_end` once copied so. <a id="c17-53"></a>*More defined than C17 (7.16.1.1p2, 7.16.1.3p2): forbids* treating `va_arg` on a byte copy as unreachable, or `va_end` on one that `VaListGet` and `VaStarted` recognise though no `va_start` or `va_copy` initialised it (`Red.vaEnd`), and keeping a `va_list`'s state anywhere but its bytes (registers, say) when they can be copied so;
+  provenance, but not for `va_end` once copied so. <a id="c17-60"></a>*More defined than C17 (7.16.1.1p2, 7.16.1.3p2): forbids* treating `va_arg` on a byte copy as unreachable, or `va_end` on one that `VaListGet` and `VaStarted` recognise though no `va_start` or `va_copy` initialised it (`Red.vaEnd`), and keeping a `va_list`'s state anywhere but its bytes (registers, say) when they can be copied so;
 * after `ap` is passed to a function that applies `va_arg` to it, C
   makes the caller's `ap` indeterminate (7.16p3), to be passed only to
   `va_end`. On x86-64 `va_list` is an array type
@@ -4012,7 +5116,7 @@ the case as unreachable, and some forbid more, as said:
   caller's structure, and GCC's caller sees the structure as the callee
   left it: the semantics does the same (the callee's `va_arg`s are
   writes to the caller's object), and the caller's later `va_arg`
-  continues where the callee stopped. <a id="c17-54"></a>*More defined than C17 (7.16p3): forbids* keeping the caller's cursor in registers across a call that is given `ap` (the caller's next `va_arg` must see the callee's advance), and treating that `va_arg` as unreachable;
+  continues where the callee stopped. <a id="c17-61"></a>*More defined than C17 (7.16p3): forbids* keeping the caller's cursor in registers across a call that is given `ap` (the caller's next `va_arg` must see the callee's advance), and treating that `va_arg` as unreachable;
 * `va_arg` from an area of the environment's (`VaEnvArea`: the register
   save area or overflow area of a `va_list` that an external variadic
   function started and passed, by a callback, to a function of the
@@ -4023,7 +5127,7 @@ the case as unreachable, and some forbid more, as said:
   block (`VaCursor`), which a list whose arguments all fit in registers
   may leave at any address or unwritten (`va_arg_env_no_cursor`); the
   member is still decoded (`VaListGet`, as every read of the structure
-  is), which may reveal or expose blocks as any pointer read does. <a id="c17-55"></a>*More defined than C17 (7.16.1.1p2): forbids* treating a `va_arg` from the environment's list as unreachable when its type does not match the argument, or when it reads past the last actual argument (bytes left in the save area are read).
+  is), which may reveal or expose blocks as any pointer read does. <a id="c17-62"></a>*More defined than C17 (7.16.1.1p2): forbids* treating a `va_arg` from the environment's list as unreachable when its type does not match the argument, or when it reads past the last actual argument (bytes left in the save area are read).
 * `va_copy` asks no provenance of `src`'s pointers: an external variadic
   function with no variadic argument may leave both unwritten
   (`va_copy_env_empty`, `va_copy_env_twice`), or leave the null pointers
@@ -4035,7 +5139,7 @@ the case as unreachable, and some forbid more, as said:
   is copied too (`va_copy_null_copies`), though C makes it undefined
   (`src` not initialised): a refinement, as GCC's `va_copy` copies the
   bytes. A `va_arg` from the copy still has no step (no area to read
-  through). <a id="c17-56"></a>*More defined than C17 (7.16.1.2p2): forbids* treating a `va_copy` of a list that was not started as unreachable.
+  through). <a id="c17-63"></a>*More defined than C17 (7.16.1.2p2): forbids* treating a `va_copy` of a list that was not started as unreachable.
 
 **Refused or limited** for now:
 
@@ -4202,7 +5306,7 @@ non-volatile lvalue), so no access is silent (`vol_read_not_silent`,
   say when the implicit zeroing of a subobject with no initialiser is made
   (6.7.9p19 says only that it is initialised implicitly, as an object with
   static storage duration would be), so its place among the stores, `a[1]` between
-  them in layout, is the semantics' choice, one C17 allows (issue #132). <a id="c17-57"></a>*More defined than C17 (6.7.9p19): forbids* moving the implicit zeroing of a subobject away from its place in layout order among the stores, for volatile objects (where it is an event) and ordinary ones alike: in `int a[3] = { [0] = 1, [2] = (a[1] = 9, 2) };` the zero of `a[1]` comes before the last initialiser, so `a[1]` ends as 9 (the intake refuses this list, `Slice.checkInitOrder`).
+  them in layout, is the semantics' choice, one C17 allows (issue #132). <a id="c17-64"></a>*More defined than C17 (6.7.9p19): forbids* moving the implicit zeroing of a subobject away from its place in layout order among the stores, for volatile objects (where it is an event) and ordinary ones alike: in `int a[3] = { [0] = 1, [2] = (a[1] = 9, 2) };` the zero of `a[1]` comes before the last initialiser, so `a[1]` ends as 9 (the intake refuses this list, `Slice.checkInitOrder`).
   The order the semantics takes is that of
   the frontend's step list, which it treats as the initialiser list. For
   a designated initialiser that is the layout's order, not the list's:
@@ -4217,7 +5321,7 @@ non-volatile lvalue), so no access is silent (`vol_read_not_silent`,
   The semantics evaluates each initialiser just before its store, so
   this also evaluates the initialisers in list order: a refinement of
   6.7.9p23, which leaves the order of the evaluations unspecified (list
-  order is one of the orders it allows; *Known imprecisions*). <a id="c17-58"></a>*More defined than C17 (6.7.9p23): forbids* a schedule of the initialisers that changes an observation relative to evaluating each immediately before its own store, in the frontend's step order (evaluating `f()` and `g()` of `{f(), g()}` before either store stays allowed when nothing can observe the array; evaluating `a[0]` of `{1, a[0]}` before the store of 1 does not), for volatile and other objects alike (`int a[2] = {1, a[0]};` always reads `a[0]` after its store). A zero step over
+  order is one of the orders it allows; *Known imprecisions*). <a id="c17-65"></a>*More defined than C17 (6.7.9p23): forbids* a schedule of the initialisers that changes an observation relative to evaluating each immediately before its own store, in the frontend's step order (evaluating `f()` and `g()` of `{f(), g()}` before either store stays allowed when nothing can observe the array; evaluating `a[0]` of `{1, a[0]}` before the store of 1 does not), for volatile and other objects alike (`int a[2] = {1, a[0]};` always reads `a[0]` after its store). A zero step over
   a structure or union with volatile parts has no rule (the slice has no
   volatile member), and the zeroing of a whole structure or union by
   `Step.initAgg` makes no event: the events of a volatile structure or
@@ -4238,7 +5342,7 @@ non-volatile lvalue), so no access is silent (`vol_read_not_silent`,
   address (revealed then), and none for `a` or for the read of the bound
   value, before the body (`vol_param_entry_trace`). With two volatile
   parameters the writes follow the parameter list, where C17 asks only
-  that both bindings precede the body (6.5.2.2p4, 6.9.1p10). <a id="c17-59"></a>*More defined than C17 (6.5.2.2p4, 6.9.1p10): forbids* emitting the volatile parameter writes in another order than the parameter list's, an order the trace observes.
+  that both bindings precede the body (6.5.2.2p4, 6.9.1p10). <a id="c17-66"></a>*More defined than C17 (6.5.2.2p4, 6.9.1p10): forbids* emitting the volatile parameter writes in another order than the parameter list's, an order the trace observes.
 * **Undefined behaviour.** A volatile access with no step is undefined
   (`Step.volUB`): a dead, out-of-bounds or misaligned access, or one with
   empty provenance (`vol_misaligned_ub`, `vol_misaligned_step_ub`), the clauses of an ordinary
@@ -4255,7 +5359,7 @@ non-volatile lvalue), so no access is silent (`vol_read_not_silent`,
 
 Accessing a volatile object through a non-volatile lvalue is undefined
 (6.7.3p6); the semantics defines it as an ordinary access of the
-object's bytes, which hold the last value stored, a refinement of C. <a id="c17-60"></a>*More defined than C17 (6.7.3p6): forbids* treating a non-volatile access to a volatile object as unreachable (#162's `RedUB.volObj` makes a scalar one undefined; an aggregate one, a `Red.loadAgg` or `Red.assignAgg` copy through a non-volatile `struct S` lvalue designating a `volatile struct S` object, is defined on main; #162 closes that example with `RedUB.volAgg` and `VolTouchAgg`, and PR 3 replaces its range-based check by the designated object's qualifiers).
+object's bytes, which hold the last value stored, a refinement of C. <a id="c17-67"></a>*More defined than C17 (6.7.3p6): forbids* treating a non-volatile access to a volatile object as unreachable (#162's `RedUB.volObj` makes a scalar one undefined; an aggregate one, a `Red.loadAgg` or `Red.assignAgg` copy through a non-volatile `struct S` lvalue designating a `volatile struct S` object, is defined on main; #162 closes that example with `RedUB.volAgg` and `VolTouchAgg`, and PR 3 replaces its range-based check by the designated object's qualifiers).
 The target semantics (docs/TARGET-SEMANTICS.md, *Volatile accesses*)
 gives such an access, an untagged instruction touching a volatile
 range, no step, so before volatile objects are lowered the source must
@@ -4388,7 +5492,7 @@ never silent (`vol_add_not_silent`).
   the value the write stored, and GCC does not read the object again
   (`int h(void) { return c += 200; }` returns the register it stored).
   This is a model choice for a volatile object, whose value after the
-  write C does not otherwise pin down. <a id="c17-61"></a>*More defined than C17 (6.5.16p3): forbids* re-reading the volatile object for the value of a compound or a simple assignment (`VolStep.store` makes the same choice: `return (v = 1);` makes one write and returns the stored value), an extra observable read that C17's footnote permits (GCC does not make it either). A postfix operator's value is the
+  write C does not otherwise pin down. <a id="c17-68"></a>*More defined than C17 (6.5.16p3): forbids* re-reading the volatile object for the value of a compound or a simple assignment (`VolStep.store` makes the same choice: `return (v = 1);` makes one write and returns the stored value), an extra observable read that C17's footnote permits (GCC does not make it either). A postfix operator's value is the
   value read (6.5.2.4p2).
 * **The footprint** has the read and the write, as for the ordinary
   forms, so the unsequenced-access checks are theirs: `WriteClash` for
@@ -4458,7 +5562,7 @@ never silent (`vol_add_not_silent`).
   order of the right operand above, depart from PLAN.md's rule that
   unspecified evaluation order is nondeterministic: the semantics has a
   subset of C17's traces, those of GCC's orders, so it constrains the
-  compiler more, not less. <a id="c17-62"></a>*More defined than C17 (6.5p2, 5.1.2.3p3; decision 26): forbids* reordering the right operand's volatile accesses after the read, or a sibling's between the read and the write. Allowing the others would need a runtime
+  compiler more, not less. <a id="c17-69"></a>*More defined than C17 (6.5p2, 5.1.2.3p3; decision 26): forbids* reordering the right operand's volatile accesses after the read, or a sibling's between the read and the write. Allowing the others would need a runtime
   expression holding the value read until the write.
 * **The left operand is evaluated once** (6.5.16.2p3): it is an operand
   (`kidsOf`), evaluated once to a location that `VolRMW` reads and
@@ -4641,7 +5745,7 @@ are not seen (kim-em/lean-c-frontend#152,
 strong (which C allows, 7.17.7.4p5) and evaluates the argument only if
 it has side effects, so in `__atomic_compare_exchange_n(&x, &e, w++, w,
 5, 5)` the read of `w` is gone and the call's undefined behaviour
-(6.5p2) is not seen (kim-em/lean-c-frontend#158, `frontend_cas_weak_dropped`). <a id="c17-63"></a>*More defined than C17 (6.5p2, 6.5.5p5): forbids* discarding a path on the basis of undefined behaviour in an order expression the frontend's `memOrderOf` drops as side-effect free (`atomic_thread_fence(1 / n ? memory_order_acquire : memory_order_relaxed)` with `n` zero steps under `AtomicStep.fence` without evaluating it), and treating a call as undefined whose order argument conflicts with another argument, where the frontend drops a plain order read (`atomic_fetch_add_explicit(&y, ++p, p)`; a side-effecting order stays among the unsequenced operands, `unseqRMW`'s `bindUnseq`, so `atomic_fetch_add_explicit(&y, p, (p = 1, memory_order_relaxed))` stays undefined, `KidsConflict`); a runtime `weak` argument is GNU-only. On a fetch of
+(6.5p2) is not seen (kim-em/lean-c-frontend#158, `frontend_cas_weak_dropped`). <a id="c17-70"></a>*More defined than C17 (6.5p2, 6.5.5p5): forbids* discarding a path on the basis of undefined behaviour in an order expression the frontend's `memOrderOf` drops as side-effect free (`atomic_thread_fence(1 / n ? memory_order_acquire : memory_order_relaxed)` with `n` zero steps under `AtomicStep.fence` without evaluating it), and treating a call as undefined whose order argument conflicts with another argument, where the frontend drops a plain order read (`atomic_fetch_add_explicit(&y, ++p, p)`; a side-effecting order stays among the unsequenced operands, `unseqRMW`'s `bindUnseq`, so `atomic_fetch_add_explicit(&y, p, (p = 1, memory_order_relaxed))` stays undefined, `KidsConflict`); a runtime `weak` argument is GNU-only. On a fetch of
 an object that is not lock-free it makes a compare-exchange loop of
 `libatomic` calls in a statement expression, which the semantics
 evaluates as any other (`frontend_init_and_loops`). The rules check the same
@@ -4697,7 +5801,7 @@ directly. A forbidden runtime order therefore bypasses the check: with
 a non-constant `order` that evaluates to `memory_order_release`,
 `atomic_load_explicit(&x, order)` is undefined (7.17.7.2p2), but the
 frontend's ordinary `__atomic_load` call (`frontend_invalid_order`)
-returns under `Contract.any` without `AtomicStep`'s order premise. <a id="c17-64"></a>*More defined than C17 (7.17.7.1p2, 7.17.7.2p2, 7.17.7.4p2, 7.17.8.2p2): forbids* treating an atomic operation as unreachable because its runtime order argument is one the operation does not allow, as the frontend's helper call reaches no order check, and likewise for `atomic_flag_clear_explicit(p, order)` with a runtime `memory_order_acquire` on an environment's `atomic_flag`, whose `__atomic_clear` the frontend's `memOrderOf` turns into a `seq_cst` store that `AtomicStep.store` accepts. Exchange and read-modify-write allow every order (7.17.7.3,
+returns under `Contract.any` without `AtomicStep`'s order premise. <a id="c17-71"></a>*More defined than C17 (7.17.7.1p2, 7.17.7.2p2, 7.17.7.4p2, 7.17.8.2p2): forbids* treating an atomic operation as unreachable because its runtime order argument is one the operation does not allow, as the frontend's helper call reaches no order check, and likewise for `atomic_flag_clear_explicit(p, order)` with a runtime `memory_order_acquire` on an environment's `atomic_flag`, whose `__atomic_clear` the frontend's `memOrderOf` turns into a `seq_cst` store that `AtomicStep.store` accepts. Exchange and read-modify-write allow every order (7.17.7.3,
 7.17.7.5). The fences `atomic_thread_fence` and `atomic_signal_fence`
 (7.17.4) are no-ops with every order: there is no other thread and no
 signal handler (`fences_noop`); each has its own rule with its order
@@ -4774,7 +5878,7 @@ compare-exchange does not require `*expected` to be modifiable, as GCC's
 a pointer to non-modifiable storage to the generic function's
 non-`const` parameter undefined (7.1.4p1) even on success, but the
 frontend's node does not tell the generic function from GCC's builtin,
-and the semantics takes the more defined of the two. <a id="c17-65"></a>*More defined than C17 (7.1.4p1): forbids* treating an otherwise valid compare-exchange with a read-only `*expected` that cannot fail as unreachable (a weak one whose spurious failure would write `*expected` stays undefined, `AtomicUBSome.casFailBack`). When an exchange
+and the semantics takes the more defined of the two. <a id="c17-72"></a>*More defined than C17 (7.1.4p1): forbids* treating an otherwise valid compare-exchange with a read-only `*expected` that cannot fail as unreachable (a weak one whose spurious failure would write `*expected` stays undefined, `AtomicUBSome.casFailBack`). When an exchange
 may also fail (a weak one, 7.17.7.4p5, or a pointer comparison that may
 go either way), that failure writes `*expected`. If that write is
 undefined, the operation is undefined although its success has a step
@@ -4802,7 +5906,7 @@ buffer `*v`, which GCC copies), and as `=` on an `_Atomic` object, which
 copies an indeterminate value as any assignment does. The semantics
 takes the more defined reading for all of them (`cas_indet_desired`), and
 the frontend is asked to tell the forms apart
-(kim-em/lean-c-frontend#154, `frontend_buffer_forms`). <a id="c17-66"></a>*More defined than C17 (7.1.4p1, 6.3.2.1p2): forbids* treating a value operand of C17's by-value atomic functions (the value stored or exchanged, a compare-exchange's `desired`) whose evaluation or passing is undefined (an indeterminate value where 6.3.2.1p2 applies, a dangling pointer) as unreachable (an unspecified value, such as a byte read through `unsigned char *` from uninitialised allocated storage, is a valid operand and not this case); the pointers to `object` and `expected` must still resolve to live storage (`Mem.AStore`). The label (`AtomicAcc.casFail`) carries the three
+(kim-em/lean-c-frontend#154, `frontend_buffer_forms`). <a id="c17-73"></a>*More defined than C17 (7.1.4p1, 6.3.2.1p2): forbids* treating a value operand of C17's by-value atomic functions (the value stored or exchanged, a compare-exchange's `desired`) whose evaluation or passing is undefined (an indeterminate value where 6.3.2.1p2 applies, a dangling pointer) as unreachable (an unspecified value, such as a byte read through `unsigned char *` from uninitialised allocated storage, is a valid operand and not this case); the pointers to `object` and `expected` must still resolve to live storage (`Mem.AStore`). The label (`AtomicAcc.casFail`) carries the three
 accesses, in the order the rule makes them: the atomic read of the
 object, the plain read of `*expected` with its value, and the plain
 write of `*expected` (`casOk`'s has the plain read between the atomic
@@ -4827,7 +5931,7 @@ a cast (`__c11_atomic_store((_Atomic int *)&s.x, 1, 5)` for `struct S {
 const _Atomic int x; } s;`, undefined by 6.7.3p6) is not detected, as
 it is not for an ordinary store, and such structures are outside the
 intake (`Slice.memberOk`) until the semantics tracks `const` per
-member. <a id="c17-67"></a>*More defined than C17 (6.7.3p6): forbids* assuming that a `const` atomic member keeps its value across an atomic operation through a pointer to it, as for an ordinary `const` member (*Writability*).
+member. <a id="c17-74"></a>*More defined than C17 (6.7.3p6): forbids* assuming that a `const` atomic member keeps its value across an atomic operation through a pointer to it, as for an ordinary `const` member (*Writability*).
 
 **Sequencing.** *Model choice:* an atomic operation is sequenced like a
 call. Its operands are unsequenced with each other (`NoConflict`, as a
@@ -4856,7 +5960,7 @@ the rest of the full expression. For the generic functions this is
 functions, it is more defined than C17, where `x = x++` on an `_Atomic
 int` is as unsequenced as on an `int` (6.5p2); the semantics gives it a
 meaning, which the compiler must then implement (it is a restriction on
-the compiler only). <a id="c17-68"></a>*More defined than C17 (6.5p2): forbids* treating an unsequenced update of an `_Atomic` object by an operator, with another access to it, as undefined (`x = x++`). This describes the atomic node, not always the whole
+the compiler only). <a id="c17-75"></a>*More defined than C17 (6.5p2): forbids* treating an unsequenced update of an `_Atomic` object by an operator, with another access to it, as undefined (`x = x++`). This describes the atomic node, not always the whole
 source builtin. With a constant order and a buffer of the object's type,
 the pinned frontend lowers a generic builtin such as
 `__atomic_load(&x, (x = 1, &out), 0)` to `*(x = 1, &out) = load(x)`, one
@@ -4987,7 +6091,7 @@ dropping `++side` (#147), and `check` accepts the result
 (`tests/lean/IntakeTests.lean`). The fold also drops undefined
 behaviour: `atomic_is_lock_free((1 / n, &x))` on a lock-free atomic `x`
 returns true for `n == 0`, where evaluating the argument is undefined
-(6.5.5p5). <a id="c17-69"></a>*More defined than C17 (6.5.5p5, 7.1.4p1): forbids* treating a folded lock-free query as undefined on the basis of its dropped argument's evaluation (the AST semantics never sees it), apart from the wrong result when the dropped argument has defined side effects. *Less defined than C17 (6.5.2.2p4, 7.17.5.1): blocking* the decision-72 audit PR (to be opened), which adds a driver test of the existing refusal before elaboration (`frontendProfile` without atomics, Driver/Frontend.lean, refusing `__atomic_is_lock_free` in source); docs/design/C17-PROFILE.md's Open items. A client of the AST intake alone does
+(6.5.5p5). <a id="c17-76"></a>*More defined than C17 (6.5.5p5, 7.1.4p1): forbids* treating a folded lock-free query as undefined on the basis of its dropped argument's evaluation (the AST semantics never sees it), apart from the wrong result when the dropped argument has defined side effects. *Less defined than C17 (6.5.2.2p4, 7.17.5.1): blocking* the decision-72 audit PR (to be opened), which adds a driver test of the existing refusal before elaboration (`frontendProfile` without atomics, Driver/Frontend.lean, refusing `__atomic_is_lock_free` in source); docs/design/C17-PROFILE.md's Open items. A client of the AST intake alone does
 not get that refusal.
 
 ## Thread-local storage (`Tls.lean`, `Linked.WF`, `EnvOp.threadStart`)
@@ -5011,11 +6115,13 @@ object in a static initialiser (`frontend_tls_constraints`).
 A thread-local object cannot have a variable length array type
 (6.7.6.2p2), but it may have another variably modified type: a
 block-scope `static _Thread_local int (*p)[n];` is valid C17, and the
-frontend accepts it, emitting `vlaBound` and `vmStatic` entries for the
-bound. Those statements have no step rule on this branch (their
-semantics is the VLA pull request's, #157), so such a declaration is
-outside the modelled domain, as for any variably modified type: the
-semantics of thread storage duration does not extend to it.
+frontend accepts it, emitting a `vlaBound` for `n` and a `vmStatic` for
+`p`. Both step (`Step.vlaBoundS` saves the bound in the activation's
+hidden bound object, `Step.vmStaticS` does nothing at run time; *Variable
+length arrays and `alloca`*), and `p` is the evaluating thread's
+instance, as for any thread-local object, so the source semantics
+models the declaration. The compiler's intake refuses it, as it refuses
+every variably modified type (`frontend_tls_vm_static`).
 
 **One thread, for now.** The semantics is single-threaded until the
 concurrency milestone: every step is the main thread's, the thread that
@@ -5039,7 +6145,7 @@ choice; `Tls.lean`):
   with `static`, and `_Thread_local` is one (GCC places `x` in `.tbss`,
   and the pinned frontend gives it no `GlobalInit`, as for a tentative
   definition). Its value zero is then C17's: 6.7.9p10 initialises an
-  object of thread storage duration with no initialiser to zero. <a id="c17-70"></a>*More defined than C17 (6.9.2p2, 6.9p5): forbids* treating a use of a bare file-scope `_Thread_local` object with no other definition as unreachable for lack of an external definition (the intake refuses thread-local objects today, `intake_refuses_tls`, so no compiled program pays it). So
+  object of thread storage duration with no initialiser to zero. <a id="c17-77"></a>*More defined than C17 (6.9.2p2, 6.9p5): forbids* treating a use of a bare file-scope `_Thread_local` object with no other definition as unreachable for lack of an external definition (the intake refuses thread-local objects today, `intake_refuses_tls`, so no compiled program pays it). So
   the startup state (*The startup state*) includes the main thread's
   instances, and nothing else in it changes.
 * **Fresh instances.** A thread started later, at logical time `t`, gets
@@ -6283,7 +7389,7 @@ defines with external linkage, declared `extern` in C without a C
 definition and used by the C code, is an object of the environment
 (`InitBlock.objEnv`), whose initial bytes are constrained by the startup
 memory (`InitMem.envBytes`). A declaration the C code does not use is
-no symbol of the link (`unitSyms` keeps only used declarations), so, when no unit uses or defines the symbol, its declarations are compared neither for compatibility nor for thread-local agreement: `extern int x;` in one unit and `extern float x;` in another, never used or defined by any unit, link and run (once one unit uses or defines `x`, `Linked.objDecls` supplies every declaration to `Linked.WF.sameObjType`, and the link is refused), where 6.2.7p2 makes them undefined (and 6.7.1p3, a constraint, is violated when only one is `_Thread_local`). <a id="c17-71"></a>*More defined than C17 (6.2.7p2, 6.7.1p3): forbids* treating an execution as undefined only because the declarations of a symbol that no unit uses or defines disagree, a disagreement no execution can observe. A
+no symbol of the link (`unitSyms` keeps only used declarations), so, when no unit uses or defines the symbol, its declarations are compared neither for compatibility nor for thread-local agreement: `extern int x;` in one unit and `extern float x;` in another, never used or defined by any unit, link and run (once one unit uses or defines `x`, `Linked.objDecls` supplies every declaration to `Linked.WF.sameObjType`, and the link is refused), where 6.2.7p2 makes them undefined (and 6.7.1p3, a constraint, is violated when only one is `_Thread_local`). <a id="c17-78"></a>*More defined than C17 (6.2.7p2, 6.7.1p3): forbids* treating an execution as undefined only because the declarations of a symbol that no unit uses or defines disagree, a disagreement no execution can observe. A
 symbol with internal linkage must have its definition in C
 (`Linked.WF.localDef`, C11 6.9p3): a `static` function declared in C,
 called, and defined only in file-scope `asm`, which GCC links, does not
@@ -6439,7 +7545,7 @@ of different units are never merged by linking. The reasons:
   optimising, merges them across units: GCC manual, *Optimize
   Options*), so `"x" == "x"` is 1 under GCC and 0 here; both are C17
   behaviours, and a program whose output depends on the choice depends on
-  unspecified behaviour. <a id="c17-72"></a>*More defined than C17 (6.4.5p7): forbids* merging identical string literals and tail merging (`-fmerge-constants`, GCC's default when optimising); decision 49:d's mergeable storage lifts it.
+  unspecified behaviour. <a id="c17-79"></a>*More defined than C17 (6.4.5p7): forbids* merging identical string literals and tail merging (`-fmerge-constants`, GCC's default when optimising); decision 49:d's mergeable storage lifts it.
 
 **Arrays initialised from a literal** (`Step.initString`, 6.7.9p14 for
 an array of character type and a character or UTF-8 literal, 6.7.9p15
@@ -6624,7 +7730,9 @@ unspecified (`[*]`) length is compatible with any (6.7.6.2p6,
 `arrayLenCompat`; the compatibility is of the types, statically: when
 both lengths are evaluated and differ, 6.7.6.2p6 also makes undefined
 the evaluation that needs them compatible, which the slice does not
-reach, as it has no variable length arrays), the atomic versions of compatible types (6.2.5p27,
+reach, as it has no variable length arrays; the source semantics
+checks it only in `vmPtrDiff` (`SameVmSize`) and `va_arg` (`VaShape`),
+*Variable length arrays and `alloca`*), the atomic versions of compatible types (6.2.5p27,
 6.7.3p11: an atomic type is compatible with no non-atomic one; its
 recorded alignment does not take part, and its recorded size must agree,
 a model requirement: 6.2.7p1 can make structures of different sizes
@@ -6800,10 +7908,13 @@ DriverTests `link_compat_c17` checks this project's refusal, not the
 host compilers. Third, two complete enumerated types without a fixed
 underlying type must also have the same compatible integer type, which
 differ for the same constants only with GCC's `packed` attribute or
-`-fshort-enums`. The semantics has no values of
-enumerated, complex or atomic types in structures and unions
-(*Restrictions*), so the intake still refuses a structure or union
-reaching such a member from any symbol a unit defines or uses
+`-fshort-enums`. The semantics has no values of enumerated or atomic
+types in structures and unions (*Restrictions*). A complex member has
+its rules (its loads, stores and parts, and `Red.memberVal`'s decoding
+of it; *Complex types*), but complex types stay outside the intake,
+ahead of compiler support. So the intake still refuses a structure or
+union reaching an enumerated, complex or atomic member from any symbol
+a unit defines or uses
 (`Slice.checkLinkReach`), and the link check refuses one reached from
 any declaration of a linked symbol
 (`Driver.CLinkCheck.enumUnitsOK`, part of `Driver.CLinkCheck.wfCheck`,
@@ -7503,7 +8614,7 @@ choice, so these checks leave no choice that calls it. The
   This excludes a choice GCC makes: with an inline-only `f` returning 1
   and an external `f` returning 2, `int (*p)(void) = f; return p();` in
   the inline definition's unit returns 1 at `-O2` (GCC sees through `p`)
-  and 2 at `-O0`; the semantics allows only 2. <a id="c17-73"></a>*More defined than C17 (6.7.4p7): forbids* using the inline definition for a call made through a pointer (devirtualising `p()` into the inline body).
+  and 2 at `-O0`; the semantics allows only 2. <a id="c17-80"></a>*More defined than C17 (6.7.4p7): forbids* using the inline definition for a call made through a pointer (devirtualising `p()` into the inline body).
 
 **Model choice**: the choice is made per call position, not per
 evaluation. 6.7.4p7 allows a different choice at each evaluation of a
@@ -7515,7 +8626,7 @@ behaviour of the program: with an inline definition returning 1 and an
 external one returning 2, a loop storing two results of one call `f()`
 and then evaluating `10 / (r[0] == r[1])` is 10 under every choice of
 the semantics, where 6.7.4p7 lets the two evaluations use different
-definitions, making the division undefined (**model restriction**). <a id="c17-74"></a>*More defined than C17 (6.7.4p7): forbids* choosing different definitions at different evaluations of one call position (peeling a loop and inlining only one iteration's call) where the two definitions behave differently, and treating as undefined an execution that is undefined only under such a mixed choice.
+definitions, making the division undefined (**model restriction**). <a id="c17-81"></a>*More defined than C17 (6.7.4p7): forbids* choosing different definitions at different evaluations of one call position (peeling a loop and inlining only one iteration's call) where the two definitions behave differently, and treating as undefined an execution that is undefined only under such a mixed choice.
 
 An inline-only definition that uses `__builtin_va_arg_pack()` or
 `__builtin_va_arg_pack_len()` is never used: every call of it calls the
@@ -7670,7 +8781,7 @@ external-definition check below, although C17 6.9p5 exempts only the
 operands of `sizeof` and `_Alignof` whose result is a constant. The semantics gives it the meaning it has
 without that reference, which is what GCC does: it diagnoses 6.7.4p3
 only by a warning. This is more defined than C17, which gives a
-constraint violation no meaning. <a id="c17-75"></a>*More defined than C17 (6.7.4p3, 6.9p5): forbids* rejecting the program, or discarding its elaborated execution, on the strength of an erased reference to a `static` identifier in an inline definition with external linkage, or of an erased use of an inline-only function with no external definition, or of a use of an undefined symbol in an uncalled inline-only body, which the AST keeps but link checks ignore (`liveUsedSyms` checks `liveProg` without that body, so `ResolveOK.weakRefs` asks no definition of `missing` for an uncalled `inline int helper(void) { return missing(); }`, though 6.9p5 counts the use).
+constraint violation no meaning. <a id="c17-82"></a>*More defined than C17 (6.7.4p3, 6.9p5): forbids* rejecting the program, or discarding its elaborated execution, on the strength of an erased reference to a `static` identifier in an inline definition with external linkage, or of an erased use of an inline-only function with no external definition, or of a use of an undefined symbol in an uncalled inline-only body, which the AST keeps but link checks ignore (`liveUsedSyms` checks `liveProg` without that body, so `ResolveOK.weakRefs` asks no definition of `missing` for an uncalled `inline int helper(void) { return missing(); }`, though 6.9p5 counts the use).
 
 A called inline-only function needs an external definition (C17 6.9p5:
 it is used in an expression). If no unit and no environment component
@@ -7939,7 +9050,7 @@ static storage duration are initialised before program startup):
   as the frontend's items give them and the compiler emits them: one of
   the values C leaves unspecified (indeterminate for an unnamed
   bit-field, 6.7.9p9), so more defined than C (*Structures and unions*,
-  *Padding*); the size is `objSize` with the defining unit's table. <a id="c17-76"></a>*More defined than C17 (6.7.9p9, 6.7.9p10, 6.2.6.1p6): forbids* emitting other values for those bytes, or folding a character read of one to a value other than zero: the padding of an explicitly initialised object (an implicitly initialised object's padding is zero under 6.7.9p10 already), and, for any static union, the bytes beyond its initialised member (the first named member when 6.7.9p10 initialises it implicitly, the designated one otherwise), which 6.2.6.1p7 leaves unspecified (`static union { unsigned char c; unsigned char a[2]; } u;`, the second byte of `a`; with `= { .a = {1, 2} }` that byte is initialised to 2 and not in the tail);
+  *Padding*); the size is `objSize` with the defining unit's table. <a id="c17-83"></a>*More defined than C17 (6.7.9p9, 6.7.9p10, 6.2.6.1p6): forbids* emitting other values for those bytes, or folding a character read of one to a value other than zero: the padding of an explicitly initialised object (an implicitly initialised object's padding is zero under 6.7.9p10 already), and, for any static union, the bytes beyond its initialised member (the first named member when 6.7.9p10 initialises it implicitly, the designated one otherwise), which 6.2.6.1p7 leaves unspecified (`static union { unsigned char c; unsigned char a[2]; } u;`, the second byte of `a`; with `= { .a = {1, 2} }` that byte is initialised to 2 and not in the tail);
 * an object no unit defines (`extern`), owned by the environment, of the
   size its declarations give (if all declare an incomplete array, the
   environment's choice of a positive multiple of the element size, as
@@ -8072,7 +9183,7 @@ numbers here are C17's (unchanged from C11).
     writable too (`argv_array_writable`), a model choice more defined
     than the standard, which names only the parameters and the strings:
     on Linux the array is in writable stack memory (and glibc's `getopt`
-    permutes it); <a id="c17-77"></a>*More defined than C17 (5.1.2.2.1p2): forbids* treating a path that overwrites an element of the `argv` pointer array (`argv[0] = p`) as unreachable on the ground that the array need not be writable (Linux gives it writable stack memory, which is why the choice is sound, not why it costs nothing).
+    permutes it); <a id="c17-84"></a>*More defined than C17 (5.1.2.2.1p2): forbids* treating a path that overwrites an element of the `argv` pointer array (`argv[0] = p`) as unreachable on the ground that the array need not be writable (Linux gives it writable stack memory, which is why the choice is sound, not why it costs nothing).
   * alive until termination, never freed (`Owner.env`, static storage of
     the environment): p2, the strings "retain their last-stored values
     between program startup and program termination"; they stay alive
@@ -8120,7 +9231,7 @@ numbers here are C17's (unchanged from C11).
   would violate it. The semantics does not check it: the frontend drops
   the `static` minimum when it adjusts the parameter's type, so the
   semantics cannot see it and boots such a `main` as `char **argv`, more
-  defined than C for those starts. <a id="c17-78"></a>*More defined than C17 (6.7.6.3p7): forbids* assuming that `argv` points to the `[static n]` minimum. The same holds of every function with
+  defined than C for those starts. <a id="c17-85"></a>*More defined than C17 (6.7.6.3p7): forbids* assuming that `argv` points to the `[static n]` minimum. The same holds of every function with
   a `[static n]` parameter (*Known imprecisions*).
 * **`char *argv[argc + 1]`** (a variable length array parameter, a known
   imprecision). On entry the bound is evaluated (6.9.1p10) and must be
@@ -8129,14 +9240,15 @@ numbers here are C17's (unchanged from C11).
   (a bound `[f()]` becomes a statement `(void)f();` at the start of the
   body), so the semantics boots such a `main` as `char **argv` and does
   not check the bound: `char *argv[argc - 1]` started with no arguments
-  is defined in the semantics, more defined than C. <a id="c17-79"></a>*More defined than C17 (6.7.6.2p5, 6.9.1p10): forbids* using the bound's evaluation as a fact (deleting a branch on `argc > 1` after `char *argv[argc - 1]`, say); the adjusted parameter promises no accessible elements, so no load is lost. The same holds of
+  is defined in the semantics, more defined than C. <a id="c17-86"></a>*More defined than C17 (6.7.6.2p5, 6.9.1p10): forbids* using the bound's evaluation as a fact (deleting a branch on `argc > 1` after `char *argv[argc - 1]`, say); the adjusted parameter promises no accessible elements, so no load is lost. The same holds of
   the outermost bound of every array parameter (*Known imprecisions*).
   An inner bound (`int a[1][n]`) stays in the adjusted, variably
   modified type, and the frontend emits a `vlaBound` entry statement for
-  it, which the source steps do not handle: outside the supported
-  domain. The compiler's intake refuses variable length array parameters
-  and variably modified types (`profile.vla`), so no such program is
-  compiled.
+  it, which the source steps evaluate as for any VLA parameter
+  (*Variable length arrays and `alloca`*, *Parameters*): a non-positive
+  inner bound is undefined. The compiler's intake refuses variable
+  length array parameters and variably modified types (`profile.vla`),
+  so no such program is compiled.
 * **`envp`.** A third parameter `char **envp` (J.5.1, a common
   extension) is refused (`envp_main_not_booted`): it does not fall out of
   the two-parameter form, since the environment strings would need a
@@ -8237,7 +9349,7 @@ undefined). Model choices are marked *(choice)*.
   pointer be copied and converted and checks its uses (*Bytes and the
   uninitialised-read rule*, `Step.Passable`; 6.2.4p2 makes its value
   indeterminate, so this is more defined than C and only restricts the
-  compiler). <a id="c17-80"></a>*More defined than C17 (6.2.4p2): forbids* treating the copy of a pointer to a dead object, or its conversion to another pointer type, as grounds to discard the execution (a conversion to an integer or to `_Bool` has no step, `Conv.ptrToInt` asking `Mem.LivePtr` and `Mem.ptrTruth` a live pointer) (eliminating such a copy as a dead store, when nothing uses it, stays allowed).
+  compiler). <a id="c17-87"></a>*More defined than C17 (6.2.4p2): forbids* treating the copy of a pointer to a dead object, or its conversion to another pointer type, as grounds to discard the execution (a conversion to an integer or to `_Bool` has no step, `Conv.ptrToInt` asking `Mem.LivePtr` and `Mem.ptrTruth` a live pointer) (eliminating such a copy as a dead store, when nothing uses it, stays allowed).
 * **`__int128` and `unsigned __int128` and the floating types**
   (6.3.1.4): to `float` or `double` (`usualArith`, `assign`, `cast`;
   `Conv.wideToFlt`, `wideIntToFlt`) the value rounded to nearest, ties to
@@ -8245,7 +9357,7 @@ undefined). Model choices are marked *(choice)*.
   `UINT128_MAX` to `float` give `+inf` (those between `FLT_MAX` and that
   bound round to `FLT_MAX`) *(choice: F.3, as `FltConv` takes a `double`
   beyond `float`'s range to an infinity; 6.3.1.4p2 alone makes it
-  undefined; GCC's `__floatuntisf` gives `+inf`)*. <a id="c17-81"></a>*More defined than C17 (6.3.1.4p2): forbids* treating the conversion of an `unsigned __int128` beyond `float`'s range as unreachable. From a floating type
+  undefined; GCC's `__floatuntisf` gives `+inf`)*. <a id="c17-88"></a>*More defined than C17 (6.3.1.4p2): forbids* treating the conversion of an `unsigned __int128` beyond `float`'s range as unreachable. From a floating type
   (`assign`, `cast`; `Conv.fltToWide`) the value truncated toward zero
   if in range, otherwise undefined, as `fltToInt` (`wide_toFlt`,
   `flt_toWide`). The boundaries are tested in `SemTestsInt128Float`:
@@ -8341,10 +9453,10 @@ undefined). Model choices are marked *(choice)*.
   anywhere but outside external declarations or before all explicit
   declarations and statements of a compound statement is undefined
   (7.12.2p2), even `OFF`; the frontend's `stdcPragma` accepts it without
-  a placement check, and `Step.pragmaS` (`pragmaNoop`) continues. <a id="c17-82"></a>*More defined than C17 (7.12.2p2): forbids* treating a body with a misplaced `FP_CONTRACT` pragma as unreachable, even with no floating expression to contract. An explicit `#pragma STDC FP_CONTRACT
+  a placement check, and `Step.pragmaS` (`pragmaNoop`) continues. <a id="c17-89"></a>*More defined than C17 (7.12.2p2): forbids* treating a body with a misplaced `FP_CONTRACT` pragma as unreachable, even with no floating expression to contract. An explicit `#pragma STDC FP_CONTRACT
   ON` differs from the implementation-defined default (the profile's
   `fpContract`): in its scope C17 permits contraction (6.5p8, 7.12.2),
-  and the semantics still rounds each operation. <a id="c17-83"></a>*More defined than C17 (6.5p8, 7.12.2): forbids* contraction that can change the result relative to separate rounding in the scope of an explicit `#pragma STDC FP_CONTRACT ON` (a fused instruction that gives the separately rounded result, the product being exact, stays allowed).
+  and the semantics still rounds each operation. <a id="c17-90"></a>*More defined than C17 (6.5p8, 7.12.2): forbids* contraction that can change the result relative to separate rounding in the scope of an explicit `#pragma STDC FP_CONTRACT ON` (a fused instruction that gives the separately rounded result, the product being exact, stays allowed).
 * **A declaration without an initialiser reached again** (6.8p3): its
   object becomes indeterminate (`Step.initIndet`; *`switch`, labels and
   `goto`*).
@@ -8370,7 +9482,7 @@ undefined). Model choices are marked *(choice)*.
 * **`restrict`** (6.7.3.1) is ignored: a program with a `restrict`
   violation runs as one without the qualifier *(choice: a sound
   strengthening; 6.7.3.1p4 makes the violation undefined, so every
-  behaviour of the program here is one C allows)*. <a id="c17-84"></a>*More defined than C17 (6.7.3.1p4): forbids* restrict-based alias analysis, the profile field `restrict` (*The profile and its costs*).
+  behaviour of the program here is one C allows)*. <a id="c17-91"></a>*More defined than C17 (6.7.3.1p4): forbids* restrict-based alias analysis, the profile field `restrict` (*The profile and its costs*).
 * **Returning from a `_Noreturn` function** (C11 6.7.4p8;
   `__attribute__((noreturn))` and C23 `[[noreturn]]` too, which the
   frontend merges into `FunctionDecl.noreturn` over a unit's
@@ -8454,82 +9566,89 @@ that will read the fields, with their further values, come later
 | [Statements](#c17-38) | 6.7.9p19 | evaluating an overridden initialiser whose effects would be observable (the elaborated program never runs it), and inferring from an overridden initialiser that its evaluation is defined, or discarding the execution on that basis (`int a[1] = { [0] = 1 / n, [0] = 42 };` gives 42 with `n` zero, and `n != 0` may not be assumed) |
 | [Statements](#c17-39) | 6.7.9p23 | a schedule of the initialisers that changes an observation relative to evaluating each immediately before its own store, in the frontend's step order (evaluating `f()` and `g()` of `{f(), g()}` before either store stays allowed when nothing can observe the array; evaluating `a[0]` of `{1, a[0]}` before the store of 1 does not) (layout order, which differs from list order with designators: `{ [1] = f(), [0] = g() }` runs `g()` first; that the stores then follow layout order, not 6.7.9p19's list order, is a separate departure, under *Known imprecisions*) |
 | [Statements](#c17-40) | 6.8.5p6 | deleting such a loop, or hoisting code past it on the assumption that it terminates (the profile's `loops`, *The profile and its costs*) |
-| [Compound literals](#c17-41) | 6.2.4p6, 6.7.9p10 | giving the field different values at different uses: the model fixes its bits at the copy, where C17 leaves it indeterminate (an unspecified value at each use, or undefined to use where 6.3.2.1p2 applies); PR 4's per-bit determinacy keeps the choice, and retiring it is a later PR of its own (docs/design/C17-PROFILE.md, section 9) |
-| [Compound literals](#c17-42) | 6.7.9p23 | evaluating another initialiser between the writes of a zero step over a structure or union, or over an array of scalars (`Red.litZero` zeroes an omitted `int a[2]` member in one step, so an initialiser reaching the earlier instance never sees one element zeroed and the other still holding its old value), and splitting a string initialiser's character writes from its zero-filled tail so that a sibling initialiser runs between them (`Red.litString` writes both in one `Mem.setBytes`: on a re-evaluation of a literal whose `char a[4]` member is initialised by `"x"`, a sibling never sees the new `a[0]` with the old `a[3]`, though 6.7.9p14 and p21 do not tie the explicit characters to the implicit zeros; `Step.initString` does the same for a declared array, *Arrays initialised from a literal*), and moving a zero step relative to the explicit stores: `Red.litZero` takes only the first pending step, so on a re-evaluation of a literal with steps for `.a`, an omitted `.b` and `.c`, a sibling reading the earlier instance never sees the new `c` with the old `b`, though 6.7.9p19 does not place the implicit zero relative to the explicit stores |
-| [Compound literals](#c17-43) | 6.2.6.1p6, p7 | leaving out the zero stores to a compound literal's padding and to a union's bytes beyond its initialised member, when a later byte read can observe them, and, for an omitted nested union member, leaving another member's bytes beyond the first named member unchanged (`Red.litZeroAgg` zeroes the whole union, so a previously nonzero `a[1]` of `union { unsigned char c; unsigned char a[2]; }` reads 0 after a re-evaluation, where 6.7.9p10 and p21 initialise only the first named member and padding), and, on a re-evaluation, changing the value of those bytes once they are determinate, for the bytes no step covers (a store of a different value, a fresh zero over a nonzero byte included; writing back the value a byte already holds changes nothing a read sees) |
-| [Compound literals](#c17-44) | 6.7.9p10, p23 | leaving out the start's zero write to the field bits of such a byte when an initialiser can observe it (through a pointer to an earlier instance, after a byte copy made the byte indeterminate) |
-| [Compound literals](#c17-45) | 6.5.2.5p7 | sharing storage between `const` compound literals with equal values or overlapping representations (the tail of `(const int[]){1, 2}` holding `(const int[]){2}`), and between a `const` compound literal and a string literal (6.5.2.5's EXAMPLE 6: `(const char []){"abc"} == "abc"`, which may yield 1, yields 0 here, as the two are distinct blocks); decision 49:d's mergeable storage lifts it for file-scope ones only, and whether it covers tail sharing is strings PR-A's (*Known imprecisions*) |
-| [Calls](#c17-46) | 6.5.2.2p6, p9 | treating an external call without a contract type as undefined when the environment's actual definition is incompatible with it (`int f();` called as `f(1)` with a foreign `int f(double)`, undefined under 6.5.2.2p6), since the model may choose a compatible definition (`int f(int)`) and take the call step; the call must keep the ABI of such a definition |
-| [Variadic functions](#c17-47) | 7.16.1.1p2, 6.7.3p10 | treating `va_arg` at a qualified or atomic type of an unqualified argument as unreachable, or one whose type name is an inline declarator to which appending `*` gives no type (`int (*)(void)`), which is read as the typedef spelling |
-| [Variadic functions](#c17-48) | 7.16.1.1p2, 6.5p2 | discarding an expression with two `va_arg` on the same `ap` that an implementation's unsequenced cursor updates would make undefined (`va_arg(ap, int) + va_arg(ap, int)` takes both steps: `Red.vaArgReg` updates the cursor and returns the operand's footprint unchanged) |
-| [Variadic functions](#c17-49) | 7.16.1.3p2 | treating a return without `va_end` as unreachable |
-| [Variadic functions](#c17-50) | 7.16.1p1 | treating a `va_end` in another function as unreachable |
-| [Variadic functions](#c17-51) | 7.16.1.4p3, 7.16.1.2p2 | treating a repeated `va_start` or `va_copy` as unreachable |
-| [Variadic functions](#c17-52) | 7.16.1.4p4 | treating a `va_start` whose `parmN` is not the last named parameter, or is `register`, an array, a function or of a type that promotes, as unreachable |
-| [Variadic functions](#c17-53) | 7.16.1.1p2, 7.16.1.3p2 | treating `va_arg` on a byte copy as unreachable, or `va_end` on one that `VaListGet` and `VaStarted` recognise though no `va_start` or `va_copy` initialised it (`Red.vaEnd`), and keeping a `va_list`'s state anywhere but its bytes (registers, say) when they can be copied so |
-| [Variadic functions](#c17-54) | 7.16p3 | keeping the caller's cursor in registers across a call that is given `ap` (the caller's next `va_arg` must see the callee's advance), and treating that `va_arg` as unreachable |
-| [Variadic functions](#c17-55) | 7.16.1.1p2 | treating a `va_arg` from the environment's list as unreachable when its type does not match the argument, or when it reads past the last actual argument (bytes left in the save area are read) |
-| [Variadic functions](#c17-56) | 7.16.1.2p2 | treating a `va_copy` of a list that was not started as unreachable |
-| [Volatile accesses](#c17-57) | 6.7.9p19 | moving the implicit zeroing of a subobject away from its place in layout order among the stores, for volatile objects (where it is an event) and ordinary ones alike: in `int a[3] = { [0] = 1, [2] = (a[1] = 9, 2) };` the zero of `a[1]` comes before the last initialiser, so `a[1]` ends as 9 (the intake refuses this list, `Slice.checkInitOrder`) |
-| [Volatile accesses](#c17-58) | 6.7.9p23 | a schedule of the initialisers that changes an observation relative to evaluating each immediately before its own store, in the frontend's step order (evaluating `f()` and `g()` of `{f(), g()}` before either store stays allowed when nothing can observe the array; evaluating `a[0]` of `{1, a[0]}` before the store of 1 does not), for volatile and other objects alike (`int a[2] = {1, a[0]};` always reads `a[0]` after its store) |
-| [Volatile accesses](#c17-59) | 6.5.2.2p4, 6.9.1p10 | emitting the volatile parameter writes in another order than the parameter list's, an order the trace observes |
-| [Volatile accesses](#c17-60) | 6.7.3p6 | treating a non-volatile access to a volatile object as unreachable (#162's `RedUB.volObj` makes a scalar one undefined; an aggregate one, a `Red.loadAgg` or `Red.assignAgg` copy through a non-volatile `struct S` lvalue designating a `volatile struct S` object, is defined on main; #162 closes that example with `RedUB.volAgg` and `VolTouchAgg`, and PR 3 replaces its range-based check by the designated object's qualifiers) |
-| [Volatile read-modify-write](#c17-61) | 6.5.16p3 | re-reading the volatile object for the value of a compound or a simple assignment (`VolStep.store` makes the same choice: `return (v = 1);` makes one write and returns the stored value), an extra observable read that C17's footnote permits (GCC does not make it either) |
-| [Volatile read-modify-write](#c17-62) | 6.5p2, 5.1.2.3p3; decision 26 | reordering the right operand's volatile accesses after the read, or a sibling's between the read and the write |
-| [Atomics](#c17-63) | 6.5p2, 6.5.5p5 | discarding a path on the basis of undefined behaviour in an order expression the frontend's `memOrderOf` drops as side-effect free (`atomic_thread_fence(1 / n ? memory_order_acquire : memory_order_relaxed)` with `n` zero steps under `AtomicStep.fence` without evaluating it), and treating a call as undefined whose order argument conflicts with another argument, where the frontend drops a plain order read (`atomic_fetch_add_explicit(&y, ++p, p)`; a side-effecting order stays among the unsequenced operands, `unseqRMW`'s `bindUnseq`, so `atomic_fetch_add_explicit(&y, p, (p = 1, memory_order_relaxed))` stays undefined, `KidsConflict`); a runtime `weak` argument is GNU-only |
-| [Atomics](#c17-64) | 7.17.7.1p2, 7.17.7.2p2, 7.17.7.4p2, 7.17.8.2p2 | treating an atomic operation as unreachable because its runtime order argument is one the operation does not allow, as the frontend's helper call reaches no order check, and likewise for `atomic_flag_clear_explicit(p, order)` with a runtime `memory_order_acquire` on an environment's `atomic_flag`, whose `__atomic_clear` the frontend's `memOrderOf` turns into a `seq_cst` store that `AtomicStep.store` accepts |
-| [Atomics](#c17-65) | 7.1.4p1 | treating an otherwise valid compare-exchange with a read-only `*expected` that cannot fail as unreachable (a weak one whose spurious failure would write `*expected` stays undefined, `AtomicUBSome.casFailBack`) |
-| [Atomics](#c17-66) | 7.1.4p1, 6.3.2.1p2 | treating a value operand of C17's by-value atomic functions (the value stored or exchanged, a compare-exchange's `desired`) whose evaluation or passing is undefined (an indeterminate value where 6.3.2.1p2 applies, a dangling pointer) as unreachable (an unspecified value, such as a byte read through `unsigned char *` from uninitialised allocated storage, is a valid operand and not this case); the pointers to `object` and `expected` must still resolve to live storage (`Mem.AStore`) |
-| [Atomics](#c17-67) | 6.7.3p6 | assuming that a `const` atomic member keeps its value across an atomic operation through a pointer to it, as for an ordinary `const` member (*Writability*) |
-| [Atomics](#c17-68) | 6.5p2 | treating an unsequenced update of an `_Atomic` object by an operator, with another access to it, as undefined (`x = x++`) |
-| [Atomics](#c17-69) | 6.5.5p5, 7.1.4p1 | treating a folded lock-free query as undefined on the basis of its dropped argument's evaluation (the AST semantics never sees it), apart from the wrong result when the dropped argument has defined side effects |
-| [Thread-local storage](#c17-70) | 6.9.2p2, 6.9p5 | treating a use of a bare file-scope `_Thread_local` object with no other definition as unreachable for lack of an external definition (the intake refuses thread-local objects today, `intake_refuses_tls`, so no compiled program pays it) |
-| [Inline assembly](#c17-71) | 6.2.7p2, 6.7.1p3 | treating an execution as undefined only because the declarations of a symbol that no unit uses or defines disagree, a disagreement no execution can observe |
-| [String literals](#c17-72) | 6.4.5p7 | merging identical string literals and tail merging (`-fmerge-constants`, GCC's default when optimising); decision 49:d's mergeable storage lifts it |
-| [Linkage attributes and inline definitions](#c17-73) | 6.7.4p7 | using the inline definition for a call made through a pointer (devirtualising `p()` into the inline body) |
-| [Linkage attributes and inline definitions](#c17-74) | 6.7.4p7 | choosing different definitions at different evaluations of one call position (peeling a loop and inlining only one iteration's call) where the two definitions behave differently, and treating as undefined an execution that is undefined only under such a mixed choice |
-| [Linkage attributes and inline definitions](#c17-75) | 6.7.4p3, 6.9p5 | rejecting the program, or discarding its elaborated execution, on the strength of an erased reference to a `static` identifier in an inline definition with external linkage, or of an erased use of an inline-only function with no external definition, or of a use of an undefined symbol in an uncalled inline-only body, which the AST keeps but link checks ignore (`liveUsedSyms` checks `liveProg` without that body, so `ResolveOK.weakRefs` asks no definition of `missing` for an uncalled `inline int helper(void) { return missing(); }`, though 6.9p5 counts the use) |
-| [The startup state](#c17-76) | 6.7.9p9, 6.7.9p10, 6.2.6.1p6 | emitting other values for those bytes, or folding a character read of one to a value other than zero: the padding of an explicitly initialised object (an implicitly initialised object's padding is zero under 6.7.9p10 already), and, for any static union, the bytes beyond its initialised member (the first named member when 6.7.9p10 initialises it implicitly, the designated one otherwise), which 6.2.6.1p7 leaves unspecified (`static union { unsigned char c; unsigned char a[2]; } u;`, the second byte of `a`; with `= { .a = {1, 2} }` that byte is initialised to 2 and not in the tail) |
-| [The program's arguments](#c17-77) | 5.1.2.2.1p2 | treating a path that overwrites an element of the `argv` pointer array (`argv[0] = p`) as unreachable on the ground that the array need not be writable (Linux gives it writable stack memory, which is why the choice is sound, not why it costs nothing) |
-| [The program's arguments](#c17-78) | 6.7.6.3p7 | assuming that `argv` points to the `[static n]` minimum |
-| [The program's arguments](#c17-79) | 6.7.6.2p5, 6.9.1p10 | using the bound's evaluation as a fact (deleting a branch on `argc > 1` after `char *argv[argc - 1]`, say); the adjusted parameter promises no accessible elements, so no load is lost |
-| [Small constructs](#c17-80) | 6.2.4p2 | treating the copy of a pointer to a dead object, or its conversion to another pointer type, as grounds to discard the execution (a conversion to an integer or to `_Bool` has no step, `Conv.ptrToInt` asking `Mem.LivePtr` and `Mem.ptrTruth` a live pointer) (eliminating such a copy as a dead store, when nothing uses it, stays allowed) |
-| [Small constructs](#c17-81) | 6.3.1.4p2 | treating the conversion of an `unsigned __int128` beyond `float`'s range as unreachable |
-| [Small constructs](#c17-82) | 7.12.2p2 | treating a body with a misplaced `FP_CONTRACT` pragma as unreachable, even with no floating expression to contract |
-| [Small constructs](#c17-83) | 6.5p8, 7.12.2 | contraction that can change the result relative to separate rounding in the scope of an explicit `#pragma STDC FP_CONTRACT ON` (a fused instruction that gives the separately rounded result, the product being exact, stays allowed) |
-| [Small constructs](#c17-84) | 6.7.3.1p4 | restrict-based alias analysis, the profile field `restrict` (*The profile and its costs*) |
-| [Restrictions of the supported domain](#c17-85) | 5.1.2.2.1p2 | nothing (the strings are the host's, not the compiled code's: the model fixes `argv[1] == argv[2]` as false, and the guarantee covers only the hosts that give each string its own array) |
-| [Restrictions of the supported domain](#c17-86) | 6.6p4, 6.5p5 | , for a unit already elaborated (the driver refuses the source), treating its execution as unreachable or replacing the folded value on the basis of the overflow |
-| [Restrictions of the supported domain](#c17-87) | 6.5.6p8 | discarding the execution of an elaborated unit on the basis of the erased pointer arithmetic, or replacing the observable folded value on that basis (the folding has lost the arithmetic) |
-| [Known imprecisions (TODO)](#c17-88) | 6.5.2.5p7 | merging block-scope `const` compound literals with equal values or overlapping representations |
-| [Known imprecisions (TODO)](#c17-89) | 6.7.4p4 | rejecting the program, or discarding its execution from startup, on the strength of the erased function specifier on `main`, and likewise, with no erasure, for a `main` that is an external inline definition (`extern inline int main(void) { return 0; }`: `closedInit`'s `Linked.WF` premise excludes only inline-only definitions, and `MainDef` does not check the specifier it keeps) |
-| [Known imprecisions (TODO)](#c17-90) | 6.7.4p8 | discarding the returning path of the inline copy on the strength of the erased `_Noreturn` specifier |
-| [Known imprecisions (TODO)](#c17-91) | 6.5p2, 6.5.16p3, 6.5.2.4p2 | treating as undefined an execution whose conflict arises only in the order that computes a volatile, bit-field or aggregate store's value, and the accesses it selects, before the store, and returning the result of that order: with `g.i` zero, `g.b[(g.i = 1) - 1]` reads the new byte, 1, where C17 also allows the old 0 (`VolStep.store` makes the write before the assignment's value is given) |
-| [Known imprecisions (TODO)](#c17-92) | 6.7.9p23, 6.5p2 | treating as undefined an execution whose conflict arises only in the order that makes a compound literal initialiser's pending store after the literal's value computation, and returning that order's result: with `g.i` zero, `g.b[(int){g.i++}]` alone reads the new byte, 1 (`Red.litEval` waits for the increment's store), where C17 also allows the old 0 |
-| [Known imprecisions (TODO)](#c17-93) | 6.5.16.2p3, 6.5p2 | treating as undefined an execution whose conflict arises only in the order that makes a volatile or bit-field compound assignment's read before its right operand's side effects, and returning that order's result: with `g.i` zero in a union of `int i` and a volatile byte `c`, `g.c += (g.i = 2, 1)` yields 3 (`VolRMW.compound` waits for the right operand), where C17 also allows 1 |
-| [Known imprecisions (TODO)](#c17-94) | 6.5.16.2p3, 6.5p2 | treating as undefined an execution whose conflict arises only from a compound assignment's early read past a builtin, statement expression, atomic operation or call left in its right operand, and returning the early read's result there (with `g.i` zero and `g.c` a non-volatile byte of the same union, `g.c += (g.i = 2, flag ? __builtin_popcount(n) : 1)` with `flag` zero yields 3, where C17 also allows 1: `RExpr.earlyOk` checks both arms, so the read waits until after the comma's store) |
-| [Known imprecisions (TODO)](#c17-95) | 6.5p2 | cutting the execution off before the events of that longer prefix (the volatile read of `v` in `(x += v) + (x = 2)`) on the strength of the earlier conflict |
-| [Known imprecisions (TODO)](#c17-96) | 6.5.16.2p3 | returning the result of an order whose early read makes its exposure before the right operand's evaluation, where it differs from the late exposure's (a right operand whose defined result depends on whether `x` is exposed; where the late order is undefined, as in the example, so is the program) |
-| [Known imprecisions (TODO)](#c17-97) | 6.7.2.3p3, 6.5.4p2 | treating the execution of the elaborated cast as unreachable (C17 requires a diagnostic for `enum F` used before its enumerator list, 6.7.2.3p3, which GCC gives by rejecting the program; the frontend gives none, and the semantics defines what it elaborates) |
-| [Known imprecisions (TODO)](#c17-98) | 6.5.6p8 | field-sensitive alias analysis across a member array's end, and treating the formation of such an element pointer (without an access) as unreachable (decision 52) |
-| [Known imprecisions (TODO)](#c17-99) | 6.5.16.1p3 | assuming that the source and destination of a scalar assignment do not overlap inexactly, or overlap exactly only with compatible types |
-| [Known imprecisions (TODO)](#c17-100) | 6.5.2.3p4, 6.5p2 | treating such a byte read and an unsequenced store to the other object as undefined, or assuming that they do not overlap; either order of the two stays allowed |
-| [Known imprecisions (TODO)](#c17-101) | 6.5p2 | reordering a bit-field's store or compound read past an overlapping member's access that the semantics orders before or after it, which changes the result (`u.a += (u.c = 1, 1)`) or the element incremented, and treating the execution as undefined on the basis of an order the semantics does not take (*Volatile and bit-field compound assignments read last*, *Stores made when the node reduces*) |
-| [Known imprecisions (TODO)](#c17-102) | 6.7.6.3p7 | assuming that a `[static n]` parameter points to `n` elements (speculative loads, hoisting them out of conditionals) |
-| [Known imprecisions (TODO)](#c17-103) | 6.7.6.2p5, 6.5.5p5 | using the bound's evaluation as a fact (that it is positive, or that its evaluation is defined, to delete a branch); only `[static n]` promises accessible elements |
-| [Known imprecisions (TODO)](#c17-104) | 6.3.2.1p1, p3, 6.5.6p8 | using row bounds (dependence analysis per row), and treating as unreachable the decay of an array designator that designates no array object (a path where it is reached, even if the resulting pointer is never used) |
-| [Known imprecisions (TODO)](#c17-105) | 6.7.5p8 | treating a program whose declarations of one object have different alignment specifiers, or whose other declaration has a specifier where the definition has none (`int g = 1;` with `extern _Alignas(4) int g;`, which `Linked.WF.alignDef` accepts as the alignments agree), as unreachable (the emitted layout makes its accesses work; it does not restore 6.7.5p8's requirement) |
-| [Known imprecisions (TODO)](#c17-106) | 6.3.2.3p7 | inferring a structure's, union's, enumerated, atomic-aggregate, complex or x87 `long double` type's alignment from the conversion alone (folding a later test of the pointer's low bits, or a vector access the conversion alone would justify), and treating the conversion itself as undefined; a whole-aggregate load or store through the pointer still checks `objAlign` (`Red.loadAgg`, `Red.assignAgg`, `Mem.Resolve`), so alignment-based accesses at such an access stay allowed |
-| [Known imprecisions (TODO)](#c17-107) | 6.7.9p23 | a schedule of the initialisers that changes an observation relative to evaluating each immediately before its own store, in the frontend's step order (evaluating `f()` and `g()` of `{f(), g()}` before either store stays allowed when nothing can observe the array; evaluating `a[0]` of `{1, a[0]}` before the store of 1 does not) (and treating `int a[2] = {1, a[0]};` as reading an indeterminate value) |
-| [Known imprecisions (TODO)](#c17-108) | 6.5.3.2p4, 6.5.6p8 | committing an ambiguous pointer to the upper block at the decay of `*p` and then treating `*p - 1` as undefined |
-| [Known imprecisions (TODO)](#c17-109) | 6.7.9p9, 6.7.9p10, 6.2.6.1p6 | emitting other values for those bytes, or folding a character read of one to a value other than zero |
-| [Known imprecisions (TODO)](#c17-110) | 6.2.7p1, p2 | treating a program that declares an object with both types as unreachable (no compilation by the driver pays it: it refuses alignment specifiers on members) |
-| [Known imprecisions (TODO)](#c17-111) | 6.3.1.4p1 | exploiting the initialiser's undefined behaviour to discard the execution, or emitting a byte other than the frontend's folded one |
-| [Known imprecisions (TODO)](#c17-112) | TS 6010, 6.5.2.3, 6.5.16p3 | committing the ambiguous pointer at the designator, before `f(p)` runs: `Red.member` commits at designation, so a designator-first schedule chooses the block then, and `f`'s `p - 1` becomes the undefined use, after `f`'s earlier events; the model's later commitment lets `f`'s subtraction choose the other block, so the cost is the earlier commitment, not an earlier undefined behaviour (the intake refuses bit-field accesses, so no compiled program meets it) |
-| [Known imprecisions (TODO)](#c17-113) | 6.5.16.1p3 | assuming that the source and destination of a bit-field or member assignment do not overlap inexactly, or overlap exactly only with compatible types (an initialised `unsigned int n:3` assigned to an overlapping `signed int i:3` of the same union has a step under `Red.bfAssign`) |
-| [Known imprecisions (TODO)](#c17-114) | 6.5p2 | treating such an unsequenced character access as undefined (or the execution as unreachable), and reordering the field's read-modify-write past the character access so that the result is none of the semantics' orders (a character store lost on the write-back) |
-| [Known imprecisions (TODO)](#c17-115) | 6.2.4p6, 6.7.9p10 | giving the field different values at different uses: the model fixes its bits at the copy, where C17 leaves it indeterminate (an unspecified value at each use, or undefined to use where 6.3.2.1p2 applies); PR 4's per-bit determinacy (docs/design/C17-PROFILE.md, section 6) keeps the choice, and retiring it is a later PR of its own (section 9 there, the retirement obligation) |
-| [Known imprecisions (TODO)](#c17-116) | 6.2.4p6, 6.7.9p10 | giving the never-written neighbour different values at different uses, or, where 6.3.2.1p2 applies, treating a branch on it as undefined |
+| [Variable length arrays and `alloca`](#c17-41) | 6.7.6p3, 6.8p4 | treating as undefined, or interleaving, unsequenced side effects on one object in the size expressions of one full declarator (`int a[i++][i++]`) |
+| [Variable length arrays and `alloca`](#c17-42) | 6.5p5 | assuming that the size of a VLA type is representable in `size_t` (folding a comparison of `sizeof(Row)` on that assumption) |
+| [Variable length arrays and `alloca`](#c17-43) | 6.7.6.2p5 | skipping the evaluation of a size expression that does not change a `sizeof` result of VLA type, or evaluating one under a `sizeof` of fixed size |
+| [Variable length arrays and `alloca`](#c17-44) | 6.5.3.4p2, 6.5p5 | assuming that the element size of pointer arithmetic on a pointer to a VLA type is representable (deducing `p + 1 != p`) |
+| [Variable length arrays and `alloca`](#c17-45) | 6.5p2 | treating as undefined, or reordering, a side effect in an evaluated `sizeof` operand of VLA type that is unsequenced with another access to the same object in the full expression |
+| [Variable length arrays and `alloca`](#c17-46) | 6.7.6.2p5 | assuming that the evaluated bound of a variably modified parameter is positive |
+| [Variable length arrays and `alloca`](#c17-47) | 6.7.6.2p6 | assuming that variably modified operands whose types must be compatible have equal evaluated lengths (folding a comparison, or a difference's scaling, on that assumption) |
+| [Compound literals](#c17-48) | 6.2.4p6, 6.7.9p10 | giving the field different values at different uses: the model fixes its bits at the copy, where C17 leaves it indeterminate (an unspecified value at each use, or undefined to use where 6.3.2.1p2 applies); PR 4's per-bit determinacy keeps the choice, and retiring it is a later PR of its own (docs/design/C17-PROFILE.md, section 9) |
+| [Compound literals](#c17-49) | 6.7.9p23 | evaluating another initialiser between the writes of a zero step over a structure or union, or over an array of scalars (`Red.litZero` zeroes an omitted `int a[2]` member in one step, so an initialiser reaching the earlier instance never sees one element zeroed and the other still holding its old value), and splitting a string initialiser's character writes from its zero-filled tail so that a sibling initialiser runs between them (`Red.litString` writes both in one `Mem.setBytes`: on a re-evaluation of a literal whose `char a[4]` member is initialised by `"x"`, a sibling never sees the new `a[0]` with the old `a[3]`, though 6.7.9p14 and p21 do not tie the explicit characters to the implicit zeros; `Step.initString` does the same for a declared array, *Arrays initialised from a literal*), and moving a zero step relative to the explicit stores: `Red.litZero` takes only the first pending step, so on a re-evaluation of a literal with steps for `.a`, an omitted `.b` and `.c`, a sibling reading the earlier instance never sees the new `c` with the old `b`, though 6.7.9p19 does not place the implicit zero relative to the explicit stores |
+| [Compound literals](#c17-50) | 6.2.6.1p6, p7 | leaving out the zero stores to a compound literal's padding and to a union's bytes beyond its initialised member, when a later byte read can observe them, and, for an omitted nested union member, leaving another member's bytes beyond the first named member unchanged (`Red.litZeroAgg` zeroes the whole union, so a previously nonzero `a[1]` of `union { unsigned char c; unsigned char a[2]; }` reads 0 after a re-evaluation, where 6.7.9p10 and p21 initialise only the first named member and padding), and, on a re-evaluation, changing the value of those bytes once they are determinate, for the bytes no step covers (a store of a different value, a fresh zero over a nonzero byte included; writing back the value a byte already holds changes nothing a read sees) |
+| [Compound literals](#c17-51) | 6.7.9p10, p23 | leaving out the start's zero write to the field bits of such a byte when an initialiser can observe it (through a pointer to an earlier instance, after a byte copy made the byte indeterminate) |
+| [Compound literals](#c17-52) | 6.5.2.5p7 | sharing storage between `const` compound literals with equal values or overlapping representations (the tail of `(const int[]){1, 2}` holding `(const int[]){2}`), and between a `const` compound literal and a string literal (6.5.2.5's EXAMPLE 6: `(const char []){"abc"} == "abc"`, which may yield 1, yields 0 here, as the two are distinct blocks); decision 49:d's mergeable storage lifts it for file-scope ones only, and whether it covers tail sharing is strings PR-A's (*Known imprecisions*) |
+| [Calls](#c17-53) | 6.5.2.2p6, p9 | treating an external call without a contract type as undefined when the environment's actual definition is incompatible with it (`int f();` called as `f(1)` with a foreign `int f(double)`, undefined under 6.5.2.2p6), since the model may choose a compatible definition (`int f(int)`) and take the call step; the call must keep the ABI of such a definition |
+| [Variadic functions](#c17-54) | 7.16.1.1p2, 6.7.3p10 | treating `va_arg` at a qualified or atomic type of an unqualified argument as unreachable, or one whose type name is an inline declarator to which appending `*` gives no type (`int (*)(void)`), which is read as the typedef spelling |
+| [Variadic functions](#c17-55) | 7.16.1.1p2, 6.5p2 | discarding an expression with two `va_arg` on the same `ap` that an implementation's unsequenced cursor updates would make undefined (`va_arg(ap, int) + va_arg(ap, int)` takes both steps: `Red.vaArgReg` updates the cursor and returns the operand's footprint unchanged) |
+| [Variadic functions](#c17-56) | 7.16.1.3p2 | treating a return without `va_end` as unreachable |
+| [Variadic functions](#c17-57) | 7.16.1p1 | treating a `va_end` in another function as unreachable |
+| [Variadic functions](#c17-58) | 7.16.1.4p3, 7.16.1.2p2 | treating a repeated `va_start` or `va_copy` as unreachable |
+| [Variadic functions](#c17-59) | 7.16.1.4p4 | treating a `va_start` whose `parmN` is not the last named parameter, or is `register`, an array, a function or of a type that promotes, as unreachable |
+| [Variadic functions](#c17-60) | 7.16.1.1p2, 7.16.1.3p2 | treating `va_arg` on a byte copy as unreachable, or `va_end` on one that `VaListGet` and `VaStarted` recognise though no `va_start` or `va_copy` initialised it (`Red.vaEnd`), and keeping a `va_list`'s state anywhere but its bytes (registers, say) when they can be copied so |
+| [Variadic functions](#c17-61) | 7.16p3 | keeping the caller's cursor in registers across a call that is given `ap` (the caller's next `va_arg` must see the callee's advance), and treating that `va_arg` as unreachable |
+| [Variadic functions](#c17-62) | 7.16.1.1p2 | treating a `va_arg` from the environment's list as unreachable when its type does not match the argument, or when it reads past the last actual argument (bytes left in the save area are read) |
+| [Variadic functions](#c17-63) | 7.16.1.2p2 | treating a `va_copy` of a list that was not started as unreachable |
+| [Volatile accesses](#c17-64) | 6.7.9p19 | moving the implicit zeroing of a subobject away from its place in layout order among the stores, for volatile objects (where it is an event) and ordinary ones alike: in `int a[3] = { [0] = 1, [2] = (a[1] = 9, 2) };` the zero of `a[1]` comes before the last initialiser, so `a[1]` ends as 9 (the intake refuses this list, `Slice.checkInitOrder`) |
+| [Volatile accesses](#c17-65) | 6.7.9p23 | a schedule of the initialisers that changes an observation relative to evaluating each immediately before its own store, in the frontend's step order (evaluating `f()` and `g()` of `{f(), g()}` before either store stays allowed when nothing can observe the array; evaluating `a[0]` of `{1, a[0]}` before the store of 1 does not), for volatile and other objects alike (`int a[2] = {1, a[0]};` always reads `a[0]` after its store) |
+| [Volatile accesses](#c17-66) | 6.5.2.2p4, 6.9.1p10 | emitting the volatile parameter writes in another order than the parameter list's, an order the trace observes |
+| [Volatile accesses](#c17-67) | 6.7.3p6 | treating a non-volatile access to a volatile object as unreachable (#162's `RedUB.volObj` makes a scalar one undefined; an aggregate one, a `Red.loadAgg` or `Red.assignAgg` copy through a non-volatile `struct S` lvalue designating a `volatile struct S` object, is defined on main; #162 closes that example with `RedUB.volAgg` and `VolTouchAgg`, and PR 3 replaces its range-based check by the designated object's qualifiers) |
+| [Volatile read-modify-write](#c17-68) | 6.5.16p3 | re-reading the volatile object for the value of a compound or a simple assignment (`VolStep.store` makes the same choice: `return (v = 1);` makes one write and returns the stored value), an extra observable read that C17's footnote permits (GCC does not make it either) |
+| [Volatile read-modify-write](#c17-69) | 6.5p2, 5.1.2.3p3; decision 26 | reordering the right operand's volatile accesses after the read, or a sibling's between the read and the write |
+| [Atomics](#c17-70) | 6.5p2, 6.5.5p5 | discarding a path on the basis of undefined behaviour in an order expression the frontend's `memOrderOf` drops as side-effect free (`atomic_thread_fence(1 / n ? memory_order_acquire : memory_order_relaxed)` with `n` zero steps under `AtomicStep.fence` without evaluating it), and treating a call as undefined whose order argument conflicts with another argument, where the frontend drops a plain order read (`atomic_fetch_add_explicit(&y, ++p, p)`; a side-effecting order stays among the unsequenced operands, `unseqRMW`'s `bindUnseq`, so `atomic_fetch_add_explicit(&y, p, (p = 1, memory_order_relaxed))` stays undefined, `KidsConflict`); a runtime `weak` argument is GNU-only |
+| [Atomics](#c17-71) | 7.17.7.1p2, 7.17.7.2p2, 7.17.7.4p2, 7.17.8.2p2 | treating an atomic operation as unreachable because its runtime order argument is one the operation does not allow, as the frontend's helper call reaches no order check, and likewise for `atomic_flag_clear_explicit(p, order)` with a runtime `memory_order_acquire` on an environment's `atomic_flag`, whose `__atomic_clear` the frontend's `memOrderOf` turns into a `seq_cst` store that `AtomicStep.store` accepts |
+| [Atomics](#c17-72) | 7.1.4p1 | treating an otherwise valid compare-exchange with a read-only `*expected` that cannot fail as unreachable (a weak one whose spurious failure would write `*expected` stays undefined, `AtomicUBSome.casFailBack`) |
+| [Atomics](#c17-73) | 7.1.4p1, 6.3.2.1p2 | treating a value operand of C17's by-value atomic functions (the value stored or exchanged, a compare-exchange's `desired`) whose evaluation or passing is undefined (an indeterminate value where 6.3.2.1p2 applies, a dangling pointer) as unreachable (an unspecified value, such as a byte read through `unsigned char *` from uninitialised allocated storage, is a valid operand and not this case); the pointers to `object` and `expected` must still resolve to live storage (`Mem.AStore`) |
+| [Atomics](#c17-74) | 6.7.3p6 | assuming that a `const` atomic member keeps its value across an atomic operation through a pointer to it, as for an ordinary `const` member (*Writability*) |
+| [Atomics](#c17-75) | 6.5p2 | treating an unsequenced update of an `_Atomic` object by an operator, with another access to it, as undefined (`x = x++`) |
+| [Atomics](#c17-76) | 6.5.5p5, 7.1.4p1 | treating a folded lock-free query as undefined on the basis of its dropped argument's evaluation (the AST semantics never sees it), apart from the wrong result when the dropped argument has defined side effects |
+| [Thread-local storage](#c17-77) | 6.9.2p2, 6.9p5 | treating a use of a bare file-scope `_Thread_local` object with no other definition as unreachable for lack of an external definition (the intake refuses thread-local objects today, `intake_refuses_tls`, so no compiled program pays it) |
+| [Inline assembly](#c17-78) | 6.2.7p2, 6.7.1p3 | treating an execution as undefined only because the declarations of a symbol that no unit uses or defines disagree, a disagreement no execution can observe |
+| [String literals](#c17-79) | 6.4.5p7 | merging identical string literals and tail merging (`-fmerge-constants`, GCC's default when optimising); decision 49:d's mergeable storage lifts it |
+| [Linkage attributes and inline definitions](#c17-80) | 6.7.4p7 | using the inline definition for a call made through a pointer (devirtualising `p()` into the inline body) |
+| [Linkage attributes and inline definitions](#c17-81) | 6.7.4p7 | choosing different definitions at different evaluations of one call position (peeling a loop and inlining only one iteration's call) where the two definitions behave differently, and treating as undefined an execution that is undefined only under such a mixed choice |
+| [Linkage attributes and inline definitions](#c17-82) | 6.7.4p3, 6.9p5 | rejecting the program, or discarding its elaborated execution, on the strength of an erased reference to a `static` identifier in an inline definition with external linkage, or of an erased use of an inline-only function with no external definition, or of a use of an undefined symbol in an uncalled inline-only body, which the AST keeps but link checks ignore (`liveUsedSyms` checks `liveProg` without that body, so `ResolveOK.weakRefs` asks no definition of `missing` for an uncalled `inline int helper(void) { return missing(); }`, though 6.9p5 counts the use) |
+| [The startup state](#c17-83) | 6.7.9p9, 6.7.9p10, 6.2.6.1p6 | emitting other values for those bytes, or folding a character read of one to a value other than zero: the padding of an explicitly initialised object (an implicitly initialised object's padding is zero under 6.7.9p10 already), and, for any static union, the bytes beyond its initialised member (the first named member when 6.7.9p10 initialises it implicitly, the designated one otherwise), which 6.2.6.1p7 leaves unspecified (`static union { unsigned char c; unsigned char a[2]; } u;`, the second byte of `a`; with `= { .a = {1, 2} }` that byte is initialised to 2 and not in the tail) |
+| [The program's arguments](#c17-84) | 5.1.2.2.1p2 | treating a path that overwrites an element of the `argv` pointer array (`argv[0] = p`) as unreachable on the ground that the array need not be writable (Linux gives it writable stack memory, which is why the choice is sound, not why it costs nothing) |
+| [The program's arguments](#c17-85) | 6.7.6.3p7 | assuming that `argv` points to the `[static n]` minimum |
+| [The program's arguments](#c17-86) | 6.7.6.2p5, 6.9.1p10 | using the bound's evaluation as a fact (deleting a branch on `argc > 1` after `char *argv[argc - 1]`, say); the adjusted parameter promises no accessible elements, so no load is lost |
+| [Small constructs](#c17-87) | 6.2.4p2 | treating the copy of a pointer to a dead object, or its conversion to another pointer type, as grounds to discard the execution (a conversion to an integer or to `_Bool` has no step, `Conv.ptrToInt` asking `Mem.LivePtr` and `Mem.ptrTruth` a live pointer) (eliminating such a copy as a dead store, when nothing uses it, stays allowed) |
+| [Small constructs](#c17-88) | 6.3.1.4p2 | treating the conversion of an `unsigned __int128` beyond `float`'s range as unreachable |
+| [Small constructs](#c17-89) | 7.12.2p2 | treating a body with a misplaced `FP_CONTRACT` pragma as unreachable, even with no floating expression to contract |
+| [Small constructs](#c17-90) | 6.5p8, 7.12.2 | contraction that can change the result relative to separate rounding in the scope of an explicit `#pragma STDC FP_CONTRACT ON` (a fused instruction that gives the separately rounded result, the product being exact, stays allowed) |
+| [Small constructs](#c17-91) | 6.7.3.1p4 | restrict-based alias analysis, the profile field `restrict` (*The profile and its costs*) |
+| [Restrictions of the supported domain](#c17-92) | 5.1.2.2.1p2 | nothing (the strings are the host's, not the compiled code's: the model fixes `argv[1] == argv[2]` as false, and the guarantee covers only the hosts that give each string its own array) |
+| [Restrictions of the supported domain](#c17-93) | 6.6p4, 6.5p5 | , for a unit already elaborated (the driver refuses the source), treating its execution as unreachable or replacing the folded value on the basis of the overflow |
+| [Restrictions of the supported domain](#c17-94) | 6.5.6p8 | discarding the execution of an elaborated unit on the basis of the erased pointer arithmetic, or replacing the observable folded value on that basis (the folding has lost the arithmetic) |
+| [Known imprecisions (TODO)](#c17-95) | 6.5.2.5p7 | merging block-scope `const` compound literals with equal values or overlapping representations |
+| [Known imprecisions (TODO)](#c17-96) | 6.7.4p4 | rejecting the program, or discarding its execution from startup, on the strength of the erased function specifier on `main`, and likewise, with no erasure, for a `main` that is an external inline definition (`extern inline int main(void) { return 0; }`: `closedInit`'s `Linked.WF` premise excludes only inline-only definitions, and `MainDef` does not check the specifier it keeps) |
+| [Known imprecisions (TODO)](#c17-97) | 6.7.4p8 | discarding the returning path of the inline copy on the strength of the erased `_Noreturn` specifier |
+| [Known imprecisions (TODO)](#c17-98) | 6.5p2, 6.5.16p3, 6.5.2.4p2 | treating as undefined an execution whose conflict arises only in the order that computes a volatile, bit-field or aggregate store's value, and the accesses it selects, before the store, and returning the result of that order: with `g.i` zero, `g.b[(g.i = 1) - 1]` reads the new byte, 1, where C17 also allows the old 0 (`VolStep.store` makes the write before the assignment's value is given) |
+| [Known imprecisions (TODO)](#c17-99) | 6.7.9p23, 6.5p2 | treating as undefined an execution whose conflict arises only in the order that makes a compound literal initialiser's pending store after the literal's value computation, and returning that order's result: with `g.i` zero, `g.b[(int){g.i++}]` alone reads the new byte, 1 (`Red.litEval` waits for the increment's store), where C17 also allows the old 0 |
+| [Known imprecisions (TODO)](#c17-100) | 6.5.16.2p3, 6.5p2 | treating as undefined an execution whose conflict arises only in the order that makes a volatile or bit-field compound assignment's read before its right operand's side effects, and returning that order's result: with `g.i` zero in a union of `int i` and a volatile byte `c`, `g.c += (g.i = 2, 1)` yields 3 (`VolRMW.compound` waits for the right operand), where C17 also allows 1 |
+| [Known imprecisions (TODO)](#c17-101) | 6.5.16.2p3, 6.5p2 | treating as undefined an execution whose conflict arises only from a compound assignment's early read past a builtin, statement expression, atomic operation or call left in its right operand, and returning the early read's result there (with `g.i` zero and `g.c` a non-volatile byte of the same union, `g.c += (g.i = 2, flag ? __builtin_popcount(n) : 1)` with `flag` zero yields 3, where C17 also allows 1: `RExpr.earlyOk` checks both arms, so the read waits until after the comma's store) |
+| [Known imprecisions (TODO)](#c17-102) | 6.5p2 | cutting the execution off before the events of that longer prefix (the volatile read of `v` in `(x += v) + (x = 2)`) on the strength of the earlier conflict |
+| [Known imprecisions (TODO)](#c17-103) | 6.5.16.2p3 | returning the result of an order whose early read makes its exposure before the right operand's evaluation, where it differs from the late exposure's (a right operand whose defined result depends on whether `x` is exposed; where the late order is undefined, as in the example, so is the program) |
+| [Known imprecisions (TODO)](#c17-104) | 6.7.2.3p3, 6.5.4p2 | treating the execution of the elaborated cast as unreachable (C17 requires a diagnostic for `enum F` used before its enumerator list, 6.7.2.3p3, which GCC gives by rejecting the program; the frontend gives none, and the semantics defines what it elaborates) |
+| [Known imprecisions (TODO)](#c17-105) | 6.5.6p8 | field-sensitive alias analysis across a member array's end, and treating the formation of such an element pointer (without an access) as unreachable (decision 52) |
+| [Known imprecisions (TODO)](#c17-106) | 6.5.16.1p3 | assuming that the source and destination of a scalar assignment do not overlap inexactly, or overlap exactly only with compatible types |
+| [Known imprecisions (TODO)](#c17-107) | 6.5.2.3p4, 6.5p2 | treating such a byte read and an unsequenced store to the other object as undefined, or assuming that they do not overlap; either order of the two stays allowed |
+| [Known imprecisions (TODO)](#c17-108) | 6.5p2 | reordering a bit-field's store or compound read past an overlapping member's access that the semantics orders before or after it, which changes the result (`u.a += (u.c = 1, 1)`) or the element incremented, and treating the execution as undefined on the basis of an order the semantics does not take (*Volatile and bit-field compound assignments read last*, *Stores made when the node reduces*) |
+| [Known imprecisions (TODO)](#c17-109) | 6.7.6.3p7 | assuming that a `[static n]` parameter points to `n` elements (speculative loads, hoisting them out of conditionals) |
+| [Known imprecisions (TODO)](#c17-110) | 6.7.6.2p5, 6.5.5p5 | using the bound's evaluation as a fact (that it is positive, or that its evaluation is defined, to delete a branch); only `[static n]` promises accessible elements |
+| [Known imprecisions (TODO)](#c17-111) | 6.3.2.1p1, p3, 6.5.6p8 | using row bounds (dependence analysis per row), and treating as unreachable the decay of an array designator that designates no array object (a path where it is reached, even if the resulting pointer is never used) |
+| [Known imprecisions (TODO)](#c17-112) | 6.7.5p8 | treating a program whose declarations of one object have different alignment specifiers, or whose other declaration has a specifier where the definition has none (`int g = 1;` with `extern _Alignas(4) int g;`, which `Linked.WF.alignDef` accepts as the alignments agree), as unreachable (the emitted layout makes its accesses work; it does not restore 6.7.5p8's requirement) |
+| [Known imprecisions (TODO)](#c17-113) | 6.3.2.3p7 | inferring a structure's, union's, enumerated, atomic-aggregate, complex or x87 `long double` type's alignment from the conversion alone (folding a later test of the pointer's low bits, or a vector access the conversion alone would justify), and treating the conversion itself as undefined; a whole-aggregate load or store through the pointer still checks `objAlign` (`Red.loadAgg`, `Red.assignAgg`, `Mem.Resolve`), so alignment-based accesses at such an access stay allowed |
+| [Known imprecisions (TODO)](#c17-114) | 6.7.9p23 | a schedule of the initialisers that changes an observation relative to evaluating each immediately before its own store, in the frontend's step order (evaluating `f()` and `g()` of `{f(), g()}` before either store stays allowed when nothing can observe the array; evaluating `a[0]` of `{1, a[0]}` before the store of 1 does not) (and treating `int a[2] = {1, a[0]};` as reading an indeterminate value) |
+| [Known imprecisions (TODO)](#c17-115) | 6.5.3.2p4, 6.5.6p8 | committing an ambiguous pointer to the upper block at the decay of `*p` and then treating `*p - 1` as undefined |
+| [Known imprecisions (TODO)](#c17-116) | 6.7.9p9, 6.7.9p10, 6.2.6.1p6 | emitting other values for those bytes, or folding a character read of one to a value other than zero |
+| [Known imprecisions (TODO)](#c17-117) | 6.2.7p1, p2 | treating a program that declares an object with both types as unreachable (no compilation by the driver pays it: it refuses alignment specifiers on members) |
+| [Known imprecisions (TODO)](#c17-118) | 6.3.1.4p1 | exploiting the initialiser's undefined behaviour to discard the execution, or emitting a byte other than the frontend's folded one |
+| [Known imprecisions (TODO)](#c17-119) | TS 6010, 6.5.2.3, 6.5.16p3 | committing the ambiguous pointer at the designator, before `f(p)` runs: `Red.member` commits at designation, so a designator-first schedule chooses the block then, and `f`'s `p - 1` becomes the undefined use, after `f`'s earlier events; the model's later commitment lets `f`'s subtraction choose the other block, so the cost is the earlier commitment, not an earlier undefined behaviour (the intake refuses bit-field accesses, so no compiled program meets it) |
+| [Known imprecisions (TODO)](#c17-120) | 6.5.16.1p3 | assuming that the source and destination of a bit-field or member assignment do not overlap inexactly, or overlap exactly only with compatible types (an initialised `unsigned int n:3` assigned to an overlapping `signed int i:3` of the same union has a step under `Red.bfAssign`) |
+| [Known imprecisions (TODO)](#c17-121) | 6.5p2 | treating such an unsequenced character access as undefined (or the execution as unreachable), and reordering the field's read-modify-write past the character access so that the result is none of the semantics' orders (a character store lost on the write-back) |
+| [Known imprecisions (TODO)](#c17-122) | 6.2.4p6, 6.7.9p10 | giving the field different values at different uses: the model fixes its bits at the copy, where C17 leaves it indeterminate (an unspecified value at each use, or undefined to use where 6.3.2.1p2 applies); PR 4's per-bit determinacy (docs/design/C17-PROFILE.md, section 6) keeps the choice, and retiring it is a later PR of its own (section 9 there, the retirement obligation) |
+| [Known imprecisions (TODO)](#c17-123) | 6.2.4p6, 6.7.9p10 | giving the never-written neighbour different values at different uses, or, where 6.3.2.1p2 applies, treating a branch on it as undefined |
 
 **Less defined than C17**: the parts of the entries above that are
 undefined where C17 is defined, or allow an outcome C17 excludes, each
@@ -8542,6 +9661,7 @@ that direction are under *Restrictions of the supported domain* and
 |---|---|---|
 | Structures and unions | 6.2.4p6, 6.8p3 | `slice.goto-reinit` (tests/intake/reject/goto-reinit.c) and `slice.jump-init` (tests/intake/reject/goto.c) |
 | Structures and unions | 6.2.6.1p6, p7 | `slice.init` (`Slice.checkCompInit`; tests/intake/reject/struct-uninit-padding.c, struct-union-uninit.c, `comp_init`) and `slice.jump-init` (tests/intake/reject/goto.c) |
+| Intake refusals for VLAs | 6.7.2.1p18 | `slice.type` |
 | Compound literals | 6.5p2 | `slice.expr`, which refuses compound literals (tests/intake/reject/complit-bitfield.c) |
 | Volatile accesses | 6.7.9p19 | `slice.volatile-designator` (tests/intake/reject/volatile-designator.c, `vol_designators`) |
 | Atomics | 6.5.2.2p4, 7.17.5.1 | blocking: the decision-72 audit PR (to be opened), which adds a driver test of the existing refusal before elaboration (`frontendProfile` without atomics, Driver/Frontend.lean, refusing `__atomic_is_lock_free` in source); docs/design/C17-PROFILE.md's Open items |
@@ -8556,8 +9676,10 @@ standard, listed here as PLAN.md requires (*Undefined behaviour must be
 justified*):
 
 1. **An object that no placement can hold** (block-scope object,
-   compound literal or object of a statement expression, or
-   parameter): "object too large to place" (the spike's rule). Kept: such
+   compound literal or object of a statement expression, parameter,
+   variable length array, `alloca` storage): "object too large to place"
+   (the spike's rule; `Step.vlaAllocUB`, `Step.allocaUB`). Nothing else
+   bounds the stack on the C side. Kept: such
    an object has no address in any execution, and 5.2.4.1 only bounds
    what an implementation must support, so no clause covers it.
 2. **Passing or returning an indeterminate value** (`undef`, `mixed`) or
@@ -8740,7 +9862,7 @@ justified*):
    the same array object), although a host that put `"a\0b"` in one
    array and pointed `argv[1]` and `argv[2]` into it would make it 2.
    The guarantee is for hosts that supply each argument string in an
-   array object of its own, as Linux's `execve` does. <a id="c17-85"></a>*More defined than C17 (5.1.2.2.1p2): forbids no optimisation* (the strings are the host's, not the compiled code's: the model fixes `argv[1] == argv[2]` as false, and the guarantee covers only the hosts that give each string its own array).
+   array object of its own, as Linux's `execve` does. <a id="c17-92"></a>*More defined than C17 (5.1.2.2.1p2): forbids no optimisation* (the strings are the host's, not the compiled code's: the model fixes `argv[1] == argv[2]` as false, and the guarantee covers only the hosts that give each string its own array).
 14. **Undefined behaviour of `asm` blocks without a clause** (*Inline
    assembly*). `asm` is a GNU extension (J.5.10), so the standard has no
    clause for these cases, and GCC's manual leaves them unspecified:
@@ -8848,7 +9970,7 @@ a
 constant expression whose signed arithmetic overflows (a constraint
 violation, 6.6p4: the frontend folds it modulo `2 ^ width` and warns
 `const.overflow`, so the elaborated `int x = 2147483647 + 1;` no longer
-shows the overflow and `InitExprsOK` cannot see it. <a id="c17-86"></a>*More defined than C17 (6.6p4, 6.5p5): forbids*, for a unit already elaborated (the driver refuses the source), treating its execution as unreachable or replacing the folded value on the basis of the overflow. In the source the overflow is both a constraint violation (6.6p4, which asks for a diagnostic) and an undefined evaluation (6.5p5); the elaborated AST has neither the operation nor the overflow to exploit. `lean-cc` rejects
+shows the overflow and `InitExprsOK` cannot see it. <a id="c17-93"></a>*More defined than C17 (6.6p4, 6.5p5): forbids*, for a unit already elaborated (the driver refuses the source), treating its execution as unreachable or replacing the folded value on the basis of the overflow. In the source the overflow is both a constraint violation (6.6p4, which asks for a diagnostic) and an undefined evaluation (6.5p5); the elaborated AST has neither the operation nor the overflow to exploit. `lean-cc` rejects
 the file at intake instead, with or without `-w`, also inside a system
 header: the frontend drops the warnings of system headers, and user code
 can pass for one (a system macro such as `<stdbool.h>`'s `true` expanded
@@ -8875,7 +9997,7 @@ conversion to `_Bool` there without checking its arithmetic (6.5.6p8) or
 its index's overflow and keeps only the 0 or 1, so `int a[2]; _Bool f =
 a + 100;` and `int x = (_Bool)(a + 100);` would hide undefined
 behaviour (the elaborated program has the folded value, not the 6.5.6p8
-violation. <a id="c17-87"></a>*More defined than C17 (6.5.6p8): forbids* discarding the execution of an elaborated unit on the basis of the erased pointer arithmetic, or replacing the observable folded value on that basis (the folding has lost the arithmetic). The driver rejects the unit after elaboration and before compilation, from the source tokens and the elaborated program together (`Driver/Frontend.lean`, `BoolInit.boolInitPtrsIn`), which an AST-only intake cannot do); a `_Bool`'s initialiser may have only integer and character
+violation. <a id="c17-94"></a>*More defined than C17 (6.5.6p8): forbids* discarding the execution of an elaborated unit on the basis of the erased pointer arithmetic, or replacing the observable folded value on that basis (the folding has lost the arithmetic). The driver rejects the unit after elaboration and before compilation, from the source tokens and the elaborated program together (`Driver/Frontend.lean`, `BoolInit.boolInitPtrsIn`), which an AST-only intake cannot do); a `_Bool`'s initialiser may have only integer and character
 constants, operators, parentheses, commas and one outer pair of braces,
 another integer object's no identifier, no `_Bool` (or C23 `bool`) and
 no `typeof`, `typeof_unqual` or GNU `__typeof__`/`__typeof` (C23
@@ -8995,7 +10117,7 @@ checked for compatibility (*Type compatibility*).
   evaluated (6.5.2.5p16), so two that agreed when placed can come to
   differ after their shared address was observed, and the semantics
   would need the merged blocks to stay byte-compatible for their shared
-  lifetime. It keeps them distinct, which is more defined than C. <a id="c17-88"></a>*More defined than C17 (6.5.2.5p7): forbids* merging block-scope `const` compound literals with equal values or overlapping representations.
+  lifetime. It keeps them distinct, which is more defined than C. <a id="c17-95"></a>*More defined than C17 (6.5.2.5p7): forbids* merging block-scope `const` compound literals with equal values or overlapping representations.
 
 * **An inline-only definition whose external definition is foreign**
   (6.7.4p7). `ResolveOK.inlineExt` refuses the units when a unit may
@@ -9055,7 +10177,7 @@ checked for compatibility (*Type compatibility*).
   foo(void) { ... }`): the frontend keeps only `foo`, without the
   specifier and without the C name `main`, so `Linked.noInlineMain`
   cannot see the `_Noreturn` `main` that 6.7.4p4 forbids, and with an
-  ordinary `main` in another unit `closedInitA` starts the program. <a id="c17-89"></a>*More defined than C17 (6.7.4p4): forbids* rejecting the program, or discarding its execution from startup, on the strength of the erased function specifier on `main`, and likewise, with no erasure, for a `main` that is an external inline definition (`extern inline int main(void) { return 0; }`: `closedInit`'s `Linked.WF` premise excludes only inline-only definitions, and `MainDef` does not check the specifier it keeps).
+  ordinary `main` in another unit `closedInitA` starts the program. <a id="c17-96"></a>*More defined than C17 (6.7.4p4): forbids* rejecting the program, or discarding its execution from startup, on the strength of the erased function specifier on `main`, and likewise, with no erasure, for a `main` that is an external inline definition (`extern inline int main(void) { return 0; }`: `closedInit`'s `Linked.WF` premise excludes only inline-only definitions, and `MainDef` does not check the specifier it keeps).
   TODO: as above, once the frontend keeps the declaration apart
   (kim-em/lean-c-frontend#153), `noInlineMain` to look at it.
 
@@ -9092,7 +10214,7 @@ checked for compatibility (*Type compatibility*).
   called in another unit, `ResolveOK.inlineNoreturn` cannot see that `f`
   is `_Noreturn`, so it accepts a copy whose return C makes undefined.
   The compiler's intake refuses inline-only definitions, so no compiled
-  program reaches this. <a id="c17-90"></a>*More defined than C17 (6.7.4p8): forbids* discarding the returning path of the inline copy on the strength of the erased `_Noreturn` specifier. TODO: as above (kim-em/lean-c-frontend#153).
+  program reaches this. <a id="c17-97"></a>*More defined than C17 (6.7.4p8): forbids* discarding the returning path of the inline copy on the strength of the erased `_Noreturn` specifier. TODO: as above (kim-em/lean-c-frontend#153).
 
 * **Callee-like builtins and deferred read-modify-write stores.**
   `__builtin_memcpy` and the overflow builtins act as callees (their
@@ -9126,7 +10248,7 @@ checked for compatibility (*Type compatibility*).
   reads `g.b[0]` before the store (6.5p2), as its non-volatile
   counterpart is (*Deferred stores and early reads*), while the
   semantics only makes the store first. The compiler's order is among
-  the allowed ones, but undefined executions are missed. <a id="c17-91"></a>*More defined than C17 (6.5p2, 6.5.16p3, 6.5.2.4p2): forbids* treating as undefined an execution whose conflict arises only in the order that computes a volatile, bit-field or aggregate store's value, and the accesses it selects, before the store, and returning the result of that order: with `g.i` zero, `g.b[(g.i = 1) - 1]` reads the new byte, 1, where C17 also allows the old 0 (`VolStep.store` makes the write before the assignment's value is given).
+  the allowed ones, but undefined executions are missed. <a id="c17-98"></a>*More defined than C17 (6.5p2, 6.5.16p3, 6.5.2.4p2): forbids* treating as undefined an execution whose conflict arises only in the order that computes a volatile, bit-field or aggregate store's value, and the accesses it selects, before the store, and returning the result of that order: with `g.i` zero, `g.b[(g.i = 1) - 1]` reads the new byte, 1, where C17 also allows the old 0 (`VolStep.store` makes the write before the assignment's value is given).
 * **Stores pending in a compound literal's initialiser.** A store
   pending in the value of a compound literal's initialiser is made before
   that value is held (`Red.litEval`): `liftThrough` and `liftSeqd` are
@@ -9137,7 +10259,7 @@ checked for compatibility (*Type compatibility*).
   value selects: with `g.i` 0, `a[g.b[(int){g.i++}]]++ + a[0]` is
   undefined in C17 in the order that reads `g.b[0]` before the store
   (6.5p2), while the semantics makes the store first. Undefined
-  executions are missed. The compiler's order is among the allowed ones. <a id="c17-92"></a>*More defined than C17 (6.7.9p23, 6.5p2): forbids* treating as undefined an execution whose conflict arises only in the order that makes a compound literal initialiser's pending store after the literal's value computation, and returning that order's result: with `g.i` zero, `g.b[(int){g.i++}]` alone reads the new byte, 1 (`Red.litEval` waits for the increment's store), where C17 also allows the old 0.
+  executions are missed. The compiler's order is among the allowed ones. <a id="c17-99"></a>*More defined than C17 (6.7.9p23, 6.5p2): forbids* treating as undefined an execution whose conflict arises only in the order that makes a compound literal initialiser's pending store after the literal's value computation, and returning that order's result: with `g.i` zero, `g.b[(int){g.i++}]` alone reads the new byte, 1 (`Red.litEval` waits for the increment's store), where C17 also allows the old 0.
 * **Volatile and bit-field compound assignments read last.** The read of
   a compound assignment to a volatile object (`VolRMW`) or a bit-field
   is made only once its right operand is a value. C17 also allows it
@@ -9146,7 +10268,7 @@ checked for compatibility (*Type compatibility*).
   `char` overlapping `g.i`, `a[g.c += (g.i = 2, 1)]++ + a[1]` may modify
   `a[1]` in the order with the early read, which is then undefined
   (6.5p2), while the semantics only reads after the write. So this is
-  not only fewer defined outcomes: undefined executions are missed. <a id="c17-93"></a>*More defined than C17 (6.5.16.2p3, 6.5p2): forbids* treating as undefined an execution whose conflict arises only in the order that makes a volatile or bit-field compound assignment's read before its right operand's side effects, and returning that order's result: with `g.i` zero in a union of `int i` and a volatile byte `c`, `g.c += (g.i = 2, 1)` yields 3 (`VolRMW.compound` waits for the right operand), where C17 also allows 1.
+  not only fewer defined outcomes: undefined executions are missed. <a id="c17-100"></a>*More defined than C17 (6.5.16.2p3, 6.5p2): forbids* treating as undefined an execution whose conflict arises only in the order that makes a volatile or bit-field compound assignment's read before its right operand's side effects, and returning that order's result: with `g.i` zero in a union of `int i` and a volatile byte `c`, `g.c += (g.i = 2, 1)` yields 3 (`VolRMW.compound` waits for the right operand), where C17 also allows 1.
 * **Early reads with a builtin or call left.** A compound assignment's
   read is made early only with no builtin, statement expression or
   atomic operation left in its right operand, counting both arms of `?:`
@@ -9154,7 +10276,7 @@ checked for compatibility (*Type compatibility*).
   an integer's or indeterminate bytes (`heldBytes`); and a failing early read is
   undefined only with no call left either (`RedUB.earlyRead`). C17
   allows the read before a builtin or call that is not reached, so
-  orders, and undefined executions, are missed in those programs. <a id="c17-94"></a>*More defined than C17 (6.5.16.2p3, 6.5p2): forbids* treating as undefined an execution whose conflict arises only from a compound assignment's early read past a builtin, statement expression, atomic operation or call left in its right operand, and returning the early read's result there (with `g.i` zero and `g.c` a non-volatile byte of the same union, `g.c += (g.i = 2, flag ? __builtin_popcount(n) : 1)` with `flag` zero yields 3, where C17 also allows 1: `RExpr.earlyOk` checks both arms, so the read waits until after the comma's store). The
+  orders, and undefined executions, are missed in those programs. <a id="c17-101"></a>*More defined than C17 (6.5.16.2p3, 6.5p2): forbids* treating as undefined an execution whose conflict arises only from a compound assignment's early read past a builtin, statement expression, atomic operation or call left in its right operand, and returning the early read's result there (with `g.i` zero and `g.c` a non-volatile byte of the same union, `g.c += (g.i = 2, flag ? __builtin_popcount(n) : 1)` with `flag` zero yields 3, where C17 also allows 1: `RExpr.earlyOk` checks both arms, so the read waits until after the comma's store). The
   stores of a compound literal in the right operand count only while
   their value is not held (`litSlotsEarlyOk`); the one being evaluated
   counts as written, so a call it has already made still holds the read
@@ -9169,7 +10291,7 @@ checked for compatibility (*Type compatibility*).
   after a longer prefix (ruling of 2026-12-17). A later report is the
   safe direction: the source is more defined, and the compiler must
   produce the events of the longer prefix first, so its obligation is
-  stricter, never weaker. <a id="c17-95"></a>*More defined than C17 (6.5p2): forbids* cutting the execution off before the events of that longer prefix (the volatile read of `v` in `(x += v) + (x = 2)`) on the strength of the earlier conflict. The compiler's order (the compound read last)
+  stricter, never weaker. <a id="c17-102"></a>*More defined than C17 (6.5p2): forbids* cutting the execution off before the events of that longer prefix (the volatile read of `v` in `(x += v) + (x = 2)`) on the strength of the earlier conflict. The compiler's order (the compound read last)
   is among the allowed ones. Giving the held operand the read's access
   once no call is left in the right operand is queued after this change.
 * **Exposures of an early read.** An early read must leave the memory
@@ -9185,7 +10307,7 @@ checked for compatibility (*Type compatibility*).
   (6.5.16p3 leaves the operands unsequenced), and in it the load finds
   no exposed object (TS 6010), so the program is undefined in C17 as
   well, and only the missed order's outcome, which no longer
-  constrains anything, is lost. <a id="c17-96"></a>*More defined than C17 (6.5.16.2p3): forbids* returning the result of an order whose early read makes its exposure before the right operand's evaluation, where it differs from the late exposure's (a right operand whose defined result depends on whether `x` is exposed; where the late order is undefined, as in the example, so is the program). Fewer orders, and their outcomes, are
+  constrains anything, is lost. <a id="c17-103"></a>*More defined than C17 (6.5.16.2p3): forbids* returning the result of an order whose early read makes its exposure before the right operand's evaluation, where it differs from the late exposure's (a right operand whose defined result depends on whether `x` is exposed; where the late order is undefined, as in the example, so is the program). Fewer orders, and their outcomes, are
   allowed. The read is not made early with its exposure left to the
   compound: that joins an early value to a late exposure, an order C17
   does not have, which can be undefined when none of C17's is. Dropping orders cannot create
@@ -9201,7 +10323,7 @@ checked for compatibility (*Type compatibility*).
   cast ("conversion to incomplete type", a constraint violation). The
   semantics reads the final table (`enumCompat`), so `Red.convEnumFlt`
   converts there through `F`'s compatible type. This is more defined than
-  C on an ill-formed program, the safe direction. <a id="c17-97"></a>*More defined than C17 (6.7.2.3p3, 6.5.4p2): forbids* treating the execution of the elaborated cast as unreachable (C17 requires a diagnostic for `enum F` used before its enumerator list, 6.7.2.3p3, which GCC gives by rejecting the program; the frontend gives none, and the semantics defines what it elaborates). The fix belongs to the
+  C on an ill-formed program, the safe direction. <a id="c17-104"></a>*More defined than C17 (6.7.2.3p3, 6.5.4p2): forbids* treating the execution of the elaborated cast as unreachable (C17 requires a diagnostic for `enum F` used before its enumerator list, 6.7.2.3p3, which GCC gives by rejecting the program; the frontend gives none, and the semantics defines what it elaborates). The fix belongs to the
   frontend, which should reject the program as GCC does:
   https://github.com/kim-em/lean-c-frontend/issues/176. (The intake
   refuses enumerated types, so no accepted program reaches it.)
@@ -9229,7 +10351,7 @@ checked for compatibility (*Type compatibility*).
   through `s.a` without a conflict, and is defined here; C17 makes the
   subscript undefined (6.5.6p8). More defined than C, the safe direction
   (before byte accesses through a member were told apart, the conflict
-  made it undefined). <a id="c17-98"></a>*More defined than C17 (6.5.6p8): forbids* field-sensitive alias analysis across a member array's end, and treating the formation of such an element pointer (without an access) as unreachable (decision 52). The fix, queued as its own PR, is for pointer
+  made it undefined). <a id="c17-105"></a>*More defined than C17 (6.5.6p8): forbids* field-sensitive alias analysis across a member array's end, and treating the formation of such an element pointer (without an access) as unreachable (decision 52). The fix, queued as its own PR, is for pointer
   arithmetic to check the bounds of the array it points into.
 * **Scalar assignment from an overlapping object** (C17 6.5.16.1p3).
   For a scalar assignment, the semantics does not check that a stored
@@ -9238,7 +10360,7 @@ checked for compatibility (*Type compatibility*).
   check it, `Red.assignAgg`, `AggSrcOverlap`), so
   `g.i = g.c` and `g.i = g.c++` (*Byte accesses through a member*) are
   defined here. More defined than C, the safe direction. The check is
-  queued as its own PR. <a id="c17-99"></a>*More defined than C17 (6.5.16.1p3): forbids* assuming that the source and destination of a scalar assignment do not overlap inexactly, or overlap exactly only with compatible types.
+  queued as its own PR. <a id="c17-106"></a>*More defined than C17 (6.5.16.1p3): forbids* assuming that the source and destination of a scalar assignment do not overlap inexactly, or overlap exactly only with compatible types.
 * Declarations of an external identifier that no unit uses or defines
   are not compared across units: incompatible ones are linked, although
   C17 6.2.7p2 makes the program undefined. This holds of functions
@@ -9260,7 +10382,7 @@ checked for compatibility (*Type compatibility*).
   (no `union u` there, which C17 makes undefined, 6.5.2.3p4), the byte
   read does not conflict with an unsequenced store to `x`, so the
   semantics misses that undefined behaviour: more defined than C, the
-  safe direction. <a id="c17-100"></a>*More defined than C17 (6.5.2.3p4, 6.5p2): forbids* treating such a byte read and an unsequenced store to the other object as undefined, or assuming that they do not overlap; either order of the two stays allowed. The false positives of the next entry go the other
+  safe direction. <a id="c17-107"></a>*More defined than C17 (6.5.2.3p4, 6.5p2): forbids* treating such a byte read and an unsequenced store to the other object as undefined, or assuming that they do not overlap; either order of the two stays allowed. The false positives of the next entry go the other
   way. Both need the pointer value to carry the designated object
   (pointer provenance, queued).
 * **The classification is syntactic and conservative.** `lvRepr` flags
@@ -9303,7 +10425,7 @@ checked for compatibility (*Type compatibility*).
   semantics (`Red.bfCompound` reads `u.a` after the store to `u.c`),
   while reading `u.a` first would make it `x[0]`, in conflict with the
   read of `x[0]` (6.5p2: undefined if any permitted order is). Defined
-  in the semantics, the program's compiled code must follow its order. <a id="c17-101"></a>*More defined than C17 (6.5p2): forbids* reordering a bit-field's store or compound read past an overlapping member's access that the semantics orders before or after it, which changes the result (`u.a += (u.c = 1, 1)`) or the element incremented, and treating the execution as undefined on the basis of an order the semantics does not take (*Volatile and bit-field compound assignments read last*, *Stores made when the node reduces*).
+  in the semantics, the program's compiled code must follow its order. <a id="c17-108"></a>*More defined than C17 (6.5p2): forbids* reordering a bit-field's store or compound read past an overlapping member's access that the semantics orders before or after it, which changes the result (`u.a += (u.c = 1, 1)`) or the element incremented, and treating the execution as undefined on the basis of an order the semantics does not take (*Volatile and bit-field compound assignments read last*, *Stores made when the node reduces*).
 * **Union members of the same size at the same offset.** `Touch.Same`
   treats two accesses to the same bytes with the same size as accesses
   to one scalar object (*Unsequenced accesses*), whatever lvalues they
@@ -9348,7 +10470,7 @@ checked for compatibility (*Type compatibility*).
   the semantics, where C makes it undefined; in particular `int
   main(int argc, char *argv[static n])` with `argc + 1 < n`, where the
   model's array has `argc + 1` elements (*The
-  program's arguments*). More defined than C, the safe direction. <a id="c17-102"></a>*More defined than C17 (6.7.6.3p7): forbids* assuming that a `[static n]` parameter points to `n` elements (speculative loads, hoisting them out of conditionals). TODO:
+  program's arguments*). More defined than C, the safe direction. <a id="c17-109"></a>*More defined than C17 (6.7.6.3p7): forbids* assuming that a `[static n]` parameter points to `n` elements (speculative loads, hoisting them out of conditionals). TODO:
   the frontend to keep the minimum on the elaborated parameter
   (kim-em/lean-c-frontend#148), then the semantics to check it.
 
@@ -9360,7 +10482,7 @@ checked for compatibility (*Type compatibility*).
   the semantics where C makes it undefined, and so is a bound without
   side effects whose evaluation is undefined (`char *argv[1 / argc]`
   started with no arguments, 6.5.5p5), since the frontend drops it. More
-  defined than C, the safe direction. <a id="c17-103"></a>*More defined than C17 (6.7.6.2p5, 6.5.5p5): forbids* using the bound's evaluation as a fact (that it is positive, or that its evaluation is defined, to delete a branch); only `[static n]` promises accessible elements. This includes `int main(int argc, char *argv[argc -
+  defined than C, the safe direction. <a id="c17-110"></a>*More defined than C17 (6.7.6.2p5, 6.5.5p5): forbids* using the bound's evaluation as a fact (that it is positive, or that its evaluation is defined, to delete a branch); only `[static n]` promises accessible elements. This includes `int main(int argc, char *argv[argc -
   1])` started with no arguments (*The program's arguments*). The
   compiler's intake refuses such parameters (`profile.vla`). TODO: the
   frontend to keep the bound on the elaborated parameter
@@ -9377,7 +10499,7 @@ checked for compatibility (*Type compatibility*).
   the element), not that an array subobject starts there: for `int
   a[2][2][3]`, `*(int (*)[2][3])((char *)&a + 4)` decays, although no
   `int [2][3]` starts 4 bytes in (6.3.2.1p3). More defined than C; the
-  compiler must not use row bounds. <a id="c17-104"></a>*More defined than C17 (6.3.2.1p1, p3, 6.5.6p8): forbids* using row bounds (dependence analysis per row), and treating as unreachable the decay of an array designator that designates no array object (a path where it is reached, even if the resulting pointer is never used).
+  compiler must not use row bounds. <a id="c17-111"></a>*More defined than C17 (6.3.2.1p1, p3, 6.5.6p8): forbids* using row bounds (dependence analysis per row), and treating as unreachable the decay of an array designator that designates no array object (a path where it is reached, even if the resulting pointer is never used).
 * Alignment specifiers are not compared across units: the link check
   (`Linked.WF.alignDef`) asks only that a declaration's alignment divide
   its definition's, so `_Alignas(8) int g[2][3] = {{1}};` with `extern
@@ -9386,27 +10508,13 @@ checked for compatibility (*Type compatibility*).
   different specifiers undefined. The link check compares the
   effective alignments (`GlobalVar.align`), not the specifiers that the
   frontend also records per declaration (`GlobalVar.declLocs`:
-  `DeclLoc.alignas`, `DeclLoc.gnuAligned`). More defined than C. <a id="c17-105"></a>*More defined than C17 (6.7.5p8): forbids* treating a program whose declarations of one object have different alignment specifiers, or whose other declaration has a specifier where the definition has none (`int g = 1;` with `extern _Alignas(4) int g;`, which `Linked.WF.alignDef` accepts as the alignments agree), as unreachable (the emitted layout makes its accesses work; it does not restore 6.7.5p8's requirement). The intake refuses
+  `DeclLoc.alignas`, `DeclLoc.gnuAligned`). More defined than C. <a id="c17-112"></a>*More defined than C17 (6.7.5p8): forbids* treating a program whose declarations of one object have different alignment specifiers, or whose other declaration has a specifier where the definition has none (`int g = 1;` with `extern _Alignas(4) int g;`, which `Linked.WF.alignDef` accepts as the alignments agree), as unreachable (the emitted layout makes its accesses work; it does not restore 6.7.5p8's requirement). The intake refuses
   every array of arrays (`Slice.checkObjTy`), but not every such pair:
   `Slice.checkAlign` admits an alignment equal to the element type's or,
   for an array of at least 16 bytes, 16, so `_Alignas(16) int g[6] =
   {1};` with `extern _Alignas(4) int g[6];` in another unit passes the
   intake and the link check: a difference from C17 that reaches the
   compiler.
-* The decay of an empty flexible array member asks for one whole
-  element: for `struct S { long n; int r[]; } s;` (size 8, `r` at 8) or
-  `struct S { long n; char c; int rows[][3]; } s;` (size 16, `rows` at
-  12), `s.r` and `s.rows` have no decay step (`arrayExtent` asks the
-  element's size, 4 or 12 bytes, beyond the object), where C17
-  6.7.2.1p18 makes the member behave as an array of one element whose
-  pointer may be formed (only its access, and a pointer past it, are
-  undefined). Less defined than C, for one-dimensional members as for
-  rows; the intake refuses every structure with a flexible array member
-  (`Slice.compShallowOk`; tests/lean/StructsTests: `struct s { int n;
-  int a[]; } g;` and `struct S { long n; char c; int rows[][3]; } s;`
-  are `slice.type`). The fix is for `Red.member` to mark a
-  flexible array member's designator so that its decay asks nothing,
-  queued as its own trusted follow-up.
 * A conversion to a pointer to a structure, union or enumerated type,
   an atomic aggregate, a complex type or (on the baseline) the x87
   `long double`, or to an array (of arrays) of them, checks no alignment
@@ -9420,7 +10528,7 @@ checked for compatibility (*Type compatibility*).
   `int` member, are defined here, where C17 6.3.2.3p7 makes the
   conversion itself undefined (*Alignment checks*). `ptrAlign` reaches
   the innermost element type (`arrayBase`), but `alignOf` has no
-  composite case and `Conv` no composite table. More defined than C. <a id="c17-106"></a>*More defined than C17 (6.3.2.3p7): forbids* inferring a structure's, union's, enumerated, atomic-aggregate, complex or x87 `long double` type's alignment from the conversion alone (folding a later test of the pointer's low bits, or a vector access the conversion alone would justify), and treating the conversion itself as undefined; a whole-aggregate load or store through the pointer still checks `objAlign` (`Red.loadAgg`, `Red.assignAgg`, `Mem.Resolve`), so alignment-based accesses at such an access stay allowed. The
+  composite case and `Conv` no composite table. More defined than C. <a id="c17-113"></a>*More defined than C17 (6.3.2.3p7): forbids* inferring a structure's, union's, enumerated, atomic-aggregate, complex or x87 `long double` type's alignment from the conversion alone (folding a later test of the pointer's low bits, or a vector access the conversion alone would justify), and treating the conversion itself as undefined; a whole-aggregate load or store through the pointer still checks `objAlign` (`Red.loadAgg`, `Red.assignAgg`, `Mem.Resolve`), so alignment-based accesses at such an access stay allowed. The
   fix, queued as one trusted follow-up, gives `Conv` the unit's table so
   that `ptrAlign` uses the composite's alignment.
 * `Step.initAgg` zeroes an automatic structure or union declared
@@ -9438,6 +10546,89 @@ checked for compatibility (*Type compatibility*).
   is undefined in the semantics, as in C. The zeroing alternative
   remains, and it should go.)
 
+* An assignment whose value is read from an object that overlaps the
+  destination other than exactly is not undefined here (C17 6.5.16.1p3).
+  Given `union { double _Complex a; struct { double pad; double _Complex
+  b; } s; } u;`, `u.s.b = u.a` copies between 16-byte objects at
+  offsets 8 and 0, and `Red.assign` stores it. This is specific to
+  scalar (complex) assignment: a whole structure or union is assigned
+  by `Red.assignAgg`, which already has no step on a partial overlap
+  (`AggSrcOverlap`). A complex object's
+  alignment (8) is below its size (16), so this is the first scalar
+  type for which a partial overlap of two objects of the type is
+  possible. This leaves out undefined behaviour; it adds none. The fix
+  is for the assignment to know that its value was read from an object
+  (an lvalue conversion as the right operand, not a computed value such
+  as `u.a + 0.0`) and where, and to have no step on a partial overlap
+  (issue #190).
+* The initialisation of a member of a volatile structure object is not
+  treated as a volatile store. Given `volatile struct { int n; int m; }
+  s = {1};`, the implicit zero of `s.m` (and the store of `1` to `s.n`)
+  is an ordinary initialisation, with no event (C17 6.7.9p10, p19 zero
+  the member; 6.7.3p7 makes every access to an object of volatile type
+  an event): the initialiser's subobjects carry the member's own type,
+  which drops the enclosing object's qualifiers, so `Step.initVolUB` and
+  `Step.initZeroVol` do not see the volatile. The same holds for a
+  complex member (`volatile struct { int n; double _Complex z; } s =
+  {1};` zeroes `z` with no event), although a volatile complex object's
+  own initialisation is outside the domain. This predates the complex
+  types and belongs to the volatile semantics: the fix is for the
+  initialisation to carry the qualifiers of the object being
+  initialised down to its subobjects.
+* A part of a complex object accessed through a pointer to it read from
+  an object (`p = &__real__ z; *p`) or converted to another pointed-to
+  type (`((double *)&z)[0]`), rather than through `__real__`, `__imag__`
+  or the forms of `lvThrough` (`*&__real__ z`, `*(&__real__ z + 0)`,
+  `*(const double *)&__real__ z`; `isPartLv`),
+  is a `plain` access (`touchKind`), not a `part`. Its conflict with an
+  unsequenced access of the whole object is not seen: `(z = w) + ((double
+  *)&z)[0]` is defined here, though the read is of an element of `z`
+  (C17 6.2.5p13, 6.5p2). This leaves out undefined
+  behaviour; it adds none. The fix is for the pointer to carry the
+  fact that it designates a part. The same holds for a part given to an
+  `asm` statement as a register output, as the operand's item does not
+  record that it designates a part (`AsmArgs`). For a read-write one
+  (`"+r"(__real__ z)`) that matters: its read is among the operands'
+  accesses that `asmFootprints` checks against each other, so in `asm
+  ("" : "+r"(__real__ z) : "r"((z = 2.0) != 0))` its conflict with the
+  input's write of the whole `z` (6.5p2) is not seen. For a write-only
+  one (`"=r"(__real__ z)`) it does not: the block's store is after the
+  operands' evaluation, in no conflict check, so only the store's own
+  touch is `plain`.
+* The decay of a member array of a GNU packed structure placed off its
+  element type's alignment is undefined (`Red.arrayDecay` resolves the
+  array with its alignment, `Mem.Resolve`), though GCC forms the address
+  without an access: `&s.a[1]` for `struct __attribute__((packed)) {
+  char c; int a[2]; } s`, and so `&__imag__ s.z[1]` for a `double
+  _Complex z[2]` member at offset 1 (GCC 14: offset 25). `isMemberLv`
+  recognises the element (`frontend_member_part_forms`), so
+  `Red.complexPartLoc` would take it; the decay is the shared rule's.
+  This is spurious undefined behaviour of the shared rule, for every
+  element type; the fix is for `Red.arrayDecay` to waive the alignment
+  of a member operand, as `Red.member` does, in its own change.
+* The pinned frontend folds `__builtin_complex` of two constants into a
+  complex constant, so its call sequencing (`RExpr.isBuiltin`) is lost:
+  `x += (x = 3.0, __real__ __builtin_complex(2.0, 0.0))` is undefined,
+  while the same with a non-constant operand is defined
+  (`frontend_builtin_fold`, `builtinComplex_settles`). The elaboration
+  loses the sequencing: C17 does not specify the builtin, and 6.5.16p3
+  and 6.5p2 make undefined only the folded expression, so against the
+  model's choice for the builtin it is spurious undefined behaviour. The fix is
+  for the frontend to keep the builtin (or mark the folded constant).
+* A compound literal's zero step over a scalar that is not complex
+  (`Red.litZero`) writes its bytes one by one (`byteWrites`), while an
+  explicit store of the same member writes it as one scalar
+  (`Red.litStore`). The byte writes meet any access over those bytes,
+  so a union member of another type that the explicit store would not
+  meet conflicts with the zero step. For `union U { unsigned long bits;
+  float _Complex z; }`, `(union U){.bits = {}}` evaluated again with an
+  unsequenced read of the earlier instance's `z` is undefined here,
+  but defined when spelled `.bits = 0`. The same holds for `union {
+  int i; short s[2]; }` and a read of `s[1]`. This adds undefined
+  behaviour. It predates the complex types and belongs to the shared
+  zero-step rule: the fix is for a zero step to write each scalar it
+  covers as one access of that scalar. A complex subobject's zero
+  step already does this (`zeroWrites`).
 * A declared object's initialisers are evaluated in list order only
   (`Step.initStore` and the other `Step.init*` rules take only the first
   pending step, each initialiser evaluated just before its store), one
@@ -9445,7 +10636,7 @@ checked for compatibility (*Type compatibility*).
   another order would expose undefined behaviour: in `int a[2] = {1,
   a[0]};` C17 may evaluate `a[0]` before `a[0]` is initialised (an
   indeterminate read), while here it is always read after the store of
-  1. <a id="c17-107"></a>*More defined than C17 (6.7.9p23): forbids* a schedule of the initialisers that changes an observation relative to evaluating each immediately before its own store, in the frontend's step order (evaluating `f()` and `g()` of `{f(), g()}` before either store stays allowed when nothing can observe the array; evaluating `a[0]` of `{1, a[0]}` before the store of 1 does not) (and treating `int a[2] = {1, a[0]};` as reading an indeterminate value). The order is the frontend's steps', which is layout order, not
+  1. <a id="c17-114"></a>*More defined than C17 (6.7.9p23): forbids* a schedule of the initialisers that changes an observation relative to evaluating each immediately before its own store, in the frontend's step order (evaluating `f()` and `g()` of `{f(), g()}` before either store stays allowed when nothing can observe the array; evaluating `a[0]` of `{1, a[0]}` before the store of 1 does not) (and treating `int a[2] = {1, a[0]};` as reading an indeterminate value). The order is the frontend's steps', which is layout order, not
   list order: with designators the two differ, and the semantics
   follows the layout. In `int a[2] = {[1] = (a[0] = 9, 2), [0] = 1};`
   C17 6.7.9p19 initialises `a[1]` (after the comma's write of 9 into
@@ -9529,10 +10720,10 @@ checked for compatibility (*Type compatibility*).
   an unresolved ambiguous pointer to the candidate `Mem.Resolve` actually
   resolves it to (`Resolve.amb`: the object after it), and to leave a
   pointer `Mem.norm` has already resolved (a candidate dead) as it is;
-  not to commit by the extent it checks. <a id="c17-108"></a>*More defined than C17 (6.5.3.2p4, 6.5.6p8): forbids* committing an ambiguous pointer to the upper block at the decay of `*p` and then treating `*p - 1` as undefined. (The extent can be 0: an array whose
-  element type is outside the slice, `arrayExtent` with no `objSize`
-  for it: an array of length 0, or of arrays of an incomplete type), and
-  committing by 0 commits nothing. It needs the compiler's proof to know
+  not to commit by the extent it checks. <a id="c17-115"></a>*More defined than C17 (6.5.3.2p4, 6.5.6p8): forbids* committing an ambiguous pointer to the upper block at the decay of `*p` and then treating `*p - 1` as undefined. (The extent can be 0: a flexible
+  array member, `decayExtent`; an array of length 0, or of fixed length
+  of rows whose size nothing gives here), and committing by 0 commits
+  nothing. It needs the compiler's proof to know
   that the operand of a decay in the slice is never an unresolved
   ambiguous pointer.
 * The initialisation of a structure, union or array of them by an
@@ -9625,7 +10816,7 @@ checked for compatibility (*Type compatibility*).
   frontend's flattened items alone, which give padding as zero (*The
   startup state*). For structures and unions that is more defined than
   C (padding unspecified, an unnamed bit-field indeterminate, 6.7.9p9);
-  the compiler emits the same bytes, so it only restricts the compiler. <a id="c17-109"></a>*More defined than C17 (6.7.9p9, 6.7.9p10, 6.2.6.1p6): forbids* emitting other values for those bytes, or folding a character read of one to a value other than zero.
+  the compiler emits the same bytes, so it only restricts the compiler. <a id="c17-116"></a>*More defined than C17 (6.7.9p9, 6.7.9p10, 6.2.6.1p6): forbids* emitting other values for those bytes, or folding a character read of one to a value other than zero.
   A more precise semantics would make the bytes outside the frontend's
   defined-bit mask indeterminate; the mask is not in the AST
   (lean-c-frontend computes it for `--emit=data`, `Elab.definedMask`).
@@ -9689,7 +10880,7 @@ checked for compatibility (*Type compatibility*).
   a program declaring an object with both, undefined, 6.2.7p2). This is
   sound: the offsets, the bit-field data and each structure or union's
   size and alignment are still compared, so the two declarations
-  describe the same bytes, and every access agrees. <a id="c17-110"></a>*More defined than C17 (6.2.7p1, p2): forbids* treating a program that declares an object with both types as unreachable (no compilation by the driver pays it: it refuses alignment specifiers on members). It is also out of
+  describe the same bytes, and every access agrees. <a id="c17-117"></a>*More defined than C17 (6.2.7p1, p2): forbids* treating a program that declares an object with both types as unreachable (no compilation by the driver pays it: it refuses alignment specifiers on members). It is also out of
   reach of the driver, which refuses alignment specifiers on members of
   structures and unions before elaboration (`alignedMemberRejections`,
   DriverTests `aligned_member_at`); a caller with elaborated units of its
@@ -9776,7 +10967,7 @@ checked for compatibility (*Type compatibility*).
   `struct { int a:3; } s = { 8.0 };` (and a union of it with an
   `unsigned char raw` member read by `return u.raw;`). The folded bytes
   thus reach an accepted program, whose compiled image holds them: the
-  compiled code agrees with the semantics, both more defined than C. <a id="c17-111"></a>*More defined than C17 (6.3.1.4p1): forbids* exploiting the initialiser's undefined behaviour to discard the execution, or emitting a byte other than the frontend's folded one.
+  compiled code agrees with the semantics, both more defined than C. <a id="c17-118"></a>*More defined than C17 (6.3.1.4p1): forbids* exploiting the initialiser's undefined behaviour to discard the execution, or emitting a byte other than the frontend's folded one.
 * A bit-field designator does not commit an ambiguous pointer (one past
   one object and the start of the next): the choice is made at the
   access (`m.commit p true` in the bit-field rules), not at designation
@@ -9787,13 +10978,13 @@ checked for compatibility (*Type compatibility*).
   the designator, before `f` runs, `f`'s `p - 1` is then the undefined
   use, so `f`'s events before the subtraction happen and those after it
   need not; committed at the access, as here, `f` may run whole. The
-  model has only the second, so it is more defined than C. <a id="c17-112"></a>*More defined than C17 (TS 6010, 6.5.2.3, 6.5.16p3): forbids* committing the ambiguous pointer at the designator, before `f(p)` runs: `Red.member` commits at designation, so a designator-first schedule chooses the block then, and `f`'s `p - 1` becomes the undefined use, after `f`'s earlier events; the model's later commitment lets `f`'s subtraction choose the other block, so the cost is the earlier commitment, not an earlier undefined behaviour (the intake refuses bit-field accesses, so no compiled program meets it). Committing at designation needs a step of the
+  model has only the second, so it is more defined than C. <a id="c17-119"></a>*More defined than C17 (TS 6010, 6.5.2.3, 6.5.16p3): forbids* committing the ambiguous pointer at the designator, before `f(p)` runs: `Red.member` commits at designation, so a designator-first schedule chooses the block then, and `f`'s `p - 1` becomes the undefined use, after `f`'s earlier events; the model's later commitment lets `f`'s subtraction choose the other block, so the cost is the earlier commitment, not an earlier undefined behaviour (the intake refuses bit-field accesses, so no compiled program meets it). Committing at designation needs a step of the
   designator of its own.
 * No assignment checks C17 6.5.16.1p3 (a value read from an object
   that overlaps the one stored, other than exactly and with a compatible
   type, is undefined): `u.narrow = u.wide`, of two overlapping
   bit-fields of a union, or `u.s = u.i` of a `short` and an `int`, are
-  defined, the stored value being the one read; more defined than C. <a id="c17-113"></a>*More defined than C17 (6.5.16.1p3): forbids* assuming that the source and destination of a bit-field or member assignment do not overlap inexactly, or overlap exactly only with compatible types (an initialised `unsigned int n:3` assigned to an overlapping `signed int i:3` of the same union has a step under `Red.bfAssign`).
+  defined, the stored value being the one read; more defined than C. <a id="c17-120"></a>*More defined than C17 (6.5.16.1p3): forbids* assuming that the source and destination of a bit-field or member assignment do not overlap inexactly, or overlap exactly only with compatible types (an initialised `unsigned int n:3` assigned to an overlapping `signed int i:3` of the same union has a step under `Red.bfAssign`).
   The compiled code, which reads before it stores, gives that value. So
   is `u.a = u.b++` with `unsigned a:3; unsigned b:1;` of a union, whose
   increment of `b` does not clash with the store to `a` (distinct
@@ -9811,7 +11002,7 @@ checked for compatibility (*Type compatibility*).
   initialisation against a character read of its byte
   (`lit_bf_full_byte_char_defined`). When the character lvalue is the
   representation of the structure, C17 makes these undefined (6.5p2), so
-  this is more defined than C, in the safe direction. <a id="c17-114"></a>*More defined than C17 (6.5p2): forbids* treating such an unsequenced character access as undefined (or the execution as unreachable), and reordering the field's read-modify-write past the character access so that the result is none of the semantics' orders (a character store lost on the write-back). The semantics
+  this is more defined than C, in the safe direction. <a id="c17-121"></a>*More defined than C17 (6.5p2): forbids* treating such an unsequenced character access as undefined (or the execution as unreachable), and reordering the field's read-modify-write past the character access so that the result is none of the semantics' orders (a character store lost on the write-back). The semantics
   cannot tell such a view from an access to a declared character member
   through a pointer (`unsigned char *q = &u.c; (u.a = 1) + *q`, which
   C17 defines, `union_member_ptr_defined`), and takes the defined side
@@ -9838,13 +11029,13 @@ checked for compatibility (*Type compatibility*).
 * An indeterminate value copied into a bit-field (`Red.bfAssignIndet`,
   `Step.initBFIndet`, `Red.litBFIndet`) gives the field an arbitrary determinate value of
   its width, where C leaves it indeterminate: more defined than C, as
-  for the neighbouring bits below. <a id="c17-115"></a>*More defined than C17 (6.2.4p6, 6.7.9p10): forbids* giving the field different values at different uses: the model fixes its bits at the copy, where C17 leaves it indeterminate (an unspecified value at each use, or undefined to use where 6.3.2.1p2 applies); PR 4's per-bit determinacy (docs/design/C17-PROFILE.md, section 6) keeps the choice, and retiring it is a later PR of its own (section 9 there, the retirement obligation).
+  for the neighbouring bits below. <a id="c17-122"></a>*More defined than C17 (6.2.4p6, 6.7.9p10): forbids* giving the field different values at different uses: the model fixes its bits at the copy, where C17 leaves it indeterminate (an unspecified value at each use, or undefined to use where 6.3.2.1p2 applies); PR 4's per-bit determinacy (docs/design/C17-PROFILE.md, section 6) keeps the choice, and retiring it is a later PR of its own (section 9 there, the retirement obligation).
 * A bit-field store into indeterminate bytes gives the other bits of
   those bytes arbitrary determinate values (`fillIndet`; *Bit-fields*,
   *Model choice (indeterminate neighbours)*). After a `goto` past the
   declaration of `struct S s;`, a store to `s.a` makes `s.b` in the same
   byte determinate, so branching on `s.b` is defined, more defined than
-  C. <a id="c17-116"></a>*More defined than C17 (6.2.4p6, 6.7.9p10): forbids* giving the never-written neighbour different values at different uses, or, where 6.3.2.1p2 applies, treating a branch on it as undefined. PR 4's per-bit determinacy keeps this; retiring it, which would make such a branch undefined, is a later PR (docs/design/C17-PROFILE.md, section 9).
+  C. <a id="c17-123"></a>*More defined than C17 (6.2.4p6, 6.7.9p10): forbids* giving the never-written neighbour different values at different uses, or, where 6.3.2.1p2 applies, treating a branch on it as undefined. PR 4's per-bit determinacy keeps this; retiring it, which would make such a branch undefined, is a later PR (docs/design/C17-PROFILE.md, section 9).
 * Bit-field accesses are value-level about indeterminacy, where the byte
   model would keep more. A read of a partly initialised field is wholly
   indeterminate (`bfVal` gives `undef`, not a `mixed` value): copying a
@@ -9857,6 +11048,188 @@ checked for compatibility (*Type compatibility*).
   assigned to `unsigned a:8`, may store any byte). C17 makes both values
   wholly indeterminate, so neither is undefined where C is not. The
   per-bit determinacy above would give both precisely.
+* **Variable length arrays** (*Variable length arrays and `alloca`*)
+  are more defined than C17 in these places. An array type with a
+  variable length is compatible with any array type of compatible
+  elements, whatever the evaluated lengths (6.7.6.2p6 makes a mismatch
+  undefined in a context that needs the types compatible): a call or an
+  assignment between `int (*)[n]` and `int (*)[2]` with `n = 3` is not
+  checked, nor between two variable lengths, nor a pointer comparison
+  (`p == &a` for `int (*p)[n]` with `n = 2` and `int a[3]`: the frontend
+  converts `&a` to the type of `p`, a `.pointerToPointer` conversion
+  whose operand keeps `&a` and its type `int (*)[3]`, and `Red.ptrEq`
+  compares the converted values without asking the operand's type, so
+  it gives equal, where 6.5.9p2 and 6.7.6.2p6 make the comparison
+  undefined; the check needs no frontend change, only a rule that asks
+  the conversion's operand type, which the semantics does not have yet),
+  nor a conditional operator whose arms the frontend converts to a
+  common pointer type (`c ? p : &a` with `n = 2` and `int a[3]`: 6.5.15p3
+  asks compatible pointed-to types, and 6.7.6.2p6 makes the unequal
+  evaluated bounds undefined whichever arm is chosen; here the
+  conversion of `&a` is not checked, as for the comparison), nor a
+  conditional whose composite type needs a bound that is not evaluated
+  (`0 ? (int (*)[n])a : a` for `int a[2][n]`: the unchosen arm's cast
+  sets a fresh bound that `Red.condL` skips, and 6.2.7p3 makes forming
+  the composite type from a VLA whose size expression is not evaluated
+  undefined; here it is defined). A subtraction is checked (`SameVmSize`, `SameShape`:
+  `vmPtrDiff` asks the two pointee types' evaluated lengths to agree in
+  every dimension where both are known, so `int (*)[n][m]` with `n = 3`
+  and `m = 4` and `int (*)[2][6]`, of one size, differ too
+  (`vm_ptr_diff_same_size_shape_ub`), while `int (*)[m]` and `int
+  (*)[k]` with distinct bounds both holding 4 agree
+  (`vm_ptr_diff_equal_bounds`), and so do lengths
+  behind pointers in the pointee, as in `int (*(*)[m])[n]` with `n = 3`
+  and `int (*(*)[m])[4]`, pointers to arrays of `m` pointers to rows,
+  and lengths behind `_Atomic` types and function return types;
+  `vm_ptr_diff_bounds_mismatch_ub`, `vm_ptr_diff_shape_mismatch_ub`,
+  `vla_shape_inner_mismatch`, `vla_shape_pointer_mismatch`,
+  `vla_shape_atomic_function_mismatch`). Lengths in function parameter
+  types are not compared: there too the semantics is more defined than
+  C (6.7.6.2p6, 6.7.6.3p15), with the same intake refusal. Only the
+  frontend's `vmPtrDiff` node is checked: a subtraction of pointers
+  whose pointee has a fixed size, with variable lengths only behind
+  pointers in it (`int (*(*)[2])[n]`, whose stride is the fixed size of
+  two pointers), is the ordinary `ptrDiff`, and the lengths behind the
+  pointers are not compared there: there the semantics is more defined
+  than C (6.7.6.2p6). The intake refuses such a subtraction for itself
+  (*Intake refusals for VLAs*); checking it needs a premise on
+  `Red.ptrDiff`, which the lowering proofs use (a queued follow-up).
+  Pointer arithmetic and
+  subtraction are bounded by the whole VLA object, not by the subarray
+  the operand points into (6.5.6p8, p9: in `int a[2][2][n]`,
+  `a[0] + 3` and `a[1] - a[0]` on `int (*)[n]` pointers are defined
+  here), and so is the decay of a row designator: `*p` for `int (*p)[n]
+  = a[0] + 2` is one past the inner array, which 6.5.6p8 forbids
+  dereferencing, but decays here, as a row fits at that offset in the
+  block. This is the same whole-object bounding as for the subobjects of
+  structures and character views (*Pointer operations*); a model choice.
+  It holds for a flexible array member too: for `struct S { int tag; int
+  data[]; } s = {5};`, `s.data` decays (it asks no size, *Intake refusals for VLAs*), and `s.data[-1]` reads `s.tag` here, undefined in C
+  (6.5.6p8, 6.7.2.1p18); so does an access to the structure's tail
+  padding through the decayed member (`*(int *)s.rows = 7` for `struct
+  S { long tag; char c; int rows[][3]; } s;`, `rows` at offset 12 of 16
+  bytes, where no row fits: defined here, undefined in C, 6.7.2.1p18);
+  the intake refuses such structures (`StructsTests`, the flexible-member
+  reject tests).
+  Conversely, an array of unknown length of rows of size 0 (`int
+  (*p)[][0] = &a` for GNU's `int a[1][0]`) asks one byte at its decay,
+  so that a designator one past an object does not decay; `*p` there,
+  designating the zero-byte `a` at its start, has no step either, as the
+  two are the same address of a block with no bytes. Less defined than
+  GCC's extension, which C17 does not have (6.7.6.2p1 asks a positive
+  length); the intake refuses arrays of arrays.
+  The size expression of a parameter's outermost dimension (`int a[n]`,
+  adjusted to `int *`) is not checked positive, and the frontend
+  evaluates it only if it has side effects. A `static` in that
+  dimension (`int a[static n][n]`) is not checked either: 6.7.6.3p7
+  requires the argument to give access to at least `n` elements, and a
+  call with fewer is undefined even if the body does not use them, but
+  the adjustment drops the requirement (as it does for fixed lengths).
+  The size expressions of one full declarator (`int a[n++][n++]`) are
+  evaluated as sequenced statements, each settled before the next,
+  while C17 has a sequence point only at the end of the full declarator
+  (6.7.6p3), so two conflicting side effects in it are undefined in C
+  and defined here. The fixed order (GCC's: innermost dimension first)
+  also loses traces C allows: in `int a[f()][g()];` with positive results
+  and distinct observable events, C17 does not order the two calls
+  (they are unsequenced, and each call is indeterminately sequenced with
+  the other's evaluation), so either event may come first, while here
+  only `g`'s first is a trace. This admits fewer behaviours than C, so
+  the compiler is held to GCC's order; it is a model choice, separate
+  from the extra defined behaviour above. Likewise the `(void)` comma before a `sizeof`
+  operand of VLA type settles its side effects, so `i = sizeof a[i++]`
+  is defined here and undefined in C (6.5p2); both are model choices,
+  more defined than C. The size
+  expressions of an inline VLA type name run in the synthesised
+  statement expression that saves their bounds, and its end resumes the
+  enclosing expression with an empty footprint (`Step.stmtExprVoid`;
+  `Step.vlaBoundV` drops the size's): so in `sizeof(int[i++]) + i` the
+  increment is not in the conflict check with the read of `i`, and the
+  program, undefined in C (6.5p2), is defined here, more defined than C
+  (`vla_typename_footprint_dropped`). Keeping the accesses needs the
+  synthesised statement expressions told apart from GNU ones, whose end
+  the statement-expression rules make a sequence point (a frontend
+  node, or a flag on the node: lean-c-frontend issue
+  [#161](https://github.com/kim-em/lean-c-frontend/issues/161)). The
+  compiler's intake refuses both (tests/lean/IntakeTests.lean,
+  `sizeof(int[i++]) + i` is `slice.vla`). For the same
+  reason the bound's evaluation is not interleaved with the enclosing
+  expression: in `sizeof(int[f() + g()]) + h()` the statement
+  expression suspends the enclosing expression until the bound is done,
+  so `h` runs before both `f` and `g` or after both, where C17 also
+  allows `f`, `h`, `g` (6.5p3, 6.5.2.2p10). The semantics admits fewer
+  behaviours than C here, so the compiler is held to GCC's order, as for
+  the dimensions of one declarator above: a model choice, against
+  PLAN.md's policy of keeping C's nondeterminism, until the synthesised
+  statement expressions are told apart (lean-c-frontend
+  [#161](https://github.com/kim-em/lean-c-frontend/issues/161)). `p++`, `p--`, `p += n` and `p -= n` on a pointer to a VLA in a full
+  expression with a call, and with an `_Atomic` pointer, are refused
+  (*Intake refusals for VLAs*). A
+  `goto` out of a statement expression in an `asm` operand, from a VLA's
+  scope (`{ int a[n]; asm volatile("" : : "r" (({ goto out; 0; }))); }
+  out: ;`), gets no `vlaExit` from the frontend, which places them in
+  every other statement: the jump skips the scope's `vlaFree`, so the
+  array outlives its lifetime, more defined than C (6.2.4p7: an access
+  through a saved pointer is undefined in C and reads the array here;
+  lean-c-frontend issue
+  [#197](https://github.com/kim-em/lean-c-frontend/issues/197),
+  `frontend_asm_goto_no_vla_exit`). It is also less defined: a loop that
+  jumps out of the scope this way each iteration leaves a live block
+  behind, so the stack the semantics needs grows without bound and a
+  later `vlaAlloc` finds no placement (`vlaAllocUB`, undefined) where
+  GCC needs room for one array at a time; refused (*Intake refusals for
+  VLAs*). A conversion to a pointer to a VLA type checks
+  the alignment of the innermost element (`ptrAlign`, `innerAlign`;
+  `vm_ptr_conv_misaligned_ub`) when it is a scalar, of the slice or in
+  the frontend's layout (`long double`), unless it converts from `void *`,
+  which `Conv.ptrToPtr` never checks (the value may be a pointer of the
+  destination type converted to `void *`, 6.3.2.3p1; an access through
+  the result is still checked), and none when it is a
+  structure, union or enumeration, as for a pointer to one of fixed size
+  (*Structures and unions*, *Alignment checks*: `ptrAlign` has no unit,
+  so no composite or enumeration table, and an access through a member
+  checks the member's alignment; `vm_ptr_align_composite_unchecked`:
+  `(struct S (*)[n])((char *)&a + 1)` is not undefined at the conversion,
+  where C17 6.3.2.3p7 makes it so). The queued conv-align change, in
+  which `Conv` takes the unit so that composite pointees get their
+  alignment, covers these VLA pointees too. An `aligned` attribute on a typedef (a
+  GCC extension: `typedef int Elem[8] __attribute__((aligned(32)));
+  typedef Elem Row[n];`, whose `_Alignof(Row)` the frontend gives as 32)
+  is kept by the frontend on the type (`Quals.align`,
+  `frontend_aligned_row`), and the VLA checks ask it at every depth: at a
+  conversion to `Row *` (`ptrAlign`, `innerAlign`) and at a decay
+  (`rowAlign`, `decayExtent`; `vm_ptr_align_typedef`), members included. A conversion to a
+  pointer to a type of fixed size asks `alignOf` of the type, without
+  `Quals.align` (`typedef int A __attribute__((aligned(32))); (A *)p`
+  asks 4): more defined than GCC's model, and outside the VLA rules.
+  Packed and under-aligned members are refused (*Intake refusals for
+  VLAs*). A VLA designator's decay asks its
+  exact size from the saved bounds (`decayExtent`, `vlaExact`;
+  `vla_decay_exact_extent`, `vla_decay_short_no_step`), and an array of
+  unknown length of VLA rows (`Row (*p)[]` for `typedef int Row[n]`)
+  asks one row's exact size (`vla_decay_incomplete_rows`). When no size
+  is known (a length `[*]` in a callee's parameter type) it falls back
+  on `arrayExtent`: one row (`rowSize`: 8
+  bytes for `int[n][2]`, in the frontend's layout for elements the slice
+  has no values of, `vla_ld_rows_extent`, `vla_enum_rows_extent`), and
+  for an array of fixed length whose rows have a run-time length
+  (`int[2][n]`) one byte, at the innermost element's alignment: enough
+  to make a designator one past the end of the object undefined
+  (`vla_rows_one_past_no_step`), not its whole size. Rows of fixed
+  length are asked in full (`int[2][3]` asks 24 bytes,
+  `fixed_rows_extent`). Every decay of an array of unknown length asks at
+  least one byte, also for rows of size 0 (`int[][0]`, a GNU extension,
+  `incomplete_zero_rows_extent`). A flexible array member (6.7.2.1p18;
+  outside the slice, *Structures and unions*) asks no size at its decay
+  (`flex_member_decay_extent`): with no room for a row it behaves as if
+  it had one element, so `int (*p)[3] = s.data;` is defined for `struct S
+  { long tag; char flag; int data[][3]; }`. The decay knows it from the
+  operand, a member of incomplete array type, which only a flexible
+  array member can be (6.7.2.1p3), also through `*&` (`*(&s.data)`,
+  6.5.3.2p3; `derefAddr`, `flex_member_decay_deref_addr`), and through
+  an address that is a comma expression's value, through any chain of
+  right operands (`*((void)0, &s.data)`, `*((void)0, ((void)0,
+  &s.data))`, 6.5.17p2; `addrTarget`, `flex_member_decay_comma_addr`).
 * **Stricter than GCC: qualification-only pointer conversions.**
   `Conv.ptrToPtr` checks the referenced type's alignment (`ptrAlign`)
   for every pointer-to-pointer conversion not from `void *`, including
@@ -10151,6 +11524,22 @@ packed `unsigned char`, C23 `bool` and `__int128`), the undefined cases
 out of that type's range, and the refused ones, with the frontend's
 conversion kinds and compatible types.
 
+`VerifiedCC/C/SemTestsVla.lean` covers variable length arrays and
+`alloca` (*Variable length arrays and `alloca`*): bounds stored, and
+non-positive, too large and indeterminate ones undefined; exact sizes
+(wrapped products, `PTRDIFF_MAX`, the frontend's layout, unknown
+layouts stuck); the new block's size, alignment, binding and
+writability, unplaceable sizes; freeing at the block's end and on jumps
+out (`break`, `continue`, `goto` back, and `return` after its value);
+`sizeof` from the saved bounds; scaled pointer arithmetic and
+subtraction with their undefined cases; decay extents and alignment at
+conversions; compatibility of run-time lengths; and `alloca`'s
+allocation, lifetime to the function's return, size 0, unplaceable and
+indeterminate sizes and its dependence on the declaration;
+`SemTestsVlaFrontend.lean` checks the statements and nodes the frontend
+emits for them (bounds, size expressions, block locals, parameters),
+its rejection of jumps into a VLA's scope, and `__builtin_alloca` as an
+embedder builtin.
 `VerifiedCC/C/SemTestsAtomics.lean` covers atomics (*Atomics*): the
 atomic types' sizes, chunks and compatibility, lock-freedom, loads and
 stores with the orders they allow, exchange, read-modify-writes on

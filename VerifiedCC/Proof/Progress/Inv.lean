@@ -53,10 +53,13 @@ def NodeOK (T : Target) (n : ExprNode) (ty : QualType) : Prop :=
       (∀ x ∈ args.toList, ∀ c, x.ty.ty ≠ .composite c) ∧ isFltTy fty.ret.ty = false) ∨
     ∃ nm fe, n = .builtin .trap ⟨[]⟩ nm fe
 
-/-- The operands a sequenced operator evaluates after its first. -/
+/-- The operands a sequenced operator evaluates after its first (for
+pointer arithmetic on a pointer to a variable length array, the element
+size, after both operands: `Red.vmStride`). -/
 def seqRest : ExprNode → List Ast.Expr
   | .logAnd _ b | .logOr _ b | .comma _ b => [b]
   | .cond _ t e => [t, e]
+  | .vmPtrAdd _ _ sz _ | .vmPtrDiff _ _ sz => [sz]
   | _ => []
 
 /-- A source expression every part of which has a rule: locals bound in
@@ -94,6 +97,8 @@ def NotLv : RExpr → Prop
   | .op (.deref _ _) _ _ => False
   | .src (.mk (.member _ _ _) _ _ _) => False
   | .op (.member _ _ _) _ _ => False
+  | .src (.mk (.complexPart _ _) _ _ _) => False
+  | .op (.complexPart _ _) _ _ => False
   | .src (.mk (.compoundLit _ _) _ _ _) => False
   | .op (.compoundLit _ _) _ _ => False
   | .pend _ e => NotLv e
@@ -151,6 +156,8 @@ def GoodC (L : Linked) (P : Program) (a : Act) (B : List String) : ExprCont → 
   | .stmtVal => False
   | .asmOp .. => False
   | .initBF .. => False
+  -- Variable length arrays are outside the slice: no such context arises.
+  | .vlaBound .. | .vlaAlloc .. => False
 
 /-! ### Activations, frames and scopes -/
 

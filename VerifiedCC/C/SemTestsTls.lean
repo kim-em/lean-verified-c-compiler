@@ -811,6 +811,7 @@ theorem lvs_plug {e r r' e₁ : RExpr} (h : LVS e) (hp : Plug e r r' e₁) :
       cases hr with
       | globalVar => exact .opLoc _ _
       | unfold hk => cases hk
+      | vmUnfold hk => cases hk
     · simp at hi
   case opLoc.kid i k k' hi hk =>
     rcases i with _ | i
@@ -841,6 +842,8 @@ theorem lvs_not_wrong {X : Ctx} {r : RExpr} {m : Mem} (h : LVS r) : ¬ RedWrong 
     | enumFlt => cases h
     | litStoreUB => cases h
     | litStoreBFUB => cases h
+    | volCplxLoad => cases h
+    | volCplxStore => cases h
     | sqrtOperand => cases h
     | placed _ hin hno =>
       cases h <;> simp [RedInSlice, RExpr.done] at hin
@@ -965,6 +968,7 @@ theorem tls_var_only_main_instance (a : Act) (ha : a.unit = 0) (m m' : Mem) (r :
     rw [ha] at hr
     exact ⟨_, by rw [Linked.resolveIn_main]; exact hr, rfl, rfl⟩
   | unfold hk => cases hk
+  | vmUnfold hk => cases hk
 
 /-- **Another thread's instances are other blocks**: for a thread whose
 instance of `x` is block 7, `x` designates block 7, and the non-thread-local
@@ -1023,7 +1027,7 @@ theorem env_startup_tls_addr_int :
 conversion of `x`, designating block 0, reads 3. -/
 theorem tls_read_main_instance (a : Act) :
     Red ⟨LT, a⟩ (.op (.conv .lvalue xVar false false) intTy [.loc (.blk 0 0) []]) mX
-      (.val (.int 3) [⟨false, 0, 0, 4, false, false, false⟩]) mX := by
+      (.val (.int 3) [⟨false, 0, 0, 4, false, false, false, .plain⟩]) mX := by
   refine .load (c := .int 4 true) (al := 4) (b := 0) (off := 0) rfl rfl
     (.mk (.blk rfl rfl rfl (by decide) fun pl hc => ?_) rfl ?_) (by simp [WriteClash])
   · simp only [Mem.locOf, (hc.1 0 xBlk rfl).2.2.2 16 rfl]
@@ -1039,7 +1043,7 @@ return expression `x`, in unit 1, which only declares `x`, evaluates in
 the startup memory `mV` to `3`, the initialiser unit 0 gives it, read
 from the main thread's instance (block 0), as a call of `f` returns it. -/
 theorem f_reads_x :
-    RedStar ⟨LV, actF⟩ (.src (readG "x")) mV (.val (.int 3) [⟨false, 0, 0, 4, false, false, false⟩]) mV := by
+    RedStar ⟨LV, actF⟩ (.src (readG "x")) mV (.val (.int 3) [⟨false, 0, 0, 4, false, false, false, .plain⟩]) mV := by
   refine .step .here (.unfold rfl) ?_
   refine .step (.kid (i := 0) rfl .here) (.globalVar (b := 0) (by decide)) ?_
   refine .step .here ?_ .refl
@@ -1103,7 +1107,7 @@ theorem main_return_frees_local_keeps_tls (E : EnvSpec) (a a' : Act) (r : Option
     (h : Step LT E log (.ret (.int 0) (.endBlock [1] .stop) a [] mXL) (some (.retOut r)) (.wait [] m)) :
     m.blocks 0 = some xBlk ∧ (∃ blk, m.blocks 1 = some blk ∧ blk.alive = false) ∧
       Red ⟨LT, a'⟩ (.op (.conv .lvalue xVar false false) intTy [.loc (.blk 0 0) []]) m
-        (.val (.int 3) [⟨false, 0, 0, 4, false, false, false⟩]) m := by
+        (.val (.int 3) [⟨false, 0, 0, 4, false, false, false, .plain⟩]) m := by
   have hfree : mXL.freeAll [1] = mXL.free 1 locBlk := rfl
   have hm : m = mXL.free 1 locBlk := by
     cases h with
@@ -1225,7 +1229,7 @@ under its activation, the read of `x` gets `7`. Each step is shown on its own, a
 `closedInit` is a deliberate omission, left to the executable stepper. -/
 theorem atexit_reads_main_tls :
     Red ⟨LH, aMain⟩ (.op (.assign xVar (ex (.intConst 7))) intTy [.loc (.blk 0 0) [], .val (.int 7) []]) mH3
-        (.val (.int 7) [⟨true, 0, 0, 4, false, false, false⟩]) mH7 ∧
+        (.val (.int 7) [⟨true, 0, 0, 4, false, false, false, .plain⟩]) mH7 ∧
       CStep LH exitE (.run (.ret (.int 0) .stop aMain [] mH7) logH) (some (.extCall "exit" [.mk 32 0]))
         (.run (.wait [exitFrame (.mk 32 0) aMain] mH7) (logH ++ [.extCall "exit" [.mk 32 0]])) ∧
       (∃ a', CStep LH exitE (.run (.wait [exitFrame (.mk 32 0) aMain] mH7) (logH ++ [.extCall "exit" [.mk 32 0]]))
@@ -1233,7 +1237,7 @@ theorem atexit_reads_main_tls :
           (.run (.stmt hBody.body (.endBlock [] .stop) a' (recordEv [exitFrame (.mk 32 0) aMain] (.callIn 64 [] [])) mH7)
             (logH ++ [.extCall "exit" [.mk 32 0]] ++ [.callIn 64 [] []])) ∧
         Red ⟨LH, a'⟩ (.op (.conv .lvalue xVar false false) intTy [.loc (.blk 0 0) []]) mH7
-          (.val (.int 7) [⟨false, 0, 0, 4, false, false, false⟩]) mH7) ∧
+          (.val (.int 7) [⟨false, 0, 0, 4, false, false, false, .plain⟩]) mH7) ∧
       ¬ ContractOK exitE [.extCall "exit" [.mk 32 0]] [exitFrame (.mk 32 0) aMain] (.callIn 64 [] []) ∧
       ¬ ContractOK exitE [.extCall "atexit" [.mk 64 64], .extRet (some (.mk 32 1)) [], .extCall "exit" [.mk 32 0]]
         [exitFrame (.mk 32 0) aMain] (.callIn 64 [] []) := by
@@ -1660,7 +1664,7 @@ theorem mV2_block4 :
 glibc): the main thread reads the second thread's instance of `x`
 (block 4) through a pointer to it, and sees `3`. -/
 theorem other_thread_read :
-    Red ⟨LV, actF⟩ (readAt 4) mV2 (.val (.int 3) [⟨false, 4, 0, 4, false, false, false⟩]) mV2 := by
+    Red ⟨LV, actF⟩ (readAt 4) mV2 (.val (.int 3) [⟨false, 4, 0, 4, false, false, false, .plain⟩]) mV2 := by
   obtain ⟨blk, hb, he⟩ := Option.map_eq_some_iff.mp mV2_block4
   simp only [Prod.mk.injEq] at he
   obtain ⟨hbytes, hal, hsz, hal', hk⟩ := he

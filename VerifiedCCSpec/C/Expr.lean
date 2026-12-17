@@ -7,6 +7,7 @@ import VerifiedCCSpec.C.Env
 import VerifiedCCSpec.C.Builtins
 import VerifiedCCSpec.C.Subobject
 import VerifiedCCSpec.C.Varargs
+import CFrontend.Check.WellTyped
 import VerifiedCCSpec.C.FltCompound
 import VerifiedCCSpec.C.BitField
 import VerifiedCCSpec.C.EvalOrder
@@ -159,6 +160,16 @@ def arrRepr : Ast.Expr → Bool
   | _ => true
 end
 
+/-- What an access is of, for C11 6.5p2 (`Touch.Same`): a whole complex
+object (`whole`, a load or store of a complex chunk), a part of one
+designated by `__real__` or `__imag__` (`part`, an element of the
+complex object, 6.2.5p13), or anything else (`plain`). -/
+inductive TouchKind where
+  | plain
+  | whole
+  | part
+  deriving DecidableEq, Repr
+
 /-- One access, by an evaluation, to `size` bytes at offset `off` of
 object `blk`: a read (value computation) or a write (side effect).
 `settled`: the access is sequenced before the value computation of the
@@ -176,7 +187,8 @@ sequence point keeps the marker. Only the read of a compound assignment
 tells the two kinds of settling apart (`CompoundNoConflict`).
 `repr`: the access is through an lvalue that may access the
 representation of another object (`lvRepr`); used only for a byte
-access (`Touch.Same`). -/
+access (`Touch.Same`).
+`kind`: what the access is of, for `Touch.Same` (`touchKind`). -/
 structure Touch where
   write : Bool
   blk : BlockId
@@ -185,7 +197,65 @@ structure Touch where
   settled : Bool := false
   byCall : Bool
   repr : Bool
+  kind : TouchKind
   deriving DecidableEq, Repr
+
+/-- A pointer-to-pointer conversion from `src` to `dst` that changes
+only the pointed-to type's qualifiers (`(const double *)p`). -/
+def ptrQualOnly (src dst : QualType) : Bool :=
+  match src.ty, dst.ty with
+  | .pointer a, .pointer b => CType.same a.ty b.ty
+  | _, _ => false
+
+/-- Whether `e` designates an lvalue that `base` accepts, as an lvalue
+(`ptr = false`) or as a pointer to it (`ptr = true`), through the forms
+that designate what their operand does: a statement expression whose
+value is one (a GNU extension, which `Step.stmtExprLoc` leaves for the
+enclosing expression to access), as an lvalue or as a pointer, `*p` of
+such a pointer, and as pointers `&e`, `p + 0` (C11 6.5.3.2p4 and its
+footnote: `*&E` is `E`; 6.5.6p8), a cast that changes only the
+pointed-to type's qualifiers or nothing (6.3.2.3p2), a comma expression
+whose right operand is such a pointer (6.5.17p2), an assignment of such a
+pointer (`p = &s.z`, whose value is the pointer stored, 6.5.16p3, not a
+read of `p`), and a conditional both
+of whose arms are (6.5.15p4: the result is one of them); and, as a
+pointer into what it designates, the decayed array `a` plus any index
+(`a[i]`, 6.5.2.1p2, 6.3.2.1p3: an element of the array `a` designates,
+for a member array `s.z[1]`, within the member; no part of a complex
+object is an array, so for `isPartLv` it never applies). A pointer read
+from an object, or converted to another pointed-to type, is not
+followed (`isPartLv`, `isMemberLv`). -/
+def lvThrough (base : Ast.Expr → Bool) : Bool → Ast.Expr → Bool
+  | false, .mk (.stmtExpr _ _ (some v)) _ _ _ => lvThrough base false v
+  | false, .mk (.deref p _) _ _ _ => lvThrough base true p
+  | false, e => base e
+  | true, .mk (.stmtExpr _ _ (some v)) _ _ _ => lvThrough base true v
+  | true, .mk (.addrOf v) _ _ _ => lvThrough base false v
+  | true, .mk (.ptrAdd (.mk (.conv .arrayDecay a _ _) _ _ _) _ _ _) _ _ _ => lvThrough base false a
+  | true, .mk (.ptrAdd q (.mk (.intConst 0) _ _ _) _ _) _ _ _ => lvThrough base true q
+  | true, .mk (.conv .pointerToPointer x _ _) ty _ _ => ptrQualOnly x.ty ty && lvThrough base true x
+  | true, .mk (.conv .cast x _ _) _ _ _ => lvThrough base true x
+  | true, .mk (.comma _ r) _ _ _ => lvThrough base true r
+  | true, .mk (.assign _ r) _ _ _ => lvThrough base true r
+  | true, .mk (.cond _ t e) _ _ _ => lvThrough base true t && lvThrough base true e
+  | true, _ => false
+
+/-- Whether the lvalue `e` designates a part of a complex object:
+`__real__` or `__imag__`, through the forms of `lvThrough`
+(`({ __real__ z; })`, `*&__real__ z`, `*(const double *)&__real__ z`). -/
+def isPartLv (e : Ast.Expr) : Bool :=
+  lvThrough (fun | .mk (.complexPart ..) _ _ _ => true | _ => false) false e
+
+/-- Whether the lvalue `e` is a member designator (`s.m`, `p->m`), or
+an element of a member array (`s.z[1]`), through the forms of
+`lvThrough` (`({ s.z; })`, `*&s.z`, `*((&s.z + 0) + 0)`;
+`Red.complexPartLoc`). -/
+def isMemberLv (e : Ast.Expr) : Bool :=
+  lvThrough (fun | .mk (.member ..) _ _ _ => true | _ => false) false e
+
+/-- The kind of an access of chunk `c` through the lvalue `e`. -/
+def touchKind (c : Chunk) (e : Ast.Expr) : TouchKind :=
+  if c.isCplx then .whole else if isPartLv e then .part else .plain
 
 abbrev Footprint := List Touch
 
@@ -205,13 +275,31 @@ the representation of another object (`repr`) to a byte of the scalar
 the other accesses: `(x = 1) + (*(unsigned char *)&x = 2)` modifies the
 representation of `x` twice, unsequenced. A byte access through a
 declared member is to that member, another object than an overlapping
-member of a union (6.2.5p20): `((u.i = 2) != 0) + u.c` is defined.
-Accesses to different bytes, and to distinct elements of an array, which
-do not overlap, are to different objects. -/
+member of a union (6.2.5p20): `((u.i = 2) != 0) + u.c` is defined. An
+access of a whole complex object (`whole`) and an access of a part
+(`part`) at one of its parts' places (its first or second half) are to
+the same object, the part being an element of the complex object
+(6.2.5p13): `z + (__real__ z = 3.0)`. Other accesses are to different
+objects: to different bytes, to distinct elements of an array, and to
+overlapping union members of other types (`(u.l = 1) + u.a[1]`, for an
+`int a[2]` over a `long l`; a `double _Complex` member and an `unsigned
+long` or `double` one; a `double _Complex d` and a part of a `float
+_Complex f`, so `(u.d = 2.0) + __imag__ u.f`; a `float _Complex f` and a
+part of a `double _Complex d`, of the same bytes, so `(u.f = 1.0f) +
+__real__ u.d`; a `float _Complex z` and an `unsigned long bits` of the
+same bytes, so `(u.z = 2.0f) + u.bits`; 6.5.2.3p3): a whole complex
+access and another access of the same bytes and size are the same
+object only if that one is of a whole complex object too, and a whole
+access and a part access are related only by the part's place.
+Otherwise the scalar object is identified by its place and size: a part
+of a complex member at the place of a part of another complex member of
+the same type is the same scalar object. -/
 def Touch.Same (x y : Touch) : Prop :=
-  x.blk = y.blk ∧ ((x.off = y.off ∧ x.size = y.size) ∨
+  x.blk = y.blk ∧ ((x.off = y.off ∧ x.size = y.size ∧ (x.kind = .whole ↔ y.kind = .whole)) ∨
     (x.size = 1 ∧ x.repr ∧ y.off ≤ x.off ∧ x.off < y.off + y.size) ∨
-    (y.size = 1 ∧ y.repr ∧ x.off ≤ y.off ∧ y.off < x.off + x.size))
+    (y.size = 1 ∧ y.repr ∧ x.off ≤ y.off ∧ y.off < x.off + x.size) ∨
+    (x.kind = .whole ∧ y.kind = .part ∧ x.size = 2 * y.size ∧ (y.off = x.off ∨ y.off = x.off + y.size)) ∨
+    (x.kind = .part ∧ y.kind = .whole ∧ y.size = 2 * x.size ∧ (x.off = y.off ∨ x.off = y.off + x.size)))
 
 /-- A side effect in one footprint and an access to the same scalar
 object in the other (C11 6.5p2). Settled or not: a sequence point inside
@@ -334,7 +422,10 @@ checked on that operand as it is now and on its later operands
 (`seqRestEarlyOk`). A compound literal under initialisation is checked on
 its status (the store being evaluated, as it is now) and on the stores
 whose value is not held (`litSlotsEarlyOk`), the one being evaluated
-among them as written, conservatively. -/
+among them as written, conservatively. A node of a variable length array
+(`vmKids`: `vlaSizeof`, `vmPtrAdd`, `vmPtrDiff`) is checked on its
+operands, and, before its element size is started (`Red.vmStride`, two
+operands), on that size, as written. -/
 def RExpr.earlyOk (calls : Bool) : RExpr → Bool
   | .src e => exprEarlyOk calls e
   | .val .. | .loc .. => true
@@ -342,7 +433,8 @@ def RExpr.earlyOk (calls : Bool) : RExpr → Bool
   | .op (.call ..) _ kids => calls && earlyOkList calls kids
   | .op (.compoundLit _ ⟨steps⟩) _ (k :: hs) => k.earlyOk calls && litSlotsEarlyOk calls steps hs
   | .op (.compoundLit _ _) _ [] => true
-  | .op n _ kids => (liftThrough n || (liftSeqd n && seqRestEarlyOk calls n)) && earlyOkList calls kids
+  | .op n _ kids => (liftThrough n || (vmKids n).isSome || (liftSeqd n && seqRestEarlyOk calls n)) &&
+      earlyOkList calls kids && (vmStride n).all (fun sz => kids.length != 2 || exprEarlyOk calls sz)
   | .seqd _ _ _ rest => rest.earlyOk calls
   | .pend _ e => e.earlyOk calls
 
@@ -420,6 +512,7 @@ behaviour in an operand. -/
 def builtinKids : Builtin → Array Ast.Expr → Option (List Ast.Expr)
   | .unreachable, args | .trap, args | .overflow _, args => some args.toList
   | .memcpy, args => some args.toList
+  | .complex, args => some args.toList
   -- builtins2: an overflow predicate evaluates `a` and `b`; its `c` only
   -- when it has a side effect, which is outside the semantics (stuck).
   | .overflowP .., args => match args.toList with
@@ -453,6 +546,7 @@ def kidsOf : ExprNode → Option (List Ast.Expr)
   | .logAnd a _ | .logOr a _ | .cond a _ _ | .comma a _ => some [a]
   | .call f args _ => some (f :: args.toList)
   | .builtin b args _ _ => builtinKids b args
+  | .complexPart _ e => some [e]
   -- Varargs: `va_arg(ap, T)` (`Red.vaArgReg`, `Red.vaArgOvf`).
   | .vaArg ap => some [ap]
   -- A bit-field member: its operand, the structure or union designator
@@ -565,19 +659,51 @@ def accessOf (T : Target) (t : QualType) : Option (Chunk × Nat) :=
   | some c, some al => some (c, al)
   | _, _ => none
 
+/-- The alignment of the innermost element of an array type, which is
+the array's (C11 6.2.5p20, 6.7.6.2): the slice's (`objAlign`), or the
+frontend's layout of the unit `P` for an element the slice has no values
+of (`alignOfTy`: `long double`, complex and enumerated types), and at
+least the alignment the frontend keeps on an element type at any depth
+(`Quals.align`, from an `aligned` attribute on a typedef, a GCC
+extension). -/
+def rowAlign (T : Target) (P : Program) : CType → Nat
+  | .array (.mk t q _) _ => max q.align (rowAlign T P t)
+  | t => ((objAlign T P.composites t).orElse fun _ => CFrontend.Check.alignOfTy T P t).getD 1
+  termination_by structural t => t
+
+/-- The size of a row of an array: of an element (`objSize`, or the
+frontend's layout of the unit `P` for an element the slice has no values
+of, `sizeOfTy`: `long double[2]` is 32 bytes), or of an array of fixed
+length of such rows, at any depth (`int[2][3]` is 24 bytes); none for
+one with a run-time length. -/
+def rowSize (T : Target) (P : Program) : CType → Option Nat
+  | .array (.mk t _ _) (.fixed n) => (rowSize T P t).map (n * ·)
+  | .array .. => none
+  | t => (objSize T P.composites t).orElse fun _ => CFrontend.Check.sizeOfTy T P t
+  termination_by structural t => t
+
 /-- The size and alignment that an array designator must have for its
-decay (`Red.arrayDecay`): those of the array type, or for an array of
-unknown length, the size of one element and the element's alignment
-(its length is unknown, but an array object has at least one element,
-C11 6.2.5p20, 6.7.6.2p1: a designator one past the end of an object, as
-`*p` for `int (*p)[] = &a + 1`, designates no array, 6.5.6p8; an element
-type outside the slice asks one byte); nothing is asked (size 0,
-alignment 1) for a type outside the slice. The elements may be
-structures or unions of the unit's table `cs`, or arrays themselves (a
-row `a[i]` of `int a[2][3]` asks the three `int`s of the row, `objSize`). -/
-def arrayExtent (T : Target) (cs : Array Composite) : CType → Nat × Nat
-  | .array (.mk t _ _) (.fixed n) => (n * (objSize T cs t).getD 0, (objAlign T cs t).getD 1)
-  | .array (.mk t _ _) _ => ((objSize T cs t).getD 1, (objAlign T cs t).getD 1)
+decay (`Red.arrayDecay`), at the alignment of the innermost element
+and of the element types' kept alignments (`rowAlign`, `Quals.align`): the size of the array type when its rows have a static
+size (`rowSize`: elements, structures or unions of the unit's table
+`cs`, or arrays of fixed length of them); for an array of variable or
+unknown length, the size of one row (its length is unknown here, but an
+array object has at least one element, C11 6.2.5p20, 6.7.6.2p1: a
+designator one past the end of an object, as `*p` for `int (*p)[] = &a +
+1`, designates no array, 6.5.6p8), and at least one byte, for rows of no
+static size or of size 0 (a GNU extension). An array of fixed length whose rows have a run-time length
+(`int[2][n]`) asks one byte (none for length 0): enough that a
+designator one past the end of the object, which designates no array,
+does not decay (docs/C-SEMANTICS.md, *Variable length arrays and
+`alloca`*). Nothing is asked (size 0) for an array of fixed length of a
+type nothing sizes, and (size 0, alignment 1) for a type that is no
+array. -/
+def arrayExtent (T : Target) (P : Program) : CType → Nat × Nat
+  | .array (.mk t q _) (.fixed n) => match rowSize T P t, t with
+    | some sz, _ => (n * sz, max q.align (rowAlign T P t))
+    | none, .array .. => (min n 1, max q.align (rowAlign T P t))
+    | none, _ => (0, (objAlign T P.composites t).getD 1)
+  | .array (.mk t q _) _ => (max ((rowSize T P t).getD 1) 1, max q.align (rowAlign T P t))
   | _ => (0, 1)
 
 /-- The writes of `n` bytes of block `b` from `off`, one byte each,
@@ -587,7 +713,25 @@ an access to any of them conflicts with it (`Touch.Same` matches a byte
 with the scalar holding it: the writes are of the representation,
 `Touch.repr`). -/
 def byteWrites (b : BlockId) (off n : Nat) : Footprint :=
-  (List.range n).map fun j => ⟨true, b, off + j, 1, true, false, true⟩
+  (List.range n).map fun j => ⟨true, b, off + j, 1, true, false, true, .plain⟩
+
+/-- The size of the complex elements of `t`, a complex type or an array
+(of arrays) of one. -/
+def cplxElemSize (T : Target) : CType → Option Nat
+  | .complex k => scalarSize T (.complex k)
+  | .array (.mk t _ _) _ => cplxElemSize T t
+  | _ => none
+
+/-- The writes of a zero step (`Red.litZero`) over `n` bytes of block `b`
+from `off`, of a subobject of type `t`, settled: one write of each whole
+complex object for a complex type or an array of one, so that they are
+to the same objects as the complex objects' stores (`Touch.Same`, as
+`Red.litStore`: not to a union member of another type over the same
+bytes), and otherwise `byteWrites`. -/
+def zeroWrites (T : Target) (t : CType) (b : BlockId) (off n : Nat) : Footprint :=
+  match cplxElemSize T t with
+  | some es => (List.range (n / es)).map fun j => ⟨true, b, off + j * es, es, true, false, false, .whole⟩
+  | none => byteWrites b off n
 /-- The bit-field member `i` of the structure or union of entry `c` of
 `cs`, at the object `p` designates (C17 6.5.2.3p3, p4): its layout `bf`,
 and the block `b` and offset `o` of the whole structure or union, which
@@ -629,7 +773,7 @@ through a pointer (docs/C-SEMANTICS.md, *Bit-fields*, *Known
 imprecisions*). Each store is one read-modify-write
 step of its bits, so two of them compose in either order. -/
 def bfTouch (bf : BitFieldLayout) (write : Bool) (b : BlockId) (o : Nat) : Touch :=
-  ⟨write, b, bfTouchBase + 8 * (o + bf.unitOffset) + bf.bitPos, bf.width, false, false, false⟩
+  ⟨write, b, bfTouchBase + 8 * (o + bf.unitOffset) + bf.bitPos, bf.width, false, false, false, .plain⟩
 
 /-- The footprint of a bit-field access: its own bits (`bfTouch`). -/
 def bfFoot (bf : BitFieldLayout) (write : Bool) (b : BlockId) (o : Nat) : Footprint :=
@@ -658,7 +802,7 @@ copying a structure reads, and assigning one modifies, each of its
 members). The bytes are accessed as a representation (`Touch.repr`), so
 that each meets a wider member. -/
 def aggTouches (write : Bool) (b : BlockId) (off n : Nat) : Footprint :=
-  (List.range n).map fun i => { write, blk := b, off := off + i, size := 1, byCall := false, repr := true }
+  (List.range n).map fun i => { write, blk := b, off := off + i, size := 1, byCall := false, repr := true, kind := .plain }
 
 /-- The bits of a whole read of the `n` bytes at offset `off` of object
 `b`, numbered as bit-field accesses number them (`bfTouch`): one read per
@@ -670,14 +814,14 @@ whole write's clash check (`WriteClash`, with an unsettled bit-field
 store among its operands) takes them too. The entries are marked
 `Touch.repr`, for the one-bit clause of `Touch.Same`. -/
 def aggBits (b : BlockId) (off n : Nat) : Footprint :=
-  (List.range (8 * n)).map fun j => ⟨false, b, bfTouchBase + 8 * off + j, 1, false, false, true⟩
+  (List.range (8 * n)).map fun j => ⟨false, b, bfTouchBase + 8 * off + j, 1, false, false, true, .plain⟩
 
 /-- The bits of a whole write of the `n` bytes at offset `off` of object
 `b` (`Red.assignAgg`), as `aggBits` numbers them: one write per bit, so
 that the store conflicts with an unsequenced access to any bit-field
 member it overlaps (C17 6.5p2: `g(s = t, s.a)`). -/
 def aggBitWrites (b : BlockId) (off n : Nat) : Footprint :=
-  (List.range (8 * n)).map fun j => ⟨true, b, bfTouchBase + 8 * off + j, 1, false, false, true⟩
+  (List.range (8 * n)).map fun j => ⟨true, b, bfTouchBase + 8 * off + j, 1, false, false, true, .plain⟩
 
 /-- The object a structure or union value of `N` bytes was read from, if
 its footprint `f` ends with that read (`Red.loadAgg`, unsettled): its
@@ -726,7 +870,7 @@ inductive ArrIn (cs : Array Composite) : CType → Prop
 (`Touch.Same`), but, last in a footprint, it hides the read the value
 came from (`aggSrc`, `AggSrcOverlap`): the value is read from the
 temporary, which overlaps nothing. -/
-def tmpMark : Touch := { write := false, blk := 0, off := 0, size := 0, byCall := false, repr := false }
+def tmpMark : Touch := { write := false, blk := 0, off := 0, size := 0, byCall := false, repr := false, kind := .plain }
 
 /-- What a non-lvalue of type `t` adds to its value's footprint: the
 mark (`tmpMark`) if `t` has an array part (`ArrIn`), so the expression
@@ -734,6 +878,94 @@ refers to an object of temporary lifetime (C11 6.2.4p8: `(0, u.b)` with
 an array member in `u.b`), else nothing. -/
 def TmpFp (cs : Array Composite) (t : CType) (g : Footprint) : Prop :=
   (ArrIn cs t ∧ g = [tmpMark]) ∨ (¬ ArrIn cs t ∧ g = [])
+
+/-- The value held by the bound object `b` of a variable length array:
+its eight bytes, as `vlaBoundV` stores them, read as an unsigned integer
+without an access (the bound is a hidden object, and reading it here is
+no evaluation). -/
+def boundVal (m : Mem) (b : BlockId) : Option Nat := do
+  let blk ← m.blocks b
+  let bs ← (Mem.getBytes blk 0 8).mapM fun | .int v => some v | _ => none
+  pure (natOfBytes bs)
+
+/-- The exact size in bytes of an array type with variable lengths in
+the activation `a` of a function of the unit `P`: the product of the
+saved bounds and the constant lengths, and the size of the innermost
+element in the frontend's layout (`sizeOfTy`, which sizes every complete
+object type, `long double` included), computed in ℕ, without the wrap of
+the frontend's `size_t` size expression. -/
+def vlaExact (T : Target) (P : Program) (a : Act) (m : Mem) : CType → Option Nat
+  | .array (.mk e _ _) (.variable bnd) => do
+    let b ← a.locals bnd
+    let n ← boundVal m b
+    let s ← vlaExact T P a m e
+    pure (n * s)
+  | .array (.mk e _ _) (.fixed n) => (vlaExact T P a m e).map (n * ·)
+  | t => CFrontend.Check.sizeOfTy T P t
+  termination_by structural t => t
+
+mutual
+/-- The designator `*&e` is `e` (C17 6.5.3.2p3: `&` and `*` cancel), at
+any depth: `*(&s.data)` designates the member `s.data`, and so does
+`*((void)0, &s.data)` and `*((void)0, ((void)0, &s.data))`, the
+address as a comma expression's value, through any right-hand chain of
+commas (6.5.17p2; `addrTarget`). A conversion between them (`*(int
+(*)[])&s.data`) is kept. -/
+def derefAddr : Expr → Expr
+  | e@(.mk (.deref p _) ..) => (addrTarget p).getD e
+  | e => e
+/-- The designator whose address the pointer `p` is, `*&` cancelled in
+it (`derefAddr`): `x` for `&x`, and for a comma expression its right
+operand's. -/
+def addrTarget : Expr → Option Expr
+  | .mk (.addrOf x) .. => some (derefAddr x)
+  | .mk (.comma _ r) .. => addrTarget r
+  | _ => none
+end
+
+/-- The extent a decay of the designator `e` checks in the activation
+`a` (`Red.arrayDecay`). A member of a structure of incomplete array type,
+the flexible array member (C11 6.7.2.1p3, p18), asks no size: it
+designates the array that the object it is in has room for, possibly of
+no element, and it behaves then as if it had one, so that a pointer to
+its first element may be formed; the member's start is checked by
+`Red.member`, and an access of an element by the access. For an array
+type with a run-time length, its exact size from the saved bounds
+(`vlaExact`; C11 6.3.2.1p1: the designator must designate an object of
+that size), when known, and otherwise, for an array of incomplete or
+unknown length (`[]`, a callee's `[*]` or a bound not known here) whose
+rows have a run-time length, the exact size of one row when known (an
+array object has at least one element, 6.2.5p20, 6.7.6.2p1); in both, at least one byte,
+so that a designator one past the end of an object does not decay even
+when the size is 0 (rows of no size, a GNU extension; the block of such
+an array has a byte, `vlaBytes`). Otherwise `arrayExtent`. The
+alignment is the designator type's natural one in every case:
+`arrayExtent`'s, and at least the one the frontend keeps on the type
+(`Quals.align`, an `aligned` typedef). **Refused:** a designator that a
+packed or under-aligned member places below that alignment (GCC places
+`R a[1]` for `typedef char R[32] __attribute__((aligned(32)))` at offset
+1 after a `char` in a packed structure) is not modelled: its decay asks
+the natural alignment, so it is undefined here where GCC reads it
+(docs/C-SEMANTICS.md, *Variable length arrays and `alloca`*, packed
+members); the intake refuses packed structures and VLAs. A designator
+`*&e` is `e`'s (C17 6.5.3.2p3; `derefAddr`), so `*(&s.data)` decays as
+`s.data` does. -/
+def decayExtent (L : Linked) (a : Act) (m : Mem) (e : Expr) : Nat × Nat :=
+  let e := derefAddr e
+  let P := L.prog a.unit
+  let t := e.ty.ty
+  let al := max e.ty.quals.align (arrayExtent L.target P t).2
+  match e.node, t with
+  | .member .., .array _ .incomplete => (0, al)
+  | _, _ =>
+    if runtimeArray t then
+      match vlaExact L.target P a m t, t with
+      | some s, _ => (max s 1, al)
+      | none, .array (.mk r _ _) _ => match vlaExact L.target P a m r with
+        | some s => (max s 1, al)
+        | none => ((arrayExtent L.target P t).1, al)
+      | none, _ => ((arrayExtent L.target P t).1, al)
+    else ((arrayExtent L.target P t).1, al)
 
 /-- The footprint of the initialisation of the bit-field `bf` of a
 compound literal (`Red.litStoreBF` to `Red.litZeroBF`): a store's
@@ -780,6 +1012,73 @@ noncomputable def litHold (v : Val) (e : Ast.Expr) : List InitStep → List RExp
 
 /-! ### Redexes -/
 
+/-- The length of an array, evaluated in the activation `a`: a constant
+one, or the value its bound holds (`boundVal`); none for an incomplete
+or unspecified one, or a bound the activation does not have. -/
+def lenVal (a : Act) (m : Mem) : ArrayLen → Option Nat
+  | .fixed n => some n
+  | .variable bnd => (a.locals bnd).bind (boundVal m)
+  | _ => none
+
+/-- Two array types have the same evaluated lengths, dimension by
+dimension, where both are known here, also behind pointers, atomic types
+and function return types (`int (*[2])[n]` against `int (*[2])[3]`), but
+not in parameter types (C17 6.7.6.2p6: corresponding lengths that
+evaluate to unequal values make the types' use undefined where they must
+be compatible). -/
+def SameShape (a : Act) (m : Mem) : CType → CType → Prop
+  | .array (.mk t _ _) l, .array (.mk t' _ _) l' =>
+      (∀ x y, lenVal a m l = some x → lenVal a m l' = some y → x = y) ∧ SameShape a m t t'
+  | .pointer (.mk t _ _), .pointer (.mk t' _ _) => SameShape a m t t'
+  | .atomic t _ _, .atomic t' _ _ => SameShape a m t t'
+  | .function (.mk (.mk t _ _) _ _ _), .function (.mk (.mk t' _ _) _ _ _) => SameShape a m t t'
+  | _, _ => True
+
+/-- A variadic argument's type with the variable lengths that the caller's
+activation `a` knows (`lenVal`) replaced by their values, through
+pointers, arrays, atomic types and function return types (not parameter
+types, which `VaShape` does not compare either): the type a call records for the argument's slot
+(`CallStep.internalVa`, `Mem.vaSlots`), so that a `va_arg` in the callee
+compares its own saved lengths with the caller's evaluated ones
+(`VaShape`; C17 7.16.1.1p2, 6.7.6.2p6). -/
+def snapLens (a : Act) (m : Mem) : CType → CType
+  | .pointer (.mk t q w) => .pointer (.mk (snapLens a m t) q w)
+  | .array (.mk t q w) l =>
+      .array (.mk (snapLens a m t) q w) (match l, lenVal a m l with
+        | .variable _, some n => .fixed n
+        | l, _ => l)
+  | .atomic t sz al => .atomic (snapLens a m t) sz al
+  | .function (.mk (.mk t q w) ps v pr) => .function (.mk (.mk (snapLens a m t) q w) ps v pr)
+  | t => t
+
+/-- The type `T` of a `va_arg(ap, T)` in the activation `a` agrees, in its
+evaluated lengths, with the type `t` the caller passed, where both are
+known: a length of `T` from its saved bound in `a` (`lenVal`), against a
+constant length of `t`, dimension by dimension, also behind pointers,
+atomic types and function return types (C17 7.16.1.1p2, 6.7.6.2p6:
+`va_arg(ap, P)` for `typedef int (*P)[n]` with `n = 2` of an argument
+`&row` for `int row[3]` is undefined). The call records `t` with the
+caller's evaluated lengths (`snapLens`), so `&a` for `int a[m]` with `m
+== 3` is recorded as `int (*)[3]`. A `[*]` length, and a variable length
+whose bound the caller did not know, agree with any. -/
+def VaShape (a : Act) (m : Mem) : CType → CType → Prop
+  | .array (.mk T _ _) l, .array (.mk t _ _) l' =>
+      (∀ x y, lenVal a m l = some x → (match l' with | .fixed n => some n | _ => none) = some y → x = y) ∧
+        VaShape a m T t
+  | .pointer (.mk T _ _), .pointer (.mk t _ _) => VaShape a m T t
+  | .atomic T _ _, .atomic t _ _ => VaShape a m T t
+  | .function (.mk (.mk T _ _) _ _ _), .function (.mk (.mk t _ _) _ _ _) => VaShape a m T t
+  | _, _ => True
+
+/-- The pointee types of two pointer types have the same evaluated
+lengths, dimension by dimension (`SameShape`): the subtraction of
+pointers to `int[3]` and to `int[n]` with `n = 2`, or to `int[2][6]`
+and to `int[n][4]` with `n = 3` (of one size, 48 bytes), is undefined
+(C17 6.5.6p3 asks compatible pointee types, and 6.7.6.2p6 makes the
+evaluated lengths' mismatch undefined there). -/
+def SameVmSize (X : Ctx) (m : Mem) (ta tb : CType) : Prop :=
+  ∀ qa qb, ta = .pointer qa → tb = .pointer qb → SameShape X.act m qa.ty qb.ty
+
 /-- One step of a redex. Silent; it may change memory. -/
 inductive Red (X : Ctx) : RExpr → Mem → RExpr → Mem → Prop
   /-- A local variable designates its object in the activation. -/
@@ -814,17 +1113,17 @@ format has no rule). -/
   sequenced before it (6.5p1, 6.5.2.4p2), so `a[a[0]++]` with `a[0]` zero
   is undefined, and `a[i++]` or `a[(a[0]++, 0)]` is not. -/
   | load {e cst fe ty p fp m c al b off m' v} : e.ty.quals.volatile = false → accessOf X.L.target e.ty = some (c, al) →
-      m.Load c al p b off m' v → ¬ WriteClash fp ⟨false, b, off, c.size, false, false, lvRepr e⟩ →
-      Red X (.op (.conv .lvalue e cst fe) ty [.loc p fp]) m (.val v (fp ++ [⟨false, b, off, c.size, false, false, lvRepr e⟩])) m'
+      m.Load c al p b off m' v → ¬ WriteClash fp ⟨false, b, off, c.size, false, false, lvRepr e, touchKind c e⟩ →
+      Red X (.op (.conv .lvalue e cst fe) ty [.loc p fp]) m (.val v (fp ++ [⟨false, b, off, c.size, false, false, lvRepr e, touchKind c e⟩])) m'
   /-- Array-to-pointer decay (C11 6.3.2.1p3): a pointer to the initial
   element, which has the array's address. The array must be an object:
   the designator of an evaluated `*e` of array type (as in `*p` for
   `int (*p)[2]`) is not checked by any access, so the decay checks it
-  (`arrayExtent`, `Mem.Resolve`): a null, dangling, out-of-bounds or
+  (`decayExtent`, `arrayExtent`, `Mem.Resolve`): a null, dangling, out-of-bounds or
   misaligned designator is an invalid indirection (6.5.3.2p4, 6.5.6p8: a
   pointer one past the end is not the operand of an evaluated `*`).
   `&*e` is not a decay, and stays defined (6.5.3.2p3, `Red.addrOf`). -/
-  | arrayDecay {e cst fe ty p fp m n al b off} : arrayExtent X.L.target (X.L.comps X.act.unit) e.ty.ty = (n, al) →
+  | arrayDecay {e cst fe ty p fp m n al b off} : decayExtent X.L X.act m e = (n, al) →
       m.Resolve (m.norm p) n al b off →
       Red X (.op (.conv .arrayDecay e cst fe) ty [.loc p fp]) m (.val (.ptr p) fp) m
   /-- Function-to-pointer decay (C11 6.3.2.1p4). -/
@@ -1078,8 +1377,8 @@ format has no rule). -/
   unsequenced with a side effect of an operand on the same object. -/
   | assign {l r ty p v f₁ f₂ m c al b off m'} : l.ty.quals.volatile = false →
       accessOf X.L.target l.ty = some (c, al) → NoConflict [f₁, f₂] → m.Store c al p v b off m' →
-      ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, c.size, false, false, lvRepr l⟩ →
-      Red X (.op (.assign l r) ty [.loc p f₁, .val v f₂]) m (.val v (f₁ ++ f₂ ++ [⟨true, b, off, c.size, false, false, lvRepr l⟩])) m'
+      ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, c.size, false, false, lvRepr l, touchKind c l⟩ →
+      Red X (.op (.assign l r) ty [.loc p f₁, .val v f₂]) m (.val v (f₁ ++ f₂ ++ [⟨true, b, off, c.size, false, false, lvRepr l, touchKind c l⟩])) m'
   /-- Compound assignment `l op= r` (C11 6.5.16.2p3): `l` is read once,
   converted to the computation type, combined with `r`, converted back
   and stored. The read of `l` is a value computation of the left operand,
@@ -1092,20 +1391,20 @@ format has no rule). -/
   `a[i] += f(i++)` is not; `CompoundNoConflict`). -/
   | compound {o k l r ct tc fc fe ty p y f₁ f₂ m c al b off m₁ x m₂ a s w z m₃ m₄ z'} :
       l.ty.quals.volatile = false → accessOf X.L.target l.ty = some (c, al) →
-      CompoundNoConflict f₁ ⟨false, b, off, c.size, false, false, lvRepr l⟩ f₂ → m.Load c al p b off m₁ x → Conv X.L.target m₁ tc l.ty.ty ct.ty x m₂ (.int a) → arithIntOf k = some (s, w) →
+      CompoundNoConflict f₁ ⟨false, b, off, c.size, false, false, lvRepr l, touchKind c l⟩ f₂ → m.Load c al p b off m₁ x → Conv X.L.target m₁ tc l.ty.ty ct.ty x m₂ (.int a) → arithIntOf k = some (s, w) →
       intArith o s w a y = some z → Conv X.L.target m₂ fc ct.ty l.ty.ty (.int z) m₃ z' →
-      m₃.Store c al p z' b off m₄ → ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, c.size, false, false, lvRepr l⟩ →
+      m₃.Store c al p z' b off m₄ → ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, c.size, false, false, lvRepr l, touchKind c l⟩ →
       Red X (.op (.compoundAssign o k l r ct tc fc fe) ty [.loc p f₁, .val (.int y) f₂]) m
-        (.val z' (f₁ ++ f₂ ++ [⟨false, b, off, c.size, false, false, lvRepr l⟩, ⟨true, b, off, c.size, false, false, lvRepr l⟩])) m₄
+        (.val z' (f₁ ++ f₂ ++ [⟨false, b, off, c.size, false, false, lvRepr l, touchKind c l⟩, ⟨true, b, off, c.size, false, false, lvRepr l, touchKind c l⟩])) m₄
   /-- `l += n`, `l -= n` on a pointer (C11 6.5.16.2p3, 6.5.6p8), with the
   read of `l` in the conflict check as for `compound`. -/
   | ptrCompound {l i sz sub ty p n f₁ f₂ m al b off m₁ q q' m₂} : l.ty.quals.volatile = false →
-      accessOf X.L.target l.ty = some (.ptr, al) → CompoundNoConflict f₁ ⟨false, b, off, 8, false, false, lvRepr l⟩ f₂ →
+      accessOf X.L.target l.ty = some (.ptr, al) → CompoundNoConflict f₁ ⟨false, b, off, 8, false, false, lvRepr l, .plain⟩ f₂ →
       m.Load .ptr al p b off m₁ (.ptr q) → m₁.PtrAdd (m₁.norm q) ((if sub then -n else n) * sz) q' →
       (m₁.commitAdd q ((if sub then -n else n) * sz)).Store .ptr al p (.ptr q') b off m₂ →
-      ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, 8, false, false, lvRepr l⟩ →
+      ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, 8, false, false, lvRepr l, .plain⟩ →
       Red X (.op (.ptrCompoundAssign l i sz sub) ty [.loc p f₁, .val (.int n) f₂]) m
-        (.val (.ptr q') (f₁ ++ f₂ ++ [⟨false, b, off, 8, false, false, lvRepr l⟩, ⟨true, b, off, 8, false, false, lvRepr l⟩])) m₂
+        (.val (.ptr q') (f₁ ++ f₂ ++ [⟨false, b, off, 8, false, false, lvRepr l, .plain⟩, ⟨true, b, off, 8, false, false, lvRepr l, .plain⟩])) m₂
   /-- `++`/`--` on an integer lvalue (C11 6.5.2.4, 6.5.3.1): computed in
   `k` on the promoted value and converted back; a prefix operator's
   value is the new value, a postfix one's the old (6.5.2.4p2). The update
@@ -1114,18 +1413,77 @@ format has no rule). -/
   | incDec {pre inc l k ct fe ty p fp m c al b off m₁ x kl kc s w r m₂} : l.ty.quals.volatile = false →
       accessOf X.L.target l.ty = some (c, al) → l.ty.ty = .int kl → ct.ty = .int kc → arithIntOf k = some (s, w) →
       m.Load c al p b off m₁ (.int x) → intArith (if inc then .add else .sub) s w (convInt X.L.target kc x) 1 = some r →
-      m₁.Store c al p (.int (convInt X.L.target kl r)) b off m₂ → ¬ WriteClash fp ⟨true, b, off, c.size, false, false, lvRepr l⟩ →
+      m₁.Store c al p (.int (convInt X.L.target kl r)) b off m₂ → ¬ WriteClash fp ⟨true, b, off, c.size, false, false, lvRepr l, touchKind c l⟩ →
       Red X (.op (.incDec pre inc l k ct fe) ty [.loc p fp]) m
-        (.val (.int (if pre then convInt X.L.target kl r else x)) (fp ++ [⟨false, b, off, c.size, false, false, lvRepr l⟩, ⟨true, b, off, c.size, false, false, lvRepr l⟩])) m₂
+        (.val (.int (if pre then convInt X.L.target kl r else x)) (fp ++ [⟨false, b, off, c.size, false, false, lvRepr l, touchKind c l⟩, ⟨true, b, off, c.size, false, false, lvRepr l, touchKind c l⟩])) m₂
+  -- The complex slice (C11 6.2.5p11–p13, 6.5.5–6.5.9, Annex G;
+  -- docs/C-SEMANTICS.md, *Complex types*).
+  /-- A complex constant (`complexConst re im`, a GNU imaginary constant
+  or a folded constant): the frontend's two bit patterns, in the format
+  of the type's parts (`cplxConst`). -/
+  | complexConst {re im ty cat loc m fk f v} : ty.ty = .complex fk → cplxFmt X.L.target fk = some f →
+      cplxConst f re im = some v → Red X (.src (.mk (.complexConst re im) ty cat loc)) m (.val v []) m
+  /-- `__real__ e` and `__imag__ e` of a complex lvalue (GNU C; lean-c-frontend
+  `docs/AST.md`, *Parts*): the part's object, the real part at offset 0
+  and the imaginary part after it (C11 6.2.5p13: a complex type has the
+  representation and alignment of an array of two elements of the real
+  type). As for a member (`Red.member`), the part is found by pointer
+  arithmetic within the object, and `e` must designate a whole complex
+  object (`Mem.PtrAdd` by its size), aligned for its type in every
+  placement (C11 6.3.2.3p7, 6.5.3.2p4: a misaligned `p` designates no
+  complex object, even where no access follows, as in `&__real__ *p`):
+  undefined otherwise. A member operand, or a statement expression whose
+  value is one, or `*&` of one (`isMemberLv`), is not checked for
+  alignment, as `Red.member` checks none: a member of a GNU packed
+  structure may be placed off its type's alignment, and `&__real__ s.z`,
+  `&__real__ ({ s.z; })` and `&__real__ *&s.z` are then its address (an
+  access of the part is decided by the access, as for any packed member). That check
+  commits an ambiguous `p` (one past one object and the start of
+  another) to the object after it, for either part (`commitAdd` by the
+  size). Whether the part may be accessed is decided by the access. -/
+  | complexPartLoc {imag e ty p fp m fk f sz q p' al} : e.ty.ty = .complex fk → cplxFmt X.L.target fk = some f →
+      scalarSize X.L.target e.ty.ty = some sz → m.PtrAdd (m.norm p) sz q →
+      scalarAlign X.L.target e.ty.ty = some al → (m.Aligned (m.norm p) al ∨ isMemberLv e = true) →
+      m.PtrAdd (m.norm p) (if imag then f.bytes else 0) p' →
+      Red X (.op (.complexPart imag e) ty [.loc p fp]) m (.loc p' fp) (m.commitAdd p sz)
+  /-- `__real__ e` and `__imag__ e` of a complex rvalue: the part's value. -/
+  | complexPartVal {imag e ty v fp m r} : (if imag then cplxIm v else cplxRe v) = some r →
+      Red X (.op (.complexPart imag e) ty [.val v fp]) m (.val r fp) m
+  /-- `__builtin_complex(re, im)` (GCC's manual, *Other Builtins*): the
+  complex value with these parts, without any arithmetic. The operands
+  are unsequenced, as a call's arguments are, so a conflict between them
+  is undefined (C11 6.5p2), and, as for the other builtins (sequenced as
+  calls, `RExpr.isBuiltin`), they are settled when the builtin returns
+  (`Footprint.settleCall`, as `Red.memcpy`): `x += __real__
+  __builtin_complex(x = 3.0, 0.0)` reads `x` after its write. -/
+  | builtinComplex {args nm fe ty x y f₁ f₂ m r} : NoConflict [f₁, f₂] → cplxOfParts x y = some r →
+      Red X (.op (.builtin .complex args nm fe) ty [.val x f₁, .val y f₂]) m (.val r (f₁ ++ f₂).settleCall) m
+  /-- Complex arithmetic (C11 6.5.5, 6.5.6, G.5.1, G.5.2, `CplxArith`): the
+  result is chosen among those the C view permits for GCC's computation,
+  and is then an ordinary value (PLAN.md, *Nondeterminism*). Never
+  undefined, except on an indeterminate operand. Not a `double _Complex`
+  quotient by a complex value off x86-64 (`CplxOpOk`). -/
+  | carith {o k a b fe ty x y f₁ f₂ m f r} : cplxArithOf X.L.target k = some f → NoConflict [f₁, f₂] →
+      CplxOpOk X.L.target o k b.ty.ty → CplxArith f o x y r →
+      Red X (.op (.arith o k a b fe) ty [.val x f₁, .val y f₂]) m (.val r (f₁ ++ f₂)) m
+  /-- `-z` (C11 6.5.3.3p3, `cplxNeg`): both parts negated. -/
+  | cneg {k e ty v fp m f r} : cplxArithOf X.L.target k = some f → f.partsOf v ≠ none → cplxNeg v = some r →
+      Red X (.op (.unary .neg k e) ty [.val v fp]) m (.val r fp) m
+  /-- `z == w` and `z != w` (C11 6.5.9p4, `cplxEq`): equal when both
+  parts are. -/
+  | cmpCplx {o k a b fe ty x y f₁ f₂ m f t} : (o = .eq ∨ o = .ne) → cmpCplxOf X.L.target k = some f →
+      NoConflict [f₁, f₂] → cplxEq f x y = some t →
+      Red X (.op (.cmp o k a b fe) ty [.val x f₁, .val y f₂]) m
+        (.val (.int (if t = (o == .eq) then 1 else 0)) (f₁ ++ f₂)) m
   /-- `++`/`--` on a pointer lvalue (C11 6.5.2.4, 6.5.6p8), with the
   same check of the operand's side effects. -/
   | ptrIncDec {pre inc l sz ty p fp m al b off m₁ q q' m₂} : l.ty.quals.volatile = false →
       accessOf X.L.target l.ty = some (.ptr, al) →
       m.Load .ptr al p b off m₁ (.ptr q) → m₁.PtrAdd (m₁.norm q) ((if inc then 1 else -1) * sz) q' →
       (m₁.commitAdd q ((if inc then 1 else -1) * sz)).Store .ptr al p (.ptr q') b off m₂ →
-      ¬ WriteClash fp ⟨true, b, off, 8, false, false, lvRepr l⟩ →
+      ¬ WriteClash fp ⟨true, b, off, 8, false, false, lvRepr l, .plain⟩ →
       Red X (.op (.ptrIncDec pre inc l sz) ty [.loc p fp]) m
-        (.val (.ptr (if pre then q' else q)) (fp ++ [⟨false, b, off, 8, false, false, lvRepr l⟩, ⟨true, b, off, 8, false, false, lvRepr l⟩])) m₂
+        (.val (.ptr (if pre then q' else q)) (fp ++ [⟨false, b, off, 8, false, false, lvRepr l, .plain⟩, ⟨true, b, off, 8, false, false, lvRepr l, .plain⟩])) m₂
   /- Compound literals (C17 6.5.2.5; docs/C-SEMANTICS.md, *Compound literals*)
 
   A block-scope compound literal is the automatic object `x` that the
@@ -1247,7 +1605,8 @@ format has no rule). -/
   subobject (6.7.9p11, p17, in list order, p19), as an initialisation
   (`Mem.Initialise`: also into a `const` literal, whose block is
   read-only, 6.7.3p6 forbidding only its modification), with the write in
-  the footprint. A value that cannot be stored is undefined
+  the footprint (of a whole complex object for a complex subobject,
+  `TouchKind.whole`). A value that cannot be stored is undefined
   (`RedUB.litStoreUB`), as `Step.initUB`. -/
   | litStore {x steps rest ty fp v hfp hs m b lv path e off sty c al m'} : X.act.locals x = some b →
       X.act.localVar x = some lv → steps.toList = .store path e :: rest →
@@ -1256,12 +1615,13 @@ format has no rule). -/
       m.Initialise c al (.blk b off) v b off m' →
       LitSlots x ty hs →
       Red X (.op (.compoundLit x steps) ty (.val .void fp :: .val v hfp :: hs)) m
-        (.op (.compoundLit x ⟨rest⟩) ty (.val .void (fp ++ [⟨true, b, off, c.size, true, false, false⟩]) :: hs)) m'
+        (.op (.compoundLit x ⟨rest⟩) ty (.val .void (fp ++ [⟨true, b, off, c.size, true, false, false, if c.isCplx then .whole else .plain⟩]) :: hs)) m'
   /-- Zero the subobject of the first pending step, a zero step (6.7.9p10,
   p21: every byte zero, which is arithmetic zero and the null pointer),
   of a scalar or an array of them, with the writes in the footprint,
   byte by byte (`byteWrites`), so that they meet an access to any scalar
-  they cover. The subobject is aligned for its type (not a member of a
+  they cover, or for a complex type or an array of one, one write of each
+  whole complex object (`zeroWrites`). The subobject is aligned for its type (not a member of a
   packed structure placed off its alignment, which `Red.litPick` refuses
   for a store: so a zero step, as for `y` in `(struct P){.x = 1}` with
   `P` packed, is refused too, and leaving the member out of the list
@@ -1274,7 +1634,7 @@ format has no rule). -/
       (∃ al, objAlign X.L.target (X.L.comps X.act.unit) sty.ty = some al ∧ m.Aligned (.blk b off) al) →
       LitSlots x ty hs →
       Red X (.op (.compoundLit x steps) ty (.val .void fp :: h :: hs)) m
-        (.op (.compoundLit x ⟨rest⟩) ty (.val .void (fp ++ byteWrites b off n) :: hs))
+        (.op (.compoundLit x ⟨rest⟩) ty (.val .void (fp ++ zeroWrites X.L.target sty.ty b off n) :: hs))
         (m.update b (Mem.setBytes blk off (List.replicate n (.int 0))))
   /-- A zero step over a subobject that holds a structure or union
   (6.7.9p10, p21: its members zero, recursively, a union's first named
@@ -1395,12 +1755,12 @@ format has no rule). -/
   check, as for `compound`. -/
   | fcompound {o k l r ct tc fc fe ty p y f₁ f₂ m c al b off m₁ x m₂ a f z m₃ z' m₄} :
       l.ty.quals.volatile = false → accessOf X.L.target l.ty = some (c, al) →
-      CompoundNoConflict f₁ ⟨false, b, off, c.size, false, false, lvRepr l⟩ f₂ → m.Load c al p b off m₁ x →
+      CompoundNoConflict f₁ ⟨false, b, off, c.size, false, false, lvRepr l, touchKind c l⟩ f₂ → m.Load c al p b off m₁ x →
       Conv X.L.target m₁ tc l.ty.ty ct.ty x m₂ a → arithFltOf X.L.target k = some f → FltArith f o a y z →
       Conv X.L.target m₂ (fltBack fc l.ty.ty) ct.ty l.ty.ty z m₃ z' → m₃.Store c al p z' b off m₄ →
-      ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, c.size, false, false, lvRepr l⟩ →
+      ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, c.size, false, false, lvRepr l, touchKind c l⟩ →
       Red X (.op (.compoundAssign o k l r ct tc fc fe) ty [.loc p f₁, .val y f₂]) m
-        (.val z' (f₁ ++ f₂ ++ [⟨false, b, off, c.size, false, false, lvRepr l⟩, ⟨true, b, off, c.size, false, false, lvRepr l⟩])) m₄
+        (.val z' (f₁ ++ f₂ ++ [⟨false, b, off, c.size, false, false, lvRepr l, touchKind c l⟩, ⟨true, b, off, c.size, false, false, lvRepr l, touchKind c l⟩])) m₄
   /-- `++`/`--` on a floating lvalue (C11 6.5.2.4, 6.5.3.1): `l op= 1`
   (6.5.3.1p2, 6.5.2.4p2), computed in `l`'s own type, so in its format:
   the value plus or minus `1.0` (`fltOne`), by `FltArith`, and stored. A
@@ -1416,9 +1776,9 @@ format has no rule). -/
   | fincDec {pre inc l k ct fe ty p fp m c al b off m₁ x f r m₂} : l.ty.quals.volatile = false →
       accessOf X.L.target l.ty = some (c, al) → arithFltOf X.L.target k = some f →
       m.Load c al p b off m₁ x → FltArith f (if inc then .add else .sub) x (fltOne f) r →
-      m₁.Store c al p r b off m₂ → ¬ WriteClash fp ⟨true, b, off, c.size, false, false, lvRepr l⟩ →
+      m₁.Store c al p r b off m₂ → ¬ WriteClash fp ⟨true, b, off, c.size, false, false, lvRepr l, touchKind c l⟩ →
       Red X (.op (.incDec pre inc l k ct fe) ty [.loc p fp]) m
-        (.val (if pre then r else x) (fp ++ [⟨false, b, off, c.size, false, false, lvRepr l⟩, ⟨true, b, off, c.size, false, false, lvRepr l⟩])) m₂
+        (.val (if pre then r else x) (fp ++ [⟨false, b, off, c.size, false, false, lvRepr l, touchKind c l⟩, ⟨true, b, off, c.size, false, false, lvRepr l, touchKind c l⟩])) m₂
   -- String literals (the strings slice).
   /-- A string literal designates its array object (C11 6.4.5p6: an
   array of static storage duration, in the startup memory,
@@ -1447,13 +1807,13 @@ format has no rule). -/
   for `compound` (`CompoundNoConflict`: a write in `p` that a call
   settled comes before the read, `i += g(i = 1)`). -/
   | intPtrAdd {l r sz fc ty p q f₁ f₂ m c al b off m₁ x q' m₂ z m₃} : l.ty.quals.volatile = false →
-      accessOf X.L.target l.ty = some (c, al) → CompoundNoConflict f₁ ⟨false, b, off, c.size, false, false, lvRepr l⟩ f₂ →
+      accessOf X.L.target l.ty = some (c, al) → CompoundNoConflict f₁ ⟨false, b, off, c.size, false, false, lvRepr l, .plain⟩ f₂ →
       m.Load c al p b off m₁ (.int x) → m₁.PtrAdd (m₁.norm q) (x * sz) q' →
       Conv X.L.target (m₁.commitAdd q (x * sz)) fc r.ty.ty l.ty.ty (.ptr q') m₂ z →
-      m₂.Store c al p z b off m₃ → ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, c.size, false, false, lvRepr l⟩ →
+      m₂.Store c al p z b off m₃ → ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, c.size, false, false, lvRepr l, .plain⟩ →
       (∀ q₀ f, r.ty.ty = .pointer q₀ → q₀.ty ≠ .function f) →
       Red X (.op (.intPtrAddAssign l r sz fc) ty [.loc p f₁, .val (.ptr q) f₂]) m
-        (.val z (f₁ ++ f₂ ++ [⟨false, b, off, c.size, false, false, lvRepr l⟩, ⟨true, b, off, c.size, false, false, lvRepr l⟩])) m₃
+        (.val z (f₁ ++ f₂ ++ [⟨false, b, off, c.size, false, false, lvRepr l, .plain⟩, ⟨true, b, off, c.size, false, false, lvRepr l, .plain⟩])) m₃
   /-- The lvalue conversion of a non-volatile `nullptr_t` object (C23
   6.3.2.1p2): its value is `nullptr`, the type's only value (C23 6.2.5p23;
   `.int 0`, as the constant has it, `NullVal`). The object is read as an
@@ -1470,9 +1830,9 @@ format has no rule). -/
   as for `Red.load` (`WriteClash`, C17 6.5p2). -/
   | loadNullptr {e cst fe ty p fp m b off m'} : e.ty.quals.volatile = false → e.ty.ty = .nullptr →
       m.Load (.int X.L.target.pointer.size false) X.L.target.pointer.align p b off m' (.int 0) →
-      ¬ WriteClash fp ⟨false, b, off, X.L.target.pointer.size, false, false, lvRepr e⟩ →
+      ¬ WriteClash fp ⟨false, b, off, X.L.target.pointer.size, false, false, lvRepr e, .plain⟩ →
       Red X (.op (.conv .lvalue e cst fe) ty [.loc p fp]) m
-        (.val (.int 0) (fp ++ [⟨false, b, off, X.L.target.pointer.size, false, false, lvRepr e⟩])) m'
+        (.val (.int 0) (fp ++ [⟨false, b, off, X.L.target.pointer.size, false, false, lvRepr e, .plain⟩])) m'
   /-- Simple assignment to a non-volatile `nullptr_t` object (C23
   6.5.16.1p2): the stored representation is that of a null pointer (C23
   7.21.2), stored as `Red.assign` stores a pointer (`Mem.Store`: dead, out
@@ -1481,9 +1841,9 @@ format has no rule). -/
   `nullptr`. -/
   | assignNullptr {l r ty p v f₁ f₂ m b off m'} : l.ty.quals.volatile = false → l.ty.ty = .nullptr →
       NullVal v → NoConflict [f₁, f₂] → m.Store .ptr X.L.target.pointer.align p (.ptr (.addr 0)) b off m' →
-      ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, Chunk.ptr.size, false, false, lvRepr l⟩ →
+      ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, Chunk.ptr.size, false, false, lvRepr l, .plain⟩ →
       Red X (.op (.assign l r) ty [.loc p f₁, .val v f₂]) m
-        (.val (.int 0) (f₁ ++ f₂ ++ [⟨true, b, off, Chunk.ptr.size, false, false, lvRepr l⟩])) m'
+        (.val (.int 0) (f₁ ++ f₂ ++ [⟨true, b, off, Chunk.ptr.size, false, false, lvRepr l, .plain⟩])) m'
   /-- `==` and `!=` of two `nullptr_t` operands (C23 6.5.9p2, p7): both are
   `nullptr`, so `==` is 1 and `!=` is 0. (A `nullptr_t` operand compared
   with a pointer is converted to the pointer's type, `nullToPointer`, and
@@ -1683,7 +2043,9 @@ format has no rule). -/
   record's check; a list whose arguments are all in registers may hold
   any address there, or none, `VaPtrField`), though `VaListGet` decodes
   it, as any read of the structure does. Its type must
-  agree with `T` (`VaArgOK`, 7.16.1.1p2); otherwise undefined. The
+  agree with `T` (`VaArgOK`, 7.16.1.1p2), and so must the lengths of
+  `T` known from its saved bounds with the constant lengths of the
+  recorded type (`VaShape`); otherwise undefined. The
   structure must hold a `va_list` (`VaListGet`): one never set by
   `va_start` or `va_copy`, or ended by `va_end`, is indeterminate, and
   `va_arg` on it is undefined (7.16.1.1p2: `ap` initialised by
@@ -1698,6 +2060,8 @@ format has no rule). -/
       ((VaCursor m₁ ovf bo oo ∧ m₂.vaSlots bq oq = some (u, t, gp, bo, oo) ∧ VaArgOK X.L u t X.act.unit ty.ty v) ∨
         VaEnvArea m₁ bq) →
       m₂.blocks b = some blk → blk.isWritable → X.L.target.vaList = .sysvX86_64 →
+      (∀ u' t' gp' bo' oo', m₂.vaSlots bq oq = some (u', t', gp', bo', oo') →
+        VaShape X.act m ty.ty t') →
       Red X (.op (.vaArg ap) ty [.val (.ptr p) fp]) m (.val v fp)
         (m₂.setAt b off ((bytesOfInt 4 (gp + 8 * w)).map .int))
   /-- `va_arg(ap, T)` from the overflow area, once the registers are used
@@ -1720,6 +2084,8 @@ format has no rule). -/
       (m₁.commit ovf true).Load c 8 (.blk bo o') bq oq m₂ v →
       ((m₂.vaSlots bq oq = some (u, t, gp, bo, oo) ∧ VaArgOK X.L u t X.act.unit ty.ty v) ∨ VaEnvArea m₁ bq) →
       m₂.blocks b = some blk → blk.isWritable → X.L.target.vaList = .sysvX86_64 →
+      (∀ u' t' gp' bo' oo', m₂.vaSlots bq oq = some (u', t', gp', bo', oo') →
+        VaShape X.act m ty.ty t') →
       Red X (.op (.vaArg ap) ty [.val (.ptr p) fp]) m (.val v fp)
         (m₂.setAt b (off + 8) (ptrFrags (.blk bo (o' + 8 * w))))
 
@@ -1896,6 +2262,59 @@ has a volatile member. -/
       enumFltConvTys (X.L.enums X.act.unit) e.ty.ty ty.ty = some (s, d) → Conv X.L.target m k s d v m' v' →
       Red X (.op (.conv k e cst fe) ty [.val v fp]) m (.val v' fp) m'
 
+  -- Variable length arrays and `alloca` (docs/C-SEMANTICS.md, *Variable
+  -- length arrays and `alloca`*).
+  /-- Start evaluating a node of a variable length array (`vmKids`): its
+  operands, all evaluated before it, become runtime expressions. -/
+  | vmUnfold {n ty cat loc es m} : vmKids n = some es →
+      Red X (.src (.mk n ty cat loc)) m (.op n ty (es.map .src)) m
+  /-- The element size of pointer arithmetic on a pointer to a variable
+  length array (`vmStride`), evaluated after both operands, which may
+  save the bounds it reads. -/
+  | vmStride {n ty sz v₁ f₁ v₂ f₂ m} : vmStride n = some sz →
+      Red X (.op n ty [.val v₁ f₁, .val v₂ f₂]) m (.op n ty [.val v₁ f₁, .val v₂ f₂, .src sz]) m
+  /-- Start evaluating a call of `__builtin_alloca` in a unit elaborated
+  with its declaration (`IsAlloca`): its argument, the size, is
+  evaluated; the allocation is `Step.alloca`. -/
+  | allocaUnfold {args nm fe ty cat loc m P} : X.L.units[X.act.unit]? = some P → IsAlloca P nm →
+      Red X (.src (.mk (.builtin .embedder args nm fe) ty cat loc)) m
+        (.op (.builtin .embedder args nm fe) ty (args.toList.map .src)) m
+  /-- `sizeof` of a variable length array type (C11 6.5.3.4p2: the operand
+  is evaluated and the result is not an integer constant): the value of
+  the frontend's canonical size expression, which reads the saved bounds
+  (lean-c-frontend `docs/AST.md`, *Variably modified types*), computed in
+  `size_t`. An operand expression that is evaluated is a comma before the
+  node. -/
+  | vlaSizeof {t e ty v fp m} : Red X (.op (.vlaSizeof t e) ty [.val v fp]) m (.val v fp) m
+  /-- Pointer plus or minus an integer, on a pointer to a variable length
+  array (C11 6.5.6p8), scaled by the element size computed at run time
+  (the third operand, from the saved bounds): as `ptrAdd`, defined in the
+  object and one past its end, undefined beyond. A pointer one past the
+  end of the whole block is not dereferenced or decayed (`Mem.Resolve`,
+  `arrayExtent`); one past the end of an inner array that the block
+  extends beyond (`a[0] + 2` in `int a[2][2][n]`) may decay, as the
+  bounds are the whole object's (docs/C-SEMANTICS.md, *Known
+  imprecisions*). The stride is the computed `size_t` value, wrapped or
+  not (a model choice, docs/C-SEMANTICS.md, *Variable length arrays and
+  `alloca`*). The two operands are unsequenced; the stride is evaluated
+  after them (`Red.vmStride`), so its reads of the bounds do not
+  conflict with their accesses. -/
+  | vmPtrAdd {a i e sub ty p n sz f₁ f₂ f₃ m p'} : NoConflict [f₁, f₂] →
+      m.PtrAdd (m.norm p) ((if sub then -n else n) * sz) p' →
+      Red X (.op (.vmPtrAdd a i e sub) ty [.val (.ptr p) f₁, .val (.int n) f₂, .val (.int sz) f₃]) m
+        (.val (.ptr p') (f₁ ++ f₂ ++ f₃)) (m.commitAdd p ((if sub then -n else n) * sz))
+  /-- Pointer difference of pointers to a variable length array (C11
+  6.5.6p9), with the element size computed at run time: as `ptrDiff`;
+  and undefined when the two pointee types' evaluated lengths differ in
+  some dimension (`SameVmSize`, 6.5.6p3, 6.7.6.2p6). The stride is
+  evaluated after the operands (`Red.vmStride`). -/
+  | vmPtrDiff {a b e ty p q f₁ f₂ f₃ m m' bk k sz} {o₁ o₂ : Nat} : NoConflict [f₁, f₂] →
+      m.SameObj (m.norm p) (m.norm q) m' bk o₁ o₂ → 0 < sz → ((o₁ : Int) - o₂) % sz = 0 →
+      ty.ty = .int k → InRange X.L.target k (((o₁ : Int) - o₂) / sz) →
+      SameVmSize X m a.ty.ty b.ty.ty →
+      Red X (.op (.vmPtrDiff a b e) ty [.val (.ptr p) f₁, .val (.ptr q) f₂, .val (.int sz) f₃]) m
+        (.val (.int (((o₁ : Int) - o₂) / sz)) (f₁ ++ f₂ ++ f₃)) m'
+
 /-- A bit-field access with its operands evaluated, of a non-volatile
 bit-field of an integer type (`Red.bfLoad`, `bfAssign`, `bfCompound`,
 `bfIncDec`, `bfFCompound`, with the types `NodeInSlice` asks of their
@@ -1915,15 +2334,22 @@ inductive BFRedex (T : Target) : RExpr → Prop
   | fcompound {op k l r ct tc fc fe ty x c i bty p f₁ v f₂ kb} : bty.quals.volatile = false → bty.ty = .int kb →
       FltCompoundInSlice T op k l.ty.ty ct.ty tc fc →
       BFRedex T (.op (.compoundAssign op k l r ct tc fc fe) ty [.op (.bitField x c i) bty [.loc p f₁], .val v f₂])
-
 /-- The nodes of the slice, with the types the slice covers. -/
 def NodeInSlice (T : Target) : ExprNode → QualType → Prop
   | .conv .lvalue e _ _, _ => e.ty.quals.volatile = false ∧ (accessOf T e.ty).isSome
   | .conv .functionDecay .., _ | .conv .arrayDecay .., _ => True
   | .conv k e _ _, ty => ConvInSlice T k e.ty.ty ty.ty
-  | .unary o k _, _ => (arithIntOf k).isSome ∨ (o = .neg ∧ (arithFltOf T k).isSome)
-  | .arith o k _ _ _, _ => (arithIntOf k).isSome ∨ ((fltBinOp o).isSome ∧ (arithFltOf T k).isSome)
-  | .cmp _ k _ _ _, _ => cmpIsInt k ∨ k = .pointer ∨ (cmpFltOf T k).isSome
+  | .unary o k _, _ => (arithIntOf k).isSome ∨ (o = .neg ∧ (arithFltOf T k).isSome) ∨
+      (o = .neg ∧ (cplxArithOf T k).isSome)
+  | .arith o k _ b _, _ => (arithIntOf k).isSome ∨ ((fltBinOp o).isSome ∧ (arithFltOf T k).isSome) ∨
+      ((fltBinOp o).isSome ∧ (cplxArithOf T k).isSome ∧ CplxOpOk T o k b.ty.ty)
+  | .cmp o k _ _ _, _ => cmpIsInt k ∨ k = .pointer ∨ (cmpFltOf T k).isSome ∨
+      ((o = .eq ∨ o = .ne) ∧ (cmpCplxOf T k).isSome)
+  -- The complex slice: the parts of a complex operand, and
+  -- `__builtin_complex` (`Red.complexPartLoc`, `complexPartVal`,
+  -- `builtinComplex`).
+  | .complexPart _ e, _ => IsCplx T e.ty.ty
+  | .builtin .complex .., _ => True
   | .logNot _, _ | .ptrAdd .., _ | .ptrDiff .., _ | .logAnd .., _ | .logOr .., _ | .cond .., _
   | .comma .., _ | .deref .., _ | .addrOf _, _ => True
   -- The byte swap and bit counts at this slice's widths (`Red.builtin`,
@@ -1964,6 +2390,9 @@ def NodeInSlice (T : Target) : ExprNode → QualType → Prop
   | .intPtrAddAssign l r _ fc, _ =>
       l.ty.quals.volatile = false ∧ (accessOf T l.ty).isSome ∧ (∃ kl, l.ty.ty = .int kl) ∧
         (fc = .pointerToInt ∨ fc = .toBool) ∧ ∃ q, r.ty.ty = .pointer q ∧ ∀ f, q.ty ≠ .function f
+  -- Variable length arrays (`Red.vlaSizeof`, `Red.vmPtrAdd`,
+  -- `Red.vmPtrDiff`; with no step they are undefined).
+  | .vlaSizeof .., _ | .vmPtrAdd .., _ | .vmPtrDiff .., _ => True
   | _, _ => False
 
 /-- A redex of the slice with every operand evaluated. If it has no `Red`
@@ -2013,6 +2442,29 @@ inductive RedUB (X : Ctx) : RExpr → Mem → Prop
   (`ptrToIntRange` is the instance for a pointer-to-integer conversion). -/
   | placed {r m m₁} : Mem.RevealMore m m₁ → RedInSlice X.L.target r → (¬ ∃ r' m', Red X r m₁ r' m') →
       RedUB X r m
+  -- The complex slice (docs/C-SEMANTICS.md, *Complex types*).
+  /-- A volatile access of a complex object has no event yet, so it is
+  outside the domain (`VolRedex`), except where the access itself is
+  undefined: a read that no load can make (a null, dangling, misaligned
+  or out-of-bounds designator, C11 6.5.3.2p4, 6.5.6p8), for some
+  placement (as `placed`), or that reads an indeterminate value
+  (6.3.2.1p2; as a volatile scalar's, docs/C-SEMANTICS.md, *Volatile
+  accesses*: such a value has no ABI value, explicit restriction 2), or
+  that clashes with an unsettled side effect on the object in its
+  designator's evaluation (C17 6.5p2, as `Red.load`, `WriteClash`). -/
+  | volCplxLoad {e cst fe ty p fp m m₁ c al} : e.ty.quals.volatile = true → IsCplx X.L.target e.ty.ty →
+      accessOf X.L.target e.ty = some (c, al) → Mem.RevealMore m m₁ →
+      (¬ ∃ b off m' v, m₁.Load c al p b off m' v ∧ ¬ v.Indet ∧
+        ¬ WriteClash fp ⟨false, b, off, c.size, false, false, lvRepr e, touchKind c e⟩) →
+      RedUB X (.op (.conv .lvalue e cst fe) ty [.loc p fp]) m
+  /-- ... and a store that no store can make (also to a read-only
+  object, 6.7.3p6), or whose operands conflict (6.5p2), as for
+  `Red.assign`, or of an indeterminate value (as a volatile scalar's). -/
+  | volCplxStore {l r ty p v f₁ f₂ m m₁ c al} : l.ty.quals.volatile = true → IsCplx X.L.target l.ty.ty →
+      accessOf X.L.target l.ty = some (c, al) → Mem.RevealMore m m₁ →
+      (¬ ∃ b off m', ¬ v.Indet ∧ NoConflict [f₁, f₂] ∧ m₁.Store c al p v b off m' ∧
+        ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, c.size, false, false, lvRepr l, touchKind c l⟩) →
+      RedUB X (.op (.assign l r) ty [.loc p f₁, .val v f₂]) m
   -- Floating compound assignment (docs/C-SEMANTICS.md, *Floating compound
   -- assignment and `++`/`--`*).
   /-- A floating compound assignment some permitted result of whose

@@ -88,6 +88,7 @@ theorem conv_toInt_ub (m m' : Mem) (v : Val) :
     rw [e] at hf; cases hf
     have e' : fltToInt T .int .f64 (.f64 two31) = none := by decide +kernel
     rw [e'] at hr; cases hr
+  | _ => first | contradiction | simp_all [cplxArithOf, cmpCplxOf, fltFmt]
 
 /-- The binary32 branch: `(int)-2.5f` is `-2` (toward zero), `(int)2^31f`
 has no value (out of range) and `(unsigned)2^31f` is `2147483648`. -/
@@ -111,6 +112,7 @@ theorem conv_float_toInt (m m' : Mem) (v : Val) :
     rw [e] at hf; cases hf
     have e' : fltToInt T .int .f32 (.f32 two31f) = none := by decide +kernel
     rw [e'] at hr; cases hr
+  | _ => first | contradiction | simp_all [cplxArithOf, cmpCplxOf, fltFmt]
 
 /-- `(unsigned)-0.9` converts, to `0`. -/
 theorem conv_toUnsigned_defined (m : Mem) :
@@ -126,6 +128,7 @@ theorem conv_toBool_not_trunc (m m' : Mem) :
   | fltToInt _ _ _ hd hb _ => cases hd; exact hb rfl
   | fltToFlt _ _ _ hd => cases hd
   | fltToWide _ _ _ hd hw => cases hd; exact absurd hw (by decide)
+  | _ => first | contradiction | simp_all [cplxArithOf, cmpCplxOf, fltFmt]
 
 /-- The `.toBool` conversion (the frontend's for `(_Bool)x`,
 `SemTestsFloatFrontend.frontend_toBool`) compares with zero (6.3.1.2):
@@ -147,11 +150,12 @@ theorem usualArith_not_toInt (m m' : Mem) (v : Val) :
   | fltToInt hk => rcases hk with h | h <;> cases h
   | fltToFlt _ _ _ hd => cases hd
   | fltToWide hk => rcases hk with h | h <;> cases h
+  | _ => first | contradiction | simp_all [cplxArithOf, cmpCplxOf, fltFmt]
 
 /-- A conversion of a floating value to `_Bool` is not in the slice as a
 truncating conversion (`toBool` is). -/
 theorem slice_toBool_not_trunc : ¬ ConvInSlice T .cast (.float .double) (.int .bool) := by
-  simp [ConvInSlice, IsFlt, IsInt64, IsWideInt, CastSame, fltFmt]
+  simp [ConvInSlice, CplxConvInSlice, IsCplx, cplxFmt, IsFlt, IsInt64, IsWideInt, CastSame, fltFmt]
   decide
 
 /-! ### Conversions from integers (6.3.1.4p2) -/
@@ -176,6 +180,7 @@ theorem int128_toFlt_not_low64 (m m' : Mem) :
     cases hs; cases hd; cases hf
     exact absurd hr (by decide +kernel)
   | fltToFlt _ hs => cases hs
+  | _ => first | contradiction | simp_all [cplxArithOf, cmpCplxOf, fltFmt]
 
 /-! ### Comparisons and truth values (6.5.8, 6.5.9, 6.3.1.2) -/
 
@@ -201,7 +206,7 @@ theorem truth_float (m : Mem) :
 /-- `%` has no floating form (a constraint, 6.5.5p2): a floating `%` is
 not a node of the slice. -/
 theorem slice_no_fmod (a b : Ast.Expr) (ty : QualType) : ¬ NodeInSlice T (.arith .rem .double a b false) ty := by
-  simp [NodeInSlice, arithIntOf, fltBinOp]
+  simp [NodeInSlice, arithIntOf, fltBinOp, cplxArithOf]
 
 /-- Where no operand is a signalling NaN, no `fmin`/`fmax` tie arises and
 the reference result is not a NaN, the C view permits exactly the
@@ -273,6 +278,7 @@ theorem fneg_zero (X : Ctx) (hX : X.L.target = T) (e : Ast.Expr) (m m' : Mem) (r
     rw [e₂] at hk; cases hk
     have : fltNeg .f64 (.f64 zero64) = some (.f64 negZero64) := by decide +kernel
     rw [this] at hn; cases hn; rfl
+  | _ => first | contradiction | simp_all [cplxArithOf, cmpCplxOf, fltFmt]
 
 /-- A `float` unary minus has no step on a binary64 operand: the format
 is the node's kind (`arithFltOf`), not the operand's. -/
@@ -285,6 +291,7 @@ theorem fneg_mismatch (X : Ctx) (hX : X.L.target = T) (e : Ast.Expr) (m m' : Mem
   | fneg hk hn =>
     rw [e₁] at hk; cases hk
     simp [fltNeg] at hn
+  | _ => first | contradiction | simp_all [cplxArithOf, cmpCplxOf, fltFmt]
 
 /-- A signalling-NaN operand permits any result (F.2.1, the C view's
 reading): `sNaN + 1.0` may be `0.0` or `1.0`, so both outcomes of
@@ -329,22 +336,26 @@ theorem floatConst_double (X : Ctx) (hX : X.L.target = T) (n : BitVec 64) (b : B
       cases hty
       rw [hX, e] at hf; cases hf; cases hv; rfl
     | unfold hk => simp [kidsOf] at hk
+    | vmUnfold hk => cases hk
   · cases h with
     | floatConst hty hf hv =>
       cases hty
       rw [hX, e] at hf; cases hf; cases hv
     | unfold hk => simp [kidsOf] at hk
+    | vmUnfold hk => cases hk
 
 /-- An unsequenced write and read of the same `double` object in the two
 operands of `+` are undefined (6.5p2), as for integers. -/
 theorem farith_conflict_ub (X : Ctx) (a b : Ast.Expr) (m : Mem) :
     ¬ ∃ r' m', Red X (.op (.arith .add .double a b false) dblTy
-      [.val (.f64 one64) [⟨true, 0, 0, 8, false, false, false⟩], .val (.f64 one64) [⟨false, 0, 0, 8, false, false, false⟩]]) m r' m' := by
+      [.val (.f64 one64) [⟨true, 0, 0, 8, false, false, false, .plain⟩], .val (.f64 one64) [⟨false, 0, 0, 8, false, false, false, .plain⟩]]) m r' m' := by
   rintro ⟨r', m', h⟩
   cases h with
+  | vmStride hk => simp [vmStride] at hk
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | farith _ hnc _ =>
     exact hnc 0 1 _ _ (by decide) rfl rfl (by unfold Conflict Touch.Same; decide)
+  | _ => first | contradiction | simp_all [cplxArithOf, cmpCplxOf, fltFmt]
 
 def fltQT : QualType := .mk (.float .float) {} none
 def one32 : BitVec 32 := 0x3F800000
@@ -358,6 +369,7 @@ theorem farith_float_rounds (X : Ctx) (hX : X.L.target = T) (a b : Ast.Expr) (m 
   have href : IEEEFloat.C.BinOp.ref .binary32 .add two24 one32 = two24 :=
     BitVec.eq_of_toNat_eq (by decide +kernel)
   cases h with
+  | vmStride hk => simp [vmStride] at hk
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | farith hk _ ha =>
     rw [hX] at hk
@@ -375,6 +387,7 @@ theorem farith_float_rounds (X : Ctx) (hX : X.L.target = T) (a b : Ast.Expr) (m 
           = false := by rw [href]; decide +kernel
       simp only [hs, hz, hx, Bool.false_eq_true, ↓reduceIte, forall_const] at hp
       rw [hp.1, href]; rfl
+  | _ => first | contradiction | simp_all [cplxArithOf, cmpCplxOf, fltFmt]
 
 /-- ... and the addition takes that step. -/
 theorem farith_float_steps (X : Ctx) (hX : X.L.target = T) (a b : Ast.Expr) (m : Mem) :
@@ -440,12 +453,14 @@ theorem cmpFlt_float_eq (X : Ctx) (hX : X.L.target = T) (a b : Ast.Expr) (m : Me
 /-- So are those in the operands of `<`. -/
 theorem cmpFlt_conflict_ub (X : Ctx) (a b : Ast.Expr) (m : Mem) :
     ¬ ∃ r' m', Red X (.op (.cmp .lt .double a b false) intQT
-      [.val (.f64 one64) [⟨true, 0, 0, 8, false, false, false⟩], .val (.f64 one64) [⟨false, 0, 0, 8, false, false, false⟩]]) m r' m' := by
+      [.val (.f64 one64) [⟨true, 0, 0, 8, false, false, false, .plain⟩], .val (.f64 one64) [⟨false, 0, 0, 8, false, false, false, .plain⟩]]) m r' m' := by
   rintro ⟨r', m', h⟩
   cases h with
+  | vmStride hk => simp [vmStride] at hk
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | cmpFlt _ hnc _ =>
     exact hnc 0 1 _ _ (by decide) rfl rfl (by unfold Conflict Touch.Same; decide)
+  | _ => first | contradiction | simp_all [cplxArithOf, cmpCplxOf, fltFmt]
 
 /-! ### The frontend's mixed expressions
 
@@ -564,7 +579,9 @@ theorem initZeroVol_double (L : Linked) (E : EnvSpec) (log : List Event) (hT : L
     (hle : off + n ≤ blk.size) (hr : (m.update b (Mem.setBytes blk off (List.replicate n (.int 0)))).Reveal b m₁ base) :
     Step L E log (.stmt .null (.initRest b ty (.zero path :: rest) k) a stk m) (some (.vol true (base + off) (.mk 64 0)))
       (.stmt .null (.initRest b ty rest k) a (recordEv stk (.vol true (base + off) (.mk 64 0))) m₁) :=
-  .initZeroVol hsub hv hn hb ha hle (by rw [hd, hT]; rfl) hr (by rw [hd]; nofun)
+  by
+    apply Step.initZeroVol hsub hv <;>
+      first | exact hn | exact hb | exact ha | exact hle | exact hr | (rw [hd, hT]; rfl) | (rw [hd]; nofun) | (rw [hd]; exact id)
 
 /-- The calls and returns outside the domain are those passing a type
 with no ABI value, `long double` (`noAbiTy`; `Step.callUB`,
@@ -580,11 +597,12 @@ theorem callUB_notFlt (L : Linked) (E : EnvSpec) (log : List Event) {e fn args f
     (hp : Plug e (.op (.call fn args fty) ty kids) r' e') (ho : ¬ FltCallOut L E log a.unit m args fty kids)
     (hv : ¬ VaCallOut L a.unit m args fty kids)
     (hl : AggsLaidOut L.target (L.comps a.unit) (args.toList.map (·.ty.ty)))
-    (hx : ¬ ExtVarAggs L E a.unit m args fty kids) (hi : ¬ IntVolAgg L m kids) (hn : ¬ IntEnumCall L a.unit m args fty kids)
+    (hx : ¬ ExtVarAggs L E a.unit m args fty kids) (hi : ¬ IntVolAgg L m kids)
+    (hac : ¬ IntAtomicCplx L m kids) (hn : ¬ IntEnumCall L a.unit m args fty kids)
     (hk : ∀ k ∈ kids, k.done.isSome) (hc : ¬ ∃ l s, CallStep L E log e c k a stk m l s)
     (hrw : e.rmwOpen = false) :
     Step L E log (.expr e c k a stk m) none .wrong :=
-  .callUB hp ho hv ⟨Or.inl ⟨hl, hx, hi⟩, hn⟩ hk hc (by simp [hrw])
+  .callUB hp ho hv ⟨Or.inl ⟨hl, hx, hi, by first | exact hac | trivial⟩, hn⟩ hk hc (by simp [hrw])
 
 /-- A call to a function of the environment with a `long double`
 argument, which the call could make but for it, is outside the domain. -/
@@ -699,11 +717,12 @@ theorem not_fltCallOut_unit (L : Linked) (E : EnvSpec) (log : List Event) (u₀ 
 
 /-- **No undefined behaviour at a call outside the domain**: an
 expression whose redexes are all calls outside the domain
-(`FltCallOut`), with no other undefined behaviour in it, no statement
-expression (whose objects might not be placed) and no node on structure
-values (`AggNodeIn`), has no step to
-`.wrong`; it is stuck. Not as an operand of an `asm` block, whose
-operands may be undefined together (`Step.asmConflictUB`, `Step.asmUB`). -/
+(`FltCallOut`), with no other undefined behaviour in it, no call of
+`__builtin_alloca` (`Step.allocaUB`), no statement expression (whose
+objects might not be placed) and no node on structure values
+(`AggNodeIn`), has no step to `.wrong`; it is stuck. Not as an operand
+of an `asm` block, whose operands may be undefined together
+(`Step.asmConflictUB`, `Step.asmUB`). -/
 theorem fltCallOut_no_ub (L : Linked) (E : EnvSpec) (log : List Event) {e c k a stk m}
     (hv : ∀ v fp, e ≠ .val v fp) (hasm : ∀ info outs ins res i, c ≠ .asmOp info outs ins res i)
     (hr : ∀ r r' e', Plug e r r' e' → ¬ RedInSlice L.target r ∧ ¬ RedUB ⟨L, a⟩ r m ∧ ¬ VolRedex L.target r)
@@ -711,6 +730,8 @@ theorem fltCallOut_no_ub (L : Linked) (E : EnvSpec) (log : List Event) {e c k a 
     (hagg : ∀ n ty kids r' e', Plug e (.op n ty kids) r' e' → ¬ AggNodeIn L.target (L.comps a.unit) n ty kids)
     (hout : ∀ fn args fty ty kids r' e', Plug e (.op (.call fn args fty) ty kids) r' e' →
       FltCallOut L E log a.unit m args fty kids)
+    (hal : ∀ args nm fe ty kids r' e', Plug e (.op (.builtin .embedder args nm fe) ty kids) r' e' →
+      ∀ P, L.units[a.unit]? = some P → ¬ IsAlloca P nm)
     (hse : ∀ xs body v ty cat loc r' e', ¬ Plug e (.src (.mk (.stmtExpr xs body v) ty cat loc)) r' e')
     (hat : ∀ r r' e', Plug e r r' e' → ¬ AtomicRedex L.target r ∧ ¬ AtomicUBSome ⟨L, a⟩ r m) :
     ¬ Step L E log (.expr e c k a stk m) none .wrong := by
@@ -720,7 +741,7 @@ theorem fltCallOut_no_ub (L : Linked) (E : EnvSpec) (log : List Event) {e c k a 
   cases h with
   | exprUB hp hin _ => cases hs; exact (hr _ _ _ hp).1 hin
   | exprUBSome hp hu => cases hs; exact (hr _ _ _ hp).2.1 hu
-  | exprConflictUB hp hk => cases hs; exact hc _ _ _ _ _ hp hk
+  | exprConflictUB hx => cases hs; obtain ⟨_, _, _, _, _, hp, hk⟩ := hx; exact hc _ _ _ _ _ hp hk.of_unseq
   | volUB hp hvr _ _ => cases hs; exact (hr _ _ _ hp).2.2 hvr
   | callUB hp ho _ _ => cases hs; exact ho (hout _ _ _ _ _ _ _ hp)
   | stmtExprUB _ hp => cases hs; exact hse _ _ _ _ _ _ _ _ hp
@@ -728,6 +749,7 @@ theorem fltCallOut_no_ub (L : Linked) (E : EnvSpec) (log : List Event) {e c k a 
   | atomicUBSome hp hu => cases hs; exact (hat _ _ _ hp).2 hu
   | call _ hcs => subst hw; cases hcs
   | asmConflictUB | asmUB => cases hs; exact absurd rfl (hasm _ _ _ _ _)
+  | allocaUB hu hi hp _ _ => cases hs; exact hal _ _ _ _ _ _ _ hp _ hu hi
   | exprAggUB hp _ hn _ _ => cases hs; exact hagg _ _ _ _ _ hp hn
   | _ => first | (cases hs; done) | (cases hw; done) | (cases hs; exact hv _ _ rfl)
 

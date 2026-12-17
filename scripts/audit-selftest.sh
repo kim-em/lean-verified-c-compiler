@@ -8,6 +8,7 @@ trap 'rm -f "$probe" "$dep"; rm -rf .lake/build/lib/lean/VerifiedCC/AuditProbe.*
 status=0
 check() { # description, lean source, expected message
   printf '%s\n' "$2" > "$probe"
+  # (Without the artifact cache: the probe is a throwaway build, whose outputs nobody reuses.)
   LAKE_ARTIFACT_CACHE=false lake build VerifiedCC.AuditProbe >/dev/null 2>&1 || { echo "selftest: probe '$1' did not build"; status=1; return; }
   if out=$(lake env lean --run scripts/Audit.lean VerifiedCC VerifiedCC.AuditProbe 2>&1); then
     echo "FAIL audit missed: $1"; status=1

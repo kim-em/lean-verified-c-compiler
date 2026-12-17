@@ -29,8 +29,8 @@ The steps of `Lc` at a call instruction, once C has its operands ready
 * `call_reach`, the `call` of `StmtFacts`: an
   internal call of `Lc` is C's, into the definition whose lowering it
   runs; the activations, the callee's body and the suspended caller match
-  (`actR_entry`, `FrameR.internal`). An external call of `Lc` is C's,
-  with the same event; the pending call is related (`FrameR.pending`,
+  (`actR_entry`, `FrameRAt.internal`). An external call of `Lc` is C's,
+  with the same event; the pending call is related (`FrameRAt.pending`,
   `retTyR_of_sig`). An undefined call of `Lc` is C's (`lc_of_c`).
 
 `stmtFacts_of` builds `StmtFacts` from its `stmt` field, with
@@ -206,7 +206,8 @@ theorem call_reach (hS : Setting ps us) {i dst f sig args K a' stk' m' e c k a s
       (Progress.not_vaCallOut fun hd => by obtain ⟨_, _, _, _, _, hok, _⟩ := def_facts hS hd; exact hok.variadic)
       ⟨Or.inl ⟨Progress.aggsLaidOut_args (Progress.argList_notComp hal),
           Progress.extVarAggs_args (Progress.argList_notComp hal),
-          Progress.intVolAgg_none (Progress.units_paramsNotComp hS.units)⟩,
+          Progress.intVolAgg_none (Progress.units_paramsNotComp hS.units),
+          Progress.intAtomicCplx_none (Progress.units_paramsNotAtomicCplx hS.units)⟩,
         Progress.intEnumCall_none (Progress.units_paramsNotEnum hS.units)⟩
       (valsOf_done_kids hvals) hC hrmw,
       by simp⟩), .inl trivial⟩

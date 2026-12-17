@@ -39,6 +39,14 @@ fail() { fails=$((fails+1)); echo "FAIL $1"; }
 has() { local r; grep -q "$@"; r=$?; cat > /dev/null; return $r; }
 skip() { skips=$((skips+1)); echo "SKIP $1"; }
 
+# With Lake's artifact cache, the .olean files can be in the cache only;
+# LAKE_RESTORE_ARTIFACTS puts them in .lake/build, where `lake env lean`
+# loads them (as tests/regalloc-corpus.sh does).
+# On failure Lake's output is the diagnostic, so it is printed.
+if ! build_log=$(cd "$root" && LAKE_RESTORE_ARTIFACTS=true lake build Driver.ToolArgs 2>&1); then
+  printf '%s\n' "$build_log" >&2
+  fail "Driver.ToolArgs does not build"; echo "---"; echo "$passes passed, $fails failed"; exit 1
+fi
 tables=$(cd "$root" && lake env lean --run tests/driver/ToolTables.lean) \
   || { fail "cannot print the tables (tests/driver/ToolTables.lean)"; echo "---"; echo "$passes passed, $fails failed"; exit 1; }
 

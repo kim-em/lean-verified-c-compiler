@@ -354,9 +354,9 @@ theorem weak_call_resolved_ub (E : EnvSpec) (c : ExprCont) (k : Cont) (a : Act) 
     simp only [valsOf, Option.map, Option.some.injEq, Prod.mk.injEq, List.cons.injEq, Val.ptr.injEq] at hv
     obtain ⟨⟨rfl, -⟩, -⟩ := hv
     simp [Mem.norm] at hn
-  · rintro ⟨p, vs, fps, b, blk, u, sym, d, body, hv, hn, -⟩
-    simp only [valsOf, Option.map, Option.some.injEq, Prod.mk.injEq, List.cons.injEq, Val.ptr.injEq] at hv
-    obtain ⟨⟨rfl, -⟩, -⟩ := hv
+  · refine ⟨?_, ?_⟩ <;> rintro ⟨p, vs, fps, b, blk, u, sym, d, body, hv, hn, -⟩ <;>
+    simp only [valsOf, Option.map, Option.some.injEq, Prod.mk.injEq, List.cons.injEq, Val.ptr.injEq] at hv <;>
+    obtain ⟨⟨rfl, -⟩, -⟩ := hv <;>
     simp [Mem.norm] at hn
   · rintro ⟨p, vs, fps, b, blk, u, sym, d, body, hv, -, hn, -⟩
     simp only [valsOf, Option.map, Option.some.injEq, Prod.mk.injEq, List.cons.injEq, Val.ptr.injEq] at hv

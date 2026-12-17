@@ -2772,6 +2772,237 @@ mutations cover them).
 | `flt-promote-tag` | C/Value | Conv.fltToFlt: no default argument promotion | C/SemTestsFloat `promote_float` | not measured |
 | `flt-vol-f64-off` | C/Value | VolAbi.f64: no ABI value for a volatile `double` | C/SemTestsVolatile `vol_read_double` | not measured |
 
+### Milestone 4, the complex types: the C semantics
+
+`float _Complex` and `double _Complex` in the C semantics
+(`VerifiedCCSpec/C/Complex.lean` and the complex rules of `Mem.lean`,
+`Value.lean`, `Expr.lean`, `Step.lean` and `Float.lean`;
+docs/C-SEMANTICS.md, *Complex types*). One mutation per rule or premise,
+each killed by a definitions-only test in
+`VerifiedCC/C/SemTestsComplex.lean`. A mutation of GCC's multiplication
+and division algorithms is killed by `muldiv` (concrete products and
+quotients, each computed with the x86 result of every operation and so a
+result the semantics permits, `runX86_results`) or by `differential`
+(the same runs against the frontend's interpreter on every combination of
+special parts, the ends of the range and pseudo-random operands). The
+runs measured only the named test; whether the compiler's proofs also
+reject a mutant is not measured. Run once each (`-j 8`): 58 of the 62
+killed in their named tests on the first run; the other four were
+rejected elsewhere and were changed and rerun once (`-j 4`), all killed
+in their named tests: `cx-recover-inf` names `differential` (no example
+of `muldiv` reaches that recovery), `cx-arith-parts` names
+`carith_add_only` (the mutant first breaks the helper `cplxArith_run`),
+`cx-part-whole` checks an offset of 0 instead of dropping the premise
+(which left a variable of the rule unused), and `cx-carith-kind` keeps
+the format complex (with any format, `Red.carith` applied to integer
+kinds and broke `SemTests`). The four after Codex round 1 on PR #167
+(`cx-volub-load`, `cx-volub-store`, `cx-part-commit`, `cx-same-overlap`)
+cover the undefined invalid volatile accesses, the commit of an
+ambiguous pointer by `__real__`, and the conflict between a whole
+complex object and a part (`Touch.Same`); all killed in their named
+tests. The three after Codex round 2
+(`cx-scale-nan`, `cx-part-align`, `cx-volub-valid`) cover the scaling's
+kept NaN, the alignment of a complex operand of `__real__` and
+`__imag__`, and a valid volatile complex read staying stuck; all killed
+in their named tests (`-j 3`). The hunks that the complex rules had
+moved were retargeted, each to the same change of its rule, and rerun
+once, all killed in their named tests: `c-truth-indet` (the fallback of
+`truth`, now after the complex case), `m4v-ub-none` (`VolRedex`'s read
+case, now on two lines), `flt-isflt-double` (`isFltTy`, now with a
+complex case), and `cx-div64-halve` and `cx-div64-up` (the scaling, now
+`cscale`). After Codex round 3, `double _Complex` division follows GCC
+where lean-c-frontend's profile entry does not (`gcc_boundaries`). The
+three new mutants (`cx-div64-larger`, `cx-div64-tiny`,
+`cx-div64-min-eq`) each restore one of the entry's conditions. The hunks
+of `cx-div64-halve`, `cx-div64-up` and `cx-div64-alt` were moved to the
+new conditions. All six were run once (`-j 6`), and each was killed in
+its named test. After Codex round 4, `Touch.Same` has the
+rule it had before this PR (the same bytes, or a byte access within the
+other), plus overlap when either access is of a whole complex object
+(`Touch.cplx`), so overlapping union members of other types stay
+different objects. `cx-same-overlap` now drops the complex case,
+`cx-same-any` ignores the flag (killed by `union_members_defined`),
+`cx-touch-flag` makes no load of a complex chunk flagged, and
+`cx-div64-min-eq2` covers the second Smith branch; `c-r4-char-alias` and
+`c-r4-char-alias-span` are again main's changes, on the rule's new
+lines. The hunks naming a footprint entry (`c-r1-incdec-clash`,
+`c-r1-ptrincdec-clash`, `c-r2-compound-read`, `c-r2-ptrcompound-read`,
+`m4v-store-clash`, `me-rmw-ptrcompound-value`, `cx-volub-store`) now
+carry the new field. All thirteen were run once, each killed in its
+named test. After Codex round 5 the field is `Touch.kind` (`plain`,
+`whole`, `part`; `touchKind`), and a whole access conflicts only with
+an overlapping part access, so a complex union member and another
+member are different objects. `cx-same-overlap` and `cx-same-any` moved
+to the new case; `cx-touch-part` makes an access through `__real__`
+plain; `cx-volub-indet` and `cx-volub-indet-store` drop the new
+determinate-value premises of `RedUB.volCplxLoad` and `volCplxStore`.
+These, the footprint hunks again, `cx-volub-load`, `cx-volub-store`
+and `cx-volub-valid` (fifteen) were run once, each killed in its named
+test.
+After Codex round 6 a whole access conflicts only with a part access
+at one of its own parts' places (half its size, at its start or
+middle), so a part of a narrower complex union member is a different
+object; `cx-same-part-place` restores the overlap condition, and
+`cx-same-overlap` and `cx-same-any` moved to the new lines.
+`cx-results-narrow` lets a narrowing give any result, and
+`cx-initvol-indet` disables the new `Step.initVolCplxUB`. These five,
+and `cx-initvolub` (whose test changed), were run once, each killed in
+its named test.
+After Codex round 7 a whole access and a part access of the same bytes
+are no longer the same location (`cx-same-bytes-kind` restores it), and
+`cx-store-touch` makes `Red.assign` record a plain access; both were
+run once, each killed in its named test.
+After merging the floats' ABI on the C side (#177), the boundary's
+exclusion is `noAbiTy`, so `cx-fltty` moved to its complex case (test
+`noAbiTy_complex`), and `cx-part-commit`'s hunk names its rule, since
+`Red.member` now commits by the size too (#181); both were rerun once,
+each killed in its named test.
+After Codex round 8 a whole complex access and a plain access of the
+same bytes are different objects (`cx-same-bytes-plain` restores the
+round 7 rule, `cx-same-bytes-kind` moved to the new condition), and
+`cplxFmt` excludes `long double _Complex` on every target
+(`cx-cplxfmt-ldbl`); the three, with `cx-same-overlap`, `cx-same-any`,
+`cx-same-part-place`, `c-r4-char-alias` and `c-r4-char-alias-span`,
+were run once, each killed in its named test.
+After merging #180, `Touch` has both `byCall` and `kind`, so every
+hunk naming a footprint entry carries both (main's `cc-*` read hunks
+with `touchKind c l`). These, with this PR's footprint and
+`Touch.Same` mutants (twenty-four), were run once, each killed in its
+named test.
+After Codex round 9, `cx-fcompound-touch` and `cx-fincdec-touch` make
+the floating compound assignment and `++`/`--` record plain accesses;
+both were run once, each killed in `cplx_part_update_touches`.
+After merging #173, `cx-scalar`'s hunk follows `IsScalar` to the
+definition now after it (`arrayBase`); rerun once, killed in
+`slice_convs`.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `cx-neg-im` | C/Complex | cplxNeg: the imaginary part of a double _Complex is not negated | C/SemTestsComplex `neg` | not measured |
+| `cx-truth-and` | C/Complex | cplxTruth: a double _Complex is true only when both parts are nonzero | C/SemTestsComplex `truth_values` | not measured |
+| `cx-eq-or` | C/Complex | cplxEq: two complex values are equal when either part is | C/SemTestsComplex `eq_values` | not measured |
+| `cx-im-part` | C/Complex | cplxIm: __imag__ of a double _Complex is its real part | C/SemTestsComplex `parts` | not measured |
+| `cx-ofparts-order` | C/Complex | cplxOfParts: __builtin_complex(x, y) of doubles is y + xi | C/SemTestsComplex `ofParts` | not measured |
+| `cx-const-im` | C/Complex | cplxConst: a complex constant's imaginary part is its real part | C/SemTestsComplex `constant` | not measured |
+| `cx-mul-box` | C/Complex | cmul: the recovery does not box an infinite first factor | C/SemTestsComplex `muldiv` | not measured |
+| `cx-mul-r3` | C/Complex | cmul: no recovery of an overflowed product | C/SemTestsComplex `muldiv` | not measured |
+| `cx-mul-sub` | C/Complex | cmul: the real part is ac + bd | C/SemTestsComplex `muldiv` | not measured |
+| `cx-recover-zero-sign` | C/Complex | cdivRecover: a nonzero over zero is +inf times the dividend, whatever the sign of the zero | C/SemTestsComplex `differential` | not measured |
+| `cx-recover-inf` | C/Complex | cdivRecover: an infinite dividend's real part is inf (ac - bd) | C/SemTestsComplex `differential` | not measured |
+| `cx-recover-fin` | C/Complex | cdivRecover: a finite dividend over an infinite divisor has real part 1 (ac + bd) | C/SemTestsComplex `differential` | not measured |
+| `cx-div32-den` | C/Complex | cdiv32: the denominator is c^2 - d^2 | C/SemTestsComplex `muldiv` | not measured |
+| `cx-div64-halve` | C/Complex | cdiv64: no halving of a divisor at the top of the range | C/SemTestsComplex `muldiv` | not measured |
+| `cx-div64-up` | C/Complex | cdiv64: no scaling up of small operands | C/SemTestsComplex `differential` | not measured |
+| `cx-div64-alt` | C/Complex | cdiv64: no alternative formula when the ratio is below DBL_MIN (\|c\| < \|d\|) | C/SemTestsComplex `differential` | not measured |
+| `cx-cc-sub-re` | C/Complex | cplxArithComp: (a + bi) - (c + di) adds the real parts | C/SemTestsComplex `sub_copy_table` | not measured |
+| `cx-cc-sub-im` | C/Complex | cplxArithComp: (a + bi) - (c + di) adds the imaginary parts | C/SemTestsComplex `sub_copy_table` | not measured |
+| `cx-mixed-sub-im` | C/Complex | cplxArithComp: x - (a + bi) for a real x has imaginary part b | C/SemTestsComplex `mixed_table` | not measured |
+| `cx-mixed-add-im` | C/Complex | cplxArithComp: x + (a + bi) for a real x adds +0 to the imaginary part (x as x + 0i) | C/SemTestsComplex `mixed_table` | not measured |
+| `cx-mixed-rdiv` | C/Complex | cplxArithComp: x / (c + di) for a real x is x/c + (x/d)i | C/SemTestsComplex `mixed_table` | not measured |
+| `cx-operand-real` | C/Complex | COperand.of: a real operand takes part as a complex value with a zero imaginary part | C/SemTestsComplex `mixed_table` | not measured |
+| `cx-results-bin` | C/Complex | FComp.Results: an operation may give any result | C/SemTestsComplex `results_nan` | not measured |
+| `cx-results-widen` | C/Complex | FComp.Results: a widening may give any result | C/SemTestsComplex `results_widen` | not measured |
+| `cx-results-narrow` | C/Complex | FComp.Results: a narrowing may give any result | C/SemTestsComplex `results_narrow` | not measured |
+| `cx-arith-parts` | C/Complex | CplxArith: the result's parts are the computation's in reverse order | C/SemTestsComplex `carith_add_only` | not measured |
+| `cx-encode-order` | C/Mem | Mem.encode: a double _Complex is stored imaginary part first | C/SemTestsComplex `encode_parts` | not measured |
+| `cx-decode-order` | C/Mem | cplxOfBytes: a double _Complex is read imaginary part first | C/SemTestsComplex `decode_parts` | not measured |
+| `cx-decode-rule` | C/Mem | Decode.cplx: the bytes of a complex value read as an indeterminate value | C/SemTestsComplex `decode_parts` | not measured |
+| `cx-chunk-size` | C/Mem | Chunk.size: a complex chunk has the size of one part | C/SemTestsComplex `layout` | not measured |
+| `cx-size` | C/Value | scalarSize: a complex type has the size of its real type | C/SemTestsComplex `layout` | not measured |
+| `cx-align` | C/Value | scalarAlign: a complex type has twice its real type's alignment | C/SemTestsComplex `layout` | not measured |
+| `cx-chunkof` | C/Value | chunkOf: a complex type is accessed as one real part | C/SemTestsComplex `layout` | not measured |
+| `cx-compat` | C/Value | tyCompat: all complex types are compatible | C/SemTestsComplex `compat` | not measured |
+| `cx-builtin-settle` | C/Expr | Red.builtinComplex: the operands' accesses are not settled when the builtin returns | C/SemTestsComplex `builtinComplex_args_settled` | not measured |
+| `cx-litstore-whole` | C/Expr | Red.litStore: a complex subobject's initialisation is a plain write, not one of a whole complex object | C/SemTestsComplex `lit_cplx_store_whole` | not measured |
+| `cx-part-member` | C/Expr | Red.complexPartLoc: a packed (misaligned) complex member's part designation is undefined | C/SemTestsComplex `complexPart_packed_member` | not measured |
+| `cx-zero-whole` | C/Expr | zeroWrites: a complex subobject's zero step is written byte by byte | C/SemTestsComplex `lit_cplx_zero_whole` | not measured |
+| `cx-member-base` | C/Expr | isMemberLv: a member designator is not a member operand | C/SemTestsComplex `complexPart_packed_member` | not measured |
+| `cx-through-stmtexpr` | C/Expr | lvThrough: an lvalue statement expression is not followed to its value | C/SemTestsComplex `stmtExpr_part_touch` | not measured |
+| `cx-through-stmtexpr-ptr` | C/Expr | lvThrough: a pointer-valued statement expression is not followed to its value | C/SemTestsComplex `frontend_member_part_forms` | not measured |
+| `cx-through-decay` | C/Expr | lvThrough: an element of a decayed array is not followed to the array | C/SemTestsComplex `frontend_member_part_forms` | not measured |
+| `cx-through-deref` | C/Expr | lvThrough: `*p` is not followed to the pointer | C/SemTestsComplex `derefAddr_part_touch` | not measured |
+| `cx-through-addrof` | C/Expr | lvThrough: `&e` is not followed to its operand | C/SemTestsComplex `derefAddr_part_touch` | not measured |
+| `cx-through-add0` | C/Expr | lvThrough: `p + 0` is not followed to `p` | C/SemTestsComplex `frontend_member_part_forms` | not measured |
+| `cx-through-qualconv` | C/Expr | lvThrough: a qualifier-only pointer conversion is not followed | C/SemTestsComplex `qualcast_part_conflict` | not measured |
+| `cx-through-anyconv` | C/Expr | lvThrough: a pointer conversion to another pointed-to type is followed | C/SemTestsComplex `frontend_member_part_forms` | not measured |
+| `cx-through-cast` | C/Expr | lvThrough: an identity cast of a pointer is not followed | C/SemTestsComplex `frontend_member_part_forms` | not measured |
+| `cx-through-comma` | C/Expr | lvThrough: a comma expression is not followed to its right operand | C/SemTestsComplex `frontend_member_part_forms` | not measured |
+| `cx-through-cond` | C/Expr | lvThrough: a conditional is not followed to its arms | C/SemTestsComplex `frontend_member_part_forms` | not measured |
+| `cx-through-cond-one` | C/Expr | lvThrough: a conditional with one arm a part is a part | C/SemTestsComplex `frontend_member_part_forms` | not measured |
+| `cx-zero-nested` | C/Expr | cplxElemSize: an array of complex objects is zeroed byte by byte | C/SemTestsComplex `lit_cplx_zero_nested` | not measured |
+| `cx-div-target` | C/Complex | CplxOpOk: a double _Complex quotient is in the slice on every target | C/SemTestsComplex `cplx_div_target` | not measured |
+| `cx-div-real` | C/Complex | CplxOpOk: a double _Complex quotient by a real value is outside the slice off x86-64 | C/SemTestsComplex `cplx_div_target` | not measured |
+| `cx-bf-from-cplx` | C/BitField | bfFromFloat: an implicit complex-to-bit-field conversion reduces the real part modulo 2 ^ width | C/SemTestsComplex `bf_from_cplx` | not measured |
+| `cx-carith-target` | C/Expr | Red.carith: a double _Complex quotient by a complex value reduces off x86-64 | C/SemTestsComplex `carith_div_aarch64` | not measured |
+| `cx-truth` | C/Value | truth: a complex value has no truth value | C/SemTestsComplex `truth_values` | not measured |
+| `cx-int-imag` | C/Value | Conv.intToCplx: the imaginary part is the real part | C/SemTestsComplex `int_to_cplx` | not measured |
+| `cx-int-width` | C/Value | Conv.intToCplx: an __int128 converts through its low 64 bits | C/SemTestsComplex `int128_toCplx_not_low64` | not measured |
+| `cx-flt-imag` | C/Value | Conv.fltToCplx: the imaginary part is the real part | C/SemTestsComplex `flt_to_cplx` | not measured |
+| `cx-cplx-parts` | C/Value | Conv.cplxToCplx: the imaginary part is the converted real part | C/SemTestsComplex `cplx_to_cplx` | not measured |
+| `cx-toflt-kind` | C/Value | Conv.cplxToFlt: the usual arithmetic conversions may convert a complex operand to a real type | C/SemTestsComplex `usualArith_keeps_domain` | not measured |
+| `cx-toflt-part` | C/Value | Conv.cplxToFlt: the imaginary part is kept | C/SemTestsComplex `cplx_to_real` | not measured |
+| `cx-toint-bool` | C/Value | Conv.cplxToInt: a complex value converts to _Bool by truncating its real part | C/SemTestsComplex `cplx_to_bool` | not measured |
+| `cx-slice-promote` | C/Value | CplxConvInSlice: a complex value is promoted as a variadic argument | C/SemTestsComplex `slice_convs` | not measured |
+| `cx-slice-wide-src` | C/Value | CplxConvInSlice: an integer of more than 64 bits has no conversion to a complex type | C/SemTestsComplex `wide_cplx_inSlice` | not measured |
+| `cx-slice-wide-dst` | C/Value | CplxConvInSlice: a complex value has no conversion to an integer of more than 64 bits | C/SemTestsComplex `wide_cplx_inSlice` | not measured |
+| `cx-wide-imag` | C/Value | Conv.wideToCplx: the imaginary part is the real part, not +0 | C/SemTestsComplex `wide_to_cplx` | not measured |
+| `cx-towide-part` | C/Value | Conv.cplxToWide: the imaginary part is converted, not the real part | C/SemTestsComplex `cplx_to_wide` | not measured |
+| `cx-slice-bool` | C/Value | CplxConvInSlice: a truncating complex to _Bool conversion is in the slice | C/SemTestsComplex `slice_convs` | not measured |
+| `cx-scalar` | C/Value | IsScalar: a complex type is not a scalar type (no toBool conversion in the slice) | C/SemTestsComplex `slice_convs` | not measured |
+| `cx-const-fmt` | C/Expr | Red.complexConst: the constant's patterns may be of either format | C/SemTestsComplex `complexConst_double` | not measured |
+| `cx-part-offset` | C/Expr | Red.complexPartLoc: the imaginary part is at offset 0 | C/SemTestsComplex `complexPart_lvalue` | not measured |
+| `cx-part-offset8` | C/Expr | Red.complexPartLoc: the imaginary part is at offset 8 whatever the format | C/SemTestsComplex `complexPart_lvalue_f32` | not measured |
+| `cx-part-whole` | C/Expr | Red.complexPartLoc: the operand need not designate a whole complex object | C/SemTestsComplex `complexPart_small_ub` | not measured |
+| `cx-partval` | C/Expr | Red.complexPartVal: __imag__ of an rvalue is its real part | C/SemTestsComplex `complexPart_rvalue` | not measured |
+| `cx-builtin-conflict` | C/Expr | Red.builtinComplex: the operands may conflict | C/SemTestsComplex `builtinComplex_conflict_ub` | not measured |
+| `cx-carith-kind` | C/Expr | Red.carith: the format is any complex one, not the node's kind's | C/SemTestsComplex `carith_mismatch` | not measured |
+| `cx-carith-conflict` | C/Expr | Red.carith: the operands may conflict | C/SemTestsComplex `carith_conflict_ub` | not measured |
+| `cx-cneg-kind` | C/Expr | Red.cneg: unary minus negates a value of the other format | C/SemTestsComplex `cneg_mismatch` | not measured |
+| `cx-cmp-sense` | C/Expr | Red.cmpCplx: != is == | C/SemTestsComplex `cmpCplx_nan` | not measured |
+| `cx-nis-part` | C/Expr | NodeInSlice: __real__ and __imag__ are outside the slice | C/SemTestsComplex `slice_nodes` | not measured |
+| `cx-nis-builtin` | C/Expr | NodeInSlice: __builtin_complex is outside the slice | C/SemTestsComplex `slice_nodes` | not measured |
+| `cx-nis-cmp` | C/Expr | NodeInSlice: the ordered comparisons of complex values are in the slice | C/SemTestsComplex `slice_nodes` | not measured |
+| `cx-nis-arith` | C/Expr | NodeInSlice: a complex % is in the slice | C/SemTestsComplex `slice_nodes` | not measured |
+| `cx-nis-neg` | C/Expr | NodeInSlice: a complex ~ is in the slice | C/SemTestsComplex `slice_nodes` | not measured |
+| `cx-kids-part` | C/Expr | kidsOf: the operand of __real__ and __imag__ is not evaluated | C/SemTestsComplex `kids` | not measured |
+| `cx-kids-builtin` | C/Expr | builtinKids: the operands of __builtin_complex are not evaluated | C/SemTestsComplex `kids` | not measured |
+| `cx-vol-redex` | C/Step | VolRedex: a volatile complex read is a volatile access (so undefined, having no event) | C/SemTestsComplex `vol_cplx_outside` | not measured |
+| `cx-initvolub` | C/Step | Step.initVolUB: the initialisation of a volatile complex object is undefined | C/SemTestsComplex `initVol_cplx_not_ub` | not measured |
+| `cx-initvol-indet` | C/Step | Step.initVolCplxUB: initialising a volatile complex object with an indeterminate value is not undefined | C/SemTestsComplex `vol_cplx_init_indet_ub` | not measured |
+| `cx-initzerovol` | C/Step | Step.initZeroVol: the implicit zero of a volatile complex object is a volatile write | C/SemTestsComplex `initZeroVol_cplx_none` | not measured |
+| `cx-volub-load` | C/Expr | RedUB.volCplxLoad: an invalid volatile complex read is not undefined (stuck) | C/SemTestsComplex `vol_cplx_null_ub` | not measured |
+| `cx-volub-store` | C/Expr | RedUB.volCplxStore: an invalid volatile complex store is not undefined (stuck) | C/SemTestsComplex `vol_cplx_null_ub` | not measured |
+| `cx-part-commit` | C/Expr | Red.complexPartLoc: __real__ of an ambiguous pointer commits nothing | C/SemTestsComplex `complexPart_amb_commits` | not measured |
+| `cx-same-overlap` | C/Expr | Touch.Same: an access of a whole complex object is not to the same location as one of its parts | C/SemTestsComplex `part_conflicts` | not measured |
+| `cx-same-any` | C/Expr | Touch.Same: an access of a whole complex object and any overlapping one are to the same location, so a complex union member conflicts with another member | C/SemTestsComplex `union_members_defined` | not measured |
+| `cx-same-part-place` | C/Expr | Touch.Same: an access of a whole complex object and any overlapping part access are to the same location, so a part of a narrower complex union member conflicts with a wider one | C/SemTestsComplex `union_cplx_members_defined` | not measured |
+| `cx-same-bytes-kind` | C/Expr | Touch.Same: a whole complex access and a part access of the same bytes are to the same location, so a float _Complex union member conflicts with a part of a double _Complex one | C/SemTestsComplex `union_cplx_members_defined` | not measured |
+| `cx-same-bytes-plain` | C/Expr | Touch.Same: a whole complex access and a plain access of the same bytes are to the same location, so a float _Complex union member conflicts with an unsigned long one | C/SemTestsComplex `union_cplx_members_defined` | not measured |
+| `cx-cplxfmt-ldbl` | C/Complex | cplxFmt: long double _Complex has values where long double has the format of a double | C/SemTestsComplex `layout_ldbl64` | not measured |
+| `cx-store-touch` | C/Expr | Red.assign: a store records a plain access, not of a whole complex object or a part | C/SemTestsComplex `cplx_store_touches` | not measured |
+| `cx-fcompound-touch` | C/Expr | Red.fcompound: the read and write of a complex part are plain accesses | C/SemTestsComplex `cplx_part_update_touches` | not measured |
+| `cx-fincdec-touch` | C/Expr | Red.fincDec: the read and write of a complex part are plain accesses | C/SemTestsComplex `cplx_part_update_touches` | not measured |
+| `cx-touch-part` | C/Expr | isPartLv: an access through __real__ or __imag__ is not of a part | C/SemTestsComplex `cplx_part_touch` | not measured |
+| `cx-volub-indet` | C/Expr | RedUB.volCplxLoad: a volatile complex read of an indeterminate value is not undefined (stuck) | C/SemTestsComplex `vol_cplx_indet_ub` | not measured |
+| `cx-volub-indet-store` | C/Expr | RedUB.volCplxStore: a volatile complex store of an indeterminate value is not undefined (stuck) | C/SemTestsComplex `vol_cplx_indet_ub` | not measured |
+| `cx-touch-flag` | C/Mem | Chunk.isCplx: a load of a complex chunk records an access of no whole complex object | C/SemTestsComplex `cplx_load_touch` | not measured |
+| `cx-fltty` | C/Float | noAbiTy: a complex type is not outside the domain at the environment boundary | C/SemTestsComplex `noAbiTy_complex` | not measured |
+| `cx-enum-to-cplx` | C/EnumFloat | enumFltConvTys: to a complex type as an `unsigned int` | C/SemTestsComplex `senum_to_cplx` | not measured |
+| `cx-cplx-to-enum` | C/EnumFloat | enumFltConvTys: from a complex type as to `int` | C/SemTestsComplex `cplx_to_enum_ub` | not measured |
+| `cx-callub-atomic-param` | C/Step | CallUBGuard: a ready call into a definition with an atomic complex parameter is undefined | C/SemTestsComplex `atomic_cplx_call_not_ub` | not measured |
+| `cx-through-assign` | C/Expr | lvThrough: a pointer assignment's value is not followed | C/SemTestsComplex `frontend_member_part_forms` | not measured |
+| `cx-lift-part` | C/EvalOrder | liftThrough: a pending store is not lifted past `__real__`/`__imag__` | C/SemTestsComplex `pend_lift_part` | not measured |
+| `cx-early-const` | C/EvalOrder | nodeEarlyOk: a complex constant holds back an early compound read | C/SemTestsComplex `early_ok_cplx_const` | not measured |
+| `cx-early-part` | C/EvalOrder | nodeEarlyOk: a complex part holds back an early compound read | C/SemTestsComplex `early_ok_cplx_const` | not measured |
+| `cx-scale-nan` | C/Complex | cscale: the scaling of double _Complex division multiplies a NaN part too (its sign left to the NaN choice rule) | C/SemTestsComplex `nan_sign_scaled` | not measured |
+| `cx-part-align` | C/Expr | Red.complexPartLoc: the operand need not be aligned for the complex type | C/SemTestsComplex `complexPart_misaligned_ub` | not measured |
+| `cx-volload-clash` | C/Expr | RedUB.volCplxLoad: a volatile complex read against an unsettled write in its designator is not undefined | C/SemTestsComplex `vol_cplx_load_clash_ub` | not measured |
+| `cx-volub-valid` | C/Expr | RedUB.volCplxLoad: every volatile complex read is undefined, a valid one too | C/SemTestsComplex `vol_cplx_valid_stuck` | not measured |
+| `cx-div64-larger` | C/Complex | cdiv64: the scaling is by max(\|c\|, \|d\|), ignoring a NaN c, not by the branch's larger part | C/SemTestsComplex `gcc_boundaries` | not measured |
+| `cx-div64-tiny` | C/Complex | cdiv64: small operands are scaled up without a dividend part below DBL_MIN | C/SemTestsComplex `gcc_boundaries` | not measured |
+| `cx-div64-min-eq` | C/Complex | cdiv64: a ratio of magnitude exactly DBL_MIN takes Smith's ordinary formula (\|c\| < \|d\|) | C/SemTestsComplex `gcc_boundaries` | not measured |
+| `cx-div64-min-eq2` | C/Complex | cdiv64: a ratio of magnitude exactly DBL_MIN takes Smith's ordinary formula (\|c\| >= \|d\|) | C/SemTestsComplex `gcc_boundaries` | not measured |
+
 ## The CFrontend repin (lean-c-frontend's current AST)
 
 The repin binds the frontend's new fields in every rule and refuses its
@@ -3782,6 +4013,130 @@ initialisation steps), each killed by a test of
 | `bf-kept-all` | C/BitField | bfKept: a store reads every byte holding the field, exposing a pointer whose byte it overwrites | VerifiedCC/C/SemTestsBitfields `bf_write_full_no_expose` | not measured |
 | `bf-kept-index` | C/BitField | bfKept: each byte is judged by the next byte's mask, so a filled byte is read | VerifiedCC/C/SemTestsBitfields `bf_write_mixed_no_expose` | not measured |
 | `bf-desig-ub` | C/Expr | RedUB.bitFieldAt: a null designator is not undefined | VerifiedCC/C/SemTestsBitfields `bf_null_designator_ub` | not measured |
+
+## Variable length arrays and `alloca`
+
+The rules of `Step.lean` and `Expr.lean` for variably modified types and
+`__builtin_alloca`, and their helpers in `Vla.lean` (docs/C-SEMANTICS.md,
+*Variable length arrays and `alloca`*). Each mutation's designated check
+is its named test, which kills it; the compiler's proofs were not
+measured ("not measured" below). The intake refusing these constructs
+does not keep a proof from rejecting a mutant: a proof that cases on a
+rule still uses its premises (`vla-alloca-plugret` changes the
+`PlugRet` premise of `Step.alloca` that
+VerifiedCC/Proof/Progress/Pres.lean passes to `plugRet_GR`).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `vla-bound-block` | C/Step | Step.vlaBoundS: the size is stored in another block than the bound's | VerifiedCC/C/SemTestsVla `vla_bound_eval` | not measured |
+| `vla-bound-pos` | C/Step | Step.vlaBoundV: a size of 0 is stored | VerifiedCC/C/SemTestsVla `vla_bound_zero_no_store` | not measured |
+| `vla-bound-range` | C/Step | Step.vlaBoundV: a size that size_t cannot hold is stored, converted | VerifiedCC/C/SemTestsVla `vla_bound_too_large_no_store` | not measured |
+| `vla-bound-ub-range` | C/Step | Step.vlaBoundUB: a size that size_t cannot hold is not undefined | VerifiedCC/C/SemTestsVla `vla_bound_too_large_ub` | not measured |
+| `vla-bound-ub` | C/Step | Step.vlaBoundUB: a size of 0 is not undefined (C17 6.7.6.2p5) | VerifiedCC/C/SemTestsVla `vla_bound_zero_ub` | not measured |
+| `vla-alloc-eval` | C/Step | Step.vlaAllocS: the allocation forgets the element alignment | VerifiedCC/C/SemTestsVla `vla_alloc_eval` | not measured |
+| `vla-alloc-bind` | C/Step | Step.vlaAllocV: the new block is not given to the array | VerifiedCC/C/SemTestsVla `vla_alloc_block` | not measured |
+| `vla-alloc-kind` | C/Step | Step.vlaAllocV: a VLA of const elements is writable | VerifiedCC/C/SemTestsVla `vla_alloc_const_readonly` | not measured |
+| `vla-align` | C/Vla | vlaAlign: a VLA is aligned to its element only, not to 16 (psABI 3.1.2) | VerifiedCC/C/SemTestsVla `vla_alloc_block` | not measured |
+| `vla-alloc-ub` | C/Step | Step.vlaAllocUB: a VLA that no placement holds is not undefined | VerifiedCC/C/SemTestsVla `vla_alloc_unplaceable_ub` | not measured |
+| `vla-alloc-ub-placeable` | C/Step | Step.vlaAllocUB: a VLA that a placement holds may also be undefined | VerifiedCC/C/SemTestsVla `vla_alloc_keeps_cont` | not measured |
+| `vla-free` | C/Step | Step.vlaFreeS: the end of a VLA's block does not free it | VerifiedCC/C/SemTestsVla `vla_free_ends` | not measured |
+| `vla-exit` | C/Step | Step.vlaExitS: a jump out of a VLA's scope does not leave its block | VerifiedCC/C/SemTestsVla `vla_exit_cont` | not measured |
+| `vla-vmdecl` | C/Step | Step.vmDeclS: the declaration of a pointer to a VLA is not a no-op | VerifiedCC/C/SemTestsVla `vm_decl_noop` | not measured |
+| `vla-vmstatic` | C/Step | Step.vmStaticS: a block-scope static of VM type is not a no-op | VerifiedCC/C/SemTestsVla `vm_decl_noop` | not measured |
+| `vla-sizeof` | C/Expr | Red.vlaSizeof: sizeof of a VLA is 0 | VerifiedCC/C/SemTestsVla `vla_sizeof_value` | not measured |
+| `vla-vmkids` | C/Vla | vmKids: sizeof of a VLA does not evaluate its size | VerifiedCC/C/SemTestsVla `vla_sizeof_unfolds` | not measured |
+| `vla-vmkids-stride` | C/Vla | vmKids: the element size of vmPtrAdd/vmPtrDiff is an unsequenced operand, not evaluated after the two | VerifiedCC/C/SemTestsVla `vm_ptr_add_unfolds` | not measured |
+| `vla-vmstride` | C/Vla | vmStride: the element size of vmPtrDiff is never started | VerifiedCC/C/SemTestsVla `vm_ptr_diff_unfolds` | not measured |
+| `vla-ptradd-stride-conflict` | C/Expr | Red.vmPtrAdd: the element size's reads conflict with the operands' accesses | VerifiedCC/C/SemTestsVla `vm_ptr_add_stride_after_operand` | not measured |
+| `vla-ptrdiff-stride-conflict` | C/Expr | Red.vmPtrDiff: the element size's reads conflict with the operands' accesses | VerifiedCC/C/SemTestsVla `vm_ptr_add_stride_after_operand` | not measured |
+| `vla-vmkids-order` | C/Vla | vmKids: the pointer and index operands of vmPtrAdd are swapped | VerifiedCC/C/SemTestsVla `vm_ptr_add_unfolds` | not measured |
+| `vla-ptradd-scale` | C/Expr | Red.vmPtrAdd: the index is not scaled by the run-time element size | VerifiedCC/C/SemTestsVla `vm_ptr_add_scaled` | not measured |
+| `vla-ptradd-sub` | C/Expr | Red.vmPtrAdd: p - i adds i | VerifiedCC/C/SemTestsVla `vm_ptr_sub_scaled` | not measured |
+| `vla-ptradd-conflict` | C/Expr | Red.vmPtrAdd: conflicting operands are not undefined | VerifiedCC/C/SemTestsVla `vm_ptr_add_conflict_ub` | not measured |
+| `vla-ptrdiff-exact` | C/Expr | Red.vmPtrDiff: pointers not a whole number of elements apart may be subtracted | VerifiedCC/C/SemTestsVla `vm_ptr_diff_inexact_ub` | not measured |
+| `vla-ptrdiff-value` | C/Expr | Red.vmPtrDiff: the difference is in bytes, not elements | VerifiedCC/C/SemTestsVla `vm_ptr_diff_value` | not measured |
+| `vla-inslice` | C/Expr | NodeInSlice: a VLA node with no step is stuck, not undefined | VerifiedCC/C/SemTestsVla `vm_nodes_inSlice` | not measured |
+| `vla-lenruntime` | C/Vla | lenRuntime: an unspecified length [*] does not make an array variably modified | VerifiedCC/C/SemTestsVla `vla_runtime_array` | not measured |
+| `vla-alloca-base` | C/Step | Step.alloca: the allocation is freed at the end of the innermost block, not at return | VerifiedCC/C/SemTestsVla `alloca_allocates` | not measured |
+| `vla-alloca-settle` | C/Step | Step.alloca: the operand's accesses are not settled by the call | VerifiedCC/C/SemTestsVla `alloca_allocates` | not measured |
+| `vla-alloca-align` | C/Vla | allocaAlign: alloca's block is not aligned to 16 | VerifiedCC/C/SemTestsVla `alloca_allocates` | not measured |
+| `vla-alloca-ub` | C/Step | Step.allocaUB: an alloca that no placement holds is not undefined | VerifiedCC/C/SemTestsVla `alloca_huge_ub` | not measured |
+| `vla-alloca-ub-placeable` | C/Step | Step.allocaUB: an alloca that a placement holds may also be undefined | VerifiedCC/C/SemTestsVla `alloca_placeable_not_ub` | not measured |
+| `vla-alloca-unfold` | C/Expr | Red.allocaUnfold: alloca's operand is dropped | VerifiedCC/C/SemTestsVla `alloca_unfolds` | not measured |
+| `vla-isalloca` | C/Vla | IsAlloca: an embedder builtin named __builtin_alloca is alloca without its declaration | VerifiedCC/C/SemTestsVla `alloca_needs_decl` | not measured |
+| `vla-isalloca-first` | C/Vla | IsAlloca: any declaration of the name in the table counts, not the one the frontend used | VerifiedCC/C/SemTestsVla `alloca_first_decl` | not measured |
+| `vla-extent-rows` | C/Expr | arrayExtent: a fixed-length array of VLA rows asks nothing, so a one-past designator decays | VerifiedCC/C/SemTestsVla `vla_rows_extent` | not measured |
+| `vla-bytes-min` | C/Vla | vlaBytes: a request of no bytes is a block of no bytes | VerifiedCC/C/SemTestsVla `alloca_zero_unique` | not measured |
+| `vla-extent-align` | C/Expr | arrayExtent: a fixed-length array of VLA rows asks no alignment | VerifiedCC/C/SemTestsVla `vla_rows_extent` | not measured |
+| `vla-extent-valign` | C/Expr | arrayExtent: an array of variable or unknown length asks only its element's own alignment | VerifiedCC/C/SemTestsVla `vla_ld_rows_extent` | not measured |
+| `vla-rowsize` | C/Expr | rowSize: an array of fixed rows has no static size, so it asks one byte | VerifiedCC/C/SemTestsVla `fixed_rows_extent` | not measured |
+| `vla-extent-fixalign` | C/Expr | arrayExtent: an array of statically sized rows asks only the row's own alignment | VerifiedCC/C/SemTestsVla `fixed_rows_extent` | not measured |
+| `vla-ptralign` | C/Value | ptrAlign: a pointer to a VLA type asks only alignOf of its innermost element, without the frontend's layout (long double) | VerifiedCC/C/SemTestsVla `vm_ptr_align` | not measured |
+| `vla-runtimearray` | C/Value | runtimeArray: only the outermost length counts | VerifiedCC/C/SemTestsVla `vm_ptr_align` | not measured |
+| `vla-inneralign` | C/Value | innerAlign: the alignment of the outermost element only | VerifiedCC/C/SemTestsVla `vm_ptr_align` | not measured |
+| `vla-alloc-sizeok` | C/Step | Step.vlaAllocV: a wrapped or too large size is allocated | VerifiedCC/C/SemTestsVla `vla_alloc_wrapped_no_alloc` | not measured |
+| `vla-alloc-ub-size` | C/Step | Step.vlaAllocUB: a wrapped size is not undefined | VerifiedCC/C/SemTestsVla `vla_alloc_wrapped_ub` | not measured |
+| `vla-sizeok-exact` | C/Step | VlaSizeOk: the computed size need not be the exact size | VerifiedCC/C/SemTestsVla `vla_size_exact` | not measured |
+| `vla-sizeok-max` | C/Step | VlaSizeOk: a size above PTRDIFF_MAX is accepted | VerifiedCC/C/SemTestsVla `vla_alloc_too_large_ub` | not measured |
+| `vla-exact-bound` | C/Expr | vlaExact: a variable length does not multiply the size | VerifiedCC/C/SemTestsVla `vla_size_exact` | not measured |
+| `vla-exact-fixed` | C/Expr | vlaExact: a constant length does not multiply the size | VerifiedCC/C/SemTestsVla `vla_alloc_wrapped_ub` | not measured |
+| `vla-boundval` | C/Expr | boundVal: only the low four bytes of the bound are read | VerifiedCC/C/SemTestsVla `vla_alloc_wrapped_ub` | not measured |
+| `vla-decay-min` | C/Expr | decayExtent: an exact size of 0 asks no byte, so a one-past designator decays | VerifiedCC/C/SemTestsVla `vla_decay_zero_size_one_byte` | not measured |
+| `vla-decay-exact` | C/Expr | decayExtent: a VLA designator asks only one row, not its exact size | VerifiedCC/C/SemTestsVla `vla_decay_short_no_step` | not measured |
+| `vla-rowalign-quals` | C/Expr | rowAlign: an aligned typedef of a nested element type is not asked | VerifiedCC/C/SemTestsVla `vm_ptr_align_typedef` | not measured |
+| `vla-extent-quals` | C/Expr | arrayExtent: an aligned typedef of the element type is not asked | VerifiedCC/C/SemTestsVla `vm_ptr_align_typedef` | not measured |
+| `vla-inneralign-quals` | C/Value | innerAlign: an aligned typedef of the element type is not asked | VerifiedCC/C/SemTestsVla `vm_ptr_align_typedef` | not measured |
+| `vla-ptralign-quals` | C/Value | ptrAlign: an aligned typedef of the VLA type itself is not asked | VerifiedCC/C/SemTestsVla `vm_ptr_align_typedef` | not measured |
+| `vla-ret-stmtexpr-refused` | Frontend/Slice | Slice: a `return` with a statement expression in a VLA's scope is not refused for itself | tests/lean/IntakeTests `vla_ret_stmt_expr_rejected` | not measured |
+| `vla-anynode-complit` | Frontend/Slice | Slice.Expr.anyNode: a compound literal's initialiser is not searched | tests/lean/IntakeTests `vla_ret_stmt_expr_rejected` | not measured |
+| `vla-ptrdiff-fixed-refused` | Frontend/Slice | Slice: a fixed-stride pointer subtraction with a variably modified pointee is not refused as `slice.vla` | tests/lean/IntakeTests `vm_ptr_diff_fixed_rejected` | not measured |
+| `vla-vmtype-pointer` | Frontend/Slice | Slice.vmType: a pointer to a variably modified type is not variably modified | tests/lean/IntakeTests `vm_ptr_diff_fixed_rejected` | not measured |
+| `vla-atomic-ptradd-refused` | Frontend/Slice | Slice: an atomic addition to a pointer to a VLA is not refused as `slice.vla` | tests/lean/IntakeTests `vm_atomic_ptr_add_rejected` | not measured |
+| `vla-atomic-vmsized` | Frontend/Slice | ExprNode.vmAtomicPtrAdd: a fixed-stride atomic pointer addition with a variably modified pointee is refused as slice.vla | tests/lean/IntakeTests `vm_atomic_ptr_add_rejected` | not measured |
+| `vla-rmw-call-refused` | Frontend/Slice | Slice.checkFunction: a full expression with a VLA pointer update and a call is not refused | VerifiedCC/C/SemTestsVlaFrontend `frontend_vm_rmw_call_refused` | not measured |
+| `vla-lift-vm-ptr-add` | C/EvalOrder | liftThrough: a pending store is not lifted out of pointer addition on a pointer to a VLA | VerifiedCC/C/SemTestsVla `vm_ptr_add_lifts_pend` | not measured |
+| `vla-lift-vm-ptr-diff` | C/EvalOrder | liftThrough: a pending store is not lifted out of pointer subtraction on pointers to a VLA | VerifiedCC/C/SemTestsVla `vm_ptr_add_lifts_pend` | not measured |
+| `vla-early-sizeof-src` | C/EvalOrder | nodeEarlyOk: an unevaluated vlaSizeof fails the early-read check | VerifiedCC/C/SemTestsVla `compound_early_past_vla` | not measured |
+| `vla-early-vm-ptr-src` | C/EvalOrder | nodeEarlyOk: unevaluated VLA pointer arithmetic fails the early-read check | VerifiedCC/C/SemTestsVla `compound_early_past_vla` | not measured |
+| `vla-early-vm-op` | C/Expr | RExpr.earlyOk: an unfolded vlaSizeof fails the early-read check | VerifiedCC/C/SemTestsVla `compound_early_past_vla` | not measured |
+| `vla-early-stride` | C/Expr | RExpr.earlyOk: the element size of VLA pointer arithmetic is not checked before it is started | VerifiedCC/C/SemTestsVla `compound_early_past_vla` | not measured |
+| `vla-rmw-call-builtin` | Frontend/Slice | ExprNode.isCall: a builtin (sequenced as a call) does not count as a call | VerifiedCC/C/SemTestsVlaFrontend `frontend_vm_rmw_call_refused` | not measured |
+| `vla-rmw-effect-refused` | Frontend/Slice | Slice: the frontend's `p = p + e` for a VLA pointer is not refused when `e` may have a side effect | tests/lean/IntakeTests `vm_rmw_effect_rejected` | not measured |
+| `vla-decay-packed-refused` | C/Expr | decayExtent: a member asks the alignment its structure's layout gives it (packed layouts modelled, not refused) | VerifiedCC/C/SemTestsVla `packed_member_decay_natural` | not measured |
+| `vla-decay-quals` | C/Expr | decayExtent: an aligned typedef of the designator's type is not asked | VerifiedCC/C/SemTestsVla `vm_ptr_align_typedef` | not measured |
+| `vla-alloca-plugret` | C/Step | Step.alloca: the sequenced operands before the call are not settled by it | VerifiedCC/C/SemTestsVla `alloca_settles_comma` | not measured |
+| `vla-decay-fallback-align` | C/Expr | decayExtent: an aligned typedef of a fixed array designator's type is not asked | VerifiedCC/C/SemTestsVla `vm_ptr_align_typedef` | not measured |
+| `vla-ptrdiff-samesize` | C/Expr | SameShape: the evaluated lengths of a dimension need not agree | VerifiedCC/C/SemTestsVla `vm_ptr_diff_bounds_mismatch_ub` | not measured |
+| `vla-shape-depth` | C/Expr | SameShape: only the outermost lengths are compared | VerifiedCC/C/SemTestsVla `vla_shape_inner_mismatch` | not measured |
+| `vla-addbase-stmtexpr` | C/Step | Cont.addBase: an alloca inside a statement expression ends with it | VerifiedCC/C/SemTestsVla `alloca_in_stmt_expr_base` | not measured |
+| `vla-vaarg-reg-shape` | C/Expr | Red.vaArgReg: the slot's recorded type need not agree with the va_arg type's saved lengths | VerifiedCC/C/SemTestsVarargs `va_arg_reads_slot_shape` | not measured |
+| `vla-vaarg-ovf-shape` | C/Expr | Red.vaArgOvf: the slot's recorded type need not agree with the va_arg type's saved lengths | VerifiedCC/C/SemTestsVarargs `va_arg_reads_slot_shape` | not measured |
+| `vla-unseqkids` | C/Step | unseqKids: the stride of vmPtrAdd/vmPtrDiff counts as an unsequenced operand in ExprConflict | VerifiedCC/C/SemTestsVla `vm_ptr_add_stride_no_conflict` | not measured |
+| `vla-snaplens` | C/Expr | snapLens: a variadic argument's variable length is recorded unevaluated | VerifiedCC/C/SemTestsVla `vla_snap_lens` | not measured |
+| `vla-snaplens-call` | C/Step | CallStep.internalVa: a variadic argument's type is recorded with its lengths as written | VerifiedCC/C/SemTestsVla `internalVa_records_snapped` | not measured |
+| `vla-snaplens-ret` | C/Expr | snapLens: lengths behind a function return type are recorded unevaluated | VerifiedCC/C/SemTestsVla `vla_snap_lens` | not measured |
+| `vla-vashape` | C/Expr | VaShape: a va_arg type's saved length is not compared with the argument's | VerifiedCC/C/SemTestsVla `va_shape_vla` | not measured |
+| `vla-shape-pointer` | C/Expr | SameShape: lengths behind pointers are not compared | VerifiedCC/C/SemTestsVla `vla_shape_pointer_mismatch` | not measured |
+| `vla-shape-atomic` | C/Expr | SameShape: lengths behind atomic types are not compared | VerifiedCC/C/SemTestsVla `vla_shape_atomic_function_mismatch` | not measured |
+| `vla-shape-function` | C/Expr | SameShape: lengths behind function return types are not compared | VerifiedCC/C/SemTestsVla `vla_shape_atomic_function_mismatch` | not measured |
+| `vla-lenval-bound` | C/Expr | lenVal: a variable length is never known | VerifiedCC/C/SemTestsVla `vm_ptr_diff_bounds_mismatch_ub` | not measured |
+| `vla-decay-derefaddr` | C/Expr | decayExtent: `*&e` is not `e`'s designator (`*(&s.data)` asks an element past a flexible member) | VerifiedCC/C/SemTestsVla `flex_member_decay_deref_addr` | not measured |
+| `vla-derefaddr-depth` | C/Expr | addrTarget: only one `*&` is cancelled | VerifiedCC/C/SemTestsVla `flex_member_decay_deref_addr` | not measured |
+| `vla-derefaddr-comma` | C/Expr | addrTarget: a comma's right operand is not followed (`*((void)0, &s.data)` asks an element past the flexible member) | VerifiedCC/C/SemTestsVla `flex_member_decay_comma_addr` | not measured |
+| `vla-decay-flex` | C/Expr | decayExtent: a flexible array member asks one row, so its decay is undefined when no row fits | VerifiedCC/C/SemTestsVla `flex_member_decay_extent` | not measured |
+| `vla-decay-rows` | C/Expr | decayExtent: an array of unknown length of VLA rows asks one byte, not one row | VerifiedCC/C/SemTestsVla `vla_decay_incomplete_rows` | not measured |
+| `vla-extent-zero-rows` | C/Expr | arrayExtent: an array of unknown length of rows of size 0 asks no byte, so a one-past designator decays | VerifiedCC/C/SemTestsVla `incomplete_zero_rows_extent` | not measured |
+| `vla-ptrdiff-stride` | C/Expr | Red.vmPtrDiff: a stride of 0 is not undefined | VerifiedCC/C/SemTestsVla `vm_ptr_diff_zero_stride_ub` | not measured |
+| `vla-inneralign-layout` | C/Value | innerAlign: an element the slice has no values of asks no alignment | VerifiedCC/C/SemTestsVla `vm_ptr_align` | not measured |
+| `vla-rowsize-enum` | C/Expr | rowSize: the frontend's layout without the unit's enumeration table | VerifiedCC/C/SemTestsVla `vla_enum_rows_extent` | not measured |
+| `vla-rowsize-layout` | C/Expr | rowSize: an element the slice has no values of has no size, so its rows ask one byte | VerifiedCC/C/SemTestsVla `vla_ld_rows_extent` | not measured |
+| `vla-rowalign-layout` | C/Expr | rowAlign: an element the slice has no values of asks no alignment | VerifiedCC/C/SemTestsVla `vla_ld_rows_extent` | not measured |
+| `vla-sizeknown` | C/Step | Step.vlaAllocUB: an allocation whose exact size nothing computes is undefined, not stuck | VerifiedCC/C/SemTestsVla `vla_alloc_unknown_stuck` | not measured |
+| `vla-exact-layout` | C/Expr | vlaExact: the innermost element is sized by the slice's scalars only, not the frontend's layout | VerifiedCC/C/SemTestsVla `vla_alloc_long_double_wrapped_ub` | not measured |
+| `vla-const-depth` | C/Vla | vlaConst: only the outermost element type's const counts | VerifiedCC/C/SemTestsVla `vla_alloc_const_2d` | not measured |
+| `vla-alloca-decl` | C/Vla | allocaDecl: alloca's operand is an int, not a size_t | VerifiedCC/C/SemTestsVlaFrontend `frontend_alloca` | not measured |
+| `vla-alloca-bycall` | C/Step | Step.alloca: the return settles the operand as a sequence point, not as a call's | VerifiedCC/C/SemTestsVla `alloca_allocates` | not measured |
+| `vla-addbase` | C/Step | Cont.addBase: the block is not added to the function's outermost block | VerifiedCC/C/SemTestsVla `alloca_survives_break` | not measured |
 
 ## Milestone 6, PR 2 (PIEs)
 

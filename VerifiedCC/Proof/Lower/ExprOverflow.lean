@@ -9,7 +9,7 @@ import VerifiedCC.Proof.Lower.CallCatchUp
 /-!
 # The own code of the overflow-checking builtins
 
-`StepParts.ovf`, at either flag, as `ovf_headsAt`.
+`StepPartsAt.ovf`, at either flag, as `ovf_headsAt`.
 
 * At the start (`OvfHeadAt.start`, the operands' code all run): C catches
   up on the operands (`MArgsAt.catchUp`). If they are not two integers and

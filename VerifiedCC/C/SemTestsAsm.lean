@@ -381,11 +381,11 @@ theorem asm_output_io_ok : Mem.AsmOps (fun _ => False) false [] mem [.output 1 6
 (`"r"(x = 1)`) while the output `x` was read (a read touch in its
 footprint) is undefined as soon as both are made. -/
 theorem asm_conflict_ub (E : EnvSpec) (log : List Event) (k : Cont) (a : Act) (stk : List Frame) :
-    Step L E log (.expr (.val (.int 1) [⟨true, 0, 0, 4, false, false, false⟩])
-      (.asmOp addInfo #[lv intTy] #[rv intTy] [some (.loc (.blk 0 0) [⟨false, 0, 0, 4, false, false, false⟩]), none] 1) k a stk mem)
+    Step L E log (.expr (.val (.int 1) [⟨true, 0, 0, 4, false, false, false, .plain⟩])
+      (.asmOp addInfo #[lv intTy] #[rv intTy] [some (.loc (.blk 0 0) [⟨false, 0, 0, 4, false, false, false, .plain⟩]), none] 1) k a stk mem)
       none .wrong :=
-  .asmConflictUB (j := 0) (r' := .loc (.blk 0 0) [⟨false, 0, 0, 4, false, false, false⟩]) rfl
-    ⟨_, List.mem_singleton_self _, _, List.mem_singleton_self _, ⟨rfl, .inl ⟨rfl, rfl⟩⟩, .inl rfl⟩
+  .asmConflictUB (j := 0) (r' := .loc (.blk 0 0) [⟨false, 0, 0, 4, false, false, false, .plain⟩]) rfl
+    ⟨_, List.mem_singleton_self _, _, List.mem_singleton_self _, ⟨rfl, .inl ⟨rfl, rfl, Iff.rfl⟩⟩, .inl rfl⟩
 
 /-- `asm ("" : "+r"(x) : "r"(...), "r"(...))`. -/
 def add3Info : AsmInfo := mkInfo #[oR .readWrite] #[iR, iR]
@@ -396,17 +396,17 @@ evaluated (`asmNext` asks for no conflict); the state is undefined
 (`asmConflictUB`). -/
 theorem asm_conflict_no_next (E : EnvSpec) (log : List Event) (k : Cont) (a : Act) (stk : List Frame)
     (j : Nat) (e : Ast.Expr) :
-    ¬ Step L E log (.expr (.val (.int 1) [⟨true, 0, 0, 4, false, false, false⟩])
+    ¬ Step L E log (.expr (.val (.int 1) [⟨true, 0, 0, 4, false, false, false, .plain⟩])
       (.asmOp add3Info #[lv intTy] #[rv intTy, rv intTy]
-        [some (.loc (.blk 0 0) [⟨false, 0, 0, 4, false, false, false⟩]), none, none] 1) k a stk mem) none
+        [some (.loc (.blk 0 0) [⟨false, 0, 0, 4, false, false, false, .plain⟩]), none, none] 1) k a stk mem) none
       (.expr (.src e) (.asmOp add3Info #[lv intTy] #[rv intTy, rv intTy]
-        [some (.loc (.blk 0 0) [⟨false, 0, 0, 4, false, false, false⟩]), some (.val (.int 1) [⟨true, 0, 0, 4, false, false, false⟩]), none]
+        [some (.loc (.blk 0 0) [⟨false, 0, 0, 4, false, false, false, .plain⟩]), some (.val (.int 1) [⟨true, 0, 0, 4, false, false, false, .plain⟩]), none]
         j) k a stk mem) := by
   intro h
   cases h with
   | asmNext _ hn =>
     exact hn 0 _ rfl (by
-      exact ⟨_, List.mem_singleton_self _, _, List.mem_singleton_self _, ⟨rfl, .inl ⟨rfl, rfl⟩⟩, .inl rfl⟩)
+      exact ⟨_, List.mem_singleton_self _, _, List.mem_singleton_self _, ⟨rfl, .inl ⟨rfl, rfl, Iff.rfl⟩⟩, .inl rfl⟩)
   | call _ hc => cases hc <;> (have hp := ‹Plug _ _ _ _›; cases hp)
 
 /-- `asm ("" : "=r"(x))`. -/
@@ -445,10 +445,12 @@ theorem asm_bits_out_stuck (log : List Event) (k : Cont) (a : Act) (stk : List F
     have := (hok _ (List.mem_singleton_self _)).1 (by decide)
     exact absurd this.2.2 (by decide)
   cases h with
+  | alloca _ _ _ hp _ => cases hp
+  | allocaUB _ _ hp _ _ => cases hp
   | exprStep _ hp hr => obtain ⟨_, hp⟩ := hp.plug; cases hp; cases hr
   | exprUB hp hr => cases hp; cases hr
   | exprUBSome hp hr => cases hp; cases hr <;> (try cases ‹BFRedex _ _›) <;> simp [RedInSlice, NullptrRedex] at *
-  | exprConflictUB hp => cases hp
+  | exprConflictUB hx => obtain ⟨_, _, _, _, _, hp, -⟩ := hx; cases hp
   | call _ hc => cases hc <;> (have hp := ‹Plug _ _ _ _›; cases hp)
   | trap _ hp => cases hp
   | vol _ hp hr => cases hp; cases hr
@@ -583,9 +585,9 @@ theorem asm_readonly_reg_output_late (log : List Event) (k : Cont) (a : Act) :
 (6.5p2): `asm ("" : "+r"(x) : "r"(x = 1))` is undefined, the input
 writing `x` unsequenced with the block's read of it. -/
 theorem asm_rw_read_conflict_ub (log : List Event) (k : Cont) (a : Act) (stk : List Frame) :
-    Step L .any log (.expr (.val (.int 1) [⟨true, 0, 0, 4, false, false, false⟩])
+    Step L .any log (.expr (.val (.int 1) [⟨true, 0, 0, 4, false, false, false, .plain⟩])
       (.asmOp addInfo #[lv intTy] #[rv intTy] [some (.loc (.blk 0 0) []), none] 1) k a stk mem) none .wrong := by
-  refine .asmUB (rs := [.loc (.blk 0 0) [], .val (.int 1) [⟨true, 0, 0, 4, false, false, false⟩]]) rfl rfl (addInfo_ok _ _ _ _) .refl (mem_placed _ _) (outsDisj_le1 (by decide)) ?_
+  refine .asmUB (rs := [.loc (.blk 0 0) [], .val (.int 1) [⟨true, 0, 0, 4, false, false, false, .plain⟩]]) rfl rfl (addInfo_ok _ _ _ _) .refl (mem_placed _ _) (outsDisj_le1 (by decide)) ?_
   · rintro ⟨m₁, args, vals, regs, ds, xs, ws, roots, m₂, ha, hnc, -⟩
     cases ha with
     | outW _ h => exact absurd h (by decide)
@@ -600,7 +602,7 @@ theorem asm_rw_read_conflict_ub (log : List Event) (k : Cont) (a : Act) (stk : L
         | inVal _ _ _ ha =>
           cases ha
           refine hnc 0 1 _ _ (by decide) rfl rfl
-            ⟨⟨false, 0, 0, 4, false, false, false⟩, ?_, ⟨true, 0, 0, 4, false, false, false⟩, ?_, ⟨rfl, .inl ⟨rfl, rfl⟩⟩, .inr rfl⟩ <;>
+            ⟨⟨false, 0, 0, 4, false, false, false, .plain⟩, ?_, ⟨true, 0, 0, 4, false, false, false, .plain⟩, ?_, ⟨rfl, .inl ⟨rfl, rfl, Iff.rfl⟩⟩, .inr rfl⟩ <;>
             simp [asmFootprints, asmItems, RExpr.touched, Chunk.size, lv, lvRepr]
         | outW h => exact absurd h (by decide)
         | outRW h => exact absurd h (by decide)
@@ -853,6 +855,8 @@ theorem asm_overlap_stuck (E : EnvSpec) (log : List Event) (k : Cont) (a : Act) 
     intro rs hh; rcases rs with _ | ⟨_, _ | ⟨_, _ | _⟩⟩ <;> simp at hh
     obtain ⟨rfl, rfl⟩ := hh; rfl
   cases h with
+  | alloca _ _ _ hp _ => cases hp
+  | allocaUB _ _ hp _ _ => cases hp
   | atomic _ hp _ ha => cases hp; cases ha
   | atomicVol _ hp hv => cases hp; cases hv
   | atomicUB hp har => cases hp; cases har
@@ -861,7 +865,7 @@ theorem asm_overlap_stuck (E : EnvSpec) (log : List Event) (k : Cont) (a : Act) 
   | exprStep _ hp hr => obtain ⟨_, hp⟩ := hp.plug; cases hp; cases hr
   | exprUB hp hr => cases hp; cases hr
   | exprUBSome hp hr => cases hp; cases hr <;> (try cases ‹BFRedex _ _›) <;> simp [RedInSlice, NullptrRedex] at *
-  | exprConflictUB hp => cases hp
+  | exprConflictUB hx => obtain ⟨_, _, _, _, _, hp, -⟩ := hx; cases hp
   | call _ hc => cases hc <;> (have hp := ‹Plug _ _ _ _›; cases hp)
   | trap _ hp => cases hp
   | vol _ hp hr => cases hp; cases hr
@@ -919,12 +923,13 @@ theorem asm_overlap_indet_not_ub (E : EnvSpec) (log : List Event) (k : Cont) (a 
     intro rs hh; rcases rs with _ | ⟨_, _ | ⟨_, _ | ⟨_, _ | _⟩⟩⟩ <;> simp at hh
     obtain ⟨rfl, rfl, rfl⟩ := hh; rfl
   cases h with
+  | allocaUB _ _ hp _ _ => cases hp
   | atomicUB hp har => cases hp; cases har
   | atomicVolUB hp har => cases hp; cases har
   | atomicUBSome hp hu => cases hp; cases hu
   | exprUB hp hr => cases hp; cases hr
   | exprUBSome hp hr => cases hp; cases hr <;> (try cases ‹BFRedex _ _›) <;> simp [RedInSlice, NullptrRedex] at *
-  | exprConflictUB hp => cases hp
+  | exprConflictUB hx => obtain ⟨_, _, _, _, _, hp, -⟩ := hx; cases hp
   | callUB hp => cases hp
   | stmtExprUB _ hp => cases hp
   | exprAggUB hp => cases hp
@@ -940,8 +945,8 @@ theorem asm_overlap_indet_not_ub (E : EnvSpec) (log : List Event) (k : Cont) (a 
 in its upper half (two members of a union) overlap; two `short`s side
 by side do not. -/
 theorem asm_disjoint_widths :
-    ¬ AsmDisjoint [⟨true, 0, 0, 4, false, false, false⟩, ⟨true, 0, 2, 2, false, false, false⟩] ∧
-    AsmDisjoint [⟨true, 0, 0, 2, false, false, false⟩, ⟨true, 0, 2, 2, false, false, false⟩] := by
+    ¬ AsmDisjoint [⟨true, 0, 0, 4, false, false, false, .plain⟩, ⟨true, 0, 2, 2, false, false, false, .plain⟩] ∧
+    AsmDisjoint [⟨true, 0, 0, 2, false, false, false, .plain⟩, ⟨true, 0, 2, 2, false, false, false, .plain⟩] := by
   refine ⟨fun h => by have := h 0 1 _ _ (by decide) rfl rfl; simp at this, ?_⟩
   intro i j t u hij hi hj
   rcases i with _ | _ | i <;> rcases j with _ | _ | j <;> simp at hi hj hij <;> subst hi hj <;> simp
@@ -1111,6 +1116,7 @@ theorem asm_bitfield_output_stuck (X : Ctx) (e : Ast.Expr) (c : CompositeId) (i 
   cases h with
   | defer hs => cases hs
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+  | _ => cases ‹vmKids _ = some _›
 
 /-- **An array of arrays is a memory operand**: `"m"(*p)` for
 `int (*p)[2][2]` has a layout (16 bytes), so the block's operands have
@@ -1391,12 +1397,13 @@ theorem asm_unplaced_operand_not_ub (log : List Event) (k : Cont) (a : Act) :
   have h0 : asmMemory immInfo = false := by simp [asmMemory, immInfo, mkInfo]
   intro h
   cases h with
+  | allocaUB _ _ hp _ _ => cases hp
   | atomicUB hp har => cases hp; cases har
   | atomicVolUB hp har => cases hp; cases har
   | atomicUBSome hp hu => cases hp; cases hu
   | exprUB hp hr => cases hp; cases hr
   | exprUBSome hp hr => cases hp; cases hr <;> (try cases ‹BFRedex _ _›) <;> simp [RedInSlice, NullptrRedex] at *
-  | exprConflictUB hp => cases hp
+  | exprConflictUB hx => obtain ⟨_, _, _, _, _, hp, -⟩ := hx; cases hp
   | callUB hp => cases hp
   | stmtExprUB _ hp => cases hp
   | exprAggUB hp => cases hp
@@ -1694,6 +1701,8 @@ theorem asm_volatile_out_stuck (log : List Event) (k : Cont) (a : Act) (stk : Li
     have := (hok _ (List.mem_singleton_self _)).1 (by decide)
     exact absurd this.1 (by decide)
   cases h with
+  | alloca _ _ _ hp _ => cases hp
+  | allocaUB _ _ hp _ _ => cases hp
   | atomic _ hp _ ha => cases hp; cases ha
   | atomicVol _ hp hv => cases hp; cases hv
   | atomicUB hp har => cases hp; cases har
@@ -1702,7 +1711,7 @@ theorem asm_volatile_out_stuck (log : List Event) (k : Cont) (a : Act) (stk : Li
   | exprStep _ hp hr => obtain ⟨_, hp⟩ := hp.plug; cases hp; cases hr
   | exprUB hp hr => cases hp; cases hr
   | exprUBSome hp hr => cases hp; cases hr <;> (try cases ‹BFRedex _ _›) <;> simp [RedInSlice, NullptrRedex] at *
-  | exprConflictUB hp => cases hp
+  | exprConflictUB hx => obtain ⟨_, _, _, _, _, hp, -⟩ := hx; cases hp
   | call _ hc => cases hc <;> (have hp := ‹Plug _ _ _ _›; cases hp)
   | trap _ hp => cases hp
   | vol _ hp hr => cases hp; cases hr
@@ -1857,7 +1866,7 @@ def vconfC : ExprCont :=
 
 theorem vconf_read_conflicts : vconfC.asmConflict [SemTestsVolRMW.rd] :=
   ⟨0, _, rfl, ⟨SemTestsVolRMW.rd, by simp, SemTestsVolRMW.wr, by simp [RExpr.touched],
-    ⟨rfl, .inl ⟨rfl, rfl⟩⟩, .inr rfl⟩⟩
+    ⟨rfl, .inl ⟨rfl, rfl, Iff.rfl⟩⟩, .inr rfl⟩⟩
 
 /-- **The increment's read conflicts with the earlier operand's write**
 (C11 6.5p2): undefined after the read's event, without the write

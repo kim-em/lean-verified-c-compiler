@@ -104,6 +104,16 @@ theorem units_paramsNotComp (hU : Units L) : ParamsNotComp L := by
   simp only [Typed.func, Bool.and_eq_true, List.all_eq_true] at h
   exact slice_notComp (h.1.1.1.1.1.1.1.2 q hq)
 
+/-- Nor one of atomic complex type. -/
+theorem units_paramsNotAtomicCplx (hU : Units L) : ParamsNotAtomicCplx L := by
+  intro u sym d body hdef q hq
+  obtain ⟨P, hP⟩ := funDefIn_unit hdef
+  have hPm : P ∈ L.units := List.mem_of_getElem? hP
+  obtain ⟨hd, hbd⟩ := funDefIn_mem hP hdef
+  have h := (defFacts (hU.typed P hPm) (hU.scope P hPm) hd hbd).func
+  simp only [Typed.func, Bool.and_eq_true, List.all_eq_true] at h
+  exact slice_notAtomicCplx (h.1.1.1.1.1.1.1.2 q hq)
+
 /-- Nor one of enumerated type. -/
 theorem units_paramsNotEnum (hU : Units L) : ParamsNotEnum L := by
   intro u sym d body hdef q hq
@@ -274,6 +284,17 @@ theorem SInv.step (hU : Units L) {log : List Event} {s s' : State} {l : Option E
       by rw [af.unit]; exact hP, goodS_null, .inl ⟨fun s hs => (hbody s hs).congr af.body af.fn, xs.toList, B, rfl,
       af.bound, .inr (hk.congr af.body af.fn fun x hx => af.other x fun h => hfresh x h hx)⟩⟩
   | blockUB => trivial
+  -- Variable length arrays and `alloca` are outside the slice.
+  | vlaBoundS | vlaAllocS | vlaFreeS | vlaExitS | vmDeclS | vmStaticS =>
+    obtain ⟨-, -, P, B, -, hg, -⟩ := hs
+    simp [GoodS, Typed.stmt] at hg
+  | vlaBoundV | vlaAllocV =>
+    obtain ⟨-, -, P, B, -, -, -, -, hc, -⟩ := hs
+    exact hc.elim
+  | vlaBoundUB | vlaAllocUB | allocaUB => trivial
+  | alloca _ _ _ hp =>
+    obtain ⟨-, -, -, -, -, he, -⟩ := hs
+    exact (not_GR_embedder (plugRet_GR hp he).1).elim
   | @initS x steps k a stk m b lv hb hlv _ =>
     obtain ⟨hm, hact, P, B, hP, hg, hk⟩ := hs
     replace hk := goodK_of hk (by nostop)
@@ -555,7 +576,7 @@ theorem SInv.step (hU : Units L) {log : List Event} {s s' : State} {l : Option E
     obtain ⟨_, _, _, _, _, _, _, _, hc, _⟩ := hs
     exact hc.elim
   | initBFUB => trivial
-  | initVolUB => trivial
+  | initVolUB | initVolCplxUB => trivial
   | initNullptr _ _ _ hst =>
     obtain ⟨hm, hact, P, B, hP, -, -, -, -, hk⟩ := hs
     obtain ⟨hm', hkp⟩ := hm.pres (initialise_pres hst)

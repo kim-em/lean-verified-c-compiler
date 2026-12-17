@@ -553,7 +553,7 @@ a member of the object (`s[s[0].x++]`, the store to `x`, offset 4,
 pending) has no step (`WriteClash`, C17 6.5p2, as `Red.load`):
 undefined (`Step.exprAggUB`). -/
 theorem load_agg_clash (r : RExpr) (m' : Mem) :
-    ¬ Red X (.op (.conv .lvalue (lv ptTy) false false) ptTy [.loc (.blk 0 0) [⟨true, 0, 4, 4, false, false, false⟩]])
+    ¬ Red X (.op (.conv .lvalue (lv ptTy) false false) ptTy [.loc (.blk 0 0) [⟨true, 0, 4, 4, false, false, false, .plain⟩]])
       (mObj 24) r m' := by
   refine VerifiedCC.C.noStep_of_imm (by simp [RExpr.done]) (by simp) (fun r' m' h hnp => ?_) _ _
   cases h with
@@ -570,13 +570,13 @@ theorem load_agg_clash (r : RExpr) (m' : Mem) :
     | mk hr _ =>
       cases hr with
       | blk =>
-        exact hc ⟨false, 0, 4, 1, false, false, true⟩ (List.mem_append_right _ (List.mem_map.2 ⟨4, by simp, rfl⟩))
-          ⟨_, List.mem_singleton_self _, rfl, rfl, rfl, .inr (.inr ⟨rfl, rfl, by decide, by decide⟩)⟩
+        exact hc ⟨false, 0, 4, 1, false, false, true, .plain⟩ (List.mem_append_right _ (List.mem_map.2 ⟨4, by simp, rfl⟩))
+          ⟨_, List.mem_singleton_self _, rfl, rfl, rfl, .inr (.inr (.inl ⟨rfl, rfl, by decide, by decide⟩))⟩
 
 /-- A whole access touches every byte: it conflicts (C17 6.5p2) with an
 unsequenced store to a member, `x` at offset 4. -/
-theorem load_agg_touches : Conflict (aggTouches false 0 0 16) [⟨true, 0, 4, 4, false, false, false⟩] :=
-  ⟨⟨false, 0, 4, 1, false, false, true⟩, by decide, ⟨true, 0, 4, 4, false, false, false⟩, by simp,
+theorem load_agg_touches : Conflict (aggTouches false 0 0 16) [⟨true, 0, 4, 4, false, false, false, .plain⟩] :=
+  ⟨⟨false, 0, 4, 1, false, false, true, .plain⟩, by decide, ⟨true, 0, 4, 4, false, false, false, .plain⟩, by simp,
     ⟨rfl, .inr (.inl ⟨rfl, rfl, by decide, by decide⟩)⟩, .inr rfl⟩
 
 def wTy : QualType := .mk (.composite 12) {} none
@@ -603,7 +603,7 @@ theorem load_agg_bitfield_conflict {v : Val} {f : Footprint} {m' : Mem}
     | mk hr _ =>
       cases hr with
       | blk =>
-        refine ⟨⟨false, 0, bfTouchBase, 1, false, false, true⟩, ?_, bfTouch wBf true 0 0, ?_, ?_, .inr rfl⟩
+        refine ⟨⟨false, 0, bfTouchBase, 1, false, false, true, .plain⟩, ?_, bfTouch wBf true 0 0, ?_, ?_, .inr rfl⟩
         · simp only [List.nil_append, List.mem_append, aggBits]
           exact .inl (List.mem_map.2 ⟨0, by simp, rfl⟩)
         · simp [bfFoot]
@@ -630,7 +630,7 @@ theorem load_agg_bf_clash_ub (r : RExpr) (m' : Mem) :
     | mk hr _ =>
       cases hr with
       | blk =>
-        exact hc ⟨false, 0, bfTouchBase, 1, false, false, true⟩ (List.mem_append_left _ (List.mem_map.2 ⟨0, by simp, rfl⟩))
+        exact hc ⟨false, 0, bfTouchBase, 1, false, false, true, .plain⟩ (List.mem_append_left _ (List.mem_map.2 ⟨0, by simp, rfl⟩))
           ⟨bfTouch wBf true 0 0, List.mem_singleton_self _, rfl, rfl, rfl,
             .inl ⟨by simp [bfTouch, wBf], by simp [bfTouch, wBf]⟩⟩
 
@@ -758,6 +758,7 @@ theorem cast_agg_void_none :
     | fltToInt _ h => cases h
     | fltToFlt _ h => cases h
     | fltToWide _ h => cases h
+    | fltToCplx _ h | cplxToCplx _ h | cplxToFlt _ h | cplxToInt _ h | cplxToWide _ h => cases h
   | convEnumFlt _ hs => cases hs
 
 /-- `u.a = flag ? seed : (0, u.c).s` with `flag` false (Codex round
@@ -844,14 +845,14 @@ theorem assign_agg_exact_ok : ¬ AggSrcOverlap (aggTouches false 0 0 16) 0 0 16 
 the comma's settled left operand first, is undefined when `u.b` overlaps
 `u.a` inexactly. -/
 theorem assign_agg_overlap_comma :
-    AggSrcOverlap ([⟨false, 0, 20, 4, true, false, false⟩] ++ aggTouches false 0 8 16) 0 0 16 :=
+    AggSrcOverlap ([⟨false, 0, 20, 4, true, false, false, .plain⟩] ++ aggTouches false 0 8 16) 0 0 16 :=
   ⟨8, rfl, by decide, by decide, by decide⟩
 
 /-- `s = e` where `e` has an unsettled store to `s.x` (bytes 4 to 7):
 the assignment's store to every byte of `s` is unsequenced with it
 (C17 6.5p2, 6.5.16p3), undefined (`WriteClash`). -/
 theorem assign_agg_clash_ub (r : RExpr) (m' : Mem) :
-    ¬ Red X (.op (.assign (lv ptTy) (rd ptTy)) ptTy [.loc (.blk 0 0) [], .val (.agg ones) [⟨true, 0, 4, 4, false, false, false⟩]])
+    ¬ Red X (.op (.assign (lv ptTy) (rd ptTy)) ptTy [.loc (.blk 0 0) [], .val (.agg ones) [⟨true, 0, 4, 4, false, false, false, .plain⟩]])
       (mObj 24) r m' := by
   refine VerifiedCC.C.noStep_of_imm (by simp [RExpr.done]) (by simp) (fun r' m' h hnp => ?_) _ _
   cases h with
@@ -868,8 +869,8 @@ theorem assign_agg_clash_ub (r : RExpr) (m' : Mem) :
     cases hs with
     | mk hr _ _ _ =>
       cases hr
-      exact hcl ⟨true, 0, 4, 1, false, false, true⟩ (by decide)
-        ⟨⟨true, 0, 4, 4, false, false, false⟩, by simp, rfl, rfl, rfl, .inr (.inr ⟨rfl, rfl, by decide, by decide⟩)⟩
+      exact hcl ⟨true, 0, 4, 1, false, false, true, .plain⟩ (by decide)
+        ⟨⟨true, 0, 4, 4, false, false, false, .plain⟩, by simp, rfl, rfl, rfl, .inr (.inr (.inl ⟨rfl, rfl, by decide, by decide⟩))⟩
 
 /-- `a[a[0].b++] = t` for `struct w a[...]`: the assignment's store to
 `a[0]` is unsequenced with the pending store to its bit-field `b`
@@ -893,7 +894,7 @@ theorem assign_agg_bf_clash_ub (r : RExpr) (m' : Mem) :
     cases hs with
     | mk hr _ _ _ =>
       cases hr
-      exact hcl ⟨false, 0, bfTouchBase, 1, false, false, true⟩ (List.mem_append_left _ (List.mem_map.2 ⟨0, by simp, rfl⟩))
+      exact hcl ⟨false, 0, bfTouchBase, 1, false, false, true, .plain⟩ (List.mem_append_left _ (List.mem_map.2 ⟨0, by simp, rfl⟩))
         ⟨bfTouch wBf true 0 0, List.mem_singleton_self _, rfl, rfl, rfl, .inl ⟨by simp [bfTouch, wBf], by simp [bfTouch, wBf]⟩⟩
 
 /-- `struct w` has no volatile part. -/
@@ -925,7 +926,7 @@ theorem assign_agg_offset_bits :
     rcases i with _ | _ | i <;> simp at hf <;> subst hf <;> simp [Conflict]
   · intro t _ ⟨x, hx, _⟩; simp at hx
   · exact fun ⟨off', hdrop, _⟩ => by simp [aggTouches] at hdrop
-  · exact ⟨⟨true, 0, bfTouchBase + 32, 1, false, false, true⟩, List.mem_map.2 ⟨0, by simp, rfl⟩,
+  · exact ⟨⟨true, 0, bfTouchBase + 32, 1, false, false, true, .plain⟩, List.mem_map.2 ⟨0, by simp, rfl⟩,
       bfTouch wBf false 0 4, List.mem_singleton_self _, ⟨rfl, .inl ⟨by simp [bfTouch, wBf], by simp [bfTouch, wBf]⟩⟩, .inl rfl⟩
   · rintro ⟨x, hx, y, hy, ⟨_, h⟩, _⟩
     simp only [aggBitWrites, List.mem_map, List.mem_range] at hx
@@ -939,7 +940,7 @@ the same object in the other, both at offset 20 of the block, outside
 neither. -/
 theorem assign_agg_conflict_ub (r : RExpr) (m' : Mem) :
     ¬ Red X (.op (.assign (lv ptTy) (rd ptTy)) ptTy
-      [.loc (.blk 0 0) [⟨false, 0, 20, 4, false, false, false⟩], .val (.agg ones) [⟨true, 0, 20, 4, false, false, false⟩]]) (mObj 24) r m' := by
+      [.loc (.blk 0 0) [⟨false, 0, 20, 4, false, false, false, .plain⟩], .val (.agg ones) [⟨true, 0, 20, 4, false, false, false, .plain⟩]]) (mObj 24) r m' := by
   refine VerifiedCC.C.noStep_of_imm (by simp [RExpr.done]) (by simp) (fun r' m' h hnp => ?_) _ _
   cases h with
   | defer => exact hnp _ _ rfl
@@ -951,7 +952,7 @@ theorem assign_agg_conflict_ub (r : RExpr) (m' : Mem) :
   | assignNullptr _ ht => cases ht
   | assignAgg _ _ _ _ _ hnc =>
     exact hnc 0 1 _ _ (by decide) rfl rfl
-      ⟨⟨false, 0, 20, 4, false, false, false⟩, by simp, ⟨true, 0, 20, 4, false, false, false⟩, by simp, ⟨rfl, .inl ⟨rfl, rfl⟩⟩, .inr rfl⟩
+      ⟨⟨false, 0, 20, 4, false, false, false, .plain⟩, by simp, ⟨true, 0, 20, 4, false, false, false, .plain⟩, by simp, ⟨rfl, .inl ⟨rfl, rfl, Iff.rfl⟩⟩, .inr rfl⟩
 
 /-! ### Members of values that are not lvalues -/
 
@@ -2094,7 +2095,7 @@ volatile-member structure type (`VolAggParams`): the guard of
 theorem int_vol_agg_not_ub (E : EnvSpec) (log : List Event) {u₀ m args fty kids}
     (hx : IntVolAgg L m kids) (hr : CallReady L E log u₀ m args fty kids) :
     ¬ CallUBGuard L E log u₀ m args fty kids := by
-  rintro ⟨⟨-, -, h⟩ | h, -⟩
+  rintro ⟨⟨-, -, h, -⟩ | h, -⟩
   · exact h hx
   · exact h hr
 
@@ -2169,6 +2170,7 @@ theorem ret_agg_internal (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Co
 theorem noExprConflict_one (n : ExprNode) (ty : QualType) (k : RExpr)
     (hk : ∀ n' ty' kids' r' e', ¬ Plug k (.op n' ty' kids') r' e') : ¬ ExprConflict (.op n ty [k]) := by
   rintro ⟨n', ty', kids', r', e', hp, i, j, ki, kj, hij, hi, hj, -⟩
+  replace hi := unseqKids_getElem? hi; replace hj := unseqKids_getElem? hj
   cases hp with
   | here => rcases i with _ | _ | i <;> rcases j with _ | _ | j <;> simp at hi hj hij
   | kid hk' hp' =>
@@ -2242,7 +2244,8 @@ theorem call_missing_variadic_ub (E : EnvSpec) (log : List Event) (c : ExprCont)
       | here =>
         obtain ⟨rfl, rfl⟩ := hvals hv
         obtain ⟨rfl, rfl⟩ := lv_callee hn hb hk hd
-        simp [vaArgsOf, vaLayout, vaWords, missingE, SemTestsVarargs.bodyV, Ast.Expr.ty, ptTy, QualType.ty] at hl
+        have hs : ∀ m, snapLens a m (.composite 0) = .composite 0 := fun _ => rfl
+        simp [vaArgsOf, vaLayout, vaWords, missingE, SemTestsVarargs.bodyV, Ast.Expr.ty, ptTy, QualType.ty, hs] at hl
       | kid hi hp' =>
         rename_i i _ _
         rcases i with _ | _ | _ | i <;> simp at hi <;> subst hi <;> cases hp'

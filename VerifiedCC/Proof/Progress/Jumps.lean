@@ -299,6 +299,17 @@ theorem JInv.step (hU : Units L) {log : List Event} {s s' : State} {l : Option E
   | block => exact ⟨jumps_null, ⟨jumpsArr_mem (by simpa [Typed.jumps, JC, Cont.inLoop, Cont.inBrk] using hj.1), hj.2.1⟩, hj.2.2⟩
   | blockUB => trivial
   | trap => trivial
+  -- Variable length arrays and `alloca` are outside the slice.
+  | vlaBoundS | vlaAllocS | vlaFreeS | vlaExitS | vmDeclS | vmStaticS =>
+    obtain ⟨-, -, P, B, -, hg, -⟩ := hs
+    simp [GoodS, Typed.stmt] at hg
+  | vlaBoundV | vlaAllocV =>
+    obtain ⟨-, -, P, B, -, -, -, -, hc, -⟩ := hs
+    exact hc.elim
+  | vlaBoundUB | vlaAllocUB | allocaUB => trivial
+  | alloca _ _ _ hp =>
+    obtain ⟨-, -, -, -, -, he, -⟩ := hs
+    exact (not_GR_embedder (plugRet_GR hp he).1).elim
   | initS | initAgg => exact ⟨jumps_null, hj.2.1, hj.2.2⟩
   | initNil => exact ⟨jumps_null, hj.2.1, hj.2.2⟩
   | initStore => exact ⟨trivial, hj.2.1, hj.2.2⟩
@@ -392,7 +403,7 @@ theorem JInv.step (hU : Units L) {log : List Event} {s s' : State} {l : Option E
   | retMissingUB => trivial
   | initV => exact ⟨jumps_null, hj.2.1, hj.2.2⟩
   | initVol => exact ⟨jumps_null, hj.2.1, JF.recordEv hj.2.2 _⟩
-  | initVolUB => trivial
+  | initVolUB | initVolCplxUB => trivial
   | initIndet | initNullptr | pragmaS => exact ⟨jumps_null, hj.2.1, hj.2.2⟩
   | retNoreturnUB | initNullptrUB | extRetNoreturnUB => trivial
   | initUB => trivial

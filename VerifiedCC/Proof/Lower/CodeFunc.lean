@@ -33,16 +33,16 @@ theorem liftOpt_ok {α : Type} {msg : String} {o : Option α} {a : α} (h : lift
   cases o <;> cases h; rfl
 
 /-- **Functions**: what `func` produced. -/
-theorem func_inv {T : Target} {P : Program} {f : FunctionDecl} {body : FunctionBody} {fn : Lc.Func}
-    (h : func T P f body = .ok fn) :
-    fn.name = refOf f.symbol f.linkage ∧ sigOf? T f.type = some fn.sig ∧
+theorem func_inv {T : Target} {P : Program} {f : FunctionDecl} {body : FunctionBody} {fn : Lc.Func} {fl : Bool}
+    (h : func T P f body fl = .ok fn) :
+    fn.name = refOf f.symbol f.linkage ∧ sigOf? T f.type fl = some fn.sig ∧
       (funcVars body).zipIdx.mapM (fun (v, i) => do
         let size ← liftOpt s!"the object '{v.name}' has a type of no size" (C.objSize T P.composites v.type.ty)
         pure ({ id := i, size, align := C.localAlign T P.composites v, writable := !C.constObj v.type } : SlotDecl)) = .ok fn.slots ∧
       body.params.toList.zipIdx.mapM (fun (p, i) => do
-        let t ← liftOpt s!"the parameter '{p.var.name}' has a type outside the lowering's" (styOf? T p.var.type.ty)
+        let t ← liftOpt s!"the parameter '{p.var.name}' has a type outside the lowering's" (styOf? T p.var.type.ty fl)
         pure (i, t)) = .ok fn.params ∧
-      ∃ n, LowS (funcCtx T P body) body.body 0 fn.body n := by
+      ∃ n, LowSAt fl (funcCtx T P body) body.body 0 fn.body n := by
   unfold func at h
   obtain ⟨slots, hs, h⟩ := bind_ok h
   obtain ⟨params, hp, h⟩ := bind_ok h
@@ -54,7 +54,7 @@ theorem func_inv {T : Target} {P : Program} {f : FunctionDecl} {body : FunctionB
   · cases hsig'
   refine ⟨rfl, hsig', hs, hp, ?_⟩
   unfold run at hb
-  cases hr : (stmt (funcCtx T P body) body.body).run {} with
+  cases hr : (stmt (funcCtx T P body) body.body fl).run {} with
   | error e => rw [funcCtx] at hr; simp only [funcVars] at hr; rw [hr] at hb; cases hb
   | ok p =>
     have hr' := hr
@@ -62,8 +62,8 @@ theorem func_inv {T : Target} {P : Program} {f : FunctionDecl} {body : FunctionB
     exact ⟨_, lowS_setPaths _ (stmt_inv _ _ _ _ _ hr').1⟩
 
 /-- A function `func` lowers returns no pointer to a function. -/
-theorem func_retFnPtr {T : Target} {P : Program} {f : FunctionDecl} {body : FunctionBody} {fn : Lc.Func}
-    (h : func T P f body = .ok fn) : retFnPtr f.type.ret = false := by
+theorem func_retFnPtr {T : Target} {P : Program} {f : FunctionDecl} {body : FunctionBody} {fn : Lc.Func} {fl : Bool}
+    (h : func T P f body fl = .ok fn) : retFnPtr f.type.ret = false := by
   unfold func at h
   obtain ⟨_, -, h⟩ := bind_ok h
   obtain ⟨_, -, h⟩ := bind_ok h

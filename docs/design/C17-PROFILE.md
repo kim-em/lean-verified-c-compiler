@@ -749,7 +749,7 @@ unreachable, and decision 52 makes it exact.
   *)&s)[1] == 0, 0 };`, a store `s.b = 42` and a jump back, the
   comparison reads padding byte 1 as 0, as on main, not an indeterminate
   byte: C17 gives it an unspecified value (6.2.6.1p6), and the zero is
-  the choice c17-11 and c17-44 name. The intake refuses these jumps
+  the choice c17-11 and c17-51 name. The intake refuses these jumps
   anyway (`slice.jump-init`, `slice.goto-reinit`).
   The semantics tells them apart by a per-object fresh flag, set when
   scope entry allocates the block and cleared by any store into the
@@ -768,7 +768,7 @@ unreachable, and decision 52 makes it exact.
   field's bits indeterminate until its step, so after a `memcpy` of
   indeterminate bytes into the earlier instance of such a compound
   literal, an initialiser branching on that byte through a pointer to
-  it would go `wrong` where today's zero is defined (c17-44 names that
+  it would go `wrong` where today's zero is defined (c17-51 names that
   zero for literals). Narrowing it to the uncovered bits is that
   entry's retirement, a later PR (section 9). On fresh storage PR 4 keeps the full prefill,
   every bit outside the volatile members, those a partial bit-field
@@ -1447,7 +1447,7 @@ to be checked there, not at a later use (a read that is only copied or
 discarded is undefined too). PR 4 does not add that check where today's
 fill makes the field's bits determinate: after a `goto` skips `struct {
 unsigned a:1, b:1; } s;`, `s.a = 1; return s.b;` is defined today for
-every fill, and checking it would retire c17-116, which PR 4 keeps
+every fill, and checking it would retire c17-123, which PR 4 keeps
 (section 9). The check lands with that entry's retirement PR, at the
 lvalue conversion, and the C-SEMANTICS 6.3.2.1p2 annotation stays until
 then; otherwise a field of a
@@ -1477,7 +1477,7 @@ is one too: `out = p->b` for `volatile unsigned out` chooses one
 permitted value before `VolStep.store`, and that value is both the
 memory write and the event's (`VolAbi` needs no `.mixed` case). PR 4
 does not retire the C-SEMANTICS entries that fix a bit-field's unwritten
-bits at the write or the copy (c17-26, c17-41, c17-115, c17-116): its
+bits at the write or the copy (c17-26, c17-48, c17-122, c17-123): its
 filled bits keep one value per identity for the run, copies included,
 as today's are, so those "more defined" rows stay. Retiring them, which
 makes some programs undefined that are defined today (`if (p->b) sink(10
@@ -1720,8 +1720,8 @@ own later PR, scoped to one named C-SEMANTICS entry. Its obligation is
 Safe today ⇒ Safe after the PR, as PR 4's (section 5.1), except for new
 `wrong` executions that carry that entry's C17 clause and anchor, each
 listed in the PR's table; any other new `wrong` is a stop. This holds
-for every later entry, the retirement of c17-26, c17-41, c17-115 and
-c17-116 (fixed bit-field values) included.
+for every later entry, the retirement of c17-26, c17-48, c17-122 and
+c17-123 (fixed bit-field values) included.
 
 PR 1 and PR 2 are independent of each other and of the representation
 work, and can run while PR 3 waits for #165. PRs 3 and 4 are the shared-
@@ -1792,7 +1792,7 @@ where designation is known.
 - lifting the driver's blanket `.atomics` refusal (`frontendProfile`,
   Driver/Frontend.lean) removes the only guard of the folded
   `__atomic_is_lock_free` that drops its argument's side effect
-  (C-SEMANTICS c17-69; `Slice.check` accepts the folded AST). PR 5b
+  (C-SEMANTICS c17-76; `Slice.check` accepts the folded AST). PR 5b
   depends on keeping a targeted refusal of that builtin before
   elaboration, or on the frontend preserving the operand's evaluation;
   a test of the blanket refusal does not protect the new intake;
@@ -1836,7 +1836,7 @@ byte of an active volatile member (section 8).
 entry less defined than C17 with no tested intake refusal):
 - a driver test that `lean-cc` refuses `__atomic_is_lock_free` in
   source before elaboration (`frontendProfile` without atomics), for
-  c17-69's folded lock-free query; blocking, in the decision-72 audit
+  c17-76's folded lock-free query; blocking, in the decision-72 audit
   PR (to be opened).
 
 **Open for the inventory** (docs/C-SEMANTICS.md's annotations and
