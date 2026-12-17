@@ -1505,6 +1505,20 @@ if plt=$(mktemp -d); then
   got=$("$root/scripts/pipefail-lint.sh" "$plt/fdrebind.sh" < /dev/null 2>&1 | sed 's|^.*/||; s|: .*||')
   [ "$got" = "fdrebind.sh:1" ] && pass "#104: the lint follows a descriptor rebound to the pipe (3<&0)" \
     || fail "#104: the lint reports '$got' for fdrebind.sh"
+  # Codex round 14 on PR #206: a terminal \c is itself, so the quote
+  # closes (reported); a ;; split by a continued line, and a here-document
+  # pending while a substitution is open across lines (also one at the
+  # depth of a closed group), fail closed.
+  printf "x=\$'x\\\\c'\nseq 100000 | grep -q 1 # apostrophe: '\n" > "$plt/ansic.sh"
+  got=$("$root/scripts/pipefail-lint.sh" "$plt/ansic.sh" < /dev/null 2>&1 | sed 's|^.*/||; s|: .*||')
+  [ "$got" = "ansic.sh:2" ] && pass "#104: the lint reads a terminal \\c in \$'...' as itself" \
+    || fail "#104: the lint reports '$got' for ansic.sh"
+  printf 'x="$(case 1 in 1) :;\\\n; 2) :;; esac)"\n' > "$plt/semicont.sh"
+  lint_cannot "$plt/semicont.sh"
+  printf 'cat <<END "$(printf x\n)"\nbody\nEND\n' > "$plt/hdpend.sh"
+  lint_cannot "$plt/hdpend.sh"
+  printf "{ cat <<true; } | printf '%%s\\\\n' \$(\nseq 100000 | grep -q 1\ntrue\n)\nbody\ntrue\n" > "$plt/hdpend2.sh"
+  lint_cannot "$plt/hdpend2.sh"
   printf 'producer | grep -q pat\n' > "$plt/nogit/mode=other.sh"
   got=$(cd "$plt/nogit" && "$root/scripts/pipefail-lint.sh" mode=other.sh); r=$?
   [ "$r" -eq 1 ] && [ "$got" = "mode=other.sh:1: producer | grep -q pat" ] \

@@ -48,7 +48,9 @@
 # command, process or backquote substitution, on an input process
 # substitution in a command or frame that reads a pipe, on an extended
 # (extglob) case pattern or a line continued inside a case pattern, on an
-# operator split by a continued line (`<\` then `<EOF`), and on a
+# operator split by a continued line (`<\` then `<EOF`, `;\` then `;`), on a
+# here-document still pending while a substitution is open across lines
+# (`cat <<END "$(...` then `)"`), and on a
 # here-document delimiter that is continued, has a non-ASCII `\u` escape,
 # or has a quote in an expansion, rather than model them.
 #
@@ -361,6 +363,8 @@ function ansiesc(line, i,   x, v, m) {
   # \cX is X with its high bits cleared, for any X (Codex round 9).
   # (And \c? is DEL: Codex round 10 on PR #206.)
   # (And \c\\ is one byte, 0x1c, both backslashes read: Codex round 11.)
+  # A \c at the end of the text is itself (Codex round 14 on PR #206).
+  if (x == "c" && (i > length(line) || substr(line, i, 1) == "\047")) { AV = "\\c"; return i }
   if (x == "c" && substr(line, i, 2) == "\\\\") { AV = sprintf("%c", 28); return i + 2 }
   if (x == "c" && i <= length(line)) { v = ORD[substr(line, i, 1)]; AV = sprintf("%c", substr(line, i, 1) == "?" ? 127 : v % 32); return i + 1 }
   if (x == "n") AV = "\n"; else if (x == "t") AV = "\t"; else if (x == "e" || x == "E") AV = "\033"
@@ -470,7 +474,7 @@ function scanline(line,    n, i, c, t, k, two, three, join, x, v, m, fd, toin, h
     # An operator split by a continued line (<\ then <EOF, $\ then (),
     # which Bash joins before it reads operators, is not followed (Codex
     # round 11 on PR #206).
-    if (c == "\\" && i == n && i > 1 && index("<>$|&", substr(line, i - 1, 1))) { printf "pipefail-lint: %s:%d: cannot scan: an operator split by a continued line (outside the subset the lint follows)\n", fname, FNR > "/dev/stderr"; bad = 1 }
+    if (c == "\\" && i == n && i > 1 && index("<>$|&;", substr(line, i - 1, 1))) { printf "pipefail-lint: %s:%d: cannot scan: an operator split by a continued line (outside the subset the lint follows)\n", fname, FNR > "/dev/stderr"; bad = 1 }
     # A line continued inside a case pattern, which Bash joins before it
     # reads the pattern, is not followed (Codex round 10 on PR #206).
     if (CASE[k] > 0 && CS[k, CASE[k]] == "pat" && c == "\\" && i == n) { printf "pipefail-lint: %s:%d: cannot scan: a line continued inside a case pattern (outside the subset the lint follows)\n", fname, FNR > "/dev/stderr"; bad = 1 }
@@ -584,8 +588,14 @@ function scanline(line,    n, i, c, t, k, two, three, join, x, v, m, fd, toin, h
   # opened them, not one inside a substitution still open (#104).
   if (nh > 0) {
     # Groups and subshells opened since do not delay it (`cat <<EOF | {`).
-    hs = 0; for (x = HDD[1] + 1; x <= d; x++) if (T[x] ~ /^(cmd|bt|pst|pst2)$/) hs = 1
+    # (Any substitution open, at any depth: one opened after a closed
+    # group can take the depth of the group; Codex round 14 on PR #206.)
+    hs = 0; for (x = 1; x <= d; x++) if (T[x] ~ /^(cmd|bt|pst|pst2)$/) hs = 1
     if (!hs) { inhd = 1; hi = 1; HJ = 0 }
+    # A substitution still open across the line with a here-document
+    # pending is outside the subset (Codex round 14 on PR #206): the
+    # scan fails.
+    else { printf "pipefail-lint: %s:%d: cannot scan: a here-document pending while a substitution is open across lines (outside the subset the lint follows)\n", fname, FNR > "/dev/stderr"; bad = 1 }
   }
 }
 function beginfile() {
