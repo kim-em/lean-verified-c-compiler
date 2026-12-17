@@ -113,7 +113,7 @@ designator's footprint has no step (C17 6.5p2, `Red.load`): undefined.
 theorem CUm.loadClash {cf fe : Bool} {e : Ast.Expr} {ty : QualType} {q : C.Ptr} {fp : C.Footprint}
     {c c' : C.Chunk} {al al' : Nat} {b : C.BlockId} {off : Nat} {m₁ : C.Mem} {v : C.Val} {r : Option AExpr}
     (hv : e.ty.quals.volatile = false) (hacc : C.accessOf L.target e.ty = some (c, al))
-    (hl : m.Load c' al' q b off m₁ v) (hc : C.WriteClash fp ⟨false, b, off, c.size, false, false⟩) :
+    (hl : m.Load c' al' q b off m₁ v) (hc : C.WriteClash fp ⟨false, b, off, c.size, false, false, C.lvRepr e⟩) :
     CUm L a G ρ (.op (.conv .lvalue e cf fe) ty [.loc q fp]) m m' r := by
   refine CUm.wrong ⟨fun k hk => by simp only [List.mem_cons, List.not_mem_nil, or_false] at hk; subst hk; rfl,
     hv, by rw [hacc]; rfl⟩ ?_
@@ -139,7 +139,7 @@ theorem step_load {cf fe : Bool} {e : Ast.Expr} {ty : QualType} {k : C.RExpr} {t
     have hag : AgreeBelow n₁ ρ (ρ.set ⟨t, ⟨n₁⟩⟩ v) := agree_set (Nat.le_refl _) _
     refine CUm.op1L (CUL.agree hk hr hag) fun q' fp hq => ?_
     rw [← eval_agree hag _ hr, hp] at hq; cases hq
-    by_cases hc : C.WriteClash fp ⟨false, b, off, (Cfg.chunkOf t).size, false, false⟩
+    by_cases hc : C.WriteClash fp ⟨false, b, off, (Cfg.chunkOf t).size, false, false, C.lvRepr e⟩
     · exact CUm.loadClash hv hacc hl hc
     · exact CUm.red (.load hv hacc hl hc) (valR_set (load_tyOK hl))
 
@@ -356,7 +356,7 @@ theorem step_assign {lv rv : Ast.Expr} {ty : QualType} {kl kr : C.RExpr} {t : St
     have hy' := hy.1
     rw [he] at hy'; cases hy'
     have hn : C.NodeInSlice L.target (.assign lv rv) ty := ⟨hv, by rw [hacc]; rfl⟩
-    by_cases hc : C.NoConflict [fx, fy] ∧ ¬ C.WriteClash (fx ++ fy) ⟨true, b, off, c.size, false, false⟩
+    by_cases hc : C.NoConflict [fx, fy] ∧ ¬ C.WriteClash (fx ++ fy) ⟨true, b, off, c.size, false, false, C.lvRepr lv⟩
     · exact CUm.red (.assign hv hacc hc.1 (hcr.store_iff.2 hst) hc.2) ⟨he, hy.2⟩
     · refine CUm.wrong ⟨fun k hk => by simp only [List.mem_cons, List.not_mem_nil, or_false] at hk; rcases hk with rfl | rfl <;> rfl, hn⟩ ?_
       rintro ⟨r', m'', hr⟩
@@ -370,8 +370,8 @@ theorem step_assign {lv rv : Ast.Expr} {ty : QualType} {kl kr : C.RExpr} {t : St
 
 /-! ### The lowered `ite` of `&&`, `||` and `?:`
 
-From a ready state (`MR.logAndReady`, `MR.logOrReady`,
-`MR.condVoidReady`, `MR.condValReady`), the lowered `ite` branches on the
+From a ready state (`MRAt.logAndReady`, `MRAt.logOrReady`,
+`MRAt.condVoidReady`, `MRAt.condValReady`), the lowered `ite` branches on the
 truth value `b` of the condition (`Lc.Step.ite`), and C takes the node's
 first rule (`Red.logAndL`, `Red.logOrL`, `Red.condL`) with the same `b`,
 in the same memory; the match continues with the chosen branch. -/
@@ -388,7 +388,7 @@ variable {X : ECtx} {m₀ : C.Mem} {x y : Ast.Expr} {ty : QualType} {w : C.Val} 
   {cv : (w : Bits) × (s : Bool) × Expr (.int w s)} {cb : List St} {vb : AExpr} {sb : St} {v : C.Val} {b : Bool}
 
 /-- **`a && b` from its ready state**: C's `Red.logAndL`; when true, the
-second operand runs (`MR.logRight`), when false the value 0 is set. -/
+second operand runs (`MRAt.logRight`), when false the value 0 is set. -/
 theorem ite_logAnd (hr : Ready G ρ m w cv) (hn : n ≤ n₂) (hy : LowR X y (n₂ + 1) cb (some vb) n₃)
     (hsb : TruthR ⟨n₂⟩ vb sb) (hv : cv.2.2.eval G ρ = some v) (hb : C.truth m v = some b) :
     C.Red ⟨L, a⟩ (.op (.logAnd x y) ty [.val w fp]) m
@@ -418,7 +418,7 @@ theorem ite_logOr (hr : Ready G ρ m w cv) (hn : n ≤ n₂) (hy : LowR X y (n�
   · exact .valSet rfl (TyOK.int (intFits_one _ _)) hn (by omega)
 
 /-- **A `void` `?:` from its ready state**: C's `Red.condL`; the chosen
-operand runs (`MR.condVoidRight`; it has no lowered result by `Typed`,
+operand runs (`MRAt.condVoidRight`; it has no lowered result by `Typed`,
 `condVoid_branch`). -/
 theorem ite_condVoid {Y : Typed.Ctx} {c : Ast.Expr} {cc : ValueCat} {l : SrcPos} {ca cb' : List St}
     {ra rb : Option AExpr} {n₄ : Nat} (hsrc : SrcT Y (.mk (.cond c x y) ty cc l)) (hvt : ty.ty = .void)
@@ -437,7 +437,7 @@ theorem ite_condVoid {Y : Typed.Ctx} {c : Ast.Expr} {cc : ValueCat} {l : SrcPos}
 
 /-- **A `?:` with a value from its ready state**: C's `Red.condL`; the
 chosen operand runs and its result is copied into the node's temporary
-(`MR.condValRight`). -/
+(`MRAt.condValRight`). -/
 theorem ite_condVal {c : Ast.Expr} {t : Sty} {ca cb' : List St} {ea eb : Expr t} {n₄ : Nat} (hvt : ty.ty ≠ .void)
     (hr : Ready G ρ m w cv) (hn : n ≤ n₂) (hx : LowR X x (n₂ + 1) ca (some ⟨t, ea⟩) n₃)
     (hy : LowR X y n₃ cb' (some ⟨t, eb⟩) n₄) (hv : cv.2.2.eval G ρ = some v) (hb : C.truth m v = some b) :
@@ -496,6 +496,8 @@ theorem red_TR {Y : Typed.Ctx} {X : C.Ctx} {r r' : C.RExpr} {m m' : C.Mem} (h : 
   | litStart | litStartAgg => exact absurd (tr_src hr) not_srcT_compoundLit
   | litPick | litZero | litZeroSplit | litString | litDone => obtain ⟨⟨c, l, hs⟩, -⟩ := tr_op hr; exact absurd hs not_srcT_compoundLit
   | litStore => exact .val
+  | litPickBF | litZeroBF => obtain ⟨⟨c, l, hs⟩, -⟩ := tr_op hr; exact absurd hs not_srcT_compoundLit
+  | litStoreBF | litBFIndet => exact .val
   | vaStart | vaEnd | vaCopy | vaArgReg | vaArgOvf => exact .val
   | bfLoad | bfAssign | bfAssignIndet | bfCompound | bfFCompound | bfIncDec => exact .val
   | loadAgg | assignAgg | memberVal | memberValAgg | castAgg => exact .val

@@ -122,16 +122,16 @@ def memI (v : BitVec 8) : Mem :=
   mem1 { blk0 8 4 (.object true) .unit none false with contents := fun i => if i = 0 then .int v else .int 0 }
 
 /-- The accesses of `i++` on the `int` at block 0. -/
-def incFp : Footprint := [⟨false, 0, 0, 4, false, false⟩, ⟨true, 0, 0, 4, false, false⟩]
+def incFp : Footprint := [⟨false, 0, 0, 4, false, false, false⟩, ⟨true, 0, 0, 4, false, false, false⟩]
 
 /-- They, settled by the call they are an argument of. -/
-def incFpCall : Footprint := [⟨false, 0, 0, 4, true, true⟩, ⟨true, 0, 0, 4, true, true⟩]
+def incFpCall : Footprint := [⟨false, 0, 0, 4, true, true, false⟩, ⟨true, 0, 0, 4, true, true, false⟩]
 
 /-- The write of `x = 4` (or `x = 7`) to the `int` at block 0. -/
-def wrFp : Footprint := [⟨true, 0, 0, 4, false, false⟩]
+def wrFp : Footprint := [⟨true, 0, 0, 4, false, false, false⟩]
 
 /-- That write, settled by a call. -/
-def wrFpCall : Footprint := [⟨true, 0, 0, 4, true, true⟩]
+def wrFpCall : Footprint := [⟨true, 0, 0, 4, true, true, false⟩]
 
 /-- The compound assignment `x += y` with the right operand evaluated,
 `fp` its footprint. -/
@@ -227,7 +227,7 @@ the call, settled only by the comma, and stays unsequenced with the
 read of `x` (C17 6.5p2): undefined. A call in the right operand exempts
 only the accesses it settled. -/
 theorem write_after_call_ub (m m' : Mem) (r' : RExpr) :
-    ¬ Red ctxA (compR 4 [⟨true, 0, 4, 4, true, true⟩, ⟨true, 0, 0, 4, true, false⟩]) m r' m' := by
+    ¬ Red ctxA (compR 4 [⟨true, 0, 4, 4, true, true, false⟩, ⟨true, 0, 0, 4, true, false, false⟩]) m r' m' := by
   intro h
   cases h with
   | compound _ hacc hnc hl =>
@@ -244,7 +244,7 @@ the call, the second, after the call, only by the comma, and it stays
 unsequenced with the read of `x` (C17 6.5p2): undefined. The exemption
 is of the accesses the call settled, not of their object. -/
 theorem same_object_write_after_call_ub (m m' : Mem) (r' : RExpr) :
-    ¬ Red ctxA (compR 4 [⟨true, 0, 0, 4, true, true⟩, ⟨true, 0, 0, 4, true, false⟩]) m r' m' := by
+    ¬ Red ctxA (compR 4 [⟨true, 0, 0, 4, true, true, false⟩, ⟨true, 0, 0, 4, true, false, false⟩]) m r' m' := by
   intro h
   cases h with
   | compound _ hacc hnc hl =>
@@ -258,7 +258,7 @@ theorem same_object_write_after_call_ub (m m' : Mem) (r' : RExpr) :
 
 /-- The write of `x = 3`, settled by a sequence point (the first operand
 of `,`, `&&`, `||` or `?:`), but not by a call. -/
-def wrFpSeq : Footprint := [⟨true, 0, 0, 4, true, false⟩]
+def wrFpSeq : Footprint := [⟨true, 0, 0, 4, true, false, false⟩]
 
 /-- `_ && _`, `_ || _` and `_ ? _ : _`. -/
 def andNode : ExprNode := .logAnd (ex (.intConst 0)) (ex (.intConst 0))
@@ -688,6 +688,29 @@ theorem popSeqE_pos {r r' e' : RExpr} (h : Plug popSeqE r r' e') :
           match j, hk with
           | 0, hk => cases hk; cases hp; exact .inr (.inr (.inr (.inr rfl)))
 
+/-- The same positions, found by `PlugRet` (an atomic step's). -/
+theorem popSeqE_posRet {r r' e' : RExpr} (h : PlugRet popSeqE r r' e') :
+    r = popSeqE ∨ r = .loc (.blk 0 0) [] ∨ r = .seqd commaNode intTy wrFpSeq (.op popNode intTy [.val (.int 15) []]) ∨
+      r = .op popNode intTy [.val (.int 15) []] ∨ r = .val (.int 15) [] := by
+  unfold popSeqE compE at h
+  cases h with
+  | here => exact .inl rfl
+  | kid hk hp =>
+    rename_i i _ _
+    match i, hk with
+    | 0, hk => cases hk; cases hp; exact .inr (.inl rfl)
+    | 1, hk =>
+      cases hk
+      cases hp with
+      | here => exact .inr (.inr (.inl rfl))
+      | seqd hp =>
+        cases hp with
+        | here => exact .inr (.inr (.inr (.inl rfl)))
+        | kid hk hp =>
+          rename_i j _ _
+          match j, hk with
+          | 0, hk => cases hk; cases hp; exact .inr (.inr (.inr (.inr rfl)))
+
 /-- `x += (x = 3, __builtin_popcount(15u))` has no silent step to the
 state with the comma's first operand unmarked (the builtin's value by
 `Plug`), whatever the redex. -/
@@ -719,6 +742,7 @@ theorem popcount_after_seq_no_unmarked_step (E : EnvSpec) (m' : Mem) :
     · cases hr
   | call _ hc =>
     cases hc <;> rcases popSeqE_pos ‹Plug _ _ _ _› with h | h | h | h | h <;> cases h
+  | atomic _ hp _ ha => rcases popSeqE_posRet hp with h | h | h | h | h <;> (subst h; cases ha)
 
 /-- `x += (x = 3) + __builtin_popcount(15u)`: as with a call
 (`sibling_before_call_ub`), the builtin's value does not settle an
@@ -762,7 +786,7 @@ increment in the argument, which the call orders only before its body
 (C17 6.5p2, 6.5.2.2p10): undefined, although the call settled the
 increment. -/
 theorem lhs_read_call_write_ub (m m' : Mem) (r' : RExpr) :
-    ¬ Red ctxA (.op compNode intTy [.loc (.blk 0 4) [⟨false, 0, 0, 4, false, false⟩], .val (.int 5) incFpCall]) m r' m' := by
+    ¬ Red ctxA (.op compNode intTy [.loc (.blk 0 4) [⟨false, 0, 0, 4, false, false, false⟩], .val (.int 5) incFpCall]) m r' m' := by
   intro h
   cases h with
   | compound _ _ hnc => exact hnc.1 0 1 _ _ (by decide) rfl rfl (by unfold Conflict Touch.Same; decide)
@@ -783,7 +807,7 @@ settled by the comma only, so it is unsequenced with the read of `p`
 (C17 6.5p2): no step, although the same redex with the write settled by
 a call steps (`ptr_call_compound_ok`). -/
 theorem ptr_comma_compound_ub (r' : RExpr) (m' : Mem) :
-    ¬ Red ctxA (.op ptrCompNode ptrTy [.loc (.blk 0 0) [], .val (.int 1) [⟨true, 0, 0, 8, true, false⟩]]) ptrMem
+    ¬ Red ctxA (.op ptrCompNode ptrTy [.loc (.blk 0 0) [], .val (.int 1) [⟨true, 0, 0, 8, true, false, false⟩]]) ptrMem
       r' m' := by
   intro h
   cases h with
@@ -797,7 +821,7 @@ theorem ptr_comma_compound_ub (r' : RExpr) (m' : Mem) :
 assignment comes before the call, and the compound assignment after it,
 so `p` becomes `&a[1]` (`Red.ptrCompound`). -/
 theorem ptr_call_compound_ok :
-    ∃ fp m', Red ctxA (.op ptrCompNode ptrTy [.loc (.blk 0 0) [], .val (.int 1) [⟨true, 0, 0, 8, true, true⟩]]) ptrMem
+    ∃ fp m', Red ctxA (.op ptrCompNode ptrTy [.loc (.blk 0 0) [], .val (.int 1) [⟨true, 0, 0, 8, true, true, false⟩]]) ptrMem
       (.val (.ptr (.blk 1 4)) fp) m' := by
   refine ⟨_, _, .ptrCompound (al := 8) (b := 0) (off := 0) (m₁ := ptrMem.commit (.blk 0 0) true)
     (q := .blk 1 0) (q' := .blk 1 4) rfl rfl

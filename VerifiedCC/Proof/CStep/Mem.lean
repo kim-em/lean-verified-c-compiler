@@ -225,8 +225,8 @@ theorem commitAdd_pres (m : Mem) (p : Ptr) (k : Int) : Pres m (m.commitAdd p k) 
 
 theorem bumpAmb_pres (m : Mem) : Pres m m.bumpAmb := pres_of_blocks rfl rfl rfl
 
-theorem bindExt_pres (m : Mem) (sym : String) (t : CFrontend.Ast.FunType) (knr : Bool) :
-    Pres m (m.bindExt sym t knr) := pres_of_blocks rfl rfl rfl
+theorem bindExt_pres (m : Mem) (sym : String) (h : Nat) (t : CFrontend.Ast.FunType) (knr : Bool) :
+    Pres m (m.bindExt sym h t knr) := pres_of_blocks rfl rfl rfl
 
 /-! ### Revealing, exposing and sharing -/
 
@@ -571,7 +571,9 @@ theorem envOps_pres {A : Nat → Prop} {m m' : Mem} {ops : List EnvOp} (h : EnvO
 
 /-- A type that is not floating is not one without an ABI value. -/
 theorem noAbiTy_false {T : Target} {t : CType} (h : isFltTy t = false) : noAbiTy T t = false := by
-  cases t <;> simp_all [isFltTy, noAbiTy]
+  cases t with
+  | atomic b => exact noAbiTy_false (t := b) h
+  | _ => simp_all [isFltTy, noAbiTy]
 
 theorem toAbi_pres {T : Target} {cs} {m m' : Mem} {t : CType} {v : Val} {a : AbiVal} (h : ToAbi T cs m t v m' a) :
     Pres m m' := by

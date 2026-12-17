@@ -858,8 +858,8 @@ flattens these the same way.
 Not yet:
 - `fabs` and `fsqrt`, which the C semantics has no rule for (they come
   with the builtins);
-- `lower` of floating expressions (floats PR 3b). It produces no floating
-  type, since `styOf?` has none;
+- `lower` of floating expressions (floats PR 3b): see the status of
+  floats PR 3b-1 below;
 - selection (step 6). `Select.funcFltFree` is part of `FuncExtra`, which
   the pipeline decides after linearisation. It requires no floating
   operation, and no floating type in a signature, parameter, block
@@ -876,10 +876,100 @@ Not yet:
   Emission refuses a floating signature, because it passes everything
   in the INTEGER registers. `unitChecks` checks defined functions and
   declarations, and for defined functions `Mx.Func.Ok`'s `sigNoFlt`
-  states the same;
+  states the same. Emission's totality with the flag belongs to this
+  step too: `lowR_good` and `CallGood` (`Proof/Lower/EmitFacts.lean`,
+  used only by `Proof/Emit/TotalSource.lean`) take the typing without
+  the flag, and `CallGood` asks for `sigOf?` without it, as emission's
+  float-free signatures do (`sigOf?_fltFree`);
 - conversion to `_Bool` is `ftruth`, never `ftoi` at `.int .b8 false`
   (6.3.1.2p1). `ftruth` gives an `int`, which `conv` narrows to
   `.int .b8 false`. Lowering must choose this from the C type.
+
+**Status (floats PR 3b-1, the intake and the lowering behind a flag).**
+The names of section 9 are now those of the IR: `ftrue` is `ftruth`,
+`fbin` is `Instr.farith`, and `fdemote` and `fpromote` are the one
+`Instr.fconv`. Landed:
+- the floats slice, behind a flag of the trusted intake:
+  `Slice.checkAt (floats : Bool)` and `Typed.checkAt (floats : Bool)`,
+  with the predicates `Slice.InSliceAt floats` and `Frontend.TypedAt floats`.
+  `Slice.check`, `Typed.check`, `InSlice` and `Typed` name the language
+  the compiler accepts, the `false` instances; `Slice.check` and
+  `Typed.check` are the two places the pin lives, and `Correctness.lean`'s statements are unchanged. The pin
+  flips to `true` when floats join the compiled language (after 3b-2 and
+  selection). The mutations `fl3b-slice-pin` and `fl3b-typed-pin` flip
+  the two definitions, and `IntakeTests.float_unit_rejected` and
+  `LowerTests.typed_check_pin` kill them;
+- with the flag, the floats slice is the floating *scalars*: unqualified
+  `float` and `double` objects (locals, globals and their initialisers),
+  parameters and results; floating constants, `-`, `!`, the truth value
+  of a condition (`if`, the loops, `?:`, `&&`, `||`, the conversion to
+  `_Bool`), the four arithmetic operators, the comparisons, the
+  conversions between the formats and to and from the integer types,
+  assignment, compound assignment and `++`/`--` at a floating
+  computation type, and the calls that pass and return them. Refused
+  even with the flag: arrays of floating types, pointers to them
+  (both need a floating `Ty` in the lowering's object types),
+  qualified floating types, `long double` and `_Complex` (the frontend
+  or the slice), the floating builtins (`fabs`, `sqrt`), compound
+  assignment to a `_Bool`, and every file-scope `#pragma STDC
+  FENV_ACCESS` (`Slice.fenvPragmas`: the frontend flags the floating
+  operations in the scope of `FENV_ACCESS ON`, but not an implicit truth
+  test such as `!x`). A structure's array member may be of a floating
+  type: its elements are initialised by stores at their offsets, but no
+  expression reaches them, since that takes a pointer to a floating
+  type;
+- `Lower.styOf?` maps `float` and `double` to `.flt f`, and the lowering
+  of the floats slice's expressions: arithmetic is `farith`, comparison
+  `fcmp`, negation `fneg`, truth `ftruth`, the integer conversions
+  `itof` and `ftoi`, and the conversions between the formats `fconv`
+  (a conversion to `_Bool` is `ftruth`, then `conv`). The lowering has
+  its own flag too (`Lower.unit … (floats := false)`, a default
+  parameter threaded through `rvalue`, `stmt` and `func`); `lower`
+  leaves it off. Floats PR 3b-2, or the selection flip, removes that
+  flag, once `Lower.correct` holds with it on;
+- `MatchExpr.TyOK` of a floating temporary now also says the value is
+  not a floating value of the other format, as the bridge's `FltOk`
+  does: `ftruth` and the floating operators check the format of their
+  operand, so 3b-2's simulation needs it.
+
+**Status (floats PR 3b-2a, the lowering's code with the flag on).**
+The relations describing the lowered code (`Proof/Lower/Code.lean`) are
+indexed by the flag: `LowRAt X fl`, `LowLAt`, `CalleeRAt`, `LowArgsAt`,
+`CondRAt` and `TruthRAt`, with one constructor per floating case of
+`rvalueNode` at `true` only (`fconst32`, `fconst64`, `fltConv` through
+`FltConvR`, `fneg`, `farith`, `fcmp`, `fcompound`, `fincDec`, and the
+`flt` cases of `condOf` and `truthInto`); `LowR := LowRAt X false` and the
+others are the instances the proofs use, so their case analyses have no
+floating case. `rvalue_inv`, `lvalue_inv` and `list_inv` hold at either
+flag; so do the syntactic facts of the lowered code (`lowR_jf`,
+`lowR_atoms`, `lowR_temps`, `lowR_plain`; `lowR_good`, from the typing
+without the flag).
+
+**Status (floats PR 3b-2b, the result types with the flag on).**
+`lowR_valOkT` (`Proof/Lower/LowRTy.lean`) and `lowArgs_valOkT`: with the
+typing facts of `Typed` with the flag, a lowered expression's result has
+the lowered type of its slice type (`ValOk`) or of its floating type
+(`FltOk`, the type `styOf?` gives with the flag). `lowR_valOk` remains
+the instance without the flag.
+
+**Status (floats PR 3b-2c, the match with the flag on).** The match
+relation of expressions in mid-evaluation (`Proof/Lower/MatchExpr.lean`)
+is indexed by the flag: `MRAt`, `MLAt`, `MCalleeAt` and `MArgsAt`, with
+the floating nodes of `LowRAt` (`fltConv`, `fneg`, `farith`, `fcmp`,
+`fcompound`, `fincDec`) at `true` only, and `MR := MRAt … false` and the
+others for the simulation without the flag. A call's arguments are of
+their types with `FltOk` too at `true` (`ArgsTy`). The match's facts that
+do not step (`done`, `bounds`, `valSet_run`, `seqEq`, `good`, `src_any`,
+`mr_plain`, `LowArgs.toM`) hold at either flag; `catchUp` and `decomp`,
+which follow C's steps, are the next layer.
+
+Not yet: `Lower.correct` and the lowering's totality with the flag on
+(the rest of floats PR 3b-2). The other proofs hold at `floats = false`
+only. Before
+the pin flips, `Frontend.Bounds` must also count the parameters per
+register bank. It still refuses more than six parameters of any type
+(`Bounds.tooMany`), so seven `double` parameters, which F16's eight SSE
+registers would pass, are refused.
 
 **`++`, `--` and compound assignment** whose **computation type** is
 floating (C17 6.5.2.4, 6.5.3.1, 6.5.16.2). Lowering dispatches on

@@ -21,20 +21,20 @@ variable {p : Program}
 
 theorem Typed.defsNodup (h : Typed p) :
     (p.functions.toList.filterMap fun f => if f.body.isSome then some f.symbol else none).Nodup := by
-  simp only [Typed, Typed.check, Bool.and_eq_true, decide_eq_true_eq] at h; exact h.1.1.1.1
+  simp only [Typed, Typed.check, Typed.checkAt, Bool.and_eq_true, decide_eq_true_eq] at h; exact h.1.1.1.1
 theorem Typed.funcsNodup (h : Typed p) : (p.functions.toList.map (·.symbol)).Nodup := by
-  simp only [Typed, Typed.check, Bool.and_eq_true, decide_eq_true_eq] at h; exact h.1.1.1.2
+  simp only [Typed, Typed.check, Typed.checkAt, Bool.and_eq_true, decide_eq_true_eq] at h; exact h.1.1.1.2
 theorem Typed.globalSize (h : Typed p) :
     ∀ g ∈ p.globals.toList, (g.status != .declaration || (C.usedSyms p).contains g.symbol) = true →
       (C.objSize Target.x86_64_linux p.composites g.type.ty).any (0 < ·) = true := by
-  simp only [Typed, Typed.check, Bool.and_eq_true, List.all_eq_true, List.mem_filter] at h
+  simp only [Typed, Typed.check, Typed.checkAt, Bool.and_eq_true, List.all_eq_true, List.mem_filter] at h
   exact fun g hg hk => h.1.1.2 g ⟨hg, hk⟩
 theorem Typed.funcs (h : Typed p) : ∀ f ∈ p.functions.toList, (match f.body with
     | some b => Typed.func Target.x86_64_linux p f b
     | none => !(C.usedSyms p).contains f.symbol || (f.type.prototyped && !f.type.variadic)) = true := by
-  simp only [Typed, Typed.check, Bool.and_eq_true, List.all_eq_true] at h; exact h.1.2
+  simp only [Typed, Typed.check, Typed.checkAt, Bool.and_eq_true, List.all_eq_true] at h; exact h.1.2
 theorem Typed.usedDecls (h : Typed p) : Typed.usedDeclsOk p = true := by
-  simp only [Typed, Typed.check, Bool.and_eq_true] at h; exact h.2
+  simp only [Typed, Typed.check, Typed.checkAt, Bool.and_eq_true] at h; exact h.2
 
 /-- A function `Typed.func` accepts is not variadic (`Typed.funTypeOk`). -/
 theorem Typed.func_noVariadic {T : Target} {d : FunctionDecl} {body : FunctionBody}

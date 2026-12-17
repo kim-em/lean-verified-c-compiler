@@ -326,13 +326,7 @@ theorem sizeOf_compat {T : Target} {a b : CType} {n m : Nat} (h : C.tyCompat a b
       | fixed ka =>
         cases lb with
         | fixed kb =>
-          have hk : ka = kb := by
-            have := h.2
-            simp only [Bool.or_eq_true] at this
-            rcases this with (e | e) | e
-            · exact beq_iff_eq.1 (e : (ka == kb) = true)
-            · cases e
-            · cases e
+          have hk : ka = kb := by simpa [C.arrayLenCompat] using h.2
           subst hk
           simp only [C.sizeOf] at ha hb
           rw [VerifiedCC.Target.Open.scalarSize_of_compat T h.1.2, hb] at ha

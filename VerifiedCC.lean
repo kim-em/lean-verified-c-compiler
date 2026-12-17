@@ -17,6 +17,7 @@ import VerifiedCC.C.SemTestsStructs
 import VerifiedCC.C.SemTestsMainArgv
 import VerifiedCC.C.SemTestsMainArgvFrontend
 import VerifiedCC.C.SemTestsMultidim
+import VerifiedCC.C.SemTestsCompat
 import VerifiedCC.C.SemTestsStructAbi
 import VerifiedCC.Spike.SemTests
 import VerifiedCC.Spike.ConstProp
@@ -258,6 +259,7 @@ import VerifiedCC.Proof.Lower.CodeFunc
 import VerifiedCC.Proof.Lower.IntFits
 import VerifiedCC.Proof.Lower.MatchExpr
 import VerifiedCC.Proof.Lower.MatchSeqEq
+import VerifiedCC.Proof.Lower.MatchTests
 import VerifiedCC.Proof.Lower.CatchUp
 import VerifiedCC.Proof.Lower.SimVal
 import VerifiedCC.Proof.Lower.SimVoid
@@ -361,6 +363,7 @@ import VerifiedCC.C.SemTestsVolRMW
 import VerifiedCC.C.SemTestsVolRMWFrontend
 import VerifiedCC.C.SemTestsFloatFrontend
 import VerifiedCC.C.SemTestsCompLit
+import VerifiedCC.C.SemTestsCompLitBF
 import VerifiedCC.C.SemTestsCompLitFrontend
 import VerifiedCC.C.SemTestsVarargs
 import VerifiedCC.C.SemTestsVarargsFrontend
@@ -371,9 +374,13 @@ import VerifiedCC.C.SemTestsFltCompoundFrontend
 import VerifiedCC.C.SemTestsSmallGaps
 import VerifiedCC.C.SemTestsSmallGapsFrontend
 import VerifiedCC.C.SemTestsStructAbiFrontend
+import VerifiedCC.C.SemTestsExtDef
 import VerifiedCC.C.SemTestsInt128Float
 import VerifiedCC.C.SemTestsLoadClash
 import VerifiedCC.C.SemTestsBitfields
+import VerifiedCC.C.SemTestsAtomics
+import VerifiedCC.C.SemTestsAtomicsFrontend
+import VerifiedCC.C.SemTestsTls
 import VerifiedCC.Target.ImageFast
 import VerifiedCC.Target.OpenVolTests
 import VerifiedCC.Proof.Alloc.Lookup
@@ -394,3 +401,4 @@ import VerifiedCC.Proof.Destruct.Correct
 import VerifiedCC.Proof.Destruct.Keep
 import VerifiedCC.Proof.Destruct.Prepare
 import VerifiedCC.Proof.Destruct.Names
+import VerifiedCC.C.SemTestsCharMember

@@ -182,6 +182,14 @@ inductive AsmBadOps (A : Nat → Prop) (mem : Bool) (rs : List AsmRegion) : Mem 
       AsmBadOps A mem rs m (.free a :: ops)
   | output {m fd v ops} : AsmBadOps A mem rs m ops → AsmBadOps A mem rs m (.output fd v :: ops)
   | input {m fd v ops} : AsmBadOps A mem rs m ops → AsmBadOps A mem rs m (.input fd v :: ops)
+  -- Thread-local storage (docs/C-SEMANTICS.md, *Thread-local storage*).
+  /-- Starting a thread (`EnvOp.threadStart`) is never permitted in an
+  `asm` block, as in an external call (`EnvBadOps.threadStart`):
+  `AsmOps` has no rule for it. -/
+  | threadStart {m ops} : AsmBadOps A mem rs m (.threadStart :: ops)
+  /-- Nor is ending the main thread (`EnvOp.threadExit`,
+  `EnvBadOps.threadExit`). -/
+  | threadExit {m ops} : AsmBadOps A mem rs m (.threadExit :: ops)
 
 end Mem
 
@@ -196,14 +204,17 @@ structure AsmItem where
   reg : Bool
   ty : QualType
   res : RExpr
+  /-- `lvRepr` of the operand's expression: its accesses may be to the
+  representation of another object (`Touch.repr`). -/
+  repr : Bool
 
 /-- The operands of the block `info`, outputs then inputs, with their
 evaluations `rs` in the same order. -/
 def asmItems (info : AsmInfo) (outs ins : Array Ast.Expr) (rs : List RExpr) : List AsmItem :=
   List.zipWith (fun (f : RExpr → AsmItem) r => f r)
     ((info.outputs.toList.zip outs.toList).map (fun (o, e) => fun r =>
-        ({ output := true, rw := o.mode == .readWrite, reg := o.constraint.hasReg, ty := e.ty, res := r } : AsmItem)) ++
-      ins.toList.map (fun e => fun r => ({ output := false, rw := false, reg := false, ty := e.ty, res := r } : AsmItem)))
+        ({ output := true, rw := o.mode == .readWrite, reg := o.constraint.hasReg, ty := e.ty, res := r, repr := lvRepr e } : AsmItem)) ++
+      ins.toList.map (fun e => fun r => ({ output := false, rw := false, reg := false, ty := e.ty, res := r, repr := lvRepr e } : AsmItem)))
     rs
 
 /-- An output is a *register output*, whose value the block gives in its
@@ -307,13 +318,13 @@ inductive AsmArgs (T : Target) (cs : Array Composite) : Mem → List AsmItem →
       m.Resolve (m.norm p) c.size al b off →
       AsmArgs T cs (m.commit p true) items m' ins vals rs ds xs ws roots →
       AsmArgs T cs m (it :: items) m' (none :: ins) (none :: vals) rs ((p, it.ty) :: ds) ([] :: xs)
-        (⟨true, b, off, c.size, false, false⟩ :: ws) roots
+        (⟨true, b, off, c.size, false, false, it.repr⟩ :: ws) roots
   | outRW {m it items p fp c al b off m₁ v m₂ av m' ins vals rs ds xs ws roots} : it.regOut T = true →
       it.rw = true → it.res = .loc p fp → it.ty.quals.volatile = false → accessOf T it.ty = some (c, al) →
       m.Load c al p b off m₁ v → ToAbi T cs m₁ it.ty.ty v m₂ av →
       AsmArgs T cs m₂ items m' ins vals rs ds xs ws roots →
       AsmArgs T cs m (it :: items) m' (some av :: ins) (some v :: vals) rs ((p, it.ty) :: ds)
-        ([⟨false, b, off, c.size, false, false⟩] :: xs) (⟨true, b, off, c.size, false, false⟩ :: ws) (v :: roots)
+        ([⟨false, b, off, c.size, false, false, it.repr⟩] :: xs) (⟨true, b, off, c.size, false, false, it.repr⟩ :: ws) (v :: roots)
   | outMem {m it items p fp n al b off blk m₁ base m' ins vals rs ds xs ws roots} : it.output = true →
       it.regOut T = false → it.res = .loc p fp → objSize T cs it.ty.ty = some n → objAlign T cs it.ty.ty = some al →
       m.Resolve (m.norm p) n al b off → m.blocks b = some blk → blk.isWritable = true →

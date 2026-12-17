@@ -465,6 +465,13 @@ theorem SInv.step (hU : Units L) {log : List Event} {s s' : State} {l : Option E
     obtain ⟨-, -, -, -, -, he, -⟩ := hs
     exact ((plug_GR hp.plug he).1.not_volRMW hv).elim
   | volRMWUB | volRMWReadConflictUB | asmVolRMWConflictUB => trivial
+  | atomic _ hp _ ha =>
+    obtain ⟨-, -, -, -, -, he, -⟩ := hs
+    exact ((plug_GR hp.plug.choose_spec.1 he).1.not_atomicStep ha).elim
+  | atomicVol _ hp hv =>
+    obtain ⟨-, -, -, -, -, he, -⟩ := hs
+    exact ((plug_GR hp.plug.choose_spec.1 he).1.not_atomicVolStep hv).elim
+  | atomicUB | atomicVolUB | atomicUBSome => trivial
   | exprUB => trivial
   | exprUBSome => trivial
   | exprConflictUB => trivial
@@ -485,7 +492,7 @@ theorem SInv.step (hU : Units L) {log : List Event} {s s' : State} {l : Option E
       exact enter_fun hU hdef hm₁ hbind
     | external hp _ _ _ _ _ _ _ _ _ _ hto _ hcl =>
       have hsusp := suspend hp hP hact he hh hl hgc hk
-      obtain ⟨hm', hkp⟩ := hm.pres (((toAbiList_pres hto).trans (exposeClosure_pres hcl)).trans (bindExt_pres _ _ _ _))
+      obtain ⟨hm', hkp⟩ := hm.pres (((toAbiList_pres hto).trans (exposeClosure_pres hcl)).trans (bindExt_pres _ _ _ _ _))
       exact ⟨hm'.1, by simpa [stkScopes_cons, Frame.scopes] using hm'.2.1,
         fun f hf => by
           rcases List.mem_cons.1 hf with rfl | hf

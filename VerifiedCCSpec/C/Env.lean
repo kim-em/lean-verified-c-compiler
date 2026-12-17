@@ -40,6 +40,23 @@ inductive EnvOp where
   | free (a : Nat)
   | output (fd : Nat) (v : BitVec 8)
   | input (fd : Nat) (v : BitVec 8)
+  -- Thread-local storage (docs/C-SEMANTICS.md, *Thread-local storage*).
+  /-- The environment starts a thread of execution (C11 5.1.2.4p1):
+  `thrd_create` or `pthread_create` succeeding, or a thread of a foreign
+  component's own. The semantics has one thread, the main one, so the
+  environment may not do this: it is a contract violation
+  (`EnvBadOps.threadStart`), refused until the concurrency milestone
+  gives threads their own instances of the thread-local objects
+  (`C.TlsInstance`). -/
+  | threadStart
+  /-- The environment ends the main thread while the process goes on:
+  `thrd_exit` or `pthread_exit` called on the only thread, after which
+  the process terminates as if by `exit` (C17 7.26.5.5p5), with the
+  main thread's instances of the thread-local objects already dead
+  (6.2.4p4) while the `atexit` handlers run. The semantics, whose main
+  thread ends only with the process, does not model this: it is a
+  contract violation (`EnvBadOps.threadExit`). -/
+  | threadExit
   deriving DecidableEq, Repr
 
 /-- Trace events. `none` values are the results of `void` functions. -/
@@ -169,6 +186,15 @@ inductive EnvBadOps (A : Nat → Prop) : Mem → List EnvOp → Prop
       EnvBadOps A (m.free b blk) ops → EnvBadOps A m (.free a :: ops)
   | output {m fd v ops} : EnvBadOps A m ops → EnvBadOps A m (.output fd v :: ops)
   | input {m fd v ops} : EnvBadOps A m ops → EnvBadOps A m (.input fd v :: ops)
+  -- Thread-local storage (docs/C-SEMANTICS.md, *Thread-local storage*).
+  /-- Starting a thread is never permitted (`EnvOp.threadStart`): the
+  single-threaded semantics cannot give the new thread its instances of
+  the thread-local objects, nor run the units in it. `EnvOps` has no
+  rule for it. -/
+  | threadStart {m ops} : EnvBadOps A m (.threadStart :: ops)
+  /-- Ending the main thread before the process (`EnvOp.threadExit`) is
+  never permitted either. -/
+  | threadExit {m ops} : EnvBadOps A m (.threadExit :: ops)
 
 /-- **The memory as the environment sees it**: `m` with the definitions
 the execution's external calls fixed (`Mem.extDefs`) erased. They are
@@ -181,7 +207,7 @@ executions apart by the definitions they bound
 def envView (m : Mem) : Mem := { m with extDefs := fun _ => none }
 
 /-- The environment's view does not depend on `extDefs`. -/
-@[simp] theorem envView_extDefs (m : Mem) (d : String → Option (CFrontend.Ast.FunType × Bool)) :
+@[simp] theorem envView_extDefs (m : Mem) (d : String → Option (Nat × CFrontend.Ast.FunType × Bool)) :
     envView { m with extDefs := d } = envView m := rfl
 
 end Mem
@@ -242,8 +268,10 @@ structure Contract where
   prototype (a definition has a definite parameter list; for a K&R
   definition, give the prototype of its promoted parameter types,
   6.7.6.3p15, and set `knr`); a type without one makes every call
-  undefined. -/
-  type : Option CFrontend.Ast.FunType := none
+  undefined. With the type, the unit of the linked program in whose
+  composite and enumeration tables it is read (the definition's home,
+  `ExtDefOK`): the environment's definition belongs to no unit. -/
+  type : Option (Nat × CFrontend.Ast.FunType) := none
   /-- The definition is old-style (K&R), and `type` is the prototype of
   its promoted parameter types: a call through a type without a
   prototype may then pass an argument of the corresponding signed or

@@ -113,7 +113,7 @@ theorem long_ptrToInt_defined (m' : Mem) (a : BitVec 64) (hp : intObj.PtrToInt (
 /-! ### Unsequenced conflicts before later calls: `(i++, add(40, 2)) + (i++, add(40, 2))` -/
 
 /-- The settled write of `i` that `i++` made in a comma's first operand. -/
-def wI : Touch := ⟨true, 0, 0, 4, true, false⟩
+def wI : Touch := ⟨true, 0, 0, 4, true, false, false⟩
 
 def callE : Ast.Expr := ex callNode
 
@@ -168,20 +168,20 @@ def LNP : Linked := { target := T, units := [unitNP] }
 
 /-- The environment defines `int f(x) int x; { return x; }`. -/
 def knrSpec : EnvSpec :=
-  { contract := fun f => if f = "f" then { type := some (.mk intTy [intTy] false true), knr := true }
+  { contract := fun f => if f = "f" then { type := some (0, .mk intTy [intTy] false true), knr := true }
     else Contract.any }
 
 /-- `1u` for the `int` parameter of the old-style definition, through a
 type without a prototype: both types represent 1 (C11 6.5.2.2p6), so the
 call matches. -/
 theorem ext_knr_arg_exception :
-    ExtCallOK LNP knrSpec Mem.empty 0 "f" noProtoTy [uintTy.ty] [.int 1] (.mk intTy [intTy] false true) true := by
-  refine ⟨⟨rfl, fun t' ht => ?_, fun d hd => ?_⟩, by first | trivial | (intro d hd; simp [Mem.empty] at hd), ?_,
+    ExtCallOK LNP knrSpec Mem.empty 0 "f" noProtoTy [uintTy.ty] [.int 1] 0 (.mk intTy [intTy] false true) true := by
+  refine ⟨⟨by decide, rfl, by decide, fun h' t' ht => ?_, fun d hd => ?_⟩, by first | trivial | (intro d hd; simp [Mem.empty] at hd), ?_,
     fun _ => ?_⟩
   rotate_left 2
   · exact Linked.compatTy_none (by decide)
   · exact .cons (.inr ⟨rfl, .inl ⟨.int, .uint, 1, .inr ⟨rfl, rfl⟩, rfl, rfl, by decide, by decide⟩⟩) .nil
-  · simp [knrSpec] at ht; exact ⟨ht, by simp [knrSpec]⟩
+  · simp [knrSpec] at ht; exact ⟨ht.1, ht.2, by simp [knrSpec]⟩
   · have : LNP.funDecls ⟨none, "f"⟩ = [(0, { fd "f" .external .none none with type := noProtoTy })] := rfl
     rw [this, List.mem_singleton] at hd; subst hd; exact Linked.compatTy_none (by decide)
 
@@ -212,7 +212,7 @@ theorem empty_oldstyle_proto_unlinkable : funCompat protoF.type emptyF.type = tr
   have hdecl : LED.funDecls ⟨none, "f"⟩ = [(0, protoF), (1, emptyF)] := rfl
   have := hwf.knrProto ⟨none, "f"⟩ (by decide) _ (by rw [hdef]; exact List.mem_singleton_self _) (.inr rfl)
     (0, protoF) (by rw [hdecl]; simp) rfl
-  obtain ⟨R, -, -, h⟩ := this.2
+  obtain ⟨R, -, -, h⟩ := this.2.1
   revert h
   simp only [protoF, emptyBody, intTy]
   intro h; exact absurd h (by rw [Bool.not_eq_true]; rfl)

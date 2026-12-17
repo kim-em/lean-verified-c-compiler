@@ -125,9 +125,9 @@ theorem enum_tyCompat :
 /-- `(int *)p` with `p` an `int *` is `p` (C11 6.5.4p5; 6.3p2). -/
 theorem cast_ptr_identity (m : Mem) (p : Ptr) :
     Conv T m .cast (.pointer intTy) (.pointer intTy) (.ptr p) m (.ptr p) :=
-  .castPtr rfl (.inr (by decide))
+  .castPtr rfl (by decide)
 
-/-- `_Atomic(int) *`, which `tyCompat` does not compare. -/
+/-- `_Atomic(int) *`. -/
 def atomicPtr : CType := .pointer (.mk (.atomic (.int .int) 4 4) {} none)
 
 /-- `A *` with `typedef _Atomic(int) A;`: the same type, spelt with the
@@ -135,16 +135,16 @@ def atomicPtr : CType := .pointer (.mk (.atomic (.int .int) 4 4) {} none)
 def atomicPtrA : CType := .pointer (.mk (.atomic (.int .int) 4 4) {} (some "A"))
 
 /-- `(_Atomic(int) *)p` and `(double _Complex *)p` for a `p` of that type
-are the value itself, though `tyCompat` relates neither type to itself
-(6.3p2), and are in the slice; so is `(_Atomic(int) *)p` for an `A *p`. -/
+are the value itself (6.3p2), and are in the slice (`tyCompat` relates
+each type to itself, 6.2.7p1); so is `(_Atomic(int) *)p` for an `A *p`. -/
 theorem cast_ptr_identity_atomic (m : Mem) (p : Ptr) :
     Conv T m .cast atomicPtr atomicPtr (.ptr p) m (.ptr p) ∧
       Conv T m .cast atomicPtrA atomicPtr (.ptr p) m (.ptr p) ∧
       Conv T m .cast (.pointer (.mk (.complex .double) {} none)) (.pointer (.mk (.complex .double) {} none)) (.ptr p) m
-        (.ptr p) ∧ tyCompat atomicPtr atomicPtr = false ∧ ConvInSlice T .cast atomicPtr atomicPtr :=
-  ⟨.castPtr rfl (.inl (by decide +kernel)), .castPtr rfl (.inl (by decide +kernel)),
-    .castPtr rfl (.inl (by decide +kernel)), by decide +kernel,
-    by unfold ConvInSlice; exact .inr (.inr (.inr (.inr (.inr (.inr ⟨rfl, .inl ⟨_, rfl, .inl (by decide +kernel)⟩⟩)))))⟩
+        (.ptr p) ∧ tyCompat atomicPtr atomicPtr = true ∧ ConvInSlice T .cast atomicPtr atomicPtr :=
+  ⟨.castPtr rfl (by decide +kernel), .castPtr rfl (by decide +kernel),
+    .castPtr rfl (by decide +kernel), by decide +kernel,
+    by unfold ConvInSlice; exact .inr (.inr (.inr (.inr (.inr (.inr ⟨rfl, .inl ⟨_, rfl, by decide +kernel⟩⟩)))))⟩
 
 /-- No value conversion casts a structure to its own type: GNU's cast of
 one (GCC's manual, *Cast to a Union Type*) is `Red.castAgg`, which gives
@@ -159,10 +159,9 @@ pointer type is a `pointerToPointer` conversion, not an identity cast. -/
 theorem cast_identity_inSlice :
     ConvInSlice T .cast (.pointer intTy) (.pointer intTy) ∧ ConvInSlice T .cast (.composite 3) (.composite 3) ∧
       ¬ CastSame (.pointer intTy) (.pointer (.mk (.int .long) {} none)) := by
-  refine ⟨by unfold ConvInSlice; exact .inr (.inr (.inr (.inr (.inr (.inr ⟨rfl, .inl ⟨_, rfl, .inr (by decide)⟩⟩))))),
+  refine ⟨by unfold ConvInSlice; exact .inr (.inr (.inr (.inr (.inr (.inr ⟨rfl, .inl ⟨_, rfl, by decide⟩⟩))))),
     by unfold ConvInSlice; exact .inr (.inr (.inr (.inr (.inr (.inr ⟨rfl, .inr ⟨_, rfl, rfl⟩⟩))))), ?_⟩
-  rintro (⟨q, hq, hc | hc⟩ | ⟨c, hc, -⟩)
-  · cases hq; cases hc
+  rintro (⟨q, hq, hc⟩ | ⟨c, hc, -⟩)
   · cases hq; exact absurd hc (by decide)
   · cases hc
 
@@ -226,7 +225,7 @@ theorem exposeZeros (m : Mem) : ∀ l : List (BitVec 8), Mem.ExposeFrags m (l.ma
 of a pointer's size in the footprint: its bytes, read as an unsigned
 integer, are zero. -/
 theorem nullptr_load :
-    Red ctxA npLoad ptrObj (.val (.int 0) [⟨false, 0, 0, 8, false, false⟩]) (ptrObj.commit (.blk 0 0) true) := by
+    Red ctxA npLoad ptrObj (.val (.int 0) [⟨false, 0, 0, 8, false, false, false⟩]) (ptrObj.commit (.blk 0 0) true) := by
   refine .loadNullptr rfl rfl (.mk (blk := B0) (.blk rfl rfl rfl (by decide)
     (aligned_of _ _ _ 0 8 rfl (Nat.dvd_refl 8) (Nat.dvd_zero 8))) rfl ?_) (by simp [WriteClash])
   exact Mem.Decode.int (s := false) (n := 8) (ints := [0, 0, 0, 0, 0, 0, 0, 0])
@@ -239,7 +238,7 @@ def nullFragObj : Mem := mem1 { B0 with contents := fun i => .frag (.addr 0) i }
 /-- A stored null pointer represents `nullptr` too: its bytes are zero by
 value (C23 7.21.2). -/
 theorem nullptr_load_frag :
-    ∃ m', Red ctxA npLoad nullFragObj (.val (.int 0) [⟨false, 0, 0, 8, false, false⟩]) m' := by
+    ∃ m', Red ctxA npLoad nullFragObj (.val (.int 0) [⟨false, 0, 0, 8, false, false, false⟩]) m' := by
   refine ⟨nullFragObj.commit (.blk 0 0) true, .loadNullptr rfl rfl (.mk (blk := { B0 with contents := fun i => .frag (.addr 0) i })
     (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 8 rfl (Nat.dvd_refl 8) (Nat.dvd_zero 8))) rfl ?_) (by simp [WriteClash])⟩
   have he : ∀ m : Mem, ∀ l : List Nat, Mem.ExposeFrags m (l.map fun i => .frag (.addr 0) i) m := by
@@ -405,7 +404,7 @@ theorem nullptr_conv_void_none (m m' : Mem) (v : Val) :
 their value is `nullptr`. -/
 theorem nullptr_assign (v : Val) (hv : v = .int 0 ∨ v = .ptr (.addr 0)) :
     ∃ m', Red ctxA (.op (.assign npVar npE) npTy [.loc (.blk 0 0) [], .val v []]) ptrObj
-      (.val (.int 0) [⟨true, 0, 0, 8, false, false⟩]) m' ∧
+      (.val (.int 0) [⟨true, 0, 0, 8, false, false, false⟩]) m' ∧
       ∀ i < 8, (m'.blocks 0).map (·.contents i) = some (.frag (.addr 0) i) := by
   refine ⟨_, .assignNullptr rfl rfl (by rcases hv with rfl | rfl <;> trivial) (noConflict_nil_left _)
     (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 8 rfl (Nat.dvd_refl 8) (Nat.dvd_zero 8))) rfl rfl rfl) ?_, ?_⟩
@@ -482,7 +481,7 @@ theorem exposeInts (m : Mem) : ∀ l : List (BitVec 8), Mem.ExposeFrags m (l.map
 /-- `_Bool b = 0; b += p;` (GNU: `b = (_Bool)(b + p)`): `p + 0`, a
 pointer to a live object, is true, so `b` becomes 1 (6.3.1.2). -/
 theorem intPtrAdd_step :
-    ∃ m', Red ctxA (ipaR (.blk 0 4)) ptrObj (.val (.int 1) [⟨false, 0, 0, 1, false, false⟩, ⟨true, 0, 0, 1, false, false⟩]) m' := by
+    ∃ m', Red ctxA (ipaR (.blk 0 4)) ptrObj (.val (.int 1) [⟨false, 0, 0, 1, false, false, false⟩, ⟨true, 0, 0, 1, false, false, false⟩]) m' := by
   refine ⟨_, .intPtrAdd (x := 0) (c := .bool) (al := 1) (b := 0) (off := 0) (m₁ := ptrObj.commit (.blk 0 0) true)
     (m₂ := (ptrObj.commit (.blk 0 0) true).commitAdd (.blk 0 4) ((0 : Int) * ((4 : Nat) : Int))) rfl rfl (compoundNC_nil_right _ _)
     (.mk (.blk (blk := B0) rfl rfl rfl (by decide) (aligned_of _ _ _ 0 1 rfl (Nat.one_dvd _) (Nat.one_dvd _))) rfl
@@ -510,7 +509,7 @@ def lObj' : Mem := lObj.update 0 { lBlk with exposed := true }
 at 4096: `p + 1` is at 4108, and `i` becomes 4108 (`pointerToInt`). -/
 theorem intPtrAdd_long :
     ∃ m', Red ctxA (.op (.intPtrAddAssign lVar pE 4 .pointerToInt) longQT [.loc (.blk 0 0) [], .val (.ptr (.blk 0 8)) []])
-      lObj (.val (.int 4108) [⟨false, 0, 0, 8, false, false⟩, ⟨true, 0, 0, 8, false, false⟩]) m' := by
+      lObj (.val (.int 4108) [⟨false, 0, 0, 8, false, false, false⟩, ⟨true, 0, 0, 8, false, false, false⟩]) m' := by
   apply Exists.intro
   apply Red.intPtrAdd (x := 1) (c := .int 8 true) (al := 8) (b := 0) (off := 0) (m₁ := lObj) (q' := .blk 0 12)
     rfl rfl (compoundNC_nil_right _ _)
@@ -535,9 +534,9 @@ of `i` that `+=` makes (6.5.2.2p10, 6.5.16.2p3). The compound assignment
 is defined, and `i` becomes 4108. -/
 theorem intPtrAdd_after_call :
     ∃ m', Red ctxA (.op (.intPtrAddAssign lVar pE 4 .pointerToInt) longQT
-        [.loc (.blk 0 0) [], .val (.ptr (.blk 0 8)) [⟨true, 0, 0, 8, true, true⟩]])
-      lObj (.val (.int 4108) [⟨true, 0, 0, 8, true, true⟩, ⟨false, 0, 0, 8, false, false⟩,
-        ⟨true, 0, 0, 8, false, false⟩]) m' := by
+        [.loc (.blk 0 0) [], .val (.ptr (.blk 0 8)) [⟨true, 0, 0, 8, true, true, false⟩]])
+      lObj (.val (.int 4108) [⟨true, 0, 0, 8, true, true, false⟩, ⟨false, 0, 0, 8, false, false, false⟩,
+        ⟨true, 0, 0, 8, false, false, false⟩]) m' := by
   apply Exists.intro
   apply Red.intPtrAdd (x := 1) (c := .int 8 true) (al := 8) (b := 0) (off := 0) (m₁ := lObj) (q' := .blk 0 12)
     rfl rfl ⟨noConflict_nil_left _, by rintro ⟨x, -, y, hy, -⟩; simp at hy⟩
@@ -647,7 +646,7 @@ comma, but the read of `i` that `+=` makes is unsequenced with it (C11
 6.5p2): no step. -/
 theorem intPtrAdd_read_conflict_ub (r' : RExpr) (m' : Mem) :
     ¬ Red ctxA (.op (.intPtrAddAssign lVar pE 4 .pointerToInt) longQT
-      [.loc (.blk 0 0) [], .val (.ptr (.blk 0 8)) [⟨true, 0, 0, 8, true, false⟩]]) lObj r' m' := by
+      [.loc (.blk 0 0) [], .val (.ptr (.blk 0 8)) [⟨true, 0, 0, 8, true, false, false⟩]]) lObj r' m' := by
   intro h
   cases h with
   | intPtrAdd _ hacc hnc hl =>

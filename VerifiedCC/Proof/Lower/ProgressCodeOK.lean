@@ -69,12 +69,16 @@ theorem Plain.seqFlat {code : List St} (h : Plain code) : flatS (seqList code) =
 theorem Plain.seqPlain {code : List St} (h : Plain code) : Plain (flatS (seqList code)) := by
   rw [h.seqFlat]; exact h
 
-theorem condR_plain {v n cc cv n'} (h : CondR v n cc cv n') : Plain cc := by
+theorem condR_plain {fl v n cc cv n'} (h : CondRAt fl v n cc cv n') : Plain cc := by
   cases h
   · exact Plain.nil
   · exact Plain.instr _
+  · exact Plain.nil
 
-theorem truthR_plain {x v st} (h : TruthR x v st) : PlainSt st := by
+theorem truthR_plain {fl x v st} (h : TruthRAt x fl v st) : PlainSt st := by
+  cases h <;> trivial
+
+theorem fltConvR_plain {v t n st} (h : FltConvR v t n st) : PlainSt st := by
   cases h <;> trivial
 
 theorem ptrAddR_plain {p sc v sub n c x n'} (h : PtrAddR p sc v sub n c x n') : Plain c := by
@@ -104,36 +108,37 @@ macro_rules
   | `(tactic| plain_tac) => `(tactic| (intros; (try simp only [] at *); repeat (first
       | assumption | exact Plain.nil | exact Plain.instr _ | exact Plain.ite _ _ _
       | exact lowR_plain ‹_› | exact lowL_plain ‹_› | exact calleeR_plain ‹_› | exact lowArgs_plain ‹_› | exact condR_plain ‹_› | exact ptrAddR_plain ‹_› | exact offR_plain ‹_› | exact ptrTail_plain ‹_› | exact ovfCode_plain | exact setsFrom_plain _ _
-      | exact Plain.cons (truthR_plain ‹_›) Plain.nil
+      | exact Plain.cons (truthR_plain ‹_›) Plain.nil | exact Plain.cons (fltConvR_plain ‹_›) Plain.nil
+      | refine Plain.cons (fltConvR_plain ‹_›) ?_
       | apply Plain.append | refine Plain.cons (by trivial) ?_)))
 
-theorem lowR_plain {X : ECtx} {e n code r n'} (h : LowR X e n code r n') : Plain code := by
-  apply LowR.rec (motive_1 := fun _ _ code _ _ _ => Plain code) (motive_2 := fun _ _ code _ _ _ => Plain code)
-    (motive_3 := fun _ _ code _ _ _ => Plain code) (motive_4 := fun _ _ code _ _ _ => Plain code) (t := h)
+theorem lowR_plain {X : ECtx} {fl : Bool} {e n code r n'} (h : LowRAt X fl e n code r n') : Plain code := by
+  apply LowRAt.rec (motive_1 := fun _ _ _ code _ _ _ => Plain code) (motive_2 := fun _ _ _ code _ _ _ => Plain code)
+    (motive_3 := fun _ _ _ code _ _ _ => Plain code) (motive_4 := fun _ _ _ code _ _ _ => Plain code) (t := h)
   all_goals plain_tac
 
-theorem lowL_plain {X : ECtx} {e n code a n'} (h : LowL X e n code a n') : Plain code := by
-  apply LowL.rec (motive_1 := fun _ _ code _ _ _ => Plain code) (motive_2 := fun _ _ code _ _ _ => Plain code)
-    (motive_3 := fun _ _ code _ _ _ => Plain code) (motive_4 := fun _ _ code _ _ _ => Plain code) (t := h)
+theorem lowL_plain {X : ECtx} {fl : Bool} {e n code a n'} (h : LowLAt X fl e n code a n') : Plain code := by
+  apply LowLAt.rec (motive_1 := fun _ _ _ code _ _ _ => Plain code) (motive_2 := fun _ _ _ code _ _ _ => Plain code)
+    (motive_3 := fun _ _ _ code _ _ _ => Plain code) (motive_4 := fun _ _ _ code _ _ _ => Plain code) (t := h)
   all_goals plain_tac
 
-theorem calleeR_plain {X : ECtx} {e n code c n'} (h : CalleeR X e n code c n') : Plain code := by
-  apply CalleeR.rec (motive_1 := fun _ _ code _ _ _ => Plain code) (motive_2 := fun _ _ code _ _ _ => Plain code)
-    (motive_3 := fun _ _ code _ _ _ => Plain code) (motive_4 := fun _ _ code _ _ _ => Plain code) (t := h)
+theorem calleeR_plain {X : ECtx} {fl : Bool} {e n code c n'} (h : CalleeRAt X fl e n code c n') : Plain code := by
+  apply CalleeRAt.rec (motive_1 := fun _ _ _ code _ _ _ => Plain code) (motive_2 := fun _ _ _ code _ _ _ => Plain code)
+    (motive_3 := fun _ _ _ code _ _ _ => Plain code) (motive_4 := fun _ _ _ code _ _ _ => Plain code) (t := h)
   all_goals plain_tac
 
-theorem lowArgs_plain {X : ECtx} {es n code vs n'} (h : LowArgs X es n code vs n') : Plain code := by
-  apply LowArgs.rec (motive_1 := fun _ _ code _ _ _ => Plain code) (motive_2 := fun _ _ code _ _ _ => Plain code)
-    (motive_3 := fun _ _ code _ _ _ => Plain code) (motive_4 := fun _ _ code _ _ _ => Plain code) (t := h)
+theorem lowArgs_plain {X : ECtx} {fl : Bool} {es n code vs n'} (h : LowArgsAt X fl es n code vs n') : Plain code := by
+  apply LowArgsAt.rec (motive_1 := fun _ _ _ code _ _ _ => Plain code) (motive_2 := fun _ _ _ code _ _ _ => Plain code)
+    (motive_3 := fun _ _ _ code _ _ _ => Plain code) (motive_4 := fun _ _ _ code _ _ _ => Plain code) (t := h)
   all_goals plain_tac
 
 
 section
 variable {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem}
 
-theorem mr_plain {e n code r n'} (h : MR X G ρ m e n code r n') : Plain code := by
-  apply MR.rec (motive_1 := fun _ _ code _ _ _ => Plain code) (motive_2 := fun _ _ code _ _ _ => Plain code)
-    (motive_3 := fun _ _ code _ _ _ => Plain code) (motive_4 := fun _ _ code _ _ _ => Plain code) (t := h)
+theorem mr_plain {fl : Bool} {e n code r n'} (h : MRAt X G ρ m fl e n code r n') : Plain code := by
+  apply MRAt.rec (motive_1 := fun _ _ _ code _ _ _ => Plain code) (motive_2 := fun _ _ _ code _ _ _ => Plain code)
+    (motive_3 := fun _ _ _ code _ _ _ => Plain code) (motive_4 := fun _ _ _ code _ _ _ => Plain code) (t := h)
   all_goals plain_tac
 
 end

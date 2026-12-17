@@ -222,12 +222,23 @@ theorem str_links : LX.WF := by
   have hod : LX.objDefs ⟨none, "p"⟩ = [(0, gP .external)] := rfl
   have hf : LX.funDecls ⟨none, "p"⟩ = [] := rfl
   have hfd : LX.funDefs ⟨none, "p"⟩ = [] := rfl
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  have hr : ∀ (u : Nat) (P : Program), LX.units[u]? = some P → ∀ g ∈ P.globals.toList, ∀ i, g.init = some i →
+      ∀ sym ∈ staticInitRefs i.typed, ∀ g' ∈ P.globals.toList, g'.symbol = sym → g'.threadLocal = false := by
+    intro u P hP g _ _ _ _ _ g' hg' _
+    rcases u with _ | u <;> simp [LX] at hP
+    subst hP; simp [unitS] at hg'; subst hg'; rfl
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, hr, ?_, ?_, ?_, ?_, ?_⟩
   · intro P hP; simp only [LX, List.mem_singleton] at hP; subst hP; rfl
   all_goals intro s hs'; rw [hs, List.mem_singleton] at hs'; subst hs'
   all_goals simp only [ho, hod, hf, hfd, List.mem_singleton, List.not_mem_nil, forall_eq, false_implies,
     implies_true, List.length_nil, List.length_singleton]
   all_goals first | decide | trivial | exact ⟨trivial, Linked.compatTy_none (by decide)⟩ |
+    (intro i hi sym off hm b s' hr hb _ _
+     simp only [gP, Option.some.injEq] at hi; subst hi
+     simp only [List.mem_cons, List.not_mem_nil, or_false, DataItem.addr.injEq] at hm
+     obtain ⟨rfl, rfl⟩ := hm
+     have h1 : LX.resolve 0 ".str.0" = some 1 := by decide
+     rw [h1] at hr; cases hr; rw [hs] at hb; cases hb) |
     exact fun _ => .inl rfl | (intro n n' h h'; rw [h] at h'; exact Option.some.inj h') |
     (intro h; exact absurd h (by decide)) |
     (intro n hn; obtain rfl : n = 8 := Option.some.inj (hn.symm.trans rfl); exact ⟨fragsOf 1, by decide, rfl⟩)
@@ -563,7 +574,7 @@ theorem str_lit_designates (m : Mem) : Red (staticCtx LS 0) (.src litE) m (.loc 
 
 /-- `"hi"[1]`: the read of `char` at offset 1 of the literal is `i`. -/
 theorem str_read : ∃ m', Red (staticCtx LS 0) (.op (.conv .lvalue (.mk (.var (.local "e")) cTy .lvalue default) false false)
-    cTy [.loc (.blk 1 1) []]) mS (.val (.int 105) [⟨false, 1, 1, 1, false, false⟩]) m' :=
+    cTy [.loc (.blk 1 1) []]) mS (.val (.int 105) [⟨false, 1, 1, 1, false, false, false⟩]) m' :=
   ⟨_, .load (c := .int 1 true) (al := 1) rfl rfl
     (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl
       (.int (ints := [105]) (.other (fun _ _ h => by cases h) .nil) rfl)) (by simp [WriteClash])⟩

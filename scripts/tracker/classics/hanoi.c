@@ -1,0 +1,35 @@
+/* SPDX-License-Identifier: Apache-2.0
+ * Copyright (c) 2026 Lean FRO, LLC.
+ *
+ * scripts/tracker/classics/hanoi.c: the towers of Hanoi, counting moves
+ * and printing a checksum with putchar (software tracker,
+ * docs/TRACKER.md).
+ */
+#include <stdio.h>
+
+static unsigned long moves;
+static unsigned long check;
+
+static void hanoi(int n, int from, int to, int via) {
+  if (n == 0)
+    return;
+  hanoi(n - 1, from, via, to);
+  moves++;
+  check = check * 31 + (unsigned long)(from * 3 + to);
+  hanoi(n - 1, via, to, from);
+}
+
+static void print_ulong(unsigned long v) {
+  if (v >= 10)
+    print_ulong(v / 10);
+  putchar('0' + (int)(v % 10));
+}
+
+int main(void) {
+  hanoi(20, 0, 2, 1);
+  print_ulong(moves);
+  putchar(' ');
+  print_ulong(check);
+  putchar('\n');
+  return 0;
+}

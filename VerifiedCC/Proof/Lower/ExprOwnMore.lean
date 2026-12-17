@@ -84,12 +84,12 @@ theorem head_of_ready' {nd ty ka n va n₁ cc cv n₂ ite rr n'} {s : St} {rest 
         (CodeStuck G ρ m ite → Wrongs L a (.op nd ty [.val w fp]) m))
     (hmrR : ∀ ρ₁ w fp, Ready G ρ₁ m w cv → n ≤ n₂ → MR X G ρ₁ m (.op nd ty [.val w fp]) n [ite] rr n') :
     HeadOK L a X G ρ m (.op nd ty [ka]) n s rest rr n' := by
-  have hb₁ := (MR.bounds hmr).1
+  have hb₁ := (MRAt.bounds hmr).1
   rcases hcu with ⟨w, fp, hs, hv⟩ | hw
   rotate_left
   · exact ⟨fun _ _ _ _ => .inl (hw.ctx (isCtx_one nd ty)), fun _ => hw.ctx (isCtx_one nd ty)⟩
   cases hcr with
-  | @int wb sg ev =>
+  | @int _ wb sg ev =>
     simp only [List.nil_append, List.cons.injEq] at hc
     obtain ⟨rfl, rfl⟩ := hc
     cases ht : C.truth m w with
@@ -100,7 +100,7 @@ theorem head_of_ready' {nd ty ka n va n₁ cc cv n₂ ite rr n'} {s : St} {rest 
       obtain ⟨z, rfl⟩ := int_of_truthD hv.2 ht
       obtain ⟨h₁, h₂⟩ := hready _ fp ⟨z, b, hv.1, ht, ht⟩ hb₁
       exact ⟨fun ρ' m' s' h => Adv.ctx1 hs (h₁ ρ' m' s' h), fun h => (h₂ h).pre (hs.ctx (isCtx_one nd ty))⟩
-  | @ptr p =>
+  | @ptr _ p =>
     simp only [List.singleton_append, List.cons.injEq] at hc
     obtain ⟨rfl, rfl⟩ := hc
     refine ⟨fun ρ' m' s' h => ?_, fun h => ?_⟩
@@ -123,7 +123,7 @@ theorem head_logNot (hA : AtomR X G L a) {e ty k n v n₁ cc cv n₂} {s : St} {
     (hc : s :: rest = cc ++ [.instr (.set (⟨n₂⟩ : Temp .cint) (.lnot cv.2.2))]) :
     HeadOK L a X G ρ m (.op (.logNot e) ty [k]) n s rest (some ⟨.cint, .temp ⟨n₂⟩⟩) (n₂ + 1) := by
   obtain ⟨-, hg', ht'⟩ := kid1 hg ht
-  exact head_of_ready' (fun _ _ h => logNot_wrongs h) hmr hcr (MR.catchUp hA hmr rfl hg' ht') hc
+  exact head_of_ready' (fun _ _ h => logNot_wrongs h) hmr hcr (MRAt.catchUp hA hmr rfl hg' ht') hc
     (fun w fp hr hn => head_logNotReady hr hn) (fun _ w fp hr hn => .logNotReady hr hn)
 
 /-! ### A conversion to `_Bool` -/
@@ -172,7 +172,7 @@ theorem head_toBool {cf fe : Bool} (hA : AtomR X G L a) {e ty k n v n₁ cc cv n
     HeadOK L a X G ρ m (.op (.conv .toBool e cf fe) ty [k]) n s rest (some ⟨.int .b8 false, .temp ⟨n₂⟩⟩) (n₂ + 1) := by
   obtain ⟨-, hg', ht'⟩ := kid1 hg ht
   have hn := nis_of_gr hg (fun _ _ _ h => by cases h) (fun _ _ h => by cases h)
-  exact head_of_ready' (fun _ _ h => toBool_wrongs hn h) hmr hcr (MR.catchUp hA hmr rfl hg' ht') hc
+  exact head_of_ready' (fun _ _ h => toBool_wrongs hn h) hmr hcr (MRAt.catchUp hA hmr rfl hg' ht') hc
     (fun w fp hr hn => head_toBoolReady hr hn) (fun _ w fp hr hn => .toBoolReady hr hn)
 
 /-! ### Sequenced nodes at their second operand -/
@@ -193,7 +193,7 @@ theorem logR_wrongs {nd ty fp} {w : C.Val} {fp'} (hnd : (∃ x y, nd = .logAnd x
   | logR _ h => rw [ht] at h; cases h
   | valR h _ =>
     rcases hnd with ⟨x, y, rfl⟩ | ⟨x, y, rfl⟩ <;> rcases h with ⟨_, _, _, h⟩ | ⟨_, _, h⟩ <;> cases h
-  | litStore => rcases hnd with ⟨x, y, h⟩ | ⟨x, y, h⟩ <;> cases h
+  | litStore | litStoreBF | litBFIndet => rcases hnd with ⟨x, y, h⟩ | ⟨x, y, h⟩ <;> cases h
 
 section
 variable (hA : AtomR X G L a)
@@ -206,8 +206,8 @@ theorem head_condValRight {cnd x y ty fp kb n n₂ t n₅ eb n₃ n₄} (hg : GR
     (hmr : MR X G ρ m kb n₅ [] (some ⟨t, eb⟩) n₃) :
     HeadOK L a X G ρ m (.seqd (.cond cnd x y) ty fp kb) n (.instr (.set (⟨n₂⟩ : Temp t) eb)) []
       (some ⟨t, .temp ⟨n₂⟩⟩) n₄ := by
-  have hcu := MR.catchUp (m := m) hA hmr rfl (gr_seqd hg) (tr_seqd ht)
-  have hb := (MR.bounds hmr).1
+  have hcu := MRAt.catchUp (m := m) hA hmr rfl (gr_seqd hg) (tr_seqd ht)
+  have hb := (MRAt.bounds hmr).1
   refine HeadOK.instr rfl (fun ρ' m' hi => ?_) (rb_temp (by omega)) (by omega) (fun h => ?_)
   · cases hi with
     | set he =>
@@ -226,10 +226,10 @@ theorem head_logRight {nd ty fp kb n n₂ vb n₃ sb} (hg : GR L a (.seqd nd ty 
     (hnd : (∃ x y, nd = .logAnd x y) ∨ ∃ x y, nd = .logOr x y) (hn : n ≤ n₂)
     (hmr : MR X G ρ m kb (n₂ + 1) [] (some vb) n₃) (hsb : TruthR ⟨n₂⟩ vb sb) :
     HeadOK L a X G ρ m (.seqd nd ty fp kb) n sb [] (some ⟨.cint, .temp ⟨n₂⟩⟩) n₃ := by
-  have hcu := MR.catchUp (m := m) hA hmr rfl (gr_seqd hg) (tr_seqd ht)
-  have hb := (MR.bounds hmr).1
+  have hcu := MRAt.catchUp (m := m) hA hmr rfl (gr_seqd hg) (tr_seqd ht)
+  have hb := (MRAt.bounds hmr).1
   cases hsb with
-  | @int w s e =>
+  | @int _ w s e =>
     refine HeadOK.instr rfl (fun ρ' m' hi => ?_) (rb_temp (by omega)) (by omega) (fun h => ?_)
     · cases hi with
       | set he =>
@@ -251,7 +251,7 @@ theorem head_logRight {nd ty fp kb n n₂ vb n₃ sb} (hg : GR L a (.seqd nd ty 
         · exact (h ⟨_, _, .set (by simp [Expr.eval, hv1, eval_constOf_zero, IR.asInt]; rfl)⟩).elim
         · exact (hv.2.notPtr _ rfl).elim
       · exact hw.ctx (IsCtx.seqd _ _ _)
-  | @ptr p =>
+  | @ptr _ p =>
     refine HeadOK.instr rfl (fun ρ' m' hi => ?_) (rb_temp (by omega)) (by omega) (fun h => ?_)
     · cases hi with
       | @ptrTruth _ _ _ v b he htr =>
@@ -301,28 +301,28 @@ theorem head_ptrAddLast {p i sz sub ty q f₁ j f₂ n n₀ vp o x n₃} (hv : v
 
 theorem CondHead.toMR {k n c r n'} (h : CondHead X G ρ m k n c r n') : MR X G ρ m k n c r n' := by
   cases h with
-  | logAnd ha hc hy hs => simpa using MR.logAnd ha hc hy hs
+  | logAnd ha hc hy hs => simpa using MRAt.logAnd ha hc hy hs
   | logAndReady hr hn hy hs => exact .logAndReady hr hn hy hs
-  | logOr ha hc hy hs => simpa using MR.logOr ha hc hy hs
+  | logOr ha hc hy hs => simpa using MRAt.logOr ha hc hy hs
   | logOrReady hr hn hy hs => exact .logOrReady hr hn hy hs
-  | condVoid hv hk hc hx hy => simpa using MR.condVoid hv hk hc hx hy
+  | condVoid hv hk hc hx hy => simpa using MRAt.condVoid hv hk hc hx hy
   | condVoidReady hv hr hn hx hy => exact .condVoidReady hv hr hn hx hy
-  | condVal hv hk hc hs hx hy => simpa using MR.condVal hv hk hc hs hx hy
+  | condVal hv hk hc hs hx hy => simpa using MRAt.condVal hv hk hc hs hx hy
   | condValReady hv hr hn hs hx hy => exact .condValReady hv hr hn hs hx hy
 
 theorem PtrConvHead.toMR {k n c r n'} (h : PtrConvHead X G ρ m k n c r n') : MR X G ρ m k n c r n' := by
   cases h with
-  | conv ha hb hx hvi => simpa using MR.ptrAdd ha hb (.inl rfl) hx hvi
+  | conv ha hb hx hvi => simpa using MRAt.ptrAdd ha hb (.inl rfl) hx hvi
   | neg hv h₀ hr hsub ho hf hn hw hxr => exact .ptrAddTail hv h₀ hr (.neg hsub ho hf) hn hw hxr
 
 theorem OvfHead.toMR {k n c r n'} (h : OvfHead X G ρ m k n c r n') : MR X G ρ m k n c r n' := by
   cases h with
-  | start hk ha hs hal hes => simpa using MR.overflow hk ha hs hal hes
+  | start hk ha hs hal hes => simpa using MRAt.overflow hk ha hs hal hes
   | tail hk hs hal ht => exact .ovfTail hk hs hal ht
 
 theorem CopyHead.toMR {k n c r n'} (h : CopyHead X G ρ m k n c r n') : MR X G ρ m k n c r n' := by
   cases h with
-  | start hv ha => simpa using MR.memcpy hv ha
+  | start hv ha => simpa using MRAt.memcpy hv ha
 
 /-- **A head matches its own code.** -/
 theorem Own.toMR {k n c r n'} (h : Own X G ρ m k n c r n') : MR X G ρ m k n c r n' := by
@@ -332,33 +332,33 @@ theorem Own.toMR {k n c r n'} (h : Own X G ρ m k n c r n') : MR X G ρ m k n c 
   | ovf h => exact h.toMR
   | copy h => exact h.toMR
   | valSet hv hty hx hx' => exact .valSet hv hty hx hx'
-  | load hl hs hal => simpa using MR.load hl hs hal
-  | ptrToInt h hs => simpa using MR.ptrToInt h hs
-  | intToPtr h => simpa using MR.intToPtr h
-  | convInt hck h hs => simpa using MR.convInt hck h hs
-  | @unary op _ _ _ _ _ _ _ _ _ h hk => cases op <;> simpa using MR.unary h hk
-  | builtin h hb => simpa using MR.builtin h hb
+  | load hl hs hal => simpa using MRAt.load hl hs hal
+  | ptrToInt h hs => simpa using MRAt.ptrToInt h hs
+  | intToPtr h => simpa using MRAt.intToPtr h
+  | convInt hck h hs => simpa using MRAt.convInt hck h hs
+  | @unary op _ _ _ _ _ _ _ _ _ h hk => cases op <;> simpa using MRAt.unary h hk
+  | builtin h hb => simpa using MRAt.builtin h hb
   | trap => exact .trap
-  | logNot h hc => simpa using MR.logNot h hc
+  | logNot h hc => simpa using MRAt.logNot h hc
   | logNotReady hr hn => exact .logNotReady hr hn
-  | toBool h hc => simpa using MR.toBool h hc
+  | toBool h hc => simpa using MRAt.toBool h hc
   | toBoolReady hr hn => exact .toBoolReady hr hn
-  | arith ha hb hk har => simpa using MR.arith ha hb (.inl rfl) hk har
-  | cmpPtr ha hb => simpa using MR.cmpPtr ha hb (.inl rfl)
-  | cmpInt hck ha hb => simpa using MR.cmpInt hck ha hb (.inl rfl)
+  | arith ha hb hk har => simpa using MRAt.arith ha hb (.inl rfl) hk har
+  | cmpPtr ha hb => simpa using MRAt.cmpPtr ha hb (.inl rfl)
+  | cmpInt hck ha hb => simpa using MRAt.cmpInt hck ha hb (.inl rfl)
   | ptrAddLast hv h₀ hr ho hn hw hxr => exact .ptrAddTail hv h₀ hr (.last ho) hn hw hxr
-  | ptrDiff ha hb hs => simpa using MR.ptrDiff ha hb (.inl rfl) hs
-  | logRight hnd hn hb hsb => simpa using MR.logRight hnd hn hb hsb
-  | condValRight hv hn h₅ h₃ hb => simpa using MR.condValRight hv hn h₅ h₃ hb
-  | assign hl hs hr hal => simpa using MR.assign hl hs hr (.inl rfl) hal
-  | compound hl hr hs₁ hs₂ hal hk har => simpa [compSets] using MR.compound hl hr (.inl rfl) hs₁ hs₂ hal hk har
-  | ptrCompound hl hr hal hx hvi => simpa using MR.ptrCompound hl hr (.inl rfl) hal hx hvi
-  | incDec hl hs₁ hs₂ hal hk => simpa [compSets, incEr] using MR.incDec hl hs₁ hs₂ hal hk
-  | ptrIncDec hl hal => simpa using MR.ptrIncDec hl hal
+  | ptrDiff ha hb hs => simpa using MRAt.ptrDiff ha hb (.inl rfl) hs
+  | logRight hnd hn hb hsb => simpa using MRAt.logRight hnd hn hb hsb
+  | condValRight hv hn h₅ h₃ hb => simpa using MRAt.condValRight hv hn h₅ h₃ hb
+  | assign hl hs hr hal => simpa using MRAt.assign hl hs hr (.inl rfl) hal
+  | compound hl hr hs₁ hs₂ hal hk har => simpa [compSets] using MRAt.compound hl hr (.inl rfl) hs₁ hs₂ hal hk har
+  | ptrCompound hl hr hal hx hvi => simpa using MRAt.ptrCompound hl hr (.inl rfl) hal hx hvi
+  | incDec hl hs₁ hs₂ hal hk => simpa [compSets, incEr] using MRAt.incDec hl hs₁ hs₂ hal hk
+  | ptrIncDec hl hal => simpa using MRAt.ptrIncDec hl hal
   | call hcal hargs hsig hres hvo =>
     rcases hres with ⟨hret, rfl, rfl, rfl⟩ | ⟨t, hret, rfl, rfl, rfl⟩
-    · simpa using MR.callVoid hcal hargs (.inl rfl) hsig hret hvo
-    · simpa using MR.callVal hcal hargs (.inl rfl) hsig hret hvo
+    · simpa using MRAt.callVoid hcal hargs (.inl rfl) hsig hret hvo
+    · simpa using MRAt.callVal hcal hargs (.inl rfl) hsig hret hvo
 
 /-! ### Every head but a combined redex -/
 

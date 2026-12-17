@@ -335,6 +335,13 @@ theorem call_add_silent (m : Mem) (hm : InitMem L2 m) (E : EnvSpec) (a : Act) (c
       match i, hi with
       | 0, hi | 1, hi | 2, hi => cases hi; cases hp' <;> cases hv
   case asmEnter => simp_all [RExpr.done]
+  case atomicVol _ hp hv =>
+    cases hp with
+    | here => cases hv
+    | kid hi hp' =>
+      rename_i i _ _
+      match i, hi with
+      | 0, hi | 1, hi | 2, hi => cases hi; cases hp' <;> cases hv
   all_goals rfl
 
 /-! ### Memories for the access tests -/
@@ -451,8 +458,8 @@ def plusNode : ExprNode := .arith .add (.signed 32) (ex (.intConst 0)) (ex (.int
 /-- `(i = 1) + i`: a write and a read of the same `int`, unsequenced:
 no step, and the redex is in the slice, so it is undefined. -/
 theorem unseq_write_read_ub (m : Mem) :
-    RedInSlice T (.op plusNode intTy [.val (.int 1) [⟨true, 0, 0, 4, false, false⟩], .val (.int 2) [⟨false, 0, 0, 4, false, false⟩]]) ∧
-    ¬ ∃ r' m', Red ctxA (.op plusNode intTy [.val (.int 1) [⟨true, 0, 0, 4, false, false⟩], .val (.int 2) [⟨false, 0, 0, 4, false, false⟩]])
+    RedInSlice T (.op plusNode intTy [.val (.int 1) [⟨true, 0, 0, 4, false, false, false⟩], .val (.int 2) [⟨false, 0, 0, 4, false, false, false⟩]]) ∧
+    ¬ ∃ r' m', Red ctxA (.op plusNode intTy [.val (.int 1) [⟨true, 0, 0, 4, false, false, false⟩], .val (.int 2) [⟨false, 0, 0, 4, false, false, false⟩]])
       m r' m' := by
   refine ⟨⟨by simp [RExpr.done], by simp [NodeInSlice, plusNode, arithIntOf]⟩, ?_⟩
   rintro ⟨r', m', h⟩
@@ -463,8 +470,8 @@ theorem unseq_write_read_ub (m : Mem) :
 
 /-- `i + i`: two reads do not conflict, and the sum is computed. -/
 theorem unseq_reads_step (m : Mem) :
-    Red ctxA (.op plusNode intTy [.val (.int 1) [⟨false, 0, 0, 4, false, false⟩], .val (.int 2) [⟨false, 0, 0, 4, false, false⟩]]) m
-      (.val (.int 3) [⟨false, 0, 0, 4, false, false⟩, ⟨false, 0, 0, 4, false, false⟩]) m := by
+    Red ctxA (.op plusNode intTy [.val (.int 1) [⟨false, 0, 0, 4, false, false, false⟩], .val (.int 2) [⟨false, 0, 0, 4, false, false, false⟩]]) m
+      (.val (.int 3) [⟨false, 0, 0, 4, false, false, false⟩, ⟨false, 0, 0, 4, false, false, false⟩]) m := by
   refine .arith rfl ?_ (by decide)
   rintro i j f g - hf hg ⟨x, hx, y, hy, -, hw⟩
   have hf' := List.mem_of_getElem? hf
@@ -480,7 +487,7 @@ def assignNode : ExprNode := .assign (ex (.var (.local "i"))) (ex (.intConst 0))
 /-- `i = i++` (C11 6.5p2, 6.5.16p3): the store of the assignment and
 the side effect of `i++` on `i` are unsequenced, so there is no step. -/
 theorem assign_clash_ub (m' : Mem) (r' : RExpr) :
-    ¬ Red ctxA (.op assignNode intTy [.loc (.blk 0 0) [], .val (.int 5) [⟨false, 0, 0, 4, false, false⟩, ⟨true, 0, 0, 4, false, false⟩]])
+    ¬ Red ctxA (.op assignNode intTy [.loc (.blk 0 0) [], .val (.int 5) [⟨false, 0, 0, 4, false, false, false⟩, ⟨true, 0, 0, 4, false, false, false⟩]])
       intObj r' m' := by
   intro h
   cases h with
