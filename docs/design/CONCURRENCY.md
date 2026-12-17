@@ -5371,10 +5371,8 @@ helper. Regressions:
   visible `volatile atomic_flag f` are refused by `Intake`;
 - the same calls through a `void *` round trip are defined, with no
   `Event.vol`;
-- a runtime-order load of `u.x` in `union { volatile _Atomic int v;
-  _Atomic int x; }`, direct and through `void *`, is defined;
-- a visible load of `u.v` is refused by `Intake`;
-- a load of `u.v` through `void *` is defined, with no `Event.vol`;
+- `union { volatile _Atomic int v; _Atomic int x; }` is refused by
+  `Intake`, as every union with overlapping `_Atomic` members is (1.2.6);
 - a generic helper load of a `volatile _Atomic int` member of a
   non-volatile structure through `void *` is defined, with no
   `Event.vol`. Since x86-TSO
@@ -5702,11 +5700,10 @@ execution only under these hypotheses, each stated in 3.1:
   them a strong compare-exchange that fails only through resolved
   undefined bytes, 2.6);
 - lifetime-end verdicts are lifetime violations, not races (1.2.10);
-- it has no overlap verdict (1.2.6), for the GNU builtins or for an
-  unordered change of a union's `_Atomic` member;
-- it accesses no two `_Atomic` members of one union whose types share a
-  history key (1.2.6: they share one history, so a release sequence may
-  cross between them);
+- it has no overlap verdict (1.2.6: an atomic access overlapping a
+  history at another offset or width without being ordered after it,
+  undefined by omission for C17's atomics and a restriction for the GNU
+  builtins);
 - every library call's **memory accesses are the ones C17 gives it**.
   An execution that takes a documented runtime departure that changes
   a call's accesses is outside the corollary, because a race that C17
