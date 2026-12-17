@@ -146,8 +146,8 @@ where docs/C-SEMANTICS.md uses N1570 numbering, it lists the exceptions.
 | `padding.store` | 6.2.6.1p6 and its footnote; 6.7.2.1p18 and Example 2 for a flexible array member | the padding bytes of a stored structure or union take unspecified values: any byte, or the source's byte as a whole-representation copy leaves it, pointer fragments included; in a byte shared with a named bit-field, only the padding bits free; for the bytes from a flexible array member's offset to the end, also the destination's old bytes, or indeterminate bytes | **partly fixed**: any integer byte for whole padding bytes; padding bits shared with a bit-field kept; the fragment-preserving and indeterminate outcomes excluded |
 | `padding.member` | 6.2.6.1p7 | after a store to a union member, the bytes outside that member that correspond to another member take any value, or keep theirs, fragments included | **fixed**: unchanged |
 | `padding.memberEnclosing` | 6.2.6.1p6 | a member store may change the padding of the enclosing structure or union, except that the implicit initialisation of an omitted subobject leaves its padding zero (6.7.9p10, p21); a later member store into it is an ordinary member store | **fixed**: unchanged |
-| `padding.autoInit` | 6.2.6.1p6, p7; 6.7.9p9, p10, p21 | for an automatic structure or union with an initialiser list: any value for the padding and other-member bytes of an explicitly initialised subobject; zero padding for an omitted subobject; any value for unnamed bit-fields; for an omitted union, the bytes only another member covers keep any value | **fixed**: zero prefill for a declared object; for a compound literal, indeterminate bytes no step covers zeroed and earlier determinate bytes kept |
-| `padding.static` | 6.7.9p10, p19, p21, p9; 6.2.6.1p6, p7 | zero where p10 applies; any value for an explicitly initialised subobject's padding, for an initialised union's other-member bytes, and for unnamed bit-fields | all of them: σ_gcc permits every byte C17 permits, so the frontend's flattened bytes are admitted wherever C17 leaves them free, and must be zero where C17 requires zero (the `Linked.WF` check, section 6); the pinned frontend writes zero throughout |
+| `padding.autoInit` | 6.2.6.1p6, p7; 6.7.9p9, p10, p21 | for an automatic structure or union with an initialiser list: any value for the padding and other-member bytes of an explicitly initialised object or subobject; zero padding for an omitted subobject; any value for unnamed bit-fields; for an omitted union, the bytes only another member covers keep any value | **fixed**: zero prefill for a declared object; for a compound literal, indeterminate bytes no step covers zeroed and earlier determinate bytes kept |
+| `padding.static` | 6.7.9p10, p19, p21, p9; 6.2.6.1p6, p7 | zero where p10 applies; any value for an explicitly initialised object's or subobject's padding, for an initialised union's other-member bytes, and for unnamed bit-fields | all of them: σ_gcc permits every byte C17 permits, so the frontend's flattened bytes are admitted wherever C17 leaves them free, and must be zero where C17 requires zero (the `Linked.WF` check, section 6); the pinned frontend writes zero throughout |
 | `atomic.weakCas` | 7.17.7.4p3, p4, p5 | the outcome relation of 7.17.7.4p3–p5, apart from strict ISO argument validity (7.1.4p1, 7.17.7.4p2), which is S_std's, while lvcc keeps its branch-specific write-back check (section 11): with equal representations a weak operation succeeds or fails and a strong one succeeds; with unequal ones, both fail | all of them |
 | `indet.charRead` | 3.19.3, 6.2.6.1p4, p5; 6.2.4p2 with DR 260, DR 451 | apart from the 6.3.2.1p2 case (section 9), a character read of a never-written byte, or of a pointer object's own bytes once the object it points to or just past has died, yields any byte, and repeated reads with no write between may differ; a detached copy (bytes copied into storage that is not a pointer object, such as an `unsigned char` array) made while the pointee lived keeps the address byte, while a copy into another pointer object becomes indeterminate with it | **partly fixed**, once the pre-PR-3 fix lands: a never-written byte chosen at the first read and kept; a dead pointer object's byte fixed to that byte of its address under the run's placement (rulings 17′, 27) |
 | `strings` | 6.4.5p7, 6.5.2.5p7 | string literals and const-qualified compound literals with equal elements distinct, or sharing storage where their overlapping elements agree (one object for equal ones, an overlap at any position otherwise, a suffix being one example), each keeping its own bounds (6.4.5p6) and its own storage duration (6.5.2.5p5: `(const char []){"abc"} == "abc"` may be true inside a function), the sharing valid while both live | **fixed**: distinct (lvcc's choice; GCC may merge) |
@@ -184,7 +184,8 @@ A field that σ_gcc fixes (marked **fixed** or **partly fixed**) has every
 outcome C17 allows in `O_f`, not only the ones σ_gcc takes. That way
 `Allowed` can match C17 from the start, and σ_gcc permits only the
 outcomes it has rules for. The other outcomes have no rules yet; section
-9 adds them. Until then the semantics at a σ that picks one of them is
+9 adds them, except the unstable never-written character read, whose
+guarded rule PR 4 adds (section 9). Until then the semantics at a σ that picks one of them is
 incomplete, and no compiler-correctness statement is made at such a σ
 (PR 4's progress lemmas at `Choice.top` are not such statements). Listing every C17
 outcome makes each field's sound relation complete, but not the whole
@@ -249,7 +250,7 @@ def Sound (stdOf : Nat → Std) (σ : Choice) : Prop :=
 
 def LiveIn (stdOf : Nat → Std) (E : EnvSpec) (σ : Choice) : Prop :=
   -- whole steps: wherever the semantics at `top` has a `Live` step, so has it at σ
-  (∀ L, (∀ u, (L.profile u).std = stdOf u) → ∀ tr c, Reach L σ E (c, tr) →
+  (∀ L, (∀ u < L.units.length, (L.profile u).std = stdOf u) → ∀ tr c, Reach L σ E (c, tr) →
     (∃ l c', Live L (Choice.top stdOf) E tr c l c') → ∃ l c', Live L σ E tr c l c') ∧
   -- the same for the closed semantics, from states reachable at σ by `CStep`
   CLive stdOf E σ ∧
@@ -321,7 +322,7 @@ the missing
 outcomes' rules (section 9).
 
 **Startup.** `StartLive stdOf E σ` is the startup half: for each
-unresolved link `L` with those editions, each `LinkEnv` and, for the
+unresolved link `L` with those editions at its own units, each `LinkEnv` and, for the
 closed semantics, each list of host arguments, wherever `Choice.top`
 has an initial state (`openInitA`, `closedInitA` with `ArgsMem`), σ has
 one for the same link, `LinkEnv` and arguments. The first startup choice
@@ -331,7 +332,9 @@ startup placement (section 6), then the startup pins (#29, which
 a `CStep` other than an idle or violation step from a state reachable
 under σ by `CStep`, boot included, σ has one.
 
-`Allowed std σ` for one edition is `Allowed (fun _ => std) σ`. A link's σ
+`Allowed std σ` for one edition is `Allowed (fun _ => std) σ`; editions
+are compared only at a link's own units (a past-the-end index has
+`Profile.base`'s), in `CLive` and `StartLive` too. A link's σ
 is allowed when `Allowed (fun u => (L.profile u).std) σ`.
 
 **C99 and C11/17 have the same freedom today.** Every `C17.f` is the
@@ -385,7 +388,8 @@ Two dialect rulings apply to those PRs:
   implemented at this stage, not of ISO C99 and C17: their differences
   (the C99-only departure `c17-127`, the padding of implicitly
   initialised subobjects above) are the bridges': the padding difference
-  the external C99 bridge's, and `c17-127` the internal bridge's, fixed
+  admitted by the widened C99 relation and accounted for by the
+  external C99 bridge (σ_gcc keeps zero padding), and `c17-127` the internal bridge's, fixed
   or excluded (section 9).
 
 ## 5. σ_gcc and its lemma
@@ -567,8 +571,8 @@ The other definitions:
   placements, antitonically (section 2): it negates a
   static-initialiser UB search (`StaticExprUB`) whose placement-dependent
   witnesses, along the whole `RedStar` prefix and at the terminal step,
-  range over mutually compatible placements σ permits (an out-of-range
-  `(int)&a`, 6.3.2.3p6, only at such a placement), and that ordinary outcome
+  range over mutually compatible placements σ permits (`static char a[8]; static int *p = (int *)a;` is undefined, 6.3.2.3p7,
+  only at a misaligned such placement), and that ordinary outcome
   guards never enter, so an oracle cannot erase an initialiser's
   undefined behaviour (`int *p = (a + 3) - 2;`, 6.5.6p8) by refusing the
   steps that reach it.
@@ -584,8 +588,10 @@ The other definitions:
   pinning it takes the pins as constraints, kept out of the contract
   view (`Mem.envView`) like section 5's bookkeeping, and σ consumes them
   at the placement point (section 9); the startup fields (`strings`, `padding.static`,
-  `placement`'s startup constraints) are consulted only
-  by `C.StartsAt` until then.
+  `placement`'s startup constraints) are consulted, for admitting the
+  initial memory, only by `C.StartsAt` until then; the retained-initialiser
+  search (`C.StartupOK`, `C.StartupUB`) and closed boot's `ArgsMem`
+  witness keep their own placement checks.
 * `TotalStatement`, `TotalIntakeStatement` and `TotalWTStatement` keep
   their text, but their linking conjunct uses `Linked.WF`, so the
   zero-padding check below narrows what they guarantee too; PR 4's
@@ -633,14 +639,19 @@ instances lose nothing for the links it produces.
   violation. The inventory of such rules is PR 4's (section 11).
 * One placement for the whole run: the constraints a run records only
   grow along it (dead-block constraints included), origin keys are
-  stable (foreign and startup allocations included), and every
-  subwitness of a fused step joins them, so each finite prefix has one
+  stable (foreign and startup allocations included), and a fused step
+  checks all its placement constraints jointly and records only the
+  address facts its outcomes establish (a revealed address, a
+  comparison's result); a full placement used only to show that an
+  allocation fits stays existential, so each finite prefix has one
   permitted placement consistent with all its witnesses. `Sound`
   requires the predicate to be closed: a placement is permitted if each
   of its restrictions to finitely many blocks extends to a permitted
   placement. A closed predicate turns the prefix witnesses into one
   global witness, consistent with 6.2.4p2 over the whole run, by König's
-  lemma (each block's address ranges over a finite set). Without
+  lemma: the outcome gives every origin, allocated in the run or not, an
+address in the target's finite address space, so no unused origin's
+address can serve as an unbounded cutoff. Without
   closedness, a policy "some occurrence of this allocation site is at
   address A", for a site that allocates for ever, has a witness for
   every prefix (a later occurrence) and none for the whole run. σ_gcc
@@ -710,7 +721,9 @@ and one progress proof."
   oracle (`Step.envIdle` or `Step.asmIdle` for a pending call or block;
   for a top-level wait whose contract rules out every call-in, exit and
   abort, `Step.envBad`, as in today's proof), so none is stuck. Liveness then transfers the
-  second part to every σ that is live in that environment. Proving the
+  second part to every σ that is live in that environment, at the
+  states reachable from an actual start at σ (`Reach`), where `LiveIn`
+  applies; the σ_gcc proof keeps today's domain. Proving the
   first part for every σ is the milestone's; PR 4 proves the parts at
   σ_gcc and `Choice.top`, which keeps one proof.
 
@@ -970,6 +983,8 @@ and each PR chooses its fixtures, reviewed there.
      placement-dependent witness its guard (section 6), the startup
      predicates included;
    * every proof updated at σ_gcc, `C.progress_units` included;
+   * the guarded unstable never-written character-read rule (section 9)
+     and its case of the `Choice.top` liveness proof (section 5);
    * `Live`, `LiveIn`, `StartLive` and `C.Allowed`, with `gcc_allowed`;
    * the antitonicity lemma for each placement-quantified test, and its
      equality with today's test at σ_gcc;
