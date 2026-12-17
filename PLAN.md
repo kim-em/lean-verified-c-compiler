@@ -1095,8 +1095,12 @@ Csmith seeds with zero disagreements.
    passing build is part of milestone 14's exit, and needs function-pointer
    intake and indirect-call lowering as well as visibility (pinned inih
    r58 calls through its `reader` and `handler` parameters, which the
-   intake refuses today), so the gate switches to success only when all
-   three have landed. This milestone comes early, so that
+   intake refuses today, and `ini_parse_file` passes `(ini_reader)fgets`,
+   a function-pointer cast the intake also refuses), so the gate
+   switches to success only when all three, with that cast's lowering,
+   have landed; passing inih's file-based tests does not claim theorem
+   coverage of the call through the cast, which the external-call
+   compatibility rule leaves undefined until it is discharged. This milestone comes early, so that
    real builds exercise every later slice.
 6. **Code-model slices:** PIE, then PIC shared libraries. The
    shared-object reader, the checked dynamic-load model and the modelled
@@ -1204,7 +1208,12 @@ frontend, report it to `lean-c-frontend` as an issue.
       predicate on the invocation's trace, carried by `CallInTotal`) is
       part of it too, and so is the trace on successful return: the
       call's allocator events, allocation-complete, on a normal return as
-      well as for `ends`, which a `reuses` proof needs (`lean-ffi-proofs`'
+      well as for `ends`, which a `reuses` proof needs. Complete means
+      every allocator action on a block shared with the units (an
+      `EnvOp.alloc` or free the semantics records) and every allocation
+      the units make; a temporary a foreign call allocates and frees
+      internally is not counted, so `reuses` draws evidence from absence
+      in the trace only for those actions (`lean-ffi-proofs`'
       and `verified_extern`'s requests), and so is
       occurrence-aware slice intake: `Slice.intake` taking the
       occurrence-keyed `systemFiles` (*Compiling a frozen AST*), since the
@@ -1355,9 +1364,12 @@ frontend, report it to `lean-c-frontend` as an issue.
       followed whole pointers in shared storage, without exposing the
       cursor or its storage. So the view
       presents the list through a typed cursor projection,
-      the remaining arguments of the cursor its token names (the
-      `AbiVal.vaList` value of a call that passes it), which is what
-      `vprintf`'s contract needs. AbiMatch's `VaListAt` case matches that
+      the remaining arguments of the cursor its token names, normalised
+      with provenance as ordinary pointer arguments are (a `%s` pointer
+      one past one object must not pass for the string starting the next),
+      which is what `vprintf`'s contract needs; the raw ABI projection
+      (the `AbiVal.vaList` value of a call that passes it) is kept for
+      matching. AbiMatch's `VaListAt` case matches that
       projection against the machine's `va_list` representation; that
       case is staged in AbiMatch's PR F (`docs/design/ABI-MATCH.md`), a
       prerequisite of the cursor projection, so the scalar AbiMatch work
@@ -1411,7 +1423,12 @@ frontend, report it to `lean-c-frontend` as an issue.
       promise of *Environment contracts*), so it receives both views.
       These are source-side, state-level checks: the pre-response view is
       the source state before the response step, and masks and type
-      information stay there. On the target side AbiMatch's matching
+      information stay there; a `callIn`'s admission check (its
+      arguments, and what the event's memory operations allocate and
+      initialise for it) sees the post-operation view, the source state
+      after the event's memory operations, which AbiMatch relates to the
+      machine memory after those operations, separately from the
+      pre-response view. On the target side AbiMatch's matching
       relation supplies the corresponding machine memory before each
       response, `extRet` included (whose event carries memory after its
       operations), so target events stay machine facts. A `docs/C-SEMANTICS.md` change, re-proved through every
@@ -1752,7 +1769,10 @@ frontend, report it to `lean-c-frontend` as an issue.
         an `extern_lib` contributes. So the wrapper takes the link's
         actual input inventory, archive members included, from `lld`'s
         input-selection trace (`--trace`), and placement from the link map
-        (`-Wl,-Map`). The map lists only contributions to output
+        (`-Wl,-Map`). Both name a member as `archive(member-name)`, so
+        an archive with two members of one name, as the driver-managed
+        path already does (`docs/DRIVER.md`), is refused on fresh links
+        and restores. The map lists only contributions to output
         sections, so a selected member with no contribution would be
         missing from it. A map does not say which compiler made an
         input, and an object that lost its note would look foreign. So
