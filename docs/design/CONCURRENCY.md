@@ -1595,7 +1595,20 @@ harness checks it at startup.
   keep the reset flag in one generation. A fixed-placement test calls a
   function twice whose automatic flag lands in the same slot, and
   checks that the initialiser runs twice; another repeats `call_once`
-  on one flag within one lifetime and checks that it runs once. So a mutex destroyed and
+  on one flag within one lifetime and checks that it runs once.
+  **Freshness survives an ordinary write.** A program's ordinary write
+  to a `once_flag` clears its atomic history (3.2), so within one
+  lifetime the supplying write of the next `call_once` may not be in
+  the flag's modification order. The contract then judges freshness
+  against its own generation instead: bytes equal to the current
+  generation's (a same-value write, or a restore of the completed
+  bytes) continue that generation with `fresh = false`, so the
+  redundant write leaves no trace in the labels; `ONCE_FLAG_INIT` bytes
+  over a completed or claimed generation are a representation mismatch
+  (item 3 above) and `wrong`; any other bytes are a mismatch too. A test
+  restores a completed flag's bytes with an ordinary write and calls
+  `call_once` again, and checks that the initialiser does not run
+  again. So a mutex destroyed and
   initialised again in the same storage, without the C object's
   lifetime ending, has a new key, and inherits none of the old
   initialisation's releases. The same holds for a new mutex at the
@@ -2246,7 +2259,20 @@ the function pages of the calls the profile supports
 `pthread_key_create` and the rest of the TSD calls, and
 `pthread_attr_init`, `pthread_attr_setdetachstate` and
 `pthread_attr_destroy`), recorded in `docs/SOURCES.md`; C4c adds them
-with the contracts. This is the shared contract format's business (PLAN.md,
+with the contracts. **The supported mutex attributes are bounded**: the
+`pthread_mutex_*` contracts cover a mutex with default attributes or
+with a type set by `pthread_mutexattr_settype` (normal, error-checking,
+recursive or default), not robust, with protocol `PTHREAD_PRIO_NONE`,
+process-private. `Intake` refuses calls to
+`pthread_mutexattr_setrobust`, `pthread_mutexattr_setprotocol`,
+`pthread_mutexattr_setprioceiling` and `pthread_mutexattr_setpshared`,
+and taking their addresses, so a unit cannot make another kind. A
+mutex that a foreign component supplies with other attributes is
+outside the contracts: a unit's call on it is `envBad` (2.5), never the
+program's `wrong`, so owner-death recovery (`EOWNERDEAD`) is not
+modelled. Tests: intake refuses a unit that calls
+`pthread_mutexattr_setrobust`, and a foreign robust mutex locked after
+its owner ended makes the run `envBad`. This is the shared contract format's business (PLAN.md,
 *External functions*), and section 9 puts the contracts in their own PR.
 
 ### 2.3 Per-thread TLS instances
@@ -3163,10 +3189,13 @@ gives:
   and `fflush` on it still append to its buffer). So the contract
   retires the stream at the close step, not at the null result: a
   failure that comes before the close leaves the stream open, with its
-  generation, lock, locking mode and buffer. A regression makes that
-  failed reopen of an `open_memstream` stream and checks that a later
-  write and flush reach its buffer and that `fflush(NULL)` still visits
-  it. **A successful
+  generation, lock, locking mode and buffer. **Membership of the null
+  flush's list is tracked apart from being open**: a stream can be open
+  and not on the list that `fflush(NULL)` traverses, as a foreign
+  `open_memstream` stream is on the pinned glibc (section 12, round 103).
+  A regression makes that failed reopen of an `open_memstream` stream
+  and checks that a later write and flush on it reach its buffer, and
+  that `fflush(NULL)` skips it. **A successful
   `freopen` keeps the lock.** It reuses the same `FILE` object
   (observed: it returns its argument), so the lock is a property of the
   `FILE` object, not of the file association: its key, its releases so
@@ -5527,8 +5556,11 @@ undeclared foreign component's writable `.data` piece in the page
 after a unit's `.rodata`.
 `Open.LinkLoaded` does not imply it, since `Link.InitMem.mapped` checks
 only the bytes of each linked piece, so a mapped three-byte object can
-sit in a page that is only partly mapped. The target's `alloc`, `free`
-and `mprotect`-like environment operations preserve it (5.2). It is a
+sit in a page that is only partly mapped. The environment's
+whole-page mapping changes (`Open.Scribble`, 5.2) preserve it;
+allocation and deallocation are bookkeeping that leave mappings alone,
+and a reprotection of bytes that stay mapped (`mprotect`) is outside
+the model, since permissions come from the fixed image (5.2). It is a
 loader assumption (the kernel maps whole pages), listed in
 `docs/TRUST.md` with `Open.LinkLoaded`.
 
@@ -5888,12 +5920,22 @@ once, which the per-thread proofs plug into:
    **values at sync boundaries**: at every event through which another
    thread can acquire this one's writes (an atomic store, RMW or fence,
    a `syncRel`, `spawn`, `threadEnd`, and every external call or
-   return), the target's bytes, buffered writes included, agree with the
-   source's, through the memory bridge, at every location outside the
-   thread's unexposed private storage **as it is after that event**, so
-   an event that exposes an object checks it, whenever it was written.
-   A location stays covered from then on, and the obligation is not
-   limited to the writes since the last event. A regression pass drops
+   return), the obligation relates **what the event can publish**, not
+   every shared byte. For each location outside the thread's unexposed
+   private storage **as it is after that event**, the source entries in
+   the acting thread's view (the writes that happen before the event,
+   which an acquirer becomes obliged to see) agree, through the memory
+   bridge, with the target's bytes as the acting thread sees them (its
+   buffer over memory). A write that does not happen before the event,
+   such as another thread's still-buffered relaxed store, is not
+   constrained: in the example of a thread A that buffers a relaxed
+   store of `1` to `x` and a thread B that then release-stores to an
+   unrelated `y`, B's boundary says nothing about `x`, whose latest
+   source entry is A's and is not in B's view. An event that exposes an
+   object checks it, whenever it was written. A location stays covered
+   from then on, and the obligation is not limited to the writes since
+   the last event. A regression has that A and B schedule and checks
+   that the obligation holds. A regression pass drops
    a store just before a release store that publishes its address, and
    the obligation's check must reject it. A variant puts a release
    store of an unrelated flag between the write and the publication.
@@ -6658,3 +6700,10 @@ the pinned runtime, writes the contract and adds the regression.
   `pthread_join` returns. The contract should state the pass in which a
   new key's destructor runs and keep it within the pass limit, with the
   fourth-pass regression.
+- **Round 103, finding 1: `fflush(NULL)` and a foreign memory stream.**
+  On the pinned glibc a foreign `open_memstream` stream is not on the
+  list `fflush(NULL)` traverses: a peer's null flush completes while the
+  stream is held with `flockfile`, before and after a failed `freopen`,
+  while the same flush blocks on a held `tmpfile`. The stream contract
+  should record which streams are on that list, and the regression
+  should check both the skip and the `tmpfile` case.
