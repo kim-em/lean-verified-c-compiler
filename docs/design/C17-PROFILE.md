@@ -1261,10 +1261,13 @@ copy's, and neither kind of copy turns a known bit into an unknown one. `Ptr` st
   goes `wrong` or gets stuck. There is no trace matching. The relation
   covers the environment's contracts too, since a contract's memory
   predicate (`Contract.pre`, given `Mem.envView`) can inspect stored
-  bytes and the memory type changes: the lemma relates a contract of
-  today's semantics to the PR 4 contract whose `pre` holds of a PR 4
-  memory exactly when today's holds of some today memory related to it,
-  the fields that see no memory being the same. So a precondition that
+  bytes and the memory type changes. The PR 4 contract is not chosen
+  independently; it is derived from today's by one fixed construction,
+  `Contract.lift C` (stated once, in PR 4, beside the memory relation
+  `≈`): `(lift C).pre log args m' ↔ ∃ m, m ≈ m' ∧ C.pre log args m`
+  (with `Mem.envView` on both sides), and every field that sees no memory
+  is `C`'s own. The lemma is stated for `C` and `lift C`, so it cannot
+  be met by a weaker PR 4 contract (coordinator, 2026-12-17). So a precondition that
   asks byte 1 of `out` to be indeterminate (`Mem.intByte = none`) in the
   c17-9 example below holds under PR 4 too, the related today memory
   having that byte indeterminate, and a failed PR 4 precondition fails
