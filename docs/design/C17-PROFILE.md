@@ -329,10 +329,13 @@ structure Block where
   ...                                       -- size, align, contents, alive, addr, exposed, born, died, shared
   kind : BlockKind                          -- default removed
   owner : Owner
-  /-- The declared type: `none` for storage with no declared type
-  (allocated storage, `alloca`, the environment's private static storage,
-  the program's argument strings) and for a function. -/
-  ty : Option ObjType
+  /-- The declared type: `declared O`; `untyped` for storage with no
+  declared type, where 6.5p6's rules apply (allocated storage,
+  `alloca`, the program's argument strings) and for a function; or
+  `unknown` for the environment's private static storage, whose type
+  exists but is not known, so a store sets no effective type there and
+  accesses are not checked (section 4.5). -/
+  ty : DeclTy                    -- `declared (O : ObjType) | untyped | unknown`
   /-- The effective type of each byte of storage with no declared type
   (6.5p6), as a type and an offset in it. Representation only: every
   allocation sets `fun _ => none`, and no rule sets or reads it until the
@@ -427,7 +430,7 @@ and the block-level forms, with the untyped case:
 
 ```lean
 def Block.ConstAt (blk : Block) (j k : Nat) : Prop :=
-  match blk.ty with | some O => C.ConstAt O blk.size j k | none => False
+  match blk.ty with | .declared O => C.ConstAt O blk.size j k | .untyped | .unknown => False
 /-- The bits `mask j` of each byte `j` in `[off, off + n)` may be written
 (`mask j = 255` for a byte store, the field's bits for a bit-field). -/
 def Block.WritableAt (blk : Block) (off n : Nat) (mask : Nat → BitVec 8) : Prop :=
@@ -574,9 +577,11 @@ unreachable, and decision 52 makes it exact.
   aggregates with a volatile part (modelled, as today, by
   `agg_vol_store_pending`'s rules or left out, as PLAN.md asks spurious
   undefined behaviour to be accounted for, not made). The check is in
-  `Red.assignAgg` and the aggregate loads, which today check only the lvalue's type and so
+  `Red.assignAgg` and the aggregate loads, which on main check only the lvalue's type and so
   step as an ordinary copy (named in C-SEMANTICS, *Volatile accesses*,
-  under the convention); an access through a volatile-qualified
+  under the convention); #162 closes that example with `RedUB.volAgg`
+  and `VolTouchAgg`, over its volatile ranges, and PR 3 replaces that
+  range-based check by this one on the designated object's qualifiers; an access through a volatile-qualified
   aggregate lvalue is the volatile aggregate access above. The order of those
   writes is #212's (initialiser store order), which these rules follow.
 - **Atomicity** (`Block.AtomicAt`) and **memory locations**
@@ -597,8 +602,8 @@ unreachable, and decision 52 makes it exact.
   (Q3 ruling). The PR that enforces 6.5p7 checks every access by a
   non-character lvalue, stores as well as loads (6.5p7 speaks of
   accesses, and 3.1 makes a modification one): against the declared
-  type, through `Leaf`, in a block with `ty = some _`, and against the
-  tags in one with `ty = none`. A store by a non-character lvalue into
+  type, through `Leaf`, in a block with `ty = declared _`, and against the
+  tags in one with `ty = untyped`. A store by a non-character lvalue into
   storage with no declared type is no violation: it sets the bytes
   written to `(T, i)` (6.5p6), except that a store into a subobject of
   an object the tags already give an effective type keeps those tags:
@@ -687,21 +692,20 @@ unreachable, and decision 52 makes it exact.
 |---|---|---|
 | symbol defined by a unit (`InitBlock.objUnit`) | its definition's type | `object true` |
 | object no unit defines (`InitBlock.objEnv`) | the declaration's type (all compatible, same qualifiers, 6.2.7p2), completed by a compatible complete declaration when one unit has it; if none has (`extern struct S x;` with `S` incomplete everywhere), an opaque layout: the top-level qualifiers only, no `Leaf` witnesses inside, and the attributes read as those qualifiers (not vacuously true from missing witnesses) | `object true` |
-| function (`fnUnit`, `fnEnv`) | `none` | `function` |
+| function (`fnUnit`, `fnEnv`) | `untyped` | `function` |
 | string literal (`StrBlock`) | `T[N]`, `T` the literal's element type from `StringData` (`char`, `wchar_t`, `char16_t` or `char32_t`, 6.4.5p6) | `mergeable` |
 | automatic object, parameter (`AllocLocals`, `BindParams`) | its type | `object true` |
 | compound literal at block scope (`Red.litStart*`) | its type | `object true` (a `const` one is read-only by `ConstAt`) |
 | compound literal at file scope (a synthetic static object of the frontend, `InitBlock.objUnit`) | its type | `mergeable` if its type is `const` (6.5.2.5p7) and the frontend marks it as a literal, else `object true` |
-| VLA (#157) | its type instantiated with the bounds' values at the declaration (6.7.6.2p5: the size is fixed then), so `int a[m][n]` records both dimensions and with them the row stride; the block's size is their product | `object true` |
-| `alloca` (#157), environment allocation (`EnvOps.alloc`), argument strings (`Mem.allocArg`) | `none` | `object true` |
-| environment's private static storage (`EnvStatic`) | `none` | as `EnvStatic` admits today: `object true`, or `object false` for read-only storage (a foreign `static const int` reachable through an exported pointer) |
+| VLA (#157) | its type instantiated with the bounds' values at the declaration (6.7.6.2p5: the size is fixed then), so `int a[m][n]` records both dimensions and with them the row stride; the block's size is the instantiated layout's size in bytes (`m * n * sizeof (int)`: 24 bytes and a 12-byte row stride for `m = 2`, `n = 3`), the one indexing uses | `object true` |
+| `alloca` (#157), environment allocation (`EnvOps.alloc`), argument strings (`Mem.allocArg`) | `untyped` | `object true` |
+| environment's private static storage (`EnvStatic`) | `unknown` | as `EnvStatic` admits today: `object true`, or `object false` for read-only storage (a foreign `static const int` reachable through an exported pointer) |
 | TLS instances (#156) | their template's type | `object true` |
 | IR slots (`AllocSlots`, both IRs) | the source object's type, copied by lowering (replaces `SlotDecl.writable`) | `object true` |
 
-The environment's private static storage has `ty = none` because its
-type is unknown, not because it has none. It needs a third case
-(`ty := .unknown`, or a flag) that keeps it from 6.5p6's rules for
-storage with no declared type: a store sets no effective type there,
+The environment's private static storage has `ty = unknown` because its
+type is unknown, not because it has none. The third case keeps it from
+6.5p6's rules for storage with no declared type: a store sets no effective type there,
 and accesses are not checked. That is more defined than C17, named under
 the convention: a foreign `static int` written through a `float *`
 is defined, and alias analysis may not assume otherwise for pointers the
@@ -918,8 +922,9 @@ After PR 4, with typed blocks and `ByteSame`:
   *Atomics*), so no atomic node reaches these rules: PR 5b needs a
   frontend change that keeps a typed atomic node for every size (a
   request to lean-c-frontend, a dependency of PR 5b), and until it lands
-  non-lock-free atomic aggregates stay outside the semantics and the
-  intake. PR 5 is semantics only: it adds the rules, the layout and the
+  no parsed program reaches them: non-lock-free atomic aggregates stay
+  outside the frontend and the compiler's intake until PR 5b, though a
+  typed AST with such a node has its step under PR 5's rules. PR 5 is semantics only: it adds the rules, the layout and the
   comparison, and the intake keeps refusing every atomic aggregate, so
   no accepted input reaches them yet. A follow-up, PR 5b, waits for that
   frontend change and admits the supported subset: atomic aggregates of
@@ -993,7 +998,10 @@ After PR 4, with typed blocks and `ByteSame`:
   from `Touch.repr`'s syntactic classification.
 - **Strict aliasing.** `Aliasing.effective` adds one premise to every
   access, loads and stores (section 4.4, *Effective type*): the access as
-  a whole matches one `Sub` witness of the declared type or of the tags.
+  a whole matches one `Sub` witness of the declared type or of the tags
+  of one object, or, run by run, each run of tags matches a subobject of
+  the accessed type at its offset (so `struct S copy = *p` after
+  separate stores to `p->a` and `p->b` is defined).
 - **`restrict`.** Based-on tracking rides on 52's provenance; the
   profile field is there.
 - **FP contraction, loop termination, wrapping.** Rules read
@@ -1001,8 +1009,11 @@ After PR 4, with typed blocks and `ByteSame`:
   field is only the default: C17 7.12.2 lets a lexical `#pragma STDC
   FP_CONTRACT OFF` (or `ON`) override it in its scope, so the rule that
   adds `FpContract.within` also reads the pragma state the frontend
-  records for each expression, and fuses `a*b+c` only where both allow
-  it. PR 2's `.off` and the Q5 flag ruling are unchanged.
+  records for each expression and resolves it to one effective setting
+  (7.12.2): `ON` or `OFF` in scope decides, whatever the unit's field,
+  and `DEFAULT`, or no pragma, takes the field. So an explicit `ON` in
+  a unit whose default is `off` permits contraction there. PR 2's
+  `.off` and the Q5 flag ruling are unchanged.
 
 ## 9. Migration order, PRs, and what breaks
 
