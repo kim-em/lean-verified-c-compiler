@@ -742,9 +742,10 @@ anyway; section 5.3 and 7.2 give the argument.
    allocation attempted, which may still fail for lack of memory, where
    7.22.3.1p2 requires null (2.2). A result and allocation departure
    (a successful call creates a live block, even if its result is
-   discarded); when it obtains
-   storage, 6.2 excludes an execution that accesses the returned storage
-   or relies on an allocator edge the call enabled (7.22.3p2).
+   discarded); 6.2 excludes every execution in which such a call
+   succeeds, since its allocator state has no C17 counterpart (a later
+   in-place shrink and tail reuse can lose a 7.22.3p2 edge without
+   touching the storage).
    C-SEMANTICS anchor `c17-133`.
 36. **An `atexit` registration can fail for lack of memory before 32
    have succeeded** (follows the pinned runtime, whose static initial
@@ -752,7 +753,7 @@ anyway; section 5.3 and 7.2 give the argument.
    loader's finalizer), where 7.22.4.2p3 requires support for at least
    32 (2.1). The `at_quick_exit` list has its own initial block, empty
    at startup, so its first 32 registrations need no allocation and
-   cannot fail for memory (7.22.4.3p3 holds while registration is open). The shared cutoff (2.1) is part of the departure: once either exit processing finds its list empty, a registration with the other API fails too, though C17 leaves only a registration after that API's own `exit` or `quick_exit` call unspecified (7.22.4.2p2, 7.22.4.3p2). A
+   cannot fail for memory (7.22.4.3p3 holds while registration is open). The shared cutoff (2.1) is part of the departure: once either exit processing finds its list empty, a registration with the other API fails too, though C17 leaves unspecified only a registration that does not happen before that API's own `exit` or `quick_exit` call (7.22.4.2p2, 7.22.4.3p2). A
    result departure: covered only as a memory-model execution (6.2).
    C-SEMANTICS anchor `c17-134`.
 37. Removed by the round-125 ruling: not a departure (7.5p3 lets a
@@ -1690,18 +1691,17 @@ dispatch: PR C4c):
   (1.2.35, 6.2): C17 requires null for it
   (7.22.3.1p2, 6.2.8p4), but the pinned glibc accepts an alignment of zero or
   one that is not a power of two, no greater than `SIZE_MAX / 2 + 1` (one up to 16 is served by `malloc`, whose storage is 16-byte aligned; a larger one is rounded up to the next power of two), and attempts the allocation, and the contract follows glibc
-  (on success, a base that is a multiple of 16 and, above 16, of that power; the allocation may still fail with `ENOMEM`). An execution that
-  relies on an allocator edge such a call enabled, at either end, or
-  that accesses its returned storage, is outside the C17 corollary
-  (6.2); one that only makes the call is covered as a memory-model
-  execution, and its result is not certified (3.1).
+  (on success, a base that is a multiple of 16 and, above 16, of that power; the allocation may still fail with `ENOMEM`). An execution in
+  which such a call succeeds is outside the C17 corollary (6.2); one in
+  which it fails is covered as a memory-model execution, and its result
+  is not certified (3.1).
   **The deallocation arguments are the program's obligation**
   (7.22.3.3p2, 7.22.3.5p3). The contracts check the argument before
   their operation list against the **ledger of live `malloc`-compatible
   allocations**: those the named contracts returned, and those a foreign
   component registers (`EnvOp.mallocBlock b`); which foreign storage a
   unit may deallocate is `docs/TRUST.md`'s foreign-allocation premise.
-  Any other argument (static storage, an interior pointer, a dead allocation) is not a live ledger block, and a unit's `free` or `realloc` of it is `wrong`, so the model needs no allocator provenance beyond the ledger. **The ordering of a wrapped allocation is the underlying call's**: each allocation that a foreign call of `malloc`, `calloc`, `realloc` or `aligned_alloc` makes carries the acquire, and each deallocation a foreign `free` or `realloc` makes the release (none for `free(NULL)` or a failed `realloc`), on the same `byte a g` keys as the named contracts (7.22.3p2), **whether or not the block is a ledger block or is ever exposed** (a foreign routine that allocates and frees a private chunk still hands its bytes on to the next allocation, by a unit or not); this is part of the foreign component's contract obligation, a missing one is `envBad`, and ledger registration still governs only which blocks units may deallocate. A generic
+  Any other argument (static storage, an interior pointer, a dead allocation) is not a live ledger block, and a unit's `free` or `realloc` of it is `wrong`, so the model needs no allocator provenance beyond the ledger; except that an argument whose ledger block ended unordered with the call (no end happens before it) is the call's attempted lifetime end on that block, the ended-block candidate, and takes 3.3's lifetime verdict (`envWrong` against a foreign end on its own account). **The ordering of a wrapped allocation is the underlying call's**: each allocation that a foreign call of `malloc`, `calloc`, `realloc` or `aligned_alloc` makes carries the acquire, and each deallocation a foreign `free` or `realloc` makes the release (none for `free(NULL)` or a failed `realloc`), on the same `byte a g` keys as the named contracts (7.22.3p2), **whether or not the block is a ledger block or is ever exposed** (a foreign routine that allocates and frees a private chunk still hands its bytes on to the next allocation, by a unit or not); this is part of the foreign component's contract obligation, a missing one is `envBad`, and ledger registration still governs only which blocks units may deallocate. A generic
   `EnvOp.alloc` block is not in the ledger unless so registered.
   `free(NULL)` is a no-op with no release; an argument that is neither
   null nor the base of a live ledger block is `wrong` (the program's UB,
@@ -2176,7 +2176,7 @@ sees the events of the acting thread only, projected to the sequential
 `Event`s (the call metadata's thread and concurrency fields dropped,
 and every concurrent-only operation removed from each earlier event's
 operation list, so an event a C4c contract produced, `tlsShare` and all,
-projects to the sequential event of its remaining operations, dropped if none remain, and
+projects to the sequential event of its remaining operations (an `envStep` left with none is dropped; a call or return event keeps its place, its value included, with an empty list), and
 every standalone concurrent event, `threadEnd` among them (a `spawn` is
 an operation, removed from its carrier above), and every top-level
 `envStep` with no pending call (a foreign `main`'s `exitEnter`, or its
@@ -2437,7 +2437,7 @@ gives:
   `error_at_line`, and the `<err.h>` family, each with its `__builtin_`
   spelling, fortified `__*_chk` form and the symbol its pinned header
   declaration resolves to (`__isoc99_scanf`, `__isoc99_vscanf`,
-  `__isoc99_wscanf`, `__isoc99_vwscanf` and the like); any use of `stdin`, `stdout`
+  `__isoc99_wscanf`, `__isoc99_vwscanf` and the like), the rules applying to the resolved symbol of every function and object declaration, an `__asm__` label included (`__asm__("puts")`, `__asm__("stdout")`); any use of `stdin`, `stdout`
   or `stderr` (glibc's `_IO_2_1_stdin_` and the like included); and an
   lvalue of type `FILE`. With `docs/TRUST.md`'s premise that foreign code
   hands a unit no pointer to a stream function or into a stream's
@@ -4395,7 +4395,11 @@ one included, has its instance at `s₀.fsBase + offset`, holding on
 the source the abstract initial value `InitMem` gives it (pointer
 fragments included, 6.6p9), whose representation is the template's
 initial bytes on the target, in place of `ImageMem`'s
-`Open.addrNat` placement, which `Tso.MainTls` checks (6.2.4p4), **the checked TLS template's
+`Open.addrNat` placement, which `Tso.MainTls` checks (6.2.4p4; a foreign
+thread-local's initial pointer to a foreign private object is an
+integer of no provenance, as `ImageStart` makes a foreign data pointer,
+here and at every `spawn`, so its dereference in a unit is outside the
+guarantee, `docs/TRUST.md`), **the checked TLS template's
 symbol-to-offset map** (`L.tlsTemplate`, kept in the state for every
 later `spawn`, 2.3), no histories (every location starts with its
 implicit initial entry, 3.2), empty race records and channels, and the
@@ -4415,7 +4419,7 @@ races, the target is unconstrained. -/ def ConcRefinesAt (T : Target)
 (foreign : List Link.Component) (envRet : Label) (L : Link.Linked) (st :
 Link.Linked.Stack) (s₀ : MachineState) (tls : Tso.TlsArea),
 LinkedFromSites compile units sites bases foreign envRet L → (srcOf T
-units).WF → Open.LinkLoaded L st (ifaceOf T units) s₀ → Tso.MainTls L st
+units).WF → Conc.LinkLoaded L st (ifaceOf T units) s₀ → Tso.MainTls L st
 s₀ tls → Tso.PageMapped L st tls s₀ → E.LibatomicOK units L → E.PreLocal → AsmFree units → HelperRefsOK sites
 units L → (∀ x, Open.footprint L st (ifaceOf T units) x → E.imageArea x)
 → ∃ c₀, ConcImageStart T units L s₀ c₀ ∧ Refines (Tso.lts (Tso.image
@@ -4426,7 +4430,7 @@ sites))) (Tso.init s₀ st tls) (C.Conc.lts (srcOf T units) sites E) c₀.
 -/ def ConcNoStuckAt (T : Target) (compile : Compiler) : Prop := ∀ E
 units sites bases foreign envRet L st s₀ tls, LinkedFromSites compile
 units sites bases foreign envRet L → (srcOf T units).WF →
-Open.LinkLoaded L st (ifaceOf T units) s₀ → Tso.MainTls L st s₀ tls →
+Conc.LinkLoaded L st (ifaceOf T units) s₀ → Tso.MainTls L st s₀ tls →
 Tso.PageMapped L st tls s₀ → E.LibatomicOK units L → E.PreLocal → AsmFree units → HelperRefsOK sites units L
 → (∀ x, Open.footprint L st (ifaceOf T units) x → E.imageArea x) → (∀ u
 ∈ units, Intake u.2) → ∃ c₀, ConcImageStart T units L s₀ c₀ ∧ ∀ bt,
@@ -4444,7 +4448,7 @@ the environment broke its contract (a race of the environment's among
 them), or is a stack-exhaustion fault after a source trace prefix. -/
 def ConcSafeAt (T : Target) (compile : Compiler) : Prop := ∀ E units
 sites bases foreign envRet L st s₀ tls, LinkedFromSites compile units
-sites bases foreign envRet L → (srcOf T units).WF → Open.LinkLoaded L st
+sites bases foreign envRet L → (srcOf T units).WF → Conc.LinkLoaded L st
 (ifaceOf T units) s₀ → Tso.MainTls L st s₀ tls → Tso.PageMapped L st tls
 s₀ → E.LibatomicOK units L → E.PreLocal → AsmFree units → HelperRefsOK sites units L → (∀ x, Open.footprint L
 st (ifaceOf T units) x → E.imageArea x) → (∀ c₀, ConcImageStart T units
@@ -4688,7 +4692,9 @@ also covers identity and overlap**: a supported TLS alias names the same
 instance as its target, every two distinct instances have disjoint
 extents, and none overlaps the reserved `errno` slot; an unsupported
 foreign alias is outside the statements. **The loaded TLS offsets
-agree with it**: `Open.LinkLoaded` also checks that every
+agree with it**: `Conc.LinkLoaded` (the concurrent statements' loader
+predicate: `Open.LinkLoaded` plus the checks below, so the sequential
+statements' premise is unchanged, 6.1) checks that every
 `R_X86_64_TPOFF64` slot the units' initial-exec accesses load holds
 the template offset of the symbol it names, and that every local-exec
 access's loaded offset-bearing field (a `%fs` displacement, a `lea`
@@ -4809,7 +4815,7 @@ stays refused at intake, whatever its size, and the statements take
 of `ElabWithSites`; `HelperRefsOK`'s `call_once` check is the same in
 both stages. C4c adds the image's
 `R_X86_64_JUMP_SLOT` bindings to `Link.Linked`, filled by `Link.link`
-and checked by `Open.LinkLoaded` against the loaded memory.
+and checked by `Conc.LinkLoaded` against the loaded memory.
 `HelperRefsOK` says that every reference **from the verified units'
 code** in `L` to `__atomic_load`, `__atomic_store`, `__atomic_exchange`
 or `__atomic_compare_exchange` is at a site in `sites`, and that the
@@ -4857,7 +4863,7 @@ execution only under these hypotheses, each stated in 3.1:
   no two accesses of different threads touch disjoint byte sets of one
   scalar object, or of one bit-field run through representation
   accesses;
-- every unit call to a C17 library function is performed by C4c's contract for it (the witness test removes the edges an execution has, so it cannot see a required edge, a mutex lock's acquire or a join's, that another contract omits);
+- every unit call to a C17 library function whose C17 effects include synchronisation (the `<threads.h>` calls, the allocator, the exit functions and handler registrations) is performed by C4c's contract for it, and every other one by a contract, C4c's or a lifted one (2.5), that performs its C17 effects (the witness test removes the edges an execution has, so it cannot see a required edge, a mutex lock's acquire or a join's, that another contract omits);
 - every synchronisation it relies on has a **C17 witness** (3.1; "relies on" is 3.1's single predicate: with every unwitnessed edge removed at once and happens-before recomputed, the eligible entries of every read, the violating pairs and their classifications are all unchanged, not only each step's verdict): a
   release and acquire performed by C4c's contracts for **C17** library
   functions, forming an edge C17 gives: `thrd_create`'s completion
@@ -4885,10 +4891,6 @@ execution only under these hypotheses, each stated in 3.1:
   (the settled exclusion of 3.1, with `AByte.undef` unchanged; among
   them a strong compare-exchange that fails only through resolved
   undefined bytes, 2.6);
-- no folded lock-free query in it has an argument whose evaluation,
-  as C17 requires it, would race or be undefined (1.2.15: the driver
-  refuses side effects, atomic operations and pointer-to-integer conversions in the argument, and the
-  rest cannot be seen statically);
 - lifetime-end verdicts are lifetime violations, not races (1.2.10);
 - it reaches no narrowing verdict of 1.4 (N2, N3, N4, N6 or N7, each
   as 1.4 and `docs/COMPLETENESS.md` state it, with its own live-thread
@@ -4954,15 +4956,14 @@ execution only under these hypotheses, each stated in 3.1:
   7.26.2.1p2, whether or not a later `call_once` reruns the function,
   since a finite prefix can take a reset and stop before the next call.
   Tests: deferred to PR C6.
-- it makes **no access to storage returned by an `aligned_alloc` with an
-  unsupported alignment** (2.2): C17 requires such a call to return null
-  (7.22.3.1p2), so it has no object for the access, whether or not any
-  allocator edge is used; and, as above, it relies on no allocator edge
-  such a call enabled. Tests: deferred to PR C6.
+- it has **no successful `aligned_alloc` with an unsupported
+  alignment** (2.2): C17 requires such a call to return null
+  (7.22.3.1p2), so the block, its accesses and the allocator state it
+  changes have no C17 counterpart (an in-place shrink of the result and
+  a tail allocation can lose a 7.22.3p2 edge without accessing it). Tests: deferred to PR C6.
 - the corollary is about **memory-model consistency**, not about the
   library's results: an execution that uses a documented runtime
-  departure's answer (the `aligned_alloc` success for an unsupported
-  alignment, 1.2.35, within the two exclusions above, `tss_set`'s
+  departure's answer (an `aligned_alloc` failure path, 1.2.35, `tss_set`'s
   `thrd_nomem` and `thrd_create`'s early `thrd_error`, 1.2.33 and
   1.2.34, an early registration failure, 1.2.36, or the
   address-sensitive lock-free query answers, and after R13 the
@@ -5800,3 +5801,8 @@ wording is a line here; the implementing PR settles it in Lean.
 - Round 140, part 1 #7: 2.1 and its C-SEMANTICS summary say a handler that evaluates a thread-local designator (not `sizeof`, 6.5.3.4p2).
 - Round 140, part 2 #8: C6 lifts `slice.global`'s thread-local refusal only once TLS-aware lowering and emission (local-exec, initial-exec) have landed, as for the atomics.
 - Round 140, part 2 #11: an admitted `__assert_fail`'s diagnostic is an environment effect that may wait for `stderr`'s lock as a pending call (2.5); the abort is the terminal event if reached.
+- Round 141, part 1 #3: 2.1's `_Exit(s)` ends with the requested status `s`; the host status is 7.22.4.4p5's (5.2's term).
+- Round 141, part 1 #1: C6's corollary check for 1.2.35 uses the shrink-and-tail-reuse case.
+- Round 141, part 2 #8: 2.3's seeded-record example publishes `&errno` before any library call accesses the slot's value (`__errno_location` itself is one).
+- Round 141, part 2 #9: an admitted `__assert_fail` reaches 2.1's `abort` rule after its diagnostic (in a `quick_exit` handler, undefined by 7.22.4.7p2); C6's terminal-event test keeps that verdict.
+- Round 141, part 2 #10: the `thrd_create` departure is status-only; the late path's ordinary `*thr` write (7.1.4p5, 7.26.5.1p2) stays under 6.2's race hypotheses, whose summary names the early and late paths.
