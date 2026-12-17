@@ -12,8 +12,8 @@ either flag of the floats slice: `UnitsAt fl`) and scoped (`Scoped`),
 for the target of the slice, never get stuck in the open semantics from
 a startup memory. Every reachable state satisfies
 the invariants (`SJInvAt.star`, `sjInv_init`), and every state satisfying
-them is final, undefined behaviour or an environment violation, or has a step
-(`SInvAt.progress`).
+them is final, undefined behaviour, an environment violation or a trap,
+or has a step (`SInvAt.progress`).
 
 `progress_units` has the shape of lane G's `ProgressStatement`, for the
 linked program `srcOf .x86_64_linux units`, with the hypotheses `Typed` and `Scoped`

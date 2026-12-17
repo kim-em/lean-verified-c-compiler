@@ -33,17 +33,22 @@ first slice (`SInv`), from which `C.progress` follows:
 * **memory** (`CStep.MInv`) and **scopes** (`ScopesOK`): the blocks the
   activations will free are distinct, alive, and the units'.
 
-Every part takes the flag `fl` of the units' typing (`SInvAt fl`,
-`GoodSAt fl`, `UnitsAt fl`, ...; `SInv` is `SInvAt false`). At `true`
-the typing facts are `TypedAt true`'s, with floating expressions,
-controlling expressions, returns and initialisation stores; `GE` has
-the floating constants (`GE.floatConst`), `NodeOK` the calls whose
+The parts with typing facts take the flag `fl` of the units' typing
+(`SInvAt fl`, `GoodSAt fl`, `GoodKAt fl`, `GoodCAt fl`, `GoodStepAt fl`,
+`UnitsAt fl`, ...; `SInv` is `SInvAt false`): at `true` they are
+`TypedAt true`'s, with floating expressions, controlling expressions,
+returns and initialisation stores. The expression facts (`GE`, `GR`,
+`NodeOK`) and the returning state's clause take no flag: `GE` has the
+floating constants (`GE.floatConst`), `NodeOK` the calls whose
 arguments and result are not excluded from the ABI boundary (`noAbiTy`
 is `false`), and a returning state's result type is not excluded
-either. The steps keep it at either flag (`SInvAt.step`); for units with
-`UnitsAt fl`, a state with it and the jump invariant (`JInv`) is final,
-undefined behaviour or an environment violation, or has a step
-(`SInvAt.progress`).
+either, at both flags. So `SInv` alone does not say a state has no
+floating value: a `.ret` state of a `double` function with the memory's
+facts has it; what rules floats out at `false` is its reachability from
+units with `UnitsAt false`. The steps keep it at either flag
+(`SInvAt.step`); for units with `UnitsAt fl`, a state with it and the
+jump invariant (`JInv`) is final, undefined behaviour, an environment
+violation or a trap, or has a step (`SInvAt.progress`).
 
 Owner: lane A.
 -/

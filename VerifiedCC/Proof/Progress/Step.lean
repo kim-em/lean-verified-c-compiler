@@ -9,8 +9,8 @@ import VerifiedCC.Proof.Progress.Jumps
 
 `SInvAt.progress`: a state of units of the first slice (`UnitsAt fl`,
 at either flag of the floats slice) that satisfies the progress
-invariant (`SInvAt fl`) and the jump invariant (`JInv`) is final, undefined behaviour or an
-environment violation, or has a step, by its form: statements,
+invariant (`SInvAt fl`) and the jump invariant (`JInv`) is final, undefined behaviour, an
+environment violation or a trap (`__builtin_trap()`), or has a step, by its form: statements,
 expressions (`expr_step`) and their values, returns, and the
 environment's turn.
 

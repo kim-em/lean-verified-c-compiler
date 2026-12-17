@@ -34,7 +34,11 @@ with the floats slice (`fl = true`), on `double f(void) { return 1.0; }`
   conversion;
 - the definitions' facts at the flag are satisfiable: `f` lowers at
   `true`, and every definition of the unit is `DefOKAt true` with its
-  lowering (`DefsOKAt true [dblUnit]`).
+  lowering (`DefsOKAt true [dblUnit]`), and so is
+  `double g(double x) { return 1.0; }`, whose `double` parameter lowers
+  to a floating slot (`DefsOKAt true [gUnit]`);
+- a call `g(1.0)` passing and returning a `double` has the expression
+  facts (`GE`, and `GR` once its operands are values).
 
 Owner: lane A (`Lower.correct`).
 -/
@@ -206,5 +210,101 @@ example : ∃ fn, Compile.Lower.func Target.x86_64_linux dblUnit dblFn (jumpBody
   obtain ⟨fn, hf⟩ := dblFn_lowers
   refine ⟨fn, hf, dblUnit_defsOKAt 0 dblFn.symbol dblUnit dblFn _ fn rfl ?_ hf⟩
   simp [C.Linked.funDefIn, dblUnit, dblFn]
+
+/-! ### A definition with a floating parameter -/
+
+/-- The parameter `double x`. -/
+def xParam : Param := param dblTy dblTy
+
+/-- The body of `double g(double x) { return 1.0; }`. -/
+def gBody : FunctionBody := { params := #[xParam], locals := #[], body := .block #[] #[.ret (some oneD)] }
+
+/-- `double g(double x) { return 1.0; }`. -/
+def gFn : FunctionDecl :=
+  { constFn with name := "g", symbol := "g", type := FunType.mk dblTy [dblTy] false true, body := some gBody }
+
+/-- Its unit. -/
+def gUnit : Program := { (default : Program) with functions := #[gFn] }
+
+/-- `g` lowers at the flag, its parameter to slot 0 of the floating IR
+type of a `double`, an object of 8 bytes. -/
+theorem gFn_lowers : ∃ fn, Compile.Lower.func Target.x86_64_linux gUnit gFn gBody true = .ok fn ∧
+    fn.params = [(0, .flt .f64)] ∧ fn.slots = [{ id := 0, size := 8, align := 8, writable := true }] := by
+  have hok : (match Compile.Lower.func Target.x86_64_linux gUnit gFn gBody true with
+      | .ok fn => fn.params == [(0, .flt .f64)] && fn.slots == [{ id := 0, size := 8, align := 8, writable := true }]
+      | .error _ => false) = true := by decide
+  cases h : Compile.Lower.func Target.x86_64_linux gUnit gFn gBody true with
+  | ok fn =>
+    rw [h] at hok
+    simp only [Bool.and_eq_true, beq_iff_eq] at hok
+    exact ⟨fn, rfl, hok.1, hok.2⟩
+  | error e => rw [h] at hok; cases hok
+
+/-- **`DefsOKAt true` of a definition with a floating parameter**: the
+incoming `double` crosses the ABI boundary as the lowered parameter's
+floating IR type (`DefOKAt.abi`, `AbiTyRAt true`), and the parameter is
+bound to its floating slot (`EntryOK.params`, `ParamOK`). -/
+theorem gUnit_defsOKAt : DefsOKAt true [gUnit] := by
+  intro u sym P d body fn hP hdef hf
+  obtain ⟨hmem, hb⟩ := Progress.funDefIn_mem (L := srcL [gUnit]) hP hdef
+  cases u with
+  | succ u => simp at hP
+  | zero =>
+    simp only [List.getElem?_cons_zero, Option.some.injEq] at hP; subst hP
+    have hd : d = gFn := by simpa [gUnit] using hmem
+    subst hd
+    have hbody : body = gBody := by simp only [gFn, Option.some.injEq] at hb; exact hb.symm
+    subst hbody
+    obtain ⟨fn', hf', hp, hsl⟩ := gFn_lowers
+    rw [hf] at hf'; cases hf'
+    refine ⟨rfl, ?_, ⟨?_, SF.func_slotsOK hf⟩, ?_⟩
+    · rw [hp]; exact .cons ⟨rfl, (fun q h => by cases h), rfl⟩ .nil
+    · rw [hp]
+      refine .cons ⟨rfl, rfl, ⟨_, by rw [hsl]; rfl, rfl, rfl, rfl, rfl⟩, ?_⟩ .nil
+      intro fk₁ fk₂ h₁ h₂
+      simp only [xParam, param, dblTy, QualType.ty, CType.nonAtomic] at h₁ h₂
+      cases h₁; cases h₂; rfl
+    · intro p hp n hn
+      simp only [gBody, List.mem_singleton] at hp
+      subst hp
+      cases hn; decide
+
+/-! ### A call with a floating argument and result -/
+
+/-- `double g(double)`, a function type. -/
+def gTy : FunType := .mk dblTy [dblTy] false true
+
+/-- The call `g(1.0)`. -/
+def gCall : Ast.Expr :=
+  .mk (.call (.mk (.var (.global "g")) (.mk (.function gTy) {} none) .lvalue pos0) #[oneD] gTy) dblTy .rvalue pos0
+
+/-- **A call passing and returning a `double`** has the expression facts
+of the progress invariant (`NodeOK`'s call, `noAbiTy` of `double`
+being `false`), in an activation of `g`'s unit, where `g` resolves. -/
+example {a : C.Act} (ha : a.unit = 0) : Progress.GE (srcL [gUnit]) a gCall := by
+  refine .node rfl (.inr (.inl ⟨_, _, _, rfl, ?_, ?_, rfl⟩)) ?_ (fun e h => by cases h)
+  · intro x hx; simp only [List.mem_singleton] at hx; subst hx; rfl
+  · intro x hx c hc; simp only [List.mem_singleton] at hx; subst hx; cases hc
+  · intro e he
+    simp only [List.mem_cons, Array.toList, List.mem_singleton] at he
+    rcases he with rfl | rfl | he
+    · exact .globalVar (by rw [ha]; decide)
+    · exact .floatConst (fk := .double) rfl rfl rfl
+    · cases he
+
+/-- The suspended call, its operands evaluated: a runtime expression
+with the facts (`GR.op`). -/
+example {a : C.Act} {vf vx : C.Val} {fp₁ fp₂ : C.Footprint} :
+    Progress.GR (srcL [gUnit]) a
+      (.op (.call (.mk (.var (.global "g")) (.mk (.function gTy) {} none) .lvalue pos0) #[oneD] gTy) dblTy
+        [.val vf fp₁, .val vx fp₂]) := by
+  refine .op (.inr (.inl ⟨_, _, _, rfl, ?_, ?_, rfl⟩)) (fun e h => by cases h) ?_ (fun _ _ h => by cases h)
+  · intro x hx; simp only [Array.toList, List.mem_singleton] at hx; subst hx; rfl
+  · intro x hx c hc; simp only [Array.toList, List.mem_singleton] at hx; subst hx; cases hc
+  · intro k hk; simp only [List.mem_cons, List.mem_singleton] at hk
+    rcases hk with rfl | rfl | hk
+    · exact .val
+    · exact .val
+    · cases hk
 
 end VerifiedCC.Proof.Lower.SInvAtTests

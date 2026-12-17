@@ -1126,8 +1126,10 @@ The rest of floats PR 3b-2, and where each assumption is discharged:
   returning state's result type is not excluded either. The steps keep
   it at either flag (`SInvAt.step`). For units with `UnitsAt fl`, a
   state with it and the jump invariant (`JInv`) is final, undefined
-  behaviour or an environment violation, or has a step
-  (`SInvAt.progress`), so `C.progress` holds of `UnitsAt fl`. `TInvAt.cstep` takes `SInvAt fl`. The ABI facts are at
+  behaviour, an environment violation or a trap, or has a step
+  (`SInvAt.progress`), so `C.progress` holds of `UnitsAt fl`. The
+  expression facts (`GE`, `GR`, `NodeOK`) and the returning state's
+  clause take no flag: only the typing facts do; `TInvAt.cstep` takes `SInvAt fl`. The ABI facts are at
   the flag too: `AbiTyRAt fl` and `RetTyRAt fl` (of `styOf?` at the
   flag, and of a type `noAbiTy` does not exclude: `long double` of the
   format of a `double`, which `styOf?` lowers by its storage, does not
