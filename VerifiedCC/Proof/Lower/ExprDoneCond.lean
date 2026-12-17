@@ -47,7 +47,8 @@ theorem done_cuD (hS : SettingAt fl ps us) {i S K a' stk' m' e c k a stk m P X n
   obtain ⟨⟨_, _, ht, _, _⟩, _⟩ := hinv.typed
   exact MRAt.catchUp hA hmr rfl hg ht
 
-/-- **An expression statement** hands off to the continuation. -/
+/-- **An expression statement**: after a successful catch-up it hands
+off to the continuation; or C goes wrong. -/
 theorem done_discard (hS : SettingAt fl ps us) {i S K a' stk' m' e k a stk m P X n r n' l t'}
     (hx : ExprAtAt fl ps us i S K a' stk' m' a stk m P X) (hinv : InvAt fl ps (.expr e .discard k a stk m))
     (hmr : MRAt X.E (a'.ctx us) a'.temps m fl e n [] r n') (hk : LowKAt fl X k (cfg S K).1 (cfg S K).2) :

@@ -29,9 +29,9 @@ the floats slice (`own_enter` at either flag), the heads of a floating
 compound assignment and of a floating `++`/`--` begin `FCompStage` and
 `FIncStage` (`enter_fcompound`, `enter_fincDec`); `Typed` gives the
 former's conversion kinds (`fcomp_kinds`). Or
-C's redex is undefined: conflicting
+C's redex is undefined, for example by conflicting
 accesses (`compound_load`, `ptrCompound_conflict`), an unscaled index
-failing `OffFits` ( the index and its negation in
+failing `OffFits` (the index and its negation in
 signed 64-bit range, in `enter_ptrCompound`: `p += 0x8000000000000000ULL`;
 with the modelled address bound and a positive element size, no valid
 addition has such an index, C17 6.5.6p8), or no load at all. An index

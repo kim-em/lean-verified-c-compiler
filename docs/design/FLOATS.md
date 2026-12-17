@@ -1181,8 +1181,7 @@ are open:
   state that is not final, C goes wrong or gets stuck, the target
   traps, or it has a step). The expression-step theorem itself takes the
   target's step (`Lc.Step`) as a premise. `StepPartsAt`' `done`, `dec`
-  and `ready` (`ExprDone`, `ExprDoneCond`, `ExprRet`, `ExprInit`,
-  `ExprSwitch`) hold at either flag (`stepPartsAt`), and so do the
+  and `ready` hold at either flag (`stepPartsAt`), and so do the
   seams (`midStep_holds`, `midEnter_holds`); `exprMatch_step_of`
   combines the parts and the seams, its premises, which
   `exprMatch_step_all` supplies, with the heads' typing at the flag from

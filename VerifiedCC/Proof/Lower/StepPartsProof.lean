@@ -32,8 +32,8 @@ open VerifiedCC.Sem VerifiedCC.C.Mem VerifiedCC.Proof.CStep
 variable {ps : List Program} {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event} {fl : Bool}
 
 /-- **The step of a `for` has run**: the target starts the next
-iteration of its `loop` (`skipLoop`), C runs the `for` statement again
-(`forStepV`). -/
+iteration of its `loop` (`skipLoop`); C, after a successful catch-up,
+runs the `for` statement again (`forStepV`), or goes wrong. -/
 theorem done_forStep {fi : ForInit} (hS : SettingAt fl ps us) {i S K a' stk' m' e cond st body k a stk m l t' P X n r n' n₀ body' n₁ K₁}
     (hx : ExprAtAt fl ps us i S K a' stk' m' a stk m P X) (hinv : InvAt fl ps (.expr e (.forStep cond st body fi) k a stk m))
     (hns : NoStutter S K) (hmr : MRAt X.E (a'.ctx us) a'.temps m fl e n [] r n')

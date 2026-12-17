@@ -285,8 +285,8 @@ def tyS : Sty → String
   | .flt .f64 => "f64"
 
 /-- An IR expression, every constructor, each temporary with its type
-(`t3:f64`) and each constant with its type and value (hexadecimal for a
-floating one's bits). -/
+(`t3:f64`) and each constant with its type and bit pattern (hexadecimal
+for a floating one). -/
 def ppE : {t : Sty} → Expr t → String
   | t, .temp x => s!"t{x.idx}:{tyS t}"
   | _, .const (w := w) (s := s) v => s!"{v.toNat}:{tyS (.int w s)}"
