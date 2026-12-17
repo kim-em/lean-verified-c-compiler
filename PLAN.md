@@ -1039,7 +1039,7 @@ requests.
 | `lean-verified-c-compiler` complex slice | the complex AST, layout and interpreter of `lean-c-frontend` 14, published on its `main`; the agreed complex entry in `docs/PROFILE.md`; the floats and varargs slices; `lean-verified-asm` 5 (the shared SysV classifier) and 8 (the proofs of its varargs prologue), unless the core proves those itself |
 | `lean-verified-c-compiler` 6 (PIE, PIC) | `lean-verified-asm` 4 and 6 |
 | `lean-verified-c-compiler` 9 (VLAs, TLS, atomics, inline asm) | `lean-c-frontend` 9, 10 and 13, and `lean-verified-asm` 10 and 11 |
-| `lean-verified-c-compiler` 14, first exit (the C-level part) | nothing from another repository; obtaining occurrence roles from preprocessed source, and exercising occurrence-aware intake on mixed-role headers, wait on `lean-c-frontend` 16's occurrence list and per-definition origins |
+| `lean-verified-c-compiler` 14, first exit (the C-level part) | nothing from another repository (it tests the mixed-role rejection with supplied occurrence lists); deriving occurrence roles from real preprocessing, and origin-aware pruning of mixed-role inputs, wait on `lean-c-frontend` 16's occurrence list and per-definition origins |
 | `lean-verified-c-compiler` 14, slices that do not consume the frozen-AST API (memory-aware contracts, contract libraries, foreign storage announcements, the source FOLLOWUP-7 step, and compiler-side `toImage` with its loaded-call fixture over post-intake units) | nothing from another repository |
 | `lean-verified-c-compiler` 14, the rest | `lean-c-frontend` 16 (published on v4.38.0-rc1, which this repository moves to in #253); for the emitted-C exit (and milestone 12's bootstrap), also the frontend's elaboration of GNU static flexible-array initialisers (kim-em/lean-c-frontend#214), landed and pinned; the lvcc CFrontend repin PR (to be opened) |
 
@@ -1226,10 +1226,9 @@ frontend, report it to `lean-c-frontend` as an issue.
       `verified_extern`'s `clang` level (its milestone 1) need only this
       exit; the C-level slices after it (memory-aware contracts, contract
       libraries, foreign storage announcements, and a checked
-      source-only admission of retained string literals, an intake result
-      with no rejection for them whose units the backend does not yet
-      lower, for `lean-ffi-proofs` milestone 3's ByteArray map, before
-      literal lowering) are prerequisites of
+      source-only admission of retained string literals, for
+      `lean-ffi-proofs` milestone 3's ByteArray map, before literal
+      lowering) are prerequisites of
       later `clang`-level bindings (borrowed objects and on) and do not
       wait for `toImage`; the image-only rest of the milestone is `verified_extern`'s `lvcc` level
       (its milestone 8), and so is #239's `ImageGuarantee`, which comes
@@ -1245,7 +1244,15 @@ frontend, report it to `lean-c-frontend` as an issue.
       supplies a checked admission check over that full state, which
       consumers' coverage proofs use (a `[from lean-ffi-proofs]`
       request); that admission restriction is
-      part of the scalar proofs' premise, separate from the machine-stack
+      part of the scalar proofs' premise,
+      separate from backend acceptance. From the source-only literal
+      slice, two predicates are distinct: source admission (the checked
+      intake result `FrozenUnits` and the `clang` certificate state,
+      which admits a retained literal) and backend acceptance (the slice
+      check that the frozen compile path and the totality theorem's
+      compilation premise use, which refuses it until lowering lands),
+      so a `clang`-eligible unit is not thereby an accepted `lvcc` input.
+      The scalar premise is likewise separate from the machine-stack
       headroom premise. The first exit
       includes the invariant-relative forms its consumers need, since
       arguments and shared entry memory cannot express a precondition on
@@ -1762,7 +1769,12 @@ frontend, report it to `lean-c-frontend` as an issue.
       the same stage as the source path runs it: the pruning policy
       (`Slice.prune`) and the checks stay here, and the frontend only
       supplies facts. Each check runs where the source path runs it:
-      the whole-unit checks (GNU case ranges, refused before elaboration;
+      the whole-unit checks (GNU case ranges, refused before elaboration,
+      so the pinned-source path consumes `elaboratePinned`'s
+      pre-elaboration facts on failure as well as on success: a range
+      that also triggers an elaboration error, a duplicate case, keeps
+      the `slice.case-range` rejection first, which replay on an
+      existing frozen AST does not exercise;
       the constant-overflow check, which covers unused system-header
       definitions too) on the whole frozen unit before pruning, with
       their facts kept for every definition, and the others, such as the
@@ -2135,7 +2147,11 @@ frontend, report it to `lean-c-frontend` as an issue.
         repository to v4.38.0-rc1 but keeps its `CFrontend` pin at
         `82abe900`, and Lake loads one revision of a package, so a
         separate PR moves the pin to the milestone 16 frontend API, after
-        #253 merges and frontend milestone 16 exists. It also migrates
+        #253 merges and frontend milestone 16 exists. It is the
+        separate TRUSTED PR #253's `docs/TOOLCHAIN.md` names: it adopts
+        `lean-verified-asm` `main` together with the frontend's,
+        ending #253's temporary compatibility pins (`lean-verified-asm`'s
+        compatibility branch, Kraken's `integration` branch). It also migrates
         this repository to the frontend's renamed `LeanCFrontend`
         package, modules and AST namespace (kim-em/lean-c-frontend#221:
         a milestone 16 frozen AST has type `LeanCFrontend.Ast.Program`),
@@ -2198,9 +2214,12 @@ frontend, report it to `lean-c-frontend` as an issue.
         undefined and selects the header's 64-bit fallbacks, exercised on
         the generated `BigNat` code;
       - milestone 9's atomics, for C that includes `<stdatomic.h>`, and
-        its TLS, for the runtime's `PT_TLS` in Lake's default link; for
-        the milestone 12 bootstrap on rc1 also atomic structure members,
-        with their intake, initialisation and lowering (`lean_once_cell_t`
+        its TLS, for the runtime's `PT_TLS` in Lake's default link;
+        atomic structure members' C-level semantics and intake, earlier,
+        for `lean-ffi-proofs` milestone 2's `lean.h` smoke test, which
+        retains `lean_thunk_get` (it reads the atomic `m_value` member),
+        a `clang` gate; for the milestone 12 bootstrap on rc1 also their
+        initialisation and lowering (`lean_once_cell_t`
         globals initialised with `LEAN_ONCE_CELL_INITIALIZER` have two
         `_Atomic(int)` members, which `Slice.memberOk` and
         `Slice.linkFree` reject);
@@ -2339,8 +2358,11 @@ frontend, report it to `lean-c-frontend` as an issue.
         dependency before its consumer), keeping the load-path test as
         an exit criterion; the narrowed exit applies only if that hook
         cannot carry the checked target.
-    - A function-level compiler theorem (a C specification gives a
-      Kraken call specification) would be new text in
+    - A function-level compiler theorem stated against Kraken's own
+      call specifications (a C specification gives a Kraken
+      `CallSpec`, for any caller, beyond `CImplements.toImage` and the
+      call-local refinement theorem this milestone does require for
+      loaded machine code) would be new text in
       `VerifiedCCSpec/Correctness.lean`. It is not part of this
       milestone, and waits for the human.
 
