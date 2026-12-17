@@ -277,11 +277,54 @@ try:
           e is not None and e.startswith('line 2 has a `/-`, `--`'))
     # Round 14: a `/--` opener is three characters.
     for ind in ("", "  "):
-        check(f"{'an indented' if ind else 'a column-0'} command after a `/--/` doc comment left open is refused",
-              tryspan('structure S where\n  x : Nat\ninductive t where /--/\n' + ind
-                      + 'deriving noncomputable instance Repr for S\n  -/ | a\naxiom o : Nat\n') == 'refused')
+        e = refusal('structure S where\n  x : Nat\ninductive t where /--/\n' + ind
+                    + 'deriving noncomputable instance Repr for S\n  -/ | a\naxiom o : Nat\n')
+        check(f"{'an indented' if ind else 'a column-0'} command after a `/--/` doc comment left open is refused at the comment's line",
+              e is not None and e.startswith('line 3 has a block comment opened after a token'))
     check('a theorem after a `/--/` doc comment left open is refused',
           tryspan('theorem t : True := trivial /--/\n-- Note\n  -/ theorem u : True := trivial\naxiom o : Nat\n') == 'refused')
+    e = refusal('inductive t where\n/-- Plain note /- inner\n-/ -/ | a\naxiom o : Nat\n')
+    check('a nested comment opened after a doc comment\'s opener and left open refuses the file at its line',
+          e is not None and e.startswith('line 2 has a block comment opened after a token'))
+    # Round 15: a parser registered through qualified names, by `run_tac`.
+    for ind in ("", "  "):
+        e = refusal('import Lean\nset_option Elab.async false\ndef commandWords : Lean.Parser.Parser :=\n'
+                    '  Lean.Parser.node `Lean.Parser.Term.sorry\n'
+                    '    (Lean.Parser.symbol "deriving" >> Lean.Parser.symbol "noncomputable" >> Lean.Parser.symbol "instance")\n'
+                    'theorem registerWords : True := by\n  run_tac\n'
+                    '    Lean.Parser.parserExtension.add (.parser `term `commandWords true commandWords 1000) .local\n'
+                    '  trivial\ndef t : Nat :=\n' + ind + 'deriving noncomputable instance\naxiom o : Nat\n')
+        check(f"{'an indented' if ind else 'a column-0'} command spelling a qualified-name parser makes a term: the referee refuses",
+              e is not None and "main's parser" in e)
+    for marker in ("open Lean Parser", "-- run_tac", "-- Lean.Parser.parserExtension"):
+        e = refusal(marker + '\nstructure S where\n  x : Nat\ntheorem t : True := trivial\nderiving noncomputable instance Repr for S\naxiom o : Nat\n')
+        check(f'the marker {marker!r} alone makes the file murky (the referee refuses the command spelling)',
+              e is not None and "main's parser" in e)
+    for name in ("instanceFoo", "instance_foo", "instance2"):
+        check(f"still: a column-0 `deriving {name}` clause continues the span, as on main",
+              tryspan(f'class {name} (α : Type) where\n  n : Nat\ninstance : {name} Nat := ⟨0⟩\ndef t := Nat\nderiving {name}\naxiom o : Nat\n') == (4, 6))
+    e = refusal("def f?' : Nat := 0\ndef t : Nat := 0 where @[deprecated f?'\"'\nderiving noncomputable instance Repr for S\n"
+                '-- end of the string" (since := "2026-01-01")] x : Nat := 0\naxiom o : Nat\n')
+    check("a `'\"'` after `?` refuses the file at its line", e is not None and e.startswith("line 2 has a `'\"'`"))
+    e = refusal('structure S where\n  x : Nat\ndef t : String := if !\'\\"\'.isAlpha then "\n'
+                'deriving noncomputable instance Repr for S\n-- end of the string" else ""\naxiom o : Nat\n')
+    check("an escaped `'\\\"'` after `!` refuses the file at its line", e is not None and e.startswith("line 3 has a `'\"'`"))
+    pre = "structure S where\n  x : Nat\ntheorem t : True := trivial\n"
+    for ind in ("", "  "):
+        check(f"{'an indented' if ind else 'a column-0'} `deriving  noncomputable instance` (two spaces) ends the span",
+              tryspan(pre + ind + "deriving  noncomputable instance Repr for S\naxiom o : Nat\n") == (3, 4))
+    check("a command after an inline leading comment ends the span",
+          tryspan(pre + "/- c -/ deriving noncomputable instance Repr for S\naxiom o : Nat\n") == (3, 4))
+    check("a command after a leading comment on two lines ends the span",
+          tryspan(pre + "/- c\n-/ deriving noncomputable instance Repr for S\naxiom o : Nat\n") == (3, 5))
+    e = refusal('def t : String := r"x" -- also r##"\naxiom o : Nat\n')
+    check('on one line, the `r#"` text is reported before a code opener', e is not None and e.startswith('line 1 has the text `r##"`'))
+    e = refusal('def t : String := r"x"\n-- also r##"\naxiom o : Nat\n')
+    check('the earliest line is reported', e is not None and e.startswith('line 1 has a raw string literal'))
+    e = refusal('structure S where\n  x : Nat\nnamespace A\ntheorem t : True := trivial\nderiving /- c -/ noncomputable instance Repr for S\n'
+                'end A\nnamespace B\ntheorem t : True := trivial\nend B\n')
+    check("still: a duplicate declaration is reported before a #411 refusal in its span",
+          e is not None and "declared more than once (lines 4 and 8)" in e)
     # Round 14: a `'"'` after `!`, `?` or a non-ASCII symbol.
     for opener in ('"', 's!"{1} '):
         for ind in ("", "  "):

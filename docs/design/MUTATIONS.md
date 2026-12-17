@@ -200,7 +200,8 @@ spaces after `deriving` or `noncomputable`) is refused. This rule
 comes before the column-0 rule above: a column-0 `deriving` line that it
 refuses is not taken for a command.
 
-Strings are lexed as by main's parser: a quote opens one and the next
+Strings are lexed as by main's parser: outside a recognised character
+literal (`'"'` after a space or bracket), a quote opens one and the next
 unescaped quote closes it, whatever introduces it (`s!"..."` included;
 its `{...}` terms are not lexed). That toggling misplaces text in an
 escaped identifier `«...»`, in an interpolation's `{...}`, in a
@@ -215,9 +216,9 @@ declaration always stands. In a file that holds a `«`, a `` `( `` or a
 toggling reads it (not in a comment), or a word that declares syntax
 (`notation`, `infix`, `prefix`, `postfix`, `syntax`, `macro`, `elab`,
 `declare_syntax_cat`, an attribute such as `term_parser` or
-`command_elab`, `run_cmd`, `run_elab`, `run_meta`, `#eval`,
+`command_elab`, `run_cmd`, `run_elab`, `run_meta`, `run_tac`, `#eval`,
 `parserExtension` or `Parser`, which may register syntax; anywhere,
-comments included), a span other
+comments and qualified names included: `Lean.Parser.node`), a span other
 than main's is refused. So the `deriving` rules give a span of their
 own only in files the toggling reads as Lean does, with Lean's own
 syntax; elsewhere the result is main's or a refusal. Syntax a file

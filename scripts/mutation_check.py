@@ -6338,10 +6338,12 @@ def lex_state(line, depth, in_str, murky=False, ev=None):
 RAW_OPENER = re.compile(r'r#*"')
 
 
-# A word that declares notation or syntax (see lex_state), anywhere.
-SYNTAX_WORD = re.compile(r"(?<![\w'.])(?:notation\d?|infix[lr]?|prefix|postfix|syntax|macro(?:_rules)?|"
+# A word that declares notation or syntax, or may register it (see
+# lex_state), anywhere, a qualified name's component included
+# (`Lean.Parser.parserExtension`).
+SYNTAX_WORD = re.compile(r"(?<![\w'])(?:notation\d?|infix[lr]?|prefix|postfix|syntax|macro(?:_rules)?|"
                          r"elab(?:_rules)?|declare_syntax_cat|[a-z_]*_elab|[a-z_]+_parser|binder_predicate|"
-                         r"run_cmd|run_elab|run_meta|#eval!?|parserExtension|Parser)"
+                         r"run_cmd|run_elab|run_meta|run_tac|#eval!?|parserExtension|Parser)"
                          r"(?![\w'!?])")
 
 
@@ -6390,7 +6392,7 @@ def refused_form(lines):
                            "and still open at the end of that line")
         if live:
             pos, _ = first_token(l, 0)
-            if pos is not None and pos < live[0]:
+            if pos is not None and pos < live[-1]:  # any live opener after the first token
                 return i + 1, "a block comment opened after a token and still open at the end of its line"
     return None
 
@@ -6577,8 +6579,8 @@ def decl_span_lines(lines, name):
     A file holding a form the scan refuses rather than lexes (see
     refused_form: a raw string, a block comment still open at the end of
     its line after a token or on a line that began inside a comment or
-    string, a comment or raw-string opener in an interpolation's
-    `{...}`) gives a SpanError for every name. Main's
+    string, a `'"'` whose reading is uncertain, a comment or raw-string
+    opener in an interpolation's `{...}`) gives a SpanError for every name. Main's
     parser before #411 (`_main_decl_span_lines`) referees the rest: its
     refusal of a duplicate declaration stands, and in a file whose text
     the quote toggling may misplace, or with syntax the scan does not
@@ -6603,8 +6605,8 @@ def decl_span_lines(lines, name):
     if murky and main != ("span", span):
         raise SpanError(f"the file holds text the span parser's quote toggling may misplace, or "
                         f"syntax the scan does not know (an escaped identifier, a syntax "
-                        f"quotation, an interpolation or a syntax declaration), and the "
-                        f"`deriving` rules #411 adds give {name} another span than main's parser "
+                        f"quotation, an interpolation or a syntax declaration), and #411's scan "
+                        f"gives {name} another span than main's parser "
                         f"({span} against {main[1] if main[0] == 'span' else 'a refusal'}); cannot "
                         f"determine where {name} ends")
     return span
@@ -6659,7 +6661,7 @@ def _head_span_lines(lines, name):
                 if dc:
                     span, start = (start + 1, i + 1), None
                 elif eff[:1] not in ("", " ", "\t") and not re.match(
-                        r"deriving *(?:$|/-|--)|deriving +noncomputable(?![A-Za-z0-9_'!?.])|deriving +instance", tok):
+                        r"deriving *(?:$|/-|--)|deriving +noncomputable(?![A-Za-z0-9_'!?.])|deriving +instance(?![A-Za-z0-9_])", tok):
                     pass  # a column-0 clause continues the span, as on main
                 elif eff[:1] in (" ", "\t"):
                     raise SpanError(f"line {i + 1} ({tok[:40]!r}) inside {name} is an indented "
