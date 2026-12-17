@@ -284,8 +284,9 @@ structure Block where
   owner : Owner
   /-- `declared O`; `untyped` for storage with no declared type, where
   6.5p6's rules apply (allocated storage, `alloca`, the argument
-  strings), and for a function; `unknown` for the environment's private
-  static storage, whose type exists but is not known (section 4.5). -/
+  strings), and for a function; `unknown` for storage whose declaration
+  status or declared type is not available (the environment's private
+  static storage and announcements, section 4.5). -/
   ty : DeclTy                    -- `declared (O : ObjType) | untyped | unknown`
   /-- The effective type of each byte of storage with no declared type
   (6.5p6): a type, an offset in it, and the object occurrence the tag
@@ -307,8 +308,8 @@ defaults (the existing defaults of `kind` and `owner` go too).
 #162's `Block.volatile : List (Nat × Nat)` disappears (section 4.4).
 
 Read-only-ness of literals and mergeability are properties of the
-storage, not of the type (two `static const int` objects with equal
-values compare unequal, 6.5.9p6, and an ordinary string literal's
+storage, not of the type (for two `static const int` objects `a` and
+`b` with equal values, `&a != &b`, 6.5.9p6, and an ordinary string literal's
 type is `char[N]`, 6.4.5p6), so they are the `BlockKind` constructor
 `mergeable` (coordinator ruling on Q2; strings PR-A introduces it). It
 is for string literals, which have static storage wherever they appear
@@ -444,8 +445,9 @@ other than the one last stored) waits for a further rule (section 8):
   compare-exchange (section 7) also asks it of `*expected` on failure,
   in both forms (as #149 has it for GCC's); an ISO-form success with a
   read-only `*expected` stays defined, more defined than C17 (7.1.4p1),
-  named under the convention, until the frontend tells the forms apart
-  (section 7), the scalar rule staying as on main. Initialisation is not modification (6.7.9):
+  named under the convention, until a later retirement PR, once the
+  frontend tells the forms apart (section 7), the scalar rule staying as
+  on main. Initialisation is not modification (6.7.9):
   the initialisation writes (`Initialise`/`InitAgg`, `Red.litZero*`,
   `Red.litString`, `Red.litStartAgg`, `Step.initAgg`'s prefill, the
   bit-field initialisation rules) ask no `WritableAt` and keep writing
@@ -498,7 +500,8 @@ other than the one last stored) waits for a further rule (section 8):
   On a re-entry in the same lifetime (a backward `goto`, or a first run
   after a jump past the declaration and a store into the object),
   C17 reads the previous values (6.2.4p6, 6.8p3), so the prefill zeroes
-  only bytes outside the mask that are indeterminate (in PR 4, with an
+  only bytes outside the mask that are indeterminate (a zero choice for
+  bytes C17 leaves indeterminate, c17-11; in PR 4, with an
   `.indet` bit) and determinate bytes keep their values until the
   member stores, which zero the padding and union tails this
   initialisation has not written, bit by bit (c17-12's zero once the
@@ -544,7 +547,10 @@ other than the one last stored) waits for a further rule (section 8):
   plain write, without its volatile events, named as an imprecision:
   main's silent `Step.initZero` transitions are kept, and the fallback
   can supply one where main has none (the split points are deferred to
-  PR 3).
+  PR 3). Because it drops events of a supported volatile scalar in the
+  subtree, an initialiser that reaches the fallback over a volatile
+  part is refused at the intake (a less-defined tag names it) when
+  volatile members are admitted.
   A byte copy whose operand still names a member keeps #162's
   designation check (`RedUB.volCopy` with `addrObj`). An aggregate
   access through a non-volatile lvalue to an object defined volatile
@@ -552,8 +558,10 @@ other than the one last stored) waits for a further rule (section 8):
   designated object's qualifiers; with the designation lost (until
   decision 52), over the candidate designations (the `Sub` subobjects of
   the accessed type at that offset and every declared subobject or
-  object containing the access), undefined only when every candidate is
-  volatile: more defined than C17, named under the convention. This
+  object containing the access), undefined only when there is at least
+  one candidate and every candidate is volatile (untyped and `unknown`
+  storage give none, so a structure copied into `malloc` storage loads
+  defined): more defined than C17, named under the convention. This
   replaces #162's range-based `RedUB.volAgg`. An aggregate copy with a
   volatile part (`a = b` for `struct S { volatile int x; }`) stays
   outside the semantics, as on main.
@@ -775,7 +783,11 @@ it.
   bits would drop outcomes C17 allows and no entry names).
 - **The obligation of PR 4: definedness preservation** (its exit
   criterion; coordinator, 2026-12-17), in the program-level form of
-  decision 72 ("never less defined than main"). For initial states
+  decision 72 ("never less defined than main"). It relates the same
+  `Choice` policy on both sides, and each PR 4 draw allows every
+  completion the baseline's fills then allow (a fill made at a
+  bit-field store and drawn later by PR 4 keeps the store's options).
+  For initial states
   related by `≈` (today's concrete bits agree with PR 4's known bits,
   PR 4's unknown bits are consistent with them, and reads are
   classified alike: a byte today reads as determinate is matched only
@@ -892,8 +904,10 @@ first draws it.
   today's `bfVal` makes it from a `none` byte, not a `Val.mixed` with
   the known bits kept (C17's reading for the field's own bits; for a
   neighbour's, baseline preservation); a precise
-  bit-field read is a later narrowing PR under the retirement rule
-  (section 9), with its own C17 citation (coordinator, 2026-12-17).
+  bit-field read is a later narrowing PR, not a retirement (it retires
+  no named entry): it gets its own C-SEMANTICS entry and anchor then,
+  and each outcome it drops must be one C17 excludes (coordinator,
+  2026-12-17).
 
 A use of a field of a type with no trap representation whose unknown
 bits are `.fill` (an unspecified value) takes them from the run's stable
@@ -956,9 +970,12 @@ the split). After PR 4, with typed blocks and `ReprSame`:
   is a later PR under the retirement rule.
 - **Volatile atomic aggregates** have no step: the exclusion is a
   shared, state-dependent coverage check that gates every success and
-  failure path of the operation, judged by the object reached
-  (`VolatileAt` and the known designation) and by the operand lvalue's
-  own qualifier, as main's atomic policy reads it. They
+  failure path of the operation, judged by the operand lvalue's own
+  qualifier, as main's atomic policy reads it, and, new in PR 5, by
+  the atomic object reached (`VolatileAt` and the known designation;
+  main gives a cast-away-volatile atomic object a non-volatile step,
+  c17-8); main's separate check of the object `expected` reaches
+  stays. They
   are outside the semantics, not `Step.atomicVolUB`'s `wrong`: PR 5's
   atomic rules produce no aggregate volatile events, whatever event
   representation PR 3 chooses for volatile aggregate initialisation,
@@ -1019,14 +1036,17 @@ the split). After PR 4, with typed blocks and `ReprSame`:
   layout witnesses), mapped to its extent and type by a layout relation
   in `Layout.lean` shared with `Leaf`. With it, an access's attributes
   become those of the designated leaf, which removes section 4.3's
-  every-leaf cases with a member designation. A copy or store of a
-  whole object stays defined, more defined than C17 (6.7.3p6,
-  7.24.2.1), named under the convention: a union's (after a volatile
-  member's store, or with writable witnesses from an alternative other
-  than the one last stored)
-  until the semantics records which member it last stored, and a
-  structure's over a `const` flexible array element within its size,
-  a separate follow-up (both Open after decision 52).
+  every-leaf cases with a member designation. A byte copy or byte
+  write over a whole object stays defined, more defined than C17
+  (6.7.3p6, 7.24.2.1), named under the convention: a union's (after a
+  volatile member's store, or with writable witnesses from an
+  alternative other than the one last stored) until the semantics
+  records which member it last stored, and a structure's over a
+  `const` flexible array element within its size, a separate follow-up
+  (both Open after decision 52). Typed whole-object assignment is not
+  among them: with a volatile part it stays outside the semantics
+  (section 4.4), and to an object with a `const` member it is a
+  constraint violation (6.3.2.1p1, 6.5.16p2).
   Such a record would be set by a member store or initialiser that
   names the member; whole-union assignments, byte copies and foreign writes leave
   the alternative unknown or transfer a known one, and an unknown
@@ -1076,7 +1096,13 @@ final head. PR 1 (#228) and PR 2 (#232) have landed.
 
 PRs 3 and 4 are the shared-definition restructurings, ported against
 main (where #165, #212, #217 and #229 have landed: #229's `PendStore`
-and #212's initialisation rules are updated in place). Each merges main
+and #212's initialisation rules are updated in place). PR 3 relates
+contracts as PR 4 does (section 5.2), by one fixed construction: a
+contract's `pre` and `AsmContract.pre` see memory through a view that
+recomputes main's block fields (`kind`, the volatile ranges) from the
+new ones, so a predicate written against main's view keeps its meaning
+(`static const int x` still reads as `.object false` to it), and the
+lemma is stated for a contract and its lift. Each merges main
 once before its gate and tells the coordinator which in-flight branches
 need a mechanical update.
 
@@ -1156,6 +1182,9 @@ each:
   make a defined execution undefined (the PR 4 checklist).
 
 **Deferred to PR 5**:
+- an aggregate `desired` from a call that reaches the end of a
+  non-`void` function (6.9.1p12), undefined on failure too, as the
+  scalar test has it;
 - the mixed-outcome compare-exchange regression (one valuation
   succeeds, another needs a refused write-back);
 - the coverage check's witness conditions (live, in-bounds, aligned)
