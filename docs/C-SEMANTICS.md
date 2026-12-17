@@ -3313,8 +3313,8 @@ keep every refusal in this list, or fix its cause and drop the refusal
 with its entry here: all VLA more-UB and extra-outcome cases have dedicated refusals,
 `ExprNode.vmRmwUnsafe`, `Stmt.vmRmwCall`, `vlaExitRetStmtExpr`, `ExprNode.vmPtrDiffFixed`
 and `ExprNode.vmAtomicPtrAdd` (`Frontend/Slice.lean`), the packed and
-flexible-member refusals of `Slice.compShallowOk`, and the `void`
-statement-expression refusal below. `Frontend/Slice.lean`'s `slice.vla`
+flexible-member refusals of `Slice.compShallowOk`, and the `asm` and
+`void` statement-expression refusals below. `Frontend/Slice.lean`'s `slice.vla`
 rule points here.
 
 * **A `return` with a statement expression in a VLA's scope**
@@ -3323,7 +3323,9 @@ rule points here.
   `int a[n]; a[0] = 42; return ({ goto out; 0; }); out: return a[0];`
   frees the arrays at the jump (*Not covered, stuck* above), where GCC
   returns 42. Every `vlaExit` around a `return` whose value has a
-  statement expression is refused, jump or not.
+  statement expression is refused, jump or not, also inside a compound
+  literal's initialiser (`return (int){ ({ goto out; 0; }) };`;
+  `Expr.anyNode`, mutant `vla-anynode-complit`).
 * **VLA pointer updates with an effectful index** (mutant
   `vla-rmw-effect-refused`). The frontend
   gives `p += e`, `p -= e`, `++p`, `--p`, `p++` and `p--` for a pointer
@@ -3434,6 +3436,9 @@ rule points here.
   Likewise `*(flag ? &s.data : &s.data)`: `addrTarget` follows `&` and
   commas, not conditionals, so it asks one element where C17 6.7.2.1p18
   allows forming the pointer.
+* **A jump from an `asm` operand out of a VLA's scope** (lean-c-frontend
+  #197; *Known imprecisions*): refused by a rule independent of
+  `slice.vla`, the refusal of `asm` statements (`slice.asm`).
 * **A statement expression of `void` value that allocates a VLA**
   (lean-c-frontend#173; *Not covered, stuck* above): refused by rules
   independent of `slice.vla`, for the `void` result temporary
@@ -8809,7 +8814,12 @@ checked for compatibility (*Type compatibility*).
   through a saved pointer is undefined in C and reads the array here;
   lean-c-frontend issue
   [#197](https://github.com/kim-em/lean-c-frontend/issues/197),
-  `frontend_asm_goto_no_vla_exit`). The intake refuses VLAs. A conversion to a pointer to a VLA type checks
+  `frontend_asm_goto_no_vla_exit`). It is also less defined: a loop that
+  jumps out of the scope this way each iteration leaves a live block
+  behind, so the stack the semantics needs grows without bound and a
+  later `vlaAlloc` finds no placement (`vlaAllocUB`, undefined) where
+  GCC needs room for one array at a time; refused (*Intake refusals for
+  VLAs*). A conversion to a pointer to a VLA type checks
   the alignment of the innermost element (`ptrAlign`, `innerAlign`;
   `vm_ptr_conv_misaligned_ub`) when it is a scalar, of the slice or in
   the frontend's layout (`long double`), unless it converts from `void *`,

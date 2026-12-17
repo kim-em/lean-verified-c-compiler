@@ -426,13 +426,16 @@ theorem vla_alloc_align_big : vlaAlign 32 = 32 ∧ vlaAlign 4 = 16 := by decide
 /-- The step of `vla_alloc_block` is the only one, and keeps the
 continuation: no block of it is added, so a `goto` that stays in the
 array's scope does not free it (`gotoLeave` frees only the
-continuation's blocks). -/
+continuation's blocks). In particular the placeable allocation has no
+undefined step (`vlaAllocUB` needs that no placement holds it). -/
 theorem vla_alloc_keeps_cont (E : EnvSpec) (fp : Footprint) (k : Cont) (stk : List Frame) (s : State)
     (h : Step LV E log (.expr (.val (.int 12) fp) (.vlaAlloc "a" 4) k actV stk m0) none s) :
-    s = .wrong ∨ ∃ a' m', s = .stmt .null k a' stk m' := by
+    ∃ a' m', s = .stmt .null k a' stk m' := by
   cases h
-  case vlaAllocV => exact .inr ⟨_, _, rfl⟩
-  all_goals first | exact .inl rfl | skip
+  case vlaAllocV => exact ⟨_, _, rfl⟩
+  case vlaAllocUB hlv _ hn =>
+    cases hlv
+    exact absurd ⟨12, rfl, sizeOk_of rfl rfl rfl (by decide), m1_consistent⟩ hn
   case exprStep hp hr => cases hp.val; cases hr
   case call hc => cases hc <;> exact absurd (plug_val ‹Plug _ _ _ _›) (by simp)
   case trap => cases plug_val ‹Plug _ _ _ _›
@@ -442,6 +445,27 @@ theorem vla_alloc_keeps_cont (E : EnvSpec) (fp : Footprint) (k : Cont) (stk : Li
   case volRMW => cases plug_val ‹Plug2 _ _ _ _ _ _›.plug; cases ‹VolRMW _ _ _ _ _ _›
   case volRMWReadConflictUB => cases plug_val ‹Plug2 _ _ _ _ _ _›.plug; cases ‹VolRMW _ _ _ _ _ _›
   case volRMWUB => cases plug_val ‹Plug _ _ _ _›; exfalso; assumption
+  case exprUBSome hp hu =>
+    cases plug_val hp
+    cases hu <;> exfalso <;> first
+      | (rename_i a _ _ _; cases a; done) | (rename_i a _ _; cases a; done) | (rename_i _ a _; cases a; done)
+      | (rename_i a _; cases a; done) | (rename_i a; cases a; done) | (rename_i _ _ a _; cases a; done)
+      | (rename_i _ a _ _; cases a; done)
+  case atomicUBSome hp hu => cases plug_val hp; cases hu
+  case exprConflictUB hc =>
+    obtain ⟨_, _, _, _, _, hp, -⟩ := hc
+    cases plug_val hp
+  all_goals first
+    | (exfalso; exact absurd (plug_val ‹Plug _ _ _ _›) (by simp); done)
+    | (exfalso; cases plug_val ‹Plug _ _ _ _›; done)
+    | (exfalso; cases plugRet_val ‹PlugRet _ _ _ _›; done)
+    | (exfalso; cases ‹PlugRet _ _ _ _›; done)
+    | (exfalso; cases plug_val ‹Plug2 _ _ _ _ _ _›.plug; done)
+    | (exfalso; rename_i h0 _; rcases h0 with ⟨_, _, h⟩ | ⟨_, _, h⟩ | ⟨_, _, h⟩ | ⟨_, _, _, _, h⟩ <;> cases h; done)
+    | (exfalso; cases plug_val ‹Plug _ _ _ _›
+       first | cases ‹RedUB _ _ _› | cases ‹VolRedex _ _› | cases ‹AtomicRedex _ _› | cases ‹RedInSlice _ _›
+       done)
+    | skip
 
 /-- `const int c[n]` is allocated read-only (C17 6.7.3p6). -/
 theorem vla_alloc_const_readonly (E : EnvSpec) (fp : Footprint) (k : Cont) (stk : List Frame) :

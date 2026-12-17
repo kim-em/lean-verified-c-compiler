@@ -686,34 +686,79 @@ def ExprNode.vmAtomicPtrAdd : ExprNode → Bool
   | _ => false
 
 mutual
-/-- The expression has a statement expression somewhere (its value
-computation can then jump, `({ goto out; 0; })`). -/
-def Expr.hasStmtExpr : Expr → Bool
-  | .mk n _ _ _ => ExprNode.hasStmtExpr n
+/-- Some node of the expression satisfies `f`, at any depth: in its
+operands, arguments, a compound literal's initialiser and the statements
+of a statement expression. -/
+def Expr.anyNode (f : ExprNode → Bool) : Ast.Expr → Bool
+  | .mk n _ _ _ => f n || ExprNode.anyKid f n
 
-def ExprNode.hasStmtExpr : ExprNode → Bool
-  | .stmtExpr _ _ _ => true
+def ExprNode.anyKid (f : ExprNode → Bool) : ExprNode → Bool
   | .var _ | .intConst _ | .floatConst _ | .complexConst .. | .stringLit _ | .sizeofType ..
-  | .alignofType .. | .atomicFence _ | .atomicSignalFence _ | .compoundLit _ _ => false
+  | .alignofType .. | .atomicFence _ | .atomicSignalFence _ => false
   | .vlaSizeof _ e | .conv _ e _ _ | .unary _ _ e | .logNot e | .deref e _ | .addrOf e | .member e _ _
   | .bitField e _ _ | .complexPart _ e | .incDec _ _ e _ _ _ | .ptrIncDec _ _ e _ | .vaArg e
-  | .atomicLoad e _ => Expr.hasStmtExpr e
+  | .atomicLoad e _ => Expr.anyNode f e
   | .arith _ _ a b _ | .cmp _ _ a b _ | .ptrAdd a b _ _ | .ptrDiff a b _ | .logAnd a b | .logOr a b
   | .comma a b | .assign a b | .compoundAssign _ _ a b _ _ _ _ | .ptrCompoundAssign a b _ _
   | .intPtrAddAssign a b _ _ | .atomicStore a b _ | .atomicExchange a b _ | .atomicRMW _ a b _ _ =>
-      Expr.hasStmtExpr a || Expr.hasStmtExpr b
-  | .cond c t e | .vmPtrAdd c t e _ | .vmPtrDiff c t e | .atomicCompareExchange c t e _ _ _ =>
-      Expr.hasStmtExpr c || Expr.hasStmtExpr t || Expr.hasStmtExpr e
-  | .call f args _ => Expr.hasStmtExpr f || Expr.argsHaveStmtExpr args
-  | .builtin _ args _ _ => Expr.argsHaveStmtExpr args
+      Expr.anyNode f a || Expr.anyNode f b
+  | .cond a b c | .vmPtrAdd a b c _ | .vmPtrDiff a b c | .atomicCompareExchange a b c _ _ _ =>
+      Expr.anyNode f a || Expr.anyNode f b || Expr.anyNode f c
+  | .call g args _ => Expr.anyNode f g || Expr.anyArgs f args
+  | .builtin _ args _ _ => Expr.anyArgs f args
+  | .compoundLit _ steps => Expr.anySteps f steps
+  | .stmtExpr _ body v => Stmt.anyArr f body || Expr.anyOpt f v
 
-def Expr.argsHaveStmtExpr : Array Expr → Bool
-  | ⟨es⟩ => Expr.listHasStmtExpr es
+def Expr.anyArgs (f : ExprNode → Bool) : Array Ast.Expr → Bool
+  | ⟨es⟩ => Expr.anyList f es
 
-def Expr.listHasStmtExpr : List Expr → Bool
+def Expr.anyList (f : ExprNode → Bool) : List Ast.Expr → Bool
   | [] => false
-  | e :: es => Expr.hasStmtExpr e || Expr.listHasStmtExpr es
+  | e :: es => Expr.anyNode f e || Expr.anyList f es
+
+def Expr.anyOpt (f : ExprNode → Bool) : Option Ast.Expr → Bool
+  | none => false
+  | some e => Expr.anyNode f e
+
+def Expr.anySteps (f : ExprNode → Bool) : Array InitStep → Bool
+  | ⟨st⟩ => Expr.anyStepList f st
+
+def Expr.anyStepList (f : ExprNode → Bool) : List InitStep → Bool
+  | [] => false
+  | .store _ e :: st => Expr.anyNode f e || Expr.anyStepList f st
+  | _ :: st => Expr.anyStepList f st
+
+/-- Some expression of the statement, at any depth, has a node that
+satisfies `f`. -/
+def Stmt.anyNode (f : ExprNode → Bool) : Stmt → Bool
+  | .expr e => Expr.anyNode f e
+  | .init _ steps => Expr.anySteps f steps
+  | .block _ body => Stmt.anyArr f body
+  | .ite c t e => Expr.anyNode f c || Stmt.anyNode f t || Stmt.anyNode f e
+  | .while c b | .switch c b => Expr.anyNode f c || Stmt.anyNode f b
+  | .doWhile b c => Stmt.anyNode f b || Expr.anyNode f c
+  | .for c st b _ => Expr.anyOpt f c || Expr.anyOpt f st || Stmt.anyNode f b
+  | .case _ _ b | .default b | .label _ b => Stmt.anyNode f b
+  | .ret e => Expr.anyOpt f e
+  | .vlaBound _ e | .vlaAlloc _ e _ => Expr.anyNode f e
+  | .vlaExit _ j => Stmt.anyNode f j
+  | .asm _ outs ins => Expr.anyArgs f outs || Expr.anyArgs f ins
+  | .goto _ | .break | .continue | .null | .vlaFree _ | .vmDecl _ | .vmStatic .. | .pragma _ => false
+
+def Stmt.anyArr (f : ExprNode → Bool) : Array Stmt → Bool
+  | ⟨ss⟩ => Stmt.anyList f ss
+
+def Stmt.anyList (f : ExprNode → Bool) : List Stmt → Bool
+  | [] => false
+  | st :: ss => Stmt.anyNode f st || Stmt.anyList f ss
 end
+
+/-- A statement expression (`Expr.anyNode`: at any depth, compound
+literals' initialisers included; its value computation can then jump,
+`({ goto out; 0; })`). -/
+def ExprNode.isStmtExpr : ExprNode → Bool
+  | .stmtExpr .. => true
+  | _ => false
 
 /-- A `return` in the scope of a variable length array (the frontend's
 `vlaExit` around it) whose value has a statement expression: the
@@ -723,10 +768,10 @@ out: return a[0];`), but `Step.vlaExitS` has put the arrays on a block
 frame before the value is evaluated, so the jump frees them, and a later
 access is undefined where C17 and GCC return 42 (docs/C-SEMANTICS.md,
 *Not covered, stuck*). Refused (`slice.vla`) until the pending return's
-cleanup has a frame of its own. A compound literal in the value has no
-statements of its own and is not refused by this. -/
+cleanup has a frame of its own. A statement expression in a compound
+literal's initialiser counts (`return (int){ ({ goto out; 0; }) };`). -/
 def vlaExitRetStmtExpr : Stmt → Bool
-  | .vlaExit _ (.ret (some e)) => Expr.hasStmtExpr e
+  | .vlaExit _ (.ret (some e)) => Expr.anyNode ExprNode.isStmtExpr e
   | _ => false
 
 /-- The frontend's form of `p op= e`, `p++`, `p--`, `++p` and `--p` for
@@ -1469,74 +1514,6 @@ def checkGlobal (g : GlobalVar) (floats : Bool := false) : Result :=
       (if !typed.rejections.isEmpty || i.flat.all (DataItem.inSlice · floats) then ok else
         reject "slice.init" g.loc s!"the initialiser of {what} is outside the slice") ++
       i.flat.foldl (fun acc d => acc ++ DataItem.refs d) ok)
-
-mutual
-/-- Some node of the expression satisfies `f`, at any depth: in its
-operands, arguments, a compound literal's initialiser and the statements
-of a statement expression. -/
-def Expr.anyNode (f : ExprNode → Bool) : Ast.Expr → Bool
-  | .mk n _ _ _ => f n || ExprNode.anyKid f n
-
-def ExprNode.anyKid (f : ExprNode → Bool) : ExprNode → Bool
-  | .var _ | .intConst _ | .floatConst _ | .complexConst .. | .stringLit _ | .sizeofType ..
-  | .alignofType .. | .atomicFence _ | .atomicSignalFence _ => false
-  | .vlaSizeof _ e | .conv _ e _ _ | .unary _ _ e | .logNot e | .deref e _ | .addrOf e | .member e _ _
-  | .bitField e _ _ | .complexPart _ e | .incDec _ _ e _ _ _ | .ptrIncDec _ _ e _ | .vaArg e
-  | .atomicLoad e _ => Expr.anyNode f e
-  | .arith _ _ a b _ | .cmp _ _ a b _ | .ptrAdd a b _ _ | .ptrDiff a b _ | .logAnd a b | .logOr a b
-  | .comma a b | .assign a b | .compoundAssign _ _ a b _ _ _ _ | .ptrCompoundAssign a b _ _
-  | .intPtrAddAssign a b _ _ | .atomicStore a b _ | .atomicExchange a b _ | .atomicRMW _ a b _ _ =>
-      Expr.anyNode f a || Expr.anyNode f b
-  | .cond a b c | .vmPtrAdd a b c _ | .vmPtrDiff a b c | .atomicCompareExchange a b c _ _ _ =>
-      Expr.anyNode f a || Expr.anyNode f b || Expr.anyNode f c
-  | .call g args _ => Expr.anyNode f g || Expr.anyArgs f args
-  | .builtin _ args _ _ => Expr.anyArgs f args
-  | .compoundLit _ steps => Expr.anySteps f steps
-  | .stmtExpr _ body v => Stmt.anyArr f body || Expr.anyOpt f v
-
-def Expr.anyArgs (f : ExprNode → Bool) : Array Ast.Expr → Bool
-  | ⟨es⟩ => Expr.anyList f es
-
-def Expr.anyList (f : ExprNode → Bool) : List Ast.Expr → Bool
-  | [] => false
-  | e :: es => Expr.anyNode f e || Expr.anyList f es
-
-def Expr.anyOpt (f : ExprNode → Bool) : Option Ast.Expr → Bool
-  | none => false
-  | some e => Expr.anyNode f e
-
-def Expr.anySteps (f : ExprNode → Bool) : Array InitStep → Bool
-  | ⟨st⟩ => Expr.anyStepList f st
-
-def Expr.anyStepList (f : ExprNode → Bool) : List InitStep → Bool
-  | [] => false
-  | .store _ e :: st => Expr.anyNode f e || Expr.anyStepList f st
-  | _ :: st => Expr.anyStepList f st
-
-/-- Some expression of the statement, at any depth, has a node that
-satisfies `f`. -/
-def Stmt.anyNode (f : ExprNode → Bool) : Stmt → Bool
-  | .expr e => Expr.anyNode f e
-  | .init _ steps => Expr.anySteps f steps
-  | .block _ body => Stmt.anyArr f body
-  | .ite c t e => Expr.anyNode f c || Stmt.anyNode f t || Stmt.anyNode f e
-  | .while c b | .switch c b => Expr.anyNode f c || Stmt.anyNode f b
-  | .doWhile b c => Stmt.anyNode f b || Expr.anyNode f c
-  | .for c st b _ => Expr.anyOpt f c || Expr.anyOpt f st || Stmt.anyNode f b
-  | .case _ _ b | .default b | .label _ b => Stmt.anyNode f b
-  | .ret e => Expr.anyOpt f e
-  | .vlaBound _ e | .vlaAlloc _ e _ => Expr.anyNode f e
-  | .vlaExit _ j => Stmt.anyNode f j
-  | .asm _ outs ins => Expr.anyArgs f outs || Expr.anyArgs f ins
-  | .goto _ | .break | .continue | .null | .vlaFree _ | .vmDecl _ | .vmStatic .. | .pragma _ => false
-
-def Stmt.anyArr (f : ExprNode → Bool) : Array Stmt → Bool
-  | ⟨ss⟩ => Stmt.anyList f ss
-
-def Stmt.anyList (f : ExprNode → Bool) : List Stmt → Bool
-  | [] => false
-  | st :: ss => Stmt.anyNode f st || Stmt.anyList f ss
-end
 
 /-- The frontend's form of `p++`, `p--`, `p += e` or `p -= e` for a
 pointer `p` to a variable length array: an assignment of a `vmPtrAdd`

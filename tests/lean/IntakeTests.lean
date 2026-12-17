@@ -1088,13 +1088,19 @@ theorem vm_rmw_effect_rejected :
 around the `return`): refused for itself (`vlaExitRetStmtExpr`), as a jump
 out of the statement expression would free the arrays though it stays in
 their scope (docs/C-SEMANTICS.md, *Not covered, stuck*), besides the
-`vlaExit`'s own refusal; `return 0;` there has the latter only. -/
+`vlaExit`'s own refusal, also inside a compound literal's initialiser
+(`return (int){ ({ goto out; 0; }) };`); `return 0;` there has the
+latter only. -/
 def vlaRet (e : Expr) : Program := withP #[.vlaExit #["a"] (.ret (some e))]
 
 theorem vla_ret_stmt_expr_rejected :
     ((check (vlaRet (ex (.stmtExpr #[] #[.goto "out"] (some i0)) intQ))).toList.map (·.message),
+      (check (vlaRet (ex (.compoundLit "__lit.0" #[.store #[] (ex (.stmtExpr #[] #[.goto "out"] (some i0)) intQ)])
+        intQ))).toList.map (·.message),
       (check (vlaRet i0)).toList.map (·.message)) =
       (["a return whose value has a statement expression, in the scope of a variable length array, is outside the slice: a jump out of the statement expression would free the arrays though it stays in their scope",
+        "variable length arrays and variably modified types are outside the slice"],
+       ["a return whose value has a statement expression, in the scope of a variable length array, is outside the slice: a jump out of the statement expression would free the arrays though it stays in their scope",
         "variable length arrays and variably modified types are outside the slice"],
        ["variable length arrays and variably modified types are outside the slice"]) := by
   decide +kernel
