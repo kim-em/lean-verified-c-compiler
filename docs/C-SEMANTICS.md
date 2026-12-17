@@ -2149,9 +2149,10 @@ through pointer conversions that change only qualifiers
 between pointers to the same integer type (`*(const char *)&g.c`,
 6.3.2.3p2; `qualOnlyPtrConv`, `elemRepr`, `arrRepr`). A chain of pointer
 conversions and identity casts, through the right operands of comma
-expressions (whose value is that operand's, 6.5.17p2), is judged by the
+expressions (whose value is that operand's, 6.5.17p2) and both arms of
+conditionals (each judged on its own, 6.5.15p4), is judged by the
 pointer it starts from
-(`ptrConvBase`, `ptrCastBase`, `elemReprBase`, `arrReprBase`): a pointer
+(`ptrConvQualOnly`, `ptrCastBase`, `elemReprBase`, `arrReprBase`): a pointer
 converted to another type and back is the same pointer (6.3.2.3p1, p7),
 so `((union u *)(void *)&g)->c` and `*(char *)(void *)&g.c` are member
 accesses as `g.c` is, while `*(unsigned char *)(void *)&g.i` is a

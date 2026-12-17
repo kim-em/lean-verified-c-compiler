@@ -34,6 +34,16 @@ def parse (src : String) : Except String Ast.Program :=
   let (p, ds) := Elab.elaborate opts sys tu
   if ds.any (·.severity == .error) then .error s!"elaborate: {(ds.map (·.render)).toList}" else .ok p
 
+/-- The identifiers of the frontend's errors on a C source (no
+preprocessing), `[]` if it parses and elaborates. -/
+def frontendErrors (src : String) : List String :=
+  let opts : Options := {}
+  let (tu, ds, sys) := Syntax.parseTextFull opts.dialect "test.c" src
+  let errs := (ds.filter (·.severity == .error)).toList.map (·.id)
+  if !errs.isEmpty then errs else
+  let (_, ds) := Elab.elaborate opts sys tu
+  (ds.filter (·.severity == .error)).toList.map (·.id)
+
 /-- The rejection identifiers of a C source, `[]` if it lowers (and is
 `Typed`), `["untyped"]` if it lowers but is not `Typed`, or
 `["internal"]`. -/
@@ -92,6 +102,15 @@ theorem voidptr_conversions : True := by
   -- No code: the lowering keeps the value (`C.Conv.ptrToPtr`).
   run_tac expectEq (bodyOps "int *f(void *p) { return p; }" "f") (bodyOps "int *f(int *p) { return p; }" "f")
   run_tac expectEq (bodyOps "long *f(int *p) { return (long *)p; }" "f") (bodyOps "int *f(int *p) { return p; }" "f")
+  -- `Slice.ptrToPtrConv` admits any conversion between pointer types of
+  -- the slice; an implicit one between incompatible pointer types (C17
+  -- 6.5.16.1p1: only to or from `void *`, otherwise compatible pointees)
+  -- is refused by the frontend before the slice check, and the cast is in.
+  run_tac expectEq (frontendErrors "long *f(int *p) { return p; }") ["conv.incompatible-pointer"]
+  run_tac expectEq (frontendErrors "int **f(void **p) { return p; }") ["conv.incompatible-pointer"]
+  run_tac expectEq (frontendErrors "void f(long *q, int *p) { q = p; }") ["conv.incompatible-pointer"]
+  run_tac expectEq (frontendErrors "void g(long *); void f(int *p) { g(p); }") ["conv.incompatible-pointer"]
+  run_tac expectEq (rejections "int **f(void **p) { return (int **)p; }") []
   trivial
 
 /-- **Outside**: arithmetic on `void *` (a GNU extension, C17 6.5.6p2),

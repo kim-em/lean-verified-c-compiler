@@ -130,6 +130,10 @@ def src : String :=
   "  ((g.i = 2) != 0) + *(char *)(0, (void *)&g.c);\n" ++
   "  ((g.i = 2) != 0) + ((unsigned char *)(0, (void *)g.b))[1];\n" ++
   "  ((g.i = 2) != 0) + *(unsigned char *)(0, (void *)&g.i);\n" ++
+  "  ((g.i = 2) != 0) + *(char *)(k ? (void *)&g.c : (void *)&g.c);\n" ++
+  "  ((g.i = 2) != 0) + *(char *)(k ? (void *)&g.c : (void *)&g.i);\n" ++
+  "  ((g.i = 2) != 0) + ((union u *)(k ? (void *)&g : (void *)&g))->c;\n" ++
+  "  ((g.i = 2) != 0) + ((unsigned char *)(k ? (void *)g.b : (void *)g.b))[1];\n" ++
   "}\n"
 
 /-- The accesses of each expression statement of `f`. -/
@@ -231,16 +235,21 @@ theorem frontend_pointer_lvalues : True := by
 
 /-- **Through `void *` and back** (the void-pointer intake, #221): a chain of
 pointer conversions is judged by the pointer it starts from
-(`ptrConvBase`, C17 6.3.2.3p1, p7: the round trip gives back the same
+(`ptrConvQualOnly`, C17 6.3.2.3p1, p7: the round trip gives back the same
 pointer). So `((union u *)(void *)&g)->c`, `*(char *)(void *)&g.c`,
 `((unsigned char *)(void *)g.b)[1]`, `((union u *)(char *)(void *)&g)->c`
 and `*(char *)(const void *)(const char *)&g.c` are member accesses, and
 so are these through a comma expression, whose value is its right
 operand's (6.5.17p2: `((union u *)(0, (void *)&g))->c`,
 `*(char *)(0, (void *)&g.c)`, `((unsigned char *)(0, (void *)g.b))[1]`),
+and through a conditional both of whose arms are such chains (6.5.15p4:
+`*(char *)(k ? (void *)&g.c : (void *)&g.c)`, and so for `&g` and
+`g.b`),
 as `g.c` and `g.b[1]` are (their reads do not conflict with the store to
 `g.i`: `member_byte_read_step`), while `*(unsigned char *)(void *)&g.i`
-(and `*(unsigned char *)(0, (void *)&g.i)`) is still a character view of `g.i`, and `((union u *)(void *)&x)->c`
+(and `*(unsigned char *)(0, (void *)&g.i)`, and
+`*(char *)(k ? (void *)&g.c : (void *)&g.i)`, one of whose arms points
+into `g.i`) is still a character view of `g.i`, and `((union u *)(void *)&x)->c`
 reaches a union through a pointer converted from another type (both
 flagged: `repr_byte_read_ub`). -/
 theorem void_roundtrip_lvalues : True := by
@@ -256,6 +265,10 @@ theorem void_roundtrip_lvalues : True := by
     expectStmt 54 ["w", "r"]
     expectStmt 55 ["w", "r"]
     expectStmt 56 ["w", "r*"]
+    expectStmt 57 ["w", "r", "r"]
+    expectStmt 58 ["w", "r", "r*"]
+    expectStmt 59 ["w", "r", "r"]
+    expectStmt 60 ["w", "r", "r"]
   trivial
 
 /-! ### Unsequenced accesses -/

@@ -134,6 +134,17 @@ class Config:
         are in it."""
         return tuple(f for f in ("ints", "bits", "memcpy", "voidptr") if f in self.features)
 
+    def lexical_unreducible(self):
+        """Why a case of this run cannot be reduced under the lexical
+        check, or None. The lexical check admits a cast to `int *` or
+        `void *` under voidptr whatever its operand, so a reducer could
+        turn `*(int *)(void *)&x` into `*(int *)&x`, an identity cast the
+        intake refuses, and keep a cut-compile-fail for the wrong reason:
+        a +voidptr case is reduced under the real slice check only."""
+        if self.slice_argv is None and "voidptr" in self.features:
+            return "a +voidptr case is reduced only under the real slice check (lean-cc -fsyntax-only)"
+        return None
+
 
 def observe(exe, timeout, env=None, merge=False):
     """An observation: exit status and standard output (with merge, the
@@ -620,6 +631,10 @@ def cmd_run(a):
                 # of the tool (the case keeps the original diagnostic).
                 if c in NOT_REDUCIBLE:
                     continue
+                why = cfg.lexical_unreducible()
+                if why:
+                    print(f"difftest: seed {seed} not reduced: {why}")
+                    continue
                 r = reduce_with(case, a.reducer)
                 reduced.append({"seed": seed, "class": c, "reproducer": r})
         n = len(seeds)
@@ -955,6 +970,9 @@ def make_checker(meta_path, scratch, timeout=None):
         # Such a class does not establish slice membership (or anything
         # about the program), so no candidate could be judged by it.
         raise ValueError(f"a {want} case has no interestingness test")
+    why = cfg.lexical_unreducible()
+    if why:
+        raise ValueError(why)
     count = [0]
 
     def check(path, verbose=False):

@@ -525,7 +525,10 @@ hold:
 - it is still in the first slice, under the case's slice check (the real
   one whenever the run had it), checked independently of the compiler
   under test: so the reduction of a `cut-compile-fail` cannot drift to a
-  program the compiler rightly rejects for being outside the slice;
+  program the compiler rightly rejects for being outside the slice (a
+  `+voidptr` case is reduced only under the real check: the lexical one
+  admits a cast to `int *` whatever its operand, so the identity cast
+  `*(int *)&x`, which the intake refuses, would pass it);
 - the reference still compiles under the `-Werror` set;
 - the reference terminates;
 - every sanitizer build runs without a report and with a permitted

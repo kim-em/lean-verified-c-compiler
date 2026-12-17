@@ -540,13 +540,16 @@ size, and uses of the value.
 
 The intake now accepts `void *` and the conversions between it and the
 other pointer types of the slice (C17 6.3.2.3p1), so that programs using
-the C library's allocation and memory functions compile. The semantics
-needed no change: `Conv.ptrToPtr` keeps the value, and makes a conversion
+the C library's allocation and memory functions compile. The conversion
+rule needed no change: `Conv.ptrToPtr` keeps the value, and makes a conversion
 undefined only when it is misaligned for the referenced type
 (6.3.2.3p7; not checked from `void *`, `fromVoidPtr`, nor for a
 structure or union: docs/C-SEMANTICS.md, *Known imprecisions*, the queued
 conv-align follow-up), and `nullToPointer` gives the null pointer for
-`0` and keeps `(void *)0`.
+`0` and keeps `(void *)0`. The semantics did change in one trusted rule,
+the access footprints (`VerifiedCCSpec/C/Expr.lean`): a chain of pointer
+conversions is judged by where it starts (`C.ptrConvQualOnly`, below),
+which changes which unsequenced accesses are undefined.
 
 * `Slice.Ty.void`, `void` as a pointer's target only (as `Ty.comp`):
   `CType.slice?` gives `.ptr .void` for a pointer to unqualified `void`,
@@ -573,10 +576,12 @@ admitted). So `struct node *n = malloc(sizeof *n);`, `free(n)`,
 * `Slice.checkNoVoidArith`: `p + i`, `p - i`, `++p`, `p += i` on a
   `void *` are refused (`slice.expr`, `tests/intake/reject/voidptr.c`):
   C17 6.5.6p2 asks a pointer to a complete object type; GCC's arithmetic
-  on `void *` is an extension. The check sees the elaborated program, so
-  arithmetic in an unevaluated operand the frontend folds away is not
-  seen: `sizeof(p + 1)` is accepted, with GCC's value 8 (the size of a
-  `void *`). It is a constant, and no arithmetic is evaluated. `*p` of a `void *` has type `void`, no
+  on `void *` is an extension. In the default GNU dialect the check sees
+  the elaborated program, so arithmetic in an unevaluated operand the
+  frontend folds away is not seen: `sizeof(p + 1)` is accepted, with
+  GCC's value 8 (the size of a `void *`). It is a constant, and no
+  arithmetic is evaluated. Under `-std=c17` the frontend refuses the
+  arithmetic itself, `sizeof` or not (`expr.pointer-arith`). `*p` of a `void *` has type `void`, no
   object type of the slice (`slice.type`), and so is refused also as the
   operand of `&`: `&*p`, which C17 6.5.3.2p3 makes `p` with neither
   operator evaluated, is outside the slice (write `p`).
@@ -616,7 +621,9 @@ admitted). So `struct node *n = malloc(sizeof *n);`, `free(n)`,
   `Specified(7)`).
 * In the semantics, a chain of pointer conversions is now judged by the
   pointer it starts from when deciding whether an access may be to a
-  representation (`C.ptrConvBase`; docs/C-SEMANTICS.md, *Byte accesses
+  representation (`C.ptrConvQualOnly`; docs/C-SEMANTICS.md, *Byte accesses
   through a member*; Codex round 2 on #221): `((union U *)(void *)&u)->c`
   is a member access, as `u.c` is, where before every conversion to
-  another type, the round trip's included, was taken as a cast.
+  another type, the round trip's included, was taken as a cast. The chain
+  is followed through comma expressions' right operands and both arms of
+  a conditional (Codex rounds 3 and 4).
