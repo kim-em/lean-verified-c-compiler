@@ -29,4 +29,16 @@ fi
 dir=$(mktemp -d "${TMPDIR:-/var/tmp}/complex-gcc.XXXXXX")
 trap 'rm -rf "$dir"' EXIT
 "$cc" -O0 -ffp-contract=off -static-libgcc "$(dirname "$0")/profile.c" -o "$dir/profile" -lm
+# The corpus `gcc_corpus` checks the semantics against (in
+# VerifiedCC/C/SemTestsComplex.lean, between the GCC CORPUS markers) is
+# this compiler's output.
+lean="$(dirname "$0")/../../VerifiedCC/C/SemTestsComplex.lean"
+"$dir/profile" --corpus > "$dir/corpus"
+sed -n '/^-- BEGIN GCC CORPUS$/,/^-- END GCC CORPUS$/p' "$lean" | sed '1d;$d' > "$dir/block"
+if ! cmp -s "$dir/corpus" "$dir/block"; then
+  echo "the GCC corpus in $lean is not $cc's output (profile --corpus):" >&2
+  diff "$dir/block" "$dir/corpus" | head -20 >&2 || true
+  exit 1
+fi
+echo "corpus: $(grep -c '^  (' "$dir/corpus") entries match"
 "$dir/profile" "$n"

@@ -1911,14 +1911,16 @@ results are those of a GCC-compiled program in the profile's dialect.
   builtin's, and the semantics sees only what the frontend leaves: the
   pinned frontend folds `__builtin_complex` of two constants into a
   complex constant (`frontend_builtin_fold`), so `x += (x = 3.0, __real__
-  __builtin_complex(2.0, 0.0))` has no builtin and is undefined, as C17
-  makes it without the model choice (6.5.16p3: the operands of `+=` are
-  unsequenced; 6.5p2), though GCC 14 gives `5.0`. That is not a
+  __builtin_complex(2.0, 0.0))` has no builtin and is undefined, though
+  GCC 14 gives `5.0`. C17 does not specify `__builtin_complex`, so it
+  does not classify the source expression: 6.5.16p3 (the operands of
+  `+=` are unsequenced) and 6.5p2 make undefined only the folded
+  expression, with a constant in the builtin's place. That is not a
   refusal: the program is classified undefined (`.wrong`), so the
   compiler may do anything with it, where the model's builtin sequencing
-  would define it. The elaboration loses that sequencing; the
-  classification agrees with C17's own, which has no such sequencing
-  for the builtin. This is listed with the known imprecisions. `creal` and `cimag` are library
+  would define it. The elaboration loses the sequencing the model gives
+  the builtin, so the classification is spurious undefined behaviour.
+  This is listed with the known imprecisions. `creal` and `cimag` are library
   functions here, not builtins: calls to the environment, which pass a
   complex argument, so they are outside the domain (`FltCallOut`, the
   environment boundary below) and no program of the domain calls them;
@@ -2026,7 +2028,13 @@ results are those of a GCC-compiled program in the profile's dialect.
   (compared bit for bit, a signalling and a quiet NaN with a payload in
   each format: `sub_copy_table`). The profile entry as
   written had 2245 mismatches on the quadruples, as sampled before the
-  raw binary32 patterns were added.
+  raw binary32 patterns were added. Since the C restatement could
+  agree with GCC while the Lean computation does not, the compiler's
+  bits on the first 48 quadruples of each format (`profile.c --corpus`,
+  GCC 14 at `-O0`) are checked in as `gccCorpus64` and `gccCorpus32`,
+  and `gcc_corpus` runs the semantics' `cmul` and `cdiv` on them
+  (`FComp.runX86`) and compares, every NaN one value; `run.sh` checks
+  the checked-in block is the compiler's output.
   Each floating operation of these computations has the results the C
   view permits (*Floating point*: the correctly rounded result where it
   is not a NaN, any quiet NaN where it is, any result for a signalling
@@ -7451,9 +7459,10 @@ checked for compatibility (*Type compatibility*).
   complex constant, so its call sequencing (`RExpr.isBuiltin`) is lost:
   `x += (x = 3.0, __real__ __builtin_complex(2.0, 0.0))` is undefined,
   while the same with a non-constant operand is defined
-  (`frontend_builtin_fold`, `builtinComplex_settles`). The undefined
-  classification is C17's (6.5.16p3, 6.5p2), but against the model's
-  choice for the builtin it is spurious undefined behaviour. The fix is
+  (`frontend_builtin_fold`, `builtinComplex_settles`). The elaboration
+  loses the sequencing: C17 does not specify the builtin, and 6.5.16p3
+  and 6.5p2 make undefined only the folded expression, so against the
+  model's choice for the builtin it is spurious undefined behaviour. The fix is
   for the frontend to keep the builtin (or mark the folded constant).
 * A compound literal's zero step over a scalar that is not complex
   (`Red.litZero`) writes its bytes one by one (`byteWrites`), while an

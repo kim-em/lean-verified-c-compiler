@@ -569,7 +569,9 @@ theorem initZeroVol_double (L : Linked) (E : EnvSpec) (log : List Event) (hT : L
     (hle : off + n ≤ blk.size) (hr : (m.update b (Mem.setBytes blk off (List.replicate n (.int 0)))).Reveal b m₁ base) :
     Step L E log (.stmt .null (.initRest b ty (.zero path :: rest) k) a stk m) (some (.vol true (base + off) (.mk 64 0)))
       (.stmt .null (.initRest b ty rest k) a (recordEv stk (.vol true (base + off) (.mk 64 0))) m₁) :=
-  .initZeroVol hsub hv (by rw [hd]; exact id) hn hb ha hle (by rw [hd, hT]; rfl) hr (by rw [hd]; nofun)
+  by
+    apply Step.initZeroVol hsub hv <;>
+      first | exact hn | exact hb | exact ha | exact hle | exact hr | (rw [hd, hT]; rfl) | (rw [hd]; nofun) | (rw [hd]; exact id)
 
 /-- The calls and returns outside the domain are those passing a type
 with no ABI value, `long double` (`noAbiTy`; `Step.callUB`,

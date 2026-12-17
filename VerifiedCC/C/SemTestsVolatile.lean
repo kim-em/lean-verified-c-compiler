@@ -482,7 +482,8 @@ theorem vol_bool_no_step : ¬ ∃ ev r' m', VolStep L vbload (bmemAt 0x1002) ev 
 block 1 at `0x1002`). -/
 theorem vol_bool_placement_ub (E : EnvSpec) (log : List Event) (a : Act) (k : Cont) :
     Step L E log (.expr vbload .discard k a [] bmem) none .wrong :=
-  .volUB (r' := .hole []) (e' := .hole []) .here ⟨rfl, rfl, id⟩
+  .volUB (r' := .hole []) (e' := .hole []) .here
+    (by refine ⟨rfl, ?_⟩; first | exact ⟨rfl, id⟩ | rfl)
     (.step (bmem_reveal 0x1002 (by decide) (by decide)) .refl) vol_bool_no_step
 
 /-! ### Stores -/
@@ -535,7 +536,7 @@ theorem consistent16 : (mem).Consistent (fun _ => 16) := by
 1 has no step (`Mem.Load`, `Mem.Resolve`), and the redex is a volatile
 access, so `Step.volUB` makes it undefined. -/
 theorem vol_misaligned_ub : VolRedex T vload1 ∧ ¬ ∃ ev r' m', VolStep L vload1 (mem) ev r' m' := by
-  refine ⟨⟨rfl, rfl, id⟩, ?_⟩
+  refine ⟨(by refine ⟨rfl, ?_⟩; first | exact ⟨rfl, id⟩ | rfl), ?_⟩
   rintro ⟨ev, r', m', h⟩
   cases h with
   | load _ hacc hl =>
@@ -730,14 +731,20 @@ theorem vol_init_not_silent (E : EnvSpec) (log : List Event) (a : Act) (k : Cont
 
 def arrTy : QualType := .mk (.array vintTy (.fixed 2)) {} none
 
+/-- Closes each premise of `Step.initZeroVol` for the tests below, by
+premise rather than by position, so that a mutant adding or removing a
+premise still fails in the test that names it. -/
+macro "zeroVol_tac" : tactic =>
+  `(tactic| first | rfl | exact id | decide | exact .known rfl rfl rfl | exact fun h => by cases h)
+
+
 /-- **The zero initialisation of an element of a volatile array is a
 volatile write of zero** (`Step.initZeroVol`): `volatile int a[2] = {x};`
 writes `a[1]`, at 20, with its event. -/
 theorem vol_zero_event (E : EnvSpec) (log : List Event) (a : Act) (k : Cont) :
     ∃ m', Step L E log (.stmt .null (.initRest 0 arrTy [.zero #[.element 1]] k) a [] (mem 8 fun _ => .undef))
       (some (.vol true 20 (.mk 32 0))) (.stmt .null (.initRest 0 arrTy [] k) a [] m') :=
-  ⟨_, .initZeroVol (base := 16) (off := 4) rfl rfl id rfl rfl rfl (by decide) rfl
-    (.known rfl rfl rfl) (fun h => by cases h)⟩
+  ⟨_, (by apply Step.initZeroVol (base := 16) (off := 4) <;> zeroVol_tac)⟩
 
 /-- **Nor is it silent** (`Step.initZero` asks a type with no volatile
 part, `Step.initZeroSplit` an array). -/
@@ -778,10 +785,8 @@ theorem vol_zero_all_events (E : EnvSpec) (log : List Event) (a : Act) (k : Cont
         (some (.vol true 16 (.mk 32 0))) (.stmt .null (.initRest 0 arrTy [z1] k) a [] m₁) ∧
       Step L E log (.stmt .null (.initRest 0 arrTy [z1] k) a [] m₁)
         (some (.vol true 20 (.mk 32 0))) (.stmt .null (.initRest 0 arrTy [] k) a [] m₂) :=
-  ⟨_, _, .initZeroVol (base := 16) (off := 0) rfl rfl id rfl rfl rfl (by decide) rfl
-      (.known rfl rfl rfl) (fun h => by cases h),
-    .initZeroVol (base := 16) (off := 4) rfl rfl id rfl rfl rfl (by decide) rfl
-      (.known rfl rfl rfl) (fun h => by cases h)⟩
+  ⟨_, _, (by apply Step.initZeroVol (base := 16) (off := 0) <;> zeroVol_tac),
+    (by apply Step.initZeroVol (base := 16) (off := 4) <;> zeroVol_tac)⟩
 
 /-- **And not `a[1]` first:** every step from the split steps takes the
 zero step of `a[0]` (C11 6.7.9p19: initialisation occurs in initialiser
@@ -849,8 +854,7 @@ that is the only step: `a[2]`'s store waits for it. -/
 theorem vol_mixed_zero (E : EnvSpec) (log : List Event) (a : Act) (k : Cont) :
     ∃ m', Step L E log (.stmt .null (.initRest 0 arr3Ty [z1, t2] k) a [] (mem 12 fun _ => .undef))
       (some (.vol true 20 (.mk 32 0))) (.stmt .null (.initRest 0 arr3Ty [t2] k) a [] m') :=
-  ⟨_, .initZeroVol (base := 16) (off := 4) rfl rfl id rfl rfl rfl (by decide) rfl
-    (.known rfl rfl rfl) (fun h => by cases h)⟩
+  ⟨_, (by apply Step.initZeroVol (base := 16) (off := 4) <;> zeroVol_tac)⟩
 
 theorem vol_mixed_zero_first (E : EnvSpec) (log : List Event) (b : BlockId) (a : Act) (k : Cont) (m : Mem)
     (l : Option Event) (s : State) (h : Step L E log (.stmt .null (.initRest b arr3Ty [z1, t2] k) a [] m) l s) :

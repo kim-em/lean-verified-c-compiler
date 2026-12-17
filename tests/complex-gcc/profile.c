@@ -20,6 +20,10 @@
    random operands as well (a real operand taking part as a real value;
    a copied or negated part bit for bit).
 
+   With --corpus, it prints the compiler's results on the first
+   quadruples instead, the corpus the Lean test `gcc_corpus` checks the
+   semantics against (print_corpus).
+
    Run with tests/complex-gcc/run.sh (GCC 12 or later at -O0 on x86-64;
    GCC 11 divides without the scaling). Exits non-zero on a mismatch. */
 #include <errno.h>
@@ -307,8 +311,53 @@ static long check_fixed(void) {
   return bad;
 }
 
+static uint64_t u64(double x) { uint64_t u; memcpy(&u, &x, 8); return u; }
+static uint32_t u32(float x) { uint32_t u; memcpy(&u, &x, 4); return u; }
+
+/* `profile.c --corpus`: the compiler's products and quotients on the
+   first CORPUS quadruples of each format, drawn as main draws them, as
+   the Lean list literals of `gccCorpus64` and `gccCorpus32`
+   (VerifiedCC/C/SemTestsComplex.lean, `gcc_corpus`, which checks the
+   x86 run of `cmul` and `cdiv` against them directly). Each entry is
+   `(a, b, c, d, re (p*q), im (p*q), re (p/q), im (p/q))`; run.sh checks
+   the Lean block is this output. */
+#define CORPUS 48
+static void print_corpus(void) {
+  uint64_t q64[CORPUS][8];
+  uint32_t q32[CORPUS][8];
+  for (int i = 0; i < CORPUS; i++) {
+    volatile double a = pick(), b = pick(), c = pick(), d = pick();
+    double _Complex p = __builtin_complex((double)a, (double)b), q = __builtin_complex((double)c, (double)d);
+    double _Complex w = p * q, z = p / q;
+    uint64_t e64[8] = {u64(a), u64(b), u64(c), u64(d), u64(__real__ w), u64(__imag__ w), u64(__real__ z), u64(__imag__ z)};
+    memcpy(q64[i], e64, sizeof e64);
+    float s0 = (float)ldexp(a, -(int)(rnd() % 900)), s1 = (float)b, s2 = (float)c, s3 = (float)ldexp(d, -(int)(rnd() % 900));
+    volatile float fa = pick32(s0), fb = pick32(s1), fc = pick32(s2), fd = pick32(s3);
+    float _Complex fp = __builtin_complex((float)fa, (float)fb), fq = __builtin_complex((float)fc, (float)fd);
+    float _Complex fw = fp * fq, fz = fp / fq;
+    uint32_t e32[8] = {u32(fa), u32(fb), u32(fc), u32(fd), u32(__real__ fw), u32(__imag__ fw), u32(__real__ fz), u32(__imag__ fz)};
+    memcpy(q32[i], e32, sizeof e32);
+  }
+  printf("def gccCorpus64 : List (UInt64 × UInt64 × UInt64 × UInt64 × UInt64 × UInt64 × UInt64 × UInt64) := [\n");
+  for (int i = 0; i < CORPUS; i++) {
+    printf("  (");
+    for (int j = 0; j < 8; j++) printf("0x%016llX%s", (unsigned long long)q64[i][j], j < 7 ? ", " : "");
+    printf(")%s\n", i < CORPUS - 1 ? "," : "]");
+  }
+  printf("def gccCorpus32 : List (UInt32 × UInt32 × UInt32 × UInt32 × UInt32 × UInt32 × UInt32 × UInt32) := [\n");
+  for (int i = 0; i < CORPUS; i++) {
+    printf("  (");
+    for (int j = 0; j < 8; j++) printf("0x%08X%s", (unsigned)q32[i][j], j < 7 ? ", " : "");
+    printf(")%s\n", i < CORPUS - 1 ? "," : "]");
+  }
+}
+
 int main(int argc, char **argv) {
   long n = 20000000;
+  if (argc > 1 && strcmp(argv[1], "--corpus") == 0) {
+    print_corpus();
+    return 0;
+  }
   if (argc > 1) {
     char *end;
     errno = 0;
