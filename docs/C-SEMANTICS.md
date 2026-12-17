@@ -4030,10 +4030,13 @@ activation has none.
     `va_arg_vla_reg_mismatch_no_step`). The call records a variable
     length of the argument's type evaluated in the caller (`snapLens`,
     `CallStep.internalVa`; `vla_snap_lens`), so `&a` for `int a[m]` with
-    `m == 3` read as `int (*)[n]` with `n == 2` is undefined too. A
-    length whose bound neither side knows (`[*]`, or one in a function
-    parameter type, which neither `snapLens` nor `VaShape` enters)
-    agrees with any.;
+    `m == 3` read as `int (*)[n]` with `n == 2` is undefined too. The
+    lengths are compared only where both are known: a length unknown on
+    either side (`[*]`, a bound the caller or the callee does not have,
+    or one in a function parameter type, which neither `snapLens` nor
+    `VaShape` enters) agrees with any length on the other, known or
+    not, so a recorded `int (*)[3]` read as `int (*)[*]`, or a recorded
+    unknown length read as `int (*)[2]`, is defined;
   * `ap` holds no `va_list`: never set by `va_start` or `va_copy`
     (indeterminate, `va_arg_without_start_no_step`; or, as a `static
     va_list` is, zero, both pointers null: `Red.vaArgReg` adds to
@@ -8799,7 +8802,9 @@ checked for compatibility (*Type compatibility*).
   { long tag; char flag; int data[][3]; }`. The decay knows it from the
   operand, a member of incomplete array type, which only a flexible
   array member can be (6.7.2.1p3), also through `*&` (`*(&s.data)`,
-  6.5.3.2p3; `derefAddr`, `flex_member_decay_deref_addr`).
+  6.5.3.2p3; `derefAddr`, `flex_member_decay_deref_addr`), and through
+  an address that is a comma expression's value (`*((void)0, &s.data)`,
+  6.5.17p2; `flex_member_decay_comma_addr`).
 * **Stricter than GCC: qualification-only pointer conversions.**
   `Conv.ptrToPtr` checks the referenced type's alignment (`ptrAlign`)
   for every pointer-to-pointer conversion not from `void *`, including

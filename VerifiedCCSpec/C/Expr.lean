@@ -689,10 +689,12 @@ def vlaExact (T : Target) (P : Program) (a : Act) (m : Mem) : CType → Option N
   termination_by structural t => t
 
 /-- The designator `*&e` is `e` (C17 6.5.3.2p3: `&` and `*` cancel), at
-any depth: `*(&s.data)` designates the member `s.data`. A conversion
-between them (`*(int (*)[])&s.data`) is kept. -/
+any depth: `*(&s.data)` designates the member `s.data`, and so does
+`*((void)0, &s.data)`, the address as a comma expression's value
+(6.5.17p2). A conversion between them (`*(int (*)[])&s.data`) is kept. -/
 def derefAddr : Expr → Expr
   | .mk (.deref (.mk (.addrOf x) ..) _) .. => derefAddr x
+  | .mk (.deref (.mk (.comma _ (.mk (.addrOf x) ..)) ..) _) .. => derefAddr x
   | e => e
 
 mutual

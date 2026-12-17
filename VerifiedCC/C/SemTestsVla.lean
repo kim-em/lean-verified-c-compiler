@@ -1416,6 +1416,17 @@ theorem flex_member_decay_deref_addr :
       decayExtent LV actA mAp (.mk (.deref (dz flexPtrTy) false) flexTy .lvalue default) = (12, 4) :=
   ⟨rfl, rfl, rfl⟩
 
+/-- `*((void)0, &s.data)` designates the flexible member too (the address
+as a comma expression's value): its decay asks no size, while `*((void)0,
+q)` for a pointer `q` of that type asks an element. -/
+def commaFlex (p : Ast.Expr) : Ast.Expr :=
+  .mk (.deref (.mk (.comma (.mk (.intConst 0) (.mk .void {} none) .rvalue default) p) flexPtrTy .rvalue default)
+    false) flexTy .lvalue default
+
+theorem flex_member_decay_comma_addr :
+    decayExtent LV actA mAp (commaFlex (.mk (.addrOf flexM) flexPtrTy .rvalue default)) = (0, 4) ∧
+      decayExtent LV actA mAp (commaFlex (dz flexPtrTy)) = (12, 4) := ⟨rfl, rfl⟩
+
 /-- A pointer to a VLA type, or to an array with VLA rows, asks the
 alignment of the innermost element at a conversion (6.3.2.3p7), which
 needs no run-time length (`innerAlign`), in the frontend's layout for
