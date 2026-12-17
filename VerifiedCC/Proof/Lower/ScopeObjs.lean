@@ -264,11 +264,11 @@ theorem funBack_red {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') 
   | ptrIncDec _ _ hl _ hs _ => exact (funBack_load hl).trans ((funBack_commitAdd _ _ _).trans (funBack_store hs))
   | litStartAgg _ _ _ _ _ _ hb => exact funBack_update_of hb (by rfl)
   | litZero _ _ _ _ _ _ hb => exact funBack_update_of hb (by rfl)
-  | litZeroSplit _ _ _ _ _ _ hb => exact funBack_update_of hb (by rfl)
+  | litZeroAgg _ _ _ _ _ _ hb => exact funBack_update_of hb (by rfl)
   | litString _ _ _ _ _ _ _ _ _ hb => exact funBack_update_of hb (by rfl)
-  | litStore _ _ _ _ _ hi => exact funBack_initialise hi
-  | litStoreBF _ _ _ _ _ hw => exact funBack_bfWrite hw
-  | litBFIndet _ _ _ _ _ _ hw => exact funBack_bfWrite hw
+  | litStore _ _ _ _ _ _ hi => exact funBack_initialise hi
+  | litStoreBF _ _ _ _ _ _ hw => exact funBack_bfWrite hw
+  | litBFIndet _ _ _ _ _ _ _ hw => exact funBack_bfWrite hw
   | litZeroBF _ _ _ _ _ hw => exact funBack_bfWrite hw
   | vaStart => exact ((funBack_commit _ _ _).trans (funBack_setAt _ _ _ _)).trans (.of_blocks rfl)
   | vaEnd => exact ((funBack_commit _ _ _).trans (funBack_setAt _ _ _ _)).trans (.of_blocks rfl)
@@ -349,6 +349,43 @@ theorem funBack_volRMW {T : Target} {r r' : RExpr} {m m' : Mem} {evs : List Even
 theorem recordEvs_scopes : ∀ (evs : List Event) (stk : List Frame), stkScopes (evs.foldl recordEv stk) = stkScopes stk
   | [], _ => rfl
   | ev :: evs, stk => by simp only [List.foldl_cons, recordEvs_scopes evs, recordEv_scopes]
+/-- Atomics: an atomic read-modify-write's new value makes no new non-object block. -/
+theorem funBack_atomicRMWNew {T : Target} {A : CType} {op} {m m' : Mem} {x y z}
+    (h : AtomicRMWNew T A op m x y m' z) : FunBack m m' := by
+  cases h with
+  | arith h₁ _ _ h₂ => exact (funBack_conv h₁).trans (funBack_conv h₂)
+  | nand h₁ _ _ _ h₂ => exact (funBack_conv h₁).trans (funBack_conv h₂)
+  | farith _ h₁ _ h₂ => exact (funBack_conv h₁).trans (funBack_conv h₂)
+  | ptrAdd => exact funBack_commitAdd _ _ _
+  | ptrAddr h₁ h₂ => exact (funBack_conv h₁).trans (funBack_conv h₂)
+
+/-- Atomics: a compare-exchange's comparison makes no new block. -/
+theorem funBack_atomicSame {m m' : Mem} {v e r} (h : AtomicSame m v e m' r) : FunBack m m' := by
+  cases h <;> first | exact .refl _ | exact .of_blocks rfl
+
+/-- Atomics: **an atomic operation** makes no new non-object block. -/
+theorem funBack_atomicStep {X : Ctx} {r r' : RExpr} {m m' : Mem} {acc} (h : AtomicStep X r m acc r' m') :
+    FunBack m m' := by
+  cases h with
+  | load _ _ hl => exact funBack_load hl
+  | store _ _ _ hs => exact funBack_store hs
+  | exchange _ _ h => exact (funBack_load h.1).trans (funBack_store h.2)
+  | rmw _ _ hn h => exact (funBack_load h.1).trans ((funBack_atomicRMWNew hn).trans (funBack_store h.2))
+  | casOk _ _ _ _ _ hl' he h =>
+    exact (funBack_load h.1).trans ((funBack_load hl').trans ((funBack_atomicSame he).trans (funBack_store h.2)))
+  | casFail _ _ _ _ _ hl _ hl' he _ _ hs =>
+    obtain ⟨_, _, _, hb, _, rfl⟩ := hs
+    exact (funBack_load hl).trans ((funBack_load hl').trans ((funBack_atomicSame he).trans
+      (funBack_update_of hb (by rfl))))
+  | fence => exact .refl _
+  | signalFence => exact .refl _
+
+/-- Atomics: a volatile atomic load or store makes no new non-object block. -/
+theorem funBack_atomicVolStep {L : Linked} {a : Act} {r r' : RExpr} {m m' : Mem} {ev : Event}
+    (h : AtomicVolStep L a r m ev r' m') : FunBack m m' := by
+  cases h with
+  | load _ ha hr ht => exact (funBack_atomicStep ha).trans ((funBack_reveal hr).trans (funBack_volAbi ht))
+  | store _ ha hr ht => exact (funBack_atomicStep ha).trans ((funBack_reveal hr).trans (funBack_volAbi ht))
 
 theorem funBack_ofAbiList {T : Target} {cs} {m m' : Mem} {ts as vs} (h : OfAbiList T cs m ts as m' vs) : FunBack m m' := by
   induction h with
@@ -568,14 +605,14 @@ theorem stateObjs_step {s s' : State} {l : Option Event} (h : Step L E log s l s
   | block hal =>
     obtain ⟨hk, hn⟩ := allocLocals_objs hal
     simpa [StateObjs, Cont.scopes, List.append_assoc] using hn.append (ScopeObjs.back hs hk)
-  | initZero _ _ _ _ hb => exact ScopeObjs.back hs (funBack_update_of hb (by rfl))
-  | initString _ _ _ _ _ _ _ _ hb => exact ScopeObjs.back hs (funBack_update_of hb (by rfl))
-  | initZeroVol _ _ _ _ _ hb _ _ _ hr =>
+  | initZero _ _ _ hb => exact ScopeObjs.back hs (funBack_update_of hb (by rfl))
+  | initString _ _ _ _ _ _ _ hb => exact ScopeObjs.back hs (funBack_update_of hb (by rfl))
+  | initZeroVol _ _ _ hb _ _ _ hr =>
     simp only [StateObjs, recordEv_scopes] at hs ⊢
     exact ScopeObjs.back hs ((funBack_update_of hb (by rfl)).trans (funBack_reveal hr))
   | initAgg _ _ _ _ _ hb => exact ScopeObjs.back hs (funBack_update_of hb (by rfl))
   | initZeroSplit => exact hs
-  | initZeroBF _ _ _ hw => exact ScopeObjs.back hs (funBack_bfWrite hw)
+  | initZeroBF _ _ hw => exact ScopeObjs.back hs (funBack_bfWrite hw)
   | initBFV _ _ hw => exact ScopeObjs.back hs (funBack_bfWrite hw)
   | initBFIndet _ _ _ hw => exact ScopeObjs.back hs (funBack_bfWrite hw)
   | breakS hb =>
@@ -593,6 +630,10 @@ theorem stateObjs_step {s s' : State} {l : Option Event} (h : Step L E log s l s
   | volRMW _ _ hv =>
     simp only [StateObjs, recordEvs_scopes] at hs ⊢
     exact ScopeObjs.back hs (funBack_volRMW hv)
+  | atomic _ _ _ ha => exact ScopeObjs.back hs (funBack_atomicStep ha)
+  | atomicVol _ _ hv =>
+    simp only [StateObjs, recordEv_scopes] at hs ⊢
+    exact ScopeObjs.back hs (funBack_atomicVolStep hv)
   | call _ hc =>
     cases hc with
     | internal _ _ _ _ _ _ _ _ _ _ _ _ _ hb | internalVol _ _ _ _ _ _ _ _ _ _ _ _ _ hb =>

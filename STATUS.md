@@ -79,7 +79,7 @@ waiting for the language slices.
   calls, `.rodata`) are still refused, until the start memory places
   literal objects (ledger decision 49). Tests:
   `tests/intake/accept/string-init.c`, `tests/intake/accept-env/string-init.c`,
-  `tests/intake/reject/string-init-volatile.c`, intake tests in
+  `tests/intake/reject/string-init-volatile.c`, `string-init-order.c`, intake tests in
   `tests/lean/IntakeTests.lean` with their mutations, difftest feature
   `+strinit`.
 - *(milestone 4, integer types)* The intake (`Slice`, `Typed`) accepts

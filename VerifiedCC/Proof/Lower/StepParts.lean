@@ -91,9 +91,9 @@ section
 variable (X : ECtx) (G : Cfg.Ctx) (ρ : Cfg.Temps) (m : C.Mem)
 
 /-- **`&&`, `||`, `?:` at their own code**: the first operand's code has
-run (in `MR.logAnd`, `MR.logOr`, `MR.condVoid`, `MR.condVal`: the
+run (in `MRAt.logAnd`, `MRAt.logOr`, `MRAt.condVoid`, `MRAt.condVal`: the
 truth value's `CondR` code, then the `ite`), or the node is ready for
-its `ite` (`MR.logAndReady`, …). -/
+its `ite` (`MRAt.logAndReady`, …). -/
 inductive CondHead : C.RExpr → Nat → List St → Option AExpr → Nat → Prop
   | logAnd {a b ty ka n va n₁ cc cv n₂ cb vb n₃ sb} : MR X G ρ m ka n [] (some va) n₁ → CondR va n₁ cc cv n₂ →
       LowR X b (n₂ + 1) cb (some vb) n₃ → TruthR ⟨n₂⟩ vb sb →
@@ -154,15 +154,15 @@ theorem ptrAdd_sz {Y : Typed.Ctx} {p i : Ast.Expr} {sz sub ty c l}
   · simp [Typed.callee] at h
 
 /-- The lowered index of typed pointer arithmetic has the lowered type of
-its slice type (`lowR_valOk`), for `MR.ptrAdd`. -/
+its slice type (`lowR_valOk`), for `MRAt.ptrAdd`. -/
 theorem ptrAdd_idx_valOk {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx} {p i : Ast.Expr}
     {sz sub ty c l n code vi n'} (hb : LowR X i n code (some vi) n')
     (h : SrcT Y (.mk (.ptrAdd p i sz sub) ty c l)) : ValOk i.ty (some vi) :=
   lowR_valOk hT i hb (ptrAdd_idx h).1
 
 /-- **Pointer arithmetic at the conversion of its offset** (both
-operands' code has run, `MR.ptrAdd`; the conversion of the integer
-operand to `ptrdiff_t` is next) **or at its negation** (`MR.ptrAddTail`
+operands' code has run, `MRAt.ptrAdd`; the conversion of the integer
+operand to `ptrdiff_t` is next) **or at its negation** (`MRAt.ptrAddTail`
 with `PtrTail.neg`). -/
 inductive PtrConvHead : C.RExpr → Nat → List St → Option AExpr → Nat → Prop
   | conv {p i sz sub ty kp ki n vp n₁ vi n₂ cx x n₃} : MR X G ρ m kp n [] (some ⟨.ptr, vp⟩) n₁ →
@@ -178,7 +178,7 @@ inductive PtrConvHead : C.RExpr → Nat → List St → Option AExpr → Nat →
         (some ⟨.ptr, .temp ⟨x⟩⟩) n₃
 
 /-- **An overflow-checking builtin at its own code**: its operands' code
-has run (`MR.overflow`), or some of its `set`s have (`MR.ovfTail`). -/
+has run (`MRAt.overflow`), or some of its `set`s have (`MRAt.ovfTail`). -/
 inductive OvfHead : C.RExpr → Nat → List St → Option AExpr → Nat → Prop
   | start {o a b p ty ks n wa sa ea wb sb eb ep n₁ k pq wk sk al es} :
       C.ovfTarget [a, b, p] = some (k, pq) →
@@ -197,7 +197,7 @@ inductive OvfHead : C.RExpr → Nat → List St → Option AExpr → Nat → Pro
         (some ⟨.int .b8 false, .temp ⟨n₀ + es.length - 1⟩⟩) (n₀ + es.length)
 
 /-- **`__builtin_memcpy` at its own code**: its operands' code has run
-(`MR.memcpy`), and the `copy` is next. -/
+(`MRAt.memcpy`), and the `copy` is next. -/
 inductive CopyHead : C.RExpr → Nat → List St → Option AExpr → Nat → Prop
   | start {d s k ty ks n pd ps v n₁ nm fe} : Frontend.Slice.memcpyLen? k = some v →
       MArgs X G ρ m ks n [] [⟨.ptr, pd⟩, ⟨.ptr, ps⟩, ⟨.int .b64 false, constOf .b64 false v⟩] n₁ →

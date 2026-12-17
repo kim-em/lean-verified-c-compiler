@@ -252,7 +252,7 @@ theorem strH (hS : Setting ps us) : StrH ps us E := by
   have hle' : off + N * C.unitSize (srcL ps).target kk ≤ blk.size := by
     rw [← hnn] at hle; simpa [C.unitSize] using hle
   have hcN : count ≤ N := by omega
-  refine ⟨_, .initString (i := 0) (q := .mk (.int kk) qs al) rfl hsub' hsty rfl hnv hva hc hn hblk hal hle',
+  refine ⟨_, .initString (q := .mk (.int kk) qs al) hsub' hsty rfl hnv hva hc hn hblk hal hle',
     fun code B S K hcf => ?_⟩
   rw [strInitBytes_split _ _ hcN]
   rw [hw] at hst hf
