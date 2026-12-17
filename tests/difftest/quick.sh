@@ -122,6 +122,16 @@ if grep -q 'char s[0-9]*\[[0-9]*\] = "' "$out/strinit.c" && grep -q 'sizeof "' "
    && ! py "$here/check_slice.py" "$out/strinit.c" >/dev/null \
    && py "$here/check_slice.py" --allow strinit "$out/strinit.c" >/dev/null
 then pass "feature strinit: char arrays initialised from string literals, admitted lexically only with --allow strinit"; else fail "feature strinit: generator or lexical check"; fi
+# The lexical check on the programs the real slice check sees below
+# (seeds 0-119, large, +strinit,+loops,+switch): the fallback must take
+# every generated strinit form (the coordinator's ruling on #226).
+mkdir -p "$out/strinit-lex"
+for s in $(seq 0 119); do
+  py "$here/gen_slice.py" --seed "$s" --size large --features +strinit,+loops,+switch > "$out/strinit-lex/$s.c"
+done
+if py "$here/check_slice.py" --allow strinit "$out"/strinit-lex/*.c > "$out/strinit-lex.log"
+then pass "120 large +strinit,+loops,+switch programs pass the lexical check, the seeds the real slice check takes below"
+else fail "the lexical check refuses generated strinit programs: $(head -3 "$out/strinit-lex.log")"; fi
 # The integer types (feature ints): the rest of the program is unchanged
 # by the feature, the lexical check admits it only with --allow ints, and
 # the generator's model re-evaluates every expression it emits.

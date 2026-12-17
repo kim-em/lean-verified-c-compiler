@@ -593,8 +593,9 @@ class Gen:
             opts += ["cint", "cptr", "ptrc"]
         k = r.choice(opts)
         if k == "str":
-            # Observed at once, the copied units, the null and the zero
-            # fill, so that wrong initialiser bytes always show.
+            # Observed at once: the copied units, the null and the zero
+            # fill are passed to `dt_out` (printed among its first 4,000
+            # values, else folded into the checksum; docs/TESTING.md).
             d = self.str_decl(depth)
             v = self.scopes[-1][-1]
             return [ind + d] + [f"{ind}dt_out({v.name}[{j}]);" for j in self.observed(v)]

@@ -346,12 +346,14 @@ def str_context_ok(toks, i, starts=None, block=None):
         if q < len(toks) and toks[q][2] in ("++", "--", "("):
             return False
         if q < len(toks) and toks[q][2] == "[":
-            # One subscript gives a `char`: nothing but `++` or `--` may
-            # follow (`sizeof "x"[0][0]`, `sizeof "x"[0]()` are refused).
+            # One subscript gives a `char`: at most one `++` or `--` may
+            # follow (`sizeof "x"[0][0]`, `sizeof "x"[0]()` and `sizeof
+            # "x"[0]++++` are refused).
             q = skip_group(toks, q)
-            while q < len(toks) and toks[q][2] in ("++", "--"):
+            if q < len(toks) and toks[q][2] in ("++", "--"):
+                # One: its result is a value, not an lvalue (6.5.2.4p1).
                 q += 1
-            if q < len(toks) and toks[q][2] in ("[", "("):
+            if q < len(toks) and toks[q][2] in ("[", "(", "++", "--"):
                 return False
         return all(str_units(t[2]) is not None for t in toks[j:e + 1])
     # The run of literals is the whole initialiser: `] = "..." ;` (or `,`),
@@ -511,6 +513,39 @@ def decl_specs(toks, d, starts, block):
     return [t[2] for t in toks[k + 1:d + 1]]
 
 
+def list_elements(toks, brace):
+    """The number of top-level elements of the brace list at `brace`, or
+    None when it has a designator (which may change the count)."""
+    # Count the list's elements at its top level.
+    # A comma in a conditional's middle operand (`{0 ? 3, 4 : 5}`)
+    # separates no elements: `pend` counts the `?`s awaiting their `:`.
+    k, depth, count, last, pend = brace, 0, 0, None, 0
+    while k < len(toks):
+        v = toks[k][2]
+        if depth == 1 and v == "?":
+            pend += 1
+        elif depth == 1 and v == ":" and pend:
+            pend -= 1
+        if v in ("{", "(", "["):
+            if v == "[" and depth == 1 and last in ("{", ","):
+                return None
+            depth += 1
+        elif v in ("}", ")", "]"):
+            depth -= 1
+            if depth == 0:
+                break
+        elif depth == 1 and v == "," and not pend:
+            count += 1
+        elif depth == 1 and v == "." and last in ("{", ","):
+            return None
+        if depth == 1 and v not in ("{", ","):
+            last = "x"
+        elif depth == 1:
+            last = v
+        k += 1
+    return count + (last not in ("{", ","))
+
+
 def same_bound(toks, lb, rb, suffix, brace):
     """Whether the compound literal's array suffix (`suffix`, its braces
     at `brace`) gives the type of the declarator's bound `toks[lb:rb + 1]`:
@@ -531,34 +566,9 @@ def same_bound(toks, lb, rb, suffix, brace):
     dec = int_value(toks[lb + 1][2])
     if lit is not None and lit != dec:
         return False
-    # Count the list's elements at its top level.
-    # A comma in a conditional's middle operand (`{0 ? 3, 4 : 5}`)
-    # separates no elements: `pend` counts the `?`s awaiting their `:`.
-    k, depth, count, last, pend = brace, 0, 0, None, 0
-    while k < len(toks):
-        v = toks[k][2]
-        if depth == 1 and v == "?":
-            pend += 1
-        elif depth == 1 and v == ":" and pend:
-            pend -= 1
-        if v in ("{", "(", "["):
-            if v == "[" and depth == 1 and last in ("{", ","):
-                return False
-            depth += 1
-        elif v in ("}", ")", "]"):
-            depth -= 1
-            if depth == 0:
-                break
-        elif depth == 1 and v == "," and not pend:
-            count += 1
-        elif depth == 1 and v == "." and last in ("{", ","):
-            return False
-        if depth == 1 and v not in ("{", ","):
-            last = "x"
-        elif depth == 1:
-            last = v
-        k += 1
-    elements = count + (last not in ("{", ","))
+    elements = list_elements(toks, brace)
+    if elements is None:
+        return False
     # A list longer than the bound is init.excess; a shorter one with a
     # bound is zero-filled.
     return elements <= dec if lit is not None else elements == dec
@@ -968,12 +978,17 @@ def check(text, allow=()):
                 # (`sizeof(char[])`), both refused.
                 vla = empty = False
                 grouped = False
+                arr_bound = None
                 while any(b in names for b in base) and j < len(toks) and (
                         toks[j][2] in ("*", "(") + quals or toks[j][2] == ")" and depth > 0
                         or toks[j][2] == "["):
                     if toks[j][2] == "(":
                         grouped = True
                     if toks[j][2] == "[":
+                        if not arr and not stars:
+                            # The array's own bound, for a compound literal.
+                            arr_bound = int_value(toks[j + 1][2]) if j + 2 < len(toks) and toks[j + 1][1] == "num" \
+                                and toks[j + 2][2] == "]" else None
                         arr = arr or not stars
                         # A bound naming a variable, or an empty one of the
                         # operand's own array type (`char[]`; not `int
@@ -996,6 +1011,14 @@ def check(text, allow=()):
                 if (vla or empty and not (j + 1 < len(toks) and toks[j + 1][2] == "{")) \
                         and prev and prev[2] == "sizeof" and j < len(toks) and toks[j][2] == ")":
                     errs.append((ln, "variable-length or incomplete array type"))
+                if arr and prev and prev[2] == "sizeof" and j + 1 < len(toks) and toks[j][2] == ")" \
+                        and toks[j + 1][2] == "{":
+                    # An array compound literal under sizeof still meets the
+                    # initialiser constraints (`sizeof (char[2]){1, 2, 3}`,
+                    # init.excess): a list that fits, without designators.
+                    elems = list_elements(toks, j + 1)
+                    if elems is None or arr_bound is not None and elems > arr_bound:
+                        errs.append((ln, "compound literal list beyond its array"))
                 if any(b in names for b in base) and j < len(toks) and toks[j][2] == ")" and not (
                         prev and (prev[1] == "id" and prev[2] not in C_KEYWORDS or prev[2] == ")"
                                   or ((ints or strinit) and prev[2] == "sizeof"))):

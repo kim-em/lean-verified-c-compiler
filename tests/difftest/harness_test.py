@@ -955,6 +955,15 @@ def run(d):
       all(bool(check_slice.check(x, ("strinit",))) for x in (
           "int f(void) { return sizeof \"x\"[0][0]; }\n", "int f(void) { return sizeof \"x\"[0](); }\n"))
       and not check_slice.check("int f(void) { return sizeof \"x\"[0]++ + sizeof (\"ab\")[0]; }\n", ("strinit",)))
+    t("lexical slice check: one postfix operator after a sizeof literal's subscript; array compound literals under sizeof that fit (round 30)",
+      all(bool(check_slice.check(x, a)) for x, a in (
+          ("int f(void) { return sizeof \"x\"[0]++++; }\n", ("strinit",)),
+          ("int f(void) { return sizeof (char[2]){1, 2, 3}; }\n", ("strinit",)),
+          ("int f(void) { return sizeof (int[2]){[1] = 1}; }\n", ("ints",))))
+      and not any(check_slice.check(x, a) for x, a in (
+          ("int f(void) { return sizeof \"x\"[0]++; }\n", ("strinit",)),
+          ("int f(void) { return sizeof (char[2]){1, 2}; }\n", ("strinit",)),
+          ("int f(void) { return sizeof (int[]){1, 2}; }\n", ("ints",)))))
     t("lexical slice check: --allow strinit still refuses character literals",
       bool(check_slice.check("int f(void) { return 'a'; }\n", ("strinit",))))
     t("difftest: +strinit allows string literals in the lexical check",
