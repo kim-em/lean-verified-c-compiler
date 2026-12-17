@@ -678,8 +678,10 @@ apply: a structure with a `const` member is refused, its type at the
 definition (`slice.type`) and each access to the member as well
 (`slice.member`), and
 so is a block-scope `static` array (below). The pinned frontend
-rejects a definition whose bound comes from an earlier declaration,
-`extern char a[8]; char a[] = "ab";` (`decl.conflicting-types`), where
+rejects a definition whose bound comes from an earlier declaration
+with a different fixed bound from the literal's,
+`extern char a[8]; char a[] = "ab";` (`decl.conflicting-types`; with
+`extern char a[3];` the bounds agree and it is accepted), where
 C17 gives `a` the composite type `char[8]` (6.2.7p3), the type at the
 later declaration (6.2.7p4), and zero-fills it. It also
 rejects, as an internal error of its checker, a literal with a byte
@@ -692,8 +694,10 @@ signed destination type's range (a `signed char` array from `"\xff"`,
 an `int` array member from `L"\xffffffff"`, a later designator
 overriding another element). Without such a unit the override is in the slice
 (`{ .a = "ab", .a[2] = 'x' }`, 6.7.9p19; the fixture's `so` and `gso`):
-the frontend's expansion gives scalar stores (automatic) and a typed
-array of scalar initialisers (static), not the string nodes below.
+the frontend's expansion gives element initialisers, scalar ones and
+implicit zeros (6.7.9p21; automatic: stores and `InitStep.zero`;
+static: a typed array of scalar and `StaticInit.zero` entries), not the
+string nodes below.
 
 Its semantics is `Step.initString` (automatic
 storage) and the startup memory's flattened bytes (static storage), in
@@ -809,7 +813,7 @@ Missing: string literals as expressions (decay to a pointer, arguments,
 wait on decision 49; automatic initialisation of the rows of an array of
 arrays from literals (`rowsOnPath`, also through a member: `struct S {
 char a[2][4]; } x = {{"ab", "cd"}};` in a function; the definition of a static
-such object is accepted, its bytes flattened like any static
+such object at file scope is accepted, its bytes flattened like any static
 initialiser, though indexing its rows is outside the slice, and a
 standalone array of arrays is refused as a type outside the slice); a
 block-scope `static` array (refused as every block-scope static is,

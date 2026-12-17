@@ -481,9 +481,9 @@ exists (`C.subobject`) within the object (`fits`), and a store stores a
 value of its type; a zero initialisation zeroes a subobject with no
 volatile part (`C.hasVolatile`: zeroing one is a volatile write,
 `C.Step.initZeroVol`), whatever its type otherwise (the object's type is
-checked elsewhere, `Slice.checkObjTy`); a string step initialises an
-array that `Slice.strArrOk` admits (the slice's static premises of
-`C.Step.initString`; its premises on the memory are the semantics'). -/
+checked elsewhere, `Slice.checkObjTy`); a string step's array is
+`fits` and admitted by `Slice.strArrOk` (see there; for the semantic
+rule see `C.Step.initString`). -/
 def initStep (X : Ctx) (ty : QualType) : InitStep → (floats : Bool := false) → Bool
   | .store path e, false => match C.subobject X.T X.P.composites ty path.toList with
     | some (off, sty) => (QualType.slice? sty).isSome && expr X e && tyOf e == QualType.slice? sty &&

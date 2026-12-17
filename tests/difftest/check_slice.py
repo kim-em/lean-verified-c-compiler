@@ -238,23 +238,31 @@ def match_open(toks, k):
     return -1
 
 
-DECL_KEYWORDS = {"int", "char", "void", "unsigned", "signed", "short", "long", "_Bool", "float",
-                 "double", "struct", "union", "enum", "const", "volatile", "restrict", "register",
-                 "static", "extern", "auto", "typedef", "inline", "_Atomic", "_Alignas", "_Thread_local"}
+# The specifiers a nested definition's declarator may follow or its
+# old-style parameter declarations start with (`nested_def` only; the base
+# check's `DECL_KEYWORDS` is unchanged).
+NESTED_SPECIFIERS = {"int", "char", "void", "unsigned", "signed", "short", "long", "_Bool", "float",
+                     "double", "struct", "union", "enum", "const", "volatile", "restrict", "register",
+                     "static", "extern", "auto", "typedef", "inline", "_Atomic", "_Alignas",
+                     "_Thread_local", "_Noreturn", "__attribute__"}
 
 
 def nested_def(toks, depth):
-    """Whether a function body may hold a nested definition (GNU C): a
-    `)` inside braces whose `(` follows a name or a `)` (a declarator, not
-    a cast or a control statement's condition), followed by `{` or by a
-    declaration (an old-style parameter list, `h(x) int x; {`)."""
+    """Whether a function body may hold a nested definition (GNU C),
+    conservatively: a `)` inside braces that may end a declarator, its
+    `(` after a name, a `)` or a specifier (not a cast, a call's operand
+    position or a control statement's condition), followed by what may
+    continue a declarator or start a body or an old-style parameter
+    declaration: `{`, `[`, a specifier or a name. This covers
+    `int h(void) {`, `int (h(void)) {`, `int (*h(void))[2] {` and the
+    old-style `int h(x) int x; {`."""
     for k, t in enumerate(toks):
         if t[2] != ")" or not depth[k] or k + 1 >= len(toks):
             continue
         nx = toks[k + 1]
-        if nx[2] == "{" or nx[2] in DECL_KEYWORDS or is_name(nx):
+        if nx[2] in ("{", "[") or nx[2] in NESTED_SPECIFIERS or is_name(nx):
             o = match_open(toks, k)
-            if o >= 1 and (is_name(toks[o - 1]) or toks[o - 1][2] == ")"):
+            if o >= 1 and (is_name(toks[o - 1]) or toks[o - 1][2] == ")" or toks[o - 1][2] in NESTED_SPECIFIERS):
                 return True
     return False
 

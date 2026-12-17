@@ -8093,9 +8093,9 @@ startup memory holds them like any other static initialiser.
   (tests/intake/reject/string-init-volatile-designator.c).
 * An array of an enumerated type initialised from a wide literal (C17
   6.7.9p15 allows one whose element type is compatible with `char32_t`,
-  say, and the frontend gives its `InitStep.string`) has no rule:
-  `Step.initString` asks for an integer element type, and an object of
-  enumerated type has no access anywhere in the semantics (`chunkOf`);
+  say) is outside the semantics: for an automatic one (an
+  `InitStep.string`) see `C.Step.initString`; for a static one (a
+  `StaticInit.string`) see `C.Linked.WF.defTypes` and `C.objSize`;
   enumerated types are not types of the slice. *Less defined than C17
   (6.7.9p15, 6.7.2.2p4): kept out by* `slice.type` (the array of
   enumerations, at file scope or automatic) and, for an automatic one,
@@ -8124,7 +8124,7 @@ startup memory holds them like any other static initialiser.
   `Program.strings` entries that survive `prune`. The automatic
   initialisation of the rows of an array of arrays from literals stays
   refused (`Slice.rowsOnPath`, also through a structure member); the definition
-  of a static structure with such a member is accepted, each row a typed
+  of a file-scope static structure with such a member is accepted, each row a typed
   `StaticInit.string` and its startup bytes the enclosing initialiser's
   flattened `GlobalInit.flat` (`C.initBytes`), though indexing the rows is outside
   the slice. The check is
@@ -10171,7 +10171,7 @@ that direction are under *Restrictions of the supported domain* and
 | [Variable length arrays and `alloca`](#intake-refusals-for-vlas) | 6.2.4p7, 6.3.2.3p6, 6.5.2.4p2, 6.5.6p9, 6.5.16.2p3, 6.7.2.1p18 | `slice.vla` (tests/lean/IntakeTests.lean `vla_nodes_rejected`), and the dedicated refusals of *Intake refusals for VLAs*, each with its test and mutant, that stay when it is lifted |
 | Known imprecisions (TODO) | 6.7.9p19 | `slice.init-order` (tests/intake/reject/init-order.c, init-order-struct.c) |
 | [String literals, *Refusals*](#string-literals-stringslean-redstringlit-stepinitstring) | 6.7.9p14, p15, 6.5.2.3p3 | automatic initialisation only: `slice.init` (`Slice.strArrOk`, `C.volAbove`; tests/intake/reject/string-init-volatile.c, the wide `volatile unsigned short s[3] = u"ab"` and the volatile structure member in tests/lean/IntakeTests.lean) and `slice.type`, a designated initialiser of a volatile-qualified object, or of an array of volatile elements, `slice.volatile-designator` first (tests/intake/reject/string-init-volatile-designator.c). A static volatile array takes no string step (its bytes are startup data); it is kept out by `slice.type`, an intake restriction, not this gap |
-| [String literals, *Refusals*](#string-literals-stringslean-redstringlit-stepinitstring) | 6.7.9p15, 6.7.2.2p4 | static: `slice.type`; automatic: `slice.type` and `slice.init` (tests/lean/IntakeTests.lean, `enum E a[] = U"ab"`) |
+| [String literals, *Refusals*](#string-literals-stringslean-redstringlit-stepinitstring) | 6.7.9p15, 6.7.2.2p4 | static (outside the semantics, see `C.Linked.WF.defTypes`): `slice.type`; automatic (see `C.Step.initString`): `slice.type` and `slice.init` (tests/lean/IntakeTests.lean, `enum E a[] = U"ab"`) |
 | Known imprecisions (TODO) | 6.7.9p19 | `slice.expr`, which refuses compound literals (tests/intake/reject/complit-bitfield.c) |
 | [Bytes and the uninitialised-read rule](#c17-127) | N1256 6.7.8p10, 6.2.6.1p3 (C99 units only) | blocking: the widening milestone, which defines these uses in C99 units or excludes them from the domain of the internal bridge, the widened statements and the external C99 bridge (docs/design/CHOICE-ORACLE.md, section 9); a deliberate C99-only departure, which the pre-PR-3 indeterminate-read fix keeps |
 

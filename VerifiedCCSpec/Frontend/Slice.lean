@@ -1506,11 +1506,9 @@ bytes (PR 10, second review): its scalar expressions are checked like an
 automatic initialiser's (`checkExpr`), so a conversion or form outside the
 slice is rejected even when its value flattens to allowed bytes (`int *p =
 (int *)1;` is an eight-byte integer). An array initialised from a string
-literal (`StaticInit.string`) is accepted here, its bytes flattened (the
-object's type and its flattened data are checked separately,
-`checkObjTy`: a `volatile unsigned short a[3] = u"ab"` gets `slice.type`); a
-literal used as a pointer value (`char *p = "hi";`, a `scalar` of the
-literal's address) is outside it (`slice.string`, `slice.expr`);
+literal (`StaticInit.string`) is accepted here (for the object and its
+flattened data see `checkGlobal`); for a literal used as a pointer
+value (`char *p = "hi";`) see `checkExpr` and `checkAt`;
 structures and unions are checked member by member (their layout is the
 frontend's, in the flattened bytes). -/
 def checkStaticInit (loc : SrcPos) : StaticInit → (floats : Bool := false) → Result
@@ -2032,13 +2030,13 @@ def rowsOnPath (cs : Array Composite) : QualType → List SubobjectStep → Bool
 
 /-- The array `sty` at `path` in an object of type `ty`, initialised
 from the code units `units` of a string literal, `count` of them copied
-(the frontend's `InitStep.string`), meets the static premises of
-`C.Step.initString` checked here (the subobject's fit is `initFits`,
-and the live block and the write are the run's): an array of a known
+(the frontend's `InitStep.string`), is admitted by the slice (for the
+rule's own premises see `C.Step.initString`; the subobject's fit is
+`initFits`): an array of a known
 number `n` of elements of an
-integer type of the slice (`intKindOk`), with no volatile part and not
-inside a volatile object (`C.volAbove`), and `count` and `units` as the
-rule asks: `count = min n units.size`, and at most one unit, the last,
+integer type of the slice (`intKindOk`, a restriction of the slice, not
+of the rule), with no volatile part and not
+inside a volatile object (`C.volAbove`), and `count` and `units` with: `count = min n units.size`, and at most one unit, the last,
 not copied (`units.size ≤ n + 1`). Nothing here, nor in `StringStepOK`,
 checks that the last unit is a null: the default elaboration keeps the
 literal's terminating null last (C17 6.4.5p6), the frontend's permissive
@@ -2362,7 +2360,8 @@ def checkAt (floats : Bool) (p : Program) : Array Rejection :=
   -- also removes those the frontend recorded unreferenced, of a folded
   -- `sizeof` or of brace elision). A literal
   -- as an expression is refused where it is too (`slice.expr`). An array
-  -- initialised from one retains no literal object: automatic, it is a
+  -- initialised from one references no literal object (`prune` removes
+  -- any entry left unreferenced): automatic, it is a
   -- string step (`InitStep.string`); static, a `StaticInit.string` with
   -- flattened startup bytes; with a later designator overriding an
   -- element (`{ .a = "ab", .a[2] = 'x' }`), scalar initialisers.

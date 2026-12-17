@@ -447,13 +447,10 @@ units; the startup bytes are `GlobalInit.flat`). Such
 an initialiser carries the code units and references no literal object;
 an unreferenced `Program.strings` entry the elaboration may still record
 (brace elision into a nested member) is removed by `prune`, so the unit
-passes. An automatic array's `InitStep.string` must meet the slice's
-static premises of `C.Step.initString` (`strArrOk`: `count = min n
-units.size`, at most the last unit not copied, the elements of an
-integer type of the slice, with no volatile part and not inside a
-volatile object). A static array's `StaticInit.string` has no count:
-the frontend's checker compares it with the flattened bytes
-(`InitAgrees`), and the object's type is checked as any other's. -/
+passes. For an automatic array's `InitStep.string` see
+`Slice.compInitStep` and `Slice.strArrOk` (the rule is
+`C.Step.initString`); for a static array's `StaticInit.string` see
+`Slice.checkStaticInit` and `Slice.checkGlobal`. -/
 
 #guard ids? "int f(void) { char b[] = \"ok\"; return b[0]; }" == some []
 #guard ids? "int f(void) { char b[8] = \"hi\"; unsigned char c[3] = \"abc\"; return b[7] + c[2]; }" == some []

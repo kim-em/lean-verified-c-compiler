@@ -322,7 +322,7 @@ stand-in for the real slice check, not its equal.
 The quick mode runs the compiler under test on all seven (`+loops`,
 `+switch,+loops`, `+goto,+switch,+loops`, `+bits,+loops,+switch`,
 `+memcpy,+loops,+switch`, `+const,+loops,+switch` and
-`+strinit,+loops,+switch`). `gen_slice.py --list-features` lists all
+`+strinit,+loops,+switch`). `gen_slice.py --seed 0 --list-features` lists all
 features.
 
 **No undefined behaviour, and a unique observation, by construction.**

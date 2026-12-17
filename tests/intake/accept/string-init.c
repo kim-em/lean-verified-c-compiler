@@ -52,9 +52,10 @@ static struct rows grw = { 9, { "ab", "c" }, -2 };
    (6.7.9p15), each followed by a nonzero member the null would hit. */
 struct wfit { unsigned short u[2]; short k; unsigned int w[1]; int z; };
 static struct wfit gwf = { u"\U0001F600", 5, U"\x10ffff", -9 };
-/* A 32-bit code unit with its top byte set: wchar_t is int, 32 bits and
-   two's complement on the target, so -1 (6.2.6.2p2 allows other
-   representations; GCC takes the escape's value modulo 2^32). */
+/* A 32-bit code unit with its top byte set: the escape's bit pattern
+   0xffffffff, read as the target's wchar_t, a 32-bit two's complement
+   int, is -1 (6.4.4.4p9, 6.4.5p4; 6.2.6.2p2 allows other
+   representations). */
 static int gL[1] = L"\xffffffff";
 union ustr { int n; char s[6]; };
 /* A union's later member, designated (6.7.9p7): its bytes from the
@@ -139,8 +140,9 @@ int main(void) {
   if (mid[0] != 'a' || mid[1] != 0 || mid[2] != 'b' || mid[3] != 0 || mid[5] != 0) return 19;
   struct rec r = { 3, "abc", "xy" };
   if (r.n != 3 || r.name[2] != 'c' || r.name[3] != 0 || r.name[5] != 0 || r.tag[1] != 'y') return 12;
-  /* Re-initialised on every pass: the copy and the zero-fill loop (three
-     elements) rewrite what the previous pass dirtied. */
+  /* Each pass's arrays are new objects (6.2.4p6), checked after their
+     initialisation; the storage is dirtied after the checks, so storage
+     reused by the next pass exposes a missed copy or zero-fill store. */
   int t = 0;
   for (int k = 0; k < 3; k++) {
     char e[6] = "pq";

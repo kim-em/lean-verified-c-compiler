@@ -576,11 +576,11 @@ def nullP (e : Ast.Expr) : Ast.Expr := .mk (.conv .nullToPointer e false false) 
 
 def typed (e : Ast.Expr) : Bool := Frontend.Typed.expr ctxPv e
 
-/-! A string step (the strings slice) is `Typed` when it meets the slice's
-static premises of `C.Step.initString` (`Slice.strArrOk`): `char s[3] = "ok"` and `char s[2] = "ab"`
-(the null dropped) are, a step copying fewer units than fit, dropping
-more than the null, or copying more than the literal or the array has is
-not, nor is one into an array of a volatile type. -/
+/-! String steps (the strings slice) and `Typed.initStep` (see there):
+`char s[3] = "ok"` and `char s[2] = "ab"` (the null dropped) are typed;
+a step copying fewer units than fit, dropping more than the null, or
+copying more than the literal or the array has is not, nor is one into
+an array of a volatile type. -/
 
 def chArr (n : Nat) (q : Ast.Quals := {}) : Ast.QualType := .mk (.array (.mk (.int .char) q none) (.fixed n)) {} none
 
@@ -1713,7 +1713,9 @@ def strSrc : String :=
   "int f(void) { char s[26] = \"abcdefghijklmnopqrstuv\"; char t[2] = \"ab\"; char u[3] = \"x\"; " ++
   "unsigned short w[2] = u\"ab\"; return s[0] + t[0] + u[0] + w[0]; }"
 
-/-- The body of the function named `f` in the lowered source `src`. -/
+/-- The body of the function named `f` in the lowered source `src`
+(`lowerSrc`, the raw lowering of the unpruned AST: a source the driver
+accepts only after `prune`, `return sizeof "abc";` say, gives `none`). -/
 def bodyOf (src : String) (f : String) : Option Lc.Stmt :=
   match lowerSrc src with
   | .ok u => (u.funcs.find? (·.name.name == f)).map (·.body)

@@ -776,9 +776,20 @@ def run(d):
                              "{ return g(sizeof \"ab\", 1); } return h() != 4; }\n", ("ints", "strinit")))
       and bool(check_slice.check("int g(int a, int b) { return a + b; }\nint main(void) { int h(x) int x; "
                                  "{ return g(sizeof \"ab\", x); } return h(1) != 4; }\n", ("strinit",)))
+      and all(bool(check_slice.check("int g(int a, int b) { return a + b; }\nint main(void) { int a[2] = {0, 1}; "
+                                     + x + " return 0; }\n", ("strinit",))) for x in (
+          "int (f(void)) { char s[] = \"x\"; return g(sizeof \"x\", s[0]); }",
+          "int (f(x)) int x; { char s[] = \"x\"; return g(sizeof \"x\", s[0]); }",
+          "int (*f(void))[2] { char s[] = \"x\"; a[0] = g(sizeof \"x\", s[0]); return &a; }",
+          "int (*f(x))[2] int x; { char s[] = \"x\"; a[0] = g(sizeof \"x\", s[0]); return &a; }"))
       and not check_slice.check("int g(int a, int b) { return a + b; }\nint main(void) { int n = 1; "
                                 "if (n) { n = g(sizeof \"ab\", n); } while (n > 9) { n--; } { n++; } "
                                 "return g(n, 0) != 4; }\n", ("strinit",)))
+    # nested_def's specifiers are its own: the base check's cast test
+    # (DECL_KEYWORDS) still refuses a storage class after `int`.
+    t("lexical slice check: the base check still refuses `int extern (f)(void)` as a cast",
+      [m for _, m in check_slice.check("int extern (f)(void); int f(void) { return 0; } "
+                                       "int main(void) { return f(); }\n", ())] == ["cast"])
     # A trigraph (C17 5.2.1.1, replaced under -std=c17 or -trigraphs):
     # `??/` is a backslash, so it splices the comment's line and hides the
     # `}` after it. Any trigraph withholds the allowance.
