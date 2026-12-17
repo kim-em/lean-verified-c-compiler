@@ -690,6 +690,15 @@ ruled by the coordinator (decisions D1 to D5 below). It builds a shared
 library from our units, `-fpic` or `-fPIC` and `-shared`, and checks the
 image as one.
 
+What this section fixes is the design: decisions D1 to D5, the PR
+series, the scope and the refusals, the trust boundary, and the shape of
+the theorem, its contract and its profile. The exact check
+specifications and fixture lists below (the per-rule sub-checks, the
+named fixtures and mutants, in the model description and in the series'
+items 4 to 6) are non-normative. They are the starting checklist of the
+PR that owns them, PR 4 for the reader and the check unless an item
+names another, and that PR may refine, merge or replace them.
+
 ### What a shared library is in the model
 
 * **The image** is an `ET_DYN` file without `DF_1_PIE` and without
@@ -710,7 +719,14 @@ image as one.
   read the entry, whatever its value. A fixture links with a nonzero
   `e_entry` outside every loadable segment (`-Wl,-e,0x12345678`): the
   library must pass the check and load normally, which shows that no
-  executable bytes are required at a nonzero entry either. Its bias premises (every `PT_LOAD` mapped at one
+  executable bytes are required at a nonzero entry either. The bias
+  is a `Nat`, as for a PIE: the check carries over the PIE requirement
+  that the first loadable segment's `p_vaddr` is 0 (section 4), so
+  that a mapping address is the bias plus a link-time address and is
+  never below it. A library whose first `PT_LOAD` starts above 0, which
+  `ld.so` could map below its link-time base, is refused, and a
+  refusal fixture links one (`-Wl,-Ttext-segment=` with a nonzero
+  base). Its bias premises (every `PT_LOAD` mapped at one
   page-aligned bias, the relative layout kept) come from `ld.so`'s
   mapping of a shared object, a loader fact in docs/TRUST.md, not from
   the kernel's loading of an executable that the PIE argument uses.
@@ -936,12 +952,18 @@ image as one.
   also miss the return slot but overlap the frame that the first
   prologue reserves, and the call would then be stuck with no
   stack-exhaustion fault. The caller-side premise therefore excludes
-  this: at a call into our units, no live announced buffer lies below
-  the caller's stack pointer and its red zone. As the psABI has it,
-  that memory is not the caller's to keep live. A call that breaks the
+  this: at a call into our units, no live announced buffer intersects
+  the modelled stack below the caller's pre-call `%rsp`, including the
+  128-byte red zone just below it. The premise is about the stack range
+  only: a buffer elsewhere, on the heap or in static data, at a lower
+  address is unaffected. As the psABI has it, nothing below the
+  caller's `%rsp` survives a call: the red zone is for a function's own
+  use between calls, and the return address and the callee's frame
+  take that memory. A call that breaks the
   premise is a contract violation by the environment, outside the
   guarantee, not a stuck state of ours. The boundary fixture exercises
-  an overlap below an otherwise valid return slot. This is
+  an overlap inside the caller's red zone, below an otherwise valid
+  return slot. This is
   the proposed shape of the statement, not settled text: it changes the
   loading premises, and it goes to Kim with the D4 statement text. A
   fixture passes a buffer the caller owns to an export. A reentrant
@@ -1273,6 +1295,19 @@ Each PR is reported before it starts.
    for the lookup metadata that glibc rereads on later lookups:
    `.dynsym`, `.dynstr`, the hash tables and the version tables must be
    in a read-only segment or on protected pages.
+
+   Protection at load time does not keep these bytes for the rest of
+   the run. A host can change or unmap foreign memory outside
+   `Image.visible`, which the open boundary's `Open.Private` and
+   `Open.Scribble` steps allow today, or change a mapping's protection
+   later. The guarantee therefore carries an ongoing premise: from the
+   end of loading to the end of the trace, the checked `JUMP_SLOT`
+   slots and the lookup metadata keep their bytes and stay mapped. The
+   open boundary states it: those ranges join the ones that
+   `Open.Private` and `Open.Scribble` must preserve, like
+   `Image.visible`, so a trace that changes them is outside the
+   guarantee. This changes the contract's statement, and it goes to
+   Kim with the D4 text.
    
    It comes with `tests/link-image.sh` fixtures and one mutant per new
    rule. Among the fixtures is a run-time one for a genuine import: a
