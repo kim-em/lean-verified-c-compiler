@@ -467,9 +467,9 @@ the target of its simulation).
   branches fused with their test, conversions as `movx`/`mov`, pointer
   operations as integer ones, slot addresses as `lea` of `Base.slot`,
   symbol addresses as `lea` of `Base.sym`, `alloc`/`free` as nothing,
-  calls as `Mx.call`. Total by exhaustive matching; milestone 7 turns
+  calls as `Mx.call`. Total by exhaustive matching; milestone 7 turned
   these tiles into the baseline rules of the rule DSL, whose coverage
-  check is then this exhaustiveness.
+  check is now this exhaustiveness.
 * **Rules** (milestone 7, docs/design/SSA.md 6). Each tile is a rule
   (`Backend/X64/Rules.lean`): a pattern, its straight-line `Mx` code and
   its proofs (`RuleSound` against `Mx.exec`, the scratch discipline, the
@@ -837,7 +837,8 @@ first PR and agreed with lane G before its proof starts.
 
 ## 6. Growth
 
-* **Milestone 7 (SSA, proved allocator, rule-based selection).** The
+* **Milestone 7 (SSA, proved allocator, rule-based selection),
+  complete** (SSA.md, *Status*, lists what it leaves open). The
   design is `docs/design/SSA.md`: SSA construction as a `Cfg → Cfg`
   pass, the allocator as a proved renaming of `Mx` registers followed by
   a placement that is `Assignment.Valid`, destruction as an `Mx → Mx`

@@ -1,8 +1,27 @@
 # SSA, the proved allocator and rule-based selection (milestone 7)
 
-Status: **design for milestone 7**. Nothing here is in Lean yet. The
-baseline measurement (section 9), a shell script and its measured
-table, is a separate PR, #184. This design fixes where SSA form sits in
+Status: **implemented; milestone 7 is complete.** Every pull request
+of section 10 has landed, proved, and each pass is in the pipeline; the
+*As implemented* notes record where the code departs from or refines
+this design. The baseline measurement (section 9), a shell script and
+its measured table, was a separate PR, #184. What milestone 7 leaves
+open, and where each item now lives:
+
+* the refused signatures of the coverage check (6.2), the floating
+  operations: decision 41 (PLAN.md, *The compiler*), to be emptied by
+  the floats slice (PLAN.md milestone 4), not by this milestone;
+* local colouring of registers live over a single instruction, against
+  the interference growth of per-function scratch registers: issue
+  #262 (6.3, *As implemented*);
+* that no scratch register is written twice in a whole function is
+  tested, not proved (6.3, *As implemented*): what is proved is
+  refinement (`Select.correct_with`);
+* the work deliberately left out (section 11: live-range splitting,
+  rematerialisation, caller-saved registers, iterated coalescing,
+  cross-instruction selection such as folding a `ptrAdd` into an
+  address, slot promotion): milestone 8, whose design is separate.
+
+This design fixes where SSA form sits in
 the pipeline, the SSA invariant and its checker, SSA construction and
 destruction, the register allocator and its proof, instruction selection
 from proved rules with its coverage check, how the new passes compose
