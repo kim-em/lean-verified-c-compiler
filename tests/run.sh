@@ -1522,10 +1522,12 @@ rm -f "$r7/app" "$r7/timing"; ln -s other "$r7/timing"
 #     The linker's outputs derived from its -o (the staging name) are
 #     refused for a checked link: a map in a directory, --dependency-file.
 mkdir -p "$r6/maps"
-for flags in "-Wl,-Map=$r6/maps" "-Wl,--dependency-file=$r6/app.d"; do
+#     (A name ending with /, of a directory that does not exist, too:
+#     #378's tenth review.)
+for flags in "-Wl,-Map=$r6/maps" "-Wl,-Map=$r6/nomaps/" "-Wl,--dependency-file=$r6/app.d"; do
   # shellcheck disable=SC2086
   if "$cc" $flags "$fx/a.c" "$fx/b.c" -o "$r6/app" 2>"$r6/err"; then fail "delivery: '$flags' must be refused for a staged link"
-  elif grep -q "under a temporary name" "$r6/err" && [ ! -e "$r6/app" ] && [ -z "$(ls -A "$r6/maps")" ] && [ ! -e "$r6/app.d" ]; then
+  elif grep -q "under a temporary name" "$r6/err" && [ ! -e "$r6/app" ] && [ -z "$(ls -A "$r6/maps")" ] && [ ! -e "$r6/app.d" ] && [ ! -e "$r6/nomaps" ]; then
     pass "delivery: '${flags%%=*}' naming its output after the staging name is refused, nothing written"
   else fail "delivery: '$flags': $(head -3 "$r6/err")"; fi
 done
@@ -1560,11 +1562,11 @@ else
   # Group-writable and not sticky: still the staging root (no check of
   # TMPDIR for other users, issue #324; #378's sixth review).
   mkdir -p "$r11/root"; chmod 0775 "$r11/root"; r11root=$(realpath "$r11/root")
-  TMPDIR="$r11/root" PATH="$r11/wrap:$PATH" "$cc" -fvcc-require-image-check "$fx/a.c" "$fx/b.c" -o "$r11/app" 2>"$r11/err"
-  if [ -x "$r11/app" ] && grep -q "^[0-7]\?700 $r11root/\.lean-cc-" "$r11/modes" && ! ls -a "$r11" | has "lean-cc" \
+  TMPDIR="$r11/root" PATH="$r11/wrap:$PATH" "$cc" -fvcc-require-image-check "$fx/a.c" "$fx/b.c" -o "$r11/app" 2>"$r11/err"; rc=$?
+  if [ "$rc" -eq 0 ] && [ -x "$r11/app" ] && grep -q "^[0-7]\?700 $r11root/\.lean-cc-" "$r11/modes" && ! ls -a "$r11" | has "lean-cc" \
       && [ -z "$(ls -A "$r11/root" | grep lean-cc)" ]; then
     pass "delivery: the image is staged in a private (0700) directory of the staging root, removed once published"
-  else fail "delivery: private staging: $(cat "$r11/modes" 2>&1) $(head -3 "$r11/err")"; fi
+  else fail "delivery: private staging: exit $rc, $(cat "$r11/modes" 2>&1) $(head -3 "$r11/err")"; fi
 fi
 #     A link the check does not read (-z lazy) is not staged, so the linker's
 #     dependency file, which names the output, is allowed; it gets its note.
@@ -1660,9 +1662,11 @@ TMPDIR="$r12/none" "$cc" -fvcc-require-image-check "$fx/a.c" "$fx/b.c" -o "$r12/
   || fail "delivery: a TMPDIR that does not exist: $(head -3 "$r11/err")"
 #     An output below a regular file is refused before the link: a seeded
 #     map is left as it was (#378's ninth review).
-printf x > "$r12/regout"; echo 'seeded map' > "$r12/ro.map"; cp "$r12/ro.map" "$r12/ro.map.seed"
-if "$cc" -fvcc-require-image-check "$fx/a.c" "$fx/b.c" -Wl,-Map="$r12/ro.map" -o "$r12/regout/app" 2>"$r11/err"; then fail "delivery: an output below a regular file: linked"
-elif grep -q "is not a directory" "$r11/err" && cmp -s "$r12/ro.map" "$r12/ro.map.seed"; then pass "delivery: an output below a regular file is refused before the link, the map left as it was"
+#     (No link runs: the linker wrapper above logs none.)
+printf x > "$r12/regout"; echo 'seeded map' > "$r12/ro.map"; cp "$r12/ro.map" "$r12/ro.map.seed"; rm -f "$r11/modes"
+if PATH="$r11/wrap:$PATH" "$cc" -fvcc-require-image-check "$fx/a.c" "$fx/b.c" -Wl,-Map="$r12/ro.map" -o "$r12/regout/app" 2>"$r11/err"; then fail "delivery: an output below a regular file: linked"
+elif grep -q "is not a directory" "$r11/err" && cmp -s "$r12/ro.map" "$r12/ro.map.seed" \
+     && { [ "$(gcc -print-prog-name=ld)" != ld ] || [ ! -e "$r11/modes" ]; }; then pass "delivery: an output below a regular file is refused before the link, the map left as it was"
 else fail "delivery: an output below a regular file: $(head -3 "$r11/err")"; fi
 printf x > "$r12/reg"
 TMPDIR="$r12/reg/c" "$cc" -fvcc-require-image-check "$fx/a.c" "$fx/b.c" -o "$r12/tf" 2>"$r11/err" && [ "$(cat "$r12/reg")" = x ] \

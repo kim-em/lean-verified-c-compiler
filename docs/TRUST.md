@@ -1890,7 +1890,7 @@ The check is on the delivery path in time, too (PR 21's fourth review):
 the driver links to a staging path in a private (owner-only) directory
 in `TMPDIR` or else `/tmp` (`Driver.stagingPath`,
 `Driver.freshTempDir`; PR 21's eleventh review and PR #43's third: so the
-file published is the file checked, and every check of the image is in
+bytes published are the bytes checked, and every check of the image is in
 that directory; its cleanup removes the staged image and the directory,
 by `unlink` and `rmdir` only, PR #43's first review; a link to
 `/dev/null` publishes nothing and is checked in the build's scratch

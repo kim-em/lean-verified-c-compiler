@@ -116,11 +116,13 @@ library with records refuses a checked link, whose private map the
 driver reads; a link the check does not take, a foreign-only one say,
 reads no map, so a recorded shared library a script brings in is not
 seen there). One difference from GCC is deliberate: a link without `-o`
-is given `-o a.out` explicitly (`Driver.defaultLinkOut`, shown by `-###`
-too), so a linker script's `OUTPUT(name)`, which GCC's link would
-follow, does not move the output away from the file the driver reads
-for records; a pure linker query (`-Wl,--version`) gets no `-o`, its
-line gcc's own. When `DEPENDENCIES_OUTPUT` or
+does not leave the name to ld, so a linker script's `OUTPUT(name)`,
+which GCC's link would follow, does not move the output away from the
+file the driver reads: an unstaged link is given `-o a.out` explicitly
+(`Driver.defaultLinkOut`), a staged one the staging path (published as
+`a.out`), and `-###` shows `-o a.out`. To a pure linker query
+(`-Wl,--version`) the driver adds no `-o` of its own (a user's `-o` is
+kept), so its line is gcc's own. When `DEPENDENCIES_OUTPUT` or
 `SUNPRO_DEPENDENCIES` is set, compiling or checking C through
 lean-c-frontend (`-c`, `-S`, linking, `-fsyntax-only`, `--emit-c-unit`,
 `--check-image --c-unit`) is refused while either is set, to any value
@@ -246,8 +248,9 @@ ld takes with one dash, `-entr` for `-entry`, is refused, as ld reads it
 as that option, or refuses a prefix several options share, and the table
 as `-e ntr`: spell it `-entry`; a one-dash spelling of the long options
 left out above, `-aux` or `-auxiliary` for `--auxiliary` (which the
-table would read as `-a uxiliary`), `-arch` or `-architecture`, `-fil`
-or `-filter`, is refused as that option, which is not supported;
+table would read as `-a uxiliary`), `-fil` or `-filter`, is refused as
+that option, which is not supported, and `-arch` or `-architecture`
+as ambiguous, as ld 2.41 refuses it (`-A` is the spelling);
 `Driver.ldAbbreviationRefusal`, `Driver.ldExcludedOneDash`); and, in every link, the forwarded linker words gcc's
 collect2 removes before it runs ld (those starting `-flto` or `-fno-lto`,
 `-fuse-ld=X`, and `-debug`), after which the words would reach ld
@@ -571,8 +574,10 @@ link, and is checked. A partial link asked of the linker (`-Wl,-r`,
 
 The time report (`--time-report=FILE`) is appended after the build,
 whatever its outcome, for an invocation whose options are read (one
-refused as its options are read, and a `-###`, write none), in one write, so that invocations sharing a report
-do not split one another's lines (`Driver.writeTiming`). A record that
+refused as its options are read, and a `-###`, write none), by one `dd`
+block, which to a local regular file is one write, so that invocations
+sharing a report do not split one another's lines (a pipe takes more
+than `PIPE_BUF` bytes in pieces, which may interleave) (`Driver.writeTiming`). A record that
 cannot be appended whole (the file cannot be opened, or the write fails
 part way, at a quota say, which can leave part of the line) gets the
 diagnostic `the time report is not written` (its wording is read by
@@ -580,7 +585,7 @@ scripts/codegen-baseline.sh) and does not fail the build, which has already succ
 failed on its own. The linker is run with the
 staging name as its `-o`, so the auxiliary outputs it derives from that
 name are refused for a checked link (`stagedLinkProblem`): a map named
-by a directory (`-Wl,-Map=DIR`, which would be `DIR/image.map`) or with
+by a directory (`-Wl,-Map=DIR`, or a name ending with `/`, which would be `DIR/image.map`) or with
 `%`, the linker's dependency file (`-Wl,--dependency-file=F`, whose rule
 would name the staged file) and `--force-exe-suffix`. A map named by a
 file (`-Wl,-Map=app.map`) is written where it names, but not by ld for a
@@ -688,8 +693,8 @@ none; any other dump (a default of `-fpic` without PIE: `__PIC__`
 without `__PIE__`) is refused, and so is a failure of the probe.
 **Known restriction: a `specs` file that selects the code model by any
 other option of the invocation, or a header gcc's preprocessor alone
-includes (its implicit `stdc-predef.h`) that defines one of the four
-macros, is not supported**: the probe sees neither, so lean-cc's macros follow the bare default while gcc's
+includes (its implicit `stdc-predef.h`) that defines, redefines or
+`#undef`s one of the four macros, is not supported**: the probe sees neither, so lean-cc's macros follow the bare default while gcc's
 preprocessor may not (the coordinator, on #187's twelfth review; #324).
 A known restriction, and a follow-up: the checks of a `-U` operand's
 line (an unterminated comment, a forbidden universal character name)
@@ -713,7 +718,8 @@ steps get no code-model flag but the user's (`Driver.hostBaseline`), so
 they have gcc's own default, the one the probe read, and both passes
 agree, but for the known restriction above (a `specs` file keyed to
 another option, or a header gcc alone includes, `stdc-predef.h` on
-`CPATH` say, that defines one of the macros). For the same preprocessed translation unit the
+`CPATH` say, that changes the value or the definedness of one of the
+macros). For the same preprocessed translation unit the
 code is the same under every level (docs/design/CODE-MODELS.md, section
 1); a source that branches on these macros compiles the branch its level
 selects.

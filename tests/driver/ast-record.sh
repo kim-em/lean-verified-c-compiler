@@ -542,16 +542,19 @@ else echo "SKIP alias: /proc/self/cwd (no procfs)"; fi
 # directory, also after a missing one; an existing directory), given as
 # the record or as the object, is refused with a diagnostic naming it,
 # not as naming the object (#378's seventh to ninth reviews).
-mkdir -p dd
-for t in "fresh.o|fresh.o/|fresh.o/" "fresh.o|notes.txt/../fresh.o|notes.txt" "fresh.o|missing/../notes.txt/../fresh.o|missing" \
-         "missing/../notes.txt/../fresh.o|fresh.o|missing" "dd|./dd|dd"; do
-  IFS='|' read -r o rec bad <<< "$t"; rm -f fresh.o
+mkdir -p dd; long=$(printf 'x%.0s' $(seq 256))
+for t in "fresh.o|fresh.o/|-fvcc-ast-record=fresh.o/: the name names no file" \
+         "fresh.o|notes.txt/../fresh.o|the directory notes.txt/.. cannot be resolved" \
+         "fresh.o|missing/../notes.txt/../fresh.o|the directory missing/../notes.txt/.. cannot be resolved" \
+         "missing/../notes.txt/../fresh.o|fresh.o|can't create missing/../notes.txt/../fresh.o" \
+         "dd|./dd|'dd' exists and is not a regular file" "$long|$long|can't create $long"; do
+  IFS='|' read -r o rec want <<< "$t"; rm -f fresh.o
   "$cc" -c fnv1a.c -o "$o" -fvcc-ast-record="$rec" > r.log 2>&1; rc=$?
-  if [ "$rc" -eq 0 ]; then fail "record: -o $o -fvcc-ast-record=$rec accepted"
-  elif has "name one file" < r.log; then fail "record: -o $o -fvcc-ast-record=$rec reported as one file: $(tail -1 r.log)"
-  elif has -F -- "$bad" < r.log && ! has -F '"format":"vcc-ast-record"' < fresh.o 2>/dev/null; then
-    pass "record: -o $o -fvcc-ast-record=$rec refused (exit $rc) with a diagnostic naming $bad, not as naming one file"
-  else fail "record: -o $o -fvcc-ast-record=$rec: exit $rc, $(tail -2 r.log)"; fi
+  if [ "$rc" -eq 0 ]; then fail "record: -o ${o:0:40} -fvcc-ast-record=${rec:0:40} accepted"
+  elif has "name one file" < r.log; then fail "record: -o ${o:0:40} -fvcc-ast-record=${rec:0:40} reported as one file: $(tail -1 r.log)"
+  elif has -F -- "$want" < r.log && { [ ! -f fresh.o ] || ! has -F '"format":"vcc-ast-record"' < fresh.o; }; then
+    pass "record: -o ${o:0:40} -fvcc-ast-record=${rec:0:40} refused (exit $rc) by its own diagnostic, not as naming one file"
+  else fail "record: -o ${o:0:40} -fvcc-ast-record=${rec:0:40}: exit $rc, $(tail -2 r.log | cut -c1-200)"; fi
 done
 cp fnv1a.o same.o; cp same.o same.o.keep
 if "$cc" -c fnv1a.c -o same.o -fvcc-ast-record=same.o > r.log 2>&1; then fail "alias: the record over the object accepted"

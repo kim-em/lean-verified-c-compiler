@@ -535,6 +535,10 @@ def ldAbbreviationRefusal (ws : List (String × String)) : Except String Unit :=
         -- spelling (#378's ninth review).
         if let some (n, _) := ldExcludedOneDash.find? (·.1.startsWith base) then
           unless ldTable.any fun t => !t.name.startsWith "--" && t.name.length > 2 && t.name.startsWith base do
+            -- ld 2.41 refuses every spelling of `--architecture` as
+            -- ambiguous (#378's tenth review).
+            if n == "-architecture" then
+              throw (rejectMsg src s!"ld refuses '{w}' as ambiguous (a spelling of --architecture); use -A ARCH")
             throw (rejectMsg src s!"ld reads '{w}' as its option -{n}, which lean-cc does not support")
         throw (rejectMsg src s!"'{w}' is a prefix of a long option ld takes with one dash, which ld may read as that option (or refuse as ambiguous), not as lean-cc reads it; spell the option in full")
     i := i + n

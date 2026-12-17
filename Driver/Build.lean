@@ -67,7 +67,8 @@ def jsonEscape (s : String) : String :=
 /-- One JSON line per invocation. Passes named `host:…` are stages
 delegated to the host toolchain (wall time of the child process); the peak
 memory is this process's own and excludes children. The line is appended
-to `file` in one write (`dd`, given the line on its standard input), so
+to `file` by one `dd` block (given the line on its standard input):
+for a local regular file, one write, so
 that it is not split among those of other invocations appending to the
 same report (`make -j` with a shared report; Codex round 2 on PR #143).
 The shell's standard error is read while the line is written (so that
@@ -959,8 +960,8 @@ def stagingPath (out : String)
 carried out as asked (PR 21's sixth review), given which names are
 directories (`isDir`): the linker derives some of its auxiliary outputs
 from its `-o`, which is then the staging name, not the published one. A
-link map named by a directory (`-Wl,-Map=DIR`, which GNU ld writes to
-`DIR/OUT.map`) or with `%` (`OUT` substituted), the dependency file
+link map named by a directory (`-Wl,-Map=DIR`, or a name ending with
+`/`, which GNU ld writes to `DIR/OUT.map`) or with `%` (`OUT` substituted), the dependency file
 (`--dependency-file`, whose make rule names `OUT` as its target) and
 `--force-exe-suffix` (which writes `OUT.exe`) are refused; a map named
 explicitly by a file is not affected. The forwarded words are those the
@@ -970,7 +971,7 @@ def stagedLinkProblem (o : Options) (isDir : String → Bool) : Option String :=
   as.findSome? fun
     | .opt s (some v) ws =>
       let src := " ".intercalate ws
-      if s.slotName == "map" && v != "-" && (v.contains '%' || isDir v) then
+      if s.slotName == "map" && v != "-" && (v.contains '%' || v.endsWith "/" || isDir v) then
         some s!"lean-cc: '{src}': the linker names this map after its output, which a checked link writes under a temporary name before publishing it; name the map file explicitly (-Wl,-Map=FILE)"
       else if s.slotName == "deps" then
         some s!"lean-cc: '{src}': the linker's dependency file names its output as the target, which a checked link writes under a temporary name before publishing it; not supported for a checked link"
@@ -1048,7 +1049,7 @@ file to check and the output's name (for diagnostics).
 
 With `stage`, the link writes to a staging path in a private directory
 (`stagingPath`: in `TMPDIR` or `/tmp`, reserved, owner-only, so the file
-`postLink` checks is the file published), `postLink`
+the bytes `postLink` checks are the bytes published), `postLink`
 checks that file, and only then are its bytes published at the output
 (`Staging.publish`: copied into a private directory made in the output's
 directory and renamed from there onto it): an image the check rejects (or a link or check

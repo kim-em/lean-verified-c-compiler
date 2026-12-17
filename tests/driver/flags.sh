@@ -905,8 +905,12 @@ refused_with "-Wl,-entr=main (joined)" "'-Wl,-entr=main' is not supported: '-ent
 # Read as ld reads it: after -entry, -entr is its operand, and the
 # -shared after it is the shared request.
 refused_with "-Wl,-entry,-entr,-shared (-shared a shared request)" "position-independent code for shared libraries" -nostdlib f.s -Wl,-entry,-entr,-shared -o f
-for w in aux,--version:auxiliary auxiliary,--version:auxiliary fil,x:filter arch,i386:architecture architecture,i386:architecture; do
+for w in aux,--version:auxiliary auxiliary,--version:auxiliary fil,x:filter; do
   refused_with "-### -Wl,-${w%%:*} (ld's -${w#*:}, which the table leaves out, not a short option joined)" "ld reads '-${w%%,*}' as its option --${w#*:}, which lean-cc does not support" -### -nostdlib f.s -Wl,-${w%%:*} -o f
+done
+# ld 2.41 refuses any spelling of --architecture as ambiguous.
+for w in arch architecture; do
+  refused_with "-### -Wl,-$w,i386 (ambiguous to ld)" "ld refuses '-$w' as ambiguous" -### -nostdlib f.s -Wl,-$w,i386 -o f
 done
 refused_with "-### -Wl,-entr,main (a link's plan too)" "is a prefix of a long option ld takes with one dash" -### -nostdlib f.s -Wl,-entr,main -o f
 # The argument named is the one the abbreviation came from.
@@ -963,7 +967,7 @@ done
 # it was.
 rm -rf "$work"; cp -a "$tmpl" "$work"
 if (cd "$work" && "$cc" -c -MD -MF t.d t.c -o nodir/t.o 2>"$out/ba.err"); then fail "-c -MD with a failing assembly: accepted"
-elif grep -q 'nodir/t.o' "$out/ba.err" && [ ! -e "$work/t.d" ]; then
+elif grep -q "can't create nodir/t.o" "$out/ba.err" && [ ! -e "$work/t.d" ]; then
   echo seeded > "$work/t.d"; cp "$work/t.d" "$out/t.d.seed"
   if (cd "$work" && "$cc" -c -MD -MF t.d t.c -o nodir/t.o 2>"$out/ba.err"); then fail "-c -MD with a failing assembly, t.d seeded: accepted"
   elif grep -q 'nodir/t.o' "$out/ba.err" && cmp -s "$work/t.d" "$out/t.d.seed"; then

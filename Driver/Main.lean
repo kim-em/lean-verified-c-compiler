@@ -241,9 +241,12 @@ def writableFile (p : String) : IO (Option String) := do
   let fp := System.FilePath.mk p
   let some base := fp.fileName | return none
   if p.endsWith "/" || base == "." || base == ".." then return none
+  -- Absent (`ENOENT`) or a regular file; any other answer (a name too
+  -- long, say) is no name to compare (#378's tenth review).
   match ← fp.symlinkMetadata.toBaseIO with
   | .ok m => if m.type != .file then return none
-  | .error _ => pure ()
+  | .error (.noFileOrDirectory ..) => pure ()
+  | .error _ => return none
   let dir := (fp.parent.map (·.toString)).getD ""
   let dir := if dir.isEmpty then "." else dir
   match ← (IO.FS.realPath (System.FilePath.mk dir)).toBaseIO with
