@@ -417,10 +417,17 @@ structure Block where
   ty : DeclTy                    -- `declared (O : ObjType) | untyped | unknown`
   /-- The effective type of each byte of storage with no declared type
   (6.5p6), as a type, an offset in it and the identity of the object
-  occurrence the tag came from (a counter value: a store setting an
-  effective type takes a fresh one, and a copy passes the source's on),
-  so a whole-object copy is told apart from halves of two objects of the
-  same type copied through character views. Representation only: every
+  occurrence the tag belongs to (a counter value), so a whole-object
+  copy is told apart from halves of two objects of the same type copied
+  through character views. A store setting an effective type takes a
+  fresh occurrence. A copy re-bases it: a byte tagged `(T, i, o)` copied
+  to address `d` gets the occurrence for the pair `(o, d - i)` (the
+  source occurrence and where the copy's `T` starts), fresh on that
+  pair's first use and the same for every later byte of it. So a whole
+  copy, by `memcpy` or byte by byte, is one occurrence; two copies of
+  one `S` are two; and an object assembled from the first half of one
+  copy and the second half of the other has two, so it takes the
+  run-by-run check (Open for PR 5, the enforcing PR). Representation only: every
   allocation sets `fun _ => none`, and no rule sets or reads it until the
   PR that first enforces 6.5p7 (`Aliasing.effective`) makes the stores,
   `memcpy` and a compare-exchange's write-back maintain it (coordinator
@@ -1166,14 +1173,13 @@ copy's, and neither kind of copy turns a known bit into an unknown one. `Ptr` st
   ones ones C17 excludes, and anything else is a stop; a compiler proof
   (the `Lower`/`Lc` simulations) that a dropped behaviour breaks is
   fixed in PR 4, not avoided by weakening the lemma, and Correctness.lean's
-  statement text stays untouched (coordinator, 2026-12-17). The two
-  foreign reads of one indeterminate byte in one top-level `EnvOps` list
-  that agree under PR 4 are such a row, to classify there. The lemma
+  statement text stays untouched (coordinator, 2026-12-17). The lemma
   composes with #267's PR 4 (the choice oracle), whose σ_gcc stability
   choice narrows today's choices the same way. The
   rules below are the planned means of meeting it; a case they miss is
   a detail of PR 4's proof unless it shows the lemma cannot hold. The
-  load rule: a load of a scalar through an lvalue outside 6.3.2.1p2,
+  load rule: a load of a scalar (where 6.3.2.1p2 applies too, until the
+  retirement of section 6's check),
   from bytes whose unknown bits are all `UndefSrc.fill` (bits today's
   rules make determinate, even with no bit of the byte known, as `p->a =
   p->b` into a wholly indeterminate byte leaves, which
@@ -1217,19 +1223,18 @@ copy's, and neither kind of copy turns a known bit into an unknown one. `Ptr` st
   relation, `ByteConcr b w` (each determinate bit of `b` is that bit of
   `w`), the same one `Bridge.ByteRel` uses, so a field written to 1 in a
   partly indeterminate byte is seen as 1 by the environment. The
-  unknown bits are concretised by one valuation of `(UndefId, bit
-  index)` for the whole transfer, extending the run's choices for
-  `.fill` identities, as `ReprSame` does for a comparison:
-  a whole `AbiBytes` list, and, since `Mem.EnvOps.read` and the
-  assembly reads take one byte per operation and cannot show which
-  bytes form one foreign load, one valuation per foreign activation
-  (from the call event to its return, shared by every environment read
-  in it), one per top-level `EnvOps` list that `Step.callIn` processes
-  with an empty stack (a host's reads before its next callback), and one
-  per assembly block, so bits that
-  share an identity get the same value: a structure passed by value to
-  a foreign function, holding the promoted value of an indeterminate
-  `signed int x:1` in an `int` member, passes 0 or -1, never 1.
+  `.fill` bits take the run's choices, as everywhere. The `.indet` bits
+  are concretised by one valuation of `(UndefId, bit index)` per
+  transfer, as `ReprSame` does for a comparison: a whole `AbiBytes`
+  list is one transfer, so bits that share an identity get the same
+  value (a structure passed by value to a foreign function, holding the
+  promoted value of an indeterminate `signed int x:1` in an `int`
+  member, passes 0 or -1, never 1). `Mem.EnvOps.read` and the assembly
+  reads take one byte per operation and cannot show which bytes form
+  one foreign load, so each such read is its own transfer: two foreign
+  reads of one never-written byte may differ, as today's `Mem.ReadOK`
+  lets each return any byte and as C17 allows (3.19.3: an unspecified
+  value need not be the same at two reads).
 - **Room for "unspecified".** 6.2.6.1p6 gives padding unspecified
   values after a member store or a structure assignment (an unspecified
   value is one kind of indeterminate value, 3.19.2, but a character type
@@ -1284,9 +1289,14 @@ and only a use that needs the value (arithmetic, a branch) treats the
 unknown bits as indeterminate. Where 6.3.2.1p2 applies (an automatic
 object that could have been declared `register` and whose address is
 never taken), the lvalue conversion itself is undefined, so the read is
-checked there, not at a later use (a read that is only copied or
-discarded is undefined too, and the C-SEMANTICS 6.3.2.1p2 annotation
-stays until that check lands); otherwise a field of a
+to be checked there, not at a later use (a read that is only copied or
+discarded is undefined too). PR 4 does not add that check where today's
+fill makes the field's bits determinate: after a `goto` skips `struct {
+unsigned a:1, b:1; } s;`, `s.a = 1; return s.b;` is defined today for
+every fill, and checking it would retire c17-116, which PR 4 keeps
+(section 9). The check lands with that entry's retirement PR, at the
+lvalue conversion, and the C-SEMANTICS 6.3.2.1p2 annotation stays until
+then; otherwise a field of a
 type with no trap representation (an `unsigned` field) whose unknown
 bits are `UndefSrc.fill` (bits today's rules fill: the field's
 neighbours written, `fillIndet`; a field never written since
@@ -1405,7 +1415,11 @@ After PR 4, with typed blocks and `ByteSame`:
   (6.5.2.3p5), judged by the object, not only the lvalue's type, and
   only at an access (3.1: a read or a modification), not at the
   designation: `Red.member` marks the member lvalue it forms when its
-  base passes the test below or is itself marked (so the mark follows
+  base is a known designation of atomic aggregate type (a member path
+  from a declared object, `o.m.a` for a non-atomic `o.m` whose first
+  member `a` is an `_Atomic(struct S)`, so `o.m.a.x` is marked although
+  the non-atomic `o` and `m` share `a`'s offset), when its base, of lost
+  designation, passes the test below, or when its base is itself marked (so the mark follows
   the direct designation chain: `a.inner.x` for an atomic `a` is marked
   though `inner` is an ordinary structure at a nonzero offset), the loads, stores and bit-field reads and
   writes of a marked lvalue have a `RedUB` rule (the bit-field
