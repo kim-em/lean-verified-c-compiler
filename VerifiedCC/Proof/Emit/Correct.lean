@@ -306,7 +306,8 @@ structure ECtx where
 /-- The options of the `u`-th unit. -/
 def optsOf (os : List Opts) (u : Nat) : Opts := os[u]?.getD default
 
-/-- The names of the `u`-th unit's functions (`emitUnit`'s `funcNames`). -/
+/-- The names of the `u`-th unit's functions (`emitUnit`'s `funcNames`),
+and `[]` when there is no `u`-th unit. -/
 def fnsOf (ms : List Mx.Unit) (u : Nat) : List SymRef := ((ms[u]?).map funcNames).getD []
 
 theorem fnsOf_of {ms : List Mx.Unit} {u : Nat} {un : Mx.Unit} (h : ms[u]? = some un) : fnsOf ms u = funcNames un := by

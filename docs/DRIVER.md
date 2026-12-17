@@ -982,7 +982,9 @@ type 1; its descriptor is NUL-separated text (`Record.encode`,
 * `-std=`, `-w`;
 * the PIE level the compile predefined (`Options.pieLevel`: 0, 1 or 2,
   from `-fpie`, `-fPIE` or `-fno-pie`, or else the host gcc's default
-  then), which the replay predefines again, and whose code model it
+  then), which seeds the predefined macros of the replay again, before
+  the replay applies the recorded preprocessing options (a recorded
+  `-U__PIE__` still undefines it), and whose code model it
   compiles under, whatever the host's default at the check (#187's first
   review);
 * the values of `CPATH` and `C_INCLUDE_PATH` at the compile, empty when

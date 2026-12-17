@@ -84,7 +84,8 @@ def endLabel (o : Opts) (fi : Nat) : String := s!".Lv{encTag o.unitTag}_{fi}_end
 
 /-- The name of function `fi`'s local alias (D1,
 docs/design/CODE-MODELS.md: our own functions bind locally); where
-emission places it, at the function's entry, see `aliasCode`. -/
+emission places it, just before the function's symbol label, see
+`aliasCode` and `entryLabels`. -/
 def aliasLabel (o : Opts) (fi : Nat) : String := s!".Lv{encTag o.unitTag}_{fi}_a"
 
 /-- Whether a function `g` the unit defines gets a local alias: in a PIC

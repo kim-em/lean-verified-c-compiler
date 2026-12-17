@@ -566,8 +566,9 @@ Then:
   select `Opts.codeModel` (`nonPic` at level 0, `pie` otherwise; PIC PR 3)
   and the level the unit record holds: for the same preprocessed
   translation unit the code is the same (section 1), though
-  a source that branches on these macros compiles the branch its level
-  selects. `-fpic`/`-fPIC` and `-shared` stay refused until the PIC
+  a source that branches on these macros compiles the branch the
+  macros' values select (its level's, unless an override such as
+  `-U__PIE__` changes them). `-fpic`/`-fPIC` and `-shared` stay refused until the PIC
   slice;
 * a configure-time probe that links a `-fno-pie` object of ours into a
   PIE, or the other way round, links: the code-model flags never stop
@@ -1573,7 +1574,7 @@ Each PR is reported before it starts.
    Status: implemented. `Opts.codeModel` is the asm library's
    `CodeModel`, with no default; the driver sets `nonPic` or `pie`
    (`Driver.CUnit.codeModelOf`) until PR 6 selects `pic`. Under `pic`,
-   `aliasCode` (`Backend/X64/Emit.lean`) puts the alias `.Lv<encTag tag>_<fi>_a` (`fi` the
+   `aliasCode` (`Backend/X64/Emit.lean`; the order is `entryLabels`') puts the alias `.Lv<encTag tag>_<fi>_a` (`fi` the
    function's index in `Mx.Unit.funcs`, from 0: the unit's function
    definitions, internal ones included, declarations not) just before an external
    function's label, and `callLabel` (`Backend/X64/Seq.lean`) sends the unit's direct calls of
@@ -1804,8 +1805,10 @@ Each PR is reported before it starts.
    for `compileToAsm` and `compileCSrc`, the assembly carries the
    aliases; for the replays (`compileRecorded`, `checkWith`), the
    fixture is an alias-bearing compile, checked so on its own, and the
-   test asserts the replay's result (its assembly hash, the image check
-   or the record check), which a replay under another model fails. For
+   test asserts the replay's assembly-hash comparison (the record's
+   stale-unit gate in `--check-image`, the asm digest in the record
+   check), which a replay under another model fails even where the
+   linked bytes agree (`call g` and `call .Lv…_a` can link alike). For
    `checkWith`, that needs the AST record to name the PIC kind too: its
    `config.codegen` gets the code-model kind beside the level, the proof
    identity and the writer take `pic` from it, and the checker replays

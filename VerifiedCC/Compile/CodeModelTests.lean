@@ -129,6 +129,19 @@ int f(void) { return h(); }
 #guard (labels (asmOf .pic "u1" srcInherit)).contains "u1.h:"
 #guard callsOf (asmOf .pic "u1" srcInherit) "f:" == ["\tcall u1.h"]
 
+/-- A weak function definition, which D1's alias would bind locally
+against the link: the compile refuses it (`slice.attribute`), PIC or
+not. -/
+def srcWeak : String := "
+int g(void) __attribute__((weak));
+int g(void) { return 7; }
+int f(void) { return g(); }
+"
+
+#guard [VerifiedAsm.CodeModel.pic, .nonPic].all fun cm => match asmOf cm "u1" srcWeak with
+  | [l] => l.startsWith "compile error VerifiedCC.Compile.CompileError.rejected" && (l.splitOn "id := \"slice.attribute\"").length == 2
+  | _ => false
+
 /-- Units with no function that gets an alias: data only, a static
 function only, and a declaration only. -/
 def srcsNoAlias : List String :=
@@ -230,7 +243,8 @@ def progLabels (L : Linked) : List String :=
 /-- A link of `src` (PIC, `u1`) with, if `second` is given, `src2` compiled
 under it (`u2`) and the foreign component after the units; otherwise the
 foreign component (with `imp` and the weak `g`) first, then `u1`. The
-link, or its errors, and both units' definitions. -/
+link, or its errors, and the compiled units' definitions (`u1`'s, and
+`u2`'s when it is given; not the foreign component's). -/
 def linkWith (second : Option VerifiedAsm.CodeModel) :
     IO (Except (List LinkError) Linked × List Link.SymDef) := do
   let parse (s : String) := match VerifiedCC.IR.Lc.LowerTests.parse s with
@@ -246,6 +260,35 @@ def linkWith (second : Option VerifiedAsm.CodeModel) :
     let o2 ← comp (opts cm "u2") (← parse src2)
     return (link [c1, o2.component (o2.sections.map fun _ => 0x402000), startC false] envRetL, o1.defs ++ o2.defs)
   | none => return (link [startC true, c1] envRetL, o1.defs)
+
+/-- The link, or its errors, of the units `us` (each its source, its tag
+and its `.text` base, compiled under PIC) and the foreign component `fc`
+first. -/
+def linkSrcs (fc : Component) (us : List (String × String × Nat)) : IO (Except (List LinkError) Linked) := do
+  let cs ← us.mapM fun (s, tag, base) => do
+    let p ← match VerifiedCC.IR.Lc.LowerTests.parse s with
+      | .ok p => pure p
+      | .error e => throw (IO.userError s!"parse: {e}")
+    match compileUnit (opts .pic tag) p with
+    | .ok o => pure (o.component (o.sections.map fun _ => base))
+    | .error e => throw (IO.userError s!"compileUnit fails: {reprStr e}")
+  return link (fc :: cs) envRetL
+
+/-- One C spelling, `g`, three ways (C17 6.2.2p2-4): `u1`'s static `g`,
+which `fa` calls; `u2`'s public `g`, which `fb` calls; and `u3`'s
+declaration of `g`, which `fc` calls. -/
+def srcSA : String := "
+static int g(int x) { return x + 1; }
+int fa(int x) { return g(x); }
+"
+def srcSB : String := "
+int g(int x) { return x * 2; }
+int fb(int x) { return g(x); }
+"
+def srcSC : String := "
+int g(int);
+int fc(int x) { return g(x); }
+"
 
 open Lean Elab Tactic in
 def expectEq {α : Type} [BEq α] [Repr α] (a b : α) : TacticM Unit :=
@@ -350,6 +393,37 @@ theorem pic_foreign_link : True := by
       expectEq (L.exported.contains "imp") false
       expectEq (aliasLabels L) [".Lvu1_1_a", ".Lvu1_2_a"]
       accounted L u1Ranges
+  trivial
+
+/-- The same spelling across three PIC units: `fa`'s call takes `u1.g`,
+`fb`'s takes `u2`'s alias of `g`, `fc`'s takes the public `g`; the static
+and the public `g` are at distinct addresses, each in its unit's section. -/
+theorem pic_static_public_link : True := by
+  run_tac do
+    match ← linkSrcs (startC false) [(srcSA, "u1", 0x401000), (srcSB, "u2", 0x402000), (srcSC, "u3", 0x404000)] with
+    | .error es => throwError m!"link: {repr es}"
+    | .ok L =>
+      let A := Open.addrNat L
+      expectEq ((A "u1.g").any (fun a => 0x401000 ≤ a && a < 0x402000)) true
+      expectEq ((A "g").any (fun a => 0x402000 ≤ a && a < 0x403000)) true
+      expectEq (A ".Lvu2_0_a" == A "g") true
+      expectEq (callsIn L "fa" ".Lvu1_1_end") [("u1.g", A "u1.g")]
+      expectEq (callsIn L "fb" ".Lvu2_1_end") [(".Lvu2_0_a", A "g")]
+      expectEq (callsIn L "fc" ".Lvu3_0_end") [("g", A "g")]
+  trivial
+
+/-- The foreign variant: the only compiled body named `g` is `u1`'s static
+one, and `fc`'s call of the public `g` resolves to the foreign `g`
+(`0x403200`), while `fa`'s still takes `u1.g`. -/
+theorem pic_static_foreign_link : True := by
+  run_tac do
+    match ← linkSrcs (startC true) [(srcSA, "u1", 0x401000), (srcSC, "u3", 0x404000)] with
+    | .error es => throwError m!"link: {repr es}"
+    | .ok L =>
+      let A := Open.addrNat L
+      expectEq ((A "u1.g").any (fun a => 0x401000 ≤ a && a < 0x402000)) true
+      expectEq (callsIn L "fa" ".Lvu1_1_end") [("u1.g", A "u1.g")]
+      expectEq (callsIn L "fc" ".Lvu3_0_end") [("g", some 0x403200)]
   trivial
 
 end VerifiedCC.Compile.CodeModelTests
