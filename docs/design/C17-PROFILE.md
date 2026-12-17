@@ -183,7 +183,12 @@ by the first's length. `Correctness.lean` builds it from the `Opts` of
 each unit (`srcOf`: `fun u => (units[u]?.map (·.1.profile)).getD
 Profile.base`). No rule reads it yet: with one value per field there is
 nothing to decide. The rules that will read it get the current unit from
-the context (`Ctx.act.unit`), as they get its composite table now. The
+the context (`Ctx.act.unit`), as they get its composite table now,
+except where C17 ties the choice to a declaration rather than to the
+code running: a `restrict` association lasts for the execution of the
+block that declares the pointer (6.7.3.1p4), calls into other units
+included, so `Restrict.enforced` is read from the declaring unit's
+profile and recorded with the association, not from the callee's. The
 semantics stays one relation, parameterised by the program, so no
 `Red`/`Step` signature changes, and every existing `L.units[u]?` use
 stays as it is.
@@ -275,9 +280,13 @@ to the relation `Sub` below.
 
 ```lean
 /-- The declared type of an object (C17 6.5p6), with the tables that
-interpret it: the unit's composite and enum tables. -/
+interpret it: the unit's composite and enum tables, and the unit they
+are from (`Linked.CompatBy` tells two same-tag, same-layout entries of
+one unit from matching entries of two units, which equal tables cannot
+recover). -/
 structure ObjType where
   target : Target
+  unit : Nat
   comps : Array Composite
   enums : Array EnumInfo
   type : QualType
@@ -460,24 +469,23 @@ does. Decision 52's subobject provenance makes them exact (section 8).
   designates writable storage: the kind allows writes and no bit of the
   byte at the pointer's offset is `ConstAt` (for a pointer one past the
   object, the last byte's), with today's one-past and ambiguous-pointer
-  cases. So `memcpy((void *)&x, src, 0)` for a `const int x` stays
-  undefined. With a block and an offset only, a pointer one past a
-  writable subobject and a pointer to a `const` one after it are the same
-  pointer (`memcpy(s.a + 1, src, 0)` for `struct S { int a[1]; const int
-  b; } s;`), and a pointer to an enclosing object (`memcpy(&s, src, 0)`
-  for `struct S { const int tag; int value; } s;`, which modifies
-  nothing) is the same pointer as one to its first member. The interim
-  check therefore rejects a zero-length copy only when every object the
-  pointer may designate is `const`: when the declared type is `const`
-  at every subobject starting at the offset and at every one ending
-  there (`ConstAt` of all of them), so `memcpy((void *)&x, src, 0)` for
-  a `const int x` stays undefined, and the two examples are defined. That is more
-  defined than C17 for a pointer to `b` itself, named under the
-  convention; decision 52's designated subobject makes it exact.
+  cases. The design requirement is one conservative, object-level rule:
+  a zero-length copy is undefined only when every object the pointer
+  may designate is `const`. With a block and an offset only, a pointer
+  one past a writable subobject, a pointer to a `const` one after it, a
+  pointer to an enclosing object and one to its first member, and an
+  interior byte pointer can coincide, so `memcpy((void *)&x, src, 0)`
+  for a `const int x` stays undefined while `memcpy(s.a + 1, src, 0)`
+  and `memcpy(&s, src, 0)` for a structure with a `const` member are
+  defined; how the candidates are enumerated is Open for PR 3. That is
+  more defined than C17 for a pointer to a `const` member itself, named
+  under the convention; decision 52's designated subobject makes it
+  exact.
   `Step.initAgg`'s prefill changes with this: in PR 3 it zeroes only
-  the bytes no step of the initialiser touches at all (`stepsCover`, as
-  `Red.litStartAgg` does), leaving a byte a bit-field step partly covers
-  as today; PR 4, whose bytes have per-bit determinacy, narrows it to
+  the bytes no step of the initialiser writes any bit of, so a byte
+  holding an initialised bit-field keeps its bits until the field's
+  step (today's `stepsCover` counts such a byte only when the field
+  fills it, so PR 3's coverage must count partial bit-field steps too); PR 4, whose bytes have per-bit determinacy, narrows it to
   the bits no step covers, for `Red.litStartAgg` too (Open for PR 4). It
   writes not the members' bytes, so it makes no silent write to a
   volatile member (on a backward jump, `volatile struct S v = { again ?
@@ -607,8 +615,10 @@ does. Decision 52's subobject provenance makes them exact (section 8).
   `struct S *` and one through `int *` are defined, and an access
   through `struct T *` (`struct T { int x; }`) is not: it accesses the
   `S` object, which `T` neither is nor contains, although both have an
-  `int` at offset 0. Decision 52's designated subobject replaces the
-  selection. In untyped storage, a byte with no tag accepts any access
+  `int` at offset 0, with the `S` designation known (a declared `S`,
+  or after decision 52); through a pointer of lost designation the
+  interim above accepts that load. Decision 52's designated subobject
+  replaces the selection. In untyped storage, a byte with no tag accepts any access
   (6.5p6's last sentence: the lvalue's type is the effective type for
   that access, so `memset` to zero, then an `int` read, is defined); the
   tagged bytes of the range must carry tags of one object `O` at
@@ -635,6 +645,15 @@ does. Decision 52's subobject provenance makes them exact (section 8).
 | environment's private static storage (`EnvStatic`) | `none` | as `EnvStatic` admits today: `object true`, or `object false` for read-only storage (a foreign `static const int` reachable through an exported pointer) |
 | TLS instances (#156) | their template's type | `object true` |
 | IR slots (`AllocSlots`, both IRs) | the source object's type, copied by lowering (replaces `SlotDecl.writable`) | `object true` |
+
+The environment's private static storage has `ty = none` because its
+type is unknown, not because it has none. It needs a third case
+(`ty := .unknown`, or a flag) that keeps it from 6.5p6's rules for
+storage with no declared type: a store sets no effective type there,
+and accesses are not checked. That is more defined than C17, named under
+the convention: a foreign `static int` written through a `float *`
+is defined, and alias analysis may not assume otherwise for pointers the
+environment returns.
 
 ## 5. Part 4: one `AByte` redesign
 
@@ -758,9 +777,12 @@ copy's, and neither kind of copy turns a known bit into an unknown one. `Ptr` st
   relation, `ByteConcr b w` (each determinate bit of `b` is that bit of
   `w`), the same one `Bridge.ByteRel` uses, so a field written to 1 in a
   partly indeterminate byte is seen as 1 by the environment.
-- **Room for "unspecified".** 6.2.6.1p6 gives padding unspecified, not
-  indeterminate, values after a member store or a structure assignment:
-  a character read of it is defined and sees some value. Today a
+- **Room for "unspecified".** 6.2.6.1p6 gives padding unspecified
+  values after a member store or a structure assignment (an unspecified
+  value is one kind of indeterminate value, 3.19.2, but a character type
+  has no trap representation, so a character read of it is defined and
+  sees some value). The model therefore gives such a byte a concrete,
+  character-readable value of its choice (`PadStore`), not unknown bits. Today a
   whole-value store gives the padding integer bytes of its choice
   (`PadStore`), and a member store keeps the padding's bytes (a "more
   defined" row). Fresh identities are not the way to free the latter:
@@ -772,8 +794,10 @@ copy's, and neither kind of copy turns a known bit into an unknown one. `Ptr` st
 
 Named costs (in the convention): a `memcpy` of indeterminate bytes, and a
 compare-exchange's write-back, may not be dropped or replaced by other
-bits, since a later compare-exchange can tell; an ordinary copy of an
-indeterminate value may (it gets a fresh identity).
+bits, since a later compare-exchange can tell; an ordinary value copy
+may relax only the correlation of its unknown bits (they get fresh
+identities): it still transfers the known bits, and its observable
+stores are owed as any store is.
 
 ### 5.3 The bridge
 
@@ -916,7 +940,7 @@ final head.
 |---|---|---|---|
 | 1 | the convention, applied to every entry; *The profile and its costs* table | approval | none (docs only) |
 | 2 | `C.Profile`, `Linked.profile : Nat → Profile` (no `WF` conjunct), `Opts.profile`, the driver's classification, **the Correctness.lean `srcOf` change** under "Statement change (needs Kim)" at the top of its body | approval; Kim, for the statement | small: every `C.Linked` and `Opts` literal (about 170 sites, nearly all tests), `srcOf`, `Linked.link`; five lowering lemmas generalised over the profile; statement-deps goldens |
-| 3 | `Layout.lean` (moves, no renames); `ObjType`, `Block.ty`, `Block.eff`, `BlockKind` with `mergeable`; `Leaf` and the attributes; writability per byte; volatility per byte (replacing #162's ranges if it has landed); inherited qualifiers in initialisation; IR slots carry `ty` | approval; #165 merged; #162 settled (Q1) | medium: about 90 lines in 22 proof files that use `isWritable`, `BlockKind`, `localKind`, `objKind`, `.object true/false` (Bridge `Access`, `Lemmas`, `StepWait`, `SlotLemmas`, `LiveOwner`, `EnvLemmas`; Proof `Lower/ScopeObjs`, `SimAlloc`, `Activation`, `CStep/Mem`, `CStep/Alloc`; `Main/StartBlocks`, `StartMem`, `DataImage`), mostly replacing a Boolean by the per-byte predicate with the same proof; the two IR semantics and lowering (slot types copied, so the C/IR memory equality still holds); about 300 mechanical edits in the semantic tests (`Mem.alloc` arity, block literals). The risky spot is the lowering simulation of stores, which today matches `isWritable` of equal blocks; with equal `ty` it matches `WritableAt` the same way |
+| 3 | `Layout.lean` (moves, no renames); `ObjType`, `Block.ty`, `Block.eff`, `BlockKind` keeping `mergeable` if strings PR-A has introduced it (PR 3 does not introduce mergeable storage itself); `Leaf` and the attributes; writability per byte; volatility per byte (replacing #162's ranges if it has landed); inherited qualifiers in initialisation; IR slots carry `ty` | approval; #165 merged; #162 settled (Q1) | medium: about 90 lines in 22 proof files that use `isWritable`, `BlockKind`, `localKind`, `objKind`, `.object true/false` (Bridge `Access`, `Lemmas`, `StepWait`, `SlotLemmas`, `LiveOwner`, `EnvLemmas`; Proof `Lower/ScopeObjs`, `SimAlloc`, `Activation`, `CStep/Mem`, `CStep/Alloc`; `Main/StartBlocks`, `StartMem`, `DataImage`), mostly replacing a Boolean by the per-byte predicate with the same proof; the two IR semantics and lowering (slot types copied, so the C/IR memory equality still holds); about 300 mechanical edits in the semantic tests (`Mem.alloc` arity, block literals). The risky spot is the lowering simulation of stores, which today matches `isWritable` of equal blocks; with equal `ty` it matches `WritableAt` the same way |
 | 4 | `C/Bytes.lean`: `UndefId`, the new `AByte`, `Mem.undefNext`; `encode`/`Decode`/`intByte`/`intAByte`; fresh identities on value stores; per-bit determinacy in `BitField.lean` and the bit-field initialisation rules; `ByteSame` | PR 3 | medium: `.undef` appears about 200 times (about 130 in tests; the rest in `CStep/Mem`, `Lower/ExprOwn`, `Linearise/Sim`, `Progress/Pres`, both IR semantics, `Bridge/Rel`, `Bridge/Lemmas`, `Main/StartMem`); `Bridge.ByteRel` one new case; the C/IR memory equality needs both to advance `undefNext` alike, which they do while every C store is one IR store (an optimisation that splits or drops stores will need the memory relation up to renaming of identities, which it needs anyway for placements). The spike is untouched |
 | 5 | atomic aggregates (section 7) and the CAS-over-padding corollary in CONCURRENCY.md | PR 4; #165 merged; a lean-c-frontend change keeping a typed atomic node for non-lock-free operations (section 7) | medium: new rules (refused by the intake), `AggsLaidOut` with `nonAtomic` and its progress lemma (`Proof/Progress/Expr.lean`), and, once the frontend keeps the nodes, their lowering to helper calls |
 

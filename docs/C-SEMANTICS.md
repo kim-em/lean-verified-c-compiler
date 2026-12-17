@@ -3750,7 +3750,7 @@ never silent (`vol_add_not_silent`).
   the value the write stored, and GCC does not read the object again
   (`int h(void) { return c += 200; }` returns the register it stored).
   This is a model choice for a volatile object, whose value after the
-  write C does not otherwise pin down. <a id="c17-53"></a>*More defined than C17 (6.5.16p3): forbids* re-reading the volatile object for the value (which GCC does not do either). A postfix operator's value is the
+  write C does not otherwise pin down. <a id="c17-53"></a>*More defined than C17 (6.5.16p3): forbids* re-reading the volatile object for the value of a compound or a simple assignment (`VolStep.store` makes the same choice: `return (v = 1);` makes one write and returns the stored value), an extra observable read that C17's footnote permits (GCC does not make it either). A postfix operator's value is the
   value read (6.5.2.4p2).
 * **The footprint** has the read and the write, as for the ordinary
   forms, so the unsequenced-access checks are theirs: `WriteClash` for
@@ -4003,7 +4003,7 @@ are not seen (kim-em/lean-c-frontend#152,
 strong (which C allows, 7.17.7.4p5) and evaluates the argument only if
 it has side effects, so in `__atomic_compare_exchange_n(&x, &e, w++, w,
 5, 5)` the read of `w` is gone and the call's undefined behaviour
-(6.5p2) is not seen (kim-em/lean-c-frontend#158, `frontend_cas_weak_dropped`). <a id="c17-55"></a>*More defined than C17 (6.5p2): forbids* treating a call whose dropped order argument reads what another argument writes as undefined; C17's own `atomic_fetch_add_explicit(&y, ++p, p)` is such a call, while a runtime `weak` argument is GNU-only. On a fetch of
+(6.5p2) is not seen (kim-em/lean-c-frontend#158, `frontend_cas_weak_dropped`). <a id="c17-55"></a>*More defined than C17 (6.5p2): forbids* treating a call as undefined whose order argument conflicts with another argument, both where the frontend drops a plain order read (`atomic_fetch_add_explicit(&y, ++p, p)`) and where it hoists a side-effecting order into a temporary before the other operands (`atomic_fetch_add_explicit(&y, p, (p = 1, memory_order_relaxed))`, whose read of `p` then follows the write); a runtime `weak` argument is GNU-only. On a fetch of
 an object that is not lock-free it makes a compare-exchange loop of
 `libatomic` calls in a statement expression, which the semantics
 evaluates as any other (`frontend_init_and_loops`). The rules check the same
@@ -6507,9 +6507,9 @@ come next (docs/design/C17-PROFILE.md, section 3).
 | [Volatile accesses](#c17-50) | 6.7.9p19 | moving the implicit zeroing of a subobject away from its place in layout order among the stores, for volatile objects (where it is an event) and ordinary ones alike: in `int a[3] = { [0] = 1, [2] = (a[1] = 9, 2) };` the zero of `a[1]` comes before the last initialiser, so `a[1]` ends as 9 (the intake refuses this list, `Slice.checkInitOrder`) |
 | [Volatile accesses](#c17-51) | 6.7.9p23 | evaluating an initialiser anywhere but immediately before its own store, in the frontend's step order, for volatile and other objects alike (`int a[2] = {1, a[0]};` always reads `a[0]` after its store) |
 | [Volatile accesses](#c17-52) | 6.7.3p6 | treating a non-volatile access to a volatile object as unreachable (#162's `RedUB.volObj` makes it undefined) |
-| [Volatile read-modify-write](#c17-53) | 6.5.16p3 | re-reading the volatile object for the value (which GCC does not do either) |
+| [Volatile read-modify-write](#c17-53) | 6.5.16p3 | re-reading the volatile object for the value of a compound or a simple assignment (`VolStep.store` makes the same choice: `return (v = 1);` makes one write and returns the stored value), an extra observable read that C17's footnote permits (GCC does not make it either) |
 | [Volatile read-modify-write](#c17-54) | 6.5p2, 5.1.2.3p3; decision 26 | reordering the right operand's volatile accesses after the read, or a sibling's between the read and the write |
-| [Atomics](#c17-55) | 6.5p2 | treating a call whose dropped order argument reads what another argument writes as undefined; C17's own `atomic_fetch_add_explicit(&y, ++p, p)` is such a call, while a runtime `weak` argument is GNU-only |
+| [Atomics](#c17-55) | 6.5p2 | treating a call as undefined whose order argument conflicts with another argument, both where the frontend drops a plain order read (`atomic_fetch_add_explicit(&y, ++p, p)`) and where it hoists a side-effecting order into a temporary before the other operands (`atomic_fetch_add_explicit(&y, p, (p = 1, memory_order_relaxed))`, whose read of `p` then follows the write); a runtime `weak` argument is GNU-only |
 | [Atomics](#c17-56) | 7.1.4p1 | treating a successful compare-exchange with a read-only `*expected` as unreachable |
 | [Atomics](#c17-57) | 7.1.4p1, 6.3.2.1p2 | treating an indeterminate or dangling operand of C17's by-value atomic functions as unreachable |
 | [Atomics](#c17-58) | 6.7.3p6 | assuming that a `const` atomic member keeps its value across an atomic operation through a pointer to it, as for an ordinary `const` member (*Writability*) |
@@ -6538,7 +6538,7 @@ come next (docs/design/C17-PROFILE.md, section 3).
 | [Known imprecisions (TODO)](#c17-81) | 6.7.9p9, 6.7.9p10, 6.2.6.1p6 | emitting other values for those bytes, or folding a character read of one to a value other than zero |
 | [Known imprecisions (TODO)](#c17-82) | 6.2.7p1, p2, 6.7.5p7 | treating a program that declares an object with both types as unreachable (no compilation by the driver pays it: it refuses alignment specifiers on members) |
 | [Known imprecisions (TODO)](#c17-83) | 6.3.1.4p1 | exploiting the initialiser's undefined behaviour to discard the execution, or emitting a byte other than the frontend's folded one |
-| [Known imprecisions (TODO)](#c17-84) | TS 6010, 6.5.2.3, 6.5.16p3 | choosing the designator-first schedule and treating the execution as undefined before `f(p)`'s events (`RefinesStatement` keeps the trace up to the source's undefined behaviour); the intake refuses bit-field accesses, so no compiled program meets it |
+| [Known imprecisions (TODO)](#c17-84) | TS 6010, 6.5.2.3, 6.5.16p3 | committing the ambiguous pointer at the designator, before `f(p)` runs: `Red.member` commits at designation, so a designator-first schedule chooses the block then, and `f`'s `p - 1` becomes the undefined use, after `f`'s earlier events; the model's later commitment lets `f`'s subtraction choose the other block, so the cost is the earlier commitment, not an earlier undefined behaviour (the intake refuses bit-field accesses, so no compiled program meets it) |
 | [Known imprecisions (TODO)](#c17-85) | 6.5.16.1p3 | assuming that the source and destination of a bit-field or member assignment do not overlap inexactly |
 | [Known imprecisions (TODO)](#c17-86) | 6.5p2 | treating an unsequenced character read of a bit-field's byte as undefined, and interleaving the read-modify-writes of two overlapping fields, which loses a store |
 | [Known imprecisions (TODO)](#c17-87) | 6.5p2, 6.5.16p3 | interleaving the field's read-modify-write with the other store |
@@ -7564,7 +7564,7 @@ checked for compatibility (*Type compatibility*).
   schedules of both kinds: one that runs `f` first, whose events come
   before the undefined behaviour as here, and one that evaluates the
   designator first, undefined before them. The model has only the first
-  kind, so it is more defined than C. <a id="c17-84"></a>*More defined than C17 (TS 6010, 6.5.2.3, 6.5.16p3): forbids* choosing the designator-first schedule and treating the execution as undefined before `f(p)`'s events (`RefinesStatement` keeps the trace up to the source's undefined behaviour); the intake refuses bit-field accesses, so no compiled program meets it. Committing at designation needs a step of the
+  kind, so it is more defined than C. <a id="c17-84"></a>*More defined than C17 (TS 6010, 6.5.2.3, 6.5.16p3): forbids* committing the ambiguous pointer at the designator, before `f(p)` runs: `Red.member` commits at designation, so a designator-first schedule chooses the block then, and `f`'s `p - 1` becomes the undefined use, after `f`'s earlier events; the model's later commitment lets `f`'s subtraction choose the other block, so the cost is the earlier commitment, not an earlier undefined behaviour (the intake refuses bit-field accesses, so no compiled program meets it). Committing at designation needs a step of the
   designator of its own.
 * No assignment checks C17 6.5.16.1p3 (a value read from an object
   that overlaps the one stored, other than exactly and with a compatible
