@@ -562,10 +562,21 @@ union's bytes beyond the stored member, stay indeterminate. A
 character-typed read of them is then undefined, where 6.2.6.1p6 and p7
 make them unspecified values (docs/C-SEMANTICS.md, *Padding*). This is
 the same defect as indeterminate `unsigned char` arithmetic, so one fix
-covers both. A character read of an indeterminate byte yields an
-unspecified value, except in the 6.3.2.1p2 case. The fix covers the
-bytes a member store leaves, not only those of objects never written,
-and the member-store case is one of its tests. With it, σ_gcc's "kept"
+covers both, within this scope:
+
+* the bytes that 6.2.6.1p6 and p7 make unspecified yield unspecified
+  values for a read of any type. These are padding, and a union's
+  other-member bytes after a member store. The value is unspecified
+  byte-wise: each such byte is some arbitrary byte, and the read decodes
+  them;
+* a character read of a never-written object yields an unspecified
+  value, except in the 6.3.2.1p2 case;
+* a non-character read of a never-written object is out of scope and
+  stays as it is (section 11).
+
+Its tests are `u.c = 1;` followed by a read of `u.i` (for `union { char
+c; int i; }`), a read of a padding byte, and a character read of a
+never-written array. With it, σ_gcc's "kept"
 outcome for `padding.member` and `padding.memberEnclosing` reads as an
 unspecified value, which C17 allows. The fix comes before PR 3, whose
 sound-half proof for σ_gcc needs it.
@@ -654,6 +665,11 @@ to keep.
    statement change), then the widening.
 
 ## 11. Open for implementing PRs
+
+* Non-character reads of never-written objects, which the
+  indeterminate-read fix (section 9) leaves as they are. This is the
+  separate queued item about indeterminate values and 6.3.2.1p2, which
+  gets its own design note. That note points back to this one.
 
 * The PR that enables C99 units (2a) uses the frontend's native `c99`
   and `gnu99` dialects with `Profile.std = .c99`. It tests a syntax
