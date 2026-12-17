@@ -10,6 +10,7 @@ import VerifiedCCSpec.Spike.Lang
 import VerifiedCCSpec.C.Mem
 import VerifiedCCSpec.C.SmallGaps
 import VerifiedCCSpec.C.Value
+import VerifiedCCSpec.C.AbiDomain
 import VerifiedCCSpec.C.Program
 import VerifiedCCSpec.C.EvalOrder
 import VerifiedCCSpec.C.Tls
@@ -32,6 +33,8 @@ import VerifiedCCSpec.Target.X64.Machine
 import VerifiedCCSpec.Target.X64.Link
 import VerifiedCCSpec.Target.X64.Open
 import VerifiedCCSpec.Target.X64.Obj
+import VerifiedCCSpec.Target.X64.Event
+import VerifiedCCSpec.Target.X64.Abi
 import VerifiedCCSpec.Frontend.Slice
 import VerifiedCCSpec.Frontend.Typed
 import VerifiedCCSpec.Frontend.Bounds
