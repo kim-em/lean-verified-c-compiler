@@ -1,0 +1,115 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCC.Proof.Lower.TInvTests
+import VerifiedCC.Proof.Lower.SimEnv
+import VerifiedCC.Proof.Progress.Main
+
+/-!
+# Tests of the progress invariant at the flag
+
+Regressions for `Progress.UnitsAt`, `Progress.SInvAt` and the ABI facts
+with the floats slice (`fl = true`), on `double f(void) { return 1.0; }`
+(`dblUnit`), whose unit has `TypedAt true` but not `Typed`:
+
+- the unit has `Progress.UnitsAt true` and not `Progress.Units`;
+- it does not get stuck (`C.progress` at `true`);
+- every C step from a waiting state with `SInvAt true` keeps it
+  (`SInvAt.step`), a call in to `f` among them;
+- the start of `f`'s body has the statement facts at `true`
+  (`GoodSAt true`) and has no `SInv` at `false`;
+- the floating constant `1.0` has the expression facts (`GE.floatConst`),
+  and `f`'s returning state has `SInvAt`'s result type facts
+  (`noAbiTy` of `double` is `false`);
+- a `double` crosses the ABI boundary at `true` (`AbiTyRAt true`) and
+  not at `false`;
+- `ParamOK` refuses a K&R `float` parameter passed as a `double`, which C
+  converts at entry, and admits a `double` parameter passed as a
+  `double`.
+
+Owner: lane A (`Lower.correct`).
+-/
+
+namespace VerifiedCC.Proof.Lower.SInvAtTests
+
+open CFrontend CFrontend.Ast VerifiedCC.Frontend VerifiedCC.Proof.Lower VerifiedCC.Proof.Lower.TInvTests
+open VerifiedCC.IR.Lc.LowerTests VerifiedCC.Sem
+
+/-- `dblUnit` has the progress invariant's facts of the units at `true`. -/
+theorem dblUnit_unitsAt : Progress.UnitsAt true (srcL [dblUnit]) where
+  target := rfl
+  typed := dblUnit_typedAt
+  scope := by
+    intro P hP
+    simp only [List.mem_singleton] at hP; subst hP
+    show Progress.Scoped.check dblUnit = true
+    decide
+
+/-- And not at `false`. -/
+example : ¬ Progress.Units (srcL [dblUnit]) := fun h => by
+  have h₁ : Typed dblUnit := h.typed dblUnit (by simp)
+  have := congrArg Prod.fst typed_check_pin
+  simp only at this; rw [show Typed.check dblUnit = true from h₁] at this; cases this
+
+/-- **Progress at `true`**: the linked unit of `double f(void) { return
+1.0; }` never gets stuck from a startup memory. -/
+example (E : C.EnvSpec) {m₀ : C.Mem} (h₀ : C.InitMem (srcL [dblUnit]) m₀) (tr : List C.Event) :
+    ¬ Behaves (C.openLTS (srcL [dblUnit]) E) (.wait [] m₀, []) (.stuck tr) :=
+  C.progress E _ dblUnit_unitsAt h₀ tr
+
+/-- Every C step from a waiting state of `dblUnit` with `SInvAt true`, a
+call in to `f` among them, keeps `SInvAt true`. -/
+example {E : C.EnvSpec} {log : List C.Event} {m : C.Mem} {l} {s' : C.State}
+    (hs : Progress.SInvAt true (srcL [dblUnit]) (.wait [] m)) (h : C.Step (srcL [dblUnit]) E log (.wait [] m) l s') :
+    Progress.SInvAt true (srcL [dblUnit]) s' :=
+  Progress.SInvAt.step dblUnit_unitsAt h hs
+
+/-- The start of `f`'s body has the statement facts at `true`. -/
+example : Progress.GoodSAt true dblUnit dblAct [] (.block #[] #[.ret (some oneD)]) := by
+  unfold Progress.GoodSAt; decide
+
+/-- And no `SInv` without the flag: `return 1.0;` is untyped at `false`. -/
+example {a' : C.Act} (hu : a'.unit = 0) (hf : a'.fn = dblFn)
+    (hb : a'.body = jumpBody (.block #[] #[.ret (some oneD)])) {k stk m} :
+    ¬ Progress.SInv (srcL [dblUnit]) (.stmt (.block #[] #[.ret (some oneD)]) k a' stk m) := by
+  rintro ⟨-, -, P, B, hP, ⟨h, -⟩, -⟩
+  rw [hu] at hP; cases hP
+  have he : Progress.ctxOf dblUnit a' = Progress.ctxOf dblUnit dblAct := by
+    simp [Progress.ctxOf, hb, dblAct]
+  rw [he, hf] at h; revert h; decide
+
+/-- The floating constant `1.0` has the expression facts. -/
+example : Progress.GE (srcL [dblUnit]) dblAct oneD := .floatConst (fk := .double) rfl rfl rfl
+
+/-- `f`'s returning state has the result type facts: `double` has an ABI
+value, and is no structure or union. -/
+example : C.noAbiTy (srcL [dblUnit]).target dblFn.type.ret.ty = false ∧
+    ∀ c, dblFn.type.ret.ty ≠ .composite c :=
+  ⟨rfl, fun c h => by cases h⟩
+
+/-- A `double` crosses the ABI boundary at `true`, to its floating IR
+type, and not at `false`. -/
+example {f : C.FFmt} (hf : C.fltFmt Target.x86_64_linux .double = some f) :
+    AbiTyRAt true Target.x86_64_linux (.float .double) (.flt f) :=
+  ⟨by simp [Compile.Lower.styOf?, hf], fun q h => by cases h⟩
+
+example {t : IR.Sty} : ¬ AbiTyR Target.x86_64_linux (.float .double) t := fun h => by
+  simp [AbiTyRAt, Compile.Lower.styOf?] at h
+
+/-- A parameter `x` of declared type `t`, passed as `inc`. -/
+def param (inc t : QualType) : Param := { incoming := inc, var := { name := "x", type := t, align := 8, loc := pos0 } }
+
+/-- `ParamOK` refuses a K&R `float` parameter passed as a `double`. -/
+example {T slotOf decls st} :
+    ¬ ParamOK T slotOf decls (param dblTy (.mk (.float .float) {} none)) st :=
+  fun h => by have := h.2.2.2 .double .float rfl rfl; cases this
+
+/-- And admits, of the floating kinds, a `double` passed as a `double`. -/
+example : ∀ fk₁ fk₂, (param dblTy dblTy).incoming.ty.nonAtomic = .float fk₁ →
+    (param dblTy dblTy).var.type.ty.nonAtomic = .float fk₂ → fk₁ = fk₂ := by
+  intro fk₁ fk₂ h₁ h₂
+  simp only [param, dblTy, QualType.ty, CType.nonAtomic] at h₁ h₂
+  cases h₁; cases h₂; rfl
+
+end VerifiedCC.Proof.Lower.SInvAtTests

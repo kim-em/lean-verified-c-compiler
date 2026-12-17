@@ -64,19 +64,12 @@ theorem objPos_toAbiRet {L : C.Linked} {cs es} {m m' : C.Mem} {t v r} (h : C.ToA
 /-! ### Hypotheses -/
 
 /-- The C result type of every function the units lower lowers to its
-lowering's (a fact of the first slice, which has no function returning
-a function pointer). With the floats slice, only of a result type that
-is not floating: that is what the progress invariant gives of a
-returning state (`Progress.SInv` at `.ret`), and the facts of a floating
-result are the ABI facts at the flag of floats PR 3b-2h3. Without it,
-the proposition is the first slice's, unrestricted, since lowering at
-`false` refuses a floating result (`sigOf?_fltRet`). It holds at either
+lowering's, at the flag `fl` (`RetTyRAt fl`; a fact of the first slice,
+which has no function returning a function pointer). It holds at either
 flag of every list of units (`retsOKAt`). -/
-def RetsOKAt : Bool → List Program → Prop
-  | false, ps => ∀ (u : Nat) P d body fn, ps[u]? = some P →
-      Lower.func Target.x86_64_linux P d body false = .ok fn → RetTyR Target.x86_64_linux d.type.ret fn.sig.ret
-  | true, ps => ∀ (u : Nat) P d body fn, ps[u]? = some P → Lower.func Target.x86_64_linux P d body true = .ok fn →
-      C.isFltTy d.type.ret.ty = false → RetTyR Target.x86_64_linux d.type.ret fn.sig.ret
+def RetsOKAt (fl : Bool) (ps : List Program) : Prop :=
+  ∀ (u : Nat) P d body fn, ps[u]? = some P →
+    Lower.func Target.x86_64_linux P d body fl = .ok fn → RetTyRAt fl Target.x86_64_linux d.type.ret fn.sig.ret
 
 /-- `RetsOKAt` without the floats slice. -/
 abbrev RetsOK := RetsOKAt false
@@ -89,46 +82,9 @@ theorem noFn_of_retFnPtr {q : QualType} (h : retFnPtr q = false) :
   simp only [QualType.ty] at hg; subst hg
   simp [retFnPtr, hq] at h
 
-/-- A type that is not floating lowers alike at either flag. -/
-theorem styOf?_noFlt {T : Target} {c : CType} (h : C.isFltTy c = false) (fl : Bool) :
-    styOf? T c fl = styOf? T c := by
-  cases fl with
-  | false => rfl
-  | true =>
-    cases c with
-    | int k => cases k <;> rfl
-    | float k => simp [C.isFltTy] at h
-    | complex k => simp [C.isFltTy] at h
-    | _ => rfl
-
-/-- The lowered signature at `false` has no floating result. -/
-theorem sigOf?_fltRet {T : Target} {f : FunType} {sig : Sig} (h : sigOf? T f = some sig) :
-    C.isFltTy f.ret.ty = false := by
-  unfold sigOf? at h
-  cases hm : f.params.mapM (fun q => styOf? T q.ty) with
-  | none => rw [hm] at h; cases h
-  | some ps =>
-    rw [hm] at h
-    simp only [Option.bind_eq_bind, Option.bind_some] at h
-    split at h
-    · rename_i hv; rw [hv]; rfl
-    · cases hs : styOf? T f.ret.ty with
-      | none => rw [hs] at h; cases h
-      | some t =>
-        clear h hm
-        revert hs
-        generalize f.ret.ty = c
-        intro hs
-        cases c with
-        | float k => simp [styOf?] at hs
-        | complex k => simp [styOf?] at hs
-        | atomic b q w => simp [styOf?] at hs
-        | _ => rfl
-
-/-- **A lowered function's result type**, at either flag, when it is not
-floating. -/
+/-- **A lowered function's result type**, at either flag. -/
 theorem retTyR_ofAt {T : Target} {f : FunType} {sig : Sig} {fl : Bool} (h : sigOf? T f fl = some sig)
-    (hr : retFnPtr f.ret = false) (hn : C.isFltTy f.ret.ty = false) : RetTyR T f.ret sig.ret := by
+    (hr : retFnPtr f.ret = false) : RetTyRAt fl T f.ret sig.ret := by
   unfold sigOf? at h
   cases hm : f.params.mapM (fun q => styOf? T q.ty fl) with
   | none => rw [hm] at h; cases h
@@ -141,14 +97,11 @@ theorem retTyR_ofAt {T : Target} {f : FunType} {sig : Sig} {fl : Bool} (h : sigO
       | none => rw [hs] at h; cases h
       | some t =>
         rw [hs] at h; cases h
-        rw [styOf?_noFlt hn] at hs
         exact .inr ⟨t, rfl, hs, noFn_of_retFnPtr hr⟩
 
 /-- **`RetsOKAt` holds**, at either flag. -/
-theorem retsOKAt : ∀ (fl : Bool) (ps : List Program), RetsOKAt fl ps
-  | false, _ => fun _ _ _ _ _ _ hf =>
-    retTyR_ofAt (func_inv hf).2.1 (func_retFnPtr hf) (sigOf?_fltRet (func_inv hf).2.1)
-  | true, _ => fun _ _ _ _ _ _ hf hn => retTyR_ofAt (func_inv hf).2.1 (func_retFnPtr hf) hn
+theorem retsOKAt (fl : Bool) (ps : List Program) : RetsOKAt fl ps :=
+  fun _ _ _ _ _ _ hf => retTyR_ofAt (func_inv hf).2.1 (func_retFnPtr hf)
 
 /-- What the overall relation needs of the expression match at the
 return of an internal call: a suspended expression, its hole filled
@@ -202,7 +155,7 @@ theorem retInternal_step (hU : Progress.Units (srcL ps)) (hres : ResumesInt EM)
       refine ⟨_, hst, .inr (.inr ⟨meas .skip K', .expr (hA'.setDst dst v) hX hV
         (hres X e c k' a₀ dst _ _ a'' fp e' v _ _ hsusp hpl (passable_not_indet hp) (dstOK_of hdc.1 hrv) hfm)
         (Nat.le_refl _) hs₀ (hdc.2.setDst dst v), ?_⟩)⟩
-      exact Inv.step hU hst hinv fun m₃ h₃ => by
+      exact InvAt.step hU hst hinv fun m₃ h₃ => by
           cases h₃; exact objPos_freeAll _ (ret_objPos hinv)
     · exact ⟨_, .retIndetUB hp, .inl rfl⟩
 
@@ -231,7 +184,7 @@ theorem retOut_step (hU : Progress.Units (srcL ps)) (hR : RetsOK ps) {i v k a st
       rw [hk, ← freeAll_ext]; exact hx.ext _
     have hst := C.Step.retOut (L := srcL ps) (E := E) (log := log) (hs.notInternal hn) hr' hx'
     refine ⟨_, hst, .inr (.inr ⟨0, .wait (hs.recordEv _) (fun r => (hdc.any hn r).recordEv _) (memEq_withExt _ _), ?_⟩)⟩
-    exact Inv.step hU hst hinv fun m₄ h₄ => by
+    exact InvAt.step hU hst hinv fun m₄ h₄ => by
       cases h₄
       exact objPos_exposeClosure hx' (objPos_freeAll _ (objPos_toAbiRet hr' (ret_objPos hinv)))
 
@@ -244,7 +197,7 @@ theorem retOutUB_step (hR : RetsOK ps) {i v k a stk m K a' stk' m'}
   cases hms with
   | ret hA hk hrv hs hdc hm =>
     have hrt := hR _ _ _ _ _ hA.prog hA.fn
-    refine ⟨_, .retOutUB (hs.notInternal hn) (.inl (CStep.noAbiTy_false hinv.1.2.1)) (fun t ht c hc => by
+    refine ⟨_, .retOutUB (hs.notInternal hn) (.inl hinv.1.2.1) (fun t ht c hc => by
       simp at ht; subst ht; exact absurd hc (hinv.1.2.2 c)) ?_, .inl rfl⟩
     rintro ⟨m₁, r, h⟩
     rw [retTyR_nonAtomic hrt] at h

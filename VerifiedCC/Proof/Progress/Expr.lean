@@ -51,6 +51,7 @@ theorem red_GR {r r' : RExpr} {m m' : Mem} (h : Red ⟨L, a⟩ r m r' m') (hr : 
       | localVar => simp [kidsOf] at hk
       | globalVar => simp [kidsOf] at hk
       | intConst => simp [kidsOf] at hk
+      | floatConst => simp [kidsOf] at hk
       | sizeofType => simp [kidsOf] at hk
       | alignofType => simp [kidsOf] at hk
       | node hk' hn hes hseq =>
@@ -464,14 +465,14 @@ theorem intEnumCall_none {L : Linked} (hP : ParamsNotEnum L) {u₀ : Nat} {m : M
     {fty : FunType} {kids : List RExpr} : ¬ IntEnumCall L u₀ m args fty kids :=
   fun ⟨_, _, _, _, _, u, sym, d, body, _, _, _, _, _, _, _, hd, ⟨q, hq, e, he⟩, _⟩ => hP u sym d body hd q hq e he
 
-/-- A call with no floating argument or result is not outside the
-domain. -/
+/-- A call with no argument or result of a type without an ABI value
+(`noAbiTy`) is not outside the domain. -/
 theorem not_fltCallOut {L : Linked} {E : EnvSpec} {log : List Event} {u₀ : Nat} {m : Mem}
-    {args : Array Ast.Expr} {fty : FunType} {kids : List RExpr} (ha : ∀ x ∈ args.toList, isFltTy x.ty.ty = false)
-    (hr : isFltTy fty.ret.ty = false) : ¬ FltCallOut L E log u₀ m args fty kids := by
+    {args : Array Ast.Expr} {fty : FunType} {kids : List RExpr} (ha : ∀ x ∈ args.toList, noAbiTy L.target x.ty.ty = false)
+    (hr : noAbiTy L.target fty.ret.ty = false) : ¬ FltCallOut L E log u₀ m args fty kids := by
   rintro ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, ⟨x, hx, h⟩ | h⟩
-  · rw [CStep.noAbiTy_false (ha x hx)] at h; cases h
-  · rw [CStep.noAbiTy_false hr] at h; cases h
+  · rw [ha x hx] at h; cases h
+  · rw [hr] at h; cases h
 
 -- Varargs.
 /-- Nor, in units with no variadic definition, a variadic call
@@ -502,8 +503,8 @@ theorem aggsLaidOut_args {T : Target} {cs : Array Composite} {args : Array Ast.E
 /-- What a full expression that is not a value can do next. -/
 def Next (L : Linked) (a : Act) (m : Mem) (r : RExpr) : Prop :=
   (∃ r'' m', Red ⟨L, a⟩ r m r'' m') ∨ RedInSlice L.target r ∨
-    (∃ fn args fty ty kids, r = .op (.call fn args fty) ty kids ∧ (∀ x ∈ args.toList, isFltTy x.ty.ty = false) ∧
-      (∀ x ∈ args.toList, ∀ c, x.ty.ty ≠ .composite c) ∧ isFltTy fty.ret.ty = false ∧ ∀ k ∈ kids, k.done.isSome) ∨
+    (∃ fn args fty ty kids, r = .op (.call fn args fty) ty kids ∧ (∀ x ∈ args.toList, noAbiTy L.target x.ty.ty = false) ∧
+      (∀ x ∈ args.toList, ∀ c, x.ty.ty ≠ .composite c) ∧ noAbiTy L.target fty.ret.ty = false ∧ ∀ k ∈ kids, k.done.isSome) ∨
     ∃ ty nm fe, r = .op (.builtin .trap ⟨[]⟩ nm fe) ty []
 
 theorem holesL_zero : ∀ {ks : List RExpr}, holesL ks = 0 → ∀ k ∈ ks, k.holes = 0
@@ -519,6 +520,7 @@ theorem ge_red {m : Mem} {e : Ast.Expr} (h : GE L a e) : ∃ r'' m', Red ⟨L, a
   | localVar hx => obtain ⟨b, hb⟩ := Option.isSome_iff_exists.1 hx; exact ⟨_, _, .localVar hb⟩
   | globalVar hs => obtain ⟨b, hb⟩ := Option.isSome_iff_exists.1 hs; exact ⟨_, _, .globalVar hb⟩
   | intConst => exact ⟨_, _, .intConst⟩
+  | floatConst ht hf hv => exact ⟨_, _, .floatConst ht hf hv⟩
   | sizeofType => exact ⟨_, _, .sizeofType⟩
   | alignofType => exact ⟨_, _, .alignofType⟩
   | node hk => exact ⟨_, _, .unfold hk⟩

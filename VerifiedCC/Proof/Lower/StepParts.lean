@@ -296,9 +296,7 @@ abbrev StepOut := StepOutAt false
 /-- **The parts of the expression-step theorem proved apart** (lane A12),
 with the expression's own parts (`done`, `dec`, `ready`) at the flag
 `fl`. At `true` these are statements only: their proofs at `true` are
-floats PR 3b-2h4's, after the progress invariant at the flag (3b-2h3),
-and until then `SettingAt true` and `InvAt true` hold of states without
-floating constants, calls or results only (`FLOATS.md`). -/
+floats PR 3b-2h4's (`FLOATS.md`). -/
 structure StepPartsAt (fl : Bool) : Prop where
   /-- The expression's lowered code has run: C catches up, then uses the
   value (`FullR`). -/
