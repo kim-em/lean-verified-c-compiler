@@ -157,9 +157,6 @@ These are restrictions of the supported domain, not σ choices. The place
 of an omitted subobject's zeroing among those stores is a choice
 (`c17-57`), part of `order.init` and `order.litInit`.
 
-The names are provisional. The implementing PR fixes the field types
-(section 11).
-
 **The shape of a field.** Each field is a relation `σ.f : P_f → O_f →
 Prop` between the field's choice points `P_f` and their outcomes `O_f`,
 where `σ.f p o` says that σ permits outcome `o` at point `p`. A rule that
