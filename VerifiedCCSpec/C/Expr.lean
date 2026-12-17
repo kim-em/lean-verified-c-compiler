@@ -327,6 +327,7 @@ def RExpr.earlyOk (calls : Bool) : RExpr → Bool
   | .val .. | .loc .. => true
   | .hole _ => false
   | .op (.call ..) _ kids => calls && earlyOkList calls kids
+  | .op (.compoundLit _ ⟨steps⟩) _ kids => initEarlyOk calls steps && earlyOkList calls kids
   | .op n _ kids => (liftThrough n || (liftSeqd n && seqRestEarlyOk calls n)) && earlyOkList calls kids
   | .seqd _ _ _ rest => rest.earlyOk calls
   | .pend _ e => e.earlyOk calls
@@ -336,6 +337,18 @@ def earlyOkList (calls : Bool) : List RExpr → Bool
   | [] => true
   | k :: ks => k.earlyOk calls && earlyOkList calls ks
 end
+
+/-- The bytes a compound assignment's early read holds (`Red.compoundRead`)
+of the bytes `raw` read as `c`, decoded as `x`: a pointer as its
+decoded value, copied whole (`Mem.encode`), as decoding other bytes as
+a pointer depends on the memory when it is done (`Mem.Decode.ptrInts`),
+and none if it is no pointer (indeterminate: conservatively); other
+bytes as they are. -/
+def heldBytes (c : Chunk) (raw : List AByte) (x : Val) : Option (List AByte) :=
+  match c, x with
+  | .ptr, .ptr p => Mem.encode .ptr (.ptr p)
+  | .ptr, _ => none
+  | _, _ => some raw
 
 /-- A compound assignment's read held (`Red.compoundRead`): the node's
 third operand. -/
@@ -1701,13 +1714,14 @@ has a volatile member. -/
   nor may a call start elsewhere while the read is held
   (`RExpr.rmwOpen`, `Step.call`). The bytes are decoded when the
   compound steps (`compoundHeld`), and the memory is left as it is (the
-  read's exposures are made then): so a pointer is held only as a whole
-  one, whose value does not depend on when it is decoded. -/
-  | compoundRead {n ty p f₁ r m l c al b off m₁ x blk} : compoundLhs n = some l →
+  read's exposures are made then), except a pointer's, which is held as
+  the pointer read, copied whole (`heldBytes`), as its value may depend
+  on when its bytes are decoded. -/
+  | compoundRead {n ty p f₁ r m l c al b off m₁ x blk bs} : compoundLhs n = some l →
       l.ty.quals.volatile = false → accessOf X.L.target l.ty = some (c, al) →
       r.done = none → r.earlyOk true = true → ¬ CallReadyIn r → m.Load c al p b off m₁ x → m.blocks b = some blk →
-      (c = .ptr → (Mem.wholePtr (Mem.getBytes blk off c.size)).isSome) →
-      Red X (.op n ty [.loc p f₁, r]) m (.op n ty [.loc p f₁, r, .val (.agg (Mem.getBytes blk off c.size)) []]) m
+      heldBytes c (Mem.getBytes blk off c.size) x = some bs →
+      Red X (.op n ty [.loc p f₁, r]) m (.op n ty [.loc p f₁, r, .val (.agg bs) []]) m
   /-- A compound assignment with its read held (`compoundRead`): its step,
   as if the object held the bytes read. The step stores to those same
   bytes, so the result is that of the compound with the earlier read.

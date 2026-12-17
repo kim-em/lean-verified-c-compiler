@@ -3860,13 +3860,14 @@ was run once (`scripts/mutation_check.py`) and killed by the named test.
 | `eo-pendfire-dead` | C/Expr | Red.pendFire: a pending store is made into a dead object | C/SemTestsEvalOrder `pend_fire_dead_ub` | not measured |
 | `eo-pendlift-conv` | C/EvalOrder | liftThrough: a pending store is not lifted out of a conversion's operand, so a load waits for it | C/SemTestsEvalOrder `pend_lift_load` | not measured |
 | `eo-pendliftseqd-comma` | C/EvalOrder | liftSeqd: a pending store is not lifted out of the comma's last operand | C/SemTestsEvalOrder `pend_lift_seqd` | not measured |
-| `eo-compoundread-call` | C/Expr | Red.compoundRead: a compound assignment may read its left operand before a call in its right operand | C/SemTestsCompoundCall `popcount_after_seq_no_unmarked_step` | not measured |
+| `eo-compoundread-call` | C/Expr | Red.compoundRead: the early-read eligibility check (`RExpr.earlyOk true`) is bypassed, so a compound may read before a builtin in its right operand (the ready-call check stays) | C/SemTestsCompoundCall `popcount_after_seq_no_unmarked_step` | not measured |
 | `eo-earlyok-src` | C/Expr | RExpr.earlyOk: an unevaluated operand counts as builtin- and call-free | C/SemTestsEvalOrder `compound_read_call_drop` | not measured |
 | `eo-compoundheld-mem` | C/Expr | Red.compoundHeld: the compound's step is made on the current object, not the bytes read early | C/SemTestsEvalOrder `order_compound_early` | not measured |
 | `eo-held-ub-mem` | C/Expr | RedUB.held: a compound with its read held is undefined as it would be on the current object | C/SemTestsEvalOrder `held_placement_ub` | not measured |
 | `eo-inslice-pend` | C/Expr | RedInSlice: a pending store with no step is not a redex of the slice, so one to a dead object is stuck | C/SemTestsEvalOrder `pend_fire_dead_ub` | not measured |
 | `eo-compoundread-pure` | C/Expr | Red.compoundRead: the early read leaves the memory its load gives (its exposures made at once) | C/SemTestsEvalOrder `compound_read_pure` | not measured |
-| `eo-compoundread-wholeptr` | C/Expr | Red.compoundRead: a pointer's bytes are held early though they are no whole pointer | C/SemTestsEvalOrder `compound_read_ptr_ints_refused` | not measured |
+| `eo-compoundread-wholeptr` | C/Expr | heldBytes: a pointer read early is held as its bytes, decoded again when the compound steps | C/SemTestsEvalOrder `compound_read_ptr_ints_whole` | not measured |
+| `eo-earlyok-lit` | C/EvalOrder | exprEarlyOk: a compound literal holds an early read back | C/SemTestsEvalOrder `compound_read_lit` | not measured |
 | `eo-compounddrop` | C/Expr | Red.compoundDrop: giving up a held read keeps it | C/SemTestsEvalOrder `compound_read_call_drop` | not measured |
 | `eo-compoundread-ready` | C/Expr | Red.compoundRead: a read is made with a call ready in the right operand, so it may alternate with compoundDrop | C/SemTestsEvalOrder `compound_read_call_drop` | not measured |
 | `eo-stmtexpr-rmw` | C/Step | Step.stmtExprS: a statement expression starts while a read-modify-write is in progress | C/SemTestsCompLit `stmt_expr_rmw_blocked` | not measured |

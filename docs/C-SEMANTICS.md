@@ -2014,8 +2014,11 @@ step they reorder. The tests are in `C/SemTestsEvalOrder.lean`.
   that sequence point, and the end of the full expression: no step
   takes a full expression, or a call's operand or a sequenced
   operator's first operand, until it is done (`.val` or `.loc`), and
-  `pend` is not done. No statement, continuation or saved operand list
-  ever holds one (`pend_not_done`, `pend_no_completion`).
+  `pend` is not done. So a pending store is never taken as a completed
+  operand or a full expression's result (`pend_not_done`,
+  `pend_no_completion`); it may be in an expression suspended at a call
+  or a statement expression (`Cont.stmtExpr`) in another operand, where
+  it is made after the return (`order_call_resume`).
 * **Calls in another operand.** An assignment's store pending in one
   operand may still be pending when a call in another starts
   (`(g.i = 1) + f()`). C17 allows that: the store is indeterminately
@@ -2051,14 +2054,17 @@ step they reorder. The tests are in `C/SemTestsEvalOrder.lean`.
   the right operand (`RExpr.earlyOk false`: with one, the read comes
   after it if it is made, conservatively). The memory is left as it
   is (`compound_read_pure`): the read's exposures are made when the
-  compound steps, and the
-  bytes are held undecoded, so a pointer is held only as a whole one
-  (`Mem.wholePtr`), whose value does not depend on when it is decoded.
+  compound steps, and the bytes are held undecoded, except a pointer's:
+  its value may depend on when its bytes are decoded (an integer's bytes,
+  `Mem.Decode.ptrInts`), so the pointer read is held, copied whole
+  (`heldBytes`, `compound_read_ptr_ints_whole`); an indeterminate one is
+  not read early, conservatively.
   The right operand must have no builtin left to evaluate, as the read
   comes after the builtin's accesses (`RExpr.earlyOk true`, also in the
   later operands of a sequenced operator past its first,
   `seqRestEarlyOk`: conservatively, in both arms of `?:`, and no
-  compound literal, statement expression or atomic operation either;
+  statement expression or atomic operation either, but a compound
+  literal's initialisers are looked into, `compound_read_lit`;
   `compound_read_builtin_refused`, `seq_rest_call`). A call it may still
   make does not hold the read back, as the call may not be made
   (`compound_read_cond_call`: `g.c += ((g.i = 2, 0) ? f() : 1)`), but
@@ -6419,9 +6425,11 @@ checked for compatibility (*Type compatibility*).
   (6.5p2), while the semantics only reads after the write. So this is
   not only fewer defined outcomes: undefined executions are missed.
 * **Early reads with a builtin or call left.** A compound assignment's
-  read is made early only with no builtin left in its right operand,
-  counting both arms of `?:` (`RExpr.earlyOk`); and a failing early read
-  is undefined only with no call left either (`RedUB.earlyRead`). C17
+  read is made early only with no builtin, statement expression or
+  atomic operation left in its right operand, counting both arms of `?:`
+  (`RExpr.earlyOk`), and of a pointer only when it reads one, not
+  indeterminate bytes (`heldBytes`); and a failing early read is
+  undefined only with no call left either (`RedUB.earlyRead`). C17
   allows the read before a builtin or call that is not reached, so
   orders, and undefined executions, are missed in those programs.
 

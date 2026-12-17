@@ -23,10 +23,10 @@ namespace VerifiedCC.C
 open CFrontend CFrontend.Ast
 
 mutual
-/-- The expression evaluates no builtin, compound literal, statement
-expression or atomic operation, and no call unless `calls`: a node
-outside a small set of operators (and calls) is taken as one
-(conservatively). A compound assignment's early read
+/-- The expression evaluates no builtin, statement expression or atomic
+operation, and no call unless `calls`: a node outside a small set of
+operators (and calls and compound literals, whose initialisers are
+checked) is taken as one (conservatively). A compound assignment's early read
 (`Red.compoundRead`) needs its right operand to have none left: the
 read is part of the compound's operation, which comes after any call in
 the right operand that is made, and after its builtins, which act as
@@ -48,12 +48,19 @@ def nodeEarlyOk (calls : Bool) : ExprNode → Bool
   | .intPtrAddAssign a b _ _ => exprEarlyOk calls a && exprEarlyOk calls b
   | .cond a b c => exprEarlyOk calls a && exprEarlyOk calls b && exprEarlyOk calls c
   | .call f ⟨args⟩ _ => calls && exprEarlyOk calls f && exprListEarlyOk calls args
+  | .compoundLit _ ⟨steps⟩ => initEarlyOk calls steps
   | _ => false
 
 /-- `exprEarlyOk` of every element. -/
 def exprListEarlyOk (calls : Bool) : List Ast.Expr → Bool
   | [] => true
   | e :: es => exprEarlyOk calls e && exprListEarlyOk calls es
+
+/-- `exprEarlyOk` of the values a compound literal's initialiser stores. -/
+def initEarlyOk (calls : Bool) : List InitStep → Bool
+  | [] => true
+  | .store _ e :: steps => exprEarlyOk calls e && initEarlyOk calls steps
+  | _ :: steps => initEarlyOk calls steps
 end
 
 /-- The designator of a node whose step stores to a scalar object it

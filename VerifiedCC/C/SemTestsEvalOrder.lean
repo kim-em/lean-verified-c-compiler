@@ -19,7 +19,8 @@ before the side effects of its right operand (`Red.compoundRead`,
 `g.b` its bytes, and `int a[4]` at block 1:
 
 * `g.b[g.i++]`, `g.i` zero, reads `g.b[0]` as 0 with the store pending
-  (`order_postfix_old`), or as 1 once it is made, by `Red.pendFire` or
+  (`order_postfix_old`, as steps of the full expression
+  `order_postfix_old_steps`), or as 1 once it is made, by `Red.pendFire` or
   by `Red.incDec` itself (`order_postfix_new`); the pending store is
   lifted out of the designator to the load (`pend_lift_load`), along the
   whole path to the `+` (`pend_lift_path`), and out
@@ -35,7 +36,7 @@ before the side effects of its right operand (`Red.compoundRead`,
   right operand the read is given up when the call is ready,
   nor is one made with a builtin left in a later operand of a sequenced operator
   (`seq_rest_call`); a pointer is held only as a whole one
-  (`compound_read_ptr_ints_refused`), and an early read exposes nothing
+  (`compound_read_ptr_ints_whole`), and an early read exposes nothing
   (`compound_read_pure`);
 * a held read is given up when a call is ready in the right operand
   (`compound_read_call_drop`); no read is made with a builtin left
@@ -156,6 +157,41 @@ theorem pend_lift_load :
       (.pend st1 (loadB [rI, wI])) deferMem :=
   .pendLift (i := 0) rfl rfl
 
+/-- No conflict in an expression whose nodes have one operand each. -/
+theorem noConflict_load_pend (st : PendStore) (fp : Footprint) :
+    ¬ ExprConflict (.op (.conv .lvalue gB1 false false) intTy [.pend st (.loc (.blk 0 0) fp)]) ∧
+      ¬ ExprConflict (.pend st (loadB fp)) ∧ ¬ ExprConflict (.pend st (.val (.int 0) (fp ++ [rB]))) := by
+  refine ⟨?_, ?_, ?_⟩ <;> rintro ⟨_, _, _, _, _, hp, i, j, _, _, hij, hi, hj, -⟩
+  · cases hp with
+    | here => rcases i with _ | _ | i <;> rcases j with _ | _ | j <;> simp_all
+    | @kid _ _ _ i' _ _ _ _ hk hp =>
+      rcases i' with _ | i' <;> simp at hk
+      subst hk; cases hp with | pend hp => cases hp
+  · cases hp with
+    | pend hp => cases hp with
+      | here => rcases i with _ | _ | i <;> rcases j with _ | _ | j <;> simp_all
+      | @kid _ _ _ i' _ _ _ _ hk hp =>
+        rcases i' with _ | i' <;> simp at hk
+        subst hk; cases hp
+  · cases hp with | pend hp => cases hp
+
+/-- **The postfix order, as steps of the full expression** (`Step.exprStep`):
+`g.b[g.i++]`'s load with the designator's store pending lifts the store
+(`pend_lift_load`), reads `g.b[0]` as 0 under it (`Plug.pend`), and
+then makes the store (`Red.pendFire`). -/
+theorem order_postfix_old_steps (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Cont) (stk : List Frame) :
+    Step X.L E log (.expr (.op (.conv .lvalue gB1 false false) intTy [.pend st1 (.loc (.blk 0 0) [rI, wI])]) c k
+        X.act stk deferMem) none (.expr (.pend st1 (loadB [rI, wI])) c k X.act stk deferMem) ∧
+      Step X.L E log (.expr (.pend st1 (loadB [rI, wI])) c k X.act stk deferMem) none
+        (.expr (.pend st1 (.val (.int 0) [rI, wI, rB])) c k X.act stk (deferMem.commit (.blk 0 0) true)) ∧
+      ∃ m', Step X.L E log (.expr (.pend st1 (.val (.int 0) [rI, wI, rB])) c k X.act stk
+        (deferMem.commit (.blk 0 0) true)) none (.expr (.val (.int 0) [rI, wI, rB]) c k X.act stk m') := by
+  obtain ⟨h₁, h₂, h₃⟩ := noConflict_load_pend st1 [rI, wI]
+  refine ⟨.exprStep h₁ (PlugRed.of_plug rfl .here) pend_lift_load,
+    .exprStep h₂ (PlugRed.of_plug rfl (.pend .here)) (order_postfix_old.2.1), ?_⟩
+  obtain ⟨m', hf⟩ := order_postfix_old.2.2
+  exact ⟨m', .exprStep h₃ (PlugRed.of_plug rfl .here) hf⟩
+
 /-- `a[k]++ + a[0]`'s or `a[k]++ + a[1]`'s two operands, `int a[4]` at
 block 1: the increment's accesses of `a[k]` after `fp`, and the read of
 `a[j]`. -/
@@ -256,7 +292,7 @@ theorem order_compound_early :
       (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl rfl rfl)
       (by unfold WriteClash Touch.Same; decide)
   exact ⟨.compoundRead rfl rfl rfl rfl rfl (fun ⟨_, _, _, _, _, _, _, hp, _⟩ => by cases hp)
-      (uMem_low_byte 0 0 (by decide) (by decide)) rfl (fun h => by cases h), _,
+      (uMem_low_byte 0 0 (by decide) (by decide)) rfl rfl, _,
     .compoundHeld rfl rfl (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl hc⟩
 
 /-- **`a[g.c += (g.i = 2, 1)]++ + a[1]` is undefined** (C17 6.5p2): in
@@ -318,22 +354,31 @@ def ptrTy : QualType := .mk (.pointer intTy) {} none
 def pMem : Mem := SemTests.mem1 (SemTests.blk0 8 8 (.object true) .unit none false)
 def pN : ExprNode := .ptrCompoundAssign (ex (.var (.global "p")) ptrTy) (rv (.intConst 1) intTy) 4 false
 
-/-- **A pointer is read early only as a whole one** (`Red.compoundRead`,
-`Mem.wholePtr`): `p`'s bytes, read as a pointer, are an integer's, whose
-conversion to a pointer may depend on the memory when the compound
-steps, so `p += (g.i = 2, 1)` does not hold them. -/
-theorem compound_read_ptr_ints_refused (r : RExpr) (bs : List AByte) (m' : Mem) :
-    ¬ Red X (.op pN ptrTy [.loc (.blk 0 0) [], r]) pMem (.op pN ptrTy [.loc (.blk 0 0) [], r, .val (.agg bs) []]) m' := by
+/-- **A pointer read early is held as the pointer read** (`Red.compoundRead`,
+`heldBytes`): `p`'s bytes, read as a pointer, are an integer's, whose
+conversion to a pointer may depend on the memory when it is made, so
+`p += (g.i = 2, 1)` holds the pointer it read then, copied whole, not
+the integer's bytes. -/
+theorem compound_read_ptr_ints_whole (r : RExpr) (m' : Mem) :
+    ¬ Red X (.op pN ptrTy [.loc (.blk 0 0) [], r]) pMem
+      (.op pN ptrTy [.loc (.blk 0 0) [], r, .val (.agg (Mem.getBytes (SemTests.blk0 8 8 (.object true) .unit none false) 0 8)) []]) m' := by
   intro h
   cases h with
-  | compoundRead hl _ ha _ _ _ hld hb hp =>
+  | compoundRead hl _ ha _ _ _ _ _ hh =>
     simp only [compoundLhs, pN, Option.some.injEq] at hl; subst hl
     have : accessOf X.L.target (ex (.var (.global "p")) ptrTy).ty = some (.ptr, 8) := rfl
     rw [this] at ha; cases ha
-    cases hld with | mk hr _ _ =>
-    cases hr with | blk =>
-    cases hb
-    exact absurd (hp rfl) (by decide)
+    simp only [heldBytes, Mem.encode] at hh
+    split at hh <;> simp_all [List.range, List.range.loop, Mem.getBytes, SemTests.blk0]
+
+/-- **A compound literal does not hold the read back**: `g.c += (g.i = 2,
+(int){1})` may read `g.c` before the store to `g.i`, as with `1`; its
+initialisers are looked into (`initEarlyOk`). -/
+theorem compound_read_lit :
+    RExpr.earlyOk true (.src (rv (.comma (rv (.assign gI (rv (.intConst 2) intTy)) intTy)
+      (rv (.compoundLit "t" #[.store #[] (rv (.intConst 1) intTy)]) intTy)) intTy)) = true ∧
+    RExpr.earlyOk true (.src (rv (.compoundLit "t" #[.store #[] (rv SemTestsCompoundCall.popNode intTy)]) intTy)) = false :=
+  ⟨rfl, rfl⟩
 
 /-- **Nor with a builtin left in a later operand of a sequenced
 operator** (`seqRestEarlyOk`): `(0, __builtin_popcount(x))` with its
