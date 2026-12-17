@@ -1016,10 +1016,10 @@ recomputed when `sqlite3.c` compiles:
 
 * **All passes together** (analyses, transformations and validators), in
   each distinct shipped pipeline, add at most 20 % to the whole `-O0`
-  invocation's time of PR 1's base commit (fixed, so baseline emission
-  changes at `-O0`, B2 and B5, count against it too) (frontend,
-  `compileUnit`, assembler) on the test corpus and on the generated
-  programs. This is measured as the change in the whole invocation, not
+  invocation's time (frontend, `compileUnit`, assembler) on the test
+  corpus and on the generated programs. The reference is `-O0` at PR 1's
+  base commit, fixed, so baseline emission changes at `-O0` (B2, B5)
+  count against it too. This is measured as the change in the whole invocation, not
   the passes alone: a pass that shrinks the code makes selection,
   allocation, rendering and assembly cheaper (live-entry zeroing,
   SSA.md PR 6b, cut `compileUnit` by 20 %), and the net figure is the
