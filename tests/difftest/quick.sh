@@ -397,6 +397,14 @@ if dt corpus --dir "$lc/str" --cc gcc --out "$d" --slice off > "$d.log" 2>&1 \
    && grep -q 'dir: 0 of 1 in the slice (1 excluded by the lexical slice check)' "$d.log"; then
   pass "corpus mode: the lexical fallback excludes a string-initialised array and counts it"
 else fail "corpus mode, lexical, string-initialised array: $(tail -2 "$d.log")"; fi
+# Two `--dir` corpora are reported apart: one wholly in the slice, one
+# wholly excluded, never merged into one `1 of 2`.
+d="$out/corpus-two-dirs"
+dt corpus --dir "$lc/nolink" --dir "$lc/str" --cc gcc --out "$d" --slice off > "$d.log" 2>&1
+if summary "$d" "d['corpora'] == {'dir:$lc/nolink': {'candidates': 1, 'in_slice': 1}, 'dir:$lc/str': {'candidates': 1, 'in_slice': 0}} and d['not_in_slice'] == {'dir:$lc/nolink': 0, 'dir:$lc/str': 1}" \
+   && grep -q "dir:$lc/str: 0 of 1 in the slice (1 excluded by the lexical slice check)" "$d.log"; then
+  pass "corpus mode: two --dir corpora keep their own counts and exclusions"
+else fail "corpus mode, two --dir corpora: $(tail -2 "$d.log")"; fi
 if [ "$real_slice" -eq 1 ]; then
   d="$out/corpus-str-real"
   if dt corpus --dir "$lc/str" --cc gcc --out "$d" $SL > "$d.log" 2>&1 \

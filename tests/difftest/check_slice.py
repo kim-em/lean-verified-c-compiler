@@ -683,9 +683,18 @@ def vla_bound(toks, i):
         # 2]`, an empty array outside the slice, slice.type), so it is
         # refused, conservatively, as if variable.
         def bare(b):
-            while len(b) >= 2 and b[0][2] == "(" and b[-1][2] == ")" and skip_group(b, 0) == len(b):
-                b = b[1:-1]
-            return b
+            # Without the parentheses that enclose all of `b`, matched in
+            # one pass (linear in the nesting depth).
+            match, stack = {}, []
+            for x, t in enumerate(b):
+                if t[2] == "(":
+                    stack.append(x)
+                elif t[2] == ")" and stack:
+                    match[stack.pop()] = x
+            lo, hi = 0, len(b)
+            while hi - lo >= 2 and b[lo][2] == "(" and match.get(lo) == hi - 1:
+                lo, hi = lo + 1, hi - 1
+            return b[lo:hi]
         b = bare(bound)
         if not (b and b[0][2] == "sizeof"):
             return True
@@ -1082,7 +1091,12 @@ def check(text, allow=()):
                     elems = list_elements(toks, j + 1)
                     # Only a one-dimensional array is modelled: `(char[1][1]){{1}}`
                     # is a multidimensional object (slice.type).
-                    if elems is None or arr_unknown or dims > 1 or arr_bound is not None and elems > arr_bound:
+                    # A nested list (`(char[1]){{1, 2}}`, two initialisers
+                    # of a scalar, init.excess, 6.7.9p11) is not checked,
+                    # so refused.
+                    nested = any(t[2] == "{" for t in toks[j + 2:skip_group(toks, j + 1)])
+                    if elems is None or nested or arr_unknown or dims > 1 \
+                            or arr_bound is not None and elems > arr_bound:
                         errs.append((ln, "compound literal list beyond its array"))
                 if any(b in names for b in base) and j < len(toks) and toks[j][2] == ")" and not (
                         prev and (prev[1] == "id" and prev[2] not in C_KEYWORDS or prev[2] == ")"

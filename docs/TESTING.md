@@ -293,7 +293,9 @@ what it cannot classify; such a program is excluded from the comparison
 reduction candidate), never counted as agreeing. The corpus summary
 reports each corpus's excluded count and the check that excluded them
 (`dir: 3 of 4 in the slice (1 excluded by the lexical slice check)`,
-`not_in_slice` in summary.json), so a growing exclusion rate shows. Its known acceptances
+`not_in_slice` in summary.json), so a growing exclusion rate shows.
+With several `--dir` arguments each directory is its own corpus
+(`dir:PATH`), reported apart. Its known acceptances
 of out-of-slice programs, which predate `strinit`, are listed in #276. The lexical check is a conservative stand-in for the real slice
 check, not its equal.
 The quick mode runs the compiler under test on all seven (`+loops`,

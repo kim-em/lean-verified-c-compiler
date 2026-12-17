@@ -15,6 +15,7 @@ import shlex
 import stat
 import sys
 import tempfile
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -982,6 +983,13 @@ def run(d):
       and not check_slice.check("int f(void) { return sizeof (char[]){1,2,3} + sizeof (char[2]){1}; }\n", ("strinit",)))
     t("lexical slice check: a bound of many sizeof terms is evaluated in linear time",
       not check_slice.check("int f(void) { int a[" + " + ".join(["sizeof(0,1)"] * 20000) + " + (0 && (1, 2))]; return 0; }\n", ("ints",)))
+    t("lexical slice check: a nested list in an array compound literal under sizeof is refused (round 38)",
+      bool(check_slice.check("int f(void) { return sizeof (char[1]){{1, 2}}; }\n", ("strinit",)))
+      and not check_slice.check("int f(void) { return sizeof (char[2]){1, 2}; }\n", ("strinit",)))
+    t("lexical slice check: deeply parenthesised string-size bounds are checked in linear time (round 38)",
+      (lambda t0: not check_slice.check("char a[" + "(" * 20000 + "sizeof \"x\"" + ")" * 20000 + "];\n", ("strinit",))
+       and bool(check_slice.check("char a[" + "(" * 20000 + "sizeof \"x\") - (1" + ")" * 20000 + "];\n", ("strinit",)))
+       and time.time() - t0 < 5)(time.time()))
     t("lexical slice check: a bound on a string literal's size is taken only as the whole bound (round 37)",
       all(bool(check_slice.check(x, ("strinit",))) for x in (
           "int main(void) { char a[sizeof \"x\" - 2]; return sizeof a; }\n",

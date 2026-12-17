@@ -740,9 +740,14 @@ def corpus_files(a):
     """(corpus name, path) of every candidate file, and the excluded ones
     with their reasons."""
     out, excluded = [], {}
-    for d in a.dir or []:
+    dirs = a.dir or []
+    for d in dirs:
+        # One `--dir` is the corpus `dir`; with several, each keeps its
+        # identity (`dir:PATH`), so their counts and exclusions are
+        # reported apart.
+        name = "dir" if len(dirs) == 1 else f"dir:{d}"
         for p in sorted(glob.glob(os.path.join(d, "**", "*.c"), recursive=True)):
-            out.append(("dir", os.path.abspath(p)))
+            out.append((name, os.path.abspath(p)))
     if a.frontend:
         out += [("frontend", p) for p in frontend_files()]
     if a.c_testsuite:
