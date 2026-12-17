@@ -196,8 +196,10 @@ def hasDepFile (o : Options) : Bool :=
 /-- A dependency option that needs a dependency mode (`-MF`, `-MT`,
 `-MQ`, `-MP`, `-MG`), given with neither `-MD` nor `-MMD`, as its words:
 GCC's preprocessor refuses it ("to generate dependencies you must
-specify either -M or -MM"), and C the frontend compiles runs no host
-preprocessor to refuse it (#385, a8). -/
+specify either -M or -MM"). C the frontend compiles is preprocessed by the
+frontend, and a host pass (for `-save-temps` or `-H`) is planned only for
+some compilations, so the driver refuses it itself, for every C
+compilation alike (#385, a8). -/
 def bareDepOption (o : Options) : Option String :=
   if hasDepFile o then none else
     ((depArgsParsed o).find? fun a => ["-MF", "-MT", "-MQ", "-MP", "-MG"].contains (a.name?.getD "")).map
@@ -979,12 +981,14 @@ def stagingPath (out : String)
   catch e => s.cleanup; throw e
   return s
 
-/-- The map ld writes of the user's `-Map` operands, the last one (ld
-writes the last `-Map` alone), the driver's own private map (`ours`)
-left out (#385, a5). -/
-def userLastMap (o : Options) (ours : Option String := none) : Option String :=
-  ((parseLdForwarded (linkerWords o.items)).toOption.getD [] |>.filterMap fun
-    | .opt s (some v) _ => if s.slotName == "map" && some v != ours then some v else none
+/-- The user's effective `-Map`: the position, among the linker words
+parsed (`parseLdForwarded`), and the operand of the last `-Map` other
+than the driver's own private map (`ours`), as ld takes the last `-Map`
+alone (#385, a5). In a checked link ld writes the private map, and the
+driver copies it to this destination after the checks. -/
+def userLastMap (o : Options) (ours : Option String := none) : Option (Nat × String) :=
+  (((parseLdForwarded (linkerWords o.items)).toOption.getD []).zipIdx.filterMap fun
+    | (.opt s (some v) _, i) => if s.slotName == "map" && some v != ours then some (i, v) else none
     | _ => none).getLast?
 
 /-- Why a link staged under a temporary name (`stagingPath`) cannot be
@@ -995,23 +999,23 @@ link map named by a directory (`-Wl,-Map=DIR`, which GNU ld writes to
 `DIR/OUT.map`) or with `%` (`OUT` substituted), the dependency file
 (`--dependency-file`, whose make rule names `OUT` as its target) and
 `--force-exe-suffix` (which writes `OUT.exe`) are refused; a map named
-explicitly by a file is not affected. Only the user's last map counts,
-as ld writes the last `-Map` alone: an earlier one, which nothing writes,
-is not judged, nor is the driver's own private map (`ours`), given last
-(#385, a5). The forwarded words are those the linker reads
+explicitly by a file is not affected. Only the user's effective map
+destination is judged, by its position (`userLastMap`): ld takes the last
+`-Map` alone, so an earlier one is not, nor is the driver's own private
+map (`ours`), given last, which is the one ld writes (#385, a5). The forwarded words are those the linker reads
 (`linkerWords`, with their operands). -/
 def stagedLinkProblem (o : Options) (isDir : String → Bool) (ours : Option String := none) : Option String :=
   let as := (parseLdForwarded (linkerWords o.items)).toOption.getD []
-  let lastMap := userLastMap o ours
-  as.findSome? fun
-    | .opt s (some v) ws =>
+  let lastMap := (userLastMap o ours).map (·.1)
+  as.zipIdx.findSome? fun
+    | (.opt s (some v) ws, i) =>
       let src := " ".intercalate ws
-      if s.slotName == "map" && v != "-" && some v == lastMap && (v.contains '%' || isDir v) then
+      if s.slotName == "map" && v != "-" && some i == lastMap && (v.contains '%' || isDir v) then
         some s!"lean-cc: '{src}': the linker names this map after its output, which a checked link writes under a temporary name before publishing it; name the map file explicitly (-Wl,-Map=FILE)"
       else if s.slotName == "deps" then
         some s!"lean-cc: '{src}': the linker's dependency file names its output as the target, which a checked link writes under a temporary name before publishing it; not supported for a checked link"
       else none
-    | .opt s none ws =>
+    | (.opt s none ws, _) =>
       if s.name == "--force-exe-suffix" || s.name == "-force-exe-suffix" then
         some s!"lean-cc: '{" ".intercalate ws}': the linker would also write its output with .exe appended, under the temporary name a checked link uses; not supported for a checked link"
       else none
@@ -1019,9 +1023,9 @@ def stagedLinkProblem (o : Options) (isDir : String → Bool) (ours : Option Str
 
 /-- `stagedLinkProblem`, with the file system's directories. -/
 def checkStagedLink (o : Options) (ours : Option String := none) : IO Unit := do
-  -- Only the map ld writes is looked up (`userLastMap`).
+  -- Only the user's effective map destination is looked up (`userLastMap`).
   let dirs ← match userLastMap o ours with
-    | some v => do pure (if ← System.FilePath.isDir v then [v] else [])
+    | some (_, v) => do pure (if ← System.FilePath.isDir v then [v] else [])
     | none => pure []
   if let some e := stagedLinkProblem o (dirs.contains ·) ours then die e
 

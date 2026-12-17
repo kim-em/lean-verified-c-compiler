@@ -717,6 +717,13 @@ if TMPDIR="$out/mkt/tmp" PATH="$out/mkt/bin:$PATH" "$cc" -nostdlib -fvcc-require
 elif [ -e "$out/mkt/once" ] && grep -q "mktemp: refused" "$out/mkt/err" && [ -z "$(ls -A "$out/mkt/tmp")" ] && [ ! -e "$out/mkt/free" ]; then
   pass "freestanding: a failing second scratch allocation leaves no scratch directory behind"
 else fail "freestanding: a failing second scratch allocation: $(head -3 "$out/mkt/err"); left: $(ls -A "$out/mkt/tmp")"; fi
+#     The control: the same link with a working mktemp makes both
+#     directories (the map's, the startup's) and removes them.
+rm -rf "$out/mkt/tmp" && mkdir -p "$out/mkt/tmp"
+if TMPDIR="$out/mkt/tmp" "$cc" -nostdlib -fvcc-require-image-check "$fx/a.c" "$fx/b.c" "$out/putchar.o" -o "$out/mkt/free" 2>"$out/mkt/err" \
+   && [ -z "$(ls -A "$out/mkt/tmp")" ]; then
+  check_run "freestanding: a checked link in its own TMPDIR leaves no scratch directory behind" "$out/mkt/free"
+else fail "freestanding: a checked link in its own TMPDIR: $(head -3 "$out/mkt/err"); left: $(ls -A "$out/mkt/tmp")"; fi
 # PR 21's fourth review: the rejected image is not published at the output.
 if [ "$(gcc -print-prog-name=ld)" == ld ]; then
   [ ! -e "$out/badimg" ] && pass "freestanding: the rejected image is not published" || fail "freestanding: lean-cc left the rejected image at the output"
@@ -992,6 +999,21 @@ elif grep -q "is not found on PATH" "$out/stage.err" && [ ! -e "$sl/rp/decoy" ];
   pass "separate link: no gcc on the caller's PATH: --check-image fails, the recorded directory's gcc not run"
 else fail "separate link: no gcc on the caller's PATH: $(head -3 "$out/stage.err"); decoy: $(cat "$sl/rp/decoy" 2>/dev/null)"; fi
 rm -rf "$sl/src/tools" "$sl/rp/nogcc"
+#     The search is exec's, not a shell's: an exported shell function
+#     named gcc is not the compiler, and a caller's directory whose name
+#     has a newline is kept as it is (#442's second review).
+rm -rf "$sl/rp/fnlog"
+if (cd "$sl/rp" && gcc() { echo fn >> "$sl/rp/fnlog"; return 1; } && export -f gcc \
+      && "$cc" -fvcc-require-image-check "$sl/a.o" "$sl/b.o" -o app-fn 2>"$out/stage.err") && [ ! -e "$sl/rp/fnlog" ]; then
+  check_run "separate link: an exported shell function named gcc: the replay runs the compiler" "$sl/rp/app-fn"
+else fail "separate link: an exported shell function named gcc: $(head -3 "$out/stage.err")"; fi
+nl="$sl/nl
+d"; rm -rf "$nl"; mkdir -p "$nl/tools/bin"
+printf '#!/bin/sh\necho replay >> %s\nexec %s "$@"\n' "$(sq "$nl/log")" "$(sq "$(command -v gcc)")" > "$nl/tools/bin/gcc"; chmod +x "$nl/tools/bin/gcc"
+if (cd "$nl" && PATH="tools/bin:$PATH" "$cc" -fvcc-require-image-check "$sl/a.o" "$sl/b.o" -o app 2>"$out/stage.err") && [ -s "$nl/log" ]; then
+  check_run "separate link: a caller's directory with a newline in its name: the replay runs its PATH's gcc" "$nl/app"
+else fail "separate link: a caller's directory with a newline: $(head -3 "$out/stage.err")"; fi
+rm -rf "$nl"
 #     One source compiled twice (one tag): refused, its anchors would be
 #     ambiguous.
 printf 'int NAME(void) { return 1; }\n' > "$sl/src/twice.c"
@@ -1042,16 +1064,24 @@ else fail "separate link: discarded record: $(head -3 "$out/stage.err")"; fi
 #     reserved staging file is no output of ld's; #385, a4).
 #     ld answers each (its answer on standard output) before the driver
 #     fails; --print-sysroot may print an empty line.
-for q in --version --target-help --print-sysroot; do
-  case $q in --version) ans='GNU ld' ;; --target-help) ans='elf_x86_64' ;; *) ans='' ;; esac
+for q in --version --target-help "--sysroot=$sl/sysr,--print-sysroot"; do
+  case $q in --version) ans='GNU ld' ;; --target-help) ans='elf_x86_64' ;; *) ans="$sl/sysr" ;; esac
   cp "$sl/app" "$sl/keep" && cp "$sl/app" "$sl/keep.orig"
-  if "$cc" "$sl/a.o" "$sl/b.o" -Wl,$q -o "$sl/keep" > "$out/stage.out" 2>"$out/stage.err"; then
+  if "$cc" "$sl/a.o" "$sl/b.o" -Wl,"$q" -o "$sl/keep" > "$out/stage.out" 2>"$out/stage.err"; then
     fail "separate link: a linker query ($q) of recorded objects must fail (no output)"
   elif grep -q "the linker wrote no output" "$out/stage.err" && cmp -s "$sl/keep" "$sl/keep.orig" \
-       && { [ -z "$ans" ] || grep -q "$ans" "$out/stage.out"; }; then
+       && grep -qF -- "$ans" "$out/stage.out"; then
     pass "separate link: a linker query ($q) of recorded objects is no output, the existing checked output left alone"
   else fail "separate link: -Wl,$q of recorded objects: $(tail -2 "$out/stage.err")"; fi
 done
+#     The control: a query of foreign objects alone runs gcc's line, an
+#     existing output named by -o left as it was.
+cp "$sl/app" "$sl/keep" && cp "$sl/app" "$sl/keep.orig"
+if "$cc" "$sl/ga.o" -Wl,--version -o "$sl/keep" > "$out/stage.out" 2>"$out/stage.err" && has 'GNU ld' < "$out/stage.out" \
+   && cmp -s "$sl/keep" "$sl/keep.orig"; then
+  pass "separate link: a linker query of a foreign object with -o: answered, the existing output left alone"
+else fail "separate link: a linker query of a foreign object with -o: $(tail -2 "$out/stage.err")"; fi
+rm -f "$sl/keep" "$sl/keep.orig"
 #     A write of the build that clobbers a file the replay reads (here
 #     the dependency file of a unit compiled in the same link, named
 #     over a recorded unit's header) is not refused before it runs: the
@@ -1702,29 +1732,36 @@ rm -f "$r11/pie2" "$r11/pie2.d"
 #     an error, not a short file reported as written: assembly, the
 #     dependency copy, --emit-c-unit, --emit-unit and the user's map copy
 #     (#385, a2). The map's failure publishes no image.
-# full_case NAME ARGS...: lean-cc ARGS, standard output to /dev/full,
-# fails with the device's error and publishes no new image at full-app.
+# full_case NAME SINK ARGS...: lean-cc ARGS, standard output to SINK
+# (/dev/full for a case that writes there, else /dev/null), fails with the
+# device's error and publishes no new image at full-app.
 full_case() {
-  local name=$1; shift
-  if "$cc" "$@" > /dev/full 2>"$r11/err"; then fail "output to /dev/full ($name) reported as written"
+  local name=$1 sink=$2; shift 2
+  if "$cc" "$@" > "$sink" 2>"$r11/err"; then fail "output to /dev/full ($name) reported as written"
   elif grep -q "No space left on device\|resource exhausted" "$r11/err" && cmp -s "$r11/full-app" "$r11/full-app.orig"; then
     pass "output to /dev/full ($name) is an error"
   else fail "output to /dev/full ($name): $(head -3 "$r11/err")"; fi
 }
 if [ -c /dev/full ]; then
   rm -f "$r11/full.o"; printf 'old\n' > "$r11/full-app"; cp "$r11/full-app" "$r11/full-app.orig"
-  full_case "-S -o /dev/full" -S "$fx/a.c" -o /dev/full
-  full_case "-S -o -" -S "$fx/a.c" -o -
-  full_case "-c -MD -MF /dev/full" -c -MD -MF /dev/full "$fx/a.c" -o "$r11/full.o"
-  full_case "-MD -MF - link" -MD -MF - "$fx/a.c" "$fx/b.c" -o "$r11/full-app"
-  full_case "--emit-c-unit -o /dev/full" --emit-c-unit="$fx/a.c" -o /dev/full
-  full_case "--emit-c-unit" --emit-c-unit="$fx/a.c"
-  full_case "--emit-c-unit -o -" --emit-c-unit="$fx/a.c" -o -
-  full_case "--emit-unit -o /dev/full" --emit-unit=demo -o /dev/full
-  full_case "--emit-unit" --emit-unit=demo
-  full_case "-Wl,-Map=/dev/full" -Wl,-Map=/dev/full "$fx/a.c" "$fx/b.c" -o "$r11/full-app"
+  full_case "-S -o /dev/full" /dev/null -S "$fx/a.c" -o /dev/full
+  full_case "-S -o -" /dev/full -S "$fx/a.c" -o -
+  full_case "-c -MD -MF /dev/full" /dev/null -c -MD -MF /dev/full "$fx/a.c" -o "$r11/full.o"
+  full_case "-MD -MF - link" /dev/full -MD -MF - "$fx/a.c" "$fx/b.c" -o "$r11/full-app"
+  full_case "--emit-c-unit -o /dev/full" /dev/null --emit-c-unit="$fx/a.c" -o /dev/full
+  full_case "--emit-c-unit" /dev/full --emit-c-unit="$fx/a.c"
+  full_case "--emit-c-unit -o -" /dev/full --emit-c-unit="$fx/a.c" -o -
+  full_case "--emit-unit -o /dev/full" /dev/null --emit-unit=demo -o /dev/full
+  full_case "--emit-unit" /dev/full --emit-unit=demo
+  full_case "-Wl,-Map=/dev/full" /dev/null -Wl,-Map=/dev/full "$fx/a.c" "$fx/b.c" -o "$r11/full-app"
   rm -f "$r11/full.o" "$r11/full-app" "$r11/full-app.orig"
 fi
+#     The emitters' standard output is what they write to a named file.
+if "$cc" --emit-unit=demo > "$r11/eu.stdout" && "$cc" --emit-unit=demo -o "$r11/eu.s" && [ -s "$r11/eu.s" ] && cmp -s "$r11/eu.stdout" "$r11/eu.s" \
+   && "$cc" --emit-c-unit="$fx/a.c" > "$r11/ecu.stdout" && "$cc" --emit-c-unit="$fx/a.c" -o "$r11/ecu.s" && [ -s "$r11/ecu.s" ] && cmp -s "$r11/ecu.stdout" "$r11/ecu.s"; then
+  pass "--emit-unit and --emit-c-unit: standard output is the named file's text"
+else fail "--emit-unit/--emit-c-unit: standard output differs from the named file"; fi
+rm -f "$r11/eu.stdout" "$r11/eu.s" "$r11/ecu.stdout" "$r11/ecu.s"
 #     The replay and --emit-c-unit refuse to run the frontend's host
 #     preprocessor while DEPENDENCIES_OUTPUT or SUNPRO_DEPENDENCIES is set
 #     (it would write the file named there).

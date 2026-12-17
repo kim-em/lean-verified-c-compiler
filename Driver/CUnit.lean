@@ -234,23 +234,30 @@ def replayCppScript (cc : String) : String :=
   "#!/bin/sh\n" ++ String.join (replayClearedEnv.map (s!"unset {·}\n")) ++
     s!"exec {shQuote cc} \"$@\"\n"
 
-/-- The host compiler `cc` as the caller's `PATH` finds it from the
-caller's directory (`command -v`, as `exec` would search), made absolute:
-the replay runs it after entering the recorded directory
+/-- The host compiler `cc` as the driver's own launch of it finds it,
+made absolute: the replay runs it after entering the recorded directory
 (`withRecordedCwd`), where a relative `PATH` entry (`PATH=tools/bin:$PATH`)
-would name another directory (#385, a1). A name `PATH` does not find as
-a file fails here, before the recorded directory is entered, where the
-same search could find another compiler (#442's first review). -/
+would name another directory (#385, a1). The search is `execvp`'s, done
+here rather than by a shell, whose functions, builtins and default `PATH`
+differ (#442's second review): a name with a `/` is taken as it is;
+otherwise each `PATH` entry in order (an empty one the current directory,
+an unset `PATH` glibc's `/bin:/usr/bin`) is tried for a regular file the
+caller may execute. A name not found fails here, before the recorded
+directory is entered, where the same search could find another compiler
+(#442's first review). -/
 def resolveHostCC (cc : String) : IO String := do
-  let r ← IO.Process.output { cmd := "/bin/sh", args := #["-c", "command -v -- \"$1\"", "sh", cc] }
-  let p := r.stdout.trimAscii.toString
-  let missing := IO.userError s!"lean-cc: the host compiler '{cc}' is not found on PATH from {← IO.currentDir}, so the recorded unit cannot be recompiled"
-  if r.exitCode != 0 || p.isEmpty || p.contains '\n' then throw missing
-  if p.startsWith "/" then return p
-  -- A name with no `/` that `command -v` prints as it is is a builtin or
-  -- function of `sh`, not a file; else relative to this directory.
-  if !p.contains '/' then throw missing
-  return ((← IO.currentDir) / p).toString
+  let cwd ← IO.currentDir
+  let abs (p : String) : String := if p.startsWith "/" then p else (cwd / p).toString
+  if cc.contains '/' then return abs cc
+  let dirs := ((← IO.getEnv "PATH").getD "/bin:/usr/bin").splitOn ":"
+  let cands := dirs.map fun d => (System.FilePath.mk (if d.isEmpty then "." else d) / cc).toString
+  -- The first candidate that is a regular file with execute permission,
+  -- printed as it is (a newline in it kept).
+  let script := "for f do if [ -f \"$f\" ] && [ -x \"$f\" ]; then printf '%s' \"$f\"; exit 0; fi; done; exit 1"
+  let r ← IO.Process.output { cmd := "/bin/sh", args := #["-c", script, "sh"] ++ cands.toArray }
+  if r.exitCode != 0 || r.stdout.isEmpty then
+    throw (IO.userError s!"lean-cc: the host compiler '{cc}' is not found on PATH from {cwd}, so the recorded unit cannot be recompiled")
+  return abs r.stdout
 
 /-- The frontend's options for the record `r`: its options decoded and
 validated as the driver validates a compile's (`frontendOptions`, the

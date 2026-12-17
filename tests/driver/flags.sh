@@ -328,9 +328,21 @@ same_as_gcc "-c -Wa,--MD=f.s,--MD=dep.d: only the last --MD is written" -c -Wa,-
 for f in "-MF x.d" "-MT tgt" "-MQ tgt" "-MP" "-MG"; do
   # shellcheck disable=SC2086
   same_as_gcc "-c $f t.c, no -MD: refused" -c $f t.c -o t.o
+  has -- "'$f': to generate dependencies you must specify either -M or -MM" < "$out/l.stderr" \
+    && pass "-c $f t.c: refused for the dependency mode" || fail "-c $f t.c: wrong refusal: $(head -1 "$out/l.stderr")"
 done
 same_as_gcc "-### -S -MP t.c: a plan, accepted" -### -S -MP t.c
+has -- '"-cc1" "t.c"' < "$out/l.stderr" && pass "-### -S -MP t.c: the compilation planned" || fail "-### -S -MP t.c: no plan: $(head -1 "$out/l.stderr")"
 same_as_gcc "-c -MD -MG t.c: refused" -c -MD -MG t.c -o t.o
+has -- "-MG.* may only be used with .*-M.* or .*-MM" < "$out/l.stderr" \
+  && pass "-c -MD -MG t.c: refused by GCC's preprocessor" || fail "-c -MD -MG t.c: wrong refusal: $(head -1 "$out/l.stderr")"
+# Refused before the freestanding startup is assembled (no gcc runs).
+rm -rf "$work" "$out/glog"; cp -a "$tmpl" "$work"; mkdir -p "$out/glog"
+printf '#!/bin/sh\necho "$*" >> %s\nexec %s "$@"\n' "'$out/glog/log'" "'$(command -v gcc)'" > "$out/glog/gcc"; chmod +x "$out/glog/gcc"
+if (cd "$work" && ! PATH="$out/glog:$PATH" "$cc" -nostdlib -fno-pie -MP a.c -o app 2>"$out/mpfree.err") \
+   && has -- "'-MP': to generate dependencies" < "$out/mpfree.err" && [ ! -e "$out/glog/log" ] && [ ! -e "$work/app" ]; then
+  pass "-nostdlib -fno-pie -MP a.c: refused before any gcc runs"
+else fail "-nostdlib -fno-pie -MP a.c: $(head -1 "$out/mpfree.err"); gcc ran: $(head -1 "$out/glog/log" 2>/dev/null)"; fi
 same_as_gcc "-M -MG t.c: accepted" -M -MG t.c
 same_as_gcc "-MM -MG t.c: accepted" -MM -MG t.c
 for f in "-MD -MF x.d -MT tgt" "-MMD -MF x.d -MQ a\$b" "-MD -MF x.d -MP"; do
@@ -345,7 +357,9 @@ for f in "-MD -MF x.d -MT tgt" "-MMD -MF x.d -MQ a\$b" "-MD -MF x.d -MP"; do
 done
 # -MF - is standard output, never the object's file ./- (#385, a6).
 rm -rf "$work"; cp -a "$tmpl" "$work"
-if (cd "$work" && "$cc" -c -MD -MF - -o ./- t.c > "$out/mfstdout" 2>"$out/mf.err") && has 't\.c' < "$out/mfstdout" && file -b "$work/-" | has '^ELF'; then
+(cd "$work" && gcc "${base[@]}" -c -MD -MF - -o ./- t.c > "$out/mfgcc" 2>/dev/null)
+rm -rf "$work"; cp -a "$tmpl" "$work"
+if (cd "$work" && "$cc" -c -MD -MF - -o ./- t.c > "$out/mfstdout" 2>"$out/mf.err") && has 'hdr\.h' < "$out/mfgcc" && cmp -s "$out/mfgcc" "$out/mfstdout" && file -b "$work/-" | has '^ELF'; then
   pass "-c -MD -MF - -o ./- t.c: the dependencies on standard output, the object at ./-"
 else fail "-c -MD -MF - -o ./-: $(head -1 "$out/mf.err"); stdout: $(head -1 "$out/mfstdout")"; fi
 # The control: -MF ./- names the object's file, so no rule is printed and
@@ -358,6 +372,8 @@ else fail "-c -MD -MF ./- -o ./-: $(head -1 "$out/mf.err"); stdout: $(head -1 "$
 # absent input named as the output is (#385, a7).
 same_as_gcc "-E -x c /dev/null -o /dev/null" -E -x c /dev/null -o /dev/null
 same_as_gcc "-### -S missing.c -o missing.c: refused" -### -S missing.c -o missing.c
+has 'same as output' < "$out/l.stderr" && pass "-### -S missing.c -o missing.c: the same-file refusal" || fail "-### -S missing.c -o missing.c: wrong refusal: $(head -1 "$out/l.stderr")"
+same_as_gcc "-### -S missing.c -o other.s: accepted" -### -S missing.c -o other.s
 # By real path: an output that is a symlink to the input is the input.
 rm -rf "$work"; cp -a "$tmpl" "$work"; ln -s t.c "$work/ln.c"
 (cd "$work" && gcc "${base[@]}" -### -S t.c -o ln.c >/dev/null 2>&1); rg=$?

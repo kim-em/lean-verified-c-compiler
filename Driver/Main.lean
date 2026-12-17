@@ -529,7 +529,8 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
       else pure none
     let mapFile := mapDir.map (· ++ "/link.map")
     -- Where the driver copies the private map to, for a link whose map it
-    -- reads (`mapFile`): the user's `-Map` operand. Only a staged link
+    -- reads (`mapFile`, which ld writes): the user's effective `-Map`
+    -- operand, which ld does not write in this link. Only a staged link
     -- reads the map (`readsMap`), and it refuses a map named by a
     -- directory (`checkStagedLink`); a link whose map the driver does not
     -- read passes `-Map` to ld, which writes it itself (#378's sixth to
