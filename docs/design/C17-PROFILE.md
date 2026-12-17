@@ -718,6 +718,12 @@ unreachable, and decision 52 makes it exact.
   whose inherited qualifiers are volatile by a volatile write, the rest
   plainly, and for a union only the member that zero initialisation
   initialises (its first named member, 6.7.9p10), not its alternatives.
+  The split also zeroes the padding of every aggregate it zeroes,
+  volatile ones included, by plain writes in layout order (6.7.9p10,
+  p21; padding is no scalar object, so the write has no event), without
+  relying on the fresh prefill, which masks volatile subobjects whole:
+  in `struct S { char c; int n; }; volatile struct S a[2] = {{1, 2}};`
+  padding byte 1 of `a[1]` is zero.
   Here a structure's members are a real decomposition, not alternative
   readings, so the leaves are visited; a union's are not. So `volatile struct Outer o = {.inner = seed, .flag = 1}`
   writes `flag` as a volatile store, and `union U { int i; volatile int
@@ -941,12 +947,19 @@ spike keeps its own, and its proofs are untouched. A new module
 byte's index. A copy of the byte's representation (`memcpy`, a
 compare-exchange's write-back) keeps it, so the copy holds the same
 unknown bits; a store of an indeterminate value gets a fresh one. -/
-/-- Where an identity comes from: allocation (bytes untouched since the
-object's lifetime began) or a store of an indeterminate value. The load
-rule of section 5.1 reads it, so it does not depend on write history. -/
+/-- Where an identity comes from, by what today's semantics does with
+those bits: `indet`, bits today keeps indeterminate (allocation, and a
+value store or copy of an indeterminate value, `Mem.Decode.indet` and
+`encode`), or `fill`, bits today makes arbitrary but determinate (the
+untouched bits of a bit-field store, `fillIndet`, and the stored bits of
+`Red.bfAssignIndet`, `Step.initBFIndet`, `Red.litBFIndet`). A copy of a
+representation keeps the identity and its origin; a value store of a
+`fill` bit gives a fresh `fill` identity. The load rule of section 5.1
+reads it, so it depends neither on the byte's shape nor on write
+history. -/
 inductive UndefSrc where
-  | alloc (n : Nat)
-  | stored (n : Nat)
+  | indet (n : Nat)
+  | fill (n : Nat)
   deriving DecidableEq, Repr
 
 structure UndefId where
@@ -1102,21 +1115,26 @@ copy's, and neither kind of copy turns a known bit into an unknown one. `Ptr` st
   rules below are the planned means of meeting it; a case they miss is
   a detail of PR 4's proof unless it shows the lemma cannot hold. The
   load rule: a load of a scalar through an lvalue outside 6.3.2.1p2,
-  from bytes whose unknown bits all come from stores (`UndefSrc.stored`,
-  any byte a store or a partial write produced, even with no bit known,
-  as `p->a = p->b` into a wholly indeterminate byte leaves, which
-  `Red.bfAssignIndet` makes concrete today; a bit of `UndefSrc.alloc`,
-  untouched since allocation, keeps the uninitialised-read rule), when
+  from bytes whose unknown bits are all `UndefSrc.fill` (bits today's
+  rules make determinate, even with no bit of the byte known, as `p->a =
+  p->b` into a wholly indeterminate byte leaves, which
+  `Red.bfAssignIndet` makes concrete today; an `UndefSrc.indet` bit,
+  from allocation or from an ordinary copy of an indeterminate value,
+  keeps the uninitialised-read rule, so `*q = *p; out = *q;` for an
+  uninitialised `unsigned *p` still has no volatile write, as today),
+  when
   every completion of the unknown bits consistent with the known ones is
   a valid representation of the type (always for the integer types but
   `_Bool`, and for `float` and `double`; for `_Bool` when the known bits
   leave only 0 and 1, as after `u.flag = 0` and a one-bit `_Bool`
   bit-field store over it; not for pointers or `long double`), chooses
   the unknown bits at the load, consistently with the
-  known ones, once per load: the expression's value, a volatile load's
+  known ones, and the choice is per identity and stable for the run,
+  as today's fill fixes the bits once: every load and every use of a
+  bit with that identity, the expression's value, a volatile load's
   event (`VolStep.load`, `VolAbi`, also when the result is discarded:
-  `(void)*(volatile unsigned char *)p`) and every use share that
-  choice. After `p->a = 1` in a `malloc`-backed `struct S { unsigned
+  `(void)*(volatile unsigned char *)p`), share the one value, drawn
+  lazily through the run's choice oracle (Open for PR 4, #267). After `p->a = 1` in a `malloc`-backed `struct S { unsigned
   a:1, b:7; }`, `*(unsigned char *)p & 1` is 1, and after `a = 1` in a
   `malloc`-backed `struct { unsigned a:9, b:7; }` copied into a
   `static unsigned short v`, `v & 511` is 1; after `a = 0` in a
@@ -1126,7 +1144,8 @@ copy's, and neither kind of copy turns a known bit into an unknown one. `Ptr` st
   unsigned char` against an `expected` copied from them) compares
   representations bit by bit, as `ReprSame` does: a known bit that
   differs makes the comparison fail and the failure writes back, as
-  7.17.7.4p3 asks. A bit-field read keeps section 6's per-use choice.
+  7.17.7.4p3 asks. A bit-field read takes the same stable choice
+(section 6).
   Where `none` now means "any byte" at a boundary, it becomes "any byte
   agreeing with the determinate bits": `Mem.ReadOK` (the environment's
   reads), `Mem.AsmOps.read` and `Mem.AsmBadOps.read` (an assembly
@@ -1206,8 +1225,10 @@ checked there, not at a later use (a read that is only copied or
 discarded is undefined too, and the C-SEMANTICS 6.3.2.1p2 annotation
 stays until that check lands); otherwise a field of a
 type with no trap representation (an `unsigned` field) has an
-unspecified value, so the use chooses its unknown bits there (each use
-may choose anew) rather than reaching `Step.condUB`: branching on `b`
+unspecified value, so the use takes its unknown bits from the run's
+stable per-identity choice (section 5.1: today's `fillIndet` fixes
+them once at the write, so two uses agree, and two volatile stores
+`out = p->b` emit the same value) rather than reaching `Step.condUB`: branching on `b`
 of a `malloc`-backed `struct S { unsigned a:1, b:1; }` after writing
 only `a` takes either branch. A scalar argument or return value is
 such a use too: `return p->b;` from a function returning `unsigned`,
