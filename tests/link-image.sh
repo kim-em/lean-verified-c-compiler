@@ -327,8 +327,8 @@ else fail "compiled a/io.c and b/io.c must pass and exit 7: $(head -3 "$out/err"
 # *Dynamically linked executables*). Lazy binding is refused; with -z now
 # a gcc link against libc.so.6 passes, with the PLT entries as the
 # library's functions and the library's objects copied into the image.
-printf 'int main(void) { return 0; }\n' > "$out/dyn.c"; gcc -no-pie "$out/dyn.c" -o "$out/dyn" \
-  && gcc -no-pie -Wl,-z,now "$out/dyn.c" -o "$out/dyn-now" && gcc -pie -fpie "$out/dyn.c" -o "$out/dyn-pie" \
+printf 'int main(void) { return 0; }\n' > "$out/dyn.c"; gcc -no-pie -Wl,-z,lazy "$out/dyn.c" -o "$out/dyn" \
+  && gcc -no-pie -Wl,-z,now "$out/dyn.c" -o "$out/dyn-now" && gcc -pie -fpie -Wl,-z,lazy "$out/dyn.c" -o "$out/dyn-pie" \
   || fail "link the dynamically linked minimal executables"
 reject "dynamically linked executable, lazy binding" "lazy binding: link with -z now" "$cc" --check-image="$out/dyn" --loader-only
 reject "a PIE, lazy binding" "lazy binding: link with -z now" "$cc" --check-image="$out/dyn-pie" --loader-only
@@ -732,7 +732,7 @@ corrupt_from adpie adpie-nophdr phdrnull \
   && reject "PIE: no PT_PHDR" "first program header is not its PT_PHDR" checka "$out/adpie-nophdr"
 corrupt_from adpie adpie-phdr2 phdrswap \
   && reject "PIE: PT_PHDR after another program header" "first program header is not its PT_PHDR" checka "$out/adpie-phdr2"
-reject "PIE: a static PIE (no program interpreter)" "a program interpreter, a dynamic segment" \
+reject "PIE: a static PIE (no program interpreter)" "without a program interpreter (a static PIE)" \
   "$cc" --check-image="$out/staticpie" --c-unit="$out/sp.c"
 reject "PIE: a text relocation (movabs in code)" "unsupported dynamic tag 0x16" "$cc" --check-image="$out/textrel" --loader-only
 reject "not an ELF file" "bad magic" "$cc" --check-image="$src/helper.c" --loader-only
