@@ -806,7 +806,7 @@ def check(root, checkouts=True, tests_dir=False):
                 problems += imports_problems(name, tracked, batch_reader(d), graph=graph)
         problems += check_checkout(name, d, rev, url)
     if checkouts and tomllib is not None:
-        problems += graph_problems(graph, len(pkgs))
+        problems += graph_problems(graph, len(pkgs) + workspace_into_graph(root, graph, problems), root)
     if requires is not None:
         # A direct entry of the manifest with no requirement left: Lake
         # would keep its lock rather than the one a fresh update inherits.
@@ -922,7 +922,7 @@ def inputs_problems(name, sel, text, tree, known=None, graph=None):
         graph["dirs"][name] = [pkg_src] + [pkg_src + (parts(t.get("srcDir", ".")) or [])
                                           for k in ("lean_lib", "lean_exe") for t in conf.get(k) or [] if isinstance(t, dict)]
         graph["trees"][name] = tree
-        graph["roots"][name] = []
+        graph["libs"][name], graph["exes"][name] = [], []
     for key in ("lean_lib", "lean_exe"):
         tables = conf.get(key)
         for t in tables if isinstance(tables, list) else []:
@@ -937,18 +937,31 @@ def inputs_problems(name, sel, text, tree, known=None, graph=None):
                 globs = [globs] if isinstance(globs, str) else globs  # Lake takes one glob as a string too
                 if not isinstance(mods, list) or not isinstance(globs, list) or not all(isinstance(g, str) for g in globs):
                     return [f"{where} gives a lean_lib's roots or globs this check cannot read"]
-                # Lake's Glob.ofString?: NAME, NAME.* or NAME.+, the marker last.
-                if any(".*" in g[:-2] or ".+" in g[:-2] for g in globs):
-                    return [f"{where} gives a lean_lib glob with a marker before its end, which this check does not read"]
-                mods = mods + [g[:-2] if g.endswith((".+", ".*")) else g for g in globs]
+                # Lake's Glob.ofString?: NAME, NAME.* or NAME.+, the marker
+                # last; anything else with * or + is refused.
+                kinds = []
+                for g in globs:
+                    kind, base = ("and", g[:-2]) if g.endswith(".*") else ("sub", g[:-2]) if g.endswith(".+") else ("one", g)
+                    if "*" in base or "+" in base:
+                        return [f"{where} gives the lean_lib glob {g!r}, which this check does not read"]
+                    kinds.append((kind, base))
+                lib = {"src": pkg_src + src, "roots": [], "globs": []}
+                if graph is not None:
+                    graph["libs"][name].append(lib)
+                mods = [("root", m) for m in mods] + kinds
             else:
-                mods = [t.get("root", t.get("name"))]
-            for m in mods:
+                mods = [("exe", t.get("root", t.get("name")))]
+            for kind, m in mods:
                 mp = mod_parts(m)
                 if mp is None:
                     return [f"{where} names the module {m!r}, which is not a plain path"]
                 if graph is not None:
-                    graph["roots"][name].append(pkg_src + src + mp)
+                    if kind == "exe":
+                        graph["exes"][name].append((pkg_src + src, mp))
+                    elif kind == "root":
+                        lib["roots"].append(mp)
+                    else:
+                        lib["globs"].append((kind, mp))
                 full = pkg_src + src + mp
                 if full and full[0] == ".lake" or ".git" in full:
                     return [f"{where} takes the module {m!r} from under .lake or .git, whose files are not pinned"]
@@ -1087,11 +1100,45 @@ def strip_comments(text):
     return "".join(out)
 
 
+def lean_tokens(text):
+    """Lean's tokens, as far as a header needs them: names (identifier
+    and «» components joined by dots) and other single characters."""
+    toks, i, n = [], 0, len(text)
+
+    def ident_char(c):
+        return c.isalnum() or c in "_'!?" or c in "₀₁₂₃₄₅₆₇₈₉ₐₑₒₓₔₕₖₗₘₙₚₛₜ"
+    while i < n:
+        c = text[i]
+        if c.isspace():
+            i += 1
+        elif c == "«" or (ident_char(c) and not c.isdigit()):
+            j = i
+            while True:
+                if j < n and text[j] == "«":
+                    k = text.find("»", j)
+                    j = n if k < 0 else k + 1
+                elif j < n and ident_char(text[j]) and not text[j].isdigit():
+                    while j < n and ident_char(text[j]):
+                        j += 1
+                else:
+                    break
+                if j + 1 < n and text[j] == "." and (text[j + 1] == "«" or ident_char(text[j + 1]) and not text[j + 1].isdigit()):
+                    j += 1
+                    continue
+                break
+            toks.append(text[i:j])
+            i = j
+        else:
+            toks.append(c)
+            i += 1
+    return toks
+
+
 def header_imports(text):
     """The modules a Lean file's header imports, as Lean parses it:
     [module] [prelude], then [public|private|meta]* import [all] NAME, one
     name per import, until the first other token."""
-    toks = re.findall(r"(?:«[^»]*»|[^\s«»])+", strip_comments(text))
+    toks = lean_tokens(strip_comments(text))
     i, mods = 0, []
     for kw in ("module", "prelude"):
         if i < len(toks) and toks[i] == kw:
@@ -1140,42 +1187,98 @@ def imports_problems(name, tree, batch, complete=True, graph=None):
 TOOLCHAIN_ROOTS = ("Init", "Std", "Lean", "Lake")
 
 
+def workspace_into_graph(root, graph, problems):
+    """The workspace's own package (its commit, as "."), when ROOT is a git
+    checkout: its targets import the dependencies too. Returns 1 when
+    added, else 0. Its configuration's problems go to PROBLEMS."""
+    rc, top = git(root, "rev-parse", "--show-toplevel")
+    tree = tree_entries(root) if rc == 0 and os.path.realpath(top) == os.path.realpath(root) else None
+    ent = (tree or {}).get(b"lakefile.toml")
+    if ent is None:
+        return 0
+    problems += inputs_problems(".", "lakefile.toml", blob_reader(root)(ent[1]), tree, None, graph)
+    problems += imports_problems(".", tree, batch_reader(root), True, graph)
+    return 1
+
+
 def new_graph():
-    return {"dirs": {}, "trees": {}, "roots": {}, "imports": []}
+    return {"dirs": {}, "trees": {}, "libs": {}, "exes": {}, "imports": []}
 
 
-def graph_problems(graph, count):
-    """With all COUNT packages' pinned trees in GRAPH: each module the
-    packages' targets reach (their roots and globs, then the imports,
-    transitively) a module of the toolchain or a source file of a pinned
-    package. Lean would otherwise take it from whatever .olean the search
-    path holds (a stale build), which a clean build does not have."""
+_toolchain = {}
+
+
+def toolchain_modules(root):
+    """The modules of the toolchain ROOT's lean-toolchain selects (its
+    .olean files), or None when lean cannot say where they are."""
+    if root not in _toolchain:
+        mods = None
+        try:
+            r = subprocess.run(["lean", "--print-libdir"], cwd=root, capture_output=True, timeout=600, stdin=subprocess.DEVNULL)
+            lib = r.stdout.decode().strip() if r.returncode == 0 else ""
+        except (OSError, subprocess.TimeoutExpired):
+            lib = ""
+        if lib and os.path.isdir(lib):
+            mods = set()
+            for top, _, files in os.walk(lib):
+                for f in files:
+                    if f.endswith(".olean"):
+                        rel = os.path.relpath(os.path.join(top, f[:-6]), lib)
+                        mods.add(tuple(rel.split(os.sep)))
+        _toolchain[root] = mods
+    return _toolchain[root]
+
+
+def graph_problems(graph, count, root):
+    """With all COUNT packages' pinned trees in GRAPH (and the workspace's
+    own, as "."): each module their targets reach (library roots and
+    globs, executable roots, then imports, transitively) a module of the
+    toolchain, or a module some library of the workspace builds (Lake's
+    isLocalModule: under one of its roots, or matched by one of its
+    globs) with its source file there. Lean would otherwise take it from
+    whatever .olean the search path holds (a stale build), which a clean
+    build does not have."""
     if len(graph["trees"]) != count:
         return []
+    tool = toolchain_modules(root)
+    if tool is None:
+        return ["lean --print-libdir failed, so the toolchain's modules are unknown and imports cannot be checked"]
     have = {p: set(t) for p, t in graph["trees"].items()}
+
+    def file(p, src, comps):
+        return "/".join(src + comps).encode() + b".lean"
+
+    def matches(kind, base, comps):
+        n = len(base)
+        return comps[:n] == base and (kind == "and" or kind == "one" and len(comps) == n or kind == "sub" and len(comps) > n)
     imports = {}
     for name, path, mod, comps in graph["imports"]:
         imports.setdefault((name, path), []).append((mod, comps))
     todo = []
-    for p, roots in graph["roots"].items():
-        for r in roots:
-            base = "/".join(r)
-            todo += [(p, k) for k in have[p] if k == (base + ".lean").encode() or k.startswith((base + "/").encode()) and k.endswith(b".lean")]
+    for p in have:
+        for src, comps in graph["exes"].get(p, []):
+            todo.append((p, file(p, src, comps)))
+        for lib in graph["libs"].get(p, []):
+            todo += [(p, file(p, lib["src"], r)) for r in lib["roots"]]
+            for kind, base in lib["globs"]:
+                pre = "/".join(lib["src"] + base).encode()
+                todo += [(p, k) for k in have[p] if k.endswith(b".lean") and matches(kind, base, k[:-5].decode(errors="replace")
+                         .split("/")[len(lib["src"]):]) and k.startswith(pre)]
     seen = set()
     while todo:
         p, path = todo.pop()
-        if (p, path) in seen:
+        if (p, path) in seen or path not in have[p]:
             continue
         seen.add((p, path))
         for mod, comps in imports.get((p, path), []):
-            if comps[0] in TOOLCHAIN_ROOTS:
+            if tuple(comps) in tool:
                 continue
-            rel = "/".join(comps) + ".lean"
-            hits = [(q, ("/".join(pre + [rel]) if pre else rel).encode()) for q in have for pre in graph["dirs"].get(q, [])]
+            hits = [(q, file(q, lib["src"], comps)) for q in have for lib in graph["libs"].get(q, [])
+                    if any(comps[:len(r)] == r for r in lib["roots"]) or any(matches(k, b, comps) for k, b in lib["globs"])]
             hits = [(q, f) for q, f in hits if f in have[q]]
             if not hits:
-                return [f"{p}: {path.decode(errors='replace')!r} imports {mod!r}, which no pinned package's sources provide "
-                        "(a stale .olean could)"]
+                return [f"{p}: {path.decode(errors='replace')!r} imports {mod!r}, which neither the toolchain nor a library of "
+                        "the workspace provides (a stale .olean could)"]
             todo += hits
     return []
 
@@ -1271,7 +1374,7 @@ def public_problems(root, protocols="https"):
             problems += pin_tree_problems(name, tree, cfg, read, known={lean_name(q.get("name")) for q in pkgs if isinstance(q.get("name"), str)},
                                           batch=batch_reader(home, env), graph=graph)
     if tomllib is not None:
-        problems += graph_problems(graph, len(pkgs))
+        problems += graph_problems(graph, len(pkgs) + workspace_into_graph(root, graph, problems), root)
     return problems
 
 
@@ -2009,7 +2112,8 @@ def selftest_cases():
                 ("an input_file path with a trailing slash", "[[input_file]]\nname = \"i\"\npath = \"A.lean/\"\n", "outside the pinned files"),
                 ("a require that is not an array of tables", "require = 1\n", "gives require as 1, not an array of tables"),
                 ("a lean_lib that is false", "lean_lib = false\n", "gives lean_lib as False"),
-                ("a glob with a marker before its end", "[[lean_lib]]\nname = \"L\"\nglobs = [\"A.+.«.lake»\"]\n", "a marker before its end"),
+                ("a glob with a marker before its end", "[[lean_lib]]\nname = \"L\"\nglobs = [\"A.+.«.lake»\"]\n", "which this check does not read"),
+                ("a glob that is not canonical", "[[lean_lib]]\nname = \"L\"\nglobs = [\"A.*x\"]\n", "which this check does not read"),
                 ("a moreLeanArgs", "moreLeanArgs = [\"--plugin=/var/tmp/p.so\"]\n", "sets 'moreLeanArgs', a key this check does not know"),
                 ("a lean_lib with plugins", "[[lean_lib]]\nname = \"L\"\nplugins = [\"x\"]\n", "gives a lean_lib the key 'plugins'"),
                 ("a requirement from a local path", "[[require]]\nname = \"Dep\"\npath = \"../x\"\n", "gives a require the key 'path'"),
@@ -2424,26 +2528,78 @@ def selftest_cases():
         write(git(pkg, "rev-parse", "HEAD")[1])
         expect("ordinary and quoted imports pass", root, None)
         with open(os.path.join(pkg, "lakefile.toml"), "a") as fh:
-            fh.write('[[lean_lib]]\nname = "L"\nroots = ["B"]\n')
+            fh.write('[[lean_lib]]\nname = "L"\nroots = ["A", "B"]\n')
         with open(os.path.join(pkg, "B.lean"), "w") as fh:
             fh.write("import A\nimport Std.Data\nimport Gone\n")
         g("commit", "-qam", "a library importing a module no package has")
         gone = git(pkg, "rev-parse", "HEAD")[1]
         write(gone)
         expect("a reachable import that no pinned source provides fails (a stale .olean could)", root,
-               "'B.lean' imports 'Gone', which no pinned package's sources provide", toml=True)
+               "'B.lean' imports 'Gone', which neither the toolchain nor a library", toml=True)
         g("tag", "gone")
         write(gone, url=pkg, lake_url=pkg)
-        got = public_problems(root, protocols="file") if tomllib is not None else ["imports 'Gone', which no pinned"]
-        ok = any("imports 'Gone', which no pinned" in x for x in got)
-        print(f"{'PASS' if ok else 'FAIL'} dep-pins selftest: --public refuses it too" + ("" if ok else f" (got {got})"))
-        fails += not ok
+        if tomllib is None:
+            print("SKIP dep-pins selftest: --public refuses it too (needs tomllib, Python 3.11+)")
+        else:
+            got = public_problems(root, protocols="file")
+            ok = any("imports 'Gone', which neither the toolchain nor a library" in x for x in got)
+            print(f"{'PASS' if ok else 'FAIL'} dep-pins selftest: --public refuses it too" + ("" if ok else f" (got {got})"))
+            fails += not ok
         g("tag", "-d", "gone")
         with open(os.path.join(pkg, "B.lean"), "w") as fh:
             fh.write("import A\nimport Std.Data\n")
         g("commit", "-qam", "imports provided")
         write(git(pkg, "rev-parse", "HEAD")[1])
         expect("reachable imports of pinned sources and the toolchain pass", root, None, toml=True)
+        for text, want in (("import«Std»", ["«Std»"]), ("import «Std»import Lean", ["«Std»", "Lean"]),
+                           ("import Std.Data def x := 1", ["Std.Data"]), ("import A.«b c».D\nimport E", ["A.«b c».D", "E"])):
+            got = header_imports(text)
+            ok = got == want
+            print(f"{'PASS' if ok else 'FAIL'} dep-pins selftest: the header {text!r} imports {want}" + ("" if ok else f" (got {got})"))
+            fails += not ok
+
+        def graph_case(desc, toml_text, files, want):
+            g("reset", "-q", "--hard", new)
+            with open(os.path.join(pkg, "lakefile.toml"), "a") as fh:
+                fh.write(toml_text)
+            for f, text in files.items():
+                os.makedirs(os.path.dirname(os.path.join(pkg, f)), exist_ok=True)
+                with open(os.path.join(pkg, f), "w") as fh:
+                    fh.write(text)
+            g("add", "-A")
+            g("commit", "-qm", desc)
+            write(git(pkg, "rev-parse", "HEAD")[1])
+            expect(desc, root, want, toml=True)
+        lib_ab = '[[lean_lib]]\nname = "L"\nroots = ["A", "B"]\n'
+        graph_case("an import of a toolchain module that does not exist fails", lib_ab, {"B.lean": "import Std.NoSuchModule\n"},
+                   "imports 'Std.NoSuchModule', which neither the toolchain nor a library")
+        graph_case("an import of a source file outside every library fails", '[[lean_lib]]\nname = "L"\nroots = ["B"]\n',
+                   {"B.lean": "import Helper\n", "Helper.lean": "def h := 1\n"}, "imports 'Helper', which neither the toolchain nor a library")
+        graph_case("a module under a library's exact glob only is not provided", '[[lean_lib]]\nname = "L"\nroots = ["B"]\nglobs = ["A"]\n',
+                   {"B.lean": "import A.Sub\n", "A/Sub.lean": "def s := 1\n"}, "imports 'A.Sub', which neither the toolchain nor a library")
+        graph_case("a module under a library's recursive glob is provided", '[[lean_lib]]\nname = "L"\nroots = ["B"]\nglobs = ["A.*"]\n',
+                   {"B.lean": "import A.Sub\n", "A/Sub.lean": "def s := 1\n"}, None)
+        graph_case("a library's submodule glob reaches its modules' imports", '[[lean_lib]]\nname = "L"\nglobs = ["A.+"]\n',
+                   {"A/Sub.lean": "import Gone\n"}, "imports 'Gone', which neither the toolchain nor a library")
+        g("reset", "-q", "--hard", new)
+        write(new)
+        if tomllib is not None:
+            # The workspace's own targets import the dependencies too.
+            for f, text in (("lakefile.toml", 'name = "W"\n[[lean_exe]]\nname = "main"\nroot = "Main"\n'),
+                            ("Main.lean", "import Gone\n"), (".gitignore", ".lake/\nhome/\n")):
+                with open(os.path.join(root, f), "w") as fh:
+                    fh.write(text)
+            wenv = {**env, "GIT_CEILING_DIRECTORIES": os.path.dirname(root)}
+            for a in (["init", "-q"], ["add", "lakefile.toml", "Main.lean", ".gitignore", "lake-manifest.json"], ["commit", "-qm", "w"]):
+                subprocess.run(["git", *a], cwd=root, env=wenv, check=True, capture_output=True)
+            expect("the workspace's own target importing a module nothing provides fails", root,
+                   ".: 'Main.lean' imports 'Gone', which neither the toolchain nor a library")
+            subprocess.run(["rm", "-rf", os.path.join(root, ".git")], check=True)
+            for f in ("lakefile.toml", "Main.lean", ".gitignore"):
+                os.remove(os.path.join(root, f))
+        else:
+            print("SKIP dep-pins selftest: the workspace's own target importing a module nothing provides fails (needs Python 3.11 tomllib)")
+        g("reset", "-q", "--hard", new)
         t = tree_entries(pkg)
         got = imports_problems("Dep", t, lambda oids: {})
         ok = any("cannot be read to check its imports" in x for x in got) and imports_problems("Dep", t, lambda oids: {}, complete=False) == []
