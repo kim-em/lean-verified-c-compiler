@@ -551,8 +551,9 @@ on the interpreter, never a verdict about the program. The interpreter has to mo
 `rt.c`'s functions. `rt.c` is plain C, so an interpreter that takes
 several translation units with `printf` in its libc model can run it as
 the second unit. Otherwise an adapter maps the `dt_*` calls onto the
-interpreter's external-contract format. Writing that adapter is part of
-connecting the interpreter, once `LeanCFrontend.Interp` exists.
+interpreter's external-contract format. The pinned frontend has the
+interpreter (`LeanCFrontend.Interp`, `lean-cfront --run`); the adapter
+and its connection to `--interp` are still to be written.
 
 ### Reproducers
 

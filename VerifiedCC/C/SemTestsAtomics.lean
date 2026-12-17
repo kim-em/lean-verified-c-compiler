@@ -50,6 +50,9 @@ mutations. The frontend's side (which C gives which node) is in
 * compare-exchange: `cas_success`, `cas_release_acquire`, `cas_failure` (the read, then the
   write-back, in one step), `cas_mismatch_no_store`, `cas_ptr_same`, `cas_strong_no_spurious`, `cas_weak_spurious`, `cas_weak_writable_no_ub`,
   `cas_order_ub`, `cas_indet_ub`, `cas_readonly_ub` (even a failing one),
+  `cas_writeback_provenance` (with write-back, `*expected` gets the
+  object's provenance), `cas_writeback_readonly_ub` (a successful
+  write-back into a read-only `*expected`),
   `cas_float_bits`, `cas_float_nan_success`, `cas_float_zero_failure` (a floating
   compare-exchange stepped: by bit pattern, not `==`);
 * fences: `fences_noop`;
@@ -867,6 +870,30 @@ theorem cas_ptr_provenance :
     ⟨.mk (.blk rfl rfl rfl (by decide) (al8 rfl rfl)) rfl (.ptrWhole (wholePtr_cellTo 3 16)),
      .mk (.blk rfl rfl rfl (by decide) (al8 rfl rfl)) rfl rfl rfl⟩⟩
 
+/-- **With write-back, `*expected` gets the object's provenance**
+(`casOkWB`): `__sync_val_compare_and_swap(&x, e, a)` in `pMem`, where `x`
+(`a + 4`) and `e` (`&y`) have the same address and different provenance,
+succeeds, and before `a` is stored, `x`'s bytes are copied into `e`: `e`
+then holds `a + 4`, the old value with `x`'s provenance, not `&y` (which
+`casOk` leaves), so the value `__sync_val_compare_and_swap` returns
+points into `a`. -/
+theorem cas_writeback_provenance :
+    ∃ m', AtomicStep ctxA (.op (.atomicCompareExchange (lv aPtrTy) (lv ptrTy) vE false .seqCst .seqCst false true) intTy
+        [.loc (.blk 0 0) [], .loc (.blk 1 0) [], .val (.ptr (.blk 3 0)) []]) pMem
+      (.casOk .seqCst 0 0 8 (.ptr (.blk 3 16)) (.ptr (.blk 3 0)) 1 0 (.ptr (.blk 4 0))) (.val (.int 1) []) m' ∧
+      ∃ blk, m'.blocks 1 = some blk ∧ Mem.getBytes blk 0 8 = Mem.getBytes (ptrCellTo 3 16) 0 8 := by
+  refine ⟨_, AtomicStep.casOkWB (X := ctxA) (obj := lv aPtrTy) (ex := lv ptrTy) (des := vE) (weak := false) (so := .seqCst)
+    (fo := .seqCst) (ty := intTy) (f₁ := []) (f₂ := []) (f₃ := []) (d := .ptr (.blk 3 0)) (m := pMem) (m₁ := pMem)
+    (m₂ := pMem) (v := .ptr (.blk 3 16)) (e := .ptr (.blk 4 0)) rfl accNV_aPtr rfl rfl (noConflict_first [])
+    (.mk (.blk rfl rfl rfl (by decide) (al8 rfl rfl)) rfl (.ptrWhole (wholePtr_cellTo 4 0)))
+    (.ptr (p := .blk 3 16) (q := .blk 4 0)
+      (show pMem.PtrEq (.blk 3 16) (.blk 4 0) true from
+        .known (a₁ := 0x110) (a₂ := 0x110) ⟨_, rfl, rfl⟩ ⟨_, rfl, rfl⟩ (fun _ _ _ h => by cases h.1; cases h.2) rfl rfl))
+    ⟨ptrCellTo 3 16, ptrCellTo 4 0, rfl, rfl, rfl, rfl⟩
+    ⟨.mk (.blk rfl rfl rfl (by decide) (al8 rfl rfl)) rfl (.ptrWhole (wholePtr_cellTo 3 16)),
+     .mk (.blk rfl rfl rfl (by decide) (al8 rfl rfl)) rfl rfl rfl⟩, _, rfl, ?_⟩
+  decide
+
 /-- Block 0 `_Atomic(int *) x` whose bytes are the integer 0x200 (an
 address stored through an integer, designating no exposed object); block
 1 `int *e = a`; block 3 the array `a`, exposed at 0x100. -/
@@ -1071,6 +1098,26 @@ theorem cas_weak_readonly_ub :
   exact .casFailBack (f₁ := []) (f₂ := []) (f₃ := []) rfl accNV_aInt rfl acc_int (noConflict_first []) hx
     ⟨_, rfl, rfl⟩ h4 (same_int _ _) (.inr rfl) (fun ⟨_, _, _, _, hb, hw, _⟩ => by
       simp [aMem] at hb; subst hb; cases hw)
+
+/-- `__sync_val_compare_and_swap(&x, e, 7)`'s node with `*expected`
+read-only (block 4, an `int` 5 defined `const`) and holding the object's
+value: a strong exchange, so it succeeds (7.17.7.4p5), and its success's
+copy into `*expected` is undefined (6.7.3p6, `AtomicUBSome.casOkWBBack`;
+`casFailBack` does not apply: a strong exchange that finds the value does
+not fail). -/
+def casRWRO : RExpr :=
+  .op (.atomicCompareExchange (lv aIntTy) (lv intTy) vE false .seqCst .seqCst false true) intTy
+    [.loc (.blk 0 0) [], .loc (.blk 4 0) [], .val (.int 7) []]
+
+theorem cas_writeback_readonly_ub : AtomicUBSome ctxA casRWRO (aMem 5 0) := by
+  have hx := loadX 5 0 0
+  rw [int5] at hx
+  have h4 : (aMem 5 0).Load (.int 4 true) 4 (.blk 4 0) 4 0 (aMem 5 0) (.int 5) := by
+    have : (aMem 5 0).Load (.int 4 true) 4 (.blk 4 0) 4 0 (aMem 5 0) (.int (intOfBytes true (bytesOfInt 4 5))) :=
+      .mk (.blk rfl rfl rfl (by simp [cell, blk0, Chunk.size]) (al4 rfl rfl)) rfl (.int (exposeInts _ (bytesOfInt 4 5)) rfl)
+    rw [int5] at this; exact this
+  exact .casOkWBBack (f₁ := []) (f₂ := []) (f₃ := []) rfl accNV_aInt rfl acc_int (noConflict_first []) hx h4
+    (same_int _ _) (fun ⟨_, _, _, _, hb, hw, _⟩ => by simp [aMem] at hb; subst hb; cases hw)
 
 /-- `desired` the missing value of a call that reached the `}` of a
 non-`void` function (`.void`): using it is undefined (6.9.1p12), also
@@ -1456,7 +1503,7 @@ the old and the new byte at the object's address (`AtomicVolStep.exchange`,
 
 def ucTy (vol : Bool) : QualType := .mk (.int .uchar) { volatile := vol } none
 def tasR (vol : Bool) : RExpr :=
-  .op (.atomicExchange (lv (ucTy vol)) vE .seqCst false) (ucTy false) [.loc (.blk 0 4) [], .val (.int 1) []]
+  .op (.atomicExchange (lv (ucTy vol)) vE .relaxed false) (ucTy false) [.loc (.blk 0 4) [], .val (.int 1) []]
 
 theorem tas_resolve : (SemTestsVolatile.mem 8 SemTestsVolatile.seven).Resolve (.blk 0 4) 1 1 0 4 :=
   .blk rfl rfl rfl (by simp [SemTestsVolatile.blk]) (SemTestsVolatile.aligned0 rfl rfl (by decide))
@@ -1469,7 +1516,7 @@ theorem tas_decode :
 
 theorem tas_atomicStep (vol : Bool) :
     ∃ m', AtomicStep ⟨SemTestsVolatile.L, actA⟩ (tasR vol) (SemTestsVolatile.mem 8 SemTestsVolatile.seven)
-      (.access .seqCst 0 4 1 (some (.int 7)) (some (.int 1))) (.val (.int 7) []) m' ∧
+      (.access .relaxed 0 4 1 (some (.int 7)) (some (.int 1))) (.val (.int 7) []) m' ∧
       ∀ blk', m'.blocks 0 = some blk' → Mem.getBytes blk' 4 1 = [.int 1] := by
   refine ⟨_, .exchange (c := .int 1 false) (al := 1) (f₁ := []) (f₂ := []) (by cases vol <;> rfl)
     (noConflict_nil_right _) ⟨.mk tas_resolve rfl tas_decode, .mk tas_resolve rfl rfl rfl⟩, ?_⟩
@@ -2382,6 +2429,20 @@ theorem kids_atomic (o : MemOrder) (op : AtomicRMWOp) (old weak : Bool) :
     kidsOf (.atomicCompareExchange (lv aIntTy) (lv intTy) vE weak o o false false) = some [lv aIntTy, lv intTy, vE] ∧
     kidsOf (.atomicFence o) = some [] ∧ kidsOf (.atomicSignalFence o) = some [] :=
   ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+
+/-- GCC's buffer forms (`buffer` set; the approved coverage loss,
+docs/C-SEMANTICS.md, *Atomic operations*) are outside the semantics: no
+operand unfolding (`kidsOf`) and no atomic redex (`AtomicNodeIn`), so
+stuck, not undefined; the intake refuses every atomic operation
+(`slice.atomic`, `SemTestsAtomicsFrontend.frontend_buffer_forms`). -/
+theorem buffer_forms_outside (o : MemOrder) (weak wb : Bool) :
+    kidsOf (.atomicLoad (lv aIntTy) o true) = none ∧ kidsOf (.atomicStore (lv aIntTy) vE o true) = none ∧
+    kidsOf (.atomicExchange (lv aIntTy) vE o true) = none ∧
+    kidsOf (.atomicCompareExchange (lv aIntTy) (lv intTy) vE weak o o true wb) = none ∧
+    ¬ AtomicNodeIn T (.atomicLoad (lv aIntTy) o true) ∧ ¬ AtomicNodeIn T (.atomicStore (lv aIntTy) vE o true) ∧
+    ¬ AtomicNodeIn T (.atomicExchange (lv aIntTy) vE o true) ∧
+    ¬ AtomicNodeIn T (.atomicCompareExchange (lv aIntTy) (lv intTy) vE weak o o true wb) := by
+  refine ⟨rfl, rfl, rfl, rfl, ?_, ?_, ?_, ?_⟩ <;> simp [AtomicNodeIn]
 
 /-- Outside the semantics (not `AtomicRedex`, so stuck, not undefined):
 a read-modify-write or compare-exchange on a volatile object (a volatile

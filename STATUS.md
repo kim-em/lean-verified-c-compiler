@@ -147,7 +147,7 @@ waiting for the language slices.
   program (`VerifiedCC/Spike/LinkedSingle.lean`, `compile_correct_single`,
   `spike_correct_single`).
 - *(milestone 3)* The C source semantics of the first slice over
-  `LeanCFrontend.Ast` (`VerifiedCC/C/`, `docs/C-SEMANTICS.md`), the source
+  `LeanCFrontend.Ast` (`VerifiedCCSpec/C/`, its tests in `VerifiedCC/C/`; `docs/C-SEMANTICS.md`), the source
   side of the main theorems.
 - *(milestone 3)* The open target semantics with the C
   semantics' events (`VerifiedCCSpec/Target/X64/Open.lean`, `Open.lts`,

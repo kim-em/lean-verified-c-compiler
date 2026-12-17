@@ -35,6 +35,7 @@ def rmwForm (e : Ast.Expr) : String :=
     if l.ty.quals.volatile && (arithIntOf k).isSome && (match l.ty.ty, ct.ty with
         | .int _, .int _ => true | _, _ => false) then "int" else "none"
   | .ptrCompoundAssign l .. | .ptrIncDec _ _ l _ => if l.ty.quals.volatile then "ptr" else "none"
+  | .vmPtrCompoundAssign l .. | .vmPtrIncDec _ _ l _ => if l.ty.quals.volatile then "vmptr" else "none"
   | _ => "none"
 
 /-- `C.VolRMWRedex` as a test (`rmwB_iff`). -/
@@ -57,10 +58,13 @@ theorem rmwB_iff (T : Target) (r : RExpr) : VolRMWRedex T r ↔ rmwB T r = true 
   split <;> simp [int_test, Bool.and_eq_true, Option.isSome_iff_exists, and_assoc]
 
 /-- The redex of an expression statement once its operands are
-evaluated (an object at offset 0 of block 0, an `int` operand of 1). -/
+evaluated (an object at offset 0 of block 0, an `int` operand of 1, and
+for a pointer to a VLA the element size, 12). -/
 def evaluated (e : Ast.Expr) : RExpr :=
   match e.node with
   | n@(.compoundAssign ..) | n@(.ptrCompoundAssign ..) => .op n e.ty [.loc (.blk 0 0) [], .val (.int 1) []]
+  | n@(.vmPtrCompoundAssign ..) => .op n e.ty [.loc (.blk 0 0) [], .val (.int 1) [], .val (.int 12) []]
+  | n@(.vmPtrIncDec ..) => .op n e.ty [.loc (.blk 0 0) [], .val (.int 12) []]
   | n => .op n e.ty [.loc (.blk 0 0) []]
 
 /-- Whether `C.VolRMWRedex` holds of each expression statement of `f`,
@@ -90,6 +94,11 @@ theorem frontend_rmw_forms : True := by
     expectOk (formsOf ("volatile int v; volatile unsigned char c; int *volatile p; int x; " ++
       "void f(void) { v += 3; v++; --v; c += 200; p++; p += 2; x += 1; }"))
       ["int", "int", "int", "int", "ptr", "ptr", "none"]
+    -- a volatile pointer to a VLA: the VLA nodes, redexes of `VolRMW` (`vmPtrIncDec`,
+    -- `vmPtrCompound`); a non-volatile one is not
+    let vm := "void f(int n) { int (*volatile p)[n] = 0; int (*q)[n] = 0; p++; p += 2; --p; q++; }"
+    expectOk (formsOf vm) ["vmptr", "vmptr", "vmptr", "none"]
+    expectOk (redexesOf vm) [true, true, true, false]
   trivial
 
 /-- **A floating compound assignment to a volatile object is not one:**

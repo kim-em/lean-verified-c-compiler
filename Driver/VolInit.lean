@@ -16,9 +16,11 @@ steps in list order since 63fa194 (lean-c-frontend#166; before, in
 layout order, issue #79), so for `volatile int a[2] = { [1] = 2, [0] = 1
 };` the semantics writes `a[1]` first, as C17 orders the explicit
 writes (6.7.9p19; the order of the initialisers' evaluations it leaves
-unspecified, 6.7.9p23). GCC 11 at `-O0` writes in layout order, `a[0]`
-first, so the observable order of the volatile writes would differ from
-the pinned GCC's (decision 43).
+unspecified, 6.7.9p23). GCC 11 at `-O0` writes in layout order and
+combines elements into wider stores (one 8-byte store for this `a`; one
+per row for a `volatile int a[2][2]`), so the volatile accesses would
+differ from the pinned GCC's in number, width and order (what a volatile
+access is, is implementation-defined, 6.7.3p7; decision 43).
 
 So the driver refuses a designator in the initialiser of every automatic
 object (a block-scope

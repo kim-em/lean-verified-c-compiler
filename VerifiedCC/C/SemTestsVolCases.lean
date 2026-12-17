@@ -150,6 +150,36 @@ theorem nullptr_vol_write_ub (a : Act) : RedUB ⟨L, a⟩ nstore (mem 8 zeros) :
   .volObj rfl rfl (fun h => h) rfl resolve8 rfl ⟨by vdecide, _, List.mem_singleton_self _, by vdecide, by vdecide, by vdecide⟩
     (by vslice)
 
+/-! ### Updates of a pointer to a VLA through a non-volatile lvalue -/
+
+def vmPtrTy : QualType := .mk (.pointer intTy) {} none
+
+/-- `(*(int (**)[n])&p) += i` for `int (*volatile p)[n]` (block 0), its
+index and element size evaluated: the update's load and store of `p`
+are through a non-volatile lvalue of an object defined `volatile`, so
+undefined (C17 6.7.3p6, `RedUB.volObj`, `accessed`), also when a call in
+the index rules out the early read's `RedUB.earlyVolObj`. -/
+theorem vm_ptr_compound_vol_obj_ub (a : Act) (i e : Ast.Expr) :
+    RedUB ⟨L, a⟩ (.op (.vmPtrCompoundAssign (lv vmPtrTy) i e false) vmPtrTy
+      [.loc (.blk 0 0) [], .val (.int 1) [], .val (.int 12) []]) (mem 8 zeros) :=
+  .volObj rfl rfl (fun h => h) rfl resolve8 rfl ⟨by vdecide, _, List.mem_singleton_self _, by vdecide, by vdecide, by vdecide⟩
+    (by vslice)
+
+/-- ... and so with its read held (`Red.vmCompoundHeld`). -/
+theorem vm_ptr_compound_held_vol_obj_ub (a : Act) (i e : Ast.Expr) :
+    RedUB ⟨L, a⟩ (.op (.vmPtrCompoundAssign (lv vmPtrTy) i e false) vmPtrTy
+      [.loc (.blk 0 0) [], .val (.int 1) [], .val (.agg (List.replicate 8 (.int 0))) [], .val (.int 12) []])
+      (mem 8 zeros) :=
+  .volObj rfl rfl (fun h => h) rfl resolve8 rfl ⟨by vdecide, _, List.mem_singleton_self _, by vdecide, by vdecide, by vdecide⟩
+    (by vslice)
+
+/-- ... and so for `(*(int (**)[n])&p)++`. -/
+theorem vm_ptr_incdec_vol_obj_ub (a : Act) (e : Ast.Expr) :
+    RedUB ⟨L, a⟩ (.op (.vmPtrIncDec false true (lv vmPtrTy) e) vmPtrTy [.loc (.blk 0 0) [], .val (.int 12) []])
+      (mem 8 zeros) :=
+  .volObj rfl rfl (fun h => h) rfl resolve8 rfl ⟨by vdecide, _, List.mem_singleton_self _, by vdecide, by vdecide, by vdecide⟩
+    (by vslice)
+
 /-! ### Round trips through qualified `void *` -/
 
 def cintTy : QualType := .mk (.int .int) { const := true } none

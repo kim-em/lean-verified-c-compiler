@@ -1275,6 +1275,18 @@ theorem folded_rems : True := by
   run_tac expectEq (foldedRemLines "unsigned long f(int x) { return sizeof (x % 3); }") (some [1])
   trivial
 
+/-- The remainders of the frontend's VLA nodes, evaluated at run time,
+are kept and found (`nodeRems`: `vmPtrCompoundAssign`, `vmPtrIncDec`,
+`vlaBoundExpr`), so a later VLA refusal is not preempted by a claim that
+they were folded (C17 6.5.5p6, 6.5.3.4p2); a folded one beside them is
+still found. -/
+theorem folded_rems_vla : True := by
+  run_tac expectEq (foldedRemLines "int f(int n, int i) { int (*p)[n] = 0; p += i % 2; return 0; }") (some [])
+  run_tac expectEq (foldedRemLines "int f(int n, int i, int (**pp)[n]) { pp[i % 2]++; return 0; }") (some [])
+  run_tac expectEq (foldedRemLines "unsigned long f(int i) { return sizeof (int[1 + (i % 2)]); }") (some [])
+  run_tac expectEq (foldedRemLines "int f(int n, int i) { int (*p)[n] = 0;\n long a[1 + (7 % 3)]; p += i % 2; return 0; }") (some [2])
+  trivial
+
 /-- PR #53, reviews 1 and 2: no `%` is exempt for being in a system header:
 one of a system header's macro expanded into user code (GCC flags those
 tokens as in a system header, `# 2 "m.c" 3`), one in a system header
@@ -2160,7 +2172,8 @@ def compatBfs (ws : List Nat) (rest : String) : String :=
 same parameter in the unit of `knrAtomic2`: with `_Atomic short`, which
 the promotions change (the incoming type is `_Atomic int` since
 lean-c-frontend 1c6036c, #143), the frontend refuses that unit, as GCC
-does. -/
+does with `-pedantic-errors` (GCC 11 in GNU17 mode accepts it, and
+`-Wpedantic` warns; C17 6.7.6.3p15 makes the types incompatible). -/
 def knrAtomic1 (t : String) : String := s!"int f({t}); int main(void) \{ return f(1); }"
 def knrAtomic2 (t : String) : String := s!"int f({t}); int f(x) {t} x; \{ return x; }"
 /-- Of the external function `f` in units `srcs`: whether its
@@ -2446,8 +2459,9 @@ theorem link_compat_c17 : True := by
     "int f(_Atomic short x) { return x; }"]) (some (false, false))
   -- With the prototype in the defining unit, the K&R definition's
   -- `_Atomic short`, which comes in as `_Atomic int` (lean-c-frontend
-  -- 1c6036c, #143), conflicts with it: the frontend refuses the unit, as
-  -- GCC does.
+  -- 1c6036c, #143), conflicts with it (C17 6.7.6.3p15): the frontend
+  -- refuses the unit, as GCC does with `-pedantic-errors` (in GNU17 mode
+  -- GCC 11 accepts it; `-Wpedantic` warns).
   run_tac expectEq (wfLinks? [knrAtomic1 "_Atomic short", knrAtomic2 "_Atomic short"]) none
   run_tac expectEq (knrParts? [knrAtomic1 "_Atomic short", knrAtomic2 "_Atomic short"]) none
   -- `_Atomic int` and `_Atomic(int *)` promote to themselves: compared

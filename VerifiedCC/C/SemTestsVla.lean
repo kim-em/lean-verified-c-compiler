@@ -60,10 +60,11 @@ for them.
   `Step.exprUB` (`vm_nodes_inSlice`); a VLA type name in an expression
   (`vlaBoundExpr`) evaluates its size first (`vla_bound_expr_kids`),
   stores a positive one in its bound (`vla_bound_expr_stores`; not
-  positive, no step, `vla_bound_expr_zero_no_step`), then gives `rest`'s
+  positive, no step, `vla_bound_expr_zero_no_step`; not positive, past
+  `SIZE_MAX` or indeterminate, undefined, `vla_bound_expr_bad_ub`), then gives `rest`'s
   value (`vla_bound_expr_value`), the
-  size unsequenced with the node's siblings
-  (`vla_bound_expr_unseq_ub`); a designator of VLA rows one past the
+  size unsequenced with the node's siblings, interleaving with them
+  (`vla_bound_expr_interleave`, `vla_bound_expr_unseq_ub`); a designator of VLA rows one past the
   object does not decay (`vla_rows_extent`, `fixed_rows_extent`, `vla_outer_rows_extent`,
   `vla_ld_rows_extent`, `vla_enum_rows_extent`, `vla_rows_one_past_no_step`); a
   VLA designator asks its exact size from the saved bounds
@@ -87,8 +88,11 @@ for them.
   evaluated (`alloca_unfolds`), but not
   without its declaration among the unit's embedder builtins
   (`alloca_needs_decl`);
-* a builtin between a VLA pointer update's read and its deferred store
-  (`vm_rmw_builtin_steps`, a known imprecision shared with `i++`).
+* a call waits for a VLA pointer update's deferred store
+  (`vm_rmw_call_waits`); a builtin between the update's read and its
+  deferred store (`vm_rmw_builtin_steps`, a known imprecision shared with
+  `i++`); a held VLA compound checks its unstarted element size before
+  reading early (`vm_compound_held_early_stride`).
 -/
 
 namespace VerifiedCC.C.SemTestsVla
@@ -1012,6 +1016,18 @@ theorem compound_early_past_vla :
       (SemTestsCharMember.uMem_low_byte 0 0 (by decide) (by decide)) rfl rfl rfl,
     rfl, rfl, rfl, rfl, rfl, rfl⟩
 
+/-- **A held VLA compound checks its unstarted element size** (the
+held branch of `RExpr.earlyOk`'s element-size check): `p += i` on a
+pointer to a VLA, with `p`'s bytes held (`heldRead`, the read made early)
+and its element size not yet started, is early-ok only if the element
+size is: one with a builtin left fails, one of a constant passes. -/
+theorem vm_compound_held_early_stride :
+    RExpr.earlyOk true (.op (.vmPtrCompoundAssign ptrE idxE builtinSz false) intTy
+      [.loc (.blk 0 0) [], .val (.int 1) [], .val (.agg SemTestsEvalOrder.heldB) []]) = false ∧
+    RExpr.earlyOk true (.op (.vmPtrCompoundAssign ptrE idxE sizeE false) intTy
+      [.loc (.blk 0 0) [], .val (.int 1) [], .val (.agg SemTestsEvalOrder.heldB) []]) = true :=
+  ⟨rfl, rfl⟩
+
 /-- A block of 48 bytes (four rows of `int[3]`). -/
 def mRows : Mem := (Mem.empty.alloc 48 16 []).1
 
@@ -1464,6 +1480,33 @@ theorem vla_bound_expr_zero_no_step (fp : Footprint) (m : Mem) :
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | vlaBoundL _ _ hn => exact absurd hn (by decide)
 
+/-- **A size that is not positive, not representable in `size_t`, or
+indeterminate is undefined** (C17 6.7.6.2p5; `Red.vlaBoundL`'s `0 < n`,
+`InRange`, and its integer value): 0, -1, 2^64 and an indeterminate
+value have no step, and the node is a redex of the slice
+(`NodeInSlice`), so the step is `Step.exprUB`'s, to `.wrong`, not stuck. -/
+theorem vla_bound_expr_bad_ub (E : EnvSpec) (c : ExprCont) (k : Cont) (stk : List Frame) (fp : Footprint)
+    (v : Val) (hv : v = .int 0 ∨ v = .int (-1) ∨ v = .int (2 ^ 64) ∨ v = .undef) :
+    Step LV E log (.expr (.op vbN ulongTy [.val v fp]) c k actA stk m0) none .wrong := by
+  refine .exprUB (r' := .hole []) (e' := .hole []) .here ⟨by simp [RExpr.done], trivial⟩ ?_
+  rintro ⟨r, m', h⟩
+  rcases hv with rfl | rfl | rfl | rfl
+  · cases h with
+    | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+    | vlaBoundL _ _ hn => exact absurd hn (by decide)
+  · cases h with
+    | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+    | vlaBoundL _ _ hn => exact absurd hn (by decide)
+  · cases h with
+    | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+    | vlaBoundL h₁ h₂ hn hk hr =>
+      have e : some _ = some lvBnd := h₂.symm.trans rfl
+      cases e
+      cases hk
+      exact absurd hr (by decide)
+  · cases h with
+    | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+
 /-- The value of `rest` is the node's, with the accesses of the size and
 of `rest`. -/
 theorem vla_bound_expr_value (fp fp' : Footprint) (m : Mem) :
@@ -1483,6 +1526,37 @@ theorem vla_bound_expr_unseq_ub (E : EnvSpec) (c : ExprCont) (k : Cont) (stk : L
   have hc : Conflict (wI.settle ++ [] ++ []) rI := by
     simp only [Conflict, wI, rI, Footprint.settle, List.map, List.append_nil]; unfold Touch.Same; decide
   exact .exprConflictUB ⟨_, _, _, .hole [], _, .here, 0, 1, _, _, by decide, rfl, rfl, hc⟩
+
+/-- `sizeof(int[i++]) + s`, through the steps (C17 5.1.2.3p3, 6.5p3:
+the operands are unsequenced, so they interleave): with the size
+evaluated, its write of `i` in its footprint, the node stores the bound
+(`Red.vlaBoundL`) and goes on to `rest`; the other operand steps
+meanwhile, beside the node's `rest` (`Plug` into a `seqd`'s sibling); and
+when that operand's value has read `i`, the size's write, kept settled
+for `rest` only, conflicts with it (6.5p2), undefined
+(`Step.exprConflictUB`). -/
+theorem vla_bound_expr_interleave (E : EnvSpec) (c : ExprCont) (k : Cont) (stk : List Frame) :
+    Step LV E log (.expr (.op (.arith .add (.unsigned 64) restE sizeE false) ulongTy
+        [.op vbN ulongTy [.val (.int 3) wI], .src sizeE]) c k actA stk m0) none
+      (.expr (.op (.arith .add (.unsigned 64) restE sizeE false) ulongTy
+        [.seqd vbN ulongTy wI.settle (.src restE), .src sizeE]) c k actA stk (stored 3)) ∧
+    Step LV E log (.expr (.op (.arith .add (.unsigned 64) restE sizeE false) ulongTy
+        [.seqd vbN ulongTy wI.settle (.src restE), .src sizeE]) c k actA stk (stored 3)) none
+      (.expr (.op (.arith .add (.unsigned 64) restE sizeE false) ulongTy
+        [.seqd vbN ulongTy wI.settle (.src restE), .val (.int 12) []]) c k actA stk (stored 3)) ∧
+    Step LV E log (.expr (.op (.arith .add (.unsigned 64) restE sizeE false) ulongTy
+        [.seqd vbN ulongTy wI.settle (.src restE), .val (.int 0) rI]) c k actA stk (stored 3)) none .wrong := by
+  have hnc : ∀ (s : RExpr), s.touched = [] → ¬ ExprConflict (.op (.arith .add (.unsigned 64) restE sizeE false) ulongTy
+      [.seqd vbN ulongTy wI.settle (.src restE), s]) := fun s hs =>
+    SemTestsCompoundCall.noConflict_le1 _ (by simp [RExpr.touched, touchedList, hs, wI, Footprint.settle])
+  refine ⟨.exprStep (SemTestsCompoundCall.noConflict_le1 _ (by simp [RExpr.touched, touchedList, wI]))
+      (PlugRed.of_plug rfl (.kid (i := 0) rfl .here))
+      (.vlaBoundL (lv := lvBnd) rfl rfl (by decide) rfl (by decide) rfl (bound_init 3)),
+    .exprStep (hnc _ rfl) (PlugRed.of_plug rfl (.kid (i := 1) rfl .here)) .intConst, ?_⟩
+  have hc : Conflict (wI.settle) rI := by
+    simp only [Conflict, wI, rI, Footprint.settle, List.map]; unfold Touch.Same; decide
+  exact .exprConflictUB ⟨_, _, _, .hole [], _, .here, 0, 1, _, _, by decide, rfl, rfl,
+    by simpa [RExpr.touched, touchedList] using hc⟩
 
 /-- `int[2][n]`, a row type of `int a[1][2][n]`. -/
 def rowsTy : QualType := .mk (.array (.mk (.array intTy (.variable bnd)) {} none) (.fixed 2)) {} none
@@ -1994,8 +2068,11 @@ with it pending, `__builtin_memcpy(&p, &q, 8)` steps
 (`Step.exprStep`, which `RExpr.rmwOpen` does not hold back) and the
 store, made after it, leaves `p` as the increment made it, the copy
 lost: the outcome `p == a + 1` of `(p++, 0) + (__builtin_memcpy(&p, &q,
-sizeof p), 0)`, which the call model excludes. The intake refuses VLAs
-(`slice.vla`). -/
+sizeof p), 0)`, which the call model excludes. `stP` stands for the
+store `Red.defer` gives `p++` (`SemTestsVolRMW.vm_ptr_inc_defers` derives
+one, a read-modify-write's, from `Red.vmPtrIncDec`), and the commas are
+left out: the right operand here is the builtin's own value. The intake
+refuses VLAs (`slice.vla`). -/
 theorem vm_rmw_builtin_steps (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Cont) (stk : List Frame)
     (l e : Ast.Expr) :
     rmwNode (.vmPtrIncDec false true l e) = true ∧ storeLhs (.vmPtrIncDec false true l e) = some l ∧
@@ -2027,5 +2104,27 @@ theorem vm_rmw_builtin_steps (E : EnvSpec) (log : List Event) (c : ExprCont) (k 
     exact .kid (i := 1) rfl .here
   · simp [Mem.getBytes, Mem.setBytes, stP]
     intro a ha; simp [ha, List.getElem?_range]
+
+/-- **A call waits for a VLA pointer update's deferred store** (C17
+6.5.2.4p2, 6.5.2.2p10): in `(p++, 0) + (put(&p), 0)` (with the comma's
+store kept pending past it), `p++`'s store pending is a
+read-modify-write in progress (`RExpr.rmwOpen`; `stP.rmw`, as
+`SemTestsVolRMW.vm_ptr_inc_defers` derives it), so `Step.call` does not
+apply though the call is ready; the store is made first, after which
+nothing is open and the call may start. So `put`'s store of `a + 2`
+comes after the increment, or the increment's read after `put` (the
+call made before the update starts): `a + 2` or `a + 3`, never `a + 1`
+(`SemTestsVlaFrontend.frontend_vm_ptr_rmw`). -/
+theorem vm_rmw_call_waits (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Cont) (stk : List Frame) :
+    CallReadyIn SemTestsEvalOrder.readyAdd ∧
+    RExpr.rmwOpen (.op SemTests.plusNode intTy [.pend stP (.val (.int 0) []), SemTestsEvalOrder.readyAdd]) = true ∧
+    RExpr.rmwOpen (.op SemTests.plusNode intTy [.val (.int 0) [], SemTestsEvalOrder.readyAdd]) = false ∧
+    ∃ m₁, Step SemTests.L2 E log (.expr (.op SemTests.plusNode intTy
+          [.pend stP (.val (.int 0) []), SemTestsEvalOrder.readyAdd]) c k SemTests.actA stk SemTestsMemcpy.mcMem) none
+        (.expr (.op SemTests.plusNode intTy [.val (.int 0) [], SemTestsEvalOrder.readyAdd]) c k SemTests.actA stk m₁) :=
+  ⟨SemTestsEvalOrder.readyAdd_ready, by simp [RExpr.rmwOpen, rmwOpenList, heldRead, stP],
+    by simp [RExpr.rmwOpen, rmwOpenList, heldRead, SemTestsEvalOrder.readyAdd], _,
+    .exprStep (SemTestsCompoundCall.noConflict_le1 _ (by decide)) (PlugRed.of_plug rfl (.kid (i := 0) rfl .here))
+      (.pendFire rfl rfl)⟩
 
 end VerifiedCC.C.SemTestsVla

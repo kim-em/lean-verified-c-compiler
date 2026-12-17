@@ -112,7 +112,7 @@ theorem heldRead_none {n : ExprNode} {ks : List C.RExpr} (h : C.compoundLhs n = 
   unfold C.heldRead; split <;> (try split) <;> simp_all [C.compoundLhs]
 
 /-- A held read is the third operand of a node with three (or four, with
-the element size of `+=` on a pointer to a VLA after it). -/
+the element size of `+=` or `-=` on a pointer to a VLA after it). -/
 theorem heldRead_len {n : ExprNode} {ks : List C.RExpr} (h : ks.length < 3) : C.heldRead n ks = false := by
   unfold C.heldRead; split <;> simp_all
 

@@ -567,11 +567,14 @@ theorem frontend_asm_quoted : True := by
   trivial
 
 /-- Attributes on block-scope declarations, which GCC ignores (`alias`)
-or rejects (`section`): the frontend merges an `alias` into the entity,
-which has a block-scope declaration (`blockDecl`), so
-`ResolveOK.blockAttrs` refuses it; a block-scope `section` the frontend
-rejects, as GCC does (`attr.section-not-allowed`, lean-c-frontend
-9a423d8). -/
+or rejects (`section` on a block-scope declaration of external storage
+class): the
+frontend merges an `alias` into the entity, which has a block-scope
+declaration (`blockDecl`), so `ResolveOK.blockAttrs` refuses it; such a
+`section` the frontend rejects, as GCC does (`attr.section-not-allowed`,
+lean-c-frontend 9a423d8). A block-scope `static` object may have a
+section, as in GCC 11, which emits it into that section: the frontend
+accepts it. -/
 theorem frontend_block_attrs : True := by
   run_tac do
     let a ← parseOk ("int t(void) { return 4; }\nint main(void) { " ++ kE ++
@@ -582,10 +585,14 @@ theorem frontend_block_attrs : True := by
       " int t __attribute__((section(\"us\"))); return t; }") with
     | .error ids => check s!"t: section rejected: {ids}" (ids.contains "attr.section-not-allowed")
     | .ok _ => check "t: block-scope section rejected" false
+    match parse "int main(void) { static int x __attribute__((section(\"foo\"))); return x; }" with
+    | .error ids => check s!"static x: section accepted: {ids}" false
+    | .ok _ => pure ()
   trivial
 
-/-- A block-scope declaration with `__asm__("a")` and `section("foo")`
-(which GCC rejects at block scope) is rejected by the frontend
+/-- A block-scope declaration of external storage class with `__asm__("a")` and
+`section("foo")` (which GCC rejects on such a declaration; a block-scope
+`static` object may have one, `frontend_block_attrs`) is rejected by the frontend
 (`attr.section-not-allowed`, lean-c-frontend 9a423d8), where it used to
 merge the section into `a` and keep no block-scope declaration
 (kim-em/lean-c-frontend#153). -/

@@ -2657,7 +2657,9 @@ def addrObjP (pd : Option QualType) : Ast.Expr → Option Ast.Expr
 def addrObj (e : Ast.Expr) : Option Ast.Expr := addrObjP none e
 
 /-- The object a redex accesses, with every operand evaluated, as the
-`Red` rule of its node does: the designator `p`, the type of the lvalue
+`Red` rule of its node does (an update of a pointer to a variable
+length array with its element size evaluated too, and with its read
+held, `Red.vmCompoundHeld`): the designator `p`, the type of the lvalue
 and the lvalue, or for an overflow-checking builtin of the object its
 store writes (`ovfTarget`, through a pointer: the object the pointer
 operand's expression points to, `addrObj`, so `&u.i` stores to `u.i`). The
@@ -2670,7 +2672,10 @@ def accessed : RExpr → Option (Ptr × QualType × Option Ast.Expr)
   | .op (.ptrCompoundAssign l _ _ _) _ [.loc p _, .val _ _]
   | .op (.intPtrAddAssign l _ _ _) _ [.loc p _, .val _ _]
   | .op (.incDec _ _ l _ _ _) _ [.loc p _]
-  | .op (.ptrIncDec _ _ l _) _ [.loc p _] => some (p, l.ty, some l)
+  | .op (.ptrIncDec _ _ l _) _ [.loc p _]
+  | .op (.vmPtrCompoundAssign l _ _ _) _ [.loc p _, .val _ _, .val _ _]
+  | .op (.vmPtrCompoundAssign l _ _ _) _ [.loc p _, .val _ _, .val (.agg _) [], .val _ _]
+  | .op (.vmPtrIncDec _ _ l _) _ [.loc p _, .val _ _] => some (p, l.ty, some l)
   | .op (.builtin (.overflow _) args _ _) _ [.val _ _, .val _ _, .val (.ptr p) _] =>
       (ovfTarget args.toList).map fun t => (p, t.2, (args.toList[2]?).bind addrObj)
   | _ => none

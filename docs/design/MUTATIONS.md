@@ -4093,6 +4093,7 @@ VerifiedCC/Proof/Progress/Pres.lean passes to `plugRet_GR`).
 | `vla-early-vm-ptr-src` | C/EvalOrder | nodeEarlyOk: unevaluated VLA pointer arithmetic fails the early-read check | VerifiedCC/C/SemTestsVla `compound_early_past_vla` | not measured |
 | `vla-early-vm-op` | C/Expr | RExpr.earlyOk: an unfolded vlaSizeof fails the early-read check | VerifiedCC/C/SemTestsVla `compound_early_past_vla` | not measured |
 | `vla-early-stride` | C/Expr | RExpr.earlyOk: the element size of VLA pointer arithmetic is not checked before it is started | VerifiedCC/C/SemTestsVla `compound_early_past_vla` | not measured |
+| `vla-early-stride-held` | C/Expr | RExpr.earlyOk: a held VLA compound assignment's unstarted element size is not checked | VerifiedCC/C/SemTestsVla `vm_compound_held_early_stride` | not measured |
 | `vla-decay-packed-refused` | C/Expr | decayExtent: a member asks the alignment its structure's layout gives it (packed layouts modelled, not refused) | VerifiedCC/C/SemTestsVla `packed_member_decay_natural` | not measured |
 | `vla-decay-quals` | C/Expr | decayExtent: an aligned typedef of the designator's type is not asked | VerifiedCC/C/SemTestsVla `vm_ptr_align_typedef` | not measured |
 | `vla-alloca-plugret` | C/Step | Step.alloca: the sequenced operands before the call are not settled by it | VerifiedCC/C/SemTestsVla `alloca_settles_comma` | not measured |
@@ -4136,6 +4137,11 @@ VerifiedCC/Proof/Progress/Pres.lean passes to `plugRet_GR`).
 | `vla-vm-ptr-incdec-post` | C/Expr | Red.vmPtrIncDec: prefix and postfix values swapped | VerifiedCC/C/SemTestsVolRMW `vm_ptr_inc` | not measured |
 | `vla-vol-vm-ptr-compound-order` | C/VolRMW | VolRMW.vmPtrCompound: the write's event before the read's | VerifiedCC/C/SemTestsVolRMW `vol_vm_ptr_add_events` | not measured |
 | `vla-vol-vm-ptr-incdec-post` | C/VolRMW | VolRMW.vmPtrIncDec: a postfix operator's value is the new pointer | VerifiedCC/C/SemTestsVolRMW `vol_vm_ptr_postinc_events` | not measured |
+| `s1-range-hoisted` | Frontend/Slice | Slice.replicatedAt?: the reads of a GNU range's hoisted temporaries count as replicated values | tests/lean/IntakeTests `range_hoisted_accepted` | not measured |
+| `vla-vm-ptr-compound-nc` | C/Expr | Red.vmPtrCompound: the read of the pointer need not be unsequenced-conflict-free with the index | VerifiedCC/C/SemTestsVolRMW `vm_ptr_add_conflict` | not measured |
+| `vla-accessed-vm-compound` | C/Expr | accessed: a completed += on a pointer to a VLA accesses nothing | VerifiedCC/C/SemTestsVolCases `vm_ptr_compound_vol_obj_ub` | not measured |
+| `vla-accessed-vm-held` | C/Expr | accessed: a completed += on a pointer to a VLA with its read held accesses nothing | VerifiedCC/C/SemTestsVolCases `vm_ptr_compound_held_vol_obj_ub` | not measured |
+| `vla-accessed-vm-incdec` | C/Expr | accessed: a completed ++ of a pointer to a VLA accesses nothing | VerifiedCC/C/SemTestsVolCases `vm_ptr_incdec_vol_obj_ub` | not measured |
 | `vla-compoundlhs-vm` | C/EvalOrder | compoundLhs: += on a pointer to a VLA has no early read | VerifiedCC/C/SemTestsVolRMW `vm_rmw_early_read` | not measured |
 | `vla-compound-stride-held` | C/Expr | Red.vmCompoundStrideHeld: the index is started as the element size | VerifiedCC/C/SemTestsVolRMW `vm_rmw_held_stride` | not measured |
 | `vla-compound-held-mem` | C/Expr | Red.vmCompoundHeld: the update reads the memory as it is now, not the held bytes | VerifiedCC/C/SemTestsVolRMW `vm_ptr_sub_held` | not measured |
@@ -4891,8 +4897,9 @@ The frontend now gives an initialiser's steps in list order
 (`layoutStores`, by `pathLayoutLE`) before looking for a descent, and
 refuses exactly what it refused before: `s1-init-order-no-sort`,
 `s1-path-layout-head` and `s1-path-layout-rest` were added, killed by
-`init_order_list_steps`, and `s1-init-order`, `s1-init-order-pure` and
-`s1-init-order-adjacent` (hunks unchanged) were run again. The frontend
+`init_order_list_steps`, and `s1-init-order` and
+`s1-init-order-adjacent` (hunks unchanged) were run again
+(`s1-init-order-pure` got a new hunk in round 2, below). The frontend
 evaluates a value after the first that names the object into a
 temporary before the object's stores (`hoistSelfReads`), so
 `Slice.checkHoisted` refuses such a value when it may read or modify an
@@ -4916,7 +4923,8 @@ through another name of a symbol `__asm__` labels share
 `s1-asm-shared-callee`), and the frontend's three new VLA nodes under
 `slice.vla` (`s1-vla-bound-expr`, `s1-vla-ptr-rmw`). The atomic nodes
 gained `buffer` (and a compare-exchange `writeBack`), and the rules of
-the C semantics match the forms without them: `atom-nodein-vol-load`,
+the C semantics match the forms with `buffer` false (the compare-exchange
+rules cover either `writeBack`, `casOk` without it and `casOkWB` with it): `atom-nodein-vol-load`,
 `atom-volredex`, `atom-volredex-store`, `atom-vol-load-addr`,
 `atom-vol-store-read`, `atom-volstore-mem` and `atom-kids-cas` got
 hunks with the `false` fields; `la-null-arr-type` and
@@ -4936,7 +4944,8 @@ killed in their named tests.
 | `s1-prune-shared-globals` | Frontend/Slice | Slice.prune: the other names of a removed object's symbol are kept | tests/lean/IntakeTests `prune_shared_names` | |
 | `s1-prune-shared-strs` | Frontend/Slice | Slice.prune: the literals of a kept other name's inline body are removed | tests/lean/IntakeTests `prune_shared_names` | |
 | `s1-prune-shared-refs` | Frontend/Slice | Slice.prune: what a kept other name's inline body refers to may be removed | tests/lean/IntakeTests `prune_shared_names` | |
-| `atom-casokwb-nowb` | C/Atomic | AtomicStep.casOkWB: a compare-exchange with write-back that succeeds does not copy the old value into *expected | C/SemTestsAtomics `cas_writeback_success` | |
+| `atom-casokwb-nowb` | C/Atomic | AtomicStep.casOkWB: a compare-exchange with write-back that succeeds does not copy the old value into *expected | C/SemTestsAtomics `cas_writeback_provenance` | |
+| `atom-casokwbback-none` | C/Atomic | AtomicUBSome.casOkWBBack: a successful write-back into a read-only *expected is defined | C/SemTestsAtomics `cas_writeback_readonly_ub` | |
 | `atom-casfail-nowb` | C/Atomic | AtomicStep.casFail: a failing compare-exchange with write-back has no step | C/SemTestsAtomics `cas_writeback_failure` | |
 | `atom-entry-atomic-incoming` | C/Step | entryVal: an argument to a K&R atomic integer parameter whose incoming type is atomic (the frontend's, lean-c-frontend#143) is not converted | C/SemTestsAtomics `knr_atomic_bool_bind_atomic_incoming` | |
 | `s1-hoisted-block` | Frontend/Slice | Slice.checkStmt: a block's values evaluated before the stores of the object they name are not looked at | tests/lean/IntakeTests `init_hoisted_rejected` | the hoisted-value guards |

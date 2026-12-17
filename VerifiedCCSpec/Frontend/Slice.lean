@@ -1040,13 +1040,31 @@ accepts a replicated value only when its evaluations cannot differ: when
 it reads no object and has no side effect (`Expr.readsNothing`). -/
 
 
+/-- A read of a temporary the frontend evaluated a value into before the
+initialisation that names it (`hoistSelfReads`: a local `__initv.N`, of
+the value's unqualified type; a C local the frontend renames to that form,
+a shadowing `__initv`, is refused by `checkLocal`, `isUserInitvName`): the lvalue
+conversion of the temporary. `checkHoisted` refuses every such value
+that may read or modify an object, so in a unit it accepts the value read
+reads nothing, as the original in its place did; `checkInitOrder` takes
+the read for what it stands for. -/
+def Expr.hoistedRead : Expr → Bool
+  | .mk (.conv .lvalue (.mk (.var (.local t)) q _ _) _ _) _ _ _ => t.startsWith "__initv." && !q.quals.volatile
+  | _ => false
+
+/-- A value of an initialiser that reads nothing (`Expr.readsNothing`), or
+the read of a hoisted temporary (`Expr.hoistedRead`). -/
+def Expr.initPure (v : Expr) : Bool := Expr.readsNothing v || Expr.hoistedRead v
+
 /-- The first of two adjacent positions with the same offset. -/
 def adjacentOffset? : List SrcPos → Option SrcPos
   | a :: b :: rest => if a.offset == b.offset then some a else adjacentOffset? (b :: rest)
   | _ => none
 
 /-- The position of a value stored by two steps of one initialiser, when
-it reads an object or has a side effect (`Expr.readsNothing`): a GNU range
+it reads an object or has a side effect (`Expr.initPure`: the read of a
+temporary the frontend hoisted counts as the value hoisted, which
+`checkHoisted` refuses unless it reads nothing): a GNU range
 designator's value, replicated without a temporary. A replicated value is
 the same expression at the same position (the frontend's elaboration of a
 range). Two values are taken to be one when their positions have the same
@@ -1060,7 +1078,7 @@ as by `checkLocal`: telling a temporary from a user's `__range`, renamed
 that equal ones are adjacent. -/
 def replicatedAt? (steps : List InitStep) : Option SrcPos :=
   let ps := steps.filterMap fun
-    | .store _ v => if Expr.readsNothing v then none else some v.loc
+    | .store _ v => if Expr.initPure v then none else some v.loc
     | _ => none
   adjacentOffset? (ps.mergeSort fun a b => decide (a.offset ≤ b.offset))
 
@@ -1201,21 +1219,6 @@ def Expr.listNamesLocal (x : String) : List Expr → Bool
   | e :: es => Expr.namesLocal x e || Expr.listNamesLocal x es
 end
 
-/-- A read of a temporary the frontend evaluated a value into before the
-initialisation that names it (`hoistSelfReads`: a local `__initv.N`, of
-the value's unqualified type; a C local the frontend renames to that form,
-a shadowing `__initv`, is refused by `checkLocal`, `isUserInitvName`): the lvalue
-conversion of the temporary. `checkHoisted` refuses every such value
-that may read or modify an object, so in a unit it accepts the value read
-reads nothing, as the original in its place did; `checkInitOrder` takes
-the read for what it stands for. -/
-def Expr.hoistedRead : Expr → Bool
-  | .mk (.conv .lvalue (.mk (.var (.local t)) q _ _) _ _) _ _ _ => t.startsWith "__initv." && !q.quals.volatile
-  | _ => false
-
-/-- A value of an initialiser that reads nothing (`Expr.readsNothing`), or
-the read of a hoisted temporary (`Expr.hoistedRead`). -/
-def Expr.initPure (v : Expr) : Bool := Expr.readsNothing v || Expr.hoistedRead v
 
 /-- C17 6.7.9p19 initialises the subobjects in initialiser list order,
 and the frontend gives a local's initialisation steps in that order
@@ -1223,9 +1226,11 @@ and the frontend gives a local's initialisation steps in that order
 follows (`Step.initStore`: the first pending step). GCC 11 (`-O0`)
 initialises in layout order: in `int a[2] = {[1] = (a[0] = 9, 2), [0] =
 1};` list order gives `a[0] == 1` and GCC 9, and in `struct P p = {.y =
-g(), .x = h()};` GCC calls `h` first. Where C17 leaves the choice open
-(6.7.9p23 leaves the order of the evaluations unspecified) the semantics
-is to follow the pinned GCC (decision 43), so an initialiser of `x` whose
+g(), .x = h()};` GCC calls `h` first. C17 6.7.9p19 fixes the order of
+the explicit initialisations; 6.7.9p23 leaves the evaluations of the
+values indeterminately sequenced, and does not settle how a value's side
+effect is ordered against the other subobjects' stores. There the
+semantics is to follow the pinned GCC (decision 43), so an initialiser of `x` whose
 step order differs observably from layout order is refused, when a value
 may have a side effect or read an object (`Expr.readsNothing`) and either
 

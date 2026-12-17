@@ -277,18 +277,30 @@ theorem frontend_lit_file_scope : True := by
 /-- `++*q`, `q` a pointer to a pointer to a VLA: the frontend gives the
 dedicated node `vmPtrIncDec` (lean-c-frontend 2ea5ed2, #142), one
 read-modify-write of `*q` scaled by the element size, where it used to
-make a compound literal `(T **){&*q}` and increment through it. The
+make a compound literal `(T **){&*q}` and increment through it. Its
+lvalue is `*q`, of `q` read, and its stride the saved bound of `n` times
+4. The
 intake refuses the node (`slice.vla`); its rule is `Red.vmPtrIncDec`
 (`SemTestsVolRMW`: `vm_ptr_inc`). -/
 theorem frontend_vm_ptr_incdec : True := by
   run_tac do
-    let shape : Stmt → Option (Bool × Bool)
-      | .expr ⟨.conv _ ⟨.vmPtrIncDec pre inc _ _, _, _, _⟩ _ _, _, _, _⟩ => some (pre, inc)
-      | .expr ⟨.vmPtrIncDec pre inc _ _, _, _, _⟩ => some (pre, inc)
+    -- `(pre, inc)`, the lvalue `*q` (a dereference of `q` read), and
+    -- the stride, the saved bound `__vla_bound.0` times 4
+    let ok : Ast.Expr → Ast.Expr → Bool := fun l sz =>
+      (match l.node, l.cat with
+        | .deref ⟨.conv .lvalue ⟨.var (.local "q"), _, _, _⟩ _ _, _, _, _⟩ false, .lvalue => true
+        | _, _ => false) &&
+      (match sz.node with
+        | .arith .mul (.unsigned 64) ⟨.conv .lvalue ⟨.var (.local "__vla_bound.0"), _, _, _⟩ _ _, _, _, _⟩
+            ⟨.intConst 4, _, _, _⟩ _ => true
+        | _ => false)
+    let shape : Stmt → Option (Bool × Bool × Bool)
+      | .expr ⟨.conv _ ⟨.vmPtrIncDec pre inc l sz, _, _, _⟩ _ _, _, _, _⟩ => some (pre, inc, ok l sz)
+      | .expr ⟨.vmPtrIncDec pre inc l sz, _, _, _⟩ => some (pre, inc, ok l sz)
       | _ => none
     expectOk ((bodyOf "int f(int n, int (**q)[n]) { ++*q; return 0; }").map fun
         | .block _ ss => ss.toList.findSome? shape
-        | _ => none) (some (true, true))
+        | _ => none) (some (true, true, true))
   trivial
 
 /-- The bound name of the `vlaBoundExpr` an expression is, under

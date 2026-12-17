@@ -18,7 +18,7 @@ kim-em/lean-c-frontend#92). The pinned frontend converts first (9a423d8,
 which fixes #92).
 
 `lean-cc` still refuses every GNU `case` range (`caseRanges`), now as a
-restriction only, which issue #72 lifts: a `case` token followed, before the `:` that ends
+restriction only, which issue #72 tracks lifting: a `case` token followed, before the `:` that ends
 its label, by a `...` token outside parentheses, brackets and braces. A
 `?` of a conditional expression in the label pairs with a later `:`, which
 does not end it. A `...` elsewhere (a variadic prototype, a range

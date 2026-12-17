@@ -102,9 +102,13 @@ compiles; no internal error occurs across the test suite.
   initialiser-list order (C17 6.7.9p19), and the semantics writes in step
   order. The pinned GCC 11 initialises in layout order at `-O0`
   (`tests/intake/reject/init-order.c`: GCC's `a[0]` is 9, list order's
-  1; `init-order-struct.c`: GCC calls `h` before `g`). C17 leaves the
-  order of the evaluations open (6.7.9p23), and where it does the pinned
-  GCC is authoritative (decision 43, `docs/TOOLCHAIN.md`), so the intake
+  1; `init-order-struct.c`: GCC calls `h` before `g`). C17 orders the
+  initialisations by the list (6.7.9p19) and leaves the evaluations of
+  the initialiser expressions indeterminately sequenced with each other
+  (6.7.9p23), without settling how a side effect of one evaluation is
+  ordered with the other subobjects' initialisations. Where the choice
+  is open the pinned GCC is authoritative (decision 43,
+  `docs/TOOLCHAIN.md`), so the intake
   refuses a list whose step order differs observably from layout order,
   exactly the programs it refused while the frontend gave layout order.
   Lifting the refusal means the semantics adopting GCC's layout order for

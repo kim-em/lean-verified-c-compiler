@@ -177,10 +177,13 @@ theorem frontend_strict_partial : True := by
 /-- **The frontend orders designated initialisers by the list**
 (issue #79; lean-c-frontend 63fa194, #166): `volatile int a[2] = { [1] =
 2, [0] = 1 };` has its steps for `a[1]` first, in the list's order, in
-which C17 6.7.9p19 makes the volatile writes. (The pinned frontend used to
-give layout order, so the driver refuses a designator in the initialiser
-of an automatic object with a volatile part, `Driver.VolInit`; that
-refusal is now stricter than it needs to be.) -/
+which C17 6.7.9p19 orders the explicit initialisations (the evaluations
+of the values it leaves unsequenced, 6.7.9p23). The driver still refuses
+a designator in the initialiser of an automatic object with a volatile
+part (`Driver.VolInit`): the pinned GCC writes such an object in layout
+order, combining elements into wider stores, so its volatile accesses
+differ from these writes, and the refusal keeps the compiler in
+agreement with GCC (decision 43). -/
 theorem frontend_designators_list_order : True := by
   run_tac do
     match initOf "void f(void) { volatile int a[2] = { [1] = 2, [0] = 1 }; }" with

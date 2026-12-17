@@ -149,6 +149,10 @@ private def range : String := "int g(void); int f(void) { int a[4] = {[0 ... 3] 
 -- A hoisted value that only takes an address in the object, out of
 -- layout order: accepted (`Expr.initPure`).
 #guard ids? "struct S { int *x; int y; }; int f(void) { struct S s = {.y = 0, .x = &s.y}; return *s.x; }" == some []
+-- ... also when a GNU range replicates it: each store reads its own
+-- temporary, at the value's position (`replicatedAt?` takes the read for
+-- the value, `Expr.initPure`), as the address alone was before hoisting.
+#guard ids? "struct S { int x; int *p[2]; }; int f(void) { struct S s = { .x = 3, .p = { [0 ... 1] = &s.x } }; return *s.p[1]; }" == some []
 #guard ids? "struct P { int x, y; }; int g(void); int f(void) { struct P p = {.y = g(), .x = 1}; return p.x; }" ==
   some ["slice.init-order"]
 #guard ids? "int f(int x, int y) { int a[2] = {[1] = x, [0] = y}; return a[0]; }" == some ["slice.init-order"]
@@ -158,11 +162,13 @@ private def range : String := "int g(void); int f(void) { int a[4] = {[0 ... 3] 
 -- Out of order but reading nothing, or in order with side effects: in.
 #guard ids? "int f(void) { int a[3] = {[2] = 3, [0] = 1, [1] = 2 * 4}; return a[0]; }" == some []
 -- A range whose replicated constant is written, in layout order, after
--- a later initialiser with a side effect: list order writes it first, so
--- the side effect's write of `p[1].x` survives (Codex round 3). The
--- value names `p` after the first, so the frontend evaluates it before
--- the stores, and `checkHoisted` refuses it (`checkInitOrder` takes the
--- temporary's read for the value, `Expr.initPure`).
+-- a later initialiser with a side effect (Codex round 3). Evaluated in
+-- place, in list order, the side effect's write of `p[1].x` would come
+-- after the range's store and survive, where GCC's layout order
+-- overwrites it. In the pinned AST the value names `p` after the first,
+-- so the frontend evaluates it before every store and the range's store
+-- overwrites the 9 too; `checkHoisted` refuses it (`checkInitOrder` takes
+-- the temporary's read for the value, `Expr.initPure`).
 #guard ids? "struct P { int x, y; }; int f(void) { struct P p[2] = {[0 ... 1].x = 1, [0].y = (p[1].x = 9, 2)}; return p[1].x; }" ==
   some ["slice.init-order"]
 -- A range of a structure's members repeats their positions: refused, as
@@ -228,6 +234,23 @@ private def intakeWT? (src : String) : Option (List String × Bool) :=
   let (q, rs) := intake sys.contains p
   some (rs.toList.map (·.id), Check.checkWellTyped Target.x86_64_linux q matches .ok ())
 
+/-- The names in the unit's `sharedFunctions` and `sharedGlobals`, before
+the intake and in the unit it keeps (`prune`). -/
+private def sharedNames? (src : String) : Option ((List String × List String) × (List String × List String)) :=
+  let (tu, ds, sys) := Syntax.parseTextFull Dialect.default "t.c" src
+  if ds.any (·.severity == .error) then none else
+  let (p, ds') := Elab.elaborate {} sys tu
+  if ds'.any (·.severity == .error) then none else
+  let (q, _) := intake sys.contains p
+  let names (u : Program) := (u.sharedFunctions.toList.map (·.name), u.sharedGlobals.toList.map (·.name))
+  some (names p, names q)
+
+/-- A used header object and another `__asm__` name of its symbol: kept
+together. -/
+private def sharedObjUsedSrc : String :=
+  "# 1 \"/usr/include/h.h\" 1 3\nstatic int x __asm__(\"s\") = 1; ext" ++ "ern int y __asm__(\"s\");\n" ++
+  "# 2 \"t.c\" 2\nint f(void) { return x; }\n"
+
 /-- An unused header object and another `__asm__` name of its symbol
 (`sharedGlobals`): removed together. -/
 private def sharedObjSrc : String :=
@@ -256,6 +279,13 @@ theorem prune_shared_names : True := by
     let r := [intakeWT? sharedObjSrc, intakeWT? sharedStrSrc, intakeWT? sharedCallSrc]
     unless r == [some ([], true), some (["slice.string"], true), some ([], true)] do
       throwError m!"got {repr r}"
+    -- The other names themselves: removed with an unused object, kept
+    -- with a used one and with a kept function.
+    let n := [sharedNames? sharedObjSrc, sharedNames? sharedObjUsedSrc, sharedNames? sharedCallSrc]
+    unless n == [some (([], ["y"]), ([], [])), some (([], ["y"]), ([], ["y"])),
+        some ((["k2"], []), (["k2"], []))] do
+      throwError m!"got {repr n}"
+    unless intakeWT? sharedObjUsedSrc == some ([], true) do throwError "the used object's unit"
   trivial
 -- Used, directly or through another helper: kept and checked.
 #guard (intake? (sysHdr ++ "int f(double d) { return h_cls(d); }\n")).map (fun r =>
@@ -797,6 +827,26 @@ and of a volatile temporary; at byte offset 9, after a value at 5. -/
 private def tmpRead (n : String) (q : QualType := intQ) : Expr :=
   .mk (.conv .lvalue (.mk (.var (.local n)) q .lvalue (at_ "t.c")) false false) intQ .rvalue
     { file := "t.c", line := 1, col := 9, offset := 9 }
+
+/-- A GNU range's value the frontend hoisted (two temporaries' reads at
+the value's position) is no replicated value: `replicatedAt?` takes the
+read for the value hoisted (`Expr.initPure`), which `checkHoisted`
+accepts only when it reads nothing; a user local of that position's read
+is still one. -/
+theorem range_hoisted_accepted :
+    (replicatedAt? [.store #[.element 0] (tmpRead "__initv.0"), .store #[.element 1] (tmpRead "__initv.1")],
+      (replicatedAt? [.store #[.element 0] (tmpRead "y"), .store #[.element 1] (tmpRead "y")]).isSome) =
+    (none, true) := by
+  have h₁ : replicatedAt? [.store #[.element 0] (tmpRead "__initv.0"), .store #[.element 1] (tmpRead "__initv.1")] = none := by
+    unfold replicatedAt?
+    rw [show List.filterMap _ _ = [] by simp [Expr.initPure, Expr.hoistedRead, Expr.readsNothing, ExprNode.readsNothing, tmpRead, intQ] <;> decide]
+    dsimp only; rw [List.mergeSort_nil]; rfl
+  have h₂ : (replicatedAt? [.store #[.element 0] (tmpRead "y"), .store #[.element 1] (tmpRead "y")]).isSome := by
+    unfold replicatedAt?
+    rw [show List.filterMap _ _ = [(tmpRead "y").loc, (tmpRead "y").loc] by
+      simp [Expr.initPure, Expr.hoistedRead, Expr.readsNothing, ExprNode.readsNothing, tmpRead, intQ] <;> decide]
+    dsimp only; rw [sort_two]; rfl
+  rw [h₁, h₂]
 
 /-- Out of layout order, a constant and the read of a hoisted temporary
 (`struct S s = {.y = 0, .x = &s.y};`, whose `&s.y` the frontend
@@ -1520,4 +1570,3 @@ theorem fenv_pragma_words :
       "STDC\x0CFENV_ACCESS\x0CON"].map isFenvAccess =
       [true, true, true, false, false, false, true, true] := by
   decide +kernel
-

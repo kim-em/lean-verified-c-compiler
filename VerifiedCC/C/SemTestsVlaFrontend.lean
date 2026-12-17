@@ -264,23 +264,33 @@ variable length array type, and not otherwise. `sizeof(int[n++])` and
 `sizeof(int[3][n++])` are `vlaBoundExpr`s whose size has the increment,
 the operand the node evaluates first (`SemTestsVla.vla_bound_expr_kids`);
 `sizeof(int[3])` and `sizeof(n++)`, of types that are not, are
-constants: nothing of them is evaluated. -/
+constants, 12 and 4 on x86-64: nothing of them is evaluated. The
+VLA results read the bound the node saves, the value of `n++`, `n`
+before the increment: `bound * 4` and `3 * (bound * 4)`. -/
 theorem frontend_sizeof_vla_evaluates : True := by
   run_tac expectOk do
-    for src in ["unsigned long f(int n) { return sizeof(int[n++]); }",
-        "unsigned long f(int n) { return sizeof(int[3][n++]); }"] do
+    for (src, rows) in [("unsigned long f(int n) { return sizeof(int[n++]); }", (none : Option Int)),
+        ("unsigned long f(int n) { return sizeof(int[3][n++]); }", some 3)] do
       let (_, b) ← fnOf {} "f" src
       let ss : Array Stmt ← blockOf b.body
       let some (Stmt.ret (some e)) := ss[0]? | .error "not a return"
-      let .vlaBoundExpr _ size _ := e.node | .error s!"{src}: not a vlaBoundExpr"
-      check ((reprStr size).contains "ExprNode.incDec") s!"{src}: the size has no increment"
-    for src in ["unsigned long f(int n) { return sizeof(int[3]); }",
-        "unsigned long f(int n) { return sizeof(n++); }"] do
+      let .vlaBoundExpr bn size rest := e.node | .error s!"{src}: not a vlaBoundExpr"
+      check (match size.node with
+        | .incDec false true ⟨.var (.local "n"), _, _, _⟩ _ _ _ => true
+        | _ => false) s!"{src}: the size is not n++"
+      let .vlaSizeof _ sz := rest.node | .error s!"{src}: the rest is not a vlaSizeof"
+      check (match rows, sz.node with
+        | none, _ => isSizeOf bn 4 sz
+        | some k, .arith .mul (.unsigned 64) ⟨.intConst k', _, _, _⟩ r _ => k' == k && isSizeOf bn 4 r
+        | _, _ => false) s!"{src}: the result is not the saved bound times the row size"
+    for (src, v) in [("unsigned long f(int n) { return sizeof(int[3]); }", 12),
+        ("unsigned long f(int n) { return sizeof(n++); }", 4)] do
       let (_, b) ← fnOf {} "f" src
       let ss : Array Stmt ← blockOf b.body
       let some (Stmt.ret (some e)) := ss[0]? | .error "not a return"
       check (!(reprStr e).contains "ExprNode.incDec" && !(reprStr e).contains "vlaBoundExpr")
         s!"{src}: something is evaluated"
+      check (match e.node with | .sizeofType _ v' => v' == v | _ => false) s!"{src}: not the constant {v}"
   trivial
 
 /-- A compound literal of a pointer-to-VLA type, `(int (*)[n]){ 0 }`, is
@@ -548,8 +558,16 @@ theorem frontend_vm_param_outer : True := by
   run_tac expectOk do
     let (_, b) ← fnOf {} "f" "int f(int n, int a[n++]) { return a[0]; }"
     let ss : Array Stmt ← blockOf b.body
-    let some (Stmt.vlaBound _ e) := ss[0]? | .error "first: not a vlaBound"
+    let some (Stmt.vlaBound bnd e) := ss[0]? | .error "first: not a vlaBound"
     check ((reprStr e).contains "ExprNode.incDec") "the bound has no increment"
+    let some pa := b.params[1]? | .error "no parameter a"
+    check (match pa.var.type.ty, pa.incoming.ty with
+      | .pointer (.mk (.int .int) _ _), .pointer (.mk (.int .int) _ _) => true
+      | _, _ => false) "a is not adjusted to int *"
+    check (match pa.outerBound with
+      | some { len := .variable x, static := false } => x == bnd
+      | _ => false) "a's outerBound is not the bound the first statement sets"
+    check (b.params[0]?.any (·.outerBound.isNone)) "n has an outerBound"
   trivial
 
 /-- The `va_arg` of an expression: its type, and the bound a
@@ -598,7 +616,8 @@ length array: no result temporary (lean-c-frontend#173 fixed; before, a
 which the semantics was stuck). The statement expression has no value
 (`none`), its last statements are the `(void)` expression and the
 `vlaFree` of the array, and it runs as a `void` statement expression does
-(`Step.stmtExprVoid`). -/
+(`Step.stmtExprVoid`). Without a VLA, `(void)(r = x)`, there is no `void`
+local either. -/
 theorem frontend_stmt_expr_void_vla : True := by
   run_tac expectOk do
     let (_, b) ← fnOf {} "f" "int f(int n) { int r = 0; ({ int a[n]; a[0] = 42; (void)(r = a[0]); }); return r; }"
@@ -608,6 +627,11 @@ theorem frontend_stmt_expr_void_vla : True := by
     check (!b.locals.any (·.type.ty == .void)) "a void temporary"
     let some (Stmt.vlaFree names) := body.back? | .error "the last statement is not a vlaFree"
     check (names == #["a"]) "the vlaFree does not free a"
+    check (match body[body.size - 2]? with
+      | some (.expr ⟨.conv .toVoid ⟨.assign ⟨.var (.local "r"), _, _, _⟩ _, _, _, _⟩ _ _, _, _, _⟩) => true
+      | _ => false) "the statement before the vlaFree is not (void)(r = ...)"
+    let (_, c) ← fnOf {} "f" "int f(int n) { int r = 0; ({ int x = 1; (void)(r = x); }); return r; }"
+    check (!c.locals.any (·.type.ty == .void)) "a void local without a VLA"
   trivial
 
 /-- The `vmPtrAdd` under derefs, decays, conversions and ordinary
@@ -666,33 +690,52 @@ def rmwOf (e : Ast.Expr) : Option ExprNode :=
   | n@(.vmPtrIncDec ..) | n@(.vmPtrCompoundAssign ..) => some n
   | _ => none
 
-/-- `p++`, `++p`, `p--`, `p += 2` and `p -= 2` on a pointer to a VLA are
-each one node, `vmPtrIncDec` or `vmPtrCompoundAssign` of the local `p`,
+/-- `e` is the local `x` as an lvalue, with no conversion. -/
+def rawLocal (x : String) (e : Ast.Expr) : Bool :=
+  match e.node, e.cat with
+  | .var (.local y), .lvalue => y == x
+  | _, _ => false
+
+/-- `sz` is the element size of the VLA rows `l`, a pointer to `T[b]`,
+points to: the bound `b` it saved, times 4 (`int` rows). -/
+def strideOfP (l sz : Ast.Expr) : Bool :=
+  match l.ty.ty with
+  | .pointer (.mk (.array (.mk (.int .int) _ _) (.variable b)) _ _) => isSizeOf b 4 sz
+  | _ => false
+
+/-- `p++`, `++p`, `p--`, `--p`, `p += 2` and `p -= 2` on a pointer to a VLA are
+each one node, `vmPtrIncDec` or `vmPtrCompoundAssign` of the local `p` (an
+lvalue, unconverted), the index 2 and the stride `p`'s saved bound times 4,
 one read-modify-write (`rmwNode`, `SemTestsVolRMW.vm_ptr_inc`,
 `vm_ptr_add`): no call starts between its read and its store
 (`Step.call`, `RExpr.rmwOpen`), so in `(p++, 0) + (put(&p), 0)`, with
 `put` storing `a + 2` to `p`, which pointed to `a[0]`, the outcomes are
 C17's, `a + 2` and `a + 3` (6.5.2.4p2, 6.5.2.2p10); the frontend's
 earlier form, `p = p + 1`, also gave `a + 1`, and the intake refused it
-for that (lean-c-frontend#142, fixed). -/
+for that (lean-c-frontend#142, fixed). The ordering is
+`SemTestsVla.vm_rmw_call_waits`'s. -/
 theorem frontend_vm_ptr_rmw : True := by
   run_tac expectOk do
     let pre := "void put(void *q); int f(int n) { int a[3][n]; int (*p)[n] = a; "
-    for (stmt, want) in [("p++;", (false, true)), ("++p;", (true, true)), ("p--;", (false, false))] do
+    for (stmt, want) in [("p++;", (false, true)), ("++p;", (true, true)), ("p--;", (false, false)),
+        ("--p;", (true, false))] do
       let (_, b) ← fnOf {} "f" (pre ++ stmt ++ " return 0; }")
       let ss : Array Stmt ← blockOf b.body
       let some n := ss.findSome? (fun s => match s with | .expr e => rmwOf e | _ => none)
         | .error s!"{stmt}: no read-modify-write node"
-      let .vmPtrIncDec pr inc l _ := n | .error s!"{stmt}: not a vmPtrIncDec"
-      check ((pr, inc) == want && isLocal "p" l) s!"{stmt}: the wrong vmPtrIncDec"
+      let .vmPtrIncDec pr inc l sz := n | .error s!"{stmt}: not a vmPtrIncDec"
+      check ((pr, inc) == want && rawLocal "p" l) s!"{stmt}: the wrong vmPtrIncDec"
+      check (strideOfP l sz) s!"{stmt}: the stride is not p's saved bound times 4"
       check (rmwNode n) s!"{stmt}: not a read-modify-write"
     for (stmt, sub) in [("p += 2;", false), ("p -= 2;", true)] do
       let (_, b) ← fnOf {} "f" (pre ++ stmt ++ " return 0; }")
       let ss : Array Stmt ← blockOf b.body
       let some n := ss.findSome? (fun s => match s with | .expr e => rmwOf e | _ => none)
         | .error s!"{stmt}: no read-modify-write node"
-      let .vmPtrCompoundAssign l _ _ sb := n | .error s!"{stmt}: not a vmPtrCompoundAssign"
-      check (sb == sub && isLocal "p" l) s!"{stmt}: the wrong vmPtrCompoundAssign"
+      let .vmPtrCompoundAssign l i sz sb := n | .error s!"{stmt}: not a vmPtrCompoundAssign"
+      check (sb == sub && rawLocal "p" l) s!"{stmt}: the wrong vmPtrCompoundAssign"
+      check (match i.node with | .intConst 2 => true | _ => false) s!"{stmt}: the index is not 2"
+      check (strideOfP l sz) s!"{stmt}: the stride is not p's saved bound times 4"
       check (rmwNode n) s!"{stmt}: not a read-modify-write"
     let (_, b) ← fnOf {} "f" (pre ++ "(void)((p++, 0) + (put(&p), 0)); return 0; }")
     check (((reprStr b.body).splitOn "ExprNode.vmPtrIncDec").length == 2) "the update with a call is not one vmPtrIncDec"
@@ -722,7 +765,13 @@ theorem frontend_atomic_vm_ptr_add : True := by
     check (match op with | .ptrAdd 1 false _ => true | _ => false) "not a byte addition"
     let .conv .cast x _ _ := v.node | .error "operand is not a cast"
     check (v.ty.ty == .int .long) "the operand is not a long"
-    let .arith .mul (.unsigned 64) _ _ _ := x.node | .error "no unsigned 64-bit product inside"
+    let .arith .mul (.unsigned 64) idx sz _ := x.node | .error "no unsigned 64-bit product inside"
+    check (match idx.node with
+      | .conv .usualArith ⟨.unary .neg (.signed 32) ⟨.intConst 1, _, _, _⟩, _, _, _⟩ _ _ => idx.ty.ty == .int .ulong
+      | _ => false) "the index is not -1 converted to unsigned long"
+    -- `p`'s bound, the second, after `a`'s
+    let some bn := (b.locals.filter (·.name.startsWith "__vla_bound"))[1]? | .error "no bound of p"
+    check (isSizeOf bn.name 4 sz) "the stride is not p's saved bound times 4"
     check (!(reprStr v).contains "pointerToInt" && !(reprStr v).contains "intToPointer")
       "a pointer conversion in the operand"
   trivial
