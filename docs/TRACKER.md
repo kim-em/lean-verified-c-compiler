@@ -57,7 +57,10 @@ the executable and, for `lean-cc`, reports no failure (a panic) on the way. A cl
 `stdin` file, if any) at every level, and its standard output and exit
 status are compared with gcc `-O1`'s (gcc `-O1` runs first; a run killed
 by a signal is `crashed`, and one whose executable cannot be started
-`not started`: neither is ever a reference or a match, or timed). A run whose output matches is then
+`not started`: neither is ever a reference or a match, or timed; and
+only a gcc `-O1` run that exits 0 is a reference, every classic exiting
+0 on success: one that exits with another status is shown as `exit
+status N`, and the other runs then have `no reference`). A run whose output matches is then
 timed `--run-reps` more times (default 5; the checked run is the
 warm-up), each timed run's output and status checked again, and the
 median wall-clock time is recorded with the samples (none, and why, if a
