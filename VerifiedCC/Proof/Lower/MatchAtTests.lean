@@ -27,8 +27,13 @@ start of a full expression, with the floats slice (`fl = true`):
   never `FullR`;
 - a `while` on a floating condition decided at `0.5` runs the body and
   at `-0.0` leaves the loop (`DecRAt.whileCond`, C17 6.8.5p4);
+- `const double` lowers at the flag but no initialiser of it is related
+  (`initTy`);
+- the end of a `while (1.0)` body is related at the flag
+  (`LowKAt.loopWhile`);
 - `exprMatchAt true` is the match at `true` before and after a call, and
-  resumes after one.
+  resumes after one; a combined redex at `true` is a `MidMAt true`
+  match.
 
 Owner: lane A (`Lower.correct`).
 -/
@@ -42,7 +47,8 @@ open VerifiedCC.IR.Lc.LowerTests VerifiedCC.Proof.Lower.TInvTests
 with the flag. -/
 example : initTy true dblTy = true ∧ initTy false dblTy = false := by decide
 
-/-- A floating value has a truth value only at the flag. -/
+/-- The lowering relates a floating value to the integer it branches on
+only at the flag (C gives it a truth value at either, `C.truth`). -/
 example {f : C.FFmt} {x : Expr (.flt f)} {n cc cv n'} : ¬ CondR ⟨.flt f, x⟩ n cc cv n' := nofun
 
 /-- The context of `dblFn`'s body. -/
@@ -139,6 +145,21 @@ example {G : Cfg.Ctx} {rt : Option Sty} {X : SCtx} (hT : X.E.T = Target.x86_64_l
   cases h with
   | init _ ht => rw [hT] at ht; revert ht; decide
 
+/-- `const double`, refused as an initialised subobject by `Typed.initStep`
+(`flt?` is of unqualified types), though the lowering stores to it. -/
+def cDblTy : Ast.QualType := .mk (.float .double) { const := true } none
+
+/-- The match's guard, `initTy`, independently of the scalar lowering: at
+the flag `const double` lowers (`styOf?`), but no initialiser's value of
+that type is related (`FullRAt.init`). -/
+example : styOf? Target.x86_64_linux cDblTy.ty true = some (.flt .f64) ∧ initTy true cDblTy = false := by decide
+
+example {G : Cfg.Ctx} {rt : Option Sty} {X : SCtx} {b off ty₀ rest k} {v : Expr (.flt .f64)} {n tail B} :
+    ¬ FullRAt true G rt X (.init b off cDblTy) (.initRest b ty₀ rest k) (some ⟨.flt .f64, v⟩) n tail B := by
+  intro h
+  cases h with
+  | init _ _ _ _ _ _ hi => revert hi; decide
+
 /-! ### A decided floating loop condition -/
 
 /-- `0.5` and `-0.0` as C values: true and false (C17 6.8.5p4: the loop
@@ -166,6 +187,14 @@ example {us : List Lc.Unit} {a' : Lc.Act} {m : C.Mem} {fp} {n₀ code n b n₂} 
       (.loop (.seq (.seq (seqList (code ++ [])) (testIte ⟨.b32, true, .ftruth x⟩)) (.block b)) K) a' :=
   .inr (.inl ⟨_, _, false, rfl, negZero_truth m, .whileCond hl .flt hb hk⟩)
 
+/-- The end of the body of `while (1.0) ;`: the continuation runs the
+next iteration's test on the floating truth value (`LowKAt.loopWhile`,
+`TestSAt` at the flag). -/
+example {n code n₁} {x : Expr (.flt .f64)} (hl : LowRAt dblX.E true oneD n code (some ⟨.flt .f64, x⟩) n₁) :
+    LowKAt true dblX.loopBody (.loopWhile oneD .null .stop) []
+      (.block (.loop (.seq (.seq (seqList (code ++ [])) (.ite (Expr.ftruth x) .skip (.exit 0))) (.block .skip)) .stop)) :=
+  .loopWhile (.stop rfl rfl) (.mk (.mk hl .flt)) .null rfl
+
 /-! ### The expression match at the flag -/
 
 /-- `exprMatchAt true` is the match of `FullMAt true` and `MidMAt true`,
@@ -180,6 +209,16 @@ example {us : List Lc.Unit} {X : SCtx} {e c k a dst code B a'} :
       ∀ fp e' v m, C.PlugRet e (.hole fp) (.val v fp.settleCall) e' → DstOK dst v →
         FullMAt true us X e' c k m code B (a'.setDst dst v) :=
   Iff.rfl
+
+/-- A combined redex between its lowered load and store, at the flag
+(`MidHAt … true`, as the floating ones are), is a `MidMAt true` match:
+the redex at the top, its own code, then the full expression's use. -/
+example {us : List Lc.Unit} {X : SCtx} {h : C.RExpr} {c k m mL B a'} {ρ₀ n₀ cs r₀ n₀'}
+    (hh : MidHAt (a'.ctx us) ρ₀ m true h n₀ a'.temps mL cs r₀ n₀')
+    (hf : FullRAt true (a'.ctx us) a'.fn.sig.ret X c k r₀ n₀' [] B) :
+    MidMAt true us X h c k m mL (cs ++ []) B a' :=
+  ⟨n₀, cs ++ [], r₀, n₀', [], ⟨fun x => x, h, ρ₀, n₀, cs, r₀, n₀', [], CStep.IsCtx.id, rfl, rfl, hh,
+    fun _ _ _ _ hk _ => by simpa using hk⟩, by simp, hf⟩
 
 example (us : List Lc.Unit) : ResumesExt (exprMatchAt true us) ∧ ResumesInt (exprMatchAt true us) :=
   ⟨exprMatch_resumesExt us, exprMatch_resumesInt us⟩

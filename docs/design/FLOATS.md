@@ -1124,8 +1124,10 @@ admit the floats slice. It has no floating constant, and `NodeOK` no
 call with a floating argument or result. With the flag the results that
 take it hold only of expressions without either, until the C invariant
 is extended. The relations and
-`exprMatch_start` take no progress invariant, and hold of every
-expression.
+`exprMatch_start` do not take it: `exprMatch_start` covers every start
+with its premises (`TInvAt ps fl`, an activation `ActRAt fl` in the
+function's context, and a `StartAt fl` start), floating constants and
+calls included.
 
 Deferred too, for the assembly: the rest of the progress invariant,
 `Progress.SInv`, is at `false`. Its statements and initialisation steps
