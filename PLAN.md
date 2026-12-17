@@ -1208,13 +1208,13 @@ frontend, report it to `lean-c-frontend` as an issue.
       predicate on the invocation's trace, carried by `CallInTotal`) is
       part of it too, and so is the trace on successful return: the
       call's allocator events, allocation-complete, on a normal return as
-      well as for `ends`, which a `reuses` proof needs. Complete means
+      well as for `ends`, which a `reuses` proof needs (`lean-ffi-proofs`' and
+      `verified_extern`'s requests). Complete means
       every allocator action on a block shared with the units (an
       `EnvOp.alloc` or free the semantics records) and every allocation
       the units make; a temporary a foreign call allocates and frees
       internally is not counted, so `reuses` draws evidence from absence
-      in the trace only for those actions (`lean-ffi-proofs`'
-      and `verified_extern`'s requests), and so is
+      in the trace only for those actions. Also part of it is
       occurrence-aware slice intake: `Slice.intake` taking the
       occurrence-keyed `systemFiles` (*Compiling a frozen AST*), since the
       current slice classifies by file path and a header included as both
