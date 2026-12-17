@@ -1144,7 +1144,11 @@ Csmith seeds with zero disagreements.
        through `lean-cc`.
 10. **Concurrency:** the C11-fragment memory model, the x86-TSO lifting,
     and the concurrency theorem, including its preservation by every
-    optimisation. Its environment interface exposes ordered foreign
+    optimisation. It also gives a concurrent per-invocation source
+    statement, the concurrent counterpart of `CallInTotal`, which tells
+    an invocation's own outcome from another thread ending the process
+    (a `[from lean-ffi-proofs]` request; its image transport stays with
+    the concurrent per-call corollary). Its environment interface exposes ordered foreign
     loads, stores and read-modify-writes to source contracts, so a
     contract can state the acquire-release final drop of a separately
     built runtime (a `[from verified_extern]` and `[from
@@ -1185,7 +1189,10 @@ frontend, report it to `lean-c-frontend` as an issue.
       of which they need; consumers still prove the source `C.StartupOK`
       for their units (below). `lean-ffi-proofs` milestone 1 and
       `verified_extern`'s `clang` level (its milestone 1) need only this
-      exit; the rest of the milestone is `verified_extern`'s `lvcc` level
+      exit; the C-level slices after it (memory-aware contracts, contract
+      libraries, foreign storage announcements) are prerequisites of
+      later `clang`-level bindings (borrowed objects and on) and do not
+      wait for `toImage`; the image-only rest of the milestone is `verified_extern`'s `lvcc` level
       (its milestone 8), and so is #239's `ImageGuarantee`, which comes
       with `toImage`. Memory-aware contracts and contract libraries
       are not prerequisites of the first exit: scalar specifications use
@@ -1216,8 +1223,11 @@ frontend, report it to `lean-c-frontend` as an issue.
       well as for `ends`, which a `reuses` proof needs (`lean-ffi-proofs`' and
       `verified_extern`'s requests). Complete means
       every allocator action on a block shared with the units (an
-      `EnvOp.alloc` or free the semantics records) and every allocation
-      the units make; a temporary a foreign call allocates and frees
+      `EnvOp.alloc` or free the semantics records) and every call the
+      units make to an allocator function, which `toImage` preserves;
+      automatic objects, which the semantics allocates on block entry and
+      the compiler may eliminate, are not allocator actions and are not
+      observed; a temporary a foreign call allocates and frees
       internally is not counted, so `reuses` draws evidence from absence
       in the trace only for those actions; a binding that claims `reuses`
       (no allocation) also needs every reachable foreign contract to
@@ -1325,7 +1335,11 @@ frontend, report it to `lean-c-frontend` as an issue.
       with the base address, extent and writability (the block's
       permission, so that `memset`'s precondition can tell a writable
       buffer from a read-only object with the same bytes), allocation kind
-      and allocator identity (so `free`'s precondition and downstream
+      and allocator identity (origin evidence that `EnvOp.alloc`, which
+      today carries only address and size and also announces writable
+      static storage, does not supply: an origin on the announcing
+      operation, preserved through boundary matching, is a prerequisite of
+      the allocator-aware contracts; so `free`'s precondition and downstream
       `AllocView` can tell a `malloc` block from a writable static object
       of the same layout, without block identifiers) of each live
       shared block its provenance may designate: none, one, or, for an unresolved pointer
@@ -1741,9 +1755,12 @@ frontend, report it to `lean-c-frontend` as an issue.
       source-record object, and today's replay runs the host GCC
       preprocessor in the recorded directory (`docs/DRIVER.md`), which can
       change `__FILE__` or pick other headers. So its unit record names
-      the preprocessing mode and the Env manifest's identity, and replay
-      uses them, preprocessing through `elaboratePinned` as the
-      compilation did. The
+      the preprocessing mode, the Env manifest's identity and the identity
+      (digest) of the original expected record of source bytes, headers
+      and lookups, with the primary source's logical identity, and replay
+      takes those inputs from the record, preprocessing through
+      `elaboratePinned` as the compilation did, so a replacement record
+      that changes a header or lookup is refused. The
       corpus includes a file that uses `__FILE__`.
     - **Lean-toolchain interop:**
       - `lean-cc` as Lake's C compiler for `extern_lib` and
@@ -1950,7 +1967,9 @@ frontend, report it to `lean-c-frontend` as an issue.
       library (Testing item 6). The standalone check reads `lean-cc`
       unit records; for a link whose verified units are clang-built
       `verified_extern` units, the wrapper has a mode that runs that
-      consumer's clang-level audit in place of it, on fresh links and
+      consumer's clang-level audit in place of it, and for a mixed link
+      both, the clang-level audit and the standalone `lvcc` check, before
+      a fresh or restored artifact reaches Lake, on fresh links and
       restores (a `[from verified_extern]` request). Lake can also restore an artifact from
       its cache without linking. So the artifact's trace includes the
       checker, the wrapper and the verification inputs, and a restored
@@ -2089,7 +2108,12 @@ frontend, report it to `lean-c-frontend` as an issue.
         image update, so CI provisions the pinned tree (the transitive
         set `<math.h>` reaches, `bits/` headers included, from a pinned
         package version fetched by hash), as for any pinned CI input; a
-        local host whose headers differ gets the error naming the file. The fallback, `isnan` and
+        local host whose headers differ gets the error naming the file.
+        The fixtures select the frontend's pragma-free `math.h` overlay
+        variant (only `isnan` and `signbit`, kim-em/lean-c-frontend#200),
+        a prerequisite of the emitted-C and bootstrap fixtures when the
+        elementwise builtins are not advertised, since the standard
+        overlay's helpers carry pragmas the intake rejects. The fallback, `isnan` and
         `signbit` from the floats slice, is tested. Advertising the
         builtins instead would need both the frontend's optional support
         (frontend milestone 16) and lowering here;
