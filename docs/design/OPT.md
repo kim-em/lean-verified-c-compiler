@@ -111,7 +111,8 @@ indeterminate value is undefined for an integer conversion or an integer
 operator (`Expr.eval`, through `asInt`), while a copy of one is defined. A
 rewrite that is exact below the bridge can therefore remove undefined
 behaviour above it. A pass above the bridge may still remove undefined
-behaviour, through the refinement's `SilentBad` escape (section 2.2),
+behaviour, through the refinement's `SilentBad` escape, restricted as
+`Opt.Refines` states (section 2.1),
 but a rewrite that is exact only below it is simplest to prove there.
 The contract separates two uses of the model's failures, on both proof
 routes. Matching a failure the output keeps, at the corresponding
@@ -179,7 +180,9 @@ a use the standard defines of an indeterminate `unsigned char`
   `Cfg` pass is proved by a backward simulation from the output to the
   input whose failure cases are restricted as `Opt.Refines` is
   (`Opt.BSim`, giving `Opt.Refines`; section 2.1), and every `Mx` pass by
-  a `Sem.BSim` that uses no `SilentBad` escape at all (section 2.5): that
+  an exact backward simulation (`Opt.MxBSim`: every failure matched, no
+  `SilentBad` alternative in its step, final, progress or failure
+  cases; section 2.5): that
   is the framework's chosen proof form. The generic conversion of a forward simulation into the backward
   refinement needs determinism of the target, and `Cfg.lts` is not deterministic: the environment's steps and the
   memory model's placement choices are choices. (A `Cfg` block runs its
@@ -298,9 +301,14 @@ structure Opt.Pass where
 restricted as section 1 says: a source failure licenses a different
 output continuation only if it is genuine undefined behaviour of the
 admitted source semantics (`Opt.GenuineBad`) or an environment contract
-violation; a model-only failure is matched by the output's own failure
-at the corresponding operation, and such a matched failure stays
-ineligible as an escape for every later pass. It implies `Sem.Refines`
+violation. A model-only failure is matched by the output's own failure
+at the corresponding operation, stays ineligible as an escape for every
+later pass, and does not end the obligation: past it, the output's
+continuation stays related to the input's as if the operation had
+produced any value the standard permits, so that the flat semantics,
+which continues there, sees no change the pass made after it (the
+bridge's own escape at that failure then covers only the source's
+behaviour). It implies `Sem.Refines`
 and composes by its own `trans`: `Opt.run_refines` keeps `Opt.Refines`
 through the whole schedule, and `Main/Compose.lean` converts it to
 `Sem.Refines` where the chain consumes it. The validated route's
@@ -466,12 +474,13 @@ writer stores, the replay reader reads, and the explicit-source checker
 associates with each source).
 PR 1 adds a driver test that distinguishes the levels (section 3.3).
 
-**Separate links replay the level.** The driver checks a separate link
+**Separate links replay the level.** In a checked separate link the driver checks
 by recompiling each unit from its unit record (`CUnit.compileRecorded`,
 docs/DRIVER.md, *Checking separate links*) and publishes the image only
 if it matches. Once `-O1` changes the code, a unit replayed at another
 level can fail to match. So PR 1 adds the level to the unit record and
-bumps its format word (`vcc-unit-3` to `vcc-unit-4`), so that an older
+bumps its format word (`vcc-unit-3` to `vcc-unit-4`), so that in a
+checked separate link an older
 record, which has no level, is refused by name with the existing
 rebuild diagnostic, and not replayed at a guessed level. PR 1 replays
 each unit at its recorded level, and tests a checked separate link of
@@ -635,7 +644,7 @@ proved outright. Each pass's choice is in section 3.
 **The relations.** PR 1 provides the first relation, **equal states up
 to temporaries** (`Opt.TEq`): equal memories and traces; suspended frames, internal and
 pending, related through corresponding continuations and live
-temporaries (a pending foreign call keeping its arguments, result type
+temporaries (a pending foreign call keeping its callee's name, its arguments, result type
 and history), as the SSA proof's frame relation does
 (`Proof/Ssa/Rel.lean`); activations equal except for temporaries and
 code, with the
@@ -688,7 +697,8 @@ The same contract on `Mx`: `Mx.Ok` and `NamesOk'` at the unit's own
 (placeability is derived after allocation and emission, as for a `Cfg`
 pass), the body-dependent emission checks kept (return widths, call
 checks, as `refs` does for a `Cfg` pass) and a reference to every
-foreign symbol (as `imports` does), a `BSim` on `Mx.lts` for any choice of units using no `SilentBad` escape
+foreign symbol (as `imports` does), an `Opt.MxBSim` on `Mx.lts` for any choice of units (F4: no `SilentBad`
+escape)
 (below the bridge every failure, a reserved frame byte or a zero
 divisor, is matched, not exploited), and the unit's
 headers kept: the target, the globals with their initialisers (the symbol
@@ -855,6 +865,8 @@ its certificate and checker, its stepping shape, its fixtures, its PR
 split, and how it meets the framework's obligations (section 2). The
 items below were found while reviewing this design. Each named PR
 states and proves it, or answers it; none changes the framework except
+the first pass with a residual certificate shape check (F6's
+internal-error result) and
 M9's header and slot-reference generalisation (F7, section 2.1).
 
 * **PR 1, its measurement script** (ruling of the coordinator): the
@@ -866,8 +878,9 @@ M9's header and slot-reference generalisation (F7, section 2.1).
   settles (report-record uniqueness, the reachability of certificate
   results).
 * **PR 1, `Opt.Refines`**: the exact definitions of `Opt.GenuineBad`,
-  of how a matched model-only failure stays ineligible, and of
-  `Opt.BSim`; the proofs that `Opt.BSim` gives `Opt.Refines`, that it
+  of how a matched model-only failure stays ineligible and how the
+  continuation past it is related (any permitted value), of `Opt.BSim`
+  and `Opt.MxBSim`; the proofs that `Opt.BSim` gives `Opt.Refines`, that it
   implies `Sem.Refines`, and that it is transitive.
 * **PR 1, the framework**, its tests:
   * the driver test observes in the emitted code a `Rules.opt` tile
