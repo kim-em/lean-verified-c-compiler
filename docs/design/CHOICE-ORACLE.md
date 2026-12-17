@@ -555,16 +555,20 @@ semantics has more undefined behaviour or more outcomes than C17:
 * the spurious distinct-member conflict UB;
 * indeterminate `unsigned char` arithmetic being undefined.
 
-One more of the same kind came out of this design's review. A member
-store to an uninitialised structure or union keeps the other bytes'
-indeterminate state (`Mem.Store`), so its padding, and a union's bytes
-beyond the stored member, stay indeterminate. A character-typed read of
-them is then undefined, where 6.2.6.1p6 and p7 make them unspecified
-values (docs/C-SEMANTICS.md, *Padding*). σ_gcc's outcome for
-`padding.member` and `padding.memberEnclosing` ("kept") is a C17
-outcome only for bytes that already hold a value. The fix is that those
-bytes take an unspecified integer value at the store, as `PadStore`
-does. It comes before PR 3, whose sound-half proof for σ_gcc needs it.
+The last of these also covers a case that came out of this design's
+review. A member store to an uninitialised structure or union keeps the
+other bytes' indeterminate state (`Mem.Store`), so its padding, and a
+union's bytes beyond the stored member, stay indeterminate. A
+character-typed read of them is then undefined, where 6.2.6.1p6 and p7
+make them unspecified values (docs/C-SEMANTICS.md, *Padding*). This is
+the same defect as indeterminate `unsigned char` arithmetic, so one fix
+covers both. A character read of an indeterminate byte yields an
+unspecified value, except in the 6.3.2.1p2 case. The fix covers the
+bytes a member store leaves, not only those of objects never written,
+and the member-store case is one of its tests. With it, σ_gcc's "kept"
+outcome for `padding.member` and `padding.memberEnclosing` reads as an
+unspecified value, which C17 allows. The fix comes before PR 3, whose
+sound-half proof for σ_gcc needs it.
 
 The direction principle makes each of these a bug to fix, not a choice
 to keep.
@@ -644,7 +648,8 @@ to keep.
    The semantics tests stay unchanged at σ_gcc, which is the check that
    the refactor preserves behaviour.
 5. **The over-approximation fixes** (section 9), one PR each. The
-   member-store fix comes before PR 3.
+   indeterminate-character-read fix, which covers the member-store
+   bytes, comes before PR 3.
 6. **The planned milestone** (section 9): placement pinning (#29, a
    statement change), then the widening.
 
