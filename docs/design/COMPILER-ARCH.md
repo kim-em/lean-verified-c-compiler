@@ -265,7 +265,7 @@ the target of its simulation).
   `Main.TotalWTStatement`, proved (`Main.compile_total_wt`, from
   `WellTyped ∧ InSlice → Typed ∧ Scoped`, issue #28).
 * **Lane A decisions (milestone 3).** *`_Bool` loads:* the first
-  slice's lowering had no `_Bool` type. Now `styOf?` lowers `_Bool` to
+  slice's lowering had no `_Bool` type. Now, on x86-64 Linux, `styOf?` lowers `_Bool` to
   an unsigned byte with no explicit check: in the C semantics' model a
   `_Bool` read of a determinate byte other than 0 or 1 has no value
   (`C.Mem.Decode.bool`; C17 6.2.6.1p5), and the Lc byte load refines
@@ -290,7 +290,7 @@ the target of its simulation).
   slice's implementation limits, among them at most six parameters of
   the function types it checks (the first slice passes arguments in the
   six integer argument registers, `Boundary.arity`; the varargs/ABI
-  slice removes this check), size limits on the globals it checks, and
+  slice is planned to remove this check), size limits on the globals it checks, and
   power-of-two global alignments (above).
   Frame sizes and displacements have a general lowering, and symbol
   distances are premises on the link.
@@ -875,9 +875,9 @@ open statement or this second lemma.
 `compile_no_stuck`, `compile_safe`, `compile_total` and
 `compile_total_wt`, module `Main.Theorems`) with their statements,
 `scripts/main-statements.txt` the tracked statements, and
-`scripts/main-theorems.txt` keeps the spike's three; the statement-dependency golden files are regenerated and
-the changes to `docs/C-SEMANTICS.md`/`docs/TARGET-SEMANTICS.md` made in
-the same PR (`docs/design/HYGIENE.md`).
+`scripts/main-theorems.txt` keeps the spike's three (see
+`docs/design/HYGIENE.md` for what a change to a tracked statement
+requires).
 
 ### How they compose
 
@@ -974,8 +974,9 @@ first PR and agreed with lane G before its proof starts.
   floating returns, `Rules.Sigs.refused`, and the pipeline's check
   before selection includes `funcFltFree`, see it), new `Instr`s (volatile accesses as their own instruction, so the
   event correspondence is by construction), aggregates lowered in `lower`
-  with the shared classifier, varargs and stack arguments (removing
-  `Bounds`'s six-parameter check; its other checks stay).
+  with the shared classifier, varargs and stack arguments (planned to
+  remove `Bounds`'s parameter and argument limits, see `Bounds.check`;
+  its other checks stay).
 
 ## 7. Work breakdown
 
@@ -1107,10 +1108,9 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
   of the entry's label). Two units' escaped static functions of one name
   are two callees on both sides.
 * The environment's return address of a call in is not the address of
-  an intercepted external (`I.ext`; `Open.ForeignRet`, lane G3, found by lane E): otherwise
-  `retOut` and `extCall` both apply at it. Chosen over a priority between
-  the two steps, which would mislabel either a return or a call
-  (TARGET-SEMANTICS.md, *Known gaps*). Lane E's `RetNotExt` is
+  an intercepted external (`I.ext`; `Open.ForeignRet`, lane G3, found by
+  lane E; see it, and TARGET-SEMANTICS.md, *Known gaps*, for the
+  reason). Lane E's `RetNotExt` is
   `ForeignRet`'s second half.
 * The target's interface ties `Image.ext` to the units' declarations
   (lane G3): `Open.extOf` takes some of the units' declarations (see
@@ -1269,10 +1269,8 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
     `Open.Boundary.guard`. The `FlatLayout.WF` conjunct is a separate field
     (`layout_wf`). Lane E's obligations need `RetW` at each call in: every
     return of the function the environment calls has the width
-    `entriesOf` gives the entry. Proved: see `Proof.Emit.retW_of`
-    (`Proof/Emit/EmitChecks.lean`, from successful emission's
-    `unitChecks`) and `entry_of_iface`, with their premises, which
-    `emitCorrect` supplies; as first planned, from the lowering's
+    `entriesOf` gives the entry. Proved: see `RetW` and `emitCorrect`;
+    as first planned, from the lowering's
     signature (`Lower.sigOf` of the C return type, whose width is
     `C.abiWidth`, as `Open.abiSig` takes it), `Lc.Ok`'s return check
     (`Stmt.check`), and linearisation and selection keeping the
@@ -1282,11 +1280,10 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
     list them with their reasons). Derived: `TermInv.frame`,
     `CallPlaced` (`direct`, `indirect`, `noUndefInternal`, `guardRW`),
     `ExtIntercepted.extInj`, `RetW`, at most six parameters, and the
-    link's `guard16`, `funcLabels`, `instrSized`, `zeroInert`; the last
-    three of the units' facts and the directives' sizes come from
-    emission's checks (`unitChecks`, an internal error of `emit`, a
-    premise of `Emit.total'`, discharged in `Main.total_intake`, see
-    it). Not derivable from `EmitCorrectStatement`'s premises as first
+    link's `guard16`, `funcLabels`, `instrSized`, `zeroInert` (see
+    `emitCorrect` for where each comes from; emission's checks,
+    `unitChecks`, an internal error of `emit`, are a premise of
+    `Emit.total'`, discharged in `Main.total_intake`). Not derivable from `EmitCorrectStatement`'s premises as first
     stated (it now takes the interface premise `IfaceMx`, and
     `emitCorrect` derives these: see it):
     the interface `F` against the units (`ExtIntercepted.direct`,

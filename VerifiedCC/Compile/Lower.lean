@@ -1243,9 +1243,9 @@ driver's `-fsyntax-only` call (`Driver.frontendSlice`), so that the two
 cannot drift apart: `.ok` exactly on the units of the totality premise
 `Main.TotalIntakeStatement` (`Intake ∧ Bounds ∧ Names`, with `Intake`
 the first slice, `Typed` and `Scoped`; `Main.sourceCheck_ok_iff`).
-A unit outside the source domain is rejected with every reason
-(`sourceRejections`), which take precedence: only when there is none,
-a unit without the typing and scoping facts the
+A unit failing `Slice.check`, `Bounds.check` or `Names.check` is
+rejected with every reason of the three (`sourceRejections`), which
+take precedence: only when there is none, a unit without the typing and scoping facts the
 lowering and the pipeline rely on (`Frontend.Typed` and
 `Proof.Progress.Scoped`, which the frontend's `WellTyped` implies with
 `InSlice`: `Proof.WellTyped.typed_of` and `scoped_of_wt`) is an internal error: the lowering's correctness is proved for
