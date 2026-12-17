@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Backend.X64
 import VerifiedAsm.Program.Print
+import X86Asm.Elf.Object
 
 /-!
 # Emission tests
@@ -291,14 +292,14 @@ def nothereDecl (internal : Bool) : VerifiedCC.IR.Lc.FuncDecl := { name := nothe
   { f with name := { name := "r", internal := true } } } (.call { name := "r", internal := true } [] none)
 
 -- A directive is placeable: an instruction of size zero (an encoding
--- failure) is not; zero-size data and words are inert, a zero-size label
--- is fine, nonempty data of size zero is not.
+-- failure) is not; zero-size data is inert, a zero-size label is fine,
+-- nonempty data and words of size zero are not.
 #guard !dirPlaceable ⟨movReg .rax .rcx, 0⟩
 #guard dirPlaceable ⟨movReg .rax .rcx, dirSize (movReg .rax .rcx)⟩
 #guard dirPlaceable ⟨.label "x", 0⟩
 #guard dirPlaceable ⟨.byteArray ByteArray.empty, 0⟩
 #guard !dirPlaceable ⟨.byteArray (ByteArray.mk #[1]), 0⟩
-#guard dirPlaceable ⟨.word 0 (.int64 0), 0⟩
+#guard !dirPlaceable ⟨.word 0 (.int64 0), 0⟩
 #guard !dirPlaceable ⟨.word 8 (.int64 0), 0⟩
 #guard dirPlaceable ⟨.word 8 (.int64 0), 8⟩
 
@@ -321,14 +322,13 @@ theorem undef_internal_unchecked :
         { f with name := { name := "r", internal := true } } } (.call { name := "r", internal := true } [] none) = true := by
   decide
 
-/-- An instruction of size zero, nonempty data of size zero and a
-nonzero-width word of size zero are not placeable; labels, empty data and
-zero-width words of size zero are; a model section of them fails
+/-- An instruction of size zero, nonempty data of size zero and a word
+of size zero are not placeable; labels and empty data of size zero are; a model section of them fails
 emission's checks. -/
 theorem placeable_cases :
     dirPlaceable ⟨movReg .rax .rcx, 0⟩ = false ∧ dirPlaceable ⟨movReg .rax .rcx, 3⟩ = true ∧
       dirPlaceable ⟨.label "x", 0⟩ = true ∧ dirPlaceable ⟨.byteArray ByteArray.empty, 0⟩ = true ∧
-      dirPlaceable ⟨.byteArray (ByteArray.mk #[1]), 0⟩ = false ∧ dirPlaceable ⟨.word 0 (.int64 0), 0⟩ = true ∧
+      dirPlaceable ⟨.byteArray (ByteArray.mk #[1]), 0⟩ = false ∧ dirPlaceable ⟨.word 0 (.int64 0), 0⟩ = false ∧
       dirPlaceable ⟨.word 8 (.int64 0), 0⟩ = false ∧ dirPlaceable ⟨.word 8 (.int64 0), 8⟩ = true ∧
       unitChecks (manyParams 1) [{ kind := .text, start := "s", dirs := [⟨movReg .rax .rcx, 0⟩] }] = false := by
   decide

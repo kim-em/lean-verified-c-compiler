@@ -59,7 +59,7 @@ def posB : Except EncodeError Encoding → Bool
 /-- An instruction whose normal form encodes with an opcode has a positive size. -/
 theorem size_pos {i : _root_.Instr} (n : NormInstr Value) (hl : lower i = .ok n)
     (h : posB (encodeNorm .near n) = true) (hr : layoutBranch i = false)
-    (haw : X86Asm.Elf.addrSize i = .W64) : 0 < instrSize i := by
+    (haw : addr64 i = true) : 0 < instrSize i := by
   cases he : encodeNorm .near n false with
   | error e => rw [he] at h; simp at h
   | ok e =>
@@ -71,13 +71,8 @@ theorem size_pos {i : _root_.Instr} (n : NormInstr Value) (hl : lower i = .ok n)
       omega
     have henc : encode i .near = .ok (Encoding.serialize e) := by
       unfold encode; rw [hl]; simp only [bind_ok', he]; rfl
-    have has : X86Asm.Elf.encodeAs i .near = .ok (Encoding.serialize e) := by
-      unfold X86Asm.Elf.encodeAs
-      rw [henc, hl]
-      simp only [bind_ok']
-      cases i <;> simp only [X86Asm.Elf.addrSize] at haw <;> simp [haw] <;> rfl
     unfold instrSize
-    simp only [hr, Bool.false_eq_true, ite_false, has]
+    simp only [hr, haw, Bool.not_true, Bool.or_false, Bool.false_eq_true, ite_false, henc]
     exact hpos
 
 /-- Evaluate the encoder of a normal form, symbolically. -/
@@ -189,7 +184,7 @@ theorem encB_instr {i : _root_.Instr} (h : 0 < instrSize i) : encB (.instr i) = 
 /-- An instruction whose normal form encodes is placeable. -/
 theorem encB_of (i : _root_.Instr) (n : NormInstr Value) (hl : lower i = .ok n)
     (h : posB (encodeNorm .near n) = true) (hr : layoutBranch i = false := by rfl)
-    (haw : X86Asm.Elf.addrSize i = .W64 := by rfl) : encB (.instr i) = true :=
+    (haw : addr64 i = true := by rfl) : encB (.instr i) = true :=
   encB_instr (size_pos n hl h hr haw)
 
 theorem fits32_iff {d : Int} (h : fits32 d = true) : -2 ^ 31 ≤ d ∧ d < 2 ^ 31 := by
@@ -544,7 +539,10 @@ theorem dirPlaceable_dir {d : Directive} (h : encB d = true) : dirPlaceable ⟨d
     · left; exact hb
   | word n e =>
     simp only [encB] at h
-    simp only [dirPlaceable, dirSize, h, ite_true]; cases n <;> rfl
+    simp only [dirPlaceable, dirSize, h, ite_true]
+    cases n with
+    | zero => simp [wordOk, X86Asm.X86.wordShape, VerifiedAsm.validWidth] at h
+    | succ => rfl
 
 theorem dirPlaceable_blank (n : Nat) : dirPlaceable (Link.blank n) = true := by
   simp only [dirPlaceable, Link.blank]; cases n <;> rfl

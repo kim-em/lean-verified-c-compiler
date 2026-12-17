@@ -6,7 +6,6 @@ import VerifiedCCSpec.Target.X64.Link
 import VerifiedAsm.Program.Check
 import X86Asm.Program.X86
 import X86Asm.Encode.Lower
-import X86Asm.Elf.Object
 
 /-!
 # The compiled unit: the artifact of the totality theorem
@@ -70,24 +69,30 @@ def layoutBranch : _root_.Instr → Bool
   | .regular _ _ (.jcc ..) _ | .regular _ _ (.jmp (.rel _) _) _ | .regular _ _ (.jrcxz _) _ => true
   | _ => false
 
+/-- An instruction at the 64-bit address size. At the 32-bit one the
+printer writes an `addr32` prefix that the asm library's encoder omits
+(`X86Asm.Elf.encodeAs`), so the sizes would differ; the model refuses it. -/
+def addr64 : _root_.Instr → Bool
+  | .regular aw .. | .avx aw .. => aw == .W64
+
 /-- A data word whose value is the link's as the model computes it
 (`Link.Linked.wordBytes`): a constant, or `label + addend`, which the
 assembler leaves to the linker for a symbol that can be preempted. A
 difference of labels, or a word relative to its own address, the
-assembler may fold before the link, so the model refuses it. A word of
-no bytes is inert. -/
+assembler may fold before the link, and a word of no bytes it does not
+assemble, so the model refuses them. -/
 def wordOk (n : Nat) (e : ConstExpr) : Bool :=
-  n == 0 || match X86Asm.X86.wordShape n e with
-    | some (.constant _) | some (.abs _ _) => true
-    | _ => false
+  match X86Asm.X86.wordShape n e with
+  | some (.constant _) | some (.abs _ _) => true
+  | _ => false
 
 /-- The size of a directive in the object: an instruction's is the asm
-library's encoding of its printed form (`X86Asm.Elf.encodeAs`, near
-form: the encoder's, with the `addr32` prefix the printer writes);
-`none` for an instruction it does not encode, a branch whose encoding
-depends on the layout and a word the model refuses. -/
+library's encoder's (near form); `none` for an instruction it does not
+encode, a branch whose encoding depends on the layout, an instruction at
+the 32-bit address size and a word the model refuses. -/
 def dirSize? : Directive → Option Nat
-  | .instr i => if layoutBranch i then none else (X86Asm.Elf.encodeAs i .near).toOption.map (·.size)
+  | .instr i => if layoutBranch i || !addr64 i then none
+      else (X86Asm.Encode.encode i .near).toOption.map (·.size)
   | .label _ => some 0
   | .byteArray b => some b.size
   | .word n e => if wordOk n e then some n else none
@@ -137,14 +142,15 @@ structure ObjSection.Models (s : ObjSection) (sec : Section X86Asm.x86_64) : Pro
 
 /-- A symbol definition of the model is the program's symbol `sym`: its
 name, binding and type, and its size (`.size`), which for a size up to
-an end label is the size of the directives between the two labels. -/
+an end label is the size of the directives between the two labels (`0`
+if the end label is the symbol's own). -/
 structure SymDef.Models (sections : List ObjSection) (d : Link.SymDef) (sym : Symbol) : Prop where
   name : sym.name = d.name
   binding : sym.binding = if d.weak then .weak else .global
   type : sym.type = if d.func then .function else .object
   size : match sym.definition with
     | some (.atLabel (.bytes n) _) => n = d.size
-    | some (.atLabel (.untilLabel e) _) => ∃ s ∈ sections, ∃ pre mid post,
+    | some (.atLabel (.untilLabel e) _) => (e = d.name ∧ d.size = 0) ∨ ∃ s ∈ sections, ∃ pre mid post,
         s.dirs = pre ++ ⟨.label d.name, 0⟩ :: mid ++ ⟨.label e, 0⟩ :: post ∧ (mid.map (·.size)).sum = d.size
     | _ => False
 

@@ -25,8 +25,9 @@ label), lays out the unit's data from its `DataItem`s, and builds both
   the undefined names the unit refers to), and
 * its model: the same sections as sized Kraken directives
   (`ObjSection`), with each instruction's size the asm library's encoder's
-  (`X86Asm.Elf.encodeAs`, near form; no emitted instruction is a
-  `layoutBranch`, so this is the size in the object, `Object.Models`)
+  (`Encode.encode`, near form; no emitted instruction is a
+  `layoutBranch` or at the 32-bit address size, so this is the size in
+  the object, `Object.Models`)
   and the alignment padding of the data as zero fill, together with the
   unit's global symbol definitions.
 
@@ -60,8 +61,8 @@ inductive EItem where
 emitted instruction encodes, `Proof/Emit` tests; a failure would make
 the linked-image check reject the image, never a wrong model). -/
 def instrSize (i : _root_.Instr) : Nat :=
-  if layoutBranch i then 0 else
-  match X86Asm.Elf.encodeAs i .near with
+  if layoutBranch i || !addr64 i then 0 else
+  match X86Asm.Encode.encode i .near with
   | .ok f => f.size
   | .error _ => 0
 
@@ -247,14 +248,14 @@ def emitUnit (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment) : Emitted
 
 /-- A directive of the model the link places as the code runs it: an
 instruction has a positive size (the encoder encoded it; `instrSize` is
-`0` on failure), and a directive of size zero is inert (a label, empty
-data, a zero-width word). -/
+`0` on failure), and a directive of size zero is inert (a label or empty
+data; a word of size zero is one the model refuses, `wordOk`). -/
 def dirPlaceable (d : Link.SDir) : Bool :=
   match d.directive with
   | .instr _ => decide (0 < d.size)
   | .label _ => true
   | .byteArray b => d.size != 0 || b.isEmpty
-  | .word n _ => d.size != 0 || n == 0
+  | .word _ _ => d.size != 0
 
 /-- A defined object's alignment is a positive power of two (C17 6.2.8p4:
 every valid alignment is), so that `emitGlobal`'s padding to
@@ -338,8 +339,8 @@ theorem dirSize?_of_placeable {d : Directive} (h : dirPlaceable ⟨d, dirSize d�
   | instr i =>
     simp only [dirPlaceable, dirSize, instrSize] at h
     simp only [dirSize?, dirSize, instrSize]
-    cases hr : layoutBranch i
-    · cases he : X86Asm.Elf.encodeAs i .near with
+    cases hr : (layoutBranch i || !addr64 i)
+    · cases he : X86Asm.Encode.encode i .near with
       | ok f => rfl
       | error _ => simp [hr, he] at h
     · simp [hr] at h
@@ -548,7 +549,8 @@ theorem emitUnit_syms (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment) 
       some (.atLabel (.untilLabel (endLabel o fi)))⟩ : VerifiedAsm.Symbol), ?_, hname, by simp [binding, hint], rfl, ?_⟩
     · simp only [emitUnit, List.mem_append, List.mem_map]
       exact Or.inl (Or.inl (Or.inl ⟨(f', fi), hfi, rfl⟩))
-    · obtain ⟨X, hX⟩ := emitFunc_shape o fi f' (alloc f')
+    · refine .inr ?_
+      obtain ⟨X, hX⟩ := emitFunc_shape o fi f' (alloc f')
       let codes := u.funcs.zipIdx.map fun x => (x.1, emitFunc o x.2 x.1 (alloc x.1))
       have hmem : (f', emitFunc o fi f' (alloc f')) ∈ codes := List.mem_map.mpr ⟨(f', fi), hfi, rfl⟩
       obtain ⟨A, B, hAB⟩ := List.append_of_mem hmem

@@ -860,17 +860,13 @@ theorem dirPlaceable_sized {d : Link.SDir} (h : dirPlaceable d = true) : ∀ i, 
   exact h
 
 theorem dirPlaceable_inert {d : Link.SDir} (h : dirPlaceable d = true) (hz : d.size = 0) :
-    (∃ l, d.directive = .label l) ∨ (∃ b : ByteArray, d.directive = .byteArray b ∧ b.isEmpty = true) ∨
-      ∃ e, d.directive = .word 0 e := by
+    (∃ l, d.directive = .label l) ∨ ∃ b : ByteArray, d.directive = .byteArray b ∧ b.isEmpty = true := by
   unfold dirPlaceable at h
   split at h
   · next i hi => rw [hz] at h; simp at h
   · next l hl => exact .inl ⟨l, hl⟩
-  · next b hb => rw [hz] at h; exact .inr (.inl ⟨b, hb, by simpa using h⟩)
-  · next n e hn =>
-    rw [hz] at h
-    simp only [bne_self_eq_false, Bool.false_or, beq_iff_eq] at h
-    subst h; exact .inr (.inr ⟨e, hn⟩)
+  · next b hb => rw [hz] at h; exact .inr ⟨b, hb, by simpa using h⟩
+  · next n e hn => rw [hz] at h; simp at h
 
 theorem PiecesPlaceable.instrSized {L : Link.Linked} (h : PiecesPlaceable L) :
     ∀ p ∈ L.pieces, ∀ d ∈ p.dirs, ∀ i, d.directive = .instr i → 0 < d.size :=
@@ -878,8 +874,7 @@ theorem PiecesPlaceable.instrSized {L : Link.Linked} (h : PiecesPlaceable L) :
 
 theorem PiecesPlaceable.zeroInert {L : Link.Linked} (h : PiecesPlaceable L) :
     ∀ p ∈ L.pieces, ∀ d ∈ p.dirs, d.size = 0 →
-      (∃ l, d.directive = .label l) ∨ (∃ b : ByteArray, d.directive = .byteArray b ∧ b.isEmpty = true) ∨
-        ∃ e, d.directive = .word 0 e :=
+      (∃ l, d.directive = .label l) ∨ ∃ b : ByteArray, d.directive = .byteArray b ∧ b.isEmpty = true :=
   fun p hp d hd => dirPlaceable_inert (h p hp d hd)
 
 /-! ## What the link does not give (yet) -/
@@ -963,7 +958,7 @@ theorem exeGood {L : Link.Linked}
   inert := by
     intro c hc hz
     rcases mem_exe hc with ⟨p, hp, hcp⟩ | ⟨hpos, -⟩
-    · rcases hS.zeroInert p hp c hcp hz with ⟨l, hl⟩ | ⟨b, hb, he⟩ | ⟨e, he⟩ <;>
+    · rcases hS.zeroInert p hp c hcp hz with ⟨l, hl⟩ | ⟨b, hb, he⟩ <;>
         intro s pp next jmp <;> rw [‹c.directive = _›] <;> simp [Directive.interp, *]
     · omega
   instrSized := by

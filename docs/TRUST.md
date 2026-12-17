@@ -203,24 +203,30 @@ follow-up issue). Both predate the specification library:
     (so the assembler keeps it), and its alignment is the largest of its
     alignment items;
   - each item has its model directive: a Kraken directive is itself, in
-    its size (`dirSize?`: an instruction's is the asm library's encoding
-    of its printed form, `X86Asm.Elf.encodeAs`, near form), and zero
-    fill and alignment padding are `Link.blank`. A branch whose
-    encoding depends on the layout (`layoutBranch`: a `jcc` or a `jmp`
-    to a displacement, which the assembler relaxes, and a `jrcxz`,
-    which has only a short form), a data word other than a constant or
-    `label + addend` (`wordOk`: the assembler may fold a difference of
-    labels, or a word relative to its own address, before the link) and
-    any other item refuse the object;
+    its size (`dirSize?`: an instruction's is the asm library's
+    encoder's, `X86Asm.Encode.encode`, near form, the encoding the
+    linked-image check compares with), and zero fill and alignment
+    padding are `Link.blank`. A branch whose encoding depends on the
+    layout (`layoutBranch`: a `jcc` or a `jmp` to a displacement, which
+    the assembler relaxes, and a `jrcxz`, which has only a short form),
+    an instruction at the 32-bit address size (`addr64`: the printer
+    writes an `addr32` prefix the encoder omits), a data word other than
+    a constant or `label + addend` of at least one byte (`wordOk`: the
+    assembler may fold a difference of labels, or a word relative to its
+    own address, before the link) and any other item refuse the object;
   - each symbol definition is a symbol of the program with the same
     name, binding, type and size (for a function, the size between its
-    label and its end label); the definitions are named once each, and
+    label and its end label, `0` if the end label is its own); the definitions are named once each, and
     every defined symbol of non-local binding is one.
 
   What remains is not in the statements: that the printer and the
   assembler turn each directive into bytes that decode to it, in that
   size, and give each symbol its table entry. The linked-image check
-  checks the bytes on the links it covers. Of the symbol table it checks
+  checks the bytes on the links it covers, except the values of the
+  alignment padding in `.text`: it checks that the padding bytes are
+  there. The model leaves them undescribed (`Link.blank` holds no
+  instruction), so a run of the model that reaches padding is stuck and
+  the theorems say nothing about what the padding holds. Of the symbol table it checks
   only the entries of the winning global and weak definitions
   (`LinkCheck.symErrorsWith`) and, in the driver, the section anchors.
   A local object's or function's size or type is not checked. Symbol
@@ -231,8 +237,6 @@ follow-up issue). Both predate the specification library:
   emits another length than the asm library's encoder
   (`X86Asm.Elf.asLengthDiffers`):
   - an `xchg` of `%ax` or `%rax` with itself, which `as` writes as a `nop`;
-  - a `mov` between the accumulator and an absolute address at a 32-bit
-    address size, which `as` writes in the `moffs32` form;
   - a memory operand whose displacement field `as` sizes from the value
     as written, differently from the encoder.
 

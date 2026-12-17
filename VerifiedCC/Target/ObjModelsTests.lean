@@ -56,6 +56,14 @@ theorem jcc_refused :
 theorem jrcxz_refused :
     (itemsModel 0 [.kraken (.instr (.regular .W64 .W64 (.jrcxz "x") false))]).isNone = true := rfl
 
+/-- An instruction at the 32-bit address size, which the printer writes
+with an `addr32` prefix the encoder omits, is refused. -/
+theorem addr32_refused :
+    (itemsModel 0 [.kraken (.instr (.regular .W32 .W64 .ret false))]).isNone = true := by decide +kernel
+
+/-- A word of no bytes, which the assembler does not assemble, is refused. -/
+theorem word_zero_refused : (itemsModel 0 [.kraken (.word 0 (.int64 0))]).isNone = true := rfl
+
 /-- A word `label + addend` is kept; a difference of labels, which the
 assembler may fold, is refused. -/
 theorem word_abs_kept : (itemsModel 0 [.kraken (.word 8 (.add (.label "a") (.int64 1)))]).map (·.map (·.size)) =
@@ -115,7 +123,8 @@ theorem bytes_rejected : ¬ SymDef.Models [] defF (symF "f" .global .function (s
 theorem until_rejected :
     ¬ SymDef.Models [{ kind := .text, start := "f", dirs := [⟨.label "f", 0⟩] }] defF
       (symF "f" .global .function (some (.atLabel (.untilLabel "e")))) := fun h => by
-  obtain ⟨s, hs, pre, mid, post, hd, -⟩ := h.size
+  rcases h.size with ⟨he, -⟩ | ⟨s, hs, pre, mid, post, hd, -⟩
+  · simp [defF] at he
   simp only [List.mem_singleton] at hs; subst hs
   have := congrArg List.length hd
   simp at this; omega
@@ -124,12 +133,24 @@ theorem until_rejected :
 theorem until_size_rejected :
     ¬ SymDef.Models [{ kind := .text, start := "f", dirs := [⟨.label "f", 0⟩, ⟨.label "e", 0⟩] }]
       { defF with size := 1 } (symF "f" .global .function (some (.atLabel (.untilLabel "e")))) := fun h => by
-  obtain ⟨s, hs, pre, mid, post, hd, hsum⟩ := h.size
+  rcases h.size with ⟨he, -⟩ | ⟨s, hs, pre, mid, post, hd, hsum⟩
+  · simp [defF] at he
   simp only [List.mem_singleton] at hs; subst hs
   have := congrArg List.length hd
   simp at this
   have hm : mid = [] := List.eq_nil_of_length_eq_zero (by omega)
   subst hm; simp at hsum
+
+/-- A size up to the symbol's own label is `0`, and only `0`. -/
+theorem until_self_models :
+    SymDef.Models [] { defF with size := 0 } (symF "f" .global .function (some (.atLabel (.untilLabel "f")))) :=
+  ⟨rfl, rfl, rfl, .inl ⟨rfl, rfl⟩⟩
+
+theorem until_self_size_rejected :
+    ¬ SymDef.Models [] defF (symF "f" .global .function (some (.atLabel (.untilLabel "f")))) := fun h => by
+  rcases h.size with ⟨-, hs⟩ | ⟨s, hs, -⟩
+  · simp [defF] at hs
+  · simp at hs
 
 /-! ## An object -/
 
