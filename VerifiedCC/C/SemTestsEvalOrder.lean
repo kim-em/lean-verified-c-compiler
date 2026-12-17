@@ -29,7 +29,8 @@ before the side effects of its right operand (`Red.compoundRead`,
 * so `a[g.b[g.i++]]++ + a[0]` and `a[g.b[(g.i = 1) - 1]]++ + a[0]` are
   undefined, in the order that reads 0 (`order_postfix_member_ub`,
   `order_assign_member_ub`), where the `+` finds the conflict
-  (`order_postfix_member_conflict_ub`);
+  (`order_postfix_member_conflict_ub`; as steps of the full expression,
+  `SemTestsEvalOrderSteps.deferred_order_wrong`);
 * `g.c += (g.i = 2, 1)` may read `g.c` before the store to `g.i`, and
   gives 1 (`order_compound_early`), so `a[g.c += (g.i = 2, 1)]++ + a[1]`
   is undefined (`order_compound_member_ub`); with a call left in the
