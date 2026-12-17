@@ -53,6 +53,7 @@ Usage: python3 -I scripts/mutation_check.py [-j N] [--full] [--keep] [--list] [-
 docs/design/MUTATIONS.md.
 """
 import fcntl
+import hashlib
 import os
 import re
 import shutil
@@ -6500,6 +6501,9 @@ def definite_command(tok):
                 or tok.startswith("@[") or re.match(r"#[a-z_]+(?![\w'!?.\[])", tok))
 
 
+_REFUSED_FORMS = {}  # refused_form's result by the SHA-256 of a file's text
+
+
 def decl_span_lines(lines, name):
     """The 1-based line range [start, end) of top-level declaration `name`
     in LINES (see CONTINUATION, COMMAND), or None if there is none. Raises
@@ -6519,7 +6523,10 @@ def decl_span_lines(lines, name):
     identifier, a syntax quotation or an interpolation) a result other
     than its result is refused. So the `deriving` rules give a span of
     their own only in files the toggling reads as Lean does."""
-    form = refused_form(lines)
+    key = hashlib.sha256("\n".join(lines).encode("utf-8", "surrogatepass")).digest()
+    if key not in _REFUSED_FORMS:  # one scan per file content and run
+        _REFUSED_FORMS[key] = refused_form(lines)
+    form = _REFUSED_FORMS[key]
     if form is not None:
         raise SpanError(f"line {form[0]} has {form[1]}, which the span parser refuses rather than "
                         f"lexes (#411); no span in this file is determined, {name}'s included")

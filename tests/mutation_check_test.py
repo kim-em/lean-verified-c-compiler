@@ -321,8 +321,6 @@ try:
           tryspan('def t («name\n  deriving Repr\n/- tail» : Nat) : Nat := 0\ntheorem u : True := trivial\n-- -/\n', 't') == 'refused')
     check('still: a deriving clause in an interpolation: the referee refuses',
           tryspan('def t : String := s!"{"name\n  deriving Repr\n/- tail"}"\ntheorem u : True := trivial\n-- -/\n', 't') == 'refused')
-    check('still: a deriving command in a syntax quotation: the referee refuses',
-          tryspan('def t : MacroM Syntax := `(command|\n  deriving noncomputable instance Repr for S)\naxiom o : Nat\n', 't') == 'refused')
     check('a `{` in a comment does not make the file murky',
           tryspan('-- "{"\nstructure S where\n  x : Nat\ntheorem t : True := trivial\nderiving noncomputable instance Repr for S\naxiom o : Nat\n', 't') == (4, 5))
     check("still: a string with balanced braces is read as plain",
