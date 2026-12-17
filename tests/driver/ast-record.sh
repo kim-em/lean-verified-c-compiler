@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# Not POSIX mode, whose ulimit -f counts 512-byte blocks (the short-write
+# fixture below counts 1024-byte ones).
+set +o posix
 # lean-cc -c with -fvcc-ast-record= and --check-ast-record= (docs/LVCC-COMPILE.md,
 # issue #290): the record of a small scalar unit (FNV-1a of a word) is
 # written, is deterministic, and checks against its object; a mismatched
@@ -74,7 +77,7 @@ assert set(r["config"]["unitTag"]) == {"tag","namespace","root","path"}
 assert r["config"]["profile"]["overflow"] == "undefined"
 assert "CFrontend" in r["pins"]
 assert r["ast"]["sha256"] == hashlib.sha256(r["ast"]["document"].encode()).hexdigest()
-# Nothing is pruned from a unit with no header: the AST is the unit.
+# Nothing is pruned from the FNV fixture: its AST is its unit.
 assert r["ast"]["sha256"] == r["unit"]["sha256"]
 '; then pass "record: members, order and digests"; else fail "record: members or digests"; fi
 # The assembly digest, against the assembly lean-cc -S prints, without
@@ -462,6 +465,15 @@ if PATH=$PWD/failsync:$PATH "$cc" -c fnv1a.c -o fs.o -fvcc-ast-record=fs.rec > r
 elif cmp -s fs.rec fs.keep && has "the record cannot be written: sync: Disk quota exceeded" < r.log && ! ls -d .lean-cc-* > /dev/null 2>&1; then
   pass "record: a write error at synchronisation refuses, the old record kept, nothing left"
 else fail "record: failing synchronisation: $(tail -2 r.log)"; fi
+# A synchronisation that succeeds after the staged file was changed (a
+# `sync` on PATH that appends to it): the read-back refuses, the old record
+# kept, the object written, nothing left.
+mkdir -p badsync; printf '#!/bin/sh\n[ "$1" = -- ] && shift; printf x >> "$1"; exit 0\n' > badsync/sync; chmod +x badsync/sync
+cp fnv1a.rec bs.rec; printf ' ' >> bs.rec; cp bs.rec bs.keep; rm -f bs.o
+if PATH=$PWD/badsync:$PATH "$cc" -c fnv1a.c -o bs.o -fvcc-ast-record=bs.rec > r.log 2>&1; then fail "record: a changed staged file accepted"
+elif cmp -s bs.rec bs.keep && [ -s bs.o ] && has "it reads back otherwise" < r.log && ! ls -d .lean-cc-* > /dev/null 2>&1; then
+  pass "record: a staged file that reads back otherwise refuses, the old record kept, the object written, nothing left"
+else fail "record: read-back: $(tail -2 r.log)"; fi
 # A record that cannot be written in full (a file size limit below its
 # size, above the assembly's): the compile fails, the old record intact.
 cp fnv1a.rec lim.rec

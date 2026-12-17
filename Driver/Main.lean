@@ -206,8 +206,9 @@ def recordedReads (r : UnitRecord.Record) : IO (Except String (List String)) := 
 it cannot: it records one unit compiled to an object, so it needs `-c`
 of exactly one C file with `-o` naming the object, and it refuses the
 options that would make the invocation write other outputs or none
-(`-###`, `-fsyntax-only`, dependency files, `-save-temps`, the time
-report, queries). docs/LVCC-COMPILE.md, *The invocation*. -/
+(`-###`, `-fsyntax-only`, dependency files, the preprocessor-output
+options `-H`, `-P`, `-C`, `-CC`, `-d…`, `-save-temps`, the time report,
+queries). docs/LVCC-COMPILE.md, *The invocation*. -/
 def astRecordRefusal? (o : Options) : Option String := do
   let f ← o.astRecord
   let no (why : String) : Option String := some s!"lean-cc: -fvcc-ast-record={f}: {why}"

@@ -43,8 +43,9 @@ def formatVersion : Nat := 1
 
 /-- The kind of intake inputs a record of a C source carries: the sorted
 set of presumed file names (which `#line` can change) of tokens with
-`sysFile = true`, whose presumed file is a system header (not
-`sysHeader`, the token's own flag), which `Slice.prune` reads. -/
+`sysFile = true`, whose presumed file is a system header by its include
+context (not `sysHeader`, the token's own flag, which `#pragma GCC
+system_header` in a quoted header also sets), which `Slice.prune` reads. -/
 def systemFilesKind : String := "system-files"
 
 /-- What a record of a unit compiled from C source (`lean-cc -c`) is made
