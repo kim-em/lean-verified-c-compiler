@@ -654,11 +654,9 @@ inductive Conv (T : Target) (m : Mem) : ConvKind → CType → CType → Val →
   | intToFunPtr {src dst q f v p} : dst = .pointer q → q.ty = .function f →
       m.IntToFunPtr (BitVec.ofInt 64 v) p → Conv T m .intToPointer src dst (.int v) m (.ptr p)
   /-- Pointer to pointer (C11 6.3.2.3p1, p2, p7): the value is unchanged.
-  A result that is not correctly aligned for the referenced type is
-  undefined (6.3.2.3p7), at the conversion itself, whatever is done with
-  the result: the pointer must be aligned for it in every placement that
-  counts (`Mem.Aligned`, `Mem.Placement`, as for an access; docs/C-SEMANTICS.md,
-  *Alignment*). A conversion from `void *` is not checked: its value may
+  The model's alignment check (6.3.2.3p7; see `ptrAlign` and
+  `Mem.Aligned`, docs/C-SEMANTICS.md, *Alignment*) is at the conversion
+  itself, whatever is done with the result. A conversion from `void *` is not checked: its value may
   be a pointer to the destination type converted to `void *`, which
   converts back to a pointer equal to it (6.3.2.3p1), aligned or not (an
   `int *` from the integer 1, 6.3.2.3p5); an access through the result

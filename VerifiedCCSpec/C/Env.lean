@@ -181,9 +181,7 @@ inductive EnvOps (A : Nat → Prop) : Mem → List EnvOp → Mem → Prop
   | input {m m' fd v ops} : EnvOps A m ops m' → EnvOps A m (.input fd v :: ops) m'
 
 /-- The environment's operations break its contract, after a permitted
-prefix (for each kind, see the constructors). Operations that neither
-succeed (`EnvOps`) nor break it make the response impossible, except
-where `EnvPlaceFail` and `Step.envPlaceUB` apply. -/
+prefix: see the constructors. -/
 inductive EnvBadOps (A : Nat → Prop) : Mem → List EnvOp → Prop
   | readBad {m a v ops} : (∀ b blk base, ¬ SharedAt m a b blk base) → EnvBadOps A m (.read a v :: ops)
   | read {m m₁ a v ops} : ReadOK m a v m₁ → EnvBadOps A m₁ ops → EnvBadOps A m (.read a v :: ops)

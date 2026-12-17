@@ -1171,11 +1171,9 @@ def EnvViolation (log : List Event) (stk : List Frame) (m : Mem) : Event → Pro
         ¬ ContractOK E log stk (.envStep ops))
   | _ => False
 
-/-- **A premise of `Step.envPlaceUB`** (issue #309), so that only a
-response that could happen where it does, with values of its types, is
-undefined (the cases below; as `Step.extRet`, `Step.envStep` and
-`Step.callIn` ask). The values are read in the memory before the
-operations, since only a pointer's provenance depends on memory. -/
+/-- **A premise of `Step.envPlaceUB`** (issue #309). The values are read
+in the memory before the operations, since only a pointer's provenance
+depends on memory. -/
 def EnvRespOK (stk : List Frame) (m : Mem) : Event → Prop
   | .extRet r _ => RetShape L stk r ∧ ∃ f args hist rt e c k a stk',
       stk = .pending f args hist rt e c k a :: stk' ∧
@@ -2008,12 +2006,10 @@ inductive Step : State → Option Event → State → Prop
         (.wait (.pending f args (hist ++ [.envStep ops]) rt e c k a :: stk) m₁)
   /-- The environment broke its contract. -/
   | envBad {stk m ev} : EnvViolation L E log stk m ev → Step (.wait stk m) (some ev) .envWrong
-  /-- An environment response whose operations fail for want of an
-  address (`Mem.EnvPlaceFail`; explicit restriction: docs/C-SEMANTICS.md,
-  *Restrictions*, 1 (b); issue #309): undefined. As for every resource
-  fallback, only when no choice of addresses succeeds; the premises say
-  when. An `asm` block's operations are not among these: they come after
-  every live block is placed (`Mem.AllPlaced`). -/
+  /-- The resource fallback of an environment response (explicit
+  restriction: docs/C-SEMANTICS.md, *Restrictions*, 1 (b); issue #309):
+  see the premises. An `asm` block's operations are not among these:
+  they come after every live block is placed (`Mem.AllPlaced`). -/
   | envPlaceUB {stk m ev ops} : envRespOps ev = some ops → ContractOK E log stk ev → EnvRespOK L stk m ev →
       m.EnvPlaceFail E.imageArea ops → (¬ ∃ m₁, m.EnvOps E.imageArea ops m₁) →
       Step (.wait stk m) (some ev) .wrong
@@ -2186,11 +2182,10 @@ inductive Step : State → Option Event → State → Prop
   | asmS0UB {info outs ins k a stk m m₀} : outs.size + ins.size = 0 → Mem.RevealMore m m₀ →
       m₀.AllPlaced → (¬ ∃ m₂, AsmShare (asmMemory info) [] m₀ m₂ ∧ (E.asm info).pre log [] m₂.envView) →
       Step (.stmt (.asm info outs ins) k a stk m) none .wrong
-  /-- An `asm` block whose start needs every live block placed (`asmEnter`,
-  `asmS0`, `Mem.AllPlaced`) when no complete placement exists (explicit
+  /-- The resource fallback of an `asm` block's start, which needs every
+  live block placed (`asmEnter`, `asmS0`, `Mem.AllPlaced`; explicit
   restriction: docs/C-SEMANTICS.md, *Restrictions*, 1 (b); issue #309):
-  undefined. The model completes the placement before it checks the
-  operands and the contract, so this comes first. -/
+  see the premises. -/
   | asmPlaceUB {r fp info outs ins res i k a stk m} {rs : List RExpr} : r.done = some fp →
       res.set i (some r) = rs.map some → (¬ ∃ m₀, Mem.RevealMore m m₀ ∧ m₀.AllPlaced) →
       Step (.expr r (.asmOp info outs ins res i) k a stk m) none .wrong

@@ -3051,8 +3051,7 @@ def EntryRead (X : Ctx) : RExpr → Prop
         t = .mk p.var.type.ty { p.var.type.quals with volatile := false } p.var.type.written
   | _ => False
 
-/-- A redex that has a step, and is nevertheless undefined in some
-execution (`Step.exprUBSome`): converting a pointer to an integer type
+/-- A redex undefined in some execution (`Step.exprUBSome`): converting a pointer to an integer type
 when some result of the conversion (see `Mem.PtrToInt`) is out of the
 type's range (C11 6.3.2.3p6). The placement is
 unspecified, so the execution in which it is out of range is undefined,
