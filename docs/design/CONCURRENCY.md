@@ -661,6 +661,13 @@ anyway; section 5.3 and 7.2 give the argument.
    so the count goes to −1; after that the first thread to take the
    lock never releases it (observed, 2.6). The design follows it (2.6).
    It binds only the runtime.
+27. **Registering an exit handler orders memory before the handler
+   (strengthening).** C17 7.22.4.2 and 7.22.4.3 say when a handler
+   runs, not that the registrar's earlier writes are visible to it. The
+   pinned glibc's handler list is guarded by a lock that each
+   registration releases and the exiting thread takes before each
+   handler (2.1), which gives that ordering; the contracts follow it with
+   a channel, outside the C17 corollary (6.2). It binds only the runtime.
 ### 1.3 Volatile is not atomic
 
 A `volatile` access is an observable event (`Event.vol`), but it is not
@@ -700,6 +707,15 @@ makes a defined C17 program undefined, until a named fix.
   inline atomic step, pending kim-em/lean-c-frontend#177 (the inline
   lowering must use the parameter's qualified type); C4c records it in
   `docs/C-SEMANTICS.md`, *Known imprecisions*, when it adds the check.
+- **A `volatile` union member reached through `void *`** by an atomic
+  operation, when the union also has a non-`volatile` member of the
+  same size at that offset (`union { volatile _Atomic int v; _Atomic
+  int x; }`), is treated as an access to the non-`volatile` member and
+  makes no `Event.vol` (6.2), although C17 makes it a `volatile` access.
+  The resolved-object checks see only bytes and a size, which do not
+  name the member. It is a lost observable event, not new undefined
+  behaviour, pending the same frontend fix (the lowering keeping the
+  qualified type), and C4c records it with the entry above.
 
 ## 2. Threads in the open semantics
 
@@ -946,6 +962,17 @@ call into the units at `start` with argument `arg`. So:
      always the front. So with `A` and then `B` registered, and `B`
      registering `C`, the order is `B`, `C`, `A`. A test checks that
      order, and the same holds for an `exit` call (2.1). **Registration
+     orders the registrar's memory before the handler** (strengthening
+     1.2.27): a successful `atexit` or `at_quick_exit` releases the
+     handler list's lock (`__exit_funcs_lock`, the `xchg` at `0x41739`),
+     and the exiting thread takes that lock (the `lock cmpxchg` at
+     `0x41cf6`) before it selects each handler, so the contract
+     performs `syncAcq` and `syncRel` on an `exitFuncs` key in each
+     registration and `syncAcq` on it before calling each handler. A
+     fixed-schedule regression has a worker relaxed-store a payload and
+     register a handler that reads it, with no join or other
+     synchronisation, while the main thread returns from `main`, and
+     expects the handler to read the payload with no race. **Registration
      closes when the list is found empty**: the pinned
      `__run_exit_handlers` sets `__exit_funcs_done` (the store at `0x41db0`) when
      it finds no pending handler, before the stream cleanup, and
@@ -958,7 +985,15 @@ call into the units at `start` with argument `arg`. So:
      registration; from it on, an `atexit` call on any thread returns
      nonzero and schedules nothing, while a registration before it
      (from a running handler, or from another thread after the last
-     handler returned) goes to the front of the list. **The cutoff is
+     handler returned) goes to the front of the list, **unless it fails
+     for lack of memory**: the pinned `__new_exitfn` allocates a new
+     block of slots when the current one is full, and when that
+     `calloc` returns null (the call at `0x4167d`, tested at `0x41688`)
+     the registration returns nonzero (7.22.4.2p4, 7.22.4.3p4) with
+     nothing queued and registration still open. A contract test fails
+     one registration that way before the cutoff, and checks that its
+     handler never runs, that a later registration still succeeds, and
+     that the list is not closed. **The cutoff is
      one flag for both lists**: `quick_exit` runs its handlers through
      the same `__run_exit_handlers`, and `at_quick_exit` reaches the
      same `__new_exitfn` test, so once either exit path has closed
@@ -2465,11 +2500,19 @@ gives:
   `syncAcq` on `streamList` before the first stream's steps and
   `syncRel` on it after the last, and the contracts that open or close a
   stream (`fopen`, `fdopen`, `freopen`, `tmpfile`, `fclose`) perform the
-  same pair around their list update. **The list lock has an owner in
-  contract state**, as a mutex has: the step that performs the
-  `syncAcq` records the caller as owner, and is enabled only when there
-  is none; the owner is cleared by the step that performs the
-  `syncRel`. A null flush spans several environment steps (one per
+  same pair around their list update. **The list lock has an owner and
+  a depth in contract state**, as a recursive mutex has (the pinned
+  `_IO_flush_all` compares the owner with the caller and only adds to
+  the count when they match, `0x85b8d` to `0x85bc5`): the step that
+  takes it is enabled only when there is no owner, recording the caller
+  and performing the `syncAcq`, or when the caller owns it, adding one
+  to the depth with no channel operation; a release lowers the depth,
+  and only the outermost one clears the owner and performs the
+  `syncRel`. So a stream callback that opens a stream during the
+  caller's own null flush (a foreign component's `fopencookie` stream
+  whose write function calls `tmpfile()`) nests instead of blocking; a
+  regression flushes such a stream with `fflush(NULL)` and checks that
+  the call completes. A null flush spans several environment steps (one per
   stream lock it takes, and it may block on a stream lock another
   thread holds), and while its caller owns the list lock, another
   thread's null flush, and its open or close, block before their
@@ -4477,7 +4520,19 @@ allocation, from the object's declared type, the byte ranges of every
 object, a member's range for a `volatile` member of an otherwise
 non-volatile structure). The helper contracts and these flag contracts
 consult it, and a call on such a range goes `wrong`, a
-restriction (4.2's refusal of `volatile` atomic RMWs
+restriction, with the same **per-subobject reading** as R11's inline
+check (4.2): the bytes count as `volatile` only when no non-`volatile`
+subobject of the access's size sits at that offset. A runtime-order
+`atomic_load_explicit(&u.x, o)` on `union { volatile _Atomic int v;
+_Atomic int x; }` therefore reaches the helper and is defined. The
+helper sees only an address and a size, so it cannot tell `&u.v` from
+`&u.x` once a `void *` round trip has hidden the qualifier: such an
+access to `u.v` is treated as one to `u.x`, and loses its `volatile`
+event (1.4, *Known imprecisions*); a visible `&u.v` is refused
+statically by R11. Regressions: a runtime-order load of `u.x`, direct
+and through `void *`, is defined; one of `u.v` is refused by `Intake`;
+and one of `u.v` through `void *` is defined with no `Event.vol`, which
+pins the imprecision (4.2's refusal of `volatile` atomic RMWs
 covers it; a clear, a store, would need its event too, and is refused
 alike for now). Driver tests check `(atomic_flag_clear)(&f)` and
 `(atomic_flag_test_and_set)(&f)` on a `volatile atomic_flag f`
@@ -5184,7 +5239,7 @@ sequential semantics go to the coordinator.
   allows load buffering).
   (c) Accept them, but turn chosen restrictions into supported features
   later, each a PR of its own.
-  *Resolved: (a), Kim, 2026-12-16, via umbrella decision 43.* Section 1.2 (items 1–23 at the ruling; items 24 to 26, which follow the pinned runtime, were added later under decision 43's rule for such departures).
+  *Resolved: (a), Kim, 2026-12-16, via umbrella decision 43.* Section 1.2 (items 1–23 at the ruling; items 24 to 27, which follow the pinned runtime, were added later under decision 43's rule for such departures).
 - **D3. Who is charged for a data race that involves the environment
   (library or foreign code)?**
   (a) Charge by origin, in both orders. An access the environment makes
