@@ -1506,7 +1506,9 @@ bytes (PR 10, second review): its scalar expressions are checked like an
 automatic initialiser's (`checkExpr`), so a conversion or form outside the
 slice is rejected even when its value flattens to allowed bytes (`int *p =
 (int *)1;` is an eight-byte integer). An array initialised from a string
-literal (`StaticInit.string`) is in the slice, its bytes flattened; a
+literal (`StaticInit.string`) is accepted here, its bytes flattened (the
+object's type and its flattened data are checked separately,
+`checkObjTy`: a `volatile unsigned short a[3] = u"ab"` gets `slice.type`); a
 literal used as a pointer value (`char *p = "hi";`, a `scalar` of the
 literal's address) is outside it (`slice.string`, `slice.expr`);
 structures and unions are checked member by member (their layout is the

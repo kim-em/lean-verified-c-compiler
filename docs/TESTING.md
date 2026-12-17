@@ -286,19 +286,21 @@ token (`check_slice.strinit_ok`), and nothing it would have to parse:
   four digits, no leading zero, at least the literal's number of
   decoded code units (explicit zero units included, the appended null
   not);
-- `sizeof LIT` as the first of at least two arguments of a call in a
-  function body (whose outermost brace follows a whole header `[static] int NAME (...)`,
+- `sizeof LIT` opening a call's arguments in a function body (whose outermost brace follows a whole header `[static] int NAME (...)`,
   `[static] void NAME (...)` or `[static] int * NAME (...)` at the start
   of the file or after `;` or `}`; braces nested inside the body, a
   compound literal's say, do not change it),
-  followed by a comma (`dt_add(sizeof LIT, ...)`; `f(sizeof LIT)` is
-  refused);
+  the token prefix `NAME ( sizeof LIT ,` (`dt_add(sizeof LIT, ...)`;
+  `f(sizeof LIT)` is refused);
 where `LIT` is a run of adjacent unprefixed literals, each of letters,
 digits, spaces and three-digit octal escapes up to `\377`, and an
 optional final two-digit hex escape. Every other string or character literal, and every
 other `char`, `unsigned` or `sizeof` (without `--allow ints`), is
-refused, as is every such literal in a unit with a digraph (`<%`, `%>`,
-`<:`, `:>`, `%:`; C17 6.4.6p3: the brace walk reads `{` and `}` only),
+refused, as is every such literal in a unit with a digraph's spelling
+anywhere, comments included (`<%`, `%>`, `<:`, `:>`, `%:`; C17 6.4.6p3:
+the brace walk reads `{` and `}` only), or with a line splice (a
+backslash, optional spaces, a newline; C17 5.1.1.2p1: the tokenizer
+reads physical lines),
 including many forms the real intake accepts (`signed char`,
 `const`, braces, later declarators, other escapes, prefixed literals):
 the check over-refuses rather than parse C. Not parsing, it may also

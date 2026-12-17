@@ -9,7 +9,7 @@ import VerifiedCC.Proof.Progress.Step
 /-!
 # The zero initialisation of a subobject
 
-The start of a zero initialisation (`ZeroH`): C zero-initialises the
+The start of a zero initialisation (`ZeroSubH`): C zero-initialises the
 subobject in one step (`C.Step.initZero`, every byte `.int 0`), and the
 lowered code (the subobject's address, `OffR`, then one store or the
 loop of stores, `ZeroL`) runs to C's memory (`ZeroRunS`).
@@ -31,9 +31,10 @@ loop of stores, `ZeroL`) runs to C's memory (`ZeroRunS`).
 * a run of zero initialisations of adjacent subobjects lowered as one
   loop (`LowIs.zrun`): C's step of each (`zero_cstep`), which together
   zero the run's bytes (`zrun_cstar`), then the loop (`zeroRunH`);
-* `zeroH_of_obj`: `ZeroH` from the fact that the block of the object is
-  an object (not a function's block); `zeroH`: from `InvAt.objs`;
-  `stmtFacts_stmt_of_call`: `StmtFacts.stmt` from the calls' step lemmas.
+* `zeroH_of_obj`: `ZeroSubH` (a single zero step's start) from the fact
+  that the block of the object is an object (not a function's block).
+  The assembled `zeroH` (from `InvAt.objs`) and `stmtFacts_stmt_of_call`
+  (`StmtFacts.stmt` from the calls' step lemmas) are in InitString.lean.
 
 Owner: lane A (`Lower.correct`).
 -/
@@ -510,7 +511,7 @@ end
 
 variable {ps : List Program} {us : List Lc.Unit} {E : C.EnvSpec}
 
-/-- **`ZeroH`**, given that the blocks of a state's scopes are objects
+/-- **`ZeroSubH`**, given that the blocks of a state's scopes are objects
 (`ScopeObjs`). -/
 theorem zeroH_of_obj (hS : Setting ps us)
     (hobj : ∀ {b ty path rest k a stk m}, Inv ps (.stmt .null (.initRest b ty (.zero path :: rest) k) a stk m) →

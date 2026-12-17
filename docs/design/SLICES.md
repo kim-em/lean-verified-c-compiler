@@ -689,7 +689,8 @@ expands the literal into scalar stores and then finds 255 not
 representable in the signed `char`. GCC accepts it (lean-c-frontend
 issue #187). The same holds for any surviving code unit outside a
 signed destination type's range (a `signed char` array from `"\xff"`,
-an `int` member from `L"\xffffffff"`). Without such a unit the override is in the slice
+an `int` array member from `L"\xffffffff"`, a later designator
+overriding another element). Without such a unit the override is in the slice
 (`{ .a = "ab", .a[2] = 'x' }`, 6.7.9p19; the fixture's `so` and `gso`):
 the frontend's expansion gives scalar stores (automatic) and a typed
 array of scalar initialisers (static), not the string nodes below.

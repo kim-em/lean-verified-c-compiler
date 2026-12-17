@@ -708,7 +708,7 @@ def run(d):
           "static char a[] = \"\";\n", "int f(void) { char a[3] = \"a\" \"b\"; return a[0]; }\n",
           "int g(int a, int b); int f(void) { return g(sizeof \"ab\", 1); }\n",
           "int g(int a, int b); int f(void) { int a[2] = {g(sizeof \"ab\", 1), 2}; return a[0]; }\n")))
-    t("lexical slice check: --allow strinit counts each escape and adjacent literal as one unit",
+    t("lexical slice check: --allow strinit counts each escape as one unit and sums the units of adjacent literals",
       not any(check_slice.check(x, ("strinit",)) for x in (
           "char a[2] = \"\\377\" \"\\x41\";\n", "char a[3] = \"\\101\\x42\"\"c\";\n", "char a[1] = \"\\x41\";\n"))
       and all(bool(check_slice.check(x, ("strinit",))) for x in (
@@ -752,6 +752,21 @@ def run(d):
           g2 + "const int f(void) { return g(sizeof \"ab\", 1); }\n"))
       and not check_slice.check("static int f(void) { return 0; }\n" + g2
                                 + "int *h(int *p) { g(sizeof \"ab\", 1); return p; }\n", ("strinit",)))
+    # The keyword refusals do not decide these: signed under ints, const
+    # under const, the literal check refuses them.
+    t("lexical slice check: strinit refuses signed char and const char arrays with ints and const allowed",
+      bool(check_slice.check("signed char a[] = \"x\";\n", ("ints", "strinit")))
+      and not check_slice.check("signed char a[2];\n", ("ints", "strinit"))
+      and bool(check_slice.check("const char a[] = \"x\";\n", ("const", "strinit")))
+      and not check_slice.check("const int a = 1;\n", ("const", "strinit")))
+    # A line splice (C17 5.1.1.2p1) would hide a token from gcc that the
+    # physical-line tokenizer sees: such a unit gets no strinit allowance.
+    t("lexical slice check: --allow strinit takes nothing from a unit with a line splice",
+      all(bool(check_slice.check(x, al)) for x, al in (
+          ("int main(void) { // open \\\n}\nstatic char a[] = \"x\";\nreturn a[0] != 120;\n}\n", ("strinit",)),
+          ("const // t \\ \n;\nchar a[] = \"x\";\n", ("const", "strinit")),
+          ("char a[] = \"x\" // t \\\n;\n, b;\n", ("strinit",)),
+          ("int g(int n); int f(void) { return g(sizeof \"ab\" // s \\\n, 1\n); }\n", ("strinit",)))))
     # A digraph brace (C17 6.4.6p3) would misplace the function bodies:
     # a unit with any digraph gets no strinit allowance.
     t("lexical slice check: --allow strinit takes nothing from a unit with a digraph",

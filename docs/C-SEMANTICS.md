@@ -7937,7 +7937,8 @@ stays private (`str_startup_witness`). `InitMem` fixes no particular
 address. The statements' initial states (`Main.ImageMem`) are unchanged.
 They count only the symbols' blocks (`m.next = syms.length`), which is
 exact for every unit the intake accepts, since such a unit has no
-literals (`InSlice.strings`: `InSlice p → p.strings = #[]`, so `Linked.strs = []`). For a unit with
+literals (`InSlice.strings`: `InSlice p → p.strings = #[]`, so `Linked.strs = []` when every
+linked unit passes the intake, `strs_nil_of_lower`). For a unit with
 literals no startup memory matches an image, so the statements say
 nothing of it. Placing literals in the image (at their units' labels
 `tag..str.N`, `Open.localLabel`) belongs to the PR that lets them into

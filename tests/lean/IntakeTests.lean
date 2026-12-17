@@ -447,10 +447,13 @@ units; the startup bytes are `GlobalInit.flat`). Such
 an initialiser carries the code units and references no literal object;
 an unreferenced `Program.strings` entry the elaboration may still record
 (brace elision into a nested member) is removed by `prune`, so the unit
-passes. The counts must meet the slice's static premises of
-`C.Step.initString` (`count = min n units.size`, at most the last unit
-not copied), the elements of an integer type of the slice, with no
-volatile part and not inside a volatile object. -/
+passes. An automatic array's `InitStep.string` must meet the slice's
+static premises of `C.Step.initString` (`strArrOk`: `count = min n
+units.size`, at most the last unit not copied, the elements of an
+integer type of the slice, with no volatile part and not inside a
+volatile object). A static array's `StaticInit.string` has no count:
+the frontend's checker compares it with the flattened bytes
+(`InitAgrees`), and the object's type is checked as any other's. -/
 
 #guard ids? "int f(void) { char b[] = \"ok\"; return b[0]; }" == some []
 #guard ids? "int f(void) { char b[8] = \"hi\"; unsigned char c[3] = \"abc\"; return b[7] + c[2]; }" == some []
@@ -485,7 +488,9 @@ volatile part and not inside a volatile object. -/
   (fun l => l.contains "slice.type" && l.contains "slice.init") == some true
 -- Its `slice.init` names the element type, not the fit (`Slice.strWhy`).
 #guard (elab? "enum E { A = 0 }; int f(void) { enum E a[] = U\"ab\"; return 0; }").map (fun p =>
-  ((check p).toList.filter (·.id == "slice.init")).map (·.message.endsWith "(only arrays of a known length of a non-enumerated integer type)")) == some [true]
+  ((check p).toList.filter (·.id == "slice.init")).map (fun m => m.message.startsWith "a string initialiser of a subobject of type '" &&
+    (m.message.splitOn "enum").length > 1 &&
+    m.message.endsWith "(only arrays of a known length of a non-enumerated integer type)")) == some [true]
 -- A static volatile array, or a volatile structure with a string member,
 -- at file scope or `static`: flattened startup data, no string step, so
 -- `slice.type` and no `slice.init` (the driver's `bounds.volatile` is a
@@ -554,8 +559,8 @@ private def shortS : Composite :=
     members := #[{ name := some "a", type := arrOf chQ 3, offset := 0, align := 1 }],
     size := 2, align := 1, complete := true, hasFlexibleArray := false, packed := false }
 
-#guard ((check (withS (arrOf chQ 3) #[.string #[.member 0 0] #[97, 0] 2])).toList.map (·.message)).contains
-  "an initialiser of this subobject is outside the slice"
+#guard ((check (withS (arrOf chQ 3) #[.string #[.member 0 0] #[97, 0] 2])).toList.filter (·.id == "slice.init")).map (·.message) =
+  ["an initialiser of this subobject is outside the slice"]
 #guard ((check { withS (.mk (.composite 0) {} none) #[.string #[.member 0 0] #[97, 0] 2] with
     composites := #[shortS] }).toList.filter (·.id == "slice.init")).map (·.message) =
   ["a string initialiser of a subobject of type 'array of char' that does not fit in its object is outside the slice"]

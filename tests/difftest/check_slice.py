@@ -30,16 +30,17 @@ Usage: python3 -I check_slice.py [--allow fnptr,ints,bits,memcpy,const,strinit] 
   N a positive decimal constant of at most four digits, no leading zero,
   at least the literal's number of decoded code units (explicit zero
   units included, the appended null not), `static` only at file scope;
-  and `sizeof LIT` as the first of at least two arguments of a call in a
-  function body (whose outermost brace follows a whole header
+  and `sizeof LIT` opening a call's arguments in a function body (whose outermost brace follows a whole header
   `[static] int NAME (...)`, `[static] void NAME (...)` or
-  `[static] int * NAME (...)`), followed by a comma
+  `[static] int * NAME (...)`): the token prefix `NAME ( sizeof LIT ,`
   (`dt_add(sizeof LIT, ...)`). A unit with a digraph (`<%`, `%>`, `<:`,
-  `:>`, `%:`) gets no strinit allowance. The check does not parse: a
+  `:>`, `%:`) spelled anywhere in the source, comments included, or a
+  line splice (backslash, optional spaces, newline) gets no strinit
+  allowance. The check does not parse: a
   sequence of these tokens gcc rejects may pass it; agreement needs
   difftest's reference gcc compile to succeed, so such a program is
   classified invalid (or cut-compile-fail, when the compiler under test
-  failed first). LIT is
+  failed first other than by refusing). LIT is
   a run of adjacent literals, each of letters, digits, spaces and
   three-digit octal escapes up to `\377`, and an optional final
   two-digit hex escape. Any other
@@ -308,10 +309,13 @@ def check(text, allow=()):
     lit = INT_LIT_SUFFIX if ints else INT_LIT
     toks = list(tokens(text))
     strinit = set()
-    # The brace walk below reads `{` and `}` only: a unit spelling a
-    # brace by a digraph (`<%`, `%>`, C17 6.4.6p3), or any other digraph,
-    # gets no strinit allowance (refused, never misread).
-    if "strinit" in allow and not re.search(r"<%|%>|<:|:>|%:", text):
+    # The brace walk below reads `{` and `}` only, and the tokenizer
+    # reads physical lines: a unit with any digraph's spelling (`<%`,
+    # `%>`, `<:`, `:>`, `%:`, C17 6.4.6p3) anywhere, comments included,
+    # or with a line splice (a backslash before a newline, gcc allowing
+    # spaces between; C17 5.1.1.2p1 phase 2) gets no strinit allowance
+    # (refused, never misread).
+    if "strinit" in allow and not re.search(r"<%|%>|<:|:>|%:|\\[ \t\f\v]*\r?\n", text):
         # The brace depth before each token (0 at file scope), and whether
         # the token is in a function body: its outermost brace follows a
         # function definition's header, `int NAME (...)`, `void NAME (...)`

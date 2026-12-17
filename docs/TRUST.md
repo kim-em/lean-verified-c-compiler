@@ -1978,12 +1978,16 @@ These come with later milestones (PLAN.md, *The correctness theorems*).
 None of them is used by `spike_correct`:
 
 - the frontend's elaboration and the external preprocessor;
-  of a static initialiser, the theorems are about its flattened items
-  (`GlobalInit.flat`, which the lowering, emission and the C semantics'
-  startup memory all read); its typed form (`GlobalInit.typed`) is
-  read by the slice check and by the frontend's checker, whose
-  `WellTyped` requires the two to agree (`InitAgrees`, checked); that
-  they are faithful to the source is the elaboration's obligation;
+  of a static initialiser, the flattened items (`GlobalInit.flat`)
+  supply the startup bytes (the lowering, emission and the C semantics'
+  startup memory read them); its typed form (`GlobalInit.typed`) is
+  read by the slice check, by the frontend's checker, whose `WellTyped`
+  requires the two to agree (`InitAgrees`, checked), and by the
+  semantics' startup check, which evaluates its retained scalar
+  expressions (`C.InitExprsOK` in `C.StartupOK`: `int *p = (a + 3) - 2;`
+  is undefined from startup though its flattened relocation is in
+  bounds); that they are faithful to the source is the elaboration's
+  obligation;
 - the asm library's printer;
 - the linker, the C library and the startup objects (including the
   driver's startup code for freestanding links, `Driver.startupAsm`);
