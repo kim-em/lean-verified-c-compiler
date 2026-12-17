@@ -244,9 +244,11 @@ anyway; section 5.3 and 7.2 give the argument.
    with `_Atomic` members of different sizes, such as `_Atomic unsigned`
    and `_Atomic unsigned long`, changes its active member by a store to
    the other member, which is defined. So for an access through an
-   lvalue of `_Atomic`-qualified type (the label records it, C4a), an
-   overlapping location of another offset or width is another member's
-   object: the access retires the overlapping histories and starts its
+   lvalue of `_Atomic`-qualified type (the label records it, C4a, and so
+   does the operation of a helper call that lowering generated for such
+   an operand, at its recorded site, since the site knows the operand's
+   type), an overlapping location of another offset, width or **member
+   type** is another member's object: the access retires the overlapping histories and starts its
    own location's history, with an initial entry of the current bytes,
    when every access in the retired histories happens before it.
    Otherwise the change is unordered, and the machine gives it a verdict
@@ -257,6 +259,27 @@ anyway; section 5.3 and 7.2 give the argument.
    storage. A test stores to each member in turn with `atomic_store` on
    one thread and expects no `wrong`; another does the two stores on two
    threads with no ordering and expects the overlap verdict, not a race.
+   A mixed variant stores to the small member with a constant order
+   (inline) and then to the large one with a runtime order (the
+   `libatomic` path), on one thread, and expects no `wrong`. **Members of
+   equal width are distinct objects too**: their locations differ in the
+   member type (`Loc.ty`, 3.2), so a release sequence never crosses a
+   change of member (5.1.2.4p10 keeps it on one atomic object). A test
+   has a thread write a payload, release-store an `_Atomic unsigned`
+   member, then relaxed-store the overlapping `_Atomic float` member,
+   and a peer acquire-load the float member and read the payload, and
+   expects the payload read to race. **Members whose types share a key
+   share one history (strengthening)**: two `_Atomic int` members at one
+   offset, or an `_Atomic int` and an `_Atomic unsigned`, have the same
+   `Loc`, since nothing in an access through a pointer tells them apart
+   (`&u.a == &u.b`). So a release sequence can cross from one such
+   member to the other, an edge C17 does not give (5.1.2.4p10 keeps it
+   on one object). x86-TSO orders the stores at one address the same
+   way, so the theorem against the target holds, and an execution that
+   accesses two such members of one union is outside the C17 corollary
+   (6.2). A same-type variant of the test above releases through one
+   `_Atomic int` member and relaxed-stores the other, and checks that
+   the source finds no race on the payload, as this item says.
 7. **A compare-exchange needs a writable object even when it fails
    (restriction).** 7.17.7.4p3 calls compare-exchange an atomic
    read-modify-write operation whatever its outcome, and `lock cmpxchg`
@@ -556,10 +579,12 @@ anyway; section 5.3 and 7.2 give the argument.
    too (its argument's evaluation is undefined), and a driver test pins
    that the folded form of that call has no load. A driver test pins that the folded form of
    `atomic_is_lock_free(atomic_load_explicit(&pp, memory_order_acquire))`
-   has no load, so a frontend change shows. Driver tests pin
-   today's behaviour (`p` is unchanged after `atomic_is_lock_free(p++)`,
-   and the folded form of `atomic_is_lock_free(p)` has no read of `p`),
-   so a frontend change shows.
+   has no load, so a frontend change shows. Tests on the raw
+   frontend output, before intake, pin today's behaviour (`p` is
+   unchanged after `atomic_is_lock_free(p++)`, and the folded form of
+   `atomic_is_lock_free(p)` has no read of `p`), so a frontend change
+   shows; the driver itself refuses the side-effecting form (1.4,
+   #147).
 16. **`atomic_fetch_add` and `atomic_fetch_sub` on an atomic pointer add
    bytes (implementation choice).** 7.17.7.5p1 makes these operations
    "applicable to an object of any atomic integer type"; p3 mentions
@@ -571,8 +596,9 @@ anyway; section 5.3 and 7.2 give the argument.
    `atomic_fetch_add(&p, 1)` on an `_Atomic(int *)` advances `p` by one
    byte. The design keeps GCC's meaning, as the profile's choice for a
    case C17 does not define clearly, and records it in
-   `docs/PROFILE.md` (PR C1). A driver test checks that the AST adds one
-   byte, and a source-level test the value read back.
+   `docs/PROFILE.md` (PR C1). A frontend-output test, before intake,
+   checks that the AST adds one byte, and, once #146 is fixed and 1.4's
+   refusal lifted, a source-level test the value read back.
 17. **Overlapping exchange buffers are undefined (restriction).** On
    the lock path the pinned `__atomic_exchange`, given distinct `val`
    and `ret`, copies the old object into `*ret` before it reads `*val`,
@@ -775,9 +801,13 @@ outside the fragment, not given a different meaning.
     dropped);
   - `__atomic_is_lock_free` and `atomic_is_lock_free` whose pointer
     argument has side effects (#147: a folded query drops them);
-  - a non-constant order argument with side effects where the frontend
-    selects `seq_cst` without evaluating it (#152).
-  Each has a reject test naming the gap.
+  Each has a reject test naming the gap. #152 needs no refusal: the
+  frontend keeps a non-constant order argument that has side effects
+  (`memOrderOf`, and `unseqRMW` before an inline fetch), and drops only
+  a plain read when it selects `seq_cst`, as `docs/C-SEMANTICS.md`
+  records. An acceptance test runs `atomic_thread_fence((++n, o))` and
+  checks that `n` is incremented exactly once and that the fence is
+  `seq_cst`; the existing test of the plain-read case stays.
 - **Inline atomic operations on scalar types the sequential rules do
   not step**: a type `atomicScalarOk` rejects (`VerifiedCCSpec/C/Value.lean`),
   such as `_Atomic(float _Complex)` or an `_Atomic` enumeration, though
@@ -3356,13 +3386,18 @@ abbrev TId := Nat
 happen before. -/
 abbrev Clock := TId → Nat
 
-/-- An atomic location: a block, an offset and a width. The width is
+/-- An atomic location: a block, an offset, a width and, for an access
+through an `_Atomic`-qualified lvalue, its type up to the variants that
+6.5p7 lets alias (a signed and an unsigned integer type of one width
+share it); `none` for the GNU builtins on ordinary storage. The width is
 1, 2, 4 or 8 for the units' atomics, and the object's size for an
-object accessed through `libatomic` (2.6). -/
+object accessed through `libatomic` (2.6). Equal-width union members
+of different types are different locations (1.2.6). -/
 structure Loc where
   b : BlockId
   off : Nat
   size : Nat
+  ty : Option AtomTy
 
 /-- Entries have identities that never change, so that views, snapshots
 and the frontier stay attached to the same store when another is
@@ -5586,7 +5621,7 @@ This table is what GCC 11.5.0 emits at `-O2` (observed), what
 | exchange, any order | `xchg` | locked |
 | fetch-add/sub, any order, and `++`, `--`, `+=`, `-=` on an integer object **other than `_Bool`, whose computation type is an integer type** (6.5.16.2p3: the usual arithmetic conversions of the object's type and the operand's) | `lock xadd` with the operand, **negated** for a subtraction (`atomic_fetch_sub(&x, 3)`, `x -= 3`, `x--`: `movl $-3`/`$-1`, then `lock xaddl`, observed); `xadd` returns the old value, which is the expression's value for the fetch operations and postfix `++`/`--`, while prefix `++`/`--` and compound assignment then add or subtract the operand to give the new value (`x -= 3`: `lock xaddl; subl $3, %eax`; `++x`: `lock xaddl; addl $1, %eax`, GCC 11.5.0 `-O2`, observed); `lock add`/`sub` when the result is unused | locked; regressions with the results used check both the stored value and the expression's value for `x -= 3`, `++x`, `x--` and `atomic_fetch_sub(&x, 3)`; the generic `atomic_fetch_add` wraps on signed overflow (7.17.7.5p3), while overflowing `+=` is undefined (R12): a frontend-to-semantics test runs `atomic_fetch_add` on an `_Atomic int` at `INT_MAX`, which returns `INT_MAX` and stores `INT_MIN` |
 | `atomic_fetch_add`/`atomic_fetch_sub` on a pointer object (GCC's `__atomic_fetch_add`/`__atomic_fetch_sub`: the operand in **bytes**, unscaled, 1.2.16) | add: `lock xaddq` with the operand `n`, `lock addq $n` when the result is unused; sub: the operand **negated**, `movq $-n` then `lock xaddq` (`atomic_fetch_sub(&p, 3)`: `movq $-3, %rax; lock xaddq`, observed), `lock subq $n` when unused; either returns the old value | locked |
-| `++`, `--`, `+=`, `-=` on a pointer object (the operand **scaled** by the pointee's size, as for `+=` on a non-atomic pointer; the sign is applied after scaling) | `lock xaddq` with `k·size` for `+=` and `++`, with `-(k·size)` for `-=` and `--`; `xaddq` returns the old value, which is the expression's value for **postfix** `p++` and `p--` (6.5.2.4p2–3; `p--`: `movq $-4, %rax; lock xaddq`, observed), while **prefix** `++p`, `--p` and compound assignment then add or subtract `k·size` to give the new value (`--p`: `movq $-4, %rax; lock xaddq; subq $4, %rax`; `p -= 3` on an `_Atomic(int *)`: `movq $-12, %rax; lock xaddq; subq $12, %rax`); result unused: `lock addq`/`lock subq $k·size` (`lock subq $12`) (GCC 11.5.0 `-O2`, observed) | locked; regressions with the results used: `atomic_fetch_sub(&p, 3)` returns the old `p` and leaves `p` three bytes lower; `p -= 3` on an `_Atomic(int *)` yields and leaves `p` twelve bytes lower; `old = p--` yields the old `p` and leaves `p` four bytes lower; and `--p` yields the new `p` |
+| `++`, `--`, `+=`, `-=` on a pointer object (the operand **scaled** by the pointee's size, as for `+=` on a non-atomic pointer; the sign is applied after scaling) | `lock xaddq` with `k·size` for `+=` and `++`, with `-(k·size)` for `-=` and `--`; `xaddq` returns the old value, which is the expression's value for **postfix** `p++` and `p--` (6.5.2.4p2–3; `p--`: `movq $-4, %rax; lock xaddq`, observed), while **prefix** `++p`, `--p` and compound assignment then add or subtract `k·size` to give the new value (`--p`: `movq $-4, %rax; lock xaddq; subq $4, %rax`; `p -= 3` on an `_Atomic(int *)`: `movq $-12, %rax; lock xaddq; subq $12, %rax`); result unused: `lock addq`/`lock subq $k·size` (`lock subq $12`) (GCC 11.5.0 `-O2`, observed) | locked; regressions with the results used (after kim-em/lean-c-frontend#146 is fixed, since 1.4 refuses these forms at intake until then; before it, as lowering tests that bypass intake): `atomic_fetch_sub(&p, 3)` returns the old `p` and leaves `p` three bytes lower; `p -= 3` on an `_Atomic(int *)` yields and leaves `p` twelve bytes lower; `old = p--` yields the old `p` and leaves `p` four bytes lower; and `--p` yields the new `p` |
 | fetch-and/or/xor/nand, result unused | `lock and`/`or`/`xor` (nand: the loop) | locked |
 | fetch-and/or/xor/nand, result used; `&=`, `\|=`, `^=` with the result used | `mov`, then a `lock cmpxchg` loop | the RMW is the successful `cmpxchg`; failed attempts change nothing (below); the fetch forms yield the old value the successful `cmpxchg` compared, while a compound assignment yields the value it installed (6.5.16p3), not a later load (`x &= 3`: `andl $3, %r8d; lock cmpxchgl %r8d, x; jne; movl %r8d, %eax`, GCC 11.5.0 `-O2`, observed); a regression with `_Atomic unsigned x = 15` checks that `x &= 3` yields 3 and stores 3, and that `atomic_fetch_and(&x, 3)` on a fresh 15 yields 15; a fixed-schedule target test lets a peer store 7 to `x` after the successful `cmpxchg` and before the result is moved to `%eax`, and checks that the expression still yields 3, which a lowering that reloads `x` would not |
 | other read-modify-writes: compound assignment and `++`/`--` on an `_Atomic` object whose operation has no locked instruction (`*=`, `/=`, `%=`, `<<=`, `>>=`; `*=` and the rest on a pointer are not valid; any operator whose computation type is floating, including an integer object with a floating operand, and any operator on a `_Bool` object; notes below the table) | `mov`, compute, then a `lock cmpxchg` loop | the source's one `atomicRMW` step is the successful `cmpxchg`; each failed attempt is a plain load and a failed `lock cmpxchg`, which change nothing (below); the simulation maps them to no source step, and the footprint obligation counts their reads of the object as covered by the RMW's read |
