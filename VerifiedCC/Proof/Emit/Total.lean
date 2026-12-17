@@ -8,7 +8,9 @@ import VerifiedCC.Backend.X64
 # Emission: its one error branch
 
 `emit` fails exactly when the asm library's checker rejects the emitted
-program or the unit fails emission's checks (`unitChecks`; `emit_ok_iff`), and on success its artifact is the emitted
+program, the unit fails emission's checks (`unitChecks`) or a symbol is
+defined twice (`emit_ok_iff`; the checker rejects that too,
+`emitUnit_defNames`), and on success its artifact is the emitted
 program and model (`emit_ok_eq`). Totality therefore needs both: the
 checker's acceptance of `(emitUnit o u alloc).asm` and `unitChecks`,
 which can refuse a unit the checker accepts (seven parameters, say).
@@ -24,13 +26,17 @@ open VerifiedCC.Backend.X64 VerifiedCC.Compile
 
 theorem emit_ok_iff (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment) :
     (∃ obj, emit o u alloc = .ok obj) ↔
-      (emitUnit o u alloc).asm.check.isEmpty = true ∧ unitChecks u (emitUnit o u alloc).sections = true := by
+      (emitUnit o u alloc).asm.check.isEmpty = true ∧ unitChecks u (emitUnit o u alloc).sections = true ∧
+        ((emitUnit o u alloc).defs.map (·.name)).Nodup := by
   unfold emit
   simp only []
   by_cases h : (emitUnit o u alloc).asm.check.isEmpty = true
   · rw [dite_eq_left h]
     by_cases hc : unitChecks u (emitUnit o u alloc).sections = true
-    · rw [dite_eq_left hc]; simp [h, hc]
+    · rw [dite_eq_left hc]
+      by_cases hd : ((emitUnit o u alloc).defs.map (·.name)).Nodup
+      · rw [dite_eq_left hd]; simp [h, hc, hd]
+      · rw [dite_eq_right hd]; simp [hd]
     · rw [dite_eq_right hc]; simp [hc]
   · rw [dite_eq_right h]
     exact ⟨fun ⟨_, h'⟩ => (by cases h'), fun h' => absurd h'.1 h⟩
@@ -43,14 +49,16 @@ theorem emit_ok_eq {o : Opts} {u : Mx.Unit} {alloc : Mx.Func → Assignment} {ob
   simp only [] at h
   split at h
   · split at h
-    · cases h; exact ⟨rfl, rfl, rfl, rfl⟩
+    · split at h
+      · cases h; exact ⟨rfl, rfl, rfl, rfl⟩
+      · cases h
     · cases h
   · cases h
 
 /-- A successful emission passed `unitChecks`. -/
 theorem emit_unitChecks {o : Opts} {u : Mx.Unit} {alloc : Mx.Func → Assignment} {obj : Obj}
     (h : emit o u alloc = .ok obj) : unitChecks u (emitUnit o u alloc).sections = true :=
-  ((emit_ok_iff o u alloc).mp ⟨obj, h⟩).2
+  ((emit_ok_iff o u alloc).mp ⟨obj, h⟩).2.1
 
 /-- The back end's emission is `emit` with `place` of the allocated,
 destructed unit. -/

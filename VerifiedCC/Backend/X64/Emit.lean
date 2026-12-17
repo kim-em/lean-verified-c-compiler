@@ -582,27 +582,73 @@ theorem emitUnit_globals (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignmen
   · exact absurd rfl hb
   · simp at hd
 
-/-- **The emitted model is the emitted program's.** -/
+theorem emitUnit_names (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment) :
+    ((emitUnit o u alloc).asm.sections.map (·.name)).Nodup := by
+  simp only [emitUnit, List.map_map]
+  refine List.Nodup.sublist (List.Sublist.map _ List.filter_sublist) ?_
+  simp [Function.comp_def, secName]
+
+theorem emitUnit_noCommon (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment) :
+    ∀ sym ∈ (emitUnit o u alloc).asm.symbols, sym.isCommon = false := by
+  intro sym hs
+  simp only [emitUnit, List.mem_append, List.mem_map] at hs
+  rcases hs with ((⟨_, _, rfl⟩ | ⟨_, _, rfl⟩) | ⟨_, _, rfl⟩) | ⟨_, _, rfl⟩ <;> rfl
+
+theorem filter_map_sublist {α β : Type} (l : List α) (p : α → Bool) (f g : α → β)
+    (h : ∀ x ∈ l, p x = true → f x = g x) : List.Sublist ((l.filter p).map f) (l.map g) := by
+  rw [List.map_congr_left (fun x hx => h x (List.mem_filter.mp hx).1 (List.mem_filter.mp hx).2)]
+  exact List.filter_sublist.map _
+
+/-- The model's definitions are named once if the program's symbols are
+(which the asm library's checker checks). -/
+theorem emitUnit_defNames (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment)
+    (h : ((emitUnit o u alloc).asm.symbols.map (·.name)).Nodup) :
+    ((emitUnit o u alloc).defs.map (·.name)).Nodup := by
+  refine h.sublist ?_
+  simp only [emitUnit, List.map_append]
+  refine List.Sublist.trans ?_ ((List.sublist_append_left _ _).trans (List.sublist_append_left _ _))
+  refine List.Sublist.append ?_ ?_
+  · rw [List.map_map, List.map_map]
+    refine (filter_map_sublist _ _ _ (fun x : Mx.Func × Code => symLabel o x.1.name) ?_).trans (by simp [List.map_map, Function.comp_def])
+    intro x _ hx
+    simp only [Bool.not_eq_true', Function.comp_apply] at hx ⊢
+    simp [symLabel, hx]
+  · rw [List.map_map, List.map_map]
+    refine filter_map_sublist _ _ _ _ ?_
+    intro x _ hx
+    simp only [Bool.not_eq_true', Function.comp_apply] at hx ⊢
+    simp [symLabel, hx]
+
+/-- **The emitted model is the emitted program's**, given that its
+definitions are named once (which `emit` checks). -/
 theorem emitUnit_models (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment)
-    (h : unitChecks u (emitUnit o u alloc).sections = true) :
+    (h : unitChecks u (emitUnit o u alloc).sections = true)
+    (hd : ((emitUnit o u alloc).defs.map (·.name)).Nodup) :
     Object.Models (emitUnit o u alloc).asm (emitUnit o u alloc).sections (emitUnit o u alloc).defs where
   length := by simp [emitUnit]
+  names := emitUnit_names o u alloc
   secs := emitUnit_secs o u alloc h
   syms := emitUnit_syms o u alloc
+  defNames := hd
   globals := emitUnit_globals o u alloc
+  noCommon := emitUnit_noCommon o u alloc
 
 end Models
 
 /-- Emit one unit. The error branches: the asm library's checker
-rejects the program (`emit_check`: never, on an `Mx.Ok` unit), or the
-unit fails `unitChecks`. -/
+rejects the program (`emit_check`: never, on an `Mx.Ok` unit), the
+unit fails `unitChecks`, or a symbol definition is named twice (never
+when the checker accepts, `emitUnit_defNames`; `Object.Models` needs it). -/
 def emit (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment) : Except CompileError Obj :=
   let e := emitUnit o u alloc
   if h : e.asm.check.isEmpty = true then
     if hu : unitChecks u e.sections = true then
-      .ok { asm := e.asm, checked := h, sections := e.sections, defs := e.defs, models := emitUnit_models o u alloc hu,
-            frames := e.frames,
-            tag := o.unitTag, writable := e.writable }
+      if hd : (e.defs.map (·.name)).Nodup then
+        .ok { asm := e.asm, checked := h, sections := e.sections, defs := e.defs,
+              models := emitUnit_models o u alloc hu hd, frames := e.frames,
+              tag := o.unitTag, writable := e.writable }
+      else
+        .error (.internal "emit" "a symbol is defined twice (the asm library's checker rejects that, emitUnit_defNames)")
     else
       .error (.internal "emit" "the unit fails emission's checks (unitChecks: at most six parameters, return widths, internal calls, encodable instructions, at most six arguments, declarations of at most six parameters, object alignments, declared calls, no floating signature)")
   else

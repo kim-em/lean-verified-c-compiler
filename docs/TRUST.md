@@ -194,15 +194,18 @@ follow-up issue). Both predate the specification library:
   assembles) and its model (`sections` and `defs`, what the target
   semantics and the theorems see) are stated to be the same code, data
   and symbols (`Object.Models`, `VerifiedCCSpec/Target/X64/Obj.lean`,
-  decision 53): each model section is the program section of the same
+  decision 53): the program's sections are named once each (the
+  assembler would concatenate two of one name) and it has no common
+  symbols (whose storage the assembler allocates outside its
+  sections); each model section is the program section of the same
   index, of the same kind, opened by its start label, with the model
   directive of each item (a Kraken directive is itself, in its encoded
   size; zero fill and alignment padding are `Link.blank`; any other item
   refuses the object) and the largest alignment of its items; each
   symbol definition is a symbol of the program of the same name,
   binding, type and size (a function's size the size between its label
-  and its end label), and every defined symbol of non-local binding is
-  one. What remains is not in the statements: that the printer and the
+  and its end label), the definitions are named once each, and every
+  defined symbol of non-local binding is one. What remains is not in the statements: that the printer and the
   assembler turn each directive into bytes that decode to it, in the
   encoder's size, and give each symbol its table entry (no `.size` or
   binding error). The linked-image check checks this on the links it

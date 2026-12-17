@@ -426,16 +426,22 @@ theorem seven_args_unchecked :
   decide
 
 /-! `Emit.symName` (5fc22a0): a symbol of internal linkage has a name only
-if its unit defines the label `tag.name`; an internal declaration the unit
-does not define (`static int ghost;` without a definition, unused) has
-none, so no address, whatever labels other components define. A symbol
-of external linkage is named by its name. -/
+if its unit defines the label `tag.name`; an internal object the unit
+declares and does not define (synthetic IR: in C, an unused `static int
+ghost;` would be a tentative definition, C17 6.9.2p2, so the C case is
+an unused `static` function declaration, 6.9p3) has none, so no address,
+whatever labels its own or other components define. A symbol of external
+linkage is named by its name. `namesUnit` also defines an external
+object `ghost`, a label of the internal name's bare spelling in the same
+unit. -/
 def namesUnit : Mx.Unit where
   target := "x86_64-linux"
   globals := [
     { name := { name := "kept", internal := true }, size := 4, align := 4, readOnly := false,
       init := some #[.int 4 7] },
-    { name := { name := "ghost", internal := true }, size := 4, align := 4, readOnly := false, init := none }]
+    { name := { name := "ghost", internal := true }, size := 4, align := 4, readOnly := false, init := none },
+    { name := { name := "ghost", internal := false }, size := 4, align := 4, readOnly := false,
+      init := some #[.int 4 1] }]
   decls := []
   funcs := []
 
@@ -443,12 +449,12 @@ def namesUnit : Mx.Unit where
 #guard ((emit { unitTag := "t" } namesUnit spillAll).toOption.map Obj.labels).any
   fun ls => ls.contains "t.kept" && !ls.contains "t.ghost"
 
-/-- A unit of tag `g` defining an object of external linkage `ghost`: a
-label of that spelling in another unit. -/
+/-- A unit of tag `g` whose object `t.ghost` (external linkage) is a label
+of exactly the qualified spelling of `namesUnit`'s internal `ghost`. -/
 def ghostUnit : Mx.Unit where
   target := "x86_64-linux"
   globals := [
-    { name := { name := "ghost", internal := false }, size := 4, align := 4, readOnly := false,
+    { name := { name := "t.ghost", internal := false }, size := 4, align := 4, readOnly := false,
       init := some #[.int 4 1] }]
   decls := []
   funcs := []
@@ -456,12 +462,12 @@ def ghostUnit : Mx.Unit where
 /-! **An internal symbol is named only if its unit defines its label**,
 on the emitted objects of `namesUnit` (tag `t`) and `ghostUnit` (tag
 `g`): `kept` of unit 0 is `t.kept`; `ghost` of unit 0 has no name
-although `ghost` is a label of unit 1 (C11 6.9p3: an unused internal
-declaration need not be defined); a unit that does not exist names
-nothing; the external `ghost` is `ghost`. -/
+although unit 0 defines the label `ghost` and unit 1 the label `t.ghost`;
+a unit that does not exist names nothing; the external `ghost` is
+`ghost`. -/
 #guard match emit { unitTag := "t" } namesUnit spillAll, emit { unitTag := "g" } ghostUnit spillAll with
   | .ok o0, .ok o1 =>
-    o1.labels.contains "ghost" &&
+    o0.labels.contains "ghost" && o1.labels.contains "t.ghost" &&
     Emit.symName [o0, o1] ⟨some 0, "kept"⟩ == some "t.kept" &&
       Emit.symName [o0, o1] ⟨some 0, "ghost"⟩ == none &&
       Emit.symName [o0, o1] ⟨some 2, "kept"⟩ == none &&

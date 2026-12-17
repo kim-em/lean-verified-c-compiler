@@ -123,15 +123,21 @@ structure SymDef.Models (sections : List ObjSection) (d : Link.SymDef) (sym : Sy
     | _ => False
 
 /-- **The model is the program's** (decision 53): the sections are the
-program's, in order, and the symbol definitions are exactly its defined
-symbols of non-local binding. -/
+program's, in order, each named once (the assembler concatenates
+sections of one name, which the model does not), and the symbol
+definitions are exactly its defined symbols of non-local binding, each
+named once. The program has no common symbols (`.comm`), whose storage
+the assembler allocates outside its sections. -/
 structure Object.Models (asm : VerifiedAsm.Program X86Asm.x86_64) (sections : List ObjSection)
     (defs : List Link.SymDef) : Prop where
   length : sections.length = asm.sections.length
+  names : (asm.sections.map (·.name)).Nodup
   secs : ∀ p ∈ sections.zip asm.sections, ObjSection.Models p.1 p.2
   syms : ∀ d ∈ defs, ∃ sym ∈ asm.symbols, SymDef.Models sections d sym
+  defNames : (defs.map (·.name)).Nodup
   globals : ∀ sym ∈ asm.symbols, sym.binding ≠ .local → sym.definition.isSome →
     ∃ d ∈ defs, d.name = sym.name
+  noCommon : ∀ sym ∈ asm.symbols, sym.isCommon = false
 
 end
 

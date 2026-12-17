@@ -119,4 +119,19 @@ theorem globals_rejected :
     obtain ⟨_, hd, -⟩ := h.globals _ (List.mem_singleton_self _) (by simp [symF]) (by simp [symF])
     simp at hd
 
+/-- Two sections of one name: the assembler concatenates them. -/
+theorem names_rejected : ¬ Object.Models { asmA with sections := [secA, secA] } [objA, objA] [] :=
+  fun h => by have := h.names; simp [secA] at this
+
+/-- One symbol cannot account for two definitions. -/
+theorem defNames_rejected :
+    ¬ Object.Models { asmA with symbols := [symF "s" .global .object (some (.atLabel (.bytes 1)))] } [objA]
+      [{ name := "s", func := false, size := 1 }, { name := "s", func := false, size := 1 }] :=
+  fun h => by have := h.defNames; simp at this
+
+/-- A local common symbol allocates storage outside the sections. -/
+theorem noCommon_rejected :
+    ¬ Object.Models { asmA with symbols := [symF "buf" .local .object (some (.common 8 8))] } [objA] [] :=
+  fun h => by have := h.noCommon _ (List.mem_singleton_self _); simp [symF, Symbol.isCommon] at this
+
 end VerifiedCC.Target.ObjModelsTests
