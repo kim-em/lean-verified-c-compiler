@@ -5380,6 +5380,132 @@ test.
 | `m50-defcov-knr-promo` | C/AbiDomain | DefCovered: every K&R parameter recorded with an atomic passed type is refused | Target/AbiTests `defCovered_knr_atomic_int` | not measured |
 | `m50-defcov-valist-atomic` | C/AbiDomain | DefCovered: an atomic va_list parameter is not a va_list parameter | Target/AbiTests `not_defCovered_atomic_vaList_body` | not measured |
 
+## Foreign thread-local storage (issue #290, item 2)
+
+The reader's rules for another object's `PT_TLS` (`Elf.File.tlsErrors`),
+the `.tbss` it leaves out of the loader's view and of the address
+lookups, the thread-local symbols it leaves out (`File.definedSymbols`),
+and the check's refusal of an anchor in a thread-local section
+(`ImageCheck.place`). Killed by `Target/ElfTests.lean` (`tls_*`, `dso_handle_size`) and
+`Target/ImageTests.lean` (`place_tls`); tests/link-image.sh links gcc's
+`tests/link-image/tls.c` with addr-data's units, as a PIE and not, and
+checks the corruptions of its `PT_TLS` too. `elf-tbss-overlap`,
+`elf-tbss-image` and `elf-tbss-nobits` make the check refuse what it
+should accept (a `.tbss` sharing addresses with the next section, as
+`ld` lays it out); so does `elf-tls-empty-meets`, for an empty
+initialization image at an address inside an ordinary `.data`. By
+review of the PR: the first added `elf-tls-empty-meets` to
+`elf-tls-sec-align`; the second `elf-tls-zero`, `elf-tls-sec-pow2` and
+`elf-tbss-dso`; the third `elf-tls-meta-empty` and `elf-tls-sym-section`
+(and `elf-tls-vaddr-align`, which the fourth replaced by
+`elf-tls-offset`); the fourth `elf-sec-align-parse`; the fifth and sixth
+`elf-tls-interp`, `elf-tls-sec-offset` and `elf-tls-sym-reserved`; the
+eighth `elf-tls-sym-abs` and `elf-tls-sym-object`; the ninth
+`elf-tls-dynsym-object` and `elf-tls-readaddr`; the tenth the rows from
+`elf-tls-sec-type` to `elf-tls-dynsym-section`, and `elf-tbss-dso`'s
+hunk became the thread-local sections'; the eleventh split
+`elf-tls-file-tables` (now the section-header table's) into
+`elf-tls-file-ehdr` and `elf-tls-file-phdrs`, and added `elf-tls-exec`;
+the twelfth moved `elf-tls-sec-type` to `parse` and added the rows from
+`elf-tls-mapped-once` to `elf-tls-align-zero`; the thirteenth `elf-tls-bound`,
+`elf-tls-bound-value`, `elf-tls-bound-view` and `elf-tls-dynsym-tls-scan`; the fifteenth
+`elf-tls-bound-start-value`; the seventeenth `elf-tls-tdata-start` and
+`elf-tls-tdata-start-value`; the eighteenth `elf-tls-array-bound`,
+`elf-tls-array-bound-value` and `elf-tls-sym-empty`; the nineteenth
+`elf-tls-bound-dyn` and `elf-tls-bound-dynview`; the twentieth
+`elf-tls-bound-dynscan`; the twenty-first `elf-tls-end-marker`,
+`elf-tls-end-marker-value`, `elf-tls-dropped-bounds` and
+`elf-tls-dropped-bounds-value`; the twenty-third
+`elf-tls-sym-meets-empty`; the twenty-fourth `elf-tls-empty-unmapped`; the twenty-sixth dropped
+`elf-tls-bound-value` with the exact `__stop_S` case it mutated (the
+prefix case at the section's end covers it; `elf-tls-dropped-bounds-value`). `m6-nobits-empty` and
+`m6-dso-size` gained the `.tbss` (and, for `m6-dso-size`, thread-local)
+exclusion in their hunks. "Elsewhere" is "not measured" where the run
+had no `--full` build. Several named tests
+assert the located diagnostic of a case another rule would also refuse
+(`tls_filesz`, cases of `tls_align`, `tls_mapped`, `tls_inside` and
+`tls_meets`): there the mutant is killed because the diagnostic
+changes, a test of the rules' precedence.
+
+| ID | File | Bug | Killed by | Elsewhere |
+|---|---|---|---|---|
+| `elf-tls-two` | Elf | File.tlsErrors: a second PT_TLS is accepted | ElfTests `tls_two` | tests/link-image.sh (not measured) |
+| `elf-tls-filesz` | Elf | File.tlsErrors: PT_TLS may have p_filesz above p_memsz | ElfTests `tls_filesz` | tests/link-image.sh (not measured) |
+| `elf-tls-align-pow2` | Elf | File.tlsErrors: PT_TLS's p_align need not be a power of two | ElfTests `tls_align` | tests/link-image.sh (not measured) |
+| `elf-tls-mapped` | Elf | File.tlsErrors: the TLS initialization image need not be the file's bytes a readable loadable segment maps there | ElfTests `tls_mapped` | tests/link-image.sh (not measured) |
+| `elf-tls-inside` | Elf | File.tlsErrors: a thread-local section with contents may lie outside the initialization image | ElfTests `tls_inside` | tests/link-image.sh (not measured) |
+| `elf-tbss-inside` | Elf | File.tlsErrors: a thread-local SHT_NOBITS section may lie outside PT_TLS's zero-filled tail | ElfTests `tls_inside` | not measured |
+| `elf-tls-nosegment` | Elf | File.tlsErrors: a thread-local section is accepted without a PT_TLS | ElfTests `tls_inside` | not measured |
+| `elf-tls-meets` | Elf | File.tlsErrors: a section that is not thread-local may meet the TLS initialization image | ElfTests `tls_meets` | tests/link-image.sh (not measured) |
+| `elf-tbss-overlap` | Elf | File.sectionOverlapErrors: a .tbss counts as taking its addresses, so the section ld places there overlaps it | ElfTests `tls_ok` | tests/link-image.sh (not measured) |
+| `elf-tbss-image` | Elf | File.rawSections: a .tbss is a section of the loader's view | ElfTests `tls_ok` | tests/link-image.sh (not measured) |
+| `elf-tls-symbols` | Elf | File.definedSymbols: a thread-local symbol's value (a TLS offset) is taken as an address | ElfTests `tls_ok` | tests/link-image.sh (not measured) |
+| `elf-tbss-dynfield` | Elf | File.dynRelocErrors: a .tbss can be the writable section a dynamic relocation's field lies in | ElfTests `tls_tbss_relocs` | not measured |
+| `elf-tbss-nobits` | Elf | File.dynRelocErrors: a .tbss counts as @nobits memory, so a bias relocation of the section ld places there is refused | ElfTests `tls_tbss_relocs` | tests/link-image.sh (not measured) |
+| `elf-tls-empty-meets` | Elf | File.tlsErrors: an empty initialization image at an address inside a section meets it | ElfTests `tls_ok` | not measured |
+| `elf-tls-unalloc` | Elf | File.tlsErrors: an SHF_TLS section without SHF_ALLOC escapes the TLS checks | ElfTests `tls_inside` | not measured |
+| `elf-tls-align-max` | Elf | File.tlsErrors: PT_TLS's p_align may exceed 2 ^ 47 | ElfTests `tls_align` | not measured |
+| `elf-tls-size-max` | Elf | File.tlsErrors: PT_TLS's p_memsz is unbounded | ElfTests `tls_align` | not measured |
+| `elf-tls-meta` | Elf | File.tlsErrors: the TLS initialization image may meet the loader's metadata | ElfTests `tls_meets` | not measured |
+| `elf-tls-sec-align` | Elf | File.tlsErrors: a thread-local section's alignment need not be met in PT_TLS | ElfTests `tls_align` | not measured |
+| `elf-tls-zero` | Elf | File.tlsErrors: a nonempty TLS initialization image may be at address 0 | ElfTests `tls_align` | not measured |
+| `elf-tls-sec-pow2` | Elf | File.tlsErrors: a thread-local section's sh_addralign need not be a power of two | ElfTests `tls_align` | not measured |
+| `elf-tbss-dso` | Elf | dsoHandleSize: a thread-local section's range (.tbss's, .tdata's) gives __dso_handle its 8 bytes | ElfTests `dso_handle_size` | not measured |
+| `elf-tls-offset` | Elf | File.tlsErrors: PT_TLS's p_offset need not be congruent to p_vaddr modulo p_align | ElfTests `tls_align` | not measured |
+| `elf-tls-meta-empty` | Elf | File.tlsErrors: an empty range of the loader's metadata meets the initialization image | ElfTests `tls_meets` | not measured |
+| `elf-tls-sym-section` | Elf | File.tlsErrors: a defined thread-local symbol may be in a section that is not thread-local | ElfTests `tls_inside` | not measured |
+| `elf-sec-align-parse` | Elf | parseSectionRaw: sh_addralign is not read (every section's alignment is 1) | ElfTests `tls_align` | not measured |
+| `elf-tls-interp` | Elf | File.tlsErrors: PT_INTERP's range misses the interpreter's name (the p_filesz bytes the loader reads; the program-header rule still refuses the overlap, at PT_INTERP's header: a test of the diagnostic's precedence) | ElfTests `tls_meets` | not measured |
+| `elf-tls-sec-offset` | Elf | File.tlsErrors: a .tdata may be at another file offset than PT_TLS maps to its address | ElfTests `tls_inside` | not measured |
+| `elf-tls-sym-reserved` | Elf | File.tlsErrors: a symbol's reserved section index is looked up as a position | ElfTests `tls_inside` | not measured |
+| `elf-tls-sym-abs` | Elf | File.tlsErrors: a thread-local symbol at SHN_ABS (GNU ld's absolute alias) is refused | ElfTests `tls_inside` | not measured |
+| `elf-tls-sym-object` | Elf | File.tlsErrors: an ordinary symbol may be defined in a thread-local section | ElfTests `tls_inside` | not measured |
+| `elf-tls-dynsym-object` | Elf | File.tlsErrors: an ordinary dynamic symbol may be defined in a thread-local section | ElfTests `tls_inside` | not measured |
+| `elf-tls-readaddr` | Elf | File.readAddr: a field may be read from the TLS initialization image | ElfTests `tls_inside` | not measured |
+| `elf-tls-sec-type` | Elf | parse: a thread-local section may be a table (not SHT_PROGBITS or SHT_NOBITS) | ElfTests `tls_sections` | not measured |
+| `elf-tls-sec-exec` | Elf | File.tlsErrors: a thread-local section may be executable | ElfTests `tls_sections` | not measured |
+| `elf-tls-sec-meet` | Elf | File.tlsErrors: two thread-local sections may share bytes of the TLS block | ElfTests `tls_sections` | not measured |
+| `elf-tls-sec-meet-adjacent` | Elf | File.tlsErrors: adjacent thread-local sections are taken to meet | ElfTests `tls_sections` | not measured |
+| `elf-tls-file-tables` | Elf | File.tlsErrors: the initialization image's file bytes may be the section-header table | ElfTests `tls_meets` | not measured |
+| `elf-tls-file-ehdr` | Elf | File.tlsErrors: the initialization image's file bytes may be the ELF header | ElfTests `tls_meets` | not measured |
+| `elf-tls-file-phdrs` | Elf | File.tlsErrors: the initialization image's file bytes may be the program-header table | ElfTests `tls_meets` | not measured |
+| `elf-tls-exec` | Elf | File.tlsErrors: the initialization image may be in an executable loadable segment | ElfTests `tls_mapped` | not measured |
+| `elf-tls-file-section` | Elf | File.tlsErrors: another section's contents may be the initialization image's file bytes | ElfTests `tls_meets` | not measured |
+| `elf-tls-file-segment` | Elf | File.tlsErrors: a program header's bytes (a note) may meet the initialization image by file offset | ElfTests `tls_meets` | not measured |
+| `elf-tls-addr-segment` | Elf | File.tlsErrors: a program header's bytes (PT_GNU_PROPERTY) may meet the initialization image by address | ElfTests `tls_meets` | not measured |
+| `elf-tls-relro-exempt` | Elf | File.tlsErrors: PT_GNU_RELRO over the initialization image is refused | ElfTests `tls_meets` | not measured |
+| `elf-tls-sym-value` | Elf | File.tlsErrors: a symbol the view keeps may label bytes of the initialization image (by its value) | ElfTests `tls_sym_value` | not measured |
+| `elf-tls-sym-value-end` | Elf | File.tlsErrors: a size-0 symbol just past the initialization image is taken to label it | ElfTests `tls_sym_value` | not measured |
+| `elf-tls-dynsym-value` | Elf | File.tlsErrors: a dynamic definition may label bytes of the initialization image (by its value) | ElfTests `tls_sym_value` | not measured |
+| `elf-tls-dynsym-section` | Elf | File.tlsErrors: a dynamic section symbol may be in a thread-local section | ElfTests `tls_sym_value` | not measured |
+| `elf-tls-mapped-once` | Elf | File.tlsErrors: a second loadable segment may map the initialization image's file bytes at another address | ElfTests `tls_meets` | not measured |
+| `elf-tls-file-null` | Elf | File.tlsErrors: an allocated SHT_NULL entry's contents may be the initialization image's file bytes | ElfTests `tls_meets` | not measured |
+| `elf-tls-sec-meet-empty` | Elf | File.tlsErrors: an empty thread-local section inside another is taken to meet it | ElfTests `tls_sections` | not measured |
+| `elf-tls-meets-empty` | Elf | File.tlsErrors: an empty allocated section inside the initialization image is taken to meet it | ElfTests `tls_meets` | not measured |
+| `elf-tls-file-empty` | Elf | File.tlsErrors: an empty file range inside the initialization image's file range is taken to meet it | ElfTests `tls_meets` | not measured |
+| `elf-tls-addr-segment-empty` | Elf | File.tlsErrors: a program header with no bytes inside the initialization image is taken to meet it | ElfTests `tls_meets` | not measured |
+| `elf-tls-sym-value-size` | Elf | File.tlsErrors: a size-0 symbol at the initialization image's first byte labels none of it | ElfTests `tls_sym_value` | not measured |
+| `elf-tls-align-zero` | Elf | File.tlsErrors: PT_TLS's p_align may be 0 (the gABI's none, which the profile refuses) | ElfTests `tls_align` | not measured |
+| `elf-tls-bound` | Elf | File.tlsErrors: GNU ld's __start_S/__stop_S bounds of a thread-local section are refused as ordinary symbols | ElfTests `tls_sym_value` | not measured |
+| `elf-tls-bound-start-value` | Elf | File.tlsBound: a __start_S anywhere in the thread-local section counts as its bound | ElfTests `tls_sym_value` | not measured |
+| `elf-tls-tdata-start` | Elf | File.tlsBound: GNU ld's __tdata_start marker is not a bound, so it is refused as an ordinary symbol | ElfTests `tls_sym_value` | tests/link-image.sh (not measured) |
+| `elf-tls-tdata-start-value` | Elf | File.tlsBound: a __tdata_start anywhere counts as the marker | ElfTests `tls_sym_value` | not measured |
+| `elf-tls-array-bound` | Elf | File.tlsBound: GNU ld's empty-array bounds with a thread-local section's index are refused as ordinary symbols | ElfTests `tls_sym_value` | tests/link-image.sh (not measured) |
+| `elf-tls-array-bound-value` | Elf | File.tlsBound: an empty-array bound anywhere in a thread-local section counts as a marker | ElfTests `tls_sym_value` | not measured |
+| `elf-tls-sym-empty` | Elf | File.tlsErrors: a size-0 thread-local symbol outside a thread-local section is refused | ElfTests `tls_sym_value` | not measured |
+| `elf-tls-bound-dyn` | Elf | File.tlsErrors: GNU ld's thread-local markers in the dynamic table are refused as ordinary symbols | ElfTests `tls_sym_value` | tests/link-image.sh (not measured) |
+| `elf-tls-bound-dynview` | Elf | File.dynDefSymbols: GNU ld's thread-local markers are symbols of the view | ElfTests `tls_sym_value` | not measured |
+| `elf-tls-bound-dynscan` | Elf | File.tlsErrors: GNU ld's thread-local markers in the dynamic table are taken as labels of the initialization image | ElfTests `tls_sym_value` | not measured |
+| `elf-tls-end-marker` | Elf | File.tlsBound: a size-0 symbol at its own section's end, where the initialization image starts, labels the image | ElfTests `tls_sym_value` | not measured |
+| `elf-tls-end-marker-value` | Elf | File.tlsBound: a size-0 symbol at the image's start counts as a marker whether or not its own section ends there | ElfTests `tls_sym_value` | not measured |
+| `elf-tls-dropped-bounds` | Elf | File.tlsBound: the bounds of a dropped empty section, under a thread-local section's index at its end, are refused as ordinary symbols | ElfTests `tls_sym_value` | not measured |
+| `elf-tls-dropped-bounds-value` | Elf | File.tlsBound: a __start_/__stop_ symbol anywhere in a thread-local section counts as a marker | ElfTests `tls_sym_value` | not measured |
+| `elf-tls-sym-meets-empty` | Elf | File.tlsErrors: a symbol across an empty initialization image's address labels it | ElfTests `tls_ok` | not measured |
+| `elf-tls-empty-unmapped` | Elf | File.tlsErrors: an empty initialization image must be mapped from the file too | ElfTests `tls_ok` | not measured |
+| `elf-tls-bound-view` | Elf | File.definedSymbols: a thread-local section's bounds are symbols of the view | ElfTests `tls_sym_value` | not measured |
+| `elf-tls-dynsym-tls-scan` | Elf | File.tlsErrors: a thread-local dynamic definition's value (an offset) is taken as an address | ElfTests `tls_sym_value` | not measured |
+| `img-anchor-tls` | ImageCheck | place: an anchor may be in a thread-local section | ImageTests `place_tls` | not measured |
+
 ## RELRO ranges in the model (docs/design/CODE-MODELS.md, D5)
 
 `Link.link` keeps a component's `PT_GNU_RELRO` ranges only where they
