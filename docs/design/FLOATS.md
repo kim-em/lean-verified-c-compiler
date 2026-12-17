@@ -876,7 +876,11 @@ Not yet:
   Emission refuses a floating signature, because it passes everything
   in the INTEGER registers. `unitChecks` checks defined functions and
   declarations, and for defined functions `Mx.Func.Ok`'s `sigNoFlt`
-  states the same;
+  states the same. Emission's totality with the flag belongs to this
+  step too: `lowR_good` and `CallGood` (`Proof/Lower/EmitFacts.lean`,
+  used only by `Proof/Emit/TotalSource.lean`) take the typing without
+  the flag, and `CallGood` asks for `sigOf?` without it, as emission's
+  float-free signatures do (`sigOf?_fltFree`);
 - conversion to `_Bool` is `ftruth`, never `ftoi` at `.int .b8 false`
   (6.3.1.2p1). `ftruth` gives an `int`, which `conv` narrows to
   `.int .b8 false`. Lowering must choose this from the C type.
@@ -947,6 +951,41 @@ typing facts of `Typed` with the flag, a lowered expression's result has
 the lowered type of its slice type (`ValOk`) or of its floating type
 (`FltOk`, the type `styOf?` gives with the flag). `lowR_valOk` remains
 the instance without the flag.
+
+**Status (floats PR 3b-2c, the match with the flag on).** The match
+relation of expressions in mid-evaluation (`Proof/Lower/MatchExpr.lean`)
+is indexed by the flag: `MRAt`, `MLAt`, `MCalleeAt` and `MArgsAt`, with
+the floating nodes of `LowRAt` (`fltConv`, `fneg`, `farith`, `fcmp`,
+`fcompound`, `fincDec`) at `true` only, and `MR := MRAt … false` and the
+others for the simulation without the flag. A call's arguments are of
+their types with `FltOk` too at `true` (`ArgsTy`). The match's facts that
+do not step (`done`, `bounds`, `valSet_run`, `seqEq`, `good`, `src_any`,
+`mr_plain`, `LowArgs.toM`) hold at either flag; `catchUp` and `decomp`,
+which follow C's steps, are the next layer.
+
+**Status (floats PR 3b-2d, catching up and decomposing with the flag
+on).** The typing facts of runtime expressions are indexed by the flag
+(`SrcTAt`, `TRAt` in `Proof/Lower/CatchUp.lean`; `SrcT`, `TR` without
+it), and their operands' facts (`srcT_kids`, `srcT_seqRest`) hold at
+either flag, from `nodeF` for the floats slice's nodes. C catches up on a
+code-free operand at either flag (`LowRAt.catchUp`, `MRAt.catchUp`,
+`MCalleeAt.catchUp`, `MArgsAt.catchUp`); the new code-free operand is a
+floating constant, which C evaluates to its bit pattern, the lowered
+`fconst`'s value (`fconst_cu`, `Red.floatConst`). The heads of the
+decomposition (`Proof/Lower/ExprDecomp.lean`) are indexed by the flag
+(`OwnAt`, with the floating nodes' own instructions at `true`: `fltConv`,
+`fneg`, `farith`, `fcmp`, and the load of `fcompound` and `fincDec`; the
+head shapes of `Proof/Lower/StepParts.lean`), and so is the
+decomposition (`DecompAt`, `MCtxAt`). `MRAt.decomp` and `LowRAt.decomp`
+hold at either flag, and a head matches its own code at either flag
+(`OwnAt.toMR`). The steps of the floating heads (`HeadOK`), the combined
+floating redexes and the assembly are the rest of floats PR 3b-2.
+
+The progress invariant these take, `Progress.GE`/`GR`, does not yet
+admit the floats slice: it has no floating constant, and `NodeOK` no
+call with a floating argument or result. With the flag the theorems
+above hold, but only of expressions without either until the C
+invariant is extended.
 
 Not yet: `Lower.correct` and the lowering's totality with the flag on
 (the rest of floats PR 3b-2). The other proofs hold at `floats = false`

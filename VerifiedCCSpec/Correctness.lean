@@ -28,7 +28,16 @@ itself (`Main/Theorems.lean`: `theorem compile_refines : RefinesStatement
 Compile.compileObj`, and so on; `scripts/main-proved.txt`), where
 `Compile.compileObj` is the driver's `Compile.compileUnit` with the
 compiler-side fields of its output forgotten (`Backend.X64.Obj.toObject`;
-`scripts/CheckStatementType.lean` checks both). `scripts/main-statements.txt`
+`scripts/CheckStatementType.lean` checks both). The refinement statements are
+stated for a C-level target `T`, one of the frontend's profiles
+(`RefinesAt T compile` and `SafeAt`: the target the source units are
+read for, `srcOf`, which `C.Linked.WF` asks every unit to have been
+elaborated for), and `RefinesStatement` and `SafeStatement` are their
+instances at x86-64 Linux, `Target.x86_64_linux`, the C-level target of
+the machine they name. The statements whose premises include the first
+slice (`NoStuckStatement`, `TotalWTStatement`) are x86-64 Linux's only:
+the slice asks that target (docs/TRUST.md, *Target genericity*).
+`scripts/main-statements.txt`
 lists the statements, so that `scripts/statement-deps.sh` tracks the
 constants they depend on (docs/design/HYGIENE.md).
 
@@ -107,9 +116,24 @@ namespace VerifiedCC.Main
 
 open CFrontend VerifiedCC.Sem VerifiedCC.Target VerifiedCC.Compile
 
-/-- The linked C program of a list of units (each with its options). -/
-def srcOf (units : List (Opts × Ast.Program)) : C.Linked :=
-  { target := Target.x86_64_linux, units := units.map (·.2) }
+/-- The linked C program of a list of units (each with its options), for
+the C-level target `T` (the frontend's `Target`: its type sizes, layouts
+and ABI facts). It does not retarget a unit: the units must already be
+elaborated for `T`, which `C.Linked.WF` asks (`target`, by the target's
+name). The name determines the profile only among the frontend's
+profiles (`Target.all`, whose names are distinct), so the refinement
+statements, which take `T` as a parameter (`RefinesAt`, `SafeAt`), are
+meant at a profile: the main theorems instantiate them at
+`Target.x86_64_linux`, and a second target's at its own (the statements
+assert nothing for all `T`, so no premise restricts `T`). That the
+values the frontend recorded in a unit (`sizeof`, the layouts) are
+`T`'s is not a premise: the statements are about the units' ASTs as
+given, whatever they record, and a unit agrees with `T` when the
+frontend elaborated it at the profile `T` (as the driver does), not
+merely under its name. The main theorems are about the x86-64
+instance, `Target.x86_64_linux` (docs/TRUST.md, *Target genericity*). -/
+def srcOf (T : Target) (units : List (Opts × Ast.Program)) : C.Linked :=
+  { target := T, units := units.map (·.2) }
 
 /-- The interface of the units with the environment, at the target: the
 foreign functions they call (with the signature of their prototyped
@@ -117,8 +141,8 @@ declarations, `Open.extOf_lookup`), their functions' entries at the
 labels emission gives them (unit-qualified for internal linkage,
 `Open.localLabel`), and the objects they declare that no unit defines,
 with their declared sizes. -/
-def ifaceOf (units : List (Opts × Ast.Program)) : Open.Iface :=
-  Open.ifaceOf (srcOf units) (units.map (·.1.unitTag))
+def ifaceOf (T : Target) (units : List (Opts × Ast.Program)) : Open.Iface :=
+  Open.ifaceOf (srcOf T units) (units.map (·.1.unitTag))
 
 /-- **The intake predicate** of a unit: the first slice, with the typing
 and scoping facts `Typed` and `Scoped` (see the module documentation). -/
@@ -186,11 +210,11 @@ here, of no provenance, and the foreign component's private storage has
 no block: dereferencing such a pointer in our units is undefined in the
 source, and outside the slice-1 guarantee (docs/TRUST.md;
 docs/C-SEMANTICS.md, known restrictions). -/
-def ImageMem (units : List (Opts × Ast.Program)) (L : Link.Linked) (s₀ : MachineState) (m : C.Mem) : Prop :=
-  m.next = (srcOf units).syms.length ∧
-  (∀ b s blk a, (srcOf units).syms[b]? = some s → m.blocks b = some blk → blk.addr = some a →
+def ImageMem (T : Target) (units : List (Opts × Ast.Program)) (L : Link.Linked) (s₀ : MachineState) (m : C.Mem) : Prop :=
+  m.next = (srcOf T units).syms.length ∧
+  (∀ b s blk a, (srcOf T units).syms[b]? = some s → m.blocks b = some blk → blk.addr = some a →
     ∃ l, imageLabel units s = some l ∧ Open.addrNat L l = some a) ∧
-  (∀ b s blk, (srcOf units).syms[b]? = some s → m.blocks b = some blk → blk.owner = .env → blk.isObject = true →
+  (∀ b s blk, (srcOf T units).syms[b]? = some s → m.blocks b = some blk → blk.owner = .env → blk.isObject = true →
     ∀ i, i < blk.size → ∃ l a w, imageLabel units s = some l ∧ Open.addrNat L l = some a ∧
       X64.byte s₀.data.dmem (a + i) = some w ∧ blk.contents i = .int w)
 
@@ -205,15 +229,15 @@ at its address in the image, revealed or not: the unspecified
 comparisons of unrevealed addresses (`C.Mem.PtrEq.unknownMay`) and the
 addresses revealed later (`C.Mem.Reveal`) are the image's. Nothing is
 revealed or exposed. -/
-def pins (units : List (Opts × Ast.Program)) (L : Link.Linked) : List C.PlaceCon :=
-  (srcOf units).syms.zipIdx.filterMap fun (s, b) => do
+def pins (T : Target) (units : List (Opts × Ast.Program)) (L : Link.Linked) : List C.PlaceCon :=
+  (srcOf T units).syms.zipIdx.filterMap fun (s, b) => do
     let a ← Open.addrNat L (← imageLabel units s)
     pure ⟨.blk b 0, .addr (BitVec.ofNat 64 a), true⟩
 
 /-- A startup memory `m` with the image's placement of its blocks fixed
 (`pins`; groundwork, not used by the statements yet). -/
-def pin (units : List (Opts × Ast.Program)) (L : Link.Linked) (m : C.Mem) : C.Mem :=
-  { m with constraints := pins units L ++ m.constraints }
+def pin (T : Target) (units : List (Opts × Ast.Program)) (L : Link.Linked) (m : C.Mem) : C.Mem :=
+  { m with constraints := pins T units L ++ m.constraints }
 
 /-- **The initial states of the source for the loaded image**: those of
 `C.openInit` (the linked units, the empty trace, the environment in
@@ -222,10 +246,10 @@ static initialiser is undefined, `C.StartupOK`) whose startup memory
 matches the image (`ImageMem`). The statements choose their initial
 state among them, and the safe-program corollary asks safety of these
 only, not of startup states unrelated to the image. -/
-def ImageStart (units : List (Opts × Ast.Program)) (L : Link.Linked) (s₀ : MachineState)
+def ImageStart (T : Target) (units : List (Opts × Ast.Program)) (L : Link.Linked) (s₀ : MachineState)
     (c : C.State × List C.Event) : Prop :=
-  (srcOf units).WF ∧ c.2 = [] ∧ ∃ m, C.InitMem (srcOf units) m ∧ ImageMem units L s₀ m ∧
-    ((C.StartupOK (srcOf units) m ∧ c.1 = .wait [] m) ∨ (¬ C.StartupOK (srcOf units) m ∧ c.1 = .wrong))
+  (srcOf T units).WF ∧ c.2 = [] ∧ ∃ m, C.InitMem (srcOf T units) m ∧ ImageMem T units L s₀ m ∧
+    ((C.StartupOK (srcOf T units) m ∧ c.1 = .wait [] m) ∨ (¬ C.StartupOK (srcOf T units) m ∧ c.1 = .wrong))
 
 /-- **Theorem 1 (totality), its statement.** For a unit tag the asm
 library accepts (`Opts.TagOk`), every unit that satisfies the
@@ -263,23 +287,38 @@ for every unit tag the asm library accepts, to the asm library's
 checked program. Proved as `Main.compile_total_wt`: it follows from
 `TotalIntakeStatement` with `WellTyped ∧ InSlice → Typed ∧ Scoped`
 (`Proof.WellTyped.typed_of`, `Proof.WellTyped.scoped_of_wt`),
-docs/TRUST.md, *Totality against the frontend's `WellTyped`*. -/
+docs/TRUST.md, *Totality against the frontend's `WellTyped`*. The
+target is not a parameter here: `InSlice` asks x86-64 Linux
+(`Slice.targetName`), so `WellTyped` at another target would contradict
+it and the statement would hold vacuously (docs/TRUST.md, *Target
+genericity*). -/
 def TotalWTStatement (compile : Compiler) : Prop :=
   TotalStatement compile (fun p => CFrontend.Check.WellTyped Target.x86_64_linux p ∧ Frontend.Slice.InSlice p ∧
     Frontend.Bounds p ∧ Frontend.Names p)
 
 /-- **Theorem 2 (refinement, separate compilation with foreign
-components: the primary form), its statement.** See the module
+components: the primary form), for a C-level target.** See the module
 documentation, and *What the traces cover* there: the environment's
 activity at the top level is related only as the operations of its next
-call in, `exit` or `abort`. -/
-def RefinesStatement (compile : Compiler) : Prop :=
+call in, `exit` or `abort`. The source units are read for the C-level
+target `T`, meant as one of the frontend's profiles (`srcOf`), for
+which `(srcOf T units).WF` asks them to have been
+elaborated (`srcOf`: by the name, which among the profiles names `T`;
+the values the units record, `sizeof` and the layouts, are taken as
+given); the machine is the x86-64 instance (docs/TRUST.md,
+*Target genericity*), and the main theorem is about
+`Target.x86_64_linux` (`RefinesStatement`). -/
+def RefinesAt (T : Target) (compile : Compiler) : Prop :=
   ∀ (E : C.EnvSpec) (units : List (Opts × Ast.Program)) (bases : List (List Nat)) (foreign : List Link.Component)
     (envRet : Label) (L : Link.Linked) (st : Link.Linked.Stack) (s₀ : MachineState),
-    LinkedFrom compile units bases foreign envRet L → (srcOf units).WF → Open.LinkLoaded L st (ifaceOf units) s₀ →
-    (∀ x, Open.footprint L st (ifaceOf units) x → E.imageArea x) →
-    ∃ c₀, ImageStart units L s₀ c₀ ∧
-      Refines (Open.lts (Open.image L st (ifaceOf units))) (Open.init s₀) (C.openLTS (srcOf units) E) c₀
+    LinkedFrom compile units bases foreign envRet L → (srcOf T units).WF → Open.LinkLoaded L st (ifaceOf T units) s₀ →
+    (∀ x, Open.footprint L st (ifaceOf T units) x → E.imageArea x) →
+    ∃ c₀, ImageStart T units L s₀ c₀ ∧
+      Refines (Open.lts (Open.image L st (ifaceOf T units))) (Open.init s₀) (C.openLTS (srcOf T units) E) c₀
+
+/-- **Theorem 2, its statement for x86-64 Linux**: `RefinesAt` at the
+C-level target of the x86-64 instance. -/
+def RefinesStatement (compile : Compiler) : Prop := RefinesAt Target.x86_64_linux compile
 
 /-- **Theorem 2' (no unexpected stuck states), its statement.** Under the
 premises of Theorem 2, for units that pass the intake check (`Intake`), every machine
@@ -289,18 +328,23 @@ possible only after a trace prefix at which the source reaches undefined
 behaviour or the environment breaks its contract. The environment's
 activity at the top level is related only as the operations of its next
 call in, `exit` or `abort` (module documentation, *What the traces
-cover*). -/
+cover*). The C-level target is x86-64 Linux, not a parameter as in
+`RefinesAt`: the intake's `InSlice` asks it (`Slice.targetName`), so
+with `(srcOf T units).WF` at a target `T` of another name the statement
+would say nothing of any link with a unit of ours (only of the
+foreign-only links, `units = []`; docs/TRUST.md, *Target genericity*). -/
 def NoStuckStatement (compile : Compiler) : Prop :=
   ∀ (E : C.EnvSpec) (units : List (Opts × Ast.Program)) (bases : List (List Nat)) (foreign : List Link.Component)
     (envRet : Label) (L : Link.Linked) (st : Link.Linked.Stack) (s₀ : MachineState),
-    LinkedFrom compile units bases foreign envRet L → (srcOf units).WF → Open.LinkLoaded L st (ifaceOf units) s₀ →
-    (∀ x, Open.footprint L st (ifaceOf units) x → E.imageArea x) →
+    LinkedFrom compile units bases foreign envRet L → (srcOf Target.x86_64_linux units).WF →
+    Open.LinkLoaded L st (ifaceOf Target.x86_64_linux units) s₀ →
+    (∀ x, Open.footprint L st (ifaceOf Target.x86_64_linux units) x → E.imageArea x) →
     (∀ u ∈ units, Intake u.2) →
-    ∃ c₀, ImageStart units L s₀ c₀ ∧
-      ∀ bt, Behaves (Open.lts (Open.image L st (ifaceOf units))) (Open.init s₀) bt →
-        ∃ bs, Behaves (C.openLTS (srcOf units) E) c₀ bs ∧ bt.Improves bs ∧ ∀ tr, bs ≠ .stuck tr
+    ∃ c₀, ImageStart Target.x86_64_linux units L s₀ c₀ ∧
+      ∀ bt, Behaves (Open.lts (Open.image L st (ifaceOf Target.x86_64_linux units))) (Open.init s₀) bt →
+        ∃ bs, Behaves (C.openLTS (srcOf Target.x86_64_linux units) E) c₀ bs ∧ bt.Improves bs ∧ ∀ tr, bs ≠ .stuck tr
 
-/-- **The safe-program corollary, its statement.** Under the premises of
+/-- **The safe-program corollary, for a C-level target.** Under the premises of
 Theorem 2, if no source execution from any initial state matching the
 loaded image (`ImageStart`) reaches undefined behaviour (`Sem.Safe`), every machine behaviour is a source
 behaviour, or extends a trace prefix after which the environment broke
@@ -314,16 +358,21 @@ whose top-level caller never passes `0`, a call it forbids being the
 environment's violation (`Beh.envBad`), not undefined behaviour. The
 environment's activity at the top level is related only as the
 operations of its next call in, `exit` or `abort` (module documentation,
-*What the traces cover*). -/
-def SafeStatement (compile : Compiler) : Prop :=
+*What the traces cover*). The C-level target `T` is a parameter, as in
+`RefinesAt`. -/
+def SafeAt (T : Target) (compile : Compiler) : Prop :=
   ∀ (E : C.EnvSpec) (units : List (Opts × Ast.Program)) (bases : List (List Nat)) (foreign : List Link.Component)
     (envRet : Label) (L : Link.Linked) (st : Link.Linked.Stack) (s₀ : MachineState),
-    LinkedFrom compile units bases foreign envRet L → (srcOf units).WF → Open.LinkLoaded L st (ifaceOf units) s₀ →
-    (∀ x, Open.footprint L st (ifaceOf units) x → E.imageArea x) →
-    (∀ c₀, ImageStart units L s₀ c₀ → Safe (C.openLTS (srcOf units) E) c₀) →
-    ∃ c₀, ImageStart units L s₀ c₀ ∧
-      ∀ bt, Behaves (Open.lts (Open.image L st (ifaceOf units))) (Open.init s₀) bt →
-        ∃ bs, Behaves (C.openLTS (srcOf units) E) c₀ bs ∧
+    LinkedFrom compile units bases foreign envRet L → (srcOf T units).WF → Open.LinkLoaded L st (ifaceOf T units) s₀ →
+    (∀ x, Open.footprint L st (ifaceOf T units) x → E.imageArea x) →
+    (∀ c₀, ImageStart T units L s₀ c₀ → Safe (C.openLTS (srcOf T units) E) c₀) →
+    ∃ c₀, ImageStart T units L s₀ c₀ ∧
+      ∀ bt, Behaves (Open.lts (Open.image L st (ifaceOf T units))) (Open.init s₀) bt →
+        ∃ bs, Behaves (C.openLTS (srcOf T units) E) c₀ bs ∧
           (bt = bs ∨ (∃ tr, bs = .envBad tr ∧ bt.HasPrefix tr) ∨ ∃ tr, bt = .fault tr ∧ bs.HasPrefix tr)
+
+/-- **The safe-program corollary, its statement for x86-64 Linux**:
+`SafeAt` at `Target.x86_64_linux`. -/
+def SafeStatement (compile : Compiler) : Prop := SafeAt Target.x86_64_linux compile
 
 end VerifiedCC.Main

@@ -131,9 +131,8 @@ partial def forBlockLocals : Stmt → Option (List String)
 /-- A compound literal in a `for` loop's controlling expression is not a
 local of the body's block but of the block immediately around the loop
 (with `i`, not the function body's, with `s`), so every test
-of the condition evaluates it again in the same object's lifetime: the
-semantics refuses that for a literal of more than one step
-(`SemTestsCompLit.lit_reeval_multi_stuck`). -/
+of the condition evaluates it again in the same object's lifetime, over
+the earlier instance (`SemTestsCompLit.lit_reeval_multi_starts`). -/
 theorem frontend_lit_loop_header_block : True := by
   run_tac do
     let src := "int f(int n) { int s = 0; for (int i = 0; i < *(int[2]){n, 1}; i++) { s++; } return s; }"
@@ -170,7 +169,7 @@ partial def stmtLitSteps : Stmt → List (Array InitStep)
 literal of a single store, into `i` (4 of its 8 bytes), and
 `(int[2]){}` the literal of a single zero step over the whole array, and
 `(char[4]){"ab"}` of a single string step: the shapes
-`SemTestsCompLit.lit_reeval_partial_stuck`, `lit_reeval_zero_runs` and
+`SemTestsCompLit.lit_reeval_partial_starts`, `lit_reeval_zero_runs` and
 `lit_string_runs` take. -/
 theorem frontend_lit_single_steps : True := by
   run_tac do
@@ -203,7 +202,7 @@ theorem frontend_lit_goto_same_block : True := by
 the label `again` (so the backward `goto` keeps its object), and is a
 single store of the post-increment `j++` into member `i`: the shape
 `SemTestsCompLit.lit_p15_struct` runs twice, the second time over the
-initialised object (`oneStep`). The whole program is not run: that needs
+initialised object. The whole program is not run: that needs
 an executable stepper for the semantics, and the pull request that adds
 one is to test the example through its final `return` (a known gap). -/
 theorem frontend_lit_p15_example : True := by
@@ -389,10 +388,10 @@ theorem frontend_stmt_expr_jump_into : True := by
 
 /-- A GNU range designator whose value has no side effects,
 `(int[3]){[0 ... 1] = i, [2] = ++i}`, is a store per element of the
-range, each with the same value expression (here `i`, read again by
-each): the shape the semantics refuses (`SharedValue`;
-`SemTestsCompLit.lit_range_shared_stuck`), since a sibling's `++i` could
-fall between the reads, which GCC's single evaluation excludes. -/
+range, each with the same value expression (here `i`): the semantics
+evaluates it once and holds the value for both stores (`litHold`,
+`SemTestsCompLit.lit_range_once`), as GCC does, so a sibling's `++i`
+cannot fall between two reads. -/
 theorem frontend_lit_range_shared : True := by
   run_tac do
     match bodyOf "int f(void) { int i = 0; int *p = (int[3]){[0 ... 1] = i, [2] = ++i}; return p[0]; }" with
@@ -409,9 +408,9 @@ theorem frontend_lit_range_shared : True := by
 /-- A GNU range designator with side effects in a compound literal,
 `(int[2]){[0 ... 1] = ++i}`: the frontend evaluates `++i` once into an
 unnamed temporary `__range.N`, assigned by the first store and read by
-the second. The semantics takes a literal's stores in any order
-(`Red.litPick`; a declared object's stores that share a temporary are
-taken in list order, `Step.initStore`), so a store could read the
+the second. The semantics evaluates a literal's stores in any order
+(`Red.litPick`; a declared object's are taken in list order,
+`Step.initStore`), so a store could read the
 temporary before it is assigned: the intake refuses the
 temporary (`Slice.isRangeTemp`, `slice.range`) for literals as for
 declarations, and the semantics refuses a literal whose store assigns it

@@ -213,11 +213,11 @@ theorem own_enter {h : C.RExpr} {n₀ c₀ r₀ n₀' mL} (hAt : AtomR X G L a) 
       ((¬ ∃ ρ' mL', InstrStep G ρ i mL ρ' mL') → Wrongs L a h m) := by
   have hXT : X.T = Target.x86_64_linux := hAt.T
   cases ho with
-  | @compound _ _ _ _ _ tc fc _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hl hr h₁ h₂ hal hk har =>
-    have hcl := ML.catchUp (m := m) hAt hl rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
-    have hcr := MR.catchUp (m := m) hAt hr rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
-    have bl := ML.bounds hl
-    have br := MR.bounds hr
+  | @compound _ _ _ _ _ _ tc fc _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hl hr h₁ h₂ hal hk har =>
+    have hcl := MLAt.catchUp (m := m) hAt hl rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
+    have hcr := MRAt.catchUp (m := m) hAt hr rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
+    have bl := MLAt.bounds hl
+    have br := MRAt.bounds hr
     have hns := nis_of_gr hg (fun _ _ _ h => by cases h) (fun _ _ h => by cases h)
     obtain ⟨hv, -, ⟨-, ⟨kl, hkl⟩, ⟨kc, hkc⟩⟩ | hflt⟩ := id hns
     rotate_left
@@ -239,8 +239,8 @@ theorem own_enter {h : C.RExpr} {n₀ c₀ r₀ n₀' mL} (hAt : AtomR X G L a) 
         ((enter_compound hT hct hv hal har (br.2.2 _ rfl) (bl.2.2.mono br.1) (Nat.le_trans bl.1 br.1) hns hq hy hm).2
           hn)).wrongs
   | incDec hl h₁ h₂ hal hk =>
-    have hcl := ML.catchUp (m := m) hAt hl rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
-    have bl := ML.bounds hl
+    have hcl := MLAt.catchUp (m := m) hAt hl rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
+    have bl := MLAt.bounds hl
     have hns := nis_of_gr hg (fun _ _ _ h => by cases h) (fun _ _ h => by cases h)
     obtain ⟨hv, -, ⟨-, ⟨kl, hkl⟩, ⟨kc, hkc⟩⟩ | hflt⟩ := id hns
     rotate_left
@@ -258,11 +258,11 @@ theorem own_enter {h : C.RExpr} {n₀ c₀ r₀ n₀' mL} (hAt : AtomR X G L a) 
     · exact Ent.op1L hcl fun q fp hq => (enter_incDec hT hit hv hal bl.2.2 bl.1 hq hm).1 ρ' mL' hs
     · exact (Ent.op1L (P := fun _ => False) hcl fun q fp hq => .inl
         ((enter_incDec hT hit hv hal bl.2.2 bl.1 hq hm).2 hn)).wrongs
-  | @ptrCompound _ _ _ _ _ _ _ _ _ _ vi _ _ _ _ _ hl hr hal hx hvi =>
-    have hcl := ML.catchUp (m := m) hAt hl rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
-    have hcr := MR.catchUp (m := m) hAt hr rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
-    have bl := ML.bounds hl
-    have br := MR.bounds hr
+  | @ptrCompound _ _ _ _ _ _ _ _ _ _ _ vi _ _ _ _ _ hl hr hal hx hvi =>
+    have hcl := MLAt.catchUp (m := m) hAt hl rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
+    have hcr := MRAt.catchUp (m := m) hAt hr rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
+    have bl := MLAt.bounds hl
+    have br := MRAt.bounds hr
     have hns := nis_of_gr hg (fun _ _ _ h => by cases h) (fun _ _ h => by cases h)
     obtain ⟨hv, hsome⟩ := hns
     have hty := tr_node ht (fun _ _ => rfl) (fun _ _ => rfl)
@@ -283,8 +283,8 @@ theorem own_enter {h : C.RExpr} {n₀ c₀ r₀ n₀' mL} (hAt : AtomR X G L a) 
         ((enter_ptrCompound hT hv hacc hx hsz hw (br.2.2 _ rfl) (bl.2.2.mono br.1) (Nat.le_trans bl.1 br.1)
           ⟨hv, by rw [hT, hacc]; rfl⟩ hq hy hm).2 hn)).wrongs
   | ptrIncDec hl hal =>
-    have hcl := ML.catchUp (m := m) hAt hl rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
-    have bl := ML.bounds hl
+    have hcl := MLAt.catchUp (m := m) hAt hl rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
+    have bl := MLAt.bounds hl
     have hns := nis_of_gr hg (fun _ _ _ h => by cases h) (fun _ _ h => by cases h)
     obtain ⟨hv, hsome⟩ := hns
     have hty := tr_node ht (fun _ _ => rfl) (fun _ _ => rfl)

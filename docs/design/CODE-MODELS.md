@@ -155,6 +155,20 @@ has two cases:
   binding, exactly as a `RELATIVE` with link-time value
   `st_value + r_addend`: a *bias relocation* (section 3). An absolute
   symbol (`SHN_ABS`) is not one, since glibc adds no bias to it. Nor is
+  one that glibc's lookup does not find in the executable: glibc looks
+  the symbol up by name there too, with `DT_GNU_HASH` if the executable
+  has it (the Bloom filter's two bits, then the bucket's chain, by hash
+  and name), else with `DT_HASH` (the bucket's chain, by name), and the
+  reader walks the same way to the definition (`Elf.File.lookupFinds`,
+  #169's fourth review). Nor is one with `st_value` 0, which glibc
+  skips. Version matching is not walked: the relocation names the
+  definition itself, whose version entry glibc's `check_match` compares
+  with itself, once the reader has required every `DT_VERSYM` index
+  above 1 to name a defined version, and the Bloom shift to be below 32
+  (#169's fifth review). A version with a zero hash, a name's true hash
+  that GNU ld emits, makes glibc look the symbol up unversioned, so a
+  relocation naming such a symbol is not a bias relocation (#169's
+  fourteenth review). Nor is
   a weak definition: under `LD_DYNAMIC_WEAK` glibc passes over the
   executable's weak definition for a strong one later in the scope (a
   preloaded library's), while the direct references stay at the copy. A
@@ -233,11 +247,19 @@ checked:
 * **glibc uses the bias from `PT_PHDR`.** `ld.so` computes the
   executable's bias from its `PT_PHDR` entry as it walks the program
   headers, and uses it for the entries after it (`PT_DYNAMIC`,
-  `PT_INTERP`). When `PT_DYNAMIC`'s segment is writable, it also adds
-  the bias to the address-valued entries of `.dynamic` in place
-  (`elf_get_dynamic_info`); when it is not, it adds the bias on each
-  read instead. The reader requires the first program header to be
-  `PT_PHDR`, and, conservatively, a writable dynamic section (section 4),
+  `PT_INTERP`). When `PT_DYNAMIC` is `PF_W`, it also adds the bias in
+  place to the pointer entries of `.dynamic` that
+  `elf_get_dynamic_info` adjusts (`DT_HASH`, `DT_STRTAB`, `DT_SYMTAB`,
+  `DT_RELA`, `DT_JMPREL` and the like); when it is not, it adds the bias
+  on each read instead. Other entries (`DT_INIT`, `DT_INIT_ARRAY`) keep
+  their link-time values, and the bias is added where they are used.
+  glibc 2.36 reads a zero `DT_RELA` as no table, and rebases a zero
+  `DT_STRTAB` or the like to the ELF header; as a conservative policy
+  (docs/TRUST.md) the reader refuses a zero value in a PIE for each
+  table pointer it reads; the other address tags (`DT_INIT`, `DT_FINI`
+  and their arrays) are not constrained this way. The reader requires the first program header to be
+  `PT_PHDR`, and, conservatively, a `PF_W` `PT_DYNAMIC` in a writable
+  loadable segment (section 4),
   so only the in-place case is trusted: that is a restriction of the
   reader, not a requirement of glibc's. Those writes are to the loader's
   metadata, outside our pieces.
@@ -273,22 +295,54 @@ and `X64.Loaded` already ask both, and they stay premises.
 of these hold:
 
 * it has the psABI's interpreter, `PT_DYNAMIC`, and `DF_1_PIE` in
-  `DT_FLAGS_1`. An `ET_DYN` without `DF_1_PIE` (a shared library) or
-  without an interpreter (`-static-pie`, which relocates itself) is
-  refused;
+  `DT_FLAGS_1`. An `ET_DYN` without `DF_1_PIE` is refused: it may still
+  run as an executable, but the marker, which GNU ld gives every PIE, is
+  what tells a PIE from a shared library, so the reader requires it
+  (#169's thirteenth review). So is one without an interpreter
+  (`-static-pie`, which relocates itself);
 * eager binding, as today;
 * its first program header is its one `PT_PHDR`, matching the table as
   today, so glibc has the bias before it reads any address from a
   program header;
 * its dynamic section is in a writable loadable segment, whether or not
-  it has `DT_DEBUG`;
+  it has `DT_DEBUG`, and its `PT_DYNAMIC` is `PF_W` (`ld`'s `RW`);
+* no address-valued dynamic tag (`DT_PLTGOT`, `DT_HASH`, `DT_STRTAB`,
+  `DT_SYMTAB`, `DT_RELA`, `DT_JMPREL`, `DT_GNU_HASH`, `DT_VERSYM`,
+  `DT_VERDEF`, `DT_VERNEED`) is 0;
 * the first loadable segment's `p_vaddr` is 0, so that the kernel's
   bias is the base it chose: a multiple of `Elf.File.loadAlign` (at least
   the page), and not negative;
+* `loadAlign` is at most `2 ^ 30` (`Elf.File.pieAlignMax`): the kernel
+  rounds its base down to it, and a larger alignment (up to `2 ^ 47`)
+  can round every base down to 0, below `mmap_min_addr`, so that the
+  program does not start (#169's fourth review);
+* every loadable segment's pages end by `2 ^ 44` (`Elf.File.pieSpan`):
+  the kernel's base for a PIE is at most `ELF_ET_DYN_BASE`
+  (`0x555555554aaa`) plus a random offset below `2 ^ 44` (at most 32 bits
+  of pages, `arch_mmap_rnd`), so every segment then ends below
+  `0x755555555000`, under `2 ^ 47` and the stack (`BiasOk`). A segment
+  ending at `0x400000000000` passes the link-time bound of `2 ^ 47` but
+  not the model's run-time one, and the check refuses it. That is the
+  model's bound, not a Linux limit: with four-level paging the kernel
+  cannot map such a segment at a randomised base near `ELF_ET_DYN_BASE`
+  (it would cross the `2 ^ 47` user space), but with five-level paging
+  it may map one there (#169's twelfth review);
 * the dynamic relocations allowed today, plus `R_X86_64_RELATIVE` with
   no symbol. Its field is 8 bytes, under the same rules as the others:
   inside one writable non-executable section, not in the loader's
-  metadata, and overlapping no other field. `DT_RELACOUNT` occurs at
+  metadata, and overlapping no other field. A bias relocation's field
+  (a `RELATIVE` one, or a symbolic one that resolves to the PIE itself)
+  must also hold file bytes, not lie in a nonempty `SHT_NOBITS` section,
+  ours or foreign: the reader's view at bias 0 writes its link-time
+  value into the section's bytes (`RawSection.withBias`), which a
+  `@nobits` section has none of. The restriction follows the check's
+  classification (`isBiasRelocIn`), which is conservative, not where
+  the loader finally binds the symbol: a symbolic relocation the check
+  does not classify as a bias relocation may write zero-filled storage
+  even when glibc binds it to the PIE itself (a weak copied object,
+  which `selfObjectIn` leaves out, `LD_DYNAMIC_WEAK` unset); one the
+  check classifies as a bias relocation is refused there (#169's
+  nineteenth, twentieth and twenty-second reviews). `DT_RELACOUNT` occurs at
   most once (glibc keeps the last one, the reader's `tag` the first),
   and is at most the number of leading `RELATIVE` entries of `DT_RELA`.
   `DT_RELR` and `DT_TEXTREL` stay refused;
@@ -304,6 +358,15 @@ the retained relocations it finds only to refuse unsupported static
 relocation types in our pieces (`ImageCheck.relocProblems`). The driver
 keeps them (`-Wl,--emit-relocs`), as it does today. A PIE without them
 passes the check (measured).
+
+The lookups are read once per symbol (`selfObjects`), but each one
+reads the symbol's name (its hash, `lookupStart`, and the walk's keys,
+`lookupWalk`), as the check's other per-symbol name tests do. So on a
+file whose `N` dynamic symbols share one name of length `L` at a single
+string-table offset, the check takes time of the order of `N * L`, not
+linear in the file's size. This bounds only its running time, on crafted
+files, not what it accepts. GNU ld gives each name one entry, apart from
+a few versioned ones (the coordinator, on #169's twenty-third review).
 
 ## 5. The linked-image check of a PIE
 
@@ -357,7 +420,10 @@ each with its own `ImageCheck.Problem` and its own mutant:
 **The proved transfer** (`PieTransfer.checkFile_nil_at`): if
 `checkFile` passes on a PIE, then for every `β` that `BiasOk` admits (a
 multiple of `loadAlign`, with every loadable segment ending at most at
-`2 ^ 47` after the shift), `checkFile_nil`'s conclusions hold at `β`.
+`2 ^ 47` after the shift), the conclusions of `checkFile_nil` about the
+program at its addresses hold at `β` (`AtBias`; not the checker's own
+results at the link addresses, nor the foreign arities' agreement with
+the declarations, which does not depend on the placement).
 Here the model is `L.rebase β`, every piece placed at its link-time base
 plus `β`, ours and foreign alike, and the memory is `Elf.dataByteAt` and
 `Elf.codeByteAt` at `β`. Each conclusion is a lemma:
@@ -389,28 +455,54 @@ plus `β`, ours and foreign alike, and the memory is `Elf.dataByteAt` and
   running the read-back again.
 
 The non-PIE check is the case where the file is `ET_EXEC` and only
-`β = 0` is admitted. Its rules and conclusions are unchanged.
+`β = 0` is admitted. Its conclusions are unchanged, but the reader's
+validation, shared by both kinds, is stricter, so some `ET_EXEC` files
+it accepted before are now refused: `PT_LOAD` headers out of address
+order, a `DT_GNU_HASH` Bloom shift from 32 to 63, an object of size 0
+starting in `PT_GNU_RELRO` (`__dso_handle` is exempt only in a PIE),
+`DF_1_PIE` in `DT_FLAGS_1`, and a nonzero `DT_RELACOUNT` (#169's
+twenty-fourth review).
 
 ## 6. The driver
 
-GCC's own default depends on how it was configured: Ubuntu's gcc, which
-the CI runs, links PIE by default, and this host's does not. `lean-cc`
-makes **PIE the default** (`-fPIE`, `-pie`), as modern distributions'
-gcc does, so that `CC=lean-cc` builds what those builds expect. Then:
+Status: pending (PR 3). Until then the driver links `-no-pie` and
+leaves an explicit `-pie` link unchecked; a PIE is checked by hand,
+with `lean-cc --check-image` (section 7). This section is the design
+PR 3 implements.
 
-* a link with the host C library is `-pie -Wl,-z,now -Wl,--emit-relocs`
-  (`CheckImage.dynLinkFlags`), and is checked. `-no-pie` (last of
-  `-pie`/`-no-pie` wins, as today, `Driver.effectivePie`) links non-PIE,
-  also checked. The PIE is no longer among the links outside the check
-  (`Driver.uncheckedReason`);
+GCC's own default depends on how it was configured: Ubuntu's gcc, which
+the CI runs, links PIE by default (`--enable-default-pie`), and this
+host's (Amazon Linux 2023) does not. **`lean-cc` follows the host gcc's
+default**, as `gcc` does on that host, so that `CC=lean-cc` builds what
+the host's builds expect and links the host's plain `gcc -c` objects
+(an object compiled `-fno-pie` may hold absolute relocations, such as
+`R_X86_64_32` for an address in a 32-bit immediate, that a PIE link
+cannot resolve, though one without them links). The default is therefore
+host-dependent. The driver reads it once per invocation from the plan
+gcc prints for a C link given neither flag (`gcc -### -x c /dev/null`:
+`Driver.hostPieDefault`, `Options.hostPie`): the link is a PIE exactly
+when that plan passes `-pie` to the linker. Then:
+
+* a link with the host C library is `-pie` or `-no-pie`, as the host's
+  default is, then `-Wl,-z,now -Wl,--emit-relocs`
+  (`Driver.hostLinkArgs`, `CheckImage.dynLinkFlags`), and is checked. A
+  user's `-pie` or `-no-pie` (the last of them wins, as today,
+  `Driver.effectivePie`) links the other kind, also checked. The PIE is
+  no longer among the links outside the check (`Driver.uncheckedReason`).
+  A user's `-static` overrides `-pie`, as in GCC, and stays outside the
+  check;
 * a freestanding link (`-nostdlib`) stays static and non-PIE. A static
   PIE relocates itself before `main`, which nothing models, so
   `-static-pie` stays refused, and `-pie` with `-nostdlib` is refused as
   today;
-* `-fpie`/`-fPIE` (the default) and `-fno-pie` select the
-  preprocessor's `__pie__`/`__PIE__` (1 or 2, as gcc defines them),
-  `__pic__`/`__PIC__` likewise, and nothing else: the code is the same
-  (section 1). `-fpic`/`-fPIC` and `-shared` stay refused until the PIC
+* `-fpie`/`-fPIE` and `-fno-pie` select the preprocessor's
+  `__pie__`/`__PIE__` (1 or 2, as gcc defines them), and
+  `__pic__`/`__PIC__` likewise. Without them the macros follow the
+  host's default: 2 on a PIE-default host, else undefined
+  (`Frontend.pieMacros`; the host preprocessing pass gets `-fPIE` or
+  `-fno-PIE` first, from the same probe, `Driver.hostBaseline`). They
+  change nothing
+  else: the code is the same (section 1). `-fpic`/`-fPIC` and `-shared` stay refused until the PIC
   slice;
 * a configure-time probe that links a `-fno-pie` object into a PIE, or
   the other way round, works, since our objects are the same either way.
@@ -419,31 +511,42 @@ gcc does, so that `CC=lean-cc` builds what those builds expect. Then:
 
 Each implementation PR links with GCC's toolchain and runs the result:
 
-* `tests/link-image.sh` gains PIE fixtures. `dynMain`, and a variant of
-  `demo`/`aux`/`helper.c` whose address word is 8 bytes (`demo`'s
-  `.long` word is an `R_X86_64_32`, which `ld` refuses in a PIE, as
-  rule 2 does), are linked by gcc with `-pie -Wl,-z,now,--emit-relocs`,
-  checked, and run, also under `setarch -R` (no randomisation) and twice
-  with randomisation (different biases). So is a unit holding the
+* `tests/link-image.sh` gains PIE fixtures. `dynMain`, and the
+  `addr-data` fixture's lean-cc units (8-byte address words in `.data`;
+  `demo`'s `.long` word is an `R_X86_64_32`, which `ld` refuses in a PIE,
+  as rule 2 does), also with `-z ibtplt`, are linked by gcc with `-pie
+  -Wl,-z,now,--emit-relocs` and checked. So is a unit holding the
   address of a copied object (`int *p = &optind;` with a direct use of
-  `optind`, section 2). A unit that only takes the address is refused;
+  `optind`, section 2). `addr-data` is also linked without
+  `--emit-relocs` and checked in full, and its changed addend refused
+  there too. `dynMain`, `addr-data` and the copied object's
+  PIE each run twice with randomisation, and the two runs' `AT_ENTRY`
+  (`LD_SHOW_AUXV`), so their biases, must differ when ASLR is on. Each
+  also runs under `setarch -R` (no randomisation) where the host allows
+  it. A unit that only takes the address is refused;
 * corruptions, each refused for its reason: a `RELATIVE` addend changed,
-  a `RELATIVE` removed or moved off our word, a `RELATIVE` added onto a
+  a `RELATIVE` moved off our word (so none relocates it) and onto a
   constant of ours, and, passing, a `RELATIVE`'s field in the file
   changed with its addend kept (the loader writes `β + r_addend`
   whatever the file holds, so the reader uses the addend, not the file's
   word), a `DT_RELACOUNT` larger than the leading relative
-  run or given twice, a missing or late `PT_PHDR`, a read-only dynamic
-  section, `DF_1_PIE` cleared (a shared library), no interpreter (a
-  static PIE), and a text relocation (`movabs $sym` in code). Rules 1
+  run or given twice, a missing or late `PT_PHDR`, `DF_1_PIE` cleared
+  (the marker missing), no interpreter (a static PIE), and a text
+  relocation (`movabs $sym` in code). A read-only dynamic section in a
+  PIE is refused on hand-built files (`ElfTests.pie_loader`), not on a
+  linked one (#169's twenty-first review). Rules 1
   and 3 cannot be reached from lean-cc's output (it emits no absolute
   code relocation, and `loadAlign` is at least the page, above any
   alignment our units ask), so they are tested on hand-built models;
-* `Target/ElfTests.lean`: the reader's PIE parts on a hand-built file;
-  `Target/ImageTests.lean`: the four rules against the fixture, and
-  `checkFile_nil_at` evaluated at two biases;
-* `tests/run.sh`: the two-unit fixtures linked by the driver by default
-  (PIE) and with `-no-pie`, and run. The three combinations with at
+* `Target/ElfTests.lean`: the reader's PIE parts on a hand-built file
+  (with a segment ending past `pieSpan`, `pie_span`),
+  the bias relocations, the view at bias 0 and the memory at a bias
+  (`dataByteAt`), and the four rules on hand-built models. The transfer,
+  `checkFile_nil_at`, is a theorem (`Target/PieTransfer.lean`), checked
+  by the kernel rather than evaluated;
+* `tests/run.sh` (pending, PR 3): the two-unit fixtures linked by the
+  driver by default (the host gcc's: PIE or not) and with the other of
+  `-pie` and `-no-pie`, and run. The three combinations with at
   least one lean-cc unit are linked under `-fvcc-require-image-check`.
   The all-gcc executable is the output reference: it has no unit for
   the check, so the driver refuses that link under the flag
@@ -463,10 +566,58 @@ Each implementation PR links with GCC's toolchain and runs the result:
    docs/TRUST.md's loader facts (section 3), and the check's four rules
    with `checkFile_nil_at` (section 5), with the `tests/link-image.sh`
    fixtures and one mutant per new rule.
-3. The driver (section 6): PIE by default, `-no-pie`, the macros, the
-   checked PIE link, and docs/DRIVER.md.
+3. The driver (section 6): the host gcc's default (PIE or not), `-pie`
+   and `-no-pie` both checked, the macros, and docs/DRIVER.md.
 
 PIC shared libraries (`-fpic`, `-shared`: the GOT for every preemptible
 symbol, interposition, `@PLT` calls between our own units' global
 functions, and a shared object as the image) are designed after PIE has
 landed, and reported before any implementation.
+
+**Required follow-up, before or in the PIC slice: `PT_GNU_RELRO` in the
+model** (the coordinator, on #169's eighteenth to twentieth reviews).
+`Linked` carries the image's nonempty `PT_GNU_RELRO` ranges, which the
+check fills, and `Linked.toImage`'s `readOnly` includes them besides
+the `.rodata` hull, so that the model refuses an environment allocation
+there (`Open.Ops.alloc`) as the process would. Until then, that the
+environment never announces those pages is a premise in docs/TRUST.md
+(*External contracts*): the foreign storage there outside the
+footprint (the GOT, `.dynamic`, a foreign unit's local
+`.data.rel.ro.local` objects) is not otherwise kept out of an
+announcement.
+
+## 9. Decisions
+
+Taken for milestone 6 (the coordinator, on #169), with what each leaves
+open:
+
+1. **The driver's code model is to be the host gcc's default** (PR 3,
+   pending), "as GCC does": a hosted link becomes `-pie` where gcc links
+   PIEs by default and `-no-pie` elsewhere, as on this host, then
+   `-Wl,-z,now -Wl,--emit-relocs`, and a user's `-pie` or `-no-pie`
+   selects the other kind, both checked. Until then the driver links
+   `-no-pie` and leaves an explicit `-pie` link unchecked; this PR adds
+   only the check, run by hand with `lean-cc --check-image` (section 7).
+   Freestanding links stay static and non-PIE (section 6).
+2. **The GOT is deferred to the PIC slice.** Our code makes no GOT
+   accesses: calls go through the PLT, and an object's address comes
+   from a copy relocation (section 2). The resulting refusals are
+   documented where they arise: an address-only reference to a shared
+   library's object with no copy in the link (`LinkError.undefinedRef`),
+   a weak or `SHN_ABS` copy, and a symbolic `R_X86_64_64` relocation
+   of one of our address words whose definition glibc's lookup does not
+   find in the PIE, even with the symbol in `.dynsym`: it is then no
+   bias relocation (`Elf.File.selfObjectIn` requires the lookup,
+   `lookupFinds`), so it stays among `symbolicTargets` and is refused
+   where its field meets our pieces (#169's eighteenth review; a PIE
+   whose address words have only `R_X86_64_RELATIVE` relocations needs
+   no lookup table). The PIC
+   slice needs the GOT for every preemptible symbol, so the GOT is
+   designed once, there.
+3. **Read-only objects holding addresses go in `.data`** for every code
+   model (section 1). A stray write through a cast is then not trapped
+   at run time, as GCC's `.data.rel.ro` under `PT_GNU_RELRO` would trap
+   it. To revisit when `const` enters the intake: emit `.data.rel.ro`
+   and model `PT_GNU_RELRO` as writable while the loader relocates and
+   read-only afterwards. That adds a trusted loader fact (the `mprotect`
+   after relocation) and a section kind to the link model.

@@ -656,7 +656,7 @@ theorem init_string_full (E : EnvSpec) (log : List Event) (k : Cont) (a : Act) :
       (afterSt (arrTy 4) [.int 97, .int 98, .int 99, .int 0] k a) := by
   have hb : strInitBytes (unitSize T .char) #[97, 98, 99, 0] 4 4 = [.int 97, .int 98, .int 99, .int 0] := by decide
   unfold afterSt; rw [← hb]
-  exact .initString (i := 0) rfl rfl rfl rfl rfl rfl rfl (by decide) rfl rfl (by decide)
+  exact .initString rfl rfl rfl rfl rfl rfl (by decide) rfl rfl (by decide)
 
 /-- `char s[3] = "abc"`: the null is dropped, "if there is room" (C11
 6.7.9p14); the byte after the array is not written. -/
@@ -665,7 +665,7 @@ theorem init_string_drop_null (E : EnvSpec) (log : List Event) (k : Cont) (a : A
       (afterSt (arrTy 3) [.int 97, .int 98, .int 99] k a) := by
   have hb : strInitBytes (unitSize T .char) #[97, 98, 99, 0] 3 3 = [.int 97, .int 98, .int 99] := by decide
   unfold afterSt; rw [← hb]
-  exact .initString (i := 0) rfl rfl rfl rfl rfl rfl rfl (by decide) rfl rfl (by decide)
+  exact .initString rfl rfl rfl rfl rfl rfl (by decide) rfl rfl (by decide)
 
 /-- `char s[5] = "ab"`: the units, then zeros to the end of the array
 (C11 6.7.9p21, 6.7.9p10). -/
@@ -675,7 +675,7 @@ theorem init_string_zero_fill (E : EnvSpec) (log : List Event) (k : Cont) (a : A
   have hb : strInitBytes (unitSize T .char) #[97, 98, 0] 3 5 = [.int 97, .int 98, .int 0, .int 0, .int 0] := by
     decide
   unfold afterSt; rw [← hb]
-  exact .initString (i := 0) rfl rfl rfl rfl rfl rfl rfl (by decide) rfl rfl (by decide)
+  exact .initString rfl rfl rfl rfl rfl rfl (by decide) rfl rfl (by decide)
 
 def wTy : QualType := .mk (.int .int) {} (some "wchar_t")
 
@@ -687,7 +687,7 @@ theorem init_string_wide (E : EnvSpec) (log : List Event) (k : Cont) (a : Act) :
   have hb : strInitBytes (unitSize T .int) #[0x1234, 98, 0] 2 2 =
       [.int 0x34, .int 0x12, .int 0, .int 0, .int 98, .int 0, .int 0, .int 0] := by decide
   unfold afterSt; rw [← hb]
-  exact .initString (i := 0) rfl rfl rfl rfl rfl rfl rfl (by decide) rfl rfl (by decide)
+  exact .initString rfl rfl rfl rfl rfl rfl (by decide) rfl rfl (by decide)
 
 /-- `char s[2] = "abc"` under `-fpermissive`: the frontend's truncated
 units `a b`, no null, copied as they are. -/
@@ -695,7 +695,7 @@ theorem init_string_truncated (E : EnvSpec) (log : List Event) (k : Cont) (a : A
     Step LS E log (initSt (arrTy 2) (.string #[] #[97, 98] 2) k a) none (afterSt (arrTy 2) [.int 97, .int 98] k a) := by
   have hb : strInitBytes (unitSize T .char) #[97, 98] 2 2 = [.int 97, .int 98] := by decide
   unfold afterSt; rw [← hb]
-  exact .initString (i := 0) rfl rfl rfl rfl rfl rfl rfl (by decide) rfl rfl (by decide)
+  exact .initString rfl rfl rfl rfl rfl rfl (by decide) rfl rfl (by decide)
 
 /-- `char s[2] = "abc"` (were the frontend to give it): a constraint
 violation (C11 6.7.9p2), with no step. -/
@@ -703,18 +703,7 @@ theorem init_string_too_long_stuck (E : EnvSpec) (log : List Event) (k : Cont) (
     (s : State) : ¬ Step LS E log (initSt (arrTy 2) (.string #[] #[97, 98, 99, 0] 2) k a) l s := by
   intro h
   cases h with
-  | @initString _ _ _ i _ _ _ _ _ _ _ _ sty _ n _ _ hi hsub hty _ _ _ _ hle =>
-    rcases i with _ | i
-    · simp only [List.getElem?_cons_zero, Option.some.injEq, InitStep.string.injEq] at hi
-      obtain ⟨rfl, rfl, rfl⟩ := hi
-      cases hsub; cases hty; exact absurd hle (by decide)
-    · simp at hi
-  | @initStore _ _ _ i _ _ _ _ _ _ _ _ hi => rcases i with _ | i <;> simp at hi
-  | @initZero _ _ _ i _ _ _ _ _ _ _ _ _ hi => rcases i with _ | i <;> simp at hi
-  | @initZeroVol _ _ _ i _ _ _ _ _ _ _ _ _ _ _ _ hi => rcases i with _ | i <;> simp at hi
-  | @initZeroSplit _ _ _ i _ _ _ _ _ _ _ _ _ hi => rcases i with _ | i <;> simp at hi
-  | @initStoreBF _ _ _ i _ _ _ _ _ _ _ _ hi => rcases i with _ | i <;> simp at hi
-  | @initZeroBF _ _ _ i _ _ _ _ _ _ _ _ hi => rcases i with _ | i <;> simp at hi
+  | initString hsub hty _ _ _ _ hle => cases hsub; cases hty; exact absurd hle (by decide)
 
 def vcTy : QualType := .mk (.int .char) { volatile := true } none
 
@@ -724,18 +713,7 @@ theorem init_string_volatile_stuck (E : EnvSpec) (log : List Event) (k : Cont) (
     (s : State) : ¬ Step LS E log (initSt (arrTy 3 vcTy) (.string #[] #[97, 98, 0] 3) k a) l s := by
   intro h
   cases h with
-  | @initString _ _ _ i _ _ _ _ _ _ _ _ sty _ n _ _ hi hsub hty _ hv =>
-    rcases i with _ | i
-    · simp only [List.getElem?_cons_zero, Option.some.injEq, InitStep.string.injEq] at hi
-      obtain ⟨rfl, rfl, rfl⟩ := hi
-      cases hsub; exact absurd hv (by decide)
-    · simp at hi
-  | @initStore _ _ _ i _ _ _ _ _ _ _ _ hi => rcases i with _ | i <;> simp at hi
-  | @initZero _ _ _ i _ _ _ _ _ _ _ _ _ hi => rcases i with _ | i <;> simp at hi
-  | @initZeroVol _ _ _ i _ _ _ _ _ _ _ _ _ _ _ _ hi => rcases i with _ | i <;> simp at hi
-  | @initZeroSplit _ _ _ i _ _ _ _ _ _ _ _ _ hi => rcases i with _ | i <;> simp at hi
-  | @initStoreBF _ _ _ i _ _ _ _ _ _ _ _ hi => rcases i with _ | i <;> simp at hi
-  | @initZeroBF _ _ _ i _ _ _ _ _ _ _ _ hi => rcases i with _ | i <;> simp at hi
+  | initString hsub _ _ hv => cases hsub; exact absurd hv (by decide)
 
 /-! ### A string member of a structure -/
 
@@ -763,7 +741,7 @@ theorem init_string_member (E : EnvSpec) (log : List Event) (k : Cont) (a : Act)
     ∃ blk', Step LC E log (.stmt .null (.initRest 0 (sTy) [.string #[.member 0 1] #[97, 98, 0] 3] k) a [] mC) none
       (.stmt .null (.initRest 0 (sTy) [] k) a [] (mC.update 0 blk')) ∧
       (List.range 7).map blk'.contents = [.int 1, .int 0, .int 0, .int 0, .int 97, .int 98, .int 0] := by
-  refine ⟨_, .initString (i := 0) rfl (by rw [ha]; rfl) rfl rfl rfl (by rw [ha]; decide) rfl (by decide) rfl rfl
+  refine ⟨_, .initString (by rw [ha]; rfl) rfl rfl rfl (by rw [ha]; decide) rfl (by decide) rfl rfl
     (by decide), ?_⟩
   decide
 
@@ -773,8 +751,22 @@ theorem init_string_keeps_siblings (E : EnvSpec) (log : List Event) (k : Cont) (
     ∃ m', Step LC E log
       (.stmt .null (.initRest 0 sTy [.string #[.member 0 1] #[97, 98, 0] 3, .zero #[.member 0 0]] k) a [] mC) none
       (.stmt .null (.initRest 0 sTy [.zero #[.member 0 0]] k) a [] m') :=
-  ⟨_, .initString (i := 0) rfl (by rw [ha]; rfl) rfl rfl rfl (by rw [ha]; decide) rfl (by decide) rfl rfl
+  ⟨_, .initString (by rw [ha]; rfl) rfl rfl rfl (by rw [ha]; decide) rfl (by decide) rfl rfl
     (by decide)⟩
+
+/-- **A string step is taken before a later store's evaluation** (C17
+6.7.9p19, #175): with the string step of `s` first and a store of `a`
+after it, as for `{ "A", "B", (x.b[0] = 'Y', x.a[0] = 'X', 0) }`, every
+step from that state is the string step's, so the store's initialiser,
+which could write the array, is evaluated only once the array is
+initialised, and its writes are not overwritten by the string step. -/
+theorem init_string_before_store (E : EnvSpec) (log : List Event) (k : Cont) (a : Act) (e : Ast.Expr)
+    (l : Option Event) (s : State)
+    (h : Step LC E log
+      (.stmt .null (.initRest 0 sTy [.string #[.member 0 1] #[97, 98, 0] 3, .store #[.member 0 0] e] k) a [] mC) l s) :
+    ∃ m', s = .stmt .null (.initRest 0 sTy [.store #[.member 0 0] e] k) a [] m' := by
+  cases h with
+  | initString => exact ⟨_, rfl⟩
 
 /-- `volatile struct S x = { 1, "ab" };`: the member `s` has volatile type
 (C11 6.5.2.3p3) though its declared type has no qualifier, so the
@@ -785,34 +777,31 @@ theorem init_string_volatile_member_stuck (E : EnvSpec) (log : List Event) (k : 
       (.stmt .null (.initRest 0 (sTy { volatile := true }) [.string #[.member 0 1] #[97, 98, 0] 3] k) a [] mC) l s := by
   intro h
   cases h with
-  | @initString _ _ _ i _ _ _ _ _ _ _ _ sty _ n _ _ hi hsub hty _ _ hva =>
-    rcases i with _ | i
-    · simp only [List.getElem?_cons_zero, Option.some.injEq, InitStep.string.injEq] at hi
-      obtain ⟨rfl, rfl, rfl⟩ := hi
-      rw [ha] at hva; exact absurd hva (by decide)
-    · simp at hi
-  | @initStore _ _ _ i _ _ _ _ _ _ _ _ hi => rcases i with _ | i <;> simp at hi
-  | @initZero _ _ _ i _ _ _ _ _ _ _ _ _ hi => rcases i with _ | i <;> simp at hi
-  | @initZeroVol _ _ _ i _ _ _ _ _ _ _ _ _ _ _ _ hi => rcases i with _ | i <;> simp at hi
-  | @initZeroSplit _ _ _ i _ _ _ _ _ _ _ _ _ hi => rcases i with _ | i <;> simp at hi
-  | @initStoreBF _ _ _ i _ _ _ _ _ _ _ _ hi => rcases i with _ | i <;> simp at hi
-  | @initZeroBF _ _ _ i _ _ _ _ _ _ _ _ hi => rcases i with _ | i <;> simp at hi
+  | initString _ _ _ _ hva => rw [ha] at hva; exact absurd hva (by decide)
 
 /-- `struct V { volatile char s[3]; volatile int n; } x = { "ab", 1 };`
-(composite 0 of `LV`): the string step of `s` is volatile (`volStep`), so
-the store to `n` cannot be made before it (`Step.initStore`, C11 6.7.9p19,
-5.1.2.3p6), though the string step itself has no rule; so is a string
-step into a member of a volatile structure. -/
+(composite 0 of `LV`): the string step of `s` has no rule (its array is
+volatile), and the store to `n` comes after it in the list, so it cannot
+be made first (C11 6.7.9p19, 5.1.2.3p6; every step is the first
+remaining one): the initialisation is stuck. -/
 def cV : Composite :=
   { tag := some "V", isUnion := false, size := 8, align := 4, complete := true, hasFlexibleArray := false,
     packed := false,
     members := #[{ name := some "s", type := arrTy 3 vcTy, offset := 0 },
       { name := some "n", type := .mk (.int .int) { volatile := true } none, offset := 4, align := 4 }] }
 
-theorem vol_string_step_pending :
-    volStep T #[cV] (.mk (.composite 0) {} none) (.string #[.member 0 0] #[97, 98, 0] 3) = true ∧
-    volStep T #[cS] (sTy { volatile := true }) (.string #[.member 0 1] #[97, 98, 0] 3) = true ∧
-    volStep T #[cS] sTy (.string #[.member 0 1] #[97, 98, 0] 3) = false := by
-  decide
+def LV : Linked := { target := T, units := [{ unitS .internal with composites := #[cV] }] }
+
+def oneV : Ast.Expr := .mk (.intConst 1) (.mk (.int .int) {} none) .rvalue default
+
+theorem vol_string_step_pending (E : EnvSpec) (log : List Event) (k : Cont) (a : Act) (ha : a.unit = 0)
+    (l : Option Event) (s : State) :
+    ¬ Step LV E log (.stmt .null (.initRest 0 (.mk (.composite 0) {} none)
+      [.string #[.member 0 0] #[97, 98, 0] 3, .store #[.member 0 1] oneV] k) a [] mC) l s := by
+  have hs : subobject LV.target (LV.comps a.unit) (.mk (.composite 0) {} none)
+      (#[.member 0 0] : Array SubobjectStep).toList = some (0, arrTy 3 vcTy) := by rw [ha]; rfl
+  intro h
+  cases h with
+  | initString hsub _ _ hv => rw [hs] at hsub; cases hsub; exact absurd hv (by decide)
 
 end VerifiedCC.C.SemTestsStrings
