@@ -30,13 +30,11 @@ Usage: python3 -I check_slice.py [--allow fnptr,ints,bits,memcpy,const,strinit] 
   N a positive decimal constant of at most four digits, no leading zero,
   at least the literal's number of decoded code units (explicit zero
   units included, the appended null not), `static` only at file scope;
-  and `sizeof LIT` opening a call's arguments in a function body (whose outermost brace follows a whole header
-  `[static] int NAME (...)`, `[static] void NAME (...)` or
-  `[static] int * NAME (...)`): the token prefix `NAME ( sizeof LIT ,`
-  (`dt_add(sizeof LIT, ...)`). A unit with a line splice, a digraph or a
-  trigraph spelled anywhere gets no strinit allowance (`ALT_SPELLING`),
-  nor does a unit that may hold a nested function definition (see
-  `nested_def`). The check does not parse: a
+  and `sizeof LIT` opening a call's arguments in a function body (whose outermost brace follows a header,
+  one the generator writes, see `fn_header`): the token prefix
+  `NAME ( sizeof LIT ,` (`dt_add(sizeof LIT, ...)`). Only a unit within
+  the allowlist gets the strinit allowance (see `PLAIN_BYTES`,
+  `headers_ok`, `nested_def` and `ALT_SPELLING`). The check does not parse: a
   sequence of these tokens gcc rejects may pass it; agreement needs
   difftest's reference gcc compile to succeed, so such a program is
   classified invalid or cut-compile-fail in a generated run, and the
@@ -54,13 +52,15 @@ Exit status 0 iff every file passes; each violation is printed.
 import re
 import sys
 
-# Spellings the token walk does not model, anywhere in the source
-# (comments and literals included): a line splice (a backslash, optional
-# spaces as gcc allows, a newline; C17 5.1.1.2p1 phase 2), a digraph
-# (6.4.6p3), a trigraph (5.2.1.1) or a NUL byte (gcc splices a
-# backslash, a NUL and a newline). A unit with any of them gets no
-# strinit allowance: one blanket over-refusal, never a misread.
-ALT_SPELLING = re.compile(r"\x00|\\[ \t\f\v]*[\r\n]|<%|%>|<:|:>|%:|\?\?[=(/)'<!>-]")
+# The strinit allowance is an allowlist (the ruling on #226): a unit gets
+# it only if every byte is printable ASCII, a newline or a tab
+# (`PLAIN_BYTES`), every function header and parameter list is one the
+# generator writes (`headers_ok`, `nested_def`), and no spelling the token
+# walk does not model appears anywhere, comments and literals included:
+# a line splice (C17 5.1.1.2p1 phase 2), a digraph (6.4.6p3) or a
+# trigraph (5.2.1.1) (`ALT_SPELLING`).
+PLAIN_BYTES = re.compile(r"[\x20-\x7e\n\t]*")
+ALT_SPELLING = re.compile(r"\\[ \t]*\n|<%|%>|<:|:>|%:|\?\?[=(/)'<!>-]")
 
 ALLOWED_KEYWORDS = {"int", "void", "if", "else", "while", "do", "for", "break", "continue",
                     "switch", "case", "default", "goto", "return", "static", "extern"}
@@ -285,55 +285,99 @@ def nested_def(toks, depth):
     return False
 
 
+# The integer type spellings the generator writes (with `ints`) in its
+# headers; without `ints` the keyword check refuses all but `int`.
+GEN_INT_TYPES = {"int", "char", "short", "long", "long long", "signed char", "unsigned", "unsigned char",
+                 "unsigned short", "unsigned long", "unsigned long long", "_Bool"}
+
+
 def params_ok(vals, ptoks):
-    """Whether the tokens between a header's parentheses are the
-    generator's: `void`, or `[const] int NAME` / `int * [const] NAME`
-    joined by commas."""
+    """Whether the tokens between a header's parentheses are one of the
+    generator's parameter lists: `void`, or parameters joined by commas,
+    each `[const] T NAME` with `T` in `GEN_INT_TYPES`, or `[const] int *
+    [const|restrict] NAME`."""
     if vals == ["void"]:
         return True
-    i, n = 0, len(vals)
-    while True:
-        if i < n and vals[i] == "const":
-            i += 1
-        if i >= n or vals[i] != "int":
+    if not vals:
+        return False
+    start = 0
+    for i in range(len(vals) + 1):
+        if i < len(vals) and vals[i] != ",":
+            continue
+        p, pt = vals[start:i], ptoks[start:i]
+        start = i + 1
+        if len(p) < 2 or not is_name(pt[-1]):
             return False
-        i += 1
-        if i < n and vals[i] == "*":
-            i += 1
-            if i < n and vals[i] == "const":
-                i += 1
-        if i >= n or not is_name(ptoks[i]):
+        p = p[:-1]
+        if p[0] == "const":
+            p = p[1:]
+        if len(p) >= 2 and p[-1] in ("const", "restrict") and p[-2] == "*":
+            p = p[:-1]
+        if p and p[-1] == "*":
+            if p[:-1] != ["int"]:
+                return False
+        elif " ".join(p) not in GEN_INT_TYPES:
             return False
-        i += 1
-        if i == n:
-            return True
-        if vals[i] != ",":
+    return True
+
+
+def ret_ok(toks, j):
+    """Whether the declarator name at toks[j + 1] follows one of the
+    generator's return types, `[static] T` with `T` `void` or in
+    `GEN_INT_TYPES`, or `[static] int *`, at the file's start or after
+    `;` or `}`."""
+    r = []
+    while j >= 0 and toks[j][2] not in (";", "}"):
+        r.insert(0, toks[j][2])
+        j -= 1
+    if r and r[0] == "static":
+        r = r[1:]
+    if r and r[-1] == "*":
+        return r[:-1] == ["int"]
+    return " ".join(r) in GEN_INT_TYPES | {"void"}
+
+
+def headers_ok(toks, depth):
+    """Whether every function declarator at file scope (outside an
+    initialiser) is one the generator writes, `RET NAME ( PARAMS )`
+    followed by `;` or `{` (`ret_ok`, `params_ok`), and every file-scope
+    `{` outside an initialiser opens such a definition's body."""
+    in_init = False
+    for k, t in enumerate(toks):
+        if depth[k]:
+            continue
+        v = t[2]
+        if v == "=":
+            in_init = True
+        elif v == ";":
+            in_init = False
+        elif in_init:
+            continue
+        elif v == "(":
+            c = k
+            n = 0
+            while c < len(toks):
+                n += {"(": 1, ")": -1}.get(toks[c][2], 0)
+                if n == 0:
+                    break
+                c += 1
+            if c >= len(toks) - 1 or k < 1 or not is_name(toks[k - 1]) or not ret_ok(toks, k - 2) \
+                    or not params_ok([x[2] for x in toks[k + 1:c]], toks[k + 1:c]) or toks[c + 1][2] not in (";", "{"):
+                return False
+        elif v == "{" and not fn_header(toks, k):
             return False
-        i += 1
+    return True
 
 
 def fn_header(toks, k):
     """Whether the `{` at toks[k] opens a function body: it follows a whole
-    header of the generator's forms, `[static] int NAME (...)`, `[static]
-    void NAME (...)` or `[static] int * NAME (...)`, which starts the file
-    or follows `;` or `}`, with the generator's parameter lists: `(void)`
-    or `[const] int NAME` and `int * [const] NAME` separated by commas
-    (not `()`, which gives no prototype, nor any other form)."""
+    header the generator writes, `RET NAME ( PARAMS )` (see `ret_ok` and
+    `params_ok`)."""
     if k == 0 or toks[k - 1][2] != ")":
         return False
     o = match_open(toks, k - 1)
-    if o < 2 or not is_name(toks[o - 1]) or not params_ok([t[2] for t in toks[o + 1:k - 1]], toks[o + 1:k - 1]):
-        return False
-    j = o - 2
-    if toks[j][2] == "*":
-        j -= 1
-        if j < 0 or toks[j][2] != "int":
-            return False
-    elif toks[j][2] not in ("int", "void"):
-        return False
-    if j >= 1 and toks[j - 1][2] == "static":
-        j -= 1
-    return j == 0 or toks[j - 1][2] in (";", "}")
+    return o >= 2 and is_name(toks[o - 1]) and ret_ok(toks, o - 2) \
+        and params_ok([t[2] for t in toks[o + 1:k - 1]], toks[o + 1:k - 1])
 
 
 def strinit_ok(toks, depth, body):
@@ -386,9 +430,6 @@ def strinit_ok(toks, depth, body):
 
 
 def check(text, allow=()):
-    # Line endings as gcc reads them (C17 5.1.1.2p1): CRLF and a lone CR
-    # end a line, so a `//` comment ends there.
-    text = text.replace("\r\n", "\n").replace("\r", "\n")
     errs = []
     ints = "ints" in allow
     allowed = ALLOWED_KEYWORDS | (INT_KEYWORDS if ints else set()) | (BIT_BUILTINS if "bits" in allow else set()) | \
@@ -397,7 +438,7 @@ def check(text, allow=()):
     lit = INT_LIT_SUFFIX if ints else INT_LIT
     toks = list(tokens(text))
     strinit = set()
-    if "strinit" in allow and not ALT_SPELLING.search(text):
+    if "strinit" in allow and PLAIN_BYTES.fullmatch(text) and not ALT_SPELLING.search(text):
         # The brace depth before each token (0 at file scope), and whether
         # the token is in a function body: its outermost brace follows a
         # function definition's header, `int NAME (...)`, `void NAME (...)`
@@ -413,9 +454,9 @@ def check(text, allow=()):
                 d += 1
             elif t[2] == "}" and d:
                 d -= 1
-        # A nested definition (GNU C) would take its enclosing
-        # function's header: such a unit gets no strinit allowance.
-        if not nested_def(toks, depth):
+        # Every header the generator's (file scope), and none nested (GNU
+        # C, which would take its enclosing function's header).
+        if headers_ok(toks, depth) and not nested_def(toks, depth):
             strinit = strinit_ok(toks, depth, body)
     for i, (ln, kind, val) in enumerate(toks):
         if i in strinit:

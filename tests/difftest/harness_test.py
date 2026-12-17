@@ -782,11 +782,22 @@ def run(d):
           "int f(int n; int a[n], int n) { return g(sizeof \"x\", 1); }\n"))
       and not check_slice.check("int g(int a, int b) { return a + b; }\n"
                                 "static int *h(int x0, int *x1) { return x1 + g(sizeof \"x\", x0); }\n", ("strinit",)))
-    # A lone CR ends a line (and a `//` comment) for gcc: the check reads
-    # the same lines.
-    t("lexical slice check: a lone CR ends a line comment, as for gcc",
-      bool(check_slice.check("char a[] = \"x\" // c\r, b[2]\n;\n", ("strinit",)))
-      and not check_slice.check("char a[] = \"x\"; // c\rchar b[] = \"y\";\r", ("strinit",)))
+    # The byte allowlist (PLAIN_BYTES): printable ASCII, newline and tab
+    # only; any other byte withholds the allowance, wherever it is.
+    t("lexical slice check: --allow strinit takes nothing from a unit with a byte outside printable ASCII, newline and tab",
+      all(bool(check_slice.check("char a[] = \"x\"; // c" + b + "\n", ("strinit",)))
+          for b in ("\r", "\x00", "\f", "\v", "\x7f", "\x01", "\u00e9"))
+      and bool(check_slice.check("char a[] = \"x\" // c\r, b[2]\n;\n", ("strinit",)))
+      and not check_slice.check("char a[] = \"x\";\t// c\n", ("strinit",)))
+    # The header allowlist (headers_ok): every file-scope declarator is
+    # one the generator writes; a prototype with an unnamed parameter, an
+    # old-style or grouped declarator, or another return type, is not.
+    t("lexical slice check: --allow strinit takes nothing from a unit with a header the generator does not write",
+      all(bool(check_slice.check(x + "char a[] = \"x\";\n", ("strinit",))) for x in (
+          "int h(int);\n", "int h();\n", "int (h)(void);\n", "int h(x) int x; { return x; }\n",
+          "int *h(int *p, int);\n"))
+      and not check_slice.check("int h(int x, int *p);\nstatic void k(void);\nint *m(const int *restrict q);\n"
+                                "char a[] = \"x\";\n", ("strinit", "const")))
     # A nested definition (GNU C) would take main's header: refused, the
     # unit given no strinit allowance (not refused for the unrelated
     # forms: a block, a control statement, a call).

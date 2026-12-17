@@ -2168,16 +2168,9 @@ number `n` of elements of an
 integer type of the slice (`intKindOk`, a restriction of the slice, not
 of the rule), with no volatile part and not
 inside a volatile object (`C.volAbove`), and `count` and `units` with: `count = min n units.size`, and at most one unit, the last,
-not copied (`units.size ≤ n + 1`). Nothing here, nor in `StringStepOK`,
-checks that the last unit is a null: the default elaboration keeps the
-literal's terminating null last (C17 6.4.5p6), the frontend's permissive
-truncation of an overlong literal (`char a[2] = "abc"`, units `[97,
-98]`) removes it (docs/TRUST.md). For the counts, the frontend's
-`WellTyped` gives only `count ≤ n` and `count ≤ units.size`
-(`StringStepOK`, which also checks a string element kind, which an
-enumeration's compatible kind passes, and that each unit's number is
-below `2 ^ width`); the non-enumerated `.int` element type of the rule
-is checked here. -/
+not copied (`units.size ≤ n + 1`). No null is checked. For the
+frontend's own check see `StringStepOK`; for the units the elaboration
+gives see docs/TRUST.md. -/
 def strArrOk (cs : Array Composite) (ty : QualType) (path : Array SubobjectStep) (sty : QualType)
     (units : Array Nat) (count : Nat) : Bool :=
   match sty.ty with
@@ -2208,13 +2201,9 @@ exists (`C.subobject`: elements within their arrays, members that are no
 bit-fields) within the object (`initFits`); a store's is of a type of
 the slice (`QualType.slice?`: not `volatile`, say), and a string step's
 an array `strArrOk` admits. A zero step checks only its path and fit
-here (for typing's zero case see `Typed.initStep`). The
-store and string checks are `Typed.initStep`'s facts of the
-subobject, so that an initialiser the lowering cannot store
-is refused here, never an internal error. Its path also meets no array
-of arrays (`rowsOnPath`): not a fact `Typed.initStep` needs (a zero step
-over a member `int m[2][3]` would type and lower), but a restriction of
-the intake, which keeps the slice as it was before `C.subobject` had
+here. For typing see `Typed.initStep`. Its path also meets no array
+of arrays (`rowsOnPath`), a restriction of the intake (see
+`Typed.initStep`, which does not ask it), which keeps the slice as it was before `C.subobject` had
 paths through arrays of arrays. For when a store is exempt from the
 subobject's type check, see the `.store` case below (both object
 classifiers, `QualType.object?` and `QualType.compObject?`, `none`);

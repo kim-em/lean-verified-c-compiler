@@ -623,20 +623,10 @@ overlong literal) and `count` (`char s[2] = "ab"` gives `units = [97,
 98, 0]`, `count = 2`, no null copied), and checks that the literal's
 prefix suits the element type (6.7.9p14, p15); the AST carries no
 prefix, so that correspondence is the frontend's, trusted as the rest of
-its elaboration is. The judgement's `StringStepOK` checks, on the AST,
-that the path is a fixed array of a string element kind (which an
-enumeration's compatible kind passes), that each unit's number is below
-`2 ^ width` of the element (signed `char`'s `-1` is the unit 255), and
-`count ≤ n` and `count ≤ units.size`. The slice
-adds what `C.Step.initString` asks beyond them (`Slice.strArrOk`:
-`count = min n units.size`, `units.size ≤ n + 1`, no volatile part or
-enclosing volatile object, a non-enumerated `.int` element type) and
-restrictions of its own, an integer kind of the slice (`intKindOk`) and
-no row of an array of arrays (`rowsOnPath`). `Typed.initStep` states
-the subobject, its fit, the kind, the volatility and the counts for the
-proofs (`Typed.strStep_facts`); the row restriction is
-`Slice.compInitStep`'s alone (a step into a row of `char a[2][3]`
-passes `Typed.initStep`). `Scoped` follows from `Typed` and `InSlice`
+its elaboration is. For the judgement's check on the AST see
+`StringStepOK`; for what the slice adds see `Slice.strArrOk` and
+`Slice.compInitStep`; for the rule see `C.Step.initString`; for the
+facts the proofs take see `Typed.initStep` and `Typed.strStep_facts`. `Scoped` follows from `Typed` and `InSlice`
 (`Proof.WellTyped.scoped_of_typed`, so `scoped_of_wt` from `WellTyped`):
 its scoping is `Typed.func`'s `stmtScoped`, and the slice admits an
 integer conversion kind only between integer types (`Slice.checkConv`),

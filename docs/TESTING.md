@@ -286,19 +286,19 @@ token (`check_slice.strinit_ok`), and nothing it would have to parse:
   four digits, no leading zero, at least the literal's number of
   decoded code units (explicit zero units included, the appended null
   not);
-- `sizeof LIT` opening a call's arguments in a function body (whose outermost brace follows a whole header `[static] int NAME (...)`,
-  `[static] void NAME (...)` or `[static] int * NAME (...)` at the start
-  of the file or after `;` or `}`; braces nested inside the body, a
-  compound literal's say, do not change it),
+- `sizeof LIT` opening a call's arguments in a function body (whose
+  outermost brace follows a header the generator writes, see
+  `check_slice.fn_header`; braces nested inside the body, a compound
+  literal's say, do not change it),
   the token prefix `NAME ( sizeof LIT ,` (`dt_add(sizeof LIT, ...)`;
   `f(sizeof LIT)` is refused);
 where `LIT` is a run of adjacent unprefixed literals, each of letters,
 digits, spaces and three-digit octal escapes up to `\377`, and an
 optional final two-digit hex escape. Every other string or character literal, and every
 other `char`, `unsigned` or `sizeof` (without `--allow ints`), is
-refused, as is every such literal in a unit with a line splice, a
-digraph or a trigraph spelled anywhere (see `check_slice.ALT_SPELLING`)
-or with a possible nested function definition (see `check_slice.nested_def`),
+refused, as is every such literal in a unit outside the allowance's
+allowlist (see `check_slice.PLAIN_BYTES`, `check_slice.headers_ok`,
+`check_slice.nested_def` and `check_slice.ALT_SPELLING`),
 including many forms the real intake accepts (`signed char`,
 `const`, braces, later declarators, other escapes, prefixed literals):
 the check over-refuses rather than parse C. Not parsing, it may also

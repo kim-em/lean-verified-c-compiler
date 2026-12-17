@@ -668,11 +668,10 @@ a[8] = "ab";` (zero fill, 6.7.9p21), `char a[2] = "ab";` (the null
 dropped), `unsigned char s[] = {u8"\u00e9"};`, `wchar_t w[4] = L"ab"`,
 `unsigned short u[] = u"..."`, `unsigned int U[2] = U"\x10ffff"` and the member
 of a structure (`struct S { char s[4]; } x = { "ab" };`) are in. The
-intake's admission differs from the language rule, which the frontend
-has already applied: see `Slice.strArrOk` and `Slice.compInitStep` (for
-the semantics' rule see `C.Step.initString`). Since the qualifiers slice (#222), `const` arrays are
-in too: `const char s[] = "ok";` automatic (`const` alone does not
-stop it, see `Slice.strArrOk`; initialisation is no modification, 6.7.3p6) and at file scope
+intake's admission: see `Slice.strArrOk` and `Slice.compInitStep`; the
+rule: see `C.Step.initString`. Since the qualifiers slice (#222), `const` arrays are
+in too: `const char s[] = "ok";` automatic (see `Slice.strArrOk`;
+initialisation is no modification, 6.7.3p6) and at file scope
 (in `.rodata`, *Qualifiers*). The slice's other restrictions still
 apply: a structure with a `const` member is refused, its type at the
 definition (`slice.type`) and each access to the member as well
@@ -714,50 +713,25 @@ a nested structure (`struct S { struct { char a[2]; } inner; } s = {
 "a" };`) it records one while probing whether the literal initialises
 the enclosing structure, then uses only the code units for the member.
 `prune`, not the elaboration, removes such an entry, as it removes the
-literal of `sizeof "abc"`. `InSlice.strings` (a unit `InSlice` admits has no
-`StringData`, `InSlice p → p.strings = #[]`; `prune` keeps only the
-literals that kept definitions designate) is unchanged: `slice.string` refuses the
+literal of `sizeof "abc"`. `InSlice.strings` (see there, and `prune`) is unchanged: `slice.string` refuses the
 entries that survive `prune`. A literal as an
 expression (`char *p = "hi";`, `f("hi")`, `"hi"[0]`) is still refused
 (`slice.string`, `slice.expr`): its object needs the start memory to
 place the literal's block at its label, which the main statements'
 `ImageMem` does not yet say (ledger decision 49; the next PRs).
 
-* The intake (`Slice.checkInitStep`, `checkStaticInit`, `compInitStep`,
-  `strArrOk`; `Typed.initStep`): a static array's typed
-  `StaticInit.string` (its code units) is accepted by `checkStaticInit`,
-  its startup bytes the frontend's flattened `GlobalInit.flat`, as for
-  any static initialiser; `strArrOk` is not checked on it. An automatic
-  `InitStep.string path units count` is accepted when its subobject
-  exists within the object (`initFits`), its path meets no array of
-  arrays (`rowsOnPath`, as for the other automatic initialisation steps: `char a[2][4] = {"ab",
-  "cd"};` is refused), and `strArrOk` holds: the subobject is an array
-  of a known number `n` of elements of an integer type of the slice, with
-  no volatile part and inside no volatile object, and `count = min n
-  units.size` and `units.size ≤ n + 1`. Of these, `Step.initString`'s
-  own static premises are the subobject (`C.subobject` resolving the
-  path), the array of a `.int` element type, the volatility, the count
-  and the room; `initFits` is the intake's containment check, which the
-  progress proof combines with the invariant relating the object to its
-  block to give the rule's run-time bound (the static check `Typed.fits`;
-  the derivation, see `Proof.Progress.fits_bound`); and the
-  integer kinds (`intKindOk`) and the rows (`rowsOnPath`) are
-  restrictions of the slice, which the rule does not ask. The rule's run-time premises, a live block and a
-  write within it (`blk.alive`, `off + n * unitSize ≤ blk.size`), are not
-  checked by the intake: the progress invariant establishes them for the
-  block being initialised. For the counts, the frontend's `WellTyped`
-  gives only `count ≤ n` and `count ≤ units.size` (its `StringStepOK`
-  also checks a string element kind, which an enumeration's compatible
-  kind passes, and that each unit's number is below `2 ^ width`, so
-  signed `char`'s `-1` is the unit 255), so the two premises beyond them, `count` equal to
-  the minimum and room for every unit but the last, are checked here
-  (`slice.init`, *a string initialiser of a subobject of type ... is
-  outside the slice*, naming the premise that fails)
-  and stated by `Typed.initStep` for the proofs (`Typed.strStep_facts`).
-  A `volatile char s[3] = "ab"` is refused already as a volatile object
+* The intake: for a static array's typed `StaticInit.string` see
+  `Slice.checkStaticInit` and `Slice.checkGlobal`; for an automatic
+  `InitStep.string` see `Slice.compInitStep`, `Slice.strArrOk`,
+  `Slice.initFits`, `Slice.rowsOnPath` and `Slice.strWhy` (its
+  `slice.init` message); for the rule see `C.Step.initString`, and for
+  its run-time premises `Proof.Progress.fits_bound` and the progress
+  invariant; for the frontend's own check see `StringStepOK`; for the
+  facts the proofs take see `Typed.initStep` and `Typed.strStep_facts`.
+  A `volatile char s[3] = "ab"` is refused as a volatile object
   (`slice.type`) and by the string step (`slice.init`); a designated
-  initialiser of an automatic volatile-qualified object, or of an array
-  of volatile elements, is refused first, by the driver (`slice.volatile-designator`,
+  initialiser of an automatic volatile object is refused first, by the
+  driver (see `Driver.VolInit`; `slice.volatile-designator`,
   tests/intake/reject/string-init-volatile-designator.c).
 * The lowering (`Lower.initStep`, `strStores`): the copied units' bytes
   (`strData`, each unit little-endian at the element's width), stored
