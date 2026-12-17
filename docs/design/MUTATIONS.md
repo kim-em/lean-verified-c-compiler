@@ -3909,6 +3909,10 @@ given the enum-table argument they lacked (`ToAbi L.target #[] #[]`),
 and the new `ea-ofabi-complete`, `ea-toabi-complete`,
 `ea-missingenum-complete` and `ea-retoutub-enums`, run once with
 `LAKE_ARTIFACT_CACHE=false -j 4`: all ten killed.
+After round 9 (and merging main's thread-local storage, #156, whose
+`SemTestsTls` return proofs took the enum table), the new
+`ea-noreturn-enums` (`Step.extRetNoreturnUB` reading with unit 0's table),
+run once with `LAKE_ARTIFACT_CACHE=false -j 4`: killed.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
@@ -3919,6 +3923,7 @@ and the new `ea-ofabi-complete`, `ea-toabi-complete`,
 | `ea-toabi-complete` | C/Value | ToAbi.enum: an incomplete entry passed as its placeholder type | C/SemTestsEnumAbi `toAbi_enum_compatible` | not measured |
 | `ea-missingenum-complete` | C/Step | ToAbiRet.missingEnum: an incomplete entry has a missing value | C/SemTestsEnumAbi `toAbiRet_missing_enum` | not measured |
 | `ea-retoutub-enums` | C/Step | Step.retOutUB: checked with unit 0's enum table | C/SemTestsEnumAbi `retOut_enum_own_table` | not measured |
+| `ea-noreturn-enums` | C/Step | Step.extRetNoreturnUB: read with unit 0's enum table | C/SemTestsEnumAbi `extRet_noreturn_enum` | not measured |
 | `ea-callub-enumparam` | C/Step | Step.callUB: a call into a definition with an enumerated parameter is undefined | C/SemTestsEnumAbi `int_enum_param_not_ub` | not measured |
 | `ea-intenumcall-compat` | C/Step | IntEnumCall: a call through an incompatible type into a definition with an enumerated parameter is stuck | C/SemTestsEnumAbi `int_enum_incompat_ub` | not measured |
 | `ea-intenumcall-args` | C/Step | IntEnumCall: a call with too few arguments into such a definition is stuck | C/SemTestsEnumAbi `int_enum_arity_ub` | not measured |

@@ -33,7 +33,7 @@ enumerated type's compatible integer type (C17 6.7.2.2p4,
   missing value of an `enum` function is any bits of the compatible
   type's width, and no other width);
 * the unit's own table at the steps: `extRet_enum_unit_table`,
-  `retOut_enum_step`, `retOut_enum_own_table`, `extCall_enum_step`, `callIn_enum_unit_table` (unit 1's enum 0 is 32 bits
+  `extRet_noreturn_enum`, `retOut_enum_step`, `retOut_enum_own_table`, `extCall_enum_step`, `callIn_enum_unit_table` (unit 1's enum 0 is 32 bits
   wide, unit 0's 8: `Step.extRet`, `Step.retOut` and
   `CallStep.external` use the table of the activation's unit, and a
   callback's violation the callee's);
@@ -241,6 +241,10 @@ def getTy : FunType := .mk (eTy 0) [] false true
 
 def getDecl : FunctionDecl := { fd "get" .external .none none with type := getTy }
 
+/-- `_Noreturn enum u stop(void);`, declared by unit 1, defined by the
+environment. -/
+def stopDecl : FunctionDecl := { fd "stop" .external .none none with type := getTy, noreturn := true }
+
 /-- The old-style `void cbk(x) enum u x; { return; }` (C17 6.9.1p13): no
 prototype, its parameter declared `enum u` and passed as its promoted
 type, `unsigned int` (6.5.2.2p6). -/
@@ -252,10 +256,11 @@ def cbkDecl : FunctionDecl :=
   { fd "cbk" .external .external (some cbkBody) with type := .mk (.mk .void {} none) [] false false }
 
 /-- Two units whose enum 0 differ in width; unit 1 defines `cb` and
-declares `take` and `get`, and defines the old-style `cbk`. -/
+declares `take`, `get` and the `_Noreturn` `stop`, and defines the
+old-style `cbk`. -/
 def L2e : Linked :=
   { target := T,
-    units := [{ unitA with enums := #[eInfo .uchar #[("C", 200)]] }, { unitE with functions := #[cbDecl, takeDecl, getDecl, cbkDecl] }] }
+    units := [{ unitA with enums := #[eInfo .uchar #[("C", 200)]] }, { unitE with functions := #[cbDecl, takeDecl, getDecl, cbkDecl, stopDecl] }] }
 
 /-- An activation of unit 1, of a function returning its enum 0. -/
 def act1 : Act :=
@@ -281,6 +286,34 @@ theorem extRet_enum_unit_table (m : Mem) :
       generalize hav : AbiVal.mk 8 7 = av at h
       cases h with
       | int _ _ hn => cases hn; cases hav
+
+/-- A pending call to the `_Noreturn` external `stop`, from unit 1. -/
+def stopFrame1 : Frame := .pending "stop" [] [] (eTy 0) (.hole []) .discard .stop act1
+
+/-- **A return from unit 1's `_Noreturn enum u stop(void)` is read with
+unit 1's table too** (`Step.extRetNoreturnUB`, C17 6.7.4p8): 32 bits
+are a value, so the return is undefined after its event; 8 bits, the
+width of unit 0's enum 0, are no value, so that return is the
+environment's violation and not the program's undefined behaviour. -/
+theorem extRet_noreturn_enum (m : Mem) :
+    Step L2e EnvSpec.any log (.wait [stopFrame1] m) (some (.extRet (some (.mk 32 7)) [])) .wrong ∧
+      EnvViolation L2e EnvSpec.any log [stopFrame1] m (.extRet (some (.mk 8 7)) []) ∧
+      ¬ Step L2e EnvSpec.any log (.wait [stopFrame1] m) (some (.extRet (some (.mk 8 7)) [])) .wrong := by
+  have hno : ∀ m₂ v, ¬ OfAbiRet L2e (L2e.comps act1.unit) (L2e.enums act1.unit) m (eTy 0).ty (some (.mk 8 7)) m₂ v := by
+    intro m₂ v h
+    cases h with
+    | val h =>
+      cases h with
+      | enum he _ h =>
+        cases he
+        generalize hav : AbiVal.mk 8 7 = av at h
+        cases h with
+        | int _ _ hn => cases hn; cases hav
+  refine ⟨.extRetNoreturnUB trivial .nil (.val (.enum rfl rfl (OfAbi.int (n := 4) (v := 7) (by decide) rfl rfl)))
+      ⟨(1, stopDecl), by rw [show L2e.funDecls ⟨none, "stop"⟩ = [(1, stopDecl)] from rfl]; simp, rfl⟩,
+    .inr ⟨m, .nil, .inr (.inr ⟨_, _, _, _, _, _, _, _, _, rfl, fun ⟨m₂, v, h⟩ => hno m₂ v h⟩)⟩, fun h => ?_⟩
+  cases h with
+  | extRetNoreturnUB _ hops hv _ => cases hops; exact hno _ _ hv
 
 /-- **A function of unit 1 returning its enum 0 to the environment returns
 32 bits** (`Step.retOut`, with unit 1's table); with unit 0's table the

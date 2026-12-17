@@ -914,8 +914,9 @@ other are still compared by `Linked.enumRel`. So `enum E *` and
 are compatible, and with them `enum F *` and `enum F *` in another
 parameter, but `enum E` and another enumerated type with the same
 compatible type are not. Compatible types (`Linked.CompatTy`) are
-compatible up to enumerated types, so every call `CallReady` accepts is
-one `IntEnumCall` accepts. -/
+compatible up to enumerated types, so every call into a definition of
+the units with an enumerated parameter (`EnumParams`) that `CallReady`
+accepts is one `IntEnumCall` accepts. -/
 def EnumCompatTy (u₁ u₂ : Nat) (t₁ t₂ : CType) : Prop :=
   L.CompatTy u₁ u₂ t₁ t₂ ∨ L.CompatTy u₁ u₂ (alignEnums (L.enums u₁) t₁ t₂) (alignEnums (L.enums u₂) t₂ t₁)
 

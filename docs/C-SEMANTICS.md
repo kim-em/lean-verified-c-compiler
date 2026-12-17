@@ -6839,7 +6839,11 @@ checked for compatibility (*Type compatibility*).
   A third (Codex round 8): a call of `enum E get(void)`, declared so by
   the caller, whose definition the environment's typed contract gives as
   `unsigned get(void)`: `ExtDefOK` compares the two by
-  `Linked.CompatTy`, so the call is undefined before it can return.
+  `Linked.CompatTy`, so the call is undefined before it can return. A
+  fourth (Codex round 9): `((void (*)())take)(1u)` for the environment's
+  `void take(enum E)`: `ExtTypeOK`'s `funCompatIn` counts the enumerated
+  parameter as changed by the promotions (`promoChanges`), and its
+  `ArgsOK` does not match `unsigned int` with `enum E`.
 * Less defined than C17 where the frontend gives one atomic structure
   type two alignments (https://github.com/kim-em/lean-c-frontend/issues/162):
   `typedef _Atomic struct S A;` before `struct S { int a, b; }` is
