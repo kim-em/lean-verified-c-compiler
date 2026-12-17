@@ -11,8 +11,11 @@ import Lean.Compiler.IR
 /-!
 # Tests of instruction selection
 
-Independent of the proofs: they import only `select` and the `Mx`
-definitions. Selection of a whole function runs `Cfg` liveness (the
+They check the generated code directly, without appealing to
+`Select.correct`. They import `select` (which brings in the rules and,
+since every `Rule` carries its proofs, the rules' soundness proofs), the
+`Mx` definitions, and `Cfg.Ssa.checkUnit` for the SSA form of a fixture.
+Selection of a whole function runs `Cfg` liveness (the
 entry zeroing), a well-founded solver the kernel does not reduce, so the
 tests of whole functions evaluate (`#guard`) that selection gives the
 `Mx` function written out, and the runs are kernel proofs about that
