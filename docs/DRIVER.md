@@ -209,10 +209,7 @@ library that `-l` finds and that is a linker script, and a
 `-R`/`--just-symbols` operand that is no object (ld reads it as a
 script), are not scanned.
 
-**Preprocessor.** `-I`, `-D`, `-U` (joined or separate; with C input,
-an operand with a newline or carriage return is refused, since gcc's
-preprocessor ends the operand's line there and lean-c-frontend does not:
-the coordinator, on #187's twenty-fourth review), `-include`,
+**Preprocessor.** `-I`, `-D`, `-U` (joined or separate), `-include`,
 `-imacros`, `-isystem`, `-iquote`, `-idirafter`, `-iprefix`,
 `-iwithprefix`, `-iwithprefixbefore`, `-isysroot`, `-imultilib`,
 `-nostdinc`, `-undef`, `-trigraphs`, `-Wp,…`, `-Xpreprocessor` (read as
@@ -222,7 +219,13 @@ wherever the host gcc preprocesses the user's assembly (`gcc -S -P x.S`
 writes no line markers, `gcc -c -H x.S` reports the include tree); for
 compiled C, `-H` (and, for a saved `.i`, `-P`, `-C`, `-CC`) reach its one
 preprocessing pass, while the dumps (`-d…`), which GCC ignores when
-compiling, do not.
+compiling, do not. When lean-c-frontend compiles or checks C (`-c`,
+`-S`, linking, `-fsyntax-only`, `--check-image --c-unit`), an operand
+of `-D` or `-U` with a newline or carriage return is refused: gcc's
+preprocessor ends the operand's line there, and lean-c-frontend does
+not (the coordinator, on #187's twenty-fourth review). The host-only
+modes, `-E`, `-M` and `-MM` on a `.c` file, pass the operand to gcc,
+which reads it as it does.
 
 **Dependency files.** `-M`, `-MM`, `-MD`, `-MMD`, `-MF`, `-MT`, `-MQ`,
 `-MP`, `-MG`, with escaping as GCC's (spaces, `$`, `#`). Names follow
@@ -837,9 +840,11 @@ of a `-U` operand's line (an unterminated comment, a forbidden universal
 character name) take C23's digit separators from the dialect, `-std=c23`
 or `-std=gnu23`, not from the host gcc, though GCC 11 under `-std=c2x`
 does not lex them, so a contrived operand such as `-U "X 1'a /*"` can
-be judged otherwise than gcc judges it (#187's twenty-ninth review). Otherwise the invocation is refused ("the host
-gcc's compile default depends on this invocation's options"); give
-`-fpie`, `-fPIE` or `-fno-pie`. On a stock GCC none of those options
+be judged otherwise than gcc judges it (#187's twenty-ninth review).
+When an options probe's macros differ from its reference run's, the
+invocation is refused ("the host gcc's compile default depends on this
+invocation's options"); give `-fpie`, `-fPIE` or `-fno-pie`, which
+skip the probes (not the checks of `-U` operands above). On a stock GCC none of those options
 changes the level. The headers the probes read (listed by a dependency
 file each one's preprocessor writes, in the driver's scratch directory)
 are reads of the build: no output, time report or `--emit-c-unit -o`

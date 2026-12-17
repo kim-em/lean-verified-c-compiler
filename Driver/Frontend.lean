@@ -209,8 +209,9 @@ def badUndef (v : String) : String :=
 def macroOperands (flag : String) : List String → List String
   | a :: v :: rest =>
     if a == flag then v :: macroOperands flag rest
-    -- Another option's separate operand (`-I -Ux`, a directory) is not one.
-    else if cppJoinable.contains a || cppSeparate.contains a then macroOperands flag rest
+    -- Another option's separate operand (`-I -Ux`, a directory), or a
+    -- word forwarded by `-Xpreprocessor`, is not one.
+    else if cppJoinable.contains a || cppSeparate.contains a || a == "-Xpreprocessor" then macroOperands flag rest
     else if a.startsWith flag then (dropS a 2) :: macroOperands flag (v :: rest) else macroOperands flag (v :: rest)
   | [a] => if a.startsWith flag then [dropS a 2] else []
   | [] => []

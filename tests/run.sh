@@ -541,6 +541,12 @@ if "$cc" -std=c17 -DLOCAL=3 -U 'LOCALé' -fsyntax-only "$out/fakepie/pt/ucn.c" 2
    && has 'a newline or carriage return in a macro operand' < "$out/fakepie/err2" \
    && ! "$cc" -std=c17 -fPIE "-D$(printf 'LOCAL\nX')" -fsyntax-only "$out/fakepie/pt/up.c" 2>"$out/fakepie/err2" \
    && has "D 'LOCAL.nX': a newline or carriage return" < "$out/fakepie/err2" \
+   && ! PATH=/nonexistent "$cc" --check-image="$out/fakepie/pm-no-pie" --c-unit="$out/fakepie/pm.c" -D "$(printf 'X\nY')" 2>"$out/fakepie/err2" \
+   && has 'a newline or carriage return in a macro operand' < "$out/fakepie/err2" \
+   && "$cc" -E -D "$(printf 'CRV=2\r3')" "$out/fakepie/pt/up.c" >/dev/null 2>>"$out/fakepie/err" \
+   && "$cc" -M -D "$(printf 'CRV=2\r3')" "$out/fakepie/pt/up.c" >/dev/null 2>>"$out/fakepie/err" \
+   && ! "$cc" -c -Xpreprocessor -I -Xpreprocessor "$(printf -- '-DX\nY')" "$out/fakepie/pt/up.c" -o "$out/fakepie/xp.o" 2>"$out/fakepie/err2" \
+   && ! has 'a newline or carriage return in a macro operand' < "$out/fakepie/err2" \
    && ! "$cc" -std=c17 -fPIE -DLOCAL -U 'LOCAL \u0041' -fsyntax-only "$out/fakepie/pt/nl.c" 2>"$out/fakepie/err2" \
    && has 'C17 6.4.3p2 forbids' < "$out/fakepie/err2" \
    && ! gcc -std=c17 -fPIE -DLOCAL -U 'LOCAL \u0041' -fsyntax-only "$out/fakepie/pt/nl.c" 2>/dev/null \
@@ -564,7 +570,7 @@ if "$cc" -std=c17 -DLOCAL=3 -U 'LOCALé' -fsyntax-only "$out/fakepie/pt/ucn.c" 2
    && gcc -std=c17 -fPIE -U '__PIE__\u00' -fsyntax-only "$out/fakepie/pt/up.c" 2>>"$out/fakepie/err" \
    && ! "$cc" -U ' /**/__STDC_NO_THREADS__' -fsyntax-only "$out/fakepie/pt/ucn.c" -DLOCAL 2>"$out/fakepie/err2" \
    && has "is not supported with C input: '__STDC_NO_THREADS__'" < "$out/fakepie/err2"; then
-  pass "code model: -U reads the whole identifier (a UCN, UTF-8), -U 'LOCAL\\u00E9' undefines LOCALé, -U '__PIE__\\u00' (no UCN) undefines __PIE__, an initial combining mark, an unterminated comment (after a C23 digit separator too) and a forbidden UCN on the line (Annex D.2 at an identifier's start, UTF-8 too; not after an exponent's sign) are refused, a newline or carriage return in a -D or -U operand is refused, an include directory named '-D __STDC_NO_THREADS__' is no -D, and a spelled-out -U of a profile macro is refused"
+  pass "code model: -U reads the whole identifier (a UCN, UTF-8), -U 'LOCAL\\u00E9' undefines LOCALé, -U '__PIE__\\u00' (no UCN) undefines __PIE__, an initial combining mark, an unterminated comment (after a C23 digit separator too) and a forbidden UCN on the line (Annex D.2 at an identifier's start, UTF-8 too; not after an exponent's sign) are refused, a newline or carriage return in a -D or -U operand is refused (passed to gcc under -E and -M; not read in an -Xpreprocessor word), an include directory named '-D __STDC_NO_THREADS__' is no -D, and a spelled-out -U of a profile macro is refused"
 else fail "code model: -U names: $(head -3 "$out/fakepie/err") $(head -2 "$out/fakepie/err2")"; fi
 #     A probe that fails is the build's failure (#187's eighth review);
 #     the files the build reads are then not known, so no time report

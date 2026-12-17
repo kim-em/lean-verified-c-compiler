@@ -1117,8 +1117,8 @@ theorem macro_names : True := by
   run_tac expectEq (undefOperands ["-I", "-Ux", "-UY", "-U", "Z"]) ["Y", "Z"]
   -- A newline or carriage return in a `-D` or `-U` operand, joined or
   -- separate (the coordinator, on #187's twenty-fourth review).
-  run_tac (expectEq ([["-DA=1\r+2"], ["-D", "A\nB"], ["-U", "A\r"], ["-I", "-DA\nB"], ["-DA=1", "-UB"]].map lineBreakOperand?)
-    [some ("-D", "A=1\r+2"), some ("-D", "A\nB"), some ("-U", "A\r"), none, none])
+  run_tac (expectEq ([["-DA=1\r+2"], ["-D", "A\nB"], ["-U", "A\r"], ["-I", "-DA\nB"], ["-DA=1", "-UB"], ["-Xpreprocessor", "-DA\nB"]].map lineBreakOperand?)
+    [some ("-D", "A=1\r+2"), some ("-D", "A\nB"), some ("-U", "A\r"), none, none, none])
   -- Not a digit nor a mark of Annex D.2 first (#187's seventeenth review).
   run_tac expectEq (macroOperandName "\\u0301foo") ""
   -- An unterminated comment, outside literals and `//` comments
