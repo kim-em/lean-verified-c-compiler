@@ -8,8 +8,8 @@ The checks, against lake-manifest.json and lakefile.toml:
 - Source. Every package of the manifest is a git package from
   https://github.com/ (PLAN.md: dependencies come from their public
   GitHub repositories, never through local paths). Every `[[require]]`
-  of lakefile.toml is a `git` requirement (no `path`, which Lake would
-  prefer) whose URL is the manifest's `url` for that package. The
+  of lakefile.toml sets only `name`, `git` and `rev` (no `path`, which
+  Lake would prefer, and no `subDir`), and its URL is the manifest's `url` for that package. The
   checkout's origin, after git's insteadOf rewrites, is that URL too.
   A manifest entry has no subDir, and its configFile stays inside the
   checkout (Lake's candidates for an extensionless name included). A
@@ -22,9 +22,11 @@ The checks, against lake-manifest.json and lakefile.toml:
 - Checkout. The checkout under the packages directory (the manifest's
   packagesDir, else lakefile.toml's, else .lake/packages, as Lake
   chooses) exists and is its own git repository. Its HEAD
-  is the manifest's `rev`. No tracked file differs from that commit,
-  and no index entry is marked assume-unchanged or skip-worktree, since
-  git status would not look at it. No untracked file is left that the
+  is the manifest's `rev`. Every file of that commit's tree has its
+  content in the checkout, compared by hash (git hash-object
+  --no-filters: no stat cache, no index flags, no clean filters), and
+  the index lists exactly the tree's files. The configuration file
+  Lake loads is one of the tree's files. No untracked file is left that the
   checkout's own .gitignore files do not cover: local excludes
   (.git/info/exclude, core.excludesFile) do not count.
 
@@ -62,8 +64,9 @@ except ImportError:  # Python < 3.11
     tomllib = None
 
 
-def git(path, *args):
-    """Run git in PATH, read-only. Returns (status, stdout)."""
+def git(path, *args, input=None, raw=False):
+    """Run git in PATH, read-only. Returns (status, stdout); stdout is
+    stripped text, or bytes when RAW."""
     # The caller's GIT_* variables are dropped, except those that carry
     # configuration (GIT_CONFIG_*), which Lake's own git runs would see too
     # (for example a url.*.insteadOf rewrite).
@@ -76,8 +79,8 @@ def git(path, *args):
     # No filesystem monitor (status would trust its change list, and could
     # start a daemon) and no untracked cache.
     r = subprocess.run(["git", "-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false", "-C", path, *args],
-                       capture_output=True, text=True, env=env)
-    return r.returncode, r.stdout.strip()
+                       capture_output=True, input=input, env=env)
+    return r.returncode, (r.stdout if raw else r.stdout.decode("utf-8", "replace").strip())
 
 
 def strip_name(n):
@@ -145,9 +148,15 @@ def requires_of(text, use_tomllib=True):
             # Any other line starting with a bracket: a header this reader
             # cannot classify, or an array continuation; refuse both.
             raise ValueError(f"line {n}: {cannot}: {t}")
+        # Every other line must be a whole `key = value` statement: a value
+        # whose brackets or braces do not close on its line, or a line with
+        # no `=`, could be the continuation of a multi-line value.
+        bare = re.sub(r'"[^"\\]*"|\'[^\']*\'', '""', t)
+        if "=" not in t or bare.count("[") != bare.count("]") or bare.count("{") != bare.count("}"):
+            raise ValueError(f"line {n}: {cannot}: {t}")
         if top:
             m = re.match(r"([A-Za-z0-9_-]+)\s*=", t)
-            if "=" in t and not m:
+            if not m:
                 raise ValueError(f"line {n}: {cannot}: {t}")
             if m and m.group(1) == "require":
                 raise ValueError(f"line {n}: {cannot}: {t}")
@@ -195,6 +204,60 @@ def load(root):
     return pkgs, chosen, requires
 
 
+def tree_entries(d):
+    """HEAD's tree in checkout D, as {path: (mode, oid)}, or None."""
+    rc, out = git(d, "ls-tree", "-r", "-z", "--full-tree", "HEAD", raw=True)
+    if rc != 0:
+        return None
+    entries = {}
+    for rec in out.split(b"\0"):
+        if rec:
+            meta, path = rec.split(b"\t", 1)
+            mode, _, oid = meta.decode().split(" ")
+            entries[path] = (mode, oid)
+    return entries
+
+
+def compare_tree(name, d):
+    """The problems of comparing checkout D's files with HEAD's tree, by
+    content (git hash-object --no-filters: no stat cache, no index flags,
+    no clean filters), and its index's paths with the tree's."""
+    entries = tree_entries(d)
+    if entries is None:
+        return [f"{name}: git ls-tree HEAD failed in the checkout (a missing object?)"]
+    problems, changed = [], []
+    blobs = []
+    for path, (mode, oid) in sorted(entries.items()):
+        f = os.path.join(d.encode(), path)
+        if mode == "160000":
+            problems.append(f"{name}: the checkout has a submodule, {path.decode(errors='replace')!r}")
+        elif mode == "120000":
+            rc, target = git(d, "cat-file", "blob", oid, raw=True)
+            if rc != 0 or not os.path.islink(f) or os.readlink(f) != target:
+                changed.append(path)
+        elif os.path.islink(f) or not os.path.isfile(f) or b"\n" in path:
+            changed.append(path)
+        else:
+            blobs.append((path, oid))
+    if blobs:
+        rc, out = git(d, "hash-object", "--no-filters", "--stdin-paths",
+                      input=b"".join(p + b"\n" for p, _ in blobs), raw=True)
+        got = out.decode().split()
+        if rc != 0 or len(got) != len(blobs):
+            problems.append(f"{name}: git hash-object failed in the checkout")
+        else:
+            changed += [p for (p, oid), h in zip(blobs, got) if h != oid]
+    if changed:
+        problems.append(f"{name}: the checkout has local changes ({len(changed)} file(s) differ from HEAD, "
+                        f"first: {changed[0].decode(errors='replace')!r})")
+    rc, out = git(d, "ls-files", "-z", raw=True)
+    if rc != 0:
+        problems.append(f"{name}: git ls-files failed in the checkout")
+    elif set(p for p in out.split(b"\0") if p) != set(entries):
+        problems.append(f"{name}: the checkout's index does not list HEAD's files")
+    return problems
+
+
 def check_checkout(name, d, rev, url):
     """The problems of the checkout D of package NAME, pinned at REV from URL."""
     # The checkout's own top level, so that a directory that is not a
@@ -214,28 +277,13 @@ def check_checkout(name, d, rev, url):
         problems.append(f"{name}: the checkout has no origin remote")
     elif norm_url(origin) != norm_url(url):
         problems.append(f"{name}: the checkout fetches from {origin}, lake-manifest.json from {url}")
-    rc, status = git(d, "status", "--porcelain", "--untracked-files=no", "--ignore-submodules=none")
-    if rc != 0:
-        problems.append(f"{name}: git status failed in the checkout (a missing object?)")
-    elif status:
-        first = status.splitlines()[0]
-        problems.append(f"{name}: the checkout has local changes ({len(status.splitlines())}, first: {first!r})")
+    problems += compare_tree(name, d)
     # Untracked files, filtered by the checkout's .gitignore files only.
     rc, others = git(d, "ls-files", "--others", "--exclude-per-directory=.gitignore")
     if rc != 0:
         problems.append(f"{name}: git ls-files --others failed in the checkout")
     elif others:
         problems.append(f"{name}: the checkout has untracked files ({len(others.splitlines())}, first: {others.splitlines()[0]!r})")
-    # git status does not compare files marked assume-unchanged (a
-    # lower-case tag in `ls-files -v`) or skip-worktree (`S`).
-    rc, listing = git(d, "ls-files", "-v")
-    if rc != 0:
-        problems.append(f"{name}: git ls-files failed in the checkout")
-    else:
-        hidden = [l[2:] for l in listing.splitlines() if l[:1].islower() or l[:1] == "S"]
-        if hidden:
-            problems.append(f"{name}: the checkout's index hides {len(hidden)} file(s) from git status "
-                            f"(assume-unchanged or skip-worktree, first: {hidden[0]!r})")
     return problems
 
 
@@ -279,6 +327,13 @@ def check(root):
             ([cfg, cfg + ".lean", cfg + ".toml"] if isinstance(cfg, str) else [cfg])
         if not all(inside(d, c) for c in cands):
             problems.append(f"{name}: lake-manifest.json's configFile {cfg!r} is not inside the checkout")
+        else:
+            # The one Lake loads must come from the pinned commit, not be
+            # an ignored local file.
+            tracked = tree_entries(d) or {}
+            present = [c for c in cands if os.path.lexists(os.path.join(d, c))]
+            if not present or any(os.path.normpath(c).encode() not in tracked for c in present):
+                problems.append(f"{name}: lake-manifest.json's configFile {cfg!r} is not a file of the pinned commit")
         problems += check_checkout(name, d, rev, url)
     for req in requires:
         name = req.get("name")
@@ -292,6 +347,9 @@ def check(root):
         url, rev = req.get("git"), req.get("rev")
         if "path" in req:
             problems.append(f"{name}: lakefile.toml requires it from a local path (PLAN.md: never through local paths)")
+        other = sorted(set(req) - {"name", "git", "rev", "path"})
+        if other:
+            problems.append(f"{name}: lakefile.toml's requirement sets {', '.join(other)}; this check knows only name, git and rev")
         if not isinstance(url, str):
             problems.append(f"{name}: lakefile.toml does not require it from a git URL")
         elif norm_url(url) != norm_url(str(p.get("url"))):
@@ -331,16 +389,16 @@ def main(argv):
 def selftest():
     """Each check, on a scratch root with one git package. The checks run
     without the host's global and system git configuration."""
-    saved = {k: os.environ.get(k) for k in ("GIT_CONFIG_GLOBAL", "GIT_CONFIG_NOSYSTEM")}
+    saved = {k: v for k, v in os.environ.items() if k.startswith("GIT_CONFIG")}
+    for k in saved:
+        del os.environ[k]
     os.environ.update({"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"})
     try:
         return selftest_cases()
     finally:
-        for k, v in saved.items():
-            if v is None:
-                os.environ.pop(k, None)
-            else:
-                os.environ[k] = v
+        for k in [k for k in os.environ if k.startswith("GIT_CONFIG")]:
+            del os.environ[k]
+        os.environ.update(saved)
 
 
 def selftest_cases():
@@ -370,6 +428,8 @@ def selftest_cases():
             f.write("/.lake\n")
         with open(os.path.join(pkg, "A.lean"), "w") as f:
             f.write("def a := 1\n")
+        with open(os.path.join(pkg, "lakefile.toml"), "w") as f:
+            f.write('name = "Dep"\n')
         g("add", "-A")
         g("commit", "-qm", "one")
         old = git(pkg, "rev-parse", "HEAD")[1]
@@ -444,6 +504,13 @@ def selftest_cases():
         os.remove(os.path.join(root, "lakefile.lean"))
         write(new, pkgs_dir="")
         expect("an empty packagesDir is reported", root, "unreadable: the packages directory (packagesDir) is empty")
+        os.makedirs(os.path.join(pkg, ".lake"), exist_ok=True)
+        with open(os.path.join(pkg, ".lake", "local.toml"), "w") as fh:
+            fh.write('name = "x"\n')
+        write(new, extra={"configFile": ".lake/local.toml"})
+        expect("a configFile that is an ignored local file fails", root, "is not a file of the pinned commit")
+        write(new, lake_extra='subDir = "sub"\n')
+        expect("a requirement with a subDir fails", root, "requirement sets subDir")
         os.symlink("/etc/hostname", os.path.join(pkg, "cfg.toml"))
         write(new, extra={"configFile": "cfg"})
         expect("an extensionless configFile whose .toml leaves the checkout fails", root, "configFile 'cfg' is not inside the checkout")
@@ -472,9 +539,9 @@ def selftest_cases():
         count = lambda: sorted(os.listdir(os.path.join(lz, ".git", "objects", "pack")))
         before_packs = count()
         write(new, name="Lz", url="https://github.com/t/lz")
-        expect("a partial clone with missing objects fails", root, "Lz: git status failed")
+        expect("a partial clone with missing objects fails", root, "Lz: git ls-tree HEAD failed")
         subprocess.run(["git", "-C", lz, "config", "protocol.file.allow", "always"], check=True, env=env)
-        expect("a partial clone with missing objects fails under protocol.file.allow=always", root, "Lz: git status failed")
+        expect("a partial clone with missing objects fails under protocol.file.allow=always", root, "Lz: git ls-tree HEAD failed")
         ok = count() == before_packs
         print(f"{'PASS' if ok else 'FAIL'} dep-pins selftest: the check fetches nothing into a partial clone")
         fails += not ok
@@ -509,9 +576,35 @@ def selftest_cases():
             g("update-index", flag, "A.lean")
             with open(os.path.join(pkg, "A.lean"), "w") as f:
                 f.write("def a := 4\n")
-            expect(f"an edit hidden by update-index {flag} fails", root, "index hides 1 file(s)")
+            expect(f"an edit hidden by update-index {flag} fails", root, "has local changes")
             g("update-index", flag.replace("--", "--no-"), "A.lean")
             g("checkout", "-q", "--", "A.lean")
+        # A same-size edit keeping the mtime, with core.trustctime=false:
+        # git status trusts its stat cache and calls the file clean.
+        g("config", "core.trustctime", "false")
+        f = os.path.join(pkg, "A.lean")
+        st = os.stat(f)
+        with open(f, "w") as fh:
+            fh.write("def a := 7\n")
+        os.utime(f, ns=(st.st_atime_ns, st.st_mtime_ns))
+        expect("a same-size edit that keeps the mtime fails", root, "has local changes")
+        g("checkout", "-q", "-f", "--", "A.lean")
+        g("config", "--unset", "core.trustctime")
+        # A clean filter (as Git LFS has) is never run.
+        mark = os.path.join(root, "filter-ran")
+        g("config", "filter.mark.clean", f"touch {mark}; cat")
+        with open(os.path.join(pkg, ".git", "info", "attributes"), "w") as fh:
+            fh.write("*.lean filter=mark\n")
+        with open(f, "w") as fh:
+            fh.write("def a := 8\n")
+        expect("an edit under a clean filter fails", root, "has local changes")
+        ok = not os.path.exists(mark)
+        print(f"{'PASS' if ok else 'FAIL'} dep-pins selftest: the check runs no clean filter")
+        fails += not ok
+        os.remove(os.path.join(pkg, ".git", "info", "attributes"))
+        g("config", "--remove-section", "filter.mark")
+        g("checkout", "-q", "-f", "--", "A.lean")
+        expect("the pinned checkout passes after the filter case", root, None)
         index = os.path.join(pkg, ".git", "index")
         before = os.stat(index).st_mtime_ns
         os.utime(os.path.join(pkg, "A.lean"), (0, 0))
@@ -551,6 +644,7 @@ def selftest_cases():
                            ("an inline require array", 'require = [{name = "Dep", rev = "abc"}]\n'),
                            ("an escaped require header", '[[ "\\u0072equire" ]]\nname = "Dep"\nrev = "abc"\n'),
                            ("a quoted packagesDir", "packagesDir = 'deps'\n"),
+                           ("a nested-array continuation", 'x = [\n  [1],\n]\nrequire = [{name = "Dep", path = "x"}]\n'),
                            ("a multi-line string", 'description = """\n[example]\n"""\nrequire = [{name = "Dep", path = "x"}]\n')]:
             try:
                 requires_of(text, use_tomllib=False)
