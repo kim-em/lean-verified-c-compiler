@@ -7,8 +7,14 @@ choice of the definitions in `VerifiedCC/C/`, with the clauses of the
 standard that justify them. Clause numbers are those of ISO/IEC 9899:2011
 (WG14 N1570); C17 does not change them for anything used here, though
 its final draft N2176 numbers a few paragraphs differently (6.7.3p6 and
-p9 here are its p7 and p10), and every citation, the *More defined than
-C17* annotations' included, uses N1570's numbers. Pointer
+p9 here are its p7 and p10). Citations, the *More defined than C17*
+annotations' included, use N1570's numbers, except these, which use
+C17's: 6.7.5p8 (N1570's 6.7.5p7), footnote 97 (N1570's footnote 95),
+and 7.17.7.4p2 where it is cited for comparing memory contents (C17's
+normative wording; N1570's p2 compares values, with `memcmp` only in the
+note in p3). Making this list complete is part of the inventory's
+mechanical check (docs/design/C17-PROFILE.md, *Open for the
+inventory*). Pointer
 provenance follows ISO/IEC TS 6010 (PNVI-ae-udi). Where the semantics
 fixes something the standard leaves to the implementation, or restricts
 the supported domain beyond the standard, this is said explicitly
@@ -2187,7 +2193,7 @@ execution is outside the theorems. Refusing the mode-setting and
 flag-testing functions in the intake is planned (the intake PR of this
 slice). Until then a call of `fetestexcept(FE_INVALID)` with
 `FENV_ACCESS` off, undefined under 7.6.1p2, is an ordinary external call
-that `CallStep.external` admits under `Contract.any`. <a id="c17-32"></a>*More defined than C17 (7.6.1p2): forbids* discarding a path because it tests status flags or sets control modes with `FENV_ACCESS` off (reading the rounding mode, `fegetround`, or clearing flags, `feclearexcept`, is not undefined on that ground).
+that `CallStep.external` admits under `Contract.any`. <a id="c17-32"></a>*More defined than C17 (7.6.1p2): forbids* discarding a path because it tests status flags or sets control modes with `FENV_ACCESS` off (reading the rounding mode, `fegetround`, or clearing flags, `feclearexcept`, is not undefined on that ground), and treating as undefined a function of a unit whose `FENV_ACCESS` state is off, entered from a foreign caller under a non-default mode (`Step.callIn` does not check the mode, and `FltArith` evaluates in the default one; docs/PROFILE.md's concrete-execution premise keeps that callback out of the theorem, not out of the source relation).
 `__STDC_IEC_559__` is still defined on both preprocessing paths,
 although the profile claims no Annex F conformance (docs/PROFILE.md):
 the pinned frontend predefines it until its repin, and `lean-cc -E` and
@@ -8437,7 +8443,7 @@ that will read the fields, with their further values, come later
 | [Bit-fields](#c17-29) | 6.5p2 | treating an unsequenced character access to a byte holding a bit-field, in either direction, as undefined when the character lvalue is the structure's representation |
 | [Floating point](#c17-30) | 6.5p5, 6.5.5p5 | treating a floating division by zero, an overflow or an invalid operation as unreachable |
 | [Floating point](#c17-31) | 6.3.1.5p1 | treating a `double` to `float` conversion out of range as unreachable |
-| [Floating point](#c17-32) | 7.6.1p2 | discarding a path because it tests status flags or sets control modes with `FENV_ACCESS` off (reading the rounding mode, `fegetround`, or clearing flags, `feclearexcept`, is not undefined on that ground) |
+| [Floating point](#c17-32) | 7.6.1p2 | discarding a path because it tests status flags or sets control modes with `FENV_ACCESS` off (reading the rounding mode, `fegetround`, or clearing flags, `feclearexcept`, is not undefined on that ground), and treating as undefined a function of a unit whose `FENV_ACCESS` state is off, entered from a foreign caller under a non-default mode (`Step.callIn` does not check the mode, and `FltArith` evaluates in the default one; docs/PROFILE.md's concrete-execution premise keeps that callback out of the theorem, not out of the source relation) |
 | [Deferred stores and early reads](#c17-33) | 6.5.16p3, 6.5p2 | treating as undefined an execution whose conflict arises only in the order that uses a store's value through an unresolved ambiguous pointer before the store (`u.bytes[(*p = 1) - 1]` with `p` possibly designating `u.i` cannot read the old byte), and returning the old byte in that order: with `u.i` zero and `p` committing to `u.i`, the read sees the new low byte, 1, never the old 0 (`Red.defer` cannot let the dependent read run before the store) |
 | [Unsequenced accesses (6.5p2)](#c17-34) | 6.5p2 | treating the character read as undefined, and, in this dependent form, deferring the field's postfix store past the read: `Red.bfIncDec` commits the store before the old value selects the byte, so the read sees the updated byte |
 | [Unsequenced accesses (6.5p2)](#c17-35) | 6.5.2.3p4 | treating a member designation through a pointer to an aggregate type that is not there as unreachable (`((union U *)&x)->c` for `int x`) |
@@ -8493,7 +8499,7 @@ that will read the fields, with their further values, come later
 | [Restrictions of the supported domain](#c17-85) | 6.6p4, 6.5p5 | , for a unit already elaborated (the driver refuses the source), treating its execution as unreachable or replacing the folded value on the basis of the overflow |
 | [Restrictions of the supported domain](#c17-86) | 6.5.6p8 | discarding the execution of an elaborated unit on the basis of the erased pointer arithmetic, or replacing the observable folded value on that basis (the folding has lost the arithmetic) |
 | [Known imprecisions (TODO)](#c17-87) | 6.5.2.5p7 | merging block-scope `const` compound literals with equal values or overlapping representations |
-| [Known imprecisions (TODO)](#c17-88) | 6.7.4p4 | rejecting the program, or discarding its execution from startup, on the strength of the erased function specifier on `main` |
+| [Known imprecisions (TODO)](#c17-88) | 6.7.4p4 | rejecting the program, or discarding its execution from startup, on the strength of the erased function specifier on `main`, and likewise, with no erasure, for a `main` that is an external inline definition (`extern inline int main(void) { return 0; }`: `closedInit`'s `Linked.WF` premise excludes only inline-only definitions, and `MainDef` does not check the specifier it keeps) |
 | [Known imprecisions (TODO)](#c17-89) | 6.7.4p8 | discarding the returning path of the inline copy on the strength of the erased `_Noreturn` specifier |
 | [Known imprecisions (TODO)](#c17-90) | 6.5p2, 6.5.16p3, 6.5.2.4p2 | treating as undefined an execution whose conflict arises only in the order that computes a volatile, bit-field or aggregate store's value, and the accesses it selects, before the store, and returning the result of that order: with `g.i` zero, `g.b[(g.i = 1) - 1]` reads the new byte, 1, where C17 also allows the old 0 (`VolStep.store` makes the write before the assignment's value is given) |
 | [Known imprecisions (TODO)](#c17-91) | 6.7.9p23, 6.5p2 | treating as undefined an execution whose conflict arises only in the order that makes a compound literal initialiser's pending store after the literal's value computation, and returning that order's result: with `g.i` zero, `g.b[(int){g.i++}]` alone reads the new byte, 1 (`Red.litEval` waits for the increment's store), where C17 also allows the old 0 |
@@ -9045,7 +9051,7 @@ checked for compatibility (*Type compatibility*).
   foo(void) { ... }`): the frontend keeps only `foo`, without the
   specifier and without the C name `main`, so `Linked.noInlineMain`
   cannot see the `_Noreturn` `main` that 6.7.4p4 forbids, and with an
-  ordinary `main` in another unit `closedInitA` starts the program. <a id="c17-88"></a>*More defined than C17 (6.7.4p4): forbids* rejecting the program, or discarding its execution from startup, on the strength of the erased function specifier on `main`.
+  ordinary `main` in another unit `closedInitA` starts the program. <a id="c17-88"></a>*More defined than C17 (6.7.4p4): forbids* rejecting the program, or discarding its execution from startup, on the strength of the erased function specifier on `main`, and likewise, with no erasure, for a `main` that is an external inline definition (`extern inline int main(void) { return 0; }`: `closedInit`'s `Linked.WF` premise excludes only inline-only definitions, and `MainDef` does not check the specifier it keeps).
   TODO: as above, once the frontend keeps the declaration apart
   (kim-em/lean-c-frontend#153), `noInlineMain` to look at it.
 

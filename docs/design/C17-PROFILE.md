@@ -16,7 +16,9 @@ Inputs:
 - C17 (N2176), cited, like docs/C-SEMANTICS.md, by N1570's clause and
   paragraph numbers (its opening: C17 changes nothing used here), which N2176 numbers differently in places (6.7.3 among
   them: N1570's 6.7.3p6 and p9, cast-away qualifiers and array element
-  qualifiers, are N2176's p7 and p10): 3.14, 5.1.2.4p4 and p25, 6.2.5p20 and p26, 6.2.6.1p4–p7,
+  qualifiers, are N2176's p7 and p10), except where docs/C-SEMANTICS.md's
+  opening lists a C17 number (7.17.7.4p2 here is C17's, which compares
+  memory contents; N1570's p2 compares values): 3.14, 5.1.2.4p4 and p25, 6.2.5p20 and p26, 6.2.6.1p4–p7,
   6.2.6.2p1–p2, 6.4.5p7, 6.5p2, 6.5p6–p8, 6.5.2.3p3 and p5, 6.5.2.5p7,
   6.7.2.1p11–p18, 6.7.3p6 and p9, 6.7.3.1, 6.7.9p10, 6.8.5p6,
   7.17.7.4p2–p4 (with its NOTE), 7.24.2.1;
@@ -795,9 +797,10 @@ unreachable, and decision 52 makes it exact.
   (6.5p6's last sentence: the lvalue's type is the effective type for
   that access, so `memset` to zero, then an `int` read, is defined); the
   tagged bytes of the range must either carry tags of one object `O` at
-  consecutive offsets, the same check then being made in `O`, or, only
-  when they carry tags of more than one object, agree with the accessed
-  type run by run, under one coherent reading of the lvalue's type
+  consecutive offsets covering the whole access, the same check then
+  being made in `O`, or otherwise (tags of more than one object, or of
+  one object covering only part of the access, the rest untagged)
+  agree with the accessed type run by run, under one coherent reading of the lvalue's type
   (one alternative in each of its unions, chosen once for the whole
   access, not per run, and not all alternatives at once): each run of
   tags `(T, i)` starting at offset `k` of the access matches when every
@@ -812,7 +815,11 @@ unreachable, and decision 52 makes it exact.
   reads the second `float`, and after `p->u.i = 1; p->n = 2;` through a
   `malloc`-backed `struct S { union { int i; float f; } u; int n; } *p`,
   `struct S copy = *p;` is defined through the reading with `u.i`,
-  though `f` matches no run; two `int` runs at offsets 0 and 4 read
+  though `f` matches no run; after `p->x = 1` through a `malloc`-backed
+  `struct S { _Alignas(8) int x; } *p`, only `x`'s four bytes carry an
+  `int` tag, so a whole `struct S` read takes the run check (one `int`
+  run, matched by `x`; the untagged padding accepts any access) and is
+  defined; two `int` runs at offsets 0 and 4 read
   through a union of `struct { int a; float b; }` and `struct { float a;
   int b; }` are rejected, since no one reading matches both runs. A range tagged as one object is checked by the
   first case alone, with the object selection above: a full `struct S {
