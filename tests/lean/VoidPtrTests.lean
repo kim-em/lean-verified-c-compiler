@@ -221,25 +221,31 @@ theorem voidptr_outside : True := by
   run_tac expectEq (rejections "union u { unsigned i; char c; unsigned char b[4]; }; struct s { unsigned char x; }; union u g; struct s *f(void) { return (struct s *)g.b; }") ["slice.conv"]
   run_tac expectEq (rejections "union u { unsigned i; char c; unsigned char b[4]; }; struct s { unsigned char x; }; union u g; struct s *f(void) { return (struct s *)&g.b[1]; }") ["slice.conv"]
   run_tac expectEq (rejections "union u { unsigned i; char c; unsigned char b[4]; }; union u g; union u *f(void) { return (union u *)((unsigned char *)(void *)&g.i + 0); }") ["slice.conv"]
+  run_tac expectEq (rejections "union u { unsigned i; char c; unsigned char b[4]; }; union u g; union u *f(void) { return (union u *)((unsigned char *)(void *)&g.i + 1 - 1); }") ["slice.conv"]
   run_tac expectEq (rejections "struct s { int a; }; void *malloc(unsigned long); int f(void *v) { struct s *p = (struct s *)malloc(sizeof(struct s)); struct s *q = (struct s *)v; return p->a + q->a; }") []
   run_tac expectEq (rejections "union u { unsigned i; char c; }; union u g; char f(void) { return ((union u *)(void *)&g)->c; }") []
   run_tac expectEq (rejections "struct s { int a; }; struct o { struct s in; int z; }; struct o g; int f(void) { return ((struct s *)(void *)&g.in)->a; }") []
+  run_tac expectEq (rejections "struct s { int a; }; struct o { struct s in; int z; }; struct o g; struct s *f(void) { return (struct s *)(0, (void *)&g.in); }") []
+  run_tac expectEq (rejections "struct s { int a; }; struct o { struct s in; int z; }; struct o g; struct s *f(void) { return (struct s *)((char *)(void *)&g.in + 0); }") []
   -- An access the semantics would classify as a possible representation
   -- access because of a type-changing conversion written inline
   -- (`slice.pun`, decision 72; the member access and its `*` each): a
-  -- character view, index 0, a forward cast
+  -- character view, an index, a forward cast
   -- to a first member (6.7.2.1p15), a round trip through byte arithmetic,
   -- a member access through a cast of a variable. Not a round trip to the
   -- start's type, a conversion of a pointer already flagged (`*(int *)p`,
   -- as `*p`), or the same access through a variable.
   run_tac expectEq (rejections "union u { unsigned i; unsigned char c; }; union u g; unsigned char f(void) { return *(unsigned char *)&g.i; }") ["slice.pun"]
   run_tac expectEq (rejections "unsigned x; unsigned char f(void) { return ((unsigned char *)&x)[0]; }") ["slice.pun"]
-  -- An index other than 0 into `&x` is flagged by `C.arrRepr` without the
-  -- conversion (`x` is no array), so the conversion adds nothing: in.
-  run_tac expectEq (rejections "unsigned x; unsigned char f(void) { return ((unsigned char *)&x)[1]; }") []
+  -- Under an index other than the literal 0 the start is judged by
+  -- `C.elemRepr` (`C.arrRepr` flags every non-array address, also under
+  -- `0 + 0`, which designates the byte of `g.c`).
+  run_tac expectEq (rejections "unsigned x; unsigned char f(void) { return ((unsigned char *)&x)[1]; }") ["slice.pun"]
+  run_tac expectEq (rejections "union u { unsigned i; char c; }; union u g; unsigned char f(void) { return ((unsigned char *)&g.c)[0 + 0]; }") ["slice.pun"]
+  run_tac expectEq (rejections "unsigned char f(int *p, int i) { return ((unsigned char *)p)[i]; }") []
   run_tac expectEq (rejections "union u { unsigned i; unsigned char c; }; struct s { union u u; }; struct s h; unsigned char f(void) { return ((union u *)&h)->c; }") ["slice.pun", "slice.pun"]
-  run_tac expectEq (rejections "union u { unsigned i; unsigned char c; }; union u g; unsigned char f(void) { return ((union u *)((unsigned char *)&g + 1 - 1))->c; }") ["slice.pun"]
-  run_tac expectEq (rejections "union u { unsigned i; unsigned char c; }; union u g; unsigned char f(void) { return ((union u *)((unsigned char *)(void *)&g.i + 1 - 1))->c; }") ["slice.pun"]
+  run_tac expectEq (rejections "union u { unsigned i; unsigned char c; }; union u g; unsigned char f(void) { return ((union u *)((unsigned char *)&g + 1 - 1))->c; }") ["slice.pun", "slice.pun"]
+  run_tac expectEq (rejections "union u { unsigned i; unsigned char c; }; union u g; unsigned char f(void) { return ((union u *)((unsigned char *)(void *)&g.i + 1 - 1))->c; }") ["slice.pun", "slice.pun", "slice.conv"]
   run_tac expectEq (rejections "struct s { int a; }; int f(void *v) { return ((struct s *)v)->a; }") ["slice.pun"]
   run_tac expectEq (rejections "int f(void *p) { return *(int *)p; }") []
   run_tac expectEq (rejections "unsigned x; unsigned char f(void) { unsigned char *p = (unsigned char *)&x; return p[1]; }") []

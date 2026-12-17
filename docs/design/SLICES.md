@@ -716,9 +716,10 @@ admitted). So `struct node *n = malloc(sizeof *n);`, `free(n)`,
   as a whole, against its final destination, as the semantics judges it
   (`C.ptrConvQualOnly` follows the chain to its starts):
   `*(unsigned char *)(void *)(char *)(k ? (void *)&g.c : (void *)&g.i)`
-  is in, both starts being flagged against `unsigned char *` (a `char`
-  member is no `unsigned char`), though `*(char *)` of the inner chain
-  alone would be refused. A separate conversion reached below a chain's
+  passes this check, both starts being flagged against `unsigned char *`
+  (a `char` member is no `unsigned char`), though `*(char *)` of the
+  inner chain alone would be refused (the access is still refused, as a
+  type-changing conversion used inline, `slice.pun`, below). A separate conversion reached below a chain's
   start (through pointer arithmetic or the address or decay of a member;
   `&*q` and `q + 0` are `q`, part of the chain) is judged on its own, so a sibling arm cannot mask it, and the
   check is polynomial, not one classification per combination of arms. `*q` is
@@ -756,7 +757,9 @@ admitted). So `struct node *n = malloc(sizeof *n);`, `free(n)`,
   be to a representation because of a type-changing pointer conversion
   written inline, of a pointer the classifier does not flag by itself,
   is refused ("a type-changing pointer conversion used inline for an
-  access"): `*(unsigned char *)&g.i`, `((unsigned char *)&x)[0]`,
+  access"): `*(unsigned char *)&g.i`, `((unsigned char *)&x)[1]` and
+  `((unsigned char *)&g.c)[0 + 0]` (under an index the start is judged by
+  `C.elemRepr`, as `C.arrRepr` flags every non-array address),
   `((union U *)&h)->c` (6.7.2.1p15, `h` a structure whose first member is
   a `union U`), `((union U *)((unsigned char *)&g + 1 - 1))->c`,
   `((struct s *)v)->a`, `((struct s *)malloc(n))->a`. C17 makes many of
@@ -765,8 +768,8 @@ admitted). So `struct node *n = malloc(sizeof *n);`, `free(n)`,
   overlapping member would be a spurious conflict. In: a round trip to
   the start's type (`*(int *)(void *)p`, `((union u *)(void *)&g)->c`),
   a conversion of a pointer the classifier flags already (`*(int *)p`
-  with `p` a `void *`, flagged as `*p` is; `((unsigned char *)&x)[1]`,
-  an index past a non-array), and the same access through a variable
+  with `p` a `void *`, flagged as `*p` is; `((unsigned char *)p)[i]`),
+  and the same access through a variable
   (`struct s *p = (struct s *)malloc(n); p->a`). Subobject provenance
   (ledger decision 52) lifts the refusal.
 * `Slice.checkNoVoidArith`: `p + i`, `p - i`, `++p`, `p += i` on a

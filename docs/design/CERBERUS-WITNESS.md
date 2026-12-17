@@ -566,12 +566,15 @@ unspecified, 6.2.6.1p6); an array of structures with a designated
 initialiser, walked by a pointer (p35, `Specified(1)`).
 
 Probe p40 (milestone 4, the void-pointer intake, #221) is outside the
-overlap too: the spike has no `void *`. It probes the C semantics'
-pointer conversions (`Conv.ptrToPtr`; docs/design/SLICES.md, *`void *`*)
-against its C17 expectation, which Cerberus matches: pointers to an `int`
-and to a structure converted to `void *` and back, implicitly and by
-casts, compare equal to the originals and designate the same objects
-(6.3.2.3p1, 6.5.9p6), so the program returns 7 (`Specified(7)`).
+overlap too: the spike has no `void *`. It is a reference check of the
+hand-written C17 expectation against Cerberus, which matches it: pointers
+to an `int` and to a structure converted to `void *` and back, implicitly
+and by casts, compare equal to the originals and designate the same
+objects (6.3.2.3p1, 6.5.9p6), so the program returns 7 (`Specified(7)`).
+As for every probe outside the overlap, no verdict of this repository's
+semantics is checked, so it does not test `Conv.ptrToPtr`; the model side
+is pinned by the Lean tests (`VoidPtrTests`, `SemTestsCharMember`
+`void_roundtrip_lvalues`) and the `+voidptr` difftest feature.
 
 ## The probes
 

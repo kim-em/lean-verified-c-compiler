@@ -836,14 +836,18 @@ end
 `startsCls` walks it) is a pointer the classifier of `m` does not flag
 (a declared object, a member, a variable or call as a member base)
 whose type the chain changes (`C.qualOnlyPtrConv` false): the chain's
-conversion, not its start, is what makes the classifier flag it. -/
+conversion, not its start, is what makes the classifier flag it. Under
+an index (`ReprMode.arr`) the start is judged by `C.elemRepr`: `C.arrRepr`
+flags the address of every non-array, also where the index is a
+constant expression equal to 0 that is no literal
+(`((unsigned char *)&g.c)[0 + 0]`, the byte of `g.c`). -/
 def startsPun (m : ReprMode) (dst : QualType) : Expr → Bool
   | .mk (.conv .pointerToPointer x _ _) .. | .mk (.conv .cast x _ _) .. => startsPun m dst x
   | .mk (.comma _ r) .. | .mk (.assign _ r) .. => startsPun m dst r
   | .mk (.cond _ t e) .. => startsPun m dst t || startsPun m dst e
   | .mk (.addrOf (.mk (.deref q _) ..)) .. => startsPun m dst q
   | .mk (.ptrAdd q (.mk (.intConst 0) ..) _ _) .. => startsPun m dst q
-  | x => !C.qualOnlyPtrConv x.ty dst && !m.cls x
+  | x => !C.qualOnlyPtrConv x.ty dst && !(if m matches .arr then C.elemRepr x else m.cls x)
 
 mutual
 /-- Whether an access through `q`, judged by the classifier of `m`, goes
@@ -944,12 +948,19 @@ def checkMemberCondArms (loc : SrcPos) : Expr → Result
 
 /-- Whether the pointer `q` points into a member: `&e.m`, `&p->m`, the
 decay of a member array (`e.b`), and these plus an index (`e.b + k`,
-`&e.b[k]`, which is `&*(e.b + k)`). -/
+`&e.b[k]`, which is `&*(e.b + k)`), also through conversions, comma
+expressions, assignments and conditionals below the index
+(`(unsigned char *)(void *)&g.i + 1 - 1`). -/
 def memberAddr : Expr → Bool
   | .mk (.addrOf (.mk (.member ..) ..)) .. => true
   | .mk (.conv .arrayDecay (.mk (.member ..) ..) _ _) .. => true
   | .mk (.ptrAdd q _ _ _) .. => memberAddr q
   | .mk (.addrOf (.mk (.deref q _) ..)) .. => memberAddr q
+  | .mk (.conv .pointerToPointer x _ _) .. => memberAddr x
+  | .mk (.conv .cast x _ _) .. => memberAddr x
+  | .mk (.comma _ r) .. => memberAddr r
+  | .mk (.assign _ r) .. => memberAddr r
+  | .mk (.cond _ t e) .. => memberAddr t || memberAddr e
   | _ => false
 termination_by structural q => q
 
