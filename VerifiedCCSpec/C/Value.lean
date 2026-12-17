@@ -616,10 +616,10 @@ def fromVoidPtr : CType → Bool
 
 /-- `src` is a pointer to a type of which `q` is a version with the same
 or more qualifiers (C11 6.3.2.3p2: `int *` to `const int *`), and with
-no larger GNU `aligned` alignment (`Quals.align`). -/
+the same GNU `aligned` alignment (`Quals.align`). -/
 def addsQuals (src : CType) (q : QualType) : Bool :=
   match src with
-  | .pointer q' => CType.same q'.ty q.ty && q.quals.includes q'.quals && decide (q.quals.align ≤ q'.quals.align)
+  | .pointer q' => CType.same q'.ty q.ty && q.quals.includes q'.quals && q.quals.align == q'.quals.align
   | _ => false
 
 /-- The conversions of the slice, as the frontend tags them

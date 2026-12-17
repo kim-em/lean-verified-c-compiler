@@ -334,8 +334,9 @@ def cUIntQT : QualType := .mk (.int .uint) { const := true } none
 /-- `const A` for `typedef int A __attribute__((aligned(16)))`. -/
 def cA16QT : QualType := .mk (.int .int) { const := true, align := 16 } none
 
-/-- The environment's `int *` at address 1 (`OfAbi.ptr`, unchecked for
-alignment, C11 6.3.2.3p5) converts to `const int *` (6.3.2.3p2). -/
+/-- The environment's `int *` at address 1 (`OfAbi.ptr` does not check
+alignment; a C producer can make one, C11 6.3.2.3p5) converts to
+`const int *` (6.3.2.3p2). -/
 theorem qual_conv_misaligned_ok :
     OfAbi T #[] #[] Mem.empty (.pointer intTy) (.mk 64 1) Mem.empty.bumpAmb (.ptr (.addr 1)) ∧
       Conv T Mem.empty.bumpAmb .pointerToPointer (.pointer intTy) (.pointer cIntQT) (.ptr (.addr 1))
@@ -378,7 +379,7 @@ theorem qual_conv_drop_ub (m' : Mem) (v : Val) :
   | _ => first | contradiction | simp_all [cplxArithOf, cmpCplxOf, fltFmt]
 
 /-- ... nor from `int *` to `const A *` for `typedef int A
-__attribute__((aligned(16)))`, a larger GNU alignment. -/
+__attribute__((aligned(16)))`, another GNU alignment. -/
 theorem qual_conv_align_ub (m' : Mem) (v : Val) :
     ¬ Conv T Mem.empty.bumpAmb .pointerToPointer (.pointer intTy) (.pointer cA16QT) (.ptr (.addr 1)) m' v := by
   intro h
