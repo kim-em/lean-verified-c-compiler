@@ -1154,7 +1154,15 @@ The contracts use them like this:
   live detached worker and expects `wrong`, not a wait. Detachment is tracked apart from retirement:
   `thrd_detach` marks the entry detached, and an entry is retired, so
   its handle may be reused, only when its thread has ended **and** has
-  been joined or detached. Tests: two successive create-and-join
+  been joined or detached. **The last thread's entry outlives its
+  `threadEnd` until exit processing finishes**, joined or detached:
+  its `atexit` handlers run on that thread (2.1), so `thrd_current()`
+  in a handler resolves to it, while it still counts as ended (and, if
+  detached, a `thrd_join` or `thrd_detach` of it is still undefined),
+  and its handle is not reused before `Event.exit`. Observed: an initial
+  thread that detaches itself and calls `thrd_exit` runs a handler in
+  which `thrd_current()` is `thrd_equal` to the handle it saved; a
+  regression checks that. Tests: two successive create-and-join
   cycles in which the contract returns the same handle, the second
   join acquiring only the second thread's end; and a detached worker
   that compares `thrd_current()` with its own handle while it is still
@@ -1679,7 +1687,15 @@ assumption:
 
 While the thread lives, its stack, its guard page and its TLS area are
 **reserved**: the target's allocation and `spawn` steps exist only for
-regions that miss them, a premise of the same kind. The exception is
+regions that miss them, a premise of the same kind. **The last
+thread's regions stay reserved through exit processing** (2.1), until
+`Event.exit`, although that thread no longer counts as live: on the
+target its `atexit` handlers run on its stack region (the source's
+fresh empty stack, 2.1, is a new frame there), and the runtime's own use of its
+TLS area continues, so a worker a handler spawns (1.2.24) must miss
+them too. A fixed-schedule test has a handler spawn a worker whose
+stack meets the ended last thread's stack, and checks that the `spawn`
+has no transition. The exception is
 `EnvOp.tlsShare` (2.3), which registers a block inside the acting
 thread's own TLS area.
 
@@ -2196,8 +2212,17 @@ gives:
   XSH `flockfile`) take and release the same lock on their own: a
   thread that holds it through `flockfile` can still call the stream's
   functions, which only nest, while another thread's call on that
-  stream, and a null flush reaching it, block until the last
-  `funlockfile`; `ftrylockfile` returns nonzero instead of blocking. A
+  stream, and a null flush reaching it, **on the paths that take the
+  lock**, block until the last `funlockfile`; `ftrylockfile` returns
+  nonzero instead of blocking. The pinned `_IO_flockfile` takes the lock
+  whatever the stream's locking mode (`lock cmpxchg` at `0x54f5f`), but
+  a caller-managed stream's functions skip it (below), so on such a
+  stream another thread's nonempty `fwrite` and `fflush(NULL)` complete
+  while the explicit lock is held, with no `syncAcq`, and their
+  accesses race with the holder's unless the program orders them. A
+  test has a worker make both calls on a caller-managed stream while
+  its creator holds it through `flockfile`, and checks that they
+  complete. A
   regression holds a stream through `flockfile` on one thread, makes a
   nested `fwrite` on it, and checks that another thread's `fwrite`
   completes only after the `funlockfile`. The pinned `fwrite`
@@ -4350,7 +4375,7 @@ This table is what GCC 11.5.0 emits at `-O2` (observed), what
 | `atomic_fetch_add`/`atomic_fetch_sub` on a pointer object (GCC's `__atomic_fetch_add`/`__atomic_fetch_sub`: the operand in **bytes**, unscaled, 1.2.16) | add: `lock xaddq` with the operand `n`, `lock addq $n` when the result is unused; sub: the operand **negated**, `movq $-n` then `lock xaddq` (`atomic_fetch_sub(&p, 3)`: `movq $-3, %rax; lock xaddq`, observed), `lock subq $n` when unused; either returns the old value | locked |
 | `++`, `--`, `+=`, `-=` on a pointer object (the operand **scaled** by the pointee's size, as for `+=` on a non-atomic pointer; the sign is applied after scaling) | `lock xaddq` with `k·size` for `+=` and `++`, with `-(k·size)` for `-=` and `--`; `xaddq` returns the old value, which is the expression's value for **postfix** `p++` and `p--` (6.5.2.4p2–3; `p--`: `movq $-4, %rax; lock xaddq`, observed), while **prefix** `++p`, `--p` and compound assignment then add or subtract `k·size` to give the new value (`--p`: `movq $-4, %rax; lock xaddq; subq $4, %rax`; `p -= 3` on an `_Atomic(int *)`: `movq $-12, %rax; lock xaddq; subq $12, %rax`); result unused: `lock addq`/`lock subq $k·size` (`lock subq $12`) (GCC 11.5.0 `-O2`, observed) | locked; regressions with the results used: `atomic_fetch_sub(&p, 3)` returns the old `p` and leaves `p` three bytes lower; `p -= 3` on an `_Atomic(int *)` yields and leaves `p` twelve bytes lower; `old = p--` yields the old `p` and leaves `p` four bytes lower; and `--p` yields the new `p` |
 | fetch-and/or/xor/nand, result unused | `lock and`/`or`/`xor` (nand: the loop) | locked |
-| fetch-and/or/xor/nand, result used | `mov`, then a `lock cmpxchg` loop | the RMW is the successful `cmpxchg`; failed attempts change nothing (below) |
+| fetch-and/or/xor/nand, result used; `&=`, `\|=`, `^=` with the result used | `mov`, then a `lock cmpxchg` loop | the RMW is the successful `cmpxchg`; failed attempts change nothing (below); the fetch forms yield the old value the successful `cmpxchg` compared, while a compound assignment yields the value it installed (6.5.16p3), not a later load (`x &= 3`: `andl $3, %r8d; lock cmpxchgl %r8d, x; jne; movl %r8d, %eax`, GCC 11.5.0 `-O2`, observed); a regression with `_Atomic unsigned x = 15` checks that `x &= 3` yields 3 and stores 3, and that `atomic_fetch_and(&x, 3)` on a fresh 15 yields 15 |
 | other read-modify-writes: compound assignment and `++`/`--` on an `_Atomic` object whose operation has no locked instruction (`*=`, `/=`, `%=`, `<<=`, `>>=`; `*=` and the rest on a pointer are not valid; any operator whose computation type is floating, including an integer object with a floating operand, and any operator on a `_Bool` object; notes below the table) | `mov`, compute, then a `lock cmpxchg` loop | the source's one `atomicRMW` step is the successful `cmpxchg`; each failed attempt is a plain load and a failed `lock cmpxchg`, which change nothing (below); the simulation maps them to no source step, and the footprint obligation counts their reads of the object as covered by the RMW's read |
 | compare-exchange, strong or weak, any orders | `lock cmpxchg`; on failure, a plain store of the observed value to `expected` | locked; `expected` is not atomic |
 | fence `acquire`, `release`, `acq_rel` | nothing (a compiler barrier) | TSO already orders everything but older writes against later reads |
