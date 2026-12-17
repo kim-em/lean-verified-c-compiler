@@ -151,7 +151,9 @@ docs/design/SLICES.md).
     members holding a pointer (a one-member union is admitted), and a
     `__builtin_memcpy` to or from an object holding a pointer (an
     incomplete structure or union counts as one) other than between
-    objects of one type, up to qualifiers, in a multiple of its size, or
+    objects of one type, up to qualifiers, in a multiple of its size
+    (checked at every type the operand is computed through, so a cast
+    such as `(char *)&q` hides nothing, `memcpyChainOk`), or
     past a subobject of a structure or union holding one;
   - `slice.builtin-rmw`: a callee-like builtin with a read-modify-write,
     not at the root, that it may reach;
@@ -2769,6 +2771,39 @@ def memcpyPointee : Expr → Option QualType
     | _ => none
   | _ => none
 
+/-- The types a `__builtin_memcpy` operand points to along the way it is
+computed: the pointee of each pointer-typed node through conversions
+(the program's casts and the frontend's), pointer arithmetic, a comma's
+or an assignment's value, and both arms of a conditional, down to the
+address or pointer it starts from (`(char *)&q` gives `char` and `q`'s
+type). `memcpyPtrOk` asks that, where one of them holds a pointer, all
+of them agree with the type it checks. -/
+def memcpyChain : Expr → List QualType
+  | .mk n ty _ _ =>
+    (match ty with
+     | .mk (.pointer t) _ _ => [t]
+     | _ => []) ++
+    match n with
+    | .conv .pointerToPointer e _ _ | .conv .cast e _ _ | .ptrAdd e _ _ _ | .comma _ e
+    | .assign _ e => memcpyChain e
+    | .cond _ t f => memcpyChain t ++ memcpyChain f
+    | _ => []
+  termination_by structural x => x
+
+/-- `memcpyChain`'s condition for one operand of `__builtin_memcpy`, below
+its conversion to `void *`: if a type along the chain holds a pointer,
+every type along it has the slice type or the structure or union of
+`t`, so no cast to another type (`(char *)&q`, `(unsigned char *)&s`)
+hides a pointer's storage from the type rule. -/
+def memcpyChainOk (cs : Array Composite) (t : QualType) : Expr → Bool
+  | .mk (.conv .pointerToPointer e _ _) _ _ _ =>
+    let ch := memcpyChain e
+    !(ch.any (typeHoldsPtr cs)) ||
+      ch.all fun u =>
+        (QualType.slice? u).isSome && QualType.slice? u == QualType.slice? t ||
+        (QualType.compObject? u).isSome && QualType.compObject? u == QualType.compObject? t
+  | _ => true
+
 /-- `[slice.ptr-bytes]`, for `__builtin_memcpy(d, s, n)`: when either
 side holds a pointer, both point to the same type up to qualifiers (the
 same slice type, `QualType.slice?`, which drops qualifiers, as pointers
@@ -2779,10 +2814,13 @@ or the same structure or union, `QualType.compObject?`)
 and `n` is a multiple of its size, so that every pointer copied is copied whole, onto a
 pointer. Otherwise the bytes of a pointer can come from an integer's, as
 for `unionPtrBad`. An operand of another form is refused by
-`checkMemcpyPtr`. -/
+`checkMemcpyPtr`. Each operand's pointee is also checked along the way
+it is computed (`memcpyChainOk`), so a cast to another type below the
+conversion to `void *` does not hide a pointer. -/
 def memcpyPtrOk (cs : Array Composite) (d s n : Expr) : Bool :=
   match memcpyPointee d, memcpyPointee s with
   | some td, some ts =>
+    memcpyChainOk cs td d && memcpyChainOk cs ts s &&
     if typeHoldsPtr cs td || typeHoldsPtr cs ts then
       ((QualType.slice? td).isSome && QualType.slice? td == QualType.slice? ts ||
         (QualType.compObject? td).isSome && QualType.compObject? td == QualType.compObject? ts) &&
@@ -3188,7 +3226,7 @@ initialiser's value).
   so it can order two of them when one precedes the body and the other
   follows it (two of its own arguments both precede it; such a pair is
   still counted, conservatively), and the program can depend on which
-  order it took: with `x = y = flag = 0`, `*pick() += (x = 1, v, 1)` (`pick`
+  order it took: with `x = y = flag = 0`, `*pick() += (x = 1, 1)` (`pick`
   returning `x ? &x : &y`), `(x = 1) + (peek() && x)`, `((x = 1) +
   mark()) + (flag && x)` (`mark` doing `flag = x` and returning 0), `(x =
   1, y = 1) + (x = get())` (`get` looping unless `y`, a `volatile`, so that 6.8.5p6 does not apply) and `(n = 1, set())

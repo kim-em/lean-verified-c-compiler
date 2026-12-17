@@ -686,6 +686,17 @@ hand-made expressions over the table `cs` (entry 11 the union
 #guard ids? "struct s { int x; int *p; };
   int f(int **q, int **r, struct s *a, struct s *b) { __builtin_memcpy(q, r, 16); __builtin_memcpy(a, b, sizeof *a); return 0; }" ==
   some []
+-- A cast to another type below the conversion to `void *` does not hide
+-- a pointer's storage, on either side, through a conditional, or of a
+-- structure holding one (Claude review, round 22); a byte copy of an
+-- object holding no pointer stays in.
+#guard ids? "long n = 5; int f(void) { int *q; __builtin_memcpy((long *)&q, &n, 8); return q != 0; }" == some ["slice.ptr-bytes"]
+#guard ids? "int f(void) { int *p = 0; unsigned long n; __builtin_memcpy(&n, (char *)&p, 8); return n != 0; }" == some ["slice.ptr-bytes"]
+#guard ids? "int a; unsigned char c; int f(void) { int *p = &a; __builtin_memcpy((unsigned char *)&p + 7, &c, 1); return *p; }" == some ["slice.ptr-bytes"]
+#guard ids? "struct S { unsigned long tag; int *p; } s; unsigned long w[2];
+  int f(void) { __builtin_memcpy((unsigned char *)&s, w, sizeof s); return 0; }" == some ["slice.ptr-bytes"]
+#guard ids? "long n; char buf[8]; int f(int k) { int *q; __builtin_memcpy(k ? (char *)&q : buf, &n, 8); return 0; }" == some ["slice.ptr-bytes"]
+#guard ids? "int f(void) { int x = 1; unsigned char b[4]; __builtin_memcpy(b, (char *)&x, 4); return b[0]; }" == some []
 -- A builtin that acts as a callee and a read-modify-write it may reach.
 #guard ids? "int f(void) { int i = 0; return i++ + __builtin_add_overflow(5, 0, &i); }" == some ["slice.builtin-rmw"]
 -- A nested compound assignment it may reach, too (Codex round 20).
@@ -762,7 +773,13 @@ def addI (a b : Expr) : Expr := .mk (.arith .add (.signed 32) a b false) intTy .
 def asg (a b : Expr) : Expr := .mk (.assign a b) a.ty .rvalue pos0
 def rejIds (r : Slice.Result) : List String := r.rejections.toList.map (·.id)
 
-/-- `&g.c` is refused (`Slice.unionAddr`), `*&g.c` and `&g` are not, and
+/-- `g.c` decayed, as if `c` were a `char[1]` member (a synthetic node:
+the array decay's hook of `Slice.unionAddr`). -/
+def decayGC : Expr :=
+  .mk (.conv .arrayDecay (.mk (.member gU 11 1) (.mk (.array charTy (.fixed 1)) {} none) .lvalue pos0) false false)
+    cpTy .rvalue pos0
+
+/-- `&g.c` is refused (`Slice.unionAddr`), as is `g.c` decayed, `*&g.c` and `&g` are not, and
 `*(&g.c + 0)` and `*(&*(&g.c) + 0)` are (`Slice.d72PtrArith`; with the
 literal `0` conservatively: the source guards use the computed `1 - 1`). -/
 theorem d72_union_addr :
@@ -773,7 +790,8 @@ theorem d72_union_addr :
         ["slice.union-addr"] ∧
       rejIds (Slice.d72Expr cs (.mk (.deref (.mk (.ptrAdd
         (.mk (.addrOf (.mk (.deref addrGC false) charTy .lvalue pos0)) cpTy .rvalue pos0) zero 1 false)
-        cpTy .rvalue pos0) false) charTy .lvalue pos0)) = ["slice.union-addr"] := by
+        cpTy .rvalue pos0) false) charTy .lvalue pos0)) = ["slice.union-addr"] ∧
+      rejIds (Slice.d72Expr cs decayGC) = ["slice.union-addr"] := by
   decide +kernel
 
 def qL : Expr := .mk (.var (.local "q")) cpTy .lvalue pos0
@@ -890,6 +908,16 @@ def addrCastIdx : Expr :=
     false false) intTy' .rvalue pos0
   let up : Expr := .mk (.ptrAdd (.mk (.addrOf gTag) lpTy .rvalue pos0) big 8 false) lpTy .rvalue pos0
   .mk (.conv .pointerToPointer (.mk (.ptrAdd up cast 8 true) lpTy .rvalue pos0) false false) voidPtr .rvalue pos0
+/-- `(void *)(k ? &g.tag : w)`: both arms must stay within (only one
+reaches `g.tag`). -/
+def addrCondGN : Expr :=
+  let w : Expr := rv (.mk (.var (.local "w")) lpTy .lvalue pos0)
+  let k : Expr := rv (.mk (.var (.local "k")) intTy .lvalue pos0)
+  .mk (.conv .pointerToPointer (.mk (.cond k (.mk (.addrOf gTag) lpTy .rvalue pos0) w) lpTy .rvalue pos0) false false)
+    voidPtr .rvalue pos0
+/-- `__builtin_memcpy(d, s, n)`. -/
+def mcpyN (d s n : Expr) : Expr :=
+  .mk (.builtin .memcpy #[d, s, n] "__builtin_memcpy" false) voidPtr .rvalue pos0
 /-- `(void *)(&g.tag + 1 - 1)`: a known subtraction moves the offset back
 to 0. -/
 def addrSubOne : Expr :=
@@ -914,13 +942,35 @@ theorem d72_ptr_bytes_range :
       Slice.memcpyRangeOk ptrCs addrDerefGN1 n8 = false ∧
       Slice.memcpyRangeOk ptrCs addrHeadTag n16 = false ∧ Slice.memcpyRangeOk ptrCs addrHeadTag n8 = true ∧
       Slice.memcpyRangeOk ptrCs addrCastIdx n8 = false ∧ Slice.memcpyRangeOk ptrCs addrCastZero n8 = true ∧
-      Slice.memcpyRangeOk ptrCs addrSubOne n8 = true := by
+      Slice.memcpyRangeOk ptrCs addrSubOne n8 = true ∧
+      Slice.memcpyRangeOk ptrCs addrCondGN n16 = false ∧ Slice.memcpyRangeOk ptrCs addrCondGN n8 = true := by
   decide +kernel
+
+/-- A `__builtin_memcpy` node: a copy past `g.tag` is refused on either
+side (`Slice.d72Expr`, both `Slice.memcpyRangeOk` calls), and within it
+not. -/
+theorem d72_ptr_bytes_node :
+    rejIds (Slice.d72Expr ptrCs (mcpyN (toVoid longTy "w") addrGN n16)) = ["slice.ptr-bytes"] ∧
+      rejIds (Slice.d72Expr ptrCs (mcpyN addrGN (toVoid longTy "w") n16)) = ["slice.ptr-bytes"] ∧
+      rejIds (Slice.d72Expr ptrCs (mcpyN (toVoid longTy "w") addrGN n8)) = [] := by
+  decide +kernel
+
+/-- `(void *)(char *)&q` for a variable `q` of type `t`: a cast to another
+type below the conversion to `void *` (Claude review, round 22). -/
+def viaChar (t : QualType) (n : String) : Expr :=
+  let addr : Expr := .mk (.addrOf (.mk (.var (.local n)) t .lvalue pos0)) (.mk (.pointer t) {} none) .rvalue pos0
+  let c : Expr := .mk (.conv .cast addr false false) (.mk (.pointer charTy) {} none) .rvalue pos0
+  .mk (.conv .pointerToPointer c false false) voidPtr .rvalue pos0
 
 /-- `__builtin_memcpy` onto a pointer from a `long`, or onto a `long` from
 a pointer, is refused (`Slice.memcpyPtrOk`), between two `int *` (also
-of no bytes), or two `long`, not; half a pointer between two `int *` is. -/
+of no bytes), or two `long`, not; half a pointer between two `int *` is.
+A cast to `char *` of a pointer's address does not hide it (`viaChar`,
+`Slice.memcpyChainOk`), on either side; of a `long`'s, it stays in. -/
 theorem d72_ptr_bytes_memcpy :
+      Slice.memcpyPtrOk cs (viaChar ipTy "q") (toVoid longTy "n") n8 = false ∧
+      Slice.memcpyPtrOk cs (toVoid longTy "n") (viaChar ipTy "q") n8 = false ∧
+      Slice.memcpyPtrOk cs (viaChar longTy "q") (toVoid longTy "n") n8 = true ∧
       Slice.memcpyPtrOk cs (toVoid ipTy "q") (toVoid longTy "n") n8 = false ∧
       Slice.memcpyPtrOk cs (toVoid longTy "n") (toVoid ipTy "q") n8 = false ∧
       Slice.memcpyPtrOk cs (toVoid ipTy "q") (toVoid ipTy "r") n8 = true ∧

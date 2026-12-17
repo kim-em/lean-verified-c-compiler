@@ -5298,6 +5298,10 @@ decision-72 refusals*): `slice.union-addr`, `slice.union-unseq`,
 | `m72-ptr-bytes-range-deref` | Frontend/Slice | Slice.Expr.inPtrHolder: a dereference of a pointer computed from a pointer holder's member is not followed | tests/lean/StructsTests `d72_ptr_bytes_range` | not measured |
 | `m72-ptr-bytes-range-derefaddr` | Frontend/Slice | Slice.copyWithin: the offset inside &*p is not measured on (the bound is the dereferenced lvalue's own) | tests/lean/StructsTests `d72_ptr_bytes_range` | not measured |
 | `m72-ptr-bytes-range-offset` | Frontend/Slice | Slice.copyWithin: pointer arithmetic by a constant does not move the offset | tests/lean/StructsTests `d72_ptr_bytes_range` | not measured |
+| `m72-ptr-bytes-chain` | Frontend/Slice | Slice.memcpyPtrOk: only the pointee under the conversion to `void *` is checked, so a cast such as `(char *)&q` hides a pointer | tests/lean/StructsTests `d72_ptr_bytes_memcpy` | not measured |
+| `m72-ptr-bytes-range-src` | Frontend/Slice | Slice.d72Node: a `__builtin_memcpy`'s source is not checked for a copy past a member | tests/lean/StructsTests `d72_ptr_bytes_node` | not measured |
+| `m72-ptr-bytes-range-cond` | Frontend/Slice | Slice.copyWithin: one arm of a conditional staying within suffices | tests/lean/StructsTests `d72_ptr_bytes_range` | not measured |
+| `m72-union-addr-decay` | Frontend/Slice | Slice.d72Node: a union member array's decay is not checked (`slice.union-addr`) | tests/lean/StructsTests `d72_union_addr` | not measured |
 | `m72-ptr-bytes-range-sub` | Frontend/Slice | Slice.copyWithin: a known subtraction moves the offset forward | tests/lean/StructsTests `d72_ptr_bytes_range` | not measured |
 | `m72-ptr-bytes-range-conv` | Frontend/Slice | Slice.Expr.intLit?: an index under a conversion that changes its value keeps the literal's value | tests/lean/StructsTests `d72_ptr_bytes_range` | not measured |
 | `m72-ptr-bytes-memcpy-mult` | Frontend/Slice | Slice.memcpyPtrOk: the length need not be a multiple of the type's size | tests/lean/StructsTests `d72_ptr_bytes_memcpy` | not measured |

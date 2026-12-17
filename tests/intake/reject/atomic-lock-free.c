@@ -7,7 +7,9 @@
    inside a comma operand, can be evaluated;
    VerifiedCC/C/SemTestsAtomicsFrontend.lean, frontend_lock_free_eval,
    pins this form's erasure), so the folded program loses the call of f, which C17 7.1.4p1 requires for
-   the library's atomic_is_lock_free. The driver's frontend profile has
+   the library's atomic_is_lock_free (the builtin stands in for the
+   library form, whose <stdatomic.h> expansion folds the same way; for
+   the builtin itself GCC drops the call too). The driver's frontend profile has
    no atomics (Driver/Frontend.lean, frontendProfile), so an error for
    the builtin is recorded during elaboration, before it is folded, and
    the driver rejects the elaboration's result: no folded program

@@ -492,8 +492,8 @@ without it, is in the slice. -/
 def profileOnly : List String := ["/atomic-lock-free.c", "/atomic-struct.c"]
 
 /-- Lower every accepted program (well formed, with the C symbols) and
-reject every rejected one; an exception fails the build. -/
-
+reject every rejected one but `profileOnly`'s; an exception fails the
+build. -/
 def checkSlice : IO PUnit := do
   let dir : System.FilePath := "tests/intake"
   for (sub, accept) in [("accept", true), ("reject", false)] do
@@ -515,7 +515,9 @@ def checkSlice : IO PUnit := do
       -- Nor one the driver's frontend profile refuses during elaboration,
       -- before the slice check, whose unprofiled tree is in the slice
       -- (`Driver/Frontend.lean`, `frontendProfile`: a folded
-      -- `__atomic_is_lock_free` is in the slice once elaborated). The
+      -- `__atomic_is_lock_free` is in the slice once elaborated, and so
+      -- is atomic-struct.c's tree, whose one `_Atomic` is an unused
+      -- external declaration that the slice check does not see). The
       -- other profile fixtures that reach `parse` (no `#include`) and
       -- elaborate are still checked to be rejected.
       if !accept && profileOnly.any (f.path.toString.endsWith ·) then continue
