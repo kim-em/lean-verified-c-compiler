@@ -223,9 +223,11 @@ theorem differential : True := by
 format, drawn by `tests/complex-gcc/profile.c` as its random run draws
 them (special values, random bit patterns, random powers of two; the
 binary32 operands narrowed, scaled or raw): the output of `profile.c
---corpus` built by the host's GCC 14.2 at `-O0` on x86-64 (a
+--corpus` built by the host's GCC (`gcc14-gcc`, GCC 14.2.1 20250110,
+package gcc14-14.2.1-7.amzn2023.0.3, target x86_64-linux, the flags
+of `run.sh`, `-O0 -ffp-contract=off -static-libgcc`) — recorded as provenance only: a
 host-compiler cross-check, not lvcc's reference compiler, the pinned
-GCC 11 of decision 43), which `run.sh` checks is this block. A NaN result is recorded as the default quiet NaN, as the
+GCC 11 of decision 43 — which `run.sh` checks is this block. A NaN result is recorded as the default quiet NaN, as the
 NaN choice rule leaves its sign and payload open (`same` counts every
 NaN as one value), so any compiler the profile describes gives this
 block. Each entry is `(a, b, c, d, re (p·q), im (p·q), re (p/q),
