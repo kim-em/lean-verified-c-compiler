@@ -10,6 +10,13 @@ open, and where each item now lives:
 * the refused signatures of the coverage check (6.2), the floating
   operations: decision 41 (PLAN.md, *The compiler*), to be emptied by
   the floats slice (PLAN.md milestone 4), not by this milestone;
+* floating temporaries are not renamed by construction (3.4), so a unit
+  whose floating temporary is defined twice, or not by a dominating
+  definition, leaves construction outside `Cfg.Ssa`
+  (`SsaTests.floatTwice`); `Ssa.construct_ssa` is stated under
+  `FloatSsa` for that reason, until floats are renamed once selection
+  takes them (3.4). That is separate from emptying the refused list:
+  an empty list would not make construction rename floats;
 * local colouring of registers live over a single instruction, against
   the interference growth of per-function scratch registers: issue
   #262 (6.3, *As implemented*);
@@ -20,10 +27,12 @@ open, and where each item now lives:
   rematerialisation, caller-saved registers, iterated coalescing,
   cross-instruction selection such as folding a `ptrAdd` into an
   address, slot promotion): milestone 8, whose design is separate;
-* that the parameter placement is minimal (Cytron et al.'s criterion),
-  or that the trivial-parameter removal reaches it on reducible graphs,
-  is not proved and is not scheduled: it stays a measured quality
-  property (section 11; the tests count block parameters).
+* the parameter placement is not minimal in general: an unreachable
+  predecessor can keep a redundant parameter at a reachable join (3.1).
+  That the **new** parameters are the minimal pruned placement when
+  every block is reachable and the graph is reducible is not proved
+  and not scheduled: it stays a measured quality property (section 11;
+  the tests count block parameters).
 
 This design fixes where SSA form sits in
 the pipeline, the SSA invariant and its checker, SSA construction and
@@ -1136,7 +1145,10 @@ greedy colouring is merely a heuristic; correctness does not change.
   avoids its coloured neighbours, and the interference relation is
   symmetric; the bias only chooses among the colours that keep it.
 * **A3. Renaming by a proper colouring refines** `Alloc.correct`
-  *(proved, PR 2: `Proof.Alloc.correct`)*: for every `FL` and `f₀`,
+  *(proved, PR 2: in general `Proof.Alloc.correct_gen`, for any renaming
+  that respects liveness, `Regalloc.Respects`; for the allocator,
+  `Proof.Alloc.correct`, over `Regalloc.unit`, the implementation's name
+  for the `Alloc.unit` below)*: for every `FL` and `f₀`,
 
   ```lean
   Refines (Mx.lts (ms.map Alloc.unit) FL) (Mx.init FL f₀) (Mx.lts ms FL) (Mx.init FL f₀)

@@ -472,9 +472,10 @@ the target of its simulation).
   matching makes the selector total but is not the coverage check: that
   is `Backend/X64/RulesTests.lean`, where `sigs_complete_expr`,
   `sigs_complete_instr`, `sigs_complete_inst` and `sigs_complete_term`
-  show every IR node has a signature in `Sigs.all`, and `coverage` and
-  `fixed_coverage` that every table and fixed signature has a baseline
-  or fixed rule, the refused signatures (`Sigs.refused`) accounted for
+  show every IR node has a signature in `Sigs.all`, `coverage` that every table
+  signature has a baseline rule whose pattern covers it with no side
+  condition (`sideFree`: the unconditional fallback), and
+  `fixed_coverage` that every fixed signature has a fixed rule, the refused signatures (`Sigs.refused`) accounted for
   without a lowering.
 * **Rules** (milestone 7, docs/design/SSA.md 6). Each tile is a rule
   (`Backend/X64/Rules.lean`): a pattern, its straight-line `Mx` code and
