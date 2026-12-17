@@ -38,7 +38,7 @@ function.
   `bin_const_left_all` and `cmp_const_left_all` (every integer type,
   every operator and every comparison, against tables written out in
   the tests); `cmp_const_left_wide` (a constant above 32 bits);
-  `nested_swaps` (a swap tile under a swap tile: order,
+  `swap_two_literals` (only the right literal moved); `nested_swaps` (a swap tile under a swap tile: order,
   scratch registers and the next index); `optU` (`#guard`s): the pipeline's `select` itself picks
   the `lea`, the swapped `add` and the mirrored `setcc`;
 * `all_select_ok` (a `#guard`): a function using every instruction and every
@@ -459,6 +459,15 @@ theorem cmp_const_left_wide :
       [.setcc .b64 .a (tmpReg 0) (tempReg (⟨3⟩ : Temp (.int .b64 false))) (.imm 0x100000001)] ∧
     (selExpr Rules.opt (.cmp .ge (.const 0x100000001) (.temp (⟨3⟩ : Temp (.int .b64 true)))) 0).1 =
       [.setcc .b64 .le (tmpReg 0) (tempReg (⟨3⟩ : Temp (.int .b64 true))) (.imm 0x100000001)] := by
+  decide +kernel
+
+/-- Both operands literals: the right one moved into scratch 0, the left
+one the immediate, the result in scratch 1, the next index 2. -/
+theorem swap_two_literals :
+    selExpr Rules.opt (.bin (w := .b32) (s := true) .add (.const 5) (.const 7)) 0 =
+      ([.mov .b64 (tmpReg 0) (.imm 7), .alu .add .b32 (tmpReg 1) (tmpReg 0) (.imm 5)], .reg (tmpReg 1), 2) ∧
+    selExpr Rules.opt (.cmp (w := .b32) (s := true) .lt (.const 5) (.const 7)) 0 =
+      ([.mov .b64 (tmpReg 0) (.imm 7), .setcc .b32 .g (tmpReg 1) (tmpReg 0) (.imm 5)], .reg (tmpReg 1), 2) := by
   decide +kernel
 
 /-- Nested swap tiles: the right operand's tile first, into scratch 0,

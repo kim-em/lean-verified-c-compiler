@@ -1764,8 +1764,8 @@ optional rules, in list order:
   remainder and the shifts keep the baseline.
 * `cmpSwap`, the integer comparison `c op b` (`Expr.cmp`, at every
   integer type) for a literal constant `c`: `b op' c` with `op'` the
-  mirrored comparison (`cmpMirror`: `<` and `>` exchanged, `<=` and
-  `>=`, `==` and `!=` kept), `c` as the immediate. Pointer comparisons
+  mirrored comparison (`cmpMirror`: `<` and `>` exchanged, so are `<=`
+  and `>=`; `==` and `!=` kept), `c` as the immediate. Pointer comparisons
   (`ptrCmp`) and floating operations (refused before selection) match
   neither swap rule.
 
