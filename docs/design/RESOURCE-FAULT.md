@@ -88,10 +88,11 @@ has two consequences:
 
 * `Beh.Improves` releases every target continuation of `tr₀`, and also
   permits a target fault at any prefix of it.
-* In the open semantics, `SafeAt`'s premise fails: it asks for `Safe`
-  of `C.openLTS` at every `ImageStart`, for the same `E` (see `SafeAt`).
-  A closed execution is no witness against it (for an `E` that refuses
-  every call of `main`, see `Step.envBad`).
+* An execution of `C.openLTS` that starts at an `ImageStart` of the
+  image, for the same `E`, and reaches the undefined behaviour refutes
+  `SafeAt`'s premise (see `SafeAt`). A closed execution, or one from
+  another `openInit` start, is no witness against it (for an `E` that
+  refuses every call of `main`, see `Step.envBad`).
 
 ### 1.1 What the target does, and what the theorems already allow
 
@@ -196,9 +197,9 @@ asks for a source run at some `B ≥ 2 ^ 47`.
 
 Rejected because:
 
-* **It does not reject what it is meant to.** With the existing
-  allocation UB at every finite `B`, the source witness `.ub tr₀` already
-  improves a diverging target.
+* **It does not reject what it is meant to.** The existential can pick
+  `B = 2 ^ 47`, where the source witness `.ub tr₀` (the existing
+  allocation UB) already improves a diverging target.
 * **It changes the statement text of `RefinesAt`, `NoStuckStatement`
   and `SafeAt`.** `B` would have to be quantified, together with the
   image start's `StartupOK`.
@@ -272,9 +273,8 @@ What this means:
   recorded blocks and comparisons, not of the live bytes alone: blocks
   that have died keep their records and their lifetime intervals, and a
   recorded equality can force an unrevealed block high. (For `asm`, see
-  `AllPlaced`.) Only in such a memory may a placement put unrevealed
-  blocks above the bound. So the change never makes an execution less
-  defined.
+  `AllPlaced`; for which placements count, `Mem.Placement`.) So the
+  change never makes an execution less defined.
 * **`(long)&x` keeps the bound** (`ptrToInt_below_bound`): representable
   as a `long` on LP64 (C17 6.3.2.3p6). For a live object it can fail for
   want of an address (R1b below).
@@ -335,11 +335,9 @@ has it too: `retOutShareUB`, `asmPlaceUB`, `asmS0PlaceUB`, `envPlaceUB`,
 `initZeroVolUB`, `initZeroBFUB` and `litZeroBFUB`.
 
 The legacy per-placement rules are different, and stay so (the
-coordinator's ruling). `RedUB.placed`, `volUB`, `volRMWUB`, `atomicUB`,
-`atomicVolUB`, `exprAggUB`, `RedUB.volCplxLoad`, `volCplxStore`,
-`nullptrAccess`, `bitField`, `bitFieldAt` and `earlyRead` fire if some
-placement choice
-(`RevealMore`) leaves the step undefined: the placement is the
+coordinator's ruling): the UB rules that take a `RevealMore` choice (see
+each constructor; `RedUB.placed` is one) fire if some placement choice
+leaves the step undefined: the placement is the
 implementation's choice, not the program's, so a step must be defined
 for every placement it may pick. `held` inherits the judgment of the
 `RedUB` it replays. `asmUB` and `asmS0UB` stay per
@@ -674,10 +672,9 @@ Option (iii), as a conservative extension:
   constrained by them, subject to the theorem's guard-fault and release
   clauses, and given that every relevant source behaviour is that
   outcome (section 2.3).
-* **It needs no statement-text review.** It changes trusted definitions
-  in `Mem.lean`, `Env.lean` and `Args.lean`, six UB rules in
-  `Step.lean` and one in `Expr.lean` (`RedUB.litZeroBFUB`), and neither
-  `Behaviour.lean` nor `Correctness.lean`.
+* **It needs no statement-text review.** It changes neither
+  `Behaviour.lean` nor `Correctness.lean` (for the trusted changes, see
+  section 6).
 * **It is never less defined than before (decision 72).**
 * **It follows the *Lazy addresses* principle.** Concrete addresses are
   chosen lazily; for where a block may lie, see `Block.Fits` and
@@ -736,7 +733,8 @@ with proof work between them. The steps are:
    and `EnvPlaceFail.alloc`; `EnvPlaceFail` (`readExpose`, `readClosure`).
    `VerifiedCCSpec/C/Args.lean`: `KeepsBound` in `ArgsMem`.
 2. `VerifiedCCSpec/C/Step.lean`:
-   * the rules `retOutShareUB`, `asmPlaceUB`, `asmS0PlaceUB`,
+   * the rules `retOutShareUB`, `asmPlaceUB` (with `AsmOutsApart` in
+     `Asm.lean`), `asmS0PlaceUB`,
      `initZeroVolUB`, `initZeroBFUB` and `envPlaceUB` (with `envRespOps`
      and `EnvRespOK`), and `RedUB.litZeroBFUB` in `Expr.lean` (see
      section 2.3, *One quantifier*);
@@ -789,8 +787,8 @@ with proof work between them. The steps are:
      mutant first:
      * two holes: after any reveal of `x`, `y` can still be revealed
        (`two_holes_reveal`; mutant `rf-validaddr-placement`);
-     * a comparison of `&x` with `2 ^ 47 + 1` is false, and `x` can then
-       be revealed (`cmp_high_false`, `cmp_high_then_reveal`;
+     * a comparison with a raw pointer above the bound
+       (`cmp_high_false`, `cmp_high_then_reveal`;
        `rf-placewith-placement`);
      * `ValidAddr` rejects the hole that an unrevealed local needs, in
        the memory with the environment's block (`env_alloc_hole_invalid`;
