@@ -400,7 +400,11 @@ Requirements:
   The goal is one contract format shared with the frontend
   interpreter's libc model; unifying the two is follow-up work (a
   cross-repository proposal, `docs/C-SEMANTICS.md`). Milestone 14
-  consumes this compiler's own format and does not wait for it. Contracts come in **contract libraries**: the contracts of the
+  consumes this compiler's own format and does not wait for it.
+  Until then the interpreter results below are stated for programs
+  whose external calls are only the `dt_*` test adapter's, or under a
+  stated correspondence between the interpreter's libc model and the
+  relational `EnvSpec` for the calls used. Contracts come in **contract libraries**: the contracts of the
   functions a header declares, each checked against that header's
   declaration, combined into an environment with disjoint symbols.
 - **The reference interpreter is the frontend's.** The frontend provides
@@ -1014,7 +1018,7 @@ requests.
 | `lean-verified-c-compiler` complex slice | the complex AST, layout and interpreter of `lean-c-frontend` 14, published on its `main`; the agreed complex entry in `docs/PROFILE.md`; the floats and varargs slices; `lean-verified-asm` 5 (the shared SysV classifier) and 8 (the proofs of its varargs prologue), unless the core proves those itself |
 | `lean-verified-c-compiler` 6 (PIE, PIC) | `lean-verified-asm` 4 and 6 |
 | `lean-verified-c-compiler` 9 (VLAs, TLS, atomics, inline asm) | `lean-c-frontend` 9, 10 and 13, and `lean-verified-asm` 10 and 11 |
-| `lean-verified-c-compiler` 14, first exit (the C-level part) | nothing from another repository; exercising occurrence-aware intake on mixed-role headers waits on `lean-c-frontend` 16's per-definition origins |
+| `lean-verified-c-compiler` 14, first exit (the C-level part) | nothing from another repository; obtaining occurrence roles from preprocessed source, and exercising occurrence-aware intake on mixed-role headers, wait on `lean-c-frontend` 16's occurrence list and per-definition origins |
 | `lean-verified-c-compiler` 14, the rest | `lean-c-frontend` 16; for the emitted-C exit (and milestone 12's bootstrap), also the frontend's elaboration of GNU static flexible-array initialisers, landed and pinned |
 
 `lean-verified-c-compiler` milestone 1 unblocks `lean-verified-asm`'s
@@ -1211,7 +1215,14 @@ frontend, report it to `lean-c-frontend` as an issue.
       are available, intake rejects a unit with a header that has both
       user and system occurrences, rather than pruning by path (which
       could drop a user definition as though it were a system one), and
-      a test checks that rejection. The first-exit forms take
+      a test checks that rejection. A set of system occurrences cannot
+      show that a header also had a user occurrence (one that leaves no
+      AST node), so the intake API takes every occurrence with its role;
+      the first exit's tests supply that list directly, and obtaining it
+      from preprocessed source needs the frontend's occurrence list with
+      roles (a `[from lean-verified-c-compiler]` request on
+      kim-em/lean-c-frontend#200, frontend milestone 16), which the
+      consumers need anyway. The first-exit forms take
       the source configuration `cfg` as an input, fixed at first to the
       default (default visibility, no attribute overrides) until this
       milestone's link interop makes visibility an input of `srcOf` and
@@ -1274,6 +1285,7 @@ frontend, report it to `lean-c-frontend` as an issue.
       substitution for every contract-governed function (`-fno-builtin`,
       or `-fno-builtin-NAME` for each), or restricts the trace
       guarantees it exports.
+      Nor does `-fno-builtin` stop clang from introducing calls of its own (`memset` for a large zero-initialised local aggregate whose address escapes, where the C model has stores, not an external call), so the consumer either excludes such compiler-introduced helper calls from the trace it exports, trusting the helpers to perform exactly the stores the model has, or restricts the trace guarantees it exports.
     - **Memory-aware contracts.** `Contract.allowed` and
       `EnvSpec.topLevel` also receive memory, through a new projection
       onto the live shared blocks. The view is keyed by address, not by
@@ -1285,8 +1297,10 @@ frontend, report it to `lean-c-frontend` as an issue.
       `struct` or `union` argument (`Val.agg`), so they are normalised
       the same way, fragments included, but without
       losing provenance: a pointer is presented as its address together
-      with the base address and extent of each live shared block its
-      provenance may designate: none, one, or, for an unresolved pointer
+      with the base address, extent and writability (the block's
+      permission, so that `memset`'s precondition can tell a writable
+      buffer from a read-only object with the same bytes) of each live
+      shared block its provenance may designate: none, one, or, for an unresolved pointer
       reconstructed at the boundary between two adjacent objects, both
       candidates, which the boundary shares without choosing
       (`docs/design/MEMORY-SPIKE.md`) until the semantics resolves it.
@@ -1345,7 +1359,11 @@ frontend, report it to `lean-c-frontend` as an issue.
       and its classifier covers scalars only, so the compiled path where a
       unit creates a cursor and passes an aggregate remaining argument
       also needs accepted `va_start` lowering and aggregate varargs
-      matching; a scalar-only exit comes first. The
+      matching; a scalar-only exit comes first, and since a compiled
+      unit has no other way to create its first cursor (inbound lists are
+      out of scope), that exit's compiled fixtures need accepted scalar
+      `va_start` lowering, scheduled before it; without it the scalar
+      exit is semantics-only. The
       projection covers lists the units create or pass on. Inbound lists
       stay out of scope, as AbiMatch's design restricts them
       (`docs/design/ABI-MATCH.md`, Q4 a): a call in with a `va_list`
@@ -1447,9 +1465,10 @@ frontend, report it to `lean-c-frontend` as an issue.
       part's premise is that the environment makes progress on the work it
       controls: between control passing to it and its next event that
       returns control or ends the process, it takes finitely many steps;
-      and each pending operation, an external call or an inline-assembly
-      block that may touch memory (the semantics' `asmMemory`
-      predicate: a `memory` clobber, or nonempty basic `asm`), makes
+      and each pending operation, an external call or any inline-assembly
+      block (`Step.asmIdle` can loop in a register-only block too;
+      `asmMemory`, a `memory` clobber or nonempty basic `asm`, decides
+      only which blocks can make callbacks), makes
       finitely many callbacks into
       the units and takes finitely many environment turns in all (a
       contract may also rule out an unbounded callback sequence itself),
@@ -1873,7 +1892,11 @@ frontend, report it to `lean-c-frontend` as an issue.
       is drafted for the human. The wrapper runs the standalone
       check on the executable or shared library before Lake sees the
       artifact, so a mismatch fails the link and nothing loads the
-      library (Testing item 6). Lake can also restore an artifact from
+      library (Testing item 6). The standalone check reads `lean-cc`
+      unit records; for a link whose verified units are clang-built
+      `verified_extern` units, the wrapper has a mode that runs that
+      consumer's clang-level audit in place of it, on fresh links and
+      restores (a `[from verified_extern]` request). Lake can also restore an artifact from
       its cache without linking. So the artifact's trace includes the
       checker, the wrapper and the verification inputs, and a restored
       artifact is checked again before Lake can load it. For executables
@@ -2010,6 +2033,10 @@ frontend, report it to `lean-c-frontend` as an issue.
         under the dated exception in *Hardening options* (decision 62).
     - **Open for the implementing PRs** (implementation decisions, not
       design; each is settled in the PR of the issue named):
+      - AbiMatch (round 24): the registration slice keeps a registered
+        callee distinct from the innermost callback's return address (or
+        distinguishes the two transfers otherwise), since `callOut` is
+        suppressed when the destination equals that return address;
       - #244 (lld, image check) and milestone 9's TLS: `.tbss` shares a
         virtual address with `.init_array` in the Lake PIE, and
         `Elf.File.sectionOverlapErrors` rejects it; `.tbss`'s zero-fill
@@ -2029,8 +2056,10 @@ frontend, report it to `lean-c-frontend` as an issue.
         `lean-cc` function in the same image; and the inih harness
         assertion, which today accepts a build or any clean refusal:
         until visibility lands it requires the refusal naming
-        `-fvisibility=hidden` (milestone 5's exit), and from then a
-        successful build that passes the project's own tests, as
+        `-fvisibility=hidden` (milestone 5's exit), then the intake's
+        refusal of the function-pointer parameters until function-pointer
+        intake and indirect-call lowering land, and only once all three
+        have landed a successful build that passes the project's own tests, as
         Testing item 3 requires (this milestone's); a runner that tests
         the `lean-cc` build against untouched pinned baselines (inih's own
         script calls `gcc` and rewrites them; round 23);
