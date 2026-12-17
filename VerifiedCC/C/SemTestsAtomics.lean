@@ -890,6 +890,18 @@ theorem cas_weak_spurious :
     (same_int _ _) (.inr rfl) (fun h => by cases h) (writeBackCell rfl rfl)
   rw [int5] at h; exact h
 
+/-- No block of `aMem` is volatile, so no access to one touches an object
+defined `volatile` (`AtomicUBSome.volExpected`). -/
+theorem aMem_noTouch {x e : Int} {t : QualType} {b : BlockId} {blk : Block} {off n : Nat}
+    (hb : (aMem x e).blocks b = some blk) : ¬ VolTouch ctxA (some (lv t)) blk off n := by
+  have hv : blk.volatile = [] := by
+    simp only [aMem] at hb; split at hb <;> (try split at hb) <;> (try split at hb) <;> (try split at hb) <;>
+      (try split at hb) <;> (try split at hb) <;> cases hb <;> rfl
+  intro h
+  have hn : (some (lv t)).bind (namedObj ctxA) = none := rfl
+  unfold VolTouch at h; rw [hn, hv] at h
+  obtain ⟨_, _, hm, _⟩ := h; cases hm
+
 /-- With `*expected` writable, that weak exchange's failure is no
 undefined behaviour: the write-back has a result, so
 `AtomicUBSome.casFailBack` does not apply (the converse of
@@ -905,6 +917,7 @@ theorem cas_weak_writable_no_ub : ¬ AtomicUBSome ctxA (casR true .seqCst .seqCs
     obtain ⟨rfl, rfl, rfl, rfl⟩ := load_cell_val (m := aMem 5 5) (b := 1) rfl he
     cases hs
     exact hnw ⟨_, writeBackCell rfl rfl⟩
+  | volExpected _ _ _ _ hb hv => exact aMem_noTouch hb hv
 
 /-- The failure order may not be `release` or `acq_rel`, nor stronger
 than the success order (7.17.7.4p2): no step, succeeding or failing. -/
@@ -1713,23 +1726,23 @@ theorem pend_pair_other {L : Linked} {E : EnvSpec} {log : List Event} {k : Cont}
     · cases hu
       all_goals first
         | (cases ‹BFRedex _ _›; done)
-        | simp_all [RedInSlice, RExpr.done, NullptrRedex]
+        | simp_all [RedInSlice, RExpr.done, NullptrRedex, accessed, bfAccessed, vaAccessed, compoundLhs]
     · cases hu
       all_goals first
         | (have hrev := ‹Mem.RevealMore _ _›; have hno := ‹¬ ∃ _ _, Red _ (.pend _ _) _ _ _›
            obtain ⟨_, hb, ha⟩ := halive _ hrev
            exact hno ⟨_, _, .pendFire hb ha⟩)
         | (cases ‹BFRedex _ _›; done)
-        | simp_all [NullptrRedex]
+        | simp_all [NullptrRedex, accessed, bfAccessed, vaAccessed, compoundLhs, RExpr.done]
     · exact hub _ hu
     · cases hu
       all_goals first
         | (cases ‹BFRedex _ _›; done)
-        | simp_all [RedInSlice, NullptrRedex]
+        | simp_all [RedInSlice, NullptrRedex, accessed, bfAccessed, vaAccessed, compoundLhs, RExpr.done]
     · cases hu
       all_goals first
         | (cases ‹BFRedex _ _›; done)
-        | simp_all [RedInSlice, NullptrRedex]
+        | simp_all [RedInSlice, NullptrRedex, accessed, bfAccessed, vaAccessed, compoundLhs, RExpr.done]
   · intro n' ty' kids' r' e' hp hc
     rcases plug_pend_pair hk hp with h | h | h | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h
     · obtain ⟨i, j, ki, kj, hij, hi, hj, hc⟩ := hc
@@ -1770,7 +1783,7 @@ theorem atomic_ub_rmw_blocked (E : EnvSpec) (log : List Event) (k : Cont) (v : V
   intro h
   obtain ⟨hrw, h1, h2, h3, h4, h5, h6⟩ := pend_pair_other h rfl (by simp) aMem_alive
     (by simp [RedInSlice, NodeInSlice, RExpr.done]) (by simp [VolRedex]) (by simp [AggNodeIn])
-    (fun _ h => by cases h <;> first | (cases ‹BFRedex _ _›; done) | simp_all [RedInSlice, NodeInSlice, NullptrRedex])
+    (fun _ h => by cases h <;> first | (cases ‹BFRedex _ _›; done) | simp_all [RedInSlice, NodeInSlice, NullptrRedex, accessed, bfAccessed, vaAccessed, compoundLhs, RExpr.done])
     (fun ⟨i, j, _, _, hij, hi, hj, _⟩ => by rcases i with _ | i <;> rcases j with _ | j <;> simp [unseqKids, vmStride, plusNode, callNodeI] at hi hj hij)
   cases h
   case call | callUB | atomicUB | atomicVolUB | atomicUBSome =>
@@ -1805,7 +1818,7 @@ theorem call_ub_rmw_blocked (E : EnvSpec) (log : List Event) (k : Cont) (v : Val
     (by simp [RedInSlice, NodeInSlice, RExpr.done, callNodeI]) (by simp [VolRedex, callNodeI])
     (by simp [AggNodeIn, callNodeI])
     (fun _ h => by
-      cases h <;> first | (cases ‹BFRedex _ _›; done) | simp_all [RedInSlice, NodeInSlice, NullptrRedex, callNodeI])
+      cases h <;> first | (cases ‹BFRedex _ _›; done) | simp_all [RedInSlice, NodeInSlice, NullptrRedex, callNodeI, accessed, bfAccessed, vaAccessed, compoundLhs, RExpr.done])
     (fun ⟨i, j, _, _, hij, hi, hj, hc⟩ => by
       rcases i with _ | _ | _ | i <;> rcases j with _ | _ | _ | j <;> simp [unseqKids, vmStride, plusNode, callNodeI] at hi hj hij <;> subst hi hj <;>
         simp [RExpr.touched, Conflict] at hc)
@@ -1839,7 +1852,7 @@ theorem atomic_vol_ub_rmw_blocked (E : EnvSpec) (log : List Event) (k : Cont) (v
   obtain ⟨hrw, h1, h2, h3, h4, h5, h6⟩ := pend_pair_other h rfl (by simp) (fun _ h => reveal_alive h (b := 0) rfl rfl)
     (by simp [RedInSlice, NodeInSlice, RExpr.done]) (by simp [VolRedex]) (by simp [AggNodeIn])
     (fun _ h => by
-      cases h <;> first | (cases ‹BFRedex _ _›; done) | simp_all [RedInSlice, NodeInSlice, NullptrRedex])
+      cases h <;> first | (cases ‹BFRedex _ _›; done) | simp_all [RedInSlice, NodeInSlice, NullptrRedex, accessed, bfAccessed, vaAccessed, compoundLhs, RExpr.done])
     (fun ⟨i, j, _, _, hij, hi, hj, _⟩ => by rcases i with _ | i <;> rcases j with _ | j <;> simp [unseqKids, vmStride, plusNode, callNodeI] at hi hj hij)
   cases h
   case call | callUB | atomicUB | atomicVolUB | atomicUBSome =>
@@ -1871,7 +1884,7 @@ theorem atomic_ub_some_rmw_blocked (E : EnvSpec) (log : List Event) (k : Cont) (
   obtain ⟨hrw, h1, h2, h3, h4, h5, h6⟩ := pend_pair_other h rfl (by simp) aMem_alive
     (by simp [RedInSlice, NodeInSlice, RExpr.done]) (by simp [VolRedex]) (by simp [AggNodeIn])
     (fun _ h => by
-      cases h <;> first | (cases ‹BFRedex _ _›; done) | simp_all [RedInSlice, NodeInSlice, NullptrRedex])
+      cases h <;> first | (cases ‹BFRedex _ _›; done) | simp_all [RedInSlice, NodeInSlice, NullptrRedex, accessed, bfAccessed, vaAccessed, compoundLhs, RExpr.done])
     (fun ⟨i, j, _, _, hij, hi, hj, hc⟩ => by
       rcases i with _ | _ | i <;> rcases j with _ | _ | j <;> simp [unseqKids, vmStride, plusNode, callNodeI] at hi hj hij <;> subst hi hj <;>
         simp [RExpr.touched, Conflict] at hc)
@@ -1940,16 +1953,16 @@ theorem stmt_expr_ub_rmw_blocked (E : EnvSpec) (log : List Event) (k : Cont) (v 
     · cases hu
       all_goals first
         | (cases ‹BFRedex _ _›; done)
-        | simp_all [RedInSlice, RExpr.done, NullptrRedex]
+        | simp_all [RedInSlice, RExpr.done, NullptrRedex, accessed, bfAccessed, vaAccessed, compoundLhs]
     · cases hu
       all_goals first
         | (have hrev := ‹Mem.RevealMore _ _›; have hno := ‹¬ ∃ _ _, Red _ (.pend _ _) _ _ _›
            obtain ⟨_, hb, ha⟩ := halive _ hrev
            exact hno ⟨_, _, .pendFire hb ha⟩)
         | (cases ‹BFRedex _ _›; done)
-        | simp_all [NullptrRedex]
-    · cases hu <;> first | (cases ‹BFRedex _ _›; done) | simp_all [RedInSlice, NullptrRedex]
-    · cases hu <;> first | (cases ‹BFRedex _ _›; done) | simp_all [RedInSlice, NullptrRedex]
+        | simp_all [NullptrRedex, accessed, bfAccessed, vaAccessed, compoundLhs, RExpr.done]
+    · cases hu <;> first | (cases ‹BFRedex _ _›; done) | simp_all [RedInSlice, NullptrRedex, accessed, bfAccessed, vaAccessed, compoundLhs, RExpr.done]
+    · cases hu <;> first | (cases ‹BFRedex _ _›; done) | simp_all [RedInSlice, NullptrRedex, accessed, bfAccessed, vaAccessed, compoundLhs, RExpr.done]
   case allocaUB hp _ _ =>
     rcases hpos hp with h | h | h | h <;> cases h
   case exprConflictUB hc =>
@@ -1988,8 +2001,8 @@ theorem call_atomic_param (E : EnvSpec) (log : List Event) (c : ExprCont) (k : C
       none (.stmt gBody.body (.endBlock bs .stop) a' (.internal (.hole []) c k actG :: stk) m') ∧
       a'.locals "x" = some 5 ∧ bs = [5] := by
   have h₁ := small_alloc mG 4 4 mG_small (by decide) (by decide) (by decide)
-  have hs₁ : Mem.Initialise (mG.alloc 4 4).1 (.int 4 true) 4 (.blk 5 0) (.int 1) 5 0
-      ((mG.alloc 4 4).1.update 5 (Mem.setBytes (parBlk 1) 0 ((bytesOfInt 4 1).map .int))) :=
+  have hs₁ : Mem.Initialise (mG.alloc 4 4 []).1 (.int 4 true) 4 (.blk 5 0) (.int 1) 5 0
+      ((mG.alloc 4 4 []).1.update 5 (Mem.setBytes (parBlk 1) 0 ((bytesOfInt 4 1).map .int))) :=
     .mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl rfl
   refine ⟨_, _, _, .call (by first | exact noExprConflict_vals _ _ _ (by simp) | trivial)
     (.internal (p := .blk 2 0) (b := 2) (u := 0) (sym := "g") .here rfl (noConflict_empty [[], []] (by simp)) rfl rfl
@@ -2083,9 +2096,11 @@ theorem atomic_flag_decl_not_ok (cs : Array Composite) : ¬ DeclTypeOK T cs (.at
 /-- A callback into `int g(_Atomic int x)` (its block, 3, shared at 64):
 the environment passes a 32-bit `int` (`Step.callIn` reads it as the
 unqualified parameter type) and `x` is bound to it, which is not the
-environment's violation; a 64-bit argument
-cannot be read, so passing it is the environment's violation
-(`EnvViolation`). -/
+environment's violation; an `int` argument the environment did not pass
+(`AbiVal.unread false 32`) has the parameter's shape and is its
+violation (`EnvViolation`); a 64-bit argument does not have the shape
+(`CallInShape`, of the non-atomic type), so passing it is impossible,
+not even a violation. -/
 def gShared : Block := blk0 1 1 (.function (some 0) "g") .unit (some 64) true
 
 def mGs : Mem := { blocks := fun b => if b = 3 then some gShared else none, next := 5, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
@@ -2116,10 +2131,11 @@ theorem callIn_atomic_param (log : List Event) :
     (∃ a' m' bs, Step LG {} log (.wait [] mGs) (some (.callIn 64 [.mk 32 1] []))
       (.stmt gBody.body (.endBlock bs .stop) a' [] m') ∧ a'.locals "x" = some 5) ∧
     ¬ EnvViolation LG {} log [] mGs (.callIn 64 [.mk 32 1] []) ∧
-    EnvViolation LG {} log [] mGs (.callIn 64 [.mk 64 1] []) := by
+    EnvViolation LG {} log [] mGs (.callIn 64 [.unread false 32] []) ∧
+    ¬ EnvViolation LG {} log [] mGs (.callIn 64 [.mk 64 1] []) := by
   have ht : CallInTarget LG mGs 64 0 { fd "g" .external .external (some gBody) with type := gTy } gBody :=
     ⟨3, _, "g", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
-  have h₁ : SmallAt (mGs.alloc 4 4).1 := by
+  have h₁ : SmallAt (mGs.alloc 4 4 []).1 := by
     refine ⟨fun b blk hb => ?_, rfl⟩
     simp only [Mem.alloc, Mem.update, mGs] at hb
     by_cases h5 : b = 5
@@ -2129,30 +2145,35 @@ theorem callIn_atomic_param (log : List Event) :
       · subst h3; simp only [h5, ↓reduceIte, Option.some.injEq] at hb; subst hb
         exact ⟨by decide, by decide, by decide, .inr rfl⟩
       · simp [h5, h3] at hb
-  have hs₁ : Mem.Initialise (mGs.alloc 4 4).1 (.int 4 true) 4 (.blk 5 0) (.int 1) 5 0
-      ((mGs.alloc 4 4).1.update 5 (Mem.setBytes (parBlk 1) 0 ((bytesOfInt 4 1).map .int))) :=
+  have hs₁ : Mem.Initialise (mGs.alloc 4 4 []).1 (.int 4 true) 4 (.blk 5 0) (.int 1) 5 0
+      ((mGs.alloc 4 4 []).1.update 5 (Mem.setBytes (parBlk 1) 0 ((bytesOfInt 4 1).map .int))) :=
     .mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl rfl
-  refine ⟨⟨_, _, _, .callIn trivial ht .nil
+  have hg : ∀ u d body, CallInTarget LG mGs 64 u d body → u = 0 ∧ body = gBody := by
+    rintro u d body ⟨b, blk, f, hb, -, -, -, hk, hd, -⟩
+    simp only [mGs] at hb
+    split at hb
+    · cases hb; cases hk; cases hd; exact ⟨rfl, rfl⟩
+    · cases hb
+  refine ⟨⟨_, _, _, .callIn trivial ht (by decide) .nil
     (.cons (.int (k := .int) (n := 4) (by decide) rfl rfl) .nil) rfl
-    (.cons (v := .int 1) rfl rfl ⟨_, smallAt_consistent _ h₁⟩ hs₁ .nil), rfl⟩, ?_, ?_⟩
-  · rintro (hbad | ⟨m₁, hops, hnc | hnt | ⟨u', d', body', ⟨b, blk, f, hb, -, -, -, hk, hd, -⟩, hnr⟩⟩)
+    (.cons (v := .int 1) rfl rfl ⟨_, smallAt_consistent _ h₁⟩ hs₁ .nil), rfl⟩, ?_, ?_, ?_⟩
+  · rintro ⟨-, hbad | ⟨m₁, hops, hnc | hnt | ⟨u', d', body', ⟨b, blk, f, hb, -, -, -, hk, hd, -⟩, hnr⟩⟩⟩
     · cases hbad
     · exact hnc trivial
     · exact hnt ⟨_, _, _, ht⟩
     · simp only [mGs] at hb
       split at hb
       · cases hb; cases hk; cases hd; cases hops
-        exact hnr ⟨_, _, .int (k := .int) (n := 4) (v := 1) (by decide) rfl rfl, trivial⟩
+        exact hnr ⟨_, _, .cons (.int (k := .int) (n := 4) (v := 1) (by decide) rfl rfl) .nil⟩
       · cases hb
-  refine .inr ⟨_, .nil, .inr (.inr ⟨0, _, _, ht, ?_⟩)⟩
-  rintro ⟨_, _, h, -⟩
-  generalize hab : AbiVal.mk 64 1 = ab at h
-  cases h with
-  | int _ _ hs =>
-    simp only [scalarSize, Option.some.injEq] at hs
-    subst hs
-    injection hab with h
-    revert h; decide
+  · refine ⟨.inr ⟨0, _, _, ht, by decide, rfl⟩, .inr ⟨_, .nil, .inr (.inr ⟨0, _, _, ht, ?_⟩)⟩⟩
+    rintro ⟨_, _, h⟩
+    cases h with
+    | cons h _ => cases h
+  · rintro ⟨hn | ⟨u', d', body', h', -, hsh⟩, -⟩
+    · exact hn ⟨_, _, _, ht⟩
+    · obtain ⟨rfl, rfl⟩ := hg u' d' body' h'
+      cases hsh
 
 /-- `int g(volatile _Atomic int x)`, as `gBody`. -/
 def gvTy : FunType := .mk intTy [vaIntTy] false true
@@ -2176,7 +2197,7 @@ theorem callInVol_atomic_param (log : List Event) :
       (.stmt (volEntry gvBody) (.endBlock bs .stop) a' [] m') ∧ a'.locals "x" = some 5 := by
   have ht : CallInTarget LGv mGs 64 0 { fd "g" .external .external (some gvBody) with type := gvTy } gvBody :=
     ⟨3, _, "g", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
-  have h₁ : SmallAt (mGs.alloc 4 4).1 := by
+  have h₁ : SmallAt (mGs.alloc 4 4 [(0, 4)]).1 := by
     refine ⟨fun b blk hb => ?_, rfl⟩
     simp only [Mem.alloc, Mem.update, mGs] at hb
     by_cases h5 : b = 5
@@ -2186,10 +2207,10 @@ theorem callInVol_atomic_param (log : List Event) :
       · subst h3; simp only [h5, ↓reduceIte, Option.some.injEq] at hb; subst hb
         exact ⟨by decide, by decide, by decide, .inr rfl⟩
       · simp [h5, h3] at hb
-  have hs₁ : Mem.Initialise (mGs.alloc 4 4).1 (.int 4 true) 4 (.blk 5 0) (.int 1) 5 0
-      ((mGs.alloc 4 4).1.update 5 (Mem.setBytes (parBlk 1) 0 ((bytesOfInt 4 1).map .int))) :=
+  have hs₁ : Mem.Initialise (mGs.alloc 4 4 [(0, 4)]).1 (.int 4 true) 4 (.blk 5 0) (.int 1) 5 0
+      ((mGs.alloc 4 4 [(0, 4)]).1.update 5 (Mem.setBytes { parBlk 1 with volatile := [(0, 4)] } 0 ((bytesOfInt 4 1).map .int))) :=
     .mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl rfl
-  exact ⟨_, _, _, .callInVol trivial ht .nil
+  exact ⟨_, _, _, .callInVol trivial ht (by decide) .nil
     (.cons (.int (k := .int) (n := 4) (by decide) rfl rfl) .nil) rfl
     (.cons (v := .int 1) rfl rfl ⟨_, smallAt_consistent _ h₁⟩ hs₁ .nil), rfl⟩
 
@@ -2295,12 +2316,12 @@ as 1; the unconverted 2 a `_Bool` object cannot hold. -/
 theorem knr_atomic_bool_bind (u : Nat) (d : FunctionDecl) (body : FunctionBody) :
     ∃ a₁ m₁, BindParams SemTestsVolatile.L (Act.start u d body) Mem.empty [pKnrABool] [.int 2] a₁ m₁ [0] ∧
       ∀ bk, m₁.blocks 0 = some bk → Mem.getBytes bk 0 1 = [.int 1] := by
-  refine ⟨_, _, .cons rfl rfl ⟨SemTestsVolatile.pl2, ?c1⟩ (.mk (.blk rfl rfl rfl (by decide) ?al1) rfl rfl) .nil,
+  refine ⟨_, _, .cons rfl rfl ⟨SemTestsVolatile.pl2, ?c1⟩ (.mk (.blk rfl rfl rfl (by vdecide) ?al1) rfl rfl) .nil,
     fun bk h => by injection h with h; subst h; rfl⟩
   case al1 => intro pl hc; exact (hc.1 0 _ rfl).1
-  refine SemTestsVolatile.consistent2 (fun b bk h => ?_) (by decide) rfl
+  refine SemTestsVolatile.consistent2 (fun b bk h => ?_) (by vdecide) rfl
   by_cases h0 : b = 0
-  · subst h0; cases h; exact ⟨by decide, by decide, by decide, by decide, by decide, fun a ha => by cases ha⟩
+  · subst h0; cases h; exact ⟨by vdecide, by vdecide, by vdecide, by vdecide, by vdecide, fun a ha => by cases ha⟩
   · simp [Mem.alloc, Mem.empty, Mem.update, h0] at h
 
 /-- `x` of `int g(x) _Atomic float x; ...`: passed a `double`. -/
@@ -2315,12 +2336,12 @@ theorem knr_atomic_float_bind (u : Nat) (d : FunctionDecl) (body : FunctionBody)
     ∃ a₁ m₁, BindParams SemTestsVolatile.L (Act.start u d body) Mem.empty [pKnrAFlt] [.f64 a] a₁ m₁ [0] ∧
       ∀ bk, m₁.blocks 0 = some bk → Mem.getBytes bk 0 4 = (bytesOfInt 4 r.toNat).map .int := by
   refine ⟨_, _, .consFlt (fk₁ := .double) (fk₂ := .float) (v' := .f32 r) rfl rfl ⟨SemTestsVolatile.pl2, ?c1⟩ rfl rfl
-    (by decide) rfl rfl (.f64f32 hr) (.mk (.blk rfl rfl rfl (by decide) ?al1) rfl rfl) .nil,
+    (by vdecide) rfl rfl (.f64f32 hr) (.mk (.blk rfl rfl rfl (by vdecide) ?al1) rfl rfl) .nil,
     fun bk h => by injection h with h; subst h; rfl⟩
   case al1 => intro pl hc; exact (hc.1 0 _ rfl).1
-  refine SemTestsVolatile.consistent2 (fun b bk h => ?_) (by decide) rfl
+  refine SemTestsVolatile.consistent2 (fun b bk h => ?_) (by vdecide) rfl
   by_cases h0 : b = 0
-  · subst h0; cases h; exact ⟨by decide, by decide, by decide, by decide, by decide, fun a ha => by cases ha⟩
+  · subst h0; cases h; exact ⟨by vdecide, by vdecide, by vdecide, by vdecide, by vdecide, fun a ha => by cases ha⟩
   · simp [Mem.alloc, Mem.empty, Mem.update, h0] at h
 
 /-! ### Variadic definitions with an atomic named parameter -/
@@ -2336,10 +2357,10 @@ def callAF (a : Ast.Expr) : ExprNode :=
   .call (SemTestsVarargs.exI (.var (.global "f"))) #[SemTestsVarargs.exI (.intConst 1), a] fVA
 
 def mAN : Mem :=
-  ((SemTestsVarargs.mF.alloc 4 4 (localKind aIntTy)).1.commit (.blk 1 0) true).update 1
+  ((SemTestsVarargs.mF.alloc 4 4 [] (localKind aIntTy)).1.commit (.blk 1 0) true).update 1
     (Mem.setBytes { SemTestsVarargs.nBlk with kind := localKind aIntTy } 0 ((bytesOfInt 4 (convInt T .int 1)).map .int))
 
-def mAE : Mem := ((mAN.alloc vaRegSaveSize 16).1.alloc 1 16).1.vaInstall 2 3 SemTestsVarargs.layF
+def mAE : Mem := ((mAN.alloc vaRegSaveSize 16 []).1.alloc 1 16 []).1.vaInstall 2 3 SemTestsVarargs.layF
 
 /-- **A variadic call enters a definition with an atomic named
 parameter** (`CallStep.internalVa`): `f(1, 5)` for `int f(_Atomic int
@@ -2352,8 +2373,8 @@ theorem call_va_atomic_param (E : EnvSpec) (log : List Event) (c : ExprCont) (k 
         [.val (.ptr (.blk 0 0)) [], .val (.int 1) [], .val (.int 5) []]) c k SemTestsVarargs.actNo stk
         SemTestsVarargs.mF none (.stmt s k' a' stk' mAE) ∧
       a'.va = some ⟨2, 3, 8, vaGpEnd, 0⟩ := by
-  have hout : ∀ (m : Mem), m = (SemTestsVarargs.mF.alloc 4 4 (localKind aIntTy)).1 ∨
-      m = ((mAN.alloc vaRegSaveSize 16).1.alloc 1 16).1 → ∀ b, 4 ≤ b → m.blocks b = none := by
+  have hout : ∀ (m : Mem), m = (SemTestsVarargs.mF.alloc 4 4 [] (localKind aIntTy)).1 ∨
+      m = ((mAN.alloc vaRegSaveSize 16 []).1.alloc 1 16 []).1 → ∀ b, 4 ≤ b → m.blocks b = none := by
     rintro m (rfl | rfl) b hb <;>
     · have h₀ : b ≠ 0 := (fun x : Nat => fun (_ : 4 ≤ x) => show x ≠ 0 by omega) b hb
       have h₁ : b ≠ 1 := (fun x : Nat => fun (_ : 4 ≤ x) => show x ≠ 1 by omega) b hb
@@ -2371,7 +2392,7 @@ theorem call_va_atomic_param (E : EnvSpec) (log : List Event) (c : ExprCont) (k 
     rfl rfl ⟨_, SemTestsVarargs.consistent_fin _ 4 (by decide) rfl (hout _ (.inr rfl)) (by decide)⟩ rfl, rfl⟩
 
 theorem bind_aN : ∃ a' bs, BindParams LAV (Act.start 0 fdVA bodyVA) SemTestsVarargs.mF bodyVA.params.toList [.int 1] a' mAN bs := by
-  have hout : ∀ b, 4 ≤ b → (SemTestsVarargs.mF.alloc 4 4 (localKind aIntTy)).1.blocks b = none := by
+  have hout : ∀ b, 4 ≤ b → (SemTestsVarargs.mF.alloc 4 4 [] (localKind aIntTy)).1.blocks b = none := by
     intro b hb
     have h₀ : b ≠ 0 := (fun x : Nat => fun (_ : 4 ≤ x) => show x ≠ 0 by omega) b hb
     have h₁ : b ≠ 1 := (fun x : Nat => fun (_ : 4 ≤ x) => show x ≠ 1 by omega) b hb
@@ -2436,7 +2457,7 @@ theorem compat_fSA : LVSA.CompatTy 0 0 (.function fSA) (.function fSA) :=
 
 theorem bind_nSA : ∃ a' m' bs, BindParams LVSA (Act.start 0 fdSA SemTestsVarargs.bodyV) SemTestsVarargs.mF
     SemTestsVarargs.bodyV.params.toList [.int 1] a' m' bs := by
-  have hout : ∀ b, 4 ≤ b → (SemTestsVarargs.mF.alloc 4 4 (localKind intTy)).1.blocks b = none := by
+  have hout : ∀ b, 4 ≤ b → (SemTestsVarargs.mF.alloc 4 4 [] (localKind intTy)).1.blocks b = none := by
     intro b hb
     have h₀ : b ≠ 0 := (fun x : Nat => fun (_ : 4 ≤ x) => show x ≠ 0 by omega) b hb
     have h₁ : b ≠ 1 := (fun x : Nat => fun (_ : 4 ≤ x) => show x ≠ 1 by omega) b hb

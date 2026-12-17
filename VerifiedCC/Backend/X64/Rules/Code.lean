@@ -170,6 +170,63 @@ def copyTile (rd rs : Mx.VReg) (n k : Nat) : List Mx.Straight × Out × Nat :=
 `?r`. -/
 def copyCode : Code := fun m os _ k => copyTile (os.reg 0) (os.reg 1) (m.nat 0) k
 
+/-! ### The optional rules' code (`Backend/X64/Rules/Opt.lean`) -/
+
+/-- The `i`-th operand's immediate (a `?c` hole's). -/
+def Operands.imm (os : Operands) (i : Nat) : BitVec 64 :=
+  match os.opnd i with
+  | .imm v => v
+  | _ => 0
+
+/-- `x := p + c * scale` with a constant `c`: one 64-bit `add` of the
+immediate `c * scale`: `?r` and `?c`. -/
+def ptrAddImmCode : Code := fun m os d k =>
+  ([sx (.alu .add .b64 d.r (os.reg 0) (.imm (os.imm 1 * BitVec.ofNat 64 (m.nat 0))))], .dest d.r, k)
+
+/-- The address mode's scale of a `ptrAdd` scale of 1, 2, 4 or 8. -/
+def scaleOf : Nat → Option Mx.Scale
+  | 1 => some .s1
+  | 2 => some .s2
+  | 4 => some .s4
+  | 8 => some .s8
+  | _ => none
+
+/-- `x := p + n * scale` with a scale of 1, 2, 4 or 8: one `lea`:
+`?r` and `?r`. -/
+def ptrAddLeaCode : Code := fun m os d k =>
+  ([sx (.lea d.r { base := .reg (os.reg 0), index := some (os.reg 1, ((scaleOf (m.nat 0)).getD .s1)) })],
+    .dest d.r, k)
+
+/-- The ALU operation of a commutative integer operator: `+`, `*`, `&`,
+`|` and `^`. -/
+def commAlu : IntBin → Option Mx.Alu
+  | .add => some .add
+  | .mul => some .imul
+  | .and => some .and
+  | .or => some .or
+  | .xor => some .xor
+  | _ => none
+
+/-- `c op b` for a commutative `op` and a constant `c`: `b op c`, with `c`
+as the immediate: `?c` and `?r`. -/
+def aluSwapCode (alu : Mx.Alu) (w : Bits) : Code := fun _ os _ k =>
+  ([sx (.alu alu w (tmpReg k) (os.reg 1) (os.opnd 0))], .opnd (.reg (tmpReg k)), k + 1)
+
+/-- The comparison with its operands exchanged: `a op b` is `b (mirror
+op) a`. -/
+def cmpMirror : Cmp → Cmp
+  | .eq => .eq
+  | .ne => .ne
+  | .lt => .gt
+  | .le => .ge
+  | .gt => .lt
+  | .ge => .le
+
+/-- `c op b` for a constant `c`: `b (mirror op) c`, with `c` as the
+immediate: `?c` and `?r`. The condition is the mirrored comparison's. -/
+def cmpSwapCode (w : Bits) (c : Mx.Cond) : Code := fun _ os _ k =>
+  ([sx (.setcc w c (tmpReg k) (os.reg 1) (os.opnd 0))], .opnd (.reg (tmpReg k)), k + 1)
+
 end Rules
 
 /-! ### The fixed lowerings' operands -/
@@ -187,10 +244,10 @@ def selArgs (T : ETiler) : List AExpr → Nat → List Mx.Instr × List Mx.Arg �
       let (is, rs, k₂) := selArgs T es k₁
       (ie ++ is, ⟨Mx.width t, stySigned t, r⟩ :: rs, k₂)
 
-/-- The register of the destination of a call, with its width. -/
-def selDst : Option ATemp → Option (Bits × Mx.VReg)
-  | none => none
-  | some ⟨t, x⟩ => some (Mx.width t, tempReg x)
+/-- The result of a call of result type `r`: its width, with the
+register of the destination `dst` if the result is used. -/
+def selDst (r : Option Sty) (dst : Option ATemp) : Option (Bits × Option Mx.VReg) :=
+  r.map fun t => (Mx.width t, dst.map fun d => tempReg d.2)
 
 /-- An edge: its arguments computed into registers first. -/
 def selEdge (T : ETiler) (e : Cfg.Edge) (k : Nat) : List Mx.Instr × Mx.Edge × Nat :=

@@ -443,10 +443,10 @@ theorem select_good (hq : lower p = .ok q) {f : Mx.Func} (hf : f ∈ (Backend.X6
   rcases hlb with rfl | hlb
   · exact ⟨entryBlock_good _, by simp [entryBlock, termSyms], by simp [entryBlock, Backend.X64.retWidthOk]⟩
   · obtain ⟨l, mb⟩ := lb
-    obtain ⟨b, k, hlb', rfl⟩ := mem_selBlocks [] hlb
-    have := selBlock_good (opt := []) (hb _ hlb') k
+    obtain ⟨b, k, hlb', rfl⟩ := mem_selBlocks Rules.opt hlb
+    have := selBlock_good (opt := Rules.opt) (hb _ hlb') k
     refine ⟨this.1, this.2.1, ?_⟩
-    cases hterm : (selBlock [] b k).1.term with
+    cases hterm : (selBlock Rules.opt b k).1.term with
     | ret v =>
       cases v with
       | some v =>

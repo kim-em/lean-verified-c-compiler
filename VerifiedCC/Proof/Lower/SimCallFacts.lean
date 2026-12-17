@@ -124,10 +124,10 @@ theorem entryVal_intK {k k' : IntKind} (hk : Slice.intKindOk k = true) {z : Int}
 /-- **The arguments of a call C can make** are their own values at the
 callee's entry. -/
 theorem entryIds_call {slotOf : String → Option SlotId} {decls : List SlotDecl} {exc : Bool} {L : C.Linked}
-    {u₁ u₂ : Nat} :
+    {u₁ u₂ : Nat} {ccs : Array Composite} :
     ∀ {params : List Param} {cs : List CType} {ts : List Sty} {lps : List (SlotId × Sty)} {vs : List C.Val},
       Pw (AbiTyR Target.x86_64_linux) cs ts → Pw ArgFits ts vs →
-      Pw (ParamOK Target.x86_64_linux slotOf decls) params lps →
+      Pw (ParamOK Target.x86_64_linux ccs slotOf decls) params lps →
       C.ArgsOK Target.x86_64_linux (L.CompatTy u₁ u₂) exc false cs (params.map (·.incoming.ty)) vs →
       (∀ p ∈ params, (Slice.QualType.slice? p.var.type).isSome) →
       (∀ p ∈ params, Slice.QualType.slice? p.incoming = Slice.QualType.slice? p.var.type) →
@@ -208,7 +208,7 @@ theorem toAbiList_c {T : Target} {tb : Array Composite} {te : Array EnumInfo} :
 /-- A slice type crosses the ABI boundary at its lowered type. -/
 theorem abiTyR_slice {q : QualType} {τ : Slice.Ty} (h : Slice.QualType.slice? q = some τ) :
     AbiTyR Target.x86_64_linux q.ty (sty τ) := by
-  refine ⟨styOf?_slice h, fun q' hq f hf => ?_⟩
+  refine ⟨styOf?_slice h, fun q' hq f hf => ?_, noAbiTy_of_styOf (styOf?_slice h)⟩
   have := slice_ctype h
   rw [hq] at this
   rcases ptr_slice this with ⟨c, qs', w', rfl, -⟩ | ⟨qs', w', rfl, -⟩ | ⟨σ, hσ, -⟩

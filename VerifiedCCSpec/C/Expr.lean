@@ -1266,12 +1266,10 @@ format has no rule). -/
   returns. As for `Red.overflow`, the copy is a callee's accesses,
   indeterminately sequenced with every evaluation of the caller not
   otherwise sequenced before or after it (6.5.2.2p10), and not in the
-  value's footprint. An object defined `volatile` is copied as ordinary
-  bytes: 6.7.3p6 makes this undefined (it is a non-volatile access to
-  it), and this semantics gives it a defined behaviour instead, a
-  strengthening, which refinement allows. This is a choice of the model,
-  not a guarantee of GCC's, whose manual promises nothing about such an
-  object. -/
+  value's footprint. A copy that reads or writes a byte of a volatile
+  subobject is undefined (`RedUB.volCopy`): the function accesses the bytes as
+  `unsigned char` objects (as the model reads C17 7.24.1p3), through non-volatile lvalues
+  (6.7.3p6). -/
   | memcpy {args nm fe ty d s n fd fs fn m bd od bs os blkd blks} :
       NoConflict [fd, fs, fn] → 0 < n.toNat →
       Mem.Resolve m (m.norm d) n.toNat 1 bd od → Mem.Resolve m (m.norm s) n.toNat 1 bs os →
@@ -2499,6 +2497,640 @@ def NullptrRedex : RExpr → Prop
   | .op (.assign l _) _ [.loc _ _, .val _ _] => l.ty.quals.volatile = false ∧ l.ty.ty = .nullptr
   | _ => False
 
+/-! ### Milestone 4, volatile: a non-volatile access to a volatile object -/
+
+/-- The chunk and alignment of the access a `Red` rule makes through an
+lvalue of type `t`: `accessOf`'s, and for `nullptr_t`, which has no
+access chunk, those `Red.loadNullptr` and `Red.assignNullptr` use (a
+pointer's). -/
+def volAccessOf (T : Target) (t : QualType) : Option (Chunk × Nat) :=
+  match t.ty with
+  | .nullptr => some (.int T.pointer.size false, T.pointer.align)
+  | _ => accessOf T t
+
+/-- `q` is a pointer type. -/
+def isPtrTy : QualType → Bool
+  | .mk (.pointer _) _ _ => true
+  | _ => false
+
+/-- An array type with the qualifiers of its elements removed, at every
+level of an array of arrays: the qualification of an array type is its
+elements' (C17 6.7.3p9), so this is its unqualified version. The
+qualifiers inside an element type (a pointer's pointee) are kept. -/
+def arrUnqual : CType → CType
+  | .array (.mk e _ w) n => .array (.mk (arrUnqual e) {} w) n
+  | t => t
+
+/-- `s` and `t` are the same type (`CType.same`), qualifiers of array
+elements aside (`arrUnqual`: `int [2]` and `const int [2]`, as
+qualifiers aside for the pointee in `samePointee`), or array types of the
+same element type one of which has unknown length (`int [2]` and `int
+[]`: compatible, C17 6.7.6.2p6), as an object of the one is of the
+other. -/
+def sameObjTy (s t : CType) : Bool :=
+  match arrUnqual s, arrUnqual t with
+  | .array e .incomplete, .array f _ | .array e _, .array f .incomplete =>
+    CType.same (.array e .incomplete) (.array f .incomplete)
+  | s, t => CType.same s t
+
+/-- `a` and `b` are pointers to the same type, qualifiers aside
+(`sameObjTy`, compatible arrays too): a conversion from one to the other
+(a cast, or one that adds qualifiers, C17 6.3.2.3p2) points to the same
+object as its operand, so it keeps the designation. -/
+def samePointee : QualType → QualType → Bool
+  | .mk (.pointer (.mk s _ _)) _ _, .mk (.pointer (.mk t _ _)) _ _ => sameObjTy s t
+  | _, _ => false
+
+/-- Two integer kinds are a signed type and its corresponding unsigned
+type (C17 6.2.5p6), in either order. -/
+def signPair : IntKind → IntKind → Bool
+  | .short, .ushort | .ushort, .short | .int, .uint | .uint, .int | .long, .ulong | .ulong, .long
+  | .llong, .ullong | .ullong, .llong | .int128, .uint128 | .uint128, .int128 => true
+  | _, _ => false
+
+/-- `a` and `b` are pointers to a signed integer type and its
+corresponding unsigned type, qualifiers aside: an access through the one
+to an object of the other is allowed (C17 6.5p7), and the converted
+pointer points to the same object (6.3.2.3p7), so it keeps the
+designation. -/
+def signPointee : QualType → QualType → Bool
+  | .mk (.pointer (.mk (.int a) _ _)) _ _, .mk (.pointer (.mk (.int b) _ _)) _ _ => signPair a b
+  | _, _ => false
+
+/-- `q` is a pointer to `void` (qualified or not). -/
+def ptrToVoid : QualType → Bool
+  | .mk (.pointer (.mk .void _ _)) _ _ => true
+  | _ => false
+
+/-- `q` is a pointer to a character type (qualified or not): a
+conversion to one points to the lowest addressed byte of the object
+(C17 6.3.2.3p7). -/
+def ptrToChar : QualType → Bool
+  | .mk (.pointer (.mk (.int .char) _ _)) _ _ | .mk (.pointer (.mk (.int .schar) _ _)) _ _
+  | .mk (.pointer (.mk (.int .uchar) _ _)) _ _ => true
+  | _ => false
+
+/-- `q` is a pointer to a structure or union: converted, it points to
+its initial member (C17 6.7.2.1p15), or, for a union, to each member
+(6.7.2.1p16), so still into the object. -/
+def ptrToComp : QualType → Bool
+  | .mk (.pointer (.mk (.composite _) _ _)) _ _ => true
+  | _ => false
+
+/-- A pending conversion to `pd`, if any, of a pointer of type `src`
+keeps the object it points to (`addrObjP`): one to a pointer to the
+same type, qualifiers aside, or to the corresponding signed or unsigned
+type (`signPointee`), to `void *`, or to a pointer to a character
+type. -/
+def pendKeeps (pd : Option QualType) (src : QualType) : Bool :=
+  match pd with
+  | none => true
+  | some T => isPtrTy src && (samePointee src T || signPointee src T || ptrToVoid T || ptrToChar T)
+
+/-- The object a pointer operand's expression points to, when it is
+`&e` or an array `e` (which decays to a pointer to its first element and
+is passed for the array), through a conversion to a pointer to the
+same type, qualifiers aside (`samePointee`), to `void *` (as a pointer
+argument of `memcpy` is passed) or to a pointer to a character type, and
+through a round trip through `void *` back to the operand's type
+(`(int *)(void *)&u.i`, also through conversions between qualified
+versions of `void *` in between, `(const int *)(const void *)(void *)&u.i`),
+which point to the same object (C17 6.3.2.3p1, p2, p7); not through one to a pointer to another type
+(`(int *)(union U *)&u.i` may point to another member of `u`,
+6.7.2.1p16), nor through an integer, but for `&s` of a structure or
+union `s`, through a conversion to any pointer type: `s` itself, which
+the pointer still points into (its initial member, 6.7.2.1p15, or a
+member of the union, p16), and whose own volatile parts `VolTouch` then
+judges; for `p + k`, `&p[k]` and `&*p` (6.5.6p8, 6.5.3.2p3), the object `p`
+points to, as for `p`, so the array for `a + k`, `&a[k]` and
+`&(&a[j])[k]`: a copy from a pointer to an element may cover the
+elements after it (6.5.6p8), and the access is judged against the
+array's bytes; for `&p[k]` and `&*p`, `p[k]` or `*p` itself when `p`
+points to no such object; `none` for any other expression (a pointer object's value,
+`p` for `int *p`, among them). `pd` is the type of the conversion applied
+to the expression when there is one, judged (`pendKeeps`) once it is
+known whether it closes a round trip through `void *` or a character
+pointer (`(int *)(unsigned char *)&u.i`, 6.3.2.3p7); a pending
+conversion passes through `&*` and `+ k` at a `void *` or character
+pointer, `(int *)((unsigned char *)&u.i + 0)`, and an access out of the
+object's bytes is then judged by the bytes (`VolTouch`). A comma
+expression `(a, p)` points where `p` does (its value, C17 6.5.17p2).
+`&*p` is where `p` is (6.5.3.2p3), and a qualification conversion keeps
+a pending one (6.3.2.3p2). `&m` of a member, converted to a pointer to
+the structure or union it is in, names nothing, with no composite table
+to tell its offset, and so does `&s` of a structure or union converted
+to a pointer to another one, which may be an enclosing or an inner
+object; such an operand is judged by the bytes (stricter than C17,
+docs/C-SEMANTICS.md). -/
+def addrObjP (pd : Option QualType) : Ast.Expr → Option Ast.Expr
+  | .mk (.addrOf e@(.mk (.deref p _) _ _ _)) ty _ _ =>
+    if pd.isSome && (ptrToVoid ty || ptrToChar ty) then addrObjP pd p
+    else if pendKeeps pd ty then (addrObjP none p).orElse fun _ => some e
+    else addrObjP pd p
+  | .mk (.addrOf e) ty _ _ =>
+    if pendKeeps pd ty || (ptrToComp ty && !pd.any ptrToComp) then some e else none
+  | .mk (.conv .arrayDecay e _ _) ty _ _ =>
+    if pendKeeps pd ty || (ptrToComp ty && !pd.any ptrToComp) then some e else none
+  | .mk (.ptrAdd p _ _ _) ty _ _ =>
+    if pd.isSome && (ptrToVoid ty || ptrToChar ty) then addrObjP pd p
+    else if pendKeeps pd ty then addrObjP none p else none
+  | .mk (.conv _ e _ _) ty _ _ =>
+    if pd.any fun T => (ptrToVoid ty || ptrToChar ty) && (samePointee e.ty T || signPointee e.ty T) then addrObjP none e
+    else if pd.isSome && (ptrToVoid ty || ptrToChar ty) && (ptrToVoid e.ty || ptrToChar e.ty) then addrObjP pd e
+    else if pd.isSome && samePointee e.ty ty then addrObjP pd e
+    else if pendKeeps pd ty then addrObjP (some ty) e else none
+  | .mk (.comma _ b) _ _ _ => addrObjP pd b
+  | _ => none
+
+/-- `addrObjP` with no pending conversion. -/
+def addrObj (e : Ast.Expr) : Option Ast.Expr := addrObjP none e
+
+/-- The object a redex accesses, with every operand evaluated, as the
+`Red` rule of its node does: the designator `p`, the type of the lvalue
+and the lvalue, or for an overflow-checking builtin of the object its
+store writes (`ovfTarget`, through a pointer: the object the pointer
+operand's expression points to, `addrObj`, so `&u.i` stores to `u.i`). The
+access is volatile when that type is (`VolRedex`), and ordinary
+otherwise. -/
+def accessed : RExpr → Option (Ptr × QualType × Option Ast.Expr)
+  | .op (.conv .lvalue e _ _) _ [.loc p _] => some (p, e.ty, some e)
+  | .op (.assign l _) _ [.loc p _, .val _ _]
+  | .op (.compoundAssign _ _ l _ _ _ _ _) _ [.loc p _, .val _ _]
+  | .op (.ptrCompoundAssign l _ _ _) _ [.loc p _, .val _ _]
+  | .op (.intPtrAddAssign l _ _ _) _ [.loc p _, .val _ _]
+  | .op (.incDec _ _ l _ _ _) _ [.loc p _]
+  | .op (.ptrIncDec _ _ l _) _ [.loc p _] => some (p, l.ty, some l)
+  | .op (.builtin (.overflow _) args _ _) _ [.val _ _, .val _ _, .val (.ptr p) _] =>
+      (ovfTarget args.toList).map fun t => (p, t.2, (args.toList[2]?).bind addrObj)
+  | _ => none
+
+/-- The bit-field a bit-field access redex accesses, with every operand
+evaluated, as its `Red` rule (`bfLoad`, `bfAssign`, `bfCompound`,
+`bfIncDec`, `bfFCompound`) does: the structure or union lvalue `x`, the
+member `i` of entry `c`, the bit-field lvalue's type and the designator
+of `x`'s object. -/
+def bfAccessed : RExpr → Option (Ast.Expr × CompositeId × Nat × QualType × Ptr)
+  | .op (.conv .lvalue _ _ _) _ [.op (.bitField x c i) bty [.loc p _]]
+  | .op (.assign _ _) _ [.op (.bitField x c i) bty [.loc p _], .val _ _]
+  | .op (.compoundAssign _ _ _ _ _ _ _ _) _ [.op (.bitField x c i) bty [.loc p _], .val _ _]
+  | .op (.incDec _ _ _ _ _ _) _ [.op (.bitField x c i) bty [.loc p _]] => some (x, c, i, bty, p)
+  | _ => none
+
+/-- The `va_list` structures a varargs redex accesses, with every operand
+evaluated, as its `Red` rule does (`vaStart`, `vaEnd`, `vaCopy`,
+`vaArgReg`, `vaArgOvf`): each pointer operand, with the operand's
+expression. -/
+def vaAccessed : RExpr → List (Ptr × Option Ast.Expr)
+  | .op (.builtin .vaStart args _ _) _ [.val (.ptr p) _] => [(p, args.toList[0]?)]
+  | .op (.builtin .vaEnd args _ _) _ [.val (.ptr p) _] => [(p, args.toList[0]?)]
+  | .op (.builtin .vaCopy args _ _) _ [.val (.ptr d) _, .val (.ptr s) _] => [(d, args.toList[0]?), (s, args.toList[1]?)]
+  | .op (.vaArg ap) _ [.val (.ptr p) _] => [(p, some ap)]
+  | _ => []
+
+/-- The value of an integer constant expression (C17 6.6p6) of the forms
+an index takes: a constant, `sizeof` and `_Alignof` of a type, the
+arithmetic operators of such, a floating constant cast to an integer
+type (6.6p6; `fltToInt`, truncation, as `Conv.fltToInt`; to `_Bool`, 0
+or 1 by `fltTruth`, as `Conv.toBool`),
+the integer comparisons (1 or 0,
+`cmpNum`), `!`, `&&`, `||` and `?:` of such, and conversions of such to
+an integer type, each as the semantics evaluates it (`intArith`,
+`intUnary`, `convInt`: unsigned arithmetic wraps, 6.2.5p9; an operation
+that would be undefined, a signed overflow or a division by 0, has no
+value). An operand `&&`, `||` or `?:` does not evaluate (6.5.13p4,
+6.5.14p4, 6.5.15p4) need have none, so `0 && k` is 0, the value the
+semantics computes for it (`Red.logAndL`), though for a variable `k` it
+is not an integer constant expression (6.6p6): the value is what the
+designation needs; `none` for any other
+expression. -/
+def constVal (T : Target) : Ast.Expr → Option Int
+  | .mk (.intConst v) _ _ _ => some v
+  | .mk (.sizeofType _ n) _ _ _ => some n
+  | .mk (.alignofType _ n) _ _ _ => some n
+  | .mk (.conv ck (.mk (.floatConst n) (.mk (.float fk) _ _) _ _) _ _) (.mk (.int ik) _ _) _ _ =>
+    match fltFmt T fk with
+    | some f =>
+      if ik = .bool then (fltConst f n).bind fltTruth |>.map fun t => if t then 1 else 0
+      else if 64 < T.intWidth ik && !(ck == .assign || ck == .cast) then none
+      else (fltConst f n).bind (fltToInt T ik f)
+    | none => none
+  | .mk (.conv _ e _ _) (.mk (.int ik) _ _) _ _ => (constVal T e).map (convInt T ik)
+  | .mk (.arith o k a b _) _ _ _ =>
+    match arithIntOf k, constVal T a, constVal T b with
+    | some (sg, w), some x, some y => intArith o sg w x y
+    | _, _, _ => none
+  | .mk (.unary o k e) _ _ _ =>
+    match arithIntOf k, constVal T e with
+    | some (sg, w), some x => intUnary o sg w x
+    | _, _ => none
+  | .mk (.cmp o k a b _) _ _ _ =>
+    match cmpIsInt k, constVal T a, constVal T b with
+    | true, some x, some y => some (if cmpNum o x y then 1 else 0)
+    | _, _, _ => none
+  | .mk (.logNot e) _ _ _ => (constVal T e).map fun x => if x = 0 then 1 else 0
+  | .mk (.logAnd a b) _ _ _ =>
+    match constVal T a with
+    | some 0 => some 0
+    | some _ => (constVal T b).map fun y => if y = 0 then 0 else 1
+    | none => none
+  | .mk (.logOr a b) _ _ _ =>
+    match constVal T a with
+    | some 0 => (constVal T b).map fun y => if y = 0 then 0 else 1
+    | some _ => some 1
+    | none => none
+  | .mk (.cond c t e) _ _ _ =>
+    match constVal T c with
+    | some 0 => constVal T e
+    | some _ => constVal T t
+    | none => none
+  | _ => none
+
+/-- The index, as an integer, of a subscript `a[k]` (the frontend's
+`*(a + k)`, or `*(a - k)`, `sub`) when `k` is an integer constant
+expression (`constVal`). -/
+def constOff (T : Target) (sub : Bool) (k : Ast.Expr) : Option Int :=
+  (constVal T k).map fun v => if sub then -v else v
+
+/-- A constant index that is not negative, as a natural number; `none`
+for any other. -/
+def natIdx : Option Int → Option Nat
+  | some k => if 0 ≤ k then some k.toNat else none
+  | none => none
+
+/-- The index of a subscript `a[k]` when `k` is a constant (`constOff`)
+that is not negative; `none` for any other index. -/
+def constIdx (T : Target) (sub : Bool) (k : Ast.Expr) : Option Nat := natIdx (constOff T sub k)
+
+/-- The size of an object of type `t` that `namedObj` designates: its
+`typeSize`, and for an enumerated type complete in the activation's
+unit, that of its compatible integer type (C17 6.7.2.2p4), which
+`typeSize` does not give (it has no enum table). -/
+def nameSize (X : Ctx) : QualType → Option Nat
+  | .mk (.enum i) _ _ =>
+    ((X.L.enums X.act.unit)[i]?).bind fun d => if d.complete then some (X.L.target.intLayout d.compatible).size else none
+  | .mk (.array e (.fixed n)) _ _ => (nameSize X e).map (n * ·)
+  | t => typeSize X.L.target (X.L.comps X.act.unit) t
+
+/-- The instance of an element of an array of `el` that an access at
+offset `off` falls in, from where the array's instance is (`loc`):
+element `k` if `idx = some k` (a constant index, or `*a`, element 0);
+otherwise the element the access's offset is in (`a[k]` with `k` a
+value the lvalue does not show). `none` if that element is not in the
+array's bytes. With no size for `el` (an enumerated type, which has no
+members), the array's bytes, for element 0 or an index from the
+offset. -/
+def elemLoc (X : Ctx) (el : QualType) (idx : Option Nat)
+    (loc : Nat → Option (Nat × Option Nat)) (off : Nat) : Option (Nat × Option Nat) :=
+  (loc off).bind fun (lo, hi) =>
+    match nameSize X el with
+    | some sz =>
+      let s := match idx with
+        | some k => lo + k * sz
+        | none => if sz = 0 then lo else lo + (off - lo) / sz * sz
+      if hi.all (s + sz ≤ ·) then some (s, some (s + sz)) else none
+    | none => if idx.all (· = 0) then some (lo, hi) else none
+
+/-- A subscript of the array `arr` (of type `ty`) that `namedObj`
+designates, with index `idx` (`constIdx`): its element, of the element
+type. An index from the offset (`idx = none`) under another one
+(`picked`) is not taken: `s[i].a[j]` with `s[1].a[0]`'s bytes may be
+`s[0].a[2]`, out of `s[0].a`, so it is judged by the bytes. -/
+def subscriptObj (X : Ctx) (idx : Option Nat) :
+    Option (QualType × Bool × Bool × (Nat → Option (Nat × Option Nat))) →
+    Option (QualType × Bool × Bool × (Nat → Option (Nat × Option Nat)))
+  | some (.mk (.array el _) _ _, v, picked, loc) =>
+    if picked ∧ idx = none then none
+    else some (el, v || el.quals.volatile, picked || idx.isNone, elemLoc X el idx loc)
+  | _ => none
+
+/-- The index a conversion of a pointer of type `src` to `dst` carries
+over (`ptrObj`): the same, to a pointer to the same type, qualifiers
+aside (`samePointee`), or to the corresponding signed or unsigned type
+(`signPointee`: `*(unsigned int *)&u.i` is `u.i`); 0, to a pointer to a character type, whose
+index counts bytes; `none` (no designation) to any other. -/
+def convAcc (src dst : QualType) (acc : Option Int) : Option (Option Int) :=
+  if samePointee src dst || signPointee src dst then some acc
+  else if isPtrTy src && ptrToChar dst then some (some 0)
+  else if isPtrTy src && ptrToVoid dst then some acc
+  else none
+
+/-- `convAcc` for a pending conversion to `pd`, if any, of a pointer of
+type `src`. -/
+def pendAcc (pd : Option QualType) (src : QualType) (acc : Option Int) : Option (Option Int) :=
+  match pd with
+  | none => some acc
+  | some dst => convAcc src dst acc
+
+/-- The members of `d` a pointer to it may point to, converted to a
+pointer to another type (`firstMemberObjs`): for a structure its initial
+member, a zero-width bit-field aside (C17 6.7.2.1p15; p12: such a
+bit-field is no member to point to), for a union each member (p16); not
+a bit-field. -/
+def fmCands (d : Composite) :=
+  (if d.isUnion then d.members.toList
+    else (d.members.toList.filter fun mb => mb.bitField.all (0 < ·.width)).take 1).filter fun mb =>
+      mb.offset = 0 ∧ mb.bitField.isNone
+
+/-- The entries of the composite table `fmCands d` holds. -/
+def fmDeps (d : Composite) : List Nat :=
+  (fmCands d).filterMap fun mb => match mb.type.ty with
+    | .composite c => some c
+    | _ => none
+
+/-- How many objects `firstMemberObjs` finds in an object of type `t`,
+with `tab` the count of each entry: 1 for `t` itself when `dst` points
+to it, else its entry's. -/
+def fmCountTy (dst : QualType) (tab : Nat → Nat) (t : QualType) : Nat :=
+  if samePointee (.mk (.pointer t) {} none) dst then 1
+  else match t.ty with
+    | .composite c => tab c
+    | _ => 0
+
+/-- How many objects `firstMemberObjs` finds in an object of type `t`:
+0, 1, or 2 for two or more, computed once for each structure or union
+reached (`compMemo`), so that a union of two members of another union,
+neither holding a match, costs no more than one. -/
+def fmCount (X : Ctx) (dst : QualType) (t : QualType) : Nat :=
+  let cs := X.L.comps X.act.unit
+  fmCountTy dst (fun c => (compMemo cs fmDeps
+    (fun d tab => min 2 ((fmCands d).foldl (fun n mb => n + fmCountTy dst tab mb.type) 0))
+    (fun _ => 0) 0 (cs.size + 1) c .nil).1) t
+
+/-- The objects a pointer to the object `o` may designate, converted to
+the pointer type `dst` (`ptrObj`): `o` itself when `dst` points to its
+type, qualifiers aside; else, for a structure, those of its initial
+member, a zero-width bit-field aside (C17 6.7.2.1p15: a pointer to a
+structure, suitably converted, points to its initial member; p12: such
+a bit-field is no member to point to), and for a union, those of each of its
+members (6.7.2.1p16: to each of them), and so on down, each with the
+qualifiers of the members it is in (`namedObj`, `.member`), down only
+the members that hold one (`fmCount`, `fmCands`); none past
+`fuel` levels. -/
+def firstMemberObjs (X : Ctx) (dst : QualType) :
+    Nat → QualType × Bool × Bool × (Nat → Option (Nat × Option Nat)) →
+    List (QualType × Bool × Bool × (Nat → Option (Nat × Option Nat)))
+  | fuel, (t, v, picked, loc) =>
+    if samePointee (.mk (.pointer t) {} none) dst then [(t, v, picked, loc)]
+    else match fuel, t.ty with
+      | fuel + 1, .composite c =>
+        match (X.L.comps X.act.unit)[c]? with
+        | some d =>
+          ((fmCands d).filter fun mb => 0 < fmCount X dst mb.type).flatMap fun mb =>
+            firstMemberObjs X dst fuel (mb.type, v || mb.type.quals.volatile, picked, fun off =>
+              (loc off).map fun (lo, hi) =>
+                (lo, match nameSize X mb.type with
+                  | some k => some (lo + k)
+                  | none => hi))
+        | none => []
+      | _, _ => []
+
+/-- The object a pointer to the object `o` designates, converted to the
+pointer type `dst`: the one of `firstMemberObjs`, when there is exactly
+one (`fmCount`; the search then follows the one path holding it); none when no initial member has `dst`'s pointee type, or when
+several members of a union do (`(int *)&u` for `union { struct { int x;
+} s; volatile int v; } u` may point to `u.s.x` or to `u.v`; the
+designation is not recovered then, and, by choice, the access is
+judged by the bytes). -/
+def firstMemberObj (X : Ctx) (dst : QualType) (fuel : Nat) :
+    Option (QualType × Bool × Bool × (Nat → Option (Nat × Option Nat))) →
+    Option (QualType × Bool × Bool × (Nat → Option (Nat × Option Nat)))
+  | some o => if fmCount X dst o.1 = 1 then (firstMemberObjs X dst fuel o).head? else none
+  | none => none
+
+mutual
+/-- The object a named lvalue designates: a variable, or a member of one
+(`s.a.b`, not through a pointer), with its declared type (the
+activation's local or parameter; the unit's declaration of a global,
+which every compatible declaration agrees with on qualifiers, C17
+6.7.3p10; a member's from the composite table), whether it, or an object
+it is a member of, is declared `volatile`, whether a subscript's index
+was taken from the access's offset (`subscriptObj`), and where it is:
+for an access at offset `off` of the block, the bytes `[lo, hi)` of the
+instance of the object the access falls in (`hi` unknown for an array of
+unknown length: the block's end), `none` if it falls in none.
+`*(p + k)` (the frontend's `p[k]`) and `*p` designate what `ptrObj`
+finds for the pointer `p` with index `k` or 0, so `*&e` designates what
+`e` does and `(&u)->i` is `u.i` (C17 6.5.2.3p4, 6.5.3.2p3). `none` for any
+other lvalue: one through a pointer object (`*p`, `p[k]`, `p->f` for
+`int *p`), a compound literal, a member of an rvalue. -/
+def namedObj (X : Ctx) : Ast.Expr → Option (QualType × Bool × Bool × (Nat → Option (Nat × Option Nat)))
+  | .mk (.var (.local x)) _ _ _ => (X.act.localVar x).map fun lv =>
+      (lv.type, lv.type.quals.volatile, false, fun _ => some (0, nameSize X lv.type))
+  | .mk (.var (.global s)) _ _ _ =>
+    match X.L.units[X.act.unit]? with
+    | some P => (P.globals.toList.find? (·.symbol == s)).map fun g =>
+        (g.type, g.type.quals.volatile, false, fun _ => some (0, nameSize X g.type))
+    | none => none
+  | .mk (.member e c i) _ _ _ =>
+    match namedObj X e, (X.L.comps X.act.unit)[c]? with
+    | some (_, v, picked, loc), some d => (d.members[i]?).map fun mb =>
+        (mb.type, v || mb.type.quals.volatile, picked, fun off => (loc off).map fun (lo, hi) =>
+          (lo + mb.offset,
+            match nameSize X mb.type with
+            | some k => some (lo + mb.offset + k)
+            | none => hi))
+    | _, _ => none
+  | .mk (.deref (.mk (.ptrAdd p k _ sub) _ _ _) _) _ _ _ => ptrObj X (constOff X.L.target sub k) none p
+  | .mk (.deref p _) _ _ _ => ptrObj X (some 0) none p
+  | _ => none
+
+/-- The object `*(p + k)` designates, for a pointer expression `p` and
+the index `k` (`acc`, `none` when it is not a constant), when `p` points
+into an object `namedObj` designates: element `k` of the array `a` for
+`p` the decayed `a` (6.3.2.1p3, 6.5.2.1p2), of the element type, so
+`a[k]` and `*a` (`k = 0`) are elements of `a`, and `a[1].i` element 1's
+`i`; through `p + j` and `&*p` (6.5.6p8, 6.5.3.2p3), the indices
+added, so `(&a[j])[k]` and `(&(&a[j])[0])[k]` are `a[j + k]`; for `&e`,
+element `k` of a one-element array holding `e` (6.5.6p7), so `(&e)[0]`
+is `e`, and so is `*&e`. An index is a constant (`constVal`: `1 - 1` too) that is not
+negative once all are added; otherwise the element is the one the
+access's offset is in (`subscriptObj`, `elemLoc`). Through a conversion
+to a pointer to the same type, qualifiers aside (`samePointee`:
+`(int *)&u.i`, `(const int *)&u.i`, 6.5.4, 6.3.2.3p2), or a round trip
+through `void *` (`(int *)(void *)&u.i`, 6.3.2.3p1), which points to
+the same object; and through one to a pointer to a character type,
+the object the operand points to whatever the index (`*(unsigned char
+*)&u.i` and `((unsigned char *)&u.i)[1]` are bytes of `u.i`,
+6.3.2.3p7): such an index counts bytes, not the object's elements, and
+`VolTouch` places the access by its offset, judging one past the
+object's bytes by the bytes.
+For `&s` of a structure or union `s`, also as `&*&s`, through a
+qualification conversion (`(struct S *)(const union U *)&u`), or an
+array of them decayed (its element 0, or `k` for `a + k` with `k` a
+constant; `p + 0` passes the conversion on to `p`, 6.5.6p8), through a
+conversion to a pointer to another type with index 0, the initial
+member of `s`, or its initial member's, and so on, that has the
+pointee type (`firstMemberObj`, 6.7.2.1p15; a zero-width bit-field is
+skipped, 6.7.2.1p12), or for a union the one
+member that has it (p16), with the qualifiers of the members it is in;
+for `&m` of a member at the start of its structure or union, the
+structure or union, or the one that is a member of, and so on, whose
+type the conversion points to (`parentObj`; `((union U *)&u.i)->i` is
+`u.i`):
+`*(int *)&u.s` for `union { struct { int x; } s; volatile int v; } u`
+is `u.s.x`, and `((struct S *)&o)->x` for `struct { volatile struct S
+s; } o` is `o.s.x`, in the volatile `o.s`; `*(int *)&u`, which `u.s.x`
+and `u.v` both fit, none. `none` for any other pointer: a pointer object's
+value, a conversion to a pointer to another type of a pointer to a
+scalar (`(int *)(union U *)&u.i`, which may point to another member,
+6.7.2.1p16). `pd` is the type of the
+conversion applied to `p` when there is one, judged (`pendAcc`) once it
+is known whether it closes a round trip through `void *` or a character
+pointer; it passes through `&*` and `+ 0` at a `void *` or character
+pointer, `*(int *)((unsigned char *)&u.i + 0)`. A comma expression
+`(a, p)` points where `p` does (its value, C17 6.5.17p2), so
+`*(0, &u.i)` is `u.i`. -/
+def ptrObj (X : Ctx) (acc : Option Int) (pd : Option QualType) :
+    Ast.Expr → Option (QualType × Bool × Bool × (Nat → Option (Nat × Option Nat)))
+  | .mk (.conv .arrayDecay a _ _) ty _ _ =>
+    match pendAcc pd ty acc with
+    | some acc => subscriptObj X (natIdx acc) (namedObj X a)
+    | none =>
+      if ptrToComp ty && acc == some 0 then
+        pd.bind fun dst => firstMemberObj X dst (X.L.comps X.act.unit).size (subscriptObj X (some 0) (namedObj X a))
+      else none
+  | .mk (.ptrAdd p j _ sub) ty _ _ =>
+    if pd.isSome && (ptrToVoid ty || ptrToChar ty) && constOff X.L.target sub j == some 0 then ptrObj X acc pd p
+    else match pendAcc pd ty acc with
+      | some acc => ptrObj X (acc.bind fun x => (constOff X.L.target sub j).map (x + ·)) none p
+      | none =>
+        if constOff X.L.target sub j == some 0 then ptrObj X acc pd p
+        else if ptrToComp ty && acc == some 0 && (constOff X.L.target sub j).isSome then
+          pd.bind fun dst => firstMemberObj X dst (X.L.comps X.act.unit).size (ptrObj X (constOff X.L.target sub j) none p)
+        else none
+  | .mk (.addrOf (.mk (.deref p _) _ _ _)) ty _ _ =>
+    if pd.isSome && (ptrToVoid ty || ptrToChar ty) then ptrObj X acc pd p
+    else match pendAcc pd ty acc with
+      | some acc => ptrObj X acc none p
+      | none => ptrObj X acc pd p
+  | .mk (.addrOf e) ty _ _ =>
+    match pendAcc pd ty acc with
+    | some acc =>
+      subscriptObj X (natIdx acc)
+        ((namedObj X e).map fun (t, v, picked, loc) => (.mk (.array t (.fixed 1)) {} none, v, picked, loc))
+    | none =>
+      if acc == some 0 then
+        pd.bind fun dst =>
+          (if ptrToComp ty then firstMemberObj X dst (X.L.comps X.act.unit).size (namedObj X e) else none).orElse
+            fun _ => parentObj X dst e
+      else none
+  | .mk (.conv _ p _ _) ty _ _ =>
+    if pd.any fun T => (ptrToVoid ty || ptrToChar ty) && (samePointee p.ty T || signPointee p.ty T) then ptrObj X acc none p
+    else if pd.isSome && (ptrToVoid ty || ptrToChar ty) && (ptrToVoid p.ty || ptrToChar p.ty) then ptrObj X acc pd p
+    else if pd.isSome && samePointee p.ty ty then ptrObj X acc pd p
+    else (pendAcc pd ty acc).bind fun acc => ptrObj X acc (some ty) p
+  | .mk (.comma _ b) _ _ _ => ptrObj X acc pd b
+  | _ => none
+
+/-- The object a pointer to the member `e` designates, converted to the
+pointer type `dst`: the structure or union `e` is a member of, when `e`
+is at its start and `dst` points to its type, qualifiers aside, or the
+one that is a member of, and so on up (C17 6.7.2.1p15, p16: a pointer to
+an initial member, or to a union's member, suitably converted, points to
+the structure or union), so `((union U *)&u.i)->i` is `u.i`. -/
+def parentObj (X : Ctx) (dst : QualType) :
+    Ast.Expr → Option (QualType × Bool × Bool × (Nat → Option (Nat × Option Nat)))
+  | .mk (.member p c i) _ _ _ =>
+    match ((X.L.comps X.act.unit)[c]?).bind (·.members[i]?) with
+    | some mb =>
+      if mb.offset = 0 ∧ mb.bitField.isNone then
+        if samePointee (.mk (.pointer p.ty) {} none) dst then namedObj X p else parentObj X dst p
+      else none
+    | none => none
+  | _ => none
+end
+
+/-- A named object's type gives its layout: an array (whose elements
+`volRanges` judges, also one of unknown length), or a type with a size
+(`nameSize`: an enumerated type complete in the unit too); not an
+incomplete structure, union or enumerated type. -/
+def hasLayout (X : Ctx) : QualType → Bool
+  | .mk (.array _ _) _ _ => true
+  | t => (nameSize X t).isSome
+
+/-- An access of `n` bytes at offset `off` of `blk`, through the lvalue
+`e` when there is one, touches an object defined `volatile`. When `e`
+names its object (`namedObj`) and the access lies in the bytes of
+the instance of that object it falls in, by designation: that object, or one it is a member
+of, is declared `volatile`, or the access meets the bytes of one of its
+own volatile subobjects (`volRanges` of its type, over the object's
+bytes, where the block's bytes are volatile too, `VolHitIn`: the block's
+mask is the defining unit's layout, and a compatible declaration in
+another unit may lay out a flexible array member's bytes differently;
+so a copy of `s.a`'s bytes of `struct { int a; volatile int v; }
+s` from `&s` meets none); so `u.i` for `union { volatile int v; int i; } u` touches
+none. Otherwise, by the bytes (`VolHit`, `Block.volatile`): the access
+is through a pointer, whose designation the memory does not keep beyond
+its block and offset, or out of the named object's bytes (`s.a[1]` for
+`struct { int a[1]; volatile int v; } s` reaches `v`), or the named
+object's type, as this unit declares it, has no layout to judge by
+(`hasLayout`: a declaration `struct S s;` with `S` incomplete here, which
+another unit defines with a volatile member). -/
+def VolTouch (X : Ctx) (e : Option Ast.Expr) (blk : Block) (off n : Nat) : Prop :=
+  match e.bind (namedObj X) with
+  | some (t, v, _, loc) =>
+    match loc off with
+    | some (lo, hi) =>
+      if lo ≤ off ∧ off + n ≤ hi.getD blk.size ∧ hasLayout X t = true then
+        v = true ∨ VolHitIn (volRanges X.L.target (X.L.comps X.act.unit) (hi.getD blk.size - lo) t) lo blk.volatile off n
+      else VolHit blk.volatile off n
+    | none => VolHit blk.volatile off n
+  | none => VolHit blk.volatile off n
+
+/-- A whole read or assignment of a structure or union, of `n` bytes at
+offset `off` of `blk`, through the lvalue `e` of a type without a
+volatile part (`VolIn`), touches an object defined `volatile`: as
+`VolTouch`, but by designation only when the named object, or one it is
+a member of, is declared `volatile`. The type's own volatile bytes
+(`volRanges`) are those of a flexible array member only, also of one in
+a union's member, which the copy ignores (C17 6.7.2.1p18), so `v = u`
+for `union { struct { char a, b; volatile unsigned char t[]; } s;
+unsigned i; } u` touches nothing, though `u.i` shares bytes with `t`.
+Otherwise, by the bytes (`VolHit`), as `VolTouch`. -/
+def VolTouchAgg (X : Ctx) (e : Option Ast.Expr) (blk : Block) (off n : Nat) : Prop :=
+  match e.bind (namedObj X) with
+  | some (t, v, _, loc) =>
+    match loc off with
+    | some (lo, hi) =>
+      if lo ≤ off ∧ off + n ≤ hi.getD blk.size ∧ hasLayout X t = true then v = true
+      else VolHit blk.volatile off n
+    | none => VolHit blk.volatile off n
+  | none => VolHit blk.volatile off n
+
+/-- A bit-field access, of `n` bytes at offset `off` of `blk`, through the
+lvalue `x.f` of member `i` of entry `c`, touches an object defined
+`volatile`. When `x` names a structure or union of entry `c`
+(`namedObj`) whose bytes hold the access, by designation: the access is
+of the field, which is defined `volatile` when `x`'s object, or one it
+is a member of, is, or the member is declared `volatile`; so `s.f`
+touches nothing in `struct { unsigned f : 3; volatile unsigned v : 3; }
+s`, though `f` and `v` share a byte. Otherwise, as `VolTouch` judges `x`
+(the bytes, when `x` names nothing). The bytes do not tell bits apart, so
+`p->f` through a pointer to such a structure is undefined here, though
+C17 defines it: stricter than C, and outside the compiler's intake, which
+refuses every volatile member (`Slice.memberOk`,
+tests/intake/reject/struct-volatile-bitfield-ptr.c). -/
+def BFTouch (X : Ctx) (x : Ast.Expr) (c : CompositeId) (i : Nat) (blk : Block) (off n : Nat) : Prop :=
+  match namedObj X x, memberOf (X.L.comps X.act.unit) c i with
+  | some (.mk (.composite c') _ _, v, _, loc), some mb =>
+    match loc off with
+    | some (lo, hi) =>
+      if c' = c ∧ lo ≤ off ∧ off + n ≤ hi.getD blk.size then v = true ∨ mb.type.quals.volatile = true
+      else VolTouch X (some x) blk off n
+    | none => VolTouch X (some x) blk off n
+  | _, _ => VolTouch X (some x) blk off n
+
+/-- The read `volEntry` makes of a volatile parameter's bound value
+(`paramRead`, `Step.lean`): parameter `p` of the activation, read by
+name through its type with `volatile` removed. It is the semantics' own
+read, not the program's, which names a parameter only with its declared
+type. -/
+def EntryRead (X : Ctx) : RExpr → Prop
+  | .op (.conv .lvalue (.mk (.var (.local x)) t _ _) _ _) _ [.loc _ _] =>
+      ∃ p ∈ X.act.body.params.toList, p.var.name = x ∧ p.var.type.quals.volatile = true ∧
+        t = .mk p.var.type.ty { p.var.type.quals with volatile := false } p.var.type.written
+  | _ => False
+
 /-- A redex that has a step, and is nevertheless undefined in some
 execution (`Step.exprUBSome`): converting a pointer to an integer type
 when some placement consistent with what has been observed puts the
@@ -2667,6 +3299,99 @@ inductive RedUB (X : Ctx) : RExpr → Mem → Prop
   than undefined. -/
   | sqrtOperand {args nm fe ty v fp m} : (∀ a, v ≠ .f64 a) →
       RedUB X (.op (.builtin .sqrt args nm fe) ty [.val v fp]) m
+
+  -- Milestone 4, volatile.
+  /-- An access through a non-volatile lvalue to an object defined
+  `volatile` (`VolTouch`) is undefined (C17 6.7.3p6): `*(int *)&v` for
+  `volatile int v`, or `*(int *)&x.v` for a member `volatile int v` of
+  `x`, read or written. The access is the
+  one the node's `Red` rule makes (`accessed`), at the bytes it would
+  touch (`Mem.Resolve`, as `Mem.Load` and `Mem.Store` resolve them), so
+  this holds whether or not the rule has a step. Only a node the
+  semantics covers (`RedInSlice`, or a `nullptr_t` access,
+  `NullptrRedex`): one outside it, such as GNU `v += &g` with `g` a
+  function, stays a refusal. The
+  read of a volatile parameter's bound value at entry is not the
+  program's (`EntryRead`). -/
+  | volObj {r m p t e c al b off blk} : accessed r = some (p, t, e) → t.quals.volatile = false →
+      ¬ EntryRead X r → volAccessOf X.L.target t = some (c, al) → m.Resolve (m.norm p) c.size al b off →
+      m.blocks b = some blk → VolTouch X e blk off c.size →
+      (RedInSlice X.L.target r ∨ NullptrRedex r) → RedUB X r m
+  /-- A compound assignment's early read (`Red.compoundRead`, as
+  `earlyRead`: its right operand still being evaluated, with no call or
+  builtin left in it) through a non-volatile lvalue of an object defined
+  `volatile` (`VolTouch`) is undefined in the order with the early read
+  (C17 6.7.3p6), before the right operand's events: `*(int *)&v += w`
+  for `volatile int v, w`. Only where `Red.compoundRead` can make the
+  read early: the load leaves the memory as it is (a read into an
+  integer of a pointer's bytes, which exposes the pointer's object, is
+  made only when the compound steps) and its bytes can be held
+  (`heldBytes`: an indeterminate pointer's bytes, which a load reads
+  without changing the memory, `Mem.Decode.ptrIndet`, are not, so that
+  read too is made only when the compound steps). -/
+  | earlyVolObj {n ty p f₁ r m l c al b off blk x} : compoundLhs n = some l → l.ty.quals.volatile = false →
+      volAccessOf X.L.target l.ty = some (c, al) → NodeInSlice X.L.target n ty → r.done = none →
+      r.earlyOk false = true → m.Load c al p b off m x → m.blocks b = some blk →
+      (heldBytes c (Mem.getBytes blk off c.size)).isSome →
+      VolTouch X (some l) blk off c.size → RedUB X (.op n ty [.loc p f₁, r]) m
+  /-- `__builtin_memcpy(d, s, n)` with `n > 0` is undefined when the
+  bytes it would read at `s` or write at `d` (`Mem.Resolve`, as
+  `Red.memcpy` resolves them) touch an object defined `volatile`
+  (`VolTouch`, by the object the operand's expression points to when it
+  is `&e` or an array `e`, `addrObj`, so `&u.i` copies `u.i`; otherwise by
+  the bytes): it accesses them as `unsigned char` objects (as the model
+  reads C17 7.24.1p3), non-volatile lvalues (6.7.3p6). A copy of 0 bytes
+  accesses none (`Red.memcpyZero`). -/
+  | volCopy {args nm fe ty d s n fd fs fn m q a b off blk} : 0 < n.toNat →
+      (q = d ∧ a = args.toList[0]? ∨ q = s ∧ a = args.toList[1]?) →
+      m.Resolve (m.norm q) n.toNat 1 b off → m.blocks b = some blk → VolTouch X (a.bind addrObj) blk off n.toNat →
+      RedUB X (.op (.builtin .memcpy args nm fe) ty [.val (.ptr d) fd, .val (.ptr s) fs, .val (.int n) fn]) m
+  /-- A bit-field access (`bfAccessed`: `Red.bfLoad`, `bfAssign`,
+  `bfCompound`, `bfIncDec`, `bfFCompound`) through a non-volatile
+  bit-field lvalue is undefined when the bytes of the field's bits touch
+  an object defined `volatile` (`VolTouch`, by the structure or union
+  the lvalue `x.f` is a member of when `x` names it, so
+  `(*(struct S *)&vs).f = 1` for `volatile struct S vs` is undefined and
+  `s.f` beside a volatile member `s.v` is not; otherwise by the bytes),
+  as `volObj` for an ordinary access (C17 6.7.3p6). Only an access the
+  semantics covers (`BFRedex`): `(*p).f += 1.0L`, with a `long double`
+  computation outside the slice, stays a refusal. -/
+  | volBitField {r m x c i bty p bf b o blk} : bfAccessed r = some (x, c, i, bty, p) → bty.quals.volatile = false →
+      BFAt (X.L.comps X.act.unit) m c i p bf b o → m.blocks b = some blk →
+      BFTouch X x c i blk (o + bf.unitOffset + bf.bitPos / 8) ((bf.bitPos + bf.width + 7) / 8 - bf.bitPos / 8) →
+      BFRedex X.L.target r → RedUB X r m
+  /-- A `va_start`, `va_end`, `va_copy` or `va_arg` (`vaAccessed`) whose
+  `va_list` operand's structure (`vaListSize` bytes, `Mem.Resolve` as
+  the rules resolve it) touches an object defined `volatile`
+  (`VolTouch`, by the object the operand's expression points to,
+  `addrObj`, so `ap` for `volatile va_list ap`; otherwise by the bytes):
+  the macros read and write the structure as non-volatile objects of
+  type `va_list` (C17 7.16p3, 7.16.1), so that is an access through a
+  non-volatile lvalue (6.7.3p6): `va_start(*(va_list *)&ap, n)`. Only
+  where the rules apply (`RedInSlice`: System V's `va_list`, and
+  `va_arg` of a type of the INTEGER class); `va_arg(ap, double)` stays a
+  refusal. -/
+  | volVa {r m p a b off blk} : (p, a) ∈ vaAccessed r → m.Resolve (m.norm p) vaListSize 8 b off →
+      m.blocks b = some blk → VolTouch X (a.bind addrObj) blk off vaListSize →
+      RedInSlice X.L.target r → RedUB X r m
+  /-- A whole read or store of a structure or union (`accessed`:
+  `Red.loadAgg`, `Red.assignAgg`) through a non-volatile lvalue of a type
+  without a volatile part (`VolIn`), of the object's bytes (`objSize`;
+  `Mem.Resolve` as `Mem.LoadAgg` and `Mem.StoreAgg` resolve them), that
+  touches an object defined `volatile` (`VolTouchAgg`, as `volObj` for a
+  scalar: by designation for a named lvalue, otherwise by the bytes):
+  `*(struct S *)&vs` for `volatile struct S vs`, read or assigned, is an
+  access through a non-volatile lvalue (C17 6.7.3p6). The bytes are
+  those the copy accesses (`aggCopyRanges`): not those of a flexible
+  array member, which the assignment ignores (6.7.2.1p18), also of one
+  in a union's member. Only an assignment the semantics can store
+  (`LaidOut`, as `AggNodeIn` asks); another stays a refusal. -/
+  | volAgg {r m p t e c n al b off blk lo hi} : accessed r = some (p, t, e) → t.quals.volatile = false →
+      ¬ VolIn (X.L.comps X.act.unit) t → t.ty = .composite c → objSize X.L.target (X.L.comps X.act.unit) t.ty = some n →
+      objAlign X.L.target (X.L.comps X.act.unit) t.ty = some al → m.Resolve (m.norm p) n al b off →
+      (∀ l q ty kids, r = .op (.assign l q) ty kids → LaidOut X.L.target (X.L.comps X.act.unit) t.ty) →
+      m.blocks b = some blk → (lo, hi) ∈ aggCopyRanges X.L.target (X.L.comps X.act.unit) c →
+      VolTouchAgg X e blk (off + lo) (hi - lo) → RedUB X r m
 
 /-- The redex `r` is undefined in memory `m`: one of the slice with no
 step (`RedInSlice`), or one that may be (`RedUB`). -/
