@@ -844,7 +844,8 @@ with checksums, and never commit it.
    - This test needs the header and compiler support that milestone 14
      lists for `lean.h` and Lean's emitted C (*Prerequisites* there:
      `noreturn` intake, declarations without a prototype, static
-     flexible-array initialisers, atomics, TLS, `<math.h>`), which must
+     flexible-array initialisers, function-pointer erasure, atomics, TLS,
+     `<math.h>`), which must
      land before
      it exits; it does not wait for milestone 14's other parts
      (frozen-AST replay, Lake's shared-library checks).
@@ -1269,13 +1270,16 @@ frontend, report it to `lean-c-frontend` as an issue.
       specification permits, with contract violations excused. Its
       premise is that the environment makes progress on the work it
       controls: between control passing to it and its next event that
-      returns control or ends the process, it takes finitely many steps,
-      and each pending external invocation reaches its return or a
-      process end after finitely many environment steps and finitely many
-      callbacks into the units (a contract may also rule out an
-      unbounded callback sequence itself). Without the second part an
-      external call could call back forever, each turn finite, and never
-      return. Time spent in callbacks into the units does not count as the
+      returns control or ends the process, it takes finitely many steps;
+      and each pending operation, an external call or an inline-assembly
+      block with a `memory` clobber, makes finitely many callbacks into
+      the units and takes finitely many environment turns in all (a
+      contract may also rule out an unbounded callback sequence itself),
+      so that it reaches its return (`retOut` or `asmRet`) or a process
+      end provided every callback returns. The premise asks nothing of a
+      callback that does not return: that is divergence of compiled
+      code. Without the bound, a pending operation could call back
+      forever, each turn finite, and never return. Time spent in callbacks into the units does not count as the
       environment's, so a callback that loops is divergence of compiled
       code, which the statement rules out. `CImplements units E sym spec`
       is for an environment `E` and a relation on arguments, result and
@@ -1336,7 +1340,16 @@ frontend, report it to `lean-c-frontend` as an issue.
         execution: nothing more is promised about it.
 
       In `Main`: `CImplements.toImage`, proved from
-      `compile_safe` and `compile_refines`. A user's proof about the
+      `compile_safe` and `compile_refines` together with a call-local
+      refinement theorem, a new obligation of this milestone (#240):
+      `compile_safe` and `compile_refines` match whole-image behaviours
+      from startup, not continuations from a particular call-entry pair,
+      and two executions can share an ABI prefix and entry snapshot while
+      differing in private state. The call-local theorem says that from
+      every entry pair the boundary relation relates, the image's
+      continuation refines the source's continuation from that entry,
+      and it carries the environment-progress premise to the source
+      side. A user's proof about the
       frozen AST then holds of the image without trusting the frontend's
       elaboration or the compiler. The C semantics stays trusted as the
       meaning of the AST, and a claim about the C source text still needs
@@ -1491,7 +1504,14 @@ frontend, report it to `lean-c-frontend` as an issue.
         selected members, and the section placements `LinkedFrom` needs
         (the section bases the map gave), are therefore cached with the
         image, bound to it and to its link inputs, and a restore without
-        them is refused. On a restore the checker also reconstructs the
+        them is refused. The cached list is authoritative only as the
+        wrapper wrote it after a successful check of that link; on a
+        restore the checker also verifies its completeness against the
+        independent inventory of `lean-cc` objects (every inventory
+        object among the link inputs must be listed or shown not
+        selected), since a missing member whose note is absent would
+        otherwise pass as foreign code (how it shows non-selection: open
+        for #244). On a restore the checker also reconstructs the
         placements from the image's anchors, as the standalone checker
         does (`docs/design/LINKING.md`), and requires them to agree with
         the cached ones. Replay of a source unit (`lean-cc -c`) needs the
@@ -1525,8 +1545,12 @@ frontend, report it to `lean-c-frontend` as an issue.
         same-image reachability: a foreign object linked into the same
         executable or shared object can still call a hidden definition,
         so the source startup and target entry rules keep such symbols
-        reachable from same-image foreign code and unreachable from other
-        images; The source side changes too: `C.Linked.WF`, which
+        reachable from same-image foreign code, and unreachable by name
+        from other images. Name-based visibility is separate from
+        reachability through escaped pointers: another image that is
+        handed a hidden function's address can call it, as
+        `CallInTarget` already admits for escaped function addresses
+        (`docs/C-SEMANTICS.md`), and both rules keep that; The source side changes too: `C.Linked.WF`, which
         refuses visibility attributes today, accepts them, with the same
         rules for interposition and for which symbols the environment
         can reach, so that annotated files stay under the theorem. Each
@@ -1693,8 +1717,11 @@ frontend, report it to `lean-c-frontend` as an issue.
         its TLS, for the runtime's `PT_TLS` in Lake's default link;
       - declarations without a prototype in the intake, with foreign
         signatures from this milestone's runtime entry prototype table
-        (*Lean's emitted C*), and static
-        flexible-array initialisers, for EmitC's output (*Lean's emitted
+        (*Lean's emitted C*), static flexible-array initialisers, and
+        function-pointer erasure to `void *` and its preservation across
+        the runtime boundary (EmitC's `lean_alloc_closure((void *)fn,
+        ...)` for partial applications, which the intake's pointer
+        conversion rule refuses), for EmitC's output (*Lean's emitted
         C*), and the modelled RELRO pages, for the Lake PIE link;
       - `noreturn` declarations in the intake: `lean.h` declares the
         `lean_internal_panic*` functions `LEAN_NORETURN`
