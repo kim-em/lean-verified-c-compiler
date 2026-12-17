@@ -7502,6 +7502,20 @@ checked for compatibility (*Type compatibility*).
   `void take(enum E)`: `ExtTypeOK`'s `funCompatIn` counts the enumerated
   parameter as changed by the promotions (`promoChanges`), and its
   `ArgsOK` does not match `unsigned int` with `enum E`.
+* Different from C17 for an atomic parameter of an old-style definition
+  (queued with the `CallReady` case below; Codex rounds 12 and 13 on PR
+  #205): the pinned frontend records such a parameter's incoming type
+  unpromoted (`_Atomic unsigned char x`, `_Atomic enum c x`), where the
+  argument has the promoted type (6.5.2.2p6). `CallReady` compares a
+  call's argument with that type's non-atomic type, so
+  `((void (*)())f)(1)` into `void f(x) _Atomic unsigned char x; {}` is
+  undefined, and the callback rules (`Step.callIn`, `EnvViolation.callIn`)
+  read a callback's argument at that type's width, so a correct 32-bit
+  argument is the environment's violation and an 8-bit one is read. For
+  an enumerated parameter `IntEnumCall` does not compare such an
+  argument (*Enumerated types at the boundary*); the callback width is
+  as for any other atomic type. The intake refuses `_Atomic`, so no
+  compiled program meets it.
 * Less defined than C17 where the frontend gives one atomic structure
   type two alignments (https://github.com/kim-em/lean-c-frontend/issues/162):
   `typedef _Atomic struct S A;` before `struct S { int a, b; }` is
