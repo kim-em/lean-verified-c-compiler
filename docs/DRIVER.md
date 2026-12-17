@@ -629,7 +629,8 @@ user can change; no stable root refuses the build); and a refused build
 stages and publishes nothing (the refusal comes before the staging and
 the publication, not before every write: a freestanding link has
 already assembled its startup object, and a requested time report is
-still written). Root is trusted; another user who can change a
+still written, unless the refusal comes before the build has found the
+files it reads, as below). Root is trusted; another user who can change a
 directory above the output's is excluded by the rule.
 
 The check also requires the compiled C units to link as C
@@ -927,10 +928,11 @@ are not). So is a file the unit reads (one its line markers enter, not a
 after line splices as GCC 11 makes them, `??/` and blanks before the
 line end included, so in comments, strings and skipped lines too, and
 however the `#` is spelled), but the frontend's own headers; a file it
-cannot read again is refused too (a name no file the scan read writes as
-a line marker of its own, `# 1 "x.h"` in the source; an identifier
-is read whole, extended characters and universal character names in it
-too, so `__STDC_EMBED_\u00e9` is refused and `élifdef` is not): GCC
+cannot read again is refused too, as is one that is no regular file
+(a FIFO), and a line marker written in the source must name a file; an
+identifier is read whole, extended characters and complete universal
+character names in it too, so `__STDC_EMBED_\u00e9` is refused and
+`élifdef` is not: GCC
 11 skips the first two outside C23, so `#if 0` … `#elifdef D` … `#else`
 would take the `#else` arm, and lean-c-frontend's command removes
 `#embed`'s result macros, which lean-c-frontend's own preprocessor
@@ -956,7 +958,11 @@ without running the frontend), `@file` response files (quotes and backslashes as
 cycle is an error; a missing file is an ordinary argument).
 `--time-report=FILE` appends per-pass timings (docs/BENCHMARKS.md); with
 `-fsyntax-only` it is refused (also under `-###`), as the files the
-check reads are not listed then.
+check reads are not listed then. An invocation with inputs writes no
+report when it is refused before the build has found the files it reads
+(an option or input C refuses, a planning refusal, a refused probe), as
+the report could then replace one of them; a query (`--version`,
+`-print-*`) ignores its operands and still writes one.
 
 ## Honest answers
 

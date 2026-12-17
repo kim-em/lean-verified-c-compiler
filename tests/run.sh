@@ -2285,14 +2285,27 @@ if "$cc" -I"$nld" -c "$out/nlinc.c" -o "$out/nlinc.o" 2>"$out/s1.err"; then fail
 else grep -q "uses #elifndef" "$out/s1.err" && pass "intake: a header under a directory with a newline in its name is scanned" \
   || fail "intake: nlinc.c: $(head -2 "$out/s1.err")"; fi
 # A header the unit read that is gone when lean-cc scans it is refused
-# (a gcc that removes it once it has run); a source's own marker naming
-# no file is not (sysvoid.c below; Codex round 12 on PR #213).
+# (a gcc that removes it once it has run), also when a comment in the
+# source spells a marker naming it (Codex rounds 12 and 13 on PR #213).
 vd="$out/vanish"; mkdir -p "$vd"; printf '#if 0\n#elifndef X\n#endif\n' > "$vd/h.h"
 printf '#include "h.h"\nint x;\n' > "$vd/x.c"
 printf '#!/bin/sh\n%s "$@"\nrc=$?\nfor a in "$@"; do [ "$a" != x.c ] || mv h.h h.old; done\nexit $rc\n' "$(command -v gcc)" > "$vd/gcc"; chmod +x "$vd/gcc"
 if (cd "$vd" && PATH="$vd:$PATH" "$cc" -std=c17 -fsyntax-only x.c 2>"$out/s1.err"); then fail "intake: a header gone before the scan must be refused"
 else grep -q "cannot read h.h, a file the unit read" "$out/s1.err" && pass "intake: a header gone before the directive scan is refused" \
   || fail "intake: vanish: $(head -2 "$out/s1.err")"; fi
+mv "$vd/h.old" "$vd/h.h"; printf '#include "h.h"\n/* # 1 "h.h" */\nint x;\n' > "$vd/x.c"
+if (cd "$vd" && PATH="$vd:$PATH" "$cc" -std=c17 -fsyntax-only x.c 2>"$out/s1.err"); then fail "intake: a header gone before the scan, with a marker in a comment, must be refused"
+else grep -q "cannot read h.h, a file the unit read" "$out/s1.err" && pass "intake: a header gone before the directive scan is refused, a marker in a comment no excuse" \
+  || fail "intake: vanish2: $(head -2 "$out/s1.err")"; fi
+# A header read from a FIFO is refused, not read again (which would
+# block; Codex round 13 on PR #213).
+ffd="$out/fifo"; rm -rf "$ffd"; mkdir -p "$ffd"; mkfifo "$ffd/gen.h"
+printf '#include "gen.h"\nint main(void) { return g; }\n' > "$ffd/f.c"
+{ printf 'int g;\n' > "$ffd/gen.h"; } & fpid=$!
+if (cd "$ffd" && timeout 120 "$cc" -std=c17 -fsyntax-only f.c 2>"$out/s1.err"); then fail "intake: a header read from a FIFO must be refused"
+else grep -q "gen.h, a file the unit read, is not a regular file" "$out/s1.err" && pass "intake: a header read from a FIFO is refused, not read again" \
+  || fail "intake: fifo: $(head -2 "$out/s1.err")"; fi
+kill "$fpid" 2>/dev/null; wait "$fpid" 2>/dev/null
 # A name continued by a universal character name is another identifier
 # (Codex round 11 on PR #213).
 printf '#define elifdef\\u00e9 1\nint main(void) { return 0; }\n' > "$out/elifu.c"
@@ -2362,6 +2375,19 @@ else fail "intake: -fsyntax-only --time-report=defs.h: $(head -2 "$out/s1.err")"
 # when compiling C (Codex round 6 on PR #213).
 if grep -q cfrontend "$out/fcpp/x.d"; then fail "intake: -MD names the frontend's own headers: $(tr '\n' ' ' < "$out/fcpp/x.d")"
 else pass "intake: -MD names none of the frontend's own headers"; fi
+# -H and -save-temps show what the frontend read: its feature answers
+# included defs.h (Codex round 13 on PR #213).
+if (cd "$out/fcpp" && "$cc" -c -H -save-temps x.c -o xh.o 2>"$out/s1.err") && grep -q '^\. defs\.h$' "$out/s1.err" && grep -q 'int g' "$out/fcpp/xh.i"; then
+  pass "intake: -H and -save-temps show the header the frontend alone includes"
+else fail "intake: -H -save-temps: $(head -3 "$out/s1.err")"; fi
+# A Make expression in -MT keeps the filter of the frontend's headers
+# (Codex rounds 12 and 13 on PR #213: a { is text in $(...)).
+for t in '$(if yes,x.o,: /dev/null fallback)' '$(if yes,x.o,{)' 'x.o$: /dev/null'; do
+  rm -f "$out/fcpp/mt.d"
+  if (cd "$out/fcpp" && "$cc" -c -MD -MF mt.d -MT "$t" x.c -o mt.o 2>"$out/s1.err") && [ -s "$out/fcpp/mt.d" ] && ! grep -q cfrontend "$out/fcpp/mt.d"; then
+    pass "intake: -MT '$t' drops the frontend's own headers"
+  else fail "intake: -MT '$t': $(tr '\n' ' ' < "$out/fcpp/mt.d") $(head -2 "$out/s1.err")"; fi
+done
 # Neither the saved intermediates (xc.i, xc.s) nor a time report over the
 # input are written (Codex round 7 on PR #213).
 for f in -C -CC; do
@@ -2515,7 +2541,10 @@ done
 # file only from an entering or returning marker with flag 3 ("1 3",
 # "2 3"), not from the same-file "3" marker '#pragma GCC system_header'
 # makes at the pragma (kim-em/lean-c-frontend#139).
-printf '# 1 "sysvoid.h" 1 3 4\n_Bool flags[sizeof(void)] = {1};\n# 2 "%s" 2\nint main(void) { return flags[0]; }\n' "$out/sysvoid.c" > "$out/sysvoid.c"
+# (The marker names a file, which the directive scan reads: Codex round
+# 13 on PR #213.)
+: > "$out/sysvoid.h"
+printf '# 1 "%s" 1 3 4\n_Bool flags[sizeof(void)] = {1};\n# 2 "%s" 2\nint main(void) { return flags[0]; }\n' "$out/sysvoid.h" "$out/sysvoid.c" > "$out/sysvoid.c"
 if "$cc" -std=c17 -fsyntax-only "$out/sysvoid.c" 2>"$out/s1.err"; then fail "intake: sizeof (void) in a system header (sysvoid.c, -std=c17) must be refused"
 else grep -q "the check for overflowing constant expressions (C11 6.6p4) could not be completed" "$out/s1.err" \
   && pass "intake: sizeof (void) in a system header fails the overflow check closed (sysvoid.c, -std=c17)" || fail "intake: sysvoid.c: $(head -3 "$out/s1.err")"; fi

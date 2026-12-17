@@ -693,15 +693,15 @@ def removeSplices (src : String) : String := Id.run do
     i := i + 1
   return String.ofList out.toList
 
-/-- Whether the text `t` writes a GNU line marker naming `f` itself (a
-line `# N "f"`, blanks allowed after the `#`), as a source may. -/
-def writesMarker (t f : String) : Bool :=
-  (t.splitOn "\n").any fun l =>
-    let l := l.trimAsciiStart.toString
-    l.startsWith "#" &&
-      (let r := (l.drop 1).toString.trimAsciiStart.toString
-       let ds := r.takeWhile (·.isDigit)
-       !ds.isEmpty && ((r.drop ds.length).toString.trimAsciiStart.toString).startsWith ("\"" ++ f ++ "\""))
+/-- The length of the universal character name at `j` in `cs` (C17
+6.4.3: `\u` and four hexadecimal digits, `\U` and eight), or 0. -/
+def ucnLen (cs : Array Char) (j : Nat) : Nat :=
+  let hex (k : Nat) : Bool := k < cs.size && (cs[k]!.isDigit || ('a' ≤ cs[k]! && cs[k]! ≤ 'f') || ('A' ≤ cs[k]! && cs[k]! ≤ 'F'))
+  if j + 1 < cs.size && cs[j]! == '\\' then
+    if cs[j + 1]! == 'u' && (List.range 4).all (hex <| j + 2 + ·) then 6
+    else if cs[j + 1]! == 'U' && (List.range 8).all (hex <| j + 2 + ·) then 10
+    else 0
+  else 0
 
 /-- Whether `c` can continue a C identifier: an extended character too
 (any above ASCII; `élifdef` is another name; Codex round 12 on PR #213). -/
@@ -723,10 +723,11 @@ def gnuDirectiveUse? (src : String) : Option String := Id.run do
     if identChar cs[i]! && (i == 0 || !identChar cs[i - 1]!) then
       -- The whole identifier, universal character names in it too (C17
       -- 6.4.2.1: `elifdef\u00e9` is another name, `__STDC_EMBED_\u00e9`
-      -- still starts with the prefix; Codex rounds 11 and 12).
+      -- still starts with the prefix; Codex rounds 11 and 12), complete
+      -- ones only (`elifdef\unrelated` is `elifdef`; Codex round 13).
       let mut j := i
-      while j < cs.size && (identChar cs[j]! || (j + 1 < cs.size && cs[j]! == '\\' && (cs[j + 1]! == 'u' || cs[j + 1]! == 'U'))) do
-        j := if identChar cs[j]! then j + 1 else j + 2
+      while j < cs.size && (identChar cs[j]! || ucnLen cs j > 0) do
+        j := if identChar cs[j]! then j + 1 else j + ucnLen cs j
       let w := String.ofList (cs.extract i j).toList
       if w == "elifdef" then return some "#elifdef"
       if w == "elifndef" then return some "#elifndef"
@@ -747,16 +748,20 @@ eleventh review). `getEnv` reads the environment (the tests give
 another). -/
 def frontendSlice (fo : CFrontend.Options) (path : String)
     (getEnv : String → IO (Option String) := fun v => IO.getEnv v) (markerDir : String := "")
-    (macroMaps : List String := []) :
+    (macroMaps : List String := []) (checked? : Option ExternalCpp.CheckedEnv := none) :
     IO (Except String Ast.Program) := do
   if let some m := macroMaps.head? then
     return .error s!"lean-cc: {path}: '{m}' is not supported with C input: lean-c-frontend's preprocessor does not apply it to the names __FILE__ expands to (issue #19)"
   if let some v ← depEnvSet getEnv then
     return .error s!"lean-cc: {path}: the environment variable {v} is set: lean-c-frontend's host preprocessor would write the dependency file it names, which this invocation does not ask for; unset it"
   if let some e ← c23HostRefusal fo path then return .error e
-  let checked ← match ← ExternalCpp.probeChecked fo with
-    | .error d => return .error s!"lean-cc: {path}: the frontend's preprocessor probe failed: {d.message} [{d.id}]"
-    | .ok c => pure c
+  -- (The invocation's own probe for these options, if it ran one: Codex
+  -- round 13 on PR #213.)
+  let checked ← match checked? with
+    | some c => pure c
+    | none => match ← ExternalCpp.probeChecked fo with
+      | .error d => return .error s!"lean-cc: {path}: the frontend's preprocessor probe failed: {d.message} [{d.id}]"
+      | .ok c => pure c
   -- The frontend always reports its warnings to us (it drops them under
   -- its `noWarnings`); `-w` only hides them from the output.
   -- `elaborateFile`, keeping the files that the preprocessor flags as
@@ -778,25 +783,27 @@ def frontendSlice (fo : CFrontend.Options) (path : String)
     -- The main source by its path too (a marker name can hold a newline;
     -- Codex round 10 on PR #213). The frontend's own headers are skipped
     -- by a name under its directory with no `..` in it.
-    let mut texts : Array String := #[]
     for f in (path :: markerFiles text).eraseDups do
       unless !own.isEmpty && f.startsWith (own ++ "/") && !((f.splitOn "/").contains "..") do
         -- A relative name is the preprocessor's, which ran in `markerDir`
         -- for a replay (Codex round 9 on PR #213).
         let rf := if markerDir.isEmpty || f.startsWith "/" then f else markerDir ++ "/" ++ f
+        -- Not a file to open twice (a FIFO the preprocessor read would
+        -- block the scan: Codex round 13 on PR #213).
+        if let some m ← (try some <$> (System.FilePath.mk rf).metadata catch _ => pure none) then
+          unless m.type == .file do
+            return .error s!"lean-cc: {path}: {f}, a file the unit read, is not a regular file, which the check for directives the host preprocessor does not take in every dialect cannot read again; not supported"
         match ← (try some <$> IO.FS.readBinFile rf catch _ => pure none) with
         | some b =>
           let t := String.ofList (b.toList.map fun c => Char.ofNat c.toNat)
-          texts := texts.push t
           if let some w := gnuDirectiveUse? t then
             return .error s!"lean-cc: {path}: {f} uses {w}, which the host preprocessor does not take in every dialect as lean-c-frontend's own preprocessor did (GCC 11 skips #elifdef and #elifndef outside C23, and lean-c-frontend's command removes #embed's result macros); not supported"
         -- A file the unit read that cannot be read here is not passed
-        -- over (a marker name with an escape, or a header removed since;
-        -- Codex rounds 11 and 12), but a name a file the scan read writes
-        -- as a GNU line marker itself (`# 1 "x.h" 1` in the source).
+        -- over (a marker name with an escape, a header removed since, or a
+        -- line marker written in the source naming no file; Codex rounds
+        -- 11 to 13 on PR #213).
         | none =>
-          let written := !f.contains '\\' && texts.any (writesMarker · f)
-          unless written || (path == "-" && (f == "-" || f == "<stdin>")) do
+          unless path == "-" && (f == "-" || f == "<stdin>") do
             return .error s!"lean-cc: {path}: cannot read {f}, a file the unit read, to check it for directives the host preprocessor does not take in every dialect; not supported"
     -- A GNU `case` range the frontend found empty before converting its
     -- endpoints is dropped from the elaborated program (`Driver.CaseRange`,

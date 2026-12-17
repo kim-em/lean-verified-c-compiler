@@ -1125,9 +1125,11 @@ def feMacros (args : List String) : Option (Array CFrontend.MacroOption) :=
 #guard gnuDirectiveUse? "#ifdef __STDC_EMBED_\\u00e9\n" == some "__STDC_EMBED_\\u00e9"
 #guard gnuDirectiveUse? "int élifdef;\n" == none
 #guard gnuDirectiveUse? "int elifdef\\u00e9;\n" == none
--- A marker the source writes itself names no file to read.
-#guard writesMarker "int a;\n# 1 \"x.h\" 1\n" "x.h"
-#guard !writesMarker "int a; /* # 1 \"x.h\" */\n" "x.h"
+-- Only a complete universal character name continues one (Codex round
+-- 13 on PR #213), and only the innermost Make delimiter nests.
+#guard gnuDirectiveUse? "/* elifdef\\unrelated */\n" == some "#elifdef"
+#guard gnuDirectiveUse? "int elifdef\\U000000e9;\n" == none
+#guard ruleColon? "$(if yes,x.o,{): x.c /c/f.h" == some 15
 -- Only the main file and the files a marker enters (flag 1) are read,
 -- not a #line name; a quoted name starting `<` is a file.
 #guard markerFiles "# 1 \"m.c\"\n# 1 \"<built-in>\"\n# 1 \"<command-line>\"\n# 1 \"m.c\"\n# 1 \"<real.h>\" 1\n# 17 \"unrelated.h\"\n# 3 \"m.c\" 2\n" == ["m.c", "<real.h>"]

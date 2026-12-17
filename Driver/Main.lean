@@ -86,9 +86,10 @@ partial def expandResponse (args : List String) (active : List String := []) : I
 
 /-- Elaborate a C input and check it against the first slice, or fail
 with the frontend's diagnostics and the slice's rejections. -/
-def checkC (ref : IO.Ref Timing) (fo : CFrontend.Options) (i : Input) (macroMaps : List String := []) :
+def checkC (ref : IO.Ref Timing) (fo : CFrontend.Options) (i : Input) (macroMaps : List String := [])
+    (checked? : Option CFrontend.ExternalCpp.CheckedEnv := none) :
     IO CFrontend.Ast.Program := do
-  match ← timed ref s!"frontend+slice:{i.path}" (frontendSlice fo i.path (macroMaps := macroMaps)) with
+  match ← timed ref s!"frontend+slice:{i.path}" (frontendSlice fo i.path (macroMaps := macroMaps) (checked? := checked?)) with
   | .ok p => pure p
   | .error e => die e
 
@@ -112,7 +113,8 @@ it honours all the others as it is. Each compiled unit is recorded in
 record (`UnitRecord.noteAsm`, of `CUnit.recordOf` with the options `o`),
 which every object made of it carries into the links it goes into. -/
 def compileToAsm (ref : IO.Ref Timing) (units : IO.Ref (Array Compiled)) (o : Options)
-    (fo : Except String CFrontend.Options) (settings : Codegen) (i : Input) : IO String := do
+    (fo : Except String CFrontend.Options) (settings : Codegen) (i : Input)
+    (checked? : Option CFrontend.ExternalCpp.CheckedEnv := none) : IO String := do
   match i.lang with
   | .c => do
     -- The frontend reads a file; standard input was consumed by the host
@@ -122,7 +124,7 @@ def compileToAsm (ref : IO.Ref Timing) (units : IO.Ref (Array Compiled)) (o : Op
     let fo ← match fo with
       | .ok f => pure f
       | .error e => die e
-    let p ← checkC ref fo i (macroPrefixMaps o.codegen.prefixMaps)
+    let p ← checkC ref fo i (macroPrefixMaps o.codegen.prefixMaps) checked?
     let tag := CUnit.uniqueTag ((← units.get).toList.map (·.obj.tag)) (← CUnit.canonical i.path)
     -- The object and its printed text, from one pure function
     -- (`CUnit.emitText`, `emitText_eq`): compiled and printed together.
@@ -217,12 +219,15 @@ and `cPreflight` refuses (`checkDepEnv`), or under `-###`, which runs
 nothing (no probe either: the host command is shown then; Codex round 6
 on PR #213). With the frontend's command, the directory of its own
 headers (`Options.ownHeaders`). -/
-def cCpp (o : Options) (fo : Except String CFrontend.Options) : IO (CppCommand × Option String) := do
-  unless o.inputs.any (·.lang == .c) do return (hostCpp, none)
-  let .ok f := fo | return (hostCpp, none)
-  if o.dryRun || (← depEnvSet).isSome then return (hostCpp, none)
+def cCpp (o : Options) (fo : Except String CFrontend.Options) :
+    IO (CppCommand × Option String × Option CFrontend.ExternalCpp.CheckedEnv) := do
+  unless o.inputs.any (·.lang == .c) do return (hostCpp, none, none)
+  let .ok f := fo | return (hostCpp, none, none)
+  if o.dryRun || (← depEnvSet).isSome then return (hostCpp, none, none)
+  -- The probe is returned too, so that compiling reuses it (Codex round
+  -- 13 on PR #213: probed once per invocation).
   match ← CFrontend.ExternalCpp.probeChecked f with
-  | .ok c => return (frontendCpp c.env f, if c.env.frontendIncludeDir.isEmpty then none else some c.env.frontendIncludeDir)
+  | .ok c => return (frontendCpp c.env f, if c.env.frontendIncludeDir.isEmpty then none else some c.env.frontendIncludeDir, some c)
   | .error d => die s!"lean-cc: the frontend's preprocessor probe failed: {d.message} [{d.id}]"
 
 /-- The identity of the file at `path` (device, inode, size and
@@ -482,9 +487,9 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
     -- (`checkStagedLink`) do not apply to it (PR 21's eleventh review).
     -- What compiling C refuses, before the probe writes the frontend's
     -- headers and before planning (Codex round 7 on PR #213).
-    let (cpp, own) ← withoutReport ref (do cPreflight o fo; cCpp o fo)
+    let (cpp, own, chk) ← withoutReport ref (do cPreflight o fo; cCpp o fo)
     let o := { o with ownHeaders := own }
-    build ref o (compileToAsm ref units o fo) verifiedRefusal (cpp := cpp) (preflight := cPreflight o fo)
+    build ref o (fun st i => compileToAsm ref units o fo st i chk) verifiedRefusal (cpp := cpp) (preflight := cPreflight o fo)
       (stage := staged)
       (extraReads := replayReads) (auxWrites := auxWrites) (deferred := userMapDest.toList)
       -- The members' headers are found only after the link: until then

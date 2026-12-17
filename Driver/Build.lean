@@ -291,9 +291,11 @@ def ruleColon? (l : String) : Option Nat := Id.run do
       if n == '(' || n == '{' then stack := (if n == '(' then ')' else '}') :: stack
       k := k + 2
       continue
-    if !stack.isEmpty then
-      if c == '(' || c == '{' then stack := (if c == '(' then ')' else '}') :: stack
-      else if some c == stack.head? then stack := stack.tail
+    -- Only the delimiter of the innermost expression nests (`{` is text
+    -- in `$(...)`; Codex round 13 on PR #213).
+    if let some top := stack.head? then
+      if (top == ')' && c == '(') || (top == '}' && c == '{') then stack := top :: stack
+      else if c == top then stack := stack.tail
     else if c == ':' && k + 1 < cs.size && cs[k + 1]! == ' ' &&
         ((cs.extract 0 k).toList.reverse.takeWhile (· == '\\')).length % 2 == 0 then
       return some k
