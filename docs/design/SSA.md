@@ -612,12 +612,12 @@ what the code does.
   aliasing, predecessor-free block, unreachable cycle, undefined
   return, added entry, dominators over a dead predecessor and of a
   self-loop, a join with an original and an added parameter), the
-  checker's refusals (including a block listing a parameter twice,
+  checker's refusals (including an undominated edge argument and a block listing a parameter twice,
   which construction returns unchanged), a branch whose two edges
   target one block with different arguments, a join where an integer and a
   floating temporary are live (only the integer gets a parameter, and
   `ShapeExtra` holds), and `?:` (integer, pointer-valued, with a null
-  pointer constant arm, and `d ? -1 : 3UL`, whose join parameter is an
+  pointer constant arm, and `d ? -1 : 4294967299UL`, whose join parameter is an
   `unsigned long`) and `int a[100] = {1};` from C.
   `RegallocTests.checkCorpus` (run by `tests/regalloc-corpus.sh`, on
   the driver's preprocessed inputs) checks `Ssa.checkUnit` after the
@@ -626,7 +626,7 @@ what the code does.
   also checks that every omitted element is zero, in a reused frame),
   `tests/regalloc/cond-ptr.c` (pointer-valued `?:`, one written
   through and one with a null pointer constant arm, both outcomes) and
-  `tests/regalloc/cond-conv.c` (`d ? -1 : 3UL`, `ULONG_MAX` and 3), both
+  `tests/regalloc/cond-conv.c` (`d ? -1 : 4294967299UL`, `ULONG_MAX` and 2^32 + 3), both
   in strict C17, through lean-cc. The body rewrite is tail
   recursive in compiled code (`rwBodyTR`, a proved `@[csimp]`
   replacement of `rwBody`), so a long straight-line block does not grow

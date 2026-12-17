@@ -177,7 +177,7 @@ gcc -std=c17 -pedantic-errors -fsyntax-only tests/regalloc/cond-ptr.c || { echo 
 gcc -no-pie -o "$work/cond-ptr" tests/regalloc/host/condptr-main.c "$work/cond-ptr.o"
 timeout 10 "$work/cond-ptr" > "$work/cond-ptr.out" || { echo "regalloc corpus: cond-ptr failed or timed out (exit $?)" >&2; exit 1; }
 [ "$(cat "$work/cond-ptr.out")" = "42 41 7 -1" ] || { echo "regalloc corpus: cond-ptr: expected '42 41 7 -1', got '$(cat "$work/cond-ptr.out")'" >&2; exit 1; }
-# A conditional whose operands are converted (`d ? -1 : 3UL`, an
+# A conditional whose operands are converted (`d ? -1 : 4294967299UL`, an
 # unsigned long; C17 6.5.15p5), its result an unsigned long block
 # parameter, both outcomes (cond-conv.c), strict C17, through the lean-cc
 # executable.
@@ -185,5 +185,5 @@ gcc -std=c17 -pedantic-errors -fsyntax-only tests/regalloc/cond-conv.c || { echo
 .lake/build/bin/lean-cc -std=c17 -c tests/regalloc/cond-conv.c -o "$work/cond-conv.o"
 gcc -no-pie -o "$work/cond-conv" tests/regalloc/host/condconv-main.c "$work/cond-conv.o"
 timeout 10 "$work/cond-conv" > "$work/cond-conv.out" || { echo "regalloc corpus: cond-conv failed or timed out (exit $?)" >&2; exit 1; }
-[ "$(cat "$work/cond-conv.out")" = "1 3" ] || { echo "regalloc corpus: cond-conv: expected '1 3', got '$(cat "$work/cond-conv.out")'" >&2; exit 1; }
-echo "regalloc corpus: tests/regalloc/call.c, the seven preprocessing cases, RegallocTests.mxUnit and DestructTests.dxUnit, allocated and destructed, run as the host builds do; tri2.c through lean-cc in both modes; cond-div.c (42 20), zero-agg.c (0 10 11 6 6), cond-ptr.c (42 41 7 -1) and cond-conv.c (1 3), both -std=c17, through lean-cc"
+[ "$(cat "$work/cond-conv.out")" = "1 4294967299" ] || { echo "regalloc corpus: cond-conv: expected '1 4294967299', got '$(cat "$work/cond-conv.out")'" >&2; exit 1; }
+echo "regalloc corpus: tests/regalloc/call.c, the seven preprocessing cases, RegallocTests.mxUnit and DestructTests.dxUnit, allocated and destructed, run as the host builds do; tri2.c through lean-cc in both modes; cond-div.c (42 20), zero-agg.c (0 10 11 6 6), cond-ptr.c (42 41 7 -1) and cond-conv.c (1 4294967299), both -std=c17, through lean-cc"

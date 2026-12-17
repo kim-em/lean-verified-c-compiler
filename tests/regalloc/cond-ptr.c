@@ -5,8 +5,8 @@
    conditional (C17 6.5.15p3, both operands pointers to compatible types),
    whose result SSA construction passes to the join as a pointer-typed block
    parameter. The selected object is written through it: sel(1) writes a,
-   40 + 2 = 42, and sel(0) writes b, 1 + 40 = 41. In nul the second
-   operand is a null pointer constant, converted to the pointer type
+   40 + 2 = 42, and sel(0) writes b, 1 + 40 = 41. In nul the third
+   operand (the false arm) is a null pointer constant, converted to the pointer type
    (C17 6.5.15p6) before it reaches the join: nul(1) reads a, 7, and
    nul(0) finds the null pointer, -1. Strict C17; the driver,
    host/condptr-main.c, prints the four results. */

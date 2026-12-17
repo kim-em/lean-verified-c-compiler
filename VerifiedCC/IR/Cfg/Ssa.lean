@@ -123,15 +123,23 @@ decreasing_by
     · simp [Std.HashSet.contains_insert]
   · exact Prod.Lex.right _ (by simp)
 
-/-- The labels reachable from the entry without passing `d`. -/
-def reachAvoid (f : Func) (sc : Label → List Label) (d : Option Label) : List Label :=
-  let all := Std.HashSet.ofList (labels f)
+/-- The labels of `f` as a hash set. -/
+def labelSet (f : Func) : Std.HashSet Label := .ofList (labels f)
+
+theorem labelSet_mem (f : Func) : ∀ l, (labelSet f).contains l = true → l ∈ labels f := fun l h => by
+  simpa [labelSet, Std.HashSet.contains_ofList] using h
+
+/-- The labels reachable from the entry without passing `d` (`all` the
+label set, built once by the caller). A search visits only the labels it
+reaches. -/
+def reachAvoid (f : Func) (all : Std.HashSet Label) (hall : ∀ l, all.contains l = true → l ∈ labels f)
+    (sc : Label → List Label) (d : Option Label) : List Label :=
   let vis : Std.HashSet Label := match d with | some d => ({} : Std.HashSet Label).insert d | none => {}
-  dfsGo all (labels f) (fun l h => by simpa [all, Std.HashSet.contains_ofList] using h) sc vis [f.entry] []
+  dfsGo all (labels f) hall sc vis [f.entry] []
 
 /-- The blocks reachable from the entry, in storage order. -/
 def reach (f : Func) : List Label :=
-  let R : Std.HashSet Label := .ofList (reachAvoid f (succsIn f.index) none)
+  let R : Std.HashSet Label := .ofList (reachAvoid f (labelSet f) (labelSet_mem f) (succsIn f.index) none)
   (labels f).filter R.contains
 
 /-- The dominator sets of the labels of `r` (reachable): `d` dominates
@@ -140,9 +148,10 @@ reachable set is used for its contribution and then dropped, so memory
 stays linear in the result. -/
 def doms (f : Func) (r : List Label) : Std.HashMap Label (List Label) :=
   let sc := succsIn f.index
+  let all := labelSet f
   let D0 : Std.HashMap Label (List Label) := r.foldl (fun m b => m.insert b [b]) {}
   r.foldl (fun m d =>
-    let R : Std.HashSet Label := .ofList (reachAvoid f sc (some d))
+    let R : Std.HashSet Label := .ofList (reachAvoid f all (labelSet_mem f) sc (some d))
     r.foldl (fun m b => if b != d && !R.contains b then m.insert b (d :: m.getD b []) else m) m) D0
 
 /-- Every definition site of `f`, with its temporary. -/
@@ -169,16 +178,18 @@ def useOk (dm : Std.HashMap ATemp (Label × Option Nat)) (inD : Label → Label 
   | some (l', pos) => (l' == l && beforeB pos i) || (l' != l && inD l l')
 
 /-- The facts the checker verifies, for any successor function `sc`,
-reachable set `r`, dominator sets `D` (with a membership test `inD`,
-which need only be sound for `D`) and definition map `dm`: the
-soundness proof reads only these. -/
-def checkWith (f : Func) (sc : Label → List Label) (r : List Label) (D : Label → List Label)
-    (inD : Label → Label → Bool) (dm : Std.HashMap ATemp (Label × Option Nat)) : Bool :=
+reachable set `r` (with a membership test `inR`, exact for `r`),
+dominator sets `D` (with a membership test `inD`, which need only be
+sound for `D`) and definition map `dm`: the soundness proof reads only
+these. -/
+def checkWith (f : Func) (sc : Label → List Label) (r : List Label) (inR : Label → Bool)
+    (D : Label → List Label) (inD : Label → Label → Bool) (dm : Std.HashMap ATemp (Label × Option Nat)) :
+    Bool :=
   checkFunc f && nodupB {} ((defSites f).map (·.1)) &&
-    r.contains f.entry && r.all (fun l => (sc l).all r.contains) &&
+    inR f.entry && r.all (fun l => (sc l).all inR) &&
     (D f.entry).all (· == f.entry) &&
     r.all (fun p => (sc p).all fun b => (D b).all fun d => d == b || inD p d) &&
-    f.blocks.all fun lb => !r.contains lb.1 ||
+    f.blocks.all fun lb => !inR lb.1 ||
       (lb.2.body.zipIdx.all fun (ins, i) => ins.uses.all (useOk dm inD lb.1 i)) &&
         lb.2.term.uses.all (useOk dm inD lb.1 lb.2.body.length)
 
@@ -190,7 +201,9 @@ def check (f : Func) : Bool :=
     let r := reach f
     let D := doms f r
     let DS : Std.HashMap Label (Std.HashSet Label) := D.map fun _ ds => .ofList ds
-    checkWith f (succsIn f.index) r (fun l => D.getD l []) (fun p d => (DS.getD p {}).contains d) (defMap f)
+    let RS : Std.HashSet Label := .ofList r
+    checkWith f (succsIn f.index) r RS.contains (fun l => D.getD l []) (fun p d => (DS.getD p {}).contains d)
+      (defMap f)
 
 /-- Decide SSA form of a unit. -/
 def checkUnit (g : Unit) : Bool := g.funcs.all check
@@ -313,11 +326,12 @@ theorem inD_sound (D : Std.HashMap Label (List Label)) (p d : Label)
 
 /-- **The checks are sound**, whatever the reachable set and dominator
 sets they are given. -/
-theorem checkWith_sound {sc : Label → List Label} {r : List Label} {D : Label → List Label}
-    {inD : Label → Label → Bool} {dm : Std.HashMap ATemp (Label × Option Nat)} (hsc : ∀ l, sc l = succs f l)
+theorem checkWith_sound {sc : Label → List Label} {r : List Label} {inR : Label → Bool}
+    {D : Label → List Label} {inD : Label → Label → Bool} {dm : Std.HashMap ATemp (Label × Option Nat)}
+    (hsc : ∀ l, sc l = succs f l) (hR : ∀ l, inR l = true ↔ l ∈ r)
     (hin : ∀ p d, inD p d = true → d ∈ D p)
-    (hdm : ∀ x, dm[x]? = (defSites f).lookup x) (h : checkWith f sc r D inD dm = true) : Cfg.Ssa f := by
-  simp only [checkWith, hsc, nodupB_nil, Bool.and_eq_true, List.all_eq_true, List.contains_iff_mem,
+    (hdm : ∀ x, dm[x]? = (defSites f).lookup x) (h : checkWith f sc r inR D inD dm = true) : Cfg.Ssa f := by
+  simp only [checkWith, hsc, hR, nodupB_nil, Bool.and_eq_true, List.all_eq_true, List.contains_iff_mem,
     decide_eq_true_eq, beq_iff_eq, Bool.or_eq_true, Bool.not_eq_true'] at h
   obtain ⟨⟨⟨⟨⟨⟨hok, hnd⟩, he⟩, hc⟩, hde⟩, hdp⟩, huse⟩ := h
   replace hdp : ∀ p ∈ r, ∀ b ∈ succs f p, ∀ d ∈ D b, d = b ∨ d ∈ D p :=
@@ -338,8 +352,7 @@ theorem checkWith_sound {sc : Label → List Label} {r : List Label} {D : Label 
     obtain ⟨b, hb, hu⟩ := hu
     have hu' := huse (l, b) (Func.block_mem hb)
     rcases hu' with hn | hu'
-    · have : r.contains l = true := by simpa using hlr
-      rw [this] at hn; cases hn
+    · rw [(hR l).2 hlr] at hn; cases hn
     have hok' : useOk dm inD l i x = true := by
       rcases hu with ⟨ins, hi, hx⟩ | ⟨rfl, hx⟩
       · exact hu'.1 (ins, i) (List.mk_mem_zipIdx_iff_getElem?.2 hi) x hx
@@ -366,7 +379,8 @@ theorem checkWith_sound {sc : Label → List Label} {r : List Label} {D : Label 
 /-- **The checker is sound.** -/
 theorem check_sound (h : check f = true) : Cfg.Ssa f := by
   simp only [check, Bool.and_eq_true] at h
-  exact checkWith_sound (succsIn_index f) (inD_sound _) (lookup_foldr _) h.2
+  exact checkWith_sound (succsIn_index f) (fun l => by simp [Std.HashSet.contains_ofList]) (inD_sound _)
+    (lookup_foldr _) h.2
 
 end
 

@@ -34,7 +34,9 @@ Independent of the proofs (`Proof/Ssa`). Direct `Cfg` tests
   dominator solution, over the reachable predecessors);
 * `domLoop`: `entry → a → b` with a self-loop at `b`: the dominators of
   `b` include `entry` and `a` (the greatest solution);
-* the checker refuses a use not dominated by its definition and a
+* the checker refuses a use not dominated by its definition (in a
+  return, `notDominated`, and in a branch's edge argument,
+  `edgeNotDominated`) and a
   temporary defined twice; `dupParam`: a block listing a parameter twice
   is refused by the checker and returned unchanged by construction;
 * `loopDiamond`: a loop whose body is a diamond, both joins receiving
@@ -53,7 +55,7 @@ Independent of the proofs (`Proof/Ssa`). Direct `Cfg` tests
 * C programs: `?:` gets a parameter for its result (`cond`), and so does
   the counter of the loop that zeroes `int a[100] = {1};` (`agg`); a
   pointer-valued `?:`, one arm a null pointer constant or not, gets a
-  pointer-typed parameter (`condPtr`), and `d ? -1 : 3UL` an
+  pointer-typed parameter (`condPtr`), and `d ? -1 : 4294967299UL` an
   `unsigned long` one (`condConv`); every
   program of `RegallocTests.checkCorpus` passes `Ssa.checkUnit` after the
   middle end (run by tests/regalloc-corpus.sh, on the driver's
@@ -313,6 +315,17 @@ def branchDef : Func := fn 0
 #guard (paramsOf (ssaOf branchDef) 2).length == 1
 #guard Ssa.check (ssaOf branchDef)
 
+/-- An edge argument not dominated by its definition: `3` branches to
+`4` passing `x`, which only the path through `1` defines. -/
+def edgeNotDominated : Func := fn 0
+  [(0, blk [] [] (.branch (.temp y) ⟨1, []⟩ ⟨2, []⟩)),
+   (1, blk [] [.op (.set x (c 1))] (go 3)),
+   (2, blk [] [] (go 3)),
+   (3, blk [] [] (.branch (.temp y) ⟨4, [⟨.cint, tx⟩]⟩ ⟨4, [⟨.cint, c 0⟩]⟩)),
+   (4, blk [ap] [] (.ret (some ⟨.cint, .temp pt⟩)))]
+
+#guard Cfg.checkFunc edgeNotDominated && !Ssa.check edgeNotDominated
+
 /-- A use before its definition in the same block. -/
 def useBefore : Func := fn 0
   [(0, blk [] [.op (.set y tx), .op (.set x (c 1))] (.ret (some ⟨.cint, tx⟩)))]
@@ -404,10 +417,10 @@ def condPtr : String :=
   "int sel(int d) { int a = 1, b = 2; int *p = d ? &a : &b; *p = 40; return a + b; }
    int nul(int d) { int a = 7; int *p = d ? &a : 0; return p ? *p : -1; }"
 
-/-- tests/regalloc/cond-conv.c: `d ? -1 : 3UL` has type `unsigned long`
+/-- tests/regalloc/cond-conv.c: `d ? -1 : 4294967299UL` has type `unsigned long`
 (C17 6.5.15p5, the usual arithmetic conversions), and so has the join's
 parameter. -/
-def condConv : String := "unsigned long conv(int d) { return d ? -1 : 3UL; }"
+def condConv : String := "unsigned long conv(int d) { return d ? -1 : 4294967299UL; }"
 
 def paramTys (g : Cfg.Unit) : List Sty :=
   g.funcs.flatMap fun f => f.blocks.flatMap fun lb => lb.2.params.map (·.1)
