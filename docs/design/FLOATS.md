@@ -1077,11 +1077,35 @@ at the flag), and calls and returns. The names without `At` are the
 simulation and its source of the typing (`Progress.Units.typed`, of
 `Typed`) are unchanged.
 
+**Status (floats PR 3b-2h1, the relations at the flag).** The
+relations of the lowering of statements are indexed by the flag
+(`LowSAt`, `LowStepAt`, `LowSLAt`, `LowIAt`, `LowIsAt`, `LowGAt`,
+`CondSAt`, `TestSAt`, `SwVAt`; `Proof/Lower/CodeStmt.lean`), with the
+expressions' (`LowRAt`, `CondRAt`) and the scalar types (`styOf? … fl`)
+at the same flag, and `stmt_inv` and `func_inv` describe the lowering at
+either flag. So are the continuations (`LowKAt`), the full expressions'
+uses (`FullRAt`, `DecRAt`), the starts (`StartAt`), the expression match
+(`FullMAt`, `MidMAt`, `exprMatchAt`, with its resumes) and the
+activations (`ActRAt`, the function lowered at the flag). An initialiser
+stores to a subobject of `initTy fl`: one of the slice's types, and with
+the flag also a floating one (as `Typed.initStep`). A floating condition
+branches on its truth value (`CondRAt.flt`, `ftruth`). Every start
+matches at the flag (`exprMatch_start`, from `TInvAt ps fl`); for
+`return e` the lowered result has the function's lowered result type
+(`retR_start`): with the flag, `Typed` asks `e` for the function's
+slice or floating type (`sameVal`), and the lowered function's result
+type is its lowered type (`sigOf?_ret_of`). The names without `At` are
+the `false` instances, so the statement simulation is unchanged.
+
 The rest of floats PR 3b-2, and where each assumption is discharged:
-- floats PR 3b-2h: the statement relations (`LowS`, `LowK`, `FullR`,
-  `Start`), `FullM`, `MidM` and `exprMatch` at the flag, and the seams
-  (`MidEnter`, `MidStep`), with the heads' typing at `true` from
-  `TInvAt ps true`;
+- floats PR 3b-2h1: the relations at the flag, above;
+- floats PR 3b-2h2: the step at the flag. That is the overall relation's
+  parts (`StR`, `MS`, `StkR`, `Reach`, `Handoff`, `ExprAt`, `StepOut`),
+  the expression step's parts (`StepParts`' `done`, `dec` and `ready`
+  and their proofs, `ExprDone`, `ExprDoneCond`, `ExprRet`), and the
+  seams (`MidEnter`, `MidStep`, `exprMatch_step_of`), with the heads'
+  typing at `true` from `TInvAt ps true`. The statement simulation
+  (`SimStmt*`) stays at `false`: it is the assembly's;
 - the assembly: `Lower.correct` at the flag, its units' typing as
   `∀ P ∈ L.units, TypedAt fl P` (`Progress.Units.typed` at the flag);
 - **the pin flip** (after floats PR 3b-2 and selection), which makes

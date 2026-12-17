@@ -1,0 +1,107 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCC.Proof.Lower.ExprMatch
+import VerifiedCC.Proof.Lower.TInvTests
+
+/-!
+# Tests of the statement relations and the expression match at the flag
+
+Regressions for the relations of the lowering of statements, and of the
+start of a full expression, with the floats slice (`fl = true`):
+
+- an initialiser stores to a `double` subobject only with the flag
+  (`initTy`, as `Typed.initStep`);
+- a floating condition has a truth value only at the flag (`CondRAt.flt`),
+  so `if (1.0) ;` is a full-expression relation (`FullRAt .ite`) only at
+  `true`;
+- `double f(void) { return 1.0; }` lowers only at the flag, and its
+  body is then described by `LowSAt true` (`func_inv`, through
+  `stmt_inv` at the flag);
+- `return 1.0;` of that function starts a full expression that matches
+  at the flag (`exprMatch_start`), its lowered result of the function's
+  floating result type (`retR_start`).
+
+Owner: lane A (`Lower.correct`).
+-/
+
+namespace VerifiedCC.Proof.Lower.MatchAtTests
+
+open CFrontend CFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower VerifiedCC.Proof.Lower
+open VerifiedCC.IR.Lc.LowerTests VerifiedCC.Proof.Lower.TInvTests
+
+/-- An initialiser of a `double` subobject is one the slice stores only
+with the flag. -/
+example : initTy true dblTy = true ∧ initTy false dblTy = false := by decide
+
+/-- A floating value has a truth value only at the flag. -/
+example {f : C.FFmt} {x : Expr (.flt f)} {n cc cv n'} : ¬ CondR ⟨.flt f, x⟩ n cc cv n' := nofun
+
+/-- The context of `dblFn`'s body. -/
+abbrev dblX : SCtx := funcCtx Target.x86_64_linux dblUnit dblAct.body
+
+/-- `if (1.0) ;` at the end of the body: its condition's use is a
+full-expression relation at the flag, the lowered `ite` on the floating
+truth value (`ftruth`). -/
+example {G : Cfg.Ctx} {rt : Option Sty} {x : Expr (.flt .f64)} {n : Nat} :
+    FullRAt true G rt dblX (.ite .null .null) .stop (some ⟨.flt .f64, x⟩) n
+      ([] ++ [.ite (Expr.ftruth x) .skip .skip] ++ []) .stop :=
+  .ite .flt .null .null (.stop rfl rfl)
+
+/-- `dblFn` lowers at the flag and not without it. -/
+theorem dbl_lowers :
+    (match Lower.func Target.x86_64_linux dblUnit dblFn dblAct.body true with | .ok _ => true | .error _ => false,
+      match Lower.func Target.x86_64_linux dblUnit dblFn dblAct.body with | .ok _ => true | .error _ => false) =
+      (true, false) := by
+  decide
+
+theorem dbl_fn : ∃ fn, Lower.func Target.x86_64_linux dblUnit dblFn dblAct.body true = .ok fn := by
+  have h := congrArg Prod.fst dbl_lowers
+  simp only at h
+  split at h
+  · exact ⟨_, by assumption⟩
+  · cases h
+
+/-- Its lowered body is described at the flag, and its result type is
+`double`'s. -/
+example {fn : Lc.Func} (h : Lower.func Target.x86_64_linux dblUnit dblFn dblAct.body true = .ok fn) :
+    (∃ n, LowSAt true dblX dblAct.body.body 0 fn.body n) ∧ fn.sig.ret = some (.flt .f64) := by
+  obtain ⟨-, hsig, -, -, hb⟩ := func_inv h
+  refine ⟨hb, ?_⟩
+  have : sigOf? Target.x86_64_linux dblFn.type true = some ⟨[], some (.flt .f64)⟩ := by decide
+  rw [this] at hsig; rw [← Option.some.inj hsig]
+
+/-- An activation of the lowering at the flag of `dblFn`, related to
+`dblAct` (`ActRAt true`): it has no objects. -/
+theorem dbl_actR {fn : Lc.Func} (h : Lower.func Target.x86_64_linux dblUnit dblFn dblAct.body true = .ok fn)
+    (us : List Lc.Unit) (ρ : Cfg.Temps) (σ : Slots) :
+    ActRAt true [dblUnit] us dblUnit dblAct { unit := 0, fn, slots := σ, temps := ρ } where
+  prog := rfl
+  unit := rfl
+  fn := h
+  slots := fun x s hx => by simp [funcCtx, funcVars, dblAct, jumpBody] at hx
+  ok := ⟨fun x _ s hx => by simp [funcCtx, funcVars, dblAct, jumpBody] at hx,
+    fun x s _ hx => by simp [funcCtx, funcVars, dblAct, jumpBody] at hx⟩
+
+/-- `return 1.0;` typed at the flag. -/
+theorem ret_tinv (m : C.Mem) : TInvAt [dblUnit] true (.expr (.src oneD) .ret .stop dblAct [] m) :=
+  ⟨⟨dblUnit, rfl, .src (.inl (by decide)), fun e₀ h => by cases h; decide, trivial⟩, fun _ h => nomatch h⟩
+
+/-- **`return 1.0;` starts a full expression that matches at the flag**
+(`exprMatch_start`): the code of `1.0`, then the lowered `ret`, whose
+result is of `double`'s lowered type (`retR_start`). -/
+example {fn : Lc.Func} (h : Lower.func Target.x86_64_linux dblUnit dblFn dblAct.body true = .ok fn)
+    {us : List Lc.Unit} {ρ : Cfg.Temps} {σ : Slots} {m : C.Mem} {n code r n₁}
+    (hl : LowRAt dblX.E true oneD n code r n₁) :
+    FullMAt true us dblX (.src oneD) .ret .stop m (code ++ [.ret r]) .stop
+      { unit := 0, fn, slots := σ, temps := ρ } ∧ r.map (·.1) = some (.flt .f64) := by
+  have hA := dbl_actR h us ρ σ
+  refine ⟨exprMatch_start hA rfl (ret_tinv m) (.ret hl (.stop rfl rfl)), ?_⟩
+  have hr := retR_start hA rfl (ret_tinv m) hl
+  have : sigOf? Target.x86_64_linux dblFn.type true = some ⟨[], some (.flt .f64)⟩ := by decide
+  have hsig := (func_inv h).2.1
+  rw [this] at hsig
+  exact hr.trans (by show fn.sig.ret = _; rw [← Option.some.inj hsig])
+
+end VerifiedCC.Proof.Lower.MatchAtTests
