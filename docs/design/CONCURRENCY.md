@@ -485,9 +485,10 @@ anyway; section 5.3 and 7.2 give the argument.
    Each refusal's message names the type's size and alignment. A
    `char[3]` is not a fixture, because the pinned frontend's
    `atomicObjArg` already rejects a pointer to an array. The accepted
-   controls are `__atomic_load` on an `int`, `atomic_store` on a
-   16-byte `_Atomic` structure of alignment 16, and `__atomic_load` on
-   a 24-byte structure (the lock path). 1.4 lists the refusal, and
+   controls are `__atomic_load` on an `int`, `__atomic_store` on
+   naturally aligned 16-byte ordinary storage, and `__atomic_load` on
+   a 24-byte structure (the lock path); `atomic_store` on a 16-byte
+   `_Atomic` structure of alignment 16 joins them after R13 (4.2). 1.4 lists the refusal, and
    supporting odd-size atomics without a dedicated block is open
    (section 12).
 14. **Runtime orders that the frontend makes `seq_cst`
@@ -1436,9 +1437,9 @@ harness checks it at startup.
   once its view includes the completion and never runs the
   initialiser a second time. **Such a call's race-checked `objAcc` comes
   after that `syncAcq`**, as on the completed path: while the
-  generation it continues is completed in the contract's history, its
-  reads of stale bytes are retries with no race check, as a waiter's
-  are. Otherwise a call made after the completion would race with the
+  generation it continues is claimed or completed in the contract's
+  history, its reads of the flag are retries with no race check, as a
+  waiter's are. Otherwise a call made after the completion would race with the
   flag's `ONCE_FLAG_INIT` write whenever the completion is its only
   ordering with that write, though 7.26.2.1p2 makes the completion
   synchronise with it. A fixed-schedule test makes the second
@@ -1448,7 +1449,10 @@ harness checks it at startup.
   automatic flag whose address the first thread publishes with a
   relaxed store after its call, so the completion is the second
   thread's only ordering with the flag's initialisation, and expects no
-  race. **A reset is the other way
+  race. A second variant publishes the automatic flag's address from
+  inside the initialiser and makes the second call before the first
+  returns, and expects no race either.
+  **A reset is the other way
   back to it**: an initialiser that ends its thread makes the
   environment restore the initial bytes in the same live block (the
   unwind rule below), with waiters pending on that generation. The
@@ -1810,9 +1814,10 @@ The contracts use them like this:
   `ts->tv_nsec` without synchronisation races with the call
   (5.1.2.4p35); a test checks that for each. A call that
   arrives **while the effective call is still running** waits, and
-  acquires the completion before it returns: its contract is its
-  `objAcc` update, a wait, then `syncAcq` on the flag's key, including
-  the completion's release. **An initialiser that ends its thread** (by
+  acquires the completion before it returns: its contract is an
+  unchecked read that finds the generation claimed, a wait, then
+  `syncAcq` on the flag's key, including the completion's release, and
+  then its race-checked `objAcc` (above). **An initialiser that ends its thread** (by
   `thrd_exit`) does not complete the flag, and the flag's initialiser
   can then be called a second time, which is a **runtime departure**:
   7.26.2.1p2 says `func` is called exactly once, and the completion
@@ -5074,8 +5079,18 @@ only the symbols a unit declares and uses, so C4c adds every
 out-of-line flag function and generic helper entry point that the link
 resolves to the interface, used by a unit or not. An indirect call to
 one of their addresses is then the named external call, with its
-`LibatomicOK` contract, through the same checked call boundary. A
-regression links such a factory, with no unit referring to the flag
+`LibatomicOK` contract, through the same checked call boundary. The
+source gets the same entry points: C4c adds them to `C.Linked.syms`,
+each with a function block pinned to its linked address and exposed at
+startup, so `Mem.IntToFunPtr` resolves the returned pointer to it.
+**An indirect call of a generic helper** (`__atomic_load`,
+`__atomic_store`, `__atomic_exchange` or `__atomic_compare_exchange`)
+through a pointer the environment supplied is outside the supported
+paths: its size and pointer carry no operand type for 1.2.13 to check.
+The environment broke its interface by handing the unit that entry,
+so the call is `envBad`, and `docs/TRUST.md` records it with the
+`libatomic` premises. A test makes such a call and expects `envBad`.
+A regression links such a factory, with no unit referring to the flag
 function, calls the returned pointer on a
 `volatile atomic_flag`, and checks that the program does not go
 `wrong`, that the flag is clear, and that there is no `Event.vol`. **What
@@ -5355,8 +5370,9 @@ trusted, with its specification in the statement file. Its
 definition is trusted text for Kim's review.
 
 **The C17 corollary, with its scope.** Besides the three statements,
-the validation theorem (3.1) has a C17 corollary: every execution of
-the source machine is a consistent C17 execution (`C17Exec.Consistent`
+the validation theorem (3.1) has a C17 corollary: every **finite**
+execution of the source machine (every finite prefix of a run, as 3.1
+states it) is a consistent C17 execution (`C17Exec.Consistent`
 of 3.1's transcription), and its race verdicts are C17's. It covers an
 execution only under these hypotheses, each stated in 3.1:
 - the program is the **normalised** one of 1.2 (items 1, 8, 12, 14
@@ -5386,6 +5402,8 @@ execution only under these hypotheses, each stated in 3.1:
   no strong compare-exchange in it fails only through resolved
   undefined bytes (2.6);
 - lifetime-end verdicts are lifetime violations, not races (1.2.10);
+- it has no overlap verdict (1.2.6), for the GNU builtins or for an
+  unordered change of a union's `_Atomic` member;
 - every library call's **memory accesses are the ones C17 gives it**.
   An execution that takes a documented runtime departure that changes
   a call's accesses is outside the corollary, because a race that C17
