@@ -873,7 +873,15 @@ anyway; section 5.3 and 7.2 give the argument.
    function again (observed: assigning the value of a separate
    `ONCE_FLAG_INIT` flag after a completed call reruns the
    initialiser). The design follows it (2.2). It binds only the
-   runtime. An execution that takes this reset path is outside the C17
+   runtime. **A second case is the reset during a `thrd_exit`
+   unwind**: when an effective call's function ends its thread by
+   `thrd_exit` (or `pthread_exit`), the pinned glibc resets the flag
+   and wakes the waiters during the unwind (2.2), with no program
+   write, and a later `call_once` runs the function again (observed:
+   the first thread exits inside its initialiser, and a second
+   `call_once` reruns it). Both cases are this one departure: glibc
+   resets the flag and the function reruns, against 7.26.2.1p2. An
+   execution that takes either reset path is outside the C17
    corollary (6.2); a fresh object at a reused address is not a reset
    and stays in.
 ### 1.3 Volatile is not atomic
@@ -1755,18 +1763,23 @@ harness checks it at startup.
   completed call reruns the initialiser). Over a claimed generation, or
   unordered with the completion, it is a representation mismatch
   (item 3 above) and `wrong`, and so are any other bytes. **A reset
-  while a waiter of the completed generation has not yet returned**,
-  ordered after the completion, depends on what the waiter has seen. A
-  waiter that has already observed the completion (its reload of the
-  flag read the completed bytes) returns from the old generation with
-  the completion acquired. A waiter that has only woken has not: the
+  while a waiter of the completed generation has not yet returned is
+  race-checked first**, before the reload rule is used: ordering the
+  reset after the completion does not order it with the waiter's flag
+  accesses (its `objAcc` reads, item 1 below), since the waiter's
+  acquire of the completion gives its read and the reset only a common
+  predecessor, and no edge can order the reset after a read of a call
+  that has not returned. So such a reset races with the waiter and
+  goes to `wrong` (3.3), as an ordinary write concurrent with
+  `call_once` on the same flag is a race in C17. The reload rule (the
   pinned `__pthread_once_slow` loops from the futex wake back to the
-  flag load (`0x903ea`), so if the reset has restored the initial bytes
-  it reads them, may claim the new generation and runs the function.
-  The contract follows the reload: the waiter's next flag read decides,
-  as any call's does. Fixed-schedule tests cover both: a reset after the
-  waiter's reload (it returns, the function does not run for it), and a
-  reset between its wake and its reload (it may run the function). Tests restore
+  flag load at `0x903ea`, so a woken waiter rereads the flag) is then
+  never reached by a defined program, and the contract need not follow
+  it. Fixed-schedule tests cover both schedules, a reset after the
+  waiter's reload and one between its wake and its reload, and each
+  expects `wrong`; a control orders the reset after the waiter's
+  return (it signals the resetting thread with a release store, which
+  the resetter acquires) and expects the rerun of 1.2.29. Tests restore
   a completed flag's bytes with an ordinary write and check that the
   initialiser does not run again, and assign a fresh `ONCE_FLAG_INIT`
   flag's value after a completed call and check that it does, and an
@@ -1962,7 +1975,15 @@ The contracts use them like this:
   live detached worker and expects `wrong`, not a wait. Detachment is tracked apart from retirement:
   `thrd_detach` marks the entry detached, and an entry is retired, so
   its handle may be reused, only when its thread has ended **and** has
-  been joined or detached. **The last thread's entry outlives its
+  been joined or detached. **A foreign join or detach updates the
+  ledger too**: a foreign component's successful `pthread_join` or
+  `pthread_detach` of a handle in the map makes an environment
+  operation in its response, `EnvOp.threadJoined h` or
+  `EnvOp.threadDetached h` (C2e), which marks the entry as the named
+  contracts do, so the entry can retire and its handle be reused. A
+  mixed-unit test has a unit create a worker, a foreign wrapper join
+  it, and the next creation reuse its `pthread_t`, and checks that the
+  new handle resolves to the new `TId`. **The last thread's entry outlives its
   `threadEnd` until exit processing finishes**, joined or detached:
   its `atexit` handlers run on that thread (2.1), so `thrd_current()`
   in a handler resolves to it, while it still counts as ended (and, if
@@ -2174,7 +2195,8 @@ The contracts use them like this:
   `syncAcq` on the flag's key, including the completion's release, and
   then its race-checked `objAcc` (above). **An initialiser that ends its thread** (by
   `thrd_exit`) does not complete the flag, and the flag's initialiser
-  can then be called a second time, which is a **runtime departure**:
+  can then be called a second time, which is a **runtime departure**,
+  the second case of 1.2.29:
   7.26.2.1p2 says `func` is called exactly once, and the completion
   clause governs only the synchronisation. The contract follows the
   pinned glibc, and `docs/TRUST.md` records the departure: glibc resets it and wakes
@@ -2338,8 +2360,15 @@ The contracts use them like this:
   The same holds at the other end: storage such a call returned, once
   freed, gives a release that C17 has no allocation for, so a later
   allocation's acquire of it is not a witness either.
-  One that does not rely on it is covered as a memory-model execution,
-  and its result is not certified (3.1). Tests: `aligned_alloc(24, 96)` succeeds with a 32-aligned
+  **Accesses through such a result are outside it too**: the
+  pinned runtime can return fresh storage from `aligned_alloc(24, 96)`
+  and the caller can write through it with no allocator edge, but C17
+  requires null (7.22.3.1p2), so the C17 execution has no allocated
+  object for that write. An execution that accesses storage returned
+  by such a call is outside the C17 corollary (6.2). One that makes
+  such a call and never uses its result, or relies on no edge from it,
+  is covered as a memory-model execution, and its result is not
+  certified (3.1). Tests: `aligned_alloc(24, 96)` succeeds with a 32-aligned
   base under the contract, and `aligned_alloc(32, 96)` with a base not
   divisible by 32 is the environment's violation. **The deallocation arguments are
   the program's obligation**: 7.22.3.3p2 and 7.22.3.5p3 make `free` and
@@ -5746,7 +5775,10 @@ between two accesses of origin `prog`** is found (3.2, 3.3), that is,
 a race of the units' accesses and of the accesses that calls make
 through the units' own arguments (2.6). Such a step goes to `wrong`.
 A race in which either access has origin `env` goes to `envWrong`,
-whichever access comes second, so it is not counted. `Safe` implies
+whichever access comes second, so it is not counted, **unless the
+same step also finds a `prog`-with-`prog` violation**: `envWrong`
+applies only when every violating pair of the step involves `env`
+(3.3), so `ConcSafeAt` never excuses the program's own race. `Safe` implies
 `RaceFree` so defined: `Safe` excludes every execution that reaches
 `wrong`. So `ConcSafeStatement` is the theorem for programs whose units
 are data-race-free and otherwise free of undefined behaviour, in every
@@ -6267,16 +6299,17 @@ execution only under these hypotheses, each stated in 3.1:
   mutex held at depth above 1 (1.2.28): the pinned wait keeps the
   mutex, so a peer's lock can wait in the model where C17 may let it
   proceed;
-- no `call_once` in it runs its function again after a program write
-  of `ONCE_FLAG_INIT`'s bytes reset a completed flag in the same
-  lifetime (1.2.29), which C17 7.26.2.1p2 forbids; a fresh flag at a
-  reused address is not such a reset;
-- no `call_once` in it runs its function again after an earlier
-  effective call's function ended its thread by `thrd_exit` (or
-  `pthread_exit`) and the unwind reset the flag (2.2), a second
-  departure from 7.26.2.1p2 that needs no program write and can run
-  the initialiser's writes twice; the retry regression (2.2) also
-  checks that its execution fails this hypothesis;
+- it takes **neither reset path of 1.2.29**, whether or not a later
+  `call_once` reruns the function, since a finite prefix can take a
+  reset and stop before the next call: (a) a program write of
+  `ONCE_FLAG_INIT`'s bytes that resets a completed flag in the same
+  lifetime, and (b) the runtime's reset of a flag during the unwind of
+  a `thrd_exit` (or `pthread_exit`) called by an effective call's
+  function (2.2), which needs no program write and can run the
+  initialiser's writes twice. C17 7.26.2.1p2 forbids the rerun either
+  way. A fresh flag at a reused address is not a reset and stays in.
+  The retry regressions of both cases also check that their
+  executions, cut just after the reset, fail this hypothesis;
 - the corollary is about **memory-model consistency**, not about the
   library's results: an execution that relies on a documented runtime
   departure (the `aligned_alloc` answer for an unsupported alignment,
@@ -6846,7 +6879,7 @@ base. Arrows show what each depends on.
 | **C1** | `docs/PROFILE.md`: the x86 atomics mapping with the store-side barrier; cross-thread TLS and automatic access; `consume` as `acquire` | docs | C0 |
 | (merged) | sequential atomics (#165, `e53fc60b7`: `AtomicStep` and its labels, 4.1–4.2); TLS (#156, `0f69aad87`: `TlsMap`, `resolveIn`, `mainTls`, 4.3); "atomics" and "tls" below name these merged slices | yes | — |
 | **C2** | `Open.Step.vol`: the same-span read and write case for `xchg`, emitting one volatile write event (5.2); its test with the `seq_cst` `volatile _Atomic` store | yes | atomics |
-| **C2e** | the shared concurrent event interface: `TId`, `TEvent`, `Event.threadEnd`, and the `EnvOp` additions (`spawn`, `syncRel`, `syncAcq`, `Key`, `drain`, `aload`, `aobserve`, `tlsPriv`, `threadHandle`, `threadReserve` and `threadCancel` (with `spawn` naming the reservation it consumes), `mallocBlock`, `astore` (with a `locked` flag for a store the target performs as a locked instruction), `armw`, the copy-register forms `aloadR`, `astoreR` and `armwR`, `objAcc`, `acas` (with its outcome), `acasFail`, `afence`, `readRep`, `writeRep` with addresses and lengths only and the copy registers, `tlsShare`, origins), with no semantics, so that C4 and C5 use one definition (6.2) | yes | C1 |
+| **C2e** | the shared concurrent event interface: `TId`, `TEvent`, `Event.threadEnd`, and the `EnvOp` additions (`spawn`, `syncRel`, `syncAcq`, `Key`, `drain`, `aload`, `aobserve`, `tlsPriv`, `threadHandle`, `threadReserve` and `threadCancel` (with `spawn` naming the reservation it consumes), `threadJoined`, `threadDetached`, `mallocBlock`, `astore` (with a `locked` flag for a store the target performs as a locked instruction), `armw`, the copy-register forms `aloadR`, `astoreR` and `armwR`, `objAcc`, `acas` (with its outcome), `acasFail`, `afence`, `readRep`, `writeRep` with addresses and lengths only and the copy registers, `tlsShare`, origins), with no semantics, so that C4 and C5 use one definition (6.2) | yes | C1 |
 | **C3** | the access journal in `Mem` for ordinary accesses (4.1), including the direct byte accesses of `Red.memcpy`, with the check that no use of block contents escapes it | yes | atomics, coordinator's approval |
 | **C4a** | first, the TLS map in `Act` and `Red.globalVar` through `resolveIn` (4.3); then `C/Conc/`: threads, `spawn`, `threadEnd`, per-thread TLS, clocks, race detection with origins and the acquire-joined checking clock, histories, all load/store/RMW rules (3.2–3.5), the journal subtraction for atomic steps (4.1); `docs/C-SEMANTICS.md` section | yes | C2e, C3, tls |
 | **C4b** | fences and `seq_cst` (3.5–3.6) | yes | C4a |
