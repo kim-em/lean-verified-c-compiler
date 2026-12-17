@@ -75,6 +75,16 @@ scripts/kernel-check.sh    # the main theorems' closure, rechecked by nanoda, le
 
 See `docs/design/HYGIENE.md` for what each proof-hygiene check does.
 
+`scripts/dep_pins.py` is a cheap check of the dependency sources, not of the
+build. It checks that each package of `lake-manifest.json` comes from its public
+GitHub repository at the locked commit. It also checks that each existing checkout
+is clean at that commit and that nothing in git's configuration or environment
+sends a checkout or fetch elsewhere. It reads the dependencies' requirements, but
+not their build targets or imports. Whether a build used stale outputs is out of
+scope: only a clean build settles that. When Lake's artifact cache is on
+(`LAKE_ARTIFACT_CACHE`), it keys each output by its inputs, which already guards
+against most staleness.
+
 ## Licence
 
 Apache License 2.0; see `LICENSE` and `NOTICE`.
