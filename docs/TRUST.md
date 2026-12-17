@@ -1117,7 +1117,8 @@ its boundary assumes of the other code in the process:
   address space on its own (`Block.Fits`); only a revealed block must lie
   below the bound (`Mem.Consistent`). So the placement premise of an
   allocation of a fresh unrevealed block that fits alone always holds (a
-  recursion of any depth; `main`'s parameters beside any arguments),
+  recursion of any depth; `main`'s parameters of the ordinary layouts, or
+any satisfying `Block.Fits`, beside any arguments),
   where it used to fail once the live blocks filled the space; the
   allocation's other premises (an environment allocation's prescribed
   address, a VLA's size) are as before. While any bounded placement
@@ -1137,14 +1138,17 @@ its boundary assumes of the other code in the process:
   placement, for which no choice of addresses exists, in a memory with no
   bounded placement (docs/C-SEMANTICS.md, *Restrictions*, 1 (b); issue
   #313), with the rules `Step.retOutShareUB`, `Step.asmPlaceUB`,
-  `Step.asmS0PlaceUB`, `Step.initZeroVolUB` and `Step.envPlaceUB` (an
-  environment response whose read must expose a pointer fragment's block,
-  `Mem.EnvPlaceFail`) for the steps that had no fallback; each fires only
-  when no choice succeeds. The compiler's proofs need no change of
-  statement: the target's addresses are a bounded consistent placement
+  `Step.asmS0PlaceUB`, `Step.initZeroVolUB`, `Step.initZeroBFUB`,
+  `RedUB.litZeroBFUB` and `Step.envPlaceUB` (an environment response
+  whose read must expose a pointer fragment's block, or share what it
+  reaches, `Mem.EnvPlaceFail`) for the steps that had no fallback; each
+  fires only when no choice succeeds. The older per-placement rules stay
+  per-placement (#375). The main theorems' statements need no change:
+  the target's addresses are a bounded consistent placement
   (`Bridge.MemInv.placement`, `MemInv.keepsBound`), and the statement
   text of `Correctness.lean` is unchanged (its dependency fingerprints
-  change).
+  change). Proof-level interfaces, such as the bridge's placement
+  witness, did change.
 - **Volatile accesses at the target** (milestone 4, volatile part (b);
   docs/TARGET-SEMANTICS.md, *Volatile accesses*): the compiled program's
   table of volatile accesses says which instructions make them, and the

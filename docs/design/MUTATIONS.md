@@ -5531,8 +5531,9 @@ count (`Mem.Placement`), at each of the three definitions that read a
 placement: `ValidAddr` (a reveal's address, and an environment
 allocation's), `PlaceWith` (a comparison) and `Aligned`. Each mutation
 drops that, asking a consistent placement only; the tests, in
-VerifiedCC/C/SemTestsPlacement.lean, import the memory model only, so
-that no proof rejects the mutant first. The zero initialisation of a
+VerifiedCC/C/SemTestsPlacement.lean, import the trusted `Env` and `Args`
+modules (and through them the memory model) and no compiler proof
+module, so that no proof rejects the mutant first. The zero initialisation of a
 volatile object with no address left is undefined
 (`Step.initZeroVolUB`; SemTestsDeep.lean). An environment allocation and
 the program's arguments keep a bounded placement if there was one
@@ -5562,4 +5563,4 @@ in the memory model itself, so it has no row.
 | `rf-retoutshare-ub` | C/Step | Step.retOutShareUB: a return to the environment whose reachable objects cannot be shared is never undefined | C/SemTestsDeep `ret_out_share_ub` | not measured |
 | `rf-retoutshare-demonic` | C/Step | Step.retOutShareUB: a return is undefined when some conversion is followed by no closure, though another is | C/SemTestsDeep `ret_choice_not_ub` | not measured |
 | `rf-envplace-ub` | C/Step | Step.envPlaceUB: an environment response that needs an address the units have no room for is never undefined | C/SemTestsDeep `env_read_place_ub` | not measured |
-| `rf-fits-align` | C/Mem | Block.Fits: a block fits if its size alone is below the bound, ignoring the least address its alignment allows | C/SemTestsPlacement `fits_exact` | not measured |
+| `rf-fits-align` | C/Mem | Block.Fits: the fresh-block bound drops the alignment term (size ≤ bound, not align + size ≤ bound); the positive-alignment and revealed-address checks stay | C/SemTestsPlacement `fits_exact` | not measured |
