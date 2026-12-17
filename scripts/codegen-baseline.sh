@@ -70,7 +70,7 @@
 # after --timeout seconds is stopped by `timeout --kill-after`; Ctrl-C
 # or SIGTERM stops the run once the compilation in progress ends, and
 # nothing else about stopping a run is handled. The environment is passed to the
-# compiler unchanged. Misuse of the script's own arguments is also out
+# compiler unchanged, except TMPDIR, which names this run's own directory. Misuse of the script's own arguments is also out
 # of scope: an --out or --corpus that aliases the script, a measured
 # source or each other; an empty or odd corpus; an unwritable or special
 # output path. The guards already present for some of these are kept,
@@ -337,7 +337,9 @@ while IFS= read -r f; do
     # `timeout` runs its command in a process group of its own and, after
     # SECS seconds, signals the whole group (the runner, the compiler and
     # the assembler or preprocessor it started): SIGTERM, then SIGKILL 10
-    # seconds later. It then exits 124 (137 if SIGKILL was needed).
+    # seconds later. It then exits 124 (137 if SIGKILL was needed). The
+    # deadline counts from the runner's start, a few tens of milliseconds
+    # before the compiler's; the wall time is the compiler's alone.
     timeout --kill-after=10 "$timeout" \
       python3 -I "$work/run.py" "$(dirname "$src")" "$work/err" "$cc" -c "$src" -o "$obj" --time-report="$rep" \
       > "$work/ns" || rc=$?

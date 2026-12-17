@@ -658,7 +658,6 @@ stub panicrej 'echo "PANIC at VerifiedCC.Compile.lower: index out of bounds" >&2
 stub corrupt "printf 'x' > \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", \"ns\": 5}]}' > \"\$r\""
 printf '\t.text\nf:\tret\n' > "$cb/tiny.s"
 if as -o "$cb/tiny.o" "$cb/tiny.s" 2> /dev/null; then
-  have_as=1
   # ok: a one-byte object; compileUnit reports 3000000000 ns, then
   # 3000000002 ns (above 2^31, so that the median and the totals are
   # checked beyond 32-bit integers).
@@ -809,10 +808,21 @@ cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", 
   stub hang "case \$PWD in */tests) sleep 60 ;; esac; cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", \"ns\": 5}]}' > \"\$r\""
   rc=0; start=$SECONDS
   cbrun hang --seeds 0 --reps 1 --timeout 2 --out "$cb/hang.tsv" 2> "$cb/hang.err" || rc=$?
-  [ $rc -eq 1 ] && [ $((SECONDS - start)) -lt 30 ] && [ "$(grep -c $'\tfailed\t' "$cb/hang.tsv")" -eq 1 ] \
+  # Under 8 s: the hang is stopped at the --timeout given (2 s), not
+  # at timeout's 10 s kill-after or a fixed limit.
+  [ $rc -eq 1 ] && [ $((SECONDS - start)) -lt 8 ] && [ "$(grep -c $'\tfailed\t' "$cb/hang.tsv")" -eq 1 ] \
     && grep -q $'^tests/a.c\tfailed' "$cb/hang.tsv" && grep -q $'^tests/sub/b.c\tok' "$cb/hang.tsv" && has 'timed out' < "$cb/hang.err" \
     && pass "codegen-baseline: a hanging compilation times out, fails its row, and the run goes on" \
     || fail "codegen-baseline with a hanging compiler (rc=$rc, $((SECONDS - start)) s)"
+  # A compiler that itself exits 124 or 137 (timeout's statuses) did not
+  # time out: its row fails with its own exit status.
+  for x in 124 137; do
+    stub "exit$x" "exit $x"
+    rc=0; cbrun "exit$x" --seeds 0 --reps 1 --out "$cb/exit$x.tsv" 2> "$cb/exit$x.err" || rc=$?
+    [ $rc -eq 1 ] && has "lean-cc exited $x" < "$cb/exit$x.err" && ! has 'timed out' < "$cb/exit$x.err" \
+      && pass "codegen-baseline: a compiler exiting $x is a failure, not a timeout" \
+      || fail "codegen-baseline took a compiler's exit $x for a timeout (rc=$rc)"
+  done
   # The wall column: a compiler that takes 0.3 s with a 5 ns compileUnit
   # pass; each row's wall time reflects the delay, the total sums them.
   stub slow "sleep 0.3; cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", \"ns\": 5}]}' > \"\$r\""
@@ -965,7 +975,7 @@ PY
   fstubs="flaky sizes nopass badjson boolns panic0 pasteof evnone badstr nobits badsym ehsize"
   command -v ar > /dev/null && fstubs="$fstubs archive"
 else
-  have_as=0; fstubs=
+  fstubs=
   echo "SKIP bench: codegen-baseline accepting stubs (no assembler)"
 fi
 for k in reject refusal overflow forcon warnincl; do

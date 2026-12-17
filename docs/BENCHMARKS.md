@@ -438,7 +438,9 @@ its end, or that `ld -r` refuses (a malformed symbol or relocation
 table, say); a time report without a positive integer `compileUnit:`
 reading; timing medians that cannot be computed; a compilation still
 running after `--timeout` seconds (default 600; `timeout --kill-after`
-stops it and the run goes on); repetitions that disagree). A
+stops it and the run goes on; the deadline counts from the start of
+the runner that times the compiler, a few tens of milliseconds before
+the compiler's own); repetitions that disagree). A
 missing include fails a file whatever the exit status. A corpus whose
 `tests/` is a symbolic link is refused (exit 2), as are an empty corpus
 (no source and `--seeds 0`) and an `--out` that is a measured source
@@ -471,7 +473,8 @@ bench machine (#325); cancellation and hostile or unusual environments
 are out of scope. Ctrl-C or SIGTERM stops a run once the compilation in
 progress ends (that compilation runs under `timeout`, in a process
 group of its own), with no table written; nothing else about stopping a
-run is handled. The environment reaches the compiler unchanged.
+run is handled. The environment reaches the compiler unchanged, except
+`TMPDIR`, which names a directory of the run's own.
 Misuse of the script's own arguments is also out of scope: an `--out`
 or `--corpus` that aliases the script, a measured source or each other;
 an empty or odd corpus; an unwritable or special output path. The
@@ -512,8 +515,8 @@ into its symbol names, so the same C at another path renders different
 assembly, and the two runs would time different work. Identical values of a relative
 path are not enough: run from two worktrees, `CPATH=include` names two
 different directories. This table is the reference for the series'
-host, not a substitute for the base run elsewhere. The environment is
-passed through unchanged and each compilation runs in its source's
+host, not a substitute for the base run elsewhere. Search-path variables
+are passed through unchanged and each compilation runs in its source's
 directory, so search-path variables (`CPATH` and the like) need
 absolute entries.
 Changes in the corpus or in which files are accepted are reported
