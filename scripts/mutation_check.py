@@ -16952,5 +16952,31 @@ MUTATIONS += [
          test=(C_TESTS_R4, "qual_conv_align_ub")),
 ]
 
+# --- Issue #406: an implicit pointer conversion that changes only the
+# qualifiers (a comparison's operand) keeps the value unchecked.
+C_TESTS_QC = "VerifiedCC/C/SemTestsQualCmp.lean"
+MUTATIONS += [
+    dict(id="c406-qual-cmp-cast",
+         what="Red.convQualImplicit: a cast counts too, so a misaligned foreign const int * casts to int *",
+         file=C_EXPR,
+         hunks=[("  | convQualImplicit {e fe ty p fp m} : qualsOnly e.ty.ty ty.ty = true →\n"
+                 "      Red X (.op (.conv .pointerToPointer e false fe)",
+                 "  | convQualImplicit {e cst fe ty p fp m} : qualsOnly e.ty.ty ty.ty = true →\n"
+                 "      Red X (.op (.conv .pointerToPointer e cst fe)")],
+         test=(C_TESTS_QC, "cast_drop_no_step")),
+    dict(id="c406-qual-cmp-any-type",
+         what="qualsOnly: any pointee type counts, so a misaligned int * converts implicitly to const unsigned *",
+         file=C_VAL,
+         hunks=[("  | .pointer q', .pointer q => CType.same q'.ty q.ty && q'.quals.align == q.quals.align",
+                 "  | .pointer q', .pointer q => true && q'.quals.align == q.quals.align")],
+         test=(C_TESTS_QC, "implicit_other_type_no_step")),
+    dict(id="c406-qual-cmp-align",
+         what="qualsOnly: another GNU alignment counts, so a misaligned int * converts implicitly to a pointer to an aligned(16) typedef",
+         file=C_VAL,
+         hunks=[("  | .pointer q', .pointer q => CType.same q'.ty q.ty && q'.quals.align == q.quals.align",
+                 "  | .pointer q', .pointer q => CType.same q'.ty q.ty && true")],
+         test=(C_TESTS_QC, "implicit_align_no_step")),
+]
+
 if __name__ == "__main__":
     sys.exit(main(sys.argv[1:]))

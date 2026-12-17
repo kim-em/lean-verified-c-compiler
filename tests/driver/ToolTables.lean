@@ -5,7 +5,8 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import Driver.ToolArgs
 
 /-! Print the assembler and linker tables of `Driver/ToolArgs.lean`, one
-entry per line (`TOOL NAME ARITY WRITES FORWARD`), for
+entry per line (`TOOL NAME ARITY WRITES FORWARD`; an option writes a
+file when it sets a destination, `Spec.slot`), for
 `tests/driver/tooltables.sh`, which runs each through gcc. Run with
 `lake env lean --run tests/driver/ToolTables.lean`. -/
 
@@ -18,4 +19,4 @@ def arityName : Arity → String
 def main : IO Unit := do
   for (tool, t) in [("as", asTable), ("ld", ldTable)] do
     for s in t do
-      IO.println s!"{tool} {s.name} {arityName s.arity} {s.writes} {s.forward}"
+      IO.println s!"{tool} {s.name} {arityName s.arity} {!s.slot.isEmpty} {s.forward}"

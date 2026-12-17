@@ -66,6 +66,33 @@ def bodyOps (src : String) (f : String) : Except String String :=
       | none => .error s!"no function {f}"
     | .error e => .error (reprStr e)
 
+/-- A `pointerToPointer` conversion node: its cast flag, whether it
+changes only the qualifiers (`C.qualsOnly`, the guard of
+`C.Red.convQualImplicit`), and whether it removes one (the source
+pointee has a qualifier the destination pointee lacks). -/
+def ptpOf : Ast.Expr → List (Bool × Bool × Bool)
+  | .mk (.conv .pointerToPointer x cst _) ty .. =>
+    let removes := match x.ty.ty, ty.ty with
+      | .pointer a, .pointer b => !b.quals.includes a.quals
+      | _, _ => false
+    [(cst, VerifiedCC.C.qualsOnly x.ty.ty ty.ty, removes)]
+  | _ => []
+
+/-- The `pointerToPointer` conversions at the top of the left and the
+right operand of `f`'s returned comparison, or (on the right) at the top
+of a returned expression that is no comparison, as `ptpOf` gives them;
+`none` if the source does not elaborate or `f`'s body is not one
+`return`. -/
+def retPtp (src : String) : Option (List (Bool × Bool × Bool) × List (Bool × Bool × Bool)) :=
+  match parse src with
+  | .error _ => none
+  | .ok p => match p.functions.find? (·.name == "f") with
+    | some { body := some { body := .block _ #[.ret (some e)], .. }, .. } =>
+      match e with
+      | .mk (.cmp _ _ a b _) .. => some (ptpOf a, ptpOf b)
+      | _ => some ([], ptpOf e)
+    | _ => none
+
 open Lean Elab Tactic in
 /-- Both sources lower, and the bodies of their `f` are the same. -/
 def expectSameBody (a b : String) : TacticM Unit :=
@@ -312,6 +339,37 @@ theorem voidptr_outside : True := by
   -- a `_Bool` first member (one byte, a tie).
   run_tac expectEq (frontendErrors "int *f(const void *p) { return p; }") ["conv.discards-qualifiers"]
   run_tac expectEq (frontendErrors "void *f(const int *p) { return p; }") ["conv.discards-qualifiers"]
+  -- An implicit pointer conversion that removes a qualifier comes only
+  -- from a comparison's operand (`Red.convQualImplicit`, TRUST.md): an
+  -- assignment, initialisation, argument or return that would make one is
+  -- the frontend's error; the comparisons of #406 are in.
+  run_tac expectEq (frontendErrors "void f(const int *q) { int *p; p = q; }") ["conv.discards-qualifiers"]
+  run_tac expectEq (frontendErrors "void f(const int *q) { int *p = q; }") ["conv.discards-qualifiers"]
+  run_tac expectEq (frontendErrors "void g(int *p); void f(const int *q) { g(q); }") ["conv.discards-qualifiers"]
+  run_tac expectEq (frontendErrors "int *f(const int *q) { return q; }") ["conv.discards-qualifiers"]
+  run_tac expectEq (frontendErrors "void **f(void *const *q) { return q; }") ["conv.discards-qualifiers"]
+  run_tac expectEq (frontendErrors "void f(void *const *q) { void **p; p = q; }") ["conv.discards-qualifiers"]
+  run_tac expectEq (rejections "int eq1(int *p, const int *q) { return p == q; }") []
+  run_tac expectEq (rejections "int eq2(const int *q, int *p) { return q == p; }") []
+  run_tac expectEq (rejections "int eq3(void **p, void *const *q) { return p == q; }") []
+  run_tac expectEq (rejections "int eq4(void *const *q, void **p) { return q == p; }") []
+  run_tac expectEq (retPtp "int f(int *p, const int *q) { return p == q; }") (some ([], [(false, true, true)]))
+  run_tac expectEq (retPtp "int f(const int *q, int *p) { return q == p; }") (some ([], [(false, true, false)]))
+  run_tac expectEq (retPtp "int f(void **p, void *const *q) { return p == q; }") (some ([], [(false, true, true)]))
+  run_tac expectEq (retPtp "int f(void *const *q, void **p) { return q == p; }") (some ([], [(false, true, false)]))
+  run_tac expectEq (retPtp "int f(int *p, const int *q) { return p < q; }") (some ([], [(false, true, true)]))
+  run_tac expectEq (rejections "int f(int *p, const int *q) { return p < q; }") []
+  run_tac expectEq (retPtp "int f(int *const *p, int *restrict *q) { return p != q; }") (some ([], [(false, true, true)]))
+  run_tac expectEq (rejections "int f(int *const *p, int *restrict *q) { return p != q; }") []
+  run_tac expectEq (retPtp "int f(int *p, void *q) { return p == q; }") (some ([], [(false, false, false)]))
+  -- A conditional's result has both arms' qualifiers (C17 6.5.15p6), so
+  -- its arms' conversions add them, and returning it as `int *` is a
+  -- discard.
+  run_tac expectEq (frontendErrors "int *f(int k, int *p, const int *q) { return k ? p : q; }") ["conv.discards-qualifiers"]
+  run_tac expectEq (frontendErrors "int *f(int k, int *p, const int *q) { return k ? q : p; }") ["conv.discards-qualifiers"]
+  run_tac expectEq (retPtp "int f(int **p, int *restrict *q) { return p == q; }") (some ([], [(false, true, true)]))
+  run_tac expectEq (rejections "int f(int **p, int *restrict *q) { return p == q; }") []
+  run_tac expectEq (retPtp "int *f(const int *q) { return (int *)q; }") (some ([], [(true, true, true)]))
   run_tac expectEq (rejections "int *f(const void *p) { return (int *)p; }") []
   run_tac expectEq (rejections "void *f(const int *p) { return (void *)p; }") []
   run_tac expectEq (rejections "union u { unsigned i; char c; }; union u g; void *v; char f(int k) { return *(char *)(v = k ? &g.c : (void *)&g.i); }") ["slice.expr"]
