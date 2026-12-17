@@ -5,7 +5,7 @@
    out and has not yet been given (pool_freed: the count, or -1 after any
    other pointer or a second release of one), and a
    byte fill, using no C library
-   function. The fill stores through a volatile pointer, so that gcc does
+   function. The fill stores through a pointer to volatile bytes, so that gcc does
    not turn its loop into a call of memset. */
 struct node { int v; struct node *next; };
 static struct node pool[8];

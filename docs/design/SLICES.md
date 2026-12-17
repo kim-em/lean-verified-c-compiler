@@ -241,7 +241,7 @@ The glibc declarations of `<string.h>`, `<stdio.h>` and `<stdlib.h>`
 with `const` and `restrict` parameters are now in the intake when called
 (`strlen`, `strcpy`, `strcmp`, `strchr`, `strtol`, `puts`, `fputs`,
 `fopen`, `getenv`, ...). Since the `void *` slice (*`void *`*, below)
-The host headers' `NULL`, `((void *)0)`, a null pointer constant (C17 6.3.2.3p3), is
+the host headers' `NULL`, `((void *)0)`, a null pointer constant (C17 6.3.2.3p3), is
 in too, so `strtol(s, NULL, 10)` is (`tests/run.sh`'s qualifiers header
 test; it was refused, `slice.type`, before
 that slice), and so are the functions with `void *` and `const void *`

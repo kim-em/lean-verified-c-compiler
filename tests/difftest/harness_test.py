@@ -568,9 +568,18 @@ def run(d):
         json.dump({"config": cfgvr.to_json(), "result": {"class": "cut-compile-fail"}}, f)
     t("reducer: a saved +voidptr case under the real slice check has an interestingness test",
       callable(difftest.make_checker(os.path.join(cdr, "meta.json"), d)))
-    # Its test judges each candidate with the saved real check: a stub
-    # classify records the checker it is given and keeps the failure only
-    # for the round trip, so the identity cast is not interesting.
+    # Under a configured real check, membership asks that check, not the
+    # lexical one, also for +voidptr (a stub check refuses the identity
+    # cast the lexical check admits).
+    saved_sc = harness.slice_check
+    try:
+        harness.slice_check = lambda argv, src: ("out", "x") if "*(int *)&x" in open(src).read() else ("in", "")
+        t("membership: a +voidptr candidate under the real check is judged by it",
+          difftest.membership(idc, cfgvr)[0] == "out")
+    finally:
+        harness.slice_check = saved_sc
+    # The saved case's test hands each candidate to classify with the saved
+    # real check (a stub classify records the checker it is given).
     seen = []
     saved_classify = difftest.classify
     try:
@@ -579,7 +588,7 @@ def run(d):
             {"class": "outside" if "*(int *)&x" in open(path).read() else want})
         chk = difftest.make_checker(os.path.join(cdr, "meta.json"), d)
         rt = wfile("rt.c", "int x;\nint main(void) { return *(int *)(void *)&x; }\n")
-        t("reducer: the saved +voidptr case's test uses the real check and tells the identity cast from a round trip",
+        t("reducer: the saved +voidptr case's test passes the saved real check to classify",
           chk(idc) is False and chk(rt) is True and seen == [["lean-cc"], ["lean-cc"]])
     finally:
         difftest.classify = saved_classify

@@ -933,7 +933,7 @@ def mixed : List Bool → Bool
 
 /-- Whether the pointer `q`, as the classifiers walk it (`mixedConv`), goes
 through a pointer conversion between different slice types
-(`identityConv`): one the void-pointer intake (#221) admits. A null
+(`identityConv`). A null
 pointer constant of pointer type converted to another (`(void *)0` as an
 arm of `k ? &g.c : (void *)0`, the frontend's `nullToPointer` of a
 `nullToPointer`) is one too; the integer constant `0` converted to a

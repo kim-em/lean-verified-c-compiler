@@ -9,12 +9,13 @@
 int putchar(int c);
 
 struct pt { int x; long y; char c; };
-struct two { int a; int b; };
+struct two { short a; short b; };
 
 /* A const void * parameter: the first byte it points to. */
 static int first_byte(const void *p) { return *(const unsigned char *)p; }
 
-/* memcpy of plain void * operands and a run-time length. */
+/* memcpy of a void * destination, a const void * source and a length
+   parameter. */
 static void *copy(void *d, const void *s, unsigned long n) { return memcpy(d, s, n); }
 
 int main(void) {
