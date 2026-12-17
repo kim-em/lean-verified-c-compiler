@@ -247,7 +247,10 @@ startup memory that `Main/Compose.lean` already has from `C.InitMem`:
 each symbol's block is the one symbol resolution gives, and a function
 block's kind names its unit and function, and every symbol's block is
 below `m₀.next` (the symbol-range bound of `C.InitMem`), so no `alloc`
-can reuse a block that `.sym g` names. PR 1 derives `Opt.Start` from
+can reuse a block that `.sym g` names, and no block exists at or above
+`m₀.next` (`C.InitMem.noOther`), so no object the environment could
+hand back through a callback (`Cfg.OfAbi`) shares an identifier with a
+later allocation. PR 1 derives `Opt.Start` from
 `C.InitMem` in `Main/Compose.lean`, and it contains only facts that are
 derivable now. Most passes do not use it.
 
@@ -427,9 +430,13 @@ path, and the compile-time verdict compares equivalent stages.
 
 **Which to choose.** A validator is cheaper to prove where the analysis
 is a fixpoint computation (SCCP, available copies, value numbering, loop
-structure). Proving the algorithm itself would mean proving a worklist's
-termination and its result's fixpoint property for each lattice.
-Checking a post-fixpoint is a local argument about one block at a time.
+structure). Proving the algorithm itself would mean proving its result's
+fixpoint property for each lattice. Checking a post-fixpoint is a local
+argument about one block at a time. Termination is not left to the
+checker, which runs only after the analysis returns: every analysis is a
+total Lean function, its worklist driven by fuel bounded by the
+lattice's height times the number of points (pops that change nothing
+included), and running out of fuel is a fallback, which the gate counts.
 A pass whose analysis is already proved (liveness), or that has none, is
 proved outright. Each pass's choice is in section 3.
 
@@ -704,7 +711,11 @@ size would depend on the layout. B2 has three steps:
    depends on that interface landing on the producer's green `main` and
    on a separate PR here that updates the pin (PLAN.md, *Cross-repository
    work*).
-2. **`TRUSTED`**: the object model admits exactly those forced-near
+2. **`TRUSTED`** (a change to a trusted definition, so it gets its own
+   PR, its mutation entry and the trusted-change label; under the
+   project's standing decisions 22c and 23a, a trusted-definition PR that
+   leaves `Correctness.lean`'s statement text unchanged does not wait for
+   Kim, and this one leaves it unchanged): the object model admits exactly those forced-near
    branches, with the encoder's near size, and still refuses the
    relaxable ones and `jrcxz`. It gets one mutation entry
    (docs/design/MUTATIONS.md), and the linked-image check, which compares
@@ -934,7 +945,13 @@ instance at the recurrence's initialisation, at every increment and at
 every replaced use: a symbol, or a slot whose `alloc` and `free` are
 outside the loop (a slot allocated inside the loop names a fresh block
 on each iteration, and `Mem.PtrAdd` needs a live block), validated against the loop's
-bounds certificate, or left for later.
+bounds certificate, or left for later. Defined increments are not
+enough: the certificate must also establish that the recurrence equals
+the original address expression at every replaced use, with the index
+at its own type. An index that wraps (an `unsigned char` going from 255
+to 0 while the recurrence advances to `v + 256`) breaks the equality, so
+the index's range is certified not to wrap, or the use is not
+replaced.
 
 **M8. Dead stores.** A contract precondition sees the whole memory,
 including every block ever allocated, its bytes, and the allocation
@@ -962,7 +979,10 @@ slots renamed into fresh caller slots, with the same sizes,
 alignments and writability, and its parameters bound to their slots by
 `init`, as `Cfg.BindParams` does, so that a `const` parameter's
 read-only slot is initialised legally and its block looks the same to a
-later contract (then promoted by M3 where it is writable). A call starts
+later contract. The copied parameter loads are promoted by M3 where
+the slot is writable: in the global pass order inlining comes before
+slot promotion, so promotion and the passes after it see the inlined
+bodies. A call starts
 with every temporary indeterminate (`Cfg.Act.start`), but a copied body
 runs with the caller's temporaries, which may hold a previous execution's
 values. So M9 inlines a callee only when every use of a temporary in it
@@ -1069,7 +1089,10 @@ milestone 8), but `compare.py --targets` only reports the code-size
 ratio, without failing on it, because PLAN.md's *Testing* item 9 calls it
 a soft target. So milestone 8's exit needs, besides a passing verdict,
 the total loadable size's geometric mean at most 1.25× `gcc -O1` from
-the same protocol results. That check is mandatory while PLAN.md is
+the same protocol results. The exit report also gives `.text`, the
+read-only tables and the total loadable size against both `gcc -O1` and
+`gcc -Os`, as PLAN.md's *Testing* item 9 asks; the threshold is against
+`gcc -O1` only. That check is mandatory while PLAN.md is
 unchanged. Waiving it would be a change to milestone 8's exit criterion,
 which only an amendment to PLAN.md can make.
 
@@ -1138,7 +1161,10 @@ removed to pay for it without a measurement.
   differential driver, the ABI harness, the external-corpus scripts, the
   build-system harness (`tests/build-systems/run.sh`, whose Autoconf,
   CMake and Meson builds compile through `CC`, so its report flag goes in
-  `CFLAGS` as well as `LDFLAGS`) and the corpus script each compile at
+  `CFLAGS` as well as `LDFLAGS`), the image-check tests
+  (`tests/link-image.sh`, whose `--emit-c-unit` compiles and
+  `--check-image --c-unit` recompiles run at `-O1` as well) and the
+  corpus script each compile at
   `-O1` as well, with `--time-report`,
   whoever calls them. So the nightly workflow's direct invocations (the
   full seed ranges, the external corpora, the ABI runs) are covered as
