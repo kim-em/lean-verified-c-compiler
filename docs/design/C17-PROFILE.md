@@ -958,8 +958,9 @@ value store or copy of an indeterminate value, `Mem.Decode.indet` and
 `encode`), or `fill`, bits today makes arbitrary but determinate (the
 untouched bits of a bit-field store, `fillIndet`, and the stored bits of
 `Red.bfAssignIndet`, `Step.initBFIndet`, `Red.litBFIndet`). A copy of a
-representation keeps the identity and its origin; a value store of a
-`fill` bit gives a fresh `fill` identity. The load rule of section 5.1
+representation keeps the identity and its origin, and so does a value
+store of a `fill` bit, so a copy keeps the bit's chosen value, as
+today's copy of a filled byte does. The load rule of section 5.1
 reads it, so it depends neither on the byte's shape nor on write
 history. -/
 inductive UndefSrc where
@@ -1093,30 +1094,32 @@ copy's, and neither kind of copy turns a known bit into an unknown one. `Ptr` st
   indeterminate bit is indeterminate (`intByte` is `none`), as today,
   but PR 4 makes nothing undefined that is defined today. That is one
   proof obligation of PR 4, in its exit criteria (coordinator,
-  2026-12-17), not a list of cases: **definedness preservation**. It is
-  stated from PR 4's side, since PR 4 drops some of today's executions
-  (those whose concrete choices contradict bits PR 4 knows): a relation
-  between PR 4's states and today's, the memories matched where today's
-  concrete bits agree with PR 4's known bits and PR 4's unknown bits are
-  consistent with them, which relates the initial states (so the result
-  holds from startup), and such that every PR 4 step from a related state
-  is matched by today's steps with the same events to a related state, a
-  PR 4 step to `wrong` by a today step to `wrong`, and a related PR 4
-  state is stuck only when today's is. So every PR 4 execution prefix is
-  one of today's with the same trace, and an execution that does not go
-  `wrong` today keeps a PR 4 counterpart that does not go `wrong` but
-  may differ in those dropped choices: in `struct { unsigned a:8; } s =
+  2026-12-17), not a list of cases: **definedness preservation**, in
+  the program-level form of decision 72 ("never less defined than
+  main"): for initial states related as before (memories matched where
+  today's concrete bits agree with PR 4's known bits and PR 4's unknown
+  bits are consistent with them), if some PR 4 execution goes `wrong` or
+  gets stuck, some execution of today's semantics from the related state
+  goes `wrong` or gets stuck. There is no trace matching. PR 4 is a
+  representation change: filled bits (`UndefSrc.fill`) have one value
+  per identity for the run, and copies keep the chosen values, so PR 4
+  adds no variation today lacks (a per-use choice would let `if (p->b)
+  sink(10 / p->b);` divide by zero where today's fixed fill cannot), and
+  the C-SEMANTICS entries for fixed bit-field values stay (section 6).
+  It may drop behaviours C17 excludes: in `struct { unsigned a:8; } s =
   {0};`, after 42 is written to the low byte of an otherwise
   uninitialised `unsigned u`, `s.a = u; sink(s.a);` passes only 42
-  under PR 4, where today's `Red.bfAssignIndet` may also pass 0, an
-  outcome C17 excludes; and two foreign reads of one indeterminate byte
-  in one top-level `EnvOps` list agree under PR 4, one of today's
-  choices (an open choice fixed, within DR 451's latitude). So PR 4's
-  behaviours are a subset of today's, with `wrong` and stuck states
-  reflected: a program safe today is safe under PR 4. The lemma composes
-  with #267's PR 4 (the choice oracle): its σ_gcc stability choice is
-  one more such narrowing of today's choices, so the two simulations
-  chain. The
+  under PR 4, where today's `Red.bfAssignIndet` may also pass 0. PR 4's
+  body tabulates every behaviour it adds or drops relative to today,
+  each with its C17 citation: added ones must be ones C17 allows, dropped
+  ones ones C17 excludes, and anything else is a stop; a compiler proof
+  (the `Lower`/`Lc` simulations) that a dropped behaviour breaks is
+  fixed in PR 4, not avoided by weakening the lemma, and Correctness.lean's
+  statement text stays untouched (coordinator, 2026-12-17). The two
+  foreign reads of one indeterminate byte in one top-level `EnvOps` list
+  that agree under PR 4 are such a row, to classify there. The lemma
+  composes with #267's PR 4 (the choice oracle), whose σ_gcc stability
+  choice narrows today's choices the same way. The
   rules below are the planned means of meeting it; a case they miss is
   a detail of PR 4's proof unless it shows the lemma cannot hold. The
   load rule: a load of a scalar through an lvalue outside 6.3.2.1p2,
@@ -1254,10 +1257,15 @@ foreign paths, so an unspecified `unsigned` bit-field value does not
 become undefined because of who calls the function. A volatile scalar store
 is one too: `out = p->b` for `volatile unsigned out` chooses one
 permitted value before `VolStep.store`, and that value is both the
-memory write and the event's (`VolAbi` needs no `.mixed` case). The C-SEMANTICS *Bit-fields* entries at
-lines 1406–1427, 1515, 2591 and 6810–6826 change from "arbitrary
-determinate" to "indeterminate", which removes their "more defined"
-rows; #217's footprints are untouched (they number bits already).
+memory write and the event's (`VolAbi` needs no `.mixed` case). PR 4
+does not retire the C-SEMANTICS entries that fix a bit-field's unwritten
+bits at the write or the copy (c17-26, c17-41, c17-115, c17-116): its
+filled bits keep one value per identity for the run, copies included,
+as today's are, so those "more defined" rows stay. Retiring them, which
+makes some programs undefined that are defined today (`if (p->b) sink(10
+/ p->b);`), is a later PR of its own under the retirement obligation
+(section 9). #217's footprints are untouched (they number bits
+already).
 
 ## 7. Atomic aggregates (folded)
 
@@ -1466,6 +1474,18 @@ final head.
 | 4 | `C/Bytes.lean`: `UndefId`, the new `AByte`, `Mem.undefNext`; `encode`/`Decode`/`intByte`/`intAByte`; fresh identities on value stores; per-bit determinacy in `BitField.lean` and the bit-field initialisation rules; `ByteSame` | PR 3 | medium: `.undef` appears about 200 times (about 130 in tests; the rest in `CStep/Mem`, `Lower/ExprOwn`, `Linearise/Sim`, `Progress/Pres`, both IR semantics, `Bridge/Rel`, `Bridge/Lemmas`, `Main/StartMem`); `Bridge.ByteRel` one new case; the C/IR memory equality needs both to advance `undefNext` alike, which they do while every C store is one IR store (an optimisation that splits or drops stores will need the memory relation up to renaming of identities, which it needs anyway for placements). The spike is untouched |
 | 5 | atomic aggregates in the semantics (section 7) and the CAS-over-padding corollary in CONCURRENCY.md; the intake still refuses them | PR 4; #165 merged | medium: new rules (refused by the intake), `AggsLaidOut` with `nonAtomic` and its progress lemma (`Proof/Progress/Expr.lean`) |
 | 5b | admitting the supported atomic aggregates (section 7): their lowering, inline or to libatomic's entry points, the silent target transition, and libatomic's correctness in docs/TRUST.md | PR 5; a lean-c-frontend change keeping a typed atomic node for non-lock-free operations (section 7); a targeted refusal of the folded `__atomic_is_lock_free` before elaboration, or the frontend keeping its operand's evaluation, and typed nodes or a targeted refusal for the frontend's call fallbacks at lock-free sizes (Open for PR 5b) | medium: the lowering of the new rules and its simulation, the target transition |
+
+**Retiring a more-defined entry** (coordinator, 2026-12-17, under
+decision 51:a, "the profile has today's choices only; rules enforced
+later, one PR each"). Enforcing a rule is retiring a *More defined than
+C17* entry, so it is authorised; decision 72's "never less defined than
+main" guards against accidental weakening only. Each retirement is its
+own later PR, scoped to one named C-SEMANTICS entry. Its obligation is
+Safe today ⇒ Safe after the PR, as PR 4's (section 5.1), except for new
+`wrong` executions that carry that entry's C17 clause and anchor, each
+listed in the PR's table; any other new `wrong` is a stop. This holds
+for every later entry, the retirement of c17-26, c17-41, c17-115 and
+c17-116 (fixed bit-field values) included.
 
 PR 1 and PR 2 are independent of each other and of the representation
 work, and can run while PR 3 waits for #165. PRs 3 and 4 are the shared-
