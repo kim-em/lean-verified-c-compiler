@@ -9965,5 +9965,60 @@ MUTATIONS += [
          test=(C_TESTS_CM, "bf_union_overlap_conflicts")),
 ]
 
+# Deferred stores and early reads (docs/design/MUTATIONS.md, *Deferred
+# stores and early reads*): `Red.defer`, `Red.pendFire`, `Red.pendLift`,
+# `Red.pendLiftSeqd`, `Red.compoundRead`, `Red.compoundHeld`,
+# `RedUB.held` and `RedInSlice` of `pend`.
+C_EVALORDER = "VerifiedCCSpec/C/EvalOrder.lean"
+C_TESTS_EO = "VerifiedCC/C/SemTestsEvalOrder.lean"
+MUTATIONS += [
+    dict(id="eo-defer-store",
+         what="Red.defer: the deferred store is made at once (the old bytes are not put back)",
+         file=C_EXPR,
+         hunks=[("        (m₂.update t.blk (Mem.setBytes blk₂ t.off (Mem.getBytes blk t.off t.size)))\n",
+                 "        m₂\n")],
+         test=(C_TESTS_EO, "inc_defer")),
+    dict(id="eo-pendfire-dead",
+         what="Red.pendFire: a pending store is made into a dead object",
+         file=C_EXPR,
+         hunks=[("  | pendFire {st e m blk} : m.blocks st.blk = some blk → blk.alive →",
+                 "  | pendFire {st e m blk} : m.blocks st.blk = some blk → (blk.alive || true) →")],
+         test=(C_TESTS_EO, "pend_fire_dead_ub")),
+    dict(id="eo-pendlift-conv",
+         what="liftThrough: a pending store is not lifted out of a conversion's operand, so a load waits for it",
+         file=C_EVALORDER,
+         hunks=[("  | .conv .. | .unary .. | .logNot _", "  | .unary .. | .logNot _")],
+         test=(C_TESTS_EO, "pend_lift_load")),
+    dict(id="eo-pendliftseqd-comma",
+         what="liftSeqd: a pending store is not lifted out of the comma's last operand",
+         file=C_EVALORDER,
+         hunks=[("  | .logAnd .. | .logOr .. | .cond .. | .comma .. => true",
+                 "  | .logAnd .. | .logOr .. | .cond .. => true")],
+         test=(C_TESTS_EO, "pend_lift_seqd")),
+    dict(id="eo-compoundread-call",
+         what="Red.compoundRead: a compound assignment may read its left operand before a call in its right operand",
+         file=C_EXPR,
+         hunks=[("      r.done = none → r.callFree = true → m.Load c al p b off m₁ x",
+                 "      r.done = none → (r.callFree || true) = true → m.Load c al p b off m₁ x")],
+         test=(C_TESTS_EO, "compound_read_call_refused")),
+    dict(id="eo-compoundheld-mem",
+         what="Red.compoundHeld: the compound's step is made on the current object, not the bytes read early",
+         file=C_EXPR,
+         hunks=[("      Red X (.op n ty [.loc p f₁, .val y f₂]) (m.update b (Mem.setBytes blk off bs)) r' m' →",
+                 "      Red X (.op n ty [.loc p f₁, .val y f₂]) m r' m' →")],
+         test=(C_TESTS_EO, "order_compound_early")),
+    dict(id="eo-held-ub-mem",
+         what="RedUB.held: a compound with its read held is undefined as it would be on the current object",
+         file=C_EXPR,
+         hunks=[("      RedUB X (.op n ty [.loc p f₁, .val y f₂]) (m.update b (Mem.setBytes blk off bs)) →",
+                 "      RedUB X (.op n ty [.loc p f₁, .val y f₂]) m →")],
+         test=(C_TESTS_EO, "held_placement_ub")),
+    dict(id="eo-inslice-pend",
+         what="RedInSlice: a pending store with no step is not a redex of the slice, so one to a dead object is stuck",
+         file=C_EXPR,
+         hunks=[("  | .pend _ _ => True\n", "  | .pend _ _ => False\n")],
+         test=(C_TESTS_EO, "pend_fire_dead_ub")),
+]
+
 if __name__ == "__main__":
     sys.exit(main(sys.argv[1:]))

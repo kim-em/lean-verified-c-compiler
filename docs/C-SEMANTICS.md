@@ -31,6 +31,7 @@ summarised here, not re-argued.
 | `Subobject.lean` | the subobject or bit-field at an initialiser's path (`subobject`, `bfSubobject`), volatile parts, the aggregate types an initialisation zeroes first |
 | `Varargs.lean` | variadic functions: the abstract variadic arguments, their System V layout, the `va_list` structure, the type check of `va_arg` |
 | `Asm.lean` | inline assembly: what a block receives from its operands, its memory permissions, the stores of its outputs |
+| `EvalOrder.lean` | the node classes of the evaluation-order rules: the stores that may be deferred (`storeLhs`), the compound reads that may be early (`compoundLhs`), the nodes a pending store is lifted out of (`liftThrough`, `liftSeqd`), and call-freedom (`exprCallFree`) |
 | `Expr.lean` | runtime expressions, evaluation positions (`Plug`), footprints, redex rules (`Red`) |
 | `Step.lean` | statements, calls, returns, volatile accesses, the environment's steps, multi-event steps (`State.emit`); the open semantics `openLTS` |
 | `VolRMW.lean` | volatile read-modify-write: compound assignment and `++`/`--` of a volatile lvalue (`VolRMW`) |
@@ -1979,7 +1980,7 @@ operation is a single evaluation (6.5.16.2p3, 6.5.2.2p10). The rules of
 the operators make the store when the node reduces, and the read once
 the right operand is a value. Two generic rules give every other order.
 They change no footprint, so the conflict checks are those of the
-step they reorder.
+step they reorder. The tests are in `C/SemTestsEvalOrder.lean`.
 
 * **A deferred store** (`Red.defer`). A step of a non-volatile store to
   a scalar object (`storeLhs`: `=`, `op=`, `+=` on a pointer, GNU `i +=
@@ -2010,7 +2011,7 @@ step they reorder.
   takes a full expression, or a call's operand or a sequenced
   operator's first operand, until it is done (`.val` or `.loc`), and
   `pend` is not done. No statement, continuation or saved operand list
-  ever holds one (`pend_not_done`).
+  ever holds one (`pend_not_done`, `pend_no_completion`).
 * **Calls in another operand.** A store pending in one operand may still
   be pending when a call in another starts (`(g.i++ + 0) + f()`). C17
   allows that: the store is indeterminately sequenced with the call's
@@ -2035,7 +2036,8 @@ step they reorder.
   f(x = 4)` reads 4. `Red.compoundHeld` then makes the compound's step
   as if the object held the bytes read; the step stores to exactly
   those bytes, so its result is the compound with the earlier read.
-  Its undefined cases are those of that step (`RedUB.held`). The read's
+  Its undefined cases are those of that step (`RedUB.held`,
+  `held_placement_ub`). The read's
   conflict check is the compound's (`CompoundNoConflict`), with the
   same footprint: the right operand's accesses after an early read are
   all unsequenced with it (there is no call after it).
