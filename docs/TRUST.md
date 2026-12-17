@@ -1146,9 +1146,7 @@ accepts, every nonempty candidate is in `Linked.relro`,
   units may modify, outside `F.objs` (or with no interface), whose
   symbol records fewer bytes than we declare, with the range meeting
   only the declared tail beyond the recorded extent, and no other
-  dynamic check applying (`ImageTests.model_relro_only`); a range that
-  meets the recorded extent too is refused by `dynamicProblems` as
-  well. So a
+  dynamic check applying (`ImageTests.model_relro_only`). So a
   checked image drops no range, and the model and the process agree on
   the checked file's `PT_GNU_RELRO` pages (the coordinator's ruling on
   PIC PR 2), in a run that keeps them protected. The model fixes them

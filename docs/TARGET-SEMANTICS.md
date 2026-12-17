@@ -803,9 +803,8 @@ traces are the boundary's (`extCall`, `extRet`, `callIn`, `retOut`).
 `check L R` compares a produced image `R` (`RawImage`: allocated
 sections with their flags and bytes, global and weak symbols) with `L`:
 no overlapping sections, none writable and executable, no data mapped in
-the code range, every section inside the model's hull of its kind (so the
-image's executable sections lie in the model's code range and its
-read-only sections in the `.rodata` hull; `check` sees no program header, and a page
+the code range, each nonempty section inside the hull of its
+`RawSection.kind` (`check` sees no program header, and a page
 that the loader makes read-only after relocation, usually in a writable
 segment, is the full check's separate `PT_GNU_RELRO` path,
 `ImageCheck.modelWith` and `ImageCheck.dynamicProblems`); every byte of every piece in a section of its kind; at
@@ -1072,8 +1071,8 @@ listed operations in order, then unlisted changes again:
   constrain them. Writes to read-only data are not
   refused (as in `X64.Accesses`): a write to our `.rodata` breaks the
   contract in the source. A kept `PT_GNU_RELRO` range holds none of the
-  objects our units may modify; a write the environment lists there is
-  not refused either, though the process would fault there, in a
+  objects our units may modify; `Open.Ops.write` applies its mapping
+  check there too, though the process would fault there, in a
   checked execution whose loader protection is still in effect (an
   announcement of storage there is refused, `alloc` above).
 

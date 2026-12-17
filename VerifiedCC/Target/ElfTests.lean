@@ -1074,13 +1074,14 @@ theorem loader_relro_unmapped : True := by
   run_tac expectEq (ImageCheck.relroMapProblems (relroF 0x2000)) [.relroUnmapped 0x400000 0x402000]
   trivial
 
-/-- `relroF 0x1000` with a second `PT_GNU_RELRO`, of 8 bytes inside the
-first page, which rounds to an empty range and still counts. -/
+/-- `relroF 0x1000` with a second, last `PT_GNU_RELRO` of size 0 (glibc
+applies it, protecting nothing), which gives an empty range and still
+counts. -/
 def relroTwoF : Elf.File :=
   { relroF 0x1000 with
     header := { (relroF 0x1000).header with phnum := 5 }
     segments := (relroF 0x1000).segments ++
-      [{ index := 4, type := Elf.PT_GNU_RELRO, flags := 4, offset := 0, vaddr := 0x400100, filesz := 8, memsz := 8, align := 1 }] }
+      [{ index := 4, type := Elf.PT_GNU_RELRO, flags := 4, offset := 0, vaddr := 0x400100, filesz := 0, memsz := 0, align := 1 }] }
 
 /-- `f` without a `PT_INTERP` or `PT_DYNAMIC` header and without an
 `SHT_DYNAMIC` or `SHT_DYNSYM` section, so that `Elf.File.isDynamic` is
