@@ -665,9 +665,9 @@ announcement of writable storage (`EnvOp.alloc`, a positive span,
 foreign function may still return a pointer into those pages, to a
 const object, which is no such announcement (docs/TRUST.md). In a
 checked executable the caller can test such a pointer against null and
-compare it for equality (C17 6.5.9p6), but ordering, subtraction and a
-covered dereference need a source block for the object, which a foreign
-unit's local object does not have (docs/C-SEMANTICS.md, *Restrictions*,
+compare it for equality (C17 6.5.9p6); other operations on it need a
+source block for the object, which a foreign unit's local object does
+not have (docs/C-SEMANTICS.md, *Restrictions*,
 8); and an object symbol of the model's symbol table (`L.symbols`,
 global and weak ones) whose recorded extent meets the range is refused
 even when our units only read it (`dynamicProblems`, settled on this
@@ -719,8 +719,7 @@ open:
    object (a write through a cast, undefined under C17 6.7.3p6) then
    succeeds at run time, where the same store into GCC's `.data.rel.ro`
    would fault once the loader has protected its `PT_GNU_RELRO` pages
-   (GCC may also remove the store, and a `-z norelro` link protects
-   nothing). Emitting our own objects into `.data.rel.ro`, which adds a
+   (GCC may also remove the store). Emitting our own objects into `.data.rel.ro`, which adds a
    section kind to the link model, stays deferred (`const` pointer
    initialisers are in the intake already, section 1). The trusted loader fact
    (the `mprotect` after relocation) and the checked file's

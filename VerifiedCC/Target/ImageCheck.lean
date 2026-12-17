@@ -1028,8 +1028,9 @@ source and every fetch the check allows is executable (an empty range,
 both ends rounded to one page, protects nothing and is skipped; PR 21's
 eighth review); and every page of that range is mapped by a loadable
 segment (`relroMapProblems`: glibc's `mprotect` of an unmapped page
-fails and, at startup, the loader aborts; PR 21's sixth review). Empty for a static
-file. -/
+fails and, at startup, the loader aborts; PR 21's sixth review), and
+the file has at most one header (`relroCountProblems`). Empty for a
+static file. -/
 def dynamicProblemsWith (addr : Label → Option Int64) (f : Elf.File) (L : Linked) : List Problem :=
   let ours := L.pieces.filter (!·.foreign)
   let meetsOurs (lo hi : Nat) := ours.any fun p => lo < p.hi && p.base < hi
@@ -1690,8 +1691,9 @@ the file is a static executable the reader accepts and turns into the
 loader's view (`Elf.File.toRawImage`), no section is writable and
 executable, with a startup contract the entry point is the startup
 symbol, and, for a dynamically linked file, every page the loader makes
-read-only after relocation is mapped (`relroMapProblems`, which depends
-on the file alone; PR 21's eighth review) and meets no executable
+read-only after relocation is mapped and the file has at most one
+`PT_GNU_RELRO` header (`relroMapProblems`, which depends on the file
+alone; PR 21's eighth review), and each range meets no executable
 segment (`relroExecProblems`, the test `dynamicProblems` applies; PR 21's
 ninth review: `_start` there would lose its execute permission). No model is built (so no environment return label is needed) and
 nothing is disassembled (so no `objdump`): with no unit of ours, there is

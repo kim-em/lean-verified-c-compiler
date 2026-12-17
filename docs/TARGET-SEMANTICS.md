@@ -710,12 +710,9 @@ the symbol table (the winners).
 pieces do not overlap and come in section order (`.text`, `.rodata`,
 `.data`, `.bss`); the pieces end at most at `2^47` (`tooHigh`; it was
 `2^64` until PR 10's first review; the kept `PT_GNU_RELRO` ranges are
-not bounded here: that every read-only range ends at most at `2^47` and
-misses the stack is `X64.Loaded.readOnly`'s, part of the loader
-premise: the image check gives the bound, by keeping the ranges in the
-loadable segments' pages, which end at most at `2^47` (at every admitted
-bias, `BiasOk`, for a PIE), while their separation from the actual
-guard and stack, which it does not see, stays the loader's); no label is defined twice
+not bounded here: that every read-only range `(lo, hi)` has `hi ≤ 2^47`
+and `hi ≤ guardLo ∨ top ≤ lo` is `X64.Loaded.readOnly`'s, part of the
+loader premise); no label is defined twice
 (local labels and static symbols of different units have distinct names);
 instructions only in `.text`; `.bss` only labels and zero fill; foreign
 pieces opaque (`notOpaque`); externals take at most six integer
@@ -748,9 +745,9 @@ lowering theorems) hold.
 hull, when there are `.rodata` pieces, and the nonempty intervals the
 link keeps of the components' `Component.relro` (`Linked.relro`: kept
 only where they meet no other component's piece and no object our
-units may modify, `Linked.relroKept`; none for our units). For the
-check's foreign component they are the nonempty ranges of the file's
-candidate `PT_GNU_RELRO` headers, rounded to pages
+units may modify, `Linked.relroKept`; none for our units). The check's
+foreign component gets in `Component.relro` the nonempty ranges of the
+file's candidate `PT_GNU_RELRO` headers, rounded to pages
 as glibc rounds them (`ImageCheck.relroRanges`; none for a static file,
 and the check refuses a dynamically loaded file with more than one
 header), and the full check requires each to survive the link; that
@@ -1406,9 +1403,8 @@ docs/design/MUTATIONS.md (*Milestone 4, volatile, part (b)*).
   either range is not, `ImageTests.relro_gap_alloc`,
   `relro_page_alloc`). An execution with an allocation into a hole
   inside the `.rodata` hull, or with any positive span meeting a
-  read-only range, is not covered from that allocation on; the environment of such an image is
-  to keep the gap free (docs/C-SEMANTICS.md, *Restrictions*, 12;
-  FOLLOWUP-3).
+  read-only range, is not covered from that allocation on
+  (docs/C-SEMANTICS.md, *Restrictions*, 12; FOLLOWUP-3).
 - The driver's post-link check has no units to check until the verified
   backend produces them (`Driver/CheckImage.lean`). The reader refuses a
   static glibc (`STT_GNU_IFUNC`, TLS), and shared objects. A PIE given

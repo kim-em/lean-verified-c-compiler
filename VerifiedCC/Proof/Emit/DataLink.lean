@@ -708,8 +708,8 @@ theorem rodata_readOnly {L : Link.Linked} (h : L.wfErrors = []) (st : Link.Linke
       simp only; omega
 
 /-- **Writable data**: in a well-formed linked program, no byte of a
-`.data` or `.bss` piece outside the ranges the loader makes read-only
-(`Linked.relro`) is read-only in its image. -/
+`.data` or `.bss` piece outside the kept ranges (`Linked.relro`) is
+read-only in its image. -/
 theorem data_not_readOnly {L : Link.Linked} (h : L.wfErrors = []) (st : Link.Linked.Stack) {p : Link.Piece}
     (hp : p ∈ L.pieces) (hk : p.kind = .data ∨ p.kind = .bss) {a : Nat} (h1 : p.base ≤ a)
     (hrel : ∀ r ∈ L.relro, a < r.1 ∨ r.2 ≤ a) :

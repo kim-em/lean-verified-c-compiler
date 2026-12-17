@@ -28,15 +28,14 @@ def _root_.VerifiedCC.Target.Link.Piece.rebase (β : Nat) (p : Piece) : Piece :=
 /-- A range `[lo, hi)` moved by `β`. -/
 def rebaseRange (β : Nat) (r : Nat × Nat) : Nat × Nat := (r.1 + β, r.2 + β)
 
-/-- The component with every piece, and every range the loader makes
-read-only (`Component.relro`), moved by `β`. -/
+/-- The component with every piece and every candidate range
+(`Component.relro`) moved by `β`. -/
 def _root_.VerifiedCC.Target.Link.Component.rebase (β : Nat) (c : Component) : Component :=
   { c with pieces := c.pieces.map (·.rebase β), relro := c.relro.map (rebaseRange β) }
 
 /-- **The linked program at its run-time addresses**: every piece, and
-every range the loader makes read-only (`PT_GNU_RELRO`, offsets in the
-image that move with the load bias as the pieces do;
-docs/design/CODE-MODELS.md, D5), moved by the load bias `β`. -/
+every kept range (`Linked.relro`; docs/design/CODE-MODELS.md, D5),
+moved by the load bias `β`. -/
 def _root_.VerifiedCC.Target.Link.Linked.rebase (β : Nat) (L : Linked) : Linked :=
   { L with pieces := L.pieces.map (·.rebase β), relro := L.relro.map (rebaseRange β) }
 

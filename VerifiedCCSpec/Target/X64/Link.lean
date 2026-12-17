@@ -174,9 +174,8 @@ structure Component where
   the layout like every other, so the table follows the code through
   relocation. Ignored for a foreign component. -/
   vols : List (Label × VolAcc) := []
-  /-- The ranges `[lo, hi)` of the component that the dynamic loader
-  makes read-only after relocation (`PT_GNU_RELRO`, its ends rounded to
-  pages as glibc rounds them; docs/design/CODE-MODELS.md, D5): for the
+  /-- The component's candidate `PT_GNU_RELRO` ranges `[lo, hi)` (its
+  ends rounded to pages as glibc rounds them; docs/design/CODE-MODELS.md, D5): for the
   foreign component, what the link layout puts there, typically the
   GOT, `.dynamic` and any foreign `.data.rel.ro`; none for one of our
   units. The link keeps the nonempty ones (`lo < hi`) that
@@ -307,8 +306,8 @@ structure Linked where
   /-- The table of our units' volatile accesses (`Component.ownVols`, in
   link order): the open process's `Open.Image.vol`. -/
   vols : List (Label × VolAcc) := []
-  /-- The ranges the dynamic loader makes read-only after relocation
-  that the link keeps (`Linked.relroKept`, in link order). -/
+  /-- The candidate ranges (`Component.relro`) the link keeps
+  (`Linked.relroKept`, in link order). -/
   relro : List (Nat × Nat)
 
 /-! ## Symbol resolution -/
@@ -632,8 +631,8 @@ foreign functions our units call as the boundary's externals, our
 exported functions, the environment's return label, the `.text` range as
 the code, the `.rodata` range as read-only data (the hull of the
 `.rodata` pieces, gaps included: docs/C-SEMANTICS.md, *Restrictions*,
-12), with the ranges the dynamic loader makes read-only after relocation
-(`relro`, `PT_GNU_RELRO`), and the loader's stack. -/
+12), with the kept `PT_GNU_RELRO` ranges (`relro`), and the loader's
+stack. -/
 def toImage (st : Stack) : Image where
   exe := L.exe
   extArity g := L.externs.lookup g
@@ -747,15 +746,13 @@ def Linked.relroCandidates (cs : List Component) : List (Nat × Nat) :=
     lo < hi &&
       !(cs.zipIdx.any fun (c', j) => j != i && c'.pieces.any fun p => p.base < p.hi && lo < p.hi && p.base < hi)
 
-/-- **The ranges the dynamic loader makes read-only that the link
-keeps** (`PT_GNU_RELRO`; docs/design/CODE-MODELS.md, D5): each
+/-- **The candidate ranges the link keeps** (`PT_GNU_RELRO`; docs/design/CODE-MODELS.md, D5): each
 component's nonempty ranges (`Component.relro`) that meet no piece of
 another component and no object one of our units may modify
 (`Component.writable`, at its address in `L`). A foreign component
 could otherwise make our units' data read-only, and a store the source
-permits would then be refused. A dropped range is left out of the
-model's read-only ranges (which may leave pages writable that the
-process protects, unless the `.rodata` hull covers them); the
+permits would then be refused. A dropped candidate contributes no
+entry; the
 linked-image check refuses every image whose `PT_GNU_RELRO` would be
 dropped (`ImageCheck.modelWith`, `relroDropped`, which compares the
 kept ranges with the file's; `ImageCheck.dynamicProblems` refuses most
@@ -829,7 +826,7 @@ def link (cs : List Component) (envRet : Label) : Except (List LinkError) Linked
         else some (LinkError.readOnlyObject l)
       | none => none
   let errs := multi ++ undef ++ notLabel ++ noArity ++ L.wfErrors ++ env ++ roObj
-  -- The ranges the loader protects are filtered only for a link that
+  -- The candidate ranges are filtered only for a link that
   -- succeeds (`Linked.relroKept`, which no check above reads).
   if errs.isEmpty then .ok { L with relro := Linked.relroKept cs L } else .error errs
 
