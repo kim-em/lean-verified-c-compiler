@@ -1172,11 +1172,15 @@ with the concurrency statements.
   (`EOWNERDEAD`) and the priority protocols are not modelled, and an
   execution that uses them is outside what the theorems cover.
 - **Foreign components do not cancel threads or register cleanup
-  handlers** (CONCURRENCY.md, 2.1). The separate-link driver's scan of
-  six cancellation and cleanup symbols catches only part of this: a
-  foreign worker built with `-fexceptions` registers an unwind cleanup
-  for `pthread_cleanup_push` without referencing any of them, so the
-  rest is this premise.
+  handlers by means a static scan cannot see** (CONCURRENCY.md, 2.1).
+  The separate-link driver refuses foreign objects that reference the
+  cancellation and cleanup symbols, `-fexceptions` cleanup builds'
+  `__gcc_personality_v0` and `__pthread_cleanup_routine` included. The
+  premise covers the rest: a registration reached through `dlsym` or a
+  pointer built at run time, hand-written assembly with its own unwind
+  tables, and C++ cleanups (destructors and `catch` blocks) run by
+  `pthread_exit`'s forced unwind, since the scan does not refuse
+  `_Unwind_Resume`.
 
 ## 3. The loader assumption `Loaded` (`X64.lean:390`)
 

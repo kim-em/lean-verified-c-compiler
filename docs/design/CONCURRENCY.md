@@ -1109,13 +1109,26 @@ call into the units at `start` with argument `arg`. So:
   components do not cancel threads or register cleanup handlers. The
   separate-link driver also refuses a foreign object whose undefined
   symbols include any of the six symbols above, and a driver test links
-  such a wrapper object and expects the refusal. **The scan is
-  partial**: a C worker built with `-fexceptions` that uses
-  `pthread_cleanup_push` and `pthread_exit` gets an unwind cleanup and
-  references none of the six (observed on the pinned host), and runs
-  its handler during `pthread_exit` with no cancellation. So the
-  premise stays an environment assumption in `docs/TRUST.md`, and that
-  build mode is a control of the link test, which the scan accepts. `pthread_exit` first ends the
+  such a wrapper object and expects the refusal. **The scan also covers
+`-fexceptions` cleanup builds**: a C worker that uses
+`pthread_cleanup_push` and `pthread_exit`, built by the pinned GCC 11.5
+with `-O0 -fexceptions`, references `__gcc_personality_v0`,
+`_Unwind_Resume` and `__pthread_cleanup_routine` and none of the six
+(observed), and runs its handler during `pthread_exit`'s unwind with no
+cancellation; at `-O2 -fexceptions` it references only `pthread_exit`,
+since GCC drops the landing pad, and no handler runs on the unwind
+(observed). So the scan refuses a foreign object whose undefined symbols
+include `__gcc_personality_v0`, `__pthread_cleanup_routine`,
+`__pthread_register_cancel`, `__pthread_unregister_cancel` or
+`__pthread_unwind_next`, besides the six. It does not refuse
+`_Unwind_Resume`, which every exception-enabled C++ object references
+(the coordinator's ruling). Driver tests link the `-O0 -fexceptions`
+worker and expect the refusal, and the `-O2` build as an accepted
+control. **What a static scan cannot see stays a premise** in
+`docs/TRUST.md`: a registration reached through `dlsym` or a pointer
+built at run time, hand-written assembly that supplies its own unwind
+tables, and C++ cleanups (destructors and `catch` blocks) that
+`pthread_exit`'s forced unwind runs. `pthread_exit` first ends the
   automatic objects of every frame on the thread's stack (the early
   unwind of 1.2 item 21), then runs the TSS destructors (the
   `pthread_key_create` ones too) while the thread-local objects live;
@@ -1741,7 +1754,15 @@ harness checks it at startup.
   assigning the value of a separate `ONCE_FLAG_INIT` flag after a
   completed call reruns the initialiser). Over a claimed generation, or
   unordered with the completion, it is a representation mismatch
-  (item 3 above) and `wrong`, and so are any other bytes. Tests restore
+  (item 3 above) and `wrong`, and so are any other bytes. **A reset
+  while a waiter of the completed generation has not yet returned**,
+  ordered after the completion, leaves that waiter in the old
+  generation: its pending call began before the reset, returns with the
+  completion acquired and does not run the function, and the new
+  generation starts for calls that begin after the reset. A
+  fixed-schedule test resets the flag while a woken waiter has not yet
+  returned, and checks that the waiter returns with the completion
+  acquired and that the next call runs the function. Tests restore
   a completed flag's bytes with an ordinary write and check that the
   initialiser does not run again, and assign a fresh `ONCE_FLAG_INIT`
   flag's value after a completed call and check that it does, and an
@@ -1966,7 +1987,13 @@ The contracts use them like this:
   after a `pthread_detach`: a join of it is undefined, and its handle
   may be reused once it ends. A null `attr` is the default. The other
   attribute setters (stack size, scheduling, and the rest) are outside
-  the profile and refused by `Intake`, as the cancellation calls are. A
+  the profile and refused by `Intake`, as the cancellation calls are.
+  **A foreign attribute object with them is outside the contract**: a
+  unit's `pthread_create` with a `pthread_attr_t` that a foreign
+  component configured beyond the detach state (`pthread_attr_setstack`
+  and the rest) is `envBad`, as for mutex attributes, since the target
+  model has no `spawn` on a caller-supplied stack; a test passes a
+  foreign `pthread_attr_setstack` object and expects `envBad`. A
   test creates a worker detached with no later detach call, checks
   that a join of it goes `wrong`, and that its handle can be reused
   after it ends;
@@ -2428,7 +2455,14 @@ refuses `pthread_condattr_setpshared` and taking its address, a POSIX
 completeness gap, and a unit's use of a condition variable or
 attribute object that a foreign component made process-shared is
 `envBad`, since another process's signal is outside the waiter
-registry; tests cover both), `pthread_once`,
+registry; tests cover both; **and with the default clock only**:
+`Intake` refuses `pthread_condattr_setclock` and taking its address,
+and a unit's wait on a condition variable that a foreign component
+configured with another clock, or initialised from such an attribute
+object, is `envBad`, since the timed-wait rule measures the deadline in
+the default clock, `CLOCK_REALTIME`, the epoch of `TIME_UTC`; a test
+gives a foreign `CLOCK_MONOTONIC` condition variable to a unit's
+`pthread_cond_timedwait` and expects `envBad`), `pthread_once`,
 `pthread_key_create` and the rest of the TSD calls, and
 `pthread_attr_init`, `pthread_attr_setdetachstate` and
 `pthread_attr_destroy`), recorded in `docs/SOURCES.md`; C4c adds them
@@ -3231,7 +3265,15 @@ gives:
   whether to flush or sync, the pinned `_IO_flush_all` reads the
   stream's orientation and buffer pointers (`0x85cc4` to `0x85cf2`) on
   every stream it visits, a caller-managed one included, whose lock it
-  skips. So the contract records those reads on every visited stream,
+  skips. **The reads follow the branch taken**: for a stream with a
+  negative descriptor and no pending output, the pinned `_IO_flush_all`
+  branches at `0x85ce4` before it reads either input buffer pointer, so
+  the contract records only the reads of the path the stream's state
+  selects (section 12, round 110). A caller-managed, byte-oriented
+  input cookie stream with a negative descriptor and no pending output
+  is the no-race control: a fast-path `fgetc` writes only the input
+  read pointer (`0x7f904`), which that path does not read. So the
+  contract records those reads on every visited stream,
   with the same origin as the stream's other accesses (`prog` for a
   caller-managed stream), apart from the conditional flush and sync
   effects; a concurrent `fgetc` on a caller-managed input stream then
@@ -6671,11 +6713,11 @@ base. Arrows show what each depends on.
 | **C1** | `docs/PROFILE.md`: the x86 atomics mapping with the store-side barrier; cross-thread TLS and automatic access; `consume` as `acquire` | docs | C0 |
 | (merged) | sequential atomics (#165, `e53fc60b7`: `AtomicStep` and its labels, 4.1–4.2); TLS (#156, `0f69aad87`: `TlsMap`, `resolveIn`, `mainTls`, 4.3); "atomics" and "tls" below name these merged slices | yes | — |
 | **C2** | `Open.Step.vol`: the same-span read and write case for `xchg`, emitting one volatile write event (5.2); its test with the `seq_cst` `volatile _Atomic` store | yes | atomics |
-| **C2e** | the shared concurrent event interface: `TId`, `TEvent`, `Event.threadEnd`, and the `EnvOp` additions (`spawn`, `syncRel`, `syncAcq`, `Key`, `drain`, `aload`, `aobserve`, `tlsPriv`, `astore` (with a `locked` flag for a store the target performs as a locked instruction), `armw`, the copy-register forms `aloadR`, `astoreR` and `armwR`, `objAcc`, `acas` (with its outcome), `acasFail`, `afence`, `readRep`, `writeRep` with addresses and lengths only and the copy registers, `tlsShare`, origins), with no semantics, so that C4 and C5 use one definition (6.2) | yes | C1 |
+| **C2e** | the shared concurrent event interface: `TId`, `TEvent`, `Event.threadEnd`, and the `EnvOp` additions (`spawn`, `syncRel`, `syncAcq`, `Key`, `drain`, `aload`, `aobserve`, `tlsPriv`, `threadHandle`, `mallocBlock`, `astore` (with a `locked` flag for a store the target performs as a locked instruction), `armw`, the copy-register forms `aloadR`, `astoreR` and `armwR`, `objAcc`, `acas` (with its outcome), `acasFail`, `afence`, `readRep`, `writeRep` with addresses and lengths only and the copy registers, `tlsShare`, origins), with no semantics, so that C4 and C5 use one definition (6.2) | yes | C1 |
 | **C3** | the access journal in `Mem` for ordinary accesses (4.1), including the direct byte accesses of `Red.memcpy`, with the check that no use of block contents escapes it | yes | atomics, coordinator's approval |
 | **C4a** | first, the TLS map in `Act` and `Red.globalVar` through `resolveIn` (4.3); then `C/Conc/`: threads, `spawn`, `threadEnd`, per-thread TLS, clocks, race detection with origins and the acquire-joined checking clock, histories, all load/store/RMW rules (3.2–3.5), the journal subtraction for atomic steps (4.1); `docs/C-SEMANTICS.md` section | yes | C2e, C3, tls |
 | **C4b** | fences and `seq_cst` (3.5–3.6) | yes | C4a |
-| **C4c** | the environment's atomic operations (the widths 1.2.13 accepts for `libatomic`: exact-width and over 16 bytes) and races (2.6); the channels (2.2); the thread-aware `C.Conc.EnvSpec` and its lift (2.5); example contracts, each with its accesses' origins, for `thrd_create` (completion before start) and `thrd_join`, mutexes, `cnd_wait`, `call_once`, `malloc`/`free`/`realloc`, `thrd_exit` with its three phases (2.1), `__errno_location` (`tlsShare`), and `libatomic`'s sized entry points (`__atomic_load_4` and the like) and the lock-free query, and, **once kim-em/lean-c-frontend#228 reports sites**, every call to the four generic symbols, exact-width ones included, and so the lock path (until then refused at intake, 1.2.13, 6.2); C4c also adds the dropped-`volatile`-event entries (1.4) to `docs/C-SEMANTICS.md`, *Known imprecisions* | yes | C4a, C4b (the `scF` check of a failed compare-exchange's read, 2.6, and the out-of-line fence's `afence`, 6.2); kim-em/lean-c-frontend#228 for the lock path and the generic forms; ABI-MATCH's PR C (decision 50:b's switch) for the address-matched foreign call (6.2) |
+| **C4c** | the environment's atomic operations (the widths 1.2.13 accepts for `libatomic`: exact-width and over 16 bytes) and races (2.6); the channels (2.2); the thread-aware `C.Conc.EnvSpec` and its lift (2.5); example contracts, each with its accesses' origins, for `thrd_create` (completion before start) and `thrd_join`, mutexes, `cnd_wait`, `call_once`, `malloc`/`free`/`realloc`, `thrd_exit` with its three phases (2.1), `__errno_location` (`tlsShare`), and `libatomic`'s sized entry points (`__atomic_load_4` and the like) and the lock-free query, and, **once kim-em/lean-c-frontend#228 reports sites**, every call to the four generic symbols, exact-width ones included, and so the lock path (until then refused at intake, 1.2.13, 6.2); C4c also adds the dropped-`volatile`-event entries (1.4) to `docs/C-SEMANTICS.md`, *Known imprecisions*; `thrd_sleep`'s contract reads `*duration` (7.26.5.7p2) as an access of the caller's buffer, with origin `prog`, and writes `*remaining` only when it reports an interruption, with a regression in which a peer's unordered write of the `timespec` races with the call | yes | C4a, C4b (the `scF` check of a failed compare-exchange's read, 2.6, and the out-of-line fence's `afence`, 6.2); kim-em/lean-c-frontend#228 for the lock path and the generic forms; ABI-MATCH's PR C (decision 50:b's switch) for the address-matched foreign call (6.2) |
 | **C4d** | litmus tests and the decision procedure; frontend-generated tests for `atomic_init` (D13) and runtime-order helpers (R11) | no | C4b, C4c, the frontend request of section 11 for R11 (and R10 under D13 (b)) |
 | **C4e** | the axiomatic transcription and the soundness theorem: first for the channel-free core, then with the channel and `spawn` witnesses (3.1) | no | C4b; C4c for the witnessed part |
 | **C5** | `Target/X64/Tso.lean` (5.2–5.4), per-thread stacks and static TLS areas and the `spawn` checks (2.4); environment operation lists with in-step drains, deallocation and the overlay's domain (5.2, 5.5); volatile events through the checked correspondence (5.2); `docs/TARGET-SEMANTICS.md` section; the footprint lemma for the emitted instructions | yes | C1, C2e (parallel with C4); C2 for the volatile part, which reuses its checked `xchg` write-event case |
@@ -7115,3 +7157,9 @@ the pinned runtime, writes the contract and adds the regression.
   `pthread_exit(p)` reaches `thrd_join` as the low 32 bits of `p`. The
   termination contract should state both conversions, with what
   provenance the converted pointer has, and test each.
+- **Round 110, finding 2: the null flush's eligibility reads.** The
+  pinned `_IO_flush_all` reads a stream's orientation and buffer
+  pointers on the path its state selects (it branches at `0x85ce4`,
+  before the input buffer pointers, for a negative descriptor with no
+  pending output). The stream contract should list the reads of each
+  path, with the cookie-stream no-race control and the race test.

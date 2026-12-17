@@ -90,7 +90,8 @@ gap:
   contracts cover only the remaining attributes;
 * calls to `pthread_condattr_setpshared`, and taking its address,
   which POSIX.1-2017 defines (CONCURRENCY.md, 2.2); the `pthread_cond_*`
-  contracts cover only process-private condition variables;
+  contracts cover only process-private condition variables; likewise
+  `pthread_condattr_setclock`, so they cover only the default clock;
 * taking the address of the `<stdatomic.h>` fence and flag functions
   (`atomic_thread_fence`, `atomic_signal_fence`, `atomic_flag_*`), which
   C17 allows for library functions (7.1.4p1) (CONCURRENCY.md, 6.2).
