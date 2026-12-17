@@ -139,7 +139,10 @@ waiting for the language slices.
   `ProgressStatement.of_units`); the pipeline's checks between passes
   (`Compile.checkLowered`); the failure census `docs/COMPLETENESS.md`.
   `TotalStatement` is the totality schema, over an acceptance predicate
-  (`VerifiedCCSpec/Correctness.lean`); `compile_total` proves its instance
+  (`VerifiedCCSpec/Correctness.lean`): every accepted unit compiles, and
+  the objects of linked accepted units link with any foreign components
+  fit for them (`ForeignFor`, `Placed`; `Main/LinkOk.lean`,
+  `Main/Links.lean`, decision 53); `compile_total` proves its instance
   `TotalIntakeStatement` (the intake check, `Bounds` and `Names`).
   `TotalWTStatement`, its instance for units the frontend's `WellTyped`
   judgement accepts that are also in the first slice (`InSlice`) and

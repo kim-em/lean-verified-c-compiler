@@ -544,7 +544,8 @@ theorem safe_of_refines {compile : Compiler} (h : RefinesStatement compile) : Sa
 /-! ## Totality -/
 
 
-/-- **Theorem 1 from the lanes' totality lemmas**: `Lower.total` (lane A,
+/-- **Theorem 1's first conjunct (every unit compiles) from the lanes'
+totality lemmas**: `Lower.total` (lane A,
 with the lowering's invariant `Lc.Ok`), the facts the pipeline checks
 after lowering (`Typed`, `Scoped`: the frontend's `WellTyped` is to
 imply them), `Linearise.ok` (lane B, `Cfg.Ok`), `Select.ok_of_cfgOk` (lane D,
@@ -567,7 +568,7 @@ theorem total_of_passes {Accepted : Ast.Program → Prop} {CfgOk : Cfg.Unit → 
     (select_ok : ∀ g, CfgOk g → X64.Select.ShapeExtra g → MxOk (X64.select g))
     (names_ok : ∀ o p q, o.TagOk → Accepted p → lower p = .ok q → NamesOk o (X64.select (linearise q)))
     (emit_total : ∀ o m, MxOk m → NamesOk o m → ∃ obj, X64.emit o (X64.prepare m) X64.place = .ok obj) :
-    TotalStatement compileObj Accepted := by
+    ∀ (o : Opts) (p : Ast.Program), o.TagOk → Accepted p → ∃ obj, compileObj o p = .ok obj := by
   intro o p ho hp
   obtain ⟨q, hq, hok⟩ := lower_total p hp
   obtain ⟨obj, hobj⟩ := emit_total o _ (select_ok _ (linearise_ok q hok) (lin_checks p q hp hq).1)
@@ -587,7 +588,7 @@ example {Accepted : Ast.Program → Prop} {NamesOk : Opts → X64.Mx.Unit → Pr
     (names_ok : ∀ o p q, o.TagOk → Accepted p → lower p = .ok q → NamesOk o (X64.select (linearise q)))
     (emit_total : ∀ o (m : X64.Mx.Unit), m.Ok → NamesOk o m →
       ∃ obj, X64.emit o (X64.prepare m) X64.place = .ok obj) :
-    TotalStatement compileObj Accepted :=
+    ∀ (o : Opts) (p : Ast.Program), o.TagOk → Accepted p → ∃ obj, compileObj o p = .ok obj :=
   total_of_passes lower_total intake (fun _ h => Linearise.ok h) lin_checks
     (fun _ h hx => X64.Select.Select.ok_of_cfgOk h hx) names_ok emit_total
 

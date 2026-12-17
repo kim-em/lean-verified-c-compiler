@@ -182,16 +182,15 @@ foreign functions and the file the check reads. An adapter that passed
 the check other units than those linked, or another file than the one
 published, would weaken the check without failing it.
 
-**Known weaknesses of the statements** (PR #96's second review; a
-follow-up issue). Both predate the specification library:
-- an `Object`'s `asm` (what the asm library prints and the driver
-  assembles) and its `sections` (what the target semantics and the
-  theorems see) are not stated to be the same code and data
-  (`VerifiedCCSpec/Target/X64/Obj.lean`): that they agree is trusted,
-  and checked only by the linked-image check, on the links it covers;
-- the totality statement (`TotalStatement`, `Correctness.lean`) asks
-  only that the compiler returns an object, not that the object links:
-  a compiler whose objects never link would satisfy it.
+**Known weakness of the statements** (PR #96's second review; a
+follow-up issue). It predates the specification library: an `Object`'s
+`asm` (what the asm library prints and the driver assembles) and its
+`sections` (what the target semantics and the theorems see) are not
+stated to be the same code and data (`VerifiedCCSpec/Target/X64/Obj.lean`):
+that they agree is trusted, and checked only by the linked-image check,
+on the links it covers. (A second weakness, that totality asked only for
+an object and not that the objects link, is gone: *Totality's link
+conjunct*, below.)
 
 **Target genericity** (PLAN.md, milestone 13: AArch64 is "a back end,
 not a redesign"). The target-specific part of the specification is one
@@ -235,7 +234,9 @@ the same semantics.
 
 **Totality's domain.** `TotalStatement compile Accepted`
 (`VerifiedCCSpec/Correctness.lean`) says that `compile` succeeds on every
-unit satisfying `Accepted`, under a unit tag the asm library accepts. The
+unit satisfying `Accepted`, under a unit tag the asm library accepts, and
+that the objects of linked such units link (*Totality's link conjunct*,
+below). The
 proved form is `TotalIntakeStatement compileObj`, with
 `TotalIntakeStatement compile := TotalStatement compile (fun p => Intake p
 ∧ Bounds p ∧ Names p)`: the frontend intake, plus two decidable source predicates
@@ -253,6 +254,58 @@ reasons (`Compile/Lower.lean`, `sourceRejections`), through the intake's
 one decision `Compile.sourceCheck`, which the driver's `-fsyntax-only`
 calls too and which accepts exactly the units of
 `TotalIntakeStatement` (`Main.sourceCheck_ok_iff`).
+
+**Totality's link conjunct** (decision 53, item 2). `TotalStatement`'s
+second conjunct says that units each satisfying `Accepted`, with unit
+tags the asm library accepts (`Opts.TagOk`) and distinct from each
+other, that link as C units (`C.Linked.WF`), compile together
+(`units.mapM compile = .ok objs`) to objects that the model's linker
+links (`Link.link (placedComps objs bases ++ foreign) envRet = .ok L`)
+with any foreign components fit for them (`ForeignFor units foreign
+envRet`), at any placement apart from them (`Placed objs bases
+foreign`). Its premises are statement text, trusted the way `Accepted`
+is: a stronger premise makes the conjunct weaker. They are stated of the
+source units and of the link model, never of the compiled objects, so
+that no compiler can make them unsatisfiable by its choice of labels:
+- `Placed`: one base per object and per section, every two pieces of
+  the link (the objects' sections and the foreign pieces) apart and in
+  section order, all below `2 ^ 47` (`Link.Linked.wfErrors`' `layout`
+  and `tooHigh`). It does not ask for aligned bases: `Link.link` does not
+  check alignment (the driver's `LinkCheck.alignErrors` does, and the
+  refinement statement's `BasesCover`).
+- `ForeignFor`, one field per check of `Link.link` on foreign code, each
+  named in its docstring: the foreign components are foreign; they
+  define every symbol of external linkage the units declare and use and
+  do not define (`foreignSyms`: `undefinedRef`); at most one strong
+  definition per name, and only weak ones of a name the units define
+  (`multiplyDefined`); every definition names a label of its component
+  (`defNotLabel`); distinct labels, none in the compiler's namespace
+  (`Reserved`), and one that is a name the units define only as a weak
+  definition's label, which the units' definitions preempt (`Link.erase`)
+  (`duplicateLabel`); the environment's return label in a foreign
+  `.text` piece, not defined weakly (`envRet`); opaque pieces of labels
+  and `Link.blank` bytes only (`notOpaque`, and so `content` and
+  `modifier`); objects the units may modify (`writableNames`) in `.data`
+  or `.bss` (`readOnlyObject`); and two of the link model's own checks,
+  `arity` (at most six arguments) and `noArity` (a foreign function
+  gives its arity), which go with the boundary's comparison through
+  `AbiMatch` (decision 50, abi-match PR C).
+- `Reserved units l`: `l` starts with `.Lv`, with `__vcc_`, or with a
+  unit's tag and a dot. Foreign code from another compiler does not
+  define such symbols (C17 7.1.3 reserves the double underscore; `.L`
+  labels are the assembler's local labels; the driver's tags are `u1`,
+  `u2`, …). `Main.Links.Setting.label_in` proves that every label the
+  compiled units emit is `Reserved` or a name the units define.
+
+`Main/Links.lean` proves the conjunct from the first one
+(`Links.total_of_compiles`): the compiled units satisfy what
+`Main/LinkOk.lean`'s `link_ok`, the combinatorics of `Link.link`'s
+checks, asks of our components (`Links.Setting.oursOk`). What it leaves
+out: the conjunct is about the model's linker, not the system linker
+(`ld`) or the loader, which stay trusted as before; it asks nothing of
+the foreign components' code beyond the link model's checks (their
+behaviour is the environment's, `C.EnvSpec`); and units with two equal
+tags, or that do not link as C units, are outside it.
 
 **The floats slice's flag** (floats PR 3b-1). The intake's checks take
 a flag: `Slice.checkAt (floats : Bool)` and `Typed.checkAt (floats :

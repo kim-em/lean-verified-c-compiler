@@ -1222,6 +1222,19 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
     initialiser's `flat` item; a bodyless function with no linkage; a
     bodyless static whose `definition` field claims one) were closed in
     the trusted `Bounds` and `Slice`.
+  - **The objects link** (decision 53, item 2): `TotalStatement`'s
+    second conjunct, for linked units (`C.Linked.WF`) with distinct
+    tags, says their objects link (`Link.link`) with any foreign
+    components fit for them (`ForeignFor`, one field per check of
+    `Link.link` on foreign code) at any placement apart from them
+    (`Placed`). `Main/LinkOk.lean` (`link_ok`) is the combinatorics of
+    `Link.link`'s checks given what our components satisfy (`OursOk`);
+    `Main/Links.lean` proves `OursOk` of the compiled objects
+    (`Setting.oursOk`: labels from `uLabels`, distinct across units by
+    the tags, `encTag_inj`, and `C.Linked.WF.oneDef`; references from
+    `emitFunc_ok` and the initialisers' `WF.initOK`; writable objects
+    by `sameObjType`, `constObj_of_decls`) and the conjunct from the
+    first (`total_of_compiles`).
 * The lanes' semantics and lemmas (m3-laneA-correct, m3-laneA-progress,
   m3-laneC2) are against the C semantics before PR 10's third review:
   the open state without the trace, contracts without the log. They do
