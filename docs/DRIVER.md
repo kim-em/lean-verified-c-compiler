@@ -654,7 +654,7 @@ driver's list above (`Args.knownStd`: not `c9x`, say) and the host gcc
 take (GCC 11 takes `-std=c2x`, not `-std=c23`). C input is
 preprocessed by the host gcc (lean-c-frontend's `--cpp=external`), so a
 C23 dialect with C input is refused unless the host preprocessor's
-`__STDC_VERSION__` under it is C23's `202311L` (GCC 11's `-std=c2x`
+`__STDC_VERSION__` under it is at least C23's `202311L` (GCC 11's `-std=c2x`
 gives `202000L`, and its `#if true` takes the `#else` arm; decision 43),
 and also when it defines `__STDC_EMBED_FOUND__` (it implements `#embed`,
 whose result macros lean-c-frontend's command removes, so

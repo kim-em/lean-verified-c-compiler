@@ -1113,6 +1113,11 @@ def feMacros (args : List String) : Option (Array CFrontend.MacroOption) :=
 -- An escaped colon is in a target; GCC's spelling without `./`.
 #guard dropPrereqsUnder "/c" "a\\: /c/t.o: x.c /c/f.h\n" == "a\\: /c/t.o: x.c\n"
 #guard dropPrereqsUnder "./cache" "x.o: x.c cache/f.h\n" == "x.o: x.c\n"
+-- A name that leaves the directory is kept; a flagged `<built-in>` is a
+-- file (Codex round 10 on PR #213).
+#guard dropPrereqsUnder "/c" "x.o: x.c /c/../common.h /c/f.h\n" == "x.o: x.c /c/../common.h\n"
+#guard markerFiles "# 1 \"m.c\"\n# 1 \"<built-in>\"\n# 1 \"<built-in>\" 1\n" == ["m.c", "<built-in>"]
+#guard gnuDirectiveUse? "#elif??/\ndef X\n" == some "#elifdef"
 
 /-- The frontend is told `__STDC_NO_COMPLEX__` and `__STDC_NO_THREADS__`
 (`frontendMacros`) before the user's macros, and a user's `-D` or `-U`

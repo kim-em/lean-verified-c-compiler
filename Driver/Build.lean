@@ -215,9 +215,13 @@ def sidePassEnv : Array (String × Option String) :=
   (depEnvVars ++ ["CPATH", "C_INCLUDE_PATH", "CPLUS_INCLUDE_PATH", "OBJC_INCLUDE_PATH"]).toArray.map (·, none)
 
 /-- The line `l` of a dependency file without its words starting with
-`pre` (each with the blanks before it); words end at a blank not escaped
+`pre` and staying under it (each with the blanks before it); words end at a blank not escaped
 by a backslash, as GCC writes them; the blanks after the last word stay. -/
 def dropWordsStarting (pre : String) (l : String) : String := Id.run do
+  -- Under the directory by its spelling with no `..` after it: a name
+  -- that leaves it (`DIR/../common.h`) is kept (Codex round 10 on PR #213).
+  let under (w : String) : Bool :=
+    w.startsWith pre && !(((w.drop pre.length).toString.splitOn "/").contains "..")
   let cs := l.toList
   let mut out := ""
   let mut blanks := ""
@@ -226,14 +230,14 @@ def dropWordsStarting (pre : String) (l : String) : String := Id.run do
   for c in cs do
     if (c == ' ' || c == '\t') && !esc then
       if !word.isEmpty then
-        unless word.startsWith pre do out := out ++ blanks ++ word
+        unless under word do out := out ++ blanks ++ word
         blanks := ""; word := ""
       blanks := blanks.push c
     else
       word := word.push c
     esc := c == '\\' && !esc
   if !word.isEmpty then
-    unless word.startsWith pre do out := out ++ blanks ++ word
+    unless under word do out := out ++ blanks ++ word
     blanks := ""
   return out ++ blanks
 
@@ -1192,7 +1196,12 @@ def preprocess (ref : IO.Ref Timing) (o : Options) (cpp : CppCommand := hostCpp)
   match planPreprocess o cpp with
   | .error e => die e
   | .ok p =>
-    unless o.dryRun do checkWritesNotInputs o p
+    unless o.dryRun do
+      -- The time report is a write too, and once the check has found the
+      -- reads it may be written (Codex round 10 on PR #213).
+      checkWritesNotInputs o p o.timeReport.toList
+        (onReads := fun rs => ref.modify fun t => { t with reads := t.reads ++ rs.toArray })
+      ref.modify fun t => { t with readsKnown := true }
     execute ref o (fun _ => pure "") p
 
 /-- The scratch directory `-###` shows: it prints the plan without

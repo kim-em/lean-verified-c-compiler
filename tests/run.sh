@@ -1689,6 +1689,14 @@ printf '#if 0\n#elifndef X\n#endif\nint main(void) { return 0; }\n' > "$out/rrel
 if (cd "$out/rrel/src" && "$cc" -c m.c -o m.o 2>"$out/s1.err") && (cd "$out/rrel/link" && "$cc" ../src/m.o -o app 2>"$out/s1.err"); then
   pass "separate link: a replay reads its unit's files in the recorded directory"
 else fail "separate link of src/m.o from link/: $(head -2 "$out/s1.err")"; fi
+# -E writes its time report once its alias check has found the reads,
+# and not over a header it includes (Codex round 10 on PR #213).
+mkdir -p "$out/tre"; printf 'int v;\n' > "$out/tre/h.h"; cp "$out/tre/h.h" "$out/tre/h.keep"
+printf '#include "h.h"\nint main(void) { return 0; }\n' > "$out/tre/m.c"
+(cd "$out/tre" && "$cc" -E m.c -o m.i --time-report=report.json 2>"$out/s1.err") && [ -s "$out/tre/report.json" ] \
+  && pass "-E writes its time report" || fail "-E --time-report: $(head -2 "$out/s1.err")"
+(cd "$out/tre" && "$cc" -E m.c -o m.i --time-report=h.h 2>"$out/s1.err"); cmp -s "$out/tre/h.h" "$out/tre/h.keep" \
+  && pass "-E does not write its time report over an included header" || fail "-E --time-report=h.h changed h.h"
 # A refusal before the build has found its reads writes no time report,
 # over a header the unit includes either (Codex round 9 on PR #213).
 mkdir -p "$out/trh"; printf 'int v;\n' > "$out/trh/h.h"; cp "$out/trh/h.h" "$out/trh/h.keep"

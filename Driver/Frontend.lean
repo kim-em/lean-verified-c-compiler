@@ -551,7 +551,7 @@ def c23HostRefusal (fo : CFrontend.Options) (path : String) : IO (Option String)
         -- Without implicit headers (`stdc-predef.h`) and include-path
         -- variables, which could define `__STDC_VERSION__` themselves.
         IO.Process.output { cmd := fo.hostCC, args := #[flag, "-nostdinc", "-dM", "-E", "-x", "c", "/dev/null"],
-                            env := #[("CPATH", none), ("C_INCLUDE_PATH", none), ("CPLUS_INCLUDE_PATH", none), ("OBJC_INCLUDE_PATH", none)] }
+                            env := #[("CPATH", none), ("C_INCLUDE_PATH", none), ("CPLUS_INCLUDE_PATH", none), ("OBJC_INCLUDE_PATH", none), ("DEPENDENCIES_OUTPUT", none), ("SUNPRO_DEPENDENCIES", none)] }
       catch e => return some s!"lean-cc: {path}: cannot ask the host preprocessor for its C23 support: {e}"
     if out.exitCode != 0 then continue
     return c23DefinesRefusal fo.dialect.name path flag out.stdout
@@ -574,7 +574,7 @@ opened (`# N "FILE" ...`), once each: the first marker's (the main file)
 and those with flag 1 (entering a file; Codex round 9 on PR #213). A
 `#line` directive's marker carries no flag 1, and names only a presumed
 location (C17 6.10.4), so it is not read; GCC's pseudo-files
-(`<built-in>`, `<command-line>`) are not either. -/
+(`<built-in>`, `<command-line>`, unflagged) are not either. -/
 def markerFiles (text : String) : List String :=
   let marks := (text.splitOn "\n").filterMap fun l =>
     if l.startsWith "# " then
@@ -586,8 +586,10 @@ def markerFiles (text : String) : List String :=
         some (f, (((l.splitOn "\"").getLast?.getD "").splitOn " ").contains "1")
       | [] => none
     else none
-  let files := (marks.head?.toList.map (·.1)) ++ (marks.filter (·.2)).map (·.1)
-  (files.filter fun f => !f.isEmpty && f != "<built-in>" && f != "<command-line>").eraseDups
+  -- A flagged entry is a file, whatever its name (a real `"<built-in>"`
+  -- include; Codex round 10 on PR #213).
+  let first := (marks.head?.toList.map (·.1)).filter fun f => f != "<built-in>" && f != "<command-line>"
+  ((first ++ (marks.filter (·.2)).map (·.1)).filter (!·.isEmpty)).eraseDups
 
 /-- Whether `c` can continue a C identifier. -/
 def identChar (c : Char) : Bool := c.isAlphanum || c == '_'
@@ -602,7 +604,8 @@ as a whole identifier counts, after line splices are removed: in
 comments, skipped lines and strings too, and whatever spells the `#`
 (`#/**/elifdef`, `%:elifdef`; Codex round 9), conservatively. -/
 def gnuDirectiveUse? (src : String) : Option String := Id.run do
-  let cs := ((src.replace "\\\r\n" "").replace "\\\n" "").toList.toArray
+  -- Trigraph `??/` is a backslash (C17 5.1.1.2p1 phase 1; Codex round 10).
+  let cs := ((((src.replace "??/\r\n" "").replace "??/\n" "").replace "\\\r\n" "").replace "\\\n" "").toList.toArray
   let mut i := 0
   while i < cs.size do
     if identChar cs[i]! && (i == 0 || !identChar cs[i - 1]!) then
@@ -653,8 +656,11 @@ def frontendSlice (fo : CFrontend.Options) (path : String)
     -- The files the unit read, checked for what the host preprocessor
     -- takes otherwise (`gnuDirectiveUse?`), but the frontend's own headers.
     let own := checked.env.frontendIncludeDir
-    for f in markerFiles text do
-      unless !own.isEmpty && f.startsWith (own ++ "/") do
+    -- The main source by its path too (a marker name can hold a newline;
+    -- Codex round 10 on PR #213). The frontend's own headers are skipped
+    -- by a name under its directory with no `..` in it.
+    for f in (path :: markerFiles text).eraseDups do
+      unless !own.isEmpty && f.startsWith (own ++ "/") && !((f.splitOn "/").contains "..") do
         -- A relative name is the preprocessor's, which ran in `markerDir`
         -- for a replay (Codex round 9 on PR #213).
         let rf := if markerDir.isEmpty || f.startsWith "/" then f else markerDir ++ "/" ++ f
