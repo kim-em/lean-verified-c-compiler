@@ -708,10 +708,12 @@ theorem complexPart_lvalue_f32 (X : Ctx) (hX : X.L.target = T) :
     simp only [Mem.norm, Mem.locOf, Nat.add_zero]
     simp [blk0] at h
     omega
-  exact ⟨.complexPartLoc (f := .f32) rfl e hs (.blk (off := 0) rfl rfl rfl (by decide) (by decide) (by decide))
-      ha (.inl hal) (.blk (k := 4) (off := 0) rfl rfl rfl (by decide) (by decide) (by decide)),
-    .complexPartLoc (f := .f32) rfl e hs (.blk (off := 0) rfl rfl rfl (by decide) (by decide) (by decide))
-      ha (.inl hal) (.blk (k := 0) (off := 0) rfl rfl rfl (by decide) (by decide) (by decide))⟩
+  have hq : (cObj 8).PtrAdd ((cObj 8).norm (.blk 0 0)) 8 (.blk 0 8) :=
+    .blk (off := 0) rfl rfl rfl (by decide) (by decide) (by decide)
+  exact ⟨.complexPartLoc (f := .f32) rfl e hs hq ha (.inl hal)
+      (.blk (k := 4) (off := 0) rfl rfl rfl (by decide) (by decide) (by decide)),
+    .complexPartLoc (f := .f32) rfl e hs hq ha (.inl hal)
+      (.blk (k := 0) (off := 0) rfl rfl rfl (by decide) (by decide) (by decide))⟩
 
 /-- `&__real__ *p` with `p` at offset 4 of a 24-byte object aligned to 8
 (a `double _Complex *` not aligned for its type) is undefined, though
