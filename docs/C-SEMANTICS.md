@@ -346,9 +346,8 @@ observations mean what they meant before issue #309
 **Environment allocation, arguments and startup:** see `EnvOps.alloc`,
 `EnvBadOps.allocBad`, `ArgsMem.mk`, `Mem.KeepsBound`
 (`env_alloc_keeps_bound`, `argv_keeps_bound`) and `InitMem.placed`; the
-reason for `KeepsBound` is decision 72. A memory with no bounded
-placement satisfies no bridge invariant (`Bridge.MemInv.placement`), so
-it does not mean a target has faulted (*Startup state*).
+reason for `KeepsBound` is decision 72. For the bridge, see
+`Bridge.MemInv.placement` (*Startup state*).
 
 **Resource fallbacks:** see *Restrictions*, 1 (b), and each constructor.
 A fallback that fired on a bad
@@ -5495,12 +5494,11 @@ unsigned i; } u` is defined, though `i`'s bytes meet `s.tail`'s,
 type with a known layout (`LaidOut`, as `AggNodeIn`; another stays a
 refusal, `agg_vol_unlaid_not_ub`), `RedUB.volAgg`, `agg_vol_ub`; the `va_list` structure that
 `va_start`, `va_end`, `va_copy` and `va_arg` read and write as a
-non-volatile `va_list` object, `RedUB.volVa`, `vaAccessed`, `va_vol_ub`;
-and an `asm` statement's register output (see `AsmArgs`,
-`Step.asmVolUB` and `Step.asmRetVolUB`; a memory operand is accessed by
-the block itself)), and it is undefined, whether or not it is otherwise
-defined, when it touches an object defined `volatile` (`VolTouch`; for
-the `asm` rules, see each rule). Only an access the semantics covers is so judged, each
+non-volatile `va_list` object, `RedUB.volVa`, `vaAccessed`, `va_vol_ub`),
+and it is undefined, whether or not it is otherwise defined, when it
+touches an object defined `volatile` (`VolTouch`). For an `asm`
+statement's register output, see `AsmArgs`, `Step.asmVolUB` and
+`Step.asmRetVolUB` (a memory operand is accessed by the block itself). Only an access the semantics covers is so judged, each
 rule by its own check: an ordinary access (`RedUB.volObj`) when its node
 is of `RedInSlice` or it is a `nullptr_t` access; a `va_list` access
 (`volVa`) when its node is of `RedInSlice`; a bit-field access

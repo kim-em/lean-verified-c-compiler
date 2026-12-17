@@ -5686,7 +5686,7 @@ was run once and killed by its named test.
 | `rf-asms0place-ub` | C/Step | Step.asmS0PlaceUB: an asm statement without operands whose live objects cannot all be placed is never undefined | C/SemTestsDeep `asm_s0_place_ub` | not measured |
 | `rf-asmplace-ub` | C/Step | Step.asmPlaceUB: an asm block whose live objects cannot all be placed is never undefined | C/SemTestsDeep `asm_place_ub` | not measured |
 | `rf-asmplace-itemsok` | C/Step | Step.asmPlaceUB without AsmItemsOK: an asm block with an operand AsmItemsOK refuses is undefined when its objects cannot all be placed | C/SemTestsDeep `asm_place_refused_not_ub` | not measured |
-| `rf-asmplace-apart` | C/Asm | AsmOutsApart at the outputs' alignments: overlapping register outputs of an object no placement aligns make an unplaceable asm block undefined | C/SemTestsVolCases `asm_place_overlap_not_ub` | not measured |
+| `rf-asmplace-apart` | C/Asm | AsmOutsApart with the outputs' alignments for 1 in its two Mem.Resolve premises | C/SemTestsVolCases `asm_place_overlap_not_ub` | not measured |
 | `rf-retoutshare-ub` | C/Step | Step.retOutShareUB: a return to the environment whose reachable objects cannot be shared is never undefined | C/SemTestsDeep `ret_out_share_ub` | not measured |
 | `rf-retoutshare-demonic` | C/Step | Step.retOutShareUB: a return is undefined when some conversion is followed by no closure, though another is | C/SemTestsDeep `ret_choice_not_ub` | not measured |
 | `rf-envplace-ub` | C/Step | Step.envPlaceUB: an environment response that needs an address the units have no room for is never undefined | C/SemTestsDeep `env_read_place_ub` | not measured |

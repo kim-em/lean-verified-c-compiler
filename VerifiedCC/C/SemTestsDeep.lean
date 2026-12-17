@@ -506,8 +506,7 @@ theorem read_frag_covered {A : Nat → Prop} {m : Mem} {a : Nat} {b : BlockId} {
     rw [← hc] at hin hm hno
     exact .inr (.readExpose hsa hin hm hno)
 
-/-- The placement condition of `read_frag_classified` (see
-`Mem.ByteMayRead`). -/
+/-- See `Mem.ByteMayRead`. -/
 abbrev FragPlaced (m : Mem) (p : Ptr) (i : Nat) (v : BitVec 8) : Prop :=
   ∃ pl : BlockId → Nat,
     (∀ b blk, m.blocks b = some blk → pl b % blk.align = 0 ∧ 0 < pl b ∧ blk.Fits ∧
@@ -517,50 +516,36 @@ abbrev FragPlaced (m : Mem) (p : Ptr) (i : Nat) (v : BitVec 8) : Prop :=
       ((∃ off, m.norm p = .blk b off) ∨ ∃ b₁ j, m.norm p = .amb b₁ b j) → pl b + blk.size ≤ Mem.addrBound) ∧
     (bytesOfInt 8 (locOf pl (m.norm p))).getD i 0 = v
 
-/-- **Every read of a fragment byte is classified**: for every `v`, an
-environment read at `a`, where every shared byte at `a` holds `.frag p i`
-inside its block, has `Mem.EnvOps` or `Mem.EnvPlaceFail`, or `v` is
-unrealisable and the read has neither: an exposure of the fragment
-exists and none gives `v`, or none exists and no placement of the kind
-`FragPlaced` states gives `v` (for the bounded placements, see
-`byteMayRead_of_bounded`). An unrealisable byte is no response the
-environment can make (docs/C-SEMANTICS.md, *The environment*). -/
+/-- The bytes `read_frag_classified` allows: one an exposure of the
+fragment gives, or, with no exposure, one a placement `FragPlaced` states
+gives. -/
+abbrev FragReadable (m : Mem) (p : Ptr) (i : Nat) (v : BitVec 8) : Prop :=
+  (∃ m₁, m.ExposeFrags [.frag p i] m₁ ∧ (m₁.intByte (.frag p i) = some v ∨ m₁.intByte (.frag p i) = none)) ∨
+    ((¬ ∃ m₁, m.ExposeFrags [.frag p i] m₁) ∧ FragPlaced m p i v)
+
+/-- **Every read of a fragment byte is classified**: where every shared
+byte at `a` holds `.frag p i` inside its block, an environment read of
+`v` at `a` has `Mem.EnvOps` or `Mem.EnvPlaceFail` exactly when
+`FragReadable` holds (for the bounded placements, see
+`byteMayRead_of_bounded`). Another byte is no response the environment
+can make (docs/C-SEMANTICS.md, *The environment*). -/
 theorem read_frag_classified {A : Nat → Prop} {m : Mem} {a : Nat} {b : BlockId} {blk : Block} {base : Nat}
     {p : Ptr} {i : Nat} (v : BitVec 8)
     (hsa : m.SharedAt a b blk base) (hc : blk.contents (a - base) = .frag p i)
     (hall : ∀ b' blk' base', m.SharedAt a b' blk' base' → blk'.contents (a - base') = .frag p i)
     (hin : m.FragsInBlock [.frag p i]) :
-    (∃ m', m.EnvOps A [.read a v] m') ∨ m.EnvPlaceFail A [.read a v] ∨
-      ((¬ ∃ m₁, m.ExposeFrags [.frag p i] m₁ ∧
-          (m₁.intByte (.frag p i) = some v ∨ m₁.intByte (.frag p i) = none)) ∧
-        ((∃ m₁, m.ExposeFrags [.frag p i] m₁) ∨ ¬ FragPlaced m p i v) ∧
-        (¬ ∃ m', m.EnvOps A [.read a v] m') ∧ ¬ m.EnvPlaceFail A [.read a v]) := by
-  by_cases h1 : ∃ m₁, m.ExposeFrags [.frag p i] m₁ ∧
-      (m₁.intByte (.frag p i) = some v ∨ m₁.intByte (.frag p i) = none)
-  · rcases read_frag_covered (A := A) hsa hc hin (.inl h1) with h | h
-    · exact .inl h
-    · exact .inr (.inl h)
-  · -- No `ReadOK` at `a`: it would give `h1`.
-    have hro : ∀ m', ¬ m.ReadOK a v m' := fun m' ⟨b', blk', base', m₁, hs', he, hby, _⟩ => by
-      rw [hall _ _ _ hs'] at he hby; exact h1 ⟨m₁, he, hby⟩
-    have hops : ¬ ∃ m', m.EnvOps A [.read a v] m' := fun ⟨m', h⟩ => by
-      cases h with
+    ((∃ m', m.EnvOps A [.read a v] m') ∨ m.EnvPlaceFail A [.read a v]) ↔ FragReadable m p i v := by
+  constructor
+  · have hro : ∀ m', m.ReadOK a v m' → FragReadable m p i v := fun m' ⟨b', blk', base', m₁, hs', he, hby, _⟩ => by
+      rw [hall _ _ _ hs'] at he hby; exact .inl ⟨m₁, he, hby⟩
+    rintro (⟨m', h⟩ | h)
+    · cases h with
       | read hr _ => exact hro _ hr
-    by_cases h2 : ∃ m₁, m.ExposeFrags [.frag p i] m₁
-    · refine .inr (.inr ⟨h1, .inl h2, hops, fun h => ?_⟩)
-      cases h with
-      | readExpose hs' _ _ hno => rw [hall _ _ _ hs'] at hno; exact hno h2
-      | readClosure hs' he hby _ => rw [hall _ _ _ hs'] at he hby; exact h1 ⟨_, he, hby⟩
+    · cases h with
+      | readExpose hs' _ hm hno => rw [hall _ _ _ hs'] at hm hno; exact .inr ⟨hno, hm⟩
+      | readClosure hs' he hby _ => rw [hall _ _ _ hs'] at he hby; exact .inl ⟨_, he, hby⟩
       | read hr _ => exact hro _ hr
-    · by_cases h3 : FragPlaced m p i v
-      · rcases read_frag_covered (A := A) hsa hc hin (.inr ⟨h2, h3⟩) with h | h
-        · exact .inl h
-        · exact .inr (.inl h)
-      · refine .inr (.inr ⟨h1, .inr h3, hops, fun h => ?_⟩)
-        cases h with
-        | readExpose hs' _ hm _ => rw [hall _ _ _ hs'] at hm; exact h3 hm
-        | readClosure hs' he _ _ => rw [hall _ _ _ hs'] at he; exact h2 ⟨_, he⟩
-        | read hr _ => exact hro _ hr
+  · exact read_frag_covered hsa hc hin
 
 /-- A pending call of `g`, returning `int`. -/
 def gFrame (c : ExprCont) (k : Cont) (a : Act) : Frame := .pending "g" [] [] SemTests.intTy (.hole []) c k a

@@ -16260,7 +16260,7 @@ MUTATIONS += [
                  "      AsmOutsApart")],
          test=(C_TESTS_DEEP, "asm_place_refused_not_ub")),
     dict(id="rf-asmplace-apart",
-         what="AsmOutsApart at the outputs' alignments: overlapping register outputs of an object no placement aligns make an unplaceable asm block undefined",
+         what="AsmOutsApart with the outputs' alignments for 1 in its two Mem.Resolve premises",
          file=C_ASM,
          hunks=[("    m.Resolve (m.norm p) c.size 1 b off → m.Resolve (m.norm q) c'.size 1 b' off' →\n",
                  "    m.Resolve (m.norm p) c.size al b off → m.Resolve (m.norm q) c'.size al' b' off' →\n")],

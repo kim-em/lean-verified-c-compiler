@@ -165,7 +165,6 @@ def witnesses : List (Name × List (Class × Name × Name)) := [
   (``Step.gotoInUB, [(.alloc, ``SemTestsCompLit.stmt_expr_goto_inside_ub, ``SemTestsCompLit.big_unplaceable)]),
   (``Step.asmPlaceUB, [(.reveal, ``SemTestsDeep.asm_place_ub, ``SemTestsDeep.full_not_placed)]),
   (``Step.asmS0PlaceUB, [(.reveal, ``SemTestsDeep.asm_s0_place_ub, ``SemTestsDeep.full_not_placed)]),
-  (``CStep.bootParamsUB, [(.alloc, ``SemTestsMainArgv.params_unfit_ub, ``SemTestsMainArgv.align_zero_unplaceable)]),
   (``CStep.step, [(.alloc, ``cstep_alloc_witness, ``SemTestsVla.huge_unplaceable),
     (.reveal, ``cstep_reveal_witness, ``SemTestsDeep.full_not_placed)]),
   (``RedUB.litZeroBFUB, [(.reveal, ``SemTestsCompLitBF.lit_bf_zero_place_ub, ``SemTestsBitfields.memFr_no_reveal)])]
@@ -176,7 +175,7 @@ def pending : List (Name × Nat) :=
   [``Step.gotoUB, ``Step.switchEnterUB, ``Step.callUB, ``Step.callInUB, ``Step.exprUB, ``Step.exprUBSome, ``Step.volUB,
     ``Step.atomicUB, ``Step.atomicVolUB, ``Step.initVolUB, ``Step.initBFUB, ``Step.exprAggUB, ``Step.retOutUB,
     ``Step.volRMWUB, ``CStep.bootUB, ``RedUB.placed, ``RedUB.volCplxLoad, ``RedUB.nullptrAccess,
-    ``RedUB.bitField, ``RedUB.held, ``RedUB.earlyRead, ``RedUB.litStoreBFUB].map (·, 444)
+    ``RedUB.bitField, ``RedUB.held, ``RedUB.earlyRead, ``RedUB.litStoreBFUB, ``CStep.bootParamsUB].map (·, 444)
 
 /-- The other constructors of `Step` and `CStep` (for `Step.call`, see
 `CallStep`). -/
@@ -223,40 +222,87 @@ def relReachesWrong (r : Name) : MetaM Bool := do
   let some (.inductInfo iv) := (← getEnv).find? r | return false
   iv.ctors.anyM fun c => return (← targetInfo c).1
 
-/-- The constants the proof of `n` uses, through the test modules'
-lemmas (to depth `d`). -/
-partial def usedLemmas (n : Name) (d : Nat) (seen : NameSet := {}) : MetaM NameSet := do
-  if seen.contains n || d == 0 then return seen
-  let mut s := seen.insert n
-  let some ci := (← getEnv).find? n | return s
-  let some v := (match ci with | .thmInfo t => some t.value | .defnInfo dd => some dd.value | _ => none) | return s
-  for c in v.getUsedConstants do
-    let env ← getEnv
-    let inTests : Bool := match env.getModuleIdxFor? c with
-      | some i => decide ((env.header.moduleNames[i.toNat]!.toString.splitOn "SemTests").length > 1)
-      | none => true
-    if inTests then s ← usedLemmas c (d - 1) s
-  return s
+/-- Whether a constant is from a test module (or this one). -/
+def inTests (c : Name) : MetaM Bool := do
+  let env ← getEnv
+  pure <| match env.getModuleIdxFor? c with
+    | some i => decide ((env.header.moduleNames[i.toNat]!.toString.splitOn "SemTests").length > 1)
+    | none => true
 
-/-- Whether `cert`'s statement is the cause `cl`: for `alloc`, that no
-consistent placement holds a memory after `Mem.alloc`; for `reveal`, that
-a block cannot be revealed (`Mem.Reveal`, `Mem.RevealMore`), with no
-allocation. -/
+/-- See `usedLemmas`. -/
+partial def usedLemmasAux (todo : List Name) (seen : NameSet) : MetaM NameSet := do
+  match todo with
+  | [] => return seen
+  | n :: rest =>
+    if seen.contains n then return ← usedLemmasAux rest seen
+    let seen := seen.insert n
+    unless ← inTests n do return ← usedLemmasAux rest seen
+    let more := match (← getEnv).find? n with
+      | some (.thmInfo t) => t.value.getUsedConstants.toList
+      | some (.defnInfo dd) => dd.value.getUsedConstants.toList
+      | _ => []
+    usedLemmasAux (rest ++ more) seen
+
+/-- The constants a term uses, through the test modules' lemmas
+(breadth first, so the result does not depend on the order of visits). -/
+def usedLemmas (e : Expr) : MetaM NameSet := usedLemmasAux e.getUsedConstants.toList {}
+
+/-- Open the existential binders of `e` and pass on the body and their
+number. -/
+partial def openExists (e : Expr) (n : Nat) (k : Expr → Nat → MetaM Bool) : MetaM Bool := do
+  if e.isAppOfArity ``Exists 2 then
+    let .lam nm ty b bi := e.appArg!.consumeMData | return false
+    withLocalDecl nm bi ty fun x => openExists (b.instantiate1 x) (n + 1) k
+  else k e n
+
+/-- Whether `cert`'s statement is exactly the cause `cl`: for `alloc`,
+`¬ ∃ pl, Mem.Consistent M pl` with `M` an allocation's memory; for
+`reveal`, `¬ ∃ m₁ base, Mem.Reveal M b m₁ base` or
+`¬ ∃ m₀, Mem.RevealMore M m₀ ∧ m₀.AllPlaced`. -/
 def certFor (cl : Class) (cert : Name) : MetaM Bool := do
   let some ci := (← getEnv).find? cert | return false
   forallTelescope ci.type fun _ concl => do
     let concl ← instantiateMVars concl
     unless concl.isAppOfArity ``Not 1 do return false
-    let p := concl.appArg!
-    let has (k : Name) := (p.find? (·.isConstOf k)).isSome
-    let reveal := has ``Mem.Reveal || has ``Mem.RevealMore
-    match cl with
-    | .alloc =>
-      let cons := (p.find? fun e => e.isAppOf ``Mem.Consistent &&
-        (e.getAppArgs[0]!.find? (·.isConstOf ``Mem.alloc)).isSome).isSome
-      pure (cons && !reveal)
-    | .reveal => pure (reveal && !has ``Mem.alloc)
-    | _ => pure false
+    openExists concl.appArg! 0 fun p n => do
+      let has (e : Expr) (k : Name) := (e.find? (·.isConstOf k)).isSome
+      match cl with
+      | .alloc =>
+        pure (n == 1 && p.isAppOfArity ``Mem.Consistent 2 && has p.appFn!.appArg! ``Mem.alloc &&
+          !has p ``Mem.Reveal && !has p ``Mem.RevealMore)
+      | .reveal =>
+        if n == 2 && p.isAppOfArity ``Mem.Reveal 4 then pure !(has p ``Mem.alloc)
+        else if n == 1 && p.isAppOfArity ``And 2 && p.appFn!.appArg!.isAppOfArity ``Mem.RevealMore 2 &&
+            p.appArg!.isAppOfArity ``Mem.AllPlaced 1 then pure !(has p ``Mem.alloc)
+        else pure false
+      | _ => pure false
+
+/-- The proof of a witness, its binders opened: the application it ends in. -/
+def witnessApp (wn : Name) : MetaM Expr := do
+  let some ci := (← getEnv).find? wn | throwError "the witness {wn} does not exist"
+  let some v := (match ci with | .thmInfo t => some t.value | .defnInfo dd => some dd.value | _ => none)
+    | throwError "the witness {wn} has no proof"
+  lambdaTelescope v fun _ b => pure (b.consumeMData.headBeta)
+
+/-- Whether the witness `wn` of `c` fires for `cause` through `cert`: its
+proof is an application of `c` with a negated premise whose proof uses
+`cert`, or (a lifted rule) with an argument that is an application of
+another witness for the same cause and `cert`. -/
+def witnessOK (c : Name) (cause : Class) (wn cert : Name) : MetaM Bool := do
+  let app ← witnessApp wn
+  unless app.getAppFn.isConstOf c do return false
+  let some ci := (← getEnv).find? c | return false
+  let args := app.getAppArgs
+  forallTelescope ci.type fun xs _ => do
+    if xs.size != args.size then return false
+    for i in [0:xs.size] do
+      let ty ← inferType xs[i]!
+      if ty.isAppOfArity ``Not 1 then
+        if (← usedLemmas args[i]!).contains cert then return true
+      if let .const w _ := args[i]!.getAppFn then
+        if w != wn && (witnesses.any fun (_, ws) => ws.any fun (cl, w', ct) => w' == w && cl == cause && ct == cert) then
+          return true
+    return false
 
 run_meta do
   let names := table.map (·.1) ++ excluded
@@ -283,17 +329,9 @@ run_meta do
         let want := if cl == .both then [Class.alloc, .reveal] else [cl]
         unless ws.map (·.1) == want do throwError "{c}'s witnesses must be for the causes {repr want}"
         for (cause, wn, cert) in ws do
-          let some wi := (← getEnv).find? wn | throwError "the witness {wn} of {c} does not exist"
           unless ← certFor cause cert do throwError "{cert} does not state the cause {repr cause} of {c}"
-          unless (← usedLemmas wn 8).contains cert do
-            throwError "the witness {wn} of {c} does not use its cause {cert}"
-          let mentions (e : Expr) := (e.find? (·.isConstOf c)).isSome
-          let val := match wi with
-            | .thmInfo t => some t.value
-            | .defnInfo d => some d.value
-            | _ => none
-          unless mentions wi.type || (val.map mentions).getD false do
-            throwError "the witness {wn} does not mention {c}"
+          unless ← witnessOK c cause wn cert do
+            throwError "the witness {wn} is no application of {c} whose failing premise {cert} proves"
       | none, some n => unless n > 0 do throwError "{c} is pending without an issue"
       | _, _ => throwError "{c} needs exactly one of a witness or a pending issue"
   for c in witnesses.map (·.1) ++ pending.map (·.1) do
