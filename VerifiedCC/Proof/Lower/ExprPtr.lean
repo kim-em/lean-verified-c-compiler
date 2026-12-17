@@ -70,6 +70,7 @@ theorem step_ptrToInt_stuck {cf fe : Bool} {e : Ast.Expr} {ty : QualType} {k : C
               exact Classical.byContradiction fun hn => hc ⟨m₄, a₄, h₄, hn⟩
             exact .inr (.ptrToIntRange hty hl h₄ fun hin => hnf ((inRange_iff_intFits hs hnb _).1 hin))
         | _ => simp_all
+      | convEnumFlt hk' => rcases hk' with h | h | h <;> cases h
     · exact .inl ⟨inSlice1 rfl hn, hr⟩
   · exact hw.ctx (isCtx_one _ _)
 

@@ -218,6 +218,8 @@ theorem stuck_builtin {nm : String} {fe : Bool} {b : Builtin} {e : Ast.Expr} {ty
     | builtin _ =>
       obtain ⟨z, -, -, -, hz, -, -⟩ := Proof.Lower.BitOps.eval_bitExpr hb hx.1
       exact hst ⟨_, _, .set hz⟩
+    | fltBuiltin hf _ =>
+      cases b <;> first | (simp [C.fltBuiltinOp] at hf; done) | (simp [Compile.BitOps.bitExpr?, Compile.BitOps.widthOf] at hb; done)
     | vaStart | vaEnd => simp [BitOps.bitExpr?, BitOps.widthOf] at hb
   · exact hw.ctx (isCtx_one _ _)
 
@@ -370,8 +372,8 @@ theorem step_assign {lv rv : Ast.Expr} {ty : QualType} {kl kr : C.RExpr} {t : St
 
 /-! ### The lowered `ite` of `&&`, `||` and `?:`
 
-From a ready state (`MR.logAndReady`, `MR.logOrReady`,
-`MR.condVoidReady`, `MR.condValReady`), the lowered `ite` branches on the
+From a ready state (`MRAt.logAndReady`, `MRAt.logOrReady`,
+`MRAt.condVoidReady`, `MRAt.condValReady`), the lowered `ite` branches on the
 truth value `b` of the condition (`Lc.Step.ite`), and C takes the node's
 first rule (`Red.logAndL`, `Red.logOrL`, `Red.condL`) with the same `b`,
 in the same memory; the match continues with the chosen branch. -/
@@ -388,7 +390,7 @@ variable {X : ECtx} {m₀ : C.Mem} {x y : Ast.Expr} {ty : QualType} {w : C.Val} 
   {cv : (w : Bits) × (s : Bool) × Expr (.int w s)} {cb : List St} {vb : AExpr} {sb : St} {v : C.Val} {b : Bool}
 
 /-- **`a && b` from its ready state**: C's `Red.logAndL`; when true, the
-second operand runs (`MR.logRight`), when false the value 0 is set. -/
+second operand runs (`MRAt.logRight`), when false the value 0 is set. -/
 theorem ite_logAnd (hr : Ready G ρ m w cv) (hn : n ≤ n₂) (hy : LowR X y (n₂ + 1) cb (some vb) n₃)
     (hsb : TruthR ⟨n₂⟩ vb sb) (hv : cv.2.2.eval G ρ = some v) (hb : C.truth m v = some b) :
     C.Red ⟨L, a⟩ (.op (.logAnd x y) ty [.val w fp]) m
@@ -418,7 +420,7 @@ theorem ite_logOr (hr : Ready G ρ m w cv) (hn : n ≤ n₂) (hy : LowR X y (n�
   · exact .valSet rfl (TyOK.int (intFits_one _ _)) hn (by omega)
 
 /-- **A `void` `?:` from its ready state**: C's `Red.condL`; the chosen
-operand runs (`MR.condVoidRight`; it has no lowered result by `Typed`,
+operand runs (`MRAt.condVoidRight`; it has no lowered result by `Typed`,
 `condVoid_branch`). -/
 theorem ite_condVoid {Y : Typed.Ctx} {c : Ast.Expr} {cc : ValueCat} {l : SrcPos} {ca cb' : List St}
     {ra rb : Option AExpr} {n₄ : Nat} (hsrc : SrcT Y (.mk (.cond c x y) ty cc l)) (hvt : ty.ty = .void)
@@ -437,7 +439,7 @@ theorem ite_condVoid {Y : Typed.Ctx} {c : Ast.Expr} {cc : ValueCat} {l : SrcPos}
 
 /-- **A `?:` with a value from its ready state**: C's `Red.condL`; the
 chosen operand runs and its result is copied into the node's temporary
-(`MR.condValRight`). -/
+(`MRAt.condValRight`). -/
 theorem ite_condVal {c : Ast.Expr} {t : Sty} {ca cb' : List St} {ea eb : Expr t} {n₄ : Nat} (hvt : ty.ty ≠ .void)
     (hr : Ready G ρ m w cv) (hn : n ≤ n₂) (hx : LowR X x (n₂ + 1) ca (some ⟨t, ea⟩) n₃)
     (hy : LowR X y n₃ cb' (some ⟨t, eb⟩) n₄) (hv : cv.2.2.eval G ρ = some v) (hb : C.truth m v = some b) :
@@ -458,7 +460,7 @@ end Ite
 
 /-- A compound literal is not typed (the intake refuses it). -/
 theorem not_srcT_compoundLit {Y : Typed.Ctx} {x s ty c l} : ¬ SrcT Y (.mk (.compoundLit x s) ty c l) := by
-  simp [SrcT, Typed.expr, Typed.lvalue, Typed.callee, Typed.node']
+  simp [SrcT, SrcTAt, Typed.expr, Typed.lvalue, Typed.callee, Typed.node']
 
 /-- A redex step keeps `TR`: the operands of an unfolded node are typed
 (`srcT_kids`), and so are the operands a sequenced operator evaluates
@@ -494,13 +496,16 @@ theorem red_TR {Y : Typed.Ctx} {X : C.Ctx} {r r' : C.RExpr} {m m' : C.Mem} (h : 
   | intPtrAdd | loadNullptr | assignNullptr | cmpNullptr =>
     exact .val
   | litStart | litStartAgg => exact absurd (tr_src hr) not_srcT_compoundLit
-  | litPick | litZero | litZeroSplit | litString | litDone => obtain ⟨⟨c, l, hs⟩, -⟩ := tr_op hr; exact absurd hs not_srcT_compoundLit
-  | litStore => exact .val
-  | litPickBF | litZeroBF => obtain ⟨⟨c, l, hs⟩, -⟩ := tr_op hr; exact absurd hs not_srcT_compoundLit
-  | litStoreBF | litBFIndet => exact .val
+  | litPick | litZero | litZeroAgg | litString | litDone | litHold | litStore =>
+    obtain ⟨⟨c, l, hs⟩, -⟩ := tr_op hr; exact absurd hs not_srcT_compoundLit
+  | litEval => cases hr with | seqd hs => obtain ⟨c, l, hs⟩ := hs; exact absurd hs not_srcT_compoundLit
+  | litPickBF | litZeroBF | litStoreBF | litBFIndet =>
+    obtain ⟨⟨c, l, hs⟩, -⟩ := tr_op hr; exact absurd hs not_srcT_compoundLit
   | vaStart | vaEnd | vaCopy | vaArgReg | vaArgOvf => exact .val
   | bfLoad | bfAssign | bfAssignIndet | bfCompound | bfFCompound | bfIncDec => exact .val
   | loadAgg | assignAgg | memberVal | memberValAgg | castAgg => exact .val
+  | convEnumFlt => exact .val
+  | objectSize | overflowP | fltBuiltin => exact .val
 
 /-- `TR` of an expression gives it of the redex at a position, and back
 for the expression with the redex replaced by one with `TR`. -/

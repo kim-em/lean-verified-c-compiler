@@ -16,7 +16,7 @@ import VerifiedCC
 A `.c` input goes through `lean-c-frontend` and the first-slice intake
 (`Driver.Frontend`), then through the verified pipeline
 (`Compile.compileUnit`, the function both main theorems are about:
-lower, linearise, select, emit), whose program the asm library prints
+lower, linearise, ssa, select, emit), whose program the asm library prints
 as GNU `as` source (`Driver/CUnit.lean`). A unit outside the slice, or one
 the compiler rejects (`CompileError.rejected`), gets its reasons and a
 non-zero exit; an internal error (`CompileError.internal`, unreachable on
@@ -309,6 +309,18 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
   let pre ← if finalLink && !o.dryRun then recordScan ref (fun p : UnitRecord.Prescan => p.files) (UnitRecord.prescan o (isFreestanding o))
     else pure {}
   let scanned := pre.found
+  -- What compiling C is known to refuse, before any other refusal can
+  -- exit with the report still on (Codex round 8 on PR #213: `-C -pie
+  -- --time-report=x.c x.c`), and the C23 host check of the recorded units
+  -- the link names, before the link runs and their headers are probed.
+  withoutReport ref do
+    cPreflight o fo
+    unless o.dryRun do
+      for f in scanned.eraseDups do
+        unless f.member do
+          if let .ok d := UnitRecord.decode f.record then
+            if let .ok rfo := CUnit.replayOptions d then
+              if let some e ← c23HostRefusal rfo (CUnit.underCwd d.cwd d.path) then die e
   if o.dryRun && uncheckedFinalLink o then
     -- `-###` reads no input, so whether the link has records is not
     -- known: the decision is conditional (PR 61's first review).
@@ -352,10 +364,8 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
     -- output's: which file that is cannot be told.
     if userMap.any (·.contains '%') then
       die "lean-cc: a checked link writes the linker's map where the user's -Map names it after the checks; a map name with '%' is not supported with it"
-  -- What compiling C is known to refuse, refused before the startup
-  -- object is assembled and before any scratch directory is made
-  -- (`cPreflight` runs again in `build`; Codex round 5 on PR #213).
-  if free then withoutReport ref (cPreflight o fo)
+  -- (`cPreflight` ran above, before the startup object is assembled and
+  -- before any scratch directory is made; Codex round 5 on PR #213.)
   let mapDir ← if readsMap then some <$> mkTempDir else pure none
   let mapFile := mapDir.map (· ++ "/link.map")
   -- Where the user's map goes (ld writes a map given a directory into

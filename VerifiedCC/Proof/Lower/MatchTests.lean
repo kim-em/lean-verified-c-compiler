@@ -1,0 +1,176 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCC.Proof.Lower.ExprOwnMore
+
+/-!
+# Tests of the match with the flag on
+
+Regressions for `MRAt`'s floating constructors and `ArgsTy`, and for
+catching up and decomposing with the flag, which the executable tests of
+the lowering (`LowerTests.lean`) do not reach:
+
+- a floating compound assignment's match has the result the lowering
+  stores back, the temporary of the conversion to the object's type, not
+  the value it loaded (C17 6.5.16p3: the value of the left operand after
+  the assignment);
+- with the flag, an argument of a `double` expression must be a binary64
+  value (`FltOk`; `ValOk` says nothing of a floating type), so a binary32
+  value that the prototype's conversion should have widened (C17
+  6.5.2.2p7) does not match, in `ArgsTy` and in the call match itself;
+- `x++` of a floating object has the value loaded, `++x` the value stored
+  (C17 6.5.2.4p2, 6.5.3.1p2);
+- `x && y` of floating operands: the branch tests `ftruth x` (`CondRAt.flt`)
+  and the result is `ftruth y` (`TruthRAt.flt`), an `int` (C17 6.5.13);
+- a `float` and a `double` constant, which the lowering gives no code,
+  are caught up on: C evaluates each to the lowered constant's bit
+  pattern, of its format (`fconst_cu`; C17 6.4.4.2p5);
+- `-x` of a floating operand whose code has run is a head whose own code
+  is the `fneg`, and it matches as the node (`OwnAt.toMR`);
+- `-x` of a floating object `x` whose load has not run decomposes at the
+  load, with the `fneg` after it (`dec_fneg`).
+
+Owner: lane A (`Lower.correct`).
+-/
+
+namespace VerifiedCC.Proof.Lower.MatchTests
+
+open CFrontend CFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
+open VerifiedCC.Proof.Lower
+
+/-- A floating compound assignment matches with the stored temporary
+`n₂ + 3` as its result. -/
+example {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem}
+    {op ak lv rv ct tc fc ty kl kr n cl a n₁ cr f er n₂ tl al o y z fe}
+    (hl : MLAt X G ρ m true kl n cl a n₁) (hr : MRAt X G ρ m true kr n₁ cr (some ⟨.flt f, er⟩) n₂)
+    (hs : Seq2 cl kr) (h₁ : styOf? X.T lv.ty.ty true = some tl) (h₂ : styOf? X.T ct.ty true = some (.flt f))
+    (h₃ : lv.ty.ty ≠ .int .bool) (h₄ : C.alignOf X.T lv.ty.ty = some al) (h₅ : C.arithFltOf X.T ak = some f)
+    (h₆ : fbinOf op = some o) (hy : FltConvR ⟨tl, .temp ⟨n₂⟩⟩ (.flt f) (n₂ + 1) y)
+    (hz : FltConvR ⟨.flt f, .temp ⟨n₂ + 2⟩⟩ tl (n₂ + 3) z) :
+    MRAt X G ρ m true (.op (.compoundAssign op ak lv rv ct tc fc fe) ty [kl, kr]) n
+      (cl ++ cr ++ [.instr (.load (⟨n₂⟩ : Temp tl) a al), y,
+        .instr (.farith ⟨n₂ + 2⟩ o (.temp (⟨n₂ + 1⟩ : Temp (.flt f))) er), z,
+        .instr (.store a (.temp (⟨n₂ + 3⟩ : Temp tl)) al)])
+      (some ⟨tl, .temp ⟨n₂ + 3⟩⟩) (n₂ + 4) :=
+  .fcompound hl hr hs h₁ h₂ h₃ h₄ h₅ h₆ hy hz
+
+/-- An unqualified `double`. -/
+def dblQ : QualType := .mk (.float .double) {} none
+
+/-- An expression of type `double`. -/
+def dblE : Ast.Expr := .mk (.floatConst (.binary64 0)) dblQ default default
+
+/-- With the flag, a binary64 argument of a `double` expression has its type. -/
+example : ArgsTy true [dblE] [⟨.flt .f64, .temp ⟨0⟩⟩] := by
+  show Pw (fun (e : Ast.Expr) (v : AExpr) => ValOk e.ty (some v) ∧ FltOk e.ty (some v)) _ _
+  have hs : Frontend.Slice.QualType.slice? dblQ = none := by decide
+  exact .cons ⟨(fun τ hτ => by rw [show dblE.ty = dblQ from rfl, hs] at hτ; cases hτ),
+    fltOk_styOf (ty := dblQ) (by decide) _⟩ .nil
+
+/-- A binary32 argument of a `double` expression does not. -/
+theorem f32_notDbl : ¬ ArgsTy true [dblE] [⟨.flt .f32, .temp ⟨0⟩⟩] := by
+  intro h
+  cases h with
+  | cons h _ =>
+    obtain ⟨v, hv, hs⟩ := h.2 .double (by decide)
+    cases hv
+    revert hs
+    decide
+
+/-- The argument types of a call's match. -/
+theorem call_argsTy {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {fl fn args fty ty kf ks n code r n'}
+    (h : MRAt X G ρ m fl (.op (.call fn args fty) ty (kf :: ks)) n code r n') :
+    ∃ pre dst callee sig vs, code = pre ++ [.instr (.call dst callee sig vs)] ∧ ArgsTy fl args.toList vs := by
+  cases h with
+  | callVoid _ _ _ _ _ hty => exact ⟨_, _, _, _, _, rfl, hty⟩
+  | callVal _ _ _ _ _ hty => exact ⟨_, _, _, _, _, rfl, hty⟩
+
+/-- With the flag, no call of a `double` argument matches code passing a
+binary32 value: both call constructors ask for `ArgsTy true`. -/
+example {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {fn fty ty kf ks n pre dst callee sig r n'}
+    (h : MRAt X G ρ m true (.op (.call fn #[dblE] fty) ty (kf :: ks)) n
+      (pre ++ [.instr (.call dst callee sig [⟨.flt .f32, .temp ⟨0⟩⟩])]) r n') : False := by
+  obtain ⟨pre', dst', callee', sig', vs, hc, hty⟩ := call_argsTy h
+  have hl := congrArg List.getLast? hc
+  simp at hl
+  obtain ⟨-, -, -, rfl⟩ := hl
+  exact f32_notDbl hty
+
+/-- `x++` of a floating object: the value loaded, `n₁`. -/
+example {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {inc lv ak ct ty kl n cl a n₁ f al fe}
+    (hl : MLAt X G ρ m true kl n cl a n₁) (h₁ : styOf? X.T lv.ty.ty true = some (.flt f))
+    (h₂ : styOf? X.T ct.ty true = some (.flt f)) (h₃ : C.alignOf X.T lv.ty.ty = some al)
+    (h₄ : C.arithFltOf X.T ak = some f) :
+    MRAt X G ρ m true (.op (.incDec false inc lv ak ct fe) ty [kl]) n
+      (cl ++ [.instr (.load (⟨n₁⟩ : Temp (.flt f)) a al),
+        .instr (.farith ⟨n₁ + 1⟩ (if inc then .add else .sub) (.temp ⟨n₁⟩) (fltOneE f)),
+        .instr (.store a (.temp (⟨n₁ + 1⟩ : Temp (.flt f))) al)])
+      (some ⟨.flt f, .temp ⟨n₁⟩⟩) (n₁ + 2) :=
+  .fincDec hl h₁ h₂ h₃ h₄
+
+/-- `++x` of a floating object: the value stored, `n₁ + 1`. -/
+example {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {inc lv ak ct ty kl n cl a n₁ f al fe}
+    (hl : MLAt X G ρ m true kl n cl a n₁) (h₁ : styOf? X.T lv.ty.ty true = some (.flt f))
+    (h₂ : styOf? X.T ct.ty true = some (.flt f)) (h₃ : C.alignOf X.T lv.ty.ty = some al)
+    (h₄ : C.arithFltOf X.T ak = some f) :
+    MRAt X G ρ m true (.op (.incDec true inc lv ak ct fe) ty [kl]) n
+      (cl ++ [.instr (.load (⟨n₁⟩ : Temp (.flt f)) a al),
+        .instr (.farith ⟨n₁ + 1⟩ (if inc then .add else .sub) (.temp ⟨n₁⟩) (fltOneE f)),
+        .instr (.store a (.temp (⟨n₁ + 1⟩ : Temp (.flt f))) al)])
+      (some ⟨.flt f, .temp ⟨n₁ + 1⟩⟩) (n₁ + 2) :=
+  .fincDec hl h₁ h₂ h₃ h₄
+
+/-- `x && y` of floating operands, `x` evaluated: the `ite` on `ftruth x`,
+and in its true branch `y`'s code and its truth value `ftruth y` set into
+the result temporary. -/
+example {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {a b ty ka n ca f x n₁ cb f' y n₃}
+    (ha : MRAt X G ρ m true ka n ca (some ⟨.flt f, x⟩) n₁) (hb : LowRAt X true b (n₁ + 1) cb (some ⟨.flt f', y⟩) n₃) :
+    MRAt X G ρ m true (.op (.logAnd a b) ty [ka]) n
+      (ca ++ [] ++ [.ite (.ftruth x) (seqList (cb ++ [.instr (.set (⟨n₁⟩ : Temp .cint) (.ftruth y))]))
+        (.instr (.set (⟨n₁⟩ : Temp .cint) (constOf .b32 true 0)))])
+      (some ⟨.cint, .temp ⟨n₁⟩⟩) n₃ :=
+  .logAnd ha .flt hb .flt
+
+/-- An unqualified `float`. -/
+def fltQ : QualType := .mk (.float .float) {} none
+
+/-- A `double` constant, `1.0`: C evaluates it to its bit pattern, the
+value of the lowered `fconst`, a binary64 value of the lowered type. -/
+example {L : C.Linked} {a : C.Act} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem}
+    (hT : L.target = Target.x86_64_linux) :
+    CU L a G ρ (.src (.mk (.floatConst (.binary64 0x3FF0000000000000)) dblQ default default)) m
+      (some ⟨.flt .f64, .fconst (f := .f64) 0x3FF0000000000000⟩) :=
+  fconst_cu hT rfl (by decide) rfl
+
+/-- A `float` constant, `1.0f`: the same, a binary32 value. -/
+example {L : C.Linked} {a : C.Act} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem}
+    (hT : L.target = Target.x86_64_linux) :
+    CU L a G ρ (.src (.mk (.floatConst (.binary32 0x3F800000)) fltQ default default)) m
+      (some ⟨.flt .f32, .fconst (f := .f32) 0x3F800000⟩) :=
+  fconst_cu hT rfl (by decide) rfl
+
+/-- `-x` of a floating operand whose code has run: the head's own code is
+the `fneg` into the next temporary, and the head matches as the node. -/
+example {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {ak e ty k n f x n₁}
+    (h : MRAt X G ρ m true k n [] (some ⟨.flt f, x⟩) n₁) (hk : C.arithFltOf X.T ak = some f) :
+    MRAt X G ρ m true (.op (.unary .neg ak e) ty [k]) n [.instr (.set (⟨n₁⟩ : Temp (.flt f)) (.fneg x))]
+      (some ⟨.flt f, .temp ⟨n₁⟩⟩) (n₁ + 1) :=
+  OwnAt.toMR (.fneg h hk)
+
+/-- `-x` of a floating object `x` whose designator is evaluated but whose
+load has not run: the decomposition's head is the load, and the `fneg`
+follows it. -/
+example {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx} {Y : Frontend.Typed.Ctx} {ρ : Cfg.Temps} {m : C.Mem}
+    {ak e ty x xty kl n p n₁ f al cf fe}
+    (hl : MLAt X G ρ m true kl n [] p n₁) (hs : styOf? X.T xty.ty true = some (.flt f))
+    (hal : C.alignOf X.T x.ty.ty = some al) (hk : C.arithFltOf X.T ak = some f)
+    (hg : Progress.GR L a (.op (.unary .neg ak e) ty [.op (.conv .lvalue x cf fe) xty [kl]]))
+    (ht : TRAt Y true (.op (.unary .neg ak e) ty [.op (.conv .lvalue x cf fe) xty [kl]])) :
+    DecompAt L a X G Y ρ m true (.op (.unary .neg ak e) ty [.op (.conv .lvalue x cf fe) xty [kl]]) n
+      ([] ++ [.instr (.load (⟨n₁⟩ : Temp (.flt f)) p al)] ++
+        [.instr (.set (⟨n₁ + 1⟩ : Temp (.flt f)) (.fneg (.temp ⟨n₁⟩)))])
+      (MRPAt X G true n (some ⟨.flt f, .temp ⟨n₁ + 1⟩⟩) (n₁ + 2)) :=
+  dec_fneg (MRAt.load hl hs hal) hk (fun _ hg' ht' => DecompAt.own (.load hl hs hal) hg' ht') hg ht
+
+end VerifiedCC.Proof.Lower.MatchTests

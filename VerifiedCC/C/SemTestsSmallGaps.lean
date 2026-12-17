@@ -41,8 +41,8 @@ mutations:
 * a declaration without an initialiser reached again (6.8p3):
   `init_indet`;
 * GNU range designators: `range_temp_first` (the step that sets the
-  temporary may run first), `range_temp_order` (a step that reads it may
-  not run before);
+  temporary runs first), `range_temp_order` (a step that reads it does
+  not run before), `range_temps_in_order` (nor does a later range's);
 * returning from a `_Noreturn` function (C11 6.7.4p8):
   `noreturn_ret_ub`, `noreturn_cross_unit`, `noreturn_ext_ret_ub` (an
   external one), `noreturn_ext_bad_ret` (not for a malformed return).
@@ -108,9 +108,9 @@ compatible with entry 0 of the second (`enum e { B = 1, A = 0 }`), not
 with entry 1 (`enum e { A, B = 2 }`); entry 0 of the first (`enum d`)
 with neither. Within one unit, an entry is compatible only with itself. -/
 theorem enumRel_units :
-    LEn.enumRel 0 1 1 0 = true ∧ LEn.enumRel 0 1 1 1 = false ∧ LEn.enumRel 0 1 0 0 = false ∧
-      LEn.enumRel 1 0 0 1 = true ∧ LEn.enumRel 0 0 1 1 = true ∧ LEn.enumRel 0 0 0 1 = false ∧
-      LEn.enumRel 0 1 2 0 = false := by
+    (LEn.enumRel 0 1).rel 1 0 = true ∧ (LEn.enumRel 0 1).rel 1 1 = false ∧ (LEn.enumRel 0 1).rel 0 0 = false ∧
+      (LEn.enumRel 1 0).rel 0 1 = true ∧ (LEn.enumRel 0 0).rel 1 1 = true ∧ (LEn.enumRel 0 0).rel 0 1 = false ∧
+      (LEn.enumRel 0 1).rel 2 0 = false := by
   decide +kernel
 
 /-- The type `enum e` of the two units is the same type for function
@@ -125,9 +125,9 @@ theorem enum_tyCompat :
 /-- `(int *)p` with `p` an `int *` is `p` (C11 6.5.4p5; 6.3p2). -/
 theorem cast_ptr_identity (m : Mem) (p : Ptr) :
     Conv T m .cast (.pointer intTy) (.pointer intTy) (.ptr p) m (.ptr p) :=
-  .castPtr rfl (.inr (by decide))
+  .castPtr rfl (by decide)
 
-/-- `_Atomic(int) *`, which `tyCompat` does not compare. -/
+/-- `_Atomic(int) *`. -/
 def atomicPtr : CType := .pointer (.mk (.atomic (.int .int) 4 4) {} none)
 
 /-- `A *` with `typedef _Atomic(int) A;`: the same type, spelt with the
@@ -135,16 +135,16 @@ def atomicPtr : CType := .pointer (.mk (.atomic (.int .int) 4 4) {} none)
 def atomicPtrA : CType := .pointer (.mk (.atomic (.int .int) 4 4) {} (some "A"))
 
 /-- `(_Atomic(int) *)p` and `(double _Complex *)p` for a `p` of that type
-are the value itself, though `tyCompat` relates neither type to itself
-(6.3p2), and are in the slice; so is `(_Atomic(int) *)p` for an `A *p`. -/
+are the value itself (6.3p2), and are in the slice (`tyCompat` relates
+each type to itself, 6.2.7p1); so is `(_Atomic(int) *)p` for an `A *p`. -/
 theorem cast_ptr_identity_atomic (m : Mem) (p : Ptr) :
     Conv T m .cast atomicPtr atomicPtr (.ptr p) m (.ptr p) ∧
       Conv T m .cast atomicPtrA atomicPtr (.ptr p) m (.ptr p) ∧
       Conv T m .cast (.pointer (.mk (.complex .double) {} none)) (.pointer (.mk (.complex .double) {} none)) (.ptr p) m
-        (.ptr p) ∧ tyCompat atomicPtr atomicPtr = false ∧ ConvInSlice T .cast atomicPtr atomicPtr :=
-  ⟨.castPtr rfl (.inl (by decide +kernel)), .castPtr rfl (.inl (by decide +kernel)),
-    .castPtr rfl (.inl (by decide +kernel)), by decide +kernel,
-    by unfold ConvInSlice; exact .inr (.inr (.inr (.inr (.inr (.inr ⟨rfl, .inl ⟨_, rfl, .inl (by decide +kernel)⟩⟩)))))⟩
+        (.ptr p) ∧ tyCompat atomicPtr atomicPtr = true ∧ ConvInSlice T .cast atomicPtr atomicPtr :=
+  ⟨.castPtr rfl (by decide +kernel), .castPtr rfl (by decide +kernel),
+    .castPtr rfl (by decide +kernel), by decide +kernel,
+    by unfold ConvInSlice; exact .inr (.inr (.inr (.inr (.inr (.inr ⟨rfl, .inl ⟨_, rfl, by decide +kernel⟩⟩)))))⟩
 
 /-- No value conversion casts a structure to its own type: GNU's cast of
 one (GCC's manual, *Cast to a Union Type*) is `Red.castAgg`, which gives
@@ -159,10 +159,9 @@ pointer type is a `pointerToPointer` conversion, not an identity cast. -/
 theorem cast_identity_inSlice :
     ConvInSlice T .cast (.pointer intTy) (.pointer intTy) ∧ ConvInSlice T .cast (.composite 3) (.composite 3) ∧
       ¬ CastSame (.pointer intTy) (.pointer (.mk (.int .long) {} none)) := by
-  refine ⟨by unfold ConvInSlice; exact .inr (.inr (.inr (.inr (.inr (.inr ⟨rfl, .inl ⟨_, rfl, .inr (by decide)⟩⟩))))),
+  refine ⟨by unfold ConvInSlice; exact .inr (.inr (.inr (.inr (.inr (.inr ⟨rfl, .inl ⟨_, rfl, by decide⟩⟩))))),
     by unfold ConvInSlice; exact .inr (.inr (.inr (.inr (.inr (.inr ⟨rfl, .inr ⟨_, rfl, rfl⟩⟩))))), ?_⟩
-  rintro (⟨q, hq, hc | hc⟩ | ⟨c, hc, -⟩)
-  · cases hq; cases hc
+  rintro (⟨q, hq, hc⟩ | ⟨c, hc, -⟩)
   · cases hq; exact absurd hc (by decide)
   · cases hc
 
@@ -445,10 +444,7 @@ theorem nullptr_zero_vol_none (E : EnvSpec) (k : Cont) (a : Act) (stk : List Fra
     ¬ Step L2 E log (.stmt .null (.initRest 0 vnpTy [.zero #[]] k) a stk m) (some ev) s := by
   intro h
   cases h with
-  | initZeroVol hst hsub _ _ _ _ _ _ _ _ hnp =>
-    obtain ⟨hi, he⟩ := List.getElem?_eq_some_iff.mp hst
-    have hi' := Nat.lt_one_iff.mp (by simpa using hi); subst hi'
-    simp only [List.getElem_cons_zero, InitStep.zero.injEq] at he; subst he
+  | initZeroVol hsub _ _ _ _ _ _ _ hnp =>
     simp [subobject] at hsub; obtain ⟨-, rfl⟩ := hsub; exact hnp rfl
 
 /-- `nullptr_t n = f();` with `f` reaching its `}`: the missing value is
@@ -753,17 +749,18 @@ def rGet : Ast.Expr := .mk (.conv .lvalue rLv false false) intTy .rvalue default
 from the temporary's assignment, `a[1]` from the temporary. -/
 def rSteps : List InitStep := [.store #[.element 0] rSet, .store #[.element 1] rGet]
 
-theorem rVar_temp : actR.rangeTemp "__range.0" = true ∧ actX.rangeTemp "x" = false := by
+theorem rVar_temp : isRangeTempVar rVar = true := by
   decide +kernel
 
 /-- The step that sets the temporary may run first. -/
 theorem range_temp_first (E : EnvSpec) (k : Cont) (stk : List Frame) (m : Mem) :
     Step L2 E log (.stmt .null (.initRest 0 tableTy rSteps k) actR stk m) none
       (.expr (.src rSet) (.init 0 0 intTy) (.initRest 0 tableTy [.store #[.element 1] rGet] k) actR stk m) :=
-  .initStore (i := 0) rfl rfl (fun _ h => nomatch h) (fun _ _ h => by simp at h) (fun _ h => by simp at h)
+  .initStore rfl (fun _ h => nomatch h)
 
 /-- A step that reads the temporary may not run before the one that sets
-it: GCC evaluates the value once, before its stores. -/
+it: GCC evaluates the value once, before its stores, and every step is
+the first remaining one (C17 6.7.9p19). -/
 theorem range_temp_order (E : EnvSpec) (k : Cont) (stk : List Frame) (m : Mem) :
     ¬ Step L2 E log (.stmt .null (.initRest 0 tableTy rSteps k) actR stk m) none
       (.expr (.src rGet) (.init 0 4 intTy) (.initRest 0 tableTy [.store #[.element 0] rSet] k) actR stk m) := by
@@ -771,10 +768,7 @@ theorem range_temp_order (E : EnvSpec) (k : Cont) (stk : List Frame) (m : Mem) :
   generalize hs : State.expr (.src rGet) (.init 0 4 intTy) (.initRest 0 tableTy [.store #[.element 0] rSet] k) actR
     stk m = s' at h
   cases h with
-  | @initStore _ _ _ i _ _ _ _ _ _ _ _ hi _ _ _ hord =>
-    match i, hi with
-    | 0, hi => cases hi; cases hs
-    | 1, hi => cases hi; exact absurd (hord _ (List.mem_singleton_self _)) (by decide +kernel)
+  | initStore => cases hs
   | _ => cases hs
 
 /-- A second range's temporary, at block 2. -/
@@ -795,21 +789,18 @@ with its own temporary. -/
 def rSteps2 : List InitStep :=
   [.store #[.element 0] rSet, .store #[.element 1] rGet, .store #[.element 2] rSet1, .store #[.element 3] rGet1]
 
-/-- The two ranges are independent: the second range's assigning store
-may run before both stores of the first (6.7.9p23); only stores sharing
-a temporary are ordered. -/
-theorem range_temps_independent (E : EnvSpec) (k : Cont) (stk : List Frame) (m : Mem) :
-    actR2.rangeTemp "__range.1" = true ∧
-    Step L2 E log (.stmt .null (.initRest 0 tableTy rSteps2 k) actR2 stk m) none
-      (.expr (.src rSet1) (.init 0 8 intTy)
-        (.initRest 0 tableTy [.store #[.element 0] rSet, .store #[.element 1] rGet, .store #[.element 3] rGet1] k)
-        actR2 stk m) :=
-  ⟨by decide +kernel, .initStore (i := 2) rfl rfl (fun _ h => nomatch h) (fun h => absurd h (by
-    rintro (h | ⟨_, _, _, _, _, he, hs, hc, -⟩)
-    · exact absurd h (by decide +kernel)
-    · cases he
-      rw [show subobject L2.target (L2.comps actR2.unit) tableTy [.element 2] = some (8, intTy) from rfl] at hs
-      cases hs; cases hc)) (by decide +kernel)⟩
+/-- Nor does the second range's assigning store run before the stores of
+the first: the steps are taken in list order (C17 6.7.9p19), the
+evaluations with them. -/
+theorem range_temps_in_order (E : EnvSpec) (k : Cont) (stk : List Frame) (m : Mem) (l : Option Event) (s : State)
+    (h : Step L2 E log (.stmt .null (.initRest 0 tableTy rSteps2 k) actR2 stk m) l s) :
+    s = .expr (.src rSet) (.init 0 0 intTy) (.initRest 0 tableTy (rSteps2.drop 1) k) actR2 stk m := by
+  unfold rSteps2 at h
+  cases h with
+  | initStoreBF hsub => simp [bfSubobject, tableTy] at hsub
+  | initStore hsub =>
+    cases hsub.symm.trans (rfl : subobject L2.target (L2.comps actR2.unit) tableTy [.element 0] = some (0, intTy))
+    rfl
 
 /-! ### `#pragma` -/
 

@@ -10,7 +10,7 @@ import VerifiedCCSpec.Frontend.Slice
 
 The initialisation of an automatic object with a volatile part writes its
 volatile subobjects in initialiser list order (C17 6.7.9p19; `C.Step`'s
-`initStore` and `initZeroVol`, through `volStep`), and those writes are
+`initStore` and `initZeroVol`, each taking only the first step), and those writes are
 observable events. The pinned lean-c-frontend resolves designators and
 brace elision into a tree of the object's subobjects and emits the
 initialisation steps in layout order (`Elab.Body.initList`,

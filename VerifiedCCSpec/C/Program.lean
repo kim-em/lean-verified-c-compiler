@@ -47,16 +47,29 @@ def Linked.enums (L : Linked) (u : Nat) : Array EnumInfo :=
   | some P => P.enums
   | none => #[]
 
-/-- The compatible enumerated types of unit `u₁` and unit `u₂` (C11
-6.2.7p1): within one unit, an entry only with itself (a unit's table has
-one entry per enumerated type, so two entries are two types, 6.7.2.2p4
-and 6.7.2.3p5); across units, entries with the same tag and constants
-(`enumMatch`). -/
-def Linked.enumRel (L : Linked) (u₁ u₂ : Nat) (a b : Nat) : Bool :=
-  if u₁ = u₂ then a == b else
-    match (L.enums u₁)[a]?, (L.enums u₂)[b]? with
-    | some e, some e' => enumMatch e e'
-    | _, _ => false
+/-- The compatible integer type of entry `e` of unit `u`'s enum table
+(C17 6.7.2.2p4, `EnumInfo.compatible`, GCC's choice), if the entry is
+complete: an incomplete one (a GNU forward reference) has none yet. -/
+def Linked.enumInt (L : Linked) (u : Nat) (e : Nat) : Option IntKind :=
+  match (L.enums u)[e]? with
+  | some i => if i.complete then some i.compatible else none
+  | none => none
+
+/-- The enumerated types of unit `u₁` and unit `u₂` as `tyCompatIn`
+compares them (`EnumCmp`). Compatible entries (C11 6.2.7p1): within one
+unit, an entry only with itself (a unit's table has one entry per
+enumerated type, so two entries are two types, 6.7.2.2p4 and 6.7.2.3p5);
+across units, entries with the same tag and constants (`enumMatch`).
+Each unit's entries have the compatible integer types of its own table
+(`enumInt`). -/
+def Linked.enumRel (L : Linked) (u₁ u₂ : Nat) : EnumCmp where
+  rel a b :=
+    if u₁ = u₂ then a == b else
+      match (L.enums u₁)[a]?, (L.enums u₂)[b]? with
+      | some e, some e' => enumMatch e e'
+      | _, _ => false
+  left := L.enumInt u₁
+  right := L.enumInt u₂
 
 /-- A symbol of the linked program: one with external linkage is global
 (`unit = none`); one with internal or no linkage belongs to its unit (C11
@@ -152,6 +165,24 @@ def stmtArrRefs : Array Stmt → List String
 def stmtListRefs : List Stmt → List String
   | [] => []
   | st :: ss => stmtRefs st ++ stmtListRefs ss
+end
+
+-- Thread-local storage: the names a typed static initialiser refers to.
+mutual
+/-- The global symbols the scalar expressions of a typed static
+initialiser refer to (`exprRefs`), for `Linked.WF.tlsNoRef`. -/
+def staticInitRefs : StaticInit → List String
+  | .scalar e => exprRefs e
+  | .array es | .struct es => staticArrRefs es
+  | .union _ i => staticInitRefs i
+  | .string _ | .zero => []
+
+def staticArrRefs : Array StaticInit → List String
+  | ⟨is⟩ => staticListRefs is
+
+def staticListRefs : List StaticInit → List String
+  | [] => []
+  | i :: is => staticInitRefs i ++ staticListRefs is
 end
 
 /-- The global symbols the definitions of `P` refer to: in the bodies of
@@ -291,12 +322,12 @@ def initBytes (L : Linked) (u : Nat) (g : GlobalVar) (size : Nat) : Option (List
 
 /-- `R` relates entries of unit `u₁`'s composite table to entries of unit
 `u₂`'s only when they are compatible structure or union types, member by
-member (`compMatch`, C11 6.2.7p1), with `R` for the entries their members
+member (`CompMatch`, C11 6.2.7p1), with `R` for the entries their members
 name: compatibility of recursive types (`struct node { struct node
 *next; }`) is the largest such relation, so any one shows it. -/
 def Linked.CompRel (L : Linked) (u₁ u₂ : Nat) (R : Nat → Nat → Bool) : Prop :=
   ∀ a b, R a b = true → ∃ c c', (L.comps u₁)[a]? = some c ∧ (L.comps u₂)[b]? = some c' ∧
-    compMatch R (L.enumRel u₁ u₂) c c' = true
+    CompMatch R (L.enumRel u₁ u₂) c c'
 
 /-- A compatibility check `P` of the types of unit `u₁` against those of
 unit `u₂` holds for a relation of their composite tables' entries
@@ -310,7 +341,8 @@ def Linked.CompatBy (L : Linked) (u₁ u₂ : Nat) (P : (Nat → Nat → Bool) �
 compatible types (C11 6.2.7p1; `tyCompatIn`): typedef spellings ignored,
 qualifiers of nested types compared, structures and unions compared
 member by member through the units' tables (`CompatBy`), and enumerated
-types by their constants (`enumRel`). -/
+types by their constants, and with their compatible integer types, each
+read in its unit's table (`enumRel`). -/
 def Linked.CompatTy (L : Linked) (u₁ u₂ : Nat) (t₁ t₂ : CType) : Prop :=
   L.CompatBy u₁ u₂ (tyCompatIn · (L.enumRel u₁ u₂) t₁ t₂)
 
@@ -353,9 +385,13 @@ structure Linked.WF (L : Linked) : Prop where
   /-- A symbol is an object or a function, not both. -/
   oneKind : ∀ s ∈ L.syms, L.objDecls s = [] ∨ L.funDecls s = []
   /-- All declarations of a symbol have compatible types (C11 6.2.7p2),
-  qualifiers included and typedef names ignored (`Linked.CompatTy`). -/
+  qualifiers included and typedef names ignored (`Linked.CompatTy`). The
+  alignment an aligned typedef gives (`Quals.align`) is no qualifier
+  (`Quals.cvr`): a declaration of `g` as `AI` and the definition `int g;`,
+  for `typedef int AI __attribute__((aligned(8)))`, are compatible, as GCC has them; the
+  alignments are compared by `alignDef`. -/
   sameObjType : ∀ s ∈ L.syms, ∀ d ∈ L.objDecls s, ∀ d' ∈ L.objDecls s,
-    d.2.type.quals = d'.2.type.quals ∧ L.CompatTy d.1 d'.1 d.2.type.ty d'.2.type.ty
+    d.2.type.quals.cvr = d'.2.type.quals.cvr ∧ L.CompatTy d.1 d'.1 d.2.type.ty d'.2.type.ty
   sameFunType : ∀ s ∈ L.syms, ∀ d ∈ L.funDecls s, ∀ d' ∈ L.funDecls s,
     L.CompatTy d.1 d'.1 (.function d.2.type) (.function d'.2.type)
   /-- An old-style definition and a declaration with a prototype agree:
@@ -365,12 +401,23 @@ structure Linked.WF (L : Linked) : Prop where
   any call is made through the prototype. An old-style definition is a
   K&R one (`knr`) or one with an empty identifier list, `int f() { ... }`,
   which the frontend gives no prototype and `knr = false`: it has no
-  parameters, so `int f(int);` does not agree with it. -/
+  parameters, so `int f(int);` does not agree with it. A restriction: no
+  parameter of such a definition has an atomic type that the promotions
+  could change (`promoChanges`: of an integer type of rank below `int`,
+  `float` or an enumerated type), whatever the prototype, so `int
+  f(_Atomic short);` against `int f(x) _Atomic short x; ...` is refused.
+  The frontend records the atomic type itself as the incoming type, not
+  a promoted type, and compilers differ on these (GCC 11 accepts `int
+  f(_Atomic int);` against `int f(x) _Atomic short x; ...`, Clang 15
+  does not). Other atomic parameters (`_Atomic int`, `_Atomic(int *)`)
+  promote to themselves and are compared as recorded. The frontend's
+  profile has no atomics. -/
   knrProto : ∀ s ∈ L.syms, ∀ d ∈ L.funDefs s, (d.2.2.knr = true ∨ d.2.1.type.prototyped = false) →
     ∀ d' ∈ L.funDecls s,
     d'.2.type.prototyped = true →
       d'.2.type.variadic = false ∧
-        L.CompatBy d'.1 d.1 (paramsCompatIn · (L.enumRel d'.1 d.1) d'.2.type.params (d.2.2.params.toList.map (·.incoming)))
+        L.CompatBy d'.1 d.1 (paramsCompatIn · (L.enumRel d'.1 d.1) d'.2.type.params (d.2.2.params.toList.map (·.incoming))) ∧
+        d.2.2.params.all (fun p => !(p.incoming.ty.isAtomic && promoChanges p.incoming.ty)) = true
   /-- A symbol with internal (or no) linkage that the program uses is
   defined in its own unit (C11 6.9p3): the environment cannot define it,
   so `static int f(void);` called but never defined does not link. -/
@@ -388,16 +435,51 @@ structure Linked.WF (L : Linked) : Prop where
   (`compat`), and its alignment divide the definition's (`align`). -/
   objTypes : ∀ s ∈ L.syms, ∀ d ∈ L.objDecls s, L.DeclUsed d → DeclTypeOK L.target (L.comps d.1) d.2.type.ty
   defTypes : ∀ s ∈ L.syms, ∀ d ∈ L.objDefs s, (objSize L.target (L.comps d.1) d.2.type.ty).isSome
-  /-- The declarations of an object that have a size agree on it (C11
-  6.2.7p2: they have compatible types, which have one layout, as
-  `compMatch` asks of structures and unions; stated of the sizes the
-  units' tables give, which the proofs use). -/
+  /-- The declarations of an object that have a size agree on it: a
+  requirement of this model, beyond C11 6.2.7p2's compatible types, so
+  that the object is one block at startup (compatible types need not
+  have one size: a structure ending in `char data[]` and one ending in
+  `char data[1]` can have compatible members and sizes 1 and 2; stated
+  of the sizes the units' tables give, which the proofs use). -/
   sameSize : ∀ s ∈ L.syms, ∀ d ∈ L.objDecls s, ∀ d' ∈ L.objDecls s, ∀ n n',
     objSize L.target (L.comps d.1) d.2.type.ty = some n →
     objSize L.target (L.comps d'.1) d'.2.type.ty = some n' → n = n'
-  /-- No thread-local objects, no symbol attributes (weak, alias, section,
-  visibility), and no inline-only function definitions (C11 6.7.4p7). -/
-  noTls : ∀ s ∈ L.syms, ∀ d ∈ L.objDecls s, d.2.threadLocal = false
+  -- Thread-local storage (docs/C-SEMANTICS.md, *Thread-local storage*).
+  /-- Every declaration of an object agrees on whether it is thread-local
+  (C11 6.7.1p3: "If `_Thread_local` appears in any declaration of an
+  object, it shall be present in every declaration of that object"; the
+  declarations of an object with external linkage in different units
+  declare one object, 6.2.2p2). ELF agrees: `ld` refuses a TLS
+  definition or reference (`STT_TLS`) against a non-TLS one of the same
+  symbol, two references included. -/
+  tlsAgree : ∀ s ∈ L.syms, ∀ d ∈ L.objDecls s, ∀ d' ∈ L.objDecls s, d.2.threadLocal = d'.2.threadLocal
+  /-- No static initialiser takes the address of a thread-local object:
+  an address constant points to an object of static storage duration
+  (C11 6.6p9), and each expression in an initialiser of an object of
+  static or thread storage duration is a constant expression or a string
+  literal (6.7.9p4, a constraint), so
+  `int *p = &t;` and `_Thread_local int *q = &t;` for a thread-local `t`
+  do not translate (GCC: "initializer element is not constant"; no
+  relocation gives the address of a thread's instance). -/
+  tlsNoAddr : ∀ s ∈ L.syms, ∀ d ∈ L.objDefs s, ∀ i, d.2.init = some i →
+    ∀ sym off, DataItem.addr sym off ∈ i.flat.toList → ∀ b s', L.resolve d.1 sym = some b →
+      L.syms[b]? = some s' → ∀ d' ∈ L.objDecls s', d'.2.threadLocal = false
+  /-- Nor does the typed form of a static initialiser name a thread-local
+  object anywhere: neither an arithmetic constant expression nor an
+  address constant may designate one (6.6p7, p9; the operand of a
+  `sizeof` whose type is not a variable length array type, or of
+  `_Alignof`, is not evaluated, 6.5.3.4p2, and the frontend folds it), so that a
+  `_Bool b = (_Bool)&t;`, whose flattened form is an integer, does not
+  link either. It is checked against the unit's own declaration of the
+  name, whether or not the program otherwise uses the symbol (a name
+  only the typed form mentions has no relocation, so it need not be in
+  `L.syms`). GCC accepts that initialiser as an extension (6.6p10) and
+  folds it to `1`; the pinned frontend refuses it, and so does the
+  semantics, a subset choice. -/
+  tlsNoRef : ∀ (u : Nat) (P : Program), L.units[u]? = some P → ∀ g ∈ P.globals.toList, ∀ i, g.init = some i →
+    ∀ sym ∈ staticInitRefs i.typed, ∀ g' ∈ P.globals.toList, g'.symbol = sym → g'.threadLocal = false
+  /-- No symbol attributes (weak, alias, section, visibility), and no
+  inline-only function definitions (C11 6.7.4p7). -/
   noObjAttrs : ∀ s ∈ L.syms, ∀ d ∈ L.objDecls s, d.2.attrs = {}
   noFunAttrs : ∀ s ∈ L.syms, ∀ d ∈ L.funDecls s, d.2.attrs = {}
   noInlineOnly : ∀ s ∈ L.syms, ∀ d ∈ L.funDecls s, d.2.definition ≠ .inlineOnly
@@ -496,13 +578,23 @@ provenance model asks: `ExportReach.word` then shares the block, and the
 units can call `p()` through it). The pointer is to a block the
 environment can name: a symbol with external linkage or a block of its
 own, within it (one past its end included, C11 6.5.6p8; a function
-pointer to its function). -/
+pointer to its function). The pointer is never to a symbol with a
+thread-local declaration (the main thread's instance of one of the
+units' thread-local objects, or the environment's): an address constant
+designates an object of static storage duration (C11 6.6p9, 6.7.9p4),
+so no static initialiser, foreign or ours, gives one, and no relocation
+gives an instance's address. A block of the environment's own storage
+that no symbol names (`EnvStatic`) is not classified by storage
+duration, so a pointer to one is admitted whatever the environment's
+own declaration of it was. -/
 def EnvBytes (L : Linked) (m : Mem) (blk : Block) : Prop :=
   ∀ i, i < blk.size → (∃ v, blk.contents i = .int v) ∨
     ∃ j b off tb, j ≤ i ∧ i < j + 8 ∧ j + 8 ≤ blk.size ∧
       Mem.getBytes blk j 8 = (List.range 8).map (fun k => (.frag (.blk b off) k : AByte)) ∧
       m.blocks b = some tb ∧ ((∃ s, L.syms[b]? = some s ∧ s.unit = none) ∨ tb.owner = .env) ∧
-      (if tb.isObject then off ≤ tb.size else off = 0)
+      (if tb.isObject then off ≤ tb.size else off = 0) ∧
+      -- Thread-local storage: no startup pointer to an instance.
+      (∀ s, L.syms[b]? = some s → ∀ d ∈ L.objDecls s, d.2.threadLocal = false)
 
 /-- `m` is a startup memory of `L` (docs/C-SEMANTICS.md, *Startup*): one
 live block per symbol, in `L.syms` order, born at time 0, then one per

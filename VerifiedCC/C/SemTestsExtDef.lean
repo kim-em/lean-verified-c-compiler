@@ -24,8 +24,9 @@ tables (`Linked.CompatTy d.1 h`), and so is each call
   declaration is compared within its own unit's table
   (`ext_def_struct_own_tables`).
 * `int f(enum e *)` declared in two units whose tables give `enum e`
-  different entries: the same (`ext_def_enum_two_units`,
-  `ext_def_enum_own_tables`).
+  different entries: the same (`ext_def_enum_two_units`); within their
+  own tables, only a type naming `enum e`'s compatible type instead,
+  `int f(unsigned *)`, matches both (`ext_def_enum_own_tables`).
 * `int f();` in two units, called as `f(s)` with a `struct pt` from
   unit 0 and then as `f(v)` with a `union u` from unit 1, both entry 0
   of their units' tables. The first call is defined and fixes the
@@ -79,10 +80,16 @@ theorem ls_decls : LS.funDecls ⟨none, "send"⟩ =
     [(0, { fd "send" .external .none none with type := sendTy 0 }),
       (1, { fd "send" .external .none none with type := sendTy 1 })] := rfl
 
+/-- `struct pt` matches itself (`CompMatch`), under any relation of
+enumerated types. -/
+theorem ptMatch {E : EnumCmp} {a b : Nat} :
+    CompMatch (fun x y => x == a && y == b) E ptComp ptComp :=
+  ⟨rfl, rfl, fun _ => ⟨rfl, rfl, by show _ ∧ _; exact ⟨rfl, by simp [ptComp, memberMatch]; exact ⟨rfl, rfl, rfl⟩⟩⟩⟩
+
 /-- Entry `a` of unit `u₁`'s table and entry `b` of unit `u₂`'s, both
 `struct pt`, are compatible. -/
 theorem ls_compat {u₁ u₂ a b : Nat} (h₁ : (LS.comps u₁)[a]? = some ptComp) (h₂ : (LS.comps u₂)[b]? = some ptComp)
-    (hid : u₁ = u₂ → a = b) (hm : compMatch (fun x y => x == a && y == b) (LS.enumRel u₁ u₂) ptComp ptComp = true)
+    (hid : u₁ = u₂ → a = b) (hm : CompMatch (fun x y => x == a && y == b) (LS.enumRel u₁ u₂) ptComp ptComp)
     (t₁ t₂ : CType) (h : tyCompatIn (fun x y => x == a && y == b) (LS.enumRel u₁ u₂) t₁ t₂ = true) : LS.CompatTy u₁ u₂ t₁ t₂ :=
   ⟨fun x y => x == a && y == b, fun x y hr => by
       simp only [Bool.and_eq_true, beq_iff_eq] at hr; obtain ⟨rfl, rfl⟩ := hr
@@ -94,13 +101,13 @@ definition (home 0). -/
 theorem ext_send_from_1 (m : Mem) (hm : ExtDefAgrees m "send" 0 (sendTy 0) false) (bs : List AByte) :
     ExtCallOK LS EnvSpec.any m 1 "send" (sendTy 1) [.composite 1] [.agg bs] 0 (sendTy 0) false := by
   refine ⟨⟨by decide, rfl, by decide, fun h' t' ht => by simp [EnvSpec.any, Contract.any] at ht, fun d hd => ?_⟩,
-    hm, ls_compat (a := 0) (b := 1) rfl rfl (by omega) (by decide) _ _ (by decide),
-    fun _ => .cons (.inl (ls_compat (a := 1) (b := 0) rfl rfl (by omega) (by decide) _ _ (by decide))) .nil⟩
+    hm, ls_compat (a := 0) (b := 1) rfl rfl (by omega) ptMatch _ _ (by decide),
+    fun _ => .cons (.inl (ls_compat (a := 1) (b := 0) rfl rfl (by omega) ptMatch _ _ (by decide))) .nil⟩
   rw [ls_decls] at hd
   simp only [List.mem_cons, List.not_mem_nil, or_false] at hd
   rcases hd with rfl | rfl
-  · exact ls_compat (a := 0) (b := 0) rfl rfl (fun _ => rfl) (by decide) _ _ (by decide)
-  · exact ls_compat (a := 1) (b := 0) rfl rfl (by omega) (by decide) _ _ (by decide)
+  · exact ls_compat (a := 0) (b := 0) rfl rfl (fun _ => rfl) ptMatch _ _ (by decide)
+  · exact ls_compat (a := 1) (b := 0) rfl rfl (by omega) ptMatch _ _ (by decide)
 
 /-- **One definition matches declarations of two units** whose tables
 give `struct pt` different entries (C17 6.2.7p1: compatibility across
@@ -190,20 +197,18 @@ theorem ext_def_enum_two_units (p : Ptr) :
   simp only [List.mem_cons, List.not_mem_nil, or_false] at hd
   rcases hd with rfl | rfl <;> exact Linked.compatTy_none (by decide +kernel)
 
-/-- **No type matches both within their own tables**: within one unit,
-an enumerated type is compatible only with its own entry
-(`Linked.enumRel`). -/
-theorem ext_def_enum_own_tables (t : FunType) (hp : t.prototyped = true) :
-    ¬ (LE.CompatTy 0 0 (.function (fETy 0)) (.function t) ∧ LE.CompatTy 1 1 (.function (fETy 1)) (.function t)) := by
+/-- **No enumerated type matches both within their own tables**: within
+one unit, an enumerated type is compatible only with its own entry
+(`Linked.enumRel`), so no `int f(enum e *)` matches both declarations,
+each read in its own unit's table; `int f(unsigned *)` does, through
+`enum e`'s compatible type in each (C17 6.7.2.2p4). -/
+theorem ext_def_enum_own_tables (k : Nat) :
+    ¬ (LE.CompatTy 0 0 (.function (fETy 0)) (.function (fETy k)) ∧ LE.CompatTy 1 1 (.function (fETy 1)) (.function (fETy k))) ∧
+      LE.CompatTy 0 0 (.function (fETy 0)) (.function (.mk intTy [.mk (.pointer (.mk (.int .uint) {} none)) {} none] false true)) ∧
+      LE.CompatTy 1 1 (.function (fETy 1)) (.function (.mk intTy [.mk (.pointer (.mk (.int .uint) {} none)) {} none] false true)) := by
+  refine ⟨?_, Linked.compatTy_none (by decide +kernel), Linked.compatTy_none (by decide +kernel)⟩
   rintro ⟨⟨R₀, -, -, h₀⟩, ⟨R₁, -, -, h₁⟩⟩
-  obtain ⟨r, ps, v, pr⟩ := t
-  simp only [FunType.prototyped] at hp; subst hp
-  rcases ps with _ | ⟨⟨q, qs, nm⟩, _ | _⟩ <;>
-    simp [tyCompatIn, funCompatIn, paramsCompatIn, fETy, enumPtr] at h₀ h₁
-  cases q <;> simp [tyCompatIn] at h₀ h₁
-  rename_i pt
-  obtain ⟨pq, pqs, pn⟩ := pt
-  cases pq <;> simp [tyCompatIn, qtCompatIn, Linked.enumRel] at h₀ h₁
+  simp [tyCompatIn, funCompatIn, paramsCompatIn, qtCompatIn, fETy, enumPtr, Linked.enumRel] at h₀ h₁
   omega
 
 /-! ### `int f();` in two units: one definition, fixed by the first call -/
@@ -242,7 +247,7 @@ theorem ext_bind_first (bs : List AByte) :
     rcases hd with rfl | rfl <;> exact Linked.compatTy_none (by decide)
   · exact ⟨fun x y => x == 0 && y == 0, fun x y hr => by
         simp only [Bool.and_eq_true, beq_iff_eq] at hr; obtain ⟨rfl, rfl⟩ := hr
-        exact ⟨ptComp, ptComp, rfl, rfl, by decide⟩,
+        exact ⟨ptComp, ptComp, rfl, rfl, ptMatch⟩,
       fun _ x y hr => by simp only [Bool.and_eq_true, beq_iff_eq] at hr; omega, by decide⟩
 
 /-- The home is a unit of the linked program: with two units, there is
@@ -268,13 +273,13 @@ theorem union_not_pt (bs : List AByte) : ¬ ExtTypeOK LB 1 0 noProto [.composite
   cases hargs rfl with
   | cons hc _ =>
     rcases hc with ⟨R, hR, -, hr⟩ | ⟨hx, -⟩
-    · have hr' : R 0 0 = true := by simpa [tyCompatIn, QualType.ty] using hr
+    · have hr' : R 0 0 = true := by simpa [tyCompatIn, QualType.ty, CType.nonAtomic] using hr
       obtain ⟨c, c', hc, hc', hm⟩ := hR 0 0 hr'
       have e₁ : (LB.comps 1)[0]? = some uComp := rfl
       have e₂ : (LB.comps 0)[0]? = some ptComp := rfl
       rw [e₁] at hc; rw [e₂] at hc'
       cases hc; cases hc'
-      simp [compMatch, uComp, ptComp] at hm
+      simp [CompMatch, uComp, ptComp] at hm
     · cases hx
 
 /-- The memory after the first call: `f`'s definition fixed. -/
@@ -349,7 +354,7 @@ theorem ext_bind_second_own_table (bs : List AByte) :
   have hc : LB.CompatTy 1 1 (.composite 0) (.composite 0) :=
     ⟨fun x y => x == 0 && y == 0, fun x y hr => by
         simp only [Bool.and_eq_true, beq_iff_eq] at hr; obtain ⟨rfl, rfl⟩ := hr
-        exact ⟨uComp, uComp, rfl, rfl, by decide⟩,
+        exact ⟨uComp, uComp, rfl, rfl, rfl, rfl, fun _ => ⟨rfl, rfl, ⟨uComp.members.toList, .refl _, rfl, by decide⟩⟩⟩,
       fun _ x y hr => by simp only [Bool.and_eq_true, beq_iff_eq] at hr; omega, by decide⟩
   exact ⟨Linked.compatTy_none (by decide), fun _ => .cons (.inl hc) .nil⟩
 

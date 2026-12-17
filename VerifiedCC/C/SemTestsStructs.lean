@@ -399,7 +399,7 @@ theorem compat_same_unit_by_entry :
   · intro a b h
     simp only [Bool.and_eq_true, beq_iff_eq] at h
     obtain ⟨rfl, rfl⟩ := h
-    exact ⟨abComp, abComp, rfl, rfl, by decide⟩
+    exact ⟨abComp, abComp, rfl, rfl, rfl, rfl, fun _ => ⟨rfl, rfl, by show _ ∧ _; decide⟩⟩
 
 def baComp : Composite :=
   { abComp with members := #[{ name := some "b", type := intTy, offset := 0, align := 4 },
@@ -427,7 +427,9 @@ theorem compat_members_deep : ¬ LOut.CompatTy 0 1 (.composite 1) (.composite 1)
   have e2 : (LOut.comps 1)[1]? = some outComp := rfl
   rw [e1] at h1; rw [e2] at h2; cases h1; cases h2
   have h00 : R 0 0 = true := by
-    simp [compMatch, outComp] at hm
+    obtain ⟨-, -, hm⟩ := hm.2.2 rfl
+    change _ ∧ _ at hm
+    simp [outComp, memberMatch] at hm
     rw [qtCompatIn] at hm
     simp only [tyCompatIn, Bool.and_eq_true] at hm
     exact hm.2
@@ -435,6 +437,8 @@ theorem compat_members_deep : ¬ LOut.CompatTy 0 1 (.composite 1) (.composite 1)
   have e3 : (LOut.comps 0)[0]? = some abComp := rfl
   have e4 : (LOut.comps 1)[0]? = some baComp := rfl
   rw [e3] at h3; rw [e4] at h4; cases h3; cases h4
-  simp [compMatch, abComp, baComp] at hm'
+  obtain ⟨-, -, hm'⟩ := hm'.2.2 rfl
+  change _ ∧ _ at hm'
+  simp [abComp, baComp, memberMatch] at hm'
 
 end VerifiedCC.C.SemTestsStructs

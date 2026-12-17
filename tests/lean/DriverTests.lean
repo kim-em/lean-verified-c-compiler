@@ -1089,6 +1089,17 @@ def feMacros (args : List String) : Option (Array CFrontend.MacroOption) :=
 -- (Codex round 7 on PR #213).
 #guard dropPrereqsUnder "/a b" "x.o: x.c /a\\ b/f.h\n" == "x.o: x.c\n"
 #guard dropPrereqsUnder "/c" "/c/t.o: x.c /c/f.h\n" == "/c/t.o: x.c\n"
+-- Targets over several lines, a kept escaped trailing space, and GCC's
+-- escaping of backslashes before a space (Codex round 8 on PR #213).
+#guard dropPrereqsUnder "/c" "a.o \\\n /c/t.o: x.c /c/f.h\n" == "a.o \\\n /c/t.o: x.c\n"
+#guard dropPrereqsUnder "/c" "x.o: file.c\\  \\\n /c/f.h\n" == "x.o: file.c\\ \n"
+#guard dropPrereqsUnder "/a\\ b" "x.o: x.c /a\\\\\\ b/f.h\n" == "x.o: x.c\n"
+#guard makeEscape "/a b#$" == "/a\\ b\\#$$"
+#guard markerFiles "# 1 \"x.c\"\n# 1 \"<built-in>\"\nint x;\n# 2 \"x.c\" 2\n" == ["x.c"]
+#guard gnuDirectiveUse? "#if 0\n  #  elifdef X\n#endif\n" == some "#elifdef"
+#guard gnuDirectiveUse? "#elifndef X\n" == some "#elifndef"
+#guard gnuDirectiveUse? "#if defined(__has_embed)\n" == some "__has_embed"
+#guard gnuDirectiveUse? "#elif defined(X)\nint elifdef;\n" == none
 
 /-- The frontend is told `__STDC_NO_COMPLEX__` and `__STDC_NO_THREADS__`
 (`frontendMacros`) before the user's macros, and a user's `-D` or `-U`
@@ -1140,6 +1151,14 @@ theorem folded_rems : True := by
   run_tac expectEq (foldedRemLines "long a[1 + (7L % 3L)];\nint f(int x, int y) { return x % y; }") (some [1])
   run_tac expectEq (foldedRemLines "int f(int x, int y) {\n  x %= y;\n  return (x % y) % 3;\n}\nlong g = 7 % 3;\nunsigned long h(int x) { return sizeof (x % 2); }") (some [5, 6])
   run_tac expectEq (foldedRemLines "int f(int x, int y) { return x % y + (y % x); }") (some [])
+  -- Issue #54: a constant expression nested in an unevaluated operand is
+  -- still folded where C requires one (an array bound in a type name, a
+  -- file-scope compound literal's initialiser), and refused; the
+  -- operand's own remainder, which the frontend discards, the driver
+  -- refuses too (conservatively, as above).
+  run_tac expectEq (foldedRemLines "unsigned long n = sizeof *(int (*)[1 + 4 % 3])0;") (some [1])
+  run_tac expectEq (foldedRemLines "unsigned long n = sizeof (int){4 % 3};") (some [1])
+  run_tac expectEq (foldedRemLines "unsigned long f(int x) { return sizeof (x % 3); }") (some [1])
   trivial
 
 /-- PR #53, reviews 1 and 2: no `%` is exempt for being in a system header:
@@ -1257,6 +1276,10 @@ outside `sizeof`. -/
 theorem bool_init_typeof : True := by
   run_tac expectEq (boolInitColsIn { std := .c23, gnu := false } "int x = (typeof(true))((int *)0 + 1);") (some [(1, 10)])
   run_tac expectEq (boolInitColsIn { std := .c23, gnu := false } "int y = (typeof_unqual(true))1;\nint z = (bool)2;\nunsigned long n = sizeof (typeof(true));") (some [(1, 10), (2, 10)])
+  -- The operand of C23 `alignof` is not evaluated either (#54).
+  run_tac expectEq (boolInitColsIn { std := .c23, gnu := false } "unsigned long n = alignof(typeof(true));") (some [])
+  -- And GNU `__alignof__`'s (its own keyword).
+  run_tac expectEq (boolInitCols "unsigned long n = __alignof__(__typeof__((_Bool)0));") (some [])
   run_tac expectEq (boolInitCols "int g[2];\nint w = (__typeof__((_Bool)0))1;\nint v = (__typeof__(1))3;") (some [(2, 10), (3, 10)])
   trivial
 
@@ -1485,6 +1508,7 @@ def maxAlignT : String :=
 
 theorem aligned_member_at : True := by
   run_tac expectEq (alignedLines "struct s { _Alignas(4) int x; } g;") [1]
+  run_tac expectEq (alignedLines "union u { _Alignas(8) int x; long y; } g;") [1]
   run_tac expectEq (alignedLines "struct s { int x __attribute__((aligned(4))); };") [1]
   run_tac expectEq (alignedLines "int a;\nstruct s { struct { short y __attribute__((__aligned__(2))); } n; } g;") [2]
   run_tac expectEq (alignedLines "int f(void) { struct s { _Alignas(4) int y; } l = {0}; return l.y; }") [1]
@@ -1676,6 +1700,107 @@ theorem link_enum_unused : True := by
   run_tac expectEq (links? [enumDecl, "void g(void) { }"]) (some true)
   trivial
 
+/-- The storage-class keyword for a declaration that is not a
+definition, spelt in two pieces (the whole token is reserved for the FFI
+in Lean source, `scripts/audit.sh`). -/
+def declKw : String := "ext" ++ "ern"
+
+/-- **An unused thread-local declaration does not fail the link check**
+(`wfCore`, `C.Linked.WF.tlsNoRef`): a header's declaration of a
+thread-local object that the unit never uses is not a symbol of the
+program, and `noTlsRef` checks only the names typed initialisers
+mention, so the unit links. The used object is still refused (`symOK`:
+the compiler's slice has no thread-local storage), and `problem` says
+so rather than reporting a disagreement. -/
+theorem unused_tls_decl_links : True := by
+  run_tac expectEq ((([s!"{declKw} _Thread_local int x; int main(void) \{ return 0; }"].mapM elabUnit?).map
+    fun ps => CLinkCheck.wfCore { target := CFrontend.Target.x86_64_linux, units := ps })) (some true)
+  run_tac expectEq ((([s!"{declKw} _Thread_local int x; int main(void) \{ return x; }"].mapM elabUnit?).map
+    fun ps => CLinkCheck.wfCore { target := CFrontend.Target.x86_64_linux, units := ps })) (some false)
+  run_tac expectEq ((([s!"{declKw} _Thread_local int x; int main(void) \{ return x; }"].mapM elabUnit?).map
+    CLinkCheck.problem)) (some (some
+    "'x' is a thread-local object (_Thread_local, __thread), which the compiler does not support yet"))
+  -- Two definitions: a link error whatever the slice, reported as one.
+  run_tac expectEq ((([s!"_Thread_local int x = 1; int main(void) \{ return x; }", "_Thread_local int x = 2;"].mapM
+    elabUnit?).map CLinkCheck.problem)) (some (some
+    "the declarations of 'x' do not agree (C11 6.9p5, 6.2.7p2: C.Linked.WF)"))
+  -- A thread-local definition against an ordinary declaration: a link error.
+  run_tac expectEq ((([s!"_Thread_local int x = 1;", s!"{declKw} int x; int main(void) \{ return x; }"].mapM
+    elabUnit?).map CLinkCheck.problem)) (some (some
+    "the declarations of 'x' do not agree on _Thread_local (C11 6.7.1p3: C.Linked.WF.tlsAgree)"))
+  trivial
+
+/-- A unit as a `Linked` program may give it (the frontend refuses the
+source): `t` declared, thread-local if `tl`, and `_Bool b = (_Bool)&t;`,
+whose typed initialiser names `t` and whose flattened form is the byte
+`1`, with no relocation. -/
+def tlsRefUnit (tl : Bool) : CFrontend.Ast.Program :=
+  let intTy : CFrontend.Ast.QualType := .mk (.int .int) {} none
+  let boolTy : CFrontend.Ast.QualType := .mk (.int .bool) {} none
+  let tv : CFrontend.Ast.Expr := .mk (.var (.global "t")) intTy .lvalue default
+  let addr : CFrontend.Ast.Expr := .mk (.addrOf tv) (.mk (.pointer intTy) {} none) .rvalue default
+  let bInit : CFrontend.Ast.GlobalInit :=
+    { typed := .scalar (.mk (.conv .toBool addr false false) boolTy .rvalue default), flat := #[.int 1 1] }
+  { (default : CFrontend.Ast.Program) with
+    target := "x86_64-linux",
+    globals := #[
+      { (default : CFrontend.Ast.GlobalVar) with
+        name := "t", symbol := "t", linkage := .external, status := .declaration, type := intTy,
+        align := 4, threadLocal := tl },
+      { (default : CFrontend.Ast.GlobalVar) with
+        name := "b", symbol := "b", linkage := .external, status := .definition, type := boolTy,
+        align := 1, init := some bInit }] }
+
+/-- As `tlsRefUnit true`, but `t` is a thread-local definition, so a
+symbol of the program that the slice refuses (`symOK`). With
+`flatOnly`, `b` is an `int *` whose flattened initialiser is a
+relocation to `t` and whose typed form is a constant naming nothing (an
+AST the frontend does not produce: `tlsNoAddr` alone fails). -/
+def tlsRefDefUnit (flatOnly : Bool) : CFrontend.Ast.Program :=
+  let intTy : CFrontend.Ast.QualType := .mk (.int .int) {} none
+  let ptrTy : CFrontend.Ast.QualType := .mk (.pointer intTy) {} none
+  let tv : CFrontend.Ast.Expr := .mk (.var (.global "t")) intTy .lvalue default
+  let boolTy : CFrontend.Ast.QualType := .mk (.int .bool) {} none
+  let addr : CFrontend.Ast.Expr := .mk (.addrOf tv) ptrTy .rvalue default
+  let tG : CFrontend.Ast.GlobalVar :=
+    { (default : CFrontend.Ast.GlobalVar) with
+      name := "t", symbol := "t", linkage := .external, status := .tentative, type := intTy,
+      align := 4, threadLocal := true }
+  let pInit : CFrontend.Ast.GlobalInit :=
+    { typed := .scalar (.mk (.intConst 0) intTy .rvalue default), flat := #[.addr "t" 0] }
+  let bInit : CFrontend.Ast.GlobalInit :=
+    { typed := .scalar (.mk (.conv .toBool addr false false) boolTy .rvalue default), flat := #[.int 1 1] }
+  let bG : CFrontend.Ast.GlobalVar :=
+    if flatOnly then
+      { (default : CFrontend.Ast.GlobalVar) with
+        name := "b", symbol := "b", linkage := .external, status := .definition, type := ptrTy, align := 8,
+        init := some pInit }
+    else
+      { (default : CFrontend.Ast.GlobalVar) with
+        name := "b", symbol := "b", linkage := .external, status := .definition, type := boolTy, align := 1,
+        init := some bInit }
+  { (default : CFrontend.Ast.Program) with target := "x86_64-linux", globals := #[tG, bG] }
+
+/-- **The link check refuses a typed initialiser naming a thread-local
+object** (`noTlsRef`, `C.Linked.WF.tlsNoRef`), where nothing else does:
+`t` is not a symbol of the program (no relocation, no other use), so
+`symOK` never sees it; with `t` not thread-local, the same unit links.
+`problem` names the initialised object and the thread-local name. -/
+theorem typed_tls_ref_refused : True := by
+  run_tac expectEq (CLinkCheck.wfCore { target := CFrontend.Target.x86_64_linux, units := [tlsRefUnit true] }) false
+  run_tac expectEq (CLinkCheck.wfCore { target := CFrontend.Target.x86_64_linux, units := [tlsRefUnit false] }) true
+  run_tac expectEq (CLinkCheck.problem [tlsRefUnit true]) (some
+    "the initialiser of 'b' names the thread-local object 't', which no constant expression may designate (C11 6.6p7, p9: C.Linked.WF.tlsNoRef)")
+  run_tac expectEq (CLinkCheck.problem [tlsRefUnit false]) none
+  -- A thread-local definition: the initialiser is reported, not the
+  -- slice's refusal of `t`, since no compiler support would link it.
+  run_tac expectEq (CLinkCheck.problem [tlsRefDefUnit false]) (some
+    "the initialiser of 'b' names the thread-local object 't', which no constant expression may designate (C11 6.6p7, p9: C.Linked.WF.tlsNoRef)")
+  -- Only a flattened relocation to `t`: `tlsNoAddr`.
+  run_tac expectEq (CLinkCheck.problem [tlsRefDefUnit true]) (some
+    "the initialiser of 'b' takes the address of the thread-local object 't', which is no address constant (C11 6.6p9: C.Linked.WF.tlsNoAddr)")
+  trivial
+
 /-- The link check (`wfCheck`) for units elaborated by the frontend, as a
 caller with ASTs runs it, not through `problem`. Issue #91: two units
 whose `struct in` holds different enumerated types at one index fail
@@ -1842,6 +1967,388 @@ theorem link_enum_by_constants : True := by
   -- first): still the same type.
   run_tac (expectEq (wfLinks? [enumAB, "enum z { Z }; enum e { B = 1, A = 0 }; enum e f(void) { return A; }"])
     (some (true, true)))
+  trivial
+
+def compatEnum1 : String := "enum x { Q }; enum e { A, B }; enum e *get(void); int main(void) { return get() != 0; }"
+def compatUnion1 : String := "union u { int a; long b; }; union u *get(void); int main(void) { return get() != 0; }"
+def compatAtomic1 : String := "_Atomic int *get(void); int main(void) { return get() != 0; }"
+def compatAtomicS1 : String := "struct S { int a; }; _Atomic struct S *get(void); int main(void) { return get() != 0; }"
+/-- `_Atomic struct S`, at another index than in `compatAtomicS1`. -/
+def compatAtomicS2 (t : String) : String := s!"struct x \{ int q; }; struct S \{ {t} a; }; _Atomic struct S *get(void) \{ return 0; }"
+/-- A union with an unnamed bit-field, and the same reordered, the
+bit-field `w` wide (the union's size and alignment are `long`'s either
+way). -/
+def compatBf1 : String := "union u { int a; unsigned : 3; long b; }; union u *get(void); int main(void) { return get() != 0; }"
+def compatBf2 (w : Nat) : String := s!"union u \{ long b; unsigned : {w}; int a; }; union u *get(void) \{ return 0; }"
+/-- A union with three unnamed bit-fields, of widths `ws`: one-to-one,
+so `3, 3, 4` matches `4, 3, 3` and not `3, 4, 4`. -/
+def compatBfs (ws : List Nat) (rest : String) : String :=
+  "union u { int a; " ++ String.join (ws.map fun w => s!"unsigned : {w}; ") ++ "}; union u *get(void)" ++ rest
+/-- A prototype with an atomic parameter, and a K&R definition with the
+same parameter in the unit of `knrAtomic2`: refused (`knrProto`) when
+the promotions could change the type (`_Atomic short`), as the recorded
+incoming type is the atomic type, not the promoted one. -/
+def knrAtomic1 (t : String) : String := s!"int f({t}); int main(void) \{ return f(1); }"
+def knrAtomic2 (t : String) : String := s!"int f({t}); int f(x) {t} x; \{ return x; }"
+/-- Of the external function `f` in units `srcs`: whether its
+declarations' types are compatible (`symOK`'s `funDecls` clause), and
+whether its K&R definition's incoming parameters are compatible with
+every prototype (`knrProto`'s comparison, without its atomic guard). -/
+def knrParts? (srcs : List String) : Option (Bool × Bool) :=
+  (srcs.mapM elabUnit?).map fun ps =>
+    let L : VerifiedCC.C.Linked := { target := CFrontend.Target.x86_64_linux, units := ps }
+    let KC := CLinkCheck.keyCache L
+    let s : VerifiedCC.C.Sym := ⟨none, "f"⟩
+    ((L.funDecls s).all (fun d => (L.funDecls s).all fun d' =>
+        CLinkCheck.compatTyB KC L d.1 d'.1 (.function d.2.type) (.function d'.2.type)),
+     (L.funDefs s).all fun d => (L.funDecls s).all fun d' => !d'.2.type.prototyped ||
+        (!d'.2.type.variadic &&
+          CLinkCheck.compatB KC L d'.1 d.1 (CLinkCheck.paramsPairs d'.2.type.params (d.2.2.params.toList.map (·.incoming)))
+            (VerifiedCC.C.paramsCompatIn · (L.enumRel d'.1 d.1) d'.2.type.params (d.2.2.params.toList.map (·.incoming)))))
+/-- Anonymous structures of one immediate layout, told apart one level
+deeper (`x`, `y`), reordered: the candidate pairs only those making the
+same key (`unnamedKey`), so these need no pruning. -/
+def compatNest1 : String :=
+  "union u { struct { struct { int x; }; }; struct { struct { int y; }; }; }; union u *get(void); int main(void) { return get() != 0; }"
+def compatNest2 (y : String) : String :=
+  s!"union u \{ struct \{ struct \{ int {y}; }; }; struct \{ struct \{ int x; }; }; }; union u *get(void) \{ return 0; }"
+/-- Anonymous structures (GNU C) holding only unnamed bit-fields, of
+widths `w₁` and `w₂`: told apart by their bit-fields' layouts
+(`unnamedKey`), so reordered they link. -/
+def compatBfAnon (w₁ w₂ : Nat) (rest : String) : String :=
+  s!"union u \{ int a; struct \{ unsigned : {w₁}; }; struct \{ unsigned : {w₂}; }; }; union u *get(void)" ++ rest
+/-- Anonymous structures (GNU C) holding an unnamed 3-bit field, one
+in a structure (`k₁`) and the other in a union (`k₂`): told apart by
+their shapes (`unnamedKey`), so reordered they link. -/
+def compatKindAnon (k₁ k₂ : String) (rest : String) : String :=
+  s!"union u \{ int a; struct \{ {k₁} \{ unsigned : 3; }; }; struct \{ {k₂} \{ unsigned : 3; }; }; }; union u *get(void)" ++ rest
+/-- Anonymous unions (GNU C) holding a structure and a union of one
+unnamed bit-field each, of widths `a, b` and `c, d`: the same members
+one level down, nested otherwise, so told apart only by their whole
+shape (`unnamedKey`, `canonKey`), not by the bit-fields they hold. -/
+def compatDeepAnon (a b c d : Nat) (rest : String) : String :=
+  s!"union u \{ int a; union \{ struct \{ unsigned : {a}; }; union \{ unsigned : {b}; }; }; union \{ struct \{ unsigned : {c}; }; union \{ unsigned : {d}; }; }; }; union u *get(void)" ++ rest
+/-- Anonymous structures (GNU C) holding an unnamed 3-bit field of
+`enum t₁` and of `enum t₂`. -/
+def compatEnumBf (t₁ t₂ : String) (rest : String) : String :=
+  s!"enum E \{ E0 }; enum F \{ F0 }; union u \{ int a; struct \{ enum {t₁} : 3; }; struct \{ enum {t₂} : 3; }; }; union u *get(void)" ++ rest
+/-- Anonymous structures (GNU C) holding an unnamed 3-bit field of an
+enumerated type without a tag, of constant `c₁` and of `c₂`. -/
+def compatAnonEnumBf (c₁ c₂ : String) (rest : String) : String :=
+  s!"union u \{ int a; struct \{ enum \{ {c₁} } : 3; }; struct \{ enum \{ {c₂} } : 3; }; }; union u *get(void)" ++ rest
+def compatCx1 : String := "double _Complex *get(void); int main(void) { return get() != 0; }"
+def compatVla1 : String := "int f(int n, int (*a)[3]); int main(void) { int x[2][3] = {{0}}; return f(3, x); }"
+/-- A union whose members point to two structures and to itself. -/
+def compatRec (s2 : String) (members : String) : String :=
+  s!"struct s1 \{ int x; }; struct s2 \{ {s2} y; }; union u \{ {members} }; union u *get(void)"
+def compatRec1 : String :=
+  compatRec "long" "struct s1 *p; struct s2 *q; union u *r;" ++ "; int main(void) { return get() != 0; }"
+def compatRec2 (s2 : String) : String := compatRec s2 "union u *r; struct s2 *q; struct s1 *p;" ++ " { return 0; }"
+def compatAnon (members : String) : String := s!"union u \{ {members} }; union u *get(void)"
+def compatAnon1 : String := compatAnon "struct { int x; }; struct { long y; };" ++ "; int main(void) { return get() != 0; }"
+def compatAnon2 (x : String) : String := compatAnon s!"struct \{ long y; }; struct \{ {x} x; };" ++ " { return 0; }"
+
+/-- A cycle of `n` structures `{pre}0`, …, each pointing to the next. -/
+def ptrCycle (pre : String) (n : Nat) : String :=
+  String.join ((List.range n).map fun i => s!"struct {pre}{i}; ") ++
+    String.join ((List.range n).map fun i => s!"struct {pre}{i} \{ struct {pre}{(i + 1) % n} *n; }; ")
+/-- A union of two anonymous structures pointing into cycles of 31 and
+37 structures, in the order `swap` gives, then `rest`. -/
+def cycleUnion (swap : Bool) (rest : String) : String :=
+  let a := "struct { struct A0 *p; }; "
+  let b := "struct { struct B0 *q; }; "
+  ptrCycle "A" 31 ++ ptrCycle "B" 37 ++ "union u { " ++ (if swap then b ++ a else a ++ b) ++ "}; " ++ rest
+/-- The number of pairs in the positional candidate (`full` false) for
+`get`'s declarations in two units: `none` unless the units elaborate, `get`
+has exactly two declarations, and the candidate is not empty. -/
+def positionalPairs? (srcs : List String) : Option Nat :=
+  (srcs.mapM elabUnit?).bind fun ps =>
+    let L : VerifiedCC.C.Linked := { target := CFrontend.Target.x86_64_linux, units := ps }
+    let KC := CLinkCheck.keyCache L
+    match L.funDecls ⟨none, "get"⟩ with
+    | [d, d'] =>
+      let n := (CLinkCheck.candidate (CLinkCheck.unitKeys KC L d.1) (CLinkCheck.unitKeys KC L d'.1) false
+        (CLinkCheck.tyPairs (.function d.2.type) (.function d'.2.type))).length
+      if n == 0 then none else some n
+    | _ => none
+
+/-- Units that C17 6.2.7p1 lets link, and that `C.Linked.WF` refused
+while it compared union members in order, atomic types not at all, and
+array lengths as written (enumerated types: `link_enum_by_constants`;
+here, a constant's name, and GNU forward declarations): a `union u` with its members in another order (scalars; pointers to
+structures and to itself, which the closure must pair by name; anonymous
+structures and unions, also told apart only by their whole shape), `_Atomic int` and `_Atomic struct S` (at another index), `double
+_Complex`, and a function declared with `int (*)[3]`
+and defined with `int (*)[n]` (SemTestsCompat). Each passes `wfCore`;
+the enumerated, atomic and array cases are outside the intake (an
+enumerated or atomic type, or a pointer to an array, is not a type of
+the slice), and lean-cc compiles the union pairs. Changing a member's
+type (also of a structure a member points to), a bit-field's width, a
+constant's value or name, or an array's constant length makes them not
+link. Unnamed bit-fields correspond one to one (widths `3, 3, 4` link
+with `4, 3, 3`, not with `3, 4, 4`), and an old-style definition with an
+`_Atomic short` parameter does not link with a prototype
+(`Linked.WF.knrProto`), one with `_Atomic int` or `_Atomic(int *)` does.
+An unused `enum E f(void);` links with `unsigned f(void)` (6.7.2.2p4),
+not with `int f(void)`, and a union whose unnamed bit-field has an
+aligned typedef's type links with its members reordered. -/
+theorem link_compat_c17 : True := by
+  -- An enumerated type and its compatible integer type (C17 6.7.2.2p4,
+  -- `unsigned int` for `enum E { A }`): an unused `enum E f(void);`
+  -- links with `unsigned f(void)`, not with `int f(void)`.
+  run_tac expectEq (wfLinks? ["enum E { A }; enum E f(void);", "unsigned f(void) { return 0; }"]) (some (true, true))
+  run_tac expectEq (wfLinks? ["enum E { A }; enum E f(void);", "int f(void) { return 0; }"]) (some (false, false))
+  -- An unnamed bit-field of an enumerated type corresponds to one of its
+  -- compatible integer type in a union, reordered too (`scalarTyKey`
+  -- keys a complete enumerated type by that type): `wfCore` accepts
+  -- both orders; the full check still refuses the enumerated member.
+  run_tac expectEq (wfLinks? ["enum E { A }; union U { int a; enum E : 0; long b; }; union U *get(void); int main(void) { return get() != 0; }",
+    "union U { int a; unsigned : 0; long b; }; union U *get(void) { return 0; }"]) (some (true, false))
+  run_tac expectEq (wfLinks? ["enum E { A }; union U { int a; enum E : 0; long b; }; union U *get(void); int main(void) { return get() != 0; }",
+    "union U { long b; unsigned : 0; int a; }; union U *get(void) { return 0; }"]) (some (true, false))
+  run_tac expectEq (wfLinks? ["enum E { A }; union U { int a; enum E : 0; long b; }; union U *get(void); int main(void) { return get() != 0; }",
+    "union U { long b; int : 0; int a; }; union U *get(void) { return 0; }"]) (some (false, false))
+  -- A remaining incompleteness of the sound check (docs/C-SEMANTICS.md,
+  -- *Type compatibility*): with `enum E : 0` and `enum F : 0` against
+  -- `unsigned : 0` and `enum E : 0` in another order, the tag keys
+  -- disagree and the greedy pass on the integer keys spends `unsigned :
+  -- 0` on `E`, so `wfCore` refuses though `E`-`E`, `F`-`unsigned`
+  -- correspond. The guard on enumerated members refuses these anyway.
+  run_tac expectEq (wfLinks? ["enum E { A }; enum F { B }; union U { int a; enum E : 0; enum F : 0; long b; }; union U *get(void); int main(void) { return get() != 0; }",
+    "enum E { A }; union U { long b; unsigned : 0; enum E : 0; int a; }; union U *get(void) { return 0; }"]) (some (false, false))
+  -- `enum __attribute__((packed)) E { A }` is `unsigned char`, which the
+  -- promotions change, so `int f(enum E)` and `int f()` do not link; with
+  -- `A = 65536` it is `unsigned int`, unchanged, and they do
+  -- (`promoChangesIn`; the call passes `0u`, an `unsigned int`, 6.5.2.2p6).
+  run_tac expectEq (wfLinks? ["enum __attribute__((packed)) E { A }; int f(enum E x) { return 0; }",
+    "int f(); int main(void) { return f(0); }"]) (some (false, false))
+  run_tac expectEq (wfLinks? ["enum __attribute__((packed)) E { A = 65536 }; int f(enum E x) { return 0; }",
+    "int f(); int main(void) { return f(0u); }"]) (some (true, true))
+  -- An aligned typedef's alignment is no qualifier for an object's
+  -- declarations either: the definition `AI g;` (aligned to 8) satisfies
+  -- a declaration of `g` as `int` (tests/link-units/int-g-decl.c); the
+  -- reverse, the definition `int g;` against a declaration as `AI`
+  -- (ai8-g-decl.c), is refused, as the definition is less aligned than
+  -- the declaration (`alignDef`).
+  run_tac do
+    let intDecl ← linkUnit "int-g-decl"
+    expectEq (wfLinks? ["typedef int AI __attribute__((aligned(8))); AI g;", intDecl]) (some (true, true))
+  run_tac do
+    let aiDecl ← linkUnit "ai8-g-decl"
+    expectEq (wfLinks? ["int g;", aiDecl]) (some (false, false))
+  -- A flexible array member and `char data[1]` (C17 6.7.6.2p6), passed by
+  -- pointer only: one layout (size 16) links; without `long n` the sizes
+  -- (1 and 2) differ, which the model's layout requirement refuses.
+  run_tac expectEq (wfLinks? [
+    "struct S { long n; char tag; char data[]; }; struct S *get(void); int main(void) { return get() != 0; }",
+    "struct S { long n; char tag; char data[1]; }; struct S *get(void) { return 0; }"]) (some (true, true))
+  run_tac expectEq (wfLinks? [
+    "struct S { char tag; char data[]; }; struct S *get(void); int main(void) { return get() != 0; }",
+    "struct S { char tag; char data[1]; }; struct S *get(void) { return 0; }"]) (some (false, false))
+  -- An aligned typedef's alignment is no qualifier, also in the keys the
+  -- check sorts a union's unnamed members by: the members in another
+  -- order still link.
+  run_tac expectEq (wfLinks? [
+    "typedef unsigned UI __attribute__((aligned(8))); union U { int a; UI : 0; long b; }; union U *get(void); int main(void) { return get() != 0; }",
+    "union U { long b; int a; unsigned : 0; }; union U *get(void) { return 0; }"]) (some (true, true))
+  run_tac expectEq (wfLinks? [compatEnum1, "enum e { C = 1, A = 0 }; enum e *get(void) { return 0; }"]) (some (false, false))
+  -- A GNU forward declaration `enum e;` matches a complete `enum e` of its
+  -- tag, not one of another tag.
+  run_tac expectEq (wfLinks? ["enum e; enum e *get(void); int main(void) { return get() != 0; }",
+    "enum e { A }; enum e *get(void) { return 0; }"]) (some (true, true))
+  run_tac expectEq (wfLinks? ["enum e; enum e *get(void); int main(void) { return get() != 0; }",
+    "enum d { A }; enum d *get(void) { return 0; }"]) (some (false, false))
+  run_tac expectEq (wfLinks? [compatUnion1, "union u { long b; int a; }; union u *get(void) { return 0; }"]) (some (true, true))
+  run_tac expectEq (wfLinks? [compatUnion1, "union u { long a; int b; }; union u *get(void) { return 0; }"]) (some (false, false))
+  run_tac expectEq (wfLinks? [compatRec1, compatRec2 "long"]) (some (true, true))
+  run_tac expectEq (wfLinks? [compatRec1, compatRec2 "int"]) (some (false, false))
+  run_tac expectEq (wfLinks? [compatAnon1, compatAnon2 "int"]) (some (true, true))
+  run_tac expectEq (wfLinks? [compatAnon1, compatAnon2 "long"]) (some (false, false))
+  -- Same keys and layouts, an incompatible type (`unsigned int` for
+  -- `int`): refused by the member comparison alone.
+  run_tac expectEq (wfLinks? [compatAnon1, compatAnon2 "unsigned int"]) (some (false, false))
+  -- A packed bit-field in one unit only, in another order: its recorded
+  -- alignment (1) takes no part, the layout agrees, so the units link.
+  run_tac expectEq (wfLinks? ["union U { int x; unsigned b : 3; }; union U *get(void); int main(void) { return get() != 0; }",
+    "union U { unsigned b : 3 __attribute__((packed)); int x; }; union U *get(void) { return 0; }"]) (some (true, true))
+  -- Without `x`, packing `b` changes the union's size and alignment
+  -- (4 to 1), which are compared: the units do not link.
+  run_tac expectEq (wfLinks? ["union U { unsigned b : 3; }; union U *get(void); int main(void) { return get() != 0; }",
+    "union U { unsigned b : 3 __attribute__((packed)); }; union U *get(void) { return 0; }"]) (some (false, false))
+  -- The same with an unnamed bit-field, keyed by its layout
+  -- (`scalarKey`), which leaves the alignment out.
+  run_tac expectEq (wfLinks? ["union U { int x; unsigned : 3; long y; }; union U *get(void); int main(void) { return get() != 0; }",
+    "union U { long y; unsigned : 3 __attribute__((packed)); int x; }; union U *get(void) { return 0; }"]) (some (true, true))
+  -- A packed member that is not a bit-field, at an aligned offset: its
+  -- recorded alignment (1) takes no part either, the layout agrees, so
+  -- the units link.
+  run_tac expectEq (wfLinks? ["struct S { int x; int y; }; struct S *get(void); int main(void) { return get() != 0; }",
+    "struct S { int x __attribute__((packed)); int y; }; struct S *get(void) { return 0; }"]) (some (true, true))
+  -- An atomic structure typedef'd before and after the structure is
+  -- completed: the frontend records 4 and 8 as the member's alignment
+  -- (kim-em/lean-c-frontend#162), the layouts agree, so `C.Linked.WF`
+  -- holds; the driver's guard on atomic members still refuses.
+  run_tac expectEq (wfLinks? [
+    "struct S; typedef _Atomic struct S A; struct S { int a, b; }; union U { A x; long y; }; union U *get(void); int main(void) { return get() != 0; }",
+    "struct S { int a, b; }; typedef _Atomic struct S A; union U { A x; long y; }; union U *get(void) { return 0; }"]) (some (true, false))
+  -- With `A` the only member, the union's own alignment differs (4 and
+  -- 8): a layout difference from the frontend (kim-em/lean-c-frontend#162),
+  -- which `C.CompMatch` refuses (docs/C-SEMANTICS.md, Known imprecisions).
+  run_tac expectEq (wfLinks? [
+    "struct S; typedef _Atomic struct S A; struct S { int a, b; }; union U { A x; }; union U *get(void); int main(void) { return get() != 0; }",
+    "struct S { int a, b; }; typedef _Atomic struct S A; union U { A x; }; union U *get(void) { return 0; }"]) (some (false, false))
+  -- Structure members correspond in order, even where a swap leaves the
+  -- layout alone: two zero-width bit-fields at one offset.
+  run_tac expectEq (wfLinks? ["struct S { int a; signed : 0; unsigned : 0; }; struct S *get(void); int main(void) { return get() != 0; }",
+    "struct S { int a; signed : 0; unsigned : 0; }; struct S *get(void) { return 0; }"]) (some (true, true))
+  run_tac expectEq (wfLinks? ["struct S { int a; signed : 0; unsigned : 0; }; struct S *get(void); int main(void) { return get() != 0; }",
+    "struct S { int a; unsigned : 0; signed : 0; }; struct S *get(void) { return 0; }"]) (some (false, false))
+  -- Two anonymous atomic structures whose members share a name: the
+  -- frontend makes no name visible through an atomic member, so it
+  -- accepts the union; they have one key, so the check pairs them in
+  -- order and refuses the reversed order, though a correspondence
+  -- exists (incomplete, docs/C-SEMANTICS.md). The atomic-member guard
+  -- refuses both.
+  run_tac expectEq (wfLinks? [
+    "union U { _Atomic struct { int x; }; _Atomic struct { unsigned x; }; }; union U *get(void); int main(void) { return get() != 0; }",
+    "union U { _Atomic struct { int x; }; _Atomic struct { unsigned x; }; }; union U *get(void) { return 0; }"]) (some (true, false))
+  run_tac expectEq (wfLinks? [
+    "union U { _Atomic struct { int x; }; _Atomic struct { unsigned x; }; }; union U *get(void); int main(void) { return get() != 0; }",
+    "union U { _Atomic struct { unsigned x; }; _Atomic struct { int x; }; }; union U *get(void) { return 0; }"]) (some (false, false))
+  run_tac expectEq (wfLinks? [compatNest1, compatNest2 "y"]) (some (true, true))
+  run_tac expectEq (wfLinks? [compatNest1, compatNest2 "z"]) (some (false, false))
+  run_tac expectEq (wfLinks? [compatBf1, compatBf2 3]) (some (true, true))
+  run_tac expectEq (wfLinks? [compatBf1, compatBf2 4]) (some (false, false))
+  run_tac expectEq (wfLinks? [compatBfs [3, 3, 4] "; int main(void) { return get() != 0; }",
+    compatBfs [4, 3, 3] " { return 0; }"]) (some (true, true))
+  run_tac expectEq (wfLinks? [compatBfs [3, 3, 4] "; int main(void) { return get() != 0; }",
+    compatBfs [3, 4, 4] " { return 0; }"]) (some (false, false))
+  -- One layout, two integer kinds: `unsigned long : 3` is not
+  -- `unsigned long long : 3`.
+  run_tac expectEq (wfLinks? ["union u { int a; unsigned long : 3; unsigned long long : 3; }; union u *get(void); int main(void) { return get() != 0; }",
+    "union u { int a; unsigned long long : 3; unsigned long : 3; }; union u *get(void) { return 0; }"]) (some (true, true))
+  run_tac expectEq (wfLinks? ["union u { int a; unsigned long : 3; unsigned long long : 3; }; union u *get(void); int main(void) { return get() != 0; }",
+    "union u { int a; unsigned long long : 3; unsigned long long : 3; }; union u *get(void) { return 0; }"]) (some (false, false))
+  run_tac expectEq (wfLinks? [compatBfAnon 3 4 "; int main(void) { return get() != 0; }",
+    compatBfAnon 4 3 " { return 0; }"]) (some (true, true))
+  run_tac expectEq (wfLinks? [compatBfAnon 3 4 "; int main(void) { return get() != 0; }",
+    compatBfAnon 4 4 " { return 0; }"]) (some (false, false))
+  run_tac expectEq (wfLinks? [compatKindAnon "struct" "union" "; int main(void) { return get() != 0; }",
+    compatKindAnon "union" "struct" " { return 0; }"]) (some (true, true))
+  run_tac expectEq (wfLinks? [compatKindAnon "struct" "union" "; int main(void) { return get() != 0; }",
+    compatKindAnon "union" "union" " { return 0; }"]) (some (false, false))
+  run_tac expectEq (wfLinks? [compatDeepAnon 3 4 4 3 "; int main(void) { return get() != 0; }",
+    compatDeepAnon 4 3 3 4 " { return 0; }"]) (some (true, true))
+  -- The outer anonymous unions swapped, and one inner union's members
+  -- reversed too: its key sorts them (`canonKey`), so the keyed fallback
+  -- still recognises it.
+  run_tac expectEq (wfLinks? [
+    "union u { int a; union { struct { unsigned : 3; }; union { unsigned : 4; }; }; union { struct { unsigned : 5; }; union { unsigned : 6; }; }; }; union u *get(void); int main(void) { return get() != 0; }",
+    "union u { int a; union { struct { unsigned : 5; }; union { unsigned : 6; }; }; union { union { unsigned : 4; }; struct { unsigned : 3; }; }; }; union u *get(void) { return 0; }"]) (some (true, true))
+  run_tac expectEq (wfLinks? [compatDeepAnon 3 4 4 3 "; int main(void) { return get() != 0; }",
+    compatDeepAnon 4 4 3 3 " { return 0; }"]) (some (false, false))
+  run_tac expectEq (wfLinks? [knrAtomic1 "short", "int f(x) short x; { return x; }"]) (some (false, false))
+  -- The function types agree (`long` promotes to itself), the promoted
+  -- parameter (`int`) does not.
+  run_tac expectEq (wfLinks? [knrAtomic1 "long", "int f(x) short x; { return x; }"]) (some (false, false))
+  run_tac expectEq (wfLinks? [knrAtomic1 "_Atomic int", "int f(x) _Atomic short x; { return x; }"]) (some (false, false))
+  -- Anonymous structures, reordered, pointing into cycles of coprime
+  -- lengths: they link, and the positional pass stops at the pair of
+  -- anonymous structures that cannot match (`shallowOK`) rather than
+  -- walking 31 × 37 pairs of the cycles.
+  run_tac expectEq (wfLinks? [cycleUnion false "union u *get(void); int main(void) { return get() != 0; }", cycleUnion true "union u *get(void) { return 0; }"]) (some (true, true))
+  run_tac expectEq ((positionalPairs? [cycleUnion false "union u *get(void); int main(void) { return get() != 0; }",
+    cycleUnion true "union u *get(void) { return 0; }"]).map fun n => decide (n < 200)) (some true)
+  -- The frontend counts `_Atomic short` as unchanged by the promotions
+  -- (`selfPromoting`), so it merges `int f();` with `int f(_Atomic
+  -- short);` in one unit. The semantics follows GCC's reading, so the
+  -- same declarations in two units do not link (docs/C-SEMANTICS.md,
+  -- *Type compatibility*).
+  run_tac expectEq (wfLinks? ["int f(); int f(_Atomic short); int main(void) { return f(1); }",
+    "int f(_Atomic short x) { return x; }"]) (some (true, true))
+  run_tac expectEq (wfLinks? ["int f(); int main(void) { return f(1); }",
+    "int f(_Atomic short x) { return x; }"]) (some (false, false))
+  run_tac expectEq (wfLinks? [knrAtomic1 "_Atomic short", knrAtomic2 "_Atomic short"]) (some (false, false))
+  -- With the prototype in the defining unit, the function types and the
+  -- incoming parameters are compatible: only the atomic guard of
+  -- `knrProto` refuses.
+  run_tac expectEq (knrParts? [knrAtomic1 "_Atomic short", knrAtomic2 "_Atomic short"]) (some (true, true))
+  -- `_Atomic int` and `_Atomic(int *)` promote to themselves: compared
+  -- as recorded, they link.
+  run_tac expectEq (wfLinks? [knrAtomic1 "_Atomic int", knrAtomic2 "_Atomic int"]) (some (true, true))
+  run_tac expectEq (wfLinks? [knrAtomic1 "_Atomic int", "int f(x) _Atomic int x; { return x; }"]) (some (true, true))
+  run_tac expectEq (wfLinks? ["int f(_Atomic(int *)); int main(void) { return f(0); }",
+    "int f(p) _Atomic(int *) p; { return p != 0; }"]) (some (true, true))
+  -- No prototype in the defining unit: the definition's type is
+  -- unprototyped, and the promotions change `_Atomic short`, so the
+  -- function types are not compatible (6.7.6.3p15), whatever the guard.
+  run_tac expectEq (knrParts? [knrAtomic1 "_Atomic short",
+    "int f(x) _Atomic short x; { return x; }"]) (some (false, true))
+  run_tac expectEq (wfLinks? [knrAtomic1 "_Atomic short", "int f(x) _Atomic short x; { return x; }"]) (some (false, false))
+  -- Unnamed bit-fields of two enumerated types, in anonymous structures
+  -- declared in another order: told apart by their tags (`scalarKey`),
+  -- so `C.Linked.WF` holds (`wfCore`); the driver's guard on enumerated
+  -- members (`enumUnitsOK`, a restriction) still refuses.
+  run_tac expectEq (wfLinks? [compatEnumBf "E" "F" "; int main(void) { return get() != 0; }",
+    compatEnumBf "F" "E" " { return 0; }"]) (some (true, false))
+  run_tac expectEq (wfLinks? [compatEnumBf "E" "F" "; int main(void) { return get() != 0; }",
+    compatEnumBf "F" "F" " { return 0; }"]) (some (false, false))
+  -- Without tags: told apart by their constants.
+  run_tac expectEq (wfLinks? [compatAnonEnumBf "A0" "B0" "; int main(void) { return get() != 0; }",
+    compatAnonEnumBf "B0" "A0" " { return 0; }"]) (some (true, false))
+  run_tac expectEq (wfLinks? [compatAnonEnumBf "A0" "B0" "; int main(void) { return get() != 0; }",
+    compatAnonEnumBf "B0" "B1" " { return 0; }"]) (some (false, false))
+  run_tac expectEq (wfLinks? [knrAtomic1 "int", "int f(x) short x; { return x; }"]) (some (true, true))
+  -- GCC's `packed` on a union of one layout either way: compatible.
+  run_tac expectEq (wfLinks? ["union __attribute__((packed)) U { char c; }; union U *get(void); int main(void) { return get() != 0; }",
+    "union U { char c; }; union U *get(void) { return 0; }"]) (some (true, true))
+  -- An anonymous packed structure of one layout either way, reordered: its
+  -- key (`shapeKey`) leaves `packed` out as `C.CompMatch` does.
+  run_tac expectEq (wfLinks? ["union U { struct __attribute__((packed)) { char c; }; int i; }; union U *get(void); int main(void) { return get() != 0; }",
+    "union U { int i; struct { char c; }; }; union U *get(void) { return 0; }"]) (some (true, true))
+  -- Where `packed` changes the layout (the alignment 1, not 4; an offset
+  -- 1, not 4), not.
+  run_tac expectEq (wfLinks? ["union __attribute__((packed)) U { char c; int i; }; union U *get(void); int main(void) { return get() != 0; }",
+    "union U { char c; int i; }; union U *get(void) { return 0; }"]) (some (false, false))
+  run_tac expectEq (wfLinks? ["struct __attribute__((packed)) S { char c; int i; }; struct S *get(void); int main(void) { return get() != 0; }",
+    "struct S { char c; int i; }; struct S *get(void) { return 0; }"]) (some (false, false))
+  run_tac expectEq (wfLinks? [compatCx1, "double _Complex *get(void) { return 0; }"]) (some (true, true))
+  run_tac expectEq (wfLinks? [compatCx1, "float _Complex *get(void) { return 0; }"]) (some (false, false))
+  run_tac expectEq (wfLinks? [compatAtomic1, "_Atomic int *get(void) { return 0; }"]) (some (true, true))
+  run_tac expectEq (wfLinks? [compatAtomic1, "_Atomic long *get(void) { return 0; }"]) (some (false, false))
+  run_tac expectEq (wfLinks? [compatAtomicS1, compatAtomicS2 "int"]) (some (true, true))
+  run_tac expectEq (wfLinks? [compatAtomicS1, compatAtomicS2 "long"]) (some (false, false))
+  -- `_Atomic struct S` formed before `struct S` is complete in one unit,
+  -- after in the other: the recorded alignments of the atomic type differ
+  -- (the frontend fills in the size once `S` is complete), and take no
+  -- part (6.2.5p27).
+  run_tac expectEq (wfLinks? ["struct S; _Atomic struct S *get(void); struct S { int a, b; }; int main(void) { return get() != 0; }",
+    "struct S { int a, b; }; _Atomic struct S *get(void) { return 0; }"]) (some (true, true))
+  -- `struct S` never completed in one unit: the recorded sizes differ too.
+  run_tac expectEq (wfLinks? ["struct S; _Atomic struct S *get(void); int main(void) { return get() != 0; }",
+    "struct S { int a, b; }; _Atomic struct S *get(void) { return 0; }"]) (some (true, true))
+  -- An anonymous atomic structure, reordered, at another index (an
+  -- unrelated `struct z` first): keyed by the structure it holds
+  -- (`heldComp`), so `C.Linked.WF` holds; the atomic-member guard refuses.
+  run_tac expectEq (wfLinks? ["union u { _Atomic struct { int x; }; int q; }; union u *get(void); int main(void) { return get() != 0; }",
+    "struct z { long w; }; union u { int q; _Atomic struct { int x; }; }; union u *get(void) { return 0; }"]) (some (true, false))
+  run_tac expectEq (wfLinks? ["union u { _Atomic struct { int x; }; int q; }; union u *get(void); int main(void) { return get() != 0; }",
+    "struct z { long w; }; union u { int q; _Atomic struct { long x; }; }; union u *get(void) { return 0; }"]) (some (false, false))
+  -- The member-type guard refuses an atomic or complex member of a
+  -- structure that an unused declaration reaches, its symbol contributed by
+  -- another unit; the types themselves link.
+  run_tac expectEq (wfLinks? ["struct in { _Atomic int k; }; struct in *get(void);",
+    "struct in { _Atomic int k; }; struct in *get(void) { return 0; }"]) (some (true, false))
+  run_tac expectEq (wfLinks? ["struct in { double _Complex k; }; struct in *get(void);",
+    "struct in { double _Complex k; }; struct in *get(void) { return 0; }"]) (some (true, false))
+  -- The member-type guard reaches `S` through `_Atomic` (`Slice.CType.comps`).
+  run_tac expectEq (wfLinks? ["enum e { A }; struct S { enum e a; }; _Atomic struct S *get(void); int main(void) { return get() != 0; }",
+    "enum e { A }; struct S { enum e a; }; _Atomic struct S *get(void) { return 0; }"]) (some (true, false))
+  run_tac expectEq (wfLinks? [compatVla1, "int f(int n, int (*a)[n]) { return a[0][0]; }"]) (some (true, true))
+  run_tac expectEq (wfLinks? [compatVla1, "int f(int n, int (*a)[2]) { return a[0][0]; }"]) (some (false, false))
+  run_tac expectEq ((sliceMsgs? compatUnion1).map (·.isEmpty)) (some true)
+  run_tac expectEq ((sliceMsgs? compatRec1).map (·.isEmpty)) (some true)
+  run_tac expectEq ((sliceMsgs? compatAnon1).map (·.isEmpty)) (some true)
   trivial
 
 /-! Separate links (#57): a unit record reads back as written

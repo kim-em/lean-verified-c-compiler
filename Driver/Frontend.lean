@@ -364,7 +364,7 @@ corresponding member is declared with an equivalent one. The frontend
 keeps only a member's effective alignment (`Ast.Member.align`), which the
 intake requires to be the member type's own (`Slice.memberOk`), so
 `_Alignas(4) int x` and `int x` look alike to the intake and to the link
-check (`C.compMatch`). The driver therefore refuses any alignment
+check (`C.CompMatch`). The driver therefore refuses any alignment
 specifier, or `aligned` attribute, written inside the braces of a
 structure or union definition, on the syntax tree before it is
 elaborated: each declaration is printed (`Syntax.Print.externalDecl`)
@@ -557,6 +557,46 @@ def c23HostRefusal (fo : CFrontend.Options) (path : String) : IO (Option String)
     return c23DefinesRefusal fo.dialect.name path flag out.stdout
   return some s!"lean-cc: {path}: '-std={fo.dialect.name}' is not supported with C input on this host: its preprocessor takes none of {fo.dialect.hostStdFlags}"
 
+/-- The name in a line marker's quoted string `cs` (after its opening
+quote), with GCC's escapes (`\\`, `\"`) undone. -/
+def markerName (cs : List Char) : String := Id.run do
+  let mut out := ""
+  let mut esc := false
+  for c in cs do
+    if esc then out := out.push c; esc := false
+    else if c == '\\' then esc := true
+    else if c == '"' then return out
+    else out := out.push c
+  return out
+
+/-- The files the line markers of a preprocessed text name (`# N "FILE"
+...`), once each, but GCC's pseudo-files (`<built-in>`). GCC marks the
+entry to every file it reads with its name as it opened it; a marker the
+source writes (`#line`) can name anything, so a name that is no file is
+skipped. -/
+def markerFiles (text : String) : List String :=
+  ((text.splitOn "\n").filterMap fun l =>
+    if l.startsWith "# " then
+      match l.toList.dropWhile (· != '"') with
+      | _ :: rest => let f := markerName rest; if f.startsWith "<" || f.isEmpty then none else some f
+      | [] => none
+    else none).eraseDups
+
+/-- A use in the source text `src` of what the host preprocessor does not
+take as lean-c-frontend's own did in every dialect lean-cc accepts (Codex
+round 8 on PR #213): `#elifdef` and `#elifndef`, which GCC 11 skips
+outside C23 (so `#if 0` … `#elifdef D` … `#else` takes the `#else` arm),
+and `__has_embed`, whose result macros lean-c-frontend's command removes.
+Read as text, in comments and skipped lines too (conservatively). -/
+def gnuDirectiveUse? (src : String) : Option String :=
+  let dir := (src.splitOn "\n").findSome? fun l =>
+    let t := l.trimAsciiStart.toString
+    if t.startsWith "#" then
+      let r := (t.drop 1).trimAsciiStart.toString
+      if r.startsWith "elifndef" then some "#elifndef" else if r.startsWith "elifdef" then some "#elifdef" else none
+    else none
+  dir.orElse fun _ => if (src.splitOn "__has_embed").length > 1 then some "__has_embed" else none
+
 /-- Elaborate the C file `path` and check it against the first slice.
 Diagnostics go to standard error. The result is the elaborated program
 when it is in the slice, and an error otherwise. Refused while a
@@ -591,6 +631,16 @@ def frontendSlice (fo : CFrontend.Options) (path : String)
     -- acted on or refused: such a pragma is refused (`badPragma?`).
     if let some l := (text.splitOn "\n").find? (badPragma? ·) then
       return .error s!"lean-cc: {path}: the host preprocessor gave the pragma '{l.trimAscii}', which starts with a string literal: it may be a _Pragma of a u, U or u8 string literal that the host preprocessor did not destringize as C17 6.10.9p1 requires, which cannot be told from a pragma written so; a pragma starting with a string literal is not supported"
+    -- The files the unit read, checked for what the host preprocessor
+    -- takes otherwise (`gnuDirectiveUse?`), but the frontend's own headers.
+    let own := checked.env.frontendIncludeDir
+    for f in markerFiles text do
+      unless !own.isEmpty && f.startsWith (own ++ "/") do
+        match ← (try some <$> IO.FS.readBinFile f catch _ => pure none) with
+        | some b =>
+          if let some w := gnuDirectiveUse? (String.ofList (b.toList.map fun c => Char.ofNat c.toNat)) then
+            return .error s!"lean-cc: {path}: {f} uses {w}, which the host preprocessor does not take in every dialect as lean-c-frontend's own preprocessor did (GCC 11 skips #elifdef and #elifndef outside C23, and lean-c-frontend's command removes #embed's result macros); not supported"
+        | none => pure ()
     -- A GNU `case` range the frontend found empty before converting its
     -- endpoints is dropped from the elaborated program (`Driver.CaseRange`,
     -- kim-em/lean-c-frontend#92): every one is refused, before elaboration,
@@ -648,7 +698,7 @@ def frontendSlice (fo : CFrontend.Options) (path : String)
   -- A pointer converted to `_Bool` in a static initialiser is folded
   -- without checking its arithmetic (`Driver.BoolInit`).
   if let some pos := (BoolInit.boolInitPtrsIn fo'.dialect (displayName path) (text?.getD "") p).head? then
-    return .error s!"lean-cc: {pos}: this token of the initialiser of an integer, structure or union object with static storage could convert a pointer to _Bool, which the frontend folds without checking its arithmetic (C17 6.5.6p8) or the overflow of its index, so it could hide undefined behaviour; outside the verified subset (a _Bool's static initialiser may have only integer and character constants and operators, another integer object's no identifier, _Bool or typeof outside sizeof, a structure or union's no _Bool, typeof or typedef name of _Bool)"
+    return .error s!"lean-cc: {pos}: this token of the initialiser of an integer, structure or union object with static storage could convert a pointer to _Bool, which the frontend folds without checking its arithmetic (C17 6.5.6p8) or the overflow of its index, so it could hide undefined behaviour; outside the verified subset (a _Bool's static initialiser may have only integer and character constants and operators, another integer object's no identifier and no _Bool or typeof keyword (_Bool, C23 bool, typeof, typeof_unqual, GNU __typeof__ or __typeof) outside the operand of sizeof or an alignof, a structure or union's none of those keywords and no typedef name of _Bool)"
   -- The unit without the unused definitions of system headers is the one
   -- checked against the slice and the one returned for compilation.
   -- The intake's decision is the one `lower` makes (`Compile.sourceCheck`,

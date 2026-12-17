@@ -21,7 +21,8 @@ usage: corrupt.py IN OUT KIND ARG...
   phnum N           move the program-header table to the end of the file,
                     padded with PT_NULL entries to N entries
   stackload VADDR MEMSZ FLAGS  turn PT_GNU_STACK into a PT_LOAD with no file
-                    contents at VADDR, MEMSZ bytes, with FLAGS
+                    contents at VADDR, MEMSZ bytes, with FLAGS, placed among
+                    the PT_LOAD headers in p_vaddr order
   segoffset SECTION OFF  set p_offset of the loadable segment holding SECTION
   reltype RELA I T  set the type of relocation I of the relocation section RELA
   allocdup A B      make section A allocated, with B's address, offset and size
@@ -44,6 +45,13 @@ usage: corrupt.py IN OUT KIND ARG...
   hashloop          in .hash, make the chain of the first nonempty bucket's symbol y
                     point back to y (a cycle reachable from a bucket)
   relroentry        set PT_GNU_RELRO to the page holding e_entry (p_vaddr, p_memsz 0x1000)
+  reladdat RELA SYM D  add D to r_addend of the relocation of RELA whose r_offset is SYM's value
+  relmove RELA SYM SYM2  set r_offset of the relocation of RELA at SYM's value to SYM2's value
+  phdrnull          set the type of PT_PHDR to PT_NULL
+  phdrswap          swap the first two program headers (PT_PHDR, then the next one)
+  symword SYM V     set the 8 bytes in the file at SYM's value (in its section) to V
+  gnuhashmiss SYM   in .gnu.hash, flip bit 1 of the chain hash of the dynamic symbol
+                    SYM (its chain-end bit kept), so that a lookup of SYM misses
 """
 import struct
 import sys
@@ -173,6 +181,15 @@ def main():
                  if struct.unpack_from("<I", b, phoff + 56 * i)[0] == 0x6474E551)
         vaddr, memsz, flags = (int(a, 0) for a in args)
         struct.pack_into("<IIQQQQQQ", b, o, 1, flags, vaddr % 4096, vaddr, vaddr, 0, memsz, 0x1000)
+        # Moved before the first PT_LOAD above it, so the PT_LOAD headers
+        # still ascend by p_vaddr, as the reader requires (#169's sixth
+        # review) and ld writes them.
+        hs = [bytes(b[phoff + 56 * i:phoff + 56 * (i + 1)]) for i in range(phnum)]
+        new = hs.pop((o - phoff) // 56)
+        at = next((i for i, h in enumerate(hs)
+                   if struct.unpack_from("<I", h)[0] == 1 and struct.unpack_from("<Q", h, 16)[0] > vaddr), len(hs))
+        hs.insert(at, new)
+        b[phoff:phoff + 56 * phnum] = b"".join(hs)
     elif kind == "segoffset":
         o, *_ = segment_of(b, section(b, args[0])["addr"])
         struct.pack_into("<Q", b, o + 8, int(args[1], 0))
@@ -192,6 +209,11 @@ def main():
     elif kind == "reldup":
         a, t = section(b, args[0]), section(b, args[1])
         struct.pack_into("<QQ", b, a["o"] + 24, t["off"], t["size"])
+    elif kind == "symword":
+        addr, = struct.unpack_from("<Q", b, symbol(b, args[0]) + 8)
+        t = next(t for t in sections(b) if t["addr"] <= addr and addr + 8 <= t["addr"] + t["size"] and t["type"] != 8
+                 and t["flags"] & 2)
+        struct.pack_into("<Q", b, t["off"] + addr - t["addr"], int(args[1], 0))
     elif kind == "secbyte":
         h = section(b, args[0])
         b[h["off"] + int(args[1], 0)] ^= 0xFF
@@ -265,6 +287,47 @@ def main():
         nb, nc = struct.unpack_from("<II", b, h["off"])
         y = next(v for v in struct.unpack_from(f"<{nb}I", b, h["off"] + 8) if v != 0)
         struct.pack_into("<I", b, h["off"] + 8 + 4 * (nb + y), y)
+    elif kind in ("reladdat", "relmove"):
+        h = section(b, args[0])
+        value, = struct.unpack_from("<Q", b, symbol(b, args[1]) + 8)
+        o = next((h["off"] + 24 * i for i in range(h["size"] // 24)
+                  if struct.unpack_from("<Q", b, h["off"] + 24 * i)[0] == value), None)
+        if o is None:
+            raise SystemExit(f"no relocation of {args[0]} at {args[1]}")
+        if kind == "reladdat":
+            addend, = struct.unpack_from("<q", b, o + 16)
+            struct.pack_into("<q", b, o + 16, addend + int(args[2], 0))
+        else:
+            to, = struct.unpack_from("<Q", b, symbol(b, args[2]) + 8)
+            struct.pack_into("<Q", b, o, to)
+    elif kind in ("phdrnull", "phdrswap"):
+        phoff, = struct.unpack_from("<Q", b, 32)
+        phnum, = struct.unpack_from("<H", b, 56)
+        i = next(i for i in range(phnum) if struct.unpack_from("<I", b, phoff + 56 * i)[0] == 6)
+        if kind == "phdrnull":
+            struct.pack_into("<I", b, phoff + 56 * i, 0)
+        else:
+            if i != 0:
+                raise SystemExit("PT_PHDR is not the first program header")
+            first, second = bytes(b[phoff:phoff + 56]), bytes(b[phoff + 56:phoff + 112])
+            b[phoff:phoff + 56], b[phoff + 56:phoff + 112] = second, first
+    elif kind == "gnuhashmiss":
+        ss = sections(b)
+        dynsym = next(h for h in ss if h["type"] == 11)
+        dynstr = ss[dynsym["link"]]
+        def dname(i):
+            n = dynstr["off"] + struct.unpack_from("<I", b, dynsym["off"] + 24 * i)[0]
+            return b[n:b.index(b"\0", n)].decode()
+        i = next((i for i in range(dynsym["size"] // 24) if dname(i) == args[0]), None)
+        if i is None:
+            raise SystemExit(f"no dynamic symbol {args[0]}")
+        h = section(b, ".gnu.hash")
+        nb, symoffset, bloom = struct.unpack_from("<III", b, h["off"])
+        if i < symoffset:
+            raise SystemExit(f"{args[0]} is not in .gnu.hash's chains")
+        o = h["off"] + 16 + 8 * bloom + 4 * nb + 4 * (i - symoffset)
+        v, = struct.unpack_from("<I", b, o)
+        struct.pack_into("<I", b, o, v ^ 2)
     elif kind == "relroentry":
         entry, = struct.unpack_from("<Q", b, 24)
         phoff, = struct.unpack_from("<Q", b, 32)

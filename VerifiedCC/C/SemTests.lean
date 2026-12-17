@@ -184,15 +184,15 @@ theorem unreachable_no_step (X : Ctx) (args : Array Ast.Expr) (ty : QualType) (m
 theorem unreachable_inSlice (args : Array Ast.Expr) (ty : QualType) :
     RedInSlice T (.op (.builtin .unreachable args "" false) ty []) := ⟨by simp, trivial⟩
 
-/-- A builtin without a semantics (here `__builtin_fabs`) does not
+/-- A builtin without a semantics (here `__builtin_complex`) does not
 evaluate its operands: it has no `Red` step at all, so an execution that
 reaches it is stuck, even if an operand would be undefined
-(`__builtin_fabs(1 / n)` with `n` zero). The builtins with a semantics
+(`__builtin_complex((double)(1 / n), 0.0)` with `n` zero). The builtins with a semantics
 unfold to their operands. -/
 theorem unsupported_builtin_stuck (X : Ctx) (args : Array Ast.Expr) (ty : QualType) (cat : ValueCat)
     (loc : SrcPos) (m m' : Mem) (r : RExpr) :
-    kidsOf (.builtin .fabs args "" false) = none ∧ kidsOf (.builtin (.popcount 32) args "" false) = some args.toList ∧
-      ¬ Red X (.src (.mk (.builtin .fabs args "" false) ty cat loc)) m r m' := by
+    kidsOf (.builtin .complex args "" false) = none ∧ kidsOf (.builtin (.popcount 32) args "" false) = some args.toList ∧
+      ¬ Red X (.src (.mk (.builtin .complex args "" false) ty cat loc)) m r m' := by
   refine ⟨rfl, rfl, ?_⟩
   intro h
   cases h with
@@ -335,6 +335,13 @@ theorem call_add_silent (m : Mem) (hm : InitMem L2 m) (E : EnvSpec) (a : Act) (c
       match i, hi with
       | 0, hi | 1, hi | 2, hi => cases hi; cases hp' <;> cases hv
   case asmEnter => simp_all [RExpr.done]
+  case atomicVol _ hp hv =>
+    cases hp with
+    | here => cases hv
+    | kid hi hp' =>
+      rename_i i _ _
+      match i, hi with
+      | 0, hi | 1, hi | 2, hi => cases hi; cases hp' <;> cases hv
   all_goals rfl
 
 /-! ### Memories for the access tests -/

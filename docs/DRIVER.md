@@ -682,8 +682,14 @@ header included only under the frontend's answers (`#if
 protected from the build's outputs. The preprocessor also reads the
 frontend's own headers (from its cache directory), but the published
 dependency file leaves them out, so a cleared cache does not break an
-incremental build; the rule's target is kept as written. `-C` and `-CC`
-are refused with C input.
+incremental build; the rule's targets are kept as written. When C is
+compiled, `-C` and `-CC` are refused (`-E -C` and `-fsyntax-only -C`
+are not). So are `#elifdef`, `#elifndef` and `__has_embed` anywhere in a
+file the unit reads (read as text, comments and skipped lines too): GCC
+11 skips the first two outside C23, so `#if 0` … `#elifdef D` … `#else`
+would take the `#else` arm, and lean-c-frontend's command removes
+`#embed`'s result macros, which lean-c-frontend's own preprocessor
+supplied.
 Preprocessing alone (`-E`, `-M`, `-MM`) is the host gcc's, with the
 user's options.
 
@@ -703,7 +709,9 @@ made: the plan shows `/tmp/lean-cc.XXXXXX` in its place; with
 `-fsyntax-only` it shows the check, `lean-cc -cc1 -fsyntax-only FILE`,
 without running the frontend), `@file` response files (quotes and backslashes as GCC; nested; a
 cycle is an error; a missing file is an ordinary argument).
-`--time-report=FILE` appends per-pass timings (docs/BENCHMARKS.md).
+`--time-report=FILE` appends per-pass timings (docs/BENCHMARKS.md); with
+`-fsyntax-only` it is refused (also under `-###`), as the files the
+check reads are not listed then.
 
 ## Honest answers
 

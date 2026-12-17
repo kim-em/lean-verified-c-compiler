@@ -73,7 +73,11 @@ docs/design/SLICES.md).
 * **Statements.** Expression statements, initialisations of locals
   (stores and zero initialisation, of the whole object or of a subobject,
   an array element or a member at any depth, not a bit-field; not a GNU range designator whose value has side effects,
-  which the frontend holds in a `__range.N` temporary: see `checkLocal`),
+  which the frontend holds in a `__range.N` temporary: see `checkLocal`;
+  nor one whose value reads an object and is stored into two or more
+  elements, each store evaluating it again: see `checkReplicated`;
+  nor one whose designators put it out of layout order when a value has
+  a side effect or reads an object: see `checkInitOrder`),
   blocks, `if`,
   `while`, `do`, `for` (its clause-1 declaration is a block around it, in
   the frontend's AST), `switch` with its `case` (also GNU ranges) and
@@ -848,6 +852,186 @@ def checkInitStep (loc : SrcPos) : InitStep → (floats : Bool := false) → Res
       reject "slice.init" loc "an initialiser of this subobject is outside the slice"
   | .string _ _ _, _ => reject "slice.init" loc "string initialisers are outside the slice"
 
+/-! ### GNU range designators without a temporary
+
+A GNU range designator (`[lo ... hi] = x`) whose value has no side
+effects gets no `__range.N` temporary (`checkLocal`): the frontend gives
+each element of the range a store of the same elaborated `x`, at the same
+position, so `x` is evaluated once per element. GCC evaluates it once.
+The semantics may perform an initialiser's stores in any order
+(`Step.initStore`), so a store with a side effect, `[2] = ++i` after
+`[0 ... 1] = i`, can come between two reads of `i`, giving the elements
+values GCC cannot give them (found while writing PR #174). The slice
+accepts a replicated value only when its evaluations cannot differ: when
+it reads no object and has no side effect (`Expr.readsNothing`). -/
+
+mutual
+/-- Does evaluating the expression read no object and have no side
+effect? Built from constants (integer and floating), objects designated but not read (no
+lvalue conversion), and the operators other than assignments, `++`,
+`--` and calls, which the slice admits; every other form is taken to
+read memory. Its value is then fixed for the whole initialiser. -/
+def Expr.readsNothing : Expr → Bool
+  | .mk node _ _ _ => ExprNode.readsNothing node
+
+def ExprNode.readsNothing : ExprNode → Bool
+  | .var _ | .intConst _ | .floatConst _ | .sizeofType .. | .alignofType .. => true
+  | .conv k e _ _ => k != .lvalue && Expr.readsNothing e
+  | .unary _ _ e | .logNot e | .deref e _ | .addrOf e | .member e _ _ => Expr.readsNothing e
+  | .arith _ _ a b _ | .cmp _ _ a b _ | .ptrAdd a b _ _ | .logAnd a b | .logOr a b | .comma a b =>
+    Expr.readsNothing a && Expr.readsNothing b
+  | .cond c a b => Expr.readsNothing c && Expr.readsNothing a && Expr.readsNothing b
+  -- The byte swap and the bit counts compute on their operand alone.
+  | .builtin (.bswap _) args _ _ | .builtin (.clz _) args _ _ | .builtin (.ctz _) args _ _
+  | .builtin (.popcount _) args _ _ => Expr.argsReadNothing args
+  | _ => false
+
+def Expr.argsReadNothing : Array Expr → Bool
+  | ⟨es⟩ => Expr.listReadsNothing es
+
+def Expr.listReadsNothing : List Expr → Bool
+  | [] => true
+  | e :: es => Expr.readsNothing e && Expr.listReadsNothing es
+end
+
+/-- The first of two adjacent positions with the same offset. -/
+def adjacentOffset? : List SrcPos → Option SrcPos
+  | a :: b :: rest => if a.offset == b.offset then some a else adjacentOffset? (b :: rest)
+  | _ => none
+
+/-- The position of a value stored by two steps of one initialiser, when
+it reads an object or has a side effect (`Expr.readsNothing`): a GNU range
+designator's value, replicated without a temporary. A replicated value is
+the same expression at the same position (the frontend's elaboration of a
+range). Two values are taken to be one when their positions have the same
+byte `offset`, which identifies a token occurrence in the preprocessed
+text (unlike the line and column, which `#line` can repeat): distinct
+values that only share a position the frontend made up (offset 0) are
+refused too, as a precaution. The later stores of a range with side
+effects, which read its `__range.N` temporary, are reported here as well
+as by `checkLocal`: telling a temporary from a user's `__range`, renamed
+`__range.N` too, needs the function's objects. The positions are sorted by offset, so
+that equal ones are adjacent. -/
+def replicatedAt? (steps : List InitStep) : Option SrcPos :=
+  let ps := steps.filterMap fun
+    | .store _ v => if Expr.readsNothing v then none else some v.loc
+    | _ => none
+  adjacentOffset? (ps.mergeSort fun a b => decide (a.offset ≤ b.offset))
+
+/-- An initialiser of a local repeats no value that reads an object
+(`replicatedAt?`). -/
+def checkReplicated (steps : Array InitStep) : Result :=
+  match replicatedAt? steps.toList with
+  | some pos => reject "slice.range" pos
+      "a GNU range designator's value is stored into several elements, each store evaluating it again (or reading its __range temporary), and the slice cannot establish that the evaluations read no object and have no side effect: another initialiser's side effect may come between them"
+  | none => ok
+
+/-- The first of the positions that comes before the position before it
+(a smaller byte `offset`). -/
+def descentAt? : List SrcPos → Option SrcPos
+  | a :: b :: rest => if b.offset < a.offset then some b else descentAt? (b :: rest)
+  | _ => none
+
+/-- The position of a store's value written in the source before the
+value of the store before it: an initialiser list whose designators put
+its source order out of the order of the frontend's steps, which is the
+layout order (`int a[2] = {[1] = x, [0] = y}`). The source order of two
+values is that of their positions' byte offsets (see `replicatedAt?`).
+A GNU range's replicated value, which repeats one position at each of
+its elements, is a descent too when a later initialiser comes between
+two of its elements in layout order: its stores are written then on
+either side of that initialiser's (`{[0 ... 1].x = 1, [0].y = ...}`). -/
+def layoutDescentAt? (steps : List InitStep) : Option SrcPos :=
+  descentAt? (steps.filterMap fun
+    | .store _ v => some v.loc
+    | _ => none)
+
+mutual
+/-- Does the expression name the automatic object `x` (`var (.local
+x)`) anywhere in it, in every form the frontend has, under `sizeof` of
+an expression too (syntactic and conservative: a statement expression
+or a compound literal counts as naming it, being refused anyway)?
+
+This is how `checkInitOrder` tells which initialisers can reach the
+object being initialised. Inside the slice, nothing but an expression
+naming `x` can reach `x` during its own initialiser (the escape
+argument): its address cannot have been taken before its declarator,
+whose scope starts there (C17 6.2.1p7); a jump back to the declaration
+in its block, or into its scope past it, is refused (`slice.goto-reinit`,
+`slice.jump-init`); statement expressions and compound literals are
+outside the slice; and a pointer to an earlier instance, from an earlier
+iteration of a loop around its block, is to an object whose lifetime has
+ended (6.2.4p2: a use of it is undefined). So a function called by an
+initialiser reaches `x` only through an address that the initialiser
+itself takes by naming `x`. -/
+def Expr.namesLocal (x : String) : Expr → Bool
+  | .mk n _ _ _ => ExprNode.namesLocal x n
+
+def ExprNode.namesLocal (x : String) : ExprNode → Bool
+  | .var (.local y) => y == x
+  | .var (.global _) | .intConst _ | .floatConst _ | .complexConst .. | .stringLit _ | .sizeofType ..
+  | .alignofType .. | .atomicFence _ | .atomicSignalFence _ => false
+  | .vlaSizeof _ e | .conv _ e _ _ | .unary _ _ e | .logNot e | .deref e _ | .addrOf e | .member e _ _
+  | .bitField e _ _ | .complexPart _ e | .incDec _ _ e _ _ _ | .ptrIncDec _ _ e _ | .vaArg e
+  | .atomicLoad e _ => Expr.namesLocal x e
+  | .arith _ _ a b _ | .cmp _ _ a b _ | .ptrAdd a b _ _ | .ptrDiff a b _ | .logAnd a b | .logOr a b
+  | .comma a b | .assign a b | .compoundAssign _ _ a b _ _ _ _ | .ptrCompoundAssign a b _ _
+  | .intPtrAddAssign a b _ _ | .atomicStore a b _ | .atomicExchange a b _ | .atomicRMW _ a b _ _ =>
+      Expr.namesLocal x a || Expr.namesLocal x b
+  | .cond c t e | .vmPtrAdd c t e _ | .vmPtrDiff c t e | .atomicCompareExchange c t e _ _ _ =>
+      Expr.namesLocal x c || Expr.namesLocal x t || Expr.namesLocal x e
+  | .call f args _ => Expr.namesLocal x f || Expr.argsNameLocal x args
+  | .builtin _ args _ _ => Expr.argsNameLocal x args
+  | .compoundLit _ _ | .stmtExpr _ _ _ => true
+
+def Expr.argsNameLocal (x : String) : Array Expr → Bool
+  | ⟨es⟩ => Expr.listNamesLocal x es
+
+def Expr.listNamesLocal (x : String) : List Expr → Bool
+  | [] => false
+  | e :: es => Expr.namesLocal x e || Expr.listNamesLocal x es
+end
+
+/-- C17 6.7.9p19 initialises the subobjects in initialiser list order,
+and the frontend gives a local's initialisation steps in layout order,
+not the list's, which the semantics follows (`Step.initStore`: the first
+pending step). Where the two differ the results can differ: in
+`int a[2] = {[1] = (a[0] = 9, 2), [0] = 1};` C17 initialises `a[0]`
+after `a[1]`'s value is evaluated, so `a[0] == 1`, while layout order
+gives 9. Such an initialiser of `x` is refused until the frontend gives
+the list order (lean-c-frontend#166), when a value may have a side
+effect or read an object (`Expr.readsNothing`) and either
+
+* the stores' values are out of layout order (`layoutDescentAt?`), or
+* a value that may read or modify an object (conservatively: a read
+  counts too, as for the first case) names `x` (`Expr.namesLocal`: the
+  only way to reach `x` during its initialiser) and there is a zero step
+  or a
+  string step, which carry no position, so their place in the list is
+  not known: `struct S s = {.b = (s.a.x = 9, 2), .a = {}};` (GNU, C23)
+  zeroes `s.a` last in list order, first in layout order, and
+  `{.b = (s.s[0] = 'z', 1), .s = "ab"}` initialises `s.s` last.
+
+An out-of-order list whose values read nothing is accepted: its values
+are fixed for the whole initialiser; so is `int a[4] = {f()};`, whose
+zero steps no value can reach. A value at a position the frontend made
+up (offset 0) after a source one is refused too, as a precaution. -/
+def checkInitOrder (x : String) (steps : Array InitStep) : Result :=
+  if steps.toList.all (fun | .store _ v => Expr.readsNothing v | _ => true) then ok else
+  match layoutDescentAt? steps.toList with
+  | some pos => reject "slice.init-order" pos
+      "the designators initialise the subobjects out of their layout order, and an initialiser may have a side effect or read an object: C17 initialises in list order, which lean-c-frontend does not yet give (lean-c-frontend#166)"
+  | none =>
+    match steps.toList.findSome? (fun
+        | .store _ v => if !Expr.readsNothing v && Expr.namesLocal x v then some v.loc else none
+        | _ => none) with
+    | some pos =>
+      if steps.toList.any (fun | .zero _ | .string _ _ _ => true | _ => false) then
+        reject "slice.init-order" pos
+          "an initialiser that names the object it initialises may read or modify it, and the initialisation has a zero or string step, whose place in the initialiser list lean-c-frontend does not yet give (lean-c-frontend#166): C17 initialises in list order"
+      else ok
+    | none => ok
+
 /-- The position of a statement's first expression, if it has one at its
 top: the best position for a rejection of the statement, or of the
 statements that follow it, which carry none of their own. -/
@@ -1027,7 +1211,8 @@ mutual
 before it that has one. -/
 def checkStmt (loc : SrcPos) : Stmt → (floats : Bool := false) → Result
   | .expr e, fl => checkDiscarded e ++ checkExpr e (discarded := true) (floats := fl)
-  | .init _ steps, fl => steps.foldl (fun acc st => acc ++ checkInitStep loc st fl) ok
+  | .init x steps, fl =>
+    steps.foldl (fun acc st => acc ++ checkInitStep loc st fl) ok ++ checkReplicated steps ++ checkInitOrder x steps
   | .block _ body, fl => checkStmts loc body fl
   | .ite c t e, fl => checkExpr c (floats := fl) ++ checkStmt c.loc t fl ++ checkStmt c.loc e fl
   | .while c b, fl => checkExpr c (floats := fl) ++ checkStmt c.loc b fl
@@ -1301,8 +1486,7 @@ def CType.boolHeld : CType → Bool
 mutual
 /-- The type holds a type the semantics does not model at any depth
 through pointers, arrays and function types: a complex or atomic type
-(`C.tyCompatIn` compares neither, so two units declaring the same
-structure with such a member would not link). -/
+(the semantics has no values of either: a restriction). -/
 def CType.unmodelled : CType → Bool
   | .complex _ | .atomic .. => true
   | .pointer q | .array q _ => QualType.unmodelled q
@@ -1367,9 +1551,11 @@ end
 
 mutual
 /-- The structures and unions a type names, at any depth (through
-pointers, arrays and function types; not through their members). -/
+pointers, arrays, function and atomic types; not through their
+members). -/
 def CType.comps : CType → List Nat
   | .composite c => [c]
+  | .atomic b _ _ => CType.comps b
   | .pointer q => QualType.comps q
   | .array q _ => QualType.comps q
   | .function f => FunType.comps f
@@ -1415,8 +1601,10 @@ def reachAll (cs : Array Composite) (p : Composite → Bool) (roots : List Nat) 
     roots.length + 1) roots (Array.replicate cs.size false)
 
 /-- No member of the entry names an enumerated type (`CType.hasEnum`)
-or holds a complex or atomic type (`CType.unmodelled`): the types whose
-compatibility across units the link check cannot establish. -/
+or holds a complex or atomic type (`CType.unmodelled`). A restriction
+of the slice, which has no values of these types in structures and
+unions; their compatibility across units the link check establishes as
+C17 6.2.7p1 does (`C.tyCompatIn`), so it is not what this keeps out. -/
 def linkFree (d : Composite) : Bool :=
   d.members.all fun m => !QualType.hasEnum m.type && !CType.unmodelled m.type.ty
 
@@ -1434,9 +1622,9 @@ rather than modelling at the granularity of members); not `volatile`
 (neither are the slice's scalars, `QualType.slice?`: a structure with a
 `volatile` member would otherwise be zeroed, initialised and copied by
 accesses that are not the member's volatile ones); of a type naming
-no enumerated type (`CType.hasEnum`: the semantics has no enumerated
-objects, docs/C-SEMANTICS.md, *Restrictions*, so the slice keeps them
-out of structures and unions, as it does elsewhere);
+no enumerated type (`CType.hasEnum`: the semantics has no values of an
+enumerated type, so the slice keeps them out of structures and unions,
+as it does elsewhere);
 not `_Bool`, nor an array of `_Bool` (`CType.boolHeld`: a `_Bool`
 member's byte is reachable through another member of a union or through
 the padding-preserving stores of its structure, and the zero runs and
@@ -1709,12 +1897,10 @@ def funRoots (f : FunctionDecl) : List Nat := FunType.comps f.type
 member naming an enumerated type, or holding a complex or atomic type
 (`linkFree`): none reachable (`reachAll`) from the type of any global or
 function the unit defines, or declares and uses (`used`; its symbols of
-`C.unitSyms`). The semantics compares enumerated types across units by
-their tags and constants (`C.tyCompatIn`, `C.enumMatch`, C17 6.2.7p1),
-but has no enumerated objects, so the slice keeps enumerated members out
-of the structures and unions it can link; and it has no complex or atomic
-types, which `memberOk` keeps out of the entries held by value but not
-of those reached through a pointer member. An unused declaration's type
+`C.unitSyms`). A restriction: the semantics compares these types across
+units as C17 6.2.7p1 does (`C.tyCompatIn`, `C.enumMatch`, an enumerated
+type with its compatible integer type too, 6.7.2.2p4), but has no values of them, and `memberOk` keeps them out of the entries held by value
+but not of those reached through a pointer member. An unused declaration's type
 is compared only if another unit defines or uses its symbol: the
 driver's link check refuses such a declaration then
 (`Driver.CLinkCheck.enumOK`), so that an unused header declaration

@@ -8,7 +8,7 @@ import VerifiedCC.Proof.Lower.ExprDone
 # Full-expression steps once the operand's code has run
 
 Toward `StepParts.done`: the operand match has no code left (`MR … []`).
-C catches up on the operand (`MR.catchUp`), then:
+C catches up on the operand (`MRAt.catchUp`), then:
 
 * `done_discard`: an expression statement hands off to the
   continuation (C's `discardV`);
@@ -34,7 +34,7 @@ theorem done_cuD (hS : Setting ps us) {i S K a' stk' m' e c k a stk m P X n r n'
   rw [← hx.ctx] at hA
   obtain ⟨-, -, -, -, -, hg, -⟩ := hinv.sinv
   obtain ⟨⟨_, _, ht, _, _⟩, _⟩ := hinv.typed
-  exact MR.catchUp hA hmr rfl hg ht
+  exact MRAt.catchUp hA hmr rfl hg ht
 
 /-- **An expression statement** hands off to the continuation. -/
 theorem done_discard (hS : Setting ps us) {i S K a' stk' m' e k a stk m P X n r n' l t'}
@@ -82,13 +82,13 @@ theorem done_cond (hS : Setting ps us) {i S K a' stk' m' e c k a stk m P X n r n
   have hinv' : Inv ps (.expr (.val v fp) c k a stk m) := Inv.star hS.units hS.objs hs hinv
   refine stepOut_preD hs ?_
   cases hc with
-  | @int w s ev =>
+  | @int _ w s ev =>
     cases ht : C.truth m v with
     | none => exact .inl (reach_condUBD hcond ht)
     | some b =>
       obtain ⟨z, rfl⟩ := int_of_truthD hv.2 ht
       exact .inl (ready_step hx hinv' hns ⟨z, b, hv.1, ht, ht⟩ .int hcond (by simpa using hf) hst)
-  | @ptr p =>
+  | @ptr _ p =>
     simp only [List.singleton_append] at htl
     obtain ⟨rfl, hK⟩ := cfg_consD htl hns
     have hm₀ := hx.meas

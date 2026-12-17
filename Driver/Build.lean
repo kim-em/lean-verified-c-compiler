@@ -237,35 +237,66 @@ def dropWordsStarting (pre : String) (l : String) : String := Id.run do
     blanks := ""
   return out ++ blanks
 
+/-- The name `p` as GCC writes it in a dependency rule (its `munge`): a
+space or tab after N backslashes as 2N+1 backslashes and the blank, `#`
+as `\#`, `$` as `$$` (Codex rounds 7 and 8 on PR #213). -/
+def makeEscape (p : String) : String := Id.run do
+  let mut out := ""
+  let mut bs := 0
+  for c in p.toList do
+    if c == '\\' then bs := bs + 1
+    else
+      if c == ' ' || c == '\t' then out := (out.pushn '\\' (2 * bs + 1)).push c
+      else out := (out.pushn '\\' bs) ++ (if c == '#' then "\\#" else if c == '$' then "$$" else c.toString)
+      bs := 0
+  return out.pushn '\\' bs
+
+/-- A rule line `l` without its continuation backslash and the blanks
+before it, but a blank a backslash escapes (`file.c\ ` keeps its space;
+Codex round 8 on PR #213). -/
+def dropContinuation (l : String) : String := Id.run do
+  let cs := (l.dropEnd 1).toString.toList.reverse
+  let mut rest := cs
+  while rest.head? == some ' ' || rest.head? == some '\t' do
+    let r := rest.tail
+    -- the blank is escaped when an odd number of backslashes precede it
+    let n := (r.takeWhile (· == '\\')).length
+    if n % 2 == 1 then break
+    rest := r
+  return String.ofList rest.reverse
+
 /-- The dependency rules `s` without the files under the directory `dir`
 (lean-c-frontend's own headers, `Options.ownHeaders`): as prerequisites,
-and as the targets of `-MP`'s rules. A continuation line left empty is
-dropped, and the line before it ends the rule when it was its last. -/
+and as the targets of `-MP`'s rules. The first rule's targets are kept
+as written, over as many lines as they take (Codex rounds 7 and 8 on PR
+#213: `-MT` targets under the directory). A continuation line left empty
+is dropped, and the line before it ends the rule when it was its last. -/
 def dropPrereqsUnder (dir : String) (s : String) : String := Id.run do
-  -- The directory as GCC spells it in a dependency rule (Codex round 7 on
-  -- PR #213: a cache directory with a space is written with `\ `).
-  let pre := String.join ((dir ++ "/").toList.map fun
-    | ' ' => "\\ " | '\t' => "\\\t" | '#' => "\\#" | '$' => "$$" | c => c.toString)
+  let pre := makeEscape (dir ++ "/")
   let mut out : Array String := #[]
-  let mut first := true
+  let mut inTargets := true
   for l in s.splitOn "\n" do
     let cont := l.endsWith "\\"
     let body := if cont then (l.dropEnd 1).toString else l
-    -- The first rule's targets are kept as written (Codex round 7 on PR
-    -- #213: a `-MT` target under the directory).
-    let (keep, body) := if first then
-        match body.splitOn ": " with
-        | t :: rest@(_ :: _) => (t ++ ": ", ": ".intercalate rest)
-        | _ => if body.endsWith ":" then (body, "") else ("", body)
-      else ("", body)
-    first := false
+    let mut keep := ""
+    let mut body := body
+    if inTargets then
+      match body.splitOn ": " with
+      | t :: rest@(_ :: _) =>
+        keep := t ++ ": "
+        body := ": ".intercalate rest
+        inTargets := false
+      | _ =>
+        if (body.trimAsciiEnd.toString).endsWith ":" then inTargets := false
+        keep := body
+        body := ""
     let nb := keep ++ dropWordsStarting pre body
-    let body := keep ++ body
-    if nb.trimAscii.isEmpty && !body.trimAscii.isEmpty then
+    let whole := keep ++ body
+    if nb.trimAscii.isEmpty && !whole.trimAscii.isEmpty then
       if !cont then
         if let some last := out.back? then
           if last.endsWith "\\" then
-            out := out.pop.push ((last.dropEnd 1).toString.trimAsciiEnd.toString)
+            out := out.pop.push (dropContinuation last)
       continue
     out := out.push (if cont then nb ++ "\\" else nb)
   return "\n".intercalate out.toList

@@ -508,7 +508,9 @@ rows="$work/rows"
 # the line's end so that a source path cannot match. (A Lean panic and
 # Lean's uncaught exception: below.)
 # The lines of a `#error` directive, which `bug` does not count.
-noterr=': error: #error '
+# Only a preprocessor diagnostic (Codex round 8 on PR #213: not a line of
+# another kind whose file name holds the text).
+noterr=':[0-9]+:[0-9]+: error: #error .*\[cpp\.error\]$'
 bug=': error: .*\[(cpp\.(failed|probe|target|compiler|dialect|external-unavailable|file-not-found|diagnostic-limit|output-limit|expansion-limit|expansion-depth|include-depth|if-depth)|parse\.too-deeply-nested|init\.too-deep|unsupported\.(init-size|json-depth)|decl\.(array-too-large|type-too-large)|bounds\.size|internal\.[a-z0-9.-]+)\]$|^lean-cc: .*(\(a bug in lean-cc: [^)]*\)|; this is a bug in lean-c-frontend|; this is a bug in lean-cc.s intake)$|^lean-cc: .*: the frontend.s preprocessor probe failed: .*\[[a-z0-9.-]+\]$|^lean-cc: the host gcc failed to answer .* \(exit status -?[0-9]+\)$|: error: a member at an offset of 2\^62 bytes or more is outside the slice \[slice\.member\]$|(:[0-9]+:[0-9]+|^lean-cfront): error: .*: (No such file or directory|Permission denied|Too many levels of symbolic links|File name too long) \[cpp\.error\]$|:[0-9]+:[0-9]+: error: #include nested depth [0-9]+ exceeds maximum of [0-9]+ .*\[cpp\.error\]$'
 # A rendered diagnostic (`file:line:col: severity: text [id]`, or a note,
 # `file:line:col: note: text`, which has no identifier), which a
@@ -520,7 +522,7 @@ diagline=':[0-9]+:[0-9]+: ((warning|error|fatal error): .*[[][^]]+[]]|note: .*)$
 # message ends: the source path comes first and is the source's to
 # choose, so a path containing rejection wording cannot make another
 # failure a rejection.
-rejected='^lean-cc: .*(: outside the slice \([0-9]+ reasons? above\)|: rejected by lean-c-frontend|: violates a constraint \(C17 6\.8\.5p3\) that the elaborated program no longer shows|; the frontend folded it, so it is outside the verified subset( \(checked in system headers too\))?|\); outside the verified subset|\(as of sizeof\), which is discarded|typeof or typedef name of _Bool\)|; a pragma starting with a string literal is not supported)$'
+rejected='^lean-cc: .*(: outside the slice \([0-9]+ reasons? above\)|: rejected by lean-c-frontend|: violates a constraint \(C17 6\.8\.5p3\) that the elaborated program no longer shows|; the frontend folded it, so it is outside the verified subset( \(checked in system headers too\))?|\); outside the verified subset|\(as of sizeof\), which is discarded|no typedef name of _Bool\)|; a pragma starting with a string literal is not supported)$'
 fail() { status=failed; echo "== $f: $1" >> "$work/failures"; }
 while IFS= read -r f; do
   case "$f" in

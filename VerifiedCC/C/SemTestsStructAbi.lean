@@ -716,6 +716,7 @@ theorem cast_agg_void_none :
     | fltToInt _ h => cases h
     | fltToFlt _ h => cases h
     | fltToWide _ h => cases h
+  | convEnumFlt _ hs => cases hs
 
 /-- `u.a = flag ? seed : (0, u.c).s` with `flag` false (Codex round
 19): `u.c`, a `struct ha` read whole at offset 0, has an array member,
@@ -1250,7 +1251,7 @@ composite 0 reads the argument with unit 1's table: 16 bytes are no such
 value (the environment's violation), 4 are. -/
 theorem callIn_agg_unit_table (E : EnvSpec) (log : List Event) (stk : List Frame) {m m₁ : Mem} {f : Nat}
     {ops} {d : FunctionDecl} {body : FunctionBody} (hops : m.EnvOps E.imageArea ops m₁)
-    (ht : CallInTarget L2u m f 1 d body) (hp : body.params.toList.map (·.incoming.ty) = [.composite 0]) :
+    (ht : CallInTarget L2u m f 1 d body) (hp : body.params.toList.map (·.incoming.ty.nonAtomic) = [.composite 0]) :
     EnvViolation L2u E log stk m (.callIn f [.agg (List.replicate 16 0)] ops) ∧
       ArgsReadable L2u.target (L2u.comps 1) m₁ [.composite 0] [.agg (List.replicate 4 0)] := by
   refine ⟨.inr ⟨m₁, hops, .inr (.inr ⟨1, d, body, ht, ?_⟩)⟩, ?_⟩
@@ -1296,7 +1297,7 @@ theorem extRet_agg_step (E : EnvSpec) (log : List Event) {m m₁ : Mem} {ops} {f
 theorem callIn_agg_step (E : EnvSpec) (log : List Event) {stk : List Frame} {m m₁ m₃ : Mem} {f : Nat} {ops}
     {d : FunctionDecl} {body : FunctionBody} {a' : Act} {bs : List BlockId}
     (hc : ContractOK E log stk (.callIn f [.agg (List.replicate 4 0)] ops)) (ht : CallInTarget L2u m f 1 d body)
-    (hops : m.EnvOps E.imageArea ops m₁) (hp : body.params.toList.map (·.incoming.ty) = [.composite 0])
+    (hops : m.EnvOps E.imageArea ops m₁) (hp : body.params.toList.map (·.incoming.ty.nonAtomic) = [.composite 0])
     (hv : hasVolParam body = false)
     (hb : BindParams L2u (Act.start 1 d body) m₁ body.params.toList [.agg ((List.replicate 4 0).map .int)] a' m₃ bs) :
     Step L2u E log (.wait stk m) (some (.callIn f [.agg (List.replicate 4 0)] ops))
@@ -1811,25 +1812,11 @@ theorem init_vol_outer_member_stuck (E : EnvSpec) (log : List Event) (k : Cont) 
       [.store #[.member 8 0] e] k) X.act stk (mObj 24)) l s := by
   intro h
   cases h with
-  | @initStore _ _ _ i _ _ _ _ _ _ _ sty hi hsub hva =>
-    rcases i with _ | i
-    · simp only [List.getElem?_cons_zero, Option.some.injEq, InitStep.store.injEq] at hi
-      obtain ⟨rfl, rfl⟩ := hi
-      simp [subobject, X, L, Linked.comps, P, cs2, cs, bComp] at hsub
-      obtain ⟨-, rfl⟩ := hsub
-      exact absurd (hva 7 rfl) (by decide)
-    · simp at hi
-  | @initStoreBF _ _ _ i _ _ _ _ _ _ _ _ hi hsub =>
-    rcases i with _ | i
-    · simp only [List.getElem?_cons_zero, Option.some.injEq, InitStep.store.injEq] at hi
-      obtain ⟨rfl, rfl⟩ := hi
-      simp [bfSubobject] at hsub
-    · simp at hi
-  | @initZeroBF _ _ _ i _ _ _ _ _ _ _ _ hi => rcases i with _ | i <;> simp at hi
-  | @initZero _ _ _ i _ _ _ _ _ _ _ _ _ hi => rcases i with _ | i <;> simp at hi
-  | @initZeroVol _ _ _ i _ _ _ _ _ _ _ _ _ _ _ _ hi => rcases i with _ | i <;> simp at hi
-  | @initZeroSplit _ _ _ i _ _ _ _ _ _ _ _ _ hi => rcases i with _ | i <;> simp at hi
-  | @initString _ _ _ i _ _ _ _ _ _ _ _ _ _ _ _ _ hi => rcases i with _ | i <;> simp at hi
+  | @initStore _ _ _ _ _ _ _ _ _ _ sty hsub hva =>
+    simp [subobject, X, L, Linked.comps, P, cs2, cs, bComp] at hsub
+    obtain ⟨-, rfl⟩ := hsub
+    exact absurd (hva 7 rfl) (by decide)
+  | initStoreBF hsub => simp [bfSubobject] at hsub
 
 /-- A structure initialised by the missing value of a call
 (`struct pt s = f();`, `f` falling off its end) is undefined (C11
@@ -1866,21 +1853,6 @@ theorem init_agg_offset_bytes (E : EnvSpec) (log : List Event) (k : Cont) (stk :
     (padStore_refl (laidOut_flat rfl rfl) fun b hb => by simp [ones8] at hb; exact ⟨1, hb⟩)
     (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 8 4 rfl (by decide) (by decide))) rfl rfl), by decide⟩
 
-/-- `struct o { struct vs inner; volatile int n; } x = { make(), 1 };`:
-the store of `inner`, a structure with a volatile member, writes
-something volatile (`VolWrite`), so the volatile store of `n` cannot be
-made before it (`Step.initStore`, C11 6.7.9p19), though the store of
-`inner` itself has no rule (`Step.initAggV`). -/
-def oComp : Composite :=
-  { tag := some "o", isUnion := false,
-    members := #[{ name := some "inner", type := vsTy, offset := 0, align := 4 },
-      { name := some "n", type := vintTy, offset := 4, align := 4 }],
-    size := 8, align := 4, complete := true, hasFlexibleArray := false, packed := false }
-
-theorem agg_vol_store_pending (e : Ast.Expr) :
-    VolWrite T (cs2.push oComp) (.mk (.composite 13) {} none) (.store #[.member 13 0] e) :=
-  .inr ⟨_, _, _, _, _, rfl, rfl, rfl, .inl (.member (c := 6) (i := 0) rfl rfl (.here rfl) (.inl rfl))⟩
-
 /-! ### An internal call with a structure argument -/
 
 /-- `p` of `struct pt`, and its lvalue conversion. -/
@@ -1909,7 +1881,7 @@ def r00 : Nat → Nat → Bool := fun a b => a == 0 && b == 0
 theorem lh_compat {t₁ t₂ : CType} (h : tyCompatIn r00 (Lh.enumRel 0 0) t₁ t₂ = true) : Lh.CompatTy 0 0 t₁ t₂ :=
   ⟨r00, fun a b hr => by
     simp [r00] at hr; obtain ⟨rfl, rfl⟩ := hr
-    exact ⟨ptComp, ptComp, rfl, rfl, by decide⟩,
+    exact ⟨ptComp, ptComp, rfl, rfl, rfl, rfl, fun _ => ⟨rfl, rfl, by show _ ∧ _; decide⟩⟩,
    fun _ a b hr => by simp [r00] at hr; omega, h⟩
 
 /-- A call of `h` (`h(t)`) from unit 0 with a `struct pt` value steps into its
@@ -1946,7 +1918,7 @@ def Lv : Linked := { target := T, units := [{ P with functions := #[vgF] }] }
 theorem lv_compat {t₁ t₂ : CType} (h : tyCompatIn r00 (Lv.enumRel 0 0) t₁ t₂ = true) : Lv.CompatTy 0 0 t₁ t₂ :=
   ⟨r00, fun a b hr => by
     simp [r00] at hr; obtain ⟨rfl, rfl⟩ := hr
-    exact ⟨ptComp, ptComp, rfl, rfl, by decide⟩,
+    exact ⟨ptComp, ptComp, rfl, rfl, rfl, rfl, fun _ => ⟨rfl, rfl, by show _ ∧ _; decide⟩⟩,
    fun _ a b hr => by simp [r00] at hr; omega, h⟩
 
 /-- **A named structure parameter of a variadic definition is outside the
@@ -1976,10 +1948,10 @@ theorem call_va_named_agg_out :
   rcases hv with rfl | rfl <;> exact ⟨by simp [Passable, Val.Indet], nofun⟩
 
 /-- `struct o2 { volatile int x; struct vs inner; } y = { .x = 1, .inner =
-make() };`: the store of `inner`, a structure with a volatile member, is
-a volatile step (`VolWrite`), so it is not taken before the volatile
-store of `x` (`Step.initStore`, C11 6.7.9p19): `make()` is not evaluated
-first. -/
+make() };`: the stores are taken in order (`Step.initStore` takes only
+the first step, C11 6.7.9p19), so the store of `inner`, a structure with
+a volatile member, is not taken before the volatile store of `x`:
+`make()` is not evaluated first. -/
 def o2Comp : Composite :=
   { tag := some "o2", isUnion := false,
     members := #[{ name := some "x", type := vintTy, offset := 0, align := 4 },
@@ -1996,16 +1968,9 @@ theorem init_vol_inner_waits (E : EnvSpec) (log : List Event) (k : Cont) (stk : 
     s ≠ .expr (.src e₂) (.init 0 4 vsTy) (.initRest 0 o2Ty [.store #[.member 13 0] e₁] k) X.act stk m := by
   intro hs
   cases h with
-  | @initStore _ _ _ i _ _ _ _ _ _ _ sty hi hsub _ hord =>
-    rcases i with _ | _ | i
-    · simp at hi; obtain ⟨rfl, rfl⟩ := hi
-      simp at hs
-    · simp only [List.getElem?_cons_succ, List.getElem?_cons_zero, Option.some.injEq, InitStep.store.injEq] at hi
-      obtain ⟨rfl, rfl⟩ := hi
-      have hw : VolWrite Lo.target (Lo.comps X.act.unit) o2Ty (.store #[.member 13 1] e₂) :=
-        .inr ⟨_, _, _, _, 6, rfl, rfl, rfl, .inl (.member (c := 6) (i := 0) rfl rfl (.here rfl) (.inl rfl))⟩
-      exact hord hw (.store #[.member 13 0] e₁) (by simp) (.inl rfl)
-    · simp at hi
+  | initStore hsub =>
+    have e : subobject Lo.target (Lo.comps X.act.unit) o2Ty [.member 13 0] = some (0, vintTy) := rfl
+    rw [e] at hsub; cases hsub; simp at hs
   | _ => cases hs
 
 /-! ### Structure variadic arguments to the environment -/

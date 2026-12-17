@@ -138,7 +138,7 @@ def rangeShape (d : FunctionBody) (ss : List Stmt) : Nat × List (Option Nat) ×
       (match st with
         | .store _ (.mk (.assign (.mk (.var (.local t)) _ _ _) _) _ _ _) => isT t
         | _ => false),
-      rest.all (stepsShareTemp isT · st))
+      rest.all fun st' => InitStep.namesLocalL (fun t => isT t && InitStep.namesLocalL (· == t) [st]) [st'])
   | _ => (temps.length, [], false, false)
 
 /-- `[0 ... 2] = g()`: one temporary, three stores (elements 0, 1 and
@@ -236,9 +236,9 @@ theorem frontend_wide_flt : True := by
   trivial
 
 /-- `(_Atomic(int) *)p` and `(double _Complex *)p` on a pointer of that
-type are `cast` conversions whose source and destination types are equal
-(`Conv.castPtr`'s `CType.same`; `tyCompat` does not compare these
-pointees), also up to a `typedef` name. -/
+type are `cast` conversions whose source and destination types are equal,
+also up to a `typedef` name (`CType.same`), so compatible (`tyCompat`,
+`Conv.castPtr`). -/
 theorem frontend_identity_cast_atomic : True := by
   run_tac do
     let same := fun (ss : List Stmt) => ss.filterMap retConv |>.map fun (k, a, b) => (k == .cast, a == b)

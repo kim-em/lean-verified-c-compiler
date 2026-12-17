@@ -483,6 +483,10 @@ if [ -x "$cc" ]; then
   # source's rejection.
   printf '#error fixture unavailable: No such file or directory\nint main(void) { return 0; }\n' > "$rc_/tests/errd.c"
   printf '#error fixture unavailable: Too many levels of symbolic links\nint main(void) { return 0; }\n' > "$rc_/tests/errl.c"
+  # The #error exception is a preprocessor diagnostic's only: an object
+  # past the size bound in a file whose name holds the text still fails
+  # (Codex round 8 on PR #213).
+  cp "$rc_/tests/big.c" "$rc_/tests/e: error: #error big.c"
   # The driver's refusal of a pragma starting with a string literal is a
   # rejection (Codex round 7 on PR #213).
   printf '#pragma "note"\nint main(void) { return 0; }\n' > "$rc_/tests/pragstr.c"
@@ -524,7 +528,7 @@ if [ -x "$cc" ]; then
     && grep -q $'^tests/inc.c\tfailed' "$rc_/t.tsv" && grep -q $'^tests/hdr.c\tok\t[1-9]' "$rc_/t.tsv" \
     && grep -q $'^tests/hdr2.c\tok\t[1-9]' "$rc_/t.tsv" && grep -q $'^tests/ovf.c\trejected' "$rc_/t.tsv" \
     && grep -q $'^tests/big.c\tfailed' "$rc_/t.tsv" && grep -q $'^tests/memoff.c\tfailed' "$rc_/t.tsv" \
-    && grep -q $'^tests/errd.c\trejected' "$rc_/t.tsv" && grep -q $'^tests/errl.c\trejected' "$rc_/t.tsv" && grep -q $'^tests/pragstr.c\trejected' "$rc_/t.tsv" && grep -q $'^tests/hash1.c\tfailed' "$rc_/t.tsv" && grep -q $'^tests/longh.c\tfailed' "$rc_/t.tsv" && { [ "$permok" = skip ] || grep -q $'^tests/perm.c\tfailed' "$rc_/t.tsv"; } \
+    && grep -q $'^tests/errd.c\trejected' "$rc_/t.tsv" && grep -q $'^tests/errl.c\trejected' "$rc_/t.tsv" && grep -q $'^tests/pragstr.c\trejected' "$rc_/t.tsv" && grep -qF $'tests/e: error: #error big.c\tfailed' "$rc_/t.tsv" && grep -q $'^tests/hash1.c\tfailed' "$rc_/t.tsv" && grep -q $'^tests/longh.c\tfailed' "$rc_/t.tsv" && { [ "$permok" = skip ] || grep -q $'^tests/perm.c\tfailed' "$rc_/t.tsv"; } \
     && grep -q $'^tests/hashh.c\tfailed' "$rc_/t.tsv" && grep -q $'^tests/deep.c\tfailed' "$rc_/t.tsv" && grep -q $'^tests/loopy.c\tfailed' "$rc_/t.tsv" \
     && grep -q 'big.c:.*\[bounds\.size\]$' "$rc_/err" && grep -q 'memoff.c:.*\[slice\.member\]$' "$rc_/err" \
     && [ -e "$rc_/as.used" ] \
