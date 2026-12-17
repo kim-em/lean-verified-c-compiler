@@ -1024,6 +1024,7 @@ theorem agg_vol_unlaid_not_ub :
   | volVa ha => cases ha
   | earlyRead _ _ _ _ hd => simp [RExpr.done] at hd
   | earlyVolObj _ _ _ _ hd => simp [RExpr.done] at hd
+  | volCplxStore _ hc => exact hc.elim
   | _ => skip
 
 /-- `struct fv { double d; char c; volatile unsigned char tail[]; }`:
@@ -1110,6 +1111,7 @@ theorem agg_vol_flex_not_ub (ty : QualType) (hty : ty = fvTy ∨ ty = fuTy) :
   | bitField _ hb => cases hb
   | volBitField ha => cases ha
   | volVa ha => cases ha
+  | volCplxLoad _ hc => exact hc.elim
   | _ => skip
 
 /-- `struct sf { _Alignas(4) char a; char b; volatile unsigned char

@@ -1234,7 +1234,7 @@ def memN : Mem :=
 /-- The read has a `Red` step (the bytes hold 7, an ordinary load would
 read it) ... -/
 theorem vol_obj_nonvol_read_steps (a : Act) :
-    Red ⟨L, a⟩ nload (mem 8 seven) (.val (.int 7) [⟨false, 0, 4, 4, false, false, false⟩]) (mem 8 seven) :=
+    Red ⟨L, a⟩ nload (mem 8 seven) (.val (.int 7) [⟨false, 0, 4, 4, false, false, false, .plain⟩]) (mem 8 seven) :=
   .load rfl rfl (.mk (resolve4 (Nat.le_refl _)) rfl decode7) (by simp [WriteClash])
 
 /-- ... and is undefined nevertheless (`RedUB.volObj`), so the program
@@ -1317,7 +1317,7 @@ theorem cast_read_vol_wrong (E : EnvSpec) (log : List Event) (c : ExprCont) (k :
 /-- **With a plain `int v`, the same read reads 7**, and is not
 `RedUB.volObj`: the block has no volatile bytes. -/
 theorem cast_read_plain_steps :
-    Red ⟨L, actCV⟩ (castReadR intTy) (vMem intTy) (.val (.int 7) [⟨false, 0, 0, 4, false, false, false⟩]) (vMem intTy) :=
+    Red ⟨L, actCV⟩ (castReadR intTy) (vMem intTy) (.val (.int 7) [⟨false, 0, 0, 4, false, false, false, .plain⟩]) (vMem intTy) :=
   .load rfl rfl (.mk (castRead_resolve _) rfl castRead_decode) (by simp [WriteClash])
 
 theorem cast_read_plain_not_volObj {b off : Nat} {blk : Block} (hb : (vMem intTy).blocks b = some blk) :
@@ -1350,6 +1350,7 @@ theorem vol_obj_vol_read_defined (a : Act) : ¬ RedUB ⟨L, a⟩ vload (mem 8 se
   | placed _ hr _ => obtain ⟨-, hv, -⟩ := hr; revert hv; decide
   | bitField _ hb _ => cases hb
   | volBitField ha => cases ha
+  | volCplxLoad _ hc => exact hc.elim
   | volVa ha => cases ha
   | volAgg ha _ _ hc => cases ha <;> cases hc
   | nullptrAccess hn => obtain ⟨hv, -⟩ := hn; revert hv; decide
@@ -1380,6 +1381,7 @@ theorem entry_read_not_volObj (h : RedUB ⟨L, actV⟩ entryRd (mem 8 seven)) :
   | placed hm _ hn => exact ⟨_, hm, hn⟩
   | bitField hm _ hn => exact ⟨_, hm, hn⟩
   | volBitField ha => cases ha
+  | volCplxLoad _ hc => exact hc.elim
   | volVa ha => cases ha
   | volAgg ha _ _ hc => cases ha <;> cases hc
   | nullptrAccess _ hm hn => exact ⟨_, hm, hn⟩
@@ -1529,6 +1531,7 @@ theorem other_member_read_not_volObj (a : Act) (h : RedUB ⟨L, a⟩ aload memS)
   | placed hm _ hn => exact ⟨_, hm, hn⟩
   | bitField hm _ hn => exact ⟨_, hm, hn⟩
   | volBitField ha => cases ha
+  | volCplxLoad _ hc => exact hc.elim
   | volVa ha => cases ha
   | volAgg ha _ _ hc => cases ha <;> cases hc
   | nullptrAccess _ hm hn => exact ⟨_, hm, hn⟩
@@ -1550,6 +1553,7 @@ theorem nonvol_read_not_volObj (a : Act) (h : RedUB ⟨L, a⟩ nload memN) :
   | placed hm _ hn => exact ⟨_, hm, hn⟩
   | bitField hm _ hn => exact ⟨_, hm, hn⟩
   | volBitField ha => cases ha
+  | volCplxLoad _ hc => exact hc.elim
   | volVa ha => cases ha
   | volAgg ha _ _ hc => cases ha <;> cases hc
   | nullptrAccess _ hm hn => exact ⟨_, hm, hn⟩
@@ -1684,6 +1688,7 @@ theorem union_member_write_not_volObj (m : Mem) (h : RedUB XU uiStore m) :
   | placed hm _ hn => exact ⟨_, hm, hn⟩
   | bitField hm _ hn => exact ⟨_, hm, hn⟩
   | volBitField ha => cases ha
+  | volCplxStore _ hc => exact hc.elim
   | volVa ha => cases ha
   | volAgg ha _ _ hc => cases ha <;> cases hc
   | nullptrAccess _ hm hn => exact ⟨_, hm, hn⟩
@@ -2257,7 +2262,7 @@ theorem union_ptr_residual_ub : RedUB XU (pStore (.blk 0 0)) memU := union_vol_p
 volatile access with its event (6.3.2.3p2): `*(volatile int *)&x` for a
 plain `int x` (`memN`, no volatile byte). -/
 theorem vol_read_plain_object :
-    VolStep L vload memN (.vol false 20 (.mk 32 7)) (.val (.int 7) [⟨false, 0, 4, 4, false, false, false⟩]) memN :=
+    VolStep L vload memN (.vol false 20 (.mk 32 7)) (.val (.int 7) [⟨false, 0, 4, 4, false, false, false, .plain⟩]) memN :=
   .load (c := .int 4 true) (al := 4) (b := 0) (off := 4) (base := 16) rfl rfl
     (.mk (.blk rfl rfl rfl (by decide) (aligned0 rfl rfl (by decide))) rfl
       (show Mem.Decode _ _ (([7, 0, 0, 0] : List (BitVec 8)).map .int) _ _ from .int (exposeInts _ [7, 0, 0, 0]) rfl))
