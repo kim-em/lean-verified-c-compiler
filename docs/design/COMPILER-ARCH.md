@@ -33,7 +33,8 @@ exists, and otherwise the names the owning lane must use.
    │                                  proved: refines the input (Ssa.correct), and is in SSA form
    │                                  (construct_ssa, SSA.md 3.5) when its floating temporaries
    │                                  already are: they are not renamed, so each needs at most one
-   │                                  definition, dominating its uses (FloatSsa, SSA.md 3.4)
+   │                                  definition site, dominating its reachable uses (FloatSsa,
+   │                                  SSA.md 3.4)
    │   ┊ [milestone 8: optimisations, all Cfg → Cfg]
    │  (memory bridge: same program,   Bridge/*                    (lane C)
    │   blocks → flat bytes)

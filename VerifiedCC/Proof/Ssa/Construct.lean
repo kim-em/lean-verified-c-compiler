@@ -31,8 +31,11 @@ variable (f : Func) (bs : Std.HashMap Label Nat)
 
 /-- What every certificate the construction builds satisfies: C3 and C4,
 with new parameters live and not floating; and, for SSA form
-(`Proof/Ssa/Form.lean`), odd parameter versions that no two blocks share
-and an entry that gives version 0 to everything but its parameters. -/
+(`Proof/Ssa/Form.lean`): every non-floating parameter, original or new,
+has an odd version (`pver`); no two blocks give parameters for the same
+non-floating temporary the same version (`puniq`; parameters for
+different temporaries may share a version number); and the entry gives
+version 0 to everything but its parameters (`eenv`). -/
 structure CertOk (c : Cert) : Prop where
   base : c.base = bs
   modN : c.N = modulus f

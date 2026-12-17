@@ -474,8 +474,9 @@ refinement for every input.
 distinct-parameter premise above: a function with a repeated block
 parameter is returned unchanged and keeps its two definitions; and,
 since floating temporaries are not renamed (section 3.4), `FloatSsa g`:
-each floating temporary of `g` has at most one definition, and it
-dominates the temporary's uses). One definition holds by construction
+each floating temporary of `g` has at most one definition site, and if
+it has one, that site dominates the temporary's uses in blocks reachable
+from the entry, as `Cfg.Ssa` asks). One definition holds by construction
 (fresh versions). Dominance is the dominance theory that consistency
 avoided; it is needed only by milestone 8, and is proved by induction on
 paths from the certificate's conditions (3.5).
@@ -675,15 +676,17 @@ are `rwBlock_params_nodup`.
   disjoint ranges of positions (`fold_bstep_disj`). A floating `y` keeps
   version 0, its output sites are its input sites (`defAt_flt`), and
   `FloatSsa` gives the rest.
-* **Dominance** (`dom_func`). The output has the input's graph
-  (`path_func`). A use reads the version its block's environment has at
+* **Dominance** (`dom_func`). The output has the graph of `pre f`, the
+  input with its added entry if it has one (`path_func`), so its paths
+  may pass a label the input does not have. A use reads the version its block's environment has at
   that point: a definition earlier in the block, which gives the first
   case of `dom` (`envAfter_cases`), or the block's starting version, in
   which case the temporary is live at the block's start (`live_at`,
   `liveIn_fix`; a new parameter's argument on an edge is live at the
   target). `envSite` proves, by induction on a path from the entry, that
-  the starting version of a temporary live at `l` is defined by `l`'s
-  parameter or at a block earlier on the path: at the entry it is a
+  if the starting version of a temporary live at `l` has a definition
+  site, that site is `l`'s parameter or lies at a block earlier on the
+  path (a version may have none: version 0, read by `undefRet`): at the entry it is a
   parameter or version 0, which nothing defines (`eenv`, `no_def_zero`);
   along an edge into `l`, if `l` has no parameter for it, C4 gives it
   the predecessor's version at its end, defined in the predecessor's
@@ -697,7 +700,10 @@ are `rwBlock_params_nodup`.
 * **Tests** (`SsaTests`, *Floating temporaries*): `floatTwice`, a
   floating temporary loaded twice, stays defined twice and fails
   `Ssa.check` after construction (the case `FloatSsa` excludes), while
-  `intTwice`, the same with an integer, passes it.
+  `intTwice`, the same with an integer, passes it; `floatArm`, a
+  floating temporary loaded in one arm and stored after the join, keeps
+  its one definition and fails the check on dominance, while `mixed`,
+  whose load precedes the diamond, passes it.
 
 ## 4. Destruction
 

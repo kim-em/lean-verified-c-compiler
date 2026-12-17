@@ -428,8 +428,9 @@ end Output
 /-! ### Floating temporaries -/
 
 /-- **The floating temporaries of `f` are in SSA form**: each has at most
-one definition site, and it dominates the temporary's reachable uses
-(the conditions of `Cfg.Ssa` for floating temporaries only). -/
+one definition site, and if it has one, the site dominates the
+temporary's uses in blocks reachable from the entry (the conditions of
+`Cfg.Ssa` for floating temporaries only). -/
 structure FloatSsaF (f : Func) : Prop where
   oneDef : ∀ x l pos l' pos', x.1.isFlt = true → DefAt f x l pos → DefAt f x l' pos' → l = l' ∧ pos = pos'
   dom : ∀ x l i l' pos, x.1.isFlt = true → Reachable f l → UseAt f x l i → DefAt f x l' pos →
@@ -565,9 +566,10 @@ theorem bound_live {l : IR.Label} {y : ATemp} (hy : y ∈ liveIn (pre f) l) : y.
   (good f h).bound y (liveIn_sub _ l y hy)
 
 /-- **Where a block's starting version is defined**: for a non-floating
-temporary live at the start of `l`, reached by the path `ls`, the
-version `l`'s environment gives it is defined by `l`'s parameter or at a
-block earlier on the path. -/
+temporary live at the start of `l`, reached by the path `ls`, if the
+version `l`'s environment gives it has a definition site, that site is
+`l`'s parameter or lies at a block earlier on the path. (It may have
+none: version 0 is never defined.) -/
 theorem envSite : ∀ {ls : List IR.Label} {l : IR.Label}, Path (pre f) (pre f).entry ls l →
     ∀ {y : ATemp}, y ∈ liveIn (pre f) l → y.1.isFlt = false → ∀ {l' : IR.Label} {pos : Option Nat},
       DefAt (func f) (verT (cf f).N y (((cf f).env l).get y)) l' pos → (l' = l ∧ pos = none) ∨ l' ∈ ls.tail := by
