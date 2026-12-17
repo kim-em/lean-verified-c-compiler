@@ -973,9 +973,12 @@ are not all determinate yields a `Val.mixed` of its bits, known bits
 kept (as section 5.1's copy invariant asks: a full-width field with only
 its low byte written, copied by `unsigned copy = s.a;`, keeps that byte),
 and only a use that needs the value (arithmetic, a branch) treats the
-unknown bits as indeterminate. That use is undefined only where
-6.3.2.1p2 applies (an automatic object that could have been declared
-`register` and whose address is never taken); otherwise a field of a
+unknown bits as indeterminate. Where 6.3.2.1p2 applies (an automatic
+object that could have been declared `register` and whose address is
+never taken), the lvalue conversion itself is undefined, so the read is
+checked there, not at a later use (a read that is only copied or
+discarded is undefined too, and the C-SEMANTICS 6.3.2.1p2 annotation
+stays until that check lands); otherwise a field of a
 type with no trap representation (an `unsigned` field) has an
 unspecified value, so the use chooses its unknown bits there (each use
 may choose anew) rather than reaching `Step.condUB`: branching on `b`
@@ -1068,7 +1071,14 @@ After PR 4, with typed blocks and `ByteSame`:
   designator path, `BFAt` and the bit-field redex rules, which
   `((struct S *)&a)->x` takes when `x` is a bit-field, carry the same
   mark), and `Red.addrOf` drops the mark, so `(void)&a.x` for
-  `_Atomic(struct S) a` is defined. The test passes when the lvalue's type is
+  `_Atomic(struct S) a` is defined. Array decay drops it too: a pointer
+  carries no designation, and the decay is no access, so for `struct S
+  { int x[1]; }` the read `a.x[0]` (decay, pointer arithmetic,
+  dereference) is not rejected. That is more defined than C17
+  (6.5.2.3p5), named under the convention, as for the lost designations
+  below: it forbids discarding the path of such an element access of an
+  atomic aggregate's array member, until decision 52's designated
+  subobject carries the restriction through the decay. The test passes when the lvalue's type is
   atomic, or when there is at least one subobject at the base's offset
   and every one is an atomic aggregate (an untyped `malloc` block has
   none, so `p->x = 1` through a non-atomic `struct S *p` into it stays
