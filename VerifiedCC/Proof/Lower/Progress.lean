@@ -15,12 +15,8 @@ gone wrong, or C is stuck, or `Lc` has a step.
   or a `scope` with an undeclared slot, which the first statement of
   the code still to run is not (`CodeOK`): for a statement match from
   `StRAt.allOK`, for an expression match from `ExprFacts.codeOK`;
-* a returning activation steps, or C goes wrong silently: when the
-  function is `_Noreturn` (`retNoreturnUB`), or when it is a supported
-  external return that some conversion completes and none can share
-  after `freeAll` (`retOutShareUB`, issue #309). Otherwise, if no
-  `ExposeClosure` exists, C has no step either (it passes the same value
-  at the related type), so it is stuck;
+* a returning activation: C goes wrong silently, or C is stuck, or `Lc`
+  steps (`ret_progress`);
 * the environment, with a call pending, computes silently (or breaks
   the call's contract); with an internal caller on top it may always
   terminate the process (`exit`, no operations).

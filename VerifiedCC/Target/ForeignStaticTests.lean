@@ -133,7 +133,7 @@ theorem announce_source :
     · simp [mem1, h] at hb
   refine .alloc (by decide) (fun _ _ h => h) (by rw [alloc_x]; rfl)
     ⟨Nat.mod_one _, by decide, by decide, ?_, ⟨_, by rw [alloc_x]; exact Mem.placement_of_bounded hcons hbd, rfl⟩⟩
-    (by rw [alloc_x]; exact Proof.CStep.keepsBound_reveal (b := 0) (by simp [mem1]) hcons hbd rfl) ?_
+    (by rw [alloc_x]; exact VerifiedCC.C.SemTestsR4.keeps_of_reveal (b := 0) (by simp [mem1]) hcons hbd rfl) ?_
   · intro b' blk' a' hne hb' _
     rw [alloc_x] at hb'
     by_cases h : b' = 0

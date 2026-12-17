@@ -1567,8 +1567,8 @@ theorem mFull_start_blocks (b : Nat) (blk : Block) (h : (mFull.threadStart LV).1
 /-- **Room beyond the bound** (issue #309): in `mFull` the environment's
 revealed block fills the address space below the bound, but a thread of
 `LV` still starts. Its instances are not revealed, so a placement may put
-them above the bound (`Block.Fits`); only a revealed block must lie
-below it. -/
+them above the bound (`Block.Fits`); only a revealed block must end at
+or below it. -/
 theorem threadStart_room_beyond : ThreadStart LV mFull (mFull.threadStart LV).1 (mFull.threadStart LV).2.1
     (mFull.threadStart LV).2.2 := by
   obtain ⟨h1, h2, h3, h4⟩ := mFull_premises

@@ -694,6 +694,7 @@ theorem SInvAt.step (hU : UnitsAt fl L) {log : List Event} {s s' : State} {l : O
   | asmS0UB => trivial
   | asmPlaceUB => trivial
   | asmS0PlaceUB => trivial
+  -- Undefined for want of addresses (issue #309), outside inline assembly.
   | initZeroVolUB => trivial
   | initZeroBFUB => trivial
   | envPlaceUB => trivial

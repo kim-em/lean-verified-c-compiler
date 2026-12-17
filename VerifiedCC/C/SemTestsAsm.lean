@@ -840,7 +840,7 @@ theorem asm_memory_alloc_ok :
   refine ⟨_, .alloc rfl (.alloc (by decide) (fun _ _ h => h) rfl
     ⟨by decide, by decide, by simp [Mem.alloc, Mem.update, Mem.empty, Mem.addrBound], fun b' _ _ hne hb' _ _ => ?_,
       fun _ => 0x1000, Mem.placement_of_bounded hc hbd, rfl⟩
-    (Proof.CStep.keepsBound_reveal (Proof.CStep.alloc_new _ _ _ _ _) hc hbd rfl) .nil)
+    (VerifiedCC.C.SemTestsR4.keeps_of_reveal rfl hc hbd rfl) .nil)
     (.write (b := 0) (base := 0x1000) (.inr ⟨rfl, ⟨rfl, rfl, rfl, rfl, rfl, by decide, by decide⟩, fun _ => rfl⟩)
       .nil)⟩
   simp only [Mem.alloc, Mem.update, Mem.empty] at hne hb'

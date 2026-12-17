@@ -46,8 +46,8 @@ bounded placements count, so every observation means what it meant
 before issue #309. Each test below fails if the implication in
 `Mem.Placement` is dropped at the site it names (mutants
 `rf-validaddr-placement`, `rf-validaddr-placement-env`,
-`rf-placewith-placement` and `rf-aligned-placement`), or `KeepsBound` at
-an environment allocation or `argv` (`rf-envalloc-keepsbound`,
+`rf-placewith-placement` and `rf-aligned-placement`). The `KeepsBound`
+tests have their own mutants (`rf-envalloc-keepsbound`,
 `rf-envalloc-bounded`, `rf-argsmem-keepsbound`; docs/design/MUTATIONS.md). -/
 
 /-- A revealed block at `a`, of `size` bytes. -/

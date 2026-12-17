@@ -343,8 +343,9 @@ theorem consistent (hI : MemInv ta m f) : Mem.Consistent m (taTot ta) := by
   · obtain ⟨t₁, t₂, h₁, h₂, h₃⟩ := hI.cons c hc
     rw [h₁.locOf, h₂.locOf]; exact h₃
 
-/-- The target addresses are bounded, so they are a placement that
-counts (`Mem.Placement`). -/
+/-- The target addresses are a consistent placement (`hI.consistent`)
+and bounded (`hI.placed`), so they are a placement that counts
+(`Mem.Placement`). -/
 theorem placement (hI : MemInv ta m f) : Mem.Placement m (taTot ta) :=
   Mem.placement_of_bounded hI.consistent fun b blk hb => by
     obtain ⟨a, ha, -, -, hlt⟩ := hI.placed b blk hb

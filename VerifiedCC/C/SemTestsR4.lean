@@ -3,7 +3,6 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.C.SemTestsR3
-import VerifiedCC.Proof.CStep.Mem
 
 /-!
 # Regression tests of the C semantics: the fourth review of PR 10
@@ -543,15 +542,45 @@ theorem placement_unrev_alloc (n a₀ a₁ : Nat) (h₀ : a₀ % 4 = 0) (h₀' :
     Mem.Placement (unrevUnitObj.alloc n 1 [] (.object true) .envHeap).1 (fun b => if b = 0 then a₀ else a₁) :=
   Mem.placement_of_bounded (consistent_unrev_alloc n a₀ a₁ h₀ h₀' h₀'' h₁ h₁' hd) (bounded_unrev_alloc n a₀ a₁ h₀'' h₁')
 
+/-- Revealing block `b` at its position in a bounded consistent
+placement keeps that placement bounded and consistent, so the result has
+a bounded placement (`Mem.KeepsBound` from any memory). Proved here from
+the definitions, so that the tests import no proof module. -/
+theorem keeps_of_reveal {m m₀ : Mem} {pl : BlockId → Nat} {b : BlockId} {blk : Block} {a : Nat} {e s : Bool}
+    (hb : m₀.blocks b = some blk) (hc : Mem.Consistent m₀ pl) (hbd : Mem.Bounded m₀ pl) (hpl : pl b = a) :
+    Mem.KeepsBound m (m₀.update b { blk with addr := some a, exposed := e, shared := s }) := by
+  refine Mem.keepsBound_of_bounded ⟨pl, ⟨fun b' x hx => ?_, fun b₁ b₂ x₁ x₂ hne h₁ h₂ ho ho' => ?_, hc.2.2⟩,
+    fun b' x hx => ?_⟩
+  · by_cases hbb : b' = b
+    · subst hbb; simp only [Mem.update, ↓reduceIte, Option.some.injEq] at hx; subst hx
+      obtain ⟨hm, hp, hf, -⟩ := hc.1 b' blk hb
+      refine ⟨hm, hp, ⟨hf.1, hf.2.1, fun a' ha' => ?_⟩, fun a' ha' => ?_⟩
+      · cases ha'; rw [← hpl]; exact hbd b' blk hb
+      · cases ha'; exact hpl
+    · simp only [Mem.update, hbb, ↓reduceIte] at hx; exact hc.1 _ _ hx
+  · have hx : ∀ c y, (m₀.update b { blk with addr := some a, exposed := e, shared := s }).blocks c = some y →
+        ∃ z, m₀.blocks c = some z ∧ y.size = z.size ∧ y.born = z.born ∧ y.died = z.died := fun c y h => by
+      by_cases hcb : c = b
+      · subst hcb; simp only [Mem.update, ↓reduceIte, Option.some.injEq] at h; subst h; exact ⟨_, hb, rfl, rfl, rfl⟩
+      · simp only [Mem.update, hcb, ↓reduceIte] at h; exact ⟨_, h, rfl, rfl, rfl⟩
+    obtain ⟨z₁, hz₁, s₁, bo₁, d₁⟩ := hx _ _ h₁
+    obtain ⟨z₂, hz₂, s₂, bo₂, d₂⟩ := hx _ _ h₂
+    rw [s₁, s₂]
+    exact hc.2.1 _ _ _ _ hne hz₁ hz₂ (by unfold Mem.lifetimesOverlap at ho ⊢; rwa [← bo₁, ← d₂])
+      (by unfold Mem.lifetimesOverlap at ho' ⊢; rwa [← bo₂, ← d₁])
+  · by_cases hbb : b' = b
+    · subst hbb; simp only [Mem.update, ↓reduceIte, Option.some.injEq] at hx; subst hx; exact hbd b' blk hb
+    · simp only [Mem.update, hbb, ↓reduceIte] at hx; exact hbd _ _ hx
+
 /-- The environment's allocation at `a₁` keeps the bound
 (`Mem.KeepsBound`): the same placement, with the new block revealed at
 `a₁`. -/
 theorem keeps_unrev_alloc (n a₀ a₁ : Nat) (h₀ : a₀ % 4 = 0) (h₀' : 0 < a₀) (h₀'' : a₀ + 4 ≤ Mem.addrBound)
-    (h₁ : 0 < a₁) (h₁' : a₁ + n ≤ Mem.addrBound) (hd : a₀ + 4 ≤ a₁ ∨ a₁ + n ≤ a₀) :
+    (h₁ : 0 < a₁) (h₁' : a₁ + n ≤ Mem.addrBound) (hd : a₀ + 4 ≤ a₁ ∨ a₁ + n ≤ a₀) {blk : Block}
+    (hblk : (unrevUnitObj.alloc n 1 [] (.object true) .envHeap).1.blocks unrevUnitObj.next = some blk) :
     Mem.KeepsBound unrevUnitObj ((unrevUnitObj.alloc n 1 [] (.object true) .envHeap).1.update unrevUnitObj.next
-      { Proof.CStep.newBlock unrevUnitObj n 1 [] (.object true) .envHeap with addr := some a₁, exposed := true, shared := true }) :=
-  Proof.CStep.keepsBound_reveal (Proof.CStep.alloc_new _ _ _ _ _)
-    (consistent_unrev_alloc n a₀ a₁ h₀ h₀' h₀'' h₁ h₁' hd) (bounded_unrev_alloc n a₀ a₁ h₀'' h₁')
+      { blk with addr := some a₁, exposed := true, shared := true }) :=
+  keeps_of_reveal hblk (consistent_unrev_alloc n a₀ a₁ h₀ h₀' h₀'' h₁ h₁' hd) (bounded_unrev_alloc n a₀ a₁ h₀'' h₁')
     (by simp [unrevUnitObj, mem1])
 
 /-- Without the image's area, the environment may allocate over a block
@@ -560,7 +589,7 @@ allocation only constrains its placement (the object then goes to 32),
 although the compiled program has the object there. -/
 theorem env_alloc_over_unrevealed_any : ∃ m', Mem.EnvOps EnvSpec.any.imageArea unrevUnitObj [.alloc 16 8] m' := by
   refine ⟨_, .alloc (by decide) (fun _ _ h => h) rfl ⟨Nat.mod_one _, by decide, by decide, ?_, ?_⟩
-    (keeps_unrev_alloc 8 32 16 (by decide) (by decide) (by decide) (by decide) (by decide) (.inr (by decide))) .nil⟩
+    (keeps_unrev_alloc 8 32 16 (by decide) (by decide) (by decide) (by decide) (by decide) (.inr (by decide)) rfl) .nil⟩
   · intro b' blk' a' hne hb' ha'
     by_cases e0 : b' = 0
     · subst e0
@@ -595,7 +624,7 @@ the environment allocates as before, with the units' object still
 unrevealed. -/
 theorem env_alloc_outside_area_ok : ∃ m', Mem.EnvOps areaSpec.imageArea unrevUnitObj [.alloc 64 8] m' := by
   refine ⟨_, .alloc (by decide) (fun i hi h => ?_) rfl ⟨Nat.mod_one _, by decide, by decide, ?_, ?_⟩
-    (keeps_unrev_alloc 8 16 64 (by decide) (by decide) (by decide) (by decide) (by decide) (.inl (by decide))) .nil⟩
+    (keeps_unrev_alloc 8 16 64 (by decide) (by decide) (by decide) (by decide) (by decide) (.inl (by decide)) rfl) .nil⟩
   · simp only [areaSpec] at h; omega
   · intro b' blk' a' hne hb' ha'
     by_cases e0 : b' = 0

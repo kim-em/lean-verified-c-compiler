@@ -8,9 +8,10 @@ import VerifiedCC.C.SemTestsMainArgv
 /-!
 # Tests: running out of address space (issue #309)
 
-An unrevealed block may be placed at any address, above `Mem.addrBound`
-too, provided it fits the address space on its own (`Block.Fits`); only a
-revealed block must lie below the bound (`Mem.Consistent`,
+An unrevealed block may have a consistent position above `Mem.addrBound`,
+provided it fits the address space on its own (`Block.Fits`); only a
+revealed block must lie below the bound, one past its end at most the
+bound (`Mem.Consistent`,
 docs/C-SEMANTICS.md, *Lazy addresses* and *Restrictions*, 1).
 
 * allocation never runs out: `Proof.CStep.alloc_consistent` (from any
@@ -24,8 +25,8 @@ docs/C-SEMANTICS.md, *Lazy addresses* and *Restrictions*, 1).
 * the first placement premise of `main`'s start, one four-byte
   allocation, holds beside arguments that fill the space below the bound
   (`params_place_beyond`; not a full boot, which is issue #350);
-* a revealed address stays below the bound: `reveal_below_bound`, and so
-  the value of `(long)&x` (`ptrToInt_below_bound`);
+* a revealed block ends at or below the bound: `reveal_below_bound`, and
+  so the value of `(long)&x` is at most the bound (`ptrToInt_below_bound`);
 * what is left undefined (restriction 1 (b), issue #313): a reveal with no
   address left below the bound (`reveal_full_none`), and so the zero
   initialisation of a volatile object (`init_zero_vol_full_ub`), an `asm`
@@ -33,9 +34,9 @@ docs/C-SEMANTICS.md, *Lazy addresses* and *Restrictions*, 1).
   (`ret_out_share_ub`) and an environment response (`env_read_place_ub`)
   that need it;
 * only when no choice of addresses succeeds: a response that needs no
-  address is not undefined (`env_read_no_place_ub`), nor a return that
-  one conversion completes though another does not
-  (`ret_choice_not_ub`).
+  address is not undefined (`env_read_no_place_ub`), and a return that
+  one conversion completes though another does not is not
+  `retOutShareUB` (`ret_choice_not_ub`).
 
 Mutants: `rf-initzerovol-ub`, `rf-asms0place-ub`, `rf-asmplace-ub`,
 `rf-retoutshare-ub`, `rf-retoutshare-demonic` and `rf-envplace-ub`
@@ -129,7 +130,8 @@ theorem params_place_beyond (s : List (BitVec 8)) (hs : s.length = 2 ^ 47 - 19)
 
 /-! ### Revealed addresses keep the bound -/
 
-/-- **A revealed address lies below the bound**, with the whole block:
+/-- **A revealed block ends at or below the bound** (base plus size at
+most `addrBound`):
 the known address of a consistent memory (`Block.Fits`) and a fresh one
 (`ValidAddr`) alike. -/
 theorem reveal_below_bound {m m' : Mem} {pl : BlockId → Nat} {b : BlockId} {blk : Block} {a : Nat}
@@ -262,7 +264,7 @@ theorem asm_s0_place_ub (L : Linked) (E : EnvSpec) (log : List Event) (info : CF
 
 /-- **An `asm` statement whose operands are evaluated, with no complete
 placement, is undefined** (`Step.asmPlaceUB`, restriction 1 (b), issue
-#309), whatever its operands. -/
+#309): a witness with one finished operand slot. -/
 theorem asm_place_ub (L : Linked) (E : EnvSpec) (log : List Event) (info : CFrontend.Ast.AsmInfo)
     (outs ins : Array CFrontend.Ast.Expr) (k : Cont) (a : Act)
     (stk : List Frame) :
@@ -333,8 +335,8 @@ theorem ret_out_share_ub (E : EnvSpec) (log : List Event) :
 /-- A shared eight-byte block at `2 ^ 47 - 8` whose first byte is one
 fragment of a pointer to block 2 and whose other bytes are integers. A
 lone fragment is not a pointer, so the call's sharing closure does not
-reach block 2 through it (C17 6.2.6.1p4). The environment can still read
-the byte. -/
+reach block 2 through it (C17 6.2.6.1p4). The byte is shared, but no
+read of it succeeds: exposing the fragment needs block 2's address. -/
 def fragSh : Block := { ptrSh with contents := fun i => if i = 0 then .frag (.blk 2 0) 0 else .int 0 }
 
 /-- `mSh` with `fragSh` in place of `ptrSh`. -/
@@ -834,11 +836,11 @@ theorem ch_toAbi (a : Nat) (hv : mCh.ValidAddr 2 chX a) :
       actP.fn.type.ret.ty.nonAtomic vCh (chExposed a) (some (.mk 64 (BitVec.ofNat 64 (a + 0)))) :=
   .val (.ptr ⟨chX, rfl, rfl⟩ (.blk rfl (by decide) (.mk (blk := { chX with addr := some a }) (.fresh rfl rfl rfl hv) (by simp [Mem.update]))))
 
-/-- **A return is undefined only if no conversion is followed by a
+/-- **A return is `retOutShareUB` only if no conversion is followed by a
 closure** (`Step.retOutShareUB` is existential, restriction 1 (b), issue
 #309): returning `&x` from `mCh` to the environment may reveal `x` at
 12, after which `y` cannot be shared, or at 8, after which it can. The
-return is not undefined. With the rule asking only that some conversion
+return, from a function that is not `_Noreturn`, is not undefined. With the rule asking only that some conversion
 fail (mutant `rf-retoutshare-demonic`), it would be. -/
 theorem ret_choice_not_ub (E : EnvSpec) (log : List Event) :
     (∃ m₁ r, ToAbiRet SemTests.L2 (SemTests.L2.comps actP.unit) (SemTests.L2.enums actP.unit) mCh

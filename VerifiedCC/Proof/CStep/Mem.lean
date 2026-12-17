@@ -125,10 +125,11 @@ theorem overlap_mono {a a' c c' : Block} (h₁ : a.born = a'.born) (h₂ : c.die
   · unfold lifetimesOverlap; rw [h₁, h₂]; exact id
   · intro; unfold lifetimesOverlap; rw [h₂]; trivial
 
-/-- A placement stays consistent when the blocks keep their sizes,
-alignments and births, die only if they were alive, the revealed
-addresses agree with it and leave the block below the bound
-(`a + size ≤ addrBound`), and the recorded comparisons agree with it. -/
+/-- A placement stays consistent when every block of the result has a
+predecessor at the same identifier with the same size, alignment and
+birth, and a death time that is unchanged or was absent; its revealed
+addresses agree with the placement and keep the block below the bound
+(`a + size ≤ addrBound`); and the recorded comparisons agree with it. -/
 theorem consistent_of {m m' : Mem} {pl : BlockId → Nat} (hc : Consistent m pl)
     (hback : ∀ b blk', m'.blocks b = some blk' → ∃ blk, m.blocks b = some blk ∧ blk'.size = blk.size ∧
       blk'.align = blk.align ∧ blk'.born = blk.born ∧ (blk'.died = blk.died ∨ blk.died = none))
@@ -167,8 +168,9 @@ theorem le_placedEnd {m : Mem} {pl : BlockId → Nat} {b : BlockId} {blk : Block
     · simp [hb]; exact Nat.le_max_right _ _
 
 /-- **An allocation of a block that fits the address space on its own
-keeps a placement** (issue #309): put the new block above every existing
-one. Unrevealed blocks have no bound on their position, so the live
+keeps a placement** (issue #309): given a consistent placement and every
+existing block's identifier below `next`, put the new block above every
+existing one. Unrevealed blocks have no bound on their position, so the live
 objects' cumulative size never stops the allocation from having a
 consistent placement. Later reveals and completed placements still need
 addresses below the bound, and they can fail (restriction 1 (b)). Each
@@ -327,8 +329,8 @@ theorem reveal_pres {m m' : Mem} {b : BlockId} {a : Nat} (h : Reveal m b m' a) :
       · subst hbb; rw [update_self] at hx; cases hx; cases ha'; exact hlt
       · rw [update_ne _ _ hbb] at hx; exact fit_of_consistent hc hx ha'
 
-/-- Revealing block `b` at its position `a` in a consistent placement
-keeps the placement consistent. -/
+/-- Revealing block `b` at its position `a` in a consistent placement,
+with `a + blk.size ≤ addrBound`, keeps the placement consistent. -/
 theorem consistent_reveal {m : Mem} {pl : BlockId → Nat} {b : BlockId} {blk : Block} {a : Nat}
     (hc : Consistent m pl) (hb : m.blocks b = some blk) (hpl : pl b = a) (hlt : a + blk.size ≤ addrBound) :
     Consistent (m.update b { blk with addr := some a }) pl := by
@@ -351,8 +353,8 @@ theorem bounded_reveal {m : Mem} {pl : BlockId → Nat} {b : BlockId} {blk : Blo
   · subst hbb; rw [update_self] at hx; cases hx; exact hbd b' blk hb
   · rw [update_ne _ _ hbb] at hx; exact hbd b' x hx
 
-/-- **In a memory with a bounded placement, a live block can always be
-revealed** (issue #309), at its position there, and the memory keeps
+/-- **In a memory with a bounded placement, a live block that has not
+died can always be revealed** (issue #309), at its position there, and the memory keeps
 that bounded placement. So restriction 1 (b), a reveal with no address
 left, needs a memory with no bounded consistent placement, counting the
 recorded comparisons and the retained lifetimes. The semantics never
@@ -538,7 +540,8 @@ theorem locOf_of_ptrAddr {m : Mem} {pl : BlockId → Nat} (hc : Consistent m pl)
       · cases h
     · cases h
 
-/-- Every comparison outcome is that of some placement that counts. -/
+/-- In a memory with `MInv`, every comparison outcome is that of some
+placement that counts. -/
 theorem ptrEq_place {m : Mem} (hw : MInv m) {p q : Ptr} {r : Bool} (h : PtrEq m p q r) :
     ∃ pl, Placement m pl ∧ decide (locOf pl p = locOf pl q) = r := by
   obtain ⟨pl, hc⟩ := placement_of_consistent hw.consistent

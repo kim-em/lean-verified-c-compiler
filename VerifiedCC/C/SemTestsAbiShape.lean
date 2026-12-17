@@ -107,9 +107,8 @@ theorem callIn_float_unread (L : Linked) (hT : L.target = T) (E : EnvSpec) {stk 
 /-- **A call in with an argument the environment did not pass is never
 undefined for want of addresses** (`Step.envPlaceUB` asks `EnvRespOK`,
 issue #309): its arguments must be read as values of the parameters'
-types (`OfAbiList`), and `unread` is no value, so the response stays the
-environment's violation (`callIn_ptr_unread`) whatever its operations
-need. -/
+types (`OfAbiList`), and `unread` is no value (with permitted operations
+it is the environment's violation, `callIn_ptr_unread`). -/
 theorem callIn_unread_not_respOK (L : Linked) {stk m fa ops u d body} (q : QualType)
     (huniq : ∀ u' d' body', CallInTarget L m fa u' d' body' → u' = u ∧ d' = d ∧ body' = body)
     (_ht : CallInTarget L m fa u d body) (_hcov : DefCovered L.target (L.comps u) (L.enums u) d.type body = true)
