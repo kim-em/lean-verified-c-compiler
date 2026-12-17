@@ -120,9 +120,8 @@ source failure to license a *different* output behaviour is allowed
 only for undefined behaviour of the admitted source semantics of every
 accepted edition, not for failures the model adds beyond the standard:
 a use the standard defines of an indeterminate `unsigned char`
-(docs/design/CHOICE-ORACLE.md, decision 72(d)), and C99's determinate
-uses of a never-address-taken uninitialised automatic `unsigned char`
-(`c17-127`), until each is repaired in `Cfg`.
+(docs/design/CHOICE-ORACLE.md, decision 72(d)), and C99 uses that require a determinate operand of a never-address-taken uninitialised automatic `unsigned char`
+(`c17-127`, docs/C-SEMANTICS.md), until each is repaired in `Cfg`.
 
 ### Decisions
 
@@ -290,8 +289,18 @@ structure Opt.Pass where
   /-- The new link of the chain, for every mixture of levels. -/
   correct : ∀ gs gs' E m₀, (∀ g ∈ gs, Opt.Pre g) →
     Opt.Start gs m₀ → Some gs gs' →
-    Sem.Refines (Cfg.lts gs' E) (.wait [] m₀, []) (Cfg.lts gs E) (.wait [] m₀, [])
+    Opt.Refines (Cfg.lts gs' E) (.wait [] m₀, []) (Cfg.lts gs E) (.wait [] m₀, [])
 ```
+
+`Opt.Refines` *(PR 1)* is `Sem.Refines` whose `SilentBad` escapes are
+restricted as section 1 says: a source failure licenses a different
+output continuation only if it is genuine undefined behaviour of the
+admitted source semantics (`Opt.GenuineBad`) or an environment contract
+violation; a model-only failure is matched by the output's own failure
+at the corresponding operation. It implies `Sem.Refines`, so the chain
+is unchanged, and it composes by its own `trans`, so `Opt.run_refines`
+keeps the restriction. The validated route's generic lifting
+concludes the same relation.
 
 **Mixed levels.** The statements take an `Opts` for each unit
 (`RefinesAt`'s `units : List (Opts × Ast.Program)`), so in one link some
@@ -457,7 +466,7 @@ PR 1 adds a driver test that distinguishes the levels (section 3.3).
 by recompiling each unit from its unit record (`CUnit.compileRecorded`,
 docs/DRIVER.md, *Checking separate links*) and publishes the image only
 if it matches. Once `-O1` changes the code, a unit replayed at another
-level would not match. So PR 1 adds the level to the unit record and
+level can fail to match. So PR 1 adds the level to the unit record and
 bumps its format word (`vcc-unit-3` to `vcc-unit-4`), so that an older
 record, which has no level, is refused by name with the existing
 rebuild diagnostic, and not replayed at a guessed level. PR 1 replays
@@ -481,8 +490,8 @@ semantic documentation next to its `Opts.profile` reference
 reach, an `alloc` names distinct slots and finds no live instance of
 them. SSA construction
 proves it by `Proof.Ssa.reach`: every reachable output state is related
-to a reachable input state, because the output takes a step only where
-the input takes the matching one. That argument fails for any pass that
+to a reachable input state, because each output step either matches an input step or stutters
+(a synthetic entry jump), so a related reachable input state is kept. That argument fails for any pass that
 removes undefined behaviour, such as dropping a dead `x := a / b` (a
 zero divisor), or evaluating a substituted
 expression later than the source did. After such a change the output
@@ -930,8 +939,8 @@ optimisation is measured on:
    written inside the current intake: integers, pointers, one-dimensional
    global arrays, loops, `switch`, calls, and output through `putchar`.
    Each is built with `lean-cc -O0`, `lean-cc -O1`, `gcc -O0` and `gcc
-   -O1`. Every build must exit successfully with the output of
-   `gcc -O0`'s build before it contributes a measurement. A script reports,
+   -O1`. Each resulting executable must exit successfully and reproduce
+   the `gcc -O0` executable's output before its measurements count. A script reports,
    per program, `perf stat` instructions and cycles (user space), the
    median wall time of five runs after a warm-up run, and `.text` bytes. **Instruction counts are the primary
    local metric**: they barely depend on the host's load, which on the
@@ -1001,7 +1010,9 @@ verdict, `compare.py`'s soft check on the same protocol results to hold:
 `total loadable size geomean <= 1.25`, the unrounded geometric mean of
 `size.exe.load_memsz` over the protocol's distinct builds, against
 `gcc -O1`, and evidence that each exit executable passed the
-linked-image check (collection deferred with the reports'). The exit
+linked-image check (collection deferred with the reports'), with every
+output check against an independently established expected output
+(not a `recorded` status from the candidate's own run). The exit
 report also gives `.text`, the
 read-only tables and the total loadable size against both `gcc -O1` and
 `gcc -Os`, as PLAN.md's *Testing* item 9 asks; the threshold is against
@@ -1171,7 +1182,7 @@ the dependency order. M-track PRs touch, for example, `Compile/Opt/*`,
    counts, `opt-timer`, and the `-O1` test runs that check the counts. The micro suite and its
    script. Then M1 with its tests and its measured row. The PR may split
    into 1a (framework, with an empty pass list) and 1b (M1) if the first
-   grows past review size. 1a changes no `-O1` code (the macros do not depend on the level,
+   grows past review size. 1a changes no `-O1` generated code before the unit note (the macros do not depend on the level,
    F2), but it does change
    `-O0` code, by turning `Rules.opt` off there (F3); that change has its
    own measured row. The base line of `docs/OPTIMISATIONS.md` predates

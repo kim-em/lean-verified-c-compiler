@@ -14,8 +14,9 @@ shipped before it.
   inside the current intake. Per program it reports user-space
   instructions and cycles (`perf stat`), the median wall time of five
   runs after a warm-up, and `.text` bytes, for `lean-cc -O0` and `lean-cc -O1` against
-  `gcc -O0` and `gcc -O1`. Every build must exit successfully with
-  `gcc -O0`'s output before it contributes a measurement. Instruction counts
+  `gcc -O0` and `gcc -O1`. Each resulting executable must exit
+  successfully and reproduce the `gcc -O0` executable's output before its
+  measurements count. Instruction counts
   are the primary figure on the shared development host, because they
   barely depend on its load. Wall times there are indicative only.
 * **Test corpus** (`scripts/codegen-baseline.sh`, on the corpus pinned at
