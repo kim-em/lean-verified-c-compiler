@@ -1259,7 +1259,13 @@ call into the units at `start` with argument `arg`. So:
   in any `atexit` handler. So a compiled handler that then calls
   `exit` makes a second call, `wrong` by the repeated-exit check below.
   A regression has a foreign `main` register a compiled handler that
-  calls `exit`, return, and expect `wrong`. Tests:
+  calls `exit`, return, and expect `wrong`. **A foreign component's own
+  call of `exit` sets the mode too**: its contract's step that begins
+  exit processing is an environment step of the calling thread, and it
+  sets `exiting` to `normal` before it calls in any handler, as for a
+  foreign return. A regression has a foreign `main` register a compiled
+  handler that calls `exit`, then call `exit` itself, and expects
+  `wrong`. Tests:
   `main` returns while a worker is live, and an `atexit` handler
   signals the worker through an atomic and waits for its
   acknowledgement, which must arrive, before the terminal event; no
@@ -1996,6 +2002,9 @@ The contracts use them like this:
   thread's earlier writes. C17 gives no such edge, because the call
   must fail and there is no allocation to witness 7.22.3p2. So an
   execution that relies on the edge is outside the C17 corollary (6.2).
+  The same holds at the other end: storage such a call returned, once
+  freed, gives a release that C17 has no allocation for, so a later
+  allocation's acquire of it is not a witness either.
   One that does not rely on it is covered as a memory-model execution,
   and its result is not certified (3.1). Tests: `aligned_alloc(24, 96)` succeeds with a 32-aligned
   base under the contract, and `aligned_alloc(32, 96)` with a base not
@@ -4419,7 +4428,7 @@ Steps:
   of `x` followed by its load of `y`, are separate `envStep`s while the
   call is pending (2.2), so a peer can run between them, on both sides
   alike. A foreign component's contract therefore issues each shared
-  access as its own step. C5 proves, for each grouped list of the
+  access as its own step. C5c proves, for each grouped list of the
   `libatomic` and library contracts, that the pinned code's
   instructions linearise to it. A fixed-schedule test has a foreign call
   store `x = 1` and then load `y`, both `seq_cst`, while a peer waits
@@ -5123,11 +5132,49 @@ each with a function block pinned to its linked address and exposed at
 startup, so `Mem.IntToFunPtr` resolves the returned pointer to it.
 **An indirect call of a generic helper** (`__atomic_load`,
 `__atomic_store`, `__atomic_exchange` or `__atomic_compare_exchange`)
-through a pointer the environment supplied is outside the supported
-paths: its size and pointer carry no operand type for 1.2.13 to check.
-The environment broke its interface by handing the unit that entry,
-so the call is `envBad`, and `docs/TRUST.md` records it with the
-`libatomic` premises. A test makes such a call and expects `envBad`.
+through a pointer the environment supplied (from `dlsym` or a foreign
+resolver, say) is an **ordinary foreign call** at an
+environment-supplied address. The generic foreign-call rule applies:
+the environment's operations under its memory contract, each shared
+access its own step (5.2), with no helper-specific typing. The helper
+contract and its `LibatomicOK` constraint apply only to calls at the
+sites lowering recorded (`sites`, 6.2), so the 1.2.13 checks never apply
+here: the unit does not perform the atomic; the environment does,
+under its own contract, and the race and TSO rules for environment
+operations cover what it does. **On a mixed or partial-word path** the
+helper's locked `cmpxchg` reads and writes the containing word's other
+bytes, which in C17 are other memory locations, and the x86 `LOCK`
+makes that indivisible: a concurrent write to a neighbouring byte is
+not lost (the `cmpxchg` fails and retries, or is ordered with it). So
+the environment memory contract follows `LOCK`: **an environment locked
+RMW is not race-checked on the bytes outside the call's object that it
+leaves unchanged**. The bytes of the object itself are always
+race-checked, even when a store leaves them unchanged, since C17 makes
+an unordered access to the object a race whatever value is stored. The
+object's extent comes from the call: for a generic helper, the size
+argument from the pointer argument, `[ptr, ptr + size)`, recoverable
+for an indirect call as for a generated one. Where a call gives no
+extent (other foreign code), nothing is exempt. The exempt bytes get no
+race record and no race check, on either side, though they stay in its
+footprint for the lifetime and mapping checks and are read and written
+within its one indivisible step. A unit's unordered access to a neighbouring byte is therefore
+neither the program's race nor the environment's, and the execution
+keeps the full guarantee. (`envWrong` itself, where it does apply, is
+the environment's fault: the guarantee is excused from that point, and
+it is never undefined behaviour of the program, 6.2.) The rule is the
+coordinator's. A test calls `__atomic_load` through a
+pointer obtained from a foreign resolver, with size 4 on an aligned
+`int`, and checks that the source takes it as an external call under
+the generic contract and that the compiled program, run, returns the
+stored value; a second makes the call on a 4-byte span at offset 7 of
+a 16-byte-aligned buffer while another thread writes a neighbouring
+byte with no ordering, and checks that there is no race verdict of
+either kind and that both the helper's result and the neighbour's write
+survive. A third has the helper store the object's current value
+while a unit reads the object itself with no ordering, and expects the
+race (with the verdict its origins give, 2.6). A fourth has a locked RMW
+of foreign code with no object extent leave a byte unchanged that a
+unit writes with no ordering, and expects `envWrong`.
 A regression links such a factory, with no unit referring to the flag
 function, calls the returned pointer on a
 `volatile atomic_flag`, and checks that the program does not go
@@ -5352,7 +5399,20 @@ statements are stated the same way, over thread-tagged events:
   matched against that instance's ranges, and it cannot be erased as an
   ordinary access. That is the post-switch form of the live-TLS check
   that `Open.NoVolTouch` gives today, with the same exception for the
-  recorded inline atomic instructions (5.2). Because `live` depends on the
+  recorded inline atomic instructions (5.2). **After the switch the
+  exception is a checked case of `Abi.AccsMatch.skip`**: the image's
+  table of inline atomic instructions goes into `X` with the volatile
+  ranges, and the machine's `mem` event carries the instruction's PC,
+  so `skip` may erase an access to a volatile range only when its PC is
+  in that table, with no source event, as any internal access. The
+  proof's correspondence with the source's atomic step is internal to
+  the simulation, as for any erased access; `TEvMatch` sees neither.
+  Recording a genuine volatile access stays harmless: the source makes
+  its `Event.vol`, and an erased target access cannot match it, so the
+  theorem would be unprovable, not weaker. Unrecorded PCs keep the
+  live-range rejection. A post-switch regression runs the relaxed
+  inline clear of a cast-hidden `volatile atomic_flag`, and a negative
+  one an unrecorded store to the same flag, which is rejected. Because `live` depends on the
   prefix, C6 adds prefix-indexed forms of `Chop`, `SameBy` and
   `HasPrefixBy`, which are trusted text for Kim's review. A post-switch
   regression spawns a thread from a foreign `extRet` and from an
@@ -5396,9 +5456,17 @@ statements take `HelperRefsOK sites units L`, over **evidence the
 driver passes in**, because the lowered units cannot tell a generated
 call from a handwritten one (1.2.13) and `Link.Linked` keeps no dynamic
 relocations. `sites` is the list of call sites that lowering generated
-for builtins on types 1.2.13 accepts, recorded by the pre-lowering check
-and returned by `compile` with each unit, so `LinkedFromSites`, which is
-`LinkedFrom` that also returns those records, ties it to `units`. C4c adds the image's `R_X86_64_JUMP_SLOT` bindings to
+for builtins on types 1.2.13 accepts. The elaborated AST cannot show
+which route produced a call, so the record has to come from the
+lowering itself: the frontend reports, with each elaborated unit, the
+call sites its builtin lowering generated (item 3 of section 11's
+frontend request), and the statements take the frontend's function
+applied to each unit's source, `ElabWithSites src = (unit, sites)`, as
+a premise, so the record is bound to that exact unit. `compile` then
+checks the emitted call relocations against it, and `LinkedFromSites`,
+which is `LinkedFrom` that also returns those records, ties them to
+`units`. Until the frontend reports sites, the generic helpers stay
+refused at intake. C4c adds the image's `R_X86_64_JUMP_SLOT` bindings to
 `Link.Linked`, filled by `Link.link` and checked by `Open.LinkLoaded`
 against the loaded memory. `HelperRefsOK` says that every reference in
 `L` to `__atomic_load`, `__atomic_store`, `__atomic_exchange` or
@@ -5426,7 +5494,8 @@ execution only under these hypotheses, each stated in 3.1:
   `thrd_join`'s return (7.26.5.6p2), a `mtx_unlock` before the next lock
   of that mutex (7.26.4), `call_once`'s completion before the other
   calls return (7.26.2.1p2), and a deallocation before a reallocation
-  of its storage (7.22.3p2) by a call that C17 lets succeed. The
+  of its storage (7.22.3p2), when both the allocation that returned the
+  freed storage and the reallocation are calls that C17 lets succeed. The
   allocation edge of an `aligned_alloc` with an unsupported alignment,
   which C17 makes fail, is not a witness (2.2). A condition wait contributes only its
   mutex edges, not a signal-to-waiter edge. Not witnesses: the POSIX
@@ -5967,6 +6036,7 @@ base. Arrows show what each depends on.
 | **C4d** | litmus tests and the decision procedure; frontend-generated tests for `atomic_init` (D13) and runtime-order helpers (R11) | no | C4b, C4c, the frontend request of section 11 for R11 (and R10 under D13 (b)) |
 | **C4e** | the axiomatic transcription and the soundness theorem: first for the channel-free core, then with the channel and `spawn` witnesses (3.1) | no | C4b; C4c for the witnessed part |
 | **C5** | `Target/X64/Tso.lean` (5.2–5.4), per-thread stacks and static TLS areas and the `spawn` checks (2.4); environment operation lists with in-step drains, deallocation and the overlay's domain (5.2, 5.5); volatile events through the checked correspondence (5.2); `docs/TARGET-SEMANTICS.md` section; the footprint lemma for the emitted instructions | yes | C1, C2e (parallel with C4); C2 for the volatile part, which reuses its checked `xchg` write-event case |
+| **C5c** | the linearisation proofs of the grouped `libatomic` and library operation lists (5.2) against the pinned code | no | C4c, C5 |
 | **C5b** | TSO litmus tests (the SDM's examples); hardware litmus harness, nightly | no | C5 |
 | **C6** | `ConcCorrectness.lean`: the three statements, `ConcImageStart`, and, once decision 50:b's switch (ABI-MATCH PR C) has landed, the thread-aware lift `Abi.TEvMatch` with `RefinesBy`/`ImprovesBy`/`SameBy` (6.2); statement-deps goldens; `docs/TRUST.md` (single-copy atomicity, environment mapping, the scope of the sequential statements) | statements | C4b, C4c, C5 (C4b so that the goldens fingerprint the fence and `seq_cst` rules); ABI-MATCH's PR C if it lands first |
 | **C7a** | thread-local semantics with sync events, both sides, and their relation to the machines | no | C6 |
@@ -6293,9 +6363,19 @@ A second request, to `kim-em/lean-c-frontend`, label `cross-repo`:
 > with `v` a `struct S`, contains no atomic node and no `libatomic`
 > call.
 >
+> 3. Could the elaborator report, with each unit, the call sites its
+> builtin lowering generated for the generic helpers (`__atomic_load`,
+> `__atomic_store`, `__atomic_exchange`, `__atomic_compare_exchange`):
+> the function and the call's position in the AST? A handwritten call
+> to the same symbol has the same AST, so only the lowering can say
+> which calls it made. A test: a unit with one builtin `__atomic_load`
+> on a 24-byte structure reports one site, and a unit declaring the
+> symbol through an `asm` label reports none.
+>
 > Item 1 blocks requirement R11 of `lean-verified-c-compiler`'s
 > `docs/design/CONCURRENCY.md` (milestone 10); item 2 is conditional
-> on its decision D13.
+> on its decision D13; item 3 blocks the generic helpers' provenance
+> premise (6.2).
 
 ## 12. Open for implementing PRs
 
