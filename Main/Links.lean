@@ -698,7 +698,7 @@ structure Setting (units : List (Opts × Ast.Program)) (lcs : List Lc.Unit) (obj
   pipe : Pipeline units lcs objs
   tags : ∀ u ∈ units, u.1.TagOk
   nodup : (units.map (·.1.unitTag)).Nodup
-  wf : (srcOf units).WF
+  wf : (srcOf CFrontend.Target.x86_64_linux units).WF
   blen : bases.length = objs.length
   bs : ∀ (i : Nat) (o : Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b → b.length = o.sections.length
 
@@ -810,8 +810,8 @@ theorem mem_uDefined {m : Mx.Unit} {y : Lc.Global} (hy : y ∈ m.globals) {items
 /-- **The source of an external symbol a compiled unit defines**: a
 symbol of the linked units, of which the unit has a definition. -/
 theorem Setting.ext_src (hS : Setting units lcs objs bases) {i o P U obj b} (hA : At units lcs objs bases i o P U obj b)
-    {l : String} (hx : ExtSym (mOf U) l) : (⟨none, l⟩ : C.Sym) ∈ (srcOf units).syms ∧
-      ((∃ x ∈ (srcOf units).funDefs ⟨none, l⟩, x.1 = i) ∨ (∃ x ∈ (srcOf units).objDefs ⟨none, l⟩, x.1 = i)) := by
+    {l : String} (hx : ExtSym (mOf U) l) : (⟨none, l⟩ : C.Sym) ∈ (srcOf CFrontend.Target.x86_64_linux units).syms ∧
+      ((∃ x ∈ (srcOf CFrontend.Target.x86_64_linux units).funDefs ⟨none, l⟩, x.1 = i) ∨ (∃ x ∈ (srcOf CFrontend.Target.x86_64_linux units).objDefs ⟨none, l⟩, x.1 = i)) := by
   have hP := hS.ps_get hA.unit
   rcases hx with ⟨f, hf, hi, rfl⟩ | ⟨y, hy, hi, rfl⟩
   · rw [mOf_funcs] at hf
@@ -873,12 +873,12 @@ theorem Setting.ext_of_defined (hS : Setting units lcs objs bases) {n : String} 
     · rw [(funcA_lin fn).1, hname]; exact refOf_internal.mpr hext
     · rw [(funcA_lin fn).1, hname]; exact hsn.symm
 
-theorem syms_cases {s : C.Sym} (hs : s ∈ (srcOf units).syms) (hu : s.unit = none) :
+theorem syms_cases {s : C.Sym} (hs : s ∈ (srcOf CFrontend.Target.x86_64_linux units).syms) (hu : s.unit = none) :
     s.name ∈ definedNames units ∨ s.name ∈ foreignSyms units := by
-  by_cases h : (srcOf units).objDefs s = [] ∧ (srcOf units).funDefs s = []
+  by_cases h : (srcOf CFrontend.Target.x86_64_linux units).objDefs s = [] ∧ (srcOf CFrontend.Target.x86_64_linux units).funDefs s = []
   · exact .inr (LinkOk.mem_foreignSyms.mpr ⟨s, hs, hu, rfl, h.1, h.2⟩)
   · refine .inl (LinkOk.mem_definedNames.mpr ⟨s, hs, hu, rfl, ?_⟩)
-    by_cases h1 : (srcOf units).objDefs s = []
+    by_cases h1 : (srcOf CFrontend.Target.x86_64_linux units).objDefs s = []
     · exact .inr fun h2 => h ⟨h1, h2⟩
     · exact .inl h1
 
@@ -902,7 +902,7 @@ theorem defIn_uLabels {o : Opts} {m : Mx.Unit} {r : SymRef} (h : DefIn m r) : sy
 external linkage and a symbol of the linked units. -/
 theorem Setting.ref_label (hS : Setting units lcs objs bases) {i o P U obj b}
     (hA : At units lcs objs bases i o P U obj b) {g : SymRef} (hg : g ∈ unitRefs o (mOf U)) :
-    symLabel o g ∈ uLabels o (mOf U) place ∨ (g.internal = false ∧ (⟨none, g.name⟩ : C.Sym) ∈ (srcOf units).syms) := by
+    symLabel o g ∈ uLabels o (mOf U) place ∨ (g.internal = false ∧ (⟨none, g.name⟩ : C.Sym) ∈ (srcOf CFrontend.Target.x86_64_linux units).syms) := by
   have hP := hS.ps_get hA.unit
   simp only [unitRefs, List.mem_append, List.mem_map] at hg
   rcases hg with (⟨f, hf, rfl⟩ | ⟨y, hy, rfl⟩) | ⟨d, hd, rfl⟩
@@ -948,7 +948,7 @@ of its own labels, or a symbol of external linkage of the linked units. -/
 theorem Setting.data_ref (hS : Setting units lcs objs bases) {i o P U obj b}
     (hA : At units lcs objs bases i o P U obj b) {y : DTriple} (hy : y ∈ uDefined (mOf U)) {s : String} {off : Int}
     (hs : CFrontend.Ast.DataItem.addr s off ∈ y.2.1.toList) :
-    refLabel o (mOf U) s ∈ uLabels o (mOf U) place ∨ (⟨none, refLabel o (mOf U) s⟩ : C.Sym) ∈ (srcOf units).syms := by
+    refLabel o (mOf U) s ∈ uLabels o (mOf U) place ∨ (⟨none, refLabel o (mOf U) s⟩ : C.Sym) ∈ (srcOf CFrontend.Target.x86_64_linux units).syms := by
   have hP := hS.ps_get hA.unit
   obtain ⟨hy1, hyi, -, -⟩ := uDefined_mem hy
   obtain ⟨g0, hg0, hk, hgy, hst, hit⟩ := mglobal_src hA.lowU hy1 hyi
@@ -999,81 +999,75 @@ theorem Setting.data_ref (hS : Setting units lcs objs bases) {i o P U obj b}
     have hsl' : (⟨some i, s⟩ : C.Sym) ∈ (srcL (units.map (·.2))).syms := by simpa [C.symOf, hext] using hsl
     exact defIn_uLabels (DataImageProof.defIn_of hP hA.low hwf hext hsl')
 
-theorem quals_const {a b : CFrontend.Ast.Quals} (h : (a == b) = true) : a.const = b.const := by
+theorem quals_const {a b : CFrontend.Ast.Quals} (h : (a.cvr == b.cvr) = true) : a.const = b.const := by
   cases a; cases b
-  simp only [BEq.beq] at h
+  simp only [BEq.beq, CFrontend.Ast.Quals.cvr] at h
   revert h
   simp_all [CFrontend.Ast.instBEqQuals.beq]
 
 /-- **Compatible types agree on being `const`** (`C.constObj`): qualifiers
 of nested array element types are compared. -/
-theorem constObj_compat {R E : Nat → Nat → Bool} : ∀ (t t' : CFrontend.Ast.CType), C.tyCompatIn R E t t' = true →
-    ∀ (q : CFrontend.Ast.Quals) (w w' : Option String), C.constObj (.mk t q w) = C.constObj (.mk t' q w')
-  | .array (.mk a qa wa) n, .array (.mk a' qa' wa') n', h, q, w, w' => by
+theorem constObj_compat {R : Nat → Nat → Bool} {E : C.EnumCmp} : ∀ (t t' : CFrontend.Ast.CType),
+    C.tyCompatIn R E t t' = true → ∀ (q q' : CFrontend.Ast.Quals), q.const = q'.const →
+      ∀ (w w' : Option String), C.constObj (.mk t q w) = C.constObj (.mk t' q' w')
+  | .array (.mk a qa wa) n, .array (.mk a' qa' wa') n', h, q, q', hc, w, w' => by
     simp only [C.tyCompatIn, C.qtCompatIn, Bool.and_eq_true] at h
-    have hq := quals_const h.1.1
-    have hq' : qa = qa' := by
-      have := h.1.1
-      cases qa; cases qa'
-      simp only [BEq.beq] at this
-      revert this
-      simp_all [CFrontend.Ast.instBEqQuals.beq]
-    subst hq'
-    simp only [C.constObj, constObj_compat a a' h.1.2 qa wa wa']
-  | .array _ _, .void, h, _, _, _ | .array _ _, .int _, h, _, _, _ | .array _ _, .enum _, h, _, _, _
-  | .array _ _, .float _, h, _, _, _ | .array _ _, .complex _, h, _, _, _ | .array _ _, .pointer _, h, _, _, _
-  | .array _ _, .function _, h, _, _, _ | .array _ _, .composite _, h, _, _, _ | .array _ _, .nullptr, h, _, _, _
-  | .array _ _, .atomic _ _ _, h, _, _, _ => by simp [C.tyCompatIn] at h
-  | .void, .array _ _, h, _, _, _ | .int _, .array _ _, h, _, _, _ | .enum _, .array _ _, h, _, _, _
-  | .float _, .array _ _, h, _, _, _ | .complex _, .array _ _, h, _, _, _ | .pointer _, .array _ _, h, _, _, _
-  | .function _, .array _ _, h, _, _, _ | .composite _, .array _ _, h, _, _, _ | .nullptr, .array _ _, h, _, _, _
-  | .atomic _ _ _, .array _ _, h, _, _, _ => by simp [C.tyCompatIn] at h
-  | .void, .void, _, _, _, _ | .void, .int _, _, _, _, _ | .void, .enum _, _, _, _, _ | .void, .float _, _, _, _, _
-  | .void, .complex _, _, _, _, _ | .void, .pointer _, _, _, _, _ | .void, .function _, _, _, _, _
-  | .void, .composite _, _, _, _, _ | .void, .nullptr, _, _, _, _ | .void, .atomic _ _ _, _, _, _, _ => rfl
-  | .int _, .void, _, _, _, _ | .int _, .int _, _, _, _, _ | .int _, .enum _, _, _, _, _ | .int _, .float _, _, _, _, _
-  | .int _, .complex _, _, _, _, _ | .int _, .pointer _, _, _, _, _ | .int _, .function _, _, _, _, _
-  | .int _, .composite _, _, _, _, _ | .int _, .nullptr, _, _, _, _ | .int _, .atomic _ _ _, _, _, _, _ => rfl
-  | .enum _, .void, _, _, _, _ | .enum _, .int _, _, _, _, _ | .enum _, .enum _, _, _, _, _ | .enum _, .float _, _, _, _, _
-  | .enum _, .complex _, _, _, _, _ | .enum _, .pointer _, _, _, _, _ | .enum _, .function _, _, _, _, _
-  | .enum _, .composite _, _, _, _, _ | .enum _, .nullptr, _, _, _, _ | .enum _, .atomic _ _ _, _, _, _, _ => rfl
-  | .float _, .void, _, _, _, _ | .float _, .int _, _, _, _, _ | .float _, .enum _, _, _, _, _ | .float _, .float _, _, _, _, _
-  | .float _, .complex _, _, _, _, _ | .float _, .pointer _, _, _, _, _ | .float _, .function _, _, _, _, _
-  | .float _, .composite _, _, _, _, _ | .float _, .nullptr, _, _, _, _ | .float _, .atomic _ _ _, _, _, _, _ => rfl
-  | .complex _, .void, _, _, _, _ | .complex _, .int _, _, _, _, _ | .complex _, .enum _, _, _, _, _
-  | .complex _, .float _, _, _, _, _ | .complex _, .complex _, _, _, _, _ | .complex _, .pointer _, _, _, _, _
-  | .complex _, .function _, _, _, _, _ | .complex _, .composite _, _, _, _, _ | .complex _, .nullptr, _, _, _, _
-  | .complex _, .atomic _ _ _, _, _, _, _ => rfl
-  | .pointer _, .void, _, _, _, _ | .pointer _, .int _, _, _, _, _ | .pointer _, .enum _, _, _, _, _
-  | .pointer _, .float _, _, _, _, _ | .pointer _, .complex _, _, _, _, _ | .pointer _, .pointer _, _, _, _, _
-  | .pointer _, .function _, _, _, _, _ | .pointer _, .composite _, _, _, _, _ | .pointer _, .nullptr, _, _, _, _
-  | .pointer _, .atomic _ _ _, _, _, _, _ => rfl
-  | .function _, .void, _, _, _, _ | .function _, .int _, _, _, _, _ | .function _, .enum _, _, _, _, _
-  | .function _, .float _, _, _, _, _ | .function _, .complex _, _, _, _, _ | .function _, .pointer _, _, _, _, _
-  | .function _, .function _, _, _, _, _ | .function _, .composite _, _, _, _, _ | .function _, .nullptr, _, _, _, _
-  | .function _, .atomic _ _ _, _, _, _, _ => rfl
-  | .composite _, .void, _, _, _, _ | .composite _, .int _, _, _, _, _ | .composite _, .enum _, _, _, _, _
-  | .composite _, .float _, _, _, _, _ | .composite _, .complex _, _, _, _, _ | .composite _, .pointer _, _, _, _, _
-  | .composite _, .function _, _, _, _, _ | .composite _, .composite _, _, _, _, _ | .composite _, .nullptr, _, _, _, _
-  | .composite _, .atomic _ _ _, _, _, _, _ => rfl
-  | .nullptr, .void, _, _, _, _ | .nullptr, .int _, _, _, _, _ | .nullptr, .enum _, _, _, _, _
-  | .nullptr, .float _, _, _, _, _ | .nullptr, .complex _, _, _, _, _ | .nullptr, .pointer _, _, _, _, _
-  | .nullptr, .function _, _, _, _, _ | .nullptr, .composite _, _, _, _, _ | .nullptr, .nullptr, _, _, _, _
-  | .nullptr, .atomic _ _ _, _, _, _, _ => rfl
-  | .atomic _ _ _, .void, _, _, _, _ | .atomic _ _ _, .int _, _, _, _, _ | .atomic _ _ _, .enum _, _, _, _, _
-  | .atomic _ _ _, .float _, _, _, _, _ | .atomic _ _ _, .complex _, _, _, _, _ | .atomic _ _ _, .pointer _, _, _, _, _
-  | .atomic _ _ _, .function _, _, _, _, _ | .atomic _ _ _, .composite _, _, _, _, _ | .atomic _ _ _, .nullptr, _, _, _, _
-  | .atomic _ _ _, .atomic _ _ _, _, _, _, _ => rfl
+    have hq : qa.const = qa'.const := quals_const h.1.1
+    simp only [C.constObj, hc, constObj_compat a a' h.1.2 qa qa' hq wa wa']
+  | .array _ _, .void, h, _, _, _, _, _ | .array _ _, .int _, h, _, _, _, _, _ | .array _ _, .enum _, h, _, _, _, _, _
+  | .array _ _, .float _, h, _, _, _, _, _ | .array _ _, .complex _, h, _, _, _, _, _ | .array _ _, .pointer _, h, _, _, _, _, _
+  | .array _ _, .function _, h, _, _, _, _, _ | .array _ _, .composite _, h, _, _, _, _, _ | .array _ _, .nullptr, h, _, _, _, _, _
+  | .array _ _, .atomic _ _ _, h, _, _, _, _, _ => by simp [C.tyCompatIn] at h
+  | .void, .array _ _, h, _, _, _, _, _ | .int _, .array _ _, h, _, _, _, _, _ | .enum _, .array _ _, h, _, _, _, _, _
+  | .float _, .array _ _, h, _, _, _, _, _ | .complex _, .array _ _, h, _, _, _, _, _ | .pointer _, .array _ _, h, _, _, _, _, _
+  | .function _, .array _ _, h, _, _, _, _, _ | .composite _, .array _ _, h, _, _, _, _, _ | .nullptr, .array _ _, h, _, _, _, _, _
+  | .atomic _ _ _, .array _ _, h, _, _, _, _, _ => by simp [C.tyCompatIn] at h
+  | .void, .void, _, _, _, hc, _, _ | .void, .int _, _, _, _, hc, _, _ | .void, .enum _, _, _, _, hc, _, _ | .void, .float _, _, _, _, hc, _, _
+  | .void, .complex _, _, _, _, hc, _, _ | .void, .pointer _, _, _, _, hc, _, _ | .void, .function _, _, _, _, hc, _, _
+  | .void, .composite _, _, _, _, hc, _, _ | .void, .nullptr, _, _, _, hc, _, _ | .void, .atomic _ _ _, _, _, _, hc, _, _ => hc
+  | .int _, .void, _, _, _, hc, _, _ | .int _, .int _, _, _, _, hc, _, _ | .int _, .enum _, _, _, _, hc, _, _ | .int _, .float _, _, _, _, hc, _, _
+  | .int _, .complex _, _, _, _, hc, _, _ | .int _, .pointer _, _, _, _, hc, _, _ | .int _, .function _, _, _, _, hc, _, _
+  | .int _, .composite _, _, _, _, hc, _, _ | .int _, .nullptr, _, _, _, hc, _, _ | .int _, .atomic _ _ _, _, _, _, hc, _, _ => hc
+  | .enum _, .void, _, _, _, hc, _, _ | .enum _, .int _, _, _, _, hc, _, _ | .enum _, .enum _, _, _, _, hc, _, _ | .enum _, .float _, _, _, _, hc, _, _
+  | .enum _, .complex _, _, _, _, hc, _, _ | .enum _, .pointer _, _, _, _, hc, _, _ | .enum _, .function _, _, _, _, hc, _, _
+  | .enum _, .composite _, _, _, _, hc, _, _ | .enum _, .nullptr, _, _, _, hc, _, _ | .enum _, .atomic _ _ _, _, _, _, hc, _, _ => hc
+  | .float _, .void, _, _, _, hc, _, _ | .float _, .int _, _, _, _, hc, _, _ | .float _, .enum _, _, _, _, hc, _, _ | .float _, .float _, _, _, _, hc, _, _
+  | .float _, .complex _, _, _, _, hc, _, _ | .float _, .pointer _, _, _, _, hc, _, _ | .float _, .function _, _, _, _, hc, _, _
+  | .float _, .composite _, _, _, _, hc, _, _ | .float _, .nullptr, _, _, _, hc, _, _ | .float _, .atomic _ _ _, _, _, _, hc, _, _ => hc
+  | .complex _, .void, _, _, _, hc, _, _ | .complex _, .int _, _, _, _, hc, _, _ | .complex _, .enum _, _, _, _, hc, _, _
+  | .complex _, .float _, _, _, _, hc, _, _ | .complex _, .complex _, _, _, _, hc, _, _ | .complex _, .pointer _, _, _, _, hc, _, _
+  | .complex _, .function _, _, _, _, hc, _, _ | .complex _, .composite _, _, _, _, hc, _, _ | .complex _, .nullptr, _, _, _, hc, _, _
+  | .complex _, .atomic _ _ _, _, _, _, hc, _, _ => hc
+  | .pointer _, .void, _, _, _, hc, _, _ | .pointer _, .int _, _, _, _, hc, _, _ | .pointer _, .enum _, _, _, _, hc, _, _
+  | .pointer _, .float _, _, _, _, hc, _, _ | .pointer _, .complex _, _, _, _, hc, _, _ | .pointer _, .pointer _, _, _, _, hc, _, _
+  | .pointer _, .function _, _, _, _, hc, _, _ | .pointer _, .composite _, _, _, _, hc, _, _ | .pointer _, .nullptr, _, _, _, hc, _, _
+  | .pointer _, .atomic _ _ _, _, _, _, hc, _, _ => hc
+  | .function _, .void, _, _, _, hc, _, _ | .function _, .int _, _, _, _, hc, _, _ | .function _, .enum _, _, _, _, hc, _, _
+  | .function _, .float _, _, _, _, hc, _, _ | .function _, .complex _, _, _, _, hc, _, _ | .function _, .pointer _, _, _, _, hc, _, _
+  | .function _, .function _, _, _, _, hc, _, _ | .function _, .composite _, _, _, _, hc, _, _ | .function _, .nullptr, _, _, _, hc, _, _
+  | .function _, .atomic _ _ _, _, _, _, hc, _, _ => hc
+  | .composite _, .void, _, _, _, hc, _, _ | .composite _, .int _, _, _, _, hc, _, _ | .composite _, .enum _, _, _, _, hc, _, _
+  | .composite _, .float _, _, _, _, hc, _, _ | .composite _, .complex _, _, _, _, hc, _, _ | .composite _, .pointer _, _, _, _, hc, _, _
+  | .composite _, .function _, _, _, _, hc, _, _ | .composite _, .composite _, _, _, _, hc, _, _ | .composite _, .nullptr, _, _, _, hc, _, _
+  | .composite _, .atomic _ _ _, _, _, _, hc, _, _ => hc
+  | .nullptr, .void, _, _, _, hc, _, _ | .nullptr, .int _, _, _, _, hc, _, _ | .nullptr, .enum _, _, _, _, hc, _, _
+  | .nullptr, .float _, _, _, _, hc, _, _ | .nullptr, .complex _, _, _, _, hc, _, _ | .nullptr, .pointer _, _, _, _, hc, _, _
+  | .nullptr, .function _, _, _, _, hc, _, _ | .nullptr, .composite _, _, _, _, hc, _, _ | .nullptr, .nullptr, _, _, _, hc, _, _
+  | .nullptr, .atomic _ _ _, _, _, _, hc, _, _ => hc
+  | .atomic _ _ _, .void, _, _, _, hc, _, _ | .atomic _ _ _, .int _, _, _, _, hc, _, _ | .atomic _ _ _, .enum _, _, _, _, hc, _, _
+  | .atomic _ _ _, .float _, _, _, _, hc, _, _ | .atomic _ _ _, .complex _, _, _, _, hc, _, _ | .atomic _ _ _, .pointer _, _, _, _, hc, _, _
+  | .atomic _ _ _, .function _, _, _, _, hc, _, _ | .atomic _ _ _, .composite _, _, _, _, hc, _, _ | .atomic _ _ _, .nullptr, _, _, _, hc, _, _
+  | .atomic _ _ _, .atomic _ _ _, _, _, _, hc, _, _ => hc
 
-theorem constObj_qt {R E : Nat → Nat → Bool} : ∀ (a b : CFrontend.Ast.QualType), a.quals = b.quals →
-    C.tyCompatIn R E a.ty b.ty = true → C.constObj a = C.constObj b
+theorem constObj_qt {R : Nat → Nat → Bool} {E : C.EnumCmp} : ∀ (a b : CFrontend.Ast.QualType),
+    a.quals.cvr = b.quals.cvr → C.tyCompatIn R E a.ty b.ty = true → C.constObj a = C.constObj b
   | .mk t q w, .mk t' q' w', hq, h => by
     simp only [CFrontend.Ast.QualType.quals, CFrontend.Ast.QualType.ty] at hq h
-    subst hq
-    exact constObj_compat t t' h q w w'
+    have hc : q.cvr.const = q'.cvr.const := congrArg CFrontend.Ast.Quals.const hq
+    exact constObj_compat t t' h q q' hc w w'
 
 theorem constObj_of_decls {S : C.Linked} {u u' : Nat} {g g' : CFrontend.Ast.GlobalVar}
-    (hq : g.type.quals = g'.type.quals) (hc : S.CompatTy u u' g.type.ty g'.type.ty) :
+    (hq : g.type.quals.cvr = g'.type.quals.cvr) (hc : S.CompatTy u u' g.type.ty g'.type.ty) :
     C.constObj g.type = C.constObj g'.type := by
   obtain ⟨R, -, -, h⟩ := hc
   exact constObj_qt _ _ hq h
@@ -1098,9 +1092,9 @@ theorem mem_placedComps {i : Nat} {obj : Obj} {b : List Nat} (ho : objs[i]? = so
     obj.toObject.component b ∈ placedComps (objs.map Obj.toObject) bases :=
   List.mem_of_getElem? (placedComps_get ho hb)
 
-theorem mem_writableNames {s : C.Sym} (hs : s ∈ (srcOf units).syms) (hu : s.unit = none)
-    (ho : (srcOf units).objDefs s = []) (hf : (srcOf units).funDefs s = []) {d : Nat × CFrontend.Ast.GlobalVar}
-    (hd : d ∈ (srcOf units).objDecls s) (hc : C.constObj d.2.type = false) : s.name ∈ writableNames units := by
+theorem mem_writableNames {s : C.Sym} (hs : s ∈ (srcOf CFrontend.Target.x86_64_linux units).syms) (hu : s.unit = none)
+    (ho : (srcOf CFrontend.Target.x86_64_linux units).objDefs s = []) (hf : (srcOf CFrontend.Target.x86_64_linux units).funDefs s = []) {d : Nat × CFrontend.Ast.GlobalVar}
+    (hd : d ∈ (srcOf CFrontend.Target.x86_64_linux units).objDecls s) (hc : C.constObj d.2.type = false) : s.name ∈ writableNames units := by
   unfold writableNames
   refine List.mem_map.mpr ⟨s, List.mem_filter.mpr ⟨hs, ?_⟩, rfl⟩
   simp only [hu, Option.isNone_none, ho, hf, List.isEmpty_nil, Bool.true_and, List.any_eq_true]
@@ -1143,18 +1137,18 @@ theorem Setting.writable_ok (hS : Setting units lcs objs bases) {c : Link.Compon
       have hext := refOf_internal.mp (hn ▸ hint)
       have hsym : C.symOf i g0.symbol g0.linkage = ⟨none, g.name.name⟩ := by
         rw [hn]; simp [C.symOf, hext, Lower.refOf]
-      have hs : (⟨none, g.name.name⟩ : C.Sym) ∈ (srcOf units).syms := hsym ▸ mem_syms hP (global_unitSyms hg0 hk)
-      have hdec : (i, g0) ∈ (srcOf units).objDecls ⟨none, g.name.name⟩ := hsym ▸ mem_objDecls hP hg0
+      have hs : (⟨none, g.name.name⟩ : C.Sym) ∈ (srcOf CFrontend.Target.x86_64_linux units).syms := hsym ▸ mem_syms hP (global_unitSyms hg0 hk)
+      have hdec : (i, g0) ∈ (srcOf CFrontend.Target.x86_64_linux units).objDecls ⟨none, g.name.name⟩ := hsym ▸ mem_objDecls hP hg0
       have hlab : symLabel o g.name = g.name.name := by simp [symLabel, hint]
       rw [hlab]
-      by_cases hdef : (srcOf units).objDefs ⟨none, g.name.name⟩ = [] ∧ (srcOf units).funDefs ⟨none, g.name.name⟩ = []
+      by_cases hdef : (srcOf CFrontend.Target.x86_64_linux units).objDefs ⟨none, g.name.name⟩ = [] ∧ (srcOf CFrontend.Target.x86_64_linux units).funDefs ⟨none, g.name.name⟩ = []
       · exact .inr (mem_writableNames hs rfl hdef.1 hdef.2 hdec hc0)
       · refine .inl ?_
-        have hfd : (srcOf units).funDefs ⟨none, g.name.name⟩ = [] := by
+        have hfd : (srcOf CFrontend.Target.x86_64_linux units).funDefs ⟨none, g.name.name⟩ = [] := by
           rcases hS.wf.oneKind _ hs with h | h
           · rw [h] at hdec; cases hdec
           · unfold C.Linked.funDefs; rw [h]; rfl
-        have hod : (srcOf units).objDefs ⟨none, g.name.name⟩ ≠ [] := fun h => hdef ⟨h, hfd⟩
+        have hod : (srcOf CFrontend.Target.x86_64_linux units).objDefs ⟨none, g.name.name⟩ ≠ [] := fun h => hdef ⟨h, hfd⟩
         obtain ⟨⟨j, g1⟩, hx1⟩ := List.exists_mem_of_ne_nil _ hod
         obtain ⟨hdec1, hst1⟩ := objDefs_iff.mp hx1
         obtain ⟨P1, hP1, hg1, hsym1⟩ := objDecls_inv hdec1
@@ -1192,9 +1186,9 @@ theorem two_le_length {α : Type} {l : List α} {a b : α} (ha : a ∈ l) (hb : 
     simp only [List.mem_singleton] at ha hb; exact absurd (ha.trans hb.symm) hne
   | _ :: _ :: _, _, _ => simp
 
-theorem two_defs {s : C.Sym} (hs : s ∈ (srcOf units).syms) (hwf : (srcOf units).WF) {i j : Nat} (hij : i ≠ j)
-    (hx : (∃ x ∈ (srcOf units).funDefs s, x.1 = i) ∨ (∃ x ∈ (srcOf units).objDefs s, x.1 = i))
-    (hy : (∃ x ∈ (srcOf units).funDefs s, x.1 = j) ∨ (∃ x ∈ (srcOf units).objDefs s, x.1 = j)) : False := by
+theorem two_defs {s : C.Sym} (hs : s ∈ (srcOf CFrontend.Target.x86_64_linux units).syms) (hwf : (srcOf CFrontend.Target.x86_64_linux units).WF) {i j : Nat} (hij : i ≠ j)
+    (hx : (∃ x ∈ (srcOf CFrontend.Target.x86_64_linux units).funDefs s, x.1 = i) ∨ (∃ x ∈ (srcOf CFrontend.Target.x86_64_linux units).objDefs s, x.1 = i))
+    (hy : (∃ x ∈ (srcOf CFrontend.Target.x86_64_linux units).funDefs s, x.1 = j) ∨ (∃ x ∈ (srcOf CFrontend.Target.x86_64_linux units).objDefs s, x.1 = j)) : False := by
   have h1 := hwf.oneDef s hs
   rcases hx with ⟨x, hx, rfl⟩ | ⟨x, hx, rfl⟩ <;> rcases hy with ⟨y, hy, rfl⟩ | ⟨y, hy, rfl⟩
   · have := two_le_length hx hy (fun e => hij (congrArg (·.1) e)); omega
@@ -1338,7 +1332,7 @@ theorem mapM_ok_of {α β ε : Type} {f : α → Except ε β} :
 units, at any placement apart from them. -/
 theorem link_of_compile {units : List (Opts × Ast.Program)} {objs : List Object}
     (hc : units.mapM (fun u => compileObj u.1 u.2) = .ok objs) (htag : ∀ u ∈ units, u.1.TagOk)
-    (hnd : (units.map (·.1.unitTag)).Nodup) (hwf : (srcOf units).WF) {bases : List (List Nat)}
+    (hnd : (units.map (·.1.unitTag)).Nodup) (hwf : (srcOf CFrontend.Target.x86_64_linux units).WF) {bases : List (List Nat)}
     {foreign : List Link.Component} {envRet : _root_.Label} (hP : Placed objs bases foreign)
     (hF : ForeignFor units foreign envRet) : ∃ L, Link.link (placedComps objs bases ++ foreign) envRet = .ok L := by
   obtain ⟨objsO, hcO, rfl⟩ := mapM_map_ok (f := fun u : Opts × Ast.Program => compileUnit u.1 u.2)

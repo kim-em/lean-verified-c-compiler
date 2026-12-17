@@ -28,8 +28,8 @@ section names
 variable {units : List (Opts × CFrontend.Ast.Program)}
 
 theorem mem_definedNames {n : Label} :
-    n ∈ definedNames units ↔ ∃ s ∈ (srcOf units).syms, s.unit = none ∧ s.name = n ∧
-      ((srcOf units).objDefs s ≠ [] ∨ (srcOf units).funDefs s ≠ []) := by
+    n ∈ definedNames units ↔ ∃ s ∈ (srcOf CFrontend.Target.x86_64_linux units).syms, s.unit = none ∧ s.name = n ∧
+      ((srcOf CFrontend.Target.x86_64_linux units).objDefs s ≠ [] ∨ (srcOf CFrontend.Target.x86_64_linux units).funDefs s ≠ []) := by
   unfold definedNames
   rw [List.mem_map]
   constructor
@@ -45,8 +45,8 @@ theorem mem_definedNames {n : Label} :
     exact ⟨hu, hd⟩
 
 theorem mem_foreignSyms {n : Label} :
-    n ∈ foreignSyms units ↔ ∃ s ∈ (srcOf units).syms, s.unit = none ∧ s.name = n ∧
-      (srcOf units).objDefs s = [] ∧ (srcOf units).funDefs s = [] := by
+    n ∈ foreignSyms units ↔ ∃ s ∈ (srcOf CFrontend.Target.x86_64_linux units).syms, s.unit = none ∧ s.name = n ∧
+      (srcOf CFrontend.Target.x86_64_linux units).objDefs s = [] ∧ (srcOf CFrontend.Target.x86_64_linux units).funDefs s = [] := by
   unfold foreignSyms
   rw [List.mem_map]
   constructor

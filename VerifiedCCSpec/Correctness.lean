@@ -276,8 +276,8 @@ give, not C17 compatibility with foreign definitions. -/
 /-- The names of external linkage the units define: a function with a
 body, or an object (a tentative definition included, C17 6.9.2p2). -/
 def definedNames (units : List (Opts × Ast.Program)) : List Label :=
-  ((srcOf units).syms.filter fun s =>
-    s.unit.isNone && (!((srcOf units).objDefs s).isEmpty || !((srcOf units).funDefs s).isEmpty)).map (·.name)
+  ((srcOf Target.x86_64_linux units).syms.filter fun s =>
+    s.unit.isNone && (!((srcOf Target.x86_64_linux units).objDefs s).isEmpty || !((srcOf Target.x86_64_linux units).funDefs s).isEmpty)).map (·.name)
 
 /-- **The symbols the units refer to and do not define**: every symbol
 of external linkage of the linked units (`C.Linked.syms`: defined, or
@@ -289,17 +289,17 @@ folding drops, as `b` in `1 ? &a : &b`, is none, though C17 6.9p5 still
 asks the program for a definition of it. Asking the foreign components
 for fewer definitions makes the conjunct stronger. -/
 def foreignSyms (units : List (Opts × Ast.Program)) : List Label :=
-  ((srcOf units).syms.filter fun s =>
-    s.unit.isNone && ((srcOf units).objDefs s).isEmpty && ((srcOf units).funDefs s).isEmpty).map (·.name)
+  ((srcOf Target.x86_64_linux units).syms.filter fun s =>
+    s.unit.isNone && ((srcOf Target.x86_64_linux units).objDefs s).isEmpty && ((srcOf Target.x86_64_linux units).funDefs s).isEmpty).map (·.name)
 
 /-- The objects of external linkage that some unit declares with a type
 that is not `const` (`C.constObj`) and no unit defines: a unit may store
 to them (C17 6.7.3p6), so their foreign definitions must be writable
 (`ForeignFor.writable`). -/
 def writableNames (units : List (Opts × Ast.Program)) : List Label :=
-  ((srcOf units).syms.filter fun s =>
-    s.unit.isNone && ((srcOf units).objDefs s).isEmpty && ((srcOf units).funDefs s).isEmpty &&
-      ((srcOf units).objDecls s).any fun d => !C.constObj d.2.type).map (·.name)
+  ((srcOf Target.x86_64_linux units).syms.filter fun s =>
+    s.unit.isNone && ((srcOf Target.x86_64_linux units).objDefs s).isEmpty && ((srcOf Target.x86_64_linux units).funDefs s).isEmpty &&
+      ((srcOf Target.x86_64_linux units).objDecls s).any fun d => !C.constObj d.2.type).map (·.name)
 
 /-- **The compiler's label namespace**: the labels of the units' objects
 other than the names of their external symbols. They are those starting
@@ -448,7 +448,7 @@ errors, so totality against `WellTyped` owes them: `WellTyped` with
 def TotalStatement (compile : Compiler) (Accepted : Ast.Program → Prop) : Prop :=
   (∀ (o : Opts) (p : Ast.Program), o.TagOk → Accepted p → ∃ obj, compile o p = .ok obj) ∧
   ∀ units : List (Opts × Ast.Program), (∀ u ∈ units, u.1.TagOk ∧ Accepted u.2) →
-    (units.map (·.1.unitTag)).Nodup → (srcOf units).WF →
+    (units.map (·.1.unitTag)).Nodup → (srcOf Target.x86_64_linux units).WF →
     ∃ objs, units.mapM (fun u => compile u.1 u.2) = .ok objs ∧
       ∀ (bases : List (List Nat)) (foreign : List Link.Component) (envRet : Label),
         Placed objs bases foreign → ForeignFor units foreign envRet →
