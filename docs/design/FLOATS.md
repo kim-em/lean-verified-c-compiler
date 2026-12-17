@@ -981,6 +981,31 @@ hold at either flag, and a head matches its own code at either flag
 (`OwnAt.toMR`). The steps of the floating heads (`HeadOK`), the combined
 floating redexes and the assembly are the rest of floats PR 3b-2.
 
+**Status (floats PR 3b-2e, the floating heads' own steps).** A head's
+steps are indexed by the flag (`HeadOKAt`, `AdvAt`, `HeadStepsAt`; the
+names without `At` are at `false`). Each floating head whose own code is
+one instruction steps as C does (`Proof/Lower/ExprFlt.lean`): `fneg` is
+`Red.fneg`; `farith` is `Red.farith` and `fcmp` is `Red.cmpFlt`, unless
+the operands' accesses conflict; `itof`, `ftoi` and `fconv` are
+`Red.conv` with `Conv.intToFlt`, `Conv.fltToInt` and `Conv.fltToFlt`.
+Where the lowered instruction has no step, C has no rule either (an
+indeterminate operand; `(unsigned char)300.0`, C17 6.3.1.4p1). The
+nondeterministic results (`FltArith`, `FltConv`) are the same choice in
+both semantics. `itof` takes the signedness of the operand's lowered
+type, so `MRAt.fltConv` and `OwnAt.fltConv` carry the operand's
+`ValOk ∧ FltOk` (as `MRAt.ptrAdd` carries its index's `ValOk`), from
+`lowR_valOkT` at the decomposition; with the typing (`conv_src_ty`) the
+operand is then an integer type of at most 64 bits of that signedness
+(`itof_src`). The truth value of a floating operand is its `ftruth`, no
+code (`CondRAt.flt`; `ready_ftruth`): `!e`, `(_Bool)e`, `&&`, `||` and
+`?:` take their steps at either flag (`head_logNot`, `head_toBool`,
+`cond_headsAt`), and the second operand of `&&` and `||` its `ftruth`
+(`TruthRAt.flt`, `head_logRight`). A `void` expression has no lowered
+result at either flag (`lowR_void`, for the chosen operand of a `void`
+`?:`). The other heads, and `OwnAt.headOf`, are still at `false`; the
+combined floating redexes and the assembly are the rest of floats PR
+3b-2.
+
 The progress invariant these take, `Progress.GE`/`GR`, does not yet
 admit the floats slice: it has no floating constant, and `NodeOK` no
 call with a floating argument or result. With the flag the theorems

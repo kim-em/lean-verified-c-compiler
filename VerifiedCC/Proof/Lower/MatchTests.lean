@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Lower.ExprOwnMore
+import VerifiedCC.Proof.Lower.ExprFlt
 
 /-!
 # Tests of the match with the flag on
@@ -29,7 +30,12 @@ the lowering (`LowerTests.lean`) do not reach:
 - `-x` of a floating operand whose code has run is a head whose own code
   is the `fneg`, and it matches as the node (`OwnAt.toMR`);
 - `-x` of a floating object `x` whose load has not run decomposes at the
-  load, with the `fneg` after it (`dec_fneg`).
+  load, with the `fneg` after it (`dec_fneg`);
+- the condition `ftruth x` of a floating `x` is C's truth value: `-0.0`
+  is false and a NaN true (C17 6.3.1.2, 6.8.4.1p2; `eval_ftruth`);
+- a floating value converted to `unsigned char` is the lowering's
+  `ftoi` of the type's width and signedness (`fltToInt_S`), and
+  `(unsigned char)300.0` is undefined in both (C17 6.3.1.4p1).
 
 Owner: lane A (`Lower.correct`).
 -/
@@ -172,5 +178,29 @@ example {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx} {Y : Frontend.Typed.
         [.instr (.set (⟨n₁ + 1⟩ : Temp (.flt f)) (.fneg (.temp ⟨n₁⟩)))])
       (MRPAt X G true n (some ⟨.flt f, .temp ⟨n₁ + 1⟩⟩) (n₁ + 2)) :=
   dec_fneg (MRAt.load hl hs hal) hk (fun _ hg' ht' => DecompAt.own (.load hl hs hal) hg' ht') hg ht
+
+/-- `ftruth` of `-0.0` is 0, C's truth value of `-0.0`, false. -/
+example {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} :
+    (Expr.ftruth (.fconst (f := .f64) 0x8000000000000000)).eval G ρ = some (.int 0) ∧
+      C.truth m (.f64 0x8000000000000000) = some false := by
+  have h : C.truth m (.f64 0x8000000000000000) = some false := by unfold C.truth; decide +kernel
+  exact ⟨eval_ftruth (G := G) (ρ := ρ) ⟨rfl, by simp [TyOK]⟩ h, h⟩
+
+/-- `ftruth` of a quiet NaN is 1, C's truth value of a NaN, true. -/
+example {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} :
+    (Expr.ftruth (.fconst (f := .f64) 0x7FF8000000000000)).eval G ρ = some (.int 1) ∧
+      C.truth m (.f64 0x7FF8000000000000) = some true := by
+  have h : C.truth m (.f64 0x7FF8000000000000) = some true := by unfold C.truth; decide +kernel
+  exact ⟨eval_ftruth (G := G) (ρ := ρ) ⟨rfl, by simp [TyOK]⟩ h, h⟩
+
+/-- A `double` to `unsigned char` is the lowering's `ftoi` to the
+unsigned byte. -/
+example (v : C.Val) : C.fltToInt Target.x86_64_linux .uchar .f64 v = fltToIntS .b8 false .f64 v :=
+  fltToInt_S rfl rfl _ _
+
+/-- `(unsigned char)300.0` is undefined, and `(unsigned char)255.5` is
+255. -/
+example : fltToIntS .b8 false .f64 (.f64 0x4072C00000000000) = none ∧
+    fltToIntS .b8 false .f64 (.f64 0x406FF00000000000) = some 255 := by decide +kernel
 
 end VerifiedCC.Proof.Lower.MatchTests

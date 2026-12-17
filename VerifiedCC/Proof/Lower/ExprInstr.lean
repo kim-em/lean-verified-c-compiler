@@ -384,16 +384,16 @@ theorem ready_truth {w : C.Val} {cv : (w : Bits) × (s : Bool) × Expr (.int w s
   exact hw
 
 section Ite
-variable {X : ECtx} {m₀ : C.Mem} {x y : Ast.Expr} {ty : QualType} {w : C.Val} {fp : C.Footprint} {n n₂ n₃ : Nat}
+variable {fl : Bool} {X : ECtx} {m₀ : C.Mem} {x y : Ast.Expr} {ty : QualType} {w : C.Val} {fp : C.Footprint} {n n₂ n₃ : Nat}
   {cv : (w : Bits) × (s : Bool) × Expr (.int w s)} {cb : List St} {vb : AExpr} {sb : St} {v : C.Val} {b : Bool}
 
 /-- **`a && b` from its ready state**: C's `Red.logAndL`; when true, the
 second operand runs (`MRAt.logRight`), when false the value 0 is set. -/
-theorem ite_logAnd (hr : Ready G ρ m w cv) (hn : n ≤ n₂) (hy : LowR X y (n₂ + 1) cb (some vb) n₃)
-    (hsb : TruthR ⟨n₂⟩ vb sb) (hv : cv.2.2.eval G ρ = some v) (hb : C.truth m v = some b) :
+theorem ite_logAnd (hr : Ready G ρ m w cv) (hn : n ≤ n₂) (hy : LowRAt X fl y (n₂ + 1) cb (some vb) n₃)
+    (hsb : TruthRAt ⟨n₂⟩ fl vb sb) (hv : cv.2.2.eval G ρ = some v) (hb : C.truth m v = some b) :
     C.Red ⟨L, a⟩ (.op (.logAnd x y) ty [.val w fp]) m
         (if b then .seqd (.logAnd x y) ty fp.settle (.src y) else .val (.int 0) fp.settle) m ∧
-      MR X G ρ m₀ (if b then .seqd (.logAnd x y) ty fp.settle (.src y) else .val (.int 0) fp.settle) n
+      MRAt X G ρ m₀ fl (if b then .seqd (.logAnd x y) ty fp.settle (.src y) else .val (.int 0) fp.settle) n
         (if b then cb ++ [sb] else [.instr (.set (⟨n₂⟩ : Temp .cint) (constOf .b32 true 0))])
         (some ⟨.cint, .temp ⟨n₂⟩⟩) n₃ := by
   refine ⟨.logAndL (ready_truth hr hv hb), ?_⟩
@@ -404,11 +404,11 @@ theorem ite_logAnd (hr : Ready G ρ m w cv) (hn : n ≤ n₂) (hy : LowR X y (n�
 
 /-- **`a || b` from its ready state**: C's `Red.logOrL`; when true the
 value 1 is set, when false the second operand runs. -/
-theorem ite_logOr (hr : Ready G ρ m w cv) (hn : n ≤ n₂) (hy : LowR X y (n₂ + 1) cb (some vb) n₃)
-    (hsb : TruthR ⟨n₂⟩ vb sb) (hv : cv.2.2.eval G ρ = some v) (hb : C.truth m v = some b) :
+theorem ite_logOr (hr : Ready G ρ m w cv) (hn : n ≤ n₂) (hy : LowRAt X fl y (n₂ + 1) cb (some vb) n₃)
+    (hsb : TruthRAt ⟨n₂⟩ fl vb sb) (hv : cv.2.2.eval G ρ = some v) (hb : C.truth m v = some b) :
     C.Red ⟨L, a⟩ (.op (.logOr x y) ty [.val w fp]) m
         (if b then .val (.int 1) fp.settle else .seqd (.logOr x y) ty fp.settle (.src y)) m ∧
-      MR X G ρ m₀ (if b then .val (.int 1) fp.settle else .seqd (.logOr x y) ty fp.settle (.src y)) n
+      MRAt X G ρ m₀ fl (if b then .val (.int 1) fp.settle else .seqd (.logOr x y) ty fp.settle (.src y)) n
         (if b then [.instr (.set (⟨n₂⟩ : Temp .cint) (constOf .b32 true 1))] else cb ++ [sb])
         (some ⟨.cint, .temp ⟨n₂⟩⟩) n₃ := by
   refine ⟨.logOrL (ready_truth hr hv hb), ?_⟩
@@ -421,11 +421,11 @@ theorem ite_logOr (hr : Ready G ρ m w cv) (hn : n ≤ n₂) (hy : LowR X y (n�
 operand runs (`MRAt.condVoidRight`; it has no lowered result by `Typed`,
 `condVoid_branch`). -/
 theorem ite_condVoid {Y : Typed.Ctx} {c : Ast.Expr} {cc : ValueCat} {l : SrcPos} {ca cb' : List St}
-    {ra rb : Option AExpr} {n₄ : Nat} (hsrc : SrcT Y (.mk (.cond c x y) ty cc l)) (hvt : ty.ty = .void)
-    (hr : Ready G ρ m w cv) (hn : n ≤ n₂) (hx : LowR X x n₂ ca ra n₃) (hy : LowR X y n₃ cb' rb n₄)
+    {ra rb : Option AExpr} {n₄ : Nat} (hsrc : SrcTAt Y fl (.mk (.cond c x y) ty cc l)) (hvt : ty.ty = .void)
+    (hr : Ready G ρ m w cv) (hn : n ≤ n₂) (hx : LowRAt X fl x n₂ ca ra n₃) (hy : LowRAt X fl y n₃ cb' rb n₄)
     (hv : cv.2.2.eval G ρ = some v) (hb : C.truth m v = some b) :
     C.Red ⟨L, a⟩ (.op (.cond c x y) ty [.val w fp]) m (.seqd (.cond c x y) ty fp.settle (.src (if b then x else y))) m ∧
-      MR X G ρ m₀ (.seqd (.cond c x y) ty fp.settle (.src (if b then x else y))) n (if b then ca else cb') none n₄ := by
+      MRAt X G ρ m₀ fl (.seqd (.cond c x y) ty fp.settle (.src (if b then x else y))) n (if b then ca else cb') none n₄ := by
   refine ⟨.condL (ready_truth hr hv hb), ?_⟩
   have h₃ := (lowR_temps hx).1
   have h₄ := (lowR_temps hy).1
@@ -439,10 +439,10 @@ theorem ite_condVoid {Y : Typed.Ctx} {c : Ast.Expr} {cc : ValueCat} {l : SrcPos}
 chosen operand runs and its result is copied into the node's temporary
 (`MRAt.condValRight`). -/
 theorem ite_condVal {c : Ast.Expr} {t : Sty} {ca cb' : List St} {ea eb : Expr t} {n₄ : Nat} (hvt : ty.ty ≠ .void)
-    (hr : Ready G ρ m w cv) (hn : n ≤ n₂) (hx : LowR X x (n₂ + 1) ca (some ⟨t, ea⟩) n₃)
-    (hy : LowR X y n₃ cb' (some ⟨t, eb⟩) n₄) (hv : cv.2.2.eval G ρ = some v) (hb : C.truth m v = some b) :
+    (hr : Ready G ρ m w cv) (hn : n ≤ n₂) (hx : LowRAt X fl x (n₂ + 1) ca (some ⟨t, ea⟩) n₃)
+    (hy : LowRAt X fl y n₃ cb' (some ⟨t, eb⟩) n₄) (hv : cv.2.2.eval G ρ = some v) (hb : C.truth m v = some b) :
     C.Red ⟨L, a⟩ (.op (.cond c x y) ty [.val w fp]) m (.seqd (.cond c x y) ty fp.settle (.src (if b then x else y))) m ∧
-      MR X G ρ m₀ (.seqd (.cond c x y) ty fp.settle (.src (if b then x else y))) n
+      MRAt X G ρ m₀ fl (.seqd (.cond c x y) ty fp.settle (.src (if b then x else y))) n
         (if b then ca ++ [.instr (.set (⟨n₂⟩ : Temp t) ea)] else cb' ++ [.instr (.set (⟨n₂⟩ : Temp t) eb)])
         (some ⟨t, .temp ⟨n₂⟩⟩) n₄ := by
   refine ⟨.condL (ready_truth hr hv hb), ?_⟩
