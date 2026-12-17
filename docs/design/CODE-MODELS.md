@@ -710,30 +710,45 @@ image as one.
   page-aligned bias, the relative layout kept) come from `ld.so`'s
   mapping of a shared object, a loader fact in docs/TRUST.md, not from
   the kernel's loading of an executable that the PIE argument uses.
-  Page alignment is weaker than `PieTransfer.dvd_bias`'s premise (the
-  bias a multiple of `Elf.File.loadAlign`), and glibc 2.34 guarantees no
-  more than a page for a shared object. The check therefore refuses a
-  shared object any of whose sections is aligned to more than a page
-  (4096 bytes), so that page alignment suffices; a fixture with an
-  over-aligned object (`_Alignas(8192)`) is refused.
+  The loader fact is page alignment only. `PieTransfer.dvd_bias`'s
+  premise is stronger (the bias a multiple of `Elf.File.loadAlign`,
+  which comes from `PT_LOAD`'s `p_align` and is 2 MiB in an ordinary
+  GNU ld link with a 2 MiB maximum page size). Upstream glibc 2.34
+  guarantees no more than a page for a shared object, though this
+  host's 2.34 build, with a backport, honoured a 2 MiB `p_align` in a
+  `dlopen` probe. So the library check does not rely on `loadAlign`.
+  It checks directly that every alignment a compiled piece requires
+  (the alignments `ImageCheck.biasAlignProblems` reads) divides 4096,
+  and the transfer uses that fact with a page-aligned bias. A fixture
+  with an over-aligned object (`_Alignas(8192)`) is refused.
 * **The environment's return label.** The check of an executable takes
   the environment's return label from the file (`CheckImage.envRetFor`:
   `__vcc_env_ret`, else `_start`, which `ImageCheck.modelWith` requires
-  in the file). A shared object has neither. The library profile takes
-  no return label from the file: the model's sentinel is a fixed
-  address outside every piece and every `PT_LOAD` of the image (the
-  caller's code is the environment's), and `modelWith`'s requirement
-  of the label is lifted for that profile. A plain `gcc -shared` link,
-  with no custom entry or return label, is among the fixtures.
+  in the file). A shared object has neither. Dropping the lookup is not
+  enough: `Link.link` requires `envRet` to label a foreign `.text`
+  piece, and `Link.LinkLoaded` inherits `X64.Boundary`, which requires
+  the resolved `envRet` in the code range. The library profile
+  therefore adds a model-only foreign `.text` piece, labelled `envRet`,
+  which stands for the caller's code. It is outside every piece and
+  `PT_LOAD` of the image, and has no bytes in the file. The code range
+  of the library profile's boundary covers it. If the existing
+  premises cannot take such a piece unchanged, the change to them is
+  part of the D4 statement, through Kim's review. A plain `gcc -shared`
+  link, with no custom entry or return label, is among the fixtures.
 * **The environment calls our entries.** The executable, the other
   libraries and `ld.so` are the environment. The existing statements
   already start with the environment in control (`ImageStart`,
   `Open.init`, `Open.lts`); `ImageStart` relates the source's startup
   memory to the loaded image, not to a call of `main`. The environment
-  may enter at any entry of `Open.entriesOf` (our non-variadic functions
-  whose signatures fit in registers, internal-linkage ones too, since
-  their addresses can escape). The library's exports are a subset of
-  them (see the check, PR 4 below).
+  calls into our units as `Open.lts` lets it for an executable: at an
+  entry of `Open.entriesOf` (our non-variadic functions whose
+  signatures fit in registers), as the source's sharing contract allows
+  (`C.CallInTarget`). That is a function with external linkage, or one
+  with internal linkage whose address has escaped, and not an unescaped
+  `static` function. The ELF exports are a separate matter: `.dynsym`
+  validates the named exports (PR 4 below), which are some of those
+  external functions. A call through an escaped address stays governed
+  by the sharing contract, whether or not the function is exported.
 * **Initialisers.** `ld.so` runs the foreign initialisers, `DT_INIT`
   first (`crti.o`'s `_init`) and then `DT_INIT_ARRAY` (`crtbeginS.o`'s
   `frame_dummy`), before `dlopen` returns. These are environment code,
@@ -745,9 +760,15 @@ image as one.
 * **Initialiser and finaliser targets.** GNU ld's `-init` and `-fini`
   can name one of our functions, which need not be in `.dynsym` (a
   version script can make it local), so the export check does not cover
-  it. The check refuses any `DT_INIT`, `DT_FINI`, `DT_INIT_ARRAY`,
-  `DT_FINI_ARRAY` or `DT_PREINIT_ARRAY` entry that points into our
-  pieces; a fixture links with `-Wl,-init,f`.
+  it. The check refuses a `DT_INIT` or `DT_FINI` address in our pieces.
+  `DT_INIT_ARRAY`, `DT_FINI_ARRAY` and `DT_PREINIT_ARRAY` name tables
+  of pointers, which glibc calls after relocation, so the check reads
+  each table as the loader sees it: each entry's effective target after
+  its relocation, `R_X86_64_RELATIVE` (bias plus addend) or symbolic.
+  It refuses a target in our pieces, and a target it cannot determine
+  from the file (a symbolic relocation to a name the library does not
+  define). Fixtures link with `-Wl,-init,f`, and with an array entry
+  that points at one of our functions.
 * **No call into our units before relocation ends.** While `ld.so`
   relocates the library, it may run a dependency's IFUNC resolver to
   fill one of our import slots, even when the library itself has no
@@ -758,6 +779,20 @@ image as one.
   units until `ld.so` has relocated the library and applied its
   `PT_GNU_RELRO` protection. The initialiser rule above covers only the
   phase after that.
+* **Imports resolve outside our pieces.** An import's resolver (an
+  IFUNC of a dependency) could also return the address of one of our
+  exports without calling it. The eagerly bound PLT entry would then
+  jump straight into our code, with a return address in our own text,
+  where `Open.lts` sees a call out, and `Open.ForeignRet` cannot
+  represent it. The check's rule (no `R_X86_64_JUMP_SLOT` for a name the
+  library defines) does not exclude this. So another premise in
+  docs/TRUST.md says that every import slot the loader fills resolves
+  outside our pieces, to the environment's code.
+* **One loaded instance.** The guarantee covers one load of the
+  library, from the start above until a `dlclose` unloads it.
+  `Open.lts` has no unload or reinitialisation transition. A later load,
+  even at the same address, is a fresh start, with the `static` objects
+  of our units initialised again.
 
 ### What GCC emits (GCC 11, `-O1 -fPIC`)
 
@@ -816,7 +851,10 @@ for `CodeModel.pic` with `CodeModel.indirectName`. Today
   the caller's ordinary ELF lookup, with its scope and version rules:
   another module's definition of one of our names may win it (an
   executable's definition, `LD_PRELOAD`), and `dlsym` on the library's
-  own handle still finds the library's export.
+  own handle finds the library's export under its default version. A
+  function exported only as `f@V1`, with no default version, is
+  absent from `dlsym(handle, "f")` and found by `dlvsym`. The local
+  binding of the library's own calls is unaffected either way.
   
   **Not interposable, unlike GCC's default.** The library's own calls
   to functions it defines are not interposable. Neither `LD_PRELOAD`
@@ -881,7 +919,12 @@ for `CodeModel.pic` with `CodeModel.indirectName`. Today
   pieces do. `ld.so` protects a shared object's `PT_GNU_RELRO` pages
   too, so the protection check (`ImageCheck.relroRanges`, which today
   reads the ranges only with `PT_INTERP`) applies to the shared-object
-  case, which has no `PT_INTERP`. It is a trusted PR.
+  case, which has no `PT_INTERP`. `relroRanges` collects every
+  `PT_GNU_RELRO` header, but glibc 2.34's loader keeps one address and
+  size for a shared object, overwritten as it walks the headers, so it
+  applies only the last. The shared-object profile therefore refuses
+  more than one `PT_GNU_RELRO` header, rather than mark pages read-only
+  that the loader leaves writable. It is a trusted PR.
 
 ### Constraints
 
@@ -926,7 +969,11 @@ Each PR is reported before it starts.
    call therefore never enters the resolver.
    
    It comes with `tests/link-image.sh` fixtures and one mutant per new
-   rule.
+   rule. Among the fixtures is a run-time one for a genuine import: a
+   checked library loaded with `RTLD_LAZY`, whose export calls a
+   function defined in a separate dependency. A negative variant, with
+   an unresolved strong import, shows that `-z now` fails at load time,
+   not at the first call.
 5. The library statement (D4), through Kim's review.
 6. The driver: as GCC does, `-fpic` defines `__pic__` and `__PIC__` as
    1, `-fPIC` defines them as 2, and both leave `__pie__` and `__PIE__`
