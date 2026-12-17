@@ -834,16 +834,38 @@ def inputs_problems(name, sel, text, tree, known=None):
         if not isinstance(x, str) or x.startswith("/") or "\\" in x:
             return None
         ps = [c for c in x.split("/") if c not in ("", ".")]
-        return None if ".." in ps or (ps and ps[0] == ".lake") else ps
+        return None if ".." in ps or ".git" in ps or (ps and ps[0] == ".lake") else ps
 
     def mod_parts(m):
         """A module name's path components, or None for one that is not a
         plain relative path."""
-        n = lean_name(m) if isinstance(m, str) else None
+        # As Lake decodes a name in TOML: parsed, or else one component.
+        n = require_name(m) if isinstance(m, str) else None
         if n is None:
             return None
         comps = [str(c) for c in n]
         return None if any(c in ("", ".", "..") or "/" in c or "\\" in c for c in comps) else comps
+    # Only the keys this repository's dependencies use (and metadata):
+    # others (moreLeanArgs, plugins, dynlibs, buildDir ...) can add inputs
+    # this check cannot see.
+    allowed = {"name", "version", "versionTags", "description", "keywords", "homepage", "license", "licenseFiles",
+               "readmeFile", "reservoir", "defaultTargets", "testDriver", "lintDriver", "leanOptions", "srcDir",
+               "requiresModuleSystem", "require", "lean_lib", "lean_exe", "input_file", "input_dir"}
+    target_keys = {"lean_lib": {"name", "srcDir", "roots", "globs", "leanOptions"},
+                   "lean_exe": {"name", "srcDir", "root", "supportInterpreter", "exeName", "leanOptions"},
+                   "input_file": {"name", "path", "text"}, "require": {"name", "git", "rev"}}
+    extra = sorted(set(conf) - allowed)
+    if extra:
+        return [f"{where} sets {extra[0]!r}, a key this check does not know (it could add inputs)"]
+    for key, keys in target_keys.items():
+        for t in conf.get(key) or []:
+            extra = sorted(set(t) - keys) if isinstance(t, dict) else ["(not a table)"]
+            if extra:
+                return [f"{where} gives a {key} the key {extra[0]!r}, which this check does not know (it could add inputs)"]
+    opts = [conf.get("leanOptions")] + [t.get("leanOptions") for k in ("lean_lib", "lean_exe") for t in conf.get(k) or []]
+    for o in [o for o in opts if o is not None]:
+        if not isinstance(o, dict) or not all(isinstance(v, (bool, int, str)) for v in o.values()):
+            return [f"{where} gives leanOptions this check cannot read"]
     pkg_src = parts(conf.get("srcDir", "."))
     if pkg_src is None:
         return [f"{where} gives the input path {conf.get('srcDir')!r}, outside the pinned files"]
@@ -858,6 +880,7 @@ def inputs_problems(name, sel, text, tree, known=None):
             if key == "lean_lib":
                 mods = t.get("roots", [t.get("name")])
                 globs = t.get("globs", [])
+                globs = [globs] if isinstance(globs, str) else globs  # Lake takes one glob as a string too
                 if not isinstance(mods, list) or not isinstance(globs, list) or not all(isinstance(g, str) for g in globs):
                     return [f"{where} gives a lean_lib's roots or globs this check cannot read"]
                 mods = mods + [g[:-2] if g.endswith((".+", ".*")) else g for g in globs]
@@ -868,8 +891,8 @@ def inputs_problems(name, sel, text, tree, known=None):
                 if mp is None:
                     return [f"{where} names the module {m!r}, which is not a plain path"]
                 full = pkg_src + src + mp
-                if full and full[0] == ".lake":
-                    return [f"{where} takes the module {m!r} from under .lake, whose files are not pinned"]
+                if full and full[0] == ".lake" or ".git" in full:
+                    return [f"{where} takes the module {m!r} from under .lake or .git, whose files are not pinned"]
     if conf.get("input_dir"):
         return [f"{where} has an input_dir, whose files this check cannot pin"]
     for t in conf.get("input_file") or []:
@@ -897,6 +920,20 @@ def attributes_problems(name, tree):
     return []
 
 
+def git_true(v):
+    """V as git reads a boolean environment variable (unset or empty: false)."""
+    if not v:
+        return False
+    if v.lower() in ("true", "yes", "on"):
+        return True
+    if v.lower() in ("false", "no", "off"):
+        return False
+    try:
+        return int(v) != 0
+    except ValueError:
+        return False  # git refuses the value; read the system file all the same
+
+
 def local_attributes(d):
     """The first .gitattributes in checkout D's working tree (outside .git
     and .lake/build), tracked or not, or None."""
@@ -921,7 +958,7 @@ def attribute_source_problems(name, d):
     system = system if rc3 == 0 and system else "/etc/gitattributes"
     if rc == 0 and af or os.path.lexists(os.path.join(xdg, "git", "attributes")) \
             or rc2 == 0 and os.path.lexists(os.path.join(d, info)) \
-            or not os.environ.get("GIT_ATTR_NOSYSTEM") and os.path.lexists(system):
+            or not git_true(os.environ.get("GIT_ATTR_NOSYSTEM")) and os.path.lexists(system):
         return [f"{name}: git has an attributes file outside the tree (core.attributesFile, git/attributes, info/attributes "
                 "or the system gitattributes), which could change the bytes a checkout writes"]
     rc, crlf = git(d, "config", "--type=bool", "--get", "core.autocrlf")
@@ -1734,6 +1771,12 @@ def selftest_cases():
                 ("a lean_lib root under .lake through a quoted module name", "[[lean_lib]]\nname = \"L\"\nroots = [\"«.lake».build.X\"]\n", "takes the module '«.lake».build.X' from under .lake"),
                 ("a lean_lib glob with a path in a component", "[[lean_lib]]\nname = \"L\"\nglobs = [\"«a/b».+\"]\n", "which is not a plain path"),
                 ("a lean_exe root under .lake", "[[lean_exe]]\nname = \"E\"\nroot = \"«.lake».Main\"\n", "from under .lake"),
+                ("a moreLeanArgs", "moreLeanArgs = [\"--plugin=/var/tmp/p.so\"]\n", "sets 'moreLeanArgs', a key this check does not know"),
+                ("a lean_lib with plugins", "[[lean_lib]]\nname = \"L\"\nplugins = [\"x\"]\n", "gives a lean_lib the key 'plugins'"),
+                ("a requirement from a local path", "[[require]]\nname = \"Dep\"\npath = \"../x\"\n", "gives a require the key 'path'"),
+                ("a srcDir under .git", "srcDir = \".git/src\"\n", "gives the input path '.git/src'"),
+                ("a lean_exe root under .git", "[[lean_exe]]\nname = \"E\"\nroot = \"«.git».Main\"\n", "from under .lake or .git"),
+                ("a leanOptions table that is not options", "leanOptions = {x = [1]}\n", "leanOptions this check cannot read"),
                 ("a requirement the lockfile lacks", "[[require]]\nname = \"Missing\"\ngit = \"https://github.com/t/missing\"\nrev = \"main\"\n", "requires 'Missing', which lake-manifest.json does not lock")):
             g("reset", "-q", "--hard", new)
             with open(os.path.join(pkg, "lakefile.toml"), "a") as fh:
@@ -1744,6 +1787,8 @@ def selftest_cases():
         g("reset", "-q", "--hard", new)
         with open(os.path.join(pkg, "lakefile.toml"), "a") as fh:
             fh.write('[[input_file]]\nname = "i"\npath = "A.lean"\n[[lean_lib]]\nname = "L"\nroots = ["A"]\nglobs = ["A.+"]\n'
+                     '[[lean_lib]]\nname = "M"\nglobs = "A.*"\n[[lean_exe]]\nname = "my-tool"\nsupportInterpreter = true\n'
+                     'leanOptions = {autoImplicit = false}\n'
                      '[[require]]\nname = "Dep"\ngit = "https://github.com/t/dep"\nrev = "main"\n')
         g("commit", "-qam", "inputs inside")
         write(git(pkg, "rev-parse", "HEAD")[1])
@@ -2014,6 +2059,9 @@ def selftest_cases():
         try:
             got = check(root, checkouts=False)
             ok = any("system gitattributes" in x for x in got)
+            for v in ("0", "false", "no", ""):
+                os.environ["GIT_ATTR_NOSYSTEM"] = v
+                ok = ok and any("system gitattributes" in x for x in check(root, checkouts=False))
             os.environ["GIT_ATTR_NOSYSTEM"] = "1"
             ok = ok and check(root, checkouts=False) == []
         finally:
