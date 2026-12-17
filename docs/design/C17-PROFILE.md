@@ -43,7 +43,9 @@ is a later task that builds on this one (section 8).
 ## 1. The principle
 
 The C semantics is **exactly as defined as C17, within an explicit
-profile**. An execution C17 defines stays defined, with one of the
+profile**. An execution of the supported domain that C17 defines stays
+defined (the intake's documented refusals, such as PR 5's atomic
+aggregates, keep the rest out), with one of the
 outcomes C17 allows where it leaves the result unspecified (a character
 read of unspecified padding gives some byte, never `wrong`). Everything
 C17 leaves undefined, and every choice among unspecified outcomes, is
@@ -79,8 +81,9 @@ defined than C17 names the tested intake refusal that keeps such
 programs out, or a blocking follow-up refusal PR (decision 72: "*Less
 defined than C17 (clause): kept out by*" or "*: blocking*"). The section
 *The profile and its costs* lists every entry of both directions in a
-table, with its anchor (`c17-N`), so the whole cost of the current
-semantics is in one place. Later PRs of this task update the entries
+table, with its anchor (`c17-N`): the tagged entries are in one place,
+beside the links to *Restrictions of the supported domain* and *Known
+imprecisions*. Later PRs of this task update the entries
 and rows they change, and give a new entry the next free anchor number.
 
 ## 3. Part 2: the profile
@@ -162,8 +165,9 @@ design that PR implements:
    lifetime the open state does not know.
 3. *Unknown relations.* A pointer whose based-on relation the semantics
    cannot know (one arriving from the environment, formed by
-   `Conv.intToPtr`, or decoded from integer bytes by
-   `Mem.Decode.ptrInts`) has an unknown relation to every association
+   `Conv.intToPtr`, decoded from integer bytes by
+   `Mem.Decode.ptrInts`, or assembled from a partial or mixed copy of
+   a restrict pointer's representation) has an unknown relation to every association
    active when it arrives, as does a value computed under a control or
    data dependency on `P` (other than pointer arithmetic and the
    operations 6.7.3.1p3 counts), unless repointing `P` is shown to
@@ -177,7 +181,10 @@ design that PR implements:
    value stored there (after `*slot = p`, `**slot = 2` is based on
    `p`), but gains none from the address it was loaded through
    (6.7.3.1p3's footnote: for `int **restrict p`, `p` and `p + 1` are
-   based on `p`, the values of `*p` and `p[1]` not thereby).
+   based on `p`, the values of `*p` and `p[1]` not thereby). A copy of
+   `P`'s whole representation (`memcpy(&q, &p, sizeof q)`, or character
+   by character) is based on `P`, since repointing `P` before the copy
+   changes it.
 4. *Obligation.* A known access based on `P` to an object `X` that is
    modified in the block execution sets up `P`'s obligation, over `X`'s
    value bits (a bit-field's own bits, as `bfTouch` has them; the value
@@ -192,8 +199,14 @@ design that PR implements:
    Once the obligation is set up, every modification of `X` also counts
    as modifying `P`'s own object, for every association active when the
    modification happened (each modification is recorded with those).
+   Such an induced modification of `P`'s object keeps those
+   associations and can itself set up an obligation (of a restrict
+   pointer to `P`), so the check repeats until no new obligation
+   arises.
    The transfer condition (6.7.3.1p11's example) is part of the
-   obligation, checked over the whole block execution: assigning `P` a
+   obligation, checked over the whole block execution: assigning or
+   initialising `P` (a declaration's initialiser, or binding a
+   parameter, ordered by the same block executions) with a
    value known to be based on another restricted pointer `P2` (not `P`
    itself: `++p` is no transfer) is undefined unless `P2`'s block
    began before `P`'s or ended before the assignment; a value of
@@ -272,7 +285,8 @@ inductive BlockKind where
   comes from its type (`ConstAt`). -/
   | object (writable : Bool)
   /-- Mergeable read-only storage (decision 49:d): a string literal
-  (6.4.5p7) or a file-scope compound literal of `const` type (6.5.2.5p7),
+  (6.4.5p7) or a file-scope compound literal of `const` type or an array
+of `const` elements (6.5.2.5p7),
   initialised once before the program starts; writing it is undefined
   because of the kind. How such blocks are merged is strings PR-A's
   design. -/
@@ -411,8 +425,11 @@ PR 3 keeps that recovery, also for a known designation of a flexible
 array element. For `const`, main has no designation check and PR 3
 adds none. The every-leaf reading is therefore more defined than C17,
 named under the convention (it forbids using 6.7.3p6 to eliminate a
-path that makes such an access), in these cases, all of which decision
-52's subobject provenance makes exact (section 8):
+path that makes such an access), in these cases; decision 52's
+subobject provenance makes those with a member designation exact, and
+a copy or store of a whole object (a structure over its flexible
+member, a union whose bits take writable witnesses from different
+alternatives) waits for a further rule (section 8):
 - a volatile designation actually lost (a pointer to `u.v` for `union
   { int i; volatile int v; } u` saved and used through `int *`);
 - a `const` leaf with an overlapping writable one, known designation or
@@ -551,7 +568,13 @@ path that makes such an access), in these cases, all of which decision
   member). `initZeroSplit` extends from arrays to structures and
   unions: members in layout order, volatile scalars by volatile writes,
   a union's first named member only (6.7.9p10), the rest of its
-  representation and all padding by plain writes (c17-12 kept).
+  representation and all padding by plain writes (c17-12 kept). It
+  descends only into a subtree every volatile leaf of which has a
+  volatile store rule: a subtree with a leaf that has none (an
+  enumerated, x87 `long double` or complex member, a named bit-field)
+  keeps main's single `Step.initZero` over it, so the implicit zeroing
+  6.7.9p10 requires still happens, without that subtree's volatile
+  events, named as an imprecision (as on main).
   A byte copy whose operand still names a member keeps #162's
   designation check (`RedUB.volCopy` with `addrObj`). An aggregate
   access through a non-volatile lvalue to an object defined volatile
@@ -610,7 +633,7 @@ path that makes such an access), in these cases, all of which decision
 | Site | `ty` | `kind` |
 |---|---|---|
 | symbol defined by a unit (`InitBlock.objUnit`) | its definition's type | `object true` |
-| object no unit defines (`InitBlock.objEnv`) | the declaration's type (6.2.7p2), completed by a compatible complete declaration when a unit has one; an incomplete array is laid out as an array of its element type over the block's size, keeping the element qualifiers (6.7.3p9); a type whose layout is unknown everywhere cannot occur today (`DeclTypeOK`) | `object true` |
+| object no unit defines (`InitBlock.objEnv`) | the declaration's type (6.2.7p2), completed by a compatible complete declaration when a unit has one, the linked completion feeding declaration validity (`Linked.WF.objTypes`) as in section 7; an incomplete array is laid out as an array of its element type over the block's size, keeping the element qualifiers (6.7.3p9); a type whose layout is unknown everywhere cannot occur today (`DeclTypeOK`) | `object true` |
 | function (`fnUnit`, `fnEnv`) | `untyped` | `function` |
 | string literal (`StrBlock`) | `T[N]`, `T` the literal's element type (6.4.5p6) | `mergeable` once strings PR-A has introduced it; until then `object false`, as today |
 | `__func__` | `const char[N]` (6.4.2.2p1) | `object true`, read-only through `ConstAt`; never `mergeable` |
@@ -722,8 +745,9 @@ bits of several, and no correlation is lost. `Mem` gets one counter,
    function is an environment write (`EnvOps.write`, integer bytes) and
    keeps none; a representation-preserving `memmove` would be a
    separate addition.
-So a compare-exchange may fail against a value copy's unknown bits but
-not against a representation copy's, and no copy turns a known bit into
+So a compare-exchange may find a mismatch against a value copy's
+unknown bits but not against a representation copy's (a weak one may
+still fail spuriously, 7.17.7.4), and no copy turns a known bit into
 an unknown one. `Ptr` stays in `Spike/Mem.lean` until decision 52 moves
 it.
 
@@ -849,10 +873,10 @@ it.
 Named costs (in the convention): a `memcpy` of indeterminate bytes, and a
 compare-exchange's write-back, may not be dropped or replaced by other
 bits where a later operation can observe the difference (from PR 5, an
-aggregate compare-exchange, which compares identities; a copy repeated
-into the same destination leaves the same identities and may go when
-it also has no other effect, such as committing an ambiguous pointer
-operand, `Red.memcpy`); an ordinary value copy
+aggregate compare-exchange, which compares identities; a copy may go
+when the destination already holds the representation it would write,
+identities included, and it has no other effect, such as committing an
+ambiguous pointer operand, `Red.memcpy`); an ordinary value copy
 may relax only the correlation of its unknown bits: it still transfers
 the known bits of the bytes it copies, and its observable stores are
 owed as any store is.
@@ -953,7 +977,8 @@ the split). After PR 4, with typed blocks and `ReprSame`:
   own qualifier, as main's atomic policy reads it (a non-volatile
   object accessed through a `volatile _Atomic(struct S) *` is excluded
   too). Volatility inferred from storage needs a live, in-bounds object
-  witness (`VolatileAt` holds vacuously outside any object), so a null,
+  witness aligned for the atomic type at the operand's offset
+  (`VolatileAt` holds vacuously outside any object), so a null,
   dead, misaligned, one-past or straddling pointer to a covered type
   still reaches the failure rule,
   and a cast-away-volatile `expected` keeps its own rule (6.7.3p6). They
@@ -1025,8 +1050,9 @@ the split). After PR 4, with typed blocks and `ReprSame`:
   C17 (6.7.3p6, 7.24.2.1), named under the convention, until the
   semantics records which member a union last stored (Open after
   decision 52).
-  Such a record would be set only by a member store that names the
-  member; whole-union assignments, byte copies and foreign writes leave
+  Such a record would be set by a member store that names the member
+  and by an initialiser that selects one (6.7.9p10, p19, static or
+  automatic); whole-union assignments, byte copies and foreign writes leave
   the alternative unknown or transfer a known one, and an unknown
   alternative keeps today's defined reading. `ty` is what 52 needs to
   widen a pointer back to the whole object.
@@ -1065,7 +1091,9 @@ final head. PR 1 (#228) and PR 2 (#232) have landed.
 | PR | Content | Waits for | Proof impact |
 |---|---|---|---|
 | 3 | `Layout.lean`; `ObjType`, `Block.ty`, `Block.eff`, `BlockKind`; `Leaf` and the attributes; writability and volatility per bit (replacing #162's ranges); inherited qualifiers in initialisation; IR slots and parameters carry `ty` | approval | medium: the users of `isWritable`, `BlockKind`, `objKind`, `localKind` in the bridge and the lowering proofs, mostly a Boolean replaced by the per-byte predicate; the store simulation matches `WritableAt` of equal blocks |
-| 4 | `C/Bytes.lean`: `UndefId`, the new `AByte`, `Mem.undefNext`; `encode`/`Decode`/`intByte`/`intAByte`; fresh identities; per-bit determinacy; `ReprSame` | PR 3; the choice oracle's `Choice` (#267's PR 4), through which PR 4 draws its valuations | medium: the uses of `.undef`; `Bridge.ByteRel` one new case; C and IR advance `undefNext` alike while every C store is one IR store. The spike is untouched |
+| 4 | `C/Bytes.lean`: `UndefId`, the new `AByte`, `Mem.undefNext`; `encode`/`Decode`/`intByte`/`intAByte`; fresh identities; per-bit determinacy; `ReprSame` | PR 3; the choice oracle's `Choice` (#267's PR 4), through which PR 4 draws its valuations | medium: the uses of `.undef`; `Bridge.ByteRel` one new case; C and IR create identities at the matching semantic operations, where
+a C step expands to several IR steps too (a zeroing loop's concrete
+stores need none). The spike is untouched |
 | 5 | atomic aggregates in the semantics (section 7); the intake still refuses them (the CAS-over-padding corollary is #149's, updated in CONCURRENCY.md only once both have landed) | PR 4 | medium: the new rules, `AggsLaidOut` with `nonAtomic` and its progress lemma |
 | 5b | admitting the supported atomic aggregates: lowering, the silent target transition, libatomic's correctness in docs/TRUST.md | PR 5; the lean-c-frontend change keeping typed atomic nodes; the items under *Deferred to PR 5b* | medium: the lowering and its simulation, the target transition |
 
