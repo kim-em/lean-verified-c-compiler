@@ -2924,7 +2924,13 @@ not look at other declarations).
 | `la-zeros-merge` | C/LinkAttrs | mapInit: the null relocation's zeros are not merged with the zeros beside them | C/SemTestsLinkAttrs `weak_null_zeros_merged` | not measured |
 | `la-body-dead-uncalled` | C/LinkAttrs | bodyDead: an inline-only definition nothing refers to is emitted | C/SemTestsLinkAttrs `uncalled_inline_static_dead` | not measured |
 | `la-body-dead-called` | C/LinkAttrs | bodyDead: an inline-only definition a call refers to is not emitted | C/SemTestsLinkAttrs `uncalled_inline_static_dead` | not measured |
-| `la-live-inline-chain` | C/LinkAttrs | liveInline: a call from an inline-only body GCC does not emit keeps its callee | C/SemTestsLinkAttrs `inline_chain_dead` | not measured |
+| `la-live-fns-owner` | C/LinkAttrs | liveFns: a static of a function GCC does not emit is a root | C/SemTestsLinkAttrs `owner_static_dead` | not measured |
+| `la-live-fns-root` | C/LinkAttrs | liveFns: a static or inline-only body GCC does not emit is a root | C/SemTestsLinkAttrs `inline_chain_dead` | not measured |
+| `la-live-fns-addr` | C/LinkAttrs | liveFns: an address-only use keeps no inline body | C/SemTestsLinkAttrs `address_use_inline_live` | not measured |
+| `la-lit-string-addr` | C/LinkAttrs | litInit: a string literal's address is not accepted | C/SemTestsLinkAttrsFrontend `frontend_dead_string_init` | not measured |
+| `la-section-lib` | C/LinkAttrs | ResolveOK.sectionLib: a section may be named after a function the compiler calls | C/SemTestsLinkAttrs `section_puts_refused` | not measured |
+| `la-compiler-reserved` | C/LinkAttrs | compilerCalls: a reserved identifier is not one the compiler may call | C/SemTestsLinkAttrs `compiler_call_names` | not measured |
+| `la-gone-cvr` | C/LinkAttrs | ResolveOK.goneDecls: an aligned typedef's alignment counts as a qualifier | C/SemTestsLinkAttrs `null_aligned_resolves` | not measured |
 | `la-lit-string` | C/LinkAttrs | litInit: a string literal's decay is not accepted | C/SemTestsLinkAttrsFrontend `frontend_dead_string_init` | not measured |
 | `la-tls-live` | C/LinkAttrs | Linked.liveExtRef: a reference in an inline-only body no call uses counts | C/SemTestsLinkAttrs `pack_tls_not_live` | not measured |
 | `la-alias-seen` | C/LinkAttrs | Linked.aliasSeen: a unit may name an alias and its target without the attribute | C/SemTestsLinkAttrs `alias_unseen_refused` | not measured |

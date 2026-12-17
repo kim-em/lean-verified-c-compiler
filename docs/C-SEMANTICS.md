@@ -6617,7 +6617,9 @@ meets.
   declarations; `ResolveOK` makes the same checks of them first: one
   kind, object or function (`ResolveOK.goneKind`, `null_kind_refused`),
   and compatible types, through the units' composite tables (6.2.7p2;
-  `ResolveOK.goneDecls`, `null_decls_refused`), agreeing on
+  `ResolveOK.goneDecls`, `null_decls_refused`; qualifiers compared as
+  `Linked.WF.sameObjType` compares them, `Quals.cvr`, so an aligned
+  typedef's alignment is no difference, `null_aligned_resolves`), agreeing on
   `_Thread_local` (6.7.1p3, as `Linked.WF.tlsAgree`; `gone_tls_refused`). The same checks
   are made of every external symbol of the units that resolution
   removes, and of a function defined by an alias, which has no body and
@@ -6835,7 +6837,8 @@ operations that cannot be undefined (`ResolveOK.droppedInit`,
 `litInit`: a literal, possibly converted to a type that is not a
 pointer type or as a null pointer constant, or the address of an object
 or function or the decay of an array (a string literal's included,
-`static char *const p = "hello";`, `frontend_dead_string_init`) or
+`static char *const p = "hello";`, and its address, `&"hello"`, an
+address constant, 6.4.5p6 and 6.6p9; `frontend_dead_string_init`) or
 function, not converted, since a conversion to a pointer type may be undefined, 6.3.2.3p5 and p7:
 `(int *)(char *)1` is misaligned for `int`; `dropped_init_refused`). Resolution removes the definition, so
 `InitExprsOK` no longer checks it, while C17 6.6p9 makes `int *w
@@ -7063,15 +7066,20 @@ variadic inline-only definition without them is used as any other
 (6.7.4p7 makes no exception; its copy is called by
 `CallStep.internalVa`; `inline_variadic_never`).
 
-The same holds for an inline-only definition that no body GCC emits
-calls directly (`bodyDead`, `calledIn`, `liveInline`): calls are followed
-in chains from the bodies that are not inline-only, so an uncalled
-inline-only `helper` that is the only caller of `f` keeps neither, and a
-call of `f` in its own body keeps nothing (`inline_chain_dead`). An
-address-only use (`int (*p)(void) = f;`) names the external definition,
-not the inline one (`address_use_inline_dead`). No call can use it, so
-GCC emits nothing for it at any optimisation level: GCC 11.5 at `-O0`
-and `-O2` emits neither its body nor its block-scope statics. It gets no
+The same holds for an inline-only definition that nothing GCC emits
+refers to (`bodyDead`, `liveFn`, `liveFns`), by a call or by its address.
+References are followed in chains from what GCC always emits (the
+external definitions' bodies, and the initialisers of the objects other
+than the block-scope statics of a function it does not emit) through
+the `static` and inline-only functions found, so an uncalled inline-only
+or unreferenced `static inline` `helper` that is the only caller of `f`
+keeps neither, and a call of `f` in its own body keeps nothing
+(`inline_chain_dead`). An address-only use (`int (*p)(void) = f;`) does
+keep the body: GCC 11.5 at `-O2` emits an inline-only `f` and its
+statics for it (`address_use_inline_live`), though only a direct call
+may use the copy (`directlyCalled`). GCC emits nothing for a definition
+nothing refers to at any optimisation level: GCC 11.5 at `-O0` and
+`-O2` emits neither its body nor its block-scope statics. It gets no
 copy, its uses do not count (`liveProg`), its calls are no direct calls
 (`directlyCalled`, so `inlineExt` does not refuse a foreign definition
 that only it calls, `variadic_inline_not_caller`), and its statics are
@@ -7302,6 +7310,7 @@ and so no semantics. Each refusal has a test in `SemTestsLinkAttrs.lean`:
 |---|---|---|
 | a common symbol | `noCommon` | `common_refused` |
 | a section outside `sectionOK` | `objSection`, `funSection` | `obj_section_refused`, `fun_section_refused` |
+| a section named after a function the compiler may call without the unit naming it (a reserved identifier, or a library function GCC synthesises calls to: `printf("hello\n")` becomes `puts`, which GNU as binds to a section `puts`) | `sectionLib` (`compilerCalls`) | `section_puts_refused`, `compiler_call_names` |
 | a section on a thread-local object (GCC makes the section a TLS section, whose `__start_`/`__stop_` bounds delimit the initialisation image, not a thread's instance) | `objSection` | `section_tls_refused` |
 | an alias with internal linkage | `funAlias` (`AliasOK`) | `alias_fun_internal_refused` |
 | an alias of a target with internal linkage | `objAlias` (`AliasOK`) | `alias_internal_refused` |

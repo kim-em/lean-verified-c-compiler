@@ -556,43 +556,67 @@ def typedRefs (P : Program) : List String :=
     | none => []
 
 /-- The body of `g` calls `f` directly (`directCallee`), not through a
-pointer: only such a call may use an inline-only definition of `f`
-(`Linked.refMap`); `p = f` or `int (*p)(void) = f;` names the external
-definition. -/
+pointer: only such a call may use the copy of an inline-only definition
+of `f` (`Linked.refMap`); `p = f` or `int (*p)(void) = f;` names the
+external definition. -/
 def callsIn (g : FunctionDecl) (f : String) : Bool :=
   match g.body with
   | some b => (stmtRefs (mapStmt callMark b.body)).contains (f ++ "()")
   | none => false
 
-/-- The inline-only definitions of `P` that a body GCC emits calls
-directly, through a chain of such calls: a body other than an
-inline-only one, or that of a definition already found. One that uses
-`__builtin_va_arg_pack` is never one (no call uses it, `inlineUsable`).
-Each round adds the definitions the bodies found so far call, so the
-set is complete after as many rounds as `P` has functions (a chain
-visits each at most once): the bound is exact, not a cut-off. -/
-def liveInline (P : Program) : List String :=
-  Nat.repeat (fun live => P.functions.toList.filterMap fun f =>
-      if f.definition == .inlineOnly && !usesVaPack f && P.functions.toList.any (fun g =>
-          (g.definition != .inlineOnly || live.contains g.symbol) && callsIn g f.symbol) then
-        some f.symbol
-      else none)
+/-- The references of `g`'s body: calls and addresses alike. -/
+def fnRefs (g : FunctionDecl) : List String :=
+  match g.body with
+  | some b => stmtRefs b.body
+  | none => []
+
+/-- The references of the initialiser of `h`, in both forms. -/
+def initRefs (h : GlobalVar) : List String :=
+  if h.status = .declaration then [] else match h.init with
+    | some i => i.flat.toList.filterMap (fun | .addr s _ => some s | _ => none) ++
+        (staticScalars i.typed).flatMap exprRefs
+    | none => []
+
+/-- The functions of `P` that are not external definitions and that GCC
+may emit: the `static` ones and the inline-only ones not using
+`__builtin_va_arg_pack` (no call uses those, `inlineUsable`) that what
+GCC emits refers to, by a call or by its address (GCC 11.5 at `-O2`
+emits an inline-only `f` whose address `int (*p)(void) = f;` takes, and
+its block-scope statics). What GCC emits: the external definitions'
+bodies, the functions found so far, and the initialisers of the objects
+other than the block-scope statics of a function not found (every
+`Linked.ownedBy`-like static whose owner, `bodyAt`, is neither). An
+unreferenced `static inline` or inline-only `helper` that is the only
+caller of `f` keeps neither, nor does a call of `f` in its own body.
+Each round adds what the functions found so far refer to, so the set is
+complete after as many rounds as `P` has functions (a chain of
+references visits each at most once): the bound is exact, not a
+cut-off. -/
+def liveFns (P : Program) : List String :=
+  Nat.repeat (fun live =>
+      let emitted (o : String) : Bool :=
+        P.functions.toList.any fun g => g.symbol == o && (g.definition == .external || live.contains o)
+      let refs := (P.functions.toList.filter fun g => g.definition == .external || live.contains g.symbol).flatMap
+          fnRefs ++
+        -- Every object: the roots of liveness, a dead static excluded by its owner.
+        (P.globals.toList.filter fun h => !(h.linkage == .none && h.declLocs.toList.any (·.scope == .block)) ||
+          (bodyAt P h.loc.offset).all emitted).flatMap initRefs
+      P.functions.toList.filterMap fun f =>
+        if (f.definition == .internal || (f.definition == .inlineOnly && !usesVaPack f)) && refs.contains f.symbol then
+          some f.symbol
+        else none)
     P.functions.size []
 
-/-- Some body of `P` that GCC emits calls `f` directly (`liveInline`). An
-uncalled inline-only `helper` that is the only caller of an inline-only
-`f` keeps neither (GCC 11.5 at `-O0` and `-O2`), nor does a recursive
-call of `f` in its own body. -/
-def calledIn (P : Program) (f : String) : Bool := (liveInline P).contains f
+/-- `f` is one of `liveFns P`. -/
+def liveFn (P : Program) (f : String) : Bool := (liveFns P).contains f
 
 /-- An inline-only definition of `P` that GCC emits nothing for, at any
 optimisation level: one that uses `__builtin_va_arg_pack` (`usesVaPack`),
-which no call uses, or one that no body GCC emits calls directly
-(`calledIn`, `liveInline`), which no call can inline: an address-only use (`int (*p)(void) = f;`) names the
-external definition. GCC 11.5 at `-O0` and `-O2` emits neither the body
-nor its block-scope statics. -/
+which no call uses, or one that nothing GCC emits refers to (`liveFn`).
+GCC 11.5 at `-O0` and `-O2` emits neither the body nor its block-scope
+statics. -/
 def bodyDead (P : Program) (f : FunctionDecl) : Bool :=
-  f.definition == .inlineOnly && (usesVaPack f || !calledIn P f.symbol)
+  f.definition == .inlineOnly && (usesVaPack f || !liveFn P f.symbol)
 
 /-- A body of unit `u` (`P`) that resolution keeps (not a dropped weak
 definition's) calls `f` directly (`directCallee`, the calls whose callee
@@ -657,7 +681,8 @@ def litConst : Ast.Expr → Bool
 
 /-- An initialiser expression with no operation that may be undefined: a
 literal, possibly converted (`litConst`), or the address of an object or
-function or the decay of an array (a string literal's included) or
+function or the decay of an array (a string literal, an array of static
+storage duration, 6.4.5p6, included, its address too, 6.6p9) or
 function, not converted (a pointer conversion may be undefined,
 6.3.2.3p7: `(int *)&c` for a `char c` not aligned for `int`). -/
 def litInit : Ast.Expr → Bool
@@ -665,6 +690,7 @@ def litInit : Ast.Expr → Bool
   | .mk (.conv .functionDecay (.mk (.var _) _ _ _) _ _) _ _ _ => true
   | .mk (.conv .arrayDecay (.mk (.var _) _ _ _) _ _) _ _ _ => true
   | .mk (.conv .arrayDecay (.mk (.stringLit _) _ _ _) _ _) _ _ _ => true
+  | .mk (.addrOf (.mk (.stringLit _) _ _ _)) _ _ _ => true
   | e => litConst e
 
 /-- The internal copy of an inline-only definition of unit `u`, under its
@@ -1095,6 +1121,26 @@ def Linked.visOK (L : Linked) (u : Nat) (P : Program) : Bool :=
   P.functions.toList.all (fun f => L.inertFun u P f || !nonDefaultVis f.attrs || f.linkage != .external ||
     !(liveUsedSyms P ++ liveTypedRefs P).contains f.symbol || L.anyDef f.symbol)
 
+/-- A name the compiler may call without the unit naming it, which a
+section of that name would capture (GNU as binds a reference to `n` to
+the section's local symbol `n`): a reserved identifier (C17 7.1.3:
+`__` or `_` and an uppercase letter, the runtime's and libgcc's, as
+`__stack_chk_fail`, `__udivti3`), or a library function GCC synthesises
+calls to: the four GCC requires even freestanding (`memcpy`, `memmove`,
+`memset`, `memcmp`), and those its builtin folding introduces (`printf`
+to `puts` or `putchar`, `fprintf` to `fputs`, `fputc` or `fwrite`,
+`sprintf` and the string functions to `strcpy`, `stpcpy`, `strcat`,
+`strchr`, `strlen` or `memcpy`, `malloc` and `memset` to `calloc`, `sin` and `cos` to
+`sincos`, `pow` to `exp2` or `sqrt`; and `abort`). -/
+def compilerCalls (n : String) : Bool :=
+  (match n.toList with
+    | '_' :: '_' :: _ => true
+    | '_' :: c :: _ => c.isUpper
+    | _ => false) ||
+  ["memcpy", "memmove", "memset", "memcmp", "puts", "putchar", "putc", "fputs", "fputc", "fwrite",
+   "strcpy", "stpcpy", "strcat", "strlen", "strchr", "calloc",
+   "sincos", "sincosf", "sincosl", "exp2", "exp2f", "exp2l", "sqrt", "sqrtf", "sqrtl", "abort"].contains n
+
 /-- What resolution requires of the units, the environment and the
 choice (docs/C-SEMANTICS.md, *Linkage attributes and inline definitions*,
 *Refusals*). Units that fail it have no semantics. -/
@@ -1251,7 +1297,9 @@ structure Linked.ResolveOK (LE : LinkEnv) (L : Linked) (ch : LinkChoice) : Prop 
   /-- The external declarations of a symbol of the units that is no
   symbol after resolution (a null symbol, or one referred to only in
   dropped weak bodies) meet `Linked.WF`'s checks of one kind and
-  compatible types (6.2.7p2), through the units' composite tables, and
+  compatible types (6.2.7p2; qualifiers compared as `Linked.WF.sameObjType`
+  does, `Quals.cvr`, an aligned typedef's alignment no qualifier),
+  through the units' composite tables, and
   of agreement on `_Thread_local` (C11 6.7.1p3, `Linked.WF.tlsAgree`;
   `ld` refuses a TLS reference against a non-TLS one):
   `Linked.WF` of the resolved link no longer makes them. -/
@@ -1259,7 +1307,7 @@ structure Linked.ResolveOK (LE : LinkEnv) (L : Linked) (ch : LinkChoice) : Prop 
     L.objDecls ⟨none, s⟩ = [] ∨ L.funDecls ⟨none, s⟩ = []
   goneDecls : ∀ s, (⟨none, s⟩ ∈ L.syms ∨ L.funAliasDef s = true) → ⟨none, s⟩ ∉ (L.resolveWith LE ch).syms →
     (∀ d ∈ L.objDecls ⟨none, s⟩, ∀ d' ∈ L.objDecls ⟨none, s⟩,
-      d.2.type.quals = d'.2.type.quals ∧ L.CompatTy d.1 d'.1 d.2.type.ty d'.2.type.ty ∧
+      d.2.type.quals.cvr = d'.2.type.quals.cvr ∧ L.CompatTy d.1 d'.1 d.2.type.ty d'.2.type.ty ∧
         d.2.threadLocal = d'.2.threadLocal) ∧
     (∀ d ∈ L.funDecls ⟨none, s⟩, ∀ d' ∈ L.funDecls ⟨none, s⟩,
       L.CompatTy d.1 d'.1 (.function d.2.type) (.function d'.2.type))
@@ -1415,6 +1463,13 @@ structure Linked.ResolveOK (LE : LinkEnv) (L : Linked) (ch : LinkChoice) : Prop 
     -- Every object: an alias is external (`objAlias`), which a dead static is not.
     ∀ g ∈ P.globals.toList, ∀ t, g.attrs.aliasOf = some t →
       ∀ h ∈ P.globals.toList, h.symbol = t → h.threadLocal = g.threadLocal
+  /-- No section of a unit has a name the compiler may call without the
+  unit naming it (`compilerCalls`): GCC 11.5 at `-O0` turns
+  `printf("hello\n")` into a call of `puts`, which GNU as binds to a
+  section `puts` of the unit, so the call branches into data (a
+  segmentation fault), while the semantics, which erases the attribute,
+  calls `printf` (**model restriction**). -/
+  sectionLib : ∀ P ∈ L.units, ∀ n ∈ sectionNames P, compilerCalls n = false
 
 /-- **Symbol resolution**: `L'` is a resolution of `L` in the link
 environment `LE`, for some choice of the inline-only definitions' uses
@@ -1664,6 +1719,7 @@ theorem resolveOK_plain {L : Linked} (h : L.plain = true) : Linked.ResolveOK Lin
       simp only [g1, f1]; rfl
     simp [Linked.aliasSeen, hao]
   · intro P hP g hg' t ht; rw [hga P hP g hg'] at ht; cases ht
+  · intro P hP n hn; simp [sectionNames, hsu P hP] at hn
 
 /-- **Units without attributes resolve to themselves**, and only to
 themselves, in the environment that overrides and leaves undefined

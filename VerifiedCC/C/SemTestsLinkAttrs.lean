@@ -56,10 +56,10 @@ reject their mutations. The frontend-parsed tests are in
   `inline_fresh_refused`, `inline_copy_inj_refused`, `inline_attrs_refused`;
 * the other attributes: `common_refused`, `section_names`,
   `obj_section_refused`, `fun_section_refused`, `section_bounds_refused`,
-  `hidden_undefined_refused`, `hidden_static_ok`, `hidden_unused_ok`, `hidden_static_used_ok`, `pack_bounds_not_live`, `pack_static_dead`, `uncalled_inline_static_dead`, `address_use_inline_dead`, `inline_chain_dead`, `pack_static_resolves`, `pack_static_null_refused`, `dead_init_refused`, `dead_matrix_triggers`, `dead_matrix_resolves`, `main_alias_not_defined`, `section_dead_static`, `section_conflict_refused`,
+  `hidden_undefined_refused`, `hidden_static_ok`, `hidden_unused_ok`, `hidden_static_used_ok`, `pack_bounds_not_live`, `pack_static_dead`, `uncalled_inline_static_dead`, `address_use_inline_live`, `inline_chain_dead`, `owner_static_dead`, `pack_static_resolves`, `pack_static_null_refused`, `dead_init_refused`, `dead_matrix_triggers`, `dead_matrix_resolves`, `main_alias_not_defined`, `section_dead_static`, `section_conflict_refused`,
   `typed_ref_undef_refused`, `typed_bounds_refused`, `section_uses_defs`,
   `alias_section_refused`, `inert_attrs_plain`, `live_decl_attrs_stripped`,
-  `typed_dropped_refused`, `main_overridden_no_closed_start`, `foreign_main_no_closed_start`, `weak_tls_refused`, `section_tls_refused`, `gone_tls_refused`, `pack_tls_not_live`, `pack_tls_resolves`, `alias_unseen_refused`, `alias_seen_other_refused`, `alias_tls_refused`,
+  `typed_dropped_refused`, `main_overridden_no_closed_start`, `foreign_main_no_closed_start`, `weak_tls_refused`, `section_tls_refused`, `section_puts_refused`, `compiler_call_names`, `gone_tls_refused`, `pack_tls_not_live`, `pack_tls_resolves`, `alias_unseen_refused`, `alias_seen_other_refused`, `alias_tls_refused`,
   `inline_env_decl_refused`, `weak_array_cast_null`, `env_bounds_refused`,
   `weak_knr_dropped_refused`, `weak_null_offset_refused`, `inline_env_weak_refused`,
   `noreturn_main_refused`, `weak_array_deref_addr_null`, `null_decls_refused`,
@@ -487,6 +487,68 @@ theorem null_decls_refused : ¬ ∃ ch, LNullDecls.ResolveOK (undefEnv "w") ch :
   simp only [tyCompatIn] at h
   exact absurd h (by decide)
 
+/-- An undefined weak `w` declared `int` in one unit and through
+`typedef int AI __attribute__((aligned(8)))` in another: the alignment is
+no qualifier (`Quals.cvr`, as `Linked.WF.sameObjType`), so the removed
+declarations are compatible and the link resolves; GCC links it with
+both addresses null. -/
+def wAligned : GlobalVar := { wDecl with type := .mk (.int .int) { align := 8 } none }
+
+def LNullAl : Linked := LOf [unitOf #[wDecl] #[useW], unitOf #[wAligned] #[useWg]]
+
+theorem null_aligned_resolves : LNullAl.ResolveOK (undefEnv "w") noInl := by
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
+    ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  all_goals first
+    | decide
+    | (unfold Linked.LdEnvOK; decide)
+    | (intro P hP; simp only [LNullAl, LOf, List.mem_cons, List.mem_singleton, List.not_mem_nil, or_false] at hP
+       rcases hP with rfl | rfl <;> decide; done)
+    | (intro u P hP; rcases u with _ | _ | u <;> simp [LNullAl, LOf] at hP <;> subst hP <;> decide; done)
+    | exact deadInit_of (by decide)
+    | skip
+  · intro s ⟨_, h2⟩; simp [undefEnv] at h2
+  · intro u P hP g hg t ht; rcases u with _ | _ | u <;> simp [LNullAl, LOf] at hP <;> subst hP <;>
+      simp [unitOf] at hg <;> subst hg <;> simp [wDecl, wAligned, gv, weakA] at ht
+  · intro u P hP f hf t ht; rcases u with _ | _ | u <;> simp [LNullAl, LOf] at hP <;> subst hP <;>
+      simp [unitOf] at hf <;> subst hf <;> simp [useW, useWg, mainFd, fd] at ht
+  · intro s h; simp [undefEnv] at h
+  · intro P hP g hg _ i hi; simp only [LNullAl, LOf, List.mem_cons, List.mem_singleton, List.not_mem_nil,
+      or_false] at hP
+    rcases hP with rfl | rfl <;> simp [unitOf] at hg <;> subst hg <;> simp [wDecl, wAligned, gv] at hi
+  · intro u P' hP' s hs _
+    have : ∀ Q ∈ (LNullAl.resolveWith (undefEnv "w") noInl).units, typedRefs Q = [] := by decide
+    rw [this P' (List.mem_of_getElem? hP')] at hs; cases hs
+  · have key : ∀ x ∈ LNullAl.syms, x.unit = none → x ∉ (LNullAl.resolveWith (undefEnv "w") noInl).syms →
+        LNullAl.objDecls x = [] ∨ LNullAl.funDecls x = [] := by decide
+    intro s h1 h2; rcases h1 with h1 | h1
+    · exact key _ h1 rfl h2
+    · rw [funAliasDef_false (L := LNullAl) (by decide) s] at h1; cases h1
+  · have key : ∀ x ∈ LNullAl.syms, x.unit = none → x ∉ (LNullAl.resolveWith (undefEnv "w") noInl).syms →
+        (∀ d ∈ LNullAl.objDecls x, ∀ d' ∈ LNullAl.objDecls x, d.2.type.quals.cvr = d'.2.type.quals.cvr ∧
+          tyCompatIn (fun _ _ => false) (LNullAl.enumRel d.1 d'.1) d.2.type.ty d'.2.type.ty = true ∧
+          d.2.threadLocal = d'.2.threadLocal) ∧
+        (∀ d ∈ LNullAl.funDecls x, ∀ d' ∈ LNullAl.funDecls x,
+          tyCompatIn (fun _ _ => false) (LNullAl.enumRel d.1 d'.1) (.function d.2.type) (.function d'.2.type) = true) := by
+      decide
+    intro s h1 h2; rcases h1 with h1 | h1
+    · obtain ⟨ho, hf⟩ := key _ h1 rfl h2
+      exact ⟨fun d hd d' hd' => ⟨(ho d hd d' hd').1, Linked.compatTy_none (ho d hd d' hd').2.1, (ho d hd d' hd').2.2⟩,
+        fun d hd d' hd' => Linked.compatTy_none (hf d hd d' hd')⟩
+    · rw [funAliasDef_false (L := LNullAl) (by decide) s] at h1; cases h1
+  · have key : ∀ x ∈ LNullAl.syms, x.unit = none →
+        (LNullAl.anyDef x.name = true ∨ LNullAl.usedExt x.name = true) →
+        Linked.nullSym (undefEnv "w") LNullAl x.name = false →
+        Linked.aliasOf? (undefEnv "w") LNullAl x.name = none →
+        x ∈ (LNullAl.resolveWith (undefEnv "w") noInl).syms := by decide
+    intro s h1 hu hn ha; rcases h1 with h1 | h1
+    · exact key _ h1 rfl hu hn ha
+    · rw [funAliasDef_false (L := LNullAl) (by decide) s] at h1; cases h1
+  · intro P hP f hf hi; simp only [LNullAl, LOf, List.mem_cons, List.mem_singleton, List.not_mem_nil,
+      or_false] at hP
+    rcases hP with rfl | rfl <;> simp [unitOf] at hf <;> subst hf <;> simp [useW, useWg, mainFd, fd] at hi
+
+
 /-- A symbol `x` referred to only in dropped weak bodies, declared
 `_Thread_local` in one unit and not in the other, is refused: resolution
 removes `x`, so `Linked.WF.tlsAgree` would no longer compare the
@@ -598,7 +660,7 @@ requirement, so `LAl'` is a resolution of it (`Linked.Resolves`). -/
 theorem alias_resolves : LAl.Resolves LinkEnv.plain LAl' := by
   refine ⟨noInl, ?_, rfl⟩
   refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
-    ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+    ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   all_goals first
     | decide
     | (unfold Linked.LdEnvOK; decide)
@@ -638,7 +700,7 @@ theorem alias_resolves : LAl.Resolves LinkEnv.plain LAl' := by
     · exact key _ h1 rfl h2
     · rw [funAliasDef_false (L := LAl) (by decide) s] at h1; cases h1
   · have key : ∀ x ∈ LAl.syms, x.unit = none → x ∉ (LAl.resolveWith LinkEnv.plain noInl).syms →
-        (∀ d ∈ LAl.objDecls x, ∀ d' ∈ LAl.objDecls x, d.2.type.quals = d'.2.type.quals ∧
+        (∀ d ∈ LAl.objDecls x, ∀ d' ∈ LAl.objDecls x, d.2.type.quals.cvr = d'.2.type.quals.cvr ∧
           tyCompatIn (fun _ _ => false) (LAl.enumRel d.1 d'.1) d.2.type.ty d'.2.type.ty = true ∧
           d.2.threadLocal = d'.2.threadLocal) ∧
         LAl.funDecls x = [] := by decide
@@ -1269,7 +1331,7 @@ theorem mix_ok (ch : LinkChoice) (hch : ch = allInl ∨ ch = noInl) : LMix.Resol
   refine ⟨fun _ h => Bool.false_ne_true h.1, fun P hP g hg => (mix_glob (mix_unit hP) hg).elim,
     fun P hP g hg => (mix_glob (mix_unit hP) hg).elim, ?_, ?_, ?_, ?_, fun u P hP g hg => (mix_glob (mix_unit' hP) hg).elim,
     ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
-    ?_, ?_, ?_, ?_, ?_, by decide, by decide⟩
+    ?_, ?_, ?_, ?_, ?_, by decide, by decide, by decide⟩
   · intro P hP f hf _ n hn; rcases mix_fun (mix_unit hP) hf with rfl | rfl | rfl <;> cases hn
   · intro u P hP
     refine ⟨fun g hg => (mix_glob (mix_unit' hP) hg).elim, fun f hf _ _ => ?_⟩
@@ -1520,7 +1582,7 @@ theorem typed_kept_inline_resolves :
     LTypedSq.Resolves LinkEnv.plain (LTypedSq.resolveWith LinkEnv.plain allInl) := by
   refine ⟨by decide, by decide, by decide, allInl, ?_, rfl⟩
   refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
-    ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+    ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   all_goals first
     | decide
     | (unfold Linked.LdEnvOK; decide)
@@ -1554,7 +1616,7 @@ theorem typed_kept_inline_resolves :
     · exact key _ h1 rfl h2
     · rw [funAliasDef_false (L := LTypedSq) (by decide) s] at h1; cases h1
   · have key : ∀ x ∈ LTypedSq.syms, x.unit = none → x ∉ (LTypedSq.resolveWith LinkEnv.plain allInl).syms →
-        (∀ d ∈ LTypedSq.objDecls x, ∀ d' ∈ LTypedSq.objDecls x, d.2.type.quals = d'.2.type.quals ∧
+        (∀ d ∈ LTypedSq.objDecls x, ∀ d' ∈ LTypedSq.objDecls x, d.2.type.quals.cvr = d'.2.type.quals.cvr ∧
           tyCompatIn (fun _ _ => false) (LTypedSq.enumRel d.1 d'.1) d.2.type.ty d'.2.type.ty = true ∧
           d.2.threadLocal = d'.2.threadLocal) ∧
         (∀ d ∈ LTypedSq.funDecls x, ∀ d' ∈ LTypedSq.funDecls x,
@@ -1655,6 +1717,24 @@ theorem section_tls_refused :
   rintro ⟨ch, h⟩
   exact absurd (h.objSection _ List.mem_cons_self _ List.mem_cons_self (by decide) (by decide) _ rfl).1 (by decide)
 
+/-- **A section named after a function the compiler may call is
+refused** (`sectionLib`, `compilerCalls`): with `int x
+__attribute__((section("puts"))) = 1;`, GCC 11.5 at `-O0` turns
+`printf("hello\n")` into `puts("hello")`, which GNU as binds to the
+section, and the program crashes. -/
+theorem section_puts_refused :
+    ¬ ∃ ch, (LOf [unitOf #[{ gv "x" .external .definition with attrs := { sectionName := some "puts" } }]
+      #[]]).ResolveOK LinkEnv.plain ch := by
+  rintro ⟨ch, h⟩
+  exact absurd (h.sectionLib _ List.mem_cons_self "puts" (by decide)) (by decide)
+
+/-- The names `compilerCalls` covers: the reserved identifiers and the
+library functions GCC synthesises calls to; not a user section. -/
+theorem compiler_call_names :
+    compilerCalls "__stack_chk_fail" = true ∧ compilerCalls "_Foo" = true ∧ compilerCalls "memcpy" = true ∧
+      compilerCalls "my_sec" = false ∧ compilerCalls "_foo" = false ∧ compilerCalls ".data.x" = false := by
+  decide
+
 /-- A function in a data section is refused. -/
 theorem fun_section_refused :
     ¬ ∃ ch, (LOf [unitOf #[] #[{ fDef 1 false with attrs := { sectionName := some ".data" } }]]).ResolveOK
@@ -1713,7 +1793,7 @@ theorem hidden_static_ok : LHidden.ResolveOK LinkEnv.plain noInl := by
     fun _ P hP => ⟨fun g h _ => by obtain rfl := hg hP h; decide, fun f h => (hf hP h).elim⟩, by unfold Linked.LdEnvOK; intros; rfl,
     fun _ P hP => ⟨fun g h _ => by obtain rfl := hg hP h; decide, fun f h => (hf hP h).elim⟩,
     fun u P hP g h _ hdr => by obtain rfl := hg (hu hP) h; simp [Linked.dropped, xHidden, gv] at hdr,
-    deadInit_of (by decide), by decide, by decide⟩
+    deadInit_of (by decide), by decide, by decide, by decide⟩
   · intro P hP g h; obtain rfl := hg hP h; rfl
   · intro P hP g h _ _ n hn; obtain rfl := hg hP h; cases hn
   · intro P hP; obtain rfl := hidden_unit hP; decide
@@ -1827,7 +1907,7 @@ theorem noop_attrs_dropped :
       ((LNoop.resolveWith LinkEnv.plain noInl).objDefs ⟨none, "d"⟩).map (·.1) = [0] ∧
       ((LNoop.resolveWith LinkEnv.plain noInl).objDecls ⟨none, "d"⟩).all (fun d => decide (d.2.attrs = {})) := by
   refine ⟨⟨fun _ h => Bool.false_ne_true h.1, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
-    ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, by decide, by decide⟩,
+    ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, by decide, by decide, by decide⟩,
     by decide, by decide⟩
   · intro P hP g hg; obtain rfl := noop_unit hP; obtain rfl := noop_glob hg; rfl
   · intro P hP g hg _ _ n hn; obtain rfl := noop_unit hP; obtain rfl := noop_glob hg
@@ -2360,7 +2440,7 @@ theorem pack_tls_resolves :
     LPackTls.Resolves (undefEnv "w") (LPackTls.resolveWith (undefEnv "w") noInl) := by
   refine ⟨noInl, ?_, rfl⟩
   refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
-    ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+    ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   all_goals first
     | decide
     | (unfold Linked.LdEnvOK; decide)
@@ -2393,7 +2473,7 @@ theorem pack_tls_resolves :
     · exact key _ h1 rfl h2
     · rw [funAliasDef_false (L := LPackTls) (by decide) s] at h1; cases h1
   · have key : ∀ x ∈ LPackTls.syms, x.unit = none → x ∉ (LPackTls.resolveWith (undefEnv "w") noInl).syms →
-        (∀ d ∈ LPackTls.objDecls x, ∀ d' ∈ LPackTls.objDecls x, d.2.type.quals = d'.2.type.quals ∧
+        (∀ d ∈ LPackTls.objDecls x, ∀ d' ∈ LPackTls.objDecls x, d.2.type.quals.cvr = d'.2.type.quals.cvr ∧
           tyCompatIn (fun _ _ => false) (LPackTls.enumRel d.1 d'.1) d.2.type.ty d'.2.type.ty = true ∧
           d.2.threadLocal = d'.2.threadLocal) ∧
         (∀ d ∈ LPackTls.funDecls x, ∀ d' ∈ LPackTls.funDecls x,
@@ -2526,7 +2606,7 @@ theorem pack_static_resolves :
     LPackStatic.Resolves LinkEnv.plain (LPackStatic.resolveWith LinkEnv.plain noInl) := by
   refine ⟨noInl, ?_, rfl⟩
   refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
-    ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+    ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   all_goals first
     | decide
     | (unfold Linked.LdEnvOK; decide)
@@ -2554,7 +2634,7 @@ theorem pack_static_resolves :
     · exact key _ h1 rfl h2
     · rw [funAliasDef_false (L := LPackStatic) (by decide) s] at h1; cases h1
   · have key : ∀ x ∈ LPackStatic.syms, x.unit = none → x ∉ (LPackStatic.resolveWith LinkEnv.plain noInl).syms →
-        (∀ d ∈ LPackStatic.objDecls x, ∀ d' ∈ LPackStatic.objDecls x, d.2.type.quals = d'.2.type.quals ∧
+        (∀ d ∈ LPackStatic.objDecls x, ∀ d' ∈ LPackStatic.objDecls x, d.2.type.quals.cvr = d'.2.type.quals.cvr ∧
           tyCompatIn (fun _ _ => false) (LPackStatic.enumRel d.1 d'.1) d.2.type.ty d'.2.type.ty = true ∧
           d.2.threadLocal = d'.2.threadLocal) ∧
         (∀ d ∈ LPackStatic.funDecls x, ∀ d' ∈ LPackStatic.funDecls x,
@@ -2708,7 +2788,7 @@ no check sees the dead statics, which resolution drops. -/
 theorem dead_matrix_resolves : LDead.Resolves envWM (LDead.resolveWith envWM noInl) := by
   refine ⟨noInl, ?_, rfl⟩
   refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
-    ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+    ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   all_goals first
     | decide
     | (unfold Linked.LdEnvOK; decide)
@@ -2740,7 +2820,7 @@ theorem dead_matrix_resolves : LDead.Resolves envWM (LDead.resolveWith envWM noI
     · exact key _ h1 rfl h2
     · rw [funAliasDef_false (L := LDead) (by decide) s] at h1; cases h1
   · have key : ∀ x ∈ LDead.syms, x.unit = none → x ∉ (LDead.resolveWith envWM noInl).syms →
-        (∀ d ∈ LDead.objDecls x, ∀ d' ∈ LDead.objDecls x, d.2.type.quals = d'.2.type.quals ∧
+        (∀ d ∈ LDead.objDecls x, ∀ d' ∈ LDead.objDecls x, d.2.type.quals.cvr = d'.2.type.quals.cvr ∧
           tyCompatIn (fun _ _ => false) (LDead.enumRel d.1 d'.1) d.2.type.ty d'.2.type.ty = true ∧
           d.2.threadLocal = d'.2.threadLocal) ∧
         (∀ d ∈ LDead.funDecls x, ∀ d' ∈ LDead.funDecls x,
@@ -2923,7 +3003,7 @@ theorem lp_unit' {u : Nat} {P : Program} (h : LP.units[u]? = some P) : P = unitO
 /-- `int *p = &w;` with `w` weak and undefined resolves. -/
 theorem weak_p_ok : LP.ResolveOK (undefEnv "w") noInl := by
   refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
-    ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+    ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   all_goals first
     | decide
     | (unfold Linked.LdEnvOK; decide)
@@ -2999,7 +3079,7 @@ theorem lp'_wf : LP'.WF := by
     | (intro d hd; simp [List.isEmpty_iff.1 hfd] at hd; done)
     | (intro d hd; simp [List.isEmpty_iff.1 hfD] at hd; done)
     | (have key : ∀ d ∈ LP'.objDecls ⟨none, "p"⟩, ∀ d' ∈ LP'.objDecls ⟨none, "p"⟩,
-          d.2.type.quals = d'.2.type.quals ∧ tyCompatIn (fun _ _ => false) (LP'.enumRel d.1 d'.1) d.2.type.ty d'.2.type.ty = true := by
+          d.2.type.quals.cvr = d'.2.type.quals.cvr ∧ tyCompatIn (fun _ _ => false) (LP'.enumRel d.1 d'.1) d.2.type.ty d'.2.type.ty = true := by
         decide
        intro d hd d' hd'; exact ⟨(key d hd d' hd').1, Linked.compatTy_none (key d hd d' hd').2⟩)
     | (intro d hd _
@@ -3131,16 +3211,45 @@ def callHelper : Ast.Expr :=
 /-- An inline-only `sq` that only calls itself. -/
 def sqRec : FunctionDecl := { sqInl (.ret (some callSq)) with loc := posAt 11 }
 
-/-- **Liveness follows call chains from what GCC emits** (`liveInline`):
-`sq`'s only caller is an uncalled inline-only `helper`, so neither body
-is emitted and `sq`'s `k` is dead (GCC 11.5 at `-O0` and `-O2`); once
-`main` calls `helper`, both are live. A call of `sq` in its own body
-keeps nothing either. -/
+/-- `helper` as an unreferenced `static inline` function. -/
+def helperStatic : FunctionDecl := { helperInl with linkage := .internal, definition := .internal }
+
+/-- **Liveness follows reference chains from what GCC emits** (`liveFns`):
+`sq`'s only caller is an uncalled inline-only `helper`, or an
+unreferenced `static inline` one, so neither body is emitted and `sq`'s
+`k` is dead (GCC 11.5 at `-O0` and `-O2`); once `main` calls `helper`,
+both are live. A call of `sq` in its own body keeps nothing either. -/
 theorem inline_chain_dead :
     deadStatic (unitOf #[kStatic] #[sqAt, helperInl]) kStatic = true ∧
+      deadStatic (unitOf #[kStatic] #[sqAt, helperStatic]) kStatic = true ∧
       deadStatic (unitOf #[kStatic] #[sqAt, helperInl, mainFd { mainRet0 with body := .expr callHelper }])
         kStatic = false ∧
+      deadStatic (unitOf #[kStatic] #[sqAt, helperStatic, mainFd { mainRet0 with body := .expr callHelper }])
+        kStatic = false ∧
       deadStatic (unitOf #[kStatic] #[sqRec]) kStatic = true := by
+  decide
+
+/-- `static int (*const p)(void) = helper;` in the uncalled inline-only
+`sq` (`p.0`, at offset 35), and `static const int k2` in the inline-only
+`helper` (at offset 70; `helper` at 60). -/
+def pHelperInit : GlobalInit :=
+  { typed := .scalar (.mk (.conv .functionDecay (.mk (.var (.global "helper")) fnTy .lvalue default) false false)
+      fnPtrTy .rvalue default),
+    flat := #[.addr "helper" 0] }
+
+def pHelper : GlobalVar := { pDead with type := fnPtrTy, init := some pHelperInit }
+
+def k2Static : GlobalVar := { kStatic with name := "k2.0", symbol := "k2.0", loc := posAt 70 }
+
+def helperAt : FunctionDecl := { sqInl with symbol := "helper", name := "helper", loc := posAt 60 }
+
+/-- **A static of a body GCC does not emit refers to nothing**
+(`liveFns`): `sq` is uncalled, so its `p` is not emitted and its
+reference to `helper` keeps nothing; `helper`'s `k2` is dead. -/
+theorem owner_static_dead :
+    deadStatic (unitOf #[pHelper, k2Static] #[sqAt, helperAt]) k2Static = true ∧
+      deadStatic (unitOf #[pHelper, k2Static] #[sqAt, helperAt, mainFd { mainRet0 with body := .expr callSq }])
+        k2Static = false := by
   decide
 
 /-- `int (*p)(void) = sq;` -/
@@ -3155,13 +3264,14 @@ def addrSq : Ast.Expr :=
 
 def pSq : GlobalVar := { gv "p" .external .definition with type := fnPtrTy, align := 8, init := some pSqInit }
 
-/-- **An address-only use keeps no inline body** (`calledIn`, `bodyDead`):
-`int (*p)(void) = sq;` names the external `sq`, so a `static` of the
-inline-only `sq` is not emitted (GCC 11.5 at `-O0` and `-O2`), while a
-call keeps it. -/
-theorem address_use_inline_dead :
-    deadStatic (unitOf #[kStatic, pSq] #[sqAt]) kStatic = true ∧
-      deadStatic (unitOf #[kStatic] #[sqAt, mainFd { mainRet0 with body := .expr addrSq }]) kStatic = true ∧
+/-- **An address-only use keeps the inline body** (`liveFns`,
+`bodyDead`): GCC 11.5 at `-O2` emits an inline-only `sq` and its
+block-scope statics for `int (*p)(void) = sq;` alone, so `k` counts, as
+for a call; but the address is no direct call (`directlyCalled`,
+`addr_only_not_called`). -/
+theorem address_use_inline_live :
+    deadStatic (unitOf #[kStatic, pSq] #[sqAt]) kStatic = false ∧
+      deadStatic (unitOf #[kStatic] #[sqAt, mainFd { mainRet0 with body := .expr addrSq }]) kStatic = false ∧
       deadStatic (unitOf #[kStatic] #[sqAt, mainFd { mainRet0 with body := .expr callSq }]) kStatic = false := by
   decide
 

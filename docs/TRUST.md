@@ -852,8 +852,11 @@ its boundary assumes of the other code in the process:
   `w` that a unit defines: a check of an image of units with attributes
   must build the interface from the resolved units
   (`Linked.Resolves`), where `w` is the environment's, before it can
-  rely on this. No such check exists yet: the compiler's intake refuses
-  every attribute, so no compiled program reaches this. For functions it does not yet (`declsFit` asks only that a
+  rely on this. No such check exists yet. The compiler's intake refuses
+  an attributed definition (it skips only declarations its unit does not
+  refer to, docs/C-SEMANTICS.md), so a unit-defined weak `w` never
+  reaches the compiler, and no compiled program reaches this. For
+  functions it does not yet (`declsFit` asks only that a
   declared foreign function lie in foreign `.text`), so **a program that
   compares the addresses of two foreign functions that are one function
   gets no guarantee about the result**; a queued trusted-target

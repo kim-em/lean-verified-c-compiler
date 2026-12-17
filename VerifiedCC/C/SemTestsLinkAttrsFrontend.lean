@@ -190,12 +190,15 @@ theorem frontend_uncalled_inline_static_dead : True := by
     check "sec: modifiable data only" (sectionUses p == [("sec", 1)])
   trivial
 
-/-- `static char *const p = "hello";` in an uncalled C17 inline
-definition: the initialiser is the decay of a string literal, which has
-no operation that may be undefined (`litInit`), so `deadInit` accepts it. -/
+/-- `static char *const p = "hello";` and `static char (*const q)[6] =
+&"hello";` in an uncalled C17 inline definition: the initialisers are
+the decay and the address of a string literal, which have no operation
+that may be undefined (`litInit`), so `deadInit` accepts them. -/
 theorem frontend_dead_string_init : True := by
   run_tac do
-    let p ← parseOk "inline int h(void) { static char *const p = \"hello\"; return *p; } int main(void) { return 0; }"
+    let p ← parseOk ("inline int h(void) { static char *const p = \"hello\"; " ++
+      "static char (*const q)[6] = &\"hello\"; return *p + (*q)[0]; } int main(void) { return 0; }")
+    check "q dead" (p.globals.toList.any fun g => g.name == "q" && deadStatic p g)
     check "p dead" (p.globals.toList.any fun g => g.name == "p" && deadStatic p g)
     check "p: litInit" (p.globals.toList.all fun g => !deadStatic p g ||
       g.init.all fun i => (staticScalars i.typed).all litInit)
