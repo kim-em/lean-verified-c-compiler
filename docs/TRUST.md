@@ -1163,6 +1163,10 @@ docs/design/CONCURRENCY.md specifies these; they enter the trusted base
 with the concurrency statements.
 
 - **Platform premises of the store-buffer model** (CONCURRENCY.md, 2.2, 5.2, 5.4). Thread creation drains the creating thread's buffer before the child runs, and a thread's end drains its buffer before its `threadEnd` release; unmapping a page happens only after every pending store to it has reached memory; a thread stopped on one processor and resumed on another has its earlier stores visible to every processor before it runs again, and no store buffer is shared by two threads; and glibc's lock elision is disabled (`glibc.elision.enable` unset, the default), since a transactional critical section is outside the TSO model. These are platform facts, not derived from the SDM.
+- **Mappings change only by whole pages, and permissions are fixed after
+  loading** (CONCURRENCY.md 2.4, 5.2): the environment maps and unmaps
+  whole pages, checked at start by `Tso.PageMapped`, and changes no
+  mapped page's protection (`mprotect` is outside the model).
 
 - **Foreign code shares no thread-library state with the units**
   (CONCURRENCY.md, 2; the 2026-12-17 narrowing ruling), other than
@@ -1211,15 +1215,18 @@ with the concurrency statements.
   specifies threads, TLS and termination for C17 programs whose foreign
   code respects those contracts. Assumed, not modelled:
   - **stdio internals**: no stream a unit operates on is backed by storage a
-    unit can reach (a foreign `fmemopen` on a unit's buffer is `envBad`);
+    unit can reach, or writes objects a unit can reach on a flush or close
+    (a foreign `fmemopen` on a unit's buffer, or `open_memstream` given a
+    unit's size slot, is `envBad`);
     each stream's internal lock is the acquire and release on its
     `stream s` key that CONCURRENCY.md 2.2 gives every locking stream call
     (the units call no `_unlocked` one and install no buffer of their own,
     CONCURRENCY.md 2.6), and makes those calls' accesses to the stream's
-    own state race-free with each other (7.21.2p7–8); a foreign
+    own state race-free with each other (7.21.2p7–8); their accesses to
+    caller objects are not ordered by it (CONCURRENCY.md 2.6, #420); a foreign
     component's own calls on a stream a unit uses take the same lock;
     every stream a unit operates on keeps that locking, a foreign-supplied
-    one included (a foreign `__fsetlocking` on it is `envBad`); the lock's
+    one included (a foreign `__fsetlocking` that turns it off is `envBad`); the lock's
     internals (the stream-list lock, `freopen`) are the runtime's own;
     exit-time flushing and closing attempts to write out each stream's pending
     bytes, the output being what the host accepts, and removes the files that `tmpfile` created (7.22.4.4p4; a runtime that unlinks such a file when creating it meets this);

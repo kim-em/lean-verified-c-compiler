@@ -153,8 +153,8 @@ below) are hypotheses of the C17 corollary, not source-check reasons. The list i
   7.26.5.3, 7.26.2.1);
 * the round-129 refusal (CONCURRENCY.md, 2.2): every by-value use of an
   `mtx_t` or `cnd_t` object (lvalue conversion, assignment to one,
-  initialising one from another, and copying a structure, union or
-  array member that contains one by assignment, initialiser, argument or
+  initialising one from another, and copying an aggregate that
+  contains one, at any depth, by assignment, initialiser, argument or
   return), which C17 defines (6.3.2.1p2, 6.5.16.1, 7.26.1p4); pointers
   to them, including an array of them converted to a pointer
   (6.3.2.1p3), are not restricted;

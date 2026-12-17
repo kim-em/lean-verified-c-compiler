@@ -315,8 +315,13 @@ entry less defined than C17 with no tested intake refusal):
 - planned (milestone 10, #149): a call on a mutex or condition variable
   whose bytes the program overwrote while live is `wrong`, as is a
   pending call's later phase on it (C17 does not
-  say whether the overwritten object still represents one, 7.1.4p1);
+  say whether the overwritten object still represents one, 7.1.4p1),
+  as is a call on a byte copy of one before an initialisation (7.26.1p4);
   blocking, on #414, which relaxes it only if a real program needs it.
+- planned (milestone 10, #149): a stream call's accesses to caller
+  objects are not ordered by the stream's lock, though the pinned glibc
+  makes some of them under it (7.21.2p7–8; CONCURRENCY.md 2.6);
+  blocking, on #420.
 
 **Open for the inventory** (docs/C-SEMANTICS.md's annotations and
 cost table): complete the inventory with a mechanical check where
