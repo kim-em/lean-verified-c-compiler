@@ -188,8 +188,9 @@ theorem flatMap_map_out {α γ δ : Type} (g : γ → δ) (F : α → List γ) (
     l.flatMap (fun x => (F x).map g) = (l.flatMap F).map g := by
   rw [List.map_flatMap]
 
-/-- The linked program `link` builds (its `let`-bound `L`). -/
-def linkL (cs : List Component) (envRet : Label) : Linked :=
+/-- The linked program `link` builds before it keeps the read-only
+ranges (its first `let`-bound `L`). -/
+def linkL0 (cs : List Component) (envRet : Label) : Linked :=
   let names := (cs.flatMap (·.defs)).map (·.name) |>.eraseDups
   let pieces := sortBy (·.base) (cs.zipIdx.flatMap fun (c, i) => c.pieces.map fun p => erase cs i p c)
   let wins := names.filterMap fun l => (winner cs l).map fun (i, d) => ((cs[i]?.map Component.foreign).getD true, d)
@@ -198,7 +199,16 @@ def linkL (cs : List Component) (envRet : Label) : Linked :=
     exported := wins.filterMap fun (f, d) => if !f && d.func then some d.name else none
     envRet
     symbols := wins.map (·.2)
-    vols := (cs.filter (!·.foreign)).flatMap Component.ownVols }
+    vols := (cs.filter (!·.foreign)).flatMap Component.ownVols
+    relro := [] }
+
+/-- The linked program a successful `link` returns: its `let`-bound `L`
+(`linkL0`, with no ranges) with the kept RELRO ranges filled in. -/
+def linkL (cs : List Component) (envRet : Label) : Linked :=
+  { linkL0 cs envRet with relro := Linked.relroKept cs (linkL0 cs envRet) }
+
+theorem linkL_pieces (cs : List Component) (envRet : Label) :
+    (linkL cs envRet).pieces = (linkL0 cs envRet).pieces := rfl
 
 def multiErrs (cs : List Component) : List LinkError :=
   let names := (cs.flatMap (·.defs)).map (·.name) |>.eraseDups
@@ -221,11 +231,11 @@ def noArityErrs (cs : List Component) : List LinkError :=
     | none => none
 
 def envErrs (cs : List Component) (envRet : Label) : List LinkError :=
-  if (linkL cs envRet).pieces.any fun p => p.foreign && p.kind == .text && envRet ∈ p.labels then []
+  if (linkL0 cs envRet).pieces.any fun p => p.foreign && p.kind == .text && envRet ∈ p.labels then []
   else [LinkError.envRet envRet]
 
 def roObjErrs (cs : List Component) (envRet : Label) : List LinkError :=
-  let L := linkL cs envRet
+  let L := linkL0 cs envRet
   if L.ofKind .rodata = [] then [] else
     ((cs.filter (!·.foreign)).flatMap Component.writable).filterMap fun (l, n) =>
       match L.addr l with
@@ -235,7 +245,7 @@ def roObjErrs (cs : List Component) (envRet : Label) : List LinkError :=
       | none => none
 
 def linkErrs (cs : List Component) (envRet : Label) : List LinkError :=
-  multiErrs cs ++ undefErrs cs ++ notLabelErrs cs ++ noArityErrs cs ++ (linkL cs envRet).wfErrors ++
+  multiErrs cs ++ undefErrs cs ++ notLabelErrs cs ++ noArityErrs cs ++ (linkL0 cs envRet).wfErrors ++
     envErrs cs envRet ++ roObjErrs cs envRet
 
 theorem link_eq (cs : List Component) (envRet : Label) :
@@ -250,9 +260,9 @@ theorem ownVols_rebase (c : Component) : (c.rebase β).ownVols = c.ownVols := by
   simp only [Component.ownVols, Component.instrLabels, comp_pieces, comp_defs, List.flatMap_map, piece_dirs]
   rfl
 
-theorem linkL_rebase (cs : List Component) (envRet : Label) :
-    linkL (cs.map (·.rebase β)) envRet = (linkL cs envRet).rebase β := by
-  unfold linkL
+theorem linkL0_rebase (cs : List Component) (envRet : Label) :
+    linkL0 (cs.map (·.rebase β)) envRet = (linkL0 cs envRet).rebase β := by
+  unfold linkL0
   simp only [winner_rebase, zipIdx_map, List.flatMap_map, comp_defs, comp_foreign,
     comp_pieces, List.map_map, Function.comp_def, erase_rebase, List.getElem?_map, Option.map_map,
     List.filter_map, ownVols_rebase]
@@ -274,18 +284,18 @@ theorem noArityErrs_rebase (cs : List Component) : noArityErrs (cs.map (·.rebas
 
 theorem envErrs_rebase (cs : List Component) (envRet : Label) :
     envErrs (cs.map (·.rebase β)) envRet = envErrs cs envRet := by
-  simp only [envErrs, linkL_rebase, linked_pieces, List.any_map, Function.comp_def, piece_foreign, piece_kind,
+  simp only [envErrs, linkL0_rebase, linked_pieces, List.any_map, Function.comp_def, piece_foreign, piece_kind,
     piece_labels]
   rfl
 
-theorem roObjErrs_rebase {cs : List Component} {envRet : Label} (hwf : (linkL cs envRet).wfErrors = [])
-    (hβ : Rebase.Fits β (linkL cs envRet)) (h : roObjErrs cs envRet = []) :
+theorem roObjErrs_rebase {cs : List Component} {envRet : Label} (hwf : (linkL0 cs envRet).wfErrors = [])
+    (hβ : Rebase.Fits β (linkL0 cs envRet)) (h : roObjErrs cs envRet = []) :
     roObjErrs (cs.map (·.rebase β)) envRet = [] := by
   unfold roObjErrs at h ⊢
-  simp only [linkL_rebase]
-  by_cases hk : (linkL cs envRet).ofKind .rodata = []
+  simp only [linkL0_rebase]
+  by_cases hk : (linkL0 cs envRet).ofKind .rodata = []
   · rw [ofKind, hk]; rfl
-  · have hk' : ((linkL cs envRet).rebase β).ofKind .rodata ≠ [] := by rw [ofKind]; simpa using hk
+  · have hk' : ((linkL0 cs envRet).rebase β).ofKind .rodata ≠ [] := by rw [ofKind]; simpa using hk
     simp only [hk', ↓reduceIte]
     simp only [hk, ↓reduceIte] at h
     rw [hull]; simp only [hk, ↓reduceIte]
@@ -296,18 +306,55 @@ theorem roObjErrs_rebase {cs : List Component} {envRet : Label} (hwf : (linkL cs
     obtain ⟨l, n⟩ := x
     simp only at hx' ⊢
     rw [addr]
-    cases ha : (linkL cs envRet).addr l with
+    cases ha : (linkL0 cs envRet).addr l with
     | none => rfl
     | some a =>
       rw [ha] at hx'
       dsimp only at hx'
       simp only [Option.map_some, (addr_nat hwf hβ ha).2.1]
-      have hC : a.toBitVec.toNat + n ≤ ((linkL cs envRet).hull SecKind.rodata).fst ∨
-          ((linkL cs envRet).hull SecKind.rodata).snd ≤ a.toBitVec.toNat := by
+      have hC : a.toBitVec.toNat + n ≤ ((linkL0 cs envRet).hull SecKind.rodata).fst ∨
+          ((linkL0 cs envRet).hull SecKind.rodata).snd ≤ a.toBitVec.toNat := by
         apply Classical.byContradiction; intro hc; simp only [hc, ↓reduceIte] at hx'; cases hx'
-      have hC' : a.toBitVec.toNat + β + n ≤ ((linkL cs envRet).hull SecKind.rodata).fst + β ∨
-          ((linkL cs envRet).hull SecKind.rodata).snd + β ≤ a.toBitVec.toNat + β := by omega
+      have hC' : a.toBitVec.toNat + β + n ≤ ((linkL0 cs envRet).hull SecKind.rodata).fst + β ∨
+          ((linkL0 cs envRet).hull SecKind.rodata).snd + β ≤ a.toBitVec.toNat + β := by omega
       simp only [hC', ↓reduceIte]
+
+theorem writableExtents_rebase {L : Linked} (hwf : L.wfErrors = []) (hβ : Rebase.Fits β L)
+    (cs : List Component) :
+    (L.rebase β).writableExtents (cs.map (·.rebase β)) =
+      (L.writableExtents cs).map fun (a, b) => (a + β, b + β) := by
+  rw [Linked.writableExtents_eq, Linked.writableExtents_eq]
+  simp only [List.filter_map, List.flatMap_map, Function.comp_def, comp_foreign, comp_writable]
+  rw [List.map_filterMap]
+  congr 1
+  funext ⟨l, n⟩
+  rw [addr]
+  cases ha : L.addr l with
+  | none => rfl
+  | some a =>
+    simp only [Option.map_some, (addr_nat hwf hβ ha).2.1, Nat.add_right_comm]
+
+theorem relroKept_rebase {L : Linked} (hwf : L.wfErrors = []) (hβ : Rebase.Fits β L) (cs : List Component) :
+    Linked.relroKept (cs.map (·.rebase β)) (L.rebase β) = (Linked.relroKept cs L).map (rebaseRange β) := by
+  rw [Linked.relroKept_eq, Linked.relroKept_eq]
+  unfold Linked.relroCandidates
+  rw [writableExtents_rebase β hwf hβ, zipIdx_map, List.flatMap_map, List.filter_flatMap,
+    List.filter_flatMap, List.map_flatMap]
+  congr 1
+  funext ⟨c, i⟩
+  simp only [comp_relro, List.filter_map, List.filter_filter]
+  congr 1
+  apply List.filter_congr
+  intro ⟨lo, hi⟩ _
+  simp only [Function.comp_def, rebaseRange, List.any_map, comp_pieces, piece_hi, piece_base,
+    List.all_map, Nat.add_lt_add_iff_right, Nat.add_le_add_iff_right]
+
+theorem linkL_rebase {cs : List Component} {envRet : Label} (hwf : (linkL0 cs envRet).wfErrors = [])
+    (hβ : Rebase.Fits β (linkL0 cs envRet)) :
+    linkL (cs.map (·.rebase β)) envRet = (linkL cs envRet).rebase β := by
+  unfold linkL
+  rw [linkL0_rebase, relroKept_rebase β hwf hβ]
+  rfl
 
 theorem link_rebase {cs : List Component} {envRet : Label} {L : Linked} (h : link cs envRet = .ok L) {β : Nat}
     (hβ : Rebase.Fits β L) : link (cs.map (·.rebase β)) envRet = .ok (L.rebase β) := by
@@ -319,12 +366,13 @@ theorem link_rebase {cs : List Component} {envRet : Label} {L : Linked} (h : lin
     have hE' : linkErrs cs envRet = [] := List.isEmpty_iff.mp hE
     simp only [linkErrs, List.append_eq_nil_iff] at hE'
     obtain ⟨⟨⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩, h6⟩, h7⟩ := hE'
+    have hβ0 : Rebase.Fits β (linkL0 cs envRet) := fun p hp => hβ p (by rw [linkL_pieces]; exact hp)
     have : linkErrs (cs.map (·.rebase β)) envRet = [] := by
       simp only [linkErrs, List.append_eq_nil_iff, multiErrs_rebase, undefErrs_rebase,
-        notLabelErrs_rebase, noArityErrs_rebase, envErrs_rebase, linkL_rebase]
-      refine ⟨⟨⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, wf_rebase h5 hβ⟩, h6⟩, ?_⟩
-      exact roObjErrs_rebase β h5 hβ h7
-    rw [this, linkL_rebase]; rfl
+        notLabelErrs_rebase, noArityErrs_rebase, envErrs_rebase, linkL0_rebase]
+      refine ⟨⟨⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, wf_rebase h5 hβ0⟩, h6⟩, ?_⟩
+      exact roObjErrs_rebase β h5 hβ0 h7
+    rw [this, linkL_rebase β h5 hβ0]; rfl
   · cases h
 
 end Rebase

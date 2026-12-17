@@ -5276,6 +5276,46 @@ test.
 | `m50-defcov-knr-promo` | C/AbiDomain | DefCovered: every K&R parameter recorded with an atomic passed type is refused | Target/AbiTests `defCovered_knr_atomic_int` | not measured |
 | `m50-defcov-valist-atomic` | C/AbiDomain | DefCovered: an atomic va_list parameter is not a va_list parameter | Target/AbiTests `not_defCovered_atomic_vaList_body` | not measured |
 
+## RELRO ranges in the model (docs/design/CODE-MODELS.md, D5)
+
+`Link.link` keeps a component's `PT_GNU_RELRO` ranges only where they
+meet no other component's piece and no object our units may modify
+(`Linked.relroKept`), and `Linked.toImage` adds the kept ones to `Image.readOnly`;
+the image check refuses a file the helpers classify as dynamically
+loaded (`relroRanges`' predicate: a `PT_INTERP`, or ELF type `ET_DYN`)
+with more than one `PT_GNU_RELRO` header, counting a header
+whose range rounds empty too (`ImageCheck.relroCountProblems`; a static
+`ET_EXEC` with two has no count problem, ElfTests `relro_multiple`, and
+passes the full check, tests/link-image.sh's `get-relro2`), and
+`ImageCheck.relroRanges` computes a shared object's RELRO ranges without
+a `PT_INTERP` (a constructed-input test of that predicate, ElfTests `relro_shared_object`: the checker's reader,
+`Elf.File.toRawImage`, still refuses such a file until PIC PR 4). The anchors of
+`link-ro-none`, `img-relro-static`, `img-relro-dynamic` and
+`m4vb-link-foreign` moved with these definitions. The killing test of
+`img-relro-static`, `img-relro-dynamic` and `r5-relro-round` is now
+ImageTests `model_relro`:
+ImageTests, which ElfTests imports, is built first and fails first.
+
+| id | file | mutation | killing test | result |
+|---|---|---|---|---|
+| `d5-relro-ro` | Target/X64/Link | toImage: the kept RELRO ranges are not read-only | LinkTests `relro_kept` | not measured |
+| `d5-relro-none` | Target/X64/Link | link: no RELRO range is kept | LinkTests `relro_kept` | not measured |
+| `d5-relro-pieces` | Target/X64/Link | relroCandidates: a range may meet another component's piece | LinkTests `relro_over_our_data_dropped` | not measured |
+| `d5-relro-writable` | Target/X64/Link | relroKept: a range may meet an object our units may modify | LinkTests `relro_over_writable_dropped` | not measured |
+| `d5-relro-empty` | Target/X64/Link | relroCandidates: an empty range is kept | LinkTests `relro_empty_dropped` | not measured |
+| `d5-relro-count` | ImageCheck | relroCountProblems: several PT_GNU_RELRO headers pass | ElfTests `relro_multiple` | not measured |
+| `d5-relro-count-map` | ImageCheck | relroMapProblems: the header count is not checked | ElfTests `relro_multiple` | not measured |
+| `d5-relro-shared` | ImageCheck | relroRanges: a shared object without PT_INTERP has no RELRO | ElfTests `relro_shared_object` | not measured |
+| `d5-relro-label` | Target/X64/Link | relroCandidates: a label-only piece of another component drops a range around it | LinkTests `relro_label_piece_kept` | not measured |
+| `d5-relro-reversed` | Target/X64/Link | relroCandidates: a reversed range is kept | LinkTests `relro_reversed_dropped` | not measured |
+| `d5-relro-closed` | Target/X64/Link | relroCandidates: a piece meets a range at its endpoints | LinkTests `relro_piece_endpoints_kept` | not measured |
+| `d5-relro-empty-writable` | Target/X64/Link | relroKept: a zero-length writable extent drops a range with its address strictly inside | LinkTests `relro_empty_writable_kept` | not measured |
+| `d5-relro-foreign` | Target/X64/Link | relroCandidates: only our components' pieces drop a range | LinkTests `relro_other_foreign_dropped` | not measured |
+| `d5-relro-foreign-writable` | Target/X64/Link | writableExtents: a foreign component's writable entries drop ranges too | LinkTests `relro_foreign_writable_kept` | not measured |
+| `d5-model-relro` | ImageCheck | modelWith: the foreign component carries none of the file's RELRO ranges | ImageTests `model_relro` | not measured |
+| `d5-model-nonempty` | ImageCheck | modelWith: the foreign component carries the file's empty RELRO ranges too | ImageTests `model_relro` | not measured |
+| `d5-model-dropped` | ImageCheck | modelWith: a RELRO range the link dropped is not refused | ImageTests `model_relro` | not measured |
+
 ## The ABI relation's C side (decision 50, PR C1)
 
 The shape rule (`CallInShape`, `RetShape`), the event `callInUncovered`
