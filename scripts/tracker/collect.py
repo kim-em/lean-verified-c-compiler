@@ -18,6 +18,7 @@ Run with python3 -I. Usage:
 """
 import argparse
 import datetime
+import errno
 import importlib.util
 import json
 import os
@@ -215,13 +216,26 @@ def sanitise(line, roots):
     return strip_paths(line, roots)
 
 
+# A message that is an absolute path and why it could not be opened (the
+# host preprocessor's missing include, `PATH: No such file or directory`):
+# the path is everything before that reason, colons and all.
+OPEN_ERROR = re.compile(r"^(/[^\n]*): (?:" + "|".join(
+    re.escape(os.strerror(e)) for e in (errno.ENOENT, errno.ENOTDIR, errno.EACCES, errno.EISDIR,
+                                        errno.ELOOP, errno.ENAMETOOLONG)) + r")$")
+
+
 def strip_paths(text, roots):
     """TEXT with every absolute path in it shown as display_path shows it:
-    first a path that begins the message, up to its `: ` (the frontend's
-    `PATH: No such file or directory [cpp.include-not-found]` gives it
-    unquoted, spaces and all), then quoted ones, which may contain spaces,
+    first a path that begins the message: up to the reason it could not
+    be opened (OPEN_ERROR: the frontend's `PATH: No such file or directory
+    [cpp.include-not-found]` gives it unquoted, spaces and colons and all),
+    else up to its first `: `; then quoted ones, which may contain spaces,
     then the rest."""
-    text = re.sub(r"^(/[^:\n]+)(?=: )", lambda t: display_path(t.group(1), roots), text)
+    m = OPEN_ERROR.match(text)
+    if m:
+        text = display_path(m.group(1), roots) + text[m.end(1):]
+    else:
+        text = re.sub(r"^(/[^:\n]+)(?=: )", lambda t: display_path(t.group(1), roots), text)
     text = re.sub(r"(['\"])(/(?:(?!\1)[^\n])+)\1",
                   lambda t: t.group(1) + display_path(t.group(2), roots) + t.group(1), text)
     return re.sub(r"(?<![\w.])/[^\s:'\"]+", lambda t: display_path(t.group(0), roots), text)
@@ -361,9 +375,13 @@ def build(prog, cc, level, bdir, reps, keep_diags, lean=False):
     if ok and prog.link:
         exe = os.path.join(bdir, prog.name)
         rc, sec, _, err = run_timed([cc, level, STD] + objs + ["-o", exe] + prog.libs, bdir)
-        res["link"] = "ok" if rc == 0 else "failed"
+        # A link that exits 0 but writes no executable has not linked.
+        written = rc == 0 and os.path.isfile(exe)
+        if rc == 0 and not written:
+            err += "the link exited 0 but wrote no executable\n"
+        res["link"] = "ok" if written else "failed"
         res["link_seconds"] = round(sec, 4)
-        if rc != 0:
+        if not written:
             exe = None
             res["status"] = "link-failed"
             if keep_diags:

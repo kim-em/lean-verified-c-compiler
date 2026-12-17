@@ -39,7 +39,8 @@ python3 -I scripts/tracker/generate.py --results results.json --bench bench/resu
 with `-c`, with each compiler at each level, and times it (`--reps N`
 keeps the fastest of N; the default is 1). A program *compiles* with
 `lean-cc` when every unit compiles and, for programs that link (the
-benchmarks and the classics), the link succeeds. A classic is also run (with its
+benchmarks and the classics), the link succeeds: it exits 0 and writes
+the executable. A classic is also run (with its
 `stdin` file, if any) at every level, and its standard output and exit
 status are compared with gcc `-O1`'s (gcc `-O1` runs first; a run killed
 by a signal is `crashed`, and one whose executable cannot be started
@@ -110,7 +111,8 @@ A diagnostic that recurs (a header's, in every unit that includes it) is
 listed once and counted once per distinct unit. Locations are shown
 relative to the program's `tests/MANIFEST` record or to this repository;
 system headers keep their path, and any other path, also inside a
-message (quoted paths with spaces too), is reduced to its file name, so no host path is published. The
+message (quoted paths with spaces too, and a missing include's unquoted
+path with spaces or colons, up to its `: No such file or directory`), is reduced to its file name, so no host path is published. The
 driver's summary lines (`outside the slice (N reasons above)`, `rejected
 by lean-c-frontend`, and the C17 6.8.5p3 one) are dropped; every other message without a code is kept. The frontend and the intake check in
 stages, so a program shows only the reasons of the first stage that
@@ -137,9 +139,11 @@ mode, the workload's same arguments, and the same recorded host (machine
 identity, CPU, kernel, pinned CPU). A field that is not recorded matches
 nothing. A file whose optimisation mode is not one of the page's levels
 (`-Og`, `-Ofast`) is ignored; the mode is the last `-O` option of
-`cflags`, not counting an operand of an option that takes one (as in
-`-Xlinker -O` or `-B -O2`); a file that forwards an `-O` option to
-Clang's frontend (`-Xclang -O3`) is ignored, since that may override the
+`cflags` (`--optimize` and `--optimize=LEVEL` count as `-O` and
+`-OLEVEL`, as in GCC and Clang), not counting an operand of an option
+that takes one (as in `-Xlinker -O` or `-B -O2`); a file that forwards an
+`-O` option to Clang's frontend (`-Xclang -O3`) or to the preprocessor
+(`-Xpreprocessor -O3`, `-Wp,-O3`, which reach the compilation) is ignored, since that may override the
 driver's level, and so is a file with an option that takes an operand in
 one of GCC's and Clang's drivers only (Clang's `-isystem-after`, which GCC
 reads as `-isystem -after`; GCC's `-dumpbase`), since the two read the

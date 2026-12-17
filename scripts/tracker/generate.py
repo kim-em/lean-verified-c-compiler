@@ -117,6 +117,18 @@ def classify(code, message, rules):
 # An optimisation option: -O, -O<digits>, -Os, -Oz, -Og, -Ofast (not
 # Clang's -ObjC or -ObjC++, which select a language).
 OPT = re.compile(r"^-O([0-9]+|s|z|g|fast)?$")
+
+
+def opt_level(f):
+    """The -O option F is, or None: an OPT, or GCC's and Clang's long
+    spellings of one (`--optimize` is -O, `--optimize=fast` -Ofast)."""
+    if not isinstance(f, str):
+        return None
+    if f == "--optimize":
+        f = "-O"
+    elif f.startswith("--optimize="):
+        f = "-O" + f[len("--optimize="):]
+    return f if OPT.match(f) else None
 # Options that take an operand in GCC's driver but not in Clang's, which
 # ignores them (`clang -O1 -dumpbase -O2` compiles at -O2): a Clang run
 # with one is not labelled, since its level depends on which reading holds.
@@ -204,15 +216,21 @@ def response_file(flags):
 
 
 def forwarded_level(flags):
-    """Whether FLAGS forward an -O option to Clang's frontend or to one of
+    """Whether FLAGS forward an -O option to Clang's frontend, to one of
     its compilations (`-Xclang -O3`, `-Xarch_host -O3`, `-Xopenmp-target
-    -O3`), which may override the driver's level; such a run's level is
+    -O3`) or to the preprocessor (`-Xpreprocessor -O3`, `-Wp,-O3`), which may override the driver's level; such a run's level is
     not known from the driver's options alone. The arguments are read as
     the driver reads them (driver_args), so `-I -Xclang -O3` is an include
     directory and a real -O3, not a forwarded one."""
     pairs = driver_args(flags)
-    if any(isinstance(f, str) and f.startswith(("-Xarch_", "-Xopenmp-target"))
-           and isinstance(v, str) and OPT.match(v) for f, v in pairs):
+    if any(isinstance(f, str) and (f.startswith(("-Xarch_", "-Xopenmp-target")) or f == "-Xpreprocessor")
+           and opt_level(v) for f, v in pairs):
+        return True
+    # GCC's and Clang's preprocessor options reach the compilation proper
+    # (GCC's cc1 preprocesses and compiles in one): `-Xpreprocessor -O3`
+    # and `-Wp,-O3` set its level.
+    if any(isinstance(f, str) and f.startswith("-Wp,") and any(opt_level(w) for w in f[4:].split(","))
+           for f, _ in pairs):
         return True
     # The frontend's own arguments, in order, read as the frontend reads
     # them: an option of CC1_OPERAND_OPTS takes the next as its operand
@@ -224,7 +242,7 @@ def forwarded_level(flags):
             skip = False
         elif f in CC1_OPERAND_OPTS:
             skip = True
-        elif OPT.match(f):
+        elif opt_level(f):
             return True
     return False
 
@@ -242,8 +260,8 @@ def split_flags(flags):
         elif f in OPERAND_OPTS or f.startswith(OPERAND_PREFIXES):
             rest.append(f)
             skip = True
-        elif OPT.match(f):
-            level = f
+        elif opt_level(f):
+            level = opt_level(f)
         else:
             rest.append(f)
     return level, rest

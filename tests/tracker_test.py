@@ -191,7 +191,10 @@ check("strip_paths: a lone quoted slash is a token, not a path",
 check("strip_paths: the frontend's unquoted missing-include path, spaces and all, reduced to its file name",
       collect.strip_paths("/var/tmp/private build/sdk/internal.h: No such file or directory", roots)
       == "internal.h: No such file or directory"
-      and collect.strip_paths("/home/u/a b/c.h: cannot read the file", roots) == "c.h: cannot read the file")
+      and collect.strip_paths("/home/u/a b/c.h: cannot read the file", roots) == "c.h: cannot read the file"
+      and collect.strip_paths("/tmp/SDK: local headers/include/missing.h: No such file or directory", roots)
+      == "missing.h: No such file or directory"
+      and collect.strip_paths("/tmp/a: b/x.h: Not a directory", roots) == "x.h: Not a directory")
 check("run_verdict: a timeout is never agreement, and needs a completed reference",
       collect.run_verdict((0, b"x"), ("timeout", b"x")) == "timeout"
       and collect.run_verdict(None, (0, b"x")) == "no reference"
@@ -344,6 +347,8 @@ try:
               "(fib(24) = 46368, fib(30) = 832040)",
               runs("scripts/tracker/classics/fib.c", "-DFIB_MAX=30") == "".join(f"{v}\n" for v in fibs_)
               and fibs_[24] == 46368 and fibs_[30] == 832040)
+        check("classics: hanoi.c reduces its checksum modulo 2^64 explicitly (unsigned long long may be wider)",
+              "& 0xffffffffffffffffULL;" in hanoi_)
         check("classics: hanoi.c with DISCS=12 prints 4095 moves and the checksum (mod 2^64) a Python "
               "recursion computes",
               hmoves_ == 4095
@@ -556,6 +561,19 @@ try:
           and gen.bench_key(dict(cc="clang", cc_argv=["clang"], cflags=["-O2", "-ObjC++"], ldflags=[])) == ("clang", "-O2")
           and gen.bench_key(dict(cc="clang", cc_argv=["clang"], cflags=["-O1", "-dumpbase", "-O2"], ldflags=[])) is None
           and gen.bench_key(dict(cc="gcc", cc_argv=["gcc"], cflags=["-O1", "-dumpbase", "-O2"], ldflags=[]))
+          == ("gcc", "-O1"))
+    check("bench_key: GCC's and Clang's --optimize spellings are -O options (`--optimize=fast` is -Ofast)",
+          gen.bench_key(dict(cc="gcc", cc_argv=["gcc"], cflags=["-O1", "--optimize=fast"], ldflags=[])) is None
+          and gen.bench_key(dict(cc="gcc", cc_argv=["gcc"], cflags=["-O3", "--optimize"], ldflags=[]))
+          == ("gcc", "-O1")
+          and gen.bench_key(dict(cc="clang", cc_argv=["clang"], cflags=["--optimize=2"], ldflags=[]))
+          == ("clang", "-O2"))
+    check("bench_key: an -O forwarded to the preprocessor (-Xpreprocessor -O3, -Wp,-O3) is not labelled",
+          gen.bench_key(dict(cc="gcc", cc_argv=["gcc"], cflags=["-Xpreprocessor", "-O3"], ldflags=[])) is None
+          and gen.bench_key(dict(cc="gcc", cc_argv=["gcc"], cflags=["-O1", "-Wp,-DX,-O3"], ldflags=[])) is None
+          and gen.bench_key(dict(cc="clang", cc_argv=["clang"], cflags=["-O1", "-Xpreprocessor", "-DX"], ldflags=[]))
+          == ("clang", "-O1")
+          and gen.bench_key(dict(cc="gcc", cc_argv=["gcc"], cflags=["-O1", "-Xarch_x", "-DX"], ldflags=[]))
           == ("gcc", "-O1"))
     check("bench_key: an option's operand is not read as an option file or a forwarded level",
           gen.bench_key(dict(cc="clang", cc_argv=["clang"], cflags=["-O1", "-I", "--config"], ldflags=[]))
@@ -846,6 +864,16 @@ try:
           rc22 == 0 and r22["gcc"]["-O1"]["run"] == "reference" and r22["gcc"]["-O2"]["run"] == "not started"
           and "runtime" not in r22["gcc"]["-O2"] and r22["lean-cc"]["-O1"]["run"] == "same"
           and r22["lean-cc"]["-O2"]["run"] == "same")
+    # A link that exits 0 but writes nothing: the link failed (unlike c22,
+    # whose executable exists but cannot start).
+    nolink = ('case " $* " in *" -c "*|*" --version "*|*" -O1 "*) exec ' + host_gcc + ' "$@";; esac\nexit 0\n')
+    rc25, c25 = run_collect(f'exec {host_gcc} "$@"\n', "c25.json", gcc_body=nolink,
+                            extra=("--levels=-O1,-O2",))
+    r25 = c25["programs"][0]["results"]["gcc"]
+    check("collect: a link that exits 0 without writing the executable is a failed link, not a compile",
+          rc25 == 0 and r25["-O2"]["link"] == "failed" and r25["-O2"]["status"] == "link-failed"
+          and "run" not in r25["-O2"] and r25["-O1"]["link"] == "ok" and r22["gcc"]["-O2"]["link"] == "ok"
+          and r22["gcc"]["-O2"]["status"] == "ok")
     # An executable that removes itself: the checked run passes, the first timed run cannot start.
     gone = ('case " $* " in *" -c "*|*" --version "*) exec ' + host_gcc + ' "$@";; esac\n'
             'for a; do [ "$prev" = -o ] && out=$a; prev=$a; done\n'

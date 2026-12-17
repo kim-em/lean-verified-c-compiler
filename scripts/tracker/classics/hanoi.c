@@ -38,7 +38,10 @@ static void hanoi(int n, int from, int to, int via) {
     return;
   hanoi(n - 1, from, via, to);
   moves++;
-  check = check * 31 + (unsigned long long)(from * 3 + to);
+  /* Modulo 2^64 on every target: unsigned long long has at least 64
+     value bits (C17 5.2.4.2.1), maybe more, and its arithmetic wraps
+     modulo a power of two that 2^64 divides (C17 6.2.5p9). */
+  check = (check * 31 + (unsigned long long)(from * 3 + to)) & 0xffffffffffffffffULL;
   hanoi(n - 1, via, to, from);
 }
 
