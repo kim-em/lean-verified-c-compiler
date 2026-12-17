@@ -2116,9 +2116,7 @@ instance of the object the access falls in (`hi` unknown for an array of
 unknown length: the block's end), `none` if it falls in none.
 `*(p + k)` (the frontend's `p[k]`) and `*p` designate what `ptrObj`
 finds for the pointer `p` with index `k` or 0, so `*&e` designates what
-`e` does and `(&u)->i` is `u.i` (C17 6.5.2.3p4, 6.5.3.2p3); a member `x.f` only of
-an `x` designated with the type of the structure or union `f` is a
-member of. `none` for any
+`e` does and `(&u)->i` is `u.i` (C17 6.5.2.3p4, 6.5.3.2p3). `none` for any
 other lvalue: one through a pointer object (`*p`, `p[k]`, `p->f` for
 `int *p`), a compound literal, a member of an rvalue. -/
 def namedObj (X : Ctx) : Ast.Expr → Option (QualType × Bool × Bool × (Nat → Option (Nat × Option Nat)))
@@ -2131,7 +2129,7 @@ def namedObj (X : Ctx) : Ast.Expr → Option (QualType × Bool × Bool × (Nat �
     | none => none
   | .mk (.member e c i) _ _ _ =>
     match namedObj X e, (X.L.comps X.act.unit)[c]? with
-    | some (.mk (.composite c') _ _, v, picked, loc), some d => if c' ≠ c then none else (d.members[i]?).map fun mb =>
+    | some (_, v, picked, loc), some d => (d.members[i]?).map fun mb =>
         (mb.type, v || mb.type.quals.volatile, picked, fun off => (loc off).map fun (lo, hi) =>
           (lo + mb.offset,
             match nameSize X mb.type with

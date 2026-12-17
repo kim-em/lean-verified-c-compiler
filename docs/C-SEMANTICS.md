@@ -4182,10 +4182,11 @@ makes it. Of the objects
 of static storage, the bytes are recorded for those with a startup
 block of ours: a linked symbol (`Linked.syms`: those our units define,
 or declare and use by name; the bytes are those the declarations' types
-give, so a declaration `extern struct S s;` with `S` incomplete in every
-unit of ours, defined by foreign code with a volatile member, gives none,
-and a character access through `(unsigned char *)&s` to that member is
-not undefined here, as 6.7.3p6 makes it), or a string literal of our units
+give; a program whose unit uses a declaration `extern struct S s;`
+with `S` incomplete there, `&s` included, does not link,
+`Linked.WF.objTypes`, `DeclTypeOK`, so no such access runs; the storage
+that does run without the volatile bytes it may have is the
+environment's, below), or a string literal of our units
 (`Linked.strs`, `StrBlock`, with an empty mask: a string literal is
 not `volatile`); every other static object is the
 environment's storage, whatever type it is defined or declared with
