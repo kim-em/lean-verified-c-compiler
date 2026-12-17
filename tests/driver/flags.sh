@@ -854,26 +854,33 @@ printf 'SECTIONS { .text : { *(.text) } }\n' > "$work/lay.ld"
   && pass "-T with INSERT beside a plain -T, a missing --default-script: rebuilt" || fail "-T INSERT and plain -T rebuilt"
 # An absolute name ld cannot open is searched for too.
 refused_with "an absolute version script that does not exist, -Lvs, replacing a file" "ld would search its directories for '/nonexistent-vcc/v.map'" -nostdlib -Lvs -Wl,--version-script,/nonexistent-vcc/v.map f.s -Wl,-e,f -o vs/v.map
-# A linker query reads neither the default script nor the inputs: not
-# refused; but ld reads a script its options name while it parses them,
-# maybe before the query, so that is still checked.
-rm -rf "$work"; cp -a "$tmpl" "$work"; touch "$work/q"
-(cd "$work" && "$cc" -Wl,--version -Wl,--default-script=absent.ld -o q > /dev/null) \
-  && pass "-Wl,--version with a missing --default-script and an existing output: answered" || fail "-Wl,--version with an existing output"
+# A link with a linker query is checked as any other: collect2 may drop a
+# word of gcc's plan, so which word ld reads as the query cannot be told
+# (Codex round 14 on PR #155).
+refused_with "-Wl,--version with a missing --default-script, replacing a file" "ld would search its directories for 'absent.ld'" -Wl,--version -Wl,--default-script=absent.ld -o f.s
 printf 'INCLUDE frag.ld\n' > "$tmpl/inc.ld"; printf '/* fragment */\n' > "$tmpl/frag.ld"
 refused_with "-Wl,-T,inc.ld (INCLUDE frag.ld) before --version, -o frag.ld" "uses INCLUDE" -Wl,-T,inc.ld,--version -o frag.ld
+# collect2 drops -flto, so ld reads --version as the entry and links.
+refused_with "-Wl,-e,-flto,--version with an INCLUDE script input, replacing a file" "'inc.ld' uses INCLUDE" -nostdlib f.s inc.ld -Wl,-e,-flto,--version -o frag.ld
+# ld reads the next word as --flto-partition's operand.
+refused_with "-Wl,--flto-partition,--version with an INCLUDE script input, replacing a file" "'inc.ld' uses INCLUDE" -nostdlib f.s inc.ld -Wl,-e,f,--flto-partition,--version -o frag.ld
 rm -f "$tmpl/inc.ld" "$tmpl/frag.ld"
-# The driver's -T, which GCC puts after the linker words, is not read
-# after a query (Codex round 8 on PR #155).
-rm -rf "$work"; cp -a "$tmpl" "$work"; touch "$work/q"
-(cd "$work" && "$cc" -Wl,--version -T absent.ld -o q > /dev/null) \
-  && pass "-Wl,--version with a driver -T of a missing script and an existing output: answered" || fail "-Wl,--version -T absent.ld with an existing output"
-# A forwarded option after the query is not read either (ld exits when it
-# meets the query), one before it is (Codex round 9 on PR #155).
-rm -rf "$work"; cp -a "$tmpl" "$work"; touch "$work/q"
-(cd "$work" && "$cc" -Wl,--version,-T,absent.ld -o q > /dev/null) \
-  && pass "-Wl,--version,-T,absent.ld with an existing output: answered" || fail "-Wl,--version,-T,absent.ld with an existing output"
-refused_with "-Wl,-T,absent.ld,--version with an existing output" "ld would search its directories for 'absent.ld'" -Wl,-T,absent.ld,--version -o f.s
+refused_with "-Wl,--version -T absent.ld, replacing a file" "ld would search its directories for 'absent.ld'" -Wl,--version -T absent.ld -o f.s
+refused_with "-Wl,--version,-T,absent.ld, replacing a file" "ld would search its directories for 'absent.ld'" -Wl,--version,-T,absent.ld -o f.s
+refused_with "-Wl,-T,absent.ld,--version, replacing a file" "ld would search its directories for 'absent.ld'" -Wl,-T,absent.ld,--version -o f.s
+# A file named relative to ld's sysroot is refused (Codex round 14 on PR #155).
+: > "$tmpl/old.out"
+refused_with "-Wl,=/layout.ld, replacing a file" "relative to its sysroot" -nostdlib f.s -Wl,-e,f,=/layout.ld -o old.out
+refused_with "-Wl,-T,\$SYSROOT/layout.ld, replacing a file" "relative to its sysroot" -nostdlib f.s -Wl,-e,f,-T,'$SYSROOT/layout.ld' -o old.out
+rm -f "$tmpl/old.out"
+# The plugin gcc's plan names is a read of the build (Codex round 14 on PR #155).
+plugin=$(gcc -print-prog-name=liblto_plugin.so)
+if [ -f "$plugin" ]; then
+  mkdir -p "$tmpl/pl"; cp "$plugin" "$tmpl/pl/liblto_plugin.so"
+  rm -rf "$work"; cp -a "$tmpl" "$work"
+  refused_overwrite "-Bpl/ -o pl/liblto_plugin.so (the plugin gcc names)" pl/liblto_plugin.so -Bpl/ main.S -o pl/liblto_plugin.so
+  rm -rf "$tmpl/pl"
+else echo "SKIP: no liblto_plugin.so"; fi
 # Remapped inputs are not followed.
 : > "$tmpl/old.out"
 refused_with "--remap-inputs, replacing a file" "inputs remapped" -nostdlib f.s -Wl,-e,f,--remap-inputs=f.o=g.o -o old.out
@@ -902,6 +909,27 @@ ld --verbose | sed -n '/^======/,/^======/p' | sed '1d;$d' | grep -v SEARCH_DIR 
 if printf '\t.text\n\t.globl INPUT\nINPUT:\n\tret\n' > "$work/coff.s" && as "$work/coff.s" -o "$work/coff.o" && objcopy -O pe-x86-64 "$work/coff.o" "$work/c.coff" 2>/dev/null; then
   (cd "$work" && "$cc" -r c.coff -o cr.o && "$cc" -r c.coff -o cr.o) && pass "-r of a COFF object with a symbol INPUT: rebuilt" || fail "-r of a COFF object rebuilt"
 else echo "SKIP: objcopy cannot write pe-x86-64"; fi
+# A BigObj COFF object and a PE file whose signature lies past the first
+# 4096 bytes are no linker scripts either (Codex round 14 on PR #155).
+if objcopy -O pe-bigobj-x86-64 "$work/coff.o" "$work/b.obj" 2>/dev/null && objcopy -O pei-x86-64 "$work/coff.o" "$work/p.exe" 2>/dev/null; then
+  python3 -I -c '
+import struct, sys
+d = open(sys.argv[1], "rb").read(); off = struct.unpack_from("<I", d, 0x3c)[0]
+pad = 0x1100 - off; n = bytearray(d[:off]) + bytearray(pad) + bytearray(d[off:]); struct.pack_into("<I", n, 0x3c, 0x1100)
+c = 0x1104; ns = struct.unpack_from("<H", n, c + 2)[0]; pst = struct.unpack_from("<I", n, c + 8)[0]
+if pst: struct.pack_into("<I", n, c + 8, pst + pad)
+sh = c + 20 + struct.unpack_from("<H", n, c + 16)[0]
+for i in range(ns):
+    for k in (20, 24, 28):
+        v = struct.unpack_from("<I", n, sh + 40 * i + k)[0]
+        if v: struct.pack_into("<I", n, sh + 40 * i + k, v + pad)
+open(sys.argv[2], "wb").write(n)' "$work/p.exe" "$work/p2.exe"
+  for f in b.obj p2.exe; do
+    : > "$work/old.out"
+    (cd "$work" && "$cc" -r "$f" -o old.out 2>"$out/pe.err")
+    grep -q "lean-cc: this build replaces" "$out/pe.err" && fail "-r $f replacing a file: $(head -1 "$out/pe.err")" || pass "-r $f (no ELF, no script) replacing a file: not refused as a script"
+  done
+else echo "SKIP: objcopy cannot write pe-bigobj-x86-64 or pei-x86-64"; fi
 # ld's -G takes a size, so a file named 8 is no input of -Wl,-G,8; a text
 # script beginning MZ is no PE file; and a forwarded --version-script that
 # takes the driver's -T as its file is protected from the output (Codex

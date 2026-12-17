@@ -403,13 +403,14 @@ def ldLongFlags2 : List String :=
 linker scripts (`-T`, `--script`, `-dT`, `--default-script`, `-c`,
 `--mri-script`), `-R`/`--just-symbols` (a file of symbols; as a directory,
 an rpath, which reads nothing), and the version, dynamic, symbol-list,
-remapping, ordering and error-handling files. -/
+remapping, ordering and error-handling files, and the plugin gcc names
+(`-plugin`, which a user cannot forward; Codex round 14 on PR #155). -/
 def ldReadOperands : List String :=
   ["-T", "-R", "-c"] ++
   (["script", "default-script", "dT", "just-symbols", "remap-inputs-file", "retain-symbols-file",
     "section-ordering-file", "version-script", "dynamic-list", "error-handling-script"].flatMap
     fun n => ["-" ++ n, "--" ++ n]) ++
-  ["--mri-script", "--export-dynamic-symbol-list"]
+  ["--mri-script", "--export-dynamic-symbol-list", "-plugin", "--plugin"]
 
 /-- GNU ld's table. The output (`-o`, `--output`), the plugin and its
 options come from gcc only. ld's options beginning with `o` have two
@@ -430,7 +431,9 @@ where ldTableAll : List Spec :=
     | some slot => long n .sepOrEq true (fwd n) slot
     | none => long n .sepOrEq false (fwd n)) ++
   ldLongOperand2.flatMap (long2 · .sepOrEq) ++ ldLongFlags2.flatMap (long2 · .flag) ++
-  long "flto-partition" .eq ++
+  -- `--flto-partition` takes the next word as its operand, `-flto-partition`
+  -- only a joined one, as measured (Codex round 14 on PR #155).
+  [{ name := "-flto-partition", arity := .eq }, { name := "--flto-partition", arity := .sepOrEq }] ++
   long2 "output" .sepOrEq true false "o" ++ long2 "oformat" .sepOrEq ++
   long2 "out-implib" .sepOrEq true true "implib" ++ long2 "omagic" .flag ++
   ldLongOptional.flatMap (long · .flagOrEq) ++

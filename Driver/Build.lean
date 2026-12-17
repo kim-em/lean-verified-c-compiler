@@ -877,12 +877,21 @@ def notElfOrArchive (f : String) : IO Bool := do
     let b ← h.read 4096
     let head := b.extract 0 8
     let coff := b.size ≥ 20 && b[0]! == 0x64 && b[1]! == 0x86 && b[16]! == 0 && b[17]! == 0
-    let pe := b.size ≥ 0x40 && b[0]! == 0x4d && b[1]! == 0x5a &&
-      (let off := b[0x3c]!.toNat + 256 * b[0x3d]!.toNat + 65536 * b[0x3e]!.toNat + 16777216 * b[0x3f]!.toNat
-       off + 4 ≤ b.size && b[off]! == 0x50 && b[off + 1]! == 0x45 && b[off + 2]! == 0 && b[off + 3]! == 0)
+    -- An x86-64 BigObj COFF object: signatures 0 and 0xffff, version 2 or
+    -- later, machine 0x8664 (Codex round 14 on PR #155).
+    let bigobj := b.size ≥ 32 && b[0]! == 0 && b[1]! == 0 && b[2]! == 0xff && b[3]! == 0xff &&
+      (b[4]!.toNat + 256 * b[5]!.toNat ≥ 2) && b[6]! == 0x64 && b[7]! == 0x86
+    -- A PE file: `MZ`, and `PE\0\0` at the offset stored at 0x3c, which
+    -- may lie past the block read (Codex round 14 on PR #155).
+    let pe ← if b.size ≥ 0x40 && b[0]! == 0x4d && b[1]! == 0x5a then do
+        let off := b[0x3c]!.toNat + 256 * b[0x3d]!.toNat + 65536 * b[0x3e]!.toNat + 16777216 * b[0x3f]!.toNat
+        let sig ← if off + 4 ≤ b.size then pure (b.extract off (off + 4)) else do
+          h.rewind; let all ← h.readBinToEnd; pure (all.extract off (off + 4))
+        pure (sig.size == 4 && sig[0]! == 0x50 && sig[1]! == 0x45 && sig[2]! == 0 && sig[3]! == 0)
+      else pure false
     return !(b.size ≥ 4 && b[0]! == 0x7f && b[1]! == 0x45 && b[2]! == 0x4c && b[3]! == 0x46) &&
       !(head.size == 8 && (String.fromUTF8? head == some "!<arch>\n" || String.fromUTF8? head == some "!<thin>\n")) &&
-      !coff && !pe
+      !coff && !bigobj && !pe
   catch _ => return false
 
 /-- Can ld open the file at `f` for reading: a regular file that opens? -/
@@ -974,11 +983,12 @@ linker may read a file the driver does not see as it reads it:
   that is no ELF file nor archive, ordinary or thin) that is not a
   regular file, or that uses a word of `ldScriptReadWords`
   (`scriptReadWord?`).
-Under an option after which ld exits without linking
-(`linkerNoOutput`: `--version`, `--help`, …) the default script and the
-inputs are not read, so they are not checked; the scripts and files its
-options name are, as ld reads those while it parses its options, maybe
-before the query. ld's words are those of gcc's own plan for the plan
+A link with an option after which ld exits without linking
+(`linkerNoOutput`: `--version`, `--help`, …) is checked as any other
+(Codex round 14 on PR #155: gcc's `collect2` may drop a word of the
+plan, `-flto`, so which word is the query, and what ld reads before it,
+cannot be told from the plan). A file named relative to the sysroot
+(`=`, `$SYSROOT`) is refused. ld's words are those of gcc's own plan for the plan
 `p`'s link step (`gccLinkArgs`; Codex round 11 on PR #155: gcc puts its
 default libraries between the forwarded words and the driver's `-T`), so
 each binds to the option ld binds it to; a link whose words cannot be
@@ -987,10 +997,7 @@ by `forwardedReads`. A library `-l` finds that is a linker script is not
 followed (a known gap: docs/DRIVER.md). -/
 def refuseLinkSearch (o : Options) (p : Plan) (plan : Option (Except String (List Arg))) : IO Unit := do
   let some plan := plan | return
-  let query := linkerNoOutput o
-  -- The words ld reads, as gcc runs it. Under a query, ld exits when it
-  -- meets it, so only the words before it are read (as measured: `ld
-  -- --version -T absent.ld` answers, `ld -T absent.ld --version` fails).
+  -- The words ld reads, as gcc runs it.
   let ldArgs ← match plan with
     | .ok as => pure as
     | .error e => die s!"lean-cc: this build replaces an existing file, and {e}, so which files ld reads cannot be checked; not supported"
@@ -1007,7 +1014,11 @@ def refuseLinkSearch (o : Options) (p : Plan) (plan : Option (Except String (Lis
         die s!"lean-cc: this build replaces an existing file, and ld reads '{w}' as an abbreviation of a long option, which lean-cc does not follow; not supported (spell the option in full)"
   -- The objects the build itself makes are no input of the user's to scan.
   let made := madeObjects p
-  let ldArgs := if query then ldArgs.takeWhile (fun | .opt s none _ => !ldNoOutputNames.contains s.name | _ => true) else ldArgs
+  -- A file named relative to the sysroot is another file than the one
+  -- named (Codex round 14 on PR #155).
+  for f in ldPlanReads ldArgs made do
+    if f.startsWith "=" || f.startsWith "$SYSROOT" then
+      die s!"lean-cc: this build replaces an existing file, and ld reads '{f}' relative to its sysroot, which lean-cc does not follow; not supported (name the file by its path)"
   let opsOf (names : List String) : List String :=
     ldArgs.filterMap fun | .opt s (some v) _ => if names.contains s.name then some v else none | _ => none
   unless (opsOf ldMriNames).isEmpty do
@@ -1030,7 +1041,7 @@ def refuseLinkSearch (o : Options) (p : Plan) (plan : Option (Except String (Lis
       | some t => return UnitRecord.scriptInserts t
       | none => return true
     catch _ => return true
-  let defaults := if query then [] else if explicit.isEmpty || augments then
+  let defaults := if explicit.isEmpty || augments then
     (opsOf ["-dT", "--dT", "-default-script", "--default-script"]).getLast?.toList else []
   let searched := opsOf (ldSearchNames.filter (!ldScriptNames.contains ·)) ++ explicit ++ defaults
   for f in searched do
@@ -1038,7 +1049,7 @@ def refuseLinkSearch (o : Options) (p : Plan) (plan : Option (Except String (Lis
       die s!"lean-cc: this build replaces an existing file, and ld would search its directories for '{f}', which lean-cc does not follow; not supported (name it by a path to a readable file)"
   -- The inputs that reach ld: every operand of those words.
   let positional := ldArgs.filterMap fun | .operand w => if made.contains w then none else some w | _ => none
-  let scripts := explicit ++ defaults ++ (← if query then pure [] else positional.filterM notElfOrArchive)
+  let scripts := explicit ++ defaults ++ (← positional.filterM notElfOrArchive)
   for f in scripts do
     unless ← System.FilePath.pathExists f do continue
     if (← System.FilePath.metadata f).type != .file then

@@ -107,18 +107,13 @@ not a regular file, or uses the word `INCLUDE`, `INPUT`, `GROUP`,
 files and directories are not followed. A name ld cannot open is
 searched for even when absolute. An input that is not a regular file is
 not opened by this check (a final link's unit-record pre-scan reads the
-inputs as ld does, so it waits on a FIFO as ld would). Under an option
+inputs as ld does, so it waits on a FIFO as ld would). A link with an option
 after which ld exits without linking (`-Wl,--version`, `--help`,
-`--target-help`, `--print-sysroot`) ld reads neither the default script
-nor the inputs, nor the driver's `-T` (which GCC puts after the linker
-words), nor what the forwarded options after the query name (ld exits
-when it meets the query), and this check does not either; the scripts
-and files the forwarded options before it name are checked, as ld reads
-them first. This exception is ld's and this check's only: the check
-that no output names a file the build reads still counts every named
-file, and a final link's unit-record pre-scan still reads the inputs
-(with an object lean-cc compiled among them, the query is answered and
-the link then fails, as no linker map was written for its check). Remapped inputs
+`--target-help`, `--print-sysroot`) is checked as any other: gcc's
+`collect2` may drop a word of the plan (`-flto`), so which word ld reads
+as the query, and so what it reads before it, cannot be told from the
+plan. A file ld reads named relative to its sysroot (`=/x.ld`,
+`$SYSROOT/x.ld`) is refused. Remapped inputs
 (`--remap-inputs`, `--remap-inputs-file`) are refused, and a forwarded
 operand is scanned even when it names a source the driver compiles,
 and each word binds to the option ld binds it to over the whole link
