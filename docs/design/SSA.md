@@ -78,9 +78,10 @@ PR named in section 10.
   full interference graph of its reachable part is chordal (section
   5.4). The graph the allocator actually colours omits copy pairs and
   need not be chordal (5.3), so on it dominance-order colouring stays a
-  heuristic. Two things break this
-  today, and section 5.4 removes both: tile scratch registers reused
-  across tiles, and the entry block's zeroing of every temporary.
+  heuristic. Two things broke this, and section 5.4 removes both: the
+  entry block's zeroing of every temporary (removed by PR 6b, which
+  zeroes only the temporaries live at the entry), and tile scratch
+  registers reused across tiles (still the case until PR 7).
 * **S4. Destruction comes after allocation, on `Mx`.** The copies an
   edge needs depend on the colours: a parameter coloured like its
   argument needs no copy. So the parallel copies are sequentialised after
@@ -937,8 +938,9 @@ Selection keeps the `Cfg` program's SSA form only if two things change.
 
 * **Scratch registers.** Today each tile numbers its scratch registers
   from zero (`Select.tmpReg k`, reused by every tile), which is correct
-  but not SSA. Section 6 makes them fresh per function.
-* **Entry zeroing.** The entry block writes every temporary
+  but not SSA. Section 6 makes them fresh per function; that lands in
+  PR 7 (section 10), as its prerequisite, not in PR 6b.
+* **Entry zeroing.** Before PR 6b, the entry block wrote every temporary
   (`Select.zeroTemps`) to give the flat semantics' zero to a temporary
   read before any definition. A temporary with a later definition is
   then defined twice, so the output is not SSA, whether or not the
@@ -956,13 +958,52 @@ Selection keeps the `Cfg` program's SSA form only if two things change.
   is not reached from the entry without passing it), so the zeroing is
   its only definition. The solver computes the least solution (it
   starts from empty sets and adds only what the transfer gives), and
-  PR 6 proves it (`solve_least`: the result is contained in every
-  post-fixpoint, by induction on the worklist loop) and tests it on such a
-  function. Another direct flat `Cfg` selection test checks the other
-  side: a function returning a temporary with no definition must return
-  0 even when the initial `Mx` register is nonzero, so selection that
-  dropped all entry zeroing fails. This closes
-  COMPILER-ARCH.md's open point *Entry zeroing of temporaries*.
+  PR 6b proves it (`Live.solve_least`: for a monotone transfer, the
+  result is contained in every post-fixpoint above the initial sets, by
+  induction on the worklist loop; `Cfg.liveIn_least` for `Cfg`
+  liveness) and tests it on such a function
+  (`SelectTests`: the `#guard` on `zeroTemps setF`, and `edgeF`, whose
+  successor reads an undefined temporary and the parameter its edge
+  passes, zeroing only the first). Another selection test checks the
+  other side: a function returning a temporary with no definition
+  must return 0 even when the initial `Mx` register is nonzero
+  (`undef_select_runs`, from 7), so selection that dropped all entry
+  zeroing fails. This closes COMPILER-ARCH.md's open point *Entry
+  zeroing of temporaries*.
+
+**As implemented** (PR 6b; `Select.entryTemps`, `Select.zeroTemps`,
+`Proof/Select/Live.lean`). The entry block zeroes the registers of
+`Cfg.liveIn f f.entry`, each once. The settled details:
+
+* The flat semantics is unchanged: an activation still starts with
+  every temporary zero (`FTemps.zero`). The selection proof's relation
+  is `Select.RS`, `R` up to `SEq`: the flat state `R` relates to may
+  differ from the flat semantics' state in its activations'
+  temporaries, but agrees with it on every activation's live
+  temporaries: a running activation's at the rest of its block
+  (`liveAt`, `Cfg.liveBefore` over `Cfg.liveIn`), a suspended one's
+  after its call, other than the call's destination (`liveAfter`).
+* `SEq` is an equivalence and a simulation both ways (`step_sim`): an
+  instruction reads only its uses; an edge reads its arguments and
+  lands at a block whose live-in set covers what is live there
+  (`Cfg.liveIn_fix`, the post-fixpoint); the steps that go wrong do so
+  on both sides. Executions, silent undefined behaviour, stuck states
+  and final states carry over (`star_sim`, `plus_sim`, `silentBad_sim`,
+  `stuck_sim`), so `Select.bsim` with relation `RS` is the old proof plus
+  one transport per field.
+* Only a new activation (an internal call, a call in from the
+  environment) picks a different flat state: its temporaries are zero
+  where live at the entry and what the registers hold elsewhere
+  (`mergeT (entryTemps fn) FTemps.zero ρ`, `entry_seq`), so the
+  register relation on all the function's temporaries (`funcTemps`)
+  holds at the entry as before.
+* The proof uses only that `Cfg.liveIn` is a post-fixpoint; leastness
+  (`solve_least`) is the SSA property of the output, not a premise of
+  `Select.correct`.
+* The selection tests of whole functions are `#guard`s: whole-function
+  selection now runs the well-founded liveness solver, which the kernel
+  does not reduce. The `Mx` runs are kernel proofs about the `Mx`
+  function the `#guard` checks selection produces.
 
 Until both changes land, the interference graph is not chordal and
 greedy colouring is merely a heuristic; correctness does not change.
@@ -1509,12 +1550,14 @@ milestone-8 cross-instruction rules.
 **As implemented** (PR 6a; `Backend/X64/Select.lean`,
 `Proof/Select/Tiler.lean`). PR 6 is split in three: 6a the rule
 framework, the baseline rules and `Select.correct` over them, with
-generated code unchanged; 6b per-function scratch numbering and the
-entry zeroing of only the live temporaries (`solve_least`); 6c the
-optional rules, measured. Until 6b, scratch registers are numbered per
-instruction from 0, as before, and the entry block zeroes every
-temporary the function mentions, so machine SSA (the last bullet above)
-is not yet established. The settled details:
+generated code unchanged; 6b the entry zeroing of only the live
+temporaries (`solve_least`; 5.4, *As implemented*); 6c the optional
+rules, measured. Per-function scratch numbering, first planned for 6b,
+moved into PR 7 (section 10), as its prerequisite. Until 6b, the entry
+block zeroed every temporary the function mentions; until PR 7, scratch
+registers are numbered per instruction from 0, as before, so machine
+SSA (the last bullet above) is not yet established. The settled
+details:
 
 * The tiler (`Select.selExpr`) takes the optional rules as a list
   `opt`, tries them at each node largest pattern first (the first of the
@@ -1599,8 +1642,8 @@ definition, and the two interfere (PR 2 tests exactly this). The
 per-point sets are post-fixpoints by construction. Neither correctness proof needs
 the *least* fixpoint; a larger set is still sound, only it interferes
 more. One quality property does: entry zeroing preserves SSA only with
-the least solution (5.4), which the solver computes and PR 6 proves
-(`solve_least`). Bit sets are a compile-time improvement behind the
+the least solution (5.4), which the solver computes and PR 6b proves
+(`Live.solve_least`, `Cfg.liveIn_least`). Bit sets are a compile-time improvement behind the
 same theorem.
 
 ## 8. How the existing proofs compose with the new passes
@@ -1759,13 +1802,15 @@ generalisation is the largest proof, so the order is:
    arguments.
 6. **Selection from rules**: `Rule`, `Pat`, `RuleSound`, the baseline
    rules, `Sigs.all`, `sigs_complete` and `coverage`, the tiler,
-   `Select.correct` over rules, per-function scratch registers, entry
-   zeroing of only the temporaries live at the entry (5.4) with
-   `solve_least`; the first optional rules, measured. Split as 6a (the
-   rules, the baseline and the tiler, code unchanged), 6b (per-function
-   scratch registers and live-entry zeroing) and 6c (optional rules); see
-   6.3, *As implemented*.
-7. **`Ssa.construct_ssa`** and the dominance-order colouring, the
+   `Select.correct` over rules, entry zeroing of only the temporaries
+   live at the entry (5.4) with `solve_least`; the first optional
+   rules, measured. Split as 6a (the rules, the baseline and the tiler,
+   code unchanged; *proved*), 6b (live-entry zeroing and `solve_least`;
+   *proved*) and 6c (optional rules); see 6.3 and 5.4, *As
+   implemented*. Per-function scratch registers moved to PR 7.
+7. **Per-function scratch registers** (S3, 5.4; moved here from PR 6
+   as this PR's prerequisite: machine SSA needs them), then
+   **`Ssa.construct_ssa`** and the dominance-order colouring, the
    prerequisites of milestone 8's SSA passes. The colouring changes
    only the visiting order. Optimality is guaranteed for the full
    interference graph, but the allocator colours the copy-aware graph

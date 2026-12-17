@@ -256,8 +256,10 @@ memory operand (a memory output, or an input that is an lvalue) is of a
 type with a size and alignment. A block with another operand is outside
 the semantics (it is stuck, a documented refusal): a register output of
 a volatile object would be a volatile store made by the block's end; a
-register operand of another type has no ABI value in the semantics
-yet; a memory operand of an incomplete type
+register operand of another type is refused by `asmOutType` and
+`asmAbiType`: most such types have no ABI value in the semantics yet,
+and an enumerated one, which has (`ToAbi.enum`), is not yet admitted as
+an operand; a memory operand of an incomplete type
 has no extent the block may access; and one of size 0 (a GNU
 zero-length array) would be one past an object as readily as an object
 (`Mem.Resolve` accepts an offset at the end of a block for no bytes),
@@ -310,35 +312,35 @@ values that cross to the environment (`roots`, shared with it by a
   and alignment, which the block may read; it receives its address,
   which exposes the object and resolves an ambiguous pointer, as for
   `outMem`. -/
-inductive AsmArgs (T : Target) (cs : Array Composite) : Mem → List AsmItem → Mem → List (Option AbiVal) →
+inductive AsmArgs (T : Target) (cs : Array Composite) (es : Array EnumInfo) : Mem → List AsmItem → Mem → List (Option AbiVal) →
     List (Option Val) → List AsmRegion → List (Ptr × QualType) → List Footprint → List Touch → List Val → Prop
-  | nil {m} : AsmArgs T cs m [] m [] [] [] [] [] [] []
+  | nil {m} : AsmArgs T cs es m [] m [] [] [] [] [] [] []
   | outW {m it items p fp c al b off m' ins vals rs ds xs ws roots} : it.regOut T = true → it.rw = false →
       it.res = .loc p fp → it.ty.quals.volatile = false → accessOf T it.ty = some (c, al) →
       m.Resolve (m.norm p) c.size al b off →
-      AsmArgs T cs (m.commit p true) items m' ins vals rs ds xs ws roots →
-      AsmArgs T cs m (it :: items) m' (none :: ins) (none :: vals) rs ((p, it.ty) :: ds) ([] :: xs)
+      AsmArgs T cs es (m.commit p true) items m' ins vals rs ds xs ws roots →
+      AsmArgs T cs es m (it :: items) m' (none :: ins) (none :: vals) rs ((p, it.ty) :: ds) ([] :: xs)
         (⟨true, b, off, c.size, false, false, it.repr⟩ :: ws) roots
   | outRW {m it items p fp c al b off m₁ v m₂ av m' ins vals rs ds xs ws roots} : it.regOut T = true →
       it.rw = true → it.res = .loc p fp → it.ty.quals.volatile = false → accessOf T it.ty = some (c, al) →
-      m.Load c al p b off m₁ v → ToAbi T cs m₁ it.ty.ty v m₂ av →
-      AsmArgs T cs m₂ items m' ins vals rs ds xs ws roots →
-      AsmArgs T cs m (it :: items) m' (some av :: ins) (some v :: vals) rs ((p, it.ty) :: ds)
+      m.Load c al p b off m₁ v → ToAbi T cs es m₁ it.ty.ty v m₂ av →
+      AsmArgs T cs es m₂ items m' ins vals rs ds xs ws roots →
+      AsmArgs T cs es m (it :: items) m' (some av :: ins) (some v :: vals) rs ((p, it.ty) :: ds)
         ([⟨false, b, off, c.size, false, false, it.repr⟩] :: xs) (⟨true, b, off, c.size, false, false, it.repr⟩ :: ws) (v :: roots)
   | outMem {m it items p fp n al b off blk m₁ base m' ins vals rs ds xs ws roots} : it.output = true →
       it.regOut T = false → it.res = .loc p fp → objSize T cs it.ty.ty = some n → objAlign T cs it.ty.ty = some al →
       m.Resolve (m.norm p) n al b off → m.blocks b = some blk → blk.isWritable = true →
-      (m.commit p true).Expose b m₁ base → AsmArgs T cs m₁ items m' ins vals rs ds xs ws roots →
-      AsmArgs T cs m (it :: items) m' (some (.mk 64 (BitVec.ofNat 64 (base + off))) :: ins) (some (.ptr p) :: vals)
+      (m.commit p true).Expose b m₁ base → AsmArgs T cs es m₁ items m' ins vals rs ds xs ws roots →
+      AsmArgs T cs es m (it :: items) m' (some (.mk 64 (BitVec.ofNat 64 (base + off))) :: ins) (some (.ptr p) :: vals)
         (⟨b, off, n, true, !it.rw⟩ :: rs) ds ([] :: xs) ws roots
   | inVal {m it items v fp m₁ av m' ins vals rs ds xs ws roots} : it.output = false → it.res = .val v fp →
-      ToAbi T cs m it.ty.ty v m₁ av → AsmArgs T cs m₁ items m' ins vals rs ds xs ws roots →
-      AsmArgs T cs m (it :: items) m' (some av :: ins) (some v :: vals) rs ds ([] :: xs) ws (v :: roots)
+      ToAbi T cs es m it.ty.ty v m₁ av → AsmArgs T cs es m₁ items m' ins vals rs ds xs ws roots →
+      AsmArgs T cs es m (it :: items) m' (some av :: ins) (some v :: vals) rs ds ([] :: xs) ws (v :: roots)
   | inMem {m it items p fp n al b off m₁ base m' ins vals rs ds xs ws roots} : it.output = false →
       it.res = .loc p fp → objSize T cs it.ty.ty = some n → objAlign T cs it.ty.ty = some al →
       m.Resolve (m.norm p) n al b off → (m.commit p true).Expose b m₁ base →
-      AsmArgs T cs m₁ items m' ins vals rs ds xs ws roots →
-      AsmArgs T cs m (it :: items) m' (some (.mk 64 (BitVec.ofNat 64 (base + off))) :: ins) (some (.ptr p) :: vals)
+      AsmArgs T cs es m₁ items m' ins vals rs ds xs ws roots →
+      AsmArgs T cs es m (it :: items) m' (some (.mk 64 (BitVec.ofNat 64 (base + off))) :: ins) (some (.ptr p) :: vals)
         (⟨b, off, n, false, false⟩ :: rs) ds ([] :: xs) ws roots
 
 /-- The objects the register outputs are stored to after the block
