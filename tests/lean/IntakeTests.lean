@@ -76,7 +76,13 @@ private def initialised : String :=
 -- any order, so a read could precede the assignment: outside the slice
 -- (Codex review of PR 15, round 1).
 private def range : String := "int g(void); int f(void) { int a[4] = {[0 ... 3] = g()}; return a[0]; }"
-#guard ids? range == some ["slice.range"]
+-- Refused for the temporary, and for the replicated read of it
+-- (`checkReplicated`).
+#guard ids? range == some ["slice.range", "slice.range"]
+-- A user's shadowed `__range`, renamed `__range.N` but no temporary, read
+-- by a replicated range value.
+#guard ids? "int f(void) { int __range = 0; { int __range = 0; int a[3] = {[0 ... 1] = __range, [2] = ++__range}; return a[0]; } }" ==
+  some ["slice.range"]
 #guard (elab? range).map (fun p => p.functions.any fun f =>
   f.body.any fun b => b.locals.any isRangeTemp) == some true
 -- A range without side effects is a store per element, with no temporary.
@@ -84,6 +90,43 @@ private def range : String := "int g(void); int f(void) { int a[4] = {[0 ... 3] 
 -- A user's shadowed `__range` is renamed `__range.N` too, but keeps its
 -- source name: not a range temporary.
 #guard ids? "int f(void) { int __range = 1; { int __range = 2; return __range; } }" == some []
+-- A range whose value has no side effect but reads an object: one store
+-- per element, each evaluating the value, which the semantics may do on
+-- either side of another initialiser's side effect (GCC evaluates it
+-- once): outside the slice (`checkReplicated`), with or without such a
+-- side effect, in an array or in a member of its elements.
+#guard ids? "int f(void) { int i = 0; int a[3] = {[0 ... 1] = i, [2] = ++i}; return 1 / (a[0] == a[1]); }" ==
+  some ["slice.range"]
+#guard ids? "struct P { int x, y; }; int f(void) { int i = 0; struct P p[2] = {[0 ... 1].x = i, [1].y = ++i}; return p[0].x; }" ==
+  some ["slice.range"]
+#guard ids? "int f(int n) { int a[2] = {[0 ... 1] = n + 1}; return a[0]; }" == some ["slice.range"]
+-- The side effect between the two reads in layout order, and a range
+-- whose elements are written out of order.
+#guard ids? "struct P { int x, y; }; int f(void) { int i = 0; struct P p[2] = {[0 ... 1].x = i, [0].y = ++i}; return p[0].x; }" ==
+  some ["slice.range"]
+#guard ids? "int f(int n) { int a[3] = {[2] = n + 1, [0 ... 1] = n}; return a[0]; }" == some ["slice.range"]
+#guard ids? "struct P { int x, y; }; int f(int n) { struct P p[2] = {[0 ... 1] = {n, 1}}; return p[0].x; }" ==
+  some ["slice.range"]
+-- A value that reads nothing (a constant expression, an address) is in,
+-- as are the same object read by distinct initialisers, designators out
+-- of order, and a range with one element left after the overrides.
+#guard ids? "int f(void) { int a[3] = {[0 ... 1] = 2 * 3 + (int)sizeof(long), [2] = 1}; return a[0]; }" == some []
+#guard ids? "int f(void) { int x = 0; int *a[2] = {[0 ... 1] = &x}; return a[0] == a[1]; }" == some []
+#guard ids? "int f(void) { int i = 0; int a[3] = {i, i, ++i}; return a[0]; }" == some []
+#guard ids? "int f(int x, int y) { int a[2] = {[1] = x, [0] = y}; return a[0]; }" == some []
+#guard ids? "int f(int n) { int a[2] = {[0 ... 1] = n, [1] = 0}; return a[0]; }" == some []
+-- A byte swap or bit count reads what its operand reads.
+#guard ids? "int f(void) { unsigned i = 0; unsigned a[3] = {[0 ... 1] = __builtin_bswap32(i), [2] = ++i}; return a[0] == a[1]; }" ==
+  some ["slice.range"]
+-- A byte swap or bit count of a constant reads nothing either.
+#guard ids? "int f(void) { unsigned a[2] = {[0 ... 1] = __builtin_bswap32(0x01020304U)}; return a[0] == a[1]; }" == some []
+#guard ids? "int f(void) { int a[2] = {[0 ... 1] = __builtin_popcount(7U) + __builtin_clz(1U)}; return a[0]; }" == some []
+-- Distinct initialisers that `#line` gives the same file, line and column
+-- differ in their offsets.
+#guard ids? "int f(int n) { int a[2] = {\n# 5 \"t.c\"\nn,\n# 5 \"t.c\"\nn}; return a[0]; }" == some []
+-- A displaced designator before many reads: one sort, no rescans.
+#guard ids? ("int f(int x) { int a[200] = {" ++ String.intercalate ", "
+  ((List.range 199).map fun k => s!"[{k + 1}] = x") ++ ", [0] = x}; return a[0]; }") == some []
 
 -- GNU `aligned(N)` on a function, on its definition or on another
 -- declaration (the frontend keeps the largest in `FunctionDecl.align`).
@@ -488,6 +531,33 @@ theorem user_range_name_accepted :
     idsOf (check (unit #[mkFn "f" "t.c" .external []
       #[{ name := "__range.0", source := "__range", type := intQ, align := 4, loc := at_ "t.c" }] ret0])) =
     [] := by
+  decide +kernel
+
+/-- `i`, read: a replicated range value. -/
+private def readI : Expr :=
+  .mk (.conv .lvalue (.mk (.var (.local "i")) intQ .lvalue (at_ "t.c")) false false) intQ .rvalue (at_ "t.c")
+
+/-- Two stores of one read of `i`, at one position, and two of a constant. -/
+private def twoReads : List InitStep := [.store #[.element 0] readI, .store #[.element 1] readI]
+private def twoConsts : List InitStep := [.store #[.element 0] i0, .store #[.element 1] i0]
+
+/-- Sorting two equal positions gives them back (`List.mergeSort` is
+well-founded recursion, which the kernel does not reduce: its
+permutation lemma instead). -/
+private theorem sort_two (p : SrcPos) (le : SrcPos → SrcPos → Bool) : [p, p].mergeSort le = [p, p] :=
+  (List.perm_replicate (n := 2) (a := p)).mp (List.mergeSort_perm [p, p] le)
+
+theorem range_replicated_rejected :
+    (idsOf (checkStmt (at_ "t.c") (.init "a" twoReads.toArray)).rejections,
+      idsOf (checkStmt (at_ "t.c") (.init "a" twoConsts.toArray)).rejections) =
+    (["slice.range"], []) := by
+  have hr : replicatedAt? twoReads = some (at_ "t.c") := by
+    unfold replicatedAt?
+    rw [show twoReads.filterMap _ = [at_ "t.c", at_ "t.c"] from rfl]; dsimp only; rw [sort_two]; rfl
+  have hc : replicatedAt? twoConsts = none := by
+    unfold replicatedAt?
+    rw [show twoConsts.filterMap _ = [] from rfl]; dsimp only; rw [List.mergeSort_nil]; rfl
+  simp only [checkStmt, checkReplicated, hr, hc]
   decide +kernel
 
 theorem fun_align_rejected :
@@ -918,3 +988,86 @@ private def idsPerm? (src : String) : Option (List String) :=
 -- both dialects, so it never reaches the slice check.
 #guard ids23? "int f(void) {\n#pragma STDC FENV_ROUND FE_UPWARD\n  return 0; }" == none
 #guard ids? "int f(void) {\n#pragma STDC FENV_ROUND FE_UPWARD\n  return 0; }" == none
+
+/-! ### The floats slice behind its flag (floats PR 3b-1)
+
+`check` is the intake of the language the compiler accepts, pinned off
+the floats slice (`checkAt false`); `checkAt true` admits floating
+scalars: `float` and `double` objects, parameters and results, their
+arithmetic, comparisons, conversions, truth values, compound assignments
+and increments. Arrays of them, pointers to them, qualified ones and the
+floating builtins stay outside it even with the flag. -/
+
+/-- The rejection identifiers of `checkAt floats`. -/
+private def idsAt? (floats : Bool) (src : String) : Option (List String) :=
+  (elab? src).map fun p => (checkAt floats p).toList.map (·.id)
+
+/-- Refused by `check`, accepted by `checkAt true`. -/
+private def floatsOnly (src : String) : Bool :=
+  (ids? src).map (fun ids => !ids.isEmpty && ids.all (· ∈ ["slice.type", "slice.expr", "slice.conv"])) == some true &&
+    idsAt? true src == some []
+
+#guard floatsOnly "double f(double x, double y) { return x * y + 1.0; }"
+#guard floatsOnly "int f(float x) { return x > 0.5f; }"
+#guard floatsOnly
+  "double g; float h = 1.5f; int f(int i) { double d = i; d += 2.0; d++; g = d; return (int)d + (h < g); }"
+#guard floatsOnly
+  "float f(double x) { if (x) return (float)x; while (x < 3.0) x = x + 1.0; return x != 0.0 && !x ? 1 : -x; }"
+#guard floatsOnly "double g(double); double f(float x) { return g(x); }"
+#guard floatsOnly "int f(double x) { int i = 0; i += x; i++; return i; }"
+#guard floatsOnly "int f(double x) { return (int)x % 2; }"
+-- A `double` global's initialiser of a unique value is in the floats
+-- slice (`DataItem.inSlice`: `float64`), one C does not fix (`0.0 / 0.0`,
+-- whose NaN's sign and payload are unspecified) is not.
+#guard idsAt? true "double g = -0.0; int f(void) { return 0; }" == some []
+#guard (idsAt? true "double g = 0.0 / 0.0; int f(void) { return 0; }").map (·.contains "slice.init") == some true
+-- Outside the floats slice too: an array of `double`, a pointer to one,
+-- a qualified one, `__builtin_fabs`, compound assignment to a `_Bool`.
+#guard idsAt? true "double a[2]; int f(void) { return 0; }" == some ["slice.type"]
+#guard idsAt? true "int f(double *p) { return 0; }" == some ["slice.type", "slice.type"]
+#guard idsAt? true "const double c = 2.0; double f(void) { return c; }" == some ["slice.type", "slice.type"]
+#guard idsAt? true "double f(double x) { return __builtin_fabs(x); }" == some ["slice.expr"]
+#guard idsAt? true "int f(double x) { _Bool b = 0; b += x; return b; }" == some ["slice.expr"]
+-- With floats, `#pragma STDC FENV_ACCESS` at file scope is refused in
+-- any state (`fenvPragmas`): the frontend does not flag an implicit truth
+-- test (`!x`) in its scope. Without floats the flags suffice.
+#guard (idsAt? true "#pragma STDC FENV_ACCESS ON\ndouble x; int f(void) { return !x; }").map
+  (·.contains "slice.fenv") == some true
+#guard idsAt? true "#pragma STDC FENV_ACCESS OFF\nint f(double x) { return x > 1.0; }" == some ["slice.fenv"]
+#guard (idsAt? true "#pragma STDC\tFENV_ACCESS ON\ndouble x; int f(void) { return !x; }").map
+  (·.contains "slice.fenv") == some true
+#guard idsAt? false "#pragma STDC FENV_ACCESS OFF\nint f(int x) { return x + 1; }" == some []
+-- An array member of a structure may be of a floating type, and its
+-- elements initialised (stores at their offsets); an expression on
+-- them (`s.a[0]`, through a `float *`) is outside the floats slice.
+#guard idsAt? true "struct S { float a[2]; }; int f(void) { struct S s = {{1.0f, 2.0f}}; return 0; }" == some []
+#guard (idsAt? true "struct S { float a[2]; }; int f(void) { struct S s = {{1.0f, 2.0f}}; return s.a[0] > 0; }").map
+  (· != []) == some true
+
+/-- **The pin** (`check` is `checkAt false`): a function with a `double`
+local is refused by the intake of the language the compiler accepts,
+and accepted by the floats slice's. -/
+theorem float_unit_rejected :
+    (idsOf (check (unit #[mkFn "f" "t.c" .external []
+        #[{ name := "d", type := dblQ, align := 8, loc := at_ "t.c" }] ret0])),
+      idsOf (checkAt true (unit #[mkFn "f" "t.c" .external []
+        #[{ name := "d", type := dblQ, align := 8, loc := at_ "t.c" }] ret0]))) = (["slice.type"], []) := by
+  decide +kernel
+
+/-- With floats, a file-scope `#pragma STDC FENV_ACCESS` (in any state)
+is refused (`fenvPragmas`); without them it is not. -/
+theorem fenv_pragma_floats_rejected :
+    (idsOf (checkAt true { unit #[] with pragmas := #[{ text := "STDC FENV_ACCESS OFF", loc := at_ "t.c" }] }),
+      idsOf (check { unit #[] with pragmas := #[{ text := "STDC FENV_ACCESS OFF", loc := at_ "t.c" }] })) =
+      (["slice.fenv"], []) := by
+  decide +kernel
+
+/-- The pragma is recognised by its words, as the frontend reads them
+(`Pragma.words`, and the vertical tab and form feed of C17 6.4p3): any white
+space between them, and the second word whole. -/
+theorem fenv_pragma_words :
+    ["STDC\tFENV_ACCESS ON", "  STDC   FENV_ACCESS ON", "STDC FENV_ACCESS", "STDC FP_CONTRACT ON",
+      "STDCFENV_ACCESS ON", "STDC FENV_ACCESSORY ON", "STDC\x0BFENV_ACCESS ON",
+      "STDC\x0CFENV_ACCESS\x0CON"].map isFenvAccess =
+      [true, true, true, false, false, false, true, true] := by
+  decide +kernel

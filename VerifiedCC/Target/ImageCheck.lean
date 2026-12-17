@@ -975,7 +975,7 @@ def dynamicProblemsWith (addr : Label → Option Int64) (f : Elf.File) (L : Link
     | _ => [])
   let objs := L.symbols.filterMap fun d => if d.func then none else
     (addr d.name).map fun a => (a.toBitVec.toNat, a.toBitVec.toNat + d.size, d.size == 0 && used.contains d.name,
-      d.name == "__dso_handle" && d.size == 8 && !used.contains d.name)
+      f.isPie && d.name == "__dso_handle" && d.size == 8 && !used.contains d.name)
   -- The relative relocations of our pieces are `relativeProblems`'s (a
   -- PIE); a non-PIE has none.
   (f.symbolicTargets.filterMap fun (lo, hi) => if meetsOurs lo hi then some (.dynReloc lo hi) else none) ++
@@ -991,7 +991,8 @@ def dynamicProblemsWith (addr : Label → Option Int64) (f : Elf.File) (L : Link
     -- (PR 21's fifth review).
     let code := L.pieces.any (fun p => p.kind == .text && lo < p.hi && p.base < hi) || relroMeetsExec f lo hi
     -- `__dso_handle`, which a PIE's `crtbeginS.o` defines in
-    -- `.data.rel.ro`, its 8 bytes in the image's symbols (`Elf.File.dsoHandleSize`), is
+    -- `.data.rel.ro` (a non-PIE's `crtbegin.o`, in `.rodata`, is not
+    -- exempt; #169's twenty-second review), its 8 bytes in the image's symbols (`Elf.File.dsoHandleSize`), is
     -- exempt when our units do not mention it: startup metadata a
     -- relocation fills, its name reserved (C17 7.1.3), nothing of ours
     -- reaches it, and the environment cannot announce it, as it is in

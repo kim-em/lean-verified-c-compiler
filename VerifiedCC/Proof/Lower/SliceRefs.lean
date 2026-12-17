@@ -217,7 +217,7 @@ theorem steps_rc (loc : SrcPos) (steps : Array InitStep) :
 mutual
 theorem stmt_rc : ∀ (loc : SrcPos) (st : Stmt), RC (checkStmt loc st) (C.stmtRefs st)
   | _, .expr e => RC.skip (expr_rc e)
-  | loc, .init _ steps => steps_rc loc steps
+  | loc, .init _ steps => RC.skipR (steps_rc loc steps)
   | loc, .block _ ⟨body⟩ => stmtList_rc loc body
   | _, .ite c t e => RC.app (RC.app (expr_rc c) (stmt_rc _ t)) (stmt_rc _ e)
   | _, .while c b => RC.app (expr_rc c) (stmt_rc _ b)
@@ -333,7 +333,7 @@ def declsOf (p : Program) : Result :=
 
 theorem check_parts {p : Program} (h : InSlice p) :
     (defsOf p).rejections.isEmpty = true ∧ (declsOf p).rejections.isEmpty = true := by
-  unfold InSlice check at h
+  unfold InSlice check checkAt at h
   simp only [isEmpty_append] at h
   exact ⟨h.1.1.1.2, h.1.1.2⟩
 

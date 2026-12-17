@@ -366,7 +366,7 @@ corresponding member is declared with an equivalent one. The frontend
 keeps only a member's effective alignment (`Ast.Member.align`), which the
 intake requires to be the member type's own (`Slice.memberOk`), so
 `_Alignas(4) int x` and `int x` look alike to the intake and to the link
-check (`C.compMatch`). The driver therefore refuses any alignment
+check (`C.CompMatch`). The driver therefore refuses any alignment
 specifier, or `aligned` attribute, written inside the braces of a
 structure or union definition, on the syntax tree before it is
 elaborated: each declaration is printed (`Syntax.Print.externalDecl`)
