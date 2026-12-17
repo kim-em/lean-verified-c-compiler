@@ -197,8 +197,10 @@ stays refused, and so does the alignment of an aligned typedef.
   * adding `const` to the pointee, the qualification conversion of
     6.3.2.3p2 (`char *` to `const char *`): implicit, as an argument,
     by assignment and in `?:`, or by a cast;
-  * removing it, only by an explicit cast (`(char *)p` for a
-    `const char *p`; 6.5.4p3 with 6.3.2.3p7). Assignment and argument
+  * removing it, by an explicit cast (`(char *)p` for a
+    `const char *p`; 6.5.4p3 with 6.3.2.3p7), or implicitly only as a
+    comparison's operand conversion (`p == q` for `char *p` and
+    `const char *q`; `Red.convQualImplicit`). Assignment and argument
     passing cannot discard a qualifier (6.5.16.1p1): the frontend
     refuses `char *q = p;` (`[conv.discards-qualifiers]`). A write
     through the cast pointer is defined when the object was not

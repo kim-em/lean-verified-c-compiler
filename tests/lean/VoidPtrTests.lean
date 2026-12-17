@@ -66,6 +66,27 @@ def bodyOps (src : String) (f : String) : Except String String :=
       | none => .error s!"no function {f}"
     | .error e => .error (reprStr e)
 
+/-- A `pointerToPointer` conversion node: its cast flag, and whether it
+changes only the qualifiers (`C.qualsOnly`, the guard of
+`C.Red.convQualImplicit`). -/
+def ptpOf : Ast.Expr → List (Bool × Bool)
+  | .mk (.conv .pointerToPointer x cst _) ty .. => [(cst, VerifiedCC.C.qualsOnly x.ty.ty ty.ty)]
+  | _ => []
+
+/-- The `pointerToPointer` conversions at the top of `f`'s returned
+expression and of its operands, when it is a comparison, as `ptpOf`
+gives them; `none` if the source does not elaborate or `f`'s body is not
+one `return`. -/
+def retPtp (src : String) : Option (List (Bool × Bool)) :=
+  match parse src with
+  | .error _ => none
+  | .ok p => match p.functions.find? (·.name == "f") with
+    | some { body := some { body := .block _ #[.ret (some e)], .. }, .. } =>
+      match e with
+      | .mk (.cmp _ _ a b _) .. => some (ptpOf a ++ ptpOf b)
+      | _ => some (ptpOf e)
+    | _ => none
+
 open Lean Elab Tactic in
 /-- Both sources lower, and the bodies of their `f` are the same. -/
 def expectSameBody (a b : String) : TacticM Unit :=
@@ -326,6 +347,12 @@ theorem voidptr_outside : True := by
   run_tac expectEq (rejections "int eq2(const int *q, int *p) { return q == p; }") []
   run_tac expectEq (rejections "int eq3(void **p, void *const *q) { return p == q; }") []
   run_tac expectEq (rejections "int eq4(void *const *q, void **p) { return q == p; }") []
+  run_tac expectEq (retPtp "int f(int *p, const int *q) { return p == q; }") (some [(false, true)])
+  run_tac expectEq (retPtp "int f(const int *q, int *p) { return q == p; }") (some [(false, true)])
+  run_tac expectEq (retPtp "int f(void **p, void *const *q) { return p == q; }") (some [(false, true)])
+  run_tac expectEq (retPtp "int f(void *const *q, void **p) { return q == p; }") (some [(false, true)])
+  run_tac expectEq (retPtp "int f(int *p, const int *q) { return p < q; }") (some [(false, true)])
+  run_tac expectEq (retPtp "int *f(const int *q) { return (int *)q; }") (some [(true, true)])
   run_tac expectEq (rejections "int *f(const void *p) { return (int *)p; }") []
   run_tac expectEq (rejections "void *f(const int *p) { return (void *)p; }") []
   run_tac expectEq (rejections "union u { unsigned i; char c; }; union u g; void *v; char f(int k) { return *(char *)(v = k ? &g.c : (void *)&g.i); }") ["slice.expr"]
