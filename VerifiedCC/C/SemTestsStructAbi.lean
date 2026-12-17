@@ -716,6 +716,7 @@ theorem cast_agg_void_none :
     | fltToInt _ h => cases h
     | fltToFlt _ h => cases h
     | fltToWide _ h => cases h
+  | convEnumFlt _ hs => cases hs
 
 /-- `u.a = flag ? seed : (0, u.c).s` with `flag` false (Codex round
 19): `u.c`, a `struct ha` read whole at offset 0, has an array member,
@@ -1880,7 +1881,7 @@ def r00 : Nat → Nat → Bool := fun a b => a == 0 && b == 0
 theorem lh_compat {t₁ t₂ : CType} (h : tyCompatIn r00 (Lh.enumRel 0 0) t₁ t₂ = true) : Lh.CompatTy 0 0 t₁ t₂ :=
   ⟨r00, fun a b hr => by
     simp [r00] at hr; obtain ⟨rfl, rfl⟩ := hr
-    exact ⟨ptComp, ptComp, rfl, rfl, rfl, rfl, fun _ => ⟨rfl, rfl, rfl, by show _ ∧ _; decide⟩⟩,
+    exact ⟨ptComp, ptComp, rfl, rfl, rfl, rfl, fun _ => ⟨rfl, rfl, by show _ ∧ _; decide⟩⟩,
    fun _ a b hr => by simp [r00] at hr; omega, h⟩
 
 /-- A call of `h` (`h(t)`) from unit 0 with a `struct pt` value steps into its
@@ -1917,7 +1918,7 @@ def Lv : Linked := { target := T, units := [{ P with functions := #[vgF] }] }
 theorem lv_compat {t₁ t₂ : CType} (h : tyCompatIn r00 (Lv.enumRel 0 0) t₁ t₂ = true) : Lv.CompatTy 0 0 t₁ t₂ :=
   ⟨r00, fun a b hr => by
     simp [r00] at hr; obtain ⟨rfl, rfl⟩ := hr
-    exact ⟨ptComp, ptComp, rfl, rfl, rfl, rfl, fun _ => ⟨rfl, rfl, rfl, by show _ ∧ _; decide⟩⟩,
+    exact ⟨ptComp, ptComp, rfl, rfl, rfl, rfl, fun _ => ⟨rfl, rfl, by show _ ∧ _; decide⟩⟩,
    fun _ a b hr => by simp [r00] at hr; omega, h⟩
 
 /-- **A named structure parameter of a variadic definition is outside the

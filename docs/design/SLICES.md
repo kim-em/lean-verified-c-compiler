@@ -396,7 +396,7 @@ frontend elaborates them away. The semantics is new (`C.bitBuiltin`,
   bytes. No instruction is new, so the backend and its proofs are
   unchanged. `__builtin_unreachable()` lowers to no code: the C side is
   undefined there, which the catch-up of an operand with no code covers
-  (`LowR.catchUp`).
+  (`LowRAt.catchUp`).
 
 In the proofs, `Proof/Lower/BitOps.lean` (`eval_bitExpr`) shows the
 tree's value is `C.bitBuiltin`'s wherever that is defined, and of the

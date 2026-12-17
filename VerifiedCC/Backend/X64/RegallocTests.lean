@@ -6,6 +6,7 @@ import VerifiedCC.Backend.X64.Regalloc
 import VerifiedCC.Backend.X64.Mx.SelectTests
 import VerifiedCC.Compile.Pipeline
 import VerifiedCC.IR.Lc.LowerTests
+import VerifiedCC.IR.Cfg.Ssa
 
 /-!
 # Tests of the register allocator (`Backend/X64/Regalloc.lean`)
@@ -43,8 +44,8 @@ is.
   shared prefix collects the registers of many exits (`sharedPrefix`);
 * the corpus (`checkCorpus`, run by tests/regalloc-corpus.sh): every
   program of `tests/intake/accept` and `tests/regalloc`, through the
-  driver's preprocessing and intake, selects to
-  units whose allocation passes `Mx.Unit.check` and emits, uses no more
+  driver's preprocessing and intake, is in SSA form after the middle
+  end (`Cfg.Ssa.checkUnit`), and selects to units whose allocation passes `Mx.Unit.check` and emits, uses no more
   registers than the selected code in every function, and fewer in at
   least one (tests/regalloc/pp-gnu.c and tests/regalloc/iso/pp-iso.c
   need the preprocessor: a predefined macro, and a `//` comment spliced
@@ -686,7 +687,9 @@ def countTotals (cs : List FuncCounts) : String :=
 tests/regalloc, whose host-compiled drivers are in tests/regalloc/host),
 loaded by `load` (tests/regalloc-corpus.sh passes the
 driver's own preprocessing and intake, `Driver.frontendSlice`), is
-lowered, selected and allocated; the allocated unit must pass
+lowered and put through the middle end, whose output must pass
+`Cfg.Ssa.check` (SSA form, docs/design/SSA.md section 2), selected and
+allocated; the allocated unit must pass
 `Mx.Unit.check`, and so must the allocated, destructed one (`prepare`,
 which `compileUnit` emits), which must emit; no function may use more
 registers than before, and the allocator must save some. Returns the sources checked
@@ -710,7 +713,10 @@ def checkCorpus (load : System.FilePath → IO (Except String CFrontend.Ast.Prog
         match Compile.lower p with
         | .error e => throw (IO.userError s!"{f.path}: not lowered: {reprStr e}")
         | .ok lc =>
-          let m := select (Compile.linearise lc)
+          let g := Compile.middle lc
+          -- The middle end's output is in SSA form (SSA.md section 2).
+          unless IR.Cfg.Ssa.checkUnit g do throw (IO.userError s!"{f.path}: the middle end's unit fails Ssa.check")
+          let m := select g
           let m' := Regalloc.unit m
           unless m'.check do throw (IO.userError s!"{f.path}: the allocated unit fails Mx.Unit.check")
           -- What `compileUnit` emits: the allocated unit, destructed
@@ -787,7 +793,7 @@ fixture keeps a register live across its two calls, so the run tests
 that the allocation preserves it. -/
 def allocUseAsm (p : CFrontend.Ast.Program) : Except String String := do
   let lc ← (Compile.lower p).mapError reprStr
-  let m0 := select (Compile.linearise lc)
+  let m0 := select (Compile.middle lc)
   let m := prepare m0
   -- Checked on the unit that is emitted below, not on a second allocation.
   let some f := m.funcs.find? (·.name.name == "use") | throw "no function use"
@@ -831,7 +837,7 @@ def frameTables (src : String) : Except String
   let o : Compile.Opts := { unitTag := "fs" }
   let lc ← (Compile.lower p).mapError reprStr
   let a ← (Compile.compileUnit o p).mapError reprStr
-  let m := select (Compile.linearise lc)
+  let m := select (Compile.middle lc)
   let r ← (emit o (prepare m) place).mapError reprStr
   let b ← (emit o m spillAll).mapError reprStr
   return (frameView a.frames m, frameView r.frames m, frameView b.frames m, a.asm.print == r.asm.print)
