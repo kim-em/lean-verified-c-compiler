@@ -1735,7 +1735,7 @@ corrupted gcc-linked images (not measured as mutation kills).
 | `elf-dyn-symtab` | Elf | dynamicErrors: DT_SYMTAB unchecked | ElfTests `dyn_tables` | not measured |
 | `elf-dyn-jmprel` | Elf | dynamicErrors: DT_RELA/DT_JMPREL need name no section | ElfTests `dyn_tables` | not measured |
 | `elf-dyn-tags` | Elf | dynamicErrors: unknown tags accepted | ElfTests `dyn_tables` | not measured |
-| `elf-dynreloc-type` | Elf | dynRelocErrors: R_X86_64_RELATIVE accepted | ElfTests `dyn_relocs` | not measured |
+| `elf-dynreloc-type` | Elf | retired (milestone 6, PR 2): R_X86_64_RELATIVE is accepted in a PIE; `m6-relative-nonpie` mutates the non-PIE rule | — | — |
 | `elf-dynreloc-field` | Elf | dynRelocErrors: a field in a section that is not writable | ElfTests `dyn_relocs` | not measured |
 | `elf-plt-disp` | Elf | pltSlot: displacement from the jmp's start | ElfTests `plt_symbols` | tests/link-image.sh (not measured) |
 | `elf-plt-gotcheck` | Elf | pltSymbols: GOT slot not checked against the lazy stub | ElfTests `plt_got` | tests/link-image.sh (not measured) |
@@ -3578,6 +3578,113 @@ initialisation steps), each killed by a test of
 | `bf-kept-index` | C/BitField | bfKept: each byte is judged by the next byte's mask, so a filled byte is read | VerifiedCC/C/SemTestsBitfields `bf_write_mixed_no_expose` | not measured |
 | `bf-desig-ub` | C/Expr | RedUB.bitFieldAt: a null designator is not undefined | VerifiedCC/C/SemTestsBitfields `bf_null_designator_ub` | not measured |
 
+## Milestone 6, PR 2 (PIEs)
+
+The rules that let the check read a position-independent executable
+(`docs/design/CODE-MODELS.md`, sections 3 to 5): the reader's PIE rules,
+the bias relocations and the loader's view at bias 0 in `Target/Elf`,
+and the check's four PIE rules (`absCode`, `relative`, `biasAlign`,
+`beyondLoads`) and the RELRO rule for objects of size 0 in
+`Target/ImageCheck`. `m6-rel-width` is also rejected by the proof of
+the transfer (`Target/PieTransfer/Data`), which needs every address word
+to be 8 bytes wide. tests/link-image.sh links PIEs with GCC's toolchain
+and checks their corruptions too. `m6-relro-unknown` and `m6-dyn-pfw`
+came with #169's first review, and `m6-tag-zero` and `m6-self-lookup`
+with its second, `m6-pie-span` with its third, and `m6-lookup-bloom`,
+`m6-lookup-gnu-hash`, `m6-lookup-sysv`, `m6-self-value`, `m6-pie-align`
+and `m6-bias-align-decl` with its fourth, which also moved
+`m6-self-lookup` to the lookup walk, and `m6-versym-gap`,
+`m6-vernaux-hash`, `m6-verdef-hash` and `m6-gnu-shift` with its fifth,
+which also moved `r7-dyn-versym-ndx` to the defined-index rule, and
+`m6-verdef-base`, `m6-load-order` and `m6-lookup-sysv-bucket` with its
+sixth, and `m6-versym-array` with its seventh, which also moved
+`m6-bias-nobits` to the array-taking test, and `m6-lookup-candidate`
+with its ninth, which also moved `m6-versym-gap`'s replacement to the
+highest index, and `m6-lookup-abs` with its tenth, which also moved
+`m6-verdef-hash` into the non-base branch, and `m6-nobits-empty` and
+`m6-sweep-fit` with its eleventh, and `m6-walk-cache` with its twelfth,
+which also moved `m6-lookup-sysv-bucket`, `m6-lookup-candidate`,
+`m6-lookup-bloom`, `m6-lookup-gnu-hash`, `m6-lookup-sysv` and
+`m6-self-lookup` to the walk split at its bucket (`lookupStart`,
+`lookupWalk`) and retired `m6-self-value`: the walk passes over an entry
+of `st_value` 0 (`lookupCandidate`), so `selfObjectIn`'s own test of it
+was redundant and is gone, and `m6-chains-sysv` and `m6-chains-gnu`
+with its thirteenth, and `m6-zero-hash-self` with its fourteenth, which
+allowed a zero version hash (a name's true hash, which GNU ld emits) and
+moved `m6-vernaux-hash` and `m6-verdef-hash` to `zeroHashVersions`,
+where such a version makes an object no bias relocation's target. Its
+seventeenth review moved `m6-bias-nobits` and `m6-nobits-empty` to the
+`@nobits` ranges built once, and its eighteenth added
+`m6-relro-dso-name` and moved `m6-relro-objects` to the exemption of
+`__dso_handle` alone, and its nineteenth added `m6-dso-size` (the model
+gives `__dso_handle` its 8 bytes) and `m6-bloom-wrap`, and its
+twenty-first `m6-bss-page`, and its twenty-second `m6-relro-dso-pie`
+(the exemption is a PIE's alone), and its twenty-fourth
+`m6-relro-dso-used`. The
+first review also moved the anchors of `img-dyn-reloc`, `img-dyn-relro`
+and `elf-relacount` to the PIE code, and retired `elf-dynreloc-type`.
+All 57, and those four, were run once locally: 61 KILLED.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `m6-df1-pie` | Target/Elf | dynamicErrors: an ET_DYN without DF_1_PIE (a shared library) is read as a PIE | Target/ElfTests `pie_reader` | |
+| `m6-relative-nonpie` | Target/Elf | dynRelocErrors: R_X86_64_RELATIVE is allowed in a non-PIE | Target/ElfTests `pie_reader` | |
+| `m6-relative-sym` | Target/Elf | dynRelocErrors: R_X86_64_RELATIVE may name a symbol | Target/ElfTests `pie_reader` | |
+| `m6-relacount` | Target/Elf | relaCountOk: DT_RELACOUNT may count entries that are not R_X86_64_RELATIVE | Target/ElfTests `pie_relacount` | |
+| `m6-relacount-once` | Target/Elf | readTags: DT_RELACOUNT may occur more than once | Target/ElfTests `pie_loader` | |
+| `m6-static-pie` | Target/Elf | toRawImage: an ET_DYN without a program interpreter (a static PIE) is read | Target/ElfTests `pie_static` | |
+| `m6-vaddr0` | Target/Elf | pieLayoutErrors: a PIE's first loadable segment may be at a nonzero p_vaddr (a negative bias) | Target/ElfTests `pie_static` | |
+| `m6-pie-span` | Target/Elf | pieLayoutErrors: a PIE's loadable segment may end past pieSpan (beyond what the kernel's PIE base leaves room for) | Target/ElfTests `pie_span` | |
+| `m6-pie-align` | Target/Elf | pieLayoutErrors: a PIE may ask a loadAlign above pieAlignMax (which may round the kernel's base to 0) | Target/ElfTests `pie_span` | |
+| `m6-phdr-first` | Target/Elf | dynamicErrors: a PIE's PT_PHDR may be missing or follow another program header | Target/ElfTests `pie_loader` | |
+| `m6-dyn-writable` | Target/Elf | dynamicErrors: a PIE's dynamic section may be read-only (without DT_DEBUG) | Target/ElfTests `pie_loader` | |
+| `m6-dyn-pfw` | Target/Elf | dynamicErrors: a PIE's PT_DYNAMIC may lack PF_W (glibc then rebases on each read) | Target/ElfTests `pie_loader` | |
+| `m6-verdef-base` | Target/Elf | lookupTableErrors: a DT_VERDEF entry flagged VER_FLG_BASE defines its index (glibc skips it) | Target/ElfTests `dyn_versym_needed` | |
+| `m6-load-order` | Target/Elf | staticErrors: the PT_LOAD headers may be out of p_vaddr order (Linux zero-fills tails in header order) | Target/ElfTests `elf_load_order` | |
+| `m6-lookup-sysv-bucket` | Target/Elf | lookupStart: the DT_HASH walk starts at bucket 0 whatever the hash | Target/ElfTests `pie_bias_relocs` | |
+| `m6-versym-array` | Target/Elf | lookupTableErrors: DT_VERSYM is allowed when no entry names an index above 0 (glibc then has no version array) | Target/ElfTests `dyn_versym_needed` | |
+| `m6-lookup-candidate` | Target/Elf | lookupWalk: an entry of the name that glibc skips (st_value 0, or a type it does not look up) ends the walk | Target/ElfTests `pie_bias_relocs` | |
+| `m6-lookup-abs` | Target/Elf | lookupFinds: an absolute entry of value 0 (a match for glibc) is passed over | Target/ElfTests `pie_bias_relocs` | |
+| `m6-nobits-empty` | Target/Elf | dynRelocErrors: an empty @nobits section within a bias relocation's field refuses it | Target/ElfTests `pie_reader` | |
+| `m6-sweep-fit` | Target/Elf | relocsBySection: a bias relocation straddling its section's end is given to the section | Target/ElfTests `relocs_by_section` | |
+| `m6-walk-cache` | Target/Elf | selfObjects: every name is looked up in the walk of bucket 0, whatever its bucket | Target/ElfTests `pie_bias_relocs` | |
+| `m6-chains-sysv` | Target/Elf | lookupTableErrors: a PIE's DT_HASH buckets may share chain entries | Target/ElfTests `lookup_chains_disjoint` | |
+| `m6-chains-gnu` | Target/Elf | lookupTableErrors: a PIE's DT_GNU_HASH buckets may share chain entries | Target/ElfTests `lookup_chains_disjoint` | |
+| `m6-zero-hash-self` | Target/Elf | selfObjectIn: an R_X86_64_64 naming an object whose version has a zero hash (looked up unversioned) is a bias relocation | Target/ElfTests `pie_bias_relocs` | |
+| `m6-tag-zero` | Target/Elf | dynamicErrors: a PIE's table-pointer dynamic tag may be 0 (glibc reads a 0 DT_RELA as absent) | Target/ElfTests `pie_loader` | |
+| `m6-versym-gap` | Target/Elf | lookupTableErrors: a DT_VERSYM index below the largest defined one may name no version (glibc then looks its symbol up unversioned) | Target/ElfTests `dyn_lookup_walk` | |
+| `m6-vernaux-hash` | Target/Elf | zeroHashVersions: a DT_VERNEED auxiliary entry's zero version hash is not read as unversioned | Target/ElfTests `pie_bias_relocs` | |
+| `m6-verdef-hash` | Target/Elf | zeroHashVersions: a DT_VERDEF entry's zero version hash is not read as unversioned | Target/ElfTests `dyn_versym_needed` | |
+| `m6-bss-page` | Target/Elf | parseSegment: a segment with no file contents at an unaligned address may have its file page beyond the file | Target/ElfTests `seg_bss_unaligned` | |
+| `m6-bloom-wrap` | Target/Elf | lookupTableErrors: DT_GNU_HASH may have 2^31 Bloom words (glibc's 2 * nwords wraps in 32 bits) | Target/ElfTests `dyn_gnu_bloom_wrap` | |
+| `m6-gnu-shift` | Target/Elf | lookupTableErrors: DT_GNU_HASH's Bloom shift may be 32 to 63 (glibc shifts a 32-bit hash) | Target/ElfTests `dyn_lookup_walk` | |
+| `m6-self-lookup` | Target/Elf | selfObjectIn: a symbolic R_X86_64_64 binds to the executable's object whether or not glibc's lookup finds it | Target/ElfTests `pie_bias_relocs` | |
+| `m6-lookup-bloom` | Target/Elf | lookupStart: the DT_GNU_HASH walk ignores the Bloom filter | Target/ElfTests `pie_bias_relocs` | |
+| `m6-lookup-gnu-hash` | Target/Elf | lookupWalk: the DT_GNU_HASH walk matches a chain entry by name whatever its hash | Target/ElfTests `pie_bias_relocs` | |
+| `m6-lookup-sysv` | Target/Elf | lookupWalk: the DT_HASH walk follows bucket 0's chain, which reaches a symbol its own bucket's does not | Target/ElfTests `pie_bias_relocs` | |
+| `m6-bias-nobits` | Target/Elf | dynRelocErrors: a bias relocation's field may be in a @nobits section | Target/ElfTests `pie_reader` | |
+| `m6-self-global` | Target/Elf | selfObjectIn: an R_X86_64_64 naming a weak object is a bias relocation (LD_DYNAMIC_WEAK) | Target/ElfTests `pie_bias_relocs` | |
+| `m6-self-abs` | Target/Elf | selfObjectIn: an R_X86_64_64 naming an absolute (SHN_ABS) object is a bias relocation | Target/ElfTests `pie_bias_relocs` | |
+| `m6-bias-pie-only` | Target/Elf | biasRelocs: a non-PIE's relocations are bias relocations | Target/ElfTests `pie_bias_relocs` | |
+| `m6-symbolic-targets` | Target/Elf | symbolicTargets: an R_X86_64_64 that is not a bias relocation is left out | Target/ElfTests `pie_bias_relocs` | |
+| `m6-with-bias` | Target/Elf | RawSection.withBias: the view at bias 0 keeps the file's bytes in a bias relocation's field | Target/ElfTests `raw_with_bias` | |
+| `m6-abscode-instr` | Target/ImageCheck | absCodeProblems: an instruction of ours may have an absolute relocation | Target/ElfTests `pie_abs_code` | |
+| `m6-abscode-word` | Target/ImageCheck | absCodeProblems: an address word may be in our .text | Target/ElfTests `pie_abs_code` | |
+| `m6-rel-value` | Target/ImageCheck | relativeProblems: a bias relocation of our address word may have another value | Target/ElfTests `pie_relative` | |
+| `m6-rel-width` | Target/ImageCheck | relativeProblems: an address word of ours may be narrower than 8 bytes | Target/ElfTests `pie_relative` | Target/PieTransfer/Data (the transfer) |
+| `m6-rel-overlap` | Target/ImageCheck | relativeProblems: only the bias relocations at our address word count, not those meeting it | Target/ElfTests `pie_relative` | |
+| `m6-rel-elsewhere` | Target/ImageCheck | relativeProblems: a bias relocation may meet our pieces off our address words | Target/ElfTests `pie_relative` | |
+| `m6-bias-align` | Target/ImageCheck | biasAlignProblems: a piece of ours may need an alignment above loadAlign | Target/ElfTests `pie_bias_align` | |
+| `m6-bias-align-iface` | Target/ImageCheck | biasAlignProblems: a declared foreign object may need an alignment above loadAlign | Target/ElfTests `pie_bias_align` | |
+| `m6-bias-align-decl` | Target/ImageCheck | biasAlignProblems: an array of unknown size declared elsewhere may need an alignment above loadAlign | Target/ElfTests `pie_bias_align` | |
+| `m6-beyond-loads` | Target/ImageCheck | beyondLoadsProblems: a piece may end past every loadable segment | Target/ElfTests `pie_beyond_loads` | |
+| `m6-relro-objects` | Target/ImageCheck | dynamicProblems: PT_GNU_RELRO may not hold __dso_handle when our units do not mention it | Target/ElfTests `relro_empty_object` | |
+| `m6-relro-unknown` | Target/ImageCheck | dynamicProblems: an object of size 0 that our units mention is treated as empty under PT_GNU_RELRO | Target/ElfTests `relro_unknown_extent` | |
+| `m6-dso-size` | Target/Elf | dsoHandleSize: __dso_handle keeps its st_size 0 (outside the footprint) | Target/ElfTests `dso_handle_size` | |
+| `m6-relro-dso-name` | Target/ImageCheck | dynamicProblems: every object of size 0 that our units do not mention is exempt under PT_GNU_RELRO, not only __dso_handle | Target/ElfTests `relro_empty_object` | |
+| `m6-relro-dso-used` | Target/ImageCheck | dynamicProblems: a PIE's __dso_handle is exempt under PT_GNU_RELRO even when our units mention it | Target/ElfTests `relro_empty_object` | |
+| `m6-relro-dso-pie` | Target/ImageCheck | dynamicProblems: a non-PIE's __dso_handle is exempt under PT_GNU_RELRO too | Target/ElfTests `relro_empty_object` | |
+
 ## Milestone 9, atomics: the C semantics
 
 
@@ -4141,3 +4248,27 @@ their named tests.
 | `s1-names-local-call` | Frontend/Slice | Slice.ExprNode.namesLocal: a call's arguments are not looked at | tests/lean/IntakeTests `init_order_names_rejected` | the `set(&s.a.x)` guard |
 | `s1-names-local-comma` | Frontend/Slice | Slice.ExprNode.namesLocal: the operands of a binary operator, a comma among them, are not looked at | tests/lean/IntakeTests `init_order_names_rejected` | |
 | `cl-zero-agg-foot` | C/Expr | Red.litZeroAgg: the zero step of a structure or union leaves its writes out of the footprint | C/SemTestsCompLit `lit_zero_split` | |
+
+## Enumerated types and the floating types (semantics first)
+
+One mutation per new rule and helper of docs/C-SEMANTICS.md, *Enumerated
+types and the floating types* (`Red.convEnumFlt`, `RedUB.enumFlt`,
+`enumCompat`, `enumFltConvTys`), each killed by a definitions-only test
+of `VerifiedCC/C/SemTestsEnumFloat.lean`. Each was run once
+(`scripts/mutation_check.py -j 4`, without Lake's artifact cache) and
+killed in its named test (`ef-ub-kinds`, `ef-red-unit0` and
+`ef-ub-unit0` after Codex round 2 on PR #219). The compiler's proofs
+were not run against the mutants.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `ef-compat-complete` | C/EnumFloat | enumCompat: an incomplete enumerated type has its recorded compatible type | C/SemTestsEnumFloat `incomplete_enum_stuck` | not measured |
+| `ef-tys-to` | C/EnumFloat | enumFltConvTys: to a floating type as an `unsigned int` | C/SemTestsEnumFloat `senum_to_double` | not measured |
+| `ef-tys-from` | C/EnumFloat | enumFltConvTys: from a floating type as to `int` | C/SemTestsEnumFloat `double_to_wenum` | not measured |
+| `ef-red-kinds` | C/Expr | Red.convEnumFlt: any conversion kind | C/SemTestsEnumFloat `convEnumFlt_kinds` | not measured |
+| `ef-red-table` | C/Expr | Red.convEnumFlt: the type read in another unit's enum table | C/SemTestsEnumFloat `enum_to_double` | not measured |
+| `ef-ub-slice` | C/Expr | RedUB.enumFlt: undefined whether or not the conversion on the compatible type is of the slice | C/SemTestsEnumFloat `benum_from_double_stuck` | not measured |
+| `ef-ub-nostep` | C/Expr | RedUB.enumFlt: undefined even when the conversion steps | C/SemTestsEnumFloat `enum_to_double_not_ub` | not measured |
+| `ef-ub-kinds` | C/Expr | RedUB.enumFlt: any conversion kind | C/SemTestsEnumFloat `enumFlt_ub_kinds` | not measured |
+| `ef-red-unit0` | C/Expr | Red.convEnumFlt: the type read in unit 0's table | C/SemTestsEnumFloat `unit1_to_enum` | not measured |
+| `ef-ub-unit0` | C/Expr | RedUB.enumFlt: the type read in unit 0's table | C/SemTestsEnumFloat `unit1_to_enum_ub` | not measured |
