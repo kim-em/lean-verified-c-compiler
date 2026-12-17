@@ -47,9 +47,8 @@ refusing common programs keeps out, listed under *The decision-72
 refusals*, *Not yet kept out*. Where the baseline is not C17 the
 sentence names it (GCC's builtins or images, GNU C, TS 6010's
 disambiguation, C23, the loaded image). *The profile and its costs*
-lists them in its less-defined table, the anchored entries one by one
-and the others by the refusal or open row that covers them; the
-in-place sentences are the complete inventory.
+indexes a selection of them in its less-defined table; the in-place
+sentences are the complete inventory.
 
 The memory model is the one fixed by the milestone-2 spike
 (`docs/design/MEMORY-SPIKE.md`, `VerifiedCCSpec/Spike/Mem.lean`), generalised
@@ -3269,8 +3268,8 @@ defined). With `x = y = 0` and `pick()` returning `x ? &x : &y`, `*pick() += (x 
 1)` are defined in C17, and go wrong here when `pick` runs after `x =
 1` and returns `&x`; so do `(x = 1) + (peek() && x)` with `peek()`
 returning `x`, and, with `flag` 0 initially, `((x = 1) + mark()) + (flag
-&& x)` with `mark()` doing `flag = x` and returning 0: a call's body can order any two accesses of the
-expression. *Less defined than C17 (6.5.2.2p10, 6.5p2): kept
+&& x)` with `mark()` doing `flag = x` and returning 0: a call's body can order two accesses of the
+expression when one is sequenced before it and the other after it (not two of its own arguments, as in `h(x = 1, x)`, which both precede it). *Less defined than C17 (6.5.2.2p10, 6.5p2): kept
 out by* `slice.call-order` (tests/intake/reject/call-order.c). A call's return also marks, as
 settled by it, the evaluated first operand of every sequenced operator
 on the path from the root of the full expression to the call whose
@@ -5135,7 +5134,7 @@ activation has none.
   structure's bytes indeterminate, the choice 7.16.1.3p2 allows ("may
   modify ap so that it is no longer usable"); a later `va_arg` or
   `va_end` on it, without a new `va_start` or `va_copy`, has no step
-  (`va_arg_after_end_no_step`). GCC's `va_end` does nothing. A character read of `ap`'s bytes after `va_end`, or a copy of them, loads indeterminate bytes (`Decode.indet`), and a use that needs the value (a branch on it, arithmetic) is then undefined as a use of an indeterminate value: the model deliberately poisons them. C17 lets `va_end` modify `ap` so that it is no longer usable as a `va_list` (7.16.1.3p2), but its bytes stay readable as characters (6.2.6.1p4–5), and a no-op `va_end`, as GCC's, leaves them as they were (#267, round 18). *Less defined than C17 (7.16.1.3p2, 6.2.6.1p4): kept out by* `slice.function` (no variadic definition, so no `va_start`: tests/intake/reject/va-end-bytes.c, the definition with no caller; variadic.c, a call) and `slice.expr` (`va_end` and the other varargs builtins are refused; tests/intake/reject/va-end-builtin.c).
+  (`va_arg_after_end_no_step`). GCC's `va_end` does nothing. After `va_end` the model deliberately poisons `ap`'s bytes: a copy of them (`Red.memcpy`, 7.24.2.1p2) carries the poisoned bytes as they are; a character load of one gives an indeterminate value (`Decode.indet`, 6.2.6.1p4–5), which can be discarded or copied on; and a use that needs the value (a branch on it, arithmetic) is then undefined as a use of an indeterminate value. C17 lets `va_end` modify `ap` so that it is no longer usable as a `va_list` (7.16.1.3p2), but its bytes stay readable as characters (6.2.6.1p4–5), and a no-op `va_end`, as GCC's, leaves them as they were (#267, round 18). *Less defined than C17 (7.16.1.3p2, 6.2.6.1p4): kept out by* `slice.function` (no variadic definition, so no `va_start`: tests/intake/reject/va-end-bytes.c, the definition with no caller; variadic.c, a call) and `slice.expr` (`va_end` and the other varargs builtins are refused; tests/intake/reject/va-end-builtin.c).
 * `va_copy(dest, src)` (7.16.1.2; `Red.vaCopy`) needs bytes in `src`
   that read as a `va_list` (`VaListGet`: an integer `gp_offset`; an
   indeterminate one has no step) and copies its 24 bytes into `dest`: the structure holds no
@@ -10149,10 +10148,12 @@ that will read the fields, with their further values, come later
 undefined where C17 is defined, or allow an outcome C17 excludes, each
 kept out of the compiler's domain by an intake refusal, blocked on a
 named refusal PR, or, in the *Not yet kept out* row, open and waiting
-for a ruling or for an agreed fix (decision 72; *Conventions*). Entries
-tagged in place without an anchor are covered by the row of the refusal
-or section they name; the in-place sentences (*Less defined than ...*)
-are the complete list. One row, `c17-127`, is
+for a ruling or for an agreed fix (decision 72; *Conventions*). The
+table is a selected index: an entry tagged in place without an anchor
+may have no row (those kept out by `slice.range`, `slice.fenv`,
+`slice.conv`, `slice.function`, `slice.attribute` or `profile.vla`,
+among others); the in-place sentences (*Less defined than ...*) are the
+complete list. One row, `c17-127`, is
 less defined than C99, not C17: a C99-only departure. The other entries in
 that direction are under *Restrictions of the supported domain* and
 *Known imprecisions*.
@@ -10403,9 +10404,10 @@ justified*):
    Measured against the project's assembly operand contract (a
    memory output is a write the block may make at any point, operands
    are unsequenced, the contract's precondition holds), only the last,
-   the packed memory operand, is less defined than GCC, which passes the
-   address and lets x86 access it unaligned. The first three are
-   classified by that contract, not by GCC: C17 J.5.10 names the
+   the packed memory operand, is less defined, against GCC, which passes
+   the address and lets x86 access it unaligned. The first three are
+   classified by that contract; against GCC's observed behaviour one of
+   them is also less defined (the `const` output below): C17 J.5.10 names the
    extension and gives no operand rule, and GCC can still emit a block
    the semantics makes undefined (`const int c = 1; ... __asm__
    volatile("" : "=m" (*(int *)&c)); return c;` is an ordinary return
@@ -10415,7 +10417,8 @@ justified*):
    function's precondition. All four are kept out
    by `slice.asm` (tests/lean/IntakeTests.lean, the `asm` guards): the
    slice has no `asm`. *Less defined than GCC's `asm`, for the packed
-   memory operand: kept out by* `slice.asm`.
+   memory operand, and, against GCC 11.5's observed behaviour, for a
+   `const` object as a memory output: kept out by* `slice.asm`.
 15. **Objects an `asm` template names without an operand** (restricting
    the guarantee; *Inline assembly*, *Symbols named in a template*). A
    block that accesses a private object of the units (one never shared,
@@ -10491,7 +10494,11 @@ behaviour lets the target do anything after the trace prefix of a source
 execution that reaches it, which constrains nothing when the prefix is
 empty (PLAN.md, *Refinement*). An outcome C17 excludes lets a wrong
 result count as correct. Documenting such an
-entry is not enough: the intake keeps its programs out. Entries above
+entry is not enough: the intake keeps its programs out (the slice
+check with the driver's frontend profile, `frontendProfile`, which
+refuses some sources, such as a folded `__atomic_is_lock_free`, before
+the tree the check sees; a client of the tree alone does not get
+those refusals). Entries above
 and elsewhere in this document that are less defined than C17 say so in
 a sentence of the form "*Less defined than C17 (clause): kept out by*
 the refusal (its test)", or "*not yet kept out*" (with another baseline
@@ -10580,7 +10587,9 @@ over-approximation, and refuses more than the programs it is for:
   that may be to the same object. A call's body is indeterminately
   sequenced with every evaluation of the full expression not otherwise
   sequenced with it (6.5.2.2p10: in `h(x = 1)` the argument precedes the
-  body), so it can order any two of them, and what the program
+  body), so it can order two of them when one precedes the body and the
+  other follows it (two of its own arguments both precede it; the guard
+  still counts such a pair, conservatively), and what the program
   then does can depend on the order it took: with `x = y = flag = 0`,
   `*pick() += (x = 1, 1)` (`pick` returning `x ? &x : &y`), `(x = 1) +
   (peek() && x)`, `((x = 1) + mark()) + (flag && x)` (`mark` doing `flag
@@ -10733,10 +10742,11 @@ profile refusal; the qualifier-removing comparison, issue #406):
   `const`, which is not a qualification-adding conversion, so
   `Conv.ptrToPtr` checks the referenced type's alignment (*Alignment*):
   with a misaligned pointer the environment passes, the comparison is
-  undefined here, where C17 defines the conversion back from a pointer
-  to a qualified version of the type (6.3.2.3p2) and the equality
-  comparison of two pointers to qualified or unqualified versions of
-  compatible types (6.5.9p2). The elaborated conversion cannot be told
+  undefined here, where C17 allows the equality comparison of two
+  pointers to qualified or unqualified versions of compatible types
+  (6.5.9p2) and defines its result (6.5.9p6) with no alignment
+  requirement: the qualifier-removing conversion is the frontend's, not
+  the program's, and C17's comparison has no conversion that could fail. The elaborated conversion cannot be told
   apart from one the program writes, so the fix is in the comparison's
   typing.
 
@@ -11539,7 +11549,11 @@ checked for compatibility (*Type compatibility*).
   of rows whose size nothing gives here), and committing by 0 commits
   nothing. It needs the compiler's proof to know
   that the operand of a decay in the slice is never an unresolved
-  ambiguous pointer. *Less defined than TS 6010's user disambiguation: kept out by* `slice.type` (tests/intake/reject/ptr-to-array.c, the decay of `*p` for a pointer to an array, checking the refusal path only, and matrix.c: no pointers to arrays or arrays of arrays).
+  ambiguous pointer. The uncommitted decay only adds defined paths (the
+  more-defined part above), so there is no less-defined part; the
+  intake refuses the form anyway (`slice.type`;
+  tests/intake/reject/ptr-to-array.c and matrix.c: no pointers to arrays
+  or arrays of arrays).
 * The initialisation of a structure, union or array of them by an
   initialiser list zeroes the whole object first (`Step.initAgg`, as the
   lowering does), the explicitly initialised members included. Reached
@@ -11547,10 +11561,10 @@ checked for compatibility (*Type compatibility*).
   reads the object (`struct o v = { .s = again ? v.s : seed };`) then
   reads zeros, where C17 6.2.4p6 keeps the members' previous values until
   their stores (6.7.9p19, p21 initialise only the omitted subobjects
-  implicitly). The intake refuses the jump (`slice.goto-back`). The fix
+  implicitly). The intake refuses the jump (`slice.goto-reinit`). The fix
   is to zero only the bytes no store step covers, in the semantics and
   the lowering. (A single expression for the whole object, `wholeInit`,
-  is not zeroed first.) *Less defined than C17 (6.2.4p6): kept out by* `slice.goto-reinit` (tests/intake/reject/goto-reinit.c) and `slice.goto-back` (tests/intake/reject/goto-back.c).
+  is not zeroed first.) *Less defined than C17 (6.2.4p6): kept out by* `slice.goto-reinit` (tests/intake/reject/goto-reinit.c).
 * The home of an external definition is a unit of the program
   (`ExtDefOK`), so the definition's type can only name the structures,
   unions and enumerations some unit's tables have. If two units declare
@@ -11696,7 +11710,7 @@ checked for compatibility (*Type compatibility*).
   the pair is then refused by the link check, as `C.Linked.WF` does not
   hold (DriverTests `link_compat_c17`). The layout requirement is to be
   revisited with the typed blocks and subobject provenance of the
-  redesign (decisions 51 and 52). *Less defined than C17 (6.2.7p1, 6.7.6.2p6): kept out by* `slice.member` for a member selection (tests/intake/reject/flexarray-compat.c) and by the varargs refusals for `va_arg` (7.16.1.1; `slice.function` for a variadic definition, tests/intake/reject/variadic.c; `va_arg` itself by `slice.expr`, `ExprNode.forbidden?`, untested on its own); a unit that only passes pointers is accepted and the pair is unlinkable, which is no undefined behaviour (the link check, DriverTests `link_compat_c17`).
+  redesign (decisions 51 and 52). *Less defined than C17 (6.2.7p1, 6.7.6.2p6): kept out by* `slice.member` for a member selection (tests/intake/reject/flexarray-compat.c) and by the varargs refusals for `va_arg` (7.16.1.1; `slice.function` for a variadic definition, tests/intake/reject/variadic.c; `va_arg` itself by `slice.expr`, `ExprNode.forbidden?`, tests/intake/reject/va-arg.c); a unit that only passes pointers is accepted and the pair is unlinkable, which is no undefined behaviour (the link check, DriverTests `link_compat_c17`).
 * More defined than C17 for members that differ only in an alignment
   specifier: `memberMatch` does not compare a member's recorded
   alignment, so `struct S { _Alignas(8) int x; long y; }` in an
@@ -12105,8 +12119,12 @@ checked for compatibility (*Type compatibility*).
   ISO C leaves the outcome to the implementation's expansion. GNU C:
   GCC's expansion is a statement expression, whose evaluation GCC's
   manual says is not interleaved with the rest of the expression "as
-  with a function call", and the semantics already delays the
-  compound's read past its start (`Step.stmtExprS`, `RExpr.rmwOpen`).
+  with a function call" (*Statement Exprs*, docs/SOURCES.md), and the
+  semantics already delays the compound's read past its start
+  (`Step.stmtExprS`, `RExpr.rmwOpen`). That the compound assignment is
+  then a single evaluation relative to it, as C17 6.5.16.2p3 says of an
+  indeterminately sequenced call, is the profile's reading of that rule,
+  not a GCC guarantee (GCC 11.5's code for the fixture has that order).
   The model: no statement expression settles the enclosing expression's
   earlier writes as a call does (no `byCall` marking, `PlugRet`): the
   comma settles `i = 1` for the compound's store (`WriteClash`), but

@@ -655,9 +655,11 @@ hand-made expressions over the table `cs` (entry 11 the union
 #guard ids? "struct S { unsigned long tags[2]; int *p; } s; unsigned long w;
   void f(void) { __builtin_memcpy(&s.tags[1], &w, 8); __builtin_memcpy(&s.tags[0], &w, 16); }" == some []
 -- An index under a cast that changes its value has no known offset
--- (Claude review, round 16); under one that keeps it, it does.
-#guard ids? "struct S { unsigned long tag; int *p; } s; unsigned long w;
-  void f(void) { __builtin_memcpy(&s.tag + 4294967296L - (int)4294967296UL, &w, 8); }" == some ["slice.ptr-bytes"]
+-- (Claude review, round 16): every pointer the arithmetic forms is in
+-- `tags`, and the copy reaches `p`; under a cast that keeps it, it does.
+#guard ids? "struct S { char tags[5000000000UL]; int *p; }; char w[16];
+  void f(struct S *ps) { __builtin_memcpy(ps->tags + 4999999990L - (int)4294967295u, w, 16); }" ==
+  some ["slice.ptr-bytes"]
 #guard ids? "struct S { unsigned long tag; int *p; } s; unsigned long w;
   void f(void) { __builtin_memcpy(&s.tag + (long)0, &w, 8); }" == some []
 -- Within the member, at a constant offset, it stays in.
@@ -771,6 +773,10 @@ theorem d72_union_addr :
 
 def qL : Expr := .mk (.var (.local "q")) cpTy .lvalue pos0
 def starQ : Expr := .mk (.deref (rv qL) false) charTy .lvalue pos0
+/-- A `char` or `_Bool` value promoted to `int` (C17 6.3.1.1p2). -/
+def prom (e : Expr) : Expr := .mk (.conv .intPromotion e false false) intTy .rvalue pos0
+/-- A value converted to `int` as if by assignment (C17 6.5.16.1p2). -/
+def asgConv (e : Expr) : Expr := .mk (.conv .assign e false false) intTy .rvalue pos0
 
 /-- `(g.m = 1) + g.c` and `(g.m = 1) + *q` are refused
 (`Slice.fullChecks`), `g.m = g.c` and `g.m = *q` are not: these check
@@ -778,10 +784,10 @@ the root's exemption as a shape only (a store from an overlapping object
 is a separate matter, C17 6.5.16.1p3; the source guards use computed
 right operands such as `g.i = (g.u != 0)`). -/
 theorem d72_union_unseq :
-    rejIds (Slice.fullChecks cs [] (addI (asg gM one) (rv gC))) = ["slice.union-unseq"] ∧
-      rejIds (Slice.fullChecks cs [] (asg gM (rv gC))) = [] ∧
-      rejIds (Slice.fullChecks cs [] (addI (asg gM one) (rv starQ))) = ["slice.union-unseq"] ∧
-      rejIds (Slice.fullChecks cs [] (asg gM (rv starQ))) = [] := by
+    rejIds (Slice.fullChecks cs [] (addI (asg gM one) (prom (rv gC)))) = ["slice.union-unseq"] ∧
+      rejIds (Slice.fullChecks cs [] (asg gM (asgConv (rv gC)))) = [] ∧
+      rejIds (Slice.fullChecks cs [] (addI (asg gM one) (prom (rv starQ)))) = ["slice.union-unseq"] ∧
+      rejIds (Slice.fullChecks cs [] (asg gM (asgConv (rv starQ)))) = [] := by
   decide +kernel
 
 def iL : Expr := .mk (.var (.local "i")) intTy .lvalue pos0
@@ -805,9 +811,9 @@ def mcpy : Expr :=
 /-- `i++ + __builtin_add_overflow(...)` is refused when `i`'s address is
 taken (`Slice.fullChecks`), not otherwise. -/
 theorem d72_builtin_rmw :
-    rejIds (Slice.fullChecks cs ["i"] (addI iPP ovf)) = ["slice.builtin-rmw"] ∧
-      rejIds (Slice.fullChecks cs [] (addI iPP ovf)) = [] ∧
-      rejIds (Slice.fullChecks cs ["i"] (addI (rv iL) ovf)) = [] ∧
+    rejIds (Slice.fullChecks cs ["i"] (addI iPP (prom ovf))) = ["slice.builtin-rmw"] ∧
+      rejIds (Slice.fullChecks cs [] (addI iPP (prom ovf))) = [] ∧
+      rejIds (Slice.fullChecks cs ["i"] (addI (rv iL) (prom ovf))) = [] ∧
       rejIds (Slice.fullChecks cs ["i"] (addI iPP mcpy)) = ["slice.builtin-rmw"] := by
   decide +kernel
 
@@ -831,7 +837,7 @@ def ptrCs : Array Composite :=
       { name := some "p", type := ipTy, offset := 8, align := 8 }] 16 8]
 def voidPtr : QualType := .mk (.pointer (.mk .void {} none)) {} none
 def toVoid (t : QualType) (n : String) : Expr :=
-  .mk (.conv .pointerToPointer (.mk (.var (.local n)) (.mk (.pointer t) {} none) .rvalue pos0) false false) voidPtr .rvalue pos0
+  .mk (.conv .pointerToPointer (rv (.mk (.var (.local n)) (.mk (.pointer t) {} none) .lvalue pos0)) false false) voidPtr .rvalue pos0
 def n8 : Expr := .mk (.intConst 8) (.mk (.int .ulong) {} none) .rvalue pos0
 
 /-- A member access to a union of two members holding a pointer is
@@ -869,7 +875,10 @@ def addrDerefGN : Expr :=
 def n16 : Expr := .mk (.intConst 16) (.mk (.int .ulong) {} none) .rvalue pos0
 def intTy' : QualType := .mk (.int .int) {} none
 /-- `(void *)(&g.tag + 4294967296L - (int)4294967296UL)`: the cast makes the
-index 0, so the offset is `2^35`, not 0 (Claude review, round 16). -/
+index 0, so the offset is `2^35`, not 0 (Claude review, round 16). A
+synthetic witness for `copyWithin` alone: its first addition already
+leaves `g.tag` (C17 6.5.6p8); the source guard above has a valid
+intermediate pointer. -/
 def addrCastIdx : Expr :=
   let big : Expr := .mk (.intConst 4294967296) longTy .rvalue pos0
   let cast : Expr := .mk (.conv .cast (.mk (.intConst 4294967296) (.mk (.int .ulong) {} none) .rvalue pos0)
@@ -896,12 +905,14 @@ theorem d72_ptr_bytes_range :
       Slice.memcpyRangeOk ptrCs addrCastIdx n8 = false ∧ Slice.memcpyRangeOk ptrCs addrCastZero n8 = true := by
   decide +kernel
 
-/-- `__builtin_memcpy` onto a pointer from a `long` is refused
-(`Slice.memcpyPtrOk`), between two `int *`, or two `long`, not; half a
-pointer between two `int *` is. -/
+/-- `__builtin_memcpy` onto a pointer from a `long`, or onto a `long` from
+a pointer, is refused (`Slice.memcpyPtrOk`), between two `int *` (also
+of no bytes), or two `long`, not; half a pointer between two `int *` is. -/
 theorem d72_ptr_bytes_memcpy :
       Slice.memcpyPtrOk cs (toVoid ipTy "q") (toVoid longTy "n") n8 = false ∧
+      Slice.memcpyPtrOk cs (toVoid longTy "n") (toVoid ipTy "q") n8 = false ∧
       Slice.memcpyPtrOk cs (toVoid ipTy "q") (toVoid ipTy "r") n8 = true ∧
+      Slice.memcpyPtrOk cs (toVoid ipTy "q") (toVoid ipTy "r") (.mk (.intConst 0) (.mk (.int .ulong) {} none) .rvalue pos0) = true ∧
       Slice.memcpyPtrOk cs (toVoid longTy "q") (toVoid longTy "r") n8 = true ∧
       Slice.memcpyPtrOk cs (toVoid ipTy "q") (toVoid ipTy "r") (.mk (.intConst 4) (.mk (.int .ulong) {} none) .rvalue pos0) =
         false := by

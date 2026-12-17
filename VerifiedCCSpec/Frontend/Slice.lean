@@ -129,8 +129,12 @@ docs/design/SLICES.md).
 
 * **Decision 72.** Programs on which the semantics is less defined
   than C17 are kept out, apart from the open cases docs/C-SEMANTICS.md
-  lists (`checkD72`; docs/C-SEMANTICS.md, *The decision-72 refusals*,
-  *Not yet kept out*):
+  lists, by this check together with the driver's frontend profile
+  (`Driver/Frontend.lean`, `frontendProfile`), which refuses some
+  sources before they are elaborated to a tree this check accepts (a
+  folded `__atomic_is_lock_free` drops its argument's evaluation); for
+  a client of the tree alone, those cases stay open (`checkD72`;
+  docs/C-SEMANTICS.md, *The decision-72 refusals*, *Not yet kept out*):
   - `slice.union-addr`: the address of a union's member or a subobject
     of one, unless dereferenced directly (under pointer arithmetic, only
     an array's elements, also through `&*`; not through a conditional);
@@ -2318,9 +2322,9 @@ def memcpyPtrOk (cs : Array Composite) (d s n : Expr) : Bool :=
   | _, _ => true
 
 /-- An integer constant, also under one conversion to an integer type
-other than `_Bool` that holds its value (the frontend only promotes a
-pointer-arithmetic index, so the conversion is a promotion or the
-program's own cast): the conversion leaves the value unchanged. A
+other than `_Bool` that holds its value (a promotion, a conversion the
+frontend inserts, or the program's own cast): the conversion leaves the
+value unchanged. A
 conversion that would change it (`(int)4294967295u`, an unsigned cast of
 a negative enumeration constant) gives `none`, so `copyWithin` refuses
 rather than measure with the wrong offset. -/
@@ -2698,7 +2702,9 @@ initialiser's value).
   sequenced with every evaluation of the expression not otherwise
   sequenced with it (6.5.2.2p10: its arguments and designator precede
   it),
-  so it can order any two of them, and the program can depend on which
+  so it can order two of them when one precedes the body and the other
+  follows it (two of its own arguments both precede it; such a pair is
+  still counted, conservatively), and the program can depend on which
   order it took: with `x = y = flag = 0`, `*pick() += (x = 1, v, 1)` (`pick`
   returning `x ? &x : &y`), `(x = 1) + (peek() && x)`, `((x = 1) +
   mark()) + (flag && x)` (`mark` doing `flag = x` and returning 0), `(x =

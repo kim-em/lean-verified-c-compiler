@@ -84,8 +84,9 @@ is not yet kept out (decision 72: "*Less defined than C17 (clause):
 kept out by*", "*: blocking*" or "*: not yet kept out*", the last
 listed under docs/C-SEMANTICS.md's *Not yet kept out*). The section
 *The profile and its costs* lists every anchored entry (`c17-N`) of
-both directions in a table, and the less-defined parts tagged without
-an anchor by the row of the refusal that covers them: the tagged entries are in one place,
+both directions in a table, and indexes a selection of the less-defined
+parts tagged without an anchor (the in-place sentences are the complete
+inventory): the tagged entries are in one place,
 beside the links to *Restrictions of the supported domain* and *Known
 imprecisions*. Later PRs of this task update the entries
 and rows they change, and give a new entry the next free anchor number.

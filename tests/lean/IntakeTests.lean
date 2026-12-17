@@ -1002,7 +1002,7 @@ private def has (id : String) (src : String) : Bool :=
 #guard has "slice.type" "struct S { int a; }; _Atomic(struct S) g(void) { struct S s = {1}; return s; }"
 -- Each by the signature check itself (its message names the role): a
 -- called declaration (its call needs an atomic argument, refused too), and
--- a definition with nothing else refused.
+-- a definition with no rejected expression in its body.
 #guard (sigAt? ("struct S { int a; };\n" ++ "ext" ++ "ern" ++
     " int g(_Atomic(struct S) arg);\nint f(void) { _Atomic(struct S) s; return g(s); }")).map
   (·.any fun (m, l) => m.startsWith "a parameter of 'g'" && l == 2) == some true
