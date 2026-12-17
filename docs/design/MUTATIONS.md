@@ -4762,7 +4762,14 @@ The frontend now gives an initialiser's steps in list order
 refuses exactly what it refused before: `s1-init-order-no-sort`,
 `s1-path-layout-head` and `s1-path-layout-rest` were added, killed by
 `init_order_list_steps`, and `s1-init-order`, `s1-init-order-pure` and
-`s1-init-order-adjacent` (hunks unchanged) were run again. A reference
+`s1-init-order-adjacent` (hunks unchanged) were run again. The frontend
+evaluates a value after the first that names the object into a
+temporary before the object's stores (`hoistSelfReads`), so
+`Slice.checkHoisted` refuses such a value when it may read or modify an
+object: `s1-hoisted-block`, `s1-hoisted-reads` and `s1-hoisted-names`
+were added, killed by `init_hoisted_rejected`. `entryVal` converts from the frontend's `_Atomic int` incoming
+type of a K&R `_Atomic _Bool` parameter too: `atom-entry-atomic-incoming`
+was added. A reference
 through another name of a symbol `__asm__` labels share
 (`VarRef.global _ (some n)`) is refused under `slice.asm-shared`
 (`s1-asm-shared-forbidden`, `s1-asm-shared-node`,
@@ -4782,6 +4789,10 @@ killed in their named tests.
 | `s1-init-order-no-sort` | Frontend/Slice | Slice.layoutStores: the stores are kept in list order, not sorted into layout order | tests/lean/IntakeTests `init_order_list_steps` | |
 | `s1-path-layout-head` | Frontend/Slice | Slice.pathLayoutLE: an earlier first step does not put a path first | tests/lean/IntakeTests `init_order_list_steps` | |
 | `s1-path-layout-rest` | Frontend/Slice | Slice.pathLayoutLE: the steps after an equal first step are not compared | tests/lean/IntakeTests `init_order_list_steps` | |
+| `atom-entry-atomic-incoming` | C/Step | entryVal: an argument to a K&R atomic integer parameter whose incoming type is atomic (the frontend's, lean-c-frontend#143) is not converted | C/SemTestsAtomics `knr_atomic_bool_bind_atomic_incoming` | |
+| `s1-hoisted-block` | Frontend/Slice | Slice.checkStmt: a block's values evaluated before the stores of the object they name are not looked at | tests/lean/IntakeTests `init_hoisted_rejected` | the hoisted-value guards |
+| `s1-hoisted-reads` | Frontend/Slice | Slice.hoistedSelfRef?: a hoisted value that reads nothing is refused | tests/lean/IntakeTests `init_hoisted_rejected` | |
+| `s1-hoisted-names` | Frontend/Slice | Slice.hoistedSelfRef?: a value naming the object the run after it initialises is not taken for a hoisted one | tests/lean/IntakeTests `init_hoisted_rejected` | |
 | `s1-asm-shared-forbidden` | Frontend/Slice | Slice.ExprNode.forbidden?: a reference through another name of a shared symbol is not forbidden | tests/lean/IntakeTests `asm_shared_rejected` | |
 | `s1-asm-shared-node` | Frontend/Slice | Slice.checkNode: a reference through another name of a shared symbol is in the slice | tests/lean/IntakeTests `asm_shared_rejected` | |
 | `s1-asm-shared-callee` | Frontend/Slice | Slice.checkCallee: a call through another name of a shared symbol is in the slice | tests/lean/IntakeTests `asm_shared_rejected` | |

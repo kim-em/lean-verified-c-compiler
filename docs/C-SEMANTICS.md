@@ -3542,7 +3542,7 @@ object.
   (lean-c-frontend's `docs/AST.md`, `init.override`), so `Step.initStore`
   never sees `f()` in `int a[1] = { [0] = f(), [0] = 0 };`; C17 permits
   but does not require skipping that evaluation (6.7.9p19 and its
-  footnote). <a id="c17-38"></a>*More defined than C17 (6.7.9p19): forbids* evaluating an overridden initialiser whose effects would be observable (the elaborated program never runs it), and inferring from an overridden initialiser that its evaluation is defined, or discarding the execution on that basis (`int a[1] = { [0] = 1 / n, [0] = 42 };` gives 42 with `n` zero, and `n != 0` may not be assumed). <a id="c17-39"></a>*More defined than C17 (6.7.9p23): forbids* a schedule of the initialisers that changes an observation relative to evaluating each immediately before its own store, in the frontend's step order (evaluating `f()` and `g()` of `{f(), g()}` before either store stays allowed when nothing can observe the array; evaluating `a[0]` of `{1, a[0]}` before the store of 1 does not) (layout order, which differs from list order with designators: `{ [1] = f(), [0] = g() }` runs `g()` first; that the stores then follow layout order, not 6.7.9p19's list order, is a separate departure, under *Known imprecisions*). An initialiser whose value cannot be stored is
+  footnote). <a id="c17-38"></a>*More defined than C17 (6.7.9p19): forbids* evaluating an overridden initialiser whose effects would be observable (the elaborated program never runs it), and inferring from an overridden initialiser that its evaluation is defined, or discarding the execution on that basis (`int a[1] = { [0] = 1 / n, [0] = 42 };` gives 42 with `n` zero, and `n != 0` may not be assumed). <a id="c17-39"></a>*More defined than C17 (6.7.9p23): forbids* a schedule of the initialisers that changes an observation relative to evaluating each immediately before its own store, in the frontend's step order (evaluating `f()` and `g()` of `{f(), g()}` before either store stays allowed when nothing can observe the array; evaluating `a[0]` of `{1, a[0]}` before the store of 1 does not) (the steps are in list order since lean-c-frontend 63fa194: the explicit writes follow 6.7.9p19's list order, and `{ [1] = f(), [0] = g() }` runs `f()` first, one of the evaluation orders 6.7.9p23 leaves unspecified; a value after the first that names the object the frontend evaluates before every store, `hoistSelfReads`, which the intake refuses when it may read or modify an object, `Slice.checkHoisted`). An initialiser whose value cannot be stored is
   undefined (`Step.initUB`).
 * **Selection and iteration** (6.8.4, 6.8.5): the controlling expression
   is a full expression compared with 0 (`truth`); branching on an
@@ -7352,15 +7352,19 @@ asks it (`enum e : unsigned int { A };` and `enum e { A };` are
 incompatible), and on one target compatible underlying types are the
 same type. The three: First, the layout `CompMatch` asks, above.
 Second, `Linked.WF.knrProto` refuses every
-old-style definition that a prototype declares with an atomic parameter
-the promotions could change (`promoChanges`, which has no enum tables:
-`_Atomic` of an integer type of rank below `int`, of `float` or of any
-enumerated type, also one whose compatible type is `unsigned int`, which
-`promoChangesIn` counts as unchanged), whatever the prototype, so `int f(_Atomic short);` against `int f(x) _Atomic
-short x; { ... }` is refused. The frontend records the atomic type as
-the parameter's incoming type, not a promoted type, and compilers differ
-on these: GCC 11 accepts `int f(_Atomic int);` against `int f(x) _Atomic
-short x; { ... }`, Clang 15 refuses it. Other atomic parameters
+old-style definition that a prototype declares with a parameter whose
+recorded incoming type is atomic and changed by the promotions
+(`promoChanges`, which has no enum tables: `_Atomic` of an integer type
+of rank below `int`, of `float` or of any enumerated type, also one
+whose compatible type is `unsigned int`, which `promoChangesIn` counts
+as unchanged), whatever the prototype. Since lean-c-frontend 1c6036c
+(#143) the frontend records an atomic parameter's incoming type with
+its base promoted (`_Atomic short` comes in as `_Atomic int`), so the
+guard does not fire on what it gives: `int f(_Atomic int);` against
+`int f(x) _Atomic short x; { ... }` links (DriverTests
+`link_compat_c17`), as GCC 11 accepts it (Clang 15 refuses it), and `int
+f(_Atomic short);` against it does not, the incoming `_Atomic int` not
+being compatible with `_Atomic short`. Other atomic parameters
 (`_Atomic int`, `_Atomic(int *)`) promote to themselves, so their
 recorded types are compared as they are, and GCC 11 and Clang 15 accept
 the matching declarations.
@@ -9025,7 +9029,7 @@ that will read the fields, with their further values, come later
 | [Unsequenced accesses (6.5p2)](#c17-36) | 6.5p2, 6.5.2.3p3 | treating an unsequenced store to one union member and a read of another of a different size or offset as undefined on the reading of footnote 97 under which the read accesses the stored member's value (C17 does not establish that reading: 6.5.2.3p3 designates the named member, and the footnote explains why the shared bytes affect the result), or assuming that the two do not overlap; either order of the two stays allowed |
 | [Unsequenced accesses (6.5p2)](#c17-37) | 6.5.16.1p3 | assuming that the source and destination of a scalar assignment do not overlap inexactly, or overlap exactly only with compatible types (or treating such an assignment as undefined: `u.i = u.n` for an `int i` and an initialised `unsigned int n` of one union has a step), and, for a structure or union assignment, assuming that an exactly overlapping source has a compatible type (`AggSrcOverlap` excludes equal offsets and compares no types, so an exact overlap of incompatible aggregates reached through a cast has a step) |
 | [Statements](#c17-38) | 6.7.9p19 | evaluating an overridden initialiser whose effects would be observable (the elaborated program never runs it), and inferring from an overridden initialiser that its evaluation is defined, or discarding the execution on that basis (`int a[1] = { [0] = 1 / n, [0] = 42 };` gives 42 with `n` zero, and `n != 0` may not be assumed) |
-| [Statements](#c17-39) | 6.7.9p23 | a schedule of the initialisers that changes an observation relative to evaluating each immediately before its own store, in the frontend's step order (evaluating `f()` and `g()` of `{f(), g()}` before either store stays allowed when nothing can observe the array; evaluating `a[0]` of `{1, a[0]}` before the store of 1 does not) (layout order, which differs from list order with designators: `{ [1] = f(), [0] = g() }` runs `g()` first; that the stores then follow layout order, not 6.7.9p19's list order, is a separate departure, under *Known imprecisions*) |
+| [Statements](#c17-39) | 6.7.9p23 | a schedule of the initialisers that changes an observation relative to evaluating each immediately before its own store, in the frontend's step order (evaluating `f()` and `g()` of `{f(), g()}` before either store stays allowed when nothing can observe the array; evaluating `a[0]` of `{1, a[0]}` before the store of 1 does not) (the steps are in list order since lean-c-frontend 63fa194: the explicit writes follow 6.7.9p19's list order, and `{ [1] = f(), [0] = g() }` runs `f()` first, one of the evaluation orders 6.7.9p23 leaves unspecified; a value after the first that names the object the frontend evaluates before every store, `hoistSelfReads`, which the intake refuses when it may read or modify an object, `Slice.checkHoisted`) |
 | [Statements](#c17-40) | 6.8.5p6 | deleting such a loop, or hoisting code past it on the assumption that it terminates (the profile's `loops`, *The profile and its costs*) |
 | [Compound literals](#c17-41) | 6.2.4p6, 6.7.9p10 | giving the field different values at different uses: the model fixes its bits at the copy, where C17 leaves it indeterminate (an unspecified value at each use, or undefined to use where 6.3.2.1p2 applies); per-bit determinacy removes the choice |
 | [Compound literals](#c17-42) | 6.7.9p23 | evaluating another initialiser between the writes of a zero step over a structure or union, or over an array of scalars (`Red.litZero` zeroes an omitted `int a[2]` member in one step, so an initialiser reaching the earlier instance never sees one element zeroed and the other still holding its old value), and splitting a string initialiser's character writes from its zero-filled tail so that a sibling initialiser runs between them (`Red.litString` writes both in one `Mem.setBytes`: on a re-evaluation of a literal whose `char a[4]` member is initialised by `"x"`, a sibling never sees the new `a[0]` with the old `a[3]`, though 6.7.9p14 and p21 do not tie the explicit characters to the implicit zeros; `Step.initString` does the same for a declared array, *Arrays initialised from a literal*), and moving a zero step relative to the explicit stores: `Red.litZero` takes only the first pending step, so on a re-evaluation of a literal with steps for `.a`, an omitted `.b` and `.c`, a sibling reading the earlier instance never sees the new `c` with the old `b`, though 6.7.9p19 does not place the implicit zero relative to the explicit stores |
@@ -10092,10 +10096,16 @@ checked for compatibility (*Type compatibility*).
   (`Step.initStore` and the other `Step.init*` rules take only the first
   pending step, each initialiser evaluated just before its store), one
   of the orders 6.7.9p23 allows, so this is more defined than C17 where
-  another order would expose undefined behaviour: in `int a[2] = {1,
-  a[0]};` C17 may evaluate `a[0]` before `a[0]` is initialised (an
-  indeterminate read), while here it is always read after the store of
-  1. <a id="c17-107"></a>*More defined than C17 (6.7.9p23): forbids* a schedule of the initialisers that changes an observation relative to evaluating each immediately before its own store, in the frontend's step order (evaluating `f()` and `g()` of `{f(), g()}` before either store stays allowed when nothing can observe the array; evaluating `a[0]` of `{1, a[0]}` before the store of 1 does not) (and treating `int a[2] = {1, a[0]};` as reading an indeterminate value). The order is the frontend's steps', which is initialiser-list order
+  another order would expose undefined behaviour. A value after the
+  first that names the object is the exception: the frontend evaluates
+  it into a temporary before every store of the object (lean-c-frontend
+  63fa194, `hoistSelfReads`), so in `int a[2] = {1, a[0]};` it reads
+  `a[0]` before the store of 1, an indeterminate value, where GCC 11 at
+  `-O0` reads it after (1). The intake refuses such a value when it may
+  read or modify an object (`Slice.checkHoisted`, `slice.init-order`;
+  `init_hoisted_rejected`, tests/intake/reject/init-hoisted.c,
+  init-hoisted-read.c), following GCC (decision 43); main, before the
+  frontend hoisted, admitted `{1, a[0]}`, so this refusal is new. <a id="c17-107"></a>*More defined than C17 (6.7.9p23): forbids* a schedule of the initialisers that changes an observation relative to evaluating each immediately before its own store, in the frontend's step order (evaluating `f()` and `g()` of `{f(), g()}` before either store stays allowed when nothing can observe the array; evaluating `a[0]` of `{1, a[0]}` before the store of 1 does not) (and treating `int a[2] = {1, a[0]};` as reading an indeterminate value). The order is the frontend's steps', which is initialiser-list order
   (C17 6.7.9p19) since lean-c-frontend 63fa194 (kim-em/lean-c-frontend#166):
   each explicit step at its initialiser's place in the flattened list,
   the elements of a GNU range at the range's place in layout order, a
@@ -10115,17 +10125,20 @@ checked for compatibility (*Type compatibility*).
   `init_order_rejected`, tests/intake/reject/init-order.c,
   init-order-struct.c), and accepts such a list of values that read
   nothing (tests/intake/accept/init-order-const.c), for which the two
-  orders give the same object. It refuses exactly the lists it refused
-  before 63fa194; only the test changed, from a descent of source
-  positions in layout-ordered steps to a descent of paths in list-ordered
-  ones. Lifting the refusal means the semantics adopting layout order
+  orders give the same object. `checkInitOrder` refuses exactly the
+  lists it refused before 63fa194; only the test changed, from a descent
+  of source positions in layout-ordered steps to a descent of paths in
+  list-ordered ones. The values the frontend now hoists (above) it no
+  longer sees in place, and `checkHoisted` refuses them instead. Lifting the refusal means the semantics adopting layout order
   (decision 43; docs/COMPLETENESS.md). Zero steps (for an explicit `{}`, GNU and C23, as for
   a member left out) and string steps carry no source position, and
   their place among the steps is the frontend's choice (a zero step right
   after the explicit step before it in layout), which the intake does not
-  rely on: in `int a[3] = { [0] = 1, [2] = (a[1] = 9, 2) };` the zero step
-  of `a[1]` comes right after the store into `a[0]`, so before the comma's
-  write, and the intake refuses it. The
+  rely on: in `int a[3] = { [0] = 1, [2] = (a[1] = 9, 2) };` the
+  frontend evaluates the comma before every store (it names `a`, after
+  the first value), so before the zero step of `a[1]`, which `a[1]`
+  then holds (0), where GCC zeroes `a[1]` first (9), and the intake
+  refuses it (`checkHoisted`; tests/intake/reject/init-hoisted.c). The
   intake refuses an initialiser of `x` with such a step and a value with
   a side effect that names `x` (`Expr.namesLocal`;
   `init_order_names_rejected`, tests/intake/reject/init-order-empty.c,

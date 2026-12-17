@@ -136,6 +136,15 @@ private def range : String := "int g(void); int f(void) { int a[4] = {[0 ... 3] 
 -- comes before the initialisation of `a[0]` in list order (so `a[0] ==
 -- 1`), after it in layout order (GCC's 9).
 #guard ids? "int f(void) { int a[2] = {[1] = (a[0] = 9, 2), [0] = 1}; return a[0]; }" == some ["slice.init-order"]
+-- A value after the first that names the object, which the frontend
+-- evaluates into a temporary before the object's stores (since
+-- lean-c-frontend 63fa194), GCC in layout order among them
+-- (`checkHoisted`): a write (GCC 9, the frontend's order 0) and a read
+-- (GCC 1, the frontend's order an indeterminate value).
+#guard ids? "int f(void) { int a[3] = {[0] = 1, [2] = (a[1] = 9, 2)}; return a[1]; }" == some ["slice.init-order"]
+#guard ids? "int f(void) { int a[2] = {1, a[0]}; return a[1]; }" == some ["slice.init-order"]
+-- The first value is evaluated in place, before every store, in both orders.
+#guard ids? "int f(void) { int a[2] = {(a[1] = 9, 1), 2}; return a[1]; }" == some []
 #guard ids? "struct P { int x, y; }; int g(void); int f(void) { struct P p = {.y = g(), .x = 1}; return p.x; }" ==
   some ["slice.init-order"]
 #guard ids? "int f(int x, int y) { int a[2] = {[1] = x, [0] = y}; return a[0]; }" == some ["slice.init-order"]
@@ -146,9 +155,11 @@ private def range : String := "int g(void); int f(void) { int a[4] = {[0 ... 3] 
 #guard ids? "int f(void) { int a[3] = {[2] = 3, [0] = 1, [1] = 2 * 4}; return a[0]; }" == some []
 -- A range whose replicated constant is written, in layout order, after
 -- a later initialiser with a side effect: list order writes it first, so
--- the side effect's write of `p[1].x` survives (Codex round 3).
+-- the side effect's write of `p[1].x` survives (Codex round 3). The
+-- value names `p` after the first, so the frontend evaluates it before
+-- the stores (`checkHoisted`): refused for that too.
 #guard ids? "struct P { int x, y; }; int f(void) { struct P p[2] = {[0 ... 1].x = 1, [0].y = (p[1].x = 9, 2)}; return p[1].x; }" ==
-  some ["slice.init-order"]
+  some ["slice.init-order", "slice.init-order"]
 -- A range of a structure's members repeats their positions: refused, as
 -- a precaution, when a value has a side effect.
 #guard ids? "struct P { int x, y; }; int g(void); int f(void) { struct P p[3] = {[0 ... 1] = {7, 1}, [2].x = g()}; return p[0].x; }" ==
@@ -677,6 +688,27 @@ theorem init_order_names_rejected :
       idsOf (checkInitOrder "s" #[.store #[.member 0 1] setS]).rejections,
       idsOf (checkInitOrder "s" #[.zero #[.member 0 0], .store #[.member 0 1] callS]).rejections) =
     (["slice.init-order"], ["slice.init-order"], [], [], ["slice.init-order"]) := by
+  decide +kernel
+
+/-- `s` itself at byte offset 5, an lvalue: a value that names `s` and
+reads nothing (`Expr.readsNothing`). -/
+private def nameS : Expr := .mk (.var (.local "s")) intQ .lvalue { file := "t.c", line := 1, col := 5, offset := 5 }
+
+/-- A value the frontend evaluated into a temporary before the
+initialisation of the object it names (`hoistSelfReads`,
+lean-c-frontend 63fa194: `init t` right before `init s`, the value naming
+`s`) is refused when it may read or modify an object (`setS`), in the
+block too, and accepted when it reads nothing (`nameS`); a value naming
+an object initialised before it is no hoisting. -/
+theorem init_hoisted_rejected :
+    (idsOf (checkHoisted #[.init "t" #[.store #[] setS], .init "s" #[.store #[.member 0 0] (readAt 9)]]).rejections,
+      idsOf (checkHoisted #[.init "t" #[.store #[] nameS], .init "s" #[.store #[.member 0 0] (readAt 9)]]).rejections,
+      idsOf (checkHoisted #[.init "s" #[.store #[.member 0 0] (readAt 9)], .init "t" #[.store #[] setS]]).rejections,
+      idsOf (checkHoisted #[.init "u" #[.store #[] setS], .init "t" #[.store #[] setS],
+        .init "s" #[.store #[.member 0 0] (readAt 9)]]).rejections,
+      (idsOf (checkStmt (at_ "t.c") (.block #[] #[.init "t" #[.store #[] setS],
+        .init "s" #[.store #[.member 0 0] (readAt 9)]])).rejections).contains "slice.init-order") =
+    (["slice.init-order"], [], [], ["slice.init-order"], true) := by
   decide +kernel
 
 theorem fun_align_rejected :

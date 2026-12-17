@@ -398,7 +398,9 @@ interface with the environment; a used one does. -/
 #guard rejections "int f(int n) { int i = 0; { l: ; int x; if (i) return x; x = n; i = 1; goto l; } }" = ["slice.goto-back"]
 #guard rejections "int f(int n) { if (n) goto l; n = 3; l: return n; }" = []
 #guard rejections "struct S { int x; }; int f(int n) { { l: ; struct S s = { n ? s.x + 1 : 41 }; if (!n) { n = 1; goto l; } return s.x; } }" = ["slice.goto-reinit"]
-#guard rejections "int f(int n) { { l: ; int a[2] = { n, n ? a[0] : 1 }; if (!n) { n = 1; goto l; } return a[1]; } }" = ["slice.goto-reinit"]
+-- (The second value names `a`, so the frontend evaluates it before the
+-- stores, since lean-c-frontend 63fa194: `slice.init-order` too.)
+#guard rejections "int f(int n) { { l: ; int a[2] = { n, n ? a[0] : 1 }; if (!n) { n = 1; goto l; } return a[1]; } }" = ["slice.init-order", "slice.goto-reinit"]
 #guard rejections "int f(int n) { { l: ; int x = n ? x + 1 : 41; if (!n) { n = 1; goto l; } return x; } }" = []
 
 /- A `switch` is in the slice, but not a `case` label reached past the

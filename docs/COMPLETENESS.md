@@ -108,3 +108,15 @@ compiles; no internal error occurs across the test suite.
   exactly the programs it refused while the frontend gave layout order.
   Lifting the refusal means the semantics adopting GCC's layout order for
   these initialisers, and the intake rule then going.
+* **An initialiser that names the object it initialises, after the
+  first** (`slice.init-order`, `Slice.checkHoisted`). The frontend
+  evaluates such a value into a temporary before every store of the
+  object (lean-c-frontend 63fa194, `hoistSelfReads`); GCC 11 evaluates it
+  in layout order among the stores (`tests/intake/reject/init-hoisted.c`:
+  GCC's `a[1]` is 9, the frontend's order's 0; `init-hoisted-read.c`:
+  GCC reads `a[0]` after its store, the frontend's order before it). So
+  the intake refuses such a value when it may read or modify an object.
+  This refuses programs main admitted before the frontend hoisted
+  (`int a[2] = {1, a[0]};`, whose steps then evaluated `a[0]` in place,
+  after the store of 1). Lifting it needs the frontend to keep the value
+  in place (or the semantics to give GCC's order).

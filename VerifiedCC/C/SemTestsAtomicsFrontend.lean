@@ -452,6 +452,23 @@ partial def objTys (e : Ast.Expr) : List String :=
        [s!"{repr obj.ty.ty}{if obj.ty.quals.volatile then " volatile" else ""}"]
    | _ => []) ++ (operands e.node).flatMap objTys
 
+/-- The incoming types of `f`'s parameters. -/
+def incomingOf (src : String) : Except String (List String) :=
+  match parse src with
+  | .error ids => .error s!"rejected: {ids}"
+  | .ok p => match p.functions.toList.find? (·.name == "f") with
+    | some { body := some b, .. } => .ok (b.params.toList.map fun pa => toString (repr pa.incoming.ty))
+    | _ => .error "no function f with a body"
+
+/-- **A K&R `_Atomic _Bool` parameter's incoming type is `_Atomic int`**
+(lean-c-frontend#143: the base promoted, 6.5.2.2p6, `_Atomic` kept),
+which `entryVal` converts from (`SemTestsAtomics.knr_atomic_bool_bind_atomic_incoming`). -/
+theorem frontend_knr_atomic_incoming : True := by
+  run_tac do
+    expectOk (incomingOf "int f(b) _Atomic _Bool b; { return b; }")
+      ["LeanCFrontend.Ast.CType.atomic (LeanCFrontend.Ast.CType.int (LeanCFrontend.IntKind.int)) 4 4"]
+  trivial
+
 /-- The atomic nodes' object types of the expression statements of `f`. -/
 def objTysOf (src : String) : Except String (List String) :=
   match parse src with

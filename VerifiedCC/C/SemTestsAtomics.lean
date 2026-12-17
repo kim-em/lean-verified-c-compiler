@@ -2232,6 +2232,25 @@ theorem knr_atomic_bool_bind (u : Nat) (d : FunctionDecl) (body : FunctionBody) 
   · subst h0; cases h; exact ⟨by decide, by decide, by decide, by decide, by decide, fun a ha => by cases ha⟩
   · simp [Mem.alloc, Mem.empty, Mem.update, h0] at h
 
+/-- `b` as the frontend records it (lean-c-frontend#143,
+`SemTestsAtomicsFrontend.frontend_knr_atomic_incoming`): its incoming
+type is `_Atomic int`, the base promoted and `_Atomic` kept. -/
+def pKnrABoolA : Param := { var := { name := "b", type := aBoolTy, align := 1, loc := default }, incoming := aIntTy }
+
+/-- **Also with the frontend's `_Atomic int` incoming type**, `f(2)`
+binds `b` to the byte 1 (`entryVal` converts from an atomic integer
+incoming type too). -/
+theorem knr_atomic_bool_bind_atomic_incoming (u : Nat) (d : FunctionDecl) (body : FunctionBody) :
+    ∃ a₁ m₁, BindParams SemTestsVolatile.L (Act.start u d body) Mem.empty [pKnrABoolA] [.int 2] a₁ m₁ [0] ∧
+      ∀ bk, m₁.blocks 0 = some bk → Mem.getBytes bk 0 1 = [.int 1] := by
+  refine ⟨_, _, .cons rfl rfl ⟨SemTestsVolatile.pl2, ?c1⟩ (.mk (.blk rfl rfl rfl (by decide) ?al1) rfl rfl) .nil,
+    fun bk h => by injection h with h; subst h; rfl⟩
+  case al1 => intro pl hc; exact (hc.1 0 _ rfl).1
+  refine SemTestsVolatile.consistent2 (fun b bk h => ?_) (by decide) rfl
+  by_cases h0 : b = 0
+  · subst h0; cases h; exact ⟨by decide, by decide, by decide, by decide, by decide, fun a ha => by cases ha⟩
+  · simp [Mem.alloc, Mem.empty, Mem.update, h0] at h
+
 /-- `x` of `int g(x) _Atomic float x; ...`: passed a `double`. -/
 def pKnrAFlt : Param :=
   { var := { name := "x", type := aFltTy, align := 4, loc := default }, incoming := SemTestsVolatile.dblTy }
