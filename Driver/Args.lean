@@ -310,7 +310,7 @@ def parse (args : List String) : Except String Options := do
   -- Only when the assembler runs: a C or assembly input compiled or
   -- linked (not `-S`, `-E`, `-fsyntax-only`, `-M`, a query or objects
   -- alone).
-  if (o.mode == .compile || o.mode == .link) && !o.syntaxOnly && !o.depsOnly &&
+  if (o.mode == .compile || o.mode == .link) && !o.syntaxOnly && !o.depsOnly && o.queries.isEmpty &&
       o.inputs.any (fun i => i.lang == .c || i.lang == .cpp_output || i.lang == .asm || i.lang == .asmCpp) then
     asInfoOnlyRefusal (asmWordsSrc o.asmArgs)
   discard <| parseCppForwarded o.cppFwd.toList

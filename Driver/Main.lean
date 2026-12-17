@@ -329,6 +329,9 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
   let notChecked ← IO.mkRef (none : Option String)
   -- A freestanding link gets the driver's startup object, assembled in a
   -- private directory (shown, not made, under `-###`).
+  -- What compiling C is known to refuse, refused before the startup
+  -- object is assembled too (`cPreflight` runs again in `build`).
+  if free then cPreflight o fo
   let startDir ← if free && !o.dryRun then some <$> mkTempDir else pure none
   try
     let o ← if free then do

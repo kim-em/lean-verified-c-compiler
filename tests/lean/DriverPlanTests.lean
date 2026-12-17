@@ -245,6 +245,8 @@ private def copies (args : List String) : Option (Array (String × String)) :=
 #guard depWithExt "a.b/prog" == "a.b/prog.d"
 #guard depWithExt "x.tar.gz" == "x.tar.d"
 #guard depWithExt "sub/x.o" == "sub/x.d"
+#guard depWithExt "dir.dot/" == "dir.dot/.d"
+#guard depWithExt "d.x/y" == "d.x/y.d"
 #guard (ok ["-E", "-MD", "x.c", "-o", ".out"]).map (depFileDefault · ⟨"x.c", .c⟩) == some ".d"
 #guard dropExt "sub/y.o" == "sub/y"
 #guard dropExt "a.b/y" == "a.b/y"
@@ -543,6 +545,7 @@ private def commandWrites (tool : Tool) (args : List String) : List String :=
 #guard (ok ["-E", "-Wa,--version", "a.S"]).isSome
 -- Nor a driver query or objects alone (Codex round 6 on PR #155).
 #guard (ok ["--version", "-Wa,--version"]).isSome
+#guard (ok ["--version", "-Wa,--version", "f.s"]).isSome
 #guard (ok ["-Wa,--version", "f.o", "-o", "app"]).isSome
 #guard rejected ["-Wa,--version", "a.c", "-o", "app"]
 #guard (msg ["-c", "-Wa,--target-help", "a.s"]).startsWith "lean-cc: '-Wa,--target-help' is not supported"

@@ -822,13 +822,28 @@ rm -rf "$work"; cp -a "$tmpl" "$work"; printf 'SECTIONS { .text : { *(.text) } }
 printf 'SECTIONS { .t2 : { *(.t2) } } INSERT AFTER .text;\n' > "$tmpl/aug.ld"; printf 'SECTIONS { .text : { *(.text) } }\n' > "$tmpl/vs/dflt.ld"
 refused_with "-T with INSERT and a --default-script found through -L, replacing a file" "ld would search its directories for 'dflt.ld'" -nostdlib f.s -Wl,-e,f -T aug.ld -Lvs -Wl,--default-script=dflt.ld -o vs/v.map
 rm -f "$tmpl/aug.ld" "$tmpl/vs/dflt.ld"
-# A pure linker query reads no script: not refused.
+# A -T script with INSERT beside a plain one: the plain one replaces the
+# default script, which ld does not read (Codex round 7 on PR #155).
+rm -rf "$work"; cp -a "$tmpl" "$work"; printf 'SECTIONS { .t2 : { *(.t2) } } INSERT AFTER .text;\n' > "$work/aug.ld"
+printf 'SECTIONS { .text : { *(.text) } }\n' > "$work/lay.ld"
+(cd "$work" && "$cc" -nostdlib f.s -Wl,-e,f -T aug.ld -T lay.ld -Wl,--default-script=absent.ld -o d3 \
+  && "$cc" -nostdlib f.s -Wl,-e,f -T aug.ld -T lay.ld -Wl,--default-script=absent.ld -o d3) \
+  && pass "-T with INSERT beside a plain -T, a missing --default-script: rebuilt" || fail "-T INSERT and plain -T rebuilt"
+# An absolute name ld cannot open is searched for too.
+refused_with "an absolute version script that does not exist, -Lvs, replacing a file" "ld would search its directories for '/nonexistent-vcc/v.map'" -nostdlib -Lvs -Wl,--version-script,/nonexistent-vcc/v.map f.s -Wl,-e,f -o vs/v.map
+# A linker query reads neither the default script nor the inputs: not
+# refused; but ld reads a script its options name while it parses them,
+# maybe before the query, so that is still checked.
 rm -rf "$work"; cp -a "$tmpl" "$work"; touch "$work/q"
 (cd "$work" && "$cc" -Wl,--version -Wl,--default-script=absent.ld -o q > /dev/null) \
   && pass "-Wl,--version with a missing --default-script and an existing output: answered" || fail "-Wl,--version with an existing output"
-# A positional input that is a FIFO is not opened (its bytes would be
-# consumed): a relocatable rebuild (no unit-record pre-scan, which reads
-# a final link's inputs as ld does) is refused, not hung.
+printf 'INCLUDE frag.ld\n' > "$tmpl/inc.ld"; printf '/* fragment */\n' > "$tmpl/frag.ld"
+refused_with "-T inc.ld (INCLUDE frag.ld) before -Wl,--version, -o frag.ld" "uses INCLUDE" -T inc.ld -Wl,--version -o frag.ld
+rm -f "$tmpl/inc.ld" "$tmpl/frag.ld"
+# A positional input that is a FIFO is not opened by the guard (its bytes
+# would be consumed): a relocatable rebuild is refused, not hung. (A final
+# link's unit-record pre-scan reads its inputs as ld does, and so waits on
+# a FIFO as ld would: docs/DRIVER.md.)
 rm -rf "$work"; cp -a "$tmpl" "$work"; mkfifo "$work/p.o"; touch "$work/f"
 if (cd "$work" && timeout 20 "$cc" -nostdlib -r f.s p.o -o f 2>"$out/fifo.err"); then fail "a FIFO input on a rebuild: accepted"
 elif grep -q "'p.o' is not a regular file" "$out/fifo.err"; then pass "a FIFO input on a relocatable rebuild: refused"

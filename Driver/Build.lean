@@ -278,7 +278,9 @@ dependency file after `-o`: the suffix starts at the file name's last
 `-o dir/.out` gives `dir/.d`, where `withExt` would keep the name of a
 hidden file whole). -/
 def depWithExt (p : String) : String :=
-  let name := fileNameOf p
+  -- The file name is what follows the last `/` (empty for `dir.x/`, as
+  -- GCC gives `dir.x/.d`), not `fileNameOf`'s whole path.
+  let name := (p.splitOn "/").getLast!
   let dir := (p.dropEnd name.length).toString
   match (name.splitOn ".").dropLast with
   | [] => p ++ ".d"
@@ -893,43 +895,67 @@ def linkerQuery (o : Options) : Bool :=
   o.mode == .link && (parseLdForwarded (linkerWords o.items)).toOption.any fun as =>
     as.any fun | .opt s none _ => ldQueryNames.contains s.name | _ => false
 
+/-- The linker options after which GNU ld writes no output, whatever
+else the command line says (Codex round 2 on PR #128): the pure queries
+(`ldQueryNames`), and `--target-help` and `--print-sysroot` (either
+dash), which ld answers and then exits without linking, as measured with
+the host's ld (`-v`, `-V`, `--verbose`, `--print-output-format`,
+`--print-memory-usage` and `--print-map` print and link). Only for
+deciding whether a link to `/dev/null` wrote its output
+(`linkerNoOutput`, `linkProduced`), where no stamp can tell. -/
+def ldNoOutputNames : List String :=
+  ldQueryNames ++ ["--target-help", "-target-help", "--print-sysroot", "-print-sysroot"]
+
+/-- The words the linker reads include an option of `ldNoOutputNames`, so
+that it writes no output (Codex round 2 on PR #128), read as
+`linkerQuery` reads them. -/
+def linkerNoOutput (o : Options) : Bool :=
+  o.mode == .link && (parseLdForwarded (linkerWords o.items)).toOption.any fun as =>
+    as.any fun | .opt s none _ => ldNoOutputNames.contains s.name | _ => false
+
 /-- Issue #19: refuse a link that replaces an existing file when the
 linker may read a file the driver does not see as it reads it:
 * an MRI script (`-c`, `--mri-script`);
-* a file of `ldSearchNames` or of `-T` named by a relative path that is
-  not a readable file in the current directory, where ld looks first
-  (`readableFile`): ld would search its directories for it (a
-  last `--default-script` only without a `-T` script, which overrides
-  it, or with one that uses `INSERT`, which augments it);
+* a file of `ldSearchNames` or of `-T` that is not a readable file as
+  named (`readableFile`; relative, in the current directory, where ld
+  looks first): ld would search its directories for it, also for an
+  absolute name it cannot open (the last `--default-script` only,
+  without a `-T` script or when every `-T` script uses `INSERT`, which
+  augments it rather than replacing it);
 * an input format chosen (`-b`, `--format`);
 * a linker script (of `ldScriptNames`, `-T`, or an input reaching ld
   that is no ELF file nor archive, ordinary or thin) that is not a
   regular file, or that uses a word of `ldScriptReadWords`
   (`scriptReadWord?`).
-The files named as ld reads them are protected by `forwardedReads`. A
-library `-l` finds that is a linker script is not followed (a known
-gap: docs/DRIVER.md). -/
+Under an option after which ld exits without linking
+(`linkerNoOutput`: `--version`, `--help`, …) the default script and the
+inputs are not read, so they are not checked; the scripts and files its
+options name are, as ld reads those while it parses its options, maybe
+before the query. The files named as ld reads them are protected by
+`forwardedReads`. A library `-l` finds that is a linker script is not
+followed (a known gap: docs/DRIVER.md). -/
 def refuseLinkSearch (o : Options) : IO Unit := do
-  unless runsLinker o && !linkerQuery o do return
+  unless runsLinker o do return
+  let query := linkerNoOutput o
   unless (ldOperandsOf o ldMriNames false).isEmpty do
     die "lean-cc: this build replaces an existing file, and the files an MRI linker script (-c, --mri-script) makes ld read are not followed; not supported"
   let ldArgs := (parseLdForwarded (linkerWords o.items)).toOption.getD []
   if ldArgs.any (fun a => a.name? == some "-b" || a.name? == some "--format") then
     die "lean-cc: this build replaces an existing file, and with an input format chosen (-b, --format) which inputs ld reads as linker scripts is not followed; not supported"
   -- ld reads the last `--default-script` only, and only without a `-T`
-  -- script or with one that augments it (`INSERT`, read as bytes as
+  -- script or when each one augments it (`INSERT`, read as bytes as
   -- `scriptWord?` reads them; also a script it cannot read, conservatively).
   let explicit := ldOperandsOf o ["-T", "-script", "--script"] true
-  let augments ← explicit.anyM fun (f : String) => do
+  let augments ← explicit.allM fun (f : String) => do
     try
       if (← System.FilePath.metadata f).type != .file then return true
       return (scriptWord? ["INSERT"] (← IO.FS.readBinFile f)).isSome
     catch _ => return true
-  let defaults := if explicit.isEmpty || augments then
+  let defaults := if query then [] else if explicit.isEmpty || augments then
     (ldOperandsOf o ["-dT", "--dT", "-default-script", "--default-script"] false).getLast?.toList else []
   let searched := ldOperandsOf o (ldSearchNames.filter (!ldScriptNames.contains ·)) false ++ explicit ++ defaults
   for f in searched do
-    unless (System.FilePath.mk f).isAbsolute || (← readableFile f) do
+    unless ← readableFile f do
       die s!"lean-cc: this build replaces an existing file, and ld would search its directories for '{f}', which lean-cc does not follow; not supported (name it by a path to a readable file)"
   -- The inputs that reach ld: the linker inputs given to the driver and
   -- the operands of the linker words that are not the driver's inputs
@@ -937,7 +963,7 @@ def refuseLinkSearch (o : Options) : IO Unit := do
   let given := o.inputs.toList.map (·.path)
   let positional := (o.inputs.toList.filter fun i => i.lang == .object || i.lang == .archive || i.lang == .sharedObject).map (·.path) ++
     ldArgs.filterMap fun | .operand w => if given.contains w then none else some w | _ => none
-  let scripts := explicit ++ defaults ++ (← positional.filterM notElfOrArchive)
+  let scripts := explicit ++ defaults ++ (← if query then pure [] else positional.filterM notElfOrArchive)
   for f in scripts do
     unless ← System.FilePath.pathExists f do continue
     if (← System.FilePath.metadata f).type != .file then
@@ -2019,24 +2045,6 @@ def Plan.linksExecutable (o : Options) (p : Plan) : Bool :=
 units the linked-image check runs with. -/
 def Plan.compiledUnits (p : Plan) : Nat :=
   p.steps.foldl (fun n s => match s with | .compile .. => n + 1 | _ => n) 0
-
-/-- The linker options after which GNU ld writes no output, whatever
-else the command line says (Codex round 2 on PR #128): the pure queries
-(`ldQueryNames`), and `--target-help` and `--print-sysroot` (either
-dash), which ld answers and then exits without linking, as measured with
-the host's ld (`-v`, `-V`, `--verbose`, `--print-output-format`,
-`--print-memory-usage` and `--print-map` print and link). Only for
-deciding whether a link to `/dev/null` wrote its output
-(`linkerNoOutput`, `linkProduced`), where no stamp can tell. -/
-def ldNoOutputNames : List String :=
-  ldQueryNames ++ ["--target-help", "-target-help", "--print-sysroot", "-print-sysroot"]
-
-/-- The words the linker reads include an option of `ldNoOutputNames`, so
-that it writes no output (Codex round 2 on PR #128), read as
-`linkerQuery` reads them. -/
-def linkerNoOutput (o : Options) : Bool :=
-  o.mode == .link && (parseLdForwarded (linkerWords o.items)).toOption.any fun as =>
-    as.any fun | .opt s none _ => ldNoOutputNames.contains s.name | _ => false
 
 /-- A final link of an executable for which the plan compiles no unit
 here (PR 21's ninth and tenth reviews), decided from the build plan, not

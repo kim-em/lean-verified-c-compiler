@@ -91,20 +91,28 @@ read a file, so the symbol of `-Wl,-e,main` is no file read, issue #19;
 as named; a file ld would find by searching is not followed, so, when
 the build links and replaces an existing file, it is refused if ld would
 search its directories (the `-L` ones, gcc's, those of a script's
-`SEARCH_DIR`) for a file named by a relative path that is not a
-readable file in the current directory, where ld looks first: the
+`SEARCH_DIR`) for a file that is not readable as named (a relative
+name in the current directory, where ld looks first; also an absolute
+one): the
 operand of `-T` or of an ld option that searches (the scripts, the
 version, dynamic-list, symbol-list and section-ordering files; the
 last `--default-script` only, without a `-T` script, which overrides it,
-or with one that uses `INSERT`, which augments it); if
+or with `-T` scripts that all use `INSERT`, which augment it); if
 it names an MRI script (`-c`, `--mri-script`) or chooses an input format
 (`-b`, `--format`); and if a linker script it names (by `-T`, an ld
 option, or as an input reaching ld that is no ELF file nor archive,
 ordinary or thin; a C or assembly source reaches it as its object) is
 not a regular file, or uses the word `INCLUDE`, `INPUT`, `GROUP`,
 `SEARCH_DIR` or `STARTUP` (read as bytes, also in a comment), whose
-files and directories are not followed. A pure linker query
-(`-Wl,--version`) reads no script and is not checked. Known gaps: a
+files and directories are not followed. A name ld cannot open is
+searched for even when absolute. An input that is not a regular file is
+not opened by this check (a final link's unit-record pre-scan reads the
+inputs as ld does, so it waits on a FIFO as ld would). Under an option
+after which ld exits without linking (`-Wl,--version`, `--help`,
+`--target-help`, `--print-sysroot`) the default script and the inputs
+are not read and not checked, but the scripts and files its options name
+are, as ld may read them before it meets the query. With several `-T`
+scripts, the default script is read only if each uses `INSERT`. Known gaps: a
 library that `-l` finds and that is a linker script, and a
 `-R`/`--just-symbols` operand that is no object (ld reads it as a
 script), are not scanned),
