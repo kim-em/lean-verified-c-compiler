@@ -336,4 +336,22 @@ theorem two_units : True := by
       | .ok L => expectEq L.exported ["f", "h"]
   trivial
 
+/-- The preemption fixture (`preempted_by_unit`) meets both premises,
+and a strong foreign `helper`, which the unit's would collide with,
+fails `ForeignFor` (`weakOfDefined`). -/
+theorem preempted_premises : True := by
+  run_tac do
+    let expectEq := @VerifiedCC.Compile.LinkPipelineTests.expectEq
+    let p ← match IR.Lc.LowerTests.parse src with
+      | .ok p => pure p
+      | .error e => throw (.error .missing s!"{e}")
+    let units : List (Opts × CFrontend.Ast.Program) := [(opts, p)]
+    match compileObj opts p with
+    | .error e => throw (.error .missing s!"compileObj fails: {reprStr e}")
+    | .ok o =>
+      expectEq (decide (Placed [o] (basesFor [o]) env)) true
+      expectEq (decide (ForeignFor units env "__vcc_env_ret")) true
+      expectEq (decide (ForeignFor units (helperComp false 0x402000 :: env.drop 1) "__vcc_env_ret")) false
+  trivial
+
 end VerifiedCC.Tests.LinkConjunct

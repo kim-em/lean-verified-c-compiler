@@ -428,8 +428,9 @@ structure ForeignFor (units : List (Opts × Ast.Program)) (foreign : List Link.C
     (∃ l, d = ⟨.label l, 0⟩) ∨ d.directive = .byteArray ByteArray.empty
   /-- `readOnlyObject`: a foreign label that survives resolution and
   names an object the units may modify (`writableNames`) is in a `.data`
-  or `.bss` piece. Stricter than the check, which a link with no
-  `.rodata` skips. -/
+  or `.bss` piece. Stricter than the check, which asks only that the
+  object's extent not overlap the `.rodata` hull (and which a link with
+  no `.rodata` skips). -/
   writable : ∀ (j : Nat) (c : Link.Component), foreign[j]? = some c → ∀ p ∈ c.pieces,
     ∀ l ∈ (Link.erase foreign j p c).labels, l ∈ writableNames units → p.kind = .data ∨ p.kind = .bss
 

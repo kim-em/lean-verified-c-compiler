@@ -327,13 +327,18 @@ units' own declarations, not C17 compatibility (`int f(int *)` and
 foreign definitions of are those the frontend's elaborated program uses
 (`C.usedSyms`): an operand that constant folding drops (`b` in
 `1 ? &a : &b`) asks none, though C17 6.9p5 asks the program for one.
-The units' own linking conditions are the model's well-formedness
-check (`C.Linked.WF`), not a complete C17 link check: it compares the
+Both make the conjunct stronger, not weaker. The units' own linking
+conditions, a premise, are the model's well-formedness check
+(`C.Linked.WF`), not a complete C17 link check. It compares the
 declarations of a name only among the symbols the units define or use
 (`Linked.syms`), so `extern int x;` in one unit and `extern long x;` in
 another, with `x` unused, pass, though C17 6.2.2p2 and 6.2.7p2 ask
-compatible types.
-Both make the conjunct stronger, not weaker:
+compatible types. And it compares alignments by divisibility
+(`Linked.WF.alignDef`), not the specifiers C17 6.7.5p7 asks to be
+equivalent, so `_Alignas(16) int g[6] = {1};` with `extern
+_Alignas(4) int g[6];` in another unit passes the intake and the link
+check: inside the totality domain (docs/C-SEMANTICS.md, the note on
+alignment specifiers across units). The premises:
 - `Placed`: one base per object and per section, every two pieces of
   the link (the objects' sections and the foreign pieces) apart and in
   section order, all below `2 ^ 47` (`Link.Linked.wfErrors`' `layout`
@@ -366,9 +371,11 @@ Both make the conjunct stronger, not weaker:
   (decision 50, abi-match PR C). Two fields are stricter than their
   checks: `opaqueDirs` asks labels of size zero (the check takes any
   size; a restriction of the representation, `Link.opaquePiece`, that
-  the proof relies on), and `writable` asks
-  `.data` or `.bss` also of a link with no `.rodata` (where the check
-  is skipped). The fields that read resolution read
+  the proof relies on), and `writable` asks `.data` or `.bss` of a
+  writable foreign object's section, where the check asks only that
+  its extent not overlap the `.rodata` hull (so it takes, say, such an
+  object in `.text` before the hull, and skips the check in a link
+  with no `.rodata`). The fields that read resolution read
   the foreign components' own (`Link.winner`, `Link.erase` on `foreign`
   alone): the units' definitions are strong, so on every name the units
   do not define the link resolves as the foreign components alone do
@@ -416,9 +423,19 @@ linked image is usable: `Link.link` accepts an object whose functions
 are all opaque bytes, and still exports them, though such an image
 fails the refinement theorem's boundary (`Open.Boundary.entryFetch`:
 every exported label at a fetchable instruction). That the compiled
-units' entries are fetchable is not stated in Theorem 1: it is left to
-the refinement theorem (the coordinator's ruling on PR #234's third
-and fourth reviews).
+units' entries are fetchable is established by neither theorem: Theorem
+1 does not state it, and the refinement theorem assumes it of the
+source's entries (`Iface.entries`), through `Open.LinkLoaded`'s
+`boundary.entryFetch`, so a Theorem 1 link of opaque bodies may fail
+Theorem 2's premises (the coordinator's ruling on PR #234's third and
+fourth reviews leaves it out of Theorem 1). Nor does it say that each
+object the units define has storage of its source size in our pieces:
+`Link.link` accepts, for `int counter;`, a `.bss` label with no bytes.
+That too is a premise of the refinement theorem (`Open.LinkLoaded` and
+`ImageStart`, whose `ImageMem` ties each object's block to the image's
+bytes), and no theorem discharges it yet: issue #255 (PR #234's fifth
+review; findings about other extents or contents of the compiled image
+go there).
 
 **The floats slice's flag** (floats PR 3b-1). The intake's checks take
 a flag: `Slice.checkAt (floats : Bool)` and `Typed.checkAt (floats :
