@@ -13,10 +13,11 @@
 
 #define LIMIT 100000
 
-/* The steps of the Collatz map from n to 1, for n >= 1 (from 0 it would
-   never stop). The largest value reached from a start n with
-   1 <= n < LIMIT is 1,570,824,736 (from 77671), below 2^32 - 1,
-   the least ULONG_MAX allows (C17 5.2.4.2.1), so no step wraps. */
+/* The steps of the Collatz map from n to 1, for 1 <= n < LIMIT (the only
+   starts main passes; from 0, or from a start where 3n + 1 wraps, it
+   might never stop). The largest value reached from such a start is
+   1,570,824,736 (from 77671), below 2^32 - 1, the least ULONG_MAX
+   allows (C17 5.2.4.2.1), so no step wraps. */
 static int steps(unsigned long n) {
   int k = 0;
   while (n != 1) {

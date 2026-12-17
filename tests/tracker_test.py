@@ -765,18 +765,56 @@ try:
     check("generate --check-witnesses: exits 0 when every blocking unblocker has an only-blocker program",
           gen.main(["--results", wpath_, "--out", wout_ + "3", "--check-witnesses"]) == 0
           and gen.unwitnessed(gen.analyse(wres2_, wubs_, wrules_)[1]) == [])
-    # The floats demo's refusals (mandel.c): a floating type, and a
-    # comparison refused in double, whose message names the operand type
-    # (exactly as the intake writes it once the message PR lands; until
-    # then it names none and falls to aggregates). Both are floats, so the program is
-    # floats' only-blocker witness, not also blocked by aggregates.
-    wflt_ = dict(refused_("w-flt"), diagnostics=[
-        dict(code="slice.type", message="'zr' in 'escape' has type 'double', outside the slice", repeats=1),
-        dict(code="slice.expr", message="a comparison of 'double' values outside the supported integer and pointer comparisons",
-             repeats=1)])
-    wppf_, wstf_, _ = gen.analyse(dict(wres_, programs=[wflt_]), wubs_, wrules_)
-    check("analyse: a floating type and a comparison refused in double make floats the only blocker",
-          set(wppf_["w-flt"]) == {"floats"} and wstf_["floats"]["only"] == {"w-flt"})
+    # Each demo's distinct refusals, as lean-cc -O1 writes them (one of each
+    # kind; names vary only in quoted identifiers), classified by the real
+    # rules: each demo's set is its witness alone. mandel's comparison is
+    # given both ways: as the intake writes it now (it names no type and falls
+    # to aggregates) and as the message PR writes it (it names 'double').
+    V_ = ("only the integer types other than __int128, and pointers to slice types, const or not, not volatile")
+    G_ = ("only the integer types other than __int128, pointers to slice types and to structures and unions, "
+          "structures and unions, and one-dimensional arrays of them, const or not, not volatile")
+    demo_diags_ = {
+        "collatz": [("slice.function", "function 'printf' is variadic; varargs are a later slice")],
+        "fizzbuzz": [("slice.string", "string literals are outside the slice"),
+                     ("slice.expr", "string literals are outside the slice")],
+        "roman": [("slice.init", "string initialisers are outside the slice")],
+        "listsort": [("slice.type", f"a call has type 'pointer to void', outside the slice ({V_})"),
+                     ("slice.type", f"a parameter of 'free' has type 'pointer to void', outside the slice ({V_})"),
+                     ("slice.type", "the conversion between different pointer types has type 'pointer to void', "
+                                    f"outside the slice ({V_})"),
+                     ("slice.conv", "a conversion between different pointer types from 'pointer to void' to "
+                                    "'pointer to a structure or union type' is outside the slice "
+                                    "(only between identical slice types)")],
+        "ticks": [("slice.type", f"a variable has type 'volatile unsigned char', outside the slice ({G_})"),
+                  ("slice.type", f"the global 'status' has type 'volatile unsigned char', outside the slice ({G_})"),
+                  ("bounds.volatile", "the global 'status' has a volatile part, which the compiler does not lower "
+                                      "yet (milestone 4, volatile part (c))")],
+        "mandel": [("slice.type", f"'zr' in 'escape' has type 'double', outside the slice ({G_})"),
+                   ("slice.type", f"a parameter of 'escape' has type 'double', outside the slice ({V_})"),
+                   ("slice.type", f"an arithmetic operator has type 'double', outside the slice ({V_})"),
+                   ("slice.type", f"an assignment has type 'double', outside the slice ({V_})"),
+                   ("slice.type", f"the lvalue conversion has type 'double', outside the slice ({V_})"),
+                   ("slice.expr", "floating constants are outside the slice")],
+    }
+    cmp_now_ = ("slice.expr", "a comparison outside integer and pointer comparison")
+    cmp_typed_ = ("slice.expr", "a comparison of 'double' values outside the supported integer and pointer comparisons")
+
+    def demo_fix_(name, pairs):
+        return dict(refused_(name), witness=DEMOS[name][1],
+                    diagnostics=[dict(code=c, message=m, repeats=1) for c, m in pairs])
+    dfx_ = dict(wres_, programs=[demo_fix_(n_, demo_diags_[n_] + ([cmp_typed_] if n_ == "mandel" else []))
+                                 for n_ in DEMOS])
+    dfpp_, _, _ = gen.analyse(dfx_, wubs_, wrules_)
+    check("analyse: each demo's refusals (mandel's comparison as the message PR names it) make its witness the "
+          "only blocker, and no demo is off target",
+          sorted(dfpp_) == sorted(DEMOS)
+          and all(set(dfpp_[n_]) == {DEMOS[n_][1]} for n_ in DEMOS)
+          and gen.off_target(dfx_, dfpp_, wubs_) == [])
+    dfn_ = dict(wres_, programs=[demo_fix_("mandel", demo_diags_["mandel"] + [cmp_now_])])
+    dfnpp_, _, _ = gen.analyse(dfn_, wubs_, wrules_)
+    check("analyse: mandel's refusals with today's untyped comparison are floats and aggregates (off target)",
+          set(dfnpp_["mandel"]) == {"floats", "aggregates"}
+          and gen.off_target(dfn_, dfnpp_, wubs_) == [("mandel", "floats", ["floats", "aggregates"])])
     # A program whose diagnostics were capped (diagnostics_total above the
     # retained count) is not credited as anyone's only-blocker witness.
     wcap_ = dict(refused_("w-cap", "slice.vla"), diagnostics_total=2)
@@ -869,8 +907,11 @@ try:
     # Unblockers with the same order and title are listed by id.
     tie_ubs_ = {u_: dict(order=1, title="t") for u_ in ("b", "a", "w")}
     tie_r_ = dict(results, programs=[demo_("d-tie", "w")])
+    # With the same order, a title decides before the id.
+    tit_ubs_ = dict(tie_ubs_, b=dict(order=1, title="A title"), a=dict(order=1, title="Z title"))
     check("off_target: the observed unblockers are in order, then title, then id",
-          gen.off_target(tie_r_, {"d-tie": {"b": {}, "a": {}}}, tie_ubs_) == [("d-tie", "w", ["a", "b"])])
+          gen.off_target(tie_r_, {"d-tie": {"b": {}, "a": {}}}, tie_ubs_) == [("d-tie", "w", ["a", "b"])]
+          and gen.off_target(tie_r_, {"d-tie": {"b": {}, "a": {}}}, tit_ubs_) == [("d-tie", "w", ["b", "a"])])
     # Without --check-witnesses the index still names an off-target demo,
     # and generation succeeds.
     with open(dpath_, "w") as f:
