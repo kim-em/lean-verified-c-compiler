@@ -3,7 +3,8 @@
    p7), implicit and cast; null pointer constants, 0 and (void *)0; void *
    objects, parameters, results, comparisons and truth values; and void *
    arguments and results across the ABI, to and from the foreign component
-   (accept-env/voidptr.c: an allocator and a byte fill). */
+   (accept-env/voidptr.c: an allocator of struct node objects and a byte
+   fill). */
 int putchar(int c);
 void *pool_alloc(unsigned long n);
 void pool_free(void *p);

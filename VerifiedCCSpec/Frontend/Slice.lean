@@ -203,9 +203,11 @@ unqualified structure or union at entry `c` of the unit's composite table,
 is only ever the type a pointer points to (`CType.slice?` gives no
 structure or union type: a structure or union is no scalar, and its
 objects are `QualType.compObject?`). So is `void`, unqualified: `ptr void`
-is `void *` (C17 6.2.5p19, p28), which converts to and from every other
-pointer type of the slice (`checkConv`, 6.3.2.3p1); `void` itself is no
-object type, and `CType.slice?` never gives it. -/
+is `void *` (C17 6.2.5p28), which converts to and from every other
+pointer type of the slice (`checkConv`, 6.3.2.3p1). `void` is an
+incomplete object type that cannot be completed (6.2.5p19): the slice has
+no objects, values or lvalues of type `void`, and `CType.slice?` never
+gives it. -/
 inductive Ty where
   | int (k : IntKind)
   | ptr (t : Ty)
@@ -222,6 +224,7 @@ def Ty.size : Ty → Nat
   | .int k => (Target.x86_64_linux.intLayout k).size
   | .ptr _ => 8
   | .comp _ => 1
+  -- A placeholder, as for `comp`: `void` has no size (C17 6.2.5p19).
   | .void => 1
 
 def IntKind.show : IntKind → String
@@ -706,8 +709,9 @@ def checkExpr : Expr → (discarded : Bool := false) → (floats : Bool := false
     | none =>
       match node with
       | .var _ | .deref .. | .member _ _ _ => checkObjTy loc (ExprNode.what node) ty ++ checkNode loc ty node
-      -- Its value (a `void *`, the destination) can only be discarded: the
-      -- lowering's `copy` gives none.
+      -- Its value (the destination, a `void *`) is admitted only where it is
+      -- discarded: an intake policy (the lowering gives it, as `Red.memcpy`
+      -- does), kept from before `void *` was a slice type.
       | .builtin .memcpy .. =>
         if discarded then checkNode loc ty node else
           reject "slice.expr" loc

@@ -1237,12 +1237,16 @@ done
 # --- tests/intake/accept-libc, end to end: units that call the C library
 #     (malloc, free, memset, ...), so linked with it only, never
 #     freestanding: each compiled by lean-cc (-c, and linked by lean-cc with
-#     the image checked) and by gcc; the program must print and exit as
-#     gcc's.
+#     the image checked) and by gcc; gcc's program must exit 0 printing
+#     NAME.stdout (so that it reached its end), and lean-cc's must print and
+#     exit as gcc's.
 for f in "$root"/tests/intake/accept-libc/*.c; do
   n=$(basename "$f" .c); o="$out/accept-libc-$n"; mkdir -p "$o"
   gcc -O0 "$f" -o "$o/gcc-run" || { fail "accept-libc $n: gcc"; continue; }
   "$o/gcc-run" > "$o/exp.stdout"; echo $? > "$o/exp.exit"
+  if [ "$(cat "$o/exp.exit")" = 0 ] && cmp -s "$o/exp.stdout" "${f%.c}.stdout"; then
+    pass "accept-libc $n: gcc's program exits 0 printing $n.stdout"
+  else fail "accept-libc $n: gcc's program does not exit 0 printing $n.stdout"; continue; fi
   exp_out="$o/exp.stdout"; exp_rc=$(cat "$o/exp.exit")
   "$cc" -c "$f" -o "$o/lean.o" && gcc "$o/lean.o" -o "$o/lean-run" \
     && check_run "accept-libc $n: compiled by lean-cc (-c), linked by gcc with the C library, runs as gcc's" "$o/lean-run" \

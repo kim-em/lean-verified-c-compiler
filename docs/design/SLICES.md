@@ -495,9 +495,11 @@ Its semantics is `Red.memcpy` and, for 0 bytes,
 * The pointers (`Slice.checkMemcpyPtr`, `Typed.memcpyPtrOk`): the
   frontend converts each to `void *` or `const void *`
   (`pointerToPointer`); the operand under that conversion must be a
-  pointer of the slice. A `void *` operand, which the frontend does not
-  convert, is refused (`slice.expr`), although `void *` is now a slice
-  type (*`void *`*, below). `Typed`'s `pointerToPointer` rule admits
+  pointer of the slice. A `void *` destination, which the frontend does
+  not convert (it has the parameter's type already), is refused
+  (`slice.expr`), although `void *` is now a slice type (*`void *`*,
+  below); a `void *` source is converted to `const void *` and is
+  accepted. `Typed`'s `pointerToPointer` rule admits
   an unqualified `void *` or `const void *` result for this.
 * The value (a `void *`): `Slice.checkExpr` admits the builtin only where
   its value is discarded (its `discarded` flag): as an expression
@@ -567,7 +569,9 @@ conv-align follow-up), and `nullToPointer` gives the null pointer for
   `void *` are refused (`slice.expr`, `tests/intake/reject/voidptr.c`):
   C17 6.5.6p2 asks a pointer to a complete object type; GCC's arithmetic
   on `void *` is an extension. `*p` of a `void *` has type `void`, no
-  object type of the slice (`slice.type`).
+  object type of the slice (`slice.type`), and so is refused also as the
+  operand of `&`: `&*p`, which C17 6.5.3.2p3 makes `p` with neither
+  operator evaluated, is outside the slice (write `p`).
 * `Typed` needed no change: its `pointerToPointer` rule already asked a
   pointer operand of the slice and a pointer or `void *` result (for
   `__builtin_memcpy`), and `isPtr` and `qIsPtr` now include `void *`.

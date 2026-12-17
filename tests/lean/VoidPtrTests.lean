@@ -103,6 +103,8 @@ theorem voidptr_outside : True := by
   run_tac expectEq (rejections "void f(void *p) { --p; }") ["slice.expr"]
   run_tac expectEq (rejections "void f(void *p) { p += 2; }") ["slice.expr"]
   run_tac expectEq (rejections "void f(void *p) { *p; }") ["slice.type"]
+  -- `&*p` (C17 6.5.3.2p3: `p`, unevaluated) is refused with its operand.
+  run_tac expectEq (rejections "void *f(void *p) { return &*p; }") ["slice.type"]
   run_tac expectEq (rejections "unsigned long f(void *p) { return (unsigned long)p; }") ["slice.conv"]
   run_tac expectEq (rejections "void *f(unsigned long x) { return (void *)x; }") ["slice.conv"]
   -- Arithmetic on other pointers is still in.

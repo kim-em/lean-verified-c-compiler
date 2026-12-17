@@ -1,17 +1,16 @@
-/* Foreign component of accept/voidptr.c (original work, Apache-2.0): a
-   bump allocator over a static pool (16-byte aligned, as malloc's results
-   are) whose free does nothing, and a byte fill, using no C library
+/* Foreign component of accept/voidptr.c (original work, Apache-2.0): an
+   allocator handing out the elements of a static array of the unit's
+   struct node (so each object it returns has that declared type, C17
+   6.5p6), whose free does nothing, and a byte fill, using no C library
    function. The fill stores through a volatile pointer, so that gcc does
    not turn its loop into a call of memset. */
-static _Alignas(16) unsigned char pool[4096];
+struct node { int v; struct node *next; };
+static struct node pool[8];
 static unsigned long used;
 
 void *pool_alloc(unsigned long n) {
-  n = (n + 15) & ~15ul;
-  if (n > sizeof pool - used) return 0;
-  void *p = pool + used;
-  used += n;
-  return p;
+  if (n > sizeof pool[0] || used == sizeof pool / sizeof pool[0]) return 0;
+  return &pool[used++];
 }
 
 void pool_free(void *p) { (void)p; }

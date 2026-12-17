@@ -746,6 +746,9 @@ are rejected. -/
   (·.startsWith "copy") = ["copy 5"]
 #guard rejections "void f(char *p, char *q) { __builtin_memcpy(p, q, -1); }" = ["slice.expr"]
 #guard (rejections "void f(void *p, char *q) { __builtin_memcpy(p, q, 1); }").contains "slice.expr"
+-- A `void *` source is converted to `const void *`, and accepted.
+#guard (bodyTags "void f(char *p, void *q) { __builtin_memcpy(p, q, 1); }" "f").filter
+  (·.startsWith "copy") = ["copy 1"]
 -- Its value (of type `void *`) is admitted only where it is discarded: as
 -- a statement, the third clause of a `for`, the operand of a cast to
 -- `void`, or the left operand of a comma. A use of it is rejected.
