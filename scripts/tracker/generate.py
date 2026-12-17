@@ -551,6 +551,10 @@ def off_target(results, per_prog, ubs):
         if not isinstance(w, str) or w not in ubs or w == "unclassified":
             raise DataError(f"{p['name']}: witness {w!r} is not an unblocker id that can be witnessed")
         st, rs = program_status(p), set(per_prog.get(p["name"], {}))
+        # Checked here, before any page is written: the index names the
+        # verdict as text.
+        if not isinstance(st, str):
+            raise DataError(f"{p['name']}: lean-cc -O1 status {st!r} is not a string")
         if st == "ok" or (st == "refused" and rs == {w} and not truncated(p)):
             continue
         if st == "refused":

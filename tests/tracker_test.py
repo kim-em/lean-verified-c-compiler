@@ -481,8 +481,9 @@ try:
           sorted(n_ for n_, p_ in rows_by_name_.items() if "witness" in p_) == sorted(DEMOS))
     for name_, (src_, wit_) in DEMOS.items():
         with open(os.path.join(demo_dir_, src_), encoding="utf-8") as f:
-            head_ = f.read().split("*/", 1)[0]
-        check(f"demos: {src_}'s leading comment names its unblocker ({wit_})", f"The {wit_} demo:" in head_)
+            head_m_ = re.match(r"\s*/\*(.*?)\*/", f.read(), re.S)
+        check(f"demos: {src_}'s leading comment names its unblocker ({wit_})",
+              head_m_ is not None and f"The {wit_} demo:" in head_m_.group(1))
     if shutil.which("gcc"):
         def run_bounded(cmd, timeout, **kw):
             """subprocess.run(CMD, capture_output=True) in a session of its
@@ -821,8 +822,8 @@ try:
     check("generate --check-witnesses: exits 0 when every blocking unblocker has an only-blocker program",
           gen.main(["--results", wpath_, "--out", wout_ + "3", "--check-witnesses"]) == 0
           and gen.unwitnessed(gen.analyse(wres2_, wubs_, wrules_)[1]) == [])
-    # Each demo's distinct refusals, as lean-cc -O1 writes them (one of each
-    # kind; names vary only in quoted identifiers), classified by the real
+    # Each demo's distinct refusals, as lean-cc -O1 writes them (every
+    # distinct message, since a rule sees it before names are masked), classified by the real
     # rules: each demo's set is its witness alone. mandel's comparison is
     # given both ways: as the intake writes it now (it names no type and falls
     # to aggregates) and as the message PR writes it (it names 'double').
@@ -841,12 +842,15 @@ try:
                      ("slice.conv", "a conversion between different pointer types from 'pointer to void' to "
                                     "'pointer to a structure or union type' is outside the slice "
                                     "(only between identical slice types)")],
-        "ticks": [("slice.type", f"a variable has type 'volatile unsigned char', outside the slice ({G_})"),
-                  ("slice.type", f"the global 'status' has type 'volatile unsigned char', outside the slice ({G_})"),
-                  ("bounds.volatile", "the global 'status' has a volatile part, which the compiler does not lower "
-                                      "yet (milestone 4, volatile part (c))")],
-        "mandel": [("slice.type", f"'zr' in 'escape' has type 'double', outside the slice ({G_})"),
-                   ("slice.type", f"a parameter of 'escape' has type 'double', outside the slice ({V_})"),
+        "ticks": [("slice.type", f"a variable has type 'volatile unsigned char', outside the slice ({G_})")]
+        + [("slice.type", f"the global '{g_}' has type 'volatile unsigned char', outside the slice ({G_})")
+           for g_ in ("status", "data")]
+        + [("bounds.volatile", f"the global '{g_}' has a volatile part, which the compiler does not lower "
+                               "yet (milestone 4, volatile part (c))") for g_ in ("status", "data")],
+        "mandel": [("slice.type", f"'{v_}' in '{fn_}' has type 'double', outside the slice ({G_})")
+                   for v_, fn_ in (("ci", "escape"), ("ci", "main"), ("cr", "escape"), ("cr", "main"),
+                                   ("zi", "escape"), ("zi2", "escape"), ("zr", "escape"), ("zr2", "escape"))]
+        + [("slice.type", f"a parameter of 'escape' has type 'double', outside the slice ({V_})"),
                    ("slice.type", f"an arithmetic operator has type 'double', outside the slice ({V_})"),
                    ("slice.type", f"an assignment has type 'double', outside the slice ({V_})"),
                    ("slice.type", f"the lvalue conversion has type 'double', outside the slice ({V_})"),
@@ -965,9 +969,25 @@ try:
     tie_r_ = dict(results, programs=[demo_("d-tie", "w")])
     # With the same order, a title decides before the id.
     tit_ubs_ = dict(tie_ubs_, b=dict(order=1, title="A title"), a=dict(order=1, title="Z title"))
-    check("off_target: the observed unblockers are in order, then title, then id",
+    # The id tie-break is checked under several hash seeds, among which a
+    # set of the two ids iterates in both orders, so that the check does
+    # not pass by the set's own order.
+    tie_code_ = (
+        "import sys; sys.path.insert(0, sys.argv[1]); import generate as gen\n"
+        "ubs = {u: dict(order=1, title='t') for u in ('b', 'a', 'w')}\n"
+        "r = dict(programs=[dict(name='d-tie', witness='w', results={'lean-cc': {'-O1': dict(status='refused')}},"
+        " diagnostics=[])])\n"
+        "print(list({'b', 'a'})[0], gen.off_target(r, {'d-tie': {'b': {}, 'a': {}}}, ubs)[0][2])\n")
+    tie_runs_ = [subprocess.run([sys.executable, "-I", "-c", tie_code_, os.path.join(ROOT, "scripts", "tracker")],
+                                capture_output=True, text=True, env=dict(os.environ, PYTHONHASHSEED=str(seed_)),
+                                timeout=60).stdout.split(" ", 1)
+                 for seed_ in range(1, 9)]
+    check("off_target: the observed unblockers are in order, then title, then id (under hash seeds giving "
+          "both set orders)",
           gen.off_target(tie_r_, {"d-tie": {"b": {}, "a": {}}}, tie_ubs_) == [("d-tie", "w", ["a", "b"])]
-          and gen.off_target(tie_r_, {"d-tie": {"b": {}, "a": {}}}, tit_ubs_) == [("d-tie", "w", ["b", "a"])])
+          and gen.off_target(tie_r_, {"d-tie": {"b": {}, "a": {}}}, tit_ubs_) == [("d-tie", "w", ["b", "a"])]
+          and {t_[0] for t_ in tie_runs_} == {"a", "b"}
+          and all(t_[1] == "['a', 'b']\n" for t_ in tie_runs_))
     # Without --check-witnesses the index still names an off-target demo,
     # and generation succeeds.
     with open(dpath_, "w") as f:
@@ -1013,6 +1033,22 @@ try:
     check("generate: a witness that is not an unblocker exits 1 and leaves the earlier site exactly as it was "
           "(no file changed or added)",
           drc5_ == 1 and site_files_(os.path.join(work, "site-d4")) == before_site_)
+    # The same for a compiled demo (validated before its verdict is
+    # looked at), and for a verdict that is not a string (null, a number).
+    bad_rows_ = [demo_("d-typo", "float", status="ok"), demo_("d-null", "strings", status=None),
+                 demo_("d-num", "strings", status=1)]
+    bad_rcs_ = []
+    for br_ in bad_rows_:
+        with open(dpath_, "w") as f:
+            json.dump(dict(results, programs=[br_]), f)
+        try:
+            with contextlib.redirect_stderr(io.StringIO()):
+                bad_rcs_.append(gen.main(["--results", dpath_, "--out", os.path.join(work, "site-d4")]))
+        except Exception as e_:
+            bad_rcs_.append(type(e_).__name__)
+    check("generate: a compiled demo with a witness that is not an unblocker, and a demo whose lean-cc -O1 "
+          "status is null or a number, exit 1 and leave the earlier site exactly as it was",
+          bad_rcs_ == [1, 1, 1] and site_files_(os.path.join(work, "site-d4")) == before_site_)
     # Both causes at once: each has its own summary line.
     with open(dpath_, "w") as f:
         json.dump(dict(results, programs=[demo_("d-off", "strings", "slice.string", "slice.function")]), f)

@@ -16,8 +16,11 @@
 #define BYTES 64
 
 /* The device: status bit 0 set means a byte is ready in data. Here the
-   program plays both sides, so every access to them is a volatile access
-   (C17 6.7.3p7) that the compiler must perform, in order. */
+   program plays both sides. Each read and write of them is one volatile
+   access (what an access is, C17 6.7.3p7 leaves to the implementation:
+   docs/PROFILE.md, Volatile), and the compiler must perform them in
+   order: each is in its own full expression (C17 6.8p4), and volatile
+   accesses are observable behaviour (C17 5.1.2.3p6). */
 static volatile unsigned char status;
 static volatile unsigned char data;
 

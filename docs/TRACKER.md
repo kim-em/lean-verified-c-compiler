@@ -424,7 +424,8 @@ accepts it, and the index says so.
 
 The *only-blocker demos* among the classics give the unblockers expected
 to land soon such a program: small programs of our own, each written to
-be refused for one unblocker alone (its `witness` in `programs.toml`;
+be refused for one unblocker alone (its `witness` in `programs.toml`,
+an unblocker id other than `unclassified`;
 its header names it too), so
 that its landing can turn a row green whatever order the others land in
 (whether it then compiles is to be seen, as above). A `printf` call with
