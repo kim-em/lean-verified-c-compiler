@@ -427,8 +427,9 @@ code = "slice.init"
 unblocker = "aggregates"
 
 # Designated initialisers out of layout order whose values may have side
-# effects (Slice.lean, checkInitOrder): waits for lean-c-frontend to give
-# the initialiser list order (lean-c-frontend#166).
+# effects (Slice.lean, checkInitOrder): lean-c-frontend gives the list
+# order (lean-c-frontend#166), GCC the layout order; waits for the
+# semantics to adopt GCC's order (decision 43; docs/COMPLETENESS.md).
 [[rule]]
 code = "slice.init-order"
 unblocker = "aggregates"
@@ -521,6 +522,12 @@ unblocker = "vla"
 [[rule]]
 code = "slice.atomic"
 unblocker = "atomics"
+
+# A reference through another C name of a symbol that __asm__ labels share
+# (lean-c-frontend 521a0a90's VarRef.global name field).
+[[rule]]
+code = "slice.asm-shared"
+unblocker = "asm"
 
 [[rule]]
 code = "slice.complex"

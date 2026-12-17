@@ -1329,10 +1329,12 @@ arrays (the intake accepts `register int a[3]` and `int b[static 2]`):
   reads 0, not the value the first pass stored (`slice.goto-reinit`;
   *`switch`, labels and `goto`*);
 * the volatile writes of a designated initialiser are made in the
-  frontend's layout order, not the list's (`volatile int a[2][2] =
-  {[1][1] = 7, [0][0] = 9}` writes `a[0][0]` first, where C17 6.7.9p19
-  makes `a[1][1]` first; `lean-cc` refuses a designator in such an
-  initialiser, *Volatile accesses*, `Driver/VolInit.lean`);
+  frontend's step order, list order since lean-c-frontend 63fa194
+  (kim-em/lean-c-frontend#166: `volatile int a[2][2] = {[1][1] = 7,
+  [0][0] = 9}` writes `a[1][1]` first, as C17 6.7.9p19 allows), where GCC
+  11 at `-O0` writes in layout order (`a[0][0]` first), the order
+  decision 43 follows; `lean-cc` refuses a designator in such an
+  initialiser, *Volatile accesses*, `Driver/VolInit.lean`;
 * a zero step over a structure or union with a `volatile` member is one
   plain store of zeros, not the member's volatile writes, because
   `hasVolatile` does not look into members: for `struct S { volatile int
@@ -1937,7 +1939,7 @@ initialiser for the field (`Step.initStoreBF`, then `Step.initBFV`
 stores it as `Mem.BFWrite` does, `bf_init_store`), or zeroes it
 (`Step.initZeroBF`, `bf_init_zero`), the other steps kept for later
 (`bf_init_store`), the first pending step only, as `Step.initStore`
-takes them (in the frontend's order, layout order; *Known
+takes them (in the frontend's order, initialiser-list order; *Known
 imprecisions*); the frontend gives no step for an unnamed bit-field
 (6.7.9p9; `frontend_init_steps`). An initialiser of indeterminate
 value is copied (`Step.initBFIndet`, `bf_init_indet`: the field takes an
@@ -2929,10 +2931,11 @@ Refused (stuck, not undefined; *Restrictions*):
 
 * an incomplete enumerated type (a GNU forward declaration `enum F;`
   never completed), which has no compatible type (`enumCompat` gives
-  none; one completed later in the unit: *Known imprecisions*). GCC
-  refuses a conversion to it ("conversion to incomplete type"); the
-  frontend accepts the cast (`incomplete_enum_stuck`,
-  `frontend_enum_compat`);
+  none). GCC refuses a conversion to it ("conversion to incomplete
+  type"), and so does the frontend since lean-c-frontend 1fc0531
+  (`conv.incomplete`, kim-em/lean-c-frontend#176, also when the type is
+  completed later in the unit; `frontend_enum_compat`);
+  `incomplete_enum_stuck` runs a hand-built cast to one, which is stuck;
 * a floating value (real or complex) converted to a C23 enumeration
   with the fixed underlying type `bool`: the frontend tags it `assign`, and `Conv` has
   the conversion of a floating value to `_Bool` (6.3.1.2) by `toBool`
@@ -3800,7 +3803,8 @@ the intake and the semantics. Strict C17 rejects it at file scope
   `lit_reeval_keeps_later`, `lit_reeval_string_runs`,
   `lit_reeval_zero_runs`, `lit_reeval_one_store`), and the earlier
   instance's values are seen until each write. The frontend's steps are
-  in layout order, not list order, and the writes follow them (*Known
+  in initialiser-list order (lean-c-frontend 63fa194,
+  kim-em/lean-c-frontend#166), and the writes follow them (*Known
   imprecisions*). A GNU range designator whose value has no side
   effects is a store per element, each with the same value expression
   (`frontend_lit_range_shared`). GCC evaluates the value once, so the
@@ -3969,8 +3973,12 @@ the intake and the semantics. Strict C17 rejects it at file scope
   literal is a distinct object, so the addresses of two such literals
   never compare equal. That is one of the outcomes C allows. <a id="c17-45"></a>*More defined than C17 (6.5.2.5p7): forbids* sharing storage between `const` compound literals with equal values or overlapping representations (the tail of `(const int[]){1, 2}` holding `(const int[]){2}`), and between a `const` compound literal and a string literal (6.5.2.5's EXAMPLE 6: `(const char []){"abc"} == "abc"`, which may yield 1, yields 0 here, as the two are distinct blocks); decision 49:d's mergeable storage lifts it for file-scope ones only, and whether it covers tail sharing is strings PR-A's (*Known imprecisions*).
 * **The frontend's literals.** For `++*q`, where `q` points to a pointer
-  to a VLA, the frontend makes the literal `(T **){&*q}`
-  (`frontend_lit_vla_incr`), which these rules run (`lit_ptr_runs`).
+  to a VLA, the frontend before lean-c-frontend 2ea5ed2 made the literal
+  `(T **){&*q}`; it now gives the dedicated node `vmPtrIncDec`
+  (kim-em/lean-c-frontend#142; `frontend_vm_ptr_incdec`), which has no
+  rule yet (its semantics is the VLA pull request's, #157) and which the
+  intake refuses (`slice.vla`). `lit_ptr_runs` still runs a hand-built
+  literal of that shape through these rules.
 * **Refused (stuck, outside the domain):**
   * A literal with a volatile part at any depth (`VolPart`, which also
     looks into members): it has no start (`lit_volatile_member_stuck`),
@@ -4070,29 +4078,32 @@ the intake and the semantics. Strict C17 rejects it at file scope
   The frontend gives a statement expression a value only when its last
   statement is an expression statement. When there is none (the AST's
   value is `none`), the semantics gives `.void` (`Step.stmtExprVoid`).
-  *Frontend limitation:* GCC also takes the value of a last expression
-  statement under a label (`({ goto L; L: 42; })` is 42). The pinned
-  frontend gives that statement expression no value and rejects a use of
-  it (`conv.incompatible`), so such programs never reach these rules.
-  The rejection does not cover every use, though. Under `sizeof` the
-  frontend folds `sizeof(({ goto L; L: 42; }))` to 1, GNU's size of
-  `void`, and leaves no `stmtExpr` node for the intake to refuse, while
-  GCC gives 4 (`frontend_stmt_expr_labelled_sizeof`). lean-cc thus
-  compiles that program to a different result. This is a frontend
-  mistyping, outside these rules, reported upstream as
-  [lean-c-frontend#155](https://github.com/kim-em/lean-c-frontend/issues/155).
+  GCC also takes the value of a last expression statement under a label
+  (`({ goto L; L: 42; })` is 42), and so does the frontend since
+  lean-c-frontend 9a423d8
+  ([lean-c-frontend#155](https://github.com/kim-em/lean-c-frontend/issues/155),
+  fixed): the labels of the final expression statement label a null
+  statement at the end of the body, and the expression is the value, so
+  `sizeof(({ goto L; L: 42; }))` folds to 4, as in GCC
+  (`frontend_stmt_expr_labelled_sizeof`; the frontend before it typed the
+  statement expression `void` and folded the `sizeof` to 1). The rules
+  give that statement expression 42: the `goto L` finds `L` in the
+  statement expression's statements (`Cont.seekIn`, `seekList`), the
+  body ends at the labelled null statement, and `Step.stmtExprEnd`
+  evaluates the value.
   Only a use that takes a `void` operand accepts that value: a cast to
   `void`, an expression statement, or the left operand of a comma; or a
   use that passes it on (`Red.valR`): the right operand of a comma,
   whose value is the comma's (6.5.17p2: `(0, ({ ; }))` is a `void`
   expression), and the arms of a conditional when both are `void`
-  (6.5.15p3). An example is the comma of `(({ __vla_bound.0 = n; }), rest)`, the shape the
-  frontend emits for a VLA type name (`frontend_stmt_expr_vla_sizeof`):
-  `stmt_expr_void_comma` runs that comma for any statements. The VLA
-  statement and node themselves (`vlaBound`, `vlaSizeof`) have no rule on
-  this branch (their semantics is the VLA pull request's, #157), so the
-  `sizeof(int[n])` example itself stays outside the modelled domain
-  here.
+  (6.5.15p3). An example is a comma `(({ s; }), rest)` with a `void`
+  statement expression on the left: `stmt_expr_void_comma` runs that
+  comma for any statements. (The frontend before lean-c-frontend 2ea5ed2
+  gave a VLA type name in an expression that shape, `(({ __vla_bound.0
+  = n; }), rest)`; it now gives the node `vlaBoundExpr`,
+  kim-em/lean-c-frontend#161, `frontend_vla_bound_expr`, which has no rule
+  on this branch, its semantics being the VLA pull request's, #157, and
+  which the intake refuses, `slice.vla`.)
 * **Jumping out** (GCC: permitted). `return`, `break`, `continue` and a
   `goto` to a label outside leave the statement expression. Its objects
   end with the blocks the jump leaves (`Cont.scopes`, `Cont.breakOut`,
@@ -4703,23 +4714,26 @@ non-volatile lvalue), so no access is silent (`vol_read_not_silent`,
   `a[1]`, `frontend_strict_partial`; with explicit and implicit writes
   mixed, `volatile int a[3] = { [0] = 1, [2] = 2 };` stores `a[0]`, zeroes
   `a[1]` and stores `a[2]`, `vol_mixed_first`, `vol_mixed_zero_first`,
-  `frontend_mixed_designators`). Here the layout's order agrees with the
-  list's only for the explicit stores (`a[0]` before `a[2]`): C17 does not
-  say when the implicit zeroing of a subobject with no initialiser is made
-  (6.7.9p19 says only that it is initialised implicitly, as an object with
-  static storage duration would be), so its place among the stores, `a[1]` between
-  them in layout, is the semantics' choice, one C17 allows (issue #132). <a id="c17-57"></a>*More defined than C17 (6.7.9p19): forbids* moving the implicit zeroing of a subobject away from its place in layout order among the stores, for volatile objects (where it is an event) and ordinary ones alike: in `int a[3] = { [0] = 1, [2] = (a[1] = 9, 2) };` the zero of `a[1]` comes before the last initialiser, so `a[1]` ends as 9 (the intake refuses this list, `Slice.checkInitOrder`).
+  `frontend_mixed_designators`). The explicit stores are in list order:
+  C17 does not say when the implicit zeroing of a subobject with no
+  initialiser is made (6.7.9p19 says only that it is initialised
+  implicitly, as an object with static storage duration would be), so
+  its place among the stores, right after the explicit store that
+  precedes it in layout (first if none does; `a[1]` after `a[0]` here),
+  is the frontend's choice, which the semantics follows and C17 allows
+  (issue #132). <a id="c17-57"></a>*More defined than C17 (6.7.9p19): forbids* moving the implicit zeroing of a subobject away from its place among the stores (right after the explicit store that precedes it in layout), for volatile objects (where it is an event) and ordinary ones alike: in `int a[3] = { [0] = 1, [2] = (a[1] = 9, 2) };` the zero of `a[1]` comes before the last initialiser, so `a[1]` ends as 9 (the intake refuses this list, `Slice.checkInitOrder`'s zero-step branch).
   The order the semantics takes is that of
-  the frontend's step list, which it treats as the initialiser list. For
-  a designated initialiser that is the layout's order, not the list's:
-  for `{ [2] = 3, [0] = 1 }` the semantics writes `a[0]`, then `a[1]`
-  (zero), then `a[2]`, where C17 6.7.9p19 makes the write of `a[2]`
-  before that of `a[0]` (`frontend_designators_layout_order`). The
-  elaborated program has no other order, so the semantics cannot follow
-  C17 there until the frontend keeps the list's order; meanwhile
-  `lean-cc` refuses a designator in such an initialiser, so no compiled
-  program reaches the difference (*Restrictions of the supported
-  domain*, `Driver/VolInit.lean`, issues #79 and #123). *Less defined than C17 (6.7.9p19): kept out by* `slice.volatile-designator` (tests/intake/reject/volatile-designator.c, `vol_designators`).
+  the frontend's step list, which is the initialiser list's since
+  lean-c-frontend 63fa194 (kim-em/lean-c-frontend#166), also for a
+  designated initialiser: for `{ [2] = 3, [0] = 1 }` the semantics writes
+  `a[2]`, then `a[0]`, then `a[1]` (zero), as C17 6.7.9p19 orders the
+  explicit writes (`frontend_designators_list_order`; the frontend before
+  63fa194 gave layout order, `a[0]` first). GCC 11 at `-O0` writes in
+  layout order, `a[0]` first, and decision 43 follows GCC where C17
+  leaves the choice open, so `lean-cc` refuses a designator in such an
+  initialiser (*Restrictions of the supported domain*,
+  `Driver/VolInit.lean`, issues #79 and #123), and the refusal stays
+  needed. *Less defined than C17 (6.7.9p19): kept out by* `slice.volatile-designator` (tests/intake/reject/volatile-designator.c, `vol_designators`).
   The semantics evaluates each initialiser just before its store, so
   this also evaluates the initialisers in list order: a refinement of
   6.7.9p23, which leaves the order of the evaluations unspecified (list
@@ -5015,6 +5029,28 @@ undefined (6.5p5, as for the non-atomic operator)
 are `kidsOf`'s: the object (and a compare-exchange's `expected`) as
 lvalues, the values as rvalues (`kids_atomic`).
 
+**Buffer and write-back forms.** Since lean-c-frontend 1c6036c and
+88eb88a the nodes have two more forms. A *buffer form* (`buffer = true`
+on `atomicLoad`, `atomicStore`, `atomicExchange` and
+`atomicCompareExchange`) is GCC's generic `__atomic_load`,
+`__atomic_store`, `__atomic_exchange` or `__atomic_compare_exchange`
+with a buffer of the object's type and a constant order: its operand is
+the buffer `*v`, whose bytes GCC copies (kim-em/lean-c-frontend#154;
+`SemTestsAtomicsFrontend.frontend_buffer_forms`). GCC's `<stdatomic.h>`
+defines C17's generic functions (`atomic_load` and the others) through
+these builtins, so they reach the buffer forms too. The *write-back
+form* (`writeBack = true` on `atomicCompareExchange`) is
+`__sync_val_compare_and_swap`, which yields the object's old value
+(part of kim-em/lean-c-frontend#163; `frontend_sync_cas_literal`). Neither
+has a rule yet: `kidsOf` gives no operands for them and every
+`AtomicStep` rule, `AtomicNodeIn` and `AtomicUBSome` ask `buffer =
+false` and `writeBack = false`, so a program that reaches one is stuck.
+With the frontend before 1c6036c the same-typed generic builtins were
+value-form nodes with these rules, so the C semantics now covers fewer
+programs; the theorems cover the same ones, as the intake refuses every
+atomic node (`slice.atomic`). Rules for the two forms are to be added,
+leaving those of the value forms as they are.
+
 **Types.** `_Atomic T` is `CType.atomic T size align`, with the
 frontend's (GCC's) size and alignment: the size of `T`, and alignment the
 size for sizes 1, 2, 4, 8 and 16, else `T`'s (`_Atomic __int128` aligned
@@ -5068,14 +5104,13 @@ short)`, as GCC has it (`atomic_promo`). *Not modelled:* `__c11_atomic_init`, Cl
 its label is an atomic access, although the initialisation is not an
 atomic operation (7.17.2.2p3); with one thread the two cannot be told
 apart, and milestone 10 has to treat that store as an initialisation.
-*Frontend gap:* the pinned frontend does not promote an atomic parameter
-of a K&R definition: for `int g(x) _Atomic short x; { ... }` it records
-`_Atomic short` as the type the caller passes, not `int` (6.5.2.2p6,
-6.9.1p10), so a call `g(7)` has no `ArgsOK` and is undefined in the
-semantics although C defines it. The intake refuses atomics, so the
-compiler never meets it; the fix belongs in the frontend
-(kim-em/lean-c-frontend#143; `frontend_knr_atomic_param`). With the
-promoted type recorded, the parameter is converted on entry as its
+The frontend promotes an atomic parameter of a K&R definition through
+its base: for `int g(x) _Atomic short x; { ... }` it records `_Atomic
+int` as the type the caller passes (6.5.2.2p6, 6.9.1p10; its judgement's
+`knrPromote`), so a call `g(7)` has its `ArgsOK` (kim-em/lean-c-frontend#143,
+fixed in lean-c-frontend 1c6036c; `frontend_knr_atomic_param`; the
+pinned frontend before it recorded `_Atomic short`). With the promoted
+type recorded, the parameter is converted on entry as its
 non-atomic type is (6.9.1p10, 6.5.16.1p2: assignment converts to the
 type of the left operand after lvalue conversion, which drops
 `_Atomic`): `entryVal` converts an `int` argument to an `_Atomic _Bool`
@@ -5138,16 +5173,21 @@ constant, so its behaviour is the external contract's, not
 object, a flag operation (`__atomic_test_and_set`, `__atomic_clear`) or
 a fence is `seq_cst` instead, an atomic node, as GCC does. An order
 expression with side effects, or a volatile one, is still evaluated, into
-a temporary. *Frontend gap:* the pinned frontend drops a plain read, so
-the read of `p` in `__c11_atomic_fetch_add(&y, ++p, p)` is not there, and
-the unsequenced read and write that make the C17 call undefined (6.5p2)
-are not seen (kim-em/lean-c-frontend#152,
-`frontend_runtime_order_dropped`). The same holds of a non-constant
-`weak` argument of a compare-exchange: the frontend makes the operation
-strong (which C allows, 7.17.7.4p5) and evaluates the argument only if
-it has side effects, so in `__atomic_compare_exchange_n(&x, &e, w++, w,
-5, 5)` the read of `w` is gone and the call's undefined behaviour
-(6.5p2) is not seen (kim-em/lean-c-frontend#158, `frontend_cas_weak_dropped`). <a id="c17-63"></a>*More defined than C17 (6.5p2, 6.5.5p5): forbids* discarding a path on the basis of undefined behaviour in an order expression the frontend's `memOrderOf` drops as side-effect free (`atomic_thread_fence(1 / n ? memory_order_acquire : memory_order_relaxed)` with `n` zero steps under `AtomicStep.fence` without evaluating it), and treating a call as undefined whose order argument conflicts with another argument, where the frontend drops a plain order read (`atomic_fetch_add_explicit(&y, ++p, p)`; a side-effecting order stays among the unsequenced operands, `unseqRMW`'s `bindUnseq`, so `atomic_fetch_add_explicit(&y, p, (p = 1, memory_order_relaxed))` stays undefined, `KidsConflict`); a runtime `weak` argument is GNU-only. On a fetch of
+a temporary, and so is a plain one (a read of a variable), unsequenced
+with the other operands: the read of `p` in `__c11_atomic_fetch_add(&y,
+++p, p)` is there, so the semantics sees the unsequenced read and write
+that make the C17 call undefined (6.5p2) (kim-em/lean-c-frontend#152,
+fixed in lean-c-frontend 83f9764; `frontend_runtime_order_evaluated`).
+The same holds of a non-constant `weak` argument of a compare-exchange:
+the frontend makes the operation strong (which C allows, 7.17.7.4p5) and
+evaluates the argument, so in `__atomic_compare_exchange_n(&x, &e, w++,
+w, 5, 5)` the read of `w` is there and the call's undefined behaviour
+(6.5p2) is seen (kim-em/lean-c-frontend#158, fixed in 83f9764;
+`frontend_cas_weak_evaluated`). <a id="c17-63"></a>*No longer more
+defined than C17 (6.5p2, 6.5.5p5):* the pinned frontend before 83f9764
+dropped a side-effect-free order expression and a plain order read, so
+that their undefined behaviour was not seen; since #152 and #158 they are
+evaluated, and the item is withdrawn. On a fetch ofOn a fetch of
 an object that is not lock-free it makes a compare-exchange loop of
 `libatomic` calls in a statement expression, which the semantics
 evaluates as any other (`frontend_init_and_loops`). The rules check the same
@@ -5299,16 +5339,18 @@ non-`void` function is undefined on either outcome (6.9.1p12;
 `cas_void_desired_ub`; on success `Mem.encode` has no bytes for it, as
 for a store or an exchange). *Model choice:* the operands are not
 otherwise checked as a call's arguments would be (`Step.Passable`: an
-indeterminate value, a dangling pointer). The pinned frontend gives C17's
-by-value functions (`atomic_store`, `atomic_exchange`,
-`atomic_compare_exchange_*`, where C17 makes such an argument undefined)
-the same nodes as GCC's buffer forms (`__atomic_store(&x, &v, o)`,
+indeterminate value, a dangling pointer). The value forms of the nodes
+are those of `=` on an `_Atomic` object, which copies an indeterminate
+value as any assignment does, of GCC's `__atomic_*_n` and Clang's
+`__c11_atomic_*` builtins, and so of C17's by-value functions where a
+header maps them to those builtins (C17 makes such an argument
+undefined); the semantics takes the more defined reading for all of them
+(`cas_indet_desired`). GCC's buffer forms (`__atomic_store(&x, &v, o)`,
 `__atomic_exchange`, `__atomic_compare_exchange`, whose operand is the
-buffer `*v`, which GCC copies), and as `=` on an `_Atomic` object, which
-copies an indeterminate value as any assignment does. The semantics
-takes the more defined reading for all of them (`cas_indet_desired`), and
-the frontend is asked to tell the forms apart
-(kim-em/lean-c-frontend#154, `frontend_buffer_forms`). <a id="c17-66"></a>*More defined than C17 (7.1.4p1, 6.3.2.1p2): forbids* treating a value operand of C17's by-value atomic functions (the value stored or exchanged, a compare-exchange's `desired`) whose evaluation or passing is undefined (an indeterminate value where 6.3.2.1p2 applies, a dangling pointer) as unreachable (an unspecified value, such as a byte read through `unsigned char *` from uninitialised allocated storage, is a valid operand and not this case); the pointers to `object` and `expected` must still resolve to live storage (`Mem.AStore`). The label (`AtomicAcc.casFail`) carries the three
+buffer `*v`, which GCC copies), which GCC's `<stdatomic.h>` maps C17's
+generic functions to, are nodes of their own since lean-c-frontend
+1c6036c (`buffer`, kim-em/lean-c-frontend#154; `frontend_buffer_forms`)
+and have no rule yet (*Buffer and write-back forms*). <a id="c17-66"></a>*More defined than C17 (7.1.4p1, 6.3.2.1p2): forbids* treating a value operand of C17's by-value atomic functions (the value stored or exchanged, a compare-exchange's `desired`) whose evaluation or passing is undefined (an indeterminate value where 6.3.2.1p2 applies, a dangling pointer) as unreachable (an unspecified value, such as a byte read through `unsigned char *` from uninitialised allocated storage, is a valid operand and not this case); the pointers to `object` and `expected` must still resolve to live storage (`Mem.AStore`). The label (`AtomicAcc.casFail`) carries the three
 accesses, in the order the rule makes them: the atomic read of the
 object, the plain read of `*expected` with its value, and the plain
 write of `*expected` (`casOk`'s has the plain read between the atomic
@@ -5366,12 +5408,12 @@ the compiler only). <a id="c17-68"></a>*More defined than C17 (6.5p2): forbids* 
 source builtin. With a constant order and a buffer of the object's type,
 the pinned frontend lowers a generic builtin such as
 `__atomic_load(&x, (x = 1, &out), 0)` to `*(x = 1, &out) = load(x)`, one
-assignment whose operands are unsequenced. The load may therefore read
-`x` before or after `x = 1`, and the two accesses do not conflict, since
-the load's own access is not in its footprint
-(`frontend_buffer_sequencing`). GCC's builtins are not C17 functions,
-and GCC 11 reads 0 here. The semantics allows that outcome and also the
-other one.
+assignment whose operands are unsequenced, with the load a buffer form
+(`buffer`; `frontend_buffer_sequencing`). The buffer forms have no rule
+yet (*Buffer and write-back forms*), so the semantics gives this program
+no meaning; GCC's builtins are not C17 functions, and GCC 11 reads 0
+here. A rule for them has to choose whether the load may read `x` after
+`x = 1`, as the value forms' footprint rule would allow.
 
 **Undefined behaviour.** `Step.atomicUB` makes an `AtomicRedex` with no
 `AtomicStep` undefined: an order the operation does not allow, an access
@@ -5436,50 +5478,47 @@ statement expressions*), so these forms are evaluated through them;
 the intake refuses both, as it does atomics. In
 `__sync_val_compare_and_swap(&x, 0, 1)` the compound literal is the
 node's `expected` lvalue itself and the result a read of its object
-after the node (`frontend_sync_cas_literal`), so a failing exchange's
-write-back (`cas_failure`) is what it yields: with `x == 2`, 2, and `x`
-unchanged, as GCC's builtin returns the old value. *Frontend gap:* on
-success nothing is written back, so the result is the `expected`
-operand, not the value read from the object. For integers the two have
-the same bits, but pointers compare as `==` compares them
-(`cas_ptr_provenance`), so a pointer with the object's address and
-other provenance (one past the end of the array before it, 6.5.9p6)
-succeeds and is yielded in place of the object's pointer, where GCC
-yields the old value. The intake refuses atomics, and the fix belongs
-in the frontend's lowering (kim-em/lean-c-frontend#163). No test runs the
-whole sequence of steps; it is that of the two sets of rules, each
-tested on its own. The `__atomic_*_n`, `__c11_atomic_*`, the other `__sync_*`
-builtins, and the generic `__atomic_load` and friends written directly,
-reach the rules. *Frontend gap:* `__atomic_test_and_set` and
-`__atomic_clear` access an object of another type (a `volatile _Atomic
-_Bool`, say) through an `unsigned char` lvalue from which the pinned
-frontend drops the `volatile` qualifier (`frontend_flags`). On such a
-flag they are ordinary atomic accesses with no volatile event, where GCC
-treats them as volatile. On a `volatile unsigned char` the qualifier is
-kept: `__atomic_clear` is a volatile atomic store with its event, and
-`__atomic_test_and_set` a volatile exchange, outside (*Volatile*); the
-intake refuses atomics, and the fix belongs in the frontend
-(kim-em/lean-c-frontend#144). Two more frontend gaps, documented and
-pinned by tests: GCC's fetch builtins on a pointer convert their operand
-as `(long)(T *)n`, which for a negative `n` is a pointer-to-integer
-conversion out of range, undefined (6.3.2.3p6), where GCC subtracts
-(kim-em/lean-c-frontend#146, `frontend_pointers`); and a folded
-`__atomic_is_lock_free` (and so `atomic_is_lock_free`) drops its pointer
-argument, so its side effects are lost, which 7.1.4p1 forbids
-(kim-em/lean-c-frontend#147, `frontend_lock_free_eval`). And
-`__atomic_clear` rejects the order `consume`, which C17 allows for
-`atomic_flag_clear_explicit` (7.17.8.2p2), the operation GCC's header
-maps to it (kim-em/lean-c-frontend#149, `frontend_flags`). A plain,
-non-constant order selected as `seq_cst` is not evaluated
-(kim-em/lean-c-frontend#152, `frontend_runtime_order_dropped`; *Lock-freedom*). GCC's
+after the node, and the node is the write-back form (`writeBack`,
+lean-c-frontend 88eb88a; `frontend_sync_cas_literal`), which writes the
+old value back on success too, as GCC's builtin returns the old value
+(the frontend before it gave the value form, which on success yields the
+`expected` operand: a pointer of other provenance that compares equal,
+`cas_ptr_provenance`, would have been yielded in place of the object's).
+The write-back form has no rule yet (*Buffer and write-back forms*), so
+the semantics is stuck at it; `__sync_bool_compare_and_swap` is the
+value form and reaches the rules through its compound literal. No test
+runs that whole sequence of steps; it is that of the two sets of rules,
+each tested on its own. The `__atomic_*_n`, `__c11_atomic_*` and the
+other `__sync_*` builtins reach the rules; the generic `__atomic_load`
+and friends are the buffer forms. `__atomic_test_and_set` and
+`__atomic_clear` access their object through an `unsigned char` lvalue
+that keeps the object's `volatile` qualifier, and is volatile also on an
+`atomic_flag` or through a `void *` (kim-em/lean-c-frontend#144 and
+#177, fixed in lean-c-frontend 83f9764 and 88eb88a; `frontend_flags`):
+`__atomic_clear` on a volatile flag is a volatile atomic store with its
+event, and `__atomic_test_and_set` a volatile exchange, outside
+(*Volatile*). Three more gaps of the frontend before 83f9764 are fixed
+there and pinned by tests: GCC's fetch builtins on a pointer convert
+their operand to `size_t` directly, where they went through `(long)(T
+*)n`, undefined for a negative `n` (6.3.2.3p6;
+kim-em/lean-c-frontend#146, `frontend_pointers`); a folded
+`__atomic_is_lock_free` (and so `atomic_is_lock_free`) evaluates a
+pointer argument with side effects where GCC does, as `((void)p, 1)`
+(kim-em/lean-c-frontend#147, `frontend_lock_free_eval`); and
+`__atomic_clear` on an `atomic_flag` takes the order `consume`, which
+C17 allows for `atomic_flag_clear_explicit` (7.17.8.2p2), as a `seq_cst`
+store with a warning, as GCC does (kim-em/lean-c-frontend#149,
+`frontend_flags`; on another object `consume` stays invalid). A plain,
+non-constant order selected as `seq_cst` is evaluated
+(kim-em/lean-c-frontend#152, `frontend_runtime_order_evaluated`;
+*Lock-freedom*). GCC's
 `atomic_flag` is an atomic structure (`_Atomic struct { _Bool __val; }`
 on this target, where `__GCC_ATOMIC_TEST_AND_SET_TRUEVAL` is 1), so an `atomic_flag` object has no size (`objSize`) and is
 outside (7.17.8), although the flag builtins on a `_Bool` or `unsigned
 char` reach the rules. So is an `atomic_flag` the environment defines
 (`extern atomic_flag g;`): `__atomic_test_and_set(&g, o)` and
-`__atomic_clear(&g, o)` are lowered to an `unsigned char` exchange and
-store (with a `volatile` qualifier dropped, kim-em/lean-c-frontend#144;
-`frontend_flags`), but using `g` asks its declared type to have a size
+`__atomic_clear(&g, o)` are lowered to a `volatile unsigned char`
+exchange and store (kim-em/lean-c-frontend#177; `frontend_flags`), but using `g` asks its declared type to have a size
 (`Linked.WF.objTypes`, `DeclTypeOK`), so the program does not link
 (`atomic_flag_decl_not_ok`).
 None of this is reachable from the compiler yet, by two checks. The
@@ -5488,12 +5527,15 @@ driver's frontend profile has no atomics (`frontendProfile`:
 refused before elaboration). The AST intake (`Slice.check`) refuses
 `_Atomic` types and every atomic node (`slice.atomic`), but not a
 builtin the frontend has folded away: in the frontend's default profile,
-`__atomic_is_lock_free(4, (++side, &x))` on a plain `int x` becomes `1`,
-dropping `++side` (#147), and `check` accepts the result
-(`tests/lean/IntakeTests.lean`). The fold also drops undefined
-behaviour: `atomic_is_lock_free((1 / n, &x))` on a lock-free atomic `x`
-returns true for `n == 0`, where evaluating the argument is undefined
-(6.5.5p5). <a id="c17-69"></a>*More defined than C17 (6.5.5p5, 7.1.4p1): forbids* treating a folded lock-free query as undefined on the basis of its dropped argument's evaluation (the AST semantics never sees it), apart from the wrong result when the dropped argument has defined side effects. *Less defined than C17 (6.5.2.2p4, 7.17.5.1): blocking* the decision-72 audit PR (to be opened), which adds a driver test of the existing refusal before elaboration (`frontendProfile` without atomics, Driver/Frontend.lean, refusing `__atomic_is_lock_free` in source); docs/design/C17-PROFILE.md's Open items. A client of the AST intake alone does
+`__atomic_is_lock_free(4, (++side, &x))` on a plain `int x` becomes
+`((void)(++side, &x), 1)`, which evaluates `++side` (#147, fixed in
+lean-c-frontend 83f9764), and `check` accepts the result
+(`tests/lean/IntakeTests.lean`). The fold still drops an argument
+without side effects, and one GCC does not evaluate (`p++`, a call,
+`lockFreeEvaluated`), so it also drops undefined behaviour:
+`atomic_is_lock_free((1 / n, &x))` on a lock-free atomic `x` returns
+true for `n == 0`, where evaluating the argument is undefined
+(6.5.5p5). <a id="c17-69"></a>*More defined than C17 (6.5.5p5, 7.1.4p1): forbids* treating a folded lock-free query as undefined on the basis of its dropped argument's evaluation (the AST semantics never sees it), apart from the wrong result when a dropped argument, one GCC does not evaluate either, has defined side effects. *Less defined than C17 (6.5.2.2p4, 7.17.5.1): blocking* the decision-72 audit PR (to be opened), which adds a driver test of the existing refusal before elaboration (`frontendProfile` without atomics, Driver/Frontend.lean, refusing `__atomic_is_lock_free` in source); docs/design/C17-PROFILE.md's Open items. A client of the AST intake alone does
 not get that refusal.
 
 ## Thread-local storage (`Tls.lean`, `Linked.WF`, `EnvOp.threadStart`)
@@ -7051,6 +7093,26 @@ units' `static int s` are two blocks (`resolve_static_distinct`). Block
 literals' blocks follow (*String literals*): each unit's literals are its
 own objects, which linking concatenates and never merges.
 
+**Names sharing a symbol (design note).** Since lean-c-frontend 521a0a90
+(decision 39e, kim-em/lean-c-frontend#153) a reference to a file-scope
+object or function is `VarRef.global symbol name`: `symbol` is the
+symbol (`Sym`) and `name : Option String` the C name it is made through,
+`none` for the name of the symbol's own entry, `some n` for another C name
+that an `__asm__` label makes share the symbol (`int g __asm__("f");`
+beside `int f;`, an entry of `Program.sharedGlobals` or
+`Program.sharedFunctions`). The design: the identity of the referenced
+entity is the symbol, and its linkage and attributes come from the
+symbol's entry, never from the name the reference goes through. The rules
+take `name = none` only (`Red.globalVar`; the callee resolution and the
+renaming of symbol resolution in `LinkAttrs.lean`, `directCallee`,
+`mapExpr`), and the intake refuses a reference through another name
+under its own rule, `slice.asm-shared` (`ExprNode.forbidden?`,
+`checkCallee`). So admitting `some n` later only adds rules (a reference
+through `n` designating the symbol's object, at the type of `n`'s
+declaration, which the frontend's judgement asks to be compatible:
+`ExprWT.varSharedGlobal`, `varSharedFunction`); no rule for `none` has to
+change.
+
 **The profile of each unit** (`Profile.lean`, `Linked.profile`; decision
 51; the design is docs/design/C17-PROFILE.md, PR #228). Each unit has a profile: the choices
 C17 leaves to the implementation that GCC makes selectable by flags,
@@ -7729,10 +7791,12 @@ with a plain alias is fine: the function is declared `_Noreturn`
 An alias or a section on an entity with linkage that has a block-scope
 declaration is refused (`ResolveOK.blockAttrs`, `blockDecl`;
 `block_attrs_refused`, `frontend_block_attrs`). GCC ignores `alias` on a
-block-scope `extern` declaration and rejects `section` there, but the
-frontend merges the attribute into the entity, and the AST does not say
-which declaration supplied it, so a file-scope attribute on an entity
-also declared in a block is refused too (**model restriction**). A
+block-scope `extern` declaration and rejects `section` there. The
+frontend rejects a block-scope `section` itself since lean-c-frontend
+9a423d8 (`attr.section-not-allowed`, as GCC). It still merges a
+block-scope `alias` into the entity, and the AST does not say which
+declaration supplied it, so a file-scope attribute on an entity also
+declared in a block is refused too (**model restriction**). A
 block-scope `static`, which has no linkage, may have a section.
 
 No entity of a unit may have the name of one of its sections
@@ -8163,14 +8227,13 @@ not evaluated before resolution sees the unit:
   file-scope `static int s` is kept, so the 6.7.4p3 violation is not
   seen (`frontend_overridden_init_erased`);
 * the arm of a conditional that constant folding discards, as in
-  `1 ? (int *)0 : &s`;
-* a parameter's outer array bound without side effects (`int f(int
-  a[static n])`), which the adjustment of the parameter to a pointer
-  type drops (6.7.6.3p7), although 6.9.1p10 evaluates it on entry
-  (`frontend_inline_constraints_unchecked`). A bound the adjusted type
-  still needs, or one with a side effect (`int a[static ++n]`, whose
-  effect the frontend keeps in the function's entry statements), keeps
-  its references.
+  `1 ? (int *)0 : &s`.
+
+A parameter's outer array bound (`int f(int a[static n])`), which the
+adjustment of the parameter to a pointer type drops (6.7.6.3p7) although
+6.9.1p10 evaluates it on entry, is kept since lean-c-frontend 9e5af26 and
+205c176 (`Param.outerBound`, `Param.staticMin`), so its reference to `n`
+is seen (`frontend_inline_constraints_unchecked`).
 
 A reference to a `static` identifier there is not seen, and the
 definition is not refused. Likewise a use of an inline-only function
@@ -8871,11 +8934,11 @@ undefined). Model choices are marked *(choice)*.
   `range_temp_order`, `range_temps_in_order`), and in `int a[2] =
   {(a[1] = 9, 1), 2};` the store of 2 into `a[1]` follows the comma's
   write of 9, so `a[1]` ends as 2, as 6.7.9p19 requires. The frontend's
-  order is layout order, not the list's (*Known imprecisions*): for
-  `volatile int a[2] = { [1] = 1, [0] = 2 };` the write of `a[0]` comes
-  first. This is the existing designator limitation of *Volatile
-  accesses* (issues #79, #123), which `lean-cc` refuses for volatile
-  objects.
+  order is the list's since lean-c-frontend 63fa194 (*Known
+  imprecisions*): for `volatile int a[2] = { [1] = 1, [0] = 2 };` the
+  write of `a[1]` comes first, where GCC 11 writes `a[0]` first (layout
+  order). `lean-cc` refuses designators for volatile objects (*Volatile
+  accesses*, issues #79, #123).
 * **`restrict`** (6.7.3.1) is ignored: a program with a `restrict`
   violation runs as one without the qualifier *(choice: a sound
   strengthening; 6.7.3.1p4 makes the violation undefined, so every
@@ -8980,19 +9043,19 @@ that will read the fields, with their further values, come later
 | [Variadic functions](#c17-54) | 7.16p3 | keeping the caller's cursor in registers across a call that is given `ap` (the caller's next `va_arg` must see the callee's advance), and treating that `va_arg` as unreachable |
 | [Variadic functions](#c17-55) | 7.16.1.1p2 | treating a `va_arg` from the environment's list as unreachable when its type does not match the argument, or when it reads past the last actual argument (bytes left in the save area are read) |
 | [Variadic functions](#c17-56) | 7.16.1.2p2 | treating a `va_copy` of a list that was not started as unreachable |
-| [Volatile accesses](#c17-57) | 6.7.9p19 | moving the implicit zeroing of a subobject away from its place in layout order among the stores, for volatile objects (where it is an event) and ordinary ones alike: in `int a[3] = { [0] = 1, [2] = (a[1] = 9, 2) };` the zero of `a[1]` comes before the last initialiser, so `a[1]` ends as 9 (the intake refuses this list, `Slice.checkInitOrder`) |
+| [Volatile accesses](#c17-57) | 6.7.9p19 | moving the implicit zeroing of a subobject away from its place among the stores (right after the explicit store that precedes it in layout), for volatile objects (where it is an event) and ordinary ones alike: in `int a[3] = { [0] = 1, [2] = (a[1] = 9, 2) };` the zero of `a[1]` comes before the last initialiser, so `a[1]` ends as 9 (the intake refuses this list, `Slice.checkInitOrder`'s zero-step branch) |
 | [Volatile accesses](#c17-58) | 6.7.9p23 | a schedule of the initialisers that changes an observation relative to evaluating each immediately before its own store, in the frontend's step order (evaluating `f()` and `g()` of `{f(), g()}` before either store stays allowed when nothing can observe the array; evaluating `a[0]` of `{1, a[0]}` before the store of 1 does not), for volatile and other objects alike (`int a[2] = {1, a[0]};` always reads `a[0]` after its store) |
 | [Volatile accesses](#c17-59) | 6.5.2.2p4, 6.9.1p10 | emitting the volatile parameter writes in another order than the parameter list's, an order the trace observes |
 | [Volatile accesses](#c17-60) | 6.7.3p6 | treating a non-volatile access to a volatile object as unreachable (#162's `RedUB.volObj` makes a scalar one undefined; an aggregate one, a `Red.loadAgg` or `Red.assignAgg` copy through a non-volatile `struct S` lvalue designating a `volatile struct S` object, is defined on main; #162 closes that example with `RedUB.volAgg` and `VolTouchAgg`, and PR 3 replaces its range-based check by the designated object's qualifiers) |
 | [Volatile read-modify-write](#c17-61) | 6.5.16p3 | re-reading the volatile object for the value of a compound or a simple assignment (`VolStep.store` makes the same choice: `return (v = 1);` makes one write and returns the stored value), an extra observable read that C17's footnote permits (GCC does not make it either) |
 | [Volatile read-modify-write](#c17-62) | 6.5p2, 5.1.2.3p3; decision 26 | reordering the right operand's volatile accesses after the read, or a sibling's between the read and the write |
-| [Atomics](#c17-63) | 6.5p2, 6.5.5p5 | discarding a path on the basis of undefined behaviour in an order expression the frontend's `memOrderOf` drops as side-effect free (`atomic_thread_fence(1 / n ? memory_order_acquire : memory_order_relaxed)` with `n` zero steps under `AtomicStep.fence` without evaluating it), and treating a call as undefined whose order argument conflicts with another argument, where the frontend drops a plain order read (`atomic_fetch_add_explicit(&y, ++p, p)`; a side-effecting order stays among the unsequenced operands, `unseqRMW`'s `bindUnseq`, so `atomic_fetch_add_explicit(&y, p, (p = 1, memory_order_relaxed))` stays undefined, `KidsConflict`); a runtime `weak` argument is GNU-only |
+| [Atomics](#c17-63) | 6.5p2, 6.5.5p5 | (withdrawn: lean-c-frontend 83f9764 evaluates every non-constant order and `weak` argument, #152, #158) |
 | [Atomics](#c17-64) | 7.17.7.1p2, 7.17.7.2p2, 7.17.7.4p2, 7.17.8.2p2 | treating an atomic operation as unreachable because its runtime order argument is one the operation does not allow, as the frontend's helper call reaches no order check, and likewise for `atomic_flag_clear_explicit(p, order)` with a runtime `memory_order_acquire` on an environment's `atomic_flag`, whose `__atomic_clear` the frontend's `memOrderOf` turns into a `seq_cst` store that `AtomicStep.store` accepts |
 | [Atomics](#c17-65) | 7.1.4p1 | treating an otherwise valid compare-exchange with a read-only `*expected` that cannot fail as unreachable (a weak one whose spurious failure would write `*expected` stays undefined, `AtomicUBSome.casFailBack`) |
 | [Atomics](#c17-66) | 7.1.4p1, 6.3.2.1p2 | treating a value operand of C17's by-value atomic functions (the value stored or exchanged, a compare-exchange's `desired`) whose evaluation or passing is undefined (an indeterminate value where 6.3.2.1p2 applies, a dangling pointer) as unreachable (an unspecified value, such as a byte read through `unsigned char *` from uninitialised allocated storage, is a valid operand and not this case); the pointers to `object` and `expected` must still resolve to live storage (`Mem.AStore`) |
 | [Atomics](#c17-67) | 6.7.3p6 | assuming that a `const` atomic member keeps its value across an atomic operation through a pointer to it, as for an ordinary `const` member (*Writability*) |
 | [Atomics](#c17-68) | 6.5p2 | treating an unsequenced update of an `_Atomic` object by an operator, with another access to it, as undefined (`x = x++`) |
-| [Atomics](#c17-69) | 6.5.5p5, 7.1.4p1 | treating a folded lock-free query as undefined on the basis of its dropped argument's evaluation (the AST semantics never sees it), apart from the wrong result when the dropped argument has defined side effects |
+| [Atomics](#c17-69) | 6.5.5p5, 7.1.4p1 | treating a folded lock-free query as undefined on the basis of its dropped argument's evaluation (the AST semantics never sees it), apart from the wrong result when a dropped argument, one GCC does not evaluate either, has defined side effects |
 | [Thread-local storage](#c17-70) | 6.9.2p2, 6.9p5 | treating a use of a bare file-scope `_Thread_local` object with no other definition as unreachable for lack of an external definition (the intake refuses thread-local objects today, `intake_refuses_tls`, so no compiled program pays it) |
 | [Inline assembly](#c17-71) | 6.2.7p2, 6.7.1p3 | treating an execution as undefined only because the declarations of a symbol that no unit uses or defines disagree, a disagreement no execution can observe |
 | [String literals](#c17-72) | 6.4.5p7 | merging identical string literals and tail merging (`-fmerge-constants`, GCC's default when optimising); decision 49:d's mergeable storage lifts it |
@@ -9020,7 +9083,7 @@ that will read the fields, with their further values, come later
 | [Known imprecisions (TODO)](#c17-94) | 6.5.16.2p3, 6.5p2 | treating as undefined an execution whose conflict arises only from a compound assignment's early read past a builtin, statement expression, atomic operation or call left in its right operand, and returning the early read's result there (with `g.i` zero and `g.c` a non-volatile byte of the same union, `g.c += (g.i = 2, flag ? __builtin_popcount(n) : 1)` with `flag` zero yields 3, where C17 also allows 1: `RExpr.earlyOk` checks both arms, so the read waits until after the comma's store) |
 | [Known imprecisions (TODO)](#c17-95) | 6.5p2 | cutting the execution off before the events of that longer prefix (the volatile read of `v` in `(x += v) + (x = 2)`) on the strength of the earlier conflict |
 | [Known imprecisions (TODO)](#c17-96) | 6.5.16.2p3 | returning the result of an order whose early read makes its exposure before the right operand's evaluation, where it differs from the late exposure's (a right operand whose defined result depends on whether `x` is exposed; where the late order is undefined, as in the example, so is the program) |
-| [Known imprecisions (TODO)](#c17-97) | 6.7.2.3p3, 6.5.4p2 | treating the execution of the elaborated cast as unreachable (C17 requires a diagnostic for `enum F` used before its enumerator list, 6.7.2.3p3, which GCC gives by rejecting the program; the frontend gives none, and the semantics defines what it elaborates) |
+| [Known imprecisions (TODO)](#c17-97) | 6.7.2.3p3, 6.5.4p2 | (withdrawn: lean-c-frontend 1fc0531 rejects the cast, #176) |
 | [Known imprecisions (TODO)](#c17-98) | 6.5.6p8 | field-sensitive alias analysis across a member array's end, and treating the formation of such an element pointer (without an access) as unreachable (decision 52) |
 | [Known imprecisions (TODO)](#c17-99) | 6.5.16.1p3 | assuming that the source and destination of a scalar assignment do not overlap inexactly, or overlap exactly only with compatible types |
 | [Known imprecisions (TODO)](#c17-100) | 6.5.2.3p4, 6.5p2 | treating such a byte read and an unsequenced store to the other object as undefined, or assuming that they do not overlap; either order of the two stays allowed |
@@ -9055,8 +9118,6 @@ that direction are under *Restrictions of the supported domain* and
 | Compound literals | 6.5p2 | `slice.expr`, which refuses compound literals (tests/intake/reject/complit-bitfield.c) |
 | Volatile accesses | 6.7.9p19 | `slice.volatile-designator` (tests/intake/reject/volatile-designator.c, `vol_designators`) |
 | Atomics | 6.5.2.2p4, 7.17.5.1 | blocking: the decision-72 audit PR (to be opened), which adds a driver test of the existing refusal before elaboration (`frontendProfile` without atomics, Driver/Frontend.lean, refusing `__atomic_is_lock_free` in source); docs/design/C17-PROFILE.md's Open items |
-| Known imprecisions (TODO) | 6.7.9p19 | `slice.init-order` (tests/intake/reject/init-order.c, init-order-struct.c) |
-| Known imprecisions (TODO) | 6.7.9p19 | `slice.expr`, which refuses compound literals (tests/intake/reject/complit-bitfield.c) |
 
 
 ## Restrictions of the supported domain
@@ -9411,13 +9472,12 @@ that ends it, `[slice.case-range]` (`Driver/CaseRange.lean`, PR #69;
 TODO, issue #72: kim-em/lean-c-frontend#92, then a repin, lifts it); a
 designator in the initialiser of an automatic object (a block-scope
 object or compound literal) with a volatile part (`Driver/VolInit.lean`,
-issue #79): the frontend resolves designators into the object's
-subobjects and emits the initialisation steps in layout order, so for
-`volatile int a[2] = { [1] = 2, [0] = 1 };` the semantics would write
-`a[0]` first, against the list's order of 6.7.9p19
-(`frontend_designators_layout_order`); `lean-cc` refuses every designator
-there, in order or not (TODO: the frontend keeps the list's order, then a
-repin, lifts it); a function declared
+issue #79): the frontend emits the initialisation steps in the list's
+order since lean-c-frontend 63fa194 (`frontend_designators_list_order`:
+`volatile int a[2] = { [1] = 2, [0] = 1 };` writes `a[1]` first), while
+GCC 11 at `-O0` writes in layout order (`a[0]` first), the order decision
+43 follows, so `lean-cc` refuses every designator there, in order or
+not; a function declared
 in a `for` clause 1 (a constraint violation, 6.8.5p3, which the
 frontend's elaboration erases: `lean-cc` rejects it from the syntax
 tree, `[stmt.for-decl]`, also through a `typedef` name or `typeof`);
@@ -9569,14 +9629,13 @@ checked for compatibility (*Type compatibility*).
   TODO: as above, once the frontend keeps the declaration apart
   (kim-em/lean-c-frontend#153), `noInlineMain` to look at it.
 
-* **Block scope lost by an assembler-name merge.** With `int a = 2;`
-  and, inside `main`, a declaration of `other` with `__asm__("a")` and
-  `section("foo")`, GCC rejects the block-scope section. The frontend
-  merges the declaration into `a`, keeps the section, and records no
-  block-scope declaration (`frontend_asm_block_section_merge`), so
-  `ResolveOK.blockAttrs` accepts the unit. The compiler's intake
-  refuses every attribute on a definition, so no compiled program
-  reaches this. TODO: as above (kim-em/lean-c-frontend#153).
+* **Block scope lost by an assembler-name merge** (resolved). With `int
+  a = 2;` and, inside `main`, a declaration of `other` with
+  `__asm__("a")` and `section("foo")`, GCC rejects the block-scope
+  section. The frontend before lean-c-frontend 9a423d8 merged the
+  declaration into `a` and kept the section; it now rejects the program
+  as GCC does (`attr.section-not-allowed`;
+  `frontend_asm_block_section_merge`).
 
 * **Statics of a GNU `inline` body replaced in its unit.** After an
   inline-only GNU `inline` definition of `f`, an ordinary definition of
@@ -9705,16 +9764,12 @@ checked for compatibility (*Type compatibility*).
   allowed ones. Keeping the read's exposures instead would leave them
   after `Red.compoundDrop` gives the read up, so a callee could see an
   object exposed by a read not yet made.
-* **A conversion to an enumerated type completed later.** The frontend
-  accepts `enum F; double f(double d) { return (enum F)d; } enum F { A };`
-  and records `F` as complete in the unit's enum table. GCC refuses the
-  cast ("conversion to incomplete type", a constraint violation). The
-  semantics reads the final table (`enumCompat`), so `Red.convEnumFlt`
-  converts there through `F`'s compatible type. This is more defined than
-  C on an ill-formed program, the safe direction. <a id="c17-97"></a>*More defined than C17 (6.7.2.3p3, 6.5.4p2): forbids* treating the execution of the elaborated cast as unreachable (C17 requires a diagnostic for `enum F` used before its enumerator list, 6.7.2.3p3, which GCC gives by rejecting the program; the frontend gives none, and the semantics defines what it elaborates). The fix belongs to the
-  frontend, which should reject the program as GCC does:
-  https://github.com/kim-em/lean-c-frontend/issues/176. (The intake
-  refuses enumerated types, so no accepted program reaches it.)
+* **A conversion to an enumerated type completed later** (resolved).
+  The frontend before lean-c-frontend 1fc0531 accepted `enum F; double
+  f(double d) { return (enum F)d; } enum F { A };`, which the semantics
+  then converted through `F`'s final compatible type; it now refuses the
+  cast (`conv.incomplete`), as GCC does ("conversion to incomplete
+  type"; kim-em/lean-c-frontend#176). <a id="c17-97"></a>*No longer more defined than C17 (6.7.2.3p3, 6.5.4p2):* fixed in lean-c-frontend 1fc0531, which rejects the program.
 * **A byte member reached through a pointer.** `Touch.repr` is decided
   by the lvalue's syntax (`lvRepr`; *Byte accesses through a member*),
   and a pointer value does not record which member it was taken from. So
@@ -9847,10 +9902,12 @@ checked for compatibility (*Type compatibility*).
   declaration's initialisation steps (`Step.initStore`, `initZero`,
   `initString`, and for bit-fields `initStoreBF`, `initZeroBF`) first
   pending step first, each initialiser evaluated just before its store:
-  the writes in the frontend's order, which is layout order (list order
-  but for designators; the entry on initialiser evaluation order above,
-  and the intake's `slice.init-order`), and the evaluations in that
-  order too, one of those 6.7.9p23 allows.
+  the writes in the frontend's order, which is initialiser-list order
+  since lean-c-frontend 63fa194 (the entry on initialiser evaluation
+  order above), and the evaluations in that order too, one of those
+  6.7.9p23 allows. GCC 11 at `-O0` initialises in layout order instead;
+  where the two differ observably the intake refuses the initialiser
+  (`slice.init-order`).
 
 * **`[static n]` array parameters** (6.7.6.3p7). The frontend adjusts
   `T a[static n]` to `T *a` and keeps no record of the minimum, so a
@@ -10038,25 +10095,37 @@ checked for compatibility (*Type compatibility*).
   another order would expose undefined behaviour: in `int a[2] = {1,
   a[0]};` C17 may evaluate `a[0]` before `a[0]` is initialised (an
   indeterminate read), while here it is always read after the store of
-  1. <a id="c17-107"></a>*More defined than C17 (6.7.9p23): forbids* a schedule of the initialisers that changes an observation relative to evaluating each immediately before its own store, in the frontend's step order (evaluating `f()` and `g()` of `{f(), g()}` before either store stays allowed when nothing can observe the array; evaluating `a[0]` of `{1, a[0]}` before the store of 1 does not) (and treating `int a[2] = {1, a[0]};` as reading an indeterminate value). The order is the frontend's steps', which is layout order, not
-  list order: with designators the two differ, and the semantics
-  follows the layout. In `int a[2] = {[1] = (a[0] = 9, 2), [0] = 1};`
-  C17 6.7.9p19 initialises `a[1]` (after the comma's write of 9 into
-  `a[0]`) and then `a[0]`, so `a[0]` ends as 1; here the store of 1 into
-  `a[0]` is first and the comma's write of 9 comes after it, so `a[0]`
-  would end as 9, a wrong answer for a valid program. Such an
-  initialiser is refused until lean-c-frontend#166 gives each step's
-  place in the initialiser list: the intake refuses a list whose
-  designators put it out of layout order when one of its values may have
-  a side effect or read an object (`Slice.checkInitOrder`,
-  `slice.init-order`; `init_order_rejected`,
-  tests/intake/reject/init-order.c, init-order-struct.c), and accepts
-  such a list of values that read nothing
-  (tests/intake/accept/init-order-const.c), for which the two orders give
-  the same object. *Less defined than C17 (6.7.9p19): kept out by* `slice.init-order` (tests/intake/reject/init-order.c, init-order-struct.c). Zero steps (for an explicit `{}`, GNU and C23, as for
-  a member left out) and string steps carry no position, so their place
-  in the list is not known: `struct S s = {.b = (s.a.x = 9, 2), .a =
-  {}};` zeroes `s.a` last in list order, first in layout order. The
+  1. <a id="c17-107"></a>*More defined than C17 (6.7.9p23): forbids* a schedule of the initialisers that changes an observation relative to evaluating each immediately before its own store, in the frontend's step order (evaluating `f()` and `g()` of `{f(), g()}` before either store stays allowed when nothing can observe the array; evaluating `a[0]` of `{1, a[0]}` before the store of 1 does not) (and treating `int a[2] = {1, a[0]};` as reading an indeterminate value). The order is the frontend's steps', which is initialiser-list order
+  (C17 6.7.9p19) since lean-c-frontend 63fa194 (kim-em/lean-c-frontend#166):
+  each explicit step at its initialiser's place in the flattened list,
+  the elements of a GNU range at the range's place in layout order, a
+  zero step right after the explicit step that precedes it in layout (first
+  if none does), equal places in layout order. The frontend before it
+  gave layout order. GCC 11 at `-O0` initialises in layout order, which
+  6.7.9p23 allows, and decision 43 follows GCC where C17 leaves the
+  choice open: in `int a[2] = {[1] = (a[0] = 9, 2), [0] = 1};` GCC
+  stores 1 into `a[0]` first and then evaluates the comma, so `a[0]` ends
+  as 9, while the steps (`Step.initStore` writes in step order) end with
+  1; and `{.y = g(), .x = h()}` calls `h` first in GCC, `g` first here.
+  Such an initialiser is refused: the intake refuses a list whose step
+  order differs observably from layout order (the stores' subobject
+  paths descend in step order, or, as a precaution, their source
+  positions do) when one of its values may have a side effect or read an
+  object (`Slice.checkInitOrder`, `slice.init-order`;
+  `init_order_rejected`, tests/intake/reject/init-order.c,
+  init-order-struct.c), and accepts such a list of values that read
+  nothing (tests/intake/accept/init-order-const.c), for which the two
+  orders give the same object. It refuses exactly the lists it refused
+  before 63fa194; only the test changed, from a descent of source
+  positions in layout-ordered steps to a descent of paths in list-ordered
+  ones. Lifting the refusal means the semantics adopting layout order
+  (decision 43; docs/COMPLETENESS.md). Zero steps (for an explicit `{}`, GNU and C23, as for
+  a member left out) and string steps carry no source position, and
+  their place among the steps is the frontend's choice (a zero step right
+  after the explicit step before it in layout), which the intake does not
+  rely on: in `int a[3] = { [0] = 1, [2] = (a[1] = 9, 2) };` the zero step
+  of `a[1]` comes right after the store into `a[0]`, so before the comma's
+  write, and the intake refuses it. The
   intake refuses an initialiser of `x` with such a step and a value with
   a side effect that names `x` (`Expr.namesLocal`;
   `init_order_names_rejected`, tests/intake/reject/init-order-empty.c,
@@ -10074,14 +10143,15 @@ checked for compatibility (*Type compatibility*).
   (tests/intake/accept/init-order-self.c). A read counts as reaching the
   object too, conservatively, so `int a[3] = {1, a[0]};` (a zero step for
   `a[2]`) is refused. A compound literal's writes
-  follow the same order; compound literals are outside the slice
-  (`slice.expr`). Their evaluation again reaches the earlier instance
-  through a pointer, so there the layout order is observable: in
-  `(struct S){.y = 2, .x = 1, .seen = p ? (p->x == 1 && p->y == 7) :
-  0}`, evaluated again with `p` pointing to the earlier instance (both
-  members 7, `x` laid out first), `Red.litStore` writes `x` before `y`,
-  so `seen` can be 1, which list order (`y` first) does not allow: an
-  extra behaviour, outside the slice. *Less defined than C17 (6.7.9p19): kept out by* `slice.expr`, which refuses compound literals (tests/intake/reject/complit-bitfield.c). In the same way, a literal's zero step
+  follow the same order, list order since 63fa194 (`Red.litStore` writes
+  in step order); compound literals are outside the slice (`slice.expr`).
+  Their evaluation again reaches the earlier instance through a pointer,
+  so the order is observable there: in `(struct S){.y = 2, .x = 1, .seen
+  = p ? (p->x == 1 && p->y == 7) : 0}`, evaluated again with `p`
+  pointing to the earlier instance (both members 7, `x` laid out first),
+  the steps write `y` before `x`, as C17's list order has it, where GCC
+  11's layout order writes `x` first, so that `seen` can be 1 there (the
+  frontend before 63fa194 gave layout order). A literal's zero step
   of a structure or union (`Red.litZeroAgg`) puts every byte of it in
   the footprint as a write, including its padding and the bytes of a
   union's members other than the first named one, which 6.7.9p10 does
@@ -10095,10 +10165,8 @@ checked for compatibility (*Type compatibility*).
   fix is a footprint of the initialised scalars only, with the same
   follow-up. `lean-cc`
   also refuses designators in initialisers of volatile objects
-  (*Volatile accesses*). Queued, as its own trusted follow-up once
-  lean-c-frontend#166 lands: the steps in list order (or their list
-  places in the steps), `Step.initStore` and `Red.litStore` writing in
-  that order (a compound literal's too), and `checkInitOrder` removed.
+  (*Volatile accesses*), which stays needed, GCC's order being layout
+  order.
 * A structure or union declaration with an initialiser, reached again
   by a backward `goto`, is zeroed before its stores (`Step.initAgg`), so
   an initialiser that reads the object's earlier value reads 0: `struct
@@ -10472,33 +10540,27 @@ checked for compatibility (*Type compatibility*).
   `long double`, and the volatile read-modify-writes, exchanges and
   compare-exchanges, are outside. The `libatomic` calls (non-lock-free
   objects, non-constant orders) are of two kinds. Those with evaluable
-  arguments (a load, the generic buffer builtins) reach the environment
+  arguments (a load, the generic buffer builtins with a runtime order or a
+  buffer of another type) reach the environment
   as external calls and are constrained only by the contract the
   environment specification gives them (`Contract.any` by default), since
   no contract states `libatomic`'s behaviour. Those that pass a value
   through a compound literal (`__atomic_store_n`, `__atomic_exchange_n`,
   `__atomic_compare_exchange_n`) evaluate the literal first, then are
   the same (*Lock-freedom*). The memory model is milestone 10.
-* **Spurious UB for GCC's `_Bool` buffer load (frontend).** The pinned
-  frontend lowers `__atomic_load(&x, &out, 0)` on `_Bool` buffers as
-  `out = load(x)`, a typed `_Bool` load. If `x` holds a byte other than
-  0 and 1 (written through an `unsigned char *`), that load is undefined
-  (6.2.6.1p5), where GCC copies the byte. `__atomic_store` and
-  `__atomic_exchange` on `_Bool` buffers are the same, and so is the
-  desired buffer of `__atomic_compare_exchange`, an operand read as a
-  typed `_Bool` before either outcome, so a byte 2 in it is undefined
-  even when the comparison fails and only `*expected` is written. This UB is
-  spurious, but the intake refuses atomics (`slice.atomic`; the case is
-  pinned in `tests/lean/IntakeTests.lean`), so it does not reach the
-  compiler. The fix belongs in the frontend (kim-em/lean-c-frontend#154,
-  `SemTestsAtomicsFrontend.frontend_buffer_forms`). The same typed
-  lowering loses byte provenance on pointer buffers: GCC copies the
-  bytes of `src`, while `dst = load(src)` reads a pointer value, so
-  integer bytes spelling a not-yet-exposed address yield a pointer with
-  empty provenance, which a later exposure does not repair. The failed
-  compare-exchange's write-back, which the semantics controls, copies
-  bytes (`Mem.CasWriteBack`, `cas_ptr_writeback_bytes`); the buffer forms
-  wait for the same frontend fix.
+* **GCC's buffer forms have no rule (frontend fixed, semantics owed).**
+  The frontend before lean-c-frontend 1c6036c lowered `__atomic_load(&x,
+  &out, 0)` as `out = load(x)`, a typed load, so a `_Bool` buffer holding
+  a byte other than 0 and 1 was spuriously undefined (6.2.6.1p5) and a
+  pointer buffer lost byte provenance, where GCC copies the bytes. The
+  buffer forms are now nodes of their own (`buffer`,
+  kim-em/lean-c-frontend#154,
+  `SemTestsAtomicsFrontend.frontend_buffer_forms`), with no rule yet
+  (*Buffer and write-back forms*): a program reaching one is stuck. Their
+  rules should copy bytes, as the failed compare-exchange's write-back
+  does (`Mem.CasWriteBack`, `cas_ptr_writeback_bytes`). The intake
+  refuses atomics (`slice.atomic`), so none of this reaches the
+  compiler.
 * **Spurious undefined behaviour through `<stdatomic.h>`'s statement
   expressions.** GCC 11's `atomic_load` and the other generic functions
   with a pointer argument are statement expressions around the atomic
@@ -10641,7 +10703,7 @@ that declare a union with its members, the unnamed one included, in
 opposite orders, one storing to members the other reads.
 `SemTestsVolatileFrontend.lean` checks that the frontend converts
 discarded volatile lvalues, and the initialisation steps it emits for
-volatile arrays (in strict C17 too, and in layout order for designators).
+volatile arrays (in strict C17 too, and in list order for designators).
 `VerifiedCC/C/SemTestsCompLit.lean` covers compound literals and
 statement expressions (*Compound literals and statement expressions*):
 the initialisation of a literal with its values evaluated in any

@@ -4753,6 +4753,41 @@ their named tests.
 | `s1-names-local-comma` | Frontend/Slice | Slice.ExprNode.namesLocal: the operands of a binary operator, a comma among them, are not looked at | tests/lean/IntakeTests `init_order_names_rejected` | |
 | `cl-zero-agg-foot` | C/Expr | Red.litZeroAgg: the zero step of a structure or union leaves its writes out of the footprint | C/SemTestsCompLit `lit_zero_split` | |
 
+### The lean-c-frontend 521a0a90 repin
+
+The frontend now gives an initialiser's steps in list order
+(lean-c-frontend#166), and GCC initialises in layout order (decision
+43), so `Slice.checkInitOrder` sorts the stores into layout order
+(`layoutStores`, by `pathLayoutLE`) before looking for a descent, and
+refuses exactly what it refused before: `s1-init-order-no-sort`,
+`s1-path-layout-head` and `s1-path-layout-rest` were added, killed by
+`init_order_list_steps`, and `s1-init-order`, `s1-init-order-pure` and
+`s1-init-order-adjacent` (hunks unchanged) were run again. A reference
+through another name of a symbol `__asm__` labels share
+(`VarRef.global _ (some n)`) is refused under `slice.asm-shared`
+(`s1-asm-shared-forbidden`, `s1-asm-shared-node`,
+`s1-asm-shared-callee`), and the frontend's three new VLA nodes under
+`slice.vla` (`s1-vla-bound-expr`, `s1-vla-ptr-rmw`). The atomic nodes
+gained `buffer` (and a compare-exchange `writeBack`), and the rules of
+the C semantics match the forms without them: `atom-nodein-vol-load`,
+`atom-volredex`, `atom-volredex-store`, `atom-vol-load-addr`,
+`atom-vol-store-read`, `atom-volstore-mem` and `atom-kids-cas` got
+hunks with the `false` fields; `la-null-arr-type` and
+`la-null-fun-decay` got hunks naming the entry's own name
+(`.global s none`). Run once with `LAKE_ARTIFACT_CACHE=false -j 4`: all
+killed in their named tests.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `s1-init-order-no-sort` | Frontend/Slice | Slice.layoutStores: the stores are kept in list order, not sorted into layout order | tests/lean/IntakeTests `init_order_list_steps` | |
+| `s1-path-layout-head` | Frontend/Slice | Slice.pathLayoutLE: an earlier first step does not put a path first | tests/lean/IntakeTests `init_order_list_steps` | |
+| `s1-path-layout-rest` | Frontend/Slice | Slice.pathLayoutLE: the steps after an equal first step are not compared | tests/lean/IntakeTests `init_order_list_steps` | |
+| `s1-asm-shared-forbidden` | Frontend/Slice | Slice.ExprNode.forbidden?: a reference through another name of a shared symbol is not forbidden | tests/lean/IntakeTests `asm_shared_rejected` | |
+| `s1-asm-shared-node` | Frontend/Slice | Slice.checkNode: a reference through another name of a shared symbol is in the slice | tests/lean/IntakeTests `asm_shared_rejected` | |
+| `s1-asm-shared-callee` | Frontend/Slice | Slice.checkCallee: a call through another name of a shared symbol is in the slice | tests/lean/IntakeTests `asm_shared_rejected` | |
+| `s1-vla-bound-expr` | Frontend/Slice | Slice.ExprNode.forbidden?: a variable length array bound in a type name is not forbidden | tests/lean/IntakeTests `vla_nodes_forbidden` | |
+| `s1-vla-ptr-rmw` | Frontend/Slice | Slice.ExprNode.forbidden?: a compound assignment, '++' or '--' on a pointer to a variable length array is not forbidden | tests/lean/IntakeTests `vla_nodes_forbidden` | |
+
 ## Bit-level footprints
 
 A bit-field access's footprint is its own bits (`bfTouch`, `bfFoot`), a
