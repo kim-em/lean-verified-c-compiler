@@ -1031,8 +1031,16 @@ names another, and that PR may refine, merge or replace them.
   checks frame ranges: the open LTS's `alloc` and `Scribble` guards
   test the same ranges, read off the machine's state at each event. The
   simulation relates the two through the witness, and it shows that
-  the machine's frames stay within the witnessed ranges. This is part of the proposed
-  shape for Kim, not settled text.
+  the machine's frames stay within the witnessed ranges. The witness
+  stays out of `Contract.pre` and `Contract.allowed`, but refinement
+  compares it. A target trace matches a source trace only with the same
+  witness, both for ordinary traces and for the bad prefixes that
+  `Beh.Improves` uses to excuse a target continuation. Otherwise a
+  source run could pick another call-out bound, treat a valid caller
+  buffer's announcement as `envBad`, and so permit any target
+  behaviour. With matching witnesses, lifetimes and memory permissions
+  agree in both directions. This is part of the proposed shape for
+  Kim, not settled text.
   The invariant also binds the library's own calls: when a call into
   our units takes its stack range (`Open.Step.callIn`'s return slot) or
   grows it (a prologue's reservation), that range must be disjoint from
@@ -1118,6 +1126,21 @@ for `CodeModel.pic` with `CodeModel.indirectName`. Today
 `Link.Linked.model` (`VerifiedCCSpec/Target/X64/Link.lean`) sets
 `got := none` and `pre := false`.
 
+The first slice does not use `CodeModel.pic`'s call lowering. For an
+imported function, `CodeModel.call .pic true` emits
+`call *sym@GOTPCREL(%rip)`, and `call_correct`'s indirect case proves
+that sequence, which needs the GOT. Our PIC compile keeps the PIE
+emission instead: the direct `call l` (`Frame.relTo`, an
+`R_X86_64_PLT32`), proved by the same direct case of `call_correct` as
+today, with `l` the import's name in the link model. The bridge from
+that call to the boundary is the PIE one (section 2). `ld` routes the
+call through a PLT entry, `Elf.File.pltSymbols` reads that entry's
+`jmp *G(%rip)` through its checked `R_X86_64_JUMP_SLOT` slot, and
+`Open`'s `extCall` intercepts the call at the entry with the import's
+contract. That is the first slice's exit criterion for the lowering
+theorem: the direct `call_correct` instance and the existing PLT-entry
+bridge, with no GOT lowering and no change to `Open`.
+
 ### Decisions
 
 * **D1. Our own global functions bind locally.** A call from our units
@@ -1173,7 +1196,13 @@ for `CodeModel.pic` with `CodeModel.indirectName`. Today
   and import none (D3), so no data symbol of theirs can be interposed.
   The first slice's library has no other units (D1). When the GOT slice adds them, they are reached through
   the GOT as GCC does, so they stay interposable and an executable's
-  copy relocation of a library object remains the object. C17 gives an
+  copy relocation of a library object remains the object, under a
+  lookup-scope premise that the GOT slice must state. Not every lookup
+  chooses the executable's copy: on this host (GCC 11, glibc 2.34), a
+  second shared object loaded with `RTLD_DEEPBIND` through the provider
+  resolved its GOT reference to the provider's original `x`, while the
+  non-PIE executable used its copy, and the two addresses compared
+  unequal. C17 gives an
   identifier with external linkage at most one external definition in a
   program (6.9p5); a `static` function, with internal linkage, is no
   such identifier. Binding our external names locally is therefore the
@@ -1255,8 +1284,14 @@ for `CodeModel.pic` with `CodeModel.indirectName`. Today
   common-only object, are refused.
   Any other foreign object is refused, with a dedicated refusal code
   (`link.shared.foreign`) and a test (the coordinator, on round 8). The
-  flag then affects only our code, and the compiler's refusal of `&f`
-  suffices. The GOT slice revisits mixed libraries (*Open* below).
+  flag then affects only our code and the authenticated CRT, and the
+  driver's refusal of `&f` suffices for our code. The CRT's own
+  references are the one exception. When the library defines
+  `__gmon_start__`, GNU ld rewrites `crti.o`'s `_init` to use the local
+  address, and the check trusts that relaxation rather than comparing
+  it (the CRT paragraph above). The address refusal does not cover it,
+  and does not need to: no C program observes the CRT's address
+  comparisons. The GOT slice revisits mixed libraries (*Open* below).
   Excluding canonical-PLT consumers from the guarantee was not chosen:
   the theorem would then silently fail to cover an ordinary C program.
   The GOT slice lifts the refusal by binding calls locally without
@@ -1358,10 +1393,13 @@ Each PR is reported before it starts.
    emission proofs (D1), in a PIC compile (`-fpic`, `-fPIC`) only, and
    only for a non-weak definition. Verified emission then depends on
    the unit's code model, which `Compile.Opts` (`unitTag` and `profile`
-   today) does not hold. PR 3 adds it to `Opts`. That changes the main
-   statements' dependency fingerprints, so PR 3 goes through PLAN.md's
-   review gate (`needs-human-review`), with the new field's text, and
-   does not wait for PR 5. Theorem 1 already takes each unit's own
+   today) does not hold. PR 3 adds it to `Opts`
+   (`VerifiedCCSpec/Compile/Error.lean`). That moves the statements'
+   dependency fingerprints and goldens but leaves the text of
+   `VerifiedCCSpec/Correctness.lean` unchanged. So PR 3 waits for Kim
+   only if it changes Correctness.lean text, such as `Opts.TagOk` or a
+   statement that constrains the mode (the coordinator, under Kim's
+   decisions 22c and 23a). It does not wait for PR 5. Theorem 1 already takes each unit's own
    `Opts` (`units : List (Opts × Ast.Program)`), so a link of PIC and
    non-PIC recorded objects is covered unit by unit. PR 6's record
    change is what lets the driver replay each unit with its own mode.
