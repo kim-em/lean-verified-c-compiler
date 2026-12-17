@@ -25,7 +25,15 @@ what it forbids, and *The profile and its costs* lists them all
 (decision 51; docs/design/C17-PROFILE.md). The reverse, an entry **less**
 defined than C17 (a spurious undefined behaviour, the unsafe direction),
 is listed under *Restrictions of the supported domain* or *Known
-imprecisions*, as before.
+imprecisions*, as before. Where an entry of the inventory also has a
+part in that direction (undefined where C17 is defined, or an outcome
+C17 excludes), that part cannot only be annotated (decision 72): it
+says, in a sentence of the form "*Less defined than C17 (clause): kept
+out by* the refusal", which intake refusal keeps such programs out,
+with its code and a test, or "*Less defined than C17 (clause):
+blocking* follow-up", naming the refusal PR, listed as blocking in
+docs/design/C17-PROFILE.md's Open items. *The profile and its costs*
+lists these too.
 
 The memory model is the one fixed by the milestone-2 spike
 (`docs/design/MEMORY-SPIKE.md`, `VerifiedCCSpec/Spike/Mem.lean`), generalised
@@ -1103,7 +1111,7 @@ declaration is reached, so a loop body entered again (`while`, `do`,
 members than the initialised one take unspecified values (6.2.6.1p6,
 p7), not indeterminate ones, and zero is the value chosen, so a read of
 another member of an initialised union (`union u v = { .c = 1 }; v.i`)
-is defined, as C17 has it (`union_init_zeroes`). The zeroing also covers the members the initialiser then stores, so an initialiser reading its own object reads zero: in `struct S { int x; } s = { s.x + 1 };` it reads 0 and stores 1, where C17 supplies no prior zero for `x`. <a id="c17-11"></a>*More defined than C17 (6.7.9p10, p23): forbids* leaving out the zero write to an explicitly initialised member when an initialiser can observe it. That covers a first entry only. A backward `goto` within the block that reaches the declaration again does not end the object's lifetime (6.2.4p6), so C17 reads the previous value there (`struct S s = { again ? s.x + 1 : 41 };` reads 41 and stores 42), where the prefill would read 0 and store 1: a mismatch on defined input, not a refinement. The same holds for a first run after a jump past the declaration and a store into the object (`goto set; init: ; struct S { int x; } s = { s.x }; return s.x; set: s.x = 42; goto init;` returns 42 in C17, 6.8p3, and 0 here). The intake refuses both cases (`slice.goto-reinit`, `slice.jump-init`), and the PR 3 prefill change of docs/design/C17-PROFILE.md removes it. <a id="c17-12"></a>*More defined than C17 (6.2.6.1p6, p7): forbids* leaving out the zero stores to an initialised automatic aggregate's padding and to a union's bytes beyond its initialised member, when a later byte read can observe them, for the bytes whose observed value the prefill determines (padding inside a member written by a whole-value step, `Step.initAggV` with `PadStore` in `struct Outer { struct S s; } o = { .s = seed };`, may hold any value), and the zeroing of an omitted union subobject's whole representation by its implicit zero step (`Step.initZero`: in `struct Outer { int tag; union { unsigned char c; unsigned char bytes[2]; } u; } o = { (o.u.bytes[1] = 42, 1) };` it overwrites the 42, which 6.2.6.1p7 lets the byte beyond `c` keep; the intake's refusal of that initialiser limits reachability, not the semantic cost). An automatic object
+is defined, as C17 has it (`union_init_zeroes`). The zeroing also covers the members the initialiser then stores, so an initialiser reading its own object reads zero: in `struct S { int x; } s = { s.x + 1 };` it reads 0 and stores 1, where C17 supplies no prior zero for `x`. <a id="c17-11"></a>*More defined than C17 (6.7.9p10, p23): forbids* leaving out the zero write to an explicitly initialised member when an initialiser can observe it. That covers a first entry only. A backward `goto` within the block that reaches the declaration again does not end the object's lifetime (6.2.4p6), so C17 reads the previous value there (`struct S s = { again ? s.x + 1 : 41 };` reads 41 and stores 42), where the prefill would read 0 and store 1: a mismatch on defined input, not a refinement. The same holds for a first run after a jump past the declaration and a store into the object (`goto set; init: ; struct S { int x; } s = { s.x }; return s.x; set: s.x = 42; goto init;` returns 42 in C17, 6.8p3, and 0 here). *Less defined than C17 (6.2.4p6, 6.8p3): kept out by* `slice.goto-reinit` (tests/intake/reject/goto-reinit.c) and `slice.jump-init` (tests/intake/reject/goto.c). The PR 3 prefill change of docs/design/C17-PROFILE.md removes it. <a id="c17-12"></a>*More defined than C17 (6.2.6.1p6, p7): forbids* leaving out the zero stores to an initialised automatic aggregate's padding and to a union's bytes beyond its initialised member, when a later byte read can observe them, for the bytes whose observed value the prefill determines (padding inside a member written by a whole-value step, `Step.initAggV` with `PadStore` in `struct Outer { struct S s; } o = { .s = seed };`, may hold any value), and the zeroing of an omitted union subobject's whole representation by its implicit zero step (`Step.initZero`: in `struct Outer { int tag; union { unsigned char c; unsigned char bytes[2]; } u; } o = { (o.u.bytes[1] = 42, 1) };` it overwrites the 42, which 6.2.6.1p7 lets the byte beyond `c` keep; the intake's refusal of that initialiser limits reachability, not the semantic cost). An automatic object
 of structure or union type (or an array of them) without an initialiser
 is outside the intake (`Slice.checkCompInit`). In the semantics,
 reaching its declaration runs the frontend's initialisation with no
@@ -8502,6 +8510,18 @@ that will read the fields, with their further values, come later
 | [Known imprecisions (TODO)](#c17-109) | 6.2.4p6, 6.7.9p10 | giving the field different values at different uses: the model fixes its bits at the copy, where C17 leaves it indeterminate (an unspecified value at each use, or undefined to use where 6.3.2.1p2 applies); per-bit determinacy (docs/design/C17-PROFILE.md, section 6) removes the choice |
 | [Known imprecisions (TODO)](#c17-110) | 6.2.4p6, 6.7.9p10 | giving the never-written neighbour different values at different uses, or, where 6.3.2.1p2 applies, treating a branch on it as undefined |
 
+**Less defined than C17**: the parts of the entries above that are
+undefined where C17 is defined, or allow an outcome C17 excludes, each
+kept out of the compiler's domain by an intake refusal or blocked on a
+named refusal PR (decision 72; *Conventions*). The other entries in
+that direction are under *Restrictions of the supported domain* and
+*Known imprecisions*.
+
+| Section | C17 | Kept out by (refusal and test), or blocking follow-up |
+|---|---|---|
+| Structures and unions | 6.2.4p6, 6.8p3 | `slice.goto-reinit` (tests/intake/reject/goto-reinit.c) and `slice.jump-init` (tests/intake/reject/goto.c) |
+
+
 ## Restrictions of the supported domain
 
 Each is undefined behaviour in the semantics without a clause of the
@@ -9132,12 +9152,13 @@ checked for compatibility (*Type compatibility*).
   read, and the exposure, before the right operand's evaluation. With
   `u.p = &x` and `x` not exposed, `u.n += *(int *)addr_of_x` has a
   defined order in which the read of `u.n` exposes `x` before the cast,
-  and the semantics misses that defined outcome: in every order it
-  keeps, the cast is evaluated before `x` is exposed, so the load
-  through it may have no provenance (exposure-dependent provenance, TS
-  6010), a spurious undefined behaviour, a model restriction, not a
-  refinement. Separately, an order that is undefined only with the
-  early exposure is missed too. <a id="c17-90"></a>*More defined than C17 (6.5.16.2p3): forbids* treating as undefined an execution that is undefined only in an order whose early read makes its exposure before the right operand's evaluation. Fewer orders, and their outcomes, are
+  and the semantics misses that order. It adds no undefined behaviour:
+  the order the semantics keeps for such a program, the cast and load
+  before the read of `u.n` and its exposure, is one C17 allows too
+  (6.5.16p3 leaves the operands unsequenced), and in it the load finds
+  no exposed object (TS 6010), so the program is undefined in C17 as
+  well, and only the missed order's outcome, which no longer
+  constrains anything, is lost. <a id="c17-90"></a>*More defined than C17 (6.5.16.2p3): forbids* treating as undefined an execution that is undefined only in an order whose early read makes its exposure before the right operand's evaluation. Fewer orders, and their outcomes, are
   allowed. The read is not made early with its exposure left to the
   compound: that joins an early value to a late exposure, an order C17
   does not have, which can be undefined when none of C17's is. Dropping orders cannot create
