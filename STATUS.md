@@ -1,6 +1,6 @@
 # Status of lean-verified-c-compiler
 
-As of 2026-12-17 22:01 AEDT, main at `366dc4a1c`.
+As of 2026-12-18 00:03 AEDT, main at `81585640a`.
 
 Toolchain `leanprover/lean4:v4.38.0-rc1` (`docs/TOOLCHAIN.md`). Pins
 (`lake-manifest.json`): lean-c-frontend `82abe900` (Lake package
@@ -11,8 +11,8 @@ hardwarefloat `030807f8`.
 
 The milestones are those of PLAN.md, *Milestones*. The dates are
 estimates, from the pace on main: 1 merged PR on 2026-12-12, 10 on
-12-13, 8 on 12-14, 19 on 12-15, 34 on 12-16 and 103 on 12-17, with many
-merges a day landing in parallel. They assume that pace holds, and they
+12-13, 8 on 12-14, 19 on 12-15, 34 on 12-16, 107 on 12-17 and 1 so far
+on 12-18 (AEDT), with many merges a day landing in parallel. They assume that pace holds, and they
 move with Kim's reviews where a milestone waits on one.
 
 | # | Milestone | State | Estimate |
@@ -21,7 +21,7 @@ move with Kim's reviews where a milestone waits on one.
 | 2 | The memory-bridge spike | done | |
 | 3 | First slice | done | |
 | 4 | Language slices | in progress | 2026-12-19 to 12-23 |
-| 5 | Driver for real builds | in progress | 2026-12-21 to 12-27 |
+| 5 | Driver for real builds | in progress | 2026-12-20 to 12-26 |
 | 6 | Code-model slices (PIE, then PIC) | in progress | 2026-12-19 to 12-22 |
 | 7 | SSA and the proved allocator | done | |
 | 8 | Optimisation slices | in progress (design) | 2027-01-05 to 01-31 |
@@ -51,12 +51,14 @@ semantics' own gaps and restrictions are in `docs/C-SEMANTICS.md`.
   example a volatile structure's member initialisation (open issue
   #289). Waits on nothing outside this repository.
 - **5.** The Autoconf, CMake and Meson toy projects build and pass
-  their own tests, with two workarounds, but the build-system harness
-  fails on main (*Available*, below; #305 fixes it). Left: the rest of
+  their own tests, with two workarounds, and the build-system harness
+  passes (#305; *Available*, below). Left: the rest of
   the driver flag set (`docs/DRIVER.md`; for example `-shared` and
   `-fPIC` wait on milestone 6, `-g` on milestone 11, `-O0` running no
   optional pass on milestone 8's first PR, and `-ffunction-sections`
-  and `-fdata-sections`), and the pinned real projects
+  and `-fdata-sections`), the driver's slimming (open issue #324:
+  forward gcc's dependency options instead of re-deriving them), and
+  the pinned real projects
   (`docs/TESTING.md`, *Build systems*). lean-cc refuses those with
   reasons: expat at configure, on Autoconf's C99 probe, which has a VLA
   (milestone 9); zlib at the intake (structures, initialisers, string
@@ -93,8 +95,10 @@ semantics' own gaps and restrictions are in `docs/C-SEMANTICS.md`.
   milestone 4's floats, varargs (the complex ABI test reads a complex
   argument through `va_arg`) and structures.
 - **10.** The design note is in the open PRs #281 (part A, the memory
-  model) and #149 (part B, stacked on it). Left: the C11-fragment
-  memory model, the x86-TSO lifting, and the concurrency theorem with
+  model) and #149 (part B, stacked on it). It was narrowed on
+  2026-12-17: volatile and union atomics, mixed-size atomics and
+  `pthread_*` calls in a unit are refused at intake. Left: the
+  C11-fragment memory model, the x86-TSO lifting, and the concurrency theorem with
   its preservation by every optimisation. The new theorem statements
   wait on Kim's review. The source machine and the TSO lifting wait
   only on the design; the compiler's part waits also on milestone 9's
@@ -123,33 +127,32 @@ is designed separately in #293.
 
 ## Being worked on now
 
-All of these are open PRs. Where a PR is described in another section,
-it is only named here.
+All of these are open PRs, except #324, an issue. Where a PR is
+described in another section, it is only named here.
 
-- Next to merge: #307 (floats 3b-2h4, the non-call expression steps
-  proved at either intake flag; calls, the statement simulation and
-  totality stay at floats off), then #298 (`lvcc-compile`, #290 item 1).
-- #294: repin lean-c-frontend `521a0a90` (the `LeanCFrontend` rename)
-  and lean-verified-asm `d905d0e3`.
-- #305: makes hosted CI on main pass again (it fails on main now).
-- #270: tracker package rows and only-blocker display; #311 (draft),
-  stacked on it, adds per-unblocker demo programs and waits on an
-  intake-diagnostic change.
-- Designs: #267 (the choice oracle: evaluation order, indeterminate
-  values; its proposed `Correctness.lean` text waits on Kim), #280 (the
-  C17 profile, part 2: typed blocks, abstract bytes, atomic
-  aggregates), #281 and #149 (milestone 10), #295 (milestone 8), #293
-  (the image check, #290), #312 (draft; #309).
-- Intake: #226 (arrays initialised from string literals), #221
-  (`void *` and pointer conversions), #279 (decision 72: new intake
-  refusals for specific less-defined-than-C17 cases; others are listed
-  as not yet kept out).
-- Milestone 6 and #290: #304 (`PT_GNU_RELRO`, PIC PR 2), #296 (foreign
-  `PT_TLS`).
-- Follow-ups: #252 (the driver refuses the C99 dialects), #271
-  (`scripts/dep_pins.py`, the dependency checkouts are the pinned
-  ones), #213 (`tests/run.sh` after the repin), #206 (`-S` and
-  `--emit-c-unit` print one text; pipefail-lint gaps).
+- Language slices (milestone 4): #221 (`void *` and pointer
+  conversions), #226 (arrays initialised from string literals), #279
+  (decision 72: new intake refusals for specific less-defined-than-C17
+  cases; others are listed as not yet kept out), #321 (intake refusals
+  of a comparison name the operand type), #307 (floats 3b-2h4, the
+  expression step's parts and seams at the intake flag), #330 (the
+  driver refuses the placement attributes the frontend drops:
+  `noinit`, `persistent`, `retain`).
+- Code model (milestone 6): #304 (`PT_GNU_RELRO`, PIC PR 2), #296
+  (foreign `PT_TLS`, #290 item 2a).
+- Driver (milestone 5): #298 (`lvcc-compile`, #290 item 1); the
+  driver's slimming (#324) is starting, so far an issue only.
+- Toolchain: #294, repin lean-c-frontend `521a0a90` (the
+  `LeanCFrontend` rename) and lean-verified-asm `d905d0e3`.
+- Designs: #280 (the C17 profile, part 2: typed blocks, abstract bytes,
+  atomic aggregates), #267 (the choice oracle: evaluation order,
+  indeterminate values; its proposed `Correctness.lean` text waits on
+  Kim), #312 (draft; #309) and #351 (draft, stacked on it, its
+  semantics change), #295 (milestone 8), #281 and #149 (milestone 10),
+  #293 (the image check, #290) and #236 (milestone 14).
+- Tracker and scripts: #311 (draft; per-unblocker demo programs; its
+  base is #270's merged branch, and its floats demo waits on #321),
+  #206 (`-S` and `--emit-c-unit` print one text; pipefail-lint gaps).
 
 ## Issues of special interest to other sessions
 
@@ -190,13 +193,14 @@ Every issue here is open.
   #313 tracks the case of revealing an address with none left.
 - **#269**: follow lean-c-frontend's `CFrontend` to `LeanCFrontend`
   rename. The open PR #294 does it.
-- **#258** and **#215**: C input on lean-c-frontend's built-in
-  preprocessor. On main, compiling C already uses it (the pinned
-  frontend's default), and the replay of a recorded unit fails on
-  relative paths. #305 fixes the replay; #213 and #252 instead set the
-  host preprocessor. What else the move needs (dependency scans,
-  environment guards, prefix maps, `-save-temps`, dialect checks such
-  as `#elifdef`) is listed in the two issues.
+- **#215**: C input on lean-c-frontend's built-in preprocessor. On
+  main, compiling C uses it (the pinned frontend's default), and the
+  replay of a recorded unit runs in the record's directory (#305,
+  which closed #258). Left: protecting the preprocessor's real read set
+  in the replay (open issue #315, P1), replay hardening (open issue
+  #317), and what else the move needs (dependency scans, environment
+  guards, prefix maps, `-save-temps`, dialect checks such as
+  `#elifdef`), listed in the issue.
 - **#26** and **#23** (from lean-c-frontend): compile its VLA and
   inline-assembly ASTs (milestone 9). The semantics is on main; the
   compiler support is not.
@@ -293,21 +297,19 @@ What works on main:
   around: Autoconf is configured as a cross build (its
   cross-compilation probe is refused for its string literals), and
   Meson runs with `-Db_staticpic=false -Ddebug=false` (`docs/TESTING.md`,
-  *Build systems*). The harness, `tests/build-systems/run.sh`, still
-  fails on main: the recheck from unit records alone (`--check-image`)
-  fails for the Autoconf and Meson programs, because the replay misses
-  relative source paths; its native-Autoconf expectation is stale (it
-  expects the pointer-to-structure refusal); and it does not count
-  intake diagnostics without a location. #305 fixes all three.
+  *Build systems*). The harness, `tests/build-systems/run.sh`, passes,
+  including the recheck from unit records alone (`--check-image`),
+  given Autoconf 2.70 or later and meson on the PATH.
 - **Testing**: differential testing against gcc `-O0`
   (`tests/difftest/`), ABI interop in all four lean-cc/gcc combinations
   (`tests/abi/`), the mutation checks of the trusted code
   (`docs/design/MUTATIONS.md`), and `tests/run.sh` with `--only` and
   `--list` (`docs/TESTING.md`).
 - **The software tracker**, a GitHub Pages site (`docs/TRACKER.md`):
-  what `lean-cc` compiles, and what unblocks the rest. Its published
-  results are from an earlier main (`653d16dad`), because its job has
-  not succeeded since.
+  what `lean-cc` compiles, with package rows and only-blocker display
+  (#270), and what unblocks the rest. Its published results are from
+  an earlier main (`653d16dad`): it runs after a successful CI run on
+  main, and its runs since have been skipped.
 - **The benchmark protocol** (`docs/BENCHMARKS.md`, `bench/`) and its
   nightly runs on the pinned machine.
 

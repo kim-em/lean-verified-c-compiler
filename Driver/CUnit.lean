@@ -195,20 +195,24 @@ def shQuote (s : String) : String := "'" ++ s.replace "'" "'\\''" ++ "'"
 /-- The environment variables with which GCC's preprocessor writes a
 dependency file that no option names (`Driver.depEnvVars`): cleared for
 the replay's preprocessor (PR 61's first review), so that a replay
-writes nothing. -/
+writes no dependency file (it may still write the frontend's own headers,
+`callerDirVars`, and its private scratch). -/
 def replayClearedEnv : List String := ["DEPENDENCIES_OUTPUT", "SUNPRO_DEPENDENCIES"]
 
 /-- The script through which the replay runs the frontend's external
-preprocessor `cc` (`CFrontend.Options.hostCC`): in the recorded working
-directory `cwd`, with `replayClearedEnv` cleared, so that the source path
-and the arguments, passed as they were spelled, read as they did at the
-compile (`-include` looking in the working directory first, `__FILE__`
-spelled as given; PR 61's first review). lean-c-frontend's options have
-no working directory, so the directory is set by the program it runs; the
-driver's own directory does not change. -/
-def replayCppScript (cwd cc : String) : String :=
+preprocessor `cc` (`CFrontend.Options.hostCC`), with `replayClearedEnv`
+cleared. It runs in the directory the replay has entered
+(`withRecordedCwd`), which it inherits: the recorded one, so that the
+source path and the arguments, passed as they were spelled, read as they
+did at the compile (`-include` looking in the working directory first,
+`__FILE__` spelled as at the compile, the presumed file name, which a
+`#line` may set; PR 61's first review), in the same directory
+as the built-in preprocessor, which supplies the text the replay
+elaborates (no second entry by path). The external preprocessor is the frontend's probe of the
+host compiler and the dependency listing (`replayDeps`). -/
+def replayCppScript (cc : String) : String :=
   "#!/bin/sh\n" ++ String.join (replayClearedEnv.map (s!"unset {·}\n")) ++
-    s!"cd -- {shQuote cwd} || exit 1\nexec {shQuote cc} \"$@\"\n"
+    s!"exec {shQuote cc} \"$@\"\n"
 
 /-- The frontend's options for the record `r`: its options decoded and
 validated as the driver validates a compile's (`frontendOptions`, the
@@ -239,11 +243,73 @@ def withRecordedSearchPaths {α : Type} (r : UnitRecord.Record) (act : IO α) : 
   finally
     for (v, val) in saved do set v val
 
+/-- The variables naming directories of the caller's that the replay's
+frontend reads: where it writes its own headers
+(`CFrontend.Headers.directory`: `XDG_CACHE_HOME`, else `HOME`; the
+caller's, not the compile's, which the record does not keep: the
+directory holds only the frontend's bundled headers, none of which
+spells `__FILE__` or another name of its own path, so where they are
+does not reach the output through the headers' text; the frontend
+rewrites a bundled header whose text differs on every run,
+`Headers.materialiseIn`, and that no other file is there is a trust
+point, docs/TRUST.md. The location can still change the include search:
+an `-I` naming the compile's cache directory is dropped there as a
+duplicate of a system directory, and kept with another cache, so such a
+unit's replay may find other headers, and is refused as stale if the
+assembly's hash then differs; a compile whose options name the frontend's private
+cache is outside what the replay reproduces) and the
+time zone database (`TZDIR`, which the built-in preprocessor's local time
+reads when `SOURCE_DATE_EPOCH` gives no nonnegative integer it can parse; `TZ`'s relative names are looked
+up in it and the system's zoneinfo directories, not in the working
+directory). -/
+def callerDirVars : List String := ["XDG_CACHE_HOME", "HOME", "TZDIR"]
+
+/-- Run `act` in the record `r`'s working directory, and return to the
+driver's afterwards, or say why that directory cannot be entered. The
+frontend's built-in preprocessor (its default, `CFrontend.Options.cpp`)
+reads the source, the `-include` files and the relative directories of
+`-I` and of the include-path variables against the process's working
+directory, and the frontend's options have none, so the replay runs in
+the recorded one: the paths are read as spelled, as at the compile, and
+`__FILE__` (the presumed file name, which a `#line` may set) is spelled as
+at the compile. A relative `XDG_CACHE_HOME`, `HOME` or
+`TZDIR` (`callerDirVars`) is the caller's: it is read against the
+driver's directory for the replay, and set back afterwards. Within `act`,
+no path relative to the caller's directory may be resolved. A directory
+replaced during the build is outside what lean-cc defends against
+(docs/DRIVER.md). -/
+def withRecordedCwd {α : Type} (r : UnitRecord.Record) (act : IO (Except String α)) :
+    IO (Except String α) := do
+  let saved ← IO.currentDir
+  let vars ← callerDirVars.mapM fun v => return (v, ← IO.getEnv v)
+  let set (v : String) (val : Option String) : IO Unit :=
+    match val with
+    | some x => Std.Async.System.setEnvVar v x
+    | none => Std.Async.System.unsetEnvVar v
+  match ← (IO.Process.setCurrentDir r.cwd).toBaseIO with
+  | .error e => return .error s!"its working directory {r.cwd} cannot be entered: {e}"
+  | .ok () => pure ()
+  try
+    for (v, val) in vars do
+      if let some x := val then
+        if !x.isEmpty && !x.startsWith "/" then set v (some (saved / x).toString)
+    act
+  finally
+    for (v, val) in vars do set v val
+    IO.Process.setCurrentDir saved
+
 /-- Run `k` with the frontend's options for the record `r` (`replayOptions`),
 its preprocessor the replay's (`replayCppScript`, written in a private
 directory that `scratch` makes, removed after `k`) and the include-path
-variables the record's (`withRecordedSearchPaths`), or say why the
-record's options are not ones the frontend takes. The driver's `scratch`
+variables the record's (`withRecordedSearchPaths`), in the record's
+working directory (`withRecordedCwd`), or say why the record's options are
+not ones the frontend takes, or its directory cannot be entered.
+Invariant of the working-directory change: the driver runs the replays
+one after the other, with no other task of its own (tasks the frontend
+leaves running are its own, issue #318), and no path relative to the caller's
+directory is resolved within the call (a relative path the caller keeps,
+such as the output or `--check-image`'s image, is read before or after
+it, in the caller's directory, never within it: `withRecordedCwd`). The driver's `scratch`
 is `Driver.mkTempDir`, which makes it in the stable root as every scratch
 directory of the build (PR #43's fourth review), so that neither the
 script run nor the recursive removal is in a directory another user can
@@ -257,9 +323,9 @@ def withReplayCpp {α : Type} (scratch : IO String) (r : UnitRecord.Record)
   try
     -- Named as the compiler it runs, which the frontend's diagnostics name.
     let script := dir ++ "/" ++ ((System.FilePath.mk fo.hostCC).fileName.getD "cc")
-    IO.FS.writeFile script (replayCppScript r.cwd fo.hostCC)
+    IO.FS.writeFile script (replayCppScript fo.hostCC)
     IO.setAccessRights script { user := { read := true, write := true, execution := true } }
-    withRecordedSearchPaths r (k { fo with hostCC := script })
+    withRecordedCwd r (withRecordedSearchPaths r (k { fo with hostCC := script }))
   finally
     IO.FS.removeDirAll dir
 
