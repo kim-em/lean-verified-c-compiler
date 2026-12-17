@@ -2990,6 +2990,7 @@ definition now after it (`arrayBase`); rerun once, killed in
 | `cx-enum-to-cplx` | C/EnumFloat | enumFltConvTys: to a complex type as an `unsigned int` | C/SemTestsComplex `senum_to_cplx` | not measured |
 | `cx-cplx-to-enum` | C/EnumFloat | enumFltConvTys: from a complex type as to `int` | C/SemTestsComplex `cplx_to_enum_ub` | not measured |
 | `cx-callub-atomic-param` | C/Step | CallUBGuard: a ready call into a definition with an atomic complex parameter is undefined | C/SemTestsComplex `atomic_cplx_call_not_ub` | not measured |
+| `cx-through-assign` | C/Expr | lvThrough: a pointer assignment's value is not followed | C/SemTestsComplex `frontend_member_part_forms` | not measured |
 | `cx-lift-part` | C/EvalOrder | liftThrough: a pending store is not lifted past `__real__`/`__imag__` | C/SemTestsComplex `pend_lift_part` | not measured |
 | `cx-early-const` | C/EvalOrder | nodeEarlyOk: a complex constant holds back an early compound read | C/SemTestsComplex `early_ok_cplx_const` | not measured |
 | `cx-early-part` | C/EvalOrder | nodeEarlyOk: a complex part holds back an early compound read | C/SemTestsComplex `early_ok_cplx_const` | not measured |

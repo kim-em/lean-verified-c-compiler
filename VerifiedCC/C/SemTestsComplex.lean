@@ -2312,7 +2312,9 @@ forms of `__real__ z`, and by `(&__real__ z)[0]`, is a part (6.5.3.2p4,
 6.5.6p8, 6.3.2.3p2: each designates what `s.z` or `__real__ z` does), as
 is `*` of a comma expression whose right operand is such an address and
 of a conditional both of whose arms are (`*(c ? &__real__ z : &__imag__
-z)`). Through a pointer object (`*p`), a conditional with one arm that is
+z)`), and of an assignment of such an address (`*(p = &s.z)`, `*(q =
+&__real__ z)`: its value is the pointer stored, not a read of `p`).
+Through a pointer object (`*p`), a conditional with one arm that is
 not (`*(c ? &__real__ z : q)`), or a conversion to another pointed-to
 type (`*(long *)&__real__ z`), neither is. -/
 theorem frontend_member_part_forms : True := by
@@ -2322,7 +2324,8 @@ theorem frontend_member_part_forms : True := by
         ("&__imag__ s.w[1]", true), ("&__imag__ s.w[0]", true), ("&__imag__ *(s.w + 1)", true),
         ("&__imag__ ({ &s.z; })[0]", true), ("&__imag__ ({ p; })[0]", false),
         ("&__imag__ *((&s.z + 0) + 0)", true), ("&__imag__ *(const double _Complex *)&s.z", true),
-        ("&__imag__ *(double _Complex *)&s.z", true), ("&__imag__ *p", false)] do
+        ("&__imag__ *(double _Complex *)&s.z", true), ("&__imag__ *p", false),
+        ("&__imag__ *(p = &s.z)", true), ("&__imag__ *(p = p)", false)] do
       match retExpr (pre ++ s!"const double *f(double _Complex *p) \{ return {body}; }") with
       | .ok e => match partOperand e with
         | some x => unless isMemberLv x == want do throwError m!"{body}: isMemberLv {!want}"
@@ -2332,7 +2335,7 @@ theorem frontend_member_part_forms : True := by
         ("*((&__real__ z + 0) + 0)", true), ("*(const double *)&__real__ z", true), ("*(double *)&__real__ z", true),
         ("(&__real__ z)[0]", true), ("*((void)0, &__real__ z)", true), ("*(c ? &__real__ z : &__imag__ z)", true),
         ("*(c ? &__real__ z : q)", false), ("*(long *)&__real__ z", false), ("*q", false),
-        ("*({ &__real__ z; })", true), ("*({ q; })", false)] do
+        ("*({ &__real__ z; })", true), ("*({ q; })", false), ("*(q = &__real__ z)", true), ("*(q = q)", false)] do
       match retExpr s!"double f(double _Complex z, double *q, int c) \{ return {body}; }" with
       | .ok e => match readLv e with
         | some x => unless isPartLv x == want do throwError m!"{body}: isPartLv {!want}"

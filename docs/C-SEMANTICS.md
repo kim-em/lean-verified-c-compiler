@@ -3291,7 +3291,11 @@ enclosing expression, `stmtExpr_part_touch`; and `*({ &__real__ z; })`,
 through a statement expression whose value is a pointer to one), or `*&` of one (`*&E` is
 `E`, 6.5.3.2p4 and its footnote; `derefAddr_part_touch`), or through
 `+ 0` or a qualifier-only or identity cast of its address, or a comma
-whose last operand is such an address (`*((void)0, &__real__ z)`), or a
+whose last operand is such an address (`*((void)0, &__real__ z)`), or an
+assignment of one (`*(q = &__real__ z)`: its value is the pointer
+stored, 6.5.16p3, not a read of `q`; so `(z = w) + *(q = &__real__ z)`
+is undefined, and `&__imag__ *(p = &s.z)` for a packed `s` is at the
+member's offset, not undefined for its alignment), or a
 conditional both of whose arms are (`*(c ? &__real__ z : &__imag__ z)`,
 so `z + (*(c ? &__real__ z : &__imag__ z) = 1.0)` is undefined; with one
 arm not a part the access is `plain`, *Known imprecisions*) (`lvThrough`;
