@@ -1198,7 +1198,14 @@ frontend, report it to `lean-c-frontend` as an issue.
       first exit; exercising it on headers with both user and system
       occurrences needs the frontend's per-definition origins (frontend
       milestone 16), so that case is not part of the first exit's
-      criterion, and the dependency table says so. Exit: `C.CallInTotal`,
+      criterion, and the dependency table says so. The first-exit forms take
+      the source configuration `cfg` as an input, fixed at first to the
+      default (default visibility, no attribute overrides) until this
+      milestone's link interop makes visibility an input of `srcOf` and
+      source startup; consumers refuse other configurations until then.
+      Startup needs nothing new here: the source `C.StartupOK` statement
+      is already in `VerifiedCCSpec`, and consumers at the `clang` level
+      prove it for their units. Exit: `C.CallInTotal`,
       `C.CImplements` and these forms in `VerifiedCCSpec`, and `c_exec` proving a
       scalar loop with a non-vacuity theorem, with the standard axioms
       only and the independent-kernel check.
