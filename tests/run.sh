@@ -587,13 +587,17 @@ else fail "code model: -mno-ibt and the probe: $(head -3 "$out/fakepie/err")"; f
 #     a carriage return in a -D refused, a pure linker query with C
 #     refused before the probe, --emit-c-unit -o - and an empty TMPDIR.
 mkdir -p "$out/fakepie/incok" && printf '/* predef */\n' > "$out/fakepie/incok/stdc-predef.h"
+#     The two overrides are expanded, so a dropped one fails (#378's
+#     fourteenth review): the string has 5 bytes, and %:%: pastes aa.
+printf '_Static_assert(sizeof __PIE__ == 5, "the -D string");\n' > "$out/fakepie/pq.c"
+printf 'int aa;\nint g(void) { return __PIE__(a); }\n' > "$out/fakepie/pf.c"
 rm -f "$out/fakepie/eu.s"; printf '#define MPH 0\n' > "$out/fakepie/mph.h"; printf '#include "mph.h"\nint f(void) { return MPH; }\n' > "$out/fakepie/mp.c"
 mkdir -p "$out/fakepie/-Dinc"
 if "$cc" -fsyntax-only -fuse-ld=nonexistent "$out/fakepie/s.c" 2>"$out/fakepie/err" \
    && CPATH="$out/fakepie/incok" "$cc" -fsyntax-only "$out/fakepie/s.c" 2>>"$out/fakepie/err" \
    && (cd "$out/fakepie" && "$cc" -fsyntax-only -I -Dinc s.c) 2>>"$out/fakepie/err" \
-   && "$cc" -D '__PIE__="a  b"' -fsyntax-only "$out/fakepie/s.c" 2>>"$out/fakepie/err" \
-   && "$cc" -std=c17 -D '__PIE__(x)=x %:%: x' -fsyntax-only "$out/fakepie/s.c" 2>>"$out/fakepie/err" \
+   && "$cc" -D '__PIE__="a  b"' -fsyntax-only "$out/fakepie/pq.c" 2>>"$out/fakepie/err" \
+   && "$cc" -std=c17 -D '__PIE__(x)=x %:%: x' -fsyntax-only "$out/fakepie/pf.c" 2>>"$out/fakepie/err" \
    && TMPDIR= "$cc" -c "$out/fakepie/s.c" -o "$out/fakepie/tmpdir.o" 2>>"$out/fakepie/err" \
    && (cd "$out/fakepie" && "$cc" -std=c17 -CC -save-temps -D '__PIE__=1/**/' -c s.c -o cc.o) 2>>"$out/fakepie/err" \
    && ! (cd "$out/fakepie" && "$cc" -std=c17 -CC -save-temps -D "$(printf '__PIE__=1/* x\r y */ + 2')" -c s.c -o cc.o) 2>"$out/fakepie/err2" \
@@ -1550,14 +1554,20 @@ else fail "delivery: -Wl,-Map=nomaps/: $(head -3 "$r6/err")"; fi
 #     One below a directory that cannot be searched: the system's reason.
 mkdir -p "$r6/hid/maps"; chmod 0000 "$r6/hid"
 if "$cc" -Wl,-Map="$r6/hid/maps/" "$fx/a.c" "$fx/b.c" -o "$r6/app" 2>"$r6/err"; then fail "delivery: -Wl,-Map=hid/maps/ must be refused for a staged link"
-elif grep -q "the map's directory cannot be looked up: .*ermission denied" "$r6/err" && [ ! -e "$r6/app" ]; then
+elif grep -q "the map cannot be looked up: .*ermission denied" "$r6/err" && [ ! -e "$r6/app" ]; then
   pass "delivery: a map name ending with / below an unsearchable directory is refused with the system's reason, nothing written"
 else fail "delivery: -Wl,-Map=hid/maps/: $(head -3 "$r6/err")"; fi
 #     With a % in either name, the same diagnostics (#378's thirteenth
 #     review: the directory is judged before the %).
 if "$cc" -Wl,-Map="$r6/hid/m%/" "$fx/a.c" "$fx/b.c" -o "$r6/app" 2>"$r6/err"; then fail "delivery: -Wl,-Map=hid/m%/ must be refused"
-elif grep -q "the map's directory cannot be looked up" "$r6/err" && [ ! -e "$r6/app" ]; then pass "delivery: a map name with % ending with / below an unsearchable directory gets the lookup's reason"
+elif grep -q "the map cannot be looked up" "$r6/err" && [ ! -e "$r6/app" ]; then pass "delivery: a map name with % ending with / below an unsearchable directory gets the lookup's reason"
 else fail "delivery: -Wl,-Map=hid/m%/: $(head -3 "$r6/err")"; fi
+#     And without the slash, with or without a % (#378's fourteenth review).
+for m in maps m%; do
+  if "$cc" -Wl,-Map="$r6/hid/$m" "$fx/a.c" "$fx/b.c" -o "$r6/app" 2>"$r6/err"; then fail "delivery: -Wl,-Map=hid/$m must be refused"
+  elif grep -q "the map cannot be looked up: .*ermission denied" "$r6/err" && [ ! -e "$r6/app" ]; then pass "delivery: a map name $m below an unsearchable directory gets the lookup's reason"
+  else fail "delivery: -Wl,-Map=hid/$m: $(head -3 "$r6/err")"; fi
+done
 chmod 0700 "$r6/hid"
 if "$cc" -Wl,-Map="$r6/nomaps%/" "$fx/a.c" "$fx/b.c" -o "$r6/app" 2>"$r6/err"; then fail "delivery: -Wl,-Map=nomaps%/ must be refused"
 elif grep -q "the map names a directory that does not exist" "$r6/err" && [ ! -e "$r6/app" ]; then pass "delivery: a map name with % ending with / of no directory gets the missing-directory diagnostic"

@@ -694,7 +694,7 @@ open:
    broke plain `gcc -c` objects there. A hosted link is the kind gcc
    links by default (a PIE on a PIE-default host; the driver adds no
    `-pie` or `-no-pie`, section 6), with `-Wl,-z,now -Wl,--emit-relocs`
-   when the driver compiles C in it or finds unit records among its
+   for a final hosted executable link when the driver compiles C in it or finds unit records among its
    inputs (a link of foreign objects alone keeps GCC's link flags). The user's `-pie` or `-no-pie` selects the kind
    it names, and both kinds are checked, for a hosted link within the
    check's scope: `-static` overrides `-pie` and stays outside the

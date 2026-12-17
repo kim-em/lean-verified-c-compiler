@@ -97,9 +97,10 @@ built-in one by default at the pinned revision; `docs/PREPROCESSING.md`
 there), and probes the host compiler for its environment itself. The
 driver also runs the host `gcc`: once to read its compile default
 (`Driver.hostPieLevel`: `gcc -E -dM` of `/dev/null`, not of the user's
-source), when the frontend compiles or checks C
+source), when the frontend compiles or checks a C input given directly
 with no code-model flag giving the level (`Options.needsPieLevel`: not
-under `-###`, `-E`, `-M` or `-MM`), and, when C it compiles asks for a
+under `-###`, `-E`, `-M` or `-MM`; a recorded unit's replay takes the
+level from its record), and, when C it compiles asks for a
 dependency file, `-save-temps` or `-H`, for one preprocessing pass that
 writes the dependency file or the `.i` file, or prints `-H`'s include
 tree on standard error. The pinned host toolchain is that of

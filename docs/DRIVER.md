@@ -712,10 +712,12 @@ take C23's digit separators from the dialect, `-std=c23` or
 `-std=gnu23`, not from the host gcc, though GCC 11 under `-std=c2x` does
 not lex them, so a contrived operand such as `-U "X 1'a /*"` can be
 judged otherwise than gcc judges it (#187's twenty-ninth review). The
-probe runs once per invocation whose frontend compiles or checks C
-without a code-model flag (`Driver.pieLevelOf`): not for `-###`, `-E`
-or `-M`/`-MM` alone, which run no frontend (#187's fourth and fifth
-reviews). The link's kind is not read: gcc's link default,
+probe runs once per invocation whose frontend compiles or checks a C
+input given directly without a code-model flag (`Driver.pieLevelOf`):
+not for `-###`, `-E` or `-M`/`-MM` alone, which run no frontend (#187's
+fourth and fifth reviews), and not for a recorded unit's replay (a link
+of objects, `--check-image` from records), which takes the level from
+the record (`CUnit.replayOptions`). The link's kind is not read: gcc's link default,
 which a `specs` file may set apart from the compile default (#187's
 third and sixth reviews), decides it, and the check reads the image's
 ELF type. Our own code compiled at level 0 links into a PIE and is
@@ -1110,7 +1112,7 @@ dependency-output variables;
 with `--push-state`/`--pop-state`; a thin archive of a regular archive;
 100,000 lines of foreign assembly; `-###`. PR 61's second review adds:
 a record whose options the frontend does not take, in an object (refused,
-nothing published) and in an unused archive member (nothing run); a
+nothing published) and in an unused archive member (its record never replayed, the program linked and run); a
 discarded note of `0xb.o`; a relative `CPATH`; a 32-bit `-l`
 candidate skipped, and an archive of 32- and 64-bit members refused; two
 members of one name; a `-Wl,-z,lazy` link whose recorded source is gone; units

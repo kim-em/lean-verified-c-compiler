@@ -671,10 +671,10 @@ def linkerQuery (o : Options) : Bool :=
 `a.out`, explicitly, so that a linker script's `OUTPUT` cannot send the
 link elsewhere than the output the driver then reads for records (#378's
 second review), shown by `-###` too (its third); none for a pure linker
-query, which then keeps the user's line (Meson's `-Wl,--version` probe,
-of foreign objects alone, is gcc's own; with recorded units the link is
-checked and gets the check's arguments, and, when staged, `-o` the
-staging path). -/
+query, to which this adds no `-o` (a link of foreign objects alone,
+Meson's `-Wl,--version` probe, then runs gcc's own line; with recorded
+units the driver still adds the check's arguments, and, when staged, the
+private map and the staging `-o`). -/
 def defaultLinkOut (o : Options) : Option String :=
   if o.mode == .link && o.output.isNone && !linkerQuery o then some "a.out" else none
 
@@ -990,6 +990,18 @@ def stagedLinkProblem (o : Options) (isDir : String → Bool) : Option String :=
       else none
     | _ => none
 
+/-- Whether the map operand `v` names a directory, or why that cannot be
+told: absent (`ENOENT`) or below a non-directory (`ENOTDIR`) is no
+directory; any other failure of the lookup (a parent that cannot be
+searched, a loop of links) is the system's reason (#378's twelfth and
+fourteenth reviews). -/
+def mapIsDir (v : String) : IO (Except String Bool) := do
+  match ← (System.FilePath.mk v).metadata.toBaseIO with
+  | .ok m => return .ok (m.type == .dir)
+  | .error (.noFileOrDirectory ..) => return .ok false
+  | .error (.inappropriateType _ 20 _) => return .ok false
+  | .error e => return .error (toString e)
+
 /-- `stagedLinkProblem`, with the file system's directories. -/
 def checkStagedLink (o : Options) : IO Unit := do
   let as := (parseLdForwarded (linkerWords o.items)).toOption.getD []
@@ -997,16 +1009,9 @@ def checkStagedLink (o : Options) : IO Unit := do
   for a in as do
     if let .opt s (some v) ws := a then
       if s.slotName == "map" && v != "-" then
-        match ← (System.FilePath.mk v).metadata.toBaseIO with
-        | .ok m => if m.type == .dir then dirs := v :: dirs
-        | .error (.noFileOrDirectory ..) => pure ()
-        | .error (.inappropriateType _ 20 _) => pure ()  -- `ENOTDIR`
-        | .error e =>
-          -- Not known to be a directory or not (a parent that cannot be
-          -- searched, a loop of links): the system's reason (#378's
-          -- twelfth review).
-          if v.endsWith "/" then
-            die s!"lean-cc: '{" ".intercalate ws}': the map's directory cannot be looked up: {e}"
+        match ← mapIsDir v with
+        | .ok d => if d then dirs := v :: dirs
+        | .error e => die s!"lean-cc: '{" ".intercalate ws}': the map cannot be looked up: {e}"
   if let some e := stagedLinkProblem o (dirs.contains ·) then die e
 
 /-- How a staged link publishes its output `final` (PR 21's fifth

@@ -495,6 +495,11 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
     -- output's: which file that is cannot be told. (A name ending with `/`
     -- is a directory's, which `checkStagedLink` judges first, with its
     -- own diagnostic: #378's thirteenth review.)
+    -- A map that cannot be looked up: the system's reason first (#378's
+    -- fourteenth review).
+    if let some m := userMap then
+      if m != "-" then
+        if let .error e ← mapIsDir m then die s!"lean-cc: -Map={m}: the map cannot be looked up: {e}"
     if userMap.any (fun m => m.contains '%' && !m.endsWith "/") then
       die "lean-cc: a checked link writes the linker's map where the user's -Map names it after the checks; a map name with '%' is not supported with it"
   -- What compiling C is known to refuse, refused before the startup
