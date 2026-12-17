@@ -16,7 +16,7 @@ module, apart from the trusted check, so that a mutation of the check
 namespace VerifiedCC.Frontend
 
 section
-open CFrontend CFrontend.Ast
+open LeanCFrontend LeanCFrontend.Ast
 variable {p : Program}
 
 theorem Typed.defsNodup (h : Typed p) :

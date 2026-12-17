@@ -14,7 +14,7 @@ the types those give a size: scalars and arrays of scalars.
 
 namespace VerifiedCC.Proof.CStep
 
-open CFrontend CFrontend.Ast VerifiedCC.C
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.C
 
 /-- A scalar's size. -/
 theorem objSize_scalar {T : Target} {cs : Array Composite} {t : CType} {n : Nat}
@@ -60,7 +60,7 @@ end VerifiedCC.Proof.CStep
 
 namespace VerifiedCC.Proof.CStep
 
-open CFrontend CFrontend.Ast VerifiedCC.C
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.C
 
 /-- The composite table of a unit of the linked program. -/
 theorem comps_of_unit {L : Linked} {u : Nat} {P : Program} (h : L.units[u]? = some P) : L.comps u = P.composites := by

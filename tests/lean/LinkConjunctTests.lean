@@ -46,7 +46,7 @@ namespace VerifiedCC.Tests.LinkConjunct
 
 open VerifiedCC.Target VerifiedCC.Compile VerifiedCC.Main
 
-instance (units : List (Opts × CFrontend.Ast.Program)) (l : Label) : Decidable (Reserved units l) := by
+instance (units : List (Opts × LeanCFrontend.Ast.Program)) (l : Label) : Decidable (Reserved units l) := by
   unfold Reserved; infer_instance
 
 instance (p q : Link.Piece) : Decidable (Apart p q) := by
@@ -181,7 +181,7 @@ theorem pair_links : ∃ L, Link.link (placedComps [] [] ++ pair) "__vcc_env_ret
 equivalent to a bounded form, which is decidable. -/
 
 section decide
-variable {units : List (Opts × CFrontend.Ast.Program)} {foreign : List Link.Component}
+variable {units : List (Opts × LeanCFrontend.Ast.Program)} {foreign : List Link.Component}
 
 theorem idx_ex {α : Type} {l : List α} {P : Nat → α → Prop} :
     (∃ (j : Nat) (c : α), l[j]? = some c ∧ P j c) ↔ ∃ x ∈ l.zipIdx, P x.2 x.1 := by
@@ -251,7 +251,7 @@ theorem isBlank_iff (d : Link.SDir) : d.directive = .byteArray ByteArray.empty �
   cases dir <;> simp [isBlank]
 
 /-- `ForeignFor`, bounded. -/
-def ForeignForB (units : List (Opts × CFrontend.Ast.Program)) (foreign : List Link.Component) (envRet : Label) :
+def ForeignForB (units : List (Opts × LeanCFrontend.Ast.Program)) (foreign : List Link.Component) (envRet : Label) :
     Prop :=
   (∀ c ∈ foreign, c.foreign = true) ∧
   (∀ n ∈ foreignSyms units, ∃ c ∈ foreign, ∃ d ∈ c.defs, d.name = n) ∧
@@ -331,17 +331,17 @@ def env2 : List Link.Component :=
 open VerifiedCC.Compile.LinkPipelineTests (expectEq) in
 theorem two_units : True := by
   run_tac do
-    let parse (s : String) : Lean.Elab.Tactic.TacticM CFrontend.Ast.Program :=
+    let parse (s : String) : Lean.Elab.Tactic.TacticM LeanCFrontend.Ast.Program :=
       match IR.Lc.LowerTests.parse s with
       | .ok p => pure p
       | .error e => throw (.error .missing s!"{e}")
     let p1 ← parse src1
     let p2 ← parse src2
-    let units : List (Opts × CFrontend.Ast.Program) := [({ unitTag := "u1", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }, p1), ({ unitTag := "u2", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }, p2)]
+    let units : List (Opts × LeanCFrontend.Ast.Program) := [({ unitTag := "u1", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }, p1), ({ unitTag := "u2", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }, p2)]
     expectEq (definedNames units, foreignSyms units, writableNames units) (["h", "f", "counter"], ["w"], ["w"])
     expectEq (definedFuns units) ["h", "f"]
     -- The source premise: the units link as C units (`wfCore_sound`).
-    expectEq (Driver.CLinkCheck.wfCore (srcOf CFrontend.Target.x86_64_linux units)) true
+    expectEq (Driver.CLinkCheck.wfCore (srcOf LeanCFrontend.Target.x86_64_linux units)) true
     match units.mapM fun u => compileObj u.1 u.2 with
     | .error e => throw (.error .missing s!"compileObj fails: {reprStr e}")
     | .ok objs =>
@@ -373,7 +373,7 @@ theorem preempted_premises : True := by
     let p ← match IR.Lc.LowerTests.parse src with
       | .ok p => pure p
       | .error e => throw (.error .missing s!"{e}")
-    let units : List (Opts × CFrontend.Ast.Program) := [(opts, p)]
+    let units : List (Opts × LeanCFrontend.Ast.Program) := [(opts, p)]
     match compileObj opts p with
     | .error e => throw (.error .missing s!"compileObj fails: {reprStr e}")
     | .ok o =>

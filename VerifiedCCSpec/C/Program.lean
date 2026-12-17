@@ -28,7 +28,7 @@ static storage duration are initialised before program startup).
 
 namespace VerifiedCC.C
 
-open CFrontend CFrontend.Ast
+open LeanCFrontend LeanCFrontend.Ast
 
 /-- A linked set of translation units for one target. -/
 structure Linked where
@@ -112,24 +112,28 @@ header is ignored): only the symbols a unit defines, and those its
 definitions refer to, are symbols of the linked program (`unitSyms`). -/
 
 mutual
-/-- The global symbols an expression refers to (`var (.global s)`),
+/-- The global symbols an expression refers to (`var (.global s _)`,
+through the symbol's own name or another C name of it: the symbol is the
+entity either way),
 including inside the subexpressions, initialisers and statements of
 every form the frontend has. -/
 def exprRefs : Ast.Expr → List String
   | .mk n _ _ _ => nodeRefs n
 
 def nodeRefs : ExprNode → List String
-  | .var (.global s) => [s]
+  | .var (.global s _) => [s]
   | .var (.local _) | .intConst _ | .floatConst _ | .complexConst .. | .stringLit _ | .sizeofType ..
   | .alignofType .. | .atomicFence _ | .atomicSignalFence _ => []
   | .vlaSizeof _ e | .conv _ e _ _ | .unary _ _ e | .logNot e | .deref e _ | .addrOf e | .member e _ _
   | .bitField e _ _ | .complexPart _ e | .incDec _ _ e _ _ _ | .ptrIncDec _ _ e _ | .vaArg e
-  | .atomicLoad e _ => exprRefs e
+  | .atomicLoad e _ _ => exprRefs e
   | .arith _ _ a b _ | .cmp _ _ a b _ | .ptrAdd a b _ _ | .ptrDiff a b _ | .logAnd a b | .logOr a b
   | .comma a b | .assign a b | .compoundAssign _ _ a b _ _ _ _ | .ptrCompoundAssign a b _ _
-  | .intPtrAddAssign a b _ _ | .atomicStore a b _ | .atomicExchange a b _ | .atomicRMW _ a b _ _ =>
+  | .intPtrAddAssign a b _ _ | .atomicStore a b _ _ | .atomicExchange a b _ _ | .atomicRMW _ a b _ _
+  | .vlaBoundExpr _ a b | .vmPtrIncDec _ _ a b =>
       exprRefs a ++ exprRefs b
-  | .cond a b c | .vmPtrAdd a b c _ | .vmPtrDiff a b c | .atomicCompareExchange a b c _ _ _ =>
+  | .cond a b c | .vmPtrAdd a b c _ | .vmPtrDiff a b c | .atomicCompareExchange a b c _ _ _ _ _
+  | .vmPtrCompoundAssign a b c _ =>
       exprRefs a ++ exprRefs b ++ exprRefs c
   | .call f args _ => exprRefs f ++ exprArrRefs args
   | .builtin _ args _ _ => exprArrRefs args
@@ -413,16 +417,25 @@ structure Linked.WF (L : Linked) : Prop where
   K&R one (`knr`) or one with an empty identifier list, `int f() { ... }`,
   which the frontend gives no prototype and `knr = false`: it has no
   parameters, so `int f(int);` does not agree with it. A restriction: no
-  parameter of such a definition has an atomic type that the promotions
-  could change (`promoChanges`: of an integer type of rank below `int`,
-  `float` or an enumerated type), whatever the prototype, so `int
-  f(_Atomic short);` against `int f(x) _Atomic short x; ...` is refused.
-  The frontend records the atomic type itself as the incoming type, not
-  a promoted type, and compilers differ on these (GCC 11 accepts `int
-  f(_Atomic int);` against `int f(x) _Atomic short x; ...`, Clang 15
-  does not). Other atomic parameters (`_Atomic int`, `_Atomic(int *)`)
-  promote to themselves and are compared as recorded. The frontend's
-  profile has no atomics. -/
+  parameter of such a definition has a recorded incoming type that is
+  atomic and that the promotions could change (`promoChanges`: of an
+  integer type of rank below `int`, `float` or an enumerated type),
+  whatever the prototype. Since lean-c-frontend 1c6036c (#143) the
+  frontend records an atomic parameter's incoming type with its base
+  promoted (`_Atomic short` comes in as `_Atomic int`), so the guard does
+  not fire on what it gives for an integer or floating base. It still
+  fires for an `_Atomic enum E` whose compatible type the promotions keep
+  (`unsigned int`), which the frontend keeps as it is (its promotion would
+  only replace `E` by that type) and `promoChanges` counts as changed, so
+  such a definition agrees with no prototype, a matching one included. A
+  packed enumeration whose compatible type is `unsigned char` promotes,
+  and it comes in as `_Atomic int`, as GCC has it, so the guard does not fire on
+  it. `int f(_Atomic int);` against `int f(x)
+  _Atomic short x; ...` agrees (GCC 11 accepts it, Clang 15 does not),
+  and `int f(_Atomic short);` against it does not (the incoming `_Atomic
+  int` is not compatible with `_Atomic short`). Other atomic parameters
+  (`_Atomic int`, `_Atomic(int *)`) promote to themselves and are
+  compared as recorded. -/
   knrProto : ∀ s ∈ L.syms, ∀ d ∈ L.funDefs s, (d.2.2.knr = true ∨ d.2.1.type.prototyped = false) →
     ∀ d' ∈ L.funDecls s,
     d'.2.type.prototyped = true →

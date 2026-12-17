@@ -28,7 +28,7 @@ Owner: lane A (`Lower.correct`).
 
 namespace VerifiedCC.Proof.Lower
 
-open CFrontend CFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
 open VerifiedCC.Sem VerifiedCC.C.Mem VerifiedCC.Proof.CStep
 
 section
@@ -123,6 +123,7 @@ theorem objPos_red {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') (
   | defer _ _ _ _ _ _ hb₂ _ ih => exact objPos_setBytes (ih hp) hb₂ _ _
   | pendFire hb _ => exact objPos_setBytes hp hb _ _
   | compoundHeld _ _ _ hb _ ih => exact ih (objPos_setBytes hp hb _ _)
+  | vmCompoundHeld _ _ hb _ ih => exact ih (objPos_setBytes hp hb _ _)
   | load _ _ hl => exact objPos_load hl hp
   | conv hc => exact objPos_conv hc hp
   | convEnumFlt _ _ hc => exact objPos_conv hc hp
@@ -142,6 +143,9 @@ theorem objPos_red {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') (
   | ptrCompound _ _ _ hl _ hs _ => exact objPos_store hs (objPos_commitAdd (objPos_load hl hp) _ _)
   | incDec _ _ _ _ _ hl _ hs _ => exact objPos_store hs (objPos_load hl hp)
   | ptrIncDec _ _ hl _ hs _ => exact objPos_store hs (objPos_commitAdd (objPos_load hl hp) _ _)
+  | vmPtrCompound _ _ _ hl _ hs _ => exact objPos_store hs (objPos_commitAdd (objPos_load hl hp) _ _)
+  | vmPtrIncDec _ _ hl _ hs _ => exact objPos_store hs (objPos_commitAdd (objPos_load hl hp) _ _)
+  | vlaBoundL _ _ _ _ _ _ hi => exact objPos_initialise hi hp
   | litStartAgg _ _ _ _ _ _ hb => exact objPos_setBytes hp hb _ _
   | litZero _ _ _ _ _ _ hb => exact objPos_setBytes hp hb _ _
   | litZeroAgg _ _ _ _ _ _ hb => exact objPos_setBytes hp hb _ _

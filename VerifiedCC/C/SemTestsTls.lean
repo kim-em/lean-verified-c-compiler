@@ -6,7 +6,7 @@ import VerifiedCCSpec.C.Step
 import VerifiedCCSpec.C.Tls
 import VerifiedCCSpec.C.Closed
 import VerifiedCCSpec.Frontend.Slice
-import CFrontend.Frontend
+import LeanCFrontend.Frontend
 import Lean.Elab.Tactic
 
 /-!
@@ -94,7 +94,7 @@ pinned frontend):
 namespace VerifiedCC.C.SemTestsTls
 
 open Lean Elab Tactic
-open CFrontend CFrontend.Ast VerifiedCC.C
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.C
 
 abbrev T : Target := Target.x86_64_linux
 
@@ -1811,7 +1811,7 @@ too, as during an external call: whatever the block's clobbers and
 contract, an `asmStep` or an `asmRet` that starts a thread or ends the
 main thread has no step but `envWrong` (`Mem.AsmBadOps.threadStart`,
 `Mem.AsmBadOps.threadExit`; `Mem.AsmOps` has no rule for either). -/
-theorem asm_thread_envWrong (L : Linked) (E : EnvSpec) (info : CFrontend.Ast.AsmInfo)
+theorem asm_thread_envWrong (L : Linked) (E : EnvSpec) (info : LeanCFrontend.Ast.AsmInfo)
     (ins : List (Option AbiVal)) (hist : List Event) (rs : List AsmRegion) (ds : List (Ptr × QualType))
     (k : Cont) (a : Act) (stk : List Frame) (m : Mem) (outs : List AbiVal) (s' : State)
     (op : EnvOp) (hop : op = .threadStart ∨ op = .threadExit) (houts : ∀ v ∈ outs, v.isUnread = false) :
@@ -1836,7 +1836,7 @@ theorem asm_thread_envWrong (L : Linked) (E : EnvSpec) (info : CFrontend.Ast.Asm
 /-- Parse and elaborate a C source: its program, or the identifiers of
 its error diagnostics. -/
 def parse (src : String) : Except (List String) Ast.Program :=
-  let opts : CFrontend.Options := {}
+  let opts : LeanCFrontend.Options := {}
   let (tu, ds, sys) := Syntax.parseTextFull opts.dialect "test.c" src
   if ds.any (·.severity == .error) then .error ((ds.filter (·.severity == .error)).map (·.id)).toList else
   let (p, ds) := Elab.elaborate opts sys tu
@@ -1875,7 +1875,7 @@ functions of one translation unit** (strict C17), are two objects
 and each function's `x` designates its own. -/
 theorem frontend_block_tls_distinct : True := by
   run_tac do
-    let opts : CFrontend.Options := { dialect := ⟨.c17, false⟩ }
+    let opts : LeanCFrontend.Options := { dialect := ⟨.c17, false⟩ }
     let src := "int f(void) { static _Thread_local int x; return x; }
         int g(void) { static _Thread_local int x = 1; return x; }"
     let (tu, ds, sys) := Syntax.parseTextFull opts.dialect "test.c" src

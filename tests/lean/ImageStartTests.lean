@@ -40,7 +40,7 @@ namespace ImageStartTests
 open VerifiedCC VerifiedCC.C VerifiedCC.C.SemTestsR1 VerifiedCC.C.SemTests
 
 /-- The unit of `SemTestsR1.LE`, with a tag. -/
-def unitsE : List (Compile.Opts × CFrontend.Ast.Program) := [({ unitTag := "u", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }, unitE)]
+def unitsE : List (Compile.Opts × LeanCFrontend.Ast.Program) := [({ unitTag := "u", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }, unitE)]
 
 theorem srcOf_unitsE : Main.srcOf .x86_64_linux unitsE = SemTestsR1.LE := rfl
 
@@ -71,7 +71,7 @@ states are not accidentally empty. (A compiled unit cannot be the
 fixture here: the kernel does not evaluate `compileUnit`,
 `Compile/LinkPipelineTests.lean`.) -/
 
-def unitsU : List (Compile.Opts × CFrontend.Ast.Program) := [({ unitTag := "u", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }, unitU)]
+def unitsU : List (Compile.Opts × LeanCFrontend.Ast.Program) := [({ unitTag := "u", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }, unitU)]
 
 theorem srcOf_unitsU : Main.srcOf .x86_64_linux unitsU = SemTestsR1.LU := rfl
 
@@ -200,9 +200,9 @@ def abL : Target.Link.Linked :=
   | .ok L => L
   | .error _ => { relro := [], pieces := [], externs := [], exported := [], envRet := "" }
 
-def unitAB : CFrontend.Ast.Program := { unitU with globals := #[gv "a" .internal .definition, gv "b" .internal .definition] }
+def unitAB : LeanCFrontend.Ast.Program := { unitU with globals := #[gv "a" .internal .definition, gv "b" .internal .definition] }
 
-def unitsAB : List (Compile.Opts × CFrontend.Ast.Program) := [({ unitTag := "u", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }, unitAB)]
+def unitsAB : List (Compile.Opts × LeanCFrontend.Ast.Program) := [({ unitTag := "u", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }, unitAB)]
 
 /-- The symbols are `a`, `b` (blocks 0 and 1) and `main`. -/
 theorem syms_AB : (Main.srcOf .x86_64_linux unitsAB).syms = [⟨some 0, "a"⟩, ⟨some 0, "b"⟩, ⟨none, "main"⟩] := by decide
@@ -282,10 +282,10 @@ has `5, 0, 0, 0` there. The environment's block of `y` (unrevealed) must
 hold those bytes as integers: with `5` it matches, with `6` it does not. -/
 
 /-- `y`, read. -/
-def yRead : CFrontend.Ast.Expr :=
+def yRead : LeanCFrontend.Ast.Expr :=
   ex (.conv .lvalue (.mk (.var (.global "y")) intTy .lvalue default) false false)
 
-def unitY : CFrontend.Ast.Program where
+def unitY : LeanCFrontend.Ast.Program where
   target := "x86_64-linux"
   composites := #[]
   enums := #[]
@@ -293,7 +293,7 @@ def unitY : CFrontend.Ast.Program where
   globals := #[gv "y" .external .declaration]
   functions := #[mainFd { params := #[], locals := #[], body := .ret (some yRead) }]
 
-def unitsY : List (Compile.Opts × CFrontend.Ast.Program) := [({ unitTag := "u", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }, unitY)]
+def unitsY : List (Compile.Opts × LeanCFrontend.Ast.Program) := [({ unitTag := "u", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }, unitY)]
 
 theorem syms_Y : (Main.srcOf .x86_64_linux unitsY).syms = [⟨none, "y"⟩, ⟨none, "main"⟩] := by decide
 

@@ -173,7 +173,7 @@ def linkWith (second : Option VerifiedAsm.CodeModel) :
   let parse (s : String) := match VerifiedCC.IR.Lc.LowerTests.parse s with
     | .ok p => pure p
     | .error e => throw (IO.userError s!"parse: {e}")
-  let comp (o : Opts) (p : CFrontend.Ast.Program) := match compileUnit o p with
+  let comp (o : Opts) (p : LeanCFrontend.Ast.Program) := match compileUnit o p with
     | .ok o => pure o
     | .error e => throw (IO.userError s!"compileUnit fails: {reprStr e}")
   let o1 ← comp (opts .pic "u1") (← parse src)

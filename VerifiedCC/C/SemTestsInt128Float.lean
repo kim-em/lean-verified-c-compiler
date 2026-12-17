@@ -33,7 +33,7 @@ zero, undefined out of range and for NaNs and infinities (6.3.1.4p1,
 
 namespace VerifiedCC.C.SemTestsInt128Float
 
-open CFrontend CFrontend.Ast
+open LeanCFrontend LeanCFrontend.Ast
 open VerifiedCC.C.SemTests VerifiedCC.C.SemTestsR1 VerifiedCC.C.SemTestsFltCompound
 
 abbrev T : Target := Target.x86_64_linux

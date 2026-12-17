@@ -153,7 +153,7 @@ resolves to one of the unit's internal symbols (`refInternal`). -/
 def refLabel (o : Opts) (u : Mx.Unit) (n : String) : String :=
   symLabel o { name := n, internal := refInternal u n }
 
-def dataItem (o : Opts) (u : Mx.Unit) : CFrontend.Ast.DataItem → EItem
+def dataItem (o : Opts) (u : Mx.Unit) : LeanCFrontend.Ast.DataItem → EItem
   | .zeros n => .zero n
   | .int w v => .dir (.byteArray (VerifiedAsm.Item.leBytes w v))
   | .float32 b => .dir (.byteArray (VerifiedAsm.Item.leBytes 4 b.toNat))
@@ -171,7 +171,7 @@ def dataItem (o : Opts) (u : Mx.Unit) : CFrontend.Ast.DataItem → EItem
 @[simp] theorem wordOk_add (l : Kraken.Label) (x : Int64) : wordOk 8 (.add (.label l) (.int64 x)) = true := rfl
 @[simp] theorem wordOk_sub (l : Kraken.Label) (x : Int64) : wordOk 8 (.sub (.label l) (.int64 x)) = true := rfl
 
-def DataItem.size : CFrontend.Ast.DataItem → Nat
+def DataItem.size : LeanCFrontend.Ast.DataItem → Nat
   | .zeros n => n
   | .int w _ => w
   | .float32 _ => 4
@@ -181,7 +181,7 @@ def DataItem.size : CFrontend.Ast.DataItem → Nat
 
 /-- The initialiser holds an address (`DataItem.addr`): a word the
 linker relocates, and in a PIE the loader too (`R_X86_64_RELATIVE`). -/
-def hasAddr (items : Array CFrontend.Ast.DataItem) : Bool :=
+def hasAddr (items : Array LeanCFrontend.Ast.DataItem) : Bool :=
   items.any fun i => match i with | .addr _ _ => true | _ => false
 
 /-- Where a defined object goes: `.rodata` if read-only and holding no
@@ -190,13 +190,13 @@ holding an address goes to `.data` (docs/design/CODE-MODELS.md, section
 1): in a PIE the loader relocates its address words, which in `.rodata`
 would be a text relocation. Lowering still marks it read-only, so the
 units never store to it. -/
-def globalKind (g : Lc.Global) (items : Array CFrontend.Ast.DataItem) : Link.SecKind :=
+def globalKind (g : Lc.Global) (items : Array LeanCFrontend.Ast.DataItem) : Link.SecKind :=
   if g.readOnly && !hasAddr items then .rodata
   else if items.all (fun i => match i with | .zeros _ => true | _ => false) then .bss
   else .data
 
 /-- The items of one defined object: alignment, label, data, padding. -/
-def emitGlobal (o : Opts) (u : Mx.Unit) (g : Lc.Global) (items : Array CFrontend.Ast.DataItem)
+def emitGlobal (o : Opts) (u : Mx.Unit) (g : Lc.Global) (items : Array LeanCFrontend.Ast.DataItem)
     (bss : Bool) : List EItem :=
   let len := (items.toList.map DataItem.size).sum
   let body := if bss then [EItem.zero len] else items.toList.map (dataItem o u)
@@ -430,7 +430,7 @@ theorem EItem.alignOf_of_noAlign : ∀ es : List EItem, (∀ e ∈ es, ∀ k, e 
   | .dir _ :: es, h | .zero _ :: es, h =>
     EItem.alignOf_of_noAlign es fun e he => h e (List.mem_cons_of_mem _ he)
 
-theorem alignOf_emitGlobal (o : Opts) (u : Mx.Unit) (g : Lc.Global) (items : Array CFrontend.Ast.DataItem)
+theorem alignOf_emitGlobal (o : Opts) (u : Mx.Unit) (g : Lc.Global) (items : Array LeanCFrontend.Ast.DataItem)
     (bss : Bool) : EItem.alignOf (emitGlobal o u g items bss) = 2 ^ Nat.log2 g.align := by
   have hb : EItem.alignOf ((if bss then [EItem.zero ((items.toList.map DataItem.size).sum)]
       else items.toList.map (dataItem o u)) ++
@@ -460,7 +460,7 @@ theorem foldl_max_eq {α : Type} (f : α → Nat) :
     omega
 
 theorem alignOf_flatMap_emitGlobal (o : Opts) (u : Mx.Unit) (bss : Bool) :
-    ∀ L : List (Lc.Global × Array CFrontend.Ast.DataItem × Link.SecKind),
+    ∀ L : List (Lc.Global × Array LeanCFrontend.Ast.DataItem × Link.SecKind),
       EItem.alignOf (L.flatMap fun x => emitGlobal o u x.1 x.2.1 bss) =
         (L.map (·.1)).foldr (fun g a => max (2 ^ Nat.log2 g.align) a) 1
   | [] => rfl
@@ -549,7 +549,7 @@ theorem emitUnit_secs (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment)
   obtain ⟨k, es⟩ := x
   refine ⟨?_, ?_, ?_, ?_⟩
   · cases k <;> rfl
-  · simp [EItem.lower]; rfl
+  · simp [EItem.lower]
   · exact lower_model 0 _ hpl
   · simp only [Function.comp, alignOf_lower]
     simp only [EItem.alignOf]

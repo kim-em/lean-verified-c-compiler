@@ -871,14 +871,14 @@ ABI, PR 2): an integer or a pointer is INTEGER, of its ABI width
 bits, psABI §3.2.3); anything else (`long double`, by the slice's
 policy whatever its format, `C.abiFmt`; aggregates) is outside the
 slice. -/
-def abiSlot (T : CFrontend.Target) (t : CFrontend.Ast.CType) : Option AbiSlot :=
+def abiSlot (T : LeanCFrontend.Target) (t : LeanCFrontend.Ast.CType) : Option AbiSlot :=
   match t with
   | .float k => (C.abiFmt T k).map fun f => .sse (8 * f.bytes)
   | t => (C.abiWidth T t).map .int
 
 /-- The signature of a function with parameter types `params` and result
 type `ret`, when every one is of the slice (`abiSlot`). -/
-def abiSig (T : CFrontend.Target) (params : List CFrontend.Ast.CType) (ret : CFrontend.Ast.CType) :
+def abiSig (T : LeanCFrontend.Target) (params : List LeanCFrontend.Ast.CType) (ret : LeanCFrontend.Ast.CType) :
     Option AbiSig := do
   let args ← params.mapM (abiSlot T)
   let r ← match ret with

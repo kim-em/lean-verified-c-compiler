@@ -18,7 +18,7 @@ two events, the read's and then the write's (docs/C-SEMANTICS.md,
 
 namespace VerifiedCC.C
 
-open CFrontend CFrontend.Ast
+open LeanCFrontend LeanCFrontend.Ast
 
 /-- A volatile read-modify-write with its operands evaluated: the
 compound assignment, or the `++`/`--`, of a volatile-qualified lvalue
@@ -36,7 +36,9 @@ def VolRMWRedex (T : Target) : RExpr → Prop
   | .op (.incDec _ _ l k ct _) _ [.loc _ _] =>
       l.ty.quals.volatile = true ∧ (accessOf T l.ty).isSome ∧ (arithIntOf k).isSome ∧
         (∃ kl, l.ty.ty = .int kl) ∧ ∃ kc, ct.ty = .int kc
-  | .op (.ptrCompoundAssign l ..) _ [.loc _ _, .val _ _] | .op (.ptrIncDec _ _ l _) _ [.loc _ _] =>
+  | .op (.ptrCompoundAssign l ..) _ [.loc _ _, .val _ _] | .op (.ptrIncDec _ _ l _) _ [.loc _ _]
+  | .op (.vmPtrCompoundAssign l ..) _ [.loc _ _, .val _ _, .val _ _]
+  | .op (.vmPtrIncDec _ _ l _) _ [.loc _ _, .val _ _] =>
       l.ty.quals.volatile = true ∧ (accessOf T l.ty).isSome
   | _ => False
 
@@ -44,7 +46,8 @@ def VolRMWRedex (T : Target) : RExpr → Prop
 it designates. -/
 def rmwTarget : RExpr → Option (QualType × Ptr)
   | .op (.compoundAssign _ _ l _ _ _ _ _) _ (.loc p _ :: _) | .op (.incDec _ _ l _ _ _) _ (.loc p _ :: _)
-  | .op (.ptrCompoundAssign l ..) _ (.loc p _ :: _) | .op (.ptrIncDec _ _ l _) _ (.loc p _ :: _) => some (l.ty, p)
+  | .op (.ptrCompoundAssign l ..) _ (.loc p _ :: _) | .op (.ptrIncDec _ _ l _) _ (.loc p _ :: _)
+  | .op (.vmPtrCompoundAssign l ..) _ (.loc p _ :: _) | .op (.vmPtrIncDec _ _ l _) _ (.loc p _ :: _) => some (l.ty, p)
   | _ => none
 
 /-- The read of a volatile read-modify-write, as `VolStep.load` makes
@@ -149,5 +152,28 @@ inductive VolRMW (T : Target) : RExpr → Mem → List Event → RExpr → Mem �
       VolRMW T (.op (.ptrIncDec pre inc l sz) ty [.loc p fp]) m
         [.vol false (base + off) av₁, .vol true (base + off) av₂]
         (.val (.ptr (if pre then q' else q)) (fp ++ [⟨false, b, off, 8, false, false, lvRepr l, .plain⟩, ⟨true, b, off, 8, false, false, lvRepr l, .plain⟩])) m₅
+  /-- As `ptrCompound`, on a pointer to a variable length array, scaled by
+  the element size computed at run time (`Red.vmPtrCompound`). -/
+  | vmPtrCompound {l i e sub ty p n sz f₁ f₂ f₃ m al b off m₁ q base m₂ m₃ av₁ q' m₄ m₅ av₂} :
+      l.ty.quals.volatile = true → accessOf T l.ty = some (.ptr, al) →
+      CompoundNoConflict f₁ ⟨false, b, off, 8, false, false, lvRepr l, .plain⟩ f₂ →
+      m.Load .ptr al p b off m₁ (.ptr q) → m₁.Reveal b m₂ base → VolAbi T m₂ l.ty.ty (.ptr q) m₃ av₁ →
+      m₃.PtrAdd (m₃.norm q) ((if sub then -n else n) * sz) q' →
+      (m₃.commitAdd q ((if sub then -n else n) * sz)).Store .ptr al p (.ptr q') b off m₄ →
+      ¬ WriteClash (f₁ ++ f₂ ++ f₃) ⟨true, b, off, 8, false, false, lvRepr l, .plain⟩ → VolAbi T m₄ l.ty.ty (.ptr q') m₅ av₂ →
+      VolRMW T (.op (.vmPtrCompoundAssign l i e sub) ty [.loc p f₁, .val (.int n) f₂, .val (.int sz) f₃]) m
+        [.vol false (base + off) av₁, .vol true (base + off) av₂]
+        (.val (.ptr q') (f₁ ++ f₂ ++ f₃ ++ [⟨false, b, off, 8, false, false, lvRepr l, .plain⟩, ⟨true, b, off, 8, false, false, lvRepr l, .plain⟩])) m₅
+  /-- As `ptrIncDec`, on a pointer to a variable length array
+  (`Red.vmPtrIncDec`). -/
+  | vmPtrIncDec {pre inc l e ty p sz fp f₃ m al b off m₁ q base m₂ m₃ av₁ q' m₄ m₅ av₂} :
+      l.ty.quals.volatile = true → accessOf T l.ty = some (.ptr, al) →
+      m.Load .ptr al p b off m₁ (.ptr q) → m₁.Reveal b m₂ base → VolAbi T m₂ l.ty.ty (.ptr q) m₃ av₁ →
+      m₃.PtrAdd (m₃.norm q) ((if inc then 1 else -1) * sz) q' →
+      (m₃.commitAdd q ((if inc then 1 else -1) * sz)).Store .ptr al p (.ptr q') b off m₄ →
+      ¬ WriteClash (fp ++ f₃) ⟨true, b, off, 8, false, false, lvRepr l, .plain⟩ → VolAbi T m₄ l.ty.ty (.ptr q') m₅ av₂ →
+      VolRMW T (.op (.vmPtrIncDec pre inc l e) ty [.loc p fp, .val (.int sz) f₃]) m
+        [.vol false (base + off) av₁, .vol true (base + off) av₂]
+        (.val (.ptr (if pre then q' else q)) (fp ++ f₃ ++ [⟨false, b, off, 8, false, false, lvRepr l, .plain⟩, ⟨true, b, off, 8, false, false, lvRepr l, .plain⟩])) m₅
 
 end VerifiedCC.C
