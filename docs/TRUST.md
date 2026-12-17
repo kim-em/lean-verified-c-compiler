@@ -1110,8 +1110,7 @@ its boundary assumes of the other code in the process:
   foreign component the nonempty candidate ranges of its
   `PT_GNU_RELRO` headers (`Component.relro`, the ranges
   `ImageCheck.relroRanges` reads, their ends rounded down to pages as
-  glibc rounds them; none for a static file, nor for a header that
-  rounds to an empty range). In an image the check
+  glibc rounds them). In an image the check
 accepts, every nonempty candidate is in `Linked.relro`,
   and `Linked.toImage` makes it read-only besides the `.rodata` hull,
   so `Open.Ops.alloc` refuses an announcement touching it, as it

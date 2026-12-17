@@ -748,8 +748,7 @@ only where they meet no other component's piece and no object our
 units may modify, `Linked.relroKept`; none for our units). The check's
 foreign component gets in `Component.relro` the nonempty ranges of the
 file's candidate `PT_GNU_RELRO` headers, rounded to pages
-as glibc rounds them (`ImageCheck.relroRanges`; none for a static file,
-and the check refuses a dynamically loaded file with more than one
+as glibc rounds them (`ImageCheck.relroRanges`; the check refuses a dynamically loaded file with more than one
 header), and the full check requires each to survive the link; that
 correspondence is the image check's, not the link's, which takes any
 intervals. The guard and stack are the loader's `Stack`.
@@ -805,7 +804,7 @@ traces are the boundary's (`extCall`, `extRet`, `callIn`, `retOut`).
 sections with their flags and bytes, global and weak symbols) with `L`:
 no overlapping sections, none writable and executable, no data mapped in
 the code range, every section inside the model's hull of its kind (so the
-image's executable bytes lie in the model's code range and its `.rodata`
+image's executable sections lie in the model's code range and its `.rodata`
 bytes in the `.rodata` hull; `check` sees no program header, and a page
 that the loader makes read-only after relocation, usually in a writable
 segment, is the full check's separate `PT_GNU_RELRO` path,
@@ -1395,15 +1394,14 @@ docs/design/MUTATIONS.md (*Milestone 4, volatile, part (b)*).
   the nonempty `PT_GNU_RELRO` range a dynamic loader applies to the
   checked file, if it has one, is read-only besides it, as a separate
   range, `Linked.relro`), so an environment
-  allocation in an unmapped gap inside that hull, between two `.rodata`
-  pieces in different segments (a far read-only section), is no
-  `Open.Ops.alloc` (the space between the hull and a RELRO range adds no
+  allocation whose span holds a byte of that hull is no
+  `Open.Ops.alloc`, in an unmapped gap between two `.rodata` pieces in
+  different segments (a far read-only section) too (the space between the hull and a RELRO range adds no
   read-only restriction: an allocation whose whole span lies there,
   once the environment has mapped it, is a step; one that reaches into
   either range is not, `ImageTests.relro_gap_alloc`,
-  `relro_page_alloc`). An execution with an allocation into a hole
-  inside the `.rodata` hull, or with any positive span meeting a
-  read-only range, is not covered from that allocation on
+  `relro_page_alloc`). An execution with any positive span meeting a
+  read-only range is not covered from that allocation on
   (docs/C-SEMANTICS.md, *Restrictions*, 12; FOLLOWUP-3).
 - The driver's post-link check has no units to check until the verified
   backend produces them (`Driver/CheckImage.lean`). The reader refuses a

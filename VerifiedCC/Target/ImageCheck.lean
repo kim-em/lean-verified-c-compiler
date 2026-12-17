@@ -130,7 +130,8 @@ structure CompiledUnit where
   /-- The objects it defines or declares that its code may modify, with
   their sizes (`Component.writable`, as `Obj.writable`): the link refuses
   one that overlaps the `.rodata` hull (`LinkError.readOnlyObject`), and
-  drops a `PT_GNU_RELRO` range one meets (`Linked.relroKept`), which
+  on a successful link drops a `PT_GNU_RELRO` range one meets
+  (`Linked.relroKept`), which
   `modelWith` records as `Problem.relroDropped`. -/
   writable : List (Label × Nat) := []
 
@@ -189,8 +190,7 @@ inductive Problem where
   | segmentInCode (index : Nat)
   /-- A loadable segment that is writable or executable maps memory in
   the model's `.rodata` hull (not its `PT_GNU_RELRO` ranges, which a
-  loadable segment maps, writable or not, until the loader removes write
-  permission from them). -/
+  loadable segment may initially map writable). -/
   | segmentInReadOnly (index : Nat)
   /-- The entry point is not the startup code's. -/
   | entry (why : String)
@@ -269,8 +269,8 @@ inductive Problem where
   /-- In a PIE: the piece at `base` ends past every loadable segment's
   pages, so the bias rule does not keep it below `2 ^ 47` (rule 4). -/
   | beyondLoads (base : Nat)
-  /-- `relroRanges` returns `n` (more than one) `PT_GNU_RELRO`
-  headers, of which glibc applies only the last
+  /-- `relroRanges` returns `n` (more than one) ranges, one per
+  applicable `PT_GNU_RELRO` header, of which glibc applies only the last
   (`relroCountProblems`). -/
   | relroMultiple (n : Nat)
   /-- A nonempty range `[lo, hi)` a `PT_GNU_RELRO` header of the file
@@ -313,14 +313,14 @@ instance : ToString Problem where
     | .objsFit ns => s!"Open.objsFit: the foreign definition of {ns} is smaller than our units' declaration"
     | .dynReloc lo hi => s!"the dynamic loader writes [{Elf.hex lo}, {Elf.hex hi}) (a dynamic relocation), which meets our pieces"
     | .relroMultiple n => s!"the file has {n} PT_GNU_RELRO headers: the dynamic loader applies only the last, so more than one is not supported"
-    | .relroDropped lo hi => s!"the range [{Elf.hex lo}, {Elf.hex hi}) a PT_GNU_RELRO header describes (read-only after relocation) meets our pieces or an object our units may modify, so the link left it out of the model's read-only ranges"
-    | .relroUnmapped lo hi => s!"the read-only-after-relocation range [{Elf.hex lo}, {Elf.hex hi}) a header describes (PT_GNU_RELRO) has a page no loadable segment maps"
+    | .relroDropped lo hi => s!"the candidate range [{Elf.hex lo}, {Elf.hex hi}) a PT_GNU_RELRO header describes meets our pieces or an object our units may modify, so the link left it out of the model's read-only ranges"
+    | .relroUnmapped lo hi => s!"the candidate range [{Elf.hex lo}, {Elf.hex hi}) a header describes (PT_GNU_RELRO) has a page no loadable segment maps"
     | .absCode a => s!"PIE: our code at {Elf.hex a} has an absolute relocation, which the load bias would change"
     | .relative a w => s!"PIE: the bias relocations at our address word {Elf.hex a}: {w}"
     | .beyondLoads b => s!"PIE: the piece at {Elf.hex b} ends past every loadable segment"
     | .biasAlign w al => s!"PIE: {w} needs alignment {al}, which does not divide the loadable segments' largest p_align"
     | .dynExport n => s!"the dynamic symbol table defines {n} in our pieces: a shared library may bind to it"
-    | .relro lo hi => s!"the read-only-after-relocation range [{Elf.hex lo}, {Elf.hex hi}) a header describes (PT_GNU_RELRO) meets our pieces, code or an object"
+    | .relro lo hi => s!"the candidate range [{Elf.hex lo}, {Elf.hex hi}) a header describes (PT_GNU_RELRO) meets our pieces, code or an object"
     | .dynSection lo hi => s!"the dynamic section [{Elf.hex lo}, {Elf.hex hi}), which the dynamic loader writes (DT_DEBUG), meets our pieces"
     | .declsFit ns =>
       s!"Open.declsFit: the foreign definitions of our units' declarations are not where they say ({ns}: " ++
@@ -680,7 +680,7 @@ granularity. It says nothing of the `PT_GNU_RELRO` ranges
 (`Linked.relro`, the rest of `readOnly`): `relroMapProblems` asks that
 a dynamically loaded file have at most one header (`relroCountProblems`)
 and that a
-loadable segment map each of their pages (`relroCovered`, in one
+loadable segment map each page of the file's candidate ranges (`relroCovered`, in one
 segment or across several, writable or not), and `relroExecProblems`
 that none be executable. A segment holding no section, between two read-only
 sections, is mapped all the same, with its own permissions (PR 18's
@@ -967,8 +967,8 @@ def relroCovered (f : Elf.File) (lo hi : Nat) : Bool :=
     (fun c (a, b) => if a ≤ c then max c b else c) lo
   hi ≤ c
 
-/-- **At most one `PT_GNU_RELRO` header** among those `relroRanges`
-returns (docs/design/CODE-MODELS.md, D5): glibc 2.34 keeps one address and
+/-- **At most one `PT_GNU_RELRO` header**: `relroRanges` returns at
+most one range, one per applicable header (docs/design/CODE-MODELS.md, D5): glibc 2.34 keeps one address and
 size, overwriting them as it walks the program headers (`dl-load.c` for a
 shared object, `rtld.c` for the main executable), so only the last header
 takes effect. With several, the model could mark read-only pages the

@@ -10276,9 +10276,8 @@ justified*):
    guarantee; PR 21's eighth review). The target image takes as
    read-only the hull of the image's `.rodata` pieces, one range when the
    image has `.rodata` pieces (`Link.Linked.toImage`; besides it the kept `PT_GNU_RELRO` ranges,
-   `Linked.relro`, which in a checked image leave no such gap: the image
-   check requires every page of one to be mapped,
-   `ImageCheck.relroMapProblems`), and an environment
+   `Linked.relro`, each page of which the image check requires a
+   `PT_LOAD` to map at startup, `ImageCheck.relroMapProblems`), and an environment
    allocation touching it is no `Open.Ops.alloc` step. When the
    `.rodata` pieces lie in two loadable segments with unmapped pages
    between them (a far read-only

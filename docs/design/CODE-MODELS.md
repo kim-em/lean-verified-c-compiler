@@ -671,8 +671,8 @@ have (docs/C-SEMANTICS.md, *Restrictions*,
 global and weak ones) whose recorded extent meets the range is refused
 even when our units only read it (`dynamicProblems`, settled on this
 PR; its full rule, with the `__dso_handle` exception and the size-0
-cases, is in docs/TRUST.md, *The dynamic loader*). The link drops, rather
-than refuses, a range that meets our storage: Theorem 1 proves that the
+cases, is in docs/TRUST.md, *The dynamic loader*). The link drops
+rather than refuses: Theorem 1 proves that the
 link succeeds for every foreign set `ForeignFor` allows, given the
 premises on our units and their placement (`Placed`). The full
 linked-image check (`--unit`, `--c-unit`, a standalone `--check-image`

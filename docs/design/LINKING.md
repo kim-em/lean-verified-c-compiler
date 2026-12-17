@@ -207,7 +207,7 @@ gives them) with the model:
   per section, not per byte, so the kernel can evaluate the check of an
   image whose `.text` hull is large), each section inside the model's hull of its
   kind (`RawSection.kind`, with the write and execute flags the reader
-  derives from the `PT_LOAD` that maps them), so every executable byte
+  derives from the `PT_LOAD` that maps them), so every executable section
   is in the model's code range and every byte of a nonwritable,
   non-executable section in the `.rodata` hull. These are checks of classification, containment,
   overlap and the code range, not an equality of permissions (an

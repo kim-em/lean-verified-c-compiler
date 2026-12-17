@@ -162,8 +162,8 @@ structure Component where
   defs : List SymDef
   /-- For one of our units: the objects it defines or declares that its
   code may modify (C17 6.7.3p6: not `const`), by label, with their sizes.
-  None may overlap the `.rodata` hull (`LinkError.readOnlyObject`), and a
-  `PT_GNU_RELRO` range one meets is dropped (`Linked.relroKept`, where
+  None may overlap the `.rodata` hull (`LinkError.readOnlyObject`), and on
+  a successful link a `PT_GNU_RELRO` range one meets is dropped (`Linked.relroKept`, where
   an entry of size 0 has no byte and meets no range: the slice admits no
   array of unknown size that the code uses, C17 6.7.6.2p4). -/
   writable : List (Label × Nat) := []
@@ -277,8 +277,7 @@ inductive LinkError where
   review). -/
   | modifier (base : Nat) (m : SymModifier) (name : Label)
   /-- An object one of our units may modify (`Component.writable`)
-  overlaps the `.rodata` hull (`Linked.toImage`; a
-  `PT_GNU_RELRO` range it meets is dropped instead, `Linked.relroKept`):
+  overlaps the `.rodata` hull (`Linked.toImage`):
   for instance a non-`const` declaration (C17 6.7.3p6, 6.2.7p2) that a
   foreign `.rodata` definition satisfies, where a store the source permits
   would fault. A declaration of a `const` object is no entry: lowering
