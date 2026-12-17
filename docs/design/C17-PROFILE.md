@@ -776,7 +776,7 @@ unreachable, and decision 52 makes it exact.
 | Site | `ty` | `kind` |
 |---|---|---|
 | symbol defined by a unit (`InitBlock.objUnit`) | its definition's type | `object true` |
-| object no unit defines (`InitBlock.objEnv`) | the declaration's type (all compatible, same qualifiers, 6.2.7p2), completed by a compatible complete declaration when one unit has it; an incomplete array (`extern const int a[];` with no bound in any unit) is laid out as an array of its known element type over the block's size (section 4.3), so its element qualifiers stay (6.7.3p9: `const` is on the element type), as `objKind`'s `constObj` keeps them today; only a type whose layout is unknown (`extern struct S x;` with `S` incomplete everywhere) gets the opaque layout: the top-level qualifiers only, no `Leaf` witnesses inside, and the attributes read as those qualifiers (not vacuously true from missing witnesses). That fallback is more defined than C17, named under the convention: if the foreign definition's first member is `const char`, `*(char *)&x = 1` passes the check though 6.7.3p6 makes it undefined, so the compiler may not use that violation to discard the execution | `object true` |
+| object no unit defines (`InitBlock.objEnv`) | the declaration's type (all compatible, same qualifiers, 6.2.7p2), completed by a compatible complete declaration when one unit has it; an incomplete array (`extern const int a[];` with no bound in any unit) is laid out as an array of its known element type over the block's size (section 4.3), so its element qualifiers stay (6.7.3p9: `const` is on the element type), as `objKind`'s `constObj` keeps them today; only a type whose layout is unknown (`extern struct S x;` with `S` incomplete everywhere) would get the opaque layout, and today no such block exists: `Linked.WF.objTypes` checks every used declaration and `DeclTypeOK` accepts only a sized type or an incomplete scalar array, so a program that uses `x` (taking `&x` is enough) does not link. PR 3 leaves the fallback out of scope; it is specified here for a later PR that widens `DeclTypeOK`: the top-level qualifiers only, no `Leaf` witnesses inside, and the attributes read as those qualifiers (not vacuously true from missing witnesses). That fallback is more defined than C17, named under the convention: if the foreign definition's first member is `const char`, `*(char *)&x = 1` passes the check though 6.7.3p6 makes it undefined, so the compiler may not use that violation to discard the execution | `object true` |
 | function (`fnUnit`, `fnEnv`) | `untyped` | `function` |
 | string literal (`StrBlock`) | `T[N]`, `T` the literal's element type from `StringData` (`char`, `wchar_t`, `char16_t` or `char32_t`, 6.4.5p6) | `mergeable` once strings PR-A has introduced it; until then `object false`, read-only and distinct, as `StrBlock` asks today, so PR 3 can land first |
 | `__func__` (`StringData.func`) | `const char[N]` (6.4.2.2p1: a named `static const char` array, not the literal that initialises it) | `object true`, read-only through `ConstAt`; never `mergeable`, so `__func__ == "f"` inside `f` is false |
@@ -868,8 +868,15 @@ a union holding a pointer to an aligned, unexposed `int` keeps the
 pointer dereferenceable. Storing a value (`encode`: an assignment,
 an initialisation, a structure assignment's `Val.agg`) keeps its known
 bits and its mask but gives its unknown bits fresh identities, as any
-value store does; a representation copy (`memcpy`, `memmove`,
-`CasWriteBack`) keeps the identities too. So a compare-exchange may fail
+value store does; a representation copy the C semantics models
+(`Red.memcpy` for the `memcpy` builtin, `CasWriteBack`) keeps the
+identities too. A copy made by an external function (an ordinary call
+of `memmove`, or of `memcpy` not lowered to the builtin) is an
+environment write (`EnvOps.write`, which installs integer bytes), so
+it keeps neither identities nor pointer fragments; the guarantee is
+for the modelled copies only. A representation-preserving rule for
+`memmove` would be a separate addition (keeping its call event, as
+PLAN.md's external calls ask), not part of PR 4. So a compare-exchange may fail
 against a value copy's unknown bits but not against a representation
 copy's, and neither kind of copy turns a known bit into an unknown one. `Ptr` stays in
 `Spike/Mem.lean` until decision 52 moves it.
@@ -1190,7 +1197,7 @@ code, where its review can check them.
   volatile conversion, or the whole-value stores deferred, named);
 - `initZeroSplit` over structures and unions with volatile members;
 - the direct writers' migration to `WritableAt` and `EnvBadOps`;
-- the opaque-layout fallback for environment objects whose type stays incomplete (structures and unions; an incomplete array keeps its element type).
+- incomplete arrays of environment objects laid out over the block's size with their element type (the opaque fallback for incomplete structures and unions is out of PR 3's scope: linking refuses them, `DeclTypeOK`).
 
 **Open for PR 4** (bytes):
 - the per-bit prefill mask for `Step.initAgg` and `Red.litStartAgg`;
