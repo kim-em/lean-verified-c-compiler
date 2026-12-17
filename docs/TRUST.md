@@ -1166,7 +1166,11 @@ with the concurrency statements.
 - **Mappings change only by whole pages, and permissions are fixed after
   loading** (CONCURRENCY.md 2.4, 5.2): the environment maps and unmaps
   whole pages, checked at start by `Tso.PageMapped`, and changes no
-  mapped page's protection (`mprotect` is outside the model).
+  mapped page's protection (`mprotect` is outside the model). A new
+  thread's stack and guard, which the pinned glibc maps and protects
+  before the thread exists, enter the model at `spawn` as 2.4's
+  completed layout, the inaccessible guard as unmapped; the premise
+  binds the modelled mappings from then on.
 
 - **Foreign code shares no thread-library state with the units**
   (CONCURRENCY.md, 2; the 2026-12-17 narrowing ruling), other than
@@ -1224,7 +1228,9 @@ with the concurrency statements.
     CONCURRENCY.md 2.6), and makes those calls' accesses to the stream's
     own state race-free with each other (7.21.2p7–8); their accesses to
     caller objects are not ordered by it (CONCURRENCY.md 2.6, #420); a foreign
-    component's own calls on a stream a unit uses take the same lock;
+    component's own calls on a stream a unit uses take the same lock,
+    recursively (a foreign `flockfile` held across a call into a unit
+    is the outermost hold, CONCURRENCY.md 2.2);
     every stream a unit operates on keeps that locking, a foreign-supplied
     one included (a foreign `__fsetlocking` that turns it off is `envBad`); the lock's
     internals (the stream-list lock, `freopen`) are the runtime's own;
