@@ -257,20 +257,24 @@ anyway; section 5.3 and 7.2 give the argument.
    type), an overlapping location of another offset, width or **member
    type** is another member's object: the access retires the overlapping histories and starts its
    own location's history when every access in the retired histories
-   happens before it. **The new history inherits the retired entries**,
-   not just the current bytes, because on x86 a store ordered before
-   the switch can still sit in its writer's buffer, so a peer may read
-   an older value through the new member. Each retired entry becomes
-   an entry of the new location, keeping its identity, writer, clock
-   and place in its modification order. Its bytes are the entry's own
-   bytes over the span they share, and elsewhere in the span the bytes
-   of the latest write to each byte that happens before that entry's
-   store (the initial entry's bytes if none). Entries of different
-   retired histories are ordered by happens-before where it orders them
-   and by their place in global time otherwise, so views that pointed
-   into a retired history now point at the same entry of the new one.
-   Release-sequence membership is not inherited (below). The access
-   itself is then the new history's next entry.
+   happens before it. **The new history inherits the retired histories
+   byte by byte**, because on x86 stores ordered before the switch can
+   still sit in their writers' buffers, each buffer draining
+   separately, so a peer may read any mix of older values through the
+   new member. The switching access is the new history's first entry,
+   and before it the history has a **mixed prefix**. A read of the new
+   location whose view does not yet include the switching entry may
+   take each byte separately, from any retired entry covering that byte
+   that the reader could read under that retired history's coherence
+   and view rules, or, for a byte no retired history covers, from the
+   bytes before the first of them. The read then advances the reader's
+   views of the retired histories as reading those entries would. A
+   read whose view includes the switching entry reads the new history
+   as usual. This allows every combination of drained buffer prefixes
+   that x86 can show, and some more; the source can only be more
+   permissive than the target here. The views of the retired histories
+   are kept for the mixed prefix and are otherwise inert.
+   Release-sequence membership is not inherited (below).
    Otherwise the change is unordered, and the machine gives it a verdict
    of its own, an **overlap verdict** (`wrong`, labelled as such and not
    as a data race, since both accesses may be atomic), the same as for
@@ -287,7 +291,15 @@ anyway; section 5.3 and 7.2 give the argument.
    unsigned member and then relaxed-store `2.0f` to the float member, both
    left in its store buffer, and a peer relaxed-load the float member
    before either drains. It expects the source to allow `0.0f` (as well
-   as `1.0f` and `2.0f`), matching the target, and no `wrong`. **Members of
+   as `1.0f` and `2.0f`), matching the target, and no `wrong`. A
+   second, with several retired histories, has a union of three
+   `_Atomic unsigned char` fields (in a structure member) and an
+   `_Atomic` 4-byte member over them. Thread A relaxed-stores `1` to the
+   first two fields, then acquires a flag that thread B released after
+   storing `1` to the third, then relaxed-stores to the wide member. Only
+   A's first store drains before a peer loads the wide member. The
+   source must allow the bytes `(1, 0, 1)`, a value no single retired
+   entry holds. **Members of
    equal width are distinct objects too**: their locations differ in the
    member type (`Loc.ty`, 3.2), so a release sequence never crosses a
    change of member (5.1.2.4p10 keeps it on one atomic object). A test
@@ -1125,17 +1137,25 @@ width, so it **resolves its key from the histories present**: if one
 history has that block, offset and width, whatever its `ty`, the call
 uses it; if none does, it starts one with `ty := none`, which a later
 typed access of the same span joins; if two do (distinct union members
-in use), the call gets the overlap verdict (1.2.6). **The `atomic_flag`
-operations key as the flag.** `atomic_flag_test_and_set` and
-`atomic_flag_clear` are lowered to a byte access through
-`derefAs p ucharT` (4.5), which carries no atomic type, but 7.17.8 applies
-them only to `atomic_flag` objects. So C4a labels the byte access at
-such a site with `atomic_flag`'s key, the same `Loc` as a typed
-`atomic_load` or `atomic_store` of the flag, and the two forms share one
-history. A regression has a thread write a payload and
-release-`atomic_flag_test_and_set_explicit` a flag, and a peer
-`atomic_load_explicit` the flag with acquire, see it set and read the
-payload, and expects no race. A message-passing
+in use), the call gets the overlap verdict (1.2.6). **Every access
+without a type of its own resolves its key the same way**: a sized
+helper call, a GNU builtin on ordinary storage, and the byte access
+through `derefAs p ucharT` (4.5) that lowers `atomic_flag_test_and_set`
+and `atomic_flag_clear`. The last is the same lowering as a direct
+`__atomic_test_and_set` on an ordinary byte, and a flag passed through
+`void *` cannot be told from one, so no access is given a key it does
+not carry. The byte access of a flag function therefore joins the
+flag's typed history when one exists (a typed `atomic_load` or
+`atomic_store` of the flag), and a GNU byte builtin joins the
+`ty := none` history of another GNU access to the same byte.
+Regressions: a thread writes a payload and
+release-`atomic_flag_test_and_set_explicit`s a flag, and a peer
+`atomic_load_explicit`s it with acquire, sees it set and reads the
+payload, with no race; the same with the flag passed to the
+test-and-set through a non-`volatile` `void *`; and a GNU
+`__atomic_store_n` with release of an ordinary byte followed by a
+peer's acquiring `__atomic_test_and_set` on it that sees it set and
+reads the payload, with no race. payload, and expects no race. A message-passing
 regression has a thread write a payload and release-store an
 `_Atomic unsigned` flag inline, and a peer acquire-load it through the
 sized helper and read the payload, and expects no race. -/
@@ -1738,12 +1758,16 @@ the call-free branch. Committing the read gives `envWrong`, not
 `wrong`. `compoundDrop` discards the read
 and its notes. Deferred stores are likewise committed when the store
 is made, not when it is deferred. `Red.defer` derives a store step and
-then restores the original bytes, so the wrapper drops that step's
-journal and records the write at `pendFire`. A fixed schedule has a
-peer read the location after `defer` and before `pendFire`, and
-expects no race. A variant then runs `pendFire` with no
-synchronisation after the peer's read, and expects the race at that
-step. Regressions: in `g += y * 2` the early
+then restores the original bytes, so the wrapper drops only the write
+records of that step's journal and records the write at `pendFire`.
+The step's reads stay where they happened: `g++` loads `g` for the
+expression's value before the store is deferred (`Red.incDec`). A
+fixed schedule has a peer read the location after `defer` and before
+`pendFire`, and expects no race. A variant then runs `pendFire` with
+no synchronisation after the peer's read, and expects the race at that
+step. Another has a peer write `g` with no ordering after a deferred
+`g++`'s load and the process exit before `pendFire`, and expects the
+race with the retained read. Regressions: in `g += y * 2` the early
 read is irrevocable at once, because its operand has no call. So an
 unordered peer write of `g` made after the read goes `wrong` at that
 write, and one made before the read goes `wrong` at the read, even
@@ -2448,16 +2472,18 @@ Steps:
     **Mappings are page-granular.** `Open.Ops.alloc` does not change
     mappings: it requires the allocation's bytes to be mapped already and
     updates only the heap (`VerifiedCCSpec/Target/X64/Open.lean`). What
-    maps, unmaps or reprotects bytes is `Open.Scribble`, which can do so at
-    byte granularity, while the kernel maps and protects whole pages. So
+    maps or unmaps bytes is `Open.Scribble`, which can do so at
+    byte granularity, while the kernel maps whole pages. Permissions
+    are not state: write permission comes from the fixed image, so a
+    reprotection of bytes that stay mapped (`mprotect`) is outside the
+    model, recorded in `docs/TRUST.md` with the kernel premises. So
     the target model keeps
-    an invariant that mappings and permissions are **page-granular**
-    (the environment maps and protects whole pages, as `mmap` and
-    `mprotect` do), recorded in `docs/TRUST.md` with the kernel
+    an invariant that mappings are **page-granular**
+    (the environment maps whole pages, as `mmap` does), recorded in `docs/TRUST.md` with the kernel
     premises. The invariant holds initially
     by the statements' premise `Tso.PageMapped s₀` (6.2), and the
     preservation obligation falls on `Open.Scribble` steps, the only
-    environment transitions that change mappings or permissions;
+    environment transitions that change mappings;
     allocation bookkeeping leaves them alone. A test checks that an
     initial state that satisfies `Open.LinkLoaded` with a mapped
     three-byte object and an unmapped rest of its page does not satisfy
@@ -2801,7 +2827,11 @@ This table is what GCC 11.5.0 emits at `-O2` (observed), what
   `_Bool` (6.3.1.2): with `b` true, `lock xaddb` would store the byte
   `2`, while C stores `1`. A regression checks that `b += 1` on an
   `_Atomic _Bool` holding true yields `1` and leaves the object's byte
-  `1`. (`atomic_fetch_add` does not apply to `atomic_bool`, 7.17.7.5p1.)
+  `1`. C17 allows `atomic_fetch_add` on `atomic_bool`, since 7.17.7.5p1 covers
+  every atomic integer type and `_Bool` is one (6.2.5p6). But GCC's
+  builtin and the pinned frontend's `atomicObjArg` reject it, so this is
+  a restriction of the profile, not of C17. The lowering rule for
+  `_Atomic _Bool` compound assignments above does not depend on it.
 - **The floating computations covered** are those the sequential rules
   admit (`AtomicRMWOpIn`: `+ - * /` in `float` or `double`, with the
   conversions of the slice). **A complex computation is stuck in the
