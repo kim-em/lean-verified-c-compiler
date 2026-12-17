@@ -3633,7 +3633,8 @@ union's non-volatile member shares with a volatile member, as in
 (`union_ptr_residual_ub`), and the designation follows a pointer only
 through conversions, `&*` and `+ 0` at a `void *` or character pointer,
 so `*(int *)((unsigned char *)&u.i + 1 - 1)` is judged by the bytes too
-(`char_trip_arith_bytes`); so is such an access through a subscript
+(`char_trip_arith_bytes`; reject test
+`tests/intake/reject/union-volatile-char-arith.c`); so is such an access through a subscript
 with an index that is not a constant inside an element picked by
 another (`s[i].a[j].i`), which the bytes of the access do not
 determine: `s[1].a[0]` and `s[0].a[2]` may share them, and the second
@@ -3652,7 +3653,7 @@ structure or union is used (an object of it, `Slice.checkCompObj`; a
 member access, `Slice.checkMember`; pointer arithmetic on a pointer to
 it), and the storage of foreign code, the only other way to hold one,
 has no volatile bytes (tests `tests/intake/reject/union-volatile-member.c`,
-`union-volatile-member-ptr.c`, `nested-union-volatile.c`,
+`union-volatile-member-ptr.c`, `union-volatile-char-arith.c`, `nested-union-volatile.c`,
 `struct-volatile-enum-member.c`, `flexarray-volatile-enum.c`,
 `struct-volatile-bitfield-ptr.c`; the intake refuses every `asm`
 statement too). A slice

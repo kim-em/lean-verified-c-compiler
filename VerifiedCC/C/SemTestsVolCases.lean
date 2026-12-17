@@ -176,7 +176,7 @@ def ctripArith : Ast.Expr :=
 (stricter than C17, docs/C-SEMANTICS.md): the designation follows only
 conversions, `&*` and `+ 0`, so `*(int *)((unsigned char *)&u.i + 1 -
 1)` touches the bytes `u.v` shares with `u.i`, though it is `u.i`. The
-intake refuses a volatile member (`union-volatile-member-ptr.c`). -/
+intake refuses a volatile member (`union-volatile-char-arith.c`). -/
 theorem char_trip_arith_bytes :
     VolTouch XU (some (.mk (.deref ctripArith true) intTy .lvalue default)) { blk 16 with volatile := [(0, 4)] } 0 4 :=
   show VolHit _ _ _ from ⟨by decide, (0, 4), List.mem_singleton_self _, by decide, by decide, by decide⟩
