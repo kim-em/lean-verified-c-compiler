@@ -8,7 +8,7 @@ import VerifiedCCSpec.C.Asm
 import VerifiedCCSpec.C.VolRMW
 import VerifiedCCSpec.C.Atomic
 import VerifiedCCSpec.Sem.Behaviour
-import CFrontend.Check.WellTyped
+import LeanCFrontend.Check.WellTyped
 
 /-!
 # Statements, calls, and the open semantics
@@ -37,7 +37,7 @@ labelled transition system in the sense of `VerifiedCC.Sem`:
 
 namespace VerifiedCC.C
 
-open CFrontend CFrontend.Ast
+open LeanCFrontend LeanCFrontend.Ast
 open VerifiedCC.Sem
 
 /-- What to do with the value of a full expression (C11 6.8p4: the end
@@ -429,8 +429,12 @@ def VlaSizeOk (L : Linked) (a : Act) (m : Mem) (t : CType) (s : Int) : Prop :=
 
 /-- The operands of the node `n` that are unsequenced with each other:
 all of `kids`, except that the element size of pointer arithmetic on a
-pointer to a variable length array, the third, is sequenced after the
-two operands (`Red.vmStride`), so it is left out. -/
+pointer to a variable length array (`vmStride`) is sequenced after the
+two operands before it (`Red.vmStride`, `Red.vmCompoundStride`), so it
+is left out. For `++` and `--` on such a pointer (`vmPtrIncDec`) the
+element size is the second and is kept, with no effect: it reads only
+saved bounds, which no footprint writes (`Red.vlaBoundL` and
+`Step.vlaBoundV` record no access), so it conflicts with nothing. -/
 def unseqKids (n : ExprNode) (kids : List RExpr) : List RExpr :=
   if (vmStride n).isSome then kids.take 2 else kids
 
@@ -578,11 +582,14 @@ is promoted to `double`, is converted relationally instead
 non-atomic type does (6.2.5p27, 6.5.16.1p2: the right operand of an
 assignment is converted to the type of the left operand after lvalue
 conversion, which drops `_Atomic`): `int f(b) _Atomic _Bool b;` called
-with 2 also holds 1. -/
+with 2 also holds 1, whether the incoming type is `int` or, as the
+frontend records it since lean-c-frontend#143, `_Atomic int` (the base
+promoted, the qualifier kept). -/
 def entryVal (T : Target) (inc decl : CType) (v : Val) : Val :=
   match inc, decl, v with
   | .int _, .int k, .int x => .int (convInt T k x)
   | .int _, .atomic (.int k) _ _, .int x => .int (convInt T k x)
+  | .atomic (.int _) _ _, .atomic (.int k) _ _, .int x => .int (convInt T k x)
   | _, _, v => v
 
 /-- Allocate the parameters of a function and store the arguments in
@@ -1240,21 +1247,32 @@ inductive VolStep : RExpr → Mem → Event → RExpr → Mem → Prop
       VolStep (.op (.assign l r) ty [.loc p f₁, .val v f₂]) m (.vol true (base + off) av)
         (.val v (f₁ ++ f₂ ++ [⟨true, b, off, c.size, false, false, lvRepr l, touchKind c l⟩])) m₃
 
-/-- Atomics: an atomic load or store of a volatile object (docs/C-SEMANTICS.md,
+/-- Atomics: an atomic load, store or exchange of a volatile object (docs/C-SEMANTICS.md,
 *Atomics*): the atomic access (`AtomicStep`), which is also a volatile
-access, so one step makes both, with the event of `VolStep` (the object's
-address, revealed, and the value read or written as an ABI value). An
+access, so one step makes both, with one event: for a load or a store
+that of `VolStep` (the object's address, revealed, and the value read or
+written as an ABI value), for an exchange `Event.volRMW` (the address,
+the old value and the new). An
 indeterminate value, or a pointer to a dead object, has no ABI value: the
 access is undefined, as for `VolStep`. -/
 inductive AtomicVolStep (a : Act) : RExpr → Mem → Event → RExpr → Mem → Prop
   | load {obj o ty kids m o' b off sz v r' m₁ base m₂ m₃ av} : obj.ty.quals.volatile = true →
-      AtomicStep ⟨L, a⟩ (.op (.atomicLoad obj o) ty kids) m (.access o' b off sz (some v) none) r' m₁ →
+      AtomicStep ⟨L, a⟩ (.op (.atomicLoad obj o false) ty kids) m (.access o' b off sz (some v) none) r' m₁ →
       m₁.Reveal b m₂ base → VolAbi L.target m₂ obj.ty.ty.nonAtomic v m₃ av →
-      AtomicVolStep a (.op (.atomicLoad obj o) ty kids) m (.vol false (base + off) av) r' m₃
+      AtomicVolStep a (.op (.atomicLoad obj o false) ty kids) m (.vol false (base + off) av) r' m₃
   | store {obj val o ty kids m o' b off sz v r' m₁ base m₂ m₃ av} : obj.ty.quals.volatile = true →
-      AtomicStep ⟨L, a⟩ (.op (.atomicStore obj val o) ty kids) m (.access o' b off sz none (some v)) r' m₁ →
+      AtomicStep ⟨L, a⟩ (.op (.atomicStore obj val o false) ty kids) m (.access o' b off sz none (some v)) r' m₁ →
       m₁.Reveal b m₂ base → VolAbi L.target m₂ obj.ty.ty.nonAtomic v m₃ av →
-      AtomicVolStep a (.op (.atomicStore obj val o) ty kids) m (.vol true (base + off) av) r' m₃
+      AtomicVolStep a (.op (.atomicStore obj val o false) ty kids) m (.vol true (base + off) av) r' m₃
+  /-- An atomic exchange of a volatile object (`__atomic_test_and_set`
+  through a `volatile unsigned char`, lean-c-frontend#177): one
+  indivisible read-modify-write, so one event with the value read and the
+  value written (`Event.volRMW`, C17 7.17.7.3). -/
+  | exchange {obj val o ty kids m o' b off sz x v r' m₁ base m₂ m₃ av₁ m₄ av₂} : obj.ty.quals.volatile = true →
+      AtomicStep ⟨L, a⟩ (.op (.atomicExchange obj val o false) ty kids) m (.access o' b off sz (some x) (some v)) r' m₁ →
+      m₁.Reveal b m₂ base → VolAbi L.target m₂ obj.ty.ty.nonAtomic x m₃ av₁ →
+      VolAbi L.target m₃ obj.ty.ty.nonAtomic v m₄ av₂ →
+      AtomicVolStep a (.op (.atomicExchange obj val o false) ty kids) m (.volRMW (base + off) av₁ av₂) r' m₄
 
 variable (log : List Event)
 

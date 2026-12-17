@@ -22,7 +22,7 @@ Owner: lane A (`Lower.correct`).
 
 namespace VerifiedCC.Proof.Lower
 
-open CFrontend CFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
 open VerifiedCC.Proof.CStep VerifiedCC.C.Mem
 
 theorem compStage_last {G ρ n₂ a al wl sl wc sc} {er : Expr (.int wc sc)} {x i ρ'}

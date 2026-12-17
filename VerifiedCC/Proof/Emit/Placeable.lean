@@ -575,7 +575,7 @@ theorem ofCode_ok {c : Code} (h : Enc c) : ∀ e ∈ EItem.ofCode c, EOk e := by
   obtain ⟨d, hd, rfl⟩ := List.mem_map.1 he
   exact h d hd
 
-theorem emitGlobal_ok (o : Opts) (u : Mx.Unit) (g : Lc.Global) (items : Array CFrontend.Ast.DataItem) (bss : Bool) :
+theorem emitGlobal_ok (o : Opts) (u : Mx.Unit) (g : Lc.Global) (items : Array LeanCFrontend.Ast.DataItem) (bss : Bool) :
     ∀ e ∈ emitGlobal o u g items bss, EOk e := by
   intro e he
   simp only [emitGlobal, List.mem_append, List.mem_cons, List.not_mem_nil, or_false] at he

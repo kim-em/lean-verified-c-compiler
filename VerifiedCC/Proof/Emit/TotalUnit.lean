@@ -31,7 +31,7 @@ Owner: lane T (totality).
 
 namespace VerifiedCC.Proof.Emit
 
-open CFrontend CFrontend.Ast VerifiedCC.Backend.X64 VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.Backend.X64 VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
 open VerifiedCC.Frontend
 
 /-! ### `Names` gives the checker's name conditions -/

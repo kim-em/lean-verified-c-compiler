@@ -11,7 +11,7 @@ import VerifiedCCSpec.Frontend.Bounds
 import VerifiedCCSpec.Frontend.Names
 import VerifiedCCSpec.Frontend.Scoped
 import VerifiedAsm.Program.Names
-import CFrontend.Check.WellTyped
+import LeanCFrontend.Check.WellTyped
 
 /-!
 # The main theorems: their statements
@@ -114,7 +114,7 @@ proves progress of the source (`C.progress_units`) under `Typed` and
 
 namespace VerifiedCC.Main
 
-open CFrontend VerifiedCC.Sem VerifiedCC.Target VerifiedCC.Compile
+open LeanCFrontend VerifiedCC.Sem VerifiedCC.Target VerifiedCC.Compile
 
 /-- The linked C program of a list of units (each with its options), for
 the C-level target `T` (the frontend's `Target`: its type sizes, layouts
@@ -490,7 +490,7 @@ def TotalIntakeStatement (compile : Compiler) : Prop :=
 /-- **Theorem 1 (totality) against the frontend's judgement, its
 statement** (PLAN.md, *Totality*; PR 21's fourth review). Every unit
 that satisfies the pinned frontend's `WellTyped` judgement for x86-64
-Linux (`CFrontend.Check.WellTyped`, which `checkWellTyped` decides) and
+Linux (`LeanCFrontend.Check.WellTyped`, which `checkWellTyped` decides) and
 the named source predicates, the first slice (`Slice.InSlice`), its
 implementation limits (`Bounds`) and its names (`Names`), compiles,
 for every unit tag the asm library accepts, to the asm library's
@@ -504,7 +504,7 @@ target is not a parameter here: `InSlice` asks x86-64 Linux
 it and the statement would hold vacuously (docs/TRUST.md, *Target
 genericity*). -/
 def TotalWTStatement (compile : Compiler) : Prop :=
-  TotalStatement compile (fun p => CFrontend.Check.WellTyped Target.x86_64_linux p ∧ Frontend.Slice.InSlice p ∧
+  TotalStatement compile (fun p => LeanCFrontend.Check.WellTyped Target.x86_64_linux p ∧ Frontend.Slice.InSlice p ∧
     Frontend.Bounds p ∧ Frontend.Names p)
 
 /-- **Theorem 2 (refinement, separate compilation with foreign

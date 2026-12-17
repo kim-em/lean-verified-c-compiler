@@ -20,7 +20,7 @@ Owner: lane T (totality).
 
 namespace VerifiedCC.Proof.Lower.SliceRefs
 
-open CFrontend CFrontend.Ast VerifiedCC.Frontend VerifiedCC.Frontend.Slice
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.Frontend VerifiedCC.Frontend.Slice
 open VerifiedCC.Proof.Lower.SliceCheck (rej_append isEmpty_append)
 
 /-- If `r` has no rejection, the symbols `l` are among its references. -/
@@ -158,15 +158,16 @@ theorem node_rc : ∀ (n : ExprNode) (ty : QualType) (c : ValueCat) (loc : SrcPo
   | .vlaSizeof .., _, _, _, _ => by unfold checkExpr; exact RC.reject _
   | .vmPtrAdd .., _, _, _, _ => by unfold checkExpr; exact RC.reject _
   | .vmPtrDiff .., _, _, _, _ => by unfold checkExpr; exact RC.reject _
+  | .vlaBoundExpr .., _, _, _, _ => by unfold checkExpr; exact RC.reject _
+  | .vmPtrCompoundAssign .., _, _, _, _ => by unfold checkExpr; exact RC.reject _
+  | .vmPtrIncDec .., _, _, _, _ => by unfold checkExpr; exact RC.reject _
+  | .var (.global _ (some _)), _, _, _, _ => by unfold checkExpr; exact RC.reject _
   | .complexPart .., _, _, _, _ => by unfold checkExpr; exact RC.reject _
   | .intPtrAddAssign .., _, _, _, _ => by unfold checkExpr; exact RC.reject _
   | .atomicLoad .., _, _, _, _ => by unfold checkExpr; exact RC.reject _
   | .atomicStore .., _, _, _, _ => by unfold checkExpr; exact RC.reject _
   | .atomicExchange .., _, _, _, _ => by unfold checkExpr; exact RC.reject _
-  | .atomicRMW op o v f r, _, _, _, _ => by
-    unfold checkExpr
-    cases h : ExprNode.vmAtomicPtrAdd (.atomicRMW op o v f r) <;>
-      simp only [ExprNode.forbidden?, h, if_true, if_false, Bool.false_eq_true] <;> exact RC.reject _
+  | .atomicRMW .., _, _, _, _ => by unfold checkExpr; exact RC.reject _
   | .atomicCompareExchange .., _, _, _, _ => by unfold checkExpr; exact RC.reject _
   | .atomicFence .., _, _, _, _ => by unfold checkExpr; exact RC.reject _
   | .atomicSignalFence .., _, _, _, _ => by unfold checkExpr; exact RC.reject _
@@ -175,6 +176,7 @@ theorem callee_rc (loc : SrcPos) (fn : Expr) (fty : FunType) : RC (checkCallee l
   unfold checkCallee
   split
   · exact RC.skipR (RC.refer _)
+  · exact RC.reject _
   · exact RC.reject _
 
 theorem ptr_rc (loc : SrcPos) : ∀ e : Expr, RC (checkMemcpyPtr loc e) (C.exprRefs e)
@@ -224,7 +226,7 @@ mutual
 theorem stmt_rc : ∀ (loc : SrcPos) (st : Stmt), RC (checkStmt loc st) (C.stmtRefs st)
   | _, .expr e => RC.skip (expr_rc e)
   | loc, .init _ steps => RC.skipR (RC.skipR (steps_rc loc steps))
-  | loc, .block _ ⟨body⟩ => stmtList_rc loc body
+  | loc, .block _ ⟨body⟩ => RC.skipR (stmtList_rc loc body)
   | _, .ite c t e => RC.app (RC.app (expr_rc c) (stmt_rc _ t)) (stmt_rc _ e)
   | _, .while c b => RC.app (expr_rc c) (stmt_rc _ b)
   | _, .ret (some e) => RC.skip (expr_rc e)
@@ -307,7 +309,7 @@ theorem function_rc (f : FunctionDecl) : RC (checkFunction f) (bodyRefs f) := by
   unfold checkFunction bodyRefs
   cases f.body with
   | none => exact RC.nil _
-  | some b => exact RC.skip (RC.skipR (RC.skipR (RC.skip (stmt_rc _ _))))
+  | some b => exact RC.skip (RC.skipR (RC.skip (stmt_rc _ _)))
 
 theorem dataItem_rc (d : DataItem) : RC (DataItem.refs d) (addrRefs d) := by
   cases d <;> first | exact RC.refer _ | exact RC.nil _

@@ -3,7 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCCSpec.Spike.Mem
-import CFrontend.Ast.Types
+import LeanCFrontend.Ast.Types
 
 /-!
 # The memory model of the C semantics
@@ -245,7 +245,7 @@ structure Mem where
   environment's definitions do not change during an execution (C11
   6.5.2.2p6, p9 are about the one definition of the function), so every
   later call is checked against the same one. -/
-  extDefs : String → Option (Nat × CFrontend.Ast.FunType × Bool) := fun _ => none
+  extDefs : String → Option (Nat × LeanCFrontend.Ast.FunType × Bool) := fun _ => none
   -- Varargs (docs/C-SEMANTICS.md, *Variadic functions*).
   /-- The variadic argument slots of the register save areas and overflow
   areas of the variadic activations (`Mem.vaInstall`): the slot at offset
@@ -256,7 +256,7 @@ structure Mem where
   `va_arg` can check that it reads the next argument, in the call's order,
   and its type against the argument's (C11 7.16.1.1p2). The bytes of the
   argument are in the block itself. -/
-  vaSlots : BlockId → Nat → Option (Nat × CFrontend.Ast.CType × Nat × BlockId × Nat)
+  vaSlots : BlockId → Nat → Option (Nat × LeanCFrontend.Ast.CType × Nat × BlockId × Nat)
   /-- The `va_list` structures that a `va_start` or `va_copy` initialised
   and no `va_end` has ended since: the one at offset `off` of block `b`.
   C makes that state abstract: after `ap` is passed to a function that

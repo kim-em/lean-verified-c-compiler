@@ -54,7 +54,7 @@ from the other members it overlaps (C17 6.2.5p20, 6.5.2.3p3), so with
 namespace VerifiedCC.C.SemTestsCharMember
 
 open Lean Elab Tactic
-open CFrontend CFrontend.Ast VerifiedCC.C
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.C
 open VerifiedCC.C.SemTests (T intTy ctxA plusNode)
 open VerifiedCC.C.SemTestsFloatFrontend (parse)
 
@@ -905,5 +905,45 @@ theorem bf_init_wide_defined :
     ¬ Conflict (bfInitFoot { unitOffset := 0, unitSize := 4, bitPos := 0, width := 32, «signed» := false } 0 0)
       [⟨false, 0, 0, 4, false, false, false, .plain⟩] := by
   decide
+
+/-! ### A VLA type name's bound, `vlaBoundExpr`
+
+The pinned frontend gives a cast to a pointer to a variable length array,
+`(char (*)[n])&g.c`, as `vlaBoundExpr x n rest` (`Red.vlaBoundL` saves the
+bound, `Red.vlaBoundR` gives `rest`'s value), where it gave a comma expression before. The
+classifications follow `rest` as they follow a comma's right operand. -/
+
+/-- `vlaBoundExpr "__vla.0" 1 e`, the bound a constant (its value does not
+matter to the classifications). -/
+def vlaB (e : Ast.Expr) : Ast.Expr := rv (.vlaBoundExpr "__vla.0" (rv (.intConst 1) intTy) e) e.ty
+
+/-- `&g.c` and `(unsigned char *)&g.c`. -/
+def addrGc : Ast.Expr := rv (.addrOf gMemberC) (ptrTo charTy)
+def castGc : Ast.Expr := rv (.conv .pointerToPointer addrGc true false) (ptrTo ucCharTy)
+/-- The decay of `g.b`. -/
+def decayGb : Ast.Expr :=
+  rv (.conv .arrayDecay (ex (.member (ex (.var (.global "g")) uTy) 3 1) (.mk (.array charTy (.fixed 4)) {} none))
+    false false) (ptrTo charTy)
+
+/-- Through the bound: a pointer conversion is seen (`ptrCast`), `*&g.c`
+is a member access (`elemRepr`), a pointer into `g.b` points into the
+member array (`arrRepr`), and `*&g.c` is followed to `g.c`
+(`lvThrough`). -/
+theorem vla_bound_transparent :
+    ptrCast (vlaB castGc) = true ∧ elemRepr (vlaB addrGc) = false ∧ arrRepr (vlaB decayGb) = false ∧
+      lvThrough (fun _ => true) true (vlaB addrGc) = true := by
+  decide
+
+/-- The designator of `&g.c` through the bound is `g.c`, and so is the
+object of a copy from it. -/
+theorem vla_bound_addr : addrTarget (vlaB addrGc) = some gMemberC ∧ addrObj (vlaB addrGc) = some gMemberC :=
+  ⟨rfl, rfl⟩
+
+/-- The object a pointer designates (`ptrObj`) through the bound is the
+one `rest` designates. -/
+theorem vla_bound_ptrObj (X : Ctx) (acc : Option Int) (pd : Option QualType) (x : String) (n e : Ast.Expr)
+    (ty : QualType) (c : ValueCat) (l : SrcPos) :
+    ptrObj X acc pd (.mk (.vlaBoundExpr x n e) ty c l) = ptrObj X acc pd e := by
+  simp [ptrObj]
 
 end VerifiedCC.C.SemTestsCharMember

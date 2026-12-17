@@ -680,7 +680,7 @@ and one progress proof."
   metadata (`Contract.type`, `Mem.extDefs`) stays symbol-wide, shared by
   both editions.
 * **One interpreter.** The reference interpreter is the frontend's
-  `CFrontend.Interp` (PLAN.md). This repository has no executable C
+  `LeanCFrontend.Interp` (PLAN.md). This repository has no executable C
   semantics, and the refactor adds none. The interpreter's planned
   soundness result is stated against the semantics as "permitted by some
   sound σ", and needs the interpreter to agree with the relational rules

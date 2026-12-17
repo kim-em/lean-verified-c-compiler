@@ -86,7 +86,7 @@ partial def expandResponse (args : List String) (active : List String := []) : I
 
 /-- Elaborate a C input and check it against the first slice, or fail
 with the frontend's diagnostics and the slice's rejections. -/
-def checkC (ref : IO.Ref Timing) (fo : CFrontend.Options) (i : Input) (macroMaps : List String := []) :
+def checkC (ref : IO.Ref Timing) (fo : LeanCFrontend.Options) (i : Input) (macroMaps : List String := []) :
     IO Intake := do
   match ← timed ref s!"frontend+slice:{i.path}" (frontendSliceFull fo i.path (macroMaps := macroMaps)) with
   | .ok p => pure p
@@ -100,7 +100,7 @@ of a unit compiled here, also its intake and printed assembly, for its
 AST record (`-fvcc-ast-record=`). -/
 structure Compiled where
   path : String
-  prog : CFrontend.Ast.Program
+  prog : LeanCFrontend.Ast.Program
   obj : Backend.X64.Obj
   record : String
   intake : Option Intake := none
@@ -118,7 +118,7 @@ it honours all the others as it is. Each compiled unit is recorded in
 record (`UnitRecord.noteAsm`, of `CUnit.recordOf` with the options `o`),
 which every object made of it carries into the links it goes into. -/
 def compileToAsm (ref : IO.Ref Timing) (units : IO.Ref (Array Compiled)) (o : Options)
-    (fo : Except String CFrontend.Options) (settings : Codegen) (i : Input) : IO String := do
+    (fo : Except String LeanCFrontend.Options) (settings : Codegen) (i : Input) : IO String := do
   match i.lang with
   | .c => do
     -- The frontend reads a file; standard input was consumed by the host
@@ -166,7 +166,7 @@ def macroMapRefusal? (o : Options) : Option String :=
 (`build`'s `preflight`), so that no host step writes a file for an
 invocation that cannot succeed: options the frontend cannot take
 (`frontendOptions`), and C from standard input. -/
-def cPreflight (o : Options) (fo : Except String CFrontend.Options) : IO Unit := do
+def cPreflight (o : Options) (fo : Except String LeanCFrontend.Options) : IO Unit := do
   let cs := o.inputs.filter (·.lang == .c)
   if cs.isEmpty then return
   if let .error e := fo then die e
@@ -258,11 +258,11 @@ frontend read (an `#embed` of it) passes this test; `writeAstRecord`'s
 check of `Intake.reads` keeps it. -/
 def astRecordDestRefusal? (f : String) (isRecord : Bool) : IO (Option String) := do
   -- Not in the directory the frontend's preprocessor probe manages its
-  -- own headers in (`CFrontend.Headers.directory`: under `$XDG_CACHE_HOME`,
+  -- own headers in (`LeanCFrontend.Headers.directory`: under `$XDG_CACHE_HOME`,
   -- or `$HOME/.cache`, `cfrontend/`), made before the compile if absent: a
   -- header it writes there could replace a record, and a record there
   -- could replace one of its headers.
-  if isRecord then if let .ok hd ← CFrontend.Headers.directory then
+  if isRecord then if let .ok hd ← LeanCFrontend.Headers.directory then
     let parent := ((System.FilePath.mk f).parent.map (·.toString)).getD ""
     let parent := if parent.isEmpty then "." else parent
     if (← resolveProspective parent) == (← resolveProspective hd.toString) then
@@ -357,7 +357,7 @@ def writeAstRecord (o : Options) (f : String) (us : Array Compiled) : IO Unit :=
   -- Checked again now, before reading the object and writing the record.
   for (d, isRec) in [(out, false), (f, true)] do
     if let some e ← astRecordDestRefusal? d isRec then die e
-  let doc ← match CFrontend.Ast.JsonCodec.encodeChecked ik.unit with
+  let doc ← match LeanCFrontend.Ast.JsonCodec.encodeChecked ik.unit with
     | .ok d => pure d
     | .error e => die s!"lean-cc: -fvcc-ast-record={f}: the unit cannot be encoded: {e}"
   let note ← match UnitRecord.decode u.record with
