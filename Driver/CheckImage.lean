@@ -372,9 +372,8 @@ def main (scratch : IO String) (hostPieLevel : Options → IO Nat) (args : List 
     else if let some v := valueOf "--objdump=" a then objdump := v
     else if a == "-o" && !rest.isEmpty then out := some rest.head!; rest := rest.tail
     else return ← fail s!"lean-cc: '{a}' is not an option of --check-image/--emit-unit"
-  -- `--emit-unit` writes a registered unit: a C unit would be compiled
-  -- for nothing, its probes' reads unprotected from `-o` (#187's
-  -- twenty-third review).
+  -- `--emit-unit` writes a registered unit (of the registry, not of C):
+  -- a C unit would be compiled for nothing (#187's twenty-third review).
   if emit.isSome && !cUnits.isEmpty then
     return ← fail "lean-cc: --c-unit is an option of --check-image, not of --emit-unit"
   if !cOpts.isEmpty && cUnits.isEmpty then

@@ -354,6 +354,11 @@ private def linkRef (args : List String) : Option String := (ok args).bind linkR
 #guard (match parse ["-MM", "-c", "-MD", "x.c", "-o", "all.d"] with
   | .ok o => (planPreprocess o hostCpp).toOption.map (·.steps.map fun | .host _ _ a _ => has a ["-MF", "all.d", "-MQ", "x.o"] | _ => false)
   | .error _ => none) == some #[true]
+-- A dependency file the driver names as the link's output is not
+-- written there: not published for C, `/dev/null` for `.S`.
+#guard copies ["-MD", "x.c", "-o", "app.d"] == some #[]
+#guard (steps ["-MD", "x.S", "-o", "./app.d"]).map (·.any fun | .host "assemble" _ a _ => has a ["-MF", "/dev/null"] | _ => false) == some true
+#guard (copies ["-MD", "x.c", "-o", "app"]).map (·.map (·.2)) == some #["app.d"]
 -- A dependency path naming the object is compared as a path.
 #guard copies ["-c", "-MD", "-MF", "./output.o", "x.c", "-o", "output.o"] == some #[]
 #guard copies ["-c", "-MD", "-MF", "sub//./o.o", "x.c", "-o", "sub/o.o"] == some #[]

@@ -390,12 +390,14 @@ rm -f "$tmpl/a.s"
 printf 'int x = ;\n' > "$tmpl/bad.c"
 rm -rf "$work"; cp -a "$tmpl" "$work"
 if (cd "$work" && "$cc" -c -MD bad.c 2>"$out/bad.err"); then fail "-c -MD of a syntax error: accepted"
+elif ! grep -q 'parse.expected-expression' "$out/bad.err"; then fail "-c -MD of a syntax error: not the frontend's refusal: $(head -1 "$out/bad.err")"
 elif [ -e "$work/bad.d" ] || [ -e "$work/bad.o" ]; then fail "-c -MD of a syntax error: bad.d or bad.o written"
 else
   echo 'seeded' > "$work/bad.d"
-  (cd "$work" && "$cc" -c -MD bad.c 2>/dev/null)
-  [ "$(cat "$work/bad.d")" = seeded ] && pass "-c -MD of a refused C source publishes no dependency file, an earlier one kept" \
-    || fail "-c -MD of a syntax error replaced an earlier bad.d"
+  if (cd "$work" && "$cc" -c -MD bad.c 2>"$out/bad.err"); then fail "-c -MD of a syntax error, a .d seeded: accepted"
+  elif grep -q 'parse.expected-expression' "$out/bad.err" && [ "$(cat "$work/bad.d")" = seeded ] && [ ! -e "$work/bad.o" ]; then
+    pass "-c -MD of a C source the frontend refuses publishes no dependency file, an earlier one kept"
+  else fail "-c -MD of a syntax error, a .d seeded: $(head -1 "$out/bad.err"); $(head -1 "$work/bad.d")"; fi
 fi
 rm -f "$tmpl/bad.c"
 # A dependency output forwarded to the preprocessor cannot be kept private
@@ -847,10 +849,8 @@ open(sys.argv[2], "wb").write(n)'
     else fail "-nostdlib $f replacing a file: $(head -1 "$out/pe.err")"; fi
   done
 else echo "SKIP: objcopy cannot write pe-bigobj-x86-64 or pei-x86-64"; fi
-# ld's -G takes a size, so a file named 8 is no input of -Wl,-G,8; a text
-# script beginning MZ is no PE file; and a forwarded --version-script that
-# takes the driver's -T as its file is protected from the output (Codex
-# round 12 on PR #155).
+# ld's -G takes a size, so a file named 8 is no input of -Wl,-G,8 (Codex
+# round 12 on PR #155): a link with one holding INPUT rebuilds.
 rm -rf "$work"; cp -a "$tmpl" "$work"; printf 'INPUT(x.o)\n' > "$work/8"
 (cd "$work" && "$cc" -nostdlib -Wl,-e,f f.s -Wl,-G,8 -o g1 2>/dev/null && "$cc" -nostdlib -Wl,-e,f f.s -Wl,-G,8 -o g1 2>/dev/null) \
   && pass "-Wl,-G,8 with a file 8 holding INPUT: rebuilt" || fail "-Wl,-G,8 rebuilt"
@@ -901,6 +901,12 @@ for w in --version -r; do
 done
 refused_with "-Wl,-entr,--version (ld's -entry)" "abbreviation of a long option" -nostdlib f.s -Wl,-entr,--version -o f
 refused_with "-Wl,-entr,-r (ld's -entry)" "abbreviation of a long option" -nostdlib f.s -Wl,-entr,-r -o f
+# At an operand position the word is the operand, not an abbreviation:
+# -Wl,-entry,-entr links, as with gcc.
+rm -rf "$work"; cp -a "$tmpl" "$work"
+if (cd "$work" && gcc -nostdlib f.s -Wl,-entry,-entr -o g >/dev/null 2>&1) && (cd "$work" && "$cc" -nostdlib f.s -Wl,-entry,-entr -o f 2>"$out/xl.err") && [ -x "$work/f" ]; then
+  pass "-Wl,-entry,-entr: the operand -entr is no abbreviation, linked as by gcc"
+else fail "-Wl,-entry,-entr: $(head -1 "$out/xl.err")"; fi
 # Without a link the linker's words are unused, as in gcc: not refused.
 same_as_gcc "-c with -Wl,-entr,x (no link) as gcc" -c f.s -Wl,-entr,x -o f.o
 rm -rf "$work"; cp -a "$tmpl" "$work"
@@ -915,6 +921,21 @@ rm -rf "$work"; cp -a "$tmpl" "$work"
 (cd "$work" && "$cc" -S -MD dd.c -o .d) && has '^\.d: dd\.c' < "$work/.d" && pass "-S -MD -o .d keeps the dependency file" || fail "-S -MD -o .d"
 rm -rf "$work"; cp -a "$tmpl" "$work"
 (cd "$work" && "$cc" -MD dd.c -o .d) && file -b "$work/.d" | has '^ELF' && "$work/.d" && pass "-MD -o .d, linking, keeps the executable" || fail "-MD -o .d, linking"
+# A checked link that fails leaves an earlier output of that name as it
+# was: the dependency file named as the output is not written there (C,
+# and .S beside C; #378's third review). (A link of assembly alone is
+# not staged: ld removes its output on failure, as with gcc.)
+printf 'int g(void);\nint main(void) { return g(); }\n' > "$tmpl/du.c"
+printf 'int g2(void) { return 0; }\n' > "$tmpl/du2.c"
+for src in du.c "main.S du2.c"; do
+  rm -rf "$work"; cp -a "$tmpl" "$work"; echo old > "$work/.d"
+  # shellcheck disable=SC2086
+  if (cd "$work" && "$cc" -MD $src -o .d 2>"$out/du.err"); then fail "-MD $src -o .d, an unresolved symbol: linked"
+  elif ! grep -q 'undefined reference' "$out/du.err"; then fail "-MD $src -o .d: $(head -1 "$out/du.err")"
+  elif [ "$(cat "$work/.d")" = old ]; then pass "-MD $src -o .d, a link that fails: the earlier .d is left as it was"
+  else fail "-MD $src -o .d, a link that fails: .d replaced ($(head -1 "$work/.d"))"; fi
+done
+rm -f "$tmpl/du.c" "$tmpl/du2.c"
 rm -f "$tmpl/dd.c"
 rm -rf "$tmpl/vs"
 printf '\t.include "inc.s"\n' > "$tmpl/incl.s"; cp "$tmpl/f.s" "$tmpl/inc.s"

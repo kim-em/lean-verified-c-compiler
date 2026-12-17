@@ -648,9 +648,6 @@ theorem staging_cleanup : True := by
   run_tac do expectEq (← stagingCleanup) [true, true, true, true, true]
   trivial
 
-/-- An entry's metadata, for the rule's cases. -/
-def ei (uid mode : Nat) : EntryInfo := { dev := 1, ino := 2, uid, gid := 1000, mode }
-
 /-- `stat`'s numeric line (`%f` is hexadecimal), read by `parseEntryInfo`. -/
 theorem entry_info_parse : True := by
   run_tac expectEq (parseEntryInfo "64768 123 1000 1000 41c0\n") (some { dev := 64768, ino := 123, uid := 1000, gid := 1000, mode := 0o40700 })
@@ -659,8 +656,9 @@ theorem entry_info_parse : True := by
 
 /-- The build's scratch directory (`mkTempDir`, `freshTempDir`): a fresh
 directory of mode 0700 in the `TMPDIR` given, two calls giving two
-directories; in a `TMPDIR` that does not exist, none is made, and the
-build is refused. -/
+directories; a `TMPDIR` that does not exist is passed over for `/tmp`,
+as GCC passes it over (#378's third review); in one that cannot be
+written, none is made, and the build is refused. -/
 def scratchTemp : IO (List Bool) := do
   let d ← scratchDir "scratch"
   try
@@ -670,13 +668,19 @@ def scratchTemp : IO (List Bool) := do
     let b ← mkTempDir (tmpdir := some d)
     let mode := ((← entryInfo a).map (·.mode &&& 0o7777)).getD 0
     let ok := a != b && parentOf ((← IO.FS.realPath a).toString) == some real && mode == 0o700
-    let refused ← try discard <| mkTempDir (tmpdir := some (d ++ "/none")); pure false catch _ => pure true
-    return [ok, refused && !(← System.FilePath.pathExists (d ++ "/none"))]
+    let fb ← mkTempDir (tmpdir := some (d ++ "/none"))
+    let fellBack := parentOf fb == some (← IO.FS.realPath "/tmp").toString && !(← System.FilePath.pathExists (d ++ "/none"))
+    IO.FS.removeDirAll fb
+    IO.FS.createDirAll (d ++ "/ro")
+    discard <| IO.Process.output { cmd := "chmod", args := #["0500", d ++ "/ro"] }
+    let refused ← try discard <| mkTempDir (tmpdir := some (d ++ "/ro")); pure false catch _ => pure true
+    discard <| IO.Process.output { cmd := "chmod", args := #["0700", d ++ "/ro"] }
+    return [ok, fellBack, refused && (← System.FilePath.readDir (d ++ "/ro")).isEmpty]
   finally
     IO.FS.removeDirAll d
 
 theorem scratch_temp : True := by
-  run_tac do expectEq (← scratchTemp) [true, true]
+  run_tac do expectEq (← scratchTemp) [true, true, true]
   trivial
 
 /-- PR #43's fourth and fifth reviews, in a scratch directory `d`, with
@@ -2906,8 +2910,15 @@ def timingAppends : IO (List Bool) := do
     -- (#378's first review); and a name too long to open, the same.
     let cause ← try writeTiming (d ++ "/none/t.json") [big] {}; pure ""
       catch e => pure (toString e)
-    let long ← try writeTiming (d ++ "/" ++ "".pushn 'n' 5000) [big] {}; pure ""
-      catch e => pure (toString e)
+    -- A name of 70,000 bytes: the shell's diagnostic (about as long) is
+    -- more than a pipe holds, so a writer that read it only after its
+    -- write would wait forever; bounded at 60 s here.
+    let tk ← IO.asTask (try writeTiming (d ++ "/" ++ "".pushn 'n' 70000) [big] {}; pure ""
+      catch e => pure (toString e))
+    let mut waited := 0
+    while !(← IO.hasFinished tk) && waited < 600 do
+      IO.sleep 100; waited := waited + 1
+    let long := if ← IO.hasFinished tk then (match tk.get with | .ok m => m | .error _ => "") else "hung"
     return [written, created, bigWritten, allOk && whole,
       refused && !(← System.FilePath.pathExists (d ++ "/none")),
       -- bash's or dash's wording (Ubuntu's `sh` is dash; #378's second review)

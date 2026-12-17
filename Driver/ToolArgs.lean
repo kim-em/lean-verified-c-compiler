@@ -52,9 +52,11 @@ structure Spec where
   /-- The destination it sets, for an option whose operand is a file the
   tool writes: of the options
   setting one destination, the last one given wins (`-Map=x.map -Map=y.map`
-  writes only `y.map`). Empty: no destination; the table test's exporter
-  (`tests/driver/ToolTables.lean`) reads a writer by a nonempty slot, so
-  every option that writes a file has one. -/
+  writes only `y.map`). Empty: no destination recorded. In the
+  assembler's and linker's tables, which `tests/driver/ToolTables.lean`
+  exports, every option that writes a file has one (the exporter reads a
+  writer by a nonempty slot); the preprocessor's and gcc's tables do not
+  record them. -/
   slot : String := ""
   deriving Repr, Inhabited
 

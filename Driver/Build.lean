@@ -82,7 +82,7 @@ def writeTiming (file : String) (args : List String) (t : Timing) : IO Unit := d
   let script := "exec dd bs=\"$1\" count=1 iflag=fullblock status=none >>\"$2\""
   let child ← IO.Process.spawn
     { cmd := "sh", args := #["-c", script, "sh", toString line.utf8ByteSize, file]
-      stdin := .piped, stdout := .null, stderr := .piped }
+      stdin := .piped, stdout := .null, stderr := .piped, env := #[("LC_ALL", some "C")] }
   let (stdin, child) ← child.takeStdin
   let err ← IO.asTask child.stderr.readToEnd .dedicated
   let wrote ← try stdin.putStr line; stdin.flush; pure none catch e => pure (some e)
@@ -344,6 +344,16 @@ def normPath (p : String) : String :=
   let cs := (p.splitOn "/").filter fun c => c != "" && c != "."
   (if abs then "/" else "") ++ "/".intercalate cs
 
+/-- Whether the dependency file the driver names itself (no user `-MF`)
+is the link's own output (`-MD x.c -o app.d`, whose file is `app.d`):
+then it is not written there (`/dev/null`, or the private copy not
+published), as the link replaces it, so that a link or check that fails
+leaves an earlier output as it was (#378's third review). A link that
+succeeds ends as GCC's, with the executable. -/
+def depNamesLinkOutput (o : Options) (i : Input) : Bool :=
+  o.mode == .link && !userDepOpt o "-MF" &&
+    o.output.any fun out => normPath (depFileDefault o i) == normPath out
+
 /-- The refusal of a dependency-output option `w` forwarded to the
 preprocessor (`forwardedDepOutput`) with C input (`compileSteps`, and
 before the code-model probes). -/
@@ -377,7 +387,7 @@ def compileSteps (o : Options) (cpp : CppCommand) (i : Input) (scratch asmFile :
       let (cmd, args) := cpp { o with depArgs := depArgsWithoutMF o } i
         (cppOutForCompile o ++ #["-MF", depTmp] ++ depTargetDefault o i ++ #["-o", pp])
       s := s.push (.host "preprocess" cmd args true)
-      if obj.map normPath != some (normPath (depFile o i)) then
+      if obj.map normPath != some (normPath (depFile o i)) && !depNamesLinkOutput o i then
         publish := #[.copy depTmp (depFile o i)]
     else
       let (cmd, args) := cpp o i (cppOutForCompile o ++ #["-o", pp])
@@ -477,8 +487,9 @@ def planBuild (o : Options) (cpp : CppCommand) (tmp : String) (linkOut : Option 
         else if i.lang == .asm || i.lang == .asmCpp then
           n := n + 1
           p := p.push (.host "assemble" "gcc"
-            (#["-c"] ++ cppCommon o ++ o.cppOutArgs ++ depDefaults o i ++ o.asmArgs ++ saveTempsArgs o ++
-              #["-x", langFlag i.lang, i.path, "-o", base ++ ".o"]))
+            (#["-c"] ++ cppCommon o ++ o.cppOutArgs ++
+              (if depNamesLinkOutput o i then #["-MF", "/dev/null"] ++ depTargetDefault o i else depDefaults o i) ++
+              o.asmArgs ++ saveTempsArgs o ++ #["-x", langFlag i.lang, i.path, "-o", base ++ ".o"]))
           linkArgs := linkArgs.push (base ++ ".o")
         else
           linkArgs := linkArgs.push i.path
@@ -618,6 +629,14 @@ def linkerQuery (o : Options) : Bool :=
   o.mode == .link && (parseLdForwarded (linkerWords o.items)).toOption.any fun as =>
     as.any fun | .opt s none _ => ldQueryNames.contains s.name | _ => false
 
+/-- The `-o` an unstaged link without one is given: gcc's default,
+`a.out`, explicitly, so that a linker script's `OUTPUT` cannot send the
+link elsewhere than the output the driver then reads for records (#378's
+second review), shown by `-###` too (its third); none for a pure linker
+query, whose line is gcc's own (Meson's `-Wl,--version` probe). -/
+def defaultLinkOut (o : Options) : Option String :=
+  if o.mode == .link && o.output.isNone && !linkerQuery o then some "a.out" else none
+
 /-- The linker options after which GNU ld writes no output, whatever
 else the command line says (Codex round 2 on PR #128): the pure queries
 (`ldQueryNames`), and `--target-help` and `--print-sysroot` (either
@@ -672,15 +691,19 @@ def entryInfo (p : String) : IO (Option EntryInfo) := do
   if r.exitCode != 0 then return none
   return parseEntryInfo r.stdout
 
-/-- A fresh private directory (`mktemp -d`: mode 0700, an unpredictable
-name `PREFIXXXXXXX`) in `TMPDIR`, else `/tmp`; `tmpdir` overrides
-`TMPDIR` (for the tests). Only `mktemp`'s terminating newline is
-stripped from its output; the name returned is its real path. -/
+/-- A fresh private directory (`mktemp -d`: owner-only, 0700 less what
+the umask removes, an unpredictable name `PREFIXXXXXXX`) in `TMPDIR` if
+it names a directory, else `/tmp` (as GCC passes over a `TMPDIR` that
+does not exist; #378's third review); `tmpdir` overrides `TMPDIR` (for
+the tests). Only `mktemp`'s terminating newline is stripped from its
+output; the name returned is its real path. -/
 def freshTempDir (pre : String) (tmpdir : Option String := none) : IO (Except String String) := do
   let t ← match tmpdir with
     | some t => pure (some t)
     | none => IO.getEnv "TMPDIR"
-  let root := match t with | some t => if t.isEmpty then "/tmp" else t | none => "/tmp"
+  let root ← match t with
+    | some t => pure (if !t.isEmpty && (← System.FilePath.isDir t) then t else "/tmp")
+    | none => pure "/tmp"
   let r ← IO.Process.output { cmd := "mktemp", args := #["-d", "-p", root, pre ++ "XXXXXX"] }
   if r.exitCode != 0 then return .error s!"cannot create a private directory in {root}: {r.stderr.trimAscii}"
   let d := if r.stdout.endsWith "\n" then String.ofList r.stdout.toList.dropLast else r.stdout
@@ -852,7 +875,7 @@ def resolveOutput (out : String) : IO (String × String) := do
 eleventh review; PR #43's third and fourth reviews). The output is
 `resolved` (by `resolveOutput`, which it is resolved with if not
 given). Then a fresh private directory `.lean-cc-XXXXXX`
-(`freshTempDir`: `mktemp -d`, mode 0700, in `TMPDIR` or `/tmp`); in it
+(`freshTempDir`: `mktemp -d`, owner-only, in `TMPDIR` or `/tmp`); in it
 the file `stagedName`, created exclusively (`O_EXCL`, `.writeNew`, by
 `reserve`), which the linker then writes and the check reads, and which
 is then published (`Staging.publish`). If reserving the file fails, the
@@ -965,7 +988,7 @@ linked-image check (`Driver/CheckImage.lean`). It gets the path of the
 file to check and the output's name (for diagnostics).
 
 With `stage`, the link writes to a staging path in a private directory
-(`stagingPath`: in `TMPDIR` or `/tmp`, reserved, mode 0700, so the file
+(`stagingPath`: in `TMPDIR` or `/tmp`, reserved, owner-only, so the file
 `postLink` checks is the file published), `postLink`
 checks that file, and only then are its bytes published at the output
 (`Staging.publish`: copied into a private directory made in the output's
@@ -992,7 +1015,7 @@ def build (ref : IO.Ref Timing) (o : Options) (compile : Codegen → Input → I
     if let some e := refusal o.codegen i then die e
   -- `-###` prints the plan: no input need exist and no scratch directory is made.
   if o.dryRun then
-    match planBuild o cpp dryRunScratch with
+    match planBuild o cpp dryRunScratch (defaultLinkOut o) with
     | .error e => die e
     | .ok p => preflight; execute ref o (compile o.codegen) p
     return
@@ -1019,17 +1042,12 @@ def build (ref : IO.Ref Timing) (o : Options) (compile : Codegen → Input → I
       let stg ← if !staging || publish == .discard then pure none
         else some <$> stagingPath final (resolved := resolved)
       stagedRef.set stg
-      -- A link to `/dev/null` is staged in the private directory. An
-      -- unstaged link without `-o` (but a pure linker query, whose line
-      -- is gcc's own: Meson's `-Wl,--version` probe) is given `-o a.out`,
-      -- gcc's default, so that a linker script's `OUTPUT` cannot send it
-      -- elsewhere than the output the driver then reads for records
-      -- (#378's second review).
+      -- A link to `/dev/null` is staged in the private directory; an
+      -- unstaged link without `-o` gets `defaultLinkOut`.
       let staged := match stg with
         | some g => some g.path
         | none => if staging then some (tmp ++ "/discarded.out") else none
-      let linkOut := staged <|>
-        if o.mode == .link && o.output.isNone && !linkerQuery o then some final else none
+      let linkOut := staged <|> defaultLinkOut o
       let p ← match planBuild o cpp tmp linkOut with
         | .ok p => pure p
         | .error e => die e

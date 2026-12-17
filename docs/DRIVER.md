@@ -102,8 +102,11 @@ refuses it. Beyond that a
 build does what its command line says, as GCC does: a write over another
 of its inputs (`-c -save-temps a.S a.s`, which GCC carries out by
 overwriting `a.s`), over a header an input includes, or over a file ld
-reads is not refused, and the driver does not follow which files a
-linker script makes ld read or write. When `DEPENDENCIES_OUTPUT` or
+reads is not refused, and for that the driver does not follow which
+files a linker script makes ld read or write (an input a script brings
+in is still subject to the record checks after the link, *Checking
+separate links*: a unit the pre-scan did not see, or a shared library
+with records, refuses the link). When `DEPENDENCIES_OUTPUT` or
 `SUNPRO_DEPENDENCIES` is set, compiling or checking C through
 lean-c-frontend (`-c`, `-S`, linking, `-fsyntax-only`, `--emit-c-unit`,
 `--check-image --c-unit`) is refused while either is set, to any value
@@ -141,7 +144,9 @@ reads it as it does.
 GCC 11: with `-MD`/`-MMD` the file is `OUT.d` for `-o OUT` (the suffix
 from the last `.` of its file name replaced; when that is the output
 itself, as in `-MD x.c -o .d`, the result is GCC's: a link keeps the
-executable, `-c` the object and `-S` the dependency file), else `STEM.d`, or `a-STEM.d` when linking without `-o`; the
+executable, `-c` the object and `-S` the dependency file; a link that
+fails leaves an earlier file of that name as it was, as the driver does
+not write the dependency file there, `Driver.depNamesLinkOutput`), else `STEM.d`, or `a-STEM.d` when linking without `-o`; the
 target is `OUT` (with `-c`, `-S` or linking), else `STEM.o`; with `-M` or
 `-MM`, which select dependency output whatever else is asked
 (`-MM -c -MD x.c -o all.d`), the target is `STEM.o`, as GCC's. When
@@ -223,7 +228,7 @@ options, which both tools accept (`--noexec` for `--noexecstack`) but the
 tables do not list (in a link, a one-dash abbreviation of a long option
 ld takes with one dash, `-entr` for `-entry`, is refused, as ld reads it
 as that option and the table as `-e ntr`: spell it `-entry`;
-`ToolArgs.ldAbbreviationRefusal`); and, in every link, the forwarded linker words gcc's
+`Driver.ldAbbreviationRefusal`); and, in every link, the forwarded linker words gcc's
 collect2 removes before it runs ld (those starting `-flto` or `-fno-lto`,
 `-fuse-ld=X`, and `-debug`), after which the words would reach ld
 otherwise than they are read. The driver option `-fuse-ld=X` itself is
@@ -453,14 +458,15 @@ the check fails, nothing is published (an existing output is left as it
 was), so no rejected image is ever at the output.
 
 *Staging* (PR #43's third review). The staging is a directory
-`.lean-cc-XXXXXX` made by `mktemp -d` in `TMPDIR`, or `/tmp` if it is
-unset or empty (a fresh, unpredictable name, mode 0700; the file `image`
+`.lean-cc-XXXXXX` made by `mktemp -d` in `TMPDIR`, or in `/tmp` if
+`TMPDIR` is unset, empty or no directory, as GCC passes it over (a
+fresh, unpredictable name, owner-only: mode 0700 less what the umask
+removes, with a set-group-ID bit its parent passes on; the file `image`
 created exclusively in it before the link; `Driver.stagingPath`,
 `Driver.freshTempDir`); if it cannot be made, the build is refused.
-Every check of the image and every removal happen in
-that directory; the cleanup removes only the file it made and the directory, by
-`unlink` and `rmdir`, never recursively and never through a symbolic
-link. The path is short and independent of the output's name, so an
+Every check of the image happens in that directory; the staging's
+cleanup removes only the file it made and the directory, by `unlink`
+and `rmdir`, never recursively and never through a symbolic link. The path is short and independent of the output's name, so an
 output name near the file system's length limit still fits (PR 21's
 ninth and eleventh reviews).
 
@@ -492,7 +498,7 @@ The copy is not synced to disk (`fsync`), as a linker's output is not.
 
 *The threat model.* The guarantees are these: the bytes published are
 the bytes checked (the staging directory and the publication's private
-directory are the user's, made fresh with mode 0700, so no other user
+directory are the user's, made fresh and owner-only, so no other user
 can open the staged file or the copy before the rename); the driver's
 cleanup removes only the private staging directory and its image, the
 build's scratch directories and the publication's private directory
@@ -595,11 +601,11 @@ checked as it was linked.
 error from the host preprocessor, as in GCC, an unknown `-Wno-foo` is not),
 `-w`, `-pedantic`, `-pedantic-errors` (and their `--` spellings, recorded
 as these), and the diagnostic-format `-f` options (`-fdiagnostics-*`,
-`-fmax-errors=`, `-fmessage-length=`, …), but the formats that write a
-file named after the input (`-fdiagnostics-format=json-file`,
-`=sarif-file`, any `=…-file`, and GCC 15's `-fdiagnostics-add-output=`
-and `-fdiagnostics-set-output=`), which are refused: they write a file
-the driver's plan does not name. With C input,
+`-fmax-errors=`, `-fmessage-length=`, …), but the output selectors
+`-fdiagnostics-format=…-file` (`json-file` and `sarif-file` write a file
+named after the input, which the driver's plan does not name) and GCC
+15's `-fdiagnostics-add-output=` and `-fdiagnostics-set-output=`, which
+are refused as a family. With C input,
 `-Werror`, `-Werror=…` and `-pedantic-errors` are refused
 (`lean-c-frontend` cannot make warnings errors).
 
@@ -941,7 +947,10 @@ A record's options reach no subprocess unless the frontend takes them
 `frontendOptions`). They are checked when the unit is replayed, after
 the staged link: a record whose options the frontend does not take
 refuses the link, and nothing is published. The pre-scan reads the
-records of every input, archive members included; only the units the
+records of the inputs it resolves and can read, archive members
+included (with the exceptions of *The pre-scan*: a member not for the
+target, a thin member whose file is gone, an input a linker script
+brings in, which the checks after the link catch); only the units the
 link included are replayed. The files the replay reads are not
 protected from the build's own writes: a write before the replay that
 clobbers one (a dependency file named over a recorded unit's header,

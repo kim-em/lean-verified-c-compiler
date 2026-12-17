@@ -596,10 +596,26 @@ else fail "code model: the compile-default probe: $(head -3 "$out/fakepie/err") 
 rm -f "$out/fakepie/args.log"
 if FAKE_ARGLOG="$out/fakepie/args.log" fp -no-pie "$cc" -c -I "$out/fakepie/incok" -include "$out/fakepie/incok/stdc-predef.h" \
      -DPROBE_SEES=1 -fuse-ld=bfd "$out/fakepie/s.c" -o "$out/fakepie/args.o" 2>"$out/fakepie/err" \
-   && [ "$(wc -l < "$out/fakepie/args.log")" -eq 1 ] && has -- '-Xpreprocessor -nostdinc -E -Xpreprocessor -dM -x c /dev/null' < "$out/fakepie/args.log" \
+   && [ "$(wc -l < "$out/fakepie/args.log")" -eq 1 ] \
+   && grep -qxF -- '-march=x86-64 -mtune=generic -Xpreprocessor -nostdinc -E -Xpreprocessor -dM -x c /dev/null' "$out/fakepie/args.log" \
    && ! grep -q -- 'incok\|PROBE_SEES\|fuse-ld\|s\.c' "$out/fakepie/args.log"; then
-  pass "code model: the probe runs once, with -nostdinc and none of the invocation's -I, -include, -D or -fuse-ld="
+  pass "code model: the probe runs once, its arguments the baseline (-march=x86-64 -mtune=generic) and -nostdinc, none of the invocation's -I, -include, -D or -fuse-ld="
 else fail "code model: the probe's arguments: $(head -1 "$out/fakepie/args.log") $(head -2 "$out/fakepie/err")"; fi
+#     The probe's arguments read no implicit header: a stdc-predef.h on
+#     CPATH that gcc's own dump shows is not in the probe's dump.
+mkdir -p "$out/fakepie/predefx" && printf '#define PROBE_READ_PREDEF 1\n' > "$out/fakepie/predefx/stdc-predef.h"
+# shellcheck disable=SC2046
+if CPATH="$out/fakepie/predefx" gcc -E -dM -x c /dev/null | has PROBE_READ_PREDEF \
+   && ! CPATH="$out/fakepie/predefx" gcc $(cat "$out/fakepie/args.log") | has PROBE_READ_PREDEF; then
+  pass "code model: the probe reads no stdc-predef.h from CPATH (gcc's own dump reads it)"
+else fail "code model: the probe and an implicit header on CPATH"; fi
+#     -CC under -save-temps keeps the source's comments in the saved .i;
+#     without it they are dropped.
+mkdir -p "$out/fakepie/ccs" && printf '/* keep-me */\nint f(void) { return 0; }\n' > "$out/fakepie/ccs/cm.c"
+if (cd "$out/fakepie/ccs" && "$cc" -CC -save-temps -c cm.c -o k.o && "$cc" -save-temps -c cm.c -o n.o) 2>"$out/fakepie/err" \
+   && has 'keep-me' < "$out/fakepie/ccs/k.i" && ! has 'keep-me' < "$out/fakepie/ccs/n.i"; then
+  pass "code model: -CC -save-temps keeps comments in the saved .i, and without -CC they are dropped"
+else fail "code model: -CC -save-temps: $(head -2 "$out/fakepie/err"); $(ls "$out/fakepie/ccs")"; fi
 #     A PIE linked at a fixed address (-Ttext-segment, #187's eighth
 #     review): GNU ld gives an ET_EXEC with DF_1_PIE, refused with a note
 #     to link with -no-pie, which then links a checked ET_EXEC.
@@ -848,6 +864,12 @@ printf 'INPUT(%s)\nOUTPUT(custom-app)\n' "$sl/b.o" > "$sl/outscr/out.ld"
   || { grep -q "did not find in its inputs" "$out/stage.err" && [ ! -e "$sl/outscr/custom-app" ] && [ ! -e "$sl/outscr/a.out" ] \
     && pass "separate link: a script's OUTPUT without -o: the link writes a.out, the unscanned unit fails it, nothing left" \
     || fail "separate link: script OUTPUT without -o: $(head -3 "$out/stage.err"); $(ls "$sl/outscr")"; }
+#     -### shows the -o a.out it runs; a foreign link without -o writes
+#     a.out, as gcc.
+(cd "$sl/outscr" && "$cc" -### "$sl/ga.o" out.ld 2>"$out/stage.err") && grep -q '"-o" "a.out"' "$out/stage.err" \
+  && gcc -c "$fx/b.c" -o "$sl/outscr/gb.o" && (cd "$sl/outscr" && "$cc" "$sl/ga.o" gb.o 2>"$out/stage.err") && [ -x "$sl/outscr/a.out" ] \
+  && pass "separate link: -### shows the default -o a.out, and a foreign link without -o writes a.out" \
+  || fail "separate link: the default -o a.out: $(head -3 "$out/stage.err")"
 #     A relative TMPDIR: the replay's private directory is absolute, so it
 #     is found from the recorded directory too (#378's second review), for
 #     a link and for --check-image from records; nothing is left in it.
@@ -958,9 +980,14 @@ printf 'int foo(void);\nint main(void) { return foo(); }\n' > "$sl/lib7/m.c"
 #     A rebuild of a link of C and a used recorded archive member with
 #     -MD, the dependency file of the first build left in place: both
 #     builds link, checked (#378's first review: no overwrite refusal).
-rm -f "$sl/lib7/mdapp" "$sl/lib7/mdapp.d"; rc=1
-if (cd "$sl/lib7" && "$cc" -fvcc-require-image-check -MD m.c libfoo.a -o mdapp 2>"$out/stage.err") && "$sl/lib7/mdapp"; [ $? -eq 7 ] && [ -s "$sl/lib7/mdapp.d" ]; then
-  (cd "$sl/lib7" && "$cc" -fvcc-require-image-check -MD m.c libfoo.a -o mdapp 2>"$out/stage.err") && "$sl/lib7/mdapp"; rc=$?
+#     The second build's dependency file is the new one: mm.c gains an
+#     include in between, which it names.
+rm -f "$sl/lib7/mdapp" "$sl/lib7/mdapp.d"; rc=1; cp "$sl/lib7/m.c" "$sl/lib7/mm.c"; printf '#define MMH 1\n' > "$sl/lib7/mmh.h"
+if (cd "$sl/lib7" && "$cc" -fvcc-require-image-check -MD mm.c libfoo.a -o mdapp 2>"$out/stage.err") && "$sl/lib7/mdapp"; [ $? -eq 7 ] && [ -s "$sl/lib7/mdapp.d" ] \
+   && ! has 'mmh\.h' < "$sl/lib7/mdapp.d"; then
+  { printf '#include "mmh.h"\n'; cat "$sl/lib7/m.c"; } > "$sl/lib7/mm.c"
+  (cd "$sl/lib7" && "$cc" -fvcc-require-image-check -MD mm.c libfoo.a -o mdapp 2>"$out/stage.err") && "$sl/lib7/mdapp"; rc=$?
+  has 'mmh\.h' < "$sl/lib7/mdapp.d" || rc="$rc, mdapp.d not refreshed"
 fi
 [ "$rc" -eq 7 ] && pass "separate link: a -MD link of C and a recorded archive member rebuilds over its dependency file, checked" \
   || fail "separate link: -MD rebuild with a recorded archive: exit $rc, $(head -3 "$out/stage.err")"
@@ -1218,7 +1245,10 @@ printf 'int unused_fn(void) { return 9; }\n' > "$sl/res/un.c"
 #     -MM). Every gcc call is logged, each kind counted by its own words.
 mkdir -p "$sl/cnt"; printf '#!/bin/sh\necho " $* " >> "%s"\nexec %s "$@"\n' "$sl/cnt/log" "$(command -v gcc)" > "$sl/cnt/gcc"
 plans() { grep -c -- ' -### ' "$sl/cnt/log" 2>/dev/null; }
-probes() { grep -c -- ' -Xpreprocessor -dM ' "$sl/cnt/log" 2>/dev/null; }
+# A dump of the driver's, in either spelling (-dM or -Xpreprocessor -dM),
+# is one with the baseline (-march=x86-64); the frontend's own probes of
+# the host (-dM -E with no baseline) are not the driver's.
+probes() { grep -- ' -dM ' "$sl/cnt/log" 2>/dev/null | grep -c -- ' -march=x86-64 '; }
 mreads() { grep -Ec -- ' -MM? ' "$sl/cnt/log" 2>/dev/null; }
 chmod +x "$sl/cnt/gcc"; : > "$sl/cnt/log"
 #     Each must also succeed and write what it was asked to (Codex round 6
@@ -1543,8 +1573,9 @@ mkdir -p "$r11/probe"
 # PR #43's third and fourth reviews, and issue #324: the image is staged
 # and checked in a fresh private directory (mktemp -d) in TMPDIR, and
 # published by the output directory's real path, whatever its mode (0777,
-# 0775, sticky); nothing else is left there. A TMPDIR that
-# does not exist refuses the build, nothing written. The staging's checks
+# 0775, sticky); nothing else is left there. A TMPDIR that does not
+# exist is passed over for /tmp, as GCC passes it over; one that cannot
+# be written refuses the build, nothing written. The staging's checks
 # are numeric (a German locale links).
 r12="$r11/stable"; rm -rf "$r12"; mkdir -p "$r12/w" "$r12/s" "$r12/g"; chmod 0777 "$r12/w"; chmod 1777 "$r12/s"; chmod 0775 "$r12/g"
 for x in w g s; do
@@ -1553,13 +1584,17 @@ for x in w g s; do
     || fail "delivery: an output directory of mode $(stat -c %a "$r12/$x"): $(head -3 "$r11/err"); $(ls -A "$r12/$x")"
 done
 #     (That the staging is made in TMPDIR, and removed, is the linker
-#     wrapper's test above. A TMPDIR that does not exist: the first
-#     private directory, the build's scratch, cannot be made.)
-TMPDIR="$r12/none" "$cc" -fvcc-require-image-check "$fx/a.c" "$fx/b.c" -o "$r12/tn" 2>"$r11/err" \
-  && fail "delivery: a TMPDIR that does not exist: linked" \
-  || { grep -q "cannot create a private directory in $r12/none" "$r11/err" && [ ! -e "$r12/tn" ] && [ ! -e "$r12/none" ] \
-       && pass "delivery: a TMPDIR that does not exist refuses the build, nothing written" \
-       || fail "delivery: a TMPDIR that does not exist: $(head -3 "$r11/err")"; }
+#     wrapper's test above.)
+TMPDIR="$r12/none" "$cc" -fvcc-require-image-check "$fx/a.c" "$fx/b.c" -o "$r12/tn" 2>"$r11/err" && [ ! -e "$r12/none" ] \
+  && check_run "delivery: a TMPDIR that does not exist is passed over for /tmp, as by gcc" "$r12/tn" \
+  || fail "delivery: a TMPDIR that does not exist: $(head -3 "$r11/err")"
+mkdir -p "$r12/ro"; chmod 0500 "$r12/ro"
+TMPDIR="$r12/ro" "$cc" -fvcc-require-image-check "$fx/a.c" "$fx/b.c" -o "$r12/tr" 2>"$r11/err" \
+  && fail "delivery: a TMPDIR that cannot be written: linked" \
+  || { grep -q "cannot create a private directory in $r12/ro" "$r11/err" && [ ! -e "$r12/tr" ] && [ -z "$(ls -A "$r12/ro")" ] \
+       && pass "delivery: a TMPDIR that cannot be written refuses the build, nothing written" \
+       || fail "delivery: a TMPDIR that cannot be written: $(head -3 "$r11/err")"; }
+chmod 0700 "$r12/ro"
 # PR #43's fifth review: the checked bytes are copied into a private
 # directory made in the output's directory and renamed from there, so the
 # output has the group and mode a link by gcc there gives it: under umask
