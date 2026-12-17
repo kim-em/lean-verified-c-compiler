@@ -876,7 +876,11 @@ Not yet:
   Emission refuses a floating signature, because it passes everything
   in the INTEGER registers. `unitChecks` checks defined functions and
   declarations, and for defined functions `Mx.Func.Ok`'s `sigNoFlt`
-  states the same;
+  states the same. Emission's totality with the flag belongs to this
+  step too: `lowR_good` and `CallGood` (`Proof/Lower/EmitFacts.lean`,
+  used only by `Proof/Emit/TotalSource.lean`) take the typing without
+  the flag, and `CallGood` asks for `sigOf?` without it, as emission's
+  float-free signatures do (`sigOf?_fltFree`);
 - conversion to `_Bool` is `ftruth`, never `ftoi` at `.int .b8 false`
   (6.3.1.2p1). `ftruth` gives an `int`, which `conv` narrows to
   `.int .b8 false`. Lowering must choose this from the C type.
@@ -940,6 +944,24 @@ floating case. `rvalue_inv`, `lvalue_inv` and `list_inv` hold at either
 flag; so do the syntactic facts of the lowered code (`lowR_jf`,
 `lowR_atoms`, `lowR_temps`, `lowR_plain`; `lowR_good`, from the typing
 without the flag).
+
+**Status (floats PR 3b-2b, the result types with the flag on).**
+`lowR_valOkT` (`Proof/Lower/LowRTy.lean`) and `lowArgs_valOkT`: with the
+typing facts of `Typed` with the flag, a lowered expression's result has
+the lowered type of its slice type (`ValOk`) or of its floating type
+(`FltOk`, the type `styOf?` gives with the flag). `lowR_valOk` remains
+the instance without the flag.
+
+**Status (floats PR 3b-2c, the match with the flag on).** The match
+relation of expressions in mid-evaluation (`Proof/Lower/MatchExpr.lean`)
+is indexed by the flag: `MRAt`, `MLAt`, `MCalleeAt` and `MArgsAt`, with
+the floating nodes of `LowRAt` (`fltConv`, `fneg`, `farith`, `fcmp`,
+`fcompound`, `fincDec`) at `true` only, and `MR := MRAt … false` and the
+others for the simulation without the flag. A call's arguments are of
+their types with `FltOk` too at `true` (`ArgsTy`). The match's facts that
+do not step (`done`, `bounds`, `valSet_run`, `seqEq`, `good`, `src_any`,
+`mr_plain`, `LowArgs.toM`) hold at either flag; `catchUp` and `decomp`,
+which follow C's steps, are the next layer.
 
 Not yet: `Lower.correct` and the lowering's totality with the flag on
 (the rest of floats PR 3b-2). The other proofs hold at `floats = false`

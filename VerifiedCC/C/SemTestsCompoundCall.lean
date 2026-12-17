@@ -688,6 +688,29 @@ theorem popSeqE_pos {r r' e' : RExpr} (h : Plug popSeqE r r' e') :
           match j, hk with
           | 0, hk => cases hk; cases hp; exact .inr (.inr (.inr (.inr rfl)))
 
+/-- The same positions, found by `PlugRet` (an atomic step's). -/
+theorem popSeqE_posRet {r r' e' : RExpr} (h : PlugRet popSeqE r r' e') :
+    r = popSeqE ∨ r = .loc (.blk 0 0) [] ∨ r = .seqd commaNode intTy wrFpSeq (.op popNode intTy [.val (.int 15) []]) ∨
+      r = .op popNode intTy [.val (.int 15) []] ∨ r = .val (.int 15) [] := by
+  unfold popSeqE compE at h
+  cases h with
+  | here => exact .inl rfl
+  | kid hk hp =>
+    rename_i i _ _
+    match i, hk with
+    | 0, hk => cases hk; cases hp; exact .inr (.inl rfl)
+    | 1, hk =>
+      cases hk
+      cases hp with
+      | here => exact .inr (.inr (.inl rfl))
+      | seqd hp =>
+        cases hp with
+        | here => exact .inr (.inr (.inr (.inl rfl)))
+        | kid hk hp =>
+          rename_i j _ _
+          match j, hk with
+          | 0, hk => cases hk; cases hp; exact .inr (.inr (.inr (.inr rfl)))
+
 /-- `x += (x = 3, __builtin_popcount(15u))` has no silent step to the
 state with the comma's first operand unmarked (the builtin's value by
 `Plug`), whatever the redex. -/
@@ -719,6 +742,7 @@ theorem popcount_after_seq_no_unmarked_step (E : EnvSpec) (m' : Mem) :
     · cases hr
   | call _ hc =>
     cases hc <;> rcases popSeqE_pos ‹Plug _ _ _ _› with h | h | h | h | h <;> cases h
+  | atomic _ hp _ ha => rcases popSeqE_posRet hp with h | h | h | h | h <;> (subst h; cases ha)
 
 /-- `x += (x = 3) + __builtin_popcount(15u)`: as with a call
 (`sibling_before_call_ub`), the builtin's value does not settle an

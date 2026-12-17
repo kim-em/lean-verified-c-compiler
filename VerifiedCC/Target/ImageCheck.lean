@@ -242,6 +242,22 @@ inductive Problem where
   range, which fails on an unmapped page, and the loader then aborts
   before `e_entry` (PR 21's sixth review). -/
   | relroUnmapped (lo hi : Nat)
+  /-- In a PIE: an encoding of our instruction (or a data word of our
+  code) at `addr` has an absolute relocation, whose value would change
+  with the load bias (docs/design/CODE-MODELS.md, section 5, rule 1). -/
+  | absCode (addr : Nat)
+  /-- In a PIE: our address word at `addr` is not 8 bytes, or not
+  relocated by exactly one bias relocation (`Elf.File.biasRelocs`) of its
+  link-time value, or a bias relocation meets our pieces elsewhere than
+  at an address word (rule 2). -/
+  | relative (addr : Nat) (why : String)
+  /-- In a PIE: the alignment `align` of a piece of the unit (or of a
+  foreign object our units declare) does not divide the largest `p_align`
+  of the loadable segments, so a load bias need not keep it (rule 3). -/
+  | biasAlign (what : String) (align : Nat)
+  /-- In a PIE: the piece at `base` ends past every loadable segment's
+  pages, so the bias rule does not keep it below `2 ^ 47` (rule 4). -/
+  | beyondLoads (base : Nat)
   deriving Repr, BEq
 
 instance : ToString Problem where
@@ -274,6 +290,10 @@ instance : ToString Problem where
     | .objsFit ns => s!"Open.objsFit: the foreign definition of {ns} is smaller than our units' declaration"
     | .dynReloc lo hi => s!"the dynamic loader writes [{Elf.hex lo}, {Elf.hex hi}) (a dynamic relocation), which meets our pieces"
     | .relroUnmapped lo hi => s!"the read-only-after-relocation range [{Elf.hex lo}, {Elf.hex hi}) (PT_GNU_RELRO) has a page no loadable segment maps"
+    | .absCode a => s!"PIE: our code at {Elf.hex a} has an absolute relocation, which the load bias would change"
+    | .relative a w => s!"PIE: the bias relocations at our address word {Elf.hex a}: {w}"
+    | .beyondLoads b => s!"PIE: the piece at {Elf.hex b} ends past every loadable segment"
+    | .biasAlign w al => s!"PIE: {w} needs alignment {al}, which does not divide the loadable segments' largest p_align"
     | .dynExport n => s!"the dynamic symbol table defines {n} in our pieces: a shared library may bind to it"
     | .relro lo hi => s!"the read-only-after-relocation range [{Elf.hex lo}, {Elf.hex hi}) (PT_GNU_RELRO) meets our pieces, code or an object"
     | .dynSection lo hi => s!"the dynamic section [{Elf.hex lo}, {Elf.hex hi}), which the dynamic loader writes (DT_DEBUG), meets our pieces"
@@ -945,27 +965,546 @@ file. -/
 def dynamicProblemsWith (addr : Label → Option Int64) (f : Elf.File) (L : Linked) : List Problem :=
   let ours := L.pieces.filter (!·.foreign)
   let meetsOurs (lo hi : Nat) := ours.any fun p => lo < p.hi && p.base < hi
-  let objs := L.symbols.filterMap fun d => if d.func then none else
-    (addr d.name).map fun a => (a.toBitVec.toNat, a.toBitVec.toNat + d.size)
-  (f.dynTargets.filterMap fun (lo, hi) => if meetsOurs lo hi then some (.dynReloc lo hi) else none) ++
-  (f.dynDefs.filterMap fun d => if ours.any (fun p => p.base ≤ d.value && d.value < p.hi) then some (.dynExport d.name) else none) ++
-  ((f.sections.filter (·.type == Elf.SHT_DYNAMIC)).filterMap fun s =>
-    if meetsOurs s.addr (s.addr + s.size) then some (.dynSection s.addr (s.addr + s.size)) else none) ++
+  -- An object of size 0 that our units mention has an extent the symbol
+  -- table does not record (an array of unknown size declared elsewhere, C17 6.7.6.2p4): it may
+  -- reach any address above its start (#169's first review). Read only
+  -- when some range is protected (#169's twenty-fourth review).
   -- An empty range (both ends on one page) protects nothing: glibc
   -- calls no `mprotect`, so nothing can collide with it (PR 21's eighth
   -- review).
-  (((relroRanges f).filter fun (lo, hi) => lo < hi).filterMap fun (lo, hi) =>
+  let rs := (relroRanges f).filter fun (lo, hi) => lo < hi
+  let used : Std.HashSet Label := if rs.isEmpty then {} else Std.HashSet.ofList (ours.flatMap fun p => p.dirs.flatMap fun d =>
+    match d.directive with
+    | .instr i => X86Asm.X86.instrRefs i
+    | .word _ e => X86Asm.X86.constRefs e
+    | _ => [])
+  let objs := L.symbols.filterMap fun d => if d.func then none else
+    (addr d.name).map fun a => (a.toBitVec.toNat, a.toBitVec.toNat + d.size, d.size == 0 && used.contains d.name,
+      f.isPie && d.name == "__dso_handle" && d.size == 8 && !used.contains d.name)
+  -- The relative relocations of our pieces are `relativeProblems`'s (a
+  -- PIE); a non-PIE has none.
+  (f.symbolicTargets.filterMap fun (lo, hi) => if meetsOurs lo hi then some (.dynReloc lo hi) else none) ++
+  (f.dynDefs.filterMap fun d => if ours.any (fun p => p.base ≤ d.value && d.value < p.hi) then some (.dynExport d.name) else none) ++
+  ((f.sections.filter (·.type == Elf.SHT_DYNAMIC)).filterMap fun s =>
+    if meetsOurs s.addr (s.addr + s.size) then some (.dynSection s.addr (s.addr + s.size)) else none) ++
+  (rs.filterMap fun (lo, hi) =>
     -- `PROT_READ` takes execute permission away too: no code, ours or
     -- foreign (a `.text` piece, an executable segment), may lie there
     -- (PR 21's fifth review).
     let code := L.pieces.any (fun p => p.kind == .text && lo < p.hi && p.base < hi) || relroMeetsExec f lo hi
-    if meetsOurs lo hi || code || objs.any (fun (a, b) => lo < b && a < hi) then some (.relro lo hi)
+    -- `__dso_handle`, which a PIE's `crtbeginS.o` defines in
+    -- `.data.rel.ro` (a non-PIE's `crtbegin.o`, in `.rodata`, is not
+    -- exempt; #169's twenty-second review), its 8 bytes in the image's symbols (`Elf.File.dsoHandleSize`), is
+    -- exempt when our units do not mention it: startup metadata a
+    -- relocation fills, its name reserved (C17 7.1.3), nothing of ours
+    -- reaches it, and the environment cannot announce it, as it is in
+    -- the footprint (milestone 6; #169's fifteenth and nineteenth
+    -- reviews). Any other object of size 0 starting in the range is
+    -- refused: one a foreign function could return would be writable
+    -- storage in the model and read-only in the process (#169's
+    -- eighteenth review). One our units mention may reach the range
+    -- from anywhere below its end.
+    if meetsOurs lo hi || code ||
+        objs.any (fun (a, b, unk, dso) => if unk then a < hi else if dso then false else
+          if a == b then lo ≤ a && a < hi else lo < b && a < hi) then some (.relro lo hi)
     else none) ++
   -- Every page of it is mapped (PR 21's sixth review).
   relroMapProblems f
 
 /-- `dynamicProblemsWith` at the model's addresses (`Linked.addr`). -/
 def dynamicProblems (f : Elf.File) (L : Linked) : List Problem := dynamicProblemsWith L.addr f L
+
+/-! ## Position-independent executables (milestone 6)
+
+docs/design/CODE-MODELS.md, section 5. The check reads a PIE at its link
+addresses; its three rules make what it establishes there hold at every
+bias the loader may choose (`Elf.File.BiasOk`, `Elf.dataByteAt`):
+`PieTransfer.checkFile_nil_at`. -/
+
+/-- The PC-relative constants of a data word: a constant, a label
+difference or `l + a - .`, the same at every bias. -/
+def biasFreeWord (n : Nat) (e : ConstExpr) : Bool :=
+  match X86Asm.X86.wordShape n e with
+  | some (.constant _) | some (.diff _ _) | some (.pcRel _ _) => true
+  | _ => false
+
+/-- **Rule 1: our code is position-independent.** Every encoding the
+check may match of an instruction of our `.text` (near or short
+branches) has only PC-relative relocations (`RelocKind.pcrel`: `S + A −
+P`, the same when `S` and `P` move together), and every data word of our
+`.text` is bias-free (`biasFreeWord`). -/
+def absCodeProblemsWith (wa : Piece → List (Nat × SDir)) (L : Linked) : List Problem :=
+  (L.pieces.filter fun p => !p.foreign && p.kind == .text).flatMap fun p => (wa p).filterMap fun (a, d) =>
+    match d.directive with
+    | .instr i =>
+      if [X86Asm.Encode.BranchSize.near, .short].all (fun bs => match X86Asm.Encode.encode i bs with
+          | .ok fr => fr.fixups.all (·.kind.pcrel)
+          | .error _ => true) then none
+      else some (.absCode a)
+    | .word n e => if biasFreeWord n e then none else some (.absCode a)
+    | _ => none
+
+/-- Rule 1 over `Piece.withAddrs`. -/
+def absCodeProblems (L : Linked) : List Problem := absCodeProblemsWith Piece.withAddrs L
+
+/-- The address words of our data (`.rodata`, `.data`): each `l + a`
+word (`WordShape.abs`) with its address, width and constant. -/
+def ourAbsWordsWith (wa : Piece → List (Nat × SDir)) (L : Linked) : List (Nat × Nat × ConstExpr) :=
+  (L.pieces.filter fun p => !p.foreign && p.kind != .text).flatMap fun p => (wa p).filterMap fun (a, d) =>
+    match d.directive with
+    | .word n e => if biasFreeWord n e then none else some (a, n, e)
+    | _ => none
+
+/-- The address words over `Piece.withAddrs`. -/
+def ourAbsWords (L : Linked) : List (Nat × Nat × ConstExpr) := ourAbsWordsWith Piece.withAddrs L
+
+/-- `absCodeProblems` over the linear directive walk (`addrsOf`; #169's
+second review: `Piece.withAddrs` appends for every directive). -/
+def absCodeProblemsFast (L : Linked) : List Problem := absCodeProblemsWith (fun p => addrsOf p.base p.dirs) L
+
+theorem absCodeProblemsFast_eq (L : Linked) : absCodeProblemsFast L = absCodeProblems L := by
+  rw [absCodeProblemsFast, absCodeProblems, addrsOf_withAddrs]
+
+/-- `ourAbsWords` over the linear directive walk. -/
+def ourAbsWordsFast (L : Linked) : List (Nat × Nat × ConstExpr) := ourAbsWordsWith (fun p => addrsOf p.base p.dirs) L
+
+theorem ourAbsWordsFast_eq (L : Linked) : ourAbsWordsFast L = ourAbsWords L := by
+  rw [ourAbsWordsFast, ourAbsWords, addrsOf_withAddrs]
+
+/-- The link-time value of an address word `e` of `n` bytes at `a`, as
+`Linked.wordBytes` resolves it. -/
+def absWordValue (L : Linked) (n : Nat) (e : ConstExpr) (a : Nat) : Option Int := do
+  let fx ← X86Asm.X86.wordFixup n e
+  match fx.value L.symValue a L.modValue with
+  | .ok v => some v
+  | .error _ => none
+
+/-- The 8-byte field at `o` meets the 8-byte word at `a`. -/
+def fieldMeets (a o : Nat) : Bool := o < a + 8 && a < o + 8
+
+theorem fieldMeets_self (a : Nat) : fieldMeets a a = true := by
+  unfold fieldMeets; simp
+
+theorem fieldMeets_near {a o : Nat} (h : fieldMeets a o = true) : o < a + 8 ∧ a < o + 8 := by
+  unfold fieldMeets at h; simp at h; omega
+
+/-- **Rule 2: every address word of ours is relocated, and nothing else
+of ours is.** Each address word of our data is 8 bytes, an `l + a` word
+(`WordShape.abs`: a narrower one, `.long l`, is refused), relocated by
+exactly one bias relocation (`Elf.File.biasRelocs`), the only one whose
+field meets the word, at its address, whose link-time value is the
+word's (`absWordValue`); and no bias
+relocation's field meets our pieces anywhere else. (The other dynamic
+relocations stay out of our pieces, `dynamicProblems`.) -/
+def relativeProblems (f : Elf.File) (L : Linked) : List Problem :=
+  let ours := L.pieces.filter (!·.foreign)
+  let words := ourAbsWords L
+  (words.filterMap fun (a, n, e) =>
+    let shapeOk := match X86Asm.X86.wordShape n e with | some (.abs _ _) => n == 8 | _ => false
+    match f.biasRelocs.filter (fun x => fieldMeets a x.1), absWordValue L n e a with
+    | [(o, add)], some v =>
+      if shapeOk && o == a && add == v then none
+      else some (.relative a s!"a bias relocation at {Elf.hex o} of {add} for the value {v}, or not an 8-byte l + a word")
+    | [], _ => some (.relative a "no bias relocation relocates it")
+    | [_], none => some (.relative a "its link-time value cannot be resolved")
+    | _, _ => some (.relative a "more than one bias relocation relocates it")) ++
+  (f.biasRelocs.filterMap fun (o, _) =>
+    if ours.any (fun p => o < p.hi && p.base < o + 8) && !words.any (·.1 == o) then
+      some (.relative o "a bias relocation of our pieces at no address word of ours")
+    else none)
+
+/-- **Rule 3: the bias keeps our alignment.** The alignment of every
+piece of our units (`UnitPiece.align`) and of every foreign object our
+units declare (`Open.Iface.objs`, `objAligns`) divides the largest
+`p_align` of the loadable segments (`Elf.File.loadAlign`), which the
+kernel's bias is a multiple of. -/
+def biasAlignProblems (f : Elf.File) (units : List CompiledUnit) (iface : Option Open.Iface) : List Problem :=
+  (units.flatMap fun u => u.pieces.filterMap fun p =>
+    if p.align != 0 && f.loadAlign % p.align == 0 then none else some (.biasAlign s!"a piece of unit {u.name}" p.align)) ++
+  (match iface with
+   | some F => (F.objs.map (fun (x : Label × Nat × Nat) => (x.1, x.2.2)) ++ F.objAligns.map (fun (x : Label × Nat × Nat) => (x.1, x.2.1))).filterMap fun (x : Label × Nat) =>
+       if x.2 != 0 && f.loadAlign % x.2 == 0 then none else some (.biasAlign s!"the declared object {x.1}" x.2)
+   | none => [])
+
+/-- **Rule 4: every piece ends inside the loadable segments.** Each
+piece of the model, ours or foreign, ends by the end of some loadable
+segment's pages, which the bias rule (`Elf.File.BiasOk`) keeps below
+`2 ^ 47`. (A piece with bytes lies in a section, inside a segment; this
+also covers the empty ones.) -/
+def beyondLoadsProblems (f : Elf.File) (L : Linked) : List Problem :=
+  L.pieces.filterMap fun p => if f.loads.any (p.hi ≤ ·.pages.2) then none else some (.beyondLoads p.base)
+
+/-- **The checks of a PIE** (rules 1–4; none for an `ET_EXEC` file). -/
+def pieProblems (f : Elf.File) (L : Linked) (units : List CompiledUnit) (iface : Option Open.Iface) : List Problem :=
+  if f.isPie then
+    absCodeProblems L ++ relativeProblems f L ++ biasAlignProblems f units iface ++ beyondLoadsProblems f L
+  else []
+
+/-- `absWordValue` in the link model `M` (the fast check passes the
+model of the label map, `modelOfMap`). -/
+def absWordValueWith (M : X86Asm.Link.LinkModel) (n : Nat) (e : ConstExpr) (a : Nat) : Option Int := do
+  let fx ← X86Asm.X86.wordFixup n e
+  match fx.value M.symValue a M.modValue with
+  | .ok v => some v
+  | .error _ => none
+
+theorem absWordValueWith_model (L : Linked) (n : Nat) (e : ConstExpr) (a : Nat) :
+    absWordValueWith L.model n e a = absWordValue L n e a := rfl
+
+/-- The bias relocations by field address: their link-time values, in
+file order. One pass; a lookup is one hash lookup. -/
+def relocIndex (rs : List (Nat × Int)) : Std.HashMap Nat (List Int) :=
+  rs.foldr (fun x m => m.insert x.1 (x.2 :: m.getD x.1 [])) {}
+
+theorem relocIndex_getD (rs : List (Nat × Int)) (o : Nat) :
+    (relocIndex rs).getD o [] = (rs.filter (·.1 == o)).map (·.2) := by
+  induction rs with
+  | nil => simp [relocIndex]
+  | cons x rs ih =>
+    simp only [relocIndex, List.foldr_cons] at ih ⊢
+    rw [Std.HashMap.getD_insert, ih, List.filter_cons]
+    by_cases h : x.1 = o
+    · subst h; simpa using ih
+    · simp [h]
+
+/-- The addresses of address words, as a hash set. -/
+def wordSet (ws : List (Nat × Nat × ConstExpr)) : Std.HashSet Nat := ws.foldr (fun w s => s.insert w.1) {}
+
+theorem wordSet_contains (ws : List (Nat × Nat × ConstExpr)) (o : Nat) :
+    (wordSet ws).contains o = ws.any (·.1 == o) := by
+  induction ws with
+  | nil => simp [wordSet]
+  | cons w ws ih =>
+    simp only [wordSet, List.foldr_cons] at ih ⊢
+    rw [Std.HashSet.contains_insert, ih, List.any_cons]
+
+/-- Each address at least 8 above the one before it, so the 8-byte
+fields at any two of them are disjoint. -/
+def spaced : List Nat → Bool
+  | a :: b :: l => decide (a + 8 ≤ b) && spaced (b :: l)
+  | _ => true
+
+theorem spaced_head : ∀ {a : Nat} {l : List Nat}, spaced (a :: l) = true → ∀ b ∈ l, a + 8 ≤ b
+  | _, [], _, _, hb => by cases hb
+  | a, c :: l, h, b, hb => by
+    simp only [spaced, Bool.and_eq_true, decide_eq_true_eq] at h
+    rcases List.mem_cons.mp hb with rfl | hb
+    · exact h.1
+    · have := spaced_head h.2 b hb; omega
+
+theorem spaced_tail : ∀ {a : Nat} {l : List Nat}, spaced (a :: l) = true → spaced l = true
+  | _, [], _ => rfl
+  | _, _ :: _, h => by simp only [spaced, Bool.and_eq_true] at h; exact h.2
+
+theorem spaced_apart : ∀ {l : List Nat}, spaced l = true → ∀ a ∈ l, ∀ b ∈ l, a = b ∨ a + 8 ≤ b ∨ b + 8 ≤ a
+  | [], _, a, ha, _, _ => by cases ha
+  | c :: l, h, a, ha, b, hb => by
+    rcases List.mem_cons.mp ha with ha' | ha' <;> rcases List.mem_cons.mp hb with hb' | hb'
+    · exact .inl (ha'.trans hb'.symm)
+    · subst ha'; exact .inr (.inl (spaced_head h b hb'))
+    · subst hb'; exact .inr (.inr (spaced_head h a ha'))
+    · exact spaced_apart (spaced_tail h) a ha' b hb'
+
+/-- Our address words (`ourAbsWordsFast`), each with its piece's bounds
+`(base, hi)`, summed once per piece (#169's third review: no scan of the
+pieces for each word). -/
+def ourAbsWordsIn (L : Linked) : List ((Nat × Nat) × (Nat × Nat × ConstExpr)) :=
+  (L.pieces.filter fun p => !p.foreign && p.kind != .text).flatMap fun p =>
+    let b := (p.base, p.hi)
+    ((addrsOf p.base p.dirs).filterMap fun (a, d) =>
+      match d.directive with
+      | .word n e => if biasFreeWord n e then none else some (a, n, e)
+      | _ => none).map fun w => (b, w)
+
+theorem ourAbsWordsIn_map (L : Linked) : (ourAbsWordsIn L).map (·.2) = ourAbsWordsFast L := by
+  simp only [ourAbsWordsIn, ourAbsWordsFast, ourAbsWordsWith, List.map_flatMap, List.map_map,
+    Function.comp_def, List.map_id']
+
+theorem ourAbsWordsIn_mem {L : Linked} {x : (Nat × Nat) × (Nat × Nat × ConstExpr)} (h : x ∈ ourAbsWordsIn L) :
+    ∃ p ∈ L.pieces.filter (!·.foreign), x.1 = (p.base, p.hi) := by
+  simp only [ourAbsWordsIn, List.mem_flatMap, List.mem_map, List.mem_filter, Bool.and_eq_true] at h
+  obtain ⟨p, ⟨hp, hf, _⟩, w, _, rfl⟩ := h
+  exact ⟨p, List.mem_filter.mpr ⟨hp, hf⟩, rfl⟩
+
+/-- The block sizes of the interval index, `2 ^ l` for `l` from 12 (the
+page) to 63. -/
+def blockLevels : List Nat := List.range' 12 52
+
+/-- The block level an interval `(lo, hi)` is indexed at: the least in
+`blockLevels` whose block is at least its length, so that it meets at
+most two blocks (#169's fourth review: an index by 4 KiB page has an
+entry per page of a large `.bss`). -/
+def levelOf (b : Nat × Nat) : Nat := (blockLevels.find? fun l => max b.1 b.2 - b.1 ≤ 2 ^ l).getD 63
+
+theorem levelOf_mem (b : Nat × Nat) : levelOf b ∈ blockLevels := by
+  unfold levelOf
+  cases h : blockLevels.find? (fun l => max b.1 b.2 - b.1 ≤ 2 ^ l) with
+  | some l => exact List.mem_of_find?_eq_some h
+  | none => simp [blockLevels, List.mem_range'_1]
+
+/-- The blocks `(l, q)` an interval `(lo, hi)` is indexed under, at its
+level `l` (`levelOf`): from `lo`'s to `max lo hi`'s. An 8-byte field at
+`o` that meets it meets it at `max o lo`, in the block of `o` or of
+`o + 7` (`pageMeets_of`). -/
+def blocksOf (b : Nat × Nat) : List (Nat × Nat) :=
+  let l := levelOf b
+  (List.range' (b.1 / 2 ^ l) (max b.1 b.2 / 2 ^ l - b.1 / 2 ^ l + 1)).map (l, ·)
+
+/-- The intervals `bs` by block (`blocksOf`): at most two entries each
+in practice, three at most for a length of more than `2 ^ 63`. -/
+def pageIndex (bs : List (Nat × Nat)) : Std.HashMap (Nat × Nat) (List (Nat × Nat)) :=
+  bs.foldr (fun b m => (blocksOf b).foldr (fun q m => m.insert q (b :: m.getD q [])) m) {}
+
+theorem insertPages_mem (b : Nat × Nat) : ∀ (qs : List (Nat × Nat)) (m : Std.HashMap (Nat × Nat) (List (Nat × Nat)))
+    (q : Nat × Nat) (y : Nat × Nat), (y ∈ m.getD q [] ∨ (y = b ∧ q ∈ qs)) →
+    y ∈ (qs.foldr (fun q m => m.insert q (b :: m.getD q [])) m).getD q []
+  | [], _, _, _, h => by simpa using h
+  | q' :: qs, m, q, y, h => by
+    simp only [List.foldr_cons]
+    rw [Std.HashMap.getD_insert]
+    by_cases hq : q' = q
+    · subst hq
+      simp only [beq_self_eq_true, ite_true, List.mem_cons]
+      by_cases hy : y = b
+      · exact .inl hy
+      · refine .inr (insertPages_mem b qs m q' y ?_)
+        rcases h with h | ⟨h, _⟩
+        · exact .inl h
+        · exact absurd h hy
+    · have hne : (q' == q) = false := by simpa using hq
+      simp only [hne, Bool.false_eq_true, ite_false]
+      refine insertPages_mem b qs m q y ?_
+      rcases h with h | ⟨h1, h2⟩
+      · exact .inl h
+      · rcases List.mem_cons.mp h2 with h2 | h2
+        · exact absurd h2.symm hq
+        · exact .inr ⟨h1, h2⟩
+
+theorem pageIndex_mem : ∀ {bs : List (Nat × Nat)} {b : Nat × Nat} {q : Nat × Nat}, b ∈ bs → q ∈ blocksOf b →
+    b ∈ (pageIndex bs).getD q []
+  | x :: bs, b, q, hb, hq => by
+    simp only [pageIndex, List.foldr_cons]
+    rcases List.mem_cons.mp hb with rfl | hb
+    · exact insertPages_mem _ _ _ _ _ (.inr ⟨rfl, hq⟩)
+    · exact insertPages_mem _ _ _ _ _ (.inl (pageIndex_mem hb hq))
+
+/-- Some interval of the index `idx` meets the 8-byte field at `o`: one
+of those in the blocks of `o` and `o + 7`, at each level. -/
+def pageMeets (idx : Std.HashMap (Nat × Nat) (List (Nat × Nat))) (o : Nat) : Bool :=
+  blockLevels.any fun l =>
+    (idx.getD (l, o / 2 ^ l) []).any (fun b => decide (o < b.2) && decide (b.1 < o + 8)) ||
+      (idx.getD (l, (o + 7) / 2 ^ l) []).any (fun b => decide (o < b.2) && decide (b.1 < o + 8))
+
+/-- A point within 7 above `o` is in the block of `o` or of `o + 7`, for
+blocks of at least 8. -/
+theorem block_near {o x g : Nat} (hg : 8 ≤ g) (h1 : o ≤ x) (h2 : x ≤ o + 7) :
+    x / g = o / g ∨ x / g = (o + 7) / g := by
+  have hgp : 0 < g := by omega
+  have a := Nat.div_le_div_right (c := g) h1
+  have b := Nat.div_le_div_right (c := g) h2
+  have hlt : (o + 7) / g < o / g + 2 := by
+    rw [Nat.div_lt_iff_lt_mul hgp]
+    have hdm := Nat.div_add_mod o g
+    have hm := Nat.mod_lt o hgp
+    rw [Nat.add_mul, Nat.mul_comm (o / g) g]
+    omega
+  omega
+
+theorem pageMeets_of {bs : List (Nat × Nat)} {o : Nat}
+    (h : bs.any (fun b => decide (o < b.2) && decide (b.1 < o + 8)) = true) : pageMeets (pageIndex bs) o = true := by
+  obtain ⟨b, hb, hc⟩ := List.any_eq_true.mp h
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at hc
+  have hl := levelOf_mem b
+  have hl12 : 12 ≤ levelOf b := by
+    simp only [blockLevels, List.mem_range'_1] at hl; omega
+  have hg : 8 ≤ 2 ^ levelOf b :=
+    Nat.le_trans (by decide : 8 ≤ 2 ^ 3) (Nat.pow_le_pow_right (by decide) (by omega))
+  have hx : (levelOf b, (max o b.1) / 2 ^ levelOf b) ∈ blocksOf b := by
+    simp only [blocksOf, List.mem_map, List.mem_range'_1, Prod.mk.injEq, true_and]
+    refine ⟨_, ⟨Nat.div_le_div_right (Nat.le_max_right _ _), ?_⟩, rfl⟩
+    have h1 : max o b.1 ≤ max b.1 b.2 := by omega
+    have h2 := Nat.div_le_div_right (c := 2 ^ levelOf b) h1
+    have h3 := Nat.div_le_div_right (c := 2 ^ levelOf b) (Nat.le_max_left b.1 b.2)
+    omega
+  have hm := pageIndex_mem hb hx
+  have hcb : (decide (o < b.2) && decide (b.1 < o + 8)) = true := by simp [hc.1, hc.2]
+  unfold pageMeets
+  refine List.any_eq_true.mpr ⟨levelOf b, hl, ?_⟩
+  rcases block_near hg (Nat.le_max_left o b.1) (by omega : max o b.1 ≤ o + 7) with he | he
+  · rw [he] at hm; simp only [Bool.or_eq_true]; exact .inl (List.any_eq_true.mpr ⟨b, hm, hcb⟩)
+  · rw [he] at hm; simp only [Bool.or_eq_true]; exact .inr (List.any_eq_true.mpr ⟨b, hm, hcb⟩)
+
+/-- **Rule 2 in one pass** (#169's first review: `relativeProblems`
+scans every bias relocation for each word and resolves each word through
+a new layout). Our address words are 8-byte `l + a` words, in increasing
+order at least 8 apart, each in its own piece (`ourAbsWordsIn`), with
+exactly one bias relocation at its address (`relocIndex`), with the
+word's link-time value in the model `M`; and every bias relocation not
+at an address word (`wordSet`) meets none of our pieces (`pageMeets`,
+#169's third and fourth reviews: by block, not by scanning the pieces,
+and with a few entries per piece whatever its size). It implies
+`relativeProblems f L = []` (`relativeFastOk_sound`); when it fails,
+`relativeProblemsFast` reports `relativeProblems`'s problems. -/
+def relativeFastOk (M : X86Asm.Link.LinkModel) (f : Elf.File) (L : Linked) : Bool :=
+  let wsIn := ourAbsWordsIn L
+  let words := wsIn.map (·.2)
+  let idx := relocIndex f.biasRelocs
+  let ws := wordSet words
+  let pages := pageIndex ((L.pieces.filter (!·.foreign)).map fun p => (p.base, p.hi))
+  spaced (words.map (·.1)) &&
+  wsIn.all (fun (b, a, n, e) =>
+    (match X86Asm.X86.wordShape n e with | some (.abs _ _) => n == 8 | _ => false) &&
+    decide (b.1 ≤ a) && decide (a + 8 ≤ b.2) &&
+    match absWordValueWith M n e a with
+    | some v => idx.getD a [] == [v]
+    | none => false) &&
+  f.biasRelocs.all fun (o, _) => ws.contains o || !pageMeets pages o
+
+theorem relativeFastOk_sound {f : Elf.File} {L : Linked} (h : relativeFastOk L.model f L = true) :
+    relativeProblems f L = [] := by
+  unfold relativeFastOk at h
+  simp only [Bool.and_eq_true, List.all_eq_true, ourAbsWordsIn_map, ourAbsWordsFast_eq] at h
+  obtain ⟨⟨hsp, hw⟩, hr⟩ := h
+  unfold relativeProblems
+  simp only [List.append_eq_nil_iff]
+  -- every bias relocation meeting our pieces is at an address word
+  have hcov : ∀ x ∈ f.biasRelocs, ((L.pieces.filter (!·.foreign)).any fun p => x.1 < p.hi && p.base < x.1 + 8) = true →
+      ∃ w ∈ ourAbsWords L, w.1 = x.1 := by
+    rintro ⟨o, v⟩ hx hm
+    have := hr (o, v) hx
+    simp only at this hm
+    have hpm : pageMeets (pageIndex ((L.pieces.filter (!·.foreign)).map fun p => (p.base, p.hi))) o = true :=
+      pageMeets_of (by rw [List.any_map]; exact hm)
+    rw [hpm, Bool.not_true, Bool.or_false, wordSet_contains] at this
+    obtain ⟨w, hw, he⟩ := List.any_eq_true.mp this
+    exact ⟨w, hw, by simpa using he⟩
+  refine ⟨List.filterMap_eq_nil_iff.mpr ?_, List.filterMap_eq_nil_iff.mpr ?_⟩
+  · rintro ⟨a, n, e⟩ hmem
+    have hmem' := hmem
+    rw [← ourAbsWordsFast_eq, ← ourAbsWordsIn_map] at hmem'
+    obtain ⟨⟨b, a', n', e'⟩, hx, hxe⟩ := List.mem_map.mp hmem'
+    simp only [Prod.mk.injEq] at hxe
+    obtain ⟨_, _, _⟩ := hxe
+    subst a' n' e'
+    obtain ⟨p, hp, hb⟩ := ourAbsWordsIn_mem hx
+    simp only at hb
+    subst hb
+    have hw1 := hw _ hx
+    simp only [decide_eq_true_eq] at hw1
+    obtain ⟨⟨⟨hshape, hpa1⟩, hpa2⟩, hval⟩ := hw1
+    have hpa : p.base ≤ a ∧ a + 8 ≤ p.hi := ⟨hpa1, hpa2⟩
+    rw [absWordValueWith_model] at hval
+    cases hv : absWordValue L n e a with
+    | none => rw [hv] at hval; cases hval
+    | some v =>
+      rw [hv] at hval
+      simp only [beq_iff_eq, relocIndex_getD] at hval
+      have hcongr : f.biasRelocs.filter (fun x : Nat × Int => fieldMeets a x.1) =
+          f.biasRelocs.filter (·.1 == a) := by
+        apply List.filter_congr
+        intro x hx
+        by_cases hxa : x.1 = a
+        · rw [hxa, fieldMeets_self]; simp
+        · have hne : (x.1 == a) = false := by simpa using hxa
+          rw [hne]
+          cases hov : fieldMeets a x.1
+          · rfl
+          · exfalso
+            have hov := fieldMeets_near hov
+            obtain ⟨w, hwm, hwe⟩ := hcov x hx (List.any_eq_true.mpr ⟨p, hp, by
+              simp only [Bool.and_eq_true, decide_eq_true_eq]; omega⟩)
+            have := spaced_apart hsp a (List.mem_map.mpr ⟨_, hmem, rfl⟩) x.1
+              (List.mem_map.mpr ⟨w, hwm, hwe⟩)
+            omega
+      rw [hcongr]
+      have hone : f.biasRelocs.filter (·.1 == a) = [(a, v)] := by
+        generalize hF : f.biasRelocs.filter (·.1 == a) = F at hval
+        have hall : ∀ y ∈ F, y.1 = a := fun y hy => by
+          rw [← hF] at hy; simpa using (List.mem_filter.mp hy).2
+        match F, hval, hall with
+        | [y], hy, hall => 
+          simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true] at hy
+          have := hall y (by simp)
+          obtain ⟨y1, y2⟩ := y
+          simp_all
+      rw [hone]
+      revert hshape
+      cases X86Asm.X86.wordShape n e with
+      | none => intro h; cases h
+      | some sh => cases sh <;> simp
+  · rintro ⟨o, x⟩ hx
+    simp only
+    cases hm : (L.pieces.filter (!·.foreign)).any fun p => decide (o < p.hi) && decide (p.base < o + 8)
+    · simp
+    · obtain ⟨w, hwm, hwe⟩ := hcov (o, x) hx hm
+      have : (ourAbsWords L).any (·.1 == o) = true := List.any_eq_true.mpr ⟨w, hwm, by simpa using hwe⟩
+      simp [this]
+
+/-- **Rule 2's problems from the indexes** (#169's fourth review:
+`relativeProblems` scans every bias relocation for each word): the
+problems `relativeProblems` reports, with each word's meeting relocations
+found at the 15 field addresses that meet it (`relocIndex`), its value in
+the model `M`, and the relocations off our words by block
+(`pageMeets`). Only the order of several relocations at one word may
+differ. -/
+def relativeDiag (M : X86Asm.Link.LinkModel) (f : Elf.File) (L : Linked) : List Problem :=
+  let idx := relocIndex f.biasRelocs
+  let wsIn := ourAbsWordsIn L
+  let ws := wordSet (wsIn.map (·.2))
+  let pages := pageIndex ((L.pieces.filter (!·.foreign)).map fun p => (p.base, p.hi))
+  (wsIn.filterMap fun (_, a, n, e) =>
+    let shapeOk := match X86Asm.X86.wordShape n e with | some (.abs _ _) => n == 8 | _ => false
+    let near := (List.range 15).flatMap fun k =>
+      if a + k < 7 then [] else (idx.getD (a + k - 7) []).map (a + k - 7, ·)
+    match near, absWordValueWith M n e a with
+    | [(o, add)], some v =>
+      if shapeOk && o == a && add == v then none
+      else some (.relative a s!"a bias relocation at {Elf.hex o} of {add} for the value {v}, or not an 8-byte l + a word")
+    | [], _ => some (.relative a "no bias relocation relocates it")
+    | [_], none => some (.relative a "its link-time value cannot be resolved")
+    | _, _ => some (.relative a "more than one bias relocation relocates it")) ++
+  (f.biasRelocs.filterMap fun (o, _) =>
+    if !ws.contains o && pageMeets pages o then
+      some (.relative o "a bias relocation of our pieces at no address word of ours")
+    else none)
+
+/-- `relativeProblems` by `relativeFastOk` when it holds; when it does
+not, the problems from the indexes (`relativeDiag`), or, should those be
+none, `relativeProblems`'s. It is empty only if `relativeProblems` is
+(`relativeProblemsFast_nil`). -/
+def relativeProblemsFast (m : Std.HashMap Label Int64) (f : Elf.File) (L : Linked) : List Problem :=
+  if relativeFastOk (modelOfMap m) f L then [] else
+  let d := relativeDiag (modelOfMap m) f L
+  if d.isEmpty then relativeProblems f L else d
+
+theorem relativeProblemsFast_nil {f : Elf.File} {L : Linked}
+    (h : relativeProblemsFast (labelMap L) f L = []) : relativeProblems f L = [] := by
+  unfold relativeProblemsFast at h
+  rw [modelOfMap_eq] at h
+  split at h
+  · exact relativeFastOk_sound ‹_›
+  · simp only at h
+    split at h
+    · exact h
+    · next hne => simp_all
+
+/-- `pieProblems` with `absCodeProblemsFast` and `relativeProblemsFast`. -/
+def pieProblemsFast (m : Std.HashMap Label Int64) (f : Elf.File) (L : Linked) (units : List CompiledUnit)
+    (iface : Option Open.Iface) : List Problem :=
+  if f.isPie then
+    absCodeProblemsFast L ++ relativeProblemsFast m f L ++ biasAlignProblems f units iface ++ beyondLoadsProblems f L
+  else []
+
+theorem pieProblemsFast_nil {f : Elf.File} {L : Linked} {units : List CompiledUnit} {iface : Option Open.Iface}
+    (h : pieProblemsFast (labelMap L) f L units iface = []) : pieProblems f L units iface = [] := by
+  unfold pieProblemsFast at h
+  unfold pieProblems
+  split at h
+  · next hp =>
+    simp only [hp, ite_true, List.append_eq_nil_iff, absCodeProblemsFast_eq] at h ⊢
+    exact ⟨⟨⟨h.1.1.1, relativeProblemsFast_nil h.1.1.2⟩, h.1.2⟩, h.2⟩
+  · next hp => simp [hp]
+
 
 /-- The checks of the file beyond `LinkCheck.check`: the boundary's
 addresses, the segments in our code range, the entry point, our
@@ -1067,7 +1606,8 @@ def checkFile (b : ByteArray) (listing : String) (units : List CompiledUnit) (fo
     | .ok (ps, L) =>
       let m := labelMap L
       ps ++ (checkFast m L R).map .image ++ relocProblemsFast f L ++ readBackProblemsFast m L R listing ++
-        imageProblemsFast m f R L start ++ (match iface with | some F => ifaceProblems L F foreign | none => [])
+        imageProblemsFast m f R L start ++ (match iface with | some F => ifaceProblems L F foreign | none => []) ++
+        pieProblemsFast m f L units iface
 
 /-- `loaderProblems` of the parsed file `f` and its loader's view `R`. -/
 def loaderFileProblems (f : Elf.File) (R : RawImage) (start : Option Label) : List Problem :=
@@ -1335,7 +1875,7 @@ theorem checkFile_nil {b : ByteArray} {listing : String} {units : List CompiledU
       (∃ ours fc, units.mapM (place f.sections f.definedSymbols) = .ok ours ∧ fc.foreign = true ∧
         link (ours ++ [fc]) envRet = .ok L) ∧
       check L R = [] ∧ relocProblems f L = [] ∧ readBackProblems L R listing = [] ∧
-      imageProblems f R L start = [] ∧
+      imageProblems f R L start = [] ∧ pieProblems f L units iface = [] ∧
       L.wfErrors = [] ∧ InitMem L R.dataByte ∧
       (∀ a, (L.hull .text).1 ≤ a → a < (L.hull .text).2 → R.dataByte a = none) ∧
       (∀ g ∈ f.loads, (g.exec = false ∨ g.write = true) → ∀ a, (L.hull .text).1 ≤ a → a < (L.hull .text).2 →
@@ -1364,10 +1904,11 @@ theorem checkFile_nil {b : ByteArray} {listing : String} {units : List CompiledU
       | ok r =>
         obtain ⟨ps, L⟩ := r
         simp only [hm, List.append_eq_nil_iff, List.map_eq_nil_iff] at h
-        obtain ⟨⟨⟨⟨⟨hps, hc⟩, hrel⟩, hrb⟩, him⟩, hif⟩ := h
+        obtain ⟨⟨⟨⟨⟨⟨hps, hc⟩, hrel⟩, hrb⟩, him⟩, hif⟩, hpie⟩ := h
         try rw [checkFast_eq] at hc
         try rw [relocProblemsFast_eq] at hrel
         try rw [readBackProblemsFast_eq] at hrb
+        replace hpie := pieProblemsFast_nil hpie
         subst hps
         obtain ⟨ours, fc, hu, hf, hl⟩ := model_link hm
         have him' := him
@@ -1375,7 +1916,7 @@ theorem checkFile_nil {b : ByteArray} {listing : String} {units : List CompiledU
         simp only [List.append_eq_nil_iff] at him'
         obtain ⟨⟨⟨⟨⟨⟨⟨hb, hs⟩, hro⟩, he⟩, hx⟩, -⟩, hz⟩, -⟩ := him'
         obtain ⟨he1, he2, he3⟩ := entryProblems_nil he
-        exact ⟨f, R, L, rfl, hr, hm, ⟨ours, fc, hu, hf, hl⟩, hc, hrel, hrb, him, link_wf hl,
+        exact ⟨f, R, L, rfl, hr, hm, ⟨ours, fc, hu, hf, hl⟩, hc, hrel, hrb, him, hpie, link_wf hl,
           check_initMem L R hc, check_code_unmapped L R hc, segmentProblems_nil hs, roSegmentProblems_nil hro,
           boundaryProblems_nil hb, exportProblems_nil hx, he1, he2, he3, zeroPieceProblems_nil hz,
           fun F hF => ifaceProblems_nil (by subst hF; exact hif)⟩

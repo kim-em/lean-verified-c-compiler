@@ -23,13 +23,15 @@ used.
 
 * a non-PIC executable (`ET_EXEC`), static, or dynamically linked
   against shared libraries with eager binding (lane D; *Dynamically
-  linked executables* below, `dynamicErrors`); no `PT_TLS`, no
-  thread-local or indirect-function (`STT_GNU_IFUNC`) symbols
-  (milestone 3's scope; PIE and shared objects are milestone 6, TLS
-  milestone 9);
-* the loadable segments (`PT_LOAD`) do not overlap, even at page
-  granularity (the loader maps whole 4 KiB pages, so two segments sharing
-  a page would share its permissions);
+  linked executables* below, `dynamicErrors`), or a dynamically linked
+  position-independent executable (`ET_DYN` with `DF_1_PIE`, read at
+  bias 0; *Position-independent executables* below); no shared objects
+  (milestone 6's PIC slice), no `PT_TLS`, no thread-local or
+  indirect-function (`STT_GNU_IFUNC`) symbols (TLS is milestone 9);
+* the loadable segments (`PT_LOAD`) ascend by `p_vaddr` in the header
+  table, as the loader's zero-filling assumes, and do not overlap, even
+  at page granularity (the loader maps whole 4 KiB pages, so two
+  segments sharing a page would share its permissions);
 * every allocated section with bytes lies in one loadable segment; a
   section with file contents lies in the segment's file part, at the file
   offset the segment maps to its address (so its bytes are the ones
@@ -190,6 +192,7 @@ def sfield64 (b : ByteArray) (what : String) (off : Nat) : R Int := do
 /-! ## Structures -/
 
 def ET_EXEC := 2
+def ET_DYN := 3
 def EM_X86_64 := 62
 def PT_LOAD := 1
 def PT_DYNAMIC := 2
@@ -373,7 +376,7 @@ def parseHeader (b : ByteArray) : R Header := do
   unless ver == 1 do throw (.badIdent "EI_VERSION" ver)
   need b "the ELF header" 0 64
   let type := le b 16 2
-  unless type == ET_EXEC do throw (.badHeader "e_type (ET_EXEC = 2)" type)
+  unless type == ET_EXEC || type == ET_DYN do throw (.badHeader "e_type (ET_EXEC = 2, or ET_DYN = 3 for a PIE)" type)
   let machine := le b 18 2
   unless machine == EM_X86_64 do throw (.badHeader "e_machine (EM_X86_64 = 62)" machine)
   let version := le b 20 4
@@ -412,6 +415,15 @@ def parseSegment (b : ByteArray) (h : Header) (i : Nat) : R Segment := do
     -- third review).
     if s.filesz > 0 && s.offset + s.filesz > b.size then
       throw (.badSegment i s!"file contents end beyond the file ({b.size} bytes)")
+    -- Unless its address is page-aligned: Linux before 6.7 (`elf_map`)
+    -- maps `p_filesz` plus `p_vaddr`'s offset in its page from the
+    -- file, so one page from `p_offset` rounded down, which must then
+    -- start in the file, or the kernel's zeroing of it faults (#169's
+    -- twenty-first review). Linux 6.7 and later map such a segment
+    -- anonymously; the rule is a compatibility restriction for the
+    -- older kernels the profile supports (#169's twenty-second review).
+    if s.filesz == 0 && s.memsz > 0 && s.vaddr % 4096 != 0 && s.offset - s.offset % 4096 ≥ b.size then
+      throw (.badSegment i s!"no file contents at an address inside a page, whose file page starts beyond the file ({b.size} bytes)")
     if s.vaddr + s.memsz > 2 ^ 64 then throw (.badSegment i "ends beyond the address space")
     -- The canonical user half of x86-64, page-rounded end included
     -- (`Link.LinkError.tooHigh` bounds the pieces; this bounds every
@@ -599,8 +611,8 @@ def loads : List Segment := f.segments.filter (·.type == PT_LOAD)
 /-- The checks of a static non-PIC executable's segments: a program-header
 table Linux loads (one to 73 entries, counted by `e_phnum` itself, not
 `PN_XNUM`), no interpreter, no dynamic
-section, no TLS segment, loadable segments disjoint at page
-granularity. -/
+section, no TLS segment, loadable segments in ascending `p_vaddr`
+order and disjoint at page granularity. -/
 def staticErrors : R Unit := do
   -- Linux reads the program-header table into one buffer: it refuses an
   -- empty table, and one of more than 64 KiB or of more than the page
@@ -624,6 +636,14 @@ def staticErrors : R Unit := do
   for g in f.loads do
     if !g.write && g.memsz > g.filesz then
       throw (.unsupported s!"loadable segment {g.index} is not writable but has a zero-filled tail (p_memsz > p_filesz)")
+  -- The `PT_LOAD` headers ascend by `p_vaddr`, as the ELF specification
+  -- requires: Linux's `load_elf_binary` maps them in header order and
+  -- zero-fills a segment's tail only past the highest file-backed end it
+  -- has seen, so a lower segment's tail after a higher one may stay
+  -- unmapped (#169's sixth review).
+  for (s, t) in f.loads.zip f.loads.tail do
+    if t.vaddr < s.vaddr then
+      throw (.unsupported s!"loadable segment {t.index} follows segment {s.index} but has a lower p_vaddr (the loader zero-fills tails in header order)")
   let ls := Link.sortBy (·.pages.1) f.loads
   for (s, t) in ls.zip ls.tail do
     if t.pages.1 < s.pages.2 then throw (.segmentsOverlap s.index t.index)
@@ -722,8 +742,8 @@ def knownTags : List Nat :=
 
 /-- The dynamic tags the reader reads, each of which may occur once. -/
 def readTags : List Nat :=
-  [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 20, 23, 24, 30, 0x6ffffef5, 0x6ffffff0, 0x6ffffffb, 0x6ffffffc, 0x6ffffffd,
-    0x6ffffffe, 0x6fffffff]
+  [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 20, 23, 24, 30, 0x6ffffef5, 0x6ffffff0, 0x6ffffff9, 0x6ffffffb, 0x6ffffffc,
+    0x6ffffffd, 0x6ffffffe, 0x6fffffff]
 
 /-- The value of the dynamic tag `t`, if present. -/
 def tag (t : Nat) : Option Nat := (f.dynamic.find? (·.1 == t)).map (·.2)
@@ -820,31 +840,372 @@ def loaderMeta : List (Nat × Nat) :=
     (a, a + max 1 (((f.tagSection t ty).map (·.size)).getD 1))) ++
   (f.phdrAddr.map fun a => (a, a + 56 * f.header.phnum)).toList
 
+/-! ### Position-independent executables (milestone 6)
+
+docs/design/CODE-MODELS.md, section 4. A PIE is an `ET_DYN` file with
+the psABI's interpreter and `DF_1_PIE`; the kernel loads it at a bias
+`β` it chooses (`BiasOk`) and the dynamic loader writes the run-time
+value of every bias relocation (`biasRelocs`) into its field before
+`e_entry` (docs/TRUST.md, *The dynamic loader*). `toRawImage` reads it
+at bias 0: at its link addresses, with each bias relocation's field
+holding its value at bias 0 (`RawSection.withBias`). `dataByteAt` and
+`codeByteAt` below are the memory the loader makes of it at a bias `β`.
+Static PIEs, PIEs whose first loadable segment is not at 0 or whose
+segments end past `pieSpan`, and shared libraries (`ET_DYN` without
+`DF_1_PIE`) are refused. -/
+
+def R_X86_64_RELATIVE := 8
+/-- `DT_FLAGS_1`'s `DF_1_PIE`. -/
+def DF_1_PIE := 0x08000000
+
+/-- The file is a position-independent executable (`ET_DYN`; the reader
+requires the rest, `dynamicErrors` and `toRawImage`). -/
+def isPie : Bool := f.header.type == ET_DYN
+
+/-- glibc's `dl_new_hash`, the `DT_GNU_HASH` hash of a name: from 5381,
+`h * 33 + c` for each byte, modulo `2 ^ 32`. -/
+def _root_.VerifiedCC.Target.Elf.gnuHash (name : String) : Nat :=
+  name.toUTF8.foldl (fun h c => (h * 33 + c.toNat) % 2 ^ 32) 5381
+
+/-- glibc's `_dl_elf_hash`, the `DT_HASH` hash of a name: for each byte,
+`h = (h << 4) + c` (32 bits), its top nibble `g` folded in at bits 4 to
+7 and then cleared. -/
+def _root_.VerifiedCC.Target.Elf.elfHash (name : String) : Nat :=
+  name.toUTF8.foldl (fun h c =>
+    let h := ((h <<< 4) + c.toNat) % 2 ^ 32
+    (h ^^^ ((h / 2 ^ 28) <<< 4)) % 2 ^ 28) 0
+
+/-- An entry glibc's `check_match` does not skip whatever the version
+asked for: `st_value` nonzero unless `SHN_ABS` or `STT_TLS` (#169's
+tenth review: an absolute symbol of value 0 is a match), and a type it
+looks up (`ALLOWED_STT`: no type, object, function, common, TLS,
+indirect function; #169's ninth review). -/
+def lookupCandidate (d : Symbol) : Bool :=
+  (d.value != 0 || d.shndx == SHN_ABS || d.type == STT_TLS) &&
+    [STT_NOTYPE, STT_OBJECT, STT_FUNC, 5, STT_TLS, STT_GNU_IFUNC].contains d.type
+
+/-- The `n`-byte word at offset `k` of the contents of section `s`
+(callers check `k + n ≤ s.size`; `parseSectionRaw` that the contents
+are in the file). -/
+def secWord (s : Section) (k n : Nat) : Nat := le f.bytes (s.offset + k) n
+
+/-- The lookup table glibc walks: `DT_GNU_HASH`'s (`true`) if the tag is
+there (glibc then ignores `DT_HASH`), else `DT_HASH`'s; `none` if the
+tag's table is not the file's one of its type, or there is no tag. Read
+once per file by `selfObjects` (#169's fourteenth review). -/
+def lookupTable : Option (Bool × Section) :=
+  if (f.tag 0x6ffffef5).isSome then (f.tagSection 0x6ffffef5 SHT_GNU_HASH).map (true, ·)
+  else if (f.tag 4).isSome then (f.tagSection 4 SHT_HASH).map (false, ·)
+  else none
+
+/-- Where glibc's lookup of `name` walks in the table `t`
+(`lookupTable`; `lookupFinds`): the bucket of its hash and the hash bits
+a chain entry must match (`DT_GNU_HASH`; 0 for `DT_HASH`), or `none` if
+the walk finds nothing: no table, no bucket, or a Bloom filter bit of
+the name clear. -/
+def lookupStart (t : Option (Bool × Section)) (name : String) : Option (Nat × Nat) := Id.run do
+  let w (s : Section) (k n : Nat) : Nat := le f.bytes (s.offset + k) n
+  match t with
+  | some (true, s) =>
+    let h := gnuHash name
+    let nb := w s 0 4
+    let bloom := w s 8 4
+    let shift := w s 12 4
+    let chain := 16 + 8 * bloom + 4 * nb
+    if nb == 0 || bloom == 0 || chain > s.size then return none
+    let word := w s (16 + 8 * ((h / 64) % bloom)) 8
+    unless (word >>> (h % 64)) % 2 == 1 && (word >>> ((h >>> shift) % 64)) % 2 == 1 do return none
+    return some (h % nb, h >>> 1)
+  | some (false, s) =>
+    let h := elfHash name
+    let nb := w s 0 4
+    if nb == 0 then return none
+    return some (h % nb, 0)
+  | none => return none
+
+/-- glibc's walk of bucket `b` of the table `t` (`lookupTable`;
+`lookupFinds`), for every name at once:
+for each hash bits and name (`lookupStart`), the first entry of the
+chain, before its end, with those bits and that name that glibc's
+`check_match` does not skip (`lookupCandidate`). -/
+def lookupWalk (t : Option (Bool × Section)) (syms : Array Symbol) (b : Nat) : Std.HashMap (Nat × String) Nat := Id.run do
+  let w (s : Section) (k n : Nat) : Nat := le f.bytes (s.offset + k) n
+  let note (m : Std.HashMap (Nat × String) Nat) (bits i : Nat) : Std.HashMap (Nat × String) Nat :=
+    match syms[i]? with
+    | some d => if lookupCandidate d then m.insertIfNew (bits, d.name) i else m
+    | none => m
+  let mut m : Std.HashMap (Nat × String) Nat := {}
+  match t with
+  | some (true, s) =>
+    let nb := w s 0 4
+    let off := w s 4 4
+    let bloom := w s 8 4
+    let chain := 16 + 8 * bloom + 4 * nb
+    let nc := (s.size - chain) / 4
+    if nb == 0 || bloom == 0 || chain > s.size then return m
+    let mut i := w s (16 + 8 * bloom + 4 * b) 4
+    for _ in [0:nc] do
+      if i < off || off + nc ≤ i || i == 0 then return m
+      let hv := w s (chain + 4 * (i - off)) 4
+      m := note m (hv >>> 1) i
+      if hv % 2 == 1 then return m
+      i := i + 1
+    return m
+  | some (false, s) =>
+    let nb := w s 0 4
+    let nc := w s 4 4
+    if nb == 0 then return m
+    let mut i := w s (8 + 4 * b) 4
+    for _ in [0:nc] do
+      if i == 0 || nc ≤ i then return m
+      m := note m 0 i
+      i := w s (8 + 4 * (nb + i)) 4
+    return m
+  | none => return m
+
+/-- **glibc's lookup of `name` in the executable finds dynamic symbol
+`idx`** (#169's fourth review): the walk `do_lookup_x` makes, with the
+`DT_GNU_HASH` table if there is one (glibc then ignores `DT_HASH`), else
+the `DT_HASH` table. For `DT_GNU_HASH`, both of the name's Bloom filter
+bits are set, and the chain from its bucket reaches `idx` before any other
+entry of that hash and name, and before a chain end. For `DT_HASH`, the
+chain from its bucket reaches `idx` before any other symbol of that name,
+and before index 0. An entry of that name that glibc's `check_match`
+skips whatever the version, one with `st_value` 0 (not `SHN_ABS` or
+`STT_TLS`) or of
+a type it does not look up (`lookupCandidate`), is passed over, as
+glibc passes over it (#169's ninth review); any other entry of that name
+ends the walk. Version matching is not walked: the relocation's
+symbol is the definition itself, so its version entry is the definition's,
+and the reader requires every version index above 1 to name an entry
+(`lookupTableErrors`), and `selfObjectIn` one with a nonzero hash
+(`zeroHashVersions`; #169's fourteenth review), so that glibc looks it
+up with that version and `check_match` accepts the definition (docs/TRUST.md,
+*The dynamic loader*; #169's fifth review). `syms` is the dynamic symbol
+table as an array, made once per file. Each walk takes at most as many
+steps as the chain has entries; otherwise, or with no table, `false`.
+The walk is split at its bucket (`lookupStart`, then `lookupWalk`), so
+that names of one bucket share one walk (`selfObjects`; #169's twelfth
+review). -/
+def lookupFinds (syms : Array Symbol) (idx : Nat) (name : String) : Bool :=
+  match f.lookupStart f.lookupTable name with
+  | some (b, bits) => (f.lookupWalk f.lookupTable syms b)[(bits, name)]? == some idx
+  | none => false
+
+/-- The version indices whose defining entry's hash is 0: a
+`DT_VERNEED` auxiliary entry's `vna_other` with `vna_hash` 0, or a
+`DT_VERDEF` entry's `vd_ndx` with `vd_hash` 0 (not `VER_FLG_BASE`, which
+defines no index). A zero hash can be a version name's true hash, and
+GNU ld emits one (#169's fourteenth review); glibc then looks a symbol
+of that version up unversioned, so its relocations are not taken for
+bias relocations (`selfObjectIn`). The tables are read as
+`lookupTableErrors` checks them, each walk at most its count long. -/
+def zeroHashVersions : Std.HashSet Nat := Id.run do
+  let mut z : Std.HashSet Nat := {}
+  if let some s := f.tagSection 0x6ffffffe SHT_GNU_VERNEED then
+    let mut p := 0
+    for _ in [0:min ((f.tag 0x6fffffff).getD 0) s.size] do
+      let mut q := p + f.secWord s (p + 8) 4
+      for _ in [0:min (f.secWord s (p + 2) 2) s.size] do
+        if f.secWord s q 4 == 0 then z := z.insert (f.secWord s (q + 6) 2 % 0x8000)
+        let nx := f.secWord s (q + 12) 4
+        if nx == 0 then break
+        q := q + nx
+      let nx := f.secWord s (p + 12) 4
+      if nx == 0 then break
+      p := p + nx
+  if let some s := f.tagSection 0x6ffffffc SHT_GNU_VERDEF then
+    let mut p := 0
+    for _ in [0:min ((f.tag 0x6ffffffd).getD 0) s.size] do
+      unless f.secWord s (p + 2) 2 &&& 1 == 1 do
+        if f.secWord s (p + 8) 4 == 0 then z := z.insert (f.secWord s (p + 4) 2 % 0x8000)
+      let nx := f.secWord s (p + 16) 4
+      if nx == 0 then break
+      p := p + nx
+  return z
+
+/-- Whether dynamic symbol `i`'s version (its `DT_VERSYM` index, in the
+table `vs`) has a zero hash (`zeroHashVersions` `zero`): glibc looks it
+up unversioned. -/
+def zeroVersioned (vs : Option Section) (zero : Std.HashSet Nat) (i : Nat) : Bool :=
+  match vs with
+  | some s => zero.contains (f.secWord s (2 * i) 2 % 0x8000)
+  | none => false
+
+/-- The object the executable defines that the `R_X86_64_64`
+relocation `r` names, if it names one: a global `STT_OBJECT` of the
+dynamic symbol table, defined in a section (not `SHN_ABS`, which the
+loader does not move). The executable comes first in the loader's
+lookup scope, so the loader binds `r` to that definition (a shared
+library's object copied into the executable by `R_X86_64_COPY`;
+docs/design/CODE-MODELS.md, section 2). A weak one is not: under
+`LD_DYNAMIC_WEAK` glibc passes over it for a strong definition later in
+the scope. glibc finds the definition by name: the executable's lookup
+table must lead to it (`lookupFinds`; #169's second and fourth reviews),
+and glibc skips a definition whose `st_value` is 0, which the walk
+passes over (`lookupCandidate`). Nor is one whose version has a zero
+hash (`unversioned`, `zeroVersioned`), which glibc looks up
+unversioned (#169's fourteenth review). -/
+def selfObjectIn (syms : Array Symbol) (r : Reloc) (finds : Nat → String → Bool := f.lookupFinds syms)
+    (unversioned : Nat → Bool := f.zeroVersioned (f.tagSection 0x6ffffff0 SHT_GNU_VERSYM) f.zeroHashVersions) :
+    Option Symbol :=
+  if r.type != 1 then none else
+  match syms[r.sym]? with
+  | some d => if d.index != 0 && d.defined && d.shndx != SHN_ABS && d.bind == STB_GLOBAL && d.type == STT_OBJECT &&
+      !unversioned r.sym && finds r.sym d.name then some d
+    else none
+  | none => none
+
+/-- `selfObjectIn` for every symbol an `R_X86_64_64` dynamic relocation
+names, by symbol index, in a PIE (none in an `ET_EXEC` file, whose
+relocations are not bias relocations, `isBiasRelocIn`): each symbol is
+looked up once, not once per relocation (#169's eighth review), and
+each bucket walked once for all its names (`lookupWalk`; #169's twelfth
+review), so the walks take at most as many steps as the chains have
+entries: in a PIE no two buckets share a chain entry
+(`lookupTableErrors`; #169's thirteenth review). `selfObjectIn` depends only
+on the relocation's type and symbol, and `finds` here is `lookupFinds
+syms` of the symbol and its name (the same `lookupStart` of the same
+`lookupTable`, read once, and `lookupWalk` of the same bucket), so
+`selfObjectAt` of this map is `selfObjectIn` of the dynamic symbol
+table. -/
+def selfObjects : Std.HashMap Nat Symbol := Id.run do
+  if !f.isPie then return {}
+  let syms := f.dynsyms.toArray
+  let t := f.lookupTable
+  let vs := f.tagSection 0x6ffffff0 SHT_GNU_VERSYM
+  let zero := f.zeroHashVersions
+  -- One relocation per symbol, and the start of each symbol's lookup.
+  let mut seen : Std.HashSet Nat := {}
+  let mut rels : Array Reloc := #[]
+  let mut starts : Std.HashMap Nat (Nat × Nat) := {}
+  let mut walks : Std.HashMap Nat (Std.HashMap (Nat × String) Nat) := {}
+  for r in f.dynRelocs.flatMap (·.relocs) do
+    if r.type == 1 && !seen.contains r.sym then
+      seen := seen.insert r.sym
+      rels := rels.push r
+      if let some d := syms[r.sym]? then
+        if let some (b, bits) := f.lookupStart t d.name then
+          starts := starts.insert r.sym (b, bits)
+          unless walks.contains b do walks := walks.insert b (f.lookupWalk t syms b)
+  -- `finds` is asked only of a relocation's own symbol and its name.
+  let finds (idx : Nat) (name : String) : Bool :=
+    match starts[idx]? with
+    | some (b, bits) => ((walks[b]?).bind (·[(bits, name)]?)) == some idx
+    | none => false
+  let mut m : Std.HashMap Nat Symbol := {}
+  for r in rels do
+    if let some d := f.selfObjectIn syms r finds (f.zeroVersioned vs zero) then m := m.insert r.sym d
+  return m
+
+/-- The object the executable defines that the relocation `r` names
+(`selfObjectIn`), read from `selves`, `selfObjects`. -/
+def selfObjectAt (selves : Std.HashMap Nat Symbol) (r : Reloc) : Option Symbol :=
+  if r.type != 1 then none else selves[r.sym]?
+
+/-- **The bias relocations of a PIE**, `(r_offset, v)`: those the loader
+resolves into the executable itself, writing `β + v` into the 8-byte
+field (trusted, docs/TRUST.md, *The dynamic loader*). Every
+`R_X86_64_RELATIVE` (`v = r_addend`) and every `R_X86_64_64` naming an
+object the executable defines (`selfObjectIn`, `v = st_value + r_addend`).
+None in an `ET_EXEC` file, which the loader does not move. -/
+def biasRelocs : List (Nat × Int) :=
+  if !f.isPie then [] else
+  let selves := f.selfObjects
+  (f.dynRelocs.flatMap (·.relocs)).filterMap fun r =>
+    if r.type == R_X86_64_RELATIVE then some (r.offset, r.addend)
+    else (selfObjectAt selves r).map fun d => (r.offset, d.value + r.addend)
+
+/-- The relocation is a bias relocation (`biasRelocs`), with the
+executable's objects the relocations name as `selves`
+(`selfObjects`). -/
+def isBiasRelocIn (selves : Std.HashMap Nat Symbol) (r : Reloc) : Bool :=
+  f.isPie && (r.type == R_X86_64_RELATIVE || (selfObjectAt selves r).isSome)
+
+/-- The fields the dynamic relocations other than the bias relocations
+write (`dynTargets` without `biasRelocs`): the bias relocations of our
+pieces are `ImageCheck.relativeProblems`'s. -/
+def symbolicTargets : List (Nat × Nat) :=
+  let selves := f.selfObjects
+  ((f.dynRelocs.flatMap (·.relocs)).filter (!f.isBiasRelocIn selves ·)).map fun r =>
+    (r.offset, r.offset + f.dynFieldSize r)
+
+/-- The largest `p_align` of the loadable segments, and at least the
+page: the kernel loads a PIE at a multiple of it (`BiasOk`). -/
+def loadAlign : Nat := f.loads.foldl (fun a g => max a g.align) 4096
+
+/-- **The biases the kernel may load the file at** (trusted,
+docs/TRUST.md, *The dynamic loader*): for a PIE, a multiple of
+`loadAlign` (Linux 5.10 on, `load_elf_binary`'s `maximum_alignment`)
+with every loadable segment, page-rounded, still ending at most at
+`2 ^ 47`; an `ET_EXEC` file is loaded at its link addresses (`β = 0`).
+The kernel's bias is `ELF_PAGESTART(A − v₀)` for a base `A` that is a
+multiple of `loadAlign` and the first loadable segment's `p_vaddr` `v₀`,
+which the reader requires to be 0 (`toRawImage`), so the bias is `A`;
+`maximum_alignment` counts only powers of two, and the reader requires
+every `p_align` above 1 to be one. The segments' bound holds for every
+base the kernel may choose because the reader keeps them within
+`pieSpan` (`pieLayoutErrors`). -/
+def BiasOk (β : Nat) : Prop :=
+  if f.isPie then β % f.loadAlign = 0 ∧ ∀ g ∈ f.loads, g.pages.2 + β ≤ 2 ^ 47 else β = 0
+
+/-- `DT_RELACOUNT`, which glibc's loader applies as the number of leading
+`DT_RELA` entries to treat as relative relocations without reading their
+types: 0 or absent in a non-PIE; in a PIE, at most the number of leading
+`R_X86_64_RELATIVE` entries of the `DT_RELA` table. -/
+def relaCountOk : Bool :=
+  match f.tag 0x6ffffff9 with
+  | none => true
+  | some 0 => true
+  | some n => f.isPie &&
+    match f.tag 7, f.tag 8 with
+    | some a, some sz => match f.dynRelaAt a sz with
+      | [rs] => n ≤ rs.relocs.length && (rs.relocs.take n).all (·.type == R_X86_64_RELATIVE)
+      | _ => false
+    | _, _ => false
+
 /-- The dynamic relocations (see the section documentation). -/
 def dynRelocErrors : R Unit := do
   let jmp := (f.jmprel.map (·.index)).getD 0
+  -- The executable's objects the relocations name, once (#169's seventh
+  -- and eighth reviews).
+  let selves := f.selfObjects
+  -- The nonempty allocated `@nobits` ranges, once (#169's seventeenth
+  -- review).
+  let nobits := (f.sections.filter fun s => s.alloc && s.nobits && s.size > 0).map fun s => (s.addr, s.addr + s.size)
   for rs in f.dynRelocs do
     for (r, i) in rs.relocs.zip (List.range rs.relocs.length) do
-      unless [1, 5, 6, 7].contains r.type do
-        throw (.dynReloc rs.index i s!"type {r.type} is not R_X86_64_64, _COPY, _GLOB_DAT or _JUMP_SLOT")
+      unless [1, 5, 6, 7].contains r.type || (f.isPie && r.type == R_X86_64_RELATIVE) do
+        throw (.dynReloc rs.index i s!"type {r.type} is not R_X86_64_64, _COPY, _GLOB_DAT or _JUMP_SLOT (or _RELATIVE in a PIE)")
       if r.type == 7 && rs.index != jmp then throw (.dynReloc rs.index i "R_X86_64_JUMP_SLOT outside the DT_JMPREL table")
       if r.type != 7 && rs.index == jmp then throw (.dynReloc rs.index i "only R_X86_64_JUMP_SLOT in the DT_JMPREL table")
-      if r.sym == 0 then throw (.dynReloc rs.index i "no symbol")
-      if r.type != 1 && r.addend != 0 then throw (.dynReloc rs.index i s!"addend {r.addend}, not 0")
+      -- A relative relocation names no symbol (`β + r_addend`); every other kind names one.
+      if (r.sym == 0) != (r.type == R_X86_64_RELATIVE) then
+        throw (.dynReloc rs.index i (if r.sym == 0 then "no symbol" else "R_X86_64_RELATIVE with a symbol"))
+      if r.type != 1 && r.type != R_X86_64_RELATIVE && r.addend != 0 then throw (.dynReloc rs.index i s!"addend {r.addend}, not 0")
       if r.type == 5 && !((f.dynsyms[r.sym]?).map (·.defined)).getD false then
         throw (.dynReloc rs.index i "R_X86_64_COPY against an undefined symbol")
       let n := f.dynFieldSize r
       if n == 0 then throw (.dynReloc rs.index i "an empty field")
       unless f.sections.any (fun s => s.alloc && s.write && !s.exec && s.addr ≤ r.offset && r.offset + n ≤ s.addr + s.size) do
         throw (.dynReloc rs.index i s!"its field at {hex r.offset} is not inside one writable section that is not executable")
+      -- A bias relocation's field has bytes the reader's view holds its
+      -- link-time value in (`RawSection.withBias`): not `@nobits` (an
+      -- empty `@nobits` section holds none of them). Only a bias
+      -- relocation's field is looked up, so a non-PIE's are not.
+      if f.isBiasRelocIn selves r && nobits.any (fun (a, b) => a < r.offset + n && r.offset < b) then
+        throw (.dynReloc rs.index i s!"a bias relocation's field at {hex r.offset} in a @nobits section")
       -- Not into the loader's metadata (PR 21's sixth review).
       if f.loaderMeta.any (fun (a, b) => r.offset < b && a < r.offset + n) then
         throw (.dynReloc rs.index i s!"its field at {hex r.offset} meets the dynamic loader's metadata")
   -- No two fields overlap (PR 21's fifth review): the loader's writes to
   -- a byte are then at most one, so a `R_X86_64_JUMP_SLOT` field ends up
   -- holding its symbol's address (`pltSymbols`), whatever order the loader
-  -- applies the tables in.
-  let ts := Link.sortBy (·.1) f.dynTargets
+  -- applies the tables in. A merge sort: GNU ld groups a PIE's relative
+  -- relocations before its symbolic ones whatever their fields'
+  -- addresses, an order an insertion sort takes quadratic time over
+  -- (#169's fifteenth review).
+  let ts := f.dynTargets.mergeSort fun a b => decide (a.1 ≤ b.1)
   for (a, b) in ts.zip ts.tail do
     if b.1 < a.2 then throw (.dynamic s!"the dynamic relocations' fields at {hex a.1} and {hex b.1} overlap")
 
@@ -858,10 +1219,6 @@ def loadBacked (s : Section) : Bool :=
     f.loads.any fun g => g.vaddr ≤ s.addr && s.addr + s.size ≤ g.vaddr + g.filesz &&
       s.offset == g.offset + (s.addr - g.vaddr)
 
-/-- The `n`-byte word at offset `k` of the contents of section `s`
-(callers check `k + n ≤ s.size`; `parseSectionRaw` that the contents
-are in the file). -/
-def secWord (s : Section) (k n : Nat) : Nat := le f.bytes (s.offset + k) n
 
 /-- The walk of a `DT_HASH` chain (`s`, with `nb` buckets) from index
 `y`, at most `k` steps, stopping at index 0 or at an index known to end
@@ -903,20 +1260,27 @@ so every byte the loader reads is in it (and so in `loaderMeta`):
 * `DT_HASH` (`SHT_HASH`): `nbucket` (nonzero, the loader divides by it)
   and `nchain` (the dynamic symbol count), then exactly the buckets and
   chains, each entry a symbol index below `nchain`, and every chain a
-  bucket reaches ends at index 0, with no cycle (PR 21's ninth review);
+  bucket reaches ends at index 0, with no cycle (PR 21's ninth review),
+  and in a PIE no entry on two buckets' chains (#169's thirteenth review);
 * `DT_GNU_HASH` (`SHT_GNU_HASH`): `nbuckets` and the Bloom filter's word
   count nonzero, the word count a power of two (glibc's `_dl_setup_hash`
-  asserts it; PR 21's eighth review), the shift below 64, `symoffset` at most the symbol
+  asserts it; PR 21's eighth review), the shift below 32 (glibc 2.36 shifts
+  a 32-bit `unsigned int` hash by it, where a larger shift is undefined,
+  C17 6.5.7p3, and 2.34 and 2.35 a 64-bit `uint_fast32_t`, where it is
+  not, so a shift of 32 or more means different lookups on different
+  glibc versions; #169's fifth and sixth reviews), `symoffset` at most the symbol
   count, then the filter, the buckets and the chain, a word per hashed
   symbol from `symoffset` on, none past the last dynamic symbol; a
   bucket is 0 or the index of a hashed symbol, and the last chain word
-  ends a chain (so every walk stops inside the table);
+  ends a chain (so every walk stops inside the table), and in a PIE no
+  symbol on two buckets' chains;
 * `DT_VERSYM` (`SHT_GNU_VERSYM`): one half-word per dynamic symbol, each
-  version index at most the largest one `DT_VERNEED` or `DT_VERDEF`
-  defines (the loader indexes its version array, of that size, with it;
-  a `DT_VERSYM` without either is refused, and either without a
-  `DT_VERSYM`, which glibc's `_dl_check_map_versions` then reads; PR 21's
-  tenth review);
+  version index 0, 1 or one that an entry of `DT_VERNEED` or `DT_VERDEF`
+  defines (the loader indexes its version array with it, and gives an
+  index no entry defines a zero hash, looking the symbol up unversioned;
+  PR 21's tenth review, #169's fifth); a `DT_VERSYM` without either is
+  refused, and either without a `DT_VERSYM`, which glibc's
+  `_dl_check_map_versions` then reads;
 * `DT_VERNEED` (`SHT_GNU_VERNEED`) and `DT_VERDEF` (`SHT_GNU_VERDEF`),
   with their counts `DT_VERNEEDNUM` and `DT_VERDEFNUM` (at most the
   table's size, checked before the walk; PR 21's eighth review): the loader
@@ -924,7 +1288,11 @@ so every byte the loader reads is in it (and so in `loaderMeta`):
   the reader follows exactly the count of entries (`vn_cnt`/`vd_cnt`
   auxiliary entries each, at least one), each inside the table, the last
   link 0 and every other nonzero, version 1, and every name a
-  NUL-terminated string of the dynamic string table `strs`. -/
+  NUL-terminated string of the dynamic string table `strs`. A version
+  hash (`vna_hash`, `vd_hash`) may be 0, a version name's true hash
+  (GNU ld emits one; #169's fourteenth review): glibc then looks the
+  version's symbols up unversioned, which `selfObjectIn` takes into
+  account (`zeroHashVersions`). -/
 def lookupTableErrors (strs : Section) : R Unit := do
   let nsyms := f.dynsyms.length
   let name (what : String) (off : Nat) : R Unit := do
@@ -945,6 +1313,21 @@ def lookupTableErrors (strs : Section) : R Unit := do
     -- forever (`hashUnendedBucket`, linear: PR 21's tenth review).
     if let some b := f.hashUnendedBucket s nb nc then
       throw (.dynamic s!"DT_HASH: the chain from bucket {b} does not end at index 0")
+    -- In a PIE, no entry is on two buckets' chains (#169's thirteenth
+    -- review): the bias relocations' lookups walk each bucket once
+    -- (`selfObjects`), so shared chains would be walked and kept once
+    -- per bucket. GNU ld never shares them. Linear: each step marks a
+    -- new entry.
+    if f.isPie then
+      let mut seen := Array.replicate nc false
+      for b in List.range nb do
+        let mut i := f.secWord s (8 + 4 * b) 4
+        for _ in [0:nc] do
+          if i == 0 then break
+          if seen.getD i false then
+            throw (.dynamic s!"DT_HASH: entry {i} is on the chain of bucket {b} and of an earlier one (refused in a PIE)")
+          seen := seen.set! i true
+          i := f.secWord s (8 + 4 * (nb + i)) 4
   if let some s := f.tagSection 0x6ffffef5 SHT_GNU_HASH then
     unless s.size ≥ 16 do throw (.dynamic "DT_GNU_HASH: the table is shorter than its header")
     let nb := f.secWord s 0 4
@@ -953,27 +1336,49 @@ def lookupTableErrors (strs : Section) : R Unit := do
     let chain := 16 + 8 * bloom + 4 * nb
     -- The chain words, one per hashed symbol from `symoffset` on.
     let nc := (s.size - chain) / 4
-    unless nb > 0 && bloom > 0 && f.secWord s 12 4 < 64 && chain ≤ s.size && (s.size - chain) % 4 == 0 &&
+    unless nb > 0 && bloom > 0 && f.secWord s 12 4 < 32 && chain ≤ s.size && (s.size - chain) % 4 == 0 &&
         off + nc ≤ nsyms do
       throw (.dynamic "DT_GNU_HASH: the header is not the table's filter, buckets and chain")
     -- glibc's `_dl_setup_hash` asserts the Bloom word count is a power of
     -- two (it masks indices with it; PR 21's eighth review).
     unless bloom &&& (bloom - 1) == 0 do
       throw (.dynamic "DT_GNU_HASH: the Bloom filter's word count is not a power of two")
+    -- glibc skips the filter with `2 * bitmask_nwords` 32-bit words, in
+    -- `Elf32_Word` arithmetic, which wraps to 0 for `2^31` words (C17
+    -- 6.2.5p9): the buckets it reads are then not these (#169's
+    -- nineteenth review).
+    unless bloom < 2 ^ 31 do
+      throw (.dynamic "DT_GNU_HASH: the Bloom filter's word count is 2^31 or more (glibc's 32-bit word arithmetic wraps)")
     for i in List.range nb do
       let v := f.secWord s (16 + 8 * bloom + 4 * i) 4
       unless v == 0 || (off ≤ v && v < off + nc) do throw (.dynamic s!"DT_GNU_HASH: bucket {i} is no hashed symbol")
     if nc > 0 && f.secWord s (s.size - 4) 4 % 2 == 0 then
       throw (.dynamic "DT_GNU_HASH: the last chain word does not end a chain")
+    -- In a PIE, no two buckets' chains share an entry, as for
+    -- `DT_HASH` (#169's thirteenth review).
+    if f.isPie then
+      let mut seen := Array.replicate nc false
+      for b in List.range nb do
+        let mut i := f.secWord s (16 + 8 * bloom + 4 * b) 4
+        if i != 0 then
+          for _ in [0:nc] do
+            if seen.getD (i - off) false then
+              throw (.dynamic s!"DT_GNU_HASH: symbol {i} is on the chain of bucket {b} and of an earlier one (refused in a PIE)")
+            seen := seen.set! (i - off) true
+            if f.secWord s (chain + 4 * (i - off)) 4 % 2 == 1 then break
+            i := i + 1
   -- The names the `DT_NEEDED` entries give (each checked a string of the
   -- table in `dynamicErrors`).
   let needed := f.dynamic.filterMap fun (t, v) =>
     if t == 1 then (str f.bytes strs.index strs v).toOption else none
   -- The version-needed and version-definition tables, walked as their
-  -- counts say; the largest version index each defines.
+  -- counts say; the version indices each defines (a zero hash too, which
+  -- glibc treats as no version, `zeroHashVersions`; #169's fifth and
+  -- fourteenth reviews), and the highest index any entry names, `VER_FLG_BASE` ones too,
+  -- which bounds glibc's version array (#169's seventh review).
   let walk (tag numTag ty entSz auxSz : Nat) (nm : String) (ndx : Section → Nat → Nat)
       (fileOff : Option Nat) (cntOff auxOff nextOff auxNameOff auxNextOff : Nat)
-      (auxNdx : Option Nat) : R (Option Nat) := do
+      (auxNdx : Option Nat) (defines : Bool) : R (Option (Std.HashSet Nat × Nat)) := do
     let some _ := f.tag tag
       | if (f.tag numTag).isSome then throw (.dynamic s!"{nm}NUM without {nm}") else return none
     let some s := f.tagSection tag ty | throw (.dynamic s!"{nm} is not the address of the file's one allocated table of its type")
@@ -984,11 +1389,22 @@ def lookupTableErrors (strs : Section) : R Unit := do
     -- refused before it is walked (PR 21's eighth review).
     unless n ≤ s.size do throw (.dynamic s!"{nm}NUM is larger than the table")
     let mut p := 0
-    let mut hi := 0
+    -- A set, so that entries sharing auxiliary chains retain no more
+    -- than the index space (#169's ninth review).
+    let mut defs : Std.HashSet Nat := {}
+    let mut high := 0
     for i in List.range n do
       unless p + entSz ≤ s.size do throw (.dynamic s!"{nm}: entry {i} is outside the table")
       unless f.secWord s p 2 == 1 do throw (.dynamic s!"{nm}: entry {i}'s version is not 1")
-      hi := max hi (ndx s p)
+      if defines then
+        high := max high (ndx s p)
+        -- glibc's `_dl_check_map_versions` skips an entry flagged
+        -- `VER_FLG_BASE` (the file's own name, `vd_flags` bit 0): it
+        -- defines no index, so a symbol given only its index is looked up
+        -- unversioned (#169's sixth review), and its hash is never read
+        -- (#169's tenth review).
+        unless f.secWord s (p + 2) 2 &&& 1 == 1 do
+          defs := defs.insert (ndx s p)
       if let some k := fileOff then
         let off := f.secWord s (p + k) 4
         name nm off
@@ -1015,21 +1431,25 @@ def lookupTableErrors (strs : Section) : R Unit := do
       for j in List.range cnt do
         unless q + auxSz ≤ s.size do throw (.dynamic s!"{nm}: an auxiliary entry of entry {i} is outside the table")
         name nm (f.secWord s (q + auxNameOff) 4)
-        if let some k := auxNdx then hi := max hi (f.secWord s (q + k) 2 % 0x8000)
+        if let some k := auxNdx then
+          let v := f.secWord s (q + k) 2 % 0x8000
+          high := max high v
+          defs := defs.insert v
         let nx := f.secWord s (q + auxNextOff) 4
         if (j + 1 == cnt) != (nx == 0) then throw (.dynamic s!"{nm}: entry {i}'s auxiliary chain is not its count long")
         q := q + nx
       let nx := f.secWord s (p + nextOff) 4
       if (i + 1 == n) != (nx == 0) then throw (.dynamic s!"{nm}: the chain of entries is not {nm}NUM long")
       p := p + nx
-    pure (some hi)
+    pure (some (defs, high))
   -- `Elf64_Verneed`: version, `vn_cnt`, `vn_file`, `vn_aux`, `vn_next`;
   -- `Elf64_Vernaux`: hash, flags, `vna_other` (the index), `vna_name`, `vna_next`.
   let need ← walk 0x6ffffffe 0x6fffffff SHT_GNU_VERNEED 16 16 "DT_VERNEED" (fun _ _ => 0) (some 4) 2 8 12 8 12 (some 6)
+    false
   -- `Elf64_Verdef`: version, flags, `vd_ndx`, `vd_cnt`, hash, `vd_aux`,
   -- `vd_next`; `Elf64_Verdaux`: `vda_name`, `vda_next`.
   let defn ← walk 0x6ffffffc 0x6ffffffd SHT_GNU_VERDEF 20 8 "DT_VERDEF" (fun s p => f.secWord s (p + 4) 2 % 0x8000)
-    none 6 12 16 0 4 none
+    none 6 12 16 0 4 none true
   -- With a version table (`DT_VERNEED` or `DT_VERDEF`), glibc's
   -- `_dl_check_map_versions` takes the symbols' version indices from
   -- `DT_VERSYM`, which must then be there (PR 21's tenth review). The
@@ -1039,12 +1459,26 @@ def lookupTableErrors (strs : Section) : R Unit := do
   if (need.isSome || defn.isSome) && (f.tag 0x6ffffff0).isNone then
     throw (.dynamic "DT_VERNEED or DT_VERDEF without DT_VERSYM")
   if let some s := f.tagSection 0x6ffffff0 SHT_GNU_VERSYM then
-    let some hi := (match need, defn with
-      | some a, some b => some (max a b) | some a, none => some a | none, b => b)
+    let some (defs, high) := (match need, defn with
+      | some a, some b => some (a.1.insertMany b.1, max a.2 b.2) | some a, none => some a | none, b => b)
       | throw (.dynamic "DT_VERSYM without DT_VERNEED or DT_VERDEF")
     unless s.size == 2 * nsyms do throw (.dynamic "DT_VERSYM: the table is not one entry per dynamic symbol")
+    -- Each index above 1 names a version an entry defines (#169's fifth
+    -- review: glibc gives an index no entry defines a zero hash, and looks
+    -- the symbol up unversioned, passing over a definition at that index).
+    -- glibc's relocation loop indexes its version array with every
+    -- symbol's index, 0 too, once `DT_VERSYM` is there; the array is
+    -- allocated only when some entry names an index above 0 (`ndx_high`,
+    -- `VER_FLG_BASE` entries included), and indexing a null array is
+    -- undefined (C17 6.5.6p8), so one is required (#169's seventh and
+    -- eighth reviews).
+    if high == 0 then
+      throw (.dynamic "DT_VERSYM, but no version entry names an index above 0 (glibc then allocates no version array, which its relocation loop indexes)")
+    let defined := defs
     for i in List.range nsyms do
-      unless f.secWord s (2 * i) 2 % 0x8000 ≤ hi do throw (.dynamic s!"DT_VERSYM: symbol {i}'s version index is not defined")
+      let v := f.secWord s (2 * i) 2 % 0x8000
+      unless v ≤ 1 || defined.contains v do
+        throw (.dynamic s!"DT_VERSYM: symbol {i}'s version index is not defined")
 
 /-- **The relocation ranges glibc's loader applies as they are** (PR 21's
 ninth review): `DT_RELA` `[r, r + rs)` and `DT_JMPREL` `[j, j + js)`.
@@ -1089,22 +1523,41 @@ def dynamicErrors : R Unit := do
   -- With `DT_DEBUG`, the loader writes the debugger's pointer into the
   -- dynamic section before the program starts: a loadable segment that
   -- maps it must be writable (PR 21's eighth review).
-  if f.dynamic.any (·.1 == 21) then
+  -- In a PIE, glibc also adds the bias to the address-valued entries in
+  -- place (`elf_get_dynamic_info`; milestone 6) when `PT_DYNAMIC` is
+  -- `PF_W` (otherwise it adds the bias on each read): the reader requires
+  -- `PF_W` too, so that only the in-place case is trusted (#169's first
+  -- review).
+  if f.dynamic.any (·.1 == 21) || f.isPie then
     unless f.loads.any (fun g => g.write && g.vaddr ≤ ds.addr && ds.addr + ds.size ≤ g.vaddr + g.memsz) do
-      throw (.dynamic "DT_DEBUG: the dynamic section is not in a writable loadable segment")
+      throw (.dynamic (if f.isPie then "a PIE whose dynamic section is not in a writable loadable segment"
+        else "DT_DEBUG: the dynamic section is not in a writable loadable segment"))
+  if f.isPie && dg.flags &&& 2 == 0 then throw (.dynamic "a PIE whose PT_DYNAMIC is not PF_W")
   for (t, _) in f.dynamic do
     unless knownTags.contains t do throw (.dynamic s!"unsupported dynamic tag {hex t}")
   for t in readTags do
     if (f.dynamic.filter (·.1 == t)).length > 1 then throw (.dynamic s!"dynamic tag {hex t} more than once")
   -- `DT_RELACOUNT`: the loader applies the first that many `DT_RELA`
-  -- entries as relative relocations, whatever their types; relative
-  -- relocations are not supported (PR 21's fourth review).
-  if f.dynamic.any (fun (t, v) => t == 0x6ffffff9 && v != 0) then
-    throw (.dynamic "DT_RELACOUNT is not 0: relative relocations are not supported")
+  -- entries as relative relocations, whatever their types (PR 21's
+  -- fourth review): in a non-PIE, which has no relative relocation, it
+  -- is 0; in a PIE, those entries must be `R_X86_64_RELATIVE`
+  -- (`relaCountOk`).
   let flags := (f.tag 30).getD 0
   let flags1 := (f.tag 0x6ffffffb).getD 0
   unless flags &&& (0xffffffff - 9) == 0 do throw (.dynamic s!"DT_FLAGS {hex flags}: only DF_ORIGIN and DF_BIND_NOW are supported")
-  unless flags1 &&& (0xffffffff - 1) == 0 do throw (.dynamic s!"DT_FLAGS_1 {hex flags1}: only DF_1_NOW is supported")
+  -- `DF_1_PIE` exactly in a PIE (`ET_DYN`): an `ET_DYN` without it may
+  -- still run as an executable, but the marker is what tells a PIE from
+  -- a shared library (milestone 6's PIC slice), so the reader requires
+  -- it (#169's thirteenth review).
+  unless flags1 &&& (0xffffffff - 1 - DF_1_PIE) == 0 do
+    throw (.dynamic s!"DT_FLAGS_1 {hex flags1}: only DF_1_NOW and DF_1_PIE are supported")
+  unless (flags1 &&& DF_1_PIE != 0) == f.isPie do
+    throw (.dynamic (if f.isPie then "an ET_DYN file without DF_1_PIE (the marker GNU ld gives a PIE, which the reader requires; a shared library has none) is not supported"
+      else "DF_1_PIE in an ET_EXEC file (GNU ld's PIE linked at a fixed address, as -Ttext-segment gives, is not supported: link it with -no-pie)"))
+  -- After the PIE marker, so that a PIE linked at a fixed address is
+  -- told by it (#187's eighth review).
+  unless f.relaCountOk do
+    throw (.dynamic "DT_RELACOUNT counts entries of DT_RELA that are not R_X86_64_RELATIVE (or is not 0 in a non-PIE)")
   unless (f.tag 24).isSome || flags &&& 8 != 0 || flags1 &&& 1 != 0 do
     throw (.dynamic "lazy binding: link with -z now (DT_BIND_NOW, DF_BIND_NOW or DF_1_NOW)")
   -- The tables the loader reads are the reader's.
@@ -1152,6 +1605,18 @@ def dynamicErrors : R Unit := do
   for g in phdrs do
     unless g.offset == f.header.phoff && f.phdrAddr == some g.vaddr && g.filesz == phSz && g.memsz == phSz do
       throw (.dynamic "PT_PHDR is not the program-header table where the first loadable segment maps it")
+  -- A PIE (milestone 6; docs/design/CODE-MODELS.md, section 4): glibc
+  -- computes the executable's bias from `PT_PHDR` as it walks the
+  -- program headers, and uses it for the later ones (`PT_DYNAMIC`,
+  -- `PT_INTERP`), so `PT_PHDR` comes first.
+  if f.isPie then
+    unless (f.segments.head?.map (·.type == PT_PHDR)).getD false do
+      throw (.dynamic "a PIE whose first program header is not its PT_PHDR")
+    -- No table pointer of a PIE is 0, where its ELF header is: glibc
+    -- reads a 0 `DT_RELA` as absent (2.36 on; #169's second review), and
+    -- the reader refuses the others too, conservatively (#169's fifth).
+    for t in [3, 4, 5, 6, 7, 23, 0x6ffffef5, 0x6ffffff0, 0x6ffffffc, 0x6ffffffe] do
+      if f.tag t == some 0 then throw (.dynamic s!"a PIE whose dynamic tag {hex t} is address 0 (a table pointer the reader requires nonzero)")
   -- glibc's loader records `p_vaddr` as the interpreter's name and may
   -- read it there (PR 21's ninth review): the same bytes are mapped from
   -- the file there by a readable loadable segment.
@@ -1316,6 +1781,20 @@ symbols. -/
 def definedSymbols : List Symbol :=
   f.symbols.filter fun s => s.defined && s.index != 0 && s.type != STT_SECTION && s.type != STT_FILE
 
+/-- **The extent of `__dso_handle`** (milestone 6): GCC's `crtstuff.c`
+defines it as one pointer (`void *__dso_handle = &__dso_handle;`, in
+`.data.rel.ro` in a PIE's `crtbeginS.o`), but its symbol records size
+0. The check reads its 8 bytes, where they lie in one allocated
+section, so that they are in the model's footprint (`Open.footprint`),
+which the environment never allocates over: a foreign function cannot
+announce that storage, read-only once the loader has protected
+`PT_GNU_RELRO` (#169's nineteenth review). Every other symbol keeps its
+`st_size`. -/
+def dsoHandleSize (s : Symbol) : Nat :=
+  if s.name == "__dso_handle" && s.size == 0 &&
+      f.sections.any (fun t => t.alloc && t.addr ≤ s.value && s.value + 8 ≤ t.addr + t.size) then 8
+  else s.size
+
 /-- The global and weak symbols the check sees. -/
 def rawSymbols : R (List RawSym) := do
   unless f.hasSymtab do throw .noSymtab
@@ -1331,7 +1810,7 @@ def rawSymbols : R (List RawSym) := do
     if seen.contains s.name then throw (.duplicateSymbol s.name)
     seen := seen.insert s.name
     out := out.push
-      { name := s.name, value := s.value, size := s.size, func := s.type == STT_FUNC,
+      { name := s.name, value := s.value, size := f.dsoHandleSize s, func := s.type == STT_FUNC,
         weak := s.bind == STB_WEAK }
   -- The dynamic symbols the executable defines (unless the symbol table
   -- has them, at the same address) and the PLT's functions.
@@ -1342,16 +1821,130 @@ def rawSymbols : R (List RawSym) := do
     out := out.push s
   pure out.toList
 
+/-- The section with the field of every bias relocation `(o, v)` inside
+it holding the 8 little-endian bytes of `v`: the loader's memory at bias
+0 (docs/design/CODE-MODELS.md, section 3). `ld` writes `S + A` into a
+relative relocation's field, which the loader ignores, and 0 into the
+`R_X86_64_64` of a copied object. -/
+def _root_.VerifiedCC.Target.LinkCheck.RawSection.withBias (rel : List (Nat × Int)) (s : RawSection) : RawSection :=
+  { s with bytes := rel.foldl (fun bs (o, v) =>
+      if !s.nobits && s.addr ≤ o && o + 8 ≤ s.addr + s.size then
+        (List.range 8).foldl (fun b i => b.set! (o - s.addr + i) ((X86Asm.Encode.leBytes 8 v).getD i 0)) bs
+      else bs) s.bytes }
+
+/-- The span a PIE's loadable segments may take, from 0: `2 ^ 44`. The
+kernel's base for a PIE is at most `ELF_ET_DYN_BASE` (`0x555555554aaa`
+on x86-64) plus a random offset below `2 ^ 44` (`arch_mmap_rnd`, at most
+32 bits of pages), so every segment ending by `pieSpan` ends below
+`0x755555555000`, under `2 ^ 47` and the stack (`BiasOk`;
+docs/design/CODE-MODELS.md, section 4). -/
+def pieSpan : Nat := 2 ^ 44
+
+/-- The largest `loadAlign` a PIE may ask: `2 ^ 30`. The kernel rounds
+its base down to `loadAlign`; from at least `ELF_ET_DYN_BASE`, a multiple
+of `2 ^ 30` stays at least `0x555540000000`. A larger alignment, up to
+`2 ^ 47`, can round every base down to 0, below `mmap_min_addr`, and the
+kernel refuses to start the program (#169's fourth review). -/
+def pieAlignMax : Nat := 2 ^ 30
+
+/-- A PIE's layout (docs/design/CODE-MODELS.md, section 4). The kernel's
+bias is its chosen base minus the first loadable segment's `p_vaddr`
+(`load_elf_binary`): with it 0, as `ld` lays out a PIE, the bias is the
+base, a multiple of `loadAlign` and never negative. Every loadable
+segment's pages end by `pieSpan`, so that every base the kernel may
+choose keeps them below `2 ^ 47` (`BiasOk`; #169's third review), and
+`loadAlign` is at most `pieAlignMax`, so that the base is never rounded
+down to 0 (#169's fourth review). -/
+def pieLayoutErrors : R Unit := do
+  if f.isPie then
+    match f.loads.head? with
+    | some g => unless g.vaddr == 0 do
+        throw (.unsupported s!"a PIE whose first loadable segment's p_vaddr {hex g.vaddr} is not 0")
+    | none => pure ()
+    for g in f.loads do
+      if g.pages.2 > pieSpan then
+        throw (.unsupported s!"a PIE whose loadable segment {g.index} ends beyond {hex pieSpan}, which the kernel's PIE base may not leave room for")
+    if f.loadAlign > pieAlignMax then
+      throw (.unsupported s!"a PIE whose loadable segments' alignment {hex f.loadAlign} is above {hex pieAlignMax}, which may round the kernel's PIE base down to 0")
+
+/-- The bias relocations `rel` whose field lies in each of the sections
+`secs` (by position), as `rel.filter` of the section would give them, in
+one sweep of both sorted by address (#169's eleventh review): the
+sections with bytes do not overlap (`sectionOverlapErrors`), so a field
+lies in at most the first section, in address order, that ends past its
+start. -/
+def relocsBySection (secs : List RawSection) (rel : List (Nat × Int)) : Array (List (Nat × Int)) := Id.run do
+  let ss := ((secs.toArray.zipIdx).qsort fun a b => a.1.addr < b.1.addr)
+  let rs := rel.toArray.qsort fun a b => a.1 < b.1
+  let mut out : Array (List (Nat × Int)) := Array.replicate secs.length []
+  let mut i := 0
+  for (o, v) in rs do
+    for _ in [i:ss.size] do
+      match ss[i]? with
+      | some (s, _) => if s.addr + s.size ≤ o then i := i + 1 else break
+      | none => break
+    if let some (s, k) := ss[i]? then
+      if s.addr ≤ o && o + 8 ≤ s.addr + s.size then out := out.modify k ((o, v) :: ·)
+  return out.map List.reverse
+
 /-- **The image the linked-image check reads** (see the module
 documentation). -/
 def toRawImage : R RawImage := do
   f.staticErrors
+  -- A PIE without an interpreter (`-static-pie`) relocates itself before
+  -- `main`, which nothing models (docs/design/CODE-MODELS.md, section 4).
+  -- Read by its missing `PT_INTERP`: a static PIE has `PT_DYNAMIC` and
+  -- `.dynamic` for its own relocation (#169's twenty-third review). A
+  -- shared library has none either, so the kind is not guessed (#169's
+  -- twenty-fourth review).
+  if f.isPie && !f.segments.any (·.type == PT_INTERP) then throw (.unsupported "an ET_DYN file without a program interpreter (a static PIE or a shared library)")
+  f.pieLayoutErrors
   if f.isDynamic then f.dynamicErrors
-  let R : RawImage := { sections := ← f.rawSections, symbols := ← f.rawSymbols }
+  -- A PIE's view is its memory at bias 0 (`RawSection.withBias`): the
+  -- bias relocations computed once, each section given only those whose
+  -- field is in it (#169's fourth review), found in one sweep
+  -- (`relocsBySection`; #169's eleventh review).
+  let secs ← f.rawSections
+  let bySec := relocsBySection secs f.biasRelocs
+  let sections := secs.zipIdx.map fun (s, k) => s.withBias (bySec.getD k [])
+  let R : RawImage := { sections, symbols := ← f.rawSymbols }
   -- The loader starts the process at `e_entry`: it must be code.
   if (R.codeByte f.header.entry).isNone then throw (.entry f.header.entry)
   pure R
 
 end File
+
+/-! ## The loader's memory of a PIE at a bias (milestone 6)
+
+docs/design/CODE-MODELS.md, sections 3 and 4; trusted (docs/TRUST.md,
+*The dynamic loader*). A file the reader accepts, loaded at a bias `β`
+the kernel may choose (`File.BiasOk`), holds at `a + β` what its loader
+view `R` (`File.toRawImage`, at the link addresses: its memory at bias 0,
+`RawSection.withBias`) holds at `a`, except
+in the field of each bias relocation `(o, v)` (`File.biasRelocs`), which
+holds the 8 little-endian bytes of `β + v`, whatever the file has there.
+For an `ET_EXEC` file (`β = 0`, no bias relocation) this is `R.dataByte`
+and `R.codeByte`. The fields of the other dynamic relocations, and the
+loader's metadata it adjusts in place (`.dynamic`), are foreign data
+(`ImageCheck.dynamicProblems`), whose contents the model leaves open. -/
+
+/-- The data the loader maps at `a`, the file loaded at bias `β` with the
+bias relocations `rel`. -/
+def dataByteAt (R : RawImage) (rel : List (Nat × Int)) (β a : Nat) : Option (BitVec 8) :=
+  if a < β then none else
+  match rel.find? (fun (o, _) => o ≤ a - β && a - β < o + 8) with
+  | some (o, add) => (R.dataByte (a - β)).map fun _ =>
+      ((X86Asm.Encode.leBytes 8 (β + add)).getD (a - β - o) 0).toBitVec
+  | none => R.dataByte (a - β)
+
+/-- The code the loader maps at `a`, at bias `β`, with no relocation
+applied. That holds for an image the linked-image check accepts: the
+reader requires every relocation field in a writable section without
+`SHF_EXECINSTR`, and the check refuses a section that is writable and
+executable (`ImageCheck`'s `.writeExec`), a section's permissions being
+its segment's (#169's ninth review); the reader alone does not rule out
+a field in a writable section of an executable segment. -/
+def codeByteAt (R : RawImage) (β a : Nat) : Option UInt8 :=
+  if a < β then none else R.codeByte (a - β)
 
 end VerifiedCC.Target.Elf

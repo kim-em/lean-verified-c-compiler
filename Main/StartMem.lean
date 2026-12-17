@@ -82,6 +82,10 @@ theorem scalarSize_compat {T : Target} {R E : Nat → Nat → Bool} {t t' : CTyp
     cases a <;> cases b <;> first | rfl | exact absurd h (by decide)
   · rw [← hn, ← hn']
   · rw [← hn, ← hn']
+  · rcases h.2 with hs | hs
+    · rw [← hn.2, ← hn'.2, hs]
+    · rename_i a _ _ _ _ _
+      cases a <;> simp_all [atomicScalarOk]
 
 theorem sizeOf_compat {T : Target} {R E : Nat → Nat → Bool} {t t' : CType} (h : tyCompatIn R E t t' = true) {n n' : Nat}
     (hn : C.sizeOf T t = some n) (hn' : C.sizeOf T t' = some n') : n = n' := by
@@ -675,9 +679,9 @@ theorem startMemPiece_of
   have hWF := layout_wf hp hb hbs hl hld
     (Proof.Emit.layoutGaps_of he hlen hb hbs hf hl hld hI (Proof.Emit.globalAlign_of he hlen hb hbs hal hl hld hI))
   have hlw : (units.map (·.2)).mapM lower = .ok lcs := by rw [List.mapM_map]; exact hp.1
-  have hLF : LinkFacts (srcOf .x86_64_linux units) (lcs.map linearise) (X64.Emit.layout L objs st) (Proof.Emit.flatOf s₀) := {
+  have hLF : LinkFacts (srcOf .x86_64_linux units) (lcs.map middle) (X64.Emit.layout L objs st) (Proof.Emit.flatOf s₀) := {
     syms := by
-      rw [Compile.Linearise.syms_linearise, Proof.Lower.lower_syms (T := Target.x86_64_linux) hlw]; rfl
+      rw [Compile.syms_middle, Compile.Linearise.syms_linearise, Proof.Lower.lower_syms (T := Target.x86_64_linux) hlw]; rfl
     size s hs := startSize units lcs objs bases foreign envRet L st s₀ ⟨hp, hb, hbs, hal, hf, hl, hwf, hld⟩ s hs _
       (initBlock_blockFor hB hs _ _ false)
     align := halign units lcs objs bases foreign envRet L st s₀ ⟨hp, hb, hbs, hal, hf, hl, hwf, hld⟩
@@ -760,7 +764,7 @@ unit's object is aligned by the layout (`FlatLayout.WF.globalAlign`) to
 its lowered global's alignment, its definition's; an environment's
 object is aligned to its declarations' (`declsFit_env`). -/
 theorem startAlign_of {ps : List Ast.Program} {lcs : List Lc.Unit} (hl : ps.mapM lower = .ok lcs)
-    {FL : Bridge.FlatLayout} (hFL : FL.WF (lcs.map linearise))
+    {FL : Bridge.FlatLayout} (hFL : FL.WF (lcs.map middle))
     (henv : ∀ s ∈ (srcL ps).syms, (srcL ps).objDefs s = [] → ∀ d ∈ (srcL ps).objDecls s, ∀ a,
       FL.symAddr s = some a → a % d.2.align = 0) :
     ∀ s ∈ (srcL ps).syms, ∀ blk, C.InitBlock (srcL ps) s blk → ∀ a, FL.symAddr s = some a → a % blk.align = 0 := by
@@ -776,7 +780,7 @@ theorem startAlign_of {ps : List Ast.Program} {lcs : List Lc.Unit} (hl : ps.mapM
     obtain ⟨y, hy, hgy⟩ := mem_of_global (lower_ok hlow).2.2 hg (kept_of_def hst)
     obtain ⟨hname, -, hya, -⟩ := global_ok hgy
     rw [← hya]
-    exact (hFL.globalAlign _ (linearise U) y (gs_get hU) hy a (by rw [hname, cfg_symOfRef_refOf]; exact ha)).2
+    exact (hFL.globalAlign _ (middle U) y (gs_get hU) hy a (by rw [hname, cfg_symOfRef_refOf]; exact ha)).2
   | objEnv hmem hdefs _ _ hal _ _ _ _ =>
     rw [hal]; exact henv s hs hdefs _ hmem a ha
 
@@ -785,7 +789,7 @@ blocks' facts, and the layout's well-formedness. -/
 theorem premises_facts {units : List (Opts × Ast.Program)} {lcs objs bases foreign envRet L st s₀}
     (hP : StartPremises units lcs objs bases foreign envRet L st s₀) :
     (units.map (·.2)).mapM lower = .ok lcs ∧ BlockFacts (srcOf .x86_64_linux units) ∧
-      (X64.Emit.layout L objs st).WF (lcs.map linearise) := by
+      (X64.Emit.layout L objs st).WF (lcs.map middle) := by
   obtain ⟨hp, hb, hbs, hal, hf, hl, hwf, hld⟩ := hP
   have hB : BlockFacts (srcOf .x86_64_linux units) := blockFacts_of hwf
     (fun _ _ hP g hg => pow2_of_lowered (by rw [List.mapM_map]; exact hp.1) hP g hg)

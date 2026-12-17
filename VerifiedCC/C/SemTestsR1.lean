@@ -34,7 +34,7 @@ C semantics*):
 * falling off a non-`void` function: `fallthrough_unused_ok`
   (`Step.nullStop`);
 * dangling pointers as arguments: `dangling_arg_ub` (`Passable`);
-* initialiser lists: `init_any_order` (`Step.initStore`);
+* initialiser lists: `init_list_order`, `init_first_runs` (`Step.initStore`);
 * the environment's static storage at startup: `env_static_startup`
   (`InitMem`);
 * returning from `main`: `main_return_calls_exit` (`CStep.mainRet`),
@@ -238,7 +238,12 @@ theorem unused_decl_ignored : LU.syms = [⟨none, "main"⟩] ∧ LU.WF := by
   have hod : LU.objDefs ⟨none, "main"⟩ = [] := rfl
   have hf : LU.funDecls ⟨none, "main"⟩ = [(0, mainFd mainRet0)] := rfl
   have hfd : LU.funDefs ⟨none, "main"⟩ = [(0, mainFd mainRet0, mainRet0)] := rfl
-  refine ⟨hs, ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩⟩
+  have hr : ∀ (u : Nat) (P : Program), LU.units[u]? = some P → ∀ g ∈ P.globals.toList, ∀ i, g.init = some i →
+      ∀ sym ∈ staticInitRefs i.typed, ∀ g' ∈ P.globals.toList, g'.symbol = sym → g'.threadLocal = false := by
+    intro u P hP g hg i hi
+    rcases u with _ | u <;> simp [LU] at hP
+    subst hP; simp [unitU] at hg; subst hg; simp [gv] at hi
+  refine ⟨hs, ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, hr, ?_, ?_, ?_, ?_, ?_⟩⟩
   · intro P hP; simp only [LU, List.mem_singleton] at hP; subst hP; rfl
   all_goals intro s hs'; rw [hs, List.mem_singleton] at hs'; subst hs'
   all_goals simp only [ho, hod, hf, hfd, List.mem_singleton, List.not_mem_nil, forall_eq, false_implies,
@@ -506,19 +511,40 @@ def e1 : Ast.Expr := ex (.intConst 1)
 
 def st1 : InitStep := .store #[.element 1] e1
 
-/-- The initialisers are indeterminately sequenced (C11 6.7.9p23): the
-second may be evaluated first, and its value goes to `a[1]`. -/
-theorem init_any_order (E : EnvSpec) (b : BlockId) (k : Cont) (a : Act) (stk : List Frame) (m : Mem) :
+/-- The initialisation occurs in initialiser list order (C11 6.7.9p19):
+the first step is the only one taken, its initialiser evaluated just
+before its store. 6.7.9p23 leaves the evaluations indeterminately
+sequenced; list order is one of the orders it allows (a refinement,
+docs/C-SEMANTICS.md, *Known imprecisions*). -/
+theorem init_list_order (E : EnvSpec) (b : BlockId) (k : Cont) (a : Act) (stk : List Frame) (m : Mem)
+    (l : Option Event) (s : State) (h : Step L2 E log (.stmt .null (.initRest b tableTy [st0, st1] k) a stk m) l s) :
+    s = .expr (.src (ex (.intConst 0))) (.init b 0 intTy) (.initRest b tableTy [st1] k) a stk m := by
+  unfold st0 at h
+  cases h with
+  | initStoreBF hsub => simp [bfSubobject, tableTy] at hsub
+  | initStore hsub =>
+    cases hsub.symm.trans (rfl : subobject L2.target (L2.comps a.unit) tableTy [.element 0] = some (0, intTy))
+    rfl
+
+/-- And it is taken. -/
+theorem init_first_runs (E : EnvSpec) (b : BlockId) (k : Cont) (a : Act) (stk : List Frame) (m : Mem) :
     Step L2 E log (.stmt .null (.initRest b tableTy [st0, st1] k) a stk m) none
-      (.expr (.src e1) (.init b 4 intTy) (.initRest b tableTy [st0] k) a stk m) :=
-  .initStore (i := 1) rfl rfl (fun _ h => nomatch h) (fun _ st hst h => by
-    simp at hst; subst hst
-    rcases h with h | ⟨_, _, _, _, _, he, hs, hc, -⟩
-    · have h0 : volStep L2.target (L2.comps a.unit) tableTy st0 = false := rfl
-      rw [h0] at h; cases h
-    · cases he
-      have : subobject L2.target (L2.comps a.unit) tableTy [.element 0] = some (0, intTy) := rfl
-      rw [this] at hs; cases hs; cases hc) (fun _ _ => rfl)
+      (.expr (.src (ex (.intConst 0))) (.init b 0 intTy) (.initRest b tableTy [st1] k) a stk m) :=
+  .initStore rfl (fun _ h => nomatch h)
+
+/-- A store before a zero step (`int t[2] = {0}`'s shape): the zero
+step does not overtake it (6.7.9p19); the store's initialiser is the
+only step. -/
+theorem init_store_before_zero (E : EnvSpec) (b : BlockId) (k : Cont) (a : Act) (stk : List Frame) (m : Mem)
+    (l : Option Event) (s : State)
+    (h : Step L2 E log (.stmt .null (.initRest b tableTy [st0, .zero #[.element 1]] k) a stk m) l s) :
+    s = .expr (.src (ex (.intConst 0))) (.init b 0 intTy) (.initRest b tableTy [.zero #[.element 1]] k) a stk m := by
+  unfold st0 at h
+  cases h with
+  | initStoreBF hsub => simp [bfSubobject, tableTy] at hsub
+  | initStore hsub =>
+    cases hsub.symm.trans (rfl : subobject L2.target (L2.comps a.unit) tableTy [.element 0] = some (0, intTy))
+    rfl
 
 /-! ### Returning from `main` -/
 
