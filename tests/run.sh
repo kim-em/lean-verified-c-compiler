@@ -94,16 +94,15 @@ fail() { fails=$((fails+1)); echo "FAIL $1"; }
 has() { local r; grep -q "$@"; r=$?; cat > /dev/null; return $r; }
 
 [ -x "$cc" ] || { echo "lean-cc not built; run lake build"; exit 1; }
-# A stale lean-cc (left over from an earlier build, when the current
-# sources do not build) would test another compiler: refuse it.
-# The dependency checkouts are the pinned ones (scripts/dep_pins.py):
-# a lean-cc built against another revision of a dependency would be
-# tested in place of the pinned one. Checked before any Lake command,
+# The dependency checkouts on disk are the pinned ones
+# (scripts/dep_pins.py), checked before any Lake command,
 # which would move a checkout at another revision to its pin (and git
 # clean it) first.
 if ! pins=$(cd "$root" && python3 -I scripts/dep_pins.py 2>&1); then
-  printf '%s\n' "$pins"; echo "the dependency checkouts are not the pinned ones (scripts/dep_pins.py): fix what it reports (save any local work first: when lake build moves a checkout to its pin, a conflicting tracked edit stops the checkout, and its git clean -xf there deletes untracked and ignored files)"; exit 1; fi
+  printf '%s\n' "$pins"; echo "the dependency checkouts are not the pinned ones (scripts/dep_pins.py): fix what it reports (save any local work first: when lake build moves a checkout to its pin, a conflicting tracked edit stops the checkout, and its git clean -xf there can delete untracked and ignored files)"; exit 1; fi
 case $pins in *"note:"*) printf '%s\n' "$pins" ;; esac  # a check it skipped
+# A stale lean-cc (left over from an earlier build, when the current
+# sources do not build) would test another compiler: refuse it.
 if command -v lake > /dev/null && ! (cd "$root" && lake --no-build build lean-cc > /dev/null 2>&1); then
   echo "lean-cc is not up to date with the sources (lake --no-build build lean-cc fails); run lake build"; exit 1; fi
 

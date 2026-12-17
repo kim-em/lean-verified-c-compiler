@@ -12,7 +12,7 @@ Run it after `lake build`: Lake moves each checkout of the dependency
 graph to its pin when it loads the workspace (a manifest entry no package
 requires any more is not checked out: run lake update). For each package
 of DIR/lake-manifest.json (DIR defaults to .), in the manifest's
-packagesDir (default .lake/packages):
+packagesDir (which Lake writes there; this check needs it):
 1. the package directory exists;
 2. `git rev-parse --verify HEAD` there is the manifest's rev;
 3. origin's configured URL (before any insteadOf rewrite) is the
@@ -34,6 +34,7 @@ import contextlib
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -62,6 +63,16 @@ def git(path, *args):
     return r.returncode, out[:-1] if out.endswith("\n") else out, os.fsdecode(r.stderr).strip()
 
 
+def redact(url):
+    """URL with any user information (where a token could be) hidden."""
+    return re.sub(r"^([A-Za-z][A-Za-z0-9+.-]*://)[^/@]*@", r"\1***@", url)
+
+
+def one_line(text):
+    """TEXT on one line (a problem or note may quote git's messages)."""
+    return text.replace("\r", "\\r").replace("\n", "\\n")
+
+
 def plain(name):
     """A Lean name as Lake spells its directory: without «» quotes."""
     return name.replace("«", "").replace("»", "")
@@ -84,11 +95,10 @@ def load(root):
         pkgs = m["packages"]
         if not isinstance(pkgs, list) or not all(isinstance(p, dict) and isinstance(p.get("name"), str) for p in pkgs):
             raise ValueError("packages is not a list of entries with names")
+        # Lake writes it; without it Lake would take lakefile.toml's.
         pkgs_dir = m.get("packagesDir")
-        if pkgs_dir is None:
-            pkgs_dir = ".lake/packages"
         if not isinstance(pkgs_dir, str) or pkgs_dir == "":
-            raise ValueError(f"packagesDir {pkgs_dir!r} is not a directory name")
+            raise ValueError(f"packagesDir {pkgs_dir!r} is not a directory name (this check needs the one Lake writes)")
         for p in pkgs:
             for k in ("rev", "url"):
                 if not isinstance(p.get(k), str):
@@ -132,7 +142,7 @@ def check(root):
     known = {plain(p["name"]) for p in pkgs}
     problems, notes = [], []
     rebuild = ("(save any local work first, then run lake build: moving the checkout to the pin, it stops at a conflicting "
-               "tracked edit, and its git clean -xf deletes untracked and ignored files)")
+               "tracked edit, and its git clean -xf can delete untracked and ignored files)")
     for p in pkgs:
         name = plain(p["name"])
         rel = os.path.join(pkgs_dir, name)
@@ -157,14 +167,14 @@ def check(root):
             problems.append(f"{name}: the checkout is at {head}, lake-manifest.json pins {p.get('rev')} {rebuild}")
         # As configured, before any url.*.insteadOf rewrite; git fetches
         # from the first of several.
-        rc, urls, err = git(d, "config", "--get-all", "remote.origin.url")
-        url = urls.split("\n")[0]
-        if rc != 0:
+        rc, urls, err = git(d, "config", "--null", "--get-all", "remote.origin.url")
+        urls = urls.split("\0")[:-1]
+        if rc != 0 or not urls:
             problems.append(f"{name}: the checkout has no origin remote" + (f" ({err})" if err else ""))
-        elif "\n" in urls:
-            problems.append(f"{name}: the checkout's origin has {len(urls.split(chr(10)))} URLs configured; keep only {p.get('url')}")
-        elif url != p.get("url"):
-            problems.append(f"{name}: the checkout's origin is configured as {url}, lake-manifest.json's url is {p.get('url')}")
+        elif len(urls) > 1:
+            problems.append(f"{name}: the checkout's origin has {len(urls)} URLs configured; keep only {redact(p['url'])}")
+        elif urls[0] != p["url"]:
+            problems.append(f"{name}: the checkout's origin is configured as {redact(urls[0])}, lake-manifest.json's url is {redact(p['url'])}")
         # Lake's build output, under the package directory (its subDir).
         build = os.path.join(p.get("subDir") or "", ".lake", "build")
         rc, status, err = git(d, "status", "--porcelain", "--untracked-files=all", "--", ".", f":(exclude,literal){build}")
@@ -192,16 +202,19 @@ def main(argv):
         print("usage: dep_pins.py [--root DIR] | dep_pins.py --selftest", file=sys.stderr)
         return 2
     root = argv[1] if argv else "."
+    # Characters the output's encoding lacks are escaped, not fatal.
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(errors="backslashreplace")
     try:
         problems, notes = check(root)
     except Unreadable as e:
-        print(f"dep-pins: {e}", file=sys.stderr)
+        print(f"dep-pins: {one_line(str(e))}", file=sys.stderr)
         return 2
     for n in notes:
-        print(f"dep-pins: note: {n}")
+        print(f"dep-pins: note: {one_line(n)}")
     for p in problems:
-        # One line each, whatever git's messages hold.
-        print("FAIL dep-pins: " + p.replace("\r", "\\r").replace("\n", "\\n"))
+        print("FAIL dep-pins: " + one_line(p))
     if problems:
         return 1
     print("dep-pins: every dependency checkout is at its pinned revision and clean, with its origin configured as the manifest's URL")
@@ -220,8 +233,9 @@ def selftest():
         saved.update({k: os.environ[k] for k in ("HOME", "XDG_CONFIG_HOME") if k in os.environ})
         with tempfile.TemporaryDirectory() as home:
             # No user or system configuration, ignore or attributes files.
+            os.makedirs(os.path.join(home, "templates"))
             os.environ.update({"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1", "GIT_ATTR_NOSYSTEM": "1",
-                               "HOME": home, "XDG_CONFIG_HOME": home})
+                               "HOME": home, "XDG_CONFIG_HOME": home, "GIT_TEMPLATE_DIR": os.path.join(home, "templates")})
             return selftest_cases()
     finally:
         for k in [k for k in os.environ if k.startswith("GIT_") or k in ("HOME", "XDG_CONFIG_HOME")]:
@@ -277,9 +291,9 @@ def selftest_cases():
         old = commit({".gitignore": "*.tmp\n", "A.lean": "def a := 1\n", "lakefile.toml": 'name = "Dep"\n'}, "one")
         new = commit({"A.lean": "def a := 2\n"}, "two")
 
-        def write(rev=new, u=url, extra=(), **fields):
+        def write(rev=new, u=url, extra=(), pkgs_dir=".lake/packages", **fields):
             with open(os.path.join(root, "lake-manifest.json"), "w") as f:
-                json.dump({"version": "1.1.0", "packagesDir": ".lake/packages",
+                json.dump({"version": "1.1.0", "packagesDir": pkgs_dir,
                            "packages": [{"name": "Dep", "rev": rev, "url": u, "type": "git", "inherited": False, **fields}, *extra]}, f)
 
         write()
@@ -298,6 +312,22 @@ def selftest_cases():
                "Gone: the checkout has no HEAD commit", "Gone: the checkout has no origin remote",
                "Gone: its configuration lakefile.toml does not exist")
         subprocess.run(["rm", "-rf", plain_dir], check=True)
+        write()
+        # The manifest's packagesDir, not a stale decoy at the usual place.
+        deps = os.path.join(root, "deps")
+        os.makedirs(deps)
+        os.rename(pkg, os.path.join(deps, "Dep"))
+        g("clone", "-q", os.path.join(deps, "Dep"), pkg, cwd=root)
+        g("checkout", "-q", old)
+        g("remote", "set-url", "origin", url)
+        write(pkgs_dir="deps")
+        expect("the manifest's packagesDir is the one checked (with a stale decoy in .lake/packages)", root)
+        write(rev=old, pkgs_dir="deps")
+        expect("a stale checkout in the manifest's packagesDir fails (with one at the pin in .lake/packages)", root,
+               f"is at {new}, lake-manifest.json pins {old}")
+        subprocess.run(["rm", "-rf", pkg], check=True)
+        os.rename(os.path.join(deps, "Dep"), pkg)
+        os.rmdir(deps)
         write()
         # 2. HEAD is the pin.
         write(rev=old)
@@ -330,7 +360,8 @@ def selftest_cases():
             g("config", "--unset-all", "remote.origin.url")
         g("config", "remote.origin.url", url)
         path = os.environ["PATH"]
-        os.environ["PATH"] = ""
+        os.makedirs(os.path.join(tmp, "nogit"))
+        os.environ["PATH"] = os.path.join(tmp, "nogit")
         try:
             expect("with no git to run, each package reports it", root, "Dep: git cannot read .lake/packages/Dep")
         finally:
@@ -358,6 +389,29 @@ def selftest_cases():
         put(pkg, {"B.lean": "def b := 1\n"})
         expect("an untracked file fails", root, "(first: '?? B.lean')")
         os.remove(os.path.join(pkg, "B.lean"))
+        # The subDir's own build output, its name read literally (git would
+        # take lean[1] as a pattern matching lean1).
+        sb = commit({"lean[1]/lakefile.toml": 'name = "Dep"\n'}, "a subDir")
+        write(rev=sb, subDir="lean[1]")
+        put(pkg, {"lean[1]/.lake/build/A.olean": "x"})
+        expect("build output under the subDir's .lake/build passes", root)
+        put(pkg, {"lean1/.lake/build": "x"})  # the very path the pattern lean[1]/.lake/build would match
+        expect("a file at another path, which the subDir's name would match as a pattern, fails", root,
+               "(first: '?? lean1/.lake/build')")
+        subprocess.run(["rm", "-rf", os.path.join(pkg, "lean[1]", ".lake"), os.path.join(pkg, "lean1")], check=True)
+        g("checkout", "-q", new)
+        write()
+        # Origin values: one URL holding a line break is one URL, and
+        # credentials in a URL are not printed.
+        with open(os.path.join(pkg, ".git", "config"), "a") as fh:
+            fh.write('[remote "origin"]\n')
+        g("config", "--replace-all", "remote.origin.url", url + "\nx")
+        expect("an origin URL holding a line break is one URL, and fails", root, "origin is configured as")
+        g("config", "--replace-all", "remote.origin.url", "https://u:s3cret@github.com/t/dep")
+        got, _ = check(root)
+        report("credentials in a wrong origin are not printed", len(got) == 1 and "https://***@github.com/t/dep" in got[0]
+               and "s3cret" not in got[0], got)
+        g("config", "--replace-all", "remote.origin.url", url)
         # Problems are reported together.
         write(rev=old)
         put(pkg, {"A.lean": "def a := 4\n"})
@@ -396,12 +450,6 @@ def selftest_cases():
             write(rev=sub, subDir="lean")
             expect("the configuration under the manifest's subDir is read", root, "it requires 'Other'")
             sbuild = commit({"lean/lakefile.toml": 'name = "Dep"\n'}, "a subDir with no requirement")
-            write(rev=sbuild, subDir="lean")
-            put(pkg, {"lean/.lake/build/A.olean": "x"})
-            expect("build output under the subDir's .lake/build passes", root)
-            put(pkg, {"lean/.lake/other/B": "x"})
-            expect("an untracked file elsewhere under the subDir's .lake fails", root, "(first: '?? lean/.lake/other/B')")
-            subprocess.run(["rm", "-rf", os.path.join(pkg, "lean", ".lake")], check=True)
             write(rev=sbuild, configFile="missing.lean")
             expect("an explicit configFile that does not exist fails", root, "its configuration missing.lean does not exist")
             real_tomllib = globals()["tomllib"]
@@ -437,10 +485,13 @@ def selftest_cases():
                 else:
                     entry[k] = None
                 with open(os.path.join(root, "lake-manifest.json"), "w") as fh:
-                    json.dump({"packages": [entry]}, fh)
+                    json.dump({"packagesDir": ".lake/packages", "packages": [entry]}, fh)
                 statuses.append(status())
         with open(os.path.join(root, "lake-manifest.json"), "w") as fh:
-            fh.write('{"packages": [{"name": "Dep", "rev": "%s", "url": "%s", "inputRev": NaN}]}' % (new, url))
+            fh.write('{"packagesDir": ".lake/packages", "packages": [{"name": "Dep", "rev": "%s", "url": "%s", "inputRev": NaN}]}' % (new, url))
+        statuses.append(status())
+        with open(os.path.join(root, "lake-manifest.json"), "w") as fh:
+            json.dump({"packages": [{"name": "Dep", "rev": new, "url": url}]}, fh)
         statuses.append(status())
         with open(os.path.join(root, "lake-manifest.json"), "w") as fh:
             json.dump({"packagesDir": 42, "packages": []}, fh)
@@ -449,8 +500,21 @@ def selftest_cases():
             fh.write("{")
         statuses.append(status("--root", root))
         report("exit 0 when clean and 1 on a problem (as the callers run it, and with --root), 2 on a usage error "
-               "(an empty --root too), a missing or null rev or url, NaN, a bad packagesDir or an unreadable manifest",
-               statuses == [0, 0, 1, 1, 2, 2, 2, 2, 2, 2, 2, 2, 2], statuses)
+               "(an empty --root too), a missing or null rev or url, NaN, no packagesDir, a bad one, or an unreadable manifest",
+               statuses == [0, 0, 1, 1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2], statuses)
+        # Every message on one line, and in an output encoding without the
+        # package's name.
+        with open(os.path.join(root, "lake-manifest.json"), "w") as fh:
+            json.dump({"packagesDir": ".lake/packages", "packages": [{"name": "A\nB", "url": url}]}, fh)
+        r = subprocess.run([sys.executable, "-I", os.path.abspath(__file__)], capture_output=True, cwd=root)
+        report("an unreadable manifest's message is one line", r.returncode == 2 and r.stderr.count(b"\n") == 1, r.stderr)
+        with open(os.path.join(root, "lake-manifest.json"), "w") as fh:
+            json.dump({"packagesDir": ".lake/packages", "packages": [{"name": "漢", "rev": new, "url": url}]}, fh)
+        # (Without -I, which would ignore PYTHONIOENCODING; the scratch
+        # workspace holds no Python files to import.)
+        r = subprocess.run([sys.executable, os.path.abspath(__file__)], capture_output=True, cwd=root,
+                           env={**os.environ, "PYTHONIOENCODING": "latin-1"})
+        report("a name the output encoding lacks is escaped, not fatal", r.returncode == 1 and b"\\u6f22" in r.stdout, (r.returncode, r.stdout, r.stderr))
         # One line per problem, whatever git's messages hold.
         real_check = globals()["check"]
         globals()["check"] = lambda r: (["P: git says:\nline two"], [])
