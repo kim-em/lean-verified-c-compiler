@@ -200,9 +200,9 @@ anyway; section 5.3 and 7.2 give the argument.
    that implementations not allow the self-justifying outcome of its
    example, but only as recommended practice. The machine of section 3
    lets a load read only a store that has already been executed in the
-   interleaving. So a load never reads a store sequenced after a load
-   whose value that store depends on: the union of sequenced-before and
-   reads-from is acyclic in every execution. This excludes both
+   interleaving. So the union of sequenced-before and reads-from is
+   acyclic in every execution: no cycle of loads and the stores they
+   read closes back through sequenced-before. This excludes both
    examples. x86-64 never reorders a store before an older load (SDM
    11.2.2: "writes are not reordered with older reads"), so compiled
    code has no such outcomes either. The compiler must not move an
@@ -355,8 +355,9 @@ anyway; section 5.3 and 7.2 give the argument.
    compare-exchange through the helper. **The helpers also read
    caller-provided buffers**: the generic `__atomic_store` reads `*val`,
    `__atomic_exchange` reads `*val` and writes `*ret` (the two must not
-   overlap, item 17), and the generic compare-exchange reads `*expected`
-   and, on the paths that use it, `*desired`. Each read is an ordinary
+   overlap, item 17), and the generic compare-exchange reads both `*expected` and
+   `*desired` on either outcome, before the comparison (2.6); the sized
+   compare-exchange takes `desired` by value. Each read is an ordinary
    access with origin `prog` (journalled as any `EnvOp`) and a `readRep`
    into the copy register, from which the atomic update takes the
    abstract bytes it writes, so that a pointer stored through the helper
@@ -366,7 +367,7 @@ anyway; section 5.3 and 7.2 give the argument.
    is not a mixed-size access. On the target, the sized helpers follow
    the pinned runtime's paths, not the inline mapping of 7.1:
    `__atomic_store_4` is an `xchg` even for a relaxed store, so 5.2
-   interprets their operations by those path-specific rules. An access at another offset or width is mixed-size, and refused (1.4, N3). Dynamic TLS
+   interprets their operations by those path-specific rules. An access at another offset or width whose bytes overlap the location is mixed-size, and refused (1.4, N3); a disjoint span (`s.b` beside `s.a`) is another location. Dynamic TLS
    (the general- and local-dynamic models that `docs/PROFILE.md` lists
    for shared libraries, where a module's block for a thread is
    allocated on first use) is left out of the first version: the theorem
@@ -791,6 +792,11 @@ blocking* the follow-up that lifts the refusal.
   bytes
   (the generic helpers at other sizes, the 16-byte sized entry points).
   This subsumes 1.2.13's partial-word and mixed-path refusal.
+- **N6. Pointer compare-exchange across a pointee's death**, in an
+  execution: an inline compare-exchange whose saved `*expected` operand
+  is a pointer whose pointee was live at the expected-read phase and
+  whose lifetime has ended before the comparison (only another thread
+  can end it, 4.1).
 
 **Known imprecisions (interim).** In these cases the design drops an
 observable `volatile` event that C17 requires, until a named fix. None
@@ -949,7 +955,7 @@ the machine is an `LTS (CState × List TEvent) TEvent`, so `Behaves`,
 section). Its rules cite the paragraphs of 5.1.2.4 and 7.17 they
 implement. A **validation theorem** then proves each finite execution of
 the machine **that meets the corollary's hypotheses** (stated below and
-listed in 6.2; among them, that it reaches no narrowing verdict of 1.4, N2, N3 or N4)
+listed in 6.2; among them, that it reaches no narrowing verdict of 1.4, N2, N3, N4 or N6)
 consistent with an axiomatic transcription of C17's 5.1.2.4 and 7.17.3–4
 (`C17Exec.Consistent`, written paragraph by paragraph from the C17
 wording, outside the trusted base). **Consistency is claimed for the
@@ -1041,7 +1047,7 @@ covered as a memory-model execution. Both claims are about the program
 `atomic_init` as a relaxed store (1.2.12), and the runtime orders the
 frontend makes `seq_cst` (1.2.14); and they exclude
 executions that access a zero-size allocation's result (1.2.19),
-executions that reach a **narrowing verdict** of 1.4 (N2, N3 or N4: among them, atomic accesses to two overlapping `_Atomic` members of a foreign union), executions in which a
+executions that reach a **narrowing verdict** of 1.4 (N2, N3, N4 or N6: among them, atomic accesses to two overlapping `_Atomic` members of a foreign union), executions in which a
 **folded lock-free query's argument** would, evaluated as C17 requires,
 race or be undefined (1.2.15), and executions with **any
 compare-exchange whose comparison covers padding or other undefined
@@ -1256,11 +1262,14 @@ in the access journal (4.1). The concurrent rule then:
    happen before this access, and when at least one of the two is
    non-atomic. **The checking clock depends on the access and its place
    in the step.** For the step's ordinary accesses that come before its
-   atomic access (the journal, 4.1, such as the read of `*expected`
-   before a compare-exchange), it is `t`'s clock before the step. For
-   those that come after an acquire in the same step (a failed
-   compare-exchange's write-back of `*expected` after a failure read
-   with acquire order, 4.1), it is the joined clock. For the step's
+   atomic access (the journal, 4.1, such as a helper's buffer read before
+   its atomic access, 2.6), it is `t`'s clock before the step. For those
+   that come after an acquire in the same step (a `libatomic`
+   compare-exchange's write-back of `*expected` after a failure read with
+   acquire order, one step by premise, 5.2), it is the joined clock. An
+   inline compare-exchange is phased instead (4.1): each phase is its own
+   step, checked with `t`'s clock at that phase, so its expected-buffer
+   write-back is a later step, absent from a prefix that ends before it. For the step's
    atomic access itself, when it is an acquire (an acquire or `seq_cst`
    load, or an RMW whose order includes acquire), it is `t`'s clock
    joined with the snapshot that the access synchronizes with (3.5). An
@@ -1381,7 +1390,7 @@ of its source and writes of its destination, a list's operations) before
 it chooses the verdict, and a separately scheduled phase (a pending
 write, a later event) is its own step, so a prefix that stops before it
 does not count it. **The precedence spans every check of the access**,
-not only the race check: the race check, the narrowing checks (1.4, N2, N3 and N4) and the lifetime check of the step are all evaluated
+not only the race check: the race check, the narrowing checks (1.4, N2, N3, N4 and N6) and the lifetime check of the step are all evaluated
 before the verdict is chosen, and any `prog`-with-`prog` violation among
 them gives `wrong`. The check looks at the records of both
 origins, so a unit's read that races with an earlier write the
@@ -1523,7 +1532,10 @@ happens-before. `scF` is a global view, the `seq_cst` frontier:
   a fence reads the stores sequenced before the fence, or later), and
   the third case of p11 (fence to fence). It also gives strengthening
   1.2.5. A `seq_cst` fence is also an acquire and a release fence
-  (7.17.4.1p2).
+  (7.17.4.1p2). These are thread fences: a `signalFence`, whatever its
+  order, is in no S position and updates no frontier or view (7.17.4.2p2,
+  1.1, 4.1), so relaxed store buffering with `seq_cst` signal fences
+  keeps its two-zero outcome.
 
 ### 3.7 What the machine forbids and allows, in litmus terms
 
@@ -1537,7 +1549,7 @@ above and the paragraphs cited.
 | store buffering (SB) | release / acquire | `r1 == r2 == 0` allowed | no rule forbids it |
 | SB | `seq_cst`, or relaxed with `seq_cst` fences | `r1 == r2 == 0` forbidden | 7.17.3p6; strengthening 1.2.5 |
 | load buffering, out-of-thin-air (7.17.3p15) | relaxed | forbidden | strengthening 1.2.2 |
-| coherence (CoRR, CoWW, CoRW, CoWR) | relaxed | forbidden | 5.1.2.4p25–p31 |
+| violations of coherence (CoRR, CoWW, CoRW, CoWR) | relaxed | forbidden | 5.1.2.4p25–p31 |
 | IRIW | `acquire` readers, or `seq_cst` readers with relaxed writers / `seq_cst` readers and writers | allowed / forbidden | 7.17.3p6 |
 | dependent IRIW with a fifth thread storing `a + b` | relaxed or acquire | `a + b == 2` allowed by the machine, forbidden by TSO | 7.17.3p13 (D15) |
 | two RMWs reading one store | any | forbidden | 7.17.3p12 |
@@ -1624,27 +1636,10 @@ below). The label `acc : AtomicAcc` is one of:
   with its lifetime verdict (3.3, R12), at the comparison. **The
   comparison is `AtomicSame`**, with its checks and its effects (the
   placement constraint it records for live pointers), exactly as the
-  sequential rule makes it, **with one exception the sequential rule
-  cannot meet**: when the saved operand is a pointer whose pointee was
-  live at the expected-read phase and has died before the comparison
-  (only another thread can do that), `AtomicSame`'s pointer case
-  (`Mem.PtrEq`) has no answer, and the comparison is by representation,
-  as `lock cmpxchg` compares the bits already loaded (7.17.7.4p3 and its
-  NOTE, `memcmp`), adding no placement constraint on any live block.
-  **The saved representation is the one the target holds**: the first
-  phase saves, beside the fragments, the address bits when the pointee
-  is placed; when it was never placed (its address never revealed) the dead
-  pointee has no bits to recover, and the comparison with a slot
-  holding a pointer to the same block and offset is a match (the bits
-  are equal for every placement), with a null slot a mismatch, while with a pointer into another block it is a
-  mismatch when the two blocks were live together (distinct objects
-  have distinct addresses, 6.5.9p6), except that a saved pointer one
-  past its block's end and a slot pointing at the other block's start
-  may compare equal (6.5.9p6 allows adjacency); otherwise it may go either way (an
-  unspecified placement the source chooses, which constrains no live
-  block). So every single-thread execution composes
-  to `AtomicStep`, R14's reordering included, and the exception only
-  adds outcomes where the sequential rule has none. **The sequential
+  sequential rule makes it. A saved pointer whose pointee has died
+  between the phases (`Mem.PtrEq` has no answer) is excluded (1.4, N6).
+  So every single-thread execution composes to `AtomicStep`, R14's
+  reordering included. **The sequential
   rules are reordered to match** (R14): `AtomicStep.casOk` and
   `AtomicStep.casFail` make the `*expected` load first, as their
   docstrings allow, since the order of the two reads is not observable
@@ -1659,8 +1654,11 @@ below). The label `acc : AtomicAcc` is one of:
 
 The concurrent machine refines `Step.atomic` by reading the label.
 **A phased operation keeps `Step.atomic`'s enclosing rule**: its first
-phase starts only where `Step.atomic` could fire (`ExprConflict`, the
-operands' `NoConflict`, `rmwOpen`), and its last phase completes the
+phase starts only where `Step.atomic`'s **enclosing guards** hold
+(`ExprConflict`, the operands' `NoConflict`, `rmwOpen`), not where the
+whole rule could fire: each operand is checked at its own phase (a null
+atomic operand faults at the comparison, after the expected read), and
+its last phase completes the
 expression as `Step.atomic` does, through `PlugRet` (so
 `i += (i = 1, __c11_atomic_compare_exchange_strong(&x, &e, 2, 5, 5))`
 keeps the comma's sequencing, 6.5.2.2p10, 1.2.8).
@@ -1874,7 +1872,10 @@ bookkeeping); a contract that depends on the contents of shared memory
 reads them by a modelled access (an `EnvOp` read, race-checked and
 ordered like any other), since `Mem.envView` holds each location's
 modification-order tip, which a peer on TSO may not yet see
-(5.1.2.4p23, p31; 7.1.4p5). **The journal is hidden from contracts.** `Contract.pre` sees
+(5.1.2.4p23, p31; 7.1.4p5). The concurrent theorems enforce this by a
+hypothesis on the environment, `PreLocal`, beside `LibatomicOK`: each
+`Contract.pre` gives the same answer on two memories that differ only
+in the bytes of locations another thread can access. **The journal is hidden from contracts.** `Contract.pre` sees
 `Mem.envView`, which already erases `extDefs` so that a contract cannot
 tell two memories apart by bookkeeping (`docs/C-SEMANTICS.md`, *The
 environment*). PR C3 erases `journal` in `envView` too, with the lemma
@@ -1955,8 +1956,11 @@ One requirement is new:
   has ended is checked, as an access of its range, against the block's
   lifetime-end record (1.2.10) and the range's other access records
   before the failure, and 3.3's per-step precedence decides the verdict
-  (an unordered earlier write of origin `prog` makes it `wrong` even
-  when the end has origin `env`). If the end has origin
+  (an unordered earlier write of origin `prog` that races with the
+  access, at least one of the two non-atomic, 5.1.2.4p35, makes it
+  `wrong` even when the end has origin `env`; two atomic accesses do not
+  race, so an earlier atomic store leaves the foreign end's
+  `envWrong`). If the end has origin
   `env` and is unordered with the access, the verdict is `envWrong`, as
   when the access comes first (3.3: the attribution does not depend on
   the order). If the end happens before the access, or has origin
@@ -2312,14 +2316,17 @@ Steps:
     caller's buffers; for a fence or a lock-free query, its fence or its
     answer), applied by one `envStep` of the calling
     thread while the call is pending (as the condition wait's first step
-    is, 2.2), with the call's `extRet` applying none; **an `_Exit`
-    inside a helper is outside the model**. The step keeps the
+    is, 2.2), with the call's `extRet` applying none; **a process-wide termination
+    by another thread (`_Exit`, `abort`, the final `exit`) inside a
+    helper, cutting its grouped effects, is outside the model**. The step keeps the
     store order below and the buffering it permits; the helpers' code is
     not modelled. **The runtime is pinned on its own**, not through the
     compiler, by package and hash in `docs/TRUST.md`, checked by the
-    hardware tests. Every object an object-access helper reaches is
-    naturally aligned and of 1, 2, 4 or 8 bytes (1.4, N5) and takes the
-    **word path**, which C5's
+    hardware tests. For a named call, intake and dispatch ensure that
+    every object an object-access helper reaches is naturally aligned
+    and of 1, 2, 4 or 8 bytes (1.4, N5); for a call through an
+    environment-supplied pointer that is an execution premise (`docs/TRUST.md`).
+    Such an object takes the **word path**, which C5's
     validation checks. **The sized
     symbols act on their full width `N`**, except
     `__atomic_test_and_set_N`, which reads and writes one byte for every
@@ -2349,8 +2356,8 @@ Steps:
     obligation falls on `Open.Scribble` steps, the only environment
     transitions that change mappings; allocation bookkeeping leaves them
     alone;
-    - the primitive `afence` does nothing for `relaxed`, `acquire` and
-    `release` (the out-of-line `atomic_thread_fence` drains for every
+    - the primitive `afence` does nothing for `relaxed`, `acquire`,
+    `release` and `acq_rel` (the out-of-line `atomic_thread_fence` drains for every
     order, as the pinned `libatomic` does, `docs/SOURCES.md`, and its
     Part B contract says so);
   - **`syncRel k` is buffered**: it appends a release marker to the
@@ -2792,8 +2799,10 @@ simulation proof, not of a particular pass:
   1.2.11, 5.2): deferred to PR C5b.
 - **Bit-fields (R9)**: distinct bit-fields of one run race; fields
   split by a zero-width bit-field, or a bit-field and an ordinary member
-  sharing a storage unit, do not, and both writes survive compilation:
-  deferred to the R-item follow-ups of the atomics PR.
+  sharing a storage unit, do not: the race cases need the concurrent
+  machine and are deferred to PR C4a (4.4); the regression that both
+  writes survive compilation is deferred to the R-item follow-ups of the
+  atomics PR.
 - **Cerberus**'s concurrency mode, as a black-box binary only, is
   optional until its coverage and bounds are checked.
 

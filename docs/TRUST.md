@@ -1172,13 +1172,18 @@ concurrency PRs land.
   step of the calling thread while the call is pending, keeping the
   store order below and the buffering it permits. The helpers'
   instruction sequences (their half-word copies, retry loops and
-  internal samples) are not modelled. **An `_Exit` by another thread
-  inside a helper call is outside the model.** The store orders the
+  internal samples) are not modelled. **A process-wide termination by
+  another thread (`_Exit`, `abort`, or the final `exit` that stops every
+  thread) inside a helper call, cutting its grouped effects, is outside
+  the model.** The store orders the
   design relies on are stated with it, one per helper: the 1-, 2-,
   4- and 8-byte store, exchange, RMW and compare-exchange are locked
   whatever the order; the exact-width exchange writes `*ret` after its
-  release. Only naturally aligned objects of 1, 2, 4 and 8 bytes reach an
-  object-access helper (CONCURRENCY.md 1.4, N5).
+  release. For a named call, intake and dispatch ensure that only
+  naturally aligned objects of 1, 2, 4 and 8 bytes reach an
+  object-access helper (CONCURRENCY.md 1.4, N5); a call through an
+  environment-supplied pointer has no recorded site for that check, and
+  the same width and alignment are an execution premise of it.
 - **The pinned runtime**: `libatomic.so.1.2.0` from the package
   `libatomic-14.2.1-7.amzn2023.0.3.x86_64`, SHA-256
   `02fef229ee9bee4d3373d21857c92da7b90b054af70dcd3a87620031975f4ae8`,
