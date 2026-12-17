@@ -980,6 +980,14 @@ def run(d):
       and not check_slice.check("int f(void) { return sizeof (char[]){1,2,3} + sizeof (char[2]){1}; }\n", ("strinit",)))
     t("lexical slice check: a bound of many sizeof terms is evaluated in linear time",
       not check_slice.check("int f(void) { int a[" + " + ".join(["sizeof(0,1)"] * 20000) + " + (0 && (1, 2))]; return 0; }\n", ("ints",)))
+    t("lexical slice check: a multidimensional array compound literal under sizeof is refused (round 35)",
+      bool(check_slice.check("int f(void) { return sizeof (char[1][1]){{1}}; }\n", ("strinit",)))
+      and not check_slice.check("int f(void) { return sizeof (char[2]){1, 2}; }\n", ("strinit",)))
+    t("lexical slice check: an integer constant beyond 2^64 - 1 is refused, the largest one taken (round 35)",
+      all(bool(check_slice.check(f"int f(void) {{ return sizeof \"x\"[{v}]; }}\n", ("strinit",)))
+          for v in ("18446744073709551616", "02000000000000000000000", "0x10000000000000000"))
+      and not any(check_slice.check(f"int f(void) {{ return sizeof \"x\"[{v}]; }}\n", ("strinit",))
+                  for v in ("18446744073709551615", "01777777777777777777777", "0xffffffffffffffff")))
     t("lexical slice check: an unevaluated arm keeps the unknown type of arithmetic on a sizeof (round 34)",
       bool(check_slice.check("int f(void) { char a[((1 ? -1 : (sizeof \"x\" + 0)) < 0) ? 1 : (1, 2)]; return 0; }\n", ("strinit",)))
       and not check_slice.check("int a[1 ? 2 : (3 + 4)] = {1, 2};\n", ()))

@@ -200,7 +200,10 @@ def int_value(text):
     digits = digits.lstrip("0") or "0"
     if len(digits) > {10: 20, 16: 16, 8: 22}[base]:
         return None
-    return int(digits, base)
+    # A constant beyond the target's widest type (2^64 - 1, 6.4.4.1p6) is
+    # refused (const.too-large), so it has no value here either.
+    n = int(digits, base)
+    return n if n < 2 ** 64 else None
 
 
 def char_decl(toks, d, starts=None, block=None):
@@ -997,12 +1000,16 @@ def check(text, allow=()):
                 vla = empty = False
                 grouped = False
                 arr_bound, arr_unknown = None, False
+                # The array suffixes with no `*` before them: more than one
+                # makes a multidimensional array, outside the slice.
+                dims = 0
                 while any(b in names for b in base) and j < len(toks) and (
                         toks[j][2] in ("*", "(") + quals or toks[j][2] == ")" and depth > 0
                         or toks[j][2] == "["):
                     if toks[j][2] == "(":
                         grouped = True
                     if toks[j][2] == "[":
+                        dims += not stars
                         if not arr and not stars:
                             # The array's own bound, for a compound literal:
                             # a constant, none (`[]`, completed by the list),
@@ -1042,7 +1049,9 @@ def check(text, allow=()):
                     # initialiser constraints (`sizeof (char[2]){1, 2, 3}`,
                     # init.excess): a list that fits, without designators.
                     elems = list_elements(toks, j + 1)
-                    if elems is None or arr_unknown or arr_bound is not None and elems > arr_bound:
+                    # Only a one-dimensional array is modelled: `(char[1][1]){{1}}`
+                    # is a multidimensional object (slice.type).
+                    if elems is None or arr_unknown or dims > 1 or arr_bound is not None and elems > arr_bound:
                         errs.append((ln, "compound literal list beyond its array"))
                 if any(b in names for b in base) and j < len(toks) and toks[j][2] == ")" and not (
                         prev and (prev[1] == "id" and prev[2] not in C_KEYWORDS or prev[2] == ")"
