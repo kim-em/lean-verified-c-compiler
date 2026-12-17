@@ -1724,7 +1724,8 @@ does either. -/
 theorem atomic_ub_rmw_blocked (E : EnvSpec) (log : List Event) (k : Cont) (v : Val) :
     ¬ Step L2 E log (.expr (.op plusNode intTy [.pend stInc (.val v []), loadR .release]) .discard k actA []
       (aMem 5 0)) none .wrong :=
-  pend_pair_no_wrong rfl (by simp) aMem_alive
+  by
+  exact pend_pair_no_wrong rfl (by simp) aMem_alive
     (by simp [RedInSlice, NodeInSlice, RExpr.done]) (by simp [VolRedex]) (by simp [AggNodeIn])
     (fun _ h => by cases h <;> first | (cases ‹BFRedex _ _›; done) | simp_all [RedInSlice, NodeInSlice, NullptrRedex])
     (fun ⟨i, j, _, _, hij, hi, hj, _⟩ => by rcases i with _ | i <;> rcases j with _ | j <;> simp at hi hj hij)
@@ -1737,7 +1738,8 @@ theorem call_ub_rmw_blocked (E : EnvSpec) (log : List Event) (k : Cont) (v : Val
     ¬ Step L2 E log (.expr (.op plusNode intTy [.pend stInc (.val v []),
         .op callNodeI intTy [.val (.ptr (.blk 9 0)) [], .val (.int 40) [], .val (.int 2) []]]) .discard k actA []
       (aMem 5 0)) none .wrong :=
-  pend_pair_no_wrong rfl (by simp) aMem_alive
+  by
+  exact pend_pair_no_wrong rfl (by simp) aMem_alive
     (by simp [RedInSlice, NodeInSlice, RExpr.done, callNodeI]) (by simp [VolRedex, callNodeI])
     (by simp [AggNodeIn, callNodeI])
     (fun _ h => by
@@ -1752,7 +1754,8 @@ int`, with `x++`'s store pending. -/
 theorem atomic_vol_ub_rmw_blocked (E : EnvSpec) (log : List Event) (k : Cont) (v : Val) :
     ¬ Step SemTestsVolatile.L E log (.expr (.op plusNode intTy [.pend stInc (.val v []), vaload .release]) .discard k
       actA [] (SemTestsVolatile.mem 8 SemTestsVolatile.seven)) none .wrong :=
-  pend_pair_no_wrong rfl (by simp) (fun _ h => reveal_alive h (b := 0) rfl rfl)
+  by
+  exact pend_pair_no_wrong rfl (by simp) (fun _ h => reveal_alive h (b := 0) rfl rfl)
    
     (by simp [RedInSlice, NodeInSlice, RExpr.done]) (by simp [VolRedex]) (by simp [AggNodeIn])
     (fun _ h => by
@@ -1765,7 +1768,8 @@ theorem atomic_vol_ub_rmw_blocked (E : EnvSpec) (log : List Event) (k : Cont) (v
 theorem atomic_ub_some_rmw_blocked (E : EnvSpec) (log : List Event) (k : Cont) (v : Val) :
     ¬ Step L2 E log (.expr (.op plusNode intTy [.pend stInc (.val v []), snanR]) .discard k actA []
       (aMem 5 0)) none .wrong :=
-  pend_pair_no_wrong rfl (by simp) aMem_alive
+  by
+  exact pend_pair_no_wrong rfl (by simp) aMem_alive
     (by simp [RedInSlice, NodeInSlice, RExpr.done]) (by simp [VolRedex]) (by simp [AggNodeIn])
     (fun _ h => by
       cases h <;> first | (cases ‹BFRedex _ _›; done) | simp_all [RedInSlice, NodeInSlice, NullptrRedex])
