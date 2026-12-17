@@ -476,8 +476,8 @@ theorem ofKeeps {m m' : Mem} (h : Keeps m m') : Kept m m' :=
 
 theorem ofBlocks {m m' : Mem} (h : m'.blocks = m.blocks) : Kept m m' := ofKeeps (Keeps.ofBlocks h)
 
-theorem alloc {ta : TA} {m : Mem} {f : FMem} (hI : MemInv ta m f) (n al : Nat) (kind : BlockKind) (owner : Owner) :
-    Kept m (m.alloc n al kind owner).1 :=
+theorem alloc {ta : TA} {m : Mem} {f : FMem} (hI : MemInv ta m f) (n al : Nat) (vol : List (Nat × Nat)) (kind : BlockKind)
+    (owner : Owner) : Kept m (m.alloc n al vol kind owner).1 :=
   ⟨fun b blk hb => ⟨blk, by simp [alloc_blocks, hI.ne_next hb, hb], rfl, rfl, rfl, rfl, rfl, id⟩⟩
 
 theorem persist {m m' : Mem} (h : Kept m m') : Persist m m' :=
@@ -591,15 +591,15 @@ theorem bindParams_sim (hfl : fl.WF fn) (hposd : ∀ d ∈ fn.slots, 0 < d.size)
         mod_sub (Nat.mod_eq_zero_of_dvd (Nat.dvd_trans (Nat.dvd_of_mod_eq_zero h16) (Nat.dvd_of_mod_eq_zero hb16)))
           hoal (by omega)
       have hmapx : ∀ i, i < d.size → (f (base - o + i)).isSome := fun i hi => hmap _ (by omega) (by omega)
-      have hI₀ := hI.allocAt (al := d.align) (kind := .object d.writable) (owner := .unit) hpos hal (by omega)
+      have hI₀ := hI.allocAt (al := d.align) (vol := d.volatile) (kind := .object d.writable) (owner := .unit) hpos hal (by omega)
         (by omega) hclear hmapx
-      have hext₀ := hI.memExt_alloc (base - o) d.size d.align (.object d.writable) .unit
-      have hk₀ := Kept.alloc hI d.size d.align (.object d.writable) .unit
-      have hblk₀ : (m.alloc d.size d.align (.object d.writable)).1.blocks m.next = some (newBlock m d.size d.align (.object d.writable) .unit) := by
+      have hext₀ := hI.memExt_alloc (base - o) d.size d.align d.volatile (.object d.writable) .unit
+      have hk₀ := Kept.alloc hI d.size d.align d.volatile (.object d.writable) .unit
+      have hblk₀ : (m.alloc d.size d.align d.volatile (.object d.writable)).1.blocks m.next = some (newBlock m d.size d.align d.volatile (.object d.writable) .unit) := by
         simp [alloc_blocks]
-      have hp : PtrTgt (extTa ta m.next (base - o)) (m.alloc d.size d.align (.object d.writable)).1 (.blk m.next 0) (base - o) :=
+      have hp : PtrTgt (extTa ta m.next (base - o)) (m.alloc d.size d.align d.volatile (.object d.writable)).1 (.blk m.next 0) (base - o) :=
         ⟨_, base - o, hblk₀, by simp [extTa], Nat.zero_le _, rfl⟩
-      have hS' : Mem.Initialise (m.alloc d.size d.align (.object d.writable)).1 (Cfg.chunkOf t') d.align (.blk m.next 0) v m.next 0 m₂ := by
+      have hS' : Mem.Initialise (m.alloc d.size d.align d.volatile (.object d.writable)).1 (Cfg.chunkOf t') d.align (.blk m.next 0) v m.next 0 m₂ := by
         simpa using hS
       obtain ⟨f₁', hw', hI₂, hext₂⟩ := hI₀.init_n (chunk_ne_bool t') (width_eq t') hp (hv.ext hext₀).1 hS'
       rw [chunk_size] at hw'
@@ -615,7 +615,7 @@ theorem bindParams_sim (hfl : fl.WF fn) (hposd : ∀ d ∈ fn.slots, 0 < d.size)
         by_cases hbb : b = m.next
         · exact .inl hbb
         · refine .inr ⟨hbb, ?_⟩
-          cases ha : (m.alloc d.size d.align (.object d.writable)).1.blocks b with
+          cases ha : (m.alloc d.size d.align d.volatile (.object d.writable)).1.blocks b with
           | none => rw [hkS.gone b ha] at h; cases h
           | some blka =>
             obtain ⟨blk', h', f1, -, f3, -, -, -⟩ := hkS.kept b blka ha

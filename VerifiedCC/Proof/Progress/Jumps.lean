@@ -422,7 +422,7 @@ theorem JInv.step (hU : UnitsAt fl L) {log : List Event} {s s' : State} {l : Opt
   | asmNext | asmEnter => simp [SInvAt, GoodCAt] at hs
   | asmRet | asmStep => exact ((hj _ (List.mem_cons_self ..)) : False).elim
   | asmIdle => exact hj
-  | asmConflictUB | asmUB | asmS0UB | asmStoreUB | asmBad | asmTrap => trivial
+  | asmConflictUB | asmUB | asmVolUB | asmS0UB | asmStoreUB | asmRetVolUB | asmBad | asmTrap => trivial
   | retOutUB => trivial
   | extRet =>
     have hf := hj _ (List.mem_cons_self ..)

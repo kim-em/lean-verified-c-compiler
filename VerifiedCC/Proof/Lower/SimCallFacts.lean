@@ -124,10 +124,10 @@ theorem entryVal_intK {k k' : IntKind} (hk : Slice.intKindOk k = true) {z : Int}
 /-- **The arguments of a call C can make** are their own values at the
 callee's entry. -/
 theorem entryIds_call {slotOf : String → Option SlotId} {decls : List SlotDecl} {exc : Bool} {L : C.Linked}
-    {u₁ u₂ : Nat} :
+    {u₁ u₂ : Nat} {ccs : Array Composite} :
     ∀ {params : List Param} {cs : List CType} {ts : List Sty} {lps : List (SlotId × Sty)} {vs : List C.Val},
       Pw (AbiTyR Target.x86_64_linux) cs ts → Pw ArgFits ts vs →
-      Pw (ParamOK Target.x86_64_linux slotOf decls) params lps →
+      Pw (ParamOK Target.x86_64_linux ccs slotOf decls) params lps →
       C.ArgsOK Target.x86_64_linux (L.CompatTy u₁ u₂) exc false cs (params.map (·.incoming.ty)) vs →
       (∀ p ∈ params, (Slice.QualType.slice? p.var.type).isSome) →
       (∀ p ∈ params, Slice.QualType.slice? p.incoming = Slice.QualType.slice? p.var.type) →

@@ -541,7 +541,7 @@ theorem TInvAt.cstep (hT : ∀ P ∈ ps, TypedAt fl P) {E : C.EnvSpec} {log : Li
   | asmNext | asmEnter => simp [Progress.SInvAt, Progress.GoodCAt] at hsi
   | asmRet | asmStep => exact ((hs _ (List.mem_cons_self ..)) : False).elim
   | asmIdle => exact hs
-  | asmConflictUB | asmUB | asmS0UB | asmStoreUB | asmBad | asmTrap => trivial
+  | asmConflictUB | asmUB | asmVolUB | asmS0UB | asmStoreUB | asmRetVolUB | asmBad | asmTrap => trivial
   | @envStep f args hist rt e c k a stk m ops m₁ =>
     intro g hg
     simp only [List.mem_cons] at hg
