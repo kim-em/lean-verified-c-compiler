@@ -113,14 +113,16 @@ rewrite that is exact below the bridge can therefore remove undefined
 behaviour above it. A pass above the bridge may still remove undefined
 behaviour, through the refinement's `SilentBad` escape (section 2.2),
 but a rewrite that is exact only below it is simplest to prove there.
-This is a contract obligation on both proof routes, proved and
-validated: every undefined behaviour a pass's proof uses through
-`SilentBad` must be undefined in the admitted source semantics of every
-accepted edition, or excluded by the intake. Undefined behaviour the
-model gives beyond the standard does not count: an operation on an
-indeterminate `unsigned char` (docs/design/CHOICE-ORACLE.md, decision
-72(d)), and in C99 on any uninitialised object's unspecified value
-(`c17-127`), until each is repaired in `Cfg` or excluded.
+The contract separates two uses of the model's failures, on both proof
+routes. Matching a failure the output keeps, at the corresponding
+operation, is always allowed (an unchanged function does this). Using a
+source failure to license a *different* output behaviour is allowed
+only for undefined behaviour of the admitted source semantics of every
+accepted edition, not for failures the model adds beyond the standard:
+a use the standard defines of an indeterminate `unsigned char`
+(docs/design/CHOICE-ORACLE.md, decision 72(d)), and C99's determinate
+uses of a never-address-taken uninitialised automatic `unsigned char`
+(`c17-127`), until each is repaired in `Cfg`.
 
 ### Decisions
 
@@ -183,7 +185,10 @@ indeterminate `unsigned char` (docs/design/CHOICE-ORACLE.md, decision
   instructions in list order; the source's evaluation-order choices are
   resolved before `Cfg`.) There
   is no determinacy or receptiveness lemma to flip a forward simulation,
-  and none is planned.
+  and none is planned. No proof, by either route (`LocalSim` included),
+  identifies two outcomes of an oracle-consulting step by uniqueness at
+  `σ_gcc`; positive facts about the permitted outcomes stay available
+  (PLAN.md, decision 72; docs/design/CHOICE-ORACLE.md).
 * **F5. A pass is proved, or checked by a proved validator, never
   trusted.** Section 2.3 gives the shape of each.
 * **F6. Three outcomes; refusal is not an error.** Every pass terminates,
@@ -723,9 +728,9 @@ C source, made only to estimate, and each output was checked against
   be slightly smaller. Also dropping the jumps
   to the next block changes nothing measurable (6.36).
 * **Identity conversions**: on top of direct branches, also dropping
-  the pattern `movq %rX, %rax; movl %eax, %eax; movq %rax, %rX` (what
-  an equal-type integer conversion, or a same-width copy, whose operand
-  and result share a register emits), takes the geometric mean from 6.17 to **5.40** (−12 %; 8–25 %
+  the 32-bit pattern `movq %rX, %rax; movl %eax, %eax; movq %rax, %rX`
+  (what a 32-bit equal-type integer conversion, or a 32-bit copy, whose
+  operand and result share a register emits), takes the geometric mean from 6.17 to **5.40** (−12 %; 8–25 %
   fewer instructions). This was a second run, in which direct branches
   alone gave 6.17. Lowering emits these conversions for C's usual
   arithmetic conversions. In the `Cfg` of `s += x * 8 + i` they are two
@@ -776,8 +781,8 @@ change, nothing to enable). Proof cost (low, medium or high, relative to
 milestone 7's PRs) and expected benefit are estimates that justify the
 order, not commitments. Expected benefits are the estimates of section 3.1,
 or reasoned where no estimate exists; each stays in
-`docs/OPTIMISATIONS.md`, whose measured column is filled when its PR
-lands. The milestone-10 column
+`docs/OPTIMISATIONS.md`, whose measured column is filled when a
+code-changing PR lands (not applicable to M2). The milestone-10 column
 is the obligation beyond the concurrent refinement that every enabled
 pass owes (section 6).
 
@@ -859,10 +864,10 @@ M9's header and slot-reference generalisation (F7, section 2.1).
   checked on the pass's input and output in Lean.
 * **B1**: proved at the operand's width; nothing may take its result as
   zero-extended; its fixture checks the selected `Mx`.
-* **B2**: the asm library's forced-near form, the coordinated migration
-  and, unless the migration's commit already has the form, the pin PR,
-  in that order (the first pin with the form records the trusted
-  interface change); one definition of the branch target
+* **B2**: the coordinated migration lands independently; the first pin
+  containing the asm library's forced-near form (the migration's, or a
+  later pin PR) follows the form's upstream availability and records
+  the trusted interface change; B2 follows that pin; one definition of the branch target
   across interface, object model, Kraken and read-back; reach checked in
   the object model, in sections whose forms all have GNU `as`'s sizes;
   the emitter's size and section eligibility.
@@ -943,7 +948,8 @@ optimisation is measured on:
    default level, `-O0`, so PR 1 gives it a level option and each pass's
    row is measured at `-O1` (initially; diverging levels, section 3.3).
    PR 1's row for turning `Rules.opt` off at
-   `-O0` (F3) is measured at `-O0`. Each PR adds a row to that table.
+   `-O0` (F3) is measured at `-O0`. Each code-changing enablement adds a
+   row to that table.
 3. **The register-allocation corpus** (`tests/regalloc-corpus.sh`):
    colours and spills, for the back-end items (section 3.3, B3 and B6).
 4. **Generated programs** (`tests/difftest/gen_slice.py`): every pass's
@@ -1209,8 +1215,9 @@ of the day (B1 and B3 before B2, M5 after M3); the later PR it
 depends on or interacts with (B2, M9) remeasures it in the combined
 pipeline, and may disable it.
 
-Each PR records its expected benefit in `docs/OPTIMISATIONS.md` before
-implementation (section 7) and its measured benefit before it merges, with the corpus row in
+Each optimisation enablement records its expected benefit in
+`docs/OPTIMISATIONS.md` before implementation (section 7) and its
+measured benefit before it merges, with the corpus row in
 docs/BENCHMARKS.md. A PR whose measured benefit is negative does not
 enable its optimisation (section 7).
 
