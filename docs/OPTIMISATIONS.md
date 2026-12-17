@@ -65,8 +65,8 @@ start-up, then frontend, `compileUnit` and assembler at 2.0–2.7× `gcc -O1
 | B4 | Strength reduction (division and remainder by constants, multiplication by powers of two) | optional rules | 8 | planned | large on division-heavy code (`collatz`, digit printing), none elsewhere | — | none |
 | B5 | Operands in place; redundant zero-extensions dropped | emission | 9 | planned | large: 42 % of the emitted instructions are register-to-register moves and 7 % are 32-bit zero-extensions | — | none |
 | M6 | Global value numbering | `Cfg` pass | 10 | planned | medium: repeated address arithmetic | — | none until it covers loads |
-| M7 | Loop-invariant code motion, induction-variable simplification | `Cfg` pass | 10 | planned | medium on loops, after M3 | — | no load is hoisted across an atomic operation, fence or call |
-| B6 | Caller-saved registers for values not live across calls, rematerialisation, live-range splitting | allocator, emission | 11 | planned | medium: fewer spills and saves | — | none |
-| M8 | Dead store elimination of stores overwritten before anything can observe them | `Cfg` pass | 12 | planned | small, after M3 | — | no store is removed across an atomic operation, fence or call unless its object is never shared |
-| M9 | Inlining of functions known to bind locally, with a size model | `Cfg` pass | 12 | planned | low on the micro suite; medium on real code | — | re-proof of the inlined body under the C11-fragment model |
-| B7 | Tail calls | `Mx`, emission | 12 | planned | low | — | none |
+| M7 | Loop-invariant code motion, induction-variable simplification | `Cfg` pass | 11 | planned | medium on loops, after M3 | — | no load is hoisted across an atomic operation, fence or call |
+| B6 | Caller-saved registers for values not live across calls, rematerialisation, live-range splitting | allocator, emission | 12 | planned | medium: fewer spills and saves | — | none |
+| M8 | Dead store elimination of stores overwritten before anything can observe them | `Cfg` pass | 13 | planned | small, after M3 | — | no store is removed across an atomic operation, fence or call unless its object is never shared |
+| M9 | Inlining of functions known to bind locally, with a size model | `Cfg` pass | 14 | planned | low on the micro suite; medium on real code | — | re-proof of the inlined body under the C11-fragment model |
+| B7 | Tail calls | `Mx`, emission | 15 | planned | low | — | none |

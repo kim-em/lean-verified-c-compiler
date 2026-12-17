@@ -230,7 +230,13 @@ change to `Main/Compose.lean`.
 **Startup facts.** `Opt.Start gs m₀` collects the facts about the
 startup memory that `Main/Compose.lean` already has from `C.InitMem`:
 each symbol's block is the one symbol resolution gives, and a function
-block's kind names its unit and function. Most passes do not use it.
+block's kind names its unit and function, and every pointer stored in
+the startup memory points into a block that exists at startup (below
+`m₀.next`), so no stored pointer can alias a slot allocated later. Most
+passes do not use it. Slot promotion (M3) uses the last: without it, a
+global could hold a pointer to the block that the first `alloc` will
+create, and an indirect access through it would read the slot's bytes
+before write-back.
 Inlining (M9) does: `Cfg.CallStep.internal` finds the callee through the
 function block in memory, so without this fact a direct call could run
 another body than the one inlined.
@@ -282,9 +288,15 @@ per unit, `Select.correct_per : Refines (Mx.lts (List.zipWith selectWith
 opts gs) FL) … (Cfg.flatLTS gs FL) …` *(to prove, PR 1)*. The simulation
 is per activation and each rule carries its own proofs, so this is the
 same proof with the unit's list looked up where it is used. `Main/Theorems.lean` proves the four statements of
-`Compile.compileObj` as before. Its type, `Compiler`, is unchanged, so
-`scripts/CheckStatementType.lean` is unaffected. The statement-deps
-goldens move with `Opts`, as they move with every trusted change.
+`Compile.compileObj` as before. Its type, `Compiler`, is unchanged. The
+driver audit is not unaffected, though: `scripts/CheckStatementType.lean`
+also checks the pinned `compileProgram_eq` and `emitText_eq` equations in
+`scripts/main-compiler.txt` (docs/TRUST.md), which forward the unit tag
+and profile into `Compile.Opts`. PR 1 extends both equations, and the
+pinned text, to forward the driver's selected level, so the audit checks
+that the level reaching `compileUnit` is the one the command line chose.
+The statement-deps goldens move with `Opts`, as they move with every
+trusted change.
 
 ### 2.2 `FreshAllocs'` from a slot discipline
 
@@ -357,8 +369,15 @@ completeness is at stake, and that is tested, not proved (section 6).
 
 **Reporting.** `X64.Obj` gains a compiler-side field with each pass's
 counts of the three outcomes (F6), which `Obj.toObject` forgets as it
-forgets the frames. The driver writes them into `--time-report`, next to
-each pass's time (`opt:<name>`).
+forgets the frames. The counts therefore come from the audited path
+(`compileProgram`, docs/TRUST.md) and the object that is written. The
+passes run inside the pure `CUnit.emitText` call, which the driver can
+time only as a whole, so per-pass times (`opt:<name>` in
+`--time-report`) come from a diagnostic re-run: under `--time-report`,
+the driver also runs the middle end pass by pass in IO on the same unit,
+times each pass, and discards the results. The object is always the
+audited path's. The diagnostic run's own cost is excluded from the
+whole-invocation figures of section 5.
 
 **Which to choose.** A validator is cheaper to prove where the analysis
 is a fixpoint computation (SCCP, available copies, value numbering, loop
@@ -633,13 +652,17 @@ size would depend on the layout. B2 has three steps:
 3. Each terminator's sequence and its Kraken proof change
    (`Proof/Emit/Seq*`).
 
-A fixed width does not make the displacement reach. B2 needs no more
-reach than the present sequence: `lea r11, [rip + l]` (`Frame.leaLabel`)
-already has a signed 32-bit RIP-relative displacement to the same
-targets. So whatever establishes that reach today (the object model's
-layout and the code model, docs/design/CODE-MODELS.md) establishes B2's,
-and B2's PR shows it from the same premise, with no new source
-restriction and no new premise.
+A fixed width does not make the displacement reach, and a `jcc` measures
+its displacement from a later address than the `lea` it replaces. So
+emission checks reach explicitly: every block and edge trampoline that a
+branch targets is in the same function, and a function's emitted code is
+bounded by the sizes emission already computes for the layout. Emission
+uses direct branches in a function only when that size is below
+2^31 bytes less the longest sequence, so that every displacement from
+any branch's end fits in 32 bits, proved from the bound. Otherwise the
+function keeps the present sequence, unchanged with its present
+premises. So B2 adds no reach failure and no new source restriction, and
+the lowering stays total.
 
 A jump to the next block is kept: removing it would make the size of the
 code depend on its layout, and it measured nothing.
@@ -733,7 +756,9 @@ discipline holds. The concurrency obligation is trivial: a promotable slot is
 never shared (section 6).
 
 **M4. Forward substitution and dead code.** A pure, non-floating
-temporary with exactly one use (edge arguments count), in the same
+temporary with exactly one use (edge arguments count as uses, and a
+use that is a branch's edge argument is never substituted, since
+`Select.termExtra` requires edge arguments to be temporaries), in the same
 block, with no intervening redefinition of its operands, and whose
 definition reads no slot address (`.slot s`, which a `free s; alloc s`
 in between would rebind) and no floating temporary, is substituted into
@@ -797,7 +822,11 @@ every operand is certified defined at the preheader (a constant, or a
 temporary whose dominating definition is an operation that yields a
 defined integer whenever it succeeds) and its operator is total on
 every defined integer of its type (unsigned and bitwise arithmetic,
-comparisons, conversions, shifts by a constant in range). A division is
+comparisons, conversions, right shifts and unsigned left shifts by a
+constant in range). A signed left shift is not total (`C.intArith`
+rejects a negative operand or an unrepresentable result) and is hoisted
+only with M5's certificate that its operands are constants for which it
+is defined. A division is
 hoisted only when M5 certifies both operands constant and the quotient
 defined. The certificate is the
 loop's blocks, header and preheader. Induction-variable simplification
@@ -844,7 +873,11 @@ changes headers (F7). The memory must stay equal wherever a
 contract can run, block table included: the renamed slots are allocated
 where the callee's entry allocated them (its parameters first, as
 `BindParams` does), in the same order, and freed where its return freed
-them, and the PR shows that a slot block's recorded kind does not
+them, in the same order. A return frees the activation's live list in
+list order, and `Mem.free` records each block's time of death, so the
+order is observable. `SlotDisc` tracks only a set, so M9 inlines a
+callee only when a list-valued discipline (the live list, not the set)
+is the same on every path to each return, and the PR shows that a slot block's recorded kind does not
 distinguish the two. A deeper frame can only exhaust the stack sooner,
 which the statements already allow as a fault after a source prefix.
 
@@ -1077,12 +1110,20 @@ and `Proof/Emit/*` or `Proof/Select/*`.
 7. **SCCP (M5)**, after 3.
 8. **Strength reduction (B4)**, after SSA.md's PR 6c.
 9. **Operands in place (B5)**, after 4, split by instruction class.
-10. **Value numbering (M6)** and **LICM (M7)**, after 3.
-11. **Allocation improvements (B6)**: caller-saved registers,
-    rematerialisation, live-range splitting.
-12. **Dead stores (M8)**, **inlining (M9)**,
-    **tail calls (B7)**, then section 3's later items, each measured
-    before it is committed to.
+10. **Value numbering (M6)**, after 3.
+11. **LICM (M7)**, after 3, and after 7 for its certified constants.
+12. **Allocation improvements (B6)**: caller-saved registers,
+    rematerialisation, live-range splitting, each its own PR.
+13. **Dead stores (M8)**, after 5.
+14. **Inlining (M9)**.
+15. **Tail calls (B7)**, after its own design. Then section 3's later
+    items, each measured before it is committed to.
+
+Every optimisation is enabled by its own PR, with its own before and
+after measurement against the pipeline without it, so that a regression
+in one cannot hide behind a gain in another. A PR that must carry two
+(none is planned) measures each separately by enabling them one at a
+time.
 
 Each PR records its expected benefit in `docs/OPTIMISATIONS.md` when it
 opens and its measured benefit before it merges, with the corpus row in
