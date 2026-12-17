@@ -2457,7 +2457,9 @@ else grep -q "seven.c:1:.*\[bounds.params\]" "$out/s1.err" && grep -q "lean-cc: 
 # followed by the unit's record note, and nothing else.
 if "$cc" -S "$s1/accept/control.c" -o "$out/emitS.s" && "$cc" --emit-c-unit="$s1/accept/control.c" -o "$out/emitU.s"; then
   n=$(wc -c < "$out/emitU.s")
-  if [ "$n" -gt 0 ] && cmp -s -n "$n" "$out/emitS.s" "$out/emitU.s" \
+  # The standalone text carries no record of its own (Codex round 50 on
+  # PR #206), so the one note is the one -S appends.
+  if [ "$n" -gt 0 ] && ! grep -qF .note.vcc.unit "$out/emitU.s" && cmp -s -n "$n" "$out/emitS.s" "$out/emitU.s" \
      && tail -c +$((n + 1)) "$out/emitS.s" > "$out/emitS.note" \
      && python3 -I -c '
 import re, sys
@@ -2513,6 +2515,8 @@ for b in open(sys.argv[2], "rb").read():
 assert fs[5] == b"%016x" % h, (fs[5], "%016x" % h)
 ' "$out/emitS.note" "$out/emitU.s" "$s1/accept/control.c" 2>"$out/emitS.why"; then
     pass "-S writes --emit-c-unit's text (emitText) and the unit's note"
+  elif grep -qF .note.vcc.unit "$out/emitU.s"; then
+    fail "--emit-c-unit: the standalone text carries a unit record note"
   elif [ "$n" -gt 0 ] && cmp -s -n "$n" "$out/emitS.s" "$out/emitU.s"; then
     # The text agrees, the note does not (Codex round 47 on PR #206).
     fail "-S: the note after --emit-c-unit's text is not the unit's record: $(tail -1 "$out/emitS.why")"

@@ -46,10 +46,12 @@ axiom in the exported closure, independently of Lean's `collectAxioms`.
 2. reads the export itself (a Python scan of its NDJSON records): every
    axiom declared in it must be `propext`, `Classical.choice` or
    `Quot.sound`, and each main theorem and the two equations must be, by
-   name, a theorem of it (the two equations' types against their
-   committed text are check-axioms.sh's to check, and the main theorems'
-   statements statement-deps.sh's), so the
-   statements the kernels check are the ones listed (about 20 s);
+   name, a theorem of it, so the theorems the kernels check are the ones
+   listed (about 20 s). Their types are not compared here:
+   `check-axioms.sh` checks each proved milestone-3 theorem's type (its
+   statement applied to the compiler) and the two equations' types
+   against their committed text, and `statement-deps.sh` fingerprints the
+   statements and their dependencies;
 3. checks the export with
    - **con-leche** (`con-leche FILE.ndjson`, a checker written in Lean,
      independent of the C++ kernel, with a proof of consistency), in its
