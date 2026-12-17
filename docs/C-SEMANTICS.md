@@ -437,8 +437,9 @@ converted to `void *`, which converts back to a pointer equal to it
 misaligned result, the round trip included: 6.3.2.3p7 applies to a
 conversion from `void *` whatever the value's history, so it only
 restricts the compiler. <a id="c17-4"></a>*More defined than C17 (6.3.2.3p1, p7): forbids* inferring the destination type's alignment from the conversion alone (folding a later test of the pointer's low bits, say); a direct load or store of the destination type through the pointer still has that alignment (`Mem.Aligned`), so alignment-based loads and stores at such an access stay allowed; a member access does not (`Red.member` forms the member's designator from a misaligned structure pointer and `Mem.Load` checks only the member's alignment, *Pointer arithmetic within a structure*), so a `char` member read through a `struct S *` from `void *` is no evidence of `struct S`'s alignment. A
-conversion that only adds qualifiers (`int *` to `const int *`) is not
-checked either (`addsQuals`): 6.3.2.3p2 defines it, so a misaligned `int *` (from the
+conversion to the same pointee type with at least its qualifiers and
+the same GNU alignment (`int *` to `const int *`) is not checked either
+(`addsQuals`): 6.3.2.3p2 defines it, so a misaligned `int *` (from the
 integer 1, 6.3.2.3p5, or from a foreign function) converts to `const
 int *` (`qual_conv_misaligned_ok`); `int *` to `const unsigned *` and
 `const int *` to `int *` are checked (`qual_conv_other_type_ub`,
