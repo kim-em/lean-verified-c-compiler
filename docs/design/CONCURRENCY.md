@@ -4157,7 +4157,7 @@ are data-race-free and otherwise free of undefined behaviour, in every
 environment that keeps its contracts, including race-freedom on its own
 side.
 
-The statements also take `C.Conc.EnvSpec.PreLocal E` (Part A 3.3:
+The statements also take `C.Conc.EnvSpec.PreLocal E` (Part A 4.1:
 each `Contract.pre` answers the same on memories that differ only in
 bytes another thread can access) and `C.Conc.EnvSpec.LibatomicOK E`: `E`'s contracts
 for the `libatomic` entry points **that the linked units can reach by a
