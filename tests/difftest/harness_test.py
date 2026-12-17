@@ -589,13 +589,13 @@ def run(d):
         runlog = io.StringIO()
         try:
             with contextlib.redirect_stdout(runlog):
-                difftest.cmd_run(args)
-        except SystemExit:
-            pass
+                rc = difftest.cmd_run(args)
+        except SystemExit as e:
+            rc = e.code
         with open(os.path.join(outr, "summary.json")) as f:
             summ = json.load(f)
-        t("run --reduce: a lexical +voidptr failure is not reduced, and the summary is written",
-          calls == [] and summ["reduced"] == [] and summ["failed_seeds"] == [0]
+        t("run --reduce: a lexical +voidptr failure is not reduced, the run fails, and the summary is written",
+          rc == 1 and calls == [] and summ["reduced"] == [] and summ["failed_seeds"] == [0]
           and summ["slice_check"] == "lexical" and "seed 0 not reduced" in runlog.getvalue())
     finally:
         difftest.run_seed, difftest.reduce_with, difftest.Config.runtime_objs = saved
@@ -692,18 +692,22 @@ def run(d):
     # of their own only with nested declarations.
     gvn = [gen_slice.generate(s, gen_slice.parse_features("+voidptr,-nested"), "large") for s in range(20)]
     gvy = [gen_slice.generate(s, gen_slice.parse_features("+voidptr"), "large") for s in range(20)]
-    vp_decl = r"(?:^|[{;])\s*void\s*\*\s*\w+\s*="
+    vp_decl = r"(?:^|[{;])\s*void\s*\*\s*\w+\s*[=;]"
     back = r"\bint\s*\*\s*\w+\s*=\s*vp\d+\s*;"
     t("generator: the void-pointer declaration pattern sees any spacing and line",
       re.search(vp_decl, "  {\n    void *vp3 = &x;", re.M) is not None
       and re.search(vp_decl, "    { void*vp3=&x;", re.M) is not None
       and re.search(vp_decl, "    x = *(int *)(void *)&g;", re.M) is None
+      and re.search(vp_decl, "    void *vp3;", re.M) is not None
       and re.search(back, "int *q = vp3;") is not None and re.search(back, "int *p9 = x2;") is None)
     t("generator: +voidptr,-nested declares no void-pointer locals, nor converts one back implicitly"
       " (and +voidptr does both, and both convert through void *)",
       not any(re.search(vp_decl, x, re.M) for x in gvn) and not any(re.search(back, x) for x in gvn)
       and any(re.search(vp_decl, x, re.M) for x in gvy) and any(re.search(back, x) for x in gvy)
       and any("(void *)&" in x for x in gvn))
+    t("generator: +voidptr stores through a converted pointer, with and without nested declarations",
+      any(re.search(r"^\s*\*\(int \*\)\(void \*\)&\w+ = ", x, re.M) for x in gvn)
+      and any(re.search(r"\*\(int \*\)vp\d+ = ", x) for x in gvy))
     # Issue #123: with +fnptr, the function-pointer locals stay at the top
     # of the function too (with nested declarations, some are nested).
     gtf = [gen_slice.generate(s, gen_slice.parse_features("+goto,-nested,+fnptr"), "medium") for s in range(40)]

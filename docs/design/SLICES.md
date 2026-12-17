@@ -605,7 +605,7 @@ Its semantics is `Red.memcpy` and, for 0 bytes,
   (possibly cast) or a sizeof, from 0 to 4096, ...*), and so is a negative
   constant or one above 4096 (`4097`, `4096 + 1`). A call of the
   library's `memcpy` stays a call, of an external function (under
-  `Contract.any`), whose source parameter is a `const void *`: in the
+  `Contract.any` by default), whose source parameter is a `const void *`: in the
   slice since `const void *` is (*`void *`*, below;
   `tests/intake/accept-libc/memcpy.c`).
 * The pointers (`Slice.checkMemcpyPtr`, `Typed.memcpyPtrOk`): the
@@ -745,8 +745,8 @@ there; the cast `int *f(long *p) { return (int *)p; }` is admitted, while
   type-changing conversion used inline, `slice.pun`, below). A separate conversion reached below a chain's
   start (through pointer arithmetic or the address or decay of a member;
   the classifier looks through `&*q`, C17 6.5.3.2p3, and through a
-  literal `q + 0`, whose evaluation still needs `q` to point into an
-  object, 6.5.6p8, as part of the chain) is judged on its own, so a sibling arm cannot mask it, and the
+  literal `q + 0` or `q - 0`, whose evaluation still needs `q` to point
+  into an object or one past it, 6.5.6p8, as part of the chain) is judged on its own, so a sibling arm cannot mask it, and the
   check is polynomial, not one classification per combination of arms. `*q` is
   judged as `C.elemRepr` judges it (`C.arrRepr` below an index other
   than the literal 0; `(&g.c)[0]` stays with `C.elemRepr`) and a
@@ -796,16 +796,10 @@ there; the cast `int *f(long *p) { return (int *)p; }` is admitted, while
   classifies as it does `*p`. Round trips through `void *` alone
   (`*(int *)(void *)p`, `((union u *)(void *)&g)->c`) and qualifier-only
   conversions (`*(int *const *)&p`, as main admitted) are no type
-  change. A round trip through an intermediate object pointer type of
-  another pointee type (`*(unsigned char *)(char *)(void *)&g.c`, whose
-  inner conversion to `char *` `tcIn` judges on its own) is refused
-  unless the chain is applied to a direct base (for an `unsigned char *p`
-  read from an object, `*(unsigned char *)(char *)(void *)p` is in, by
-  `goodPun`), while a qualifier-only intermediate hop
-  (`*(char *)(const char *)(void *)&g.c`) is no type change; so is an access
-  whose `*` an `&` cancels (`&*(unsigned char *)(void *)&x`, C17
-  6.5.3.2p3: the operand of `&` is checked as an access); both are
-  listed in #361. Refused: everything else, such as
+  change. Conservative: may refuse a round trip through an intermediate
+  object pointer type and an access whose `*` an `&` cancels (C17
+  6.5.3.2p3), unless applied to a direct base; both are listed in #361.
+  Refused: everything else, such as
   type-punned accesses written inline (`*(unsigned char *)&g.i`,
   `((unsigned char *)&x)[1]`), arithmetic or computed offsets between
   or below the conversions (`((union u *)((unsigned char *)&g + 1 -
@@ -860,9 +854,9 @@ there; the cast `int *f(long *p) { return (int *)p; }` is admitted, while
 * Tests: `tests/lean/VoidPtrTests.lean` (the forms accepted and refused,
   and that a conversion lowers to no code; the named tests of the intake
   mutations `vp-*`), `VerifiedCC/C/SemTestsCharMember.lean`
-  `void_roundtrip_lvalues` (the footprint flags of the chains; the named
-  test of the footprint mutations `vp-ptrcast-*`, `vp-elemrepr-*`,
-  `vp-arrrepr-*` and `vp-convbase-*`), `tests/intake/accept/voidptr.c` (`void *` across
+  `void_roundtrip_lvalues` and `load_roundtrip_touch` (the footprint
+  flags of the chains; the named tests of the `vp-*` mutations of
+  `C/Expr.lean`), `tests/intake/accept/voidptr.c` (`void *` across
   the ABI to a foreign allocator, end to end against gcc, linked with the
   C library and freestanding), and `tests/intake/accept-libc/list.c` (a
   linked list of `malloc`'d nodes, `memset` and `__builtin_memcpy` of a

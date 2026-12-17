@@ -87,6 +87,9 @@ each conversion keeps the pointer's value (`Conv.ptrToPtr`,
 start points to, with the start's type:
 whether the chain changes more than qualifiers is decided against the
 start (`qualOnlyPtrConv`), not against the last conversion's operand.
+Syntactic and conservative: `qualOnlyPtrConv` recognises integer and
+composite pointees only, so a round trip such as `(int **)(void *)&p`
+counts as changing the type.
 (Void-pointer intake, #221: `((union U *)(void *)&u)->c` is a member
 access, as `u.c` is, while `(unsigned char *)(void *)&u.i` is still a
 character view of `u.i`.) This syntactic classification is replaced by

@@ -18,7 +18,7 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 area_list=(
   "fixtures: the two-unit fixtures (tests/fixtures), all lean-cc/gcc combinations, PIE, the driver's links and ld's, --check-image"
   "separate-link: the linked-image check on the delivery path, separate links and their replay, --check-image of ld's links"
-  "intake: tests/intake: accept/ end to end, the slice check's accept and reject fixtures, dialects, --emit-c-unit"
+  "intake: tests/intake: accept/ and accept-libc/ end to end, the slice check's accept and reject fixtures, dialects, --emit-c-unit"
   "driver: the driver's behaviour, the code model (PIE or not, the compile-default probe), the time report, tests/driver (flags, tooltables, probes)"
   "build-systems: tests/build-systems (Autoconf, CMake and Meson builds with CC=lean-cc) and its self-tests"
   "pipefail: the has helper and scripts/pipefail-lint.sh (#58, #68, #84)"

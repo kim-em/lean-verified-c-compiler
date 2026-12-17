@@ -1028,9 +1028,8 @@ end
 /-- Whether the pointer `q` is a pointer value read from an object (an
 lvalue conversion: a variable, a member, an element, `*pp`) or returned
 by a call, possibly through a chain of pointer conversions and identity
-casts applied to it directly: a pointer the semantics classifies as one
-of unknown provenance (`C.elemRepr` flags it, `C.ptrCast` takes it for a
-declared object), whatever the conversions. -/
+casts applied to it directly. `C.elemRepr` flags such a pointer whatever
+the conversions; `C.ptrCast` still judges its conversion chain. -/
 def directBase : Expr → Bool
   | .mk (.conv .pointerToPointer x _ _) .. => directBase x
   | .mk (.conv .cast x _ _) .. => directBase x
@@ -1123,13 +1122,8 @@ unsequenced store to an overlapping member would be a spurious conflict.
 Round trips through `void *` alone (`*(int *)(void *)p`,
 `((union u *)(void *)&g)->c`) and qualifier-only conversions
 (`*(int *const *)&p`) stay in, and so do the same accesses through a
-variable. A round trip through an intermediate object pointer type
-(`*(unsigned char *)(char *)(void *)&g.c`: `tcIn` judges the inner
-conversion to `char *` on its own) and an access whose address is taken
-again (`&*(unsigned char *)(void *)&x`, whose `*` C17 6.5.3.2p3 cancels:
-the operand of `&` is checked as an access) are refused too, as are
-other spellings C17 defines. Subobject provenance (ledger decision 52)
-widens both lists. -/
+variable. Conservative: may refuse other spellings C17 defines (#361);
+subobject provenance (ledger decision 52) widens both lists. -/
 def checkCondArms (m : ReprMode) (loc : SrcPos) (q : Expr) : Result :=
   if mixedConv false m q then
     reject "slice.expr" loc

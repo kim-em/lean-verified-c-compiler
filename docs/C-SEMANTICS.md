@@ -3481,20 +3481,11 @@ object (`Conv.ptrToPtr` and `Conv.castPtr` keep the value, provenance
 included), so `((union u *)(void *)&g)->c` and `*(char *)(void *)&g.c` are member
 accesses as `g.c` is, while `*(unsigned char *)(void *)&g.i` is a
 character view of `g.i` (`void_roundtrip_lvalues`). The void-pointer
-intake, #221, admits the round trips through `void *` and qualifier-only
-hops, which access what their start designates (the first two; a round
-trip through an intermediate object pointer type of another pointee,
-`*(unsigned char *)(char *)(void *)&g.c`, is refused, conservatively,
-its inner conversion being judged on its own, unless the chain is
-applied to a pointer read from an object, as `goodPun` recognises it);
-it refuses the character view written inline
-(`slice.pun`, a type-changing conversion used inline for an access,
-docs/design/SLICES.md, *`void *`*), as it refuses every byte access the
-classification flags only because of such a conversion (a round trip
-of a pointer-to-pointer, `*(int **)(void *)&p` for an `int *p`, is
-admitted and flagged, as `qualOnlyPtrConv` recognises only integer and
-composite pointees; the flag has no consequence there, as only a
-flagged byte access is checked against overlapping accesses). This syntactic classification is a
+intake, #221, admits the round trips through `void *`, which access what
+their start designates (the first two; conservative: it may refuse other
+round trips, #361); it refuses the character view written inline
+(`slice.pun`, docs/design/SLICES.md, *`void *`*), as it refuses every
+byte access the classification flags only because of such a conversion. This syntactic classification is a
 model rule, to be replaced by subobject provenance (ledger decision 52,
 after the C17-profile redesign). It is also conservative for a
 conditional: an access through `k ? a : b` is flagged if either arm's
@@ -10890,8 +10881,9 @@ checked for compatibility (*Type compatibility*).
   reached through a converted pointer even when the conversion is back
   to the enclosing union (`((union u *)&g.i)->c`, which 6.7.2.1p16 makes
   designate `g.c`; the intake accepts a conversion to a structure or
-  union pointer only in recognised forms, a round trip or a conversion of
-  a pointer read from an object or returned by a call, and refuses this
+  union pointer only in recognised forms, a round trip, a conversion of
+  a pointer read from an object or returned by a call, or a null pointer
+  constant, and refuses this
   one, `Slice.checkBackCast`, decision 72, until subobject provenance,
   ledger decision 52, widens the list): any pointer
   spelling other than the listed ones (conditional arms, pointer

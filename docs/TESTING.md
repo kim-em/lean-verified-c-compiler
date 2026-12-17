@@ -575,8 +575,8 @@ hold:
   cannot tell an identity pointer cast from a permitted pointer
   conversion, as it does not know the operand's type (of a cast to
   `int *` or `void *`, the casts `--allow voidptr` admits, it refuses
-  only an operand that is a single nonzero integer literal token,
-  `(int *)1`, not `(int *)(1 + 0)`), so the identity cast
+  only a standalone nonzero integer literal, possibly signed or
+  parenthesised, `(int *)1` or `(int *)(-2)`, not `(int *)(1 + 0)`), so the identity cast
   `*(int *)&x`, which the intake refuses, would pass it);
 - the reference still compiles under the `-Werror` set;
 - the reference terminates;

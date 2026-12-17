@@ -1,7 +1,7 @@
 /* In the slice since milestone 4 (original work, Apache-2.0), linked with
    the C library only (tests/run.sh, accept-libc): calls of the C library's
-   malloc, free and memset through <stdlib.h> and <string.h>, which take
-   and return void *, with the conversions between void * and the other
+   malloc (returning void *), free (taking one) and memset (taking and
+   returning one) through <stdlib.h> and <string.h>, with the conversions between void * and the other
    pointer types (C17 6.3.2.3p1), implicit and cast, and null pointer
    constants, 0 and (void *)0. A linked list is built from malloc'd nodes,
    summed and freed; a structure is cleared by memset and copied by

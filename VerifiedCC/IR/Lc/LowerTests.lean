@@ -759,10 +759,10 @@ are rejected. -/
 #guard rejections "void f(char *p, char *q) { __builtin_memcpy(p, __builtin_memcpy(p, q, 4), 4); }" =
   ["slice.expr"]
 #guard rejections "char *f(char *p, char *q) { return __builtin_memcpy(p, q, 4); }" = ["slice.expr"]
--- A comma whose right operand is the copy uses its value.
+-- A comma whose right operand is the copy, its value compared here.
 #guard rejections "void f(char *p, char *q, int n) { n = (n, __builtin_memcpy(p, q, 4)) != 0; }" =
   ["slice.expr"]
--- Also when the comma's own value is discarded: the rule is on the copy's
+-- Also when the comma's own value is discarded (C17 6.8.3p2): the rule is on the copy's
 -- immediate position (`Slice.checkExpr` passes `discarded` to a comma's
 -- left operand only).
 #guard rejections "void f(char *p, char *q) { (0, __builtin_memcpy(p, q, 4)); }" = ["slice.expr"]

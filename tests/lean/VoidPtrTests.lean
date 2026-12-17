@@ -292,11 +292,12 @@ theorem voidptr_outside : True := by
   -- in (`Slice.nullStart`), in either operand order of an equality. C17
   -- 6.5.9p5 converts the null pointer constant to the other operand's
   -- type; the frontend converts the right operand to the left's type, so
-  -- `p == (void *)0` reaches `Slice.checkBackCast`. A non-null `void *` on
-  -- the right of a structure pointer is refused, on the left it is in.
+  -- `p == (void *)0` reaches `Slice.checkBackCast`. A `void *` variable on
+  -- either side is in (a direct base); `(0, v)` on the right is not.
   run_tac expectEq (rejections "struct s { int a; }; int f(struct s *p) { return p == (void *)0 || (void *)0 == p; }") []
   run_tac expectEq (rejections "union u { int a; }; int f(union u *p) { return p != (void *)0 && (void *)0 != p; }") []
   run_tac expectEq (rejections "struct s { int a; }; struct s *f(void) { return (struct s *)(void *)0; }") []
+  run_tac expectEq (rejections "struct s { int a; }; int f(struct s *p, void *v) { return p == v && v == p; }") []
   run_tac expectEq (rejections "struct s { int a; }; int f(struct s *p, void *v) { return p == (0, v); }") ["slice.conv"]
   run_tac expectEq (rejections "struct s { int a; }; int f(struct s *p, void *v) { return (0, v) == p; }") []
   run_tac expectEq (rejections "struct s { int a; }; struct s *f(void) { return (struct s *)(char *)(void *)0; }") []
@@ -313,6 +314,23 @@ theorem voidptr_outside : True := by
   run_tac expectEq (rejections "int *f(int *p) { return (int *)(void *)(unsigned char *)p; }") []
   run_tac expectEq (rejections "int *f(unsigned *p) { return (int *)p; }") []
   run_tac expectEq (rejections "char *f(int *p) { return (char *)p; }") []
+  -- More boundaries: implicit qualifier loss (C17 6.5.16.1p1, 6.8.6.4p3)
+  -- is the frontend's refusal, the casts are in; mixed arms through an
+  -- assignment or a comma; `- 0` in a chain; an index on a call's result;
+  -- `void **` arithmetic (`void *` is complete) against `const void *`;
+  -- a `_Bool` first member (one byte, a tie).
+  run_tac expectEq (frontendErrors "int *f(const void *p) { return p; }") ["conv.discards-qualifiers"]
+  run_tac expectEq (frontendErrors "void *f(const int *p) { return p; }") ["conv.discards-qualifiers"]
+  run_tac expectEq (rejections "int *f(const void *p) { return (int *)p; }") []
+  run_tac expectEq (rejections "void *f(const int *p) { return (void *)p; }") []
+  run_tac expectEq (rejections "union u { unsigned i; char c; }; union u g; void *v; char f(int k) { return *(char *)(v = k ? &g.c : (void *)&g.i); }") ["slice.expr"]
+  run_tac expectEq (rejections "union u { unsigned i; char c; }; union u g; char f(int k) { return *(char *)(0, k ? (void *)&g.c : (void *)&g.i); }") ["slice.expr"]
+  run_tac expectEq (rejections "union u { unsigned i; char c; }; union u g; void *v; char f(void) { return *(char *)(v = &g.c); }") []
+  run_tac expectEq (rejections "union u { unsigned i; char c; }; union u g; char f(void) { return ((union u *)(void *)(&g - 0))->c; }") []
+  run_tac expectEq (rejections "void *getbuf(void); unsigned char f(int i) { return ((unsigned char *)getbuf())[i]; }") []
+  run_tac expectEq (rejections "void *f(void **p) { return p[1]; }") []
+  run_tac expectEq (rejections "const void *f(const void *p) { return p + 1; }") ["slice.expr"]
+  run_tac expectEq (rejections "struct s { _Bool a; }; _Bool *f(struct s *p) { return (_Bool *)p; }") []
   -- In the default GNU dialect, arithmetic on `void *` in an unevaluated
   -- operand is folded away before the slice check (`sizeof(p + 1)` is 8,
   -- the size of a `void *`); under `-std=c17` the frontend refuses it.

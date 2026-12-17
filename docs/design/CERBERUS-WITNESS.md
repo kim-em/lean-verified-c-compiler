@@ -571,14 +571,15 @@ value-preserving conversion of the `int` case, but not p40's structure
 initialisation, member accesses through the converted pointer, or call.
 It is a reference check of the
 hand-written C17 expectation against Cerberus, which matches it: pointers
-to an `int` and to a structure converted to `void *` and back, implicitly
-and by casts, compare equal to the originals and designate the same
+to an `int` (implicitly and by casts) and to a structure (implicitly, and
+back by a cast) converted to `void *` and back compare equal to the originals and designate the same
 objects (6.3.2.3p1, 6.5.9p6), so the program returns 7 (`Specified(7)`).
 As for every probe outside the overlap, no verdict of this repository's
 semantics is checked, so it does not test `Conv.ptrToPtr`. Nor does any
 other test run the C semantics on p40's operations: `VoidPtrTests`
 checks the intake and the lowering of the conversions (no code),
-`SemTestsCharMember` `void_roundtrip_lvalues` the syntactic access
+`SemTestsCharMember` `void_roundtrip_lvalues` and `load_roundtrip_touch`
+(a `Red.load` from the evaluated location) the access
 flags of round trips, and the `+voidptr` difftest feature compares
 lean-cc's executables with gcc's on `int` round trips; the narrower
 conversion rule is stepped by `SemTestsR4` `void_ptr_round_trip`, which
@@ -626,7 +627,7 @@ allocator puts the objects.
 | p37_switch_into_scope | the jump enters the scope of a declaration without an initialiser | outside the overlap; C11 expectation none, 4 (6.8.4.2p7; `Enter`) | none | `Specified(4)` | outside the overlap, not counted |
 | p38_switch_promoted_cases | an `unsigned char` controlling expression, `case -1` and `case 255` | outside the overlap; C11 expectation none, 2 (6.8.4.2p5) | none | `Specified(2)` | outside the overlap, not counted |
 | p39_switch_past_init | the jump skips an initialiser, then reads the object | outside the overlap; C11 expectation none, an unspecified value (6.8.4.2p7: indeterminate; int has no trap representation; 6.3.2.1p2 does not apply, as `x` is declared with an initialiser) | none | `Unspecified('signed int')` | outside the overlap, not counted; this semantics is stricter (returning an indeterminate value is undefined, `Step.Passable`), and the first slice refuses it (`slice.jump-init`) |
-| p40_void_roundtrip | `int *` and `struct s *` converted to `void *` and back, implicitly and by casts | outside the overlap; C11 expectation none, 7 (6.3.2.3p1, 6.5.9p6; `Conv.ptrToPtr`) | none | `Specified(7)` | outside the overlap, not counted |
+| p40_void_roundtrip | `int *` converted to `void *` and back implicitly and by casts, `struct s *` implicitly and back by a cast | outside the overlap; C11 expectation none, 7 (6.3.2.3p1, 6.5.9p6; `Conv.ptrToPtr`) | none | `Specified(7)` | outside the overlap, not counted |
 
 Summary (also printed by the script): 40 probes, 18 in the overlap. Of
 those, 15 agree on the category (p15 and p17 permit different values) and

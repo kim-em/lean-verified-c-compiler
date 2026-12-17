@@ -150,6 +150,7 @@ def src : String :=
   "  ((g.i = 2) != 0) + ((unsigned char *)((char *)g.b + 0))[1];\n" ++
   "  ((g.i = 2) != 0) + *(unsigned char *)((char *)&g.i + 0);\n" ++
   "  ((g.i = 2) != 0) + (q = g.b)[1];\n" ++
+  "  ((g.i = 2) != 0) + ((union u *)(void *)(&g - 0))->c;\n" ++
   "}\n"
 
 /-- The accesses of each expression statement of `f`. -/
@@ -315,6 +316,7 @@ theorem void_roundtrip_lvalues : True := by
     expectStmt 72 ["w", "r"]
     expectStmt 73 ["w", "r*"]
     expectStmt 74 ["w", "w", "r"]
+    expectStmt 75 ["w", "r"]
   trivial
 
 /-! ### Unsequenced accesses -/
