@@ -665,6 +665,11 @@ def check(root, checkouts=True, tests_dir=False):
                     if rc != 0:
                         problems.append(f"{name}: git init failed, so the URL a fresh checkout fetches from is unknown")
                         continue
+                    # Where git would write the checkout: the repository's own
+                    # directory, not a template's core.worktree.
+                    rc, top = git(fresh, "rev-parse", "--show-toplevel")
+                    if rc != 0 or os.path.realpath(top) != os.path.realpath(fresh):
+                        problems.append(f"{name}: a new repository's work tree would be {top!r} (core.worktree in the init template?), not the package directory")
                     # Lake's repository takes the format git defaults to; the
                     # locks are SHA-1 commits.
                     rc, fmt = git(fresh, "rev-parse", "--show-object-format")
@@ -678,7 +683,7 @@ def check(root, checkouts=True, tests_dir=False):
                         if rc != 0 or eff != url:
                             problems.append(f"{name}: a new checkout's origin fetches from {redact(eff)}, not lake-manifest.json's {redact(url)}")
                     problems += rewrite_problems(name, fresh, url) + promisor_problems(name, fresh) + replace_problems(name, fresh) \
-                        + vcs_problems(name, fresh)
+                        + vcs_problems(name, fresh) + alternates_problems(name, fresh)
                     # The template's config file, copied into the new
                     # repository: an include in it resolves from there.
                     rc, local_inc = git(fresh, "config", "--local", "--name-only", "--get-regexp", r"^include\.")
@@ -1234,7 +1239,13 @@ def selftest_cases():
         os.environ["GIT_CONFIG_KEY_0"] = "init.defaultObjectFormat"
         os.environ["GIT_CONFIG_VALUE_0"] = "sha256"
         try:
-            expect_source_only("refuses a SHA-256 default for a fresh checkout", "object format 'sha256'")
+            # Only where git honours the setting (2.43, CI's, does not).
+            with tempfile.TemporaryDirectory() as probe:
+                honoured = git(probe, "init", "-q")[0] == 0 and git(probe, "rev-parse", "--show-object-format")[1] == "sha256"
+            if honoured:
+                expect_source_only("refuses a SHA-256 default for a fresh checkout", "object format 'sha256'")
+            else:
+                print("SKIP dep-pins selftest: --source-only refuses a SHA-256 default for a fresh checkout (this git ignores init.defaultObjectFormat)")
         finally:
             for k in ("GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0"):
                 del os.environ[k]
@@ -1330,6 +1341,24 @@ def selftest_cases():
         finally:
             del os.environ["GIT_TEMPLATE_DIR"]
         os.remove(os.path.join(tmpl, "info", "grafts"))
+        os.makedirs(os.path.join(tmpl, "objects", "info"))
+        with open(os.path.join(tmpl, "objects", "info", "alternates"), "w") as fh:
+            fh.write("/var/tmp/elsewhere/objects\n")
+        os.environ["GIT_TEMPLATE_DIR"] = tmpl
+        try:
+            expect_source_only("refuses alternates a fresh checkout gets from its template", "borrows objects")
+        finally:
+            del os.environ["GIT_TEMPLATE_DIR"]
+        subprocess.run(["rm", "-rf", os.path.join(tmpl, "objects")], check=True)
+        with open(os.path.join(tmpl, "config"), "w") as fh:
+            fh.write(f"[core]\n\tworktree = {os.path.join(root, 'elsewhere')}\n")
+        os.makedirs(os.path.join(root, "elsewhere"), exist_ok=True)
+        os.environ["GIT_TEMPLATE_DIR"] = tmpl
+        try:
+            expect_source_only("refuses a core.worktree a fresh checkout gets from its template", "work tree would be")
+        finally:
+            del os.environ["GIT_TEMPLATE_DIR"]
+        os.remove(os.path.join(tmpl, "config"))
         with open(os.path.join(tmpl, "config"), "w") as fh:
             fh.write('[remote "origin"]\n\turl = /var/tmp/mirror\n')
         os.environ["GIT_TEMPLATE_DIR"] = tmpl
