@@ -585,9 +585,8 @@ The other definitions:
   unavailable choice, not undefined behaviour). The same pair replaces
   the startup check in `openInit` and in closed boot.
 * `ImageMem` is unchanged. `C.InitMem` takes no σ: with placement
-  pinning it takes the pins as constraints, kept out of the contract
-  view (`Mem.envView`) like section 5's bookkeeping, and σ consumes them
-  at the placement point (section 9); the startup fields (`strings`, `padding.static`,
+  pinning it takes the pins as constraints, and σ consumes them at the
+  placement point (section 9); the startup fields (`strings`, `padding.static`,
   `placement`'s startup constraints) are consulted, for admitting the
   initial memory, only by `C.StartsAt` until then; the retained-initialiser
   search (`C.StartupOK`, `C.StartupUB`) and closed boot's `ArgsMem`
@@ -637,29 +636,18 @@ instances lose nothing for the links it produces.
   jump checks, `Mem.EnvBadOps.allocBad`) stay σ-free, so an excluded
   placement makes a transition unavailable, never undefined or a
   violation. The inventory of such rules is PR 4's (section 11).
-* One placement for the whole run: the constraints a run records only
-  grow along it (dead-block constraints included), origin keys are
-  stable (foreign and startup allocations included), and a fused step
-  checks all its placement constraints jointly and records only the
-  address facts its outcomes establish (a revealed address, a
-  comparison's result); a full placement used only to show that an
-  allocation fits stays existential, so each finite prefix has one
-  permitted placement consistent with all its witnesses. `Sound`
-  requires the predicate to be closed: a placement is permitted if each
-  of its restrictions to finitely many blocks extends to a permitted
-  placement. A closed predicate turns the prefix witnesses into one
-  global witness, consistent with 6.2.4p2 over the whole run, by König's
-  lemma: the outcome gives every origin, allocated in the run or not, an
-address in the target's finite address space, so no unused origin's
-address can serve as an unbounded cutoff. Without
-  closedness, a policy "some occurrence of this allocation site is at
-  address A", for a site that allocates for ever, has a witness for
-  every prefix (a later occurrence) and none for the whole run. σ_gcc
-  permits every placement, so its predicate is closed. Closedness is a
-  conjunct of `Sound`, so S_std's characterisation (section 9) has it
-  too. Committing one placement at startup is not an option: it would
-  fail the preservation bisimulation (section 5), since today's rules can
-  still reveal an unrevealed block at any consistent address later.
+* One placement for the whole run. `Sound` requires the predicate to be
+  closed: a placement is permitted if each of its restrictions to
+  finitely many blocks extends to a permitted placement. Every origin's
+  address, allocated in the run or not, lies in the target's finite
+  address space, so by König's lemma a closed predicate that permits a
+  placement for each finite prefix of a run permits one for the whole
+  run (6.2.4p2). Without closedness, a policy "some occurrence of this
+  allocation site is at address A", for a site that allocates for ever,
+  has a witness for every prefix and none for the whole run. σ_gcc
+  permits every placement, so it is closed, and S_std's characterisation
+  (section 9) has closedness too. How the prefix witnesses arise is PR
+  4's (section 11).
 
 `scripts/main-statements.txt` gains `VerifiedCCSpec.Correctness
 VerifiedCC.Main.GccChoiceStatement`, proved by `theorem gcc_choice :
@@ -710,22 +698,9 @@ and one progress proof."
   `(.wait [] m₀, [])` with `InitMem` (with `C.StartsAt` at σ), `L.target
   = Target.x86_64_linux`, each unit `Typed` and `Scoped`; a closed-semantics
   claim would also need the hosted `main` and boot hypotheses. A
-  σ-generic proof, later (section 9), is stated over an invariant `Inv L
-  E` (typed and scoped code, a consistent memory, a well-formed
-  continuation and stack), not over reachability at one σ, since an
-  oracle can reach states `Choice.top` does not. It has three parts:
-  every transition at any σ preserves `Inv`; `Choice.top` has a `Live`
-  step from every nonterminal `Inv` state that the program controls (not
-  a top-level wait, a pending external call or an `asm` block); and the
-  other states have an ordinary `Step` at every σ, independently of the
-  oracle (`Step.envIdle` or `Step.asmIdle` for a pending call or block;
-  for a top-level wait whose contract rules out every call-in, exit and
-  abort, `Step.envBad`, as in today's proof), so none is stuck. Liveness then transfers the
-  second part to every σ that is live in that environment, at the
-  states reachable from an actual start at σ (`Reach`), where `LiveIn`
-  applies; the σ_gcc proof keeps today's domain. Proving the
-  first part for every σ is the milestone's; PR 4 proves the parts at
-  σ_gcc and `Choice.top`, which keeps one proof.
+  σ-generic proof is the milestone's (section 9); PR 4 proves its parts
+  at σ_gcc and `Choice.top`, which keeps one proof (its structure,
+  section 11).
 
 **No proof may rely on determinism** (decision 72(a)). No simulation
 proof may use the uniqueness of a σ-consulting transition at σ_gcc to
@@ -1041,6 +1016,20 @@ Deferred mechanisms, each to the PR named:
   `atomic.weakCas` field governs it as it does a valid call, and the
   strict ISO validity check is S_std's (a frontend prerequisite, since
   the ISO function and the GNU builtin share a node).
+* PR 4: the whole-run placement bookkeeping: recorded constraints only
+  grow, origin keys are stable (foreign and startup allocations
+  included), a fused step checks its placement constraints jointly and
+  records only the address facts its outcomes establish (an
+  allocation's feasibility placement stays existential), and no
+  placement is committed at startup (the preservation bisimulation
+  would fail).
+* PR 4 and the milestone: the σ-generic progress proof, over an
+  invariant `Inv L E` (typed and scoped code, a consistent memory, a
+  well-formed continuation and stack) preserved at every σ; a `Live`
+  step at `Choice.top` from each program-controlled nonterminal state;
+  a σ-independent `Step` at top-level waits, pending calls and `asm`
+  blocks (`Step.envIdle`, `Step.asmIdle`, `Step.envBad`); the transfer by
+  liveness.
 * PR 4: how the frozen-relation manifest is computed. `StatementDeps`'s
   `depsOf` rejects an inductive root, so either wrapper propositions or
   a root walker that fingerprints constructor types.
