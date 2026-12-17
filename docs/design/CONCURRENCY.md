@@ -256,8 +256,21 @@ anyway; section 5.3 and 7.2 give the argument.
    an operand, at its recorded site, since the site knows the operand's
    type), an overlapping location of another offset, width or **member
    type** is another member's object: the access retires the overlapping histories and starts its
-   own location's history, with an initial entry of the current bytes,
-   when every access in the retired histories happens before it.
+   own location's history when every access in the retired histories
+   happens before it. **The new history inherits the retired entries**,
+   not just the current bytes, because on x86 a store ordered before
+   the switch can still sit in its writer's buffer, so a peer may read
+   an older value through the new member. Each retired entry becomes
+   an entry of the new location, keeping its identity, writer, clock
+   and place in its modification order. Its bytes are the entry's own
+   bytes over the span they share, and elsewhere in the span the bytes
+   of the latest write to each byte that happens before that entry's
+   store (the initial entry's bytes if none). Entries of different
+   retired histories are ordered by happens-before where it orders them
+   and by their place in global time otherwise, so views that pointed
+   into a retired history now point at the same entry of the new one.
+   Release-sequence membership is not inherited (below). The access
+   itself is then the new history's next entry.
    Otherwise the change is unordered, and the machine gives it a verdict
    of its own, an **overlap verdict** (`wrong`, labelled as such and not
    as a data race, since both accesses may be atomic), the same as for
@@ -268,7 +281,13 @@ anyway; section 5.3 and 7.2 give the argument.
    threads with no ordering and expects the overlap verdict, not a race.
    A mixed variant stores to the small member with a constant order
    (inline) and then to the large one with a runtime order (the
-   `libatomic` path), on one thread, and expects no `wrong`. **Members of
+   `libatomic` path), on one thread, and expects no `wrong`. A fixed-schedule regression
+   has a thread, on a zeroed union of `volatile _Atomic unsigned` and
+   `volatile _Atomic float`, relaxed-store the bits of `1.0f` to the
+   unsigned member and then relaxed-store `2.0f` to the float member, both
+   left in its store buffer, and a peer relaxed-load the float member
+   before either drains. It expects the source to allow `0.0f` (as well
+   as `1.0f` and `2.0f`), matching the target, and no `wrong`. **Members of
    equal width are distinct objects too**: their locations differ in the
    member type (`Loc.ty`, 3.2), so a release sequence never crosses a
    change of member (5.1.2.4p10 keeps it on one atomic object). A test
@@ -794,8 +813,9 @@ model, completes: the target admits the access with no volatile event
   visibly `volatile atomic_flag`. `Intake` refuses taking these
   functions' addresses in the units (2.6), but it cannot see a
   pointer that a foreign component returns. The call is an ordinary
-  atomic access with no `Event.vol` (2.6). This stays until the helper
-  interface carries the `volatile` access.
+  foreign call under the generic foreign-call contract, with no promise
+  beyond it and no `Event.vol` (2.6). It stays: such a call is outside
+  `libatomic`'s contracts.
 - **A `volatile` union member reached through `void *`** by an atomic
   operation, when the union also has a non-`volatile` member of the
   same size at that offset (`union { volatile _Atomic int v; _Atomic
@@ -1105,7 +1125,17 @@ width, so it **resolves its key from the histories present**: if one
 history has that block, offset and width, whatever its `ty`, the call
 uses it; if none does, it starts one with `ty := none`, which a later
 typed access of the same span joins; if two do (distinct union members
-in use), the call gets the overlap verdict (1.2.6). A message-passing
+in use), the call gets the overlap verdict (1.2.6). **The `atomic_flag`
+operations key as the flag.** `atomic_flag_test_and_set` and
+`atomic_flag_clear` are lowered to a byte access through
+`derefAs p ucharT` (4.5), which carries no atomic type, but 7.17.8 applies
+them only to `atomic_flag` objects. So C4a labels the byte access at
+such a site with `atomic_flag`'s key, the same `Loc` as a typed
+`atomic_load` or `atomic_store` of the flag, and the two forms share one
+history. A regression has a thread write a payload and
+release-`atomic_flag_test_and_set_explicit` a flag, and a peer
+`atomic_load_explicit` the flag with acquire, see it set and read the
+payload, and expects no race. A message-passing
 regression has a thread write a payload and release-store an
 `_Atomic unsigned` flag inline, and a peer acquire-load it through the
 sized helper and read the payload, and expects no race. -/
@@ -1707,7 +1737,13 @@ A foreign worker writes `g` on its own account, and then `c` selects
 the call-free branch. Committing the read gives `envWrong`, not
 `wrong`. `compoundDrop` discards the read
 and its notes. Deferred stores are likewise committed when the store
-is made, not when it is deferred. Regressions: in `g += y * 2` the early
+is made, not when it is deferred. `Red.defer` derives a store step and
+then restores the original bytes, so the wrapper drops that step's
+journal and records the write at `pendFire`. A fixed schedule has a
+peer read the location after `defer` and before `pendFire`, and
+expects no race. A variant then runs `pendFire` with no
+synchronisation after the peer's read, and expects the race at that
+step. Regressions: in `g += y * 2` the early
 read is irrevocable at once, because its operand has no call. So an
 unordered peer write of `g` made after the read goes `wrong` at that
 write, and one made before the read goes `wrong` at the read, even
@@ -2409,14 +2445,20 @@ Steps:
     unobservable), and the helper never returns with its result copy
     buffered. A test checks the thread's buffer at the helper's return
     in a multi-threaded process.
-    **Mappings are page-granular.** `Open.Ops.alloc` maps byte ranges,
-    while the kernel maps and protects whole pages. So the target model keeps
+    **Mappings are page-granular.** `Open.Ops.alloc` does not change
+    mappings: it requires the allocation's bytes to be mapped already and
+    updates only the heap (`VerifiedCCSpec/Target/X64/Open.lean`). What
+    maps, unmaps or reprotects bytes is `Open.Scribble`, which can do so at
+    byte granularity, while the kernel maps and protects whole pages. So
+    the target model keeps
     an invariant that mappings and permissions are **page-granular**
     (the environment maps and protects whole pages, as `mmap` and
     `mprotect` do), recorded in `docs/TRUST.md` with the kernel
     premises. The invariant holds initially
-    by the statements' premise `Tso.PageMapped s₀` (6.2) and is
-    preserved by the environment operations. A test checks that an
+    by the statements' premise `Tso.PageMapped s₀` (6.2), and the
+    preservation obligation falls on `Open.Scribble` steps, the only
+    environment transitions that change mappings or permissions;
+    allocation bookkeeping leaves them alone. A test checks that an
     initial state that satisfies `Open.LinkLoaded` with a mapped
     three-byte object and an unmapped rest of its page does not satisfy
     `Tso.PageMapped`, so the statements' premises exclude it.
