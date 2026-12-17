@@ -53,7 +53,8 @@ from the trace. So a linked program is again one `Image`:
   and the linked-image check, which skips foreign pieces, would never
   have compared it with the image;
 * its code range is the `.text` hull, its read-only data the `.rodata`
-  hull (`Linked.toImage`); the stack is the loader's (`Linked.Stack`).
+  hull and the kept `PT_GNU_RELRO` ranges (`Linked.toImage`,
+  `Linked.relro`); the stack is the loader's (`Linked.Stack`).
   The executable runs past the code range: after `.text` come the
   labels and data directives of `.rodata`, `.data` and `.bss`, which give
   the data labels their addresses and are never fetched (`Fetch` asks for
@@ -85,8 +86,15 @@ it. Nothing in `X64.Step` changed for linking except read-only data.
 |---|---|---|---|---|---|
 | `.text` | directives, fetched from `exe` | unmapped (`Loaded.code`) | refused | refused | `Image.canExec` |
 | `.rodata` | labels and data directives | mapped (`InitMem.mapped`) | yes | refused (`Image.readOnly`) | refused |
-| `.data` | labels and data directives | mapped, initial bytes (`InitMem.bytes`) | yes | yes | refused |
-| `.bss` | labels and zero fill | mapped, zero (`InitMem.zero`) | yes | yes | refused |
+| `.data` | labels and data directives | mapped, initial bytes (`InitMem.bytes`) | yes | yes, outside `Image.readOnly` | refused |
+| `.bss` | labels and zero fill | mapped, zero (`InitMem.zero`) | yes | yes, outside `Image.readOnly` | refused |
+
+A kept `PT_GNU_RELRO` range (D5) can cover foreign `.data` or `.bss`
+bytes (the checked executable's own `.dynamic` and GOT), which are then
+read-only too;
+it never covers a byte of a nonempty extent of an object our units may
+modify, ours or a foreign definition one of our declarations reaches
+(`Linked.relroKept`).
 
 Data directives in `exe` give the labels their addresses; their bytes are
 in data memory, where the loader put them. Reading `.text` as data is
@@ -197,10 +205,19 @@ gives them) with the model:
 * **sections**: no overlap, no writable-and-executable section, no data
   mapped in the code range (no non-executable section meets it; checked
   per section, not per byte, so the kernel can evaluate the check of an
-  image whose `.text` hull is large), each section inside the model's hull of its
-  kind (so every executable byte is in the model's code range and every
-  read-only byte in its read-only data: the model's permissions are the
-  image's);
+  image whose `.text` hull is large), each nonempty section inside the model's hull of its
+  kind (`RawSection.kind`, with the write and execute flags the reader
+  derives from the `PT_LOAD` that maps them), so every nonempty executable section
+  is in the model's code range and every byte of a nonwritable,
+  non-executable section in the `.rodata` hull. These are checks of classification, containment,
+  overlap and the code range, not an equality of permissions (an
+  executable section is readable on the machine, while the model keeps
+  code out of data memory). This
+  is the section view only: the pages `PT_GNU_RELRO` makes read-only
+  after relocation are a separate, page-level contribution to
+  `Image.readOnly` (they may hold writable sections, padding no section
+  covers, or bytes already read-only), checked by the image check's
+  RELRO rules (docs/design/CODE-MODELS.md, D5);
 * **sizes**: every byte of every piece lies in a section of its kind;
 * **code**: at every instruction of our units, an encoding by the asm
   library's encoder (near or short branches) of the layout's size, with no
@@ -371,9 +388,11 @@ units** and **the declared foreign components**:
   (`--start`, by default `_start`), the startup symbol's value
   (`entryProblems`); no
   writable segment, and none that is not executable, meets the code
-  range; no writable or executable segment meets the read-only data range
-  the model maps (`Linked.hull .rodata`, the image's `readOnly`) at page
-  granularity (`roSegmentProblems`: a writable segment with no section
+  range; no writable or executable segment meets the `.rodata` hull
+  (`Linked.hull .rodata`, the first of the image's `readOnly` ranges
+  when there are `.rodata` pieces, all of it, bytes a kept `PT_GNU_RELRO` range also covers included; the
+  kept ranges, which a writable segment usually holds, are checked
+  separately) at page granularity (`roSegmentProblems`: a writable segment with no section
   between two read-only sections is refused; PR 18's third review);
   every exported function's address is one the model can fetch an
   instruction at (`exportProblems`, `fetchOk`, which implies `X64.Fetch`:
@@ -458,7 +477,7 @@ review, `ImageTests.model_linkedFrom_order`); `check L R = []`, and
 the relocation, read-back and `imageProblems` lists are empty. Hence
 `L.wfErrors = []`, `InitMem L R.dataByte`, no code mapped as data by a
 section or by a segment (nor writable), no writable or executable
-segment in the read-only data range, the boundary's address facts
+segment in the `.rodata` hull, the boundary's address facts
 (`BoundaryAddrs`), every exported function fetchable (`entryFetch`),
 and the entry point in an executable section, outside our pieces, at the
 startup symbol: the `wf` and `init` parts of `LinkLoaded`, the image's
@@ -470,10 +489,10 @@ is checked:
 | PLAN.md condition | Where |
 |---|---|
 | instruction boundaries | `LinkCheck.instrOk` (the encoding has the layout's size, at the layout's address); `Disasm.decodeErrors` (the decoder reads the layout's size); `Disasm.disasmErrors` (`objdump` starts an instruction there, of that size); `place` and `pieceErrors` (pieces at their anchors, inside sections of their kind) |
-| data | `LinkCheck.dataDirOk`, `bssOk` (our `.rodata`/`.data` bytes, `.bss` zero), `sectionErrors` (permissions: read-only data not writable, no writable code, no data in the code range), `Elf.File.rawSection` (bytes and permissions as the loader maps them) |
+| data | `LinkCheck.dataDirOk`, `bssOk` (our `.rodata`/`.data` bytes, `.bss` zero), `sectionErrors` (a nonempty nonwritable, non-executable section is in the `.rodata` hull, no writable code, no data in the code range; the protection after relocation is the RELRO checks', below), `Elf.File.rawSection` (bytes and permissions as the loader maps them) |
 | symbols | `LinkCheck.symErrors` (every model symbol at its label's address; ours with the model's size, type and binding); `symTypeProblems` (the link model's winner, if ours, `STT_FUNC` or `STT_OBJECT`); `place` (one non-preemptible image symbol per anchor); `foreignMissing`; `boundaryProblems` (the externals' addresses); `weakTies` (no weak tie the link order settles) |
 | entry point | `Elf.File.toRawImage` and `entryProblems` (`e_entry` executable, outside our pieces, the startup symbol) |
-| an image Linux loads | `Elf.File.staticErrors` (the program-header table, no `PN_XNUM`, the segments), `segmentProblems` and `roSegmentProblems` (the segments' permissions in the code and read-only data ranges) |
+| an image Linux loads, within the checker's supported rules (for a dynamically loaded file, one `PT_GNU_RELRO` header at most) | `Elf.File.staticErrors` (the program-header table, no `PN_XNUM`, the segments), `segmentProblems` and `roSegmentProblems` (the segments' permissions in the code range and the `.rodata` hull); for a dynamically loaded file, `relroMapProblems` (at most one `PT_GNU_RELRO` header, its pages mapped) and no page executable (`relroMeetsExec`: in a full check through `dynamicProblems`, which also refuses a `.text` piece there; in `--loader-only` through `relroExecProblems`), and `Problem.relroDropped` in the model (no range the link left out) |
 | resolved relocations | `LinkCheck.instrOk` (`Fragment.resolve` against the model's addresses, in range) and `Linked.dirBytes` for data words; `relocProblems` (retained relocations of static kinds, every one read by its address, whatever section it names, except those of a relocation section of a section that is not loaded, `unloadedRelocs`); `LinkError.modifier` (no `sym@MOD`) |
 | branch targets | `LinkCheck.instrOk` (the resolved displacement's bytes); `Disasm.decodeErrors` and `disasmErrors` (the decoded or disassembled target is the model's label address); `callTargetProblems` (each destination, resolved at the branch's address, exactly a declared foreign function's address or the start of an instruction of ours) |
 | the asm library's decoder | `Disasm.decodeErrors` |
@@ -520,8 +539,12 @@ the invocation (objects, archives, `-l` libraries, assembly alone;
 mode). Without a `--unit` every byte would be foreign and the
 comparisons vacuous, so the check refuses to run unless `--loader-only`
 asks for the loader's view alone (`ImageCheck.loaderProblems`: the
-reader's loader view, no writable and executable section, and the
-startup symbol; it builds no model, so needs no environment return
+reader's loader view, no writable and executable section, the
+startup symbol, and, for a dynamically loaded file, the RELRO checks
+on the file alone: at most one `PT_GNU_RELRO` header, its pages mapped
+and none executable, `relroMapProblems` and `relroExecProblems`; it
+builds no model, so it cannot compare the ranges with the ones a link
+keeps (`Problem.relroDropped`), so needs no environment return
 label, and runs no disassembler, so needs no `objdump`; PR 18's third
 review). The disassembler is `objdump` (or `$VCC_OBJDUMP`); if it
 cannot be run the check fails. It runs with `LC_ALL=C` (the listing's
@@ -783,8 +806,9 @@ The model:
   executable defines lies in our pieces (a shared library binding to a
   definition of ours, say our `malloc` called by `libc.so.6` before
   `main`, is not modelled; `-rdynamic`/`-E` is refused); `PT_GNU_RELRO`,
-  which the loader makes read-only after relocation and the model maps
-  writable, from the page of its start to the page of its end, exclusive
+  which the loader makes read-only after relocation, during startup (the
+  kept ranges, `Linked.relro`, are in `Image.readOnly` from the first state;
+  docs/design/CODE-MODELS.md, D5), from the page of its start to the page of its end, exclusive
   (glibc rounds both ends down, so a trailing partial page stays
   writable), meets none of our pieces, no code (a `.text` piece, ours or
   foreign, or an executable segment: `PROT_READ` removes execute

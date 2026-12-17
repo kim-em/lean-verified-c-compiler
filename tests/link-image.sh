@@ -311,6 +311,10 @@ if "$cc" --check-image="$out/get-relro" --c-unit="$src/get-main.c" --foreign=get
     && { "$out/get-relro"; [ $? -eq 7 ]; }; then
   pass "a static image with PT_GNU_RELRO over an unrelated .data.rel.ro object passes (and returns 7)"
 else fail "the static -z relro image must pass and exit 7: $(head -3 "$out/err")"; fi
+corrupt_from get-relro get-relro2 relrodup \
+  && { if "$cc" --check-image="$out/get-relro2" --c-unit="$src/get-main.c" --foreign=get:0 2>"$out/err"; then
+         pass "a static image with two PT_GNU_RELRO headers passes (no dynamic loader applies them; the trusted static-startup premise)"
+       else fail "a static image's two inert PT_GNU_RELRO headers must pass: $(head -3 "$out/err")"; fi; }
 # PR 21's third review: a/io.c and b/io.c share a basename; their unit
 # tags (CUnit.tagOf, from the resolved path: b/io.c is emitted as
 # ./b/io.c and checked as b/io.c) differ, so their static k and their
@@ -332,9 +336,19 @@ printf 'int main(void) { return 0; }\n' > "$out/dyn.c"; gcc -no-pie -Wl,-z,lazy 
   || fail "link the dynamically linked minimal executables"
 reject "dynamically linked executable, lazy binding" "lazy binding: link with -z now" "$cc" --check-image="$out/dyn" --loader-only
 reject "a PIE, lazy binding" "lazy binding: link with -z now" "$cc" --check-image="$out/dyn-pie" --loader-only
-if gcc -pie -fpie -Wl,-z,now "$out/dyn.c" -o "$out/dyn-pie-now" && "$cc" --check-image="$out/dyn-pie-now" --loader-only 2>"$out/err"; then
+if gcc -pie -fpie -Wl,-z,now,-z,relro "$out/dyn.c" -o "$out/dyn-pie-now" && "$cc" --check-image="$out/dyn-pie-now" --loader-only 2>"$out/err"; then
   pass "a PIE (-z now): the loader's view"
 else fail "the -z now PIE's loader view must pass: $(head -3 "$out/err")"; fi
+# PIC PR 2 (docs/design/CODE-MODELS.md, D5): glibc applies only the last
+# PT_GNU_RELRO header, so a dynamically loaded file with two is refused
+# (ImageCheck.relroCountProblems), by the loader's view and by the full
+# check; a static file's headers are inert by the trusted premise on
+# static startup (no dynamic loader applies them), so two there pass.
+# The PIE and dyndemo are linked with -z relro, not relying on GNU ld's
+# configured default, since relrodup copies an existing header.
+corrupt_from dyn-pie-now dyn-pie-relro2 relrodup \
+  && reject "a PIE with two PT_GNU_RELRO headers (--loader-only)" "PT_GNU_RELRO headers: the dynamic loader applies only the last" \
+    "$cc" --check-image="$out/dyn-pie-relro2" --loader-only
 if "$cc" --check-image="$out/dyn-now" --loader-only 2>"$out/err"; then pass "a dynamically linked executable (-z now): the loader's view"
 else fail "the -z now executable's loader view must pass: $(head -3 "$out/err")"; fi
 # A version whose name hashes to 0 (#169's fourteenth review): GNU ld
@@ -383,7 +397,8 @@ corrupt_from dyn-now dyn-relro-entry relroentry \
   && gcc -no-pie -Wl,-z,now,-z,ibtplt,--emit-relocs "$out/dynMain.o" -o "$out/dynm-ibt" \
   && gcc -no-pie -Wl,--emit-relocs "$out/dynMain.o" -o "$out/dynm-lazy" \
   && gcc -no-pie -Wl,-z,now,--emit-relocs,-E "$out/dynMain.o" -o "$out/dynm-export" \
-  && gcc -no-pie -Wl,-z,now,--emit-relocs "$out/demo.o" "$out/aux.o" "$out/helper.o" -o "$out/dyndemo" \
+  && gcc -no-pie -Wl,-z,now,-z,relro,--emit-relocs "$out/demo.o" "$out/aux.o" "$out/helper.o" -o "$out/dyndemo" \
+  && gcc -no-pie -Wl,-z,now,-z,norelro,--emit-relocs "$out/demo.o" "$out/aux.o" "$out/helper.o" -o "$out/dyndemo-norelro" \
   || fail "link the dynamically linked units"
 checkd() { "$cc" --check-image="$1" --unit=dynMain --foreign=labs:1 "${@:2}"; }
 # Ends by exiting, not by a signal.
@@ -440,9 +455,30 @@ reject "our main in the dynamic symbol table (-E)" "the dynamic symbol table def
 corrupt_from dyndemo dyndemo-rel relat .rela.dyn 0 counter \
   && reject "a dynamic relocation writing our counter" "a dynamic relocation), which meets our pieces" \
     "$cc" --check-image="$out/dyndemo-rel" --unit=demo --unit=aux --foreign=helper:1
+# PIC PR 2 (D5): a header is optional; with -z norelro there is none,
+# and the full check passes.
+if ! readelf -lW "$out/dyndemo-norelro" > "$out/norelro.ph" 2>"$out/err"; then fail "dyndemo-norelro: readelf -l failed: $(head -3 "$out/err")"
+elif grep -q GNU_RELRO "$out/norelro.ph"; then fail "dyndemo-norelro: -z norelro left a PT_GNU_RELRO header"
+elif "$cc" --check-image="$out/dyndemo-norelro" --unit=demo --unit=aux --foreign=helper:1 2>"$out/err" \
+    && python3 -I -c 'import subprocess, sys
+r = subprocess.run([sys.argv[1]], capture_output=True)
+ok = r.returncode >= 0 and r.returncode != 127 and not r.stderr
+ok or print(f"run: status {r.returncode}, stderr {r.stderr[:200]!r}", file=sys.stderr)
+sys.exit(not ok)' "$out/dyndemo-norelro" 2>"$out/err"; then
+  pass "demo and aux linked with -z norelro (no PT_GNU_RELRO header) pass the full check (and run to a normal exit)"
+else fail "the -z norelro dyndemo must pass the full check and run: $(head -3 "$out/err")"; fi
+corrupt_from dyndemo dyndemo-relro2 relrodup \
+  && reject "two PT_GNU_RELRO headers" "PT_GNU_RELRO headers: the dynamic loader applies only the last" \
+    "$cc" --check-image="$out/dyndemo-relro2" --unit=demo --unit=aux --foreign=helper:1
+#     One run, both diagnostics: dynamicProblems' (.relro) and the
+#     model's (relroDropped).
 corrupt_from dyndemo dyndemo-relro relro 0x1100 \
-  && reject "PT_GNU_RELRO over our .data" "(PT_GNU_RELRO) meets our pieces" \
-    "$cc" --check-image="$out/dyndemo-relro" --unit=demo --unit=aux --foreign=helper:1
+  && { if "$cc" --check-image="$out/dyndemo-relro" --unit=demo --unit=aux --foreign=helper:1 2>"$out/err" >/dev/null; then
+         fail "PT_GNU_RELRO over our .data: accepted"
+       elif grep -qF -- "(PT_GNU_RELRO) meets our pieces, code or an object" "$out/err" \
+           && grep -qF -- "so the link left it out of the model's read-only ranges" "$out/err"; then
+         pass "PT_GNU_RELRO over our .data: rejected, by dynamicProblems and by the model"
+       else fail "PT_GNU_RELRO over our .data: wrong reason: $(head -3 "$out/err")"; fi; }
 #     glibc rounds PT_GNU_RELRO's end down to a page (PR 21's fifth
 #     review): a range ending inside the page of our .data leaves it
 #     writable, so the image passes.
@@ -963,7 +999,7 @@ reject "conflicting arities for one foreign function" "declared with different a
 reject "a call of our weak function whose foreign winner has no contract" "foreign code label wfn, which has no declared contract" \
   checkw "$out/wcall-foreign"
 corrupt_from rofar rogap stackload 0x405000 0x1000 6 \
-  && reject "a writable segment between two read-only ones" "maps memory in the read-only data range" check "$out/rogap"
+  && reject "a writable segment between two read-only ones" "maps memory in the .rodata hull" check "$out/rogap"
 corrupt ph74 phnum 74 && reject "74 program headers" "Linux loads a table of at most 4096 bytes" check "$out/ph74"
 reject "74 program headers (--loader-only)" "Linux loads a table of at most 4096 bytes" "$cc" --check-image="$out/ph74" --loader-only
 corrupt adup allocdup .comment .text && reject "two allocated sections at one range" "allocated sections .text and .comment overlap" check "$out/adup"
