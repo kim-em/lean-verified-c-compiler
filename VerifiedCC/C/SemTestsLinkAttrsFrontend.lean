@@ -45,8 +45,9 @@ the forms resolution relies on and its results on them:
   `static` one (`rootFn`), whose callee's sectioned static counts;
 * `frontend_called_pack_static`: so does a call of an inline-only body
   using the pack, which GCC inlines (`liveFns`);
-* `frontend_static_inline_tls_dead`: an unreferenced `static inline`
-  body refers to nothing GCC emits (`staticInlineDead`, `liveExtRef`);
+* `frontend_static_inline_uses_kept`: the uses of an unreferenced
+  `static inline` body, which resolution keeps, count (`liveUsedSyms`,
+  `liveExtRef`);
 * `frontend_replaced_inline_statics`: a known imprecision, the statics
   of a replaced GNU `inline` body (a spurious refusal);
 * `frontend_pack_static_dead`: a block-scope `static` of an uncalled
@@ -250,20 +251,23 @@ theorem frontend_called_pack_static : True := by
     check "no copy of g" (L'.units.all fun Q => Q.functions.size == p.functions.size)
   trivial
 
-/-- An unreferenced `static inline` `h`, the only user of an undefined
-weak `_Thread_local int t`: GCC 11.5 at `-O0` and `-O2` emits neither
-`h` nor a reference to `t`, and the program links and runs, so `t` is
-no live reference (`staticInlineDead`, `liveExtRef`) and `nullTls` does
-not refuse it. -/
-theorem frontend_static_inline_tls_dead : True := by
+/-- An unreferenced `static inline` `h`, the only user of a `missing`
+or of an undefined weak `_Thread_local int t`: GCC 11.5 at `-O0` and
+`-O2` emits neither `h` nor a reference to them, but resolution keeps
+`h`, so `missing` stays a symbol of the link and its use counts
+(`liveUsedSyms`, so `weakRefs` asks for a definition). The use of `t`
+counts too (`liveExtRef`, so `nullTls` refuses): a spurious refusal,
+the conservative direction. -/
+theorem frontend_static_inline_uses_kept : True := by
   run_tac do
+    let p ← parseOk (kE ++ " int missing(void); static inline int h(void) { return missing(); }
+      int main(void) { return 0; }")
+    check "missing used" ((liveUsedSyms p).contains "missing")
+    check "missing a symbol after resolution"
+      (((linked [p]).resolveWith LinkEnv.plain noInl).syms.contains ⟨none, "missing"⟩)
     let p ← parseOk (kE ++ " _Thread_local int t __attribute__((weak));
       static inline int h(void) { return t; } int main(void) { return 0; }")
-    check "t used by h" ((usedSyms p).contains "t")
-    check "t not live" (!(linked [p]).liveExtRef "t")
-    let p ← parseOk (kE ++ " _Thread_local int t __attribute__((weak));
-      static inline int h(void) { return t; } int main(void) { return h(); }")
-    check "t live once called" ((linked [p]).liveExtRef "t")
+    check "t live" ((linked [p]).liveExtRef "t")
   trivial
 
 /-- Codex's case: an uncalled C99 `inline int helper(void)` with

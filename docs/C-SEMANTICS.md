@@ -5273,21 +5273,17 @@ covers every such call that could be valid, not only one otherwise
 ready (`CallReady`): a call through a function type whose parameter is
 the compatible integer type, `((void (*)(unsigned))cb)(1u)` for `void
 cb(enum u)`, is compatible (6.7.2.2p4, 6.7.6.3p15), so it too is
-outside the domain rather than undefined. (`Linked.CompatTy` sees that
-compatibility itself since #220, so `EnumCompatTy` and `alignEnums`
-below are now redundant with it; a follow-up removes them.) `IntEnumCall` asks what
+outside the domain rather than undefined. `IntEnumCall` asks what
 `CallReady` asks of a call into the units (a live callee, operands
 that do not conflict, every argument passable and not the missing value
 of a call, compatible types, agreeing arguments in number and type),
-with an enumerated type compatible with its compatible integer type
-at every position outside structures and unions (`EnumCompatTy`,
-`alignEnums`: a complete enumerated type facing a type other than an
-enumerated one is replaced by its compatible integer type, and two
-facing each other are still compared by `Linked.enumRel`, so each
-position may match either way; an incomplete one, a GNU forward
-declaration `enum P;` whose recorded compatible type is the frontend's
-placeholder, is not replaced, so `enum P *` and `unsigned *` stay
-incompatible; `enum_compat_ty`, `enum_fun_compat`). So `((void (*)(unsigned, unsigned
+with the same compatibility, `Linked.CompatTy`, under which a complete
+enumerated type is compatible with its compatible integer type at every
+position (*Type compatibility*, `Linked.enumRel`; an incomplete one, a
+GNU forward declaration `enum P;` whose recorded compatible type is the
+frontend's placeholder, is not, so `enum P *` and `unsigned *` stay
+incompatible; `enum_compat_ty`, `enum_fun_compat`,
+`enum_compat_array_atomic`). So `((void (*)(unsigned, unsigned
 *))cb2)(1u, 0)` for `void cb2(enum u, enum u *)` is outside the domain
 too (6.7.6.1p2), a call through `void (*)()` into `void cb(enum u)` is
 when `unsigned int`, the compatible type, is unchanged by the default
@@ -7291,12 +7287,15 @@ block-scope statics of an `always_inline` inline-only function it
 calls (`frontend_static_caller_section`: a `static const int k` in
 `my_sec` conflicts with a modifiable `int g` there). At `-O2` it emits
 neither, so counting them is the conservative direction. The uses of
-an unreferenced `static inline` body do not count either
-(`staticInlineDead`, `liveProg`): GCC 11.5 at `-O0` and `-O2` emits no
-reference from it, so its use of an undefined weak `_Thread_local int
-t` is no live reference and `nullTls` does not refuse the link
-(`frontend_static_inline_tls_dead`). Its block-scope statics still
-count, the conservative direction. GCC emits nothing for a definition
+an unreferenced `static inline` body still count (`liveProg` keeps it),
+though GCC 11.5 at `-O0` and `-O2` emits no reference from it.
+Resolution keeps the body, so its references stay symbols of the link
+(`unitSyms`), and a reference that resolves to nothing would get
+storage of its own. So a strong `missing` used only there needs a
+definition (`weakRefs`), and a use there of an undefined weak
+`_Thread_local int t` is refused (`nullTls`), though GCC links both
+(`frontend_static_inline_uses_kept`: a spurious refusal, the
+conservative direction). GCC emits nothing for a definition
 nothing refers to at any optimisation level: GCC 11.5 at `-O0` and
 `-O2` emits neither its body nor its block-scope statics. It gets no
 copy, its uses do not count (`liveProg`), its calls are no direct calls
@@ -7373,8 +7372,8 @@ GCC emits nothing for makes is not counted (`liveUsedSyms`,
 `liveProg`). Such a body is an inline-only one that nothing GCC emits
 refers to, with `__builtin_va_arg_pack_len()` or
 `__builtin_va_arg_pack()` (`pack_refs_not_live`) or without them
-(`inline_chain_dead`), or an unreferenced `static inline` one
-(`staticInlineDead`). GCC emits nothing for that body, so the GNU link
+(`inline_chain_dead`). An unreferenced `static inline` body is no
+exception: resolution keeps it, and its uses count. GCC emits nothing for the inline-only body, so the GNU link
 needs no definition, while C17 6.9p5 bases the requirement on use in an
 expression, not on what is emitted. The use may also be a reference that
 only a typed static initialiser keeps (`_Bool b = f;`, whose flat form

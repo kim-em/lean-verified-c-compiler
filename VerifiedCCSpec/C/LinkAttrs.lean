@@ -577,6 +577,13 @@ def initRefs (h : GlobalVar) : List String :=
         (staticScalars i.typed).flatMap exprRefs
     | none => []
 
+/-- `step` applied `n` times from `l`, stopping early once a round
+changes nothing: from that round on, every round would give the same
+list. -/
+def liveLoop (step : List String → List String) : Nat → List String → List String
+  | 0, l => l
+  | n + 1, l => let l' := step l; if l' == l then l else liveLoop step n l'
+
 /-- `g` is a function body GCC emits whether or not anything refers to
 it: an external definition, one marked `used` (GCC emits a `static
 __attribute__((used))` function nothing refers to, and what it calls),
@@ -601,18 +608,23 @@ function not found (every `Linked.ownedBy`-like static whose owner,
 `bodyAt`, is neither). An unreferenced `static inline` or inline-only
 `helper` that is the only caller of `f` keeps neither, nor does a call
 of `f` in its own body. Each round adds what the functions found so far
-refer to, so the set is complete after as many rounds as `P` has
-functions (a chain of references visits each at most once): the bound
-is exact, not a cut-off. -/
+refer to (the rounds only grow the set, `liveLoop`), so the set is
+complete after as many rounds as `P` has functions (a chain of
+references visits each at most once): the bound is exact, not a
+cut-off. The references of each body and initialiser, and the owner of
+each block-scope static, are found once, before the rounds. -/
 def liveFns (P : Program) : List String :=
-  Nat.repeat (fun live =>
+  let fns := P.functions.toList.map fun g => (g, fnRefs g)
+  -- Every object: the roots of liveness, a dead static excluded by its owner.
+  let objs := P.globals.toList.map fun h =>
+    (if h.linkage == .none && h.declLocs.toList.any (·.scope == .block) then some (bodyAt P h.loc.offset) else none,
+      initRefs h)
+  liveLoop (fun live =>
       let root (g : FunctionDecl) : Bool := rootFn g || live.contains g.symbol
       let emitted (o : String) : Bool := P.functions.toList.any fun g => g.symbol == o && root g
-      let refs := (P.functions.toList.filter root).flatMap
-          fnRefs ++
-        -- Every object: the roots of liveness, a dead static excluded by its owner.
-        (P.globals.toList.filter fun h => !(h.linkage == .none && h.declLocs.toList.any (·.scope == .block)) ||
-          (bodyAt P h.loc.offset).all emitted).flatMap initRefs
+      let refs := (fns.filter fun gr => root gr.1).flatMap
+          (·.2) ++
+        (objs.filter fun (o, _) => o.all fun b => b.all emitted).flatMap (·.2)
       P.functions.toList.filterMap fun f =>
         if (f.definition == .internal || f.definition == .inlineOnly) && refs.contains f.symbol then
           some f.symbol
@@ -622,25 +634,24 @@ def liveFns (P : Program) : List String :=
 /-- `f` is one of `liveFns P`. -/
 def liveFn (P : Program) (f : String) : Bool := (liveFns P).contains f
 
+/-- `bodyDead`, given the functions `liveFns` finds (`live`). -/
+def bodyDeadIn (live : List String) (f : FunctionDecl) : Bool :=
+  f.definition == .inlineOnly && !live.contains f.symbol
+
 /-- An inline-only definition of `P` that GCC emits nothing for, at any
 optimisation level: one that nothing GCC emits refers to (`liveFn`).
 GCC 11.5 at `-O0` and `-O2` emits neither the body nor its block-scope
 statics. -/
-def bodyDead (P : Program) (f : FunctionDecl) : Bool :=
-  f.definition == .inlineOnly && !liveFn P f.symbol
+def bodyDead (P : Program) (f : FunctionDecl) : Bool := bodyDeadIn (liveFns P) f
+
+/-- `emittedFn`, given the functions `liveFns` finds (`live`). -/
+def emittedFnIn (live : List String) (g : FunctionDecl) : Bool :=
+  rootFn g || live.contains g.symbol
 
 /-- `g` is a function body GCC emits: a root (`rootFn`) or one of
 `liveFns P` (a `static` or inline-only one that what GCC emits refers
 to). -/
-def emittedFn (P : Program) (g : FunctionDecl) : Bool :=
-  rootFn g || liveFn P g.symbol
-
-/-- `f` is a `static inline` definition GCC emits nothing for: nothing
-GCC emits refers to it (`emittedFn`). GCC 11.5 at `-O0` and `-O2` emits
-no body for it, and no reference from it. Its block-scope statics are
-still counted (`emittedObj`), the conservative direction. -/
-def staticInlineDead (P : Program) (f : FunctionDecl) : Bool :=
-  f.definition == .internal && f.isInline && !emittedFn P f
+def emittedFn (P : Program) (g : FunctionDecl) : Bool := emittedFnIn (liveFns P) g
 
 /-- A body of unit `u` (`P`) that resolution keeps (not a dropped weak
 definition's) and GCC emits (`emittedFn`) calls `f` directly
@@ -650,13 +661,23 @@ direct call (`p = f`) is not one. The body of an inline-only definition
 GCC emits nothing for (`bodyDead`), or of an unreferenced `static
 inline` function, is not counted: its calls never run. -/
 def Linked.directlyCalled (LE : LinkEnv) (L : Linked) (u : Nat) (P : Program) (f : String) : Bool :=
-  P.functions.toList.any fun g => !L.dropped LE u g.symbol g.linkage g.attrs && emittedFn P g && callsIn g f
+  let live := liveFns P
+  P.functions.toList.any fun g => !L.dropped LE u g.symbol g.linkage g.attrs && emittedFnIn live g && callsIn g f
+
+/-- `deadStatic`, given the functions `liveFns` finds (`live`). -/
+def deadStaticIn (P : Program) (live : List String) (g : GlobalVar) : Bool :=
+  P.functions.toList.any fun f => bodyDeadIn live f && ownedBy P f.symbol g
 
 /-- `g` is a block-scope `static` of such a definition (`ownedBy`), which
 GCC emits neither (GCC 11 at `-O0` emits no `p` for `static int *const p
 = &missing;` in it, and no relocation for `missing`). -/
-def deadStatic (P : Program) (g : GlobalVar) : Bool :=
-  P.functions.toList.any fun f => bodyDead P f && ownedBy P f.symbol g
+def deadStatic (P : Program) (g : GlobalVar) : Bool := deadStaticIn P (liveFns P) g
+
+/-- The objects of `P` GCC emits (`emittedObj`), the functions `liveFns`
+finds computed once. -/
+def emittedObjs (P : Program) : List GlobalVar :=
+  let live := liveFns P
+  P.globals.toList.filter fun g => !deadStaticIn P live g
 
 /-- **The objects of unit `P` that GCC emits**: all but the block-scope
 statics of inline-only bodies GCC emits nothing for (`deadStatic`), which
@@ -677,16 +698,19 @@ def emittedObj (P : Program) (g : GlobalVar) : Bool := !deadStatic P g
 
 /-- `P` without what GCC emits nothing for: the inline-only definitions
 GCC emits nothing for (`bodyDead`) and their block-scope statics
-(`deadStatic`), and the unreferenced `static inline` definitions
-(`staticInlineDead`). -/
+(`deadStatic`). An unreferenced `static inline` body stays: GCC emits
+nothing for it either, but resolution keeps it, so its references stay
+symbols of the link (`unitSyms`), which must resolve (a spurious
+refusal, the conservative direction). -/
 def liveProg (P : Program) : Program :=
-  { P with functions := ⟨P.functions.toList.filter fun f => !bodyDead P f && !staticInlineDead P f⟩,
-           globals := ⟨P.globals.toList.filter fun g => emittedObj P g⟩ }
+  let live := liveFns P
+  { P with functions := ⟨P.functions.toList.filter fun f => !bodyDeadIn live f⟩,
+           globals := ⟨emittedObjs P⟩ }
 
-/-- The symbols `P` uses (`usedSyms`) but in what GCC emits nothing for
-(`liveProg`): GCC 11 at `-O0` emits no relocation for a `missing` that an
-inline-only body nothing calls calls, or that an unreferenced `static
-inline` body calls. -/
+/-- The symbols `P` uses (`usedSyms`) in what GCC emits (`liveProg`),
+not those of what it emits nothing for: GCC 11 at `-O0` emits no
+relocation for a `missing` that only an inline-only body nothing calls
+calls. -/
 def liveUsedSyms (P : Program) : List String := usedSyms (liveProg P)
 
 /-- The type is a pointer type. -/
@@ -733,14 +757,15 @@ whose block-scope statics are dropped (`deadStatic`), or for one using
 `__builtin_va_arg_pack`, which no call uses (`inlineUsable`). -/
 def Linked.resolveUnit (LE : LinkEnv) (L : Linked) (ch : LinkChoice) (u : Nat) (P : Program) : Program :=
   let r := L.refMap LE ch u P
+  let live := liveFns P
   { P with
-    globals := ⟨(P.globals.toList.filter (fun g => r.ren g.symbol == g.symbol && emittedObj P g)).map
+    globals := ⟨(P.globals.toList.filter (fun g => r.ren g.symbol == g.symbol && !deadStaticIn P live g)).map
         (L.resolveGlobal LE u r) ++
       -- Every renamed object: an alias, which a dead static is not.
       (P.globals.toList.filter (fun g => r.ren g.symbol != g.symbol)).map (L.resolveGlobal LE u r)⟩,
     functions := ⟨(P.functions.toList.filter (fun f => r.ren f.symbol == f.symbol)).map (L.resolveFun LE u r) ++
       (P.functions.toList.filter (fun f => r.ren f.symbol != f.symbol)).map (L.resolveFun LE u r) ++
-      (P.functions.toList.filter fun f => f.definition == .inlineOnly && !bodyDead P f && !usesVaPack f).map
+      (P.functions.toList.filter fun f => f.definition == .inlineOnly && !bodyDeadIn live f && !usesVaPack f).map
         (inlineCopy ch u r)⟩ }
 
 /-- The typed initialisers' references of what GCC emits (`liveProg`): a
@@ -833,7 +858,8 @@ in a section, nor does a block-scope `static` GCC does not emit,
 `deadStatic`), with what each holds: code (0), modifiable data (1) or
 read-only data (2). -/
 def sectionUses (P : Program) : List (String × Nat) :=
-  P.globals.toList.filterMap (fun g => if g.status = .declaration ∨ emittedObj P g = false then none else
+  let live := liveFns P
+  P.globals.toList.filterMap (fun g => if g.status = .declaration ∨ deadStaticIn P live g then none else
     g.attrs.sectionName.map fun n => (n, if roObj g.type then 2 else 1)) ++
   P.functions.toList.filterMap (fun f => if f.definition = .none then none else
     f.attrs.sectionName.map fun n => (n, 0))
@@ -1725,7 +1751,7 @@ theorem resolveOK_plain {L : Linked} (h : L.plain = true) : Linked.ResolveOK Lin
     simp [Linked.dropped, hgd P (hu u P hP) g hg' hd] at hdr
   · intro P hP g _ hd
     exfalso
-    simp only [deadStatic, bodyDead, List.any_eq_true, Bool.and_eq_true] at hd
+    simp only [deadStatic, deadStaticIn, bodyDeadIn, List.any_eq_true, Bool.and_eq_true] at hd
     obtain ⟨f, hf', hb⟩ := hd
     have hi : (f.definition == .inlineOnly) = true := by first | exact hb.1.1 | exact hb.1
     exact (hf P hP f hf').2 (by revert hi; cases f.definition <;> decide)
