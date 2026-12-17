@@ -3476,8 +3476,8 @@ regardless), is judged by the
 pointer it starts from
 (`ptrConvQualOnly`, `ptrCastBase`, `elemReprBase`, `arrReprBase`): a pointer
 converted to another type and back, where defined, compares equal to
-the original (6.3.2.3p1, p7), and in this model it is the same pointer, to the same
-object (`Conv.ptrToPtr` and `Conv.castPtr` keep the value, provenance
+the original (6.3.2.3p1, p7), and in this model it is the same pointer
+(`Conv.ptrToPtr` and `Conv.castPtr` keep the value, provenance
 included), so `((union u *)(void *)&g)->c` and `*(char *)(void *)&g.c` are member
 accesses as `g.c` is, while `*(unsigned char *)(void *)&g.i` is a
 character view of `g.i` (`void_roundtrip_lvalues`). The void-pointer

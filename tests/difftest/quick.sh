@@ -130,9 +130,11 @@ then pass "feature voidptr: the generated explicit void * casts are admitted lex
 else fail "feature voidptr: generator or lexical check (exit $rc without --allow voidptr)"; fi
 # Casts to void * and to int * on lines of their own: each is reported
 # without --allow voidptr, and neither with it.
-printf 'int x;\nvoid *f(void) { return (void *)&x; }\nint *g(void *v) { return (int *)v; }\n' > "$out/vpiso.c"
+# A chained cast, (int *)(void *)&x, is reported twice, once per cast.
+printf 'int x;\nvoid *f(void) { return (void *)&x; }\nint *g(void *v) { return (int *)v; }\nint h(void) { return *(int *)(void *)&x; }\n' > "$out/vpiso.c"
 py "$here/check_slice.py" "$out/vpiso.c" > "$out/vpiso.log" 2>&1; rc=$?
 if [ "$rc" -eq 1 ] && grep -q ':2: cast$' "$out/vpiso.log" && grep -q ':3: cast$' "$out/vpiso.log" \
+   && [ "$(grep -c ':4: cast$' "$out/vpiso.log")" -eq 2 ] \
    && py "$here/check_slice.py" --allow voidptr "$out/vpiso.c" >/dev/null
 then pass "feature voidptr: the lexical check reports an isolated cast to void * and to int * only without --allow voidptr"
 else fail "feature voidptr: the lexical check on isolated void * and int * casts (exit $rc)"; fi

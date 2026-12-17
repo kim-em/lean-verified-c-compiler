@@ -1972,19 +1972,19 @@ for f in "$root"/tests/intake/accept-libc/*.c; do
       got=$(grep -cE "R_X86_64_PLT32 +$c-0x" "$o/relocs.txt")
       [ "$got" -ge "$want" ] || miss="$miss $c ($got of $want)"
     done
-    if [ -z "$miss" ]; then pass "accept-libc $n: lean-cc's object calls the C library at each site ($calls)"
+    if [ -z "$miss" ]; then pass "accept-libc $n: lean-cc's object has at least the call relocations its calls: line names, per function ($calls)"
     else fail "accept-libc $n: lean-cc's object has too few call relocations:$miss"; fi
   else fail "accept-libc $n: objdump -r of lean-cc's object"; fi
   # Executed calls: gcc's program and lean-cc's object, each linked with
   # wrappers (ld --wrap) that count the calls of malloc, free, memset and
   # memcpy, one line per call in order with its byte count (and free's
   # null arguments), and forward them to the C library, must both exit 0
-  # printing NAME.stdout and record the same calls of every function the
-  # `calls:` line names, each called at least as often as the line names
-  # it (a skipped, inlined or misdirected call changes the record). The relocation
+  # printing NAME.stdout and record the same calls, every wrapped call
+  # (also of a function the `calls:` line does not name), each function
+  # the line names called at least as often as it names it (a skipped,
+  # inlined, added or misdirected call changes the record). The relocation
   # count above is a separate, static check.
   wraps="-Wl,--wrap=malloc -Wl,--wrap=free -Wl,--wrap=memset -Wl,--wrap=memcpy"
-  named=$(printf '^%s \n' $(printf '%s\n' $calls | sort -u))
   if gcc -O0 -c "$libc_wrap" -o "$o/wrap.o" \
      && gcc -O0 -fno-builtin "$f" "$o/wrap.o" $wraps -o "$o/gcc-traced" \
      && gcc "$o/lean.o" "$o/wrap.o" $wraps -o "$o/lean-traced"; then
@@ -1992,7 +1992,7 @@ for f in "$root"/tests/intake/accept-libc/*.c; do
     for w in gcc lean; do
       "$o/$w-traced" > "$o/$w-traced.stdout" 2> "$o/$w-traced.stderr" || trc=1
       cmp -s "$o/$w-traced.stdout" "${f%.c}.stdout" || trc=1
-      grep -f <(printf '%s' "$named") "$o/$w-traced.stderr" > "$o/$w-trace.txt"
+      cp "$o/$w-traced.stderr" "$o/$w-trace.txt"
     done
     for c in $(printf '%s\n' $calls | sort -u); do
       want=$(printf '%s\n' $calls | grep -cx "$c")

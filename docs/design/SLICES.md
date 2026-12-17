@@ -241,7 +241,7 @@ The glibc declarations of `<string.h>`, `<stdio.h>` and `<stdlib.h>`
 with `const` and `restrict` parameters are now in the intake when called
 (`strlen`, `strcpy`, `strcmp`, `strchr`, `strtol`, `puts`, `fputs`,
 `fopen`, `getenv`, ...). Since the `void *` slice (*`void *`*, below)
-glibc's `NULL`, `((void *)0)`, a null pointer constant (C17 6.3.2.3p3), is
+The host headers' `NULL`, `((void *)0)`, a null pointer constant (C17 6.3.2.3p3), is
 in too, so `strtol(s, NULL, 10)` is (`tests/run.sh`'s qualifiers header
 test; it was refused, `slice.type`, before
 that slice), and so are the functions with `void *` and `const void *`
@@ -694,7 +694,7 @@ which changes which unsequenced accesses are undefined.
   structure or union pointer `p` the order matters to the intake:
   `p == (0, v)` converts `v` to the structure pointer, a conversion
   `Slice.checkBackCast` refuses (below), while `(0, v) == p` is in; a
-  null pointer constant (`p == NULL` with glibc's `((void *)0)`) is in
+  null pointer constant (`p == NULL` with the host headers' `((void *)0)`) is in
   in either order (`Slice.nullStart`). This is the slice's rule on the frontend's elaborated
 node: an implicit conversion still has to satisfy C's constraints, which
 the frontend checks first (`int *f(long *p) { return p; }`
@@ -720,8 +720,7 @@ there; the cast `int *f(long *p) { return (int *)p; }` is admitted, while
   access through `q` is refused (`slice.expr`,
   `tests/intake/reject/voidptr-cond.c`) when `q` goes through a pointer
   conversion whose starts, through the arms of the conditionals of its
-  chain, the semantics classifies differently (one a member, the other
-  possibly a representation): `*(char *)(k ? (void *)&g.c : (void
+  chain, the semantics classifies differently (see `Slice.checkCondArms`): `*(char *)(k ? (void *)&g.c : (void
   *)&g.i)` (`Slice.mixedConv`), or past a start, below a conversion,
   through a conditional whose arms differ
   (`*(unsigned char *)(void *)((k ? g.b : (unsigned char *)&g.i) + 1)`), or through a
@@ -837,9 +836,9 @@ there; the cast `int *f(long *p) { return (int *)p; }` is admitted, while
   (docs/C-SEMANTICS.md, *External contracts*). None of `malloc`, `free`,
   `memset` or `memcpy` has a specific contract in the repository: an
   environment that gives none has the default `Contract.any`
-  (`EnvSpec.contract`), so refinement covers programs that call them
-  (the environment's responses, its allocations among them, are in the
-  trace). The safety corollary (`SafeStatement`) applies, as always, to
+  (`EnvSpec.contract`); what refinement then covers, under its image and
+  environment premises: see `RefinesStatement` and *What the traces cover*
+  in `VerifiedCCSpec/Correctness.lean`. The safety corollary (`SafeStatement`) applies, as always, to
   a program that is safe in the given environment; the repository
   supplies no libc-specific environment whose contracts guarantee what
   a caller relies on to be safe (for `malloc(n)` with `n > 0`, a
