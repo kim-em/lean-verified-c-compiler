@@ -1,7 +1,7 @@
 # Code models (milestone 6): PIE, then PIC shared libraries
 
 Status: **PIE landed (#150, #169, #187); PIC shared libraries designed
-(section 10).** PLAN.md, milestone 6, asks for the
+(section 10), its PRs 2 (#304) and 3 implemented.** PLAN.md, milestone 6, asks for the
 code-model slices "PIE, then PIC shared libraries", each with the link
 model's lowering theorems. This note fixes what changes for a
 position-independent executable (PIE). Shared libraries are section 10. Measurements are from this host: gcc 11.5
@@ -562,10 +562,13 @@ Then:
   preprocessor alone includes (its implicit `stdc-predef.h`) that
   defines, redefines or `#undef`s one of the macros, is an unsupported toolchain
   setup that the probe does not detect (docs/DRIVER.md, *Known
-  restriction*; the coordinator, on #187's twelfth review; #324). The flags change nothing else: for the same
-  preprocessed translation unit the code is the same (section 1), though
-  a source that branches on these macros compiles the branch its level
-  selects. `-fpic`/`-fPIC` and `-shared` stay refused until the PIC
+  restriction*; the coordinator, on #187's twelfth review; #324). Beyond the macros, the flags
+  select `Opts.codeModel` (`nonPic` at level 0, `pie` otherwise; PIC PR 3)
+  and the level the unit record holds: for the same preprocessed
+  translation unit the code is the same (section 1), though
+  a source that branches on these macros compiles the branch the
+  macros' values select (its level's, unless an override such as
+  `-U__PIE__` changes them). `-fpic`/`-fPIC` and `-shared` stay refused until the PIC
   slice;
 * a configure-time probe that links a `-fno-pie` object of ours into a
   PIE, or the other way round, links: the code-model flags never stop
@@ -1551,12 +1554,12 @@ Each PR is reported before it starts.
 
 1. This section. No code.
 2. **TRUSTED**: `PT_GNU_RELRO` in the model (D5).
-3. The compiler: a local alias for every exported function, with its
-   emission proofs (D1), and the code model's call lowering theorem
-   over `SimCall`'s proof (*What GCC emits*, above), in a PIC compile (`-fpic`, `-fPIC`) only, and
-   only for a non-weak definition. Verified emission then depends on
-   the unit's code model, which `Compile.Opts` (`unitTag` and `profile`
-   today) does not hold. PR 3 adds it to `Opts`
+3. **TRUSTED**: the compiler: when `Compile.Opts.codeModel = .pic`
+   only, a local alias for every emitted non-weak function definition
+   with external linkage, with its emission proofs (D1); and, for every
+   code model, the import call's lowering theorem over `SimCall`'s
+   proof (*What GCC emits*, above; `importCall_lowering`). Verified emission then depends on
+   the unit's code model, which PR 3 adds to `Opts`
    (`VerifiedCCSpec/Compile/Error.lean`). That moves the statements'
    dependency fingerprints and goldens but leaves the text of
    `VerifiedCCSpec/Correctness.lean` unchanged. So PR 3 waits for Kim
@@ -1574,6 +1577,29 @@ Each PR is reported before it starts.
    `wcall-foreign` fixture, `tests/link-image.sh`). In a library, a
    call to a weak definition is likewise left to the link, where
    `-Bsymbolic-functions` binds it to the definition that won.
+   Status: implemented. `Opts.codeModel` is the asm library's
+   `CodeModel`, with no default; the driver sets `nonPic` or `pie`
+   (`Driver.CUnit.codeModelOf`) until PR 6 selects `pic`. Under `pic`,
+   `emitFunc` (`Backend/X64/Emit.lean`) starts with `entryLabels`, which puts the alias `.Lv<encTag tag>_<fi>_a` (from `aliasCode`; `fi` the
+   function's zero-based position in `Mx.Unit.funcs`, the unit's function
+   definitions, internal ones included; an earlier declaration can set
+   where a definition comes in that order, as in `srcFwd` of
+   `Compile/CodeModelTests.lean`) just before an external
+   function's label, and `callLabel` (`Backend/X64/Seq.lean`) sends the unit's direct calls of
+   its own external functions to it. The compiler emits no weak
+   definition. The call lowering theorem is `importCall_lowering`
+   (`Proof/Emit/SimCall.lean`; see it for its premises): an import
+   call is `call f.name`, and its step is one `Open.Step` to
+   `Image.addr f.name`, with the return address pushed.
+   `ev_call_direct` uses its effect (`importCall_wp`), and takes the
+   push fault apart (`ev_call_pushFault`). In a checked ELF image that
+   gives the import a PLT symbol (`Elf.File.pltSymbols`, today for
+   dynamically linked executables; PR 4 adds shared objects) that address
+   is the PLT entry; for a foreign function linked into the image it is
+   the function's own. The tests
+   (`Compile/CodeModelTests.lean`) check the emitted labels and calls,
+   and the placed targets of the calls in model links (PIC with PIC, with
+   non-PIC, and with a foreign `imp`).
 4. **TRUSTED**: the reader and the check of a shared object. It accepts
    an `ET_DYN` file without `DF_1_PIE` or `PT_INTERP`, and checks our
    ELF exports. Three lists stay distinct. The model's symbols
@@ -1779,7 +1805,22 @@ Each PR is reported before it starts.
    public `f` names the foreign body while a local alias still calls
    ours. The image check refuses that link: the symbol's address does
    not match our checked definition. A fixture covers that override
-   case, and another links a `-fPIC -c` unit into a PIE and checks it. Tests compile a unit
+   case, and another links a `-fPIC -c` unit into a PIE and checks it.
+   For each driver call site that compiles a unit (`compileToAsm`,
+   `compileCSrc`, `compileRecorded`, `AstRecord.checkWith`), a test at a
+   PIC level observes the code model reaching that compile (PR 3's tests
+   observe only the level, since `nonPic` and `pie` emit the same code):
+   for `compileToAsm` and `compileCSrc`, the assembly carries the
+   aliases; for the replays (`compileRecorded`, `checkWith`), the
+   fixture is an alias-bearing compile, checked so on its own, and the
+   test asserts the replay's assembly-hash comparison (the record's
+   stale-unit gate in `--check-image`, the asm digest in the record
+   check), which a replay under another model fails even where the
+   linked bytes agree (`call g` and `call .Lv…_a` can link alike). For
+   `checkWith`, that needs the AST record to name the PIC kind too: its
+   `config.codegen` gets the code-model kind beside the level, the proof
+   identity and the writer take `pic` from it, and the checker replays
+   under it. Tests compile a unit
    that calls one of its own definitions with `-fPIC -c`, then make a
    separate checked `-shared` link, and build the same library in one
    `-fPIC -shared` invocation. Both are checked by their own `-shared` link.

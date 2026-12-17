@@ -492,7 +492,7 @@ theorem emitUnit_files (o : Opts) (m : Mx.Unit) (alloc : Mx.Func → Assignment)
 theorem emitUnit_mem_sections {o : Opts} {m : Mx.Unit} {alloc : Mx.Func → Assignment} {s : Section x86_64}
     (hs : s ∈ (emitUnit o m alloc).asm.sections) :
     ∃ k es, s = { name := secName k, items := (EItem.dir (.label (startLabel o k)) :: es).map EItem.toItem } ∧
-      (k = .text ∧ es = (m.funcs.zipIdx.map fun (f, fi) => (f, emitFunc o fi f (alloc f))).flatMap
+      (k = .text ∧ es = (m.funcs.zipIdx.map fun (f, fi) => (f, emitFunc o (funcNames m) fi f (alloc f))).flatMap
           (fun (_, c) => EItem.ofCode c) ∨
        k ≠ .text ∧ es = ((m.globals.filterMap fun g => g.init.map fun items => (g, items, globalKind g items)).filter
           (·.2.2 == k)).flatMap fun (g, items, _) => emitGlobal o m g items (k == .bss)) := by
@@ -606,7 +606,7 @@ theorem emitGlobal_itemOk {o : Opts} {m : Mx.Unit} {p : Program x86_64} {g : Lc.
 the items of the functions' code are (`text`, owed: the instruction forms
 and references of `Backend/X64/Seq.lean`'s sequences). -/
 theorem emitUnit_items {o : Opts} {m : Mx.Unit} {alloc : Mx.Func → Assignment} (hn : NamesOk o m)
-    (text : ∀ fi f, (f, fi) ∈ m.funcs.zipIdx → ∀ d ∈ emitFunc o fi f (alloc f),
+    (text : ∀ fi f, (f, fi) ∈ m.funcs.zipIdx → ∀ d ∈ emitFunc o (funcNames m) fi f (alloc f),
       ItemOk (emitUnit o m alloc).asm .text (.kraken d)) :
     ∀ s ∈ (emitUnit o m alloc).asm.sections, ∀ it ∈ s.items, ItemOk (emitUnit o m alloc).asm s.name it := by
   intro s hs it hit
@@ -639,7 +639,7 @@ theorem emitUnit_items {o : Opts} {m : Mx.Unit} {alloc : Mx.Func → Assignment}
 references), and the label and symbol tables (validity and distinctness
 of the generated names). -/
 structure EmitResidual (o : Opts) (m : Mx.Unit) (al : Mx.Func → Assignment) : Prop where
-  text : ∀ fi f, (f, fi) ∈ m.funcs.zipIdx → ∀ d ∈ emitFunc o fi f (al f),
+  text : ∀ fi f, (f, fi) ∈ m.funcs.zipIdx → ∀ d ∈ emitFunc o (funcNames m) fi f (al f),
     ItemOk (emitUnit o m al).asm .text (.kraken d)
   labelsNodup : ((labelsOf (emitUnit o m al).asm).map (·.1)).Nodup
   labels : ∀ l ∈ (labelsOf (emitUnit o m al).asm).map (·.1), VerifiedAsm.Names.validName l = true ∧
