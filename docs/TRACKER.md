@@ -323,11 +323,13 @@ tracker compiles some packages:
 Each is a `tests/MANIFEST` record, pinned to a revision, fetched by
 checksum and never vendored, with its licence recorded there. Its rows are
 shown as every other program's: on the index, lean-cc's status (a failed
-link is shown there), the compile-time ratios and, once lean-cc's build
-runs and matches, the host-runtime ratios; on the program page, the
+link is shown there), the compile-time ratios and, once lean-cc's and
+gcc's runs both match and are timed (none with `--run-reps 0`), the
+host-runtime ratios; on the program page, the
 compile times and, for a row that runs, for each compiler at each level
-either its median runtime (when its runs matched and were timed) or, when
-there is no time, its run verdict. A row that is linked but not run (`quake`)
+either its median runtime (when its runs matched and were timed), its
+run verdict when it ran but has no time, or a dash when nothing ran (a
+refused or failed build). A row that is linked but not run (`quake`)
 has no run verdict.
 
 The packages are compile inputs only. They are not reference material
@@ -401,7 +403,9 @@ ledger decision 76): `computed-goto` (`unsupported.computed-goto`,
 `unsupported.label-address`), `flexible-init`
 (`unsupported.flexible-init`), `math-builtins` (`unsupported.builtin` for
 `__builtin_floor`, `__builtin_ceil` and `__builtin_copysign`) and
-`return-void-expr` (`stmt.return-value`). A lean-c-frontend diagnostic that no more
+`return-void-expr` (`stmt.return-value`, and the intake's
+`slice.return-void`, the same extension's check once the frontend admits
+it). A lean-c-frontend diagnostic that no more
 specific rule matches goes to the `frontend` unblocker (some frontend
 codes have rules of their own: `profile.atomics`, for one, goes to
 `atomics`), and a refusal with no code goes to `unclassified`: a program's, or one unit's even when another unit's refusal has a code (that unit's reason is unknown, so the coded unblocker is not the program's only blocker). `slice.abi`, a definition outside the ABI relation's domain, goes to `varargs-defs` when the definition is variadic and to `abi-domain` otherwise (for example an enumerated or `va_list` parameter, an aggregate or `long double` parameter or result, or an old-style definition's parameter recorded with an atomic type that the default argument promotions change, such as `_Atomic short`, while an ordinary promoted one, `short` or `float`, is covered; `VerifiedCCSpec/C/AbiDomain.lean`, `DefCovered`, is the definition). A known double count: a variadic definition also gets `slice.function`'s "is variadic", the message a variadic call gets too, so it counts under `varargs-calls` as well and is neither unblocker's only blocker, until the intake tells the two apart (#335).

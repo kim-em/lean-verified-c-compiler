@@ -1236,6 +1236,8 @@ def main(argv=None):
             why = prog.generate(tmp, gcc)
             if why:
                 entry["missing"] = [f"generated inputs ({why})"]
+                # The configured units, the ones it would have generated too.
+                entry["units"] += [f"generated/{s}" for s in prog.gen_srcs]
                 out["programs"].append(entry)
                 print(f"  generation failed: {why}", flush=True)
                 continue

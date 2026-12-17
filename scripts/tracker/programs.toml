@@ -6,7 +6,8 @@
 # tests/MANIFEST, fetched by bench/fetch.sh into $BENCH_CACHE.
 #
 # [[program]]
-#   name     unique key ([a-z0-9-]+; also the details page's file name)
+#   name     unique key (lower-case letters, digits and dashes, starting
+#            with a letter or digit; also the details page's file name)
 #   title    shown on the page
 #   kind     "benchmark", "software" or "classic"
 #   bench    benchmark programs: the bench/run.py workloads this program
@@ -29,7 +30,7 @@
 #            include, and optionally `link-args` (one link argument per
 #            line, appended to libs)
 #   gen_srcs C sources the generation step writes, relative to GENDIR
-#   defs     extra compiler arguments (-D...)
+#   defs     extra compiler arguments for every unit (-DN=V, -fcommon)
 #   link     whether to link the objects into a program (default false)
 #   libs     link arguments
 #   run      run the linked program and compare its standard output and
@@ -206,8 +207,10 @@ incs = ["."]
 # The one definition the null build lacks (isDedicated), and chase.c
 # compiled through chase-unit.c, which includes it with its undeclared
 # call to world.c's SV_RecursiveHullCheck renamed, by a macro, to a
-# wrapper declared there with a prototype and defined in glue.c, where
-# SV_RecursiveHullCheck's real prototype converts the arguments.
+# wrapper declared there with a prototype, which converts the call's
+# arguments to its parameter types (C17 6.5.2.2p7), and defined in
+# glue.c, where SV_RecursiveHullCheck's real prototype converts them to
+# its own (the two void * to their pointer types, C17 6.3.2.3p1).
 repo_srcs = ["scripts/tracker/packages/quake/chase-unit.c", "scripts/tracker/packages/quake/glue.c"]
 defs = ["-fcommon"]
 libs = ["-lm"]
@@ -280,9 +283,10 @@ gen = ["scripts/tracker/packages/linux/gen-crc32table.sh"]
 # that element; this repository's semantics bounds it by the whole
 # object (docs/C-SEMANTICS.md, char_view_whole_array), so these byte
 # offsets, all inside the driver's declared u32 array, are defined there.
-# gcc's
-# x86-64 build, the reference, checks its own results (the driver exits 1
-# otherwise).
+# The driver checks what it can know independently (the standard CRC
+# check values, sort order against the C library's qsort, the list's
+# structure, the inflated output's length and CRC) and exits 1 otherwise;
+# the other values it prints are only compared with gcc -O1's.
 defs = ["-DCONFIG_64BIT=1", "-fno-strict-aliasing"]
 link = true
 run = true

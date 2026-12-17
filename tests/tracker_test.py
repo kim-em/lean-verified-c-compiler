@@ -236,6 +236,8 @@ fe_ = [("unsupported.computed-goto", "computed 'goto *' is not supported", "comp
        ("unsupported.builtin", "the builtin '__builtin_ceil' is not supported", "math-builtins"),
        ("unsupported.builtin", "the builtin '__builtin_copysign' is not supported", "math-builtins"),
        ("stmt.return-value", "'return' with a value, in function returning void", "return-void-expr"),
+       # The intake's check of the same extension, once the frontend admits it.
+       ("slice.return-void", "a return statement with a void expression is outside the slice", "return-void-expr"),
        ("unsupported.builtin", "the builtin '__builtin_floorl' is not supported", "frontend"),
        ("unsupported.builtin", "the builtin '__builtin_trap' is not supported", "frontend")]
 got_ = [(c, m, gen.classify(c, m, rules)) for c, m, _ in fe_]
@@ -562,7 +564,7 @@ try:
                                               "(flagged on the page)\n"
           and wso1_.getvalue() == f"generate: wrote {wout_}1/index.html and 2 program pages\n")
     # Once every blocking unblocker is some program's only blocker, the
-    # check passes (the tracker's samples are written to make it so).
+    # check passes (these fixture rows give each one a witness).
     wres2_ = dict(wres_, programs=wres_["programs"] + [refused_("w-s", "slice.string"), refused_("w-v", "slice.vla")])
     with open(wpath_, "w") as f:
         json.dump(wres2_, f)
@@ -1355,6 +1357,7 @@ try:
     rcb_, cb_ = run_gen(f'exec {host_gcc} "$@"\n', "cb.json")
     check("collect: a generation step that fails (with undecodable output) leaves the program not collected, saying so",
           rcb_ == 0 and cb_["programs"][0]["missing"] == ["generated inputs (gen-bad.sh exited with status 7)"]
+          and cb_["programs"][0]["units"][-1] == "generated/gen.c" and len(cb_["programs"][0]["units"]) == 2
           and cb_["programs"][0]["results"] == {} and work not in json.dumps(cb_))
     # A generation step that exits 0 without writing a declared source is
     # a generation failure, not a compile error in every compiler.

@@ -6,8 +6,9 @@
 #
 # [[unblocker]]: a category of refusals, named for the piece of work that
 # removes them. The categories cover lean-cc's coded diagnostics, the
-# synthesized driver.option refusal of an unsupported option (collect.py),
-# and "unclassified" for a refusal no rule matches or one without a code.
+# synthesized driver.option refusal of an unsupported option and
+# driver.refusal for the driver's own uncoded rejections (collect.py), and
+# "unclassified" for a refusal no rule matches or one without a code.
 #   id         unique key, referenced by the rules below
 #   title      what the work is
 #   order      rough order in which we will get to it (lower is sooner);
@@ -535,9 +536,11 @@ unblocker = "aggregates"
 code = "slice.discarded-lvalue"
 unblocker = "aggregates"
 
+# The same GNU C extension at the intake, once the frontend admits it
+# (lean-c-frontend #231): two checks, stmt.return-value then this one.
 [[rule]]
 code = "slice.return-void"
-unblocker = "functions"
+unblocker = "return-void-expr"
 
 [[rule]]
 code = "slice.global"

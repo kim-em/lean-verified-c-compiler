@@ -13,7 +13,9 @@ HTML-escaped.
 
 Run with python3 -I. Usage:
   generate.py --results FILE --out DIR [--bench FILE...] [--unblockers FILE]
-              [--repo-url URL]
+              [--repo-url URL] [--check-witnesses]
+With --check-witnesses it exits 3, after writing every page, when an
+unblocker that blocks some program is the only blocker of none.
 """
 import argparse
 import html
@@ -705,8 +707,8 @@ def index_html(results, bench, ubs, per_prog, ustats, rstats, repo):
     out.append('<p class="intro">Standard programs and benchmarks, compiled with <code>lean-cc</code>, '
                'the verified C compiler. <code>lean-cc</code> has only verified compilation: a program '
                'outside what its verified pipeline covers (its <em>intake</em>) is refused, with the '
-               'reasons below, each grouped under its kind: the planned work that removes it, or a '
-               'refusal by design.</p>')
+               'reasons below, each grouped under its kind: the planned work that removes it, a '
+               'refusal by design, or <em>unclassified</em> when the reason is not known.</p>')
     out.append(f'<p class="is-center"><span class="tag is-large bg-success">{n_ok} compile</span> '
                f'<span class="tag is-large bg-error">{n_ref} refused</span> '
                + (f'<span class="tag is-large bg-warning">{n_other} other</span> ' if n_other else "") +
@@ -825,7 +827,9 @@ def index_html(results, bench, ubs, per_prog, ustats, rstats, repo):
     # Reasons.
     out.append("<h2>Refusal reasons</h2>")
     out.append("<p>lean-cc's diagnostics, deduplicated: a reason is a diagnostic code and its "
-               "message with the identifiers masked; <em>Count</em> is the number of diagnostics.</p>")
+               "message with the identifiers masked; <em>Count</em> is the number of diagnostics. "
+               "<em>refused without a diagnostic code</em> lists the programs with a unit refused "
+               "without one, and counts 0, as it has no diagnostic.</p>")
     out.append('<div class="sticky-table"><table class="striped"><thead><tr>'
                "<th>Code</th><th>Reason</th><th class=\"num\">Count</th><th>Programs</th><th>Unblocker</th>"
                "<th class=\"spacer-col\"></th></tr></thead><tbody>")
