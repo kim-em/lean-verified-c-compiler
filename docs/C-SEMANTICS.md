@@ -41,8 +41,8 @@ summarised here, not re-argued.
 | `EnumFloat.lean` | the conversions between the enumerated types and the floating types: the compatible integer type (`enumCompat`), the types of the conversion (`enumFltConvTys`) |
 | `SmallGaps.lean` | helpers of the small constructs (*Small constructs*): enumerated types across units, the 128-bit integer types' floating conversions, `nullptr_t`'s value, range designators' temporaries |
 | `Tls.lean` | thread storage duration: the threads' instances of the thread-local objects (`TlsMap`, `TlsInstance`), the designation of a name by the evaluating thread (`Linked.resolveIn`), the end of a thread (`TlsExit`) |
-| `SemTests.lean`, `SemTestsR1.lean`, `SemTestsR2.lean`, `SemTestsR3.lean`, `SemTestsR4.lean`, `SemTestsR5.lean`, `SemTestsOverflow.lean`, `SemTestsBuiltins2.lean`, `SemTestsJump.lean`, `SemTestsVolatile.lean`, `SemTestsVolRMW.lean`, `SemTestsFloat.lean`, `SemTestsFltCompound.lean`, `SemTestsVarargs.lean`, `SemTestsStrings.lean`, `SemTestsMainArgv.lean`, `SemTestsCompoundCall.lean`, `SemTestsSmallGaps.lean`, `SemTestsInt128Float.lean`, `SemTestsAsm.lean`, `SemTestsCompLit.lean`, `SemTestsCompat.lean`, `SemTestsCompLitBF.lean`, `SemTestsAtomics.lean` | definitions-only regression tests (see *Validation*) |
-| `SemTestsJumpFrontend.lean`, `SemTestsVolatileFrontend.lean`, `SemTestsVolRMWFrontend.lean`, `SemTestsFloatFrontend.lean`, `SemTestsFltCompoundFrontend.lean`, `SemTestsVarargsFrontend.lean`, `SemTestsMainArgvFrontend.lean`, `SemTestsSmallGapsFrontend.lean`, `SemTestsAsmFrontend.lean`, `SemTestsCompLitFrontend.lean`, `SemTestsAtomicsFrontend.lean` | tests at the frontend boundary, on C source run through the pinned frontend |
+| `SemTests.lean`, `SemTestsR1.lean`, `SemTestsR2.lean`, `SemTestsR3.lean`, `SemTestsR4.lean`, `SemTestsR5.lean`, `SemTestsOverflow.lean`, `SemTestsBuiltins2.lean`, `SemTestsJump.lean`, `SemTestsVolatile.lean`, `SemTestsVolRMW.lean`, `SemTestsFloat.lean`, `SemTestsFltCompound.lean`, `SemTestsVarargs.lean`, `SemTestsStrings.lean`, `SemTestsMainArgv.lean`, `SemTestsCompoundCall.lean`, `SemTestsSmallGaps.lean`, `SemTestsInt128Float.lean`, `SemTestsAsm.lean`, `SemTestsCompLit.lean`, `SemTestsCompat.lean`, `SemTestsCompLitBF.lean`, `SemTestsAtomics.lean`, `SemTestsEnumAbi.lean` | definitions-only regression tests (see *Validation*) |
+| `SemTestsJumpFrontend.lean`, `SemTestsVolatileFrontend.lean`, `SemTestsVolRMWFrontend.lean`, `SemTestsFloatFrontend.lean`, `SemTestsFltCompoundFrontend.lean`, `SemTestsVarargsFrontend.lean`, `SemTestsMainArgvFrontend.lean`, `SemTestsSmallGapsFrontend.lean`, `SemTestsAsmFrontend.lean`, `SemTestsCompLitFrontend.lean`, `SemTestsAtomicsFrontend.lean`, `SemTestsEnumAbiFrontend.lean` | tests at the frontend boundary, on C source run through the pinned frontend |
 | `SemTestsMultidim.lean` | arrays of arrays: definitions-only tests, and tests at the frontend boundary |
 | `SemTestsEnumFloat.lean` | the conversions between the enumerated types and the floating types: definitions-only tests, and tests at the frontend boundary |
 | `SemTestsBitfields.lean` | bit-fields, at the frontend boundary (layouts and startup bytes against GCC's) and on the rules |
@@ -5206,12 +5206,175 @@ provenance of an integer-to-pointer conversion (only exposed objects are
 found); a pointer to a function type designates the function exposed at
 exactly that address (`Mem.IntToFunPtr`), so a function pointer passed to
 the environment and given back is the same pointer and can be called
-(`abi_fun_ptr_roundtrip`); a `_Bool` other than 0 or 1, or a value of the
-wrong width, is a contract violation.
+(`abi_fun_ptr_roundtrip`); an enumerated one is read as its compatible
+integer type (*Enumerated types at the boundary*); a `_Bool` other than
+0 or 1, or a value of the wrong width, is a contract violation.
 
 A contract violation of the environment leads to `envWrong`, behaviour
 `Beh.envBad`: permitted like undefined behaviour in refinement, but not
 counted against safety (`Sem.Safe`), as in the spike.
+
+### Enumerated types at the boundary (`ToAbi.enum`, `OfAbi.enum`, `ToAbiRet.missingEnum`)
+
+An enumerated type is compatible with an integer type the implementation
+chooses, and "shall be capable of representing the values of all the
+members of the enumeration" (C17 6.7.2.2p4); it has that type's size,
+alignment and representation, and the psABI classifies it as that type
+(INTEGER, §3.2.3), so an enumerated argument or result crosses the
+boundary as a value of that type. The type is the frontend's choice,
+recorded in the unit's enum table (`EnumInfo.compatible`, `Linked.enums`;
+lean-c-frontend `docs/AST.md`), never recomputed here; it is GCC's:
+`unsigned int` when no constant is negative, else `int`, or the first
+wider type that holds the constants; for an enumeration with GCC's
+`packed` attribute the smallest character or `short` type that does
+(unsigned ones when no constant is negative, signed ones otherwise),
+falling back to the candidates without `packed` when none does
+(`unsigned int` and wider, or `int` and wider: a packed enumeration with
+the constant 65536 is `unsigned int`, one with -32769 is `int`); and for a C23 fixed underlying type that type
+(`frontend_enum_compatible`).
+So the ABI relations take the unit's enum table beside its composite
+table (`ToAbi T cs es`, `OfAbi T cs es`, `OfAbiRet L cs es`,
+`ToAbiRet L cs es`, `ArgsReadable`, `AsmArgs`), and their callers pass
+the table of the unit the type belongs to (`L.enums a.unit`, or `u` for
+a callback):
+
+* `OfAbi.enum`: a result of an external function, or an argument of a
+  callback, of the enumerated type of entry `e` is read as a value of
+  `es[e]`'s compatible type: of its width and signedness, so all ones of
+  32 bits are 4294967295 for an `unsigned int` enumeration and -1 for an
+  `int` one (`ofAbi_enum_compatible`). A value that no enumeration
+  constant names is no violation: the model takes GCC's
+  representation, in which the enumerated type has every value of its
+  compatible type (6.7.2.2p4 asks only that the constants be among them;
+  GCC neither narrows nor checks a value). Another width, an SSE
+  value, an entry the table lacks, or an incomplete entry (a GNU forward
+  declaration `enum P;`, whose compatible type is only the frontend's
+  placeholder; for `ToAbi.enum` and `ToAbiRet.missingEnum` too) is none,
+  so the environment broke
+  the ABI (`ofAbi_enum_width`, `ext_enum_ret_bad_width`,
+  `callIn_enum_readable`). The call returns the value
+  (`ext_enum_ret_step`);
+* `ToAbi.enum`: an enumerated argument to the environment, or a result
+  returned to it, is passed as the compatible type's bits; an
+  indeterminate one has none, as for an integer (undefined to pass,
+  *Restrictions*; `toAbi_enum_compatible`);
+* `ToAbiRet.missingEnum`: the missing value of a function of enumerated
+  type that reached its `}` is any bits of the compatible type's width
+  (6.9.1p12, as `ToAbiRet.missing`; `toAbiRet_missing_enum`).
+
+Enumerated *objects* still have no rules (*Small constructs*): no
+access, so no parameter of enumerated type is bound (`BindParams`). A
+call into a definition with one, by the units or by the environment, is
+therefore outside the domain, not undefined (*(choice)*: the
+restriction of *Small constructs*, made explicit now that an enumerated
+value can reach such a call): `EnumParams`, `IntEnumCall` in
+`CallUBGuard` for `Step.callUB`, and `Step.callInUB`
+(`int_enum_param_not_ub`, `callIn_enum_param_no_ub`). The units' case
+covers every such call that could be valid, not only one otherwise
+ready (`CallReady`): a call through a function type whose parameter is
+the compatible integer type, `((void (*)(unsigned))cb)(1u)` for `void
+cb(enum u)`, is compatible (6.7.2.2p4, 6.7.6.3p15), so it too is
+outside the domain rather than undefined. (`Linked.CompatTy` sees that
+compatibility itself since #220, so `EnumCompatTy` and `alignEnums`
+below are now redundant with it; a follow-up removes them.) `IntEnumCall` asks what
+`CallReady` asks of a call into the units (a live callee, operands
+that do not conflict, every argument passable and not the missing value
+of a call, compatible types, agreeing arguments in number and type),
+with an enumerated type compatible with its compatible integer type
+at every position outside structures and unions (`EnumCompatTy`,
+`alignEnums`: a complete enumerated type facing a type other than an
+enumerated one is replaced by its compatible integer type, and two
+facing each other are still compared by `Linked.enumRel`, so each
+position may match either way; an incomplete one, a GNU forward
+declaration `enum P;` whose recorded compatible type is the frontend's
+placeholder, is not replaced, so `enum P *` and `unsigned *` stay
+incompatible; `enum_compat_ty`, `enum_fun_compat`). So `((void (*)(unsigned, unsigned
+*))cb2)(1u, 0)` for `void cb2(enum u, enum u *)` is outside the domain
+too (6.7.6.1p2), a call through `void (*)()` into `void cb(enum u)` is
+when `unsigned int`, the compatible type, is unchanged by the default
+argument promotions (6.7.6.3p15), and an old-style definition with an
+`enum u` parameter (whose incoming type is its promoted type) is compared
+as `CallReady` compares it, and is exempt too, since its parameter is
+declared `enum u` (`EnumParams` asks the declared type; `cbk_knr_not_ub`:
+`((void (*)(unsigned))cbk)(1u)` for `void cbk(x) enum u x; {}`). An
+`_Atomic enum u` parameter is one no rule binds as well (`EnumParams`
+asks the declared type's non-atomic type), and the arguments are
+compared with the parameters' non-atomic types, as `CallReady` compares
+them, so `cba(get(), 1)` for `void cba(_Atomic enum u x, _Atomic int y)`
+is outside the domain (`cba_atomic_not_ub`). In an unprototyped call into
+an old-style definition, the argument for an atomic parameter is not
+compared with it (*(choice)*): the pinned frontend leaves such a
+parameter's incoming type unpromoted, so the promoted argument cannot be
+compared with it, and `((void (*)())cbka)(1)` for `void cbka(x) _Atomic enum c x;
+{}` (`enum c` packed, of compatible type `unsigned char`) is outside the
+domain too (`cbka_knr_atomic_not_ub`); the number of arguments, and
+those for the other parameters, are still checked
+(`cbka_knr_atomic_arity_ub`: `((void (*)())cbka)()` is undefined;
+`cbkm_knr_mixed_ub`: `((void (*)())cbkm)(1, 1.0)` for `void cbkm(x, y)
+_Atomic enum c x; int y; {}` is too). The exceptions of 6.5.2.2p6 apply
+as `CallReady` applies them: `((void (*)())cbk)(1)` is outside the
+domain, `((void (*)())cbk)(-1)` undefined (`cbk_noproto_signed`). The alignment reaches array
+elements and atomic bases (`enum u (*)[2]` and `unsigned (*)[2]`,
+`_Atomic enum u` and `_Atomic unsigned`: `enum_compat_array_atomic`). Two distinct enumerated types with one
+compatible integer type are not compatible (`enum u *` and `enum x *`,
+`enum_compat_ty`), nor are they in C (6.7.2.2p4 relates each only to
+its compatible type). A call that could not be valid stays undefined: through an
+incompatible type, `((void (*)(double))cb)(1.0)` (6.5.2.2p9;
+`int_enum_incompat_ub`), with the wrong number of arguments,
+`((void (*)())cb)()` (6.5.2.2p6; `int_enum_arity_ub`), with an
+argument of another type through a compatible function type,
+`((void (*)())cb)(1.0)` (6.5.2.2p6; `cb_noproto_double_ub`), or passing the
+missing value of a call, an indeterminate value or a dangling pointer
+(6.9.1p12, *Restrictions*; `int_enum_param_missing_ub`,
+`int_enum_param_unpassable_ub`). A call to the
+environment's function with an enumerated parameter is checked as any
+other (`ExtCallOK`; `take_ext_call_ok`, `take_enum_step`: the call
+`take(get())` for `void take(enum u)` and `enum u get(void)`: the call of
+`get` makes `extCall "get" []`, its return of 7 fills `take`'s operand,
+and the call of `take` makes the event `extCall "take" [.mk 32 7]`;
+`get_call_step`, `take_get_trace`; the pinned frontend gives `take` the
+call of `get` itself as its argument, of type `enum u`, with no
+conversion between: `SemTestsEnumAbiFrontend.frontend_take_get`).
+The value flows through without an enumerated object: `get`'s 32 bits
+are read as their value and passed on as the same 32 bits
+(`get_take_roundtrip`); `take(x)` for an enumerated object `x` is stuck
+at `x`'s `lvalue` conversion, which has no rule. Calls valid by
+6.7.2.2p4 through an unprototyped type are exempt too, from their
+operands (`cb_noproto_not_ub`: `((void (*)())cb)(1u)`). An enumerated result can be
+discarded (`get();`, `(void)get()`), converted to `_Bool`
+(`Conv.toBool` compares the value with 0 whatever its type, 6.3.1.2:
+`_Bool f(void) { return get(); }`), and cast to a pointer type (the
+frontend's `intToPointer` conversion: `Conv.intToPtr` and
+`Conv.intToFunPtr` do not ask an integer source type, so `(void
+*)get()` converts as an integer would, 6.3.2.3p5), and converted to a
+floating type, as its compatible integer type is (`Red.convEnumFlt`,
+*Enumerated types and the floating types*: `double d = get();`); its
+promotion or other conversion to an integer type (`Conv.int` asks an
+integer source type), and its store, are stuck, as before.
+
+An `_Atomic` enumerated result is read as its non-atomic type
+(`CType.nonAtomic`), which this case then covers
+(`SemTestsAtomics.atomic_enum_ret_read`). The intake refuses every
+enumerated value and signature a program uses (`Slice.CType.slice?` has
+no case for enumerated types: a call of enumerated type is refused at
+`Slice.checkExpr`, and an enumerated parameter or result of a function
+the program defines or calls at `Slice.checkFunType`;
+`tests/intake/reject/enum-return.c`, `enum-param.c`), and the frontend's
+profile refuses `_Atomic`, so no compiled program meets these rules yet.
+It keeps what involves no such value: the enumeration constants of an
+enumeration without a fixed underlying type whose constants all fit in
+`int`, which have type `int` (C17 6.7.2.2p2–p3; `enum E { A }; int
+f(void) { return A; }`). The pinned frontend gives the constants of
+other enumerations the enumerated type, so a use of one as a value that
+reaches the slice is refused (one the frontend folds into a constant
+first, as in the static initializer of `enum E : int { A = 7 }; struct
+S { int x; }; struct S s = {A};`, is kept, as the integer it folds to): those of a C23 enumeration with a fixed underlying type (`enum
+E : int { A }; int f(void) { return A; }`) and, in GNU mode, those of an
+enumeration with a constant outside `int` (even `A` of `enum E { A = 1,
+WIDE = 4294967296UL };`). It also keeps a
+declaration of a function with an enumerated signature that the program
+never calls (`enum E get(void);`, not checked by `Slice.checkFunType`). The target's foreign-function
+signatures (`Target.Open.abiSlot`) still give an enumerated type no slot.
 
 ## External contracts (`Env.lean`, `Contract`)
 
@@ -5596,8 +5759,11 @@ These kinds of block are refused, that is, stuck rather than undefined
   frontend's `.int` types, pointers, `float` and `double`, and not its
   `.enum` types (which C17 6.2.5p17 counts among the integer types),
   complex or atomic types. This is a limitation of the model, not a C
-  distinction: such a value has no ABI value in the semantics yet
-  (`ToAbi`, `OfAbi`). A `float` or `double` operand crosses as its
+  distinction: a complex or atomic value has no ABI value in the
+  semantics yet (`ToAbi`, `OfAbi`); an enumerated one has
+  (`ToAbi.enum`, `OfAbi.enum`), but an enumerated output has no object
+  to be stored to (*Small constructs*), and `asmAbiType` refuses
+  enumerated inputs alike. A `float` or `double` operand crosses as its
   bit pattern, an SSE value (`AbiVal.sse`, as for an external call's
   argument; `asm_float_out_ok`, `asm_float_in_ok`); a `long double` one
   has no ABI format (`abiFmt`) and is refused. The value's tag in the
@@ -6111,6 +6277,21 @@ units' `static int s` are two blocks (`resolve_static_distinct`). Block
 `i` of the startup memory is symbol `i` of `Linked.syms`; the string
 literals' blocks follow (*String literals*): each unit's literals are its
 own objects, which linking concatenates and never merges.
+
+**The profile of each unit** (`Profile.lean`, `Linked.profile`; decision
+51; the design is docs/design/C17-PROFILE.md, PR #228). Each unit has a profile: the choices
+C17 leaves to the implementation that GCC makes selectable by flags,
+one field each for effective types (6.5p7, `Aliasing.unchecked`: not
+enforced, *Effective types*), `restrict` (6.7.3.1, `Restrict.ignored`),
+the contraction of floating expressions (6.5p8, `FpContract.off`), the
+termination of iteration statements (6.8.5p6, `LoopProgress.preserved`:
+a loop that does not terminate diverges) and signed overflow (6.5p5,
+`SignedOverflow.undefined`). Each field has one value, the one the
+rest of this document describes, so no rule reads the profile yet; a
+second value comes with the rules that read it. The profile is per unit,
+as GCC's flags are; `Linked.link` keeps each unit's. The main theorems
+take each unit's profile from its options (`Opts.profile`, `Main.srcOf`),
+which the driver sets from the flags (docs/DRIVER.md, *The profile*).
 
 **How calls become internal.** A call through a pointer to a function
 block that one of the units defines runs that definition
@@ -6672,13 +6853,21 @@ undefined). Model choices are marked *(choice)*.
 
 * **Enumerated types across units** (C11 6.2.7p1): compared by their tags
   and constants, not by their table indices (*Type compatibility*;
-  `Linked.enumRel`, `enumMatch`). Enumerated *objects* have no rules yet:
-  an `lvalue` conversion, a store or a conversion with an enumerated
-  source or destination type is outside the slice of the semantics
-  (stuck; *Restrictions*), except one to or from a floating type
-  (*Enumerated types and the floating types*), and so a call with an enumerated parameter is
-  undefined (*Known imprecisions*). A follow-up gives them the rules of
-  their compatible integer type (6.7.2.2p4).
+  `Linked.enumRel`, `enumMatch`). Enumerated *values* cross the
+  boundary with the environment as their compatible integer type
+  (*Enumerated types at the boundary*). Enumerated *objects* have no
+  rules yet: an `lvalue` conversion, a store, or an integer promotion or
+  arithmetic, assignment or cast conversion with an enumerated source or
+  destination type is outside the slice of the semantics (stuck;
+  *Restrictions*), except one to or from a floating type (*Enumerated
+  types and the floating types*); the conversions that do not ask an integer source,
+  to `_Bool` (`Conv.toBool`), to `void` (`Conv.toVoid`) and an integer's
+  cast to a pointer type (`Conv.intToPtr`, `Conv.intToFunPtr`), apply to
+  an enumerated value (`enum_toBool`; *Enumerated types at the
+  boundary*). A call into a definition with an
+  enumerated parameter, which no rule binds, is outside the domain too
+  (`EnumParams`; *Known imprecisions*). A follow-up gives them the rules of their
+  compatible integer type (6.7.2.2p4).
 * **Identity casts** (6.5.4): a cast of a pointer to a compatible pointer
   type (`(int *)p` with `p` an `int *`, which the frontend gives as a
   `cast` conversion, not `pointerToPointer`) is the value itself
@@ -7751,6 +7940,20 @@ checked for compatibility (*Type compatibility*).
   aligning the frontend is
   https://github.com/kim-em/lean-c-frontend/issues/159. The intake
   refuses atomic parameters.
+* Different from C17 for an atomic parameter of an old-style definition
+  (queued with the `CallReady` case below; Codex rounds 12 and 13 on PR
+  #205): the pinned frontend records such a parameter's incoming type
+  unpromoted (`_Atomic unsigned char x`, `_Atomic enum c x`), where the
+  argument has the promoted type (6.5.2.2p6). `CallReady` compares a
+  call's argument with that type's non-atomic type, so
+  `((void (*)())f)(1)` into `void f(x) _Atomic unsigned char x; {}` is
+  undefined, and the callback rules (`Step.callIn`, `EnvViolation.callIn`)
+  read a callback's argument at that type's width, so a correct 32-bit
+  argument is the environment's violation and an 8-bit one is read. For
+  an enumerated parameter `IntEnumCall` does not compare such an
+  argument (*Enumerated types at the boundary*); the callback width is
+  as for any other atomic type. The intake refuses `_Atomic`, so no
+  compiled program meets it.
 * Less defined than C17 where the frontend gives one atomic structure
   type two alignments (https://github.com/kim-em/lean-c-frontend/issues/162):
   `typedef _Atomic struct S A;` before `struct S { int a, b; }` is
@@ -7800,18 +8003,27 @@ checked for compatibility (*Type compatibility*).
   caller's and the definition's home tables (`ExtTypeOK`), so there too a
   union's members may be listed in any order, and enumerated types must
   agree on their compatible integer type.
-* A call whose callee has a parameter of an enumerated type or of type
-  `nullptr_t`, and a call to the environment with a `nullptr_t`
-  argument, is undefined (`Step.callUB`: neither type has a parameter
-  binding, `BindParams`, nor an ABI value, `ToAbi`), where C defines it.
-  Results are the same in both directions: an external function
-  returning one of these types has no ABI result (`OfAbiRet`), so any
-  return from it, even a conforming null one, is the environment's
-  violation (`Step.envBad`), and a function of the units returning one to
-  the environment is undefined (`Step.retOutUB`: no `ToAbiRet`). The
-  intake refuses both types, so no compiled program meets it; the
-  follow-up that gives enumerated objects their rules lifts it for them
-  (*Small constructs*).
+* A call whose callee has a parameter of type `nullptr_t`, and a call to
+  the environment with a `nullptr_t` argument, is undefined
+  (`Step.callUB`: the type has no parameter binding, `BindParams`, nor
+  an ABI value, `ToAbi`), where C defines it. Results are the same in
+  both directions: an external function returning `nullptr_t` has no
+  ABI result (`OfAbiRet`), so any return from it, even a conforming null
+  one, is the environment's violation (`Step.envBad`), and a function of
+  the units returning one to the environment is undefined
+  (`Step.retOutUB`: no `ToAbiRet`). The intake refuses the type, so no
+  compiled program meets it.
+* Calls with enum parameters are outside the domain until enum objects
+  get an `accessOf`: a call into a definition with a parameter of
+  enumerated type, by the units (`IntEnumCall` in `CallUBGuard`: one
+  that could be valid, each enumerated type counted as its compatible
+  integer type) or by
+  the environment (`Step.callInUB`'s `EnumParams`), has no step, where C
+  defines it (6.9.1p10), as `BindParams` cannot store the argument.
+  Enumerated values themselves cross the boundary (*Enumerated types at
+  the boundary*). The intake refuses enumerated types, so no compiled
+  program meets it; the follow-up that gives enumerated objects their
+  rules lifts it (*Small constructs*).
 * A floating-point operation in the scope of `#pragma STDC FENV_ACCESS
   ON` (its `fenvAccess` flag) is evaluated in the default environment,
   rounding to nearest with no flags, as outside it (`Red.farith` and the
@@ -7994,22 +8206,6 @@ checked for compatibility (*Type compatibility*).
   compare-exchange's write-back, which the semantics controls, copies
   bytes (`Mem.CasWriteBack`, `cas_ptr_writeback_bytes`); the buffer forms
   wait for the same frontend fix.
-* **An external function's enumerated result is blamed on the
-  environment.** A call of an environment's function returning `enum E`
-  or `_Atomic enum E` (`extern _Atomic enum E get(void);`) is
-  `CallStep.external`'s: the types are compatible (`tyCompatIn`, by the
-  enumeration constants) and `noAbiTy` is `false` for them. But
-  `OfAbiRet` reads the result as `enum E` (`CType.nonAtomic`), for which
-  `OfAbi` has no case, as enumerated types have no values yet (*Small
-  constructs*), so every return, even of an enumerator, is the
-  environment's violation (`EnvViolation`, `atomic_enum_ret_unreadable`) instead of outside the
-  domain. The `_Atomic` case adds nothing to the `enum E` case of the
-  semantics without atomics (an `_Atomic struct S` result, by contrast,
-  is read as a `struct S` one, with the structure ABI:
-  `ext_atomic_struct_ret`), and neither reaches the compiler (the
-  intake refuses atomics, `slice.atomic`). The fix is a value or an
-  exclusion for enumerated types at the ABI boundary (`OfAbi` or
-  `noAbiTy`), with enumerated values.
 * **Spurious undefined behaviour through `<stdatomic.h>`'s statement
   expressions.** GCC 11's `atomic_load` and the other generic functions
   with a pointer argument are statement expressions around the atomic
@@ -8235,6 +8431,15 @@ a declaration reached again, the order of range designators' stores and
 returning from a `_Noreturn` function (an external one too); `SemTestsSmallGapsFrontend.lean`
 checks the shapes the frontend gives them, and `tests/lean/DriverTests.lean`
 (`link_enum_by_constants`) the link check on enumerated types.
+`VerifiedCC/C/SemTestsEnumAbi.lean` covers enumerated types at the
+boundary (*Enumerated types at the boundary*; *Enumerated types at the
+boundary* in `docs/design/MUTATIONS.md`): an external enumerated result
+read as its compatible type, the signedness and width of that type, the
+environment's violation at another width, a callback's enumerated
+argument, passing an enumerated value and the missing value of an
+enumerated function, and the calls into definitions with an enumerated
+parameter, outside the domain; `SemTestsEnumAbiFrontend.lean` checks the
+compatible types the frontend chooses.
 `VerifiedCC/C/SemTestsInt128Float.lean` tests the 128-bit integer
 types' floating conversions at the boundaries of their ranges, in a
 compound assignment, and at the frontend.

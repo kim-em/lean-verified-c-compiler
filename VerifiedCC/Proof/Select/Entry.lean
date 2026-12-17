@@ -10,7 +10,8 @@ import VerifiedCC.Proof.Select.Env
 The flat semantics enters a function with its temporaries zero and its
 arguments stored into their parameter slots (`Cfg.bindParams`); the `Mx`
 callee's registers hold anything but the arguments (`Mx.ArgsIn`). The
-selected entry block zeroes the temporaries' registers (`zeroTemps_ok`) and
+selected entry block zeroes the registers of the temporaries live at the
+entry (`zeroTemps_ok`) and
 stores the arguments (`paramStores_ok`): to the same memory as
 `bindParams`, since the parameter slots lie in the new frame, outside
 every reserved and read-only byte.
@@ -180,9 +181,9 @@ theorem ofFTemps_zero (t : Sty) (x : Temp t) : ofFTemps FTemps.zero t x = 0 := b
   | _ => rfl
 
 theorem zeroTemps_ok (f : Cfg.Func) (a : Act) :
-    ∃ ρ', execs P FL R a m (zeroTemps f) = .ok (ρ', m) ∧ RegsOn (funcTemps f) (ofFTemps FTemps.zero) ρ' ∧
+    ∃ ρ', execs P FL R a m (zeroTemps f) = .ok (ρ', m) ∧ RegsOn (entryTemps f) (ofFTemps FTemps.zero) ρ' ∧
       ∀ i, ρ' (paramReg i) = a.regs (paramReg i) := by
-  obtain ⟨ρ', he, h0, hu⟩ := zeroList_ok (P := P) (FL := FL) (R := R) (m := m) (funcTemps f) a
+  obtain ⟨ρ', he, h0, hu⟩ := zeroList_ok (P := P) (FL := FL) (R := R) (m := m) (entryTemps f) a
   refine ⟨ρ', he, fun t x hx => ?_, fun i => hu _ fun p _ e => tempReg_ne_paramReg _ i e.symm⟩
   rw [ofFTemps_zero]
   have := h0 _ hx
@@ -287,7 +288,8 @@ theorem paramStores_ok {P : List Mx.Unit} {FL : FlatLayout} {fn : Cfg.Func} {a :
           hin hb
       · cases hb
 
-/-- The entry block's code: the temporaries' registers zero, the
+/-- The entry block's code: the registers of the temporaries live at the
+entry zero, the
 arguments in their parameter slots, as `bindParams` stores them. -/
 theorem entry_ok {P : List Mx.Unit} {FL : FlatLayout} {fn : Cfg.Func} {a : Act} {stkR : Nat → Bool}
     {fl : FrameLayout} {m m' : FMem} {vs : List FVal} (hfn : a.fn = selFunc opt fn) (hfr : a.frame = fl)
@@ -297,7 +299,7 @@ theorem entry_ok {P : List Mx.Unit} {FL : FlatLayout} {fn : Cfg.Func} {a : Act} 
     (hin : ArgsIn (selFunc opt fn).params (vs.map Cfg.FVal.abi) a.regs)
     (hb : Cfg.bindParams (Cfg.slotAddrAt fl a.base) m fn.params vs = some m') :
     ∃ ρ', execs P FL (fun x => a.reserved x || stkR x) a m (entryBlock fn).body = .ok (ρ', m') ∧
-      RegsOn (funcTemps fn) (ofFTemps FTemps.zero) ρ' := by
+      RegsOn (entryTemps fn) (ofFTemps FTemps.zero) ρ' := by
   obtain ⟨ρz, hz, hon, hpr⟩ := zeroTemps_ok (P := P) (FL := FL) (R := fun x => a.reserved x || stkR x) (m := m) fn a
   refine ⟨ρz, ?_, hon⟩
   simp only [entryBlock]

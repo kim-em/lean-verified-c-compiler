@@ -37,7 +37,8 @@ and the target's events still use), the x86-64 target model
 `Open.lean`, the first target instance), the intake's acceptance
 predicates (`Frontend/`: `Slice`, `Typed`, `Bounds`, `Names`,
 `Scoped`), the object interface (`Target/X64/Obj.lean`: `Object`,
-`ObjSection`, `Object.component`; `Compile/Error.lean`: `Opts`,
+`ObjSection`, `Object.component`, and `Object.Models`, which relates an
+object's model to its asm program; `Compile/Error.lean`: `Opts`,
 `CompileError`) and the statements (`Correctness.lean`). The library
 imports nothing from the compiler, the proofs, the driver or the tests:
 `scripts/spec-imports.sh` (run by `scripts/audit.sh` and `tests/run.sh`)
@@ -67,8 +68,10 @@ first review):
 - the driver's compile function returns `compileUnit`'s object
   unchanged: `Driver.CUnit.compileProgram_eq`, whose type must be
   exactly the statement committed in `main-compiler.txt`
-  (`compileProgram path tag p = Except.mapError (errorMessage path)
-  (compileUnit { unitTag := tag } p)`), with the standard axioms only,
+  (`compileProgram path tag prof p = Except.mapError (errorMessage path)
+  (compileUnit { unitTag := tag, profile := prof } p)`: the profile the
+  driver's flags select, `Codegen.profile`, reaches the `Opts` of the
+  statements unchanged), with the standard axioms only,
   and of the committed shape (no hypotheses, no `let`, the arguments
   forwarded; PR #96's second review);
 - the driver's emission is one pure function, `Driver.CUnit.emitText`:
@@ -105,7 +108,12 @@ C source, one trusts:
 - the specification: the C semantics, the target lifting and Kraken
   (above), and its known weaknesses (below);
 - the asm library's printer (`VerifiedAsm.Program.print`: that the text
-  `emitText` returns assembles to `Object.asm`'s code and data);
+  `emitText` returns assembles to `Object.asm`'s code and data) and its
+  encoder's sizes: `Object.Models` makes the model the theorems see
+  (`Object.sections`, `Object.defs`) the program's, item by item, with
+  each instruction's size the encoder's near form (`dirSize?`), so what is
+  trusted is that the printer and the host assembler encode each Kraken
+  directive of `Object.asm` as that directive, in that size;
 - the driver's IO: that `compileToAsm` writes the text `emitText`
   returns (a reference check sees no data flow: an emission path that
   ran `emitText` aside and wrote other text would pass it, and
@@ -185,10 +193,71 @@ published, would weaken the check without failing it.
 **Known weaknesses of the statements** (PR #96's second review; a
 follow-up issue). Both predate the specification library:
 - an `Object`'s `asm` (what the asm library prints and the driver
-  assembles) and its `sections` (what the target semantics and the
-  theorems see) are not stated to be the same code and data
-  (`VerifiedCCSpec/Target/X64/Obj.lean`): that they agree is trusted,
-  and checked only by the linked-image check, on the links it covers;
+  assembles) and its model (`sections` and `defs`, what the target
+  semantics and the theorems see) are stated to be the same code, data
+  and symbols (`Object.Models`, `VerifiedCCSpec/Target/X64/Obj.lean`,
+  decision 53):
+  - the program names each section once (the assembler would
+    concatenate two of one name) and has no common symbols (whose
+    storage the assembler allocates outside its sections);
+  - each model section is the program section of the same index and
+    kind, opened by its start label, which is a defined local symbol
+    (so the assembler keeps it), and its alignment is the largest of its
+    alignment items;
+  - each item has its model directive: a Kraken directive is itself, in
+    its size (`dirSize?`: an instruction's is the asm library's
+    encoder's, `X86Asm.Encode.encode`, near form, the encoding the
+    linked-image check compares with), and zero fill and alignment
+    padding are `Link.blank`. A branch whose encoding depends on the
+    layout (`layoutBranch`: a `jcc` or a `jmp` to a displacement, which
+    the assembler relaxes, and a `jrcxz`, which has only a short form),
+    an instruction at the 32-bit address size (`addr64`: the printer
+    writes an `addr32` prefix the encoder omits on some, and `as` uses
+    the `moffs32` form for an accumulator `mov` to an absolute address;
+    the emitter produces none), a data word other than
+    a constant or `label + addend` of at least one byte (`wordOk`: the
+    assembler may fold a difference of labels, or a word relative to its
+    own address, before the link) and any other item refuse the object;
+  - each symbol definition is a symbol of the program with the same
+    name, binding, type and size (for a function, the size between its
+    label and its end label, `0` if the end label is its own); the definitions are named once each, and
+    every defined symbol of non-local binding is one.
+
+  What remains is not in the statements: that the printer and the
+  assembler turn each directive into bytes that decode to it, in that
+  size, and give each symbol its table entry. The linked-image check
+  checks the bytes on the links it covers, except the values of the
+  alignment padding and zero fill (`.zero`) in `.text`: it checks that
+  those bytes are there. The model leaves them undescribed
+  (`Link.blank` holds no instruction), so a run of the model that
+  reaches them is stuck and the theorems say nothing about what they
+  hold. That GNU `as` accepts the program is not in the statements
+  either (for example a `call` to `label + k` whose resolved 32-bit
+  displacement overflows passes the asm library's checker): a program
+  it refuses makes the driver fail with no object, which the totality
+  statement, about the compiler's object and not the driver's, does
+  not see. Of the symbol table it checks
+  only the entries of the winning global and weak definitions
+  (`LinkCheck.symErrorsWith`) and, in the driver, the section anchors.
+  A local object's or function's size or type is not checked. Symbol
+  visibility (always default) and the program's `.file` table are not
+  related to the model.
+
+  **Known imprecision of the sizes.** For some instructions GNU `as`
+  emits another length than the asm library's encoder
+  (`X86Asm.Elf.asLengthDiffers`):
+  - an `xchg` of `%ax` or `%rax` with itself, which `as` writes as a `nop`;
+  - at the 64-bit address size, a memory operand whose displacement
+    field `as` sizes from the value as written, differently from the
+    encoder (the forms at the 32-bit address size `addr64` refuses).
+
+  `Object.Models` does not refuse these yet, so on such a program the
+  model's offsets after the instruction would be wrong. The emitter
+  produces none of them. This is checked on emitted units and on the
+  general lowering of large frame offsets (`noAsMismatch`,
+  `VerifiedCC/Proof/Emit/Tests.lean`), and the linked-image check would
+  refuse such an image. Refusing them in `dirSize?`, with the proof that
+  emitted instructions are none of them, is queued as a follow-up PR;
 - the totality statement (`TotalStatement`, `Correctness.lean`) asks
   only that the compiler returns an object, not that the object links:
   a compiler whose objects never link would satisfy it.

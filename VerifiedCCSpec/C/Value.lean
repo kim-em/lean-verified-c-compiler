@@ -883,12 +883,12 @@ the parameter type, if any, is the caller's, C11 6.5.2.2p7). A `long
 double` has none (`noAbiTy`). An indeterminate value has none: passing
 one to the environment is undefined (docs/C-SEMANTICS.md,
 *Restrictions*). -/
-inductive ToAbi (T : Target) (cs : Array Composite) (m : Mem) : CType → Val → Mem → AbiVal → Prop
-  | int {k v n} : scalarSize T (.int k) = some n → ToAbi T cs m (.int k) (.int v) m (.mk (8 * n) (BitVec.ofInt (8 * n) v))
-  | ptr {q p m' a} : m.LivePtr (m.norm p) → m.PtrToInt (m.norm p) m' a → ToAbi T cs m (.pointer q) (.ptr p) m' (.mk 64 a)
+inductive ToAbi (T : Target) (cs : Array Composite) (es : Array EnumInfo) (m : Mem) : CType → Val → Mem → AbiVal → Prop
+  | int {k v n} : scalarSize T (.int k) = some n → ToAbi T cs es m (.int k) (.int v) m (.mk (8 * n) (BitVec.ofInt (8 * n) v))
+  | ptr {q p m' a} : m.LivePtr (m.norm p) → m.PtrToInt (m.norm p) m' a → ToAbi T cs es m (.pointer q) (.ptr p) m' (.mk 64 a)
   -- The floats slice, the C side of the ABI: SSE values.
-  | f32 {k b} : abiFmt T k = some .f32 → ToAbi T cs m (.float k) (.f32 b) m (.sse 32 b)
-  | f64 {k b} : abiFmt T k = some .f64 → ToAbi T cs m (.float k) (.f64 b) m (.sse 64 b)
+  | f32 {k b} : abiFmt T k = some .f32 → ToAbi T cs es m (.float k) (.f32 b) m (.sse 32 b)
+  | f64 {k b} : abiFmt T k = some .f64 → ToAbi T cs es m (.float k) (.f64 b) m (.sse 64 b)
   /-- A structure or union: as many bytes as its size in the unit's
   table `cs` (as `OfAbi.agg` reads them), its bytes (`AbiBytes`), after exposing the
   block of every live pointer fragment among them, as the environment
@@ -902,7 +902,22 @@ inductive ToAbi (T : Target) (cs : Array Composite) (m : Mem) : CType → Val �
   unspecified. -/
   | agg {c bs bs' m' vs} : objSize T cs (.composite c) = some vs.length →
       PadStore T cs (.composite c) bs bs' → Mem.ExposeFrags m bs' m' → AbiBytes m' bs' vs →
-      ToAbi T cs m (.composite c) (.agg bs) m' (.agg vs)
+      ToAbi T cs es m (.composite c) (.agg bs) m' (.agg vs)
+  -- Enumerated types at the boundary (enum-abi): as the compatible integer type.
+  /-- A value of the enumerated type of entry `e` of the unit's enum
+  table `es`: as a value of its compatible integer type (C17 6.7.2.2p4),
+  the one the frontend chose (`EnumInfo.compatible`, as GCC chooses it:
+  `unsigned int` if no constant is negative, else `int`, or the first
+  wider type that holds the constants; the smallest character or `short`
+  type that holds them under GCC's `packed`, else as without it; a C23
+  fixed underlying type as written). An
+  enumerated type has the size, alignment and representation of that
+  type, and psABI §3.2.3 classifies it as it (INTEGER), so the ABI value
+  is that type's. The entry must be complete: an incomplete one (a GNU
+  forward declaration, `enum P;`) records only a placeholder compatible
+  type, and a value of an incomplete type has no ABI value. -/
+  | enum {e info v m' a} : es[e]? = some info → info.complete = true → ToAbi T cs es m (.int info.compatible) v m' a →
+      ToAbi T cs es m (.enum e) v m' a
 
 /-- The value of a volatile access's event (`Event.vol`) as an ABI value:
 an integer as `ToAbi` has it; a floating value as its bit pattern; a pointer as its address, revealed but not
@@ -923,10 +938,10 @@ inductive VolAbi (T : Target) (m : Mem) : CType → Val → Mem → AbiVal → P
   | f64 {k b} : fltFmt T k = some .f64 → VolAbi T m (.float k) (.f64 b) m (.mk 64 b)
 
 /-- Convert a list of values (with their types). -/
-inductive ToAbiList (T : Target) (cs : Array Composite) : Mem → List (CType × Val) → Mem → List AbiVal → Prop
-  | nil {m} : ToAbiList T cs m [] m []
-  | cons {m m₁ m' t v vs a as} : ToAbi T cs m t v m₁ a → ToAbiList T cs m₁ vs m' as →
-      ToAbiList T cs m ((t, v) :: vs) m' (a :: as)
+inductive ToAbiList (T : Target) (cs : Array Composite) (es : Array EnumInfo) : Mem → List (CType × Val) → Mem → List AbiVal → Prop
+  | nil {m} : ToAbiList T cs es m [] m []
+  | cons {m m₁ m' t v vs a as} : ToAbi T cs es m t v m₁ a → ToAbiList T cs es m₁ vs m' as →
+      ToAbiList T cs es m ((t, v) :: vs) m' (a :: as)
 
 /-- An ABI value from the environment as a unit value of type `t`. The
 width must be the type's; an integer is read with the type's signedness;
@@ -942,15 +957,15 @@ value of its width, any bit pattern, unchanged, a signalling NaN
 included (the dialect's choice, docs/PROFILE.md, *NaN results*: Annex F
 leaves signalling NaNs undefined, F.2.1); an INTEGER value is none, nor is an SSE one an
 integer or a pointer. -/
-inductive OfAbi (T : Target) (cs : Array Composite) (m : Mem) : CType → AbiVal → Mem → Val → Prop
+inductive OfAbi (T : Target) (cs : Array Composite) (es : Array EnumInfo) (m : Mem) : CType → AbiVal → Mem → Val → Prop
   | int {k n} {v : BitVec (8 * n)} : k ≠ .bool → k.isBits = false → scalarSize T (.int k) = some n →
-      OfAbi T cs m (.int k) (.mk (8 * n) v) m (.int (if T.isSigned k then v.toInt else v.toNat))
-  | bool {v : BitVec 8} : v.toNat ≤ 1 → OfAbi T cs m (.int .bool) (.mk 8 v) m (.int v.toNat)
-  | ptr {q a p} : (∀ f, q.ty ≠ .function f) → m.IntToPtr a p → OfAbi T cs m (.pointer q) (.mk 64 a) m.bumpAmb (.ptr p)
-  | funPtr {q f a p} : q.ty = .function f → m.IntToFunPtr a p → OfAbi T cs m (.pointer q) (.mk 64 a) m (.ptr p)
+      OfAbi T cs es m (.int k) (.mk (8 * n) v) m (.int (if T.isSigned k then v.toInt else v.toNat))
+  | bool {v : BitVec 8} : v.toNat ≤ 1 → OfAbi T cs es m (.int .bool) (.mk 8 v) m (.int v.toNat)
+  | ptr {q a p} : (∀ f, q.ty ≠ .function f) → m.IntToPtr a p → OfAbi T cs es m (.pointer q) (.mk 64 a) m.bumpAmb (.ptr p)
+  | funPtr {q f a p} : q.ty = .function f → m.IntToFunPtr a p → OfAbi T cs es m (.pointer q) (.mk 64 a) m (.ptr p)
   -- The floats slice, the C side of the ABI: SSE values.
-  | f32 {k} {b : BitVec 32} : abiFmt T k = some .f32 → OfAbi T cs m (.float k) (.sse 32 b) m (.f32 b)
-  | f64 {k} {b : BitVec 64} : abiFmt T k = some .f64 → OfAbi T cs m (.float k) (.sse 64 b) m (.f64 b)
+  | f32 {k} {b : BitVec 32} : abiFmt T k = some .f32 → OfAbi T cs es m (.float k) (.sse 32 b) m (.f32 b)
+  | f64 {k} {b : BitVec 64} : abiFmt T k = some .f64 → OfAbi T cs es m (.float k) (.sse 64 b) m (.f64 b)
   /-- A structure or union of the unit's table `cs`: as many bytes as its
   size, each an integer byte (a pointer member read later gets its
   provenance as from an integer, `Mem.Decode.ptrInts`, as `ptr` has it).
@@ -959,12 +974,25 @@ inductive OfAbi (T : Target) (cs : Array Composite) (m : Mem) : CType → AbiVal
   type) is no trap representation (6.2.6.1p6), and reading the member is
   what is undefined (`Mem.Decode`). -/
   | agg {c vs} : objSize T cs (.composite c) = some vs.length →
-      OfAbi T cs m (.composite c) (.agg vs) m (.agg (vs.map .int))
+      OfAbi T cs es m (.composite c) (.agg vs) m (.agg (vs.map .int))
+  -- Enumerated types at the boundary (enum-abi): as the compatible integer type.
+  /-- A result or parameter of the enumerated type of entry `e` of the
+  unit's enum table `es`: read as a value of its compatible integer type
+  (C17 6.7.2.2p4, `EnumInfo.compatible`, as `ToAbi.enum`), of that
+  type's width and signedness. Any value of that type is one of the
+  enumerated type, not only an enumeration constant's: the model takes
+  GCC's representation, in which the enumerated type has the compatible
+  type's values (6.7.2.2p4 asks only that it represent the constants;
+  GCC neither narrows nor checks a value), so a value the constants do
+  not name is no violation. The entry must be complete, as for
+  `ToAbi.enum`. -/
+  | enum {e info a m' v} : es[e]? = some info → info.complete = true → OfAbi T cs es m (.int info.compatible) a m' v →
+      OfAbi T cs es m (.enum e) a m' v
 
-inductive OfAbiList (T : Target) (cs : Array Composite) : Mem → List CType → List AbiVal → Mem → List Val → Prop
-  | nil {m} : OfAbiList T cs m [] [] m []
-  | cons {m m₁ m' t ts a as v vs} : OfAbi T cs m t a m₁ v → OfAbiList T cs m₁ ts as m' vs →
-      OfAbiList T cs m (t :: ts) (a :: as) m' (v :: vs)
+inductive OfAbiList (T : Target) (cs : Array Composite) (es : Array EnumInfo) : Mem → List CType → List AbiVal → Mem → List Val → Prop
+  | nil {m} : OfAbiList T cs es m [] [] m []
+  | cons {m m₁ m' t ts a as v vs} : OfAbi T cs es m t a m₁ v → OfAbiList T cs es m₁ ts as m' vs →
+      OfAbiList T cs es m (t :: ts) (a :: as) m' (v :: vs)
 
 /-! ### Arguments of calls (C11 6.5.2.2p6) -/
 
