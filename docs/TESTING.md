@@ -1081,7 +1081,7 @@ fallbacks): a project outside the slice fails.
 
 **Host tools.** The toy projects need Autoconf >= 2.70 with Automake,
 CMake >= 3.16, and Meson with Ninja; each part is skipped when its tool is
-missing. CI's job (the pinned `ubuntu:22.04` container,
+missing. CI's job (the pinned `ubuntu:24.04` container,
 `docs/TOOLCHAIN.md`) installs `autoconf automake cmake meson ninja-build`
 from apt (Autoconf 2.71). On the development host
 (Autoconf 2.69, no Meson or Ninja) they were installed user-locally under

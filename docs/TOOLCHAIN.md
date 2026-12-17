@@ -70,28 +70,35 @@ is not available on every runner.
 The milestone-1 driver delegates preprocessing, assembly and linking to the
 host `gcc` (and through it `as` and `ld`). For C input, `lean-c-frontend`
 runs the host `gcc` as its external preprocessor, as its
-`docs/PREPROCESSING.md` specifies. The pinned host toolchain is GCC 11
-(decision 43; the benchmark machine's exact versions are in
-`docs/BENCHMARKS.md`), and the hosted CI image follows that pin. The
-`ci.yml` job runs on `ubuntu-latest` in a container of the official
-Docker Hub `ubuntu:22.04` image, pinned by its index digest
-`sha256:f8094bc50f643efc04935a4bc01e4050c7e117cfaefc6653c8215aa876f7762f`
-(the build of 2026-12-14, read from the registry on 2026-12-17). Its
-system `gcc` is GCC 11.4, with binutils 2.38 and glibc 2.35, all from
-its apt archive (with Python 3.11, the archive's `python3.11`, as
-`python3`: `scripts/check-axioms.sh` reads `lakefile.toml` with
-`tomllib`, and `tests/tracker_test.py` compares the tracker's TOML reader
-with it, while the image's own `python3` is 3.10; and `tzdata`, for the
-`/etc/localtime` that lean-c-frontend's built-in preprocessor, its
-default at the pinned revision (`CFrontend.Options.cpp`), reads for
-`__DATE__` and `__TIME__`; the driver runs the host gcc only to probe the
-host environment), and the job logs `gcc --version`, `as --version`, `ldd --version`,
-`clang --version` and `python3 --version`. This pin is part of decision
-43: a change of the pinned GCC, or a new digest, is a change of this
-record. On the runner's own image (`ubuntu-latest`: GCC 15 and binutils
-2.45 at 26.04), part of the failures were toolchain drift (`as -s`, CMake
-4's `ctest` summary, the C library's declarations), which this pin
-removes; and GitHub retires its `ubuntu-22.04` runner image in April
-2027. The hosted nightly jobs (`nightly.yml`) still run on `ubuntu-latest`
-itself; its `pinned` job runs on the self-hosted benchmark machine
-(`docs/BENCHMARKS.md`).
+`docs/PREPROCESSING.md` specifies. The pinned host toolchain is that of
+the benchmark machine, Amazon Linux 2023: GCC 11.5, binutils 2.41 and
+glibc 2.34 (decision 43; exact versions in `docs/BENCHMARKS.md`). It stays
+authoritative. Hosted CI is a drift detector for it: the `ci.yml` job
+runs on `ubuntu-latest` in a container of the official Docker Hub
+`ubuntu:24.04` image, pinned by its index digest
+`sha256:b70dd3c4c01054b2d52f59986b17a9b070612a0a8eee1bc8a8dde885bd120e18`
+(the build of 2026-12-14, read from the registry on 2026-12-17), with
+everything from its apt archive: `gcc-11` as `gcc`, `cc` and `cpp`
+(symbolic links in `/usr/local/bin`; the image has no other gcc),
+binutils, Meson 1.3.2, Clang 18, Python 3.12 (`scripts/check-axioms.sh`
+needs `tomllib`), and `tzdata`, for the `/etc/localtime` that
+lean-c-frontend's built-in preprocessor, its default at the pinned
+revision (`CFrontend.Options.cpp`), reads for `__DATE__` and `__TIME__`
+(the driver runs the host gcc only to probe the host environment). The
+job logs `gcc --version`, `as --version`, `ldd --version`, `clang
+--version` and `python3 --version`. The known deltas from the pin:
+
+| | pin (AL2023) | CI image (ubuntu:24.04) |
+|---|---|---|
+| GCC | 11.5.0 (Red Hat 11.5.0-5) | 11.5.0 (`gcc-11`, Ubuntu 11.5.0-1ubuntu1~24.04.3: a different distribution build) |
+| binutils | 2.41 | 2.42 |
+| glibc | 2.34 | 2.39 |
+
+A change of the pinned GCC, or a new digest, is a change of this record.
+The images tried before: the runner's own (`ubuntu-latest`, 26.04: GCC 15,
+binutils 2.45) failed on toolchain drift (`as -s`, CMake 4's `ctest`
+summary), and `ubuntu:22.04` fell short of the pin (binutils 2.38 has no
+`ld -w`; Meson 0.61; Clang 14's MemorySanitizer crashes under the runner
+kernel's mmap randomisation). The hosted nightly jobs (`nightly.yml`)
+still run on `ubuntu-latest` itself; its `pinned` job runs on the
+self-hosted benchmark machine (`docs/BENCHMARKS.md`).

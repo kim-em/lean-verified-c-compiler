@@ -21,16 +21,17 @@ jobs:
   build-and-test:
     # The pinned host toolchain is GCC 11 (docs/TOOLCHAIN.md, decision 43):
     # lean-cc follows the host gcc, and the tests compare it with gcc, as,
-    # ld and the C library. The job runs in the official ubuntu:22.04
-    # image, pinned by digest (GCC 11.4, binutils 2.38, glibc 2.35 as its
-    # system tools, so every test sees them under their plain names), on
-    # a current runner. On the runner's own image (ubuntu-latest, 26.04:
-    # GCC 15, binutils 2.45) part of the failures were toolchain drift
-    # (as -s, CMake 4's ctest summary, the C library's declarations), and
-    # GitHub retires its ubuntu-22.04 runner image in April 2027.
+    # ld and the C library. The job runs in the official ubuntu:24.04
+    # image, pinned by digest, with its archive's gcc-11 (GCC 11.5) as
+    # gcc, cc and cpp, binutils 2.42 and glibc 2.39, on a current runner.
+    # It is a drift detector: the AL2023 pin (GCC 11.5, binutils 2.41,
+    # glibc 2.34) stays authoritative. On the runner's own image
+    # (ubuntu-latest, 26.04: GCC 15, binutils 2.45) part of the failures
+    # were toolchain drift (as -s, CMake 4's ctest summary); ubuntu:22.04
+    # (binutils 2.38, meson 0.61, clang 14) fell short of the pin in turn.
     runs-on: ubuntu-latest
     container:
-      image: ubuntu:22.04@sha256:f8094bc50f643efc04935a4bc01e4050c7e117cfaefc6653c8215aa876f7762f
+      image: ubuntu:24.04@sha256:b70dd3c4c01054b2d52f59986b17a9b070612a0a8eee1bc8a8dde885bd120e18
     # The steps run as the unprivileged user ci (made in the first step),
     # not as the container's root: the tests check refusals of unreadable
     # files and unsafe directories, which root would bypass. as-ci (also
@@ -50,7 +51,8 @@ jobs:
       # shellcheck, which tests/workflow_check.py hands to actionlint and
       # requires under REQUIRE_ACTIONLINT; and clang, which gives the
       # differential harness's corpus guard -ftrivial-auto-var-init and
-      # MemorySanitizer (GCC 11 has neither), and a second ASan/UBSan
+      # MemorySanitizer (GCC 11 has neither; clang 18's MSan runs under
+      # the runner kernel's mmap randomisation), and a second ASan/UBSan
       # build after GCC's; gcc stays the reference; and tzdata, for
       # /etc/localtime (Etc/UTC), which lean-c-frontend's built-in
       # preprocessor reads for __DATE__ and __TIME__ and which the bare
@@ -61,13 +63,13 @@ jobs:
         run: |
           apt-get update -q
           DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-            ca-certificates curl git gcc libc6-dev binutils make python3.11 file unzip xz-utils zstd \
+            ca-certificates curl git gcc-11 libc6-dev binutils make python3 file unzip xz-utils zstd \
             autoconf automake cmake meson ninja-build pkg-config shellcheck clang tzdata acl time
-          # scripts/check-axioms.sh reads lakefile.toml with tomllib
-          # (Python 3.11 or later), and tests/tracker_test.py compares the
-          # tracker's TOML reader with it; 22.04's own python3 is 3.10, so
-          # python3 on PATH is the archive's 3.11.
-          ln -s /usr/bin/python3.11 /usr/local/bin/python3
+          # GCC 11 under the plain names every test and lean-cc itself use
+          # (/usr/local/bin comes first on PATH); the image has no other gcc.
+          for t in gcc gcc-ar gcc-nm gcc-ranlib; do ln -s "/usr/bin/$t-11" "/usr/local/bin/$t"; done
+          ln -s /usr/bin/gcc-11 /usr/local/bin/cc
+          ln -s /usr/bin/cpp-11 /usr/local/bin/cpp
           # The user that runs the steps owns the workspace and HOME
           # (/github/home, where elan goes).
           # A supplementary group, so that the delivery tests can check that
@@ -98,7 +100,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.elan
-          key: elan-${{ runner.os }}-ubuntu-22.04-f8094bc50f64-${{ hashFiles('lean-toolchain') }}
+          key: elan-${{ runner.os }}-ubuntu-24.04-b70dd3c4c010-${{ hashFiles('lean-toolchain') }}
 
       - name: Cache Lake
         uses: actions/cache@v4
@@ -106,9 +108,9 @@ jobs:
           path: .lake
           # The image digest is in the key: lean-cc and the other
           # executables in .lake are linked against the image's C library.
-          key: lean-${{ runner.os }}-ubuntu-22.04-f8094bc50f64-${{ hashFiles('lean-toolchain') }}-${{ hashFiles('lake-manifest.json') }}-${{ hashFiles('**/*.lean', 'lakefile.toml') }}
+          key: lean-${{ runner.os }}-ubuntu-24.04-b70dd3c4c010-${{ hashFiles('lean-toolchain') }}-${{ hashFiles('lake-manifest.json') }}-${{ hashFiles('**/*.lean', 'lakefile.toml') }}
           restore-keys: |
-            lean-${{ runner.os }}-ubuntu-22.04-f8094bc50f64-${{ hashFiles('lean-toolchain') }}-${{ hashFiles('lake-manifest.json') }}-
+            lean-${{ runner.os }}-ubuntu-24.04-b70dd3c4c010-${{ hashFiles('lean-toolchain') }}-${{ hashFiles('lake-manifest.json') }}-
 
       # Checkout and the cache restore ran as root.
       - name: Hand the workspace and HOME to ci

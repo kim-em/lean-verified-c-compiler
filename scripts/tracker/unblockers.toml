@@ -459,6 +459,10 @@ code = "slice.volatile-designator"
 unblocker = "volatile"
 
 [[rule]]
+code = "slice.init-order"
+unblocker = "aggregates"
+
+[[rule]]
 code = "slice.goto"
 unblocker = "jumps"
 
