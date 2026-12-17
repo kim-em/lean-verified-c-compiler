@@ -1315,8 +1315,12 @@ frontend, report it to `lean-c-frontend` as an issue.
       remove them), so `reuses` draws evidence from absence in the trace
       only for the actions the trace is complete for, and the unobserved
       cases need the separate evidence below; a binding that claims `reuses` (no
-      allocation) also needs every reachable foreign contract to report
-      every such otherwise unobserved allocation or to rule it out, and
+      allocation) also needs every reachable foreign contract to rule
+      out every such otherwise unobserved allocation (reporting one is
+      not yet possible: `EnvOp.alloc` creates an exposed, shared block,
+      not a report, so until the trace can report a private allocation
+      without exposing it, the source proof and its `toImage` transport
+      rely on that separate ruling-out evidence), and
       the allocators it relies on to be outside the linked units (or
       separate evidence for them), premises of that claim and not of the
       scalar first exit. Also part of it is
@@ -1756,11 +1760,15 @@ frontend, report it to `lean-c-frontend` as an issue.
       - objects that link under `lld` with the toolchain's sysroot, and
         a standalone image check of an image linked by another driver,
         against unit records. The checked link profile is Lake's default
-        link with three changes (and, for a Lake `.so`, a fourth: Lake's
-        shared-link `-Wl,-Bsymbolic` is replaced by
-        `-Wl,-Bsymbolic-functions`, as #266's first PIC design does, since
-        `DF_SYMBOLIC` is rejected by `Elf.dynamicErrors` and data must
-        stay interposable):
+        link with three changes (and, for a Lake `.so` in #266's first PIC
+        slice, a fourth: Lake's shared-link `-Wl,-Bsymbolic` is replaced
+        by `-Wl,-Bsymbolic-functions`, as that slice's design D1 does,
+        since `DF_SYMBOLIC` is rejected by `Elf.dynamicErrors` and data
+        must stay interposable; a mixed `.so` with foreign objects needs
+        the follow-up's binding profile instead, which binds calls
+        locally without binding function-address references locally, so
+        a clang object's `&f` and a non-PIE caller's canonical PLT
+        address agree):
         - `-Wl,-z,now` is added, since the PIE check refuses lazy
           binding;
         - `-Wl,--emit-relocs` is added, since the image check reads the
@@ -1986,8 +1994,9 @@ frontend, report it to `lean-c-frontend` as an issue.
       restores (a `[from verified_extern]` request). For a mixed shared
       library, the `lvcc` check treats the clang-built objects as foreign,
       and #266's first PIC slice refuses every foreign input object but
-      the authenticated CRT, so PIC support for foreign objects is a
-      further prerequisite of the mixed `.so` exit, separate from the
+      the authenticated CRT, so PIC support for foreign objects, with the
+      follow-up binding profile above, is a further prerequisite of the
+      mixed `.so` exit, separate from the
       audit hook and the load-scope handoff. A module library's
       `lvcc` references can need load-time providers (earlier libraries
       in an importer's load order, not link inputs); making the
