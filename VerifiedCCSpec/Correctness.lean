@@ -282,19 +282,19 @@ other than the names of their external symbols. They are those starting
 with `.Lv` (the local labels of functions: blocks, trampolines and ends),
 with `__vcc_text.Lv`, `__vcc_rodata.Lv`, `__vcc_data.Lv` or `__vcc_bss.Lv`
 (the sections' start labels), or with a unit's tag and a dot
-(`tag.name`, the labels of internal symbols, `Open.localLabel`). C17
-7.1.3 reserves the identifiers that begin with two underscores to the
-implementation, and a label starting with `.L` is the assembler's local
-label, which never reaches an object's symbol table, so no C identifier
-of external linkage starts with `__vcc_`, and no global symbol of
-another compiler's object starts with `.Lv`. That the foreign labels
-avoid the namespace is still a requirement on the link's foreign
-components (`ForeignFor.labelsApart`), not a consequence of C17: another
-compiler's local labels (GCC names a block-scope `static int u1` the
-local symbol `u1.0`) may fall in it, and the components must leave them
-out. The namespace leaves out the
-rest of `__vcc_`, so the driver's own startup code may define
-`__vcc_env_ret` (`Driver.defaultEnvRet`). -/
+(`tag.name`, the labels of internal symbols, `Open.localLabel`). It is
+the compiler's own namespace, which the foreign components must avoid
+(`ForeignFor.labelsApart`): C17 7.1.3 reserves the identifiers that
+begin with two underscores to the implementation, so no C identifier
+of external linkage starts with `__vcc_`, and none starts with `.`;
+but C17 constrains identifiers, not the labels of a foreign object.
+`.L` is only the GNU assembler's convention for local labels (`as -L`
+keeps them, and `.globl` can export one), and another compiler's local
+symbols may fall in the namespace (GCC names a block-scope
+`static int u1` the local symbol `u1.0`): the components must leave
+such labels out. The namespace leaves out the rest of `__vcc_`, so the
+driver's own startup code may define `__vcc_env_ret`
+(`Driver.defaultEnvRet`). -/
 def Reserved (units : List (Opts × Ast.Program)) (l : Label) : Prop :=
   l.startsWith ".Lv" ∨ (∃ s ∈ ["text", "rodata", "data", "bss"], l.startsWith ("__vcc_" ++ s ++ ".Lv")) ∨
     ∃ u ∈ units, l.startsWith (u.1.unitTag ++ ".")
@@ -392,8 +392,8 @@ structure ForeignFor (units : List (Opts × Ast.Program)) (foreign : List Link.C
   /-- `notOpaque` (and so `content` and `modifier`): every foreign piece
   holds labels (of size zero, as `Link.opaquePiece` makes them) and opaque
   bytes only (`Link.blank`). Stricter than the check, which takes labels
-  of any size: the size zero is what places a foreign label at its
-  offset (`writable` reads a foreign object's address). -/
+  of any size: a restriction of the representation (`Link.opaquePiece`
+  makes labels of size zero) that the proof relies on. -/
   opaqueDirs : ∀ c ∈ foreign, ∀ p ∈ c.pieces, ∀ d ∈ p.dirs,
     (∃ l, d = ⟨.label l, 0⟩) ∨ d.directive = .byteArray ByteArray.empty
   /-- `readOnlyObject`: a foreign label that survives resolution and

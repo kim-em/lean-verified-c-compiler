@@ -281,6 +281,12 @@ units' own declarations, not C17 compatibility (`int f(int *)` and
 foreign definitions of are those the frontend's elaborated program uses
 (`C.usedSyms`): an operand that constant folding drops (`b` in
 `1 ? &a : &b`) asks none, though C17 6.9p5 asks the program for one.
+The units' own linking conditions are the model's well-formedness
+check (`C.Linked.WF`), not a complete C17 link check: it compares the
+declarations of a name only among the symbols the units define or use
+(`Linked.syms`), so `extern int x;` in one unit and `extern long x;` in
+another, with `x` unused, pass, though C17 6.2.2p2 and 6.2.7p2 ask
+compatible types.
 Both make the conjunct stronger, not weaker:
 - `Placed`: one base per object and per section, every two pieces of
   the link (the objects' sections and the foreign pieces) apart and in
@@ -313,7 +319,8 @@ Both make the conjunct stronger, not weaker:
   its arity), which go with the boundary's comparison through `AbiMatch`
   (decision 50, abi-match PR C). Two fields are stricter than their
   checks: `opaqueDirs` asks labels of size zero (the check takes any
-  size; size zero places a label at its offset), and `writable` asks
+  size; a restriction of the representation, `Link.opaquePiece`, that
+  the proof relies on), and `writable` asks
   `.data` or `.bss` also of a link with no `.rodata` (where the check
   is skipped). The fields that read resolution read
   the foreign components' own (`Link.winner`, `Link.erase` on `foreign`
@@ -324,9 +331,11 @@ Both make the conjunct stronger, not weaker:
 - `Reserved units l`: `l` starts with `.Lv`, with one of
   `__vcc_text.Lv`, `__vcc_rodata.Lv`, `__vcc_data.Lv`, `__vcc_bss.Lv`,
   or with a unit's tag and a dot. No C identifier of external linkage
-  is in it (C17 7.1.3 reserves the double underscore; `.L` labels are
-  the assembler's local labels), but avoiding it is a requirement on
-  the foreign components, not a consequence of C17: another compiler's
+  is in it (C17 7.1.3 reserves the double underscore, and no identifier
+  starts with `.`), but avoiding it is a requirement on the foreign
+  components, not a consequence of C17: `.L` is only the GNU
+  assembler's local-label convention (`as -L` keeps such labels, and
+  `.globl` can export one), and another compiler's
   local symbols (GCC's `u1.0` for a block-scope `static int u1`) may
   fall in it, and the components must leave them out. The rest of `__vcc_` is not
   reserved, so the driver's own startup code may define

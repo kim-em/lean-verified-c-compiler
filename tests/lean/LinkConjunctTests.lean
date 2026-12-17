@@ -28,6 +28,11 @@ import Main.LinkOk
   weak and the strong foreign `helper`, with `g` and the environment's
   return label, satisfy both premises (`ForeignFor`, `Placed`) of the
   link conjunct for no units, and so link.
+* `two_units` (PR #234's fourth review): two compiled units, the first
+  calling `h`, which the second defines, and storing to `w`, which
+  foreign code defines in `.data`. `ForeignFor` and `Placed` are decided
+  of the compiled objects (by decision procedures proved equivalent to
+  them below, so they track the statement), and the objects link.
 -/
 
 namespace VerifiedCC.Tests.LinkConjunct
@@ -145,5 +150,186 @@ theorem pair_links : ∃ L, Link.link (placedComps [] [] ++ pair) "__vcc_env_ret
   LinkOk.link_ok (units := []) (ours := []) ⟨by simp, by simp, by simp, by simp, by simp [none_defined],
     by simp [none_defined], by simp, by simp, by simp, by simp, by simp, by simp, by simp⟩ pair_fit
     pair_placed.2.2.1 pair_placed.2.2.2
+
+/-! ### Deciding the premises
+
+`ForeignFor` and `Placed` quantify over all names and indices; each is
+equivalent to a bounded form, which is decidable. -/
+
+section decide
+variable {units : List (Opts × CFrontend.Ast.Program)} {foreign : List Link.Component}
+
+theorem idx_ex {α : Type} {l : List α} {P : Nat → α → Prop} :
+    (∃ (j : Nat) (c : α), l[j]? = some c ∧ P j c) ↔ ∃ x ∈ l.zipIdx, P x.2 x.1 := by
+  constructor
+  · rintro ⟨j, c, h, hp⟩; exact ⟨(c, j), List.mem_zipIdx_iff_getElem?.mpr (by simpa using h), hp⟩
+  · rintro ⟨⟨c, j⟩, hx, hp⟩; exact ⟨j, c, by simpa using List.mem_zipIdx_iff_getElem?.mp hx, hp⟩
+
+theorem idx_all {α : Type} {l : List α} {P : Nat → α → Prop} :
+    (∀ (j : Nat) (c : α), l[j]? = some c → P j c) ↔ ∀ x ∈ l.zipIdx, P x.2 x.1 := by
+  constructor
+  · rintro h ⟨c, j⟩ hx; exact h j c (by simpa using List.mem_zipIdx_iff_getElem?.mp hx)
+  · intro h j c hc; exact h (c, j) (List.mem_zipIdx_iff_getElem?.mpr (by simpa using hc))
+
+def names (foreign : List Link.Component) : List Label := (foreign.flatMap (·.defs)).map (·.name)
+
+theorem winner_name {n : Label} {j : Nat} {d : Link.SymDef} (h : Link.winner foreign n = some (j, d)) :
+    n ∈ names foreign := by
+  obtain ⟨c, hc, hd, rfl⟩ := LinkOk.mem_defsOf.mp (LinkOk.winner_mem h)
+  exact List.mem_map.mpr ⟨d, List.mem_flatMap.mpr ⟨c, List.mem_of_getElem? hc, hd⟩, rfl⟩
+
+theorem oneStrong_iff :
+    (∀ n, ((foreign.flatMap (·.defs)).filter fun d => d.name == n && !d.weak).length ≤ 1) ↔
+      ∀ n ∈ names foreign, ((foreign.flatMap (·.defs)).filter fun d => d.name == n && !d.weak).length ≤ 1 := by
+  refine ⟨fun h n _ => h n, fun h n => ?_⟩
+  by_cases hn : n ∈ names foreign
+  · exact h n hn
+  · have : ((foreign.flatMap (·.defs)).filter fun d => d.name == n && !d.weak) = [] := by
+      apply List.filter_eq_nil_iff.mpr
+      intro d hd hc
+      simp only [Bool.and_eq_true, beq_iff_eq] at hc
+      exact hn (List.mem_map.mpr ⟨d, hd, hc.1⟩)
+    simp [this]
+
+theorem arity_iff :
+    (∀ n (j : Nat) (d : Link.SymDef), n ∉ definedNames units → Link.winner foreign n = some (j, d) →
+      d.func = true → ∀ k, d.arity = some k → k ≤ 6) ↔
+    ∀ n ∈ names foreign, ∀ x ∈ (Link.winner foreign n).toList, n ∉ definedNames units → x.2.func = true →
+      ∀ k ∈ x.2.arity.toList, k ≤ 6 := by
+  constructor
+  · intro h n _ x hx hd hf k hk
+    exact h n x.1 x.2 hd (by simpa using hx) hf k (by simpa using hk)
+  · intro h n j d hd hw hf k hk
+    exact h n (winner_name hw) (j, d) (by simp [hw]) hd hf k (by simp [hk])
+
+theorem hasArity_iff :
+    (∀ n ∈ foreignSyms units, ∀ (j : Nat) (d : Link.SymDef), Link.winner foreign n = some (j, d) →
+      d.func = true → d.arity.isSome) ↔
+    ∀ n ∈ foreignSyms units, ∀ x ∈ (Link.winner foreign n).toList, x.2.func = true → x.2.arity.isSome := by
+  constructor
+  · intro h n hn x hx hf; exact h n hn x.1 x.2 (by simpa using hx) hf
+  · intro h n hn j d hw hf; exact h n hn (j, d) (by simp [hw]) hf
+
+def zeroLabel (d : Link.SDir) : Bool := match d.directive with
+  | .label _ => d.size == 0
+  | _ => false
+
+def isBlank (d : Link.SDir) : Bool := match d.directive with
+  | .byteArray a => decide (a = ByteArray.empty)
+  | _ => false
+
+theorem zeroLabel_iff (d : Link.SDir) : (∃ l, d = ⟨.label l, 0⟩) ↔ zeroLabel d = true := by
+  rcases d with ⟨dir, sz⟩
+  cases dir <;> simp [zeroLabel]
+
+theorem isBlank_iff (d : Link.SDir) : d.directive = .byteArray ByteArray.empty ↔ isBlank d = true := by
+  rcases d with ⟨dir, sz⟩
+  cases dir <;> simp [isBlank]
+
+/-- `ForeignFor`, bounded. -/
+def ForeignForB (units : List (Opts × CFrontend.Ast.Program)) (foreign : List Link.Component) (envRet : Label) :
+    Prop :=
+  (∀ c ∈ foreign, c.foreign = true) ∧
+  (∀ n ∈ foreignSyms units, ∃ c ∈ foreign, ∃ d ∈ c.defs, d.name = n) ∧
+  (∀ n ∈ names foreign, ((foreign.flatMap (·.defs)).filter fun d => d.name == n && !d.weak).length ≤ 1) ∧
+  (∀ c ∈ foreign, ∀ d ∈ c.defs, d.name ∈ definedNames units → d.weak = true) ∧
+  (∀ c ∈ foreign, ∀ d ∈ c.defs, d.name ∈ c.labels) ∧
+  (keptLabels units foreign).Nodup ∧
+  (∀ l ∈ keptLabels units foreign, ¬ Reserved units l) ∧
+  (∀ c ∈ foreign, ∀ l ∈ c.labels, l ∈ definedNames units → ∃ d ∈ c.defs, d.name = l) ∧
+  (envRet ∉ definedNames units ∧ ∃ x ∈ foreign.zipIdx,
+    ∃ p ∈ x.1.pieces, p.kind = .text ∧ envRet ∈ (Link.erase foreign x.2 p x.1).labels) ∧
+  (∀ n ∈ names foreign, ∀ x ∈ (Link.winner foreign n).toList, n ∉ definedNames units → x.2.func = true →
+      ∀ k ∈ x.2.arity.toList, k ≤ 6) ∧
+  (∀ n ∈ foreignSyms units, ∀ x ∈ (Link.winner foreign n).toList, x.2.func = true → x.2.arity.isSome) ∧
+  (∀ c ∈ foreign, ∀ p ∈ c.pieces, ∀ d ∈ p.dirs, zeroLabel d = true ∨ isBlank d = true) ∧
+  (∀ x ∈ foreign.zipIdx, ∀ p ∈ x.1.pieces, ∀ l ∈ (Link.erase foreign x.2 p x.1).labels,
+    l ∈ writableNames units → p.kind = .data ∨ p.kind = .bss)
+
+theorem foreignFor_iff {envRet : Label} : ForeignFor units foreign envRet ↔ ForeignForB units foreign envRet := by
+  constructor
+  · intro h
+    refine ⟨h.isForeign, h.defines, oneStrong_iff.mp h.oneStrong, h.weakOfDefined, h.defLabels, h.labelsNodup,
+      h.labelsApart, h.definedLabels, ⟨h.envRetLabel.1, idx_ex.mp h.envRetLabel.2⟩, arity_iff.mp h.arity,
+      hasArity_iff.mp h.hasArity, fun c hc p hp d hd => ?_, idx_all.mp h.writable⟩
+    rcases h.opaqueDirs c hc p hp d hd with h' | h'
+    · exact .inl ((zeroLabel_iff d).mp h')
+    · exact .inr ((isBlank_iff d).mp h')
+  · rintro ⟨h1, h2, h3, h4, h5, h6, h7, h8, ⟨h9, h9'⟩, h10, h11, h12, h13⟩
+    exact { isForeign := h1, defines := h2, oneStrong := oneStrong_iff.mpr h3, weakOfDefined := h4,
+            defLabels := h5, labelsNodup := h6, labelsApart := h7, definedLabels := h8,
+            envRetLabel := ⟨h9, idx_ex.mpr h9'⟩, arity := arity_iff.mpr h10, hasArity := hasArity_iff.mpr h11,
+            opaqueDirs := fun c hc p hp d hd => (h12 c hc p hp d hd).imp (zeroLabel_iff d).mpr (isBlank_iff d).mpr,
+            writable := idx_all.mpr h13 }
+
+set_option synthInstance.maxSize 4096 in
+instance (envRet : Label) : Decidable (ForeignForB units foreign envRet) := by
+  unfold ForeignForB; infer_instance
+
+instance (envRet : Label) : Decidable (ForeignFor units foreign envRet) :=
+  decidable_of_iff _ foreignFor_iff.symm
+
+theorem secs_iff {objs : List Backend.X64.Object} {bases : List (List Nat)} :
+    (∀ (i : Nat) (o : Backend.X64.Object) (b : List Nat), objs[i]? = some o → bases[i]? = some b →
+      b.length = o.sections.length) ↔ ∀ x ∈ objs.zip bases, x.2.length = x.1.sections.length := by
+  constructor
+  · intro h x hx
+    obtain ⟨i, hi⟩ := List.mem_iff_getElem?.mp hx
+    obtain ⟨h1, h2⟩ := List.getElem?_zip_eq_some.mp hi
+    exact h i _ _ h1 h2
+  · intro h i o b ho hb
+    exact h (o, b) (List.mem_iff_getElem?.mpr ⟨i, List.getElem?_zip_eq_some.mpr ⟨ho, hb⟩⟩)
+
+instance (objs : List Backend.X64.Object) (bases : List (List Nat)) (foreign : List Link.Component) :
+    Decidable (Placed objs bases foreign) :=
+  decidable_of_iff (bases.length = objs.length ∧ (∀ x ∈ objs.zip bases, x.2.length = x.1.sections.length) ∧
+    (∀ p ∈ (placedComps objs bases ++ foreign).flatMap (·.pieces), p.hi ≤ 2 ^ 47) ∧
+    ((placedComps objs bases ++ foreign).flatMap (·.pieces)).Pairwise Apart)
+    (by unfold Placed; rw [secs_iff])
+
+end decide
+
+/-! ### Two compiled units -/
+
+def src1 : String := "extern int w;\nint h(void);\nint f(void) { w = 1; return h(); }\n"
+def src2 : String := "int h(void) { return 2; }\n"
+
+/-- `w` in foreign `.data`; the return label in foreign `.text`. -/
+def env2 : List Link.Component :=
+  [{ foreign := true, pieces := [Link.opaquePiece .data 0x600000 4 [("w", 0)]],
+     defs := [{ name := "w", func := false, size := 4 }] },
+   { foreign := true, pieces := [Link.opaquePiece .text 0x500000 16 [("__vcc_env_ret", 0)]],
+     defs := [{ name := "__vcc_env_ret" }] }]
+
+/-- Each section of object `i` at its own base. -/
+def basesFor (objs : List Backend.X64.Object) : List (List Nat) :=
+  objs.zipIdx.map fun (o, i) => (List.range o.sections.length).map fun k => 0x400000 + 0x10000 * (4 * i + k)
+
+open VerifiedCC.Compile.LinkPipelineTests (expectEq) in
+theorem two_units : True := by
+  run_tac do
+    let parse (s : String) : Lean.Elab.Tactic.TacticM CFrontend.Ast.Program :=
+      match IR.Lc.LowerTests.parse s with
+      | .ok p => pure p
+      | .error e => throw (.error .missing s!"{e}")
+    let p1 ← parse src1
+    let p2 ← parse src2
+    let units : List (Opts × CFrontend.Ast.Program) := [({ unitTag := "u1" }, p1), ({ unitTag := "u2" }, p2)]
+    expectEq (definedNames units, foreignSyms units, writableNames units) (["h", "f"], ["w"], ["w"])
+    match units.mapM fun u => compileObj u.1 u.2 with
+    | .error e => throw (.error .missing s!"compileObj fails: {reprStr e}")
+    | .ok objs =>
+      let bases := basesFor objs
+      expectEq (decide (ForeignFor units env2 "__vcc_env_ret")) true
+      -- Without `w`'s definition (`defines`), or with it in `.rodata` (`writable`), they are not fit.
+      expectEq (decide (ForeignFor units (env2.drop 1) "__vcc_env_ret")) false
+      let roW : Link.Component :=
+        ⟨true, [Link.opaquePiece .rodata 0x600000 4 [("w", 0)]], [{ name := "w", func := false, size := 4 }], [], []⟩
+      expectEq (decide (ForeignFor units (roW :: env2.drop 1) "__vcc_env_ret")) false
+      expectEq (decide (Placed objs bases env2)) true
+      match Link.link (placedComps objs bases ++ env2) "__vcc_env_ret" with
+      | .error e => throw (.error .missing s!"the objects do not link: {reprStr e}")
+      | .ok L => expectEq L.exported ["f", "h"]
+  trivial
 
 end VerifiedCC.Tests.LinkConjunct

@@ -662,17 +662,26 @@ def ArityAgrees (S : C.Linked) (c : Link.Component) : Prop :=
   ∀ d ∈ c.defs, d.func = true → ∀ n, S.declArity d.name = some n → d.arity = some n
 ```
 
-**Theorem 1 (totality).**
+**Theorem 1 (totality).** `TotalStatement` (`VerifiedCCSpec/Correctness.lean`),
+in outline:
 
 ```lean
-theorem compile_total (o : Opts) (p : Ast.Program) (h : Accepted p) :
-    ∃ obj, compileUnit o p = .ok obj
+(∀ o p, o.TagOk → Accepted p → ∃ obj, compile o p = .ok obj) ∧
+∀ units, (∀ u ∈ units, u.1.TagOk ∧ Accepted u.2) → (units.map (·.1.unitTag)).Nodup →
+  (srcOf units).WF → ∃ objs, units.mapM (fun u => compile u.1 u.2) = .ok objs ∧
+    ∀ bases foreign envRet, Placed objs bases foreign → ForeignFor units foreign envRet →
+      ∃ L, Link.link (placedComps objs bases ++ foreign) envRet = .ok L
 ```
+
+The second conjunct, *the objects link*, is described below with its
+premises (`ForeignFor`: what each check of `Link.link` asks of foreign
+code; `Placed`: the layout).
 
 The artifact is `Obj`, which carries `obj.asm.check.isEmpty = true`: the
 asm library's checker accepts it, so the assembler does not reject it.
 The other toolchain failures are at their own boundaries (PLAN.md):
-driver I/O, unresolved foreign symbols (`Link.link`'s `undefinedRef`),
+driver I/O, unresolved foreign symbols (`Link.link`'s `undefinedRef`,
+which the second conjunct excludes under `ForeignFor.defines`),
 final placement (relocation ranges, checked by `LinkCheck`), host
 limits.
 
