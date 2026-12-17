@@ -92,6 +92,9 @@ structure SlotDecl where
   size : Nat
   align : Nat
   writable : Bool := true
+  /-- The bytes of the object's volatile-qualified subobjects
+  (`C.volRanges`), which its block records (`C.Mem.Block.volatile`). -/
+  volatile : List (Nat × Nat)
   deriving DecidableEq, Repr
 
 /-- A reference to a symbol of the translation unit: an object or a

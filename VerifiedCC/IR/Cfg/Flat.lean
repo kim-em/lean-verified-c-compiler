@@ -451,6 +451,12 @@ inductive FCallStep : FAct → Option ATemp → Callee → Sig → List AExpr �
       FCallStep a dst f sig args rest term stk m (some (.extCall s.name (vs.map FVal.abi)))
         (.wait (.pending a dst sig.ret s.name rest term :: stk) m a.sp a.heap)
 
+/-- The shape rule for a call in (as `Cfg.CallInShape`): where no
+function is, any arguments; at a function, its parameters' shapes. -/
+def FCallInShape (fa : Nat) (args : List C.AbiVal) : Prop :=
+  findByAddr gs FL fa = none ∨
+    ∃ u fn, findByAddr gs FL fa = some (u, fn) ∧ ArgsFit (fn.params.map (·.2)) args
+
 /-- The environment breaks its contract: a return to a pending external
 call, or a call in outside an internal call, whose first impermissible
 operation touches reserved bytes or allocates over the units' memory, or
@@ -459,11 +465,12 @@ pending external call (`envStep`) whose first impermissible operation
 does; or a call in at an address where the units define no function, after permitted operations (operations that are
 neither permitted nor impermissible, such as a read that disagrees with
 memory, make the response impossible, as in the block semantics); or an `exit` or `abort` whose operations are
-impermissible. -/
+impermissible. A response without the shapes of the pending call's
+result or the callee's parameters is none (`RetFits`, `FCallInShape`). -/
 def EnvWrong (stk : List FFrame) (m : FMem) (sp : Nat) (h : Heap) : C.Event → Prop
-  | .extRet r ops => ∃ a dst ret f rest term stk', stk = .pending a dst ret f rest term :: stk' ∧
+  | .extRet r ops => ∃ a dst ret f rest term stk', stk = .pending a dst ret f rest term :: stk' ∧ RetFits ret r ∧
       (EnvRespBad gs FL stk sp m h ops ∨ (∃ m', EnvResp gs FL stk sp m h ops m' ∧ ofAbiRet ret r = none))
-  | .callIn fa args ops => NotInternal stk ∧
+  | .callIn fa args ops => NotInternal stk ∧ FCallInShape gs FL fa args ∧
       (EnvRespBad gs FL stk sp m h ops ∨ (∃ m', EnvResp gs FL stk sp m h ops m' ∧ findByAddr gs FL fa = none) ∨
         ∃ u fn m', findByAddr gs FL fa = some (u, fn) ∧ EnvResp gs FL stk sp m h ops m' ∧
           ofAbiList (fn.params.map (·.2)) args = none)
@@ -577,6 +584,32 @@ inductive FStep : FState → Option C.Event → FState → Prop
   | envWrong {stk m sp h e} : EnvWrong gs FL stk m sp h e → FStep (.wait stk m sp h) (some e) .envWrong
 
 end Semantics
+
+theorem shapeOf_ofAbi {t : Sty} {a : C.AbiVal} {x : BitVec t.width} (h : ofAbi t a = some x) :
+    shapeOf t = a.shape := by
+  cases t <;> cases a <;> simp only [ofAbi, reduceCtorEq] at h <;> split at h <;>
+    simp_all [shapeOf, C.AbiVal.shape, Sty.width]
+
+/-- A result read is of the result's shape. -/
+theorem retFits_of_ofAbiRet {ret : Option Sty} {r : Option C.AbiVal} {res : Option FVal}
+    (h : ofAbiRet ret r = some res) : RetFits ret r := by
+  cases ret <;> cases r <;> simp only [ofAbiRet, reduceCtorEq, Option.map_eq_some_iff] at h
+  · trivial
+  · rename_i t a
+    obtain ⟨x, hx, -⟩ := h
+    have := shapeOf_ofAbi hx
+    cases a <;> first | exact this | (simp [ofAbi] at hx)
+
+/-- Arguments read are of the parameters' shapes. -/
+theorem argsFit_of_ofAbiList : ∀ {ts : List Sty} {args : List C.AbiVal} {vs : List FVal},
+    ofAbiList ts args = some vs → ArgsFit ts args
+  | [], [], _, _ => rfl
+  | t :: ts, a :: as, vs, h => by
+    simp only [ofAbiList, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
+    obtain ⟨x, hx, vs', hvs, -⟩ := h
+    simp only [ArgsFit, List.map_cons, List.cons.injEq]
+    exact ⟨shapeOf_ofAbi hx, argsFit_of_ofAbiList hvs⟩
+  | [], _ :: _, _, h | _ :: _, [], _, h => by simp [ofAbiList] at h
 
 /-- The flat semantics of the units `gs` under the layout `FL`. -/
 def flatLTS (gs : List Unit) (FL : FlatLayout) : LTS FState C.Event where
