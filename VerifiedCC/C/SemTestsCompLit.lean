@@ -1234,9 +1234,9 @@ theorem stmt_expr_enters (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Co
 store pending (`PendStore.rmw`) has `RExpr.rmwOpen`, so
 `Step.stmtExprS` does not apply; the store is made first. -/
 theorem stmt_expr_rmw_blocked (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Cont) (a : Act)
-    (stk : List Frame) (m : Mem) (st : PendStore) (hst : st.rmw = true) (l : Option Event) (s : State)
-    (h : Step LS E log (.expr (.op plusNode intTy [seSrc #[sx] (some three), .pend st (.val (.int 1) [])]) c k a stk m)
-      l s) :
+    (stk : List Frame) (m : Mem) (st : PendStore) (hst : st.rmw = true) (ev : Option Event) (s : State)
+    (h : Step LS E log
+      (.expr (.op plusNode intTy [seSrc #[sx] (some three), .pend st (.val (.int 1) [])]) c k a stk m) ev s) :
     ∀ body bs v b e' c' k' a' m', s ≠ .stmt .null (.seq body (.stmtExpr bs v b e' c' k')) a' stk m' := by
   intro body bs v b e' c' k' a' m' he
   subst he
