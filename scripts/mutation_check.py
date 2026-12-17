@@ -15687,7 +15687,7 @@ MUTATIONS += [
          hunks=[('entsize := le b (o + 56) 8, align := le b (o + 48) 8 }', 'entsize := le b (o + 56) 8, align := 1 }')],
          test=(ELFTESTS, "tls_align")),
     dict(id="elf-tls-interp",
-         what="File.tlsErrors: PT_INTERP's range misses the interpreter's name (the p_filesz bytes the loader reads)",
+         what="File.tlsErrors: PT_INTERP's range misses the interpreter's name (the p_filesz bytes the loader reads; the program-header rule still refuses the overlap, at PT_INTERP's header: a test of the diagnostic's precedence)",
          file=ELF,
          hunks=[('let ranges := f.loaderMetaWith fun i => i.vaddr + i.filesz', 'let ranges := f.loaderMetaWith fun i => i.vaddr')],
          test=(ELFTESTS, "tls_meets")),

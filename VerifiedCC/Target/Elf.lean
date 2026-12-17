@@ -66,7 +66,8 @@ used.
   defines and the shared libraries' functions at their PLT entries
   (`dynDefSymbols`, `pltSymbols`);
   a symbol's section index names a section, or is `SHN_ABS`;
-  thread-local symbols (`STT_TLS`) are none of them;
+  thread-local symbols (`STT_TLS`) and GNU ld's bounds of a
+  thread-local section (`File.tlsBound`) are none of them;
 * the program-header table is one Linux loads: one to 73 entries (at
   most 4096 bytes, the page; Linux also caps it at 64 KiB);
 * a loadable segment's file contents lie in the file (when it has any:
@@ -83,7 +84,8 @@ used.
 
 `File.definedSymbols` lists every defined symbol, local ones included (the
 model's placement of our units' pieces uses them; `ImageCheck`), but
-section, file and thread-local symbols, and
+section, file and thread-local symbols and the bounds of a thread-local
+section (`File.tlsBound`), and
 `File.relocs` the retained relocations.
 -/
 
@@ -892,9 +894,11 @@ out the main thread's TLS block, which it allocates outside the image, as
 it allocates the thread control block of every process, and copies the
 initialization image `[p_vaddr, p_vaddr + p_filesz)` into it, reading
 the image's memory there and writing nothing in the image (trusted).
-A later thread's block is the thread library's, under the environment's
-contract for foreign code (it may be in storage a foreign component
-supplies, such as a thread stack it allocates). So `PT_TLS` maps nothing: the initialization image is bytes
+A later thread's block would be the thread library's (possibly in
+storage a foreign component supplies, such as a thread stack it
+allocates), but creating a thread is outside the current guarantee,
+which is single-threaded (a foreign `pthread_create` is the bad
+operation `EnvOp.threadStart`). So `PT_TLS` maps nothing: the initialization image is bytes
 of a loadable segment, and `.tdata` is a foreign section like any other,
 its contents opaque (`ImageCheck.foreignPieces`), while `.tbss` is no
 memory of the image and is left out: its link addresses, which `ld`

@@ -1923,6 +1923,14 @@ def tlsAbsF : Elf.File :=
     symbols := f.symbols.map (fun y => if y.name == "x" then { y with shndx := 0xfff1 } else y)
     sections := f.sections ++ pad ++ [{ tbssSec with index := 0xfff1, size := 0 }] }
 
+/-- `tlsF` with its `.tdata` named `my_tls` (a C identifier, as GNU ld
+needs for the bounds it defines) and `x` the `STT_NOTYPE` symbol `n` of
+size 0 at `v` in it. -/
+def tlsBoundF (n : String) (v : Nat) : Elf.File :=
+  { tlsF with
+    sections := tlsF.sections.map fun s => if s.index == 2 then { s with name := "my_tls" } else s
+    symbols := tlsF.symbols.map fun y => if y.name == "x" then { y with name := n, type := 0, shndx := 2, value := v, size := 0 } else y }
+
 /-- `tlsErrors`'s refusal alone (before the rest of `toRawImage`). -/
 def tlsOnlyErr (f : Elf.File) : Option Elf.Error :=
   match f.tlsErrors with | .error e => some e | .ok _ => none
@@ -2114,11 +2122,11 @@ theorem tls_sym_value : True := by
   -- GNU ld's bounds of a thread-local section, `__start_S` and
   -- `__stop_S`, pass (and are left out of the view); a symbol of that
   -- name elsewhere in the section is an ordinary one.
-  run_tac (expectEq ([("__start_.tdata", 0x401200), ("__stop_.tdata", 0x401208)].map fun (n, v) =>
-      (tlsView { tlsF with symbols := tlsF.symbols.map fun y => if y.name == "x" then { y with name := n, type := 0, shndx := 2, value := v, size := 0 } else y }).toOption.map (·.2.map (·.name)))
+  run_tac (expectEq ([("__start_my_tls", 0x401200), ("__stop_my_tls", 0x401208)].map fun (n, v) =>
+      (tlsView (tlsBoundF n v)).toOption.map (·.2.map (·.name)))
     [some ["main"], some ["main"]])
-  run_tac (expectEq (tlsErr { tlsF with symbols := tlsF.symbols.map fun y => if y.name == "x" then { y with name := "__stop_.tdata", type := 0, shndx := 2, value := 0x401204, size := 0 } else y })
-    (some (.badSymbol 3 "symbol __stop_.tdata is defined in a thread-local section but is not STT_TLS")))
+  run_tac (expectEq (tlsErr (tlsBoundF "__stop_my_tls" 0x401204))
+    (some (.badSymbol 3 "symbol __stop_my_tls is defined in a thread-local section but is not STT_TLS")))
   -- A thread-local dynamic definition's value is an offset: not taken as
   -- an address in the image (`dynamicErrors` refuses it as thread-local).
   run_tac expectEq (tlsOnlyErr { tlsF with dynsyms := [{ index := 1, name := "z", bind := 1, type := 6, shndx := 7, value := 0x401200, size := 4 }] }) none

@@ -253,8 +253,10 @@ review).
   docs/design/CODE-MODELS.md); no `STT_GNU_IFUNC`; thread-local storage
   only another object's (at most one `PT_TLS`; its initialization image,
   holding the `.tdata` sections if any, foreign and disjoint from every
-  section that is not thread-local; `.tbss`, if any, and the thread-local symbols, whose values
-  are TLS-block offsets, left out: *Foreign thread-local storage* in
+  section that is not thread-local; `.tbss`, if any, the thread-local
+  symbols, whose values are TLS-block offsets, and GNU ld's
+  `__start_S`/`__stop_S` bounds of a thread-local section
+  (`File.tlsBound`) left out: *Foreign thread-local storage* in
   `Target/Elf.lean`; issue #290, item 2);
 * a program-header table Linux loads: one to 73 entries. Linux reads the
   table into one buffer of at most 64 KiB and at most a page (4 KiB on

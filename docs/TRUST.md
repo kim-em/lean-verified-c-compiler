@@ -1834,11 +1834,17 @@ its contents. Trusted, beyond the cases above:
   then copies the initialization image from the image's memory into the
   main thread's block, zero-filling the tail. It reads the image's
   bytes there and writes none of them. A later thread's block, and its
-  thread control block, are the thread library's, placed as the
-  environment's contract for foreign code allows (possibly in storage a
-  foreign component supplies, such as a thread stack it allocates in the
-  image's writable data, which is then the environment's to write). `%fs`
-  and the TLS blocks are the environment's: our code never uses them.
+  thread control block, would be the thread library's (possibly in
+  storage a foreign component supplies, such as a thread stack it
+  allocates), but creating a thread is outside the current guarantee,
+  which is single-threaded: a foreign `pthread_create` is the bad
+  operation `EnvOp.threadStart` (`EnvBadOps`), which the target's
+  `Open.Ops` has no rule for. `%fs` and the TLS blocks are the
+  environment's: our units have no thread-local symbol reference and
+  no compiler-generated TLS access; an access of ours through a pointer
+  foreign code supplies (`&x` of its own `_Thread_local int x`, which
+  C17 6.2.4p4 lets the same thread use) follows the ordinary rules of
+  the foreign-code contract, as for any foreign storage.
 - **Restrictions** (refused, not assumed): a thread-local dynamic symbol
   (`Elf.File.dynamicErrors`) and the TLS dynamic relocations
   (`R_X86_64_DTPMOD64`, `DTPOFF64`, `TPOFF64`: `Elf.File.dynRelocErrors`

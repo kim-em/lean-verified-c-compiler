@@ -669,7 +669,7 @@ else fail "the 64-byte-aligned foreign-TLS PIE must pass and run: $(head -5 "$ou
 # (__start_my_tls, __stop_my_tls: STT_NOTYPE, size 0) pass.
 if gcc -c -O2 -fpie "$src/tls-bound.c" -o "$out/tls-bound.o" \
   && pie "$out/ad-a.o" "$out/ad-b.o" "$out/tls-bound.o" -o "$out/tlsbound" \
-  && LC_ALL=C readelf -sW "$out/tlsbound" | awk '$8 == "__stop_my_tls" && $4 == "NOTYPE" { f = 1 } END { exit !f }' \
+  && LC_ALL=C readelf -sW "$out/tlsbound" | awk '($8 == "__start_my_tls" || $8 == "__stop_my_tls") && $4 == "NOTYPE" && $3 == 0 { n++ } END { exit n != 2 }' \
   && checka "$out/tlsbound" 2>"$out/err" && runad "$out/tlsbound"; then
   pass "a PIE whose foreign object takes a thread-local section's __start/__stop bounds passes (and runs)"
 else fail "the TLS-bounds PIE must pass and run: $(head -5 "$out/err")"; fi
@@ -705,9 +705,10 @@ tcv=$(LC_ALL=C readelf -sW "$out/tlspie" | awk '$8 == "tls_count" && $4 == "TLS"
 tlv=$(awk '$1 == "TLS" { print $3 }' "$out/tls.l")
 read -r tda tdz < <(awk '$1 == ".tdata" { print $3, $5 }' "$out/tls.s")
 tco=$(( 16#${tlv#0x} + 16#$tcv - 16#$tda ))
-# The scan of the dynamic relocations' fields must itself succeed
+# The scan of the dynamic relocations' fields (readelf -D: the tables the
+# dynamic section names, not the retained ones) must itself succeed
 # (status 0: none meets the byte's word; 1: one does; else it failed).
-LC_ALL=C readelf -rW "$out/tlspie" > "$out/tls.r" 2>&1; trs=$?
+LC_ALL=C readelf -rDW "$out/tlspie" > "$out/tls.r" 2>&1; trs=$?
 python3 -I -c '
 import re, sys
 a = int(sys.argv[1])
@@ -749,10 +750,10 @@ tlsanc=$(nm "$out/tlspie" | awk '$3 ~ /^__vcc_data\.Lva/ { print $3; exit }')
 corrupt_from tlspie tls-anchor symsec "$tlsanc" .tdata \
   && reject "an anchor of ours in .tdata (not STT_TLS)" "symbol $tlsanc is defined in a thread-local section but is not STT_TLS" checka "$out/tls-anchor"
 corrupt_from tlspie tls-sym symtype table 6 \
-  && reject "our symbol table made STT_TLS, outside a thread-local section" "thread-local symbol table is not defined in a thread-local section" checka "$out/tls-sym"
+  && reject "our object table's symbol made STT_TLS, outside a thread-local section" "thread-local symbol table is not defined in a thread-local section" checka "$out/tls-sym"
 corrupt_from tls-sym tls-sym2 symsec table .tdata \
-  && reject "our symbol table made STT_TLS in .tdata (its st_value still table's address, which the check must not take as one)" 'ImageError.symbol "table"' checka "$out/tls-sym2"
-printf '_Thread_local int own = 1;\nint main(void) { return own; }\n' > "$out/owntls.c"
+  && reject "our object table's symbol made STT_TLS in .tdata (its st_value still table's address, which the check must not take as one)" 'ImageError.symbol "table"' checka "$out/tls-sym2"
+printf '_Thread_local int own = 1;\nint main(void) { return 0; }\n' > "$out/owntls.c"
 reject_at "_Thread_local defined in a unit of ours" "thread-local storage is a later slice" "[slice.global]" "$cc" -c "$out/owntls.c" -o "$out/owntls.o"
 # A use of a thread-local object declared, not defined, in the unit is
 # refused too; an unused declaration, which needs no object (C17 6.9p5),
