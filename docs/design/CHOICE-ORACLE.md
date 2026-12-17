@@ -96,7 +96,20 @@ only antitonically: restricting σ makes it hold more often, so a
 restriction never adds undefined behaviour through a negation. At
 σ_gcc, which permits every placement, it is today's test, on both paths.
 Ordinary outcome filters never enter a negated check. Both facts are PR 4
-lemmas. Any future test that reads σ needs the same antitonicity lemma,
+lemmas.
+
+**A fused step selects first, then checks.** Where one step both makes a
+choice and computes with its outcome (a compound assignment's read and
+its arithmetic, a volatile read-modify-write, an atomic operation), the
+choice is selected before its consequences are checked: the step, and
+its undefined-behaviour counterpart, take the selected outcome (the
+byte a read observes, say) as a positive, σ-permitted witness, and the
+negated `Red` premise is evaluated at that outcome. A σ-free relation
+never ranges over an alternative outcome σ excludes, so an excluded
+outcome's success cannot defeat the failure of the permitted one: with
+a stable read of `1`, `a[0] += INT_MAX` keeps its `wrong` successor, and
+for a volatile object the read event comes first. The unstable read
+alternative of section 9 enters this way. Any future test that reads σ needs the same antitonicity lemma,
 or it cannot read σ at all.
 
 **Places where the semantics is more defined than C17** are not σ fields
@@ -139,7 +152,7 @@ where docs/C-SEMANTICS.md uses N1570 numbering, it lists the exceptions.
 | `inline` | 6.7.4p7 | per evaluation of a call of a function with an inline definition in the unit, direct or through a pointer: either definition | **fixed** per run: σ_gcc admits each of today's link resolutions, and each resolution fixes one body per direct call position for the whole run (`c17-74`); a call through a pointer takes the external definition (ruling 25) |
 | `vlaSizeof` | 6.7.6.2p5 | a size expression in a `sizeof` operand whose value cannot affect the result: evaluated or not | **fixed**: the frontend's choice (`c17-119`) |
 | `order.vlaBounds` | 6.8p4, 6.5.2.2p10 | the bounds of one variably modified declarator, or of one inline type name, interleaved in any way, a called function's body running as a whole | **fixed**: each bound settled before the next, in the frontend's order |
-| `placement` | 6.2.4p2, 6.5.9p6 | any consistent placement of the blocks no premise pins | all of them; revealed blocks at their load addresses (`ImageMem`) |
+| `placement` | 6.2.4p2, 6.5.9p6 | any assignment of addresses to the block origins no premise pins; whether an assignment is consistent with a run's actual blocks (their sizes and lifetimes, `Mem.Consistent`) is checked by the guards against the witness memory, not by `Sound` | all of them; revealed blocks at their load addresses (`ImageMem`) |
 | `nan` | core C only: 5.2.4.2.2p3 with 6.2.6.1p1 (the format is the target's, 5.2.4.2.2p1; the IEEE operations are the dialect's own rules, docs/design/FLOATS.md, F7, not Annex F) | the sign and payload of a quiet NaN that an operation propagates from an operand, and of `fabs` and unary `-` of a NaN, whose values 7.12.7.2p2 and 6.5.3.3p3 give without fixing a NaN's sign and payload (the exact operations are the dialect's) (a representation copy, `memcpy`, copies the bytes, 6.2.6.1p4, 7.24.2.1p2, and is no choice); the evaluation format is not a choice (5.2.4.2.2p9's `FLT_EVAL_METHOD` 0 applies at translation time too, by the footnote to 6.6p5) | the runtime propagation points: all of them within the dialect's `Permitted` (FLOATS.md, F9), lvcc's narrowing; `fabs` and unary `-` **fixed** to the dialect's exact operations. A NaN from an exceptional condition is not a choice (ruling 24). A static initialiser's NaN is **fixed** to the frontend's folded bytes (the intake refuses initialisers marked `freeFloat`, `checkGlobal`); widening it needs the frontend to keep the operation, so that a quiet-NaN propagation (5.2.4.2.2p3) can be told from a folded exceptional operation (6.5p5, 6.5.5p5) |
 | `vaEnd` | 7.16.1.3p2 | `va_end`'s argument bytes kept or modified in any way (made indeterminate, or set to concrete bytes); its ended state independent of the bytes | **fixed**: made indeterminate (lvcc's choice; GCC keeps them) |
 
@@ -277,8 +290,8 @@ placement policy.
 
 **Per environment.** `LiveIn` is per environment, and `Allowed` asks
 for it in every environment. A placement policy keyed by link and origin
-cannot see the environment, and even within one environment two
-branches of one run can need different policies: if a
+cannot see the environment, and even within one environment two runs
+of one link can need different policies: if a
 placement-independent `choose()` returns 0, the program casts an
 unrevealed `a` to `int *` (defined only at aligned placements), and if
 it returns 1, it calls an `h()` whose only permitted response covers
@@ -336,7 +349,7 @@ not σ.**
 | Rule | C99 | C11/17 | Today |
 |---|---|---|---|
 | `INT_MIN % -1` (and `/`), on the modelled two's-complement target, where the quotient is not representable | undefined, by decision 70(b) (N1256 6.5.5p6 states its identity only when the quotient is representable) | undefined, 6.5.5p6 | undefined in both: no change |
-| uninitialised automatic object whose address is never taken | no such clause: an `unsigned char` one has an unspecified value (N1256 6.7.8p10, 6.2.6.1p3) | undefined, 6.3.2.1p2 | for a non-volatile object, a copy or a discarded value is defined, and a use that needs a determinate value (`x + 1`) is `wrong`, in both editions (a volatile read needs a determinate value for its event): more defined than C11/17, but for C99 the `wrong` uses of an `unsigned char` object are less defined than C99, the deliberate C99-only departure `c17-127` (section 9); the strict rule, `S_std`'s, is C11/17-only and reads `std` |
+| uninitialised automatic object whose address is never taken | no such clause: an `unsigned char` one has an unspecified value (N1256 6.7.8p10, 6.2.6.1p3) | undefined, 6.3.2.1p2 | a copy or a discarded value is defined when no read or write in the operation needs a determinate value (a volatile source or destination does, for its event), and a use that needs a determinate value (`x + 1`) is `wrong`, in both editions: more defined than C11/17, but for C99 the `wrong` uses of an `unsigned char` object are less defined than C99, the deliberate C99-only departure `c17-127` (section 9); the strict rule, `S_std`'s, is C11/17-only and reads `std` |
 | loops assumed to terminate | no such clause | 6.8.5p6 | not assumed (`Profile.loops = .preserved`); a later `assumed` value reads `std` |
 | `realloc(p, 0)`, as an obligation on a supplied library contract (`EnvSpec.contract` is caller-supplied and defaults to `Contract.any`) | valid nonnull `p`: implementation-defined, a null pointer or a pointer that may not be used to access an object (N1256 7.20.3p1); null `p`: `malloc(0)`; invalid `p`: undefined whatever the size (7.20.3.4p3) | the same (7.22.3p1, 7.22.3.5p3); C17 alone adds that whether the old object is deallocated when no new one is allocated is implementation-defined, which N1570 lacks | no edition-gated rule; undefined for valid nonnull `p` only in C23, which comes with C23 |
 
@@ -579,7 +592,11 @@ instances lose nothing for the links it produces.
 
 **Placement.** The design of the `placement` field:
 
-* `σ.placement` is one predicate on whole placements, fixed for the run.
+* `σ.placement` is one predicate on whole assignments of addresses to
+  origins, fixed for the run; `Closed` is a property of that predicate.
+  Its legality for a run (consistency with that execution's block sizes
+  and lifetimes, so `char a[n]` with `n == 1` and with `n == 2` differ) is
+  checked by each guard against its witness memory.
   Its point is the link (with, after #29, the startup pins, section 9),
   not the set of blocks present, and its outcome places every block
   origin the link can allocate (the static object or literal a block
@@ -654,9 +671,11 @@ and one progress proof."
   sound σ", and needs the interpreter to agree with the relational rules
   as well as with the choice record (the documented discrepancies, such
   as the union-member conflict, docs/C-SEMANTICS.md, stay outside it):
-  * if every choice the interpreter makes (orders, literal sharing,
-    placements, startup state) is one σ_gcc permits, the result holds
-    at σ_gcc; an order σ_gcc permits is not enough, since an interpreter
+  * if the interpreter's run replays at σ_gcc, with every relational
+    premise evaluated there (its choices permitted by σ_gcc, and the
+    universal placement checks such as `Mem.Aligned` holding over every
+    placement σ_gcc permits, not only the one the interpreter chose), the
+    result holds at σ_gcc; an order σ_gcc permits is not enough, since an interpreter
     that merges `"x"` literals still disagrees with σ_gcc (6.4.5p7);
   * otherwise its witness is one sound oracle that permits every choice
     of the run, not a pointwise permitted trace (section 9). Its rules come with section 9.
@@ -855,8 +874,9 @@ a defined C99 behaviour.
   unspecified values for a read of any type, chosen once and then kept;
 * a character read of a never-written object yields an unspecified
   value (`indet.charRead`), except in the 6.3.2.1p2 case, whose copy
-  and discarded value stay defined for a non-volatile object and a use
-  that needs a determinate value goes `wrong`; σ_gcc chooses it at the first
+  and discarded value stay defined when no read or write in the
+  operation needs a determinate value (a volatile source or destination
+  does) and a use that needs a determinate value goes `wrong`; σ_gcc chooses it at the first
   read and keeps it, while C17's relation also allows repeated reads to
   differ (DR 260, DR 451). The stages: this fix adds only the stable
   rule, the baseline PR 4's equivalence compares against; PR 3's
