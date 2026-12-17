@@ -1545,7 +1545,7 @@ Each PR is reported before it starts.
 
 1. This section. No code.
 2. **TRUSTED**: `PT_GNU_RELRO` in the model (D5).
-3. The compiler: a local alias for every exported function, with its
+3. **TRUSTED**: the compiler: a local alias for every exported function, with its
    emission proofs (D1), and the code model's call lowering theorem
    over `SimCall`'s proof (*What GCC emits*, above), in a PIC compile (`-fpic`, `-fPIC`) only, and
    only for a non-weak definition. Verified emission then depends on
@@ -1575,10 +1575,12 @@ Each PR is reported before it starts.
    function's label, and `callLabel` (`Backend/X64/Seq.lean`) sends the unit's direct calls of
    its own external functions to it. The compiler emits no weak
    definition. The call lowering theorem is `importCall_lowering`
-   (`Proof/Emit/SimCall.lean`): a placed import call has its ABI
-   signature and an address `Image.addr`, and its step pushes the return
-   address and jumps there; `ev_call_direct` uses its effect
-   (`importCall_wp`). For a checked dynamic import that address is the
+   (`Proof/Emit/SimCall.lean`): a placed import call is `call f.name`;
+   under `ExtIntercepted` it has the source call's ABI signature and an
+   address `Image.addr`; and when its return slot is readable and
+   writable its step pushes the return address and jumps there.
+   `ev_call_direct` uses its effect (`importCall_wp`), and takes the
+   push fault apart (`ev_call_pushFault`). For a checked dynamic import that address is the
    PLT entry, by `Elf.File.pltSymbols` (PR 4). The tests
    (`Compile/CodeModelTests.lean`) check the emitted labels and calls,
    and the placed targets of the calls in model links (PIC with PIC, with

@@ -140,6 +140,8 @@ def toJson (s : Source) : Except String Json := do
   -- The record names the code model by the PIE level (`identity`).
   unless s.opts.codeModel == CUnit.codeModelOf s.pieLevel do
     throw "the unit's code model is not the one of its PIE level"
+  unless s.note.pie == s.pieLevel do
+    throw "the unit record's PIE level is not the compile's"
   let elaborated ← (Ast.JsonCodec.encodeChecked s.intake.elaborated).mapError
     (s!"the elaborated program cannot be encoded: {·}")
   let n := s.note
@@ -225,6 +227,13 @@ partial def noRepeats : Json → Bool
   | .arr xs => xs.all noRepeats
   | _ => true
 
+/-- A record's PIE level, `config.codegen.pie`: 0, 1 or 2 (as a unit
+record's, `UnitRecord.decode`). -/
+def pieLevelOf (j : Json) : Except String Nat := do
+  let some pie := (natOf? (← field j ["config", "codegen", "pie"])).filter (· ≤ 2)
+    | throw "the record's PIE level is not 0, 1 or 2"
+  return pie
+
 /-- The name of a code model in a record's proof identity. -/
 def codeModelName : VerifiedAsm.CodeModel → String
   | .nonPic => "nonPic"
@@ -251,8 +260,7 @@ def identity (j : Json) : Except String String := do
   let doc ← strField j ["unit", "document"]
   let some prof := profileOf? (← field j ["config", "profile"])
     | throw "the record's profile is not one this lean-cc knows"
-  let some pie := natOf? (← field j ["config", "codegen", "pie"])
-    | throw "the record's PIE level is not a natural number"
+  let pie ← pieLevelOf j
   return (Json.obj #[("unit", .str doc),
     ("opts", .obj #[("unitTag", .str (← strField j ["config", "unitTag", "tag"])),
                     ("profile", profileJson prof),
@@ -336,8 +344,7 @@ def checkWith (rec : String) (obj : ByteArray) (exe version : String)
   let tag ← strField j ["config", "unitTag", "tag"]
   let some prof := profileOf? (← field j ["config", "profile"])
     | throw "the record's profile is not one this lean-cc compiles under"
-  let some pie := natOf? (← field j ["config", "codegen", "pie"])
-    | throw "the record's PIE level is not a natural number"
+  let pie ← pieLevelOf j
   let ob ← CUnit.compileProgram "the record's unit" tag prof (CUnit.codeModelOf pie) q
   let asm := ob.asm.print
   ensure ((← strField j ["object", "asmSha256"]) == Sha256.hashString asm)

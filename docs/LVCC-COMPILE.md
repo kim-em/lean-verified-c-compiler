@@ -225,7 +225,7 @@ naming the first check that failed (`AstRecord.checkWith`):
 6. compiling the unit with `config.unitTag.tag`, `config.profile` and
    the code model of `config.codegen.pie` (`CUnit.compileProgram`, the
    driver's compile function, with `CUnit.codeModelOf`; a
-   `config.codegen.pie` that is not a natural number is refused here)
+   `config.codegen.pie` other than 0, 1 or 2 is refused here)
    prints
    assembly whose digest is `object.asmSha256`;
 7. the object's bytes (the same bytes as check 3) carry exactly one

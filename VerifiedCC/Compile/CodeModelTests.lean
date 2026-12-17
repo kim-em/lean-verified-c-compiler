@@ -10,8 +10,8 @@ import VerifiedCCSpec.Target.X64.Open
 /-!
 # Tests: the code model's emission (`Opts.codeModel`)
 
-Under the PIC code model each external function the unit defines gets a
-local alias label, and the unit's direct calls of its own external
+Under the PIC code model each function with external linkage the unit
+defines gets a local alias label, and the unit's direct calls of its own external
 functions target the alias (`callLabel`); a call of a function the unit
 does not define stays `call name`, and a call of a static function
 `call tag.name`. The non-PIC and PIE models emit the same text, with no
@@ -50,8 +50,13 @@ def asmOf (cm : VerifiedAsm.CodeModel) (tag : String := "u1") (s : String := src
 /-- The label lines. -/
 def labels (ls : List String) : List String := ls.filter (·.endsWith ":")
 
-/-- The two lines from `l` on. -/
+/-- Up to two lines from the first `l` on. -/
 def from2 (ls : List String) (l : String) : List String := (ls.dropWhile (· != l)).take 2
+
+/-- The lines of the function whose symbol label is `l`, up to its end
+label. -/
+def body (ls : List String) (l : String) : List String :=
+  ((ls.dropWhile (· != l)).drop 1).takeWhile (fun x => !x.endsWith "_end:")
 
 -- PIC: exactly `g` and `f` get aliases, each just before its label; `st` does not.
 #guard (labels (asmOf .pic)).filter (·.endsWith "_a:") == [".Lvu1_1_a:", ".Lvu1_2_a:"]
@@ -84,7 +89,8 @@ int a(int x) { if (x) return b(x - 1); return 1; }
 -- `b` and `b`'s call of `a` take their aliases.
 #guard from2 (asmOf .pic "u1" srcFwd) ".Lvu1_0_a:" == [".Lvu1_0_a:", "a:"]
 #guard from2 (asmOf .pic "u1" srcFwd) ".Lvu1_1_a:" == [".Lvu1_1_a:", "b:"]
-#guard (asmOf .pic "u1" srcFwd).contains "\tcall .Lvu1_1_a" && (asmOf .pic "u1" srcFwd).contains "\tcall .Lvu1_0_a"
+#guard (body (asmOf .pic "u1" srcFwd) "a:").contains "\tcall .Lvu1_1_a" && !(body (asmOf .pic "u1" srcFwd) "a:").contains "\tcall .Lvu1_0_a"
+#guard (body (asmOf .pic "u1" srcFwd) "b:").contains "\tcall .Lvu1_0_a" && !(body (asmOf .pic "u1" srcFwd) "b:").contains "\tcall .Lvu1_1_a"
 #guard !(asmOf .pic "u1" srcFwd).contains "\tcall a" && !(asmOf .pic "u1" srcFwd).contains "\tcall b"
 
 /-- D1's collision case: a unit tagged `f` with an external `f` and a
@@ -104,14 +110,14 @@ int f(int x) { if (x) return localalias(x) + f(x - 1); return 0; }
 /-! ### In the link model
 
 `src` compiled under PIC (tag `u1`, `.text` at `0x401000`) is linked with
-a second unit (tag `u2`, `.text` at `0x402000`), and with a foreign
-startup component, in three ways:
-* the second unit is PIC and defines `imp`;
-* the second unit is non-PIC and defines `imp`;
-* `imp` comes from the foreign component (`0x403100`).
+a foreign startup component and:
+* a second unit (tag `u2`, `.text` at `0x402000`), PIC, that defines `imp`;
+* the same unit non-PIC;
+* no second unit: `imp` comes from the foreign component (`0x403100`),
+  which also defines a weak `g` (`0x403200`) that `u1`'s `g` preempts.
 
-The direct calls of the linked program are read with their placed
-targets (`L.addr` of the call's label). -/
+The emitter's direct calls `call l` of the linked program are read with
+their placed targets (`L.addr l`). -/
 
 /-- The second unit: a static function, `imp`, which calls `g` and the
 static function, and `k`, which calls `imp` (under PIC, `imp`'s alias is
@@ -123,21 +129,23 @@ int imp(int x) { return g(x) + s2(x); }
 int k(int x) { return imp(x); }
 "
 
-/-- The foreign startup component, with `imp` at `0x403100` when `withImp`. -/
+/-- The foreign startup component, with `imp` at `0x403100` and a weak `g`
+at `0x403200` when `withImp`. -/
 def startC (withImp : Bool) : Component where
   relro := []
   foreign := true
   pieces := [opaquePiece .text 0x403000 16 [(envRetL, 0)]] ++
-    (if withImp then [opaquePiece .text 0x403100 16 [("imp", 0)]] else [])
-  defs := [{ name := envRetL }] ++ (if withImp then [{ name := "imp", arity := some 1 }] else [])
+    (if withImp then [opaquePiece .text 0x403100 16 [("imp", 0)], opaquePiece .text 0x403200 16 [("g", 0)]] else [])
+  defs := [{ name := envRetL }] ++
+    (if withImp then [{ name := "imp", arity := some 1 }, { name := "g", weak := true, arity := some 1 }] else [])
 
 /-- The label of a direct call `call l`. -/
 def callTarget? : Kraken.Directive _root_.Instr ConstExpr → Option String
   | .instr (.regular _ _ (.call (.rel (.sub (.label l) .after_current_instruction)) _) _) => some l
   | _ => none
 
-/-- The direct calls of a linked program: each call's address, its label,
-and its label's address. -/
+/-- The emitter's direct calls `call l` of a linked program: each call's
+address, its label, and its label's address. -/
 def calls (L : Linked) : List (Nat × String × Option Nat) :=
   let rec go (a : Nat) : List (Kraken.Sized (Kraken.Directive _root_.Instr ConstExpr)) → List (Nat × String × Option Nat)
     | [] => []
@@ -152,7 +160,7 @@ def calls (L : Linked) : List (Nat × String × Option Nat) :=
 under it (`u2`), and the foreign component: its errors, the public
 definitions of both units, the link's exported functions, and the linked
 program's calls with the addresses of `g`, `g`'s alias, `imp`, `imp`'s
-alias and `f`. -/
+alias, `f`, `f`'s alias, `k` and `k`'s alias. -/
 def linkWith (second : Option VerifiedAsm.CodeModel) :
     IO (List LinkError × List String × List String × List (Nat × String × Option Nat) × List (Option Nat)) := do
   let parse (s : String) := match VerifiedCC.IR.Lc.LowerTests.parse s with
@@ -171,7 +179,7 @@ def linkWith (second : Option VerifiedAsm.CodeModel) :
   match r with
   | .ok L =>
     return ([], ours.flatMap (fun (o, _) => o.defs.map (·.name)), L.exported, calls L,
-      ["g", ".Lvu1_1_a", "imp", ".Lvu2_1_a", "f"].map (Open.addrNat L))
+      ["g", ".Lvu1_1_a", "imp", ".Lvu2_1_a", "f", ".Lvu1_2_a", "k", ".Lvu2_2_a"].map (Open.addrNat L))
   | .error es => return (es, [], [], [], [])
 
 open Lean Elab Tactic in
@@ -186,10 +194,12 @@ open Lean Elab Tactic in
 /-- The checks common to the three links: no `.Lv` label public or
 exported, every call's label resolved, and `f`'s call of its unit's `g`
 placed at `g` through `g`'s alias, with no call in `u1` naming `g`. -/
-def common (ds ex : List String) (cs : List (Nat × String × Option Nat)) (ag aa : Option Nat) : TacticM Unit := do
+def common (ds ex : List String) (cs : List (Nat × String × Option Nat)) (ag aa af afa : Option Nat) :
+    TacticM Unit := do
   expectEq (ds.any (·.startsWith ".Lv") || ex.any (·.startsWith ".Lv")) false
   expectEq (cs.all (·.2.2.isSome)) true
-  expectEq (aa == ag && ag.isSome) true
+  expectEq (aa == ag && ag.any (fun a => 0x401000 ≤ a && a < 0x402000)) true
+  expectEq (afa == af && af.isSome) true
   expectEq (targetsOf cs ".Lvu1_1_a") [ag]
   expectEq ((cs.filter (·.1 < 0x402000)).any (·.2.1 == "g")) false
 
@@ -205,8 +215,9 @@ theorem pic_pic_link : True := by
     let (es, ds, ex, cs, as) ← linkWith (some .pic)
     expectEq es []
     match as with
-    | [ag, aa, ai, ai2, _] =>
-      common ds ex cs ag aa
+    | [ag, aa, ai, ai2, af, afa, ak, aka] =>
+      common ds ex cs ag aa af afa
+      expectEq (aka == ak && ak.isSome) true
       expectEq (ex.contains "g" && ex.contains "f" && ex.contains "imp" && ex.contains "k") true
       expectEq (ai2 == ai && ai.any (fun a => 0x402000 ≤ a && a < 0x403000)) true
       expectEq (u2Targets cs ".Lvu2_1_a") [ai]
@@ -224,9 +235,9 @@ theorem pic_nonPic_link : True := by
     let (es, ds, ex, cs, as) ← linkWith (some .nonPic)
     expectEq es []
     match as with
-    | [ag, aa, ai, ai2, _] =>
-      common ds ex cs ag aa
-      expectEq ai2 none
+    | [ag, aa, ai, ai2, af, afa, ak, aka] =>
+      common ds ex cs ag aa af afa
+      expectEq (ai2, aka, ak.isSome) (none, none, true)
       expectEq (cs.any (·.2.1.startsWith ".Lvu2")) false
       expectEq (u2Targets cs "imp") [ai]
       expectEq (targetsOf cs "imp") [ai, ai]
@@ -235,14 +246,15 @@ theorem pic_nonPic_link : True := by
   trivial
 
 /-- `imp` foreign: the PIC unit's call of it names `imp` and is placed at
-the foreign entry, `0x403100` (`importCall_lowering`'s `Image.addr`). -/
+the foreign entry, `0x403100` (`importCall_lowering`'s `Image.addr`). `g`
+and its alias are at `u1`'s `g`, not at the foreign weak `g`. -/
 theorem pic_foreign_link : True := by
   run_tac do
     let (es, ds, ex, cs, as) ← linkWith none
     expectEq es []
     match as with
-    | [ag, aa, ai, _, _] =>
-      common ds ex cs ag aa
+    | [ag, aa, ai, _, af, afa, _, _] =>
+      common ds ex cs ag aa af afa
       expectEq (ex.contains "imp") false
       expectEq ai (some 0x403100)
       expectEq (targetsOf cs "imp") [some 0x403100]

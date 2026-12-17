@@ -3284,7 +3284,11 @@ example values and test vectors, and the AST record's refusals (`Driver.AstRecor
 #guard (do
     let a ← CFrontend.Json.parse "{\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\"},\"codegen\":{\"pie\":1}}}"
     Driver.AstRecord.identity a : Except String String).toOption == some "{\"unit\":\"d\",\"opts\":{\"unitTag\":\"t\",\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\"},\"codeModel\":\"pie\"}}"
--- A record with no PIE level, or a fractional one, has no identity.
+-- A record with no PIE level, a fractional one or one above 2 has no
+-- identity.
+#guard (do
+    let a ← CFrontend.Json.parse "{\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\"},\"codegen\":{\"pie\":3}}}"
+    Driver.AstRecord.identity a : Except String String).toOption.isNone
 #guard (do
     let a ← CFrontend.Json.parse "{\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\"}}}"
     Driver.AstRecord.identity a : Except String String).toOption.isNone
@@ -3301,6 +3305,11 @@ def recSource (cm : VerifiedAsm.CodeModel) (pie : Nat) : Option Driver.AstRecord
   return Driver.AstRecord.Source.mk "" "" ik "" o "" cg pie .empty "" { (default : Driver.UnitRecord.Record) with pie }
 #guard (match (recSource .nonPic 1).map Driver.AstRecord.encode with
   | some (.error e) => e == "the unit's code model is not the one of its PIE level" | _ => false)
+#guard (match (recSource .pic 2).map Driver.AstRecord.encode with
+  | some (.error e) => e == "the unit's code model is not the one of its PIE level" | _ => false)
+-- and a unit record of another PIE level.
+#guard (match (recSource .pie 2).map (fun s => Driver.AstRecord.encode { s with note := { s.note with pie := 1 } }) with
+  | some (.error e) => e == "the unit record's PIE level is not the compile's" | _ => false)
 #guard (match (recSource .pie 2).map Driver.AstRecord.encode with
   | some (.ok r) => (do
       let j ← CFrontend.Json.parse r

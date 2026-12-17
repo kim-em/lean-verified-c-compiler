@@ -1027,12 +1027,12 @@ theorem blocksOf_labs {c : SCtx} : ∀ (n : Nat) (bs : List (IR.Label × Mx.Bloc
       simp only [List.length_cons]; rw [this]; exact hT.append hT'
     · simp only [blocksOf, labs_append, hl, ih2, List.map_append]
 
-/-- Every label a function's code may define besides its own. -/
+/-- Every label a function's code may define besides its symbol label. -/
 def fullLoc (fi : Nat) (f : Mx.Func) : List LocalLbl :=
   [.alias fi] ++ (f.blocks.map (·.1)).map (.blk fi) ++ (List.range' 0 (2 * f.blocks.length)).map (.tramp fi) ++
     [.fin fi]
 
-/-- A function's code after its own label. -/
+/-- A function's code after its symbol label. -/
 def funcRest (o : Opts) (fns : List SymRef) (fi : Nat) (f : Mx.Func) (a : Assignment) : Code :=
   prologue (emitCtx o fns fi f a).toFCtx f.params ++ jumpTo (blockLabel o fi f.entry) ++
     (blocksOf (emitCtx o fns fi f a) 0 f.blocks).1 ++ (blocksOf (emitCtx o fns fi f a) 0 f.blocks).2 ++
@@ -1042,7 +1042,7 @@ theorem emitFunc_split (o : Opts) (fns : List SymRef) (fi : Nat) (f : Mx.Func) (
     emitFunc o fns fi f a = aliasCode o fi f ++ .label (symLabel o f.name) :: funcRest o fns fi f a := by
   rw [emitFunc_eq_text]; simp [entryLabels, funcRest]
 
-/-- The labels a function's code defines besides its own. -/
+/-- The labels a function's code defines, its symbol label excluded. -/
 def locLabs (o : Opts) (fns : List SymRef) (fi : Nat) (f : Mx.Func) (a : Assignment) : List String :=
   labs (aliasCode o fi f) ++ labs (funcRest o fns fi f a)
 

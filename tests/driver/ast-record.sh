@@ -259,10 +259,12 @@ open("huge.rec","w").write(s.replace("\"version\":1,", "\"version\":1e1000000000
   expect_refused "a version spelled with a huge exponent (not expanded)" "another version" --check-ast-record=huge.rec fnv1a.o
 else fail "mismatch: the huge-exponent fixture"; fi
 refused_by "a fractional PIE level in source" "another source, directory, dialect, PIE level" fnv1a.rec fnv1a.o 'r["source"]["pie"] = r["source"]["pie"] + 0.5'
-refused_by "a fractional PIE level in codegen" "the record's PIE level is not a natural number" fnv1a.rec fnv1a.o 'r["config"]["codegen"]["pie"] = r["config"]["codegen"]["pie"] + 0.5'
-# Another integral level in codegen with the same assembly (levels 1, 2
-# and 3 are all `pie`; 0 and 1 emit the same code): check 7 refuses it.
-refused_by "another PIE level in codegen" "another source, directory, dialect, PIE level" fnv1a.rec fnv1a.o 'r["config"]["codegen"]["pie"] = r["config"]["codegen"]["pie"] + 1'
+refused_by "a fractional PIE level in codegen" "the record's PIE level is not 0, 1 or 2" fnv1a.rec fnv1a.o 'r["config"]["codegen"]["pie"] = r["config"]["codegen"]["pie"] + 0.5'
+# Another supported level in codegen with the same code model and
+# assembly (a -fpie record, its level 1 made 2): check 7 refuses it.
+if "$cc" -fpie -c fnv1a.c -o fpie.o -fvcc-ast-record=fpie.rec > fp.log 2>&1 && [ -s fpie.rec ]; then
+  refused_by "another PIE level in codegen, the same code model" "another source, directory, dialect, PIE level" fpie.rec fpie.o 'assert r["config"]["codegen"]["pie"] == 1; r["config"]["codegen"]["pie"] = 2'
+else fail "record: -fpie -c with -fvcc-ast-record= ($(tail -3 fp.log))"; fi
 # The unit ill typed (the canonical text edited in place, its digest and
 # the AST's made to match): check 4's checker refuses it.
 refused_by "a unit that is not well typed" "the record's unit is not well typed" fnv1a.rec fnv1a.o '

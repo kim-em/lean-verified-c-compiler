@@ -49,8 +49,8 @@ structure Opts where
   profile : C.Profile
   /-- The code model the unit is compiled for (the asm library's
   `CodeModel`: `.nonPic`, `.pie` or `.pic`; docs/design/CODE-MODELS.md).
-  Under `.pic`, each external function the unit defines gets a local
-  alias, and the unit's direct calls of it use the alias (D1); `.nonPic`
+  Under `.pic`, each function with external linkage the unit defines
+  gets a local alias, and the unit's direct calls of it use the alias (D1); `.nonPic`
   and `.pie` emit the same code. -/
   codeModel : VerifiedAsm.CodeModel
   deriving Repr, Inhabited

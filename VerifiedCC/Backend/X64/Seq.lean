@@ -84,8 +84,9 @@ def endLabel (o : Opts) (fi : Nat) : String := s!".Lv{encTag o.unitTag}_{fi}_end
 docs/design/CODE-MODELS.md: our own functions bind locally). -/
 def aliasLabel (o : Opts) (fi : Nat) : String := s!".Lv{encTag o.unitTag}_{fi}_a"
 
-/-- Whether function `g` of a unit gets a local alias: in a PIC compile,
-when it has external linkage. -/
+/-- Whether a function `g` the unit defines gets a local alias: in a PIC
+compile, when it has external linkage (`callLabel` checks that the unit
+defines `g`). -/
 def hasAlias (o : Opts) (g : SymRef) : Bool := o.codeModel == .pic && !g.internal
 
 /-- The label of a direct call of `g` from a unit whose functions' names

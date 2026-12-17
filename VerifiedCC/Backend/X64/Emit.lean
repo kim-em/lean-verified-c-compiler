@@ -13,7 +13,8 @@ import Std.Data.HashSet
 Milestone 3 (`docs/design/COMPILER-ARCH.md`, *Assignment and emission*).
 Given an `Mx` unit and an assignment per function, emission lays out
 each frame (`frameOf`, `Backend/X64/Frame.lean`), emits each function
-(label, prologue, a jump to the entry block, the blocks with each
+(its alias in a PIC compile when it has external linkage, its label,
+prologue, a jump to the entry block, the blocks with each
 instruction's and terminator's Kraken sequence (`Backend/X64/Seq.lean`),
 the trampolines of conditional branches with edge arguments, an end
 label), lays out the unit's data from its `DataItem`s, and builds both
