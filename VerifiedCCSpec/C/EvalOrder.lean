@@ -43,11 +43,13 @@ def nodeEarlyOk (calls : Bool) : ExprNode → Bool
   | .var _ | .intConst _ | .floatConst _ | .stringLit _ | .sizeofType .. | .alignofType .. => true
   | .conv _ e _ _ | .unary _ _ e | .logNot e | .deref e _ | .addrOf e | .member e _ _
   | .bitField e _ _ | .incDec _ _ e _ _ _ | .ptrIncDec _ _ e _ => exprEarlyOk calls e
-  -- Complex types: a complex constant has no effect, and a part
-  -- (`__real__`, `__imag__`) is as its operand (docs/C-SEMANTICS.md,
-  -- *Complex types*).
+  -- Complex types: a complex constant has no effect, a part (`__real__`,
+  -- `__imag__`) is as its operand, and `__builtin_complex`, which makes
+  -- no access of its own and is no callee (`Red.builtinComplex`), as its
+  -- operands (docs/C-SEMANTICS.md, *Complex types*).
   | .complexConst .. => true
   | .complexPart _ e => exprEarlyOk calls e
+  | .builtin .complex ⟨args⟩ _ _ => exprListEarlyOk calls args
   | .arith _ _ a b _ | .cmp _ _ a b _ | .ptrAdd a b _ _ | .ptrDiff a b _ | .logAnd a b | .logOr a b
   | .comma a b | .assign a b | .compoundAssign _ _ a b _ _ _ _ | .ptrCompoundAssign a b _ _
   | .intPtrAddAssign a b _ _ => exprEarlyOk calls a && exprEarlyOk calls b
@@ -99,8 +101,10 @@ def liftThrough : ExprNode → Bool
   | .arith .. | .cmp .. | .ptrAdd .. | .ptrDiff .. | .assign .. | .compoundAssign ..
   | .ptrCompoundAssign .. | .intPtrAddAssign .. | .incDec .. | .ptrIncDec .. => true
   -- Complex types: a part (`__real__`, `__imag__`) of its one operand,
-  -- with no sequence point (docs/C-SEMANTICS.md, *Complex types*).
-  | .complexPart .. => true
+  -- and `__builtin_complex`, whose two operands are unsequenced and
+  -- which is no callee (`Red.builtinComplex`), with no sequence point
+  -- (docs/C-SEMANTICS.md, *Complex types*).
+  | .complexPart .. | .builtin .complex .. => true
   | _ => false
 
 /-- A sequenced operator a pending store of its last operand may be
