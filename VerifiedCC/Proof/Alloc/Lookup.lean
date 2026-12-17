@@ -84,8 +84,8 @@ theorem writable_renU : writable (P.map (renU S)) FL = writable P FL := by
   rw [symsOf_renU, zipIdx_renU, List.any_map]
   rfl
 
-theorem declFits_renU (name : String) (args : List Arg) (ret : Option (Bits × VReg)) (σ : VReg → VReg) :
-    declFits (P.map (renU S)) name (args.map (Arg.rename σ)) (ret.map fun p => (p.1, σ p.2)) =
+theorem declFits_renU (name : String) (args : List Arg) (ret : Option (Bits × Option VReg)) (σ : VReg → VReg) :
+    declFits (P.map (renU S)) name (args.map (Arg.rename σ)) (ret.map fun p => (p.1, p.2.map σ)) =
       declFits P name args ret := by
   unfold declFits
   rw [List.all_map]

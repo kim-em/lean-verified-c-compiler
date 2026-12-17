@@ -1578,7 +1578,9 @@ destination's padding through a character type is defined. Indeterminate member 
   volatile part is not bound (`BindParams.consAgg`,
   `bind_vol_member_param`), and a call into such a function, from the
   program or from the environment, is outside the domain, not undefined
-  (`VolAggParams`, `IntVolAgg` in `Step.callUB`, `Step.callInUB`;
+  (`VolAggParams`, `IntVolAgg` in `Step.callUB`; from the environment,
+  the definition is not `DefCovered`, so its call in is
+  `callInUncovered`, *The ABI relation's C side*;
   `int_vol_agg_not_ub`, `callIn_vol_agg_no_ub`). That covers a
   `volatile` structure parameter too (`VolIn.here`): the call stops at
   binding, before `volEntry`. A flexible array member is ignored
@@ -2171,8 +2173,9 @@ undefined:
   `ofAbi_flt`, `external_dbl`, `retOut_dbl`, `extRet_dbl`,
   `callIn_dbl_readable`, `callIn_dbl`). An INTEGER value is no floating value, nor an
   SSE value an integer or a pointer (`ofAbi_class_mismatch`), so a
-  callback passing a `double` in an integer register is the
-  environment's violation. A `double` function that reached its
+  callback whose argument for a `double` parameter is of class INTEGER
+  does not have the parameter's shape: it is impossible, not even the
+  environment's violation (`CallInShape`, `callIn_dbl_readable`). A `double` function that reached its
   closing `}` returns any SSE bits (`ToAbiRet.missingFlt`).
 
 Restrictions (later PRs of the slice): the intake refuses floating point
@@ -2184,14 +2187,13 @@ psABI §3.2.3, neither of which the slice models) and the frontend
 refuses its values; on `x86_64_linux_ldbl64` (GCC's `-mlong-double-64`,
 which passes it as SSE) it is still excluded, so a callback with a
 `long double` parameter there is outside the domain whether or not its
-parameters can be placed (`Step.callInUB` needs its arguments read).
-So a call of a function of the environment
+parameters can be placed. So a call of a function of the environment
 with a `long double` argument or result, a return of one to the
 environment, and the environment's call of a function with a `long
-double` parameter are outside the domain (`EnvViolation.callIn` does
-not blame the environment for the `long double` arguments it cannot
-read, `ArgsReadable`, but still for the wrong number of arguments or an
-unreadable other one).
+double` parameter are outside the domain. That call in is to a
+definition that is not `DefCovered`, so its event is `callInUncovered`,
+and a `callIn` there is impossible (*The ABI relation's C side*;
+`callIn_flt_uncovered`).
 Each is outside the domain only where it would otherwise be defined:
 returning an indeterminate `long double` to the environment stays
 undefined, as does such a call with an indeterminate or missing
@@ -2593,8 +2595,9 @@ defined:
   argument or result, a return of a complex value to the environment, the
   environment's call of a function with a complex parameter): complex
   types have no ABI value yet, so they are excluded as `long double`
-  is for `FltCallOut`, `Step.retOutUB` and `ArgsReadable` (`noAbiTy`,
-  `noAbiTy_complex`), with the same exceptions (an indeterminate value
+  is: for `FltCallOut` and `Step.retOutUB` (`noAbiTy`,
+  `noAbiTy_complex`), and for a call in by `DefCovered`, whose event is
+  `callInUncovered` (`callIn_cplx_uncovered`), with the same exceptions (an indeterminate value
   stays undefined; `cplx_boundary`), though `float` and `double` now
   cross the boundary as SSE values (*Floating point*). The SysV ABI
   passes a `float _Complex` in one SSE register and a `double _Complex`
@@ -5958,8 +5961,8 @@ has its initial bytes before the program starts (`InitBlock.objUnit`)
 and makes no event, as for any static volatile object (*Volatile*). A parameter of atomic type is bound as an argument
 of the unqualified type (6.5.2.2p7: the argument is converted "to the
 unqualified version" of the parameter's type; 6.7.3p5 counts `_Atomic`
-as a qualifier), so `ArgsOK`, `ArgsReadable` and `OfAbiList` take
-`incoming.ty.nonAtomic`, and `ExtTypeOK` the unqualified parameter types
+as a qualifier), so `ArgsOK`, `EnvViolation.callIn`, `CallInShape` and
+`OfAbiList` take `incoming.ty.nonAtomic`, and `ExtTypeOK` the unqualified parameter types
 of the environment's function, and a call of `int g(_Atomic int x)` with
 an `int` is defined, as is a callback into it, also with a `volatile
 _Atomic int` parameter (`call_atomic_param`, `ext_atomic_param`,
@@ -6937,11 +6940,102 @@ exactly that address (`Mem.IntToFunPtr`), so a function pointer passed to
 the environment and given back is the same pointer and can be called
 (`abi_fun_ptr_roundtrip`); an enumerated one is read as its compatible
 integer type (*Enumerated types at the boundary*); a `_Bool` other than
-0 or 1, or a value of the wrong width, is a contract violation.
+0 or 1 is a contract violation. A value of the wrong width or class is no
+violation: such a response is impossible (*The ABI relation's C side*).
 
 A contract violation of the environment leads to `envWrong`, behaviour
 `Beh.envBad`: permitted like undefined behaviour in refinement, but not
 counted against safety (`Sem.Safe`), as in the spike.
+
+### The ABI relation's C side (decision 50, `CallInShape`, `RetShape`, `callInUncovered`)
+
+From PR C2 of decision 50, the theorems compare the source's events with
+the machine's through one relation, `Abi.AbiMatch`
+(docs/design/ABI-MATCH.md); until then `RefinesAt` compares them by
+equality, and the target reads a call's arguments with its signature.
+`AbiMatch` reads the shapes of a call's values (their count, class and
+width) from the C event, and the machine state will have no signatures. So the C side must make the event
+unique given the machine event, and give a matchable event for every
+machine call. Four rules do it (ABI-MATCH.md, section 4).
+
+* **The shape rule** (`CallInShape`, `RetShape`, with `AbiShape`,
+  `AbiVal.shape` and `tyShape` in `C/AbiDomain.lean`). A response whose
+  values do not have the shapes the callee's parameters or the pending
+  call's result give is impossible, not a violation, as a read that
+  disagrees with memory is. Otherwise the source could pick a response
+  that says nothing about the machine's values, an `extRet none` for an
+  `int` call or a `callIn fa []` for a one-parameter function, and excuse
+  everything after it as the environment's violation. The shape of a
+  type is the one `OfAbi` reads (an integer type's width, `_Bool`'s 8
+  bits, a pointer's 64, a `float`'s or `double`'s SSE width, a structure
+  or union's size, a complete enumerated type's compatible type), of the
+  non-atomic type, with the callee's or the calling unit's tables. A `void`
+  call returns `none`. With no pending call, a return is a violation
+  whatever result it carries, except an `unread` one, and unless a read
+  in its operations disagrees with memory before any violation: those
+  are impossible, as for every response.
+  At an address where no function may be called (`CallInTarget` fails:
+  the middle of a function, a static function's address the environment
+  never saw) there is no signature, so a call in with any arguments is
+  the environment's violation (a call in at a non-exported entry,
+  removed by C2 via `AbiMatch`). A value of the right shape that is no value of its
+  type, a `_Bool` of 2, is still the environment's violation
+  (`callIn_no_target`, `callIn_arity_impossible`, `callIn_dbl_readable`,
+  `extRet_missing_impossible`, `extRet_void_violation`,
+  `extRet_no_pending_violation`, `extRet_atomic_result`,
+  `extRet_agg_violation`, `extRet_incomplete_enum`, `extRet_packed_enum`,
+  `ext_enum_ret_bad_width`, `extRet_enum_unit_table`).
+* **The domain of a call in** (`DefCovered`). A call in to a definition
+  the relation does not cover (an aggregate or `long double` parameter
+  or result, a parameter of enumerated type, a `va_list` parameter, a
+  K&R parameter recorded with an atomic type the promotions change) has
+  its own event, `callInUncovered fa ops`, which carries no arguments. It
+  is the environment's violation when `fa` is a function the environment
+  may call (`CallInTarget`) whose definition is not covered, and the
+  operations do not have a read that disagrees with memory before any
+  violation (as for every response, such a read makes it impossible; one
+  after an earlier violation is excused with the rest). A definition `CallInTarget`
+  refuses (a variadic one, or a static one the environment never saw)
+  takes no `callInUncovered`: a `callIn` there with any arguments is the
+  no-target violation above. A `callIn` at an uncovered definition is impossible,
+  and the call-in steps (`Step.callIn`, `Step.callInVol`,
+  `Step.callInUB`) need a covered definition. The theorems give such a
+  call no guarantee, and no covered call can take an ill-shaped event
+  (`callIn_agg_uncovered`, `callIn_agg_reachable`, `callIn_flt_uncovered`,
+  `callIn_enum_param_uncovered`, `callInUncovered_covered`,
+  `callInUncovered_no_target`, `callInUncovered_impossible_ops`,
+  `callIn_uncovered_no_step`). Because the definition is covered,
+  `Step.callInUB` no longer needs to set aside parameters no rule binds
+  (`AggsLaidOut`, `VolAggParams`, `EnumParams`).
+* **An argument the environment did not pass** (`AbiVal.unread sse w`).
+  A covered callback whose stack argument lies at an unmapped slot, or in
+  our suspended caller's frame, must still be matchable. The C side then
+  has an argument of the slot's class and width and no value, so its
+  shape is the parameter's (`callIn_ptr_unread`, `callIn_float_unread`).
+  `OfAbi` reads no value from it, so the call is the environment's
+  violation, never undefined behaviour. No C step makes one: no
+  conversion to an ABI value does (`ToAbi`, `VolAbi`), and
+  `Proof/CStep/AbiEvents.lean` proves that no event carries one but in a
+  call in's arguments (`Step.abiEvents`, `openLTS_abiEvents`). The
+  results `AbiMatch` covers come in registers, which are always readable;
+  the C semantics also models results it does not cover (an aggregate
+  `extRet`, which SysV may return through memory the caller provides),
+  but `unread` is reserved for a call in's arguments by construction, so
+  a return or an `asm` block's end with an `unread` value is
+  impossible (`RetShape`, `AsmViolation`; `extRet_unread_impossible`,
+  `asmRet_unread_impossible`).
+* **A forbidden access** (`Event.forbidden`). A machine access matched by
+  no source event that touches a static volatile object must chop into a
+  block of source events that ends there, keeping the prefix of matched
+  accesses before it. No C step makes this event, so no execution of the
+  source has it (`openLTS_abiEvents`). It only ends a block.
+
+`openLTS_abiEvents` states the last three for every finite execution from
+an initial state: no event is `forbidden`, no value in an event but a
+call in's arguments (a call out's arguments, a result returned to or
+from the environment, a volatile access's value, what an `asm` block
+receives or outputs) is `unread`, and a
+`callInUncovered` event is the last one, in `envWrong`.
 
 ### Enumerated types at the boundary (`ToAbi.enum`, `OfAbi.enum`, `ToAbiRet.missingEnum`)
 
@@ -6963,9 +7057,9 @@ the constant 65536 is `unsigned int`, one with -32769 is `int`); and for a C23 f
 (`frontend_enum_compatible`).
 So the ABI relations take the unit's enum table beside its composite
 table (`ToAbi T cs es`, `OfAbi T cs es`, `OfAbiRet L cs es`,
-`ToAbiRet L cs es`, `ArgsReadable`, `AsmArgs`), and their callers pass
-the table of the unit the type belongs to (`L.enums a.unit`, or `u` for
-a callback):
+`ToAbiRet L cs es`, `AsmArgs`, and the shapes, `tyShape`), and their
+callers pass the table of the unit the type belongs to (`L.enums a.unit`,
+or `u` for a callback):
 
 * `OfAbi.enum`: a result of an external function, or an argument of a
   callback, of the enumerated type of entry `e` is read as a value of
@@ -6978,11 +7072,14 @@ a callback):
   GCC neither narrows nor checks a value). Another width, an SSE
   value, an entry the table lacks, or an incomplete entry (a GNU forward
   declaration `enum P;`, whose compatible type is only the frontend's
-  placeholder; for `ToAbi.enum` and `ToAbiRet.missingEnum` too) is none,
-  so the environment broke
-  the ABI (`ofAbi_enum_width`, `ext_enum_ret_bad_width`,
-  `callIn_enum_readable`). The call returns the value
-  (`ext_enum_ret_step`);
+  placeholder; for `ToAbi.enum` and `ToAbiRet.missingEnum` too) is none
+  (`ofAbi_enum_width`, `callIn_enum_readable`). Another width does not
+  have the type's shape, so such a return is impossible, not even a
+  violation (`RetShape`, `ext_enum_ret_bad_width`). The call returns the
+  value (`ext_enum_ret_step`). A callback into a definition with a
+  parameter of enumerated type is outside the domain, as no rule binds
+  one (`EnumParams`): the definition is not `DefCovered`
+  (`callIn_enum_param_uncovered`);
 * `ToAbi.enum`: an enumerated argument to the environment, or a result
   returned to it, is passed as the compatible type's bits; an
   indeterminate one has none, as for an integer (undefined to pass,
@@ -6997,8 +7094,10 @@ call into a definition with one, by the units or by the environment, is
 therefore outside the domain, not undefined (*(choice)*: the
 restriction of *Small constructs*, made explicit now that an enumerated
 value can reach such a call): `EnumParams`, `IntEnumCall` in
-`CallUBGuard` for `Step.callUB`, and `Step.callInUB`
-(`int_enum_param_not_ub`, `callIn_enum_param_no_ub`). The units' case
+`CallUBGuard` for `Step.callUB` (`int_enum_param_not_ub`); a call in to
+such a definition is not covered (`DefCovered`) and is the environment's
+violation `callInUncovered` (`callIn_enum_param_uncovered`,
+`callIn_enum_param_no_ub`). The units' case
 covers every such call that could be valid, not only one otherwise
 ready (`CallReady`): a call through a function type whose parameter is
 the compatible integer type, `((void (*)(unsigned))cb)(1u)` for `void
@@ -11263,9 +11362,9 @@ checked for compatibility (*Type compatibility*).
   get an `accessOf`: a call into a definition with a parameter of
   enumerated type, by the units (`IntEnumCall` in `CallUBGuard`: one
   that could be valid, each enumerated type counted as its compatible
-  integer type) or by
-  the environment (`Step.callInUB`'s `EnumParams`), has no step, where C
-  defines it (6.9.1p10), as `BindParams` cannot store the argument.
+  integer type), has no step, where C defines it (6.9.1p10), as
+  `BindParams` cannot store the argument; one by the environment is not
+  covered (`DefCovered`) and is its violation, `callInUncovered`.
   Enumerated values themselves cross the boundary (*Enumerated types at
   the boundary*). The intake refuses enumerated types, so no compiled
   program meets it; the follow-up that gives enumerated objects their
@@ -11657,9 +11756,10 @@ checked for compatibility (*Type compatibility*).
   atomic type has no size (`objSize`, `atomicScalarOk`), so neither
   `BindParams.cons` nor `consAgg` binds it. Its argument is read through
   `_Atomic` as a structure (`OfAbiList` of `CType.nonAtomic`, the
-  structure ABI), so a callback into `g` with a valid argument is
-  `Step.callInUB`, and a direct call `Step.callUB`, even if `g` never
-  reads `arg`, where C defines the call. The intake refuses atomics, so
+  structure ABI), so a direct call with a valid argument is
+  `Step.callUB`, even if `g` never reads `arg`, where C defines the call.
+  A callback into `g` is not covered (`DefCovered`: the parameter is no
+  scalar), so it is the environment's violation, `callInUncovered`. The intake refuses atomics, so
   this does not reach the compiler: such a parameter is refused in a
   definition and in a called external declaration (`slice.type`,
   pinned in `tests/lean/IntakeTests.lean`). A return of atomic

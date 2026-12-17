@@ -22,9 +22,10 @@ enumerated type's compatible integer type (C17 6.7.2.2p4,
   `ofAbi_enum_packed` (a packed enumeration's compatible type is one
   byte wide), `ofAbi_enum_width` (another width, an SSE value, or an
   entry the table lacks is no value), `ext_enum_ret_bad_width` (so a
-  return of 64 bits from `get` is the environment's violation, and
-  `extRet` does not take it), `callIn_enum_readable` (a callback's
-  `enum u` argument of 32 bits is readable, one of 64 bits is not);
+  return of 64 bits from `get` does not have the result's shape: it is
+  impossible, no violation, and `extRet` does not take it),
+  `callIn_enum_readable` (an `enum u` argument of 32 bits is readable,
+  one of 64 bits is not);
 * `enum_toBool`: an enumerated result converts to `_Bool`, and its
   conversion to `int` has no rule;
 * passing (`ToAbi.enum`): `toAbi_enum_compatible` (an enumerated value
@@ -33,10 +34,10 @@ enumerated type's compatible integer type (C17 6.7.2.2p4,
   missing value of an `enum` function is any bits of the compatible
   type's width, and no other width);
 * the unit's own table at the steps: `extRet_enum_unit_table`,
-  `extRet_noreturn_enum`, `retOut_enum_step`, `retOut_enum_own_table`, `extCall_enum_step`, `callIn_enum_unit_table` (unit 1's enum 0 is 32 bits
+  `extRet_noreturn_enum`, `retOut_enum_step`, `retOut_enum_own_table`, `extCall_enum_step` (unit 1's enum 0 is 32 bits
   wide, unit 0's 8: `Step.extRet`, `Step.retOut` and
-  `CallStep.external` use the table of the activation's unit, and a
-  callback's violation the callee's);
+  `CallStep.external` use the table of the activation's unit, and the
+  shape rule `RetShape` its table too);
 * the parameters no rule binds (`EnumParams`): `enum_compat_ty` and
   `enum_fun_compat` (an enumerated type and its compatible integer type
   are compatible, at any depth, by `Linked.CompatTy`), `int_enum_param_not_ub`
@@ -53,7 +54,10 @@ enumerated type's compatible integer type (C17 6.7.2.2p4,
   `int_enum_param_missing_ub` (as is one passing the missing value of a
   call), `int_enum_param_unpassable_ub` and `unpassable_args` (or an
   indeterminate value or a dangling pointer),
-  `callIn_enum_param_no_ub` (nor is such a callback, `Step.callInUB`).
+  `callIn_enum_param_no_ub` (nor is such a callback, `Step.callInUB`),
+  and `callIn_enum_param_uncovered` (such a definition is outside the ABI
+  relation's domain, `DefCovered`: its call in is `callInUncovered`, and
+  a `callIn` there is impossible).
 -/
 
 namespace VerifiedCC.C.SemTestsEnumAbi
@@ -149,35 +153,33 @@ theorem ofAbi_enum_width (m m' : Mem) (v : Val) (x : BitVec 64) (y : BitVec 32) 
   · cases h with
     | enum he hc _ => cases he; cases hc
 
-/-- **A 64-bit return from `enum u get(void)` is the environment's
-violation**, and `Step.extRet` does not take it: the program is not
-blamed, and the call returns no value. -/
+/-- **A 64-bit return from `enum u get(void)` is impossible**: it does not
+have the shape of the enum's compatible type, 32 bits (`RetShape`), so it
+is no violation of the environment's either, and `Step.extRet` does not
+take it: the program is not blamed, and the call returns no value. -/
 theorem ext_enum_ret_bad_width (m : Mem) (x : BitVec 64) :
-    EnvViolation LE EnvSpec.any log [getFrame 0] m (.extRet (some (.mk 64 x)) []) ∧
+    ¬ EnvViolation LE EnvSpec.any log [getFrame 0] m (.extRet (some (.mk 64 x)) []) ∧
       ∀ s, ¬ Step LE EnvSpec.any log (.wait [getFrame 0] m) (some (.extRet (some (.mk 64 x)) [])) (.expr s .discard .stop actA [] m) := by
   have hno : ∀ m₂ v, ¬ OfAbiRet LE (LE.comps actA.unit) (LE.enums actA.unit) m (eTy 0).ty (some (.mk 64 x)) m₂ v := by
     intro m₂ v h
     cases h with
     | val h => exact (ofAbi_enum_width m m₂ v x 0 0).1 h
-  refine ⟨.inr ⟨m, .nil, .inr (.inr ⟨_, _, _, _, _, _, _, _, _, rfl, fun ⟨m₂, v, h⟩ => hno m₂ v h⟩)⟩, ?_⟩
+  refine ⟨fun h => absurd (show tyShape LE.target (LE.comps 0) (LE.enums 0) (.enum 0) = some (.int 64) from h.1)
+    (by decide), ?_⟩
   intro s h
   cases h with
   | extRet _ hops hv _ => cases hops; exact hno _ _ hv
 
-/-- A callback's argument for an `enum u` parameter is read as an
-`unsigned int` (`ArgsReadable`, as `Step.callIn` reads it): 32 bits are
-readable, 64 are not (the environment's violation). -/
+/-- An argument for an `enum u` parameter is read as an `unsigned int`
+(`OfAbiList`, as `Step.callIn` reads it): 32 bits are readable, 64 are
+not. -/
 theorem callIn_enum_readable (m : Mem) :
-    ArgsReadable LE.target (LE.comps 0) (LE.enums 0) m [.enum 0] [.mk 32 5] ∧
-      ¬ ArgsReadable LE.target (LE.comps 0) (LE.enums 0) m [.enum 0] [.mk 64 5] := by
-  refine ⟨?_, ?_⟩
-  · simp only [ArgsReadable, show noAbiTy LE.target (.enum 0) = false from rfl, Bool.false_eq_true, ↓reduceIte,
-      and_true]
-    exact ⟨_, _, .enum rfl rfl (OfAbi.int (n := 4) (by decide) rfl rfl)⟩
-  · simp only [ArgsReadable, show noAbiTy LE.target (.enum 0) = false from rfl, Bool.false_eq_true, ↓reduceIte,
-      and_true, not_exists]
-    intro m₁ v h
-    exact (ofAbi_enum_width m m₁ v 5 0 0).1 h
+    (∃ m₁ vs, OfAbiList LE.target (LE.comps 0) (LE.enums 0) m [.enum 0] [.mk 32 5] m₁ vs) ∧
+      ¬ ∃ m₁ vs, OfAbiList LE.target (LE.comps 0) (LE.enums 0) m [.enum 0] [.mk 64 5] m₁ vs := by
+  refine ⟨⟨_, _, .cons (.enum rfl rfl (OfAbi.int (n := 4) (by decide) rfl rfl)) .nil⟩, ?_⟩
+  rintro ⟨m₁, vs, h⟩
+  cases h with
+  | cons h _ => exact (ofAbi_enum_width m _ _ 5 0 0).1 h
 
 /-- An enumerated result converts to `_Bool` (`Conv.toBool`, C17
 6.3.1.2: `_Bool f(void) { return get(); }`); its conversion to an integer
@@ -280,33 +282,25 @@ def getFrame1 : Frame := .pending "get" [] [] (eTy 0) (.hole []) .discard .stop 
 
 /-- **A return to unit 1 from `enum u get(void)` is read with unit 1's
 table** (`Step.extRet`): 32 bits are its value, and no violation of the
-environment's; 8 bits, the width of unit 0's enum 0, are the
-environment's violation. -/
+environment's; 8 bits, the width of unit 0's enum 0, are not the shape of
+unit 1's (`RetShape`), so that return is impossible, not even a
+violation. -/
 theorem extRet_enum_unit_table (m : Mem) :
     Step L2e EnvSpec.any log (.wait [getFrame1] m) (some (.extRet (some (.mk 32 7)) []))
         (.expr (.val (.int 7) (Footprint.settleCall [])) .discard .stop act1 [] m) ∧
       ¬ EnvViolation L2e EnvSpec.any log [getFrame1] m (.extRet (some (.mk 32 7)) []) ∧
-      EnvViolation L2e EnvSpec.any log [getFrame1] m (.extRet (some (.mk 8 7)) []) := by
+      ¬ EnvViolation L2e EnvSpec.any log [getFrame1] m (.extRet (some (.mk 8 7)) []) := by
   have hv : OfAbiRet L2e (L2e.comps 1) (L2e.enums 1) m (eTy 0).ty.nonAtomic (some (.mk 32 7)) m (.int 7) :=
     .val (.enum rfl rfl (OfAbi.int (n := 4) (v := 7) (by decide) rfl rfl))
-  refine ⟨.extRet trivial .nil hv .here, ?_,
-    .inr ⟨m, .nil, .inr (.inr ⟨_, _, _, _, _, _, _, _, _, rfl, ?_⟩)⟩⟩
-  · rintro (hbad | ⟨m₁, hops, hnp | hnc | ⟨_, _, _, _, _, _, _, _, _, hst, hnr⟩⟩)
-    · cases hbad
-    · exact hnp _ _ _ _ _ _ _ _ _ rfl
-    · exact hnc trivial
-    · cases hops
-      cases hst
-      exact hnr ⟨_, _, hv⟩
-  rintro ⟨m₂, v, h⟩
-  cases h with
-  | val h =>
-    cases h with
-    | enum he _ h =>
-      cases he
-      generalize hav : AbiVal.mk 8 7 = av at h
-      cases h with
-      | int _ _ hn => cases hn; cases hav
+  refine ⟨.extRet trivial .nil hv .here, ?_, fun h => absurd
+    (show tyShape L2e.target (L2e.comps 1) (L2e.enums 1) (.enum 0) = some (.int 8) from h.1) (by decide)⟩
+  rintro ⟨-, hbad | ⟨m₁, hops, hnp | hnc | ⟨_, _, _, _, _, _, _, _, _, hst, hnr⟩⟩⟩
+  · cases hbad
+  · exact hnp _ _ _ _ _ _ _ _ _ rfl
+  · exact hnc trivial
+  · cases hops
+    cases hst
+    exact hnr ⟨_, _, hv⟩
 
 /-- A pending call to the `_Noreturn` external `stop`, from unit 1. -/
 def stopFrame1 : Frame := .pending "stop" [] [] (eTy 0) (.hole []) .discard .stop act1
@@ -314,11 +308,12 @@ def stopFrame1 : Frame := .pending "stop" [] [] (eTy 0) (.hole []) .discard .sto
 /-- **A return from unit 1's `_Noreturn enum u stop(void)` is read with
 unit 1's table too** (`Step.extRetNoreturnUB`, C17 6.7.4p8): 32 bits
 are a value, so the return is undefined after its event; 8 bits, the
-width of unit 0's enum 0, are no value, so that return is the
-environment's violation and not the program's undefined behaviour. -/
+width of unit 0's enum 0, are not the shape of unit 1's, so that return
+is impossible (`RetShape`), neither the environment's violation nor the
+program's undefined behaviour. -/
 theorem extRet_noreturn_enum (m : Mem) :
     Step L2e EnvSpec.any log (.wait [stopFrame1] m) (some (.extRet (some (.mk 32 7)) [])) .wrong ∧
-      EnvViolation L2e EnvSpec.any log [stopFrame1] m (.extRet (some (.mk 8 7)) []) ∧
+      ¬ EnvViolation L2e EnvSpec.any log [stopFrame1] m (.extRet (some (.mk 8 7)) []) ∧
       ¬ Step L2e EnvSpec.any log (.wait [stopFrame1] m) (some (.extRet (some (.mk 8 7)) [])) .wrong := by
   have hno : ∀ m₂ v, ¬ OfAbiRet L2e (L2e.comps act1.unit) (L2e.enums act1.unit) m (eTy 0).ty (some (.mk 8 7)) m₂ v := by
     intro m₂ v h
@@ -332,7 +327,8 @@ theorem extRet_noreturn_enum (m : Mem) :
         | int _ _ hn => cases hn; cases hav
   refine ⟨.extRetNoreturnUB trivial .nil (.val (.enum rfl rfl (OfAbi.int (n := 4) (v := 7) (by decide) rfl rfl)))
       ⟨(1, stopDecl), by rw [show L2e.funDecls ⟨none, "stop"⟩ = [(1, stopDecl)] from rfl]; simp, rfl⟩,
-    .inr ⟨m, .nil, .inr (.inr ⟨_, _, _, _, _, _, _, _, _, rfl, fun ⟨m₂, v, h⟩ => hno m₂ v h⟩)⟩, fun h => ?_⟩
+    fun h => absurd (show tyShape L2e.target (L2e.comps 1) (L2e.enums 1) (.enum 0) = some (.int 8) from h.1)
+      (by decide), fun h => ?_⟩
   cases h with
   | extRetNoreturnUB _ hops hv _ => cases hops; exact hno _ _ hv
 
@@ -494,40 +490,36 @@ theorem take_get_trace {m m₂ : Mem} {fn : Ast.Expr} {args : Array Ast.Expr} {t
     rcases i with _ | _ | i <;> simp at hf <;> subst hf <;> simp at hx
   exact take_enum_step log (fps := [[], []]) hargs .here rfl hnc hn hb hal hk hm hcl
 
-/-- **A callback into unit 1's `cb` reads its `enum u` argument with
-unit 1's table** (`EnvViolation`, `ArgsReadable`): 8 bits, the width of
-unit 0's enum 0, are the environment's violation, and 32 bits are not
-(with operations and a contract the environment keeps). -/
-theorem callIn_enum_unit_table (E : EnvSpec) (stk : List Frame) {m m₁ : Mem} {f : Nat} {ops} {b blk}
+/-- **A callback into unit 1's `cb`, whose parameter has an enumerated
+type, is outside the ABI relation's domain** (`DefCovered`): its event is
+`callInUncovered`, the environment's violation (with operations the
+environment keeps), and a `callIn` event at `cb` is impossible, of any
+arguments (`CallInShape`): neither a violation nor a step. -/
+theorem callIn_enum_param_uncovered (E : EnvSpec) (stk : List Frame) {m m₁ : Mem} {f : Nat} {ops} {b blk}
     (hops : m.EnvOps E.imageArea ops m₁) (hb : m.blocks b = some blk) (ha : blk.alive) (hs : blk.shared)
     (hf : blk.addr = some f) (hk : blk.kind = .function (some 1) "cb")
-    (hnb : ¬ m.EnvBadOps E.imageArea ops) (hc : ContractOK E log stk (.callIn f [.mk 32 5] ops))
-    (huniq : ∀ u d body, CallInTarget L2e m f u d body → u = 1 ∧ body = cbBody) :
-    EnvViolation L2e E log stk m (.callIn f [.mk 8 5] ops) ∧
-      ¬ EnvViolation L2e E log stk m (.callIn f [.mk 32 5] ops) := by
+    (huniq : ∀ u d body, CallInTarget L2e m f u d body → u = 1 ∧ body = cbBody) (args : List AbiVal) :
+    EnvViolation L2e E log stk m (.callInUncovered f ops) ∧
+      ¬ EnvViolation L2e E log stk m (.callIn f args ops) ∧
+      ∀ s, ¬ Step L2e E log (.wait stk m) (some (.callIn f args ops)) s := by
   have ht : CallInTarget L2e m f 1 cbDecl cbBody := ⟨b, blk, "cb", hb, ha, hs, hf, hk, rfl, rfl⟩
-  have hp : cbBody.params.toList.map (·.incoming.ty.nonAtomic) = [.enum 0] := rfl
-  refine ⟨.inr ⟨m₁, hops, .inr (.inr ⟨1, cbDecl, cbBody, ht, ?_⟩)⟩, ?_⟩
-  · rw [hp]
-    simp only [ArgsReadable, show noAbiTy L2e.target (.enum 0) = false from rfl, Bool.false_eq_true, ↓reduceIte,
-      and_true, not_exists]
-    intro m₂ v h
-    cases h with
-    | enum he _ h =>
-      cases he
-      generalize hav : AbiVal.mk 8 5 = av at h
-      cases h with
-      | int _ _ hn => cases hn; cases hav
-  · rintro (hbad | ⟨m₂, hops₂, hnc | hnt | ⟨u', d', body', ht', hnr⟩⟩)
-    · exact hnb hbad
-    · exact hnc hc
-    · exact hnt ⟨1, cbDecl, cbBody, ht⟩
-    · obtain ⟨rfl, rfl⟩ := huniq u' d' body' ht'
-      apply hnr
-      rw [hp]
-      simp only [ArgsReadable, show noAbiTy L2e.target (.enum 0) = false from rfl, Bool.false_eq_true, ↓reduceIte,
-        and_true]
-      exact ⟨_, _, .enum rfl rfl (OfAbi.int (n := 4) (by decide) rfl rfl)⟩
+  have hnc : ∀ u d body, CallInTarget L2e m f u d body →
+      DefCovered L2e.target (L2e.comps u) (L2e.enums u) d.type body = false := by
+    intro u d body h
+    obtain ⟨rfl, rfl⟩ := huniq u d body h
+    simp only [DefCovered, Bool.and_eq_false_iff, List.all_eq_false]
+    exact .inr ⟨_, List.mem_singleton_self _, by decide⟩
+  have hns : ¬ CallInShape L2e m f args := by
+    rintro (hn | ⟨u, d, body, h, hc, -⟩)
+    · exact hn ⟨_, _, _, ht⟩
+    · rw [hnc u d body h] at hc; cases hc
+  refine ⟨⟨⟨1, cbDecl, cbBody, ht, rfl⟩, .inr ⟨m₁, hops⟩⟩, fun h => hns h.1, fun s h => ?_⟩
+  cases h with
+  | callIn _ h hc => rw [hnc _ _ _ h] at hc; cases hc
+  | callInVol _ h hc => rw [hnc _ _ _ h] at hc; cases hc
+  | callInUB _ h hc => rw [hnc _ _ _ h] at hc; cases hc
+  | envBad h => exact hns h.1
+  | asmBad h => cases h
 
 /-! ### Parameters no rule binds (`EnumParams`) -/
 
@@ -1009,13 +1001,18 @@ theorem unpassable_args (m : Mem) (q : Ptr) (hq : ¬ m.LivePtr (m.norm q)) :
   ⟨fun h => h trivial, hq⟩
 
 /-- A callback into a definition with a parameter of enumerated type has
-no step to undefined behaviour (`Step.callInUB` needs `¬ EnumParams`),
-though its argument is read: it is outside the domain. -/
+no step to undefined behaviour: the definition is not covered
+(`DefCovered`, which `Step.callInUB` needs), so it is outside the domain,
+and its call in is `callInUncovered`. -/
 theorem callIn_enum_param_no_ub (L : Linked) (E : EnvSpec) {stk m f args ops}
     (hv : ∀ u d body, CallInTarget L m f u d body → EnumParams body) :
     ¬ Step L E log (.wait stk m) (some (.callIn f args ops)) .wrong := by
   intro h
   cases h with
-  | callInUB _ ht _ _ _ _ hno _ => exact hno (hv _ _ _ ht)
+  | callInUB _ ht hc _ _ _ =>
+    obtain ⟨q, hq, e, he⟩ := hv _ _ _ ht
+    simp only [DefCovered, Bool.and_eq_true, List.all_eq_true] at hc
+    have := hc.2 q hq
+    simp [isEnum, he] at this
 
 end VerifiedCC.C.SemTestsEnumAbi

@@ -121,7 +121,7 @@ theorem ActsOK.step {E : EnvSpec} {log : List Event} {s s' : State} {l : Option 
   | atomicVol => exact ⟨hs.1, frames_recordEv hs.2 _⟩
   | initZeroVol | initVol => exact ⟨hs.1, frames_recordEv hs.2 _⟩
   | extRet => exact ⟨hs _ (List.mem_cons_self ..), fun f hf => hs f (List.mem_cons_of_mem _ hf)⟩
-  | callIn _ ht _ _ _ hb | callInVol _ ht _ _ _ hb =>
+  | callIn _ ht _ _ _ _ hb | callInVol _ ht _ _ _ _ hb =>
     obtain ⟨_, _, _, _, _, _, _, _, hdef, _⟩ := ht
     exact ⟨(actIn_start hdef).bindParams hb, frames_recordEv hs _⟩
   | @envStep f₀ args hist rt e c k a stk m ops m₁ =>
