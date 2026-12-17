@@ -5206,8 +5206,9 @@ conversions between pointer types of the slice are in
 | `vp-backcast-belowindex` | Frontend/Slice | memberAddr: a conversion below an index not looked through | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
 | `vp-pun-off` | Frontend/Slice | checkCondArms: an access through a type-changing conversion written inline accepted | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
 | `vp-pun-flagged` | Frontend/Slice | startsPun: a start the classifier flags counts | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
-| `vp-pun-roundtrip` | Frontend/Slice | startsPun: a round trip to the start's type counts | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
-| `vp-pun-arrmode` | Frontend/Slice | startsPun: under an index the start judged by `C.arrRepr` | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
+| `vp-pun-arrmode` | Frontend/Slice | startFlag: under an index the start judged by `C.arrRepr` | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
+| `vp-pun-arith` | Frontend/Slice | startFlag: pointer arithmetic below a start judged as a whole | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
+| `vp-pun-qualptr` | Frontend/Slice | startsPun: a conversion that keeps the type (round trip, qualifiers) counts | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
 | `vp-pun-paststart` | Frontend/Slice | punStarts: pointer arithmetic past a start not walked | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
 | `vp-condarms-convin-null` | Frontend/Slice | convIn: a `void *` null pointer constant converted to another pointer type does not count | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
 | `vp-condarms-startsaddzero` | Frontend/Slice | startsCls: a chain stops at `q + 0` | tests/lean/VoidPtrTests `voidptr_outside` | not measured |

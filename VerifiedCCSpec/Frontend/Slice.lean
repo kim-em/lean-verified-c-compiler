@@ -1017,22 +1017,37 @@ def mixedLv : Bool → Bool → Expr → Bool
 termination_by structural _ _ e => e
 end
 
+/-- How a start of a chain is judged for `startsPun`: a member base by
+`C.ptrCast`; an element access (`ReprMode.elem`, `ReprMode.arr`) by
+`C.elemRepr` of the pointer below any pointer arithmetic, whether it
+designates a declared object at all. `C.arrRepr` flags the address of
+every non-array, and an offset that is no literal 0 is flagged, also
+where it is a constant expression equal to 0
+(`((unsigned char *)&g.c)[0 + 0]`, `(&g.s + (0 + 0))`, C17 6.7.2.1p15):
+the classifier flags those whatever the conversion, so they would hide
+it. -/
+def startFlag : ReprMode → Expr → Bool
+  | .base, x => C.ptrCast x
+  | _, .mk (.ptrAdd q _ _ _) .. => startFlag .elem q
+  | _, x => C.elemRepr x
+termination_by structural _ x => x
+
 /-- Whether a start of the chain of pointer conversions `x` to `dst` (as
 `startsCls` walks it) is a pointer the classifier of `m` does not flag
 (a declared object, a member, a variable or call as a member base)
-whose type the chain changes (`C.qualOnlyPtrConv` false): the chain's
-conversion, not its start, is what makes the classifier flag it. Under
-an index (`ReprMode.arr`) the start is judged by `C.elemRepr`: `C.arrRepr`
-flags the address of every non-array, also where the index is a
-constant expression equal to 0 that is no literal
-(`((unsigned char *)&g.c)[0 + 0]`, the byte of `g.c`). -/
+whose type the chain changes (`identityConv` false: other than in
+qualifiers, also of a pointer pointee): the chain's
+conversion, not its start, is what makes the classifier flag it. A
+start is judged by `startFlag`. A conversion that changes only
+qualifiers (`(int *const *)&p`, admitted before the void-pointer intake)
+changes no type. -/
 def startsPun (m : ReprMode) (dst : QualType) : Expr → Bool
   | .mk (.conv .pointerToPointer x _ _) .. | .mk (.conv .cast x _ _) .. => startsPun m dst x
   | .mk (.comma _ r) .. | .mk (.assign _ r) .. => startsPun m dst r
   | .mk (.cond _ t e) .. => startsPun m dst t || startsPun m dst e
   | .mk (.addrOf (.mk (.deref q _) ..)) .. => startsPun m dst q
   | .mk (.ptrAdd q (.mk (.intConst 0) ..) _ _) .. => startsPun m dst q
-  | x => !C.qualOnlyPtrConv x.ty dst && !(if m matches .arr then C.elemRepr x else m.cls x)
+  | x => !identityConv x.ty dst && !startFlag m x
 
 mutual
 /-- Whether an access through `q`, judged by the classifier of `m`, goes

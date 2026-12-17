@@ -3449,8 +3449,12 @@ converted to another type and back compares equal to the original
 object (`Conv.ptrToPtr` and `Conv.castPtr` keep the value, provenance
 included), so `((union u *)(void *)&g)->c` and `*(char *)(void *)&g.c` are member
 accesses as `g.c` is, while `*(unsigned char *)(void *)&g.i` is a
-character view of `g.i` (`void_roundtrip_lvalues`; the void-pointer
-intake, #221, admits such chains). This syntactic classification is a
+character view of `g.i` (`void_roundtrip_lvalues`). The void-pointer
+intake, #221, admits the round trips, which access what their start
+designates (the first two); it refuses the character view written inline
+(`slice.pun`, a type-changing conversion used inline for an access,
+docs/design/SLICES.md, *`void *`*), as it refuses every access the
+classification flags only because of such a conversion. This syntactic classification is a
 model rule, to be replaced by subobject provenance (ledger decision 52,
 after the C17-profile redesign). It is also conservative for a
 conditional: an access through `k ? a : b` is flagged if either arm's
