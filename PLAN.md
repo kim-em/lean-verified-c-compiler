@@ -1121,7 +1121,10 @@ Csmith seeds with zero disagreements.
    a function-pointer cast the intake also refuses), and ordinary
    string-literal intake and lowering (`ini.c` keeps literals such as
    the mode in `fopen(filename, "r")`, which the intake refuses today),
-   so the gate switches to success only when all four, with that
+   and `void *` values in parameters, locals and results
+   (`ini_parse_stream` takes `void *` parameters, refused independently
+   of the rest, `docs/design/SLICES.md`), so the gate switches to
+   success only when all five, with that
    cast's lowering, have landed; passing inih's file-based tests does not claim theorem
    coverage of the call through the cast, which the external-call
    compatibility rule leaves undefined until it is discharged. This milestone comes early, so that
@@ -1521,7 +1524,12 @@ frontend, report it to `lean-c-frontend` as an issue.
       checked coverage of the literals' local backing objects, are two
       semantics changes scheduled as prerequisites of the downstream
       borrowed-object bindings (`lean-ffi-proofs` milestone 2), not of
-      this exit.
+      this exit. They unblock flat objects such as `ByteArray`; a
+      borrowed or returned object holding pointers to blocks never
+      exposed (a boxed array element) still yields integer bytes on the
+      pointer read, so its coverage depends separately on the bridge
+      for pointer-containing foreign storage (#24), which does not gate
+      the flat-object bindings.
     - **Contract libraries.** A contract library is a set of contracts
       for the functions a header declares, each checked against the
       header's elaborated declaration (`Contract.type`, by
@@ -2046,7 +2054,11 @@ frontend, report it to `lean-c-frontend` as an issue.
       consumer's clang-level audit in place of it, and for a mixed link
       both, the clang-level audit and the standalone `lvcc` check, before
       a fresh or restored artifact reaches Lake, on fresh links and
-      restores (a `[from verified_extern]` request). Lake can also restore an artifact from
+      restores (a `[from verified_extern]` request). This repository
+      ships a generic audit hook for those modes; the clang-level audit
+      itself is `verified_extern`'s (its milestone 1), a prerequisite
+      of the modes' end-to-end tests only, so neither this milestone
+      nor the clang guarantee waits for the image work. Lake can also restore an artifact from
       its cache without linking. So the artifact's trace includes the
       checker, the wrapper and the verification inputs, and a restored
       artifact is checked again before Lake can load it. For executables
@@ -2136,6 +2148,11 @@ frontend, report it to `lean-c-frontend` as an issue.
         both in place), for the bootstrap: the generated
         `Driver/CheckImage.c` defines `Driver_CheckImage_checkPath`
         with seven pointer parameters;
+      - `void *` values in parameters, locals and results, for the
+        EmitC fixtures, small ones included (`lean_alloc_small_object`
+        keeps `mi_malloc`'s `void *` result in a local, reached through
+        `lean_io_result_mk_ok`), and for inih (milestone 5); the
+        object-pointer casts below do not cover them;
       - object-pointer cast intake and lowering for the EmitC fixtures,
         small ones included: a module initializer calls
         `lean_io_result_mk_ok`, which reaches `lean_to_ctor`'s
@@ -2295,9 +2312,10 @@ frontend, report it to `lean-c-frontend` as an issue.
         intake and indirect-call lowering land, then the refusal of
         `(ini_reader)fgets` until that cast's lowering lands, then the
         `slice.string` refusal of `ini.c`'s literals until string-literal
-        intake and lowering land (the gate selects the expected refusal
-        from the prerequisites still missing), and only
-        once all four have landed a successful build that passes the project's own tests, as
+        intake and lowering land, then the `void *` refusal until `void *`
+        values land (the gate selects the expected refusal from the
+        prerequisites still missing), and only
+        once all five have landed a successful build that passes the project's own tests, as
         Testing item 3 requires (this milestone's); a runner that tests
         the `lean-cc` build against untouched pinned baselines (inih's own
         script calls `gcc` and rewrites them; round 23);
