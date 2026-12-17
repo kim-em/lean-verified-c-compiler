@@ -3747,8 +3747,10 @@ out (6.7.2.1p18; `union_ptr_copy_flex_bytes`; reject test
 `tests/intake/reject/union-flex-volatile-copy.c`); the designation follows a pointer only
 through conversions, `&*`, `+ 0` at a `void *` or character pointer,
 the right operand of a comma expression (`comma_designation`) and a
-conversion of `&s`, for a structure or union `s`, to another pointer
-type, which points into `s` (6.7.2.1p15, p16; `first_member_designation`),
+conversion of `&s`, for a structure or union `s`, to a pointer to the
+type of its initial member, or its initial member's, and so on (6.7.2.1p15,
+`firstMemberObj`; `first_member_designation`, also through a volatile
+initial member, `first_member_volatile`),
 so `*(int *)((unsigned char *)&u.i + 1 - 1)` is judged by the bytes too
 (`char_trip_arith_bytes`; reject test
 `tests/intake/reject/union-volatile-char-arith.c`); so is such an access through a subscript

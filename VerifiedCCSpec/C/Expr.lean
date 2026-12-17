@@ -2025,6 +2025,33 @@ def pendAcc (pd : Option QualType) (src : QualType) (acc : Option Int) : Option 
   | none => some acc
   | some dst => convAcc src dst acc
 
+/-- The object a pointer to the object `o` designates, converted to the
+pointer type `dst` (`ptrObj`): `o` itself when `dst` points to its type,
+qualifiers aside, else its initial member's, and so on down (C17
+6.7.2.1p15: a pointer to a structure, suitably converted, points to its
+initial member), each with the qualifiers of the members it is in
+(`namedObj`, `.member`); `none` when no initial member within `fuel`
+levels has `dst`'s pointee type. -/
+def firstMemberObj (X : Ctx) (dst : QualType) :
+    Nat → Option (QualType × Bool × Bool × (Nat → Option (Nat × Option Nat))) →
+    Option (QualType × Bool × Bool × (Nat → Option (Nat × Option Nat)))
+  | _, none => none
+  | fuel, some (t, v, picked, loc) =>
+    if samePointee (.mk (.pointer t) {} none) dst then some (t, v, picked, loc)
+    else match fuel, t.ty with
+      | fuel + 1, .composite c =>
+        match ((X.L.comps X.act.unit)[c]?).bind (·.members[0]?) with
+        | some mb =>
+          if mb.offset = 0 ∧ mb.bitField.isNone then
+            firstMemberObj X dst fuel (some (mb.type, v || mb.type.quals.volatile, picked, fun off =>
+              (loc off).map fun (lo, hi) =>
+                (lo, match nameSize X mb.type with
+                  | some k => some (lo + k)
+                  | none => hi)))
+          else none
+        | none => none
+      | _, _ => none
+
 mutual
 /-- The object a named lvalue designates: a variable, or a member of one
 (`s.a.b`, not through a pointer), with its declared type (the
@@ -2038,7 +2065,9 @@ instance of the object the access falls in (`hi` unknown for an array of
 unknown length: the block's end), `none` if it falls in none.
 `*(p + k)` (the frontend's `p[k]`) and `*p` designate what `ptrObj`
 finds for the pointer `p` with index `k` or 0, so `*&e` designates what
-`e` does and `(&u)->i` is `u.i` (C17 6.5.2.3p4, 6.5.3.2p3). `none` for any
+`e` does and `(&u)->i` is `u.i` (C17 6.5.2.3p4, 6.5.3.2p3); a member `x.f` only of
+an `x` designated with the type of the structure or union `f` is a
+member of. `none` for any
 other lvalue: one through a pointer object (`*p`, `p[k]`, `p->f` for
 `int *p`), a compound literal, a member of an rvalue. -/
 def namedObj (X : Ctx) : Ast.Expr → Option (QualType × Bool × Bool × (Nat → Option (Nat × Option Nat)))
@@ -2051,7 +2080,7 @@ def namedObj (X : Ctx) : Ast.Expr → Option (QualType × Bool × Bool × (Nat �
     | none => none
   | .mk (.member e c i) _ _ _ =>
     match namedObj X e, (X.L.comps X.act.unit)[c]? with
-    | some (_, v, picked, loc), some d => (d.members[i]?).map fun mb =>
+    | some (.mk (.composite c') _ _, v, picked, loc), some d => if c' ≠ c then none else (d.members[i]?).map fun mb =>
         (mb.type, v || mb.type.quals.volatile, picked, fun off => (loc off).map fun (lo, hi) =>
           (lo + mb.offset,
             match nameSize X mb.type with
@@ -2083,11 +2112,13 @@ the object the operand points to whatever the index (`*(unsigned char
 `VolTouch` places the access by its offset, judging one past the
 object's bytes by the bytes.
 For `&s` of a structure or union `s`, through a
-conversion to a pointer to another type with index 0, `s` itself: the
-pointer points to its initial member (6.7.2.1p15) or, for a union, to
-each member (p16), so `*(int *)&u.s` for `union { struct { int x; } s;
-volatile int v; } u` is `u.s`, whose bytes hold no volatile object, as
-`u.s.x` is. `none` for any other pointer: a pointer object's
+conversion to a pointer to another type with index 0, the initial
+member of `s`, or its initial member's, and so on, that has the
+pointee type (`firstMemberObj`, 6.7.2.1p15), with the qualifiers of the
+members it is in: `*(int *)&u.s` for `union { struct { int x; } s;
+volatile int v; } u` is `u.s.x`, and `((struct S *)&o)->x` for `struct
+{ volatile struct S s; } o` is `o.s.x`, in the volatile `o.s`; none
+other (a union's other members, 6.7.2.1p16, are judged by the bytes). `none` for any other pointer: a pointer object's
 value, a conversion to a pointer to another type of a pointer to a
 scalar (`(int *)(union U *)&u.i`, which may point to another member,
 6.7.2.1p16). `pd` is the type of the
@@ -2113,7 +2144,10 @@ def ptrObj (X : Ctx) (acc : Option Int) (pd : Option QualType) :
     | some acc =>
       subscriptObj X (natIdx acc)
         ((namedObj X e).map fun (t, v, picked, loc) => (.mk (.array t (.fixed 1)) {} none, v, picked, loc))
-    | none => if ptrToComp ty && acc == some 0 then namedObj X e else none
+    | none =>
+      if ptrToComp ty && acc == some 0 then
+        pd.bind fun dst => firstMemberObj X dst (X.L.comps X.act.unit).size (namedObj X e)
+      else none
   | .mk (.conv _ p _ _) ty _ _ =>
     if pd.any fun T => (ptrToVoid ty || ptrToChar ty) && samePointee p.ty T then ptrObj X acc none p
     else if pd.isSome && (ptrToVoid ty || ptrToChar ty) && (ptrToVoid p.ty || ptrToChar p.ty) then ptrObj X acc pd p

@@ -117,30 +117,27 @@ def compRanges (T : Target) (cs : Array Composite) (tab : Array (List (Nat × Na
   if d.isUnion then each.foldl (fun acc rs => mergeRanges (acc.length + rs.length + 1) acc rs) []
   else each.flatten.foldr pushRange []
 
-/-- `aggCopyRanges`, within `fuel` levels of unions: past them, all the
-bytes. -/
-def aggCopyGo (T : Target) (cs : Array Composite) : Nat → Nat → List (Nat × Nat)
-  | 0, c => match cs[c]? with
-    | some d => wholeRange d.size
-    | none => []
-  | fuel + 1, c => match cs[c]? with
-    | some d =>
-      if d.isUnion then
-        let own := d.members.toList.map fun m => match m.bitField with
-          | some bf =>
-            if m.name.isNone then []
-            else [(bf.unitOffset + bf.bitPos / 8, bf.unitOffset + (bf.bitPos + bf.width + 7) / 8)]
-          | none => match m.type with
-            | .mk (.composite _) _ _ => []
-            | t => wholeRange ((typeSize T cs t).getD d.size)
-        let subs := (d.members.toList.filterMap fun m => match m.bitField, m.type with
-          | none, .mk (.composite c') _ _ => some c'
-          | _, _ => none).eraseDups
-        (own ++ subs.map (aggCopyGo T cs fuel)).foldl
-          (fun acc rs => mergeRanges (acc.length + rs.length + 1) acc rs) []
-      else if d.hasFlexibleArray then wholeRange ((d.members.back?.map (·.offset)).getD d.size)
-      else wholeRange d.size
-    | none => []
+/-- The bytes a whole read or assignment of `d` accesses, with `tab`
+those of each structure and union (`aggCopyRanges`). -/
+def aggCopyOne (T : Target) (cs : Array Composite) (tab : List (List (Nat × Nat))) (d : Composite) :
+    List (Nat × Nat) :=
+  if d.isUnion then
+    (d.members.toList.map fun m => match m.bitField with
+      | some bf =>
+        if m.name.isNone then []
+        else [(bf.unitOffset + bf.bitPos / 8, bf.unitOffset + (bf.bitPos + bf.width + 7) / 8)]
+      | none => match m.type with
+        | .mk (.composite c') _ _ => tab[c']?.getD []
+        | t => wholeRange ((typeSize T cs t).getD d.size)).foldl
+      (fun acc rs => mergeRanges (acc.length + rs.length + 1) acc rs) []
+  else if d.hasFlexibleArray then wholeRange ((d.members.back?.map (·.offset)).getD d.size)
+  else wholeRange d.size
+
+/-- `fuel` rounds of `aggCopyOne` over every entry of the table, from
+`tab`. -/
+def aggCopyTableGo (T : Target) (cs : Array Composite) : Nat → List (List (Nat × Nat)) → List (List (Nat × Nat))
+  | 0, tab => tab
+  | fuel + 1, tab => aggCopyTableGo T cs fuel (cs.toList.map (aggCopyOne T cs tab))
 
 /-- The bytes, from its start, that a whole read or assignment of the
 structure or union `c` accesses. A structure's are all its bytes,
@@ -152,15 +149,17 @@ leaves out that member's bytes), a bit-field the bytes its bits are in
 (its storage unit's layout, from the frontend; an unnamed one none, it
 is padding, 6.7.2.1p12), any other member all its bytes
 (`typeSize`; all the union's when it has no size here, an enumerated
-type); each structure or union type of a union's members is looked at
-once, however many members have it. A union holds no union by
-value that holds it, so `cs.size` levels reach every member; a table that did would be judged by all the
-bytes past them. These are the bytes `RedUB.volAgg` judges, not the
+type). They are computed for the whole table at once, in rounds
+(`aggCopyTableGo`), from all the bytes of each: round `k` is right for
+those that nest unions at most `k` deep, and a union holds no union by
+value that holds it, so `cs.size` rounds reach every member, each
+visiting each member of each once; a table that did would be judged by
+all the bytes past them. These are the bytes `RedUB.volAgg` judges, not the
 bytes the copy reads or writes: `Mem.LoadAgg` and `Mem.StoreAgg` copy
 all `sizeof` bytes, a flexible array member's within them too
 (6.7.2.1p25). -/
 def aggCopyRanges (T : Target) (cs : Array Composite) (c : Nat) : List (Nat × Nat) :=
-  aggCopyGo T cs cs.size c
+  (aggCopyTableGo T cs cs.size (cs.toList.map fun d => wholeRange d.size))[c]?.getD []
 
 /-- The structures and unions an object of type `t` holds at its top
 level (itself, or its elements). -/
