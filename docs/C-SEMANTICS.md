@@ -4020,9 +4020,13 @@ of a structure or union through an lvalue of a type without a volatile
 part (`Red.loadAgg`, `Red.assignAgg`), at the bytes the copy accesses,
 not a flexible array member's, which the assignment ignores, also in a
 structure that is a union's member (6.7.2.1p18, `aggCopyRanges`,
-`agg_vol_flex_not_ub`), nor an unnamed bit-field's (6.7.2.1p12,
-`aggCopy_unnamed_bitfield`), and of a named one only the bytes its bits
-are in (`aggCopy_named_bitfield`), judged, when the lvalue names an object
+`agg_vol_flex_not_ub`); for a union, a member that is an unnamed
+bit-field gives no bytes (6.7.2.1p12, `aggCopy_unnamed_bitfield`), and a
+named one only the bytes its bits are in (`aggCopy_named_bitfield`),
+while a structure, a union's member or not, gives its whole extent up to
+any flexible array member, bit-fields' unused bits and unnamed
+bit-fields included (the bytes are judged by `VolHit` when the lvalue
+names no object), judged, when the lvalue names an object
 that holds the copy, by that object alone (`VolTouchAgg`: whether it
 or one it is in is defined `volatile`; a member's volatile part is a
 volatile part of the copy's type, which the rule excludes, so `v = u`
@@ -4090,7 +4094,11 @@ and the access lies in the
 bytes of the instance of that object it falls in,
 that is decided by designation: the object,
 an object it is a member of, or one of its own subobjects is declared
-`volatile` (from the declarations and the composite table). So for
+`volatile` (from the declarations and the composite table; a subobject's
+bytes count where the block's are volatile too, `VolHitIn`, since the
+block's mask comes from the defining unit, and a compatible declaration
+elsewhere may lay out a flexible array member differently: `tail[1]`
+against `tail[]`, `named_block_mask`). So for
 `union { volatile int v; int i; } u;`, `u.i = 1` touches nothing, as
 6.5.2.3p3 has `u.i` designate `i` (`union_member_not_touch`,
 `union_member_write_not_volObj`; `arrow_member_not_touch`,
@@ -4142,7 +4150,9 @@ union, `addrObjP` having no composite table to pick a member
 (`__builtin_memcpy((int *)&u, &j, 4)`, `memcpy_union_cast_whole`), or
 converted from `&m` of a member to a pointer to the structure or union it
 is in, which names nothing, `addrObjP` not knowing the member's offset
-(`(struct fs *)&u.s.x`, `first_member_deref_back`), and an
+(`(struct fs *)&u.s.x`, `first_member_deref_back`), or from a pointer to
+a structure or union to a pointer to another one, which may be the
+enclosing or an inner object (`(union fsu *)&u.s`), and an
 access through a conversion to a pointer to an enumerated type's
 compatible type, which `sameObjTy` keeps apart (`*(unsigned int *)&u.e`,
 6.7.2.2p4, 6.5p7, `enum_compat_cast_bytes`; the slice keeps enumerated
@@ -4152,8 +4162,9 @@ the right operand of a comma expression (`comma_designation`) and a
 conversion of `&s`, for a structure or union `s`, to a pointer to the
 type of its initial member, or its initial member's, and so on (6.7.2.1p15,
 `firstMemberObj`; `first_member_designation`, also through a volatile
-initial member, `first_member_volatile`, through `&*&s` and of an array of
-structures decayed, `first_member_deref_back`, `first_member_decay_zero_width`,
+initial member, `first_member_volatile`, through `&*&s`, a qualification
+conversion in between and of an array of structures decayed, also plus a
+constant, `first_member_deref_back`, `first_member_decay_zero_width`,
 a zero-width bit-field skipped, p12), or for a union to the type of
 the one member, or member of a member, that has it (p16; with two, as
 `(int *)&u` for `union { struct { int x; } s; volatile int v; } u`, by

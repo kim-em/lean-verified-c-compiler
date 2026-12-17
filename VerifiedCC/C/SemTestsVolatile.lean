@@ -1651,7 +1651,7 @@ theorem union_member_not_touch (blk : Block) : ¬ VolTouch XU (some ui) blk 0 4 
   intro h
   rcases h with h | h
   · cases h
-  · obtain ⟨-, r, hr, -⟩ := h
+  · obtain ⟨r, hr, -⟩ := h
     cases hr
 
 /-- So `u.i = 1` is not `RedUB.volObj`. -/

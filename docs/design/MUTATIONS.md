@@ -4661,3 +4661,9 @@ was run once and killed by its named test.
 | `m4vc1-parent-obj-up` | C/Expr | parentObj: only the immediate structure or union | C/SemTestsVolCases `first_member_deref_back` | not measured |
 | `m4vc1-ptrobj-decay-first` | C/Expr | ptrObj: `*(int *)u.a`, for an array of structures `u.a`, loses the designation of `u.a[0]` | C/SemTestsVolCases `first_member_decay_zero_width` | not measured |
 | `m4vc1-first-member-zero-width` | C/Expr | firstMemberObjs: a leading zero-width bit-field is the initial member | C/SemTestsVolCases `first_member_decay_zero_width` | not measured |
+| `m4vc1-addrobj-comp-comp` | C/Expr | addrObjP: `(union U *)&u.s` names `u.s`, though it may point to an enclosing object | C/SemTestsVolCases `first_member_deref_back` | not measured |
+| `m4vc1-addrobj-decay-comp-comp` | C/Expr | addrObjP: `(union U *)u.a`, for an array of structures, names `u.a` | C/SemTestsVolCases `first_member_decay_zero_width` | not measured |
+| `m4vc1-vol-block-mask` | C/Expr | VolTouch: a named object's volatile bytes are this unit's layout alone, not also the block's | C/SemTestsVolCases `named_block_mask` | not measured |
+| `m4vc1-ptrobj-add-first` | C/Expr | ptrObj: `*(int *)(u.a + 1)` loses the designation of `u.a[1]` | C/SemTestsVolCases `first_member_decay_zero_width` | not measured |
+| `m4vc1-ptrobj-qual-conv` | C/Expr | ptrObj: a qualification conversion drops a pending conversion | C/SemTestsVolCases `first_member_deref_back` | not measured |
+| `m4vc1-addrobj-qual-conv` | C/Expr | addrObjP: a qualification conversion drops a pending conversion | C/SemTestsVolCases `first_member_deref_back` | not measured |

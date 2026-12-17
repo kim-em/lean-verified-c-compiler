@@ -1882,25 +1882,29 @@ conversion passes through `&*` and `+ k` at a `void *` or character
 pointer, `(int *)((unsigned char *)&u.i + 0)`, and an access out of the
 object's bytes is then judged by the bytes (`VolTouch`). A comma
 expression `(a, p)` points where `p` does (its value, C17 6.5.17p2).
-`&*p` converted from a pointer to a structure or union is where `p` is
-(6.7.2.1p15, p16); `&m` of a member, converted to a pointer to the
-structure or union it is in, names nothing, with no composite table to
-tell its offset, so such an operand is judged by the bytes (stricter
-than C17, docs/C-SEMANTICS.md). -/
+`&*p` is where `p` is (6.5.3.2p3), and a qualification conversion keeps
+a pending one (6.3.2.3p2). `&m` of a member, converted to a pointer to
+the structure or union it is in, names nothing, with no composite table
+to tell its offset, and so does `&s` of a structure or union converted
+to a pointer to another one, which may be an enclosing or an inner
+object; such an operand is judged by the bytes (stricter than C17,
+docs/C-SEMANTICS.md). -/
 def addrObjP (pd : Option QualType) : Ast.Expr → Option Ast.Expr
   | .mk (.addrOf e@(.mk (.deref p _) _ _ _)) ty _ _ =>
     if pd.isSome && (ptrToVoid ty || ptrToChar ty) then addrObjP pd p
     else if pendKeeps pd ty then (addrObjP none p).orElse fun _ => some e
-    else if ptrToComp ty then addrObjP pd p else none
+    else addrObjP pd p
   | .mk (.addrOf e) ty _ _ =>
-    if pendKeeps pd ty || ptrToComp ty then some e else none
-  | .mk (.conv .arrayDecay e _ _) ty _ _ => if pendKeeps pd ty || ptrToComp ty then some e else none
+    if pendKeeps pd ty || (ptrToComp ty && !pd.any ptrToComp) then some e else none
+  | .mk (.conv .arrayDecay e _ _) ty _ _ =>
+    if pendKeeps pd ty || (ptrToComp ty && !pd.any ptrToComp) then some e else none
   | .mk (.ptrAdd p _ _ _) ty _ _ =>
     if pd.isSome && (ptrToVoid ty || ptrToChar ty) then addrObjP pd p
     else if pendKeeps pd ty then addrObjP none p else none
   | .mk (.conv _ e _ _) ty _ _ =>
     if pd.any fun T => (ptrToVoid ty || ptrToChar ty) && samePointee e.ty T then addrObjP none e
     else if pd.isSome && (ptrToVoid ty || ptrToChar ty) && (ptrToVoid e.ty || ptrToChar e.ty) then addrObjP pd e
+    else if pd.isSome && samePointee e.ty ty then addrObjP pd e
     else if pendKeeps pd ty then addrObjP (some ty) e else none
   | .mk (.comma _ b) _ _ _ => addrObjP pd b
   | _ => none
@@ -2184,8 +2188,10 @@ the object the operand points to whatever the index (`*(unsigned char
 6.3.2.3p7): such an index counts bytes, not the object's elements, and
 `VolTouch` places the access by its offset, judging one past the
 object's bytes by the bytes.
-For `&s` of a structure or union `s`, also as `&*&s` or an array of
-them decayed (its element 0), through a
+For `&s` of a structure or union `s`, also as `&*&s`, through a
+qualification conversion (`(struct S *)(const union U *)&u`), or an
+array of them decayed (its element 0, or `k` for `a + k` with `k` a
+constant), through a
 conversion to a pointer to another type with index 0, the initial
 member of `s`, or its initial member's, and so on, that has the
 pointee type (`firstMemberObj`, 6.7.2.1p15; a zero-width bit-field is
@@ -2219,13 +2225,17 @@ def ptrObj (X : Ctx) (acc : Option Int) (pd : Option QualType) :
       else none
   | .mk (.ptrAdd p j _ sub) ty _ _ =>
     if pd.isSome && (ptrToVoid ty || ptrToChar ty) && constOff X.L.target sub j == some 0 then ptrObj X acc pd p
-    else (pendAcc pd ty acc).bind fun acc =>
-      ptrObj X (acc.bind fun x => (constOff X.L.target sub j).map (x + ·)) none p
+    else match pendAcc pd ty acc with
+      | some acc => ptrObj X (acc.bind fun x => (constOff X.L.target sub j).map (x + ·)) none p
+      | none =>
+        if ptrToComp ty && acc == some 0 && (constOff X.L.target sub j).isSome then
+          pd.bind fun dst => firstMemberObj X dst (X.L.comps X.act.unit).size (ptrObj X (constOff X.L.target sub j) none p)
+        else none
   | .mk (.addrOf (.mk (.deref p _) _ _ _)) ty _ _ =>
     if pd.isSome && (ptrToVoid ty || ptrToChar ty) then ptrObj X acc pd p
     else match pendAcc pd ty acc with
       | some acc => ptrObj X acc none p
-      | none => if ptrToComp ty then ptrObj X acc pd p else none
+      | none => ptrObj X acc pd p
   | .mk (.addrOf e) ty _ _ =>
     match pendAcc pd ty acc with
     | some acc =>
@@ -2240,6 +2250,7 @@ def ptrObj (X : Ctx) (acc : Option Int) (pd : Option QualType) :
   | .mk (.conv _ p _ _) ty _ _ =>
     if pd.any fun T => (ptrToVoid ty || ptrToChar ty) && samePointee p.ty T then ptrObj X acc none p
     else if pd.isSome && (ptrToVoid ty || ptrToChar ty) && (ptrToVoid p.ty || ptrToChar p.ty) then ptrObj X acc pd p
+    else if pd.isSome && samePointee p.ty ty then ptrObj X acc pd p
     else (pendAcc pd ty acc).bind fun acc => ptrObj X acc (some ty) p
   | .mk (.comma _ b) _ _ _ => ptrObj X acc pd b
   | _ => none
@@ -2276,7 +2287,10 @@ names its object (`namedObj`) and the access lies in the bytes of
 the instance of that object it falls in, by designation: that object, or one it is a member
 of, is declared `volatile`, or the access meets the bytes of one of its
 own volatile subobjects (`volRanges` of its type, over the object's
-bytes; so a copy of `s.a`'s bytes of `struct { int a; volatile int v; }
+bytes, where the block's bytes are volatile too, `VolHitIn`: the block's
+mask is the defining unit's layout, and a compatible declaration in
+another unit may lay out a flexible array member's bytes differently;
+so a copy of `s.a`'s bytes of `struct { int a; volatile int v; }
 s` from `&s` meets none); so `u.i` for `union { volatile int v; int i; } u` touches
 none. Otherwise, by the bytes (`VolHit`, `Block.volatile`): the access
 is through a pointer, whose designation the memory does not keep beyond
@@ -2291,7 +2305,7 @@ def VolTouch (X : Ctx) (e : Option Ast.Expr) (blk : Block) (off n : Nat) : Prop 
     match loc off with
     | some (lo, hi) =>
       if lo ≤ off ∧ off + n ≤ hi.getD blk.size ∧ hasLayout X t = true then
-        v = true ∨ VolHit (volRanges X.L.target (X.L.comps X.act.unit) (hi.getD blk.size - lo) t) (off - lo) n
+        v = true ∨ VolHitIn (volRanges X.L.target (X.L.comps X.act.unit) (hi.getD blk.size - lo) t) lo blk.volatile off n
       else VolHit blk.volatile off n
     | none => VolHit blk.volatile off n
   | none => VolHit blk.volatile off n

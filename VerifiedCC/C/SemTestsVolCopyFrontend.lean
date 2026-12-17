@@ -242,8 +242,10 @@ theorem copy_d_not_ub : ¬ RedUB ctxF (copyR nodeD) SemTestsMemcpy.mcMem := by
     rcases hq with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> cases hr <;>
     · rcases hv with h | h
       · cases h
-      · have h' : VolHit (volRanges ctxF.L.target (ctxF.L.comps ctxF.act.unit) 4 intT) 0 4 := h
-        exact absurd h' (by decide)
+      · obtain ⟨r, hr, -⟩ := h
+        have h0 : ∀ k, volRanges ctxF.L.target (ctxF.L.comps ctxF.act.unit) k intT = [] := fun _ => rfl
+        simp only [h0] at hr
+        cases hr
 
 /-! ### Through a pointer local -/
 

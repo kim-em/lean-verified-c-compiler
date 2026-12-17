@@ -256,4 +256,13 @@ def VolHit (rs : List (Nat × Nat)) (off n : Nat) : Prop :=
 instance (rs : List (Nat × Nat)) (off n : Nat) : Decidable (VolHit rs off n) := by
   unfold VolHit; infer_instance
 
+/-- An access of `n > 0` bytes at offset `off` touches a byte both of the
+ranges `rs`, shifted by `lo`, and of the ranges `bs`. -/
+def VolHitIn (rs : List (Nat × Nat)) (lo : Nat) (bs : List (Nat × Nat)) (off n : Nat) : Prop :=
+  ∃ r ∈ rs, ∃ b ∈ bs, VolHit [(max (r.1 + lo) b.1, min (r.2 + lo) b.2)] off n
+
+instance (rs : List (Nat × Nat)) (lo : Nat) (bs : List (Nat × Nat)) (off n : Nat) :
+    Decidable (VolHitIn rs lo bs off n) := by
+  unfold VolHitIn; infer_instance
+
 end VerifiedCC.C
