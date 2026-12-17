@@ -4435,7 +4435,11 @@ now test `Linked.CompatTy`, whose mutations are #220's.
 and `ea-intenumcall-argtype` re-anchored, and they and
 `ea-intenumcall-knr-atomic`, `ea-intenumcall-knr-all` and
 `ea-intenumcall-argexc` (their definition's text changed), run once
-with `LAKE_ARTIFACT_CACHE=false -j 4`: all seven killed.
+with `LAKE_ARTIFACT_CACHE=false -j 4`: all seven killed. After Codex
+round 1 on that PR, `ea-intenumcall-fun-unit` and
+`ea-intenumcall-arg-unit` (the callee's types read in the caller's
+tables; `cb_cross_unit_not_ub`, a call from unit 0 into unit 1), run
+once the same way: both killed.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
@@ -4459,6 +4463,8 @@ with `LAKE_ARTIFACT_CACHE=false -j 4`: all seven killed.
 | `ea-intenumcall-knr-atomic` | C/Step | IntEnumCall: an old-style atomic parameter checked against its unpromoted type | C/SemTestsEnumAbi `cbka_knr_atomic_not_ub` | not measured |
 | `ea-intenumcall-knr-all` | C/Step | IntEnumCall: no argument of an old-style unprototyped call compared | C/SemTestsEnumAbi `cbkm_knr_mixed_ub` | not measured |
 | `ea-intenumcall-argexc` | C/Step | IntEnumCall: the 6.5.2.2p6 exceptions refused | C/SemTestsEnumAbi `cbk_noproto_signed` | not measured |
+| `ea-intenumcall-fun-unit` | C/Step | IntEnumCall: the callee's function type read in the caller's tables | C/SemTestsEnumAbi `cb_cross_unit_not_ub` | not measured |
+| `ea-intenumcall-arg-unit` | C/Step | IntEnumCall: a parameter type read in the caller's tables | C/SemTestsEnumAbi `cb_cross_unit_not_ub` | not measured |
 | `ea-intenumcall-argtype` | C/Step | IntEnumCall: arguments of any type accepted, only their number checked | C/SemTestsEnumAbi `cb_noproto_double_ub` | not measured |
 
 ## Decision 53, item 3: the model is the program's

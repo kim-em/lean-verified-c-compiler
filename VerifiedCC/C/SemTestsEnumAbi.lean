@@ -553,8 +553,9 @@ theorem enum_compat_ty :
   · rintro ⟨R, -, -, h⟩
     simp [eTy, tyCompatIn, qtCompatIn, Linked.enumRel, Linked.enumInt] at h; exact absurd h (by decide)
 
-/-- Function types against `cb`'s `void (enum u)`: `void (*)(unsigned)`
-is compatible (`Linked.CompatTy`); `void (*)(double)` is not. `void (enum u, enum u *)` and
+/-- Function types against `cb`'s `void (enum u)`: `void (unsigned)` is
+compatible with it (`Linked.CompatTy`, so pointers to them are too,
+6.7.6.1p2); `void (double)` is not. `void (enum u, enum u *)` and
 `void (unsigned, unsigned *)` are compatible, and so are `void (enum u,
 enum x *)` and `void (unsigned, enum x *)` (an enumerated type against
 its compatible type in one position, the same enumerated type in
@@ -596,6 +597,28 @@ theorem int_enum_param_not_ub (L : Linked) (E : EnvSpec) {u₀ m args fty kids}
     (hx : IntEnumCall L u₀ m args fty kids) :
     ¬ CallUBGuard L E log u₀ m args fty kids :=
   fun ⟨_, h⟩ => h hx
+
+/-- **Across units: `((void (*)(unsigned))cb)(1u)` from unit 0 is not
+undefined**: `cb`'s `enum u` is read in its own unit's table (unit 1,
+`unsigned int`), not the caller's, where enum 0 is `unsigned char`; so
+the call's type and argument are compatible with `cb`'s (C17 6.2.7p1,
+6.7.2.2p4), `IntEnumCall` holds and the guard of `Step.callUB` fails. -/
+theorem cb_cross_unit_not_ub (E : EnvSpec) {m args kids p fps b blk}
+    (hargs : args.toList.map (·.ty.ty) = [.int .uint])
+    (hv : valsOf kids = some (.ptr p :: [.int 1], fps)) (hnc : NoConflict fps)
+    (hn : m.norm p = .blk b 0) (hb : m.blocks b = some blk) (hal : blk.alive = true)
+    (hk : blk.kind = .function (some 1) "cb") :
+    IntEnumCall L2e 0 m args uTy kids ∧ ¬ CallUBGuard L2e E log 0 m args uTy kids := by
+  have hx : IntEnumCall L2e 0 m args uTy kids := by
+    refine ⟨p, [.int 1], fps, b, blk, 1, "cb", cbDecl, cbBody, hv, hnc, hn, hb, hal, ?_, hk, rfl,
+      ⟨cbBody.params[0], by simp [cbBody], 0, rfl⟩, Linked.compatTy_none (by decide), ?_⟩
+    · intro v hv'
+      simp only [List.mem_singleton] at hv'
+      subst hv'
+      exact ⟨by simp, by simp [Passable, Val.Indet]⟩
+    · rw [hargs]
+      exact .cons (.inl (.inl (Linked.compatTy_none (by decide)))) .nil
+  exact ⟨hx, int_enum_param_not_ub log L2e E hx⟩
 
 /-- **Concretely: `((void (*)())cb)(1u)` from unit 1 is not undefined**
 (C17 6.5.2.2p6, 6.7.6.3p15: `cb`'s `enum u` has compatible type `unsigned
