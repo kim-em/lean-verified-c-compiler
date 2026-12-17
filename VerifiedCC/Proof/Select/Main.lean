@@ -41,7 +41,7 @@ Proved:
   rule's `RefsOk`.
 
 * `Select.correct_with opt`, for any optional rules `opt`, and
-  `Select.correct` (the baseline rules, `opt = []`): for units `gs` with `∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g`,
+  `Select.correct` (the pipeline's optional rules, `opt = Rules.opt`): for units `gs` with `∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g`,
   a layout with `FL.WF gs`, and an initial flat memory `f₀` that maps the
   stack `[FL.stackLo, FL.top)` (`Bridge.InitRel`'s `stackMapped` gives
   it),
