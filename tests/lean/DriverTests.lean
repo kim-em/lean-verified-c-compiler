@@ -2655,7 +2655,7 @@ theorem unit_record_readers : True := by
   run_tac (expectEq ((UnitRecord.mapOwners sampleMap).toOption.map (·.toList.mergeSort (· ≤ ·)))
     (some ["0xab.o", "big.o", "dir with space/b.o", "lib.a(g.o)", "m.o"]))
   run_tac (expectEq (CUnit.replayCppScript "/w/it's" "gcc")
-    "#!/bin/sh\nunset DEPENDENCIES_OUTPUT\nunset SUNPRO_DEPENDENCIES\ncd -- '/w/it'\\''s' || exit 1\nexec 'gcc' \"$@\"\n")
+    "#!/bin/sh\nunset DEPENDENCIES_OUTPUT\nunset SUNPRO_DEPENDENCIES\ncd -P -- '/w/it'\\''s' || exit 1\nexec 'gcc' \"$@\"\n")
   -- PR 61's second review. An extended section count is bounded by the
   -- file, and the name table's index by the count, before any header is
   -- read.

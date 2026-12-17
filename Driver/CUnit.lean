@@ -209,7 +209,7 @@ the frontend's probe of the host compiler and the dependency listing
 the recorded directory through `withRecordedCwd`. -/
 def replayCppScript (cwd cc : String) : String :=
   "#!/bin/sh\n" ++ String.join (replayClearedEnv.map (s!"unset {·}\n")) ++
-    s!"cd -- {shQuote cwd} || exit 1\nexec {shQuote cc} \"$@\"\n"
+    s!"cd -P -- {shQuote cwd} || exit 1\nexec {shQuote cc} \"$@\"\n"
 
 /-- The frontend's options for the record `r`: its options decoded and
 validated as the driver validates a compile's (`frontendOptions`, the
@@ -254,9 +254,15 @@ frontend reads: where it writes its own headers
 caller's, not the compile's, which the record does not keep: the
 directory holds only the frontend's bundled headers, none of which
 spells `__FILE__` or another name of its own path, so where they are
-never reaches the output; the frontend rewrites a bundled header whose
-text differs on every run, `Headers.materialiseIn`, and that no other
-file is there is a trust point, docs/TRUST.md) and the
+does not reach the output through the headers' text; the frontend
+rewrites a bundled header whose text differs on every run,
+`Headers.materialiseIn`, and that no other file is there is a trust
+point, docs/TRUST.md. The location can still change the include search:
+an `-I` naming the compile's cache directory is dropped there as a
+duplicate of a system directory, and kept with another cache, so such a
+unit's replay may find other headers and is refused as stale, the
+hash differing; a compile whose options name the frontend's private
+cache is outside what the replay reproduces) and the
 time zone database (`TZDIR`, which the built-in preprocessor's local time
 reads when `SOURCE_DATE_EPOCH` is unset; `TZ`'s relative names are looked
 up in it and the system's zoneinfo directories, not in the working

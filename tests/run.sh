@@ -910,21 +910,36 @@ if (cd "$sl/gone/src" && "$cc" -c -Iinc "$sl/gone/keep/a.c" -o "$sl/gone/a.o") 2
 else fail "separate link: a gone recorded directory: $(head -3 "$out/stage.err")"; fi
 #     The caller's directory replaced at its path during the replay (by a
 #     gcc that the replay's preprocessor script runs in the recorded
-#     directory): lean-cc stops at once, writing neither the output nor a
-#     relative time report in either directory, also when its standard
-#     error cannot be written (/dev/full).
+#     directory, which happens only after the link, when the time
+#     report's reads are known; claimed once with an atomic mkdir, as the
+#     probe runs several at once): lean-cc stops at once, writing neither
+#     the output nor a relative time report in either directory, also
+#     when its standard error cannot be written (/dev/full).
 mkdir -p "$sl/rgcc"
-printf '#!/bin/sh\nif [ "$PWD" = "%s" ] && [ ! -e "%s/done" ]; then : > "%s/done"; mv "%s" "%s.old" && mkdir "%s"; fi\nexec %s "$@"\n' \
-  "$sl/src" "$sl/rgcc" "$sl/rgcc" "$sl/caller" "$sl/caller" "$sl/caller" "$(command -v gcc)" > "$sl/rgcc/gcc"
+python3 -I - "$sl" "$(command -v gcc)" > "$sl/rgcc/gcc" <<'PY'
+import shlex, sys
+sl, gcc = sys.argv[1:]
+q = shlex.quote
+d, src, caller = sl + "/rgcc", sl + "/src", sl + "/caller"
+print(f"""#!/bin/sh
+echo "$PWD" >> {q(d + "/dirs")}
+if [ "$PWD" = {q(src)} ] && mkdir {q(d + "/done")} 2>/dev/null; then
+  mv {q(caller)} {q(caller + ".old")} && mkdir {q(caller)}
+fi
+exec {q(gcc)} "$@"
+""")
+PY
 chmod +x "$sl/rgcc/gcc"
 rcs=
 for e in "$out/stage.err" /dev/full; do
-  rm -rf "$sl/caller" "$sl/caller.old" "$sl/rgcc/done"; mkdir "$sl/caller"
+  rm -rf "$sl/caller" "$sl/caller.old" "$sl/rgcc/done" "$sl/rgcc/dirs"; mkdir "$sl/caller"
   (cd "$sl/caller" && PATH="$sl/rgcc:$PATH" "$cc" -fvcc-require-image-check ../a.o ../b.o -o app --time-report=rep.jsonl) 2>"$e"; rcs="$rcs $?"
-  [ -e "$sl/rgcc/done" ] && [ -d "$sl/caller.old" ] && [ -z "$(ls -A "$sl/caller")" ] && [ -z "$(ls -A "$sl/caller.old")" ] || rcs="$rcs wrote"
+  [ -d "$sl/rgcc/done" ] && [ -d "$sl/caller.old" ] && [ -z "$(ls -A "$sl/caller")" ] && [ -z "$(ls -A "$sl/caller.old")" ] || rcs="$rcs wrote"
+  # The link ran first (gcc in the caller's directory), then the replay.
+  [ "$(head -1 "$sl/rgcc/dirs")" = "$sl/caller" ] && has -x "$sl/src" < "$sl/rgcc/dirs" || rcs="$rcs order"
   [ "$e" = /dev/full ] || has "was replaced during the replay; stopping before any other write" < "$e" || rcs="$rcs no-message"
 done
-[ "$rcs" = " 1 1" ] && pass "separate link: the caller's directory replaced during the replay stops lean-cc, with nothing written (stderr writable or full)" \
+[ "$rcs" = " 1 1" ] && pass "separate link: the caller's directory replaced during the replay after the link stops lean-cc, with nothing written (stderr writable or full)" \
   || fail "separate link: the caller's directory replaced during the replay:$rcs $(head -3 "$out/stage.err")"
 #     A gcc object among them is foreign, as before.
 gcc -c "$fx/b.c" -o "$sl/gb.o"
