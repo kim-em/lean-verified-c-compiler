@@ -26,7 +26,7 @@ int main(void) {
   if (at_long(lend, m2) != 30) bad = bad | 1;
   if (at_long(ls, 3) != 40) bad = bad | 2;
   if (at_short(ss + 4, -1) != 4) bad = bad | 4;
-  if (at_int(is + 4, -4) != 5) bad = bad | 8;
+  if (at_int(is + 4, -2) != 7) bad = bad | 8;
   if (at_char(cs + 4, -3) != 'b') bad = bad | 16;
   if (at_trio(tend, -1) != 8) bad = bad | 32;
   --t;
