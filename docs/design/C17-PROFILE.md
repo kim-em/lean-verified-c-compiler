@@ -253,7 +253,13 @@ addresses by `Step.callIn`'s `OfAbiList`, a foreign call's result, or
 bytes the environment wrote) has an unknown relation: `foreign(p)`
 may forward `p` to a compiled callback, whose read of `*q` is then
 based on `p`, and the address alone cannot tell forwarding from an
-independent route. Accesses through such a pointer are taken as based
+independent route. The same holds for a pointer formed from an
+integer (`Conv.intToPtr`): the integer may have crossed the boundary
+(`OfAbi.int`: `(int *)foreign_bits(p)` where the foreign function
+returns `p`'s address as a `uintptr_t`, which is based on `p`,
+6.7.3.1p3) or been computed in compiled code, and an integer carries
+no based-on information, so such a pointer has an unknown relation to
+every association active when it is formed. Accesses through such a pointer are taken as based
 on whichever restrict pointer they could be, so they are no violation
 either. The uncertainty is per association: it covers only associations
 active when the pointer arrived, whose relation the boundary hides. An
@@ -734,17 +740,22 @@ unreachable, and decision 52 makes it exact.
   scope entry allocates the block and cleared by any store into the
   block or by the end of its initialisation, not by whether the
   initialiser has run. A byte that a
-  bit-field step covers only partly is zeroed before the initialiser's
-  steps, as today's `stepsCover` (which counts such a byte only when
-  the field fills it) has it, for `Step.initAgg` and `Red.litStartAgg`
-  alike, in PR 3 and in PR 4: zeroing only the bits no step covers
-  would leave a field's bits as the earlier pass left them until its
-  step, so after a `memcpy` of indeterminate bytes into the earlier
-  instance of a `struct { unsigned a:1; }` compound literal, an
-  initialiser branching on that byte through a pointer to it would go
-  `wrong` where today's zero is defined (c17-44 names that zero for
-  literals). Narrowing it to the uncovered bits is that entry's
-  retirement, a later PR (section 9). On fresh storage PR 4 keeps the full prefill,
+  bit-field step covers only partly keeps its bits when it is
+  determinate (the earlier instance's value, 6.5.2.5p16, 6.2.4p6: `p =
+  &(struct S){ p ? p->a : 1 };` run twice in one block, with `p`
+  initially null and `struct S { unsigned a:1; }`, reads 1 the second
+  time) and is zeroed before the initialiser's steps when it is
+  indeterminate (in PR 4, when it has an `.indet` bit, which is what
+  today's indeterminate byte becomes), as today's `Red.litStartAgg`
+  zeroes an uncovered indeterminate byte (`stepsCover` counts a byte
+  only when a field fills it), for `Step.initAgg` and `Red.litStartAgg`
+  alike, in PR 3 and in PR 4. Zeroing nothing there would leave a
+  field's bits indeterminate until its step, so after a `memcpy` of
+  indeterminate bytes into the earlier instance of such a compound
+  literal, an initialiser branching on that byte through a pointer to
+  it would go `wrong` where today's zero is defined (c17-44 names that
+  zero for literals). Narrowing it to the uncovered bits is that
+  entry's retirement, a later PR (section 9). On fresh storage PR 4 keeps the full prefill,
   every bit outside the volatile members, those a partial bit-field
   step covers included, on the source and compiled sides alike: in
   `struct S { unsigned a:1, b:1; } s = { (((unsigned char *)&s)[0] >>
@@ -1359,9 +1370,12 @@ every byte that can reach `AbiBytes.cons` or `Mem.ReadOK`, not only
 once compiled code compares indeterminate bytes (a compare-exchange,
 with atomic aggregates in the intake, which uses the same invariant). It is per bit because a copy followed by
 a partial write keeps it, where a per-byte form does not: after copying
-an indeterminate byte and writing a bit-field in one copy, both bytes
-keep the identity for their untouched bits but differ in the machine in
-the written ones, which are determinate in the semantics. It holds
+a byte whose bits are already `.fill` (its neighbour field written) and
+writing a bit-field in one copy, both bytes keep the `.fill` identities
+of their untouched bits but differ in the machine in the written ones,
+which are determinate in the semantics. (Untouched `.indet` bits get
+fresh `.fill` identities at the write, section 5.1, so two copies of a
+never-written byte fill independently, as today.) It holds
 because the only operations that duplicate an identity are byte copies
 the machine makes too. Equality between copies is not enough for
 `.fill` bits the run has already committed (an earlier load, foreign
