@@ -1427,9 +1427,11 @@ program's own type is compatible with it), and refuses any brace inside
 an attribute's arguments (`__attribute__((...))` or `[[...]]`), which
 could define a structure the scan would not see, with a message saying
 so (`Driver.AlignHit`, issue #91). `C.Linked.WF` compares enumerated
-types with each other, and atomic and complex types, as C17 6.2.7p1
-does, but not an enumerated type with its compatible integer type
-(6.7.2.2p4; docs/C-SEMANTICS.md, *Known imprecisions*), and the
+types (with each other and with their compatible integer types,
+6.7.2.2p4), and atomic and complex types, as C17 6.2.7p1 does, short of
+the restriction that two complete enumerated types of different units
+also share their compatible integer type (docs/C-SEMANTICS.md,
+*Type compatibility*, third departure), but the
 semantics has no values of them, so, as a restriction of the slice, the gate refuses any
 declaration of a linked symbol, used or not, whose type reaches a
 structure or union with such a member (`Driver.CLinkCheck.enumUnitsOK`,
