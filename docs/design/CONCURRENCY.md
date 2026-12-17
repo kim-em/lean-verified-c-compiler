@@ -499,8 +499,8 @@ anyway; section 5.3 and 7.2 give the argument.
    declaration whose name or `asm` label is one of those symbols, or an
    `alias` attribute that targets one, is refused there, as is an inline
    or top-level `asm` template that names one, or defines a symbol alias
-   (`.set`, `.equ`, `.weakref`) targeting one; other aliases stay
-   admitted. The linked-image check rejects any other
+   (`.set`, `.equ`, `.weakref`) targeting one; the check adds no
+   restriction on other aliases (the slice's own `alias` and `asm` refusals still apply). The linked-image check rejects any other
    reference from a verified unit's code to those symbols than the call
    sites the compiler records for its own lowered calls, and checks
    each symbol's `R_X86_64_JUMP_SLOT` binding separately (relocation
@@ -583,7 +583,9 @@ anyway; section 5.3 and 7.2 give the argument.
     with their own diagnostics. The other two
     cases cannot be seen statically, since the same
     `atomic_is_lock_free(*pp)` can evaluate a live or a null `pp`: an
-    argument whose C17 evaluation races or is undefined is an
+    argument whose C17 evaluation races or is undefined, or whose reads
+    conflict, unsequenced, with another evaluation of the enclosing full
+    expression (6.5p2: `atomic_is_lock_free(p) + ((p = 0) != 0)`), is an
     **execution hypothesis** of the C17 corollary (3.1, 6.2), not a
     refusal.
 16. **`atomic_fetch_add` and `atomic_fetch_sub` on an atomic pointer add
@@ -766,7 +768,7 @@ anyway; section 5.3 and 7.2 give the argument.
    loader's finalizer), where 7.22.4.2p3 requires support for at least
    32 (2.1). The `at_quick_exit` list has its own initial block, empty
    at startup, so its first 32 registrations need no allocation and
-   cannot fail for memory (7.22.4.3p3 holds). A
+   cannot fail for memory (7.22.4.3p3 holds while registration is open). The shared cutoff (2.1) is part of the departure: once either exit processing finds its list empty, a registration with the other API fails too, though C17 leaves only a registration after that API's own `exit` or `quick_exit` call unspecified (7.22.4.2p2, 7.22.4.3p2). A
    result departure: covered only as a memory-model execution (6.2).
    C-SEMANTICS anchor `c17-134`.
 37. Removed by the round-125 ruling: not a departure (7.5p3 lets a
@@ -801,6 +803,10 @@ outside the fragment, not given a different meaning.
   which also supplies their layout: GCC inlines the lock-free ones of
   size 1, 2, 4 or 8, but the sequential rules size their access through
   the scalar `accessOf`, so such a node would not step.
+- **A compare-exchange with success write-back**
+  (`.atomicCompareExchange` with its write-back flag set,
+  `AtomicStep.casOkWB`), refused by the AST check whatever its producer,
+  until its success phase and journal are specified (4.1, 4.2).
 - **The atomics forms of the documented frontend gaps**
   (`docs/C-SEMANTICS.md`, *Atomics*), each until its frontend fix,
   refused by the pre-lowering check (1.2.13), which still sees the
@@ -1552,7 +1558,7 @@ dispatch: PR C4c):
   7.26.5.2p2); `thrd_join` and
   `thrd_current` resolve through it, and `thrd_equal` compares the two
   handle values (as the pinned runtime does), which for valid handles
-  is the map's identity; a unit's `thrd_create` enters the handle and its `TId` at its `spawn`, so a late failure, which spawns nothing, enters nothing. **A `thrd_join` of a handle the map does not hold** (one that never identified a thread, as a zero-initialised `thrd_t`, or one whose thread a join has consumed and returned; while that join is pending, the restriction below applies instead) is `wrong` (7.26.5.6p2, 7.1.4p1); `thrd_equal` compares the raw values for any operands, defined where 7.1.4p1 allows undefined, which refinement permits. A thread a foreign component created enters the map at a unit's first `thrd_current` on it; a unit's `thrd_join` of such a thread, and a foreign join or detach of a thread a unit created, is `envBad` by the foreign-state premise (2). **A `thrd_join` of a thread that another join is
+  is the map's identity; a unit's `thrd_create` enters the handle and its `TId` at its `spawn`, so a late failure, which spawns nothing, enters nothing. **A `thrd_join` of a handle the map does not hold** (one that never identified a thread, as a zero-initialised `thrd_t`, or one whose thread a join has consumed and returned; while that join is pending, the restriction below applies instead) is `wrong` (7.26.5.6p2, 7.1.4p1); `thrd_equal` compares the raw values for any operands, defined where 7.1.4p1 allows undefined, which refinement permits. A thread a foreign component created enters the map at a unit's first `thrd_current` on it; a unit's `thrd_join` of such a thread, and a foreign join or detach of a thread a unit created, is `envBad` by the foreign-state premise (2), which comes before both join rules: foreign code hands a unit no foreign-created thread's handle other than through `thrd_current` (`docs/TRUST.md`), so the unheld-handle rule never meets one, and a unit's join of a mapped foreign-created thread is `envBad` even when it is the caller's own, before the self-join check. **A `thrd_join` of a thread that another join is
   already waiting on is a stated restriction** (waiting: entered and
   not yet returned, ready or not; a join consumes the handle and
   captures the result at its completing step, its `syncAcq`, before its
@@ -2187,7 +2193,7 @@ sees the events of the acting thread only, projected to the sequential
 `Event`s (the call metadata's thread and concurrency fields dropped,
 and every concurrent-only operation removed from each earlier event's
 operation list, so an event a C4c contract produced, `tlsShare` and all,
-projects to the sequential event of its remaining operations, and
+projects to the sequential event of its remaining operations, dropped if none remain, and
 every standalone concurrent event, `threadEnd` among them (a `spawn` is
 an operation, removed from its carrier above), and every top-level
 `envStep` with no pending call (a foreign `main`'s `exitEnter`, or its
@@ -2311,7 +2317,7 @@ only the compiler. A consequence: after a generic load copies undefined
 bytes into `expected`, the next strong compare-exchange **may fail
 once**, which the pinned helper never does; that over-approximation
 keeps refinement and only weakens what a program may rely on. After it
-the bits are resolved and written back, so a second strong compare-exchange that reads the same entry succeeds. `ok` is true exactly
+the bits are resolved and written back, so a second strong compare-exchange that reads the same entry with the unchanged, written-back `expected` succeeds. `ok` is true exactly
 when the resolved bits are equal, and the call's `extRet` must return it
 (7.17.7.4p8), which `Contract.allowed` checks. **The generic helper is
 strong**: its ABI has no `weak` argument and the pinned helper does not
@@ -2440,11 +2446,11 @@ gives:
   the 7.29 wide-stream functions, `tmpfile`, and the POSIX and GNU ones
   such as `fileno`, `flockfile`, `getline`, `fmemopen`,
   `open_memstream` and `__fsetlocking`); a call to, or the address of,
-  a function that reads or writes a standard stream it is not passed:
-  `printf`, `scanf`, `vprintf`, `vscanf`, `getchar`, `putchar`, `puts`,
+  any function that reads or writes a standard stream it is not passed
+  (the rule; C6 enumerates the pinned libc's), among them `printf`, `scanf`, `vprintf`, `vscanf`, `getchar`, `putchar`, `puts`,
   `perror`, `wprintf`, `wscanf`, `vwprintf`, `vwscanf`, `getwchar`,
   `putwchar`, POSIX `getchar_unlocked`, `putchar_unlocked`, `psignal`
-  and `psiginfo`, GNU `fcloseall`, `_flushlbf`, `error` and
+  and `psiginfo`, `getpass`, GNU `getwchar_unlocked`, `putwchar_unlocked` and the `argp` functions, GNU `fcloseall`, `_flushlbf`, `error` and
   `error_at_line`, and the `<err.h>` family, each with its `__builtin_`
   spelling, fortified `__*_chk` form and the symbol its pinned header
   declaration resolves to (`__isoc99_scanf`, `__isoc99_vscanf`,
@@ -2642,7 +2648,8 @@ side effect supplies (5.1.2.4p23): an automatic atomic's (1.2.12,
 taken), or untouched bytes of a `malloc`, `aligned_alloc` or `realloc`
 (7.22.3.4p2, 7.22.3.5p2; `calloc`'s zeros are in scope), executions with an atomic history action, a foreign contract's included, whose span is not exactly one C17 atomic object (a foreign GNU atomic on a declared plain `int`, or `__atomic_test_and_set_4`'s one byte of an `_Atomic unsigned int`; 5.1.2.4p7, p23, 6.5p6–7; D14's opaque records are not history actions), executions that reach a **narrowing verdict** of 1.4 (N2, N3, N4, N6 or N7: among them, any atomic access to an `_Atomic` member of a foreign union), executions that make an atomic access to an object defined `volatile` in a foreign component (1.4's imprecision, N1), whose volatile event the trace drops (an observable access, 5.1.2.3p6, 6.7.3p8), executions in which a
 **folded lock-free query's argument** would, evaluated as C17 requires,
-race or be undefined (1.2.15), and executions with **any
+race, be undefined or conflict unsequenced with another evaluation of
+its full expression (1.2.15), and executions with **any
 compare-exchange whose comparison covers padding or other undefined
 bytes**, successful or failing (the settled exclusion, with
 `AByte.undef` unchanged in this PR), among them those in which a strong
@@ -3414,7 +3421,15 @@ the read is the atomic one already recorded, and only the ordinary write
 of those bytes to `*expected` is a new access. **A read that fails in
 decoding is journalled**: C3 records a load's resolved span before it
 decodes the bytes, so a load with no successful `Mem.Load.mk` (a `_Bool`
-byte `2`, which `Mem.Decode.bool` rejects) still leaves its read. **A
+byte `2`, which `Mem.Decode.bool` rejects) still leaves its read. **A designator that fails on an ended block is
+journalled too**: `Red.member` and subscripting check liveness
+(`Mem.PtrAdd`) before any load, so C3 journals, on the block the
+pointer would have resolved to before its end, the span the access
+would have used (the member's or element's; for a pointer operation
+with no access, the byte the pointer designates, or the block's last
+byte for a one-past pointer) as an attempted access, which 3.3 pairs
+with that end; a null, bounds or alignment failure stays its own
+failure. **A
 `volatile` load goes through `Step.volUB`**, which returns `wrong` with
 no output memory, so C3 carries the resolved span through that rule as
 well. **The undefined-behaviour rules keep the accesses made before the
@@ -4496,7 +4511,7 @@ established by them);
 
 `AsmFree units` (no `asm` statement in any unit) is the pre-support
 hypothesis of 7.2, until milestone 9's target assembly transitions land;
-then it is dropped. **Every unit is compiled under the concurrency profile**: C6 states the three statements with each unit's `Opts` selecting it, so each unit passed the concurrency `Intake` (`Intake u.2` in `ConcNoStuckAt` is that variant), and a mixed-profile link, or a direct AST client that has not applied that `Intake`, is outside them. The binding of the named sized helpers, fences,
+then it is dropped. **Every unit is compiled under the concurrency profile**: C6 states the three statements with that check on every unit as a hypothesis (each unit's `Opts` selecting the profile; the sketches above elide it), so each unit passed the concurrency `Intake` (`Intake u.2` in `ConcNoStuckAt` is that variant), and a mixed-profile link, or a direct AST client that has not applied that `Intake`, is outside them. The binding of the named sized helpers, fences,
 flag functions and queries to the pinned `libatomic` is `docs/TRUST.md`'s
 link premise, which the statements assume and do not check (it is what
 makes `Tso.lts`'s helper steps the pinned helpers'; no hypothesis
@@ -4857,6 +4872,7 @@ execution only under these hypotheses, each stated in 3.1:
   no two accesses of different threads touch disjoint byte sets of one
   scalar object, or of one bit-field run through representation
   accesses;
+- every unit call to a C17 library function is performed by C4c's contract for it (the witness test removes the edges an execution has, so it cannot see a required edge, a mutex lock's acquire or a join's, that another contract omits);
 - every synchronisation it relies on has a **C17 witness** (3.1; "relies on" is 3.1's single predicate: with every unwitnessed edge removed at once and happens-before recomputed, the eligible entries of every read, the violating pairs and their classifications are all unchanged, not only each step's verdict): a
   release and acquire performed by C4c's contracts for **C17** library
   functions, forming an edge C17 gives: `thrd_create`'s completion
@@ -5401,7 +5417,7 @@ base. Arrows show what each depends on.
 | **C5** | `Target/X64/Tso.lean` (5.2–5.4), per-thread stacks and static TLS areas and the `spawn` checks (2.4); environment operation lists with in-step drains, deallocation and the overlay's domain (5.2, 5.5); volatile events through the checked correspondence (5.2); `docs/TARGET-SEMANTICS.md` section; the footprint lemma for the emitted instructions; the checked TLS link template (6.2): the static TLS resolver in `Target/X64/Link.lean`, each thread-local symbol's thread-pointer offset, layout and initial image, foreign definitions included, which C6 uses to build the initial source instances | yes | C1, C2e (parallel with C4) |
 | **C5c** | the grouped `libatomic` operations: covered by the one-step premise (TRUST.md); the grouped library operation lists (5.2) against their contracts | no | C4c, C5 |
 | **C5b** | TSO litmus tests (the SDM's examples); hardware litmus harness, nightly | no | C5 |
-| **C6** | `ConcCorrectness.lean`: the three statements, `ConcImageStart`, the driver transition that enables the concurrency profile together with its `Intake` gates (1.2.13, 1.4, 2.2, 2.6, refused before lowering where they must be; the round-124 refusals among them, which the profile's enabling depends on, together with a tested refusal or semantic fix for every decision-72 blocker that 12 lists (2.2's stated restrictions, #414's and #428's included, and 1.2.21's early unwind among them); the admissions of atomic operations are enabled only once milestone 9's lowering of them has landed, so `Intake` admits nothing the compiler cannot lower; under the profile only, it also lifts the slice's refusal of thread-local globals, admitting static TLS (2.4), and stops the driver predefining `__STDC_NO_THREADS__`, 6.10.8.3), and, once decision 50:b's switch (ABI-MATCH PR C) has landed, the thread-aware lift `Abi.TEvMatch` with `RefinesBy`/`ImprovesBy`/`SameBy` (6.2); statement-deps goldens; `docs/TRUST.md` (single-copy atomicity, environment mapping, the scope of the sequential statements) | statements | C4b, C4c (its first stage: no generic-helper sites, `sites = []`, and no sized direct spelling or post-switch dispatch, 6.2), C4e (the corollary's hypothesis predicate, which C6's exclusion checks use), C5 (C4b so that the goldens fingerprint the fence and `seq_cst` rules); ABI-MATCH's PR C if it lands first |
+| **C6** | `ConcCorrectness.lean`: the three statements, `ConcImageStart`, the driver transition that enables the concurrency profile together with its `Intake` gates (for validation only: the profile opens to users last, with C9, after C7d's refinement proof, PLAN.md *Milestones*) (1.2.13, 1.4, 2.2, 2.6, refused before lowering where they must be; the round-124 refusals among them, which the profile's enabling depends on, together with a tested refusal or semantic fix for every decision-72 blocker that 12 lists (2.2's stated restrictions, #414's and #428's included, and 1.2.21's early unwind among them); the admissions of atomic operations are enabled only once milestone 9's lowering of them has landed, so `Intake` admits nothing the compiler cannot lower; under the profile only, it also lifts the slice's refusal of thread-local globals, admitting static TLS (2.4), and stops the driver predefining `__STDC_NO_THREADS__`, 6.10.8.3), and, once decision 50:b's switch (ABI-MATCH PR C) has landed, the thread-aware lift `Abi.TEvMatch` with `RefinesBy`/`ImprovesBy`/`SameBy` (6.2); statement-deps goldens; `docs/TRUST.md` (single-copy atomicity, environment mapping, the scope of the sequential statements) | statements | C4b, C4c (its first stage: no generic-helper sites, `sites = []`, and no sized direct spelling or post-switch dispatch, 6.2), C4e (the corollary's hypothesis predicate, which C6's exclusion checks use), C5 (C4b so that the goldens fingerprint the fence and `seq_cst` rules); ABI-MATCH's PR C if it lands first |
 | **C7a** | thread-local semantics with sync events, both sides, and their relation to the machines | no | C6 |
 | **C7b** | the footprint-preservation simulation notion (7.2, step 2), and the sequential theorems' passes proved in it | no | C7a |
 | **C7c** | the mapping theorem: TSO executions of mapped sync events are allowed by the C machine (7.2, 3(b)) | no | C7a, building-block access sequences (section 11) |
@@ -5484,7 +5500,7 @@ states it; the rejected options are in the history of #281. "Kim 43" and
   (c) Opaque synchronisation objects, path-exact `libatomic`.
   *Ruling: the opaque-readable variant of (c).* Each library call's
   runtime access to a live `mtx_t`, `cnd_t` or `once_flag` that it accesses through a
-  pointer is one whole-object `objAcc` per object and step (a handle
+  pointer is one whole-object `objAcc` per object and step (7.1.4p5 lets the call access the object it is passed, and C17 does not fix which of its bytes the library modifies, so a conflict with any byte is C17's reading) (a handle
   passed by value is not accessed: `thrd_join` looks it up, and
   `thrd_equal` compares the raw values) (a read where it changes nothing, otherwise an update with
   bytes the environment chooses), atomic for race detection, except
@@ -5730,7 +5746,23 @@ checkpoint, for the implementing PR to fix where Lean checks the rule):
   separately (7.17.4p2, p3, p4) per pattern;
 - round 139 P3: the state sketches of 2.2, 3.2 and 5.2 show where a
   channel release's identity, writer, key and drain status live,
-  reconciled with 2.2's channel rule when the types are written.
+  reconciled with 2.2's channel rule when the types are written;
+- round 140 #5: `docs/COMPLETENESS.md`'s query bullet lists all four
+  pre-fold triggers (side effects, an atomic access, a pointer-to-integer
+  conversion, a read of a non-pointer object);
+- round 140 #6: 1.2.2's and 3.7's dependent IRIW example hands the
+  readers' results to the fifth thread by join or atomic slots;
+- round 140 #7: the rejected-step replay keeps an acquire's selected
+  reads-from entry even when it records no new value (5.1.2.4p11, p35);
+- round 140 #8: the replay drops an implicit entry no read selects and
+  no C17 side effect supplies, keeping the modification order (5.1.2.4p7);
+- round 140 #9: R12's write-permission failure class includes exchanges
+  and modifying RMWs on a read-only destination (6.7.3p7);
+- round 140 #10: 5.5's footprint theorem counts data reads; a Kraken
+  store's mapping probe is a domain check on its announced write span;
+- round 140 #11: `docs/TRUST.md`'s late-mapping example states that a
+  foreign page whose permissions differ from the image's violates the
+  premise.
 
 ### Deferred to implementation (Part B)
 
@@ -5777,3 +5809,8 @@ wording is a line here; the implementing PR settles it in Lean.
 - Round 139, part 2 #10: §7.2's SC-fence step names the stores sequenced before that fence on the fencing thread (7.17.3p9–11).
 - Round 139, part 2 #11: §8's pthread refusal fixtures drop the unit's `printf` (the stdio refusal) and assert the pthread diagnostic.
 - Round 139, part 2 #13: §11's unary footprint draft concludes on final memory for successful outcomes only, keeping the hook-prefix obligations on faults.
+- Round 140, part 1 #5: 2.1's retained-pointer explanation and thread-end summary say "points into or just past" (6.2.4p2).
+- Round 140, part 1 #6: 2.1's foreign-start summary: the foreign start routine's own entry and return have no `callIn`/`retOut`; its nested calls into units do.
+- Round 140, part 1 #7: 2.1 and its C-SEMANTICS summary say a handler that evaluates a thread-local designator (not `sizeof`, 6.5.3.4p2).
+- Round 140, part 2 #8: C6 lifts `slice.global`'s thread-local refusal only once TLS-aware lowering and emission (local-exec, initial-exec) have landed, as for the atomics.
+- Round 140, part 2 #11: an admitted `__assert_fail`'s diagnostic is an environment effect that may wait for `stderr`'s lock as a pending call (2.5); the abort is the terminal event if reached.

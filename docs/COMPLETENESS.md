@@ -155,7 +155,7 @@ below) are hypotheses of the C17 corollary, not source-check reasons. The list i
   `once_flag f` whose definition, initialised with `ONCE_FLAG_INIT`, is in
   the same unit (a pointer to such an `f` included, an `extern` flag
   another unit defines refused), whose function argument is not an identifier naming a
-  function defined in a linked unit (`c ? init_a : init_b` and an inline-only definition included), or that
+  function defined in a linked unit (a link-time check, `HelperRefsOK`, CONCURRENCY.md 6.2, not a source-check reason) (`c ? init_a : init_b` and an inline-only definition included), or that
   is not a direct call, any other use of a `once_flag` object, and any
   type with a `once_flag` member or element. These include
   C17-defined uses (7.1.4p1, 7.26.4.4, 7.26.3.5, 7.26.5.7, 7.26.4.2,
