@@ -1792,8 +1792,8 @@ theorem link_check_quals : True := by
       user]) (some (true, true))
     expectEq (wfLinks? ["int f(const int *p, int k) { return *p + k; } int h(int *p) { return *p; }", user])
       (some (false, false))
-    expectEq (wfLinks? ["const int k = 1;", "extern int k; int g(void) { return k; }"]) (some (false, false))
-    expectEq (wfLinks? ["const int k = 1;", "extern const int k; int g(void) { return k; }"]) (some (true, true))
+    expectEq (wfLinks? ["const int k = 1;", declKw ++ " int k; int g(void) { return k; }"]) (some (false, false))
+    expectEq (wfLinks? ["const int k = 1;", declKw ++ " const int k; int g(void) { return k; }"]) (some (true, true))
   trivial
 
 /-- Arrays of arrays link (`C.Linked.WF.defTypes`, `sameSize`, `initOK`:
