@@ -1213,8 +1213,11 @@ with the concurrency statements.
   - **stdio internals**: no stream a unit operates on is backed by storage a
     unit can reach (a foreign `fmemopen` on a unit's buffer is `envBad`);
     each stream's internal lock makes the locking stream
-    functions' accesses (the units call no `_unlocked` one and install no buffer of their own, CONCURRENCY.md 2.6) to the stream's own state race-free with each
-    other (7.21.2p7–8) and orders nothing else; the rest of the runtime's
+    functions' accesses (the units call no `_unlocked` one and install no buffer of their own, CONCURRENCY.md 2.6) to the stream's own state, and their accesses to caller objects
+    made under the lock (`fread`'s buffer, the `int` of `%n`), race-free
+    with each other (7.21.2p7–8) and orders nothing else; every stream a
+    unit operates on keeps that locking, a foreign-supplied one included
+    (a foreign `__fsetlocking` on it is `envBad`); the rest of the runtime's
     stream locking is its own;
     exit-time flushing and closing attempts to write out each stream's pending
     bytes, the output being what the host accepts, and removes the files that `tmpfile` created (7.22.4.4p4; a runtime that unlinks such a file when creating it meets this);
@@ -1255,8 +1258,8 @@ with the concurrency statements.
   execution that takes one is covered only as a memory-model execution,
   not as evidence the result conforms. A successful `aligned_alloc` on
   that path is not result-only: it also creates a live block and, when
-  it reuses freed storage, consumes the previous deallocation's channel
-  generation, so an
+  it reuses freed storage, consumes the channel generations of its
+  bytes' pending deallocations, so an
   execution that accesses the storage or relies on an allocator edge the
   call enabled is outside the corollary (CONCURRENCY.md 6.2), and
   otherwise it is covered only as a memory-model execution. The

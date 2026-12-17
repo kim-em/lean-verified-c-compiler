@@ -506,8 +506,8 @@ anyway; section 5.3 and 7.2 give the argument.
    forms: C4c, section 12). **The semantics does not check the pointer
    conversion** (`docs/C-SEMANTICS.md`, *Alignment*), so a generated
    helper call whose address is not aligned to the size is `wrong`,
-   since its pointer came from a conversion that 6.3.2.3p7 makes
-   undefined. **Every generated call to the four generic symbols** (such
+   since a misaligned operand is no valid pointer to the object
+   (6.3.2.3p5 and p7, 6.5.3.2p4, 7.1.4p1). **Every generated call to the four generic symbols** (such
    as a runtime-order load of an aligned `_Atomic int`, 1.2.9) stays
    refused at intake until kim-em/lean-c-frontend#228 reports the
    lowering's call sites (6.2); the raw-reference refusal is permanent,
@@ -995,7 +995,7 @@ environment, during the call, start a new thread whose first action, for a compi
 - **a foreign start routine** (separately compiled, run entirely by the
   environment, 2.2) makes no `callIn` and no `retOut`; its completion is the environment's: the contract lets the environment end the thread after running the destructor phase on it. When the thread ends through a compiled callback's `thrd_exit(r)`, the
   result is visible in the tagged trace, and the join delivers it, as
-  7.26.5.6p2 requires. Otherwise **the environment supplies the result at the thread's end**: whenever the environment supplied the termination of a thread a unit may join (one whose start routine is foreign, one whose compiled start routine a foreign call ends, and the initial thread when a foreign call ends it, 7.26.5.5p4; a unit joins no foreign-created thread, 2.2), the thread's saved result (2.2's join) is fixed at its end, before `threadEnd`, to the `int` the foreign contract gives (on the target, the low 32 bits of the `void *` the foreign code passed to `pthread_exit`, as the pinned `thrd_join` converts it), and a successful `thrd_join` writes that result to `*res` (7.26.5.6p2). Tests: deferred to PR C4c.
+  7.26.5.6p2 requires. Otherwise **the environment supplies the result at the thread's end**: whenever the environment supplied the termination of a thread a unit may join (one whose start routine is foreign, one whose compiled start routine a foreign call ends, and the initial thread when a foreign call ends it, 7.26.5.5p4; a unit joins no foreign-created thread, 2.2), the thread's saved result (2.2's join) is fixed at its end, before `threadEnd`, to the `int` the foreign contract gives (on the target, the low 32 bits of the foreign start routine's `int` return or of the `void *` passed to `pthread_exit`, as the pinned `thrd_join` converts it), and a successful `thrd_join` writes that result to `*res` (7.26.5.6p2). Tests: deferred to PR C4c.
 - the start routine's return is `Event.retOut v` on `t`. **The start
   invocation is marked**, as the hosted `main` is (2.1): the contract
   records which `callIn` on `t` is the start routine's, and that one's
@@ -1384,9 +1384,10 @@ hardware harness checks it at startup.
   **A program write ends a generation**: 2.2's by-value refusal keeps
   every copy of an `mtx_t` or `cnd_t` out of the units, and a program
   write into a live one's bytes that intake cannot see (`memcpy`, a
-  character access, a `realloc` that carries it, whose new
-  block has none) retires its generation, as `mtx_destroy` does; the
-  next call on it before an initialisation is `wrong`, as for a
+  character access) retires its generation, as `mtx_destroy` does; the
+  next call on it before an initialisation, and any phase of a pending
+  call that then runs on the retired generation (a blocked lock, a
+  wait's wake-up or relock), is `wrong`, as for a
   zero-initialised one (7.1.4p1: C17 does not say whether the
   overwritten object still represents one); what the pinned glibc then
   does is a permitted target behaviour (decision 43, `docs/TRUST.md`).
@@ -1494,14 +1495,15 @@ ruling). For a live `mtx_t`, `cnd_t` or `once_flag`:
   consumed by an allocation, if any, only, so
   every allocator key has exactly one release, and an acquire takes
   only what 7.22.3p2 gives: the deallocations since the byte's last
-  allocation, not older ones (more than one only when an in-place
-  `realloc`, which is not the next allocation after itself, is followed
-  by a `free` of the byte),
+  allocation, not older ones (more than one after an in-place
+  `realloc`, which is not the next allocation after itself),
   which need not happen before it (a region freed by A, allocated by B,
   passed to C with relaxed atomics only and freed by C, orders C's free
   before D's allocation but not A's).
 
-The contracts use them like this:
+The contracts use them like this (a call through a pointer to one of
+these functions has its contract, as a direct call does, 7.1.4p1;
+dispatch: PR C4c):
 - `thrd_create`'s **completion** synchronizes with the start of the new
   thread (7.26.5.1p2). The completion is not the caller-visible return:
   the contract performs it in `envStep`s while the call is pending, the
@@ -1686,7 +1688,7 @@ The contracts use them like this:
   allocations**: those the named contracts returned, and those a foreign
   component registers (`EnvOp.mallocBlock b`); which foreign storage a
   unit may deallocate is `docs/TRUST.md`'s foreign-allocation premise.
-  Any other argument (static storage, an interior pointer, a dead allocation) is not a live ledger block, and a unit's `free` or `realloc` of it is `wrong`, so the model needs no allocator provenance beyond the ledger. **The ordering of a wrapped allocation is the underlying call's**: every foreign allocation carries the acquire and every foreign deallocation the release, on the same `byte a g` keys as the named contracts (7.22.3p2), **whether or not the block is a ledger block or is ever exposed** (a foreign routine that allocates and frees a private chunk still hands its bytes on to the next allocation, by a unit or not); this is part of the foreign component's contract obligation, a missing one is `envBad`, and ledger registration still governs only which blocks units may deallocate. A generic
+  Any other argument (static storage, an interior pointer, a dead allocation) is not a live ledger block, and a unit's `free` or `realloc` of it is `wrong`, so the model needs no allocator provenance beyond the ledger. **The ordering of a wrapped allocation is the underlying call's**: every foreign call of `malloc`, `calloc`, `realloc` or `aligned_alloc` carries the acquire and every foreign `free` or `realloc` the release, on the same `byte a g` keys as the named contracts (7.22.3p2), **whether or not the block is a ledger block or is ever exposed** (a foreign routine that allocates and frees a private chunk still hands its bytes on to the next allocation, by a unit or not); this is part of the foreign component's contract obligation, a missing one is `envBad`, and ledger registration still governs only which blocks units may deallocate. A generic
   `EnvOp.alloc` block is not in the ledger unless so registered.
   `free(NULL)` is a no-op with no release; an argument that is neither
   null nor the base of a live ledger block is `wrong` (the program's UB,
@@ -1774,7 +1776,9 @@ run, with no unit-callable contract.
 
 **The round-124 refusals.** `Intake` refuses a unit that does any of
 the following, each a completeness gap (`docs/COMPLETENESS.md`); taking
-the address of a refused function is refused with it:
+the address of a refused function is refused with it, and a function is
+identified by the symbol its declaration resolves to (an `__asm__` label
+naming a refused function or a `pthread_` symbol is refused with it):
 - **`mtx_timedlock`**: a unit that calls it or takes its address (the
   round-124 ruling);
 - **`cnd_timedwait`**: a unit that calls it or takes its address (the
@@ -1791,7 +1795,8 @@ the address of a refused function is refused with it:
   call whose first argument is not the expression `&f` for a
   `once_flag` object `f` with static storage duration and initialiser
   `ONCE_FLAG_INIT` (a pointer to such an `f` is refused too), or whose
-  second argument is not an identifier naming a function defined in one
+  second argument is not an identifier naming a function whose external
+  definition (6.9p5, not an inline one, 6.7.4p7) is in one
   of the linked units (a link-time check, as 1.2.13's is, 6.2; so
   `c ? init_a : init_b` and a function-pointer object are refused,
   though 7.26.2.1 accepts them); any use of
@@ -1868,7 +1873,8 @@ thread is started". So:
   writes included (sharing needs no drain), so a value the library wrote
   there before (an `ERANGE` from an earlier `strtol`) is what the
   program reads first. It lives until the thread ends, and a later call
-  returns the same block. **Once the slot is shared, a library call made
+  returns the same block; at the last thread's end its bytes return to
+  the private slot, written by `tlsPriv` (5.2). **Once the slot is shared, a library call made
   on the program's behalf writes it with origin `prog`**, by the same
   origin rule as before sharing (2.6; a foreign worker's call on its own
   account writes it with origin `env`): `errno` is the program's object
@@ -2144,7 +2150,8 @@ sees the events of the acting thread only, projected to the sequential
 and every concurrent-only operation removed from each earlier event's
 operation list, so an event a C4c contract produced, `tlsShare` and all,
 projects to the sequential event of its remaining operations, and
-every standalone concurrent event, `threadEnd` and a spawn among them,
+every standalone concurrent event, `threadEnd` among them (a `spawn` is
+an operation, removed from its carrier above),
 dropped from both the global log and the pending-call history, so a
 last-thread `atexit` handler's `puts` after `thrd_exit` sees the
 sequential history without its `threadEnd`),
@@ -2306,9 +2313,7 @@ the same. A failed precondition is the program's undefined behaviour
 (`wrong`, `Contract.pre`). **A compare-exchange through the helper needs
 a writable object**, whatever the outcome, as 1.2.7 requires of the
 inline one; the check is the step's, and 3.3's attribution rule orders it with
-the step's buffer-access verdicts (a foreign race on the `*expected`
-read gives `envWrong` only if no program-side failure, a `prog`-with-`prog` violation or an invalid operand such as a non-writable object, is
-found). **The caller's buffers are checked as they are accessed**, with the
+the step's buffer-access verdicts. **The caller's buffers are checked as they are accessed**, with the
 program charged: a `writeRep` to a non-writable `*pe`
 after a mismatch is `wrong` (6.7.3p7), not `EnvBadOps.writeBad`, and so
 is a read of `*pe`, `*pd` or `*val` through an invalid pointer; a match
@@ -2367,7 +2372,7 @@ gives:
   deferred to PR C4c;
 - **streams.** The stdio contracts give their POSIX/C17 results, and
   locking is a premise in `docs/TRUST.md` (the 2026-12-17 scope
-  ruling). **`Intake` refuses a unit that calls `flockfile`, `ftrylockfile` or `funlockfile`, or a stdio function whose name ends in `_unlocked` (`getc_unlocked`, `putc_unlocked` and the like), or GNU `__fsetlocking`, which can turn a stream's locking off, or takes their address** (the 2026-12-17 narrowing ruling), a completeness gap; so every stream call a unit makes that reads, writes, positions or queries the position of a stream takes the stream's lock (7.21.2p8), which is what the premise covers. **`Intake` also refuses a unit that calls `setbuf`, or `setvbuf` with a buffer argument that is not a null pointer constant, or the POSIX and GNU functions that put a stream over or buffer it in caller storage (`fmemopen`, `setbuffer`) or publish its own growing buffer through caller objects on a flush or close (`open_memstream`, `open_wmemstream`), or takes their address** (the same ruling's principle, rounds 121 and 124), so no stream buffer is program storage the race check sees; a completeness gap. **A stream a foreign component creates over storage a unit can reach** (`fmemopen` on a unit's buffer, say) is outside that premise: a unit's stream call on it is `envBad` (`docs/TRUST.md`).
+  ruling). **`Intake` refuses a unit that calls `flockfile`, `ftrylockfile` or `funlockfile`, or a stdio function whose name ends in `_unlocked` (`getc_unlocked`, `putc_unlocked` and the like), or GNU `__fsetlocking`, which can turn a stream's locking off, or takes their address** (the 2026-12-17 narrowing ruling), a completeness gap; so every stream call a unit makes that reads, writes, positions or queries the position of a stream takes the stream's lock (7.21.2p8), which is what the premise covers; so do the accesses to caller objects such a call makes under the lock (`fread`'s buffer, the `int` of `%n`): the contract marks them with the stream, and 3.3's race check pairs no two accesses marked with one stream, which orders nothing else (`docs/TRUST.md`). **`Intake` also refuses a unit that calls `setbuf`, or `setvbuf` with a buffer argument that is not a null pointer constant, or the POSIX and GNU functions that put a stream over or buffer it in caller storage (`fmemopen`, `setbuffer`) or publish its own growing buffer through caller objects on a flush or close (`open_memstream`, `open_wmemstream`), or takes their address** (the same ruling's principle, rounds 121 and 124), so no stream buffer is program storage the race check sees; a completeness gap. **A stream a foreign component creates over storage a unit can reach** (`fmemopen` on a unit's buffer, say) is outside that premise, and so is one whose locking a foreign component turned off (`__fsetlocking`): a unit's stream call on it is `envBad` (`docs/TRUST.md`).
 - **the exceptions of the function descriptions** (7.1.4p5 defers to
   them): `strtok` "is not required to avoid data races with other calls
   to the `strtok` function" (7.24.5.8p6), and likewise `rand` and
@@ -2397,8 +2402,7 @@ gives:
   behalf (7.5p2, 7.22.3.2p2);
 - any other access (memory the environment reaches on its own, such as
   a foreign unit's globals, or anything outside 7.1.4p5's allowance) has
-  origin `env`. A race with it is the environment's contract violation,
-  `envBad`. Foreign code that races with the units in this way is a
+  origin `env`, and a race with it takes 3.3's attribution rule's verdict. Foreign code that races with the units in this way is a
   foreign component breaking its contract, which the refinement theorem
   already excuses.
 
@@ -2451,7 +2455,9 @@ process by `_Exit`, between them, so no prefix containing both is
 claimed; the verdict, when reached, is the program's `wrong`, which the
 sequential rules already justify. The regression (PR C4e) cuts the
 execution after the read and before the verdict. It also proves that the machine detects every race of
-that prefix extended by the **attempted access** (PR C4e): the replay
+that prefix extended by the **attempted access** when it occurs (PR C4e;
+a prevented one, such as a store to a `const` object, is the step's own
+failure, 6.7.3p7, and no C17 action): the replay
 records every access the rejected step attempts, and every earlier
 access that step makes irrevocable (a held read it commits, 4.1),
 with its footprint, identity and original clock but no new value, so it certifies no visible side effect for it (5.1.2.4p20), only
@@ -3548,8 +3554,9 @@ One requirement is new:
   ordinary read of `*expected`, then the atomic read), each journalled
   with its footprint and origin, and only then journals the operation's
   undefined behaviour for that entry as a value-dependent own failure,
-  which 3.3's attribution rule charges (an entry an unordered foreign
-  write supplied, `INT_MIN` for a `/= -1`, gives `envWrong`). Since
+  which 3.3's attribution rule charges (an entry a foreign atomic store
+  supplied, `INT_MIN` for a `/= -1`, gives `wrong`: atomic accesses do
+  not race, 5.1.2.4p35, so no environment pair excuses it). Since
   undefined behaviour of one execution is enough (4p2), the source takes
   that verdict if any eligible entry makes the operation undefined. This goes to the coordinator for the `atomics`
   PR.
@@ -4398,8 +4405,8 @@ accesses of such a call have origin `env`**; only its copies to and from
 the unit's buffers (`*out`, `*val`, `*ret`, `*expected`, `*desired`) have origin
 `prog`. So a race between two such calls' object accesses is the
 environment's (`envWrong`), never the program's undefined behaviour
-(6.2), while a race on a caller buffer is still the program's (`wrong`,
-3.3). 1.2.13's checks do not apply, since the unit performs no
+(6.2), while a caller buffer's accesses are the program's, attributed
+by 3.3's rule. 1.2.13's checks do not apply, since the unit performs no
 atomic; a foreign `volatile` flag passed to such a call gets no
 `Event.vol` (N1). These are the coordinator's rulings.
 Tests: deferred to PR C6.
@@ -4486,7 +4493,7 @@ thread's TLS area is mapped and writable, disjoint from the image, the
 stack and the guard, lies below `Mem.addrBound` and above the null page
 (the same address-range check as a spawned thread's, so no thread-local
 object is at address zero), holds each thread-local symbol's initial
-image at its offset from `s₀`'s `fsBase` with the symbol's alignment, holds zero in the private `errno` slot (2.3),
+image at its offset from `s₀`'s `fsBase` with the symbol's alignment, holds zero in the private `errno` slot (2.3), aligned for an `int`,
 and is reserved for the thread's lifetime. **The TLS area is a concrete
 layout, `tls : Tso.TlsArea`**, passed both to the check and to
 `Tso.init s₀ st tls`, which also receives the checked stack `st`, so the
@@ -4765,8 +4772,10 @@ execution only under these hypotheses, each stated in 3.1:
   last `tss_set` stored a non-null value, against 7.26.5.5p2; an
   explicit `tss_set(key, NULL)` is not such a clear;
 - it reaches none of 2.2's stated restrictions on the library's objects
-  (a non-self `thrd_join` of a thread another join is waiting on), where
-  C17 may define what the model makes `wrong`;
+  (a non-self `thrd_join` of a thread another join is waiting on, and a
+  call on a mutex or condition variable whose bytes the program
+  overwrote while live, #414), where C17 may define what the model makes
+  `wrong`;
 - it takes **no reset of 1.2.29**: the runtime's reset of a flag during
   the unwind of a termination of the thread of an effective call's
   function, by `thrd_exit` or by a foreign call (2.2), which can run the initialiser's writes twice, against
@@ -4979,13 +4988,14 @@ once, which the per-thread proofs plug into:
    to perform**: until the successful attempt, an inline RMW loop's
    (7.1) samples and failed attempts are covered by the atomic RMW on
    the same location that the thread's source state has enabled as its
-   next step, with its write permission checked; that commits no
+   next step, with the write permission of the span the source's RMW at
+   that sample would write (1.2.7), whether or not that RMW has a
+   defined result; that commits no
    modification, and if the loop never succeeds without faulting, the
    source thread takes no further step; **a sample whose value makes
    the operation undefined** (an `INT_MIN /= -1` loop that faults before
    its first `cmpxchg`) is instead matched by the verdict 3.3's attribution
-   rule gives at that sample (an unordered foreign write of the sampled value gives
-   `envWrong`), under 7.1's R12 obligation (6.5.5p5). **One narrow exception: a failed locked
+   rule gives at that sample, under 7.1's R12 obligation (6.5.5p5). **One narrow exception: a failed locked
    compare-exchange's write-back** (the SDM's write cycle on failure) is
    covered by the source's atomic read of the same location (`casFail`,
    or a loop's covering read) when the value written is the value read,
@@ -5077,12 +5087,13 @@ once, which the per-thread proofs plug into:
      stutters are finite**: an attempt fails only because the
      location's value changed between its sample and its locked
      compare-exchange (`lock cmpxchg` does not fail spuriously), that
-     is, because another thread's store to the location took effect
-     there, which is a source step of that thread. So each failed attempt
-     is charged to an intervening source step, and an infinite run of
-     failed attempts has infinitely many source steps; the simulation
-     uses the decreasing-stutter form of `Match.lean`, with the attempt
-     count since the last charged step as the measure.
+     is, because another thread's write reached the location in
+     between (a drain or a locked write), each from a store its thread
+     issued, possibly before the sample. A finite source prefix issues
+     finitely many stores, so an infinite run of failed attempts has
+     infinitely many source steps; the simulation uses the
+     decreasing-stutter form of `Match.lean`, with a measure the proof
+     PR fixes (the distance to the next matched step, say).
 4. **Building blocks**: the atomic building blocks' sequential contracts
    are proved in `lean-verified-asm`. What 3(b) needs in addition is
    each block's sequence of memory accesses, plain or locked, with the
@@ -5209,7 +5220,7 @@ base. Arrows show what each depends on.
 | **C5** | `Target/X64/Tso.lean` (5.2–5.4), per-thread stacks and static TLS areas and the `spawn` checks (2.4); environment operation lists with in-step drains, deallocation and the overlay's domain (5.2, 5.5); volatile events through the checked correspondence (5.2); `docs/TARGET-SEMANTICS.md` section; the footprint lemma for the emitted instructions; the checked TLS link template (6.2): the static TLS resolver in `Target/X64/Link.lean`, each thread-local symbol's thread-pointer offset, layout and initial image, foreign definitions included, which C6 uses to build the initial source instances | yes | C1, C2e (parallel with C4) |
 | **C5c** | the grouped `libatomic` operations: covered by the one-step premise (TRUST.md); the grouped library operation lists (5.2) against their contracts | no | C4c, C5 |
 | **C5b** | TSO litmus tests (the SDM's examples); hardware litmus harness, nightly | no | C5 |
-| **C6** | `ConcCorrectness.lean`: the three statements, `ConcImageStart`, the driver transition that enables the concurrency profile together with its `Intake` gates (1.2.13, 1.4, 2.2, 2.6, refused before lowering where they must be; the round-124 refusals among them, which the profile's enabling depends on, together with a tested refusal or semantic fix for every decision-72 blocker that 12 lists (2.2's stated restrictions and 1.2.21's early unwind among them); the admissions of atomic operations are enabled only once milestone 9's lowering of them has landed, so `Intake` admits nothing the compiler cannot lower), and, once decision 50:b's switch (ABI-MATCH PR C) has landed, the thread-aware lift `Abi.TEvMatch` with `RefinesBy`/`ImprovesBy`/`SameBy` (6.2); statement-deps goldens; `docs/TRUST.md` (single-copy atomicity, environment mapping, the scope of the sequential statements) | statements | C4b, C4c, C4e (the corollary's hypothesis predicate, which C6's exclusion checks use), C5 (C4b so that the goldens fingerprint the fence and `seq_cst` rules); ABI-MATCH's PR C if it lands first |
+| **C6** | `ConcCorrectness.lean`: the three statements, `ConcImageStart`, the driver transition that enables the concurrency profile together with its `Intake` gates (1.2.13, 1.4, 2.2, 2.6, refused before lowering where they must be; the round-124 refusals among them, which the profile's enabling depends on, together with a tested refusal or semantic fix for every decision-72 blocker that 12 lists (2.2's stated restrictions, #414's included, and 1.2.21's early unwind among them); the admissions of atomic operations are enabled only once milestone 9's lowering of them has landed, so `Intake` admits nothing the compiler cannot lower), and, once decision 50:b's switch (ABI-MATCH PR C) has landed, the thread-aware lift `Abi.TEvMatch` with `RefinesBy`/`ImprovesBy`/`SameBy` (6.2); statement-deps goldens; `docs/TRUST.md` (single-copy atomicity, environment mapping, the scope of the sequential statements) | statements | C4b, C4c, C4e (the corollary's hypothesis predicate, which C6's exclusion checks use), C5 (C4b so that the goldens fingerprint the fence and `seq_cst` rules); ABI-MATCH's PR C if it lands first |
 | **C7a** | thread-local semantics with sync events, both sides, and their relation to the machines | no | C6 |
 | **C7b** | the footprint-preservation simulation notion (7.2, step 2), and the sequential theorems' passes proved in it | no | C7a |
 | **C7c** | the mapping theorem: TSO executions of mapped sync events are allowed by the C machine (7.2, 3(b)) | no | C7a, building-block access sequences (section 11) |
@@ -5305,7 +5316,7 @@ states it; the rejected options are in the history of #281. "Kim 43" and
   (not with a read-only one); a program write of the bytes is an
   ordinary write (a `once_flag` is out of the program's reach, and an
   `mtx_t` or `cnd_t` is never copied by value, part B 2.2's refusals),
-  and what a later call then does follows the pinned glibc (decision 43). Path-specific spans, contended writes and bookkeeping are
+  and a later call follows part B 2.2's rule for it. Path-specific spans, contended writes and bookkeeping are
   not modelled. The calls carry no `drain` (a barrier the hardware
   might not execute would forbid real executions; a missing one only
   adds target behaviours). `libatomic` was path-exact under this ruling; the scope ruling of
@@ -5362,7 +5373,8 @@ To `kim-em/lean-verified-asm`, label `cross-repo`:
 >    (registers, flags, `fsBase` and the rest), and the same resolutions
 >    of `Effects.undefined`, whose memories agree on the contents at
 >    every read span and on mappedness at every read and write span, the
->    two executions produce the same hooks and outcome.
+>    two executions produce the same hooks and outcome up to memory, with
+>    final memories that agree on the write spans on success.
 > 2. **A classification of instructions**, `Instr.lockedAccess` (the
 >    `lock` flag, or `xchg` with a memory operand), `Instr.isMfence`, and
 >    `Instr.weakStores` (fast-string `rep movs`/`stos`, non-temporal
@@ -5462,7 +5474,8 @@ the pinned runtime, writes the contract and adds the regression.
 - **Round 124: the follow-ups that lift Part B's stated restrictions**
   (decision 72; `docs/C-SEMANTICS.md`'s less-defined table): a join
   contract that defines a non-self `thrd_join` of a thread another join is
-  waiting on (2.2); a source model that keeps the automatic objects still
+  waiting on (2.2); one that defines a call on a mutex or condition
+  variable whose bytes the program overwrote while live (#414, 2.2); a source model that keeps the automatic objects still
   live when a thread-ending call (`thrd_exit` or a foreign one) begins live until its
   thread terminates (1.2.21). Each lifts its restriction and its 6.2
   exclusion; an intake refusal in its place would discharge the

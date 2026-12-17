@@ -144,10 +144,10 @@ below) are hypotheses of the C17 corollary, not source-check reasons. The list i
   first argument is not the expression `&f` for a static-storage
   `once_flag f` initialised with `ONCE_FLAG_INIT` (a pointer to such an
   `f` included), whose function argument is not an identifier naming a
-  function defined in a linked unit (`c ? init_a : init_b` included), or that
+  function defined in a linked unit (`c ? init_a : init_b` and an inline-only definition included), or that
   is not a direct call, any other use of a `once_flag` object, and any
-  type with a `once_flag` member or element. C17
-  defines these (7.1.4p1, 7.26.4.4, 7.26.3.5, 7.26.5.7, 7.26.4.2,
+  type with a `once_flag` member or element. These include
+  C17-defined uses (7.1.4p1, 7.26.4.4, 7.26.3.5, 7.26.5.7, 7.26.4.2,
   7.26.5.3, 7.26.2.1);
 * the round-129 refusal (CONCURRENCY.md, 2.2): every by-value use of an
   `mtx_t` or `cnd_t` object (lvalue conversion, assignment to one,
