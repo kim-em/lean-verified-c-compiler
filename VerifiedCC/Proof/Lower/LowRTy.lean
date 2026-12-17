@@ -90,11 +90,11 @@ theorem lowR_valOk {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx} :
       simp only [Typed.node', Bool.and_eq_true] at ht
       rcases Bool.or_eq_true_iff.1 ht.2 with h' | h'
       · exact valOk_ptr h' _
-      · exact fun τ hτ => by rw [voidPtr_slice h'] at hτ; cases hτ
+      · exact valOk_voidPtr h' _
     | memcpyLen hv => exact valOk_sty (τ := .int .ulong) (memcpyLen_spec hv).1 _
     | memcpy _ _ =>
       simp only [Typed.node', Bool.and_eq_true] at ht
-      exact fun τ hτ => by rw [voidPtr_slice ht.2] at hτ; cases hτ
+      exact valOk_voidPtr ht.2 _
     | ptrToInt _ hs => exact valOk_styOf (hT ▸ hs) _
     | intToPtr _ => simp [Typed.node', Typed.intConv] at ht
     | convInt _ _ hs => exact valOk_styOf (hT ▸ hs) _

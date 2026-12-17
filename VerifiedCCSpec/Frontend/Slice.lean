@@ -42,11 +42,12 @@ docs/design/SLICES.md).
   of them (`QualType.compObject?`), complete, of positive size, not
   packed and without a flexible array member (`compOk`), with their
   table entry's alignment (or 16, at most: `checkCompObj`), and pointers
-  may point to structures and unions (`Ty.comp`).
+  may point to structures and unions (`Ty.comp`) and to `void`
+  (`Ty.void`: `void *`, unqualified, as are the others).
   Function types are prototyped, not variadic, take slice types and
   return a slice type or `void`. Nothing else: not `__int128`
   or `unsigned __int128`, no
-  `void *`, no multidimensional arrays or pointers to arrays, no
+  pointer to qualified `void` (`const void *`), no multidimensional arrays or pointers to arrays, no
   structure or union parameters or results, no enums, floating types or
   function pointers, no complex or atomic types, no variable length
   arrays or variably modified types, no bit-field width types, and no
@@ -95,7 +96,8 @@ docs/design/SLICES.md).
   integer promotions, the usual arithmetic conversions, conversion as if
   by assignment and casts, C17 6.3.1), conversion of an integer or a
   pointer to `_Bool` (`toBool`, 6.3.1.2) and conversions
-  between identical slice types; the integer operators in a promoted
+  between pointer types of the slice, `void *` included, implicit or cast
+  (`ptrToPtrConv`, 6.3.2.3p1, p7); the integer operators in a promoted
   type, signed or unsigned, of 32 or 64 bits (all arithmetic,
   bitwise and shift operators, negation, `~`, `!`, comparisons), pointer
   comparison, pointer plus or minus an integer (scaled by the element
@@ -113,6 +115,7 @@ docs/design/SLICES.md).
   Not: an assignment or lvalue conversion of a structure or union (a
   copy), floating, string or compound literals, bit-fields, pointer
   subtraction (its type is `ptrdiff_t`), pointer–integer conversions,
+  arithmetic on `void *` (`checkNoVoidArith`, a GNU extension),
   compound assignment or `++`/`--` of a `_Bool` (whose conversion back
   is to `_Bool`, not by `convInt` truncation; a later step), the other
   builtins, `va_arg`, statement expressions, complex constants,
@@ -195,15 +198,20 @@ def intKindOk : IntKind → Bool
   | _ => true
 
 /-- The slice's object types: the integer types of `intKindOk`, and
-pointers to slice types and to structures and unions. `comp c`, the
+pointers to slice types, to structures and unions and to `void`. `comp c`, the
 unqualified structure or union at entry `c` of the unit's composite table,
 is only ever the type a pointer points to (`CType.slice?` gives no
 structure or union type: a structure or union is no scalar, and its
-objects are `QualType.compObject?`). -/
+objects are `QualType.compObject?`). So is `void`, unqualified: `ptr void`
+is `void *` (C17 6.2.5p19, p28), which converts to and from every other
+pointer type of the slice (`checkConv`, 6.3.2.3p1); `void` itself is no
+object type, and `CType.slice?` never gives it. -/
 inductive Ty where
   | int (k : IntKind)
   | ptr (t : Ty)
   | comp (c : Nat)
+  -- `void *` (the void-pointer slice): `void` as a pointer's target only.
+  | void
   deriving DecidableEq, Repr
 
 /-- Size, and alignment, in bytes on x86-64 (the frontend's
@@ -214,6 +222,7 @@ def Ty.size : Ty → Nat
   | .int k => (Target.x86_64_linux.intLayout k).size
   | .ptr _ => 8
   | .comp _ => 1
+  | .void => 1
 
 def IntKind.show : IntKind → String
   | .bool => "_Bool" | .char => "char" | .schar => "signed char" | .uchar => "unsigned char"
@@ -262,6 +271,7 @@ mutual
 def CType.slice? : CType → Option Ty
   | .int k => if intKindOk k then some (.int k) else none
   | .pointer (.mk (.composite c) q _) => if plainQuals q then some (.ptr (.comp c)) else none
+  | .pointer (.mk .void q _) => if plainQuals q then some (.ptr .void) else none
   | .pointer q => (QualType.slice? q).map .ptr
   | _ => none
 
@@ -373,6 +383,18 @@ frontend makes a `toBool` conversion (`toBoolConv`). -/
 def intToIntConv (src dst : QualType) : Bool :=
   match QualType.slice? src, QualType.slice? dst with
   | some (.int _), some (.int k) => k != .bool
+  | _, _ => false
+
+/-- A conversion between two pointer types of the slice (C17 6.3.2.3p1,
+p7), as the frontend tags an implicit one or a cast (`pointerToPointer`):
+between `void *` and a pointer to an object type of the slice, either
+way, and between two pointers to object types of the slice. Its value is
+the operand's (`C.Conv.ptrToPtr`), undefined when misaligned for the
+referenced type (6.3.2.3p7; not checked from `void *`, nor for a
+structure or union, docs/C-SEMANTICS.md, *Known imprecisions*). -/
+def ptrToPtrConv (src dst : QualType) : Bool :=
+  match QualType.slice? src, QualType.slice? dst with
+  | some (.ptr _), some (.ptr _) => true
   | _, _ => false
 
 /-- A conversion of a scalar of the slice, an integer or a pointer, to
@@ -516,8 +538,8 @@ def ExprNode.fenvAccess : ExprNode → Bool
 
 /-- The conversions of the slice, to type `dst`: lvalue conversion, null
 pointer constants, casts to `void`, conversions between integer types
-(not to `_Bool`) and between identical slice types, and conversions of a
-scalar to `_Bool`. A function designator decays only as a callee
+(not to `_Bool`), between pointer types of the slice (`ptrToPtrConv`,
+`void *` included), and conversions of a scalar to `_Bool`. A function designator decays only as a callee
 (`checkCallee`), so its decay is rejected here. -/
 def checkConv (loc : SrcPos) (k : ConvKind) (src dst : QualType) (floats : Bool := false) : Result :=
   match k with
@@ -544,9 +566,9 @@ def checkConv (loc : SrcPos) (k : ConvKind) (src dst : QualType) (floats : Bool 
         reject "slice.conv" loc
           s!"a {ConvKind.show k} from '{QualType.show src}' to '{QualType.show dst}' is outside the slice (only conversions between integer and floating types, not to _Bool)"
   | .pointerToPointer =>
-    if identityConv src dst && notBoolTy dst then ok else
+    if ptrToPtrConv src dst then ok else
       reject "slice.conv" loc
-        s!"a {ConvKind.show k} from '{QualType.show src}' to '{QualType.show dst}' is outside the slice (only between identical slice types)"
+        s!"a {ConvKind.show k} from '{QualType.show src}' to '{QualType.show dst}' is outside the slice (only between pointer types of the slice, 'void *' included)"
   | .arrayDecay =>
     -- The operand is a variable of array type (`checkExpr` checks it), and
     -- the result a pointer to its element.
@@ -655,6 +677,16 @@ def checkDiscarded (e : Expr) : Result :=
   | _ => reject "slice.discarded-lvalue" e.loc
       "an lvalue whose value is discarded, without its lvalue conversion, is outside the slice"
 
+/-- The pointer operand of pointer arithmetic (`p + i`, `p += i`, `++p`)
+does not have type `void *`: C17 6.5.6p2 asks a pointer to a complete
+object type, and GCC's arithmetic on `void *` (as on `char *`, GCC's
+manual, *Pointer Arith*) is an extension the slice refuses. -/
+def checkNoVoidArith (loc : SrcPos) (p : Expr) : Result :=
+  match QualType.slice? p.ty with
+  | some (.ptr .void) =>
+    reject "slice.expr" loc "arithmetic on a 'void *' (a GNU extension) is outside the slice"
+  | _ => ok
+
 mutual
 /-- Check an expression: its form is in the slice (`ExprNode.forbidden?`),
 its type is a slice type or `void` (or, for a variable, an object type of
@@ -674,8 +706,8 @@ def checkExpr : Expr → (discarded : Bool := false) → (floats : Bool := false
     | none =>
       match node with
       | .var _ | .deref .. | .member _ _ _ => checkObjTy loc (ExprNode.what node) ty ++ checkNode loc ty node
-      -- Of type `void *`, outside the slice's types: its value can only be
-      -- discarded, as no conversion from `void *` is in the slice.
+      -- Its value (a `void *`, the destination) can only be discarded: the
+      -- lowering's `copy` gives none.
       | .builtin .memcpy .. =>
         if discarded then checkNode loc ty node else
           reject "slice.expr" loc
@@ -737,7 +769,7 @@ def checkNode (loc : SrcPos) (ty : QualType) : ExprNode → (floats : Bool := fa
     (if cmpKind k || fltCmpKind k then ok else
       reject "slice.expr" loc "a comparison outside integer, floating and pointer comparison") ++
       checkExpr a (floats := true) ++ checkExpr b (floats := true)
-  | .ptrAdd p i _ _, fl => checkExpr p (floats := fl) ++ checkExpr i (floats := fl)
+  | .ptrAdd p i _ _, fl => checkNoVoidArith loc p ++ checkExpr p (floats := fl) ++ checkExpr i (floats := fl)
   | .comma a b, fl =>
     checkDiscarded a ++ checkExpr a (discarded := true) (floats := fl) ++ checkExpr b (floats := fl)
   | .logAnd a b, fl | .logOr a b, fl | .assign a b, fl => checkExpr a (floats := fl) ++ checkExpr b (floats := fl)
@@ -764,7 +796,7 @@ def checkNode (loc : SrcPos) (ty : QualType) : ExprNode → (floats : Bool := fa
     (if notBoolTy a.ty then ok else
       reject "slice.expr" loc "a compound assignment to a _Bool is outside the slice") ++
       checkExpr a (floats := true) ++ checkExpr b (floats := true)
-  | .ptrCompoundAssign a i _ _, fl => checkExpr a (floats := fl) ++ checkExpr i (floats := fl)
+  | .ptrCompoundAssign a i _ _, fl => checkNoVoidArith loc a ++ checkExpr a (floats := fl) ++ checkExpr i (floats := fl)
   | .incDec _ _ a k ct _, false =>
     (if intKind k && isIntTy ct then ok else
       reject "slice.expr" loc "'++' or '--' outside integer arithmetic") ++
@@ -776,7 +808,7 @@ def checkNode (loc : SrcPos) (ty : QualType) : ExprNode → (floats : Bool := fa
       reject "slice.expr" loc "'++' or '--' outside integer and floating arithmetic") ++
     (if notBoolTy a.ty then ok else
       reject "slice.expr" loc "'++' or '--' of a _Bool is outside the slice") ++ checkExpr a (floats := true)
-  | .ptrIncDec _ _ a _, fl => checkExpr a (floats := fl)
+  | .ptrIncDec _ _ a _, fl => checkNoVoidArith loc a ++ checkExpr a (floats := fl)
   | .call fn args fty, fl => checkCallee loc fn fty fl ++ checkArgs args fl
   -- `__builtin_memcpy(d, s, n)`: two pointers converted to `void *` and
   -- `const void *` (the frontend's form), whose operands are checked, and

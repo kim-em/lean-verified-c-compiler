@@ -40,7 +40,8 @@ The facts, all at the slice's types (`Slice.Ty`: the integer types of
 * `__builtin_memcpy`'s pointers are pointers of the slice converted to
   `void *` and `const void *`, and its size a constant from 0 to 4096
   (`memcpyPtrOk`, `Slice.memcpyLen?`); a conversion to
-  `void *` is typed only as such an operand;
+  `const void *` is typed only as such an operand (`void *` is a pointer
+  type of the slice, `Slice.Ty.void`);
 * an lvalue conversion, `&`, an assignment or an increment is applied to
   a designator (a variable or `*e`); a call is to a named function;
 * an expression used for its value has a value (a slice type, not
@@ -386,8 +387,8 @@ def node' (X : Ctx) (ty : QualType) : ExprNode → (floats : Bool := false) → 
   -- expression cast to `void *` (C17 6.3.2.3p3), never a `void`
   -- expression, whose nonexistent value shall not be used (6.3.2.2p1).
   | .conv .nullToPointer e _ _, fl => expr X e fl && isScalar e && qIsPtr ty
-  -- To a pointer of the slice, or to `void *` or `const void *` (an
-  -- operand of `__builtin_memcpy`, the only use `Slice` admits).
+  -- To a pointer of the slice (`void *` included), or to `const void *`
+  -- (an operand of `__builtin_memcpy`, the only use `Slice` admits).
   | .conv .pointerToPointer e _ _, fl => expr X e fl && isPtr e && (qIsPtr ty || qIsVoidPtr ty)
   -- A scalar to `_Bool` (C17 6.3.1.2).
   | .conv .toBool e _ _, fl => expr X e fl && isScalar e && qIsBool ty

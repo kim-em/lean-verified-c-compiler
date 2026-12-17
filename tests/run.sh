@@ -1234,6 +1234,23 @@ for f in "$root"/tests/intake/accept/*.c; do
            && pass "accept $n: freestanding link with a foreign main refused" || fail "accept $n: freestanding link: $(head -3 "$o/free.err")"; }
   fi
 done
+# --- tests/intake/accept-libc, end to end: units that call the C library
+#     (malloc, free, memset, ...), so linked with it only, never
+#     freestanding: each compiled by lean-cc (-c, and linked by lean-cc with
+#     the image checked) and by gcc; the program must print and exit as
+#     gcc's.
+for f in "$root"/tests/intake/accept-libc/*.c; do
+  n=$(basename "$f" .c); o="$out/accept-libc-$n"; mkdir -p "$o"
+  gcc -O0 "$f" -o "$o/gcc-run" || { fail "accept-libc $n: gcc"; continue; }
+  "$o/gcc-run" > "$o/exp.stdout"; echo $? > "$o/exp.exit"
+  exp_out="$o/exp.stdout"; exp_rc=$(cat "$o/exp.exit")
+  "$cc" -c "$f" -o "$o/lean.o" && gcc "$o/lean.o" -o "$o/lean-run" \
+    && check_run "accept-libc $n: compiled by lean-cc (-c), linked by gcc with the C library, runs as gcc's" "$o/lean-run" \
+    || fail "accept-libc $n: lean-cc -c and gcc link"
+  "$cc" -fvcc-require-image-check "$f" -o "$o/dyn" 2>"$o/dyn.err" \
+    && check_run "accept-libc $n: lean-cc link with the C library, the image checked, runs as gcc's" "$o/dyn" \
+    || fail "accept-libc $n: link with the C library: $(head -3 "$o/dyn.err")"
+done
 exp_out="$fx/expected.stdout"; exp_rc=$(cat "$fx/expected.exit")
 
 # --- Reproducibility: identical inputs give identical bytes.
@@ -1449,7 +1466,7 @@ else fail "spec-imports: exit $r: $(grep -m3 -E 'FAIL|spec-imports:' "$out/spec-
 # file in reject/ is not, for the reason its `expect:` line names. An
 # `expect: ID (frontend)` line means lean-c-frontend itself rejects it,
 # before the slice check.
-for f in "$root"/tests/intake/accept/*.c "$root"/tests/fixtures/*/[ab].c; do
+for f in "$root"/tests/intake/accept/*.c "$root"/tests/intake/accept-libc/*.c "$root"/tests/fixtures/*/[ab].c; do
   n=${f#"$root"/tests/}
   if "$cc" -fsyntax-only "$f" 2>"$out/s1.err" && [ ! -s "$out/s1.err" ]; then pass "intake: accepts $n"
   else fail "intake: accepts $n: $(head -3 "$out/s1.err")"; fi

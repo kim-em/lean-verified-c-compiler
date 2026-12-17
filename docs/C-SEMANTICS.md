@@ -6074,6 +6074,13 @@ checked for compatibility (*Type compatibility*).
   composite case and `Conv` no composite table. More defined than C. The
   fix, queued as one trusted follow-up, gives `Conv` the unit's table so
   that `ptrAlign` uses the composite's alignment.
+  Since the `void *` slice (docs/design/SLICES.md, *`void *`*) the
+  intake accepts such conversions (`(struct S *)p` for a `char *p`, and
+  `struct S *s = v` for a `void *v`, which is never checked,
+  `fromVoidPtr`); the compiled code keeps the pointer unchanged, as
+  `Conv.ptrToPtr` does where it is defined, so the gap only makes C more
+  defined than it is and does not affect what is compiled. The queued
+  conv-align follow-up closes it.
 * `Step.initAgg` zeroes an automatic structure or union declared
   without an initialiser (`struct S s;`, for which the frontend emits
   `init s #[]`), or an array (of arrays) of them (`struct S a[2][3];`),

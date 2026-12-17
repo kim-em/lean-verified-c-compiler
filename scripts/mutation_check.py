@@ -3647,8 +3647,8 @@ MUTATIONS += [
     dict(id="m4a-ptrconv-ints",
          what="Slice.checkConv: a pointerToPointer conversion between integer types is accepted",
          file=SLICE,
-         hunks=[("    if identityConv src dst && notBoolTy dst then ok else",
-                 "    if (identityConv src dst && notBoolTy dst) || intToIntConv src dst then ok else")],
+         hunks=[("    if ptrToPtrConv src dst then ok else",
+                 "    if ptrToPtrConv src dst || intToIntConv src dst then ok else")],
          test=(INTS_TESTS, "int_conversions")),
     dict(id="m4a-data-16",
          what="Slice.DataItem.inSlice: a 16-byte integer item (an __int128 initialiser) is accepted",
@@ -9963,6 +9963,40 @@ MUTATIONS += [
          hunks=[("map fun j => ⟨false, b, o + bfCoverOff bf + j, 1, false, false, true⟩\n",
                  "map fun j => ⟨false, b, o + bfCoverOff bf + j, 1, false, false, false⟩\n")],
          test=(C_TESTS_CM, "bf_union_overlap_conflicts")),
+]
+
+# --- void * in the intake (milestone 4, decision 46): `Ty.void`, the
+# conversions between pointer types (`Slice.ptrToPtrConv`) and the refusal
+# of arithmetic on void * (`Slice.checkNoVoidArith`), against
+# tests/lean/VoidPtrTests.lean.
+VOIDPTR_TESTS = "tests/lean/VoidPtrTests.lean"
+MUTATIONS += [
+    dict(id="vp-void-out",
+         what="Slice.CType.slice?: void * is no slice type (the intake refuses void * objects, parameters and results)",
+         file=SLICE,
+         hunks=[("  | .pointer (.mk .void q _) => if plainQuals q then some (.ptr .void) else none\n",
+                 "  | .pointer (.mk .void q _) => none\n")],
+         test=(VOIDPTR_TESTS, "voidptr_types")),
+    dict(id="vp-void-qual",
+         what="Slice.CType.slice?: a pointer to qualified void (const void *, volatile void *) is the slice type void *",
+         file=SLICE,
+         hunks=[("  | .pointer (.mk .void q _) => if plainQuals q then some (.ptr .void) else none\n",
+                 "  | .pointer (.mk .void _ _) => some (.ptr .void)\n")],
+         test=(VOIDPTR_TESTS, "voidptr_qualified")),
+    dict(id="vp-ptrconv-identity",
+         what="Slice.ptrToPtrConv: only a conversion between identical pointer types is in (no void * conversions)",
+         file=SLICE,
+         hunks=[("  | some (.ptr _), some (.ptr _) => true\n  | _, _ => false\n",
+                 "  | some (.ptr a), some (.ptr b) => a == b\n  | _, _ => false\n")],
+         test=(VOIDPTR_TESTS, "voidptr_conversions")),
+    dict(id="vp-void-arith",
+         what="Slice.checkNoVoidArith: arithmetic on a void * (GNU) is accepted",
+         file=SLICE,
+         hunks=[("""  | some (.ptr .void) =>
+    reject "slice.expr" loc "arithmetic on a 'void *' (a GNU extension) is outside the slice"
+""", """  | some (.ptr .void) => ok
+""")],
+         test=(VOIDPTR_TESTS, "voidptr_outside")),
 ]
 
 if __name__ == "__main__":

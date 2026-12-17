@@ -1907,7 +1907,7 @@ assignment clause.
 |---|---|---|---|---|
 | `m4a-bool-in` | Frontend/Slice | intKindOk: `_Bool` out of the slice (since lane A2, which made `_Bool` an intake type) | tests/lean/IntsTests `bool_in_int128_outside` | not measured |
 | `m4a-int128-in` | Frontend/Slice | intKindOk: `__int128` in the slice | tests/lean/IntsTests `bool_in_int128_outside` | not measured |
-| `m4a-ptrconv-ints` | Frontend/Slice | checkConv: pointerToPointer between integer types | tests/lean/IntsTests `int_conversions` | not measured |
+| `m4a-ptrconv-ints` | Frontend/Slice | checkConv: pointerToPointer between integer types (anchored on `ptrToPtrConv` since void *) | tests/lean/IntsTests `int_conversions` | not measured |
 | `m4a-data-16` | Frontend/Slice | DataItem.inSlice: 16-byte integer items | tests/lean/IntsTests `data_items` | not measured |
 | `m4a-const-range` | Frontend/Typed | a constant need not be in its type's range | tests/lean/IntsTests `const_in_range` | the Lower proofs (not measured) |
 | `m4a-arith-kind` | Frontend/Typed | arithOk: any arithmetic kind | tests/lean/IntsTests `arith_kind` | the Lower proofs (not measured) |
@@ -3803,3 +3803,17 @@ was run once (`scripts/mutation_check.py`) and killed by the named test.
 | `extdef-byval-complete` | C/Step | ExtDefOK: by-value parameters need not be complete | C/SemTestsExtDef `ext_def_incomplete_param` | not measured |
 | `extdef-ret-complete` | C/Step | ExtDefOK: a structure or union result need not be complete | C/SemTestsExtDef `ext_def_incomplete_ret` | not measured |
 | `extdef-enum-complete` | C/Step | byValComplete: an enumerated type need not be complete | C/SemTestsExtDef `ext_def_incomplete_enum` | not measured |
+
+## `void *` in the intake (milestone 4, decision 46)
+
+`void *` is a slice type (`Slice.Ty.void`, a pointer's target only), the
+conversions between pointer types of the slice are in
+(`Slice.ptrToPtrConv`), and arithmetic on `void *` is refused
+(`Slice.checkNoVoidArith`; docs/design/SLICES.md, *`void *`*).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `vp-void-out` | Frontend/Slice | CType.slice?: `void *` is no slice type | tests/lean/VoidPtrTests `voidptr_types` | tests/intake/accept/voidptr.c (not measured) |
+| `vp-void-qual` | Frontend/Slice | CType.slice?: a pointer to qualified `void` is `void *` | tests/lean/VoidPtrTests `voidptr_qualified` | not measured |
+| `vp-ptrconv-identity` | Frontend/Slice | ptrToPtrConv: only identical pointer types | tests/lean/VoidPtrTests `voidptr_conversions` | tests/intake/accept/voidptr.c (not measured) |
+| `vp-void-arith` | Frontend/Slice | checkNoVoidArith: arithmetic on `void *` accepted | tests/lean/VoidPtrTests `voidptr_outside` | tests/intake/reject/voidptr.c (not measured) |

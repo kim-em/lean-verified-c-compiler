@@ -755,12 +755,10 @@ are rejected. -/
 #guard rejections "void f(char *p, char *q) { if (__builtin_memcpy(p, q, 4)) ; }" = ["slice.expr"]
 #guard rejections "void f(char *p, char *q) { __builtin_memcpy(p, __builtin_memcpy(p, q, 4), 4); }" =
   ["slice.expr"]
-#guard rejections "char *f(char *p, char *q) { return __builtin_memcpy(p, q, 4); }" =
-  ["slice.conv", "slice.expr"]
--- A comma of type `void *` (its right operand is the copy) is outside the
--- slice's types.
+#guard rejections "char *f(char *p, char *q) { return __builtin_memcpy(p, q, 4); }" = ["slice.expr"]
+-- A comma whose right operand is the copy uses its value.
 #guard rejections "void f(char *p, char *q, int n) { n = (n, __builtin_memcpy(p, q, 4)) != 0; }" =
-  ["slice.type", "slice.type"]
+  ["slice.expr"]
 #guard rejections "int f(int a, int b) { int r; return __builtin_add_overflow(a, b, &r); }" = []
 #guard bodyTags "int f(int a, int b) { int r; return __builtin_add_overflow(a, b, &r); }" "f" =
   ["scope [2]", "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true",

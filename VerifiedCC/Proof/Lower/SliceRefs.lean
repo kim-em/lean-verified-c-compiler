@@ -124,7 +124,7 @@ theorem node_rc : ∀ (n : ExprNode) (ty : QualType) (c : ValueCat) (loc : SrcPo
   | .logNot e, _, _, _, _ => rc_mk (by simp) fun _ => expr_rc e
   | .arith _ k a b _, _, _, _, _ => rc_mk (by simp) fun _ => RC.app (RC.skip (expr_rc a)) (expr_rc b)
   | .cmp _ k a b _, _, _, _, _ => rc_mk (by simp) fun _ => RC.app (RC.skip (expr_rc a)) (expr_rc b)
-  | .ptrAdd a b _ _, _, _, _, _ => rc_mk (by simp) fun _ => RC.app (expr_rc a) (expr_rc b)
+  | .ptrAdd a b _ _, _, _, _, _ => rc_mk (by simp) fun _ => RC.app (RC.skip (expr_rc a)) (expr_rc b)
   | .ptrDiff _ _ _, _, _, _, _ => by unfold checkExpr; exact RC.reject _
   | .logAnd a b, _, _, _, _ => rc_mk (by simp) fun _ => RC.app (expr_rc a) (expr_rc b)
   | .logOr a b, _, _, _, _ => rc_mk (by simp) fun _ => RC.app (expr_rc a) (expr_rc b)
@@ -136,9 +136,9 @@ theorem node_rc : ∀ (n : ExprNode) (ty : QualType) (c : ValueCat) (loc : SrcPo
   | .member e _ _, _, _, _, _ => rc_mk (by simp) fun _ => expr_rc e
   | .bitField _ _ _, _, _, _, _ => by unfold checkExpr; exact RC.reject _
   | .compoundAssign _ k a b _ _ _ _, _, _, _, _ => rc_mk (by simp) fun _ => RC.app (RC.skip (expr_rc a)) (expr_rc b)
-  | .ptrCompoundAssign a b _ _, _, _, _, _ => rc_mk (by simp) fun _ => RC.app (expr_rc a) (expr_rc b)
+  | .ptrCompoundAssign a b _ _, _, _, _, _ => rc_mk (by simp) fun _ => RC.app (RC.skip (expr_rc a)) (expr_rc b)
   | .incDec _ _ a _ _ _, _, _, _, _ => rc_mk (by simp) fun _ => RC.skip (expr_rc a)
-  | .ptrIncDec _ _ a _, _, _, _, _ => rc_mk (by simp) fun _ => expr_rc a
+  | .ptrIncDec _ _ a _, _, _, _, _ => rc_mk (by simp) fun _ => RC.skip (expr_rc a)
   | .call fn ⟨args⟩ fty, _, _, loc, _ => rc_mk (by simp) fun _ => RC.app (callee_rc loc fn fty) (list_rc args)
   | .builtin bi ⟨args⟩ _ _, _, _, loc, _ => rc_mk (by simp) fun _ => by
     cases bi

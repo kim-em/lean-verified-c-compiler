@@ -210,7 +210,8 @@ theorem abiTyR_slice {q : QualType} {τ : Slice.Ty} (h : Slice.QualType.slice? q
   refine ⟨styOf?_slice h, fun q' hq f hf => ?_⟩
   have := slice_ctype h
   rw [hq] at this
-  rcases ptr_slice this with ⟨c, qs', w', rfl, -⟩ | ⟨σ, hσ, -⟩
+  rcases ptr_slice this with ⟨c, qs', w', rfl, -⟩ | ⟨qs', w', rfl, -⟩ | ⟨σ, hσ, -⟩
+  · simp [QualType.ty] at hf
   · simp [QualType.ty] at hf
   have := slice_ctype hσ
   rw [hf] at this

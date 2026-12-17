@@ -89,6 +89,20 @@ waiting for the language slices.
   domain*). Tests: `tests/lean/BoolTests.lean`,
   `tests/intake/accept/toBool.c`, the `_Bool` rows of
   `tests/abi/narrow/`, `_Bool` in `+ints`, Cerberus probes p31 and p32.
+- *(milestone 4, `void *`)* The intake accepts `void *` objects,
+  parameters, results, comparisons and truth values, and the conversions
+  between pointer types of the slice, `void *` included, implicit or cast
+  (C17 6.3.2.3p1, p7; no code: the value is kept), so calls of the C
+  library's `malloc`, `free` and `memset` from the real headers compile
+  and run (`tests/intake/accept-libc/list.c`, a linked list of
+  `malloc`'d nodes, linked with the C library; `tests/intake/accept/voidptr.c`,
+  `void *` across the ABI to a foreign allocator). Still outside:
+  arithmetic on `void *`, `const void *` (so the library's `memcpy`, with
+  the const slice), pointer–integer conversions. The library functions
+  have no specific contracts yet (`Contract.any`): refinement covers the
+  calls, the safety corollary does not apply to them. Tests:
+  `tests/lean/VoidPtrTests.lean` with its mutations
+  (docs/design/SLICES.md, *`void *`*).
 - *(milestone 1; full flag set from milestone 5's driver work)* `lean-cc`:
   a GCC-compatible driver for real builds (`docs/DRIVER.md`): the GCC flag
   families accepted and recorded, or rejected with the reason; `-Wl,`,

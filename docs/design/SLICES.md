@@ -487,13 +487,14 @@ Its semantics is `Red.memcpy` and, for 0 bytes,
   (`slice.expr`, *the size of __builtin_memcpy must be an integer literal
   (possibly cast) or a sizeof, from 0 to 4096, ...*), and so is a negative
   constant or one above 4096 (`4097`, `4096 + 1`). A call of the
-  library's `memcpy` stays a call, of a function returning `void *`,
-  outside the slice (`slice.type`).
+  library's `memcpy` stays a call, of a function whose source parameter
+  is a `const void *`, outside the slice (`slice.type`; *`void *`*, below).
 * The pointers (`Slice.checkMemcpyPtr`, `Typed.memcpyPtrOk`): the
   frontend converts each to `void *` or `const void *`
   (`pointerToPointer`); the operand under that conversion must be a
-  pointer of the slice. `void *` itself is not a slice type, so a
-  `void *` variable is refused. `Typed`'s `pointerToPointer` rule admits
+  pointer of the slice. A `void *` operand, which the frontend does not
+  convert, is refused (`slice.expr`), although `void *` is now a slice
+  type (*`void *`*, below). `Typed`'s `pointerToPointer` rule admits
   an unqualified `void *` or `const void *` result for this.
 * The value (a `void *`): `Slice.checkExpr` admits the builtin only where
   its value is discarded (its `discarded` flag): as an expression
@@ -503,9 +504,8 @@ Its semantics is `Red.memcpy` and, for 0 bytes,
   `for (__builtin_memcpy(p, q, 4); 0;) ;` copies once, before the first
   test of the condition, though the body never runs. Any other use (`if
   (__builtin_memcpy(d, s, 4))`, one copy's value as another's source, a
-  `return` of it) is refused (`slice.expr`, *the value of __builtin_memcpy
-  is used*), as is a comma whose right operand is the copy (of type
-  `void *`, `slice.type`).
+  `return` of it, a comma whose right operand is the copy) is refused
+  (`slice.expr`, *the value of __builtin_memcpy is used*).
 * The lowering gives the pointers' code, then one `copy pd ps n`
   (`IR.Instr.copy`, `InstrStep.copy` and `copyZero`, the same conditions
   as `Red.memcpy` and `Red.memcpyZero`). Selection copies `n / 8`
@@ -529,3 +529,64 @@ Its semantics is `Red.memcpy` and, for 0 bytes,
 Missing: a size that is not a constant (a loop of byte copies, or a call
 to the C library), sizes above 4096, other constant expressions as the
 size, and uses of the value.
+
+## `void *` (milestone 4, decision 46)
+
+The intake now accepts `void *` and the conversions between it and the
+other pointer types of the slice (C17 6.3.2.3p1), so that programs using
+the C library's allocation and memory functions compile. The semantics
+needed no change: `Conv.ptrToPtr` keeps the value, and makes a conversion
+undefined only when it is misaligned for the referenced type
+(6.3.2.3p7; not checked from `void *`, `fromVoidPtr`, nor for a
+structure or union: docs/C-SEMANTICS.md, *Known imprecisions*, the queued
+conv-align follow-up), and `nullToPointer` gives the null pointer for
+`0` and keeps `(void *)0`.
+
+* `Slice.Ty.void`, `void` as a pointer's target only (as `Ty.comp`):
+  `CType.slice?` gives `.ptr .void` for a pointer to unqualified `void`,
+  so `void *` objects, parameters and results, `void **`, calls passing
+  and returning `void *`, comparisons, truth values and `toBool` are in
+  through the existing rules. A pointer to qualified `void` (`const void
+  *`, `volatile void *`) is not (the const slice), so neither is a call of
+  the library's `memcpy`; `malloc`, `free` and `memset` are (the frontend
+  drops the top-level `restrict` of their parameters).
+* `Slice.ptrToPtrConv`: a `pointerToPointer` conversion between any two
+  pointer types of the slice, implicit (assignment, initialisation,
+  argument passing, return, the composite type of `?:` and of a
+  comparison) or cast (lean-c-frontend `docs/AST.md`, *Conversions*: a
+  cast between different pointer types is `pointerToPointer` with
+  `fromCast`). So `struct node *n = malloc(sizeof *n);`, `free(n)`,
+  `(int *)v` and `(unsigned char *)&x` are in. A cast of a pointer to its
+  own type, the frontend's identity `cast`, stays refused
+  (`tests/intake/reject/ptrcast.c`), as do `pointerToInt` and
+  `intToPointer` (`ptrtoint.c`, `staticcast.c`).
+* `Slice.checkNoVoidArith`: `p + i`, `p - i`, `++p`, `p += i` on a
+  `void *` are refused (`slice.expr`, `tests/intake/reject/voidptr.c`):
+  C17 6.5.6p2 asks a pointer to a complete object type; GCC's arithmetic
+  on `void *` is an extension. `*p` of a `void *` has type `void`, no
+  object type of the slice (`slice.type`).
+* `Typed` needed no change: its `pointerToPointer` rule already asked a
+  pointer operand of the slice and a pointer or `void *` result (for
+  `__builtin_memcpy`), and `isPtr` and `qIsPtr` now include `void *`.
+* The lowering needed no change: a pointer conversion emits no code
+  (`Lower`'s `pointerToPointer` case, `cu_ptrPtr`), and `void *` lowers
+  to the pointer type. The proofs gained the `Ty.void` cases (`sty`,
+  `ptr_slice`, `slice_compat`: `void *` is compatible with no other slice
+  pointer type, `tyCompat`), and `voidPtr_slice` now says that a pointer
+  to `void` of the slice is `void *` (so the value of `__builtin_memcpy`,
+  the destination pointer, is a pointer value, `valOk_voidPtr`).
+* The library functions are external calls under their contracts
+  (docs/C-SEMANTICS.md, *External contracts*). None of `malloc`, `free`,
+  `memset` or `memcpy` has a specific contract yet: each is
+  `Contract.any`, so refinement covers programs that call them (the
+  environment's responses, its allocations among them, are in the
+  trace), but the safety corollary does not apply to them. Their
+  contracts are queued as their own item.
+* Tests: `tests/lean/VoidPtrTests.lean` (the forms accepted and refused,
+  and that a conversion lowers to no code; the named tests of the
+  mutations `vp-*`), `tests/intake/accept/voidptr.c` (`void *` across
+  the ABI to a foreign allocator, end to end against gcc, linked with the
+  C library and freestanding), and `tests/intake/accept-libc/list.c` (a
+  linked list of `malloc`'d nodes, `memset` and `__builtin_memcpy` of a
+  structure, with the real headers, linked with the C library only:
+  `tests/run.sh`'s *accept-libc*).

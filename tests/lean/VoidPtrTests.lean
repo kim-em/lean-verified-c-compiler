@@ -1,0 +1,112 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import Lean.Elab.Tactic
+import VerifiedCC.Compile.Lower
+import VerifiedCCSpec.Frontend.Typed
+import CFrontend.Frontend
+
+/-! Unit tests of `void *` in the intake (milestone 4, decision 46):
+`void *` objects, parameters and results, the conversions between `void *`
+and the other pointer types of the slice, and between those (C17
+6.3.2.3p1, p7), implicit and cast, and null pointer constants; and what
+stays outside (arithmetic on `void *`, `const void *`, pointer–integer
+conversions). Each theorem is the named test of a mutation of
+`scripts/mutation_check.py` (docs/design/MUTATIONS.md). This module
+imports no proof, so that a mutant the proofs would also reject is still
+killed by its named test. -/
+
+namespace VerifiedCC.VoidPtrTests
+
+open CFrontend CFrontend.Ast VerifiedCC.Compile VerifiedCC.Frontend
+
+open Lean Elab Tactic in
+def expectEq {α : Type} [BEq α] [Repr α] (a b : α) : TacticM Unit :=
+  unless a == b do throwError m!"got {repr a}, want {repr b}"
+
+/-- Parse and elaborate a C source without preprocessing (as
+`LowerTests.parse`). -/
+def parse (src : String) : Except String Ast.Program :=
+  let opts : Options := {}
+  let (tu, ds, sys) := Syntax.parseTextFull opts.dialect "test.c" src
+  if ds.any (·.severity == .error) then .error s!"parse: {(ds.map (·.render)).toList}" else
+  let (p, ds) := Elab.elaborate opts sys tu
+  if ds.any (·.severity == .error) then .error s!"elaborate: {(ds.map (·.render)).toList}" else .ok p
+
+/-- The rejection identifiers of a C source, `[]` if it lowers (and is
+`Typed`), `["untyped"]` if it lowers but is not `Typed`, or
+`["internal"]`. -/
+def rejections (src : String) : List String :=
+  match parse src with
+  | .error e => [e]
+  | .ok p => match lower p with
+    | .error (.rejected rs) => (rs.map (·.id)).toList
+    | .error (.internal ..) => ["internal"]
+    | .ok _ => if Typed.check p then [] else ["untyped"]
+
+/-- The lowered body of `f`, printed, or the error. -/
+def bodyOps (src : String) (f : String) : String :=
+  match parse src with
+  | .error e => e
+  | .ok p => match lower p with
+    | .ok u => match u.funcs.find? (·.name.name == f) with
+      | some fn => reprStr fn.body
+      | none => "no function"
+    | .error e => reprStr e
+
+/-- **`void *` is a slice type**: objects, parameters and results of type
+`void *`, a `void **`, calls passing and returning it, comparisons with
+other pointers and with null pointer constants (`0`, `(void *)0`), its
+truth value, and a cast of it to `void`. -/
+theorem voidptr_types : True := by
+  run_tac expectEq (rejections "void *g; void **gp = &g; void *f(void *p) { return p; }") []
+  run_tac expectEq (rejections "void *h(void *); void *f(void *p) { void *q = h(p); return q; }") []
+  run_tac expectEq (rejections "int f(void *p, int *q) { return p == q && p != 0 && p != (void *)0; }") []
+  run_tac expectEq (rejections "int f(void *p) { _Bool b = p; return !p || b; }") []
+  run_tac expectEq (rejections "void f(void *p) { (void)p; }") []
+  run_tac expectEq (rejections "void *f(int c, int *a, void *b) { return c ? a : b; }") []
+  trivial
+
+/-- **`const void *` and other qualified `void` stay outside** (a later
+step, with `const`). -/
+theorem voidptr_qualified : True := by
+  run_tac expectEq (rejections "void f(const void *p) { }") ["slice.type", "slice.type"]
+  run_tac expectEq (rejections "void f(volatile void *p) { }") ["slice.type", "slice.type"]
+  trivial
+
+/-- **The conversions between pointer types of the slice** (C17
+6.3.2.3p1, p7; `Slice.ptrToPtrConv`): to and from `void *`, implicit (by
+assignment, initialisation, argument passing and return) and cast, and
+between two object pointer types (a cast); each lowers to no code. -/
+theorem voidptr_conversions : True := by
+  run_tac expectEq (rejections "struct node { int v; struct node *next; }; void *malloc(unsigned long);
+    struct node *f(void) { struct node *n = malloc(sizeof *n); return n; }") []
+  run_tac expectEq (rejections "void free(void *); void f(int *p) { free(p); }") []
+  run_tac expectEq (rejections "int *f(void *p) { return p; }") []
+  run_tac expectEq (rejections "void *f(int *p) { return p; }") []
+  run_tac expectEq (rejections "int f(void *p) { return *(int *)p; }") []
+  run_tac expectEq (rejections "unsigned char f(int *p) { return *(unsigned char *)p; }") []
+  run_tac expectEq (rejections "struct s { long a; }; long f(char *p) { return ((struct s *)(void *)p)->a; }") []
+  run_tac expectEq (rejections "void f(void **pp, int *x) { *pp = x; }") []
+  -- No code: the lowering keeps the value (`C.Conv.ptrToPtr`).
+  run_tac expectEq (bodyOps "int *f(void *p) { return p; }" "f") (bodyOps "int *f(int *p) { return p; }" "f")
+  run_tac expectEq (bodyOps "long *f(int *p) { return (long *)p; }" "f") (bodyOps "int *f(int *p) { return p; }" "f")
+  trivial
+
+/-- **Outside**: arithmetic on `void *` (a GNU extension, C17 6.5.6p2),
+its dereference, and conversions between pointers and integers. -/
+theorem voidptr_outside : True := by
+  run_tac expectEq (rejections "void *f(void *p) { return p + 1; }") ["slice.expr"]
+  run_tac expectEq (rejections "void *f(void *p) { return p - 1; }") ["slice.expr"]
+  run_tac expectEq (rejections "void f(void *p) { p++; }") ["slice.expr"]
+  run_tac expectEq (rejections "void f(void *p) { --p; }") ["slice.expr"]
+  run_tac expectEq (rejections "void f(void *p) { p += 2; }") ["slice.expr"]
+  run_tac expectEq (rejections "void f(void *p) { *p; }") ["slice.type"]
+  run_tac expectEq (rejections "unsigned long f(void *p) { return (unsigned long)p; }") ["slice.conv"]
+  run_tac expectEq (rejections "void *f(unsigned long x) { return (void *)x; }") ["slice.conv"]
+  -- Arithmetic on other pointers is still in.
+  run_tac expectEq (rejections "char *f(void *p) { return (char *)p + 1; }") []
+  trivial
+
+end VerifiedCC.VoidPtrTests
