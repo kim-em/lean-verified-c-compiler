@@ -1081,10 +1081,11 @@ call into the units at `start` with argument `arg`. So:
      and then read the payload, with no race, and a variant in which the
      worker's registration comes after the cutoff and fails, and its
      read is still ordered. A
-     fixed-schedule regression has a worker relaxed-store a payload and
-     register a handler that reads it, with no join or other
-     synchronisation, while the main thread returns from `main`, and
-     expects the handler to read the payload with no race. **Registration
+     fixed-schedule regression has a worker make a plain write of a
+     payload and register a handler that makes a plain read of it, with
+     no join or other synchronisation, while the main thread returns
+     from `main`. It expects the handler to read the written value with
+     no race, which only the `exitFuncs` edge gives. **Registration
      closes when the list is found empty**: the pinned
      `__run_exit_handlers` sets `__exit_funcs_done` (the store at `0x41db0`) when
      it finds no pending handler, before the stream cleanup, and
@@ -1806,10 +1807,14 @@ The contracts use them like this:
   non-null, the first at an address divisible by 32 but not 24). The
   contract follows glibc, requiring for such an argument a base that
   is a multiple of the next power of two and of 16, and the departure
-  is recorded in `docs/TRUST.md` with the others (6.2). It changes only
-  the call's result, so the C17 corollary still covers an execution
-  that uses it as a memory-model execution, but does not certify the
-  result (3.1). Tests: `aligned_alloc(24, 96)` succeeds with a 32-aligned
+  is recorded in `docs/TRUST.md` with the others (6.2). It changes the call's
+  ordering as well as its result. A success can reuse storage that
+  another thread freed, and its allocator acquire then orders that
+  thread's earlier writes. C17 gives no such edge, because the call
+  must fail and there is no allocation to witness 7.22.3p2. So an
+  execution that relies on the edge is outside the C17 corollary (6.2).
+  One that does not rely on it is covered as a memory-model execution,
+  and its result is not certified (3.1). Tests: `aligned_alloc(24, 96)` succeeds with a 32-aligned
   base under the contract, and `aligned_alloc(32, 96)` with a base not
   divisible by 32 is the environment's violation. **The deallocation arguments are
   the program's obligation**: 7.22.3.3p2 and 7.22.3.5p3 make `free` and
@@ -2195,17 +2200,21 @@ kind, recorded in `docs/TRUST.md`; a fixed-schedule test checks that
 the target has no silent write to that fourth byte while the block
 lives. **The same holds for foreign neighbours.** A supported
 partial-word atomic object in static or automatic storage can share
-its containing helper word with a foreign object that `Open.Private`
-lets the environment write silently, such as an undeclared foreign
-global placed after it by the linker. The environment may not write a
-byte of that word silently while the atomic object lives. A foreign
-write there is either an `envStep` write that the source sees, and
-that justifies a retry under 2.6, or the environment's violation.
-That is a premise on linked layouts, recorded in `docs/TRUST.md` with
-the heap one. A link-level test places a three-byte `_Atomic` global
-next to a foreign one-byte global in the same word, has a foreign
-thread write that byte with an `envStep`, and checks that the helper's
-retry is justified. What must not happen is such a write
+its containing helper word with foreign storage. The source can
+represent a write to that storage only if the storage is a live,
+shared block in `ImageMem`: `Mem.EnvOps.write` requires one, and
+`ImageStart` has no block for undeclared foreign static storage. So
+the supported linked layouts are restricted. Every byte that shares a
+containing helper word with a compiled partial-word atomic object is
+either the compiled unit's own padding or part of a foreign object the
+image declares, whose writes are `envStep` writes that the source sees
+and that justify a retry under 2.6. An undeclared foreign object in
+such a word is outside the supported layouts. It is the environment's
+violation, recorded in `docs/TRUST.md` as a premise on linked layouts
+with the heap one. A link-level test places a three-byte `_Atomic`
+global next to a declared foreign one-byte global in the same word,
+has a foreign thread write that byte with an `envStep`, and checks
+that the helper's retry is justified. What must not happen is such a write
 draining into the chunk after another thread has reused it, and that
 is checked **at the reuse**, the one place it matters. A cross-thread
 test frees a chunk on A, reuses it on B through the allocator's
@@ -2229,7 +2238,15 @@ writes it between the hand-off and the return; otherwise it is the
 environment's violation. Checking only at the return would be too
 late: a foreign buffered write could drain after the zeros and before
 the return, and pass. The allocating thread's own buffer is not
-constrained: its stores drain in order, so writes left from the old
+constrained, **except for that helper-word padding**. The allocation
+exposes the new block, so a peer that already knows its numeric address
+can begin a helper without any later publication. A store to the
+padding that the allocating thread left buffered could then drain
+between that peer's snapshot and its attempt. So the padding check
+covers every buffer, the allocating thread's included. If the pinned
+allocator can leave such a store buffered at the hand-off, C4c's
+allocation contract performs an explicit `drain` first (section 12).
+Otherwise its stores drain in order, so writes left from the old
 lifetime drain before the new initialisation (the same-thread reuse
 of 5.2), and the allocation's own stores, such as `calloc`'s zeroing,
 may still be buffered at the return (5.2) and drain before any later
@@ -3191,7 +3208,8 @@ execution it allows is one C17's **memory model** allows, and it
 detects every race in every execution it allows. These are claims of
 memory-model consistency, not of the library's conformance. Some
 documented runtime departures change only a call's **result**: the
-`aligned_alloc` answer for an unsupported alignment (2.2), and the
+`aligned_alloc` answer for an unsupported alignment (2.2, whose
+allocator edge is not a C17 witness either), and the
 address-sensitive, under-aligned-aggregate and 16-byte lock-free
 query answers (6.2). These are the environment's and outside the
 transcription. An execution that uses such a result is still covered
@@ -5204,7 +5222,9 @@ execution only under these hypotheses, each stated in 3.1:
   `thrd_join`'s return (7.26.5.6p2), a `mtx_unlock` before the next lock
   of that mutex (7.26.4), `call_once`'s completion before the other
   calls return (7.26.2.1p2), and a deallocation before a reallocation
-  of its storage (7.22.3p2). A condition wait contributes only its
+  of its storage (7.22.3p2) by a call that C17 lets succeed. The
+  allocation edge of an `aligned_alloc` with an unsupported alignment,
+  which C17 makes fail, is not a witness (2.2). A condition wait contributes only its
   mutex edges, not a signal-to-waiter edge. Not witnesses: the POSIX
   functions' edges (`pthread_create`, `pthread_join`,
   `pthread_mutex_*`, `pthread_once`), stream channels, the stream-list
@@ -6066,3 +6086,12 @@ the pinned runtime, writes the contract and adds the regression.
   and written only by the next flush. The `fflush(NULL)` contract should
   state the traversal rule, and the callback regression should check
   when the new stream's output becomes visible.
+- **Round 81, finding 2: the allocator's own pending stores to
+  helper-word padding.** The design requires that no buffer, the
+  allocating thread's included, holds a store to the unallocated
+  padding that shares a helper word with a new block at the hand-off
+  (2.4). C4c checks whether the pinned allocator can leave such a store
+  buffered, for example a tcache link written by a `free` on the same
+  thread just before the `malloc`. If it can, C4c adds an explicit
+  `drain` to the allocation contract before the hand-off, with a
+  delayed-drain regression.
