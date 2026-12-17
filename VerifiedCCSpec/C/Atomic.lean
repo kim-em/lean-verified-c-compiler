@@ -410,8 +410,10 @@ inductive AtomicUBSome (X : Ctx) : RExpr → Mem → Prop
   (7.17.7.4p1). The object operand is not judged so: the generic
   functions take it as a `volatile A *` (7.17.7), so an object defined
   `volatile` is accessed through a volatile lvalue there, and the nodes
-  do not tell them from the operators on an `_Atomic` lvalue
-  (docs/C-SEMANTICS.md, *Atomics*, *Volatile*). -/
+  do not tell a load or read-modify-write of theirs from the operators'
+  on an `_Atomic` lvalue; a store's type does (the assignment's is the
+  value's, `__c11_atomic_store`'s `void`), and stores are left unjudged
+  alike, by choice (docs/C-SEMANTICS.md, *Atomics*, *Volatile*). -/
   | volExpected {obj ex des weak so fo ty p pe d f₁ f₂ f₃ m c al al' be oe blk} :
       atomicAccessNV X.L.target obj.ty = some (c, al) → ex.ty.quals.volatile = false →
       accessOf X.L.target ex.ty = some (c, al') → m.Resolve (m.norm pe) c.size al' be oe → m.blocks be = some blk →

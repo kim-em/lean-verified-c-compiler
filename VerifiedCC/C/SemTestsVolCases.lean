@@ -33,6 +33,10 @@ Tests of `RedUB.volObj`, `Step.asmVolUB` and the rules beside them (C17 6.7.3p6)
   `union_cast_ambiguous_bytes`: `*(int *)(volatile int *)&u`, which two
   members fit, is judged by the bytes; `memcpy_union_cast_whole`: a
   `memcpy` operand `(int *)&u` names all of `u` (stricter than C17);
+  `first_member_deref_back`: `*(int *)&*&u.s` and `((union fsu *)&u.s)->s.x`
+  are `u.s.x`; `first_member_decay_zero_width`: `*(int *)u.a` for an array
+  of structures is `u.a[0].x`, and a leading zero-width bit-field is
+  skipped;
   `enum_compat_cast_bytes`: `*(unsigned int *)&u.e` is judged by the
   bytes (stricter than C17);
 * `array_compat_designation`: `(int (*)[])&uw.a` keeps designating
@@ -264,6 +268,88 @@ theorem first_member_designation :
     ¬ VolTouch Xfs (some (.mk (.deref intOfUS true) intTy .lvalue default)) { blk 4 with volatile := [(0, 4)] } 0 4 ∧
       ¬ VolTouch Xfs (some uSx) { blk 4 with volatile := [(0, 4)] } 0 4 ∧ addrObj intOfUS = some uS := by
   refine ⟨fun h => ?_, fun h => ?_, rfl⟩ <;>
+  · rcases h with h | h
+    · cases h
+    · exact absurd h (by decide)
+
+/-- `(int *)&*&u.s`, `((union fsu *)&u.s)->s.x`. -/
+def intOfDerefUS : Ast.Expr :=
+  conv (.mk (.addrOf (.mk (.deref (.mk (.addrOf uS) (.mk (.pointer fsTy) {} none) .rvalue default) true) fsTy .lvalue default))
+    (.mk (.pointer fsTy) {} none) .rvalue default) ptrTy
+def backUSx : Ast.Expr :=
+  .mk (.member (.mk (.member (.mk (.deref (conv (.mk (.addrOf uS) (.mk (.pointer fsTy) {} none) .rvalue default)
+    (.mk (.pointer fsuTy) {} none)) true) fsuTy .lvalue default) 1 0) fsTy .lvalue default) 0 0) intTy .lvalue default
+
+/-- `((union fsu *)&u.s.x)->s.x`. -/
+def back2USx : Ast.Expr :=
+  .mk (.member (.mk (.member (.mk (.deref (conv (.mk (.addrOf uSx) ptrTy .rvalue default)
+    (.mk (.pointer fsuTy) {} none)) true) fsuTy .lvalue default) 1 0) fsTy .lvalue default) 0 0) intTy .lvalue default
+
+/-- **So through `&*`, and back to the union** (6.7.2.1p15, p16):
+`*(int *)&*&u.s` is `u.s.x`, and so are `((union fsu *)&u.s)->s.x`, a
+pointer to a member converted to point to its union, and
+`((union fsu *)&u.s.x)->s.x`, to the union it is the initial member of; neither touches
+`u.v`'s bytes. A copy from `(struct fs *)&u.s.x` names no object
+(`addrObjP` has no composite table to tell the member's offset), so it
+is judged by the bytes (stricter than C17; the intake refuses the
+union). -/
+theorem first_member_deref_back :
+    ¬ VolTouch Xfs (some (.mk (.deref intOfDerefUS true) intTy .lvalue default)) { blk 4 with volatile := [(0, 4)] } 0 4 ∧
+      ¬ VolTouch Xfs (some backUSx) { blk 4 with volatile := [(0, 4)] } 0 4 ∧
+      ¬ VolTouch Xfs (some back2USx) { blk 4 with volatile := [(0, 4)] } 0 4 ∧ addrObj intOfDerefUS = some uS ∧
+      addrObj (conv (.mk (.addrOf uSx) ptrTy .rvalue default) (.mk (.pointer fsTy) {} none)) = none := by
+  refine ⟨fun h => ?_, fun h => ?_, fun h => ?_, rfl, rfl⟩ <;>
+  · rcases h with h | h
+    · cases h
+    · exact absurd h (by decide)
+
+def bfZ0 : BitFieldLayout := { unitOffset := 0, unitSize := 4, bitPos := 0, width := 0, «signed» := true }
+
+/-- `union fsa { struct fs a[1]; volatile int v; }`, `struct zb { int : 0;
+int x; }` and `union zbu { struct zb s; volatile int v; }`. -/
+def faComps : Array Composite :=
+  fsComps ++
+  #[{ tag := some "fsa", isUnion := true, size := 4, align := 4, complete := true, hasFlexibleArray := false,
+      packed := false,
+      members := #[{ name := some "a", type := .mk (.array fsTy (.fixed 1)) {} none, offset := 0, align := 4 },
+        { name := some "v", type := .mk (.int .int) { volatile := true } none, offset := 0, align := 4 }] },
+    { tag := some "zb", isUnion := false, size := 4, align := 4, complete := true, hasFlexibleArray := false,
+      packed := false,
+      members := #[{ name := none, type := intTy, offset := 0, align := 4, bitField := some bfZ0 },
+        { name := some "x", type := intTy, offset := 0, align := 4 }] },
+    { tag := some "zbu", isUnion := true, size := 4, align := 4, complete := true, hasFlexibleArray := false,
+      packed := false,
+      members := #[{ name := some "s", type := .mk (.composite 4) {} none, offset := 0, align := 4 },
+        { name := some "v", type := .mk (.int .int) { volatile := true } none, offset := 0, align := 4 }] }]
+
+def faP : Program := { fsP with composites := faComps }
+
+def Xfa (t : QualType) : Ctx :=
+  ⟨{ target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [faP] },
+    { unit := 0, fn := default, va := none, locals := fun x => if x = "u" then some 0 else none,
+      body := { params := #[], body := .block #[] #[], locals := #[{ name := "u", type := t, align := 4, loc := default }] } }⟩
+
+/-- `*(int *)u.a` and `*(int *)&u.s`, for `union fsa u` and `union zbu u`. -/
+def faTy : QualType := .mk (.composite 3) {} none
+def zbuTy : QualType := .mk (.composite 5) {} none
+def intOfUa : Ast.Expr :=
+  .mk (.deref (conv (.mk (.conv .arrayDecay (.mk (.member (.mk (.var (.local "u")) faTy .lvalue default) 3 0)
+    (.mk (.array fsTy (.fixed 1)) {} none) .lvalue default) false false) (.mk (.pointer fsTy) {} none) .rvalue default) ptrTy) true)
+    intTy .lvalue default
+def intOfZbS : Ast.Expr :=
+  .mk (.deref (conv (.mk (.addrOf (.mk (.member (.mk (.var (.local "u")) zbuTy .lvalue default) 5 0)
+    (.mk (.composite 4) {} none) .lvalue default)) (.mk (.pointer (.mk (.composite 4) {} none)) {} none) .rvalue default) ptrTy) true)
+    intTy .lvalue default
+
+/-- **An array of structures, decayed, and a structure that starts with a
+zero-width bit-field** keep the designation (6.7.2.1p15; a zero-width
+bit-field is no member that a pointer points to, 6.7.2.1p12):
+`*(int *)u.a` is `u.a[0].x`, and `*(int *)&u.s` is `u.s.x`; neither
+touches `u.v`'s bytes. -/
+theorem first_member_decay_zero_width :
+    ¬ VolTouch (Xfa faTy) (some intOfUa) { blk 4 with volatile := [(0, 4)] } 0 4 ∧
+      ¬ VolTouch (Xfa zbuTy) (some intOfZbS) { blk 4 with volatile := [(0, 4)] } 0 4 := by
+  refine ⟨fun h => ?_, fun h => ?_⟩ <;>
   · rcases h with h | h
     · cases h
     · exact absurd h (by decide)

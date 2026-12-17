@@ -4139,7 +4139,10 @@ out (6.7.2.1p18; `union_ptr_copy_flex_bytes`; reject test
 `tests/intake/reject/union-flex-volatile-copy.c`); so is a `memcpy`
 or overflow-builtin operand converted from `&u`, which names the whole
 union, `addrObjP` having no composite table to pick a member
-(`__builtin_memcpy((int *)&u, &j, 4)`, `memcpy_union_cast_whole`), and an
+(`__builtin_memcpy((int *)&u, &j, 4)`, `memcpy_union_cast_whole`), or
+converted from `&m` of a member to a pointer to the structure or union it
+is in, which names nothing, `addrObjP` not knowing the member's offset
+(`(struct fs *)&u.s.x`, `first_member_deref_back`), and an
 access through a conversion to a pointer to an enumerated type's
 compatible type, which `sameObjTy` keeps apart (`*(unsigned int *)&u.e`,
 6.7.2.2p4, 6.5p7, `enum_compat_cast_bytes`; the slice keeps enumerated
@@ -4149,10 +4152,15 @@ the right operand of a comma expression (`comma_designation`) and a
 conversion of `&s`, for a structure or union `s`, to a pointer to the
 type of its initial member, or its initial member's, and so on (6.7.2.1p15,
 `firstMemberObj`; `first_member_designation`, also through a volatile
-initial member, `first_member_volatile`), or for a union to the type of
+initial member, `first_member_volatile`, through `&*&s` and of an array of
+structures decayed, `first_member_deref_back`, `first_member_decay_zero_width`,
+a zero-width bit-field skipped, p12), or for a union to the type of
 the one member, or member of a member, that has it (p16; with two, as
 `(int *)&u` for `union { struct { int x; } s; volatile int v; } u`, by
-the bytes, `union_cast_ambiguous_bytes`),
+the bytes, `union_cast_ambiguous_bytes`), and a conversion of `&m`, for a
+member `m` at the start of its structure or union, to a pointer to the
+type of that structure or union, or of one it is the initial member of
+(`parentObj`; `((union fsu *)&u.s)->s.x` is `u.s.x`, `first_member_deref_back`),
 so `*(int *)((unsigned char *)&u.i + 1 - 1)` is judged by the bytes too
 (`char_trip_arith_bytes`; reject test
 `tests/intake/reject/union-volatile-char-arith.c`); so is such an access through a subscript
@@ -4876,7 +4884,11 @@ operand is not judged so. The generic functions take it as a `volatile A
 *` (7.17.7), so `atomic_load((_Atomic int *)(void *)&v)` for `volatile
 _Atomic int v` accesses `v` through a volatile lvalue, which is defined,
 and the nodes do not tell them from the operators on an `_Atomic`
-lvalue, `*(_Atomic int *)(void *)&v`, which C17 makes undefined. The
+lvalue, `*(_Atomic int *)(void *)&v`, which C17 makes undefined. A store
+could be told apart (an assignment's `atomicStore` has the value's type,
+`__c11_atomic_store`'s `void`), but a load and the read-modify-writes
+cannot, and the object operand is left unjudged for all of them alike,
+by choice, rather than for the stores alone. The
 semantics gives both the step of a non-volatile atomic access, with no
 volatile event: more defined than C17 for the operator, and without the
 volatile access the function makes. No program the intake accepts

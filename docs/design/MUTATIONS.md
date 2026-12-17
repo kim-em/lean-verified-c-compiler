@@ -4654,3 +4654,9 @@ was run once and killed by its named test.
 | `m4vc1-ptrobj-char-addr` | C/Expr | ptrObj: a pending conversion stops at `&*` on a character pointer | C/SemTestsVolCases `char_trip_designation` | not measured |
 | `m4vc1-addrobj-char-addr` | C/Expr | addrObj: a pending conversion stops at `&*` on a character pointer | C/SemTestsVolCases `char_trip_designation` | not measured |
 | `m4vc1-addrobj-char-add` | C/Expr | addrObj: a pending conversion stops at `+ k` on a character pointer | C/SemTestsVolCases `char_trip_designation` | not measured |
+| `m4vc1-ptrobj-deref-comp` | C/Expr | ptrObj: `*(int *)&*&u.s` loses the designation of `u.s` | C/SemTestsVolCases `first_member_deref_back` | not measured |
+| `m4vc1-addrobj-deref-comp` | C/Expr | addrObjP: `(int *)&*&u.s` names no object | C/SemTestsVolCases `first_member_deref_back` | not measured |
+| `m4vc1-parent-obj` | C/Expr | ptrObj: `((union U *)&u.s)->s.x` is judged by the bytes, not as `u.s.x` | C/SemTestsVolCases `first_member_deref_back` | not measured |
+| `m4vc1-parent-obj-up` | C/Expr | parentObj: the structure or union is designated whatever type the conversion points to | C/SemTestsVolCases `first_member_deref_back` | not measured |
+| `m4vc1-ptrobj-decay-first` | C/Expr | ptrObj: `*(int *)u.a`, for an array of structures `u.a`, loses the designation of `u.a[0]` | C/SemTestsVolCases `first_member_decay_zero_width` | not measured |
+| `m4vc1-first-member-zero-width` | C/Expr | firstMemberObjs: a leading zero-width bit-field is the initial member | C/SemTestsVolCases `first_member_decay_zero_width` | not measured |
