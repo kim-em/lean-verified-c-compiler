@@ -113,7 +113,8 @@ rewrite that is exact below the bridge can therefore remove undefined
 behaviour above it. A pass above the bridge may still remove undefined
 behaviour, through the refinement's `SilentBad` escape (section 2.1),
 but a rewrite that is exact only below it is simplest to prove there.
-A failure's cause is what it is (a zero divisor is genuine undefined
+A failure's cause is what it is (an integer division or remainder by
+zero is genuine undefined
 behaviour, C17 6.5.5p5); section 2.1's stronger guarantee, that every
 escape is genuine undefined behaviour or an environment contract
 violation, holds when no model-only failure is reachable.
@@ -518,8 +519,8 @@ them. SSA construction
 proves it by `Proof.Ssa.reach`: every reachable output state is related
 to a reachable input state, because each output step either matches an input step or stutters
 (a synthetic entry jump), so a related reachable input state is kept. That argument fails for any pass that
-removes undefined behaviour, such as dropping a dead `x := a / b` (a
-zero divisor), or evaluating a substituted
+removes undefined behaviour, such as dropping a dead integer
+`x := a / b` (a zero divisor), or evaluating a substituted
 expression later than the source did. After such a change the output
 can run past the point where the input went wrong. `BSim` is still sound
 there (its `SilentBad` escape), but the output's later states have no
@@ -717,8 +718,8 @@ pass), the body-dependent emission checks kept (return widths, call
 checks, as `refs` does for a `Cfg` pass) and a reference to every
 foreign symbol (as `imports` does), an `Opt.MxBSim` on `Mx.lts` for any choice of units (F4: no `SilentBad`
 escape)
-(below the bridge every failure, a reserved frame byte or a zero
-divisor, is matched, not exploited), and the unit's
+(below the bridge every failure, a reserved frame byte or an integer
+zero divisor, is matched, not exploited), and the unit's
 headers kept: the target, the globals with their initialisers (the symbol
 order derives from globals, declarations and functions), the declarations, and for each function its name, parameter widths,
 signature and slot layout (what `IfaceMx`, the data image and emission
@@ -768,8 +769,8 @@ C source, made only to estimate, and each output was checked against
 
 * **Direct branches**: rewriting each `lea; jmp *r11` to `jmp l`, and
   each `cmov`-selected target to `jcc l_false; jmp l_true`, takes the
-  geometric mean from 8.79 to **6.31** (−28 %; one-off measurement, raw
-  results not kept). These are bare label
+  geometric mean from 8.79 to **6.31** (−28 %; one-off measurement, revision
+  unrecorded, raw results not kept). These are bare label
   branches, which GNU `as` may relax to short forms; B2 forces near
   forms, which can make its code larger than the experiment's and its
   benefit slightly smaller. Also dropping the jumps
@@ -886,7 +887,8 @@ split, and how it meets the framework's obligations (section 2). The
 items below were found while reviewing this design. Each named PR
 states and proves it, or answers it; none changes the framework except
 the first pass with a residual certificate shape check (F6's
-internal-error result) and
+internal-error result), a pass adding a startup fact to `Opt.Start`
+(derived from `C.InitMem`, section 2.1), and
 M9's header and slot-reference generalisation (F7, section 2.1).
 
 * **PR 1, its measurement script** (ruling of the coordinator): the
