@@ -61,12 +61,18 @@ theorem llong_min_div_ub :
       intArith .div false 64 7 0 = none ∧ intArith .rem true 64 (-7) 2 = some (-1) := by
   decide
 
-/-- A shift of a 64-bit value: by 63 defined, by 64 undefined (6.5.7p3);
-the left shift of a negative value is undefined (6.5.7p4); unsigned left
-shifts discard the high bits. -/
+/-- A shift of a 64-bit value: by 63 defined, by 64 or by -1 undefined
+(6.5.7p3); a signed left shift is GCC's two's complement, also of a
+negative value or past the sign bit (c17-137); unsigned left shifts
+discard the high bits. -/
 theorem shift_64 :
     intArith .shl false 64 1 63 = some 9223372036854775808 ∧ intArith .shl false 64 1 64 = none ∧
-      intArith .shl true 64 (-1) 1 = none ∧ intArith .shl true 64 1 63 = none ∧
+      intArith .shl true 64 (-1) 1 = some (-2) ∧ intArith .shl true 64 1 63 = some (-9223372036854775808) ∧
+      intArith .shl true 64 3 63 = some (-9223372036854775808) ∧ intArith .shl true 64 (-1) 63 = some (-9223372036854775808) ∧
+      intArith .shl true 64 1 64 = none ∧ intArith .shl true 64 1 (-1) = none ∧ intArith .shl true 64 (-1) 64 = none ∧
+      intArith .shl true 32 1 31 = some (-2147483648) ∧ intArith .shl true 32 0x40000000 1 = some (-2147483648) ∧
+      intArith .shl true 32 (-1) 1 = some (-2) ∧ intArith .shl true 32 0x7fffffff 1 = some (-2) ∧
+      intArith .shl true 32 (-2147483648) 1 = some 0 ∧ intArith .shl true 32 1 32 = none ∧
       intArith .shl false 64 3 63 = some 9223372036854775808 ∧
       intArith .shr true 64 (-9223372036854775808) 63 = some (-1) := by
   decide

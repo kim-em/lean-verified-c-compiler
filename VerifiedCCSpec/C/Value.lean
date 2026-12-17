@@ -437,9 +437,11 @@ type. Undefined cases:
 * division or remainder by zero (6.5.5p5);
 * a signed quotient that is not representable (`INT_MIN / -1`), which
   makes `%` undefined too (6.5.5p6);
-* a shift by a negative amount or by at least the width (6.5.7p3);
-* a left shift of a negative signed value, or one whose result is not
-  representable (6.5.7p4).
+* a shift by a negative amount or by at least the width (6.5.7p3).
+A signed left shift is GCC's (its manual, *Integers implementation*):
+the two's-complement reading of `a * 2 ^ b`, also for a negative `a` or
+a result not representable, which C17 leaves undefined (6.5.7p4;
+docs/C-SEMANTICS.md, *More defined than C17*, c17-137).
 Signed division truncates toward zero (6.5.5p6). A right shift of a
 negative signed value is implementation-defined (6.5.7p5); the semantics
 fixes an arithmetic shift (docs/C-SEMANTICS.md,
@@ -458,7 +460,7 @@ def intArith (op : ArithOp) (signed : Bool) (w : Nat) (a b : Int) : Option Int :
   | .rem => if b = 0 then none else
       if signed then (if FitsSigned w (a.tdiv b) then some (a.tmod b) else none) else some (a % b)
   | .shl => if b < 0 ∨ (w : Int) ≤ b then none else
-      if signed then (if a < 0 then none else checkS w (a * 2 ^ b.toNat))
+      if signed then some (wrapS w (a * 2 ^ b.toNat))
       else some (wrapU w (a * 2 ^ b.toNat))
   | .shr => if b < 0 ∨ (w : Int) ≤ b then none else some (a / 2 ^ b.toNat)
   | .bitAnd => some (bit (· &&& ·))
