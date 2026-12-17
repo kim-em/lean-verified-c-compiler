@@ -19,7 +19,8 @@ the back end) is that design's, section 3.
 * **Test corpus** (`scripts/codegen-baseline.sh`, on the corpus pinned at
   `8460710b`, both compilers run from one directory): `.text` bytes and
   `compileUnit` time (docs/BENCHMARKS.md, *Code size and compile time on
-  the test corpus*).
+  the test corpus*). The script runs at the driver's default level, `-O0`,
+  until PR 1 gives it a level option; every row here is measured at `-O1`.
 * **Protocol workloads** (docs/BENCHMARKS.md), on the pinned instance
   under the protocol, as each workload enters the intake. None does yet.
 
@@ -53,17 +54,19 @@ start-up, then frontend, `compileUnit` and assembler at 2.0–2.7× `gcc -O1
 
 | # | Optimisation | Where | PR | Status | Expected benefit (before) | Measured benefit (after) | Milestone-10 obligation |
 |---|---|---|---|---|---|---|---|
-| M1 | Copy propagation of copies and identity conversions; dead copies removed | `Cfg` pass | 1 | planned | about 10 % fewer instructions and 10 % less time on the micro suite. Estimate: removing the identity conversions whose operand and result share a register took the geometric mean from 6.17× to 5.40× (8–25 % fewer instructions); the pass also removes those that do not share a register | — | none (no memory access is touched) |
-| B1 | Direct branches (`jmp`/`jcc` with 32-bit displacements) | emission | 2 | planned | 28 % less time. Estimate: rewriting the emitted `lea; jmp *%r11` and `cmov`-selected jumps took the geometric mean from 8.79× to 6.31×. Conditional branches shrink from 21 to 11 bytes and jumps from 10 to 5. Dropping jumps to the next block: no measurable change (6.36×), so not planned | — | none |
-| M2 | Slot discipline and the SSA value lemma | proofs | 3, 4 | planned | none by itself; enables M3–M8 | — | none |
-| M3 | Slot promotion of scalar locals whose address does not escape | `Cfg` pass | 5 | planned | the largest middle-end item. Estimate: `gcc -O1` with every local `volatile` is 1.59× slower than `gcc -O1` on the same programs (worst `isort`, 3.26×) | — | none: a promotable slot is never shared |
-| M4 | Forward substitution, dead code elimination, comparisons folded into branches | `Cfg` pass | 6 | planned | medium: fused compare-and-branch, larger trees for the tiler | — | none (pure temporaries only) |
+| M1 | The pass framework, and constant folding of constant subexpressions | `Cfg` pass | 1 | planned | about 1 %; 6 % of `collatz`'s instructions. Estimate: dropping the sign extension of a just-loaded constant (`movq $c; cltq`). Its value is the framework | — | none (no memory access is touched) |
+| B1 | Identity conversions selected as 64-bit copies | optional rule | 2 | planned | 12 % less time. Estimate: with direct branches, dropping the identity conversions whose operand and result share a register took the geometric mean from 6.17× to 5.40× (8–25 % fewer instructions) | — | none |
+| B2 | Direct branches (`jmp`/`jcc` with forced 32-bit displacements) | emission, object model (`TRUSTED`), asm library | 4 | planned | 28 % less time. Estimate: rewriting the emitted `lea; jmp *%r11` and `cmov`-selected jumps took the geometric mean from 8.79× to 6.31×. Conditional branches shrink from 21 to 11 bytes and jumps from 10 to 5. Dropping jumps to the next block: no measurable change (6.36×), so not planned | — | none |
+| B3 | Compare-and-branch: a comparison substituted into its branch and selected as `cmp; jcc` | `Cfg` substitution, optional rule | 2 | planned | 9 % less time. Estimate: with direct branches, replacing `setcc`, the copies and the compare with zero by one `jcc` took the geometric mean from 6.31× to 5.75× (6–24 % fewer instructions) | — | none (pure temporaries only) |
+| M2 | SSA of the non-floating temporaries and the SSA value lemma | proofs | 3 | planned | none by itself; enables M4–M7 | — | none |
+| M3 | Slot promotion of scalar locals whose address does not escape, stored back before calls | `Cfg` pass | 5 | planned | the largest middle-end item. Estimate: `gcc -O1` with every local `volatile` is 1.59× slower than `gcc -O1` on the same programs (worst `isort`, 3.26×) | — | none: a promotable slot is never shared |
+| M4 | Forward substitution of single-use temporaries, dead code elimination | `Cfg` pass | 6 | planned | medium after M3: fewer instructions, larger trees for the tiler | — | none (pure temporaries only) |
 | M5 | Sparse conditional constant propagation, branch folding, unreachable blocks | `Cfg` pass | 7 | planned | small before M3; medium after M3 and M9 | — | none (pure temporaries only) |
-| B2 | Strength reduction (division and remainder by constants, multiplication by powers of two) | optional rules | 8 | planned | large on division-heavy code (`collatz`, digit printing), none elsewhere | — | none |
-| B3 | Operands in place; redundant zero-extensions dropped | emission | 9 | planned | large: 42 % of the emitted instructions are register-to-register moves and 7 % are 32-bit zero-extensions | — | none |
+| B4 | Strength reduction (division and remainder by constants, multiplication by powers of two) | optional rules | 8 | planned | large on division-heavy code (`collatz`, digit printing), none elsewhere | — | none |
+| B5 | Operands in place; redundant zero-extensions dropped | emission | 9 | planned | large: 42 % of the emitted instructions are register-to-register moves and 7 % are 32-bit zero-extensions | — | none |
 | M6 | Global value numbering | `Cfg` pass | 10 | planned | medium: repeated address arithmetic | — | none until it covers loads |
 | M7 | Loop-invariant code motion, induction-variable simplification | `Cfg` pass | 10 | planned | medium on loops, after M3 | — | no load is hoisted across an atomic operation, fence or call |
-| B4 | Caller-saved registers for values not live across calls, rematerialisation, live-range splitting | allocator, emission | 11 | planned | medium: fewer spills and saves | — | none |
+| B6 | Caller-saved registers for values not live across calls, rematerialisation, live-range splitting | allocator, emission | 11 | planned | medium: fewer spills and saves | — | none |
 | M8 | Dead store elimination, scalar replacement of aggregates, unused slots removed | `Cfg` pass | 12 | planned | small to medium, after M3 | — | no store is removed across an atomic operation, fence or call unless its object is never shared |
 | M9 | Inlining of functions known to bind locally, with a size model | `Cfg` pass | 12 | planned | low on the micro suite; medium on real code | — | re-proof of the inlined body under the C11-fragment model |
-| B5 | Tail calls | `Mx`, emission | 12 | planned | low | — | none |
+| B7 | Tail calls | `Mx`, emission | 12 | planned | low | — | none |
