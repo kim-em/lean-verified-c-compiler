@@ -4132,6 +4132,13 @@ parameters' non-atomic types, as `CallReady` does: `ea-intenumcall-args`
 re-anchored and the new `ea-enumparams-atomic` and
 `ea-intenumcall-atomic`, run once with `LAKE_ARTIFACT_CACHE=false -j 4`:
 all three killed.
+After round 12, `IntEnumCall` does not check the arguments of an
+unprototyped call into an old-style definition with an atomic parameter
+(its incoming type unpromoted): `ea-intenumcall-args` and
+`ea-intenumcall-atomic` re-anchored, the new `ea-intenumcall-knr-atomic`,
+and `ea-align-array` and `ea-align-atomic` for `alignEnums`' array and
+atomic cases (untested before; `enum_compat_array_atomic`), run once
+with `LAKE_ARTIFACT_CACHE=false -j 4`: all five killed.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
@@ -4158,3 +4165,6 @@ all three killed.
 | `ea-callinub-enumparam` | C/Step | Step.callInUB: a callback with an enumerated parameter is undefined | C/SemTestsEnumAbi `callIn_enum_param_no_ub` | not measured |
 | `ea-enumparams-atomic` | C/Step | EnumParams: an `_Atomic enum` parameter not counted | C/SemTestsEnumAbi `cba_atomic_not_ub` | not measured |
 | `ea-intenumcall-atomic` | C/Step | IntEnumCall: arguments compared with the atomic parameter types | C/SemTestsEnumAbi `cba_atomic_not_ub` | not measured |
+| `ea-intenumcall-knr-atomic` | C/Step | IntEnumCall: an old-style atomic parameter checked against its unpromoted type | C/SemTestsEnumAbi `cbka_knr_atomic_not_ub` | not measured |
+| `ea-align-array` | C/Step | alignEnums: an array's element type not aligned | C/SemTestsEnumAbi `enum_compat_array_atomic` | not measured |
+| `ea-align-atomic` | C/Step | alignEnums: an atomic type's base not aligned | C/SemTestsEnumAbi `enum_compat_array_atomic` | not measured |

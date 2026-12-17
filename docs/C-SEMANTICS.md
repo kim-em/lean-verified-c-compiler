@@ -4835,7 +4835,15 @@ declared `enum u` (`EnumParams` asks the declared type; `cbk_knr_not_ub`:
 asks the declared type's non-atomic type), and the arguments are
 compared with the parameters' non-atomic types, as `CallReady` compares
 them, so `cba(get(), 1)` for `void cba(_Atomic enum u x, _Atomic int y)`
-is outside the domain (`cba_atomic_not_ub`). Two distinct enumerated types with one
+is outside the domain (`cba_atomic_not_ub`). An unprototyped call into
+an old-style definition with an atomic parameter is not checked argument
+by argument (*(choice)*): the pinned frontend leaves such a parameter's
+incoming type unpromoted, so the promoted arguments cannot be compared
+with it, and `((void (*)())cbka)(1)` for `void cbka(x) _Atomic enum c x;
+{}` (`enum c` packed, of compatible type `unsigned char`) is outside the
+domain too (`cbka_knr_atomic_not_ub`). The alignment reaches array
+elements and atomic bases (`enum u (*)[2]` and `unsigned (*)[2]`,
+`_Atomic enum u` and `_Atomic unsigned`: `enum_compat_array_atomic`). Two distinct enumerated types with one
 compatible integer type are not compatible (`enum u *` and `enum x *`,
 `enum_compat_ty`), nor are they in C (6.7.2.2p4 relates each only to
 its compatible type). A call that could not be valid stays undefined: through an
@@ -4850,7 +4858,9 @@ other (`ExtCallOK`; `take_ext_call_ok`, `take_enum_step`: the call
 `take(get())` for `void take(enum u)` and `enum u get(void)`: the call of
 `get` makes `extCall "get" []`, its return of 7 fills `take`'s operand,
 and the call of `take` makes the event `extCall "take" [.mk 32 7]`;
-`get_call_step`, `take_get_trace`).
+`get_call_step`, `take_get_trace`; the pinned frontend gives `take` the
+call of `get` itself as its argument, of type `enum u`, with no
+conversion between: `SemTestsEnumAbiFrontend.frontend_take_get`).
 The value flows through without an enumerated object: `get`'s 32 bits
 are read as their value and passed on as the same 32 bits
 (`get_take_roundtrip`); `take(x)` for an enumerated object `x` is stuck

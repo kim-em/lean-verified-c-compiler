@@ -87,4 +87,24 @@ theorem frontend_enum_result : True := by
       (.enum 0, [.enum 1])
   trivial
 
+/-- Whether `f`'s first statement is a call with one argument that is
+itself a call of enumerated type `enum e`, with no conversion between
+(the operand `SemTestsEnumAbi.take_enum_step` assumes). -/
+def callOfCallShape (e : Nat) (src : String) : Except String Bool := do
+  let ss ← SemTestsSmallGapsFrontend.stmtsOf "" src
+  match ss with
+  | .expr (.mk (.call _ args _) _ _ _) :: _ => match args.toList with
+    | [.mk (.call _ _ _) aty _ _] => return aty.ty == .enum e
+    | _ => return false
+  | _ => return false
+
+/-- **`take(get())` at the frontend**: for `void take(enum u)` and `enum u
+get(void)`, the argument of `take` is the call of `get`, of type `enum
+u`, with no conversion inserted. -/
+theorem frontend_take_get : True := by
+  run_tac do
+    expectOk (callOfCallShape 0
+      "enum u { A, B }; void take(enum u); enum u get(void); void f(void) { take(get()); }") true
+  trivial
+
 end VerifiedCC.C.SemTestsEnumAbiFrontend

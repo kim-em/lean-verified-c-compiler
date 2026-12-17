@@ -941,14 +941,21 @@ argument passable and not the missing value of a call, 6.9.1p12, the
 call's type compatible with the definition's, 6.5.2.2p9, and the
 arguments agreeing with the parameters in number and type, 6.5.2.2p6),
 with compatibility up to enumerated types (`EnumCompatTy`). Not
-undefined (`Step.callUB`): outside the domain. -/
+undefined (`Step.callUB`): outside the domain. A call without a
+prototype into an old-style definition with an atomic parameter is not
+checked argument by argument (*(choice)*): the pinned frontend leaves
+such a parameter's incoming type unpromoted (`_Atomic enum E`, not the
+promoted type of `E`'s compatible type, 6.5.2.2p6), so the arguments,
+which the default argument promotions have promoted, cannot be compared
+with it. -/
 def IntEnumCall (u₀ : Nat) (m : Mem) (args : Array Expr) (fty : FunType) (kids : List RExpr) : Prop :=
   ∃ p vs fps b blk u sym d body, valsOf kids = some (.ptr p :: vs, fps) ∧ NoConflict fps ∧ m.norm p = .blk b 0 ∧
     m.blocks b = some blk ∧ blk.alive = true ∧ (∀ v ∈ vs, v ≠ .void ∧ Passable m v) ∧
     blk.kind = .function (some u) sym ∧ L.funDefIn u sym = some (d, body) ∧ EnumParams body ∧
     EnumCompatTy L u u₀ (.function d.type) (.function fty) ∧
-    ArgsOK L.target (EnumCompatTy L u₀ u) (!fty.prototyped && body.knr) d.type.variadic (args.toList.map (·.ty.ty))
-      (body.params.toList.map (·.incoming.ty.nonAtomic)) vs
+    (ArgsOK L.target (EnumCompatTy L u₀ u) (!fty.prototyped && body.knr) d.type.variadic (args.toList.map (·.ty.ty))
+      (body.params.toList.map (·.incoming.ty.nonAtomic)) vs ∨
+      (!fty.prototyped && body.knr) = true ∧ ∃ q ∈ body.params.toList, q.incoming.ty.isAtomic = true)
 
 /-- The calls `Step.callUB` may make undefined when they have no step:
 all but those that could be made but for a structure or union argument

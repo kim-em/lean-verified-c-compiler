@@ -25,8 +25,8 @@ enumerated type's compatible integer type (C17 6.7.2.2p4,
   return of 64 bits from `get` is the environment's violation, and
   `extRet` does not take it), `callIn_enum_readable` (a callback's
   `enum u` argument of 32 bits is readable, one of 64 bits is not);
-* `enum_toBool`: the conversions of an enumerated result (to `_Bool`
-  only);
+* `enum_toBool`: an enumerated result converts to `_Bool`, and its
+  conversion to `int` has no rule;
 * passing (`ToAbi.enum`): `toAbi_enum_compatible` (an enumerated value
   is passed as its compatible type's bits; an indeterminate one has no
   ABI value), `toAbiRet_missing_enum` (`ToAbiRet.missingEnum`: the
@@ -648,7 +648,7 @@ theorem cb_noproto_not_ub (E : EnvSpec) {m args kids p fps b blk}
       subst hv'
       exact ⟨by simp, by simp [Passable, Val.Indet]⟩
     · rw [hargs]
-      exact .cons (.inl enum_compat_ty.2.1) .nil
+      exact .inl (.cons (.inl enum_compat_ty.2.1) .nil)
   exact ⟨hx, int_enum_param_not_ub log L2e E hx⟩
 
 /-- **And `((void (*)(unsigned))cbk)(1u)` into the old-style `cbk` is not
@@ -671,7 +671,7 @@ theorem cbk_knr_not_ub (E : EnvSpec) {m args kids p fps b blk}
       subst hv'
       exact ⟨by simp, by simp [Passable, Val.Indet]⟩
     · rw [hargs]
-      exact .cons (.inl (.inl (Linked.compatTy_none (by decide)))) .nil
+      exact .inl (.cons (.inl (.inl (Linked.compatTy_none (by decide)))) .nil)
   exact ⟨hx, int_enum_param_not_ub log L2e E hx⟩
 
 /-- `void cba(_Atomic enum u x, _Atomic int y) { return; }`, the only
@@ -714,9 +714,60 @@ theorem cba_atomic_not_ub (E : EnvSpec) {m args kids p fps b blk}
       subst hv'
       exact ⟨by simp, by simp [Passable, Val.Indet]⟩
     · rw [hargs]
-      exact .cons (.inl (.inl (Linked.compatTy_none (by decide))))
-        (.cons (.inl (.inl (Linked.compatTy_none (by decide)))) .nil)
+      exact .inl (.cons (.inl (.inl (Linked.compatTy_none (by decide))))
+        (.cons (.inl (.inl (Linked.compatTy_none (by decide)))) .nil))
   exact ⟨he, hx, int_enum_param_not_ub log L2a E hx⟩
+
+/-- `void cbka(x) _Atomic enum c x; {}`, old-style, of unit 1 of `L2b`:
+`enum c` is entry 2 of `enums`, a packed enumeration of compatible type
+`unsigned char`, and the frontend leaves the incoming type of an atomic
+parameter unpromoted. -/
+def cbkaBody : FunctionBody :=
+  { params := #[⟨{ name := "x", type := .mk (.atomic (.enum 2) 1 1) {} none, align := 1, loc := default },
+      .mk (.atomic (.enum 2) 1 1) {} none, false⟩],
+    locals := #[], knr := true, body := .ret none }
+
+def cbkaDecl : FunctionDecl :=
+  { fd "cbka" .external .external (some cbkaBody) with type := .mk (.mk .void {} none) [] false false }
+
+def L2b : Linked :=
+  { target := T,
+    units := [{ unitA with enums := #[eInfo .uchar #[("C", 200)]] }, { unitE with functions := #[cbkaDecl] }] }
+
+/-- **`((void (*)())cbka)(1)` is not undefined** (C17 6.5.2.2p6: the
+promoted `int` argument against the promoted type of `x`'s `unsigned
+char`, which the frontend does not record): an unprototyped call into an
+old-style definition with an atomic parameter is not checked argument by
+argument (`IntEnumCall`), so the guard of `Step.callUB` fails (outside
+the domain). -/
+theorem cbka_knr_atomic_not_ub (E : EnvSpec) {m args kids p fps b blk}
+    (hv : valsOf kids = some (.ptr p :: [.int 1], fps)) (hnc : NoConflict fps)
+    (hn : m.norm p = .blk b 0) (hb : m.blocks b = some blk) (hal : blk.alive = true)
+    (hk : blk.kind = .function (some 1) "cbka") :
+    IntEnumCall L2b 1 m args npTy kids ∧ ¬ CallUBGuard L2b E log 1 m args npTy kids := by
+  have hx : IntEnumCall L2b 1 m args npTy kids :=
+    ⟨p, [.int 1], fps, b, blk, 1, "cbka", cbkaDecl, cbkaBody, hv, hnc, hn, hb, hal,
+      fun v hv' => by
+        simp only [List.mem_singleton] at hv'
+        subst hv'
+        exact ⟨by simp, by simp [Passable, Val.Indet]⟩,
+      hk, rfl, ⟨cbkaBody.params[0], by simp [cbkaBody], 2, rfl⟩, .inl (Linked.compatTy_none (by decide)),
+      .inr ⟨rfl, cbkaBody.params[0], by simp [cbkaBody], rfl⟩⟩
+  exact ⟨hx, int_enum_param_not_ub log L2b E hx⟩
+
+/-- Through arrays and atomic types too (`alignEnums`): `enum u (*)[2]`
+and `unsigned (*)[2]`, and `_Atomic enum u` and `_Atomic unsigned`, are
+compatible up to enumerated types, though not by `Linked.CompatTy`. -/
+theorem enum_compat_array_atomic :
+    EnumCompatTy L2e 1 1 (.pointer (.mk (.array (eTy 0) (.fixed 2)) {} none))
+        (.pointer (.mk (.array (.mk (.int .uint) {} none) (.fixed 2)) {} none)) ∧
+      ¬ L2e.CompatTy 1 1 (.pointer (.mk (.array (eTy 0) (.fixed 2)) {} none))
+        (.pointer (.mk (.array (.mk (.int .uint) {} none) (.fixed 2)) {} none)) ∧
+      EnumCompatTy L2e 1 1 (.atomic (.enum 0) 4 4) (.atomic (.int .uint) 4 4) ∧
+      ¬ L2e.CompatTy 1 1 (.atomic (.enum 0) 4 4) (.atomic (.int .uint) 4 4) := by
+  refine ⟨.inr (Linked.compatTy_none (by decide)), ?_, .inr (Linked.compatTy_none (by decide)), ?_⟩
+  · rintro ⟨R, -, -, h⟩; simp [eTy, tyCompatIn, qtCompatIn] at h
+  · rintro ⟨R, -, -, h⟩; simp [tyCompatIn] at h
 
 /-- But one through an incompatible function type
 (`((void (*)(double))cb)(1.0)`, C17 6.5.2.2p9: `EnumCompatTy` fails,
@@ -750,11 +801,11 @@ theorem argsOK_nil {T compat exc variadic as ps} (h : ArgsOK T compat exc variad
 
 /-- And so is one with too few arguments, even through a type without a
 prototype (`((void (*)())cb)()`, C17 6.5.2.2p6: `ArgsOK` counts them):
-the guard holds. -/
+the guard holds, into a definition with no atomic parameter. -/
 theorem int_enum_arity_ub (L : Linked) (E : EnvSpec) {u₀ m args fty kids p fps b blk u sym d body}
     (hv : valsOf kids = some (.ptr p :: [], fps)) (hn : m.norm p = .blk b 0) (hb : m.blocks b = some blk)
     (hkind : blk.kind = .function (some u) sym) (hd : L.funDefIn u sym = some (d, body))
-    (hps : body.params.toList ≠ []) :
+    (hps : body.params.toList ≠ []) (hna : ∀ q ∈ body.params.toList, q.incoming.ty.isAtomic = false) :
     CallUBGuard L E log u₀ m args fty kids := by
   refine ⟨.inr ?_, ?_⟩
   · rintro ⟨p', vs', fps', b', blk', hv', -, hn', hb', -, -, h⟩
@@ -772,7 +823,9 @@ theorem int_enum_arity_ub (L : Linked) (E : EnvSpec) {u₀ m args fty kids p fps
     rw [hb] at hb'; cases hb'
     rw [hkind] at hk'; cases hk'
     rw [hd] at hd'; cases hd'
-    exact hps (List.map_eq_nil_iff.mp (argsOK_nil ha))
+    rcases ha with ha | ⟨-, q, hq, hat⟩
+    · exact hps (List.map_eq_nil_iff.mp (argsOK_nil ha))
+    · rw [hna q hq] at hat; cases hat
 
 /-- And a call passing the missing value of a call (`cb(missing())`,
 C17 6.9.1p12), an indeterminate value or a dangling pointer, is undefined
