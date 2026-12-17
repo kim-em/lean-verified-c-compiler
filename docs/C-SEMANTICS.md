@@ -237,11 +237,8 @@ semantics has their rules: *Variadic functions*), volatile objects in the intake
 `++`/`--` have rules: *Volatile accesses*, *Volatile read-modify-write*;
 those with a floating computation type have none yet), string literals as
 expressions in the intake (the semantics has their rules: *String
-literals*; the intake accepts only arrays initialised from them, and
-operands the frontend folds away, `sizeof "abc"`, whose unused literal
-`prune` removes, for which see `Slice.prune` and `InSlice.strings`; a
-literal expression retained after pruning, even in a
-branch that never executes, is refused), compound literals and
+literals*; for the intake's admission see `Slice.intake`, `Slice.prune`
+and `InSlice.strings`), compound literals and
 statement expressions in the intake (the semantics has their rules: *Compound literals and statement
 expressions*), the builtins other than those of *Builtins*,
 atomics (the semantics has their rules: *Atomics*; the
@@ -8255,9 +8252,8 @@ startup memory holds them like any other static initialiser.
   = U"ab"`). A member of a static structure has startup bytes in the
   semantics (see `C.initBytes`); the intake refuses its type, an intake
   restriction (see `Slice.checkCompObj`).
-* The intake refuses every unit with a string literal object
-  (`slice.string`, `InSlice.strings`), as it refuses their uses
-  (`slice.expr`): the compiler emits no literal objects yet. An array
+* For the units the intake refuses see `Slice.prune` and
+  `InSlice.strings` (`slice.string`), and for the uses `slice.expr`: the compiler emits no literal objects yet. An array
   initialised from a literal is in the intake (docs/design/SLICES.md,
   *Arrays initialised from string literals*), by two paths (a later
   designator overriding an element, `{ .a = "ab", .a[2] = 'x' }`,

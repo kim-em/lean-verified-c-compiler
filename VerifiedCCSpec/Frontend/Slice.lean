@@ -2563,7 +2563,7 @@ def compInitStep (cs : Array Composite) (loc : SrcPos) (ty : QualType) : InitSte
     | none => reject "slice.init" loc "an initialiser of this subobject (a bit-field, say) is outside the slice"
   | .string path units count, _ =>
     if rowsOnPath cs ty path.toList then
-      reject "slice.init" loc "an initialiser of an array of arrays is outside the slice" else
+      reject "slice.init" loc "a string initialiser reaching its subobject through an array of arrays is outside the slice" else
     match VerifiedCC.C.subobject Target.x86_64_linux cs ty path.toList with
     | some (off, sty) => if initFits cs ty off sty && strArrOk cs ty path sty units count then ok else
         reject "slice.init" loc (strWhy cs ty path off sty units count)
@@ -2808,7 +2808,8 @@ def checkAt (floats : Bool) (p : Program) : Array Rejection :=
   -- any entry left unreferenced): automatic, it is a
   -- string step (`InitStep.string`); static, a `StaticInit.string` with
   -- flattened startup bytes; with a later designator overriding an
-  -- element (`{ .a = "ab", .a[2] = 'x' }`), scalar and zero initialisers.
+  -- element (`{ .a = "ab", .a[2] = 'x' }`), see
+  -- `LeanCFrontend.Elab.ITree.setAt` and `LeanCFrontend.Elab.toSteps`.
   let strs : Array Rejection := if p.strings.isEmpty then #[] else
     #[{ id := "slice.string", message := "string literals are outside the slice" }]
   tgt.rejections ++ asms.rejections ++ defs.rejections ++ decls.rejections ++

@@ -245,8 +245,9 @@ def match_open(toks, k):
 
 
 # The specifiers a nested definition's declarator may follow or its
-# old-style parameter declarations start with (`nested_def` only; the base
-# check's `DECL_KEYWORDS` is unchanged).
+# old-style parameter declarations start with (see `nested_def`,
+# `block_fn_decl`, `declarator_comma` and `declarators`; the base check's
+# `DECL_KEYWORDS` is unchanged).
 NESTED_SPECIFIERS = {"int", "char", "void", "unsigned", "signed", "short", "long", "_Bool", "float",
                      "double", "struct", "union", "enum", "const", "volatile", "restrict", "register",
                      "static", "extern", "auto", "typedef", "inline", "_Atomic", "_Alignas",

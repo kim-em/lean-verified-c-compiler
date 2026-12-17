@@ -9625,7 +9625,7 @@ MUTATIONS += [
     dict(id="stri-slice-rows",
          what="Slice.compInitStep: a string step into a row of an array of arrays is admitted",
          file=SLICE,
-         hunks=[("    if rowsOnPath cs ty path.toList then\n      reject \"slice.init\" loc \"an initialiser of an array of arrays is outside the slice\" else\n    match VerifiedCC.C.subobject Target.x86_64_linux cs ty path.toList with\n    | some (off, sty) => if initFits cs ty off sty && strArrOk",
+         hunks=[("    if rowsOnPath cs ty path.toList then\n      reject \"slice.init\" loc \"a string initialiser reaching its subobject through an array of arrays is outside the slice\" else\n    match VerifiedCC.C.subobject Target.x86_64_linux cs ty path.toList with\n    | some (off, sty) => if initFits cs ty off sty && strArrOk",
                  "    match VerifiedCC.C.subobject Target.x86_64_linux cs ty path.toList with\n    | some (off, sty) => if initFits cs ty off sty && strArrOk")],
          test=(INTAKE_TESTS, "string_init_rows")),
     dict(id="stri-arrok-count",

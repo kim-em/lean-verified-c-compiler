@@ -27,9 +27,8 @@ variable {ps : List Program} {us : List Lc.Unit} {E : C.EnvSpec}
 
 /-- **The start of a zero initialisation**: C zero-initialises the
 subobject (`C.Step.initZero`), and the lowered code of the step (the
-subobject's address, `OffR`, and the loop of zero stores, `ZeroL`) runs
-to C's memory (`ZeroRunS`), from every state that runs it before the
-code `rest` and the boundary `B`. -/
+subobject's address, `OffR`, and the loop of zero stores, `ZeroL`): for
+its run see `ZeroSubH` and `ZeroRunS`. -/
 def ZeroSubH (ps : List Program) (us : List Lc.Unit) (E : C.EnvSpec) : Prop :=
   ∀ {log : List C.Event} {a' : Lc.Act} {X : SCtx} {P s b ty path rest k a stk m m' off sty kk es co base n n₁ cs n₂},
     ActR ps us P a a' → X.E = (funcCtx Target.x86_64_linux P a.body).E → (a'.ctx us).slot s = some b →
@@ -72,8 +71,7 @@ def ZeroRunH (ps : List Program) (us : List Lc.Unit) (E : C.EnvSpec) : Prop :=
 /-- **The start of a string step** (the strings slice): C initialises the
 array from the literal's units (`C.Step.initString`), and the lowered
 code of the step (the stores of the units' bytes, `StrSt`, then the zero
-fill, `StrFill`) runs as `ZeroRunS` says (see there and `MemEq`), from
-every state that runs it before the code `code` and the boundary `B`. -/
+fill, `StrFill`): for its run see `StrH` and `ZeroRunS`. -/
 def StrH (ps : List Program) (us : List Lc.Unit) (E : C.EnvSpec) : Prop :=
   ∀ {log : List C.Event} {a' : Lc.Act} {X : SCtx}
     {P s b ty path units count rest k a stk m m' off sty kk N n cs n₁ cf n₂},
