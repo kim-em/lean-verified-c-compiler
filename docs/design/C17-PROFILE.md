@@ -227,7 +227,16 @@ them, whatever the profile), and the open semantics is more defined
 than C17 for them, named under the convention, until the environment's
 `main` lifetime is part of the open state; block-scope and parameter
 associations, whose blocks the semantics runs, are enforced as in a
-closed execution. The
+closed execution. An active association does not see what a foreign
+callee does: `EnvOp.read` and `EnvOp.write` record an address and
+bytes, not the pointer an access is based on, so in `f(int *restrict
+p)` calling `foreign(p)`, a foreign read through the argument and one
+through the name of the same object look alike. The environment's
+accesses are therefore never a `restrict` violation (each is taken as
+based on whichever restrict pointer it could be); only the accesses the
+semantics makes itself are checked. That is more defined than C17,
+named under the convention, until the boundary carries based-on
+information. The
 semantics stays one relation, parameterised by the program, so no
 `Red`/`Step` signature changes, and every existing `L.units[u]?` use
 stays as it is.
@@ -610,8 +619,13 @@ unreachable, and decision 52 makes it exact.
   initialiser has run. So a byte
   holding an initialised bit-field keeps its bits until the field's
   step (today's `stepsCover` counts such a byte only when the field
-  fills it, so PR 3's coverage must count partial bit-field steps too); PR 4, whose bytes have per-bit determinacy, narrows it to
-  the bits no step covers, for `Red.litStartAgg` too (Open for PR 4). It
+  fills it, so PR 3's coverage must count partial bit-field steps too); PR 4, whose bytes have per-bit determinacy, narrows this
+  deferred zeroing to the bits no step covers, for `Red.litStartAgg`
+  too (Open for PR 4). On fresh storage PR 4 keeps the full prefill,
+  every bit outside the volatile members, those a partial bit-field
+  step covers included, on the source and compiled sides alike: in
+  `struct S { unsigned a:1, b:1; } s = { (((unsigned char *)&s)[0] >>
+  1) & 1, 0 };` the first initialiser reads `b`'s bit as 0. It
   writes not the members' bytes, so it makes no silent write to a
   volatile member (on a backward jump, `volatile struct S v = { again ?
   v.x + 1 : 41 };` reads the old 41, not a silent zero) and an
@@ -620,9 +634,8 @@ unreachable, and decision 52 makes it exact.
   re-entry in the same lifetime (`slice.goto-reinit`) and a jump into
   an object's scope past its initialiser (`slice.jump-init`), so `C.initPre`
   and the lowering's `Lower.initPreL` keep their prefill, narrowed only
-  by the volatile members' bytes (and, with PR 4, by the bits a partial
-  bit-field step covers), and `SimStmtMain`'s matching of that loop to
-  the source prefill follows those two narrowings.
+  by the volatile members' bytes (in PR 4 too), and `SimStmtMain`'s
+  matching of that loop to the source prefill follows that narrowing.
   `Initialise`/`InitAgg` and the other initialisation writes above
   still ask nothing (6.7.9: initialisation is not modification). `objKind`, `localKind` and `constObj` go: the block's
   type says it. **const-members**: `struct { const int k; int x; } s;
@@ -683,9 +696,14 @@ unreachable, and decision 52 makes it exact.
   is undefined only when there is at least one and every one of them is
   volatile-qualified (its own qualifiers or those its path inherits).
   An empty candidate set falls back to the innermost declared
-  subobject (or object) whose extent contains the access: the access is
-  undefined when that subobject is volatile-qualified (its own
-  qualifiers or those its path inherits). So a whole-aggregate load
+  subobjects (or the object) whose extent contains the access, all of
+  them where overlapping union members are equally innermost, under the
+  same all-candidates test: the access is undefined only when every one
+  of them is volatile-qualified (its own qualifiers or those its path
+  inherits), so a same-sized `struct B` access cast from `&u.a` in
+  `union { volatile struct A v; struct A a; } u` stays defined (and so
+  does one cast from `&u.v`, more defined, the lost-designation case
+  above). So a whole-aggregate load
   through `struct B *` cast from `&a`, for `volatile struct A a` of the
   same size and alignment, is undefined (6.7.3p6) though no `B`
   subobject exists, while a `struct S` store through a cast into a large
@@ -733,8 +751,15 @@ unreachable, and decision 52 makes it exact.
   written to `(T, i)` (6.5p6), except that a store into a subobject of
   an object the tags already give an effective type keeps those tags:
   when the bytes written carry tags of one object `O` and the store's
-  access matches the subobject of `O` it selects (the check below), the
-  enclosing type stays. So after `*p = (struct S){1, 2}` into allocated
+  lvalue type is the type of the subobject of `O` it selects (an update
+  of that subobject: compatible up to qualifiers and signedness, as the
+  check below allows), the enclosing type stays. Another store, even one
+  6.5p7 would allow as an access (an aggregate or union containing the
+  subobject's type), establishes its own type (6.5p6) and retags the
+  bytes it writes: after `*p = (struct S){1, 2}` for `struct S { int a,
+  b; }`, a store of `union U { int i; float f; }` with `.f = 1.0f` over
+  `b` through a `union U *` tags those bytes `U`, so a later `u->f`
+  read is checked against `U`. So after `*p = (struct S){1, 2}` into allocated
   storage, `p->b = 3` keeps the `S` tags and a later `struct S copy =
   *p` is defined; modifying a member does not erase the enclosing
   object's effective type. A store that does not match (an `int` store
@@ -1001,7 +1026,10 @@ copy's, and neither kind of copy turns a known bit into an unknown one. `Ptr` st
   indeterminate bit is indeterminate (`intByte` is `none`), as today.
   Where `none` now means "any byte" at a boundary, it becomes "any byte
   agreeing with the determinate bits": `Mem.ReadOK` (the environment's
-  reads) and `AbiBytes.cons` (aggregate ABI transfers) take a mask-aware
+  reads), `Mem.AsmOps.read` and `Mem.AsmBadOps.read` (an assembly
+  block's memory-operand reads, which have their own `intByte = none`
+  case and do not go through `ReadOK`), and `AbiBytes.cons` (aggregate
+  ABI transfers) take a mask-aware
   relation, `ByteConcr b w` (each determinate bit of `b` is that bit of
   `w`), the same one `Bridge.ByteRel` uses, so a field written to 1 in a
   partly indeterminate byte is seen as 1 by the environment. The
@@ -1072,7 +1100,12 @@ type with no trap representation (an `unsigned` field) has an
 unspecified value, so the use chooses its unknown bits there (each use
 may choose anew) rather than reaching `Step.condUB`: branching on `b`
 of a `malloc`-backed `struct S { unsigned a:1, b:1; }` after writing
-only `a` takes either branch. The C-SEMANTICS *Bit-fields* entries at
+only `a` takes either branch. A scalar argument or return value is
+such a use too: `return p->b;` from a function returning `unsigned`,
+or `g(p->b)`, chooses a value consistent with the known bits when the
+value crosses the call boundary (the return's `ToAbi`, the argument's
+binding), so `Step.retOutUB` never sees a `.mixed` scalar and `ToAbi`
+needs no `.mixed` case. The C-SEMANTICS *Bit-fields* entries at
 lines 1406–1427, 1515, 2591 and 6810–6826 change from "arbitrary
 determinate" to "indeterminate", which removes their "more defined"
 rows; #217's footprints are untouched (they number bits already).
@@ -1270,7 +1303,7 @@ final head.
 | 3 | `Layout.lean` (moves, no renames); `ObjType`, `Block.ty`, `Block.eff`, `BlockKind` keeping `mergeable` if strings PR-A has introduced it (PR 3 does not introduce mergeable storage itself); `Leaf` and the attributes; writability per byte; volatility per byte (replacing #162's ranges if it has landed); inherited qualifiers in initialisation; IR slots carry `ty` | approval; #165 merged; #162 settled (Q1) | medium: about 90 lines in 22 proof files that use `isWritable`, `BlockKind`, `localKind`, `objKind`, `.object true/false` (Bridge `Access`, `Lemmas`, `StepWait`, `SlotLemmas`, `LiveOwner`, `EnvLemmas`; Proof `Lower/ScopeObjs`, `SimAlloc`, `Activation`, `CStep/Mem`, `CStep/Alloc`; `Main/StartBlocks`, `StartMem`, `DataImage`), mostly replacing a Boolean by the per-byte predicate with the same proof; the two IR semantics and lowering (slot types copied, so the C/IR memory equality still holds); about 300 mechanical edits in the semantic tests (`Mem.alloc` arity, block literals). The risky spot is the lowering simulation of stores, which today matches `isWritable` of equal blocks; with equal `ty` it matches `WritableAt` the same way |
 | 4 | `C/Bytes.lean`: `UndefId`, the new `AByte`, `Mem.undefNext`; `encode`/`Decode`/`intByte`/`intAByte`; fresh identities on value stores; per-bit determinacy in `BitField.lean` and the bit-field initialisation rules; `ByteSame` | PR 3 | medium: `.undef` appears about 200 times (about 130 in tests; the rest in `CStep/Mem`, `Lower/ExprOwn`, `Linearise/Sim`, `Progress/Pres`, both IR semantics, `Bridge/Rel`, `Bridge/Lemmas`, `Main/StartMem`); `Bridge.ByteRel` one new case; the C/IR memory equality needs both to advance `undefNext` alike, which they do while every C store is one IR store (an optimisation that splits or drops stores will need the memory relation up to renaming of identities, which it needs anyway for placements). The spike is untouched |
 | 5 | atomic aggregates in the semantics (section 7) and the CAS-over-padding corollary in CONCURRENCY.md; the intake still refuses them | PR 4; #165 merged | medium: new rules (refused by the intake), `AggsLaidOut` with `nonAtomic` and its progress lemma (`Proof/Progress/Expr.lean`) |
-| 5b | admitting the supported atomic aggregates (section 7): their lowering, inline or to libatomic's entry points, the silent target transition, and libatomic's correctness in docs/TRUST.md | PR 5; a lean-c-frontend change keeping a typed atomic node for non-lock-free operations (section 7) | medium: the lowering of the new rules and its simulation, the target transition |
+| 5b | admitting the supported atomic aggregates (section 7): their lowering, inline or to libatomic's entry points, the silent target transition, and libatomic's correctness in docs/TRUST.md | PR 5; a lean-c-frontend change keeping a typed atomic node for non-lock-free operations (section 7); a targeted refusal of the folded `__atomic_is_lock_free` before elaboration, or the frontend keeping its operand's evaluation (Open for PR 5b) | medium: the lowering of the new rules and its simulation, the target transition |
 
 PR 1 and PR 2 are independent of each other and of the representation
 work, and can run while PR 3 waits for #165. PRs 3 and 4 are the shared-
@@ -1326,7 +1359,14 @@ where designation is known.
   naming the same entry point keeps its call event; a link that
   supplies another definition does not get libatomic's modelled
   effects), consistent with PLAN.md's link rules;
-- the frontend change keeping typed atomic nodes.
+- the frontend change keeping typed atomic nodes;
+- lifting the driver's blanket `.atomics` refusal (`frontendProfile`,
+  Driver/Frontend.lean) removes the only guard of the folded
+  `__atomic_is_lock_free` that drops its argument's side effect
+  (C-SEMANTICS c17-69; `Slice.check` accepts the folded AST). PR 5b
+  depends on keeping a targeted refusal of that builtin before
+  elaboration, or on the frontend preserving the operand's evaluation;
+  a test of the blanket refusal does not protect the new intake.
 
 **Open after decision 52**: a record of the member a union last
 stored, so a whole-union byte copy can tell an unspecified byte from a
