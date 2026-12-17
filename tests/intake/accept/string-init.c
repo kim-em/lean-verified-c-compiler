@@ -19,6 +19,9 @@ static unsigned short gw[4] = u"\x1234\xabcd";
 unsigned int gW[3] = U"\x10ffff";
 
 struct rec { int n; char name[6]; unsigned char tag[3]; };
+/* A static member at a nonzero offset, between two other fields. */
+struct srec { int x; char s[6]; short y; };
+static struct srec gsr = { 7, "abc", -3 };
 
 static int sum(char *p, int n) {
   int s = 0;
@@ -89,6 +92,7 @@ int main(void) {
   if (gu[0] != 255 || gu[2] != 0) return 14;
   if (gw[0] != 0x1234 || gw[1] != 0xabcd || gw[2] != 0 || gw[3] != 0) return 20;
   if (gW[0] != 0x10ffff || gW[1] != 0 || gW[2] != 0) return 21;
+  if (gsr.x != 7 || gsr.s[0] != 'a' || gsr.s[2] != 'c' || gsr.s[3] != 0 || gsr.s[5] != 0 || gsr.y != -3) return 23;
   if (ext_sum(a, 2) != sum(a, 2)) return 15;
   if (ext_sum(d, 22) != sum(d, 22)) return 16;
   if (!ext_ok(hi)) return 17;

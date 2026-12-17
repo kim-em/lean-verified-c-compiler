@@ -266,4 +266,12 @@ theorem unaddressed_sym_wrong : execKind (.lea ⟨0⟩ { base := .sym { name := 
 /-- The terminator `trap` is selected as `trap`, with no instruction. -/
 theorem sel_trap : selTerm [] .trap = ([], .trap) := rfl
 
+/-- The temporaries' duplicates are removed by the table for dense
+numbers and by `eraseDups` for sparse ones (no table up to 10⁹). -/
+theorem dedup_temps :
+    dedupNum [(3, Sty.ptr), (1, Sty.ptr), (3, Sty.ptr), (1, Sty.int .b32 true)] =
+        [(1, Sty.int .b32 true), (1, Sty.ptr), (3, Sty.ptr)] ∧
+      dedupNum [(1000000000, Sty.ptr), (1000000000, Sty.ptr)] = [(1000000000, Sty.ptr)] := by
+  decide +kernel
+
 end VerifiedCC.Backend.X64.SelectTests

@@ -445,16 +445,28 @@ theorem mem_bucketDedup {l : List (Nat × β)} {x : Nat × β} : x ∈ bucketDed
     refine ⟨x.1, lt_foldr_max l x hx, x.2, ?_, rfl⟩
     exact (mem_foldl_addB l _ (fun (p : Nat × β) hp => by simpa using lt_foldr_max l p hp) x.1 x.2).mpr (.inr hx)
 
+/-- The list without duplicates: by the table of `bucketDedup` when the
+numbers are dense (as the compiler's temporaries are: at most four times
+the mentions, plus 64), else by `List.eraseDups`, so that a few sparse
+numbers never allocate a table up to the largest. -/
+def dedupNum (l : List (Nat × β)) : List (Nat × β) :=
+  if l.foldr (fun p m => max (p.1 + 1) m) 0 ≤ 4 * l.length + 64 then bucketDedup l else l.eraseDups
+
+theorem mem_dedupNum {l : List (Nat × β)} {x : Nat × β} : x ∈ dedupNum l ↔ x ∈ l := by
+  unfold dedupNum; split
+  · exact mem_bucketDedup
+  · exact List.mem_eraseDups
+
 end Dedup
 
-/-- The temporaries a function mentions, each once (`bucketDedup`: a
+/-- The temporaries a function mentions, each once (`dedupNum`: a
 function with a long string initialiser has a temporary per store, so
 removing the duplicates must not be quadratic). -/
-def funcTemps (f : Cfg.Func) : List (Nat × Sty) := bucketDedup (f.blocks.flatMap (blockTemps ·.2))
+def funcTemps (f : Cfg.Func) : List (Nat × Sty) := dedupNum (f.blocks.flatMap (blockTemps ·.2))
 
 theorem mem_funcTemps_iff {f : Cfg.Func} {p : Nat × Sty} :
     p ∈ funcTemps f ↔ p ∈ f.blocks.flatMap (blockTemps ·.2) := by
-  unfold funcTemps; exact mem_bucketDedup
+  unfold funcTemps; exact mem_dedupNum
 
 /-- Set the register of every temporary of the function to zero: the flat
 `Cfg` semantics starts an activation with every temporary zero

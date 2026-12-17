@@ -82,6 +82,32 @@ def tokens(text):
         pos = m.end()
 
 
+def str_units(lit):
+    """The code units of a character string literal `"..."` without its
+    null: escapes `\\ooo` (one to three octal digits), `\\xh...` and the
+    simple ones count one each; other characters one each (the generator
+    writes ASCII only)."""
+    body, n, i = lit[1:-1], 0, 0
+    while i < len(body):
+        if body[i] == "\\" and i + 1 < len(body):
+            i += 1
+            if body[i] in "01234567":
+                k = 0
+                while k < 3 and i < len(body) and body[i] in "01234567":
+                    i += 1
+                    k += 1
+            elif body[i] == "x":
+                i += 1
+                while i < len(body) and body[i] in "0123456789abcdefABCDEF":
+                    i += 1
+            else:
+                i += 1
+        else:
+            i += 1
+        n += 1
+    return n
+
+
 def str_context_ok(toks, i):
     """With strinit: a string literal (or a run of adjacent ones) is in the
     slice only as an array's initialiser, `] = "..."` or `] = {"..."`, or
@@ -98,10 +124,12 @@ def str_context_ok(toks, i):
     if prev[-1:] == ["sizeof"] or (prev[-2:] == ["sizeof", "("] and after == ")"):
         return True
     # The run of literals is the whole initialiser: `] = "..." ;` (or `,`),
-    # `] = {"..."}`; not `{"hi"[0]}`, an element indexing a literal.
+    # `] = {"..."}` (or `{"...",}`); not `{"hi"[0]}`, an element indexing
+    # a literal, nor `{"a", "b"}`.
+    after2 = toks[e + 2][2] if e + 2 < len(toks) else None
     if prev[-2:] == ["]", "="] and after in (";", ","):
         k = j - 2
-    elif prev == ["]", "=", "{"] and after == "}":
+    elif prev == ["]", "=", "{"] and (after == "}" or (after == "," and after2 == "}")):
         k = j - 3
     else:
         return False
@@ -110,7 +138,19 @@ def str_context_ok(toks, i):
     # an assignment `p[0] = "hi"`.
     while k >= 0 and toks[k][2] != "[":
         k -= 1
-    return k >= 2 and toks[k - 1][1] == "id" and toks[k - 2][2] == "char"
+    if not (k >= 2 and toks[k - 1][1] == "id" and toks[k - 2][2] == "char"):
+        return False
+    # A literal longer than the array by more than its null is a
+    # constraint violation (C17 6.7.9p2), which lean-cc rejects
+    # (init.string-too-long) and GCC only warns about.
+    if toks[k + 1][1] == "num" and toks[k + 2][2] == "]":
+        units = sum(str_units(t[2]) for t in toks[j:e + 1])
+        v = toks[k + 1][2]
+        if INT_LIT.match(v):
+            n = int(v, 16) if v[:2] in ("0x", "0X") else int(v, 8) if len(v) > 1 and v[0] == "0" else int(v)
+            if units > n:
+                return False
+    return True
 
 
 def check(text, allow=()):
