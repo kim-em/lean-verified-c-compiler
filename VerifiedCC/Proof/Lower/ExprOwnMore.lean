@@ -21,7 +21,9 @@ import VerifiedCC.Proof.Lower.ExprIte
 * the copy of the chosen operand's value of a `?:` (`Own.condValRight`),
   C's `Red.valR`.
 
-These hold at either flag (`HeadOKAt`). Then `OwnAt.toMR` (a head matches its own code, at either flag) and `own_headOK`: every
+`!e`, `(_Bool)e` and the second operand of `&&` and `||` hold at either
+flag (`HeadOKAt`); the `ptrAdd` and the `?:` copy are still at `false`.
+Then `OwnAt.toMR` (a head matches its own code, at either flag) and `own_headOK`: every
 head other than a combined redex (`CombinedHead`, whose load leads to
 the mid-stage `MidM`) has `HeadOK`.
 
@@ -213,11 +215,10 @@ include hA
 
 /-- **The copy of a `?:`'s chosen operand's value** into the node's
 temporary: C's `Red.valR`. -/
-theorem head_condValRight {fl : Bool} {cnd x y ty fp kb n n₂ t n₅ eb n₃ n₄}
-    (hg : GR L a (.seqd (.cond cnd x y) ty fp kb))
-    (ht : TRAt Y fl (.seqd (.cond cnd x y) ty fp kb)) (hn : n ≤ n₂) (h₂₅ : n₂ < n₅) (h₃₄ : n₃ ≤ n₄)
-    (hmr : MRAt X G ρ m fl kb n₅ [] (some ⟨t, eb⟩) n₃) :
-    HeadOKAt L a X G ρ m fl (.seqd (.cond cnd x y) ty fp kb) n (.instr (.set (⟨n₂⟩ : Temp t) eb)) []
+theorem head_condValRight {cnd x y ty fp kb n n₂ t n₅ eb n₃ n₄} (hg : GR L a (.seqd (.cond cnd x y) ty fp kb))
+    (ht : TR Y (.seqd (.cond cnd x y) ty fp kb)) (hn : n ≤ n₂) (h₂₅ : n₂ < n₅) (h₃₄ : n₃ ≤ n₄)
+    (hmr : MR X G ρ m kb n₅ [] (some ⟨t, eb⟩) n₃) :
+    HeadOK L a X G ρ m (.seqd (.cond cnd x y) ty fp kb) n (.instr (.set (⟨n₂⟩ : Temp t) eb)) []
       (some ⟨t, .temp ⟨n₂⟩⟩) n₄ := by
   have hcu := MRAt.catchUp (m := m) hA hmr rfl (gr_seqd hg) (tr_seqd ht)
   have hb := (MRAt.bounds hmr).1
