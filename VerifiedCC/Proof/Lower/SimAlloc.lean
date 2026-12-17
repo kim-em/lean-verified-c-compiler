@@ -27,7 +27,7 @@ Owner: lane A (`Lower.correct`).
 
 namespace VerifiedCC.Proof.Lower
 
-open CFrontend CFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
 
 /-- The current instances of the slots are the blocks of the objects. -/
 def SlotR (slotOf : String → Option SlotId) (σ : Slots) (locals : String → Option Spike.BlockId) : Prop :=

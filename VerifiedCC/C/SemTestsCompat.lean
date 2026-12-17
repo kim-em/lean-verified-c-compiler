@@ -42,7 +42,7 @@ Enumerated types across units are tested in `SemTestsSmallGaps.lean`
 
 namespace VerifiedCC.C.SemTestsCompat
 
-open CFrontend CFrontend.Ast
+open LeanCFrontend LeanCFrontend.Ast
 open VerifiedCC.C.SemTests (T intTy)
 
 /-- No enumerated types: no entries related, none with a compatible
@@ -223,7 +223,7 @@ theorem bitField_eq_of_beq : ∀ {a b : Option BitFieldLayout}, (a == b) = true 
     obtain ⟨a1, a2, a3, a4, a5⟩ := a
     obtain ⟨b1, b2, b3, b4, b5⟩ := b
     simp only [BEq.beq, instBEqOption.beq] at h
-    simp only [CFrontend.Ast.instBEqBitFieldLayout.beq, Bool.and_eq_true, beq_iff_eq] at h
+    simp only [LeanCFrontend.Ast.instBEqBitFieldLayout.beq, Bool.and_eq_true, beq_iff_eq] at h
     simp [h]
   | none, some _, h => by cases h
   | some _, none, h => by cases h
@@ -333,11 +333,11 @@ def atomicShortQ : QualType := .mk (.atomic (.int .short) 2 2) {} none
 def protoA : FunctionDecl :=
   { SemTests.fd "f" .external .none none with type := .mk intTy [atomicShortQ] false true }
 
-/-- `int f(x) _Atomic short x; { return; }`, its incoming type recorded
-as `_Atomic short`. -/
+/-- `int f(x) _Atomic short x; { return 0; }`, hand-built with the incoming
+type `_Atomic short` (the pinned frontend records `_Atomic int`). -/
 def knrBodyA : FunctionBody :=
-  { params := #[⟨{ name := "x", type := atomicShortQ, align := 2, loc := default }, atomicShortQ, false⟩],
-    locals := #[], body := .ret none, knr := true }
+  { params := #[⟨{ name := "x", type := atomicShortQ, align := 2, loc := default }, atomicShortQ, false, none⟩],
+    locals := #[], body := .ret (some (SemTests.ex (.intConst 0))), knr := true }
 
 /-- The definition, with the prototyped type `int (_Atomic short)` (the
 body still old-style, `knr`), so that the function types are compatible

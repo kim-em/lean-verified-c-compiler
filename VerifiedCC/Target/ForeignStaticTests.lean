@@ -41,7 +41,7 @@ at 4096:
 
 namespace VerifiedCC.Target.ForeignStaticTests
 
-open CFrontend CFrontend.Ast
+open LeanCFrontend LeanCFrontend.Ast
 open VerifiedCC.C VerifiedCC.C.SemTests VerifiedCC.C.SemTestsR1
 open VerifiedCC.Target.X64 (byte)
 

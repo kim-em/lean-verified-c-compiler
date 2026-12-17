@@ -24,7 +24,7 @@ Owner: lane A (`Lower.correct`).-/
 
 namespace VerifiedCC.Proof.Lower
 
-open CFrontend CFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
 
 variable {X : ECtx} {fl : Bool} {β : Type}
 
@@ -1245,6 +1245,9 @@ theorem node_inv : ∀ (ty : QualType) (c : ValueCat) (l : SrcPos) (n : ExprNode
   | _, _, _, .vlaSizeof .. => inv_fail (fun _ _ h => by rw [rvalueNode] at h; exact run_fail h)
   | _, _, _, .vmPtrAdd .. => inv_fail (fun _ _ h => by rw [rvalueNode] at h; exact run_fail h)
   | _, _, _, .vmPtrDiff .. => inv_fail (fun _ _ h => by rw [rvalueNode] at h; exact run_fail h)
+  | _, _, _, .vlaBoundExpr .. => inv_fail (fun _ _ h => by rw [rvalueNode] at h; exact run_fail h)
+  | _, _, _, .vmPtrCompoundAssign .. => inv_fail (fun _ _ h => by rw [rvalueNode] at h; exact run_fail h)
+  | _, _, _, .vmPtrIncDec .. => inv_fail (fun _ _ h => by rw [rvalueNode] at h; exact run_fail h)
   | _, _, _, .complexPart .. => inv_fail (fun _ _ h => by rw [rvalueNode] at h; exact run_fail h)
   | _, _, _, .intPtrAddAssign .. => inv_fail (fun _ _ h => by rw [rvalueNode] at h; exact run_fail h)
   | _, _, _, .atomicLoad .. => inv_fail (fun _ _ h => by rw [rvalueNode] at h; exact run_fail h)
@@ -1321,6 +1324,14 @@ theorem lvalue_inv : ∀ e : Ast.Expr, LInvAt X fl e
   | .mk (.vmPtrAdd ..) _ _ _ => linv_other (by intro _ h; cases h) (by intro _ h; cases h) (by intro _ _ h; cases h)
     (by intro _ _ _ h; cases h)
   | .mk (.vmPtrDiff ..) _ _ _ => linv_other (by intro _ h; cases h) (by intro _ h; cases h) (by intro _ _ h; cases h)
+    (by intro _ _ _ h; cases h)
+  | .mk (.vlaBoundExpr ..) _ _ _ => linv_other (by intro _ h; cases h) (by intro _ h; cases h) (by intro _ _ h; cases h)
+    (by intro _ _ _ h; cases h)
+  | .mk (.vmPtrCompoundAssign ..) _ _ _ => linv_other (by intro _ h; cases h) (by intro _ h; cases h) (by intro _ _ h; cases h)
+    (by intro _ _ _ h; cases h)
+  | .mk (.vmPtrIncDec ..) _ _ _ => linv_other (by intro _ h; cases h) (by intro _ h; cases h) (by intro _ _ h; cases h)
+    (by intro _ _ _ h; cases h)
+  | .mk (.var (.global _ (some _))) _ _ _ => linv_other (by intro _ h; cases h) (by intro _ h; cases h) (by intro _ _ h; cases h)
     (by intro _ _ _ h; cases h)
   | .mk (.complexPart ..) _ _ _ => linv_other (by intro _ h; cases h) (by intro _ h; cases h) (by intro _ _ h; cases h)
     (by intro _ _ _ h; cases h)

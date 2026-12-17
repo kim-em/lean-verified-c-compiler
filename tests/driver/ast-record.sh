@@ -75,7 +75,7 @@ assert r["object"]["sha256"] == hashlib.sha256(open("fnv1a.o","rb").read()).hexd
 assert r["object"]["size"] == len(open("fnv1a.o","rb").read())
 assert set(r["config"]["unitTag"]) == {"tag","namespace","root","path"}
 assert r["config"]["profile"]["overflow"] == "undefined"
-assert "CFrontend" in r["pins"]
+assert "LeanCFrontend" in r["pins"]
 assert r["ast"]["sha256"] == hashlib.sha256(r["ast"]["document"].encode()).hexdigest()
 # Nothing is pruned from the FNV fixture: its AST is its unit.
 assert r["ast"]["sha256"] == r["unit"]["sha256"]
@@ -248,7 +248,7 @@ refused_by "another format" "not an AST record" fnv1a.rec fnv1a.o 'r["format"] =
 refused_by "another producer tool" "another producer" fnv1a.rec fnv1a.o 'r["producer"]["tool"] = "other-cc"'
 refused_by "another producer input" "another producer" fnv1a.rec fnv1a.o 'r["producer"]["input"] = "frozen-ast"'
 refused_by "another toolchain" "another toolchain or other pins" fnv1a.rec fnv1a.o 'r["toolchain"]["pinned"] = "leanprover/lean4:v0"'
-refused_by "another pin" "another toolchain or other pins" fnv1a.rec fnv1a.o 'r["pins"]["CFrontend"] = "0" * 40'
+refused_by "another pin" "another toolchain or other pins" fnv1a.rec fnv1a.o 'r["pins"]["LeanCFrontend"] = "0" * 40'
 refused_by "the right object digest with another size" "the object is not the one the record names" fnv1a.rec fnv1a.o 'r["object"]["size"] += 1'
 refused_by "a unit document not in canonical form (digest right)" "unit document is not the canonical encoding" fnv1a.rec fnv1a.o 'd = json.dumps(json.loads(r["unit"]["document"]), indent=1); r["unit"]["document"] = d; r["unit"]["sha256"] = hashlib.sha256(d.encode()).hexdigest()'
 refused_by "intake inputs of another kind" "intake inputs are of an unknown kind" fnv1a.rec fnv1a.o 'r["intakeInputs"]["kind"] = "origins"'

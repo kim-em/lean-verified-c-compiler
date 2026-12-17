@@ -40,7 +40,7 @@ Owner: lane A.
 
 namespace VerifiedCC.Proof.Iface
 
-open CFrontend CFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower VerifiedCC.Backend.X64
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower VerifiedCC.Backend.X64
 open VerifiedCC.Proof.Lower (Pw lower_ok unit_funcs srcL func_inv)
 open VerifiedCC.Proof.Emit (IfaceMx abiOfSig abiOfSig_fitsRegs optsOf mx_funcsOf_mem unitChecks_of unitChecks_callDeclared
   unitChecks_globals block_mem)

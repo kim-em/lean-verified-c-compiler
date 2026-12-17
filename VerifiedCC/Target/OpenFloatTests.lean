@@ -233,7 +233,7 @@ theorem callIn_needs_fit (I : Image) (s : MachineState) (ctl : List Ctl) (h : He
 
 /-! ### Slots of C types -/
 
-open CFrontend CFrontend.Ast
+open LeanCFrontend LeanCFrontend.Ast
 
 /-- A `long double` has no slot even where it has the format of a
 `double` (a distinct type, outside the slice). -/
@@ -290,7 +290,7 @@ theorem iface_variadic :
       (ifaceOf varUnits ["t0"]).entries = [⟨"t0.cmp", "cmp", ⟨[.int 32, .int 32], some (.int 32)⟩⟩] := by
   decide +kernel
 
-def dblParam (x : String) : Param := ⟨{ name := x, type := dblTy, align := 8, loc := default }, dblTy, false⟩
+def dblParam (x : String) : Param := ⟨{ name := x, type := dblTy, align := 8, loc := default }, dblTy, false, none⟩
 
 /-- A definition `int name(double, ...)` (not variadic) with `n` `double`
 parameters. -/
@@ -307,7 +307,7 @@ theorem iface_entries_fit :
       ["t0"]).entries = [⟨"e8", "e8", ⟨List.replicate 8 (.sse 64), some (.int 32)⟩⟩] := by
   decide +kernel
 
-def longParam (x : String) : Param := ⟨{ name := x, type := longTy, align := 8, loc := default }, longTy, false⟩
+def longParam (x : String) : Param := ⟨{ name := x, type := longTy, align := 8, loc := default }, longTy, false, none⟩
 
 /-- A definition `int mixed(long ×6, double ×8)`, every register of both
 banks. -/
@@ -328,7 +328,7 @@ theorem iface_entries_mixed :
 
 def fltTy : QualType := .mk (.float .float) {} none
 
-def fltParam (x : String) : Param := ⟨{ name := x, type := fltTy, align := 4, loc := default }, fltTy, false⟩
+def fltParam (x : String) : Param := ⟨{ name := x, type := fltTy, align := 4, loc := default }, fltTy, false, none⟩
 
 /-- A unit declares `float ext(float)` and defines `float ff(float)`
 and `static int cmp(int, int)`, which refers to `ext`. -/
@@ -352,7 +352,7 @@ theorem iface_float :
 /-- An old-style definition `int kf(x) float x; { ... }`: its parameter is
 declared `float`, and passed promoted, as a `double` (C17 6.5.2.2p6). -/
 def knrBody : FunctionBody :=
-  { params := #[⟨{ name := "x", type := fltTy, align := 4, loc := default }, dblTy, false⟩], locals := #[],
+  { params := #[⟨{ name := "x", type := fltTy, align := 4, loc := default }, dblTy, false, none⟩], locals := #[],
     body := .ret none, knr := true }
 
 def knrDecl : FunctionDecl := OpenTests.fd "kf" .external .external (some knrBody)

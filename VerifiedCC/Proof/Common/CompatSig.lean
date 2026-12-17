@@ -21,7 +21,7 @@ lowered signature forgets what makes it fail (array lengths, pointees).
 
 namespace VerifiedCC.Proof.Common
 
-open CFrontend CFrontend.Ast VerifiedCC.IR VerifiedCC.Compile.Lower
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile.Lower
 
 theorem tyCompat_void_left {t : CType} (h : C.tyCompat .void t = true) : t = .void := by
   cases t <;> simp_all [C.tyCompat]

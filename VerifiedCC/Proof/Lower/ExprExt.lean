@@ -22,7 +22,7 @@ namespace VerifiedCC.C.Mem
 
 open VerifiedCC.IR
 
-variable (d : String → Option (Nat × CFrontend.Ast.FunType × Bool))
+variable (d : String → Option (Nat × LeanCFrontend.Ast.FunType × Bool))
 
 theorem RevealPtr.ext {m m' : Mem} {p} (h : RevealPtr m p m') : RevealPtr (m.withExt d) p (m'.withExt d) := by
   cases h with
@@ -94,7 +94,7 @@ end VerifiedCC.C.Mem
 
 namespace VerifiedCC.Proof.Lower
 
-open CFrontend CFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
 open VerifiedCC.C.Mem
 
 theorem truth_ext (m : C.Mem) (d) (v : C.Val) : C.truth (m.withExt d) v = C.truth m v := by

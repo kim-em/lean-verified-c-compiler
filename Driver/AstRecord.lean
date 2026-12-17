@@ -5,8 +5,8 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import Driver.CUnit
 import Driver.Pins
 import Driver.Sha256
-import CFrontend.Ast.Json
-import CFrontend.Check.Checker
+import LeanCFrontend.Ast.Json
+import LeanCFrontend.Check.Checker
 
 /-!
 # AST records (`-fvcc-ast-record=FILE`, `--check-ast-record=`)
@@ -33,7 +33,7 @@ replayed compilation.
 
 namespace Driver.AstRecord
 
-open CFrontend VerifiedCC
+open LeanCFrontend VerifiedCC
 
 /-- The record's format word. -/
 def formatName : String := "vcc-ast-record"
