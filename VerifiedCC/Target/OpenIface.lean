@@ -26,6 +26,14 @@ namespace VerifiedCC.Target.Open
 
 open CFrontend CFrontend.Ast
 
+/-- Atomics: compatible bases are accessed alike. -/
+theorem atomicScalarOk_of_compat (T : CFrontend.Target) {a b : CType} (sz : Nat) (h : C.tyCompat a b = true) :
+    C.atomicScalarOk T a sz = C.atomicScalarOk T b sz := by
+  cases a <;> cases b <;> simp only [C.tyCompat, Bool.false_eq_true] at h <;> first | rfl | skip
+  all_goals first
+    | (obtain rfl := IntKind.eq_of_beq' h; rfl)
+    | (rename_i a b; cases a <;> cases b <;> first | rfl | exact absurd h (by decide))
+
 /-- Compatible types have the same scalar size. -/
 theorem scalarSize_of_compat (T : CFrontend.Target) {t t' : CType} (h : C.tyCompat t t' = true) :
     C.scalarSize T t = C.scalarSize T t' := by
@@ -34,6 +42,10 @@ theorem scalarSize_of_compat (T : CFrontend.Target) {t t' : CType} (h : C.tyComp
   all_goals first
     | (obtain rfl := IntKind.eq_of_beq' h; rfl)
     | (rename_i a b; cases a <;> cases b <;> first | rfl | exact absurd h (by decide))
+    | (rename_i a sz _ b sz' _
+       simp only [Bool.and_eq_true, beq_iff_eq] at h
+       obtain ⟨h, rfl⟩ := h
+       simp only [C.scalarSize, atomicScalarOk_of_compat T sz h])
 
 /-- Compatible types have the same ABI width. -/
 theorem abiWidth_of_compat (T : CFrontend.Target) {t t' : CType} (h : C.tyCompat t t' = true) :
@@ -95,6 +107,14 @@ theorem abiSig_of_compat (T : CFrontend.Target) {f f' : FunType} (h : C.funCompa
     have e3 : (abiSlot T r).map some = (abiSlot T r').map some := by rw [hs]
     simp only [e3]
 
+/-- Atomics: compatible bases are accessed alike (across units). -/
+theorem atomicScalarOk_of_compatIn (T : CFrontend.Target) {R E : Nat → Nat → Bool} {a b : CType} (sz : Nat)
+    (h : C.tyCompatIn R E a b = true) : C.atomicScalarOk T a sz = C.atomicScalarOk T b sz := by
+  cases a <;> cases b <;> simp only [C.tyCompatIn, Bool.false_eq_true] at h <;> first | rfl | skip
+  all_goals first
+    | (obtain rfl := IntKind.eq_of_beq' h; rfl)
+    | (rename_i a b; cases a <;> cases b <;> first | rfl | exact absurd h (by decide))
+
 /-- Compatible types have the same scalar size. -/
 theorem scalarSize_of_compatIn (T : CFrontend.Target) {R E : Nat → Nat → Bool} {t t' : CType} (h : C.tyCompatIn R E t t' = true) :
     C.scalarSize T t = C.scalarSize T t' := by
@@ -103,6 +123,13 @@ theorem scalarSize_of_compatIn (T : CFrontend.Target) {R E : Nat → Nat → Boo
   all_goals first
     | (obtain rfl := IntKind.eq_of_beq' h; rfl)
     | (rename_i a b; cases a <;> cases b <;> first | rfl | exact absurd h (by decide))
+    | (rename_i a sz _ b sz' _
+       simp only [Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at h
+       obtain ⟨h, hs | hs⟩ := h
+       · subst hs; simp only [C.scalarSize, atomicScalarOk_of_compatIn T sz h]
+       · cases a <;> simp at hs
+         cases b <;> simp [C.tyCompatIn] at h
+         simp [C.scalarSize, C.atomicScalarOk])
 
 /-- Compatible types have the same ABI width. -/
 theorem abiWidth_of_compatIn (T : CFrontend.Target) {R E : Nat → Nat → Bool} {t t' : CType}
