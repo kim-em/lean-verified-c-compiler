@@ -75,13 +75,19 @@ COMPILER-ARCH.md (*Open points*).
 will be reasons of the source check (row 1), added with the profile's
 intake check (docs/design/CONCURRENCY.md), and each is a completeness gap. The list is partial: the thread-attribute refusals beyond the detach state and the cancellation and cleanup refusals (CONCURRENCY.md, 2.1 and 2.2) are listed there:
 
-* every union type, at any depth, in which two distinct members have
-  overlapping `_Atomic` subobjects (CONCURRENCY.md, 1.2.6). C17 defines
-  these programs (5.1.2.4p35: two atomic accesses do not race; 6.5.2.3,
-  footnote 97: reading another member is type punning), but 5.1.2.4p23
-  restricts an atomic load to the side effects on its own member, which
-  x86 cannot honour because the members share storage (stronger ordering
-  of the stores would not help);
+* the narrowing refusals of CONCURRENCY.md 1.4 (the 2026-12-17
+  ruling), each C17-defined and left out because the first
+  implementation PRs do not need it: `volatile`-qualified atomic types
+  and atomic operations through `volatile` pointers (N1); union types
+  with an `_Atomic` member, and, in a program with atomic operations,
+  union types with a `volatile` member (N2); the GNU `__atomic` and
+  `__sync` builtins on objects whose type is not `_Atomic` (N3); atomic
+  operations on objects that are not lock-free, and `libatomic` calls
+  for objects that are not naturally aligned and of 1, 2, 4 or 8 bytes
+  (N5). The execution-level parts of N3 and N4 (mixed-size or
+  overlapping accesses to atomic storage while another thread is live,
+  in-place reallocation and unmapping of atomic storage) are not intake
+  checks: they are hypotheses of the C17 corollary.
 * calls to `pthread_mutexattr_setrobust`,
   `pthread_mutexattr_setprotocol`, `pthread_mutexattr_setprioceiling`
   and `pthread_mutexattr_setpshared`, and taking their addresses, which

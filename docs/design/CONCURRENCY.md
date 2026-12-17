@@ -131,20 +131,20 @@ disassembly) to `docs/SOURCES.md`.
 - **Release sequences** as C17 defines them (5.1.2.4p10, with the
   "same thread" clause), **synchronizes-with** (5.1.2.4p11, 7.17.4p2–4)
   and **happens-before** (5.1.2.4p16, p18).
-- **Objects that are not lock-free**: the frontend calls `libatomic`'s
-  generic entry points (`__atomic_load` and the rest). These are
-  external calls. Their contracts perform one indivisible operation on
-  the whole object (2.6), for the types 1.2.13 accepts: 1, 2, 4, 8 or
-  16 bytes and naturally aligned (the exact-width path), or over 16
-  bytes (the lock path). **These generic-helper contracts are for
-  generated calls once kim-em/lean-c-frontend#228 reports the
-  lowering's call sites**: until then `Intake` refuses every call to
-  the four generic symbols (`__atomic_load`, `__atomic_store`,
-  `__atomic_exchange`, `__atomic_compare_exchange`), whatever its size,
-  so a runtime-order load of an aligned `_Atomic int` and a 24-byte
-  aggregate load are both refused today. The sized entry points
-  (`__atomic_load_4` and the like) and the lock-free query are usable
-  before the gate.
+- **`libatomic` calls on lock-free objects only.** Objects that are not
+  lock-free are refused (1.4, N5). The frontend calls `libatomic`'s
+  generic entry points (`__atomic_load` and the rest) for an operation
+  whose order is not a constant (1.2.9). These are external calls. Their
+  contracts perform one indivisible operation on the whole object
+  (2.6), which is naturally aligned and of 1, 2, 4 or 8 bytes (the
+  exact-width path). **These generic-helper contracts are for generated
+  calls once kim-em/lean-c-frontend#228 reports the lowering's call
+  sites**: until then `Intake` refuses every call to the four generic
+  symbols (`__atomic_load`, `__atomic_store`, `__atomic_exchange`,
+  `__atomic_compare_exchange`), so a runtime-order load of an aligned
+  `_Atomic int` is refused today. The sized entry points of 1, 2, 4 and
+  8 bytes (`__atomic_load_4` and the like) and the lock-free query are
+  usable before the gate.
 - **Mutexes, condition variables, thread creation and join, and
   allocation**: external calls whose contracts carry the
   synchronisation the standard specifies (7.26.4.3p2, 7.26.5.1p2,
@@ -164,7 +164,7 @@ and each says so: some define what C17 leaves undefined (item 12 makes
 here), and some follow a reading of a clause whose literal text the
 machine does not follow (D15's reading of 7.17.3p13, item 2). Where
 such an item admits an execution that C17 does not, or makes a verdict
-C17 has no clause for (the unordered mixed-width overlap of item 6), the
+C17 has no clause for, the
 C17 corollary excludes it by a stated hypothesis (3.1, 6.2), so the
 validation claim is scoped to the executions it can justify. Each strengthening below is
 one that x86-64 code compiled by the mapping of section 7.1 meets
@@ -246,90 +246,21 @@ anyway; section 5.3 and 7.2 give the argument.
    thread's store and load has no `r1 == r2 == 0` outcome. That is a
    strengthening as far as C17's wording goes. `mfence` drains the
    store buffer, so x86-64 meets it.
-6. **Atomic locations are spans; overlapping atomic union members are
-   refused; mixed-size overlaps are undefined unless ordered.** These
-   are the coordinator's rulings under decision 44.
-   - **The key is the span.** The machine keeps one history, with one
-     modification order, per location (block, offset, width), whatever
-     the type of the access. This is at least as strict as C17, because
-     it fixes a choice rather than widening it. Two atomic accesses of
-     different types to one span arise only in two ways. In allocated
-     storage, a store sets the effective type (6.5p6), and the span is
-     still one scalar object, so one atomic object with one modification
-     order is C17's reading. Otherwise an access through a type the
-     object's effective type does not allow is undefined (6.5p7), so any
-     history is sound.
-   - **Overlapping atomic union members are refused at intake
-     (completeness gap).** `Intake` refuses every union type, at any
-     depth, in which two distinct members have `_Atomic` subobjects
-     whose bytes overlap, whatever their types or widths. C17 defines
-     these programs. A store to one member and an unordered atomic load
-     of another do not race, since 5.1.2.4p35 needs an access that is
-     not atomic (under 1.2.11's reading the two conflict, since their
-     storage overlaps, but both are atomic). Reading the other member is
-     type punning (6.5.2.3, footnote 97). And 5.1.2.4p23 lets the load
-     return only a value stored by a side effect on its own member (or
-     its initial value). The two members share storage, so on x86 the
-     load reads whatever the shared bytes hold: after the first member's
-     store has reached memory and before the second's has, it returns
-     the first store's bits, which C17 forbids. Store buffering is not
-     the cause: the same outcome is possible between two locked stores,
-     so no stronger ordering of the stores would let the refusal be
-     lifted. For example, take a zeroed union of `_Atomic unsigned u`
-     and `_Atomic float f`. A thread relaxed-stores the bits of `1.0f`
-     to `u` and then `2.0f` to `f`, and a peer relaxed-loads `f`. C17
-     allows `0.0f` or `2.0f`; x86 can also give `1.0f`. No source rule
-     can match both, so the shape is refused. **Foreign union storage is
-     outside the C17 corollary**: the refusal cannot see a union defined
-     only in a foreign component, which can hand the units pointers to
-     two overlapping `_Atomic` members. The span key then merges their
-     histories, as for any reused storage. So the corollary has a
-     hypothesis that no execution accesses atomically two distinct
-     overlapping `_Atomic` members of one foreign union (one member
-     alone accessed stays in); the theorem against the target is
-     unaffected. It is listed in `docs/COMPLETENESS.md`. It accepts a
-     union with one `_Atomic` member and a non-atomic member of another
-     type.
-   - **Mixed-size overlaps elsewhere: ordered reuse is defined.** GCC's
-     `__atomic` builtins apply to ordinary objects, and allocated
-     storage can be reused at another atomic type of a different width
-     (6.5p6). So an atomic access can overlap a location with a history
-     at a different offset or width. When every access in the overlapped
-     histories happens before it, the access **retires** them, and its
-     location starts a fresh history from the current bytes, with
-     nothing inherited. **The ordering requirement stays on every
-     retired byte**, not only on the new location: the block keeps, for
-     each byte of a retired span, the join of the clocks of the retired
-     accesses that covered it, **kept by origin** (one join for the
-     `prog` accesses, one for the `env` ones). Every later atomic access
-     must be ordered after those joins over all its bytes, by the clock
-     3.3's race check uses for it (the joined one for an acquire). If it is not,
-     the verdict follows 3.3's rule for origins, with its precedence:
-     `wrong` when any violating pair is a `prog` access unordered with a
-     `prog` one, and `envWrong` only when every violating pair has an
-     `env` access (the generic foreign-call guarantee, 2.6). So a
-     foreign component's four-byte atomic load followed by a unit's
-     unordered one-byte atomic access to the span is the environment's
-     violation; the same holds for the unordered overlap below, whose
-     two accesses' origins decide it. So an access to a byte that the
-     retired span covered and the new location does not is checked too.
-     Then nothing older is visible on x86 either: a store that happens
-     before an access on another thread has drained before that access.
-   - **The unordered remainder is undefined by omission (C17 4p2).** An
-     atomic access that overlaps a history at a different offset or
-     width, and is not ordered after all its accesses, is `wrong`
-     (`envWrong` when every violating pair has an `env` access, by 3.3's
-     precedence). **No explicit clause of C17 makes it undefined.**
-     5.1.2.4 defines the modification order (p7) and the values read
-     (p23) per atomic object and says nothing about overlapping atomic
-     objects of different extents. 6.5p6 takes the effective type from
-     "the last store", which no order fixes here. So the only basis is
-     4p2, behaviour for which the standard gives no definition. For the
-     GNU builtins on ordinary storage, which C17 does not define at all,
-     the same verdict is a restriction. The C-SEMANTICS entry that the
-     implementing PR writes for this verdict is tagged **"UB by omission
-     (4p2)"**. If a later reading finds an explicit clause that defines
-     the case, the entry is revisited.
+6. **Atomic locations are spans** (the coordinator's ruling under
+   decision 44). The machine keeps one history, with one modification
+   order, per location (block, offset, width), whatever the type of the
+   access. This is at least as strict as C17, because it fixes a choice
+   rather than widening it. Two atomic accesses of different types to
+   one span arise only in two ways. In allocated storage, a store sets
+   the effective type (6.5p6), and the span is still one scalar object,
+   so one atomic object with one modification order is C17's reading.
+   Otherwise an access through a type the object's effective type does
+   not allow is undefined (6.5p7), so any history is sound. **Unions
+   with atomic members, mixed-size atomic accesses, and non-atomic
+   accesses to atomic storage while another thread is live are outside
+   the fragment** (1.4, N2 and N3). The retirement rules, the per-byte
+   ordering record and the overlap verdict of earlier drafts are removed
+   by the 2026-12-17 narrowing ruling.
 7. **A compare-exchange needs a writable object even when it fails
    (restriction).** 7.17.7.4p3 calls compare-exchange an atomic
    read-modify-write operation whatever its outcome, and `lock cmpxchg`
@@ -416,8 +347,7 @@ anyway; section 5.3 and 7.2 give the argument.
    is not a mixed-size access. On the target, the sized helpers follow
    the pinned runtime's paths, not the inline mapping of 7.1:
    `__atomic_store_4` is an `xchg` even for a relaxed store, so 5.2
-   interprets their operations by those path-specific rules. Only an
-   access at another offset or width is mixed-size (item 6). Dynamic TLS
+   interprets their operations by those path-specific rules. An access at another offset or width is mixed-size, and refused (1.4, N3). Dynamic TLS
    (the general- and local-dynamic models that `docs/PROFILE.md` lists
    for shared libraries, where a module's block for a thread is
    allocated on first use) is left out of the first version: the theorem
@@ -494,9 +424,7 @@ anyway; section 5.3 and 7.2 give the argument.
     machine takes that reading: unordered accesses through overlapping
     union members, at least one a write and one not atomic, are a data
     race. No implementation gives the literal reading. The C-SEMANTICS
-    entry that the implementing PR writes for this verdict is tagged
-    **"UB by interpretation"**, next to the "UB by omission (4p2)" tag
-    of 1.2.6, so one grep finds both kinds. The two notions answer
+    entry that the implementing PR writes for this verdict is tagged **"UB by interpretation"**. The two notions answer
     different questions (5.1.2.4p4 and 6.5p2) and are kept separate; the
     race check does not use `Touch.Same`. The alternative, per-object
     locations from effective types, is decision D12.
@@ -681,38 +609,21 @@ anyway; section 5.3 and 7.2 give the argument.
     byte. The design keeps GCC's meaning, as the profile's choice for a
     case C17 does not define clearly, and records it in
     `docs/PROFILE.md` (PR C1).
-17. **Overlapping exchange buffers are undefined (restriction).** On the
-    lock path the pinned `__atomic_exchange`, given distinct `val` and
-    `ret`, copies the old object into `*ret` before it reads `*val`, so
-    with partially overlapping buffers the bytes it installs depend on
-    the overlap, and taking `*val` into a copy register first would
-    install other bytes. C17's `atomic_exchange` passes its operand by
-    value, and GCC 11's header passes distinct temporaries, so only the
-    raw GNU builtin reaches this. The contract's precondition requires
-    `val` and `ret` to be disjoint, **and each of them disjoint from the
-    atomic object**. A `ret` equal to the object would make the result
-    write, an ordinary write, clear the object's history (3.2) before
-    the same RMW inserts its replacement after the entry it read.
-    Failing the precondition is the program's undefined behaviour
-    (`wrong`). Since only the GNU builtin, which C17 does not define,
-    can reach this, no C17-defined program is affected.
-18. **A non-lock-free RMW is the frontend's helper load and
-   compare-exchange loop (strengthening).** `casLoop`
-   (`CFrontend/Elab/Body.lean` at `82abe900d`) lowers `x op= v` on an
-   `_Atomic` object that is not lock-free into an `__atomic_load` with
-   the RMW's order less its release part, then a loop of
-   `__atomic_compare_exchange` calls. So the program the semantics sees
-   has more reads than C17's one RMW: for an acquire RMW, the initial
-   load can read a release store and acquire its payload, and the
-   final compare-exchange can then read a later relaxed store of
-   another thread that broke that release sequence. The lowered
-   program reads the payload without a race, while C17's single RMW,
-   reading the later store, does not acquire it. The extra edges are
-   happens-before edges C17 does not give, so the lowering finds fewer
-   races and is more defined, and it restricts only the compiler, whose
-   code is that loop. The C17 corollary is stated for the program after
-   this lowering (3.1). A litmus case (8) runs it, through the driver:
-   a payload read after the RMW is race-free in the lowered program.
+17. **Overlapping exchange buffers are undefined (restriction).** The
+    generic `__atomic_exchange` contract reads `*val` and writes `*ret`
+    as separate ordinary accesses around the atomic exchange (2.6), so
+    with overlapping buffers the bytes it installs and returns depend on
+    the order of those copies. C17's `atomic_exchange` passes its
+    operand by value, and GCC 11's header passes distinct temporaries,
+    so only the raw GNU builtin reaches this. The contract's
+    precondition requires `val` and `ret` to be disjoint, **and each of
+    them disjoint from the atomic object**. Failing the precondition is
+    the program's undefined behaviour (`wrong`). Since only the GNU
+    builtin, which C17 does not define, can reach this, no C17-defined
+    program is affected.
+18. **(Removed by the 2026-12-17 narrowing ruling.)** Objects that are
+    not lock-free are refused (1.4, N5), so no RMW is lowered to a
+    helper load and a compare-exchange loop.
 19. **An access through a zero-size allocation's result is defined
     (strengthening).** `malloc(0)`, `calloc` with a zero size,
     `aligned_alloc(al, 0)` with a supported alignment, and
@@ -850,12 +761,9 @@ A `volatile` access is an observable event (`Event.vol`), but it is not
 atomic. Two `volatile` accesses in different threads that conflict and
 are not ordered by happens-before race, and the race is undefined
 (5.1.2.4p35 makes no exception for `volatile`); that example is of
-non-atomic `volatile` objects. An access to a `volatile _Atomic` object
-that is visibly `volatile` at the access is an atomic operation and a
-`volatile` event, performed in one step; a cast-hidden one is an atomic
-access whose event is dropped (1.4). The sequential atomics PR does this for loads
-and stores, and still refuses `volatile` RMWs, exchanges and
-compare-exchanges (4.2).
+non-atomic `volatile` objects. `volatile`-qualified atomic objects are
+outside the concurrent fragment (1.4, N1), so no access of a unit is
+both an atomic operation and a `volatile` event.
 
 ### 1.4 Known restrictions and imprecisions (interim)
 
@@ -881,9 +789,6 @@ outside the fragment, not given a different meaning.
     (#146: the operand becomes `(long)(T *)n`, undefined for a negative
     `n`); the scaled operators (`++`, `--`, `+=`, `-=`) on an `_Atomic`
     pointer lower otherwise and stay;
-  - `__atomic_test_and_set` and `__atomic_clear` on a `volatile` object
-    of a type other than `unsigned char` (#144: the qualifier is
-    dropped);
   - `__sync_val_compare_and_swap` (and the value-yielding sibling of
     `__sync_bool_compare_and_swap`) on a pointer object (#163: on
     success the lowering yields `expected`, not the value read, which a
@@ -908,10 +813,43 @@ outside the fragment, not given a different meaning.
   step**: a type `atomicScalarOk` rejects (`VerifiedCCSpec/C/Value.lean`),
   such as `_Atomic(float _Complex)` or an `_Atomic` enumeration, though
   the frontend emits `atomicLoad` for it, until a rule for it exists.
-- **Atomic operations on a type that needs a partial-word or mixed
-  helper path** (1.2.13): sizes 3, 5, 6, 7 and 9 to 15, and power-of-two
-  sizes up to 16 with smaller alignment, until the open item "supporting
-  odd-size atomics without a dedicated block" (section 12) is taken up.
+
+**The narrowing refusals (2026-12-17 ruling).** The concurrent fragment
+leaves out these combinations of constructs, which the first
+implementation PRs (C4a–c) do not need. Each is one refusal, and no
+rule of this note specifies them. `Intake` refuses what it can see,
+with a diagnostic naming the refusal. What only an execution shows is
+excluded from the C17 corollary by a stated hypothesis (3.1, 6.2), and
+the step that reaches it goes `wrong`, or `envWrong` when an access of
+origin `env` takes part (3.3's precedence): *less defined than C17,
+blocking* the follow-up that lifts the refusal.
+- **N1. `volatile` atomics**: every `volatile`-qualified `_Atomic` type
+  and `volatile atomic_flag`, wherever it appears in a unit, and every
+  atomic operation or `libatomic` call whose pointer operand or buffer
+  has a `volatile`-qualified pointee. An atomic object defined
+  `volatile` only in a foreign component is accessed as a
+  non-`volatile` atomic object, with no `Event.vol`.
+- **N2. Atomics and unions**: every union type with an `_Atomic` member
+  at any depth, and, in a program with any atomic operation, every union
+  type with a `volatile` member at any depth (which keeps out the
+  `*expected` case of `AtomicUBSome.volExpected`, #337). A union defined
+  only in a foreign component is covered by N3.
+- **N3. Mixed-size and overlapping accesses to atomic storage**:
+  statically, the GNU `__atomic` and `__sync` builtins on an object
+  whose type is not `_Atomic`; in an execution, an atomic access whose
+  bytes overlap a location with an atomic history at another offset or
+  width, and a non-atomic access (a lifetime end excepted, 1.2.10) to a
+  byte of a location with an atomic history while another thread is
+  live.
+- **N4. Reallocated and unmapped atomic storage**, in an execution: a
+  `realloc` that keeps in place a block with a byte in an atomic
+  history, and an unmapping of a page holding a byte of an atomic
+  history while another thread is live.
+- **N5. Helpers beyond 8 bytes**: every atomic operation on an object
+  that is not lock-free, and every call of a `libatomic` entry point
+  for an object that is not naturally aligned and of 1, 2, 4 or 8 bytes
+  (the generic helpers at other sizes, the 16-byte sized entry points).
+  This subsumes 1.2.13's partial-word and mixed-path refusal.
 
 **Known imprecisions (interim).** In these cases the design drops an
 observable `volatile` event that C17 requires, until a named fix. None
@@ -925,61 +863,14 @@ coordinator, after round 90.
 
 - **A `volatile atomic_flag` reached through a `void *`** by
   `atomic_flag_clear` or `atomic_flag_test_and_set` (and their
-  `_explicit` forms), which C17 defines (7.17.8.1 and 7.17.8.2 take
-  `volatile atomic_flag *`): the inline lowering makes an atomic store
-  or exchange of the flag's byte with no `Event.vol` (R11, 4.5). The
-  access stays atomic. The fix is kim-em/lean-c-frontend#177: the
-  inline lowering must use the parameter's qualified type.
-- **A union with a `volatile` member, reached through a `void *`** (a
-  settled ruling), with `int i` and `volatile int v` overlapping: (a)
-  an access to `i` through `&u.i` passed as a `void *` and used as an
-  `int *`, which C17 defines, and which an overlap-only check (`VolTouch`
-  at the resolved bytes) would call a non-volatile access to `v`
-  (`docs/C-SEMANTICS.md`, the union case); (b) an access to `v` itself
-  through the recovered unqualified pointer, undefined by 6.7.3p7. Both
-  are non-`volatile` accesses, with no `Event.vol`, no resolved-object
-  check and no `wrong` for the qualifier, so (a) gets no false `wrong`
-  and (b) is more defined than C17. The exception covers an inline
-  compare-exchange's `*expected` too (4.1). On the target the union has no
-  volatile range (the ranges look at the object's type, not its
-  members: `docs/TARGET-SEMANTICS.md`, *The volatile ranges*), so (a)'s
-  plain `mov` is ordinary there, in the ABI match too. The concurrent wrapper reuses the
-  sequential verdict and adds no volatile check of its own (its overlap
-  check of 3.3 is between atomic histories, not qualifiers).
-- **The out-of-line flag calls on a cast-hidden `volatile` flag**, such
-  as `(atomic_flag_clear)((void *)&f)`: the pinned `libatomic` function
-  makes no `volatile` event (6.2). #177 does not remove this one; it
-  stays until the helper interface carries the `volatile` access.
-- **An out-of-line flag function reached through a foreign pointer** (a
-  foreign component returns `&atomic_flag_clear` or
-  `atomic_flag_test_and_set`, and a unit calls it on a visibly
-  `volatile atomic_flag`): `Intake` refuses taking these functions'
-  addresses in the units (2.6), but cannot see a foreign pointer. The
-  call is an ordinary foreign call under the generic foreign-call
-  contract, with no promise beyond it and no `Event.vol` (2.6). It
-  stays: such a call is outside `libatomic`'s contracts.
-- **A cast-hidden `volatile` object reached by an atomic operation**,
-  such as `atomic_load_explicit((const _Atomic int *)(void *)&v, o)`
-  with `v` defined `volatile _Atomic int`, which C17 defines (the
-  generic functions take `volatile`-qualified pointers). With a runtime
-  `o` the helper call is an ordinary atomic access (R11, 4.5); with a
-  constant order the inline access also has no `Event.vol`, since the
-  pinned frontend's `atomicObjArg` builds the lvalue from the cast
-  pointer's unqualified pointee type, and the generic-helper gate does
-  not apply. #177 does not remove this one either.
+  `_explicit` forms), from a foreign component (N1 refuses the type in
+  the units): the access is an atomic store or exchange of the flag's
+  byte with no `Event.vol`, inline (R11, 4.5) or through the
+  out-of-line function, and also when a unit calls an out-of-line flag
+  function reached through a foreign pointer, an ordinary foreign call
+  under the generic foreign-call contract (2.6).
 
-A `volatile` object that is visible at a call **that lowers to a
-`libatomic` call** (a runtime order or an object that is not
-lock-free) is still refused statically by `Intake` (R11, 4.5, 6.2), so
-these entries cover only what intake cannot see. **R11 also refuses
-the visibly `volatile` flag operations that lower inline** and lose the
-qualifier there (`atomic_flag_clear(&f)` and
-`atomic_flag_test_and_set(&f)` on a visible `volatile atomic_flag`,
-until kim-em/lean-c-frontend#177). A visibly `volatile _Atomic` load or
-store with a constant order on a lock-free object
-(`atomic_load_explicit(&v, memory_order_acquire)`) is not refused: it
-is the supported inline path of R8 and makes its `Event.vol`. C4c
-records these in `docs/C-SEMANTICS.md`, *Known imprecisions*.
+C4c records this in `docs/C-SEMANTICS.md`, *Known imprecisions*.
 
 Tests for this section: deferred to PR C4a.
 
@@ -2339,7 +2230,7 @@ the machine is an `LTS (CState × List TEvent) TEvent`, so `Behaves`,
 section). Its rules cite the paragraphs of 5.1.2.4 and 7.17 they
 implement. A **validation theorem** then proves each finite execution of
 the machine **that meets the corollary's hypotheses** (stated below and
-listed in 6.2; among them, that it reaches no overlap verdict of 1.2.6)
+listed in 6.2; among them, that it reaches no narrowing verdict of 1.4, N3 or N4)
 consistent with an axiomatic transcription of C17's 5.1.2.4 and 7.17.3–4
 (`C17Exec.Consistent`, written paragraph by paragraph from the C17
 wording, outside the trusted base). It also proves that the machine
@@ -2358,20 +2249,16 @@ theorem is therefore stated for executions in which **the unwitnessed
 channel edges, taken together, are redundant**: with every unwitnessed
 edge removed at once, and happens-before recomputed from the witnessed
 edges only, every read has the same eligible entries, and **every
-violating pair is the same, with the same classification** (race,
-overlap or lifetime, and its origins), not only every step's verdict:
+violating pair is the same, with the same classification** (race or lifetime, and its origins), not only every step's verdict:
 with A and B reading `x` and C writing it, A unordered with C and B
 ordered before C only by an unwitnessed channel, C's step is `wrong`
 either way, but removing the channel adds the pair (B, C), so the
-execution relies on the channel. That holds for every race pair, every
-**overlap pair** (1.2.6: a retirement that is ordered only through an
-unwitnessed edge is unordered without it) and every **lifetime verdict**
+execution relies on the channel. That holds for every race pair and every **lifetime verdict**
 (1.2.10: an access ordered before its object's end only through an
 unwitnessed edge is a lifetime violation without it). That is what
 "relies on" means below: an execution is outside the corollary exactly
 when removing all its unwitnessed edges together changes a read's
-eligible entries or the set of violating pairs (race, overlap or
-lifetime) or any pair's classification. Edges are removed all at once,
+eligible entries or the set of violating pairs (race or lifetime) or any pair's classification. Edges are removed all at once,
 not one at a time: two unwitnessed edges that both order one payload
 write before one read are each redundant alone, but removing both
 exposes the race. A witnessed edge is one where the release and the
@@ -2408,8 +2295,7 @@ the trusted definition to the standard's own formulation. Decision D1.
 The machine allows a subset of C17's executions (section 1.2). **Under
 the hypotheses below and in 6.2**, every execution it allows is one
 C17's **memory model** allows, and it detects every race in every
-execution it allows; an execution outside them (one with an overlap
-verdict of 1.2.6, say) is covered by the refinement theorems only. The
+execution it allows; an execution outside them (one with a narrowing verdict of 1.4, say) is covered by the refinement theorems only. The
 internal transcription `C17Exec.Consistent` uses byte-level locations
 (below); the C17 corollary adds the hypotheses that tie it to C17's own
 conflict relation. These are claims of memory-model consistency, not of
@@ -2431,13 +2317,9 @@ covered as a memory-model execution. Both claims are about the program
 **after the normalisations of 1.2**: `consume` read as `acquire`
 (1.2.1), the atomic operators sequenced like calls (1.2.8),
 `atomic_init` as a relaxed store (1.2.12), and the runtime orders the
-frontend makes `seq_cst` (1.2.14), and the non-lock-free RMWs lowered to
-a helper load and a compare-exchange loop (1.2.18); and they exclude
+frontend makes `seq_cst` (1.2.14); and they exclude
 executions that access a zero-size allocation's result (1.2.19),
-executions that access atomically two distinct overlapping `_Atomic`
-members of one **foreign union** (1.2.6, the same predicate: the span key merges
-their histories; a union with one `_Atomic` member and an overlapping
-ordinary member stays in, by 1.2.11's extension), executions in which a
+executions that reach a **narrowing verdict** of 1.4 (N3 or N4: among them, atomic accesses to two overlapping `_Atomic` members of a foreign union), executions in which a
 **folded lock-free query's argument** would, evaluated as C17 requires,
 race or be undefined (1.2.15), and executions with **any
 compare-exchange whose comparison covers padding or other undefined
@@ -2466,23 +2348,11 @@ program under that transcription. It agrees with C17's own conflict
 relation on executions in which no two accesses of different threads
 touch different bytes of one scalar object, **or different bytes of one
 run of adjacent bit-fields through representation accesses** (1.2.11),
-which a hypothesis of the C17 corollary states. Accesses through
-distinct overlapping members of a union (an `_Atomic unsigned char a`
-and an `unsigned char b`, or an `int` and a `float`) conflict under
-1.2.11's reading, and `C17Exec.Consistent`'s conflict relation is
-transcribed with that reading, so the corollary covers those executions
-as races. **The same reading makes an ordinary member's write a side
-effect on the atomic member**: with `_Atomic unsigned char a` and
-`unsigned char b` overlapping, a thread that stores `0` to `a`, writes
-`1` to `b` and then relaxed-loads `a` gets `1` here (the write clears
-`a`'s history, 3.2). Under 1.2.11's reading the write to `b` modifies
-`a`'s storage, so the transcription counts it as a side effect on `a`,
-last in its modification order (the race check orders it after every
-earlier access), and 6.5.2.3's footnote 97 gives its value as the
-reinterpreted bytes; 5.1.2.4p23 is then met, and the execution is
-consistent. A write to `b` from another thread that is unordered with
-the accesses to `a` is still a race (`wrong`). Outside those cases the
-two conflict relations agree. For the original C17 program the machine
+which a hypothesis of the C17 corollary states. Accesses through distinct overlapping members of a union (an `int`
+and a `float`) conflict under 1.2.11's reading, and
+`C17Exec.Consistent`'s conflict relation is transcribed with that
+reading, so the corollary covers those executions as races. Outside
+those cases the two conflict relations agree. For the original C17 program the machine
 can miss a race that only the weaker ordering exposes: a `consume` load
 that reads a release store, followed by an ordinary read that carries no
 dependency from it, is ordered after the release here and not in C17
@@ -2508,11 +2378,10 @@ happen before. -/
 abbrev Clock := TId → Nat
 
 /-- An atomic location: a block, an offset and a width (1.2.6), with
-no type. The width is 1, 2, 4 or 8 for the units' atomics, and the
-object's size for an object accessed through `libatomic` (2.6). Every
+no type. The width is 1, 2, 4 or 8 (1.4, N5). Every
 atomic access to a span uses that span's history: a typed access, a
-sized helper call (`__atomic_load_4` and the like, which carries only
-an address and a width), a GNU builtin on ordinary storage, and the
+`libatomic` call (`__atomic_load_4` and the like, which carries only
+an address and a width), and the
 byte access through `derefAs p ucharT` (4.5) that lowers
 `atomic_flag_test_and_set` and `atomic_flag_clear`. Tests that mix these forms: deferred to PR
 C4a. -/
@@ -2589,12 +2458,7 @@ bytes in `m` are those of the last entry of `mo ℓ`. Non-atomic accesses
 read and write `m` directly. In an execution without races, a non-atomic
 read of a non-atomic scalar sees the unique visible side effect
 (5.1.2.4p20 and NOTE 9), which for a location without a history is the
-last write in the interleaving. **What decides is whether the span has
-an atomic history, not its declared type**: two threads can make GNU
-atomic stores to an ordinary `int`, and a plain read after joining both
-is race-free although the two stores are unordered; the span has a
-history, so the read gets the last entry of its modification order,
-as below. That rule does not select a write for a
+last write in the interleaving. That rule does not select a write for a
 representation read of an atomic object, such as a `memcpy` of it,
 whose writes need not be ordered with each other. **The model's rule
 for such a read is the last entry of the object's modification
@@ -2615,9 +2479,7 @@ access to `ℓ` creates that entry. This covers:
   of atomic type is initialised as its non-atomic type");
 - but **not `atomic_init`** (7.17.2.2). It reaches the semantics as a
   relaxed atomic store, by two routes: the frontend lowers
-  `__c11_atomic_init` to a relaxed `atomicStore` for a lock-free object
-  and to a generic `libatomic` store otherwise
-  (`CFrontend/Elab/Body.lean` at `82abe900d`, the revision this design
+  `__c11_atomic_init` to a relaxed `atomicStore` for a lock-free object (`CFrontend/Elab/Body.lean` at `82abe900d`, the revision this design
   was reviewed against and the one `origin/main`'s `lake-manifest.json`
   pins), and GCC 11's
   `<stdatomic.h>` defines the `atomic_init` macro as a relaxed
@@ -2631,34 +2493,16 @@ non-atomic initialising write; 7.17.2.1p3 for a declaration initialised
 with `ATOMIC_VAR_INIT`: "concurrent access to the variable being
 initialized, even via an atomic operation, constitutes a data race";
 7.17.2.2p3 says the same of the public `atomic_init`, 1.2.12). A
-non-atomic write to bytes of a location with a history removes the
-history (`mo ℓ := none`). The race check has shown that every earlier
-access to the location happens before the write, so the write is last in
-the modification order (5.1.2.4p25), and by write-read coherence every
+non-atomic write to bytes of a location with a history is made only
+while no other thread is live (1.4, N3). It removes the history
+(`mo ℓ := none`). The race check has shown that every earlier access
+to the location happens before the write, so the write is last in the
+modification order (5.1.2.4p25), and by write-read coherence every
 later read must read it or a later store (5.1.2.4p31). The implicit
-initial entry is exactly that, **and it keeps its writer**: it is a
-modification by the writing thread with **no head of its own**: it is
-not an atomic operation, so a release fence before it heads nothing
-(7.17.4p2–3 need an atomic operation after the fence). It continues
-every release sequence of the removed history whose head entry was
-written by the same thread and still qualifies at the removed last
-entry (3.5; the same-thread clause of 5.1.2.4p10 is about the head's
-thread, not the predecessor's), so those heads are kept on it. Under 1.2.11's union reading this is what
-makes a later acquire that reads the ordinary write synchronize with the
-writer's earlier release. Views that name a removed entry are then void. **Every ordinary
-write sets the implicit entry so**, with or without a history to remove
-(`u.b = 2` after `u.b = 1`), the previous implicit entry standing for
-the removed last entry: its bytes, writer and heads are the last
-ordinary write's. An implicit entry that stands for no ordinary write
-has no writer and no head: the startup memory, an object's
-indeterminate bytes before its first write (1.2.12), and the fresh
-location after a retirement (1.2.6).
-**The removal keeps the span's ordering record**: it is the same
-per-byte, per-origin record as a retirement's (1.2.6): the block keeps,
-for each byte of the removed history's span, one join of the clocks of
-its `prog` accesses and one of its `env` accesses, so a later atomic
-access of another offset or width must still be ordered after them, and
-its verdict follows the origins of the pairs it violates.
+initial entry is exactly that, with no writer and no head: no other
+thread is live to read it, and a thread created later is ordered after
+it by its creation (2.2). Views that name a removed entry are then
+void.
 
 Tests for this section: deferred to PR C4a.
 
@@ -2760,8 +2604,7 @@ a litmus test deferred to PR C4d.
 state (on `origin/main` since `33f6e0af`), whose event sequencing the
 concurrent wrapper reuses, **but not its memory transition**: a step
 that makes several events (the uses on `origin/main`, such as a
-`volatile` `+=` or `++`; a `volatile` atomic RMW, exchange or
-compare-exchange would be one too, but stays refused, below) takes one
+`volatile` `+=` or `++`; `volatile` atomics are refused, 1.4, N1) takes one
 silent step to `State.emit evs s'`, with its whole memory effect
 applied, and `Step.emitCons` then emits the events one per step. In the
 concurrent machine, **other threads may step between those events**, so
@@ -2791,14 +2634,7 @@ with the read's event, and the write, with its race check and its effect
 on memory, with the write's event, deferred like `Red.defer`'s store
 (4.1). So if one thread reads `v`, another makes the load of `v++`, and
 the first then calls `_Exit` before the store, no write is recorded and
-there is no race, as in the target trace, which has two reads. **A
-`volatile` atomic RMW, exchange or compare-exchange stays refused** in
-milestone 10, as the atomics PR refuses it (4.2, 5.2): its lowering is
-one locked instruction, and a target step emits at most one event, so
-supporting it needs a target emission rule for several events of one
-instruction. That is future work, outside the PR plan (4.2, R8: decision 50). Under the
-interleaving rule above, the matching source execution would emit the
-events with no other thread's step between, which the rule allows.
+there is no race, as in the target trace, which has two reads.
 
 **Who a race is charged to does not depend on which access comes
 second.** Every record keeps its origin (`Origin`, 3.2). A race between
@@ -2813,8 +2649,7 @@ of its source and writes of its destination, a list's operations) before
 it chooses the verdict, and a separately scheduled phase (a pending
 write, a later event) is its own step, so a prefix that stops before it
 does not count it. **The precedence spans every check of the access**,
-not only the race check: the race check, the different-width overlap
-check (1.2.6) and the lifetime check of the step are all evaluated
+not only the race check: the race check, the narrowing checks (1.4, N3 and N4) and the lifetime check of the step are all evaluated
 before the verdict is chosen, and any `prog`-with-`prog` violation among
 them gives `wrong`. The check looks at the records of both
 origins, so a unit's read that races with an earlier write the
@@ -3025,13 +2860,11 @@ below). The label `acc : AtomicAcc` is one of:
   atomic read first and the `*expected` read after it, on both paths,
   and their docstrings note that with one thread the order of the two
   reads is not observable and C17 does not fix it. **The concurrent
-  machine fixes its own order, as a concurrency-layer rule** (below): on
-  the inline and exact-width paths the `*expected` read comes first,
-  checked with the pre-step clock, as GCC's `mov` of `*expected` comes
-  before the `lock cmpxchg`; on the `libatomic` lock path the atomic
-  read comes first (5.4). A failure acquire therefore orders the
-  write-back, and on the lock path the `*expected` read, but on the
-  other paths not the earlier read of `*expected`. **The phases reuse
+  machine fixes its own order, as a concurrency-layer rule** (below):
+  the `*expected` read comes first, checked with the pre-step clock, as
+  GCC's `mov` of `*expected` comes before the `lock cmpxchg`. A failure
+  acquire therefore orders the write-back, but not the earlier read of
+  `*expected`. **The phases reuse
   the sequential subrules, not the whole `AtomicStep`**, because the
   `*expected` read must be able to run where no `AtomicStep` exists:
   with a readable `expected` and a null atomic operand, a peer can call
@@ -3101,9 +2934,8 @@ The concurrent machine refines `Step.atomic` by reading the label.
   failures of `*expected`, and `AtomicUBSome.volExpected` (origin/main,
   `VerifiedCCSpec/C/Atomic.lean`), a `*expected` that touches an object
   defined `volatile` through the non-volatile `C *` lvalue (6.7.3p7,
-  7.17.7.4p1), which needs no history entry (R12); at a union with a
-  `volatile` member it treats the bytes as non-volatile, with no `wrong`
-  (1.4's settled exception, both of its cases). (2) **The comparison
+  7.17.7.4p1), which needs no history entry (R12); a union with a
+  `volatile` member is refused (1.4, N2). (2) **The comparison
   phase** selects the history entry (3.4) and compares it with the saved
   operand, which decides the outcome: on success it is the atomic RMW,
   with its acquire, if any, joined before its head is taken (3.3), and
@@ -3141,13 +2973,9 @@ The concurrent machine refines `Step.atomic` by reading the label.
   even on failure (a `desired` from a non-void function that falls off
   its end, 6.9.1p12), so the comparison phase checks it before either
   outcome. **The write-back is an ordinary write in every respect**, so
-  it goes through 3.2's ordinary-write rule: when `*expected` overlaps
-  an atomic history (with `_Atomic int a` and `int b` overlapping in a
-  union, `&u.b` passed as `expected` for a compare-exchange on `u.a`),
-  it updates that history as any ordinary write of `b` does (1.2.11's
-  extension: a store to `a`, latest in its order), even for a spurious
-  weak failure that writes back the same bits. The pending phase lets
-  the source match that prefix. Other interleavings commute as before:
+  it goes through 3.2's ordinary-write rule and N3 (1.4) when
+  `*expected` overlaps an atomic history, even for a spurious weak
+  failure that writes back the same bits. Other interleavings commute as before:
   an access by another thread in between either touches other memory or
   conflicts with the write-back, and is then a race in either order.
 - An `access` with `read = some v` is a load from the history: the
@@ -3342,26 +3170,12 @@ choices:
 - **R6** (`consume`): the labels record `consume` as `acquire` (1.2.1).
   The validity checks of constant orders are the frontend's; runtime
   orders are checked by the helpers' preconditions (2.6).
-- **R8** (`volatile _Atomic`): a `volatile` atomic load or store is one
-  step with both effects, the atomic access and the `Event.vol`. A
-  `volatile` RMW, exchange or compare-exchange is still refused. The
-  source side is no longer the blocker: `origin/main` has ordered
-  multi-event steps (`State.emit`, `Step.emitCons`, 3.3). What remains
-  is the target: one locked instruction would have to emit several
-  events (3.3, 5.2). The concurrent machine inherits that refusal. Under the ABI
-  relation (decision 50) the emission limit goes, but lifting it still
-  needs the instruction's read and write matched to the two volatile
-  events and the locked instruction shown indivisible against them. **A
-  `volatile` atomic load or store takes its own concurrent rule**: the
-  atomics branch (`origin/sem-atomics` at `d56b774c`) makes it
-  `Step.atomicVol`, whose outer step carries `Event.vol` and not the
-  `AtomicAcc` label, which is only in the nested `AtomicVolStep`
-  derivation. The concurrent rule takes the label from that derivation
-  and treats the access exactly as `Step.atomic`'s rule does (history
-  entry, acquire or release, race records), tagged with the thread, with
-  the `Event.vol` carrying the value of the chosen entry; and
-  `Step.atomicVolUB` is checked against the same entry as R12 says for
-  `Step.atomicUB`.
+- **R8** (`volatile _Atomic`): the atomics PR makes a `volatile`
+  atomic load or store one step with both effects, the atomic access
+  and the `Event.vol` (`Step.atomicVol`), and refuses a `volatile` RMW,
+  exchange or compare-exchange. The concurrent fragment refuses every
+  `volatile` atomic (1.4, N1), so the concurrent machine has no rule
+  for `Step.atomicVol`.
 
 One requirement is new:
 - **R12. Undefined behaviour of an atomic operation is checked against
@@ -3430,8 +3244,7 @@ One requirement is new:
 - **R13. `_Atomic` aggregates reach the helper contracts.** On the
   `atomics` branch the sequential layer refuses atomic objects that are
   not scalars (`atomicScalarOk`), so `objSize` cannot size their
-  storage, and a 16- or 24-byte `_Atomic struct` never reaches a
-  `libatomic` call. GCC's public `atomic_flag` is an atomic structure
+  storage. GCC's public `atomic_flag` is an atomic structure
   too. So object layout and intake for `_Atomic` structures and unions
   (sized as their non-atomic type; allocated, laid out and accessed at
   the recorded **atomic** type's alignment, which C17 6.2.5p27 lets
@@ -3547,50 +3360,16 @@ Tests for this section: deferred to PR C4a.
   distinction at preprocessing), not only the `__c11_atomic_init`
   builtin, since GCC 11's header expands `atomic_init` to a relaxed
   store.
-- **R11.** An atomic operation on a `volatile` object **that lowers to a
-  `libatomic` call**, because its order is not a constant or because the
-  object is not lock-free, is rejected by the frontend, or keeps the
-  qualifier through the helper call. Today `genLoad` passes the address
-  as `void *`, so the `libatomic` call loses the `volatile`, and the
-  access would make no `Event.vol` where the same access with a constant
-  order makes one. `__c11_atomic_load` of a non-lock-free object takes
-  the same `genLoad` route with a constant order. The proposal is
-  rejection: a runtime-order load of a `volatile _Atomic int`, and a
-  constant-order load of a `volatile _Atomic` 16-byte structure, are
-  both refused, **with R11's own diagnostic**: before
-  kim-em/lean-c-frontend#228 intake refuses every generic helper call
-  anyway, so the gate alone would hide a missing R11. **The same holds
-  for a `volatile` buffer argument** (`out`, `val`, `ret`, `expected`,
-  `desired`): `typedBuf` refuses a `volatile` buffer for the inline
-  lowering, but the fallback passes it as `void *`, so a generic
-  `__atomic_load` from an ordinary object into a `volatile` result
-  buffer would make an ordinary `writeRep` with no `Event.vol`. It is
-  refused too, **with R11's diagnostic** (or with the pre-lowering check
-  tested directly), since before #228 the gate alone would refuse the
-  call. **What intake cannot see is treated as non-`volatile`.** A cast
-  through `void *` removes the qualifier without any non-volatile lvalue
-  access (`atomic_load_explicit((const _Atomic int *)(void *)&v, o)`
-  with a runtime `o` and `v` defined `volatile _Atomic int`). The helper
-  call is then an ordinary atomic access with no `Event.vol`, a weaker
-  guarantee recorded in 1.4, and not a `wrong` (decision 72). **The
-  `atomic_flag` operations** are lowered inline at the reviewed revision
-  (`__atomic_clear` and `__atomic_test_and_set`, through `derefAs p
-  ucharT`), and for GCC's structure-based `atomic_flag` that cast drops
-  `volatile`: a clear of a `volatile` flag would lose its write event,
-  and a test-and-set would get past the refusal of `volatile` RMWs. R11
-  covers them too: the frontend keeps the qualifier, or refuses
-  `atomic_flag_clear` and `atomic_flag_test_and_set` (and their
-  `_explicit` forms) on a `volatile` flag. **A cast-hidden flag is
-  treated as non-`volatile` here too.** A `volatile atomic_flag` passed
-  through a `void *` variable reaches the inline lowering with no
-  qualifier in sight, and 7.17.8.1 and 7.17.8.2 take `volatile
-  atomic_flag *`, so the call is defined in C17. The root cause is the
-  frontend: its inline lowering drops the qualifier of the parameter
-  type, which C17 makes part of the access (kim-em/lean-c-frontend#177).
-  Until #177 is fixed, the inline access is the frontend's atomic store
-  or exchange of the flag's byte (`atomicStore`, `atomicExchange`, as
-  for a non-`volatile` flag), with its atomic label and no `Event.vol`
-  (1.4). This is the first item of the frontend request (11).
+- **R11** (subsumed by N1, 1.4). An atomic operation on a `volatile`
+  object, or with a `volatile` buffer argument (`out`, `val`, `ret`,
+  `expected`, `desired`), is refused whatever path it lowers to, so the
+  `libatomic` lowering's loss of the qualifier (`genLoad` passes the
+  address as `void *`) is never reached. What intake cannot see, a
+  foreign `volatile atomic_flag` reached through a `void *`, is treated
+  as non-`volatile` (1.4's imprecision): the pinned frontend's inline
+  flag lowering drops the parameter type's qualifier
+  (kim-em/lean-c-frontend#177). This is the first item of the frontend
+  request (11).
 
 Tests for this section: deferred to PR C4d.
 
@@ -3604,8 +3383,7 @@ drain, and `mfence` is Intel's SDM, and the bench machine is an AMD
 host, for which no recorded source states them (the design's sources
 are C17, the SDM, the GCC manual, POSIX and observed behaviour). So
 `docs/TRUST.md` records "the host implements the x86-TSO properties of
-SDM 11.2.2–11.2.4 that 5.2 models" as a hardware premise, sourced for
-Intel and unsourced for AMD, beside the 16-byte atomicity premise, and
+SDM 11.2.2–11.2.4 that 5.2 models" as a hardware premise, sourced for Intel and unsourced for AMD, and
 the hardware litmus runs (8) check its forbidden outcomes on the bench.
 Kraken is sequential: a locked instruction means the same as its
 unlocked form (`Instr.regular … lock`, "a single thread cannot observe"
@@ -3695,8 +3473,7 @@ Steps:
   thread, the volatile ranges of its TLS instance, added at `spawn` (and
   for the initial thread from `Tso.MainTls`) and removed at `threadEnd`,
   and the check covers them too. **An access that the source treats as
-  non-volatile is the exception** (1.4, decision 72): a volatile flag or
-  `_Atomic` object reached through `void *` gets no `Event.vol`, though
+  non-volatile is the exception** (1.4, decision 72): a foreign volatile flag or `_Atomic` object reached through `void *` (1.4, N1) gets no `Event.vol`, though
   its target access touches a volatile range, fixed or live TLS. The
   image records the instructions that lower inline atomic operations,
   the inline flag operations among them, in a table like `vol`. Such an
@@ -3713,10 +3490,7 @@ Steps:
   volatile access and let the trace match another source execution (a
   relaxed flag that decides whether a genuine volatile load runs, with
   the skipped branch as the alternative). Unrecorded instructions keep
-  the check. The `seq_cst` store to a `volatile _Atomic` object is an `xchg` with
-  memory (7.1), a read and a write of one span, so PR C2 adds a checked
-  `xchg` case to `Open.Step.vol` that emits one volatile write event
-  with the value written. When thread `t`
+  the check. When thread `t`
   executes an instruction that the correspondence marks, the step emits
   `(t, Event.vol …)` with the address, width and value of the marked
   access, the value read (through the buffer) or written (as it enters
@@ -3781,47 +3555,23 @@ Steps:
     store order below and the buffering it permits; the helpers' code is
     not modelled. **The runtime is pinned on its own**, not through the
     compiler, by package and hash in `docs/TRUST.md`, checked by the
-    hardware tests. A naturally aligned object of 1, 2, 4 or 8 bytes
-    takes the **word path**. **The sized symbols
-    act on their full width `N`**, except `__atomic_test_and_set_N`,
-    which reads and writes one byte for every `N`, so its footprint and
-    history key are the byte at its address. Where the store order
-    matters, the note says so in one sentence per helper:
+    hardware tests. Every supported object is naturally aligned and of 1,
+    2, 4 or 8 bytes (1.4, N5) and takes the **word path**, which C5's
+    validation checks. **The sized
+    symbols act on their full width `N`**, except
+    `__atomic_test_and_set_N`, which reads and writes one byte for every
+    `N`, so its footprint and history key are the byte at its address.
+    Where the store order matters, the note says so in one sentence per
+    helper:
     - **the 1-, 2-, 4- and 8-byte store, exchange, RMW and
-      compare-exchange are locked whatever the order** (`__atomic_store_4` is an `xchg` even for a
-      relaxed store), so they drain, unlike the units' inline relaxed
-      and release stores (7.1). A load is a plain `mov` with no drain;
+      compare-exchange are locked whatever the order**
+      (`__atomic_store_4` is an `xchg` even for a relaxed store), so
+      they drain, unlike the units' inline relaxed and release stores
+      (7.1). A load is a plain `mov` with no drain;
     - **the exact-width exchange writes `*ret` after its release**, so
-      the result can still be buffered at return;
-    - **the lock-path exchange writes `*ret` between its acquiring read
-      and its releasing install**, so a peer that acquires the
-      replacement is ordered after the result copy;
-    - **the lock path ends with a locked release** (the unlock of its
-      hashed lock), so its list ends with a `drain` after its last write
-      and the helper never returns with a result copy buffered;
-    - **the 16-byte store, on the resolved AVX path, is a plain vector
-      store followed by a fence**, so its place in S (7.2) is the store's
-      reaching memory, not the fence's completion, since a peer's
-      `seq_cst` load can read it before the fence completes (7.17.3p6).
+      the result can still be buffered at return.
 
-    **A naturally aligned 16-byte object takes a path the helper selects
-    at run time from the CPU's features.** The model fixes one, the AVX
-    path, under three premises recorded in `docs/TRUST.md`: the resolved
-    path itself, **OS enablement of the AVX state** (CPUID.1:ECX.OSXSAVE
-    set, and `XCR0` bits 1 and 2 set), which the pinned resolver does
-    not check, and **single-copy atomicity of aligned 16-byte vector
-    loads and stores on the host** (SDM 11.1.1, for Intel with AVX; no
-    recorded source for the AMD bench host, 5.1), checked by the harness
-    at startup and the tearing test (8). The other dispatch paths are outside the
-    theorem. Any larger object, or one that no aligned 16-byte word
-    contains, takes the **lock path**, which needs an empty buffer. **A
-    lock-path call can block for ever**: the pinned routine takes
-    several hashed locks, which can deadlock; they are
-    environment-private contract state, and a waiting call stays pending
-    on both sides. C17 promises no progress for an atomic object
-    that is not lock-free, so this is the runtime's behaviour, not a
-    departure, and `docs/TRUST.md` records it with the other `libatomic`
-    facts. **Mappings are page-granular.** `Open.Ops.alloc` does not
+    **Mappings are page-granular.** `Open.Ops.alloc` does not
     change mappings: it requires the allocation's bytes to be mapped
     already and updates only the heap
     (`VerifiedCCSpec/Target/X64/Open.lean`). What maps or unmaps bytes
@@ -3835,23 +3585,7 @@ Steps:
     statements' premise `Tso.PageMapped s₀` (6.2), and the preservation
     obligation falls on `Open.Scribble` steps, the only environment
     transitions that change mappings; allocation bookkeeping leaves them
-    alone. **The supported paths are decided by the type** (restriction
-    1.2.13). Accepted programs make atomic operations only on three
-    kinds of object (the generic-helper forms only after the
-    kim-em/lean-c-frontend#228 gate, 1.1; before it, through the sized
-    entry points and inline code):
-    - naturally aligned objects of 1, 2, 4 or 8 bytes (the word path);
-    - naturally aligned 16-byte objects (the 16-byte entry points,
-      selected by CPU);
-    - objects over 16 bytes (the lock path).
-
-    Intake refuses the types that would reach the partial-word or mixed
-    paths. One mixed case is a 9-byte object at offset 0 of an aligned
-    16-byte word. On the pinned runtime its generic load reaches
-    `__atomic_load_16`, a `vmovdqa` with no lock on the AVX path, while
-    its compare-exchange takes the mutex-and-copy path, so a load could
-    see a compare-exchange's copy half done. C5's validation checks the
-    path each accepted combination takes against this list;
+    alone;
   - acquire and release fences do nothing;
   - **`syncRel k` is buffered**: it appends a release marker to the
     thread's buffer, and the release becomes acquirable on the target
@@ -4002,10 +3736,7 @@ The source never needs to place a store before a published entry.
   access in one step, so it treats every access as indivisible. SDM
   11.1.1 guarantees that for naturally aligned accesses of up to 8
   bytes, unaligned ones within a cache line, locked instructions
-  (11.1.2), and, on processors that enumerate AVX, the 16-byte accesses
-  of `MOVDQA`, `MOVAPS`, `MOVAPD` and their VEX.128 forms (`VMOVDQA`
-  among them) on aligned operands. That last case is what makes the
-  16-byte helper load of 5.2 indivisible. An access split across cache lines, or a wider plain access
+  (11.1.2). An access split across cache lines, or a wider plain access
   (SSE, `rep movs`), may be split on the hardware, and the split is observable only to a
   concurrent conflicting access. Such an access corresponds to a source race,
   charged by the origins of the two accesses (3.3): `wrong` when both
@@ -4650,7 +4381,7 @@ This table is what GCC 11.5.0 emits at `-O2` (observed), what
 | fence `acquire`, `release`, `acq_rel` | nothing (a compiler barrier) | TSO already orders everything but older writes against later reads |
 | fence `seq_cst` | `mfence` (the asm library); GCC 11 emits `lock or $0, (%rsp)` | both drain the buffer and are totally ordered |
 | `atomic_signal_fence`, any order | nothing | no signal handlers in the model |
-| objects that are not lock-free, sizes over 8 | calls to `libatomic` | external calls, under their contracts |
+| objects that are not lock-free, sizes over 8 | refused (1.4, N5) | |
 
 **Notes on the compound read-modify-write row.**
 - **The row is chosen by the computation type, not the object's type.**
@@ -4675,11 +4406,7 @@ This table is what GCC 11.5.0 emits at `-O2` (observed), what
   named source check, `atomicRMWComputationOk`, which accepts a compound
   assignment on an `_Atomic` object only when its operation and
   computation type have an `AtomicRMWOpIn` rule. An `_Atomic double
-  _Complex` is 16 bytes and not inline: the frontend lowers its compound
-  assignment (`atomicRMWOrLoop`) to a helper load, an ordinary complex
-  compound assignment and a compare-exchange loop (1.2.18), bypassing
-  `AtomicRMWOpIn`, so its treatment is the sequential semantics'
-  treatment of ordinary complex arithmetic, refused where that is stuck.
+  _Complex` is 16 bytes and not lock-free, so it is refused (1.4, N5).
 - **The floating-point environment.** For a floating computation type
   the proposed profile lowering does not touch it, since the profile
   fixes the control modes and does not observe the status flags
@@ -4694,16 +4421,8 @@ This table is what GCC 11.5.0 emits at `-O2` (observed), what
   discard each failed attempt's exceptions; that is not in milestone
   10.
 
-`mov` followed by `mfence` is not used for a `seq_cst` store. It gives
-the same orderings among the processor's memory accesses, but its
-linearisation point (the commit of the `mov`'s buffer entry to memory,
-which can come before the `mfence` retires, as for the 16-byte helper
-store in 5.2) and its event point (5.2: the `mov`, for a `volatile` atomic
-store, when it enters the buffer) differ: the commit can come after
-the event. Another thread could then make a
-`volatile` `seq_cst` load event that reads the old value after the
-store's event, which the source forbids (S follows the event order).
-With `xchg` the two points are one instruction.
+`mov` followed by `mfence` is not used for a `seq_cst` store: the
+mapping is GCC's `xchg`, which the mixed-compiler runs (8) rely on.
 
 **A fault inside a compare-exchange loop.** The loop computes the
 candidate before its `lock cmpxchg`, so for signed `/=` with a runtime
@@ -4954,9 +4673,8 @@ simulation proof, not of a particular pass:
   buffering with `seq_cst` and message passing, each thread's accesses
   split across `lean-cc` and GCC objects, which exposes a mismatched
   `seq_cst` convention, 7.1): deferred to PR C5b.
-- **Channels are not barriers, granularity, boundaries and the 16-byte
-  atomicity premise** (2.2, 1.2.11, 5.2; the tearing test on the AMD
-  bench host): deferred to PR C5b.
+- **Channels are not barriers, granularity and boundaries** (2.2,
+  1.2.11, 5.2): deferred to PR C5b.
 - **Bit-fields (R9)**: distinct bit-fields of one run race; fields
   split by a zero-width bit-field, or a bit-field and an ordinary member
   sharing a storage unit, do not, and both writes survive compilation:
