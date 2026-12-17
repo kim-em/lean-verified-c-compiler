@@ -985,8 +985,8 @@ internal transcription `C17Exec.Consistent` uses byte-level locations
 (below); the C17 corollary adds the hypotheses that tie it to C17's own
 conflict relation. These are claims of memory-model consistency, not of
 the library's conformance. Some documented runtime departures change
-only a call's **result**: the address-sensitive, under-aligned-aggregate
-and 16-byte lock-free query answers (6.2). These are the environment's
+only a call's **result**: the address-sensitive and under-aligned-aggregate
+lock-free query answers (6.2). These are the environment's
 and outside the transcription. An execution that uses such a result is
 still covered as a memory-model execution, but the corollary does not
 certify that the result conforms. Departures that change a call's
