@@ -13,10 +13,15 @@ docs/design/SSA.md, section 7. Liveness of the registers of `Mx` (the
 allocator) and of the temporaries of `Cfg` (SSA construction) is the
 post-fixpoint of one equation per block: a block's live-in set contains
 what its transfer function computes from the live-in sets of all blocks
-(its uses, and what its successors need that it does not define). Both
-proofs need only that the result is a **post-fixpoint**, never that it
-is the least one: a larger set is sound, and only makes more registers
-interfere.
+(its uses, and what its successors need that it does not define). The
+proofs need only that the result is a **post-fixpoint**: a larger set is
+sound, and only makes more registers interfere, or (selection's entry
+zeroing, `Select.entryTemps`) zeroes more temporaries. That it is also
+the **least** one (`solve_least`, for a monotone transfer) is what
+keeps the entry zeroing to the temporaries that some path from the
+entry reads before defining: in strict SSA none of those has a
+definition, so the zeroing adds no second one (SSA.md 5.4). A
+temporary that every path defines before reading is not zeroed.
 
 `solve ls U tr hc pred L hL` runs a worklist over the blocks `ls`,
 initially all of them in the order of `ls` (for a backward problem the
@@ -34,7 +39,9 @@ the sets do (`Closed`, proved once by the caller and not evaluated), so
 each visit either lowers the number of pairs (block, element of `U`)
 not yet in a set, or shortens the worklist. The result is a
 post-fixpoint (`solve_fix`: every block off the worklist is fixed, an
-invariant that `Local` keeps) and stays inside `U` (`solve_sub`).
+invariant that `Local` keeps), stays inside `U` (`solve_sub`), and lies
+inside every post-fixpoint above the initial sets (`solve_least`: each
+addition is computed from sets inside it).
 
 Sets are lists (membership is what the proofs use), the solution a hash
 map by label. Bit sets are a compile-time improvement behind the same
@@ -374,5 +381,40 @@ theorem solve_sub (ls : List Label) (U : List α) (tr : (Label → List α) → 
     (hc : Closed U tr) (pred : Label → List Label) (L : Sol α) (hL : Within U L.get) :
     Within U (solve ls U tr hc pred L hL).get :=
   solveGo_sub _ _ _ _ _ _ _ _ _ _ _ _ _
+
+/-- The transfer is monotone: larger sets give a larger result. -/
+def Mono (tr : (Label → List α) → Label → List α) : Prop :=
+  ∀ L L' : Label → List α, (∀ l, ∀ x ∈ L l, x ∈ L' l) → ∀ l, ∀ x ∈ tr L l, x ∈ tr L' l
+
+theorem solveGo_least (ls : List Label) (inLs : Std.HashSet Label) (hin : ∀ k, inLs.contains k = true → k ∈ ls)
+    (U : List α) (tr : (Label → List α) → Label → List α) (hc : Closed U tr) (pred : Label → List Label)
+    (hmono : Mono tr) (M : Label → List α) (hM : ∀ l ∈ ls, ∀ x ∈ tr M l, x ∈ M l)
+    (wl : List Label) (pend : Std.HashSet Label) (hw : ∀ k ∈ wl, k ∈ ls)
+    (hp : ∀ k, pend.contains k = true → k ∈ wl) (L : Sol α) (hL : Within U L.get)
+    (hLM : ∀ l, ∀ x ∈ L.get l, x ∈ M l) :
+    ∀ l, ∀ x ∈ (solveGo ls inLs hin U tr hc pred wl pend hw hp L hL).get l, x ∈ M l := by
+  revert hLM
+  fun_induction solveGo ls inLs hin U tr hc pred wl pend hw hp L hL with
+  | case1 => exact id
+  | case2 => assumption
+  | case3 pend L hL l rest hw _ ex pend' hp' he q hq _ _ ih =>
+    intro hLM
+    refine ih fun k x hx => ?_
+    unfold grow at hx; rw [get_insert] at hx
+    split at hx
+    · rename_i e; subst e
+      rcases List.mem_append.mp hx with hx | hx
+      · exact hLM _ x hx
+      · exact hM _ (hw _ List.mem_cons_self) x (hmono _ _ hLM _ x (mem_extra.mp hx).1)
+    · exact hLM k x hx
+
+/-- **Least**: for a monotone transfer, the solution lies inside every
+post-fixpoint `M` over `ls` that contains the initial sets. So the
+solver computes no more than the least solution above `L`. -/
+theorem solve_least (ls : List Label) (U : List α) (tr : (Label → List α) → Label → List α)
+    (hc : Closed U tr) (pred : Label → List Label) (L : Sol α) (hL : Within U L.get) (hmono : Mono tr)
+    (M : Label → List α) (hM : ∀ l ∈ ls, ∀ x ∈ tr M l, x ∈ M l) (hLM : ∀ l, ∀ x ∈ L.get l, x ∈ M l) :
+    ∀ l, ∀ x ∈ (solve ls U tr hc pred L hL).get l, x ∈ M l :=
+  solveGo_least _ _ _ _ _ _ _ hmono M hM _ _ _ _ _ _ hLM
 
 end VerifiedCC.IR.Live

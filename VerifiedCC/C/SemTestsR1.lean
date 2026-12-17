@@ -371,7 +371,7 @@ def fnMem : Mem := mem1 (blk0 1 1 (.function (some 0) "g") .unit (some 4096) tru
 
 /-- The environment gives back the address of an exposed function, as a
 function pointer: it designates that function. -/
-theorem abi_fun_ptr_roundtrip : OfAbi T #[] fnMem (.pointer fnQT) (.mk 64 4096) fnMem (.ptr (.blk 0 0)) := by
+theorem abi_fun_ptr_roundtrip : OfAbi T #[] #[] fnMem (.pointer fnQT) (.mk 64 4096) fnMem (.ptr (.blk 0 0)) := by
   refine .funPtr rfl (.one ⟨_, rfl, rfl, rfl, rfl, rfl⟩ fun b' ⟨blk', hb, _⟩ => ?_)
   by_cases h : b' = 0
   · exact h

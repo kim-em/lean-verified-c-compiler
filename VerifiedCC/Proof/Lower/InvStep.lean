@@ -171,7 +171,7 @@ theorem objPos_red {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') (
   | memberVal _ _ _ _ hd => exact objPos_decode hd hp
   | _ => exact hp
 
-theorem objPos_toAbiList {T : Target} {cs} {m m' : Mem} {vs as} (h : ToAbiList T cs m vs m' as) (hp : ObjPos m) : ObjPos m' := by
+theorem objPos_toAbiList {T : Target} {cs es} {m m' : Mem} {vs as} (h : ToAbiList T cs es m vs m' as) (hp : ObjPos m) : ObjPos m' := by
   induction h with
   | nil => exact hp
   | cons h _ ih => exact ih (objPos_toAbi h hp)

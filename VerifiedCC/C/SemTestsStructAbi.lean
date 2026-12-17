@@ -1207,21 +1207,21 @@ theorem laidOut_bc : LaidOut T cs2 (.composite 4) := laidOut_flat rfl rfl
 /-- An indeterminate byte of a structure passed to the environment is any
 byte. -/
 theorem toAbi_agg_indet_any (v : BitVec 8) :
-    ToAbi T cs2 Mem.empty (.composite 4) (.agg [.int 7, .undef]) Mem.empty (.agg [7, v]) :=
+    ToAbi T cs2 #[] Mem.empty (.composite 4) (.agg [.int 7, .undef]) Mem.empty (.agg [7, v]) :=
   .agg rfl (padStore_noPad laidOut_bc bc_noPad) (.other (fun _ _ h => nomatch h) (.other (fun _ _ h => nomatch h) .nil))
     (.cons (.inl rfl) (.cons (.inr rfl) .nil))
 
 /-- An outgoing structure has as many bytes as its size: one byte is no
 `struct bc`. -/
 theorem toAbi_agg_size (m' : Mem) :
-    ¬ ToAbi T cs2 Mem.empty (.composite 4) (.agg [.int 7]) m' (.agg [7]) := by
+    ¬ ToAbi T cs2 #[] Mem.empty (.composite 4) (.agg [.int 7]) m' (.agg [7]) := by
   intro h
   cases h with
   | agg hn => exact absurd hn (by decide)
 
 /-- A defined byte is itself. -/
 theorem toAbi_agg_defined (v w : BitVec 8) (m' : Mem)
-    (h : ToAbi T cs2 Mem.empty (.composite 4) (.agg [.int 7, .int 1]) m' (.agg [v, w])) : v = 7 := by
+    (h : ToAbi T cs2 #[] Mem.empty (.composite 4) (.agg [.int 7, .int 1]) m' (.agg [v, w])) : v = 7 := by
   cases h with
   | agg _ hp _ hb =>
     obtain rfl := padStore_noPad_eq bc_noPad hp
@@ -1231,8 +1231,8 @@ theorem toAbi_agg_defined (v w : BitVec 8) (m' : Mem)
 /-- A `struct pt` from the environment has 16 bytes: 15 is no such
 value, 16 is. -/
 theorem ofAbi_agg_size (m' : Mem) (v : Val) :
-    ¬ OfAbi T cs2 Mem.empty (.composite 0) (.agg (List.replicate 15 0)) m' v ∧
-      OfAbi T cs2 Mem.empty (.composite 0) (.agg (List.replicate 16 0)) Mem.empty
+    ¬ OfAbi T cs2 #[] Mem.empty (.composite 0) (.agg (List.replicate 15 0)) m' v ∧
+      OfAbi T cs2 #[] Mem.empty (.composite 0) (.agg (List.replicate 16 0)) Mem.empty
         (.agg ((List.replicate 16 (0 : BitVec 8)).map .int)) := by
   refine ⟨fun h => ?_, .agg rfl⟩
   cases h with
@@ -1243,7 +1243,7 @@ structure holding the non-value representation 2 is no trap
 representation (C17 6.2.6.1p6); reading the member as a `_Bool` is what
 is undefined (`Mem.Decode`). -/
 theorem ofAbi_agg_bool_any :
-    OfAbi T cs2 Mem.empty (.composite 4) (.agg [2, 0]) Mem.empty (.agg [.int 2, .int 0]) :=
+    OfAbi T cs2 #[] Mem.empty (.composite 4) (.agg [2, 0]) Mem.empty (.agg [.int 2, .int 0]) :=
   .agg rfl
 
 def pteeMem : Mem := mem1 (blk0 8 8 (.object true) .unit (some 0x1238) false)
@@ -1253,7 +1253,7 @@ fragment's block is exposed (`Mem.ExposeFrags.fragLive`), and the bytes
 are read with the address revealed (`AbiBytes`); `toAbi_agg_ptr_exposes`
 then says what any such crossing does. -/
 theorem toAbi_agg_ptr_ok :
-    ∃ m' vs, ToAbi T cs2 pteeMem (.composite 4) (.agg [.frag (.blk 0 0) 0, .int 1]) m' (.agg vs) := by
+    ∃ m' vs, ToAbi T cs2 #[] pteeMem (.composite 4) (.agg [.frag (.blk 0 0) 0, .int 1]) m' (.agg vs) := by
   have hb : pteeMem.blocks 0 = some (blk0 8 8 (.object true) .unit (some 0x1238) false) := rfl
   have he : Mem.ExposeFrags pteeMem [.frag (.blk 0 0) 0, .int 1]
       (pteeMem.update 0 { blk0 8 8 (.object true) .unit (some 0x1238) false with exposed := true }) :=
@@ -1284,7 +1284,7 @@ theorem toAbi_agg_ptr_ok :
 exposes its block, as a pointer argument does (so that the call's
 `ExposeClosure` shares it), and the environment sees its address. -/
 theorem toAbi_agg_ptr_exposes (m' : Mem) (v w : BitVec 8)
-    (h : ToAbi T cs2 pteeMem (.composite 4) (.agg [.frag (.blk 0 0) 0, .int 1]) m' (.agg [v, w])) :
+    (h : ToAbi T cs2 #[] pteeMem (.composite 4) (.agg [.frag (.blk 0 0) 0, .int 1]) m' (.agg [v, w])) :
     (∃ blk, m'.blocks 0 = some blk ∧ blk.exposed = true) ∧ v = 0x38 := by
   cases h with
   | agg _ hp he hb =>
@@ -1342,7 +1342,7 @@ theorem callIn_agg_unit_table (E : EnvSpec) (log : List Event) (stk : List Frame
     {ops} {d : FunctionDecl} {body : FunctionBody} (hops : m.EnvOps E.imageArea ops m₁)
     (ht : CallInTarget L2u m f 1 d body) (hp : body.params.toList.map (·.incoming.ty.nonAtomic) = [.composite 0]) :
     EnvViolation L2u E log stk m (.callIn f [.agg (List.replicate 16 0)] ops) ∧
-      ArgsReadable L2u.target (L2u.comps 1) m₁ [.composite 0] [.agg (List.replicate 4 0)] := by
+      ArgsReadable L2u.target (L2u.comps 1) (L2u.enums 1) m₁ [.composite 0] [.agg (List.replicate 4 0)] := by
   refine ⟨.inr ⟨m₁, hops, .inr (.inr ⟨1, d, body, ht, ?_⟩)⟩, ?_⟩
   · rw [hp]
     simp only [ArgsReadable, show noAbiTy L2u.target (.composite 0) = false from rfl, Bool.false_eq_true, ↓reduceIte, and_true]
@@ -1360,7 +1360,7 @@ theorem extRet_agg_unit_table (E : EnvSpec) (log : List Event) {m m₁ : Mem} {o
     (c : ExprCont) (k : Cont) (a : Act) (ha : a.unit = 1) (stk : List Frame) :
     EnvViolation L2u E log (.pending f args hist (.mk (.composite 0) {} none) e c k a :: stk) m
         (.extRet (some (.agg (List.replicate 16 0))) ops) ∧
-      OfAbiRet L2u (L2u.comps a.unit) m₁ (.composite 0) (some (.agg (List.replicate 4 0))) m₁
+      OfAbiRet L2u (L2u.comps a.unit) (L2u.enums a.unit) m₁ (.composite 0) (some (.agg (List.replicate 4 0))) m₁
         (.agg ((List.replicate 4 0).map .int)) := by
   refine ⟨.inr ⟨m₁, hops, .inr (.inr ⟨f, args, hist, _, e, c, k, a, stk, rfl, ?_⟩)⟩, ?_⟩
   · rintro ⟨_, _, h⟩
@@ -1439,8 +1439,8 @@ theorem callIn_agg_reachable (E : EnvSpec) (log : List Event) (stk : List Frame)
 /-- A structure function reaching its `}` returns, to the environment,
 any 16 bytes for a `struct pt`, and not 15. -/
 theorem toAbiRet_missing_agg (bs : List (BitVec 8)) (h : bs.length = 16) (m' : Mem) :
-    ToAbiRet L cs2 Mem.empty (.composite 0) .void Mem.empty (some (.agg bs)) ∧
-      ¬ ToAbiRet L cs2 Mem.empty (.composite 0) .void m' (some (.agg (List.replicate 15 0))) := by
+    ToAbiRet L cs2 #[] Mem.empty (.composite 0) .void Mem.empty (some (.agg bs)) ∧
+      ¬ ToAbiRet L cs2 #[] Mem.empty (.composite 0) .void m' (some (.agg (List.replicate 15 0))) := by
   refine ⟨.missingAgg (by rw [h]; rfl), fun h' => ?_⟩
   cases h' with
   | val h' => cases h'
@@ -1600,7 +1600,7 @@ initialises, so its padding takes unspecified values (C17 6.2.6.1p6,
 6.5.2.2p4): with `0xA5` written to `struct pt`'s padding byte 1 through
 a character type, the environment may see 0 there. -/
 theorem toAbi_agg_pad_any :
-    ToAbi T cs2 Mem.empty (.composite 0) (.agg ([.int 7, .int 0xA5] ++ List.replicate 14 (.int 7))) Mem.empty
+    ToAbi T cs2 #[] Mem.empty (.composite 0) (.agg ([.int 7, .int 0xA5] ++ List.replicate 14 (.int 7))) Mem.empty
       (.agg ([7, 0] ++ List.replicate 14 7)) := by
   have h := abiBytes_ints (m := Mem.empty) ([7, 0] ++ List.replicate 14 7)
   simp only [List.map_append, List.map_cons, List.map_nil, List.map_replicate] at h
@@ -1712,7 +1712,7 @@ theorem init_agg_value (E : EnvSpec) (log : List Event) (k : Cont) (stk : List F
 /-- A floating callback parameter is read from an SSE value (`OfAbi.f64`):
 a structure's bytes there are not readable (the environment's
 violation). -/
-theorem readable_flt_agg (m : Mem) : ¬ ArgsReadable T cs2 m [.float .double] [.agg []] := by
+theorem readable_flt_agg (m : Mem) : ¬ ArgsReadable T cs2 #[] m [.float .double] [.agg []] := by
   simp only [ArgsReadable, show noAbiTy T (.float .double) = false by decide, Bool.false_eq_true, ↓reduceIte]
   rintro ⟨_, _, h, -⟩
   cases h
@@ -1725,15 +1725,15 @@ theorem abiBytes_length {m : Mem} : ∀ {bs : List AByte} {vs : List (BitVec 8)}
   | _, _, .nil => rfl
   | _, _, .cons _ h => by simp [abiBytes_length h]
 
-theorem toAbi_u1 (m : Mem) : ToAbi L2u.target (L2u.comps 1) m (.composite 0) (.agg zeros4) m (.agg (List.replicate 4 0)) :=
+theorem toAbi_u1 (m : Mem) : ToAbi L2u.target (L2u.comps 1) (L2u.enums 1) m (.composite 0) (.agg zeros4) m (.agg (List.replicate 4 0)) :=
   .agg rfl (padStore_refl (laidOut_flat rfl rfl) (by simp [zeros4])) (exposeFrags_ints (by simp [zeros4])) (abiBytes_ints _)
 
 /-- Unit 1's `union u` (4 bytes) passed to the environment: its bytes,
 with unit 1's table; with unit 0's, where composite 0 is the 16-byte
 `struct pt`, 4 bytes are no such value. -/
 theorem toAbi_agg_unit1 (m : Mem) :
-    ToAbiList L2u.target (L2u.comps 1) m [(.composite 0, .agg zeros4)] m [.agg (List.replicate 4 0)] ∧
-      ¬ ∃ m' as, ToAbiList L2u.target (L2u.comps 0) m [(.composite 0, .agg zeros4)] m' as := by
+    ToAbiList L2u.target (L2u.comps 1) (L2u.enums 1) m [(.composite 0, .agg zeros4)] m [.agg (List.replicate 4 0)] ∧
+      ¬ ∃ m' as, ToAbiList L2u.target (L2u.comps 0) (L2u.enums 0) m [(.composite 0, .agg zeros4)] m' as := by
   refine ⟨.cons (toAbi_u1 m) .nil, ?_⟩
   rintro ⟨m', as, h⟩
   cases h with
@@ -1800,7 +1800,8 @@ theorem callUB_dead_callee (E : EnvSpec) (log : List Event) {e fn args fty ty ki
     (hk : ∀ k ∈ kids, k.done.isSome) (hc : ¬ ∃ l s, CallStep L E log e c k a stk Mem.empty l s) (hrw : e.rmwOpen = false) :
     Step L E log (.expr e c k a stk Mem.empty) none .wrong :=
   .callUB hp ho (fun ⟨_, _, _, _, _, _, _, _, _, _, _, _, hb, _⟩ => by simp [Mem.empty] at hb)
-    (Or.inr fun ⟨_, _, _, _, _, _, _, _, hb, _⟩ => by simp [Mem.empty] at hb) hk hc (by simp [hrw])
+    ⟨Or.inr fun ⟨_, _, _, _, _, _, _, _, hb, _⟩ => by simp [Mem.empty] at hb,
+      fun ⟨_, _, _, _, _, _, _, _, _, _, _, _, hb, _⟩ => by simp [Mem.empty] at hb⟩ hk hc (by simp [hrw])
 
 /-- So is a call to a live definition through an incompatible function
 type, `((void (*)(struct S))g)(s)` for `void g(int)` (C11 6.5.2.2p9),
@@ -1810,9 +1811,10 @@ theorem callUB_incompat (E : EnvSpec) (log : List Event) {e fn args fty ty kids 
     (hk : ∀ k ∈ kids, k.done.isSome) (hc : ¬ ∃ l s, CallStep L E log e c k a stk m l s)
     (hv : valsOf kids = some (.ptr p :: vs, fps)) (hn : m.norm p = .blk b 0) (hb : m.blocks b = some blk)
     (hkind : blk.kind = .function (some u) sym) (hd : L.funDefIn u sym = some (d, body))
-    (hi : ¬ L.CompatTy u a.unit (.function d.type) (.function fty)) (hrw : e.rmwOpen = false) :
+    (hi : ¬ L.CompatTy u a.unit (.function d.type) (.function fty)) (hne : ¬ IntEnumCall L a.unit m args fty kids)
+    (hrw : e.rmwOpen = false) :
     Step L E log (.expr e c k a stk m) none .wrong := by
-  refine .callUB hp ho ?_ (Or.inr ?_) hk hc (by simp [hrw])
+  refine .callUB hp ho ?_ ⟨Or.inr ?_, hne⟩ hk hc (by simp [hrw])
   · rintro ⟨p', vs', fps', b', blk', u', sym', d', body', hv', -, hn', hb', -, -, hk', hd', -, hc', -⟩
     rw [hv] at hv'; cases hv'
     rw [hn] at hn'; cases hn'
@@ -1838,11 +1840,14 @@ theorem callUB_missing_arg (E : EnvSpec) (log : List Event) {e fn args fty ty ki
     (hk : ∀ k ∈ kids, k.done.isSome) (hc : ¬ ∃ l s, CallStep L E log e c k a stk m l s)
     (hv : valsOf kids = some (.ptr p :: vs, fps)) (hvoid : .void ∈ vs) (hrw : e.rmwOpen = false) :
     Step L E log (.expr e c k a stk m) none .wrong := by
-  refine .callUB hp ho ?_ (Or.inr ?_) hk hc (by simp [hrw])
+  refine .callUB hp ho ?_ ⟨Or.inr ?_, ?_⟩ hk hc (by simp [hrw])
   · rintro ⟨p', vs', fps', -, -, -, -, -, -, hv', -, -, -, -, hpass, -⟩
     rw [hv] at hv'; cases hv'
     exact (hpass _ hvoid).2 rfl
-  rintro ⟨p', vs', fps', -, -, hv', -, -, -, -, hpass, -⟩
+  · rintro ⟨p', vs', fps', -, -, hv', -, -, -, -, hpass, -⟩
+    rw [hv] at hv'; cases hv'
+    exact (hpass _ hvoid).1 rfl
+  rintro ⟨p', vs', fps', -, -, -, -, -, -, hv', -, -, -, -, hpass, -⟩
   rw [hv] at hv'; cases hv'
   exact (hpass _ hvoid).1 rfl
 
@@ -2079,7 +2084,7 @@ the guard of `Step.callUB` fails. -/
 theorem var_aggs_not_ub (E : EnvSpec) (log : List Event) {u₀ m args fty kids}
     (hx : ExtVarAggs L E u₀ m args fty kids) (hr : CallReady L E log u₀ m args fty kids) :
     ¬ CallUBGuard L E log u₀ m args fty kids := by
-  rintro (⟨-, h, -⟩ | h)
+  rintro ⟨⟨-, h, -⟩ | h, -⟩
   · exact h hx
   · exact h hr
 
@@ -2089,7 +2094,7 @@ volatile-member structure type (`VolAggParams`): the guard of
 theorem int_vol_agg_not_ub (E : EnvSpec) (log : List Event) {u₀ m args fty kids}
     (hx : IntVolAgg L m kids) (hr : CallReady L E log u₀ m args fty kids) :
     ¬ CallUBGuard L E log u₀ m args fty kids := by
-  rintro (⟨-, -, h⟩ | h)
+  rintro ⟨⟨-, -, h⟩ | h, -⟩
   · exact h hx
   · exact h hr
 
@@ -2101,7 +2106,7 @@ theorem callIn_vol_agg_no_ub (E : EnvSpec) (log : List Event) {stk m f args ops}
     ¬ Step L E log (.wait stk m) (some (.callIn f args ops)) .wrong := by
   intro h
   cases h with
-  | callInUB _ ht _ _ _ hno _ => exact hno (hv _ _ _ ht)
+  | callInUB _ ht _ _ _ hno _ _ => exact hno (hv _ _ _ ht)
 
 /-! ### The missing value into a structure of unknown layout -/
 
@@ -2208,7 +2213,7 @@ theorem call_missing_variadic_ub (E : EnvSpec) (log : List Event) (c : ExprCont)
       some (.ptr p :: vs, fps) → p = .blk 0 0 ∧ vs = [.int 1, .void] := fun h => by
     simp only [valsOf, Option.map, Option.some.injEq, Prod.mk.injEq, List.cons.injEq, Val.ptr.injEq] at h
     exact ⟨h.1.1.symm, h.1.2.symm⟩
-  refine .callUB (Plug.here (r' := .hole [])) ?_ ?_ (.inr ?_) (by simp [RExpr.done]) ?_ rfl
+  refine .callUB (Plug.here (r' := .hole [])) ?_ ?_ ⟨.inr ?_, ?_⟩ (by simp [RExpr.done]) ?_ rfl
   · rintro ⟨_, _, _, _, _, hv, -, -, -, -, hp, -⟩
     obtain ⟨-, rfl⟩ := hvals hv
     exact (hp .void (by simp)).2 rfl
@@ -2216,6 +2221,9 @@ theorem call_missing_variadic_ub (E : EnvSpec) (log : List Event) (c : ExprCont)
     obtain ⟨-, rfl⟩ := hvals hv
     exact (hp .void (by simp)).2 rfl
   · rintro ⟨_, _, _, _, _, hv, -, -, -, -, hp, -⟩
+    obtain ⟨-, rfl⟩ := hvals hv
+    exact (hp .void (by simp)).1 rfl
+  · rintro ⟨_, _, _, _, _, _, _, _, _, hv, -, -, -, -, hp, -⟩
     obtain ⟨-, rfl⟩ := hvals hv
     exact (hp .void (by simp)).1 rfl
   · rintro ⟨l, s, h⟩

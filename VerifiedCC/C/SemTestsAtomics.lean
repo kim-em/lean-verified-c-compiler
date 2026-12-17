@@ -61,7 +61,7 @@ mutations. The frontend's side (which C gives which node) is in
   double` one between the units, on the binary64 target),
   `call_va_atomic_param`, `call_va_atomic_double_out`,
   `call_va_atomic_not_out` (a variadic definition with an atomic named
-  parameter), `atomic_enum_ret_unreadable` (a known imprecision),
+  parameter), `atomic_enum_ret_read` (an atomic enumerated result read as its base),
   `ext_atomic_struct_ret` (an atomic structure result read as its base),
   `atomic_flag_decl_not_ok` (an `atomic_flag` declaration
   does not link), `ext_def_incomplete_atomic` (an atomic incomplete
@@ -1898,18 +1898,23 @@ theorem call_atomic_ldbl64_param (E : EnvSpec) (log : List Event) (c : ExprCont)
         (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 8 rfl (Nat.dvd_refl 8) (Nat.dvd_zero 8))) rfl rfl) .nil)) rfl,
     rfl, rfl⟩
 
-/-- **An `_Atomic enum E` result of the environment cannot be read**
-(a known imprecision, docs/C-SEMANTICS.md, *Known imprecisions*): the
-call is not outside the domain (`noAbiTy` is `false`), but `OfAbiRet`
-of `enum E` has no case, so every return from it is the environment's
-violation, as for an `enum E` result. -/
-theorem atomic_enum_ret_unreadable (L' : Linked) (cs : Array Composite) (m : Mem) (r : Option AbiVal) :
+/-- A program on the default target, and an enum table whose entry 0
+is `enum E { A }`, of compatible type `unsigned int`. -/
+def LT0 : Linked := { target := T, units := [] }
+
+def esU : Array EnumInfo :=
+  #[{ tag := some "E", compatible := .uint, fixedUnderlying := false, enumerators := #[("A", 0)], complete := true }]
+
+/-- **An `_Atomic enum E` result of the environment is read as an
+`enum E` one** (`OfAbiRet` of `CType.nonAtomic`, then `OfAbi.enum`: as
+its compatible type, docs/C-SEMANTICS.md, *Enumerated types at the
+boundary*): the call is not outside the domain (`noAbiTy` is `false`),
+and 32 bits are its value, so a return from an external `_Atomic enum E
+get(void)` is not the environment's violation. -/
+theorem atomic_enum_ret_read (m : Mem) :
     noAbiTy T (.atomic (.enum 0) 4 4) = false ∧
-      ¬ ∃ m₂ v, OfAbiRet L' cs m (CType.atomic (.enum 0) 4 4).nonAtomic r m₂ v := by
-  refine ⟨rfl, ?_⟩
-  rintro ⟨_, _, h⟩
-  cases h with
-  | val h => cases h
+      OfAbiRet LT0 #[] esU m (CType.atomic (.enum 0) 4 4).nonAtomic (some (.mk 32 7)) m (.int 7) :=
+  ⟨rfl, .val (.enum rfl rfl (OfAbi.int (n := 4) (v := 7) (by decide) rfl rfl))⟩
 
 /-- **An `_Atomic struct S` result of the environment is read as a
 `struct S` one** (`OfAbiRet` of `CType.nonAtomic`, the structure ABI):
@@ -1917,7 +1922,8 @@ theorem atomic_enum_ret_unreadable (L' : Linked) (cs : Array Composite) (m : Mem
 its value, so a return from an external `_Atomic(struct S) get(void)` is
 not the environment's violation. -/
 theorem ext_atomic_struct_ret (m : Mem) :
-    OfAbiRet SemTestsStructAbi.L2u (SemTestsStructAbi.L2u.comps 1) m (CType.atomic (.composite 0) 4 4).nonAtomic
+    OfAbiRet SemTestsStructAbi.L2u (SemTestsStructAbi.L2u.comps 1) (SemTestsStructAbi.L2u.enums 1) m
+      (CType.atomic (.composite 0) 4 4).nonAtomic
       (some (.agg (List.replicate 4 0))) m (.agg ((List.replicate 4 0).map .int)) :=
   .val (.agg rfl)
 
@@ -2088,7 +2094,7 @@ double` argument is read as a `double` one is, from an SSE value
 (`CType.nonAtomic` at the ABI sites). -/
 theorem atomic_flt_ty (m : Mem) (x : BitVec 64) :
     isFltTy (.atomic (.float .double) 8 8) = true ∧ isFltTy aIntTy.ty = false ∧
-      OfAbi T #[] m (CType.atomic (.float .double) 8 8).nonAtomic (.sse 64 x) m (.f64 x) :=
+      OfAbi T #[] #[] m (CType.atomic (.float .double) 8 8).nonAtomic (.sse 64 x) m (.f64 x) :=
   ⟨rfl, rfl, .f64 rfl⟩
 
 /-! ### Operands, and what is outside -/

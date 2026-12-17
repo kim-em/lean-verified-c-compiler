@@ -15,8 +15,10 @@ Independent of the proofs (`Proof/Alloc`), which say that renaming by any
 colouring that respects liveness refines; these check what the colouring
 is.
 
-* `inc_alloc`: the allocated `inc` of `SelectTests` uses two registers,
-  in the exact code given;
+* `inc_alloc`: the allocated `inc` of `SelectTests` uses one register,
+  in the exact code given (its entry block zeroes nothing, as no
+  temporary is live at the entry, so the argument's register dies at its
+  store);
 * `all_alloc_check`: the allocated unit of `SelectTests.allU` (every
   instruction and expression former) passes `Mx.Unit.check`, with fewer
   registers;
@@ -95,18 +97,18 @@ def σ (f : Mx.Func) : VReg → VReg := Regalloc.colour f
 
 def incAlloc : List (IR.Label × Mx.Block) :=
   [(1, { params := [],
-         body := [.mov .b32 (r 1) (.imm 0), .mov .b32 (r 1) (.imm 0), .store .b32 { base := .slot 0 } (.reg (r 0))],
+         body := [.store .b32 { base := .slot 0 } (.reg (r 0))],
          term := .jmp ⟨0, []⟩ }),
    (0, { params := [],
-         body := [.mov .b32 (r 1) (.mem { base := .slot 0 }), .alu .add .b32 (r 0) (r 1) (.imm 1),
-           .mov .b32 (r 1) (.reg (r 0))],
-         term := .ret (some (.b32, r 1)) })]
+         body := [.mov .b32 (r 0) (.mem { base := .slot 0 }), .alu .add .b32 (r 0) (r 0) (.imm 1),
+           .mov .b32 (r 0) (.reg (r 0))],
+         term := .ret (some (.b32, r 0)) })]
 
 #guard (Regalloc.func SelectTests.incMx).blocks == incAlloc
-#guard regCount SelectTests.incMx = 4 && regCount (Regalloc.func SelectTests.incMx) = 2
+#guard regCount SelectTests.incMx = 4 && regCount (Regalloc.func SelectTests.incMx) = 1
 
 #guard (Regalloc.unit (select SelectTests.allU)).check
-#guard ((select SelectTests.allU).funcs.map fun f => (regCount f, regCount (Regalloc.func f))) == [(20, 7), (4, 2)]
+#guard ((select SelectTests.allU).funcs.map fun f => (regCount f, regCount (Regalloc.func f))) == [(20, 6), (4, 1)]
 
 /-! ## Small functions -/
 
