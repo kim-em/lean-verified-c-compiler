@@ -281,6 +281,13 @@ pending deploy job may be replaced by a later one (GitHub's default for a
 concurrency group); the later one makes its own check, so this too can
 only delay the page, never move it back.
 
+The argument holds for runs of this workflow as it now is. A run of an
+earlier version (one in progress when this version reached `main`, or a
+re-run of an old run, which uses the workflow of its own commit) has
+neither the `pages` group nor the final check, and could publish an older
+revision. So when this version lands, cancel any tracker run still in
+progress, and do not re-run tracker runs from before it.
+
 It restores CI's Lake cache, under CI's key. When CI has saved the cache
 for that commit (after a successful CI run), `lake build lean-cc`
 rebuilds nothing. Otherwise (the daily or a manual run on a commit CI has

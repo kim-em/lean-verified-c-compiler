@@ -17,6 +17,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from html.parser import HTMLParser
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -872,6 +873,12 @@ try:
     long_ = ["lean-cc: p"] + [f"q{i}" for i in range(60)] + ["r.c:1:2: outside the slice (1 reason above)"]
     check("join_refusals: no limit on the lines a #line name's newlines split a refusal over (62 here)",
           collect.join_refusals(long_) == ["\n".join(long_)])
+    huge_ = ["lean-cc: p"] + [f"q{i}" for i in range(20000)] + ["r.c:1:2: outside the slice (1 reason above)"]
+    t0_ = time.perf_counter()
+    jh_ = collect.join_refusals(huge_)
+    t1_ = time.perf_counter() - t0_
+    check("join_refusals: linear in the lines (20002 lines in under 2 s)" + ("" if t1_ < 2 else f": {t1_:.2f} s"),
+          jh_ == ["\n".join(huge_)] and t1_ < 2)
     # A refusal whose #line name holds two newlines in a row (`a\n\nb.c`):
     # the blank line is part of it.
     _, c29 = run_collect('printf \'lean-cc: a\\n\\nb.c:10:31: a %s (or %s) that the program does not evaluate '
@@ -880,6 +887,14 @@ try:
     check("collect: a refusal split over a blank line (a #line name `a\\n\\nb.c`) keeps the whole name",
           c29["programs"][0]["results"]["lean-cc"]["-O1"]["status"] == "refused"
           and [(d.get("file"), d.get("line")) for d in c29["programs"][0]["diagnostics"]] == [("a\n\nb.c", 10)])
+    # A summary split by a newline in a directory name is a summary, not
+    # a refusal of its own.
+    _, c32 = run_collect('echo "$src:1:2: error: \'x\' is a string literal [slice.string]" >&2\n'
+                         'printf \'lean-cc: /w/a\\nb/wc.c: rejected by lean-c-frontend\\n\' >&2\nexit 1\n', "c32.json")
+    check("collect: a driver summary split over lines adds no refusal of its own",
+          c32["programs"][0]["results"]["lean-cc"]["-O1"]["status"] == "refused"
+          and [d["code"] for d in c32["programs"][0]["diagnostics"]] == ["slice.string"]
+          and c32["programs"][0]["other_errors"] == [])
     # Clang is run so that no implicit configuration file applies.
     v18_ = 'if [ "$1" = --version ]; then echo "clang version 18.1.8"; exit 0; fi\n'
     want_ = ('case " $* " in *" --no-default-config "*) ;; *) echo "no --no-default-config" >&2; exit 1;; esac\n'

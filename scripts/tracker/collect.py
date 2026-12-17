@@ -54,7 +54,8 @@ MAX_DIAGS = 50000
 # (Driver/Frontend.lean); every other "lean-cc: ..." line is a message of
 # its own and is kept.
 SUMMARY = re.compile(r"^lean-cc: .*(: outside the slice \(\d+ reasons? above\)|: rejected by lean-c-frontend"
-                     r"|: violates a constraint \(C17 6\.8\.5p3\) that the elaborated program no longer shows)$")
+                     r"|: violates a constraint \(C17 6\.8\.5p3\) that the elaborated program no longer shows)$",
+                     re.S)  # also one that join_refusals put back together
 MAX_OTHER = 20
 # How the driver reports a failure and a rejection, as
 # scripts/codegen-baseline.sh reads them (its `bug` and `rejected`
@@ -101,6 +102,10 @@ REJECTED = re.compile(
     r"; the frontend folded it, so it is outside the verified subset( \(checked in system headers too\))?|"
     r"\); outside the verified subset|\(as of sizeof\), which is discarded|no typedef name of _Bool\))$",
     re.S)  # `.` crosses the newlines of a refusal join_refusals put back together
+# REJECTED's ending alone, which the last line of a split refusal holds
+# (the newlines are in the `#line` name, before the message).
+assert REJECTED.pattern.startswith("^lean-cc: .*")
+REJECTED_END = re.compile(REJECTED.pattern[len("^lean-cc: .*"):])
 def join_refusals(lines):
     """LINES with each driver rejection that a newline in a `#line` name
     (C17 6.10.4: an escaped `\\n` in the string literal) split over lines
@@ -112,10 +117,12 @@ def join_refusals(lines):
     while i < len(lines):
         x, end = lines[i], None
         if x.startswith("lean-cc: ") and not REJECTED.search(x):
+            # Linear: only a line with REJECTED's ending is a candidate end,
+            # and the lines are joined once for it.
             for j in range(i + 1, len(lines)):
                 if lines[j].startswith("lean-cc: ") or failure_line(lines[j]):
                     break
-                if REJECTED.search("\n".join(lines[i:j + 1])):
+                if REJECTED_END.search(lines[j]) and REJECTED.search("\n".join(lines[i:j + 1])):
                     end = j
                     break
         if end is None:
@@ -198,13 +205,15 @@ def lines_of(text):
     return text.split("\n")
 
 
-def parse_diagnostics(text, lean=False):
+def parse_diagnostics(text, lean=False, lines=None):
     """The diagnostics in lean-cc's stderr TEXT, and the other lines: for
     LEAN, with each refusal split over lines put back together first
-    (join_refusals, on the lines as written, blank ones too)."""
+    (join_refusals, on the lines as written, blank ones too), unless the
+    caller gives the LINES to read."""
     diags, other = [], []
-    lines = lines_of(text)
-    for line in (join_refusals(lines) if lean else lines):
+    if lines is None:
+        lines = join_refusals(lines_of(text)) if lean else lines_of(text)
+    for line in lines:
         m = DIAG.match(line)
         if m:
             d = dict(code=m.group("code"), message=m.group("msg"))
@@ -382,8 +391,8 @@ def build(prog, cc, level, bdir, reps, keep_diags, lean=False, cc_flags=()):
                 break
         if fail_err is not None and not failure_in(lines_of(err)):
             err = fail_err  # publish the attempt that failed, not a later clean one
-        d, o = parse_diagnostics(err, lean)
         lines = join_refusals(lines_of(err)) if lean else lines_of(err)
+        d, o = parse_diagnostics(err, lean, lines)
         # A refusal is lean-cc's exit status 1 whose last line is one of the
         # driver's rejections, with no failure; anything else that fails is
         # an error.
