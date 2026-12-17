@@ -2164,12 +2164,15 @@ for f in "$root"/tests/intake/reject/*.c; do
   else fail "intake: rejects $n: expected [$id] at a position in the file, got: $(head -3 "$out/s1.err")"; fi
 done
 # A refused comparison names its operand type (Slice.lean, checkExpr), so
-# a floating one is told from an __int128 or complex one.
-for t in "double:compare-double" "__int128:compare-int128"; do
+# a floating one is told from an __int128 or complex one: the whole
+# located diagnostic, with the code at the end of the line.
+for t in "double:compare-double" "__int128:compare-int128" "double _Complex:compare-complex"; do
   ty=${t%%:*}; f="$root/tests/intake/reject/${t#*:}.c"
-  "$cc" -fsyntax-only "$f" 2>"$out/s1.err"
-  if grep -F -- "error: a comparison of '$ty' values outside integer and pointer comparison [slice.expr]" "$out/s1.err" \
-       | has -F -- "$f:"; then pass "intake: a refused comparison of $ty names its operand type"
+  if "$cc" -fsyntax-only "$f" 2>"$out/s1.err"; then fail "intake: a comparison of $ty was accepted"; continue; fi
+  if awk -v pre="$f:" -v msg=": error: a comparison of '$ty' values outside integer and pointer comparison [slice.expr]" '
+       index($0, pre) == 1 && substr($0, length($0) - length(msg) + 1) == msg \
+         && substr($0, length(pre) + 1, length($0) - length(pre) - length(msg)) ~ /^[0-9]+:[0-9]+$/ { ok = 1 }
+       END { exit !ok }' "$out/s1.err"; then pass "intake: a refused comparison of $ty names its operand type"
   else fail "intake: a refused comparison of $ty: expected its operand type named, got: $(grep -F -- '[slice.expr]' "$out/s1.err" | head -2)"; fi
 done
 # The frontend's profile (Driver.Frontend.frontendProfile, frontendMacros)

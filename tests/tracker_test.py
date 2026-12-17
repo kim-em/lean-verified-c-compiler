@@ -222,6 +222,19 @@ check("classify: a qualified type is refused for what is not const",
       == "void-ptr"
       and gen.classify("slice.type", "'x' in 'f' has type 'const volatile int', outside", rules) == "volatile"
       and gen.classify("slice.type", "'x' in 'f' has type 'const double', outside", rules) == "floats")
+# A refused comparison names its operands' type (Slice.lean, checkExpr):
+# double is floats, double _Complex complex (not floats, which its
+# 'double' would match), __int128 the catch-all; the message is read from
+# the source, so a rewording fails here.
+with open(os.path.join(ROOT, "VerifiedCCSpec", "Frontend", "Slice.lean"), encoding="utf-8") as f:
+    slice_src_ = f.read()
+cmp_ = "a comparison of '{}' values outside integer and pointer comparison"
+check("classify: a refused comparison goes by its operands' type (floats, complex, the catch-all)",
+      's!"' + cmp_.format("{QualType.show a.ty}") + '"' in slice_src_
+      and gen.classify("slice.expr", cmp_.format("double"), rules) == "floats"
+      and gen.classify("slice.expr", cmp_.format("float"), rules) == "floats"
+      and gen.classify("slice.expr", cmp_.format("double _Complex"), rules) == "complex"
+      and gen.classify("slice.expr", cmp_.format("__int128"), rules) == "aggregates")
 check("classify: a prefix rule (names.*)", gen.classify("names.symbol", "x", rules) == "names")
 check("classify: an unknown frontend code falls to '*'", gen.classify("expr.cast", "x", rules) == "frontend")
 check("classify: no code is unclassified", gen.classify(None, "x", rules) == "unclassified")

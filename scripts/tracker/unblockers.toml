@@ -393,6 +393,14 @@ code = "slice.expr"
 match = "__builtin|builtin"
 unblocker = "builtins"
 
+# A refused comparison names its operands' type (Slice.lean, checkExpr):
+# a complex one is complex, before the floating rule that its 'double'
+# would match.
+[[rule]]
+code = "slice.expr"
+quoted = "_Complex"
+unblocker = "complex"
+
 [[rule]]
 code = "slice.expr"
 match = "\\b(float|double)\\b|floating"
