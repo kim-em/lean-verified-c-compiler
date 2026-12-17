@@ -2576,7 +2576,7 @@ step they reorder. The tests are in `C/SemTestsEvalOrder.lean`.
   let an access in between, a callee's in `(*p = 1) + f()`, see the old
   bytes with the choice already made, an order C17 does not have. That
   store is made at once, conservatively (fewer orders, which cannot
-  create undefined behaviour). <a id="c17-33"></a>*More defined than C17 (6.5.16p3, 6.5p2): forbids* treating as undefined an execution whose conflict arises only in the order that uses a store's value through an unresolved ambiguous pointer before the store (`u.bytes[(*p = 1) - 1]` with `p` possibly designating `u.i` cannot read the old byte).
+  create undefined behaviour). <a id="c17-33"></a>*More defined than C17 (6.5.16p3, 6.5p2): forbids* treating as undefined an execution whose conflict arises only in the order that uses a store's value through an unresolved ambiguous pointer before the store (`u.bytes[(*p = 1) - 1]` with `p` possibly designating `u.i` cannot read the old byte), and returning the old byte in that order: with `u.i` zero and `p` committing to `u.i`, the read sees the new low byte, 1, never the old 0 (`Red.defer` cannot let the dependent read run before the store).
 * **Making it** (`Red.pendFire`): at any later step, the bytes are
   written into the object. It must still be alive (a callee may have
   freed it); otherwise the store is undefined (6.2.4p2: `RedInSlice` of
@@ -2941,7 +2941,11 @@ access is undefined, as before (see *Known imprecisions*). C17
 6.5.16.1p3 makes an assignment undefined whose stored value is read from
 an object that overlaps the destination inexactly or with an
 incompatible type (`g.i = g.c`, `g.i = g.c++`); the semantics checks it
-for structure and union assignments only (`AggSrcOverlap`), so these
+for structure and union assignments only, and there only for inexact
+overlap (`AggSrcOverlap` excludes equal offsets and compares no types:
+an exact overlap of aggregates of incompatible types, reached through a
+cast, is accepted, part of the unchecked effective types of
+*Effective types*), so these
 scalar ones are defined here (more defined than C, which only
 restricts the compiler). <a id="c17-37"></a>*More defined than C17 (6.5.16.1p3): forbids* assuming that the source and destination of a scalar assignment do not overlap inexactly, or overlap exactly only with compatible types (or treating such an assignment as undefined: `u.i = u.n` for an `int i` and an initialised `unsigned int n` of one union has a step). `g.i = g.c` was already defined before byte
 accesses through a member were told apart; `g.i = g.c++` was undefined,
@@ -8419,7 +8423,7 @@ that will read the fields, with their further values, come later
 | [Floating point](#c17-30) | 6.5p5, 6.5.5p5 | treating a floating division by zero, an overflow or an invalid operation as unreachable |
 | [Floating point](#c17-31) | 6.3.1.5p1 | treating a `double` to `float` conversion out of range as unreachable |
 | [Floating point](#c17-32) | 7.6.1p2 | discarding a path because it tests status flags or sets control modes with `FENV_ACCESS` off (reading the rounding mode, `fegetround`, or clearing flags, `feclearexcept`, is not undefined on that ground) |
-| [Deferred stores and early reads](#c17-33) | 6.5.16p3, 6.5p2 | treating as undefined an execution whose conflict arises only in the order that uses a store's value through an unresolved ambiguous pointer before the store (`u.bytes[(*p = 1) - 1]` with `p` possibly designating `u.i` cannot read the old byte) |
+| [Deferred stores and early reads](#c17-33) | 6.5.16p3, 6.5p2 | treating as undefined an execution whose conflict arises only in the order that uses a store's value through an unresolved ambiguous pointer before the store (`u.bytes[(*p = 1) - 1]` with `p` possibly designating `u.i` cannot read the old byte), and returning the old byte in that order: with `u.i` zero and `p` committing to `u.i`, the read sees the new low byte, 1, never the old 0 (`Red.defer` cannot let the dependent read run before the store) |
 | [Unsequenced accesses (6.5p2)](#c17-34) | 6.5p2 | treating the character read as undefined, and, in this dependent form, deferring the field's postfix store past the read: `Red.bfIncDec` commits the store before the old value selects the byte, so the read sees the updated byte |
 | [Unsequenced accesses (6.5p2)](#c17-35) | 6.5.2.3p4 | treating a member designation through a pointer to an aggregate type that is not there as unreachable (`((union U *)&x)->c` for `int x`) |
 | [Unsequenced accesses (6.5p2)](#c17-36) | 6.5p2, 6.5.2.3p3 | treating an unsequenced store to one union member and a read of another of a different size or offset as undefined on the reading of footnote 97 under which the read accesses the stored member's value (C17 does not establish that reading: 6.5.2.3p3 designates the named member, and the footnote explains why the shared bytes affect the result), or assuming that the two do not overlap; either order of the two stays allowed |
@@ -9128,7 +9132,12 @@ checked for compatibility (*Type compatibility*).
   read, and the exposure, before the right operand's evaluation. With
   `u.p = &x` and `x` not exposed, `u.n += *(int *)addr_of_x` has a
   defined order in which the read of `u.n` exposes `x` before the cast,
-  and the semantics misses it. <a id="c17-90"></a>*More defined than C17 (6.5.16.2p3): forbids* treating as undefined an execution that is undefined only in an order whose early read makes its exposure before the right operand's evaluation. Fewer orders, and their outcomes, are
+  and the semantics misses that defined outcome: in every order it
+  keeps, the cast is evaluated before `x` is exposed, so the load
+  through it may have no provenance (exposure-dependent provenance, TS
+  6010), a spurious undefined behaviour, a model restriction, not a
+  refinement. Separately, an order that is undefined only with the
+  early exposure is missed too. <a id="c17-90"></a>*More defined than C17 (6.5.16.2p3): forbids* treating as undefined an execution that is undefined only in an order whose early read makes its exposure before the right operand's evaluation. Fewer orders, and their outcomes, are
   allowed. The read is not made early with its exposure left to the
   compound: that joins an early value to a late exposure, an order C17
   does not have, which can be undefined when none of C17's is. Dropping orders cannot create

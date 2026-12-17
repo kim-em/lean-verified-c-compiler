@@ -666,11 +666,17 @@ unreachable, and decision 52 makes it exact.
   subobjects of the accessed type at that offset (`Sub`), and the access
   is undefined only when there is at least one and every one of them is
   volatile-qualified (its own qualifiers or those its path inherits).
-  An empty candidate set is no evidence of volatility: a `struct S`
-  store through a cast into a large enough, aligned, non-volatile
-  character buffer has no `struct S` subobject in the declared layout
-  and stays defined, as `Red.assignAgg` has it today (the base profile
-  does not enforce effective types). It is not `VolatileAt`
+  An empty candidate set falls back to the innermost declared
+  subobject (or object) whose extent contains the access: the access is
+  undefined when that subobject is volatile-qualified (its own
+  qualifiers or those its path inherits). So a whole-aggregate load
+  through `struct B *` cast from `&a`, for `volatile struct A a` of the
+  same size and alignment, is undefined (6.7.3p6) though no `B`
+  subobject exists, while a `struct S` store through a cast into a large
+  enough, aligned, non-volatile character buffer has no `struct S`
+  subobject, falls back to the buffer, and stays defined, as
+  `Red.assignAgg` has it today (the base profile does not enforce
+  effective types). It is not `VolatileAt`
   over their leaves, since an unqualified aggregate whose members are
   all volatile is not itself volatile. The `u` example is accepted:
   more defined than C17, named under the convention, until decision 52.
@@ -1153,7 +1159,16 @@ After PR 4, with typed blocks and `ByteSame`:
   live in `Layout.lean` and be shared with `Leaf`. With the designated
   subobject known, `ConstAt`/`VolatileAt` of an access become the
   attributes of the designated leaf rather than of every leaf, which
-  removes section 4.3's two "more defined" cases; `ty` is what 52 needs
+  removes section 4.3's two "more defined" cases. It does not remove a
+  third: a byte copy of a whole union (`memcpy(dst, &u, sizeof u)` for
+  section 4.3's `union U { unsigned char c; volatile unsigned char v[2];
+  }`) designates the union whichever member was last stored, so the
+  byte beyond `c` reads as unspecified after a store of `.c` and as a
+  byte of the volatile `.v` after a store of `.v`, and neither the
+  designation nor the layout tells the two apart. The copy stays
+  defined after either store, more defined than C17 (6.7.3p6), named
+  under the convention, until the semantics records which member a
+  union last stored (Open after decision 52); `ty` is what 52 needs
   to widen a pointer back to the whole object.
 - **#217's bit-field/character interim rule.** With 52's designated
   subobject, a character access is a view of a bit-field's representation
@@ -1262,6 +1277,10 @@ where designation is known.
   supplies another definition does not get libatomic's modelled
   effects), consistent with PLAN.md's link rules;
 - the frontend change keeping typed atomic nodes.
+
+**Open after decision 52**: a record of the member a union last
+stored, so a whole-union byte copy can tell an unspecified byte from a
+byte of an active volatile member (section 8).
 
 **Open for the inventory** (docs/C-SEMANTICS.md's annotations and
 cost table): complete the inventory with a mechanical check where
