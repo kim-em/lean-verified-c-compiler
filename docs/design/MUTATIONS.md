@@ -103,11 +103,9 @@ commands, so two kinds of line end a span:
 
 * a line in column 0 that is not a continuation of the declaration (a `|`
   match arm, `where`, `termination_by`, `decreasing_by`, a `deriving`
-  clause (see below), `with`, `by`, `:=`, a closing bracket, a raw
-  string literal, a `--` comment or a plain `/-` comment). Any other
-  column-0 line, a `deriving` line aside (it has its own rule, below),
-  starts a command (after a raw string, only if it plainly does; see
-  below)
+  clause (see below), `with`, `by`, `:=`, a closing bracket, a `--`
+  comment or a plain `/-` comment). Any other column-0 line, a
+  `deriving` line aside (it has its own rule, below), starts a command
   (`opaque`, `axiom`, `instance`, `#guard`, a doc comment, `namespace`,
   `set_option`, a modifier, `macro`, ...), so no list of commands is
   needed there (twenty-first review; before it, a list of commands missed
@@ -152,19 +150,25 @@ as if that token began the line: in column 0 if the line where the
 comments began does, indented otherwise. So `/- note -/ opaque other`
 ends the span (twenty-third review: before it, such a line was read as a
 comment, a continuation, and an error in `other` was `KILLED`); a line
-that is only comments continues it. A block comment opened after a
-token and closed on a later line is judged the same way, as indented,
-after the column-0 continuations: `trivial /- note` followed by
-`-/ theorem u` ends the span, `-/ termination_by n` does not. This holds
-for a comment that the lexer finds opened on a line that began outside
-comments and strings, the line's only one, after an identifier, a
-literal or a closing bracket, where the identifier is no modifier. After
-`|` the next token is a constructor's name (`| /- c -/ theorem` declares
-a constructor named `theorem`), and the line is not judged, as before.
-After anything else (a modifier such as `private` or `public`, or a word
-such as `local` that may itself be a constructor's name; a second
-comment on the line; a raw string's `#`; `»`; an operator), the next
-token is refused if it may start a command or declares the named test.
+that is only comments continues it.
+
+Two forms are refused rather than lexed (#411; no test file uses
+either). If a file holds one anywhere, every span in it is refused,
+naming the form and its line:
+
+* a raw string literal: an `r"`, `r#"`, ... outside comments and strings
+  as the quote toggling reads them, whatever precedes the `r` (so an
+  identifier ending in `r` directly before a string is refused too), or
+  an `r#"`, `r##"`, ... anywhere, comments and strings included. A
+  hashless `r"` inside an ordinary string (`"+r"`, an asm constraint) is
+  text to the toggling and is not detected; inside an interpolation such
+  a raw string is a case for #417;
+* a block comment opened after a token and still open at the end of its
+  line, so closed on a later line (`trivial /- note` followed by
+  `-/ theorem u`): the line-based scan would not see a command after it,
+  or would take a constructor named after a keyword for one. A comment
+  opened on a line that began inside a string or a comment counts too. A
+  leading comment, alone on its lines, is judged as above.
 
 A line beginning with `deriving`, in column 0 or indented, is judged
 alone: `deriving instance` and `deriving noncomputable instance`, with
@@ -179,50 +183,27 @@ document a constructor) and is refused. This check only screens for a
 continued class list: the line is then judged by the rules above, so an
 indented `@[...]` or `#guard` is still refused as ambiguous.
 A column-0 identifier such as `deriving.x` or `deriving'` continues the
-span, as before.
+span, as before; a non-ASCII character next to `deriving` or
+`deriving instance` (`deriving℀`, `deriving§`, `deriving instance℀`) may
+continue an identifier and is refused.
 Any other spelling (a comment or a line break after `deriving` or
 `noncomputable`, a trailing comma, a parenthesis) is refused. This rule
 comes before the column-0 rule above: a column-0 `deriving` line that it
 refuses is not taken for a command.
 
-Strings are lexed as plain literals: a quote opens one and the next
+Strings are lexed as by main's parser: a quote opens one and the next
 unescaped quote closes it, whatever introduces it (`s!"..."` included;
-its `{...}` terms are not lexed). A raw string literal (`r"..."`,
-`r#"..."#`, where the `r` is not part of an identifier such as `x.r`),
-outside strings and comments, has no escapes and ends at the first quote
-followed by the opener's number of `#` (none for `r"`). A raw-string
-opener whose token boundary is not told is refused: after a backtick,
-`»`, a backslash or a non-ASCII character (`` `r"``, `«X».r"`), after a
-dot or digit that may begin a projection or number (`(x).r"`), or after
-a run that is not dotted identifier components following a space or
-bracket (`p.1r"`, `x...r"`, `#evalr"`, `!x.r"`). Such an opener refuses a
-span still open there and stops the scan; a span already found stands if
-it is main's (see below).
-
-The quote toggling misplaces text in an escaped identifier `«...»`, in
-an interpolation's `{...}` and in a syntax quotation `` `(...) ``. So
-main's parser before #411, kept verbatim in the script
+its `{...}` terms are not lexed). That toggling misplaces text in an
+escaped identifier `«...»`, in an interpolation's `{...}` and in a
+syntax quotation `` `(...) ``, where the `deriving` rules could act on
+text. So main's parser before #411, kept verbatim in the script
 (`_main_decl_span_lines`), referees. Its refusal of a duplicate
-declaration always stands. In a file that holds a `«`, a `` `( `` or a
-`{` inside an ordinary string as the toggling reads it (the `«` and
-`` `( `` also in comments, the `{` not), or a raw-string opener whose
-boundary is not told, a span
-other than main's is refused. Such a span may come from the rules above
-acting on misplaced text. So those rules give a span of their own only in
-files the toggling reads as Lean does, and elsewhere the result is
-main's or a refusal.
-
-Once a raw string has been lexed, the lexer state may differ from the
-toggling's for the rest of the file. From then on, a span ends only at a
-line that plainly starts a command: a command keyword, an attribute or a
-`#` command, not `open ... in` or `set_option ... in`, which may be
-terms, and not a `/--` comment, which may document a constructor. Inside
-a span, anything after a raw string's closer on its line other than
-closing brackets, commas and a `--` comment is refused, as it may start
-a command that the line-based scan does not see (this is conservative:
-`"#.length` and `"# ++ "more"` are refused too). Keywords end at a
-non-ASCII character as at any other identifier character
-(`deriving instance℀` names a class).
+declaration always stands. In a file that holds a `«` or a `` `( ``
+(anywhere, comments included) or a `{` inside an ordinary string as the
+toggling reads it (not in a comment), a span other than main's is
+refused. So the `deriving` rules give a span of their own only in files
+the toggling reads as Lean does; elsewhere the result is main's or a
+refusal.
 
 A span that runs into a block comment (or string) never closed by the
 end of the file has no determinable end and is refused like an

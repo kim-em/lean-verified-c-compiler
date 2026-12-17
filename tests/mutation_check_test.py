@@ -186,17 +186,13 @@ try:
     #     main's parser (an error in the following command or in the
     #     literal could be misattributed, or the setup check stopped with
     #     a traceback); "still" marks a result main's parser already gave
-    #     (a boundary, continuation or refusal the change keeps). LEAN_PRE
-    #     makes the fixtures that need it valid Lean.
+    #     (a boundary, continuation or refusal the change keeps). Every
+    #     fixture is valid Lean.
     def tryspan(text, name="t"):
         try:
             return span(text, name)
         except mc.SpanError:
             return "refused"
-    # No `«` in it: that would refuse every raw opener after it (round 7).
-    LEAN_PRE = ("import Lean\nopen Lean\nstructure R where\n  r : Syntax\n"
-                "def ℀r : Syntax := .missing\ndef Lean.Syntax.r : Syntax := .missing\n"
-                "instance : Coe Name Syntax := ⟨fun n => (mkIdent n).raw⟩\n")
     # deriving: the two command spellings end the span; a whole simple
     # class list on its line continues it; anything else is refused.
     pre = "structure S where\n  x : Nat\ntheorem t : True := trivial\n"
@@ -237,256 +233,98 @@ try:
                         "deriving noncomputable instance Repr for S)\naxiom o : Nat\n", False)]:
         check(f"{'still: ' if still else ''}refused: {src.splitlines()[-3][:45]!r}...",
               tryspan(src) == "refused")
-    # A block comment opened after a token, closed on a later line.
-    check("a command after a comment opened after a token ends the span",
-          tryspan("theorem t : True := by\n  trivial /- note\n-/ theorem u : True := trivial\n") == (1, 3))
-    check("the declaration after such a comment is found",
-          tryspan("theorem previous : True := trivial /- note\n-/ theorem t : True := trivial\n"
-                  "axiom o : Nat\n") == (2, 3))
-    check("still: a tactic after such a comment continues the span",
-          tryspan("theorem t (h : True) : True := by\n  skip /- a\n  b\n-/exact h\nopaque o : Nat\n") == (1, 5))
-    check("still: a clause after such a comment continues the span",
-          tryspan("def t : Nat → Nat\n  | 0 => 0\n  | n + 1 => t n /- note\n-/ termination_by n => n\n"
-                  "opaque o : Nat\n") == (1, 5))
-    for w in ("run_cmd pure ()", "#guard true"):
-        check(f"an undecidable {w.split()[0]!r} after such a comment is refused",
-              tryspan("import Lean\ntheorem t : True := by\n  trivial /- note\n-/ " + w + "\nopaque o : Nat\n")
-              == "refused")
-    check("an unknown word after such a comment is refused",
-          tryspan('def t (f : String → String) : String := f /- note\n-/ s!"ok"\nopaque o : Nat\n') == "refused")
-    check("still: a comment opened after `|` in a quotation does not resume the scan",
-          tryspan("import Lean\ndef t : Lean.MacroM Lean.Syntax := `(command| /- note\n"
-                  "-/ theorem u : True := trivial)\naxiom o : Nat\n") == (2, 4))
-    # Raw string literals.
-    traw = ('theorem t : True := trivial\n'
-            'def s : String := r#"a "quote\n'
-            'opaque inside the string"#\n'
-            'theorem u : True := by\n'
-            '  trivial\n'
-            'opaque o : Nat\n')
-    check("a quote inside a raw string does not end it", tryspan(traw, "s") == (2, 4))
-    check("a declaration after a raw string is found", tryspan(traw, "u") == (4, 6))
-    check("a raw string closes only at a quote with the opener's number of `#`",
-          tryspan('def t : String := r##"a "# b\nopaque inside"##\nopaque o : Nat\n') == (1, 3))
-    check("a raw string without hashes is closed by its quote, with no escapes",
-          tryspan('def t : String := r"a\\"\nopaque o : Nat\n') == (1, 2))
-    check("a raw string after a bracket is one",
-          tryspan('def t : List String := [r#"a "quote\nopaque inside the string"#]\nopaque o : Nat\n') == (1, 3))
-    check("a projection after a raw string's closer on a later line is refused",
-          tryspan('def t : Bool := !r#"a "quote\nopaque inside the string"#.isEmpty\nopaque o : Nat\n')
-          == "refused")
-    check("a raw string beginning a column-0 line is one",
-          tryspan('def t : String :=\nr#"a "quote\nopaque inside"#\nopaque o : Nat\n') == (1, 4))
-    check("a raw string beginning an indented line continues the span",
-          tryspan('def t : String :=\n  r"value"\nopaque o : Nat\n') == (1, 3))
-    check("still: an unknown word followed by a separate string is refused",
-          tryspan('def t (r : String → String) : String :=\n  r "text"\nopaque o : Nat\n') == "refused")
-    for form in ("℀r", "`r", "(x).r", ".r"):
-        args = "(x : R) " if form == "(x).r" else ""
-        check(f"a raw-string opener after {form[:-1]!r} is refused",
-              tryspan(LEAN_PRE + f'def t {args}: CoreM Unit := throwErrorAt {form}"a \\"\nopaque inside"\n'
-                      'axiom o : Nat\n') == "refused")
-    check("still: a raw-string lookalike after a qualified identifier is not one",
-          tryspan(LEAN_PRE + 'def t (x : R) : CoreM Unit := throwErrorAt x.r"a\\""\ndef u : String := "first\n'
-                  'second"\n') == (8, 9))
-    def opener_uncertain(line):
-        if not hasattr(mc, "raw_opener"):  # main's parser has none: the checks fail
-            return None
-        try:
-            mc.raw_opener(line, line.index('r"'))
-            return False
-        except mc.LexUncertain:
-            return True
-    # The token boundary alone, without the file-wide `«` guard.
-    for line in ('throwErrorAt «X».r"a"', 'f p.1r"a"', 'x...r"a"', '#evalr"a"', '!x.r"a"', 'f \\r"a"'):
-        check(f"raw_opener: an opener in {line!r} is not told apart", opener_uncertain(line) is True)
-    for line, exp in [('f x.r"a"', None), ('f !r"a"', '"'), ('r"a"', '"'), ('f (r"a")', '"')]:
-        check(f"raw_opener: {line!r} gives {exp!r}",
-              opener_uncertain(line) is False and mc.raw_opener(line, line.index('r"')) == exp)
-    # Round 6 of #411: a raw string, a deriving command or a resumed line
-    # after text main's quote toggling may misplace (an escaped identifier,
-    # an interpolation, a quotation) is refused; the raw opener's token
-    # boundary; a line after a `deriving` clause must plainly start a command.
-    check('a raw string after a numeric projection (`p.1r#"`) is refused',
-          tryspan('import Lean\nopen Lean\ndef t (p : Syntax × Nat) : CoreM Unit := throwErrorAt p.1r#"a "quote\nopaque inside"#\naxiom o : Nat\n') == 'refused')
-    check('a raw string after a `#` command word (`#evalr#"`) is refused',
-          tryspan('theorem t0 : True := trivial\n#evalr#"a "quote\nopaque inside"#\ntheorem t : True := trivial\naxiom o : Nat\n') == 'refused')
-    check("a raw-string opener after an escaped identifier's opener is refused",
-          tryspan('theorem t («local r#"q"» : True) : True := trivial\ndef u := r#"foo"#\naxiom o : Nat\n') == 'refused')
-    check('a raw-string opener after a `{` in a string (interpolation) is refused',
-          tryspan('def t : String := s!"{r#"r##"q" end"#}"\ndef u := r##"foo"##\naxiom o : Nat\n') == 'refused')
+    # Ruling C (#411): a raw string or a block comment opened after a token
+    # and closed on a later line, anywhere in a file, refuses every span in
+    # it; main's parser referees the `deriving` rules in files the quote
+    # toggling may misplace.
+    check('a raw string with hashes refuses every span in its file',
+          tryspan('theorem t : True := trivial\ndef s : String := r#"a "quote\nopaque inside the string"#\ntheorem u : True := by\n  trivial\nopaque o : Nat\n', 's') == 'refused')
+    check('still: a hashless raw string in code refuses the file',
+          tryspan('def t : String := r"a\\"\nopaque o : Nat\n', 't') == 'refused')
+    check('a raw string with hashes in a comment refuses the file',
+          tryspan('-- an example: r#"x"#\ntheorem t : True := trivial\naxiom o : Nat\n', 't') == 'refused')
+    check('a raw string after `...` refuses the file',
+          tryspan('def t (x : Nat) := x...r#"a " quote\n  opaque inside"#.length\naxiom o : Nat\n', 't') == 'refused')
+    check('a raw string after a bracket refuses the file',
+          tryspan('def t : List String := [r#"a "quote\nopaque inside the string"#]\nopaque o : Nat\n', 't') == 'refused')
+    check('an `r"` the quote toggling leaves in code (`"\\r"` in an interpolation) refuses the file',
+          tryspan('def f (v : String) : String := s!"\'{v.replace "\\n" "\\\\n" |>.replace "\\r" "\\\\r"}\'"\ntheorem t : True := trivial\naxiom o : Nat\n', 't') == 'refused')
+    check('still: an identifier ending in `r` before an operator is no raw string',
+          tryspan('structure R where\n  r : String\ndef t (x : R) : String := x.r ++ "a"\naxiom o : Nat\n', 't') == (3, 4))
+    check('still: a hashless `r"` inside a string is not detected (by design; #417)',
+          tryspan('def t : String := "+r"\naxiom o : Nat\n', 't') == (1, 2))
+    check('a block comment opened after a token and closed on a later line refuses the file',
+          tryspan('theorem t : True := by\n  trivial /- note\n-/ theorem u : True := trivial\n', 't') == 'refused')
+    check('such a comment before the named test refuses its file too',
+          tryspan('theorem previous : True := trivial /- note\n-/ theorem t : True := trivial\naxiom o : Nat\n', 't') == 'refused')
+    check('such a comment after `|` refuses the file',
+          tryspan('inductive t where\n  | /- ctor\n-/ theorem\naxiom o : Nat\n', 't') == 'refused')
+    check('a nested comment opened after a token refuses the file',
+          tryspan('theorem t : True := trivial /- outer /- inner -/\n-/ theorem u : True := trivial\naxiom o : Nat\n', 't') == 'refused')
+    check("a comment opened on a string's closing line refuses the file",
+          tryspan('def t : String := "first\nsecond" /- note\n-/ theorem u : True := trivial\naxiom o : Nat\n', 't') == 'refused')
+    check("a comment opened on a comment's closing line refuses the file",
+          tryspan('def t : Nat := 0 /- one\n-/ + 1 /- two\n-/ theorem u : True := trivial\naxiom o : Nat\n', 't') == 'refused')
+    check('a second comment on a line, left open, refuses the file',
+          tryspan('theorem t : True := trivial /- first -/ /- second\n-/ theorem u : True := trivial\naxiom o : Nat\n', 't') == 'refused')
+    check('still: a comment opened after a token and closed on its line is no trigger',
+          tryspan('theorem t : True := trivial /- a note -/\naxiom o : Nat\n', 't') == (1, 2))
+    check('still: a leading comment closed on a later line is no trigger',
+          tryspan('/- a note\n   on two lines -/\ntheorem t : True := trivial\naxiom o : Nat\n', 't') == (3, 4))
+    check('still: a doc comment closed on a later line is no trigger',
+          tryspan('/-- A doc comment\non two lines. -/\ntheorem t : True := trivial\naxiom o : Nat\n', 't') == (3, 4))
+    check('still: an indented leading comment closed on a later line is no trigger',
+          tryspan('theorem t : True := by\n  /- a note\n  -/ trivial\naxiom o : Nat\n', 't') == (1, 4))
     check('still: an operator line after a `deriving` clause is refused',
-          tryspan('class C (n : Nat) (α : Type) where\n  n0 : Nat\ninstance : C 0 Nat := ⟨0⟩\ndef t := Nat\n  deriving C\n$ 0\naxiom o : Nat\n') == 'refused')
+          tryspan('class C (n : Nat) (α : Type) where\n  n0 : Nat\ninstance : C 0 Nat := ⟨0⟩\ndef t := Nat\n  deriving C\n$ 0\naxiom o : Nat\n', 't') == 'refused')
     check('still: an operator line after a `deriving` clause and a comment line is refused',
-          tryspan('class C (n : Nat) (α : Type) where\n  n0 : Nat\ninstance : C 0 Nat := ⟨0⟩\ndef t := Nat\n  deriving C\n-- comment\n<| 0\naxiom o : Nat\n') == 'refused')
+          tryspan('class C (n : Nat) (α : Type) where\n  n0 : Nat\ninstance : C 0 Nat := ⟨0⟩\ndef t := Nat\n  deriving C\n-- comment\n<| 0\naxiom o : Nat\n', 't') == 'refused')
     check('still: an indented argument after a `deriving` clause is refused',
-          tryspan('class C (n : Nat) (α : Type) where\n  n0 : Nat\ninstance : C 0 Nat := ⟨0⟩\ndef t := Nat\n  deriving C\n    0\naxiom o : Nat\n') == 'refused')
-    check("a deriving command after an escaped identifier's opener is refused",
-          tryspan('structure S where\n  x : Nat\ndef t («token\nderiving noncomputable instance Repr for S\n  X» : Nat) : Nat := 0\naxiom o : Nat\n') == 'refused')
-    check('a deriving command after a `{` in a string is refused',
-          tryspan('structure S where\n  x : Nat\ndef t : String := s!"{"text\nderiving noncomputable instance Repr for S"}"\naxiom o : Nat\n') == 'refused')
-    check('a command after a comment opened in an escaped identifier is refused',
-          tryspan('def t : Nat := by\n  let «name /- note\n-/ theorem u : True := trivial» := 0\n  exact 0\naxiom o : Nat\n') == 'refused')
-    check('a declaration after a comment opened in an escaped identifier is refused',
-          tryspan('def q : Nat := by\n  let «name /- note\n-/ theorem t : True := trivial» := 0\n  exact 0\naxiom o : Nat\n') == 'refused')
-    check('a command after a comment opened in an interpolation is refused',
-          tryspan('def t : String := s!"{"first /- note\n-/ theorem u : True := trivial"}"\naxiom o : Nat\n') == 'refused')
-    check('a declaration after a comment opened in an interpolation is refused',
-          tryspan('def q : String := s!"{"first /- note\n-/ theorem t : True := trivial"}"\naxiom o : Nat\n') == 'refused')
-    check("still: a comment opened after `|` on a string's closing line does not resume the scan",
-          tryspan('import Lean\ndef t : Lean.MacroM Lean.Syntax :=\n  let _ := "first\nsecond"; `(command| /- note\n-/ theorem u : True := trivial)\naxiom o : Nat\n') == (2, 6))
-    check("a deriving command after a quotation on a string's closing line is refused",
-          tryspan('import Lean\nstructure S where\n  x : Nat\ndef t : Lean.MacroM Lean.Syntax :=\n  let _ := "first\nsecond"; `(command|\nderiving noncomputable instance Repr for S)\naxiom o : Nat\n') == 'refused')
-    check("code after a raw string's closer on its line is refused",
-          tryspan('import Lean\ndef t : Lean.MacroM Lean.Syntax :=\n  let _ := r#"first\nsecond"#; `(command| /- note\n-/ theorem u : True := trivial)\naxiom o : Nat\n') == 'refused')
-    check('still: a declaration after a comment opened after `|` in a quotation is not found',
-          tryspan('import Lean\ndef q : Lean.MacroM Lean.Syntax := `(command| /- note\n-/ theorem t : True := trivial)\naxiom o : Nat\n') == None)
-    check('a span main gets wrong in a file with a quotation is refused (the referee)',
-          tryspan('import Lean\ntheorem t : True := trivial /- note\n-/ def u : Lean.MacroM Lean.Syntax := `(True)\naxiom o : Nat\n') == 'refused')
-    check('a deriving command in a file with a quotation, where main is wrong, is refused',
-          tryspan('structure S where\n  x : Nat\ntheorem t : True := trivial\nderiving noncomputable instance Repr for S -- `(\naxiom o : Nat\n') == 'refused')
-    check('still: a plain `deriving instance` with `noncomputable` in a comment ends the span',
-          tryspan('import Lean\nstructure S where\n  x : Nat\ndef t : Lean.MacroM Lean.Syntax := `(command| theorem u : True := trivial)\nderiving instance Repr for S -- noncomputable\naxiom o : Nat\n') == (4, 5))
-    check("still: a span found before an uncertain raw-string opener stands",
-          tryspan('def t : Nat := 0\ndef u : String := s!"{"a"}" ++ r#"x"#\naxiom o : Nat\n') == (1, 2))
-    # Round 7 of #411: after a raw string the lexer state may differ from
-    # main's; resuming only after an identifier, literal or bracket; the
-    # duplicate check is main's.
+          tryspan('class C (n : Nat) (α : Type) where\n  n0 : Nat\ninstance : C 0 Nat := ⟨0⟩\ndef t := Nat\n  deriving C\n    0\naxiom o : Nat\n', 't') == 'refused')
+    check('still: a comma line after a clause and a comment line is refused',
+          tryspan('inductive t where\n  | a\n  deriving Repr\n-- another class follows\n, BEq\naxiom o : Nat\n', 't') == 'refused')
+    check('still: a multi-line `deriving (` term is refused',
+          tryspan('def t := Nat\n  deriving (\nRepr)\naxiom o : Nat\n', 't') == 'refused')
+    check('a column-0 clause with a trailing comma is refused',
+          tryspan('inductive t where\n  | a\nderiving Repr,\nBEq\naxiom o : Nat\n', 't') == 'refused')
     check('a `deriving` clause at the end of the file ends the span there',
-          tryspan('inductive t where\n  | a\n  deriving Repr\n') == (1, 5))
-    check('still: an escaped class name holding a comment opener is refused',
-          tryspan('class «C /-» (α : Type) where\n  v : α\n-- -/\ninstance : «C /-» Nat := ⟨0⟩\n-- -/\ndef t := Nat\n  deriving «C /-»\ntheorem u : True := trivial\n-- -/\naxiom o : Nat\n') == 'refused')
+          tryspan('inductive t where\n  | a\n  deriving Repr\n', 't') == (1, 5))
     check('still: an escaped class name holding a quote is refused',
-          tryspan('class «C"» (α : Type) where\n  v : α\n-- "\ninstance : «C"» Nat := ⟨0⟩\n-- "\ndef t := Nat\n  deriving «C"»\ntheorem u : True := trivial\n-- "\naxiom o : Nat\n') == 'refused')
-    check('a raw string after the range operator `...` is refused',
-          tryspan('def t (x : Nat) := x...r#"a " quote\n  opaque inside"#.length\naxiom o : Nat\n') == 'refused')
-    check('a declaration exposed after a raw string and an interpolation is refused',
-          tryspan('def q : String :=\n  let _ := r#"a " b"#\n  s!"{"first\ntheorem t : True := trivial"}"\naxiom o : Nat\n') == 'refused')
-    check('a declaration exposed after a raw string and a quotation is refused',
-          tryspan('import Lean\ndef q : Lean.MacroM Lean.Syntax := do\n  let _ := r#"a " b"#\n  `(command|\ntheorem t : True := trivial)\naxiom o : Nat\n') == 'refused')
-    check('a declaration exposed after a raw string and an escaped identifier is refused',
-          tryspan('def q : Nat :=\n  let _ := r#"a " b"#\n  let «some\ntheorem t : True := trivial» := 0\n  0\naxiom o : Nat\n') == 'refused')
-    check('still: a span end exposed after a raw string and an interpolation is refused',
-          tryspan('def t : String :=\n  let _ := r#"a " b"#\n  let x := s!"{"first\ntheorem u : True := trivial"}"\n  x\naxiom o : Nat\n') == 'refused')
-    check('still: a span end exposed after a raw string and an escaped identifier is refused',
-          tryspan('def t : Nat :=\n  let _ := r#"a " b"#\n  let «some\ntheorem u : True := trivial» := 0\n  0\naxiom o : Nat\n') == 'refused')
-    check('still: a span end after a raw string that is not plainly a command is refused',
-          tryspan('def t : String := r#"a "b"# ++\n"plain"\naxiom o : Nat\n') == 'refused')
-    check("a command after a raw string's closer on its closing line is refused",
-          tryspan('def t : String := r#"a "b\n"# theorem u : True := trivial\naxiom o : Nat\n') == 'refused')
-    check('still: a comment opened after `|` does not resume the scan (constructor `theorem`)',
-          tryspan('inductive t where\n  | /- ctor\n-/ theorem\naxiom o : Nat\n') == (1, 4))
-    check('still: a comment opened after `|` does not resume the scan (constructor `opaque`)',
-          tryspan('inductive t where\n  | /- ctor\n-/ opaque\naxiom o : Nat\n') == (1, 4))
-    check('still: a constructor after a comment opened after `|` is not a declaration',
-          tryspan('inductive q : Nat → Type where\n  | /- ctor\n-/ theorem t : q t\naxiom o : Nat\n') == None)
-    check('still: a duplicate declaration after an uncertain raw opener is refused, as by main',
-          tryspan('namespace A\ntheorem t : True := trivial\nend A\ndef u : String := r#"a "b"#\n#evalr"v"\ndef w : String := r#"c "d"#\nnamespace B\ntheorem t : True := trivial\nend B\n') == 'refused')
-    # Round 8 of #411: main's parser referees files the toggling may
-    # misplace and keeps its duplicate refusal; resuming follows the lexer's
-    # openers; definite commands after raw strings and clauses.
+          tryspan('class «C"» (α : Type) where\n  v : α\n-- "\ninstance : «C"» Nat := ⟨0⟩\n-- "\ndef t := Nat\n  deriving «C"»\ntheorem u : True := trivial\n-- "\naxiom o : Nat\n', 't') == 'refused')
+    check('still: a plain `deriving instance` with `noncomputable` in a comment ends the span',
+          tryspan('import Lean\nstructure S where\n  x : Nat\ndef t : Lean.MacroM Lean.Syntax := `(command| theorem u : True := trivial)\nderiving instance Repr for S -- noncomputable\naxiom o : Nat\n', 't') == (4, 5))
+    check('a column-0 `deriving` split from `noncomputable instance` is refused',
+          tryspan('structure S where\n  x : Nat\ntheorem t : True := trivial\nderiving\nnoncomputable instance Repr for S\naxiom o : Nat\n', 't') == 'refused')
     check('still: a column-0 `deriving.x` continues the span, as on main',
-          tryspan('def deriving.x : Nat := 1\ndef t : Nat := 0 +\nderiving.x\naxiom o : Nat\n') == (2, 4))
+          tryspan('def deriving.x : Nat := 1\ndef t : Nat := 0 +\nderiving.x\naxiom o : Nat\n', 't') == (2, 4))
     check("still: a column-0 `deriving'` continues the span, as on main",
-          tryspan("def deriving' : Nat := 1\ndef t : Nat := 0 +\nderiving'\naxiom o : Nat\n") == (2, 4))
+          tryspan("def deriving' : Nat := 1\ndef t : Nat := 0 +\nderiving'\naxiom o : Nat\n", 't') == (2, 4))
     check('still: a column-0 `deriving!` continues the span, as on main',
-          tryspan('def deriving! : Nat := 1\ndef t : Nat := 0 +\nderiving!\naxiom o : Nat\n') == (2, 4))
+          tryspan('def deriving! : Nat := 1\ndef t : Nat := 0 +\nderiving!\naxiom o : Nat\n', 't') == (2, 4))
     check('still: a column-0 `deriving?` continues the span, as on main',
-          tryspan('def deriving? : Nat := 1\ndef t : Nat := 0 +\nderiving?\naxiom o : Nat\n') == (2, 4))
-    check('still: a deriving clause inside an escaped identifier is refused',
-          tryspan('def t («name\n  deriving Repr\n/- tail» : Nat) : Nat := 0\ntheorem u : True := trivial\n-- -/\n') == 'refused')
-    check('still: a deriving clause inside an interpolation is refused',
-          tryspan('def t : String := s!"{"name\n  deriving Repr\n/- tail"}"\ntheorem u : True := trivial\n-- -/\n') == 'refused')
-    check('still: a nested comment inside a comment opened after `|` does not resume the scan',
-          tryspan('inductive t where\n  | /- outer\n     words /- inner -/\n   -/ theorem\naxiom o : Nat\n') == (1, 5))
-    check('still: a constructor after a nested comment is not a declaration',
-          tryspan('inductive q : Nat → Type where\n  | /- outer\n     words /- inner -/\n   -/ theorem t : q t\naxiom o : Nat\n') == None)
-    check('a command after a comment opened after `| private` is refused',
-          tryspan('inductive t where\n  | private /- note\n    -/ theorem\naxiom o : Nat\n') == 'refused')
-    check('a command after a comment opened after `| protected` is refused',
-          tryspan('inductive t where\n  | protected /- note\n    -/ theorem\naxiom o : Nat\n') == 'refused')
-    check('a declaration after a comment opened after `| private` is refused',
-          tryspan('inductive q : Nat → Type where\n  | private /- note\n    -/ theorem t : q t\naxiom o : Nat\n') == 'refused')
-    check('a command after a nested trailing comment ends the span',
-          tryspan('theorem t : True := trivial /- outer /- inner -/\n-/ theorem u : True := trivial\naxiom o : Nat\n') == (1, 2))
-    check('a command after the second of two comments on a line is refused',
-          tryspan('theorem t : True := trivial /- first -/ /- second\n-/ theorem u : True := trivial\naxiom o : Nat\n') == 'refused')
-    check('a command after a comment opened after a string holding `/-` ends the span',
-          tryspan('def t : String := "/-" /- note\n-/ theorem u : True := trivial\naxiom o : Nat\n') == (1, 2))
-    check('a command after a comment opened after a raw string is refused',
-          tryspan('def t : String := r#"/-"# /- note\n-/ theorem u : True := trivial\naxiom o : Nat\n') == 'refused')
-    check('a command after a comment opened after a raw closer `#` is refused',
-          tryspan('def t : String := r#"value"# /- note\n-/ theorem u : True := trivial\naxiom o : Nat\n') == 'refused')
-    check('a command after a comment opened after an escaped identifier is refused',
-          tryspan('def «x» : Nat := 1\ndef t : Nat := «x» /- note\n-/ theorem u : True := trivial\naxiom o : Nat\n') == 'refused')
-    check('still: an `open ... in` term after a raw string does not end the span',
-          tryspan('def t : String := r#"a "b"# ++\nopen String in "c"\naxiom o : Nat\n') == 'refused')
-    check('still: a `set_option ... in` term after a raw string does not end the span',
-          tryspan('def t : String := r#"a "b"# ++\nset_option pp.universes true in "c"\naxiom o : Nat\n') == 'refused')
-    check('a span in a file with an escaped identifier after a raw string is refereed',
-          tryspan('def t : Nat :=\n  let _ := r#"a " b"#\n  let «some"» := 0\n  0\ntheorem u : True := trivial\ndef «close"» : Nat := 0\n') == 'refused')
-    check('a span in a file with an interpolation after a raw string is refereed',
-          tryspan('def t : Nat :=\n  let _ := r#"a " b"#\n  let _ := s!"{r#"a "b"#}"\n  0\ntheorem u : True := trivial\ndef «close"» : Nat := 0\n') == 'refused')
-    check("a command later on a raw closer's line, after a bracket, is refused",
-          tryspan('def t : String := (r#"hello\nworld"#) theorem u : True := trivial\naxiom o : Nat\n') == 'refused')
-    check("a command later on a raw closer's line, after an operand, is refused",
-          tryspan('def t : String := r#"hello\nworld"# ++ "more" theorem u : True := trivial\naxiom o : Nat\n') == 'refused')
-    check("still: main's duplicate refusal stands (a deriving command in a raw string)",
-          tryspan('structure S where\n  x : Nat\ndef t : String := r#"long " quote\nderiving noncomputable /- note -/ instance Repr for S\ntheorem t : True := trivial\nopaque still raw ""#\naxiom o : Nat\n') == 'refused')
-    check("still: main's duplicate refusal stands (a deriving clause in a raw string)",
-          tryspan('def t : String := r#"long " quote\nderiving Repr\n, BEq\ntheorem t : True := trivial\nopaque still raw ""#\naxiom o : Nat\n') == 'refused')
-    check("still: main's duplicate refusal stands (a raw string in a raw string)",
-          tryspan('def t : String := r#"long " quote\nr"content"\n  unexpected\ntheorem t : True := trivial\nopaque still raw ""#\naxiom o : Nat\n') == 'refused')
-    check('still: an uncertain raw opener after the span invents no duplicate',
-          tryspan('def t := 0\ndef a := r#"a "b"#\n#evalr#"fake "quote\ntheorem t : True := trivial\n"#\n') == (1, 2))
-    check('a `run_cmd` ending a span after a raw string is refused',
-          tryspan('import Lean\ndef t : String := r#"hello"#\nrun_cmd pure ()\naxiom o : Nat\n') == 'refused')
-    # Round 9 of #411: only `|` gives main's skip after a comment; code
-    # after a raw closer on its line is refused; `/--` is not definite.
-    check('a command after a comment opened after `| public` is refused',
-          tryspan('inductive t where\n  | public /- note\n    -/ theorem\naxiom o : Nat\n') == 'refused')
-    check('a command after a comment opened after `| meta` is refused',
-          tryspan('inductive t where\n  | meta /- note\n    -/ theorem\naxiom o : Nat\n') == 'refused')
-    check('a declaration after a comment opened after `| public` is refused',
-          tryspan('inductive q : Nat → Type where\n  | public /- note\n    -/ theorem t : q t\naxiom o : Nat\n') == 'refused')
-    check('a command after a comment opened after a constructor named `local` is refused',
-          tryspan('inductive t where\n  | local /- note\n-/ theorem u : True := trivial\naxiom o : Nat\n') == 'refused')
-    check('a command after a comment opened after a constructor named `scoped` is refused',
-          tryspan('inductive t where\n  | scoped /- note\n-/ theorem u : True := trivial\naxiom o : Nat\n') == 'refused')
-    check('a declaration after a comment opened after a constructor named `local` is refused',
-          tryspan('inductive q where\n  | local /- note\n-/ theorem t : True := trivial\naxiom o : Nat\n') == 'refused')
-    check("still: a command after a one-line raw string's closer is refused",
-          tryspan('def t : String := r#"first " bare"# theorem u : True := trivial\naxiom o : Nat\n') == 'refused')
-    check("still: a command after a one-line hashless raw string's closer is refused",
-          tryspan('def t : String := r"first\\" theorem u : True := trivial\naxiom o : Nat\n') == 'refused')
-    check('still: `run_cmd` after a raw closer on its line is refused',
-          tryspan('import Lean\ndef t : String := r#"first " bare\n  content\nsecond"# run_cmd pure ()\naxiom o : Nat\n') == 'refused')
-    check('still: `/-!` after a raw closer on its line is refused',
-          tryspan('def t : String := r#"first " bare\n  content\nsecond"# /-! prose -/\naxiom o : Nat\n') == 'refused')
-    check('still: `/--` after a raw closer on its line is refused',
-          tryspan('def t : String := r#"first " bare\n  content\nsecond"# /-- doc -/\ntheorem u : True := trivial\naxiom o : Nat\n') == 'refused')
-    check('still: an attribute after a raw closer on its line is refused',
-          tryspan('def t : String := r#"first " bare\n  content\nsecond"# @[simp]\ntheorem u : True := trivial\naxiom o : Nat\n') == 'refused')
-    check('still: `public` after a raw closer on its line is refused',
-          tryspan('def t : String := r#"first " bare\n  content\nsecond"# public\n  theorem u : True := trivial\naxiom o : Nat\n') == 'refused')
-    check('still: `meta` after a raw closer on its line is refused',
-          tryspan('def t : String := r#"first " bare\n  content\nsecond"# meta\n  def u : Nat := 1\naxiom o : Nat\n') == 'refused')
-    check('still: a comment after a raw closer on its line is refused',
-          tryspan('def t : String := r#"first " bare\n  content\nsecond"# /- note\n-/ theorem u : True := trivial\naxiom o : Nat\n') == 'refused')
-    check('still: two comments after a raw closer on its line are refused',
-          tryspan('def t : String := r#"first " bare\n  content\nsecond"# /- first -/ /- note\n-/ theorem u : True := trivial\naxiom o : Nat\n') == 'refused')
-    check('still: a constructor doc comment after a raw string does not end the span',
-          tryspan('inductive t where\n  | a (s : String := r#"a " bare"#)\n/-- belongs to b -/\n  | b\naxiom o : Nat\n') == 'refused')
-    check('still: a constructor doc comment after `|` and a raw string does not end the span',
-          tryspan('inductive t where\n  | a (s : String := r#"a " bare"#)\n  |\n/-- belongs to b -/\n  b\naxiom o : Nat\n') == 'refused')
-    check('`deriving instance℀` (an identifier) is not the command',
-          tryspan('class instance℀ (α : Type) where\n  n : Nat\ninstance : instance℀ Nat := ⟨0⟩\ndef t := Nat\nderiving instance℀\naxiom o : Nat\n') == 'refused')
+          tryspan('def deriving? : Nat := 1\ndef t : Nat := 0 +\nderiving?\naxiom o : Nat\n', 't') == (2, 4))
+    check('a non-ASCII character continuing `deriving` is refused',
+          tryspan('def deriving℀ : Nat := 0\ndef t : Nat :=\nderiving℀\naxiom o : Nat\n', 't') == 'refused')
+    check('a non-ASCII symbol after `deriving` is refused',
+          tryspan('local notation "§" => Repr\ndef t := Nat\nderiving§\naxiom o : Nat\n', 't') == 'refused')
+    check('a non-ASCII character after `deriving instance` is refused',
+          tryspan('class instance℀ (α : Type) where\n  n : Nat\ninstance : instance℀ Nat := ⟨0⟩\ndef t := Nat\nderiving instance℀\naxiom o : Nat\n', 't') == 'refused')
+    check('still: a command keyword before a non-ASCII symbol ends the span, as on main',
+          tryspan('local notation "∘" => (pure () : IO Unit)\ndef t := 0\n  initialize∘\naxiom o : Nat\n', 't') == (2, 3))
+    check('a deriving command in an escaped identifier: the referee refuses',
+          tryspan('structure S where\n  x : Nat\ndef t («token\nderiving noncomputable instance Repr for S\n  X» : Nat) : Nat := 0\naxiom o : Nat\n', 't') == 'refused')
+    check('a deriving command in an interpolation: the referee refuses',
+          tryspan('structure S where\n  x : Nat\ndef t : String := s!"{"text\nderiving noncomputable instance Repr for S"}"\naxiom o : Nat\n', 't') == 'refused')
+    check('a deriving command in a file with a quotation, where main is wrong: the referee refuses',
+          tryspan('structure S where\n  x : Nat\ntheorem t : True := trivial\nderiving noncomputable instance Repr for S -- `(\naxiom o : Nat\n', 't') == 'refused')
+    check('still: a deriving clause in an escaped identifier: the referee refuses',
+          tryspan('def t («name\n  deriving Repr\n/- tail» : Nat) : Nat := 0\ntheorem u : True := trivial\n-- -/\n', 't') == 'refused')
+    check('still: a deriving clause in an interpolation: the referee refuses',
+          tryspan('def t : String := s!"{"name\n  deriving Repr\n/- tail"}"\ntheorem u : True := trivial\n-- -/\n', 't') == 'refused')
+    check('still: a deriving command in a syntax quotation: the referee refuses',
+          tryspan('def t : MacroM Syntax := `(command|\n  deriving noncomputable instance Repr for S)\naxiom o : Nat\n', 't') == 'refused')
     check('a `{` in a comment does not make the file murky',
-          tryspan('-- "{"\nstructure S where\n  x : Nat\ntheorem t : True := trivial\nderiving noncomputable instance Repr for S\naxiom o : Nat\n') == (4, 5))
-    check('still: an interpolation after a raw string makes the file murky',
-          tryspan('def t : Nat :=\n  let _ := r#"a " b"#\n  let _ := s!"{1}"\n  0\ntheorem u : True := trivial\n') == 'refused')
-    check('a `--` comment after a raw closer on its line is accepted',
-          tryspan('def t : String := r#"first " bare\n  content\nsecond"# -- end of literal\naxiom o : Nat\n') == (1, 4))
+          tryspan('-- "{"\nstructure S where\n  x : Nat\ntheorem t : True := trivial\nderiving noncomputable instance Repr for S\naxiom o : Nat\n', 't') == (4, 5))
     check("still: a string with balanced braces is read as plain",
           tryspan('def t : String := "int f() { return 0; }"\nopaque o : Nat\n') == (1, 2))
     # A named-test file that cannot be read.
