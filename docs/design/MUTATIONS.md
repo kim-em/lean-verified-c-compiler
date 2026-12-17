@@ -103,9 +103,8 @@ commands, so two kinds of line end a span:
 
 * a line in column 0 that is not a continuation of the declaration (a `|`
   match arm, `where`, `termination_by`, `decreasing_by`, a `deriving`
-  clause (see below), `with`, `by`, `:=`, a closing bracket, a string,
-  raw string or byte string literal, a `--` comment or a
-  plain `/-` comment). Any other column-0 line starts a command
+  clause (see below), `with`, `by`, `:=`, a closing bracket, a raw
+  string literal, a `--` comment or a plain `/-` comment). Any other column-0 line starts a command
   (`opaque`, `axiom`, `instance`, `#guard`, a doc comment, `namespace`,
   `set_option`, a modifier, `macro`, ...), so no list of commands is
   needed there (twenty-first review; before it, a list of commands missed
@@ -158,40 +157,25 @@ after the column-0 continuations: `trivial /- note` followed by
 A line beginning with `deriving`, in column 0 or indented, is judged
 alone: `deriving instance` and `deriving noncomputable instance`, with
 only spaces between the words, are commands and end the span; a clause
-`deriving C, ...`, with a class after spaces on the line (possibly after
-an `@[...]`; an attribute alone, an unclosed one or a trailing comma is
-refused, as is a next line beginning with a comma), continues it; any
+`deriving C, ...` whose whole class list (simple or escaped names, after
+an optional `@[...]`) is on the line continues it, as does a comment
+line after it, and a next line beginning with a comma is refused; any
 other spelling (a comment or a line break after `deriving` or
-`noncomputable`) is refused.
+`noncomputable`, a trailing comma, a parenthesis) is refused.
 
-String literals are lexed so that a quote or a command-like line inside
-one is not taken for code, for the forms the test files use; a form the
-lexer does not handle is refused (the threat model is accidental, as
-everywhere: a form it cannot read must be a setup error, never a wrong
-span). A raw string literal (`r"..."`, `r#"..."#`, where the `r` is not
-part of an identifier such as `x.r`) has no escapes and ends at the first
-quote followed by the opener's number of `#` (none for `r"`; a further
-`#` begins the next token). An escaped identifier `«...»` is one token;
-one not closed on its line is refused, as is a raw-string opener after a
-backtick, `»` or a non-ASCII character (`` `r"``, `«X».r"`), where the
-identifier around it is not told apart, or after a `.` that begins a
-projection (`(x).r"`). A syntax quotation `` `(...) `` may span lines:
-it is lexed as code up to its `)`, and a line that begins inside one is
-not judged, as inside a string (a command in a quotation is a term of
-the declaration around it); one still open at the end of the file is
-refused. Only `s!"`, `m!"` and `f!"` are read as
-interpolated, with the quote directly after the `!` (or the `!` ending
-the line before a string that begins its line; a line comment there is
-refused): a `{` there
-opens a term, lexed as code up to its `}`, and a comment in the term
-(or in a quotation inside it) is refused. A string directly after other syntax that may or may
-not interpolate it (a `word!` macro, interpolating or not: `panic!` does
-not; `throwError`, `throwErrorAt r`, `trace[c]`, `dbg_trace`, ..., `s!`
-with a comment between, or `s!` after the operator `!`; for a string
-that begins its line, at the end of the line before), at top level, in
-an interpolated term or in a quotation, is read as plain, and refused if a quote, backslash, apostrophe, `«` or comment
-opener occurs in it while one of its `{` is open, where the two readings
-would differ. A span that runs into a block
+Strings are lexed as plain literals: a quote opens one and the next
+unescaped quote closes it, whatever introduces it (`s!"..."` included;
+its `{...}` terms are not lexed). A raw string literal (`r"..."`,
+`r#"..."#`, where the `r` is not part of an identifier such as `x.r`),
+outside strings and comments, has no escapes and ends at the first quote
+followed by the opener's number of `#` (none for `r"`). A raw-string
+opener whose token boundary is not told (after a backtick, `»` or a
+non-ASCII character, as in `` `r"`` or `«X».r"`, or after a `.` that
+begins a projection, as in `(x).r"`) is refused. A span containing a
+syntax quotation `` `( `` (from its declaring line) is refused rather
+than ended by a `deriving noncomputable instance` line or by a command
+after a comment opened after a token: such a line may be a term inside
+the quotation. A span that runs into a block
 comment (or string) never closed by the end of the file has no
 determinable end and is refused like an ambiguous line.
 

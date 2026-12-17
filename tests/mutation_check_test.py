@@ -182,16 +182,22 @@ try:
            "opaque o : Nat\n")
     check("an argument line beginning with `ha` continues the span", span(tha) == (1, 6))
 
-    # --- #410's forms. The new checks below fail with the parser before
-    #     the fix (an error in the following command or in the literal
-    #     could be misattributed, or the setup check stopped with a
-    #     traceback); those marked "still" check that the fix keeps a
-    #     continuation that already worked.
+    # --- #410's forms (#411). A check not marked "still" fails with
+    #     main's parser (an error in the following command or in the
+    #     literal could be misattributed, or the setup check stopped with
+    #     a traceback); "still" marks a result main's parser already gave
+    #     (a boundary, continuation or refusal the change keeps). LEAN_PRE
+    #     makes the fixtures that need it valid Lean.
     def tryspan(text, name="t"):
         try:
             return span(text, name)
         except mc.SpanError:
             return "refused"
+    LEAN_PRE = ("import Lean\nopen Lean\nstructure R where\n  r : Syntax\ndef «X» : R := ⟨.missing⟩\n"
+                "def ℀r : Syntax := .missing\ndef Lean.Syntax.r : Syntax := .missing\n"
+                "instance : Coe Name Syntax := ⟨fun n => (mkIdent n).raw⟩\n")
+    # deriving: the two command spellings end the span; a whole simple
+    # class list on its line continues it; anything else is refused.
     pre = "structure S where\n  x : Nat\ntheorem t : True := trivial\n"
     for ind in ("", "  "):
         for cmd in ("deriving noncomputable instance Repr for S", "deriving noncomputable  instance Repr for S"):
@@ -214,9 +220,28 @@ try:
               tryspan(f"inductive t where\n  | a\nderiving {cls}\nopaque o : Nat\n") == (1, 4))
     check("an indented `deriving Repr, BEq` clause continues the span",
           tryspan("inductive t where\n  | a\n  deriving Repr, BEq\nopaque o : Nat\n") == (1, 4))
+    for src, still in [("inductive t where\n  | a\n  deriving Repr,\nBEq\naxiom o : Nat\n", True),
+                       ("inductive t where\n  | a\n  deriving Repr\n, BEq\naxiom o : Nat\n", True),
+                       ("inductive t where\n  | a\n  deriving Repr\n-- another\n, BEq\naxiom o : Nat\n", True),
+                       ("inductive t where\n  | a\n  deriving @[expose]\nRepr\naxiom o : Nat\n", True),
+                       ("inductive t where\n  | a\n  deriving @[expose\n]\nRepr\naxiom o : Nat\n", True),
+                       ("inductive t where\n  | a\n  deriving Repr, @[expose\n]\nBEq\naxiom o : Nat\n", True),
+                       ("def t := Nat\n  deriving (\nRepr)\naxiom o : Nat\n", True),
+                       ("inductive t where\n  | a\nderiving Repr,\nBEq\naxiom o : Nat\n", False),
+                       ("inductive t where\n  | a\nderiving Repr\n-- another\n, BEq\naxiom o : Nat\n", False),
+                       # in a syntax quotation, a command is a term of the declaration
+                       ("import Lean\ndef t : Lean.MacroM Lean.Syntax := `(command|\n"
+                        "  deriving noncomputable instance Repr for S)\naxiom o : Nat\n", True),
+                       ("import Lean\ndef t : Lean.MacroM Lean.Syntax := `(command|\n"
+                        "deriving noncomputable instance Repr for S)\naxiom o : Nat\n", False)]:
+        check(f"{'still: ' if still else ''}refused: {src.splitlines()[-3][:45]!r}...",
+              tryspan(src) == "refused")
     # A block comment opened after a token, closed on a later line.
     check("a command after a comment opened after a token ends the span",
           tryspan("theorem t : True := by\n  trivial /- note\n-/ theorem u : True := trivial\n") == (1, 3))
+    check("the declaration after such a comment is found",
+          tryspan("theorem previous : True := trivial /- note\n-/ theorem t : True := trivial\n"
+                  "axiom o : Nat\n") == (2, 3))
     check("still: a tactic after such a comment continues the span",
           tryspan("theorem t (h : True) : True := by\n  skip /- a\n  b\n-/exact h\nopaque o : Nat\n") == (1, 5))
     check("still: a clause after such a comment continues the span",
@@ -224,7 +249,13 @@ try:
                   "opaque o : Nat\n") == (1, 5))
     for w in ("run_cmd pure ()", "#guard true"):
         check(f"an undecidable {w.split()[0]!r} after such a comment is refused",
-              tryspan("theorem t : True := by\n  trivial /- note\n-/ " + w + "\nopaque o : Nat\n") == "refused")
+              tryspan("import Lean\ntheorem t : True := by\n  trivial /- note\n-/ " + w + "\nopaque o : Nat\n")
+              == "refused")
+    check("an unknown word after such a comment is refused",
+          tryspan('def t (f : String → String) : String := f /- note\n-/ s!"ok"\nopaque o : Nat\n') == "refused")
+    check("a command after such a comment in a syntax quotation is refused",
+          tryspan("import Lean\ndef t : Lean.MacroM Lean.Syntax := `(command| /- note\n"
+                  "-/ theorem u : True := trivial)\naxiom o : Nat\n") == "refused")
     # Raw string literals.
     traw = ('theorem t : True := trivial\n'
             'def s : String := r#"a "quote\n'
@@ -234,97 +265,27 @@ try:
             'opaque o : Nat\n')
     check("a quote inside a raw string does not end it", tryspan(traw, "s") == (2, 4))
     check("a declaration after a raw string is found", tryspan(traw, "u") == (4, 6))
-    check("a raw string closes only at a quote with as many `#` as opened it",
+    check("a raw string closes only at a quote with the opener's number of `#`",
           tryspan('def t : String := r##"a "# b\nopaque inside"##\nopaque o : Nat\n') == (1, 3))
     check("a raw string without hashes is closed by its quote, with no escapes",
           tryspan('def t : String := r"a\\"\nopaque o : Nat\n') == (1, 2))
     check("a raw string after the operator `!` is one",
           tryspan('def t : Bool := !r#"a "quote\nopaque inside the string"#.isEmpty\nopaque o : Nat\n') == (1, 3))
-    check("a raw string inside an interpolation is one",
-          tryspan('def t : String := s!"value: {r#"a "quote"\nopaque inside"#}"\nopaque o : Nat\n') == (1, 3))
     check("a raw string beginning a column-0 line is one",
           tryspan('def t : String :=\nr#"a "quote\nopaque inside"#\nopaque o : Nat\n') == (1, 4))
-    check("still: an unknown word followed by a separate string is refused",
-          tryspan('def t (r : String → String) : String :=\n  r "text"\nopaque o : Nat\n') == "refused")
-    check("a byte string beginning a column-0 line continues the span",
-          tryspan('def t : ByteArray :=\nb"abc"\nopaque o : Nat\n') == (1, 3))
     check("a raw string beginning an indented line continues the span",
           tryspan('def t : String :=\n  r"value"\nopaque o : Nat\n') == (1, 3))
-    check("still: a raw-string lookalike inside an escaped identifier is not one",
-          tryspan('def t : Nat := let «raw r#"sample"» := 1; «raw r#"sample"»\n'
-                  'def u : String := r#"literal"#\n') == (1, 2))
-    # Interpolation the parser does not lex is refused (#411 round 2).
-    for src in ['def t (r : Syntax) : MetaM Unit := throwErrorAt r "a {"b"}"\nopaque o : Nat\n',
-                'def t : Nat := panic! "{"\ndef u : String := "}"\n',
-                'def t : String := s! /- note -/ "{"\nopaque inside"}"\n',
-                'def t : CoreM Unit := do trace[Elab] "{"\nopaque inside"}"\n',
-                'def t (r : Syntax) : MetaM Unit := throwErrorAt r "{/- \\ -/ "\nopaque inside"}"\n',
-                'def t (r : Syntax) : MetaM Unit := throwErrorAt r "{\'}\'.toString ++ "\nopaque inside"}"\n',
-                'def t : String := s!"{/- } -/ 1}"\nopaque o : Nat\n',
-                'def t : Nat := let «name "\nopaque inside\n"» := 0\n  0\nopaque o : Nat\n']:
-        check(f"refused: {src.splitlines()[0][:50]!r}", tryspan(src) == "refused")
-    check("an `s!` string on the line after its `s!` is read as interpolated",
-          tryspan('def t : String := s!\n  "{"\nopaque inside"}"\nopaque o : Nat\n') == (1, 4))
-    # #411 round 3: forms the earlier head got silently wrong where main
-    # did not; each is now refused.
-    # ("still": main refuses it too.) LEAN_PRE makes the fixtures valid Lean.
-    LEAN_PRE = ("import Lean\nopen Lean\nstructure R where\n  r : Syntax\ndef «X» : R := ⟨.missing⟩\n"
-                "def ℀r : Syntax := .missing\ndef Lean.Syntax.r : Syntax := .missing\n"
-                "instance : Coe Name Syntax := ⟨fun n => (mkIdent n).raw⟩\n")
-    for src, still in [('inductive t where\n  | a\n  deriving Repr,\nBEq\naxiom o : Nat\n', True),
-                       ('inductive t where\n  | a\n  deriving Repr\n, BEq\naxiom o : Nat\n', True),
-                       ('inductive t where\n  | a\n  deriving @[expose]\nRepr\naxiom o : Nat\n', True),
-                       (LEAN_PRE + 'def t : CoreM Unit := throwErrorAt «X».r"a \\"\nopaque inside"\naxiom o : Nat\n', False),
-                       (LEAN_PRE + 'def t : CoreM Unit := throwErrorAt ℀r"a \\"\nopaque inside"\naxiom o : Nat\n', False),
-                       (LEAN_PRE + 'def t : CoreM Unit := throwErrorAt `r"a \\"\nopaque inside"\naxiom o : Nat\n', False),
-                       # #411 round 4
-                       ('inductive t where\n  | a\n  deriving @[expose\n]\nRepr\naxiom o : Nat\n', True),
-                       ('inductive t where\n  | a\n  deriving Repr, @[expose\n]\nBEq\naxiom o : Nat\n', True),
-                       (LEAN_PRE + 'def t (x : R) : CoreM Unit := throwErrorAt (x).r"a \\"\nopaque inside"\n'
-                        'axiom o : Nat\n', False),
-                       (LEAN_PRE + 'def t : CoreM Unit := throwErrorAt .r"a \\"\nopaque inside"\naxiom o : Nat\n', False),
-                       ('def t : String := s!"{!s!"{"{"}".isEmpty}"\ndef u : String := "}"\naxiom o : Nat\n', False),
-                       ('def t : String := s!"{s! "{"{"}"}"\ndef u : String := "}"\naxiom o : Nat\n', False),
-                       ('def t : String := s!"{s! "{r#"{"#}"}"\ndef u : String := "}"\naxiom o : Nat\n', False),
-                       ('import Lean\ndef t : Lean.MacroM Lean.Syntax := `(term| s! "{"("}")\n'
-                        'def u : String := s! "{")"}"\naxiom o : Nat\n', False),
-                       ('def t : String := -- s!\n"{"\ndef u : String := "}"\naxiom o : Nat\n', False)]:
-        check(f"{'still: ' if still else ''}refused: {src.splitlines()[0][:50]!r}...", tryspan(src) == "refused")
-    check("still: a name literal `` `s! `` opens no interpolated string",
-          tryspan('def t : Name := `s!\ndef u : String := "}"\naxiom o : Nat\n') == (1, 2))
-    check("a command inside a multi-line syntax quotation is part of the declaration",
-          tryspan("def t : MacroM Syntax := `(command|\n  deriving noncomputable instance Repr for S)\n"
-                  "axiom o : Nat\n") == (1, 3))
-    check("still: a command resumed after a comment inside a syntax quotation is part of the declaration",
-          tryspan("def t : MacroM Syntax := `(command| /- note\n-/ theorem u : True := trivial)\n"
-                  "axiom o : Nat\n") == (1, 3))
-    check("still: a one-line syntax quotation is read",
-          tryspan("def t : MacroM Syntax := `(command| axiom x : Nat)\naxiom o : Nat\n") == (1, 2))
-    for pre in ("", "  ", "-/ "):
-        for p_, ty in (("s", "String"), ("m", "MessageData"), ("f", "Std.Format")):
-            lead = f"def t (f : {ty} → {ty}) : {ty} := f /- note\n" if pre == "-/ " else f"def t : {ty} :=\n"
-            check(f"{'still: ' if pre == '-/ ' else ''}an {p_}!\" literal beginning a line ({pre!r}) continues the span",
-                  tryspan(lead + pre + p_ + '!"ok"\naxiom o : Nat\n') == (1, 3))
-    for p_ in ("m", "f"):
-        check(f"an {p_}! string with a string inside a term continues past it",
-              tryspan(f'def t (g : String → String) := {p_}!"a {{g "x\nopaque inside"}} b"\n'
-                      'axiom o : Nat\n') == (1, 3))
-    check("still: an interpolated term with an identifier only is read",
-          tryspan('def t (x : Nat) : MetaM Unit := throwError "a {x} b"\nopaque o : Nat\n') == (1, 2))
+    check("still: an unknown word followed by a separate string is refused",
+          tryspan('def t (r : String → String) : String :=\n  r "text"\nopaque o : Nat\n') == "refused")
+    for form in ("«X».r", "℀r", "`r", "(x).r", ".r"):
+        args = "(x : R) " if form == "(x).r" else ""
+        check(f"a raw-string opener after {form[:-1]!r} is refused",
+              tryspan(LEAN_PRE + f'def t {args}: CoreM Unit := throwErrorAt {form}"a \\"\nopaque inside"\n'
+                      'axiom o : Nat\n') == "refused")
     check("still: a raw-string lookalike after a qualified identifier is not one",
           tryspan(LEAN_PRE + 'def t (x : R) : CoreM Unit := throwErrorAt x.r"a\\""\ndef u : String := "first\n'
                   'second"\n') == (9, 10))
-    check("still: a character literal after the operator `!` is one, in an interpolated term",
-          tryspan('def t : String := s!"{!\'{\'.isWhitespace}"\ndef u : String := "}"\naxiom o : Nat\n') == (1, 2))
-    check("still: a character literal after the operator `!` is one, in a syntax quotation",
-          tryspan("import Lean\ndef t : Lean.MacroM Lean.Syntax := `(!'('.isWhitespace)\n"
-                  "def u := !')'.isWhitespace\naxiom o : Nat\n") == (2, 3))
-    check("still: a plain string with an unclosed brace ends at its quote",
-          tryspan('def t (k : String) : String := "{" ++ k ++ "}"\nopaque o : Nat\n') == (1, 2))
-    check("an interpolated string with a string inside a term continues past it",
-          tryspan('def t (f : String → String) : String := s!"a {f "x\nopaque inside"} b"\n'
-                  'opaque o : Nat\n') == (1, 3))
-    check("still: a string with balanced braces and no quote inside them is not refused",
+    check("still: a string with balanced braces is read as plain",
           tryspan('def t : String := "int f() { return 0; }"\nopaque o : Nat\n') == (1, 2))
     # A named-test file that cannot be read.
     try:
