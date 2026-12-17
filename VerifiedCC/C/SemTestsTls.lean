@@ -794,9 +794,11 @@ inductive LVS : RExpr → Prop
 theorem lvs_red {X : Ctx} {r r' : RExpr} {m m₁ : Mem} (h : LVS r) (hr : Red X r m r' m₁) : LVS r' := by
   cases h <;> cases hr
   all_goals first
+    | exact absurd ‹storeLhs _ = some _› (by simp [storeLhs])
     | exact .val _ _ | exact .loc _ _
     | (rename_i hk; simp only [kidsOf, Option.some.injEq] at hk; subst hk; exact .opSrc)
     | (rename_i hk; cases hk)
+    | exact absurd (List.mem_of_getElem? ‹_ = some (RExpr.pend _ _)›) (by simp)
 
 theorem lvs_plug {e r r' e₁ : RExpr} (h : LVS e) (hp : Plug e r r' e₁) :
     LVS r ∧ (∀ X m m₁, Red X r m r' m₁ → LVS e₁) := by
@@ -833,6 +835,7 @@ theorem lvs_not_wrong {X : Ctx} {r : RExpr} {m : Mem} (h : LVS r) : ¬ RedWrong 
     | nullptrAccess hn _ _ => cases h <;> cases hn
     | bfFcompoundBack => cases h
     | bitField _ hbf _ => cases h <;> cases hbf
+    | held => cases h
     | bitFieldAt => cases h
     | placed _ hin hno =>
       cases h <;> simp [RedInSlice, RExpr.done] at hin
@@ -1669,6 +1672,8 @@ theorem other_thread_read_after_exit (m' : Mem) (hx : TlsExit LV 1 mV2 m') :
     rw [hin 4 ((mV2_exitBlock 4).2 (.inl rfl)), hb]; rfl
   rintro ⟨r, m'', hr⟩
   cases hr with
+  | defer hs => cases hs
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | load _ _ hl =>
     obtain ⟨hres, -, -⟩ := hl
     cases hres with
