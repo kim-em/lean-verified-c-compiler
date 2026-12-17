@@ -566,7 +566,7 @@ theorem frontend_asm_quoted : True := by
   trivial
 
 /-- Attributes on block-scope declarations, which GCC ignores (`alias`)
-or rejects (`section` on a block-scope `extern` declaration): the
+or rejects (`section` on a block-scope `EXT` declaration): the
 frontend merges an `alias` into the entity, which has a block-scope
 declaration (`blockDecl`), so `ResolveOK.blockAttrs` refuses it; such a
 `section` the frontend rejects, as GCC does (`attr.section-not-allowed`,
@@ -588,7 +588,7 @@ theorem frontend_block_attrs : True := by
     | .ok _ => pure ()
   trivial
 
-/-- A block-scope `extern` declaration with `__asm__("a")` and
+/-- A block-scope `EXT` declaration with `__asm__("a")` and
 `section("foo")` (which GCC rejects on such a declaration; a block-scope
 `static` object may have one, `frontend_block_attrs`) is rejected by the frontend
 (`attr.section-not-allowed`, lean-c-frontend 9a423d8), where it used to
