@@ -754,7 +754,7 @@ try:
     # floats' only-blocker witness, not also blocked by aggregates.
     wflt_ = dict(refused_("w-flt"), diagnostics=[
         dict(code="slice.type", message="'zr' in 'escape' has type 'double', outside the slice", repeats=1),
-        dict(code="slice.expr", message="a comparison of 'double' values outside integer and pointer comparison",
+        dict(code="slice.expr", message="a comparison of 'double' values outside the supported integer and pointer comparisons",
              repeats=1)])
     wppf_, wstf_, _ = gen.analyse(dict(wres_, programs=[wflt_]), wubs_, wrules_)
     check("analyse: a floating type and a comparison refused in double make floats the only blocker",
@@ -776,6 +776,7 @@ try:
     dres_ = dict(results, programs=[
         demo_("d-on", "strings", "slice.string"),
         demo_("d-ok", "varargs-calls", status="ok"),
+        demo_("d-okcap", "strings", "slice.vla", status="ok", diagnostics_total=5),
         demo_("d-off", "strings", "slice.string", "slice.function"),
         demo_("d-cap", "vla", "slice.vla", diagnostics_total=2),
         demo_("d-err", "strings", "slice.string", status="error"),
@@ -784,7 +785,8 @@ try:
         demo_("d-miss", "strings", missing=["scripts/tracker/classics/d-miss.c"]),
         refused_("plain", "slice.function", "slice.vla")])
     dpp_, _, _ = gen.analyse(dres_, wubs_, wrules_)
-    check("off_target: a demo refused for its witness alone, or compiled, is on target; one refused for more "
+    check("off_target: a demo refused for its witness alone, or compiled (capped diagnostics or not), is on "
+          "target; one refused for more "
           "or for another alone, with capped diagnostics, failing, failing to link or missing is off target, "
           "with what is observed",
           gen.off_target(dres_, dpp_, wubs_)
@@ -826,6 +828,20 @@ try:
           "the index names no demo",
           drc2_ == 0 and "Only-blocker demos off target"
           not in open(os.path.join(work, "site-d2", "index.html"), encoding="utf-8").read())
+    # Two off-target demos: both named on the page, the count plural.
+    with open(dpath_, "w") as f:
+        json.dump(dict(results, programs=[demo_("d-off", "strings", "slice.string", "slice.function"),
+                                          demo_("d-off2", "vla", "slice.function"),
+                                          refused_("w-s", "slice.string"), refused_("w-f", "slice.function"),
+                                          refused_("w-v", "slice.vla")]), f)
+    derr6_ = io.StringIO()
+    with contextlib.redirect_stderr(derr6_):
+        drc6_ = gen.main(["--results", dpath_, "--out", os.path.join(work, "site-d6"), "--check-witnesses"])
+    didx6_ = open(os.path.join(work, "site-d6", "index.html"), encoding="utf-8").read()
+    check("generate --check-witnesses: two off-target demos are both named, with a plural count, and exit 3",
+          drc6_ == 3 and derr6_.getvalue() == "generate: 2 only-blocker demos are off target (named on the page)\n"
+          and '<a href="p/d-off.html">d-off</a> (strings): strings, functions' in didx6_
+          and '<a href="p/d-off2.html">d-off2</a> (vla): functions' in didx6_)
     # Without --check-witnesses the index still names an off-target demo,
     # and generation succeeds.
     with open(dpath_, "w") as f:
@@ -851,13 +867,26 @@ try:
           == [("d-levels", "strings", ["vla"])])
     # A bad witness is a data error before any page is written: an earlier
     # site is left as it was.
-    before_idx_ = open(os.path.join(work, "site-d4", "index.html"), encoding="utf-8").read()
+    def site_files_(d):
+        out = {}
+        for dp_, _, fs_ in os.walk(d):
+            for f_ in fs_:
+                with open(os.path.join(dp_, f_), "rb") as fh_:
+                    out[os.path.relpath(os.path.join(dp_, f_), d)] = fh_.read()
+        return out
+    # Sentinels in an earlier site: its index, a program page and a static
+    # asset, as another revision might have left them.
+    for rel_ in ("index.html", os.path.join("p", "d-off.html"), os.path.join("static", gen.STATIC[0])):
+        with open(os.path.join(work, "site-d4", rel_), "w", encoding="utf-8") as f:
+            f.write("sentinel " + rel_)
+    before_site_ = site_files_(os.path.join(work, "site-d4"))
     with open(dpath_, "w") as f:
         json.dump(dict(results, programs=[demo_("d-typo", "float", "slice.string")]), f)
     with contextlib.redirect_stderr(io.StringIO()):
         drc5_ = gen.main(["--results", dpath_, "--out", os.path.join(work, "site-d4")])
-    check("generate: a witness that is not an unblocker exits 1 and leaves the earlier index as it was",
-          drc5_ == 1 and open(os.path.join(work, "site-d4", "index.html"), encoding="utf-8").read() == before_idx_)
+    check("generate: a witness that is not an unblocker exits 1 and leaves the earlier site exactly as it was "
+          "(no file changed or added)",
+          drc5_ == 1 and site_files_(os.path.join(work, "site-d4")) == before_site_)
     # Both causes at once: each has its own summary line.
     with open(dpath_, "w") as f:
         json.dump(dict(results, programs=[demo_("d-off", "strings", "slice.string", "slice.function")]), f)
@@ -3172,7 +3201,9 @@ check("docs/TRACKER.md: the packages are compile inputs only, not reference mate
 gen_step_ = re.search(r"(?ms)- name: Generate the pages\n(.*?)\n\n", wf).group(1)
 check("tracker.yml: the witness check warns, and never fails the build (only another exit status does)",
       "--check-witnesses || rc=$?" in gen_step_ and 'if [ "$rc" = 3 ]; then\n            echo "::warning::' in gen_step_
-      and "only blocker of no program" in gen_step_ and "only-blocker demos are off target" in gen_step_
+      and [ln_.strip() for ln_ in gen_step_.splitlines() if "::warning::" in ln_]
+      == ['echo "::warning::some unblockers are the only blocker of no program, or some only-blocker demos '
+          'are off target (flagged on the page)"']
       and 'elif [ "$rc" != 0 ]; then\n            exit "$rc"' in gen_step_)
 check("tracker.yml: only the generated site and results.json are published (no package binary or object)",
       re.findall(r"\bcp\b[^\n]*", gen_step_) == ['cp "$RUNNER_TEMP/tracker/results.json" "$RUNNER_TEMP/site/results.json"']

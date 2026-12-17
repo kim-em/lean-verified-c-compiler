@@ -39,10 +39,10 @@
 #   unset_env  environment variables removed for that run
 #   witness  an only-blocker demo: the one unblocker (unblockers.toml id)
 #            it is written to be refused for; generate.py
-#            --check-witnesses exits 3, and the index names the demo, when
-#            lean-cc -O1 refuses it for anything else, its diagnostics were
-#            capped (MAX_DIAGS), or lean-cc -O1 neither refuses nor
-#            compiles it (docs/TRACKER.md, Unblockers)
+#            --check-witnesses exits 3, and the index names the demo,
+#            unless lean-cc -O1 compiles it or refuses it for its witness
+#            alone with no diagnostics capped (MAX_DIAGS; docs/TRACKER.md,
+#            Unblockers)
 
 [[program]]
 name = "coremark"
@@ -410,7 +410,7 @@ args = ["hello", "lean-cc"]
 
 [[program]]
 name = "collatz"
-title = "Collatz stopping times (printf)"
+title = "Collatz total stopping times (printf)"
 kind = "classic"
 record = "repo"
 root = "scripts/tracker/classics"
