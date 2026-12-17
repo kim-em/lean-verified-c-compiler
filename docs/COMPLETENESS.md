@@ -78,7 +78,8 @@ reasons of the source check (row 1), added with the profile's intake
 check (docs/design/CONCURRENCY.md), except the pre-lowering gates (CONCURRENCY.md 1.2.13): 1.4's refusals
 of GNU builtin forms and the lock-free-query refusal (1.2.15), checked
 on the builtin's name and typed operands before the frontend lowers or
-folds them, which a direct AST client must apply itself; the execution-level ones (marked
+folds them, which a direct AST client must apply itself, and the link-time
+checks (`HelperRefsOK`, among them `call_once`'s definition check); the execution-level ones (marked
 below) are hypotheses of the C17 corollary, not source-check reasons. The list is partial: the cancellation and cleanup refusals (CONCURRENCY.md, 2.1) are listed there, and the staged refusal of generated calls to the four generic `libatomic` helpers until kim-em/lean-c-frontend#228 is CONCURRENCY.md 1.2.13's:
 
 * the narrowing refusals of CONCURRENCY.md 1.4 (the 2026-12-17
@@ -119,9 +120,11 @@ below) are hypotheses of the C17 corollary, not source-check reasons. The list i
 * `__atomic_always_lock_free` whose pointer argument is not a null
   pointer constant (CONCURRENCY.md 1.4), a GNU extension, the inline
   GNU `__atomic_test_and_set` (its result differs from GCC's for an old
-  byte above 1, 1.4), and an `__atomic_is_lock_free` or
-  `atomic_is_lock_free` query whose argument contains an atomic access
-  a pointer-to-integer conversion or a read of an object of non-pointer type (1.4, 1.2.15);
+  byte above 1, 1.4), an `__atomic_is_lock_free` or
+  `atomic_is_lock_free` query whose pointer argument is not a null
+  pointer constant or `&` of an identifier naming a static or automatic
+  object (1.4, 1.2.15), and a compare-exchange node with its success
+  write-back flag set (`AtomicStep.casOkWB`, 1.4);
 * `atomicRMWComputationOk`: a compound assignment on an `_Atomic`
   object whose operation and computation type have no `AtomicRMWOpIn`
   rule (`x += 2.0 * I` on an `_Atomic double`, a complex computation,

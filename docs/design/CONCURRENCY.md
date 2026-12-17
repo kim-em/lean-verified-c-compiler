@@ -353,7 +353,7 @@ anyway; section 5.3 and 7.2 give the argument.
    non-constant or side-effecting `weak` argument exists, 2.6.) Its
    contract is the atomic operation on the object plus an ordinary
    write, with origin `prog`, of the bytes read to `*out`. That write is
-   `EnvOp.writeRep` (2.2), fed from the copy register that the atomic
+   `EnvOp.writeRep` (2.6), fed from the copy register that the atomic
    read fills: it stores the abstract bytes of the history entry read,
    pointer fragments included, with only the address and length in the
    label, not the integer bytes of `EnvOp.write`, which would lose the
@@ -554,40 +554,24 @@ anyway; section 5.3 and 7.2 give the argument.
     &x))` it emits the increment while folding the answer to 1, and the
     pinned frontend keeps it too (`lockFreeEvaluated`), so only the forms
     GCC also drops, such as `p++`, are dropped. 7.1.4p1 asks a library function
-    implemented as a macro to evaluate each argument exactly once, so a
-    program that relies on the side effect gets a different meaning from
-    the frontend. **The fold also drops the argument's reads**: even
-    without side effects, `atomic_is_lock_free(p)` reads `p`, and
-    another thread's unsynchronised write of `p` races with that read in
-    C17 but not in the folded AST. The semantics sees the AST, so the
-    theorems cannot notice: this is a frontend departure, recorded in
-    `docs/TRUST.md`, and a program whose query argument has side effects
-    or races, **or contains an atomic operation** or a pointer-to-integer
-    conversion (an exposure the folded AST loses), is outside the
-    fragment: folding can erase a race-free acquire load too (a reader
-    that sees a published `_Atomic int *` with a relaxed load and
-    reloads it with acquire inside `atomic_is_lock_free` must, by
-    read-read coherence, see the publication and synchronize with it;
-    the folded form does not, so a later relaxed payload load could read
-    the old value). **The fold also erases undefined evaluations**: with
-    `_Atomic int **pp` null, `atomic_is_lock_free(*pp)` evaluates `*pp`,
-    which is undefined (6.5.3.2p4), while the folded form, which needs
-    only `*pp`'s type, is defined; such a program is outside the
-    fragment too (its argument's evaluation is undefined). **What the
-    driver refuses, before folding**: a query whose argument has side
-    effects (1.4, #147), one whose argument contains an atomic
-    operation (any atomic node or atomic builtin call), and one whose
-    argument contains a pointer-to-integer conversion or reads an object
-    of non-pointer type (an exposure, which the fold would drop: an
-    integer copied from a pointer's bytes exposes its pointee when read), all refused by the pre-lowering check
-    with their own diagnostics. The other two
-    cases cannot be seen statically, since the same
-    `atomic_is_lock_free(*pp)` can evaluate a live or a null `pp`: an
-    argument whose C17 evaluation races or is undefined, or whose reads
-    conflict, unsequenced, with another evaluation of the enclosing full
-    expression (6.5p2: `atomic_is_lock_free(p) + ((p = 0) != 0)`), is an
-    **execution hypothesis** of the C17 corollary (3.1, 6.2), not a
-    refusal.
+    implemented as a macro to evaluate each argument exactly once, and the
+    fold drops more than side effects: the argument's reads (a race with
+    an unsynchronised write of `p` in `atomic_is_lock_free(p)`, an acquire
+    load's synchronisation, an exposure, a provenance commitment, a
+    conflict with an unsequenced sibling, 6.5p2) and its undefined
+    evaluations (`atomic_is_lock_free(*pp)` with `pp` null, 6.5.3.2p4).
+    The semantics sees the AST, so the theorems cannot notice (a frontend
+    departure, `docs/TRUST.md`). **So the driver refuses, before folding,
+    every `atomic_is_lock_free` and `__atomic_is_lock_free` whose pointer
+    argument is not a null pointer constant or `&` applied to a (possibly
+    parenthesised) identifier naming an object of static or automatic
+    storage duration** (1.4; round 141), which subsumes the earlier
+    side-effect, atomic-access, exposure and object-read triggers: such an
+    argument reads no object, has no side effect, commits no provenance
+    and, its identifier in scope, is never undefined, so the fold erases
+    nothing C17 or the semantics observes and the C17 corollary needs no
+    hypothesis for it. The refusal is a completeness gap; an emitted
+    (unfolded) query is refused alike, for simplicity.
 16. **`atomic_fetch_add` and `atomic_fetch_sub` on an atomic pointer add
     bytes (implementation choice).** 7.17.7.5p1 makes these operations
     "applicable to an object of any atomic integer type"; p3 mentions
@@ -828,11 +812,10 @@ outside the fragment, not given a different meaning.
     dereference can tell apart when the two are different pointers at
     one address);
   - `__atomic_is_lock_free` and `atomic_is_lock_free` whose pointer
-    argument has side effects (#147: a folded query drops some, such as `p++`)
-    or contains an atomic access, an implicit atomic load of an `_Atomic`
-    lvalue included (`atomic_is_lock_free(slot)` for an
-    `_Atomic(_Atomic int *) slot`), or a pointer-to-integer conversion
-    or a read of an object of non-pointer type (an exposure the fold would drop, 1.2.15), checked on the typed operand before
+    argument is not a null pointer constant or `&` applied to a
+    (possibly parenthesised) identifier naming an object of static or
+    automatic storage duration (#147: a folded query drops `p++`; 1.2.15
+    lists what else it drops), checked on the typed operand before
     folding (1.2.15);
   - the inline GNU `__atomic_test_and_set`, whose result the pinned
     frontend converts to `_Bool` where GCC 11.5 returns the old byte
@@ -2646,10 +2629,7 @@ executions in which a read takes an implicit initial entry that no C17
 side effect supplies (5.1.2.4p23): an automatic atomic's (1.2.12,
 7.17.2.1p2; 6.3.2.1p2 makes the read undefined when the address is never
 taken), or untouched bytes of a `malloc`, `aligned_alloc` or `realloc`
-(7.22.3.4p2, 7.22.3.5p2; `calloc`'s zeros are in scope), executions with an atomic history action, a foreign contract's included, whose span is not exactly one C17 atomic object (a foreign GNU atomic on a declared plain `int`, or `__atomic_test_and_set_4`'s one byte of an `_Atomic unsigned int`; 5.1.2.4p7, p23, 6.5p6–7; D14's opaque records are not history actions), executions that reach a **narrowing verdict** of 1.4 (N2, N3, N4, N6 or N7: among them, any atomic access to an `_Atomic` member of a foreign union), executions that make an atomic access to an object defined `volatile` in a foreign component (1.4's imprecision, N1), whose volatile event the trace drops (an observable access, 5.1.2.3p6, 6.7.3p8), executions in which a
-**folded lock-free query's argument** would, evaluated as C17 requires,
-race, be undefined or conflict unsequenced with another evaluation of
-its full expression (1.2.15), and executions with **any
+(7.22.3.4p2, 7.22.3.5p2; `calloc`'s zeros are in scope), executions with an atomic history action, a foreign contract's included, whose span is not exactly one C17 atomic object (a foreign GNU atomic on a declared plain `int`, or `__atomic_test_and_set_4`'s one byte of an `_Atomic unsigned int`; 5.1.2.4p7, p23, 6.5p6–7; D14's opaque records are not history actions), executions that reach a **narrowing verdict** of 1.4 (N2, N3, N4, N6 or N7: among them, any atomic access to an `_Atomic` member of a foreign union), executions that make an atomic access to an object defined `volatile` in a foreign component (1.4's imprecision, N1), whose volatile event the trace drops (an observable access, 5.1.2.3p6, 6.7.3p8), and executions with **any
 compare-exchange whose comparison covers padding or other undefined
 bytes**, successful or failing (the settled exclusion, with
 `AByte.undef` unchanged in this PR), among them those in which a strong
@@ -3429,7 +3409,12 @@ would have used (the member's or element's; for a pointer operation
 with no access, the byte the pointer designates, or the block's last
 byte for a one-past pointer) as an attempted access, which 3.3 pairs
 with that end; a null, bounds or alignment failure stays its own
-failure. **A
+failure. **The record of a failed pointer calculation or address-only
+designator, and the one-past byte, is lifetime-only**: it pairs only
+with its block's end (`kill`, or 3.3's ended-block candidate), never
+with an ordinary or atomic access, since the calculation reads or
+modifies no object (5.1.2.4p4); a designator whose access would load
+or store keeps its span for both. **A
 `volatile` load goes through `Step.volUB`**, which returns `wrong` with
 no output memory, so C3 carries the resolved span through that rule as
 well. **The undefined-behaviour rules keep the accesses made before the
@@ -5747,9 +5732,10 @@ checkpoint, for the implementing PR to fix where Lean checks the rule):
 - round 139 P3: the state sketches of 2.2, 3.2 and 5.2 show where a
   channel release's identity, writer, key and drain status live,
   reconciled with 2.2's channel rule when the types are written;
-- round 140 #5: `docs/COMPLETENESS.md`'s query bullet lists all four
-  pre-fold triggers (side effects, an atomic access, a pointer-to-integer
-  conversion, a read of a non-pointer object);
+- round 141 #1: the regression for 4.1's lifetime-only record: a foreign
+  free ordered after A's writes, B's unordered `p + 1` on the freed
+  block gives `envWrong`, and stays `wrong` when B's step also makes a
+  racing program access;
 - round 140 #6: 1.2.2's and 3.7's dependent IRIW example hands the
   readers' results to the fifth thread by join or atomic slots;
 - round 140 #7: the rejected-step replay keeps an acquire's selected
