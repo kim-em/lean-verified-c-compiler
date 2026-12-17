@@ -7817,22 +7817,27 @@ checked for compatibility (*Type compatibility*).
   size at the same offset, next entry), bit-fields included (`(u.a
   = 1) + (u.b = 2)`, `(u.a = 1) + u.c`, `u.c = 1 + u.a++`; *Bit-fields*,
   `union_member_bf_defined`, `bf_union_overlap_defined`). C17 leaves the
-  order of their accesses unspecified; the semantics fixes some of it (a
-  postfix store is committed at once, `Red.incDec`, `Red.bfIncDec`; a
-  compound assignment reads its left operand last), so the result is
-  that of the semantics' orders: fewer allowed results than C (`u.a +=
-  (u.c = 1)` from a zero byte gives only 2, where reading `u.a` first
-  would give 1), the safe direction. The fixed order can also hide
+  order of their accesses unspecified. The semantics allows the orders
+  of the other stores and compound reads (*Deferred stores and early
+  reads*), but fixes those of a bit-field: its store is made at once
+  (`Red.bfAssign`, `Red.bfIncDec`), and a compound assignment to it
+  reads it last (`Red.bfCompound`). So the result is that of the
+  semantics' orders: fewer allowed results than C (`u.a += (u.c = 1,
+  1)` from a zero byte gives only 2, where reading `u.a` before the
+  store to `u.c` would give 1), the safe direction. With `(u.c = 1)`
+  itself as the right operand the store may be deferred (`Red.defer`),
+  so the read may see 0 and give 1. The fixed order can also hide
   undefined behaviour that another order C17 permits would have
   elsewhere, which is more defined than C: with `u.c` zero,
-  `x[(u.a += (u.c = 1)) - 1]++ + x[0]` increments `x[1]` in the
+  `x[(u.a += (u.c = 1, 1)) - 1]++ + x[0]` increments `x[1]` in the
   semantics (`Red.bfCompound` reads `u.a` after the store to `u.c`),
   while reading `u.a` first would make it `x[0]`, in conflict with the
   read of `x[0]` (6.5p2: undefined if any permitted order is). Defined
   in the semantics, the program's compiled code must follow its order. *Compiler obligation:* the compiled code must not reorder a
   store to one member past an overlapping read or store of another that
-  the semantics orders before or after it. The *eval-order-nondet*
-  change will make these orders a choice.
+  the semantics orders before or after it (*Volatile and bit-field
+  compound assignments read last*, *Stores made when the node
+  reduces*).
 * **Union members of the same size at the same offset.** `Touch.Same`
   treats two accesses to the same bytes with the same size as accesses
   to one scalar object (*Unsequenced accesses*), whatever lvalues they

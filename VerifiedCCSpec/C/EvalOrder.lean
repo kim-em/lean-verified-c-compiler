@@ -78,9 +78,11 @@ def compoundLhs : ExprNode → Option Ast.Expr
   | _ => none
 
 /-- A node a pending store may be lifted out of (`Red.pendLift`): one
-whose operands are unsequenced with each other and with what uses its
-value, so that the store of an operand need not be made before the
-node's own value computation (C17 6.5p1, p2). Not a call or a builtin
+whose operands are unsequenced with each other. An operand's value
+computation comes before the node's (C17 6.5p1), but its side effects
+need not: the store of an operand may be postponed past the node's own
+value computation (6.5p2, 6.5.16p3, 6.5.2.4p2), and lifting does only
+that, the operand's value being already computed. Not a call or a builtin
 (the operands come before the call, 6.5.2.2p10), not the first operand
 of `&&`, `||`, `?:` or the comma (a sequence point follows it, 6.5.13p4,
 6.5.14p4, 6.5.15p4, 6.5.17p2), not a compound literal (its initialisers
