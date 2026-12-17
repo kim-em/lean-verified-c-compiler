@@ -23,6 +23,13 @@
   (`RefinesStatement`), `compile_no_stuck` (`NoStuckStatement`),
   `compile_safe` (`SafeStatement`) and `compile_total`
   (`TotalIntakeStatement`); PR #21, merged at `1b3b05f`.
+
+- 7 (SSA and the proved allocator): SSA construction and destruction,
+  the proved SSA-based register allocator and rule-based instruction
+  selection with its coverage check, each proved and in the pipeline
+  (`docs/design/SSA.md`, section 10; the last, PR 6c, #292); closed by
+  #306. What it leaves open, and where each item lives, is in SSA.md's
+  *Status*.
   Known restrictions and deferred items:
   [#22](https://github.com/kim-em/lean-verified-c-compiler/issues/22),
   [#24](https://github.com/kim-em/lean-verified-c-compiler/issues/24),

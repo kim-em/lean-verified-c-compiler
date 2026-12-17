@@ -475,8 +475,11 @@ the target of its simulation).
   show every IR node has a signature in `Sigs.all`, `coverage` that every table
   signature has a baseline rule whose pattern covers it with no side
   condition (`sideFree`: the unconditional fallback), and
-  `fixed_coverage` that every fixed signature has a fixed rule, the refused signatures (`Sigs.refused`) accounted for
-  without a lowering.
+  `fixed_coverage` that every fixed signature has a fixed rule. The
+  refused signatures have no lowering: `refuses_iff` shows a signature
+  is tagged refused exactly when `Sigs.refused` lists it, and the
+  `fltFree_*` lemmas tie that tag to the pipeline's check
+  (`FuncExtra.fltFree`), which refuses such a unit before selection.
 * **Rules** (milestone 7, docs/design/SSA.md 6). Each tile is a rule
   (`Backend/X64/Rules.lean`): a pattern, its straight-line `Mx` code and
   its proofs (`RuleSound` against `Mx.exec`, the scratch discipline, the

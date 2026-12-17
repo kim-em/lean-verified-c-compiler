@@ -11,9 +11,11 @@ open, and where each item now lives:
   operations: decision 41 (PLAN.md, *The compiler*), to be emptied by
   the floats slice (PLAN.md milestone 4), not by this milestone;
 * floating temporaries are not renamed by construction (3.4), so a unit
-  whose floating temporary is defined twice, or not by a dominating
-  definition, leaves construction outside `Cfg.Ssa`
-  (`SsaTests.floatTwice`); `Ssa.construct_ssa` is stated under
+  with a floating temporary defined twice (`SsaTests.floatTwice`), or
+  whose definition does not dominate one of its reachable uses
+  (`SsaTests.floatArm`), leaves construction outside `Cfg.Ssa` (a
+  floating temporary with no definition is allowed);
+  `Ssa.construct_ssa` is stated under
   `FloatSsa` for that reason, until floats are renamed once selection
   takes them (3.4). That is separate from emptying the refused list:
   an empty list would not make construction rename floats;
@@ -29,8 +31,9 @@ open, and where each item now lives:
   address, slot promotion): milestone 8, whose design is separate;
 * the parameter placement is not minimal in general: an unreachable
   predecessor can keep a redundant parameter at a reachable join (3.1).
-  That the **new** parameters are the minimal pruned placement when
-  every block is reachable and the graph is reducible is not proved
+  That the **new** parameters are the minimal pruned placement for the
+  renamed (non-floating) temporaries when every block is reachable and
+  the graph is reducible is not proved
   and not scheduled: it stays a measured quality property (section 11;
   the tests count block parameters).
 
@@ -305,7 +308,8 @@ measures.
    parameter is needed; the algorithm keeps one for `x` at `live`,
    because the unreachable edge passes a different version. When every
    block is reachable and the graph is reducible, the **new** parameters
-   are the minimal pruned placement (the input's own block parameters
+   are the minimal pruned placement for the renamed temporaries
+   (floating temporaries are not renamed and get none, 3.4; the input's own block parameters
    are all kept, read or not, since the pass preserves them: a jump
    passing a constant to a parameter its target never reads keeps it), the one Cytron et al.'s algorithm computes;
    for an irreducible graph it may keep redundant parameters. Every
