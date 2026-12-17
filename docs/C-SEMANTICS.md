@@ -3580,8 +3580,9 @@ object.
   omitted `for` condition is true (6.8.5.3p2). An iteration statement
   that does not terminate diverges, also one 6.8.5p6 lets an
   implementation assume terminates. <a id="c17-40"></a>*More defined than C17 (6.8.5p6): forbids* deleting such a loop, or hoisting code past it on the assumption that it terminates (the profile's `loops`, *The profile and its costs*). `break` leaves
-  the innermost loop, and `continue` goes to its continuation (a
-  `for`'s step first, 6.8.5.3p1; 6.8.6.2, 6.8.6.3; `switch`, below).
+  the innermost loop or `switch`, and `continue` goes to the innermost
+  loop's continuation (a `for`'s step, if present, first, 6.8.5.3p1;
+  6.8.6.2, 6.8.6.3; below).
 * **`return`** (6.8.6.4): the value (already converted by the frontend)
   is returned after the activation's objects are freed. Reaching the `}`
   of a function returns no value (`.void`, `Step.nullStop`), also from a
