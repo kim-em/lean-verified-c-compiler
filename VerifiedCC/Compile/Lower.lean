@@ -1150,14 +1150,16 @@ def retFnPtr (q : QualType) : Bool :=
 
 /-- Lower a function definition. Its parameters and locals are slots
 `0, 1, …` in the order of the frontend's `params` and `locals`, a
-`const` object's read-only (`C.localKind`), of the alignment of the
+`const` object's read-only (`C.localKind`), one with a volatile part
+volatile (`C.volRanges`, which looks only at the structures and unions
+the slot's type holds), of the alignment of the
 object's block (`C.localAlign`). -/
 def func (T : Target) (P : Program) (f : FunctionDecl) (body : FunctionBody) (floats : Bool := false) :
     Except CompileError Lc.Func := do
   let vars := body.params.toList.map (·.var) ++ body.locals.toList
   let slots ← vars.zipIdx.mapM fun (v, i) => do
     let size ← liftOpt s!"the object '{v.name}' has a type of no size" (C.objSize T P.composites v.type.ty)
-    pure ({ id := i, size, align := C.localAlign T P.composites v, writable := !C.constObj v.type } : SlotDecl)
+    pure ({ id := i, size, align := C.localAlign T P.composites v, writable := !C.constObj v.type, volatile := C.volRanges T P.composites size v.type } : SlotDecl)
   let params ← body.params.toList.zipIdx.mapM fun (p, i) => do
     let t ← liftOpt s!"the parameter '{p.var.name}' has a type outside the lowering's" (styOf? T p.var.type.ty floats)
     pure (i, t)

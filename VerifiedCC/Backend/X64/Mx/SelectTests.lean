@@ -94,11 +94,11 @@ def incB : Cfg.Block :=
 
 def incF : Cfg.Func :=
   { name := { name := "inc" }, sig := { params := [.cint], ret := some .cint },
-    slots := [{ id := 0, size := 4, align := 4 }], params := [(0, .cint)], entry := 0, blocks := [(0, incB)] }
+    slots := [{ id := 0, size := 4, align := 4, volatile := [] }], params := [(0, .cint)], entry := 0, blocks := [(0, incB)] }
 
 def incMx : Mx.Func :=
   { name := { name := "inc" }, sig := { params := [.cint], ret := some .cint },
-    slots := [{ id := 0, size := 4, align := 4 }], params := [(.b32, paramReg 0)], entry := 1,
+    slots := [{ id := 0, size := 4, align := 4, volatile := [] }], params := [(.b32, paramReg 0)], entry := 1,
     blocks := [
       (1, { params := [],
             body := [.store .b32 { base := .slot 0 } (.reg (paramReg 0))],
@@ -435,7 +435,8 @@ def optB : Cfg.Block :=
 
 def optF : Cfg.Func :=
   { name := { name := "opt" }, sig := { params := [.cint, .ptr, .offset], ret := some .cint },
-    slots := [{ id := 0, size := 4, align := 4 }, { id := 1, size := 8, align := 8 }, { id := 2, size := 8, align := 8 }],
+    slots := [{ id := 0, size := 4, align := 4, volatile := [] }, { id := 1, size := 8, align := 8, volatile := [] },
+      { id := 2, size := 8, align := 8, volatile := [] }],
     params := [(0, .cint), (1, .ptr), (2, .offset)], entry := 0, blocks := [(0, optB)] }
 
 def optU : Cfg.Unit := { target := "x86_64-linux", globals := [], decls := [], funcs := [optF] }
@@ -513,7 +514,7 @@ def allB : Cfg.Block :=
 
 def allF : Cfg.Func :=
   { name := { name := "all" }, sig := { params := [.cint, .ptr], ret := some .cint },
-    slots := [{ id := 0, size := 4, align := 4 }, { id := 1, size := 4, align := 4 }, { id := 2, size := 8, align := 8 }],
+    slots := [{ id := 0, size := 4, align := 4, volatile := [] }, { id := 1, size := 4, align := 4, volatile := [] }, { id := 2, size := 8, align := 8, volatile := [] }],
     params := [(0, .cint), (2, .ptr)], entry := 1,
     blocks := [(0, allB), (1, { params := [], body := [], term := .jump ⟨0, [⟨.cint, .temp (ti 1)⟩]⟩ }),
       (2, { params := [], body := [], term := .ret (some ⟨.cint, .temp (ti 1)⟩) }),
@@ -549,7 +550,7 @@ condition's `setcc`) and block 1's instruction (the addition) both write
 scratch registers. -/
 def twoF : Cfg.Func :=
   { name := { name := "two" }, sig := { params := [.cint], ret := some .cint },
-    slots := [{ id := 0, size := 4, align := 4 }], params := [(0, .cint)], entry := 0,
+    slots := [{ id := 0, size := 4, align := 4, volatile := [] }], params := [(0, .cint)], entry := 0,
     blocks := [
       (0, { params := [], body := [.op (.load (ti 0) (.slot 0) 4)],
             term := .branch (.cmp .lt (.temp (ti 0)) (.const 3)) ⟨1, []⟩ ⟨1, []⟩ }),
@@ -567,7 +568,7 @@ argument) and a jump (its edge argument), each followed by another tile
 that writes scratch. -/
 def callJumpF : Cfg.Func :=
   { name := { name := "cj" }, sig := { params := [.cint], ret := some .cint },
-    slots := [{ id := 0, size := 4, align := 4 }], params := [(0, .cint)], entry := 0,
+    slots := [{ id := 0, size := 4, align := 4, volatile := [] }], params := [(0, .cint)], entry := 0,
     blocks := [
       (0, { params := [],
             body := [.op (.load (ti 0) (.slot 0) 4),
@@ -588,7 +589,7 @@ scratch register), and block 2, after it in block order, writes scratch
 too. -/
 def retF : Cfg.Func :=
   { name := { name := "r" }, sig := { params := [.cint], ret := some .cint },
-    slots := [{ id := 0, size := 4, align := 4 }], params := [(0, .cint)], entry := 0,
+    slots := [{ id := 0, size := 4, align := 4, volatile := [] }], params := [(0, .cint)], entry := 0,
     blocks := [
       (0, { params := [], body := [.op (.load (ti 0) (.slot 0) 4)],
             term := .branch (.temp (ti 0)) ⟨1, []⟩ ⟨2, []⟩ }),
@@ -604,7 +605,7 @@ argument is moved into a scratch register, and block 2, the false
 edge's target, writes scratch too. -/
 def branchF : Cfg.Func :=
   { name := { name := "b" }, sig := { params := [.cint], ret := some .cint },
-    slots := [{ id := 0, size := 4, align := 4 }], params := [(0, .cint)], entry := 0,
+    slots := [{ id := 0, size := 4, align := 4, volatile := [] }], params := [(0, .cint)], entry := 0,
     blocks := [
       (0, { params := [], body := [.op (.load (ti 0) (.slot 0) 4)],
             term := .branch (.temp (ti 0)) ⟨1, [⟨.cint, .const 1⟩]⟩ ⟨2, [⟨.cint, .const 2⟩]⟩ }),
@@ -620,7 +621,7 @@ chunk, then five 1-byte chunks, each through its own scratch register),
 then another addition. -/
 def copyF : Cfg.Func :=
   { name := { name := "c" }, sig := { params := [.ptr, .ptr], ret := some .cint },
-    slots := [{ id := 0, size := 8, align := 8 }, { id := 1, size := 8, align := 8 }],
+    slots := [{ id := 0, size := 8, align := 8, volatile := [] }, { id := 1, size := 8, align := 8, volatile := [] }],
     params := [(0, .ptr), (1, .ptr)], entry := 0,
     blocks := [
       (0, { params := [],

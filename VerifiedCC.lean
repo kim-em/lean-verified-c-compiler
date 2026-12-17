@@ -386,6 +386,8 @@ import VerifiedCC.C.SemTestsVarargs
 import VerifiedCC.C.SemTestsVarargsFrontend
 import VerifiedCC.C.SemTestsAsm
 import VerifiedCC.C.SemTestsAsmFrontend
+import VerifiedCC.C.SemTestsVolCopyFrontend
+import VerifiedCC.C.SemTestsVolCases
 import VerifiedCC.C.SemTestsFltCompound
 import VerifiedCC.C.SemTestsFltCompoundFrontend
 import VerifiedCC.C.SemTestsSmallGaps

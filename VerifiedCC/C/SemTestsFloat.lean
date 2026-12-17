@@ -748,7 +748,7 @@ theorem fltCallOut_no_ub (L : Linked) (E : EnvSpec) (log : List Event) {e c k a 
   | atomicUB hp har | atomicVolUB hp har => cases hs; exact (hat _ _ _ hp).1 har
   | atomicUBSome hp hu => cases hs; exact (hat _ _ _ hp).2 hu
   | call _ hcs => subst hw; cases hcs
-  | asmConflictUB | asmUB => cases hs; exact absurd rfl (hasm _ _ _ _ _)
+  | asmConflictUB | asmUB | asmVolUB => cases hs; exact absurd rfl (hasm _ _ _ _ _)
   | allocaUB hu hi hp _ _ => cases hs; exact hal _ _ _ _ _ _ _ hp _ hu hi
   | exprAggUB hp _ hn _ _ => cases hs; exact hagg _ _ _ _ _ hp hn
   | _ => first | (cases hs; done) | (cases hw; done) | (cases hs; exact hv _ _ rfl)
@@ -880,9 +880,9 @@ theorem bindParams_knr_float (L : Linked) (hT : L.target = T) {a m q a' m' bs} (
     (hv : q.var.type.ty = .float .float) (hi : q.incoming.ty = .float .double)
     (h : BindParams L a m [q] [.f64 x] a' m' bs) :
     ∃ r al m₁, X86Float.C.Double.ToFloatPermitted x r ∧
-      (m.alloc 4 q.var.align (localKind q.var.type)).1.Initialise (.flt .f32) al
-        (.blk (m.alloc 4 q.var.align (localKind q.var.type)).2 0) (.f32 r)
-        (m.alloc 4 q.var.align (localKind q.var.type)).2 0 m₁ := by
+      (m.alloc 4 q.var.align (volRanges L.target (L.comps a.unit) 4 q.var.type) (localKind q.var.type)).1.Initialise (.flt .f32) al
+        (.blk (m.alloc 4 q.var.align (volRanges L.target (L.comps a.unit) 4 q.var.type) (localKind q.var.type)).2 0) (.f32 r)
+        (m.alloc 4 q.var.align (volRanges L.target (L.comps a.unit) 4 q.var.type) (localKind q.var.type)).2 0 m₁ := by
   cases h with
   | cons _ hacc _ hin _ =>
     simp only [hv, hi, entryVal] at hin

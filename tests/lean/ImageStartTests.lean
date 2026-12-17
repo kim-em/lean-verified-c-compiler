@@ -78,7 +78,7 @@ theorem srcOf_unitsU : Main.srcOf .x86_64_linux unitsU = SemTestsR1.LU := rfl
 /-- `main`'s block, at its link address. -/
 def bMain : Block :=
   { size := 1, align := 1, contents := fun _ => .undef, alive := true, addr := some 0x401000, exposed := true,
-    born := 0, died := none, shared := true, kind := .function (some 0) "main", owner := .unit }
+    born := 0, died := none, volatile := [], shared := true, kind := .function (some 0) "main", owner := .unit }
 
 def mU : Mem := { blocks := fun b => if b = 0 then some bMain else none, next := 1, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
 
@@ -97,7 +97,7 @@ theorem mU_init : InitMem (Main.srcOf .x86_64_linux unitsU) mU := by
     ⟨fun _ => 0x401000, ?_, ?_, by simp [mU]⟩, fun _ _ => rfl, fun _ _ => rfl⟩
   · rw [syms_U] at h
     match b, h with
-    | 0, h => cases h; exact ⟨bMain, rfl, .fnUnit hfd rfl rfl rfl rfl, rfl, rfl, rfl⟩
+    | 0, h => cases h; exact ⟨bMain, rfl, .fnUnit hfd rfl rfl rfl rfl rfl, rfl, rfl, rfl⟩
     | _ + 1, h => cases h
   · rw [syms_U, hst] at h₁
     have : mU.next = 1 := rfl
@@ -214,7 +214,7 @@ theorem pins_AB : (Main.pins .x86_64_linux unitsAB abL).map (fun c => (c.p, c.q,
 /-- Two unrevealed `int` blocks (`a` and `b`) and `main`'s. -/
 def blkI : Block :=
   { size := 4, align := 4, contents := fun _ => .undef, alive := true, addr := none, exposed := false,
-    born := 0, died := none }
+    born := 0, died := none, volatile := [] }
 
 def mAB : Mem := { blocks := fun b => if b < 2 then some blkI else none, next := 2, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
 
@@ -300,7 +300,7 @@ theorem syms_Y : (Main.srcOf .x86_64_linux unitsY).syms = [⟨none, "y"⟩, ⟨n
 /-- The environment's block of `y`, holding `b0` at offset 0 and zeros. -/
 def bY (b0 : BitVec 8) : Block :=
   { size := 4, align := 4, contents := fun i => if i = 0 then .int b0 else .int 0, alive := true, addr := none,
-    exposed := false, born := 0, died := none, shared := true, kind := .object true, owner := .env }
+    exposed := false, born := 0, died := none, volatile := [], shared := true, kind := .object true, owner := .env }
 
 def mY (b0 : BitVec 8) : Mem := { blocks := fun b => if b = 0 then some (bY b0) else none, next := 2, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
 
@@ -343,7 +343,7 @@ def bYr (b0 : BitVec 8) : Block := { bY b0 with addr := some 0x403100, exposed :
 /-- `main`'s block, at its link address in `yL`. -/
 def bMainY : Block :=
   { size := 1, align := 1, contents := fun _ => .undef, alive := true, addr := some 0x401000, exposed := true,
-    born := 0, died := none, shared := true, kind := .function (some 0) "main", owner := .unit }
+    born := 0, died := none, volatile := [], shared := true, kind := .function (some 0) "main", owner := .unit }
 
 def mYr (b0 : BitVec 8) : Mem :=
   { blocks := fun b => if b = 0 then some (bYr b0) else if b = 1 then some bMainY else none, next := 2, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
@@ -377,11 +377,11 @@ theorem mYr_init (b0 : BitVec 8) : InitMem (Main.srcOf .x86_64_linux unitsY) (mY
     | 0, h =>
       cases h
       refine ⟨bYr b0, rfl, .objEnv (by rw [hod]; exact List.mem_singleton_self _) hdf ?_ ?_ rfl ?_ rfl rfl
-        (by show 0 < 4; decide), rfl, rfl, rfl⟩
+        (by show 0 < 4; decide) (by rw [hod]; rfl), rfl, rfl, rfl⟩
       · intro d hd n hn; rw [hod, List.mem_singleton] at hd; subst hd; cases hn; rfl
       · intro d hd e n he; rw [hod, List.mem_singleton] at hd; subst hd; cases he
       · intro d hd; rw [hod, List.mem_singleton] at hd; subst hd; exact Nat.dvd_refl _
-    | 1, h => cases h; exact ⟨bMainY, rfl, .fnUnit hfd rfl rfl rfl rfl, rfl, rfl, rfl⟩
+    | 1, h => cases h; exact ⟨bMainY, rfl, .fnUnit hfd rfl rfl rfl rfl rfl, rfl, rfl, rfl⟩
     | _ + 2, h => cases h
   · rw [syms_Y, hst] at h₁
     have : (mYr b0).next = 2 := rfl

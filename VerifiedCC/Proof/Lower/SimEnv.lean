@@ -97,7 +97,7 @@ theorem objPos_readOK {m m' : Mem} {a v} (h : ReadOK m a v m') (hp : ObjPos m) :
   obtain ⟨_, _, _, _, _, h2, _, h4⟩ := h
   exact objPos_exposeClosure h4 (objPos_exposeFrags h2 hp)
 
-theorem objPos_alloc {m : Mem} (hp : ObjPos m) {n al k o} (hn : 0 < n) : ObjPos (m.alloc n al k o).1 := by
+theorem objPos_alloc {m : Mem} (hp : ObjPos m) {n al v k o} (hn : 0 < n) : ObjPos (m.alloc n al v k o).1 := by
   intro b blk hb hal hob
   rw [alloc_blocks] at hb
   split at hb
@@ -544,9 +544,9 @@ theorem extRet_step (hU : Progress.Units (srcL ps)) (hres : ResumesExt EM)
 
 /-- The arguments of a call read from the ABI need no conversion at
 entry. -/
-theorem entryIds {T : Target} {slotOf decls} :
-    ∀ {params : List Param} {lps : List (SlotId × Sty)}, Pw (ParamOK T slotOf decls) params lps →
-      ∀ {cs es} {m m' : C.Mem} {as vs}, C.OfAbiList T cs es m (params.map (·.incoming.ty)) as m' vs → Pw (EntryId T) params vs
+theorem entryIds {T : Target} {cs : Array Composite} {slotOf decls} :
+    ∀ {params : List Param} {lps : List (SlotId × Sty)}, Pw (ParamOK T cs slotOf decls) params lps →
+      ∀ {cs' : Array Composite} {es} {m m' : C.Mem} {as vs}, C.OfAbiList T cs' es m (params.map (·.incoming.ty)) as m' vs → Pw (EntryId T) params vs
   | [], [], .nil, _, _, _, _, _, _, h => by cases h; exact .nil
   | p :: _, _ :: _, .cons hp hps, _, _, _, _, _, _, h => by
     cases h with
@@ -616,7 +616,9 @@ theorem callInUB_step (hl : ps.mapM lower = .ok us) (hD : DefsOK ps)
     refine ⟨_, .callInUB (L := srcL ps) ((hs.contractOK _).1 hc) ht' (hok.covered_src hP) hops'
       (by rw [hok.incoming_nonAtomic]; exact hv') ?_, .inl rfl⟩
     rintro ⟨a', m₃, bs, hb⟩
-    obtain ⟨σ', hb'⟩ := bindParams_c (σ := fun _ => none) hb hok.entry.params (entryIds hok.entry.params hv')
+    have hcs : (srcL ps).comps (C.Act.start u d body).unit = P.composites := by simp [C.Linked.comps, C.Act.start, hP]
+    obtain ⟨σ', hb'⟩ := bindParams_c (σ := fun _ => none) hb (by rw [hcs]; exact hok.entry.params)
+      (entryIds hok.entry.params hv')
     exact hno ⟨σ', m₃.withExt m₂.extDefs, bs, by simpa using hb'.ext m₂.extDefs⟩
 
 /-- **The environment's steps.** Every step of a matching `Lc` state in

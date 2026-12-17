@@ -129,7 +129,7 @@ theorem flt_abi_bits :
 
 /-! ### A program -/
 
-def slot0 : SlotDecl := { id := 0, size := 4, align := 4 }
+def slot0 : SlotDecl := { id := 0, size := 4, align := 4, volatile := [] }
 
 def fSym : C.Sym := ⟨none, "f"⟩
 def gSym : C.Sym := ⟨none, "g"⟩
