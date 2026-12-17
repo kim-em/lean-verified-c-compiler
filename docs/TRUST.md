@@ -1524,7 +1524,8 @@ concurrency PRs land.
   pointer constant or `&` of an identifier naming a static or automatic
   object as the pointer argument (CONCURRENCY.md 1.2.15, 1.4), whose
   evaluation reads, writes and commits nothing and is never undefined,
-  so the fold erases nothing observable.
+  and refuses a size or null-pointer argument whose constant fold
+  overflows (1.4), so the fold erases nothing observable.
 
 
 ## 3. The loader assumption `Loaded` (`X64.lean:390`)

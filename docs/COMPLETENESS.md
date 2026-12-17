@@ -123,7 +123,9 @@ below) are hypotheses of the C17 corollary, not source-check reasons. The list i
   byte above 1, 1.4), an `__atomic_is_lock_free` or
   `atomic_is_lock_free` query whose pointer argument is not a null
   pointer constant or `&` of an identifier naming a static or automatic
-  object (1.4, 1.2.15), and a compare-exchange node with its success
+  object (1.4, 1.2.15), an order, size, `weak` or null-pointer argument
+  whose constant fold overflows (1.4), the four GNU buffer node forms
+  (`buffer = true`, 1.4), and a compare-exchange node with its success
   write-back flag set (`AtomicStep.casOkWB`, 1.4);
 * `atomicRMWComputationOk`: a compound assignment on an `_Atomic`
   object whose operation and computation type have no `AtomicRMWOpIn`
