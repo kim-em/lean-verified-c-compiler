@@ -425,10 +425,23 @@ DRIVER_CODE = "driver.refusal"
 # The driver's refusal of an option it rejects by design (Driver/Flags.lean:
 # `lean-cc: '-fcommon' is not supported: WHY`), as the unit's last line:
 # the program's build needs it, so the unit is refused, with this code.
+# The driver quotes the whole argument, which may hold spaces or quotes
+# (`-fprofile-generate=/a b`), so the line is matched against the
+# arguments the unit was compiled with, not a pattern for one.
 # (scripts/codegen-baseline.sh, which passes no such option, has no such
 # case.)
-OPTION_REFUSAL = re.compile(r"^lean-cc: '-[^'\s]+' is not supported: [^\n]+$")
 OPTION_CODE = "driver.option"
+
+
+def option_refusal(line, argv):
+    """Whether LINE is the driver's refusal of one of ARGV's options."""
+    if "\n" in line:
+        return False
+    for a in argv:
+        head = f"lean-cc: '{a}' is not supported: "
+        if a.startswith("-") and line.startswith(head) and line[len(head):].strip():
+            return True
+    return False
 
 
 def load_bench_run():
@@ -657,10 +670,10 @@ def clang_version(path):
     return v, None
 
 
-def run_timed(cmd, cwd, stdin=subprocess.DEVNULL):
+def run_timed(cmd, cwd, stdin=subprocess.DEVNULL, env=None):
     t0 = time.perf_counter()
     try:
-        p = subprocess.run(cmd, cwd=cwd, stdin=stdin, capture_output=True, timeout=TIMEOUT)
+        p = subprocess.run(cmd, cwd=cwd, stdin=stdin, env=env, capture_output=True, timeout=TIMEOUT)
         rc, out, err = p.returncode, p.stdout, p.stderr
     except subprocess.TimeoutExpired as e:
         rc, out, err = "timeout", e.stdout or b"", e.stderr or b""
@@ -684,6 +697,7 @@ class Program:
             self.flags_str = bool(w.get("flags_str"))
             self.libs = list(w.get("libs", []))
             self.link, self.run, self.args, self.stdin = True, False, [], None
+            self.unset_env = []
             self.gen, self.gen_srcs = [], []
             self.roots = [(os.path.join(cache, self.record), self.record), (REPO, "")]
         else:
@@ -708,6 +722,7 @@ class Program:
             self.link = bool(spec.get("link", False))
             self.run = bool(spec.get("run", False))
             self.args = list(spec.get("args", []))
+            self.unset_env = list(spec.get("unset_env", []))
             self.stdin = os.path.join(REPO, spec["stdin"]) if spec.get("stdin") else None
             self.roots = ([(REPO, "")] if self.record == "repo" else
                           [(root, self.record), (REPO, "")])
@@ -774,8 +789,9 @@ def build(prog, cc, level, bdir, reps, keep_diags, lean=False, cc_flags=()):
         # Each attempt's failures are read from its refusals put back
         # together, so that a fragment of a `#line` name in a refusal
         # split over lines is not taken for a failure line.
+        cmd = prog.compile_cmd(cc, level, src, obj, cc_flags)
         for _ in range(max(1, reps)):
-            rc, sec, _, err = run_timed(prog.compile_cmd(cc, level, src, obj, cc_flags), bdir)
+            rc, sec, _, err = run_timed(cmd, bdir)
             best = sec if best is None else min(best, sec)
             if lean and failure_in(join_refusals(lines_of(err), src)):
                 failed = True
@@ -790,13 +806,13 @@ def build(prog, cc, level, bdir, reps, keep_diags, lean=False, cc_flags=()):
         # driver's rejections, with no failure; anything else that fails is
         # an error.
         last = [x for x in lines if x.strip()][-1:]
-        rejected = bool(last) and bool(REJECTED.search(last[0]) or OPTION_REFUSAL.match(last[0]))
+        rejected = bool(last) and bool(REJECTED.search(last[0]) or option_refusal(last[0], cmd))
         refused_unit = lean and rc == 1 and rejected and not failed
         if lean:
             # An option refusal counts only as the unit's last line (the
             # refusal itself); an option-shaped line before it stays an
             # other error.
-            opt = last[0] if last and OPTION_REFUSAL.match(last[0]) else None
+            opt = last[0] if last and option_refusal(last[0], cmd) else None
             for x in o:
                 if REJECTED.search(x) and not SUMMARY.match(x):
                     d.append(driver_refusal(x, src))
@@ -861,7 +877,7 @@ def run_verdict(ref, got):
     return "same" if got == ref else "differs"
 
 
-def time_runs(exe, args, cwd, stdin_path, reps, expect):
+def time_runs(exe, args, cwd, stdin_path, reps, expect, unset=()):
     """The median wall-clock seconds of REPS runs of EXE (after the checked
     run, which serves as the warm-up), with every sample; None as the median,
     and why, if any run's (status, output) is not EXPECT, the checked run's.
@@ -869,7 +885,7 @@ def time_runs(exe, args, cwd, stdin_path, reps, expect):
     (docs/BENCHMARKS.md)."""
     samples = []
     for _ in range(reps):
-        rc, out, sec = run_exe(exe, args, cwd, stdin_path)
+        rc, out, sec = run_exe(exe, args, cwd, stdin_path, unset)
         if (rc, out) != tuple(expect):
             why = run_failure(rc) or "differs"
             return dict(median=None, samples=[round(x, 6) for x in samples], failed=why)
@@ -877,17 +893,20 @@ def time_runs(exe, args, cwd, stdin_path, reps, expect):
     return dict(median=round(statistics.median(samples), 6), samples=[round(x, 6) for x in samples])
 
 
-def run_exe(exe, args, cwd, stdin_path):
+def run_exe(exe, args, cwd, stdin_path, unset=()):
     """One run of EXE: (status, stdout, seconds). The status is the exit
     status, "timeout", or "not started" if the executable cannot be
     launched (OSError: a linker that wrote no valid executable), which
-    is recorded as the run's verdict rather than ending the collection."""
+    is recorded as the run's verdict rather than ending the collection.
+    UNSET: environment variables removed for the run (the row's
+    `unset_env`)."""
+    env = {k: v for k, v in os.environ.items() if k not in unset} if unset else None
     try:
         if stdin_path is None:
-            rc, sec, out, _ = run_timed([exe] + args, cwd)
+            rc, sec, out, _ = run_timed([exe] + args, cwd, env=env)
         else:
             with open(stdin_path, "rb") as f:
-                rc, sec, out, _ = run_timed([exe] + args, cwd, stdin=f)
+                rc, sec, out, _ = run_timed([exe] + args, cwd, stdin=f, env=env)
     except OSError:
         return "not started", b"", 0.0
     return rc, out, sec
@@ -1041,7 +1060,7 @@ def main(argv=None):
                         other.sort(key=lambda x: not x[0])
                         entry["other_errors"] = [x[1] for x in other[:MAX_OTHER]]
                     if prog.run and exe:
-                        got = run_exe(exe, prog.args, bdir, prog.stdin)[:2]
+                        got = run_exe(exe, prog.args, bdir, prog.stdin, prog.unset_env)[:2]
                         if cname == "gcc" and lv == "-O1":
                             # Only a run that exits 0 is a reference (every
                             # program run exits 0 on success): two launches
@@ -1052,7 +1071,7 @@ def main(argv=None):
                         else:
                             res["run"] = run_verdict(ref_out, got)
                         if res["run"] in ("reference", "same") and a.run_reps > 0:
-                            res["runtime"] = time_runs(exe, prog.args, bdir, prog.stdin, a.run_reps, got)
+                            res["runtime"] = time_runs(exe, prog.args, bdir, prog.stdin, a.run_reps, got, prog.unset_env)
                             if res["run"] == "reference" and res["runtime"]["median"] is None:
                                 # gcc -O1 disagreed with itself: no reference.
                                 ref_out = None

@@ -50,12 +50,30 @@ static int cmp_int(const void *a, const void *b)
 	return (x > y) - (x < y);
 }
 
-/* An element of 12 bytes: neither 4- nor 8-byte words alone. */
+/* lib/sort.c picks its swap by the element size (and, without
+ * CONFIG_HAVE_EFFICIENT_UNALIGNED_ACCESS, the base's alignment): 8-byte
+ * multiples swap 64-bit words, other 4-byte multiples 32-bit words (the
+ * ints and this 12-byte record), anything else bytes (the 5-byte key). */
 struct rec {
 	int key;
 	int seq;
 	int pad;
 };
+
+static int cmp_u64(const void *a, const void *b)
+{
+	unsigned long long x = *(const unsigned long long *)a, y = *(const unsigned long long *)b;
+	return (x > y) - (x < y);
+}
+
+struct key5 {
+	unsigned char b[5];
+};
+
+static int cmp_key5(const void *a, const void *b)
+{
+	return memcmp(((const struct key5 *)a)->b, ((const struct key5 *)b)->b, 5);
+}
 
 static int cmp_rec_r(const void *a, const void *b, const void *priv)
 {
@@ -71,6 +89,8 @@ static void test_sort(void)
 	enum { N = 2000, M = 700 };
 	static int a[N];
 	static struct rec r[M];
+	static unsigned long long w[M];
+	static struct key5 k5[M];
 	unsigned long h = 0;
 	int i, ok = 1, dir = -1;
 
@@ -102,6 +122,40 @@ static void test_sort(void)
 	}
 	printf("sort_r: %d 12-byte records, descending, ordered %d, first (%d, %d), checksum %lu\n",
 	       M, ok, r[0].key, r[0].seq, h);
+	if (!ok)
+		failed = 1;
+
+	/* 8-byte elements: the 64-bit word swap. */
+	for (i = 0; i < M; i++)
+		w[i] = ((unsigned long long)lcg() << 33) ^ (unsigned long long)lcg();
+	sort(w, M, sizeof w[0], cmp_u64, NULL);
+	h = 0;
+	ok = 1;
+	for (i = 0; i < M; i++) {
+		if (i > 0 && w[i - 1] > w[i])
+			ok = 0;
+		h = mix(h, (unsigned long)(w[i] % 4294967291ULL));
+	}
+	printf("sort: %d 8-byte keys, ordered %d, checksum %lu\n", M, ok, h);
+	if (!ok)
+		failed = 1;
+
+	/* 5-byte elements (sizeof struct key5 is 5, its alignment 1): the
+	 * byte swap. */
+	for (i = 0; i < M; i++) {
+		int j;
+		for (j = 0; j < 5; j++)
+			k5[i].b[j] = (unsigned char)(lcg() >> 20);
+	}
+	sort(k5, M, sizeof k5[0], cmp_key5, NULL);
+	h = 0;
+	ok = sizeof k5[0] == 5;
+	for (i = 0; i < M; i++) {
+		if (i > 0 && memcmp(k5[i - 1].b, k5[i].b, 5) > 0)
+			ok = 0;
+		h = mix(h, (unsigned long)k5[i].b[0] * 65536UL + (unsigned long)k5[i].b[4]);
+	}
+	printf("sort: %d 5-byte keys, ordered %d, checksum %lu\n", M, ok, h);
 	if (!ok)
 		failed = 1;
 }

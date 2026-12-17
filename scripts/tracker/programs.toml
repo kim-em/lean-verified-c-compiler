@@ -36,6 +36,7 @@
 #            exit status with gcc -O1's (default false)
 #   args     arguments of that run
 #   stdin    the file (in this repository) that run reads as its input
+#   unset_env  environment variables removed for that run
 
 [[program]]
 name = "coremark"
@@ -232,6 +233,9 @@ run = true
 # -noinit: no ~/.sqliterc or XDG sqliterc, which the shell reads even
 # with stdin redirected; :memory: names the database outright.
 args = ["-noinit", ":memory:"]
+# The shell raises SIGTRAP at startup when SQLITE_DEBUG_BREAK is set, which
+# -noinit does not skip: the runs are made without it.
+unset_env = ["SQLITE_DEBUG_BREAK"]
 stdin = "scripts/tracker/packages/sqlite3-shell.sql"
 
 [[program]]

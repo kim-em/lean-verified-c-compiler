@@ -770,8 +770,9 @@ def index_html(results, bench, ubs, per_prog, ustats, rstats, repo):
     out.append("<h2>What unblocks the refused programs</h2>")
     out.append("<p>In roughly the order the work will land. <em>Programs</em> counts the programs "
                "with at least one reason of this kind; <em>only blocker</em> names those it is the only "
-               "remaining kind for (as far as the first refusing stage shows): the programs that should "
-               "compile once it lands. An unblocker that blocks programs but is the only blocker of "
+               "kind observed so far, as far as the first refusing stage shows. Its landing lets the "
+               "later stages run on them, which may refuse them for other reasons (an option refused "
+               "before any unit is read hides everything after it). An unblocker that blocks programs but is the only blocker of "
                "none is flagged: nothing yet shows its work landing. A unit that lean-c-frontend "
                "refuses shows only the frontend's reasons: lean-cc's own intake reasons for it "
                "appear once the frontend accepts it.</p>")

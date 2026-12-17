@@ -1175,8 +1175,18 @@ try:
 
     # The driver's refusal of an option the build needs (-fcommon), as the
     # unit's last line: a refusal, classified as the `common` unblocker.
+    # The row is compiled with the option (the refusal names one of the
+    # unit's arguments).
+    def wc_with_(defs_):
+        t_ = os.path.join(work, "wc-defs.toml")
+        with open(t_, "w") as f:
+            f.write('[[program]]\nname = "wc"\ntitle = "Word count"\nkind = "classic"\nrecord = "repo"\n'
+                    'root = "scripts/tracker/classics"\nsrcs = ["wc.c"]\nlink = true\nrun = true\n'
+                    'stdin = "scripts/tracker/classics/wc.input"\n'
+                    "defs = [" + ", ".join(json.dumps(d_) for d_ in defs_) + "]\n")
+        return ("--levels=-O1", "--programs", t_)
     _, c46 = run_collect('echo "lean-cc: \'-fcommon\' is not supported: tentative definitions become common symbols, '
-                         'which changes linkage" >&2\nexit 1\n', "c46.json")
+                         'which changes linkage" >&2\nexit 1\n', "c46.json", extra=wc_with_(["-fcommon"]))
     p46 = c46["programs"][0]
     ub46_, ru46_ = gen.load_unblockers(os.path.join(ROOT, "scripts", "tracker", "unblockers.toml"))
     check("collect: lean-cc's refusal of -fcommon is a refusal (driver.option), the `common` unblocker",
@@ -1189,12 +1199,42 @@ try:
     # refusal: the unit ends in an intake refusal, and only that counts.
     _, c47 = run_collect('echo "lean-cc: \'-fcommon\' is not supported: quoted in a note" >&2\n'
                          'echo "$src:1:5: error: m [slice.type]" >&2\n'
-                         'echo "lean-cc: $src: outside the slice (1 reason above)" >&2\nexit 1\n', "c47.json")
+                         'echo "lean-cc: $src: outside the slice (1 reason above)" >&2\nexit 1\n', "c47.json",
+                         extra=wc_with_(["-fcommon"]))
     p47 = c47["programs"][0]
     check("collect: an earlier option-shaped line is not a driver.option refusal; the terminal refusal counts",
           p47["results"]["lean-cc"]["-O1"]["status"] == "refused"
           and [d["code"] for d in p47["diagnostics"]] == ["slice.type"]
           and any("'-fcommon' is not supported" in x for x in p47["other_errors"]))
+    # A row's unset_env is removed from its runs' environment (sqlite3-shell:
+    # SQLITE_DEBUG_BREAK).
+    os.environ["VCC_TRACKER_TEST_UNSET"] = "set"
+    try:
+        ue_ = (collect.run_exe("/bin/sh", ["-c", "echo ${VCC_TRACKER_TEST_UNSET-unset}"], work, None,
+                               ["VCC_TRACKER_TEST_UNSET"])[:2],
+               collect.run_exe("/bin/sh", ["-c", "echo ${VCC_TRACKER_TEST_UNSET-unset}"], work, None)[:2])
+    finally:
+        del os.environ["VCC_TRACKER_TEST_UNSET"]
+    sq_ = [p_ for p_ in tomlsubset.load(os.path.join(ROOT, "scripts", "tracker", "programs.toml"))["program"]
+           if p_["name"] == "sqlite3-shell"]
+    check("collect: a row's unset_env is removed for its runs; sqlite3-shell runs without SQLITE_DEBUG_BREAK",
+          ue_ == ((0, b"unset\n"), (0, b"set\n"))
+          and sq_ and sq_[0].get("unset_env") == ["SQLITE_DEBUG_BREAK"]
+          and sq_[0].get("args") == ["-noinit", ":memory:"])
+    # The driver quotes the whole argument, spaces and all: still a refusal.
+    sp_ = "-fprofile-generate=prof dir"
+    _, c48 = run_collect('echo "lean-cc: \'' + sp_ + '\' is not supported: profiling changes the program" >&2\nexit 1\n',
+                         "c48.json", extra=wc_with_([sp_]))
+    p48 = c48["programs"][0]
+    # A refusal naming an option the unit was not given is not the
+    # driver's refusal of it: an error.
+    _, c49 = run_collect('echo "lean-cc: \'-fcommon\' is not supported: x" >&2\nexit 1\n', "c49.json")
+    check("collect: an option refusal with a space in the argument is a refusal; one naming no argument is an error",
+          p48["results"]["lean-cc"]["-O1"]["status"] == "refused" and p48["other_errors"] == []
+          and [d["code"] for d in p48["diagnostics"]] == ["driver.option"]
+          and p48["diagnostics"][0]["message"].startswith("'" + sp_ + "' is not supported: ")
+          and c49["programs"][0]["results"]["lean-cc"]["-O1"]["status"] == "error"
+          and collect.option_refusal("lean-cc: '-fcommon' is not supported: ", ["-fcommon"]) is False)
     # The runtime's bounds-check panic: it prints its message, returns a
     # default value, and lean-cc may still exit 0.
     for tag_, msg_ in (("c41", "Error: index out of bounds"),
@@ -1654,7 +1694,7 @@ try:
           and "runtime" in r18["-O1"] and "runtime" not in r18["-O0"])
     times_ = iter([0.5, 0.1, 0.4, 0.2, 0.3])
     real_run_timed = collect.run_timed
-    collect.run_timed = lambda cmd, cwd, stdin=None: (0, next(times_), b"ok", "")
+    collect.run_timed = lambda cmd, cwd, stdin=None, env=None: (0, next(times_), b"ok", "")
     try:
         tr = collect.time_runs("x", [], work, None, 5, (0, b"ok"))
     finally:
