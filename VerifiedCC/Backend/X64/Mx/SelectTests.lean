@@ -435,7 +435,8 @@ def optB : Cfg.Block :=
 
 def optF : Cfg.Func :=
   { name := { name := "opt" }, sig := { params := [.cint, .ptr, .offset], ret := some .cint },
-    slots := [{ id := 0, size := 4, align := 4 }, { id := 1, size := 8, align := 8 }, { id := 2, size := 8, align := 8 }],
+    slots := [{ id := 0, size := 4, align := 4, volatile := [] }, { id := 1, size := 8, align := 8, volatile := [] },
+      { id := 2, size := 8, align := 8, volatile := [] }],
     params := [(0, .cint), (1, .ptr), (2, .offset)], entry := 0, blocks := [(0, optB)] }
 
 def optU : Cfg.Unit := { target := "x86_64-linux", globals := [], decls := [], funcs := [optF] }
