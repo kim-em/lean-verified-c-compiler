@@ -125,6 +125,24 @@ inductive Event where
   `envStep` for an `asm` block, whose operations are checked against the
   block's memory permissions (`Mem.AsmOps`), not the external calls'. -/
   | asmStep (ops : List EnvOp)
+  /-- **The environment calls, at address `fa`, a definition outside the
+  ABI relation's domain** (decision 50, docs/design/ABI-MATCH.md,
+  section 4), after `ops`: a definition the environment may call
+  (`CallInTarget`) that is not `DefCovered` (an aggregate parameter or
+  result, a `long double`, a `va_list` parameter, ...). It carries no
+  arguments: the semantics does not read them, as the call is the
+  environment's violation at once (`EnvViolation`), and the theorems give
+  such a call no guarantee. A call in to a covered definition is a
+  `callIn`, never this event. -/
+  | callInUncovered (fa : Nat) (ops : List EnvOp)
+  /-- **An access the compiled code must not make** (decision 50,
+  docs/design/ABI-MATCH.md, section 4): the source side of a target
+  access matched by no source event that touches a static volatile
+  object (`Abi.AccsMatch.forbidden`). No C step makes this event, so no
+  execution of the source has it in its trace: it only lets a target
+  event with such an access chop into a block of source events that ends
+  there, keeping the prefix of matched accesses before it. -/
+  | forbidden
   deriving DecidableEq, Repr
 
 namespace Mem

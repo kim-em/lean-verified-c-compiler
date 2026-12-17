@@ -85,7 +85,7 @@ the frontend refuses its values). It concerns floating types only:
 `false` for any other type, which says nothing of whether that type has
 an ABI value (`ToAbi`, `OfAbi` decide that). The calls and returns
 that pass one to or from the environment are outside the domain
-(`FltCallOut`, `Step.retOutUB`, `ArgsReadable`). -/
+(`FltCallOut`, `Step.retOutUB`; a call in, through `DefCovered`). -/
 def noAbiTy (T : Target) : CType → Bool
   | .float k => (abiFmt T k).isNone
   -- Atomics: an atomic type is passed as its base (`CType.nonAtomic`).

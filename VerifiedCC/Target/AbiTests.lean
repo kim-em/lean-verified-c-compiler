@@ -415,6 +415,12 @@ theorem not_retAt_agg8 : ¬ RetAt (some (.agg [1, 0, 0, 0, 0, 0, 0, 0])) { regs 
 theorem not_retAt_agg : ¬ RetAt (some (.agg [0])) {} := by
   rintro ⟨ty, hty, -⟩; cases hty
 
+/-- An argument the environment did not pass (`AbiVal.unread`) has no
+case yet: no machine state holds it as an argument, even one whose
+`%rdi` is anything at all. -/
+theorem not_argsAt_unread (x : UInt64) : ¬ ArgsAt [.unread false 64] (md x 0 0 0x1000) 0x1008 := by
+  rintro ⟨tys, htys, -⟩; cases htys
+
 /-! ## Calls out -/
 
 /-- A context where `f` is at `0x2000` and `[0x3000, 0x3004)` is a static

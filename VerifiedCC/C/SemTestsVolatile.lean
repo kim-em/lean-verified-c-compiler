@@ -1083,7 +1083,7 @@ theorem knr_float_callIn_linked (log : List Event) :
         (.stmt knrBody.body (.endBlock [1] .stop) a₁ (recordEv [] (.callIn 64 [.sse 64 d2p24p1] [])) m₁) ∧
       ∀ bk, m₁.blocks 1 = some bk → Mem.getBytes bk 0 4 = ([0, 0, 0x80, 0x4B] : List (BitVec 8)).map .int := by
   obtain ⟨a₁, m₁, hb, hm⟩ := knr_float_bind_linked
-  refine ⟨a₁, m₁, .callIn trivial ⟨0, _, "g", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ .nil ?_ rfl hb, hm⟩
+  refine ⟨a₁, m₁, .callIn trivial ⟨0, _, "g", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ rfl .nil ?_ rfl hb, hm⟩
   show OfAbiList LK.target (LK.comps 0) (LK.enums 0) mK [.float .double] _ _ _
   exact .cons (.f64 rfl) .nil
 
@@ -1096,7 +1096,7 @@ theorem knr_float_callIn_linked_no_ub (log : List Event) :
     ¬ Step LK EnvSpec.any log (.wait [] mK) (some (.callIn 64 [.sse 64 d2p24p1] [])) .wrong := by
   intro h
   cases h with
-  | callInUB _ ht hops hv _ _ _ hno =>
+  | callInUB _ ht _ hops hv hno =>
     obtain ⟨b, blk, f, hb, -, -, ha, hk, hd, -⟩ := ht
     by_cases h0 : b = 0
     · subst h0

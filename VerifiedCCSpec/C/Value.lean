@@ -741,6 +741,18 @@ inductive AbiVal where
   target's business (docs/TARGET-SEMANTICS.md); the class of each
   eightbyte follows from the type, which both sides agree on. -/
   | agg (bytes : List (BitVec 8))
+  /-- **An argument the environment did not pass** (decision 50,
+  docs/design/ABI-MATCH.md, section 4): the environment called one of
+  our functions with a stack slot that is not readable (unmapped, or
+  reaching into our suspended caller's frame) where a value of class
+  INTEGER (`sse` false) or SSE (`sse` true) of `w` bits belongs. It
+  carries the class and the width, so its shape (`AbiVal.shape`) is that
+  of the parameter, and the call's argument list still has the callee's
+  layout. No C step makes one: no conversion to an ABI value produces it
+  (`ToAbi`, `VolAbi`), and no conversion from one reads it (`OfAbi`), so
+  a call in that passes one is the environment's violation
+  (`EnvViolation`), never undefined behaviour. -/
+  | unread (sse : Bool) (w : Nat)
   deriving DecidableEq, Repr
 
 /-- The width in bits of the ABI value of an integer or pointer type

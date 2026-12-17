@@ -575,8 +575,8 @@ an allocation over the units' unrevealed object is a contract violation
 (`EnvViolation`, so `Step.envBad` goes to `envWrong`). -/
 theorem env_alloc_area_violation :
     EnvViolation L2 areaSpec log [.pending "f" [] [] intTy (.hole []) .discard .stop actA] unrevUnitObj
-      (.extRet none [.alloc 16 8]) :=
-  .inl env_alloc_over_unrevealed_bad.2
+      (.extRet (some (.mk 32 0)) [.alloc 16 8]) :=
+  ⟨rfl, .inl env_alloc_over_unrevealed_bad.2⟩
 
 /-! ### The environment does not see the definitions calls bound (lane A7)
 

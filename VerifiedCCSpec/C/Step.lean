@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCCSpec.C.Expr
+import VerifiedCCSpec.C.AbiDomain
 import VerifiedCCSpec.C.Asm
 import VerifiedCCSpec.C.VolRMW
 import VerifiedCCSpec.C.Atomic
@@ -804,8 +805,9 @@ def IntVolAgg (m : Mem) (kids : List RExpr) : Prop :=
 type, or an atomic one (`_Atomic enum E`, its non-atomic type
 `CType.nonAtomic` enumerated): no rule binds it, as enumerated objects are outside the semantics
 (`accessOf` has none, so `BindParams` cannot store the argument). A call
-into one, by the units (`IntEnumCall`) or by the environment
-(`Step.callInUB`), is outside the domain, not undefined: a value of
+into one, by the units (`IntEnumCall`) or by the environment (which
+`DefCovered` refuses: `Event.callInUncovered`), is outside the domain,
+not undefined: a value of
 enumerated type can be passed (`ToAbi.enum`, `OfAbi.enum`), and
 C17 6.9.1p10 assigns it to the parameter. -/
 def EnumParams (body : FunctionBody) : Prop :=
@@ -980,38 +982,69 @@ def CallInTarget (m : Mem) (fa : Nat) (u : Nat) (d : FunctionDecl) (body : Funct
   ∃ b blk f, m.blocks b = some blk ∧ blk.alive ∧ blk.shared ∧ blk.addr = some fa ∧
     blk.kind = .function (some u) f ∧ L.funDefIn u f = some (d, body) ∧ d.type.variadic = false
 
-/-- The arguments `as` of a call by the environment, for parameters of
-types `ts`, can be read as `OfAbiList` reads them, but for the `long
-double` ones, which have no ABI value (`noAbiTy`): as many as the
-parameters, each other one an ABI value of its type. -/
-def ArgsReadable (T : Target) (cs : Array Composite) (es : Array EnumInfo) : Mem → List CType → List AbiVal → Prop
-  | _, [], [] => True
-  | m, t :: ts, a :: as =>
-    if noAbiTy T t then ArgsReadable T cs es m ts as else ∃ m₁ v, OfAbi T cs es m t a m₁ v ∧ ArgsReadable T cs es m₁ ts as
-  | _, _, _ => False
+/-- **The shape rule for a call in** (decision 50, docs/design/ABI-MATCH.md,
+section 4): the arguments `args` of a call by the environment at address
+`fa` have the shapes the ABI relation reads from them. At an address
+where no function may be called (`CallInTarget` fails: the middle of a
+function, or a definition the environment cannot call), no signature
+gives the shapes, so there is one, canonical, argument list: none. At a
+covered definition (`DefCovered`), there is one value per parameter its
+body binds, of the shape of the type the caller passes (`tyShape` of
+`Param.incoming`), which an argument the environment did not pass
+(`AbiVal.unread`) has too. A call in to a definition that is not covered
+is no `callIn`: its event is `callInUncovered`. -/
+def CallInShape (m : Mem) (fa : Nat) (args : List AbiVal) : Prop :=
+  ((¬ ∃ u d body, CallInTarget L m fa u d body) ∧ args = []) ∨
+  ∃ u d body, CallInTarget L m fa u d body ∧ DefCovered L.target (L.comps u) (L.enums u) d.type body = true ∧
+    body.params.toList.map (fun p => tyShape L.target (L.comps u) (L.enums u) p.incoming.ty.nonAtomic) =
+      args.map (fun a => some a.shape)
+
+/-- **The shape rule for a return** (decision 50, docs/design/ABI-MATCH.md,
+section 4): the result `r` the environment returns from the innermost
+pending call, with the stack `stk`, has the shape of the call's result
+type: none for `void`, otherwise a value of the type's shape
+(`tyShape`, with the calling unit's tables). Any result fits when no
+call is pending: such a return is a violation whatever it carries. -/
+def RetShape : List Frame → Option AbiVal → Prop
+  | .pending _ _ _ rt _ _ _ a :: _, r =>
+    match rt.ty.nonAtomic, r with
+    | .void, none => True
+    | t, some v => tyShape L.target (L.comps a.unit) (L.enums a.unit) t = some v.shape
+    | _, _ => False
+  | _, _ => True
 
 /-- The environment broke its contract with event `ev`: its operations
 are not permitted (`Mem.EnvBadOps`), or they are (`Mem.EnvOps`) and the
 response is not (no pending call to return from, the contract forbids
-it, an ill-formed value, no such function to call). A call of a function
-with a `long double` parameter is outside the domain (it has no ABI
-value), so only what can be checked without reading such an argument is
-(`ArgsReadable`: the number of arguments, and the others). A response whose
+it, an ill-formed value, no such function to call). A call in to a
+definition outside the ABI relation's domain (not `DefCovered`) has its
+own event, `callInUncovered`, which is always a violation. A response
+whose values do not have the shapes of the pending call's result
+(`RetShape`) or the callee's parameters (`CallInShape`) is impossible: it
+is no violation, so the source cannot pick a response that says nothing
+about the machine's values. A value of the right shape that is no value
+of the type is a violation: a `_Bool` of 2, or an argument the
+environment did not pass (`AbiVal.unread`, which `OfAbi` reads as no
+value). A response whose
 operations are neither, because a read disagrees with memory before any
 violation, is impossible: it is no violation either, whatever else is
 wrong with it, so that a disagreement about memory is never hidden in an
 `envBad` trace (docs/C-SEMANTICS.md, *The environment*). An `envStep`
 needs a pending call, which stays pending. -/
 def EnvViolation (log : List Event) (stk : List Frame) (m : Mem) : Event → Prop
-  | .extRet r ops => m.EnvBadOps E.imageArea ops ∨ ∃ m₁, m.EnvOps E.imageArea ops m₁ ∧
+  | .extRet r ops => RetShape L stk r ∧ (m.EnvBadOps E.imageArea ops ∨ ∃ m₁, m.EnvOps E.imageArea ops m₁ ∧
       ((∀ f args hist rt e c k a stk', stk ≠ .pending f args hist rt e c k a :: stk') ∨
         ¬ ContractOK E log stk (.extRet r ops) ∨
         ∃ f args hist rt e c k a stk', stk = .pending f args hist rt e c k a :: stk' ∧
-          ¬ ∃ m₂ v, OfAbiRet L (L.comps a.unit) (L.enums a.unit) m₁ rt.ty.nonAtomic r m₂ v)
-  | .callIn f args ops => m.EnvBadOps E.imageArea ops ∨ ∃ m₁, m.EnvOps E.imageArea ops m₁ ∧
+          ¬ ∃ m₂ v, OfAbiRet L (L.comps a.unit) (L.enums a.unit) m₁ rt.ty.nonAtomic r m₂ v))
+  | .callIn f args ops => CallInShape L m f args ∧ (m.EnvBadOps E.imageArea ops ∨ ∃ m₁, m.EnvOps E.imageArea ops m₁ ∧
       (¬ ContractOK E log stk (.callIn f args ops) ∨ (¬ ∃ u d body, CallInTarget L m f u d body) ∨
         ∃ u d body, CallInTarget L m f u d body ∧
-          ¬ ArgsReadable L.target (L.comps u) (L.enums u) m₁ (body.params.toList.map (·.incoming.ty.nonAtomic)) args)
+          ¬ ∃ m₂ vs, OfAbiList L.target (L.comps u) (L.enums u) m₁
+            (body.params.toList.map (·.incoming.ty.nonAtomic)) args m₂ vs))
+  | .callInUncovered f ops =>
+    (∃ u d body, CallInTarget L m f u d body ∧ DefCovered L.target (L.comps u) (L.enums u) d.type body = false) ∧
+      (m.EnvBadOps E.imageArea ops ∨ ∃ m₁, m.EnvOps E.imageArea ops m₁)
   | ev@(.exit _ ops) | ev@(.abort ops) => m.EnvBadOps E.imageArea ops ∨ ∃ m₁, m.EnvOps E.imageArea ops m₁ ∧ ¬ ContractOK E log stk ev
   | .envStep ops => m.EnvBadOps E.imageArea ops ∨ ∃ m₁, m.EnvOps E.imageArea ops m₁ ∧
       ((∀ f args hist rt e c k a stk', stk ≠ .pending f args hist rt e c k a :: stk') ∨
@@ -1622,9 +1655,12 @@ inductive Step : State → Option Event → State → Prop
       OfAbiRet L (L.comps a.unit) (L.enums a.unit) m₁ rt.ty.nonAtomic r m₂ v → PlugRet e (.hole fp) (.val v fp.settleCall) e' →
       Step (.wait (.pending f args hist rt e c k a :: stk) m) (some (.extRet r ops)) (.expr e' c k a stk m₂)
   /-- The environment calls a function shared with it, at the top level
-  or as a callback during an external call. -/
+  or as a callback during an external call. The definition is in the ABI
+  relation's domain (`DefCovered`): a call in to one that is not is the
+  environment's violation (`EnvViolation`, `Event.callInUncovered`). -/
   | callIn {stk m f args ops u d body m₁ m₂ vs a' m₃ bs} : ContractOK E log stk (.callIn f args ops) →
-      CallInTarget L m f u d body → m.EnvOps E.imageArea ops m₁ →
+      CallInTarget L m f u d body → DefCovered L.target (L.comps u) (L.enums u) d.type body = true →
+      m.EnvOps E.imageArea ops m₁ →
       OfAbiList L.target (L.comps u) (L.enums u) m₁ (body.params.toList.map (·.incoming.ty.nonAtomic)) args m₂ vs →
       hasVolParam body = false → BindParams L (Act.start u d body) m₂ body.params.toList vs a' m₃ bs →
       Step (.wait stk m) (some (.callIn f args ops))
@@ -1632,22 +1668,24 @@ inductive Step : State → Option Event → State → Prop
   /-- A callback into a function with volatile parameters, which first
   writes them (`volEntry`, as `CallStep.internalVol`). -/
   | callInVol {stk m f args ops u d body m₁ m₂ vs a' m₃ bs} : ContractOK E log stk (.callIn f args ops) →
-      CallInTarget L m f u d body → m.EnvOps E.imageArea ops m₁ →
+      CallInTarget L m f u d body → DefCovered L.target (L.comps u) (L.enums u) d.type body = true →
+      m.EnvOps E.imageArea ops m₁ →
       OfAbiList L.target (L.comps u) (L.enums u) m₁ (body.params.toList.map (·.incoming.ty.nonAtomic)) args m₂ vs →
       hasVolParam body = true → BindParams L (Act.start u d body) m₂ body.params.toList vs a' m₃ bs →
       Step (.wait stk m) (some (.callIn f args ops))
         (.stmt (volEntry body) (.endBlock bs .stop) a' (recordEv stk (.callIn f args ops)) m₃)
-  /-- A callback whose parameters cannot be placed (explicit restriction),
-  but for one into a function with a parameter of enumerated type, which
-  no rule binds (`EnumParams`: outside the domain). The callback was made: its event, with the environment's operations
+  /-- A callback whose parameters cannot be placed (explicit restriction).
+  The definition is covered (`DefCovered`), so no parameter is one that no
+  rule binds: a structure or union (`AggsLaidOut`, `VolAggParams`) or an
+  enumerated type (`EnumParams`); a call in to such a definition is
+  `callInUncovered`. The callback was made: its event, with the environment's operations
   before it, is in the trace before the undefined behaviour (PLAN.md,
   *The correctness theorems*: the target may deviate only after a trace
   prefix that a source execution reaching undefined behaviour has). -/
   | callInUB {stk m f args ops u d body m₁ m₂ vs} : ContractOK E log stk (.callIn f args ops) →
-      CallInTarget L m f u d body → m.EnvOps E.imageArea ops m₁ →
+      CallInTarget L m f u d body → DefCovered L.target (L.comps u) (L.enums u) d.type body = true →
+      m.EnvOps E.imageArea ops m₁ →
       OfAbiList L.target (L.comps u) (L.enums u) m₁ (body.params.toList.map (·.incoming.ty.nonAtomic)) args m₂ vs →
-      AggsLaidOut L.target (L.comps u) (body.params.toList.map (·.incoming.ty)) →
-      ¬ VolAggParams (L.comps u) body → ¬ EnumParams body →
       (¬ ∃ a' m₃ bs, BindParams L (Act.start u d body) m₂ body.params.toList vs a' m₃ bs) →
       Step (.wait stk m) (some (.callIn f args ops)) .wrong
   /-- The environment terminates the process (`exit`, `abort`), after its

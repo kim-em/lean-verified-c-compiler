@@ -703,13 +703,13 @@ theorem asm_contract_exit (log : List Event) (k : Cont) (a : Act) :
 into the units is a violation, even with no operations (the function
 called may access any shared memory), and it is no step but that one:
 no callback starts. -/
-theorem asm_nomem_callIn_bad (log : List Event) (k : Cont) (a : Act) (f : Nat) :
+theorem asm_nomem_callIn_bad (log : List Event) (k : Cont) (a : Act) (f : Nat) (hs : CallInShape L mem f []) :
     Step L EnvSpec.any log (.wait [.asm addInfo [] [] [] [] k a] mem) (some (.callIn f [] [])) .envWrong ∧
     ∀ s', Step L EnvSpec.any log (.wait [.asm addInfo [] [] [] [] k a] mem) (some (.callIn f [] [])) s' →
       s' = .envWrong := by
   have hc : ¬ ContractOK EnvSpec.any log [.asm addInfo [] [] [] [] k a] (.callIn f [] []) := fun h =>
     absurd h.2.1 (by simp [asmMemory, addInfo, mkInfo])
-  refine ⟨.envBad (.inr ⟨mem, .nil, .inl hc⟩), fun s' h => ?_⟩
+  refine ⟨.envBad ⟨hs, .inr ⟨mem, .nil, .inl hc⟩⟩, fun s' h => ?_⟩
   cases h with
   | callIn h => exact absurd h hc
   | callInVol h => exact absurd h hc
@@ -720,13 +720,13 @@ theorem asm_nomem_callIn_bad (log : List Event) (k : Cont) (a : Act) (f : Nat) :
 /-- **A callback carries no memory operations**: during a `"memory"`
 block, a callback whose operations write the shared `g` is a violation
 and does not start; the block makes the write in an `asmStep` first. -/
-theorem asm_callIn_mem_ops_bad (log : List Event) (k : Cont) (a : Act) (f : Nat) :
+theorem asm_callIn_mem_ops_bad (log : List Event) (k : Cont) (a : Act) (f : Nat) (hs : CallInShape L mem f []) :
     ¬ ContractOK EnvSpec.any log [.asm addMemInfo [] [] [] [] k a] (.callIn f [] [.write 48 1]) ∧
     Step L EnvSpec.any log (.wait [.asm addMemInfo [] [] [] [] k a] mem) (some (.callIn f [] [.write 48 1]))
       .envWrong := by
   have hc : ¬ ContractOK EnvSpec.any log [.asm addMemInfo [] [] [] [] k a] (.callIn f [] [.write 48 1]) :=
     fun h => absurd (h.2.2 _ (List.mem_singleton_self _)) (by decide)
-  exact ⟨hc, .envBad (.inr ⟨_, .write sharedG rfl .nil, .inl hc⟩)⟩
+  exact ⟨hc, .envBad ⟨hs, .inr ⟨_, .write sharedG rfl .nil, .inl hc⟩⟩⟩
 
 /-- **An end of the process during a block carries input and output
 only** (`asmRespOK`): under `EnvSpec.any`, even with `"memory"`, an
@@ -1472,7 +1472,7 @@ theorem asm_callback_linked (log : List Event) (ins : List (Option AbiVal)) (rs 
       (.stmt SemTestsR1.mainRet0.body (.endBlock [] .stop) (Act.start 0 SemTestsR4.sF SemTestsR1.mainRet0)
         [.asm addMemInfo ins [.callIn 64 [] []] rs ds k a] SemTestsR4.mS) :=
   .callIn ⟨trivial, by simp [asmMemory, addMemInfo, mkInfo], nofun⟩ ⟨0, _, "f", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
-    .nil .nil rfl .nil
+    (by decide) .nil .nil rfl .nil
 
 /-- **A block may trap** (`asm volatile ("ud2")`): the process ends
 abnormally, as at `__builtin_trap()`, when the contract allows it

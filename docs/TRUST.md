@@ -896,6 +896,22 @@ its boundary assumes of the other code in the process:
   libraries: `main` returns into `libc.so.6`'s `__libc_start_call_main`
   (lane D). The single `envRet` of the milestone-2 lifting
   is not used.
+- **The shape of a call in or a return (decision 50).** A call in whose
+  argument count or shapes (`AbiShape`: an integer width, an SSE width,
+  an aggregate size) differ from the definition's parameters, and a
+  return out whose shape differs from the pending call's result type,
+  cannot happen (`CallInShape`, `RetShape`, `tyShape`): the register
+  file always holds some value of the right shape, so such an event is
+  not an environment violation, it is no event at all. A call in to a
+  definition outside the covered domain (`DefCovered` false, e.g. a
+  `long double`, aggregate or enum parameter) is the event
+  `callInUncovered`, which is an environment violation; it carries no
+  arguments. `AbiVal.unread` is an argument whose register the callee
+  never reads, of the right shape; no C step makes one, `OfAbi` reads
+  none, so passing one where the callee reads it is a violation, and
+  `Event.forbidden` is never produced by a C step. Both are C-side
+  vocabulary for the trusted `AbiMatch` relation (PR C2), so they are
+  trusted text.
 - **Memory.** Unlisted, the environment changes only the free stack and
   bytes private to it (`Private`: outside the code, the guard, the stack,
   our units' pieces, the extent of every object symbol our units declare,

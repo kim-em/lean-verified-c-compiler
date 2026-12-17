@@ -434,10 +434,12 @@ def noneSpec : EnvSpec := { contract := fun _ => { allowed := fun _ _ _ _ => Fal
 
 /-- The environment returns from `f` after reading 5 at 16, where the
 units' shared object holds 0: the response is impossible, so it is not a
-contract violation, although the contract forbids every response. -/
+contract violation, although the contract forbids every response. The
+result has the shape of `f`'s `int` (`RetShape`), so only the read makes
+the response impossible. -/
 theorem impossible_read_not_envbad :
     ¬ EnvViolation L2 noneSpec log [.pending "f" [] [] intTy (.hole []) .discard .stop actA] sharedUnitObj
-      (.extRet none [.read 16 5]) := by
+      (.extRet (some (.mk 32 0)) [.read 16 5]) := by
   have hread : ∀ m₁, ¬ Mem.ReadOK sharedUnitObj 16 5 m₁ := by
     rintro m₁ ⟨b, blk, base, m₂, ⟨hb, -⟩, -, hv, -⟩
     by_cases h0 : b = 0
@@ -446,7 +448,7 @@ theorem impossible_read_not_envbad :
       subst hb
       simp [blk0, Mem.intByte] at hv
     · simp [sharedUnitObj, mem1, h0] at hb
-  rintro (hbad | ⟨m₁, hops, -⟩)
+  rintro ⟨-, hbad | ⟨m₁, hops, -⟩⟩
   · cases hbad with
     | readBad hn => exact hn 0 _ 16 ⟨rfl, rfl, rfl, rfl, rfl, by decide, by decide⟩
     | read hr => exact hread _ hr
