@@ -1239,7 +1239,9 @@ docs/C-SEMANTICS.md, *Not yet kept out*, and the *Not yet kept out* row of
 `__builtin_memcpy` through a pointer read from an object or returned by
 a call, aimed past a member of a
 structure or union holding a pointer (the direct forms are
-`slice.ptr-bytes`) and `__builtin_expect`'s erased sequencing (#358).
+`slice.ptr-bytes`), `__builtin_expect`'s erased sequencing (#358), and
+byte, member and union views through converted `void *` pointers
+(#440).
 
 **Open for the inventory**: complete docs/C-SEMANTICS.md's inventory
 with a mechanical check where possible; later finds are added in

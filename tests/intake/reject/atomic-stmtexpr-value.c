@@ -7,7 +7,7 @@
    behaviour through <stdatomic.h>'s statement expressions). The
    driver's frontend profile refuses __atomic_load_n during
    elaboration; without it, the slice refuses the statement expression
-   (slice.expr) and the node (slice.atomic): tests/lean/IntakeTests.lean.
+   (slice.expr) and does not look inside it: tests/lean/IntakeTests.lean.
    expect: profile.atomics (frontend) */
 int x;
 int f(void) { int i = 0; i += (i = 1, ({ __atomic_load_n(&x, 5); })); return i; }

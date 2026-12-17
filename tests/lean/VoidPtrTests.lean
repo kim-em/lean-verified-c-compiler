@@ -206,7 +206,8 @@ theorem voidptr_outside : True := by
   run_tac expectEq (rejections "union u { unsigned i; char c; }; union u g; int x; char f(int k, int j) { return *(k ? (char *)&x : (char *)(j ? (void *)&g.c : (void *)&g.i)); }") ["slice.expr", "slice.union-addr", "slice.union-addr"]
   -- A conditional above every conversion, an arm going through a conversion
   -- between different types (`Slice.convIn`): judged, arms differing are
-  -- refused, alike they stay in; with only identity conversions in its arms
+  -- refused, alike they pass `checkCondArms` (and may still get
+  -- `slice.union-addr`, #435); with only identity conversions in its arms
   -- it is not judged (`*(k ? &g.c : q)`, above).
   run_tac expectEq (rejections "union u { unsigned i; char c; }; union u g; char f(int k, char *q) { return *(k ? (char *)(void *)&g.c : q); }") ["slice.expr", "slice.union-addr"]
   run_tac expectEq (rejections "union u { unsigned i; char c; }; union u g; char f(int k) { return *(k ? &g.c : (char *)&g.i); }") ["slice.expr", "slice.union-addr", "slice.union-addr"]

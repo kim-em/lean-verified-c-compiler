@@ -1259,8 +1259,9 @@ private def has (id : String) (src : String) : Bool :=
 -- An update of a `volatile` pointer to a VLA, one volatile read-modify-write
 -- (`vmPtrIncDec`, `VolRMW.vmPtrIncDec`): refused, as a `volatile` type.
 #guard has "slice.type" "int f(int n, volatile int *t) { int a[4][n]; int (*volatile p)[n] = a; (void)((p++, 0) + *t); return 0; }"
--- At `p`'s own declaration (line 3), not only at the VLA or `t`.
-#guard (sigAt? "int f(int n, volatile int *t) {\n  int a[4][n];\n  int (*volatile p)[n] = a;\n  (void)((p++, 0) + *t); return 0; }").map
+-- At `p`'s own declaration (line 3), not only at the VLA, `t` or the
+-- initializer (line 4).
+#guard (sigAt? "int f(int n, volatile int *t) {\n  int a[4][n];\n  int (*volatile p)[n] =\n    a;\n  (void)((p++, 0) + *t); return 0; }").map
   (·.any fun (_, l) => l == 3) == some true
 -- (pointer arithmetic on a pointer to one: `vla_nodes_rejected` below,
 -- since the declaration of the pointer is refused already.)

@@ -6,8 +6,10 @@
    other than between objects of the same type (up to qualifiers, the
    same slice type) in a multiple of its size, and one past a member of
    a structure or union holding a pointer (the whole-object reading of
-   7.24.2.1p2: &s.p with sizeof of a two-pointer source). This checks the refusal
-   path only; ptr-bytes-union.c has a relational witness.
+   7.24.2.1p2; that range rule is tested by the &s.tag guards of
+   tests/lean/StructsTests.lean, d72_ptr_bytes_range). This fixture
+   checks the pointee-type rule only (8 bytes of a long into an int *);
+   ptr-bytes-union.c has a relational witness.
    expect: slice.ptr-bytes */
 int a;
 long n = 5;

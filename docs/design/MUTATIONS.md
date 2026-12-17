@@ -5327,15 +5327,15 @@ conversions between pointer types of the slice pass the type check
 | `vp-condarms-addrderef` | Frontend/Slice | mixedConv: `&*q` not looked through in array mode (element and member-base mode still follow it, through `mixedLv`) | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
 | `vp-condarms-arrmode` | Frontend/Slice | mixedConv: an index other than the literal 0 (`q[i]`) keeps `C.elemRepr` (`q[0]` keeps it anyway) | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
 | `vp-condarms-deep` | Frontend/Slice | mixedConv: a conversion's starts are not walked | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
-| `vp-condarms-paststart` | Frontend/Slice | mixedConv: a conditional below a conversion's start is judged only when an arm converts (`*(unsigned char *)(void *)((k ? g.b : &g.c) + (k ? 1 : 0))` accepted) | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
-| `vp-condarms-toplevel` | Frontend/Slice | checkCondArms: a conditional above every conversion is judged even when neither arm converts (`*(k ? &g.c : q)` refused) | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
+| `vp-condarms-paststart` | Frontend/Slice | mixedConv: a conditional below a conversion's start is judged only when an arm converts (`*(unsigned char *)(void *)((k ? g.b : &g.c) + (k ? 1 : 0))` loses its `slice.expr`, keeping `slice.union-addr`) | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
+| `vp-condarms-toplevel` | Frontend/Slice | checkCondArms: a conditional above every conversion is judged even when neither arm converts (`*(k ? &g.c : q)` gains `slice.expr` beside its `slice.union-addr`) | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
 | `vp-condarms-memberaddr` | Frontend/Slice | mixedStarts: a member's address not looked through | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
 | `vp-condarms-memberdecay` | Frontend/Slice | mixedStarts: a member array's decay not looked through | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
 | `vp-condarms-lvmember` | Frontend/Slice | mixedLv: a member access not followed to its structure or union | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
 | `vp-condarms-member` | Frontend/Slice | checkMemberCondArms: skipped for member accesses (neither the member base's mixed arms by `C.ptrCast` nor its `slice.pun`; `*q` is still checked) | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
 | `vp-condarms-startsaddrderef` | Frontend/Slice | startsCls: a chain stops at `&*q` | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
 | `vp-condarms-mixedaddrderef` | Frontend/Slice | mixedStarts: `&*q` taken for a start | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
-| `vp-condarms-convin` | Frontend/Slice | mixedConv: a conditional above every conversion is never judged (`*(k ? (char *)(void *)&g.c : q)` accepted) | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
+| `vp-condarms-convin` | Frontend/Slice | mixedConv: a conditional above every conversion is never judged (`*(k ? (char *)(void *)&g.c : q)` loses its `slice.expr`, keeping `slice.union-addr`) | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
 | `vp-condarms-convin-identity` | Frontend/Slice | convIn: a qualifier-only `pointerToPointer` node counts | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
 | `vp-backcast-off` | Frontend/Slice | checkBackCast: the composite-destination branch disabled (`slice.pun` may still refuse an access) | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
 | `vp-backcast-direct` | Frontend/Slice | checkBackCast: a pointer read from an object or returned by a call not recognised | tests/lean/VoidPtrTests `voidptr_outside` | not measured |

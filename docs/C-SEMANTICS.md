@@ -1653,7 +1653,7 @@ destination's padding through a character type is defined. Indeterminate member 
   a padding byte (`f(s, ((unsigned char *)&s)[1] = 42)`), which 6.5p2
   arguably does not make undefined (the copy uses no scalar object
   there). Less defined than C, a refusal of an obscure corner: the
-  footprints are lists computed without the layout. *Less defined than C17 (6.5p2): kept out by* `slice.type` (tests/intake/reject/struct-param.c, struct-assign.c, struct-copyinit.c, struct-return.c): the slice has no whole access to a structure or union (no lvalue conversion, assignment, argument or result of one); the character store through a converted pointer is refused too (`slice.conv`, tests/intake/reject/ptrcast.c).
+  footprints are lists computed without the layout. *Less defined than C17 (6.5p2): kept out by* `slice.type` (tests/intake/reject/struct-param.c, struct-assign.c, struct-copyinit.c, struct-return.c): the slice has no whole access to a structure or union (no lvalue conversion, assignment, argument or result of one); that whole access keeps the example out. A character store through a converted pointer alone is admitted since #221: written inline it is refused by `slice.pun` (tests/lean/VoidPtrTests `voidptr_outside`), and through a pointer held in a variable it is in the *Not yet kept out* entry for converted `void *` views (#440).
 * A whole access to an aggregate member of a union is a representation
   access to every byte and bit of it (`aggTouches`, `aggBits`,
   `aggBitWrites`), so it conflicts with an unsequenced access to an
@@ -3567,7 +3567,7 @@ undefined only two unsequenced accesses to the same scalar object, one
 a side effect. `((g.i = 2) != 0) + *((unsigned char *)&g.i + 1)`,
 `g.i = (*q = 1)` and `*q = (g.i = 2)` with `q = (unsigned char *)&g.i`
 (a pointer into `g.i`'s representation; with `q = &g.b[0]` they are
-undefined too, spuriously, *Known imprecisions*; *Less defined than C17 (6.5p2, 6.2.5p20): kept out by* `slice.union-addr` (tests/intake/reject/union-addr.c), for the pointers the units take (*Restrictions*, *The decision-72 refusals*)), and
+undefined too, spuriously, *Known imprecisions*; *Less defined than C17 (6.5p2, 6.2.5p20): kept out by* `slice.union-addr` (tests/intake/reject/union-addr.c), for the pointers the units take (*Restrictions*, *The decision-72 refusals*), except a member reached through a converted `void *` (*Not yet kept out*, #440)), and
 `(g.c = 1) + g.c`, the same byte through the same member, stay undefined
 (`repr_byte_read_ub`, `repr_byte_clash`, `assign_repr_over_wide_ub`,
 `same_member_byte_ub`). This is a model choice where
@@ -3597,7 +3597,7 @@ may be made before that to `g.i`, so the byte they share ends up 0,
 (*Deferred stores and early reads*). A flagged lvalue that in fact
 designates a declared byte member (`char *q = &g.c;`, then
 `((g.i = 2) != 0) + *q`) is still checked as a representation access:
-see *Known imprecisions*. *Less defined than C17 (6.5p2, 6.2.5p20): kept out by* `slice.union-addr` (tests/intake/reject/union-addr.c), for the pointers the units take (*Restrictions*, *The decision-72 refusals*).
+see *Known imprecisions*. *Less defined than C17 (6.5p2, 6.2.5p20): kept out by* `slice.union-addr` (tests/intake/reject/union-addr.c), for the pointers the units take (*Restrictions*, *The decision-72 refusals*), except a member reached through a converted `void *` (*Not yet kept out*, #440).
 
 The conflict is undefined as soon as both conflicting accesses have
 been made, not only when the node combining the operands reduces
@@ -10377,7 +10377,8 @@ that direction are under *Restrictions of the supported domain* and
 | [The decision-72 refusals](#the-decision-72-refusals) | 6.3.2.3p5–6 (TS 6010), 7.24.2.1p2 | `slice.ptr-bytes` (tests/intake/reject/ptr-bytes-union.c, ptr-bytes-union-cmp.c, ptr-bytes-union-cmp-left.c, ptr-bytes-union-cmp-right.c, ptr-bytes-memcpy.c, ptr-bytes-incomplete.c; `d72_ptr_bytes`, `d72_ptr_bytes_memcpy`, `d72_ptr_bytes_range`); a copy through a pointer read from an object or returned by a call, aimed past a member, is *Not yet kept out* |
 | [The decision-72 refusals](#the-decision-72-refusals) | 6.5.2.2p10, 6.5p2 (GCC's builtins as callees) | `slice.builtin-rmw` (tests/intake/reject/builtin-rmw.c; `d72_builtin_rmw`) |
 | [The decision-72 refusals](#the-decision-72-refusals) | 6.5.2.2p10, 6.5p2 | `slice.call-order` (tests/intake/reject/call-order.c; `d72_call_order`) |
-| [Not yet kept out](#the-decision-72-refusals) | the entries' own | none yet: each waits for a ruling or its agreed fix (*The decision-72 refusals*, *Not yet kept out*; issue #358) |
+| [Not yet kept out](#the-decision-72-refusals) | the entries' own | none yet: each waits for a ruling or its agreed fix (*The decision-72 refusals*, *Not yet kept out*; issues #358, #440) |
+| [Not yet kept out](#the-decision-72-refusals) (byte, member and union views through converted `void *` pointers) | 6.7.2.1p16, 6.2.6.1p4–5, 6.5p7, 7.24.2.1p2 | none yet: blocking, [#440](https://github.com/kim-em/lean-verified-c-compiler/issues/440) |
 | [Bytes and the uninitialised-read rule](#c17-127) | N1256 6.7.8p10, 6.2.6.1p3 (C99 units only) | blocking: the widening milestone, which defines these uses in C99 units or excludes them from the domain of the internal bridge, the widened statements and the external C99 bridge (docs/design/CHOICE-ORACLE.md, section 9); a deliberate C99-only departure, which the pre-PR-3 indeterminate-read fix keeps |
 
 
@@ -10708,7 +10709,8 @@ and elsewhere in this document that are less defined than C17 say so in
 a sentence of the form "*Less defined than C17 (clause): kept out by*
 the refusal (its test)", or "*not yet kept out*" (with another baseline
 where the entry names one; *Conventions*). Most are kept out by refusals the slice already
-had (no whole structure or union accesses, no pointer casts, no
+had (no whole structure or union accesses, no type-changing access
+inline through a pointer conversion, `slice.pun`, no
 attributes, inline-only definitions, `asm`, atomics, ...). These
 refusals were added for most of the rest (`Slice.checkD72`, a pass of its own
 over the full expressions of the function bodies and the address
@@ -10774,7 +10776,9 @@ over-approximation, and refuses more than the programs it is for:
   `p` (`&*` cancels, 6.5.3.2p3); an offset that is not a constant is
   refused, conservatively (issue #369); a pointer read from an object,
   or returned by a call, aimed at the subobject is not seen (*Not yet
-  kept out*). Either could make a pointer
+  kept out*), nor is a copy through a converted `void *` view of pointer
+  storage (`(unsigned char *)(void *)&p + 7`, `(unsigned long *)(void
+  *)&s`: *Not yet kept out*, #440). Either could make a pointer
   from bytes that are not one pointer's, with the provenance of an
   integer-to-pointer conversion, possibly ambiguous (restriction 3).
   An incomplete structure or union counts as holding a pointer, since
@@ -10871,8 +10875,13 @@ profile refusal):
   the unit, whose type reaches a union of two or more members) would
   refuse every exported union and every interface mentioning one.
   Inside the units, the pointers are kept out by `slice.union-addr`
-  (`unsigned char *p = &g.c; ((g.i = 2) != 0) + p[0]`, and `(unsigned
-  char *)&g` by `slice.conv`).
+  (`unsigned char *p = &g.c; ((g.i = 2) != 0) + p[0]`). A pointer
+  conversion is admitted since #221. A type-changing access written
+  inline through one is refused by `slice.pun` (tests/lean/VoidPtrTests
+  `voidptr_outside`, `((unsigned char *)&x)[0]`). Views through a
+  converted pointer held in a variable, or through a `void *` round
+  trip, are the entry *Byte, member and union views through converted
+  `void *` pointers* below (#440).
 * *Ambiguous pointers from the environment* (restriction 3). A pointer
   the environment stores into shared memory is integer bytes
   (`EnvOp.write`), and read by the units it has an integer-to-pointer
@@ -10908,11 +10917,26 @@ profile refusal):
   the loaded image cannot have. Keeping it out means refusing pointer
   comparisons, or internal-linkage objects.
 * *Restrictions on the environment* (restrictions 6, 7, 8, 15 and 16;
-  baseline: the environment's contract, whose violation ends the
-  guarantee, PLAN.md *Refinement*, rather than adding undefined
-  behaviour to C17's): undefined behaviour or an end of the guarantee
-  caused by what a foreign component does, which no refusal of the
-  units can see.
+  baseline: the environment's contract and the theorems' boundaries,
+  PLAN.md *Refinement*, rather than adding undefined behaviour to
+  C17's): undefined behaviour or an end of the guarantee caused by what
+  a foreign component does, which no refusal of the units can see. They
+  differ in kind:
+  - contract violations, which end the guarantee at the violating
+    event: restriction 6 (an environment object on the stack), the
+    accesses restriction 15 makes the environment's, and an announced
+    thread start or main-thread exit (restriction 16, on the source
+    side);
+  - limits of the initial state's representation, with no violating
+    event: restriction 7 (a foreign pointer in foreign startup data is
+    integer bytes in `Main.ImageStart`, so a load of it in the units
+    can be undefined in the source), restriction 8 (storage an
+    announcement cannot describe), and restriction 15's pointer to a
+    private object named only in a template;
+  - operations the target model lacks: restriction 16's thread start
+    and main-thread exit are not in `Open.Ops`, so the `envBad`
+    exception does not cover the real execution, and the theorems say
+    nothing about it from that point on.
 * *A copy past a subobject through a pointer read from an object or
   returned by a call*: `unsigned long *t = &s.tag; __builtin_memcpy(t,
   words, sizeof s)` (or `tagp()` returning `&s.tag`) with `struct S {
@@ -10950,6 +10974,38 @@ profile refusal):
   11.5 stores 3). And the hint is dropped: GCC evaluates `c`
   (`__builtin_expect(v, (hint = 1, 1L))` stores to `hint`), the
   frontend keeps only `e`, so every execution here omits that store.
+* *Byte, member and union views through converted `void *` pointers*
+  ([#440](https://github.com/kim-em/lean-verified-c-compiler/issues/440);
+  blocking: #440; Codex round 21 of PR #279, after #221 admitted
+  pointer conversions through `void *`). The decision-72 guards
+  recognise a union member by its selector and pointer storage by its
+  type, and a conversion through `void *` hides both:
+  - `(int *)(void *)&g` and `(unsigned *)(void *)&g` of a union `g`
+    designate its members (C17 6.7.2.1p16), with no member selector,
+    so `(*p = 1) + (*q = 2)` meets `Touch.Same`'s one-object reading:
+    the possible spurious undefined behaviour of *Union members of the
+    same size at the same offset*, by a route `slice.union-unseq` and
+    `slice.union-addr` do not see;
+  - a `__builtin_memcpy` to `(unsigned char *)(void *)&p + 7`, or
+    through `(unsigned long *)(void *)&s` of a structure holding a
+    pointer, and a character store `v[7] = v[7]` with `v = (unsigned
+    char *)(void *)&p`, replace a pointer's fragment with an integer
+    byte, so a later `*p` has an address-only pointer (`Decode.ptrInts`)
+    and is undefined, where C17 defines the copy and the load
+    (6.2.6.1p4–5, 6.5p7, 7.24.2.1p2);
+  - `*(int **)(void *)&u` of a union holding a pointer is no member
+    access, so it gets past `slice.ptr-bytes`, and two loads of the
+    pointer member decode its integer bytes afresh (`*slot < *slot` has
+    no `Mem.SameObj` rule, 6.5.8p5).
+
+  The same views through a `void *` held in a variable (`void *v = &g;
+  int *p = v;`) show no conversion of an address: keeping them out
+  would mean refusing `void *` to `T *` conversions of loaded
+  pointers, such as `int *p = malloc(n)`. The memcpy pointer-variable
+  case (`t = &s.tag`) is the same kind. *Less defined than C17
+  (6.7.2.1p16, 6.2.6.1p4–5, 6.5p7, 7.24.2.1p2): not yet kept out*
+  (#440 records the candidate fixes, visible-form refusals as a
+  stopgap and the semantic fix).
 
 And restrictions that make programs stuck or unlinkable rather than
 undefined: a `main` other than `int main(void)` and `int main(int argc,
@@ -11408,7 +11464,7 @@ checked for compatibility (*Type compatibility*).
   rare. It now refuses the units' forms (`slice.union-addr`, *The decision-72 refusals*); the
   environment's remain open (*Not yet kept out*, the first entry). The fix needs
   pointer values to carry the declared object they designate, which the
-  memory model does not have. *Less defined than C17 (6.5p2, 6.2.5p20): kept out by* `slice.union-addr` (tests/intake/reject/union-addr.c), for the pointers the units take (*Restrictions*, *The decision-72 refusals*); not yet kept out for the pointers the environment hands over, into its own unions or into the units' unions whose address crosses the boundary (*The decision-72 refusals*, *Not yet kept out*, the first entry).
+  memory model does not have. *Less defined than C17 (6.5p2, 6.2.5p20): kept out by* `slice.union-addr` (tests/intake/reject/union-addr.c), for the pointers the units take (*Restrictions*, *The decision-72 refusals*), except a member reached through a converted `void *` (*Not yet kept out*, #440); not yet kept out for the pointers the environment hands over, into its own unions or into the units' unions whose address crosses the boundary (*The decision-72 refusals*, *Not yet kept out*, the first entry).
 * **A member array indexed out of its bounds.** `lvRepr` does not flag
   an element of a member array, whatever the index, and the semantics
   checks pointer arithmetic against the whole object, not the member
@@ -11473,7 +11529,7 @@ checked for compatibility (*Type compatibility*).
   already undefined before byte accesses through a member were told
   apart, so this narrows a pre-existing imprecision. Telling them apart
   needs the pointer value to carry the designated object (as for *A
-  byte member reached through a pointer*); that follow-up is queued. *Less defined than C17 (6.5p2, 6.2.5p20): kept out by* `slice.union-addr` (tests/intake/reject/union-addr.c), for the pointers the units take (*Restrictions*, *The decision-72 refusals*); not yet kept out for the pointers the environment hands over, into its own unions or into the units' unions whose address crosses the boundary (*The decision-72 refusals*, *Not yet kept out*, the first entry).
+  byte member reached through a pointer*); that follow-up is queued. *Less defined than C17 (6.5p2, 6.2.5p20): kept out by* `slice.union-addr` (tests/intake/reject/union-addr.c), for the pointers the units take (*Restrictions*, *The decision-72 refusals*), except a member reached through a converted `void *` (*Not yet kept out*, #440); not yet kept out for the pointers the environment hands over, into its own unions or into the units' unions whose address crosses the boundary (*The decision-72 refusals*, *Not yet kept out*, the first entry).
 * **Overlapping members of a union.** Distinct declared members are
   distinct objects (6.5p2), so unsequenced accesses to two overlapping
   scalar members of a union do not conflict (except members of the same
@@ -11506,7 +11562,7 @@ checked for compatibility (*Type compatibility*).
   and 6.5p2 does not clearly make such an expression undefined; the
   semantics does, which may be a spurious undefined behaviour (the unsafe
   direction). Telling the members apart would need the touch to record
-  which member it went through. Model choice, kept for now. *Less defined than C17 (6.5p2, 6.2.5p20): kept out by* `slice.union-unseq` (tests/intake/reject/union-unseq.c) through the units' member accesses, and `slice.union-addr` (tests/intake/reject/union-addr.c) through the pointers they take; not yet kept out for the pointers the environment hands over, into its own unions or into the units' unions whose address crosses the boundary (*The decision-72 refusals*, *Not yet kept out*, the first entry). Bit-fields are refused (`slice.expr`, tests/intake/reject/bitfield.c). The same
+  which member it went through. Model choice, kept for now. *Less defined than C17 (6.5p2, 6.2.5p20): kept out by* `slice.union-unseq` (tests/intake/reject/union-unseq.c) through the units' member accesses, and `slice.union-addr` (tests/intake/reject/union-addr.c) through the pointers they take, except a member reached through a converted `void *` (*Not yet kept out*, #440); not yet kept out for the pointers the environment hands over, into its own unions or into the units' unions whose address crosses the boundary (*The decision-72 refusals*, *Not yet kept out*, the first entry). Bit-fields are refused (`slice.expr`, tests/intake/reject/bitfield.c). The same
   holds for two bit-fields of a union with the same first bit and width
   (`union { unsigned a:3, b:3; } u;`, `(u.a = 1) + u.b`: one bit range,
   `bf_union_same_layout_conflict`), as on main; overlapping bit-fields
@@ -12452,8 +12508,9 @@ checked for compatibility (*Type compatibility*).
   comma settles `i = 1` for the compound's store (`WriteClash`), but
   not as a call, so it conflicts with the compound's read
   (`CompoundNoConflict`), and the step fails. The node written directly is sequenced as a
-  call (*Sequencing* under *Atomics*). *Less defined than GCC's
-  statement-expression rule, for a statement expression around a
+  call (*Sequencing* under *Atomics*). *Less defined than the project's
+  GNU sequencing convention for statement expressions (the reading of
+  GCC's rule above, observed in GCC 11.5), for a statement expression around a
   value-form node (C17 6.5.16.2p3, 5.1.2.3p3 for the sequencing; 7.17.1,
   7.1.4p1 for the macro): kept out by* `slice.expr` (statement
   expressions are refused, and intake does not look inside one;

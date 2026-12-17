@@ -651,7 +651,9 @@ Its semantics is `Red.memcpy` and, for 0 bytes,
   `->`, constant pointer arithmetic, comma, assignment and both arms of
   a conditional), stays within `e` from its offset
   (`__builtin_memcpy(&s.tag, words, sizeof s)` with `unsigned long tag`
-  and `unsigned long words[2]` is refused); a full expression with the copy and a `++`,
+  and `unsigned long words[2]` is refused). Neither rule sees through a
+  conversion to `void *` and back (`(unsigned char *)(void *)&p`), a
+  case docs/C-SEMANTICS.md records as *Not yet kept out* (#440); a full expression with the copy and a `++`,
   `--` or compound assignment not at its root that the copy may reach is
   refused (`slice.builtin-rmw`); and the copy counts as a call for
   `slice.call-order`, which refuses a call with a write not at the root
