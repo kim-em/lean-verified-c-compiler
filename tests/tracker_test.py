@@ -784,17 +784,20 @@ try:
         demo_("d-nocode", "strings"),
         demo_("d-link", "strings", status="link-failed"),
         demo_("d-miss", "strings", missing=["scripts/tracker/classics/d-miss.c"]),
+        dict(demo_("d-noO1", "strings"), results={"lean-cc": {"-O0": dict(status="ok", compile_seconds=0.1,
+                                                                           units={})}}),
         refused_("plain", "slice.function", "slice.vla")])
     dpp_, _, _ = gen.analyse(dres_, wubs_, wrules_)
     check("off_target: a demo refused for its witness alone, or compiled (capped diagnostics or not), is on "
           "target; one refused for more, without a code "
           "or for another alone, with capped diagnostics, failing, failing to link or missing is off target, "
-          "with what is observed",
+          "with what is observed (missing inputs told from an -O1 result not collected)",
           gen.off_target(dres_, dpp_, wubs_)
           == [("d-off", "strings", ["strings", "functions"]), ("d-cap", "vla", ["vla", "capped diagnostics"]),
               ("d-err", "strings", ["error"]), ("d-wrong", "strings", ["vla"]),
               ("d-nocode", "strings", ["unclassified"]),
-              ("d-link", "strings", ["link-failed"]), ("d-miss", "strings", ["missing"])])
+              ("d-link", "strings", ["link-failed"]), ("d-miss", "strings", ["inputs missing"]),
+              ("d-noO1", "strings", ["lean-cc -O1 not collected"])])
     bad_wits_ = []
     for bw_ in (["strings"], None, 3, "unclassified"):
         try:
@@ -1873,7 +1876,7 @@ try:
           "demo is then off target); a row without one has none",
           cw_["programs"][0].get("witness") == "strings" and "witness" not in cnw_["programs"][0]
           and cwm_p_.get("witness") == "strings" and cwm_p_.get("missing")
-          and gen.off_target(cwm_, cwm_pp_, wubs_) == [("wc", "strings", ["missing"])])
+          and gen.off_target(cwm_, cwm_pp_, wubs_) == [("wc", "strings", ["inputs missing"])])
     # A row's unset_env is removed from its runs' environment (sqlite3-shell:
     # SQLITE_DEBUG_BREAK).
     os.environ["VCC_TRACKER_TEST_UNSET"] = "set"
@@ -3222,7 +3225,8 @@ for rc_ in ("0", "1", "3"):
         os.makedirs(os.path.join(rt_, "site"))
         with open(os.path.join(rt_, "tracker", "results.json"), "w") as f:
             f.write("{}")
-        r_ = subprocess.run(["bash", "-c", wf_stubbed_], capture_output=True, text=True,
+        # -e, as GitHub Actions runs a Linux step (bash -e {0}).
+        r_ = subprocess.run(["bash", "-e", "-c", wf_stubbed_], capture_output=True, text=True,
                             env=dict(os.environ, RUNNER_TEMP=rt_, STUB_RC=rc_))
         wf_res_[rc_] = (r_.returncode, "::warning::" in r_.stdout,
                         os.path.isfile(os.path.join(rt_, "site", "results.json")))

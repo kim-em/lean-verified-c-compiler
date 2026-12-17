@@ -544,6 +544,10 @@ def off_target(results, per_prog, ubs):
             continue
         if st == "refused":
             got = sorted(rs, key=lambda u: ub_order(ubs, u)) + (["capped diagnostics"] if truncated(p) else [])
+        elif st == "missing":
+            # program_status's "missing" is either: inputs not found, or no
+            # lean-cc -O1 result (another --levels).
+            got = ["inputs missing" if p.get("missing") else "lean-cc -O1 not collected"]
         else:
             got = [st]
         out.append((p["name"], w, got))

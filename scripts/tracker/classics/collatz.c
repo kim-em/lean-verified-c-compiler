@@ -13,8 +13,9 @@
 
 #define LIMIT 100000
 
-/* The steps of the Collatz map from n to 1. The largest value reached
-   from a start below LIMIT is 1,570,824,736 (from 77671), below 2^32 - 1,
+/* The steps of the Collatz map from n to 1, for n >= 1 (from 0 it would
+   never stop). The largest value reached from a start n with
+   1 <= n < LIMIT is 1,570,824,736 (from 77671), below 2^32 - 1,
    the least ULONG_MAX allows (C17 5.2.4.2.1), so no step wraps. */
 static int steps(unsigned long n) {
   int k = 0;

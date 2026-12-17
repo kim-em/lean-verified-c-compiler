@@ -411,14 +411,15 @@ avoids the others' constructs: `collatz.c` (`varargs-calls`) builds its
 `printf` formats as brace-initialised `char` arrays, not string literals;
 `fizzbuzz.c` (`strings`) prints its words with `fputs`, which is not
 variadic; `roman.c` (`string-init`) uses a string literal only to
-initialise an array; `listsort.c` (`void-ptr`) converts only at `malloc`
-and `free`; `mandel.c` (`floats`) and `ticks.c` (`volatile`) print with
+initialise an array; `listsort.c` (`void-ptr`) converts to and from
+`void *` only at `malloc` and `free`; `mandel.c` (`floats`) and `ticks.c` (`volatile`) print with
 `putchar`. A demo is *on target* when lean-cc `-O1` (the level the
 index's verdicts are for) compiles it, whatever its diagnostics, or
 refuses it for its witness alone with none of its diagnostics dropped
 (`MAX_DIAGS`). It is *off target* otherwise: refused for anything but its
 witness, refused with diagnostics capped, or neither refused nor compiled
-(an error, a failed link, inputs not found). The index names
+(an error, a failed link, inputs not found, or no lean-cc `-O1` result
+collected). The index names
 every demo off target, with what is observed, and `generate.py
 --check-witnesses` exits 3 for one as for a flagged unblocker (one
 summary line for each of the two, with its count, when there are any). `mandel.c` is off target, also showing `aggregates`,

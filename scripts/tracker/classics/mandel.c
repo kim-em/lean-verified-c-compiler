@@ -12,8 +12,8 @@
  * comparison names its type (it names none today), the tracker also
  * shows aggregates for it (docs/TRACKER.md, Unblockers).
  *
- * Every value is computed with + - * / and compared with >, and the
- * picture is the same at every optimisation level and with every compiler
+ * The coordinates and the recurrence are computed in double with + - * /,
+ * and the escape test is zr2 + zi2 > 4.0. The picture is the same at every optimisation level and with every compiler
  * that evaluates as docs/PROFILE.md's floating-point dialect does:
  * double is IEEE binary64, evaluated at its own precision
  * (FLT_EVAL_METHOD 0, C17 5.2.4.2.2p9), rounded to nearest, ties to even,
