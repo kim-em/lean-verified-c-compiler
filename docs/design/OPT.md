@@ -309,7 +309,11 @@ docs/DRIVER.md, *Checking separate links*) and publishes the image only
 if it matches. Once `-O1` changes the code, a unit replayed at another
 level would not match. So PR 1 adds the level to the unit record,
 replays each unit at its recorded level, and tests a checked separate
-link of an `-O0` object with an `-O1` object.
+link of an `-O0` object with an `-O1` object. The explicit-source image
+check (`lean-cc --check-image --c-unit=FILE.c`, `Driver/CheckImage.lean`)
+recompiles through its own option parser, which rejects `-O1` today, so
+PR 1 makes it accept every level the driver accepts and pass it through,
+and tests it on a fixture whose code differs between the levels.
 The statement-deps goldens move with `Opts`, as they move with every
 trusted change.
 
@@ -390,8 +394,9 @@ forgets the frames. The counts therefore come from the audited path
 `CUnit.emitText` call, which the driver times only as a whole, and no
 second path from `lean-cc` to the compiler is added (the reachability
 audit forbids one). Per-pass times come from a separate tool, not
-`lean-cc` (`lake exe opt-timer`), which runs the middle end pass by pass
-on a unit, in its own runs. So `lean-cc`'s timed compiles, including the
+`lean-cc` (`lake exe opt-timer`), which runs the pipeline stage by stage
+on a unit, in its own runs: each middle-end pass, then selection,
+allocation, destruction and emission, each timed. So `lean-cc`'s timed compiles, including the
 protocol's (which add `--time-report`), do only the work of the audited
 path, and the compile-time verdict compares equivalent stages.
 
@@ -653,13 +658,16 @@ trusted object model refuses every `jcc` and relative `jmp`
 because GNU `as` encodes them short when the displacement fits, so their
 size would depend on the layout. B2 has three steps:
 
-1. **Cross-repository**: the asm library must represent a branch whose
-   encoding is the near form whatever the distance, and print it so that
-   GNU `as` emits that form (for example with the `{disp32}`
-   pseudo-prefix). Its encoder already has the form
-   (`X86Asm.Encode.BranchSize.near`). If the printer or the program type
-   cannot express it, that is a `cross-repo` issue to
-   `lean-verified-asm` first.
+1. **Cross-repository**: the asm library's interface relaxes label
+   branches today; its encoder's `X86Asm.Encode.BranchSize.near` is an
+   encoding choice, not a form that its program type or printer can
+   mark. So the library must add a forced-near branch to its program
+   type and print it so that GNU `as` emits the near form whatever the
+   distance (for example with the `{disp32}` pseudo-prefix). That is a
+   `cross-repo` issue to `lean-verified-asm`. The object-model PR
+   depends on that interface landing on the producer's green `main` and
+   on a separate PR here that updates the pin (PLAN.md, *Cross-repository
+   work*).
 2. **`TRUSTED`**: the object model admits exactly those forced-near
    branches, with the encoder's near size, and still refuses the
    relaxable ones and `jrcxz`. It gets one mutation entry
@@ -785,7 +793,16 @@ behaviour (a division that is never evaluated, or is evaluated later).
 The slot discipline is unaffected, since no `alloc` or `free` moves, and
 `BSim`'s `SilentBad` escape covers the source's earlier failure, because
 the source's failure is silent at the related pair (no event comes
-between it and the pair). The relation is `Opt.TEq`.
+between it and the pair). Dead code is proved with `Opt.TEq`. Forward
+substitution needs more: in `t := x + 1; ext(); return t` the source has
+computed `t` before the call and the target evaluates `x + 1` after it,
+so agreement on live temporaries says nothing about the source's `t`
+there. Its relation is `Opt.FactSim` with the fact "the source's `t`
+equals the value of `x + 1` in the target's temporaries", carried as an
+invariant at every related pair between the definition and the use (as
+`BSim` needs, not only at reachable pairs). It holds because the
+operands are temporaries that nothing redefines in between, and an
+expression reads no memory.
 
 **M5. SCCP.** Wegman and Zadeck's algorithm over non-floating
 temporaries: a lattice of unknown, a constant bit pattern, and varying,
@@ -848,9 +865,13 @@ defined. The certificate is the
 loop's blocks, header and preheader. Induction-variable simplification
 rewrites an address recomputed from the loop counter (`v + 4 * j`) into
 an incremented pointer where the increment stays in bounds of the
-object. That is a memory-model fact (`ptrAdd` in the C semantics), so
-this part is validated against the loop's bounds certificate, or left
-for later.
+object. That is a memory-model fact (`ptrAdd` in the C semantics), and
+`ptrAdd` has an effect besides its value: on an ambiguous base it can
+fix `Mem.ambChoice`, which a contract can see, and a back-edge increment
+runs at other points than the source's address calculation. So this
+part is restricted to bases proved unambiguous (a slot or symbol
+address, or a pointer derived from one), validated against the loop's
+bounds certificate, or left for later.
 
 **M8. Dead stores.** A contract precondition sees the whole memory,
 including every block ever allocated, its bytes, and the allocation
@@ -1025,7 +1046,7 @@ that is the budget:
   generated functions (deep loop nests, many live temporaries, as SSA.md
   3.4 tested construction) records each pass's growth.
 * **Per pass, reported**: `opt-timer` (section 2.3) reports each pass's
-  time on a unit, in runs separate from the timed compiles, and is run
+  and each back-end stage's time on a unit, in runs separate from the timed compiles, and is run
   on `sqlite3.c` alongside the protocol once `sqlite3.c` compiles.
   `lean-cc --time-report` keeps reporting the whole middle end and back
   end as today, plus the outcome counts.
@@ -1118,13 +1139,15 @@ and `Proof/Emit/*` or `Proof/Select/*`.
    into 1a (framework, with an empty pass list and no code change) and
    1b (M1) if the first grows past review size.
 2. **Identity conversions (B1)**, an optional rule after SSA.md's PR 6c
-   (question 2), and **compare-and-branch (B3)**, after 1, with the
+   (question 2), its own PR (2a).
+   **Compare-and-branch (B3)**, its own PR (2b), after 1, with the
    present `cmov` lowering; its `cmp; jcc` form comes with 4. The 9 %
    estimate was measured with direct branches, so B3's full benefit is
    measured after 4, and its row records both.
 3. **SSA of the non-floating temporaries and the value lemma (M2).**
-4. **Direct branches (B2)**: first the cross-repository check, then the
-   `TRUSTED` object-model PR, then the sequences.
+4. **Direct branches (B2)**: first the cross-repository interface on the
+   asm library's green `main` and the pin update here, then the `TRUSTED`
+   object-model PR, then the sequences.
 5. **Slot promotion (M3)**, after 3, with the load-after-store lemma and
    `Opt.MEq`.
 6. **Forward substitution and dead code (M4)**, after 1.
