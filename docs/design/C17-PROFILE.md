@@ -214,7 +214,18 @@ returning from `main` apart from calling `exit` in it), and a callback
 modifying a global both through a file-scope `restrict` pointer and by
 its name is not undefined on that ground. A call of `exit` inside
 `main` leaves `main`'s block active, so the association covers the
-exit processing that call starts. The
+exit processing that call starts. That needs `main`'s activation to be
+known. In an open execution it is not: `C.openInit` starts with the
+environment in control, `main` (if any) is the host's, and
+`Step.callIn` records no foreign caller's activation, so the same
+callback can run inside a foreign `main` or in an `atexit` handler
+after it returns. There, the file-scope and block-scope `extern`
+associations are not enforced (`Restrict.enforced` read as off for
+them, whatever the profile), and the open semantics is more defined
+than C17 for them, named under the convention, until the environment's
+`main` lifetime is part of the open state; block-scope and parameter
+associations, whose blocks the semantics runs, are enforced as in a
+closed execution. The
 semantics stays one relation, parameterised by the program, so no
 `Red`/`Step` signature changes, and every existing `L.units[u]?` use
 stays as it is.
