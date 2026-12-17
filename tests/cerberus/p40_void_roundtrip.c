@@ -1,4 +1,4 @@
-// overlap: outside (Spike/Lang.lean has no void *; milestone 4 C semantics, VerifiedCCSpec/C/Value.lean Conv.ptrToPtr)
+// overlap: outside (the spike's untyped pointers could express the int round trip, but Spike/Lang.lean has no structure initialiser, member access or call, which this probe uses; milestone 4 C semantics, VerifiedCCSpec/C/Value.lean Conv.ptrToPtr)
 // c11-expectation: none
 // c11-cite: C17 6.3.2.3p1 (a pointer to an object type converted to void * and back compares equal to the original), 6.5.9p6; docs/design/SLICES.md, *void **
 /* Pointers to live objects of int and of a structure converted to void *

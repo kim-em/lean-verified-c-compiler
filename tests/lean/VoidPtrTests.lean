@@ -120,10 +120,12 @@ theorem voidptr_conversions : True := by
   run_tac expectSameBody "void *f(int *p) { return p; }" "void *f(void *p) { return p; }"
   run_tac expectSameBody "void *f(int *p) { return (void *)p; }" "void *f(void *p) { return p; }"
   run_tac expectSameBody "int *f(long *p) { return (int *)p; }" "int *f(int *p) { return p; }"
-  -- `Slice.ptrToPtrConv` admits any conversion between pointer types of
-  -- the slice; an implicit one between incompatible pointer types (C17
-  -- 6.5.16.1p1: only to or from `void *`, otherwise compatible pointees)
-  -- is refused by the frontend before the slice check, and the cast is in.
+  -- `Slice.ptrToPtrConv`, the type check, admits any conversion between
+  -- pointer types of the slice; an implicit one between incompatible
+  -- pointer types (C17 6.5.16.1p1: only to or from `void *`, otherwise
+  -- compatible pointees) is refused by the frontend before the slice check,
+  -- and a cast such as `(int **)p` of a `void **p` is in (`(long *)` of an
+  -- `int *` is refused by the separate alignment rule, `voidptr_outside`).
   run_tac expectEq (frontendErrors "long *f(int *p) { return p; }") ["conv.incompatible-pointer"]
   run_tac expectEq (frontendErrors "int **f(void **p) { return p; }") ["conv.incompatible-pointer"]
   run_tac expectEq (frontendErrors "void f(long *q, int *p) { q = p; }") ["conv.incompatible-pointer"]
@@ -287,11 +289,16 @@ theorem voidptr_outside : True := by
   run_tac expectEq (rejections "int *p; int *f(int k) { return *(k ? (int **)(void *)&p : &p); }") ["slice.expr"]
   run_tac expectEq (rejections "struct s { int a; }; struct s g; int x; int f(void) { return &g == (void *)&x; }") ["slice.conv"]
   -- A null pointer constant converted to a structure or union pointer is
-  -- in (`Slice.nullStart`), in either operand order of an equality (the
-  -- frontend converts the right operand to the left's type, C17 6.5.9p5).
+  -- in (`Slice.nullStart`), in either operand order of an equality. C17
+  -- 6.5.9p5 converts the null pointer constant to the other operand's
+  -- type; the frontend converts the right operand to the left's type, so
+  -- `p == (void *)0` reaches `Slice.checkBackCast`. A non-null `void *` on
+  -- the right of a structure pointer is refused, on the left it is in.
   run_tac expectEq (rejections "struct s { int a; }; int f(struct s *p) { return p == (void *)0 || (void *)0 == p; }") []
   run_tac expectEq (rejections "union u { int a; }; int f(union u *p) { return p != (void *)0 && (void *)0 != p; }") []
   run_tac expectEq (rejections "struct s { int a; }; struct s *f(void) { return (struct s *)(void *)0; }") []
+  run_tac expectEq (rejections "struct s { int a; }; int f(struct s *p, void *v) { return p == (0, v); }") ["slice.conv"]
+  run_tac expectEq (rejections "struct s { int a; }; int f(struct s *p, void *v) { return (0, v) == p; }") []
   run_tac expectEq (rejections "struct s { int a; }; struct s *f(void) { return (struct s *)(char *)(void *)0; }") []
   -- A conversion to a pointer type of a stricter alignment from a pointer
   -- other than `void *` is refused (`Slice.checkBackCast`, decision 72):

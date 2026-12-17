@@ -246,15 +246,9 @@ What works on main:
   types (not `__int128`, `unsigned __int128` or enumerated types),
   `_Bool`, `const` and `restrict` on the slice's types (no `const`
   structure or union members), pointers, functions, globals, external
-  calls including glibc functions such as `strlen`, `strcmp`, `puts`,
-  `malloc`, `free`, `memset` and `memcpy` (not yet `printf`, which needs
-  varargs), `void *` and the conversions between pointer types of the
-  slice, implicit or cast (C17 6.3.2.3p1, p7; not arithmetic on `void *`
-  or pointer–integer conversions; the library functions have no
-  contracts in the repository, so the safety premise for a program
-  using `malloc`'s result is the user's to establish; some defined
-  spellings are refused until subobject provenance, #361;
-  SLICES.md, *`void *`*), `if`, `while`, `do`, `for`, `break`, `continue`, `switch`,
+  calls including glibc functions such as `strlen`, `strcmp` and `puts`
+  (not yet `malloc`, which needs `void *`, nor `printf`, which needs
+  varargs), `if`, `while`, `do`, `for`, `break`, `continue`, `switch`,
   labels and `goto`, structure and union objects with member access and
   pointers to them; and the builtins `__builtin_bswap16/32/64`,
   `clz`, `ctz` and `popcount` (with their `l` and `ll` forms),

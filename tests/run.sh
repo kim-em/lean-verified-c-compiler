@@ -1932,9 +1932,10 @@ done
 #     the image checked) and by gcc; gcc's program must exit 0 printing
 #     NAME.stdout (so that it reached its end), and lean-cc's must print and
 #     exit as gcc's. gcc's reference is built with -fno-builtin, so that it
-#     calls the library too, and lean-cc's object must have an undefined
-#     reference to each function the unit's `calls:` line names (the calls
-#     reach the C library, not an inline copy).
+#     calls the library too, and lean-cc's object must have at least as
+#     many call relocations of each function as the unit's `calls:` line
+#     names it (one name per call site: every call reaches the C library,
+#     none is an inline copy).
 for f in "$root"/tests/intake/accept-libc/*.c; do
   n=$(basename "$f" .c); o="$out/accept-libc-$n"; mkdir -p "$o"
   gcc -O0 -fno-builtin "$f" -o "$o/gcc-run" || { fail "accept-libc $n: gcc"; continue; }
@@ -1946,13 +1947,18 @@ for f in "$root"/tests/intake/accept-libc/*.c; do
   "$cc" -c "$f" -o "$o/lean.o" && gcc "$o/lean.o" -o "$o/lean-run" \
     && check_run "accept-libc $n: compiled by lean-cc (-c), linked by gcc with the C library, runs as gcc's" "$o/lean-run" \
     || fail "accept-libc $n: lean-cc -c and gcc link"
-  calls=$(sed -n 's/^ *calls: \(.*\) \*\/$/\1/p' "$f")
+  calls=$(sed -n 's/^ *calls (one name per call site): \(.*\) \*\/$/\1/p' "$f")
   if [ -z "$calls" ]; then fail "accept-libc $n: no calls: line"
-  elif nm -u "$o/lean.o" > "$o/undef.txt" 2>/dev/null; then
-    miss=""; for c in $calls; do grep -qE " U $c\$" "$o/undef.txt" || miss="$miss $c"; done
-    if [ -z "$miss" ]; then pass "accept-libc $n: lean-cc's object calls the C library's $calls"
-    else fail "accept-libc $n: lean-cc's object has no undefined reference to$miss"; fi
-  else fail "accept-libc $n: nm -u of lean-cc's object"; fi
+  elif objdump -r "$o/lean.o" > "$o/relocs.txt" 2>/dev/null; then
+    miss=""
+    for c in $(printf '%s\n' $calls | sort -u); do
+      want=$(printf '%s\n' $calls | grep -cx "$c")
+      got=$(grep -cE "R_X86_64_PLT32 +$c-0x" "$o/relocs.txt")
+      [ "$got" -ge "$want" ] || miss="$miss $c ($got of $want)"
+    done
+    if [ -z "$miss" ]; then pass "accept-libc $n: lean-cc's object calls the C library at each site ($calls)"
+    else fail "accept-libc $n: lean-cc's object has too few call relocations:$miss"; fi
+  else fail "accept-libc $n: objdump -r of lean-cc's object"; fi
   "$cc" -fvcc-require-image-check "$f" -o "$o/dyn" 2>"$o/dyn.err" \
     && check_run "accept-libc $n: lean-cc link with the C library, the image checked, runs as gcc's" "$o/dyn" \
     || fail "accept-libc $n: link with the C library: $(head -3 "$o/dyn.err")"

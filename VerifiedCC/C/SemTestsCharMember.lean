@@ -251,8 +251,9 @@ theorem frontend_pointer_lvalues : True := by
 
 /-- **Through `void *` and back** (the void-pointer intake, #221): a chain of
 pointer conversions is judged by the pointer it starts from
-(`ptrConvQualOnly`, C17 6.3.2.3p1, p7: the round trip gives back the same
-pointer). So `((union u *)(void *)&g)->c`, `*(char *)(void *)&g.c`,
+(`ptrConvQualOnly`; C17 6.3.2.3p1, p7: the round trip compares equal to
+the original, and in this model it is the same pointer value,
+`Conv.ptrToPtr` and `Conv.castPtr` keeping it). So `((union u *)(void *)&g)->c`, `*(char *)(void *)&g.c`,
 `((unsigned char *)(void *)g.b)[1]`, `((union u *)(char *)(void *)&g)->c`
 and `*(char *)(const void *)(const char *)&g.c` are member accesses, and
 so are these through a comma expression, whose value is its right
@@ -267,7 +268,8 @@ and through a conditional both of whose arms are such chains (6.5.15p4:
 `((union u *)&*(unsigned char *)(void *)&g)->c`,
 `*(char *)&*(unsigned char *)(void *)&g.c`,
 `((unsigned char *)&*(char *)(void *)g.b)[1]`), and through `q + 0`,
-which, when defined, is `q` (6.5.6p8, for `q` pointing into an object;
+which, when defined, is `q` (6.5.6p8, for `q` pointing into an object
+or one past it;
 the classifier looks through the literal 0 whatever `q` is:
 `*(char *)((unsigned char *)&g.c + 0)`,
 `((union u *)((unsigned char *)&g + 0))->c`,
@@ -423,6 +425,22 @@ representation. -/
 theorem load_deref_touch :
     Red X (.op (.conv .lvalue derefQ false false) intTy [.loc (.blk 0 0) []]) unionObj
       (.val (.int 4) [⟨false, 0, 0, 1, false, false, true, .plain⟩]) unionObj :=
+  .load rfl rfl union_pun_low_byte (by simp [WriteClash])
+
+/-- `*(char *)(void *)&g.c`, a round trip through `void *` (#221): the
+load records a member access, as for `g.c` (`load_member_touch`), so the
+unsequenced store to `g.i` in `((g.i = 2) != 0) + *(char *)(void *)&g.c`
+does not conflict with it (`member_byte_read_step`). -/
+def derefRoundTrip : Ast.Expr :=
+  let pc : QualType := .mk (.pointer charTy) {} none
+  let pv : QualType := .mk (.pointer (.mk .void {} none)) {} none
+  ex (.deref (.mk (.conv .pointerToPointer (.mk (.conv .pointerToPointer
+    (.mk (.addrOf gMemberC) pc .rvalue default) false false) pv .rvalue default) true false)
+    pc .rvalue default) false) charTy
+
+theorem load_roundtrip_touch :
+    Red X (.op (.conv .lvalue derefRoundTrip false false) intTy [.loc (.blk 0 0) []]) unionObj
+      (.val (.int 4) [⟨false, 0, 0, 1, false, false, false, .plain⟩]) unionObj :=
   .load rfl rfl union_pun_low_byte (by simp [WriteClash])
 
 /-- The shape of the frontend's `g.b[1]` (`frontend_member_lvalues`):

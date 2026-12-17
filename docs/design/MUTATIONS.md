@@ -5168,9 +5168,9 @@ conversions between pointer types of the slice are in
 | `vp-void-out` | Frontend/Slice | CType.slice?: `void *` is no slice type | tests/lean/VoidPtrTests `voidptr_types` | tests/intake/accept/voidptr.c (not measured) |
 | `vp-void-qual` | Frontend/Slice | CType.slice?: a pointer to `volatile void` is `void *` | tests/lean/VoidPtrTests `voidptr_qualified` | not measured |
 | `vp-void-const` | Frontend/Slice | CType.slice?: a pointer to `const void` is no slice type | tests/lean/VoidPtrTests `voidptr_qualified` | tests/intake/accept-libc/memcpy.c (not measured) |
-| `vp-ptrconv-identity` | Frontend/Slice | ptrToPtrConv: only identical pointer types | tests/lean/VoidPtrTests `voidptr_conversions` | tests/intake/accept/voidptr.c (not measured) |
+| `vp-ptrconv-identity` | Frontend/Slice | ptrToPtrConv: only pointer types of equal pointee slice types (qualifiers erased) | tests/lean/VoidPtrTests `voidptr_conversions` | tests/intake/accept/voidptr.c (not measured) |
 | `vp-void-arith` | Frontend/Slice | checkNoVoidArith: arithmetic on `void *` accepted | tests/lean/VoidPtrTests `voidptr_outside` | tests/intake/reject/voidptr.c (not measured) |
-| `vp-condarms-off` | Frontend/Slice | checkCondArms: the mixed-arm rejection (`slice.expr`) removed; a mixed conditional cast is then refused only by `slice.pun` where its access is outside `goodPun` | tests/lean/VoidPtrTests `voidptr_outside` | tests/intake/reject/voidptr-cond.c (not measured) |
+| `vp-condarms-off` | Frontend/Slice | checkCondArms: the mixed-arm rejection (`slice.expr`) removed; a mixed conditional cast is then refused only where `tcIn` holds and `goodPun` fails (`slice.pun`), or by `slice.conv` (a round trip such as `((union u *)(k ? (void *)p : (void *)&g))->c` is admitted) | tests/lean/VoidPtrTests `voidptr_outside` | tests/intake/reject/voidptr-cond.c (not measured) |
 | `vp-condarms-all` | Frontend/Slice | mixed: any two starts count as mixed | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
 | `vp-condarms-onearm` | Frontend/Slice | startsCls: only a conditional's first arm is a start | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
 | `vp-condarms-nested` | Frontend/Slice | mixedConv: an unconverted conditional's second arm is not walked | tests/lean/VoidPtrTests `voidptr_outside` | not measured |

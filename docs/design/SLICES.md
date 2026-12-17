@@ -701,12 +701,16 @@ which changes which unsequenced accesses are undefined.
   in either order (`Slice.nullStart`). This is the slice's rule on the frontend's elaborated
 node: an implicit conversion still has to satisfy C's constraints, which
 the frontend checks first (returning an `int *` from a `long *` function
-without a cast violates C17 6.5.16.1p1 and is refused there; the cast is
-admitted). So `struct node *n = malloc(sizeof *n);`, `free(n)`,
+without a cast violates C17 6.8.6.4p3 and 6.5.16.1p1 and is refused
+there; the cast `int *f(long *p) { return (int *)p; }` is admitted, while
+`(long *)` of an `int *` is refused by the alignment rule below). So `struct node *n = malloc(sizeof *n);`, `free(n)`,
   `(int *)v` and `(unsigned char *)&x` are in. A conversion from a
   pointer other than `void *` to a pointer type of a stricter alignment
   (`(int *)cp` for a `char *cp`, `(long *)ip`) is refused
-  (`Slice.checkBackCast`, `slice.conv`; decision 72): `Conv.ptrToPtr`
+  (`Slice.checkBackCast`, `slice.conv`; decision 72; the alignment is
+  approximated by `Ty.size`, in which a structure or union counts as 1,
+  so `(int *)p` of a `struct s { long a; } *p` is refused too, and a
+  structure or union destination is left to the back-cast check below): `Conv.ptrToPtr`
   checks the destination's alignment, so the round trip of an `int *`
   not aligned for `int` (a foreign caller's) through `unsigned char *`,
   which C17 6.3.2.3p7 defines, would be undefined (docs/C-SEMANTICS.md,
@@ -725,7 +729,8 @@ admitted). So `struct node *n = malloc(sizeof *n);`, `free(n)`,
   through a conditional whose arms differ
   (`*(unsigned char *)(void *)((k ? g.b : (unsigned char *)&g.i) + 1)`), or through a
   conditional above every conversion, its arms differing, one of them
-  going through a conversion between different types (`Slice.convIn`:
+  going through a conversion between different slice types, qualifiers
+  erased (`Slice.convIn`: `*(k ? (const char *)&g.c : q)` has none;
   `*(k ? &g.c : (char *)&g.i)`, and `*(k ? &g.c : (void *)0)`, the null
   pointer constant `(void *)0` converted to `char *`; not `*(k ? &g.c :
   0)`). The semantics classifies the access
@@ -769,7 +774,9 @@ admitted). So `struct node *n = malloc(sizeof *n);`, `free(n)`,
   (`Slice.directBase`: `(struct s *)malloc(n)`, `(struct s *)v`,
   `(struct node *)n->next`). Refused: everything else, such as the address of
   a member, or of an object, of another type, and pointer arithmetic
-  between the conversions (`(union u *)&g.i`, `(union u *)(void
+  between the conversions that hides the chain's start (a literal `+ 0`
+  or `- 0` does not: `(struct s *)((char *)(void *)&g.in + 0)` is a
+  round trip) (`(union u *)&g.i`, `(union u *)(void
   *)&g.i`, `(struct s *)g.b`, `(union u *)((unsigned char *)&g.i + 1 -
   1)`, `((union u *)&h)`, `(struct s *)&x`). C17 6.7.2.1p15 and p16 make
   many of these point to an enclosing or first-member object, so a
@@ -789,9 +796,13 @@ admitted). So `struct node *n = malloc(sizeof *n);`, `free(n)`,
   classifies as it does `*p`. Round trips through `void *` alone
   (`*(int *)(void *)p`, `((union u *)(void *)&g)->c`) and qualifier-only
   conversions (`*(int *const *)&p`, as main admitted) are no type
-  change. A round trip through an intermediate object pointer type
-  (`*(unsigned char *)(char *)(void *)&g.c`, whose inner conversion to
-  `char *` `tcIn` judges on its own) is refused, and so is an access
+  change. A round trip through an intermediate object pointer type of
+  another pointee type (`*(unsigned char *)(char *)(void *)&g.c`, whose
+  inner conversion to `char *` `tcIn` judges on its own) is refused
+  unless the chain is applied to a direct base (for an `unsigned char *p`
+  read from an object, `*(unsigned char *)(char *)(void *)p` is in, by
+  `goodPun`), while a qualifier-only intermediate hop
+  (`*(char *)(const char *)(void *)&g.c`) is no type change; so is an access
   whose `*` an `&` cancels (`&*(unsigned char *)(void *)&x`, C17
   6.5.3.2p3: the operand of `&` is checked as an access); both are
   listed in #361. Refused: everything else, such as
@@ -841,14 +852,17 @@ admitted). So `struct node *n = malloc(sizeof *n);`, `free(n)`,
   supplies no libc-specific environment whose contracts guarantee what
   a caller relies on to be safe (for `malloc(n)` with `n > 0`, a
   non-null result is a fresh, writable object of `n` bytes, while a
-  non-null result of `malloc(0)` may only be passed to `free`, C17
-  7.22.3p1; `memset` writes only its range), and under the default
+  non-null result of `malloc(0)` may be copied, compared and passed to
+  `free` but not used to access an object, C17 7.22.3p1; `memset` writes only its range), and under the default
   `Contract.any` a program dereferencing `malloc`'s result is not safe.
   A user may supply such an environment; the repository's libc
   contracts are queued as their own item.
 * Tests: `tests/lean/VoidPtrTests.lean` (the forms accepted and refused,
-  and that a conversion lowers to no code; the named tests of the
-  mutations `vp-*`), `tests/intake/accept/voidptr.c` (`void *` across
+  and that a conversion lowers to no code; the named tests of the intake
+  mutations `vp-*`), `VerifiedCC/C/SemTestsCharMember.lean`
+  `void_roundtrip_lvalues` (the footprint flags of the chains; the named
+  test of the footprint mutations `vp-ptrcast-*`, `vp-elemrepr-*`,
+  `vp-arrrepr-*` and `vp-convbase-*`), `tests/intake/accept/voidptr.c` (`void *` across
   the ABI to a foreign allocator, end to end against gcc, linked with the
   C library and freestanding), and `tests/intake/accept-libc/list.c` (a
   linked list of `malloc`'d nodes, `memset` and `__builtin_memcpy` of a

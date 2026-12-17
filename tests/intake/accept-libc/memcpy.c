@@ -3,11 +3,12 @@
    through <string.h> (C17 7.24.2.1), whose source parameter is a
    const void *, the conversions of int * and struct pt * to void * and
    const void *, and a const void * of the program's own.
-   calls: memcpy */
+   calls (one name per call site): memcpy memcpy memcpy memcpy */
 #include <string.h>
 int putchar(int c);
 
 struct pt { int x; long y; char c; };
+struct two { int a; int b; };
 
 /* A const void * parameter: the first byte it points to. */
 static int first_byte(const void *p) { return *(const unsigned char *)p; }
@@ -26,6 +27,11 @@ int main(void) {
   dst.x = 9; dst.y = 10; dst.c = 11;
   memcpy(&dst.x, cv, sizeof dst.x);
   if (dst.x != 3 || dst.y != 10 || dst.c != 11) return 4;
+  /* A member copy followed directly by another member: an overlong copy
+     overwrites it. */
+  struct two w = { 9, 10 };
+  memcpy(&w.a, cv, sizeof w.a);
+  if (w.a != 3 || w.b != 10) return 5;
   unsigned char one = 7;
   putchar('0' + first_byte(&one));
   putchar('0' + dst.x + b[3]);

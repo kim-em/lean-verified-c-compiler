@@ -57,6 +57,8 @@ int main(void) {
   if (!h) return 1;
   int s = 0, len = 0;
   while (h) {
+    /* Bounded: a wrong next pointer fails instead of looping. */
+    if (len == 5) return 18;
     struct node *n = h;
     s = s * 10 + n->v;
     len++;
@@ -64,7 +66,8 @@ int main(void) {
     pool_free(n);
   }
   if (s != 54321 || len != 5) return 2;
-  /* pool_free was given each node, as the pointer pool_alloc returned. */
+  /* pool_free was given each node once, as the pointer pool_alloc
+     returned. */
   if (pool_freed() != 5) return 12;
   digit(len);
 

@@ -248,7 +248,10 @@ int *` (C17 6.3.2.3p2) as the argument of `dt_cread` and of `dt_csum`,
 whose parameters are `const int *restrict`, or by a cast. The lexical
 check admits the qualifiers only with `--allow const` (`difftest.py`
 passes it for `+const`). Feature `voidptr` reaches an `int` through
-`void *` and back, implicitly and by casts (`--allow voidptr`). The
+`void *` and back, by casts, and, with nested declarations (the
+default), also implicitly through a `void *` local declared in a block
+of its own; with `-nested` only the cast forms are generated
+(`--allow voidptr`). The
 quick mode runs the compiler under test on all seven (`+loops`,
 `+switch,+loops`, `+goto,+switch,+loops`, `+bits,+loops,+switch`,
 `+memcpy,+loops,+switch`, `+const,+loops,+switch` and
@@ -570,8 +573,10 @@ hold:
   program the compiler rightly rejects for being outside the slice (a
   `+voidptr` case is reduced only under the real check: the lexical one
   cannot tell an identity pointer cast from a permitted pointer
-  conversion, as it does not know the operand's type (it refuses only a
-  standalone nonzero integer literal, `(int *)1`), so the identity cast
+  conversion, as it does not know the operand's type (of a cast to
+  `int *` or `void *`, the casts `--allow voidptr` admits, it refuses
+  only an operand that is a single nonzero integer literal token,
+  `(int *)1`, not `(int *)(1 + 0)`), so the identity cast
   `*(int *)&x`, which the intake refuses, would pass it);
 - the reference still compiles under the `-Werror` set;
 - the reference terminates;

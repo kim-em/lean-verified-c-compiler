@@ -581,8 +581,10 @@ checks the intake and the lowering of the conversions (no code),
 `SemTestsCharMember` `void_roundtrip_lvalues` the syntactic access
 flags of round trips, and the `+voidptr` difftest feature compares
 lean-cc's executables with gcc's on `int` round trips; the narrower
-conversion rule (a `void *` round trip, `Conv.ptrToPtr` from `void *`)
-is stepped by `SemTestsR4` `void_ptr_round_trip`.
+conversion rule is stepped by `SemTestsR4` `void_ptr_round_trip`, which
+steps only the conversion back, from `void *` to `int *`, at a
+misaligned address; p40 remains the reference-only check of both legs on
+live objects.
 
 ## The probes
 

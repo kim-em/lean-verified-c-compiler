@@ -79,10 +79,12 @@ is (6.5.15p4), each judged on its own, `&*q` to `q`, which it is
 undefined, whatever its classification): so `&u` for `(union U *)(void *)&u`,
 `(union U *)(0, (void *)&u)`, `(union U *)(k ? (void *)&u : (void
 *)&u)`, `(union U *)&*(unsigned char *)(void *)&u` and `(union U
-*)((unsigned char *)&u + 0)`. Each conversion keeps the pointer's value (`Conv.ptrToPtr`,
-`Conv.castPtr`), and a pointer converted to another type and back
-compares equal to the original (C17 6.3.2.3p1, p7), so the object such a
-chain points to is the one its start points to, with the start's type:
+*)((unsigned char *)&u + 0)`. A pointer converted to another type and
+back compares equal to the original (C17 6.3.2.3p1, p7; equality alone
+does not fix which object it designates, 6.5.9p6), and in this model
+each conversion keeps the pointer's value (`Conv.ptrToPtr`,
+`Conv.castPtr`), so the object such a chain points to is the one its
+start points to, with the start's type:
 whether the chain changes more than qualifiers is decided against the
 start (`qualOnlyPtrConv`), not against the last conversion's operand.
 (Void-pointer intake, #221: `((union U *)(void *)&u)->c` is a member

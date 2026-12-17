@@ -465,6 +465,11 @@ match = "until subobject provenance"
 unblocker = "provenance"
 
 [[rule]]
+code = "slice.conv"
+match = "a pointer type of a stricter alignment"
+unblocker = "bounds"
+
+[[rule]]
 code = "slice.expr"
 match = "arms the semantics classifies differently"
 unblocker = "provenance"

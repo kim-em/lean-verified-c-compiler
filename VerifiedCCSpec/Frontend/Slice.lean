@@ -100,7 +100,9 @@ docs/design/SLICES.md).
   by assignment and casts, C17 6.3.1), conversion of an integer or a
   pointer to `_Bool` (`toBool`, 6.3.1.2) and conversions
   between pointer types of the slice, `void *` included, implicit or cast
-  (`ptrToPtrConv`, 6.3.2.3p1, p7); the integer operators in a promoted
+  (`ptrToPtrConv`, 6.3.2.3p1, p7, the type check; `checkBackCast` and
+  `checkCondArms` restrict which such conversions and accesses through
+  them are in); the integer operators in a promoted
   type, signed or unsigned, of 32 or 64 bits (all arithmetic,
   bitwise and shift operators, negation, `~`, `!`, comparisons), pointer
   comparison, pointer plus or minus an integer (scaled by the element
@@ -207,8 +209,10 @@ qualifiers of the slice (`sliceQuals`),
 is only ever the type a pointer points to (`CType.slice?` gives no
 structure or union type: a structure or union is no scalar, and its
 objects are `QualType.compObject?`). So is `void`, of any qualifiers of
-the slice: `ptr void` is `void *` or `const void *` (C17 6.2.5p28), which converts to and from every other
-pointer type of the slice (`checkConv`, 6.3.2.3p1). `void` is an
+the slice: `ptr void` is `void *` or `const void *` (C17 6.2.5p28), whose
+conversions to and from every other pointer type of the slice pass the
+type check (`checkConv`, 6.3.2.3p1; `checkBackCast` refuses some of
+them). `void` is an
 incomplete object type that cannot be completed (6.2.5p19): the slice has
 no objects, values or lvalues of type `void`, and `CType.slice?` never
 gives it. -/
@@ -406,8 +410,11 @@ def intToIntConv (src dst : QualType) : Bool :=
   | some (.int _), some (.int k) => k != .bool
   | _, _ => false
 
-/-- A conversion between two pointer types of the slice (C17 6.3.2.3p1,
-p7), as the frontend tags an implicit one or a cast (`pointerToPointer`):
+/-- The type check of a conversion between two pointer types of the
+slice (C17 6.3.2.3p1, p7), as the frontend tags an implicit one or a
+cast (`pointerToPointer`; `checkBackCast` refuses some of them, a
+stricter alignment and structure or union destinations outside its
+recognised forms, and `checkCondArms` some accesses through them):
 between `void *` and a pointer to an object type of the slice, either
 way, and between two pointers to object types of the slice. Its value is
 the operand's (`C.Conv.ptrToPtr`), undefined when misaligned for the
@@ -883,9 +890,10 @@ def checkDiscarded (e : Expr) : Result :=
   | _ => reject "slice.discarded-lvalue" e.loc
       "an lvalue whose value is discarded, without its lvalue conversion, is outside the slice"
 
-/-- The pointer operand of pointer arithmetic (`p + i`, `p += i`, `++p`)
-does not have type `void *`: C17 6.5.6p2 asks a pointer to a complete
-object type, and GCC's arithmetic on `void *` (as on `char *`, GCC's
+/-- The pointer operand of pointer arithmetic (`p + i`, `p - i`, `p += i`,
+`++p`) does not have type `void *`: C17 6.5.6p2 (`p + i`), p3 (`p - i`),
+6.5.16.2p1 (`p += i`) and 6.5.3.1p2 (`++p`, as `p += 1`) ask a pointer to
+a complete object type, and GCC's arithmetic on `void *` (as on `char *`, GCC's
 manual, *Pointer Arith*) is an extension the slice refuses. -/
 def checkNoVoidArith (loc : SrcPos) (p : Expr) : Result :=
   match QualType.slice? p.ty with
@@ -954,8 +962,8 @@ through a pointer conversion whose starts classify differently
 (`startsCls`, `mixed`): one a declared object, another one that may be a
 representation; or, below a conversion (`conv`), through a conditional
 whose arms the classifier judges differently (`m.cls`: a conditional
-reached past a start, through pointer arithmetic or `&*`, as in
-`(void *)((k ? &g.c : (unsigned char *)&g.i) + 0)`). The walk follows `q`
+reached past a start, through pointer arithmetic other than a literal 0,
+as in `(void *)((k ? g.b : (unsigned char *)&g.i) + 1)`). The walk follows `q`
 as the classifier does (conditionals, both arms; comma expressions and
 assignments, the right operand; pointer arithmetic, the pointer, an index
 other than 0 turning `C.elemRepr` into `C.arrRepr`; `&*q`, `q`; the
@@ -1173,7 +1181,8 @@ to an object type other than `void` to a pointer to an integer or
 pointer type of a stricter alignment (`Ty.size`, which is the alignment
 of a scalar of the slice; a structure or union, or `void`, counts as 1,
 so a structure or union destination is never stricter, and a structure
-or union source is weaker than any other) is refused. `C.Conv.ptrToPtr` checks the destination's alignment, so a
+or union source is weaker than any but a character type, with which it
+ties: `(char *)sp` is in) is refused. `C.Conv.ptrToPtr` checks the destination's alignment, so a
 pointer to `T` not aligned for `T` (from a foreign caller) converted to
 `unsigned char *` and back would be undefined at the conversion back,
 where C17 6.3.2.3p7 defines it (docs/C-SEMANTICS.md, *Known
