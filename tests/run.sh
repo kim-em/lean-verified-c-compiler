@@ -1960,19 +1960,33 @@ if "$cc" -E -P -std=c2x "$out/c23v.c" -o "$out/c23v.i" 2>"$out/s1.err" \
 else fail "intake: -E -std=c2x: $(head -3 "$out/s1.err")"; fi
 # A _Pragma operand with an encoding prefix: C17 6.10.9p1 deletes the
 # prefix, the host gcc -E does not (it emits #pragma 8"... or #pragma "...),
-# so the pragma would be ignored, also under -w: lean-cc refuses the unit
-# (Frontend.mangledPragma). push_macro/pop_macro would change the program's
-# value, pack its layout. An L prefix the host deletes.
+# so the pragma would be ignored, also under -w and, without a warning, in a
+# system header: lean-cc refuses the unit (Frontend.stringPragmaIn, on the
+# preprocessed text). push_macro/pop_macro would change the program's
+# value, pack its layout. A #pragma written with a string literal first
+# reads the same after preprocessing and is refused too. An L prefix the
+# host deletes.
+mkdir -p "$out/upsys"
+printf '#define SAVE _Pragma(u8"push_macro(\\"X\\")")\n#define RESTORE _Pragma(u8"pop_macro(\\"X\\")")\n' > "$out/upsys/up.h"
 printf '#define X 1\n_Pragma(u8"push_macro(\\"X\\")")\n#undef X\n#define X 2\n_Pragma(u8"pop_macro(\\"X\\")")\nint main(void) { return X; }\n' > "$out/upragma1.c"
 printf '_Pragma(u8"pack(1)")\nstruct s { char c; int i; };\nint main(void) { return sizeof(struct s); }\n' > "$out/upragma2.c"
 printf '_Pragma(u"pack(1)")\nstruct s { char c; int i; };\nint main(void) { return sizeof(struct s); }\n' > "$out/upragma3.c"
-for f in upragma1 upragma2 upragma3; do
+printf '#include <up.h>\n#define X 1\nSAVE\n#undef X\n#define X 2\nRESTORE\nint main(void) { return X; }\n' > "$out/upragma4.c"
+printf '#pragma "vendor"\nint main(void) { return 0; }\n' > "$out/upragma5.c"
+for f in upragma1 upragma2 upragma3 upragma4 upragma5; do
   rm -f "$out/$f"
-  if "$cc" -w -std=c17 "$out/$f.c" -o "$out/$f" 2>"$out/s1.err"; then fail "intake: $f.c (a prefixed _Pragma operand) must be refused, also under -w"
-  elif grep -q "^lean-cc: $out/$f.c:[0-9]*:1: a _Pragma operand with an encoding prefix (u8, u or U) is outside the verified subset" "$out/s1.err" && [ ! -e "$out/$f" ]; then
-    pass "intake: a prefixed _Pragma operand ($f.c) is refused under -w"
+  if C_INCLUDE_PATH="$out/upsys" "$cc" -w -std=c17 "$out/$f.c" -o "$out/$f" 2>"$out/s1.err"; then fail "intake: $f.c (a pragma beginning with a string literal) must be refused, also under -w"
+  elif grep -q "^lean-cc: $out/$f.c:[0-9]*: a pragma whose text begins with a string literal is ignored by lean-c-frontend (the host gcc -E leaves one for a _Pragma operand with a u8, u or U prefix, which C17 6.10.9p1 deletes); outside the verified subset$" "$out/s1.err" && [ ! -e "$out/$f" ]; then
+    pass "intake: a pragma beginning with a string literal ($f.c) is refused under -w"
   else fail "intake: $f.c: $(head -3 "$out/s1.err")"; fi
 done
+printf '_Pragma(u8"pack(1)")\nstruct s6 { char c; int i; };\n' > "$out/upsys/up6.h"
+printf '#include <up6.h>\nint main(void) { return sizeof(struct s6); }\n' > "$out/upragma6.c"
+rm -f "$out/upragma6"
+if C_INCLUDE_PATH="$out/upsys" "$cc" -std=c17 "$out/upragma6.c" -o "$out/upragma6" 2>"$out/s1.err"; then fail "intake: upragma6.c (a prefixed _Pragma operand in a system header) must be refused"
+elif grep -q "^lean-cc: $out/upsys/up6.h:1: a pragma whose text begins with a string literal is ignored by lean-c-frontend" "$out/s1.err" && [ ! -e "$out/upragma6" ]; then
+  pass "intake: a prefixed _Pragma operand in a system header (upragma6.c) is refused, at its line in the header"
+else fail "intake: upragma6.c: $(head -3 "$out/s1.err")"; fi
 printf '_Pragma(L"GCC diagnostic push")\nint main(void) { return 0; }\n' > "$out/lpragma.c"
 "$cc" -std=c17 "$out/lpragma.c" -o "$out/lpragma" 2>"$out/s1.err" && "$out/lpragma" \
   && pass "intake: an L-prefixed _Pragma operand, which the host preprocessor deletes, is accepted" || fail "intake: lpragma.c: $(head -3 "$out/s1.err")"

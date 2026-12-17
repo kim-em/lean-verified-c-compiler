@@ -225,12 +225,12 @@ clean_failure "fe2" "$I" 2; expect pass "clean_failure: a frontend rejection wit
 inv drv; fake_rec "$I" 1 "lean-cc: y.c:2:9: a '%' (or '%=') that the program does not evaluate at run time is outside the verified subset: one the frontend folds\nlean-cc: 1 of 1 C inputs rejected\n"
 clean_failure "drv" "$I" 2; expect pass "clean_failure: the driver's refusal of a construct outside the verified subset is clean (PR #53)"
 # The dialect refusals and the prefixed-_Pragma refusal (#252), in the
-# driver's own words (Frontend.c99Msg, c23Msg, mangledPragma), are clean.
+# driver's own words (Frontend.c99Msg, c23Msg, stringPragmaMsg), are clean.
 inv c99ref; fake_rec "$I" 1 "lean-cc: '-std=c99' is not supported with C input (a C99 dialect): the C semantics is referenced to C17, so lean-cc accepts c11, c17 and their gnu forms\n"
 clean_failure "c99ref" "$I" 1; expect pass "clean_failure: the refusal of a C99 dialect is clean"
 inv c23ref; fake_rec "$I" 1 "lean-cc: '-std=c2x' is not supported with C input (a C23 dialect): lean-cc preprocesses it with the host's gcc -E, which has no reliable C23 preprocessing (an #elifdef can be skipped without a diagnostic), so lean-cc accepts c11, c17 and their gnu forms\n"
 clean_failure "c23ref" "$I" 1; expect pass "clean_failure: the refusal of a C23 dialect is clean"
-inv upragma; fake_rec "$I" 1 "y.c:2:1: warning: #pragma 8\"pack(1) ignored [pragma.ignored]\nlean-cc: y.c:2:1: a _Pragma operand with an encoding prefix (u8, u or U) is outside the verified subset: the host preprocessor does not delete the prefix (C17 6.10.9p1), so the pragma would be ignored\n"
+inv upragma; fake_rec "$I" 1 "lean-cc: y.c:2: a pragma whose text begins with a string literal is ignored by lean-c-frontend (the host gcc -E leaves one for a _Pragma operand with a u8, u or U prefix, which C17 6.10.9p1 deletes); outside the verified subset\n"
 clean_failure "upragma" "$I" 1; expect pass "clean_failure: the refusal of a prefixed _Pragma operand is clean"
 allow="^lean-cc: '(-fPIC|-g)' is not supported: "
 inv allowed; fake_rec "$I" 1 "lean-cc: '-fPIC' is not supported: position-independent code\n"; fake_rec "$I" 1 "lean-cc: '-g' is not supported: the verified backend\n"

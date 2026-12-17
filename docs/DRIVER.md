@@ -677,11 +677,19 @@ C23 (above):
 * `_Pragma` with a `u8`, `u` or `U` prefixed string literal, whose
   prefix C17 6.10.9p1 deletes: GCC 11 keeps part of it (`#pragma
   8"pack(1)`), so the frontend would ignore the pragma, silently under
-  `-w`, and its meaning (`push_macro`/`pop_macro`, `pack`, `STDC`) would
-  be lost. lean-cc refuses such a unit instead (`Frontend.mangledPragma`,
-  "outside the verified subset"). An `L` prefix, which GCC deletes, is
+  `-w` or in a system header, and its meaning (`push_macro`/`pop_macro`,
+  `pack`, `STDC`) would be lost. lean-cc refuses such a unit instead,
+  finding the pragma in the preprocessed text, system headers included
+  (`Frontend.stringPragmaIn`, "outside the verified subset"). A `#pragma`
+  written with a string literal first (`#pragma "vendor"`, which C17
+  6.10.6p1 lets an implementation ignore) reads the same after
+  preprocessing and is refused too. An `L` prefix, which GCC deletes, is
   accepted.
-* `__has_attribute` is answered by the host GCC, not the frontend
+* `__has_attribute` and `__has_c_attribute` are answered by the host
+  GCC, not the frontend, in every dialect, strict `-std=c17` included,
+  so their answers can depend on the host GCC's version (GCC 11 answers
+  `__has_c_attribute(gnu::noinit)` 0 under `-std=c17`; a later GCC can
+  answer 1)
   (`__has_builtin`, `__has_feature` and `__has_extension` are the
   frontend's: the preprocessing command force-includes its
   `__lean_cfront_features.h`). `__has_attribute(cleanup)` is 1 in the GNU dialects, and the frontend

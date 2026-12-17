@@ -499,17 +499,22 @@ while IFS= read -r f; do
     if grep -Fq "lean-cc: $rep: the time report is not written: " "$work/err"; then
       fail "lean-cc could not write the time report (exit $rc)"; grep -F -m 3 "lean-cc: $rep: the time report is not written: " "$work/err" >> "$work/failures"; break
     fi
-    # A missing include: the built-in preprocessor's error
-    # [cpp.include-not-found], or the host gcc -E's "No such file or
-    # directory" relayed as [cpp.error] (the driver's cpp := .external),
-    # whose message starts with the file name; a source's own #error
-    # (message "#error ...") stays a rejection.
-    noinc=': error: (.*\[cpp\.include-not-found\]|[^#].*: No such file or directory \[cpp\.error\])$'
-    if grep -Eq "$noinc" "$work/err"; then
+    # A missing or unreadable include or source: the built-in
+    # preprocessor's error [cpp.include-not-found], or the host gcc -E's
+    # file error relayed as [cpp.error] (the driver's cpp := .external),
+    # "NAME: STRERROR" for a header (NAME may contain spaces or begin
+    # with #) and "cc1: NAME: STRERROR" for the source itself. A source's
+    # own #error, whose message is "#error ...", stays a rejection (so
+    # does a header literally named "#error ...", which reads the same).
+    noinc=': error: (.*\[cpp\.include-not-found\]|.*: (No such file or directory|Permission denied|Is a directory|Not a directory|Input/output error|File name too long|Too many levels of symbolic links|Too many open files|No such device or address|Value too large for defined data type) \[cpp\.error\])$'
+    # (Read whole, not with grep -q: under pipefail an early exit would
+    # fail the first grep.)
+    noinchits=$(grep -E "$noinc" "$work/err" | grep -Ev ': error: #error ' || true)
+    if [ -n "$noinchits" ]; then
       # A missing include is an error identified as such (the line's last
       # bracket), not a warning's text that mentions it; a failure even
       # if the compiler then exits 0.
-      fail "a missing include (exit $rc)"; grep -E -m 5 "$noinc" "$work/err" >> "$work/failures"; break
+      fail "a missing or unreadable include or source (exit $rc)"; head -n 5 <<< "$noinchits" >> "$work/failures"; break
     fi
     if [ "$rc" -ne 0 ]; then
       last=$(tail -n 1 "$work/err")

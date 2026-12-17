@@ -169,10 +169,19 @@ private def feOk (args : List String) : Bool :=
 
 -- A pragma the host preprocessor mangled from a prefixed `_Pragma`
 -- operand (`u8"`, `u"`, `U"`) is recognised; an ordinary ignored one is not.
-#guard mangledPragma { id := "pragma.ignored", severity := .warning, message := "#pragma 8\"pack(1) ignored" }
-#guard mangledPragma { id := "pragma.ignored", severity := .warning, message := "#pragma \"pack(1) ignored" }
-#guard !mangledPragma { id := "pragma.ignored", severity := .warning, message := "#pragma weird ignored" }
-#guard !mangledPragma { id := "cpp.warning", severity := .warning, message := "#pragma 8\"x ignored" }
+#guard stringPragmaLine "#pragma 8\"pack(1)"
+#guard stringPragmaLine "#pragma \"pop_macro(\"X\")"
+#guard stringPragmaLine "  #  pragma\t\"vendor\""
+#guard !stringPragmaLine "#pragma pack(1)"
+#guard !stringPragmaLine "#pragma GCC diagnostic push"
+#guard !stringPragmaLine "#pragmas \"x\""
+#guard !stringPragmaLine "int s = \"#pragma \\\"x\";"
+#guard lineMarker? "# 3 \"a.c\"" == some (3, "a.c")
+#guard lineMarker? "# 1 \"sys/h.h\" 1 3" == some (1, "sys/h.h")
+#guard lineMarker? "#pragma 8\"x" == none
+#guard stringPragmaIn "x.c" "int a;\n# 1 \"s.h\" 1 3\nint b;\n#pragma 8\"pack(1)\n# 3 \"x.c\" 2\n" == some "s.h:2"
+#guard stringPragmaIn "x.c" "int a;\nint b;\n#pragma \"v\"\n" == some "x.c:3"
+#guard stringPragmaIn "x.c" "#pragma pack(1)\nint a;\n" == none
 
 -- The C99 dialects stay refused with C input, though the pinned frontend
 -- parses them (#147): the semantics is referenced to C17 (decision 70 open).

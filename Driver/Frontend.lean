@@ -190,11 +190,54 @@ def frontendMacros : Array CFrontend.MacroOption := #[.define "__STDC_NO_COMPLEX
 def c99Msg (s : String) : String :=
   s!"lean-cc: '-std={s}' is not supported with C input (a C99 dialect): the C semantics is referenced to C17, so lean-cc accepts c11, c17 and their gnu forms"
 
-/-- A pragma the host preprocessor mangled from a `_Pragma` operand with
-an encoding prefix: the frontend's `pragma.ignored` for a pragma whose
-text starts with `8"` (from `u8"`) or `"` (from `u"`, `U"`). -/
-def mangledPragma (d : Diagnostic) : Bool :=
-  d.id == "pragma.ignored" && (d.message.startsWith "#pragma 8\"" || d.message.startsWith "#pragma \"")
+/-- Whether a line of preprocessed text is a `#pragma` whose text begins
+with a string literal, or with `8"`: what the host's `gcc -E` (GCC 11)
+leaves of a `_Pragma` operand with a `u8`, `u` or `U` prefix (it drops
+the literal's first and last characters, so `u8"pack(1)"` becomes
+`#pragma 8"pack(1)`). A `#pragma "..."` written so in the source reads
+the same, and is refused with it. -/
+def stringPragmaLine (l : String) : Bool :=
+  let ltrim (s : String) : String := String.ofList (s.toList.dropWhile fun c => c == ' ' || c == '\t')
+  let l := ltrim l
+  l.startsWith "#" &&
+    let r := ltrim (dropS l 1)
+    r.startsWith "pragma" &&
+      let t := dropS r 6
+      (t.startsWith " " || t.startsWith "\t") &&
+        let t := ltrim t
+        t.startsWith "\"" || t.startsWith "8\""
+
+/-- The line number and file name a GCC line marker `# N "file" ...` gives
+the next line. -/
+def lineMarker? (l : String) : Option (Nat × String) :=
+  if !l.startsWith "# " then none else
+  let r := (dropS l 2).toList
+  let n := r.takeWhile Char.isDigit
+  match (String.ofList n).toNat? with
+  | none => none
+  | some k =>
+    match (r.drop n.length).dropWhile (· == ' ') with
+    | '"' :: rest => some (k, String.ofList (rest.takeWhile (· != '"')))
+    | _ => none
+
+/-- The place (`file:line`, by the line markers) of the first
+`stringPragmaLine` in the host preprocessor's output `text` for `file`:
+its system headers included, whose warnings (`pragma.ignored` among them)
+the frontend drops. -/
+def stringPragmaIn (file text : String) : Option String := Id.run do
+  let mut f := file
+  let mut n := 1
+  for l in text.splitOn "\n" do
+    if let some (k, g) := lineMarker? l then
+      f := g; n := k
+    else
+      if stringPragmaLine l then return some s!"{f}:{n}"
+      n := n + 1
+  return none
+
+/-- The refusal of a unit with a `stringPragmaLine`, at `loc`. -/
+def stringPragmaMsg (loc : String) : String :=
+  s!"lean-cc: {loc}: a pragma whose text begins with a string literal is ignored by lean-c-frontend (the host gcc -E leaves one for a _Pragma operand with a u8, u or U prefix, which C17 6.10.9p1 deletes); outside the verified subset"
 
 /-- The refusal of a C23 dialect (`-std=c23`, `c2x`, `gnu23`, `gnu2x`) for
 C input: the host preprocessor lean-cc uses (`gcc -E`) does not preprocess
@@ -565,11 +608,13 @@ def frontendSlice (fo : CFrontend.Options) (path : String)
   -- C17 6.10.9p1 deletes a `_Pragma` operand's encoding prefix; the host
   -- gcc -E (cpp := .external) keeps part of a `u8`, `u` or `U` one, so the
   -- pragma reaches the frontend as `#pragma 8"...` or `#pragma "...`,
-  -- which it ignores (even under -w). Its meaning (push_macro, pack, STDC)
-  -- would be lost, so the unit is refused.
-  if let some d := ds.find? mangledPragma then
-    let loc := (d.render.splitOn ": warning: ").headD path
-    return .error s!"lean-cc: {loc}: a _Pragma operand with an encoding prefix (u8, u or U) is outside the verified subset: the host preprocessor does not delete the prefix (C17 6.10.9p1), so the pragma would be ignored"
+  -- which it ignores (even under -w, and without a warning in a system
+  -- header). Its meaning (push_macro, pack, STDC) would be lost, so the
+  -- unit is refused, found in the preprocessed text rather than by the
+  -- frontend's warnings.
+  if let some text := text? then
+    if let some loc := stringPragmaIn (displayName path) text then
+      return .error (stringPragmaMsg loc)
   -- C17 6.8.5p3, which elaboration erases for function declarators.
   let fds := match r.tu with
     | some tu => forDeclFunctions tu

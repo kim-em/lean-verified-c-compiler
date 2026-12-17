@@ -649,6 +649,9 @@ stub noinclude 'echo "x.c:3:10: error: config.h: No such file or directory [cpp.
 stub noincext 'echo "x.c:3:10: error: config.h: No such file or directory [cpp.error]" >&2; echo "lean-cc: x.c: rejected by lean-c-frontend" >&2; exit 1'
 stub noincspace 'echo "x.c:3:10: error: gone header.h: No such file or directory [cpp.error]" >&2; echo "lean-cc: x.c: rejected by lean-c-frontend" >&2; exit 1'
 stub incdepthext 'echo "r.h:1:15: error: #include nested depth 200 exceeds maximum of 200 (use -fmax-include-depth=DEPTH to increase the maximum) [cpp.error]" >&2; echo "lean-cc: x.c: rejected by lean-c-frontend" >&2; exit 1'
+stub noinchash 'echo "x.c:1:10: error: #absent.h: No such file or directory [cpp.error]" >&2; echo "lean-cc: x.c: rejected by lean-c-frontend" >&2; exit 1'
+stub unreadable 'echo "lean-cfront: error: cc1: x.c: Permission denied [cpp.error]" >&2; echo "lean-cc: x.c: rejected by lean-c-frontend" >&2; exit 1'
+stub upragma 'echo "lean-cc: x.c:3: a pragma whose text begins with a string literal is ignored by lean-c-frontend (the host gcc -E leaves one for a _Pragma operand with a u8, u or U prefix, which C17 6.10.9p1 deletes); outside the verified subset" >&2; exit 1'
 # A source's own #error naming a missing file is the source's rejection.
 stub errormsg 'echo "x.c:1:2: error: #error config.h: No such file or directory [cpp.error]" >&2; echo "lean-cc: x.c: rejected by lean-c-frontend" >&2; exit 1'
 stub refusal 'echo "lean-cc: x.c:1:16: a '"'"'%'"'"' (or '"'"'%='"'"') that the program does not evaluate at run time is outside the verified subset: lean-cc conservatively refuses every one the frontend folds in a constant expression, rather than depend on how completely its fold checks for undefined behaviour (C17 6.5.5p6), and one in an operand that is never evaluated (as of sizeof), which is discarded" >&2; exit 1'
@@ -772,7 +775,7 @@ cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", 
   # A missing include is a failure even when the compiler exits 0.
   stub incl0 "echo 'x.c:3:10: error: config.h: No such file or directory [cpp.include-not-found]' >&2; cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", \"ns\": 5}]}' > \"\$r\""
   rc=0; cbrun incl0 --seeds 0 --reps 1 --out "$cb/incl0.tsv" 2> "$cb/incl0.err" || rc=$?
-  [ $rc -eq 1 ] && [ "$(cut -f2 "$cb/incl0.tsv" | sed '1d;$d' | sort -u)" = failed ] && has 'missing include' < "$cb/incl0.err" \
+  [ $rc -eq 1 ] && [ "$(cut -f2 "$cb/incl0.tsv" | sed '1d;$d' | sort -u)" = failed ] && has 'missing or unreadable include' < "$cb/incl0.err" \
     && pass "codegen-baseline: a missing include fails the file even when the compiler exits 0" \
     || fail "codegen-baseline accepted a missing include with exit 0 (rc=$rc)"
   # --out naming a measured source, directly or through a link: refused,
@@ -1195,13 +1198,13 @@ else
   have_as=0; fstubs=
   echo "SKIP bench: codegen-baseline accepting stubs (no assembler)"
 fi
-for k in reject refusal overflow forcon warnincl errormsg; do
+for k in reject refusal overflow forcon warnincl errormsg upragma; do
   rc=0; cbrun $k --seeds 0 --reps 2 --out "$cb/rej-$k.tsv" 2> /dev/null || rc=$?
   [ $rc -eq 0 ] && tail -n 1 "$cb/rej-$k.tsv" | has '^TOTAL(0 ok)' && [ "$(cut -f2 "$cb/rej-$k.tsv" | sed '1d;$d' | sort -u)" = rejected ] \
     && pass "codegen-baseline: the driver's rejections ($k) are rows 'rejected', and the run succeeds" \
     || fail "codegen-baseline with a rejecting stub ($k, rc=$rc)"
 done
-for k in crash other noinclude noincext noincspace incdepthext panicrej hostgcc uncaught filenf rejword rejword2 cppfail expdepth explimit incdepth ifdepth parsedepth initdepth typesize initsize reprej ice icelc checker corrupt $fstubs; do
+for k in crash other noinclude noincext noincspace noinchash unreadable incdepthext panicrej hostgcc uncaught filenf rejword rejword2 cppfail expdepth explimit incdepth ifdepth parsedepth initdepth typesize initsize reprej ice icelc checker corrupt $fstubs; do
   rc=0; cbrun $k --seeds 0 --reps 2 --out "$cb/$k.tsv" 2> "$cb/$k.err" || rc=$?
   [ $rc -eq 1 ] && [ "$(cut -f2 "$cb/$k.tsv" | sed '1d;$d' | sort -u)" = failed ] \
     && has 'file(s) failed' < "$cb/$k.err" \
