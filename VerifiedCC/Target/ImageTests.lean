@@ -411,6 +411,32 @@ theorem model_link_order : True := by
   run_tac expectEq orderSymbols (some ["aux", "tally", "fstart"])
   trivial
 
+/-! ### RELRO in the model (docs/design/CODE-MODELS.md, D5) -/
+
+/-- `alignFile 0x403010` with a program interpreter and a
+`PT_GNU_RELRO` of one page at `relro`. -/
+def relroFile (relro : Nat) : Elf.File :=
+  { alignFile 0x403010 with
+    segments := [{ index := 0, type := Elf.PT_INTERP, flags := 4, offset := 0, vaddr := 0x400000, filesz := 28, memsz := 28, align := 1 },
+      { index := 1, type := Elf.PT_GNU_RELRO, flags := 4, offset := 0, vaddr := relro, filesz := 0x1000, memsz := 0x1000, align := 1 }] }
+
+/-- The model's problems about RELRO, its `Linked.relro`, and its image's
+read-only ranges. -/
+def relroModel (relro : Nat) : List Problem × List (Nat × Nat) × List (Nat × Nat) :=
+  match model (relroFile relro) alignRaw [auxAligned] [] envRetL with
+  | .ok (ps, L) => (ps.filter (match · with | .relroDropped .. => true | _ => false), L.relro,
+      (L.toImage LinkTests.st).readOnly)
+  | .error ps => (ps, [], [])
+
+/-- **The file's RELRO reaches the image** (`modelWith`): a page apart
+from our pieces is in the model's `Linked.relro` and read-only in its
+image; a page over our `.data` is dropped by the link and refused
+(`Problem.relroDropped`), whatever the object sizes the file records. -/
+theorem model_relro : True := by
+  run_tac expectEq (relroModel 0x405000) ([], [(0x405000, 0x406000)], [(0x405000, 0x406000)])
+  run_tac expectEq (relroModel 0x403000) ([.relroDropped 0x403000 0x404000], [], [])
+  trivial
+
 /-! ### The foreign definitions of our declarations (PR 21's second review) -/
 
 /-- The fixture's library with a foreign object `y` of `size` bytes at

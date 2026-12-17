@@ -140,7 +140,7 @@ theorem model_alignErrors {f : Elf.File} {R : RawImage} {units : List CompiledUn
     · intro h
       have h' := (Prod.mk.inj (Except.ok.inj h)).1
       simp only [List.append_eq_nil_iff, List.map_eq_nil_iff] at h'
-      exact h'.2
+      exact h'.1.2
     · intro h; cases h
   · intro h; cases h
 

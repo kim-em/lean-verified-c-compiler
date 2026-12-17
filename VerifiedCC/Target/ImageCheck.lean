@@ -262,6 +262,11 @@ inductive Problem where
   `PT_GNU_RELRO` headers, of which glibc applies only the last
   (`relroCountProblems`). -/
   | relroMultiple (n : Nat)
+  /-- The file's nonempty `PT_GNU_RELRO` range `[lo, hi)`, which the
+  dynamic loader makes read-only, is not in the model's `Linked.relro`:
+  `Link.link` dropped it (`Linked.relroKept`), so the model would leave
+  pages writable that the process protects (`modelWith`). -/
+  | relroDropped (lo hi : Nat)
   deriving Repr, BEq
 
 instance : ToString Problem where
@@ -294,6 +299,7 @@ instance : ToString Problem where
     | .objsFit ns => s!"Open.objsFit: the foreign definition of {ns} is smaller than our units' declaration"
     | .dynReloc lo hi => s!"the dynamic loader writes [{Elf.hex lo}, {Elf.hex hi}) (a dynamic relocation), which meets our pieces"
     | .relroMultiple n => s!"the file has {n} PT_GNU_RELRO headers: the dynamic loader applies only the last, so more than one is not supported"
+    | .relroDropped lo hi => s!"the read-only-after-relocation range [{Elf.hex lo}, {Elf.hex hi}) (PT_GNU_RELRO) meets our pieces or an object our units may modify, so the model cannot map it read-only"
     | .relroUnmapped lo hi => s!"the read-only-after-relocation range [{Elf.hex lo}, {Elf.hex hi}) (PT_GNU_RELRO) has a page no loadable segment maps"
     | .absCode a => s!"PIE: our code at {Elf.hex a} has an absolute relocation, which the load bias would change"
     | .relative a w => s!"PIE: the bias relocations at our address word {Elf.hex a}: {w}"
@@ -527,7 +533,10 @@ def modelWith (fp : RawImage → List Piece → List (Label × Nat) → List Pie
     weakTies fsyms weakOurs ++ symTypeProblems syms (ours ++ [fc]) ++
     (alignErrors (placements units ours)).map .image
   match link (ours ++ [fc]) envRet with
-  | .ok L => pure (missing, L)
+  -- Every nonempty range the loader protects is in the model: one the
+  -- link dropped (`Linked.relroKept`) is refused here, whatever the
+  -- foreign symbols' recorded sizes (`--unit` checks no `Open.objsFit`).
+  | .ok L => pure (missing ++ (fc.relro.filter (!L.relro.contains ·)).map (fun (lo, hi) => .relroDropped lo hi), L)
   | .error es => throw (missing ++ es.map .link)
 
 /-- **The model of the linked file, from our units and the declared

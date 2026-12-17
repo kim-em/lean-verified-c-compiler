@@ -840,6 +840,14 @@ theorem relro_over_writable_dropped : errors (link [unitW [("table", 4)], libcD]
     relroOf (link [unitW [("table", 4)], libcD] envRetL) = [] := by
   refine ⟨?_, ?_⟩ <;> decide +kernel
 
+/-- A label-only piece of another component (no bytes) inside the range
+does not drop it. -/
+theorem relro_label_piece_kept :
+    relroOf (link [unitA, libcD, { libc with
+      pieces := [opaquePiece .data 0x403900 0 [("mark", 0)]], defs := [{ name := "mark", func := false, size := 0 }] }] envRetL) =
+      [(0x403800, 0x403c00)] := by
+  decide +kernel
+
 /-- An empty range is dropped. -/
 theorem relro_empty_dropped :
     relroOf (link [unitA, { libcD with relro := [(0x403800, 0x403800)] }] envRetL) = [] := by

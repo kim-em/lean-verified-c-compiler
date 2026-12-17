@@ -1065,10 +1065,17 @@ its boundary assumes of the other code in the process:
   (`ImageCheck.dynamicProblems`, the `relro` problem). That covers
   every range `Link.link` would drop: an object our units may modify is
   either ours, in our pieces, or a foreign definition at least as large
-  as our declaration (`Open.objsFit`), whose extent the check reads. So
-  a checked image drops no range,
-  and the model and the process agree on which pages are read-only
-  (the coordinator's ruling on PIC PR 2).
+  as our declaration (`Open.objsFit`), whose extent the check reads.
+  Where `Open.objsFit` is not checked (`--unit`, with no source
+  interface), the model itself refuses a dropped range: `modelWith`
+  compares the file's nonempty ranges with the link's `Linked.relro`
+  (`Problem.relroDropped`). So a checked image drops no range, and the
+  model and the process agree on the checked file's `PT_GNU_RELRO`
+  pages (the coordinator's ruling on PIC PR 2). That is all they agree
+  on: the model reads no shared library's headers (`libc.so.6`'s own
+  RELRO is outside it, as are its pieces), and it models `.rodata` as
+  the byte hull of its pieces rather than as the pages the loader
+  maps.
 - **The top-level caller** (`C.EnvSpec.topLevel`, PR 21's third review):
   the environment's calls into the units with nothing pending, and its
   `exit` and `abort` then, are checked against the top-level caller's

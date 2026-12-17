@@ -650,12 +650,14 @@ could otherwise make our units' data read-only, and a store the source
 permits would then be refused. A dropped range leaves the model less
 read-only than the process; the linked-image check refuses every image
 whose `PT_GNU_RELRO` would be dropped (`ImageCheck.dynamicProblems`:
-it meets our pieces or an object's extent), so for a checked image
-nothing is dropped. -/
+it meets our pieces or an object's extent; and `ImageCheck.modelWith`,
+`relroDropped`, compares the kept ranges with the file's), so for a
+checked image nothing is dropped. A piece of no bytes (a label only)
+meets no range. -/
 def Linked.relroKept (cs : List Component) (L : Linked) : List (Nat × Nat) :=
   cs.zipIdx.flatMap fun (c, i) => c.relro.filter fun (lo, hi) =>
     lo < hi &&
-      !(cs.zipIdx.any fun (c', j) => j != i && c'.pieces.any fun p => lo < p.hi && p.base < hi) &&
+      !(cs.zipIdx.any fun (c', j) => j != i && c'.pieces.any fun p => p.base < p.hi && lo < p.hi && p.base < hi) &&
       (L.writableExtents cs).all fun (a, b) => b ≤ lo || hi ≤ a
 
 /-- **Static linking, as the model sees it.** Resolve the components'
