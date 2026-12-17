@@ -667,7 +667,7 @@ meaning and promises nothing more, so this is not a GCC guarantee; this
 semantics gives it the defined behaviour of a plain
 copy instead, which a refinement allows (every behaviour of the
 undefined program is permitted). The memory model does not record which
-objects are defined `volatile`, so it could not tell them apart anyway.
+objects are defined `volatile`, so it could not tell them apart anyway. *More defined than C17 (6.7.3p6): forbids* treating a `memcpy` of a volatile object as unreachable (the compiler copies its bytes with plain accesses; #162's `RedUB.volCopy` makes it undefined).
 Semantics tests: `VerifiedCC/C/SemTestsMemcpy.lean`. The compiler's slice
 accepts `__builtin_memcpy` whose size is an integer literal (possibly
 cast) or a `sizeof` from 0 to 4096 (`Slice.memcpyLen?`; other constant
@@ -955,7 +955,7 @@ a[2];`, the semantics gives the members the value zero, where C17
 refuses every such declaration (`struct S s;` and `struct S a[2];` by
 `Slice.checkCompInit`, *Structures and unions*; `struct S a[2][3]` by
 its type, `Slice.checkObjTy`, with or without an initialiser), so no
-compiled program meets it (*Known imprecisions*). *More defined than C17 (6.7.9p10): forbids* eliminating the zeroing of such objects, none of which a compiled program has.
+compiled program meets it (*Known imprecisions*). *More defined than C17 (6.7.9p10): forbids no optimisation* (`Step.initIndet` stays an alternative for these objects too, its `objSize` premise covering nested arrays, so a compiler may leave the bytes as they are; `Step.initAgg` only adds behaviours).
 
 **Inherited limitations.** These limitations hold for arrays of arrays
 as for one-dimensional arrays and structures. The intake refuses the
@@ -996,7 +996,7 @@ arrays (the intake accepts `register int a[3]` and `int b[static 2]`):
   a[static 2][3]`) is an `int (*)[3]`: the frontend drops the bound, so
   a call passing an `int [1][3]` is defined here, as one passing an `int
   [1]` to `int b[static 2]` is, where C17 6.7.6.3p7 makes it undefined.
-  It restricts only the compiler.
+  It restricts only the compiler. *More defined than C17 (6.7.6.3p7): forbids* assuming that a `[static n]` parameter points to `n` elements, as under *Known imprecisions*.
 
 A string literal initialises a row of an automatic array (`char a[2][4]
 = {"ab", "cd"};`, 6.7.9p14): the frontend gives one `InitStep.string`
@@ -1447,7 +1447,7 @@ defined (`Red.bfAssignIndet`, `Step.initBFIndet`): the field's bits take
 an arbitrary value of its width, as the neighbouring bits do above, and
 the assignment's value is indeterminate (`bf_store_indet_copy`,
 `bf_init_indet`). C leaves the field indeterminate, so this is more
-defined than C, and holds of the compiler, which copies some bits. *More defined than C17 (6.2.6.1p1): forbids no optimisation* (a compiler copies some bits, which is all the choice asks). With
+defined than C, and holds of the compiler, which copies some bits. *More defined than C17 (6.2.6.1p1): forbids* treating a later use of the field as a use of an indeterminate value (deleting a branch on it, say): the field holds determinate bits in the model. With
 a conversion (`s.a = u` for `int a:3`), the conversion has no rule for an
 indeterminate operand, so the use is undefined.
 
@@ -2671,7 +2671,7 @@ the intake and the semantics. Strict C17 rejects it at file scope
   an array of them, first zeroes the bytes that no step initialises
   (`Red.litStartAgg`, `stepsCover`): its padding and the bytes of a
   union's other members, which take unspecified values (6.2.6.1p6, p7);
-  zero is the model's choice, as for `Step.initAgg`. These bytes are no
+  zero is the model's choice, as for `Step.initAgg`. *More defined than C17 (6.2.6.1p6, p7): forbids* leaving out the zero stores to a compound literal's padding and to a union's bytes beyond its initialised member, when a later byte read can observe them. These bytes are no
   scalar's, so they are not in the footprint. The start also
   zeroes the bytes a bit-field holds only some bits of (*Bit-fields*,
   above), whose field bits the field's step then writes: the start
@@ -3101,7 +3101,7 @@ activation has none.
   the inline declarator `va_arg(ap, int (*)(void))`, though 7.16.1.1p2
   asks one to which appending `*` gives the pointer type, as a typedef
   name does: an extension the frontend induces, read as the typedef
-  spelling would be)
+  spelling would be).
   reads the
   structure (`VaListGet`: `gp_offset`, and the two pointers, either of
   which may be left unwritten by a `va_list` that an external variadic
@@ -3113,7 +3113,7 @@ activation has none.
   to `gp_offset`; otherwise it reads at `overflow_arg_area`, rounded up
   to 16 for a 16-byte `T`, and moves `overflow_arg_area` past it. The
   value is a load at `T` (`va_arg_first`, `va_arg_overflow`,
-  `va_arg_overflow_int128`). It is undefined (no step) if:
+  `va_arg_overflow_int128`). *More defined than C17 (7.16.1.1p2, 6.7.3p10): forbids* treating `va_arg` at a qualified or atomic type of an unqualified argument as unreachable. It is undefined (no step) if:
   * the slot read holds no argument: reading past the last argument
     (7.16.1.1p2, "if there is no actual next argument";
     `va_arg_past_last_no_step`, `va_arg_ovf_past_last_no_step`);
@@ -3536,7 +3536,7 @@ non-volatile lvalue), so no access is silent (`vol_read_not_silent`,
 
 Accessing a volatile object through a non-volatile lvalue is undefined
 (6.7.3p6); the semantics defines it as an ordinary access of the
-object's bytes, which hold the last value stored, a refinement of C.
+object's bytes, which hold the last value stored, a refinement of C. *More defined than C17 (6.7.3p6): forbids* treating a non-volatile access to a volatile object as unreachable (#162's `RedUB.volObj` makes it undefined).
 The target semantics (docs/TARGET-SEMANTICS.md, *Volatile accesses*)
 gives such an access, an untagged instruction touching a volatile
 range, no step, so before volatile objects are lowered the source must
@@ -4051,7 +4051,7 @@ compare-exchange does not require `*expected` to be modifiable, as GCC's
 a pointer to non-modifiable storage to the generic function's
 non-`const` parameter undefined (7.1.4p1) even on success, but the
 frontend's node does not tell the generic function from GCC's builtin,
-and the semantics takes the more defined of the two. When an exchange
+and the semantics takes the more defined of the two. *More defined than C17 (7.1.4p1): forbids* treating a successful compare-exchange with a read-only `*expected` as unreachable. When an exchange
 may also fail (a weak one, 7.17.7.4p5, or a pointer comparison that may
 go either way), that failure writes `*expected`. If that write is
 undefined, the operation is undefined although its success has a step
@@ -4079,7 +4079,7 @@ buffer `*v`, which GCC copies), and as `=` on an `_Atomic` object, which
 copies an indeterminate value as any assignment does. The semantics
 takes the more defined reading for all of them (`cas_indet_desired`), and
 the frontend is asked to tell the forms apart
-(kim-em/lean-c-frontend#154, `frontend_buffer_forms`). The label (`AtomicAcc.casFail`) carries the three
+(kim-em/lean-c-frontend#154, `frontend_buffer_forms`). *More defined than C17 (7.1.4p1, 6.3.2.1p2): forbids* treating an indeterminate or dangling operand of C17's by-value atomic functions as unreachable. The label (`AtomicAcc.casFail`) carries the three
 accesses, in the order the rule makes them: the atomic read of the
 object, the plain read of `*expected` with its value, and the plain
 write of `*expected` (`casOk`'s has the plain read between the atomic
@@ -4131,7 +4131,7 @@ the rest of the full expression. For the generic functions this is
 functions, it is more defined than C17, where `x = x++` on an `_Atomic
 int` is as unsequenced as on an `int` (6.5p2); the semantics gives it a
 meaning, which the compiler must then implement (it is a restriction on
-the compiler only). This describes the atomic node, not always the whole
+the compiler only). *More defined than C17 (6.5p2): forbids* treating an unsequenced update of an `_Atomic` object by an operator, with another access to it, as undefined (`x = x++`). This describes the atomic node, not always the whole
 source builtin. With a constant order and a buffer of the object's type,
 the pinned frontend lowers a generic builtin such as
 `__atomic_load(&x, (x = 1, &out), 0)` to `*(x = 1, &out) = load(x)`, one
@@ -6219,7 +6219,7 @@ undefined). Model choices are marked *(choice)*.
   `UINT128_MAX` to `float` give `+inf` (those between `FLT_MAX` and that
   bound round to `FLT_MAX`) *(choice: F.3, as `FltConv` takes a `double`
   beyond `float`'s range to an infinity; 6.3.1.4p2 alone makes it
-  undefined; GCC's `__floatuntisf` gives `+inf`)*. From a floating type
+  undefined; GCC's `__floatuntisf` gives `+inf`)*. *More defined than C17 (6.3.1.4p2): forbids* treating the conversion of an `unsigned __int128` beyond `float`'s range as unreachable. From a floating type
   (`assign`, `cast`; `Conv.fltToWide`) the value truncated toward zero
   if in range, otherwise undefined, as `fltToInt` (`wide_toFlt`,
   `flt_toWide`). The boundaries are tested in `SemTestsInt128Float`:
@@ -6345,7 +6345,7 @@ undefined). Model choices are marked *(choice)*.
 * **`restrict`** (6.7.3.1) is ignored: a program with a `restrict`
   violation runs as one without the qualifier *(choice: a sound
   strengthening; 6.7.3.1p4 makes the violation undefined, so every
-  behaviour of the program here is one C allows)*.
+  behaviour of the program here is one C allows)*. *More defined than C17 (6.7.3.1p4): forbids* restrict-based alias analysis, the profile field `restrict` (*The profile and its costs*).
 * **Returning from a `_Noreturn` function** (C11 6.7.4p8;
   `__attribute__((noreturn))` and C23 `[[noreturn]]` too, which the
   frontend merges into `FunctionDecl.noreturn` over a unit's
@@ -6387,61 +6387,81 @@ come next (docs/design/C17-PROFILE.md, section 3).
 |---|---|---|
 | *Bytes and the uninitialised-read rule* | 6.3.2.1p2 | treating the read of an uninitialised automatic object whose address is never taken as undefined (deleting the path that makes it, even when the value read is discarded or only copied) |
 | *Effective types* | 6.5p7 | type-based alias analysis (GCC's `-fstrict-aliasing`, on from `-O2`), the profile field `aliasing` (*The profile and its costs*) |
-| *Alignment* | 6.3.2.3p1, p7 | inferring the destination type's alignment from the conversion alone (folding a later test of the pointer's low bits, say); an access through the pointer still has that alignment (`Mem.Aligned`), so alignment-based loads and stores at the access stay allowed |
+| *Alignment* | 6.3.2.3p1, p7 | inferring the destination type's alignment from the conversion alone (folding a later test of the pointer's low bits, say) |
+| *Builtins* | 6.7.3p6 | treating a `memcpy` of a volatile object as unreachable (the compiler copies its bytes with plain accesses |
 | *Structures and unions* | 6.2.6.1p6, p7 | a store wider than the member that changes the padding next to it, or the bytes of a union beyond the stored member, when a character read can observe them |
 | *Structures and unions* | 6.7.9p9, 6.7.9p10 | nothing (the startup image holds every byte of an initialised object, so leaving those bytes unwritten saves nothing) |
 | *Structures and unions* | 6.2.6.1p6, p7 | leaving out the zero stores to an initialised automatic aggregate's padding and to a union's bytes beyond its initialised member, when a later byte read can observe them |
-| *Structures and unions* | 6.7.9p10 | nothing (`Step.initIndet` stays an alternative, so a compiler may leave the bytes as they are; `Step.initAgg` only adds behaviours) |
+| *Structures and unions* | 6.7.9p10 | nothing (`Step.initIndet` stays an alternative, so a compiler may leave the bytes as they are) |
 | *Structures and unions* | 6.5.6p8, J.2 | field-sensitive alias analysis (`s.a[i]` does not alias `s.b`) and `__builtin_object_size(p, 1)`, which decision 52's subobject provenance will allow |
-| *Structures and unions* | 6.7.3p6 | assuming that a `const` member keeps its value across a store through a pointer to the enclosing object (no compiled program pays it: the intake refuses such members; the typed blocks of docs/design/C17-PROFILE.md make the store undefined) |
+| *Structures and unions* | 6.7.3p6 | assuming that a `const` member keeps its value across a store through a pointer to the enclosing object (no compiled program pays it: the intake refuses such members |
 | *Structures and unions* | 6.3.2.3p7 | using the enclosing structure's alignment, rather than the accessed member's, at an access through a member (widening or merging accesses to a `char` member to the structure's alignment, say) |
 | *Arrays of arrays* | 6.5.6p8, p9, 6.5.8p5, J.2 | assuming that an index, a pointer difference or a relational comparison stays within one row (dependence analysis that interchanges or vectorises loops over `a[i][j]`, or treating `&a[1][0] - &a[0][0]` or `&a[0][0] < &a[1][0]` as undefined) |
-| *Arrays of arrays* | 6.7.9p10 | eliminating the zeroing of such objects, none of which a compiled program has |
+| *Arrays of arrays* | 6.7.9p10 | nothing (`Step.initIndet` stays an alternative for these objects too, its `objSize` premise covering nested arrays, so a compiler may leave the bytes as they are) |
+| *Arrays of arrays* | 6.3.2.1p3 | treating a path as unreachable because it indexes or passes a `register` array |
+| *Arrays of arrays* | 6.7.6.3p7 | assuming that a `[static n]` parameter points to `n` elements, as under *Known imprecisions* |
 | *Structures and unions as values* | 6.3.2.1p2 | treating the member read of such an object as undefined, as for scalars |
 | *Structures and unions as values* | 6.2.4p2 | assuming that a pointer member received from the environment is dead after its object's lifetime ends (dead-pointer reasoning on such values) |
 | *Structures and unions as values* | 6.7.3p6 | assuming that a `const` member keeps its value across a whole store into it through a cast |
 | *Structures and unions as values* | 6.2.4p2, 6.5.6p9, 6.5.3.2p4 | the same lifetime assumption for pointers the environment stores in a structure, and carrying the provenance one use of such a pointer resolved to another use of it (each load resolves afresh, so `s.p - a` and `*s.p` are both defined) |
-| *Bit-fields* | 6.2.6.1p1 | nothing (leaving the other bits of a partly written byte indeterminate, which no compiler's read-modify-write of a storage unit does; per-bit determinacy (docs/design/C17-PROFILE.md, section 6) removes the choice) |
-| *Bit-fields* | 6.2.6.1p1 | nothing (a compiler copies some bits, which is all the choice asks) |
+| *Bit-fields* | 6.2.6.1p1 | nothing (leaving the other bits of a partly written byte indeterminate, which no compiler's read-modify-write of a storage unit does) |
+| *Bit-fields* | 6.2.6.1p1 | treating a later use of the field as a use of an indeterminate value (deleting a branch on it, say): the field holds determinate bits in the model |
 | *Bit-fields* | 6.3.2.3p7 | assuming a structure's alignment for a bit-field access through a misaligned structure pointer |
-| *Bit-fields* | 6.5p2 | treating the unsequenced character read as undefined; any schedule of it gives one of the two results (a read between the field's load and store sees the byte as before the field's update) |
+| *Bit-fields* | 6.5p2 | treating the unsequenced character read as undefined |
 | *Bit-fields* | 6.5p2 | interleaving the read-modify-writes of two such fields, which loses a store |
-| *Unsequenced accesses (6.5p2)* | 6.5p2 | treating the character read as undefined; it may run anywhere around the field's read-modify-write, each schedule giving one of the model's results (*Bit-fields*) |
+| *Unsequenced accesses (6.5p2)* | 6.5p2 | treating the character read as undefined |
 | *Unsequenced accesses (6.5p2)* | 6.5p2 | interleaving the two accesses at byte granularity (splitting the wider one around the narrower) |
-| *Unsequenced accesses (6.5p2)* | 6.5p2, 6.5.2.3p3 | treating an unsequenced store to one union member and access to another of a different size or offset as undefined, or assuming that the two do not overlap; either order of the two stays allowed |
+| *Unsequenced accesses (6.5p2)* | 6.5p2, 6.5.2.3p3 | treating an unsequenced store to one union member and access to another of a different size or offset as undefined, or assuming that the two do not overlap |
 | *Unsequenced accesses (6.5p2)* | 6.5.16.1p3 | assuming that the source and destination of a scalar assignment do not overlap inexactly (or treating such an assignment as undefined) |
-| *Compound literals* | 6.2.6.1p1 | nothing (a compiler copies some bits; per-bit determinacy removes the choice) |
+| *Compound literals* | 6.2.6.1p1 | nothing (a compiler copies some bits) |
+| *Compound literals* | 6.2.6.1p6, p7 | leaving out the zero stores to a compound literal's padding and to a union's bytes beyond its initialised member, when a later byte read can observe them |
 | *Compound literals* | 6.5.2.5p7 | sharing storage between `const` compound literals with equal values (decision 49:d's mergeable storage lifts it) |
 | *Calls* | 6.5.2.2p6, p9 | treating an external call without a contract type as undefined because the environment's definition might be incompatible with it, when a compatible one would make it defined (the call must keep the ABI of such a definition) |
+| *Variadic functions* | 7.16.1.1p2, 6.7.3p10 | treating `va_arg` at a qualified or atomic type of an unqualified argument as unreachable |
+| *Variadic functions* | 7.16.1.3p2 | treating a return without `va_end` as unreachable |
+| *Variadic functions* | 7.16.1p1 | treating a `va_end` in another function as unreachable |
+| *Variadic functions* | 7.16.1.4p3, 7.16.1.2p2 | treating a repeated `va_start` or `va_copy` as unreachable |
+| *Variadic functions* | 7.16.1.4p4 | treating such a `va_start` as unreachable |
+| *Variadic functions* | 7.16.1.1p2 | treating `va_arg` on a byte copy as unreachable, and keeping a `va_list`'s state anywhere but its bytes (registers, say) when they can be copied so |
+| *Variadic functions* | 7.16p3 | keeping the caller's cursor in registers across a call that is given `ap` (the caller's next `va_arg` must see the callee's advance), and treating that `va_arg` as unreachable |
 | *Variadic functions* | 7.16.1.1p2 | treating a `va_arg` from the environment's list whose type does not match the argument as unreachable |
+| *Variadic functions* | 7.16.1.2p2 | treating a `va_copy` of a list that was not started as unreachable |
 | *Variadic functions* | 7.16.1.1p2 | treating a `va_arg` at a pointer type whose pointed-to type is not compatible with the argument's as unreachable |
 | *Volatile accesses* | 6.7.9p19 | moving the implicit zeroing of a volatile subobject away from its place in layout order among the explicit volatile stores |
+| *Volatile accesses* | 6.7.9p23 | evaluating a later volatile subobject's initialiser, with its observable effects, before an earlier volatile subobject's store |
+| *Volatile accesses* | 6.7.3p6 | treating a non-volatile access to a volatile object as unreachable (#162's `RedUB.volObj` makes it undefined) |
 | *Volatile read-modify-write* | 6.5.16p3 | re-reading the volatile object for the value (which GCC does not do either) |
 | *Volatile read-modify-write* | 6.5p2, 5.1.2.3p3; decision 26 | reordering the right operand's volatile accesses after the read, or a sibling's between the read and the write |
-| *String literals* | 6.4.5p7 | merging identical string literals and tail merging (`-fmerge-constants`, GCC's default when optimising); decision 49:d's mergeable storage lifts it |
+| *Atomics* | 7.1.4p1 | treating a successful compare-exchange with a read-only `*expected` as unreachable |
+| *Atomics* | 7.1.4p1, 6.3.2.1p2 | treating an indeterminate or dangling operand of C17's by-value atomic functions as unreachable |
+| *Atomics* | 6.5p2 | treating an unsequenced update of an `_Atomic` object by an operator, with another access to it, as undefined (`x = x++`) |
+| *String literals* | 6.4.5p7 | merging identical string literals and tail merging (`-fmerge-constants`, GCC's default when optimising) |
 | *The startup state* | 6.7.9p9, 6.7.9p10 | nothing (the image holds every byte, so there is nothing to save) |
 | *The program's arguments* | 5.1.2.2.1p2 | nothing (Linux gives the array writable memory, and the compiler never places it) |
 | *The program's arguments* | 6.7.6.3p7 | assuming that `argv` points to the `[static n]` minimum |
-| *The program's arguments* | 6.7.6.2p5, 6.9.1p10 | using the bound's evaluation as a fact (deleting a branch on `argc > 1` after `char *argv[argc - 1]`, say); the adjusted parameter promises no accessible elements, so no load is lost |
+| *The program's arguments* | 6.7.6.2p5, 6.9.1p10 | using the bound's evaluation as a fact (deleting a branch on `argc > 1` after `char *argv[argc - 1]`, say) |
 | *Small constructs* | 6.2.4p2 | assuming that a pointer to a dead object is not copied or converted (eliminating such copies as dead values) |
+| *Small constructs* | 6.3.1.4p2 | treating the conversion of an `unsigned __int128` beyond `float`'s range as unreachable |
+| *Small constructs* | 6.7.3.1p4 | restrict-based alias analysis, the profile field `restrict` (*The profile and its costs*) |
 | *Known imprecisions (TODO)* | 6.5.6p8 | field-sensitive alias analysis across a member array's end (decision 52) |
 | *Known imprecisions (TODO)* | 6.5.16.1p3 | assuming that the source and destination of a scalar assignment do not overlap inexactly |
 | *Known imprecisions (TODO)* | 6.5.16p3, 6.5.2.4p2 | scheduling a compound assignment's implicit read before its right operand's side effects, and a simple assignment's or postfix update's store after the enclosing read (the eval-order-nondet task makes them nondeterministic) |
 | *Known imprecisions (TODO)* | 6.5p2, 6.5.16p3 | delaying a store the semantics commits early (a simple, compound or postfix one) past a read whose value selects a later access, and then exploiting the conflict that order makes as undefined |
-| *Known imprecisions (TODO)* | 6.5.2.3p4, 6.5p2 | reordering such a byte read past an unsequenced store to the other object |
+| *Known imprecisions (TODO)* | 6.5.2.3p4, 6.5p2 | treating such a byte read and an unsequenced store to the other object as undefined, or assuming that they do not overlap |
 | *Known imprecisions (TODO)* | 6.7.6.3p7 | assuming that a `[static n]` parameter points to `n` elements (speculative loads, hoisting them out of conditionals) |
-| *Known imprecisions (TODO)* | 6.7.6.2p5, 6.5.5p5 | using the bound's evaluation as a fact (that it is positive, or that its evaluation is defined, to delete a branch); only `[static n]` promises accessible elements |
+| *Known imprecisions (TODO)* | 6.7.6.2p5, 6.5.5p5 | using the bound's evaluation as a fact (that it is positive, or that its evaluation is defined, to delete a branch) |
 | *Known imprecisions (TODO)* | 6.3.2.1p3, 6.5.6p8 | using row bounds (dependence analysis per row) |
 | *Known imprecisions (TODO)* | 6.7.5p7 | nothing (the link check uses the effective alignments, which the compiler emits) |
 | *Known imprecisions (TODO)* | 6.3.2.3p7 | assuming a structure's alignment for a converted pointer (alignment-based vector accesses) |
 | *Known imprecisions (TODO)* | 6.7.9p9, 6.7.9p10 | nothing (the image holds every byte, so there is nothing to save) |
+| *Known imprecisions (TODO)* | 6.2.7p1, p2 | treating a program that declares an object with both types as unreachable |
 | *Known imprecisions (TODO)* | 6.2.7p1, 6.7.5p7 | nothing (members that differ only in an alignment specifier have the same layout, which the compiler reads from the table) |
 | *Known imprecisions (TODO)* | 6.3.1.4p1 | nothing (the folded bytes are the frontend's, which the compiler emits) |
-| *Known imprecisions (TODO)* | TS 6010, 6.5.2.3 | treating the designation as undefined at once, which would drop the events `f(p)` makes before the store (`RefinesStatement` keeps the trace up to the source's undefined behaviour); the intake refuses bit-field accesses, so no compiled program meets it |
+| *Known imprecisions (TODO)* | TS 6010, 6.5.2.3 | treating the designation as undefined at once, which would drop the events `f(p)` makes before the store (`RefinesStatement` keeps the trace up to the source's undefined behaviour) |
 | *Known imprecisions (TODO)* | 6.5.16.1p3 | assuming that the source and destination of a bit-field or member assignment do not overlap inexactly |
 | *Known imprecisions (TODO)* | 6.5p2 | treating an unsequenced character read of a bit-field's byte as undefined, and interleaving the read-modify-writes of two overlapping fields, which loses a store |
 | *Known imprecisions (TODO)* | 6.5p2, 6.5.16p3 | interleaving the field's read-modify-write with the other store |
-| *Known imprecisions (TODO)* | 6.2.6.1p1 | nothing (a compiler copies some bits; per-bit determinacy (docs/design/C17-PROFILE.md, section 6) removes the choice) |
+| *Known imprecisions (TODO)* | 6.2.6.1p1 | nothing (a compiler copies some bits) |
 | *Known imprecisions (TODO)* | 6.2.6.1p1, 6.3.2.1p2 | treating a branch on the never-written neighbour as undefined (deleting it as dead code) |
 
 ## Restrictions of the supported domain
@@ -6981,7 +7001,7 @@ checked for compatibility (*Type compatibility*).
   (no `union u` there, which C17 makes undefined, 6.5.2.3p4), the byte
   read does not conflict with an unsequenced store to `x`, so the
   semantics misses that undefined behaviour: more defined than C, the
-  safe direction. *More defined than C17 (6.5.2.3p4, 6.5p2): forbids* reordering such a byte read past an unsequenced store to the other object. The false positives of the next entry go the other
+  safe direction. *More defined than C17 (6.5.2.3p4, 6.5p2): forbids* treating such a byte read and an unsequenced store to the other object as undefined, or assuming that they do not overlap; either order of the two stays allowed. The false positives of the next entry go the other
   way. Both need the pointer value to carry the designated object
   (pointer provenance, queued).
 * **The classification is syntactic and conservative.** `lvRepr` flags
@@ -7312,7 +7332,7 @@ checked for compatibility (*Type compatibility*).
   a program declaring an object with both, undefined, 6.2.7p2). This is
   sound: the offsets, the bit-field data and each structure or union's
   size and alignment are still compared, so the two declarations
-  describe the same bytes, and every access agrees. It is also out of
+  describe the same bytes, and every access agrees. *More defined than C17 (6.2.7p1, p2): forbids* treating a program that declares an object with both types as unreachable. It is also out of
   reach of the driver, which refuses alignment specifiers on members of
   structures and unions before elaboration (`alignedMemberRejections`,
   DriverTests `aligned_member_at`); a caller with elaborated units of its
