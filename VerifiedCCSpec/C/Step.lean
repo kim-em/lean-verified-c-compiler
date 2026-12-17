@@ -2167,7 +2167,7 @@ inductive Step : State → Option Event → State → Prop
   *Restrictions*, 1 (b); issue #309). -/
   | asmPlaceUB {r fp info outs ins res i k a stk m} {rs : List RExpr} : r.done = some fp →
       res.set i (some r) = rs.map some → AsmItemsOK L.target (L.comps a.unit) (asmItems info outs ins rs) →
-      (∀ m₁, Mem.RevealMore m m₁ → AsmOutsDisjoint L.target m₁ (asmItems info outs ins rs)) →
+      AsmOutsApart L.target m (asmItems info outs ins rs) →
       (¬ ∃ m₀, Mem.RevealMore m m₀ ∧ m₀.AllPlaced) →
       Step (.expr r (.asmOp info outs ins res i) k a stk m) none .wrong
   /-- The same for an `asm` statement without operands (`asmS0`). -/

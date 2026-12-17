@@ -635,12 +635,13 @@ def PtrInBlock (m : Mem) : Ptr → Prop
 def FragsInBlock (m : Mem) (bs : List AByte) : Prop :=
   ∀ p i, (.frag p i : AByte) ∈ bs → LivePtr m (m.norm p) → PtrInBlock m (m.norm p)
 
-/-- A premise of `EnvPlaceFail.readExpose` (issue #309). -/
+/-- A premise of `EnvPlaceFail.readExpose` (issue #309): one placement,
+with only the blocks' overlap relaxed, gives the byte. -/
 def ByteMayRead (m : Mem) : AByte → BitVec 8 → Prop
-  | .frag p i, v => (∃ pl, Consistent m pl ∧ (bytesOfInt 8 (locOf pl (m.norm p))).getD i 0 = v) ∧
-      ∃ pl, (∀ b blk, m.blocks b = some blk → pl b % blk.align = 0 ∧ 0 < pl b ∧
+  | .frag p i, v => ∃ pl, (∀ b blk, m.blocks b = some blk → pl b % blk.align = 0 ∧ 0 < pl b ∧
         pl b + blk.size ≤ addrBound ∧ ∀ a, blk.addr = some a → pl b = a) ∧
-        (bytesOfInt 8 (locOf pl (m.norm p))).getD i 0 = v
+      (∀ c ∈ m.constraints, decide (locOf pl c.p = locOf pl c.q) = c.eq) ∧
+      (bytesOfInt 8 (locOf pl (m.norm p))).getD i 0 = v
   | _, _ => True
 
 inductive RevealPtr (m : Mem) : Ptr → Mem → Prop

@@ -248,8 +248,8 @@ def asmOutType (T : Target) : CType → Bool
   | _ => false
 
 /-- The operands can be given a meaning (see `asmOutType` and
-`asmAbiType`). For other operands, see `Step.asmEnter`, `Step.asmUB` and
-`Step.asmPlaceUB`. Why the others are not
+`asmAbiType`; used by `Step.asmEnter`, `Step.asmUB` and
+`Step.asmPlaceUB`). Why the others are not
 admitted: a register output of a volatile-qualified type would be a
 volatile store made by the block's end; a register operand of another
 type is refused by `asmOutType` and
@@ -357,6 +357,16 @@ def AsmOutsDisjoint (T : Target) (m : Mem) (items : List AsmItem) : Prop :=
     items[j]? = some jt → it.regOut T = true → jt.regOut T = true → it.res = .loc p fp → jt.res = .loc q fq →
     accessOf T it.ty = some (c, al) → accessOf T jt.ty = some (c', al') →
     m.Resolve (m.norm p) c.size al b off → m.Resolve (m.norm q) c'.size al' b' off' →
+    b ≠ b' ∨ off + c.size ≤ off' ∨ off' + c'.size ≤ off
+
+/-- `AsmOutsDisjoint` with each lvalue resolved at alignment 1: which
+bytes two outputs designate does not depend on the placement, so this
+asks it of every placement, aligned or not (`Step.asmPlaceUB`). -/
+def AsmOutsApart (T : Target) (m : Mem) (items : List AsmItem) : Prop :=
+  ∀ (i j : Nat) (it jt : AsmItem) p fp q fq c al c' al' b off b' off', i ≠ j → items[i]? = some it →
+    items[j]? = some jt → it.regOut T = true → jt.regOut T = true → it.res = .loc p fp → jt.res = .loc q fq →
+    accessOf T it.ty = some (c, al) → accessOf T jt.ty = some (c', al') →
+    m.Resolve (m.norm p) c.size 1 b off → m.Resolve (m.norm q) c'.size 1 b' off' →
     b ≠ b' ∨ off + c.size ≤ off' ∨ off' + c'.size ≤ off
 
 /-- The footprints of the operands' evaluations, each with the accesses
