@@ -2668,14 +2668,20 @@ step they reorder. The tests are in `C/SemTestsEvalOrder.lean`.
   it steps; outside it, those the compound's footprint, which has the
   read, meets when it is done. An access in another operand that meets
   the read is unsequenced with the compound, as no call starts while the
-  read is held. The read gets no access when it meets one already made
-  in either operand (`held_foot_met`): its own check exempts a
+  read is held. The read gets no access when it meets an access already
+  made that the compound's own check exempts (`held_foot_met`): a
   settled write in the left operand (`*(x = 5, &x) += v`, the read comes
   after the left operand's evaluation) and a write in the right operand
   settled by a call (`x += f(x = 4) + v`, the compound's operation comes
-  after the call), and any other such access makes the compound undefined
-  when it steps. Nor with a call left (`held_foot_call_left`), as the
-  read may be given up and made after the call. A member's byte is
+  after the call). It has it when it meets any other access already made
+  (`held_foot_unexempt`): an unsettled write in the left operand, with
+  which the compound's store is undefined (`WriteClash`), or a write in
+  the right operand not settled by a call, which the compound's check
+  rejects, as in `x += (x = 1, v)` read after the comma; so that
+  conflict too is found at the read, before `v`'s event. Nor has it an
+  access with a call left (`held_foot_call_left`), as the read may be
+  given up and made after the call. After a conflict the only step is to
+  undefined behaviour (`held_conflict_only_ub`). A member's byte is
   another object than an overlapping member (PR #192): `(g.c += v) +
   (g.i = 1)` is defined, `(*q += v) + (g.i = 1)`, `q` a `char *` to
   `g`, undefined (`held_foot_repr`).
@@ -8914,8 +8920,8 @@ checked for compatibility (*Type compatibility*).
 * **Conflicts of some held reads found when the compound steps.** A
   read held by `Red.compoundRead` has an access in the held operand only
   when no call is left in the right operand and the read meets no access
-  already made in either operand (`heldFoot`, *A held read's conflicts
-  are found at the read*). Otherwise it has none until the compound steps
+  already made that the compound's own check exempts (`heldFoot`, *A
+  held read's conflicts are found at the read*). Otherwise it has none until the compound steps
   (`Red.compoundHeld`), and `ExprConflict` does not see it before then:
   a read made with a call left in an arm of `?:` that is then not taken,
   as in `(x += (c ? f() : v)) + (x = 2)` with `c` zero, or one that meets

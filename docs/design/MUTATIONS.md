@@ -4446,7 +4446,7 @@ was run once (`scripts/mutation_check.py`) and killed by the named test.
 | `eo-pendliftseqd-comma` | C/EvalOrder | liftSeqd: a pending store is not lifted out of the comma's last operand | C/SemTestsEvalOrder `pend_lift_seqd` | not measured |
 | `eo-compoundread-call` | C/Expr | Red.compoundRead: the early-read eligibility check (`RExpr.earlyOk true`) is bypassed, so a compound may read before a builtin in its right operand (the ready-call check stays) | C/SemTestsCompoundCall `popcount_after_seq_no_unmarked_step` | not measured |
 | `eo-earlyok-src` | C/Expr | RExpr.earlyOk: an unevaluated operand counts as builtin- and call-free | C/SemTestsEvalOrder `compound_read_call_drop` | not measured |
-| `eo-compoundheld-mem` | C/Expr | Red.compoundHeld: the compound's step is made on the current object, not the bytes read early | C/SemTestsEvalOrder `order_compound_early` | not measured |
+| `eo-compoundheld-mem` | C/Expr | Red.compoundHeld: the compound's step is made on the current object, not the bytes read early | C/SemTestsEvalOrder `cN_held_step` | not measured |
 | `eo-held-ub-mem` | C/Expr | RedUB.held: a compound with its read held is undefined as it would be on the current object | C/SemTestsEvalOrder `held_placement_ub` | not measured |
 | `eo-inslice-pend` | C/Expr | RedInSlice: a pending store with no step is not a redex of the slice, so one to a dead object is stuck | C/SemTestsEvalOrder `pend_fire_dead_ub` | not measured |
 | `eo-compoundread-noexpose` | C/Expr | Red.compoundRead: a read that would expose an object is made early, its exposure left to the compound | C/SemTestsEvalOrder `compound_read_expose_refused` | not measured |
@@ -4475,9 +4475,11 @@ was run once (`scripts/mutation_check.py`) and killed by the named test.
 | `eo-heldfoot-met` | C/Expr | heldFoot: a held read has its access when it meets one already made, so a write its compound's check exempts conflicts | C/SemTestsEvalOrder `held_foot_met` | not measured |
 | `eo-heldfoot-lhs` | C/Expr | heldFoot: a settled write in the left operand does not withhold the held read's access | C/SemTestsEvalOrder `held_foot_met` | not measured |
 | `eo-heldfoot-rhs` | C/Expr | heldFoot: a write in the right operand settled by a call does not withhold the held read's access | C/SemTestsEvalOrder `held_foot_met` | not measured |
+| `eo-heldfoot-settled` | C/Expr | heldFoot: an unsettled write in the left operand withholds the held read's access, though the compound's store is undefined with it | C/SemTestsEvalOrder `held_foot_unexempt` | not measured |
+| `eo-heldfoot-bycall` | C/Expr | heldFoot: a write in the right operand not settled by a call withholds the held read's access, though the compound's check rejects it | C/SemTestsEvalOrder `held_foot_unexempt` | not measured |
 | `eo-compoundread-foot` | C/Expr | Red.compoundRead: the held operand has no access | C/SemTestsEvalOrder `held_read_touch` | not measured |
 | `eo-compoundread-repr` | C/Expr | Red.compoundRead: the held access is never a representation access, so `*q`'s byte read does not meet an overlapping write | C/SemTestsEvalOrder `held_foot_repr` | not measured |
-| `eo-compoundheld-foot` | C/Expr | Red.compoundHeld: a held read with an access cannot step | C/SemTestsEvalOrder `order_compound_early` | not measured |
+| `eo-compoundheld-foot` | C/Expr | Red.compoundHeld: a held read with an access cannot step | C/SemTestsEvalOrder `cN_held_step` | not measured |
 | `eo-held-ub-foot` | C/Expr | RedUB.held: a held read with an access is not undefined as its compound would be | C/SemTestsEvalOrder `held_placement_ub` | not measured |
 | `eo-heldread-foot` | C/Expr | heldRead: a held read with an access is no read-modify-write in progress, so a call may start with it held | C/SemTestsEvalOrder `held_read_touch` | not measured |
 
