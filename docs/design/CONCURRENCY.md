@@ -2204,12 +2204,14 @@ its containing helper word with foreign storage. The source can
 represent a write to that storage only if the storage is a live,
 shared block in `ImageMem`: `Mem.EnvOps.write` requires one, and
 `ImageStart` has no block for undeclared foreign static storage. So
-the supported linked layouts are restricted. Every byte that shares a
-containing helper word with a compiled partial-word atomic object is
-either the compiled unit's own padding or part of a foreign object the
-image declares, whose writes are `envStep` writes that the source sees
-and that justify a retry under 2.6. An undeclared foreign object in
-such a word is outside the supported layouts. It is the environment's
+the supported linked layouts exclude **only storage the source does
+not model**. Program objects in the same word remain supported, such
+as an `unsigned char` member after a three-byte operand in a
+four-byte-aligned structure, or a neighbouring compiled object. So do
+foreign objects the image declares. Their writes are source writes or
+`envStep` writes that the source sees, and they justify a retry under
+2.6. An undeclared foreign object in such a word is outside the
+supported layouts. It is the environment's
 violation, recorded in `docs/TRUST.md` as a premise on linked layouts
 with the heap one. A link-level test places a three-byte `_Atomic`
 global next to a declared foreign one-byte global in the same word,
@@ -2242,8 +2244,15 @@ constrained, **except for that helper-word padding**. The allocation
 exposes the new block, so a peer that already knows its numeric address
 can begin a helper without any later publication. A store to the
 padding that the allocating thread left buffered could then drain
-between that peer's snapshot and its attempt. So the padding check
-covers every buffer, the allocating thread's included. If the pinned
+between that peer's snapshot and its attempt. The same is true of a
+store to **a byte of the new block itself** that the allocator wrote
+silently before the hand-off, such as the first byte of a future
+`malloc(3)` block. So at the hand-off, no buffer, the allocating
+thread's included, may hold a store to any byte of a containing helper
+word of the new block, whether in the block or in its padding. Stores
+the allocation makes after the hand-off, such as `calloc`'s zeroing,
+are source writes and justify a retry. Fixed-schedule regressions
+cover both the padding case and the in-block case. If the pinned
 allocator can leave such a store buffered at the hand-off, C4c's
 allocation contract performs an explicit `drain` first (section 12).
 Otherwise its stores drain in order, so writes left from the old
@@ -3208,15 +3217,18 @@ execution it allows is one C17's **memory model** allows, and it
 detects every race in every execution it allows. These are claims of
 memory-model consistency, not of the library's conformance. Some
 documented runtime departures change only a call's **result**: the
-`aligned_alloc` answer for an unsupported alignment (2.2, whose
-allocator edge is not a C17 witness either), and the
 address-sensitive, under-aligned-aggregate and 16-byte lock-free
 query answers (6.2). These are the environment's and outside the
 transcription. An execution that uses such a result is still covered
 as a memory-model execution, but the corollary does not certify that
 the result conforms. Departures that change a call's **memory accesses
 or ordering** take the execution outside the corollary altogether
-(6.2's hypotheses). Both claims are about the program **after
+(6.2's hypotheses). The `aligned_alloc` success for an unsupported
+alignment (2.2) is of both kinds. Its result is not certified, and
+when it reuses freed storage its allocator acquire has no C17
+witness, because C17 makes the call fail. So an execution that relies
+on that acquire is outside the corollary, and one that does not is
+covered as a memory-model execution. Both claims are about the program **after
 the normalisations of 1.2**: `consume` read as `acquire` (1.2.1), the
 atomic operators sequenced like calls (1.2.8), `atomic_init` as a
 relaxed store (1.2.12), and the runtime orders the frontend makes
@@ -6086,11 +6098,11 @@ the pinned runtime, writes the contract and adds the regression.
   and written only by the next flush. The `fflush(NULL)` contract should
   state the traversal rule, and the callback regression should check
   when the new stream's output becomes visible.
-- **Round 81, finding 2: the allocator's own pending stores to
-  helper-word padding.** The design requires that no buffer, the
-  allocating thread's included, holds a store to the unallocated
-  padding that shares a helper word with a new block at the hand-off
-  (2.4). C4c checks whether the pinned allocator can leave such a store
+- **Round 81, finding 2, and round 82, finding 1: the allocator's own
+  pending stores to a new block's helper words.** The design requires
+  that at the hand-off no buffer, the allocating thread's included,
+  holds a store to any byte of a containing helper word of a new
+  block, in the block or in its padding (2.4). C4c checks whether the pinned allocator can leave such a store
   buffered, for example a tcache link written by a `free` on the same
   thread just before the `malloc`. If it can, C4c adds an explicit
   `drain` to the allocation contract before the hand-off, with a
