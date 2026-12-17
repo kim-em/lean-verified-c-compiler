@@ -24,7 +24,7 @@ ways:
   read-modify-write order (decision 26).
 
 Where it fixes one, the choice is recorded in prose and in a rule's
-premises. It has no name, so a reader cannot tell lvcc's choices from
+premises, or committed by elaboration (section 3). It has no name, so a reader cannot tell lvcc's choices from
 C17's requirements. A later widening to C17's full behaviour set would
 also have to find the choices first.
 
@@ -384,7 +384,9 @@ Two dialect rulings apply to those PRs:
   edition-gated rules tell them apart. That equality is of the relations
   implemented at this stage, not of ISO C99 and C17: their differences
   (the C99-only departure `c17-127`, the padding of implicitly
-  initialised subobjects above) are the external C99 bridge's.
+  initialised subobjects above) are the bridges': the padding difference
+  the external C99 bridge's, and `c17-127` the internal bridge's, fixed
+  or excluded (section 9).
 
 ## 5. σ_gcc and its lemma
 
@@ -480,7 +482,8 @@ permits at a point is one that the point's unit's edition allows. In
 every environment, from every state reachable at it, it has a
 successor wherever the semantics with every implemented outcome
 permitted (`C.Choice.top`) has one, counting neither idle nor
-contract-violation steps (`C.Live`); and it has an initial state
+contract-violation steps (`C.Live`, and `C.CLive` for the closed
+semantics, boot included); and it has an initial state
 wherever `C.Choice.top` has one. That successor need not be the same
 transition. Soundness covers every field's permissions; the liveness
 parts cover neither C17 alternatives that have no rules yet nor the
@@ -560,9 +563,12 @@ The other definitions:
   unrevealed statics. Runtime instances of a field (an automatic const
   compound literal's sharing, say) are checked by the rules that select
   them.
-* `C.StartupOK S σ m` is today's `StartupOK` with σ read only by its
-  placement-quantified tests, antitonically (section 2): it negates a
-  static-initialiser UB search (`StaticExprUB`) that ordinary outcome
+* `C.StartupOK S σ m` is today's `StartupOK` with σ read only through
+  placements, antitonically (section 2): it negates a
+  static-initialiser UB search (`StaticExprUB`) whose placement-dependent
+  witnesses, along the whole `RedStar` prefix and at the terminal step,
+  range over mutually compatible placements σ permits (an out-of-range
+  `(int)&a`, 6.3.2.3p6, only at such a placement), and that ordinary outcome
   guards never enter, so an oracle cannot erase an initialiser's
   undefined behaviour (`int *p = (a + 3) - 2;`, 6.5.6p8) by refusing the
   steps that reach it.
@@ -575,8 +581,9 @@ The other definitions:
   unavailable choice, not undefined behaviour). The same pair replaces
   the startup check in `openInit` and in closed boot.
 * `ImageMem` is unchanged. `C.InitMem` takes no σ: with placement
-  pinning it takes the pins as constraints, and σ consumes them at the
-  placement point (section 9); the startup fields (`strings`, `padding.static`,
+  pinning it takes the pins as constraints, kept out of the contract
+  view (`Mem.envView`) like section 5's bookkeeping, and σ consumes them
+  at the placement point (section 9); the startup fields (`strings`, `padding.static`,
   `placement`'s startup constraints) are consulted only
   by `C.StartsAt` until then.
 * `TotalStatement`, `TotalIntakeStatement` and `TotalWTStatement` keep
