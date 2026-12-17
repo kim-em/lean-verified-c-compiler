@@ -8,9 +8,7 @@ section 2 as short paragraphs, each with the reason that decided it.
 The follow-up for R1b is #313. Phase 2, the TRUSTED semantics change and
 then the proofs, is section 6.
 
-Declarations are cited by name, not line, except where a line is the
-only way to point at a proof branch. Line citations were taken at
-366dc4a1c; the note was last reviewed against `origin/main` 969c92002,
+Declarations are cited by name. The note was last reviewed against `origin/main` 969c92002,
 the implementation's merge base. The phase-2 claims cover that base;
 integration with later `main` is checked when the implementation
 merges it.
@@ -81,8 +79,9 @@ When the placement fails, the outcome depends on the site:
   are `EnvBadOps` or `EnvOps`; otherwise it is impossible (a response
   whose read disagrees with memory before any violation has neither). Those cases stay as
   they are. Only the placement component is at issue here.
-* **No startup memory.** Statics that cannot be placed together make
-  `InitMem.placed` fail, so there is no initial state, open or closed.
+* **No startup memory.** A candidate startup memory whose statics
+  cannot be placed together fails `InitMem.placed`, so it is no initial
+  state (see `openInit`, `closedInit`); other layouts may still be.
 * **An inadmissible start.** Given a startup memory, an `ArgsMem` that
   cannot be placed is not an initial state (`closedInit`). A start that
   exists can still be undefined at once, when `StartupOK` fails
@@ -90,15 +89,13 @@ When the placement fails, the outcome depends on the site:
 * **An unavailable judgment.** There is no multithreaded semantics yet,
   and the open semantics refuses a thread-start event. So a failed
   `ThreadStart` is a relation that does not hold, not a transition.
-* **An environment violation.** An environment allocation with no valid
-  address is `EnvBadOps.allocBad`.
+* **An environment violation.** See `EnvBadOps.allocBad`.
 
 So the live objects of an execution may total at most about `2 ^ 47`
 bytes.
 
 The issue's first example, `int f(int n) { return f(n + 1); }`, overflows
-`n` (C17 6.5p5), from `f(0)` after `2 ^ 31` calls with a 32-bit `int`,
-long before the address space is full. This note uses an unsigned counter instead. On x86-64 LP64, the
+`n` (C17 6.5p5), from `f(0)` after `2 ^ 31` calls with a 32-bit `int`. This note uses an unsigned counter instead. On x86-64 LP64, the
 target, `unsigned long` has 64 bits.
 
 ```c
@@ -259,7 +256,7 @@ Rejected because:
 
 * **It removes no undefined behaviour.** The failed placement still
   fires the UB rule.
-* **Where it adds a fault, it adds nothing useful.** At a site that was
+* **Where it adds a fault, it does not help.** At a site that was
   stuck, a source `.fault tr` is a witness only for a target guard fault
   at `tr` or a prefix, not for a target `.stuck tr`.
 
@@ -461,8 +458,9 @@ Each reveal site was checked for an undefined fallback:
   6.3.2.3p6). `RedUB.ptrToIntRange` is the dedicated rule for a result
   of `PtrToInt` (a reveal that succeeds, or a known or raw address) out
   of the type's range; `RedUB.placed` covers the reveal choices. An
-  external call's `ToAbi` and sharing closure have
-  `callUB`. A return's `ToAbiRet` has `retOutUB`. Volatile and atomic
+  external call's `ToAbi` and sharing closure have `callUB`, and a
+  return's `ToAbiRet` has `retOutUB`, each under its own guards (see
+  `Step.callUB`, `Step.retOutUB`). Volatile and atomic
   accesses, including volatile read-modify-write, have `volUB`,
   `volRMWUB`, `atomicUB` and `atomicVolUB`. Volatile initialisation,
   explicit or of a pointer whose target needs a reveal, has `initVolUB`.
@@ -640,7 +638,8 @@ not refute it). Its conclusion keeps the `envBad` release.
   succeeds; the legacy per-placement rules as before, see *One
   quantifier*, #375):
   * a conversion (`exprUB`, and `RedUB.placed` through `exprUBSome`), an external call
-    (`callUB`), a return (`retOutUB`, `retOutShareUB`);
+    and a return, under their guards (see `Step.callUB`, `Step.retOutUB`,
+    `Step.retOutShareUB`);
   * a `va_list` operation whose `gp_offset` decoding needs a reveal
     (`exprUB`, `RedUB.placed`; a pointer field instead decodes as
     `.addr 0`, `VaPtrField.none`);
@@ -710,13 +709,14 @@ not refute it). Its conclusion keeps the `envBad` release.
 
   Startup keeps `∃ pl, Consistent`. An abstract startup memory of
   individually fitting private statics that do not fit together is now
-  admitted. Before, there was no initial state and the program had no
-  behaviours. Now it has an open initial state (`openInit`,
+  admitted. Before, that memory was no initial state (other layouts of
+  the program could be; see `openInit`, `closedInit`). Now it is an open
+  initial state (`openInit`,
   at `.wrong` when `StartupOK` fails); a closed start also needs
   `ArgsMem` (`closedInit`), and steps to `.wrong` by `CStep.bootUB`
   when `StartupOK` fails.
-  `ImageMem` checks the link addresses of the revealed symbols only, and
-  leaves the private ones unpinned; the proof builds a bounded witness
+  `ImageMem` checks the link addresses of the revealed symbols only
+  (`blk.addr = some a`); the proof builds a bounded witness
   for the linked image's memory from the target layout (`StartMem`).
   `StartupOK`'s typed-initialiser test quantifies through `Placement`,
   and so behaves as before in bounded memories. docs/C-SEMANTICS.md's
@@ -768,8 +768,8 @@ cases are:
 * an over-aligned access whose alignment the bound forced.
 
 Tests pin these cases (section 6). An allocation of the units' own
-fitting objects that a bounded memory cannot hold was undefined, and is
-now a step. Executions that go on through a memory with no bounded
+fitting objects that a bounded memory cannot hold failed its placement
+premise, and now satisfies it. Executions that go on through a memory with no bounded
 placement were undefined before, or had no initial state (abstract
 startup), so they are more defined now. In such a memory each #309
 fallback fires only when no choice of addresses succeeds (for
@@ -850,7 +850,7 @@ address is part of that work, not all of it.
 | new source state | yes | yes | no; seven UB rules for a failed reveal, and `KeepsBound` for two allocations |
 | `Behaviour.lean` | changes, and `Improves` stops composing | unchanged | unchanged |
 | `Correctness.lean` statement text | would change (`SafeAt`, to carry the release) | unchanged | unchanged |
-| decision 72 | more defined | more defined | conservative: observations unchanged in bounded memories, environment allocation and `argv` keep them bounded; allocations and startups that failed only for cumulative placement pass their placement premise |
+| decision 72 | more defined | more defined | conservative: observations unchanged in bounded memories, environment allocation and `argv` keep them bounded; the units' fresh unrevealed allocations, and startup layouts whose unrevealed blocks fit above the bound, pass their placement premise (see `InitMem.placed`) |
 | milestone 8 | composition unresolved | a source fault justifies no target behaviour but a matching or earlier fault | removes the cumulative-allocation obstacle; comparison, reveal and lifetime obligations remain |
 | left undefined | placement-unrelated failures | placement-unrelated failures | the same, plus R1a (`¬ Block.Fits`) and R1b (no address left, only beyond a bounded memory) |
 
@@ -1027,15 +1027,11 @@ with proof work between them. The steps are:
        `ret_choice_not_ub`, a return where one conversion choice leaves
        the closure no address and another completes, which steps normally
        (`rf-retoutshare-demonic` restores the per-choice form);
-     * `env_read_place_ub` and `env_read_no_place_ub` (`rf-envplace-ub`,
-       `rf-envplace-expose`);
-     * `env_read_closure_ub`, `env_read_closure_wrong_byte`
-       (`rf-envplace-closure`, `rf-envplace-closure-byte`);
-       `env_read_no_pending` (`rf-envresp-pending`);
-       `env_ret_bad_bool_not_ub` and
-       `SemTestsAbiShape.callIn_unread_not_respOK` (`rf-envresp-decode`,
-       `rf-envresp-decode-callin`).
-       The negative is a plain successful read of an integer byte,
+     * the environment witnesses, see the `envPlaceUB` declarations of
+       `SemTestsDeep` (`env_read_*`, `env_ret_*`) and
+       `SemTestsAbiShape.callIn_unread_not_respOK`; their mutants are in
+       MUTATIONS.md.
+       The negative `env_read_no_place_ub` is a plain successful read of an integer byte,
        which needs no reveal; it does not exercise a fragment whose
        reveal succeeds. A fixture with two choices was not tractable, so
        the per-choice mutant of `envPlaceUB` has no killer yet; the
