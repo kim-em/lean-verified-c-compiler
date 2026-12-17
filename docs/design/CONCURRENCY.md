@@ -13,7 +13,7 @@ options and a recommendation.
 memory model and its mechanisms: section 1 except item 13 of 1.2, the
 generic channel definition at the opening of 2.2, sections 3, 4 and 5,
 7.1, 7.3, part of section 8, and section 10. Part B (this PR, stacked on
-part A) adds item 13 of 1.2, 2.1, the rest of 2.2 (the keys in detail
+part A) adds item 13 of 1.2 and items 29 and 30, the corollary sentences at the ends of items 11 and 28 and a sentence of item 15, then 2.1, the rest of 2.2 (the keys in detail
 and the per-function contracts), 2.3 to 2.6, section 6, 7.2, the rest of
 section 8, and sections 9, 11 and 12.
 
@@ -597,10 +597,7 @@ anyway; section 5.3 and 7.2 give the argument.
    calls. It checks the loader's binding of each symbol (its
    `R_X86_64_JUMP_SLOT` in `.rela.plt`) separately, as a validated PLT
    binding and not as a call site. The positive fixture runs through
-   the final link. The exact relocation forms are for C4c (section 12). A negative fixture has a supported builtin bring
-   in the link reference to `__atomic_load`, and an `asm` template call
-   it with size 4 at offset 7 of an aligned buffer, and expects the
-   refusal. Whether an access goes to a whole, dedicated block cannot
+   the final link. The exact relocation forms are for C4c (section 12). A negative fixture, a driver run after kim-em/lean-c-frontend#228 lifts the generic-helper gate (before it, the gate alone rejects the unit), has a supported builtin bring in the link reference to `__atomic_load`, and an `asm` template call it with size 4 at offset 7 of an aligned buffer, and expects the assembly-specific diagnostic; its accepted control is the same unit, builtin included, without the `asm`. Whether an access goes to a whole, dedicated block cannot
    be decided at intake, so these types are refused outright. An
    accepted program therefore never reaches a partial-word or mixed
    helper **through a generated helper call or a reference that intake
@@ -623,8 +620,7 @@ anyway; section 5.3 and 7.2 give the argument.
    so the check is made at the call, fail-closed: a generated helper
    call of an exact-width type whose address is not aligned to the size
    is `wrong`, since its pointer came from a conversion that 6.3.2.3p7
-   makes undefined. A reject fixture makes a runtime-order
-   `__atomic_load` through such an `int *` and expects `wrong`. A larger
+   makes undefined. A reject fixture, a driver run after #228 lifts the gate, makes a runtime-order `__atomic_load` through such an `int *`, checks that it reaches the recorded generated call site, and expects `wrong`; its control makes the same call through an aligned `int *` and is accepted. A larger
    object is always on the lock path. **Every generated call or
    identifiable reference to the four generic symbols, whatever its
    size** (the lock path, and the exact-width
@@ -924,10 +920,7 @@ anyway; section 5.3 and 7.2 give the argument.
    corollary (6.2); a fresh object at a reused address is not a reset
    and stays in.
 30. **A `thrd_exit` from inside a TSS destructor restarts the
-   destructor passes (follows the pinned runtime).** 7.26.5.5p3 and
-   7.26.1p3 bound the destructor invocations of a thread's termination
-   by `TSS_DTOR_ITERATIONS`. On the pinned glibc a `thrd_exit` (or
-   `pthread_exit`) called from a destructor starts the passes again, so
+   destructor passes (follows the pinned runtime).** 7.26.5.5p3 and 7.26.1p3 bound the destructor passes of a thread's termination by `TSS_DTOR_ITERATIONS`, and so the invocations of a re-arming key's destructor (each pass invokes every eligible key's, 7.26.5.5p2). On the pinned glibc a `thrd_exit` (or a `pthread_exit` that 2.1 does not make `wrong`) called from a destructor starts the passes again, so
    a destructor that re-arms its key runs up to `TSS_DTOR_ITERATIONS`
    more times, and the nested call's result replaces the first
    (observed: a destructor that re-arms its key and calls `thrd_exit(9)`
@@ -935,8 +928,7 @@ anyway; section 5.3 and 7.2 give the argument.
    returns 9, not the start routine's 7). A destructor that writes a
    counter on each invocation therefore makes memory accesses C17 does
    not have. The design follows the runtime (2.1). It binds only the
-   runtime. An execution in which such a `thrd_exit` restarts the
-   passes is outside the C17 corollary (6.2).
+   runtime. An execution in which such a `thrd_exit` or `pthread_exit` restarts the passes is outside the C17 corollary (6.2).
 ### 1.3 Volatile is not atomic
 
 A `volatile` access is an observable event (`Event.vol`), but it is not
@@ -1135,16 +1127,13 @@ call into the units at `start` with argument `arg`. So:
   the environment, 2.2) makes no `callIn` and no `retOut`; its
   completion is the environment's: the contract lets the environment
   end the thread after running the destructor phase on it.
-  When the thread ends through a compiled callback's `thrd_exit(r)`,
-  the result `r` is visible in the tagged trace, and the join delivers
-  it, as 7.26.5.6p2 requires. Otherwise `threadEnd` carries no
+  When the thread ends through a compiled callback's `thrd_exit(r)` or `pthread_exit(p)`, the result is visible in the tagged trace, and the join delivers it with the join API's conversion (below), as 7.26.5.6p2 and POSIX `pthread_join` require, a pointer with its provenance kept. Otherwise `threadEnd` carries no
   result, so **the environment chooses the result at the join**: `thrd_join`'s contract writes to `*res` a value
   of its choice for a foreign worker (the foreign code's return value
   on the target). A thread can be joined only once (7.26.5.6p2, a
   second join is undefined), so choosing at the join is equivalent to
   choosing at the end. A mixed-unit regression has a foreign start
-  routine call a compiled callback that calls `thrd_exit(7)`, and
-  checks that the join gives 7. A
+  routine call a compiled callback that calls `thrd_exit(7)`, and checks that the join gives 7; its pointer counterpart has the callback call `pthread_exit(p)` with a live heap block `p`, and checks that `pthread_join` gives `p` and that the caller can read and free it. A
   mixed-unit test creates a worker whose start routine is a foreign
   function returning 42, joins it, and checks `*res`;
 - the start routine's return is `Event.retOut v` on `t`. **The start
@@ -1210,35 +1199,21 @@ call into the units at `start` with argument `arg`. So:
   components do not cancel threads or register cleanup handlers. The
   separate-link driver also refuses a foreign object whose undefined
   symbols include any of the six symbols above, and a driver test links
-  such a wrapper object and expects the refusal. **The scan also covers
-`-fexceptions` cleanup builds**: a C worker that uses
-`pthread_cleanup_push` and `pthread_exit`, built by the pinned GCC 11.5
-with `-O0 -fexceptions`, references `__gcc_personality_v0`,
-`_Unwind_Resume` and `__pthread_cleanup_routine` and none of the six
-(observed), and runs its handler during `pthread_exit`'s unwind with no
-cancellation; at `-O2 -fexceptions` it references only `pthread_exit`,
-since GCC drops the landing pad, and no handler runs on the unwind
-(observed). So the scan refuses a foreign object whose undefined symbols
-include `__gcc_personality_v0`, `__pthread_cleanup_routine`,
-`__pthread_register_cancel`, `__pthread_unregister_cancel` or
-`__pthread_unwind_next`, besides the six, and **glibc's legacy
-registration entry points** `_pthread_cleanup_push`,
-`_pthread_cleanup_pop`, `_pthread_cleanup_push_defer` and
-`_pthread_cleanup_pop_restore`, which the pinned `libc.so.6` still
-exports: a worker built by the pinned GCC 11.5 at `-O2` that calls
-`_pthread_cleanup_push` directly references none of the others, and
-`pthread_exit` runs its handler, which reads the worker's local
-(observed). `Intake` refuses a unit that references them, as it does
-the six. The rejection fixture adds a foreign object with a direct
-`_pthread_cleanup_push` reference. It does not refuse
-`_Unwind_Resume`, which every exception-enabled C++ object references
-(the coordinator's ruling). Driver tests link the `-O0 -fexceptions`
-worker and expect the refusal, and the `-O2` build as an accepted
-control. **What a static scan cannot see stays a premise** in
-`docs/TRUST.md`: a registration reached through `dlsym` or a pointer
-built at run time, hand-written assembly that supplies its own unwind
-tables, and C++ cleanups (destructors and `catch` blocks) that
-`pthread_exit`'s forced unwind runs. `pthread_exit` first ends the
+  such a wrapper object and expects the refusal. **The scan also refuses** a foreign object whose undefined symbols
+include the other cleanup-registration entry points
+(`__gcc_personality_v0` and `__pthread_cleanup_routine`, which
+`-fexceptions` cleanup builds reference, `__pthread_register_cancel`,
+`__pthread_unregister_cancel`, `__pthread_unwind_next`, and glibc's
+legacy `_pthread_cleanup_push` family), and `Intake` refuses a unit that
+references them; it does not refuse `_Unwind_Resume` (the coordinator's
+ruling). These refusals are a cheap enforcement of a premise, not a
+model of the runtime: **foreign code respects the C11 and POSIX
+contracts, and runtime-internal behaviour is a stated premise in
+`docs/TRUST.md`, not modelled** (the 2026-12-17 scope ruling), which
+covers what a scan cannot see, among it C++ runtimes and the cleanups
+`pthread_exit`'s forced unwind runs. A driver test links a foreign
+object that references `__pthread_register_cancel` and expects the
+refusal. `pthread_exit` first ends the
   automatic objects of every frame on the thread's stack (the early
   unwind of 1.2 item 21), then runs the TSS destructors (the
   `pthread_key_create` ones too) while the thread-local objects live;
@@ -1248,9 +1223,7 @@ tables, and C++ cleanups (destructors and `catch` blocks) that
   `thrd_exit`, one that uses a saved pointer to the worker's local
   (`wrong` after `pthread_exit`). **A `pthread_exit` call from a TSS
   destructor that a `pthread_exit` or a start-routine return invoked
-  is undefined** (POSIX.1-2017, `pthread_exit`), so the contract makes
-  it `wrong` rather than starting a second unwind; a test calls it
-  from such a destructor and expects `wrong`;
+  is undefined** (POSIX.1-2017, `pthread_exit`), so the contract makes it `wrong` rather than starting a second unwind; a test calls it from such a destructor and expects `wrong`. **This rejection takes precedence over the restart of 1.2.30**: a `pthread_exit` from a destructor takes the restart only when the destructor was invoked by `thrd_exit`, and the rejected test above stays separate from the accepted `thrd_exit` restart regression;
 - when a thread ends, its remaining automatic objects and its
   thread-local objects die (6.2.4p4: the lifetime of an object of thread
   storage duration is the execution of its thread). Pointers to them
@@ -1280,29 +1253,11 @@ tables, and C++ cleanups (destructors and `catch` blocks) that
      in the environment, as a foreign start routine does (2.1, below):
      the contract performs its effects as environment operations and
      counts its completion in the pass, with no `callIn`, `retOut` or
-     `envBad`. Exit handlers that are foreign are run the same way. A
-     mixed-unit test registers a foreign destructor and a foreign
-     `atexit` handler, and checks that the pass counts and the exit
-     completes. **glibc's C++ thread-local destructor list is outside
-     the foreign profile.** `__cxa_thread_atexit_impl` (exported by the
-     pinned `libc.so.6`; libstdc++'s `__cxa_thread_atexit`, which C++
-     `thread_local` objects with destructors reach, calls it) registers
-     a callback that glibc runs at thread exit and at normal process
-     exit, outside the TSS passes and the exit handlers: a foreign
-     object built by the pinned GCC 11.5 with `-fno-exceptions` that
-     registers a compiled callback through it has the callback run
-     before the worker's `thrd_join` returns, and before the first
-     `atexit` handler at process exit (observed). No phase of the
-     termination contracts runs it, and it needs neither cancellation
-     nor an unwind, so the cleanup scan does not catch it. The
-     separate-link scan therefore also refuses a foreign object whose
-     undefined symbols include `__cxa_thread_atexit_impl` or
-     `__cxa_thread_atexit`, and `Intake` refuses a unit that references
-     them. A registration reached through `dlsym` or a pointer built at
-     run time stays a `docs/TRUST.md` premise. Driver tests link a
-     `-fno-exceptions` foreign object that calls
-     `__cxa_thread_atexit_impl` and one with a C++ `thread_local`
-     object with a destructor, and expect both refused. A destructor that uses a
+     `envBad`. Exit handlers that are foreign are run the same way. A mixed-unit test registers a foreign destructor and a foreign `atexit` handler, each of which writes a distinct value to a compiled global, and checks the pass count, each value and its position in the trace (the destructor's before the thread's end, the handler's before `Event.exit`), and that the exit completes. **Foreign C++ thread-local destructors are outside the
+     profile**, a `docs/TRUST.md` premise: the link scan refuses a
+     foreign object that references `__cxa_thread_atexit_impl` or
+     `__cxa_thread_atexit`, and `Intake` a unit that does, as a cheap
+     enforcement; their callbacks are not modelled. A destructor that uses a
      pointer to one of the thread's former locals uses a dead object,
      which is undefined (6.2.4p2); a test passes such a pointer through
      TSS and expects `wrong`. **The keys are contract
@@ -1354,8 +1309,7 @@ tables, and C++ cleanups (destructors and `catch` blocks) that
      re-arms its key and calls `thrd_exit(9)` on its fourth invocation
      is invoked four more times, and the join returns 9, not the start
      routine's 7. The cap therefore applies per sequence of passes, and
-     the nested `thrd_exit` result replaces the earlier one; the exact
-     contract is section 12's (round 106). **The restart is departure
+     the nested `thrd_exit` result replaces the earlier one. This paragraph is the contract; section 12 (round 106) holds only its implementation and regression. **The restart is departure
      1.2.30**: 7.26.1p3 and 7.26.5.5p3 bound the destructor invocations
      of the thread's termination, not of each nested `thrd_exit`, and a
      destructor that writes a counter on each invocation makes memory
@@ -1438,84 +1392,15 @@ tables, and C++ cleanups (destructors and `catch` blocks) that
      handler call `_Exit(7)` with a second handler registered, and
      checks that status 7 is the only outcome and that the second
      handler never runs. **When every handler has
-     returned, the streams are cleaned up** (7.22.4.4p4: "all open
-     streams with unwritten buffered data are flushed, all open streams
-     are closed"): the pinned `exit` calls `_IO_cleanup`, which makes
-     **two passes**. The first is `_IO_flush_all` (the call at
-     `0x85e57`), so the contract performs the steps of `fflush(NULL)`
-     (2.6) on the exiting thread. The second retakes the stream-list
-     lock (`0x85e95`) and walks the streams again, taking each
-     default-mode stream's lock (`0x85f7a`, skipped for
-     `_IO_USER_LOCK`) and, **only for a stream that is buffered and has
-     an orientation** (`_mode` nonzero, tested at `0x85efe`: a stream
-     that no input or output operation has used yet is skipped), making
-     it unbuffered through its `setbuf` operation (the call at
-     `0x8604e`), which writes any output buffered since the first pass,
-     and releasing the lock (`0x85f30`); it releases the list lock at
-     `0x860a6`. So the contract performs a second traversal under
-     `streamList`: for each stream on the list at that point (list
-     membership, as in the first pass, 2.6), its `syncAcq` and `syncRel` in
-     default mode and, between them, for an oriented buffered stream
-     only, the output event of its pending bytes and the switch to
-     unbuffered output, after which a write by a thread still running is
-     written at once. **A pushback area is discarded first, on every
-     visited stream**: before its unbuffered and orientation tests (at
-     `0x85ef3`), whatever the stream's buffering, `_IO_cleanup` frees
-     the stream's backup area and, if the stream is reading from it
-     (`_IO_IN_BACKUP`, tested at `0x85f9b`), switches it back to the main
-     get area (`0x86078`), so this happens on an already-unbuffered
-     stream too, not only before `setbuf`, so the pushed-back bytes are dropped and the
-     sync below starts from the main buffer's position, not the logical
-     one that counts them (observed: on an already-unbuffered
-     `fopencookie` stream, which the first pass did not sync, a later
-     read by a second-pass callback returns `b`, not the pushed-back `X`;
-     and a first-pass callback reads `b` and
-     pushes back `X`, and the second pass's seek callback sees file
-     offset 2, not 1). **The switch syncs input first**: the pinned
-     `_IO_default_setbuf` calls the stream's sync operation before
-     changing the buffer, and for a stream with unread input that sync
-     seeks back to the logical position, with the effects of the null
-     flush's input sync (2.6: pushed-back characters and buffered input
-     dropped, the file repositioned, `errno` written on failure), but
-     **without the descriptor condition**: a foreign component's
-     `fopencookie` input stream with unread data, which `fflush(NULL)`
-     skips for its negative descriptor, has its seek function called
-     here (observed). So the second-pass contract performs that sync,
-     including the call-in to a foreign seek function and its effects,
-     and a regression checks that the seek callback of such a stream runs
-     during `exit`, and a variant with a byte pushed back after the
-     first pass visited the stream checks the offset the callback sees. **The switch can fail**: the pinned
-     `_IO_default_setbuf` first syncs the stream and returns before
-     marking it unbuffered when that sync fails (a seek error on an
-     input stream, say), so the contract has a failure branch in which
-     the stream keeps its buffer and later writes stay buffered.
-     Observed with two `fopencookie` input streams whose seek fails: the
-     first still had its 8192-byte buffer when the pass visited the
-     second, while a successful switch leaves a one-byte buffer. A
-     regression makes that failing sync and checks that a later write to
-     the stream is not written at once. A stream unoriented when the pass visits it stays
-     buffered, so a first write to it after the visit stays in its
-     buffer, and is lost at `Event.exit` unless the writer flushes it;
-     the pass **makes every stream it visits byte-oriented** (`_mode =
-     -1`, the store at `0x85f06`, reached on both paths, after `setbuf`
-     too, so a wide-oriented stream becomes byte-oriented) before
-     releasing its lock, so after the visit `fwide(stream, 0)` is
-     negative and wide output to it fails. Every step of both passes may block on a stream lock, or
-     on the list lock, that another thread holds, while the other
-     threads keep their steps. Regressions: a worker holds the
-     default-mode `stdout` through `flockfile`, with output pending,
-     while the last handler returns, and the process does not end until
-     the worker's `funlockfile`, and then writes the output; and a
-     fixed schedule in which the first pass has visited stream `A` and
-     blocks on a later stream `B` that a worker holds, the worker writes
-     to `A` and releases `B`, and the bytes written to `A` appear before
-     the process ends; and a fixed schedule in which the second pass
-     visits a stream `C` that no thread has used, then blocks on a
-     stream a worker holds, the worker makes `C`'s first write and
-     releases its stream, and the process ends without `C`'s bytes; the
-     same schedule has the worker call `fwide(C, 0)` after the visit and
-     checks that it is negative, and a variant starts with `C`
-     wide-oriented (`fwide(C, 1)` before exit) and checks the same. **Only after that cleanup** does the environment perform `Event.exit 0 ops` (0, as
+     returned, the streams are flushed and closed** (7.22.4.4p4: "all
+     open streams with unwritten buffered data are flushed, all open
+     streams are closed"). The contract makes that one environment step
+     per stream, writing out its pending bytes as its output event; how
+     the runtime walks and locks its streams is runtime-internal
+     behaviour, a premise in `docs/TRUST.md` and not modelled (the
+     2026-12-17 scope ruling). A regression has output pending on
+     `stdout` when the last handler returns and checks that it is
+     written before `Event.exit`. **Only after that cleanup** does the environment perform `Event.exit 0 ops` (0, as
      for `exit(EXIT_SUCCESS)`; an `exit` call or a return from `main`
      carries its own status, 5.2). The
      handler order is a **live list** (7.22.4.4p3: reverse order of
@@ -1541,8 +1426,8 @@ tables, and C++ cleanups (destructors and `catch` blocks) that
      the list is found empty, even when no handler was ever selected)
      and a `syncRel`. A regression has a worker write a payload and
      register an `at_quick_exit` handler, then normal exit, with no
-     `atexit` handler, reads the payload in the stream cleanup (from a
-     foreign stream's callback) with no race. The ordering then runs both
+     `atexit` handler, reads the payload in the `at_quick_exit` handler
+     of a later `quick_exit` from another worker with no race. The ordering then runs both
      ways: a handler's earlier writes are ordered before a later
      registration's reads. A fixed-schedule regression has one handler
      write a plain payload and a worker register after the next release
@@ -1585,8 +1470,8 @@ tables, and C++ cleanups (destructors and `catch` blocks) that
      same `__new_exitfn` test, so once either exit path has closed
      registration, `atexit` and `at_quick_exit` both return nonzero.
      Regressions: a worker calls `atexit`, and another `at_quick_exit`,
-     while the exiting thread is blocked in the stream cleanup on a
-     lock the worker held, and both calls return nonzero and neither
+     after the exiting thread has closed registration, and both calls
+     return nonzero and neither
      handler runs; and a fixed schedule in which a
      worker registers a handler after the last handler returns and
      before the cutoff step, and that handler runs. A test registers a handler that
@@ -1918,9 +1803,7 @@ harness checks it at startup.
   waiter's reload and one between its wake and its reload, and each
   expects `wrong`; a control orders the reset after the waiter's
   return (it signals the resetting thread with a release store, which
-  the resetter acquires) and expects the rerun of 1.2.29. Tests restore
-  a completed flag's bytes with an ordinary write and check that the
-  initialiser does not run again, and assign a fresh `ONCE_FLAG_INIT`
+  the resetter acquires) and expects the rerun of 1.2.29. Tests restore a completed flag's bytes with an ordinary write and check that the next `call_once` returns normally, acquires the original completion, and leaves the initialiser's invocation count at one, and assign a fresh `ONCE_FLAG_INIT`
   flag's value after a completed call and check that it does, and an
   unordered reinitialisation and one over a claimed generation, which
   are a mismatch. The rerun departs from 7.26.2.1p2 (1.2.29), and
@@ -1928,9 +1811,7 @@ harness checks it at startup.
   initialised again in the same storage, without the C object's
   lifetime ending, has a new key, and inherits none of the old
   initialisation's releases. The same holds for a new mutex at the
-  address of a dead one. A test destroys and re-initialises a mutex in
-  place and checks that a lock after it orders nothing the old mutex
-  protected. **Synchronisation objects are opaque and readable** (D14, a
+  address of a dead one. A contract-level test destroys and re-initialises a mutex in place and checks that the new generation's key differs from the old one and that the new lock's acquired releases contain none of the old generation (a payload read cannot show this: the ordering that makes the reinitialisation legal can carry the payload). **Synchronisation objects are opaque and readable** (D14, a
 coordinator ruling). For a live `mtx_t`, `cnd_t` or `once_flag`:
   1. **every library call on the object** (`mtx_init`, `mtx_lock`,
      `mtx_trylock`, `mtx_timedlock`, `mtx_unlock`, `mtx_destroy`,
@@ -1943,10 +1824,7 @@ coordinator ruling). For a live `mtx_t`, `cnd_t` or `once_flag`:
      changes nothing (`call_once` on a completed flag, and `cnd_signal`
      or `cnd_broadcast` with no waiter, which 7.26.3.4p2 and 7.26.3.1p2
      make do nothing and the pinned glibc leaves after reading the
-     waiter count; a regression signals and broadcasts a condition
-     variable with no waiter while another thread reads its
-     representation unordered, and expects no race, which an update
-     would make `wrong`), and otherwise
+     waiter count; a regression orders `cnd_init` before two threads by their creation, then has one signal and broadcast the condition variable with no waiter while the other reads its representation unordered with those calls only, and expects no race, which an update would make `wrong`), and otherwise
      an update that writes bytes the environment chooses (the library's
      representation). **Initialisation is the exception**: `mtx_init`
      and `cnd_init` write the whole object with an ordinary, non-atomic
@@ -1980,8 +1858,7 @@ coordinator ruling). For a live `mtx_t`, `cnd_t` or `once_flag`:
      signallers, say). So the check accepts any representation that
      one of the environment's updates of the current generation wrote
      and that no program write visible to the thread has replaced;
-     only bytes no such update wrote are a mismatch. A test runs the
-     two-signaller schedule without a drain and expects no `wrong`.
+     only bytes no such update wrote are a mismatch. A test seeds two waiters, so that both signals update the object, keeps the first signaller's update buffered, and checks that the second signal reads the previous representation and succeeds, with no `wrong`.
      **Only a representation mismatch is rejected**: a store of the same value,
      or a write followed by restoring the old bytes, leaves an object
      the library cannot tell apart from the one it wrote, and the call
@@ -2000,8 +1877,7 @@ coordinator ruling). For a live `mtx_t`, `cnd_t` or `once_flag`:
   release/acquire hand-off; a read of a mutex's bytes after `mtx_lock`
   on one thread, which the source allows to see any bytes; an
   unordered read of the bytes during another thread's lock, which
-  races; a read of a completed `once_flag`'s bytes concurrent with a
-  `call_once` on it, which does not race; a program write of different
+  races; a read of a completed `once_flag`'s bytes, by a thread that a separate release/acquire hand-off orders after the completion, unordered with a late `call_once` on it, which does not race; a program write of different
   bytes to a live mutex followed by `mtx_lock`, which goes `wrong`; and
   a write of the same bytes followed by `mtx_lock`, which is defined. `cnd_destroy`'s precondition is
   7.26.3.2p2's (no thread is still blocked on the condition variable),
@@ -2012,11 +1888,12 @@ coordinator ruling). For a live `mtx_t`, `cnd_t` or `once_flag`:
   writes and bookkeeping are not modelled: the whole-object access
   covers them, and the coordinator's ruling D14 settles findings about
   them;
-- `exitFuncs` and `streamList`, one each per process, for the
-  exit-handler list (2.1) and the stream list (2.6). They are
-  constructors of their own in C2e's `Key`, so they cannot coincide
-  with another key; a stream's own state uses `obj g` with the stream's
-  generation (2.6), like a mutex's;
+- `exitFuncs`, one per process, for the exit-handler list (2.1). It
+  is a constructor of its own in C2e's `Key`, so it cannot coincide
+  with another key. Streams have no channel: their internal locking is
+  a `docs/TRUST.md` premise, not modelled (2.6, the 2026-12-17 scope
+  ruling), so Part A's `streamList` key and strengthening 1.2.22 have
+  no contract that uses them;
 - `byte a g`, for the allocator, by address and **deallocation
   generation** (below). Ordering across lifetimes is the allocator's
   purpose (7.22.3p2), so these keys survive the objects. Each
@@ -2084,9 +1961,7 @@ The contracts use them like this:
   the handle through it. **A foreign component's spawn registers its
   handle too**: a foreign factory that creates a joinable worker and
   returns its handle makes, in the same response, the `spawn` of the
-  new `TId` and an environment operation that installs the handle in
-  the map (`EnvOp.threadHandle h t`), so a compiled caller's join
-  resolves it and acquires the worker's end release. **Every `spawn`
+  new `TId` and an environment operation that installs the handle in the map (`EnvOp.threadHandle h t`), so a compiled caller's join resolves it and acquires the worker's end release. **A worker the factory created detached** gets `EnvOp.threadDetached h` in that same response, so a compiled join of it while it runs is `wrong` and its handle can be reused once it ends; a mixed-unit test checks both. **Every `spawn`
   counts in the runtime's thread count**: the count rises at the
   `spawn` itself when no named creation contract's pending step has
   already raised it for that thread (a foreign factory's spawn), and
@@ -2259,9 +2134,7 @@ The contracts use them like this:
   the request could not be honored"). The deadline is checked only on
   the path that would wait: a recursive mutex already owned by the
   caller is relocked whatever `*ts` holds (observed: `thrd_success`
-  with `tv_nsec` equal to 10⁹, and two unlocks then free it), while a
-  non-recursive one owned by the caller gives `thrd_error` at once
-  (observed). So when the mutex is owned by another thread, or is
+  with `tv_nsec` equal to 10⁹, and two unlocks then free it), while a non-recursive one owned by the caller gives `thrd_error` at once for such a malformed deadline (observed). With a valid deadline a self-owned non-recursive mutex times out instead (observed: `thrd_timedout` for a valid expired deadline), 7.26.4.4p3's timeout branch, and a control checks it. So when the mutex is owned by another thread, or is
   non-recursive and owned by the caller, and `*ts` has `tv_nsec` outside
   [0, 10⁹), the contract completes the call with `thrd_error`, with no
   `syncAcq`, no change of owner or depth, and no wait; a recursive
@@ -2353,8 +2226,7 @@ The contracts use them like this:
   before it leaves the frames outside it, and an automatic flag of an
   outer frame is still live then. So in phase 1, the reset precedes the
   retirement of every automatic block of frames that enclose the
-  `call_once`, and a waiter retries from the
-  start, possibly as the effective caller, with no completion acquire.
+  `call_once`, and a waiter retries from the start, possibly as the effective caller, with no completion acquire. **Nested effective calls reset innermost first**, by the same unwind order: when an initialiser makes an effective `call_once` on another flag and that inner initialiser ends the thread, the inner flag is reset while the outer initialiser's frame, and any local inner flag in it, is still live, and the outer flag after it. A test nests a local inner flag in an outer initialiser and checks that a peer's retry of the outer flag reruns its initialiser.
   A test has the first thread exit inside its initialiser, joins it,
   and checks that a second `call_once` runs the initialiser; another
   has a TSS destructor of the exiting thread wait for an atomic
@@ -2456,9 +2328,7 @@ The contracts use them like this:
   keyed by byte address. `free`, and `realloc` when it deallocates the
   old object (7.22.3.5p2: the old object is deallocated, whether or not
   the new one is at the same address), perform `syncRel` on the channel
-  of every byte of the old region. `malloc`, `calloc`, `realloc` and
-  `aligned_alloc`, when they return a region, perform `syncAcq` on the
-  channel of every byte of it. **The acquire is, for each byte, the
+  of every byte of the old region. `malloc`, `calloc`, `realloc` and `aligned_alloc`, when they return a region, perform `syncAcq` on the channel of every byte of it. **`calloc`'s extent is the checked product** of its arguments: when it overflows `size_t` the call returns null and sets `errno` to `ENOMEM`, with no allocation and no acquire (observed: `calloc(SIZE_MAX / 2 + 2, 2)`); a test checks that apart from a zero factor such as `calloc(SIZE_MAX, 0)`, which takes the zero-size path. **The acquire is, for each byte, the
   release of that byte's last deallocation** (its generation's key,
   above): a reuse without it is the environment's violation, and one
   that acquires an older generation as well is not allowed either. A
@@ -2482,9 +2352,7 @@ The contracts use them like this:
   `aligned_alloc` one that is also a multiple of its `alignment`
   argument when that is a power of two; a misaligned result is the
   environment's violation, which a negative contract test checks.
-  **The size need not be a multiple of the alignment**: C17's
-  7.22.3.1p2 (after DR 460) requires a null result only for an
-  unsupported alignment, and the pinned glibc returns a non-null,
+  **The size need not be a multiple of the alignment**: C17's 7.22.3.1p2 (after DR 460) imposes no condition relating the size to the alignment (its null result is for an unsupported alignment, besides the allocation failure of 7.22.3p1), and the pinned glibc returns a non-null,
   suitably aligned pointer for `aligned_alloc(64, 65)` (observed), which
   the contract allows; a regression checks it. **An unsupported
   `aligned_alloc` alignment is a runtime departure.**
@@ -2737,23 +2605,18 @@ thread is started". So:
   registers, on the acting thread, a block of `n` bytes at `a` inside
   that thread's own TLS area, shared with the program. It is the one
   allocation allowed inside a reserved TLS area, and only the owning
-  thread's (2.4). The block is created with the bytes the slot holds
-  at that point, so a value the library wrote there before (an
+  thread's (2.4). The block is created with the bytes the slot holds at that point as the acting thread sees them, its own still-buffered writes included (sharing needs no drain), so a value the library wrote there before (an
   `ERANGE` from an earlier `strtol`) is what the program reads first.
   It lives until the thread ends, and a later call returns the same
-  block. A test overflows `strtol` before the first `errno` access and
-  checks that the first read sees `ERANGE`. A test has two threads each set and
+  block. A test overflows `strtol` before the first `errno` access, schedules that access while the `ERANGE` write is still in the thread's buffer, and checks that the first read sees `ERANGE`. A test has two threads each set and
   read `errno` through `__errno_location`, and checks they see their own
-  values. **Once the slot is shared, the library's writes to it have
-  origin `prog`**: `errno` is the program's object (7.5p2: a modifiable
+  values. **Once the slot is shared, a library call made on the program's behalf writes it with origin `prog`**, by the same origin rule as before sharing (2.6; a foreign worker's call on its own account writes it with origin `env`): `errno` is the program's object (7.5p2: a modifiable
   lvalue with thread storage duration, "set to a positive error number
   by several library functions"), and a call that sets it acts on the
   program's object on the program's behalf, as with an argument
   buffer (2.6). So if thread A publishes `&errno` and thread B reads it
   without synchronisation while A's `strtol` overflows, the race is the
-  program's (`wrong`), not the environment's. A test runs that program
-  and expects `wrong`; with a release/acquire hand-off after the call it
-  expects `ERANGE` and no race. **Writes made before the slot is
+  program's (`wrong`), not the environment's. A test runs that program and expects `wrong`; with a release/acquire hand-off after the call it expects `ERANGE` and no race. Its foreign counterpart has a foreign worker share `&errno` and then overflow `strtol` on its own account while a compiled peer reads the slot unordered, and expects `envWrong`. **Writes made before the slot is
   shared keep their race records**: sharing the address supplies no
   happens-before edge. **The library's accesses to a private slot are
   recorded where they happen**, by an operation of their own,
@@ -2768,8 +2631,8 @@ thread is started". So:
   the slot is private but leaves a record with the acting thread's
   clock at that point (contracts cannot read clocks, so the record
   cannot be made afterwards). The position matters: a read before a
-  stream release is ordered before a peer that acquires the stream,
-  and the same read after the release is not. The slot also has a
+  mutex release in the same call path is ordered before a peer that
+  acquires the mutex, and the same read after the release is not. The slot also has a
   record **seeded at thread start**, its initialisation as a write of
   the new thread at the start of its clock (as for the units' TLS,
   above). **The initial thread's slot starts at zero** (7.5p3): the
@@ -2834,9 +2697,7 @@ own stack region with a guard page, and its own static TLS area.
 **Milestone 10 covers static TLS only**: the local-exec and initial-exec
 models that `docs/PROFILE.md` gives executables. Under them every
 thread-local symbol of the units is at a fixed offset from the thread
-pointer, which the checks below rely on. The general- and local-dynamic
-models for shared libraries allocate a module's block for a thread on
-first use, through `__tls_get_addr`. Modelling them needs a TLS map that
+pointer, which the checks below rely on. The general- and local-dynamic models reach a module's block through `__tls_get_addr`, which also allocates it on a thread's first use when the module was loaded after the thread started. Modelling them needs a TLS map that
 the environment extends lazily, through that call's contract. That is
 decision D11. The
 environment provides the stack and the TLS area at spawn:
@@ -2849,8 +2710,7 @@ pins the source's TLS addresses (2.3). The rest of the layout is a
 the initial `rsp`, and the TLS area, laid out as the psABI's TLS
 supplement specifies (variant II: the TLS blocks below the thread
 pointer). That witness is chosen by the environment and checked by the spawn rule,
-not part of the event. A test checks that a target spawn with a valid
-layout and the source spawn of the same `t` give equal traces. The loader assumption (`Open.LinkLoaded`) still describes only
+not part of the event. A test checks that a target spawn with a valid layout and the source spawn of the same `t` and `base` give operation lists that match by identity after the ABI switch (6.2), the creation contract's surrounding operations included. The loader assumption (`Open.LinkLoaded`) still describes only
 the initial thread. For later threads, these facts are **premises of
 the target's `spawn` step**: the target has a `spawn` transition only
 for a layout that satisfies them. They cannot be the source's
@@ -2873,8 +2733,7 @@ assumption:
   misaligned instance would give the target an address the source
   cannot have;
 - **the stack region and the TLS area lie inside the source's address
-  space**: every byte of each is below `Mem.addrBound` (and above the
-  null page), which `Mem.ValidAddr` requires of every source block
+  space**: every byte of each is below `Mem.addrBound`, which `Mem.ValidAddr` requires of every source block with its bounds and alignment (it excludes address zero only; keeping the regions above the null page is a separate target layout requirement of the same `spawn` premise)
   (`VerifiedCCSpec/C/Mem.lean`, the placement rules), so every address
   of a thread's automatic or thread-local object that the target can
   reveal is one the source can have. A regression rejects a `spawn`
@@ -2939,8 +2798,7 @@ that thread**, which may write it silently, as `Scribble` allows for
 private bytes; no other thread's environment step may touch it.
 **Tracked slots are the exception from the start**: the bytes of a slot
 the contracts model, `errno`'s among them, are never `Scribble`-able,
-even before any `tlsShare`; every write to them is a checked `tlsPriv`
-operation of a contract that says so. Otherwise, after an overflowing
+even before any `tlsShare`; every write to them is checked, by a contract that says so: a `tlsPriv` operation while the slot is private, and the shared block's write (2.3) once `tlsShare` has shared it. Otherwise, after an overflowing
 `strtol` records its private write of `ERANGE`, a later foreign call on
 the thread could overwrite the slot silently, and the first
 `__errno_location` would expose a value the source has no write for. A
@@ -3011,8 +2869,7 @@ they constrain, and `fsBase` is not among them. The concurrent rules add
 thread with the thread pointer that `spawn` registered for it. A
 foreign call that changed it would redirect `%fs`-relative accesses to
 another thread's TLS while the source keeps the old map. A test makes a
-TLS access after a foreign call and after a call-in. When the
-thread ends, they are released. The source's TLS blocks for the thread
+TLS access after a foreign call and after a call-in. When the thread ends they are released, except the last thread's, which stay reserved through exit processing until `Event.exit` (above). The source's TLS blocks for the thread
 correspond to these addresses: the simulation reveals them there, as
 `Main.pins` does for static objects.
 
@@ -3021,11 +2878,9 @@ and it is the same permitted fault (`Beh.fault`) for the whole process.
 
 ### 2.5 Trace events carry the thread, and contracts see it
 
-The concurrent semantics' events are `TEvent := TId × Event`. The
-`Event` constructors are unchanged, with one addition, `Event.threadEnd
-ops`. `EnvOp` gains `spawn`, `syncRel`, `syncAcq` and the atomic
+The concurrent semantics' events are `TEvent := TId × Event`. The `Event` constructors keep their shape, with one addition, `Event.threadEnd ops`; the call events also gain the fields 6.2 uses to select a contract, the recorded site and the direct-call bit, kept in the pending-call state too, which C2e adds with the shared interface (section 9). `EnvOp` gains `spawn`, `syncRel`, `syncAcq` and the atomic
 operations of 2.6. Calls between our units remain internal and have no
-event. Atomic accesses are not events: they are internal steps, just as
+event. Atomic accesses are not events (a `volatile` atomic access still makes its volatile event, and a helper call is a call event with its operation label): they are internal steps, just as
 ordinary memory accesses are (5.1.2.3p6 lists `volatile` accesses, file
 output and interactive devices as the observable behaviour; atomic
 accesses are not on that list).
@@ -3072,22 +2927,13 @@ its whole location:
   the whole object, a read or an update;
 - **copy-register forms for the `libatomic` helpers**:
   `EnvOp.aloadR a n r o`, `EnvOp.astoreR a n r o` and
-  `EnvOp.armwR a n rOld rNew o (ret : Option Addr)`, whose labels carry
-  the address, the length, the register numbers, the order and the
-  result buffer, and no bytes. With `ret = some r` the RMW writes the old
+  `EnvOp.armwR a n rOld rNew o (ret : Option Addr) (val : Option Addr)`, whose labels carry the address, the length, the register numbers, the order, the result buffer and the desired buffer, and no bytes. The exact-width form has `val = none`, its `rNew` coming from the register. With `ret = some r` the RMW writes the old
   value to `*r` (an ordinary write, origin `prog`) **inside the
-  operation, before its release snapshot is taken**, and on the lock
-  path **as its own pending step while the locks are held**: the
-  acquiring read of the object fixes the entry the RMW follows, the
-  `*ret` copy and then the `*val` read are separate steps, and the
-  install with its publication comes last. No other store to the
-  object can come between, since every access to an object over 16
-  bytes takes its hashed locks (5.2), but a plain access to the result
-  buffer can: a peer can read a shared `*ret` and call `_Exit` before
-  the first unlock, and the target prefix has the copy and no install.
-  A fixed-schedule regression runs that schedule on a 24-byte exchange
-  and checks that the source prefix has the acquiring read and the
-  `*ret` write, with its race verdict, and no install; and the lock-path
+  operation, before its release snapshot is taken**. The call is one
+  step (the `docs/TRUST.md` premise of the 2026-12-17 scope ruling: each `libatomic` helper call is one atomic step for C-observable effects, and an `_Exit` inside a helper is outside the model); the order of its accesses still decides which clock
+  each is checked with: the acquiring read of the object fixes the
+  entry the RMW follows, then the `*ret` copy, then the `*val` read, and
+  the install with its release comes last; and the lock-path
   form also takes the desired buffer, `val = some v`, and **fills
   `rNew` by reading `*v` inside the operation, after the acquire and
   the `*ret` write**. The order is the pinned 24-byte lock-path
@@ -3233,8 +3079,7 @@ whatever the outcome. On the lock path it compares first and reads
 `*pd` only on success. The contract allows exactly the taken path's
 access sequences. The exact-width path reads `*pe` first for 1, 2, 4
 and 8 bytes. **For a naturally aligned 16-byte object `*pd` comes
-first**: the generic helper loads both halves of `*pd` (at `0x2852` and
-`0x2855`) and then tail-calls `__atomic_compare_exchange_16`, which
+first**: the generic helper loads `*pd` and then tail-calls `__atomic_compare_exchange_16`, which
 reads `*pe`. The access-order tests cover each order. Neither path
 retries. The exact-width `lock cmpxchg` succeeds or fails on the
 object's own bytes, and the lock path compares and copies under its
@@ -3254,21 +3099,8 @@ release-stores the value an acquire compare-exchange compares equal
 to is ordered before the helper's `*pd` read; a successful-CAS
 regression checks that beside the mismatch test. On success it writes the `*pd` register as
 an RMW with order `s`. On failure it reads with order `f` and writes
-the entry's bytes to `*pe` with `writeRep`. **The write-back is its
-own pending-call step**, on both paths, as for the inline operation's
-pending phase (4.1) and the exchange's result copy (C4c): the pinned
-8-byte exact-width path executes `lock cmpxchg` at `0x2829` and stores
-to `*pe` on failure at `0x2838`, and the lock path's `memcpy` to `*pe`
-follows its `memcmp`, so a peer can read `*pe` and call `_Exit` in
-between, and the target trace has the comparison and no write-back.
-So `acas` is one operation in the label, but the machine performs its
-accesses as `envStep`s of the calling thread while the call is
-pending, each read and the comparison its own step in the path's
-order above, and on failure the `writeRep` of the saved entry bytes a
-last one. A fixed-schedule regression lets a peer read `*pe` and call
-`_Exit` after the failed 8-byte comparison and before the write-back,
-and checks that the source execution has the failure read, no write
-of `*pe` and no race. Copy registers are
+the entry's bytes to `*pe` with `writeRep`. The call is one step (the `docs/TRUST.md` premise of the 2026-12-17 scope ruling: each `libatomic` helper call is one atomic step for C-observable effects, and an `_Exit` inside a helper is outside the model), so the write-back is part of it; the
+path order above decides only which clock each access is checked with. Copy registers are
 numbered, so reading `*pd` does not overwrite the saved `*pe`. A test
 runs a guaranteed mismatch on the lock path while another thread writes
 `*pd` unsynchronised, and checks that there is no race. A lock-free failed
@@ -3296,17 +3128,13 @@ of the inline one: a runtime-order compare-exchange can reach
 `libatomic` after a cast removes `const`, and the helper's
 `lock cmpxchg` can fault on a read-only word even when the comparison
 fails. The contract requires write permission on the object whatever the
-outcome, **checked at the comparison phase**, not as a call
-precondition: on the pinned four-byte path the helper reads
-`*expected` and `*desired` before its `lock cmpxchg`, so those reads
-come first, in path order, each race-checked with its own verdict, and
-the writability `wrong` comes at the comparison, as for the inline
-operation (4.1). A regression makes a helper compare-exchange fail on a
-`const` object and expects `wrong` at the comparison; a control with
-readable buffers lets a peer call `_Exit` after the buffer reads and
-before the comparison, and expects the reads and no `wrong`; another
-has a foreign write race with the `*expected` read on a `const` object,
-and expects `envWrong` at the read, not the writability `wrong`. **The
+outcome. The call is one step (the `docs/TRUST.md` premise of the 2026-12-17 scope ruling: each `libatomic` helper call is one atomic step for C-observable effects, and an `_Exit` inside a helper is outside the model), so the check is the step's,
+and 3.3's precedence orders it with the step's buffer-access verdicts:
+a foreign write that races with the `*expected` read on a `const`
+object gives `envWrong` only if no `prog`-with-`prog` violation is
+found, and the writability `wrong` is the program's. A regression makes
+a helper compare-exchange fail on a `const` object and expects `wrong`.
+**The
 caller's buffers are checked on the path that accesses them**, with
 the program charged: a `writeRep` to `*pe` after a mismatch, into an
 object that is not writable (a `const` `expected` reached through a
@@ -3387,381 +3215,24 @@ gives:
   library write through a `const` argument racing with another
   thread's read and expects `envBad`. The contract marks each
   operation's origin, and a contract that keeps a caller's pointer
-  marks the later accesses through it `prog`. It is the calling thread's access, made for the
-  program, and a race with it is the program's data race: `wrong`, as
-  in C17, where `memset(p, …)` on one thread and an unsynchronised read
-  of `*p` on another race;
-- **stream locks.** Each stream has a reentrant lock that every
-  function that reads, writes, positions or queries the position of the
-  stream takes while it accesses it (7.21.2p7–8). The pinned glibc's
-  lock is a lock word taken with `lock cmpxchg` and released with
-  `xchg`, so a release and the next acquisition order the threads'
-  other memory too, which C17 does not promise (strengthening 1.2.22,
-  outside the C17 corollary, 6.2). So the contract
-  of each such function performs `syncAcq` on the stream's `obj` key
-  (all its releases so far) before **the accesses it makes under the
-  lock** and `syncRel` after them, **on the paths that take the lock**.
-  Accesses made before the lock is taken are not ordered by it (on the
-  pinned glibc `fputs` scans its string with `strlen` before taking
-  the lock; section 12, round 102). **The stream lock has an
-  owner and a depth** in the stream generation's contract state, as a
-  recursive mutex has (the pinned lock records the owning thread and a
-  count, and a thread that already owns it only adds to the count, at
-  `0x84157` in `_IO_file_underflow` and likewise in the other paths):
-  the step that takes it is enabled only when there is no owner, or
-  the caller owns it (depth + 1, with no `syncAcq`); the release
-  lowers the depth and performs `syncRel` and clears the owner only at
-  zero. **The depth is the pinned lock's count, an integer that a free
-  lock keeps**: taking a free lock by `flockfile` or a stream
-  function sets the owner and adds one to the count, which it does not
-  reset, so a count left below zero (by the reopen below) stays off by
-  one; but **`ftrylockfile` sets the count to 1** when it takes a free
-  lock (the store at `0x55142`), which repairs it. A regression makes
-  the unheld caller-managed reopen of 2.6 and then, on one run, a
-  `ftrylockfile`/`funlockfile` pair, after which a peer's
-  `ftrylockfile` succeeds (observed), and on another a
-  `flockfile`/`funlockfile` pair, after which it returns `EBUSY`. `flockfile`, `ftrylockfile` and `funlockfile` (POSIX.1-2017,
-  XSH `flockfile`) take and release the same lock on their own: a
-  thread that holds it through `flockfile` can still call the stream's
-  functions, which only nest, while another thread's call on that
-  stream, and a null flush reaching it, **on the paths that take the
-  lock**, block until the last `funlockfile`; `ftrylockfile` returns
-  nonzero instead of blocking. **`funlockfile` by a thread that does not own the lock is the
-  program's undefined behaviour** (XSH `flockfile`: "the behavior is
-  undefined if a thread other than the current owner calls the
-  `funlockfile()` function"), so that call goes `wrong`, with no change
-  of depth and no `syncRel`; a test has a peer unlock a stream that
-  another thread holds and expects `wrong`. The pinned `_IO_flockfile` takes the lock
-  whatever the stream's locking mode (`lock cmpxchg` at `0x54f5f`), but
-  a caller-managed stream's functions skip it (below), so on such a
-  stream another thread's nonempty `fwrite` and `fflush(NULL)` complete
-  while the explicit lock is held, with no `syncAcq`, and their
-  accesses race with the holder's unless the program orders them. A
-  test has a worker make both calls on a caller-managed stream while
-  its creator holds it through `flockfile`, and checks that they
-  complete. A
-  regression holds a stream through `flockfile` on one thread, makes a
-  nested `fwrite` on it, and checks that another thread's `fwrite`
-  completes only after the `funlockfile`. The pinned `fwrite`
-  returns before locking when `size` or `nmemb` is zero, so that path
-  has no channel operation and orders nothing. **An input call can
-  flush `stdout`**, a stream it does not take as an argument. C17
-  7.21.3p3 says characters of a line-buffered stream are intended to be
-  transmitted when input is requested on an unbuffered stream, or on a
-  line-buffered one that needs characters from the host. The pinned
-  `_IO_file_underflow` (at `0x840e0`) does this: when the stream it
-  fills is unbuffered or line-buffered, it takes `stdout`'s lock
-  (`lock cmpxchg` at `0x84166`, skipped for `_IO_USER_LOCK`) **before**
-  it looks at `stdout`'s mode; then, only if `stdout` is linked,
-  line-buffered and writable (the test at `0x84192`), it writes
-  `stdout`'s pending output (the call at `0x84382`); and it releases the
-  lock (`xchg` at `0x841da`) in either case, before it reads. So the
-  contract of an input call that refills an unbuffered or line-buffered
-  stream always performs, in default mode, the `syncAcq` and `syncRel`
-  on `stdout`'s `obj` key (the lock hand-off), and, only when `stdout`
-  is line-buffered and writable, `stdout`'s flush steps between them:
-  its accesses to `stdout`'s state and buffer and the output event of
-  its pending bytes, before the input event. **The mode test is a read
-  in every case**: the refill reads `stdout`'s flags (first for
-  `_IO_USER_LOCK`, then for the mode) whether or not it flushes, so the
-  contract records that read of `stdout`'s state separately from the
-  conditional flush, with origin `prog` for a caller-managed `stdout`,
-  whose lock it skips. A regression has another thread change
-  `stdout`'s flags with no ordering (a `setvbuf` on the caller-managed
-  `stdout`) while a refill that does not flush runs, and expects the
-  race. A buffered `fputc` that has room in the write buffer is the
-  no-race control: the pinned fast path writes only the write pointer
-  and a buffer byte (`0x7f3b9`–`0x7f3bd`), not the flags, so it does not
-  race with the refill's read. Observed: with `stdout` line-buffered, `stdin`
-  unbuffered, and both output streams appending to one file, `printf("x")`,
-  then `fgetc(stdin)`, then a write of `y` to `stderr` leave `xy`. A
-  regression checks that the pending bytes appear before the input
-  call returns, and another, with `stdout` fully buffered, that they do
-  not, and that the lock hand-off still happens: a plain write before
-  one thread's `fwrite` to the fully buffered `stdout` and a read after
-  another thread's later `fgetc` on unbuffered `stdin` do not race. **`fflush(NULL)` acts on
-  every stream** (7.21.5.2p3: all streams for which the behaviour is
-  defined), **and returns `EOF` if any of them failed** (7.21.5.2p4):
-  the pinned `_IO_flush_all` keeps an `EOF` from a stream's write
-  (`0x85d25` to `0x85d2d`) and a nonzero result of an input sync
-  (`0x85c32` to `0x85c39`) as its result while it goes on to the later
-  streams, so the contract's result is `EOF` when any stream's flush
-  fails or any input sync returns nonzero, and 0 otherwise, with every
-  later stream still flushed; a regression has a failing stream (a
-  foreign cookie stream whose write fails) before a buffered one, and
-  checks the `EOF` result and the later stream's output. Its traversal: its contract is, for each open output or update stream
-  whose last operation was not input, in an order the environment
-  chooses, that stream's steps as for a one-stream call (its `syncAcq`,
-  its accesses to the stream's state and to a `setvbuf` buffer, its
-  `syncRel`, in default mode; in caller-managed mode the same accesses,
-  with origin `prog`, and only the lock and the channel operations
-  left out, since the pinned `_IO_flush_all` skips just the lock for
-  `_IO_USER_LOCK`, at `0x85c92`, and still flushes; a test checks that
-  a caller-managed stream's buffered output is written by
-  `fflush(NULL)`). **Lock
-  traversal is separate from the flush**: the pinned `_IO_flush_all`
-  takes the lock of every default-mode stream (at `0x85caa`) before it
-  looks at the stream's state, input-only streams included, so the
-  contract performs the `syncAcq` and `syncRel` on every open
-  default-mode stream, and the flush accesses only on the eligible ones.
-  **The eligibility test reads every stream's state**: to decide
-  whether to flush or sync, the pinned `_IO_flush_all` reads the
-  stream's orientation and buffer pointers (`0x85cc4` to `0x85cf2`) on
-  every stream it visits, a caller-managed one included, whose lock it
-  skips. **The reads follow the branch taken**: for a stream with a
-  negative descriptor and no pending output, the pinned `_IO_flush_all`
-  branches at `0x85ce4` before it reads either input buffer pointer, so
-  the contract records only the reads of the path the stream's state
-  selects (section 12, round 110). A caller-managed, byte-oriented
-  input cookie stream with a negative descriptor and no pending output
-  is the no-race control: a fast-path `fgetc` writes only the input
-  read pointer (`0x7f904`), which that path does not read. So the
-  contract records those reads on every visited stream,
-  with the same origin as the stream's other accesses (`prog` for a
-  caller-managed stream), apart from the conditional flush and sync
-  effects; a concurrent `fgetc` on a caller-managed input stream then
-  races with a null flush that finds nothing to sync, and a regression
-  checks that race.
-  **The whole traversal holds the stream-list lock.** The pinned
-  `_IO_flush_all` takes glibc's `list_all_lock` (the `lock cmpxchg` at
-  `0x85b9d`) before it walks the list of open streams and releases it
-  after the walk (`0x85b9d` to `0x85d6e`), whatever the streams'
-  locking modes. The same lock is taken when a stream is linked into the
-  list and unlinked from it (`_IO_link_in`, `_IO_un_link`). The design
-  gives the list lock its own contract-state key, `streamList`, separate
-  from every stream's `obj` key: the `fflush(NULL)` contract performs
-  `syncAcq` on `streamList` before the first stream's steps and
-  `syncRel` on it after the last, and the contracts that open or close a
-  stream (`fopen`, `fdopen`, `freopen`, `tmpfile`, `fclose`) perform the
-  same pair around their list update. **The unlink nests the stream
-  lock inside the list lock**: `fclose` calls `_IO_un_link`, which takes
-  `list_all_lock` (at `0x846fc`) and then, for a default-mode stream,
-  the stream's own lock (at `0x84755`), so the close contract's unlink
-  step takes `streamList` first and then the stream's lock with the
-  owner rule (blocking while another thread holds it, nesting for the
-  caller), and keeps `streamList` while it waits; a three-thread
-  schedule has a peer hold the stream through `flockfile`, the closer
-  block in the unlink, and a third thread's `fflush(NULL)` block before
-  its traversal until the peer's `funlockfile` lets the close finish.
-  **The list lock has an owner and
-  a depth in contract state**, as a recursive mutex has (the pinned
-  `_IO_flush_all` compares the owner with the caller and only adds to
-  the count when they match, `0x85b8d` to `0x85bc5`): the step that
-  takes it is enabled only when there is no owner, recording the caller
-  and performing the `syncAcq`, or when the caller owns it, adding one
-  to the depth with no channel operation; a release lowers the depth,
-  and only the outermost one clears the owner and performs the
-  `syncRel`. So a stream callback that opens a stream during the
-  caller's own null flush (a foreign component's `fopencookie` stream
-  whose write function calls `tmpfile()`) nests instead of blocking; a
-  regression flushes such a stream with `fflush(NULL)` and checks that
-  the call completes. **A callback that ends its thread releases the
-  flush's locks**: if a stream callback (a foreign `fopencookie` write
-  function) calls `thrd_exit` during `fflush(NULL)`, the pinned glibc
-  runs `flush_cleanup` (at `0x84610`) in the unwind, which releases
-  `list_all_lock` **once**, by the ordinary counted release, and the
-  stream lock once **only if** the flush's current stream is recorded
-  (`run_fp` non-null) and that stream is default-mode (no
-  `_IO_USER_LOCK`). A caller-managed stream's explicit `flockfile` hold
-  is therefore kept, and so is a default-mode stream's lock when a
-  nested `fflush(NULL)` inside the callback has cleared `run_fp` before
-  the outer callback exits (observed for both: a peer's `ftrylockfile`
-  returns `EBUSY` after the join). So the contract keeps the flush's
-  current stream as contract state, cleared at the end of each stream's
-  step, nested flushes included, and its unwind (phase 1 of `thrd_exit`,
-  2.1) performs one counted release of `streamList`, and of the current
-  stream's lock under those two conditions, before the thread ends
-  (the depth lowered by one, with the `syncRel` and the owner's
-  clearing only when it reaches zero), and later flushes and stream
-  operations proceed (observed: the worker is joined with status 42,
-  the stream's lock can be taken again, and a second `fflush(NULL)`
-  completes); a hold the thread had before the flush survives (observed:
-  with the worker already holding the stream through `flockfile`, a
-  peer's `ftrylockfile` still returns `EBUSY` after the join).
-  Regressions run those sequences and the caller-managed and nested
-  cases. **The second pass of the exit-time cleanup has the same
-  unwind.** `_IO_cleanup` registers `flush_cleanup` again for its
-  second pass (`0x85e77`). It records each visited stream in `run_fp`
-  (`0x85f56`) and clears it after the stream (`0x85f3b`). So a
-  second-pass callback (a foreign seek function called by the
-  unbuffering sync) that calls `thrd_exit` gets the same counted
-  releases: one release of `streamList`, and one of the visited
-  stream's lock if that stream is default-mode. The contract keeps the
-  second pass's current stream as the same contract state. A
-  regression gives a default-mode `fopencookie` stream a seek callback
-  that calls `thrd_exit` during an explicit `exit`. A surviving worker
-  joins that thread, checks that its `ftrylockfile` of the stream
-  succeeds, and ends the process with `_Exit` (it was observed to
-  succeed on the pinned runtime). A null flush spans several environment steps (one per
-  stream lock it takes, and it may block on a stream lock another
-  thread holds), and while its caller owns the list lock, another
-  thread's null flush, and its open or close, block before their
-  `syncAcq`. Two null flushes are then ordered
-  one after the other even when every stream is caller-managed, so their
-  accesses (with origin `prog`) to a caller-managed stream's state and
-  buffer do not race, as they do not on the hardware (strengthening
-  1.2.22, which covers this lock too). A regression has two threads each
-  call `fflush(NULL)` with only caller-managed output streams open, one
-  with buffered output, and checks that no race is reported and that the
-  output is written once. Its fixed schedule starts the second flush
-  while the first owns the list lock (the first is held inside its
-  traversal by a default-mode stream whose lock a third thread holds
-  through `flockfile`), and checks that the second does not enter its
-  traversal until the first has released the list lock.
-  A payload write before one thread's `fgetc` on an input stream is
-  then ordered before a read after another thread's later
-  `fflush(NULL)` (strengthening 1.2.22, as for the other stream
-  locks), which a test checks with an input-only stream. **It also
-  syncs input streams**, a runtime departure recorded in
-  `docs/TRUST.md`: C17's null flush covers output and update streams
-  only, but the pinned `_IO_flush_all` calls the stream's sync
-  operation (at `0x85c2f`) on input streams too, **only when unread
-  input remains** in the stream's buffer, pushed-back characters
-  included (the read pointer is below the read end), **and the stream
-  has a file descriptor** (a negative `_fileno`, as for an `fmemopen`
-  stream a foreign component supplies, skips the sync: after reading
-  `a` and pushing back `X`, `fflush(NULL)` leaves `X` as the next
-  character); a stream whose
-  buffered input is exhausted is still locked and released by the
-  traversal, but not synced (observed with a pipe: after reading its
-  only byte, `fflush(NULL)` leaves a cleared `errno` at 0; with one byte
-  unread, or with a byte pushed back by `ungetc` after reading the only
-  one, it sets `ESPIPE`). A regression flushes an exhausted pipe stream
-  with `errno` shared and cleared, and checks that `errno` stays 0 and
-  that no race is reported against a concurrent read of `errno` after
-  a release, and that the lock hand-off still orders a payload. When
-  input remains, the sync drops pushed-back
-  characters and buffered input and repositions the file at the
-  logical position (observed: after reading `a` from a seekable file
-  holding `abcdef` and `ungetc('X')`, `fflush(NULL)` makes the next
-  `fgetc` return `a`, not `X`). **A non-seekable input stream behaves
-  differently** (observed with a pipe holding `abcdef`: after reading
-  `a` and `ungetc('X')`, `fflush(NULL)` returns 0, sets `errno` to
-  `ESPIPE`, and the next reads return `b` and `c`): the pushed-back
-  character is dropped, the buffered input is kept, and `errno` is
-  written: a `tlsPriv` write before `errno` is shared, and, once the
-  thread has evaluated `errno` (2.3), an ordinary write of the shared
-  block with origin `prog`, so a caller that cleared `errno` before the
-  flush sees `ESPIPE`, and an unordered read through a published
-  `&errno` races. A regression shares `errno` before the pipe flush and
-  checks both. **Wide-oriented input streams differ** (the sync of a
-  wide stream works on its wide buffer): after `fgetwc` reads `a` and
-  `ungetwc(L'X')`, `fflush(NULL)` on a seekable file makes the next
-  `fgetwc` return `b` (the pushback dropped, the position after `a`),
-  and on a pipe it sets `errno` to `ESPIPE` but keeps the pushback, so
-  the next two wide reads return `X`, then `b` (observed, GCC 11.5.0 and
-  the pinned glibc). The contract has a wide-stream branch with those
-  results, and wide variants of the seekable and pipe regressions check
-  them. The contract updates each stream by
-  its kind, and regressions check the `fgetc` results for a seekable
-  file and for a pipe, and `errno` after the pipe case. A test has two
-  threads with one buffered output stream each and a caller-provided
-  buffer, and a third that calls `fflush(NULL)`; the flush orders after
-  each stream's earlier writes. **Stream state has generations**, like a mutex's: a stream's state (its `obj` key, its
-  locking mode, its buffer) is created when it opens (`fopen`,
-  `fdopen`, `freopen`, `tmpfile`, and `stdin`, `stdout` and `stderr` at
-  startup) and retired by `fclose`, **and by `freopen`'s close of the
-  old file even when the reopen then fails** (7.21.5.4p4–5 separate
-  the steps; the pinned glibc closes the old descriptor when reopening
-  on a nonexistent path fails, returning null, observed); a test makes
-  that failed `freopen` and checks that a later `fflush(NULL)` neither
-  visits the old stream nor acquires its channel. **A failure before
-  the close retires nothing**: the pinned `freopen` can return null
-  without closing or unlinking the stream, as for a foreign component's
-  `open_memstream` stream (observed: after the failed reopen, `fputs`
-  and `fflush` on it still append to its buffer). So the contract
-  retires the stream at the close step, not at the null result: a
-  failure that comes before the close leaves the stream open, with its
-  generation, lock, locking mode and buffer. **Membership of the null
-  flush's list is tracked apart from being open**: a stream can be open
-  and not on the list that `fflush(NULL)` traverses, as a foreign
-  `open_memstream` stream is on the pinned glibc (section 12, round 103).
-  A regression makes that failed reopen of an `open_memstream` stream
-  and checks that a later write and flush on it reach its buffer, and
-  that `fflush(NULL)` skips it. **A successful
-  `freopen` keeps the lock.** It reuses the same `FILE` object
-  (observed: it returns its argument), so the lock is a property of the
-  `FILE` object, not of the file association: its key, its releases so
-  far, and its owner and depth survive the reopen, which starts a new
-  file association (state and buffer) and resets the locking mode to
-  default (observed: `__fsetlocking(f, FSETLOCKING_QUERY)` gives
-  `FSETLOCKING_INTERNAL` after reopening a caller-managed stream).
-  **Reopening a caller-managed stream releases the lock once**: the
-  pinned `freopen` skips taking the lock on entry, since the stream is
-  caller-managed, and releases it on return, since it no longer is. So
-  the contract lowers the depth by one at the return, **whether or not
-  the caller holds the lock**, with the `syncRel` and the owner's
-  clearing when it reaches zero. When the caller holds it (through
-  `flockfile`), that ends one level of the caller's hold. When nobody
-  holds it, the count goes to −1 with the lock free (1.2.26), so the
-  next thread to take it by `flockfile` or a stream function (count 0)
-  keeps it through its matching release, and every other thread's
-  acquisition then blocks for good, **in a non-nested sequence**: a
-  `ftrylockfile` instead sets the count to 1, so its `funlockfile`
-  releases the lock, and two nested `flockfile` calls raise the count
-  from −1 to 1, so the first `funlockfile` brings it to zero and
-  releases it (observed: a peer's `ftrylockfile` then succeeds)
-  (observed: held at depth one, a peer's `ftrylockfile` fails before the
-  reopen and succeeds after it, with no `funlockfile`; held at depth
-  two, it still fails after the reopen and succeeds after one
-  `funlockfile`; not held, after the reopen and one balanced
-  `flockfile`/`funlockfile` pair on the main thread a peer's
-  `ftrylockfile` returns `EBUSY`, and still does after two more pairs,
-  while the same sequence on a default-mode stream returns 0).
-  **The relink takes the lock in either mode.** After closing the old
-  file and resetting the locking mode, the pinned `freopen` links the
-  stream into the list again (`_IO_link_in`), which takes the
-  stream-list lock and then the stream's own lock, now in default mode.
-  So the contract's relink step performs the `syncAcq` and `syncRel` on
-  `streamList` and, between them, on the stream's `obj` key with the
-  owner rule above: it blocks while another thread owns the lock,
-  nests when the caller owns it, and then hands off as any stream
-  operation does (observed: `freopen` on a caller-managed `tmpfile`
-  that a peer holds through `flockfile` returns only after the peer's
-  `funlockfile`). Regressions: a caller-managed stream that a peer holds
-  through `flockfile`, whose `freopen` does not return before the
-  peer's `funlockfile` and then orders after the peer's earlier plain
-  write; a default-mode stream held through `flockfile` and
-  reopened, whose peer's `ftrylockfile` returns nonzero until the
-  original owner's `funlockfile`; a caller-managed stream held at
-  depth one and reopened, whose peer's `ftrylockfile` then succeeds;
-  the same at depth two, which needs one `funlockfile`; an
-  unheld caller-managed stream reopened, whose next `fwrite` takes the
-  lock; and the same unheld reopen followed by a balanced
-  `flockfile`/`funlockfile` pair, after which a peer's `ftrylockfile`
-  returns nonzero, with a default-mode control that returns 0. The lock ends with the `FILE` object, at `fclose` or at
-  the close step of a failed `freopen`; a later stream at the same `FILE *`
-  address starts a new generation, with a fresh key and the default
-  locking mode, and inherits neither the old releases nor a
-  caller-managed mode. A test closes a caller-managed stream and opens
-  a new one that the runtime places at the same address, and checks
-  that the new one takes the lock and orders nothing from the old
-  stream's last release. **The locking mode is stream state**: a stream switched to caller-managed locking
-  (`__fsetlocking(stream, FSETLOCKING_BYCALLER)`, a glibc extension that
-  a foreign component may call before passing the stream on) sets
-  `_IO_USER_LOCK`, and the pinned `_IO_fwrite` then branches around the
-  lock (at `0x781a5`) even for a nonempty call. The contract keeps the
-  mode per stream and, in caller-managed mode, performs no lock, no
-  drain and no channel operation; its accesses to the stream's state
-  are then made on the callers' behalf, who are responsible for the
-  locking in this mode: they have origin `prog`, as accesses through a
-  call argument do (2.6), so two threads that use the stream without a
-  lock of their own race, and the race is the program's (`wrong`), not
-  the environment's. Tests: a nonempty `fwrite` on such a stream
-  between a payload write and a flag store leaves the payload read
-  racing, and two unprotected writers on one such stream go `wrong`
-  (checked as `wrong`, not `envWrong`). On a
-  stream in the default mode, the ordinary nonempty,
-  non-recursive path takes the lock with `lock cmpxchg` and releases it
-  with `xchg`, so its list has a `drain` at both ends as well. Tests: an
-  empty `fwrite` by the writer between a payload write and a relaxed
-  flag store, with a reader that sees the flag, then makes a nonempty
-  operation on the same stream and reads the payload, which must still
-  race (an invented release on the empty path would order it); and a
-  nonempty `fwrite` drains the caller's pending stores. Concurrent `fwrite` calls on one stream are then ordered, and
-  their writes into a buffer given to `setvbuf` (origin `prog`) do not
-  race. A test runs two threads writing to one stream that has a
-  caller-provided buffer;
+  marks the later accesses through it `prog`. It is the calling thread's access, made for the program. A race between it and a unit's access, or another `prog` access, is the program's data race: `wrong`, as in C17, where `memset(p, …)` on one thread and an unsynchronised read of `*p` on another race. A race between it and a foreign thread's access on its own account (origin `env`) is `envWrong` (3.3), and a step that conflicts with both kinds is `wrong`, by 3.3's precedence; the argument-buffer test has a foreign-reader control that expects `envWrong`;
+- **streams.** 7.21.2p7–8 make each stream's lock the library's: a
+  stream function's accesses to the stream's own state do not race
+  with another's, and the contract makes them as environment-private
+  state, with no channel and no ordering of the threads' other memory.
+  C17 gives none (7.21.2p7–8 restrict races and interleaving, not
+  synchronisation), so a payload written before an `fwrite` and read
+  by a thread that later uses the same stream still races. Accesses
+  through the caller's arguments (the buffer `fwrite` reads, a buffer
+  given to `setvbuf`) have origin `prog`, as above. The runtime's
+  internal locking (glibc's lock word and its drains, the stream list
+  lock, caller-managed locking through `__fsetlocking`, `flockfile`'s
+  counted lock and `freopen`'s handling of it) is a premise in
+  `docs/TRUST.md`, not modelled (the 2026-12-17 scope ruling): the
+  contracts of `flockfile`, `ftrylockfile`, `funlockfile` and `freopen`
+  give their POSIX and C17 results only. A test has a payload written
+  before an `fwrite`, a reader that later writes the same stream, and
+  expects the payload read to race;
 - **the exceptions of the function descriptions** (7.1.4p5 defers to
   them): `strtok` "is not required to avoid data races with other calls
   to the `strtok` function" (7.24.5.8p6), and likewise `rand` and
@@ -6074,8 +5545,7 @@ exists. `docs/TRUST.md` and the module documentation of
 their statements in this milestone, and to keep them** (decision D4).
 They are not corollaries of the concurrent ones. Forbidding `spawn` does
 not make the two source semantics equal: the concurrent machine has
-undefined behaviour the sequential one lacks (mixed-size atomic access,
-1.2.6), and a `wrong` state excuses the target. The `atexit` handlers
+undefined behaviour the sequential one lacks (a named helper call with an invalid runtime order, which the concurrent contract makes `wrong`, 2.6, and the sequential generic contract leaves unchecked), and a `wrong` state excuses the target. The `atexit` handlers
 that reach the last thread's TLS (2.1) are a different case: the TLS
 PR's sequential semantics already ends the initial thread before
 process exit with `EnvOp.threadExit`, which is `envBad`, and
@@ -6084,8 +5554,7 @@ process exit with `EnvOp.threadExit`, which is `envBad`, and
 while the concurrent machine runs the handlers and goes `wrong` only
 at a handler's access to the retired TLS. So in that case the
 sequential verdict comes at an earlier prefix and excuses more, and
-the concurrent theorem constrains the longer prefix. The mixed-size
-case goes the other way. So for single-threaded programs neither
+the concurrent theorem constrains the longer prefix. The invalid-order case goes the other way. So for single-threaded programs neither
 theorem implies the other.
 A corollary would need hypotheses that exclude exactly those cases, and
 it would be weaker than what is already proved. The two families state
@@ -6173,7 +5642,7 @@ The sketches bind the C-level target `T` once, for `srcOf`, `ifaceOf`
 and `ConcImageStart` alike, as the current `RefinesAt` does (`srcOf T`,
 `ifaceOf T` and `ImageStart T` on `origin/main`).
 
-`C.Conc.lts L E : LTS (CState × List TEvent) TEvent` is the machine of
+`C.Conc.lts L sites E : LTS (CState × List TEvent) TEvent` is the machine of
 section 3. Its `ub` states are `wrong`, which includes the units' races;
 `envBad` is `envWrong`, which includes the environment's races.
 `C.Conc.RaceFree` is defined separately, so that the documentation can
@@ -6231,8 +5700,7 @@ forbids `memory_order_acquire` and `memory_order_acq_rel` for a clear
 and allows `consume`, unlike the generic store check of 2.6 that
 rejects `consume`, so the contract rejects the two forbidden orders
 (`wrong`) and takes `consume` as `relaxed` (a store has no acquire
-part); driver tests call `(atomic_flag_clear_explicit)(&f, o)` with
-`consume` (defined) and with `acquire` (`wrong`). As
+part); driver tests call `(atomic_flag_clear_explicit)(&f, o)` with `consume` (defined) and with each of `acquire` and `acq_rel` (`wrong`). As
 an RMW the clear would continue another thread's release sequence,
 which a store does not (5.1.2.4p10). So a release clear keeps its edge
 rather than falling to `Contract.any`, and invents none: a negative
@@ -6280,12 +5748,10 @@ The environment's operations are under its memory contract,
 each shared access its own step (5.2). **The object accesses of such a
 call have origin `env`**, since the environment performs the operation;
 only its copies to and from the unit's buffers (`*out`, `*val`, `*ret`,
-`*expected`) have origin `prog`, as any call's buffer accesses do. So
-nothing the environment does there makes the program `wrong`: a race
+`*expected`) have origin `prog`, as any call's buffer accesses do. So nothing the environment does to the object makes the program `wrong`: a race
 between two such calls' object accesses, whichever threads make them,
 is the environment's (`envWrong`), which excuses the guarantee from
-that point and is never undefined behaviour of the program (6.2).
-1.2.13's checks and the volatile policy do not apply, since the unit
+that point and is never undefined behaviour of the program (6.2). A race on a caller buffer is still the program's: a failed compare-exchange's copy into `*expected` while a compiled peer reads that buffer unordered is two `prog` accesses and `wrong` (3.3), and a control checks it beside the `envWrong` case. 1.2.13's checks and the volatile policy do not apply, since the unit
 performs no atomic; a `volatile` flag passed to such a call gets no
 `Event.vol` (1.4). These are the coordinator's rulings. A test calls
 `__atomic_load` through a pointer from a foreign resolver and checks
@@ -6299,9 +5765,7 @@ expects `envWrong`, not `wrong`.
 event carries `site : Option SiteId`, the recorded site (`none` for a
 call at no recorded site), and the pending-call state keeps it on both
 sides until the return. The source sets it from the elaborated unit,
-where the call is at a site in `sites` (6.2), and the target from the
-image, where the calling instruction's PC is that recorded site (the
-relocation `compile` checked against `sites`). **The call event also
+where the call is at a site in `sites` (6.2), and the target from the image, where the calling instruction's PC is that recorded site (the relocation `compile` checked against `sites`). The target records that PC and the instruction's form (direct or indirect) in the pending-call state when the `call` executes, and `callOut`, taken at the external entry (a PLT entry included), reads them from there; the final-link fixture asserts the site and the directness on the emitted event. **The call event also
 records whether the call is direct**, by **the predicate lowering
 uses**: the callee is the decay of a named global function
 (`.conv .functionDecay (.var (.global f))`, `Lower.lean`'s `.call`
@@ -6364,7 +5828,7 @@ inline relaxed fence (nothing) would allow. That includes
 the **lock-free query**, `__atomic_is_lock_free(size, ptr)`, which the
 frontend emits when it cannot fold the question. Its contract makes no
 memory operation and returns the pinned runtime's answer, a function of
-the size and of the address's alignment, so repeated queries agree.
+the size and of the address's alignment, so repeated queries agree. The contract never dereferences the pointer, so a null pointer of the appropriate type is a valid argument (7.17.5.1, footnote 260); a typed-null control of `atomic_is_lock_free` and a non-folded GNU query with runtime size zero (true on the pin) are tested beside the offsets.
 C17's guarantee is about types (7.17.5.1p3: "the result of the lock-free
 query shall be consistent for all pointers of the same type"). The GNU
 query is address-sensitive, and alignment does not settle it: a type's
@@ -6551,7 +6015,7 @@ statements are stated the same way, over thread-tagged events:
   their `X64Event` counterparts, which `AbiMatch` relates by identity;
 - the relation is the **thread-aware lift** `Abi.TEvMatch X live (t, x)
   cs`. It holds when every event of `cs` is tagged `t` and
-  `Abi.EvMatch (X.withVols live) x (cs.map Prod.snd)` holds. That is,
+  `Abi.EvMatch (X.withVols live) x (cs.map Prod.snd)` holds, where `X.withVols live` adds `live` to the context's fixed image ranges and does not replace them: a static `volatile` load stays observable (5.1.2.3p6) with no live TLS range and after a child's ranges change, and a control checks both. That is,
   one machine event of thread `t` matches the C events of the same
   thread, as in the sequential relation;
 - **`live` is the set of volatile ranges of every TLS instance live at
@@ -6680,9 +6144,7 @@ execution only under these hypotheses, each stated in 3.1:
   no two accesses of different threads touch different bytes of one
   scalar object, or of one bit-field run through representation
   accesses;
-- every synchronisation it relies on has a **C17 witness** (3.1;
-  "relies on" compares the violating pairs and their classifications
-  with the unwitnessed edges removed, not only each step's verdict): a
+- every synchronisation it relies on has a **C17 witness** (3.1; "relies on" is 3.1's single predicate: with every unwitnessed edge removed at once and happens-before recomputed, the eligible entries of every read, the violating pairs and their classifications are all unchanged, not only each step's verdict; a test adds an atomic-payload case, a relaxed read whose initial entry would become eligible again, beside the race cases): a
   release and acquire performed by C4c's contracts for **C17** library
   functions, forming an edge C17 gives: `thrd_create`'s completion
   before the new thread starts (7.26.5.1p2), a thread's end before
@@ -6695,11 +6157,11 @@ execution only under these hypotheses, each stated in 3.1:
   which C17 makes fail, is not a witness (2.2). A condition wait contributes only its
   mutex edges, not a signal-to-waiter edge. Not witnesses: the POSIX
   functions' edges (`pthread_create`, `pthread_join`,
-  `pthread_mutex_*`, `pthread_once`), stream channels, the stream-list
-  and exit-handler channels (1.2.22, 1.2.27), `cnd_destroy`'s edges
+  `pthread_mutex_*`, `pthread_once`), the exit-handler channel (1.2.27), `cnd_destroy`'s edges
   from every waiter, from its initial access and from an independent
   wake-up (2.2), foreign components'
   channels, and the split edges of a lock-path helper RMW;
+- it has **no `spawn` by a foreign component's or a top-level contract** (3.1), whatever it relies on: this exclusion is separate from the edge rule above, since C17's thread-creation witness is `thrd_create`'s (7.26.5.1p2); a test has a foreign spawn of a worker that touches only disjoint objects fail this hypothesis;
 - it makes no access to a zero-size allocation's result (1.2.19), and
   no compare-exchange in it compares padding or other undefined bytes,
   whether it succeeds or fails and whatever bits the padding holds
@@ -6720,15 +6182,12 @@ execution only under these hypotheses, each stated in 3.1:
   a call's accesses is outside the corollary, because a race that C17
   has there may be missing from the model, or the other way round.
   Examples are `tss_create`'s failure leaving `*key` untouched where
-  C17 writes an indeterminate value (2.1), and the pinned allocator's
-  and stream functions' extra `errno` and lock accesses beyond C17's
-  (2.2, 2.6). Matching synchronisation edges is not enough;
+  C17 writes an indeterminate value (2.1), and the pinned allocator's extra `errno` accesses beyond C17's (2.2). Matching synchronisation edges is not enough;
 - no `cnd_wait` or `cnd_timedwait` in it is entered with its recursive
   mutex held at depth above 1 (1.2.28): the pinned wait keeps the
   mutex, so a peer's lock can wait in the model where C17 may let it
   proceed;
-- no `thrd_exit` in it, called from inside a TSS destructor,
-  restarts the destructor passes (departure 1.2.30, 2.1), which can
+- it takes no restart of the destructor passes (departure 1.2.30, 2.1) by a `thrd_exit` or `pthread_exit` called from inside a TSS destructor, checked for both entry points, which can
   invoke a re-arming destructor more than `TSS_DTOR_ITERATIONS` times in
   one thread's termination, against 7.26.1p3 and 7.26.5.5p3;
 - it takes **neither reset path of 1.2.29**, whether or not a later
@@ -6752,14 +6211,11 @@ execution only under these hypotheses, each stated in 3.1:
   an execution whose reuse of a freed block relies on such a call's
   acquire;
 - **no atomic access in it is to foreign union storage** with
-  overlapping `_Atomic` members (1.2.6): two distinct `_Atomic`
-  members of one union defined only in a foreign component, both
-  accessed, whose histories the span key merges. A union with one
+  overlapping `_Atomic` members (1.2.6), 3.1's predicate: an atomic access to a union, defined only in a foreign component, that holds two distinct overlapping `_Atomic` members, whose histories the span key merges, whether or not both are accessed. A union with one
   `_Atomic` member and an overlapping ordinary member stays in (the
   1.2.11 reading). A scope regression has a foreign component hand the
   units pointers to an `_Atomic unsigned` and an `_Atomic float` member
-  of one union, accesses both, and checks that the execution fails
-  this hypothesis;
+  of one union, accesses both, and checks that the execution fails this hypothesis; its control hands over and accesses only the `_Atomic unsigned` member, and fails it too;
 - the corollary is about **memory-model consistency**, not about the
   library's results: an execution that uses a documented runtime
   departure's answer (the `aligned_alloc` success for an unsupported
@@ -6944,7 +6400,7 @@ once, which the per-thread proofs plug into:
    For a non-atomic location the bound is happens-before: the target's
    bytes are those of the latest write in the view, or of a source write
    that it happens before (a write unordered with it races with it, and
-   the source is already `wrong`). So the obligation preserves the
+   the source's step is already `wrong` by its whole-step verdict, 3.3). So the obligation preserves the
    published write without equating it to the current overlay. A
    plain-memory counterpart of the schedule below has A write `x = 1`
    and release a flag, B acquire it, write `x = 2` and drain, and A then
@@ -7057,18 +6513,11 @@ once, which the per-thread proofs plug into:
      still holds the others), not at the lock
      acquisition, since a peer's `seq_cst` fence can run between the
      acquisition and the copy; C5c's grouped list for the lock path puts
-     the object write's environment step there, **for an operation that
-     writes the object**: a store, an exchange, or a successful
-     compare-exchange, whose caller-buffer accesses under the locks
-     (an exchange's `*ret` copy and `*val` read, 2.6) are earlier
-     steps of their own, before the publication; **a failed lock-path compare-exchange is not
-     grouped there**: it writes no object byte and publishes nothing,
-     and its failure read (with its `seq_cst` point when the failure
-     order is `seq_cst`) is its own step at the `memcmp`, under the
-     locks, followed by the write-back of `*pe` as a separate pending
-     step (2.6), so a peer can read `*pe` and call `_Exit` between the
-     comparison and the write-back; the 8-byte prefix regression of 2.6
-     has a 24-byte lock-path variant), a `seq_cst` load at the `mov` that
+     the object write's environment step there, for an operation that writes
+     the object; a failed lock-path compare-exchange publishes nothing,
+     and its failure read, with its `seq_cst` point when the failure
+     order is `seq_cst`, is placed under the locks; the whole call is
+     one step (the `docs/TRUST.md` premise of the 2026-12-17 scope ruling: each `libatomic` helper call is one atomic step for C-observable effects, and an `_Exit` inside a helper is outside the model)), a `seq_cst` load at the `mov` that
      reads (from `mem` or from its own buffer), **a compare-exchange
      that fails with `seq_cst` failure order at its locked instruction**
      (the failed `lock cmpxchg`, inline or exact-width: a read in S,
@@ -7095,19 +6544,14 @@ once, which the per-thread proofs plug into:
      another thread's write to a location intervened between the source
      read and the last sync event, footprint preservation puts a
      conflicting source access there, and the clocks show that it does
-     not happen before. That is a race, so the source reaches `wrong`
-     after the prefix so far when both accesses have origin `prog`, or
-     `envWrong` when the environment's access takes part (a foreign
-     worker's write on its own account, 3.3, 6.2). Either way
+     not happen before. That is a race, and the source's verdict is the step's whole verdict with 3.3's precedence, not the first conflicting pair the proof finds: `wrong` when the step has a conflict between two `prog` accesses, even if another of its conflicts involves the environment, and `envWrong` only when every conflict of the step involves an environment access (a foreign worker's write on its own account, 3.3, 6.2). The three-thread test of 3.3 is reused as a composition test. Either way
      `Improves` lets the target go on, and the proof keeps the two apart,
      since `ConcSafeAt` excludes only the program's `wrong`.
    - For an infinite target execution, the drain order of each store is
      fixed by a finite prefix, or the store never drains. A store that
-     never drains stays in its thread's buffer for ever, and so does
-     every later store of that thread, since buffers are FIFO. Such
+     never drains stays in its thread's buffer for ever, and so does every later group of that thread, since a buffer drains its oldest group first (5.2; any entry of that group may drain, so a `rep stos` group can be partly drained while one of its entries stays for ever). The argument is over groups; an atomic store is a single-entry group, so 5.1.2.4p25's order is kept for it, and a schedule with a partly drained oldest group checks it. Such
      stores are never seen by another thread (they are unpublished, 3.4).
-     They are placed after every store that drains, and in their own
-     thread's FIFO order, which is their execution order, so
+     They are placed after every store that drains, and in their own thread's group order, which is their execution order, so
      write-write coherence (5.1.2.4p25) holds among them. Stores of
      different threads that never drain are placed in any fixed order
      between threads, for instance by thread identifier. That choice is
@@ -7256,8 +6700,7 @@ simulation proof, not of a particular pass:
   helper call is refused at intake, on ordinary storage and at exact
   width too, so the test runs only after it; between #228 and R13 it
   runs on ordinary storage through the GNU builtins): a structure of 16 or
-  more bytes, `_Atomic` and not lock-free, with a writer that stores two
-  distinct byte patterns alternately and a reader that loads it with the
+  more bytes, `_Atomic` and not lock-free, with a writer that stores alternately two byte patterns that differ in every independently copied 8-byte piece (a deliberately split model admits a third pattern, which checks that the test can see tearing) and a reader that loads it with the
   generic helper, on the source machine (by enumeration) and on the
   hardware. **The object starts as one of the two patterns**, before
   either thread starts, so a read that runs before the writer's first
@@ -7364,7 +6807,7 @@ base. Arrows show what each depends on.
 | **C3** | the access journal in `Mem` for ordinary accesses (4.1), including the direct byte accesses of `Red.memcpy`, with the check that no use of block contents escapes it | yes | atomics, coordinator's approval |
 | **C4a** | first, the TLS map in `Act` and `Red.globalVar` through `resolveIn` (4.3); then `C/Conc/`: threads, `spawn`, `threadEnd`, per-thread TLS, clocks, race detection with origins and the acquire-joined checking clock, histories, all load/store/RMW rules (3.2–3.5), the journal subtraction for atomic steps (4.1); `docs/C-SEMANTICS.md` section | yes | C2e, C3, tls |
 | **C4b** | fences and `seq_cst` (3.5–3.6) | yes | C4a |
-| **C4c** | the environment's atomic operations (the widths 1.2.13 accepts for `libatomic`: exact-width and over 16 bytes) and races (2.6); the channels (2.2); the thread-aware `C.Conc.EnvSpec` and its lift (2.5); example contracts, each with its accesses' origins, for `thrd_create` (completion before start) and `thrd_join`, mutexes, `cnd_wait`, `call_once`, `malloc`/`free`/`realloc`, `thrd_exit` with its three phases (2.1), `__errno_location` (`tlsShare`), and `libatomic`'s sized entry points (`__atomic_load_4` and the like) and the lock-free query, and, **once kim-em/lean-c-frontend#228 reports sites**, every call to the four generic symbols, exact-width ones included, and so the lock path (until then refused at intake, 1.2.13, 6.2); C4c also adds the dropped-`volatile`-event entries (1.4) to `docs/C-SEMANTICS.md`, *Known imprecisions*; `thrd_sleep`'s contract reads `*duration` (7.26.5.7p2) as an access of the caller's buffer, with origin `prog`, and writes `*remaining` only when it reports an interruption, with a regression in which a peer's unordered write of the `timespec` races with the call | yes | C4a, C4b (the `scF` check of a failed compare-exchange's read, 2.6, and the out-of-line fence's `afence`, 6.2); kim-em/lean-c-frontend#228 for the lock path and the generic forms; ABI-MATCH's PR C (decision 50:b's switch) for the address-matched foreign call (6.2) |
+| **C4c** | the environment's atomic operations (the widths 1.2.13 accepts for `libatomic`: exact-width and over 16 bytes) and races (2.6); the channels (2.2); the thread-aware `C.Conc.EnvSpec` and its lift (2.5); example contracts, each with its accesses' origins, for `thrd_create` (completion before start) and `thrd_join`, mutexes, `cnd_wait`, `call_once`, `malloc`/`free`/`realloc`, `thrd_exit` with its three phases (2.1), `__errno_location` (`tlsShare`), and `libatomic`'s sized entry points (`__atomic_load_4` and the like) and the lock-free query, and, **once kim-em/lean-c-frontend#228 reports sites**, every call to the four generic symbols, exact-width ones included, and so the lock path (until then refused at intake, 1.2.13, 6.2); C4c also adds the dropped-`volatile`-event entries (1.4) to `docs/C-SEMANTICS.md`, *Known imprecisions*; `thrd_sleep`'s contract reads `*duration` (7.26.5.7p2) before the suspension as an access of the caller's buffer, with origin `prog`, writes `*remaining` only when it reports an interruption and `remaining` is not null, and allows `remaining` to alias `duration`, with contract tests for success (no write), interruption with a null `remaining` and interruption with shared storage, and with a regression in which a peer's unordered write of the `timespec` races with the call | yes | C4a, C4b (the `scF` check of a failed compare-exchange's read, 2.6, and the out-of-line fence's `afence`, 6.2); kim-em/lean-c-frontend#228 for the lock path and the generic forms; ABI-MATCH's PR C (decision 50:b's switch) for the address-matched foreign call (6.2), a post-switch stage of C4c that C6's pre-switch statements do not use |
 | **C4d** | litmus tests and the decision procedure; frontend-generated tests for `atomic_init` (D13) and runtime-order helpers (R11) | no | C4b, C4c, the frontend request of section 11 for R11 (and R10 under D13 (b)) |
 | **C4e** | the axiomatic transcription and the soundness theorem: first for the channel-free core, then with the channel and `spawn` witnesses (3.1) | no | C4b; C4c for the witnessed part |
 | **C5** | `Target/X64/Tso.lean` (5.2–5.4), per-thread stacks and static TLS areas and the `spawn` checks (2.4); environment operation lists with in-step drains, deallocation and the overlay's domain (5.2, 5.5); volatile events through the checked correspondence (5.2); `docs/TARGET-SEMANTICS.md` section; the footprint lemma for the emitted instructions | yes | C1, C2e (parallel with C4); C2 for the volatile part, which reuses its checked `xchg` write-event case |
@@ -7652,15 +7095,16 @@ To `kim-em/lean-verified-asm`, label `cross-repo`:
 >    block (load, store, exchange, RMW, compare-exchange, fence, at each
 >    order and width), the sequence of its memory accesses to the atomic
 >    object (address, width, plain or locked, read or write, and the
->    instruction making it), in addition to the sequential contract. Your
+>    instruction making it), and, for compare-exchange, its accesses to the caller's `*expected` (the load before the locked instruction, the store after a failure) at their positions in that sequence, in addition to the sequential contract. Your
 >    PLAN.md says that the mapping's correctness across threads is
 >    "tested, not proved". We will prove it here from these sequences, and
 >    need nothing more from you for that.
 >
 > This blocks `lean-verified-c-compiler` milestone 10 (PRs C5, the TSO
-> model, for item 1; and C7c, the mapping theorem, for items 2 and 3). Until
-> item 1 lands we prove the footprint property locally for the
-> instructions the compiler emits.
+> model, for items 1 and 2; and C7c, the mapping theorem, for items 2 and 3).
+> Until items 1 and 2 land we prove the footprint property, and define the
+> classification, locally for the instructions the compiler emits, with
+> C5's decoded-instruction controls.
 
 A second request, to `kim-em/lean-c-frontend`, label `cross-repo`:
 
@@ -7735,14 +7179,6 @@ the pinned runtime, writes the contract and adds the regression.
   back to `clone` on `ENOSYS`, even when creation succeeds. The
   `thrd_create` contract should make these accesses by 2.3's rule, and
   a regression should check the value and the race on a shared `errno`.
-- **Round 80, finding 3: streams opened during a null flush.**
-  `_IO_flush_all` follows the current stream's next pointer, so a
-  stream that a callback opens during the traversal (inserted at the
-  head) is not visited by that flush. Codex observed a `tmpfile` with
-  four buffered bytes still at size zero after the outer `fflush(NULL)`,
-  and written only by the next flush. The `fflush(NULL)` contract should
-  state the traversal rule, and the callback regression should check
-  when the new stream's output becomes visible.
 - **Supporting odd-size atomics without a dedicated block.** Intake
   refuses every atomic operation on a type that needs a partial-word or
   mixed `libatomic` path (1.2.13, 1.4). Lifting that refusal needs one
@@ -7761,57 +7197,18 @@ the pinned runtime, writes the contract and adds the regression.
   `.rela.plt`, with the driver's eager-binding and retained-relocation
   flags) are checked separately, and the positive fixture runs through
   the final link (1.2.13).
-- **Round 99, finding 2: `stdout`'s internal lock after
-  `fclose(stdout)`.** Refilling an unbuffered `stdin` after
-  `fclose(stdout)` is defined and returns the input byte on the pinned
-  glibc, and the refill still takes the default-mode lock of the static
-  `stdout` object before testing its flags (`_IO_file_underflow`,
-  `0x84135`–`0x84192`). The stream contract should keep the internal
-  lock state of the static `stdout` object apart from its closed file
-  association, rather than retiring the key at `fclose`, and the
-  regression should add a close-then-refill case.
-- **Round 102, finding 4: reads before a stream lock.** The pinned
-  glibc's `fputs` calls `strlen` on its argument (`0x77c64`) before it
-  takes the stream lock (`0x77c90`), so the lock's acquire does not
-  order that scan. The stream contract should list each function's
-  pre-lock accesses of the caller's buffers, and a fixed-schedule
-  regression should have a peer change the string's terminator while
-  holding the stream lock and expect the race with the scan.
 - **Round 102, finding 6: a pthread key created in a destructor pass.**
   On the pinned glibc a key-0 destructor can create and set key 1 on
   its fourth pass, and key 1's destructor still runs before
-  `pthread_join` returns. The contract should state the pass in which a
-  new key's destructor runs and keep it within the pass limit, with the
-  fourth-pass regression.
-- **Round 103, finding 1: `fflush(NULL)` and a foreign memory stream.**
-  On the pinned glibc a foreign `open_memstream` stream is not on the
-  list `fflush(NULL)` traverses: a peer's null flush completes while the
-  stream is held with `flockfile`, before and after a failed `freopen`,
-  while the same flush blocks on a held `tmpfile`. The stream contract
-  should record which streams are on that list, and the regression
-  should check both the skip and the `tmpfile` case.
-- **Round 104, finding 4: normal exit and an unlisted memory stream.**
-  Both of the pinned glibc's exit-cleanup passes start from the same
-  stream-list head, so a foreign `open_memstream` stream that is not on
-  the list is skipped by both. The held-memory-stream regression of
-  round 103 should be extended to normal exit, with a worker holding
-  that stream's lock, and expect the exit not to block.
+  `pthread_join` returns. The contract should state the pass in which a new key's destructor runs, from the pass's current key cursor and within the pass limit, with the fourth-pass regression and its lower-slot control (observed: when the key-4 destructor deletes and reuses key 3 on its fourth pass, the new key-3 destructor does not run, while a new key 5 does).
 - **Round 106, finding 1: `thrd_exit` inside a TSS destructor.** On the
   pinned glibc a destructor that re-arms its key and calls `thrd_exit(9)`
   on its fourth invocation restarts the destructor passes (four more
   invocations), and the join returns 9 rather than the start routine's
-  7. The termination contract should state the restart, how the cap
-  counts across it, and which result the join delivers, with that
-  regression.
+  7. The restart, the fresh pass budget and the replacing result are settled (departure 1.2.30, 2.1); the implementing PR adds the runtime transitions and that regression.
 - **Round 107, finding 4: thread results across APIs.** On the pinned
   glibc, a `pthread_create` worker's `thrd_exit(-7)` reaches
   `pthread_join` sign-extended, and a `thrd_create` worker's
   `pthread_exit(p)` reaches `thrd_join` as the low 32 bits of `p`. The
   termination contract should state both conversions, with what
   provenance the converted pointer has, and test each.
-- **Round 110, finding 2: the null flush's eligibility reads.** The
-  pinned `_IO_flush_all` reads a stream's orientation and buffer
-  pointers on the path its state selects (it branches at `0x85ce4`,
-  before the input buffer pointers, for a negative descriptor with no
-  pending output). The stream contract should list the reads of each
-  path, with the cookie-stream no-race control and the race test.

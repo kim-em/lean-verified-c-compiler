@@ -73,8 +73,7 @@ COMPILER-ARCH.md (*Open points*).
 
 **Planned rejections of the concurrency profile (milestone 10).** These
 will be reasons of the source check (row 1), added with the profile's
-intake check (docs/design/CONCURRENCY.md), and each is a completeness
-gap:
+intake check (docs/design/CONCURRENCY.md), and each is a completeness gap. The list is partial: the thread-attribute refusals beyond the detach state and the cancellation and cleanup refusals (CONCURRENCY.md, 2.1 and 2.2) are listed there:
 
 * every union type, at any depth, in which two distinct members have
   overlapping `_Atomic` subobjects (CONCURRENCY.md, 1.2.6). C17 defines

@@ -1166,39 +1166,50 @@ with the concurrency statements.
   contracts cover a mutex with default attributes or a type set by
   `pthread_mutexattr_settype`, not robust, with protocol
   `PTHREAD_PRIO_NONE`, process-private (CONCURRENCY.md, 2.2). A unit's
-  call on a mutex that a foreign component made with other attributes
-  is `envBad`: it excuses the guarantee from that point, and is never
+  call on a mutex that a foreign component made with other attributes is `envBad`, and so is a unit's `pthread_mutex_init` with a foreign attribute object configured that way (a robust one, say; CONCURRENCY.md 2.2 has the regression): it excuses the guarantee from that point, and is never
   the program's undefined behaviour. So owner-death recovery
   (`EOWNERDEAD`) and the priority protocols are not modelled, and an
   execution that uses them is outside what the theorems cover.
-- **Foreign condition variables and thread attributes are in the
-  supported profile.** A unit's wait on a condition variable, or use of
-  a condition attribute object, that a foreign component made
-  process-shared or configured with a clock other than the default is
-  `envBad`, and so is a unit's `pthread_create` with a foreign
+- **Foreign condition variables and thread attributes are in the supported profile.** A unit's use of a condition variable or condition attribute object that a foreign component made process-shared is `envBad` (a signal or destroy as much as a wait), and so is a unit's wait on a condition variable that a foreign component configured with a clock other than the default, or initialised from such an attribute object, and so is a unit's `pthread_create` with a foreign
   `pthread_attr_t` configured beyond the detach state (CONCURRENCY.md,
   2.2). Such executions are outside what the theorems cover.
-- **The process-wide default thread attributes are glibc's initial
-  ones.** A null `attr` and `thrd_create` use the defaults that
+- **Later threads are laid out as the target's `spawn` step requires** (CONCURRENCY.md, 2.4). Each new thread's TLS instances are mapped and aligned at `fsBase + offset`, its stack, guard page and TLS area lie below `2^47` and above the null page, and they miss every region still reserved for a live thread or for the last thread through exit processing. A layout that breaks them has no target `spawn` transition, so the execution is outside the theorem from that point, before any source `envBad`; the initial thread's TLS is instead checked at startup (`Tso.MainTls`).
+- **The process-wide default thread attributes are glibc's initial ones.** A null `attr` and `thrd_create` use the defaults that
   `pthread_setattr_default_np` installs (CONCURRENCY.md, 2.2). `Intake`
   refuses a unit that references it, and the separate-link driver a
   foreign object that does; the premise covers a call reached through
   `dlsym` or a pointer built at run time.
-- **Foreign components do not cancel threads or register cleanup
-  handlers or C++ thread-local destructors by means a static scan
-  cannot see** (CONCURRENCY.md, 2.1).
+- **Foreign code respects the C11 and POSIX contracts, and
+  runtime-internal behaviour is a premise, not modelled**
+  (CONCURRENCY.md, 2.1, 2.6; the 2026-12-17 scope ruling). Part B
+  specifies threads, TLS and termination for C17 programs whose foreign
+  code respects those contracts. Assumed, not modelled:
+  - **stdio internals**: each stream's internal lock makes the stream
+    functions' accesses to the stream's own state race-free with each
+    other (7.21.2p7–8) and orders nothing else; the stream-list lock,
+    caller-managed locking (`__fsetlocking`), `flockfile`'s lock count,
+    and what `freopen` and `ftrylockfile` do to it are the runtime's;
+    exit-time flushing and closing writes out each stream's pending
+    bytes (7.22.4.4p4);
+  - **C++ runtimes**: foreign C++ code makes no callback into the units
+    outside the modelled calls, and the cleanups (destructors and
+    `catch` blocks) that `pthread_exit`'s forced unwind runs touch no
+    object the units use;
+  - **foreign thread-local destructors**: no foreign component registers
+    a C++ thread-local destructor (`__cxa_thread_atexit_impl`,
+    `__cxa_thread_atexit`) or a cleanup handler, and none cancels a
+    thread.
   The separate-link driver refuses foreign objects that reference the
-  cancellation and cleanup symbols, `-fexceptions` cleanup builds'
+  cancellation and cleanup symbols (`-fexceptions` cleanup builds'
   `__gcc_personality_v0` and `__pthread_cleanup_routine` included, and
-  glibc's legacy `_pthread_cleanup_push` family, and the C++
-  thread-local destructor registration (`__cxa_thread_atexit_impl`,
-  `__cxa_thread_atexit`), whose callbacks run outside the termination
-  contracts' phases. The
-  premise covers the rest: a registration reached through `dlsym` or a
-  pointer built at run time, hand-written assembly with its own unwind
-  tables, and C++ cleanups (destructors and `catch` blocks) run by
-  `pthread_exit`'s forced unwind, since the scan does not refuse
-  `_Unwind_Resume`.
+  glibc's legacy `_pthread_cleanup_push` family) and the C++
+  thread-local destructor registration, a cheap enforcement of the
+  premise; a registration reached through `dlsym` or a pointer built at
+  run time, and hand-written assembly with its own unwind tables, are
+  covered by the premise alone.
+- **Each `libatomic` helper call is one atomic step for C-observable
+  effects, and an `_Exit` inside a helper is outside the model**
+  (CONCURRENCY.md, 2.6 and 5.2; the 2026-12-17 scope ruling for #281).
 
 ## 3. The loader assumption `Loaded` (`X64.lean:390`)
 
