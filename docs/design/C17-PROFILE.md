@@ -1048,12 +1048,24 @@ copy's, and neither kind of copy turns a known bit into an unknown one. `Ptr` st
   #154 round-10 cases: a mixed copy into a bit-field stores its bits, still
   indeterminate where they were). An ordinary read of a byte with any
   indeterminate bit is indeterminate (`intByte` is `none`), as today,
-  but a character-typed read used in an expression (where 6.3.2.1p2
-  does not apply) chooses its unknown bits consistently with the known
-  ones, as section 6's bit-field uses do, rather than reaching
-  `Step.exprUB`: after `p->a = 1` in a `malloc`-backed `struct S {
-  unsigned a:1, b:7; }`, `*(unsigned char *)p & 1` is 1, as it is today,
-  when the old bit-field store made the byte determinate.
+  but PR 4 makes nothing undefined that is defined today because an old
+  bit-field store made a byte determinate. The rule is one, not a list of
+  consumers: a load of a scalar of an integer type without trap
+  representations (every integer type of the target but `_Bool`),
+  through an lvalue outside 6.3.2.1p2, from bytes with some determinate
+  bits, chooses the unknown bits at the load, consistently with the
+  known ones, once per load: the expression's value, a volatile load's
+  event (`VolStep.load`, `VolAbi`, also when the result is discarded:
+  `(void)*(volatile unsigned char *)p`) and every use share that
+  choice. After `p->a = 1` in a `malloc`-backed `struct S { unsigned
+  a:1, b:7; }`, `*(unsigned char *)p & 1` is 1, and after `a = 1` in a
+  `malloc`-backed `struct { unsigned a:9, b:7; }` copied into a
+  `static unsigned short v`, `v & 511` is 1. An atomic comparison of
+  such bytes (`AtomicSame`, a scalar compare-exchange of an `_Atomic
+  unsigned char` against an `expected` copied from them) compares
+  representations bit by bit, as `ReprSame` does: a known bit that
+  differs makes the comparison fail and the failure writes back, as
+  7.17.7.4p3 asks. A bit-field read keeps section 6's per-use choice.
   Where `none` now means "any byte" at a boundary, it becomes "any byte
   agreeing with the determinate bits": `Mem.ReadOK` (the environment's
   reads), `Mem.AsmOps.read` and `Mem.AsmBadOps.read` (an assembly
@@ -1433,7 +1445,20 @@ where designation is known.
   (docs/C-SEMANTICS.md, *Atomics*), which would pass the AST atomic
   check and keep an external call event instead of the silent atomic
   step; PR 5b needs typed nodes for these too, or a targeted refusal of
-  the fallback, without changing how a genuine source call is treated.
+  the fallback, without changing how a genuine source call is treated;
+- GCC's buffer forms: with a constant order, `__atomic_load(&a, &out,
+  order)` on a naturally aligned four-byte aggregate with padding
+  becomes an ordinary assignment from a typed atomic load, and
+  `Red.assignAgg`'s `PadStore` may change padding the buffer operation
+  copies; PR 5b requires a representation-preserving buffer operation
+  for these forms, or keeps them out of its intake until the frontend
+  tells them apart;
+- the lock-free queries the frontend does not fold (a three-byte atomic
+  aggregate's `__atomic_is_lock_free` becomes an ordinary call under
+  `Contract.any`, docs/C-SEMANTICS.md, *Atomics*), whose repeated
+  results could differ, against 7.17.5.1p3: PR 5b keeps a targeted
+  refusal covering them, or models the result as one fixed answer per
+  type, whichever option it takes for the folded query.
 
 **Open after decision 52**: a record of the member a union last
 stored, so a whole-union byte copy can tell an unspecified byte from a
