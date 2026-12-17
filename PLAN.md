@@ -1186,7 +1186,13 @@ frontend, report it to `lean-c-frontend` as an issue.
       `StartupEstablishes units Inv`, that source startup establishes it.
       Both are C-level statements. The trace-aware form (`ends` as a
       predicate on the invocation's trace, carried by `CallInTotal`) is
-      part of it too (`lean-ffi-proofs`' requests). Exit: `C.CallInTotal`,
+      part of it too (`lean-ffi-proofs`' requests), and so is
+      occurrence-aware slice intake: `Slice.intake` taking the
+      occurrence-keyed `systemFiles` (*Compiling a frozen AST*), since the
+      current slice classifies by file path and a header included as both
+      a system and a user header cannot be classified by it, and the
+      consumers' `FrozenUnits` need it before the compile-AST API (a
+      `[from verified_extern]` request). Exit: `C.CallInTotal`,
       `C.CImplements` and these forms in `VerifiedCCSpec`, and `c_exec` proving a
       scalar loop with a non-vacuity theorem, with the standard axioms
       only and the independent-kernel check.
@@ -1220,12 +1226,13 @@ frontend, report it to `lean-c-frontend` as an issue.
       extra obligation separately. `docs/C-SEMANTICS.md` keeps that list
       complete, as a deliverable of the first exit. Undefined behaviour
       is not the only difference: such a consumer's compiler must also
-      make the modelled implementation choices (`docs/PROFILE.md`), for
-      instance separate rounding of `a*b+c` where clang would contract it
-      to an FMA (`-ffp-contract=off`), since a contracted result can take
-      a branch whose safety the proof never established; the consumer
-      pins a profile of flags matching every modelled choice, or rejects
-      or discharges each difference explicitly.
+      make the modelled implementation choices
+      (`lean-verified-c-compiler`'s `docs/PROFILE.md`), for instance
+      separate rounding of `a*b+c` where clang would contract it to an
+      FMA (`-ffp-contract=off`), since a contracted result can take a
+      branch whose safety the proof never established; the consumer pins
+      a profile of flags matching every modelled choice, or rejects or
+      discharges each difference explicitly.
     - **Memory-aware contracts.** `Contract.allowed` and
       `EnvSpec.topLevel` also receive memory, through a new projection
       onto the live shared blocks. The view is keyed by address, not by
