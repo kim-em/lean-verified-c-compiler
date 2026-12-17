@@ -9,6 +9,14 @@ It changes theorem statements (section 6), so it waits for Kim's review.
 Every choice that needs a decision is collected in section 10, with
 options and a recommendation.
 
+**This is part B of two, and the whole note.** Part A (PR #281) is the
+memory model and its mechanisms: section 1 except item 13 of 1.2, the
+generic channel definition at the opening of 2.2, sections 3, 4 and 5,
+7.1, 7.3, part of section 8, and section 10. Part B (this PR, stacked on
+part A) adds item 13 of 1.2, 2.1, the rest of 2.2 (the keys in detail
+and the per-function contracts), 2.3 to 2.6, section 6, 7.2, the rest of
+section 8, and sections 9, 11 and 12.
+
 Inputs:
 - PLAN.md: *The source semantics*, *The target semantics*, *The
   correctness theorems* (*Concurrency*), *Language scope*, *Shared
