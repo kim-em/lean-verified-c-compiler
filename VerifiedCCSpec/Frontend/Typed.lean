@@ -211,7 +211,7 @@ declaration's, so this holds of its output; it ties the signature the
 lowering gives a direct call (`sigOf?` of the call's type) to the
 signature of the unit's declaration (`sigOf?` of its type). -/
 def calleeCompat (X : Ctx) (fty : FunType) : Expr → Bool
-  | .mk (.conv .functionDecay (.mk (.var (.global f)) _ _ _) _ _) _ _ _ =>
+  | .mk (.conv .functionDecay (.mk (.var (.global f none)) _ _ _) _ _) _ _ _ =>
     match X.P.functions.toList.find? (·.symbol == f) with
     | some d => C.funCompat d.type fty
     | none => false
@@ -448,14 +448,14 @@ def node' (X : Ctx) (ty : QualType) : ExprNode → (floats : Bool := false) → 
 /-- A designator the lowering takes the address of. -/
 def lvalue (X : Ctx) : Expr → (floats : Bool := false) → Bool
   | .mk (.var (.local x)) _ _ _, _ => (X.varTy x).isSome
-  | .mk (.var (.global s)) _ _ _, _ => (C.declLinkage X.P s).isSome
+  | .mk (.var (.global s none)) _ _ _, _ => (C.declLinkage X.P s).isSome
   | .mk (.deref e _) _ _ _, fl => expr X e fl && isPtr e
   | .mk (.member e c i) _ _ _, fl => lvalue X e fl && decide (e.cat = .lvalue) && memberOk X c i
   | _, _ => false
 
 /-- The callee of a call: a named function the unit declares. -/
 def callee (X : Ctx) : Expr → Bool
-  | .mk (.conv .functionDecay (.mk (.var (.global f)) _ _ _) _ _) _ _ _ => (C.declLinkage X.P f).isSome
+  | .mk (.conv .functionDecay (.mk (.var (.global f none)) _ _ _) _ _) _ _ _ => (C.declLinkage X.P f).isSome
   | _ => false
 
 /-- The arguments of a call, each of its parameter's type (with
@@ -595,16 +595,18 @@ def exprLocals : Expr → List String
 
 def nodeLocals : ExprNode → List String
   | .var (.local x) => [x]
-  | .var (.global _) | .intConst _ | .floatConst _ | .complexConst .. | .stringLit _ | .sizeofType ..
+  | .var (.global _ _) | .intConst _ | .floatConst _ | .complexConst .. | .stringLit _ | .sizeofType ..
   | .alignofType .. | .atomicFence _ | .atomicSignalFence _ => []
   | .vlaSizeof _ e | .conv _ e _ _ | .unary _ _ e | .logNot e | .deref e _ | .addrOf e | .member e _ _
   | .bitField e _ _ | .complexPart _ e | .incDec _ _ e _ _ _ | .ptrIncDec _ _ e _ | .vaArg e
-  | .atomicLoad e _ => exprLocals e
+  | .atomicLoad e _ _ => exprLocals e
   | .arith _ _ a b _ | .cmp _ _ a b _ | .ptrAdd a b _ _ | .ptrDiff a b _ | .logAnd a b | .logOr a b
   | .comma a b | .assign a b | .compoundAssign _ _ a b _ _ _ _ | .ptrCompoundAssign a b _ _
-  | .intPtrAddAssign a b _ _ | .atomicStore a b _ | .atomicExchange a b _ | .atomicRMW _ a b _ _ =>
+  | .intPtrAddAssign a b _ _ | .atomicStore a b _ _ | .atomicExchange a b _ _ | .atomicRMW _ a b _ _
+  | .vlaBoundExpr _ a b | .vmPtrIncDec _ _ a b =>
       exprLocals a ++ exprLocals b
-  | .cond c t e | .vmPtrAdd c t e _ | .vmPtrDiff c t e | .atomicCompareExchange c t e _ _ _ =>
+  | .cond c t e | .vmPtrAdd c t e _ | .vmPtrDiff c t e | .atomicCompareExchange c t e _ _ _ _ _
+  | .vmPtrCompoundAssign c t e _ =>
       exprLocals c ++ exprLocals t ++ exprLocals e
   | .call f args _ => exprLocals f ++ exprArrLocals args
   | .builtin _ args _ _ => exprArrLocals args

@@ -508,6 +508,9 @@ def ExprNode.what : ExprNode → String
   | .ptrAdd .. => "pointer arithmetic" | .ptrDiff .. => "pointer subtraction"
   | .vmPtrAdd .. => "pointer arithmetic on a variably modified type"
   | .vmPtrDiff .. => "pointer subtraction on a variably modified type"
+  | .vlaBoundExpr .. => "a variable length array bound in a type name"
+  | .vmPtrCompoundAssign .. => "a compound assignment on a variably modified type"
+  | .vmPtrIncDec .. => "'++' or '--' on a variably modified type"
   | .logAnd _ _ => "'&&'" | .logOr _ _ => "'||'" | .cond _ _ _ => "'?:'" | .comma _ _ => "','"
   | .deref .. => "'*'" | .addrOf _ => "'&'" | .member _ _ _ => "member access"
   | .bitField _ _ _ => "a bit-field access" | .complexPart .. => "__real__ or __imag__"
@@ -650,8 +653,15 @@ def ExprNode.forbidden? : ExprNode → Option (String × String)
   | .compoundLit _ _ => some ("slice.expr", "compound literals are outside the slice")
   | .stmtExpr _ _ _ => some ("slice.expr", "statement expressions are outside the slice")
   | .vlaSizeof .. => some ("slice.vla", "sizeof of a variable length array is outside the slice")
-  | .vmPtrAdd .. | .vmPtrDiff .. =>
+  | .vmPtrAdd .. | .vmPtrDiff .. | .vmPtrCompoundAssign .. | .vmPtrIncDec .. =>
     some ("slice.vla", "pointer arithmetic on a pointer to a variable length array is outside the slice")
+  | .vlaBoundExpr .. => some ("slice.vla", "a variable length array bound in a type name is outside the slice")
+  -- Another C name of a symbol (`__asm__` labels make several share it):
+  -- the symbol is the entity and its entry gives the linkage, but what the
+  -- other name brings (its type, its attributes) has no rule yet
+  -- (docs/C-SEMANTICS.md, *Names sharing a symbol*).
+  | .var (.global _ (some n)) =>
+    some ("slice.asm-shared", s!"a reference through '{n}', another name of a symbol that __asm__ labels share, is outside the slice")
   | .intPtrAddAssign .. =>
     some ("slice.expr", "a compound assignment adding a pointer to an integer (GNU) is outside the slice")
   | .atomicLoad .. | .atomicStore .. | .atomicExchange .. | .atomicRMW .. | .atomicCompareExchange ..
@@ -723,7 +733,9 @@ def checkExpr : Expr → (discarded : Bool := false) → (floats : Bool := false
 
 def checkNode (loc : SrcPos) (ty : QualType) : ExprNode → (floats : Bool := false) → Result
   | .var (.local _), _ => ok
-  | .var (.global s), _ => refer s
+  | .var (.global s none), _ => refer s
+  | .var (.global _ (some n)), _ =>
+    reject "slice.asm-shared" loc s!"a reference through '{n}', another name of a symbol that __asm__ labels share, is outside the slice"
   -- Integer constants; `sizeof` and `_Alignof` of a type that is not a
   -- variable length array are integer constants too (C17 6.5.3.4p2, p3),
   -- whose operand is not evaluated, so its type is not checked.
@@ -819,7 +831,7 @@ def checkNode (loc : SrcPos) (ty : QualType) : ExprNode → (floats : Bool := fa
   -- Rejected by `checkExpr` (`ExprNode.forbidden?`; a floating constant
   -- with `floats` is checked there).
   | .floatConst _, _ | .complexConst .., _ | .stringLit _, _ | .vlaSizeof .., _ | .ptrDiff _ _ _, _
-  | .vmPtrAdd .., _ | .vmPtrDiff .., _ | .bitField _ _ _, _ | .complexPart .., _ | .intPtrAddAssign .., _
+  | .vmPtrAdd .., _ | .vmPtrDiff .., _ | .vlaBoundExpr .., _ | .vmPtrCompoundAssign .., _ | .vmPtrIncDec .., _ | .bitField _ _ _, _ | .complexPart .., _ | .intPtrAddAssign .., _
   | .vaArg _, _ | .compoundLit _ _, _ | .stmtExpr _ _ _, _ | .atomicLoad .., _ | .atomicStore .., _
   | .atomicExchange .., _ | .atomicRMW .., _ | .atomicCompareExchange .., _ | .atomicFence _, _
   | .atomicSignalFence _, _ => ok
@@ -837,7 +849,9 @@ def checkMemcpyPtr (loc : SrcPos) : Expr → (floats : Bool := false) → Result
 called through a function type of the slice. -/
 def checkCallee (loc : SrcPos) (fn : Expr) (fty : FunType) (floats : Bool := false) : Result :=
   match fn with
-  | .mk (.conv .functionDecay (.mk (.var (.global f)) _ _ _) _ _) _ _ _ => refer f ++ checkFunType loc f fty floats
+  | .mk (.conv .functionDecay (.mk (.var (.global f none)) _ _ _) _ _) _ _ _ => refer f ++ checkFunType loc f fty floats
+  | .mk (.conv .functionDecay (.mk (.var (.global _ (some n))) _ _ _) _ _) _ _ _ =>
+    reject "slice.asm-shared" loc s!"a call through '{n}', another name of a symbol that __asm__ labels share, is outside the slice"
   | _ => reject "slice.expr" loc "only direct calls of a named function are in the slice"
 
 def checkArgs : Array Expr → (floats : Bool := false) → Result
@@ -948,19 +962,49 @@ def descentAt? : List SrcPos → Option SrcPos
   | a :: b :: rest => if b.offset < a.offset then some b else descentAt? (b :: rest)
   | _ => none
 
+/-- The place of a subobject step in layout order: a member's index (in
+declaration order, which is layout order for a structure; a union's
+members all start at offset 0, and its initialiser stores one of them),
+or an element's. -/
+def subobjectPlace : SubobjectStep → Nat
+  | .member _ i | .element i => i
+
+/-- Whether path `a` comes no later than path `b` in layout order: the
+lexicographic order of their steps' places (a subobject before the
+subobjects after it, and before its own subobjects). -/
+def pathLayoutLE : List SubobjectStep → List SubobjectStep → Bool
+  | [], _ => true
+  | _ :: _, [] => false
+  | a :: as, b :: bs => subobjectPlace a < subobjectPlace b || (subobjectPlace a == subobjectPlace b && pathLayoutLE as bs)
+
+/-- The stores' values in the layout order of their subobjects: the
+frontend gives the steps in initialiser-list order
+(lean-c-frontend#166), and this stably sorts the stores by their paths
+(`pathLayoutLE`, by insertion), so stores of one subobject keep their
+list order. -/
+def layoutStores (steps : List InitStep) : List Expr :=
+  ((steps.filterMap fun
+      | .store p v => some (p.toList, v)
+      | _ => none).foldl (fun acc a => insertStore a acc) []).map (·.2)
+where
+  /-- Insert after every store no later in layout (stable: a later store
+  of one subobject stays after an earlier one); structural, so that
+  `decide` evaluates it. -/
+  insertStore (a : List SubobjectStep × Expr) : List (List SubobjectStep × Expr) → List (List SubobjectStep × Expr)
+    | [] => [a]
+    | b :: bs => if pathLayoutLE b.1 a.1 then b :: insertStore a bs else a :: b :: bs
+
 /-- The position of a store's value written in the source before the
-value of the store before it: an initialiser list whose designators put
-its source order out of the order of the frontend's steps, which is the
-layout order (`int a[2] = {[1] = x, [0] = y}`). The source order of two
-values is that of their positions' byte offsets (see `replicatedAt?`).
-A GNU range's replicated value, which repeats one position at each of
-its elements, is a descent too when a later initialiser comes between
-two of its elements in layout order: its stores are written then on
-either side of that initialiser's (`{[0 ... 1].x = 1, [0].y = ...}`). -/
+value of the store before it in layout order (`layoutStores`): an
+initialiser list whose designators put its source order, which is the
+order of the frontend's steps, out of the layout order (`int a[2] =
+{[1] = x, [0] = y}`). The source order of two values is that of their
+positions' byte offsets (see `replicatedAt?`). A GNU range's replicated
+value, which repeats one position at each of its elements, is a descent
+too when a later initialiser comes between two of its elements in layout
+order (`{[0 ... 1].x = 1, [0].y = ...}`). -/
 def layoutDescentAt? (steps : List InitStep) : Option SrcPos :=
-  descentAt? (steps.filterMap fun
-    | .store _ v => some v.loc
-    | _ => none)
+  descentAt? ((layoutStores steps).map (·.loc))
 
 mutual
 /-- Does the expression name the automatic object `x` (`var (.local
@@ -985,16 +1029,18 @@ def Expr.namesLocal (x : String) : Expr → Bool
 
 def ExprNode.namesLocal (x : String) : ExprNode → Bool
   | .var (.local y) => y == x
-  | .var (.global _) | .intConst _ | .floatConst _ | .complexConst .. | .stringLit _ | .sizeofType ..
+  | .var (.global _ _) | .intConst _ | .floatConst _ | .complexConst .. | .stringLit _ | .sizeofType ..
   | .alignofType .. | .atomicFence _ | .atomicSignalFence _ => false
   | .vlaSizeof _ e | .conv _ e _ _ | .unary _ _ e | .logNot e | .deref e _ | .addrOf e | .member e _ _
   | .bitField e _ _ | .complexPart _ e | .incDec _ _ e _ _ _ | .ptrIncDec _ _ e _ | .vaArg e
-  | .atomicLoad e _ => Expr.namesLocal x e
+  | .atomicLoad e _ _ => Expr.namesLocal x e
   | .arith _ _ a b _ | .cmp _ _ a b _ | .ptrAdd a b _ _ | .ptrDiff a b _ | .logAnd a b | .logOr a b
   | .comma a b | .assign a b | .compoundAssign _ _ a b _ _ _ _ | .ptrCompoundAssign a b _ _
-  | .intPtrAddAssign a b _ _ | .atomicStore a b _ | .atomicExchange a b _ | .atomicRMW _ a b _ _ =>
+  | .intPtrAddAssign a b _ _ | .atomicStore a b _ _ | .atomicExchange a b _ _ | .atomicRMW _ a b _ _
+  | .vlaBoundExpr _ a b | .vmPtrIncDec _ _ a b =>
       Expr.namesLocal x a || Expr.namesLocal x b
-  | .cond c t e | .vmPtrAdd c t e _ | .vmPtrDiff c t e | .atomicCompareExchange c t e _ _ _ =>
+  | .cond c t e | .vmPtrAdd c t e _ | .vmPtrDiff c t e | .atomicCompareExchange c t e _ _ _ _ _
+  | .vmPtrCompoundAssign c t e _ =>
       Expr.namesLocal x c || Expr.namesLocal x t || Expr.namesLocal x e
   | .call f args _ => Expr.namesLocal x f || Expr.argsNameLocal x args
   | .builtin _ args _ _ => Expr.argsNameLocal x args
@@ -1009,34 +1055,39 @@ def Expr.listNamesLocal (x : String) : List Expr → Bool
 end
 
 /-- C17 6.7.9p19 initialises the subobjects in initialiser list order,
-and the frontend gives a local's initialisation steps in layout order,
-not the list's, which the semantics follows (`Step.initStore`: the first
-pending step). Where the two differ the results can differ: in
-`int a[2] = {[1] = (a[0] = 9, 2), [0] = 1};` C17 initialises `a[0]`
-after `a[1]`'s value is evaluated, so `a[0] == 1`, while layout order
-gives 9. Such an initialiser of `x` is refused until the frontend gives
-the list order (lean-c-frontend#166), when a value may have a side
-effect or read an object (`Expr.readsNothing`) and either
+and the frontend gives a local's initialisation steps in that order
+(lean-c-frontend#166, since lean-c-frontend 63fa194), which the semantics
+follows (`Step.initStore`: the first pending step). GCC 11 (`-O0`)
+initialises in layout order: in `int a[2] = {[1] = (a[0] = 9, 2), [0] =
+1};` list order gives `a[0] == 1` and GCC 9, and in `struct P p = {.y =
+g(), .x = h()};` GCC calls `h` first. Where C17 leaves the choice open
+(6.7.9p23 leaves the order of the evaluations unspecified) the semantics
+is to follow the pinned GCC (decision 43), so an initialiser of `x` whose
+step order differs observably from layout order is refused, when a value
+may have a side effect or read an object (`Expr.readsNothing`) and either
 
-* the stores' values are out of layout order (`layoutDescentAt?`), or
+* the stores' values, taken in layout order (`layoutStores`), are out of
+  their order in the list (`layoutDescentAt?`), or
 * a value that may read or modify an object (conservatively: a read
   counts too, as for the first case) names `x` (`Expr.namesLocal`: the
   only way to reach `x` during its initialiser) and there is a zero step
-  or a
-  string step, which carry no position, so their place in the list is
-  not known: `struct S s = {.b = (s.a.x = 9, 2), .a = {}};` (GNU, C23)
-  zeroes `s.a` last in list order, first in layout order, and
+  or a string step, whose place among the stores need not be GCC's:
+  `struct S s = {.b = (s.a.x = 9, 2), .a = {}};` (GNU, C23) zeroes `s.a`
+  last in list order, first in layout order, and
   `{.b = (s.s[0] = 'z', 1), .s = "ab"}` initialises `s.s` last.
 
-An out-of-order list whose values read nothing is accepted: its values
-are fixed for the whole initialiser; so is `int a[4] = {f()};`, whose
-zero steps no value can reach. A value at a position the frontend made
-up (offset 0) after a source one is refused too, as a precaution. -/
+These are the programs refused while the frontend gave layout order,
+re-expressed for list-order steps. An out-of-order list whose values read
+nothing is accepted: its values are fixed for the whole initialiser; so is
+`int a[4] = {f()};`, whose zero steps no value can reach. A value at a
+position the frontend made up (offset 0) after a source one is refused
+too, as a precaution. Admitting more means the semantics adopting GCC's
+layout order (docs/COMPLETENESS.md). -/
 def checkInitOrder (x : String) (steps : Array InitStep) : Result :=
   if steps.toList.all (fun | .store _ v => Expr.readsNothing v | _ => true) then ok else
   match layoutDescentAt? steps.toList with
   | some pos => reject "slice.init-order" pos
-      "the designators initialise the subobjects out of their layout order, and an initialiser may have a side effect or read an object: C17 initialises in list order, which lean-c-frontend does not yet give (lean-c-frontend#166)"
+      "the designators put the initialiser list out of the subobjects' layout order, and an initialiser may have a side effect or read an object: the semantics initialises in list order (C17 6.7.9p19), GCC in layout order"
   | none =>
     match steps.toList.findSome? (fun
         | .store _ v => if !Expr.readsNothing v && Expr.namesLocal x v then some v.loc else none
@@ -1044,7 +1095,7 @@ def checkInitOrder (x : String) (steps : Array InitStep) : Result :=
     | some pos =>
       if steps.toList.any (fun | .zero _ | .string _ _ _ => true | _ => false) then
         reject "slice.init-order" pos
-          "an initialiser that names the object it initialises may read or modify it, and the initialisation has a zero or string step, whose place in the initialiser list lean-c-frontend does not yet give (lean-c-frontend#166): C17 initialises in list order"
+          "an initialiser that names the object it initialises may read or modify it, and the initialisation has a zero or string step, whose place among the stores may differ from GCC's"
       else ok
     | none => ok
 
@@ -1747,6 +1798,7 @@ def compNode (cs : Array Composite) (loc : SrcPos) : ExprNode → Result
   | .builtin _ args _ _ => compArgs cs args
   -- Rejected by `checkExpr`.
   | .compoundLit _ _ | .stmtExpr _ _ _ | .vlaSizeof .. | .vmPtrAdd .. | .vmPtrDiff .. | .complexPart ..
+  | .vlaBoundExpr .. | .vmPtrCompoundAssign .. | .vmPtrIncDec ..
   | .intPtrAddAssign .. | .atomicLoad .. | .atomicStore .. | .atomicExchange .. | .atomicRMW ..
   | .atomicCompareExchange .. | .atomicFence _ | .atomicSignalFence _ => ok
 
@@ -2109,12 +2161,14 @@ def nodeStrs : ExprNode → List String
   | .alignofType .. | .atomicFence _ | .atomicSignalFence _ => []
   | .vlaSizeof _ e | .conv _ e _ _ | .unary _ _ e | .logNot e | .deref e _ | .addrOf e | .member e _ _
   | .bitField e _ _ | .complexPart _ e | .incDec _ _ e _ _ _ | .ptrIncDec _ _ e _ | .vaArg e
-  | .atomicLoad e _ => exprStrs e
+  | .atomicLoad e _ _ => exprStrs e
   | .arith _ _ a b _ | .cmp _ _ a b _ | .ptrAdd a b _ _ | .ptrDiff a b _ | .logAnd a b | .logOr a b
   | .comma a b | .assign a b | .compoundAssign _ _ a b _ _ _ _ | .ptrCompoundAssign a b _ _
-  | .intPtrAddAssign a b _ _ | .atomicStore a b _ | .atomicExchange a b _ | .atomicRMW _ a b _ _ =>
+  | .intPtrAddAssign a b _ _ | .atomicStore a b _ _ | .atomicExchange a b _ _ | .atomicRMW _ a b _ _
+  | .vlaBoundExpr _ a b | .vmPtrIncDec _ _ a b =>
       exprStrs a ++ exprStrs b
-  | .cond a b c | .vmPtrAdd a b c _ | .vmPtrDiff a b c | .atomicCompareExchange a b c _ _ _ =>
+  | .cond a b c | .vmPtrAdd a b c _ | .vmPtrDiff a b c | .atomicCompareExchange a b c _ _ _ _ _
+  | .vmPtrCompoundAssign a b c _ =>
       exprStrs a ++ exprStrs b ++ exprStrs c
   | .call f args _ => exprStrs f ++ exprArrStrs args
   | .builtin _ args _ _ => exprArrStrs args

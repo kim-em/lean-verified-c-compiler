@@ -549,9 +549,12 @@ def kidsOf : ExprNode → Option (List Ast.Expr)
   | .bitField e _ _ => some [e]
   -- Atomics (`AtomicStep`, `VerifiedCCSpec/C/Atomic.lean`): the object,
   -- then the value operands, unsequenced; a fence has none.
-  | .atomicLoad obj _ => some [obj]
-  | .atomicStore obj v _ | .atomicExchange obj v _ | .atomicRMW _ obj v _ _ => some [obj, v]
-  | .atomicCompareExchange obj ex d _ _ _ => some [obj, ex, d]
+  -- Only the value forms (`buffer = false`); GCC's generic byte-copy
+  -- forms (`buffer = true`) have no semantics yet (the slice refuses every
+  -- atomic operation, `slice.atomic`).
+  | .atomicLoad obj _ false => some [obj]
+  | .atomicStore obj v _ false | .atomicExchange obj v _ false | .atomicRMW _ obj v _ _ => some [obj, v]
+  | .atomicCompareExchange obj ex d _ _ _ false false => some [obj, ex, d]
   | .atomicFence _ | .atomicSignalFence _ => some []
   | _ => none
 
@@ -892,9 +895,12 @@ inductive Red (X : Ctx) : RExpr → Mem → RExpr → Mem → Prop
   /-- A local variable designates its object in the activation. -/
   | localVar {x ty cat loc b m} : X.act.locals x = some b →
       Red X (.src (.mk (.var (.local x)) ty cat loc)) m (.loc (.blk b 0) []) m
-  /-- A global designates its symbol's block (`Linked.resolve`). -/
+  /-- A global designates its symbol's block (`Linked.resolve`), referred to
+  through the symbol's own name (`name = none`). A reference through another
+  `__asm__` name of the symbol (`some n`) has no rule yet: the intake refuses
+  it (`slice.asm-shared`; docs/C-SEMANTICS.md, *Names sharing a symbol*). -/
   | globalVar {s ty cat loc b m} : X.L.resolve X.act.unit s = some b →
-      Red X (.src (.mk (.var (.global s)) ty cat loc)) m (.loc (.blk b 0) []) m
+      Red X (.src (.mk (.var (.global s none)) ty cat loc)) m (.loc (.blk b 0) []) m
   /-- An integer constant (its value is representable in its type). -/
   | intConst {v ty cat loc m} : Red X (.src (.mk (.intConst v) ty cat loc)) m (.val (.int v) []) m
   /-- `sizeof` of a type that is not a variable length array (C11

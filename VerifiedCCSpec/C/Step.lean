@@ -1122,13 +1122,13 @@ indeterminate value, or a pointer to a dead object, has no ABI value: the
 access is undefined, as for `VolStep`. -/
 inductive AtomicVolStep (a : Act) : RExpr → Mem → Event → RExpr → Mem → Prop
   | load {obj o ty kids m o' b off sz v r' m₁ base m₂ m₃ av} : obj.ty.quals.volatile = true →
-      AtomicStep ⟨L, a⟩ (.op (.atomicLoad obj o) ty kids) m (.access o' b off sz (some v) none) r' m₁ →
+      AtomicStep ⟨L, a⟩ (.op (.atomicLoad obj o false) ty kids) m (.access o' b off sz (some v) none) r' m₁ →
       m₁.Reveal b m₂ base → VolAbi L.target m₂ obj.ty.ty.nonAtomic v m₃ av →
-      AtomicVolStep a (.op (.atomicLoad obj o) ty kids) m (.vol false (base + off) av) r' m₃
+      AtomicVolStep a (.op (.atomicLoad obj o false) ty kids) m (.vol false (base + off) av) r' m₃
   | store {obj val o ty kids m o' b off sz v r' m₁ base m₂ m₃ av} : obj.ty.quals.volatile = true →
-      AtomicStep ⟨L, a⟩ (.op (.atomicStore obj val o) ty kids) m (.access o' b off sz none (some v)) r' m₁ →
+      AtomicStep ⟨L, a⟩ (.op (.atomicStore obj val o false) ty kids) m (.access o' b off sz none (some v)) r' m₁ →
       m₁.Reveal b m₂ base → VolAbi L.target m₂ obj.ty.ty.nonAtomic v m₃ av →
-      AtomicVolStep a (.op (.atomicStore obj val o) ty kids) m (.vol true (base + off) av) r' m₃
+      AtomicVolStep a (.op (.atomicStore obj val o false) ty kids) m (.vol true (base + off) av) r' m₃
 
 variable (log : List Event)
 

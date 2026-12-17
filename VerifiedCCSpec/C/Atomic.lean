@@ -272,7 +272,7 @@ inductive AtomicStep (X : Ctx) : RExpr → Mem → AtomicAcc → RExpr → Mem �
   copied. Undefined with order `release` or `acq_rel` (7.17.7.2p2). -/
   | load {obj o ty p fp m c al b off m' v} : o.isLoadOrder = true →
       atomicAccessOf X.L.target obj.ty = some (c, al) → Mem.ALoad o m c al p b off m' v →
-      AtomicStep X (.op (.atomicLoad obj o) ty [.loc p fp]) m (.access (labelOrder o) b off c.size (some v) none)
+      AtomicStep X (.op (.atomicLoad obj o false) ty [.loc p fp]) m (.access (labelOrder o) b off c.size (some v) none)
         (.val v fp.settleCall) m'
   /-- An atomic store (7.17.7.1, 6.5.16.1): as an ordinary store
   (`Mem.Store`: also undefined for a read-only object, 6.7.3p6).
@@ -281,13 +281,13 @@ inductive AtomicStep (X : Ctx) : RExpr → Mem → AtomicAcc → RExpr → Mem �
   assignment. -/
   | store {obj val o ty p v f₁ f₂ m c al b off m'} : o.isStoreOrder = true →
       atomicAccessOf X.L.target obj.ty = some (c, al) → NoConflict [f₁, f₂] → Mem.AStore o m c al p v b off m' →
-      AtomicStep X (.op (.atomicStore obj val o) ty [.loc p f₁, .val v f₂]) m
+      AtomicStep X (.op (.atomicStore obj val o false) ty [.loc p f₁, .val v f₂]) m
         (.access (labelOrder o) b off c.size none (some v)) (.val (storeResult ty.ty v) (f₁ ++ f₂).settleCall) m'
   /-- An atomic exchange (7.17.7.3): stores the operand and yields the old
   value, in one indivisible access. Every order is allowed. -/
   | exchange {obj val o ty p v f₁ f₂ m c al b off m₁ x m₂} :
       atomicAccessNV X.L.target obj.ty = some (c, al) → NoConflict [f₁, f₂] → Mem.ARmw o m c al p b off m₁ x m₁ v m₂ →
-      AtomicStep X (.op (.atomicExchange obj val o) ty [.loc p f₁, .val v f₂]) m
+      AtomicStep X (.op (.atomicExchange obj val o false) ty [.loc p f₁, .val v f₂]) m
         (.access (labelOrder o) b off c.size (some x) (some v)) (.val x (f₁ ++ f₂).settleCall) m₂
   /-- An atomic read-modify-write (7.17.7.5, 6.5.16.2p3, 6.5.2.4p2): the
   old value `x` is read, the new value computed (`AtomicRMWNew`) and
@@ -308,7 +308,7 @@ inductive AtomicStep (X : Ctx) : RExpr → Mem → AtomicAcc → RExpr → Mem �
       ex.ty.quals.volatile = false → accessOf X.L.target ex.ty = some (c, al') → NoConflict [f₁, f₂, f₃] →
       m₁.Load (casChunk c) al' pe be oe m₂ e → AtomicSame m₂ v e m₃ true →
       Mem.ARmw so m (casChunk c) al p b off m₁ v m₃ d m₄ →
-      AtomicStep X (.op (.atomicCompareExchange obj ex des weak so fo) ty [.loc p f₁, .loc pe f₂, .val d f₃]) m
+      AtomicStep X (.op (.atomicCompareExchange obj ex des weak so fo false false) ty [.loc p f₁, .loc pe f₂, .val d f₃]) m
         (.casOk (labelOrder so) b off c.size v d be oe e) (.val (.int 1) (f₁ ++ f₂ ++ f₃).settleCall) m₄
   /-- A compare-exchange that fails: the values differ, or a weak one
   fails spuriously, whatever the comparison gives (7.17.7.4p5). It is the
@@ -334,7 +334,7 @@ inductive AtomicStep (X : Ctx) : RExpr → Mem → AtomicAcc → RExpr → Mem �
       ex.ty.quals.volatile = false → accessOf X.L.target ex.ty = some (c, al') → NoConflict [f₁, f₂, f₃] →
       Mem.ACasFail fo m (casChunk c) al p b off m₁ v → m.WritableAt b → m₁.Load (casChunk c) al' pe be oe m₂ e →
       AtomicSame m₂ v e m₃ eq → (eq = false ∨ weak = true) → d ≠ .void → m₃.CasWriteBack b off c.size be oe m₄ →
-      AtomicStep X (.op (.atomicCompareExchange obj ex des weak so fo) ty [.loc p f₁, .loc pe f₂, .val d f₃]) m
+      AtomicStep X (.op (.atomicCompareExchange obj ex des weak so fo false false) ty [.loc p f₁, .loc pe f₂, .val d f₃]) m
         (.casFail (labelOrder fo) b off c.size v be oe e) (.val (.int 0) (f₁ ++ f₂ ++ f₃).settleCall) m₄
   /-- `atomic_thread_fence` (7.17.4.1): no effect with one thread; every
   order is allowed. Labelled as the other operations are (`labelOrder`:
@@ -345,16 +345,18 @@ inductive AtomicStep (X : Ctx) : RExpr → Mem → AtomicAcc → RExpr → Mem �
   | signalFence {o ty m} : AtomicStep X (.op (.atomicSignalFence o) ty []) m (.signalFence (labelOrder o)) (.val .void [])
       m
 
-/-- The atomic nodes the semantics covers, with the types it covers: an
+/-- The atomic nodes the semantics covers (their value forms, `buffer =
+false`; GCC's generic byte-copy forms are not covered), with the types it
+covers: an
 object with a lock-free scalar access (`atomicAccessOf`), volatile only
 for a load or a store; for a compare-exchange an `expected` lvalue of the
 same chunk, not volatile; the read-modify-write operations of
 `AtomicRMWOpIn`; the fences. -/
 def AtomicNodeIn (T : Target) : ExprNode → Prop
-  | .atomicLoad obj _ | .atomicStore obj _ _ => (atomicAccessOf T obj.ty).isSome
-  | .atomicExchange obj _ _ => (atomicAccessNV T obj.ty).isSome
+  | .atomicLoad obj _ false | .atomicStore obj _ _ false => (atomicAccessOf T obj.ty).isSome
+  | .atomicExchange obj _ _ false => (atomicAccessNV T obj.ty).isSome
   | .atomicRMW op obj _ _ _ => (atomicAccessNV T obj.ty).isSome ∧ AtomicRMWOpIn T obj.ty.ty.nonAtomic op
-  | .atomicCompareExchange obj ex _ _ _ _ =>
+  | .atomicCompareExchange obj ex _ _ _ _ false false =>
       ∃ c al al', atomicAccessNV T obj.ty = some (c, al) ∧ ex.ty.quals.volatile = false ∧ accessOf T ex.ty = some (c, al')
   | .atomicFence _ | .atomicSignalFence _ => True
   | _ => False
@@ -362,7 +364,7 @@ def AtomicNodeIn (T : Target) : ExprNode → Prop
 /-- An atomic load or store of a volatile object: its step also makes a
 volatile event (`Step.atomicVol`). -/
 def AtomicVolRedex : RExpr → Prop
-  | .op (.atomicLoad obj _) _ _ | .op (.atomicStore obj _ _) _ _ => obj.ty.quals.volatile = true
+  | .op (.atomicLoad obj _ false) _ _ | .op (.atomicStore obj _ _ false) _ _ => obj.ty.quals.volatile = true
   | _ => False
 
 /-- An atomic operation of the semantics with its operands evaluated. If
@@ -399,6 +401,6 @@ inductive AtomicUBSome (X : Ctx) : RExpr → Mem → Prop
       ex.ty.quals.volatile = false → accessOf X.L.target ex.ty = some (c, al') → NoConflict [f₁, f₂, f₃] →
       Mem.ACasFail fo m (casChunk c) al p b off m₁ v → m.WritableAt b → m₁.Load (casChunk c) al' pe be oe m₂ e →
       AtomicSame m₂ v e m₃ eq → (eq = false ∨ weak = true) → (¬ ∃ m₄, m₃.CasWriteBack b off c.size be oe m₄) →
-      AtomicUBSome X (.op (.atomicCompareExchange obj ex des weak so fo) ty [.loc p f₁, .loc pe f₂, .val d f₃]) m
+      AtomicUBSome X (.op (.atomicCompareExchange obj ex des weak so fo false false) ty [.loc p f₁, .loc pe f₂, .val d f₃]) m
 
 end VerifiedCC.C
