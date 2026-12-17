@@ -1223,7 +1223,9 @@ with the concurrency statements.
     destination installed in the stream (a foreign `fmemopen` on a unit's buffer, or `open_memstream` given a
     unit's size slot, is `envBad`; the calling thread's `errno` is no such destination);
     each stream's internal lock is the acquire and release on its
-    `stream s` key that CONCURRENCY.md 2.2 gives every locking stream call
+    `stream s` key, which a stream call performs exactly where the pinned
+    glibc locks (the calls that complete without the lock are listed at
+    CONCURRENCY.md 2.2's `stream s` key, #422)
     (the units call no `_unlocked` one and install no buffer of their own,
     CONCURRENCY.md 2.6), and makes those calls' accesses to the stream's
     own state race-free with each other (7.21.2p7–8); their accesses to

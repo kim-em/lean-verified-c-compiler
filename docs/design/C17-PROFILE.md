@@ -322,6 +322,11 @@ entry less defined than C17 with no tested intake refusal):
   objects are not ordered by the stream's lock, though the pinned glibc
   makes some of them under it (7.21.2p7–8; CONCURRENCY.md 2.6);
   blocking, on #420.
+- planned (milestone 10, #149): the stream calls the pinned glibc
+  completes without the stream lock (`fileno`, an `fwide` query, a
+  zero-size `fread` or `fwrite`, `fgets` with `n` of 1, `ungetc(EOF,
+  s)`, `perror`) give no 7.21.2p8 edge (CONCURRENCY.md 2.2); blocking,
+  on #422.
 
 **Open for the inventory** (docs/C-SEMANTICS.md's annotations and
 cost table): complete the inventory with a mechanical check where
