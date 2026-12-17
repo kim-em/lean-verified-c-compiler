@@ -362,7 +362,7 @@ def mixed : Func :=
        (1, blk [] [.op (.set x (c 2))] (go 3)),
        (2, blk [] [] (go 3)),
        (3, blk [] [.op (.store (.slot 0) (.temp fx) 8)] (.ret (some ⟨.cint, tx⟩)))]
-    with slots := [{ id := 0, size := 8, align := 8 }] }
+    with slots := [{ id := 0, size := 8, align := 8, volatile := [] }] }
 
 def unitOf (f : Func) : Cfg.Unit := { target := "x86_64", globals := [], decls := [], funcs := [f] }
 
@@ -400,15 +400,26 @@ def floatTwice : Func :=
   { fn 0
       [(0, blk [] [.op (.load fx (.slot 0) 8)] (go 1)),
        (1, blk [] [.op (.load fx (.slot 0) 8), .op (.store (.slot 0) (.temp fx) 8)] (.ret (some ⟨.cint, c 0⟩)))]
-    with slots := [{ id := 0, size := 8, align := 8 }] }
+    with slots := [{ id := 0, size := 8, align := 8, volatile := [] }] }
 
 def intTwice : Func :=
   { fn 0
       [(0, blk [] [.op (.load x (.slot 0) 4)] (go 1)),
        (1, blk [] [.op (.load x (.slot 0) 4), .op (.store (.slot 0) (.temp x) 4)] (.ret (some ⟨.cint, tx⟩)))]
-    with slots := [{ id := 0, size := 8, align := 8 }] }
+    with slots := [{ id := 0, size := 8, align := 8, volatile := [] }] }
 
 #guard Cfg.checkFunc floatTwice && !Ssa.check (ssaOf floatTwice)
+
+/-- The instructions of `u` that define register `r`. -/
+def mxDefs (u : Backend.X64.Mx.Unit) (r : Backend.X64.Mx.VReg) : Nat :=
+  (u.funcs.flatMap fun f => f.blocks.flatMap (·.2.body)).countP (·.defs.contains r)
+
+/- Past selection too (SSA.md S3): the constructed `floatTwice` is well formed
+(`Cfg.checkFunc`) and passes the pipeline's checks after construction (`checkLinearised`), and selection
+gives `fx`'s one virtual register two definitions, so the allocator sees
+it outside machine SSA. -/
+#guard Cfg.checkFunc (ssaOf floatTwice) && (Compile.checkLinearised (unitOf (ssaOf floatTwice))).toBool
+#guard mxDefs (Backend.X64.select (unitOf (ssaOf floatTwice))) (Backend.X64.Select.tempReg fx) == 2
 
 /-- `fx` loaded in one arm of a diamond and stored after the join: one
 definition, not dominating the use. Construction gives the join no
@@ -421,7 +432,7 @@ def floatArm : Func :=
        (1, blk [] [.op (.load fx (.slot 0) 8)] (go 3)),
        (2, blk [] [] (go 3)),
        (3, blk [] [.op (.store (.slot 0) (.temp fx) 8)] (.ret (some ⟨.cint, c 0⟩)))]
-    with slots := [{ id := 0, size := 8, align := 8 }] }
+    with slots := [{ id := 0, size := 8, align := 8, volatile := [] }] }
 
 /-- The definition sites of `t` in `f`. -/
 def siteCount (f : Func) (t : ATemp) : Nat := ((Ssa.defSites f).filter (·.1 == t)).length

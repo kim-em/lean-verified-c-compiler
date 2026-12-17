@@ -359,7 +359,7 @@ def callDirectRule (r : Option Sty) : FixedRule (.callDirect r) where
   name := "call"
   lower := fun T (dst, f, args) k =>
     let (ia, rs, k₁) := selArgs T args k
-    (ia ++ [.call f rs (selDst dst)], k₁)
+    (ia ++ [.call f rs (selDst r dst)], k₁)
 
 /-- An indirect call: the callee pointer into a register, then the
 arguments, then `callInd`. -/
@@ -368,7 +368,7 @@ def callIndRule (r : Option Sty) : FixedRule (.callInd r) where
   lower := fun T (dst, p, args) k =>
     let (ip, rp, k₁) := toReg (T _ p k)
     let (ia, rs, k₂) := selArgs T args k₁
-    (ip ++ ia ++ [.callInd rp rs (selDst dst)], k₂)
+    (ip ++ ia ++ [.callInd rp rs (selDst r dst)], k₂)
 
 /-- Slot lifetimes have no code. -/
 def allocRule : FixedRule .alloc := { name := "alloc", lower := fun _ _ k => ([], k) }

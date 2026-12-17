@@ -678,6 +678,10 @@ theorem sqrt_step (m : Mem) :
       | sqrtOperand hv => exact hv _ rfl
       | nullptrAccess hn _ _ => simp [NullptrRedex, fltbN] at hn
       | bitField _ hb _ => cases hb
+      | volObj ha => simp [accessed, fltbN] at ha
+      | volBitField ha => simp [bfAccessed, fltbN] at ha
+      | volVa ha => simp [vaAccessed, fltbN] at ha
+      | volAgg ha => simp [accessed, fltbN] at ha
 
 /-- `__builtin_sqrt` on an indeterminate operand (an uninitialised
 `double`, read as `.undef` or `.mixed`) is undefined, as `fabs` on one

@@ -180,11 +180,11 @@ def callPre (c : SCtx) : Mx.Instr → Code
       argMoves c.toFCtx args ++ c.ldV .r10 g ++ [i64 (w := .W64) (.call (.reg (r64 .r10)) false)]
   | _ => []
 
-theorem instr_call (c : SCtx) (f : SymRef) (args : List Mx.Arg) (ret : Option (Bits × Mx.VReg)) :
-    c.instr (.call f args ret) = callPre c (.call f args ret) ++ callRet c.toFCtx ret := rfl
+theorem instr_call (c : SCtx) (f : SymRef) (args : List Mx.Arg) (ret : Option (Bits × Option Mx.VReg)) :
+    c.instr (.call f args ret) = callPre c (.call f args ret) ++ callRet c.toFCtx (Mx.Instr.retReg ret) := rfl
 
-theorem instr_callInd (c : SCtx) (g : Mx.VReg) (args : List Mx.Arg) (ret : Option (Bits × Mx.VReg)) :
-    c.instr (.callInd g args ret) = callPre c (.callInd g args ret) ++ callRet c.toFCtx ret := rfl
+theorem instr_callInd (c : SCtx) (g : Mx.VReg) (args : List Mx.Arg) (ret : Option (Bits × Option Mx.VReg)) :
+    c.instr (.callInd g args ret) = callPre c (.callInd g args ret) ++ callRet c.toFCtx (Mx.Instr.retReg ret) := rfl
 
 /-- **A placement of the emitted code** in the open image. -/
 structure Placed (E : ECtx) : Prop where

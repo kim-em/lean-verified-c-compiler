@@ -415,6 +415,12 @@ theorem not_retAt_agg8 : ¬ RetAt (some (.agg [1, 0, 0, 0, 0, 0, 0, 0])) { regs 
 theorem not_retAt_agg : ¬ RetAt (some (.agg [0])) {} := by
   rintro ⟨ty, hty, -⟩; cases hty
 
+/-- An argument the environment did not pass (`AbiVal.unread`) has no
+case yet: no machine state holds it as an argument, even one whose
+`%rdi` is anything at all. -/
+theorem not_argsAt_unread (x : UInt64) : ¬ ArgsAt [.unread false 64] (md x 0 0 0x1000) 0x1008 := by
+  rintro ⟨tys, htys, -⟩; cases htys
+
 /-! ## Calls out -/
 
 /-- A context where `f` is at `0x2000` and `[0x3000, 0x3004)` is a static
@@ -617,14 +623,14 @@ theorem not_abiMatch_mainExit_name : ¬ AbiMatch X (.extCall "f" [.mk 32 3]) (.m
 /-- A write of 4 bytes to the static volatile object is the source's
 volatile write of that value. -/
 theorem accsMatch_vol : AccsMatch X [.write 0x3000 [1, 0, 0, 0]] [.vol true 0x3000 (.mk 32 1)] :=
-  .vol .nil (by decide) (by decide)
+  .vol .nil rfl (by decide) (by decide)
 
 /-- ... and not of another value. -/
 theorem not_accsMatch_vol_value : ¬ AccsMatch X [.write 0x3000 [1, 0, 0, 0]] [.vol true 0x3000 (.mk 32 2)] := by
   intro h
   cases h with
   | skip ht _ => exact ht ⟨_, List.mem_singleton_self _, by decide, by decide, by decide, by decide⟩
-  | vol _ _ hb => revert hb; decide
+  | vol _ _ _ hb => revert hb; decide
 
 /-- An access matched by no source event must not touch the static
 volatile object ... -/
@@ -650,7 +656,7 @@ theorem not_accsMatch_vol_width : ¬ AccsMatch X [.write 0x3000 [1]] [.vol true 
   intro h
   cases h with
   | skip ht _ => exact ht ⟨_, List.mem_singleton_self _, by decide, by decide, by decide, by decide⟩
-  | vol _ hw _ => revert hw; decide
+  | vol _ _ hw _ => revert hw; decide
 
 /-- An extra access to the static volatile object after the matched one
 does not match. -/
@@ -659,7 +665,7 @@ theorem not_accsMatch_extra_vol :
   intro h
   cases h with
   | skip ht _ => exact ht ⟨_, List.mem_singleton_self _, by decide, by decide, by decide, by decide⟩
-  | vol h _ _ =>
+  | vol h _ _ _ =>
     cases h with
     | skip ht _ => exact ht ⟨_, List.mem_singleton_self _, by decide, by decide, by decide, by decide⟩
 
@@ -669,7 +675,16 @@ theorem not_accsMatch_missing_vol :
   intro h
   cases h with
   | skip ht _ => exact ht ⟨_, List.mem_singleton_self _, by decide, by decide, by decide, by decide⟩
-  | vol h _ _ => cases h
+  | vol h _ _ _ => cases h
+
+/-- An empty access is no volatile event of an `unread` value of width 0,
+though its bytes are that value's (none): only a call in's arguments may
+be `unread`. -/
+theorem not_accsMatch_vol_unread : ¬ AccsMatch X [.read 0x3000 []] [.vol false 0x3000 (.unread false 0)] := by
+  intro h
+  cases h with
+  | skip _ h => cases h
+  | vol _ hu _ _ => cases hu
 
 /-- An empty access touches nothing. -/
 theorem accsMatch_empty : AccsMatch X [.read 0x3002 []] [] := by
@@ -688,7 +703,7 @@ in order. -/
 theorem evMatch_rmw :
     EvMatch X (.mem [.read 0x3000 [1, 0, 0, 0], .write 0x3000 [2, 0, 0, 0]])
       [.vol false 0x3000 (.mk 32 1), .vol true 0x3000 (.mk 32 2)] :=
-  .mem (.vol (.vol .nil (by decide) (by decide)) (by decide) (by decide))
+  .mem (.vol (.vol .nil rfl (by decide) (by decide)) rfl (by decide) (by decide))
 
 /-- ... and not in the other order ... -/
 theorem not_evMatch_rmw_reordered :
@@ -723,7 +738,7 @@ theorem not_evMatch_callOut_addr : ¬ EvMatch X (.callOut 0x2004 (md 0 0 0 0x100
 outside the static volatile ranges (to an automatic volatile object). -/
 theorem evMatch_skip_then_vol :
     EvMatch X (.mem [.read 0x5000 [7], .write 0x4000 [1, 0, 0, 0]]) [.vol true 0x4000 (.mk 32 1)] := by
-  refine .mem (.skip ?_ (.vol .nil (by decide) (by decide)))
+  refine .mem (.skip ?_ (.vol .nil rfl (by decide) (by decide)))
   rintro ⟨r, hr, -, -, h1, h2⟩
   simp [X] at hr; subst hr; simp [Access.addr] at h1 h2
 

@@ -111,6 +111,36 @@ inductive OfAbiList : Mem → List Sty → List AbiVal → Mem → List Val → 
   | cons {m m₁ m' t ts a as v vs} : OfAbi m t a m₁ v → OfAbiList m₁ ts as m' vs →
       OfAbiList m (t :: ts) (a :: as) m' (v :: vs)
 
+/-- The shape of an IR type's ABI value (`C.tyShape` of the C type it
+lowers): an integer of its width and a pointer of 64 bits are INTEGER, a
+floating type is SSE of its format's width. -/
+def shapeOf : Sty → C.AbiShape
+  | .int w _ => .int w.n
+  | .ptr => .int 64
+  | .flt f => .sse f.bits
+
+/-- **The shape rule for a return** (as `C.RetShape`): the result `r` of
+a pending call of result type `rt` is none for `void` and otherwise a
+value of the type's shape, never `unread` (a result comes in registers,
+which are always readable). A result of another shape is no response at
+all: neither a step nor a violation. -/
+def RetFits : Option Sty → Option AbiVal → Prop
+  | _, some (.unread ..) => False
+  | none, none => True
+  | some t, some v => shapeOf t = v.shape
+  | _, _ => False
+
+/-- **The shape rule for a call in's arguments** (as `C.CallInShape`):
+one per parameter, of the parameter's shape. -/
+def ArgsFit (ts : List Sty) (args : List AbiVal) : Prop :=
+  ts.map shapeOf = args.map AbiVal.shape
+
+instance (rt : Option Sty) (r : Option AbiVal) : Decidable (RetFits rt r) := by
+  unfold RetFits; split <;> infer_instance
+
+instance (ts : List Sty) (args : List AbiVal) : Decidable (ArgsFit ts args) := by
+  unfold ArgsFit; infer_instance
+
 /-- The width in bits of the ABI value of an IR type (`C.abiWidth`). -/
 def abiBits : Sty → Nat
   | .int w _ => w.n
@@ -135,6 +165,26 @@ inductive ToAbiRet : Mem → Option Sty → Val → Mem → Option AbiVal → Pr
 inductive OfAbiRet : Mem → Option Sty → Option AbiVal → Mem → Val → Prop
   | void {m} : OfAbiRet m none none m .void
   | val {m t a m' v} : OfAbi m t a m' v → OfAbiRet m (some t) (some a) m' v
+
+/-- A value read is of its type's shape. -/
+theorem OfAbi.shape {m m' : Mem} {t : Sty} {a : AbiVal} {v : Val} (h : OfAbi m t a m' v) : shapeOf t = a.shape := by
+  cases h <;> rfl
+
+/-- A result read is of the result's shape (`RetFits`). -/
+theorem OfAbiRet.fits {m m' : Mem} {rt : Option Sty} {r : Option AbiVal} {v : Val} (h : OfAbiRet m rt r m' v) :
+    RetFits rt r := by
+  cases h with
+  | void => trivial
+  | val h => cases h <;> rfl
+
+/-- Arguments read are of the parameters' shapes (`ArgsFit`). -/
+theorem OfAbiList.fits {m m' : Mem} {ts : List Sty} {as : List AbiVal} {vs : List Val}
+    (h : OfAbiList m ts as m' vs) : ArgsFit ts as := by
+  induction h with
+  | nil => rfl
+  | cons h _ ih =>
+    simp only [ArgsFit, List.map_cons] at ih ⊢
+    rw [h.shape, ih]
 
 /-! ### Temporaries, contexts and the instruction rules -/
 
@@ -293,9 +343,9 @@ inductive AllocSlots (f : Func) : (SlotId → Option BlockId) → Mem → List S
     (SlotId → Option BlockId) → Mem → List BlockId → Prop
   | nil {σ m} : AllocSlots f σ m [] σ m []
   | cons {σ m s ss d σ' m' bs} : f.slotDecl s = some d →
-      (∃ pl, Mem.Consistent (m.alloc d.size d.align (.object d.writable)).1 pl) →
-      AllocSlots f (setSlot σ s (m.alloc d.size d.align (.object d.writable)).2) (m.alloc d.size d.align (.object d.writable)).1 ss σ' m' bs →
-      AllocSlots f σ m (s :: ss) σ' m' ((m.alloc d.size d.align (.object d.writable)).2 :: bs)
+      (∃ pl, Mem.Consistent (m.alloc d.size d.align d.volatile (.object d.writable)).1 pl) →
+      AllocSlots f (setSlot σ s (m.alloc d.size d.align d.volatile (.object d.writable)).2) (m.alloc d.size d.align d.volatile (.object d.writable)).1 ss σ' m' bs →
+      AllocSlots f σ m (s :: ss) σ' m' ((m.alloc d.size d.align d.volatile (.object d.writable)).2 :: bs)
 
 /-- Allocate the parameter slots of `f` and initialise them with the arguments
 (as `C.BindParams`, C11 6.9.1p10). -/
@@ -303,11 +353,11 @@ inductive BindParams (f : Func) : (SlotId → Option BlockId) → Mem → List (
     (SlotId → Option BlockId) → Mem → List BlockId → Prop
   | nil {σ m} : BindParams f σ m [] [] σ m []
   | cons {σ m s t ps v vs d m₂ σ' m' bs} : f.slotDecl s = some d →
-      (∃ pl, Mem.Consistent (m.alloc d.size d.align (.object d.writable)).1 pl) →
-      (m.alloc d.size d.align (.object d.writable)).1.Initialise (chunkOf t) d.align (.blk (m.alloc d.size d.align (.object d.writable)).2 0) v
-        (m.alloc d.size d.align (.object d.writable)).2 0 m₂ →
-      BindParams f (setSlot σ s (m.alloc d.size d.align (.object d.writable)).2) m₂ ps vs σ' m' bs →
-      BindParams f σ m ((s, t) :: ps) (v :: vs) σ' m' ((m.alloc d.size d.align (.object d.writable)).2 :: bs)
+      (∃ pl, Mem.Consistent (m.alloc d.size d.align d.volatile (.object d.writable)).1 pl) →
+      (m.alloc d.size d.align d.volatile (.object d.writable)).1.Initialise (chunkOf t) d.align (.blk (m.alloc d.size d.align d.volatile (.object d.writable)).2 0) v
+        (m.alloc d.size d.align d.volatile (.object d.writable)).2 0 m₂ →
+      BindParams f (setSlot σ s (m.alloc d.size d.align d.volatile (.object d.writable)).2) m₂ ps vs σ' m' bs →
+      BindParams f σ m ((s, t) :: ps) (v :: vs) σ' m' ((m.alloc d.size d.align d.volatile (.object d.writable)).2 :: bs)
 
 /-- A fresh activation of `fn` of unit `u`, its parameters bound. -/
 def Act.start (u : Nat) (fn : Func) (σ : SlotId → Option BlockId) (bs : List BlockId) : Act :=
@@ -358,17 +408,32 @@ def CallInTarget (m : Mem) (fa : Nat) (u : Nat) (fn : Func) : Prop :=
   ∃ b blk f, m.blocks b = some blk ∧ blk.alive ∧ blk.shared ∧ blk.addr = some fa ∧
     blk.kind = .function (some u) f ∧ funcIn gs u f = some fn
 
+/-- The shape rule for a return (`C.RetShape`): with a pending call, its
+result type's (`RetFits`); with none, any result but an `unread` one. -/
+def RetShape : List Frame → Option AbiVal → Prop
+  | _, some (.unread ..) => False
+  | .pending _ _ _ rt _ _ _ _ :: _, r => RetFits rt r
+  | _, _ => True
+
+/-- The shape rule for a call in (`C.CallInShape`): where no function may
+be called, any arguments; at a function, its parameters' shapes. -/
+def CallInShape (m : Mem) (fa : Nat) (args : List AbiVal) : Prop :=
+  (¬ ∃ u fn, CallInTarget gs m fa u fn) ∨
+    ∃ u fn, CallInTarget gs m fa u fn ∧ ArgsFit (fn.params.map (·.2)) args
+
 /-- The environment broke its contract with event `ev`, after the trace
-`log` (as `C.EnvViolation`). An `envStep` needs a pending call. -/
+`log` (as `C.EnvViolation`). A response without the shapes of the
+pending call's result or the callee's parameters is none
+(`RetShape`, `CallInShape`). An `envStep` needs a pending call. -/
 def EnvViolation (log : List Event) (stk : List Frame) (m : Mem) : Event → Prop
-  | .extRet r ops => m.EnvBadOps E.imageArea ops ∨ ∃ m₁, m.EnvOps E.imageArea ops m₁ ∧
+  | .extRet r ops => RetShape stk r ∧ (m.EnvBadOps E.imageArea ops ∨ ∃ m₁, m.EnvOps E.imageArea ops m₁ ∧
       ((∀ f args hist rt dst body term a stk', stk ≠ .pending f args hist rt dst body term a :: stk') ∨
         ¬ ContractOK E log stk (.extRet r ops) ∨
         ∃ f args hist rt dst body term a stk', stk = .pending f args hist rt dst body term a :: stk' ∧
-          ¬ ∃ m₂ v, OfAbiRet m₁ rt r m₂ v)
-  | .callIn f args ops => m.EnvBadOps E.imageArea ops ∨ ∃ m₁, m.EnvOps E.imageArea ops m₁ ∧
+          ¬ ∃ m₂ v, OfAbiRet m₁ rt r m₂ v))
+  | .callIn f args ops => CallInShape gs m f args ∧ (m.EnvBadOps E.imageArea ops ∨ ∃ m₁, m.EnvOps E.imageArea ops m₁ ∧
       (¬ ContractOK E log stk (.callIn f args ops) ∨ (¬ ∃ u fn, CallInTarget gs m f u fn) ∨
-        ∃ u fn, CallInTarget gs m f u fn ∧ ¬ ∃ m₂ vs, OfAbiList m₁ (fn.params.map (·.2)) args m₂ vs)
+        ∃ u fn, CallInTarget gs m f u fn ∧ ¬ ∃ m₂ vs, OfAbiList m₁ (fn.params.map (·.2)) args m₂ vs))
   | ev@(.exit _ ops) | ev@(.abort ops) => m.EnvBadOps E.imageArea ops ∨ ∃ m₁, m.EnvOps E.imageArea ops m₁ ∧ ¬ ContractOK E log stk ev
   | .envStep ops => m.EnvBadOps E.imageArea ops ∨ ∃ m₁, m.EnvOps E.imageArea ops m₁ ∧
       ((∀ f args hist rt dst body term a stk', stk ≠ .pending f args hist rt dst body term a :: stk') ∨
