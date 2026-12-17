@@ -1182,9 +1182,9 @@ with the concurrency statements.
   undefined behaviour.
 - **Later threads are laid out as the target's `spawn` step requires** (CONCURRENCY.md, 2.4). Each new thread's TLS instances are mapped and aligned at `fsBase + offset`, its stack, guard page and TLS area lie below `2^47` and above the null page, and they miss every region still reserved for a live thread or for the last thread through exit processing. A layout that breaks them has no target `spawn` transition, so the execution is outside the theorem from that point, before any source `envBad`; the initial thread's TLS is instead checked at startup (`Tso.MainTls`).
 - **The allocator hands off quiet memory** (CONCURRENCY.md, 2.4): when an allocation takes a byte, no other thread's store buffer holds a store to it and no other thread writes it before the allocation returns. An allocation that breaks this has no target transition, so the execution is outside the theorem from that point, as for the spawn layout.
-- **The process-wide default thread attributes are glibc's initial ones.** A null `attr` and `thrd_create` use the defaults that
+- **The process-wide default thread attributes are glibc's initial ones.** `thrd_create` uses the defaults that
   `pthread_setattr_default_np` installs (CONCURRENCY.md, 2.2). `Intake`
-  refuses a unit that references it, and the separate-link driver a
+  refuses a unit that references it (as every `pthread_*` name), and the separate-link driver a
   foreign object that does; the premise covers a call reached through
   `dlsym` or a pointer built at run time.
 - **Foreign code respects the C11 and POSIX contracts, and

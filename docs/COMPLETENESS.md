@@ -90,22 +90,11 @@ intake check (docs/design/CONCURRENCY.md), and each is a completeness gap. The l
   overlapping accesses to atomic storage while another thread is live,
   in-place reallocation and unmapping of atomic storage) are not intake
   checks: they are hypotheses of the C17 corollary.
-* calls to `pthread_mutexattr_setrobust`,
-  `pthread_mutexattr_setprotocol`, `pthread_mutexattr_setprioceiling`
-  and `pthread_mutexattr_setpshared`, and taking their addresses, which
-  POSIX.1-2017 defines (CONCURRENCY.md, 2.2); the `pthread_mutex_*`
-  contracts cover only the remaining attributes;
-* calls to `pthread_condattr_setpshared`, and taking its address,
-  which POSIX.1-2017 defines (CONCURRENCY.md, 2.2); the `pthread_cond_*`
-  contracts cover only process-private condition variables; likewise
-  `pthread_condattr_setclock`, so they cover only the default clock.
-  `CLOCK_MONOTONIC` condition variables are common in real code, so
-  lifting this refusal is a likely early follow-up; it needs a contract
-  for timed waits measured on the other clock (its deadline rule and
-  the environment's time on that clock);
-* calls to `pthread_self` and `pthread_equal`, and taking their
-  addresses, which POSIX.1-2017 defines (CONCURRENCY.md, 2.2; the
-  2026-12-17 narrowing ruling); units use `thrd_current` and `thrd_equal`;
+* unit references to `pthread_*`: any identifier beginning with
+  `pthread_` that a unit calls, takes the address of or otherwise
+  references, which POSIX.1-2017 defines (CONCURRENCY.md, 2.2; the
+  2026-12-17 pthread ruling); units use the C11 `<threads.h>` calls,
+  and lifting the refusal needs the POSIX contracts (#371);
 * calls to `flockfile`, `ftrylockfile` and `funlockfile`, and taking
   their addresses, which POSIX.1-2017 defines (CONCURRENCY.md, 2.6; the
   2026-12-17 narrowing ruling); stream locking stays a runtime premise;

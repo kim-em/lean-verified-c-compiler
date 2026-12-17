@@ -105,8 +105,8 @@ contracts (#149).
 
 ### 1.1 What is in
 
-- **Threads**, created and joined through the C library (`pthread_create`,
-  `pthread_join`, `thrd_create`, `thrd_join`), which are external
+- **Threads**, created and joined through the C library (`thrd_create`, `thrd_join`;
+  units reference no `pthread_*` function, 2.2), which are external
   functions: the environment creates threads (section 2).
 - **Non-atomic accesses**, with data races undefined (5.1.2.4p35: two
   conflicting actions in different threads, at least one not atomic,
@@ -311,11 +311,9 @@ anyway; section 5.3 and 7.2 give the argument.
    is race-free under both readings.
 9. **Not modelled.** Dependency ordering (item 1), signal handlers and
    `atomic_signal_fence` between a thread and its handler, `fork`,
-   **thread cancellation of either kind** (`pthread_cancel` has no
-   contract in the POSIX profile of D10, so no thread is ever cancelled:
-   neither asynchronously nor, under the default deferred type, at a
-   cancellation point such as `pthread_cond_wait`, which would run
-   cleanup handlers and make `pthread_join` report `PTHREAD_CANCELED`),
+   **thread cancellation of either kind** (units cannot reference `pthread_cancel`, 2.2, and
+   foreign code does not cancel threads, 2.1, so no thread is ever
+   cancelled),
    memory-mapped I/O, and non-temporal or write-combining memory (5.4).
    `_Atomic` objects that are not lock-free are accessed only through
    `libatomic` (1.1). **A lock-free object can be reached both inline
@@ -713,7 +711,7 @@ anyway; section 5.3 and 7.2 give the argument.
    corollary (6.2); a fresh object at a reused address is not a reset
    and stays in.
 30. **A `thrd_exit` from inside a TSS destructor restarts the
-   destructor passes (follows the pinned runtime).** 7.26.5.5p3 and 7.26.1p3 bound the destructor passes of a thread's termination by `TSS_DTOR_ITERATIONS`, and so the invocations of a re-arming key's destructor (each pass invokes every eligible key's, 7.26.5.5p2). On the pinned glibc a `thrd_exit` (or a `pthread_exit` that 2.1 does not make `wrong`) called from a destructor starts the passes again, so
+   destructor passes (follows the pinned runtime).** 7.26.5.5p3 and 7.26.1p3 bound the destructor passes of a thread's termination by `TSS_DTOR_ITERATIONS`, and so the invocations of a re-arming key's destructor (each pass invokes every eligible key's, 7.26.5.5p2). On the pinned glibc a `thrd_exit` called from a destructor starts the passes again, so
    a destructor that re-arms its key runs up to `TSS_DTOR_ITERATIONS`
    more times, and the nested call's result replaces the first
    (observed: a destructor that re-arms its key and calls `thrd_exit(9)`
@@ -722,7 +720,7 @@ anyway; section 5.3 and 7.2 give the argument.
    routine's 7). A destructor that writes a
    counter on each invocation therefore makes memory accesses C17 does
    not have. The design follows the runtime (2.1). It binds only the
-   runtime. An execution in which such a `thrd_exit` or `pthread_exit` restarts the passes is outside the C17 corollary (6.2).
+   runtime. An execution in which such a `thrd_exit` restarts the passes is outside the C17 corollary (6.2).
 
 Tests for this section: deferred to PR C4a.
 
@@ -866,8 +864,10 @@ mutexes, once flags and thread handles.
 
 ### 2.1 Threads are created by the environment
 
-The C library creates threads. `pthread_create(&t, attr, start, arg)` is
-an external call, like any other. Its contract (2.6) lets the
+The C library creates threads. `thrd_create(&t, start, arg)` is
+an external call, like any other (on the pinned glibc it runs the
+runtime's `pthread_create`, which foreign components may also call;
+units reference no `pthread_*` function, 2.2). Its contract (2.6) lets the
 environment, during the call, start a new thread whose first action is a
 call into the units at `start` with argument `arg`. So:
 
@@ -879,19 +879,16 @@ call into the units at `start` with argument `arg`. So:
   routine's address. This is the existing `Event.callIn fa args ops`,
   now tagged with thread `t`. `CallInTarget` is unchanged: the start
   routine is a function whose address has escaped (it was passed to
-  `pthread_create`). **Every callback is invoked through its API's
+  `thrd_create`, or handed to a foreign component). **Every callback is invoked through its API's
   type**: a start routine, TSS destructor, exit handler or once
   initialiser whose definition is not compatible with that type
   (`thrd_start_t`, `void *(*)(void *)`, `tss_dtor_t`, `void (*)(void)`)
   makes the invocation `wrong` (6.3.2.3p8, 6.5.2.2p9), charged to the
   program; `tss_create`'s null destructor stays allowed;
 - **a foreign start routine** (separately compiled, run entirely by the
-  environment, 2.2) makes no `callIn` and no `retOut`; its completion is the environment's: the contract lets the environment end the thread after running the destructor phase on it. When the thread
-  ends through a compiled callback's `thrd_exit(r)` or
-  `pthread_exit(p)`, the result is visible in the tagged trace, and the
-  join delivers it with the join API's conversion (below), as 7.26.5.6p2
-  and POSIX `pthread_join` require, a pointer with its provenance kept.
-  Otherwise `threadEnd` carries no result, so **the environment chooses
+  environment, 2.2) makes no `callIn` and no `retOut`; its completion is the environment's: the contract lets the environment end the thread after running the destructor phase on it. When the thread ends through a compiled callback's `thrd_exit(r)`, the
+  result is visible in the tagged trace, and the join delivers it, as
+  7.26.5.6p2 requires. Otherwise `threadEnd` carries no result, so **the environment chooses
   the result at the join**: `thrd_join`'s contract writes to `*res` a
   value of its choice for a foreign worker (the foreign code's return
   value on the target). A thread can be joined only once (7.26.5.6p2, a
@@ -900,30 +897,22 @@ call into the units at `start` with argument `arg`. So:
 - the start routine's return is `Event.retOut v` on `t`. **The start
   invocation is marked**, as the hosted `main` is (2.1): the contract
   records which `callIn` on `t` is the start routine's, and that one's
-  `retOut v` is `thrd_exit(v)` for a `thrd_create` start routine (7.26.5.1p3) and `pthread_exit(v)`, a pointer, for a `pthread_create` one (POSIX `pthread_create`), so it begins phase 1 below
+  `retOut v` is `thrd_exit(v)` for a `thrd_create` start routine (7.26.5.1p3), and the runtime's `pthread_exit(v)` for one that a foreign component passed to `pthread_create`, so it begins phase 1 below
   at once, with `v` as the join result. No other `callIn` on `t` may
   come first, and `threadEnd` comes only after the destructors. A return
   from any other call-in on `t` (a callback) is an ordinary return,
-  after which the environment may call in again. **The result's type is
-  the API's**: a `thrd_create` start routine returns `int`, which
-  `thrd_join` writes through `int *res`; a `pthread_create` start
-  routine returns `void *`, which `pthread_join` writes through `void
-  **`, with the pointer's provenance kept, and `pthread_exit(v)` takes a
-  `void *` likewise. **The exit function need not match the creation
-  API**: the contract follows the pinned glibc's conversions
-  (sign-extension of a `thrd_exit` result to a pointer, the low 32 bits
-  of a `pthread_exit` pointer for `thrd_join`; section 12, round 107).
-  The termination phases are shared, but **the destructor-phase rules**
-  differ: the C17 rules below (no `tss_create`
-  from a destructor, no use of a key created after the thread began its
-  passes) bind the `tss_*` functions only; a pthread destructor may call
-  `pthread_key_create` and `pthread_setspecific` (POSIX has no such
-  restriction), and the new key's destructor may run in the current
-  pass, as on the pinned glibc. `pthread_exit` is an external call that
-  never returns, and **both pthread termination paths are `thrd_exit`'s
-  phase 1** (below) before `threadEnd`, since the pinned `thrd_exit`
-  calls `pthread_exit`. **Cleanup handlers and cancellation are outside
-  the POSIX profile** (D10): `Intake` refuses a unit that references
+  after which the environment may call in again. **The result's type is the API's**: a `thrd_create` start routine
+  returns `int`, which `thrd_join` writes through `int *res`; the result
+  of a thread a foreign component created is the environment's, since
+  only foreign code joins it (2.2). The C17 destructor-phase rules below
+  (no `tss_create` from a destructor, no use of a key created after the
+  thread began its passes) bind the units' `tss_*` keys; `pthread_key_*`
+  keys are foreign state (the premise of 2). A foreign call of the
+  runtime's `pthread_exit` never returns, and **it and the return of a
+  foreign-created thread's start routine are `thrd_exit`'s phase 1**
+  (below) before `threadEnd`, since the pinned `thrd_exit` calls
+  `pthread_exit`. **Cleanup handlers and cancellation are not
+  modelled**: `Intake` refuses a unit that references
   `__pthread_register_cancel`, `__pthread_unregister_cancel`,
   `__pthread_unwind_next`, `pthread_cancel`, `pthread_setcancelstate`
   or `pthread_setcanceltype` (an unspecified external function would
@@ -944,13 +933,12 @@ call into the units at `start` with argument `arg`. So:
   component that cancels or unwinds another thread acts outside its
   contract, which the refinement theorem excuses as it does a foreign
   race (2.6). `pthread_exit` first ends the automatic objects of every
-  frame on the thread's stack (the early unwind of 1.2 item 21), then
-  runs the TSS destructors (the `pthread_key_create` ones too) while the
-  thread-local objects live; a return from the start function has
-  already ended the frames. **A `pthread_exit` call from a TSS
-  destructor that a `pthread_exit` or a `pthread_create` start routine's return invoked is
-  undefined** (POSIX.1-2017, `pthread_exit`), so the contract makes it
-  `wrong`; **this takes precedence over the restart of 1.2.30**. The restart applies to a `thrd_exit` from a destructor whatever ended the thread, and to a `pthread_exit` from a destructor that a `thrd_exit` invoked (a return from a `thrd_create` start function is `thrd_exit`, 7.26.5.1p3). Tests: deferred
+  frame on the thread's stack (the early unwind of 1.2 item 21), then runs the TSS destructors while the thread-local objects live; a
+  return from the start function has already ended the frames. **A
+  foreign call that ends the thread from inside a TSS destructor is
+  outside the model**, the environment's (`envBad`), so the restart of
+  1.2.30 applies to a `thrd_exit` from a destructor only, whatever ended
+  the thread. Tests: deferred
   to PR C4c;
 - when a thread ends, its remaining automatic objects and its
   thread-local objects die (6.2.4p4: the lifetime of an object of thread
@@ -1022,7 +1010,7 @@ call into the units at `start` with argument `arg`. So:
      order. If keys with non-null destructors and values remain, it
      repeats the pass, **at most `TSS_DTOR_ITERATIONS` passes in all,
      the first one counted** (7.26.5.5p3, 7.26.1p3: the maximum number
-     of invocations; 4 on the pinned glibc). **A `thrd_exit` from inside a destructor restarts the passes** on the pinned glibc (observed), and so does a `pthread_exit` that the cancellation paragraph above does not make `wrong`. The cap therefore applies per
+     of invocations; 4 on the pinned glibc). **A `thrd_exit` from inside a destructor restarts the passes** on the pinned glibc (observed). The cap therefore applies per
      sequence of passes, and the nested `thrd_exit` result replaces the
      earlier one. This paragraph is the contract; section 12 (round 106)
      holds only its implementation and regression. **The restart is
@@ -1423,10 +1411,9 @@ The contracts use them like this:
   handle to its `TId`, **seeded at startup with the initial thread's
   handle** (so `thrd_current()` resolves before any creation,
   7.26.5.2p2); `thrd_join`, `thrd_detach`, `thrd_equal` and
-  `thrd_current` resolve through it; a unit's `thrd_create` or `pthread_create` enters the handle, its `TId` and its initial detach state at or before its `spawn`. A thread a foreign component created enters the map at a unit's first `thrd_current` on it; a unit's `thrd_join` or `thrd_detach` of such a thread, and a foreign join or detach of a thread a unit created, is `envBad` by the foreign-state premise (2). A join or detach of a detached
+  `thrd_current` resolve through it; a unit's `thrd_create` enters the handle, its `TId` and its initial detach state at or before its `spawn`. A thread a foreign component created enters the map at a unit's first `thrd_current` on it; a unit's `thrd_join` or `thrd_detach` of such a thread, and a foreign join or detach of a thread a unit created, is `envBad` by the foreign-state premise (2). A join or detach of a detached
   thread is undefined (7.26.5.6p2, 7.26.5.3p2), running or not, and so is
-  a join of a thread that another join is already waiting on (7.26.5.6p2,
-  POSIX `pthread_join`); an entry
+  a join of a thread that another join is already waiting on (7.26.5.6p2); an entry
   retires, and its handle may be reused, only when its thread has ended
   **and** been joined or detached. **The last thread's entry outlives
   its `threadEnd` until `Event.exit`**: its `atexit` handlers run on it
@@ -1440,12 +1427,7 @@ The contracts use them like this:
   `spawn` drains the creating thread's buffer first (5.2), a premise
   about thread creation recorded in `docs/TRUST.md`. The child's first
   `callIn` may come before or after the parent's `extRet`, which has no
-  memory operations. `pthread_create` gets a contract of the same shape; a null `attr` is the default, and a non-null one is read by a whole-object `objAcc` (D14), as every supported call that takes an attribute object (thread, mutex or condition-variable) reads it. **Attribute objects have generations like synchronisation objects**: the `*_init` call writes the whole object ordinarily, origin `prog`, as `mtx_init` does, the setters make `objAcc` updates, the `*_destroy` call retires the generation, and a use of an attribute object with no live generation is `wrong` (POSIX `pthread_attr_destroy`, `pthread_mutexattr_destroy`, `pthread_condattr_destroy`); a thread handle passed by value is a handle, not an access to the caller's storage. **Thread attributes**: only the
-  detach state is in the profile; the other setters are refused by
-  `Intake`, a foreign attribute object falls under the foreign-state premise (2), and the process-wide
-  defaults are glibc's initial ones (`Intake` and the separate-link scan
-  refuse `pthread_setattr_default_np`; a `dlsym` call is a
-  `docs/TRUST.md` premise). Tests: deferred to PR C4c.
+  memory operations. A thread handle passed by value is a handle, not an access to the caller's storage. **`thrd_create` uses the process-wide default thread attributes, glibc's initial ones** (the separate-link scan refuses a foreign object that references `pthread_setattr_default_np`; a `dlsym` call is a `docs/TRUST.md` premise). Tests: deferred to PR C4c.
 - `threadEnd` performs `syncRel` on `thread t`, and `thrd_join` performs
   `syncAcq` on it, including that release, before a successful return.
   **A failed join** (`thrd_error`, as for a self-join) acquires nothing
@@ -1456,10 +1438,8 @@ The contracts use them like this:
   `res` then writes the joined thread's result code to `*res`
   (7.26.5.6p2), an ordinary write with origin `prog`, after the acquire;
   with `res` null it writes nothing. The saved result is the latest
-  termination request's value (the start routine's return, `thrd_exit`
-  or `pthread_exit`; a nested one from a destructor replaces it,
-  1.2.30), tagged with its API, and each join converts it by its own
-  API (2.1); it is distinct from the join's own status. Tests: deferred to PR C4c.
+  termination request's value (the start routine's return or `thrd_exit`; a nested one from a
+  destructor replaces it, 1.2.30); it is distinct from the join's own status. Tests: deferred to PR C4c.
 - `mtx_unlock` and `mtx_lock` use the mutex's current `obj` key, the lock acquiring every release so far. **An unlock makes its `objAcc` update before its `syncRel`**, and so does a condition wait's first step at depth one, so a locker that acquires the release is ordered after the update (7.26.4.3p2). **A successful lock, and a wait's
   relock, makes its race-checked `objAcc` after its `syncAcq`**, so an
   initialisation that reaches the locker only through an earlier unlock
@@ -1665,35 +1645,15 @@ The contracts use them like this:
   pinned glibc, observed); the contract distinguishes the two, and every allocation failure path, `calloc` and `aligned_alloc` included, performs the `errno` write by 2.3's rule. These go into `docs/PROFILE.md` (PR C1).
   Tests: deferred to PR C4c.
 
-The `pthread_*` contracts are written from **POSIX.1-2017** (decision
-D10, resolved (a)): its *Memory Synchronization* section (XBD 4.12) and
-the function pages of the calls the profile supports (`pthread_create`,
-`pthread_join`, `pthread_detach`, `pthread_exit`, `pthread_mutex_*`,
-`pthread_cond_*` (process-private only: `Intake` refuses
-`pthread_condattr_setpshared` and taking its address, a POSIX
-completeness gap; **and with the default clock only**: `Intake` refuses
-`pthread_condattr_setclock` and taking its address, since the
-timed-wait rule measures the deadline in `CLOCK_REALTIME`, the epoch of
-`TIME_UTC`; condition variables and attribute objects a foreign
-component set up fall under the foreign-state premise, 2),
-`pthread_once`, `pthread_key_create` and the rest of the TSD calls, and
-`pthread_attr_init`, `pthread_attr_setdetachstate` and
-`pthread_attr_destroy`), recorded in `docs/SOURCES.md`. **Thread identity is
-`thrd_current` and `thrd_equal` only**: `Intake` refuses `pthread_self`
-and `pthread_equal`, and taking their addresses (the 2026-12-17
-narrowing ruling). **The supported mutex attributes are bounded**: the
-`pthread_mutex_*` contracts cover a mutex with default attributes or
-with a type set by `pthread_mutexattr_settype` (normal, error-checking,
-recursive or default), not robust, with protocol `PTHREAD_PRIO_NONE`,
-process-private. `Intake` refuses calls to
-`pthread_mutexattr_setrobust`, `pthread_mutexattr_setprotocol`,
-`pthread_mutexattr_setprioceiling` and `pthread_mutexattr_setpshared`,
-and taking their addresses, so a unit cannot make another kind; a mutex or attribute object a
-foreign component set up falls under the foreign-state premise (2), so
-owner-death recovery (`EOWNERDEAD`) and the priority protocols are not
-modelled. **The POSIX contracts use 2.2's ownership state, with POSIX's error results where POSIX gives one in place of C17's undefined behaviour**: on an error-checking mutex a `pthread_mutex_lock` by its owner returns `EDEADLK` and a `pthread_mutex_trylock` by its owner `EBUSY` (the POSIX trylock has no spurious failure), and an unlock or condition wait by a non-owner returns `EPERM`, as does a non-owner's unlock of a recursive mutex; each such call changes nothing and synchronises nothing. A condition variable is bound to the mutex of its blocked waiters while any remain, and a `pthread_cond_wait` or `pthread_cond_timedwait` with another mutex meanwhile is undefined (POSIX.1-2017, `pthread_cond_wait`), so `wrong`; each waiter relocks its own mutex. **The POSIX lifecycle** is its own: `pthread_mutex_destroy` of a locked mutex or of one a lock or condition wait is blocked on, `pthread_cond_destroy` with a blocked waiter, and a `pthread_mutex_init` or `pthread_cond_init` of an object with a live generation are undefined, so `wrong`. **`pthread_once`** follows `call_once`'s generation rule and returns 0; a `pthread_once_t` with automatic storage duration, or not initialised by `PTHREAD_ONCE_INIT`, is `wrong` (POSIX `pthread_once`). This is the shared contract format's
-business (PLAN.md, *External functions*), and section 9 puts the
-contracts in their own PR. Tests: deferred to PR C4c.
+**`Intake` refuses unit references to `pthread_*`** (the 2026-12-17
+pthread ruling): a unit that calls, takes the address of or otherwise
+references an identifier beginning with `pthread_` is refused, a
+completeness gap (`docs/COMPLETENESS.md`; lifting it is #371). The
+pinned glibc's `<threads.h>` names none, so the C11 types and calls are
+unaffected. Units reach the thread library only through the C11 calls
+of this section; the runtime's `pthread_create` and `pthread_exit`
+appear in 2.1 and here only as what those calls and foreign threads
+run, with no unit-callable contract.
 
 Tests for this section: deferred to PR C4c.
 
@@ -1718,7 +1678,7 @@ thread is started". So:
   or the environment's bytes, as static objects are (`InitMem`). **The
   initialisation is recorded as non-atomic writes of the new thread**,
   with **the spawn's origin**: `prog` for a thread the units create
-  (`thrd_create`, `pthread_create` from a unit), `env` for a thread a
+  (`thrd_create`), `env` for a thread a
   foreign component starts on its own account, at the start of its clock
   (just after the creator's snapshot, 2.2): unlike the initial process
   memory, a new thread's TLS is initialised while other threads run. If
@@ -1829,7 +1789,7 @@ allocates it on a thread's first use when the module was loaded after
 the thread started. Modelling them needs a TLS map that the environment
 extends lazily, through that call's contract. That is decision D11. The
 environment provides the stack and the TLS area at spawn:
-`pthread_create` maps them. **Both sides emit the same label,
+the runtime's `pthread_create` maps them. **Both sides emit the same label,
 `EnvOp.spawn t base`**, since 2.5 and 6.2 compare traces exactly. Its
 `base` is the new thread's thread pointer (`fsBase`): the source chooses
 it, and the target's layout must use the same value, which pins the
@@ -2285,12 +2245,7 @@ other. There is no stream channel (1.2.22, removed by the stdio ruling:
 stream locking is a premise). **`spawn` needs the same witness**, since
 it copies the creator's snapshot into the child (2.2): it must be
 performed by C4c's `thrd_create` contract, which is C17's thread-start
-edge (7.26.5.1p2). **A `pthread_create` start is not a C17 witness**:
-its edge comes from POSIX (D10), so it is kept by `ConcRefines`, and
-executions whose ordering relies on one are outside the literal C17
-corollary. The same holds for every POSIX function's edge
-(`pthread_join`, `pthread_mutex_*`, `pthread_once`), and a condition
-wait contributes only its mutex edges. A `spawn` by a foreign
+edge (7.26.5.1p2). A condition wait contributes only its mutex edges. A `spawn` by a foreign
 component's or a top-level contract is outside the C17 corollary. The
 channel-free core is the special case with no channels and no `spawn`
 but those. Channels of foreign components' contracts are outside it:
@@ -3884,7 +3839,7 @@ Tests for this section: deferred to PR C5 and C5b.
 `RefinesStatement`, `NoStuckStatement` and `SafeStatement` relate
 `Open.lts`, a single machine state, to `C.openLTS`, a single thread.
 They remain true and useful for executions in which the process has one
-thread. With a `pthread_create` among the external calls, the sequential
+thread. With a `thrd_create` among the external calls, the sequential
 semantics treats it as an opaque call under its sequential contract,
 and the sequential target model has no second processor. So the
 statements say nothing about real executions once a second thread
@@ -4308,9 +4263,7 @@ execution only under these hypotheses, each stated in 3.1:
   freed storage and the reallocation are calls that C17 lets succeed. The
   allocation edge of an `aligned_alloc` with an unsupported alignment,
   which C17 makes fail, is not a witness (2.2). A condition wait contributes only its
-  mutex edges, not a signal-to-waiter edge. Not witnesses: the POSIX
-  functions' edges (`pthread_create`, `pthread_join`,
-  `pthread_mutex_*`, `pthread_once`), the exit-handler channel (1.2.27), `cnd_destroy`'s edges
+  mutex edges, not a signal-to-waiter edge. Not witnesses: the exit-handler channel (1.2.27), `cnd_destroy`'s edges
   from every waiter, from its initial access and from an independent
   wake-up (2.2), and foreign components' channels;
 - it has **no `spawn` by a foreign component's or a top-level contract** (3.1), whatever it relies on: this exclusion is separate from the edge rule above, since C17's thread-creation witness is `thrd_create`'s (7.26.5.1p2). Tests: deferred to PR C6;
@@ -4339,7 +4292,7 @@ execution only under these hypotheses, each stated in 3.1:
   mutex held at depth above 1 (1.2.28): the pinned wait keeps the
   mutex, so a peer's lock can wait in the model where C17 may let it
   proceed;
-- it takes no restart of the destructor passes (departure 1.2.30, 2.1) by a `thrd_exit` or `pthread_exit` called from inside a TSS destructor, checked for both entry points, which can
+- it takes no restart of the destructor passes (departure 1.2.30, 2.1) by a `thrd_exit` called from inside a TSS destructor, which can
   invoke a re-arming destructor more than `TSS_DTOR_ITERATIONS` times in
   one thread's termination, against 7.26.1p3 and 7.26.5.5p3;
 - it takes **neither reset path of 1.2.29**, whether or not a later
@@ -4792,8 +4745,9 @@ states it; the rejected options are in the history of #281. "Kim 43" and
   (`EnvOp.drain`), with the opaque-but-readable sub-ruling (D14).
   (a), Kim 44; 2.2.
 - **D10.** Source for the `pthread_*` synchronisation rules:
-  POSIX.1-2017, added to `docs/SOURCES.md` with Part B (#149). (a), Kim
-  44; 2.2.
+  POSIX.1-2017. Units reference no `pthread_*` function (2.2, the
+  2026-12-17 pthread ruling), so no POSIX contract is written here; the
+  PR that lifts the refusal (#371) uses this source. (a), Kim 44; 2.2.
 - **D11.** Dynamic TLS: not in milestone 10; static TLS only. (a), Kim
   44; 1.2 (item 9), 2.4.
 - **D12.** Race granularity: per byte, with bit-field runs as one
@@ -4809,8 +4763,8 @@ states it; the rejected options are in the history of #281. "Kim 43" and
   access at all.
   (c) Opaque synchronisation objects, path-exact `libatomic`.
   *Ruling: the opaque-readable variant of (c).* Each library call on a
-  live `mtx_t`, `cnd_t`, `once_flag`, thread handle or attribute
-  object (part B lists them all) is one whole-object `objAcc` per
+  live `mtx_t`, `cnd_t`, `once_flag` or thread handle (part B lists
+  them all) is one whole-object `objAcc` per
   object and step (a read where it changes nothing, otherwise an update
   with bytes the environment chooses), atomic for race detection; a
   program read of the bytes is defined and unspecified (not undefined,
@@ -4948,18 +4902,8 @@ the pinned runtime, writes the contract and adds the regression.
   `.rela.plt`, with the driver's eager-binding and retained-relocation
   flags) are checked separately, and the positive fixture runs through
   the final link (1.2.13).
-- **Round 102, finding 6: a pthread key created in a destructor pass.**
-  On the pinned glibc a key-0 destructor can create and set key 1 on
-  its fourth pass, and key 1's destructor still runs before
-  `pthread_join` returns. The contract should state the pass in which a new key's destructor runs, from the pass's current key cursor and within the pass limit, with the fourth-pass regression and its lower-slot control (observed: when the key-4 destructor deletes and reuses key 3 on its fourth pass, the new key-3 destructor does not run, while a new key 5 does).
 - **Round 106, finding 1: `thrd_exit` inside a TSS destructor.** On the
   pinned glibc a destructor that re-arms its key and calls `thrd_exit(9)`
   on its fourth invocation restarts the destructor passes (four more
   invocations), and the join succeeds and stores 9 through `res` rather than the start routine's
   7. The restart, the fresh pass budget and the replacing result are settled (departure 1.2.30, 2.1); the implementing PR adds the runtime transitions and that regression.
-- **Round 107, finding 4: thread results across APIs.** On the pinned
-  glibc, a `pthread_create` worker's `thrd_exit(-7)` reaches
-  `pthread_join` sign-extended, and a `thrd_create` worker's
-  `pthread_exit(p)` reaches `thrd_join` as the low 32 bits of `p`. The
-  termination contract should state both conversions, with what
-  provenance the converted pointer has, and test each.
