@@ -840,12 +840,12 @@ object-like definition differ, and so do two token sequences. The
 reference run is gcc's reading of the user's `-D` and `-U`, not
 lean-c-frontend's, which reads them itself; an operand with a newline or
 carriage return, which the two would read differently, is refused
-(*Preprocessor* above). A known restriction, and a follow-up: the checks
-of a `-U` operand's line (an unterminated comment, a forbidden universal
-character name) take C23's digit separators from the dialect, `-std=c23`
-or `-std=gnu23`, not from the host gcc, though GCC 11 under `-std=c2x`
-does not lex them, so a contrived operand such as `-U "X 1'a /*"` can
-be judged otherwise than gcc judges it (#187's twenty-ninth review).
+(*Preprocessor* above). The checks of a `-U` operand's line (an
+unterminated comment, a forbidden universal character name) would take
+C23's digit separators from the dialect, but C input under a C23 dialect
+is refused before them (*Dialect* below), and preprocessing alone (`-E`)
+does not run them, so no C23 operand reaches them (#187's twenty-ninth
+review; #252).
 When an options probe's macros differ from its reference run's, the
 invocation is refused ("the host gcc's compile default depends on this
 invocation's options"); give `-fpie`, `-fPIE` or `-fno-pie`, which
@@ -936,7 +936,9 @@ C23 (above):
   reads the same after preprocessing and is refused too; one written
   with a prefixed literal first (`#pragma u8"vendor"`), which GCC keeps
   as written, is an unknown pragma the frontend ignores, as GCC does. An `L` prefix, which GCC deletes, is
-  accepted.
+  no reason for a refusal by itself; the pragma it leaves is checked as
+  any other (`_Pragma(L"\"vendor\"")` leaves `#pragma "vendor"`, refused
+  above).
 * `__has_attribute` and `__has_c_attribute` are answered by the host
   GCC, not the frontend, in every dialect, strict `-std=c17` included,
   so their answers can depend on the host GCC's version (GCC 11 answers

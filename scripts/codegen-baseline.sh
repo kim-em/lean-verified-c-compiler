@@ -363,6 +363,11 @@ def killrest():
                     pass
             if live:
                 time.sleep(0.01)
+        else:
+            # A descendant that outlives every round (stuck in the kernel,
+            # say) would overlap the next file: the run stops (`stuck`).
+            stuck.append(True)
+stuck = []
 def exited(p):  # without reaping it
     return os.waitid(os.P_PID, p.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is not None
 def die(n):
@@ -430,6 +435,8 @@ with open(err, "w") as e:
             killgrp()
     if cancelled:
         die(cancelled[0])
+    if stuck:
+        sys.exit("run.py: a descendant of the compiler survived every cleanup round (SIGKILL did not end it); the measurement stops")
     p = procs.pop()
     r = p.wait()
 print(ns)

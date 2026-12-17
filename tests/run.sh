@@ -2520,7 +2520,10 @@ printf '_Pragma(u8"pack(1)")\nstruct s { char c; int i; };\nint main(void) { ret
 printf '_Pragma(u"pack(1)")\nstruct s { char c; int i; };\nint main(void) { return sizeof(struct s); }\n' > "$out/upragma3.c"
 printf '#include <up.h>\n#define X 1\nSAVE\n#undef X\n#define X 2\nRESTORE\nint main(void) { return X; }\n' > "$out/upragma4.c"
 printf '#pragma "vendor"\nint main(void) { return 0; }\n' > "$out/upragma5.c"
-for f in upragma1 upragma2 upragma3 upragma4 upragma5; do
+# An L prefix, deleted, leaves the pragma to the same check: a string
+# literal first is refused (upragma10.c).
+printf '_Pragma(L"\\"vendor\\"")\nint main(void) { return 0; }\n' > "$out/upragma10.c"
+for f in upragma1 upragma2 upragma3 upragma4 upragma5 upragma10; do
   rm -f "$out/$f"
   if C_INCLUDE_PATH="$out/upsys" "$cc" -w -std=c17 "$out/$f.c" -o "$out/$f" 2>"$out/s1.err"; then fail "intake: $f.c (a pragma beginning with a string literal) must be refused, also under -w"
   elif grep -q "^lean-cc: $out/$f.c:[0-9]*: a pragma whose text begins with a string literal is ignored by lean-c-frontend (the host gcc -E leaves one for a _Pragma operand with a u8, u or U prefix, which C17 6.10.9p1 deletes); outside the verified subset$" "$out/s1.err" && [ ! -e "$out/$f" ]; then

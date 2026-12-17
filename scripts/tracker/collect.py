@@ -141,14 +141,37 @@ def compiler_version(cc):
     return first[0].strip() if out.returncode == 0 and first else None
 
 
+_harness = None
+
+
+def kill_tree(pid):
+    """tests/difftest/harness.py's `kill_tree`: PID and every descendant,
+    lean-cc's host gcc -E (in a session of its own, #252) included."""
+    global _harness
+    if _harness is None:
+        spec = importlib.util.spec_from_file_location("difftest_harness", os.path.join(REPO, "tests", "difftest", "harness.py"))
+        _harness = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(_harness)
+    _harness.kill_tree(pid)
+
+
 def run_timed(cmd, cwd, stdin=subprocess.DEVNULL):
     t0 = time.perf_counter()
+    p = subprocess.Popen(cmd, cwd=cwd, stdin=stdin, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     try:
-        p = subprocess.run(cmd, cwd=cwd, stdin=stdin, capture_output=True, timeout=TIMEOUT)
-        rc, out, err = p.returncode, p.stdout, p.stderr
-    except subprocess.TimeoutExpired as e:
-        rc, out, err = "timeout", e.stdout or b"", e.stderr or b""
-    return rc, time.perf_counter() - t0, out, err.decode("utf-8", "replace")
+        out, err = p.communicate(timeout=TIMEOUT)
+        rc = p.returncode
+    except subprocess.TimeoutExpired:
+        # The whole tree, not the command alone (a kill of lean-cc leaves
+        # its host preprocessor running).
+        kill_tree(p.pid)
+        out, err = p.communicate()
+        rc = "timeout"
+    except BaseException:
+        kill_tree(p.pid)
+        p.wait()
+        raise
+    return rc, time.perf_counter() - t0, out, (err or b"").decode("utf-8", "replace")
 
 
 class Program:

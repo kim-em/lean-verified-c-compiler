@@ -9,6 +9,7 @@ import os
 import re
 import resource
 import shlex
+import signal
 import subprocess
 import tempfile
 
@@ -88,14 +89,68 @@ def run(argv, timeout=None, cwd=None, stdin=subprocess.DEVNULL, env=None, merge=
     `> out 2>&1`), and the returned stderr is empty. With stack, the
     command runs with the stack limit STACK_LIMIT (stack_limit)."""
     try:
-        p = subprocess.run(argv, cwd=cwd, stdin=stdin, stdout=subprocess.PIPE,
-                           stderr=subprocess.STDOUT if merge else subprocess.PIPE, timeout=timeout, env=env,
-                           preexec_fn=stack_limit if stack else None)
-    except subprocess.TimeoutExpired as e:
-        return "timeout", e.stdout or b"", e.stderr or b""
+        p = subprocess.Popen(argv, cwd=cwd, stdin=stdin, stdout=subprocess.PIPE,
+                             stderr=subprocess.STDOUT if merge else subprocess.PIPE, env=env,
+                             preexec_fn=stack_limit if stack else None)
     except OSError as e:
         return LAUNCH_ERROR, b"", str(e).encode()
-    return p.returncode, p.stdout, p.stderr or b""
+    try:
+        out, err = p.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        # The whole tree, not the command alone: lean-cc's host gcc -E
+        # (cpp := .external) runs in a session of its own, out of reach of
+        # a kill of the command or its group (#252).
+        kill_tree(p.pid)
+        out, err = p.communicate()
+        return "timeout", out or b"", err or b""
+    except BaseException:
+        kill_tree(p.pid)
+        p.wait()
+        raise
+    return p.returncode, out, err or b""
+
+
+def kill_tree(root):
+    """SIGKILL ROOT and every descendant. Each is stopped first (SIGSTOP),
+    and the stopped tree is listed again (by the tasks' `children`
+    files) until a listing finds no new process, so that none starts
+    another unseen while it is being killed; each process is found while
+    its parent, stopped and unreaped, still holds it, so no reused ID is
+    signalled."""
+    seen = []
+    def children(q):
+        out = []
+        try:
+            tasks = os.listdir(f"/proc/{q}/task")
+        except OSError:
+            return out
+        for t in tasks:
+            try:
+                with open(f"/proc/{q}/task/{t}/children", "rb") as f:
+                    out.extend(int(x) for x in f.read().split())
+            except OSError:
+                pass
+        return out
+    todo = [root]
+    for _ in range(1000):
+        while todo:
+            q = todo.pop()
+            if q in seen:
+                continue
+            try:
+                os.kill(q, signal.SIGSTOP)
+            except ProcessLookupError:
+                continue
+            seen.append(q)
+            todo.extend(children(q))
+        todo = [c for q in seen for c in children(q) if c not in seen]
+        if not todo:
+            break
+    for q in reversed(seen):
+        try:
+            os.kill(q, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
 
 
 def parse_seeds(spec):
@@ -284,7 +339,17 @@ STRING_PRAGMA_MSG = (
 POSITION = re.compile(r".*:\d+(:\d+)?")
 # The frontend's warnings and notes, which it prints before the driver's
 # verdict on the unit.
-NONFATAL = re.compile(r"^.*?:\d+(:\d+)?: (warning|note): ")
+# Located at a source position, or unlocated as the frontend relays the
+# host preprocessor's (`lean-cfront: warning: <command-line>: ... [id]`);
+# never an error.
+NONFATAL = re.compile(r"^(.*?:\d+(:\d+)?: (warning|note): |lean-cfront: (warning|note): .*\[[a-z0-9.-]+\]$)")
+# A crash of the host preprocessor (cpp := .external), which the frontend
+# relays unlocated: GCC's "%s signal terminated program %s", "program %s
+# got fatal signal %d", or an internal compiler error. The host failed,
+# whatever source diagnostic came before it.
+HOST_FAILURE = re.compile(
+    r"^lean-cfront: error: [^ :]+: ([A-Za-z0-9 ]+ signal terminated program \S+|"
+    r"program \S+ got fatal signal \d+|internal compiler error: .*) \[cpp\.error\]$", re.M)
 
 
 def driver_failed(err, path=None):
@@ -373,7 +438,7 @@ def slice_check(argv, path, timeout=120, exempt=()):
     msg = decode(err, 2000)
     if st == 0:
         return "in", msg
-    if driver_failed(err, path):
+    if driver_failed(err, path) or HOST_FAILURE.search(err.decode(errors="replace")):
         return "error", msg
     if is_rejection(st, err):
         # With `exempt` (reason ids a harness tests on purpose beyond the

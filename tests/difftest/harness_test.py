@@ -15,6 +15,7 @@ import shlex
 import stat
 import sys
 import tempfile
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -71,6 +72,12 @@ def driver_cases():
          "lean-cc's own refusal (a reason line, then its summary) is a rejection"),
         ([f"lean-cc: {P}:2: {REM}", SUM], "out", "a refusal at a position with no column is a rejection"),
         ([f"lean-cc: {P}:1: {PRAG}", SUM], "out", "the refusal of a string-first pragma (a prefixed _Pragma operand) is a rejection"),
+        (["lean-cfront: warning: <command-line>: \"FOO\" redefined [cpp.warning]",
+          "lean-cfront: note: <command-line>: this is the location of the previous definition [cpp.note]",
+          f"lean-cc: {P}:1: {PRAG}", SUM], "out",
+         "a refusal after the host preprocessor's unlocated warning and note is a rejection"),
+        (["lean-cfront: error: <command-line>: something [cpp.error]", f"lean-cc: {P}:1: {PRAG}", SUM], "error",
+         "an unlocated error before a refusal is no warning: a checker error"),
         (["lean-cc: generated:\\x20parser.c:55: " + PRAG, SUM], "out",
          "a string-first pragma refusal at a #line name with ': ' (shown escaped) is a rejection"),
         (["lean-cc: generated.c:10:1: warning: #pragma 8\"pack(1) ignored [pragma.ignored]",
@@ -183,6 +190,27 @@ def run(d):
     st, _, err = harness.run([os.path.join(d, "no-such-program")])
     t("a program that cannot be started has status launch-error, not an exit status",
       st == harness.LAUNCH_ERROR and err)
+
+    # --- A timeout kills the whole tree: a descendant in a session of its
+    # own (lean-cc's host gcc -E, #252) does not outlive it.
+    pidf = os.path.join(d, "sess.pid")
+    st, _, _ = harness.run(["bash", "-c", f"setsid bash -c 'echo $$ > \"$0\"; exec sleep 60' {pidf}"], timeout=2)
+    gone = False
+    if os.path.exists(pidf):
+        q = int(open(pidf).read())
+        for _ in range(100):
+            try:
+                with open(f"/proc/{q}/stat") as f:
+                    if f.read().rsplit(")", 1)[1].split()[0] == "Z":
+                        gone = True
+                        break
+            except FileNotFoundError:
+                gone = True
+                break
+            time.sleep(0.05)
+        if not gone:
+            os.kill(q, 9)
+    t("a timeout kills the command's own-session descendant too", st == "timeout" and gone)
 
     # --- The compiler-under-test probe: the two known refusals, and anything else.
     ms = script(d, "m1-cc", f'echo "lean-cc: x.c: {harness.NOT_YET_C}; milestone 1" >&2\nexit 1\n')
@@ -297,6 +325,10 @@ def run(d):
             ("exit 1\n", "error", "exit 1 without a diagnostic is a checker error"),
             *driver_cases(),
             ('echo "$2:1:1: error: x" >&2\nexit 2\n', "error", "another exit status is a checker error"),
+            ('echo "$2:1:2: error: #error boom [cpp.error]" >&2\n'
+             'echo "lean-cfront: error: gcc: Killed signal terminated program cc1 [cpp.error]" >&2\n'
+             'echo "lean-cc: $2: rejected by lean-c-frontend" >&2\nexit 1\n', "error",
+             "a host preprocessor crash after a source error is a checker error, not a rejection"),
             ("sleep 30\n", "error", "a timeout is a checker error")):
         chk = script(d, f"chk-{want}-{len(body)}-{abs(hash(what))}", body)
         t(f"slice check: {what}", harness.slice_check([chk], good, timeout=3)[0] == want)
