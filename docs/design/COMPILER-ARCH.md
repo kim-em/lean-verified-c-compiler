@@ -213,7 +213,8 @@ the target of its simulation).
   `C.progress_units` takes `Typed` and `Scoped`
   (`VerifiedCCSpec/Frontend/Scoped.lean`) of each unit and the startup
   premise `InitMem`, and excludes `.stuck` from the initial state
-  `(.wait [] m₀, [])`; see the statement.
+  `(.wait [] m₀, [])`, for the units linked at `Target.x86_64_linux`
+  with `Profile.base` for every unit, in `openLTS`; see the statement.
   `InSlice` alone is not enough (`ScopeTests.checkGap`: an `InSlice` AST
   with an unbound local). `Scoped` follows from `Typed` and `InSlice`
   (`WellTyped.scoped_of_typed`), and both from
@@ -530,8 +531,9 @@ the target of its simulation).
   `stackMapped`), `Refines (Mx.lts (gs.map select) FL) (Mx.init FL f₀)
   (Cfg.flatLTS gs FL) (Cfg.flatInit FL f₀)`; and `Select.slots`:
   selection keeps every function's slots and signature. `ShapeExtra`
-  (decided by `ShapeExtra.check`, which the pipeline runs) adds to
-  `Cfg.Ok` what selection needs: see `ShapeExtra` and `FuncExtra`
+  (decided by `ShapeExtra.check`, which the pipeline runs) is, with
+  `Cfg.Ok`, the premise of `Select.correct`; totality reaches `Shape`
+  from both (`Shape.of_ok`, below). See `ShapeExtra` and `FuncExtra`
   (`Proof/Select/Ok.lean`) for its fields (`blockParams`, `slotRefs`,
   `names`, and `funcs`, each function's `FuncExtra`: `insts`, `terms`, `params`,
   and `fltFree`, see `funcFltFree`). The selected entry block zeroes the
