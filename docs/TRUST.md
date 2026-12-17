@@ -1314,7 +1314,9 @@ concurrency PRs land.
   that execute after that check; a call through an
   environment-supplied pointer has no recorded site for that check, and
   the same width and alignment are an execution premise of it. Both
-  conditions are on object-access helpers only: a lock-free query (whose
+  conditions are on the atomic object, not the caller's buffers, whose
+  copies are ordinary accesses under their own requirements, and on
+  object-access helpers only: a lock-free query (whose
   argument may be null, 7.17.5.1p2) and a fence access no object and
   take only the one-step premise, in either call form.
 - **Single-copy atomicity and fast strings are abstracted**

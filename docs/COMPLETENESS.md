@@ -110,7 +110,12 @@ below) are hypotheses of the C17 corollary, not source-check reasons. The list i
   below a callback included), or an `asm` entry, while another thread is
   live, and with one thread live an `asm` write-only memory operand over
   atomic storage (N7). The static part of N7, an `asm` memory operand of
-  `_Atomic` type, is an intake refusal.
+  `_Atomic` type, is an intake refusal;
+* `atomicRMWComputationOk`: a compound assignment on an `_Atomic`
+  object whose operation and computation type have no `AtomicRMWOpIn`
+  rule (`x += 2.0 * I` on an `_Atomic double`, a complex computation,
+  6.5.16.2p3), which the source has no step for
+  (CONCURRENCY.md 7.1);
 * unit references to `pthread_*`: any identifier beginning with
   `pthread_` that a unit calls, takes the address of or otherwise
   references, whether POSIX.1-2017 defines it or it is a GNU extension
