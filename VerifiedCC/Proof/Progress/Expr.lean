@@ -87,6 +87,7 @@ theorem red_GR {r r' : RExpr} {m m' : Mem} (h : Red ⟨L, a⟩ r m r' m') (hr : 
   | intPtrAdd | loadNullptr | assignNullptr | cmpNullptr | loadAgg | assignAgg | memberVal | memberValAgg | castAgg => exact .val
   | bfLoad | bfAssign | bfAssignIndet | bfCompound | bfFCompound | bfIncDec => exact .val
   | convEnumFlt => exact .val
+  | objectSize | overflowP | fltBuiltin => exact .val
 
 theorem holesL_append : ∀ (ks ks' : List RExpr), holesL (ks ++ ks') = holesL ks + holesL ks'
   | [], _ => by simp [holesL]

@@ -7,6 +7,7 @@ import VerifiedCC.C.SemTestsR4
 import VerifiedCC.C.SemTestsR5
 import VerifiedCC.C.SemTestsOverflow
 import VerifiedCC.C.SemTestsMemcpy
+import VerifiedCC.C.SemTestsBuiltins2
 import VerifiedCC.C.SemTestsStrings
 import VerifiedCC.C.SemTestsCompoundCall
 import VerifiedCC.C.SemTestsInts
@@ -380,6 +381,7 @@ import VerifiedCC.C.SemTestsExtDef
 import VerifiedCC.C.SemTestsInt128Float
 import VerifiedCC.C.SemTestsEnumFloat
 import VerifiedCC.C.SemTestsLoadClash
+import VerifiedCC.C.SemTestsBitFoot
 import VerifiedCC.C.SemTestsBitfields
 import VerifiedCC.C.SemTestsEnumAbi
 import VerifiedCC.C.SemTestsEnumAbiFrontend
