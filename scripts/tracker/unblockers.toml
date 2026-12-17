@@ -223,7 +223,7 @@ title = "Thread-local storage"
 order = 51
 plan = "milestones"
 milestone = "9 (TLS)"
-prs = [156]
+prs = []
 issues = []
 
 [[unblocker]]
@@ -356,6 +356,11 @@ unblocker = "floats"
 [[rule]]
 code = "slice.conv"
 unblocker = "aggregates"
+
+[[rule]]
+code = "slice.expr"
+match = "string literals"
+unblocker = "strings"
 
 [[rule]]
 code = "slice.expr"

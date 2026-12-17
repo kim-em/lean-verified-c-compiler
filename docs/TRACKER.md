@@ -42,18 +42,28 @@ keeps the fastest of N; the default is 1). A program *compiles* with
 benchmarks and the classics), the link succeeds. A classic is also run (with its
 `stdin` file, if any), and its standard output and exit status are
 compared with gcc `-O1`'s.
-Options: `--gcc` (default `gcc`; CI uses `gcc-11`, the pinned baseline;
+Every compiler gets `-std=gnu17`, lean-cc's default dialect, so that a
+newer gcc or clang (GNU C23 by default) compiles the same language.
+Options: `--gcc` (default `gcc`; CI uses Ubuntu's `gcc-11` package, a GCC
+11 reference for compile times, not the protocol's pinned GCC 11.5.0 build;
 a compiler given by a path is resolved against the caller's directory),
 `--clang auto|none|PATH` (`auto`, the default, uses `clang` on `PATH` if
 any; without one the clang columns are empty and the page says so),
 `--levels`, `--only a,b`.
 
+A unit is *refused* when lean-cc exits with status 1 and reports at least
+one coded diagnostic; a failure without one (an internal error, a host
+tool's failure) is an *error*, shown as such and not counted as a
+refusal. A classic whose run times out is `timeout`, never `same`.
+
 The refusal reasons are `lean-cc`'s diagnostics at `-O1` (lines
-`FILE:LINE:COL: error: MESSAGE [CODE]`). A header's diagnostic that recurs
-in several units is listed once and counted per unit. Locations are shown
+`FILE:LINE:COL: error: MESSAGE [CODE]`, or without a location `error:
+MESSAGE [CODE]` and the frontend's `lean-cfront: error: MESSAGE [CODE]`).
+A diagnostic that recurs (a header's, in every unit that includes it) is
+listed once and counted once per distinct unit. Locations are shown
 relative to the program's `tests/MANIFEST` record or to this repository;
 system headers keep their path, and any other path, also inside a
-message, is reduced to its file name, so no host path is published. The
+message (quoted paths with spaces too), is reduced to its file name, so no host path is published. The
 driver's summary line (`lean-cc: FILE: outside the slice (N reasons
 above)`) is dropped; every other message without a code is kept. The frontend and the intake check in
 stages, so a program shows only the reasons of the first stage that
@@ -73,10 +83,21 @@ gives runtimes and sizes, and a `--size-only` file gives sizes only. The
 page shows `lean-cc -O1`'s median against each baseline level, and its
 total loadable size (`exe.load_memsz`) against gcc `-O1` and `-Os`. A
 ratio is shown only between two files of the same protocol version, the
-same inputs (`protocol.inputs`) and the same build of the workload
-(`build_id`), with the same OS and C library release; a runtime ratio also
-needs both files in target mode, the workload's same arguments, and the
-same host (machine identity, CPU, kernel, pinned CPU). A pair that does
+same inputs (`protocol.inputs`), the same flags apart from the `-O` level,
+and the same build of the workload (`build_id`), with the same recorded OS
+and C library release; a runtime ratio also needs both files in target
+mode, the workload's same arguments, and the same recorded host (machine
+identity, CPU, kernel, pinned CPU). A field that is not recorded matches
+nothing. A file whose optimisation mode is not one of the page's levels
+(`-Og`, `-Ofast`) is ignored. Each workload is read from the last file
+given that measured it, so partial runs (`bench/run.py --workloads`)
+combine.
+
+`protocol.inputs` includes the sha256 of `tests/MANIFEST`, so any change
+to the manifest separates new results from the baselines measured before
+it: the baselines (`bench/results/`) and the `lean-cc` results must be
+measured as a matched set, with the same manifest. Program pages list the
+pairs that were not compared, and why. A pair that does
 not match shows no ratio, and each program page lists the files it read,
 with their mode and host. The runtime and size columns appear once a
 `lean-cc` results file is given. Until

@@ -113,8 +113,15 @@ def classify(code, message, rules):
     return "unclassified"
 
 
+OPT = re.compile(r"^-O")
+SHOWN_LEVELS = {"-O0", "-O1", "-O2", "-O3", "-Os"}
+
+
 def bench_key(b):
-    """(compiler, level) of a bench/run.py results file."""
+    """(compiler, level) of a bench/run.py results file, or None if the
+    compiler is not one the page shows, or the optimisation mode is not
+    one of its levels (-Og, -Ofast, -Oz). No -O flag is -O0, and -O is -O1,
+    as in GCC; the last -O flag wins."""
     cc = os.path.basename(str(b.get("cc", "")))
     ver = str(b.get("cc_version", ""))
     if "lean-cc" in cc or ver.startswith("lean-cc"):
@@ -125,13 +132,16 @@ def bench_key(b):
         comp = "gcc"
     else:
         return None
-    levels = [f for f in b.get("cflags", []) if isinstance(f, str) and re.match(r"^-O[0-3s]$", f)]
-    return (comp, levels[-1] if levels else "-O0")
+    opts = [f for f in b.get("cflags", []) if isinstance(f, str) and OPT.match(f)]
+    level = {"-O": "-O1"}.get(opts[-1], opts[-1]) if opts else "-O0"
+    return (comp, level) if level in SHOWN_LEVELS else None
 
 
 def load_bench(paths):
-    """{(compiler, level): {"runtime": file, "size": file}}: the timed and
-    the size results of each configuration (the last file given wins)."""
+    """{(compiler, level): {"runtime": [files], "size": [files]}}: the timed
+    files and all files (a timed file has sizes too) of each configuration,
+    in the order given. A workload is read from the last file that has it,
+    so runs of different workloads (bench/run.py --workloads) combine."""
     out = {}
     for path in paths:
         with open(path, encoding="utf-8") as f:
@@ -141,57 +151,74 @@ def load_bench(paths):
         key = bench_key(b)
         if key is None:
             continue
-        slot = out.setdefault(key, {})
-        slot["size"] = b
+        slot = out.setdefault(key, {"runtime": [], "size": []})
+        slot["size"].append(b)
         if not b.get("protocol", {}).get("size_only"):
-            slot["runtime"] = b
+            slot["runtime"].append(b)
     return out
 
 
+def bench_file(bench, key, kind, workload):
+    """The last KIND ("runtime" or "size") file of KEY that measured WORKLOAD."""
+    for b in reversed(bench.get(key, {}).get(kind, [])):
+        if isinstance(b.get("workloads", {}).get(workload), dict):
+            return b
+    return None
+
+
 def median(bench, key, workload):
-    b = bench.get(key, {}).get("runtime")
-    w = b and b.get("workloads", {}).get(workload)
-    v = w and w.get("runtime", {}).get("median")
-    return v if isinstance(v, (int, float)) and v > 0 else None
+    b = bench_file(bench, key, "runtime", workload)
+    v = b and b["workloads"][workload].get("runtime", {}).get("median")
+    return v if isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0 else None
 
 
 def size(bench, key, workload, metric=("exe", "load_memsz")):
-    b = bench.get(key, {}).get("size")
-    w = b and b.get("workloads", {}).get(workload)
-    v = w and w.get("size", {}).get(metric[0], {}).get(metric[1])
-    return v if isinstance(v, int) and v > 0 else None
+    b = bench_file(bench, key, "size", workload)
+    v = b and b["workloads"][workload].get("size", {}).get(metric[0], {}).get(metric[1])
+    return v if isinstance(v, int) and not isinstance(v, bool) and v > 0 else None
 
 
-# The host fields that must agree for two runtimes to be compared (the
-# protocol's machine identity, docs/BENCHMARKS.md), and for two sizes (the
-# C library's start files are part of every executable).
+# The host fields that must be recorded, and agree, for two runtimes to be
+# compared (the protocol's machine identity, docs/BENCHMARKS.md), and for
+# two sizes (the C library's start files are part of every executable).
 RUNTIME_HOST_KEYS = ("machine_id", "cpu_model", "kernel", "os", "libc_release", "pinned_cpu")
 SIZE_HOST_KEYS = ("os", "libc_release")
+
+
+def other_flags(b):
+    """B's compiler and link flags other than its optimisation level, which
+    the page varies on purpose."""
+    return ([f for f in b.get("cflags", []) if not (isinstance(f, str) and OPT.match(f))],
+            b.get("ldflags", []))
 
 
 def pair_problem(bench, new_key, base_key, workload, timed):
     """Why WORKLOAD's measurement under NEW_KEY cannot be compared with
     BASE_KEY's (None if it can): both files must be of one protocol
-    version, with the same inputs and the same build of the workload; a
-    runtime also needs target mode, the same arguments and the same host."""
+    version, with the same inputs, the same flags apart from the -O level,
+    the same build of the workload, and the same recorded OS and C library
+    release; a runtime also needs target mode, the same arguments and the
+    same recorded host."""
     kind = "runtime" if timed else "size"
-    a, b = bench.get(new_key, {}).get(kind), bench.get(base_key, {}).get(kind)
+    a, b = bench_file(bench, new_key, kind, workload), bench_file(bench, base_key, kind, workload)
     if not a or not b:
         return "no results"
     pa, pb = a.get("protocol", {}), b.get("protocol", {})
     if pa.get("version") != pb.get("version"):
         return "different protocol versions"
-    if pa.get("inputs") != pb.get("inputs"):
-        return "different inputs"
-    keys = RUNTIME_HOST_KEYS if timed else SIZE_HOST_KEYS
+    if pa.get("inputs") is None or pa.get("inputs") != pb.get("inputs"):
+        return "different inputs (re-measure the baselines with the same tests/MANIFEST)"
+    if other_flags(a) != other_flags(b):
+        return "different flags"
     if timed and (pa.get("mode") != "target" or pb.get("mode") != "target"):
         return "not both target mode"
     ha, hb = a.get("host", {}), b.get("host", {})
+    keys = RUNTIME_HOST_KEYS if timed else SIZE_HOST_KEYS
+    if any(ha.get(k) is None or hb.get(k) is None for k in keys):
+        return "host not fully recorded"
     if any(ha.get(k) != hb.get(k) for k in keys):
         return "different hosts"
-    wa, wb = a.get("workloads", {}).get(workload), b.get("workloads", {}).get(workload)
-    if not isinstance(wa, dict) or not isinstance(wb, dict):
-        return "workload not measured"
+    wa, wb = a["workloads"][workload], b["workloads"][workload]
     if wa.get("build_id") != wb.get("build_id") or (timed and wa.get("args") != wb.get("args")):
         return "different builds or arguments"
     return None
@@ -574,13 +601,27 @@ def program_html(p, results, bench, ubs, rs, repo):
                     cells.append(f'<td class="text-right">{esc(txt or "—")}</td>')
                 out.append(f"<tr><td>{esc(comp)}</td>{''.join(cells)}</tr>")
             out.append("</tbody></table>")
-        prov = []
-        for key in sorted(bench):
-            for kind in ("runtime", "size"):
-                b = bench[key].get(kind)
-                if b and (kind == "runtime" or b is not bench[key].get("runtime")):
-                    prov.append(f"<li>{esc(key[0])} {esc(key[1])} ({esc(kind)}s): {esc(provenance(b))}</li>")
-        out.append('<p class="small">Results files:</p><ul class="small">' + "".join(prov) + "</ul>")
+        prov, seen = [], set()
+        for wl in p.get("bench", []):
+            for key in sorted(bench):
+                for kind in ("runtime", "size"):
+                    b = bench_file(bench, key, kind, wl)
+                    if b is not None and id(b) not in seen:
+                        seen.add(id(b))
+                        prov.append(f"<li>{esc(key[0])} {esc(key[1])}: {esc(provenance(b))}</li>")
+        if prov:
+            out.append('<p class="small">Results files read:</p><ul class="small">' + "".join(prov) + "</ul>")
+        if any(k[0] == "lean-cc" for k in bench):
+            probs = []
+            for wl in p.get("bench", []):
+                for base in sorted(k for k in bench if k[0] != "lean-cc"):
+                    for timed in (True, False):
+                        why = pair_problem(bench, ("lean-cc", "-O1"), base, wl, timed)
+                        if why and why != "no results":
+                            probs.append(f"<li>{esc(wl)}: lean-cc -O1 against {esc(base[0])} {esc(base[1])} "
+                                         f"({'runtime' if timed else 'size'}): {esc(why)}</li>")
+            if probs:
+                out.append('<p class="small">Not compared:</p><ul class="small">' + "".join(probs) + "</ul>")
 
     # Reasons.
     if rs:

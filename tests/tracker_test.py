@@ -91,6 +91,23 @@ dd = collect.dedupe([dict(code="a.b", message="m", file="h.h", line=1, col=1, un
                      dict(code="a.b", message="m", file="h.h", line=2, col=1, unit="u2")])
 check("dedupe: a header's diagnostic in two units counts twice, once listed",
       [x["repeats"] for x in dd] == [2, 1] and all("unit" not in x for x in dd))
+dd = collect.dedupe([dict(code="a.b", message="m", file="f.c", line=1, col=1, unit="u1")] * 2)
+check("dedupe: the same diagnostic twice in one unit counts once", [x["repeats"] for x in dd] == [1])
+d, o = collect.parse_diagnostics("lean-cfront: error: output limit reached [cpp.output-limit]\n")
+check("parse_diagnostics: the frontend's location-less form",
+      [x["code"] for x in d] == ["cpp.output-limit"] and d[0]["message"] == "output limit reached" and not o)
+check("strip_paths: a quoted path with spaces",
+      collect.strip_paths("'/home/u/my work/inc dir/a b.h' file not found", roots) == "'a b.h' file not found")
+check("run_verdict: a timeout is never agreement, and needs a completed reference",
+      collect.run_verdict((0, b"x"), ("timeout", b"x")) == "timeout"
+      and collect.run_verdict(None, (0, b"x")) == "no reference"
+      and collect.run_verdict((0, b"x"), (0, b"y")) == "differs"
+      and collect.run_verdict((0, b"x"), (1, b"x")) == "differs"
+      and collect.run_verdict((0, b"x"), (0, b"x")) == "same")
+check("compile_cmd: every compiler gets -std=gnu17",
+      "-std=gnu17" in collect.Program(dict(name="t", title="t", kind="classic", record="repo",
+                                           root="scripts/tracker/classics", srcs=["fib.c"]),
+                                      None, "/c").compile_cmd("cc", "-O1", "a.c", "a.o"))
 
 # --- generate.py: classification ----------------------------------------------
 ubs, rules = gen.load_unblockers(os.path.join(ROOT, "scripts", "tracker", "unblockers.toml"))
@@ -115,6 +132,8 @@ check("classify: a structure's boilerplate list of reasons is not a const qualif
       == "aggregates")
 check("classify: a string initialiser is strings",
       gen.classify("slice.init", "string initialisers are outside the slice", rules) == "strings")
+check("classify: a string literal in an expression is strings",
+      gen.classify("slice.expr", "string literals are outside the slice", rules) == "strings")
 check("classify: an indirect call is fn-ptr",
       gen.classify("slice.expr", "only direct calls of a named function are in the slice", rules) == "fn-ptr")
 check("classify: va_arg and the varargs builtins are varargs-defs",
@@ -353,6 +372,20 @@ try:
           work not in ctext and "'inc.h' not found" in wc["diagnostics"][0]["message"])
     check("collect: the standalone driver error kept, the summary dropped",
           wc["other_errors"] == ["scripts/tracker/classics/wc.c: lean-cc: DEPENDENCIES_OUTPUT is set"])
+    with open(os.path.join(fake, "lean-cc"), "w") as f:
+        f.write('#!/bin/sh\nif [ "$1" = --version ]; then echo "lean-cc 0.0 (test)"; exit 0; fi\n'
+                'echo "lean-cc: internal error: something broke" >&2\nexit 1\n')
+    os.chdir(work)
+    try:
+        collect.main(["--lean-cc", "bin/lean-cc", "--gcc", "bin/gcc", "--clang", "none",
+                      "--levels=-O1", "--only", "wc", "--out", "c2.json"])
+    finally:
+        os.chdir(cwd)
+    with open(os.path.join(work, "c2.json")) as f:
+        c2 = json.load(f)["programs"][0]
+    check("collect: exit status 1 without a coded diagnostic is an error, not a refusal",
+          c2["results"]["lean-cc"]["-O1"]["status"] == "error"
+          and c2["other_errors"] == ["scripts/tracker/classics/wc.c: lean-cc: internal error: something broke"])
     check("collect: the clang columns marked unavailable with a note",
           cj["compilers"]["clang"]["available"] is False and cj["compilers"]["clang"].get("note"))
 
@@ -360,7 +393,53 @@ try:
     b = gen.load_bench(benchfiles)
     check("load_bench: gcc -O0 and -O1 timed, -Os sizes",
           {("gcc", "-O0"), ("gcc", "-O1"), ("gcc", "-Os")} <= set(b)
-          and "runtime" in b[("gcc", "-O1")] and "runtime" not in b[("gcc", "-Os")])
+          and b[("gcc", "-O1")]["runtime"] and not b[("gcc", "-Os")]["runtime"])
+    check("bench_key: -O is -O1, no -O flag is -O0, -Og and -Ofast are not shown",
+          gen.bench_key(dict(cc="gcc", cflags=["-O"])) == ("gcc", "-O1")
+          and gen.bench_key(dict(cc="gcc", cflags=[])) == ("gcc", "-O0")
+          and gen.bench_key(dict(cc="gcc", cflags=["-O2", "-Og"])) is None
+          and gen.bench_key(dict(cc="gcc", cflags=["-Ofast"])) is None)
+    with open(os.path.join(ROOT, "bench", "results", "gcc-O1.json")) as f:
+        g1 = json.load(f)
+
+    def variant(**kw):
+        d_ = json.loads(json.dumps(g1))
+        d_.update(cc="lean-cc", cc_version="lean-cc 0.1.0")
+        for k, v in kw.items():
+            if k == "host":
+                d_["host"].update(v)
+            else:
+                d_[k] = v
+        return d_
+
+    def bset_of(*files):
+        paths = []
+        for i, d_ in enumerate(files):
+            path = os.path.join(work, f"v{i}.json")
+            with open(path, "w") as f:
+                json.dump(d_, f)
+            paths.append(path)
+        return gen.load_bench(benchfiles + paths)
+    base_key, lean_key = ("gcc", "-O1"), ("lean-cc", "-O1")
+    bb = bset_of(variant(host=dict(libc_release=None)))
+    bb[base_key] = {"runtime": [dict(g1, host=dict(g1["host"], libc_release=None))], "size": []}
+    check("pair_problem: a host field recorded as null on both sides matches nothing",
+          gen.pair_problem(bb, lean_key, base_key, "coremark", True) == "host not fully recorded")
+    bb = bset_of(variant(cflags=["-O1", "-march=native"]))
+    check("pair_problem: flags other than -O must agree",
+          gen.pair_problem(bb, lean_key, base_key, "coremark", True) == "different flags")
+    bb = bset_of(variant(ldflags=["-static"]))
+    check("pair_problem: link flags must agree",
+          gen.pair_problem(bb, lean_key, base_key, "coremark", False) == "different flags")
+    only_cm = variant(workloads={"coremark": g1["workloads"]["coremark"]})
+    only_bg = variant(workloads={"bg-nbody": g1["workloads"]["bg-nbody"]})
+    bb = bset_of(only_cm, only_bg)
+    check("load_bench: two partial runs of one configuration combine",
+          gen.bench_ratio(bb, lean_key, base_key, "coremark", True) == 1.0
+          and gen.bench_ratio(bb, lean_key, base_key, "bg-nbody", True) == 1.0)
+    bb = bset_of(variant(protocol=dict(g1["protocol"], inputs=dict(g1["protocol"]["inputs"], manifest_sha256="0" * 64))))
+    check("pair_problem: another tests/MANIFEST is other inputs",
+          gen.pair_problem(bb, lean_key, base_key, "coremark", True).startswith("different inputs"))
     check("bench_key: lean-cc and clang recognised",
           gen.bench_key(dict(cc="/x/lean-cc", cflags=["-O1"])) == ("lean-cc", "-O1")
           and gen.bench_key(dict(cc="clang", cflags=["-O2"])) == ("clang", "-O2"))
@@ -403,9 +482,12 @@ check("tracker.yml: triggered only by CI's completion on main and by hand",
       sorted(triggers) == ["workflow_dispatch", "workflow_run"]
       and re.search(r"workflows: \[CI\]", on_block) and re.search(r"branches: \[main\]", on_block)
       and re.search(r"types: \[completed\]", on_block))
-check("tracker.yml: concurrency cancels in progress, and runs that publish nothing have their own group",
+group = re.search(r"(?m)^  group: (.*)$", wf).group(1)
+cond = re.sub(r"\s+", " ", re.search(r"(?ms)^    if: >-\n(.*?)\n    runs-on:", wf).group(1)).strip()
+eligible = cond.split(" && ", 1)[1]  # after the repository check
+check("tracker.yml: concurrency cancels in progress; only a run the build job accepts joins the publish group",
       re.search(r"(?m)^  cancel-in-progress: true", wf)
-      and re.search(r"(?m)^  group: .*conclusion == 'success'\) && 'publish' \|\| github\.run_id \}\}$", wf))
+      and group == "${{ github.workflow }}-${{ " + eligible + " && 'publish' || github.run_id }}")
 uses = re.findall(r"(?m)^\s*(?:- )?uses:\s*(\S+)", wf)
 check(f"tracker.yml: every action ({len(uses)}) pinned by a full commit SHA",
       uses and all(re.match(r"^[\w.-]+/[\w.-]+(/[\w./-]+)?@[0-9a-f]{40}$", u) for u in uses))

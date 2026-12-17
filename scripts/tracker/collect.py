@@ -38,9 +38,13 @@ SCHEMA = "lvcc-tracker-results/1"
 LEVELS = ["-O0", "-O1", "-O2", "-O3", "-Os"]
 DIAG_LEVEL = "-O1"
 TIMEOUT = 900
-# A diagnostic line: "FILE:LINE:COL: error: MESSAGE [CODE]" or
-# "error: MESSAGE [CODE]".
-DIAG = re.compile(r"^(?:(?P<file>.*?):(?P<line>\d+):(?P<col>\d+): )?error: "
+# The dialect every compiler is given, lean-cc's default (GNU C17), so that
+# a newer gcc or clang (GNU C23 by default) sees the same language.
+STD = "-std=gnu17"
+# A diagnostic line: "FILE:LINE:COL: error: MESSAGE [CODE]", or without a
+# location "error: MESSAGE [CODE]" or "TOOL: error: MESSAGE [CODE]" (the
+# frontend's form, "lean-cfront: error: ...", CFrontend/Diagnostic.lean).
+DIAG = re.compile(r"^(?:(?P<file>.*?):(?P<line>\d+):(?P<col>\d+): |[A-Za-z][\w-]*: )?error: "
                   r"(?P<msg>.*?)\s*\[(?P<code>[a-z][a-z0-9-]*(?:\.[a-z0-9-]+)+)\]\s*$")
 MAX_DIAGS = 50000
 # The driver's summary after the diagnostics it counts (Driver/Frontend.lean);
@@ -119,7 +123,10 @@ def sanitise(line, roots):
 
 
 def strip_paths(text, roots):
-    """TEXT with every absolute path in it shown as display_path shows it."""
+    """TEXT with every absolute path in it shown as display_path shows it:
+    first quoted ones, which may contain spaces, then the rest."""
+    text = re.sub(r"(['\"])(/[^'\"\n]*)\1",
+                  lambda t: t.group(1) + display_path(t.group(2), roots) + t.group(1), text)
     return re.sub(r"(?<![\w.])/[^\s:'\"]+", lambda t: display_path(t.group(0), roots), text)
 
 
@@ -187,7 +194,7 @@ class Program:
                           [(root, self.record), (REPO, "")])
 
     def compile_cmd(self, cc, level, src, obj):
-        cmd = [cc, level] + ["-I" + i for i in self.incs] + self.defs
+        cmd = [cc, level, STD] + ["-I" + i for i in self.incs] + self.defs
         if self.flags_str:
             cmd.append(f'-DFLAGS_STR="{level}"')
         return cmd + ["-c", "-x", "c", src, "-o", obj]
@@ -206,12 +213,16 @@ def build(prog, cc, level, bdir, reps, keep_diags, lean=False):
             best = sec if best is None else min(best, sec)
             if rc != 0:
                 break
-        res["units"][unit] = dict(rc=rc, seconds=round(best, 4))
+        d, o = parse_diagnostics(err)
+        # A refusal is lean-cc's exit status 1 with the coded diagnostics
+        # of a rejection; status 1 without one (an internal error, a host
+        # tool's failure) is an error.
+        refused_unit = lean and rc == 1 and bool(d)
+        res["units"][unit] = dict(rc=rc, seconds=round(best, 4), refused=refused_unit)
         res["compile_seconds"] += best
         if rc != 0:
             ok = False
         if keep_diags:
-            d, o = parse_diagnostics(err)
             for x in d:
                 if "file" in x:
                     x["file"] = display_path(x["file"], prog.roots)
@@ -221,17 +232,17 @@ def build(prog, cc, level, bdir, reps, keep_diags, lean=False):
             other += [f"{unit}: {sanitise(line, prog.roots)}" for line in o]
         objs.append(obj)
     res["compile_seconds"] = round(res["compile_seconds"], 4)
-    rcs = [u["rc"] for u in res["units"].values()]
+    units = list(res["units"].values())
     if ok:
         res["status"] = "ok"
-    elif lean and all(r in (0, 1) for r in rcs):
+    elif lean and all(u["rc"] == 0 or u["refused"] for u in units):
         res["status"] = "refused"
     else:
         res["status"] = "error"
     exe = None
     if ok and prog.link:
         exe = os.path.join(bdir, prog.name)
-        rc, sec, _, err = run_timed([cc, level] + objs + ["-o", exe] + prog.libs, bdir)
+        rc, sec, _, err = run_timed([cc, level, STD] + objs + ["-o", exe] + prog.libs, bdir)
         res["link"] = "ok" if rc == 0 else "failed"
         res["link_seconds"] = round(sec, 4)
         if rc != 0:
@@ -240,6 +251,16 @@ def build(prog, cc, level, bdir, reps, keep_diags, lean=False):
             if keep_diags:
                 other += [f"link: {sanitise(line, prog.roots)}" for line in err.splitlines() if line.strip()]
     return res, exe, diags, other
+
+
+def run_verdict(ref, got):
+    """How the run GOT ((status, stdout)) compares with gcc's REF (None if
+    gcc's run did not complete): a timeout is never agreement."""
+    if got[0] == "timeout":
+        return "timeout"
+    if ref is None:
+        return "no reference"
+    return "same" if got == ref else "differs"
 
 
 def run_exe(exe, args, cwd, stdin_path):
@@ -357,14 +378,12 @@ def main(argv=None):
                         entry["diagnostics_total"] = len(diags)
                         entry["other_errors"] = other[:MAX_OTHER]
                     if prog.run and exe and lv == "-O1":
-                        rc, stdout = run_exe(exe, prog.args, bdir, prog.stdin)
+                        got = run_exe(exe, prog.args, bdir, prog.stdin)
                         if cname == "gcc":
-                            ref_out = (rc, stdout)
-                            res["run"] = "reference"
-                        elif ref_out is None:
-                            res["run"] = "no reference"
+                            ref_out = got if got[0] != "timeout" else None
+                            res["run"] = "reference" if ref_out else "timeout"
                         else:
-                            res["run"] = "same" if (rc, stdout) == ref_out else "differs"
+                            res["run"] = run_verdict(ref_out, got)
                     entry["results"][cname][lv] = res
                     shutil.rmtree(bdir, ignore_errors=True)
                     print(f"  {cname} {lv}: {res['status']} {res['compile_seconds']:.3f}s", flush=True)
@@ -381,17 +400,19 @@ def main(argv=None):
 
 def dedupe(diags):
     """DIAGS without repeats (a header's diagnostic recurs in every unit
-    that includes it), in their first order; `units` counts the repeats."""
+    that includes it), in their first order; `repeats` is the number of
+    distinct units that report it."""
     seen, out = {}, []
     for d in diags:
         key = (d["code"], d["message"], d.get("file"), d.get("line"), d.get("col"))
         if key in seen:
-            seen[key]["repeats"] += 1
+            seen[key][1].add(d.get("unit"))
             continue
         e = {k: v for k, v in d.items() if k != "unit"}
-        e["repeats"] = 1
-        seen[key] = e
+        seen[key] = (e, {d.get("unit")})
         out.append(e)
+    for e, units in seen.values():
+        e["repeats"] = len(units)
     return out
 
 

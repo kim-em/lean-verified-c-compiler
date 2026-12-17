@@ -20,3 +20,20 @@ table.meta td { white-space: normal; }
 details.description summary { cursor: pointer; }
 .description { margin: 0.5rem 0; padding: 0.75rem; background-color: #f8f9fa; border-radius: 4px; }
 pre { white-space: pre-wrap; word-break: break-word; }
+/* Two-row table headers: the header sticks as a unit (style.css sticks
+   each header cell at top 0, so the second row would slide under the
+   first), and only the Program cell sticks to the left. */
+.sticky-table thead {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  background-color: var(--bg-color, #fff);
+}
+.sticky-table thead th {
+  position: static;
+}
+.sticky-table thead tr:first-child th:first-child {
+  position: sticky;
+  left: 0;
+  z-index: 4;
+}
