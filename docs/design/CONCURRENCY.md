@@ -497,7 +497,10 @@ anyway; section 5.3 and 7.2 give the argument.
    refusal. Whether an access goes to a whole, dedicated block cannot
    be decided at intake, so these types are refused outright. An
    accepted program therefore never reaches a partial-word or mixed
-   helper. An exact-width type's alignment keeps every
+   helper **through a generated helper call or a reference that intake
+   can identify**. An indirect call through an environment-supplied
+   pointer can reach either path, under the ordinary foreign-call
+   contract (2.6). An exact-width type's alignment keeps every
    address the program can form without undefined behaviour
    (6.3.2.3p7) on the exact-width path. **The semantics does not check
    that conversion** (an `int *` formed through `void *` from offset 7
@@ -507,8 +510,9 @@ anyway; section 5.3 and 7.2 give the argument.
    is `wrong`, since its pointer came from a conversion that 6.3.2.3p7
    makes undefined. A reject fixture makes a runtime-order
    `__atomic_load` through such an `int *` and expects `wrong`. A larger
-   object is always on the lock path. **Every call to the four generic
-   symbols, whatever its size** (the lock path, and the exact-width
+   object is always on the lock path. **Every generated call or
+   identifiable reference to the four generic symbols, whatever its
+   size** (the lock path, and the exact-width
    generic calls such as a runtime-order load of an aligned `_Atomic
    int`, 1.2.9), stays refused at intake until
    kim-em/lean-c-frontend#228 reports the lowering's call sites (6.2);
@@ -906,10 +910,13 @@ call into the units at `start` with argument `arg`. So:
 - **a foreign start routine** (separately compiled, run entirely by
   the environment, 2.2) makes no `callIn` and no `retOut`; its
   completion is the environment's: the contract lets the environment
-  end the thread with a result it chooses (the foreign code's return
-  value, recorded in the contract's history as the thread's result),
-  after running the destructor phase on the thread, and `thrd_join`
-  delivers that result through `*res` as for a compiled worker. A
+  end the thread after running the destructor phase on it.
+  `threadEnd` carries no result, so **the environment chooses the
+  result at the join**: `thrd_join`'s contract writes to `*res` a value
+  of its choice for a foreign worker (the foreign code's return value
+  on the target). A thread can be joined only once (7.26.5.6p2, a
+  second join is undefined), so choosing at the join is equivalent to
+  choosing at the end. A
   mixed-unit test creates a worker whose start routine is a foreign
   function returning 42, joins it, and checks `*res`;
 - the start routine's return is `Event.retOut v` on `t`. **The start
@@ -2679,13 +2686,20 @@ a 24-byte object its side effects never happen. The second is a
 frontend miscompile, since C evaluates every argument (6.5.2.2p4),
 filed as kim-em/lean-c-frontend#160. The driver's `Intake` cannot
 refuse it, because it sees the elaborated AST, in which the side effect
-is already gone, so until the frontend fixes it (by evaluating the
-argument or rejecting it) it stays a recorded departure. Both are
-frontend departures recorded in `docs/TRUST.md`, the second citing
-#160, and a program that relies on the read or the side effect is
-outside the fragment; driver tests pin
-a racing write to a runtime `weak` variable and `weak = (n++, 1)` on a
-24-byte compare-exchange (`n` unchanged). The call's `extRet` must return `ok` (7.17.7.4p8: the
+is already gone, so the refusal has to come before elaboration
+(below), until the frontend fixes it by evaluating the argument or
+rejecting it. Both are frontend departures recorded in
+`docs/TRUST.md`, the second citing #160. **Both are refused, not only documented** (decision 72): main's
+driver refuses every atomic builtin before elaboration
+(`frontendProfile`, `__STDC_NO_ATOMICS__`), and under this design the
+generic compare-exchange stays refused at intake until
+kim-em/lean-c-frontend#228 (1.2.13). Lifting that gate for
+`__atomic_compare_exchange` also needs #160 fixed, or a targeted
+refusal of a non-constant or side-effecting `weak` argument, made where
+the argument is still visible (before elaboration, as main's refusal
+is). Driver tests pin main's refusal of a runtime `weak` variable
+and of `weak = (n++, 1)` on a 24-byte compare-exchange, and, once the
+gate lifts, the targeted refusal of both. The call's `extRet` must return `ok` (7.17.7.4p8: the
 result of the comparison), which `Contract.allowed` checks against the
 operation in the trace. A test makes the comparison fail and checks
 that no response reporting success is allowed. **Which buffers are
@@ -5192,6 +5206,18 @@ foreign-call contract. The
 source gets the same entry points: C4c adds them to `C.Linked.syms`,
 each with a function block pinned to its linked address and exposed at
 startup, so `Mem.IntToFunPtr` resolves the returned pointer to it.
+**Each entry point has two addresses**: its PLT entry, which the
+linker model uses as the symbol's address (`docs/design/LINKING.md`),
+and its implementation address in the loaded library, which `dlsym`
+returns (they differ for `__atomic_load` on the pinned runtime). C4c
+records both: the implementation address is the target of the symbol's
+`R_X86_64_JUMP_SLOT` binding, which `Open.LinkLoaded` checks against
+the loaded memory. On the target, an indirect call to either address
+is the named external call. On the source, the function block is
+pinned to the PLT address, and `Mem.IntToFunPtr` also maps the
+implementation address to that block, an alias exposed at startup. A
+regression calls one entry point through `&atomic_flag_clear` and
+through the pointer `dlsym` returns, in one linked image.
 **An indirect call of a generic helper** (`__atomic_load`,
 `__atomic_store`, `__atomic_exchange` or `__atomic_compare_exchange`)
 through a pointer the environment supplied (from `dlsym` or a foreign
@@ -5233,16 +5259,21 @@ object's extent comes from the call: for a generic helper, the size
 argument from the pointer argument, `[ptr, ptr + size)`, recoverable
 for an indirect call as for a generated one. Where a call gives no
 extent (other foreign code), nothing is exempt. The exempt bytes get no
-race record and no race check, on either side, and **no lifetime or
-ownership check either**: they may belong to no C object (the mapped
-padding after a standalone three-byte object), or to one, live or
-dead, whose value the call does not change. They stay in its footprint
-for the mapping check only, and are read and written within its one
-indivisible step. The environment checks of `VerifiedCCSpec/C/Env.lean`
-that require each accessed byte to be in a live shared block apply to
-the object's span only. A fixture runs an indirect helper on a
+race record and no race check, on either side. **Lifetime is checked
+separately from races**, as the ruling keeps it: an exempt byte that
+belongs to a source block is lifetime-checked as any environment
+access is, so a helper that touches a retired neighbouring object is
+the environment's violation. An exempt byte that belongs to no source
+block (the mapped padding after a standalone three-byte object) has
+no lifetime to check and gets the mapping check only. All exempt bytes
+are read and written within the one indivisible step. The environment
+checks of `VerifiedCCSpec/C/Env.lean` that require each accessed byte
+to be in a live shared block apply to the object's span; the exempt
+bytes of a source block need it live, not shared. A fixture runs an indirect helper on a
 standalone, four-byte-aligned three-byte object with no neighbour in
-its source block, and expects no verdict. A unit's unordered access to a neighbouring byte is therefore
+its source block, and expects no verdict; another puts the object
+next to a neighbour whose lifetime has ended, and expects the
+environment's verdict. A unit's unordered access to a neighbouring byte is therefore
 neither the program's race nor the environment's, and the execution
 keeps the full guarantee. (`envWrong` itself, where it does apply, is
 the environment's fault: the guarantee is excused from that point, and
@@ -6519,3 +6550,12 @@ the pinned runtime, writes the contract and adds the regression.
   `.rela.plt`, with the driver's eager-binding and retained-relocation
   flags) are checked separately, and the positive fixture runs through
   the final link (1.2.13).
+- **Round 99, finding 2: `stdout`'s internal lock after
+  `fclose(stdout)`.** Refilling an unbuffered `stdin` after
+  `fclose(stdout)` is defined and returns the input byte on the pinned
+  glibc, and the refill still takes the default-mode lock of the static
+  `stdout` object before testing its flags (`_IO_file_underflow`,
+  `0x84135`–`0x84192`). The stream contract should keep the internal
+  lock state of the static `stdout` object apart from its closed file
+  association, rather than retiring the key at `fclose`, and the
+  regression should add a close-then-refill case.
