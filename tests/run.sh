@@ -75,7 +75,6 @@ fcc=(gcc -c -O2 -fno-pic -ffreestanding -fno-stack-protector -fno-asynchronous-u
 "${fcc[@]}" "$root/tests/freestanding/putchar.c" -o "$out/putchar.o" && as "$root/tests/link-image/start.s" -o "$out/start.o" \
   || fail "compile the freestanding foreign components"
 
-if area fixtures; then
 # --- The two-translation-unit fixtures, end to end through the verified
 #     pipeline (lean-cc compiles C with compileUnit), in all four
 #     combinations of lean-cc and gcc for the two units, linked with the
@@ -90,6 +89,8 @@ check_run() { # name exe   (stdout compared byte for byte, and the exit status)
   if cmp -s "$out/stdout.txt" "$exp_out" && [ "$rc" == "$exp_rc" ]; then pass "$1"
   else fail "$1 (stdout/exit differ: rc=$rc)"; fi
 }
+# check_run is shared by every area, so it stays outside the fixtures area.
+if area fixtures; then
 for dir in "$root"/tests/fixtures/*/; do
   name=$(basename "$dir"); fx="$dir"
   exp_out="$fx/expected.stdout"; exp_rc=$(cat "$fx/expected.exit")
