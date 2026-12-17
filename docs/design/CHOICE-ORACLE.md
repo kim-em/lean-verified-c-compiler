@@ -723,7 +723,12 @@ covers both, within this scope:
 * a character read of a never-written object yields an unspecified
   value, except in the 6.3.2.1p2 case. The value is a σ choice
   (`indet.charRead`, section 3). σ_gcc chooses it once and then keeps it.
-  C17's relation also allows repeated reads to differ (DR 260, DR 451);
+  C17's relation also allows repeated reads to differ (DR 260, DR 451).
+  That is C17's own latitude, so it adds no outcome C17 excludes. No
+  definedness test reads the unstable value, so its instability cannot
+  add or remove undefined behaviour. The 6.3.2.1p2 case is not covered:
+  an automatic object whose address is never taken still yields an
+  indeterminate value, and its use stays undefined (`wrong`);
 * a non-character read of a never-written object is out of scope and
   stays as it is (section 11).
 
