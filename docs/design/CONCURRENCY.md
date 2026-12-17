@@ -2370,7 +2370,7 @@ makes such a pointer undefined whatever the comparison gives, but GCC
 both the GNU helper's reading.
 On the target a compare-exchange helper is a locked instruction, which drains
 the buffer (5.2), a premise about the pinned `libatomic`. The sized entry points require natural alignment at
-their size, and a misaligned sized call by the units is `wrong`; it is
+the width they access (one byte for `__atomic_test_and_set_N`, 5.2), and a misaligned sized call by the units is `wrong`; it is
 a GNU entry point outside C17. `__atomic_test_and_set` on byte storage
 follows what GCC 11 emits for it (decision 43), and is refused at intake
 where that is not obvious. Non-atomic accesses
