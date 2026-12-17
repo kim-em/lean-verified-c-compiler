@@ -20,9 +20,9 @@ what they hold.
   evaluation context its atoms (`AtomR`): slots are the C locals
   (`SlotR`), symbols resolve to the C semantics' blocks (`resolve_refOf`).
 * `ActR` survives what the lowered code does to an activation other
-  than entering and leaving scopes: setting temporaries (`ActR.temps`,
-  `ActR.setDst`), and a scope's allocation where the C block's allocation
-  binds the same blocks (`ActR.alloc`, from `block_step`).
+  than entering and leaving scopes: setting temporaries (`ActRAt.temps`,
+  `ActRAt.setDst`), and a scope's allocation where the C block's allocation
+  binds the same blocks (`ActRAt.alloc`, from `block_step`).
 * **Entry** (`bindParams_lc`, `bindParams_c`): binding the parameters
   of a lowered function allocates and stores what the C semantics'
   `BindParams` allocates and initialises, when each parameter is bound as
@@ -56,8 +56,8 @@ abbrev ActR := ActRAt false
 
 /-- **Atoms.** A related activation's evaluation context gives the
 lowered slots and symbols the C activation's objects and blocks. -/
-theorem ActR.atomR {ps : List Program} {us : List Lc.Unit} (h : ps.mapM lower = .ok us) {P : Program}
-    {a : C.Act} {a' : Lc.Act} (hr : ActR ps us P a a') :
+theorem ActRAt.atomR {fl : Bool} {ps : List Program} {us : List Lc.Unit} (h : ps.mapM (lowerAt fl) = .ok us)
+    {P : Program} {a : C.Act} {a' : Lc.Act} (hr : ActRAt fl ps us P a a') :
     AtomR (funcCtx Target.x86_64_linux P a.body).E (a'.ctx us) (srcL ps) a where
   T := rfl
   LT := rfl
@@ -65,15 +65,20 @@ theorem ActR.atomR {ps : List Program} {us : List Lc.Unit} (h : ps.mapM lower = 
   sym := fun g ln hl => by
     show Lc.resolve us a'.unit (refOf g ln) = _
     rw [hr.unit]
-    exact resolve_refOf (T := Target.x86_64_linux) h hr.prog hl
+    exact resolve_refOfAt (T := Target.x86_64_linux) h hr.prog hl
+
+theorem ActR.atomR {ps : List Program} {us : List Lc.Unit} (h : ps.mapM lower = .ok us) {P : Program}
+    {a : C.Act} {a' : Lc.Act} (hr : ActR ps us P a a') :
+    AtomR (funcCtx Target.x86_64_linux P a.body).E (a'.ctx us) (srcL ps) a :=
+  ActRAt.atomR (fl := false) h hr
 
 /-- Setting temporaries keeps the relation. -/
-theorem ActR.temps {ps us P a a'} (hr : ActR ps us P a a') (ρ : Cfg.Temps) :
-    ActR ps us P a { a' with temps := ρ } :=
+theorem ActRAt.temps {fl ps us P a a'} (hr : ActRAt fl ps us P a a') (ρ : Cfg.Temps) :
+    ActRAt fl ps us P a { a' with temps := ρ } :=
   ⟨hr.prog, hr.unit, hr.fn, hr.slots, hr.ok⟩
 
-theorem ActR.setDst {ps us P a a'} (hr : ActR ps us P a a') (dst : Option ATemp) (v : C.Val) :
-    ActR ps us P a (a'.setDst dst v) := by
+theorem ActRAt.setDst {fl ps us P a a'} (hr : ActRAt fl ps us P a a') (dst : Option ATemp) (v : C.Val) :
+    ActRAt fl ps us P a (a'.setDst dst v) := by
   cases dst with
   | none => exact hr
   | some d => exact hr.temps _
@@ -85,9 +90,9 @@ theorem SlotsOK.congr {T cs slotOf decls} {a a₁ : C.Act} (h : SlotsOK T cs slo
   unfold C.Act.localVar at hlv ⊢; rwa [hb] at hlv
 
 /-- A scope's allocation, related as `block_step` relates it. -/
-theorem ActR.alloc {ps us P a a'} (hr : ActR ps us P a a') {a₁ : C.Act} {σ : Slots}
+theorem ActRAt.alloc {fl ps us P a a'} (hr : ActRAt fl ps us P a a') {a₁ : C.Act} {σ : Slots}
     (hs : SlotR (funcCtx Target.x86_64_linux P a.body).E.slotOf σ a₁.locals) (hfn : a₁.fn = a.fn)
-    (hb : a₁.body = a.body) (hu : a₁.unit = a.unit) : ActR ps us P a₁ { a' with slots := σ } where
+    (hb : a₁.body = a.body) (hu : a₁.unit = a.unit) : ActRAt fl ps us P a₁ { a' with slots := σ } where
   prog := hu ▸ hr.prog
   unit := hu ▸ hr.unit
   fn := hfn ▸ hb ▸ hr.fn

@@ -80,6 +80,9 @@ theorem scalarSize_compat {T : Target} {R : Nat → Nat → Bool} {E : VerifiedC
   · rename_i a b
     obtain ⟨-, rfl⟩ := hn; obtain ⟨-, rfl⟩ := hn'
     cases a <;> cases b <;> first | rfl | exact absurd h (by decide)
+  · rename_i a b
+    obtain ⟨-, rfl⟩ := hn; obtain ⟨-, rfl⟩ := hn'
+    cases a <;> cases b <;> first | rfl | exact absurd h (by decide)
   · rw [← hn, ← hn']
   · rw [← hn, ← hn']
   · rcases h.2 with hs | hs

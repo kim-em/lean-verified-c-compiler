@@ -94,6 +94,8 @@ def NotLv : RExpr → Prop
   | .op (.deref _ _) _ _ => False
   | .src (.mk (.member _ _ _) _ _ _) => False
   | .op (.member _ _ _) _ _ => False
+  | .src (.mk (.complexPart _ _) _ _ _) => False
+  | .op (.complexPart _ _) _ _ => False
   | .src (.mk (.compoundLit _ _) _ _ _) => False
   | .op (.compoundLit _ _) _ _ => False
   | .pend _ e => NotLv e

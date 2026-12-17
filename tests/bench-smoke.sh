@@ -221,6 +221,29 @@ cp "$t/core_util.c.good" "$t/cache/coremark/core_util.c"
 # A compiler named by a relative path (a wrapper around gcc).
 printf '#!/bin/sh\nexec gcc "$@"\n' > "$t/bin/mycc"; chmod +x "$t/bin/mycc"
 
+# CCC_OVERRIDE_OPTIONS, CL and _CL_ (which can rewrite Clang's options
+# behind its command line; the last two in CL mode) never reach the
+# compiler: not its version probe, not a compile, not the link; and the
+# results record that run.py cleared them.
+printf '#!/bin/sh\n[ -z "${CCC_OVERRIDE_OPTIONS+x}${CL+x}${_CL_+x}" ] || echo "$*" >> "%s/envcc.seen"\nexec gcc "$@"\n' "$t" > "$t/bin/envcc"
+chmod +x "$t/bin/envcc"; rm -f "$t/envcc.seen"
+if CCC_OVERRIDE_OPTIONS=O3 CL=/O2 _CL_=-O3 bench/run.sh --cc "$t/bin/envcc" -O1 --workloads coremark --mode smoke --cpu -1 --reps 1 \
+     --warmup 0 --out "$rel/envcc.json" > "$t/envcc.log" 2>&1 && [ ! -e "$t/envcc.seen" ] \
+   && json_has "$t/envcc.json" 'd["protocol"]["unset_env"] == ["CCC_OVERRIDE_OPTIONS", "CL", "_CL_"] and d["workloads"]["coremark"]'; then
+  pass "run.sh clears CCC_OVERRIDE_OPTIONS, CL and _CL_ for every compiler call, and records them"
+else fail "run.sh CCC_OVERRIDE_OPTIONS: $(cat "$t/envcc.seen" 2>/dev/null | head -2) $(tail -2 "$t/envcc.log")"; fi
+
+# A Clang 16+ whose default configuration file changes what --version
+# prints (-dumpmachine) is probed with the run's --no-default-config, so
+# the results carry its version banner.
+printf '#!/bin/sh\ncase "$*" in "--no-default-config --version") echo "clang version 18.1.8"; exit 0;; "--version") echo x86_64-pc-linux-gnu; exit 0;; esac\n[ "$1" = --no-default-config ] && shift\nexec gcc "$@"\n' > "$t/bin/cfgcc"
+chmod +x "$t/bin/cfgcc"
+if bench/run.sh --cc "$t/bin/cfgcc" --no-default-config -O1 --workloads coremark --mode smoke --cpu -1 --reps 1 --compile-reps 0 \
+     --warmup 0 --out "$rel/cfgcc.json" > "$t/cfgcc.log" 2>&1 \
+   && json_has "$t/cfgcc.json" 'd["cc_version"] == "clang version 18.1.8" and d["workloads"]["coremark"]'; then
+  pass "run.sh probes the compiler's version with the run's --no-default-config"
+else fail "run.sh --no-default-config version probe: $(tail -2 "$t/cfgcc.log")"; fi
+
 # --- Relative paths: the build runs in its own directory, so a relative
 #     compiler path and a relative BENCH_CACHE must be resolved first.
 bench/run.sh --cc "$rel/bin/mycc" -O1 --compile-time-only --compile-reps 1 --cpu -1 \

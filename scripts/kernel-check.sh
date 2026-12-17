@@ -202,7 +202,7 @@ run_paranoid() { "$bin/leanchecker-paranoid" --silent --from-export "$1"; }
 # --- The main theorems.
 # As modules (`+M`), not targets that might share a name (as check-axioms.sh;
 # Codex round 3 on PR #206).
-LAKE_ARTIFACT_CACHE=false lake build "${mt_mods[@]/#/+}" >/dev/null 2>&1 || { echo "kernel-check: the main theorems' modules do not build" >&2; exit 2; }
+LAKE_RESTORE_ARTIFACTS=true lake build "${mt_mods[@]/#/+}" >/dev/null 2>&1 || { echo "kernel-check: the main theorems' modules do not build" >&2; exit 2; }
 exp="$scratch/main.ndjson"
 t0=$(now)
 do_export "$exp" "$mt_modules" "${mt_names[@]}" || { echo "FAIL kernel-check: export"; exit 1; }
@@ -241,6 +241,7 @@ private theorem probePriv : True := trivial
 axiom probeAx : False
 theorem probeBad : False := probeAx
 LEAN
+# (Without the artifact cache: the probe is a throwaway build, whose outputs nobody reuses.)
 LAKE_ARTIFACT_CACHE=false lake build VerifiedCC.KernelProbe >/dev/null 2>&1 || { echo "FAIL kernel-check selftest: probe did not build"; exit 1; }
 pg="$scratch/good.ndjson"; pt="$scratch/tampered.ndjson"; pb="$scratch/bad.ndjson"
 priv=_private.VerifiedCC.KernelProbe.0.probePriv

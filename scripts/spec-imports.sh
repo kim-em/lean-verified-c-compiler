@@ -42,7 +42,7 @@ mapfile -t files < <(spec_files)
 [ "${#files[@]}" -gt 0 ] || { echo "spec-imports: no file under VerifiedCCSpec/" >&2; exit 2; }
 mods=(VerifiedCCSpec)
 for f in "${files[@]}"; do mods+=("$(mod_of "$f")"); done
-LAKE_ARTIFACT_CACHE=false lake build "${mods[@]}" >/dev/null 2>&1 || { echo "spec-imports: the specification does not build" >&2; exit 2; }
+LAKE_RESTORE_ARTIFACTS=true lake build "${mods[@]}" >/dev/null 2>&1 || { echo "spec-imports: the specification does not build" >&2; exit 2; }
 lake env lean --run scripts/SpecImports.lean "${dep_args[@]}" "$own_arg" --root=VerifiedCCSpec "${mods[@]}" || status=1
 
 # Self-test, in a private scratch directory: the probes are compiled there
@@ -58,7 +58,7 @@ printf 'import SpecProbe.Direct\n' > "$scratch/src/SpecProbe/Trans.lean"
 printf 'import VerifiedCCSpec.C.Mem\n' > "$scratch/src/SpecProbe/Ok.lean"
 printf 'def newRootThing : Nat := 0\n' > "$scratch/src/NewRoot/Thing.lean"
 printf 'import NewRoot.Thing\nimport VerifiedCCSpec.C.Mem\n' > "$scratch/src/SpecProbe/Unknown.lean"
-LAKE_ARTIFACT_CACHE=false lake build VerifiedCC.IR.Types VerifiedCCSpec.C.Mem >/dev/null 2>&1 || { echo "FAIL spec-imports selftest: the probes' imports do not build"; exit 1; }
+LAKE_RESTORE_ARTIFACTS=true lake build VerifiedCC.IR.Types VerifiedCCSpec.C.Mem >/dev/null 2>&1 || { echo "FAIL spec-imports selftest: the probes' imports do not build"; exit 1; }
 probe_build() { # MODULE: compile scratch/src/MODULE.lean into scratch/lib
   local f=${1//.//}
   mkdir -p "$(dirname "$scratch/lib/$f")"
