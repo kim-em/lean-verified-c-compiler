@@ -149,18 +149,23 @@ because `AbiMatch` uses the classifier directly.
   ranges, which are taken from the source and the link, not the compiler.
   They feed `Abi.Ctx.volRanges`, not `Open.lts`.
 - `ForeignRet`, but stated against the link alone, instead of `Iface.ext`:
-  a return address is in foreign code and is no label of a foreign `.text`
-  piece, whatever the label's kind. That is a linked-image fact, so
+  a return address is in foreign code, and is neither a link-marked
+  foreign function symbol nor the target of a relocation in our pieces,
+  whatever the target label's kind. That is a linked-image fact, so
   callback admission depends on the machine and the link only (Codex's
-  fifteenth review of PR #230). One source-derived input to `Open.lts`
+  fifteenth review of PR #230). Other foreign labels may be return
+  addresses. That keeps the driver's checked freestanding startup in the
+  domain: it puts `__vcc_env_ret` at the return address of `call main`,
+  and no piece of ours refers to that label (Codex's seventeenth review of
+  PR #230). One source-derived input to `Open.lts`
   remains, and it is not ABI matching. `Image.visible`, from `ifaceOf`'s
   objects, decides which foreign bytes the environment may change without
   a listed write (`Private`, `Scribble`), as today. It is the loader's
   record of which objects our units share. 50:b moved the ABI out of
   `Open.lts`, not the visibility of shared objects (Codex's sixteenth
   review of PR #230). A source-declared callee placed in foreign
-  `.text`, whose link symbol is not marked as a function, is therefore
-  still no return address. Otherwise a callback
+  `.text`, whose link symbol is not marked as a function, is still no
+  return address, because our call to it is a relocation to its label. Otherwise a callback
   returning there, which then calls `f`, would have `callOut` disabled
   (its `pc` is the return address) and `retOut` unable to fire (Codex's
   eleventh review of PR #230).
@@ -803,7 +808,9 @@ counterparts; see the bullet above).
   the classifier. Float call emission should target `ArgsAt` and set `%al` to
   the SSE count.
 - **c17-profile (decision 51, AByte redesign).** F replaces `vaSlots`/`vaLive`
-  with one field or the generic ghost component. The token in a `va_list`'s
+  with one own `Mem` field (c17-profile adds no ghost component, §8).
+  Whoever lands second resolves the textual conflicts with c17-profile's
+  `undefNext` and `Block` changes. The token in a `va_list`'s
   bytes needs only `.int` bytes, with no AByte change.
 - **varargs-calls:** stopped, and I own D.
 
