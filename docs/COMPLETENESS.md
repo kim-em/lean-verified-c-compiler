@@ -75,7 +75,9 @@ COMPILER-ARCH.md (*Open points*).
 **Planned rejections and exclusions of the concurrency profile
 (milestone 10).** Each is a completeness gap. The static ones will be
 reasons of the source check (row 1), added with the profile's intake
-check (docs/design/CONCURRENCY.md); the execution-level ones (marked
+check (docs/design/CONCURRENCY.md), except the lock-free-query refusal,
+a driver gate on the typed operand before the frontend folds the query
+(1.2.15), which a direct AST client must apply itself; the execution-level ones (marked
 below) are hypotheses of the C17 corollary, not source-check reasons. The list is partial: the cancellation and cleanup refusals (CONCURRENCY.md, 2.1) are listed there, and the staged refusal of generated calls to the four generic `libatomic` helpers until kim-em/lean-c-frontend#228 is CONCURRENCY.md 1.2.13's:
 
 * the narrowing refusals of CONCURRENCY.md 1.4 (the 2026-12-17
@@ -105,8 +107,9 @@ below) are hypotheses of the C17 corollary, not source-check reasons. The list i
   thread is live (N3); an in-place
   `realloc` of a block with an atomic history, whatever the live threads
   (N4); an inline (phased) pointer compare-exchange whose saved
-  `*expected` pointee or atomic-entry pointee is dead at its comparison
-  (N6); any step while an `asm` frame is pending (a frame suspended
+  `*expected` pointee or atomic-entry pointee is dead at its comparison,
+  or a helper compare-exchange comparing a dead pointer's representation
+  bytes (N6); any step while an `asm` frame is pending (a frame suspended
   below a callback included), or an `asm` entry, while another thread is
   live, the step that makes a second thread live under such a frame
   included, and with one thread live an `asm` write-only memory operand over
@@ -115,8 +118,9 @@ below) are hypotheses of the C17 corollary, not source-check reasons. The list i
 * `__atomic_always_lock_free` whose pointer argument is not a null
   pointer constant (CONCURRENCY.md 1.4), a GNU extension, the inline
   GNU `__atomic_test_and_set` (its result differs from GCC's for an old
-  byte above 1, 1.4), and an `atomic_is_lock_free` query whose argument
-  contains an atomic access (1.4, 1.2.15);
+  byte above 1, 1.4), and an `__atomic_is_lock_free` or
+  `atomic_is_lock_free` query whose argument contains an atomic access
+  or a pointer-to-integer conversion (1.4, 1.2.15);
 * `atomicRMWComputationOk`: a compound assignment on an `_Atomic`
   object whose operation and computation type have no `AtomicRMWOpIn`
   rule (`x += 2.0 * I` on an `_Atomic double`, a complex computation,

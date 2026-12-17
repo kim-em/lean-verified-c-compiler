@@ -340,7 +340,7 @@ anyway; section 5.3 and 7.2 give the argument.
    fences, flag operations and lock-free RMWs are made `seq_cst`
    instead, item 14). The reviewed frontend revision (`82abe900d`, 3.2)
    emits the generic entry point, `__atomic_load(size, ptr, out, order)`
-   (`LeanCFrontend/Elab/Body.lean`, `genLoad`), and reads the result from a
+   (`CFrontend/Elab/Body.lean`, `genLoad`), and reads the result from a
    temporary; such calls stay refused at intake until
    kim-em/lean-c-frontend#228 (1.1), so what follows is the contract for
    generated calls after that gate. (For a generic compare-exchange the
@@ -560,7 +560,8 @@ anyway; section 5.3 and 7.2 give the argument.
     C17 but not in the folded AST. The semantics sees the AST, so the
     theorems cannot notice: this is a frontend departure, recorded in
     `docs/TRUST.md`, and a program whose query argument has side effects
-    or races, **or contains an atomic operation**, is outside the
+    or races, **or contains an atomic operation** or a pointer-to-integer
+    conversion (an exposure the folded AST loses), is outside the
     fragment: folding can erase a race-free acquire load too (a reader
     that sees a published `_Atomic int *` with a relaxed load and
     reloads it with acquire inside `atomic_is_lock_free` must, by
@@ -572,9 +573,11 @@ anyway; section 5.3 and 7.2 give the argument.
     only `*pp`'s type, is defined; such a program is outside the
     fragment too (its argument's evaluation is undefined). **What the
     driver refuses, before folding**: a query whose argument has side
-    effects (1.4, #147), and one whose argument contains an atomic
-    operation (any atomic node or atomic builtin call), both refused by
-    the pre-lowering check with their own diagnostics. The other two
+    effects (1.4, #147), one whose argument contains an atomic
+    operation (any atomic node or atomic builtin call), and one whose
+    argument contains a pointer-to-integer conversion (an exposure,
+    which the fold would drop), all refused by the pre-lowering check
+    with their own diagnostics. The other two
     cases cannot be seen statically, since the same
     `atomic_is_lock_free(*pp)` can evaluate a live or a null `pp`: an
     argument whose C17 evaluation races or is undefined is an
@@ -828,7 +831,8 @@ outside the fragment, not given a different meaning.
     argument has side effects (#147: a folded query drops some, such as `p++`)
     or contains an atomic access, an implicit atomic load of an `_Atomic`
     lvalue included (`atomic_is_lock_free(slot)` for an
-    `_Atomic(_Atomic int *) slot`), checked on the typed operand before
+    `_Atomic(_Atomic int *) slot`), or a pointer-to-integer conversion
+    (an exposure the fold would drop), checked on the typed operand before
     folding (1.2.15);
   - the inline GNU `__atomic_test_and_set`, whose result the pinned
     frontend converts to `_Bool` where GCC 11.5 returns the old byte
@@ -923,7 +927,10 @@ blocking* the follow-up that lifts the refusal.
   execution: an inline pointer compare-exchange in which either compared
   pointer, the saved `*expected` operand or the atomic object's selected
   entry, points to a block whose lifetime has ended by the comparison,
-  before the first phase included.
+  before the first phase included; and a compare-exchange through a
+  `libatomic` helper (the word path, 5.2) whose `*expected` buffer or
+  atomic object holds, at the comparison, a byte of a pointer
+  representation whose block's lifetime has ended (6.2.4p2).
 - **N7. Inline assembly while another thread is live**, in an
   execution: any step of any thread while an `asm` frame is pending on a
   thread's stack, a frame suspended below a callback included, and
@@ -2800,8 +2807,10 @@ inductive CState where
 
 `m` is the authoritative memory. For a location with a history, its
 bytes in `m` are those of the last entry of `mo ℓ`. Non-atomic accesses
-read and write `m` directly. In an execution without races or
-unsequenced conflicts, a non-atomic read of a non-atomic scalar sees the unique visible side effect
+read and write `m` directly: a non-atomic read takes its bytes from
+`m`. Under the C17 corollary's conflict hypothesis (3.1), a non-atomic
+read of a non-atomic scalar in an execution without races or
+unsequenced conflicts sees the unique visible side effect
 (5.1.2.4p20 and NOTE 9), which for a location without a history is the
 last write in the interleaving. That rule does not select a write for a
 representation read of an atomic object, such as a `memcpy` of it,
@@ -4905,7 +4914,7 @@ execution only under these hypotheses, each stated in 3.1:
   undefined bytes, 2.6);
 - no folded lock-free query in it has an argument whose evaluation,
   as C17 requires it, would race or be undefined (1.2.15: the driver
-  refuses side effects and atomic operations in the argument, and the
+  refuses side effects, atomic operations and pointer-to-integer conversions in the argument, and the
   rest cannot be seen statically);
 - lifetime-end verdicts are lifetime violations, not races (1.2.10);
 - it reaches no narrowing verdict of 1.4 (N2, N3, N4, N6 or N7, each
@@ -5745,7 +5754,9 @@ checkpoint, for the implementing PR to fix where Lean checks the rule):
 - round 137 #6: 5.2's generic word-path observation is the runtime
   binary's, its grouping a premise, not a C5 check;
 - round 137 #7: 7.3's speculative load cites 5.2's x86 load rule for
-  the target and C17's NOTE 20 only for the source caveat.
+  the target and C17's NOTE 20 only for the source caveat;
+- round 138 #8: 3.7's fence litmus row cites the fence clauses
+  separately (7.17.4p2, p3, p4) per pattern.
 
 ### Deferred to implementation (Part B)
 

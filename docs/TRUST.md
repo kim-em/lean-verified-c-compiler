@@ -1532,6 +1532,13 @@ concurrency PRs land.
   11.1.1–11.1.2 and the x86-TSO properties of SDM 11.2.2–11.2.4 that
   5.2 and 5.4 rely on are a
   hardware premise too.
+- **Not a `libatomic` premise: the lock-free-query fold.** The frontend
+  folds `__atomic_is_lock_free` and `atomic_is_lock_free` to a constant
+  without evaluating the argument (CONCURRENCY.md 1.2.15), so no helper
+  call occurs. The driver's pre-fold gate on the typed operand refuses
+  an argument with side effects, an atomic access or a pointer-to-integer
+  conversion; that the dropped evaluation is otherwise unobservable is a
+  frontend premise, established by that gate, not by this section.
 
 
 ## 3. The loader assumption `Loaded` (`X64.lean:390`)
