@@ -243,7 +243,7 @@ output: the target-independent facts the rest of the chain and
 totality need. -/
 structure Opt.Pre (g : Cfg.Unit) : Prop where
   ok     : Cfg.Ok g                                    -- selection, the bridge
-  nodup  : ∀ f ∈ g.funcs, ∀ lb ∈ f.blocks, lb.2.params.Nodup   -- Ssa.correct, selection
+  nodup  : ∀ f ∈ g.funcs, ∀ lb ∈ f.blocks, lb.2.params.Nodup   -- a shared IR invariant selection requires
   prog   : Opt.ProgCommon g                            -- Bridge.ProgOk, without alignments
   slots  : Opt.SlotDisc g                              -- section 2.2
 
@@ -336,8 +336,7 @@ startup memory that `Main/Compose.lean` already derives from
 function block's kind names its unit and function (`some u`), or no
 unit for a foreign function (`none`); every symbol's block is below
 `m₀.next`, and no block exists at or above it (`C.InitMem.noOther`), so
-no `alloc` reuses a symbol's block and no object handed back through a
-callback (`Cfg.OfAbi`) shares an identifier with a later allocation.
+no `alloc` reuses a symbol's block.
 Inlining (M9) uses it, since `Cfg.CallStep.internal` finds the callee
 through its function block. A pass needing a further startup fact (the
 initial bytes of a `static const` object, say) adds it to `Opt.Start` in
@@ -478,8 +477,8 @@ unit's outcome report with the assembly written for that unit: the
 equations tie the counts to the returned `X64.Obj`, not to the driver's
 report output, and docs/TRUST.md lists it next to writing the assembly.
 PR 1's docs/TRUST.md update also says which parts of recording and
-replaying the level are proved (the equations, for the level they
-receive) and which the driver is trusted for (the level the record
+replaying the level are proved (the equations, for compiler calls after
+the level is selected) and which the driver is trusted for (the level the record
 writer stores, the replay reader reads, and the explicit-source checker
 associates with each source), and the agreement of the AST record's
 identity and of the unit-note check with the level passed to
@@ -490,7 +489,7 @@ premise names the identity's `Compile.Opts`. The AST-record
 check keeps the asm library's printer and host-assembler assumptions, and the record writer's
 association of the unit note with the assembler's output, for the
 object's bytes; the
-direct comparison of a linked image with the verified compilation is
+direct comparison of the checked units' linked code and data with the verified compilation is
 `--check-image`'s, for which record contents stay untrusted
 (docs/TRUST.md).
 PR 1 adds a driver test that distinguishes the levels (section 3.3).
@@ -677,7 +676,7 @@ proved outright. Each pass's choice is in section 3.
 **The relations.** PR 1 provides the first relation, **equal states up
 to temporaries** (`Opt.TEq`): equal memories and traces; suspended frames, internal and
 pending, related through corresponding continuations and live
-temporaries other than a pending call's destination (a pending foreign call keeping its callee's name, its arguments, result type
+temporaries other than the destination of either kind of suspended call (a pending foreign call keeping its callee's name, its arguments, result type
 and history), as the SSA proof's frame relation does
 (`Proof/Ssa/Rel.lean`), with corresponding continuations related again
 once the returned value is installed; activations equal except for temporaries and
@@ -918,6 +917,9 @@ M9's header and slot-reference generalisation (F7, section 2.1).
 * **PR 1, its framework code**: contract details only an implementation
   settles (report-record uniqueness, the reachability of certificate
   results).
+* **PR 1, its trust record** (ruling 19): that the audit equations do
+  not cover the level a record writer stores; and the image check's
+  scope, the checked units' linked code and data, not the C library's.
 * **PR 1, `Opt.Refines`**: the exact definitions of `Opt.GenuineBad`,
   of the premise, of `Opt.BSim` and `Opt.MxBSim`; the proofs that
   `Opt.BSim` gives `Opt.Refines`, that it implies `Sem.Refines`, and that
