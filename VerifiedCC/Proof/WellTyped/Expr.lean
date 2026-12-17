@@ -833,7 +833,7 @@ theorem ptr_sig {a : QualType} (h : (Slice.CType.slice? (.pointer a)).isSome = t
   case void =>
     simp only [Slice.CType.slice?] at h
     split at h
-    · exact ⟨plain_iff.1 ‹_›, .inl rfl⟩
+    · exact ⟨‹_›, .inl rfl⟩
     · cases h
   all_goals
     simp only [Slice.CType.slice?, Option.isSome_map] at h
