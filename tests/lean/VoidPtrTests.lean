@@ -304,8 +304,9 @@ theorem voidptr_outside : True := by
   -- other than `void *` is refused (`Slice.checkBackCast`, decision 72):
   -- the semantics checks the destination's alignment, so the round trip of
   -- a pointer to `int` not aligned for it through `unsigned char *`, which
-  -- C17 6.3.2.3p7 defines, would be undefined. Through `void *`, and to a
-  -- weaker or equal alignment, it is in.
+  -- C17 6.3.2.3p7 defines, would be undefined. The comparison is of
+  -- `Ty.size` (see `Slice.checkBackCast`; conservative: a structure counts
+  -- as 1, so `(int *)sp` is refused). Through `void *` it is in.
   run_tac expectEq (rejections "int *f(int *p) { return (int *)(unsigned char *)p; }") ["slice.conv"]
   run_tac expectEq (rejections "long *f(int *p) { return (long *)p; }") ["slice.conv"]
   run_tac expectEq (rejections "struct s { int a; }; int *f(struct s *p) { return (int *)p; }") ["slice.conv"]

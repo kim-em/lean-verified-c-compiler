@@ -84,6 +84,7 @@ int main(void) {
   /* A struct pointer through void * and back. */
   void *pv = &q;
   struct pt *qp = pv;
+  if (qp != &q) return 19;
   digit(qp->x + (int)qp->y);
   putchar('\n');
   return 0;

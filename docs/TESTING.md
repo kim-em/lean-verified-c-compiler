@@ -573,10 +573,8 @@ hold:
   program the compiler rightly rejects for being outside the slice (a
   `+voidptr` case is reduced only under the real check: the lexical one
   cannot tell an identity pointer cast from a permitted pointer
-  conversion, as it does not know the operand's type (of a cast to
-  `int *` or `void *`, the casts `--allow voidptr` admits, it refuses
-  only a standalone nonzero integer literal, possibly signed or
-  parenthesised, `(int *)1` or `(int *)(-2)`, not `(int *)(1 + 0)`), so the identity cast
+  conversion, as it does not know the operand's type (for the
+  operands of the casts `--allow voidptr` admits, see `check_slice.py`), so the identity cast
   `*(int *)&x`, which the intake refuses, would pass it);
 - the reference still compiles under the `-Werror` set;
 - the reference terminates;

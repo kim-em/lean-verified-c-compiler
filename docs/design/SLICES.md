@@ -664,11 +664,8 @@ size, and uses of the value.
 The intake now accepts `void *` and the conversions between it and the
 other pointer types of the slice (C17 6.3.2.3p1), so that programs using
 the C library's allocation and memory functions compile. The conversion
-rule needed no change: `Conv.ptrToPtr` keeps a pointer value, subject
-to the referenced type's alignment
-(6.3.2.3p7; not checked from `void *`, `fromVoidPtr`, nor for a
-structure or union: docs/C-SEMANTICS.md, *Known imprecisions*, the queued
-conv-align follow-up), and `nullToPointer` gives the null pointer for
+rule needed no change: `Conv.ptrToPtr` keeps a pointer value (its
+premises: see `Conv.ptrToPtr` and docs/C-SEMANTICS.md, *Alignment*), and `nullToPointer` gives the null pointer for
 `0` and keeps `(void *)0`. The semantics did change in one trusted rule,
 the access footprints (`VerifiedCCSpec/C/Expr.lean`): a chain of pointer
 conversions is judged by where it starts (`C.ptrConvQualOnly`, below),
@@ -700,8 +697,8 @@ which changes which unsequenced accesses are undefined.
   null pointer constant (`p == NULL` with glibc's `((void *)0)`) is in
   in either order (`Slice.nullStart`). This is the slice's rule on the frontend's elaborated
 node: an implicit conversion still has to satisfy C's constraints, which
-the frontend checks first (returning an `int *` from a `long *` function
-without a cast violates C17 6.8.6.4p3 and 6.5.16.1p1 and is refused
+the frontend checks first (`int *f(long *p) { return p; }`
+violates C17 6.8.6.4p3 and 6.5.16.1p1 and is refused
 there; the cast `int *f(long *p) { return (int *)p; }` is admitted, while
 `(long *)` of an `int *` is refused by the alignment rule below). So `struct node *n = malloc(sizeof *n);`, `free(n)`,
   `(int *)v` and `(unsigned char *)&x` are in. A conversion from a
@@ -798,7 +795,7 @@ there; the cast `int *f(long *p) { return (int *)p; }` is admitted, while
   conversions (`*(int *const *)&p`, as main admitted) are no type
   change. Conservative: may refuse a round trip through an intermediate
   object pointer type and an access whose `*` an `&` cancels (C17
-  6.5.3.2p3), unless applied to a direct base; both are listed in #361.
+  6.5.3.2p3) (see `Slice.goodPun`); both are listed in #361.
   Refused: everything else, such as
   type-punned accesses written inline (`*(unsigned char *)&g.i`,
   `((unsigned char *)&x)[1]`), arithmetic or computed offsets between

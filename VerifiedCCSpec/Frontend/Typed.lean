@@ -40,13 +40,13 @@ The facts, all at the slice's types (`Slice.Ty`: the integer types of
 * `__builtin_memcpy`'s pointers are pointers of the slice converted to
   `void *` and `const void *`, and its size a constant from 0 to 4096
   (`memcpyPtrOk`, `Slice.memcpyLen?`); `void *` and `const void *` are
-  pointer types of the slice (`Slice.Ty.void`, typed by `qIsPtr` like the
+  pointer types of the slice (`.ptr .void`, typed by `qIsPtr` like the
   others), and each operand must be both a `pointerToPointer` conversion
   node and of an unqualified pointer type to `void`, whatever the
   qualifiers of `void` (`qIsVoidPtr`; the frontend gives `void *` and
   `const void *`): a bare operand already of the parameter's type, which
   the frontend does not convert, has no such node and is refused (an
-  explicit cast, `(void *)&dst`, supplies it), and a conversion to
+  explicit cast from another pointer type, `(void *)&dst`, supplies it), and a conversion to
   another pointer type has the node but not the type;
 * an lvalue conversion, `&`, an assignment or an increment is applied to
   a designator (a variable or `*e`); a call is to a named function;

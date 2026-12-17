@@ -42,7 +42,8 @@ int main(void) {
   unsigned long n = 3 * sizeof c[0];
   if (copy(c, a, n) != (void *)c || c[0] != 1 || c[1] != 2 || c[2] != 3 || c[3] != 8) return 6;
   /* A run-time length of zero copies nothing. */
-  if (copy(c, b, n - n) != (void *)c || c[0] != 1 || c[3] != 8) return 7;
+  int e[4] = { 5, 6, 7, 9 };
+  if (copy(c, e, n - n) != (void *)c || c[0] != 1 || c[1] != 2 || c[2] != 3 || c[3] != 8) return 7;
   unsigned char one = 7;
   putchar('0' + first_byte(&one));
   putchar('0' + dst.x + b[3]);

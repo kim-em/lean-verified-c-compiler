@@ -121,6 +121,7 @@ int main(void) {
   /* A struct pointer through void * and back. */
   void *pv = &q;
   struct pt *qp = pv;
+  if (qp != &q) return 19;
   _Bool t = pv;
   digit(qp->x + (int)qp->y + t);
   putchar('\n');
