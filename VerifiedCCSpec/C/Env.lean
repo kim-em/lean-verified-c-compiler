@@ -229,17 +229,21 @@ inductive EnvBadOps (A : Nat → Prop) : Mem → List EnvOp → Prop
 room for** (issue #309, R1b; docs/design/RESOURCE-FAULT.md): the
 operations before it are permitted, and a read of a live shared byte
 needs its pointer fragment exposed (`ReadOK`: `ExposeFrags`, then the
-closure), which no reveal can do, because the fragment's block can no
-longer be placed below the bound. Only a memory with no bounded
+closure), which no reveal can do, because a block can no longer be
+placed below the bound: the fragment's own (`readExpose`), or one the
+closure must share after it (`readClosure`, for a byte value `ReadOK`
+would accept from that exposure). Only a memory with no bounded
 placement reaches this: in one with a bounded placement every live
 block can be revealed. The units, not the environment, ran out of
 address space, so a permitted response that reaches it is undefined
 (`Step.envPlaceUB`), not a violation. As for `EnvBadOps`, a read that
 disagrees with memory before it makes the response impossible. -/
 inductive EnvPlaceFail (A : Nat → Prop) : Mem → List EnvOp → Prop
-  | readPlace {m a v ops b blk base} : SharedAt m a b blk base →
-      (¬ ∃ m₁ m', ExposeFrags m [blk.contents (a - base)] m₁ ∧ ExposeClosure [] m₁ m') →
-      EnvPlaceFail A m (.read a v :: ops)
+  | readExpose {m a v ops b blk base} : SharedAt m a b blk base →
+      (¬ ∃ m₁, ExposeFrags m [blk.contents (a - base)] m₁) → EnvPlaceFail A m (.read a v :: ops)
+  | readClosure {m m₁ a v ops b blk base} : SharedAt m a b blk base → ExposeFrags m [blk.contents (a - base)] m₁ →
+      (intByte m₁ (blk.contents (a - base)) = some v ∨ intByte m₁ (blk.contents (a - base)) = none) →
+      (¬ ∃ m', ExposeClosure [] m₁ m') → EnvPlaceFail A m (.read a v :: ops)
   | read {m m₁ a v ops} : ReadOK m a v m₁ → EnvPlaceFail A m₁ ops → EnvPlaceFail A m (.read a v :: ops)
   | write {m a v ops b blk base} : SharedAt m a b blk base → blk.isWritable →
       EnvPlaceFail A (m.update b (setBytes blk (a - base) [.int v])) ops → EnvPlaceFail A m (.write a v :: ops)

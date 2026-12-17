@@ -25,8 +25,8 @@ abstract bytes (`AByte`) are the spike's, unchanged. What changes:
   floating formats; integer values are mathematical integers (`Int`),
   their type given by the expression; floating values are bit patterns
   (`Val.f32`, `Val.f64`).
-* **Accesses** need the access's alignment in every consistent placement
-  (`Aligned`), and stores need a writable object.
+* **Accesses** need the access's alignment in every placement that counts
+  (`Aligned`, `Placement`), and stores need a writable object.
 * **Relational comparison and subtraction** of pointers (`PtrCmp`,
   `PtrDiff`), which the spike did not have.
 * **The environment** may allocate and free objects of its own
@@ -356,7 +356,8 @@ reveal gives a pointer into or one past an object is representable as a
 `long` (`2 ^ 47 ≤ 2 ^ 63 - 1`, C17 6.3.2.3p6: `RedUB.ptrToIntRange` does
 not fire); the conversion `(long)&x` itself can still fail, for want of
 an address (docs/C-SEMANTICS.md, *Restrictions*, 1 (b)). An unrevealed
-block is bounded only by its size (`Block.Fits`): its address is never
+block has no upper bound on its position, but must fit the address space
+on its own at its alignment (`Block.Fits`): its address is never
 observed, so it never needs to be one (issue #309,
 docs/design/RESOURCE-FAULT.md). -/
 def addrBound : Nat := 2 ^ 47
@@ -422,9 +423,13 @@ comparisons: it is not a test of the live bytes alone. So in a memory
 with one, which is every memory the semantics reached before #309, they
 mean exactly what they meant then: placing an unrevealed block above the
 bound never makes such a memory less defined (decision 72). Only once
-the memory has none, which only an allocation of the units' own objects
-that used to be undefined reaches (the others keep the bound,
-`KeepsBound`), may a placement put unrevealed blocks above the bound. Some placement counts whenever some
+the memory has none may a placement put unrevealed blocks above the
+bound. An execution that starts with one loses it only by an allocation
+of the units' own objects that used to be undefined (the other
+allocations keep the bound, `KeepsBound`). The abstract startup memory
+(`InitMem`) of private statics that fit alone but not together has none
+from the start, where there used to be no initial state; no target image
+can be loaded for it. Some placement counts whenever some
 consistent one exists (`placement_of_consistent`). -/
 def Placement (m : Mem) (pl : BlockId → Nat) : Prop :=
   Consistent m pl ∧ ((∃ pl', Consistent m pl' ∧ Bounded m pl') → Bounded m pl)
@@ -460,7 +465,8 @@ theorem keepsBound_of_bounded {m m' : Mem} (h : ∃ pl, Consistent m' pl ∧ Bou
   fun _ => h
 
 /-- A valid address for block `b`: a nonzero multiple of its alignment,
-below the bound of the address space (`addrBound`), disjoint from every
+with the block below the bound of the address space (`a + size ≤
+addrBound`, so a zero-sized block's base may be the bound), disjoint from every
 revealed block whose lifetime overlaps, and its address in some
 placement that counts (`Placement`: a bounded one while any exists). -/
 def ValidAddr (m : Mem) (b : BlockId) (blk : Block) (a : Nat) : Prop :=
@@ -589,8 +595,9 @@ def observe (m : Mem) (p q : Ptr) (r : Bool) : Mem :=
 
 /-- Pointer equality (C11 6.5.9p6), as in the spike: within one block by
 offset; otherwise by address when both are revealed; otherwise `false`
-unless some consistent placement makes them equal, and then unspecified
-(recorded by the step with `observe`). -/
+unless some placement that counts (`Placement`, through `MayAlias`)
+makes them equal, and then unspecified (recorded by the step with
+`observe`). -/
 inductive PtrEq (m : Mem) : Ptr → Ptr → Bool → Prop
   | sameBlock {b o₁ o₂} : m.isAlive b → PtrEq m (.blk b o₁) (.blk b o₂) (o₁ == o₂)
   | known {p q a₁ a₂} : LivePtr m p → LivePtr m q →
@@ -639,7 +646,8 @@ def Aligned (m : Mem) (p : Ptr) (al : Nat) : Prop :=
   ∀ pl, Placement m pl → locOf pl p % al = 0
 
 /-- Resolve a pointer for an access of `n` bytes with alignment `al`: a
-live object, in bounds, aligned in every consistent placement. Any other
+live object, in bounds, aligned in every placement that counts
+(`Aligned`). Any other
 access is undefined (C11 6.5.3.2p4, 6.2.4p2, 6.3.2.3p7; TS 6010: empty
 provenance). An unresolved ambiguous pointer can only access `b₂`. -/
 inductive Resolve (m : Mem) : Ptr → Nat → Nat → BlockId → Nat → Prop

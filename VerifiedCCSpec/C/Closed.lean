@@ -107,12 +107,13 @@ inductive CStep (L : Linked) (E : EnvSpec) : CState → Option Event → CState 
   in memory (explicit restriction, "object too large to place", as for a
   callback, `Step.callInUB`): undefined from startup. Unrevealed blocks
   may be placed above `Mem.addrBound` (issue #309), so this needs a
-  parameter that does not fit the address space on its own (`Block.Fits`),
-  which `argc` and `argv` with the frontend's layouts never are
-  (SemTestsDeep `params_place_beyond`: C17 5.1.2.2.1p1 gives their types,
-  and 6.7.5p2 allows no alignment specifier on a parameter). A
-  declaration with another layout, such as alignment 0, does reach it
-  (SemTestsMainArgv `params_unfit_ub`). -/
+  parameter that does not fit the address space on its own (`Block.Fits`).
+  `argc` and `argv` of the ordinary layouts never are (SemTestsDeep
+  `params_place_beyond`: C17 5.1.2.2.1p1 gives their types, and 6.7.5p2
+  allows no alignment specifier on a parameter). A GNU attribute can
+  still give another layout (`char ** __attribute__((aligned(1UL << 47)))
+  argv`, which the frontend accepts), and so can alignment 0, which
+  reaches it (SemTestsMainArgv `params_unfit_ub`). -/
   | bootParamsUB {m args u d body m₁ argv} : ArgsMem m args m₁ argv → StartupOK L m₁ → MainDef L m u d body →
       (¬ ∃ a m₂ bs, BindParams L (Act.start u d body) m₁ body.params.toList (mainArgs body args argv) a m₂ bs) →
       CStep L E (.start m args) none (.run .wrong [])

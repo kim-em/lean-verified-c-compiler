@@ -375,8 +375,9 @@ def recordEv : List Frame → Event → List Frame
 checks, and that the units' running out of address space can make
 undefined (`Step.envPlaceUB`): every such response but an `asm` block's
 (`Mem.AsmOps`) and a call in to a definition outside the ABI relation's
-domain, which is the environment's violation whatever it carries
-(`Event.callInUncovered`). -/
+domain (`Event.callInUncovered`), which is never undefined. It is the
+environment's violation when its operations are `EnvOps` or `EnvBadOps`
+(`EnvViolation`), and impossible otherwise. -/
 def envRespOps : Event → Option (List EnvOp)
   | .extRet _ ops | .callIn _ _ ops | .exit _ ops | .abort ops | .envStep ops => some ops
   | _ => none
@@ -1179,17 +1180,31 @@ def EnvViolation (log : List Event) (stk : List Frame) (m : Mem) : Event → Pro
   | _ => False
 
 /-- **The response `ev` is one the units could be undefined at**
-(`Step.envPlaceUB`): it has the shapes a response must have to be
-possible (`RetShape`, `CallInShape`, as for `EnvViolation`), and a call
-in is to a definition in the ABI relation's domain (as for `Step.callIn`;
-a call in to any other address is the environment's violation whatever
-it carries). -/
+(`Step.envPlaceUB`): it is possible where it happens, and what it passes
+is a value of its type. A return (`extRet`) or a step of a call
+(`envStep`) needs a pending external call, as `Step.extRet` and
+`Step.envStep` do, and a return has the pending call's shape
+(`RetShape`, as for `EnvViolation`) and is read as a value of its type
+(`OfAbiRet`). A call in is to a definition in the ABI relation's domain,
+with the parameters' shapes, and its arguments are read as values of
+the parameters' types (`OfAbiList`, as for `Step.callIn`). The values
+are read in the memory before the operations, since only a pointer's
+provenance depends on memory (`IntToPtr`, `IntToFunPtr`). So a response
+with an `unread` argument or a `_Bool` of 2 is never undefined. It stays
+the environment's violation. A call in to a
+definition outside the domain is `Event.callInUncovered`, which
+`envRespOps` leaves out. `exit` and `abort` are possible anywhere. -/
 def EnvRespOK (stk : List Frame) (m : Mem) : Event → Prop
-  | .extRet r _ => RetShape L stk r
+  | .extRet r _ => RetShape L stk r ∧ ∃ f args hist rt e c k a stk',
+      stk = .pending f args hist rt e c k a :: stk' ∧
+      ∃ m₂ v, OfAbiRet L (L.comps a.unit) (L.enums a.unit) m rt.ty.nonAtomic r m₂ v
+  | .envStep _ => ∃ f args hist rt e c k a stk', stk = .pending f args hist rt e c k a :: stk'
   | .callIn f args _ => ∃ u d body, CallInTarget L m f u d body ∧
       DefCovered L.target (L.comps u) (L.enums u) d.type body = true ∧
       body.params.toList.map (fun p => tyShape L.target (L.comps u) (L.enums u) p.incoming.ty.nonAtomic) =
-        args.map (fun a => some a.shape)
+        args.map (fun a => some a.shape) ∧
+      ∃ m₂ vs, OfAbiList L.target (L.comps u) (L.enums u) m (body.params.toList.map (·.incoming.ty.nonAtomic))
+        args m₂ vs
   | _ => True
 
 /-- The environment broke the contract of the innermost pending `asm`
@@ -1480,6 +1495,19 @@ inductive Step : State → Option Event → State → Prop
       m.BFWrite bf b off 0 m' →
       Step (.stmt .null (.initRest b ty (.zero path :: rest) k) a stk m) none
         (.stmt .null (.initRest b ty rest k) a stk m')
+  /-- The zero step of a bit-field member whose write cannot expose the
+  pointer fragments of the bytes it keeps bits of (`Mem.BFWrite`), no
+  address being left below `Mem.addrBound` for their blocks (explicit
+  restriction: docs/C-SEMANTICS.md, *Restrictions*, 1 (b); issue #309):
+  undefined. Given `BFInit`, only a failed reveal stops `BFWrite`. Before
+  #309 a bounded placement always gave the blocks addresses, so this
+  state was unreachable (C17 6.7.9p10, p21 give the implicit zero). A
+  unit beyond the object (no `BFInit`) has no step, as for
+  `initZeroBF`. -/
+  | initZeroBFUB {b ty path rest k a stk m off bf} :
+      bfSubobject L.target (L.comps a.unit) ty path.toList = some (off, bf) → BFInit m b off bf →
+      (¬ ∃ m', m.BFWrite bf b off 0 m') →
+      Step (.stmt .null (.initRest b ty (.zero path :: rest) k) a stk m) none .wrong
   /-- A bit-field's initialiser, already converted to the field's declared
   type, is written in the field's width (`Mem.BFWrite`, as by
   assignment, `Red.bfAssign`); a floating initialiser (`fl`,
@@ -1934,7 +1962,7 @@ inductive Step : State → Option Event → State → Prop
   *Restrictions*, 1 (b); issue #309). Unrevealed blocks are not bounded
   in total (`Block.Fits`), so a reveal can find the revealed blocks
   filling the address space. The value converts, but no conversion is
-  followed by a closure: as for every placement fallback, only when no
+  followed by a closure: as for every resource fallback, only when no
   choice of addresses succeeds (docs/C-SEMANTICS.md, *Lazy addresses*),
   so a return that one choice completes is never undefined because
   another fails. A result type with no ABI value is outside the domain,
@@ -2019,16 +2047,18 @@ inductive Step : State → Option Event → State → Prop
   /-- The environment broke its contract. -/
   | envBad {stk m ev} : EnvViolation L E log stk m ev → Step (.wait stk m) (some ev) .envWrong
   /-- A response the contract allows whose operations read a pointer
-  fragment of a block that cannot be revealed, no address being left
-  below the bound for it (explicit restriction: docs/C-SEMANTICS.md,
-  *Restrictions*, 1 (b); issue #309): the units ran out of address space,
-  so the response is undefined, not the environment's violation
-  (`Mem.EnvPlaceFail`). As for every placement fallback, only when no
-  choice of addresses makes the operations succeed (`Mem.EnvOps`). The
-  response has the shapes of a possible one, and a call in is to a
-  covered definition (`EnvRespOK`). A response the contract forbids, or
-  any other, is then impossible, as one whose read disagrees with memory
-  is. The operations
+  fragment whose block cannot be revealed (`EnvPlaceFail.readExpose`), or
+  whose exposure leaves a block the closure must share with no address
+  (`readClosure`: a lone fragment of `&x` exposes `x`, which holds a
+  pointer to `y`, and `y` has no room), no address being left below the
+  bound (explicit restriction: docs/C-SEMANTICS.md, *Restrictions*,
+  1 (b); issue #309): the units ran out of address space, so the response
+  is undefined, not the environment's violation. As for every resource
+  fallback, only when no choice of addresses makes the operations succeed
+  (`Mem.EnvOps`). The response must be possible where it happens, with
+  values of its types (`EnvRespOK`). A response the contract forbids is
+  not undefined here; it is the environment's violation when `EnvBadOps`
+  or `EnvOps` holds (`envBad`), and impossible otherwise. The operations
   of an `asm` block are not among these: they come after every live
   block is placed (`Mem.AllPlaced`). -/
   | envPlaceUB {stk m ev ops} : envRespOps ev = some ops → ContractOK E log stk ev → EnvRespOK L stk m ev →
@@ -2207,13 +2237,16 @@ inductive Step : State → Option Event → State → Prop
       Step (.stmt (.asm info outs ins) k a stk m) none .wrong
   /-- An `asm` block whose start needs every live block placed (`asmEnter`,
   `asmS0`, `Mem.AllPlaced`) when no reveal can place them all below the
-  bound: the live objects do not fit the address space together (explicit
-  restriction: docs/C-SEMANTICS.md, *Restrictions*, 1 (b); issue #309).
+  bound: no legal complete reveal exists under the recorded addresses,
+  lifetimes and comparisons (a recorded equality can pin an unrevealed
+  `char` above the bound however much room the live objects leave;
+  explicit restriction: docs/C-SEMANTICS.md, *Restrictions*, 1 (b);
+  issue #309).
   The model completes the placement before it checks the operands
   (`AsmItemsOK`, `AsmOutsDisjoint`) and the contract, whatever the
   block's memory permission, even for a block that can access no memory
   (`asm("" :: "r"(n))`), so none of those is reached here. As for every
-  placement fallback, only when no completion exists. -/
+  resource fallback, only when no completion exists. -/
   | asmPlaceUB {r fp info outs ins res i k a stk m} {rs : List RExpr} : r.done = some fp →
       res.set i (some r) = rs.map some → (¬ ∃ m₀, Mem.RevealMore m m₀ ∧ m₀.AllPlaced) →
       Step (.expr r (.asmOp info outs ins res i) k a stk m) none .wrong

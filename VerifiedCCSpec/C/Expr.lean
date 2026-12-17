@@ -1726,7 +1726,8 @@ format has no rule). -/
   /-- The first pending step, a zero step of a bit-field (6.7.9p10, p21:
   a member not explicitly initialised), makes the field zero, as `Step.initZeroBF`, with the
   field's store footprint, settled. A unit beyond the object (`BFInit`)
-  has no step, stuck as `Step.initZeroBF` is. -/
+  has no step, stuck as `Step.initZeroBF` is; a write with no address
+  left for a kept fragment's block is `RedUB.litZeroBFUB`. -/
   | litZeroBF {x steps rest ty fp h hs m b lv path off bf m'} : X.act.locals x = some b →
       X.act.localVar x = some lv → steps.toList = .zero path :: rest →
       bfSubobject X.L.target (X.L.comps X.act.unit) lv.type path.toList = some (off, bf) → BFInit m b off bf →
@@ -3205,6 +3206,17 @@ inductive RedUB (X : Ctx) : RExpr → Mem → Prop
       (bfIndetVal v = true → ¬ ∃ z m', BFInit m b off bf ∧ bfWrap bf z = z ∧ m.BFWrite bf b off z m') →
       LitSlots x ty hs →
       RedUB X (.op (.compoundLit x steps) ty (.val .void fp :: .val v hfp :: hs)) m
+  /-- A compound literal's first pending step, a zero step of a bit-field
+  (`Red.litZeroBF`), whose write cannot expose the pointer fragments of
+  the bytes it keeps bits of, no address being left below
+  `Mem.addrBound` for their blocks (restriction 1 (b), issue #309), is
+  undefined, as `Step.initZeroBFUB`. Given `BFInit`, only a failed reveal
+  stops `BFWrite`. -/
+  | litZeroBFUB {x steps rest ty fp h hs m b lv path off bf} : X.act.locals x = some b →
+      X.act.localVar x = some lv → steps.toList = .zero path :: rest →
+      bfSubobject X.L.target (X.L.comps X.act.unit) lv.type path.toList = some (off, bf) → BFInit m b off bf →
+      (¬ ∃ m', m.BFWrite bf b off 0 m') → LitSlots x ty hs →
+      RedUB X (.op (.compoundLit x steps) ty (.val .void fp :: h :: hs)) m
   -- builtins2: `__builtin_sqrt`, which is not in `NodeInSlice`.
   /-- `__builtin_sqrt(x)` on an operand that is not a `double` value (an
   indeterminate one, `.undef` or `.mixed`) is undefined. This is the
