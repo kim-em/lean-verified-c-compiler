@@ -9,8 +9,9 @@
    agg counts the nonzero ones among a[1] to a[99] (`bad`, expected 0).
    The driver, host/agg-main.c, calls it in sequence from one frame, so
    each call reuses the stack the previous one wrote into: agg(-1) first
-   sets every element to 7 and returns 1000 * bad (0), so that the next
-   call finds every omitted element dirty unless it is zeroed. Then
+   sets every element to 0x01010101, a nonzero value in every byte, and
+   returns 1000 * bad (0), so that the next call finds every byte of
+   every omitted element dirty unless the whole int is zeroed. Then
    agg(0) is 5 + 0 + 5, agg(99) is 1 + 5 + 5, agg(50) is 1 + 0 + 5 and
    agg(1) is 1 + 0 + 5. */
 int agg(int k) {
@@ -20,7 +21,7 @@ int agg(int k) {
     if (a[i] != 0) bad++;
   if (k < 0) {
     for (int i = 0; i < 100; i++)
-      a[i] = 7;
+      a[i] = 0x01010101;
     return 1000 * bad;
   }
   a[k] = 5;

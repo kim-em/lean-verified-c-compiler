@@ -330,8 +330,9 @@ def mixed : Func :=
 
 def unitOf (f : Func) : Cfg.Unit := { target := "x86_64", globals := [], decls := [], funcs := [f] }
 
-/-- The join gets one parameter, for `x`, an integer; the store still
-reads `fx` itself (not renamed); selection's premise holds. -/
+/-- The join gets one parameter, for `x`, an integer; the load still
+defines and the store still reads `fx` itself (not renamed); selection's
+premise holds. -/
 def storedIdx (f : Func) (l : IR.Label) : List Nat :=
   match f.block l with
   | some b => b.body.filterMap fun
@@ -342,6 +343,16 @@ def storedIdx (f : Func) (l : IR.Label) : List Nat :=
 #guard Cfg.checkFunc mixed && Backend.X64.Select.ShapeExtra.check (unitOf mixed)
 #guard (paramsOf (ssaOf mixed) 3).map (·.1) == [.cint]
 #guard storedIdx (ssaOf mixed) 3 == [fx.idx]
+/-- The destinations of block `l`'s loads. -/
+def loadIdx (f : Func) (l : IR.Label) : List Nat :=
+  match f.block l with
+  | some b => b.body.filterMap fun
+    | .op (.load d _ _) => some d.idx
+    | _ => none
+  | none => []
+
+/- The load still defines `fx` itself, the temporary the store reads. -/
+#guard loadIdx (ssaOf mixed) 0 == [fx.idx]
 #guard Backend.X64.Select.ShapeExtra.check (unitOf (ssaOf mixed))
 
 /-! ### C programs -/

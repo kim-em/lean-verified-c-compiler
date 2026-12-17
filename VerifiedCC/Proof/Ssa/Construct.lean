@@ -127,7 +127,8 @@ theorem inv_step {s : St} (hs : Inv f bs s) {l : Label} {b : Block} (hb : f.bloc
 
 /-- A join's new parameters. -/
 abbrev joinPhi (f : Func) (l : Label) (b : Block) : List ATemp :=
-  if l == f.entry then [] else dedup ((liveIn f l).filter fun x => x ∉ b.params && !x.1.isFlt)
+  if l == f.entry then [] else
+    dedup ((liveIn f l).filter fun x => !(Std.HashSet.ofList b.params).contains x && !x.1.isFlt)
 
 theorem joinPhi_ok {l : Label} {b : Block} (hp : b.params.Nodup) :
     (b.params ++ joinPhi f l b).Nodup ∧ ∀ x ∈ joinPhi f l b, x ∈ liveIn f l ∧ x.1.isFlt = false := by
@@ -189,6 +190,7 @@ theorem visit_inv (hpn : ∀ l b, f.block l = some b → b.params.Nodup) {s : St
             split
             · rfl
             · rename_i hfl
+              simp only [Std.HashSet.contains_ofList, List.contains_iff_mem]
               rw [Std.HashMap.getD_eq_getD_getElem?, inherit_getElem, ite_eq_left ⟨hx, hxp⟩, defsOf_getD hpb]
               simp [hfl]
         · rw [ite_eq_right hc]; exact join _ _
@@ -470,16 +472,20 @@ theorem occ_removeAt {c : Cert} {occ : Occ} {l : Label} {x : ATemp} {kp v : Nat}
       subst h
       simp only [beq_self_eq_true, ↓reduceIte]
       exact List.mem_append_left _ (ho q y kp hkp e)
-    · have hm := ho q y k hk h
+    · rename_i hne
+      have hm := ho q y k hk h
       split
       · rename_i e
         have e : v = k := by simpa using e
         subst e; exact List.mem_append_right _ hm
-      · exact hm
+      · have : ((y, kp) == (y, k)) = false := by simpa [h] using Ne.symm hne
+        rw [Std.HashMap.getD_erase, this]; exact hm
   · simp only [hyx, ↓reduceIte] at h
     have hm := ho q y k hk h
     have : ((x, v) == (y, k)) = false := by simp [Ne.symm hyx]
-    rw [this]; exact hm
+    have h2 : ((x, kp) == (y, k)) = false := by simp [Ne.symm hyx]
+    rw [this]; simp only [Bool.false_eq_true, ↓reduceIte]
+    rw [Std.HashMap.getD_erase, h2]; exact hm
 
 /-- **Removing a trivial parameter keeps the certificate consistent.** -/
 theorem removeAt_ok {c : Cert} {occ : Occ} (hc : CertOk f bs c) (ho : OccOk c occ) {l : Label} {x : ATemp}
@@ -725,13 +731,13 @@ theorem hasPred_pre {f : Func} (hf : FuncOk f) : hasPred (pre f) (pre f).entry =
 /-- **What construction needs holds of every well-formed function with
 distinct block parameters.** -/
 theorem ok_of {f : Func} (hf : FuncOk f) (hnd : ∀ lb ∈ f.blocks, lb.2.params.Nodup) : ok f = true := by
-  simp only [ok, Bool.and_eq_true, (checkFunc_iff f).mpr hf, List.all_eq_true, decide_eq_true_eq,
+  simp only [ok, nodupB_nil, Bool.and_eq_true, (checkFunc_iff f).mpr hf, List.all_eq_true, decide_eq_true_eq,
     hasPred_pre hf, Bool.not_false, and_true, true_and]
   exact hnd
 
 /-- The certificate of a function construction meets satisfies `CertOk`. -/
 theorem cf_ok {f : Func} (hok : ok f = true) : CertOk (pre f) (bases (pre f).blocks) (cert (pre f)) := by
-  simp only [ok, Bool.and_eq_true, Bool.not_eq_true', List.all_eq_true, decide_eq_true_eq] at hok
+  simp only [ok, nodupB_nil, Bool.and_eq_true, Bool.not_eq_true', List.all_eq_true, decide_eq_true_eq] at hok
   obtain ⟨⟨_, hnd⟩, hp⟩ := hok
   apply cert_ok
   · intro l b hb

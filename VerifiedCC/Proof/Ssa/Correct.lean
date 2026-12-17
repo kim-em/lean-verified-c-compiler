@@ -97,7 +97,7 @@ theorem correct_gen (hG : Good) (hall : AllOk gs) (m₀ : C.Mem) :
 /-- **Every certificate the construction uses is consistent.** -/
 theorem good : Good := by
   intro f hok
-  simp only [ok, Bool.and_eq_true, Bool.not_eq_true', List.all_eq_true, decide_eq_true_eq] at hok
+  simp only [ok, nodupB_nil, Bool.and_eq_true, Bool.not_eq_true', List.all_eq_true, decide_eq_true_eq] at hok
   obtain ⟨⟨_, hnd⟩, hp⟩ := hok
   apply cert_consistent
   · intro l b hb

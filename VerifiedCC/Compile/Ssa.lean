@@ -292,7 +292,7 @@ def pre (f : Func) : Func := if hasPred f f.entry then addEntry f else f
 distinct block parameters, whose entry (after `pre`) has no
 predecessor. -/
 def ok (f : Func) : Bool :=
-  checkFunc f && f.blocks.all (fun lb => decide lb.2.params.Nodup) && !hasPred (pre f) (pre f).entry
+  checkFunc f && f.blocks.all (fun lb => nodupB {} lb.2.params) && !hasPred (pre f) (pre f).entry
 
 /-! ### Joins and the visiting order -/
 
@@ -366,6 +366,9 @@ def visit (f : Func) (ix : Std.HashMap Label Block) (live : Label → List ATemp
   match ix[l]? with
   | none => s
   | some b =>
+    -- The block's parameters as a hash set: tested once per live
+    -- temporary, so a wide join is not quadratic.
+    let bp : Std.HashSet ATemp := .ofList b.params
     let ps := pm.getD l []
     match ps with
     | [p] =>
@@ -373,16 +376,16 @@ def visit (f : Func) (ix : Std.HashMap Label Block) (live : Label → List ATemp
         -- A single predecessor whose environment is known: the versions it ends with.
         let σp := s.kIn.getD p {}
         let ldp := ld.getD p {}
-        let σ₀ : Env := (live l).foldl (fun σ x => if x ∈ b.params then σ else
+        let σ₀ : Env := (live l).foldl (fun σ x => if bp.contains x then σ else
           σ.insert x (((ldp[x]?).getD (σp.get x)))) {}
         let r := b.params.foldl addParam (σ₀, s.ctr)
         { kIn := s.kIn.insert l r.1, phi := s.phi.insert l [], ctr := r.2 }
       else
-        let np := if l == f.entry then [] else dedup ((live l).filter fun x => x ∉ b.params && !x.1.isFlt)
+        let np := if l == f.entry then [] else dedup ((live l).filter fun x => !bp.contains x && !x.1.isFlt)
         let r := (b.params ++ np).foldl addParam ({}, s.ctr)
         { kIn := s.kIn.insert l r.1, phi := s.phi.insert l np, ctr := r.2 }
     | _ =>
-      let np := if l == f.entry then [] else dedup ((live l).filter fun x => x ∉ b.params && !x.1.isFlt)
+      let np := if l == f.entry then [] else dedup ((live l).filter fun x => !bp.contains x && !x.1.isFlt)
       let r := (b.params ++ np).foldl addParam ({}, s.ctr)
       { kIn := s.kIn.insert l r.1, phi := s.phi.insert l np, ctr := r.2 }
 
@@ -435,16 +438,21 @@ def occOf (kIn : Std.HashMap Label Env) : Occ :=
 abbrev subE (x : ATemp) (kp v : Nat) (σ : Env) : Env := if σ.get x = kp then σ.insert x v else σ
 
 /-- Replace version `kp` of `x` by `v` in every environment (those `occ`
-names for it). The certificate's fields are taken apart first, so that
-the environments are updated in place. -/
+names for it), and move their entries in `occ` from `kp` to `v`. The
+certificate's fields are taken apart first, so that the environments are
+updated in place. -/
 def substAt (c : Cert) (occ : Occ) (x : ATemp) (kp v : Nat) : Cert × Occ :=
   let N := c.N
   let base := c.base
   let phi := c.phi
   let kIn := c.kIn
   let qs := occ.getD (x, kp) []
+  -- Read before `occ` is changed, so that the changes are in place; the
+  -- list of `kp` is dropped, as no environment gives `x` that version
+  -- any more.
+  let moved := qs ++ occ.getD (x, v) []
   ({ N, base, phi, kIn := qs.foldl (fun m q => m.modify q (subE x kp v)) kIn },
-   occ.insert (x, v) (qs ++ occ.getD (x, v) []))
+   (occ.erase (x, kp)).insert (x, v) moved)
 
 /-- Set the new parameters of `l` to `ps` (in place, as `substAt`). -/
 def setPhi (c : Cert) (l : Label) (ps : List ATemp) : Cert :=

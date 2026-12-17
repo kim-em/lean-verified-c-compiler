@@ -466,7 +466,7 @@ no fallback: `Ssa.correct` with the consistency theorem gives the
 refinement for every input.
 
 **`Ssa.construct_ssa`** *(to prove, PR 7)*: `Cfg.Ok g → (∀ f ∈ g.funcs,
-∀ lb ∈ f.blocks, lb.2.params.Nodup) → FloatSsa g → Cfg.Ssa (ssa g)` (the
+∀ lb ∈ f.blocks, lb.2.params.Nodup) → FloatSsa g → Cfg.Unit.Ssa (ssa g)` (the
 distinct-parameter premise above: a function with a repeated block
 parameter is returned unchanged and keeps its two definitions; and,
 since floating temporaries are not renamed (section 3.4), `FloatSsa g`:
@@ -542,7 +542,17 @@ what the code does.
   (`Cfg.blockOrder`). A function of 200 nested conditionals whose outer
   operands stay live across the inner ones compiles in 0.27 s (it took
   4.5 s with the removal over every environment and one level of
-  nesting settled per pass).
+  nesting settled per pass). Loops are different: a loop header's
+  parameter is settled only once the loops nested in it are, so a pass
+  settles one level of loop nesting and the removal costs the nesting
+  depth times the function's size (1000 nested loops with two live
+  temporaries take 20 s in the interpreter, 250 take 1.2 s; C17 5.2.4.1
+  asks for 127 levels of nested blocks). Braun et al.'s recursive
+  re-examination of a removed parameter's users would make this one
+  pass, at the price of a worklist whose termination and invariant the
+  proof would have to carry; it is left for when a real input needs it.
+  `Ssa.check` is quadratic in the same way (its dominator sets are as
+  deep as the nesting), which as a test aid it can afford.
 * **The added entry** (`addEntry`, applied by `pre` when the entry has a
   predecessor) is not a separate refinement: the simulation relates the
   output's first state, at the new block's `jmp`, to the input's first

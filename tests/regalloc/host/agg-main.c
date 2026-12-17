@@ -4,7 +4,7 @@
    Driver for zero-agg.c (tests/regalloc-corpus.sh): calls agg(-1),
    agg(0), agg(99), agg(50) and agg(1) in that order (separate
    statements, so the order is fixed) and prints the results, expected
-   0 10 11 6 6. agg(-1) leaves every element of the next call's array 7. */
+   0 10 11 6 6. agg(-1) leaves every byte of the next call's array nonzero. */
 #include <stdio.h>
 int agg(int);
 int main(void) {
