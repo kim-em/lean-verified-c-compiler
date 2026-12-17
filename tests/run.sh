@@ -5,8 +5,9 @@
 # With no option it runs every area. --only runs just the named areas'
 # blocks, in this file's order, after the shared setup (the foreign components and
 # the two-unit fixture variables). --list prints the areas, one per line
-# with what each covers. Every run first clears tests/out, so to keep the
-# logs of several areas, name them in one --only list. A PR's gate runs the areas its change touches
+# with what each covers, and touches nothing else. A run of tests first
+# clears tests/out, so to keep the logs of several areas, name them in one
+# --only list. A PR's gate runs the areas its change touches
 # (decision 57:b; the PR brief's TEST RULE); the full run, about 2.5 h
 # under load, is for main.
 set -uo pipefail
@@ -32,7 +33,15 @@ area_list=(
   "abi: tests/abi/quick.sh"
 )
 usage="usage: tests/run.sh [--only AREA[,AREA...]] | tests/run.sh --list"
-only=; only_set=0; list=0
+only=; only_set=0; list=0; selftest=0
+# --selftest-areas, only as the first argument and only with
+# VCC_RUN_SH_SELFTEST=1 in the environment, is internal to this script's
+# self-test (the scripts area): see below. Either one alone is refused,
+# so an inherited variable cannot turn a run into a false pass.
+if [ "${1:-}" = --selftest-areas ]; then selftest=1; shift; fi
+if { [ "$selftest" = 1 ] && [ "${VCC_RUN_SH_SELFTEST:-}" != 1 ]; } || { [ "$selftest" = 0 ] && [ -n "${VCC_RUN_SH_SELFTEST:-}" ]; }; then
+  echo "run.sh: --selftest-areas and VCC_RUN_SH_SELFTEST=1 are internal to the self-test, and go together" >&2; exit 2
+fi
 while [ $# -gt 0 ]; do
   case $1 in
     --list) [ "$list" = 0 ] || { echo "run.sh: --list given twice; $usage" >&2; exit 2; }; list=1; shift ;;
@@ -48,7 +57,7 @@ while [ $# -gt 0 ]; do
 done
 if [ "$list" = 1 ]; then
   [ "$only_set" = 0 ] || { echo "run.sh: --list takes no other option; $usage" >&2; exit 2; }
-  printf '%s\n' "${area_list[@]}"; exit 0
+  printf '%s\n' "${area_list[@]}"; exit $?
 fi
 if [ "$only_set" = 1 ]; then
   # One line of comma-separated area names, nothing else (no empty name,
@@ -69,7 +78,7 @@ area() {
 }
 # For this script's self-test (the scripts area): print the areas `area`
 # selects and stop, before tests/out is touched or anything runs.
-if [ "${VCC_RUN_SH_SELFTEST:-}" = 1 ]; then
+if [ "$selftest" = 1 ]; then
   for e in "${area_list[@]}"; do area "${e%%:*}" && echo "${e%%:*}"; done
   exit 0
 fi
@@ -1920,12 +1929,13 @@ fi # intake
 if area scripts; then
 # --- This script's own options: --list names each area once; --only
 #     selects exactly the areas it names; a malformed command line is
-#     refused (exit 2). Each probe runs with VCC_RUN_SH_SELFTEST=1, under
-#     which run.sh prints the areas it selects and stops before touching
-#     tests/out, so a parser regression cannot recurse into the suite.
+#     refused (exit 2). Each probe runs with --selftest-areas and
+#     VCC_RUN_SH_SELFTEST=1, under which run.sh prints the areas it selects
+#     and stops before touching tests/out, and either alone is refused, so
+#     a parser regression cannot recurse into the suite.
 all_areas=$(for e in "${area_list[@]}"; do echo "${e%%:*}"; done)
-listed=$(VCC_RUN_SH_SELFTEST=1 timeout 20 "$root/tests/run.sh" --list)
-if [ "$listed" = "$(printf '%s\n' "${area_list[@]}")" ] && [ -z "$(cut -d: -f1 <<< "$listed" | sort | uniq -d)" ]; then
+listed=$(VCC_RUN_SH_SELFTEST=1 timeout 20 "$root/tests/run.sh" --selftest-areas --list); r=$?
+if [ "$r" -eq 0 ] && [ "$listed" = "$(printf '%s\n' "${area_list[@]}")" ] && [ -z "$(cut -d: -f1 <<< "$listed" | sort | uniq -d)" ]; then
   pass "run.sh: --list names each area once, in order of first appearance"
 else fail "run.sh: --list: $(tr '\n' ' ' <<< "$listed")"; fi
 touch "$out/selector-canary"
@@ -1935,19 +1945,52 @@ for good in "=>$(paste -sd, <<< "$all_areas")" "--only|driver=>driver" "--only=w
             "--only|driver,intake=>intake,driver" "--only|abi,difftest,abi=>difftest,abi"; do
   IFS='|' read -r -d '' -a good_args < <(printf '%s' "${good%%=>*}")
   [ -n "${good%%=>*}" ] || good_args=()
-  got=$(VCC_RUN_SH_SELFTEST=1 timeout 20 "$root/tests/run.sh" "${good_args[@]}" 2>&1 | paste -sd, -); r=$?
+  got=$(VCC_RUN_SH_SELFTEST=1 timeout 20 "$root/tests/run.sh" --selftest-areas "${good_args[@]}" 2>&1 | paste -sd, -); r=$?
   if [ "$r" -eq 0 ] && [ "$got" = "${good#*=>}" ] && [ -e "$out/selector-canary" ]; then
     pass "run.sh: '${good%%=>*}' selects ${good#*=>}"
   else fail "run.sh: '${good%%=>*}' selects '$got' (exit $r), not ${good#*=>}"; fi
 done
 for bad in "--only" "--only=" "--only|nope" "--only|intake," "--only=,intake" "--only|intake|--only|driver" \
-           "--only|intake|--list" "--list|--only|intake" "--list|--list" "--frob" $'--only=tracker\n,intake' "--only=intake driver"; do
+           "--only|intake|--list" "--list|--only|intake" "--list|--list" "--frob" $'--only=tracker\n,intake' "--only=intake driver" \
+           "--only|driver|--selftest-areas"; do
   IFS='|' read -r -d '' -a bad_args < <(printf '%s' "$bad")
-  VCC_RUN_SH_SELFTEST=1 timeout 20 "$root/tests/run.sh" "${bad_args[@]}" > "$out/selector.out" 2> "$out/selector.err"; r=$?
+  VCC_RUN_SH_SELFTEST=1 timeout 20 "$root/tests/run.sh" --selftest-areas "${bad_args[@]}" > "$out/selector.out" 2> "$out/selector.err"; r=$?
   if [ "$r" -eq 2 ] && [ ! -s "$out/selector.out" ] && [ -e "$out/selector-canary" ] && has '^run.sh: ' < "$out/selector.err"; then
     pass "run.sh: refuses $(printf '%q ' "${bad_args[@]}")before running anything"
   else fail "run.sh: $(printf '%q ' "${bad_args[@]}"): exit $r, $(head -1 "$out/selector.err")"; fi
 done
+# Either half of the self-test mode alone is refused: an inherited
+# VCC_RUN_SH_SELFTEST, and --selftest-areas without it.
+for half in env arg; do
+  if [ "$half" = env ]; then VCC_RUN_SH_SELFTEST=1 timeout 20 "$root/tests/run.sh" --only driver > "$out/selector.out" 2> "$out/selector.err"; r=$?
+  else env -u VCC_RUN_SH_SELFTEST timeout 20 "$root/tests/run.sh" --selftest-areas --only driver > "$out/selector.out" 2> "$out/selector.err"; r=$?; fi
+  if [ "$r" -eq 2 ] && [ ! -s "$out/selector.out" ] && [ -e "$out/selector-canary" ] && has 'internal to the self-test' < "$out/selector.err"; then
+    pass "run.sh: the self-test mode's $half half alone is refused"
+  else fail "run.sh: the self-test mode's $half half alone: exit $r, $(head -1 "$out/selector.err")"; fi
+done
+# The blocks themselves: every `if area NAME; then` names a listed area
+# and is closed by its own `fi # NAME` before the next block opens, and
+# every listed area has a block.
+blocks=$(python3 -I - "$root/tests/run.sh" <<'PY'
+import re, sys
+open_, bad, seen = None, [], set()
+for n, l in enumerate(open(sys.argv[1]), 1):
+    m = re.match(r"if area ([a-z-]+); then$", l)
+    if m:
+        if open_: bad.append(f"{n}: {m[1]} opens inside {open_}")
+        open_ = m[1]; seen.add(m[1])
+    m = re.match(r"fi # ([a-z-]+)$", l)
+    if m:
+        if m[1] != open_: bad.append(f"{n}: fi # {m[1]} closes {open_}")
+        open_ = None
+if open_: bad.append(f"{open_} is not closed")
+print(" ".join(sorted(seen)), "|", "; ".join(bad))
+PY
+)
+want_blocks="$(for e in "${area_list[@]}"; do echo "${e%%:*}"; done | grep -v -x -e difftest -e abi | sort | paste -sd' ' -) | "
+if [ "$blocks" = "$want_blocks" ] && has -F 'for h in difftest abi; do' < "$root/tests/run.sh"; then
+  pass "run.sh: every area block is a listed area, closed by its own fi, and every listed area has one (difftest and abi: their loop)"
+else fail "run.sh: area blocks: $blocks (want $want_blocks)"; fi
 fi # scripts
 
 if area scripts; then
