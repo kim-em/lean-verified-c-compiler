@@ -288,11 +288,14 @@ def fingerprint (ci : ConstantInfo) : String := digestOf do
   | .quotInfo q => encByte (match q.kind with | .type => 0 | .ctor => 1 | .lift => 2 | .ind => 3)
   | .thmInfo _ => pure ()
 
-/-- The constants a literal in `e` stands for without naming them: what
-the kernel unfolds it to (a `Nat` literal is of `Nat`; a string literal is
-`String.ofList` of `Char.ofNat`s, and its bytes a byte array; a byte-array
-literal, from v4.38.0-rc1, is `ByteArray.mk` of `UInt8.ofNat`s), as
-`leanexport` adds them. -/
+/-- The constants a literal in `e` stands for without naming them, the
+conservative list `leanexport` adds to its closure: a `Nat` literal is of
+`Nat`; a string literal `String`, `String.ofList` and `Char.ofNat` (its
+value as a list of characters) and the byte-array constants (the kernel
+reduces its byte projection to a byte-array literal); a byte-array literal
+(from v4.38.0-rc1) `ByteArray`, `ByteArray.mk` and `UInt8.ofNat`, which
+the kernel unfolds it through. Not every one is a step of the kernel's
+reduction of every literal; listing them is on the safe side. -/
 def litConstants (e : Expr) : Array Name :=
   let has (p : Literal → Bool) := (e.find? fun s => match s with | .lit l => p l | _ => false).isSome
   let bytes := #[``ByteArray, ``ByteArray.mk, ``UInt8.ofNat]

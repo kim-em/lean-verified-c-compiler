@@ -66,7 +66,10 @@ axiom in the exported closure, independently of Lean's `collectAxioms`.
    the paranoid checker too, so the nightly run shows that it rejects a
    bad export; PR 10's third review); the scan, con-leche and con-ron
    reject a theorem proved by a declared axiom, and the scan notices a
-   theorem missing from the export, a name that is a definition of it
+   theorem missing from the export, an unused `sorryAx` declaration
+   exported beside a good theorem (refused by the scan alone: con-leche and
+   con-ron accept it, and the self-test pins that), a name that is a
+   definition of it
    rather than a theorem, and a two-component name that prints like the
    one-component theorem `«probeDot.x»` of the export (names are compared
    by components). Each refusal of the scan, con-leche, con-ron and Lean's

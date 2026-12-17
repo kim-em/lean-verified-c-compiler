@@ -204,6 +204,15 @@ refuse "the export scan compares names by components, not text" 1 "$so" '^kernel
 expect "the export scan finds a theorem whose name has a numeric component" accept run_scan "$pg" "$priv"
 refuse "the export scan tells a numeric component from a quoted one" 1 "$so" 'is not a theorem' \
   run_scan "$pg" _private.VerifiedCC.KernelProbe.«0».probePriv
+# An unused non-standard axiom (sorryAx exported beside the good probe):
+# the scan refuses it; con-leche and con-ron accept it (pinned, so that
+# the docs' account of their exceptions stays true), which is why the
+# scan's allowlist is the strict one.
+psx="$scratch/sorryax.ndjson"
+do_export "$psx" VerifiedCC.KernelProbe probeGood sorryAx || { echo "FAIL kernel-check selftest: sorryAx export"; exit 1; }
+refuse "the export scan rejects an unused non-standard axiom (sorryAx)" 1 "$so" 'non-standard axiom sorryAx$' run_scan "$psx" probeGood
+expect "KNOWN GAP: con-leche accepts an unused sorryAx (the scan refuses it)" accept run_conleche "$psx"
+expect "KNOWN GAP: con-ron accepts an unused sorryAx (the scan refuses it)" accept run_conron "$psx"
 expect "con-leche accepts a good probe" accept run_conleche "$pg"
 refuse "con-leche rejects a tampered proof" 1 "$lo" 'invalid: type mismatch in theorem probeGood' run_conleche "$pt"
 refuse "con-leche rejects a non-standard axiom" 2 "$lo" 'non-standard axiom \(probeAx\)' run_conleche "$pb"

@@ -18,8 +18,10 @@ check "axiom" 'axiom probeAx : False' "axiom probeAx"
 check "sorry" 'theorem probeS : 1 = 2 := by sorry' "uses sorry"
 # Through an imported theorem's body: probeUse's own proof has no sorry,
 # the theorem it uses (in another module) has, so only a collection that
-# follows imported bodies names probeUse.
-printf '%s\n' 'theorem probeDepS : 1 = 2 := by sorry' > "$dep"
+# follows imported bodies names probeUse. The dependency is a `module`,
+# so its theorem's proof is in its private data (the .olean.private file
+# of the module system), which the collection must load.
+printf '%s\n' 'module' 'public theorem probeDepS : 1 = 2 := by sorry' > "$dep"
 check "sorry in an imported theorem's body" 'import VerifiedCC.AuditProbeDep
 theorem probeUse : 1 = 2 := probeDepS' "VerifiedCC.AuditProbe: probeUse uses sorry"
 rm -f "$dep"
