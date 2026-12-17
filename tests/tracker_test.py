@@ -485,18 +485,50 @@ try:
     if shutil.which("gcc"):
         def run_bounded(cmd, timeout, **kw):
             """subprocess.run(CMD, capture_output=True) in a session of its
-            own, so that on timeout the whole process group (a compiler
-            driver's cc1, as and ld too) is killed before TimeoutExpired."""
+            own, so that on a timeout or an interrupt the whole process
+            group (a compiler driver's cc1, as and ld too) is killed, its
+            leader not yet reaped, before the exception goes on."""
             with subprocess.Popen(cmd, stdin=subprocess.PIPE if "input" in kw else None,
                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True,
                                   text=kw.get("text", False)) as pr:
                 try:
                     out, err = pr.communicate(kw.get("input"), timeout=timeout)
-                except subprocess.TimeoutExpired:
+                except BaseException:
                     os.killpg(pr.pid, signal.SIGKILL)
                     pr.communicate()
                     raise
                 return subprocess.CompletedProcess(cmd, pr.returncode, out, err)
+
+        # Its group is killed on a timeout and on an interrupt alike: a
+        # shell that leaves a sleep behind, stopped either way, leaves none.
+        def group_left_(how):
+            pidf = os.path.join(work, "run-bounded.pid")
+            cmd = ["sh", "-c", f'echo $$ > "{pidf}"; sleep 77 & sleep 77; wait']
+
+            def interrupt(*_):
+                raise KeyboardInterrupt
+            old_h = signal.signal(signal.SIGALRM, interrupt)
+            try:
+                if how == "interrupt":
+                    signal.setitimer(signal.ITIMER_REAL, 0.5)
+                run_bounded(cmd, 1 if how == "timeout" else 30)
+            except (subprocess.TimeoutExpired, KeyboardInterrupt):
+                pass
+            finally:
+                signal.setitimer(signal.ITIMER_REAL, 0)
+                signal.signal(signal.SIGALRM, old_h)
+            with open(pidf) as f:
+                pg = int(f.read())
+            for _ in range(50):
+                try:
+                    os.killpg(pg, 0)
+                except ProcessLookupError:
+                    return False
+                time.sleep(0.1)
+            os.killpg(pg, signal.SIGKILL)
+            return True
+        check("demos: run_bounded kills the whole process group on a timeout and on an interrupt",
+              not group_left_("timeout") and not group_left_("interrupt"))
 
         def demo_tokens(src):
             """SRC's code as compiled: preprocessed without its #include

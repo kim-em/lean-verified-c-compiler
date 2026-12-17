@@ -544,8 +544,8 @@ def off_target(results, per_prog, ubs):
         if "witness" not in p:
             continue
         w = p["witness"]
-        # `unclassified` names no blocker: a refusal without a code
-        # cannot witness anything.
+        # `unclassified` is not an unblocker a demo can be written for
+        # (docs/TRACKER.md), so it is no demo's witness.
         if not isinstance(w, str) or w not in ubs or w == "unclassified":
             raise DataError(f"{p['name']}: witness {w!r} is not an unblocker id that can be witnessed")
         st, rs = program_status(p), set(per_prog.get(p["name"], {}))
