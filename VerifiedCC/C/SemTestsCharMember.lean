@@ -441,7 +441,7 @@ def derefRoundTrip : Ast.Expr :=
     pc .rvalue default) false) charTy
 
 theorem load_roundtrip_touch :
-    Red X (.op (.conv .lvalue derefRoundTrip false false) intTy [.loc (.blk 0 0) []]) unionObj
+    Red X (.op (.conv .lvalue derefRoundTrip false false) charTy [.loc (.blk 0 0) []]) unionObj
       (.val (.int 4) [⟨false, 0, 0, 1, false, false, false, .plain⟩]) unionObj :=
   .load rfl rfl union_pun_low_byte (by simp [WriteClash])
 

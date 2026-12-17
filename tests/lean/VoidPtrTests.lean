@@ -163,10 +163,10 @@ theorem voidptr_outside : True := by
   -- through either may still be refused as `slice.pun`, below).
   run_tac expectEq (rejections "union u { unsigned i; char c; }; union u g; char f(int k) { return *(char *)(k ? (void *)&g.c : (void *)&g.i); }") ["slice.expr"]
   run_tac expectEq (rejections "union u { unsigned i; char c; }; union u g; unsigned x; char f(int k) { return ((union u *)(k ? (void *)&g : (void *)&x))->c; }") ["slice.expr", "slice.expr", "slice.conv"]
+  -- (Refused twice: by `C.ptrCast` for the member, `C.elemRepr` for `*q`.)
   run_tac expectEq (rejections "union u { unsigned i; char c; }; union u g; char f(int k) { return *(char *)(k ? (void *)&g.c : (void *)&g.c); }") []
   run_tac expectEq (rejections "union u { unsigned i; char c; }; union u g; char f(int k) { return ((union u *)(k ? (void *)&g : (void *)&g))->c; }") []
   run_tac expectEq (rejections "union u { unsigned i; char c; }; union u g; char f(int k, char *q) { return *(k ? &g.c : q); }") []
-  -- (Refused twice above: by `C.ptrCast` for the member, `C.elemRepr` for `*q`.)
   -- A member access is classified by `C.ptrCast` (`checkMemberCondArms`):
   -- arms `p` and `&x` are both possibly representations to `C.elemRepr`
   -- but not to `C.ptrCast`.
@@ -228,8 +228,7 @@ theorem voidptr_outside : True := by
   -- of another type, through any chain (`Slice.checkBackCast`, decision 72):
   -- C17 6.7.2.1p15, p16 back-casts the semantics would classify as
   -- representation accesses; refused also where no access follows it. Not
-  -- of a variable, a call's result, the address of a whole object, or a
-  -- member of the destination's own type.
+  -- of a variable, a call's result, or a round trip to the start's type.
   run_tac expectEq (rejections "union u { unsigned i; char c; unsigned char b[4]; }; union u g; union u *f(void) { return (union u *)&g.i; }") ["slice.conv"]
   run_tac expectEq (rejections "union u { unsigned i; char c; unsigned char b[4]; }; union u g; union u *f(void) { return (union u *)(void *)&g.i; }") ["slice.conv"]
   run_tac expectEq (rejections "union u { unsigned i; char c; unsigned char b[4]; }; union u g; union u *f(void) { return (union u *)(0, (void *)&g.i); }") ["slice.conv"]
@@ -250,8 +249,8 @@ theorem voidptr_outside : True := by
   -- character view, an index, a forward cast
   -- to a first member (6.7.2.1p15), a round trip through byte arithmetic,
   -- a member access through a cast of a variable. Not a round trip to the
-  -- start's type, a conversion of a pointer already flagged (`*(int *)p`,
-  -- as `*p`), or the same access through a variable.
+  -- start's type, or a conversion applied directly to a pointer read from
+  -- an object or returned by a call (`*(int *)p`).
   run_tac expectEq (rejections "union u { unsigned i; unsigned char c; }; union u g; unsigned char f(void) { return *(unsigned char *)&g.i; }") ["slice.pun"]
   run_tac expectEq (rejections "unsigned x; unsigned char f(void) { return ((unsigned char *)&x)[0]; }") ["slice.pun"]
   -- Under an index other than the literal 0, `Slice.mixedConv` judges the

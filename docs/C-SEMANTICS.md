@@ -3475,8 +3475,8 @@ object or one past it, 6.5.6p8; the classifier looks through it
 regardless), is judged by the
 pointer it starts from
 (`ptrConvQualOnly`, `ptrCastBase`, `elemReprBase`, `arrReprBase`): a pointer
-converted to another type and back compares equal to the original
-(6.3.2.3p1, p7), and in this model it is the same pointer, to the same
+converted to another type and back, where defined, compares equal to
+the original (6.3.2.3p1, p7), and in this model it is the same pointer, to the same
 object (`Conv.ptrToPtr` and `Conv.castPtr` keep the value, provenance
 included), so `((union u *)(void *)&g)->c` and `*(char *)(void *)&g.c` are member
 accesses as `g.c` is, while `*(unsigned char *)(void *)&g.i` is a
@@ -10882,8 +10882,8 @@ checked for compatibility (*Type compatibility*).
   to the enclosing union (`((union u *)&g.i)->c`, which 6.7.2.1p16 makes
   designate `g.c`; the intake accepts a conversion to a structure or
   union pointer only in recognised forms, a round trip, a conversion of
-  a pointer read from an object or returned by a call, or a null pointer
-  constant, and refuses this
+  a pointer read from an object or returned by a call, or a chain
+  starting at a null pointer constant, and refuses this
   one, `Slice.checkBackCast`, decision 72, until subobject provenance,
   ledger decision 52, widens the list): any pointer
   spelling other than the listed ones (conditional arms, pointer

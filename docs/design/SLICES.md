@@ -664,8 +664,8 @@ size, and uses of the value.
 The intake now accepts `void *` and the conversions between it and the
 other pointer types of the slice (C17 6.3.2.3p1), so that programs using
 the C library's allocation and memory functions compile. The conversion
-rule needed no change: `Conv.ptrToPtr` keeps the value, and makes a conversion
-undefined only when it is misaligned for the referenced type
+rule needed no change: `Conv.ptrToPtr` keeps a pointer value, subject
+to the referenced type's alignment
 (6.3.2.3p7; not checked from `void *`, `fromVoidPtr`, nor for a
 structure or union: docs/C-SEMANTICS.md, *Known imprecisions*, the queued
 conv-align follow-up), and `nullToPointer` gives the null pointer for
@@ -765,7 +765,7 @@ there; the cast `int *f(long *p) { return (int *)p; }` is admitted, while
 * `Slice.checkBackCast` (interim, Codex rounds 13 to 16 on #221;
   decision 72): a conversion to a pointer to a structure or union is
   accepted only in recognised forms, and refused (`slice.conv`)
-  otherwise. Recognised: a null pointer constant (`Slice.nullStart`:
+  otherwise. Recognised: a chain starting at a null pointer constant (`Slice.nullStart`:
   `p == (void *)0`, whose right operand the frontend converts to the
   type of `p`); a round trip, every start of its chain of that
   type up to qualifiers (`Slice.startsTC`: `(union u *)(void *)&g`,
@@ -813,7 +813,8 @@ there; the cast `int *f(long *p) { return (int *)p; }` is admitted, while
   conflict. The list is conservative; subobject provenance (ledger
   decision 52) widens it.
 * `Slice.checkNoVoidArith`: `p + i`, `p - i`, `++p`, `p += i` on a
-  `void *` are refused (`slice.expr`, `tests/intake/reject/voidptr.c`):
+  `void *` are refused (`slice.expr`, `VoidPtrTests` `voidptr_outside`;
+  `tests/intake/reject/voidptr.c` for `p + i`):
   C17 6.5.6p2 (`p + i`) and p3 (`p - i`), 6.5.3.1p2 (`++p`) and
   6.5.16.2p1, p3 (`p += i`) ask a pointer to a complete object type; GCC's arithmetic
   on `void *` is an extension. In the default GNU dialect the check sees
@@ -855,8 +856,8 @@ there; the cast `int *f(long *p) { return (int *)p; }` is admitted, while
   and that a conversion lowers to no code; the named tests of the intake
   mutations `vp-*`), `VerifiedCC/C/SemTestsCharMember.lean`
   `void_roundtrip_lvalues` and `load_roundtrip_touch` (the footprint
-  flags of the chains; the named tests of the `vp-*` mutations of
-  `C/Expr.lean`), `tests/intake/accept/voidptr.c` (`void *` across
+  flags of the chains; `void_roundtrip_lvalues` is the named test of the
+  `vp-*` mutations of `C/Expr.lean`), `tests/intake/accept/voidptr.c` (`void *` across
   the ABI to a foreign allocator, end to end against gcc, linked with the
   C library and freestanding), and `tests/intake/accept-libc/list.c` (a
   linked list of `malloc`'d nodes, `memset` and `__builtin_memcpy` of a

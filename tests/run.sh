@@ -1936,6 +1936,25 @@ done
 #     many call relocations of each function as the unit's `calls:` line
 #     names it (one name per call site: every call reaches the C library,
 #     none is an inline copy).
+libc_wrap="$out/accept-libc-wrap.c"
+cat > "$libc_wrap" <<'WRAP'
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+static unsigned long n_malloc, n_free, n_memset, n_memcpy;
+void *__real_malloc(size_t n);
+void __real_free(void *p);
+void *__real_memset(void *d, int c, size_t n);
+void *__real_memcpy(void *d, const void *s, size_t n);
+void *__wrap_malloc(size_t n) { n_malloc++; return __real_malloc(n); }
+void __wrap_free(void *p) { n_free++; __real_free(p); }
+void *__wrap_memset(void *d, int c, size_t n) { n_memset++; return __real_memset(d, c, n); }
+void *__wrap_memcpy(void *d, const void *s, size_t n) { n_memcpy++; return __real_memcpy(d, s, n); }
+static void report(void) {
+  fprintf(stderr, "malloc %lu\nfree %lu\nmemset %lu\nmemcpy %lu\n", n_malloc, n_free, n_memset, n_memcpy);
+}
+__attribute__((constructor)) static void init(void) { atexit(report); }
+WRAP
 for f in "$root"/tests/intake/accept-libc/*.c; do
   n=$(basename "$f" .c); o="$out/accept-libc-$n"; mkdir -p "$o"
   gcc -O0 -fno-builtin "$f" -o "$o/gcc-run" || { fail "accept-libc $n: gcc"; continue; }
@@ -1959,6 +1978,22 @@ for f in "$root"/tests/intake/accept-libc/*.c; do
     if [ -z "$miss" ]; then pass "accept-libc $n: lean-cc's object calls the C library at each site ($calls)"
     else fail "accept-libc $n: lean-cc's object has too few call relocations:$miss"; fi
   else fail "accept-libc $n: objdump -r of lean-cc's object"; fi
+  # Executed calls: gcc's program and lean-cc's object, each linked with
+  # wrappers (ld --wrap) that count the calls of malloc, free, memset and
+  # memcpy and forward them to the C library, must count the same calls
+  # of every function the `calls:` line names (a skipped or inlined call
+  # changes the count).
+  wraps="-Wl,--wrap=malloc -Wl,--wrap=free -Wl,--wrap=memset -Wl,--wrap=memcpy"
+  named=$(printf '^%s \n' $(printf '%s\n' $calls | sort -u))
+  if gcc -O0 -c "$libc_wrap" -o "$o/wrap.o" \
+     && gcc -O0 -fno-builtin "$f" "$o/wrap.o" $wraps -o "$o/gcc-traced" \
+     && gcc "$o/lean.o" "$o/wrap.o" $wraps -o "$o/lean-traced"; then
+    "$o/gcc-traced" 2>&1 > /dev/null | grep -f <(printf '%s' "$named") > "$o/gcc-trace.txt"
+    "$o/lean-traced" 2>&1 > /dev/null | grep -f <(printf '%s' "$named") > "$o/lean-trace.txt"
+    if [ -s "$o/gcc-trace.txt" ] && cmp -s "$o/gcc-trace.txt" "$o/lean-trace.txt"; then
+      pass "accept-libc $n: lean-cc's program makes gcc's library calls ($(tr '\n' ' ' < "$o/gcc-trace.txt"))"
+    else fail "accept-libc $n: library calls differ from gcc's: $(tr '\n' ' ' < "$o/lean-trace.txt") vs $(tr '\n' ' ' < "$o/gcc-trace.txt")"; fi
+  else fail "accept-libc $n: the traced links"; fi
   "$cc" -fvcc-require-image-check "$f" -o "$o/dyn" 2>"$o/dyn.err" \
     && check_run "accept-libc $n: lean-cc link with the C library, the image checked, runs as gcc's" "$o/dyn" \
     || fail "accept-libc $n: link with the C library: $(head -3 "$o/dyn.err")"

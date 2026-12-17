@@ -658,8 +658,8 @@ class Gen:
         """An int object read or stored through void *: its address
         converted to void * (implicitly, or by a cast in the operand) and
         back to int * (implicitly, or by a cast), each pointer pointing to
-        a live, correctly typed int (C17 6.3.2.3p1: the round trip gives
-        back the same pointer). Without nested declarations (-nested), only
+        a live, correctly typed int (C17 6.3.2.3p1: the round trip compares
+        equal to the original). Without nested declarations (-nested), only
         the variants that declare nothing."""
         r = self.r
         dsts = [v.name for v in self.visible("int") if v.assignable and v.addressable]

@@ -5182,12 +5182,12 @@ conversions between pointer types of the slice pass the type check
 | `vp-condarms-memberaddr` | Frontend/Slice | mixedStarts: a member's address not looked through | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
 | `vp-condarms-memberdecay` | Frontend/Slice | mixedStarts: a member array's decay not looked through | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
 | `vp-condarms-lvmember` | Frontend/Slice | mixedLv: a member access not followed to its structure or union | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
-| `vp-condarms-member` | Frontend/Slice | checkMemberCondArms: a member access is not checked at all (neither its mixed arms by `C.ptrCast` nor `slice.pun`) | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
+| `vp-condarms-member` | Frontend/Slice | checkMemberCondArms: skipped for member accesses (neither the member base's mixed arms by `C.ptrCast` nor its `slice.pun`; `*q` is still checked) | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
 | `vp-condarms-startsaddrderef` | Frontend/Slice | startsCls: a chain stops at `&*q` | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
 | `vp-condarms-mixedaddrderef` | Frontend/Slice | mixedStarts: `&*q` taken for a start | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
 | `vp-condarms-convin` | Frontend/Slice | mixedConv: a conditional above every conversion is never judged (`*(k ? (char *)(void *)&g.c : q)` accepted) | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
 | `vp-condarms-convin-identity` | Frontend/Slice | convIn: a qualifier-only `pointerToPointer` node counts | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
-| `vp-backcast-off` | Frontend/Slice | checkBackCast: every conversion to a structure or union pointer accepted | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
+| `vp-backcast-off` | Frontend/Slice | checkBackCast: the composite-destination branch disabled (`slice.pun` may still refuse an access) | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
 | `vp-backcast-direct` | Frontend/Slice | checkBackCast: a pointer read from an object or returned by a call not recognised | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
 | `vp-backcast-roundtrip` | Frontend/Slice | checkBackCast: a round trip not recognised | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
 | `vp-backcast-null` | Frontend/Slice | checkBackCast: a null pointer constant not recognised (`p == (void *)0` refused) | tests/lean/VoidPtrTests `voidptr_outside` | not measured |

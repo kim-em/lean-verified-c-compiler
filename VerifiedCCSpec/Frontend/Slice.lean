@@ -1114,7 +1114,7 @@ Everything else is refused, conservatively: a type-punned access written
 inline (`*(unsigned char *)&g.i`, `((unsigned char *)&x)[1]`), a forward
 cast to a first member (`((union U *)&h)->c`, 6.7.2.1p15), arithmetic
 between conversions (`((union U *)((unsigned char *)&g + 1 - 1))->c`),
-computed offsets, conditionals, and a member access through any
+offsets between or below conversions, conditionals, and a member access through any
 type-changing conversion (`((struct s *)v)->a`). C17 makes many of these
 designate a declared member, which the semantics' syntactic
 classification cannot tell from a representation access, so an
@@ -1160,7 +1160,7 @@ converts the right operand of `p == (void *)0` to the type of `p`, C17
 or a chain of conversions applied directly to a pointer read from an
 object or returned by a call (`directBase`: `(struct s *)malloc(n)`,
 `(struct s *)v`, `(struct node *)n->next`). Every other one is refused:
-the address of a member or of an object of another type, pointer
+the address of a member or of an object of another type, nonzero
 arithmetic between the conversions, and the rest (`(union U *)&g.i`,
 `(union U *)(void *)&g.i`, `(struct s *)g.b`, `(union U *)((unsigned char
 *)&g.i + 1 - 1)`, `(struct s *)&x`). C17 6.7.2.1p15 and p16 make many of
@@ -1175,8 +1175,8 @@ to an object type other than `void` to a pointer to an integer or
 pointer type of a stricter alignment (`Ty.size`, which is the alignment
 of a scalar of the slice; a structure or union, or `void`, counts as 1,
 so a structure or union destination is never stricter, and a structure
-or union source is weaker than any but a character type, with which it
-ties: `(char *)sp` is in) is refused. `C.Conv.ptrToPtr` checks the destination's alignment, so a
+or union source ties with any one-byte destination: `(char *)sp` and
+`(_Bool *)sp` are in) is refused. `C.Conv.ptrToPtr` checks the destination's alignment, so a
 pointer to `T` not aligned for `T` (from a foreign caller) converted to
 `unsigned char *` and back would be undefined at the conversion back,
 where C17 6.3.2.3p7 defines it (docs/C-SEMANTICS.md, *Known

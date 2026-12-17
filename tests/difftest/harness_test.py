@@ -708,6 +708,8 @@ def run(d):
     t("generator: +voidptr stores through a converted pointer, with and without nested declarations",
       any(re.search(r"^\s*\*\(int \*\)\(void \*\)&\w+ = ", x, re.M) for x in gvn)
       and any(re.search(r"\*\(int \*\)vp\d+ = ", x) for x in gvy))
+    t("generator: with nested declarations, a void-pointer local, its conversion back and its use share a block of their own",
+      any(re.search(r"^\s*\{ void \*(vp\d+) = &\w+; int \*(ip\d+) = \1; \w+ = \*\2; \}$", x, re.M) for x in gvy))
     # Issue #123: with +fnptr, the function-pointer locals stay at the top
     # of the function too (with nested declarations, some are nested).
     gtf = [gen_slice.generate(s, gen_slice.parse_features("+goto,-nested,+fnptr"), "medium") for s in range(40)]

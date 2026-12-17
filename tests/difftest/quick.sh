@@ -117,13 +117,13 @@ if [ "$rc" -eq 1 ] && [ "$(grep -c 'not a plain int literal' "$out/constnum.log"
    && [ "$(grep -c ': cast$' "$out/constnum.log")" -eq 3 ] && ! grep -q Traceback "$out/constnum.log"
 then pass "feature const: the lexical check reports malformed numbers after a const int * cast"
 else fail "feature const: the lexical check on malformed numbers after a cast (exit $rc): $(head -3 "$out/constnum.log")"; fi
-py "$here/gen_slice.py" --seed 3 --features +voidptr --size large > "$out/voidptr.c"
+py "$here/gen_slice.py" --seed 3 --features +voidptr --size large > "$out/voidptr.c"; grc=$?
 py "$here/check_slice.py" "$out/voidptr.c" > "$out/voidptr-noallow.log" 2>&1; rc=$?
 # Each line with an explicit (void *) cast must be among those the check
 # reports as a cast without --allow voidptr.
 vlines=$(grep -n '(void \*)' "$out/voidptr.c" | cut -d: -f1)
-vmiss=0; for l in $vlines; do grep -q "^[^:]*:$l: cast" "$out/voidptr-noallow.log" || vmiss=1; done
-if [ -n "$vlines" ] && [ "$vmiss" -eq 0 ] && [ "$rc" -eq 1 ] \
+vmiss=0; for l in $vlines; do grep -qxF "$out/voidptr.c:$l: cast" "$out/voidptr-noallow.log" || vmiss=1; done
+if [ "$grc" -eq 0 ] && [ -n "$vlines" ] && [ "$vmiss" -eq 0 ] && [ "$rc" -eq 1 ] \
    && ! grep -q Traceback "$out/voidptr-noallow.log" \
    && py "$here/check_slice.py" --allow voidptr "$out/voidptr.c" >/dev/null
 then pass "feature voidptr: the generated explicit void * casts are admitted lexically only with --allow voidptr"

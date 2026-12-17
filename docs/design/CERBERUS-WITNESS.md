@@ -568,7 +568,7 @@ initialiser, walked by a pointer (p35, `Specified(1)`).
 Probe p40 (milestone 4, the void-pointer intake, #221) is outside the
 overlap too: the spike's untyped pointer values could express the
 value-preserving conversion of the `int` case, but not p40's structure
-initialisation, member accesses through the converted pointer, or call.
+initialisation or member accesses through the converted pointer.
 It is a reference check of the
 hand-written C17 expectation against Cerberus, which matches it: pointers
 to an `int` (implicitly and by casts) and to a structure (implicitly, and
