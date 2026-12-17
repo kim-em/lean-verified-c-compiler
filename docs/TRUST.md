@@ -1177,15 +1177,21 @@ with the concurrency statements.
   foreign wait on or signal of a condition variable a unit waits on, a
   foreign lock of a unit's mutex, a unit's call on a mutex, condition
   variable or attribute object that a foreign component set up, a
-  foreign join or detach of a thread a unit created), that is `envBad`:
-  it excuses the guarantee from that point, and is never the program's
-  undefined behaviour.
+  foreign join or detach of a thread a unit created, or a foreign call
+  that ends the thread from inside a unit's TSS destructor), that is
+  `envBad`: it excuses the guarantee from that point, and is never the
+  program's undefined behaviour. **Process-level steps are not such
+  sharing** (the coordinator's process-level ruling): a foreign `main`
+  returning, a foreign `exit` or `quick_exit`, foreign-created threads in
+  the thread count, and the runtime calling a unit's registered start
+  routine, destructor or exit handler are modelled (CONCURRENCY.md, 2.1);
+  only foreign registration into the units' handler lists stays `envBad`.
 - **Foreign code hands units no pointer into private thread-local
   storage** (CONCURRENCY.md, 2.3): a foreign response that gives a unit a
   pointer into a thread-local object no unit declares is `envBad`,
   except `errno`'s slot, shared through `tlsShare`. This is apart from
   the premise on foreign C++ thread-local destructors.
-- **Later threads are laid out as the target's `spawn` step requires** (CONCURRENCY.md, 2.4). Each new thread's TLS instances are mapped and aligned at `fsBase + offset`, its stack, guard page and TLS area lie below `2^47` and above the null page, and they miss every region still reserved for a live thread or for the last thread through exit processing. A layout that breaks them has no target `spawn` transition, so the execution is outside the theorem from that point, before any source `envBad`; the initial thread's TLS is instead checked at startup (`Tso.MainTls`).
+- **Later threads are laid out as the target's `spawn` step requires** (CONCURRENCY.md, 2.4): the premise is 2.4's whole layout predicate. Among its conditions, each new thread's TLS instances are mapped and aligned at `fsBase + offset`, its stack, guard page and TLS area lie below `2^47` and above the null page, the guard page is unmapped and adjacent, the area is disjoint from the image and live environment allocations, no other thread's buffer holds a store to it, and it misses every region still reserved for a live thread or for the last thread through exit processing. A layout that breaks them has no target `spawn` transition, so the execution is outside the theorem from that point, before any source `envBad`; the initial thread's TLS is instead checked at startup (`Tso.MainTls`).
 - **The allocator hands off quiet memory** (CONCURRENCY.md, 2.4): when an allocation takes a byte, no other thread's store buffer holds a store to it and no other thread writes it before the allocation returns. An allocation that breaks this has no target transition, so the execution is outside the theorem from that point, as for the spawn layout.
 - **The process-wide default thread attributes are glibc's initial ones.** `thrd_create` uses the defaults that
   `pthread_setattr_default_np` installs (CONCURRENCY.md, 2.2). `Intake`
@@ -1197,7 +1203,9 @@ with the concurrency statements.
   (CONCURRENCY.md, 2.1, 2.6; the 2026-12-17 scope ruling). Part B
   specifies threads, TLS and termination for C17 programs whose foreign
   code respects those contracts. Assumed, not modelled:
-  - **stdio internals**: each stream's internal lock makes the locking stream
+  - **stdio internals**: no stream a unit operates on is backed by storage a
+    unit can reach (a foreign `fmemopen` on a unit's buffer is `envBad`);
+    each stream's internal lock makes the locking stream
     functions' accesses (the units call no `_unlocked` one and install no buffer of their own, CONCURRENCY.md 2.6) to the stream's own state race-free with each
     other (7.21.2p7–8) and orders nothing else; the rest of the runtime's
     stream locking is its own;
@@ -1220,18 +1228,22 @@ with the concurrency statements.
   run time, and hand-written assembly with its own unwind tables, are
   covered by the premise alone.
 - **Runtime result departures the library contracts follow**
-  (CONCURRENCY.md, 1.2.32-1.2.35): a `tss_create` that fails on key
+  (CONCURRENCY.md, 1.2.32-1.2.36): a `tss_create` that fails on key
   exhaustion leaves `*key` unwritten (C17 7.26.6.1p6 makes it
   indeterminate); a `tss_set` whose allocation fails returns
   `thrd_nomem`, not 7.26.6.4p4's `thrd_error`; a `thrd_create` that
   fails before the clone returns `thrd_error`, not 7.26.5.1p4's
-  `thrd_nomem`; an `aligned_alloc` with an alignment that is not a power
-  of two, up to `SIZE_MAX / 2 + 1`, rounds it up instead of returning
-  null (7.22.3.1p2), and above that bound returns null with `EINVAL`.
+  `thrd_nomem`; an `aligned_alloc` with an alignment of zero or one that is not a
+  power of two, up to `SIZE_MAX / 2 + 1`, rounds it up and attempts the
+  allocation (which may fail with `ENOMEM`) instead of returning null
+  (7.22.3.1p2), and above that bound returns null with `EINVAL`; an
+  `atexit` or `at_quick_exit` registration can fail for lack of memory
+  before 32 have succeeded (7.22.4.2p3, 7.22.4.3p3).
   The pinned glibc behaves so (observed). The predicate is 6.2's: the
   `tss_create` path changes a call's accesses, so an execution that
-  takes it is outside the C17 corollary; the other three change only a
-  result, so an execution that takes one is covered only as a
+  takes it is outside the C17 corollary; the others change only a
+  result (their `errno` writes are ordinary accesses, under 6.2's
+  hypotheses whatever the status), so an execution that takes one is covered only as a
   memory-model execution, not as evidence the result conforms, and one
   that takes the `aligned_alloc` path is outside the corollary if it
   accesses the returned storage or relies on an allocator edge the call
