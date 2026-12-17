@@ -1024,7 +1024,13 @@ call into the units at `start` with argument `arg`. So:
   `thrd_join` writes through `int *res`; a `pthread_create` start
   routine returns `void *`, which `pthread_join` writes through
   `void **`, with the pointer's provenance kept, and `pthread_exit(v)`
-  takes a `void *` likewise. The termination phases are shared; the
+  takes a `void *` likewise. **The exit function need not match the
+  creation API**, and the pinned glibc converts between them: a
+  `pthread_create` worker that calls `thrd_exit(-7)` delivers the
+  sign-extended value through `pthread_join`, and a `thrd_create`
+  worker that calls `pthread_exit` delivers the low 32 bits of the
+  pointer through `thrd_join` (observed). The contract follows those
+  conversions (section 12, round 107). The termination phases are shared; the
   result's representation differs, and so do **the destructor-phase
   rules**: the C17 rules below (no `tss_create` from a destructor, no
   use of a key created after the thread began its passes) bind the
@@ -1457,8 +1463,13 @@ call into the units at `start` with argument `arg`. So:
   `exiting` mode at process scope, `normal` (set by all three) or
   `quick` (set by `quick_exit`), and 7.22.4.4p2 and 7.22.4.7p2 are
   checked against it: calling `exit` more than once, or `quick_exit`
-  more than once, or one of them in addition to the other, is the
-  program's undefined behaviour (`wrong`). Tests call `exit` from a
+  more than once, or one of them in addition to the other, is
+  undefined behaviour, charged by **who makes the second entry**: a
+  call from a compiled unit is the program's (`wrong`), and a call by a
+  foreign component on its own account is the environment's (`envBad`,
+  so `Safe` is not lost to a foreign contract violation). A test has a
+  foreign worker call `exit` while another thread runs exit handlers,
+  and expects `envBad`. Tests call `exit` from a
   worker and from an `atexit` handler while an implicit exit's
   handlers run, call `quick_exit` from a worker while normal exit
   handlers run, and call `exit` from an `at_quick_exit` handler, and
@@ -2165,9 +2176,14 @@ The contracts use them like this:
   release of that byte's last deallocation** (its generation's key,
   above): a reuse without it is the environment's violation, and one
   that acquires an older generation as well is not allowed either. A
-  regression has A write a payload and free a region, B allocate it and
-  pass the pointer to C with relaxed atomics, C free it, and D allocate
-  it and read A's payload, which must race. A negative contract test
+  regression has A write a payload, a separate live object, and free a
+  region, B allocate it and pass the pointer to C with relaxed atomics,
+  C free it, and D allocate it and read A's payload, which must race.
+  **The payloads of these allocator regressions are separate live
+  objects**, here and in the `realloc` examples below: a read through
+  the new allocation is of a fresh block (2.2), which cannot race with
+  the old block's writes, so it would not tell a missing allocator edge
+  from an indeterminate value or a lifetime verdict. A negative contract test
   reuses a subrange and leaves that release out. A `realloc` both
   releases the old region and acquires the new one, in place or not. A
   litmus test reuses a subrange of a freed region at a different base
@@ -5524,11 +5540,16 @@ sides until the return. The source sets it from the elaborated unit,
 where the call is at a site in `sites` (6.2), and the target from the
 image, where the calling instruction's PC is that recorded site (the
 relocation `compile` checked against `sites`). **The call event also
-records whether the call is direct**: a call whose callee is a function
-designator, which lowering emits as a direct `call` to the symbol, or
-a call through a pointer value, which it emits as an indirect `call`.
-The source reads it from the callee expression and the target from the
-instruction form, and `AbiMatch` compares it. Only a direct call to a
+records whether the call is direct**, by **the predicate lowering
+uses**: the callee is the decay of a named global function
+(`.conv .functionDecay (.var (.global f))`, `Lower.lean`'s `.call`
+case), which it emits as a direct `call` to the symbol; any other
+callee, `(*p)` included although `*p` is a function designator
+(6.5.3.2p4), it emits as an indirect `call`. The source applies that
+predicate to the callee expression and the target reads the
+instruction form, and `AbiMatch` compares them. The resolver regression
+also calls through `(*p)` and expects the generic foreign-call
+contract. Only a direct call to a
 named entry point gets that entry point's contract. **A unit cannot
 take the address of any of them**: `Intake` extends the flag
 functions' rule below to the fences (`atomic_thread_fence`,
@@ -6216,8 +6237,12 @@ once, which the per-thread proofs plug into:
      from locked instructions as such: a `seq_cst` store or RMW at its
      `xchg` or locked instruction (and the 16-byte helper store at its
      `vmovdqa`'s commit to memory, 5.2; a lock-path helper at its
-     **publication**, the locked release of its last hashed lock after
-     the copy, which drains the copy's buffered stores, not at the lock
+     **publication**, the locked release of its **first** hashed lock
+     after the copy, which drains the copy's buffered stores while the
+     helper still holds all its locks (the pinned unlock loop releases
+     them one at a time, so after the first unlock a helper on a disjoint
+     object that hashes only to that lock can complete while this one
+     still holds the others), not at the lock
      acquisition, since a peer's `seq_cst` fence can run between the
      acquisition and the copy; C5c's grouped list for the lock path puts
      its one environment step there), a `seq_cst` load at the `mov` that
@@ -6920,3 +6945,9 @@ the pinned runtime, writes the contract and adds the regression.
   7. The termination contract should state the restart, how the cap
   counts across it, and which result the join delivers, with that
   regression.
+- **Round 107, finding 4: thread results across APIs.** On the pinned
+  glibc, a `pthread_create` worker's `thrd_exit(-7)` reaches
+  `pthread_join` sign-extended, and a `thrd_create` worker's
+  `pthread_exit(p)` reaches `thrd_join` as the low 32 bits of `p`. The
+  termination contract should state both conversions, with what
+  provenance the converted pointer has, and test each.
