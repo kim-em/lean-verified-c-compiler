@@ -192,7 +192,9 @@ partial def noLoc : Ast.Expr → Ast.Expr
 def src : String := "union w { int i; char b[4]; } g; int a[4]; int f(void) { return a[g.b[g.i++]]++ + a[0]; }"
 
 /-- **`fullE` is the frontend's expression**, source positions aside,
-`wComp` its union and `PW.globals` its globals. -/
+`wComp` its union (members, size, alignment, completeness) and
+`PW.globals` its globals (linkage, status, alignment, no initialiser, so
+zero-initialised as `m0`). -/
 theorem frontend_deferred_shape : True := by
   run_tac do
     expectOk ((stmtsOf "" src).map fun ss => ss.findSome? fun
@@ -200,12 +202,11 @@ theorem frontend_deferred_shape : True := by
       | _ => none) (some true)
     let .ok p := parse "" src | throwError "rejected"
     let some c := p.composites[1]? | throwError "no composite 1"
-    unless (c.isUnion, c.members.map (fun m => (m.name, m.type, m.offset, m.align)), c.size, c.align) ==
-        (wComp.isUnion, wComp.members.map (fun m => (m.name, m.type, m.offset, m.align)), wComp.size, wComp.align) do
-      throwError "composite 1 is not wComp"
-    unless p.globals.toList.map (fun g => (g.symbol, g.type, g.linkage, g.status, g.align)) ==
-        PW.globals.toList.map (fun g => (g.symbol, g.type, g.linkage, g.status, g.align)) do
-      throwError "the globals are not PW's"
+    let layout (c : Composite) := (c.isUnion, c.members, c.size, c.align, c.complete, c.hasFlexibleArray, c.packed)
+    unless layout c == layout wComp do throwError "composite 1 is not wComp"
+    let decl (g : GlobalVar) := (g.symbol, g.type, g.linkage, g.status, g.threadLocal, g.tlsModel, g.align,
+      g.init, g.readOnly)
+    unless p.globals.toList.map decl == PW.globals.toList.map decl do throwError "the globals are not PW's"
   trivial
 
 end Frontend
