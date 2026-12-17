@@ -77,6 +77,9 @@ placement. It ranges over the placements σ permits, so it reads σ only
 antitonically. Restricting σ makes it hold more often, so a restriction
 can never add undefined behaviour through `Step.exprUB`'s negation. At
 σ_gcc, which permits every placement, it is today's test (section 6).
+Both facts are lemmas in PR 4, not prose (section 10). Any future test
+that reads σ needs the same antitonicity lemma, or it cannot read σ at
+all.
 
 **Places where the semantics is more defined than C17** are not σ fields
 either. An example is 6.3.2.1p2's uninitialised automatic objects whose
@@ -676,6 +679,11 @@ to keep.
    * updates every proof at σ_gcc, `C.progress_units` included;
    * adds the live half of `Allowed`, and `C.Allowed` as sound ∧ live,
      with the proof of `gcc_allowed` (section 5);
+   * proves two lemmas for each placement-quantified test that reads σ
+     (section 2). The first is antitonicity: if σ ⊆ σ' and the test
+     holds at σ', it holds at σ, so restricting σ never adds a
+     `Step.exprUB` step. The second is that at σ_gcc the test is exactly
+     today's (`Mem.Aligned`);
    * adds a transition test of the guards with a test oracle, beside
      the unchanged σ_gcc tests. For `v++ + w` with `v` overflowing and
      an oracle that requires the volatile `w` to be read first, the `w`
