@@ -1501,9 +1501,17 @@ Each PR is reported before it starts.
    exported. The call-in entries are
    what the boundary's call-in rule admits, which the open statement
    uses. The ELF exports are `.dynsym`'s names, which the image check
-   validates and the D4 statement uses only to say that a default-version
-   lookup of each name on the checked library's own handle
-   (`dlsym(handle, name)`) finds its entry. It does not speak of a
+   validates. The D4 statement uses them only to say that a
+   default-version lookup on the checked library's own handle
+   (`dlsym(handle, name)`) finds the entry, and only for the validated
+   exports: the `.dynsym` names that are model function symbols of our
+   units, each checked to be found at its checked entry. Other defined
+   names carry no promise. These are the CRT's, and names that GNU ld
+   adds without an input or a linker script
+   (`-Wl,--defsym,extra=ADDR(.fini)` gives a lookup-visible `extra`
+   that resolves to CRT code, neither `SHN_ABS` nor an entry). They are
+   environment symbols. A `--defsym` that reuses one of our names is
+   still refused, since that name's lookup must find our entry. It does not speak of a
    consumer's ordinary lookup, which in D1's two-unit example finds the
    executable's own definition of the name. A version script can hide an
    external `helper` from `.dynsym`. It stays a model symbol and stays
