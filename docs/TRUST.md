@@ -1503,9 +1503,9 @@ concurrency PRs land.
   that gets a named entry point's contract (the sized helpers, the
   lock-free query, the flag functions and the fences) resolves, in the
   linked image, to that entry point's definition in the pinned
-  `libatomic` below. The four generic helpers' generated calls are not
-  in this premise: Part B's `HelperRefsOK` checks their binding (behind
-  #228). A call through an environment-supplied
+  `libatomic` below. For the four generic helpers' generated calls only the address is
+  checked (Part B's `HelperRefsOK`, behind #228: site and relocation against the recorded
+  binding); that the recorded address is the pinned runtime's definition is this premise. A call through an environment-supplied
   pointer keeps the generic foreign-call contract.
 - **An unmapping finds no other thread's pending store to the page**
   (CONCURRENCY.md 5.5, a premise outside `libatomic` that the same
@@ -1520,7 +1520,7 @@ concurrency PRs land.
   (CONCURRENCY.md 5.2): write permission comes from the fixed image, so
   a page a foreign component maps later and exposes to compiled code
   (a `PROT_READ` buffer passed to a callback) is writable exactly where
-  the image's permissions say.
+  the image's permissions say; and no two virtual bytes the model sees alias the same writable storage (a page mapped twice with `MAP_SHARED` is outside the model: TSO drains a store to one virtual address; CONCURRENCY.md 5.2, 5.5).
 - **The pinned runtime**: `libatomic.so.1.2.0` from the package
   `libatomic-14.2.1-7.amzn2023.0.3.x86_64`, SHA-256
   `02fef229ee9bee4d3373d21857c92da7b90b054af70dcd3a87620031975f4ae8`,
