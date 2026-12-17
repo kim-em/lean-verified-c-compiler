@@ -1250,7 +1250,7 @@ composite 0 reads the argument with unit 1's table: 16 bytes are no such
 value (the environment's violation), 4 are. -/
 theorem callIn_agg_unit_table (E : EnvSpec) (log : List Event) (stk : List Frame) {m m₁ : Mem} {f : Nat}
     {ops} {d : FunctionDecl} {body : FunctionBody} (hops : m.EnvOps E.imageArea ops m₁)
-    (ht : CallInTarget L2u m f 1 d body) (hp : body.params.toList.map (·.incoming.ty) = [.composite 0]) :
+    (ht : CallInTarget L2u m f 1 d body) (hp : body.params.toList.map (·.incoming.ty.nonAtomic) = [.composite 0]) :
     EnvViolation L2u E log stk m (.callIn f [.agg (List.replicate 16 0)] ops) ∧
       ArgsReadable L2u.target (L2u.comps 1) m₁ [.composite 0] [.agg (List.replicate 4 0)] := by
   refine ⟨.inr ⟨m₁, hops, .inr (.inr ⟨1, d, body, ht, ?_⟩)⟩, ?_⟩
@@ -1296,7 +1296,7 @@ theorem extRet_agg_step (E : EnvSpec) (log : List Event) {m m₁ : Mem} {ops} {f
 theorem callIn_agg_step (E : EnvSpec) (log : List Event) {stk : List Frame} {m m₁ m₃ : Mem} {f : Nat} {ops}
     {d : FunctionDecl} {body : FunctionBody} {a' : Act} {bs : List BlockId}
     (hc : ContractOK E log stk (.callIn f [.agg (List.replicate 4 0)] ops)) (ht : CallInTarget L2u m f 1 d body)
-    (hops : m.EnvOps E.imageArea ops m₁) (hp : body.params.toList.map (·.incoming.ty) = [.composite 0])
+    (hops : m.EnvOps E.imageArea ops m₁) (hp : body.params.toList.map (·.incoming.ty.nonAtomic) = [.composite 0])
     (hv : hasVolParam body = false)
     (hb : BindParams L2u (Act.start 1 d body) m₁ body.params.toList [.agg ((List.replicate 4 0).map .int)] a' m₃ bs) :
     Step L2u E log (.wait stk m) (some (.callIn f [.agg (List.replicate 4 0)] ops))

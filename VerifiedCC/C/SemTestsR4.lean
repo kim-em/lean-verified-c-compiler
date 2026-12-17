@@ -92,7 +92,10 @@ theorem foreign_fnptr_bytes :
   have hg : Mem.getBytes pBlk 0 8 = (List.range 8).map (fun k => (.frag (.blk 0 0) k : AByte)) := by
     simp [Mem.getBytes, pBlk]
   refine ⟨fun i hi => .inr ⟨0, 0, 0, fBlk, Nat.zero_le _, by simp [pBlk, blk0] at hi; omega, by decide, hg, rfl,
-    .inl ⟨_, by rw [hs]; rfl, rfl⟩, by decide⟩, .fnWhole (by rw [hg]; decide)⟩
+    .inl ⟨_, by rw [hs]; rfl, rfl⟩, by decide, fun s h d hd => ?_⟩, .fnWhole (by rw [hg]; decide)⟩
+  rw [hs] at h; cases h
+  have : LFP.objDecls ⟨none, "f"⟩ = [] := by decide
+  rw [this] at hd; cases hd
 
 /-- Integer bytes as a list of abstract bytes reveal nothing. -/
 theorem revealFrags_ints (m : Mem) : ∀ ws : List (BitVec 8), Mem.RevealFrags m (ws.map .int) m
@@ -233,6 +236,8 @@ theorem conflict_only_ub (E : EnvSpec) (c : ExprCont) (k : Cont) (stk : List Fra
   | asmEnter hd => cases hd
   | volRMW hn | volRMWUB hn | volRMWReadConflictUB hn | asmVolRMWConflictUB hn => exact absurd hc hn
   | alloca hn => exact absurd hc hn
+  | atomic hn => exact absurd hc hn
+  | atomicVol hn => exact absurd hc hn
   | _ => rfl
 
 /-! ### Character aliases of a scalar: `(x = 1) + (*(unsigned char *)&x = 2)` -/

@@ -348,6 +348,12 @@ def kidsOf : ExprNode → Option (List Ast.Expr)
   -- A bit-field member: its operand, the structure or union designator
   -- (`Red.bfLoad` and the other bit-field rules consume the node).
   | .bitField e _ _ => some [e]
+  -- Atomics (`AtomicStep`, `VerifiedCCSpec/C/Atomic.lean`): the object,
+  -- then the value operands, unsequenced; a fence has none.
+  | .atomicLoad obj _ => some [obj]
+  | .atomicStore obj v _ | .atomicExchange obj v _ | .atomicRMW _ obj v _ _ => some [obj, v]
+  | .atomicCompareExchange obj ex d _ _ _ => some [obj, ex, d]
+  | .atomicFence _ | .atomicSignalFence _ => some []
   | _ => none
 
 /-- `Plug e r r' e'`: `r` is a subexpression of `e` that may be evaluated

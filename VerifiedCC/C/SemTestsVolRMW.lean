@@ -433,7 +433,7 @@ theorem plug_vadd {y : Int} {r r' e' : RExpr} (h : Plug (vadd y) r r' e') :
     | 0, hk => cases hk; cases hp; exact .inr (.inl ⟨_, _, rfl⟩)
     | 1, hk => cases hk; cases hp; exact .inr (.inr ⟨_, _, rfl⟩)
 
-/-- The same for a returning call's position (`PlugRet`). -/
+/-- The same for a position found by `PlugRet`. -/
 theorem plugRet_vadd {y : Int} {r r' e' : RExpr} (h : PlugRet (vadd y) r r' e') :
     r = vadd y ∨ (∃ p fp, r = .loc p fp) ∨ ∃ v fp, r = .val v fp := by
   cases h with
@@ -510,6 +510,11 @@ theorem vol_add_overflow_steps (E : EnvSpec) (log : List Event) (a : Act) (k : C
     · cases hv
   | alloca _ _ _ hp _ => rcases plugRet_vadd hp with h | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h
   | allocaUB _ _ hp _ _ => rcases plug_vadd hp with h | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h
+  | atomic _ hp _ ha => rcases plugRet_vadd hp with rfl | ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩ <;> cases ha
+  | atomicVol _ hp hv => rcases plugRet_vadd hp with rfl | ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩ <;> cases hv
+  | atomicUB hp har | atomicVolUB hp har =>
+    rcases plug_vadd hp with rfl | ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩ <;> simp [AtomicRedex, AtomicNodeIn, vadd, addN] at har
+  | atomicUBSome hp hu => rcases plug_vadd hp with rfl | ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩ <;> cases hu
 
 /-- **`v += INT_MAX` is not undefined before the read:** it has no
 execution that is undefined with the empty trace, whatever path. -/

@@ -928,8 +928,29 @@ The names of section 9 are now those of the IR: `ftrue` is `ftruth`,
   does: `ftruth` and the floating operators check the format of their
   operand, so 3b-2's simulation needs it.
 
+**Status (floats PR 3b-2a, the lowering's code with the flag on).**
+The relations describing the lowered code (`Proof/Lower/Code.lean`) are
+indexed by the flag: `LowRAt X fl`, `LowLAt`, `CalleeRAt`, `LowArgsAt`,
+`CondRAt` and `TruthRAt`, with one constructor per floating case of
+`rvalueNode` at `true` only (`fconst32`, `fconst64`, `fltConv` through
+`FltConvR`, `fneg`, `farith`, `fcmp`, `fcompound`, `fincDec`, and the
+`flt` cases of `condOf` and `truthInto`); `LowR := LowRAt X false` and the
+others are the instances the proofs use, so their case analyses have no
+floating case. `rvalue_inv`, `lvalue_inv` and `list_inv` hold at either
+flag; so do the syntactic facts of the lowered code (`lowR_jf`,
+`lowR_atoms`, `lowR_temps`, `lowR_plain`; `lowR_good`, from the typing
+without the flag).
+
+**Status (floats PR 3b-2b, the result types with the flag on).**
+`lowR_valOkT` (`Proof/Lower/LowRTy.lean`) and `lowArgs_valOkT`: with the
+typing facts of `Typed` with the flag, a lowered expression's result has
+the lowered type of its slice type (`ValOk`) or of its floating type
+(`FltOk`, the type `styOf?` gives with the flag). `lowR_valOk` remains
+the instance without the flag.
+
 Not yet: `Lower.correct` and the lowering's totality with the flag on
-(floats PR 3b-2). The proofs hold at `floats = false` only. Before
+(the rest of floats PR 3b-2). The other proofs hold at `floats = false`
+only. Before
 the pin flips, `Frontend.Bounds` must also count the parameters per
 register bank. It still refuses more than six parameters of any type
 (`Bounds.tooMany`), so seven `double` parameters, which F16's eight SSE
