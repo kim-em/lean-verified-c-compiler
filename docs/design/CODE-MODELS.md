@@ -776,7 +776,17 @@ names another, and that PR may refine, merge or replace them.
   in the environment's code". `foreignCode`, the hull and the
   loaded-piece checks see only the real pieces. That changes the
   loading premises, so it is part of the D4 statement, through Kim's
-  review. A plain `gcc -shared -Wl,-z,now` link, with no custom entry or
+  review. It changes the link premises too, not only the start
+  predicate: `LinkedFrom` goes through `Link.link`, and Theorem 1's
+  `ForeignFor.envRetLabel` (`VerifiedCCSpec/Correctness.lean`) asks for
+  the return label in a linked foreign `.text` piece. For the library
+  profile that conjunct is replaced by the out-of-image premise above,
+  and the rest of `ForeignFor` and of `Link.link`'s premises apply
+  unchanged. PR 4's check relies on this shape of the link premises,
+  so PR 4's report (each PR is reported before it starts) puts it to
+  Kim with the D4 shape, under PLAN.md's review gate for the main
+  theorems' statements. A plain
+  `gcc -shared -Wl,-z,now` link, with no custom entry or
   return label, is among the fixtures (plain `gcc -shared` sets neither
   `DF_BIND_NOW` nor `DF_1_NOW`, so the check refuses it). It is loaded and run: an executable
   opens it, calls an export and gets the result back, a loaded
@@ -786,10 +796,16 @@ names another, and that PR may refine, merge or replace them.
   already start with the environment in control (`ImageStart`,
   `Open.init`, `Open.lts`); `ImageStart` relates the source's startup
   memory to the loaded image, not to a call of `main`. The environment
-  calls into our units as `Open.lts` lets it for an executable: at an
-  entry of `Open.entriesOf` (our non-variadic functions whose
-  signatures fit in registers), as the source's sharing contract allows
-  (`C.CallInTarget`). That is a function with external linkage, or one
+  calls into our units as the open boundary lets it for an executable,
+  as the source's sharing contract allows (`C.CallInTarget`). D4 targets
+  whichever boundary the executable profile has when PR 5 lands, and
+  adds no gate of its own. Today that is `Open.lts` with its entry list
+  (`Open.entriesOf`: our non-variadic functions whose signatures fit in
+  registers). If AbiMatch's PR C lands first (docs/design/ABI-MATCH.md),
+  the machine admits a call in at any address of our text, and a call at
+  a non-entry or with a signature it does not cover is a source-side
+  contract violation. The library profile then follows that rule and
+  does not restore the entry list as a machine gate. That is a function with external linkage, or one
   with internal linkage whose address has escaped, and not an unescaped
   `static` function. The ELF exports are a separate matter: `.dynsym`
   validates the named exports (PR 4 below), which are some of those
@@ -1069,7 +1085,13 @@ for `CodeModel.pic` with `CodeModel.indirectName`. Today
   a direct call `f()`. Once function pointers enter the intake, tests
   cover each implicit form separately from an allowed direct call. The address of a `static`
   function, which no link exports, is unaffected. A test compiles the
-  cross-unit case separately and sees the refusal. The refusal does
+  cross-unit case separately and sees the refusal. The refusal depends
+  on the code model, and Theorem 1's totality (`TotalStatement`) gives
+  `Accepted` only the program, for every `Opts`. So it is not a
+  rejection of the `Compiler` that Theorem 1 covers: lean-cc's driver
+  makes it, from its code-model options, before that compiler runs, and
+  docs/COMPLETENESS.md lists it as a driver refusal. The theorem-covered
+  compiler accepts `&f` under every code model. The refusal does
   not apply to `-fpie`, `-fPIE` or the default PIE build (#187).
   Those builds use no `-Bsymbolic-functions`, and taking `&f` of an
   external function there (a callback, `qsort`'s comparison) stays
@@ -1236,7 +1258,10 @@ Each PR is reported before it starts.
    exported functions our entries. `dynExport` no longer refuses our
    own function symbols in `.dynsym`, but still refuses our exported
    objects (D2). Each `.dynsym` symbol defined in our pieces must be an
-   entry: a function of `Open.entriesOf` with external linkage, under
+   entry: a definition of our units with external linkage (a
+   function that the boundary's call-in rule admits, `Open.entriesOf`
+   today; the export policy is a check of the image, separate from that
+   rule, and does not change with AbiMatch), under
    its own name, at its checked address. It must also be a section-backed
    `STT_FUNC` definition in our `.text` piece, so that `ld.so` adds the
    load bias to it as to the entry. Every lookup-visible `SHN_ABS`
@@ -1301,12 +1326,17 @@ Each PR is reported before it starts.
    `Image.visible`, which the open boundary's `Open.Private` and
    `Open.Scribble` steps allow today, or change a mapping's protection
    later. The guarantee therefore carries an ongoing premise: from the
-   end of loading to the end of the trace, the checked `JUMP_SLOT`
-   slots and the lookup metadata keep their bytes and stay mapped. The
+   end of loading until the library is unloaded (or the trace ends),
+   the loader state the check relies on keeps its bytes and stays
+   mapped. That is the checked `JUMP_SLOT` slots, the lookup metadata,
+   and what glibc rereads when `dlclose` unloads the library: `.dynamic`
+   (with its `DT_FINI`, `DT_FINI_ARRAY` and `DT_FINI_ARRAYSZ` tags) and
+   the `DT_FINI_ARRAY` table, whose targets the check validates. The
    open boundary states it: those ranges join the ones that
    `Open.Private` and `Open.Scribble` must preserve, like
-   `Image.visible`, so a trace that changes them is outside the
-   guarantee. This changes the contract's statement, and it goes to
+   `Image.visible`, and no listed write (an update to an announced
+   buffer) may touch them either, so a trace that changes them, by a
+   listed write or an unlisted one, is outside the guarantee. This changes the contract's statement, and it goes to
    Kim with the D4 text.
    
    It comes with `tests/link-image.sh` fixtures and one mutant per new
