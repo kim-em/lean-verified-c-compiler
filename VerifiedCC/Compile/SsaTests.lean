@@ -414,11 +414,11 @@ def intTwice : Func :=
 def mxDefs (u : Backend.X64.Mx.Unit) (r : Backend.X64.Mx.VReg) : Nat :=
   (u.funcs.flatMap fun f => f.blocks.flatMap (·.2.body)).countP (·.defs.contains r)
 
-/- Past selection too (SSA.md S3): the constructed `floatTwice` passes the
-pipeline's checks after construction (`checkLinearised`), and selection
+/- Past selection too (SSA.md S3): the constructed `floatTwice` is well formed
+(`Cfg.checkFunc`) and passes the pipeline's checks after construction (`checkLinearised`), and selection
 gives `fx`'s one virtual register two definitions, so the allocator sees
 it outside machine SSA. -/
-#guard (Compile.checkLinearised (unitOf (ssaOf floatTwice))).toBool
+#guard Cfg.checkFunc (ssaOf floatTwice) && (Compile.checkLinearised (unitOf (ssaOf floatTwice))).toBool
 #guard mxDefs (Backend.X64.select (unitOf (ssaOf floatTwice))) (Backend.X64.Select.tempReg fx) == 2
 
 /-- `fx` loaded in one arm of a diamond and stored after the join: one

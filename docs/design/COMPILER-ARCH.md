@@ -471,8 +471,12 @@ the target of its simulation).
   operations as integer ones, slot addresses as `lea` of `Base.slot`,
   symbol addresses as `lea` of `Base.sym`, `alloc`/`free` as nothing,
   calls as `Mx.call`. Total by exhaustive matching (every signature has
-  a case, a placeholder for a refused one); milestone 7 turned these
-  tiles into the baseline rules of the rule DSL. Tiling terminates by a
+  a case, a placeholder for a refused one); milestone 7 turned the
+  expression and straight-line instruction tiles into the baseline
+  rules of the rule DSL, each carrying `RuleSound`. Branches, the other
+  terminators, calls and `alloc`/`free` are instead fixed lowerings
+  (`FixedRule`: a lowering, no pattern and no `RuleSound`), proved in
+  the selection simulation itself. Tiling terminates by a
   separate proof: `Select.selExpr` is well-founded on `sizeOf e`, as a
   matched hole binds a smaller expression (`Pick.hole_lt`). Exhaustive
   matching makes the selector total but is not the coverage check: that
