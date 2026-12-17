@@ -70,6 +70,10 @@ is not available on every runner.
 The milestone-1 driver delegates preprocessing, assembly and linking to the
 host `gcc` (and through it `as` and `ld`). For C input, `lean-c-frontend`
 runs the host `gcc` as its external preprocessor, as its
-`docs/PREPROCESSING.md` specifies. CI uses the `gcc` and binutils
-of `ubuntu-latest`; the benchmark machine's versions are pinned in
-`docs/BENCHMARKS.md`.
+`docs/PREPROCESSING.md` specifies. The pinned host toolchain is GCC 11
+(decision 43; the benchmark machine's exact versions are in
+`docs/BENCHMARKS.md`), and the hosted runner image follows that pin:
+`ci.yml` runs on `ubuntu-22.04`, whose system `gcc` is GCC 11.4, with
+binutils 2.38 and glibc 2.35. A change of the pinned GCC changes the
+runner image with it (`ubuntu-latest`, GCC 15 and binutils 2.45 at
+26.04, failed on toolchain drift, not on lean-cc).
