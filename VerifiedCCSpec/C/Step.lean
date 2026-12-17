@@ -7,6 +7,7 @@ import VerifiedCCSpec.C.Asm
 import VerifiedCCSpec.C.VolRMW
 import VerifiedCCSpec.C.Atomic
 import VerifiedCCSpec.Sem.Behaviour
+import CFrontend.Check.WellTyped
 
 /-!
 # Statements, calls, and the open semantics
@@ -79,6 +80,15 @@ inductive ExprCont where
   /-- An initialiser of the bit-field `bf` of the structure or union at
   offset `off` of the automatic object `b` (C17 6.7.9p11, 6.8p3). -/
   | initBF (b : BlockId) (off : Nat) (bf : BitFieldLayout) (fromFloat : Bool)
+  -- Variable length arrays (docs/C-SEMANTICS.md, *Variable length arrays
+  -- and `alloca`*).
+  /-- The size expression of a variable length array declarator (C11
+  6.7.6.2p5), whose value is stored in the hidden bound object `b`, of
+  type `ty` (`size_t`). -/
+  | vlaBound (b : BlockId) (ty : QualType)
+  /-- The size in bytes of the variable length array object `x`, which is
+  then allocated with alignment `vlaAlign al` (C11 6.2.4p7). -/
+  | vlaAlloc (x : String) (al : Nat)
 
 /-- Statement continuations, within one activation. -/
 inductive Cont where
@@ -234,6 +244,28 @@ def Cont.base : Cont → Cont
   | .endSwitch k => k.base
   | .stmtExpr _ _ _ _ _ k => k.base
 
+/-- Add the block `b` to the blocks of the outermost frame of an
+activation's continuation (`Cont.base`, those of the parameters), whose
+lifetimes end only when the activation returns: the object of a
+`__builtin_alloca` (GCC manual, *Other Builtins*: its lifetime "ends just
+before the calling function returns to its caller ... even when
+`__builtin_alloca` is called within a nested block"), which no `break`,
+`continue`, `goto`, the end of a block or of a statement expression
+frees (`Cont.breakOut`,
+`Cont.continueAt` and `keptPart` keep the base; docs/C-SEMANTICS.md,
+*Variable length arrays and `alloca`*). -/
+def Cont.addBase (b : BlockId) : Cont → Cont
+  | .stop => .stop
+  | .endBlock bs .stop => .endBlock (bs ++ [b]) .stop
+  | .seq rest k => .seq rest (k.addBase b)
+  | .endBlock bs k => .endBlock bs (k.addBase b)
+  | .loopWhile c body k => .loopWhile c body (k.addBase b)
+  | .loopDo body c k => .loopDo body c (k.addBase b)
+  | .loopFor c st body i k => .loopFor c st body i (k.addBase b)
+  | .initRest b' ty steps k => .initRest b' ty steps (k.addBase b)
+  | .endSwitch k => .endSwitch (k.addBase b)
+  | .stmtExpr bs v body e c k => .stmtExpr bs v body e c (k.addBase b)
+
 /-- The blocks of the objects `xs` of a block, if they are among the
 blocks `keep` of the scopes the jump starts in: the block encloses the
 jump, and stays. (The frontend gives every object of a function a
@@ -376,11 +408,54 @@ with a `const`-qualified type is undefined, through any lvalue, so
 written by initialisation (`Mem.Initialise`), which is no modification. -/
 def localKind (t : QualType) : BlockKind := .object (!constObj t)
 
+/-- The kind of a variable length array's block: writable unless it is
+`const` at any depth of its dimensions (`vlaConst`; C11 6.7.3p6, p9). -/
+def vlaKind (t : QualType) : BlockKind := .object (!vlaConst t)
+
+/-- The exact size of the variable length array type `t` is known
+(`vlaExact`, in the activation's unit). -/
+def VlaSizeKnown (L : Linked) (a : Act) (m : Mem) (t : CType) : Prop :=
+  ∃ P e, L.units[a.unit]? = some P ∧ vlaExact L.target P a m t = some e
+
+/-- The size `s` computed for a variable length array of type `t` is
+its exact size, at most `PTRDIFF_MAX`. The cap is a limit of the
+frontend and of this model, not of C17 (lean-c-frontend `docs/AST.md`,
+*Variably modified types*: a size whose product exceeds the target's
+limits is undefined; its interpreter checks the same; docs/C-SEMANTICS.md,
+*Variable length arrays and `alloca`*, a model choice). -/
+def VlaSizeOk (L : Linked) (a : Act) (m : Mem) (t : CType) (s : Int) : Prop :=
+  ∃ P e, L.units[a.unit]? = some P ∧ vlaExact L.target P a m t = some e ∧ s = e ∧ s ≤ L.target.intMax .long
+
+/-- The operands of the node `n` that are unsequenced with each other:
+all of `kids`, except that the element size of pointer arithmetic on a
+pointer to a variable length array, the third, is sequenced after the
+two operands (`Red.vmStride`), so it is left out. -/
+def unseqKids (n : ExprNode) (kids : List RExpr) : List RExpr :=
+  if (vmStride n).isSome then kids.take 2 else kids
+
+theorem unseqKids_getElem? {n : ExprNode} {kids : List RExpr} {i : Nat} {k : RExpr}
+    (h : (unseqKids n kids)[i]? = some k) : kids[i]? = some k := by
+  unfold unseqKids at h
+  first
+  | exact h
+  | split at h
+    · rw [List.getElem?_take] at h
+      split at h
+      · exact h
+      · cases h
+    · exact h
+
+theorem KidsConflict.of_unseq {n : ExprNode} {kids : List RExpr} (h : KidsConflict (unseqKids n kids)) :
+    KidsConflict kids := by
+  obtain ⟨i, j, ki, kj, hij, hi, hj, hc⟩ := h
+  exact ⟨i, j, ki, kj, hij, unseqKids_getElem? hi, unseqKids_getElem? hj, hc⟩
+
 /-- Some node at an evaluable position of `e` has unsequenced operands
-that have made conflicting accesses (C11 6.5p2, `KidsConflict`): the
-evaluation is undefined (`Step.exprConflictUB`), and makes no other step. -/
+that have made conflicting accesses (C11 6.5p2, `KidsConflict` of
+`unseqKids`): the evaluation is undefined (`Step.exprConflictUB`), and
+makes no other step. -/
 def ExprConflict (e : RExpr) : Prop :=
-  ∃ n ty kids r' e', Plug e (.op n ty kids) r' e' ∧ KidsConflict kids
+  ∃ n ty kids r' e', Plug e (.op n ty kids) r' e' ∧ KidsConflict (unseqKids n kids)
 
 /-- A volatile access with its operands evaluated (docs/C-SEMANTICS.md,
 *Volatile accesses*): the lvalue conversion of a volatile-qualified
@@ -455,15 +530,16 @@ def initPre (ty : QualType) (steps : Array InitStep) : List InitStep :=
 entry creates new instances, with indeterminate values, 6.7.9p10). An
 object that no placement can hold is undefined, as an explicit
 restriction of the supported domain ("object too large to place", the
-spike's rule). A `const` object's block is read-only (`localKind`); its
-alignment is `localAlign`'s. -/
+spike's rule). A `const` object's block is read-only (`localKind`), and
+records the bytes of its volatile-qualified subobjects (`volRanges`,
+`Mem.Block.volatile`); its alignment is `localAlign`'s. -/
 inductive AllocLocals : Act → Mem → List String → Act → Mem → List BlockId → Prop
   | nil {a m} : AllocLocals a m [] a m []
   | cons {a m x xs lv n a' m' bs} : a.localVar x = some lv → objSize L.target (L.comps a.unit) lv.type.ty = some n →
-      (∃ pl, Mem.Consistent (m.alloc n (localAlign L.target (L.comps a.unit) lv) (localKind lv.type)).1 pl) →
-      AllocLocals (a.bind x (m.alloc n (localAlign L.target (L.comps a.unit) lv) (localKind lv.type)).2)
-        (m.alloc n (localAlign L.target (L.comps a.unit) lv) (localKind lv.type)).1 xs a' m' bs →
-      AllocLocals a m (x :: xs) a' m' ((m.alloc n (localAlign L.target (L.comps a.unit) lv) (localKind lv.type)).2 :: bs)
+      (∃ pl, Mem.Consistent (m.alloc n (localAlign L.target (L.comps a.unit) lv) (volRanges L.target (L.comps a.unit) n lv.type) (localKind lv.type)).1 pl) →
+      AllocLocals (a.bind x (m.alloc n (localAlign L.target (L.comps a.unit) lv) (volRanges L.target (L.comps a.unit) n lv.type) (localKind lv.type)).2)
+        (m.alloc n (localAlign L.target (L.comps a.unit) lv) (volRanges L.target (L.comps a.unit) n lv.type) (localKind lv.type)).1 xs a' m' bs →
+      AllocLocals a m (x :: xs) a' m' ((m.alloc n (localAlign L.target (L.comps a.unit) lv) (volRanges L.target (L.comps a.unit) n lv.type) (localKind lv.type)).2 :: bs)
 
 /-- A jump enters the frames `fs` (outermost first) on top of `k`, the
 continuation of the construct it jumps into: every block on the way in
@@ -512,17 +588,17 @@ def entryVal (T : Target) (inc decl : CType) (v : Val) : Val :=
 them (C11 6.9.1p10: each parameter is an automatic object, assigned the
 value of its argument on entry, `entryVal`; the assignment initialises
 it, so a `const` parameter, read-only afterwards, `localKind`, is
-assigned too). -/
+assigned too; a `volatile` one's bytes are volatile, `volRanges`). -/
 inductive BindParams : Act → Mem → List Param → List Val → Act → Mem → List BlockId → Prop
   | nil {a m} : BindParams a m [] [] a m []
   | cons {a m p ps v vs n c al m₂ a' m' bs} : sizeOf L.target p.var.type.ty = some n →
       accessOf L.target p.var.type = some (c, al) →
-      (∃ pl, Mem.Consistent (m.alloc n p.var.align (localKind p.var.type)).1 pl) →
-      (m.alloc n p.var.align (localKind p.var.type)).1.Initialise c al
-        (.blk (m.alloc n p.var.align (localKind p.var.type)).2 0)
-        (entryVal L.target p.incoming.ty p.var.type.ty v) (m.alloc n p.var.align (localKind p.var.type)).2 0 m₂ →
-      BindParams (a.bind p.var.name (m.alloc n p.var.align (localKind p.var.type)).2) m₂ ps vs a' m' bs →
-      BindParams a m (p :: ps) (v :: vs) a' m' ((m.alloc n p.var.align (localKind p.var.type)).2 :: bs)
+      (∃ pl, Mem.Consistent (m.alloc n p.var.align (volRanges L.target (L.comps a.unit) n p.var.type) (localKind p.var.type)).1 pl) →
+      (m.alloc n p.var.align (volRanges L.target (L.comps a.unit) n p.var.type) (localKind p.var.type)).1.Initialise c al
+        (.blk (m.alloc n p.var.align (volRanges L.target (L.comps a.unit) n p.var.type) (localKind p.var.type)).2 0)
+        (entryVal L.target p.incoming.ty p.var.type.ty v) (m.alloc n p.var.align (volRanges L.target (L.comps a.unit) n p.var.type) (localKind p.var.type)).2 0 m₂ →
+      BindParams (a.bind p.var.name (m.alloc n p.var.align (volRanges L.target (L.comps a.unit) n p.var.type) (localKind p.var.type)).2) m₂ ps vs a' m' bs →
+      BindParams a m (p :: ps) (v :: vs) a' m' ((m.alloc n p.var.align (volRanges L.target (L.comps a.unit) n p.var.type) (localKind p.var.type)).2 :: bs)
   /-- As `cons`, for a parameter whose declared floating type is not the
   floating type its argument is passed as: a K&R `float` parameter, whose
   argument is a `double` (promoted by a call without a prototype,
@@ -539,14 +615,14 @@ inductive BindParams : Act → Mem → List Param → List Val → Act → Mem �
   dialect has the default environment (docs/PROFILE.md). -/
   | consFlt {a m p ps v vs n c al m₂ a' m' bs fk₁ fk₂ f₁ f₂ v'} : sizeOf L.target p.var.type.ty = some n →
       accessOf L.target p.var.type = some (c, al) →
-      (∃ pl, Mem.Consistent (m.alloc n p.var.align (localKind p.var.type)).1 pl) →
+      (∃ pl, Mem.Consistent (m.alloc n p.var.align (volRanges L.target (L.comps a.unit) n p.var.type) (localKind p.var.type)).1 pl) →
       p.incoming.ty.nonAtomic = .float fk₁ → p.var.type.ty.nonAtomic = .float fk₂ → fk₁ ≠ fk₂ →
       fltFmt L.target fk₁ = some f₁ → fltFmt L.target fk₂ = some f₂ → FltConv f₁ f₂ v v' →
-      (m.alloc n p.var.align (localKind p.var.type)).1.Initialise c al
-        (.blk (m.alloc n p.var.align (localKind p.var.type)).2 0)
-        v' (m.alloc n p.var.align (localKind p.var.type)).2 0 m₂ →
-      BindParams (a.bind p.var.name (m.alloc n p.var.align (localKind p.var.type)).2) m₂ ps vs a' m' bs →
-      BindParams a m (p :: ps) (v :: vs) a' m' ((m.alloc n p.var.align (localKind p.var.type)).2 :: bs)
+      (m.alloc n p.var.align (volRanges L.target (L.comps a.unit) n p.var.type) (localKind p.var.type)).1.Initialise c al
+        (.blk (m.alloc n p.var.align (volRanges L.target (L.comps a.unit) n p.var.type) (localKind p.var.type)).2 0)
+        v' (m.alloc n p.var.align (volRanges L.target (L.comps a.unit) n p.var.type) (localKind p.var.type)).2 0 m₂ →
+      BindParams (a.bind p.var.name (m.alloc n p.var.align (volRanges L.target (L.comps a.unit) n p.var.type) (localKind p.var.type)).2) m₂ ps vs a' m' bs →
+      BindParams a m (p :: ps) (v :: vs) a' m' ((m.alloc n p.var.align (volRanges L.target (L.comps a.unit) n p.var.type) (localKind p.var.type)).2 :: bs)
   /-- A structure or union parameter (milestone 4, the ABI step): its
   object holds the argument's bytes, its padding bytes taking unspecified
   values (`PadStore`, 6.2.6.1p6; `Mem.InitAgg`). The parameter is
@@ -558,12 +634,12 @@ inductive BindParams : Act → Mem → List Param → List Val → Act → Mem �
   | consAgg {a m p ps c bs ws vs n m₂ a' m' bs'} : p.var.type.ty = .composite c →
       ¬ VolIn (L.comps a.unit) p.var.type →
       objSize L.target (L.comps a.unit) p.var.type.ty = some n → 0 < n →
-      (∃ pl, Mem.Consistent (m.alloc n p.var.align (localKind p.var.type)).1 pl) →
+      (∃ pl, Mem.Consistent (m.alloc n p.var.align (volRanges L.target (L.comps a.unit) n p.var.type) (localKind p.var.type)).1 pl) →
       PadStore L.target (L.comps a.unit) p.var.type.ty bs ws →
-      (m.alloc n p.var.align (localKind p.var.type)).1.InitAgg n p.var.align
-        (.blk (m.alloc n p.var.align (localKind p.var.type)).2 0) ws (m.alloc n p.var.align (localKind p.var.type)).2 0 m₂ →
-      BindParams (a.bind p.var.name (m.alloc n p.var.align (localKind p.var.type)).2) m₂ ps vs a' m' bs' →
-      BindParams a m (p :: ps) (.agg bs :: vs) a' m' ((m.alloc n p.var.align (localKind p.var.type)).2 :: bs')
+      (m.alloc n p.var.align (volRanges L.target (L.comps a.unit) n p.var.type) (localKind p.var.type)).1.InitAgg n p.var.align
+        (.blk (m.alloc n p.var.align (volRanges L.target (L.comps a.unit) n p.var.type) (localKind p.var.type)).2 0) ws (m.alloc n p.var.align (volRanges L.target (L.comps a.unit) n p.var.type) (localKind p.var.type)).2 0 m₂ →
+      BindParams (a.bind p.var.name (m.alloc n p.var.align (volRanges L.target (L.comps a.unit) n p.var.type) (localKind p.var.type)).2) m₂ ps vs a' m' bs' →
+      BindParams a m (p :: ps) (.agg bs :: vs) a' m' ((m.alloc n p.var.align (volRanges L.target (L.comps a.unit) n p.var.type) (localKind p.var.type)).2 :: bs')
 
 /-- Every structure or union type among `ts` has a known padding layout
 (`LaidOut`, with the unit's table `cs`). A value of a structure or union
@@ -952,18 +1028,19 @@ inductive CallStep (log : List Event) : RExpr → ExprCont → Cont → Act → 
       BindParams L (Act.start u d body) m body.params.toList (vs.take body.params.size) a' m' bs →
       vaFixed L.target 0 0 (body.params.toList.map (·.incoming.ty.nonAtomic)) = some (gp, o) →
       vaLayout L.target gp o
-        (vaArgsOf a.unit ((args.toList.map (·.ty.ty)).drop body.params.size) (vs.drop body.params.size)) =
+        (vaArgsOf a.unit ((args.toList.map (snapLens a m ·.ty.ty)).drop body.params.size)
+          (vs.drop body.params.size)) =
         some (lay, osz) →
-      (∃ pl, Mem.Consistent ((m'.alloc vaRegSaveSize 16).1.alloc (max osz 1) 16).1 pl) →
+      (∃ pl, Mem.Consistent ((m'.alloc vaRegSaveSize 16 []).1.alloc (max osz 1) 16 []).1 pl) →
       L.target.vaList = .sysvX86_64 →
       CallStep log e c k a stk m none
         (.stmt (if hasVolParam body then volEntry body else body.body)
-          (.endBlock (bs ++ [(m'.alloc vaRegSaveSize 16).2, ((m'.alloc vaRegSaveSize 16).1.alloc (max osz 1) 16).2]) .stop)
-          { a' with va := some ⟨(m'.alloc vaRegSaveSize 16).2, ((m'.alloc vaRegSaveSize 16).1.alloc (max osz 1) 16).2, gp,
+          (.endBlock (bs ++ [(m'.alloc vaRegSaveSize 16 []).2, ((m'.alloc vaRegSaveSize 16 []).1.alloc (max osz 1) 16 []).2]) .stop)
+          { a' with va := some ⟨(m'.alloc vaRegSaveSize 16 []).2, ((m'.alloc vaRegSaveSize 16 []).1.alloc (max osz 1) 16 []).2, gp,
               vaGpEnd, o⟩ }
           (.internal e' c k a :: stk)
-          (((m'.alloc vaRegSaveSize 16).1.alloc (max osz 1) 16).1.vaInstall (m'.alloc vaRegSaveSize 16).2
-            ((m'.alloc vaRegSaveSize 16).1.alloc (max osz 1) 16).2 lay))
+          (((m'.alloc vaRegSaveSize 16 []).1.alloc (max osz 1) 16 []).1.vaInstall (m'.alloc vaRegSaveSize 16 []).2
+            ((m'.alloc vaRegSaveSize 16 []).1.alloc (max osz 1) 16 []).2 lay))
   /-- A call to a function of the environment: the call's function type
   must be compatible with the function's type, with which every
   declaration of it in the units is compatible (6.5.2.2p9, 6.2.7p2;
@@ -1374,8 +1451,12 @@ inductive Step : State → Option Event → State → Prop
   target (`Enter`): the blocks it enters begin, with new instances of
   their objects, of indeterminate value; the blocks it neither leaves
   nor enters keep theirs. Control continues at the labelled statement
-  (6.8.6.1p2). A jump into the scope of a variably modified object is a
-  constraint violation (6.8.6.1p1); VLAs are outside the slice. -/
+  (6.8.6.1p2). A jump into the scope of an identifier of variably
+  modified type is a constraint violation (6.8.6.1p1). This rule does not
+  check it: it relies on the frontend's validation, which rejects such a
+  jump except over a typedef that sets no bound (docs/C-SEMANTICS.md,
+  *Variable length arrays and `alloca`*; lean-c-frontend#150), and it
+  follows any path the tree gives. -/
   | gotoS {l k a stk m fs t k₁ rest a' m' k'} : seek (.label l) a.body.body = some (fs, t) →
       keptPart a k.scopes fs k.base = (k₁, rest) → (∀ b ∈ k.scopes, b ∈ k₁.scopes) →
       Enter L a m rest k₁ a' m' k' → Step (.stmt (.goto l) k a stk m) none (.stmt t k' a' stk m')
@@ -1384,6 +1465,109 @@ inductive Step : State → Option Event → State → Prop
   | gotoUB {l k a stk m fs t k₁ rest} : seek (.label l) a.body.body = some (fs, t) →
       keptPart a k.scopes fs k.base = (k₁, rest) → (∀ b ∈ k.scopes, b ∈ k₁.scopes) → PathSized L a rest →
       (¬ ∃ a' m' k', Enter L a m rest k₁ a' m' k') → Step (.stmt (.goto l) k a stk m) none .wrong
+  -- Variable length arrays and `alloca` (docs/C-SEMANTICS.md, *Variable
+  -- length arrays and `alloca`*; lean-c-frontend `docs/AST.md`, *Variably
+  -- modified types*).
+  /-- The size expression of a variable length array declarator is
+  evaluated where the declarator is reached (C11 6.7.6.2p5, 6.8p3), for
+  the hidden bound object `bnd`, each bound on its own, settled before the
+  next: a frontend and model choice. C17 does not make a size expression
+  a full expression (6.8p4 excludes declarators); the sequence point is at
+  the end of the full declarator (6.7.6p3), so `int a[n++][n++];` is
+  undefined in C17 and not here (docs/C-SEMANTICS.md). -/
+  | vlaBoundS {bnd e k a stk m b lv} : a.locals bnd = some b → a.localVar bnd = some lv →
+      Step (.stmt (.vlaBound bnd e) k a stk m) none (.expr (.src e) (.vlaBound b lv.type) k a stk m)
+  /-- A positive size is stored in the bound object, converted to its type
+  `size_t` (lean-c-frontend `docs/AST.md`: the bound holds the value
+  converted). -/
+  | vlaBoundV {n fp b ty k a stk m kb c al m'} : 0 < n → ty.ty = .int kb → InRange L.target kb n →
+      accessOf L.target ty = some (c, al) →
+      m.Initialise c al (.blk b 0) (.int (convInt L.target kb n)) b 0 m' →
+      Step (.expr (.val (.int n) fp) (.vlaBound b ty) k a stk m) none (.stmt .null k a stk m')
+  /-- A size that is not positive is undefined (C11 6.7.6.2p5: "each time
+  it is evaluated it shall have a value greater than zero"), as is one
+  that `size_t` cannot hold (lean-c-frontend `docs/AST.md`, *Variably
+  modified types*) and an indeterminate one (docs/C-SEMANTICS.md,
+  *Uninitialised reads*). -/
+  | vlaBoundUB {v fp b ty k a stk m kb} : ty.ty = .int kb → (∀ n, v = .int n → n ≤ 0 ∨ ¬ InRange L.target kb n) →
+      Step (.expr (.val v fp) (.vlaBound b ty) k a stk m) none .wrong
+  /-- The declaration of a variable length array is reached: its size, the
+  frontend's canonical size expression of its type (from the saved
+  bounds, in `size_t`), is evaluated as a full expression. -/
+  | vlaAllocS {x e al k a stk m} :
+      Step (.stmt (.vlaAlloc x e al) k a stk m) none (.expr (.src e) (.vlaAlloc x al) k a stk m)
+  /-- The lifetime of a variable length array begins at its declaration
+  (C11 6.2.4p7): a new block of the computed size, with indeterminate
+  contents (6.2.4p6, 6.7.9p10), read-only if its element type is `const`
+  at any depth (`vlaKind`), aligned to at least 16 (`vlaAlign`, System V AMD64 ABI
+  §3.1.2), with the bytes of its volatile-qualified elements volatile
+  (`volRanges`, of the exact size, as for any automatic object: the
+  extra byte of an array of no bytes, `vlaBytes`, is not an element's,
+  and is not volatile), which the activation now gives to `x`. -/
+  | vlaAllocV {s fp x al k a stk m lv} : a.localVar x = some lv →
+      VlaSizeOk L a m lv.type.ty s →
+      (∃ pl, Mem.Consistent (m.alloc (vlaBytes s) (vlaAlign al) (volRanges L.target (L.comps a.unit) s.toNat lv.type) (vlaKind lv.type)).1 pl) →
+      Step (.expr (.val (.int s) fp) (.vlaAlloc x al) k a stk m) none
+        (.stmt .null k (a.bind x (m.alloc (vlaBytes s) (vlaAlign al) (volRanges L.target (L.comps a.unit) s.toNat lv.type) (vlaKind lv.type)).2) stk
+          (m.alloc (vlaBytes s) (vlaAlign al) (volRanges L.target (L.comps a.unit) s.toNat lv.type) (vlaKind lv.type)).1)
+  /-- A variable length array whose computed size is not its exact size
+  (the `size_t` product wrapped) or exceeds `PTRDIFF_MAX` is undefined
+  (`VlaSizeOk`), and so is one that no placement can hold, as for any
+  automatic object (explicit restriction: docs/C-SEMANTICS.md,
+  *Restrictions*, 1). One whose exact size is not known (`VlaSizeKnown`:
+  an element type the frontend does not size) is stuck, outside the
+  slice. The semantics has no other bound on the stack: the
+  target's stack exhaustion is its own behaviour (PLAN.md, *Finite
+  stack*). -/
+  | vlaAllocUB {v fp x al k a stk m lv} : a.localVar x = some lv → VlaSizeKnown L a m lv.type.ty →
+      (¬ ∃ s, v = .int s ∧ VlaSizeOk L a m lv.type.ty s ∧
+        ∃ pl, Mem.Consistent (m.alloc (vlaBytes s) (vlaAlign al) (volRanges L.target (L.comps a.unit) s.toNat lv.type) (vlaKind lv.type)).1 pl) →
+      Step (.expr (.val v fp) (.vlaAlloc x al) k a stk m) none .wrong
+  /-- The end of a block that allocated the variable length arrays `names`:
+  execution leaves their scope, and their lifetimes end (C11 6.2.4p7). -/
+  | vlaFreeS {names k a stk m bs} : names.toList.mapM a.locals = some bs →
+      Step (.stmt (.vlaFree names) k a stk m) none (.stmt .null k a stk (m.freeAll bs))
+  /-- A jump (`goto`, `break`, `continue`, `return`) out of the scope of
+  the variable length arrays `names` (C11 6.2.4p7: their lifetimes end
+  when execution leaves the scope): their blocks join the continuation as
+  a block left by the jump, so the jump frees them as it frees the blocks
+  it leaves (`breakOut`, `continueAt`, `gotoLeave`), and a `return` after
+  evaluating its value and checking it (`retInternal`, `retOut`), as for
+  any automatic object. They are live objects (they are in scope; the
+  premise records it, so that the continuation's blocks stay objects). -/
+  | vlaExitS {names j k a stk m bs} : names.toList.mapM a.locals = some bs → (∀ b ∈ bs, m.isLiveObject b) →
+      Step (.stmt (.vlaExit names j) k a stk m) none (.stmt j (.endBlock bs k) a stk m)
+  /-- The declaration of an object of variably modified type that is not a
+  variable length array (a pointer to one), or of a block-scope `static`
+  one: nothing happens at run time (its bounds were set before it). -/
+  | vmDeclS {x k a stk m} : Step (.stmt (.vmDecl x) k a stk m) none (.stmt .null k a stk m)
+  | vmStaticS {g t k a stk m} : Step (.stmt (.vmStatic g t) k a stk m) none (.stmt .null k a stk m)
+  /-- `__builtin_alloca(n)` (GCC manual, *Other Builtins*), in a unit
+  elaborated with its declaration (`IsAlloca`, `allocaDecl`): a new object
+  of `n` bytes, indeterminate, with no declared type and so no volatile
+  bytes, aligned to `allocaAlign`, whose lifetime
+  ends when the activation returns (`Cont.addBase`); the value is a
+  pointer to its first byte. `n = 0` gives a block of one byte
+  (`vlaBytes`): a pointer of its own, not null. A
+  function call in GCC's manual, it is sequenced as one: its operand's
+  accesses are settled, by the call (C11 6.5.2.2p10,
+  `Footprint.settleCall`, as in `Step.retInternal`), and so are the
+  evaluated first operands of the sequenced operators around it
+  (`PlugRet`: `x += (x = 3, __builtin_alloca(1) != 0)` is defined). -/
+  | alloca {e args nm fe ty n fp e' c k a stk m P} : ¬ ExprConflict e → L.units[a.unit]? = some P →
+      IsAlloca P nm →
+      PlugRet e (.op (.builtin .embedder args nm fe) ty [.val (.int n) fp])
+        (.val (.ptr (.blk (m.alloc (vlaBytes n) allocaAlign []).2 0)) fp.settleCall) e' →
+      (∃ pl, Mem.Consistent (m.alloc (vlaBytes n) allocaAlign []).1 pl) →
+      Step (.expr e c k a stk m) none (.expr e' c (k.addBase (m.alloc (vlaBytes n) allocaAlign []).2) a stk
+        (m.alloc (vlaBytes n) allocaAlign []).1)
+  /-- An `alloca` that no placement can hold is undefined (explicit
+  restriction, as `vlaAllocUB`; the C side has no stack bound), as is one
+  of an indeterminate size. -/
+  | allocaUB {e args nm fe ty kids r' e' c k a stk m P} : L.units[a.unit]? = some P → IsAlloca P nm →
+      Plug e (.op (.builtin .embedder args nm fe) ty kids) r' e' → (∀ k ∈ kids, k.done.isSome) →
+      (¬ ∃ n fp, kids = [.val (.int n) fp] ∧ ∃ pl, Mem.Consistent (m.alloc (vlaBytes n) allocaAlign []).1 pl) →
+      Step (.expr e c k a stk m) none .wrong
   -- Expressions.
   /-- One redex step, at any evaluable position; a builtin's value fills
   its position as a returning call's does (`PlugRed`). -/
@@ -1397,7 +1581,7 @@ inductive Step : State → Option Event → State → Prop
   range, C11 6.3.2.3p6). -/
   | exprUBSome {e r r' e' c k a stk m} : Plug e r r' e' → RedUB ⟨L, a⟩ r m → Step (.expr e c k a stk m) none .wrong
   /-- Two unsequenced operands of a node at an evaluable position have
-  made conflicting accesses (C11 6.5p2, `KidsConflict`): undefined as soon
+  made conflicting accesses (C11 6.5p2, `ExprConflict`): undefined as soon
   as they are made, before the operands are values, so before any later
   call in them (`(i++, f()) + (i++, g())` is undefined before `f` or `g`
   is called, after both increments). Once a conflict is there, nothing
@@ -1405,8 +1589,7 @@ inductive Step : State → Option Event → State → Prop
   (`exprStep` and `call` need `¬ ExprConflict`), so `(i++, stop()) +
   (i++, 0)` cannot call `stop` after both increments; the only step is
   to undefined behaviour. -/
-  | exprConflictUB {e n ty kids r' e' c k a stk m} : Plug e (.op n ty kids) r' e' → KidsConflict kids →
-      Step (.expr e c k a stk m) none .wrong
+  | exprConflictUB {e c k a stk m} : ExprConflict e → Step (.expr e c k a stk m) none .wrong
   /-- A call starts (`CallStep`) unless a read-modify-write in another
   operand has made its read and not its store (`RExpr.rmwOpen`: a pending
   store of `++`, `--` or a compound assignment, or a compound's held
@@ -1474,8 +1657,10 @@ inductive Step : State → Option Event → State → Prop
       Step (.expr e c k a stk m) none .wrong
   /-- An atomic operation that may be undefined although it has a step
   (`AtomicUBSome`: a floating read-modify-write with a result that does
-  not convert back), as `Step.exprUBSome`, and not while a
-  read-modify-write is in progress. -/
+  not convert back, a compare-exchange's undefined write-back, or its
+  `*expected` read through a non-volatile lvalue of an object defined
+  `volatile`), as `Step.exprUBSome`, and not while a read-modify-write
+  is in progress. -/
   | atomicUBSome {e r r' e' c k a stk m} : Plug e r r' e' → AtomicUBSome ⟨L, a⟩ r m → e.rmwOpen = false →
       Step (.expr e c k a stk m) none .wrong
   /-- A call whose operands are evaluated but which cannot be made is
@@ -2027,6 +2212,46 @@ inductive Step : State → Option Event → State → Prop
       (E.contract f).allowed log args hist (.extRet r ops) → m.EnvOps E.imageArea ops m₁ → OfAbiRet L (L.comps a.unit) (L.enums a.unit) m₁ rt.ty.nonAtomic r m₂ v →
       (∃ d ∈ L.funDecls ⟨none, f⟩, d.2.noreturn = true) →
       Step (.wait (.pending f args hist rt e c k a :: stk) m) (some (.extRet r ops)) .wrong
+  -- Milestone 4, volatile.
+  /-- A read-write register output of an `asm` statement through a
+  non-volatile lvalue that touches an object defined `volatile`
+  (`VolTouch`, as `RedUB.volObj` judges an access): `"+r"(*(int *)&v)`
+  for `volatile int v`. The semantics reads it before the block
+  (`AsmArgs.outRW`), as an ordinary lvalue of its type, so the program
+  accesses the object through a non-volatile lvalue (C17 6.7.3p6):
+  undefined once every operand is evaluated, at the bytes the read would
+  touch (`Mem.Resolve`, as `asmEnter`'s `AsmArgs` resolves them), whether
+  or not the block could start, when the operands have a meaning
+  (`AsmItemsOK`) and the register outputs do not overlap
+  (`AsmOutsDisjoint`; otherwise the block is a refusal, as for `asmUB`),
+  all in one complete placement (`Mem.RevealMore`, `Mem.AllPlaced`, as
+  for `asmUB`: an output aligned in only some placements resolves, and
+  may overlap another, only once the placement is fixed). A
+  write-only one (`"=r"`) is only stored
+  to after the block (`asmRetVolUB`); a memory operand is accessed by the
+  block itself, not by the program's C code. -/
+  | asmVolUB {r fp info outs ins res i k a stk m m₀ rs e p fq c al b off blk} {j : Nat} {it : AsmItem} : r.done = some fp →
+      res.set i (some r) = rs.map some → outs[j]? = some e → (asmItems info outs ins rs)[j]? = some it →
+      it.regOut L.target = true → it.rw = true → it.res = .loc p fq → it.ty.quals.volatile = false →
+      accessOf L.target it.ty = some (c, al) → m₀.Resolve (m₀.norm p) c.size al b off → m₀.blocks b = some blk →
+      VolTouch ⟨L, a⟩ (some e) blk off c.size → AsmOutsDisjoint L.target m₀ (asmItems info outs ins rs) →
+      AsmItemsOK L.target (L.comps a.unit) (asmItems info outs ins rs) → Mem.RevealMore m m₀ → m₀.AllPlaced →
+      Step (.expr r (.asmOp info outs ins res i) k a stk m) none .wrong
+  /-- The block ends as `asmRet` would end it, and a register output's
+  store after it (`AsmStores`, of a non-volatile type: `AsmItemsOK`)
+  touches an object defined `volatile`: `"=r"(*(int *)&v)` for `volatile
+  int v` stores through a non-volatile lvalue (C17 6.7.3p6), undefined
+  after the block's end; a block that never ends stores nothing. The
+  destinations keep no lvalue, so this is judged by the bytes
+  (`VolHit`): an output `u.i` of `union { volatile int v; int i; } u`
+  is undefined here, though `VolTouch` by designation finds no volatile
+  object (stricter than C17; the compiler's intake refuses every `asm`
+  statement, docs/C-SEMANTICS.md, *Inline assembly*). -/
+  | asmRetVolUB {info ins hist rs ds k a stk m outs ops m₁ m₂ vs p ty c al b off blk} :
+      (E.asm info).allowed log ins hist (.asmRet outs ops none) → m.AsmOps E.imageArea (asmMemory info) rs ops m₁ →
+      OfAbiList L.target (L.comps a.unit) (L.enums a.unit) m₁ (ds.map (·.2.ty)) outs m₂ vs → (p, ty) ∈ ds → accessOf L.target ty = some (c, al) →
+      m₂.Resolve (m₂.norm p) c.size al b off → m₂.blocks b = some blk → VolHit blk.volatile off c.size →
+      Step (.wait (.asm info ins hist rs ds k a :: stk) m) (some (.asmRet outs ops none)) .wrong
 
 end Semantics
 

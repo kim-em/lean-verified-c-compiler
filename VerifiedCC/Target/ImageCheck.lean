@@ -94,8 +94,9 @@ the file is `L`'s initial memory (`InitMem`, the `init` part), none of
 of `X64.Loaded.code`), no writable or executable segment meets `L`'s
 `.rodata` hull (the first of the image's `readOnly` ranges when there
 are `.rodata` pieces; its `PT_GNU_RELRO` ranges, `Linked.relro`, may lie
-in a writable segment, which the loader makes read-only after
-relocation: `relroMapProblems` asks only that their pages be mapped, and
+in a writable segment, of which the loader makes only the rounded range
+read-only after relocation, the segment's other pages staying writable:
+`relroMapProblems` asks only that their pages be mapped, and
 `dynamicProblems` what they may meet), the externals' addresses satisfy `BoundaryAddrs`,
 and the entry point is the startup code's.
 

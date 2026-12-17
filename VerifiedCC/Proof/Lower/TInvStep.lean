@@ -10,14 +10,14 @@ import VerifiedCC.Proof.Lower.Acts
 
 `TInv` (`TInv.lean`): the statement, expression and continuations of
 every activation of a C state have the typing facts of `Typed`. It is
-preserved by every step of the C semantics of units with `Typed`
-(`TInv.cstep`): statements start their parts (`Typed.stmt` of each
+preserved by every step of the C semantics of units with `TypedAt fl`
+from a state with the progress invariant at the same flag
+(`TInvAt.cstep`): statements start their parts (`Typed.stmt` of each
 statement form), continuations hand on theirs (`TypedK`), the value of a
 full expression is used as its typed context (`TypedC`) says, redex
 steps keep the source parts typed (`TInv.rstep`), calls suspend the
 caller with a hole (`plug_TR`) and enter a typed definition
-(`tinv_entry`), and returns fill the hole. All of it holds at either flag
-of the floats slice (`TInvAt.cstep`, for units with `TypedAt fl`).
+(`tinv_entry`), and returns fill the hole.
 
 Owner: lane A (`Lower.correct`).
 -/
@@ -298,9 +298,9 @@ theorem enter_same {L : C.Linked} {a a' : C.Act} {m m' : C.Mem} {fs : List C.Pat
     exact ⟨ih.1.trans h₁, ih.2.1.trans h₂, ih.2.2.trans h₃⟩
 
 /-- **Every C step keeps the typing invariant**, for units with
-`Typed`. -/
+`TypedAt fl`, from a state with `Progress.SInvAt fl`. -/
 theorem TInvAt.cstep (hT : ∀ P ∈ ps, TypedAt fl P) {E : C.EnvSpec} {log : List C.Event} {s s' : C.State} {l}
-    (h : C.Step (srcL ps) E log s l s') (hsi : Progress.SInv (srcL ps) s) (hs : TInvAt ps fl s) : TInvAt ps fl s' := by
+    (h : C.Step (srcL ps) E log s l s') (hsi : Progress.SInvAt fl (srcL ps) s) (hs : TInvAt ps fl s) : TInvAt ps fl s' := by
   cases h with
   | nullSeq =>
     exact ⟨hs.1.mono fun _ _ ⟨_, h⟩ => by
@@ -319,6 +319,17 @@ theorem TInvAt.cstep (hT : ∀ P ∈ ps, TypedAt fl P) {E : C.EnvSpec} {log : Li
     simp only [Typed.stmt, Typed.stmts, Bool.and_eq_true] at h₁; exact h₁.2
   | blockUB => trivial
   | trap => trivial
+  -- Variable length arrays and `alloca` are outside the slice.
+  | vlaBoundS | vlaAllocS | vlaFreeS | vlaExitS | vmDeclS | vmStaticS =>
+    obtain ⟨-, -, P, B, -, hg, -⟩ := hsi
+    simp [Progress.GoodSAt, Typed.stmt] at hg
+  | vlaBoundV | vlaAllocV =>
+    obtain ⟨-, -, P, B, -, -, -, -, hc, -⟩ := hsi
+    exact hc.elim
+  | vlaBoundUB | vlaAllocUB | allocaUB => trivial
+  | alloca _ _ _ hp =>
+    obtain ⟨-, -, -, -, -, he, -⟩ := hsi
+    exact (Progress.not_GR_embedder (Progress.plugRet_GR hp he).1).elim
   | @initS x steps _ a _ _ _ lv _ hlv =>
     obtain ⟨⟨P, hP, h₁, h⟩, hf⟩ := hs
     refine ⟨⟨P, hP, rfl, ?_, h⟩, hf⟩
@@ -526,21 +537,16 @@ theorem TInvAt.cstep (hT : ∀ P ∈ ps, TypedAt fl P) {E : C.EnvSpec} {log : Li
   | emitCons | emitNil => exact hs
   | envIdle => exact hs
   -- Inline assembly: the units the invariant holds of have no `asm` (`Typed`).
-  | asmS | asmS0 => simp [Progress.SInv, Progress.GoodS, Typed.stmt] at hsi
-  | asmNext | asmEnter => simp [Progress.SInv, Progress.GoodC] at hsi
+  | asmS | asmS0 => simp [Progress.SInvAt, Progress.GoodSAt, Typed.stmt] at hsi
+  | asmNext | asmEnter => simp [Progress.SInvAt, Progress.GoodCAt] at hsi
   | asmRet | asmStep => exact ((hs _ (List.mem_cons_self ..)) : False).elim
   | asmIdle => exact hs
-  | asmConflictUB | asmUB | asmS0UB | asmStoreUB | asmBad | asmTrap => trivial
+  | asmConflictUB | asmUB | asmVolUB | asmS0UB | asmStoreUB | asmRetVolUB | asmBad | asmTrap => trivial
   | @envStep f args hist rt e c k a stk m ops m₁ =>
     intro g hg
     simp only [List.mem_cons] at hg
     rcases hg with rfl | hg
     · exact hs (.pending f args hist rt e c k a) List.mem_cons_self
     · exact hs g (List.mem_cons_of_mem _ hg)
-
-/-- `TInvAt.cstep` without `floats`: for units with `Typed`. -/
-theorem TInv.cstep (hT : ∀ P ∈ ps, Typed P) {E : C.EnvSpec} {log : List C.Event} {s s' : C.State} {l}
-    (h : C.Step (srcL ps) E log s l s') (hsi : Progress.SInv (srcL ps) s) (hs : TInv ps s) : TInv ps s' :=
-  TInvAt.cstep hT h hsi hs
 
 end VerifiedCC.Proof.Lower
