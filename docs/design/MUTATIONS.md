@@ -3842,3 +3842,22 @@ was run once (`scripts/mutation_check.py`) and killed by the named test.
 | `extdef-byval-complete` | C/Step | ExtDefOK: by-value parameters need not be complete | C/SemTestsExtDef `ext_def_incomplete_param` | not measured |
 | `extdef-ret-complete` | C/Step | ExtDefOK: a structure or union result need not be complete | C/SemTestsExtDef `ext_def_incomplete_ret` | not measured |
 | `extdef-enum-complete` | C/Step | byValComplete: an enumerated type need not be complete | C/SemTestsExtDef `ext_def_incomplete_enum` | not measured |
+
+## Refinement through an event relation (decision 50, PR A)
+
+The definitions of `Sem/Match.lean` (`Chop`, `Beh.HasPrefixBy`,
+`Beh.SameBy`, `Beh.ImprovesBy`; docs/design/ABI-MATCH.md, section 5),
+tested directly by `VerifiedCC/Sem/MatchTests.lean`, which imports only
+them (the simulation proofs are in `Sem/MatchSim.lean`, so that a mutant
+reaches the tests). Each mutant was run once (`scripts/mutation_check.py
+-j 4`, without the artifact cache) and killed by the named test.
+
+| id | file | mutation | killing test | trusted/untrusted |
+|---|---|---|---|---|
+| `m50-chop-block` | Sem/Match | Chop: a target event's block need not match it | Sem/MatchTests `chop_nil_zero` | not measured |
+| `m50-prefixby-exact` | Sem/Match | HasPrefixBy: the prefix must chop to exactly the source's trace | Sem/MatchTests `improvesBy_ub_block` | not measured |
+| `m50-sameby-finite` | Sem/Match | SameBy: finite behaviours of one kind are the same whatever their traces | Sem/MatchTests `not_sameBy_term` | not measured |
+| `m50-sameby-react-source` | Sem/Match | SameBy: an infinite source trace need not be matched beyond its start | Sem/MatchTests `not_sameBy_zeros_react` | not measured |
+| `m50-sameby-react-diverge` | Sem/Match | SameBy: an infinite target trace matches a silent divergence after its empty prefix | Sem/MatchTests `not_sameBy_ones_diverge` | not measured |
+| `m50-improvesby-envbad` | Sem/Match | ImprovesBy: an environment violation permits nothing | Sem/MatchTests `improvesBy_envBad_nil` | not measured |
+| `m50-improvesby-fault` | Sem/Match | ImprovesBy: a fault is permitted after a trace the source cannot make | Sem/MatchTests `not_improvesBy_fault` | not measured |

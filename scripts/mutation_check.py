@@ -10131,5 +10131,51 @@ MUTATIONS += [
          test=(TLS_TESTS, "threadStart_cursor_used")),
 ]
 
+
+# Refinement through an event relation (decision 50, PR A;
+# docs/design/ABI-MATCH.md): the definitions of Sem/Match.lean, tested
+# directly in VerifiedCC/Sem/MatchTests.lean.
+SEM_MATCH = "VerifiedCCSpec/Sem/Match.lean"
+MATCH_TESTS = "VerifiedCC/Sem/MatchTests.lean"
+MUTATIONS += [
+    dict(id="m50-chop-block",
+         what="Chop: a target event's block need not match it",
+         file=SEM_MATCH,
+         hunks=[("  | cons {t b tt ts} : EM t b → Chop EM tt ts → Chop EM (t :: tt) (b ++ ts)",
+                 "  | cons {t b tt ts} : True → Chop EM tt ts → Chop EM (t :: tt) (b ++ ts)")],
+         test=(MATCH_TESTS, "chop_nil_zero")),
+    dict(id="m50-prefixby-exact",
+         what="Beh.HasPrefixBy: the target's prefix must be chopped to exactly the source's trace",
+         file=SEM_MATCH,
+         hunks=[("  ∃ tt ts', bt.HasPrefix tt ∧ Chop EM tt ts' ∧ ts <+: ts'",
+                 "  ∃ tt ts', bt.HasPrefix tt ∧ Chop EM tt ts' ∧ ts = ts'")],
+         test=(MATCH_TESTS, "improvesBy_ub_block")),
+    dict(id="m50-sameby-finite",
+         what="Beh.SameBy: finite behaviours of one kind are the same whatever their traces",
+         file=SEM_MATCH,
+         hunks=[("| .diverge tt, .diverge ts => Chop EM tt ts", "| .diverge tt, .diverge ts => True")],
+         test=(MATCH_TESTS, "not_sameBy_term")),
+    dict(id="m50-sameby-react-source",
+         what="Beh.SameBy: an infinite source trace need not be matched beyond its start",
+         file=SEM_MATCH,
+         hunks=[("∀ n, ∃ k m, n ≤ k ∧ n ≤ m ∧", "∀ n, ∃ k m, n ≤ k ∧ n ≤ m + n ∧")],
+         test=(MATCH_TESTS, "not_sameBy_zeros_react")),
+    dict(id="m50-sameby-react-diverge",
+         what="Beh.SameBy: an infinite target trace matches a silent divergence after its empty prefix",
+         file=SEM_MATCH,
+         hunks=[("| .react tt, .diverge ts => ∀ n, ∃ k, n ≤ k ∧", "| .react tt, .diverge ts => ∀ n, ∃ k, n ≤ k + n ∧")],
+         test=(MATCH_TESTS, "not_sameBy_ones_diverge")),
+    dict(id="m50-improvesby-envbad",
+         what="Beh.ImprovesBy: an environment violation permits nothing (a termination does instead)",
+         file=SEM_MATCH,
+         hunks=[("(bs = .ub ts ∨ bs = .envBad ts)", "(bs = .ub ts ∨ bs = .term ts)")],
+         test=(MATCH_TESTS, "improvesBy_envBad_nil")),
+    dict(id="m50-improvesby-fault",
+         what="Beh.ImprovesBy: a fault is permitted after any chopped trace, one the source cannot make too",
+         file=SEM_MATCH,
+         hunks=[("Chop EM tt ts ∧ bs.HasPrefix ts)", "Chop EM tt ts)")],
+         test=(MATCH_TESTS, "not_improvesBy_fault")),
+]
+
 if __name__ == "__main__":
     sys.exit(main(sys.argv[1:]))
