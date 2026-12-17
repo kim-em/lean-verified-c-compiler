@@ -858,9 +858,14 @@ totality would have to prove unreachable, which is the same proof again.
    is unchanged, since it holds for any order. Tests
    (`RegallocTests`, *Dominance order*): a diamond stored out of order
    (`3, 1, 2, 0`) lists the parameter, then the entry's definition, then
-   the arms', then the join's. On the regalloc corpus the colour total is
-   unchanged (281 over 122 functions) and the corpus's `.text` shrinks by
-   0.03 % (BENCHMARKS.md).
+   the arms', then the join's; and a chain stored out of order
+   (`chainShuffled`), whose interference is a path, gets two colours
+   through `Regalloc.func` where colouring in storage order gives
+   three. Measured on two corpora (BENCHMARKS.md): on the regalloc
+   corpus (`tests/regalloc-corpus.sh`, the intake and regalloc sources)
+   the colour total is unchanged (281 over 122 functions; per-function
+   counts are not compared); on the codegen baseline's corpus (pinned
+   at `8460710b`) `.text` shrinks by 0.03 %.
 4. **Renaming**: the output is `f.rename σ`, every virtual register `v`
    replaced by `⟨σ v⟩` everywhere (operands, parameters, edges, call
    arguments and results). `rename` is a structural map that changes

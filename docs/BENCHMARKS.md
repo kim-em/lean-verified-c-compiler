@@ -591,10 +591,12 @@ for when real code hits this cost.
 
 Colouring in dominance order (each block's definitions after those of
 the blocks that dominate it, a reverse postorder of the walk from the
-entry) changes few choices: on the regalloc corpus the colour total is
-unchanged (281 colours over 122 functions, `tests/regalloc-corpus.sh`),
-and the small `.text` change comes from different colour choices
-within those counts, which move where values are placed.
+entry) changes few choices. The row above is this table's corpus (the
+baseline's, pinned at `8460710b`): `.text` shrinks by 0.03 %. The
+colour count is measured on another corpus, `tests/regalloc-corpus.sh`'s
+(the intake and regalloc sources), where the total is unchanged: 281
+colours over 122 functions before and after (the script reports the
+total, not per-function counts).
 
 ## CoreMark and its run rules
 

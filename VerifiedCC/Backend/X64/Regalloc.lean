@@ -20,9 +20,11 @@ is self-contained). Per function:
    parameters and each other parameter or register live at the start of
    its body; the function's parameters pairwise;
 3. greedy colouring (`colourAll`) in dominance order (`domOrder`: the
-   blocks reachable from the entry in reverse postorder, each block's
-   definitions in program order), then the function's other registers,
-   each register taking a colour none of its coloured
+   function's parameters, then the blocks reachable from the entry in
+   reverse postorder, each block's parameters and definitions in program
+   order), then the function's registers (`f.vregs`) and the adjacency's
+   keys (`adjKeys`), which cover what the first list misses, each
+   register taking a colour none of its coloured
    neighbours has, preferring the colour of a copy-related register (the
    other side of a 64-bit copy, an edge's argument and its parameter):
    the coalescing. It makes such a copy a move of a register to itself,
@@ -132,10 +134,10 @@ materialise them. It folds each instruction's pairs into the graph as
 the backward scan produces them (`scanIG`, `funcIG`), and adds an edge
 only the first time its two registers meet (`IG.seen`): a scratch
 register redefined `N` times while `K` registers stay live gives `K`
-edges, not `N × K` pairs. The colouring order is the function's
-registers, then the keys of the adjacency (`adjKeys`), which cover every
-register with an edge (`mem_adjKeys`) without listing each once per
-edge. -/
+edges, not `N × K` pairs. The colouring order is the dominance order
+(`domOrder`), then the function's registers, then the keys of the
+adjacency (`adjKeys`), which cover every register with an edge
+(`mem_adjKeys`) without listing each once per edge. -/
 
 /-- The graph under construction. -/
 structure IG where

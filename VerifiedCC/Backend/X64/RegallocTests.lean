@@ -137,6 +137,32 @@ def domPos (f : Mx.Func) (v : VReg) : Nat := (Regalloc.domOrder f f.index f.inde
 #guard domPos shuffled (r 20) < domPos shuffled (r 13)
 #guard (Regalloc.domOrder shuffled shuffled.index shuffled.index_mem).length = 6
 
+/-- A chain `0 → 1 → 2 → 3` stored as `0, 3, 1, 2`, whose interference
+is a path `r1 - r2 - r3 - r4` (and `r5` alone): two colours suffice.
+Coloured in storage order (`f.vregs`), `r4` is coloured before `r2` and
+`r3`, gets the colour of `r1`, and `r3` then needs a third. -/
+def chainShuffled : Mx.Func :=
+  { name := { name := "cs" }, sig := { params := [], ret := some .cint }, slots := [], params := [], entry := 0,
+    blocks := [
+      (0, { params := [], body := [.mov .b64 (r 1) (.imm 1)], term := .jmp ⟨1, []⟩ }),
+      (3, { params := [], body := [.alu .add .b64 (r 4) (r 2) (.reg (r 3)), .alu .add .b64 (r 5) (r 4) (.reg (r 3))],
+            term := .ret (some (.b32, r 5)) }),
+      (1, { params := [], body := [.mov .b64 (r 2) (.imm 2)], term := .jmp ⟨2, []⟩ }),
+      (2, { params := [], body := [.alu .add .b64 (r 3) (r 1) (.reg (r 2))], term := .jmp ⟨3, []⟩ })] }
+
+/-- The colour count of `f` coloured in the order `f.vregs`, then the
+adjacency's keys (the allocator's order before PR 7b). -/
+def storageOrderColours (f : Mx.Func) : Nat :=
+  let sol := liveSol f
+  let ix := f.index
+  let bk : Mx.Blocks := fun l => ix[l]?
+  let g := Regalloc.funcIG f bk fun l => sol.get l
+  let c := Regalloc.colourAll g.adj (Regalloc.prefOf f bk) (f.vregs ++ Regalloc.adjKeys g.adj)
+  (f.vregs.map fun v => c.getD v.id 0).eraseDups.length
+
+#guard storageOrderColours chainShuffled = 3
+#guard regCount (Regalloc.func chainShuffled) = 2
+
 /-! ## Small functions -/
 
 /-- `r1 := 1; r3 := r1 + 1; r2 := 2; r4 := r2 + r3; ret r4`: `r1` dies
