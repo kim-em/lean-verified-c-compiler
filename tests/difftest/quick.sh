@@ -95,10 +95,14 @@ if grep -q 'const int \*' "$out/const.c" && grep -q 'restrict' "$out/const.c" &&
 then pass "feature const: const and restrict, admitted lexically only with --allow const"; else fail "feature const: generator or lexical check"; fi
 # A cast to a qualified pointer other than `const int *` (here `const void
 # *`, outside the slice) stays a lexical violation with --allow const.
-printf 'int f(int *p) { return (const void *)p == 0; }\nint g(int *p) { return *(int *const)p; }\n' > "$out/constcast.c"
-if [ "$(py "$here/check_slice.py" --allow const "$out/constcast.c" | grep -c ': cast$')" -eq 2 ]
-then pass "feature const: the lexical check refuses casts to qualified pointer types other than const int *"
-else fail "feature const: the lexical check on qualified casts"; fi
+# Nor a cast of a nonzero integer constant to `const int *`, nor a
+# qualified function-pointer declarator.
+printf 'int f(int *p) { return (const void *)p == 0; }\nint g(int *p) { return *(int *const)p; }\nint h(void) { return (const int *)1 == 0; }\n' > "$out/constcast.c"
+printf 'int f(void);\nint g(void) { int (*const p)(void) = f; return 0; }\n' > "$out/constfp.c"
+if [ "$(py "$here/check_slice.py" --allow const "$out/constcast.c" | grep -c ': cast$')" -eq 3 ] \
+   && py "$here/check_slice.py" --allow const "$out/constfp.c" | grep -q 'function-pointer declarator'
+then pass "feature const: the lexical check refuses casts to qualified pointer types other than const int *, of an integer to const int *, and qualified function-pointer declarators"
+else fail "feature const: the lexical check on qualified casts and function pointers"; fi
 # The integer types (feature ints): the rest of the program is unchanged
 # by the feature, the lexical check admits it only with --allow ints, and
 # the generator's model re-evaluates every expression it emits.

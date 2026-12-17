@@ -154,10 +154,14 @@ stays refused, and so does the alignment of an aligned typedef.
 
 * `Slice.sliceQuals`: no `volatile` and no alignment. `QualType.slice?`,
   `object?` and `compObject?` admit these qualifiers at every level and
-  forget them: a `Slice.Ty` has none. `void`, the `void *` of
-  `__builtin_memcpy` and the floating types (behind their flag) stay
-  unqualified (`plainQuals`). The error messages say "const or not, not
-  volatile".
+  forget them: a `Slice.Ty` has none. `void` and the floating types
+  (behind their flag) stay unqualified (`isVoidTy`, `QualType.flt?`):
+  `const void *` is no slice type. `__builtin_memcpy` is the one
+  exception, as before: its result is an unqualified `void *`
+  (`isPlainVoidPtrTy`), and its source operand is the frontend's
+  conversion to `const void *` (C17 7.24.2.1p1; `Typed.qIsVoidPtr`, *the
+  pointers* in *`__builtin_memcpy`* below). The error messages say
+  "const or not, not volatile".
 * `const` changes no value, size, alignment or access (C17 6.2.5p26),
   and the semantics already reads it from the declared type: an object
   defined with a `const` type is read-only (`C.objKind`,
@@ -215,7 +219,11 @@ and `<stdlib.h>` functions (hosted, so checked, not linked); `tests/lean/IntakeT
 The glibc declarations of `<string.h>`, `<stdio.h>` and `<stdlib.h>`
 with `const` and `restrict` parameters are now in the intake when called
 (`strlen`, `strcpy`, `strcmp`, `strchr`, `strtol`, `puts`, `fputs`,
-`fopen`, `getenv`, ...). Those still refused fail for other reasons:
+`fopen`, `getenv`, ...). A call site may still be refused for its
+arguments: glibc's `NULL` is `((void *)0)`, a null pointer constant (C17
+6.3.2.3p3) whose `void *` type the slice refuses, so `strtol(s, NULL,
+10)` is refused (`slice.type`) where `strtol(s, 0, 10)` is in, until the
+`void *` slice. Those still refused fail for other reasons:
 `void *` parameters or results (`memcpy`, `memset`, `memcmp`, `malloc`,
 `free`, `fread`, `fwrite`), `double` results (`atof`, `strtod`),
 variadic functions (`printf`, `sprintf`, `snprintf`), `_Noreturn`

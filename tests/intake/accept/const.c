@@ -58,5 +58,5 @@ int main(void) {
   r += sum(arr, 3) + sum(w, 3) + *cp + ptsum(&origin) + ptsum(&pts[1]) + ptsum(&local);
   r += *pick(0, &z, &counter) + *pick(1, &arr[1], w) + local.y + origin.x;
   r += early();
-  return r - 478;
+  return r == 222 ? 0 : 1;
 }

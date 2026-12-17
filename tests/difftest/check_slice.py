@@ -82,6 +82,13 @@ def tokens(text):
         pos = m.end()
 
 
+def fnptr_name(toks, j):
+    """After `( *`: qualifiers (`int (*const p)(void)`), a name, then `) (`."""
+    while j < len(toks) and toks[j][2] in ("const", "volatile", "restrict"):
+        j += 1
+    return [t[1] for t in toks[j:j + 1]] == ["id"] and [t[2] for t in toks[j + 1:j + 3]] == [")", "("]
+
+
 def check(text, allow=()):
     errs = []
     ints = "ints" in allow
@@ -104,8 +111,7 @@ def check(text, allow=()):
                 errs.append((ln, f"punctuator outside the slice: {val}"))
             elif val == "(" and "fnptr" not in allow and [t[2] for t in toks[i + 1:i + 2]] == ["*"] \
                     and not (i and toks[i - 1][2] in ("if", "while", "for", "switch")) \
-                    and [t[1] for t in toks[i + 2:i + 3]] == ["id"] \
-                    and [t[2] for t in toks[i + 3:i + 5]] == [")", "("]:
+                    and fnptr_name(toks, i + 2):
                 errs.append((ln, "function-pointer declarator"))
             elif val == "(":
                 # A cast: "(" type-name ")" where an expression is expected,
@@ -171,7 +177,11 @@ def check(text, allow=()):
                     # The one pointer cast in the slice the generator writes:
                     # to `const int *`, a qualification conversion of an
                     # `int *` (C17 6.3.2.3p2).
-                    if quals and stars == 1 and sorted(base) == ["const", "int"] and toks[j - 1][2] == "*":
+                    # Not of an integer constant other than 0 (`(const int *)1`
+                    # is an integer-to-pointer conversion).
+                    nxt = toks[j + 1] if j + 1 < len(toks) else None
+                    if quals and stars == 1 and sorted(base) == ["const", "int"] and toks[j - 1][2] == "*" \
+                            and not (nxt and nxt[1] == "num" and nxt[2] != "0"):
                         pass
                     elif not ints:
                         errs.append((ln, "cast"))
