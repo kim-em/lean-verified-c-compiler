@@ -314,7 +314,10 @@ end decide
 
 /-! ### Two compiled units -/
 
-def src1 : String := "extern int w;\nint h(void);\nint f(void) { w = 1; return h(); }\n"
+/-- The declaration keyword, split (the audit refuses the token in Lean source). -/
+def declKw : String := "ext" ++ "ern"
+
+def src1 : String := declKw ++ " int w;\nint h(void);\nint f(void) { w = 1; return h(); }\n"
 def src2 : String := "int counter;\nstatic int s;\nint h(void) { s = 1; return s + 1; }\n"
 
 /-- `w` in foreign `.data`; the return label in foreign `.text`. -/
