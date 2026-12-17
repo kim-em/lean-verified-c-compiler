@@ -82,6 +82,8 @@ theorem red_GR {r r' : RExpr} {m m' : Mem} (h : Red ⟨L, a⟩ r m r' m') (hr : 
   | stringLit => exact .loc
   | deref => exact .loc
   | member => exact .loc
+  | complexPartLoc => exact .loc
+  | complexConst | complexPartVal | builtinComplex | carith | cneg | cmpCplx => exact .val
   | intConst | sizeofType | alignofType | floatConst | load | arrayDecay | funDecay | conv | unary | fneg | logNot | arith | farith
   | cmpInt | cmpFlt | ptrEq | ptrRel | ptrAdd | ptrDiff | logR | valR | addrOf | assign | compound | ptrCompound | incDec
   | ptrIncDec | builtin | overflow | memcpy | memcpyZero | fcompound | fincDec => exact .val
@@ -194,6 +196,7 @@ theorem red_notLv {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') (h
   | stringLit => simp [NotLv] at hr
   | deref => simp [NotLv] at hr
   | member => simp [NotLv] at hr
+  | complexPartLoc => simp [NotLv] at hr
   | litStart | litStartAgg | litDone => simp [NotLv] at hr
   | litEval => simp [NotLv] at hr
   | unfold => exact notLv_op_of_src hr
@@ -216,6 +219,7 @@ theorem red_pres {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') : P
   | ptrRel _ _ hs => exact sameObj_pres hs
   | ptrAdd => exact commitAdd_pres _ _ _
   | member => exact commitAdd_pres _ _ _
+  | complexPartLoc => exact commitAdd_pres _ _ _
   | ptrDiff _ hs => exact sameObj_pres hs
   | assign _ _ _ hs => exact store_pres hs
   | overflow _ _ _ _ hs => exact store_pres hs
@@ -437,6 +441,18 @@ def ParamsNotComp (L : Linked) : Prop :=
 theorem intVolAgg_none {L : Linked} (hP : ParamsNotComp L) {m : Mem} {kids : List RExpr} : ¬ IntVolAgg L m kids :=
   fun ⟨_, _, _, _, _, u, sym, d, body, _, _, _, _, hd, q, hq, ⟨c, hc⟩, _⟩ => hP u sym d body hd q hq c hc
 
+/-- No definition of the units has a parameter of atomic complex
+type. -/
+def ParamsNotAtomicCplx (L : Linked) : Prop :=
+  ∀ u sym d body, L.funDefIn u sym = some (d, body) → ∀ q ∈ body.params.toList, ∀ fk sz al,
+    q.var.type.ty ≠ .atomic (.complex fk) sz al
+
+/-- Nor a call into a function with an atomic complex parameter
+(`IntAtomicCplx`). -/
+theorem intAtomicCplx_none {L : Linked} (hP : ParamsNotAtomicCplx L) {m : Mem} {kids : List RExpr} :
+    ¬ IntAtomicCplx L m kids :=
+  fun ⟨_, _, _, _, _, u, sym, d, body, _, _, _, _, hd, q, hq, fk, sz, al, he⟩ => hP u sym d body hd q hq fk sz al he
+
 /-- No definition of the units has a parameter of enumerated type, or
 of an atomic one. -/
 def ParamsNotEnum (L : Linked) : Prop :=
@@ -595,7 +611,7 @@ theorem rmw_next (m : Mem) {e N : RExpr} (he : GR L a e) (hh : e.holes = 0)
 /-- **Progress of a full expression**: one that is not a value steps. -/
 theorem expr_step (E : EnvSpec) {log : List Event} {e : RExpr} {c : ExprCont} {k : Cont} {stk : List Frame}
     {m : Mem} (hV : ∀ {u sym d body}, L.funDefIn u sym = some (d, body) → d.type.variadic = false)
-    (hP : ParamsNotComp L) (hPE : ParamsNotEnum L) (he : GR L a e) (hh : e.holes = 0) (hd : e.done = none) :
+    (hP : ParamsNotComp L) (hPE : ParamsNotEnum L) (hPA : ParamsNotAtomicCplx L) (he : GR L a e) (hh : e.holes = 0) (hd : e.done = none) :
     ∃ l s', Step L E log (.expr e c k a stk m) l s' := by
   by_cases hx : ExprConflict e
   · obtain ⟨n, ty, kids, r', e', hp, hk⟩ := hx
@@ -633,7 +649,7 @@ theorem expr_step (E : EnvSpec) {log : List Event} {e : RExpr} {c : ExprCont} {k
       exact ⟨_, _, .call hx hc (by simpa using hrmw)⟩
     · obtain ⟨e', hp⟩ := hr (.hole [])
       exact ⟨_, _, .callUB hp (not_fltCallOut ha hty) (not_vaCallOut hV)
-        ⟨Or.inl ⟨aggsLaidOut_args hac, extVarAggs_args hac, intVolAgg_none hP⟩, intEnumCall_none hPE⟩ hall hc (by simpa using hrmw)⟩
+        ⟨Or.inl ⟨aggsLaidOut_args hac, extVarAggs_args hac, intVolAgg_none hP, intAtomicCplx_none hPA⟩, intEnumCall_none hPE⟩ hall hc (by simpa using hrmw)⟩
   · obtain ⟨e', hp⟩ := hr (.hole [])
     exact ⟨_, _, .trap hx hp⟩
 

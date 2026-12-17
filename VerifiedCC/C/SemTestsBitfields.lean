@@ -638,6 +638,7 @@ theorem bf_fcompound_range_ub :
     exact absurd hw (by decide)
   | fltToFlt _ _ _ hd => cases hd
   | fltToWide _ _ _ hd hw' => cases hd; exact absurd hw' (by decide)
+  | fltToCplx _ _ _ h | cplxToCplx _ h | cplxToFlt _ h | cplxToInt _ h | cplxToWide _ h => cases h
 
 theorem exposeFrags_ints_det {m m' : Mem} : ∀ bs : List AByte, allInts bs = true → Mem.ExposeFrags m bs m' → m' = m
   | [], _, h => by cases h; rfl
@@ -693,11 +694,14 @@ theorem bf_fcompound_range_no_step :
           exact absurd hw (by decide)
         | fltToFlt _ _ _ hd => cases hd
         | fltToWide _ _ _ hd hw' => cases hd; exact absurd hw' (by decide)
+        | fltToCplx _ _ _ h | cplxToCplx _ h | cplxToFlt _ h | cplxToInt _ h | cplxToWide _ h => cases h
     | int _ _ hd => cases hd
     | fltToInt _ hs => cases hs
     | fltToFlt _ hs => cases hs
     | wideToFlt _ hs hw' => cases hs; exact absurd hw' (by decide)
     | fltToWide _ hs => cases hs
+    | intToCplx _ _ _ h | wideToCplx _ _ _ h | fltToCplx _ h | cplxToCplx _ h | cplxToFlt _ h | cplxToInt _ h
+    | cplxToWide _ h => cases h
 
 /-- The frontend's `0.5`, a `double` constant. -/
 def halfE : Ast.Expr := .mk (.floatConst (.binary64 0x3FE0000000000000)) dblTy .rvalue default
@@ -772,6 +776,7 @@ theorem bf_fcompound_snan :
     exact absurd hw (by decide)
   | fltToFlt _ _ _ hd => cases hd
   | fltToWide _ _ _ hd hw' => cases hd; exact absurd hw' (by decide)
+  | fltToCplx _ _ _ h | cplxToCplx _ h | cplxToFlt _ h | cplxToInt _ h | cplxToWide _ h => cases h
 
 /-- `s.a = <r>` with `r` the conversion of a `double` to `unsigned`. -/
 def fltR : Ast.Expr := ex (.conv .assign (ex (.var (.local "x")) (.mk (.float .double) {} none)) false false) uintTy
@@ -1102,8 +1107,8 @@ holding a bit-field (more in `SemTestsBitFoot`). -/
 
 /-- A character store to byte `j` of block 0, and a character read,
 through a pointer (`*(unsigned char *)&s`: `Touch.repr`). -/
-def charW (j : Nat) : Touch := ⟨true, 0, j, 1, false, false, true⟩
-def charR (j : Nat) : Touch := ⟨false, 0, j, 1, false, false, true⟩
+def charW (j : Nat) : Touch := ⟨true, 0, j, 1, false, false, true, .plain⟩
+def charR (j : Nat) : Touch := ⟨false, 0, j, 1, false, false, true, .plain⟩
 
 /-- **`(s.a = 1) + s.a` conflicts; `(s.a = 1) + (s.b = 2)` does not**,
 though `a` and `b` share a byte; nor do the one-bit `c` and its
