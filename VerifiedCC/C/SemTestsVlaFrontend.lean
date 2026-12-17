@@ -57,7 +57,9 @@ source and check that it gives them:
   (`frontend_tls_vm_static`);
 * `p += -1` on an `_Atomic` pointer to a VLA type reaches an
   out-of-range pointer-to-`long` conversion (`frontend_atomic_vm_ptr_add`,
-  lean-c-frontend#186).
+  lean-c-frontend#186);
+* a `goto` out of a statement expression in an `asm` operand gets no
+  `vlaExit` (`frontend_asm_goto_no_vla_exit`, lean-c-frontend#197).
 
 The checks run in the interpreter when the file is elaborated
 (`run_tac`), so a failure is an error inside the test.
@@ -351,6 +353,12 @@ def stripConv : Ast.Expr → Ast.Expr
   | .mk (.conv _ x _ _) .. => stripConv x
   | e => e
 
+/-- `e` is the local `x`, read or decayed. -/
+def isLocal (x : String) (e : Ast.Expr) : Bool :=
+  match (stripConv e).node with
+  | .var (.local y) => y == x
+  | _ => false
+
 /-- `e` is `(*p)[2] = 99` as the frontend gives it: a store of 99 to
 `*(&(*p)[0] + 2)` with the `int` element size 4, `(*p)` the row that the
 local `p` points to, decayed. -/
@@ -388,20 +396,22 @@ theorem frontend_std_example : True := by
     let bnds := ss.filterMap fun s => match s with | .vlaBound x _ => some x | _ => none
     -- the bound of `p`'s type `int (*)[n]`, the last one saved
     let some bn := bnds.back? | .error "no bound for n"
-    let some (_, i, sz, sub) := ss.findSome? (fun s => match s with
+    let some (pa, i, sz, sub) := ss.findSome? (fun s => match s with
         | .expr e => match (stripConv e).node with
           | .assign lhs r => match (stripConv lhs).node with
             | .var (.local "p") => findPtrAdd r
             | _ => none
           | _ => none
         | _ => none) | .error "p += 1 is no assignment of a vmPtrAdd to p"
-    check (!sub && (reprStr i).contains "intConst 1") "the vmPtrAdd does not add 1"
+    check (!sub && isLocal "p" pa && (match (stripConv i).node with | .intConst 1 => true | _ => false))
+      "the vmPtrAdd does not add 1 to p"
     check (isSizeOf bn 4 sz) s!"the vmPtrAdd's element size is not n * 4: {repr sz.node}"
     check (ss.any fun s => match s with
       | .expr e => storesRowElem e | _ => false)
       "(*p)[2] = 99 is not a store of 99 to element 2 of the row *p"
     let some (Stmt.vlaExit _ (.ret (some e))) := ss[ss.size - 2]? | .error "no vlaExit around the return"
-    let some (_, _, sz') := findPtrDiff e | .error s!"p - a is no vmPtrDiff: {repr e.node}"
+    let some (l, r, sz') := findPtrDiff e | .error s!"p - a is no vmPtrDiff: {repr e.node}"
+    check (isLocal "p" l && isLocal "a" r) "the vmPtrDiff is not p - a"
     check (isSizeOf bn 4 sz') s!"the vmPtrDiff's element size is not n * 4: {repr sz'.node}"
   trivial
 
@@ -624,6 +634,20 @@ theorem frontend_atomic_vm_ptr_add : True := by
     let .conv .pointerToInt x _ _ := v.node | .error "operand is not a pointer-to-integer conversion"
     let .conv .intToPointer y _ _ := x.node | .error "no integer-to-pointer conversion inside"
     let .arith .mul (.unsigned 64) _ _ _ := y.node | .error "no unsigned 64-bit product inside"
+  trivial
+
+/-- A `goto` out of a statement expression in an `asm` operand, from a
+VLA's scope, gets no `vlaExit` from the frontend (lean-c-frontend#197):
+the jump skips the `vlaFree`, so the array outlives its scope, a Known
+imprecision (C17 6.2.4p7). Every other `goto` out of a VLA's scope is
+wrapped (`frontend_vla_break`, `frontend_vla_goto_back`). -/
+theorem frontend_asm_goto_no_vla_exit : True := by
+  run_tac expectOk do
+    let (_, b) ← fnOf {} "f"
+      "void f(int n) { { int a[n]; asm volatile(\"\" : : \"r\" (({ goto out; 0; }))); } out: ; }"
+    let body := reprStr b.body
+    check (body.contains "Stmt.asm" && body.contains "Stmt.goto") "no asm with a goto"
+    check (!body.contains "vlaExit") "the goto is wrapped in a vlaExit (lean-c-frontend#197 fixed?)"
   trivial
 
 end VerifiedCC.C.SemTestsVlaFrontend

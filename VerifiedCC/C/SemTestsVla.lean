@@ -1536,6 +1536,16 @@ theorem member_row_decay_align :
       int3 12 1) = (12, 4) ∧
     decayExtent LVr actA mAp (rowAt (dz rowsR) rowR 32 0) = (32, 32) := ⟨rfl, rfl, rfl⟩
 
+/-- A conversion to a pointer to a VLA of structures asks no alignment
+(`ptrAlign` 1: it has no composite table): `(struct S (*)[n])((char *)&a
++ 1)` for `struct S { int x; } a[n]` is not undefined at the conversion,
+though C17 6.3.2.3p7 makes it so; a Known imprecision, shared with
+pointers to structures of fixed size, which the queued conv-align change
+(`Conv` taking the unit) covers. An access through the result checks the
+member's alignment. -/
+theorem vm_ptr_align_composite_unchecked :
+    ptrAlign T (.mk (.array (.mk (.composite 0) {} none) (.variable bnd)) {} none) = 1 := rfl
+
 /-- `(Row *)(b + 1)` for `typedef int Row[n]` and a character pointer `b`
 to an object aligned to 16 is undefined at the conversion (6.3.2.3p7). -/
 theorem vm_ptr_conv_misaligned_ub (m' : Mem) (v : Val) :

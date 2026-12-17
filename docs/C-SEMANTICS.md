@@ -8008,14 +8008,25 @@ checked for compatibility (*Type compatibility*).
   gap kim-em/lean-c-frontend#146, here from the C operator
   (lean-c-frontend issue
   [#186](https://github.com/kim-em/lean-c-frontend/issues/186),
-  `frontend_atomic_vm_ptr_add`). The intake refuses atomics and VLAs. A conversion to a pointer to a VLA type checks
+  `frontend_atomic_vm_ptr_add`). The intake refuses atomics and VLAs. A
+  `goto` out of a statement expression in an `asm` operand, from a VLA's
+  scope (`{ int a[n]; asm volatile("" : : "r" (({ goto out; 0; }))); }
+  out: ;`), gets no `vlaExit` from the frontend, which places them in
+  every other statement: the jump skips the scope's `vlaFree`, so the
+  array outlives its lifetime, more defined than C (6.2.4p7: an access
+  through a saved pointer is undefined in C and reads the array here;
+  lean-c-frontend issue
+  [#197](https://github.com/kim-em/lean-c-frontend/issues/197),
+  `frontend_asm_goto_no_vla_exit`). The intake refuses VLAs. A conversion to a pointer to a VLA type checks
   the alignment of the innermost element (`ptrAlign`, `innerAlign`;
   `vm_ptr_conv_misaligned_ub`) when it is a scalar, of the slice or in
   the frontend's layout (`long double`), and none when it is a
   structure, union or enumeration, as for a pointer to one of fixed size
   (*Structures and unions*, *Alignment checks*: `ptrAlign` has no unit,
   so no composite or enumeration table, and an access through a member
-  checks the member's alignment). The queued conv-align change, in
+  checks the member's alignment; `vm_ptr_align_composite_unchecked`:
+  `(struct S (*)[n])((char *)&a + 1)` is not undefined at the conversion,
+  where C17 6.3.2.3p7 makes it so). The queued conv-align change, in
   which `Conv` takes the unit so that composite pointees get their
   alignment, covers these VLA pointees too. An `aligned` attribute on a typedef (a
   GCC extension: `typedef int Elem[8] __attribute__((aligned(32)));
@@ -8043,8 +8054,12 @@ checked for compatibility (*Type compatibility*).
   decay asks at most the member's alignment along its chain
   (`memberPathAlign`) as well as at most the row's own: `s.a[0]` for
   `B a[1]` after a `char` in a packed structure decays through `*` and
-  asks 1, not `B`'s kept 32, so `s.a[0][0]` is defined, as with GCC,
-  which places the row at offset 1; and a row of a member with a larger
+  asks 1, not `B`'s kept 32 (GCC places the row at offset 1); the
+  decay alone is relaxed: the access `s.a[0][0]` of an `int` at offset 1
+  still asks `int`'s 4 and is undefined here (packed accesses are
+  outside), while with `typedef char R[32] __attribute__((aligned(32)))`
+  and `R a[1]`, the access `s.a[0][0]` of a `char` is defined, as with
+  GCC; and a row of a member with a larger
   explicit alignment than its rows' (`int a[2][3]
   __attribute__((aligned(64)))`) asks the row's 4, since `s.a[1]` is at
   offset 12 (`member_row_decay_align`). The intake refuses packed
