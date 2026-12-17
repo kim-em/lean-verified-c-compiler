@@ -141,6 +141,7 @@ theorem toBool_wrongs {cf fe : Bool} {e ty} {w : C.Val} {fp} (hn : C.NodeInSlice
     | fltToFlt hk => rcases hk with h | h | h | h <;> cases h
     | wideToFlt hk => rcases hk with h | h | h <;> cases h
     | fltToWide hk => rcases hk with h | h <;> cases h
+  | convEnumFlt hk => rcases hk with h | h | h <;> cases h
 
 /-- **A conversion to `_Bool` at its `set`**, the truth value ready:
 the lowered `(v != 0)`, narrowed to the byte, is C's 0 or 1 (C17
@@ -193,7 +194,7 @@ theorem logR_wrongs {nd ty fp} {w : C.Val} {fp'} (hnd : (∃ x y, nd = .logAnd x
   | logR _ h => rw [ht] at h; cases h
   | valR h _ =>
     rcases hnd with ⟨x, y, rfl⟩ | ⟨x, y, rfl⟩ <;> rcases h with ⟨_, _, _, h⟩ | ⟨_, _, h⟩ <;> cases h
-  | litStore | litStoreBF | litBFIndet => rcases hnd with ⟨x, y, h⟩ | ⟨x, y, h⟩ <;> cases h
+  | litEval => rcases hnd with ⟨x, y, h⟩ | ⟨x, y, h⟩ <;> cases h
 
 section
 variable (hA : AtomR X G L a)

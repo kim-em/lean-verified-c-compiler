@@ -23,7 +23,7 @@ rejects its mutation (docs/design/MUTATIONS.md, *Milestone 3, lane B*):
 * `lin_syms_order` (`linearise` keeps the unit's symbols, and `Cfg.syms`
   their order: globals, then functions in source order, a declared
   function after a defined one where the source has it there);
-* `lin_checked` (`Cfg.check` accepts both, and rejects a jump to a
+* a `#guard` (`Cfg.check` accepts both, and rejects a jump to a
   missing block).
 -/
 
@@ -95,9 +95,9 @@ def badUnit : Cfg.Unit :=
     funcs := [{ name := ⟨"f", false⟩, sig := ⟨[], none⟩, slots := [], params := [], entry := 0,
                 blocks := [(0, blk [] (.jump ⟨1, []⟩))] }] }
 
-/-- The checker accepts the linearised unit, and rejects `badUnit`. -/
-theorem lin_checked : Cfg.check (linearise unitL) = true ∧ Cfg.check badUnit = false := by
-  decide
+/- The checker accepts the linearised unit, and rejects `badUnit`
+(evaluated: the checker's hash sets do not reduce in the kernel). -/
+#guard Cfg.check (linearise unitL) && !Cfg.check badUnit
 
 /-- A unit with a global `g`, then a defined `f`, then a declared `h`,
 in that source order (`Lc.Unit.syms`, the C semantics' `C.unitSyms`):

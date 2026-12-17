@@ -227,17 +227,17 @@ open Proof.Iface (kept global_of_mem mem_of_global global_ok decl_of_mem funcsOf
   unit_globals select_linearise)
 variable {p : Ast.Program} {q : Lc.Unit} {o : Opts}
 
-theorem mfunc_of {f : Mx.Func} (hf : f ∈ (select (linearise q)).funcs) :
-    ∃ fn ∈ q.funcs, f = Select.selFunc [] (lineariseFunc fn) := by
+theorem mfunc_of {f : Mx.Func} (hf : f ∈ (select (middle q)).funcs) :
+    ∃ fn ∈ q.funcs, f = Select.selFunc [] (middleFunc fn) := by
   rw [(select_linearise q).2.2] at hf
   obtain ⟨fn, hfn, rfl⟩ := List.mem_map.1 hf
   exact ⟨fn, hfn, rfl⟩
 
 /-- The functions of the selected unit are the lowered definitions. -/
 theorem mfunc_src (hu : Lower.unit Target.x86_64_linux p = .ok q) {f : Mx.Func}
-    (hf : f ∈ (select (linearise q)).funcs) :
+    (hf : f ∈ (select (middle q)).funcs) :
     ∃ fd ∈ p.functions.toList, ∃ b, fd.body = some b ∧ ∃ fn ∈ q.funcs,
-      Lower.func Target.x86_64_linux p fd b = .ok fn ∧ f = Select.selFunc [] (lineariseFunc fn) ∧
+      Lower.func Target.x86_64_linux p fd b = .ok fn ∧ f = Select.selFunc [] (middleFunc fn) ∧
       f.name = Lower.refOf fd.symbol fd.linkage := by
   obtain ⟨fn, hfn, rfl⟩ := mfunc_of hf
   obtain ⟨fd, hfd, b, hb, hfb⟩ := funcsOf_mem_right (unit_funcs hu) fn hfn
@@ -262,7 +262,7 @@ theorem names_glob {g : GlobalVar} (hg : g ∈ Names.keptGlobals p) : (g.symbol,
 
 /-- Every symbol of the selected unit is a name `Names` checks. -/
 theorem ref_names (hu : Lower.unit Target.x86_64_linux p = .ok q) {g : SymRef}
-    (hg : g ∈ unitRefs o (select (linearise q))) : ∃ x ∈ Names.names p, x.1 = g.name := by
+    (hg : g ∈ unitRefs o (select (middle q))) : ∃ x ∈ Names.names p, x.1 = g.name := by
   simp only [unitRefs, List.mem_append, List.mem_map] at hg
   rcases hg with (⟨f, hf, rfl⟩ | ⟨y, hy, rfl⟩) | ⟨d, hd, rfl⟩
   · obtain ⟨fd, hfd, b, hb, -, -, -, -, hn⟩ := mfunc_src hu hf
@@ -276,7 +276,7 @@ theorem ref_names (hu : Lower.unit Target.x86_64_linux p = .ok q) {g : SymRef}
 
 /-- **`NamesOk.plain`.** -/
 theorem plain_of (hn : Names p) (hu : Lower.unit Target.x86_64_linux p = .ok q) :
-    ∀ g ∈ unitRefs o (select (linearise q)), NameOk g.name := by
+    ∀ g ∈ unitRefs o (select (middle q)), NameOk g.name := by
   intro g hg
   obtain ⟨x, hx, he⟩ := ref_names hu hg
   rw [← he]; exact (names_sound hn).1 x hx
@@ -312,27 +312,27 @@ theorem symLabel_inj {a b : SymRef} (ha : '.' ∉ a.name.toList) (hb : '.' ∉ b
 
 /-- **`NamesOk.distinct`.** -/
 theorem distinct_of (hn : Names p) (hu : Lower.unit Target.x86_64_linux p = .ok q) :
-    (((select (linearise q)).funcs.map (·.name) ++ (select (linearise q)).globals.map (·.name)).map
+    (((select (middle q)).funcs.map (·.name) ++ (select (middle q)).globals.map (·.name)).map
       (symLabel o)).Nodup := by
-  have hfn : ((select (linearise q)).funcs.map (·.name)).map (·.name) =
+  have hfn : ((select (middle q)).funcs.map (·.name)).map (·.name) =
       (p.functions.toList.filter (·.body.isSome)).map (·.symbol) := by
     rw [(select_linearise q).2.2, List.map_map, List.map_map]
     exact funcs_names (unit_funcs hu)
-  have hgn : ((select (linearise q)).globals.map (·.name)).map (·.name) =
+  have hgn : ((select (middle q)).globals.map (·.name)).map (·.name) =
       (p.globals.toList.filter (kept p)).map (·.symbol) := by
     rw [(select_linearise q).1, List.map_map]
     exact globals_names (unit_globals hu)
-  have hA : (((select (linearise q)).funcs.map (·.name) ++ (select (linearise q)).globals.map (·.name)).map
+  have hA : (((select (middle q)).funcs.map (·.name) ++ (select (middle q)).globals.map (·.name)).map
       (·.name)).Nodup := by
     rw [List.map_append, hfn, hgn]
     have hs : ((p.globals.toList.filter (kept p)).map (·.symbol) ++
         (p.functions.toList.filter (·.body.isSome)).map (·.symbol)).Sublist (Names.allSyms p) :=
       List.Sublist.append (List.filter_sublist.map _) (List.filter_sublist.map _)
     exact List.perm_append_comm.nodup_iff.1 ((names_sound hn).2.sublist hs)
-  have hdot : ∀ g ∈ (select (linearise q)).funcs.map (·.name) ++ (select (linearise q)).globals.map (·.name),
+  have hdot : ∀ g ∈ (select (middle q)).funcs.map (·.name) ++ (select (middle q)).globals.map (·.name),
       '.' ∉ g.name.toList := by
     intro g hg
-    have : g ∈ unitRefs o (select (linearise q)) := by
+    have : g ∈ unitRefs o (select (middle q)) := by
       unfold unitRefs; exact List.mem_append_left _ hg
     exact (plain_of hn hu g this).2.2.2.2
   rw [List.Nodup, List.pairwise_map] at hA ⊢
@@ -403,7 +403,7 @@ theorem itemLen_size : ∀ d : DataItem, DataItem.size d = Bounds.itemLen d
 /-- The objects of the selected unit that it defines: lowered from object
 definitions of the source, with their initialisers. -/
 theorem mglobal_src (hu : Lower.unit Target.x86_64_linux p = .ok q) {y : Lc.Global}
-    (hy : y ∈ (select (linearise q)).globals) {items : Array DataItem} (hi : y.init = some items) :
+    (hy : y ∈ (select (middle q)).globals) {items : Array DataItem} (hi : y.init = some items) :
     ∃ g ∈ p.globals.toList, kept p g = true ∧ Lower.global Target.x86_64_linux p.composites g = .ok y ∧
       g.status ≠ .declaration ∧ items = (g.init.map (·.flat)).getD #[.zeros y.size] := by
   rw [(select_linearise q).1] at hy
@@ -419,7 +419,7 @@ theorem mglobal_src (hu : Lower.unit Target.x86_64_linux p = .ok q) {y : Lc.Glob
 /-- **`NamesOk.align`.** -/
 theorem align_of (hs : Slice.InSlice p) (hb : Bounds p) (ht : Typed p)
     (hu : Lower.unit Target.x86_64_linux p = .ok q) :
-    ∀ g ∈ (select (linearise q)).globals, ∀ items, g.init = some items → (∃ k, g.align = 2 ^ k ∧ k ≤ 16) ∧
+    ∀ g ∈ (select (middle q)).globals, ∀ items, g.init = some items → (∃ k, g.align = 2 ^ k ∧ k ≤ 16) ∧
       g.size < 2 ^ 63 ∧ (items.toList.map DataItem.size).sum < 2 ^ 63 := by
   intro y hy items hi
   obtain ⟨g, hg, hk, hgy, hd, hit⟩ := mglobal_src hu hy hi
@@ -444,7 +444,7 @@ theorem align_of (hs : Slice.InSlice p) (hb : Bounds p) (ht : Typed p)
 
 /-- **`NamesOk'.dataNames`.** -/
 theorem dataNames_of (hn : Names p) (hu : Lower.unit Target.x86_64_linux p = .ok q) :
-    ∀ g ∈ (select (linearise q)).globals, ∀ items, g.init = some items → ∀ s off,
+    ∀ g ∈ (select (middle q)).globals, ∀ items, g.init = some items → ∀ s off,
       DataItem.addr s off ∈ items.toList → NameOk s := by
   intro y hy items hi s off hs
   obtain ⟨g, hg, hk, -, hd, hit⟩ := mglobal_src hu hy hi
@@ -465,7 +465,7 @@ theorem dataNames_of (hn : Names p) (hu : Lower.unit Target.x86_64_linux p = .ok
 
 /-- **`NamesOk.dataRefs`.** -/
 theorem dataRefs_of (hn : Names p) (hu : Lower.unit Target.x86_64_linux p = .ok q) :
-    ∀ g ∈ (select (linearise q)).globals, ∀ items, g.init = some items → ∀ s off,
+    ∀ g ∈ (select (middle q)).globals, ∀ items, g.init = some items → ∀ s off,
       DataItem.addr s off ∈ items.toList → s ∉ VerifiedAsm.Check.reservedNames :=
   fun g hg items hi s off hs => (dataNames_of hn hu g hg items hi s off hs).2.1
 
@@ -487,7 +487,7 @@ unit's**, by its linkage (`SymGood`): the first object of that symbol, or
 else its function, defined or a used declaration (of a signature, by
 `Typed.usedDeclsOk`). -/
 theorem refs_of (ht : Typed p) (hu : Lower.unit Target.x86_64_linux p = .ok q) :
-    ∀ g, SymGood p (C.usedSyms p) g → g ∈ unitRefs o (select (linearise q)) := by
+    ∀ g, SymGood p (C.usedSyms p) g → g ∈ unitRefs o (select (middle q)) := by
   rintro _ ⟨s, ln, rfl, hl, hs⟩
   unfold C.declLinkage at hl
   unfold unitRefs
@@ -511,7 +511,7 @@ theorem refs_of (ht : Typed p) (hu : Lower.unit Target.x86_64_linux p = .ok q) :
     cases hb : fd.body with
     | some b =>
       obtain ⟨fn, hfn, hfb⟩ := funcsOf_mem_left (unit_funcs hu) fd hfd b hb
-      refine List.mem_append_left _ (List.mem_append_left _ (List.mem_map.2 ⟨Select.selFunc [] (lineariseFunc fn), ?_, ?_⟩))
+      refine List.mem_append_left _ (List.mem_append_left _ (List.mem_map.2 ⟨Select.selFunc [] (middleFunc fn), ?_, ?_⟩))
       · rw [(select_linearise q).2.2]; exact List.mem_map.2 ⟨fn, hfn, rfl⟩
       · exact func_name hfb
     | none =>
@@ -552,21 +552,21 @@ theorem sig_params_length {f : FunType} {sig : Sig} (h : Lower.sigOf? Target.x86
 
 /-- **`unitChecks`: every function has at most six parameters.** -/
 theorem params_of (hq : lower p = .ok q) :
-    ∀ f ∈ (select (linearise q)).funcs, f.params.length ≤ argRegs.length := by
+    ∀ f ∈ (select (middle q)).funcs, f.params.length ≤ argRegs.length := by
   obtain ⟨-, hb, -, -, hu⟩ := src_of_lower hq
   intro f hf
   obtain ⟨fd, hfd, b, hbd, fn, hfn, hfb, rfl, -⟩ := mfunc_src hu hf
   have hsig := (Proof.Lower.func_inv hfb).2.1
   have hpre := (Proof.Lower.pre_of_ok (Proof.Lower.lower_lcOk hq) fn hfn).sig
-  have h1 : (Select.selFunc [] (lineariseFunc fn)).params.length = fn.params.length := by
-    simp [Select.selFunc, lineariseFunc]
+  have h1 : (Select.selFunc [] (middleFunc fn)).params.length = fn.params.length := by
+    simp [Select.selFunc]
   have h2 : fn.params.length = fn.sig.params.length := by rw [← hpre, List.length_map]
   rw [h1, h2, sig_params_length hsig]
   exact bounds_fun hb hfd (.inl (by simp [hbd]))
 
 /-- **`unitChecks`: every declaration has at most six parameters.** -/
 theorem decls_of (hq : lower p = .ok q) :
-    ∀ d ∈ (select (linearise q)).decls, d.sig.params.length ≤ argRegs.length := by
+    ∀ d ∈ (select (middle q)).decls, d.sig.params.length ≤ argRegs.length := by
   obtain ⟨-, hb, -, -, hu⟩ := src_of_lower hq
   intro d hd
   rw [(select_linearise q).2.1] at hd
@@ -577,17 +577,17 @@ theorem decls_of (hq : lower p = .ok q) :
 /-- **`unitChecks`: no defined function has a floating type** (`sigOf?`
 has none). -/
 theorem funcsFlt_of (hq : lower p = .ok q) :
-    ∀ f ∈ (select (linearise q)).funcs, (f.sig.params.all (!·.isFlt) && f.sig.ret.all (!·.isFlt)) = true := by
+    ∀ f ∈ (select (middle q)).funcs, (f.sig.params.all (!·.isFlt) && f.sig.ret.all (!·.isFlt)) = true := by
   obtain ⟨-, -, -, -, hu⟩ := src_of_lower hq
   intro f hf
   obtain ⟨fd, hfd, b, hbd, fn, hfn, hfb, rfl, -⟩ := mfunc_src hu hf
   have hsig := (Proof.Lower.func_inv hfb).2.1
-  simpa [Select.selFunc, lineariseFunc, Select.sigFltFree] using Proof.Lower.sigOf?_fltFree hsig
+  simpa [Select.selFunc, Select.sigFltFree] using Proof.Lower.sigOf?_fltFree hsig
 
 /-- **`unitChecks`: no declaration has a floating type** (`sigOf?` has
 none). -/
 theorem declsFlt_of (hq : lower p = .ok q) :
-    ∀ d ∈ (select (linearise q)).decls, (d.sig.params.all (!·.isFlt) && d.sig.ret.all (!·.isFlt)) = true := by
+    ∀ d ∈ (select (middle q)).decls, (d.sig.params.all (!·.isFlt) && d.sig.ret.all (!·.isFlt)) = true := by
   obtain ⟨-, -, -, -, hu⟩ := src_of_lower hq
   intro d hd
   rw [(select_linearise q).2.1] at hd
@@ -595,7 +595,7 @@ theorem declsFlt_of (hq : lower p = .ok q) :
   exact Proof.Lower.sigOf?_fltFree hsig
 
 /-- **`unitChecks`: every object's alignment is a power of two.** -/
-theorem globalAlignOk_of (hq : lower p = .ok q) : ∀ g ∈ (select (linearise q)).globals, globalAlignOk g = true := by
+theorem globalAlignOk_of (hq : lower p = .ok q) : ∀ g ∈ (select (middle q)).globals, globalAlignOk g = true := by
   obtain ⟨-, hb, -, -, hu⟩ := src_of_lower hq
   intro y hy
   rw [(select_linearise q).1] at hy
@@ -644,9 +644,9 @@ theorem call_facts (hq : lower p = .ok q) {f : SymRef} {rs : List Mx.Arg} {ret :
 
 theorem mfunc_named (hu : Lower.unit Target.x86_64_linux p = .ok q) {d : FunctionDecl} (hd : d ∈ p.functions.toList)
     {b : FunctionBody} (hb : d.body = some b) :
-    ((select (linearise q)).funcs.any (·.name == Lower.refOf d.symbol d.linkage)) = true := by
+    ((select (middle q)).funcs.any (·.name == Lower.refOf d.symbol d.linkage)) = true := by
   obtain ⟨fn, hfn, hfb⟩ := funcsOf_mem_left (unit_funcs hu) d hd b hb
-  refine List.any_eq_true.2 ⟨Select.selFunc [] (lineariseFunc fn), ?_, ?_⟩
+  refine List.any_eq_true.2 ⟨Select.selFunc [] (middleFunc fn), ?_, ?_⟩
   · rw [(select_linearise q).2.2]; exact List.mem_map.2 ⟨fn, hfn, rfl⟩
   · show (fn.name == _) = true
     rw [func_name hfb]; exact beq_self_eq_true _
@@ -654,7 +654,7 @@ theorem mfunc_named (hu : Lower.unit Target.x86_64_linux p = .ok q) {d : Functio
 /-- **`unitChecks`: a selected call of a function without external
 linkage calls one the unit defines** (`Slice.checkStaticDecl`). -/
 theorem callResolved_of (hq : lower p = .ok q) {i : Mx.Instr} (h : MCall p (C.usedSyms p) i) :
-    callResolved (select (linearise q)) i = true := by
+    callResolved (select (middle q)) i = true := by
   obtain ⟨hs, -, -, -, hu⟩ := src_of_lower hq
   cases i with
   | call f rs ret =>
@@ -686,7 +686,7 @@ theorem callArgsOk_of (hq : lower p = .ok q) {i : Mx.Instr} (h : MCall p (C.used
 /-- **`unitChecks`: a selected call of a function the unit does not
 define calls a declaration of the unit with its widths.** -/
 theorem callDeclared_of (hq : lower p = .ok q) {i : Mx.Instr} (h : MCall p (C.usedSyms p) i) :
-    callDeclared (select (linearise q)) i = true := by
+    callDeclared (select (middle q)) i = true := by
   obtain ⟨-, -, -, -, hu⟩ := src_of_lower hq
   cases i with
   | call f rs ret =>
@@ -695,11 +695,11 @@ theorem callDeclared_of (hq : lower p = .ok q) {i : Mx.Instr} (h : MCall p (C.us
     cases hb : d.body with
     | some b => rw [mfunc_named hu hd hb]; simp
     | none =>
-      have hm : ({ name := Lower.refOf d.symbol d.linkage, sig } : Lc.FuncDecl) ∈ (select (linearise q)).decls := by
+      have hm : ({ name := Lower.refOf d.symbol d.linkage, sig } : Lc.FuncDecl) ∈ (select (middle q)).decls := by
         rw [(select_linearise q).2.1, Proof.Lower.unit_decls hu]
         refine List.mem_filterMap.2 ⟨d, hd, ?_⟩
         simp [hb, hus, hsig]
-      have hany : (select (linearise q)).decls.any (fun d' => d'.name == Lower.refOf d.symbol d.linkage &&
+      have hany : (select (middle q)).decls.any (fun d' => d'.name == Lower.refOf d.symbol d.linkage &&
           d'.sig.params.map (fun t => (Mx.width t).n) == rs.map (·.w.n) &&
           d'.sig.ret.map (fun t => (Mx.width t).n) == ret.map (·.1.n)) = true := by
         refine List.any_eq_true.2 ⟨_, hm, ?_⟩
@@ -720,7 +720,7 @@ variable {p : Ast.Program} {q : Lc.Unit} {o : Opts}
 
 /-- **`NamesOk'` of the selected unit of a lowered unit**, under a unit tag
 `TagOk` takes. -/
-theorem namesOk'_of (hq : lower p = .ok q) (ht : TagOk o.unitTag) : NamesOk' o (select (linearise q)) := by
+theorem namesOk'_of (hq : lower p = .ok q) (ht : TagOk o.unitTag) : NamesOk' o (select (middle q)) := by
   obtain ⟨hs, hb, hn, hty, hu⟩ := src_of_lower hq
   exact {
     tag := ht
@@ -736,7 +736,7 @@ theorem namesOk'_of (hq : lower p = .ok q) (ht : TagOk o.unitTag) : NamesOk' o (
 /-- **`unitChecks` of the selected unit of a lowered unit**, given that
 every directive of its model is placeable. -/
 theorem unitChecks_of_lower (hq : lower p = .ok q) {secs : List ObjSection}
-    (hd : secs.all (fun s => s.dirs.all dirPlaceable) = true) : unitChecks (select (linearise q)) secs = true :=
+    (hd : secs.all (fun s => s.dirs.all dirPlaceable) = true) : unitChecks (select (middle q)) secs = true :=
   unitChecks_intro (params_of hq)
     (fun f hf lb hlb => ⟨fun i hi => callResolved_of hq ((select_good hq hf lb hlb).1 i hi).2,
       (select_good hq hf lb hlb).2.2⟩)
