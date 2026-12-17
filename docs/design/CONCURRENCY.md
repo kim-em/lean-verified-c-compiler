@@ -441,10 +441,44 @@ anyway; section 5.3 and 7.2 give the argument.
    the base is supported for sizes 1 to 8 (inside an aligned word of at
    most 8 bytes), exactly 16, and over 16 (the lock path), while sizes
    9 to 15 there are in the mixed-path class and go `wrong`. Tests: a GNU
-   `__atomic_load` of three bytes at the base returned by `malloc(16)`
-   is defined, and one of nine bytes at that base, and one of three
-   bytes at offset 7 of it (7 modulo 16), both in the mixed-path class,
-   go `wrong`.
+   `__atomic_load` of the three bytes returned by `malloc(3)` is
+   defined. One of three bytes at the base returned by `malloc(16)`
+   goes `wrong`, because the rest of its word belongs to the same
+   allocation (the dedicated-word rule below). One of nine bytes at
+   that base, and one of three bytes at offset 7 of it (7 modulo 16),
+   both in the mixed-path class, go `wrong`.
+   **Every helper word is dedicated (fail-closed).** A partial-word
+   helper access works on the whole aligned word that contains the
+   object (2.6, 5.2), while the object fills only part of it. Such an
+   access is supported only when that word is **storage nothing else
+   occupies**: every byte of the word outside the accessed object
+   belongs to no program object, no padding of an enclosing object, no
+   foreign object and no allocator metadata, and nothing writes it
+   while the object lives. So the accessed object must be a whole
+   block, not a member, an array element or a prefix of a larger
+   allocation. The source checks that by the same type-and-offset rule
+   as the placement classes, in every execution alike, and any other
+   partial-word helper access goes `wrong`. The rest of the word is
+   then reserved, and how depends on who places the block:
+   - **for a unit's own static or automatic block, lvcc's placement
+     rule**: lvcc places such a block at the start of its aligned word
+     and leaves the rest of the word unused, by data layout, frame
+     layout and spills alike (7.2);
+   - **for a block the allocator places, a checked premise**: the pinned
+     allocator keeps the rest of the word inside the live chunk's usable
+     space and writes none of it while the chunk is allocated. At the
+     hand-off no buffer, the allocating thread's included, may hold a
+     store to any byte of the word (2.4). A violation is the
+     environment's;
+   - **for a block the link places, a checked layout premise**: no other
+     image object, declared or not, has a byte in the word, which the
+     link-level check of the image verifies. It is recorded in
+     `docs/TRUST.md`.
+
+   So a partial-word helper attempt can fail only because another
+   thread wrote the object itself, and 2.6's retry rule needs no case
+   for neighbours. Supporting shared helper words is left open
+   (section 12).
    **Ordinary storage reached through the GNU builtins** follows the
    same rule with its declared alignment, so a builtin on a 3-byte
    structure of `char` members (alignment 1) goes `wrong` unless the
@@ -452,17 +486,20 @@ anyway; section 5.3 and 7.2 give the argument.
    observe by aligning their storage. Tests: the generic load on an
    unrevealed `_Atomic` 3-byte local (alignment 4 by the rule) is
    defined in every execution, with a cast before the call too, and the
-   compiled program places it in an aligned word; on an array of
-   sixteen such objects, a load of element 0 is defined and a load of
-   element `i` chosen at run time is `wrong` in every execution for
-   `i = 1` (offset 3 can land at 7 modulo 16 for a 4-aligned base) and
-   defined for `i = 4`; the builtin on such a 3-byte structure is
+   compiled program places it at the start of an aligned word whose
+   fourth byte it leaves unused. On an array of sixteen such objects, a
+   helper access to any element is `wrong` in every execution, because
+   each element shares its word with a neighbour; the builtin on such a 3-byte structure is
    `wrong` on an object with its declared alignment of 1, and defined on
    an `_Alignas(4)` one. Both fixtures pass `&s` of the same structure
    type, so both reach the same three-byte helper. A `char[3]` is not
    used, because the pinned frontend's `atomicObjArg` rejects a pointer
    to an array, and the array without `&` decays to a one-byte
-   `char *` access; a unit passes the
+   `char *` access. A 3-byte member of a four-byte-aligned structure
+   whose fourth byte is an `unsigned char` member goes `wrong`, and so
+   does one followed by tail padding. A link-level test places a
+   three-byte `_Atomic` global and a foreign one-byte global in the
+   same word, and expects the layout check to reject the image. A unit passes the
    address of a foreign nine-byte `_Atomic` aggregate at a
    16-byte-aligned address to an external function without accessing
    it, which is defined; and a 3-byte member at offset 7 of a
@@ -2186,37 +2223,12 @@ may write them silently, including after the user-level `free`, as
 glibc's housekeeping does (a worker that exits with chunks in its
 cache passes them back to `__libc_free` from
 `__malloc_arena_thread_freeres`, which updates their metadata with no
-allocation in between). **Except next to a live block's helper
-word**: an unallocated byte that shares a containing word of a live
-block's partial-word helper access (the aligned word of at most 8
-bytes, or the 16-byte word, around a supported access to the block,
-as the fourth byte of the word holding `malloc(3)`'s three bytes) may
-not be written silently while the block lives. Such a write could drain
-between the helper's snapshot and its locked attempt and force a
-retry that no source write justifies (2.6). The pinned glibc keeps
-those bytes inside the live chunk's usable space and writes none of
-them while the chunk is allocated, so this is a premise of the same
-kind, recorded in `docs/TRUST.md`; a fixed-schedule test checks that
-the target has no silent write to that fourth byte while the block
-lives. **The same holds for foreign neighbours.** A supported
-partial-word atomic object in static or automatic storage can share
-its containing helper word with foreign storage. The source can
-represent a write to that storage only if the storage is a live,
-shared block in `ImageMem`: `Mem.EnvOps.write` requires one, and
-`ImageStart` has no block for undeclared foreign static storage. So
-the supported linked layouts exclude **only storage the source does
-not model**. Program objects in the same word remain supported, such
-as an `unsigned char` member after a three-byte operand in a
-four-byte-aligned structure, or a neighbouring compiled object. So do
-foreign objects the image declares. Their writes are source writes or
-`envStep` writes that the source sees, and they justify a retry under
-2.6. An undeclared foreign object in such a word is outside the
-supported layouts. It is the environment's
-violation, recorded in `docs/TRUST.md` as a premise on linked layouts
-with the heap one. A link-level test places a three-byte `_Atomic`
-global next to a declared foreign one-byte global in the same word,
-has a foreign thread write that byte with an `envStep`, and checks
-that the helper's retry is justified. What must not happen is such a write
+allocation in between). **Except in a live block's dedicated
+helper word** (1.2.13): the rest of that word may not be written
+silently while the block lives, a premise recorded in `docs/TRUST.md`.
+A fixed-schedule test checks that the target has no silent write to
+the fourth byte of `malloc(3)`'s word while the block lives. What must not happen is such a write
+drainingWhat must not happen is such a write
 draining into the chunk after another thread has reused it, and that
 is checked **at the reuse**, the one place it matters. A cross-thread
 test frees a chunk on A, reuses it on B through the allocator's
@@ -2227,35 +2239,23 @@ checks that the exit's housekeeping is allowed and that the new owner
 reads its own bytes. **The reuse check is target bookkeeping, not a
 source acquire**: an allocation of the byte by any
 thread requires, on the target, that **no other thread's** buffer
-holds a store to it **at the hand-off**, nor to any unallocated byte
-that shares a containing helper word with it (the padding beside a
-`malloc(3)` block in its aligned 4-byte word, say: a store buffered
-there before the allocation could drain between a partial-word helper's
-snapshot and its attempt, and force a retry that no source write
-justifies, 2.6; a delayed-drain schedule checks that such an
-allocation has no transition), the allocation's first
+holds a store to it **at the hand-off**, which is the allocation's first
+environment step that takes the bytethe allocation's first
 environment step that takes the byte, before any of its own writes to
 it (`calloc`'s zeroing among them), and that no other thread's step
 writes it between the hand-off and the return; otherwise it is the
 environment's violation. Checking only at the return would be too
 late: a foreign buffered write could drain after the zeros and before
 the return, and pass. The allocating thread's own buffer is not
-constrained, **except for that helper-word padding**. The allocation
-exposes the new block, so a peer that already knows its numeric address
-can begin a helper without any later publication. A store to the
-padding that the allocating thread left buffered could then drain
-between that peer's snapshot and its attempt. The same is true of a
-store to **a byte of the new block itself** that the allocator wrote
-silently before the hand-off, such as the first byte of a future
-`malloc(3)` block. So at the hand-off, no buffer, the allocating
-thread's included, may hold a store to any byte of a containing helper
-word of the new block, whether in the block or in its padding. Stores
-the allocation makes after the hand-off, such as `calloc`'s zeroing,
-are source writes and justify a retry. Fixed-schedule regressions
-cover both the padding case and the in-block case. If the pinned
-allocator can leave such a store buffered at the hand-off, C4c's
-allocation contract performs an explicit `drain` first (section 12).
-Otherwise its stores drain in order, so writes left from the old
+constrained, **except in a dedicated helper word**. At the hand-off, no buffer, the
+allocating thread's included, may hold a store to any byte of the new
+block's dedicated helper word (1.2.13), whether in the block or in the
+rest of the word. A peer that already knows the exposed address could
+otherwise see such a store drain between its helper snapshot and its
+attempt. A delayed-drain regression checks that. If the pinned
+allocator can leave such a store buffered, C4c's allocation contract
+performs an explicit `drain` first (section 12).
+Otherwise its stores drain in order,Otherwise its stores drain in order, so writes left from the old
 lifetime drain before the new initialisation (the same-thread reuse
 of 5.2), and the allocation's own stores, such as `calloc`'s zeroing,
 may still be buffered at the return (5.2) and drain before any later
@@ -2541,13 +2541,13 @@ that failed attempt returned), checked with the joined clock; then the
 write-back to `*pe` on the mismatch. The pinned helper
 loops when its locked attempt on the containing word fails: it
 compares the word it got back with `*pe` again and, if the object's
-bytes still match, reads `*pd` again and attempts again. Another
-thread's store to a neighbouring byte, which is not part of `a`'s
-location and does not race with the call, can cause that. So a retry
-needs a **failed full-word attempt**, justified in the source by
-a distinct **earlier write by another thread** to a byte of the
-containing word (outside the object, or the object itself for a store
-or exchange): each failed attempt of the call is matched to its own
+bytes still match, reads `*pd` again and attempts again. The word is
+dedicated (1.2.13), so only another thread's write to the object
+itself can cause that: one that the snapshot missed and that leaves the
+object's bytes equal to `*pe`, or, for a store or exchange, any write to
+the object. So a retry needs a **failed full-word attempt**, justified
+in the source by a distinct **earlier write by another thread** to the
+object: each failed attempt of the call is matched to its own
 such write, made at any point before the attempt, **not necessarily
 after the snapshot**, and not matched to an earlier failed attempt of
 the call. A store executes (and makes its event, for a `volatile` one)
@@ -2556,8 +2556,8 @@ drains, which can be after the helper's snapshot; the source fixes the
 store's place in the trace but not its drain, so it cannot require the
 write to come after the snapshot. The helper's own thread's stores do
 not count (the call drains them first). The number of failed attempts
-is thus bounded by the writes other threads have made to the word, and
-a thread whose word no other thread writes takes none (the pinned
+is thus bounded by the writes other threads have made to the object, and
+a thread whose object no other thread writes takes none (the pinned
 helper's strong `lock cmpxchg` then succeeds or fails on the object's
 own bytes, and cannot loop). A retry then
 re-observes an entry of `a`'s history that still equals `*pe`
@@ -2577,7 +2577,8 @@ the generic helper loads both halves of `*pd` (at `0x2852` and
 reads `*pe`. The access-order tests cover each of the three orders. If the object's
 bytes then differ, the call fails with that `*pe` read and no new
 `*pd` read; if they match, it reads `*pd` and attempts again. A
-fixed-schedule test changes only the neighbouring byte between the
+fixed-schedule test has another thread store a different value to the
+object and then store the original back, both drained between the
 snapshot and the attempt, and checks that the strong compare-exchange
 succeeds on the next attempt and that the access list is: snapshot,
 `*pe`, `*pd`, failed attempt (whose returned word is the
@@ -4327,7 +4328,8 @@ Steps:
     and load the containing word first (at `0x2522` and `0x2dcc` in the
     pinned binary), then read `*val` and attempt a `lock cmpxchg` of
     the word with the object's bytes replaced. When another thread has
-    changed a neighbouring byte, the attempt fails; they then reuse the
+    written the object since the snapshot (the word is dedicated,
+    1.2.13), the attempt fails; they then reuse the
     word the failed `cmpxchg` returned, with no new plain load, read
     `*val` again and retry (the loops branch back at `0x255a` and
     `0x2e08`). So their contracts on this path are steps with other
@@ -4335,30 +4337,26 @@ Steps:
     target keeps the snapshot of the whole containing word in the
     call's copy register across the steps, and replaces it with the
     word each failed attempt returns; the source keeps only the
-    object's location, whose bytes the neighbours do not touch. In the
-    source a failed attempt changes nothing and needs no justification
-    from `a`'s history (it is caused by bytes outside the location), but
-    it **needs an intervening change**, by the same rule as the
+    object's location, which is the whole word apart from reserved
+    bytes. In the source a failed attempt changes nothing, but it
+    **needs an intervening change**, by the same rule as the
     partial-word compare-exchange (2.6): each failed attempt is matched
-    to a distinct earlier write by another thread to a byte of the
-    containing word, made at any point before the attempt (a buffered
+    to a distinct earlier write by another thread to the object, made at any point before the attempt (a buffered
     store can drain after the snapshot), so a lone thread's supported
     partial-word store or exchange takes no failed attempt and cannot
     retry forever. A fixed schedule for each of the three helpers has
-    another thread make a `volatile` store to a neighbouring byte before
-    the snapshot and drain it between the snapshot and the locked
+    another thread make an atomic store to the object before the
+    snapshot and drain it between the snapshot and the locked
     attempt, and checks that the source allows the resulting retry; it reads `*val` (an ordinary
     access), and the successful attempt is the `astoreR` or `armwR`.
     A quiescent schedule (no other thread steps during the call)
     checks for each helper, the partial-word compare-exchange included,
     that the first attempt succeeds (or, for a compare-exchange whose
     object differs from `*pe`, fails once with no retry). A
-    fixed-schedule test for each helper changes a neighbouring byte
-    after the first snapshot and before the first locked attempt, and
-    checks the access list (`*val`, failed attempt, `*val`, successful
-    attempt) and the result. Another schedule has a peer change the
-    object's own bytes between the snapshot and the attempt, and checks
-    that the exchange returns the value its successful retry replaced,
+    fixed-schedule test for each helper has a peer change the object's
+    bytes after the first snapshot and before the first locked attempt.
+    It checks the access list (`*val`, failed attempt, `*val`,
+    successful attempt) and the result, and that the exchange returns the value its successful retry replaced,
     not the first snapshot. **The partial-word exchange's success
     then drains and writes the result**: the pinned helper executes a
     `lock or` (at `0x2d7a`), a `drain`, and then copies the saved old
@@ -5453,17 +5451,13 @@ once, which the per-thread proofs plug into:
    integer and cast it back, and the history then holds an integer, not
    a pointer fragment, while `Mem.Expose` does not set the block's
    `shared` bit; so the closure is seeded with all live exposed blocks,
-   as the existing sharing rule is (`docs/C-SEMANTICS.md`, exposure). **Helper-word
-   bytes are never private**, even with no pointer to them. If a byte
-   shares a containing helper word (2.6) with a reachable object that
-   a partial-word `libatomic` helper may access, a store to that byte
-   can drain between a peer's helper snapshot and its `cmpxchg`. That
-   forces a retry that no source write justifies. So the frame layout
-   must not place a spill or any other private slot in such a byte, and
-   the obligation counts any store a pass makes to one. A negative
-   simulation test places a spill slot in the fourth byte of the word
-   that holds a shared three-byte object, and expects the obligation to
-   reject the pass.
+   as the existing sharing rule is (`docs/C-SEMANTICS.md`, exposure). **A dedicated
+   helper word's reserved bytes are not private scratch**: lvcc's
+   placement rule (1.2.13) leaves them unused, so no spill or other
+   private slot goes there, and the obligation counts any store a pass
+   makes to one. A negative simulation test places a spill in the
+   fourth byte of a three-byte `_Atomic` local's word, and expects the
+   pass to be rejected.
    The footprint obligation counts every access to the rest. Tests
    publish a local through an atomic pointer, and through an atomic
    `uintptr_t` cast back on the worker, have the worker write it, join,
@@ -6098,12 +6092,17 @@ the pinned runtime, writes the contract and adds the regression.
   and written only by the next flush. The `fflush(NULL)` contract should
   state the traversal rule, and the callback regression should check
   when the new stream's output becomes visible.
-- **Round 81, finding 2, and round 82, finding 1: the allocator's own
-  pending stores to a new block's helper words.** The design requires
-  that at the hand-off no buffer, the allocating thread's included,
-  holds a store to any byte of a containing helper word of a new
-  block, in the block or in its padding (2.4). C4c checks whether the pinned allocator can leave such a store
-  buffered, for example a tcache link written by a `free` on the same
-  thread just before the `malloc`. If it can, C4c adds an explicit
-  `drain` to the allocation contract before the hand-off, with a
-  delayed-drain regression.
+- **The allocator's pending stores to a new block's dedicated helper
+  word** (rounds 81 and 82). The design requires that at the hand-off
+  no buffer, the allocating thread's included, holds a store to any byte
+  of the word (1.2.13, 2.4). C4c checks whether the pinned allocator can
+  leave such a store buffered, for example a tcache link written by a
+  `free` on the same thread just before the `malloc`. If it can, C4c
+  adds an explicit `drain` to the allocation contract before the
+  hand-off.
+- **Supporting shared helper words.** The design is fail-closed: every
+  partial-word helper word is dedicated (1.2.13), and findings about
+  sharing it with neighbours, padding or foreign objects (rounds 79 to
+  82) are answered by that rule. Allowing a shared word would need
+  each neighbour's writes to be visible to the source, so that they can
+  justify retries.
