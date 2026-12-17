@@ -1,7 +1,9 @@
 # Running out of address space at a call (issue #309)
 
-Status: design, for decision. Phase 2 (the TRUSTED semantics change, then
-the proofs) waits for the choice of option.
+Status: option (iii) chosen (coordinator's ruling, 2026-12-17, within its
+delegation, since no `Correctness.lean` text changes). Phase 2 (the
+TRUSTED semantics change, then the proofs) follows section 6. Follow-up
+for R1b: #313.
 
 ## 1. The problem
 
@@ -269,20 +271,27 @@ address that is never revealed is never observed, so nothing requires it
 to be below `2 ^ 47`, or to be a 64-bit number at all. Option (iii)
 therefore keeps the bound only where an address is observed.
 
-**Definitions.** Only `Mem.Consistent` changes:
+**Definitions.** `Mem.Consistent` changes, and two UB rules are added
+(below, *Steps that a failed reveal would leave stuck*):
 
 ```
-/-- `blk` fits the address space on its own: some nonzero multiple of its
-alignment has the whole block, one past its end included, below the bound. -/
-def FitsAlone (blk : Block) : Prop :=
-  ∃ a, a % blk.align = 0 ∧ 0 < a ∧ a + blk.size ≤ addrBound
+/-- `blk` fits the address space: on its own, at the least nonzero multiple
+of its (positive) alignment, the whole block, one past its end included,
+lies below the bound; and if its address is revealed, it lies below the
+bound there. -/
+def Block.Fits (blk : Block) : Prop :=
+  0 < blk.align ∧ blk.align + blk.size ≤ addrBound ∧ ∀ a ∈ blk.addr, a + blk.size ≤ addrBound
 
 def Consistent (m : Mem) (pl : BlockId → Nat) : Prop :=
-  (∀ b blk, m.blocks b = some blk → pl b % blk.align = 0 ∧ 0 < pl b ∧
-    (FitsAlone blk ∧ (blk.addr.isSome → pl b + blk.size ≤ addrBound)) ∧
+  (∀ b blk, m.blocks b = some blk → pl b % blk.align = 0 ∧ 0 < pl b ∧ blk.Fits ∧
     ∀ a, blk.addr = some a → pl b = a) ∧
   (disjointness, unchanged) ∧ (recorded comparisons, unchanged)
 ```
+
+`Block.Fits` does not mention the placement, and is decidable, so the
+tests' `decide` proofs of placements still work. Its first two conjuncts
+say exactly that some nonzero multiple `a` of the alignment has
+`a + size ≤ addrBound`: the least such `a` is the alignment.
 
 * An **unrevealed** block may be placed at any nonzero multiple of its
   alignment in `ℕ`, provided it fits the address space on its own.
@@ -293,15 +302,44 @@ def Consistent (m : Mem) (pl : BlockId → Nat) : Prop :=
   (`long_ptrToInt_defined`), and every address the units or the
   environment see is in the canonical lower half.
 
-No new state, no rule, no change to `Behaviour.lean` and no change to
+No new state, no change to `Behaviour.lean` and no change to
 `Correctness.lean`. The allocation premises stay as they are. They now
 hold whenever the memory has a placement and the new block fits alone:
 put it above every existing block. Phase 2 proves this as a lemma,
 `Mem.alloc_consistent`. The UB rules of section 1 stay too, but they now
 fire only for a single object that does not fit the address space on its
-own, such as `alloca(2 ^ 47)` (`alloca_huge_ub`) or
-`({ char big[2 ^ 47]; })` (`stmt_expr_ub_rmw_blocked`). Both tests keep
-their meaning, because `FitsAlone` asks `align + size ≤ 2 ^ 47`.
+own, such as `alloca(2 ^ 47)` (`alloca_huge_ub`),
+`({ char big[2 ^ 47]; })` (`stmt_expr_alloc_ub`) or a VLA of `2 ^ 47`
+bytes (`vla_alloc_unplaceable_ub`). These tests keep their meaning,
+because `Block.Fits` asks `align + size ≤ 2 ^ 47`.
+
+**Steps that a failed reveal would leave stuck.** Today a live block can
+always be revealed: a consistent placement puts it below the bound,
+disjoint from every revealed block (`Proof.CStep.reveal_exists`). Under
+(iii) that is false, since its placement may be above the bound. Most
+reveals sit in a step that has an undefined fallback for "no step"
+(`exprUB` and `RedUB.placed` for conversions, `callUB` for `ToAbi` and
+the sharing closure of an external call, `volUB`, `atomicUB`,
+`initVolUB`). Two do not:
+
+* `Step.retOut` takes the sharing closure of the value returned to the
+  environment (`ExposeClosure`). New rule `Step.retOutShareUB`: the value
+  converts (`ToAbiRet`) and has an ABI type (`noAbiTy … = false`, as
+  `retOutUB` asks), but no closure exists. Then the state is `.wrong`.
+* `Step.asmEnter`, `asmS0` and their UB rules all need every live block
+  revealed first (`Mem.RevealMore m m₀`, `m₀.AllPlaced`), since the
+  assembly may read any address. With more than `2 ^ 47` bytes of live
+  objects no such `m₀` exists. New rules `Step.asmPlaceUB` (every operand
+  evaluated) and `Step.asmS0PlaceUB` (no operands): the state is `.wrong`
+  when `¬ ∃ m₀, RevealMore m m₀ ∧ m₀.AllPlaced`.
+
+Both fire only in R1b's states. Before this change those states were
+unreachable, because the allocation that led to them was already
+undefined. So the new rules make nothing less defined than today. The
+source progress proof (`C.progress_units`) needs the first: its `retOut`
+case took `exposeClosure_exists`, which no longer holds. The intake has no
+`asm`, so the second only keeps the semantics from being stuck outside
+the slice.
 
 **The theorems for A and B.** For A the source diverges: its behaviour
 is `diverge tr₀`. Every frame's `n` is placeable, because nothing is
@@ -318,15 +356,18 @@ behaviour is the source's, or a fault after a prefix of it.
 today, and both left as restriction 1 in its new wording:
 
 * **(R1a)** A single object that does not fit the address space on its
-  own (`¬ FitsAlone`), such as a variable length array or an `alloca` of
+  own (`¬ Block.Fits`), such as a variable length array or an `alloca` of
   `2 ^ 47` bytes or more. No loaded image can hold it. GCC's code would
   fault on it too, but this stays undefined, as today.
 * **(R1b)** A **reveal** for which no address is left: the revealed live
   objects, with the new one, cannot be placed below `2 ^ 47`. An example
   is a recursion of depth `2 ^ 43` in which every frame passes the
   address of a 16-byte local to `printf("%p")`. `Reveal` then has no step,
-  so the conversion or the external call is undefined (`exprUB`,
-  `callUB`). The target never reaches this along a matched execution:
+  so the conversion, the external call or the return to the environment
+  is undefined (`exprUB`, `callUB`, `retOutShareUB`). It also covers an
+  `asm` statement reached while the live objects do not fit the address
+  space together (`asmPlaceUB`, `asmS0PlaceUB`), since such a statement
+  needs every live block placed. The target never reaches this along a matched execution:
   every revealed object is in the target's memory, and the bridge reveals
   at target addresses (`Bridge/Rel.lean`, "The source can reveal a live
   block at its target address"). So refinement is not weakened in fact.
@@ -338,7 +379,7 @@ today, and both left as restriction 1 in its new wording:
 **Proofs broken.** The proofs that read the bound out of `Consistent`:
 
 * `block_size_le` (`Proof/Lower/CombinedPtr.lean:62`), which gives
-  `blk.size ≤ addrBound`. It follows from `FitsAlone`. Its callers
+  `blk.size ≤ addrBound`. It follows from `Block.Fits`. Its callers
   (`ptrAdd_none_big`, `InitZero.lean:340`, `:433`, `ExprStepOf.lean:145`,
   `ExprInit.lean:76`) are unchanged.
 * The positional destructuring of the first conjunct, as in
@@ -347,13 +388,32 @@ today, and both left as restriction 1 in its new wording:
   lemmas, about 12 sites), `Proof/CStep/Placed.lean` (3),
   `Proof/CStep/Alloc.lean`, `Proof/Ssa/Consistent.lean` and
   `Proof/Ssa/Construct.lean`. The `.2.2.2` projections keep their shape.
-  The `.2.2.1` ones become `.2.2.1.1` or `.2.2.1.2`.
+  The `.2.2.1` ones become projections of `Block.Fits`. `consistent_of`
+  gains a hypothesis that each revealed address of the new memory is below
+  the bound.
+* `Proof.CStep.reveal_exists`, `share_exists` and `exposeClosure_exists`
+  no longer hold, and are removed. Their one user, the progress proof's
+  `retOut` case (`Proof/Progress/Step.lean`), takes `retOutShareUB` when
+  no closure exists. The bridge has its own versions, over `MemInv`, which
+  reveal at target addresses and are unchanged.
+* The exhaustive case analyses of `C.Step` gain the three new rules
+  (`Proof/Progress/Pres.lean`, `Jumps.lean`, `Proof/Lower/TInvStep.lean`,
+  and the tests that rule out `.wrong`).
 * The constructions of `Consistent`: `MemInv.consistent`
   (`Bridge/Rel.lean:332`, from `hI.placed`, which gives
   `a + size ≤ addrBound` and so both new facts), the startup's
   `InitMem.placed` (`Main/StartMem.lean:471`, `Main/StartBlocks.lean`),
   and 16 test files that build a placement (`SemTests*.lean`, such as
   `consistent_one`, `smallAt_consistent` and `grid_bound`).
+* Two tests witnessed cumulative exhaustion, and now say the opposite:
+  `params_unplaceable_ub` (`argv` fills the space, so `main`'s parameters
+  could not be placed) becomes `params_place_beyond` (they are placed
+  above the bound), and `threadStart_no_room` becomes
+  `threadStart_room_beyond`. Their mutants (`ma-boot-params-ub-fires`,
+  `m4t-start-placed`, docs/design/MUTATIONS.md) need new witnesses: a
+  `main` parameter cannot fail to fit alone, so the first becomes
+  equivalent and is removed; the second needs a thread-local object of
+  `2 ^ 47` bytes.
 * New: `Mem.alloc_consistent` (an allocation of a block that fits alone,
   in a memory with a placement and no block or constraint at or beyond
   `next`, has a placement). It is used only by the witness tests in
@@ -445,7 +505,7 @@ target fault after any source prefix. Not pursued.
 |---|---|---|---|
 | A (unbounded recursion) | target unconstrained | target faults | target diverges or faults |
 | B (deep, terminating) | target unconstrained | target faults | target exits 0 or faults |
-| new source state and rule split | yes | yes | no |
+| new source state and rule split | yes | yes | no (two UB rules for a failed reveal) |
 | `Behaviour.lean` | changes (`Improves`, `SilentBad`, `BadAfter`) | unchanged | unchanged |
 | `Correctness.lean` statement text | changes (`SafeAt`) | unchanged (docstrings only) | unchanged |
 | proof churn | 60–80 files | 55–75 files, plus 4 bridge lemmas | 20–30 files |
@@ -491,9 +551,10 @@ but it gives a downstream user nothing that undefined behaviour does not.
 Semantics first, in one `TRUSTED:` PR, followed by the proofs in the
 same PR or the next:
 
-1. `VerifiedCCSpec/C/Mem.lean`: `FitsAlone`, the new `Consistent`, and
+1. `VerifiedCCSpec/C/Mem.lean`: `Block.Fits`, the new `Consistent`, and
    the docstrings of `addrBound`, `Consistent` and `ValidAddr`.
-2. `VerifiedCCSpec/C/Step.lean`: the docstrings of `AllocLocals`,
+2. `VerifiedCCSpec/C/Step.lean`: the UB rules `retOutShareUB`,
+   `asmPlaceUB` and `asmS0PlaceUB`, and the docstrings of `AllocLocals`,
    `blockUB`, `gotoUB`, `switchEnterUB`, `stmtExprUB`, `gotoInUB`,
    `vlaAllocV`, `vlaAllocUB`, `allocaUB`, `callUB` and `callInUB` say that
    placement fails only for an object that does not fit alone.
@@ -503,8 +564,7 @@ same PR or the next:
    rewritten as R1a and R1b, and the references at `:3688`, `:3895`,
    `:4017`, `:4619` and `:6834`. docs/TRUST.md, if it repeats restriction 1.
 4. The proofs of section 2.3.
-5. Witness tests (`VerifiedCC/C/SemTestsR1.lean` or a new
-   `SemTestsDeep.lean`):
+5. Witness tests (a new `VerifiedCC/C/SemTestsDeep.lean`):
    * `Mem.alloc_consistent`, and a memory whose unrevealed live blocks
      total `2 ^ 48` bytes that still has a placement, and an
      `AllocLocals` step from it;
@@ -514,6 +574,8 @@ same PR or the next:
    * the two kept UB tests, `alloca_huge_ub` and
      `stmt_expr_ub_rmw_blocked`, unchanged;
    * R1b's witness: a memory whose revealed blocks fill the bound has no
-     `Reveal.fresh` of one more block;
-   * `long_ptrToInt_defined`, unchanged.
+     `Reveal.fresh` of one more block (`reveal_full_none`);
+   * `long_ptrToInt_defined`, unchanged, and a revealed block's address
+     plus its size stays below the bound (`reveal_below_bound`);
+   * the flipped `params_place_beyond` and `threadStart_room_beyond`.
 6. Build the modules touched and their dependents only.
