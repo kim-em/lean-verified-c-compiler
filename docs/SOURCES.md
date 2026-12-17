@@ -38,7 +38,7 @@ semantics.
 | L. George and A. W. Appel, *Iterated Register Coalescing*, TOPLAS 18(3), 1996 | all | coalescing in the register allocator |
 | M. Braun, S. Buchwald, S. Hack, R. Leißa, C. Mallon, A. Zwinkau, *Simple and Efficient Construction of Static Single Assignment Form*, Compiler Construction (CC 2013), LNCS 7791 | section 3.1 (trivial φ-functions and their removal) | SSA construction: the removal of trivial block parameters after a maximal placement (docs/design/SSA.md, section 3.1); recorded for milestone 7, whose brief allows it as the construction algorithm. Its subject is SSA construction in an unverified compiler; later papers that verify it are excluded and not used |
 | M. N. Wegman and F. K. Zadeck, *Constant Propagation with Conditional Branches*, TOPLAS 13(2), 1991 | all | sparse conditional constant propagation (docs/design/OPT.md, M5); its subject is an unverified optimiser |
-| T. Granlund and P. L. Montgomery, *Division by Invariant Integers using Multiplication*, PLDI 1994 | all | strength reduction of division and remainder by constants as selection rules (docs/design/OPT.md, B2) |
+| T. Granlund and P. L. Montgomery, *Division by Invariant Integers using Multiplication*, PLDI 1994 | all | strength reduction of division and remainder by constants as selection rules (docs/design/OPT.md, B4b and B4c) |
 
 ## Textbooks
 

@@ -119,7 +119,12 @@ rather than the first.
   (section 2.1; settled ruling 3, and the same holds for the code-model
   field of PR #266). Until a level gets its own pass list, every level
   other than `O0` runs the same passes. `Opts.TagOk` does not mention the
-  level.
+  level. The level also selects predefined macros in GCC (`__OPTIMIZE__`
+  at `-O1` and above, `__NO_INLINE__` when no inlining is done), which the
+  frontend's profile fixes today (docs/DRIVER.md). PR 1 records which
+  macro profile each level gets, matching GCC where the backend's
+  behaviour matches (so `__NO_INLINE__` stays defined until M9), and
+  docs/DRIVER.md is updated with it.
 * **F3. `-O0` means no `Cfg` pass, no `Mx` pass and baseline rules
   only.** The optional selection rules (`Rules.opt`, SSA.md's PR 6c,
   #292, and the rules here) are optional optimisations, so at `O0` the
@@ -134,8 +139,10 @@ rather than the first.
 * **F4. Backward simulations throughout** (COMPILER-ARCH.md, D6). Every
   `Cfg` and `Mx` pass is proved by a `Sem.BSim` from the output to the
   input, then `BSim.refines`. A forward simulation would need determinism
-  of the target, and `Cfg.lts` is not deterministic: the environment, the
-  memory model's address choices and evaluation order are choices. There
+  of the target, and `Cfg.lts` is not deterministic: the environment's steps and the
+  memory model's placement choices are choices. (A `Cfg` block runs its
+  instructions in list order; the source's evaluation-order choices are
+  resolved before `Cfg`.) There
   is no determinacy or receptiveness lemma to flip a forward simulation,
   and none is planned.
 * **F5. A pass is proved, or checked by a proved validator, never
@@ -283,25 +290,21 @@ and the presence and width of its result destination, and each symbol
 and slot named. The result matters because selection takes the machine
 call's result from the destination and `Emit.callDeclared` compares it
 with the declaration: a pass that dropped an unused result of a non-void
-call would make emission reject the unit. So a dead result is kept. So a pass cannot introduce a call, even
-an indirect one through an existing temporary, that its input did not
-make. A pass's output refers to
+call would make emission reject the unit, so a dead result is kept. A
+pass cannot introduce a call, even an indirect one through an existing
+temporary, that its input did not make. A pass's output refers to
 nothing its input did not (`refs`), so every body-dependent fact that
 emission's totality takes of the selected unit carries over through
-lemmas about `Refs` *(to prove, PR 1)*.
+lemmas about `Refs` *(to prove, PR 1)*. One emission fact is not about
+references: every emitted instruction must be placeable
+(`X64.unitChecks`), which `Main.total_intake` today derives from the
+lowered program (`unitChecks_of_lower`, with
+`Placeable.emitUnit_placeable'`). PR 1 lists it as its own obligation
+and re-derives it for the passes' output, through selection, allocation,
+destruction and emission, from `Placeable.emitUnit_placeable'`, which
+holds for every emitted unit; a later PR that adds an emitted form
+re-proves it for that form.
 
-**Imports are kept.** The reverse inclusion matters too, for foreign
-symbols. The linked-image check requires each foreign function the
-source names (`CUnit.foreignOf`), and GNU `ld` makes no PLT entry for a
-symbol the object does not use, so a pass that deleted the last call to
-a shared-library function (SCCP removing `if (0) putchar(65)`) could
-turn an accepted link into a `foreignMissing` failure. So every pass
-keeps at least one reference to every foreign symbol its input refers to
-(`imports`, over `Opt.Foreign g`, the foreign symbols the bodies
-reference). A pass that would remove the last one keeps that block or
-instruction instead (M5 then folds the branch but keeps the unreachable
-block). If the checked-link contract later accepts a declared but unused
-import, this obligation is relaxed with it.
 
 The one planned exception is inlining (M9): the
 caller's body then names the callee's slots, renamed into fresh slots of
@@ -311,6 +314,23 @@ caller's new declarations (F7's exception), and every new symbol or
 callee reference was already a reference of the same unit, so
 `callDeclared` and `NamesOk` still hold. Linkage references are kept
 exactly.
+
+**Imports are kept.** The reverse inclusion matters too, for foreign
+symbols. The linked-image check requires each foreign function the
+source names (`CUnit.foreignOf`), and GNU `ld` makes no PLT entry for a
+symbol the object does not use, so a pass that deleted the last call to
+a shared-library function (SCCP removing `if (0) putchar(65)`) could
+turn an accepted link into a `foreignMissing` failure. So every pass
+keeps at least one reference to every foreign symbol its input refers to
+(`imports`, over `Opt.Foreign g`, the foreign symbols the bodies
+reference). It is checked on the whole candidate output, not removal by
+removal (two deletions that are each harmless can together erase the
+last use): the pass computes which of its input's foreign symbols the
+candidate no longer references, keeps one witness for each (an
+instruction or block, with what it needs to stay well formed; M5 then
+folds the branch but keeps the unreachable block), and only then
+commits. If the checked-link contract later accepts a declared but unused
+import, this obligation is relaxed with it.
 
 **Back-end facts are separate.** `ShapeExtra` (checked by
 `checkLinearised`) is the x86-64 selection's own premise, so it is not in
@@ -349,8 +369,12 @@ every unit of the link with one list of optional rules. With mixed
 levels, an `-O0` unit is selected with none and an `-O1` unit with its
 level's rules, and B3 changes terminator lowering by level. PR 1
 therefore generalises it to a rule list (and terminator mode) chosen
-per unit, `Select.correct_per : Refines (Mx.lts (List.zipWith selectWith
-opts gs) FL) … (Cfg.flatLTS gs FL) …` *(to prove, PR 1)*. The simulation
+per unit, `Select.correct_per (us : List (Opts × Cfg.Unit)) : Refines
+(Mx.lts (us.map fun (o, g) => selectWith (rules o) g) FL) … (Cfg.flatLTS
+(us.map (·.2)) FL) …` *(to prove, PR 1)*. It takes the units paired with
+their options, so no unit can be dropped by a length mismatch, and the
+composition in `Main/Compose.lean` and the mixed-level tests use the
+same pairing. The simulation
 is per activation and each rule carries its own proofs, so this is the
 same proof with the unit's list looked up where it is used. `Main/Theorems.lean` proves the four statements of
 `Compile.compileObj` as before. Its type, `Compiler`, is unchanged. The
@@ -462,9 +486,10 @@ second path from `lean-cc` to the compiler is added (the reachability
 audit forbids one). Per-pass times come from a separate tool, not
 `lean-cc` (`lake exe opt-timer`), which runs the pipeline stage by stage
 on a unit, in its own runs: each middle-end pass, then selection,
-allocation, destruction and emission, each timed. So `lean-cc`'s timed compiles, including the
-protocol's (which add `--time-report`), do only the work of the audited
-path, and the compile-time verdict compares equivalent stages.
+allocation, destruction and emission, each timed. So `lean-cc`'s timed compiles do only the work of the
+audited path (the protocol's `sqlite3.c` compile-time runs, which add
+`--time-report`, and its workload builds, which report outcomes through
+the mechanism of section 4.2 instead), and the compile-time verdict compares equivalent stages.
 
 **Which to choose.** A validator is cheaper to prove where the analysis
 is a fixpoint computation (SCCP, available copies, value numbering, loop
@@ -482,8 +507,9 @@ to the checker.
 A pass whose analysis is already proved (liveness), or that has none, is
 proved outright. Each pass's choice is in section 3.
 
-**The relations.** Most passes need one of four relations, which PR 1,
-PR 3, PR 6 and PR 11 provide once:
+**The relations.** Most passes need one of four relations, which PR 1
+(`TEq`), PR 5 (`MEq`), PR 6 (`FactSim`) and PR 11 (`HoistSim`) provide
+once:
 
 * **Equal states up to temporaries** (`Opt.TEq`): equal memories,
   environment state and logs; activations equal except for temporaries
@@ -505,11 +531,14 @@ PR 3, PR 6 and PR 11 provide once:
   target's `t` equals `e` evaluated on the source's temporaries", which
   holds because `e`'s operands are defined outside the loop and not
   redefined in it. After the source's definition, `t` agrees as usual.
-* **Memory equal except unobservable contents** (`Opt.MEq`, PR 6): equal
-  block structure and addresses, and equal contents everywhere except the
-  bytes of promoted slots' current instances, and **equal everywhere**
-  in every state where the environment or a callee can run (section 3.3,
-  M3). This is slot promotion's relation.
+* **Memory equal except deferred bytes** (`Opt.MEq D`, PR 5): equal
+  block structure and addresses, and equal contents everywhere except a
+  set `D` of byte ranges that the pass may temporarily defer, and
+  **equal everywhere** in every state where the environment, a callee or
+  a contract can run (section 3.3, M3). `D` is a parameter: for slot
+  promotion it is the bytes of promoted slots' live instances, for dead
+  store elimination (M8) the bytes of a removed store until the
+  overwriting one.
 
 **What SSA gives a pass.** `Ssa.construct_ssa` proves `Cfg.Ssa` of the
 construction's output when the input's floating temporaries are already
@@ -553,8 +582,8 @@ Every pass is total and has no error branch (F6). `Main.compile_total`
 needs `Opt.run_pre`, `Opt.run_refs` and the x86-64 pass list's
 `Opt.X64Keeps`. `Pre` contains `Cfg.Ok` and `Opt.ProgCommon`, and
 `X64Keeps` carries `ShapeExtra` and `progExtra`: the facts the checks after the middle
-end and selection take, and `refs` carries emission's body-dependent facts
-(section 2.1). A pass that cannot keep `Pre` or `ShapeExtra` for some
+end and selection take, `refs` carries emission's body-dependent facts,
+and placeability is re-derived for the output (section 2.1). A pass that cannot keep `Pre` or `ShapeExtra` for some
 input falls back to that input, so both are always provable. `docs/COMPLETENESS.md` gains no
 row (F6).
 
@@ -656,7 +685,7 @@ by a measurement in `docs/OPTIMISATIONS.md` when its PR lands.
 | B2 | Direct branches (`jmp rel32`, `jcc rel32`) | emission, object model | 28 % less time; conditional branches from 21 to 11 bytes | inside `Emit.correct`; the object model admits fixed-width branches (`TRUSTED`) | medium |
 | B3 | Compare-and-branch: a branch on a comparison selected as `cmp; jcc` | terminator lowering, with a `Cfg` substitution | 9 % less time | inside `Select.correct_per`; the substitution `Opt.TEq` | medium |
 | M2 | SSA of the non-floating temporaries and the SSA value lemma (no code change) | proofs | none by itself: it enables M4–M7 | proved | medium |
-| M3 | Slot promotion of scalar locals whose address does not escape, then construction rerun | `Cfg` pass | the largest middle-end item: of the order of the 1.59× that memory locals cost `gcc -O1` | proved: `Opt.MEq`, a liveness side condition | high |
+| M3 | Slot promotion of scalar locals whose address does not escape, then construction rerun | `Cfg` pass | the largest middle-end item: of the order of the 1.59× that memory locals cost `gcc -O1` | proved: `Opt.MEq D` (`D` the promoted slots' live bytes), a liveness side condition | high |
 | M4a | Forward substitution of single-use pure temporaries | `Cfg` pass | medium after M3: larger trees for the tiler | proved: `Opt.FactSim` | medium |
 | M4b | Dead code elimination of pure instructions | `Cfg` pass | small to medium after M3: fewer instructions | proved: `Opt.TEq`, liveness | low |
 | M5 | Sparse conditional constant propagation (SCCP), with branch folding and unreachable-block removal | `Cfg` pass | small before M3; medium after it and inlining | validated: lattice certificate and executable edges | medium |
@@ -664,11 +693,11 @@ by a measurement in `docs/OPTIMISATIONS.md` when its PR lands.
 | B4b | 32-bit division and remainder by constants (64-bit multiply and shift) | optional rules | large on division-heavy code (`collatz`, digit printing), none elsewhere | `RuleSound` | medium |
 | B4c | 64-bit division and remainder by constants | new `Mx` high-half multiply, optional rules | as B4b, for 64-bit code | `Mx` semantics, `RuleSound`, `Emit.correct` | medium |
 | B5 | Operands in place and the result convention: register homes used directly, redundant zero-extensions dropped | emission | large: most of the 42 % moves and 7 % zero-extensions | inside `Emit.correct` | high |
-| M6 | Global value numbering / common subexpressions | `Cfg` pass | medium: repeated address arithmetic (`v + 4 * j` twice per `isort` iteration) | validated: value-number certificate, SSA value lemma | medium |
+| M6 | Global value numbering / common subexpressions | `Cfg` pass | medium: repeated pure arithmetic (index computations such as `j - 1` and `j * n` recomputed in loop bodies); repeated pointer arithmetic (`v + 4 * j`) is a `ptrAdd`, outside M6's first scope | validated: value-number certificate, SSA value lemma | medium |
 | M7a | Loop-invariant code motion | `Cfg` pass | medium on loops, after M3 | validated: loop and preheader certificate, SSA value lemma | medium |
 | M7b | Induction-variable simplification of addresses | `Cfg` pass | medium on array loops | validated: bounds certificate, unambiguous one-instance bases | medium |
 | B6 | Caller-saved registers for values not live across calls; rematerialisation of constants and symbol addresses; live-range splitting | allocator, emission | medium: fewer spills and saves (only six callee-saved registers are allocated now, SSA.md 5.3) | behind `Alloc.correct` and `Emit.correct` | medium |
-| M8 | Dead store elimination of stores overwritten before anything can observe them | `Cfg` pass | small, after M3 | `Opt.MEq` | medium |
+| M8 | Dead store elimination of stores overwritten before anything can observe them | `Cfg` pass | small, after M3 | `Opt.MEq D`, `D` the removed store's bytes | medium |
 | M9 | Inlining, with a size model, of functions known to bind locally | `Cfg` pass (unit-level) | low on the micro suite; medium on real code (Lua, SQLite helpers), and it enlarges every other pass's scope | proved: two activations against one, memory equal wherever a contract can run; `Opt.Start`; changes headers (F7) | high |
 | B7 | Tail calls | new terminator through `Mx` and emission | low: few calls in the suite are in tail position | new `Mx` and Kraken obligations | high |
 | B8 | Later, each measured first: if-conversion to `cmov`, jump threading, block layout, unrolling, iterated coalescing | various | unknown; block layout measured at zero (B2's estimate) | per item | — |
@@ -687,11 +716,12 @@ measurement. The text below uses the unlettered name for the group.
    original whenever the folding is defined, and an undefined operation
    on constants is left unfolded. So it removes no undefined behaviour
    and needs no SSA fact. Its own benefit is small, and the design says
-   so (section 3.1). The alternatives with a larger benefit, identity
-   conversions and compare-and-branch, are exact only below the bridge:
-   above it, an identity conversion of an indeterminate value is
-   undefined, so removing one in a `Cfg` pass removes undefined
-   behaviour.
+   so (section 3.1). The alternative with a larger benefit, removing
+   identity conversions, is exact only below the bridge: above it, an
+   identity conversion of an indeterminate value is undefined, so
+   removing one in a `Cfg` pass removes undefined behaviour. (B3 is
+   different: its `Cfg` part is an exact substitution above the bridge,
+   and only its fused compare-and-branch is selection's.)
 2. **B1, B3 next, in parallel.** They have the best ratio of benefit to
    proof cost in the repertoire: 12 % and 9 %. B1 is one optional rule
    with its `RuleSound` proof, added to `Rules.opt` (SSA.md's PR 6c,
@@ -702,13 +732,15 @@ measurement. The text below uses the unlettered name for the group.
    to the object model (section 3.3) and a cross-repository check
    (section 6), so it comes after the cheaper rules, in parallel with the
    middle-end track.
-4. **M2 before M4–M7.** Those passes rely on SSA facts. Proving them once
+4. **M2 before M5–M7.** Those passes rely on SSA facts (M4 does not:
+   dead code needs liveness, and forward substitution a fact within one
+   block). Proving them once
    is cheaper than re-proving a special case in each pass.
 5. **M3** has the largest middle-end benefit but the highest cost: the
    first memory relation above the bridge that is not equality. Its
    clients (M4–M7) become worthwhile only once locals are temporaries.
-6. **M4, M5** are cheap once M2 exists, and after M3 they work on real
-   variables.
+6. **M4, M5** are cheap (M5 once M2 exists), and after M3 they work on
+   real variables.
 7. **B4, B5** are back-end items scheduled by benefit. B5 has a larger
    benefit than any middle-end pass after M3, but its proof is the
    emission proof's, so it goes after B2 has settled the terminator
@@ -731,7 +763,13 @@ temporary's definition, no memory instruction and no `alloc` or `free`.
 PR 1's tests: folded conversions of constants (`(long)10`), a folded
 comparison of constants, an overflowing signed constant expression left
 unfolded, a division by a zero constant left unfolded, and the corpus
-and difftest runs at `-O1` with zero fallbacks.
+and difftest runs at `-O1` with zero fallbacks. The two negative cases
+are checked on the pass's input and output in Lean (the operator is
+still there after M1), not by running them: their execution is
+undefined (C17 6.5p5, 6.5.5p5), so a differential run shows nothing,
+and they are written outside contexts that need a constant expression
+(6.6), which the frontend would fold or refuse before M1. Execution is
+compared only for the defined cases.
 
 **B1. Identity conversions.** The baseline emits no instruction for a
 `conv` between equal widths (`convCode` returns its operand). The narrow
@@ -781,7 +819,13 @@ size would depend on the layout. B2 has three steps:
    leaves `Correctness.lean`'s statement text unchanged does not wait for
    Kim, and this one leaves it unchanged): the object model admits exactly those forced-near
    branches, with the encoder's near size, and still refuses the
-   relaxable ones and `jrcxz`. Its layout also checks reach: it admits
+   relaxable ones and `jrcxz`. The branch's target is defined once, as
+   the label's address, in the asm library's interface, the object
+   model, Kraken's instruction and the linked-image read-back (a
+   `.rel (.label l)` displacement would resolve to `endPC + addr(l)`,
+   not `addr(l)`), and the PR proves their destinations equal for `jmp`
+   and `jcc`, with forward and backward fixtures. Its layout also checks
+   reach: it admits
    a forced-near branch only when its target is a bare local label (no
    addend, not a global, weak or otherwise preemptible symbol, so no
    relocation remains for the linker) in the same section, and that
@@ -812,8 +856,11 @@ branch targets is in the same function, and a function's emitted code is
 bounded by the sizes emission already computes for the layout. Emission
 uses direct branches in a function only when that size is below
 2^31 bytes less the longest sequence, so that every displacement from
-any branch's end fits in 32 bits, proved from the bound. Otherwise the
-function keeps the present sequence, unchanged with its present
+any branch's end fits in 32 bits, proved from the bound, and only when
+the whole section is eligible under the object model's rule below (no
+emitted form in the section whose model size differs from GNU `as`'s,
+in any function, now or after a later B-track change, each of which
+re-proves this). Otherwise the function keeps the present sequence, unchanged with its present
 premises. So B2 adds no reach failure and no new source restriction, and
 the lowering stays total.
 
@@ -873,12 +920,23 @@ the load could require more alignment than the binding did. A load is not free o
 bytes at an integer type exposes the pointee (`Mem.Decode.int`,
 `ExposeFrags`), which a later contract can see. So the promoted loads,
 including the one moved to the entry, must leave all of memory
-unchanged, not only produce the right value; PR 5 proves that a load at
-the type the bytes were written at (by a store, an `init` or the
-binding) has no effect, and declines any other slot. Construction then reruns, putting the
+unchanged, not only produce the right value. Matching types are not
+enough: `Mem.encode` accepts a size-matching `.mixed` value containing
+pointer fragments, an integer load of which exposes the pointee, and a
+pointer load of concrete bytes can take `ptrInts` and advance `ambNext`.
+So PR 5 states a byte-representation invariant for promoted slots (the
+slot's bytes are always the encoding, at the slot's type, of a value
+whose decoding at that type has no effect on memory: an integer value
+for an integer slot, a whole pointer for a pointer slot), proves it at
+every store, `init` and parameter binding of the slot, and declines a
+slot where it cannot (C17 6.2.6.1p4–p5 distinguish an object's
+representation from the value read from it). The write-back stores the
+temporary's value with the same type as the source's last store, so it
+reproduces the source's abstract bytes exactly (encoding is a
+function). Construction then reruns, putting the
 new temporaries in SSA form (SSA.md 3.2, written for this client).
 
-Two side conditions make the change unobservable:
+Three side conditions make the change unobservable:
 
 * **No stale value is read.** The promoted temporary is not live just
   after any `alloc` of its slot: on every path from an `alloc`, a store
@@ -921,11 +979,13 @@ Two side conditions make the change unobservable:
   slot without a pointer. Memory, including the block table and the
   allocation counter, is then equal in every state where the
   environment, a callee or a contract can run, and differs only in the
-  bytes of live promoted instances in between (`Opt.MEq`). This keeps the statements' quantification over
+  bytes of live promoted instances in between (`Opt.MEq D`, `D` those bytes). This keeps the statements' quantification over
   every environment, with no new premise on contracts.
 
-The `alloc` and `free` stay, so the frame is unchanged and the slot
-discipline holds. Its concurrency obligation stays open (section 6):
+The `alloc` and `free` stay, so the slot declarations and the
+allocation discipline are unchanged and the slot discipline holds. (The
+emitted frame may still change, for example with more spills under
+higher register pressure; it stays under the existing layout proof.) Its concurrency obligation stays open (section 6):
 a slot whose address never escapes is not reachable by another thread's
 code, but if milestone 10 keeps a contract's view of the whole memory, a
 contract called in another thread after a release-acquire pair could
@@ -962,32 +1022,49 @@ and varying. Pointer temporaries are always varying: above the bridge a
 pointer has provenance, and two pointers with one address (one past an
 object, and the start of the next) are not interchangeable, so a bit
 pattern cannot certify a pointer's value. The analysis tracks
-executable edges. The certificate is each temporary's lattice value
-and the set of executable blocks. The checker verifies that every
-definition in an executable block evaluates, under the certified
-constants, to its temporary's certified value; that every edge out of an
-executable block whose condition is not a certified constant is
-executable; and that each folding is justified. An indeterminate value
-(`.undef`) is never folded to a constant. An operation that is undefined
-on constants (signed overflow, a division by zero) is left unfolded.
-Folding a branch and dropping blocks that no executable edge reaches
-(except a block holding the last reference to a foreign symbol, which is
-kept, section 2.1). The kept fragment is computed first, as a closure: every
-unreachable block holding a last reference to a foreign symbol, in its
-body or its terminator (a `.sym g` edge argument of an unconditional
-jump, which M4a may have substituted there), is kept, and when a
-reference is in a terminator, that edge's target is kept too, repeatedly.
-Only then are terminators rewritten: a kept terminator that carries a
-last reference stays as it is, and every other kept terminator whose
-successors are removed becomes `trap` (`Cfg.Term.trap`). So every last
-reference survives, however the blocks chain, so no
-new edge is made and the slot discipline (which checks every edge,
-unreachable ones included) is unaffected. The kept blocks are
-unreachable, so this changes no execution, and every retained block's
-edges stay inside the function, so `Cfg.FuncOk` holds.
-This changes the graph but no path's `alloc` and `free`, so the slot
-discipline holds. This replaces the milestone-2 spike's toy constant
-propagation (`Spike/ConstProp.lean`, COMPILER-ARCH.md section 5).
+executable edges, not only blocks.
+
+The certificate is each temporary's lattice value and the set of
+executable edges (each edge of each terminator separately, so two edges
+from one block to one label are two edges). The checker verifies:
+
+* **closure**: the entry is executable, as is every block with an
+  address-taken label (section 4.2); every edge of an executable block's
+  unconditional jump is executable; of a branch whose condition is a
+  certified constant, the selected edge is; of any other branch, both
+  edges are; a block is executable when an executable edge enters it;
+* **values**: every definition in an executable block evaluates, under
+  the certified constants, to its temporary's certified value (or below
+  it in the lattice), and every block parameter's certified value is
+  justified by the argument on **every** executable incoming edge
+  (`join(1)` and `join(2)` on two edges make the parameter varying);
+* **foldings**: each folding is justified. Folding a branch keeps the
+  selected edge with its own arguments.
+
+An indeterminate value (`.undef`) is never folded to a constant. An
+operation that is undefined on constants (signed overflow, a division by
+zero) is left unfolded. An empty or partial executable set fails the
+closure check, so no certificate can drop a reachable block. LICM (M7a)
+reuses this checker, closure included.
+
+Then blocks that no executable edge enters are dropped, except the
+witnesses that keep the imports (section 2.1). The kept fragment is
+computed first, against the candidate output: for each foreign symbol
+the candidate would no longer reference, one witness block holding a
+reference to it (in its body, or in its terminator as a `.sym g` edge
+argument of an unconditional jump, which M4a may have substituted
+there) is kept, and when the reference is in a terminator, that edge's
+target is kept too, repeatedly. Only then are terminators rewritten: a
+kept terminator that carries a kept reference stays as it is, and every
+other kept terminator whose successors are removed becomes `trap`
+(`Cfg.Term.trap`). So every import survives, however the blocks chain;
+no new edge is made, so the slot discipline (which checks every edge,
+unreachable ones included) is unaffected; the kept blocks are
+unreachable, so this changes no execution; and every retained block's
+edges stay inside the function, so `Cfg.FuncOk` holds. This changes the
+graph but no path's `alloc` and `free`. It replaces the milestone-2
+spike's toy constant propagation (`Spike/ConstProp.lean`,
+COMPILER-ARCH.md section 5).
 
 **B4. Strength reduction** as optional selection rules: unsigned
 division and remainder by a constant through a high multiplication and
@@ -997,8 +1074,11 @@ condition and its `RuleSound` proof (flat `Cfg` against straight-line
 `Mx`, SSA.md 6.1). `Mx`'s multiply returns only the low half
 (`Mx/Sem.lean`), so the first PR covers what the existing `Mx`
 instructions can express: 32-bit division and remainder by a constant
-through a 64-bit multiply and shift, and the multiplications. 64-bit
-division by a constant needs a high-half multiply, a new `Mx` operation
+through a 64-bit multiply and shift, and the multiplications. General
+64-bit division by a constant (the multiplication-based recipe, for
+divisors other than those a shift or identity handles: unsigned division
+by a power of two is a right shift, C17 6.5.7p5, and by one the identity)
+needs a high-half multiply, a new `Mx` operation
 with its `Mx` semantics, its selection and its `Emit.correct` proof, and
 is its own, later PR.
 
@@ -1022,8 +1102,9 @@ PR shows that two evaluations of them agree.
 **M7. LICM and induction variables.** Pure, non-floating expressions that
 cannot fail, read no slot address and no floating temporary, and whose
 operands are defined outside a loop are hoisted to a new preheader. An
-expression that can fail (a division, a signed overflow) is never
-hoisted: even one executed on every first iteration could fail before an
+expression that can fail (a division, a signed overflow, a shift by a
+count out of range) is not hoisted without a complete non-failure
+certificate (below): even one executed on every first iteration could fail before an
 event that the source emits first, which `Beh.Improves` does not allow.
 Non-failure is about the operands as well as the operator: `Expr.eval`
 fails on an indeterminate operand (`asInt`), and `INT_MIN / -1` fails
@@ -1032,8 +1113,10 @@ every operand is certified defined at the preheader (a constant, or a
 temporary whose dominating definition is an operation that yields a
 defined integer whenever it succeeds) and its operator is total on
 every defined integer of its type (unsigned and bitwise arithmetic,
-comparisons, conversions, right shifts and unsigned left shifts by a
-constant in range). A signed left shift is not total (`C.intArith`
+comparisons, conversions, and right shifts and unsigned left shifts
+whose count is a certified constant in range: a shift by a negative
+count or by at least the promoted width is undefined, C17 6.5.7p3, even
+with a defined left operand). A signed left shift is not total (`C.intArith`
 rejects a negative operand or an unrepresentable result) and is hoisted
 only with a certificate that its operands are constants for which it is
 defined. A division is hoisted only with a certificate that both
@@ -1049,8 +1132,10 @@ object. That is a memory-model fact (`ptrAdd` in the C semantics), and
 `ptrAdd` has an effect besides its value: on an ambiguous base it can
 fix `Mem.ambChoice`, which a contract can see, and a back-edge increment
 runs at other points than the source's address calculation. So this
-part is restricted to bases proved unambiguous (a slot or symbol
-address, or a pointer derived from one) whose block is the same live
+part is restricted to bases that are a slot or symbol address
+directly (`.slot s` or `.sym g`, never a pointer value, which may be an
+unresolved `.amb` that normalises to one block while `InstrStep.ptrAdd`
+commits the original) whose block is the same live
 instance at the recurrence's initialisation, at every increment and at
 every replaced use: a symbol, or a slot whose `alloc` and `free` are
 outside the loop (a slot allocated inside the loop names a fresh block
@@ -1073,7 +1158,8 @@ besides its bytes: one through an ambiguous pointer can fix
 `Mem.ambChoice`, which a later overwrite does not undo and a contract
 can see. So M8 removes only stores to `.slot s` of the current function
 directly, which are never ambiguous and affect only their bytes. That is
-what M8 covers, with `Opt.MEq`.
+what M8 covers, with `Opt.MEq D`, `D` the removed store's bytes until
+the overwriting store.
 
 Removing an unused slot, or splitting an aggregate slot into scalar
 slots, changes the block table that contracts can inspect, and no
@@ -1121,6 +1207,19 @@ is the same on every path to each return, and the PR shows that a slot block's r
 distinguish the two. A deeper frame can only exhaust the stack sooner,
 which the statements already allow as a fault after a source prefix.
 
+Two kinds of callee are declined. A non-void callee with a path that
+returns no value (`ret none`, falling off the end) is not inlined: the
+call is defined when its value is unused (C17 6.9.1p12), and
+`Cfg.retInternal` then gives the destination a `.void` value that the
+inlined expression language cannot write, so no copy reproduces it
+exactly (a trap would change a defined path, an ordinary integer would
+invent a value). The PR's tests include such a callee whose result is
+discarded, beside ordinary value and void returns. And a function with
+an address-taken label is neither inlined nor cloned: a label value in a
+static initialiser points into the original function, so a copied
+indirect jump would enter the original code with the wrong activation
+(GCC's documentation of labels as values forbids the same).
+
 **B7. Tail calls** need a terminator for a call in tail position, through
 selection, `Mx` and emission. Reusing the caller's frame changes the
 callee's stack addresses, and those are observable: a callee can pass the
@@ -1128,7 +1227,14 @@ address of its own local to an external function, and `Mx.Step.callExt`
 records the pointer's bits in the event. So a tail call cannot be proved
 by a same-layout `Mx.lts` simulation, even when no caller slot escapes.
 It needs a proof at a boundary that relates different stack placements,
-which is its own design. Low benefit on the suite, so last, and
+which is its own design. That proof must also keep the caller's live
+objects alive and in place for as long as C keeps them (C17 6.2.4p6): in
+`int f(void) { int x = 7; return g(&x); }`, `g` may read `x`, directly
+or through a pointer published earlier, so such a call is not a tail
+call, and the design must show which calls are. Like M3 and M8, B7 is
+disabled in every unit once threads are admitted, until its concurrent
+refinement is proved, since a unit cannot know whether it will be
+linked with code that starts threads. Low benefit on the suite, so last, and
 designed in its PR.
 
 ## 4. Measurement
@@ -1149,8 +1255,8 @@ optimisation is measured on:
    global arrays, loops, `switch`, calls, and output through `putchar`.
    Each is built with `lean-cc -O0`, `lean-cc -O1`, `gcc -O0` and `gcc
    -O1`, and its output is checked against `gcc -O0`'s. A script reports,
-   per program, `perf stat` instructions and cycles (user space) and the
-   median wall time of five runs. **Instruction counts are the primary
+   per program, `perf stat` instructions and cycles (user space), the
+   median wall time of five runs, and `.text` bytes. **Instruction counts are the primary
    local metric**: they barely depend on the host's load, which on the
    shared development host is 40 to 300 on 192 CPUs. Wall times there are
    indicative only, and so labelled. The suite grows with the intake,
@@ -1199,11 +1305,17 @@ a compiled unit's definitions in the executable's dynamic symbol table
 configuration is an exit prerequisite as well, or the Lua workloads stay
 excluded and no verdict is possible. So is GNU labels as values, through the optimiser as well as the
 frontend. Lua's dispatch table is static data initialised with
-`&&label`, so the slice must make every block whose label is
-address-taken a root for every pass: treated as reachable (as if from
-an indirect branch) and never removed or renamed, so the table's
-relocations still resolve. Until it does, a unit with an address-taken
-label runs no pass that removes or renames blocks. Both
+`&&label`. Keeping the labelled blocks is not enough: an indirect jump
+can enter such a block from any `goto *` of the function, bypassing a
+temporary's definition, a preheader or a scope's `alloc`, and SSA,
+liveness, the slot discipline, value numbering, LICM and the edge
+transfers all depend on which paths enter a block. So the slice must
+first model a function's indirect successors (every address-taken label
+of the function, with its scope and parameter transfers) in `Cfg`, and
+every pass then treats each address-taken block as a root, reachable
+and never removed or renamed, with those edges in its analyses. Until
+the slice does, a function with an address-taken label or a `goto *`
+runs no `Cfg` or `Mx` pass at all. Both
 Lua builds compile `lvm.c` with its computed-goto dispatcher (the
 frontend defines `__GNUC__`, and the builds do not set
 `LUA_USE_JUMPTABLE=0`), and the frontend refuses `goto *`. That is a
@@ -1219,7 +1331,13 @@ the `-DLUA_USE_LINUX` build implements coroutines with `_setjmp` and
 this be documented. So that workload's runs count as performance
 evidence for the verdict, as any compiled program's do, but not as
 evidence covered by the theorem, and the exit report and
-docs/BENCHMARKS.md say so. No further support is an exit prerequisite.
+docs/BENCHMARKS.md say so. The generated code must still work on that
+path, which an ordinary call's `Cfg` edge does not model (`_setjmp`
+returns twice). So a function that calls a returns-twice function
+(`setjmp`, `_setjmp`, `sigsetjmp`) runs no `Cfg` or `Mx` pass and keeps
+the `-O0` pipeline's code, and B7 never tail-calls one; the exit build
+of `lua-objects` exercises a real yield and resume (its output is
+checked). No further support is an exit prerequisite.
 
 **The code-size target is checked separately.** Milestone 8 runs until
 the performance, code-size and compile-time targets are met (PLAN.md,
@@ -1241,9 +1359,10 @@ input, a header or a published output, and is refused otherwise. Every
 compilation the harness makes reports so: the timed
 workload builds, every untimed build (CoreMark's validation build with
 `-DVALIDATION_RUN=1`) and every `sqlite3.c -c` repetition behind the
-compile-time verdict. A replay would not do: a fallback returns its
-input, so a timed fallback and a replayed "no change" can produce the
-same object. The check fails
+compile-time verdict. A replay of the compile would not do as
+evidence for the measured one: an object carries no outcome data, and a
+replay may differ in its inputs or its execution, so the measured
+invocation needs its own report. The check fails
 unless every unit's report is complete and every fallback count zero. So milestone
 8's exit needs, besides a passing verdict,
 the total loadable size's geometric mean at most 1.25× `gcc -O1` from
@@ -1270,16 +1389,18 @@ What the existing pipeline already uses, measured locally and
 **non-protocol** on five generated programs (`gen_slice.py`, seeds 1–5,
 `+loops,+switch,+goto`, 14–22 KB each):
 
-* a fixed start-up of 1.7 s (`lean-cc --version`), about 0.22× of the
-  `sqlite3.c` budget;
+* a fixed start-up of 1.7 s (`lean-cc --version`), about 0.22× of
+  `gcc -O1`'s 7.74 s on `sqlite3.c`, and about 7 % of the 23.2 s budget;
 * the frontend, `compileUnit` and the assembler together at 2.0–2.7× the
   time of `gcc -O1 -c` (whose own start-up is 0.01 s), with `compileUnit`
   at about 4 µs per byte of source.
 
 If that ratio carries over to `sqlite3.c`, the base pipeline is near
-2.5×, which leaves the optional passes and their validators roughly
-**a quarter of the present compile time**. Until `sqlite3.c` compiles,
-that is the budget:
+2.5× (plus the start-up's 0.22×), which leaves the optional passes and
+their validators roughly 20 % of the base pipeline's time at 2.5×, and
+under 3 % at the upper extrapolation (2.7× + 0.22×). So until `sqlite3.c`
+compiles, the budget below is a provisional threshold, to be recomputed
+then:
 
 * **All passes together** (analyses, transformations and validators) add
   at most 20 % to the whole `-O0` invocation's time (frontend,
@@ -1447,7 +1568,7 @@ and `Proof/Emit/*` or `Proof/Select/*`.
    asm library's green `main` and the pin update here, then the `TRUSTED`
    object-model PR, then the sequences.
 5. **Slot promotion (M3)**, after 3, with the load-after-store lemma and
-   `Opt.MEq`.
+   `Opt.MEq D`.
 6. **Dead code elimination (M4b)**, after 1, then **forward
    substitution (M4a)**, each its own PR.
 7. **SCCP (M5)**, after 3.

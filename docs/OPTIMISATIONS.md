@@ -11,8 +11,8 @@ the back end) is that design's, section 3.
 
 * **Micro suite** (`bench/micro/`, from PR 1). These are six programs
   inside the current intake. Per program it reports user-space
-  instructions and cycles (`perf stat`), and the median wall time of five
-  runs after a warm-up, for `lean-cc -O1` against `gcc -O1` and `gcc
+  instructions and cycles (`perf stat`), the median wall time of five
+  runs after a warm-up, and `.text` bytes, for `lean-cc -O1` against `gcc -O1` and `gcc
   -O0`. Each output is checked against `gcc -O0`'s. Instruction counts
   are the primary figure on the shared development host, because they
   barely depend on its load. Wall times there are indicative only.
@@ -59,7 +59,7 @@ start-up, then frontend, `compileUnit` and assembler at 2.0–2.7× `gcc -O1
 | B2 | Direct branches (`jmp`/`jcc` with forced 32-bit displacements) | emission, object model (`TRUSTED`), asm library | 4 | planned | 28 % less time. Estimate: rewriting the emitted `lea; jmp *%r11` and `cmov`-selected jumps took the geometric mean from 8.79× to 6.31×. Conditional branches shrink from 21 to 11 bytes and jumps from 10 to 5. Dropping jumps to the next block: no measurable change (6.36×), so not planned | — | none |
 | B3 | Compare-and-branch: a comparison substituted into its branch and selected as `cmp; jcc` | `Cfg` substitution, terminator lowering | 2b | planned | 9 % less time. Estimate: with direct branches, replacing `setcc`, the copies and the compare with zero by one `jcc` took the geometric mean from 6.31× to 5.75× (6–24 % fewer instructions) | — | none (pure temporaries only) |
 | M2 | SSA of the non-floating temporaries and the SSA value lemma | proofs | 3 | planned | none by itself; enables M4–M7 | — | none |
-| M3 | Slot promotion of scalar locals whose address does not escape, stored back before calls | `Cfg` pass | 5 | planned | the largest middle-end item. Estimate: `gcc -O1` with every local `volatile` is 1.59× slower than `gcc -O1` on the same programs (worst `isort`, 3.26×) | — | open: enabled with threads only given a proof that write-backs cover every point another thread or its contracts can observe the block |
+| M3 | Slot promotion of scalar locals whose address does not escape, stored back with their exact bytes before every call and every free (explicit or at return) | `Cfg` pass | 5 | planned | the largest middle-end item. Estimate: `gcc -O1` with every local `volatile` is 1.59× slower than `gcc -O1` on the same programs (worst `isort`, 3.26×) | — | open: enabled with threads only given a proof that write-backs cover every point another thread or its contracts can observe the block |
 | M4a | Forward substitution of single-use temporaries | `Cfg` pass | 6 | planned | medium after M3: larger trees for the tiler | — | none (pure temporaries only) |
 | M4b | Dead code elimination | `Cfg` pass | 6 | planned | small to medium after M3: fewer instructions | — | none (pure temporaries only) |
 | M5 | Sparse conditional constant propagation, branch folding, unreachable blocks | `Cfg` pass | 7 | planned | small before M3; medium after M3 and M9 | — | none (pure temporaries only) |
@@ -67,8 +67,8 @@ start-up, then frontend, `compileUnit` and assembler at 2.0–2.7× `gcc -O1
 | B4b | 32-bit division and remainder by constants | optional rules | 8 | planned | large on division-heavy code (`collatz`, digit printing), none elsewhere | — | none |
 | B4c | 64-bit division and remainder by constants | `Mx` operation, optional rules | 8 | planned | as B4b, for 64-bit code | — | none |
 | B5 | Operands in place; redundant zero-extensions dropped | emission | 9 | planned | large: 42 % of the emitted instructions are register-to-register moves and 7 % are 32-bit zero-extensions | — | none |
-| M6 | Global value numbering | `Cfg` pass | 10 | planned | medium: repeated address arithmetic | — | none until it covers loads |
-| M7a | Loop-invariant code motion | `Cfg` pass | 11 | planned | medium on loops, after M3 | — | no load is hoisted across an atomic operation, fence or call |
+| M6 | Global value numbering | `Cfg` pass | 10 | planned | medium: repeated pure arithmetic (pointer arithmetic is outside the first scope) | — | none until it covers loads |
+| M7a | Loop-invariant code motion of pure expressions (no loads) | `Cfg` pass | 11 | planned | medium on loops, after M3 | — | none (pure expressions only; hoisting loads would be a separate optimisation with its own obligation) |
 | M7b | Induction-variable simplification | `Cfg` pass | 11 | planned | medium on array loops | — | none (no access is moved) |
 | B6 | Caller-saved registers for values not live across calls, rematerialisation, live-range splitting | allocator, emission | 12 | planned | medium: fewer spills and saves | — | none |
 | M8 | Dead store elimination of stores overwritten before anything can observe them | `Cfg` pass | 13 | planned | small, after M3 | — | open: enabled with threads only given a proof that no other thread or its contracts can observe the removed bytes |
