@@ -2890,6 +2890,7 @@ definition now after it (`arrayBase`); rerun once, killed in
 | `cx-scalar` | C/Value | IsScalar: a complex type is not a scalar type (no toBool conversion in the slice) | C/SemTestsComplex `slice_convs` | not measured |
 | `cx-const-fmt` | C/Expr | Red.complexConst: the constant's patterns may be of either format | C/SemTestsComplex `complexConst_double` | not measured |
 | `cx-part-offset` | C/Expr | Red.complexPartLoc: the imaginary part is at offset 0 | C/SemTestsComplex `complexPart_lvalue` | not measured |
+| `cx-part-offset8` | C/Expr | Red.complexPartLoc: the imaginary part is at offset 8 whatever the format | C/SemTestsComplex `complexPart_lvalue_f32` | not measured |
 | `cx-part-whole` | C/Expr | Red.complexPartLoc: the operand need not designate a whole complex object | C/SemTestsComplex `complexPart_small_ub` | not measured |
 | `cx-partval` | C/Expr | Red.complexPartVal: __imag__ of an rvalue is its real part | C/SemTestsComplex `complexPart_rvalue` | not measured |
 | `cx-builtin-conflict` | C/Expr | Red.builtinComplex: the operands may conflict | C/SemTestsComplex `builtinComplex_conflict_ub` | not measured |
@@ -2925,6 +2926,8 @@ definition now after it (`arrayBase`); rerun once, killed in
 | `cx-volub-indet-store` | C/Expr | RedUB.volCplxStore: a volatile complex store of an indeterminate value is not undefined (stuck) | C/SemTestsComplex `vol_cplx_indet_ub` | not measured |
 | `cx-touch-flag` | C/Mem | Chunk.isCplx: a load of a complex chunk records an access of no whole complex object | C/SemTestsComplex `cplx_load_touch` | not measured |
 | `cx-fltty` | C/Float | noAbiTy: a complex type is not outside the domain at the environment boundary | C/SemTestsComplex `noAbiTy_complex` | not measured |
+| `cx-enum-to-cplx` | C/EnumFloat | enumFltConvTys: to a complex type as an `unsigned int` | C/SemTestsComplex `senum_to_cplx` | not measured |
+| `cx-cplx-to-enum` | C/EnumFloat | enumFltConvTys: from a complex type as to `int` | C/SemTestsComplex `cplx_to_enum_ub` | not measured |
 | `cx-scale-nan` | C/Complex | cscale: the scaling of double _Complex division multiplies a NaN part too (its sign left to the NaN choice rule) | C/SemTestsComplex `nan_sign_scaled` | not measured |
 | `cx-part-align` | C/Expr | Red.complexPartLoc: the operand need not be aligned for the complex type | C/SemTestsComplex `complexPart_misaligned_ub` | not measured |
 | `cx-volload-clash` | C/Expr | RedUB.volCplxLoad: a volatile complex read against an unsettled write in its designator is not undefined | C/SemTestsComplex `vol_cplx_load_clash_ub` | not measured |
@@ -4413,3 +4416,27 @@ their named tests.
 | `s1-names-local-call` | Frontend/Slice | Slice.ExprNode.namesLocal: a call's arguments are not looked at | tests/lean/IntakeTests `init_order_names_rejected` | the `set(&s.a.x)` guard |
 | `s1-names-local-comma` | Frontend/Slice | Slice.ExprNode.namesLocal: the operands of a binary operator, a comma among them, are not looked at | tests/lean/IntakeTests `init_order_names_rejected` | |
 | `cl-zero-agg-foot` | C/Expr | Red.litZeroAgg: the zero step of a structure or union leaves its writes out of the footprint | C/SemTestsCompLit `lit_zero_split` | |
+
+## Enumerated types and the floating types (semantics first)
+
+One mutation per new rule and helper of docs/C-SEMANTICS.md, *Enumerated
+types and the floating types* (`Red.convEnumFlt`, `RedUB.enumFlt`,
+`enumCompat`, `enumFltConvTys`), each killed by a definitions-only test
+of `VerifiedCC/C/SemTestsEnumFloat.lean`. Each was run once
+(`scripts/mutation_check.py -j 4`, without Lake's artifact cache) and
+killed in its named test (`ef-ub-kinds`, `ef-red-unit0` and
+`ef-ub-unit0` after Codex round 2 on PR #219). The compiler's proofs
+were not run against the mutants.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `ef-compat-complete` | C/EnumFloat | enumCompat: an incomplete enumerated type has its recorded compatible type | C/SemTestsEnumFloat `incomplete_enum_stuck` | not measured |
+| `ef-tys-to` | C/EnumFloat | enumFltConvTys: to a floating type as an `unsigned int` | C/SemTestsEnumFloat `senum_to_double` | not measured |
+| `ef-tys-from` | C/EnumFloat | enumFltConvTys: from a floating type as to `int` | C/SemTestsEnumFloat `double_to_wenum` | not measured |
+| `ef-red-kinds` | C/Expr | Red.convEnumFlt: any conversion kind | C/SemTestsEnumFloat `convEnumFlt_kinds` | not measured |
+| `ef-red-table` | C/Expr | Red.convEnumFlt: the type read in another unit's enum table | C/SemTestsEnumFloat `enum_to_double` | not measured |
+| `ef-ub-slice` | C/Expr | RedUB.enumFlt: undefined whether or not the conversion on the compatible type is of the slice | C/SemTestsEnumFloat `benum_from_double_stuck` | not measured |
+| `ef-ub-nostep` | C/Expr | RedUB.enumFlt: undefined even when the conversion steps | C/SemTestsEnumFloat `enum_to_double_not_ub` | not measured |
+| `ef-ub-kinds` | C/Expr | RedUB.enumFlt: any conversion kind | C/SemTestsEnumFloat `enumFlt_ub_kinds` | not measured |
+| `ef-red-unit0` | C/Expr | Red.convEnumFlt: the type read in unit 0's table | C/SemTestsEnumFloat `unit1_to_enum` | not measured |
+| `ef-ub-unit0` | C/Expr | RedUB.enumFlt: the type read in unit 0's table | C/SemTestsEnumFloat `unit1_to_enum_ub` | not measured |
