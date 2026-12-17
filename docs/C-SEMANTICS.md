@@ -8560,6 +8560,7 @@ that direction are under *Restrictions of the supported domain* and
 | Atomics | 6.5.2.2p4, 7.17.5.1 | blocking: the decision-72 audit PR (to be opened), which adds a driver test of the existing refusal before elaboration (`frontendProfile` without atomics, Driver/Frontend.lean, refusing `__atomic_is_lock_free` in source); docs/design/C17-PROFILE.md's Open items |
 | Threads (planned, milestone 10) | 7.26.5.6p2 | blocking: a join contract that defines a non-self join of a thread another join is waiting on (CONCURRENCY.md 12) |
 | Threads (planned, milestone 10) | 6.2.4p2, p6, 7.26.5.5p2–4 | blocking: a source model that keeps the automatic objects still live when a thread-ending call (`thrd_exit` or a foreign one) begins live until its thread terminates (CONCURRENCY.md 1.2.21, 12) |
+| Threads (planned, milestone 10) | 7.1.4p1 | blocking: #414. A call on a mutex or condition variable whose bytes the program overwrote while live is `wrong`; C17 does not say whether the overwritten object still represents one (7.1.4p1) (CONCURRENCY.md 2.2) |
 | Known imprecisions (TODO) | 6.7.9p19 | `slice.init-order` (tests/intake/reject/init-order.c, init-order-struct.c) |
 | Known imprecisions (TODO) | 6.7.9p19 | `slice.expr`, which refuses compound literals (tests/intake/reject/complit-bitfield.c) |
 

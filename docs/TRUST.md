@@ -1273,11 +1273,11 @@ with the concurrency statements.
   registration can fail for memory before 32 have succeeded).
 - **A byte copy of a mutex or condition variable is the pinned
   glibc's to define (decision 43)** (CONCURRENCY.md 2.2; the round-129 ruling):
-  `Intake` refuses every by-value use of an `mtx_t` or `cnd_t`; a copy or
-  write of one's bytes that intake cannot see (`memcpy`, character
-  access) retires its generation in the model, so the next call on it is
-  `wrong` (7.1.4p1), and whatever the pinned runtime does there is a
-  permitted target behaviour; the contracts check no representation.
+  `Intake` refuses every by-value use of an `mtx_t` or `cnd_t`; a write
+  into a live one's bytes that intake cannot see retires it in the model
+  (CONCURRENCY.md 2.2 states the rule), and whatever the pinned runtime
+  does there is a permitted target behaviour; the contracts check no
+  representation.
 - **`libatomic` helper calls** are one atomic step each for their
   C-observable effects; the next subsection states that premise (the
   2026-12-17 scope ruling for #281).

@@ -1383,14 +1383,18 @@ hardware harness checks it at startup.
   bytes, and its waiters retry in the same generation.
   **A program write ends a generation**: 2.2's by-value refusal keeps
   every copy of an `mtx_t` or `cnd_t` out of the units, and a program
-  write to a live one's bytes that intake cannot see (`memcpy`, a
+  write into a live one's bytes that intake cannot see (`memcpy`, a
   character access, a `realloc` that carries it, whose new
   block has none) retires its generation, as `mtx_destroy` does; the
   next call on it before an initialisation is `wrong`, as for a
-  zero-initialised one (7.1.4p1; POSIX makes a call on a copy of a mutex
-  or condition variable undefined, `pthread_mutex_init`,
-  `pthread_cond_init`); what the pinned glibc then does is a permitted
-  target behaviour (decision 43, `docs/TRUST.md`).
+  zero-initialised one (7.1.4p1: C17 does not say whether the
+  overwritten object still represents one); what the pinned glibc then
+  does is a permitted target behaviour (decision 43, `docs/TRUST.md`).
+  Only a write into a live object retires it: reading or copying its
+  bytes out, and writing into a destroyed or never-initialised one
+  before `mtx_init` or `cnd_init`, are unaffected. *Less defined than
+  C17 (7.1.4p1): blocking* #414 (`docs/C-SEMANTICS.md`'s less-defined
+  table).
 
 **Pointer arguments are checked at the call**: every pointer argument
 that the function's description requires to be valid (7.1.4p1) is

@@ -312,6 +312,11 @@ entry less defined than C17 with no tested intake refusal):
   early); blocking, on the
   follow-ups that CONCURRENCY.md 12 lists for them.
 
+- planned (milestone 10, #149): a call on a mutex or condition variable
+  whose bytes the program overwrote while live is `wrong` (C17 does not
+  say whether the overwritten object still represents one, 7.1.4p1);
+  blocking, on #414, which relaxes it only if a real program needs it.
+
 **Open for the inventory** (docs/C-SEMANTICS.md's annotations and
 cost table): complete the inventory with a mechanical check where
 possible. Review cannot make it complete; cases found later where the
