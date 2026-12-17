@@ -10105,7 +10105,9 @@ checked for compatibility (*Type compatibility*).
   read or modify an object (`Slice.checkHoisted`, `slice.init-order`;
   `init_hoisted_rejected`, tests/intake/reject/init-hoisted.c,
   init-hoisted-read.c), following GCC (decision 43); main, before the
-  frontend hoisted, admitted `{1, a[0]}`, so this refusal is new. <a id="c17-107"></a>*More defined than C17 (6.7.9p23): forbids* a schedule of the initialisers that changes an observation relative to evaluating each immediately before its own store, in the frontend's step order (evaluating `f()` and `g()` of `{f(), g()}` before either store stays allowed when nothing can observe the array; evaluating `a[0]` of `{1, a[0]}` before the store of 1 does not) (and treating `int a[2] = {1, a[0]};` as reading an indeterminate value). The order is the frontend's steps', which is initialiser-list order
+  frontend hoisted, admitted `{1, a[0]}`, so this refusal is new. It
+  goes when the frontend keeps such a value in place or marks the
+  hoisting (kim-em/lean-c-frontend#233). <a id="c17-107"></a>*More defined than C17 (6.7.9p23): forbids* a schedule of the initialisers that changes an observation relative to evaluating each immediately before its own store, in the frontend's step order (evaluating `f()` and `g()` of `{f(), g()}` before either store stays allowed when nothing can observe the array; evaluating `a[0]` of `{1, a[0]}` before the store of 1 does not) (and treating `int a[2] = {1, a[0]};` as reading an indeterminate value). The order is the frontend's steps', which is initialiser-list order
   (C17 6.7.9p19) since lean-c-frontend 63fa194 (kim-em/lean-c-frontend#166):
   each explicit step at its initialiser's place in the flattened list,
   the elements of a GNU range at the range's place in layout order, a

@@ -119,4 +119,5 @@ compiles; no internal error occurs across the test suite.
   This refuses programs main admitted before the frontend hoisted
   (`int a[2] = {1, a[0]};`, whose steps then evaluated `a[0]` in place,
   after the store of 1). Lifting it needs the frontend to keep the value
-  in place (or the semantics to give GCC's order).
+  in place or to mark the hoisting (kim-em/lean-c-frontend#233), or the
+  semantics to give GCC's order.
