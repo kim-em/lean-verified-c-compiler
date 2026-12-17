@@ -114,173 +114,82 @@ def classify(code, message, rules):
     return "unclassified"
 
 
-# An optimisation option: -O, -O<digits>, -Os, -Oz, -Og, -Ofast (not
-# Clang's -ObjC or -ObjC++, which select a language).
-OPT = re.compile(r"^-O([0-9]+|s|z|g|fast)?$")
+# An optimisation option, in a plain spelling: -O, -O0 to -O3, -Os, -Oz,
+# -Og, -Ofast (the page shows -O0 to -O3 and -Os; -O is -O1).
+OPT = re.compile(r"^-O([0-3]|s|z|g|fast)?$")
+# A joined option value: a directory, macro, standard, CPU or library
+# name, with no character a driver might read specially (no `@`, `,` or
+# space, and no leading `-`).
+VALUE = r"[A-Za-z0-9_./+=][A-Za-z0-9_./+=-]*"
+# The options a benchmark's recorded flags may hold and still get an -O
+# label (docs/TRACKER.md, "Optimisation levels"). Fail closed: a file with
+# any other argument, a forwarding option (-Wp, -Wa, -Wl, -Xpreprocessor,
+# -Xassembler, -Xlinker, -Xclang), a response or option file (@FILE,
+# --config), a long spelling (--optimize) or an option this list does not
+# know, gets no label, whatever the compiler would make of it. Every
+# option here is a single argument, so none takes the next as an operand.
+ALLOWED_FLAGS = re.compile(
+    r"^(?:" + "|".join([
+        r"-O([0-3]|s|z|g|fast)?",           # the levels (OPT)
+        r"-[IDUL]" + VALUE,                 # include and library directories, macros (joined only)
+        r"-l" + VALUE,                      # libraries
+        r"-std=" + VALUE,                   # the language standard
+        r"-W(?!p\b|a\b|l\b)[a-z0-9][a-z0-9_=+-]*", # warnings (-Wall, -Werror=x), no `,` so no forwarding
+        r"-W", r"-w", r"-pedantic", r"-pedantic-errors",
+        r"-c", r"-g", r"-g[0-3]",
+        r"-m(?:arch|tune|cpu)=" + VALUE,    # the target CPU
+        r"-static", r"-pie", r"-no-pie", r"-pipe",
+    ]) + r")$")
 
 
-def opt_level(f):
-    """The -O option F is, or None: an OPT, or GCC's and Clang's long
-    spellings of one (`--optimize` is -O, `--optimize=fast` -Ofast)."""
-    if not isinstance(f, str):
-        return None
-    if f == "--optimize":
-        f = "-O"
-    elif f.startswith("--optimize="):
-        f = "-O" + f[len("--optimize="):]
-    return f if OPT.match(f) else None
-# Options that take an operand in GCC's driver but not in Clang's, which
-# ignores them (`clang -O1 -dumpbase -O2` compiles at -O2): a Clang run
-# with one is not labelled, since its level depends on which reading holds.
-GCC_ONLY_OPERAND_OPTS = {"-dumpbase", "-dumpbase-ext", "-dumpdir", "-aux-info"}
-# Options that take an operand in Clang's driver but not in GCC's, which
-# may read them as a joined option (`gcc -O0 -isystem-after -O2` is
-# `-isystem -after` and a real -O2; `-include-pch` is `-include -pch`) or
-# reject them: a GCC run with one is not labelled, as above.
-CLANG_ONLY_OPERAND_OPTS = {"--config", "--config-system-dir", "--config-user-dir", "-iframework",
-                           "-iframeworkwithsysroot", "-isystem-after", "-iwithsysroot", "-cxx-isystem",
-                           "-target", "-arch", "-fdebug-compilation-dir", "-ivfsoverlay", "-include-pch",
-                           "-MJ", "-serialize-diagnostics", "-Xopenmp-target", "-Xcuda-ptxas",
-                           "-Xcuda-fatbinary", "-Xclang", "-mllvm", "-F"}
-# GCC options whose operand is the next argument, so that an operand that
-# looks like a flag (`-Xlinker -O`, `-o -O1`) is not read as one.
-# The options whose operand may be the next argument: the driver's
-# (Driver/Args.lean: cppJoinable, cppSeparate, its link and dependency
-# options, -B, --sysroot, -x, -o) and GCC's other common ones.
-OPERAND_OPTS = {"-o", "-x", "-I", "-D", "-U", "-L", "-l", "-B", "--sysroot", "-include", "-imacros",
-                "-isystem", "-iquote", "-idirafter", "-iprefix", "-iwithprefix", "-iwithprefixbefore",
-                "-isysroot", "-imultilib", "-MF", "-MT", "-MQ", "-T", "-Xlinker", "-Xassembler", "-Xclang", "-mllvm",
-                "-Xpreprocessor", "-aux-info", "--config", "--config-system-dir", "--config-user-dir", "-dumpbase", "-dumpbase-ext", "-dumpdir",
-                # GCC's long spellings and Clang's others.
-                "--include-directory", "--include-directory-after", "--include-prefix",
-                "--include-with-prefix", "--include-with-prefix-before", "--include", "--imacros",
-                "--define-macro", "--undefine-macro", "--library-directory", "--output", "--language",
-                "--prefix", "--dump", "--assert", "-A", "-F", "-iframework", "-iframeworkwithsysroot",
-                "-isystem-after", "-iwithsysroot", "-cxx-isystem", "-target", "-arch", "-fdebug-compilation-dir", "-ivfsoverlay", "-include-pch", "-MJ", "-serialize-diagnostics",
-                "-Xopenmp-target", "-Xcuda-ptxas", "-Xcuda-fatbinary", "-u", "-z", "-e", "--param"}
-# Clang frontend (cc1) options, given with -Xclang, that take the next
-# argument as their operand.
-CC1_OPERAND_OPTS = {"-main-file-name", "-o", "-x", "-I", "-D", "-U", "-include", "-isystem", "-triple",
-                    "-target-cpu", "-target-feature", "-target-abi", "-mllvm", "-load", "-plugin",
-                    "-add-plugin", "-dependency-file", "-MT", "-MQ", "-fdebug-compilation-dir",
-                    "-coverage-notes-file", "-coverage-data-file", "-resource-dir", "-isysroot",
-                    "-internal-isystem", "-internal-externc-isystem", "-dwarf-debug-flags", "-split-dwarf-file",
-                    "-stack-protector", "-mrelocation-model", "-pic-level", "-mframe-pointer"}
-# Options spelt with a joined qualifier that still take the next argument
-# (Clang's -Xopenmp-target=TRIPLE ARG, -Xarch_ARCH ARG).
-OPERAND_PREFIXES = ("-Xopenmp-target=", "-Xarch_")
-
-
-def driver_args(flags):
-    """FLAGS as the driver reads them: (option, its operand or None) for
-    each, an option of OPERAND_OPTS (or OPERAND_PREFIXES) taking the next
-    argument, so that an operand (`-I --config`) is never read as an
-    option."""
-    fl = flags if isinstance(flags, list) else []
-    out, i = [], 0
-    while i < len(fl):
-        f = fl[i]
-        if isinstance(f, str) and (f in OPERAND_OPTS or f.startswith(OPERAND_PREFIXES)) and i + 1 < len(fl):
-            out.append((f, fl[i + 1]))
+def flags_allowed(flags):
+    """Whether FLAGS is a list of ALLOWED_FLAGS arguments only; `-o FILE`
+    is allowed too, with a plain FILE operand (VALUE)."""
+    if not isinstance(flags, list):
+        return False
+    i = 0
+    while i < len(flags):
+        f = flags[i]
+        if f == "-o" and i + 1 < len(flags) and isinstance(flags[i + 1], str) \
+                and re.fullmatch(VALUE, flags[i + 1]):
             i += 2
-        else:
-            out.append((f, None))
-            i += 1
-    return out
-
-
-def option_file(flags):
-    """Whether FLAGS load options from a file whose contents the results
-    file does not record: Clang's `--config FILE` / `--config=FILE`, or a
-    response file forwarded to another tool (`-Wp,@FILE`, `-Wa,@FILE`,
-    `-Wl,@FILE`, `-Xpreprocessor @FILE`, `-Xassembler @FILE`, `-Xlinker
-    @FILE`: Clang's driver reads `-Wp,@FILE` itself, so its options, an -O
-    among them, apply to the compilation), read as the driver reads its
-    arguments (driver_args)."""
-    return any(isinstance(f, str)
-               and (f in ("--config", "--config-system-dir", "--config-user-dir")
-                    or f.startswith(("--config=", "--config-system-dir=", "--config-user-dir="))
-                    or (re.match(r"-W[a-z],", f) is not None
-                        and any(w.startswith("@") for w in f[4:].split(",")))
-                    or (f in ("-Xlinker", "-Xpreprocessor", "-Xassembler")
-                        and isinstance(v, str) and v.startswith("@")))
-               for f, v in driver_args(flags))
-
-
-def response_file(flags):
-    """Whether FLAGS name a response file (`@FILE`, in any position: GCC,
-    Clang and lean-cc expand response files before they parse options, so
-    even an option's operand may be one): the compiler reads more arguments
-    from it, which the results file does not record."""
-    return isinstance(flags, list) and any(isinstance(f, str) and f.startswith("@") for f in flags)
-
-
-def forwarded_level(flags):
-    """Whether FLAGS forward an -O option to Clang's frontend, to one of
-    its compilations (`-Xclang -O3`, `-Xarch_host -O3`, `-Xopenmp-target
-    -O3`) or to the preprocessor (`-Xpreprocessor -O3`, `-Wp,-O3`), which may override the driver's level; such a run's level is
-    not known from the driver's options alone. The arguments are read as
-    the driver reads them (driver_args), so `-I -Xclang -O3` is an include
-    directory and a real -O3, not a forwarded one."""
-    pairs = driver_args(flags)
-    if any(isinstance(f, str) and (f.startswith(("-Xarch_", "-Xopenmp-target")) or f == "-Xpreprocessor")
-           and opt_level(v) for f, v in pairs):
-        return True
-    # GCC's and Clang's preprocessor options reach the compilation proper
-    # (GCC's cc1 preprocesses and compiles in one): `-Xpreprocessor -O3`
-    # and `-Wp,-O3` set its level.
-    if any(isinstance(f, str) and f.startswith("-Wp,") and any(opt_level(w) for w in f[4:].split(","))
-           for f, _ in pairs):
-        return True
-    # The frontend's own arguments, in order, read as the frontend reads
-    # them: an option of CC1_OPERAND_OPTS takes the next as its operand
-    # (`-Xclang -main-file-name -Xclang -O` names a file `-O`).
-    cc1 = [v for f, v in pairs if f == "-Xclang" and isinstance(v, str)]
-    skip = False
-    for f in cc1:
-        if skip:
-            skip = False
-        elif f in CC1_OPERAND_OPTS:
-            skip = True
-        elif opt_level(f):
-            return True
-    return False
+            continue
+        if not isinstance(f, str) or not ALLOWED_FLAGS.match(f):
+            return False
+        i += 1
+    return True
 
 
 def split_flags(flags):
-    """(the last -O option or None, the other arguments) of FLAGS, reading
-    each operand of OPERAND_OPTS as part of its option."""
-    level, rest, skip = None, [], False
+    """(the last -O option or None, the other arguments) of FLAGS, which
+    flags_allowed accepts (so no operand is an -O option)."""
+    level, rest = None, []
     for f in flags:
-        if not isinstance(f, str):
-            rest.append(f)
-        elif skip:
-            rest.append(f)
-            skip = False
-        elif f in OPERAND_OPTS or f.startswith(OPERAND_PREFIXES):
-            rest.append(f)
-            skip = True
-        elif opt_level(f):
-            level = opt_level(f)
+        if isinstance(f, str) and OPT.match(f):
+            level = f
         else:
             rest.append(f)
     return level, rest
+
+
 SHOWN_LEVELS = {"-O0", "-O1", "-O2", "-O3", "-Os"}
 
 
 def bench_key(b):
     """(compiler, level) of a bench/run.py results file, or None if the
     compiler is not one the page shows, its command is not a single program
-    (cc_argv), or the optimisation mode is not one of its levels (-Og,
-    -Ofast, -Oz). No -O flag is -O0, and -O is -O1,
+    (cc_argv), its cflags or ldflags hold an argument off the allowlist
+    (flags_allowed) or its ldflags an -O, or the optimisation mode is not
+    one of its levels (-Og, -Ofast, -Oz). No -O flag is -O0, and -O is -O1,
     as in GCC; the last -O flag wins."""
     argv = b.get("cc_argv")
     if not isinstance(argv, list) or len(argv) != 1:
         return None  # flags given in --cc are not in cflags, so unchecked (compare.py: no verdict)
-    if any(response_file(b.get(k, [])) or option_file(b.get(k, [])) for k in ("cflags", "ldflags")):
-        return None  # an @file's flags are not recorded, so neither its level nor its flags are known
-    if forwarded_level(b.get("cflags", [])):
-        return None  # -Xclang -O3 sets the frontend's level behind the driver's: not labelled
+    cflags, ldflags = b.get("cflags", []), b.get("ldflags", [])
+    if not (flags_allowed(cflags) and flags_allowed(ldflags)):
+        return None  # an option off the allowlist: its effect on the level is not known
+    if split_flags(ldflags)[0] is not None:
+        return None  # an -O on the link line only, after cflags': not one level
     cc = os.path.basename(str(b.get("cc", "")))
     ver = str(b.get("cc_version", ""))
     if "lean-cc" in cc or ver.startswith("lean-cc"):
@@ -291,10 +200,7 @@ def bench_key(b):
         comp = "gcc"
     else:
         return None
-    other_only = {"clang": GCC_ONLY_OPERAND_OPTS, "gcc": CLANG_ONLY_OPERAND_OPTS}.get(comp, set())
-    if any(f in other_only for k in ("cflags", "ldflags") for f in b.get(k, []) if isinstance(f, str)):
-        return None  # the two drivers read the arguments after it differently
-    opt, _ = split_flags(b.get("cflags", []))
+    opt, _ = split_flags(cflags)
     level = {"-O": "-O1"}.get(opt, opt) if opt else "-O0"
     return (comp, level) if level in SHOWN_LEVELS else None
 

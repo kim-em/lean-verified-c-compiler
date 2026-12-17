@@ -521,80 +521,41 @@ try:
                   + (f": {probs_[0]}" if probs_ else ""), not probs_)
     check("generate: the results files read are named on the benchmark page",
           "<code>lean-O1.json</code>" in open(os.path.join(out2, "p", "coremark.html"), encoding="utf-8").read())
-    check("split_flags: an option's operand is not read as the -O level",
-          gen.split_flags(["-O0", "-Xlinker", "-O"]) == ("-O0", ["-Xlinker", "-O"])
-          and gen.split_flags(["-O2", "-O"]) == ("-O", [])
-          and gen.split_flags(["-O0", "-B", "-O2"]) == ("-O0", ["-B", "-O2"])
-          and gen.bench_key(dict(cc="gcc", cc_argv=["gcc"], cflags=["-O1", "-dumpbase", "-Og"])) == ("gcc", "-O1")
-          and gen.bench_key(dict(cc="gcc", cc_argv=["gcc"], cflags=["-O1", "--include-directory", "-Og"]))
-          == ("gcc", "-O1")
-          and gen.bench_key(dict(cc="clang", cc_argv=["clang"], cflags=["-O1", "-F", "-Og"])) == ("clang", "-O1")
-          and gen.split_flags(["-O1", "-Xopenmp-target=x86_64-unknown-linux-gnu", "-Og"])
-          == ("-O1", ["-Xopenmp-target=x86_64-unknown-linux-gnu", "-Og"])
-          and gen.split_flags(["-O1", "-Xarch_x86_64", "-O3"]) == ("-O1", ["-Xarch_x86_64", "-O3"])
-          and gen.split_flags(["-O1", "-isystem-after", "-Oz"]) == ("-O1", ["-isystem-after", "-Oz"])
-          and gen.bench_key(dict(cc="clang", cc_argv=["clang"], cflags=["-O0", "-isystem-after", "-O2"], ldflags=[]))
-          == ("clang", "-O0")
-          # GCC reads -isystem-after as `-isystem -after`, then a real -O2: not labelled.
-          and gen.bench_key(dict(cc="gcc", cc_argv=["gcc"], cflags=["-O0", "-isystem-after", "-O2"], ldflags=[]))
-          is None
-          and gen.bench_key(dict(cc="gcc", cc_argv=["gcc"], cflags=["-O0", "-include-pch", "-O2"], ldflags=[]))
-          is None
-          and gen.bench_key(dict(cc="clang", cc_argv=["clang"], cflags=["-O1", "-fdebug-compilation-dir", "-Og"],
-                                 ldflags=[])) == ("clang", "-O1")
-          and gen.split_flags(["-O0", "-Xclang", "-main-file-name", "-Xclang", "-O"])
-          == ("-O0", ["-Xclang", "-main-file-name", "-Xclang", "-O"])
-          and gen.bench_key(dict(cc="clang", cc_argv=["clang"], cflags=["-O1", "-Xclang", "-O3"])) is None
-          and gen.bench_key(dict(cc="clang", cc_argv=["clang"],
-                                 cflags=["-O0", "-Xclang", "-main-file-name", "-Xclang", "-O"])) == ("clang", "-O0")
-          and gen.bench_key(dict(cc="clang", cc_argv=["clang"], cflags=["-O1", "-Xarch_host", "-O3"])) is None
-          and gen.bench_key(dict(cc="clang", cc_argv=["clang"],
-                                 cflags=["-O1", "-Xopenmp-target=x86_64-unknown-linux-gnu", "-O3"])) is None
-          and gen.split_flags(["-O0", "--sysroot", "-O2", "-iwithprefix", "-O3"])
-          == ("-O0", ["--sysroot", "-O2", "-iwithprefix", "-O3"]))
-    check("bench_key: a response file in cflags or ldflags (its flags unrecorded) is not shown",
-          gen.bench_key(dict(cc="gcc", cc_argv=["gcc"], cflags=["-O1", "@opts.rsp"])) is None
-          and gen.bench_key(dict(cc="gcc", cc_argv=["gcc"], cflags=["-O1"], ldflags=["@l.rsp"])) is None
-          and gen.bench_key(dict(cc="gcc", cc_argv=["gcc"], cflags=["-O1", "-o", "@x"])) is None)
-    check("bench_key: Clang's -ObjC is not an optimisation level; a GCC-only operand option leaves a Clang run unlabelled",
-          gen.bench_key(dict(cc="clang", cc_argv=["clang"], cflags=["-O1", "-ObjC"], ldflags=[])) == ("clang", "-O1")
-          and gen.bench_key(dict(cc="clang", cc_argv=["clang"], cflags=["-O2", "-ObjC++"], ldflags=[])) == ("clang", "-O2")
-          and gen.bench_key(dict(cc="clang", cc_argv=["clang"], cflags=["-O1", "-dumpbase", "-O2"], ldflags=[])) is None
-          and gen.bench_key(dict(cc="gcc", cc_argv=["gcc"], cflags=["-O1", "-dumpbase", "-O2"], ldflags=[]))
-          == ("gcc", "-O1"))
-    check("bench_key: GCC's and Clang's --optimize spellings are -O options (`--optimize=fast` is -Ofast)",
-          gen.bench_key(dict(cc="gcc", cc_argv=["gcc"], cflags=["-O1", "--optimize=fast"], ldflags=[])) is None
-          and gen.bench_key(dict(cc="gcc", cc_argv=["gcc"], cflags=["-O3", "--optimize"], ldflags=[]))
-          == ("gcc", "-O1")
-          and gen.bench_key(dict(cc="clang", cc_argv=["clang"], cflags=["--optimize=2"], ldflags=[]))
-          == ("clang", "-O2"))
-    check("bench_key: an -O forwarded to the preprocessor (-Xpreprocessor -O3, -Wp,-O3) is not labelled",
-          gen.bench_key(dict(cc="gcc", cc_argv=["gcc"], cflags=["-Xpreprocessor", "-O3"], ldflags=[])) is None
-          and gen.bench_key(dict(cc="gcc", cc_argv=["gcc"], cflags=["-O1", "-Wp,-DX,-O3"], ldflags=[])) is None
-          and gen.bench_key(dict(cc="clang", cc_argv=["clang"], cflags=["-O1", "-Xpreprocessor", "-DX"], ldflags=[]))
-          == ("clang", "-O1")
-          and gen.bench_key(dict(cc="gcc", cc_argv=["gcc"], cflags=["-O1", "-Xarch_x", "-DX"], ldflags=[]))
-          == ("gcc", "-O1"))
-    check("bench_key: an option's operand is not read as an option file or a forwarded level",
-          gen.bench_key(dict(cc="clang", cc_argv=["clang"], cflags=["-O1", "-I", "--config"], ldflags=[]))
-          == ("clang", "-O1")
-          and gen.bench_key(dict(cc="clang", cc_argv=["clang"], cflags=["-O0", "-I", "-Xclang", "-O3"], ldflags=[]))
-          == ("clang", "-O3")
-          and gen.bench_key(dict(cc="gcc", cc_argv=["gcc"], cflags=["-O1"], ldflags=["-Xlinker", "@l.rsp"])) is None)
-    check("bench_key: a response file forwarded through -Wp, / -Wa, / -Xpreprocessor is not shown",
-          gen.bench_key(dict(cc="clang", cc_argv=["clang"], cflags=["-O1", "-Wp,@opts.rsp"], ldflags=[])) is None
-          and gen.bench_key(dict(cc="gcc", cc_argv=["gcc"], cflags=["-O1", "-Wa,-g,@a.rsp"], ldflags=[])) is None
-          and gen.bench_key(dict(cc="gcc", cc_argv=["gcc"], cflags=["-O1", "-Xpreprocessor", "@p.rsp"], ldflags=[]))
-          is None
-          and gen.bench_key(dict(cc="clang", cc_argv=["clang"], cflags=["-O1", "-Wp,-DX"], ldflags=[]))
-          == ("clang", "-O1"))
-    check("bench_key: an unrecorded option file (clang --config, -Wl,@FILE) is not shown",
-          gen.bench_key(dict(cc="clang", cc_argv=["clang"], cflags=["--config", "o3.cfg"], ldflags=[])) is None
-          and gen.bench_key(dict(cc="clang", cc_argv=["clang"], cflags=["--config=o3.cfg"], ldflags=[])) is None
-          and gen.bench_key(dict(cc="gcc", cc_argv=["gcc"], cflags=["-O1"], ldflags=["-Wl,--gc-sections,@l.rsp"]))
-          is None
-          and gen.bench_key(dict(cc="gcc", cc_argv=["gcc"], cflags=["-O1"], ldflags=["-Wl,--gc-sections"]))
-          == ("gcc", "-O1"))
+    with open(os.path.join(ROOT, "docs", "TRACKER.md"), encoding="utf-8") as f:
+        tracker_doc_ = f.read()
+
+    def bk_(cflags, ldflags=(), cc="gcc"):
+        return gen.bench_key(dict(cc=cc, cc_argv=[cc], cflags=list(cflags), ldflags=list(ldflags)))
+    check("bench_key: allowlisted flags keep the -O label (the last plain -O wins)",
+          bk_(["-O2", "-O1", "-Ifoo/inc", "-DN=10", "-UX", "-std=c17", "-Wall", "-Wextra", "-Werror=format",
+               "-Wpedantic", "-W", "-w", "-pedantic-errors", "-g", "-g2", "-c", "-o", "out.o",
+               "-march=native", "-mtune=generic", "-pipe"],
+              ["-static", "-no-pie", "-Llib", "-lm"]) == ("gcc", "-O1")
+          and bk_(["-O3"], cc="clang") == ("clang", "-O3") and bk_(["-Os"]) == ("gcc", "-Os"))
+    # Fail closed: every argument off the allowlist leaves the file
+    # unlabelled, whatever a driver would make of it (rounds 18 to 21's
+    # corners among them).
+    off_ = [["-O1", "-Xclang", "-O3"], ["-O1", "-Xarch_host", "-O3"], ["-O1", "-Xopenmp-target", "-O3"],
+            ["-O1", "-Xpreprocessor", "-O3"], ["-O1", "-Wp,-O3"], ["-O1", "-Wp,@o.rsp"], ["-O1", "-Wa,-g"],
+            ["-O1", "-Xassembler", "@a.rsp"], ["-O1", "@opts.rsp"], ["-O1", "--config=o3.cfg"],
+            ["-O1", "--config", "o3.cfg"], ["-O1", "--optimize=fast"], ["-O3", "--optimize"],
+            ["-O0", "-isystem-after", "-O2"], ["-O0", "-include-pch", "-O2"], ["-O1", "-dumpbase", "-O2"],
+            ["-O1", "-ObjC"], ["-O4"], ["-O1", "-I", "inc"], ["-O1", "-D", "X"], ["-O1", "-I-O3"],
+            ["-O1", "-o", "-O3"], ["-O1", "-o", "@x"], ["-O1", "-o"], ["-O1", "-fno-inline"], ["-O1", "-Wl"],
+            ["-O1", "-Wp"], ["-O1", "-DX=a b"], ["-O1", "-DX,Y"], ["-O1", 3]]
+    got_ = [f for f in off_ if bk_(f) is not None or bk_(f, cc="clang") is not None]
+    check("bench_key: any argument off the allowlist (forwarding, @file, --config, --optimize, unknown, "
+          "separate operands) leaves the file unlabelled" + ("" if not got_ else f": {got_}"), not got_)
+    lgot_ = [f for f in (["-Wl,--gc-sections"], ["-Wl,@l.rsp"], ["-Xlinker", "@l.rsp"], ["@l.rsp"], ["-O2"],
+                         ["-fuse-ld=lld"]) if bk_(["-O1"], f) is not None]
+    check("bench_key: ldflags off the allowlist, or an -O on the link line only, leave the file unlabelled"
+          + ("" if not lgot_ else f": {lgot_}"), not lgot_)
+    check("bench_key: the allowlist is documented in docs/TRACKER.md",
+          all(f"`{x}`" in tracker_doc_ for x in ("-I", "-D", "-U", "-std=", "-W", "-o FILE", "-c", "-g",
+                                                 "-march=", "-static", "-l")))
+    check("split_flags: the -O level and the rest",
+          gen.split_flags(["-O2", "-Wall", "-O"]) == ("-O", ["-Wall"])
+          and gen.split_flags(["-Ifoo"]) == (None, ["-Ifoo"]))
     # A timed lean-cc run that succeeds, then a size-only run that fails:
     # the runtime stays, the size is gone (each metric its own last file).
     so = json.loads(json.dumps(fake))

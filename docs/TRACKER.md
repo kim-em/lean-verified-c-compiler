@@ -138,17 +138,10 @@ and C library release; a runtime ratio also needs both files in target
 mode, the workload's same arguments, and the same recorded host (machine
 identity, CPU, kernel, pinned CPU). A field that is not recorded matches
 nothing. A file whose optimisation mode is not one of the page's levels
-(`-Og`, `-Ofast`) is ignored; the mode is the last `-O` option of
-`cflags` (`--optimize` and `--optimize=LEVEL` count as `-O` and
-`-OLEVEL`, as in GCC and Clang), not counting an operand of an option
-that takes one (as in `-Xlinker -O` or `-B -O2`); a file that forwards an
-`-O` option to Clang's frontend (`-Xclang -O3`) or to the preprocessor
-(`-Xpreprocessor -O3`, `-Wp,-O3`, which reach the compilation) is ignored, since that may override the
-driver's level, and so is a file with an option that takes an operand in
-one of GCC's and Clang's drivers only (Clang's `-isystem-after`, which GCC
-reads as `-isystem -after`; GCC's `-dumpbase`), since the two read the
-arguments after it differently. Each workload's metric is read from the
-last file given that attempted it, chosen separately for each metric: for
+(`-Og`, `-Oz`, `-Ofast`) is ignored; the mode is the last `-O` option of
+`cflags` (none is `-O0`, and `-O` is `-O1`). A file gets a level only if
+its flags pass the allowlist below (see "Optimisation levels").
+Each workload's metric is read from the last file given that attempted it, chosen separately for each metric: for
 a runtime, the last timed file; for a size, the last file of either kind
 (a `--size-only` file has no runtimes, so it never replaces a timed
 file's runtime). So partial runs (`bench/run.py --workloads`) combine;
@@ -157,13 +150,36 @@ measurement (an older success does not stand in for it). A file whose
 compiler command has arguments (`cc_argv`, from `--cc 'gcc -f...'`) is
 ignored entirely, since those flags are not in `cflags` (stricter than
 `compare.py`, which still compares such a file informally and only
-withholds the protocol verdict of `--targets`); so is a file whose `cflags` or `ldflags` name a response file
-(`@FILE`, in any position, since compilers expand response files before
-they parse options), or loads one (Clang's `--config FILE`, or one
-forwarded to another tool: `-Wp,@FILE`, `-Wa,@FILE`, `-Wl,@FILE`, which
-Clang's driver may read itself, so an -O in `-Wp,@FILE` sets the level),
-whose contents are not recorded. Both files must
+withholds the protocol verdict of `--targets`). Both files must
 record `cflags` and `ldflags` (a missing list is not an empty one).
+
+### Optimisation levels
+
+The level is read from the recorded flags only, and fails closed: a file
+gets an `-O` label only if every argument of its `cflags` and `ldflags`
+is on this allowlist, each a single argument (no option takes the next
+as an operand, except `-o`):
+
+- the plain levels `-O`, `-O0`, `-O1`, `-O2`, `-O3`, `-Os`, `-Oz`, `-Og`,
+  `-Ofast` (in `cflags` only; an `-O` in `ldflags` means no label);
+- `-I`, `-D`, `-U`, `-L` and `-l`, joined to their value (`-Iinc`,
+  `-DN=10`, `-lm`), and `-std=`;
+- warning options: `-W` and `-W` followed by a name (`-Wall`,
+  `-Werror=format`), which has no `,` (so not `-Wp,`, `-Wa,`, `-Wl,`),
+  and `-w`, `-pedantic`, `-pedantic-errors`;
+- `-o FILE`, `-c`, `-g`, `-g0` to `-g3`;
+- `-march=`, `-mtune=`, `-mcpu=`;
+- `-static`, `-pie`, `-no-pie`, `-pipe`.
+
+A value (of `-I`, `-D`, `-U`, `-L`, `-l`, `-std=`, `-m...=`, or `-o`'s
+FILE) is letters, digits and `_./+=-`, and does not begin with `-`. Any
+other argument means no label, whatever a compiler would make of it:
+every forwarding option (`-Wp,`, `-Wa,`, `-Wl,`, `-Xpreprocessor`,
+`-Xassembler`, `-Xlinker`, `-Xclang`, `-Xarch_*`), every response or
+option file (`@FILE`, `--config`), long spellings (`--optimize`), options
+given with a separate operand (`-I inc`), and any option the list does
+not name. Such a file is not read at all
+(`scripts/tracker/generate.py`, `ALLOWED_FLAGS`).
 
 `protocol.inputs` includes the sha256 of `tests/MANIFEST`, so any change
 to the manifest separates new results from the baselines measured before
