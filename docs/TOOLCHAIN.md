@@ -86,8 +86,12 @@ runs on `ubuntu-latest` in a container of the official Docker Hub
 everything from its apt archive: `gcc-11` as `gcc`, `cc` and `cpp`
 (symbolic links in `/usr/local/bin`; the image has no other gcc),
 binutils, Meson 1.3.2, Clang 18 with its sanitizer runtimes
-(`libclang-rt-18-dev`; the job checks that MSan and ASan/UBSan programs
-link and run), Python 3.12 (`scripts/check-axioms.sh`
+(`libclang-rt-18-dev`; the job checks that ASan/UBSan programs
+link and run; the harness runs without MSan there, through
+`DIFFTEST_SANITIZERS`, since clang 18's MSan re-executes itself under
+`personality(ADDR_NO_RANDOMIZE)` on the runner kernel and the
+container's default seccomp profile denies that call, so it fails at
+start-up in some runs; the pinned host keeps MSan), Python 3.12 (`scripts/check-axioms.sh`
 needs `tomllib`), and `tzdata`, for the `/etc/localtime` that
 lean-c-frontend's built-in preprocessor, its default at the pinned
 revision (`CFrontend.Options.cpp`), reads for `__DATE__` and `__TIME__`

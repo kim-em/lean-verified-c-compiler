@@ -50,10 +50,9 @@ jobs:
       # tests/build-systems/run.sh builds its toy projects; and
       # shellcheck, which tests/workflow_check.py hands to actionlint and
       # requires under REQUIRE_ACTIONLINT; and clang, which gives the
-      # differential harness's corpus guard -ftrivial-auto-var-init and
-      # MemorySanitizer (GCC 11 has neither; clang 18's MSan runs under
-      # the runner kernel's mmap randomisation), and a second ASan/UBSan
-      # build after GCC's; gcc stays the reference; and tzdata, for
+      # differential harness's corpus guard -ftrivial-auto-var-init (GCC
+      # 11 lacks it) and a second ASan/UBSan build after GCC's; gcc stays
+      # the reference (MSan is off here: see the Test suite step); and tzdata, for
       # /etc/localtime (Etc/UTC), which lean-c-frontend's built-in
       # preprocessor reads for __DATE__ and __TIME__ and which the bare
       # image lacks; acl, for the delivery tests of default ACLs
@@ -89,10 +88,8 @@ jobs:
           python3 --version
           # The sanitizer runtimes (libclang-rt-18-dev, only recommended by
           # clang): the harness drops a sanitizer it cannot build with, so
-          # check here that clang's MSan and ASan/UBSan link and run.
+          # check here that clang's ASan/UBSan links and runs.
           printf 'int main(void) { return 0; }\n' > /tmp/san.c
-          clang -fsanitize=memory /tmp/san.c -o /tmp/san-msan
-          /tmp/san-msan
           clang -fsanitize=address,undefined /tmp/san.c -o /tmp/san-asan
           /tmp/san-asan
 
@@ -156,7 +153,16 @@ jobs:
       - name: Fetch actionlint
         run: bench/fetch.sh actionlint
 
+      # No MemorySanitizer in this job. When clang 18's MSan finds the
+      # runner kernel's mmap randomisation (32 bits) incompatible with its
+      # memory layout, it re-executes itself under
+      # personality(ADDR_NO_RANDOMIZE), which the container's default
+      # seccomp profile denies, so some runs fail at start-up
+      # ("CHECK failed: msan_linux.cpp"), whatever the program. The
+      # pinned host (docs/TOOLCHAIN.md) runs the harness with MSan.
       - name: Test suite
+        env:
+          DIFFTEST_SANITIZERS: gcc-asan-ubsan,clang-asan-ubsan
         run: |
           export ACTIONLINT="$PWD/.cache/bench/actionlint/unpacked/actionlint"
           REQUIRE_ACTIONLINT=1 BUILD_SYSTEMS_REQUIRE=toy tests/run.sh
