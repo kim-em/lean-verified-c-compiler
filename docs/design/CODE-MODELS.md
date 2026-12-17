@@ -850,6 +850,20 @@ image as one.
   run on that modelled stack. A host that switches to another stack
   between calls (a user-space stack, another thread) is outside the
   guarantee, a premise in docs/TRUST.md.
+* **The caller's objects on the same stack.** A C caller may pass `&x`,
+  for a live automatic object `x` of its own, to an export such as
+  `void increment(int *p) { ++*p; }`. `x` lies on the stack our code
+  runs on. Today's `Open.footprint` reserves the whole modelled stack,
+  so the environment cannot announce `x` (`C.EnvOps.alloc`), and the
+  argument has no provenance in the source. A smaller fixed stack does
+  not help: a shallow call can need a stack top above a later, deeper
+  caller's local. So the D4 statement takes each call's stack top from
+  the caller's stack pointer at that call. The footprint's stack is the
+  part below the current call's top while our code runs, and the
+  memory above it is the environment's, which it may announce. This is
+  the proposed shape of the statement, not settled text: it changes the
+  loading premises, and it goes to Kim with the D4 statement text. A
+  fixture passes a buffer the caller owns to an export.
 
 ### What GCC emits (GCC 11, `-O1 -fPIC`)
 
@@ -924,8 +938,7 @@ for `CodeModel.pic` with `CodeModel.indirectName`. Today
   **Data stay interposable.** `-Bsymbolic-functions` binds functions
   only. In the first slice, our checked units export no objects (D2)
   and import none (D3), so no data symbol of theirs can be interposed.
-  A foreign unit in the same library, compiled by GCC, may still export
-  or import data as GCC does. When the GOT slice adds them, they are reached through
+  The first slice's library has no other units (D1). When the GOT slice adds them, they are reached through
   the GOT as GCC does, so they stay interposable and an executable's
   copy relocation of a library object remains the object. C17 gives an
   identifier with external linkage at most one external definition in a
@@ -938,19 +951,18 @@ for `CodeModel.pic` with `CodeModel.indirectName`. Today
   although C17 6.5.9p6 makes pointers to the same function equal. The
   first slice therefore refuses, in a `-shared` build, taking the
   address of a function the library exports. Calls are unaffected.
-  The compiler's refusal covers only our units. `-Bsymbolic-functions`
-  also binds the address references of GCC-compiled units in the same
-  library: a foreign unit could return `f` to a non-PIE consumer, and
-  the comparison would then be unequal with the flag and equal without
-  it. So the shared-object check enforces the refusal for every input
-  of the final image. With the retained relocations
-  (`-Wl,--emit-relocs`, as for a PIE), it refuses every relocation whose
-  target is one of our exported functions, other than a call's
-  `R_X86_64_PLT32` or `R_X86_64_PC32` at a `call` or `jmp`: a
-  `R_X86_64_PC32` of a `lea`, `R_X86_64_64`, `R_X86_64_GOTPCREL(X)`, and
-  a dynamic `R_X86_64_RELATIVE` whose target is such a function. A
-  mixed-unit fixture, in which a GCC unit returns `&f` of our exported
-  `f`, is refused.
+  `-Bsymbolic-functions` would also bind the address references, and
+  the calls through GOT slots, of foreign units in the same library. A
+  check of the retained relocations cannot see them all: the assembler
+  resolves some references itself, such as a `lea` to a local label at
+  a foreign function's entry. So a first-slice `-shared` link contains
+  only lean-cc units and GCC's CRT objects (`crti.o`, `crtbeginS.o`,
+  `crtendS.o`, `crtn.o`). The lean-cc units are identified by their
+  records, and the CRT objects by their known sections. Any other
+  foreign object is refused, with a dedicated refusal code
+  (`link.shared.foreign`) and a test (the coordinator, on round 8). The
+  flag then affects only our code, and the compiler's refusal of `&f`
+  suffices. The GOT slice revisits mixed libraries (*Open* below).
   Excluding canonical-PLT consumers from the guarantee was not chosen:
   the theorem would then silently fail to cover an ordinary C program.
   The GOT slice lifts the refusal by binding calls locally without
@@ -1013,6 +1025,15 @@ for `CodeModel.pic` with `CodeModel.indirectName`. Today
 * \#171's model of attributes covers GCC 11's non-PIE profile only, so a
   PIC link with an attributed unit is refused until #171's follow-up.
 
+### Open
+
+* **Mixed libraries.** A `-shared` link with foreign units besides
+  GCC's CRT objects is refused in the first slice (D1). The GOT slice
+  revisits it, together with the cases that made the first slice refuse
+  it: address references and `-fno-plt` GOT calls of foreign units
+  under `-Bsymbolic-functions`, and assembler-resolved references the
+  retained relocations do not show.
+
 ### The PR series
 
 Each PR is reported before it starts.
@@ -1020,8 +1041,10 @@ Each PR is reported before it starts.
 1. This section. No code.
 2. **TRUSTED**: `PT_GNU_RELRO` in the model (D5).
 3. The compiler: a local alias for every exported function, with its
-   emission proofs (D1), in a `-shared` build only, and only for a
-   non-weak definition. For executables, calls stay on the ordinary
+   emission proofs (D1), in a PIC compile (`-fpic`, `-fPIC`) only, and
+   only for a non-weak definition. In an executable, a non-weak
+   definition is not preempted either, so the alias binds as the link
+   does. For executables, calls stay on the ordinary
    path of symbol resolution: the assembler would bind an alias call to
    a weak body, though a strong foreign definition wins the link (the
    `wcall-foreign` fixture, `tests/link-image.sh`). In a library, a
@@ -1049,12 +1072,21 @@ Each PR is reported before it starts.
    The hash walk alone accepts an `STB_LOCAL` candidate, which glibc
    ignores. An export it cannot find so is not promised as one, and a
    negative lookup fixture (an `STB_LOCAL` entry) sits beside the
-   `SHN_ABS` one. Any other dynamic symbol there
+   `SHN_ABS` one. Named GNU symbol versions are outside the first slice.
+   GNU ld 2.41 emits a version node `V1` as a lookup-visible
+   `STB_GLOBAL`, `STT_OBJECT`, `SHN_ABS` symbol of value 0, which the
+   blanket `SHN_ABS` refusal rejects, so a library linked with a named
+   version script is refused even when each export passes. The fixture
+   plan records that refusal (glibc 2.34's `dlsym(handle, "V1")`
+   returns NULL). Any other dynamic symbol there
    is refused: another name at an entry's address (a dynamic alias,
    which the duplicate-name check of `Elf.File.rawSymbols` does not
    catch), or an object. The library statement takes its exports from
    the same list.
    
+   It refuses a foreign object other than GCC's CRT objects
+   (`link.shared.foreign`, D1).
+
    It accepts `R_X86_64_RELATIVE` relocations, `R_X86_64_JUMP_SLOT`
    only for names the library does not define (D1), and
    `R_X86_64_GLOB_DAT` only for slots outside our pieces.
@@ -1096,8 +1128,14 @@ Each PR is reported before it starts.
    today holds only a numeric PIE level, which `Driver/CUnit.lean`
    replays as a PIE setting. It gets a distinct code-model kind (PIC or
    PIE, and the level), so that a `-fPIC` object replays with
-   `__pic__` and `__PIC__` and without `__PIE__`. A test compiles with
-   `-fPIC -c`, then makes a separate checked `-shared` link.
+   `__pic__` and `__PIC__` and without `__PIE__`. The local aliases
+   (PR 3) depend on that kind alone, not on whether the invocation also
+   links with `-shared`: every PIC compile emits them for its non-weak
+   definitions, so that a replay from the record reproduces the
+   assembly that `CUnit.compileRecorded` hashes. Tests compile a unit
+   that calls one of its own definitions with `-fPIC -c`, then make a
+   separate checked `-shared` link, and build the same library in one
+   `-fPIC -shared` invocation. A consumer link rechecks both.
    The user's `-fvisibility=` and `-Bsymbolic` are refused for now. docs/DRIVER.md.
    
    A checked library also carries its units' records (`.note.vcc.unit`,
