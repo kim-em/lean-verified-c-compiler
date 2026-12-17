@@ -418,9 +418,16 @@ anyway; section 5.3 and 7.2 give the argument.
    "inside the lifetime" as "happens before the end of the lifetime".
    The end of a lifetime is the return or block exit for an automatic
    object, `threadEnd` for a thread-local one, and the deallocation for
-   an allocated one. Each end is recorded as a write, with origin
-   `prog`, to every byte of the object, by the thread that ends it, and
-   race-checked like any access (3.3). So another thread's access to a
+   an allocated one. Each end is recorded as a write to every byte of
+   the object, by the thread that ends it, and race-checked like any
+   access (3.3). **Its origin is the deallocation's**: `prog` for a
+   lifetime the program ends (a return, a block exit, `threadEnd`, or a
+   `free` made on the program's behalf), and `env` for an
+   environment-owned allocation that foreign code frees on its own
+   account (`EnvOps.free`), so an unordered unit access to it is the
+   environment's violation (`envWrong`), not the program's. A test has
+   a unit read a foreign allocation and foreign code then free it on
+   its own account with no ordering, and expects `envWrong`. So another thread's access to a
    local, a thread-local or a heap object must happen before the
    object dies. Otherwise the step that ends the object goes `wrong`.
    C17 does not say how a lifetime's end is ordered with other threads,
@@ -458,7 +465,21 @@ anyway; section 5.3 and 7.2 give the argument.
    plus the whole-complex-object case `Touch.cplx`. So a 4-byte and an
    8-byte member of a union, written by two threads without
    synchronisation, race here, while the same two writes unsequenced in
-   one thread are not "the same location" for `Touch.Same`. The two
+   one thread are not "the same location" for `Touch.Same`. **That the
+   union members race is a reading, not normative text** (the
+   coordinator's ruling under decision 44). 3.14 makes each member a
+   memory location of its own and 5.1.2.4p4 defines conflict per memory
+   location, so the normative text alone could be read as making the
+   two writes non-conflicting and the program defined. 6.5.2.3's
+   footnote 99 gives, as a data race, an access to a whole union in one
+   thread that conflicts with an access to a member in another, so it
+   treats overlapping storage as conflicting. The machine takes
+   that reading: unordered accesses through overlapping union members,
+   at least one a write and one not atomic, are a data race. No
+   implementation gives the literal reading. The C-SEMANTICS entry that
+   the implementing PR writes for this verdict is tagged **"UB by
+   interpretation"**, next to the "UB by omission (4p2)" tag of 1.2.6,
+   so one grep finds both kinds. The two
    notions answer different questions (5.1.2.4p4 and 6.5p2) and are
    kept separate; the race check does not use `Touch.Same`. Tests (8)
    cover both cases, and the overlapping union members. The alternative, per-object locations from effective
@@ -1102,17 +1123,13 @@ them for the normalised program under that transcription. It agrees
 with C17's own conflict relation on executions in which no two
 accesses of different threads touch different bytes of one scalar
 object, **or different bytes of one run of adjacent bit-fields through
-representation accesses** (1.2.11), **and in which no two accesses of
-different threads that neither orders touch one byte through distinct
-members of a union** (such as an `_Atomic unsigned char a` and an
-`unsigned char b`, which intake accepts), which hypotheses of the C17
-corollary state. In that last case the machine's byte-level verdict
-stays (1.2.11): it is a race. C17 makes each member its own memory
-location (3.14) and defines conflict per location (5.1.2.4p4), and
-only 6.5.2.3's footnote 99, which is not normative, treats overlapping
-accesses to a union and its member as conflicting. So the corollary
-does not claim C17's verdict there. Outside those cases the two
-conflict relations agree. For the original C17
+representation accesses** (1.2.11), which a hypothesis of the C17
+corollary states. Accesses through distinct overlapping members of a
+union (an `_Atomic unsigned char a` and an `unsigned char b`, or an
+`int` and a `float`) conflict under 1.2.11's reading, and
+`C17Exec.Consistent`'s conflict relation is transcribed with that
+reading, so the corollary covers those executions as races. Outside
+those cases the two conflict relations agree. For the original C17
 program the machine can miss a race that only the weaker ordering
 exposes: a `consume` load that reads a release store, followed by an
 ordinary read that carries no dependency from it, is ordered after the
@@ -1265,7 +1282,14 @@ shown that every earlier access to the location happens before the
 write, so the write is last in the modification order (5.1.2.4p25), and
 by write-read coherence every later read must read it or a later store
 (5.1.2.4p31). The implicit initial entry is exactly that. Views that
-name a removed entry are then void.
+name a removed entry are then void. **The removal keeps the span's
+ordering record**: as for a retirement (1.2.6), the block keeps, for
+each byte of the removed history's span, the join of the clocks of its
+accesses, so a later atomic access of another offset or width must
+still be ordered after them. A variant of 1.2.6's partial-retirement
+regression has a plain write to byte 0 of a 4-byte atomic location and
+then another thread's unordered GNU atomic store to byte 2, and expects
+the overlap verdict.
 
 ### 3.3 One step of one thread
 
@@ -1698,7 +1722,10 @@ successful `Mem.Load.mk` (a `_Bool` byte `2`, which `Mem.Decode.bool`
 rejects) still leaves its read. Tests have foreign code write byte `2`
 to a shared `_Bool` on its own account and a unit read it with no
 ordering, and expect `envWrong`; and the same write ordered before the
-read, and expect the program's `wrong`. **The undefined-behaviour rules keep the
+read, and expect the program's `wrong`. **A `volatile` load goes
+through `Step.volUB`**, which returns `wrong` with no output memory, so
+C3 carries the resolved span through that rule as well. The same two
+regressions run with a `volatile _Bool` load. **The undefined-behaviour rules keep the
 accesses made before the failure**: `Step.exprUB` and
 `Step.exprUBSome` go to `wrong` with no output memory, so C3 gives them
 the journal of the accesses the expression made before it failed, and
@@ -2305,7 +2332,13 @@ Steps:
     `docs/TRUST.md` records the package and the hash, and the hardware
     tests check the hash before they run. An object of 1, 2, 4 or 8
     bytes naturally aligned takes the **word path**: inline
-    instructions on the object's own word. A load is a plain `mov` with no drain. **A store,
+    instructions on the object's own word. **The sized symbols act on
+    their full width `N`** (`__atomic_load_N`, `__atomic_store_N`,
+    `__atomic_exchange_N`, `__atomic_compare_exchange_N`,
+    `__atomic_fetch_OP_N` and `__atomic_OP_fetch_N`), except
+    `__atomic_test_and_set_N`, which reads and writes one byte (the
+    pinned `__atomic_test_and_set_4` is `xchg %al,(%rdi)`, at `0x36b9`),
+    so its footprint and history key are the byte at its address. A load is a plain `mov` with no drain. **A store,
     an exchange, an RMW and a compare-exchange are locked whatever the
     order**: the pinned `libatomic.so.1.2.0` implements `__atomic_store_4` as `xchg %esi,(%rdi)`, and
     the generic `__atomic_store` with `xchg` (observed by disassembly).
