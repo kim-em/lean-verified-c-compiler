@@ -1763,7 +1763,7 @@ theorem callUB_notVa (L : Linked) (E : EnvSpec) (log : List Event) {e fn args ft
     (hk : ∀ k ∈ kids, k.done.isSome) (hc : ¬ ∃ l s, CallStep L E log e c k a stk m l s)
     (hrw : e.rmwOpen = false) :
     Step L E log (.expr e c k a stk m) none .wrong :=
-  .callUB hp ho hv hg hk hc hrw
+  .callUB hp ho hv hg hk hc (by simp [hrw])
 
 /-- `f(1, 2.0)`: a `double` argument. -/
 def dblTy : QualType := .mk (.float .double) {} none

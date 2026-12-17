@@ -1406,7 +1406,7 @@ theorem atomic_vol_not_silent (E : EnvSpec) (log : List Event) (k : Cont) (e' : 
     split at hp
     all_goals
       cases hp with
-      | here => cases hr <;> simp_all [storeLhs, liftThrough, compoundLhs]
+      | here => cases hr <;> simp_all [storeLhs, liftThrough]
       | kid hk hp' =>
         rcases List.mem_iff_getElem?.2 ⟨_, hk⟩ with _ | ⟨_, h⟩
         · cases hp'; cases hr
@@ -1633,36 +1633,42 @@ theorem reveal_alive {m m₁ : Mem} (h : Mem.RevealMore m m₁) {b : BlockId} {b
         exact ih (blk := { blk with addr := some a' }) (by simp [Mem.update]) ha
       · exact ih (by simp [Mem.update, hbb, hb]) ha
 
-/-- No step is undefined from `x++ + op(..)` with `x++`'s store pending
-(to a live object) and `op`'s operands evaluated, when `op` itself is no
-undefined redex of the expression rules and its operands do not
-conflict: the undefined behaviour of a call or an atomic operation is
-not judged while the read-modify-write is in progress
-(`RExpr.rmwOpen`). -/
-theorem pend_pair_no_wrong {L : Linked} {E : EnvSpec} {log : List Event} {k : Cont} {a : Act}
+/-- From `x++ + op(..)` with `x++`'s store pending (to a live object) and
+`op`'s operands evaluated, when `op` itself is no undefined redex of the
+expression rules and its operands do not conflict, a read-modify-write is
+in progress (`RExpr.rmwOpen`) and no rule but those that wait for it (a
+call's or an atomic operation's) makes a step to `.wrong`: each
+conjunct refutes the premises of one. The step to `.wrong` taken as
+argument only fixes the configuration; the tests using this case on it
+themselves, so that a mutant of the waiting premise fails in the test of
+its rule. -/
+theorem pend_pair_other {L : Linked} {E : EnvSpec} {log : List Event} {k : Cont} {a : Act}
     {stk : List Frame} {m : Mem} {st : PendStore} {v : Val} {n : ExprNode} {ty : QualType} {kids : List RExpr}
+    (_ : Step L E log (.expr (.op plusNode intTy [.pend st (.val v []), .op n ty kids]) .discard k a stk m) none .wrong)
     (hst : st.rmw = true) (hk : ∀ k ∈ kids, (∃ w fp, k = .val w fp) ∨ ∃ p fp, k = .loc p fp)
     (halive : ∀ m₁, Mem.RevealMore m m₁ → ∃ blk, m₁.blocks st.blk = some blk ∧ blk.alive = true)
     (hns : ¬ RedInSlice L.target (.op n ty kids))
     (hvol : ¬ VolRedex L.target (.op n ty kids)) (hagg : ¬ AggNodeIn L.target (L.comps a.unit) n ty kids)
     (hub : ∀ m, ¬ RedUB ⟨L, a⟩ (.op n ty kids) m) (hkc : ¬ KidsConflict kids) :
-    ¬ Step L E log (.expr (.op plusNode intTy [.pend st (.val v []), .op n ty kids]) .discard k a stk m) none .wrong := by
-  have hrw : (RExpr.op plusNode intTy [.pend st (.val v []), .op n ty kids]).rmwOpen = true := by
-    simp [RExpr.rmwOpen, rmwOpenList, heldRead, hst]
-  intro h
-  cases h
-  case call | callUB | atomicUB | atomicVolUB | atomicUBSome =>
-    have hr := ‹RExpr.rmwOpen _ = false›; rw [hrw] at hr; cases hr
-  case exprUB =>
-    have hp := ‹Plug _ _ _ _›; have hin := ‹RedInSlice _ _›; have hno := ‹¬ ∃ _ _, Red _ _ _ _ _›
+    let e₀ := RExpr.op plusNode intTy [.pend st (.val v []), .op n ty kids]
+    e₀.rmwOpen = true ∧
+    (∀ {r r' e'}, Plug e₀ r r' e' → RedInSlice L.target r → (¬ ∃ r'' m', Red ⟨L, a⟩ r m r'' m') → False) ∧
+    (∀ {r r' e'}, Plug e₀ r r' e' → RedUB ⟨L, a⟩ r m → False) ∧
+    (∀ {n' ty' kids' r' e'}, Plug e₀ (.op n' ty' kids') r' e' → KidsConflict kids' → False) ∧
+    (∀ {n' ty' kids' r' e'}, Plug e₀ (.op n' ty' kids') r' e' → (∀ k ∈ kids', k.done.isSome) →
+      AggNodeIn L.target (L.comps a.unit) n' ty' kids' → False) ∧
+    (∀ {xs body w ty cat loc e'}, Plug e₀ (.src (.mk (.stmtExpr xs body w) ty cat loc)) (.hole []) e' → False) ∧
+    (∀ {r r' e'}, Plug e₀ r r' e' → VolRedex L.target r → False) := by
+  intro e₀
+  refine ⟨by simp [e₀, RExpr.rmwOpen, rmwOpenList, heldRead, hst], ?_, ?_, ?_, ?_, ?_, ?_⟩
+  · intro r r' e' hp hin hno
     rcases plug_pend_pair hk hp with rfl | rfl | rfl | ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩
     · simp [RedInSlice, RExpr.done] at hin
     · obtain ⟨_, hb, ha⟩ := halive m .refl; exact hno ⟨_, _, .pendFire hb ha⟩
     · exact hns hin
     · exact hin
     · exact hin
-  case exprUBSome =>
-    have hp := ‹Plug _ _ _ _›; have hu := ‹RedUB _ _ _›
+  · intro r r' e' hp hu
     rcases plug_pend_pair hk hp with rfl | rfl | rfl | ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩
     · cases hu
       all_goals first
@@ -1684,23 +1690,19 @@ theorem pend_pair_no_wrong {L : Linked} {E : EnvSpec} {log : List Event} {k : Co
       all_goals first
         | (cases ‹BFRedex _ _›; done)
         | simp_all [RedInSlice, NullptrRedex]
-  case exprConflictUB =>
-    have hp := ‹Plug _ _ _ _›; have hc := ‹KidsConflict _›
+  · intro n' ty' kids' r' e' hp hc
     rcases plug_pend_pair hk hp with h | h | h | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h
     · obtain ⟨i, j, ki, kj, hij, hi, hj, hc⟩ := hc
       rcases i with _ | _ | i <;> rcases j with _ | _ | j <;> simp at hi hj hij <;> subst hi hj <;>
         simp [RExpr.touched, Conflict] at hc
     · exact hkc hc
-  case exprAggUB =>
-    have hp := ‹Plug _ _ _ _›; have hd := ‹∀ k ∈ _, RExpr.done k |>.isSome›; have hag := ‹AggNodeIn _ _ _ _ _›
+  · intro n' ty' kids' r' e' hp hd hag
     rcases plug_pend_pair hk hp with h | h | h | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h
     · simp [RExpr.done] at hd
     · exact hagg hag
-  case stmtExprUB =>
-    have hp := ‹Plug _ (.src _) _ _›
+  · intro xs body w ty cat loc e' hp
     rcases plug_pend_pair hk hp with h | h | h | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h
-  case volUB =>
-    have hp := ‹Plug _ _ _ _›; have hv := ‹VolRedex _ _›
+  · intro r r' e' hp hv
     rcases plug_pend_pair hk hp with rfl | rfl | rfl | ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩
     · simp [VolRedex, plusNode] at hv
     · simp [VolRedex] at hv
@@ -1725,10 +1727,21 @@ theorem atomic_ub_rmw_blocked (E : EnvSpec) (log : List Event) (k : Cont) (v : V
     ¬ Step L2 E log (.expr (.op plusNode intTy [.pend stInc (.val v []), loadR .release]) .discard k actA []
       (aMem 5 0)) none .wrong :=
   by
-  exact pend_pair_no_wrong rfl (by simp) aMem_alive
+  intro h
+  obtain ⟨hrw, h1, h2, h3, h4, h5, h6⟩ := pend_pair_other h rfl (by simp) aMem_alive
     (by simp [RedInSlice, NodeInSlice, RExpr.done]) (by simp [VolRedex]) (by simp [AggNodeIn])
     (fun _ h => by cases h <;> first | (cases ‹BFRedex _ _›; done) | simp_all [RedInSlice, NodeInSlice, NullptrRedex])
     (fun ⟨i, j, _, _, hij, hi, hj, _⟩ => by rcases i with _ | i <;> rcases j with _ | j <;> simp at hi hj hij)
+  cases h
+  case call | callUB | atomicUB | atomicVolUB | atomicUBSome =>
+    exact absurd (hrw.symm.trans ‹RExpr.rmwOpen _ = false›) (by decide)
+  all_goals first
+    | exact h1 ‹_› ‹_› ‹_›
+    | exact h2 ‹_› ‹_›
+    | exact h3 ‹_› ‹_›
+    | exact h4 ‹_› ‹_› ‹_›
+    | exact h5 ‹_›
+    | exact h6 ‹_› ‹_›
 
 /-- **Nor of a call** (`Step.callUB`): in `x++ + f(40, 2)` with `f` no
 function (a pointer to no block), with `x++`'s store pending, the call,
@@ -1739,7 +1752,8 @@ theorem call_ub_rmw_blocked (E : EnvSpec) (log : List Event) (k : Cont) (v : Val
         .op callNodeI intTy [.val (.ptr (.blk 9 0)) [], .val (.int 40) [], .val (.int 2) []]]) .discard k actA []
       (aMem 5 0)) none .wrong :=
   by
-  exact pend_pair_no_wrong rfl (by simp) aMem_alive
+  intro h
+  obtain ⟨hrw, h1, h2, h3, h4, h5, h6⟩ := pend_pair_other h rfl (by simp) aMem_alive
     (by simp [RedInSlice, NodeInSlice, RExpr.done, callNodeI]) (by simp [VolRedex, callNodeI])
     (by simp [AggNodeIn, callNodeI])
     (fun _ h => by
@@ -1747,6 +1761,16 @@ theorem call_ub_rmw_blocked (E : EnvSpec) (log : List Event) (k : Cont) (v : Val
     (fun ⟨i, j, _, _, hij, hi, hj, hc⟩ => by
       rcases i with _ | _ | _ | i <;> rcases j with _ | _ | _ | j <;> simp at hi hj hij <;> subst hi hj <;>
         simp [RExpr.touched, Conflict] at hc)
+  cases h
+  case call | callUB | atomicUB | atomicVolUB | atomicUBSome =>
+    exact absurd (hrw.symm.trans ‹RExpr.rmwOpen _ = false›) (by decide)
+  all_goals first
+    | exact h1 ‹_› ‹_› ‹_›
+    | exact h2 ‹_› ‹_›
+    | exact h3 ‹_› ‹_›
+    | exact h4 ‹_› ‹_› ‹_›
+    | exact h5 ‹_›
+    | exact h6 ‹_› ‹_›
 
 /-- **Nor of a volatile atomic access** (`Step.atomicVolUB`): `x++ +
 atomic_load_explicit(&va, memory_order_release)` on a `volatile _Atomic
@@ -1755,12 +1779,22 @@ theorem atomic_vol_ub_rmw_blocked (E : EnvSpec) (log : List Event) (k : Cont) (v
     ¬ Step SemTestsVolatile.L E log (.expr (.op plusNode intTy [.pend stInc (.val v []), vaload .release]) .discard k
       actA [] (SemTestsVolatile.mem 8 SemTestsVolatile.seven)) none .wrong :=
   by
-  exact pend_pair_no_wrong rfl (by simp) (fun _ h => reveal_alive h (b := 0) rfl rfl)
-   
+  intro h
+  obtain ⟨hrw, h1, h2, h3, h4, h5, h6⟩ := pend_pair_other h rfl (by simp) (fun _ h => reveal_alive h (b := 0) rfl rfl)
     (by simp [RedInSlice, NodeInSlice, RExpr.done]) (by simp [VolRedex]) (by simp [AggNodeIn])
     (fun _ h => by
       cases h <;> first | (cases ‹BFRedex _ _›; done) | simp_all [RedInSlice, NodeInSlice, NullptrRedex])
     (fun ⟨i, j, _, _, hij, hi, hj, _⟩ => by rcases i with _ | i <;> rcases j with _ | j <;> simp at hi hj hij)
+  cases h
+  case call | callUB | atomicUB | atomicVolUB | atomicUBSome =>
+    exact absurd (hrw.symm.trans ‹RExpr.rmwOpen _ = false›) (by decide)
+  all_goals first
+    | exact h1 ‹_› ‹_› ‹_›
+    | exact h2 ‹_› ‹_›
+    | exact h3 ‹_› ‹_›
+    | exact h4 ‹_› ‹_› ‹_›
+    | exact h5 ‹_›
+    | exact h6 ‹_› ‹_›
 
 /-- **Nor of a floating atomic read-modify-write that may be undefined**
 (`Step.atomicUBSome`): `x++ + (a += s)` with `s` a signalling NaN
@@ -1769,13 +1803,24 @@ theorem atomic_ub_some_rmw_blocked (E : EnvSpec) (log : List Event) (k : Cont) (
     ¬ Step L2 E log (.expr (.op plusNode intTy [.pend stInc (.val v []), snanR]) .discard k actA []
       (aMem 5 0)) none .wrong :=
   by
-  exact pend_pair_no_wrong rfl (by simp) aMem_alive
+  intro h
+  obtain ⟨hrw, h1, h2, h3, h4, h5, h6⟩ := pend_pair_other h rfl (by simp) aMem_alive
     (by simp [RedInSlice, NodeInSlice, RExpr.done]) (by simp [VolRedex]) (by simp [AggNodeIn])
     (fun _ h => by
       cases h <;> first | (cases ‹BFRedex _ _›; done) | simp_all [RedInSlice, NodeInSlice, NullptrRedex])
     (fun ⟨i, j, _, _, hij, hi, hj, hc⟩ => by
       rcases i with _ | _ | i <;> rcases j with _ | _ | j <;> simp at hi hj hij <;> subst hi hj <;>
         simp [RExpr.touched, Conflict] at hc)
+  cases h
+  case call | callUB | atomicUB | atomicVolUB | atomicUBSome =>
+    exact absurd (hrw.symm.trans ‹RExpr.rmwOpen _ = false›) (by decide)
+  all_goals first
+    | exact h1 ‹_› ‹_› ‹_›
+    | exact h2 ‹_› ‹_›
+    | exact h3 ‹_› ‹_›
+    | exact h4 ‹_› ‹_› ‹_›
+    | exact h5 ‹_›
+    | exact h6 ‹_› ‹_›
 
 def LG : Linked := { target := T, units := [unitG] }
 
