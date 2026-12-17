@@ -18,7 +18,7 @@ No other verified C compiler is run, read or shown (decision 47).
 |---|---|
 | `scripts/tracker/programs.toml` | the programs: every `bench/run.py` workload (sources, include directories, defines and libraries are taken from `bench/run.py`'s `WORKLOADS`, so the two cannot disagree; the two Lua workloads are one interpreter build), the pinned software of milestone 5 (zlib, expat, inih; library sources only, each compiled with `-c`, configured as their own build systems configure them on x86-64 Linux with glibc 2.34: zlib with `-DHAVE_UNISTD_H -D_LARGEFILE64_SOURCE=1`, expat with `scripts/tracker/config/expat/expat_config.h` instead of the release tarball's), the package rows, Lean-emitted C included (*Packages*), and some small classics |
 | `scripts/tracker/packages/` | what the package rows need of ours (see *Packages*): stand-in headers, drivers, generation steps and the sqlite3 shell's SQL input (Apache-2.0) |
-| `scripts/tracker/classics/*.c` | the classics: hello world and a few small programs of our own (Apache-2.0); `wc.input` is the word count's standard input |
+| `scripts/tracker/classics/*.c` | the classics: hello world and a few small programs of our own (Apache-2.0), among them the only-blocker demos (see *Unblockers*); `wc.input` is the word count's standard input |
 | `scripts/tracker/tomlsubset.py` | reads the subset of TOML the two tables use (Python 3.9 and later; `tomllib` needs 3.11) |
 | `scripts/tracker/unblockers.toml` | what unblocks each refusal reason: a table of *unblockers* (a title, a rough order, a PLAN.md section and milestone, open PRs and issues) and *rules* that map a diagnostic (its code, optionally a regex on its message) to one. The first rule that fits wins. Update the `prs` and `issues` when PRs open or merge |
 | `scripts/tracker/collect.py` | compiles every program with `lean-cc`, gcc and clang at `-O0`, `-O1`, `-O2`, `-O3` and `-Os` and writes a results file (schema `lvcc-tracker-results/2`; version 2 records, for each of lean-cc's units, whether one of its reasons has a code, and the generator reads no other version) |
@@ -79,9 +79,9 @@ These *host runtimes* are measured on the collection host (a GitHub
 runner, or a local machine), not under the benchmark protocol: they are
 indicative only, and the page labels them so. The index shows lean-cc
 `-O1`'s against gcc `-O1` and clang `-O1`, and each program page all
-levels. The classics' inputs (`FIB_MAX`, `DISCS` in `programs.toml`)
-are sized for runs of about 0.2 s or more at gcc `-O1`; each source
-rejects a value outside its range with `_Static_assert`: the override is
+levels. The inputs of two classics, `fib.c` and `hanoi.c` (`FIB_MAX`,
+`DISCS` in `programs.toml`), are sized for runs of about 0.2 s or more
+at gcc `-O1`; each of the two rejects a value outside its range with `_Static_assert`: the override is
 macro-replaced once (as a macro argument, C17 6.10.3.1), checked as a C
 constant expression in its own type (not with `#if`, whose signed and
 unsigned integers act as `intmax_t` and `uintmax_t`, C17 6.10.1p4), and
@@ -421,6 +421,45 @@ codes have rules of their own: `profile.atomics`, for one, goes to
 A unit the frontend refuses shows only the frontend's reasons: lean-cc's
 own intake reasons for it are hidden, and may appear once the frontend
 accepts it, and the index says so.
+
+The *only-blocker demos* among the classics give the unblockers expected
+to land soon such a program: small programs of our own, each written to
+be refused for one unblocker alone (its `witness` in `programs.toml`,
+an unblocker id other than `unclassified`;
+its leading comment names it too), so
+that its landing can turn a row green whatever order the others land in
+(whether it then compiles is to be seen, as above). A `printf` call with
+a string literal is both `varargs-calls` and `strings`, so each demo
+avoids the others' constructs: `collatz.c` (`varargs-calls`) builds its
+`printf` formats as brace-initialised `char` arrays, not string literals;
+`fizzbuzz.c` (`strings`) prints its words with `fputs`, which is not
+variadic; `roman.c` (`string-init`) uses a string literal only to
+initialise an array; `listsort.c` (`void-ptr`) converts to and from
+`void *` only at `malloc` and `free`; `mandel.c` (`floats`) and `ticks.c` (`volatile`) print with
+`putchar`. A demo is *on target* when lean-cc `-O1` (the level the
+index's verdicts are for) compiles it, whatever its diagnostics, or
+refuses it for its witness alone with none of its diagnostics dropped
+(`MAX_DIAGS`). It is *off target* otherwise: refused for anything but its
+witness, refused with diagnostics capped, or neither refused nor compiled
+(an error, a failed link, inputs not found, or no lean-cc `-O1` result
+collected). A demo row that is malformed (its witness an unknown unblocker id or `unclassified`,
+its `results` or their `lean-cc` entry present but not an object, or a
+lean-cc `-O1` record present but not an object with one of the
+collector's verdicts) is neither: `generate.py` reports a data error and exits 1,
+writing no page. Only the demos in the results file are checked (a
+collection with `--only` leaves the others out). The index names
+every demo there off target, with what is observed, and `generate.py
+--check-witnesses` exits 3 for one as for a flagged unblocker (one
+summary line for each of the two, with its count, when there are any).
+`tests/tracker_test.py`, which does not run lean-cc,
+checks the demos' rows, that they run to their expected outputs, and that
+their own spelling keeps to these conventions: a textual check of the
+demo's code without its headers (what a header declares or a macro from
+one expands to is not seen: `open` is variadic, and a `char *` argument
+of `fwrite` is converted to its `const void *` parameter), so the guard
+against variadic calls covers the `printf` and `scanf` families only.
+When lean-cc refuses a demo, the off-target check above is what checks
+that its witness is the only blocker observed.
 
 ## Deployment and security
 
