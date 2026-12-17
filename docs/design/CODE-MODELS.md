@@ -355,6 +355,15 @@ relocation types in our pieces (`ImageCheck.relocProblems`). The driver
 keeps them (`-Wl,--emit-relocs`), as it does today. A PIE without them
 passes the check (measured).
 
+The lookups are read once per symbol (`selfObjects`), but each one
+reads the symbol's name (its hash, `lookupStart`, and the walk's keys,
+`lookupWalk`), as the check's other per-symbol name tests do. So on a
+file whose `N` dynamic symbols share one name of length `L` at a single
+string-table offset, the check takes time of the order of `N * L`, not
+linear in the file's size. This bounds only its running time, on crafted
+files, not what it accepts. GNU ld gives each name one entry, apart from
+a few versioned ones (the coordinator, on #169's twenty-third review).
+
 ## 5. The linked-image check of a PIE
 
 The check runs once, on the file at its link addresses (`β = 0`, where
