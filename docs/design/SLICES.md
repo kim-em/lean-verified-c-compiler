@@ -611,8 +611,9 @@ temporary's number, mixed by Fibonacci hashing (`mixT`, so that SSA's
 evenly spaced numbers spread out), modulo the size (`hashDedup`), instead of the
 quadratic `List.eraseDups`: a long string initialiser has a temporary
 per piece, and the table is sized by the mentions, not by the numbers,
-which may be sparse (SSA numbers a definition by its position). A
-512 KiB literal compiles in about 6 s.
+which may be sparse (SSA numbers a definition by its position). With
+the SSA pass in the pipeline (#210), a 512 KiB automatic literal
+compiles in 5.8 s to assembly (`-S`) and in 7.0 s to an object (`-c`).
 * In the proofs, `LowI.string` (with `StrSt` and `StrFill`) is the
   relational form, and `zgood_strSt` (`Proof/Lower/InitString.lean`)
   shows the stores and the zero loop write the bytes
