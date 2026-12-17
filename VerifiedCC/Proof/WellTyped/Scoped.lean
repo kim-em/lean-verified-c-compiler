@@ -167,28 +167,29 @@ theorem scN_of : ∀ (n : ExprNode) (ty : QualType) (_c : ValueCat) (loc : SrcPo
       exact ⟨rfl, scE_of e hl hc.2⟩
     all_goals
       simp only [checkNode, rej_append, isEmpty_append] at hc
-      exact ⟨convOk_of hc.1, scE_of e hl hc.2⟩
+      exact ⟨convOk_of hc.1.2, scE_of e hl hc.2⟩
   | .unary _ _ e, _, _, _, _, hl, hc => by
     simp only [checkNode, rej_append, isEmpty_append] at hc
     simp only [Typed.nodeLocals] at hl
     simp only [scN]; exact scE_of e hl hc.2
-  | .logNot e, _, _, _, _, hl, hc | .deref e _, _, _, _, _, hl, hc | .addrOf e, _, _, _, _, hl, hc
-  | .member e _ _, _, _, _, _, hl, hc | .ptrIncDec _ _ e _, _, _, _, _, hl, hc => by
+  | .logNot e, _, _, _, _, hl, hc | .addrOf e, _, _, _, _, hl, hc => by
     simp only [checkNode] at hc
     simp only [Typed.nodeLocals] at hl
     simp only [scN]; exact scE_of e hl hc
-  | .incDec _ _ e _ _ _, _, _, _, _, hl, hc => by
+  | .incDec _ _ e _ _ _, _, _, _, _, hl, hc | .ptrIncDec _ _ e _, _, _, _, _, hl, hc
+  | .deref e _, _, _, _, _, hl, hc | .member e _ _, _, _, _, _, hl, hc => by
     simp only [checkNode, rej_append, isEmpty_append] at hc
     simp only [Typed.nodeLocals] at hl
     simp only [scN]; exact scE_of e hl hc.2
   | .arith _ _ a b _, _, _, _, _, hl, hc | .cmp _ _ a b _, _, _, _, _, hl, hc
-  | .compoundAssign _ _ a b _ _ _ _, _, _, _, _, hl, hc | .comma a b, _, _, _, _, hl, hc => by
+  | .compoundAssign _ _ a b _ _ _ _, _, _, _, _, hl, hc | .comma a b, _, _, _, _, hl, hc
+  | .ptrAdd a b _ _, _, _, _, _, hl, hc | .ptrCompoundAssign a b _ _, _, _, _, _, hl, hc => by
     simp only [checkNode, rej_append, isEmpty_append] at hc
     simp only [Typed.nodeLocals, List.mem_append] at hl
     simp only [scN, Bool.and_eq_true]
     exact ⟨scE_of a (fun x h => hl x (.inl h)) hc.1.2, scE_of b (fun x h => hl x (.inr h)) hc.2⟩
-  | .ptrAdd a b _ _, _, _, _, _, hl, hc | .logAnd a b, _, _, _, _, hl, hc | .logOr a b, _, _, _, _, hl, hc
-  | .assign a b, _, _, _, _, hl, hc | .ptrCompoundAssign a b _ _, _, _, _, _, hl, hc => by
+  | .logAnd a b, _, _, _, _, hl, hc | .logOr a b, _, _, _, _, hl, hc
+  | .assign a b, _, _, _, _, hl, hc => by
     simp only [checkNode, rej_append, isEmpty_append] at hc
     simp only [Typed.nodeLocals, List.mem_append] at hl
     simp only [scN, Bool.and_eq_true]

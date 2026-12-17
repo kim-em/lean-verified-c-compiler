@@ -911,6 +911,7 @@ theorem ty_size_dvd (t : Ty) : 16 % t.size = 0 := by
        simp only [Target.x86_64_linux]; (repeat' split) <;> decide)
   | ptr => simp [Ty.size]
   | comp => simp [Ty.size]
+  | void => simp [Ty.size]
 
 /-- The objects of a definition of an `InSlice` unit are of positive size
 and of an alignment dividing 16. -/
@@ -932,6 +933,7 @@ theorem width_sty {q : QualType} {τ : Ty} (hτ : Slice.QualType.slice? q = some
     cases k <;> first | rfl | cases hk
   | ptr => simp [sty, Backend.X64.Mx.width, Ty.size, Bits.bytes]; rfl
   | comp => exact (slice_ne_comp hτ).elim
+  | void => exact (slice_ne_voidTy hτ).elim
 
 /-- The parameters of a lowered `Typed` function have declared slots as
 large as their types. -/

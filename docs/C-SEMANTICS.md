@@ -79,7 +79,7 @@ summarised here, not re-argued.
 | `SmallGaps.lean` | helpers of the small constructs (*Small constructs*): enumerated types across units, the 128-bit integer types' floating conversions, `nullptr_t`'s value, range designators' temporaries |
 | `LinkAttrs.lean` | GNU linkage attributes and inline-only definitions: symbol resolution (`Linked.Resolves`) and the semantics of units that have them (`openLTSA`, `closedLTSA`) |
 | `Tls.lean` | thread storage duration: the threads' instances of the thread-local objects (`TlsMap`, `TlsInstance`), the designation of a name by the evaluating thread (`Linked.resolveIn`), the end of a thread (`TlsExit`) |
-| `SemTests.lean`, `SemTestsR1.lean`, `SemTestsR2.lean`, `SemTestsR3.lean`, `SemTestsR4.lean`, `SemTestsR5.lean`, `SemTestsOverflow.lean`, `SemTestsBuiltins2.lean`, `SemTestsJump.lean`, `SemTestsVolatile.lean`, `SemTestsVolRMW.lean`, `SemTestsFloat.lean`, `SemTestsFltCompound.lean`, `SemTestsComplex.lean`, `SemTestsVarargs.lean`, `SemTestsStrings.lean`, `SemTestsMainArgv.lean`, `SemTestsCompoundCall.lean`, `SemTestsSmallGaps.lean`, `SemTestsInt128Float.lean`, `SemTestsAsm.lean`, `SemTestsCompLit.lean`, `SemTestsCompat.lean`, `SemTestsCompLitBF.lean`, `SemTestsAtomics.lean`, `SemTestsEnumAbi.lean`, `SemTestsVla.lean` | definitions-only regression tests (see *Validation*) |
+| `SemTests.lean`, `SemTestsR1.lean`, `SemTestsR2.lean`, `SemTestsR3.lean`, `SemTestsR4.lean`, `SemTestsR5.lean`, `SemTestsQualCmp.lean`, `SemTestsOverflow.lean`, `SemTestsBuiltins2.lean`, `SemTestsJump.lean`, `SemTestsVolatile.lean`, `SemTestsVolRMW.lean`, `SemTestsFloat.lean`, `SemTestsFltCompound.lean`, `SemTestsComplex.lean`, `SemTestsVarargs.lean`, `SemTestsStrings.lean`, `SemTestsMainArgv.lean`, `SemTestsCompoundCall.lean`, `SemTestsSmallGaps.lean`, `SemTestsInt128Float.lean`, `SemTestsAsm.lean`, `SemTestsCompLit.lean`, `SemTestsCompat.lean`, `SemTestsCompLitBF.lean`, `SemTestsAtomics.lean`, `SemTestsEnumAbi.lean`, `SemTestsVla.lean` | definitions-only regression tests (see *Validation*) |
 | `SemTestsLinkAttrs.lean` | definitions-only regression tests of symbol resolution |
 | `SemTestsJumpFrontend.lean`, `SemTestsVolatileFrontend.lean`, `SemTestsVolRMWFrontend.lean`, `SemTestsFloatFrontend.lean`, `SemTestsFltCompoundFrontend.lean`, `SemTestsVarargsFrontend.lean`, `SemTestsMainArgvFrontend.lean`, `SemTestsSmallGapsFrontend.lean`, `SemTestsAsmFrontend.lean`, `SemTestsCompLitFrontend.lean`, `SemTestsLinkAttrsFrontend.lean`, `SemTestsAtomicsFrontend.lean`, `SemTestsEnumAbiFrontend.lean`, `SemTestsVlaFrontend.lean` | tests at the frontend boundary, on C source run through the pinned frontend |
 | `SemTestsMultidim.lean` | arrays of arrays: definitions-only tests, and tests at the frontend boundary |
@@ -442,8 +442,13 @@ the same GNU alignment (`int *` to `const int *`) is not checked either
 (`addsQuals`): 6.3.2.3p2 defines it, so a misaligned `int *` (from the
 integer 1, 6.3.2.3p5, or from a foreign function) converts to `const
 int *` (`qual_conv_misaligned_ok`); `int *` to `const unsigned *` and
-`const int *` to `int *` are checked (`qual_conv_other_type_ub`,
-`qual_conv_drop_ub`).
+the cast `(int *)q` of a `const int *q` are checked
+(`qual_conv_other_type_ub`, `qual_conv_drop_ub`). The removal of a
+qualifier between pointees of the same type and GNU alignment is not
+checked when it is implicit (`Red.convQualImplicit`), which in the
+driver's intake only a comparison's operand conversion makes: `p == q`
+for `int *p` and `const int *q` has no alignment requirement (6.5.9p2,
+p6; SemTestsQualCmp).
 The check is also made at the access, which a
 pointer from an integer or from bytes can still fail. Since
 the placement is unspecified, a program whose access is aligned in one
@@ -3475,14 +3480,50 @@ element (6.5.2.1p2, 6.3.2.1p3, 6.5.6p8), `*&e` what `e` designates
 the address of such an element (`*(&g.b[0] + 1)`, `&*q` being `q`) and
 through pointer conversions that change only qualifiers
 between pointers to the same integer type (`*(const char *)&g.c`,
-6.3.2.3p2; `qualOnlyPtrConv`, `elemRepr`, `arrRepr`). An index added to
+6.3.2.3p2; `qualOnlyPtrConv`, `elemRepr`, `arrRepr`). A chain of pointer
+conversions and identity casts, through the right operands of comma
+expressions (whose value is that operand's, 6.5.17p2) and of assignments
+(whose value is the pointer stored, 6.5.16p3), both arms of
+conditionals (each judged on its own, 6.5.15p4), and the operand `q` of
+`&*q` (which is `q`, 6.5.3.2p3) and of a literal `q + 0` or `q - 0` (which is `q`
+when it is defined: its evaluation still needs `q` to point into an
+object or one past it, 6.5.6p8; the classifier looks through it
+regardless), is judged by the
+pointer it starts from
+(`ptrConvQualOnly`, `ptrCastBase`, `elemReprBase`, `arrReprBase`): a pointer
+converted to another type and back, where defined, compares equal to
+the original (6.3.2.3p1, p7), and in this model it is the same pointer
+(`Conv.ptrToPtr` and `Conv.castPtr` keep the value, provenance
+included), so `((union u *)(void *)&g)->c` and `*(char *)(void *)&g.c` are member
+accesses as `g.c` is, while `*(unsigned char *)(void *)&g.i` is a
+character view of `g.i` (`void_roundtrip_lvalues`). The void-pointer
+intake, #221, admits the round trips through `void *`, which access what
+their start designates (the first two; conservative: it may refuse other
+round trips, #361); it refuses the character view written inline
+(`slice.pun`, docs/design/SLICES.md, *`void *`*), as it refuses every
+byte access the classification flags only because of such a conversion. This syntactic classification is a
+model rule, to be replaced by subobject provenance (ledger decision 52,
+after the C17-profile redesign). It is also conservative for a
+conditional: an access through `k ? a : b` is flagged if either arm's
+would be, though only one arm is evaluated (6.5.15p4). Under a pointer
+conversion, where the arms may classify differently
+(`*(char *)(k ? (void *)&g.c : (void *)&g.i)`, flagged even when `k`
+selects `g.c`; also nested in an arm of another conditional, and for a
+member access, by `ptrCast`), and above every conversion when an arm
+goes through one between different slice types, qualifiers erased, and
+the arms classify differently (`*(k ? &g.c : (char *)&g.i)`; not
+`*(k ? (char *)(void *)&g.c : &g.c)`, whose arms are alike, nor
+`*(k ? (const char *)&g.c : q)`, whose conversion changes only
+qualifiers), the intake refuses the access as an interim measure
+(`Slice.checkCondArms`, docs/design/SLICES.md, *`void *`*). Decision 52
+lifts the refusal. An index added to
 the address of a non-array member (`*(&g.c + 1)`) is flagged: the
 pointer is past `g.c` (6.5.6p7, p8), so the semantics does not exempt
 it; the constant 0 is not (`*(&g.c + 0)` and `*((&g.c + 0) + 0)`
-designate `g.c`). Any other lvalue, a dereferenced
-pointer in particular (`*(unsigned char *)&x`, `*q`, `q[1]`), is
-flagged (every access rule records it, the register outputs of an
-inline assembly block included, through `AsmItem.repr`). Only a flagged
+designate `g.c`). Which other lvalues are flagged: see `C.lvRepr`,
+`C.elemRepr`, `C.arrRepr` (`*(unsigned char *)&x` and `*q` are; the
+access rules record the flag, the register outputs of an inline
+assembly block included, through `AsmItem.repr`). Only a flagged
 byte access is checked against
 the overlapping wider accesses. With `union u { unsigned i; unsigned
 char b[4]; char c; } g;`, `((g.i = 2) != 0) + g.c`,
@@ -10295,7 +10336,7 @@ that direction are under *Restrictions of the supported domain* and
 | Threads (planned, milestone 10) | 7.26.5.6p2 | blocking: a join contract that defines a non-self join of a thread another join is waiting on (CONCURRENCY.md 12) |
 | Threads (planned, milestone 10) | 6.2.4p2, p6, 7.26.5.5p2–4 | blocking: a source model that keeps the automatic objects still live when a thread-ending call (`thrd_exit` or a foreign one) begins live until its thread terminates (CONCURRENCY.md 1.2.21, 12) |
 | Threads (planned, milestone 10) | 7.1.4p1, 7.26.1p4 | blocking: #414. A call on a mutex or condition variable whose bytes the program overwrote while live is `wrong`, and so is a pending call's later phase on it (a `cnd_wait`'s relock), and a write into or end of one's storage while a call on it is pending (a woken waiter's `cnd_wait` included, until a completed `cnd_destroy`); C17 does not say whether the overwritten object still represents one (7.1.4p1). A call on a byte copy of one, or on a `realloc`'s new object holding one, before an initialisation is `wrong` too: C17 never makes a byte copy a mutex or condition variable (7.26.1p4, 7.1.4p1), though the pinned glibc accepts the call. Copying the bytes out is unaffected (CONCURRENCY.md 2.2) |
-| Threads (planned, milestone 10) | 7.22.3p2 | blocking: #428. A successful `free(p)` (and `realloc(p, 0)`), with `p` non-null, restores `errno` after its allocator release, following the pinned glibc, so a race on a published `errno` slot with a compiled access after a later allocation of that storage is `wrong` (a race with a foreign access takes CONCURRENCY.md 3.3's attribution), where C17 orders the whole call before the allocation; likewise any `errno` write a `malloc`, `calloc`, `realloc` or `aligned_alloc` call makes before its acquire, a failed attempt's or cache setup's (CONCURRENCY.md 2.2) |
+| Threads (planned, milestone 10) | 7.22.3p2 | blocking: #428. The model keeps the pinned glibc's `errno` accesses in `malloc`, `calloc`, `realloc`, `aligned_alloc` and `free` (`free(p)` and `realloc(p, 0)`'s restore after the allocator release, writes before an acquire, a failure's `ENOMEM`), so a race on a published `errno` slot with one is `wrong` (a race with a foreign access takes CONCURRENCY.md 3.3's attribution), where C17 leaves an allocator call's accesses outside its arguments out of race determination (CONCURRENCY.md 2.2) |
 | [Variable length arrays and `alloca`](#intake-refusals-for-vlas) | 6.2.4p7, 6.5.2.4p2, 6.5.6p9, 6.5.16.2p3, 6.7.2.1p18, 6.7.6.2p5, 6.9.1p10 | `slice.vla` (tests/lean/IntakeTests.lean `vla_nodes_rejected`, the dedicated nodes `vla_nodes_forbidden`), and the dedicated refusals of *Intake refusals for VLAs*, each with its test and mutant, that stay when it is lifted; five cases have no dedicated refusal (the list in *Lifting `slice.vla`*): a builtin between a VLA pointer update's read and its deferred store ([#319](https://github.com/kim-em/lean-verified-c-compiler/issues/319); `SemTestsVla.vm_rmw_builtin_steps`), the volatile early read (the next row, [#320](https://github.com/kim-em/lean-verified-c-compiler/issues/320)), the non-volatile `sizeof *p` elision (lean-c-frontend #219), and, **blockers** of lifting until #320 restores main's early read, the non-volatile `p += e` early reads lost to `heldBytes` (a pointer held as an integer's representation) and to `RExpr.earlyOk` (a builtin left in `e`, an untaken `?:` arm included); and the model restriction of a type name's or an outer parameter bound to `size_t` (`Red.vlaBoundL`, `Step.vlaBoundUB`), and the outer bound's evaluation with every restriction of the model's expressions (an enumerated read, [#416](https://github.com/kim-em/lean-verified-c-compiler/issues/416); an x87 value; an indeterminate operand) |
 | [Known imprecisions (volatile compound assignments)](#c17-93) | 6.5.16.2p3, 6.5.6p8 | `slice.vla` (tests/lean/IntakeTests.lean `vla_nodes_forbidden`) and, independently, `slice.type` (a volatile pointer to a VLA; the `int (*volatile p)[n]` guard of tests/lean/IntakeTests.lean), until [#320](https://github.com/kim-em/lean-verified-c-compiler/issues/320): a volatile VLA pointer's `p += e` reads last only, losing the defined early-read execution |
 | [Known imprecisions (early reads with a builtin or call left)](#c17-94) | 6.5.16.2p3, 6.5.6p8 | `slice.vla` (tests/lean/IntakeTests.lean `vla_nodes_forbidden`), a **blocker** of lifting it until [#320](https://github.com/kim-em/lean-verified-c-compiler/issues/320): a non-volatile VLA pointer's `p += e` (`vmPtrCompoundAssign`) reads early only of a pointer's bytes (`heldBytes`) and with no builtin left in `e`, an untaken `?:` arm included (`RExpr.earlyOk`), losing early-read executions that main's desugared `p = p + e` defined |
@@ -11073,7 +11114,12 @@ checked for compatibility (*Type compatibility*).
   form not listed in *Byte accesses through a member*, and a member
   reached through a converted pointer even when the conversion is back
   to the enclosing union (`((union u *)&g.i)->c`, which 6.7.2.1p16 makes
-  designate `g.c`): any pointer
+  designate `g.c`; the intake accepts a conversion to a structure or
+  union pointer only in recognised forms, a round trip, a conversion of
+  a pointer read from an object or returned by a call, or a chain
+  starting at a null pointer constant, and refuses this
+  one, `Slice.checkBackCast`, decision 72, until subobject provenance,
+  ledger decision 52, widens the list): any pointer
   spelling other than the listed ones (conditional arms, pointer
   arithmetic, and the rest) is classified conservatively, pending
   pointer provenance. With an unsequenced access to a wider member these
@@ -11217,6 +11263,19 @@ checked for compatibility (*Type compatibility*).
   composite case and `Conv` no composite table. More defined than C. <a id="c17-106"></a>*More defined than C17 (6.3.2.3p7): forbids* inferring a structure's, union's, enumerated, atomic-aggregate, complex or x87 `long double` type's alignment from the conversion alone (folding a later test of the pointer's low bits, or a vector access the conversion alone would justify), and treating the conversion itself as undefined; a whole-aggregate load or store through the pointer still checks `objAlign` (`Red.loadAgg`, `Red.assignAgg`, `Mem.Resolve`), so alignment-based accesses at such an access stay allowed. The
   fix, queued as one trusted follow-up, gives `Conv` the unit's table so
   that `ptrAlign` uses the composite's alignment.
+  Since the `void *` slice (docs/design/SLICES.md, *`void *`*) the
+  intake accepts some conversions to a structure or union pointer (see
+  `Slice.checkBackCast`; `(struct S *)(void *)&s`, `(struct S *)malloc(n)`,
+  `(struct S *)(char *)(void *)0`); the
+  enumerated, atomic, complex and x87 pointees above, and pointers to
+  arrays of structures, stay outside the slice; the
+  compiled code keeps the pointer unchanged, as `Conv.ptrToPtr` does
+  where it is defined, so the gap only makes C more defined than it is
+  and does not affect what is compiled. The queued conv-align follow-up
+  closes this gap. It does not touch the other exemption, which stays a
+  model choice: a conversion **from** `void *` (`struct S *s = v`, `int
+  *p = v`) checks no alignment for any destination type (`fromVoidPtr`,
+  *Alignment*, and the entry on `void *` round trips below).
 * `Step.initAgg` zeroes an automatic structure or union declared
   without an initialiser (`struct S s;`, for which the frontend emits
   `init s #[]`), or an array (of arrays) of them (`struct S a[2][3];`),
@@ -11543,7 +11602,18 @@ checked for compatibility (*Type compatibility*).
   non-`void` type and back is undefined at the conversion back, although
   C17 6.3.2.3p7 defines that round trip when the intermediate pointer is
   aligned: the semantics does not record the type a pointer value came
-  from.
+  from. The intake keeps this out of reach (#221, decision 72): it
+  refuses a conversion from a pointer other than `void *` to a pointer
+  type of a stricter alignment (`Slice.checkBackCast`: `(int
+  *)(unsigned char *)p`), while `(int *)(void *)(unsigned char *)p`,
+  checked by no alignment, is in. Less defined than C17 (6.3.2.3p7),
+  kept out by `Slice.checkBackCast` (tests/lean/VoidPtrTests
+  `voidptr_outside`, the `slice.conv` assertions on `(int *)(unsigned
+  char *)p`). The alignment is approximated by `Ty.size`, in which a
+  structure or union counts as 1: `(int *)p` of a `struct s { int a; }
+  *p` is refused although the alignments are equal (C17 6.7.2.1p15
+  makes it point to `a`), and a structure or union destination is
+  judged by the separate back-cast check.
 * The target lifting (`Target/X64/Open.lean`, docs/TARGET-SEMANTICS.md)
   carries these events (lanes G2 and G3): the `EnvOp.alloc`/`EnvOp.free`
   annotations and the silent environment step, the callee address of

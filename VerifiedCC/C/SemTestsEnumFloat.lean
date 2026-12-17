@@ -201,6 +201,7 @@ theorem flt_to_enum_no_step_in {X : Ctx} (hX : X.L.target = T) {k : ConvKind} {i
   cases h with
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | conv hc => rw [hX] at hc; exact no_conv_to_enum hk hc
+  | convQualImplicit => rcases hk with h | h <;> cases h
   | convEnumFlt _ hs hc =>
     have e : enumFltConvTys (X.L.enums X.act.unit) (rv (.float .double)).ty.ty (qt (.enum i)).ty =
         some (.float .double, .int ek) := by
