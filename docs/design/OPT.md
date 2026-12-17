@@ -144,7 +144,7 @@ no more often than the standard; section 2.1 states that premise.
   other than `O0` runs the same passes. `Opts.TagOk` does not mention the
   level. In the checked translation unit the level does not change the
   predefined macros (`-E` already follows GCC's): they stay the
-  frontend's own at every level (docs/DRIVER.md: `__NO_INLINE__`
+  frontend's defaults at every level, which `-D` and `-U` still override (docs/DRIVER.md: `__NO_INLINE__`
   defined, `__OPTIMIZE__` and `__OPTIMIZE_SIZE__` not), so a source's
   elaborated input is the same for accepted invocations that differ only
   in level and the level changes only
@@ -292,7 +292,10 @@ structure Opt.Pass where
 `SilentBad` escape genuine undefined behaviour of the admitted source
 semantics (`Opt.GenuineBad`) or an environment contract violation. The
 premise is that no model-only failure, one the model has where the
-standard defines the behaviour, is reachable in the schedule's input. Its
+standard of some accepted edition defines the behaviour, is reachable in
+the schedule's input. `Cfg.Unit` carries no edition, so both are judged
+conservatively across the editions (`c17-127`'s read is model-only in a
+C17 unit too). Its
 sources are the "Less defined than C17" table of docs/C-SEMANTICS.md, the
 "Not yet kept out" rows in #279 once merged, and, for `c17-127`, #267's
 indeterminate-read fix and widening. Without the premise, passes still
@@ -335,7 +338,8 @@ declaration's widths (`Emit.callDeclared`), every call's argument count
 against the registers (`Emit.callArgsOk`; type agreement is
 `Instr.sigOk`'s), and the names (`NamesOk`), on the bodies. `Opt.Refs g`
 is the set of references a unit's bodies make: every call, direct or
-indirect, with its ABI signature, and each symbol and slot named.
+indirect, with its ABI signature, each symbol named, and each slot named
+together with the function naming it.
 Selection takes the call's result width from the signature
 (`sig.ret`), not from the destination, so a pass may drop a dead
 result destination. Inclusion constrains reference keys, not call
@@ -356,7 +360,8 @@ holds for every emitted unit; a later PR that adds an emitted form
 re-proves it for that form.
 The one planned exception is inlining (M9), which adds its callee's
 slots to the caller. Its PR changes this contract: the slot part of
-`refs` follows the pass's proved slot remapping, and the unit-wide
+`refs` follows the pass's proved slot remapping, still keyed by
+function, and the unit-wide
 obligations on symbols and calls stay as stated.
 
 **Imports are kept.** The reverse inclusion matters too, for foreign
@@ -565,7 +570,9 @@ the whole transformed unit and keeps the input unit on failure, counting
 its changed functions as fallbacks. That application is again one of
 `Some`'s choices, so `correct` covers it unchanged, and another back end
 is not affected. `P.x64 g` is that application: for a pass that proves
-`X64Keeps` outright it is `P.unit g`, with no runtime check; for a pass
+the obligation of `P.unit g` itself (`X64Keeps`'s statement over
+`P.unit g`) it is `P.unit g`, with no runtime check, and `X64Keeps`
+follows; for a pass
 that needs one it is `P.unit g` if that keeps `ShapeExtra` and
 `progExtra`, and `g` otherwise. `checkLinearised` still runs once after
 the last pass (F1). A residual shape check, where a
@@ -769,7 +776,7 @@ C source, made only to estimate, and each output was checked against
   not a measurement of register promotion alone; on that estimate slot
   promotion is the largest middle-end item.
 
-What remains after those is instruction overhead in selection and
+The emitted code also shows instruction overhead from selection and
 emission. Arithmetic and comparison operands are copied through `rax`
 or `rcx`, constants are materialised into registers, and results are
 copied back; those sequences use no immediate or memory operands (loads
@@ -870,8 +877,10 @@ M9's header and slot-reference generalisation (F7, section 2.1).
 * **PR 1, `Opt.Refines`**: the exact definitions of `Opt.GenuineBad`,
   of the premise, of `Opt.BSim` and `Opt.MxBSim`; the proofs that
   `Opt.BSim` gives `Opt.Refines`, that it implies `Sem.Refines`, and that
-  it is transitive. Passes touching steps a later fix of a model-only
-  failure defines (#267's, for `c17-127`) are re-proved then.
+  it is transitive. Passes whose proofs use a failure that a later fix
+  of a model-only failure defines (#267's, for `c17-127`), including
+  reachability derived from it, are re-proved then, whether or not they
+  rewrite the failing operation.
 * **PR 1, the framework**, its tests:
   * the driver test observes in the emitted code a `Rules.opt` tile
     absent at `-O0` (in 1a if PR 1 splits) and an M1 fold, and checks two
@@ -1026,7 +1035,8 @@ changing the benchmark's recorded flags is deferred to the exit work's
 PR (section 3.3). So milestone 8's exit needs, besides a passing
 verdict, `compare.py`'s soft check on the same protocol results to hold:
 `total loadable size geomean <= 1.25`, the unrounded geometric mean of
-`size.exe.load_memsz` over the protocol's distinct builds, against
+`size.exe.load_memsz` over the workloads' size records, one per
+distinct build (`build_id`; CoreMark's validation build is not one), against
 `gcc -O1`, and evidence that each exit executable passed the
 linked-image check (collection deferred with the reports'), with every
 output check against an independently established expected output
