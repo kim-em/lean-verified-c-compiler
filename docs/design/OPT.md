@@ -767,7 +767,11 @@ size would depend on the layout. B2 has three steps:
    `cross-repo` issue to `lean-verified-asm`. The object-model PR
    depends on that interface landing on the producer's green `main` and
    on a separate PR here that updates the pin (PLAN.md, *Cross-repository
-   work*). The asm program type is carried by `Object.asm` and is part of
+   work*). This repository pins the asm library to a compatibility
+   branch until the coordinated `TRUSTED` PR that adopts its `main`
+   together with `lean-c-frontend`'s (docs/TOOLCHAIN.md), so that
+   migration is a prerequisite of B2's pin: green upstream CI alone does
+   not unblock it. The asm program type is carried by `Object.asm` and is part of
    the trusted specification (docs/TRUST.md), so that pin PR is itself a
    trusted interface change: it records the upstream change, with the
    new form refused by `Obj.lean` until step 2, under normal review.
@@ -785,7 +789,13 @@ size would depend on the layout. B2 has three steps:
    It refuses the object otherwise, so the checked artifact cannot
    contain a branch that GNU `as` could not encode, whoever produced it.
    (The emitter's size bound below is what makes that check pass for
-   this compiler's output.) It gets one mutation entry
+   this compiler's output.) The displacement is the model's, so it agrees
+   with GNU `as` only if every instruction between the branch and its
+   target has the size `as` gives it. `Object.Models` still admits forms
+   whose model size differs from `as`'s (a `lea` whose displacement the
+   encoder shrinks but `as` does not, docs/TRUST.md), so the object model
+   admits a forced-near branch only when no such form lies in its span,
+   or B2 first makes the model refuse those forms. It gets one mutation entry
    (docs/design/MUTATIONS.md), and the linked-image check, which compares
    resolved branch targets (PLAN.md, *Testing* item 6), covers the bytes.
 3. Each terminator's sequence and its Kraken proof change
@@ -1182,16 +1192,17 @@ rule. `bench/run.py` checks only the binaries' output and does not
 collect reports, and adding `--time-report` to the benchmark's compiler
 flags would make `compare.py --targets` refuse a verdict (the new
 compiler's flags must equal GCC's). So the exit work adds a
-harness-managed check, outside the recorded flag list: after the timed
-builds, the harness rebuilds every workload with the same flags plus
-`--time-report` (and every untimed build the harness makes too, such as
-CoreMark's validation build with `-DVALIDATION_RUN=1`, whose reports
-are checked in the same way, and the separate `sqlite3.c -c`
-repetitions behind the compile-time verdict, whose reports `bench/run.py`
-already reads for timing and peak memory and now also checks for
-completeness and zero fallbacks, every repetition), requires each timed object to be
-byte-identical to the timed
-build's (F8, so the reports describe the measured binaries), and fails
+harness-managed check, outside the recorded flag list, on the measured
+invocations themselves: the harness sets an environment variable
+(provisionally `LEAN_CC_OUTCOMES=DIR`, which is not a compiler flag, so
+the recorded flags stay exactly `-O1`) under which `lean-cc` writes each
+unit's outcome counts, taken from the audited object, to a file in that
+directory. Every compilation the harness makes reports so: the timed
+workload builds, every untimed build (CoreMark's validation build with
+`-DVALIDATION_RUN=1`) and every `sqlite3.c -c` repetition behind the
+compile-time verdict. A replay would not do: a fallback returns its
+input, so a timed fallback and a replayed "no change" can produce the
+same object. The check fails
 unless every unit's report is complete and every fallback count zero. So milestone
 8's exit needs, besides a passing verdict,
 the total loadable size's geometric mean at most 1.25× `gcc -O1` from
