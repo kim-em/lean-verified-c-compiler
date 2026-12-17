@@ -741,12 +741,12 @@ theorem dyn_problems : True := by
 /-- `dynFileOf` with a `PT_GNU_RELRO` page over our `.data`. -/
 def relroDataF : Elf.File := dynFileOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x403000 (relroSz := 0x1000)
 
-/-- **A checked image drops no RELRO range** (docs/TRUST.md, *What the
+/-- **A RELRO range over our `.data`** (docs/TRUST.md, *What the
 open target semantics assumes of the environment*): the file whose `PT_GNU_RELRO` covers our `.data` page gives the
 range `[0x403000, 0x404000)` (`ImageCheck.relroRanges`); `Link.link` drops
 it from a foreign component (`Linked.relroKept`,
-`LinkTests.relro_over_our_data_dropped`), and the image check refuses the
-image for it (`ImageCheck.dynamicProblems`). -/
+`LinkTests.relro_over_our_data_dropped`), and `ImageCheck.dynamicProblems`
+reports it. -/
 theorem dyn_problems_relro_data : True := by
   run_tac expectEq (ImageCheck.relroRanges relroDataF) [(0x403000, 0x404000)]
   run_tac expectEq (LinkTests.relroOf (Link.link [LinkTests.unitA, { LinkTests.libc with relro := ImageCheck.relroRanges relroDataF }] LinkTests.envRetL)) []
@@ -1075,7 +1075,7 @@ theorem loader_relro_unmapped : True := by
   trivial
 
 /-- `relroF 0x1000` with a second, last `PT_GNU_RELRO` of size 0 (glibc
-applies it, protecting nothing), which gives an empty range and still
+records it as the last header and protects nothing), which gives an empty range and still
 counts. -/
 def relroTwoF : Elf.File :=
   { relroF 0x1000 with
@@ -1107,7 +1107,7 @@ def relroTwoDynF (interp : Bool) : Elf.File :=
 `0x406000`, away from `LinkTests.fixtureL`'s pieces, and a second
 `PT_GNU_RELRO` header protecting that whole page (without the first
 header when `first` is false): two distinct, nonempty, mapped, eligible
-ranges, of which glibc would protect only the second. -/
+ranges. -/
 def relroDistinctF (first : Bool := true) : Elf.File :=
   let base := if first then (relroF 0x1000).segments else (relroF 0x1000).segments.filter (·.type != Elf.PT_GNU_RELRO)
   let segs := base ++

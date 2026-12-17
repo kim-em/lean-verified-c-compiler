@@ -18,9 +18,9 @@ with the model `L`, and lists every disagreement:
   is mapped as data; each lies in the range of the
   model's output section of its kind, when nonempty (`Linked.hull`: executable sections
   in `.text`, read-only ones in `.rodata`, writable ones in `.data`, and
-  `@nobits` writable ones in `.bss`), so the image's executable sections
-  lie in the model's code range and its read-only sections in the
-  `.rodata` hull, and no writable section lies in either (the pages
+  `@nobits` writable ones in `.bss`), so the image's nonempty executable
+  sections lie in the model's code range and its nonempty read-only ones
+  in the `.rodata` hull, and no writable section lies in either (the pages
   `PT_GNU_RELRO` makes read-only after relocation, which a writable
   section can hold, are no section's kind: `ImageCheck`'s RELRO checks
   compare them with the model's kept ranges, `Linked.relro`);

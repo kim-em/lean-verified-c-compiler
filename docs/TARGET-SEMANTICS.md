@@ -1070,9 +1070,8 @@ listed operations in order, then unlisted changes again:
   process writes and reads into the trace, where the source's contracts
   constrain them. Writes to read-only data are not
   refused (as in `X64.Accesses`): a write to our `.rodata` breaks the
-  contract in the source. A kept `PT_GNU_RELRO` range holds none of the
-  objects our units may modify; `Open.Ops.write` applies its mapping
-  check there too, though the process would fault there, in a
+  contract in the source. `Open.Ops.write` applies its mapping check in a
+  kept `PT_GNU_RELRO` range too, though the process would fault there, in a
   checked execution whose loader protection is still in effect (an
   announcement of storage there is refused, `alloc` above).
 

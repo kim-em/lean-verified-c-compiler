@@ -695,7 +695,7 @@ theorem Linked.pieceIndex_eq :
 /-- The extents `[a, a + n)` in `L` of the objects our units may modify
 (`Component.writable`), those with an address (`Linked.addr`, read off
 one index of the labels of `L`'s pieces, `pieceIndex`;
-`writableExtents_eq`). With no such object, nothing is read. -/
+`writableExtents_eq`). -/
 def Linked.writableExtents (L : Linked) (cs : List Component) : List (Nat × Nat) :=
   match (cs.filter (!·.foreign)).flatMap Component.writable with
   | [] => []
