@@ -83,6 +83,17 @@ assert r["ast"]["sha256"] == r["unit"]["sha256"]
 py 'import json; open("fnv1a.ast.json","w").write(json.load(open("fnv1a.rec"))["ast"]["document"])'
 "$cc" --check-ast-record=fnv1a.rec fnv1a.o --ast=fnv1a.ast.json > k2.log 2>&1 && has "and the AST given" < k2.log \
   && pass "check: the record matches the AST given" || fail "check: rejects its AST ($(tail -2 k2.log))"
+# The same AST, pretty-printed: the check compares canonical encodings.
+py 'import json; open("fnv1a.ast.pretty.json","w").write(json.dumps(json.loads(json.load(open("fnv1a.rec"))["ast"]["document"]), indent=2, ensure_ascii=False))'
+"$cc" --check-ast-record=fnv1a.rec fnv1a.o --ast=fnv1a.ast.pretty.json > r.log 2>&1 && has "and the AST given" < r.log \
+  && pass "check: the record matches its AST pretty-printed" || fail "check: rejects its AST pretty-printed ($(tail -2 r.log))"
+# The record with its members sorted: the same record.
+py '
+import json
+r = json.load(open("fnv1a.rec"))
+open("sorted.rec","w").write(json.dumps(r, sort_keys=True, ensure_ascii=False) + "\n")'
+"$cc" --check-ast-record=sorted.rec fnv1a.o > r.log 2>&1 && has "matches fnv1a.o" < r.log \
+  && pass "check: the record with its members sorted" || fail "check: rejects its sorted record ($(tail -2 r.log))"
 # A unit with a system header: intakeInputs lists it, and the check passes.
 if "$cc" -c fnv1a_std.c -o fnv1a_std.o -fvcc-ast-record=fnv1a_std.rec > c3.log 2>&1 \
    && "$cc" --check-ast-record=fnv1a_std.rec fnv1a_std.o > k3.log 2>&1 \
@@ -299,6 +310,12 @@ if "$cc" -c fnv1a.c -o gw.o -fvcc-ast-record=gw/x.rec > r.log 2>&1; then fail "r
 elif [ ! -e gw/x.rec ] && has "no other user can change" < r.log && ! ls -d gw/.lean-cc-* > /dev/null 2>&1; then
   pass "record: into a group-writable directory refused, nothing left there"
 else fail "record: group-writable directory: $(tail -2 r.log)"; fi
+# A directory's default access control list is the published record's.
+if command -v setfacl > /dev/null && mkdir -p acl && chmod 700 acl && setfacl -d -m u:65534:r acl 2> /dev/null; then
+  if "$cc" -c fnv1a.c -o acl.o -fvcc-ast-record=acl/x.rec > r.log 2>&1 && getfacl -cn acl/x.rec 2> /dev/null | has "^user:65534:r"; then
+    pass "record: the directory's default ACL is the published record's"
+  else fail "record: default ACL ($(getfacl -c acl/x.rec 2>&1 | tr '\n' ' '); $(tail -2 r.log))"; fi
+else echo "SKIP record: default ACL (no setfacl, or ACLs unsupported here)"; fi
 echo 'not a record' > notes.txt
 alias_refused "the record over a file that is not a record" notes.txt -c fnv1a.c -o notes.o -fvcc-ast-record=notes.txt
 rm -f fresh.o

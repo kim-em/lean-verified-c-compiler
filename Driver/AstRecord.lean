@@ -75,14 +75,17 @@ def profileJson (p : C.Profile) : Json :=
          ("loops", .str (match p.loops with | .preserved => "preserved")),
          ("overflow", .str (match p.overflow with | .undefined => "undefined"))]
 
+/-- Is `j` the object `e`, its members in any order (each once)? -/
+def sameMembers (j e : Json) : Bool :=
+  match j, e with
+  | .obj fs, .obj gs =>
+    fs.size == gs.size && gs.all (fun (k, v) => (fs.filter (·.1 == k)).map (·.2.render) == #[v.render])
+  | _, _ => false
+
 /-- The profile a record names, if it is one (`profileJson`, its members
 in any order): today only `C.Profile.base`, the one profile there is. -/
 def profileOf? (j : Json) : Option C.Profile :=
-  match j, profileJson C.Profile.base with
-  | .obj fs, .obj gs =>
-    if fs.size == gs.size && gs.all (fun (k, v) => (fs.filter (·.1 == k)).map (·.2.render) == #[v.render])
-    then some C.Profile.base else none
-  | _, _ => none
+  if sameMembers j (profileJson C.Profile.base) then some C.Profile.base else none
 
 def optLevelName : OptLevel → String
   | .O0 => "O0" | .O1 => "O1" | .O2 => "O2" | .O3 => "O3" | .Os => "Os" | .Og => "Og"
@@ -237,9 +240,9 @@ def checkWith (rec : String) (obj : ByteArray) (exe version : String)
     "an AST record of another producer than lean-cc's -c"
   ensure ((← strField j ["producer", "version"]) == version && (← strField j ["producer", "executableSha256"]) == exe)
     "the record was written by another lean-cc executable than this one; recompile the unit with this one"
-  ensure ((← field j ["toolchain"]).render == (Json.obj #[("pinned", .str Pins.toolchain),
-      ("leanVersion", .str Lean.versionString), ("leanGithash", .str Lean.githash)]).render &&
-    (← field j ["pins"]).render == (Json.obj (Pins.packages.toArray.map fun (k, v) => (k, .str v))).render)
+  ensure (sameMembers (← field j ["toolchain"]) (Json.obj #[("pinned", .str Pins.toolchain),
+      ("leanVersion", .str Lean.versionString), ("leanGithash", .str Lean.githash)]) &&
+    sameMembers (← field j ["pins"]) (Json.obj (Pins.packages.toArray.map fun (k, v) => (k, .str v))))
     "the record names another toolchain or other pins than this lean-cc's"
   -- The object.
   ensure ((← strField j ["object", "sha256"]) == Sha256.hashBytes obj &&

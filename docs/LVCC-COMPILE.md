@@ -32,17 +32,21 @@ lean-cc -c UNIT.c -o UNIT.o -fvcc-ast-record=UNIT.o.vcc.json [-std=…] [-I… -
   input or one that is not a C file, without `-o` or with `-o -`, and
   together with `-###`, `-fsyntax-only`, a query, dependency output
   (`-M…`), `-save-temps` or `--time-report` (`astRecordRefusal?`,
-  `Driver/Main.lean`). Like the driver's other late writes (the user's
-  linker map), `FILE` may not be an input, a file the host dependency
-  scan finds read (a header), or the object (`build`'s `deferred`
-  writes). And both destinations, the object and `FILE`, must be absent
+  `Driver/Main.lean`). `FILE` may not be a file the build writes (the
+  object; `build`'s `deferredUnread` writes, checked against the build's
+  writes, not its reads, so that an earlier record does not make the
+  host's dependency scan a condition of the build). And both destinations, the object and `FILE`, must be absent
   or regular files, not symbolic links or devices (`-o /dev/null` is
   refused), and an existing `FILE` must already be an AST record
   (`astRecordDestRefusal?`, checked before the compile and again before
   the record is written). So the record never replaces another file,
   such as a header that lean-c-frontend's preprocessing read but the host
-  scan did not list. The record is written to a new file in a private
-  directory made in `FILE`'s directory, flushed, and renamed over `FILE`
+  scan did not list. `FILE`'s directory must be one no other user can
+  change (`stableDir`: every directory on its real path owned by the
+  user or root, and not writable by others unless sticky), as for a
+  checked link's output; else the record is refused, after the object
+  is written. The record is written to a new file in a private
+  directory made in that directory, flushed, and renamed over `FILE`
   (`publishAstRecord`), so no other user can open or replace it before
   the rename, and a symbolic link put at `FILE` meanwhile is replaced, not
   followed. The record is a new file, as GNU ld's output is: its mode is
@@ -300,6 +304,13 @@ For a link `L` whose `units` include the record's pair:
    The driver checks it (`CLinkCheck.wfCheck`) only of the links whose
    image it checks; for every other link (a partial link `-r`, a link
    outside the check's scope, a Lake link) it is the consumer's premise.
+   `WF` is about the modelled C units only. Of a definition supplied by
+   `foreign` (a GCC object, the Lean runtime), the link model asks the
+   name, the binding, a function's arity and an object's section, not
+   its C type: that it has a type compatible with the units'
+   declarations (C17 6.2.7p2) is the consumer's responsibility, and
+   matching names and ABI slots does not establish it
+   (`VerifiedCCSpec/Correctness.lean`, on `LinkedFrom`).
 3. **The loader**: `Open.LinkLoaded L st (ifaceOf … units) s₀`. The
    initial machine state `s₀` is `L`'s image loaded, with the boundary's
    addresses, a guard of at least a page below the stack `st`, and the
@@ -307,8 +318,10 @@ For a link `L` whose `units` include the record's pair:
    `Open.Boundary`, `objsFit`, `declsFit`, `volsFit`). This is trusted
    (the loader assumption, docs/TRUST.md, section 3).
 4. **Footprint coverage**: `∀ x, Open.footprint L st (ifaceOf … units) x →
-   E.imageArea x`. The environment never allocates over the stack, the
-   `.text` hull, the units' pieces or the symbol table's objects. A file
+   E.imageArea x`. `Open.footprint` (`VerifiedCCSpec/Target/X64/Open.lean`)
+   is `[st.stackLo - 16, st.top)` (the stack and the 16 bytes below
+   it), the `.text` hull, the units' pieces and the symbol table's
+   objects: the environment never allocates over any of them. A file
    check cannot establish this for an arbitrary `E`, so it stays a
    premise about `E`.
 5. **Intake** (`compile_no_stuck` only): `∀ u ∈ units, Intake u.2`, where
