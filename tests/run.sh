@@ -1610,15 +1610,18 @@ for j in brk cnt cnts; do
   else grep -q "^$out/$j.c:1:.*\[stmt\.\(break\|continue\)-outside\]" "$out/s1.err" && grep -q "rejected by lean-c-frontend" "$out/s1.err" \
     && pass "intake: $j.c (a jump outside its statement) rejected by the frontend, as by gcc" || fail "intake: $j.c: $(head -3 "$out/s1.err")"; fi
 done
-# A for clause 1 declares only auto or register objects (C17 6.8.5p3),
-# under -fsyntax-only and -c, as by gcc; a valid clause 1 with a typedef
-# name is accepted. A clause declaring only a function (forfn.c) is
-# refused by lean-c-frontend itself since its repin (#147: "declares no
-# object"). One declaring a function beside an object (forfn2.c), which
-# elaboration erases, is refused from the syntax tree by the driver
-# (Driver/Frontend.lean, forDeclStmt).
+# A function declarator in a for clause 1 (C17 6.8.5p3: only auto or
+# register objects) is refused under -fsyntax-only and -c, as by gcc; a
+# valid clause 1 with a typedef name is accepted. (Only function
+# declarators are tested here; a tag declared beside the object, which
+# gcc's strict C17 mode also refuses, is not checked.) A clause declaring
+# only a function (forfn.c) is refused by lean-c-frontend itself since its
+# repin (#147: "declares no object"). One declaring a function beside an
+# object (forfn2.c, inside a valid outer for, so the driver's walk into
+# loop bodies is tested), which elaboration erases, is refused from the
+# syntax tree by the driver (Driver/Frontend.lean, forDeclStmt).
 printf 'typedef int F(void);\nint main(void) { for (int x = 0; x < 1; x++) for (F g; 0;) ; return 0; }\n' > "$out/forfn.c"
-printf 'typedef int F(void);\nint main(void) { for (F g, *p = 0; p; ) ; return 0; }\n' > "$out/forfn2.c"
+printf 'typedef int F(void);\nint main(void) { for (int x = 0; x < 1; x++) for (F g, *p = 0; p; ) ; return 0; }\n' > "$out/forfn2.c"
 for m in -fsyntax-only -c; do
   if "$cc" -std=c17 $m "$out/forfn.c" -o "$out/forfn.o" 2>"$out/s1.err" || gcc -std=c17 -fsyntax-only "$out/forfn.c" 2>/dev/null; then fail "intake: forfn.c must be rejected by lean-cc $m and gcc"
   else grep -q "^$out/forfn.c:2:.*\[stmt\.for-decl\]" "$out/s1.err" && grep -q "lean-cc: .*forfn.c: rejected by lean-c-frontend" "$out/s1.err" && [ ! -e "$out/forfn.o" ] \
@@ -1860,10 +1863,23 @@ printf '#define T int\n' > "$out/inc.h"
   || { grep -q "not supported with C input" "$out/s1.err" && pass "intake: unsupported preprocessor option refused" || fail "intake: -isystem message"; }
 # The C99 dialects stay refused (Driver/Frontend.lean, c99Msg): the
 # semantics is referenced to C17, and the frontend accepts C99 since #147.
-for d in c99 c9x iso9899:1999 iso9899:199x gnu99 gnu9x; do
+# The spellings the frontend parses get the C-input refusal under
+# -fsyntax-only and -c (no object left), and still preprocess with -E;
+# the ones the driver's knownStd does not list are refused by name.
+for d in c99 gnu99 iso9899:1999; do
+  for m in -fsyntax-only -c; do
+    rm -f "$out/c99.o"
+    if "$cc" $m -std=$d "$s1/accept/control.c" -o "$out/c99.o" 2>"$out/s1.err"; then fail "intake: -std=$d $m must be refused"
+    elif grep -q "'-std=$d' (C99) is not supported with C input" "$out/s1.err" && [ ! -e "$out/c99.o" ]; then
+      pass "intake: -std=$d (C99) refused with C input ($m)"
+    else fail "intake: -std=$d $m message: $(head -3 "$out/s1.err")"; fi
+  done
+  "$cc" -E -std=$d "$s1/accept/control.c" -o "$out/c99.i" 2>"$out/s1.err" && [ -s "$out/c99.i" ] \
+    && pass "intake: -std=$d still preprocesses with -E" || fail "intake: -std=$d -E: $(head -3 "$out/s1.err")"
+done
+for d in c9x iso9899:199x gnu9x; do
   if "$cc" -fsyntax-only -std=$d "$s1/accept/control.c" 2>"$out/s1.err"; then fail "intake: -std=$d must be refused"
-  elif grep -q "(C99) is not supported with C input" "$out/s1.err" || grep -q "unsupported dialect '-std=$d'" "$out/s1.err"; then
-    pass "intake: -std=$d (C99) refused"
+  elif grep -q "unsupported dialect '-std=$d'" "$out/s1.err"; then pass "intake: -std=$d refused by name"
   else fail "intake: -std=$d message: $(head -3 "$out/s1.err")"; fi
 done
 "$cc" -fsyntax-only -std=c11 "$s1/accept/control.c" && pass "intake: -std=c11 accepted" || fail "intake: -std=c11"

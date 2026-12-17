@@ -646,7 +646,13 @@ baseline, `-mred-zone`, `-mcmodel=small`, `-mabi=sysv`, and a few other
 defaults.
 
 **Dialect.** `-std=` with the C99, C11, C17 and C23 names and their GNU
-forms (the frontend decides which it accepts).
+forms (`Args.knownStd`). C input that is checked or compiled
+(`-fsyntax-only`, `-c`, a link) takes the C11, C17 and C23 ones: the C
+semantics is referenced to C17, so the C99 dialects (`c99`, `gnu99`,
+`iso9899:1999`, which the frontend parses, and `c9x`, `gnu9x`,
+`iso9899:199x`, which `knownStd` does not list) are refused there
+(`Frontend.c99Msg`). Preprocessing alone (`-E`) still accepts the names
+in `knownStd`, C99 ones included, as GCC's preprocessor does.
 
 **Queries**, answered without compiling (as in GCC, inputs are then
 ignored): `--version`, `-dumpversion`, `-dumpfullversion`, `-dumpmachine`,
