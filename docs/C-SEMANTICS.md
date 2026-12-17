@@ -1914,9 +1914,12 @@ results are those of a GCC-compiled program in the profile's dialect.
   complex constant (`frontend_builtin_fold`), so `x += (x = 3.0, __real__
   __builtin_complex(2.0, 0.0))` has no builtin and is undefined, as C17
   makes it without the model choice (6.5.16p3: the operands of `+=` are
-  unsequenced; 6.5p2), though GCC 14 gives `5.0`. That is the safe
-  direction: the program is outside what the semantics defines, not
-  given a wrong meaning. `creal` and `cimag` are library
+  unsequenced; 6.5p2), though GCC 14 gives `5.0`. That is not a
+  refusal: the program is classified undefined (`.wrong`), so the
+  compiler may do anything with it, where the model's builtin sequencing
+  would define it. The elaboration loses that sequencing; the
+  classification agrees with C17's own, which has no such sequencing
+  for the builtin. This is listed with the known imprecisions. `creal` and `cimag` are library
   functions here, not builtins: calls to the environment, which pass a
   complex argument, so they are outside the domain (`FltCallOut`, the
   environment boundary below) and no program of the domain calls them;
@@ -7498,6 +7501,14 @@ checked for compatibility (*Type compatibility*).
   one (`"=r"(__real__ z)`) it does not: the block's store is after the
   operands' evaluation, in no conflict check, so only the store's own
   touch is `plain`.
+* The pinned frontend folds `__builtin_complex` of two constants into a
+  complex constant, so its call sequencing (`RExpr.isBuiltin`) is lost:
+  `x += (x = 3.0, __real__ __builtin_complex(2.0, 0.0))` is undefined,
+  while the same with a non-constant operand is defined
+  (`frontend_builtin_fold`, `builtinComplex_settles`). The undefined
+  classification is C17's (6.5.16p3, 6.5p2), but against the model's
+  choice for the builtin it is spurious undefined behaviour. The fix is
+  for the frontend to keep the builtin (or mark the folded constant).
 * A compound literal's zero step over a scalar that is not complex
   (`Red.litZero`) writes its bytes one by one (`byteWrites`), while an
   explicit store of the same member writes it as one scalar
