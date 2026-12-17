@@ -7,6 +7,7 @@ import VerifiedCC.C.SemTestsR4
 import VerifiedCC.C.SemTestsR5
 import VerifiedCC.C.SemTestsOverflow
 import VerifiedCC.C.SemTestsMemcpy
+import VerifiedCC.C.SemTestsBuiltins2
 import VerifiedCC.C.SemTestsStrings
 import VerifiedCC.C.SemTestsCompoundCall
 import VerifiedCC.C.SemTestsInts

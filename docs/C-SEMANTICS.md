@@ -31,6 +31,7 @@ summarised here, not re-argued.
 | `Subobject.lean` | the subobject or bit-field at an initialiser's path (`subobject`, `bfSubobject`), volatile parts, the aggregate types an initialisation zeroes first |
 | `Varargs.lean` | variadic functions: the abstract variadic arguments, their System V layout, the `va_list` structure, the type check of `va_arg` |
 | `Asm.lean` | inline assembly: what a block receives from its operands, its memory permissions, the stores of its outputs |
+| `Builtins.lean` | the unknown object size, the overflow predicates' range check, the contract shape of the checking functions (`Contract.chk`) |
 | `Expr.lean` | runtime expressions, evaluation positions (`Plug`), footprints, redex rules (`Red`) |
 | `Atomic.lean` | atomic operations under the sequential semantics (`AtomicStep`, the atomic memory operations, the labels the concurrency milestone refines) |
 | `Step.lean` | statements, calls, returns, volatile accesses, atomic operations, the environment's steps, multi-event steps (`State.emit`); the open semantics `openLTS` |
@@ -40,7 +41,7 @@ summarised here, not re-argued.
 | `EnumFloat.lean` | the conversions between the enumerated types and the floating types: the compatible integer type (`enumCompat`), the types of the conversion (`enumFltConvTys`) |
 | `SmallGaps.lean` | helpers of the small constructs (*Small constructs*): enumerated types across units, the 128-bit integer types' floating conversions, `nullptr_t`'s value, range designators' temporaries |
 | `Tls.lean` | thread storage duration: the threads' instances of the thread-local objects (`TlsMap`, `TlsInstance`), the designation of a name by the evaluating thread (`Linked.resolveIn`), the end of a thread (`TlsExit`) |
-| `SemTests.lean`, `SemTestsR1.lean`, `SemTestsR2.lean`, `SemTestsR3.lean`, `SemTestsR4.lean`, `SemTestsR5.lean`, `SemTestsOverflow.lean`, `SemTestsJump.lean`, `SemTestsVolatile.lean`, `SemTestsVolRMW.lean`, `SemTestsFloat.lean`, `SemTestsFltCompound.lean`, `SemTestsVarargs.lean`, `SemTestsStrings.lean`, `SemTestsMainArgv.lean`, `SemTestsCompoundCall.lean`, `SemTestsSmallGaps.lean`, `SemTestsInt128Float.lean`, `SemTestsAsm.lean`, `SemTestsCompLit.lean`, `SemTestsCompat.lean`, `SemTestsCompLitBF.lean`, `SemTestsAtomics.lean` | definitions-only regression tests (see *Validation*) |
+| `SemTests.lean`, `SemTestsR1.lean`, `SemTestsR2.lean`, `SemTestsR3.lean`, `SemTestsR4.lean`, `SemTestsR5.lean`, `SemTestsOverflow.lean`, `SemTestsBuiltins2.lean`, `SemTestsJump.lean`, `SemTestsVolatile.lean`, `SemTestsVolRMW.lean`, `SemTestsFloat.lean`, `SemTestsFltCompound.lean`, `SemTestsVarargs.lean`, `SemTestsStrings.lean`, `SemTestsMainArgv.lean`, `SemTestsCompoundCall.lean`, `SemTestsSmallGaps.lean`, `SemTestsInt128Float.lean`, `SemTestsAsm.lean`, `SemTestsCompLit.lean`, `SemTestsCompat.lean`, `SemTestsCompLitBF.lean`, `SemTestsAtomics.lean` | definitions-only regression tests (see *Validation*) |
 | `SemTestsJumpFrontend.lean`, `SemTestsVolatileFrontend.lean`, `SemTestsVolRMWFrontend.lean`, `SemTestsFloatFrontend.lean`, `SemTestsFltCompoundFrontend.lean`, `SemTestsVarargsFrontend.lean`, `SemTestsMainArgvFrontend.lean`, `SemTestsSmallGapsFrontend.lean`, `SemTestsAsmFrontend.lean`, `SemTestsCompLitFrontend.lean`, `SemTestsAtomicsFrontend.lean` | tests at the frontend boundary, on C source run through the pinned frontend |
 | `SemTestsMultidim.lean` | arrays of arrays: definitions-only tests, and tests at the frontend boundary |
 | `SemTestsEnumFloat.lean` | the conversions between the enumerated types and the floating types: definitions-only tests, and tests at the frontend boundary |
@@ -661,8 +662,14 @@ expressions are refused), whose pointers are of slice types, and whose
 value is discarded (`docs/design/SLICES.md`, *`__builtin_memcpy`*).
 
 The varargs builtins (`va_start`, `va_end`, `va_copy`) and `va_arg`
-have rules: *Variadic functions*. The other builtins (the floating ones) are
-outside the slice (`Slice`, `slice.expr`), and outside the semantics
+have rules: *Variadic functions*. The object sizes and the overflow
+predicates have rules of their own (*Object sizes, overflow predicates
+and the checking functions*), and so do `__builtin_fabs` and
+`__builtin_sqrt` (*Floating builtins*). The other builtins
+(`__builtin_va_arg_pack`, `__builtin_complex` and the embedder's) are
+outside the slice (`Slice`, `ExprNode.forbidden?`: `slice.builtin` for
+the varargs packs and the embedder's builtins, `slice.complex` for
+`__builtin_complex`), and outside the semantics
 too: `kidsOf` does not unfold them, so their operands are not evaluated
 and an execution that reaches one is stuck, not undefined in an operand
 (`unsupported_builtin_stuck`). The same holds for a byte swap or bit
@@ -674,7 +681,10 @@ unfold it and `NodeInSlice` excludes it, so it is stuck
 The overflow-checking builtins follow GCC's manual (*Integer Overflow
 Builtins*), for the untyped forms only (`__builtin_add_overflow`,
 `__builtin_sub_overflow`, `__builtin_mul_overflow`; the frontend refuses
-the typed forms such as `__builtin_sadd_overflow`, and the `_p` forms).
+the typed forms such as `__builtin_sadd_overflow`). The frontend accepts
+the `_p` forms, `__builtin_add_overflow_p` and the others; they have a
+rule of their own (*Object sizes, overflow predicates and the checking
+functions*), and the compiler's intake refuses them (`slice.builtin`).
 The frontend promotes `a` and `b`, gives the call type `_Bool`, and
 requires `p` to point to a non-`const` integer type other than `_Bool`
 or an enumerated type. The operation is on the values of `a` and `b` as
@@ -711,6 +721,292 @@ and `tests/intake/accept/trap.c`, which prints where it is before it
 traps. tests/run.sh checks from the wait status that lean-cc's programs
 die by `SIGILL`, and that gcc's terminates abnormally (by any signal,
 since GCC may call `abort`), each after the same output.
+
+### Object sizes, overflow predicates and the checking functions (`Builtins.lean`, `Red.objectSize`, `Red.overflowP`, `Contract.chk`)
+
+This part (builtins2) gives a semantics to `__builtin_object_size` and
+`__builtin_dynamic_object_size`, to the overflow predicates, and to
+`__builtin_fabs` and `__builtin_sqrt` (under *Floating point*, *Floating
+builtins*), and the contract shape of the checking functions. It leaves
+without a rule the varargs builtins, `__builtin_va_arg_pack` and
+`__builtin_va_arg_pack_len`, `__builtin_complex` and the embedder's
+builtins. The intake still refuses all of these (`Frontend/Slice`:
+`slice.builtin` for the object sizes and the overflow predicates,
+`slice.expr` for `fabs` and `sqrt`), so no compiled program reaches the
+new rules yet. Semantics tests:
+`VerifiedCC/C/SemTestsBuiltins2.lean`.
+
+**`__builtin_object_size(p, type)` and `__builtin_dynamic_object_size(p,
+type)`** (`Builtin.objectSize type dynamic`). GCC's manual (*Object Size
+Checking*) specifies the value as an upper bound (`type` 0 and 1) or a
+lower bound (2 and 3) on the number of bytes from `p` to the end of the
+object it points to. `type & 1` selects the closest enclosing subobject
+instead of the whole object (types 1 and 3), and `type & 2` selects the
+lower bound instead of the upper one (types 2 and 3). Where
+the object is not determined at compile time, the value is the "unknown"
+answer: `(size_t)-1` for `type` 0 and 1, and `(size_t)0` for 2 and 3. The
+dynamic form may also compute the size at run time. The same rule holds
+for both.
+
+- **Model choice: the answer is always the unknown one** (`objSizeUnknown`).
+  It is a correct answer. GCC's manual gives the remaining byte count only
+  for the objects `p` can point to that are known at compile time, and the
+  unknown answer otherwise. What is known at compile time is the
+  implementation's choice, and GCC's own answer depends on its analysis
+  and the optimisation level.
+- **This is a deliberate difference in observable results from GCC.** Even
+  at `-O0`, GCC folds `__builtin_object_size(a + 2, 0)` for a local
+  `char a[8]` to 6. This semantics, and a compiler that conforms to it,
+  gives `(size_t)-1`. A program whose output depends on the answer
+  therefore prints something different when GCC compiles it. That
+  folding is an optimisation of GCC's, not a constant expression of C: see
+  the last item. The
+  frontend's interpreter answers the same way (lean-c-frontend
+  `docs/AST.md`, *Builtins*).
+- **The answer is deterministic.** A program's behaviour can depend on
+  the answer, as in `if (__builtin_object_size(p, 0) < 4)`. The semantics
+  therefore does not leave it as a choice among the answers GCC could
+  give: it fixes the unknown answer, and a compiler conforming to this
+  semantics must give exactly that one.
+- **The operand is not evaluated.** GCC's manual says that `p`'s side
+  effects are not evaluated, and the frontend gives the node one operand
+  that it does not evaluate. `kidsOf` does not unfold the node.
+  `Red.objectSize` steps the source node as a whole to the value, with no
+  access in its footprint and the memory unchanged, as `Red.sizeofType`
+  does (C17 6.5.3.4p2). So `__builtin_object_size(p++, 0)` leaves `p`
+  unchanged, and `__builtin_object_size(*(int **)0, 0)` is defined.
+- **Refused: an object of incomplete type named only in an operand
+  that is not evaluated.** At the linking boundary the operand still
+  refers to the symbols it names (`nodeRefs`), as does an effect-free
+  witness `c` of an overflow predicate. So their declarations are
+  symbols of the program, and declarations in different units are
+  checked for compatibility (C17 6.2.7p2, `Linked.WF`). GCC emits no
+  reference for them. With `struct S; extern struct S s;` and `s` named
+  only in `__builtin_object_size(&s, 0)`, the program has no initial
+  state (`Linked.WF.objTypes`), and is outside the semantics
+  (`frontend_unevaluated_refs`). Separating the declarations that are
+  checked from the symbols that get storage would model it. That is
+  not done for this corner.
+- The value has the node's type, `size_t` (`unsigned long`).
+  `(size_t)-1` is `convInt` of `-1` into it, `2^64 - 1`. The frontend
+  gives only `type` 0 to 3. A node with another `type` has no rule and is
+  stuck.
+- The call is not an integer constant expression (C17 6.6), for GCC or
+  the frontend: it cannot appear where a constant is required, such as a
+  case label, the bound of an array that is not a variable length array,
+  or a static initialiser. At block scope it may still be the bound of a
+  variable length array (`int a[__builtin_object_size(p, 2) + 1];`, C17
+  6.7.6.2p4), a run-time bound that is evaluated as any other. GCC's
+  folding of it is an optimisation of a run-time value, and the frontend
+  never folds it.
+
+**`__builtin_add_overflow_p(a, b, c)`, `sub` and `mul`** (`Builtin.overflowP
+op signed width`; GCC's manual, *Integer Overflow Builtins*). The value is
+a `_Bool`: 1 if the infinitely precise `a op b` (`ovfOp`) does not fit the
+range, and 0 if it does. The range is the signed or unsigned range of
+`width` bits (`FitsBits`), which the frontend takes from the type of `c`,
+or from the width of its bit-field. Nothing is stored.
+
+- `a` and `b` are evaluated, unsequenced with each other as a call's
+  arguments are. A conflict between them is undefined (C17 6.5p2,
+  `NoConflict`). Their accesses are settled when the builtin returns
+  (6.5.2.2p10), as for the other builtins.
+- GCC does not evaluate the value of `c`. When `c` has no side effect
+  (`Expr.effectFree`), the frontend says that it is not evaluated at all,
+  and `builtinKids` unfolds only `a` and `b`.
+- **Refused: a `c` with a side effect** (`__builtin_add_overflow_p(a, b,
+  i++)`). GCC evaluates its side effects but not its value, and the
+  frontend lets a consumer read the value or not. The semantics does not
+  model a side-effect-only evaluation. `builtinKids` gives none, so the
+  node does not unfold, and an execution that reaches it is stuck (not
+  undefined). This is outside the semantics.
+- The redex with both operands evaluated is in `NodeInSlice`. Operands
+  that are not integers, which the frontend never gives, are undefined.
+- An overflow predicate is an integer constant expression when `a` and
+  `b` are. The witness `c` need not be one: only its type is used, so
+  the frontend requires it to be effect-free, and it may name a
+  variable (`int y = __builtin_add_overflow_p(2147483647, 1, x);` with
+  `x` a variable folds to 1, `frontend_overflow_p_witness`). The
+  frontend folds it where C requires a constant, and
+  in a static scalar initialiser
+  (`static int x = __builtin_add_overflow_p(1, 2, 0);`), which it gives
+  as an integer constant (`staticScalar`): no `overflowP` node is left
+  there for `RedStar` to evaluate. `Red.overflowP` is the rule for the
+  nodes the frontend keeps, in run-time expressions.
+
+**The checking functions** `__memcpy_chk`, `__memmove_chk`,
+`__mempcpy_chk`, `__memset_chk`, `__strcpy_chk`, `__stpcpy_chk`,
+`__strcat_chk`, `__strncpy_chk`, `__stpncpy_chk`, `__strncat_chk`,
+`__sprintf_chk`, `__vsprintf_chk`, `__snprintf_chk`, `__vsnprintf_chk`,
+`__printf_chk` and `__vprintf_chk`.
+
+- **They are ordinary calls of functions of the environment.** The
+  frontend makes `__builtin___memcpy_chk(d, s, n, os)` a `call` of the
+  function `__memcpy_chk`, with GCC's prototype (`Ast.chkBuiltinType`),
+  as GCC emits when it does not expand the builtin. The semantics gives
+  them no rule of their own. A call is an `extCall` event, and its
+  contract is part of the environment (*External contracts*), when the
+  external-call ABI covers its arguments. A `double` or `float` variadic
+  argument, as in `__builtin___printf_chk(0, "%f", 1.0)`, is covered: it
+  is passed as an SSE value (`ToAbi`, `AbiVal.sse`). A `long double`
+  argument is not (`noAbiTy`). Such a call is outside the semantics, as
+  any external call with an argument of that type is (`FltCallOut`,
+  *Floating point*). `FltCallOut` still requires the contract's
+  precondition: a call that meets it is stuck, and its responses are
+  never consulted, while one that does not is undefined (`Step.callUB`).
+  The compiler's intake has restrictions of its own on floating types,
+  separate from these.
+- **The contract shape** is `Contract.chk c k ty`, built from the contract
+  `c` of the unchecked function (`memcpy`, ...), the description `k` of
+  the check (`chkSpec?`), and the prototype `ty` with the unit whose
+  tables it is read in (`Contract.type`). `ChkSpec.baseArgs`
+  gives the unchecked function's arguments: the call's arguments without
+  `os`, and without `flag` for the formatted output functions.
+- **A check decided by an argument fires exactly when `os` is smaller
+  than that argument.**
+  - For `memcpy`, `memmove`, `mempcpy` and `memset`, the bytes needed are
+    the length argument `n`: the function writes `n` bytes (C17
+    7.24.2.1p2, 7.24.2.2p2, 7.24.6.1p2).
+  - For `strncpy` and `stpncpy` they are also `n`, since the function
+    always writes `n` bytes (7.24.2.4p2-3).
+  - For `snprintf` and `vsnprintf` the check compares the caller's limit
+    `n`, which bounds what the function may write (7.21.6.5p2,
+    7.21.6.12p2), with `os`, not the bytes it would actually write. So
+    it fires even when the output would fit: `__snprintf_chk(buf, 8, 0,
+    4, "")` aborts, although `snprintf` would write only the null
+    character.
+  - For these functions (`ChkNeed.arg`), when `os < n` (`Fires`), the
+    call is defined whatever the unchecked function requires. Its only
+    permitted response is an abort after output alone (`ChkAbort`: the
+    diagnostic, whose text and stream are the library's; no memory is
+    read or written). It may not diverge (`Contract.diverge`). This
+    constrains the responses only: as for any pending external call, the
+    environment may also stay idle forever (`Step.envIdle`), which is
+    not a response, so a trace that is silent after the call remains
+    possible. When `os ≥ n`, the size check
+    does not fire, and the call has the unchecked function's
+    precondition and responses. For `snprintf` and `vsnprintf` the flag
+    check is separate: with a nonzero `flag` the call may still abort
+    late (`MayFire`, below), so it is the unchecked call only when `flag`
+    is 0 as well.
+- **Model choice: a check decided by memory is not credited.** For
+  `strcpy`, `stpcpy`, `strcat`, `strncat`, `sprintf` and `vsprintf`, the
+  bytes needed depend on the contents of memory: the lengths of strings,
+  or of the formatted output (`ChkNeed.content`, `ChkNeed.zeroFirst`). A
+  contract does not see the memory when it judges a response.
+  - `strcat`, `strncat`, `sprintf` and `vsprintf` (`ChkNeed.zeroFirst`):
+    glibc's checking functions refuse an `os` of 0 before they read
+    either string or the format, even for `strncat` with `n` 0. This is
+    the library's order of work, not a consequence of a write: a
+    successful `strncat` with `n` 0 may leave the destination's
+    terminator as it is. But an object of size 0 can hold neither the
+    string appended to nor `sprintf`'s terminating null character (C17
+    7.24.3.1p2, 7.24.3.2p2, 7.21.6.6p2, 7.21.6.13p2). For these
+    functions an `os` of 0 is decided by the argument: the check fires
+    (`Fires`), the call is defined, and its only response is an early
+    abort, as for `os < n` above (`chk_content_zero`, `chk_strcat_zero`).
+  - `strcpy` and `stpcpy` (`ChkNeed.content`): glibc's `__strcpy_chk`
+    takes the length of the source before it compares. For them, an
+    `os` of 0 is treated as any other known size: the precondition is
+    the unchecked function's, and the abort may come late
+    (`chk_content_zero`).
+  - Otherwise the precondition is the unchecked function's, so a call whose
+    destination is too small is undefined if the unchecked call is.
+  - The environment may respond as the unchecked function does. When
+    `os` is known (not `(size_t)-1`), it may instead abort (`MayFire`).
+    Such a check may fire after work has started, so the abort may carry
+    any of the environment's operations, also writes to the destination
+    (`ChkLate`). The operations must still be valid ones of the
+    environment (`Mem.EnvOps`).
+  - **Model choice: the work is carried on the abort.** A late abort is
+    one response, `.abort ops`, not `envStep` responses followed by an
+    abort. A contract judges each response on the trace so far and does
+    not record a commitment to abort, so an `envStep` allowed only
+    because the check may fire could be followed by a return the
+    unchecked function allows, a behaviour the library does not have.
+    `envStep` responses that the unchecked function's contract allows
+    stay allowed, and a late abort may follow them.
+  - This is weaker than the library's exact check, but it is sound for
+    it.
+- **Model choice: a nonzero `flag` may abort.** `flag` is passed on
+  unchanged and may ask for implementation-specific further checks
+  (GCC's manual: "such as handling `%n` differently"). With a nonzero
+  `flag`, the environment may also abort late, as for a check decided by
+  memory (`ChkLate`). An example is glibc's rejection of `%n` in a
+  writable format string, after earlier output. A `flag` of 0 turns off
+  this further check only. The size check stays (`os < n` still fires
+  for `snprintf`), and so does the late abort of a check decided by
+  memory with a known `os`.
+- **The unchecked function's contract sees a consistent trace.** The trace
+  that a contract is given contains the call of the checking function
+  (`.extCall "__memcpy_chk"` with four arguments). `Contract.chk` passes
+  the unchecked function's contract the trace and the call's history
+  with every call of a checking function replaced by the call of its
+  unchecked function, on its own arguments (`chkProjLog`, `chk_proj`).
+  So a `memcpy` contract that reads the call it answers finds a `memcpy`
+  call.
+- **With the unknown size the check never fires.** GCC's manual says that
+  a call whose `os` is `(size_t)-1` is replaced by the unchecked
+  function. With `os = (size_t)-1` and `flag` 0, `Contract.chk` is the
+  unchecked function's contract on `baseArgs`: its precondition, its
+  responses and its divergence, on the projected trace
+  (`chk_unknown_never_fires`). Every needed size is a `size_t` value, at
+  most `(size_t)-1`, so the check `os < n` never fires. The equivalence
+  needs both conditions:
+  - `os` must be the `(size_t)-1` sentinel. `__builtin_object_size` gives
+    it for types 0 and 1, which glibc's wrappers use. Types 2 and 3 answer
+    0, and an `os` of 0 makes every nonempty copy fire.
+  - `flag` must be 0. At `_FORTIFY_SOURCE=2` glibc passes `flag` 1 to the
+    formatted output wrappers, and those calls may still abort
+    (`MayFire`) with the unknown size.
+  
+  So the environment may answer a program fortified at level 1 as it
+  answers the unfortified program, and one fortified at level 2 likewise
+  except for the further checks of the formatted output functions. The
+  equivalence is of the contracts, on the projected trace (`chkProjLog`).
+  The program's own trace still differs: its event is
+  `.extCall "__memcpy_chk"` with the extra arguments, not
+  `.extCall "memcpy"`.
+- **Model choice: a response is judged by its effect.** When glibc's
+  `__sprintf_chk` or `__vsprintf_chk` does not abort, it first stores
+  `s[0] = '\0'`, which plain `sprintf` does not, and then formats. The
+  checked contract allows the unchecked function's responses only. The
+  store is within one response, whose operations are the call's effect
+  on shared memory, and it is overwritten by the output's first byte or
+  by its terminating null character. So the response that reports the
+  net effect, which the unchecked contract allows, describes the same
+  behaviour, and an environment reports that one.
+- **Refused: `__builtin_va_arg_pack()`** as the last argument of a
+  checking call (`Frontend/Slice`: `slice.builtin`). It is meaningful
+  only in an inline-only definition that is inlined. A consumer may
+  always call the external definition instead (lean-c-frontend
+  `docs/AST.md`), so the semantics does not model it, and the same holds
+  for `__builtin_va_arg_pack_len()`. Neither has a rule: `kidsOf` does
+  not unfold them.
+
+**Builtins that the frontend resolves or refuses** (checked against the
+pinned frontend in `SemTestsBuiltins2.lean`, `frontend_*`):
+
+- `__builtin_expect(e, c)` is `e` converted to `long`. `e` is evaluated,
+  and the hint `c` is not part of the program.
+- `__builtin_constant_p(e)` is an integer constant: 1 for an operand the
+  frontend folds to a constant, and 0 otherwise, also for `x++`, whose
+  side effect is not evaluated. GCC may answer 1 for more operands after
+  optimisation. 0 is the answer its manual permits whenever it cannot
+  show that the operand is constant, so the frontend's answer is a
+  correct one.
+- `__builtin_assume_aligned` and `__builtin_prefetch` are rejected by the
+  frontend (`unsupported.builtin`), so they have no node and no rule
+  here. When the frontend adds them, the intended meanings are as
+  follows. `__builtin_assume_aligned(p, a)` is `p`, and undefined when
+  `p` is not aligned to `a` (GCC's manual: the compiler may assume it).
+  The three-argument form `__builtin_assume_aligned(p, a, off)` assumes
+  instead that `(char *)p - off` is aligned to `a` (`p` itself need not
+  be), and is undefined when that does not hold. `__builtin_prefetch(p,
+  ...)` evaluates its operands and has no other effect.
+- The frontend has no volatile helper builtins. Its builtins declared by
+  the embedder (`Builtin.embedder`) have no meaning known to the
+  frontend, and stay refused.
 
 ## Structures and unions (`Value.lean`, `Red.member`, milestone 4)
 
@@ -1798,6 +2094,73 @@ trusted driver, planned and not part of this one, is to pass
 undefined first, so that `-Werror` does not reject the redefinition),
 with a test that checks the two paths' macros together
 (docs/design/FLOATS.md, section 3).
+
+### Floating builtins (`Red.fltBuiltin`, `fltBuiltinOp`; builtins2)
+
+`__builtin_fabs(x)` and `__builtin_sqrt(x)` (`Builtin.fabs`,
+`Builtin.sqrt`) are the frontend's only floating builtins with a node.
+The frontend converts the operand to `double`, and the result is a
+`double`. GCC's manual (*Other Builtins*) gives them the meaning of the
+library functions `fabs` and `sqrt` (C17 7.12.7.2, 7.12.7.5). On a
+`double` operand, `Red.fltBuiltin` gives a result the C view permits
+(`X86Float.C.Double.UnPermitted`, with `fltBuiltinOp`). The NaN and
+signed-zero rules are docs/PROFILE.md's (*NaN results*):
+
+- **`fabs` is exact**: the sign bit is cleared, and nothing else changes.
+  `fabs(-0.0)` is `+0.0`, and a NaN keeps its payload and its quiet bit,
+  so a signalling NaN stays signalling (IEEE 754-2019 §5.5.1 `abs`, a
+  quiet operation; F.10.4.2).
+- **`sqrt` is correctly rounded** in the default environment.
+  `sqrt(-0.0)` is `-0.0`, and `sqrt(+inf)` is `+inf` (F.10.4.5). A
+  negative operand, including `-inf`, is an invalid operation. It gives a
+  quiet NaN, and the C view permits any quiet NaN, of either sign and with
+  any payload, but such a call is refused (see below). A quiet NaN
+  operand gives any quiet NaN. A signalling NaN operand may give
+  anything, a non-NaN included (`sqrt_values`). As for the arithmetic, the choice is
+  made at the operation, and the value is then data.
+- `fabs` is never undefined, except on an indeterminate operand, which
+  is in the slice of the semantics (`NodeInSlice`) and has no step, as
+  for any use of an indeterminate value. The operand's accesses are
+  settled when the builtin returns, as for the other builtins (C17
+  6.5.2.2p10).
+- **Refused: a `sqrt` with a domain error** (`sqrtDomainError`: a
+  negative operand other than `-0.0`, `-inf` included; C17 7.12.7.5p2).
+  The profile has `math_errhandling & MATH_ERRNO`: `lean-cc` accepts
+  `-fmath-errno`, GCC's default, and rejects `-fno-math-errno`. So such a
+  call sets `errno` to `EDOM` (7.12.1p2), and GCC calls the library's
+  `sqrt` to do so. `errno` is the environment's state, and the semantics
+  does not model that effect. `Red.fltBuiltin` has no step there, and
+  `__builtin_sqrt` is not in `NodeInSlice`, so such a call is stuck:
+  outside the semantics, not undefined (`sqrt_step`). A NaN operand of
+  either kind is no domain error and leaves `errno` alone; only a quiet
+  one is sure to give a quiet NaN.
+  - **This is a known gap, not a property of C.** C17 defines such a
+    call: it returns an implementation-defined value, a NaN on this
+    profile, and sets `errno` to `EDOM` (7.12.1p2, 7.12.7.5p2). Being
+    stuck makes a defined program fall outside the semantics. No program
+    of the theorems' domain reaches it, because the intake refuses
+    `__builtin_sqrt` (`slice.expr`). It stays stuck until `errno` is
+    modelled, which belongs with the contracts of the C library's
+    functions (math domain errors set `errno`), and gets a step then.
+- A `sqrt` on an indeterminate operand (`.undef`, `.mixed`) is undefined,
+  as for `fabs` and any use of an indeterminate value. As `sqrt` is not in
+  `NodeInSlice`, this is a rule of its own, `RedUB.sqrtOperand`, for an
+  operand that is not a `double` value (`sqrt_indet_ub`).
+- `__builtin_inf()`, `__builtin_huge_val()` and their `f` forms, and
+  `__builtin_nan("")` and `__builtin_nanf("")`, are constants for the
+  frontend: positive infinity, and the default quiet NaN, which is
+  positive. They are `floatConst` nodes, which `Red.floatConst`
+  evaluates. A `__builtin_nan` with a non-empty payload string is
+  refused by the frontend.
+- **Refused by the frontend** (`unsupported.builtin`), so they have no
+  rule: `__builtin_sqrtf`, `__builtin_fmin`, `__builtin_fmax` and
+  `__builtin_copysign`. The C view already has their operations
+  (`IEEEFloat.C.BinOp.fmin`, `fmax`, and `copysign`, which is exact), for
+  when the frontend gives them nodes.
+- The intake refuses both builtins (`Frontend/Slice`: `slice.expr`).
+  Tests: `VerifiedCC/C/SemTestsBuiltins2.lean` (`fabs_values`,
+  `sqrt_values`, `sqrt_domain`, `fabs_step`, `sqrt_step`, `sqrt_indet_ub`, `fltb_indet_ub`,
+  `frontend_float_builtins`).
 
 ## Floating compound assignment and `++`/`--` (`Red.fcompound`, `Red.fincDec`, `FltCompound.lean`, milestone 4)
 
@@ -4927,6 +5290,11 @@ behaviour of the units, so the safe-program corollary can apply.
 return without the announcement) the pointer has empty provenance, its
 dereference is undefined, and the guarantee ends after that return. What
 an announcement cannot describe is restriction 8.
+
+**The checking functions** (`__memcpy_chk` and the others) have the
+contract shape `Contract.chk` (`Builtins.lean`), built from the contract
+of the unchecked function: *Object sizes, overflow predicates and the
+checking functions*.
 
 TODO (cross-repository): PLAN.md asks that the contract format be shared
 with the frontend interpreter's libc model, which does not exist at the
