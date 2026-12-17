@@ -2380,6 +2380,62 @@ mutations (*Scope*).
 | `m4-mc-slice-len` | Frontend/Slice | memcpyLen?: a size of 4097 bytes is admitted | tests/lean/IntakeTests `memcpy_sizes` | not measured |
 | `m4-mc-slice-used` | Frontend/Slice | checkExpr: a `__builtin_memcpy` whose value is used is admitted | tests/lean/IntakeTests `memcpy_value_discarded` | not measured |
 
+## builtins2: object sizes, overflow predicates, the checking functions, fabs and sqrt
+
+`__builtin_object_size` and `__builtin_dynamic_object_size`
+(`objSizeUnknown`, `Red.objectSize`), the overflow predicates
+(`FitsBits`, `Red.overflowP`, `builtinKids`, `NodeInSlice`), the
+contract shape of the checking functions (`ChkSpec`, `chkSpec?`,
+`Contract.chk`), and `__builtin_fabs` and `__builtin_sqrt`
+(`fltBuiltinOp`, `Red.fltBuiltin`), each killed by a test in
+`VerifiedCC/C/SemTestsBuiltins2.lean`.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `b2-os-max` | C/Builtins | objSizeUnknown: types 0 and 1 answer 0 | C/SemTestsBuiltins2 `objsize_step` | not measured |
+| `b2-os-min` | C/Builtins | objSizeUnknown: types 2 and 3 answer (size_t)-1 | C/SemTestsBuiltins2 `objsize_values` | not measured |
+| `b2-os-type1` | C/Builtins | objSizeUnknown: type 1 is a lower bound | C/SemTestsBuiltins2 `objsize_only_step` | not measured |
+| `b2-os-type-kind` | C/Expr | Red.objectSize: (size_t)-1 is computed in long, not the type of the node | C/SemTestsBuiltins2 `objsize_step` | not measured |
+| `b2-os-unfold` | C/Expr | builtinKids: the operand of an object size is evaluated | C/SemTestsBuiltins2 `objsize_only_step` | not measured |
+| `b2-ovfp-flag` | C/Expr | Red.overflowP: the value is whether the result fit | C/SemTestsBuiltins2 `ovfp_step` | not measured |
+| `b2-ovfp-settle` | C/Expr | Red.overflowP: the operands' accesses stay unsettled | C/SemTestsBuiltins2 `ovfp_step` | not measured |
+| `b2-ovfp-noconflict` | C/Expr | Red.overflowP: the operands may conflict | C/SemTestsBuiltins2 `ovfp_conflict_ub` | not measured |
+| `b2-ovfp-eval-c` | C/Expr | builtinKids: an effect-free c of an overflow predicate is evaluated | C/SemTestsBuiltins2 `ovfp_kids` | not measured |
+| `b2-ovfp-effect-c` | C/Expr | builtinKids: a c with a side effect is dropped, not stuck | C/SemTestsBuiltins2 `ovfp_kids` | not measured |
+| `b2-ovfp-nis` | C/Expr | NodeInSlice: an overflow predicate is not in the slice | C/SemTestsBuiltins2 `ovfp_conflict_ub` | not measured |
+| `b2-fits-unsigned` | C/Builtins | FitsBits: a negative result fits an unsigned range | C/SemTestsBuiltins2 `ovfp_values` | not measured |
+| `b2-fits-signed` | C/Builtins | FitsBits: the signed range has one bit more | C/SemTestsBuiltins2 `ovfp_values` | not measured |
+| `b2-chk-fires-le` | C/Builtins | ChkSpec.Fires: the check fires when the copy just fits | C/SemTestsBuiltins2 `chk_fits_no_abort` | not measured |
+| `b2-chk-firesv` | C/Builtins | ChkSpec.FiresV: a call whose check fires is not credited | C/SemTestsBuiltins2 `chk_fires_aborts` | not measured |
+| `b2-chk-abort-ops` | C/Builtins | ChkAbort: the abort may write memory | C/SemTestsBuiltins2 `chk_fires_aborts` | not measured |
+| `b2-chk-content-unknown` | C/Builtins | ChkSpec.MayFire: a content check may fire with the unknown size | C/SemTestsBuiltins2 `chk_unknown_never_fires` | not measured |
+| `b2-chk-flag` | C/Builtins | ChkSpec.MayFire: a zero flag may abort | C/SemTestsBuiltins2 `chk_flag` | not measured |
+| `b2-chk-fired-only-abort` | C/Builtins | Contract.chk: a check that fired may respond as the unchecked function | C/SemTestsBuiltins2 `chk_fires_aborts` | not measured |
+| `b2-chk-diverge` | C/Builtins | Contract.chk: a check that fired may diverge | C/SemTestsBuiltins2 `chk_fires_aborts` | not measured |
+| `b2-chk-pre` | C/Builtins | Contract.chk: the precondition is the unchecked function's on all the arguments | C/SemTestsBuiltins2 `chk_unknown_never_fires` | not measured |
+| `b2-chk-type` | C/Builtins | Contract.chk: no prototype | C/SemTestsBuiltins2 `chk_flag` | not measured |
+| `b2-chk-baseargs` | C/Builtins | ChkSpec.baseArgs: os and flag are kept | C/SemTestsBuiltins2 `chk_baseArgs` | not measured |
+| `b2-chk-extra-flag` | C/Builtins | ChkSpec.extra: the flag is kept | C/SemTestsBuiltins2 `chk_baseArgs` | not measured |
+| `b2-chk-table-memcpy` | C/Builtins | chkSpec?: __memcpy_chk checks its os against d | C/SemTestsBuiltins2 `chk_table` | not measured |
+| `b2-chk-table-snprintf` | C/Builtins | chkSpec?: __snprintf_chk has no flag | C/SemTestsBuiltins2 `chk_table` | not measured |
+| `b2-flt-fabs-op` | C/Builtins | fltBuiltinOp: __builtin_fabs negates | C/SemTestsBuiltins2 `fltb_kids` | not measured |
+| `b2-flt-sqrt-op` | C/Builtins | fltBuiltinOp: __builtin_sqrt is fabs | C/SemTestsBuiltins2 `sqrt_step` | not measured |
+| `b2-flt-settle` | C/Expr | Red.fltBuiltin: the operand's accesses stay unsettled | C/SemTestsBuiltins2 `fabs_step` | not measured |
+| `b2-flt-kids` | C/Expr | builtinKids: __builtin_fabs and __builtin_sqrt do not unfold | C/SemTestsBuiltins2 `fltb_kids` | not measured |
+| `b2-flt-nis` | C/Expr | NodeInSlice: __builtin_fabs is not in the slice | C/SemTestsBuiltins2 `fltb_indet_ub` | not measured |
+| `b2-flt-domain` | C/Expr | Red.fltBuiltin: a sqrt with a domain error steps (errno ignored) | C/SemTestsBuiltins2 `sqrt_step` | not measured |
+| `b2-flt-domain-zero` | C/Builtins | sqrtDomainError: -0.0 is a domain error | C/SemTestsBuiltins2 `sqrt_domain` | not measured |
+| `b2-chk-strcpy-early` | C/Builtins | ChkSpec.FiresV: a string function refuses an os of 0 before it reads the source | C/SemTestsBuiltins2 `chk_content_zero` | not measured |
+| `b2-chk-table-strncat` | C/Builtins | chkSpec?: __strncat_chk reads its strings before it refuses an os of 0 | C/SemTestsBuiltins2 `chk_strcat_zero` | not measured |
+| `b2-chk-content-zero` | C/Builtins | ChkSpec.Fires: an os of 0 does not fire a check decided by the formatted output | C/SemTestsBuiltins2 `chk_content_zero` | not measured |
+| `b2-chk-content-zero-v` | C/Builtins | ChkSpec.FiresV: an os of 0 does not make a check decided by the formatted output defined | C/SemTestsBuiltins2 `chk_content_zero` | not measured |
+| `b2-ovfp-order` | C/Expr | builtinKids: an overflow predicate evaluates its first two operands swapped | C/SemTestsBuiltins2 `ovfp_kids_order` | not measured |
+| `b2-sqrt-indet` | C/Expr | RedUB.sqrtOperand: sqrt on an indeterminate operand is not undefined (stuck) | C/SemTestsBuiltins2 `sqrt_indet_ub` | not measured |
+| `b2-sqrt-indet-all` | C/Expr | RedUB.sqrtOperand: every sqrt redex is undefined, a domain error included | C/SemTestsBuiltins2 `sqrt_step` | not measured |
+| `b2-chk-late-envstep` | C/Builtins | ChkLate: a late check may make operations (envStep) before it aborts, which the call does not remember | C/SemTestsBuiltins2 `chk_content_known` | not measured |
+| `b2-chk-proj-ev` | C/Builtins | chkProjEv: the call of a checking function is kept as it is | C/SemTestsBuiltins2 `chk_proj` | not measured |
+| `b2-chk-proj-log` | C/Builtins | Contract.chk: the unchecked function's contract sees the trace unprojected | C/SemTestsBuiltins2 `chk_unknown_never_fires` | not measured |
+
 ## `int main(int argc, char *argv[])`: the semantics (semantics first)
 
 The program's arguments (`ProgArgs`, `ArgStrs`, `ArgsMem`, `Mem.allocArg`,

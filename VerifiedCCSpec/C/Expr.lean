@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCCSpec.C.Program
 import VerifiedCCSpec.C.Env
+import VerifiedCCSpec.C.Builtins
 import VerifiedCCSpec.C.Subobject
 import VerifiedCCSpec.C.Varargs
 import VerifiedCCSpec.C.FltCompound
@@ -308,7 +309,9 @@ def KidsConflict (kids : List RExpr) : Prop :=
 
 /-- The operands of a builtin, if it has a semantics (the byte swaps and
 bit counts at this slice's widths, `bitWidthOk`; the overflow-checking
-builtins; `__builtin_memcpy`; `__builtin_unreachable`; and
+builtins; `__builtin_memcpy`; the overflow predicates, without their
+third operand, and `__builtin_fabs` and `__builtin_sqrt` (builtins2);
+`__builtin_unreachable`; and
 `__builtin_trap`, which has none: it unfolds so that `Step.trap` sees
 it). Another builtin's operands are
 not evaluated, so an execution that reaches it is stuck, not undefined
@@ -316,6 +319,12 @@ behaviour in an operand. -/
 def builtinKids : Builtin → Array Ast.Expr → Option (List Ast.Expr)
   | .unreachable, args | .trap, args | .overflow _, args => some args.toList
   | .memcpy, args => some args.toList
+  -- builtins2: an overflow predicate evaluates `a` and `b`; its `c` only
+  -- when it has a side effect, which is outside the semantics (stuck).
+  | .overflowP .., args => match args.toList with
+    | [a, b, c] => if c.effectFree then some [a, b] else none
+    | _ => none
+  | .fabs, args | .sqrt, args => some args.toList
   -- Varargs: `va_start`, `va_end`, `va_copy` (`Red.vaStart`, `Red.vaEnd`, `Red.vaCopy`).
   | .vaStart, args | .vaEnd, args | .vaCopy, args => some args.toList
   | b, args => if bitWidthOk b then some args.toList else none
@@ -795,6 +804,44 @@ format has no rule). -/
       m.blocks bd = some blkd → blkd.isWritable →
       Red X (.op (.builtin .memcpy args nm fe) ty [.val (.ptr d) fd, .val (.ptr s) fs, .val (.int n) fn]) m
         (.val (.ptr d) (fd ++ fs ++ fn).settleCall) m
+  -- builtins2: `__builtin_object_size`, the overflow predicates, and
+  -- `__builtin_fabs` and `__builtin_sqrt`
+  -- (docs/C-SEMANTICS.md, *Object sizes, overflow predicates and the
+  -- checking functions*, *Floating builtins*).
+  /-- `__builtin_object_size(p, type)` and `__builtin_dynamic_object_size(p,
+  type)` (GCC's manual, *Object Size Checking*): GCC's "unknown" answer,
+  `(size_t)-1` for `type` 0 and 1 and 0 for 2 and 3 (`objSizeUnknown`),
+  which is always a correct answer. The operand is not evaluated (GCC
+  evaluates none of its side effects), so the node steps as a whole, like
+  `sizeof`, with no accesses. -/
+  | objectSize {t dyn args nm fe ty cat loc k v m} : ty.ty = .int k → objSizeUnknown X.L.target k t = some v →
+      Red X (.src (.mk (.builtin (.objectSize t dyn) args nm fe) ty cat loc)) m (.val (.int v) []) m
+  /-- `__builtin_add_overflow_p(a, b, c)`, `sub` and `mul` (GCC's manual,
+  *Integer Overflow Builtins*): whether the infinitely precise result
+  `ovfOp o x y` does not fit the `width`-bit signed or unsigned range
+  that `c` gives (`FitsBits`), a `_Bool`; nothing is stored. `c` is not
+  evaluated (`builtinKids`: only one without side effects is in the
+  semantics). The operands are unsequenced with each other, as a call's
+  arguments are, and settled when the builtin returns (C17 6.5.2.2p10). -/
+  | overflowP {o sg w args nm fe ty x y f₁ f₂ m} : NoConflict [f₁, f₂] →
+      Red X (.op (.builtin (.overflowP o sg w) args nm fe) ty [.val (.int x) f₁, .val (.int y) f₂]) m
+        (.val (.int (if FitsBits sg w (ovfOp o x y) then 0 else 1)) (f₁ ++ f₂).settleCall) m
+  /-- `__builtin_fabs(x)` and `__builtin_sqrt(x)` on a `double` (GCC's
+  manual, *Other Builtins*: the library functions' meaning; C17 7.12.7.2,
+  7.12.7.5, F.10.4.2, F.10.4.5): a result the C view permits
+  (`X86Float.C.Double.UnPermitted`, `fltBuiltinOp`). `fabs` is exact, the
+  sign bit cleared, NaNs included (a signalling one stays signalling);
+  `sqrt` is correctly rounded, `sqrt(-0.0)` is `-0.0`, `sqrt(+inf)` is
+  `+inf`, a quiet NaN gives any quiet NaN (any sign and payload), a
+  signalling NaN anything. A `sqrt` with a domain error (a negative
+  operand, `sqrtDomainError`) sets `errno` (7.12.1p2), which is not
+  modelled: it has no step, and is outside the semantics (stuck: `sqrt` is
+  not in `NodeInSlice`; an indeterminate operand is undefined,
+  `RedUB.sqrtOperand`). The operand's accesses are settled when the
+  builtin returns, as for the other builtins (C17 6.5.2.2p10). -/
+  | fltBuiltin {b args nm fe ty a fp m op r} : fltBuiltinOp b = some op →
+      (b = .sqrt → sqrtDomainError a = false) → X86Float.C.Double.UnPermitted op a r →
+      Red X (.op (.builtin b args nm fe) ty [.val (.f64 a) fp]) m (.val (.f64 r) fp.settleCall) m
   /-- `!e` (C11 6.5.3.3p5). -/
   | logNot {e ty v fp m t} : truth m v = some t →
       Red X (.op (.logNot e) ty [.val v fp]) m (.val (.int (if t then 0 else 1)) fp) m
@@ -1691,6 +1738,12 @@ def NodeInSlice (T : Target) : ExprNode → QualType → Prop
   -- (`Red.overflow`).
   | .builtin (.overflow _) args _ _, _ =>
       ∃ k pq, ovfTarget args.toList = some (k, pq) ∧ pq.quals.volatile = false ∧ (accessOf T pq).isSome
+  -- builtins2: an overflow predicate (`Red.overflowP`).
+  | .builtin (.overflowP ..) .., _ => True
+  -- builtins2: `__builtin_fabs` (`Red.fltBuiltin`). Not `__builtin_sqrt`,
+  -- which has no step on a domain error, outside the semantics (stuck);
+  -- on an indeterminate operand it is undefined (`RedUB.sqrtOperand`).
+  | .builtin .fabs .., _ => True
   -- Varargs: `va_start`, `va_end`, `va_copy`, and `va_arg` at a type of
   -- the INTEGER class (`Red.vaStart` ... `Red.vaArgOvf`), on a target
   -- with System V's `va_list` (the rules' layout; AAPCS64's is not modelled).
@@ -1846,6 +1899,17 @@ inductive RedUB (X : Ctx) : RExpr → Mem → Prop
       (bfIndetVal v = true → ¬ ∃ z m', BFInit m b off bf ∧ bfWrap bf z = z ∧ m.BFWrite bf b off z m') →
       LitSlots x ty hs →
       RedUB X (.op (.compoundLit x steps) ty (.val .void fp :: .val v hfp :: hs)) m
+  -- builtins2: `__builtin_sqrt`, which is not in `NodeInSlice`.
+  /-- `__builtin_sqrt(x)` on an operand that is not a `double` value (an
+  indeterminate one, `.undef` or `.mixed`) is undefined. This is the
+  model's rule that every use of an indeterminate value other than a copy
+  is undefined (docs/design/FLOATS.md, *Indeterminate values*; C17 6.2.4p6
+  and 6.7.9p10 say when an object's value is indeterminate), applied as
+  `fltBuiltin` applies it to `fabs` by having no step. `sqrt` is kept out of `NodeInSlice` only so that
+  a domain error on a `double` value, which sets `errno`, is stuck rather
+  than undefined. -/
+  | sqrtOperand {args nm fe ty v fp m} : (∀ a, v ≠ .f64 a) →
+      RedUB X (.op (.builtin .sqrt args nm fe) ty [.val v fp]) m
 
 /-- The redex `r` is undefined in memory `m`: one of the slice with no
 step (`RedInSlice`), or one that may be (`RedUB`). -/
