@@ -510,6 +510,24 @@ theorem early_read_dead_ub : RedUB X (.op cN charTy [.loc (.blk 0 0) [], .src rh
   cases hr with
   | blk hb ha => cases hb; exact absurd ha (by decide)
 
+/-- `*(char *)q += _`, through a pointer, and `g` with its bytes
+volatile. -/
+def cNq : ExprNode :=
+  .compoundAssign .add kInt (ex (.deref (rv (.var (.global "q")) (.mk (.pointer charTy) {} none)) true) charTy)
+    (rv (.intConst 1) intTy) intTy .intPromotion .assign false
+def volU : Mem := (uMem 0).update 0 { uBlk 0 with volatile := [(0, 4)] }
+
+/-- **An early read through a non-volatile lvalue of a volatile object is
+undefined** (`RedUB.earlyVolObj`, C17 6.7.3p6): `*(char *)q += (g.i =
+2, 1)` with `q` pointing to a volatile `g` may read `g`'s byte before
+the right operand's evaluation, so the order with the early read is
+undefined before any of its events. -/
+theorem early_read_vol_ub : RedUB X (.op cNq charTy [.loc (.blk 0 0) [], .src rhsE]) volU :=
+  .earlyVolObj (c := .int 1 true) (al := 1) (blk := { uBlk 0 with volatile := [(0, 4)] }) rfl rfl rfl
+    (by simp only [NodeInSlice, cNq]; exact ⟨rfl, rfl, Or.inl ⟨rfl, ⟨_, rfl⟩, ⟨_, rfl⟩⟩⟩) rfl rfl
+    (.blk rfl rfl rfl (by show 0 + 1 ≤ 4; decide) (fun _ _ => Nat.mod_one _)) rfl
+    (show VolHit _ _ _ from ⟨by decide, (0, 4), List.mem_singleton_self _, by decide, by decide, by decide⟩)
+
 /-- A `_Bool` lvalue at `g`'s first byte (`u.b` of a `union { int i;
 _Bool b; }`: the node's type, not the member table, gives the access),
 `u.b += (u.i = 1, 0)`, and the right operand unevaluated. -/
@@ -626,9 +644,9 @@ theorem mXA_update (xb xb' : Block) : (mXA xb).update 0 xb' = mXA xb' := by
 
 /-- After allocating and assigning `add`'s parameters. -/
 def m1X (xb : Block) : Mem :=
-  ((mXA xb).alloc 4 4).1.update 5 (Mem.setBytes (parBlk 1) 0 ((bytesOfInt 4 (convInt T .int 40)).map .int))
+  ((mXA xb).alloc 4 4 []).1.update 5 (Mem.setBytes (parBlk 1) 0 ((bytesOfInt 4 (convInt T .int 40)).map .int))
 def m2X (xb : Block) : Mem :=
-  ((m1X xb).alloc 4 4).1.update 6 (Mem.setBytes (parBlk 2) 0 ((bytesOfInt 4 (convInt T .int 2)).map .int))
+  ((m1X xb).alloc 4 4 []).1.update 6 (Mem.setBytes (parBlk 2) 0 ((bytesOfInt 4 (convInt T .int 2)).map .int))
 
 /-- `add(40, 2)` with its operands evaluated. -/
 def callE : RExpr := .op callNodeI intTy [.val (.ptr (.blk 2 0)) [], .val (.int 40) [], .val (.int 2) []]
@@ -668,12 +686,12 @@ theorem enter_add (E : EnvSpec) (c : ExprCont) (k : Cont) (stk : List Frame) (xb
       (.stmt addBody.body (.endBlock bs .stop) a'
         (.internal (.op plusNode intTy [k₀, .hole []]) c k actA :: stk) m') ∧ m'.blocks 0 = some xb := by
   have h₁ := small_alloc (mXA xb) 4 4 (mXA_small hx) (by show 5 < 8; decide) (by decide) (by decide)
-  have hs₁ : Mem.Initialise ((mXA xb).alloc 4 4).1 (.int 4 true) 4 (.blk 5 0) (.int (convInt T .int 40)) 5 0
+  have hs₁ : Mem.Initialise ((mXA xb).alloc 4 4 []).1 (.int 4 true) 4 (.blk 5 0) (.int (convInt T .int 40)) 5 0
       (m1X xb) :=
     .mk (.blk rfl rfl rfl (by show 0 + 4 ≤ 4; decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl rfl
   have h₂ := small_alloc (m1X xb) 4 4 (small_store _ _ _ _ _ _ _ _ h₁ hs₁) (by show 6 < 8; decide) (by decide)
     (by decide)
-  have hs₂ : Mem.Initialise ((m1X xb).alloc 4 4).1 (.int 4 true) 4 (.blk 6 0) (.int (convInt T .int 2)) 6 0
+  have hs₂ : Mem.Initialise ((m1X xb).alloc 4 4 []).1 (.int 4 true) 4 (.blk 6 0) (.int (convInt T .int 2)) 6 0
       (m2X xb) :=
     .mk (.blk rfl rfl rfl (by show 0 + 4 ≤ 4; decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl rfl
   refine ⟨_, m2X xb, _, .call (plus_call_no_conflict k₀ hk₀) (.internal (p := .blk 2 0) (b := 2) (u := 1) (sym := "add")
@@ -700,12 +718,12 @@ theorem enter_add_pend (E : EnvSpec) (c : ExprCont) (k : Cont) (stk : List Frame
       (.stmt addBody.body (.endBlock bs .stop) a'
         (.internal (.pend st (.op plusNode intTy [k₀, .hole []])) c k actA :: stk) m') ∧ m'.blocks 0 = some xb := by
   have h₁ := small_alloc (mXA xb) 4 4 (mXA_small hx) (by show 5 < 8; decide) (by decide) (by decide)
-  have hs₁ : Mem.Initialise ((mXA xb).alloc 4 4).1 (.int 4 true) 4 (.blk 5 0) (.int (convInt T .int 40)) 5 0
+  have hs₁ : Mem.Initialise ((mXA xb).alloc 4 4 []).1 (.int 4 true) 4 (.blk 5 0) (.int (convInt T .int 40)) 5 0
       (m1X xb) :=
     .mk (.blk rfl rfl rfl (by show 0 + 4 ≤ 4; decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl rfl
   have h₂ := small_alloc (m1X xb) 4 4 (small_store _ _ _ _ _ _ _ _ h₁ hs₁) (by show 6 < 8; decide) (by decide)
     (by decide)
-  have hs₂ : Mem.Initialise ((m1X xb).alloc 4 4).1 (.int 4 true) 4 (.blk 6 0) (.int (convInt T .int 2)) 6 0
+  have hs₂ : Mem.Initialise ((m1X xb).alloc 4 4 []).1 (.int 4 true) 4 (.blk 6 0) (.int (convInt T .int 2)) 6 0
       (m2X xb) :=
     .mk (.blk rfl rfl rfl (by show 0 + 4 ≤ 4; decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl rfl
   refine ⟨_, m2X xb, _, .call (fun ⟨_, _, _, _, _, hp, hc⟩ => by

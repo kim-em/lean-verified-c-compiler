@@ -838,6 +838,7 @@ theorem lvs_not_wrong {X : Ctx} {r : RExpr} {m : Mem} (h : LVS r) : ¬ RedWrong 
     | bitField _ hbf _ => cases h <;> cases hbf
     | held => cases h
     | earlyRead => cases h
+    | earlyVolObj => cases h
     | bitFieldAt => cases h
     | enumFlt => cases h
     | litStoreUB => cases h

@@ -1672,6 +1672,8 @@ theorem union_member_write_not_volObj (m : Mem) (h : RedUB XU uiStore m) :
   | volVa ha => cases ha
   | volAgg ha _ _ hc => cases ha <;> cases hc
   | nullptrAccess _ hm hn => exact ⟨_, hm, hn⟩
+  | earlyRead _ _ _ _ hd => simp [RExpr.done] at hd
+  | earlyVolObj _ _ _ _ hd => simp [RExpr.done] at hd
   | volObj ha _ _ hc hr _ hv =>
     simp only [accessed, uiStore, Option.some.injEq, Prod.mk.injEq] at ha
     obtain ⟨rfl, rfl, rfl⟩ := ha

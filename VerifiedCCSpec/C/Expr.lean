@@ -2782,6 +2782,16 @@ inductive RedUB (X : Ctx) : RExpr → Mem → Prop
       ¬ EntryRead X r → volAccessOf X.L.target t = some (c, al) → m.Resolve (m.norm p) c.size al b off →
       m.blocks b = some blk → VolTouch X e blk off c.size →
       (RedInSlice X.L.target r ∨ NullptrRedex r) → RedUB X r m
+  /-- A compound assignment's early read (`Red.compoundRead`, as
+  `earlyRead`: its right operand still being evaluated, with no call or
+  builtin left in it) through a non-volatile lvalue of an object defined
+  `volatile` (`VolTouch`) is undefined in the order with the early read
+  (C17 6.7.3p6), before the right operand's events: `*(int *)&v += w`
+  for `volatile int v, w`. -/
+  | earlyVolObj {n ty p f₁ r m l c al b off blk} : compoundLhs n = some l → l.ty.quals.volatile = false →
+      volAccessOf X.L.target l.ty = some (c, al) → NodeInSlice X.L.target n ty → r.done = none →
+      r.earlyOk false = true → m.Resolve (m.norm p) c.size al b off → m.blocks b = some blk →
+      VolTouch X (some l) blk off c.size → RedUB X (.op n ty [.loc p f₁, r]) m
   /-- `__builtin_memcpy(d, s, n)` with `n > 0` is undefined when the
   bytes it would read at `s` or write at `d` (`Mem.Resolve`, as
   `Red.memcpy` resolves them) touch an object defined `volatile`

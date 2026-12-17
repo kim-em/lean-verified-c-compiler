@@ -665,6 +665,7 @@ theorem fcompound_back_out_no_ub :
     simp only [VolTouch, Option.bind_some, h0] at ht
     simp [VolHit, blk0] at ht
   | earlyRead _ _ _ _ hd => simp [RExpr.done] at hd
+  | earlyVolObj _ _ _ _ hd => simp [RExpr.done] at hd
 
 /-- `x += 4.0` on `SemTestsR3`'s `int x` whose low byte is the low byte of
 a pointer to block 1: the read exposes block 1, and in the executions
@@ -777,6 +778,7 @@ theorem fcompound_bool_back_total
   | volVa ha => cases ha
   | volAgg ha _ _ hc => cases ha <;> cases hc
   | earlyRead _ _ _ _ hd => simp [RExpr.done] at hd
+  | earlyVolObj _ _ _ _ hd => simp [RExpr.done] at hd
   | fcompoundBack _ _ _ _ _ _ ha hn =>
     cases ha with
     | f64 _ _ => exact absurd ⟨_, _, .toBool (t := X86Float.C.Double.ne _ 0) rfl⟩ hn

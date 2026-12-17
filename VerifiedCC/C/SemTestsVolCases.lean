@@ -131,7 +131,7 @@ theorem vol_fnptr_add_not_ub (a : Act) : ¬ RedUB ⟨L, a⟩ ipgR (mem 8 seven) 
   | volAgg ha _ _ hc =>
     simp only [accessed, ipgR, Option.some.injEq, Prod.mk.injEq] at ha; obtain ⟨-, rfl, -⟩ := ha; cases hc
   | _ => (try cases ‹BFRedex _ _›) <;>
-    simp_all [NullptrRedex, bfAccessed, vaAccessed, ipgR]
+    simp_all [NullptrRedex, bfAccessed, vaAccessed, ipgR, RExpr.done]
 
 /-! ### `nullptr_t` -/
 
@@ -1015,6 +1015,8 @@ theorem agg_vol_unlaid_not_ub :
   | bitField _ hb => cases hb
   | volBitField ha => cases ha
   | volVa ha => cases ha
+  | earlyRead _ _ _ _ hd => simp [RExpr.done] at hd
+  | earlyVolObj _ _ _ _ hd => simp [RExpr.done] at hd
   | _ => skip
 
 /-- `struct fv { double d; char c; volatile unsigned char tail[]; }`:

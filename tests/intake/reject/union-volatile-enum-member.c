@@ -9,4 +9,4 @@
    expect: slice.type */
 enum e { A };
 union u { volatile enum e x; unsigned char bytes[16]; };
-int f(void) { union u l = {0}; l.bytes[12] = 0; return l.bytes[12]; }
+int f(void) { union u l = {0}; return ((unsigned char *)&l)[12]; }

@@ -4204,8 +4204,11 @@ object or the member declared `volatile`, so `s.f` sharing a byte with
 a volatile `s.v` touches nothing), `bf_vol_read_ub`,
 `bf_member_not_touch`, `bf_shared_byte`; a whole read or assignment
 of a structure or union through an lvalue of a type without a volatile
-part (`Red.loadAgg`, `Red.assignAgg`), at the bytes the copy accesses,
-not a flexible array member's, which the assignment ignores, also in a
+part (`Red.loadAgg`, `Red.assignAgg`), judged at the bytes
+`aggCopyRanges` gives (the volatility check's ranges: `Mem.LoadAgg` and
+`Mem.StoreAgg` copy all `sizeof` bytes, a flexible array member's
+within them too, 6.7.2.1p25), which leave out a flexible array
+member's bytes, whose elements the assignment need not copy, also in a
 structure that is a union's member (6.7.2.1p18, `aggCopyRanges`,
 `agg_vol_flex_not_ub`); for a union, a member that is an unnamed
 bit-field gives no bytes (6.7.2.1p12, `aggCopy_unnamed_bitfield`), and a
@@ -4445,6 +4448,12 @@ since it names a parameter only with its declared type; nothing else is
 exempt, `entry_read_narrow`), its binding (`Mem.Initialise`), the
 initialisation steps, and the environment's operations
 (`entry_read_not_volObj`; `vol_param_entry_trace` still holds).
+A compound assignment's early read (`Red.compoundRead`, *Evaluation
+order*), made while its right operand is still being evaluated, is judged
+the same way at that point (`RedUB.earlyVolObj`, with `RedUB.earlyRead`'s
+guard against calls left in the operand): `*(char *)q += (g.i = 2, 1)`
+with `q` pointing into a volatile `g` is undefined before the right
+operand's events (`SemTestsEvalOrder.early_read_vol_ub`).
 Compound assignment and `++`/`--` of a volatile lvalue are a read and a
 write, so two events in one step (*Multi-event steps*, *Volatile
 read-modify-write* below). Accesses to volatile bit-fields have no
