@@ -892,18 +892,27 @@ mkdir -p "$sl/third"
   && (cd "$sl/third" && env -u SOURCE_DATE_EPOCH TZDIR=tz TZ=Vcc/Zone "$cc" --check-image=../app-rel) 2>>"$out/stage.err" \
   && pass "separate link: a link with a relative -o, and --check-image of it from a third directory by a relative path (a relative TZDIR is the caller's)" \
   || fail "separate link: relative -o and --check-image from a third directory: $(head -3 "$out/stage.err")"
-#     A relative XDG_CACHE_HOME (the frontend's own headers, whose paths
-#     are their __FILE__) is read in the recorded directory by the replay,
-#     as by the compile: a bundled header that spells its __FILE__ checks.
-mkdir -p "$sl/xdgu"
+#     The base directory of the frontend's own headers (XDG_CACHE_HOME;
+#     their paths are their __FILE__) is the compile's, recorded: a
+#     relative one, with an absolute source path, makes the compile record
+#     its directory, and the replay from another directory, without
+#     XDG_CACHE_HOME, reads it there, so a bundled header that spells its
+#     __FILE__ checks; and a unit compiled with the default (absolute)
+#     base checks from a directory whose XDG_CACHE_HOME is relative,
+#     without writing a cache there.
+mkdir -p "$sl/xdgu/third"
 if (cd "$sl/xdgu" && printf 'int main(void) { return 0; }\n' > seed.c && XDG_CACHE_HOME=xdg "$cc" -fsyntax-only seed.c) 2>"$out/stage.err" \
    && xd=$(ls -d "$sl/xdgu/xdg/cfrontend/"*/ | head -1) && [ -d "$xd" ] \
    && printf 'enum { FILELEN = sizeof __FILE__ };\n' > "$xd/site-length.h" \
    && printf '#include <site-length.h>\nint main(void) { return FILELEN; }\n' > "$sl/xdgu/main.c" \
-   && (cd "$sl/xdgu" && XDG_CACHE_HOME=xdg "$cc" -c main.c -o m.o && XDG_CACHE_HOME=xdg "$cc" -fvcc-require-image-check m.o -o m) 2>>"$out/stage.err" \
-   && rel="${xd#"$sl/xdgu/"}site-length.h" && { "$sl/xdgu/m"; [ $? = $(( ${#rel} + 1 )) ]; }; then
-  pass "separate link: a relative XDG_CACHE_HOME is read in the recorded directory, so a bundled header's __FILE__ is spelled as at the compile"
-else fail "separate link: relative XDG_CACHE_HOME and a bundled header's __FILE__: $(head -3 "$out/stage.err")"; fi
+   && (cd "$sl/xdgu" && XDG_CACHE_HOME=xdg "$cc" -c "$sl/xdgu/main.c" -o "$sl/xdgu/m.o") 2>>"$out/stage.err" \
+   && (cd "$sl/xdgu/third" && env -u XDG_CACHE_HOME "$cc" -fvcc-require-image-check ../m.o -o m) 2>>"$out/stage.err" \
+   && rel="${xd#"$sl/xdgu/"}site-length.h" && { "$sl/xdgu/third/m"; [ $? = $(( ${#rel} + 1 )) ]; } \
+   && cp "$fx/a.c" "$fx/b.c" "$sl/xdgu/" && "$cc" -c "$sl/xdgu/a.c" -o "$sl/xdgu/pa.o" && "$cc" -c "$sl/xdgu/b.c" -o "$sl/xdgu/pb.o" \
+   && (cd "$sl/xdgu/third" && XDG_CACHE_HOME=cache "$cc" -fvcc-require-image-check ../pa.o ../pb.o -o p) 2>>"$out/stage.err" \
+   && [ ! -e "$sl/xdgu/third/cache" ]; then
+  pass "separate link: the replay reads the compile's headers base (a relative one in the recorded directory), whatever the link's XDG_CACHE_HOME"
+else fail "separate link: the recorded headers base: $(head -3 "$out/stage.err")"; fi
 #     The caller's directory replaced at its path during the replay (by a
 #     gcc that the replay's preprocessor script runs in the recorded
 #     directory): lean-cc stops at once, writing neither the output nor a
@@ -1100,7 +1109,7 @@ timeout 30 "$cc" "$sl/big.s" -o "$sl/app-big" 2>"$out/stage.err" && "$sl/app-big
 python3 -I - "$sl" > "$sl/evil.s" <<'PY'
 import sys
 sl = sys.argv[1]
-fs = ["vcc-unit-3", "evil.c", sl + "/src/evil.c", sl + "/src", "evil_1", "0" * 16, "", "", "0", "", "", "2", "-o", sl + "/evil.dep"]
+fs = ["vcc-unit-4", "evil.c", sl + "/src/evil.c", sl + "/src", "evil_1", "0" * 16, "", "", "0", "", "", "", "2", "-o", sl + "/evil.dep"]
 d = "".join(f + "\0" for f in fs).encode()
 print('\t.section .note.vcc.unit,"",@note\n\t.balign 4\n\t.long 4\n\t.long %d\n\t.long 1\n\t.byte 86, 67, 67, 0' % len(d))
 for i in range(0, len(d), 16):

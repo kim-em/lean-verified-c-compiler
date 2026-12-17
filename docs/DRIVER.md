@@ -948,14 +948,15 @@ appended to the assembly after the verified printer's output
 type 1; its descriptor is NUL-separated text (`Record.encode`,
 `decode`), the `--c-unit` data of the unit:
 
-* a format word (`vcc-unit-3`; a record of another format, such as an
+* a format word (`vcc-unit-4`; a record of another format, such as an
   older lean-cc's `vcc-unit-2`, is refused by name, and the objects and
   archives holding it must be rebuilt: there is no migration);
 * the source path as given, its canonical path (`CUnit.canonical`), and
   the working directory of the compile (only when the source path, an
-  `-I` directory, an `-include` file, or a directory of `CPATH` or
-  `C_INCLUDE_PATH`, which the frontend passes to its preprocessor, is
-  relative, `CUnit.relativeIn`, `CUnit.relativeSearchPath`; otherwise
+  `-I` directory, an `-include` file, a directory of `CPATH` or
+  `C_INCLUDE_PATH`, which the frontend passes to its preprocessor, or the
+  base directory of the frontend's own headers (below) is relative,
+  `CUnit.relativeIn`, `CUnit.relativeSearchPath`; otherwise
   `/`, so that the output of a compile does not depend on its
   directory);
 * the unit tag (`ob.tag`, which the anchors carry);
@@ -970,6 +971,11 @@ type 1; its descriptor is NUL-separated text (`Record.encode`,
   environment: the replay sets them so, whatever the link's environment
   has, and restores them after (`CUnit.withRecordedSearchPaths`; PR 61's
   third review);
+* the base directory of the frontend's own headers at the compile, as the
+  environment spelled it (`XDG_CACHE_HOME`, or `HOME`'s `.cache`; empty
+  when neither was set, `CUnit.headersBase`): their paths, spelled from
+  it, are a bundled header's `__FILE__`, so the replay sets
+  `XDG_CACHE_HOME` to it, whatever the link's environment has;
 * the preprocessor arguments in order (`-D`, `-U`, `-I`, `-include`,
   `-pthread`), as `frontendOptions` reads them.
 
@@ -1191,11 +1197,11 @@ replay, reads against the process's own directory, so the driver enters
 the recorded directory for the replay and returns afterwards
 (`CUnit.withRecordedCwd`): a directory that cannot be entered is refused;
 a relative `TZDIR` (the time zone database of `__DATE__` and `__TIME__`)
-is read against the driver's directory meanwhile, while a relative
-`XDG_CACHE_HOME` or `HOME` (where the frontend writes its own headers,
-whose paths are their `__FILE__`) makes the compile record its working
-directory and is read there by the replay, so that the headers are
-spelled as at the compile; and if the driver's
+is read against the driver's directory meanwhile, while the base
+directory of the frontend's own headers is the compile's (the record's,
+a relative one read in the recorded directory, which a relative one
+makes the compile record), so that the headers are spelled as at the
+compile whatever the link's `XDG_CACHE_HOME`; and if the driver's
 directory cannot be returned to, or was replaced at its path during the
 replay (another device or inode on return), lean-cc stops at once, exit
 status 1, so that no later relative path (the output, a `-Wl,-Map` file,
