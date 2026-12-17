@@ -577,26 +577,36 @@ def initRefs (h : GlobalVar) : List String :=
         (staticScalars i.typed).flatMap exprRefs
     | none => []
 
-/-- The functions of `P` that are not external definitions and that GCC
-may emit: the `static` ones and the inline-only ones not using
-`__builtin_va_arg_pack` (no call uses those, `inlineUsable`) that what
-GCC emits refers to, by a call or by its address (GCC 11.5 at `-O2`
-emits an inline-only `f` whose address `int (*p)(void) = f;` takes, and
-its block-scope statics). What GCC emits: the external definitions'
-bodies and those of the functions marked `used` (GCC emits a `static
+/-- `g` is a function body GCC emits whether or not anything refers to
+it: an external definition, one marked `used` (GCC emits a `static
 __attribute__((used))` function nothing refers to, and what it calls),
-the functions found so far, and the initialisers of the objects
-other than the block-scope statics of a function not found (every
-`Linked.ownedBy`-like static whose owner, `bodyAt`, is neither). An
-unreferenced `static inline` or inline-only `helper` that is the only
-caller of `f` keeps neither, nor does a call of `f` in its own body.
-Each round adds what the functions found so far refer to, so the set is
-complete after as many rounds as `P` has functions (a chain of
-references visits each at most once): the bound is exact, not a
-cut-off. -/
+or a `static` definition not declared `inline` (GCC 11.5 at `-O0` emits
+an unreferenced `static int s(void)`, and the block-scope statics of an
+`always_inline` inline-only function it calls; at `-O2` it emits none of
+them, so counting it is the conservative direction). -/
+def rootFn (g : FunctionDecl) : Bool :=
+  g.definition == .external || g.attrs.used || (g.definition == .internal && !g.isInline)
+
+/-- The functions of `P` that are not roots (`rootFn`) and that GCC may
+emit: the `static` ones and the inline-only ones that what GCC emits
+refers to, by a call or by its address (GCC 11.5 at `-O2` emits an
+inline-only `f` whose address `int (*p)(void) = f;` takes, and its
+block-scope statics). An inline-only one using `__builtin_va_arg_pack`
+is among them: no call of the model uses it (`inlineUsable`), but GCC
+inlines a call of it (it is `always_inline`), emitting its block-scope
+statics and what its body refers to (GCC 11.5 at `-O0`). What GCC
+emits: the roots' bodies, the functions found so far, and the
+initialisers of the objects other than the block-scope statics of a
+function not found (every `Linked.ownedBy`-like static whose owner,
+`bodyAt`, is neither). An unreferenced `static inline` or inline-only
+`helper` that is the only caller of `f` keeps neither, nor does a call
+of `f` in its own body. Each round adds what the functions found so far
+refer to, so the set is complete after as many rounds as `P` has
+functions (a chain of references visits each at most once): the bound
+is exact, not a cut-off. -/
 def liveFns (P : Program) : List String :=
   Nat.repeat (fun live =>
-      let root (g : FunctionDecl) : Bool := g.definition == .external || g.attrs.used || live.contains g.symbol
+      let root (g : FunctionDecl) : Bool := rootFn g || live.contains g.symbol
       let emitted (o : String) : Bool := P.functions.toList.any fun g => g.symbol == o && root g
       let refs := (P.functions.toList.filter root).flatMap
           fnRefs ++
@@ -604,7 +614,7 @@ def liveFns (P : Program) : List String :=
         (P.globals.toList.filter fun h => !(h.linkage == .none && h.declLocs.toList.any (·.scope == .block)) ||
           (bodyAt P h.loc.offset).all emitted).flatMap initRefs
       P.functions.toList.filterMap fun f =>
-        if (f.definition == .internal || (f.definition == .inlineOnly && !usesVaPack f)) && refs.contains f.symbol then
+        if (f.definition == .internal || f.definition == .inlineOnly) && refs.contains f.symbol then
           some f.symbol
         else none)
     P.functions.size []
@@ -613,18 +623,24 @@ def liveFns (P : Program) : List String :=
 def liveFn (P : Program) (f : String) : Bool := (liveFns P).contains f
 
 /-- An inline-only definition of `P` that GCC emits nothing for, at any
-optimisation level: one that uses `__builtin_va_arg_pack` (`usesVaPack`),
-which no call uses, or one that nothing GCC emits refers to (`liveFn`).
+optimisation level: one that nothing GCC emits refers to (`liveFn`).
 GCC 11.5 at `-O0` and `-O2` emits neither the body nor its block-scope
 statics. -/
 def bodyDead (P : Program) (f : FunctionDecl) : Bool :=
-  f.definition == .inlineOnly && (usesVaPack f || !liveFn P f.symbol)
+  f.definition == .inlineOnly && !liveFn P f.symbol
 
-/-- `g` is a function body GCC emits: an external definition, one marked
-`used`, or one of `liveFns P` (a `static` or inline-only one that what
-GCC emits refers to). -/
+/-- `g` is a function body GCC emits: a root (`rootFn`) or one of
+`liveFns P` (a `static` or inline-only one that what GCC emits refers
+to). -/
 def emittedFn (P : Program) (g : FunctionDecl) : Bool :=
-  g.definition == .external || g.attrs.used || liveFn P g.symbol
+  rootFn g || liveFn P g.symbol
+
+/-- `f` is a `static inline` definition GCC emits nothing for: nothing
+GCC emits refers to it (`emittedFn`). GCC 11.5 at `-O0` and `-O2` emits
+no body for it, and no reference from it. Its block-scope statics are
+still counted (`emittedObj`), the conservative direction. -/
+def staticInlineDead (P : Program) (f : FunctionDecl) : Bool :=
+  f.definition == .internal && f.isInline && !emittedFn P f
 
 /-- A body of unit `u` (`P`) that resolution keeps (not a dropped weak
 definition's) and GCC emits (`emittedFn`) calls `f` directly
@@ -643,7 +659,7 @@ def deadStatic (P : Program) (g : GlobalVar) : Bool :=
   P.functions.toList.any fun f => bodyDead P f && ownedBy P f.symbol g
 
 /-- **The objects of unit `P` that GCC emits**: all but the block-scope
-statics of inline-only bodies using the pack (`deadStatic`), which
+statics of inline-only bodies GCC emits nothing for (`deadStatic`), which
 resolution drops (`resolveUnit`). Every check of `ResolveOK` about what
 an object file holds goes through it: what the unit refers to
 (`liveProg`, `liveUsedSyms`, `liveTypedRefs`), its sections
@@ -661,14 +677,16 @@ def emittedObj (P : Program) (g : GlobalVar) : Bool := !deadStatic P g
 
 /-- `P` without what GCC emits nothing for: the inline-only definitions
 GCC emits nothing for (`bodyDead`) and their block-scope statics
-(`deadStatic`). -/
+(`deadStatic`), and the unreferenced `static inline` definitions
+(`staticInlineDead`). -/
 def liveProg (P : Program) : Program :=
-  { P with functions := ⟨P.functions.toList.filter fun f => !bodyDead P f⟩,
+  { P with functions := ⟨P.functions.toList.filter fun f => !bodyDead P f && !staticInlineDead P f⟩,
            globals := ⟨P.globals.toList.filter fun g => emittedObj P g⟩ }
 
 /-- The symbols `P` uses (`usedSyms`) but in what GCC emits nothing for
 (`liveProg`): GCC 11 at `-O0` emits no relocation for a `missing` that an
-inline-only body using the pack calls. -/
+inline-only body nothing calls calls, or that an unreferenced `static
+inline` body calls. -/
 def liveUsedSyms (P : Program) : List String := usedSyms (liveProg P)
 
 /-- The type is a pointer type. -/
@@ -711,7 +729,8 @@ def inlineCopy (ch : LinkChoice) (u : Nat) (r : RefMap) (f : FunctionDecl) : Fun
 after the others, so that the target's own entry is the one found by
 symbol (`declLinkage`, `Linked.funDefIn`); the inline copies come last,
 none for an inline-only definition GCC emits nothing for (`bodyDead`),
-whose block-scope statics are dropped (`deadStatic`). -/
+whose block-scope statics are dropped (`deadStatic`), or for one using
+`__builtin_va_arg_pack`, which no call uses (`inlineUsable`). -/
 def Linked.resolveUnit (LE : LinkEnv) (L : Linked) (ch : LinkChoice) (u : Nat) (P : Program) : Program :=
   let r := L.refMap LE ch u P
   { P with
@@ -721,11 +740,12 @@ def Linked.resolveUnit (LE : LinkEnv) (L : Linked) (ch : LinkChoice) (u : Nat) (
       (P.globals.toList.filter (fun g => r.ren g.symbol != g.symbol)).map (L.resolveGlobal LE u r)⟩,
     functions := ⟨(P.functions.toList.filter (fun f => r.ren f.symbol == f.symbol)).map (L.resolveFun LE u r) ++
       (P.functions.toList.filter (fun f => r.ren f.symbol != f.symbol)).map (L.resolveFun LE u r) ++
-      (P.functions.toList.filter fun f => f.definition == .inlineOnly && !bodyDead P f).map (inlineCopy ch u r)⟩ }
+      (P.functions.toList.filter fun f => f.definition == .inlineOnly && !bodyDead P f && !usesVaPack f).map
+        (inlineCopy ch u r)⟩ }
 
 /-- The typed initialisers' references of what GCC emits (`liveProg`): a
-block-scope `static` of an inline-only body using the pack is not
-emitted (`deadStatic`). -/
+block-scope `static` of an inline-only body GCC emits nothing for is
+not emitted (`deadStatic`). -/
 def liveTypedRefs (P : Program) : List String := typedRefs (liveProg P)
 
 /-- An entry of unit `u` (`P`) that is a declaration of no symbol of the
@@ -1112,8 +1132,8 @@ def Linked.ldRefOK (L : Linked) (LE : LinkEnv) (s : String) : Bool :=
     L.anyDef s || LE.overrides s || L.units.any fun Q => (boundSyms Q).contains s
   else true
 
-/-- `s` is a block-scope `static` of an inline-only body using the pack
-in its unit (`deadStatic`), which resolution drops. -/
+/-- `s` is a block-scope `static` of an inline-only body GCC emits
+nothing for in its unit (`deadStatic`), which resolution drops. -/
 def Linked.deadSym (L : Linked) (s : Sym) : Bool :=
   match s.unit with
   | some u => (L.units[u]?).any fun P => P.globals.toList.any fun g =>
@@ -1331,9 +1351,9 @@ structure Linked.ResolveOK (LE : LinkEnv) (L : Linked) (ch : LinkChoice) : Prop 
   dropped weak body's call of a `static` function that is never
   defined violates 6.9p3 (GCC 11 at `-O0` only warns and leaves `s`
   undefined, which GNU ld may bind to another unit's external `s`).
-  A block-scope `static` of an inline-only body using the pack is
-  dropped on purpose (`Linked.deadSym`: only that body, which resolution
-  drops too, can name it). -/
+  A block-scope `static` of an inline-only body GCC emits nothing for
+  is dropped on purpose (`Linked.deadSym`: only that body, which
+  resolution drops too, can name it). -/
   localKept : ∀ s ∈ L.syms, s.unit.isSome → L.deadSym s = false → s ∈ (L.resolveWith LE ch).syms
   /-- An external symbol of the units is still a symbol after
   resolution, unless it is null or an alias (renamed to its target).

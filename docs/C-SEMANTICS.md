@@ -6690,8 +6690,8 @@ body's use of a `static` function that is never defined violates 6.9p3.
 GNU ld does not necessarily reject it (GCC 11 at `-O0` only warns and
 leaves `s` undefined, which GNU ld may bind to another unit's external
 `s`); the refusal follows C17. The exception is a block-scope `static`
-of an inline-only body using the pack, which resolution drops with that
-body (`Linked.deadSym`; `pack_static_resolves` establishes `Resolves`
+of an inline-only body GCC emits nothing for (`deadStatic`), which
+resolution drops with that body (`Linked.deadSym`; `pack_static_resolves` establishes `Resolves`
 for such units). A statement for attributed units would derive
 `LinkEnv` from the foreign components' symbol tables. Ambiguous cases are
 refused, not modelled. A *weak* definition in a foreign object meeting a
@@ -6816,7 +6816,7 @@ meets.
   program, and has no block. An undefined weak *thread-local* reference is
   refused: an external thread-local declaration of a symbol that the link
   refers to in what GCC emits (`Linked.liveExtRef`: a reference in an
-  inline-only body using the pack that no call uses does not count,
+  inline-only body using the pack that nothing calls does not count,
   `pack_tls_not_live`; as its external identifier: a typed initialiser's `&w` of
   a unit's own `static int w` does not count, `Linked.typedRefExt`,
   `static_typed_ref_not_ext`), in any unit, since resolution removes the symbol with all
@@ -7126,8 +7126,8 @@ resolution drops them.
   `frontend_asm_bound`). One section of a unit holds one kind of
   entity: code, modifiable data, or read-only data (`sectionUses`: of the
   definitions only, since a declaration puts nothing in the section, and
-  not a block-scope `static` of an inline-only body using the pack,
-  which GCC does not emit, `deadStatic`, `section_dead_static`,
+  not a block-scope `static` of an inline-only body GCC emits nothing
+  for, such as an uncalled one using the pack, `deadStatic`, `section_dead_static`,
   `frontend_section_dead_static`; so its section names no bounds and
   meets no `sectionSyms` check either; a
   `const volatile` object is modifiable data; `section_uses_defs`; an
@@ -7228,18 +7228,28 @@ definitions, making the division undefined (**model restriction**).
 
 An inline-only definition that uses `__builtin_va_arg_pack()` or
 `__builtin_va_arg_pack_len()` is never used: every call of it calls the
-external definition (`inlineUsable`, `usesVaPack`). It gets no copy, and the
-symbols its body uses do not count as uses of its unit
-(`liveUsedSyms`, `weakRefs`, `pack_refs_not_live`): GCC 11 at `-O0`
-emits no relocation for a `missing` such a body calls, so the link needs
-no `missing`. Nor do they count as the unit's external uses elsewhere
-(`Linked.usedExt`). Its block-scope statics, which the frontend lifts to
-objects of the unit, are not emitted either (`deadStatic`, `liveProg`):
-GCC 11 at `-O0` emits neither the body nor `static int *const p =
-&missing;` in it, so their initialisers' references do not count
-(`liveUsedSyms`, `liveTypedRefs`, in `weakRefs`, `noBounds`, `visDef`
-and `Linked.typedRefExt`), and resolution drops them
-(`pack_static_dead`, `frontend_pack_static_dead`). This keeps those
+external definition (`inlineUsable`, `usesVaPack`). It gets no copy.
+What GCC emits for it is what it emits for any inline-only definition
+(`liveFns`, below): nothing when nothing refers to it, so the symbols
+its body uses do not count as uses of its unit (`liveUsedSyms`,
+`weakRefs`, `pack_refs_not_live`). GCC 11 at `-O0` emits no relocation
+for a `missing` such an uncalled body calls, so the link needs no
+`missing`. Nor do they count as the unit's external uses elsewhere
+(`Linked.usedExt`). Its block-scope statics, which the frontend lifts
+to objects of the unit, are not emitted either (`deadStatic`,
+`liveProg`). GCC 11 at `-O0` emits neither the body nor `static int
+*const p = &missing;` in it, so their initialisers' references do not
+count (`liveUsedSyms`, `liveTypedRefs`, in `weakRefs`, `noBounds`,
+`visDef` and `Linked.typedRefExt`), and resolution drops them
+(`pack_static_dead`, `frontend_pack_static_dead`). A called one is
+different: GCC inlines the call (the body is `always_inline`), emitting
+its block-scope statics and the references of its body (GCC 11.5 at
+`-O0`: a `static const int k` in section `my_sec` conflicts with a
+modifiable `int c` there, and a call of an inline-only `sq` in the
+body leaves `U sq`). So its statics and its body's uses count, and its
+calls are direct calls, though the semantics runs the external
+definition (`frontend_called_pack_static`,
+`variadic_inline_not_caller`). This keeps those
 builtins outside the semantics. The frontend accepts them only in
 variadic inline-only definitions (`frontend_va_arg_pack_variadic`), and
 they stand for the variadic arguments of the call being inlined, which
@@ -7257,8 +7267,10 @@ variadic inline-only definition without them is used as any other
 The same holds for an inline-only definition that nothing GCC emits
 refers to (`bodyDead`, `liveFn`, `liveFns`), by a call or by its address.
 References are followed in chains from what GCC always emits (the
-external definitions' bodies, and the initialisers of the objects other
-than the block-scope statics of a function it does not emit) through
+bodies of the roots, `rootFn`: the external definitions, the functions
+marked `used` and the ordinary `static` ones not declared `inline`;
+and the initialisers of the objects other than the block-scope statics
+of a function it does not emit) through
 the `static` and inline-only functions found, so an uncalled inline-only
 or unreferenced `static inline` `helper` that is the only caller of `f`
 keeps neither, and a call of `f` in its own body keeps nothing
@@ -7273,7 +7285,18 @@ it from `envBounds` and the section checks). Only a direct call may use
 the copy (`directlyCalled`). A `static` function marked `used` is
 emitted though nothing refers to it, with what it calls; an
 unreferenced `static inline` one is not, and its calls are no direct
-calls (`emittedFn`; `frontend_used_caller`). GCC emits nothing for a definition
+calls (`emittedFn`; `frontend_used_caller`). An unreferenced ordinary
+`static` function is a root: GCC 11.5 at `-O0` emits it, with the
+block-scope statics of an `always_inline` inline-only function it
+calls (`frontend_static_caller_section`: a `static const int k` in
+`my_sec` conflicts with a modifiable `int g` there). At `-O2` it emits
+neither, so counting them is the conservative direction. The uses of
+an unreferenced `static inline` body do not count either
+(`staticInlineDead`, `liveProg`): GCC 11.5 at `-O0` and `-O2` emits no
+reference from it, so its use of an undefined weak `_Thread_local int
+t` is no live reference and `nullTls` does not refuse the link
+(`frontend_static_inline_tls_dead`). Its block-scope statics still
+count, the conservative direction. GCC emits nothing for a definition
 nothing refers to at any optimisation level: GCC 11.5 at `-O0` and
 `-O2` emits neither its body nor its block-scope statics. It gets no
 copy, its uses do not count (`liveProg`), its calls are no direct calls
@@ -7345,12 +7368,15 @@ constraint violation no meaning.
 A called inline-only function needs an external definition (C17 6.9p5:
 it is used in an expression). If no unit and no environment component
 defines it, the units are refused (`ResolveOK.weakRefs`,
-`inline_no_external_refused`). One GNU exception: a call that only an
-inline-only body using `__builtin_va_arg_pack_len()` or
-`__builtin_va_arg_pack()` makes, where no call of that body may use it,
-is not counted (`liveUsedSyms`). GCC emits nothing for that body, so the
-GNU link needs no definition, while C17 6.9p5 bases the requirement on
-use in an expression, not on what is emitted (`pack_refs_not_live`). The use may also be a reference that
+`inline_no_external_refused`). GNU exceptions: a call that only a body
+GCC emits nothing for makes is not counted (`liveUsedSyms`,
+`liveProg`). Such a body is an inline-only one that nothing GCC emits
+refers to, with `__builtin_va_arg_pack_len()` or
+`__builtin_va_arg_pack()` (`pack_refs_not_live`) or without them
+(`inline_chain_dead`), or an unreferenced `static inline` one
+(`staticInlineDead`). GCC emits nothing for that body, so the GNU link
+needs no definition, while C17 6.9p5 bases the requirement on use in an
+expression, not on what is emitted. The use may also be a reference that
 only a typed static initialiser keeps (`_Bool b = f;`, whose flat form
 is the byte 1). `weakRefs` and `noBounds` look at typed initialisers
 too (`typedRefs`, `typed_ref_undef_refused`). This holds even for a GNU `gnu_inline`,
@@ -7462,8 +7488,10 @@ would resume its caller instead.
 An inline-only definition that its unit calls directly, in a body that
 resolution keeps (`Linked.directlyCalled`: not a call through a pointer,
 `addr_only_not_called`, nor one in a dropped weak body,
-`dropped_caller_not_called`, nor one in an inline-only body using `__builtin_va_arg_pack`,
-which no call uses, `variadic_inline_not_caller`), needs an external
+`dropped_caller_not_called`, nor one in a body GCC emits nothing for,
+such as an uncalled inline-only one using `__builtin_va_arg_pack`,
+`variadic_inline_not_caller`; one in a called body using the pack does
+count, since GCC inlines it), needs an external
 definition in the units that the environment does not override
 (`ResolveOK.inlineExt`, `inline_foreign_refused`): a call of the
 environment's function checks its definition (its type against the
@@ -7542,7 +7570,7 @@ and so no semantics. Each refusal has a test in `SemTestsLinkAttrs.lean`:
 | an `inline` or `_Noreturn` `main` (closed semantics) | `closedInitA` (`noInlineMain`) | `inline_main_refused`, `noreturn_main_refused` |
 | units none of which defines `main` (closed semantics: a shared library's `main` would be the entry) | `closedInitA` (`mainDefined`) | `foreign_main_no_closed_start` |
 | a null symbol with a nonzero offset in a static initialiser | `nullItems` | `weak_null_offset_refused` |
-| a block-scope `static` of an inline-only body GCC does not emit (one using the pack, or one no emitted body calls, `bodyDead`) whose typed initialiser has an operation that may be undefined | `deadInit` (`deadStatic`, `litInit`) | `dead_init_refused`, `pack_static_null_refused` |
+| a block-scope `static` of an inline-only body GCC does not emit (one nothing GCC emits refers to, with the pack or without it, `bodyDead`) whose typed initialiser has an operation that may be undefined | `deadInit` (`deadStatic`, `litInit`) | `dead_init_refused`, `pack_static_null_refused` |
 | a component of the environment referring to the bounds of a section of the units | `envBounds` | `env_bounds_refused` |
 | a dropped weak old-style function definition | `weakProto` | `weak_knr_dropped_refused` |
 | an undefined weak thread-local reference | `nullTls` | `weak_tls_refused` |

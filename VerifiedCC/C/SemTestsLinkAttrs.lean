@@ -2580,8 +2580,8 @@ def pDead : GlobalVar :=
 def UPackStatic : Program :=
   unitOf #[gv "w" .external .declaration, pDead] #[{ sqVar true with loc := posAt 11 }]
 
-/-- **The block-scope statics of an inline-only body using the pack are
-not emitted** (`deadStatic`, `liveProg`): GCC 11 emits neither the body
+/-- **The block-scope statics of an uncalled inline-only body using the
+pack are not emitted** (`deadStatic`, `liveProg`): GCC 11 emits neither the body
 nor `p`, so neither `liveUsedSyms` nor `liveTypedRefs` has `w`, and
 resolution drops `p.0`. -/
 theorem pack_static_dead :
@@ -3194,14 +3194,16 @@ def UVarCalled (pack : Bool) : Program :=
 
 /-- **The body of an inline-only definition GCC emits nothing for calls
 nothing** (`directlyCalled`, `bodyDead`), so `inlineExt` does not refuse
-a foreign `sq` that only it calls: one using
-`__builtin_va_arg_pack_len()`, which no call uses (`inlineUsable`), even
-when called, and one without the builtin that nothing calls (an unused
-`helper`; GCC 11.5 emits no reference to `sq`). Once `main` calls `v`
-without the builtin, `v` calls `sq`. -/
+a foreign `sq` that only it calls: one nothing calls, with
+`__builtin_va_arg_pack_len()` or without it (an unused `helper`; GCC
+11.5 emits no reference to `sq`). Once `main` calls `v`, `v` calls `sq`,
+with the builtin too: no call of the model uses that body
+(`inlineUsable`), but GCC inlines it (`always_inline`) and at `-O0`
+the inlined body refers to `sq` (`U sq`). -/
 theorem variadic_inline_not_caller :
-    (LOf [UVarCalled true]).directlyCalled LinkEnv.plain 0 (UVarCalled true) "sq" = false ∧
+    (LOf [UVar true]).directlyCalled LinkEnv.plain 0 (UVar true) "sq" = false ∧
       (LOf [UVar false]).directlyCalled LinkEnv.plain 0 (UVar false) "sq" = false ∧
+      (LOf [UVarCalled true]).directlyCalled LinkEnv.plain 0 (UVarCalled true) "sq" = true ∧
       (LOf [UVarCalled false]).directlyCalled LinkEnv.plain 0 (UVarCalled false) "sq" = true := by
   decide
 
