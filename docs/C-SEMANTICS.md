@@ -4451,7 +4451,7 @@ directly. A forbidden runtime order therefore bypasses the check: with
 a non-constant `order` that evaluates to `memory_order_release`,
 `atomic_load_explicit(&x, order)` is undefined (7.17.7.2p2), but the
 frontend's ordinary `__atomic_load` call (`frontend_invalid_order`)
-returns under `Contract.any` without `AtomicStep`'s order premise. <a id="c17-57"></a>*More defined than C17 (7.17.7.1p2, 7.17.7.2p2, 7.17.7.4p2): forbids* treating an atomic operation as unreachable because its runtime order argument is one the operation does not allow, as the frontend's helper call reaches no order check. Exchange and read-modify-write allow every order (7.17.7.3,
+returns under `Contract.any` without `AtomicStep`'s order premise. <a id="c17-57"></a>*More defined than C17 (7.17.7.1p2, 7.17.7.2p2, 7.17.7.4p2, 7.17.8.2p2): forbids* treating an atomic operation as unreachable because its runtime order argument is one the operation does not allow, as the frontend's helper call reaches no order check, and likewise for `atomic_flag_clear_explicit(p, order)` with a runtime `memory_order_acquire` on an environment's `atomic_flag`, whose `__atomic_clear` the frontend's `memOrderOf` turns into a `seq_cst` store that `AtomicStep.store` accepts. Exchange and read-modify-write allow every order (7.17.7.3,
 7.17.7.5). The fences `atomic_thread_fence` and `atomic_signal_fence`
 (7.17.4) are no-ops with every order: there is no other thread and no
 signal handler (`fences_noop`); each has its own rule with its order
@@ -4528,7 +4528,7 @@ compare-exchange does not require `*expected` to be modifiable, as GCC's
 a pointer to non-modifiable storage to the generic function's
 non-`const` parameter undefined (7.1.4p1) even on success, but the
 frontend's node does not tell the generic function from GCC's builtin,
-and the semantics takes the more defined of the two. <a id="c17-58"></a>*More defined than C17 (7.1.4p1): forbids* treating a successful compare-exchange with a read-only `*expected` as unreachable. When an exchange
+and the semantics takes the more defined of the two. <a id="c17-58"></a>*More defined than C17 (7.1.4p1): forbids* treating an otherwise valid compare-exchange with a read-only `*expected` that cannot fail as unreachable (a weak one whose spurious failure would write `*expected` stays undefined, `AtomicUBSome.casFailBack`). When an exchange
 may also fail (a weak one, 7.17.7.4p5, or a pointer comparison that may
 go either way), that failure writes `*expected`. If that write is
 undefined, the operation is undefined although its success has a step
@@ -4556,7 +4556,7 @@ buffer `*v`, which GCC copies), and as `=` on an `_Atomic` object, which
 copies an indeterminate value as any assignment does. The semantics
 takes the more defined reading for all of them (`cas_indet_desired`), and
 the frontend is asked to tell the forms apart
-(kim-em/lean-c-frontend#154, `frontend_buffer_forms`). <a id="c17-59"></a>*More defined than C17 (7.1.4p1, 6.3.2.1p2): forbids* treating an indeterminate or dangling operand of C17's by-value atomic functions as unreachable. The label (`AtomicAcc.casFail`) carries the three
+(kim-em/lean-c-frontend#154, `frontend_buffer_forms`). <a id="c17-59"></a>*More defined than C17 (7.1.4p1, 6.3.2.1p2): forbids* treating an indeterminate or dangling value operand of C17's by-value atomic functions (the value stored or exchanged, a compare-exchange's `desired`) as unreachable; the pointers to `object` and `expected` must still resolve to live storage (`Mem.AStore`). The label (`AtomicAcc.casFail`) carries the three
 accesses, in the order the rule makes them: the atomic read of the
 object, the plain read of `*expected` with its value, and the plain
 write of `*expected` (`casOk`'s has the plain read between the atomic
@@ -6958,9 +6958,9 @@ that will read the fields, with their further values, come later
 | [Volatile read-modify-write](#c17-54) | 6.5.16p3 | re-reading the volatile object for the value of a compound or a simple assignment (`VolStep.store` makes the same choice: `return (v = 1);` makes one write and returns the stored value), an extra observable read that C17's footnote permits (GCC does not make it either) |
 | [Volatile read-modify-write](#c17-55) | 6.5p2, 5.1.2.3p3; decision 26 | reordering the right operand's volatile accesses after the read, or a sibling's between the read and the write |
 | [Atomics](#c17-56) | 6.5p2 | treating a call as undefined whose order argument conflicts with another argument, both where the frontend drops a plain order read (`atomic_fetch_add_explicit(&y, ++p, p)`) and where it hoists a side-effecting order into a temporary before the other operands (`atomic_fetch_add_explicit(&y, p, (p = 1, memory_order_relaxed))`, whose read of `p` then follows the write); a runtime `weak` argument is GNU-only |
-| [Atomics](#c17-57) | 7.17.7.1p2, 7.17.7.2p2, 7.17.7.4p2 | treating an atomic operation as unreachable because its runtime order argument is one the operation does not allow, as the frontend's helper call reaches no order check |
-| [Atomics](#c17-58) | 7.1.4p1 | treating a successful compare-exchange with a read-only `*expected` as unreachable |
-| [Atomics](#c17-59) | 7.1.4p1, 6.3.2.1p2 | treating an indeterminate or dangling operand of C17's by-value atomic functions as unreachable |
+| [Atomics](#c17-57) | 7.17.7.1p2, 7.17.7.2p2, 7.17.7.4p2, 7.17.8.2p2 | treating an atomic operation as unreachable because its runtime order argument is one the operation does not allow, as the frontend's helper call reaches no order check, and likewise for `atomic_flag_clear_explicit(p, order)` with a runtime `memory_order_acquire` on an environment's `atomic_flag`, whose `__atomic_clear` the frontend's `memOrderOf` turns into a `seq_cst` store that `AtomicStep.store` accepts |
+| [Atomics](#c17-58) | 7.1.4p1 | treating an otherwise valid compare-exchange with a read-only `*expected` that cannot fail as unreachable (a weak one whose spurious failure would write `*expected` stays undefined, `AtomicUBSome.casFailBack`) |
+| [Atomics](#c17-59) | 7.1.4p1, 6.3.2.1p2 | treating an indeterminate or dangling value operand of C17's by-value atomic functions (the value stored or exchanged, a compare-exchange's `desired`) as unreachable; the pointers to `object` and `expected` must still resolve to live storage (`Mem.AStore`) |
 | [Atomics](#c17-60) | 6.7.3p6 | assuming that a `const` atomic member keeps its value across an atomic operation through a pointer to it, as for an ordinary `const` member (*Writability*) |
 | [Atomics](#c17-61) | 6.5p2 | treating an unsequenced update of an `_Atomic` object by an operator, with another access to it, as undefined (`x = x++`) |
 | [Atomics](#c17-62) | 6.5.5p5, 7.1.4p1 | treating a folded lock-free query as undefined on the basis of its dropped argument's evaluation (the AST semantics never sees it), apart from the wrong result when the dropped argument has defined side effects |
@@ -6989,7 +6989,7 @@ that will read the fields, with their further values, come later
 | [Known imprecisions (TODO)](#c17-85) | 6.7.6.3p7 | assuming that a `[static n]` parameter points to `n` elements (speculative loads, hoisting them out of conditionals) |
 | [Known imprecisions (TODO)](#c17-86) | 6.7.6.2p5, 6.5.5p5 | using the bound's evaluation as a fact (that it is positive, or that its evaluation is defined, to delete a branch); only `[static n]` promises accessible elements |
 | [Known imprecisions (TODO)](#c17-87) | 6.3.2.1p1, p3, 6.5.6p8 | using row bounds (dependence analysis per row), and treating as unreachable the decay of an array designator that designates no array object (a path where it is reached, even if the resulting pointer is never used) |
-| [Known imprecisions (TODO)](#c17-88) | 6.7.5p8 | treating a program whose declarations of one object have different alignment specifiers as unreachable (the emitted layout makes its accesses work; it does not restore 6.7.5p8's requirement) |
+| [Known imprecisions (TODO)](#c17-88) | 6.7.5p8 | treating a program whose declarations of one object have different alignment specifiers, or whose other declaration has a specifier where the definition has none (`int g = 1;` with `extern _Alignas(4) int g;`, which `Linked.WF.alignDef` accepts as the alignments agree), as unreachable (the emitted layout makes its accesses work; it does not restore 6.7.5p8's requirement) |
 | [Known imprecisions (TODO)](#c17-89) | 6.3.2.3p7 | assuming a structure's alignment for a converted pointer (alignment-based vector accesses) |
 | [Known imprecisions (TODO)](#c17-90) | 6.7.9p23 | evaluating an initialiser anywhere but immediately before its own store, in the frontend's step order (and treating `int a[2] = {1, a[0]};` as reading an indeterminate value) |
 | [Known imprecisions (TODO)](#c17-91) | 6.5.3.2p4, 6.5.6p8 | committing an ambiguous pointer to the upper block at the decay of `*p` and then treating `*p - 1` as undefined |
@@ -7676,7 +7676,7 @@ checked for compatibility (*Type compatibility*).
   different specifiers undefined. The link check compares the
   effective alignments (`GlobalVar.align`), not the specifiers that the
   frontend also records per declaration (`GlobalVar.declLocs`:
-  `DeclLoc.alignas`, `DeclLoc.gnuAligned`). More defined than C. <a id="c17-88"></a>*More defined than C17 (6.7.5p8): forbids* treating a program whose declarations of one object have different alignment specifiers as unreachable (the emitted layout makes its accesses work; it does not restore 6.7.5p8's requirement). The intake refuses
+  `DeclLoc.alignas`, `DeclLoc.gnuAligned`). More defined than C. <a id="c17-88"></a>*More defined than C17 (6.7.5p8): forbids* treating a program whose declarations of one object have different alignment specifiers, or whose other declaration has a specifier where the definition has none (`int g = 1;` with `extern _Alignas(4) int g;`, which `Linked.WF.alignDef` accepts as the alignments agree), as unreachable (the emitted layout makes its accesses work; it does not restore 6.7.5p8's requirement). The intake refuses
   every array of arrays (`Slice.checkObjTy`), but not every such pair:
   `Slice.checkAlign` admits an alignment equal to the element type's or,
   for an array of at least 16 bytes, 16, so `_Alignas(16) int g[6] =

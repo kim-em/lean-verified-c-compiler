@@ -325,7 +325,10 @@ inductive BlockKind where
   type is not available to the model (`ty = untyped` or `unknown`) and
   that is read-only all the same (`EnvStatic`'s read-only blocks, `ty =
   unknown`: a foreign `static const int` has a type the model does not
-  know): a `declared` block's `const` comes from its type (`ConstAt`). -/
+  know), and, until strings PR-A introduces `mergeable`, for a string
+  literal's block (`StrBlock`, `ty = declared char[N]`), whose type is
+  not `const` but which 6.4.5p7 keeps from being written: a `declared`
+  block's `const` otherwise comes from its type (`ConstAt`). -/
   | object (writable : Bool)
   /-- Mergeable read-only storage (decision 49:d): a string literal
   (6.4.5p7) or a file-scope compound literal of `const` type (6.5.2.5p7),
@@ -740,7 +743,8 @@ unreachable, and decision 52 makes it exact.
 | symbol defined by a unit (`InitBlock.objUnit`) | its definition's type | `object true` |
 | object no unit defines (`InitBlock.objEnv`) | the declaration's type (all compatible, same qualifiers, 6.2.7p2), completed by a compatible complete declaration when one unit has it; if none has (`extern struct S x;` with `S` incomplete everywhere), an opaque layout: the top-level qualifiers only, no `Leaf` witnesses inside, and the attributes read as those qualifiers (not vacuously true from missing witnesses) | `object true` |
 | function (`fnUnit`, `fnEnv`) | `untyped` | `function` |
-| string literal (`StrBlock`) | `T[N]`, `T` the literal's element type from `StringData` (`char`, `wchar_t`, `char16_t` or `char32_t`, 6.4.5p6) | `mergeable` |
+| string literal (`StrBlock`) | `T[N]`, `T` the literal's element type from `StringData` (`char`, `wchar_t`, `char16_t` or `char32_t`, 6.4.5p6) | `mergeable` once strings PR-A has introduced it; until then `object false`, read-only and distinct, as `StrBlock` asks today, so PR 3 can land first |
+| `__func__` (`StringData.func`) | `const char[N]` (6.4.2.2p1: a named `static const char` array, not the literal that initialises it) | `object true`, read-only through `ConstAt`; never `mergeable`, so `__func__ == "f"` inside `f` is false |
 | automatic object, parameter (`AllocLocals`, `BindParams`) | its type | `object true` |
 | compound literal at block scope (`Red.litStart*`) | its type | `object true` (a `const` one is read-only by `ConstAt`) |
 | compound literal at file scope (a synthetic static object of the frontend, `InitBlock.objUnit`) | its type | `mergeable` if its type is `const` (6.5.2.5p7) and the frontend marks it as a literal, else `object true` |
