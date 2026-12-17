@@ -631,8 +631,7 @@ forgets the frames. The counts therefore come from the audited path
 outcomes of the runs that produced the bodies: the tally is trusted
 test instrumentation, docs/TRUST.md says so, and PR 1 tests it (section
 3.3). The passes run inside the pure
-`CUnit.emitText` call, which a timed compile measures only within the
-whole invocation, and no
+`CUnit.emitText` call, and no
 second path from `lean-cc` to the compiler is added (the reachability
 audit forbids one). Per-pass times come from a separate tool, not
 `lean-cc` (`lake exe opt-timer`), which runs the pipeline stage by stage
@@ -1196,8 +1195,9 @@ removed to pay for it without a measurement.
   specification uses); B2 does not repin the asm library alone. Workload prerequisites in other
   repositories (Lua's labels as values in the frontend) are deferred to
   their slices (section 3.3). PR 1's AST-record version and identity
-  change is a breaking `lvcc-compile` interface change, handed to its
-  consumer (`verified_extern`) for its next pin update. No other item needs a change in another
+  change is a breaking `lvcc-compile` interface change: whichever of PR 1
+  and #293 lands second aligns both producers, both replays and the
+  shared identity, before `verified_extern` repins. No other item needs a change in another
   repository.
 
 ## 7. Recording
