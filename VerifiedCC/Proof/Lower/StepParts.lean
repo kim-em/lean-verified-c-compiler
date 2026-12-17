@@ -9,8 +9,9 @@ import VerifiedCC.Proof.Lower.CombinedPtr
 /-!
 # The parts of the expression-step theorem proved apart
 
-`exprMatch_step_of (h : StepPartsAt fl)` (lane A11) proves `ExprFacts.step`
-for `exprMatch`. It finds the node of the expression that the target's
+`exprMatch_step_of (h : StepPartsAt fl)` (lane A11) proves the
+expression-step theorem for `exprMatchAt fl` (at `false`,
+`ExprFacts.step` for `exprMatch`). It finds the node of the expression that the target's
 next statement belongs to and rebuilds the match around it. What it takes
 as hypotheses, the fields of `StepPartsAt`, are proved separately (lane
 A12):

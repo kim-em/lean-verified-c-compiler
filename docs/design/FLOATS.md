@@ -1145,8 +1145,12 @@ The rest of floats PR 3b-2, and where each assumption is discharged:
   item: its proof from the lowering at `true` for every unit, as
   `sliceFacts_setting` is at `false`, is the assembly PR's below;
 - floats PR 3b-2h4: the expression step's parts and seams at either
-  flag, so the expression-step theorem at `true` takes no hypothesis but
-  `SettingAt true` (`exprMatch_step_all`). `StepPartsAt`' `done`, `dec`
+  flag, so the expression-step theorem at `true` (`exprMatch_step_all`)
+  takes no part or seam as a hypothesis: only its premises, the setting
+  (`SettingAt true`), a matched expression state (`MSAt`), its
+  invariant (`InvAt true`) and a target step that is not a call.
+  `ExprFacts.step` stays at `false`; at `true` the theorem stands alone,
+  for the assembly. `StepPartsAt`' `done`, `dec`
   and `ready` (`ExprDone`, `ExprDoneCond`, `ExprRet`, `ExprInit`,
   `ExprSwitch`) hold at either flag (`stepPartsAt`), and so do the
   seams (`midStep_holds`, `midEnter_holds`, `exprMatch_step_of`), with

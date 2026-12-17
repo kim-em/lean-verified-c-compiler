@@ -11,9 +11,11 @@ import VerifiedCC.Proof.Lower.StepPartsProof
 # The expression-step theorem from its parts
 
 `exprMatch_step_of (h : StepPartsAt fl) (hMid : MidStepAt fl)
-(hEnter : MidEnterAt fl)` proves `ExprFacts.step` for `exprMatchAt fl`,
-at either flag: the heads' typing at the flag is the invariant's
-(`InvAt.typed`, `TInvAt ps fl`). From a matched expression state
+(hEnter : MidEnterAt fl)` proves the expression-step theorem for
+`exprMatchAt fl`, at either flag: the heads' typing at the flag is the
+invariant's (`InvAt.typed`, `TInvAt ps fl`). Its `false` instance is
+`ExprFacts.step` (which takes no flag); at `true` it is a theorem of its
+own, for the assembly. From a matched expression state
 (`MSAt.expr`) and a target step that is not a call:
 
 * a stuttering target step keeps the match (`exprStep_stutter`);

@@ -22,7 +22,11 @@ slice (`fl = true`):
   only (`initTy`), with its format's chunk as its access
   (`accessOf_initTy`);
 - sources with a floating condition and a floating initialiser lower at
-  the flag, and the intake refuses them without it.
+  the flag, and the intake refuses them without it;
+- a `switch` jumps into a `while` with a floating condition, past its
+  test, along related paths in C and in the lowering at the flag;
+- a `double` member at a nonzero offset is initialised by a `ptrAdd` to
+  its offset and a floating `init` of its value's bits.
 
 Owner: lane A (`Lower.correct`).
 -/
@@ -30,7 +34,7 @@ Owner: lane A (`Lower.correct`).
 namespace VerifiedCC.Proof.Lower.ExprStepAtTests
 
 open CFrontend CFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower VerifiedCC.Proof.Lower
-open VerifiedCC.IR.Lc.LowerTests VerifiedCC.Proof.Lower.StepAtTests
+open VerifiedCC VerifiedCC.IR.Lc.LowerTests VerifiedCC.Proof.Lower.StepAtTests
 
 /-! ### The parts and the seams at the flag -/
 
@@ -81,7 +85,106 @@ the intake refuses them without it. -/
 #guard lowersAt "int f(void) { double d = 1; if (d) return 1; return 0; }" = some (true, false)
 #guard lowersAt "int f(void) { double d = 1; while (d) d = 0; return 0; }" = some (true, false)
 #guard lowersAt "int f(void) { double d = 1.0; return 0; }" = some (true, false)
-#guard lowersAt "struct s { double x; int y; }; int f(void) { struct s v = { 1.0, 2 }; return v.y; }" =
-  some (true, false)
+
+/-! ### A `switch` into a loop with a floating condition -/
+
+/-- The body of the first `switch` of a C statement. -/
+partial def cSwitch : Ast.Stmt → Option Ast.Stmt
+  | .switch _ b => some b
+  | .block _ ss => ss.toList.findSome? cSwitch
+  | .ite _ t e => (cSwitch t).orElse fun _ => cSwitch e
+  | .while _ b | .doWhile b _ | .for _ _ b _ | .case _ _ b | .default b | .label _ b => cSwitch b
+  | _ => none
+
+/-- The body of the first `switch` of a lowered statement. -/
+def lcSwitch : Lc.Stmt → Option Lc.Stmt
+  | .switch _ b => some b
+  | .seq a b | .ite _ a b => (lcSwitch a).orElse fun _ => lcSwitch b
+  | .block b | .loop b | .scope _ b | .label _ b | .case _ _ _ b | .dflt _ b => lcSwitch b
+  | _ => none
+
+def cTag : C.PathFrame → String
+  | .seq _ => "seq" | .block _ => "block" | .loopWhile _ _ => "loopWhile" | .loopDo _ _ => "loopDo"
+  | .loopFor .. => "loopFor" | .endSwitch => "endSwitch"
+
+/-- A lowered frame; a `loop` whose body is its test then its body's
+`block` is the lowered `while` (`PathRAt.loopWhile`). -/
+def lcTag : Lc.PathFrame → String
+  | .seq _ => "seq" | .block => "block" | .loop (.seq _ (.block _)) => "loop(test;body)" | .loop _ => "loop"
+  | .scope _ => "scope"
+
+def cTgt : Ast.Stmt → String
+  | .case lo hi _ => s!"case {lo} {hi}" | .default _ => "default" | _ => "other"
+
+def lcTgt : Lc.Stmt → String
+  | .case _ lo hi _ => s!"case {lo} {hi}" | .dflt _ _ => "default" | _ => "other"
+
+/-- What the first `switch` of a source's first function selects on `v`,
+in C (`C.selectCase`) and in its lowering at the flag (`Lc.selectCase`):
+the frames of the paths, and the targets. -/
+def sel (src : String) (v : Int) : Option ((List String × String) × (List String × String)) := do
+  let .ok p := parse src | none
+  let fd ← p.functions[0]?
+  let b ← fd.body
+  let cb ← cSwitch b.body
+  let .ok u := Lower.unit Target.x86_64_linux p true | none
+  let fn ← u.funcs.head?
+  let lb ← lcSwitch fn.body
+  let (cf, ct) ← C.selectCase v cb
+  let (lf, lt) ← Lc.selectCase v lb
+  pure ((cf.map cTag, cTgt ct), (lf.map lcTag, lcTgt lt))
+
+/-- A `case` inside a `while` whose condition is floating, reached from
+the enclosing `switch` (C17 6.8.4.2p2), lowered at the flag only. -/
+def swSrc : String :=
+  "int f(int x) { double d = 0; switch (x) { case 0: return 0; while (d) { case 1: return 1; } } return 2; }"
+
+#guard lowersAt swSrc = some (true, false)
+
+/- `switch (x)` on `1` jumps into the loop's body, past its floating test,
+in C (a `loopWhile` frame) and in the lowering (into the `block` of the
+lowered loop's body, after its test), to the same `case`; on `0`, to the
+`case` before the loop. These are the paths `lowS_selectCase` relates
+(`PathRAt.loopWhile` at `true`). -/
+#guard sel swSrc 1 = some ((["block", "seq", "loopWhile", "block", "seq"], "case 1 1"),
+  (["scope", "loop(test;body)", "block", "scope"], "case 1 1"))
+#guard sel swSrc 0 = some ((["block", "seq"], "case 0 0"), (["scope", "seq"], "case 0 0"))
+
+/-! ### A floating member at a nonzero offset -/
+
+/-- The straight-line instructions of a lowered statement. -/
+def instrs : Lc.Stmt → List Instr
+  | .instr i => [i]
+  | .seq a b | .ite _ a b => instrs a ++ instrs b
+  | .block b | .loop b | .scope _ b | .label _ b | .case _ _ _ b | .dflt _ b | .switch _ b => instrs b
+  | _ => []
+
+/-- The instructions of the lowering at the flag of a source's first
+function. -/
+def fnInstrs (src : String) : Option (List Instr) := do
+  let .ok p := parse src | none
+  let .ok u := Lower.unit Target.x86_64_linux p true | none
+  let fn ← u.funcs.head?
+  pure (instrs fn.body)
+
+/-- Whether the instructions compute the address of slot `0` at byte
+`off` into a temporary, then initialise through it the floating bits `b`
+at alignment `al` (`StRAt.zero`'s `OffR.pos` and `init`). -/
+def fltInitAt (off b al : Nat) : List Instr → Bool
+  | .ptrAdd x (.slot 0) (.const k) 1 none :: (.init (.temp y) (.fconst v) al') :: rest =>
+      (k.toNat == off && y.idx == x.idx && v.toNat == b && al' == al) || fltInitAt off b al rest
+  | _ :: rest => fltInitAt off b al rest
+  | [] => false
+
+/-- A `double` member after an `int` one, initialised to `1.5`. -/
+def memSrc : String := "struct s { int y; double x; }; int f(void) { struct s v = { 2, 1.5 }; return v.y; }"
+
+#guard lowersAt memSrc = some (true, false)
+
+/- Its initialiser stores the bits of `1.5` (`0x3FF8000000000000`) at byte
+`8` of the object, aligned to `8`: the address's `ptrAdd` (the nonzero
+offset of `zeroRun_offInit`), then the floating `init`. -/
+#guard (fnInstrs memSrc).map (fltInitAt 8 0x3FF8000000000000 8) = some true
+#guard (fnInstrs memSrc).map (fltInitAt 0 0x3FF8000000000000 8) = some false
 
 end VerifiedCC.Proof.Lower.ExprStepAtTests
