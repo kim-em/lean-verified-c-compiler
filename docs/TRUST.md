@@ -1627,14 +1627,9 @@ executables*) passes the linked-image check when the reader
     rules give that address; PR 21's tenth review), and a `PT_PHDR`
     (from which glibc computes the load bias, 0 for `ET_EXEC`) to be that
     table at that address (PR 21's seventh review);
-  - gives `__dso_handle`, whose symbol records size 0, the 8 bytes of
-    the pointer GCC's `crtstuff.c` defines it as (`void *__dso_handle =
-    &__dso_handle;`), as `Elf.File.dsoHandleSize` decides (in the
-    symbols the check reads; trusted, as the symbol table's other
-    extents are): the model's footprint then holds that storage, which
-    the environment never allocates over, so a foreign function cannot
-    announce it once the loader has made it read-only (#169's
-    nineteenth review);
+  - gives `__dso_handle`, whose symbol records size 0, an extent: see
+    `Elf.File.dsoHandleSize` (trusted, as the symbol table's other
+    extents are; #169's nineteenth review);
   - makes `PT_GNU_RELRO` read-only after relocation, from the page
     holding its start to the page holding its end, exclusive (glibc's
     `_dl_protect_relro` rounds both ends down, so a trailing partial page
@@ -1877,13 +1872,11 @@ the cases above:
   so a thread-local section's alignment, met at its link address, is met
   in every copy; before
   `e_entry` it applies the dynamic relocations, among them any in
-  `.tdata` (checked as every other: foreign, outside our pieces), and
+  `.tdata`, and
   then copies the initialization image from the image's memory into the
-  main thread's block, zero-filling the tail. Later threads, and the
-  main thread's end before the process, are outside the single-threaded
-  guarantee: see docs/C-SEMANTICS.md, *Restrictions*, 16
-  (`EnvOp.threadStart`, `EnvOp.threadExit`, which the target's
-  `Open.Ops` has no rule for). `%fs` and the TLS blocks are the
+  main thread's block, zero-filling the tail. Threads: see
+  docs/C-SEMANTICS.md, *Restrictions*, 16 (`EnvOp.threadStart`,
+  `EnvOp.threadExit`, which the target's `Open.Ops` has no rule for). `%fs` and the TLS blocks are the
   environment's: our units have no thread-local symbol reference and
   no compiler-generated TLS access; an access of ours through a pointer
   foreign code supplies (`&x` of its own `_Thread_local int x`, which

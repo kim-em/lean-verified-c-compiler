@@ -2359,8 +2359,8 @@ theorem tls_sections : True := by
 whose only candidate writable section is a `.tbss` is in none
 (`File.dynRelocErrors`; one also in a section ld places at `.tbss`'s
 addresses, such as `.init_array`, is that section's), and a bias
-relocation's field in `.dynbss`, whose addresses `.tbss` shares, is not
-in a `@nobits` section. -/
+relocation's file-backed field at `.tbss`'s addresses is not in a
+`@nobits` section. -/
 theorem tls_tbss_relocs : True := by
   run_tac (expectEq (dynErr (dynF (dynRel := { copy5 with type := 6, offset := 0x400300 }) (sections := dynSections ++ [dsec 10 ".tbss" 8 0x403 0x400300 16])))
     (some (.dynReloc 8 0 "its field at 0x400300 is not inside one writable section that is not executable")))

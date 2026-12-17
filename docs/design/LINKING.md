@@ -278,7 +278,7 @@ review).
   `e_phnum = PN_XNUM` (`0xffff`, the count in section 0's `sh_info`) is
   refused whatever section 0 says (`Header.phXnum`; Linux gives
   `ENOEXEC`; PR 18's fourth review);
-* the allocated sections do not overlap (but a `.tbss`), checked on the
+* the allocated sections do not overlap (see `sectionOverlapErrors`), checked on the
   section headers
   before any section's bytes are copied (`Elf.Error.sectionsOverlap`), so
   sections claiming one large range cannot make the reader copy it again
@@ -292,8 +292,7 @@ review).
 * each allocated section lies in one `PT_LOAD`; a section with contents
   lies in its file part at the offset the segment maps to its address, so
   `RawSection.bytes` are the bytes loaded there; a `SHT_NOBITS` section
-  lies in the zero-filled part (but a `.tbss`, no memory of the image,
-  which needs no `PT_LOAD`);
+  lies in the zero-filled part (a `.tbss`: see `File.tlsErrors`);
 * a section's permissions are its segment's (`PF_W`, `PF_X`), which is
   what the loader grants, and the segment must grant what the section's
   flags ask for (`PF_R` always, `PF_W` for `SHF_WRITE`, `PF_X` for
@@ -743,8 +742,8 @@ The model:
   rejected (`tests/link-image.sh`, `Target/ElfTests.lean` `plt_symbols`,
   `plt_got`);
 * **the shared libraries' objects are the executable's copies**
-  (`dynDefSymbols`): our `environ` is the copy; the symbol table's versioned names
-  (`environ@GLIBC_2.2.5`) are left out (`versionedDynName`);
+  (`dynDefSymbols`): our `environ` is the copy (see also
+  `versionedDynName`);
 * **`.dynamic`, `.got`/`.got.plt`** are foreign opaque `.data` pieces, as
   any foreign data; **`.interp`, the hash and version tables, `.dynsym`,
   `.dynstr` and the dynamic relocation tables** are loader metadata, like

@@ -5285,7 +5285,9 @@ the twelfth moved `elf-tls-sec-type` to `parse` and added the rows from
 `elf-tls-bound-dynscan`; the twenty-first `elf-tls-end-marker`,
 `elf-tls-end-marker-value`, `elf-tls-dropped-bounds` and
 `elf-tls-dropped-bounds-value`; the twenty-third
-`elf-tls-sym-meets-empty`; the twenty-fourth `elf-tls-empty-unmapped`. `m6-nobits-empty` and
+`elf-tls-sym-meets-empty`; the twenty-fourth `elf-tls-empty-unmapped`; the twenty-sixth dropped
+`elf-tls-bound-value` with the exact `__stop_S` case it mutated (the
+prefix case at the section's end covers it; `elf-tls-dropped-bounds-value`). `m6-nobits-empty` and
 `m6-dso-size` gained the `.tbss` (and, for `m6-dso-size`, thread-local)
 exclusion in their hunks. "Elsewhere" is "not measured" where the run
 had no `--full` build. Several named tests
@@ -5354,7 +5356,6 @@ changes, a test of the rules' precedence.
 | `elf-tls-sym-value-size` | Elf | File.tlsErrors: a size-0 symbol at the initialization image's first byte labels none of it | ElfTests `tls_sym_value` | not measured |
 | `elf-tls-align-zero` | Elf | File.tlsErrors: PT_TLS's p_align may be 0 (the gABI's none, which the profile refuses) | ElfTests `tls_align` | not measured |
 | `elf-tls-bound` | Elf | File.tlsErrors: GNU ld's __start_S/__stop_S bounds of a thread-local section are refused as ordinary symbols | ElfTests `tls_sym_value` | not measured |
-| `elf-tls-bound-value` | Elf | File.tlsBound: a __stop_S anywhere in the thread-local section counts as its bound | ElfTests `tls_sym_value` | not measured |
 | `elf-tls-bound-start-value` | Elf | File.tlsBound: a __start_S anywhere in the thread-local section counts as its bound | ElfTests `tls_sym_value` | not measured |
 | `elf-tls-tdata-start` | Elf | File.tlsBound: GNU ld's __tdata_start marker is not a bound, so it is refused as an ordinary symbol | ElfTests `tls_sym_value` | tests/link-image.sh (not measured) |
 | `elf-tls-tdata-start-value` | Elf | File.tlsBound: a __tdata_start anywhere counts as the marker | ElfTests `tls_sym_value` | not measured |

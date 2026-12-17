@@ -58,11 +58,8 @@ used.
   maps: they are not part of the program and are left out, as is a
   dynamically linked file's read-only dynamic-linking metadata
   (`dynMeta`);
-* the symbols are the global and weak defined symbols, each name once,
-  with, in a dynamically linked file, `dynDefSymbols` and `pltSymbols`;
+* the symbols: see `rawSymbols`, `dynDefSymbols` and `pltSymbols`;
   a symbol's section index names a section, or is `SHN_ABS`;
-  thread-local symbols (`STT_TLS`) and the symbols `File.tlsBound`
-  accepts are none of them;
 * the program-header table is one Linux loads: one to 73 entries (at
   most 4096 bytes, the page; Linux also caps it at 64 KiB);
 * a loadable segment's file contents lie in the file (when it has any:
@@ -76,10 +73,8 @@ used.
 * string-table names are read up to their terminator, without copying
   the rest of the table.
 
-`File.definedSymbols` lists every defined symbol, local ones included (the
-model's placement of our units' pieces uses them; `ImageCheck`), but
-section, file and thread-local symbols and those `File.tlsBound`
-accepts, and
+`File.definedSymbols` (the model's placement of our units' pieces uses
+them; `ImageCheck`) and
 `File.relocs` the retained relocations.
 -/
 
@@ -735,8 +730,7 @@ against an undefined function `f` is the address of `f`. The loader fills
 consistency check the field's initial contents are what `ld` writes
 there, the entry's lazy stub (`push $i` of the relocation's index `i`,
 after an `endbr64`), though eager binding overwrites them. And it gains
-`dynDefSymbols`, whose versioned names in the symbol table
-(`environ@GLIBC_2.2.5`) are left out. The dynamic-linking metadata
+`dynDefSymbols` (see also `versionedDynName`). The dynamic-linking metadata
 (`.interp`, the hash tables, `.dynsym`, `.dynstr`, the version tables,
 the dynamic relocation tables) is, like the notes, not part of the
 program. -/
@@ -915,9 +909,8 @@ thread-local objects dead) is likewise to be announced, as
 covered from the exit on. So `PT_TLS` maps nothing: the initialization image is bytes
 of a loadable segment, and `.tdata` is a foreign section like any other,
 its contents opaque (`ImageCheck.foreignPieces`), while `.tbss` is no
-memory of the image and is left out: its link addresses, which `ld`
-also gives to the sections after it, only place it in the TLS block
-(at offset `sh_addr - p_vaddr`). A thread-local symbol's value
+memory of the image and is left out: its link addresses only place it
+in the TLS block (at offset `sh_addr - p_vaddr`). A thread-local symbol's value
 (`st_value`) is an offset in the TLS block, not an address: it labels
 no byte of the image (`definedSymbols`). The reader asks (`tlsErrors`;
 each refusal names its program or section header, or its symbol):
@@ -1010,7 +1003,6 @@ def tlsBound (y : Symbol) : Bool :=
   y.size == 0 && y.shndx < SHN_LORESERVE &&
     match f.sections[y.shndx]? with
     | some s => (y.type == STT_NOTYPE && ((s.tls && ((y.name == "__start_" ++ s.name && y.value == s.addr) ||
-        (y.name == "__stop_" ++ s.name && y.value == s.addr + s.size) ||
         (ldArrayBounds.contains y.name && y.value == (if s.nobits then s.addr else s.addr + s.size)) ||
         (("__start_".isPrefixOf y.name || "__stop_".isPrefixOf y.name) && y.value == s.addr + s.size))) ||
         (y.name == "__tdata_start" && f.segments.any fun g => g.type == PT_TLS && g.vaddr == y.value))) ||
@@ -2099,14 +2091,10 @@ def rawSections : R (List RawSection) := do
   pure kept
 
 /-- **The extent of `__dso_handle`** (milestone 6): GCC's `crtstuff.c`
-defines it as one pointer (`void *__dso_handle = &__dso_handle;`, in
-`.data.rel.ro` in a PIE's `crtbeginS.o`), but its symbol records size
-0. The check reads its 8 bytes, where they lie in one allocated
-section that is not thread-local, so that they are in the model's footprint (`Open.footprint`),
-which the environment never allocates over: a foreign function cannot
-announce that storage, read-only once the loader has protected
-`PT_GNU_RELRO` (#169's nineteenth review). Every other symbol keeps its
-`st_size`. -/
+defines it as one pointer, but its symbol records size 0; the
+definition below gives its extent, so that it is in the model's
+footprint (`Open.footprint`; #169's nineteenth review). Every other
+symbol keeps its `st_size`. -/
 def dsoHandleSize (s : Symbol) : Nat :=
   if s.name == "__dso_handle" && s.size == 0 &&
       f.sections.any (fun t => t.alloc && !t.tls && t.addr ≤ s.value && s.value + 8 ≤ t.addr + t.size) then 8
