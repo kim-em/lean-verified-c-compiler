@@ -2001,23 +2001,36 @@ theorem cplx_boundary (L : Linked) (E : EnvSpec) (log : List Event) (u₀ : Nat)
       simp [Passable, Val.Indet]⟩⟩
 
 
-/-- A call into the unit from the environment (a callback) with a
-complex parameter is as one with a `long double` parameter
-(`SemTestsFloat.callIn_flt_readable`): the complex argument is not read
-(`noAbiTy`), so `[i, x]` is readable for parameters `(int, double
-_Complex)` with any `x`, and the call is outside the domain rather than
-the environment's violation; the empty list, of the wrong arity, is the
-environment's violation. -/
-theorem callIn_cplx_readable (L : Linked) (hT : L.target = T) (E : EnvSpec) (log : List Event)
-    {stk m f ops u d body m₁} (i : BitVec 32) (x : AbiVal) (hops : m.EnvOps E.imageArea ops m₁)
-    (ht : CallInTarget L m f u d body) (hp : body.params.toList.map (·.incoming.ty.nonAtomic) = [.int .int, .complex .double]) :
-    ArgsReadable L.target (L.comps u) (L.enums u) m₁ [.int .int, .complex .double] [.mk 32 i, x] ∧
-      EnvViolation L E log stk m (.callIn f [] ops) := by
-  refine ⟨?_, .inr ⟨m₁, hops, .inr (.inr ⟨u, d, body, ht, by rw [hp]; simp [ArgsReadable]⟩)⟩⟩
-  have hi : noAbiTy L.target (.int .int) = false := rfl
-  have hc : noAbiTy L.target (.complex .double) = true := rfl
-  simp only [ArgsReadable, hi, hc, Bool.false_eq_true, ↓reduceIte, and_true]
-  exact ⟨_, _, OfAbi.int (n := 4) (by decide) rfl (by rw [hT]; rfl)⟩
+/-- **A call in to a function with a complex parameter is outside the
+ABI relation's domain**, as one with a `long double` parameter
+(`SemTestsFloat.callIn_flt_uncovered`; `DefCovered`: a complex type is
+no `abiScalar` until its SysV classes come): its event is
+`callInUncovered`, the environment's violation, with operations it
+keeps; a `callIn` there is impossible, of any arguments (`CallInShape`),
+and no step takes one. -/
+theorem callIn_cplx_uncovered (L : Linked) (hT : L.target = T) (E : EnvSpec) (log : List Event)
+    {stk m m₁ f ops u d body q} (hops : m.EnvOps E.imageArea ops m₁) (ht : CallInTarget L m f u d body)
+    (huniq : ∀ u' d' body', CallInTarget L m f u' d' body' → u' = u ∧ body' = body)
+    (hq : q ∈ body.params.toList) (hl : q.incoming.ty = .complex .double) (args : List AbiVal) :
+    EnvViolation L E log stk m (.callInUncovered f ops) ∧ ¬ EnvViolation L E log stk m (.callIn f args ops) ∧
+      ∀ s, ¬ Step L E log (.wait stk m) (some (.callIn f args ops)) s := by
+  have hnc : ∀ u' d' body', CallInTarget L m f u' d' body' →
+      DefCovered L.target (L.comps u') (L.enums u') d'.type body' = false := by
+    intro u' d' body' h
+    obtain ⟨rfl, rfl⟩ := huniq u' d' body' h
+    simp only [DefCovered, Bool.and_eq_false_iff, List.all_eq_false]
+    exact .inr ⟨q, hq, by rw [hl, hT]; simp [show abiScalar T (L.enums u') (.complex .double) = false from rfl]⟩
+  have hns : ¬ CallInShape L m f args := by
+    rintro (hn | ⟨u', d', body', h, hc, -⟩)
+    · exact hn ⟨_, _, _, ht⟩
+    · rw [hnc _ _ _ h] at hc; cases hc
+  refine ⟨⟨⟨u, d, body, ht, hnc _ _ _ ht⟩, .inr ⟨m₁, hops⟩⟩, fun h => hns h.1, fun s h => ?_⟩
+  cases h with
+  | callIn _ h hc => rw [hnc _ _ _ h] at hc; cases hc
+  | callInVol _ h hc => rw [hnc _ _ _ h] at hc; cases hc
+  | callInUB _ h hc => rw [hnc _ _ _ h] at hc; cases hc
+  | envBad h => exact hns h.1
+  | asmBad h => cases h
 
 /-- A complex argument, parameter or result is passed as any scalar is:
 it is passable (`Passable`, which calls and returns require, unless

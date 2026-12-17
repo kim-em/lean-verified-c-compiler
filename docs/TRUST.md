@@ -105,6 +105,12 @@ units; to conclude that an executable `lean-cc` produced behaves as its
 C source, one trusts:
 - the frontend's elaboration of the C text into `Ast.Program`
   (lean-c-frontend), and the external preprocessor when it is used;
+- the frontend's private header cache (`CFrontend.Headers.directory`,
+  under `XDG_CACHE_HOME` or `HOME`'s `.cache`) holding only the bundled
+  headers: the frontend rewrites each bundled header whose text differs
+  from its own on every run (`Headers.materialiseIn`), but it does not
+  remove other files there, which its include search finds, at a compile
+  and at the linked-image check's replay alike;
 - the specification: the C semantics, the target lifting and Kraken
   (above), and its known weaknesses (below);
 - the asm library's printer (`VerifiedAsm.Program.print`: that the text
@@ -555,6 +561,21 @@ dependencies (through `checkAt`), but `checkAt false` never takes them;
 floats PR 3b-2 states its lowering proofs over `InSliceAt true` and
 `TypedAt true`.
 
+**Definitions the ABI relation covers** (decision 50, PR C1; a trusted
+narrowing of `InSlice`). `Slice.checkAt` rejects every function
+definition that `C.DefCovered` (with `Target.x86_64_linux` and the
+unit's composite and enum tables) does not cover, with the id
+`slice.abi` (`Slice.checkCovered`). The predicate is `DefCovered`
+itself, not an approximation of it, so the two cannot drift apart. The
+environment may call any shared definition, and the C semantics makes a
+call in to an uncovered one the environment's violation
+(`callInUncovered`), so the compiled code's behaviour there would be
+unconstrained. Most of what `DefCovered` excludes the slice already
+rejects; what it adds in practice is a `va_list` parameter. The
+correctness proofs read `DefCovered` from `InSlice`. Mutants
+`c1-slice-abi` and `c1-slice-abi-unchecked`, killed by
+`IntakeTests.valist_param_rejected` and `valist_param_check`.
+
 **Totality against the frontend's `WellTyped`** (PLAN.md, *Totality*;
 PR 21's fourth review). `TotalWTStatement compile := TotalStatement compile (fun p =>
 WellTyped x86_64_linux p ∧ InSlice p ∧ Bounds p ∧ Names p)` states it
@@ -901,6 +922,42 @@ its boundary assumes of the other code in the process:
   libraries: `main` returns into `libc.so.6`'s `__libc_start_call_main`
   (lane D). The single `envRet` of the milestone-2 lifting
   is not used.
+- **The shape of a call in or a return (decision 50).** A call in whose
+  argument count or shapes (`AbiShape`: an integer width, an SSE width,
+  an aggregate size) differ from the definition's parameters, and a
+  return from the environment (`extRet`) whose shape differs from the
+  pending call's result type,
+  cannot happen (`CallInShape`, `RetShape`, `tyShape`): the register
+  file always holds some value of the right shape, so such an event is
+  not an environment violation, it is no event at all. A call in where
+  no function may be called (`CallInTarget` fails: the middle of a
+  function, or a static function's address the environment never saw)
+  is the environment's violation with any arguments, as before decision
+  50. This is the case "call-in at a non-exported entry; removed by C2
+  via AbiMatch": the trusted `Open.entriesOf` still offers static
+  functions as entries, and until `AbiMatch` relates machine call ins
+  to C events, this excused violation is how such a call in is matched.
+  C2 must turn it back into a real guarantee (follow-up on #248).
+  Mutants `c1-callinshape-no-target` and `c1-callinshape-any`. A call in to a
+  definition outside the covered domain (`DefCovered` false, e.g. a
+  `long double`, aggregate or enum parameter) at an address
+  `CallInTarget` accepts is the event `callInUncovered`, which carries no
+  arguments and is an environment violation unless a read in its
+  operations disagrees with memory before any violation (then, as for
+  every response, it is impossible; a mismatch after an earlier violation,
+  such as a zero-length allocation, is excused with the rest). A definition `CallInTarget` refuses (a variadic one, or a
+  static one the environment never saw) is a no-target `callIn`
+  violation instead. `AbiVal.unread` is a covered callback's stack argument whose
+  slot is not readable (unmapped, or outside the window the callee may
+  read), with the slot's shape; register slots are always readable. No
+  C step makes one and `OfAbi` reads none, so a call in that passes one
+  is the environment's violation, whether or not the callee uses the
+  parameter; a return or an `asm` block's end carrying one is impossible,
+  and `AccsMatch.vol` matches no volatile event of an `unread` value
+  (mutant `c1-accs-unread`).
+  `Event.forbidden` is never produced by a C step. Both are C-side
+  vocabulary for the trusted `AbiMatch` relation (PR C2), so they are
+  trusted text.
 - **Memory.** Unlisted, the environment changes only the free stack and
   bytes private to it (`Private`: outside the code, the guard, the stack,
   our units' pieces, the extent of every object symbol our units declare,

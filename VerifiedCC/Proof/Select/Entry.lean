@@ -81,6 +81,26 @@ theorem argsFit_of_types : ∀ (ps : List (SlotId × Sty)) (k : Nat) {vs : List 
         beq_iff_eq]
       exact ⟨by cases t' with | flt => cases hF.1 | _ => rfl, argsFit_of_types ps (k + 1) hF.2 h⟩
 
+/-- The shapes of the selected parameters are the flat ones'. -/
+theorem pparams_shapes : ∀ (ps : List (SlotId × Sty)) (k : Nat), ps.all (!·.2.isFlt) = true →
+    (pparams ps k).map (fun p => C.AbiShape.int p.1.n) = (ps.map (·.2)).map Cfg.shapeOf
+  | [], _, _ => rfl
+  | (s, t) :: ps, k, hF => by
+    simp only [List.all_cons, Bool.and_eq_true, Bool.not_eq_true'] at hF
+    have ih := pparams_shapes ps (k + 1) hF.2
+    simp only [pparams, List.zipIdx_cons, List.map_cons] at ih ⊢
+    rw [ih]
+    cases t with
+    | flt f => cases hF.1
+    | int w sg => rfl
+    | ptr => rfl
+
+/-- Arguments of the selected parameters' shapes (`Mx.ArgsShape`) are of
+the flat parameters' (`Cfg.ArgsFit`). -/
+theorem argsFit_of_argsShape {ps : List (SlotId × Sty)} {args : List C.AbiVal} (hF : ps.all (!·.2.isFlt) = true)
+    (h : ArgsShape (pparams ps 0) args) : Cfg.ArgsFit (ps.map (·.2)) args := by
+  unfold ArgsShape at h; unfold Cfg.ArgsFit; rw [← pparams_shapes ps 0 hF]; exact h
+
 theorem argsFit_ofAbiList : ∀ (ps : List (SlotId × Sty)) (k : Nat) {args : List C.AbiVal},
     ps.all (!·.2.isFlt) = true → argsFit (pparams ps k) args = true → ∃ vs, Cfg.ofAbiList (ps.map (·.2)) args = some vs
   | [], _, [], _, _ => ⟨[], rfl⟩

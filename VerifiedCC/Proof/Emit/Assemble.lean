@@ -275,7 +275,7 @@ theorem extIndirect_of {E : ECtx} (hD : ExtDecl E)
     ∀ u g args ret (x : BitVec 64) sym, CallIn E u (.callInd g args ret) →
       Mx.symAt E.P E.FL x.toNat = some sym → Mx.findDef E.P sym = none → sym.unit = none →
       Mx.declFits E.P sym.name args ret = true →
-      ∃ r, E.I.ext sym.name = some ⟨args.map (fun a => .int a.w.n), r.map .int⟩ ∧ (∀ p ∈ ret, r = some p.1.n) ∧
+      ∃ r, E.I.ext sym.name = some ⟨args.map (fun a => .int a.w.n), r.map .int⟩ ∧ r = ret.map (·.1.n) ∧
         args.length ≤ 6 ∧ E.I.base.addr sym.name = some (Int64.ofBitVec x) := by
   intro u g args ret x sym hc hsym hfd hun hfits
   have hal : args.length ≤ 6 := hArgs u g args ret hc
@@ -297,13 +297,11 @@ theorem extIndirect_of {E : ECtx} (hD : ExtDecl E)
     have := congrArg List.length hps; simp at this; omega
   have hext := hD u' un d hu hd hint (by rw [hnm]; exact hfd) hlen
   rw [hnm] at hext
-  refine ⟨d.sig.ret.map fun t => (Mx.width t).n, ?_, fun p hp => ?_, hal, hAddr nm x hadr⟩
-  · rw [hext]
-    have := congrArg (List.map Open.AbiSlot.int) hps
-    simp only [List.map_map, Function.comp_def] at this
-    simp only [Option.map_map, Function.comp_def, this]
-  rw [Option.mem_def] at hp; subst hp
-  simpa using hrs
+  refine ⟨d.sig.ret.map fun t => (Mx.width t).n, ?_, hrs, hal, hAddr nm x hadr⟩
+  rw [hext]
+  have := congrArg (List.map Open.AbiSlot.int) hps
+  simp only [List.map_map, Function.comp_def] at this
+  simp only [Option.map_map, Function.comp_def, this]
 
 /-! ## From the link -/
 

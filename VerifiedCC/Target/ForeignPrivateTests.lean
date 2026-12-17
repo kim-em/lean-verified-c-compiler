@@ -130,7 +130,7 @@ def nextFrame : Frame := .pending "next" [] [] intTy (.hole []) .discard .stop S
 the source has no object there. -/
 theorem listed_envBad : C.Step L2 EnvSpec.any [.extCall "next" []] (.wait [nextFrame] Mem.empty)
     (some (.extRet (some (.mk 32 1)) [.write 0x403000 1])) .envWrong :=
-  .envBad (.inl (.writeBad fun b blk base h => by simp [Mem.SharedAt, Mem.empty] at h))
+  .envBad ⟨rfl, .inl (.writeBad fun b blk base h => by simp [Mem.SharedAt, Mem.empty] at h)⟩
 
 /-- **The return with no listed operation is no violation**: it steps on,
 and no step on it is `envWrong`. -/
@@ -146,7 +146,7 @@ theorem unlisted_not_envBad :
   | extRet => nofun
   | extRetNoreturnUB _ _ _ hd => exact absurd hd (by decide +kernel)
   | envBad hv =>
-    rcases hv with hb | ⟨m₁, hm, hv⟩
+    rcases hv with ⟨-, hb | ⟨m₁, hm, hv⟩⟩
     · cases hb
     · cases hm
       rcases hv with hn | hn | ⟨f, args, hist, rt, e, c, k, a, stk', hs, hn⟩

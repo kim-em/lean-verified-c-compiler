@@ -2757,9 +2757,6 @@ mutations cover them).
 | `flt-fltout-pass` | C/Step | FltCallOut: an indeterminate argument is out | C/SemTestsFloat `not_fltCallOut_indet` | not measured |
 | `flt-fltout-nc` | C/Step | FltCallOut: conflicting operands are out | C/SemTestsFloat `not_fltCallOut_conflict` | not measured |
 | `flt-fneg-fmt` | C/Expr | Red.fneg: always binary64 | C/SemTestsFloat `fneg_zero` | not measured |
-| `flt-callin-bad` | C/Step | EnvViolation.callIn: unreadable floating arguments are a violation | C/SemTestsFloat `callIn_flt_not_bad` | not measured |
-| `flt-readable-flt` | C/Step | ArgsReadable: `long double` arguments read too | C/SemTestsFloat `callIn_flt_readable` | not measured |
-| `flt-readable-len` | C/Step | ArgsReadable: the argument count unchecked | C/SemTestsFloat `callIn_flt_readable` | not measured |
 | `flt-fltout-void` | C/Step | FltCallOut: a missing return value as an argument is out | C/SemTestsFloat `not_fltCallOut_void` | not measured |
 | `flt-decode-off` | C/Mem | Decode.flt: no decoding | C/SemTestsFloat `nan_round_trip` | not measured |
 | `flt-retoutub-indet` | C/Step | Step.retOutUB: an indeterminate `long double` return is out | C/SemTestsFloat `retOutUB_indet` | not measured |
@@ -3654,7 +3651,6 @@ whose tests changed). The third added `fcabi-toabi-f32-fmt`, killed.
 | `fcabi-ofabi-f64-int` | C/Value | OfAbi.f64: a `double` read from an INTEGER value | C/SemTestsFloat `ofAbi_flt` | not measured |
 | `fcabi-ofabi-f32-fmt` | C/Value | OfAbi.f32: any floating type reads 32 SSE bits | C/SemTestsFloat `ofAbi_class_mismatch` | not measured |
 | `fcabi-missingflt` | C/Step | ToAbiRet: no value for a `double` function that fell off its end | C/SemTestsFloat `toAbiRet_missing_dbl` | not measured |
-| `fcabi-readable-flt` | C/Step | ArgsReadable: no floating argument is readable | C/SemTestsFloat `callIn_dbl_readable` | not measured |
 | `fcabi-missingflt-f64` | C/Step | ToAbiRet.missingFlt: only a `double` function returns SSE bits after falling off its end | C/SemTestsFloat `toAbiRet_missing_dbl` | not measured |
 | `fcabi-toabi-f32-fmt` | C/Value | ToAbi.f32: a `float` value passed as a value of any floating type | C/SemTestsFloat `toAbi_flt_width` | not measured |
 
@@ -4420,7 +4416,7 @@ each batch was run once on its own.
 | `atom-promo-atomic` | C/Value | promoChanges: atomic parameter never promotes | C/SemTestsAtomics `atomic_promo` | not measured |
 | `atom-vol-silent` | C/Step | Step.atomic: volatile load or store also silent | C/SemTestsAtomics `atomic_vol_not_silent` | not measured |
 | `atom-callin-nonatomic` | C/Step | Step.callIn: atomic parameter type to OfAbiList | C/SemTestsFloat `callIn_dbl` (imported first; `SemTestsAtomics.callIn_atomic_param` checks it too) | not measured |
-| `atom-envviol-nonatomic` | C/Step | EnvViolation.callIn: atomic parameter type to ArgsReadable | C/SemTestsFloat `callIn_flt_not_bad` (imported first; `SemTestsAtomics.callIn_atomic_param` checks it too) | not measured |
+| `atom-envviol-nonatomic` | C/Step | EnvViolation.callIn: atomic parameter type to OfAbiList | C/SemTestsAtomics `callIn_atomic_param` | not measured |
 | `atom-ubsome-back` | C/Atomic | AtomicUBSome.farithBack: undefined when the result converts back | C/SemTestsAtomics `rmw_one_no_ubsome` | not measured |
 | `atom-casok-expected-val` | C/Atomic | AtomicStep.casOk: object's value for `*expected`'s in label | C/SemTestsAtomics `cas_ptr_provenance` | not measured |
 | `atom-volredex-store` | C/Atomic | AtomicVolRedex: volatile store not one | C/SemTestsAtomics `atomic_vol_store_not_silent` | not measured |
@@ -4585,7 +4581,6 @@ still refuses them. The named tests are in
 | `m4sv-toabi-expose` | C/Value | ToAbi.agg: exposes nothing | C/SemTestsStructAbi `toAbi_agg_ptr_exposes` | not measured |
 | `m4sv-padstore-frag` | C/Value | PadStore: a fragment kept in padding | C/SemTestsStructAbi `pad_store_no_frag` | not measured |
 | `m4sv-membervalagg-fp` | C/Expr | Red.memberValAgg: the value's footprint | C/SemTestsStructAbi `member_val_agg_source` | not measured |
-| `m4sv-envviolation-unit` | C/Step | EnvViolation.callIn: unit 0's table | C/SemTestsStructAbi `callIn_agg_unit_table` | not measured |
 | `m4sv-envviolation-extret-unit` | C/Step | EnvViolation.extRet: unit 0's table | C/SemTestsStructAbi `extRet_agg_unit_table` | not measured |
 | `m4sv-layoutsize` | C/Value | layoutSize: an array member has no storage size | C/SemTestsStructAbi `pad_at_md` | not measured |
 | `m4sv-layoutsize-float` | C/Value | layoutSize: no size for a long double member | C/SemTestsStructAbi `pad_at_ldouble` | not measured |
@@ -4607,7 +4602,6 @@ still refuses them. The named tests are in
 | `m4sv-extvaraggs-ub` | C/Step | Step.callUB: a structure variadic argument is undefined | C/SemTestsStructAbi `var_aggs_not_ub` | not measured |
 | `m4sv-aggnode-void` | C/Expr | AggNodeIn: assigning the missing value to an unlaid-out structure is stuck | C/SemTestsStructAbi `assign_enum_missing_node` | not measured |
 | `m4sv-intvolagg-ub` | C/Step | Step.callUB: a call with a volatile-member parameter is undefined | C/SemTestsStructAbi `int_vol_agg_not_ub` | not measured |
-| `m4sv-callin-volaggparams` | C/Step | Step.callInUB: a callback with a volatile-member parameter is undefined | C/SemTestsStructAbi `callIn_vol_agg_no_ub` | not measured |
 | `m4sv-initaggub-volfirst` | C/Step | Step.initAggUB: the missing value into a volatile-member structure is stuck | C/SemTestsStructAbi `init_vol_missing_wrong` | not measured |
 | `m4sv-aggnode-volfirst` | C/Expr | AggNodeIn: assigning the missing value to a volatile-member structure is stuck | C/SemTestsStructAbi `assign_vol_missing_node` | not measured |
 | `m4sv-laidout-fam` | C/Value | LaidOut: a flexible array member needs a size | C/SemTestsStructAbi `laidOut_fam` | not measured |
@@ -4623,7 +4617,6 @@ still refuses them. The named tests are in
 | `m4sv-initaggub-void` | C/Step | Step.initAggUB: the missing value into an unlaid-out structure is stuck | C/SemTestsStructAbi `init_enum_missing_wrong` | not measured |
 | `m4sv-initstore-volabove` | C/Step | Step.initStore: a structure store under a volatile object has a rule | C/SemTestsStructAbi `init_vol_outer_member_stuck` | not measured |
 | `m4sv-extret-step-unit` | C/Step | Step.extRet: unit 0's table | C/SemTestsStructAbi `extRet_agg_step` | not measured |
-| `m4sv-callin-step-unit` | C/Step | Step.callIn: unit 0's table | C/SemTestsStructAbi `callIn_agg_step` | not measured |
 | `m4sv-missingagg-size` | C/Step | ToAbiRet.missingAgg: any number of bytes | C/SemTestsStructAbi `toAbiRet_missing_agg` | not measured |
 | `m4sv-initagg-store` | C/Mem | InitAgg: stores nothing | C/SemTestsStructAbi `bind_agg_param` | not measured |
 
@@ -5061,8 +5054,6 @@ once the same way: both killed.
 | `ea-intenumcall-args` | C/Step | IntEnumCall: a call with too few arguments into such a definition is stuck | C/SemTestsEnumAbi `int_enum_arity_ub` | not measured |
 | `ea-intenumcall-pass` | C/Step | IntEnumCall: a call passing the missing value into a definition with an enumerated parameter is stuck | C/SemTestsEnumAbi `int_enum_param_missing_ub` | not measured |
 | `ea-intenumcall-passable` | C/Step | IntEnumCall: an indeterminate or dangling argument into such a definition is stuck | C/SemTestsEnumAbi `int_enum_param_unpassable_ub` | not measured |
-| `ea-callin-violation-enums` | C/Step | EnvViolation.callIn: a callback's arguments checked with unit 0's enum table | C/SemTestsEnumAbi `callIn_enum_unit_table` | not measured |
-| `ea-callinub-enumparam` | C/Step | Step.callInUB: a callback with an enumerated parameter is undefined | C/SemTestsEnumAbi `callIn_enum_param_no_ub` | not measured |
 | `ea-enumparams-atomic` | C/Step | EnumParams: an `_Atomic enum` parameter not counted | C/SemTestsEnumAbi `cba_atomic_not_ub` | not measured |
 | `ea-intenumcall-atomic` | C/Step | IntEnumCall: arguments compared with the atomic parameter types | C/SemTestsEnumAbi `cba_atomic_not_ub` | not measured |
 | `ea-intenumcall-knr-atomic` | C/Step | IntEnumCall: an old-style atomic parameter checked against its unpromoted type | C/SemTestsEnumAbi `cbka_knr_atomic_not_ub` | not measured |
@@ -5202,6 +5193,7 @@ test.
 | `m50-touches-hi` | Target/X64/Abi | Touches: an access must start below the range's start, not its end | Target/AbiTests `not_accsMatch_unmatched_vol` | not measured |
 | `m50-touches-lo` | Target/X64/Abi | Touches: an access straddling a range's start does not touch it | Target/AbiTests `not_accsMatch_unmatched_straddle` | not measured |
 | `m50-accs-skip` | Target/X64/Abi | AccsMatch: an unmatched access may touch a volatile range | Target/AbiTests `not_accsMatch_unmatched_vol` | not measured |
+| `c1-accs-unread` | Target/X64/Abi | AccsMatch: a volatile event's value may be unread | Target/AbiTests `not_accsMatch_vol_unread` | not measured |
 | `m50-accs-bytes` | Target/X64/Abi | AccsMatch: a volatile access need not have the value's bytes | Target/AbiTests `not_accsMatch_vol_value` | not measured |
 | `m50-accs-kind` | Target/X64/Abi | AccsMatch: a read may be a volatile write | Target/AbiTests `not_accsMatch_kind` | not measured |
 | `m50-sig-ret` | C/AbiDomain | RetCovered: any result type is covered | Target/AbiTests `not_sigCovered_struct_ret` | not measured |
@@ -5296,6 +5288,97 @@ ImageTests, which ElfTests imports, is built first and fails first.
 | `d5-model-relro` | ImageCheck | modelWith: the foreign component carries none of the file's RELRO ranges | ImageTests `model_relro` | not measured |
 | `d5-model-nonempty` | ImageCheck | modelWith: the foreign component carries the file's empty RELRO ranges too | ImageTests `model_relro` | not measured |
 | `d5-model-dropped` | ImageCheck | modelWith: a RELRO range the link dropped is not refused | ImageTests `model_relro` | not measured |
+
+## The ABI relation's C side (decision 50, PR C1)
+
+The shape rule (`CallInShape`, `RetShape`), the event `callInUncovered`
+and the call-in steps' `DefCovered` premise in `C/Step.lean`, and the
+shapes (`AbiVal.shape`, `tyShape`) in `C/AbiDomain.lean`
+(docs/design/ABI-MATCH.md, section 4). Most are tested in
+`VerifiedCC/C/SemTestsAbiShape.lean`, which imports only the semantics;
+the rest by the slice tests whose behaviour they change.
+`c1-abity-unread` (`abiTy` of an unread value) was dropped before the
+first run: `valBytes` of an unread value is empty, so the mutant is
+equivalent.
+
+Nine older mutants were removed with their targets: `flt-callin-bad`,
+`flt-readable-flt`, `flt-readable-len` and `fcabi-readable-flt`
+mutated `ArgsReadable`, which is gone (a call in to a definition with
+a `long double` parameter is now `callInUncovered`, and the argument
+count is the shape rule's); `m4sv-envviolation-unit`,
+`m4sv-callin-step-unit` and `ea-callin-violation-enums` mutated the
+unit whose tables check a call in's aggregate or enum arguments, and
+`m4sv-callin-volaggparams` and `ea-callinub-enumparam` the
+`Step.callInUB` premises excluding volatile-member and enum
+parameters; a covered definition has no aggregate or enum parameter,
+so all five became equivalent. `c-r2-impossible-read`,
+`c-c4-area-step` and `atom-envviol-nonatomic` were re-anchored and
+their tests changed with the shape rule.
+
+All 27, with the twelve older mutants whose hunks or tests changed,
+were run together (`scripts/mutation_check.py -j 4`, without the
+artifact cache). Three escaped to another test: the two `nonatomic`
+mutants broke `callIn_dbl_readable` (imported before
+`SemTestsAtomics`), whose statement was then given per parameter so
+that it no longer depends on the spelling of the parameter types, and
+`c1-retshape-val` dropped `RetShape`'s use of `L` (a section variable,
+so the definition lost the argument) and now keeps it. Those three and
+the five mutants killed by `callIn_dbl_readable` were run again, and
+each of the 39 was killed by the named test.
+
+Codex's first review of PR #284 added `c1-retshape-unread`,
+`c1-asmviol-unread`, `c1-uncov-badops` and `c1-envviol-extret-conv`;
+they were run with the seven mutants whose tests changed with them
+(`asm-bad-ofabi`, `asm-bad-label`, `asm-violation-noblock`,
+`m4t-asm-start`, `m4t-asm-exit`, `c1-retshape-nopending`,
+`c1-tyshape-enum-complete`), and all eleven were killed by the named
+test.
+
+The intake's refusal of definitions outside `C.DefCovered` (a trusted
+narrowing of InSlice, `slice.abi`) added `c1-slice-abi` and
+`c1-slice-abi-unchecked`; both were killed by the named test. Where no
+function may be called, a call in with any arguments is a violation
+until C2 (a call in at a non-exported entry); `c1-callinshape-no-target`
+and `c1-callinshape-any` replace the two mutants of the canonical
+`callIn fa []` that rule had. `c1-accs-unread` drops `AccsMatch.vol`'s
+refusal of an `unread` value, which an empty access would otherwise
+match.
+
+| id | file | mutation | killing test | trusted/untrusted |
+|---|---|---|---|---|
+| `c1-callinshape-no-target` | C/Step | CallInShape: where no function may be called, only the empty argument list fits | C/SemTestsAbiShape `callIn_no_target` | not measured |
+| `c1-callinshape-any` | C/Step | CallInShape: any argument list fits at any address, a covered definition's too | C/SemTestsAbiShape `callIn_arity_impossible` | not measured |
+| `c1-callinshape-covered` | C/Step | CallInShape: a definition that is not covered has callIn shapes too | C/SemTestsStructAbi `callIn_agg_uncovered` | not measured |
+| `c1-callinshape-shapes` | C/Step | CallInShape: the arguments' shapes are not compared with the parameters' | C/SemTestsFloat `callIn_dbl_readable` | not measured |
+| `c1-callinshape-nonatomic` | C/Step | CallInShape: an atomic parameter's shape is its atomic type's (none) | C/SemTestsAtomics `callIn_atomic_param` | not measured |
+| `c1-retshape-void` | C/Step | RetShape: a void call cannot return | C/SemTestsAbiShape `extRet_void_violation` | not measured |
+| `c1-retshape-val` | C/Step | RetShape: a result of any shape fits | C/SemTestsEnumAbi `ext_enum_ret_bad_width` | not measured |
+| `c1-retshape-mismatch` | C/Step | RetShape: a void result of a value call, or a value of a void call, fits | C/SemTestsAbiShape `extRet_missing_impossible` | not measured |
+| `c1-retshape-unit` | C/Step | RetShape: the result's shape is read with unit 0's tables | C/SemTestsEnumAbi `extRet_enum_unit_table` | not measured |
+| `c1-retshape-nopending` | C/Step | RetShape: with no pending call, no return is possible | C/SemTestsAbiShape `extRet_no_pending_violation` | not measured |
+| `c1-retshape-nonatomic` | C/Step | RetShape: an atomic result's shape is its atomic type's (none) | C/SemTestsAbiShape `extRet_atomic_result` | not measured |
+| `c1-envviol-extret-shape` | C/Step | EnvViolation.extRet: an ill-shaped return is the environment's violation | C/SemTestsEnumAbi `ext_enum_ret_bad_width` | not measured |
+| `c1-envviol-callin-shape` | C/Step | EnvViolation.callIn: an ill-shaped call in is the environment's violation | C/SemTestsFloat `callIn_dbl_readable` | not measured |
+| `c1-uncov-covered` | C/Step | EnvViolation.callInUncovered: a covered definition's call in may be callInUncovered | C/SemTestsAbiShape `callInUncovered_covered` | not measured |
+| `c1-uncov-target` | C/Step | EnvViolation.callInUncovered: an address where no function may be called is uncovered | C/SemTestsAbiShape `callInUncovered_no_target` | not measured |
+| `c1-uncov-ops` | C/Step | EnvViolation.callInUncovered: a call in whose read disagrees with memory is a violation | C/SemTestsAbiShape `callInUncovered_impossible_ops` | not measured |
+| `c1-step-callin-covered` | C/Step | Step.callIn: a call in may enter a definition that is not covered | C/SemTestsAbiShape `callIn_uncovered_no_step` | not measured |
+| `c1-step-callinvol-covered` | C/Step | Step.callInVol: a call in may enter a definition that is not covered | C/SemTestsAbiShape `callIn_uncovered_no_step` | not measured |
+| `c1-step-callinub-covered` | C/Step | Step.callInUB: a call in to a definition that is not covered may be undefined | C/SemTestsAbiShape `callIn_uncovered_no_step` | not measured |
+| `c1-shape-unread` | C/AbiDomain | AbiVal.shape: an unpassed argument is INTEGER, of either class | C/SemTestsFloat `callIn_dbl_readable` | not measured |
+| `c1-tyshape-int` | C/AbiDomain | tyShape: every integer type is 64 bits | C/SemTestsFloat `callIn_dbl_readable` | not measured |
+| `c1-tyshape-ptr` | C/AbiDomain | tyShape: a pointer is 32 bits | C/SemTestsAbiShape `callIn_ptr_unread` | not measured |
+| `c1-tyshape-f32` | C/AbiDomain | tyShape: a float is 64 SSE bits | C/SemTestsAbiShape `callIn_float_unread` | not measured |
+| `c1-tyshape-f64` | C/AbiDomain | tyShape: a double is INTEGER | C/SemTestsFloat `callIn_dbl_readable` | not measured |
+| `c1-tyshape-agg` | C/AbiDomain | tyShape: a structure or union has no shape | C/SemTestsAbiShape `extRet_agg_violation` | not measured |
+| `c1-tyshape-enum-complete` | C/AbiDomain | tyShape: an incomplete enumerated type has its placeholder's shape | C/SemTestsAbiShape `extRet_incomplete_enum` | not measured |
+| `c1-tyshape-enum-int` | C/AbiDomain | tyShape: a complete enumerated type is 32 bits, whatever its compatible type | C/SemTestsAbiShape `extRet_packed_enum` | not measured |
+| `c1-retshape-unread` | C/Step | RetShape: a return may carry an unread result | C/SemTestsAbiShape `extRet_unread_impossible` | not measured |
+| `c1-asmviol-unread` | C/Step | AsmViolation: an asm block's end may carry an unread output | C/SemTestsAbiShape `asmRet_unread_impossible` | not measured |
+| `c1-uncov-badops` | C/Step | EnvViolation.callInUncovered: operations the environment may not make are no violation | C/SemTestsAbiShape `callInUncovered_bad_ops` | not measured |
+| `c1-envviol-extret-conv` | C/Step | EnvViolation.extRet: a well-shaped result that is no value of the type is no violation | C/SemTestsAbiShape `extRet_bool_invalid` | not measured |
+| `c1-slice-abi` | Frontend/Slice | checkCovered: a definition outside DefCovered is in the slice | IntakeTests `valist_param_rejected` | not measured |
+| `c1-slice-abi-unchecked` | Frontend/Slice | checkAt: definitions are not checked against DefCovered | IntakeTests `valist_param_check` | not measured |
 
 ## Milestone 4, volatile, part (c1): a non-volatile access to a volatile object
 

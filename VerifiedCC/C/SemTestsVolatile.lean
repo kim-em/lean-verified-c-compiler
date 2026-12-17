@@ -1132,7 +1132,7 @@ theorem knr_float_callIn_linked (log : List Event) :
         (.stmt knrBody.body (.endBlock [1] .stop) a₁ (recordEv [] (.callIn 64 [.sse 64 d2p24p1] [])) m₁) ∧
       ∀ bk, m₁.blocks 1 = some bk → Mem.getBytes bk 0 4 = ([0, 0, 0x80, 0x4B] : List (BitVec 8)).map .int := by
   obtain ⟨a₁, m₁, hb, hm⟩ := knr_float_bind_linked
-  refine ⟨a₁, m₁, .callIn trivial ⟨0, _, "g", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ .nil ?_ rfl hb, hm⟩
+  refine ⟨a₁, m₁, .callIn trivial ⟨0, _, "g", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ rfl .nil ?_ rfl hb, hm⟩
   show OfAbiList LK.target (LK.comps 0) (LK.enums 0) mK [.float .double] _ _ _
   exact .cons (.f64 rfl) .nil
 
@@ -1145,7 +1145,7 @@ theorem knr_float_callIn_linked_no_ub (log : List Event) :
     ¬ Step LK EnvSpec.any log (.wait [] mK) (some (.callIn 64 [.sse 64 d2p24p1] [])) .wrong := by
   intro h
   cases h with
-  | callInUB _ ht hops hv _ _ _ hno =>
+  | callInUB _ ht _ hops hv hno =>
     obtain ⟨b, blk, f, hb, -, -, ha, hk, hd, -⟩ := ht
     by_cases h0 : b = 0
     · subst h0
@@ -1161,6 +1161,40 @@ theorem knr_float_callIn_linked_no_ub (log : List Event) :
         obtain ⟨a₁, m₁, hb', -⟩ := knr_float_bind_linked
         exact hno ⟨a₁, m₁, [1], hb'⟩
     · simp [mK, h0] at hb
+
+/-- `g` is the only function the environment may call at 64. -/
+theorem knr_target_unique {u d body} (h : CallInTarget LK mK 64 u d body) :
+    u = 0 ∧ d = knrDecl ∧ body = knrBody := by
+  obtain ⟨b, blk, f, hb, -, -, -, hk, hd, -⟩ := h
+  by_cases h0 : b = 0
+  · subst h0
+    simp only [mK, ite_true, Option.some.injEq] at hb
+    subst hb
+    cases hk
+    cases hd
+    exact ⟨rfl, rfl, rfl⟩
+  · simp [mK, h0] at hb
+
+/-- **A forbidden callback of `g` with an SSE `double` is the
+environment's violation**: the shape rule reads `g`'s parameter with the
+type it receives, the promoted `double` (C17 6.5.2.2p6), so the SSE64
+argument has the right shape and the forbidding contract decides. -/
+theorem knr_float_callIn_forbidden (E : EnvSpec) (log : List Event)
+    (hc : ¬ E.topLevel log (.callIn 64 [.sse 64 d2p24p1] [])) :
+    EnvViolation LK E log [] mK (.callIn 64 [.sse 64 d2p24p1] []) :=
+  ⟨.inr ⟨0, knrDecl, knrBody, ⟨0, _, "g", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩, by decide +kernel, rfl⟩,
+    .inr ⟨mK, .nil, .inl hc⟩⟩
+
+/-- **The same callback with an SSE `float` is impossible**, not a
+violation, whatever the contract: `g`'s `float` parameter is received as
+a `double`, so a 32-bit SSE argument has the wrong shape. -/
+theorem knr_float_callIn_sse32_impossible (E : EnvSpec) (log : List Event) (x : BitVec 32) :
+    ¬ EnvViolation LK E log [] mK (.callIn 64 [.sse 32 x] []) := by
+  rintro ⟨hn | ⟨u, d, body, h, -, hsh⟩, -⟩
+  · exact hn ⟨0, knrDecl, knrBody, ⟨0, _, "g", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩⟩
+  · obtain ⟨rfl, rfl, rfl⟩ := knr_target_unique h
+    rw [show [AbiVal.sse 32 x].map (fun a => some a.shape) = [some (AbiVal.sse 32 0).shape] from rfl] at hsh
+    exact absurd hsh (by decide +kernel)
 
 /-- **A call of `g` from the units with the `double` `16777217.0`
 enters its body** (`CallStep.internal`), `x` holding `16777216.0f`:

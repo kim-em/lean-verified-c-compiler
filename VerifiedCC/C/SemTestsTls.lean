@@ -1261,7 +1261,7 @@ theorem atexit_reads_main_tls :
     ⟨_, .step (.callIn (u := 0) (d := hFd) (body := hBody)
         (show ContractOK exitE (logH ++ [.extCall "exit" [.mk 32 0]]) [exitFrame (.mk 32 0) aMain] (.callIn 64 [] []) from
           fun _ => ⟨[], [.extCall "exit" [.mk 32 0]], rfl⟩)
-        ⟨3, hBlk, "h", hh, rfl, rfl, rfl, rfl, rfl, rfl⟩ .nil .nil rfl .nil)
+        ⟨3, hBlk, "h", hh, rfl, rfl, rfl, rfl, rfl, rfl⟩ rfl .nil .nil rfl .nil)
       (by simp) (fun _ _ _ _ _ h' => by cases h') (fun _ _ _ _ _ _ _ _ _ _ _ h' => by cases h')
       (fun _ _ h' => by cases h'), ?_⟩, fun h => absurd (h rfl) (by decide), fun h => absurd (h rfl) (by decide)⟩
   · simp only [Mem.locOf, (hc.1 0 xBlk rfl).2.2.2 16 rfl]
@@ -1760,15 +1760,16 @@ theorem thread_start_not_permitted (A : Nat → Prop) (m m' : Mem) (ops : List E
 
 /-- **A response that starts a thread leads to `envWrong`**: the return
 of an external call (`pthread_create` returning after starting one) ... -/
-theorem thread_start_envWrong (L : Linked) (E : EnvSpec) (stk : List Frame) (m : Mem) (v : Option AbiVal) :
-    Step L E log (.wait stk m) (some (.extRet v [.threadStart])) .envWrong :=
-  .envBad (Or.inl .threadStart)
+theorem thread_start_envWrong (L : Linked) (E : EnvSpec) (stk : List Frame) (m : Mem) (v : Option AbiVal)
+    (hv : RetShape L stk v) : Step L E log (.wait stk m) (some (.extRet v [.threadStart])) .envWrong :=
+  .envBad ⟨hv, Or.inl .threadStart⟩
 
 /-- ... and a call into the units made after starting one (a call from
 another thread is indistinguishable from it). -/
 theorem thread_start_callIn_envWrong (L : Linked) (E : EnvSpec) (stk : List Frame) (m : Mem) (fa : Nat)
-    (args : List AbiVal) : Step L E log (.wait stk m) (some (.callIn fa args [.threadStart])) .envWrong :=
-  .envBad (Or.inl .threadStart)
+    (args : List AbiVal) (ha : CallInShape L m fa args) :
+    Step L E log (.wait stk m) (some (.callIn fa args [.threadStart])) .envWrong :=
+  .envBad ⟨ha, Or.inl .threadStart⟩
 
 /-- **The refusal rests on the announcement.** A contract for a
 thread-creating function that requires the announcement in its success
@@ -1781,10 +1782,11 @@ def createContract : Contract :=
 def EC : EnvSpec := { contract := fun f => if f = "pthread_create" then createContract else Contract.any }
 
 theorem thread_create_unannounced_envWrong (L : Linked) (args : List AbiVal) (hist : List Event)
-    (rt : QualType) (e : RExpr) (c : ExprCont) (k : Cont) (a : Act) (stk : List Frame) (m : Mem) :
+    (rt : QualType) (e : RExpr) (c : ExprCont) (k : Cont) (a : Act) (stk : List Frame) (m : Mem)
+    (hv : RetShape L (.pending "pthread_create" args hist rt e c k a :: stk) (some (.mk 32 0))) :
     Step L EC log (.wait (.pending "pthread_create" args hist rt e c k a :: stk) m)
       (some (.extRet (some (.mk 32 0)) [])) .envWrong :=
-  .envBad (Or.inr ⟨m, .nil, Or.inr (Or.inl fun h => by simpa using h [] rfl)⟩)
+  .envBad ⟨hv, Or.inr ⟨m, .nil, Or.inr (Or.inl fun h => by simpa using h [] rfl)⟩⟩
 
 /-- ... while under the most general specification (`EnvSpec.any`) the
 same unannounced success is an ordinary return (`Step.extRet`): the
@@ -1812,7 +1814,7 @@ main thread has no step but `envWrong` (`Mem.AsmBadOps.threadStart`,
 theorem asm_thread_envWrong (L : Linked) (E : EnvSpec) (info : CFrontend.Ast.AsmInfo)
     (ins : List (Option AbiVal)) (hist : List Event) (rs : List AsmRegion) (ds : List (Ptr × QualType))
     (k : Cont) (a : Act) (stk : List Frame) (m : Mem) (outs : List AbiVal) (s' : State)
-    (op : EnvOp) (hop : op = .threadStart ∨ op = .threadExit) :
+    (op : EnvOp) (hop : op = .threadStart ∨ op = .threadExit) (houts : ∀ v ∈ outs, v.isUnread = false) :
     (∀ m', ¬ m.AsmOps E.imageArea (asmMemory info) rs [op] m') ∧
       Step L E log (.wait (.asm info ins hist rs ds k a :: stk) m) (some (.asmStep [op])) .envWrong ∧
       Step L E log (.wait (.asm info ins hist rs ds k a :: stk) m) (some (.asmRet outs [op] none)) .envWrong ∧
@@ -1824,7 +1826,7 @@ theorem asm_thread_envWrong (L : Linked) (E : EnvSpec) (info : CFrontend.Ast.Asm
     · exact .threadExit
   have hok : ∀ m', ¬ m.AsmOps E.imageArea (asmMemory info) rs [op] m' := by
     rcases hop with rfl | rfl <;> intro _ h <;> cases h
-  refine ⟨hok, Step.asmBad (Or.inl hbad), Step.asmBad (Or.inl hbad), fun h => ?_⟩
+  refine ⟨hok, Step.asmBad (Or.inl hbad), Step.asmBad ⟨houts, Or.inl hbad⟩, fun h => ?_⟩
   cases h with
   | asmStep _ h => exact (hok _ h).elim
   | asmBad | envBad => rfl

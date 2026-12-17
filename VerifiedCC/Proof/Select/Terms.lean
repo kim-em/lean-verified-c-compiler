@@ -198,16 +198,19 @@ theorem low_setWidth (w : Bits) (x : BitVec w.n) : low w (x.setWidth 64) = x := 
   have : w.n ≤ 64 := by cases w <;> decide
   simp only [low]; rw [BitVec.setWidth_setWidth_of_le x this, BitVec.setWidth_eq]
 
-theorem resultIn_exists (ρ0 : Regs) : ∀ (ret : Option (Bits × VReg)) (v : Option C.AbiVal), ∃ ρ, ResultIn ρ0 ρ ret v
+theorem resultIn_exists (ρ0 : Regs) :
+    ∀ (ret : Option (Bits × Option VReg)) (v : Option C.AbiVal), ∃ ρ, ResultIn ρ0 ρ ret v
   | none, _ => ⟨ρ0, rfl⟩
-  | some (_, r), none => ⟨ρ0.set r 0, 0, rfl, fun _ h => by cases h⟩
-  | some (_, r), some (.sse ..) => ⟨ρ0.set r 0, 0, rfl, fun _ h => by cases h⟩
-  | some (w, r), some (.mk n x) => by
+  | some (_, none), _ => ⟨ρ0, rfl⟩
+  | some (_, some r), none => ⟨ρ0.set r 0, 0, rfl, fun _ h => by cases h⟩
+  | some (_, some r), some (.sse ..) => ⟨ρ0.set r 0, 0, rfl, fun _ h => by cases h⟩
+  | some (_, some r), some (.unread ..) => ⟨ρ0.set r 0, 0, rfl, fun _ h => by cases h⟩
+  | some (w, some r), some (.mk n x) => by
       by_cases h : n = w.n
       · subst h
         exact ⟨ρ0.set r (x.setWidth 64), _, rfl, fun x' h' => by cases h'; exact low_setWidth w x⟩
       · exact ⟨ρ0.set r 0, 0, rfl, fun x' h' => by cases h'; exact absurd rfl h⟩
-  | some (_, r), some (.agg _) => ⟨ρ0.set r 0, 0, rfl, fun _ h => by cases h⟩
+  | some (_, some r), some (.agg _) => ⟨ρ0.set r 0, 0, rfl, fun _ h => by cases h⟩
 
 /-- A return value in registers. -/
 def RetHold (ρ : Regs) : Option (Bits × VReg) → Option FVal → Prop
@@ -223,15 +226,17 @@ theorem RetHold.abi {ρ : Regs} : ∀ {mv : Option (Bits × VReg)} {r : Option F
   | none, some _, h | some _, none, h => h.elim
 
 theorem ret_regs {S : List (Nat × Sty)} {ρs ρc ρ : Regs} {mv : Option (Bits × VReg)} {r : Option FVal}
-    {env temps : FTemps} {dst : Option ATemp} (hret : RetHold ρs mv r) (hset : Cfg.setDst env dst r = some temps)
-    (hres : ResultIn ρc ρ (selDst dst) (mv.map fun (w, r) => C.AbiVal.mk w.n (low w (ρs r))))
+    {env temps : FTemps} {dst : Option ATemp} {fret : Option Sty} (hfd : ∀ d, dst = some d → fret = some d.1)
+    (hret : RetHold ρs mv r) (hset : Cfg.setDst env dst r = some temps)
+    (hres : ResultIn ρc ρ (selDst fret dst) (mv.map fun (w, r) => C.AbiVal.mk w.n (low w (ρs r))))
     (hon : RegsOn S (ofFTemps env) ρc) : RegsOn S (ofFTemps temps) ρ := by
   cases dst with
   | none =>
     simp only [Cfg.setDst, Option.some.injEq] at hset; subst hset
-    simp only [selDst, ResultIn] at hres; subst hres; exact hon
+    cases fret <;> (simp only [selDst, Option.map, ResultIn] at hres; subst hres; exact hon)
   | some d =>
     obtain ⟨t', x'⟩ := d
+    rw [hfd _ rfl] at hres
     cases r with
     | none => simp [Cfg.setDst] at hset
     | some rv =>
@@ -287,15 +292,16 @@ theorem ret_code (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) {k : Nat} {a : 
 /-- The destination of a `ret none` of a non-`void` function: any bits
 of the return type, as `Mx` leaves them in the register. -/
 theorem missing_regs {S : List (Nat × Sty)} {ρc ρ : Regs} {env : FTemps} {dst : Option ATemp} {t : Sty}
-    {x0 : BitVec t.width} (hs : (Cfg.setDst env dst (some ⟨t, x0⟩)).isSome)
-    (hres : ResultIn ρc ρ (selDst dst) none) (hon : RegsOn S (ofFTemps env) ρc) :
+    {x0 : BitVec t.width} {fret : Option Sty} (hfd : ∀ d, dst = some d → fret = some d.1)
+    (hs : (Cfg.setDst env dst (some ⟨t, x0⟩)).isSome)
+    (hres : ResultIn ρc ρ (selDst fret dst) none) (hon : RegsOn S (ofFTemps env) ρc) :
     ∃ x temps, Cfg.setDst env dst (some ⟨t, x⟩) = some temps ∧ RegsOn S (ofFTemps temps) ρ := by
   cases dst with
   | none =>
-    simp only [selDst, ResultIn] at hres; subst hres
-    exact ⟨x0, env, rfl, hon⟩
+    cases fret <;> (simp only [selDst, Option.map, ResultIn] at hres; subst hres; exact ⟨x0, env, rfl, hon⟩)
   | some d =>
     obtain ⟨t', z⟩ := d
+    rw [hfd _ rfl] at hres
     simp only [Cfg.setDst] at hs
     split at hs
     · rename_i h; subst h
@@ -348,8 +354,8 @@ theorem item_ret_missing (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) {k : Na
       cases hsr with
       | cons hfr hrest hout =>
         cases hfr with
-        | @internal kc c' fc dst rest fterm' hc hbody =>
-          obtain ⟨x, temps, htemps, hregs⟩ := missing_regs (hset fc dst rest fterm' _ rfl) hρ hc.on.regs
+        | @internal kc c' fc dst _ rest fterm' hc hbody hfd =>
+          obtain ⟨x, temps, htemps, hregs⟩ := missing_regs hfd (hset fc dst rest fterm' _ rfl) hρ hc.on.regs
           refine ⟨_, _, Plus.single' (l := none) (Cfg.FStep.retInternalMissing ht (hfm hfm') htemps),
             R.rs <| R.bnd (k := kc) (a := { cc with regs := _, heap := a.heap }) ?_⟩
           exact { code := rfl, term := rfl, act := hc.updateH hregs hB.act.heap, body := hbody, srel := hrest,
@@ -411,10 +417,10 @@ theorem item_ret (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) {k : Nat} {a : 
       cases hsr with
       | cons hfr hrest hout =>
         cases hfr with
-        | @internal kc c' fc dst rest fterm' hc hbody =>
+        | @internal kc c' fc dst _ rest fterm' hc hbody hfd =>
           have hs' := hset fc dst rest fterm' _ rfl
           obtain ⟨temps, htemps⟩ := Option.isSome_iff_exists.mp hs'
-          have hregs := ret_regs hret htemps hρ hc.on.regs
+          have hregs := ret_regs hfd hret htemps hρ hc.on.regs
           refine ⟨_, _, Plus.single' (l := none) (Cfg.FStep.retInternal hr hsig (hfm hfm') htemps),
             R.rs <| R.bnd (k := kc) (a := { cc with regs := _, heap := a.heap }) ?_⟩
           exact { code := rfl, term := rfl, act := hc.updateH hregs hA.heap, body := hbody, srel := hrest,
