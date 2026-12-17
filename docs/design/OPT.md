@@ -184,11 +184,11 @@ reads its callees). Provisionally (`Compile/Opt/Pass.lean`,
 
 ```lean
 /-- What every pass may assume of its input and must establish of its
-output: the facts the rest of the chain and totality need. -/
+output: the target-independent facts the rest of the chain and
+totality need. -/
 structure Opt.Pre (g : Cfg.Unit) : Prop where
   ok     : Cfg.Ok g                                    -- selection, the bridge
   nodup  : ∀ f ∈ g.funcs, ∀ lb ∈ f.blocks, lb.2.params.Nodup   -- Ssa.correct, selection
-  shape  : X64.Select.ShapeExtra g                     -- checkLinearised
   prog   : progExtra g = true                          -- checkLinearised, Bridge.ProgOk
   slots  : Opt.SlotDisc g                              -- section 2.2
 
@@ -288,9 +288,14 @@ callee reference was already a reference of the same unit, so
 `callDeclared` and `NamesOk` still hold. Linkage references are kept
 exactly.
 
-`ShapeExtra` is the x86-64 selection's own premise, so `Pre` is the
-x86-64 instance. A second back end (milestone 13) states its own `Pre`
-with the same fields.
+**Back-end facts are separate.** `ShapeExtra` (checked by
+`checkLinearised`) is the x86-64 selection's own premise, so it is not in
+`Opt.Pre`, and `correct` does not assume it: the refinement on `Cfg.lts`
+is target-independent. Each back end adds its own preservation
+obligation for its pass list, for x86-64 `Opt.X64Keeps P : ∀ g,
+ShapeExtra g → ShapeExtra (P.unit g)`, proved for each pass the x86-64
+pipeline runs. A second back end (milestone 13) adds its own obligation
+and reuses every pass's `correct` unchanged.
 
 **How a pass joins the chain.** SSA.md 8.1's chain gains one link, in
 `Main/Compose.lean`, between the bridge and SSA construction:
@@ -310,7 +315,7 @@ The bridge's premises on `gs₁` come from the contract:
 | `FreshAllocs' gs₁ E m₀` | `Pre.slots` of every unit of the link (section 2.2) |
 
 Selection's premises, `Cfg.Ok` and `ShapeExtra`, are `Pre.ok` and
-`Pre.shape`. **Selection per unit.** `Select.correct_with` today selects
+`Opt.X64Keeps`. **Selection per unit.** `Select.correct_with` today selects
 every unit of the link with one list of optional rules. With mixed
 levels, an `-O0` unit is selected with none and an `-O1` unit with its
 level's rules, and B3 changes terminator lowering by level. PR 1
@@ -340,8 +345,12 @@ replays each unit at its recorded level, and tests a checked separate
 link of an `-O0` object with an `-O1` object. The explicit-source image
 check (`lean-cc --check-image --c-unit=FILE.c`, `Driver/CheckImage.lean`)
 recompiles through its own option parser, which rejects `-O1` today, so
-PR 1 makes it accept every level the driver accepts and pass it through,
-and tests it on a fixture whose code differs between the levels.
+PR 1 makes it accept every level the driver accepts, **per source unit**
+(today it parses one option set and reuses it for every `--c-unit`), so
+that a recordless image assembled from `-O0` and `-O1` outputs can be
+checked. PR 1 fixes the syntax, and tests a two-source image whose
+units were compiled at different levels, on fixtures whose code differs
+between the levels.
 The statement-deps goldens move with `Opts`, as they move with every
 trusted change.
 
@@ -502,11 +511,12 @@ parameters (`Ssa.correct`).
 ### 2.4 Totality
 
 Every pass is total and has no error branch (F6). `Main.compile_total`
-needs `Opt.run_pre` and `Opt.run_refs`. `Pre` contains `Cfg.Ok`,
-`ShapeExtra` and `progExtra`, the facts the checks after the middle end
-and selection take, and `refs` carries emission's body-dependent facts
-(section 2.1). A pass that cannot keep `Pre` for some input falls back to
-that input, so `pre` is always provable. `docs/COMPLETENESS.md` gains no
+needs `Opt.run_pre`, `Opt.run_refs` and the x86-64 pass list's
+`Opt.X64Keeps`. `Pre` contains `Cfg.Ok` and `progExtra`, and
+`X64Keeps` carries `ShapeExtra`: the facts the checks after the middle
+end and selection take, and `refs` carries emission's body-dependent facts
+(section 2.1). A pass that cannot keep `Pre` or `ShapeExtra` for some
+input falls back to that input, so both are always provable. `docs/COMPLETENESS.md` gains no
 row (F6).
 
 ### 2.5 An `Mx` pass
@@ -842,8 +852,11 @@ Two side conditions make the change unobservable:
   every environment, with no new premise on contracts.
 
 The `alloc` and `free` stay, so the frame is unchanged and the slot
-discipline holds. The concurrency obligation is trivial: a promotable slot is
-never shared (section 6).
+discipline holds. Its concurrency obligation stays open (section 6):
+a slot whose address never escapes is not reachable by another thread's
+code, but if milestone 10 keeps a contract's view of the whole memory, a
+contract called in another thread after a release-acquire pair could
+inspect a promoted slot's block while its bytes are stale.
 
 **M4. Forward substitution and dead code.** A pure, non-floating
 temporary with exactly one use (edge arguments count as uses, and a
@@ -1190,16 +1203,26 @@ removed to pay for it without a measurement.
   (so a pass that did not run is caught) and the fallback count of every
   pass is zero. "No change" decisions are counted separately and are not
   failures. A pass whose analysis always found nothing would pass that
-  check, so every enablement PR also adds a positive fixture: a program
-  that fails unless the pass reports `changed` on it and the emitted code
-  shows the intended rewrite. That fixture, with the corpus counts of
+  check, so every enablement PR also adds a positive fixture that fails
+  unless the optimisation fires. For a `Cfg` or `Mx` pass, the pass must
+  report `changed` on it and the emitted code show the rewrite. For an
+  optional selection rule (B1, B4), which reports no outcome, the
+  tiler's per-rule hit count (reported with the outcome counts) must be
+  non-zero for that rule and the emitted code show the rule's sequence.
+  For an emission change (B2, B5), which applies at every level, the
+  fixture checks the emitted instructions (for B2, a `jcc rel32` and no
+  `lea; jmp *%r11`). That fixture, with the corpus counts of
   `changed`, is the test of the analysis's completeness.
 * **Concurrency (milestone 10).** PLAN.md asks that the concurrency
   theorem be preserved by every optimisation. Until milestone 10 states
   it, each memory-touching pass keeps a rule that its PR records: no pass
   moves, merges or removes a memory access across an atomic operation, a
-  fence or a call, except accesses to promotable slots (M3), which no
-  other thread can reach. Each such pass's entry in
+  fence or a call. Slot promotion (M3) is not exempt: its slots are
+  unreachable by other threads' code, but not necessarily by another
+  thread's contracts, so its milestone-10 obligation is to show that the
+  write-back points cover every point at which another thread can
+  observe the block, or to add write-backs at atomic operations and
+  fences. Each such pass's entry in
   `docs/OPTIMISATIONS.md` names its milestone-10 obligation, so the
   concurrency PRs know which passes to re-prove under the C11-fragment
   model.
