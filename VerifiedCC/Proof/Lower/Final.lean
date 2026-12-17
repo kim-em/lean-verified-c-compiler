@@ -38,8 +38,9 @@ namespace VerifiedCC.Proof.Lower
 open CFrontend CFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
 open VerifiedCC.Sem
 
-/-- **Open: the expression-step theorem** for the expression match
-(`ExprFacts.step`). -/
+/-- **The expression-step theorem** for the expression match
+(`ExprFacts.step`), the premise of `correct_of_open`; `correct` gets it
+from `exprMatch_step_all`. -/
 def ExprStepH : Prop :=
   ∀ {ps us}, Setting ps us → ∀ {E log i S K a' stk' m' e c k a stk m l t'},
     MS (exprMatch us) ps us i (.stmt S K a' stk' m') (.expr e c k a stk m) → Inv ps (.expr e c k a stk m) →

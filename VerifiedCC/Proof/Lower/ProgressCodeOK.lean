@@ -6,14 +6,14 @@ import VerifiedCC.Proof.Lower.ExprMatch
 import VerifiedCC.Proof.Lower.GotoLabels
 
 /-!
-# The code of the expression match has a next step
+# The code of the expression match is `CodeOK`
 
 The lowered code of expressions is instructions and conditionals only
 (`Plain`: `lowR_plain`, `mr_plain`); the code after it (`FullR`,
 `DecR`, `LowK`, `LowS`) has its `exit`s leave enclosing constructs of the
 boundary and its `scope`s allocate declared slots (`AllOK`), so the
-first statement of the code the expression match runs has a step in
-`Lc` (`exprMatch_codeOK`, the `codeOK` of `ExprFacts`).
+first statement of the code the expression match runs, if any, is
+`StOK` (`exprMatch_codeOK`, the `codeOK` of `ExprFacts`).
 
 Owner: lane A (`Lower.correct`).
 -/
@@ -404,8 +404,8 @@ theorem StRAt.allOK {fn G ρ X i s k m S K m'} (h : StRAt false G ρ X i s k m S
     | done hc _ _ => left; rw [hc]; exact (lowIs_allOK hi).append (lowK_allOK hk hs)
     | step _ hex _ _ => right; exact hex
 
-/-- **The expression match's code has a next step** (the `codeOK` of
-`ExprFacts`). -/
+/-- **The expression match's code is `CodeOK`** (the `codeOK` of
+`ExprFacts`): its first statement, if any, is `StOK`. -/
 theorem exprMatch_codeOK {ps us P X e c k a m mL code B a'} (hA : ActR ps us P a a')
     (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E) (h : (exprMatch us).cur X e c k a m mL code B a') :
     CodeOK a'.fn code B := by
