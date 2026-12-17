@@ -232,7 +232,7 @@ theorem own_enter {h : C.RExpr} {n₀ c₀ r₀ n₀' mL} (hAt : AtomR X G L a) 
       ((¬ ∃ ρ' mL', InstrStep G ρ i mL ρ' mL') → Wrongs L a h m) := by
   have hXT : X.T = Target.x86_64_linux := hAt.T
   cases ho with
-  | @compound _ _ _ _ _ tc fc _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hl hr h₁ h₂ hal hk har =>
+  | @compound _ _ _ _ _ _ tc fc _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hl hr h₁ h₂ hal hk har =>
     have hcl := MLAt.catchUp (m := m) hAt hl rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
     have hcr := MRAt.catchUp (m := m) hAt hr rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
     have bl := MLAt.bounds hl
@@ -277,7 +277,7 @@ theorem own_enter {h : C.RExpr} {n₀ c₀ r₀ n₀' mL} (hAt : AtomR X G L a) 
     · exact Ent.op1L hcl fun q fp hq => (enter_incDec hT hit hv hal bl.2.2 bl.1 hq hm).1 ρ' mL' hs
     · exact (Ent.op1L (P := fun _ => False) hcl fun q fp hq => .inl
         ((enter_incDec hT hit hv hal bl.2.2 bl.1 hq hm).2 hn)).wrongs
-  | @ptrCompound _ _ _ _ _ _ _ _ _ _ vi _ _ _ _ _ hl hr hal hx hvi =>
+  | @ptrCompound _ _ _ _ _ _ _ _ _ _ _ vi _ _ _ _ _ hl hr hal hx hvi =>
     have hcl := MLAt.catchUp (m := m) hAt hl rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
     have hcr := MRAt.catchUp (m := m) hAt hr rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
     have bl := MLAt.bounds hl

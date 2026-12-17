@@ -108,9 +108,9 @@ compatible with entry 0 of the second (`enum e { B = 1, A = 0 }`), not
 with entry 1 (`enum e { A, B = 2 }`); entry 0 of the first (`enum d`)
 with neither. Within one unit, an entry is compatible only with itself. -/
 theorem enumRel_units :
-    LEn.enumRel 0 1 1 0 = true ∧ LEn.enumRel 0 1 1 1 = false ∧ LEn.enumRel 0 1 0 0 = false ∧
-      LEn.enumRel 1 0 0 1 = true ∧ LEn.enumRel 0 0 1 1 = true ∧ LEn.enumRel 0 0 0 1 = false ∧
-      LEn.enumRel 0 1 2 0 = false := by
+    (LEn.enumRel 0 1).rel 1 0 = true ∧ (LEn.enumRel 0 1).rel 1 1 = false ∧ (LEn.enumRel 0 1).rel 0 0 = false ∧
+      (LEn.enumRel 1 0).rel 0 1 = true ∧ (LEn.enumRel 0 0).rel 1 1 = true ∧ (LEn.enumRel 0 0).rel 0 1 = false ∧
+      (LEn.enumRel 0 1).rel 2 0 = false := by
   decide +kernel
 
 /-- The type `enum e` of the two units is the same type for function
