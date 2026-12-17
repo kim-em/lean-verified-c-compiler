@@ -414,7 +414,16 @@ anyway; section 5.3 and 7.2 give the argument.
    as written at the operation after any cast. That covers the operators
    and generic functions on an `_Atomic` object, `atomic_init`, and the
    GNU `__atomic` builtins. The refusal is static, because the type
-   decides it. Whether an access goes to a whole, dedicated block cannot
+   decides it. **Raw references to the generic helper symbols are
+   refused too**: a declaration or call that names `__atomic_load`,
+   `__atomic_store`, `__atomic_exchange` or `__atomic_compare_exchange`
+   directly, through an `asm` label or through an alias, passes a byte
+   count and a `void *`. It could reach a mixed path, such as size 4 at
+   offset 7 of a 16-byte-aligned buffer, with no atomic operand type for
+   intake to check. The frontend's own lowering of the builtins is the
+   only accepted route to them. A negative driver fixture declares
+   `extern void ld(size_t, void *, void *, int) __asm__("__atomic_load")`
+   and calls it, and expects the refusal. Whether an access goes to a whole, dedicated block cannot
    be decided at intake, so these types are refused outright. An
    accepted program therefore never reaches a partial-word or mixed
    helper, and the semantics needs no placement check and no `wrong`
@@ -738,8 +747,8 @@ an external call, like any other. Its contract (2.6) lets the
 environment, during the call, start a new thread whose first action is a
 call into the units at `start` with argument `arg`. So:
 
-- a **new environment operation** `EnvOp.spawn (t : TId)` creates thread
-  `t`, with the environment in control of it and nothing pending. `t` is
+- a **new environment operation** `EnvOp.spawn (t : TId) (base : Nat)` creates thread
+  `t`, whose thread pointer is `base` (2.4), with the environment in control of it and nothing pending. `t` is
   fresh: the environment chooses it, as it chooses addresses, and it
   appears in the trace;
 - on the new thread, the environment then calls in at the start
@@ -1940,7 +1949,7 @@ thread is started". So:
 - each thread has a **TLS instance map** from each thread-local symbol
   of the linked units (and each thread-local symbol of the environment
   that a unit declares) to a block. The startup memory has the instances
-  for the initial thread. `EnvOp.spawn t` allocates fresh blocks for `t`,
+  for the initial thread. `EnvOp.spawn t base` allocates fresh blocks for `t`,
   **sharing those of exported symbols** at once, as the initial thread's
   are (a separately compiled component can name an exported
   `_Thread_local` symbol and reach the new thread's instance with no
@@ -2011,10 +2020,18 @@ thread is started". So:
 - a use of a thread-local name resolves through the current thread's
   map (`Linked.resolveIn`, from the TLS PR; section 4.3 says how
   milestone 10 completes it);
-- a TLS block's address is not a link-time constant. It is revealed
-  lazily, like an automatic object's, and is not among the image's
-  pinned symbol addresses (`Main.pins`). On the target it lies at a
-  fixed offset from the thread pointer (`%fs` base);
+- a TLS block's address is not a link-time constant, and it is not
+  among the image's pinned symbol addresses (`Main.pins`). On the
+  target it lies at a fixed offset from the thread pointer (`%fs`
+  base). **The source pins it to the same place.** Each thread's TLS
+  base is part of its `spawn` label (`EnvOp.spawn t base`, below), or of
+  `Tso.MainTls` for the initial thread. A TLS block of thread `t` is
+  revealed only at `base + off`, where `off` is its symbol's offset in
+  the TLS template. So an event that carries an address identifies
+  which thread's instance of which object was accessed. A trace in
+  which the compiled code reads an equally sized, identically
+  initialised TLS object `b` in place of `a` cannot be matched by
+  revealing `a` at `b`'s address. A wrong-offset regression checks that;
 - **access from another thread** is implementation-defined (6.2.4p4:
   "the result of attempting to indirectly access an object with thread
   storage duration from a thread other than the one with which the
@@ -2041,19 +2058,22 @@ first use, through `__tls_get_addr`. Modelling them needs a TLS map that
 the environment extends lazily, through that call's contract. That is
 decision D11. The
 environment provides the stack and the TLS area at spawn:
-`pthread_create` maps them. **Both sides emit the same label, `EnvOp.spawn t`**, since 2.5 and 6.2
-compare traces exactly. On the target, the stack region, the initial
-`rsp`, the thread pointer (`fsBase`) and the TLS area, laid out as the
-psABI's TLS supplement specifies (variant II: the TLS blocks below the
-thread pointer), are a **target-only witness** of the `spawn`
-transition, chosen by the environment and checked by the spawn rule,
+`pthread_create` maps them. **Both sides emit the same label,
+`EnvOp.spawn t base`**, since 2.5 and 6.2 compare traces exactly. Its
+`base` is the new thread's thread pointer (`fsBase`): the source
+chooses it, and the target's layout must use the same value, which
+pins the source's TLS addresses (2.3). The rest of the layout is a
+**target-only witness** of the `spawn` transition: the stack region,
+the initial `rsp`, and the TLS area, laid out as the psABI's TLS
+supplement specifies (variant II: the TLS blocks below the thread
+pointer). That witness is chosen by the environment and checked by the spawn rule,
 not part of the event. A test checks that a target spawn with a valid
 layout and the source spawn of the same `t` give equal traces. The loader assumption (`Open.LinkLoaded`) still describes only
 the initial thread. For later threads, these facts are **premises of
 the target's `spawn` step**: the target has a `spawn` transition only
 for a layout that satisfies them. They cannot be the source's
-`envBad`, since the source event `EnvOp.spawn t` does not carry the
-target's stack and TLS addresses, so a source contract could not tell
+`envBad`, since the source event `EnvOp.spawn t base` does not carry
+the target's stack and the TLS area's mapping, so a source contract could not tell
 a good layout from a bad one. An environment that lays a thread out
 otherwise is outside the theorem, as a loader that breaks
 `Open.LinkLoaded` is, and `docs/TRUST.md` lists them with the loader
@@ -3623,9 +3643,12 @@ memory unchanged (copying an object onto an equal one), whose read would
 otherwise leave no trace. The sequential semantics ignores the journal,
 and its rules do not change, with one exception. `Red.compoundRead`
 requires the early read to leave the memory as it is (`m₁ = m`), and a
-journalled `Mem.Load` changes the journal. C3 states that premise
-without the journal, comparing the memories with their journals
-cleared. A test in C3 lists every rule that compares `Mem` values for
+journalled `Mem.Load` changes the journal. It also returns `m`, not
+`m₁`, so the read's entry would be lost. C3 states the premise without
+the journal, comparing the memories with their journals cleared, and
+makes the rule return `m₁`, which differs from `m` only by that
+entry, marked held. A C3 test checks the journal immediately after a
+`compoundRead` step. A test in C3 lists every rule that compares `Mem` values for
 equality and fails on one that does not do so. The concurrent step
 clears the journal before the step and reads it after. **Held reads
 are tentative until the compound commits them.** A compound
@@ -3635,7 +3658,10 @@ then made again after the call (6.5.16.2p3, 6.5.2.2p10). C17 has no
 read at the early point in that case, so the journal marks the
 early read as **held**. The concurrent wrapper records it at once in
 the race records, with the thread's clock at the read, but as
-tentative. A conflict that the held read takes part in, whether
+tentative, **in a slot of its own**, beside the thread's latest
+committed read of the byte and not in place of it. Otherwise a held
+read that replaces an earlier committed read and is then dropped would
+drop that read's conflicts too. A conflict that the held read takes part in, whether
 against an earlier write or a later one, is noted against it and is
 not yet a verdict. `compoundHeld` commits the read, and any conflict
 noted against it then goes `wrong`. `compoundDrop` discards the read
@@ -3644,7 +3670,10 @@ is made, not when it is deferred. Regressions: `g += y * 2`, whose
 early read is retained because its operand has no call, and which races
 with an unordered peer write, goes `wrong` at the compound's step; and
 `g += join_worker()`, where the worker writes `g` and the early read
-is dropped before the join, has no race. **Lifetime ends are journalled too.** A block exit or a
+is dropped before the join, has no race. In
+`g; g += join_worker(y * 2)`, the worker's unordered write still races
+with the first, committed read of `g`, and the run goes `wrong` even
+though the held read is dropped. **Lifetime ends are journalled too.** A block exit or a
 function return can end a block's lifetime without touching its
 contents, so the journal also records an entry `MemAccess.kill blk`
 for every block a step frees (`Mem.free`, which the scope exits, the
@@ -4194,8 +4223,11 @@ Steps:
     counterpart.** The two half-loads are separate reads, so a peer
     that replaces `(A, A)` with `(B, B)` between them makes the helper
     sample `(A, B)`, which no history entry holds. The sample never
-    becomes the operation's read, since the exchange always ends with a successful
-    attempt. So the half-loads, the comparison and each failed attempt
+    becomes the operation's read. A **completed** exchange takes its
+    value from its successful attempt. Under the model's no-fairness
+    rule (3.3), a peer can change the object before every attempt, so
+    the exchange may never complete. In such an execution the call stays
+    pending, and there is no source RMW to linearise. So the half-loads, the comparison and each failed attempt
     are target-side state of the pending call only, mapped to no
     source step (they write nothing and the successful attempt's read
     covers them), and the source list is `drain`, the copy-register
@@ -4999,15 +5031,13 @@ statements are stated the same way, over thread-tagged events:
   thread, as in the sequential relation;
 - **`live` is the set of volatile ranges of every TLS instance live at
   that point of the machine trace**, not only the acting thread's.
-  `spawn t` is an `EnvOp` inside the creator's `envStep`, and
-  `AbiMatch` compares the operation lists of the two `envStep`s for
-  equality. So the new thread's `fsBase` is not added to the
-  operation. It goes into a machine-only field of the machine's
-  `envStep` event, `tls : List (TId × Nat)`, which gives the base of
-  each thread that the step's operations spawn. `AbiMatch` ignores
-  that field and compares the operation lists unchanged. `threadEnd`
-  ends the instance. `live` is computed from the trace prefix, from
-  those fields and `threadEnd` events, the initial thread's area
+  The new thread's base is part of the `spawn t base` operation on
+  both sides (2.4), so `AbiMatch`'s equality of operation lists
+  already matches it. `spawn` may occur in the operation list of any
+  event that applies one (`envStep`, `extRet`, `callIn` or
+  `threadEnd`, 3.3), and `live` reads it from whichever event it is
+  in. `threadEnd` ends the instance. `live` is computed from the
+  trace prefix, from those operations and `threadEnd` events, the initial thread's area
   (`Tso.MainTls`) and the TLS template's volatile offsets. So an access
   by one thread to another thread's volatile TLS through a pointer is
   matched against that instance's ranges, and it cannot be erased as an
@@ -5015,8 +5045,9 @@ statements are stated the same way, over thread-tagged events:
   that `Open.NoVolTouch` gives today. Because `live` depends on the
   prefix, C6 adds prefix-indexed forms of `Chop`, `SameBy` and
   `HasPrefixBy`, which are trusted text for Kim's review. A post-switch
-  regression matches a creation step, and then uses the base that step
-  recorded to match a peer's access to the new thread's volatile TLS;
+  regression spawns a thread from a foreign `extRet` and from an
+  `envStep`, and in each case uses the base that operation carries to
+  match a peer's access to the new thread's volatile TLS;
 - **C2's `xchg` case carries over, keyed by the instruction**:
   `X64Event.mem` alone carries only addresses, access kinds and bytes,
   and a `lock xadd` or `lock cmpxchg` can have the same footprint as an
