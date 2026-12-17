@@ -149,7 +149,9 @@ repository:
     - Upstream Kraken `main` is on an older nightly. Until it moves, take
       Kraken from the `integration` branch of `kim-em/kraken`, at the
       commit `docs/TOOLCHAIN.md` pins. That branch grew from the
-      `bump/v4.37.0-rc2` toolchain-bump branch, and is now on `v4.37.0`.
+      `bump/v4.37.0-rc2` toolchain-bump branch; the pinned commit,
+      `35c1bf14`, includes its v4.38.0-rc1 bump and the matching
+      `hardwarefloat` pin.
       Switch back to upstream `main` only once it is on the current
       toolchain and has every change the consumers need.
     - Bump the toolchain only for all four repositories and Kraken at
@@ -1045,7 +1047,7 @@ requests.
 | `lean-verified-c-compiler` 9 (VLAs, TLS, atomics, inline asm) | `lean-c-frontend` 9, 10 and 13, and `lean-verified-asm` 10 and 11 |
 | `lean-verified-c-compiler` 14, first exit (the C-level part) | nothing from another repository (it tests the mixed-role rejection with supplied occurrence lists); deriving occurrence roles from real preprocessing, and origin-aware pruning of mixed-role inputs, wait on `lean-c-frontend` 16's occurrence list and per-definition origins |
 | `lean-verified-c-compiler` 14, slices that do not consume the frozen-AST API (memory-aware contracts, contract libraries, foreign storage announcements, the source FOLLOWUP-7 step, and compiler-side `toImage` with its loaded-call fixture over post-intake units) | nothing from another repository |
-| `lean-verified-c-compiler` 14, the rest | `lean-c-frontend` 16 (published on v4.38.0-rc1, which this repository moved to in #253, merged); for the emitted-C exit (and milestone 12's bootstrap), also the frontend's elaboration of GNU static flexible-array initialisers (kim-em/lean-c-frontend#214), landed and pinned; the lvcc CFrontend repin PR (to be opened) |
+| `lean-verified-c-compiler` 14, the rest | `lean-c-frontend` 16, which is only in part on its `main` (#225 has the pinned environment and the freeze), so the repin and the exits that use it are gated on the outstanding kim-em/lean-c-frontend#200 deliverables (the occurrence list with origins, `elaboratePinned` with its source facts, the sidecar resolver and revalidation), not on the published freeze alone; for the emitted-C exit (and milestone 12's bootstrap), also the frontend's elaboration of GNU static flexible-array initialisers (kim-em/lean-c-frontend#214), landed and pinned; the lvcc CFrontend repin PR (to be opened) |
 
 `lean-verified-c-compiler` milestone 1 unblocks `lean-verified-asm`'s
 integration gate, so it goes first. End-to-end tests of
@@ -1130,7 +1132,11 @@ Csmith seeds with zero disagreements.
    of the rest, `docs/design/SLICES.md`), and uninitialised aggregate
    locals (`ini_parse_string` declares `ini_parse_string_ctx ctx;` and
    assigns both fields before use, which `Slice.checkCompInit` refuses),
-   so the gate switches to success only when all six, with that
+   and automatic array initialisation from string literals
+   (`ini_parse_stream` initialises `section` and `prev_name` with `""`,
+   which `Slice.checkInitStep` refuses independently of retained
+   literal objects), so the gate switches to success only when all
+   seven, with that
    cast's lowering, have landed; passing inih's file-based tests does not claim theorem
    coverage of the call through the cast, which the external-call
    compatibility rule leaves undefined until it is discharged. This milestone comes early, so that
@@ -1591,8 +1597,11 @@ frontend, report it to `lean-c-frontend` as an issue.
     - **Function specifications.** In `VerifiedCCSpec`: `C.CallInTotal`,
       total correctness of one call into the units from the environment:
       no undefined behaviour, no stuck state, no divergence, and either
-      a matching `retOut` or a process end (`exit`, `abort`) that the
-      specification permits, with contract violations excused. Its
+      a matching `retOut` or a process end (`exit`, `abort`, or a
+      modelled trap, `Beh.trap`, from `__builtin_trap()` or a
+      contract-permitted assembly trap) that the specification permits,
+      which `toImage` preserves (a specification that permits no trap
+      makes covered calls prove traps unreachable), with contract violations excused. Its
       safety part holds with no progress premise: no finite prefix of
       the call reaches undefined behaviour, including a prefix that ends
       inside a callback that never returns or after the environment
@@ -2164,7 +2173,14 @@ frontend, report it to `lean-c-frontend` as an issue.
         separate TRUSTED PR #253's `docs/TOOLCHAIN.md` names: it adopts
         `lean-verified-asm` `main` together with the frontend's,
         ending #253's temporary compatibility pins (`lean-verified-asm`'s
-        compatibility branch, Kraken's `integration` branch). It also migrates
+        compatibility branch, Kraken's `integration` branch). Adopting
+        `lean-verified-asm` `main` does not by itself move Kraken off
+        `integration` (asm `main` pins integration's `35c1bf14`, and
+        upstream Kraken `main` is behind the toolchain), so a compatible
+        Kraken revision off `integration` (upstream `main` once it has
+        the toolchain and the consumers' changes, or a published
+        `kim-em/kraken` release branch), with `lean-verified-asm`
+        adopting it, is a prerequisite of that same PR. It also migrates
         this repository to the frontend's renamed `LeanCFrontend`
         package, modules and AST namespace (kim-em/lean-c-frontend#221:
         a milestone 16 frozen AST has type `LeanCFrontend.Ast.Program`),
@@ -2203,6 +2219,10 @@ frontend, report it to `lean-c-frontend` as an issue.
         on v4.38.0-rc1, whose library C stores through `lean.h`'s packed
         `lean_unaligned_uint64.m_val` (`ByteArray.usetUInt64LE`, used by
         `BigNat.set`), though the small EmitC fixture need not exercise it;
+        and verified bit-field stores (milestone 4) for the small EmitC
+        fixture too, since `lean_io_result_mk_ok` reaches
+        `lean_set_st_header`'s `m_tag` and `m_other` stores, which the
+        lowering rejects today;
       - milestone 6 (PIE, then PIC, with the shared-object reader, the
         dynamic-load model and the modelled RELRO pages):
         Lake links PIE and compiles C with `-fPIC` (#150, #169, #187);
@@ -2348,9 +2368,10 @@ frontend, report it to `lean-c-frontend` as an issue.
         `slice.string` refusal of `ini.c`'s literals until string-literal
         intake and lowering land, then the `void *` refusal until `void *`
         values land, then the uninitialised-aggregate refusal until that
-        slice lands (the gate selects the expected refusal from the
-        prerequisites still missing), and only
-        once all six have landed a successful build that passes the project's own tests, as
+        slice lands, then the `slice.init` refusal of the `""` array
+        initialisers until that step lands (the gate selects the expected
+        refusal from the prerequisites still missing), and only
+        once all seven have landed a successful build that passes the project's own tests, as
         Testing item 3 requires (this milestone's); a runner that tests
         the `lean-cc` build against untouched pinned baselines (inih's own
         script calls `gcc` and rewrites them; round 23);
