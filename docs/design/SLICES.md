@@ -708,7 +708,9 @@ admitted). So `struct node *n = malloc(sizeof *n);`, `free(n)`,
   (`(void *)((k ? g.b : (unsigned char *)&g.i) + 1)`), or through a
   conditional above every conversion, its arms differing, one of them
   going through a conversion between different types (`Slice.convIn`:
-  `*(k ? &g.c : (char *)&g.i)`). The semantics classifies the access
+  `*(k ? &g.c : (char *)&g.i)`, and `*(k ? &g.c : (void *)0)`, the null
+  pointer constant `(void *)0` converted to `char *`; not `*(k ? &g.c :
+  0)`). The semantics classifies the access
   before the arm is chosen, so it would flag it for either choice, while
   C17 6.5.15p4 evaluates only one arm. A chain of conversions is judged
   as a whole, against its final destination, as the semantics judges it
@@ -731,6 +733,23 @@ admitted). So `struct node *n = malloc(sizeof *n);`, `free(n)`,
   different types (`*(k ? &g.c : q)`, in before the void-pointer intake)
   stay in. Subobject
   provenance (ledger decision 52) lifts the refusal.
+* `Slice.checkBackCast` (interim, Codex round 13 on #221; decision 72):
+  a conversion to a pointer to a structure or union of a pointer into a
+  member of another type (`&e.m`, `&p->m`, a member array's decay, these
+  plus an index), through any chain of conversions (`void *` hops,
+  comma expressions, assignments, conditionals, `&*q`, `q + 0`), is
+  refused (`slice.conv`): `((union u *)&g.i)->c`, `((union u *)(void
+  *)&g.i)->c`, `((struct s *)g.b)->x`. C17 6.7.2.1p15 and p16 make the
+  back-cast to an enclosing object point to it, so the member access
+  designates a declared member, which the semantics classifies by syntax
+  as a possible representation access (`C.ptrCast`): a spurious
+  unsequenced conflict. The refusal covers every structure or union
+  destination reached from a member address, not only an enclosing type
+  at offset 0 (the simpler rule). A conversion from a pointer that is not
+  a member's address (`(struct s *)malloc(n)`, `(struct s *)v`, `(union u
+  *)(void *)&g`) or to a member's own type (`(struct s *)(void
+  *)&o.in`) stays in. Subobject provenance (ledger decision 52) lifts
+  the refusal.
 * `Slice.checkNoVoidArith`: `p + i`, `p - i`, `++p`, `p += i` on a
   `void *` are refused (`slice.expr`, `tests/intake/reject/voidptr.c`):
   C17 6.5.6p2 asks a pointer to a complete object type; GCC's arithmetic

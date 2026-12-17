@@ -4640,6 +4640,14 @@ conversions between pointer types of the slice are in
 | `vp-condarms-mixedaddrderef` | Frontend/Slice | mixedStarts: `&*q` taken for a start | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
 | `vp-condarms-convin` | Frontend/Slice | mixedConv: a conditional above every conversion is never judged | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
 | `vp-condarms-convin-identity` | Frontend/Slice | convIn: an identity conversion counts | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
+| `vp-backcast-off` | Frontend/Slice | checkBackCast: a member's address converted to a union pointer is accepted | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
+| `vp-backcast-chain` | Frontend/Slice | memberStart: a chain not followed past a pointer conversion | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
+| `vp-backcast-comma` | Frontend/Slice | memberStart: a chain stops at a comma expression | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
+| `vp-backcast-addzero` | Frontend/Slice | memberStart: a chain stops at `q + 0` | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
+| `vp-backcast-decay` | Frontend/Slice | memberAddr: a member array's decay not a member address | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
+| `vp-backcast-index` | Frontend/Slice | memberAddr: an index into a member array not looked through | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
+| `vp-backcast-sametype` | Frontend/Slice | memberStart: a conversion to a member's own type refused too | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
+| `vp-condarms-convin-null` | Frontend/Slice | convIn: a `void *` null pointer constant converted to another pointer type does not count | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
 | `vp-condarms-startsaddzero` | Frontend/Slice | startsCls: a chain stops at `q + 0` | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
 | `vp-condarms-mixedaddzero` | Frontend/Slice | mixedStarts: `q + 0` taken for a start | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
 | `vp-ptrcast-chain` | C/Expr | ptrCast: a pointer conversion judged against its own operand, not the chain's start | C/SemTestsCharMember `void_roundtrip_lvalues` | not measured |

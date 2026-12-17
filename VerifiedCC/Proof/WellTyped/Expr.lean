@@ -719,7 +719,8 @@ theorem res_conv (_hS : Setting Γ X) {k : ConvKind} {x : Expr} {fc fe : Bool} {
   have hc := hs.comp
   have hn' : (Slice.checkConv loc k x.ty ty).rejections.isEmpty = true ∧
       (checkExpr x (k == .toVoid)).rejections.isEmpty = true := by
-    cases k <;> (simp only [checkNode, rej_append, isEmpty_append] at hn; exact hn)
+    cases k <;> (simp only [checkNode, rej_append, isEmpty_append] at hn
+                 first | exact hn | exact ⟨hn.1.2, hn.2⟩)
   simp only [compExpr, compNode] at hc
   obtain ⟨hk, hxs⟩ := hn'
   have hsub : ∀ s ∈ C.exprRefs x, s ∈ C.exprRefs (.mk (.conv k x fc fe) ty c loc) := by

@@ -742,9 +742,15 @@ def mixed : List Bool → Bool
 
 /-- Whether the pointer `q`, as the classifiers walk it (`mixedConv`), goes
 through a pointer conversion between different slice types
-(`identityConv`): one the void-pointer intake (#221) admits. -/
+(`identityConv`): one the void-pointer intake (#221) admits. A null
+pointer constant of pointer type converted to another (`(void *)0` as an
+arm of `k ? &g.c : (void *)0`, the frontend's `nullToPointer` of a
+`nullToPointer`) is one too; the integer constant `0` converted to a
+pointer is not. -/
 def convIn : Expr → Bool
   | .mk (.conv .pointerToPointer x _ _) dst .. => !identityConv x.ty dst || convIn x
+  | .mk (.conv .nullToPointer x _ _) dst .. =>
+    ((x.ty.ty matches .pointer _) && !identityConv x.ty dst) || convIn x
   | .mk (.conv .cast x _ _) .. => convIn x
   | .mk (.comma _ r) .. => convIn r
   | .mk (.assign _ r) .. => convIn r
@@ -857,6 +863,58 @@ def checkMemberCondArms (loc : SrcPos) : Expr → Result
   | .mk (.deref q _) .. => checkCondArms .base loc q
   | _ => ok
 
+/-- Whether the pointer `q` points into a member: `&e.m`, `&p->m`, the
+decay of a member array (`e.b`), and these plus an index (`e.b + k`,
+`&e.b[k]`, which is `&*(e.b + k)`). -/
+def memberAddr : Expr → Bool
+  | .mk (.addrOf (.mk (.member ..) ..)) .. => true
+  | .mk (.conv .arrayDecay (.mk (.member ..) ..) _ _) .. => true
+  | .mk (.ptrAdd q _ _ _) .. => memberAddr q
+  | .mk (.addrOf (.mk (.deref q _) ..)) .. => memberAddr q
+  | _ => false
+termination_by structural q => q
+
+/-- Whether a start of the chain of pointer conversions `q` to `dst` (as
+`C.ptrConvQualOnly` follows it: pointer conversions, identity casts, the
+right operands of comma expressions and assignments, both arms of
+conditionals, `&*q` and `q + 0`) points into a member (`memberAddr`) of
+a type other than `dst`'s pointee. -/
+def memberStart (dst : QualType) : Expr → Bool
+  | .mk (.conv .pointerToPointer x _ _) .. => memberStart dst x
+  | .mk (.conv .cast x _ _) .. => memberStart dst x
+  | .mk (.comma _ r) .. => memberStart dst r
+  | .mk (.assign _ r) .. => memberStart dst r
+  | .mk (.cond _ t e) .. => memberStart dst t || memberStart dst e
+  | .mk (.addrOf (.mk (.deref q _) ..)) .. => memberStart dst q
+  | .mk (.ptrAdd q (.mk (.intConst 0) ..) _ _) .. => memberStart dst q
+  | x => memberAddr x && !C.qualOnlyPtrConv x.ty dst
+termination_by structural q => q
+
+/-- Interim refusal (#221, Codex round 13; decision 72): a conversion to
+a pointer to a structure or union (`dst`) of a pointer into a member of
+another type (`memberStart`), through any chain of conversions
+(`(union U *)&g.i`, `(union U *)(void *)&g.i`, `(struct S *)&o.in.x`).
+C17 6.7.2.1p15 and p16 make the conversion of a pointer to a structure's
+first member or to a union's member back to the enclosing type point to
+the enclosing object, so a member access through it designates a
+declared member; the semantics classifies the access by syntax
+(`C.ptrCast`, `C.memberBaseCast`), as one that may be to a
+representation, and would report a spurious unsequenced conflict
+(`((g.i = 2) != 0) + ((union U *)&g.i)->c`). The intake refuses every such
+conversion to a structure or union pointee reached from a member
+address, not only those at offset 0 of an enclosing object. A pointer
+that is not a member's address (a call's result, `(struct s *)malloc(n)`;
+a variable, `(struct s *)v`) stays in. Subobject provenance (ledger
+decision 52) lifts this. -/
+def checkBackCast (loc : SrcPos) (k : ConvKind) (e : Expr) (dst : QualType) : Result :=
+  match k, dst.ty with
+  | .pointerToPointer, .pointer (.mk (.composite _) _ _) =>
+    if memberStart dst e then
+      reject "slice.conv" loc
+        s!"a conversion of a pointer into a member to '{QualType.show dst}' (to an enclosing structure or union, C17 6.7.2.1p15, p16) is outside the slice until subobject provenance"
+    else ok
+  | _, _ => ok
+
 mutual
 /-- Check an expression: its form is in the slice (`ExprNode.forbidden?`),
 its type is a slice type or `void` (or, for a variable, an object type of
@@ -914,7 +972,7 @@ def checkNode (loc : SrcPos) (ty : QualType) : ExprNode → (floats : Bool := fa
   -- whose operand is not evaluated, so its type is not checked.
   | .intConst _, _ | .sizeofType .., _ | .alignofType .., _ => ok
   | .conv .toVoid e _ _, fl => checkConv loc .toVoid e.ty ty fl ++ checkExpr e (discarded := true) (floats := fl)
-  | .conv k e _ _, fl => checkConv loc k e.ty ty fl ++ checkExpr e (floats := fl)
+  | .conv k e _ _, fl => checkBackCast loc k e ty ++ checkConv loc k e.ty ty fl ++ checkExpr e (floats := fl)
   | .unary _ k e, false =>
     (if intKind k then ok else reject "slice.expr" loc "a unary operator outside integer arithmetic") ++
       checkExpr e
