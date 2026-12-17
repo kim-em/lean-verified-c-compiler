@@ -60,9 +60,10 @@ struct rec {
 	int pad;
 };
 
+/* u64 keys, the type lib/sort.c's 64-bit swap reads them through. */
 static int cmp_u64(const void *a, const void *b)
 {
-	unsigned long long x = *(const unsigned long long *)a, y = *(const unsigned long long *)b;
+	u64 x = *(const u64 *)a, y = *(const u64 *)b;
 	return (x > y) - (x < y);
 }
 
@@ -89,7 +90,7 @@ static void test_sort(void)
 	enum { N = 2000, M = 700 };
 	static int a[N];
 	static struct rec r[M];
-	static unsigned long long w[M];
+	static u64 w[M];
 	static struct key5 k5[M];
 	unsigned long h = 0;
 	int i, ok = 1, dir = -1;
@@ -126,15 +127,20 @@ static void test_sort(void)
 		failed = 1;
 
 	/* 8-byte elements: the 64-bit word swap. */
-	for (i = 0; i < M; i++)
-		w[i] = ((unsigned long long)lcg() << 33) ^ (unsigned long long)lcg();
+	for (i = 0; i < M; i++) {
+		/* Two draws, in separate statements: the order of two calls in
+		 * one expression is unspecified (C17 6.5.2.2p10). */
+		u64 hi = (u64)lcg();
+		u64 lo = (u64)lcg();
+		w[i] = (hi << 33) ^ lo;
+	}
 	sort(w, M, sizeof w[0], cmp_u64, NULL);
 	h = 0;
 	ok = 1;
 	for (i = 0; i < M; i++) {
 		if (i > 0 && w[i - 1] > w[i])
 			ok = 0;
-		h = mix(h, (unsigned long)(w[i] % 4294967291ULL));
+		h = mix(h, (unsigned long)(w[i] % 4294967291u));
 	}
 	printf("sort: %d 8-byte keys, ordered %d, checksum %lu\n", M, ok, h);
 	if (!ok)
@@ -151,9 +157,12 @@ static void test_sort(void)
 	h = 0;
 	ok = sizeof k5[0] == 5;
 	for (i = 0; i < M; i++) {
+		int j;
 		if (i > 0 && memcmp(k5[i - 1].b, k5[i].b, 5) > 0)
 			ok = 0;
-		h = mix(h, (unsigned long)k5[i].b[0] * 65536UL + (unsigned long)k5[i].b[4]);
+		/* Every byte, so a swap that corrupts any is seen. */
+		for (j = 0; j < 5; j++)
+			h = mix(h, (unsigned long)k5[i].b[j]);
 	}
 	printf("sort: %d 5-byte keys, ordered %d, checksum %lu\n", M, ok, h);
 	if (!ok)

@@ -25,6 +25,7 @@ import os
 import platform
 import re
 import shutil
+import signal
 import statistics
 import subprocess
 import sys
@@ -747,13 +748,30 @@ class Program:
         shown = os.path.relpath(g, REPO) if os.path.realpath(g).startswith(os.path.realpath(REPO) + os.sep) \
             else os.path.basename(g)
         cmd = ["bash", g, self.root, gendir] + self.gen[1:]
+        # In its own process group (session), which is killed when the step
+        # ends or times out, so that no compiler or generator it started
+        # keeps running (or writing into GENDIR) after it.
         try:
-            p = subprocess.run(cmd, cwd=REPO, env=env, stdin=subprocess.DEVNULL,
-                               capture_output=True, text=True, errors="replace", timeout=TIMEOUT)
-        except (OSError, subprocess.TimeoutExpired) as e:
+            p = subprocess.Popen(cmd, cwd=REPO, env=env, stdin=subprocess.DEVNULL,
+                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                 text=True, errors="replace", start_new_session=True)
+        except OSError as e:
             return f"{shown}: {type(e).__name__}"
+        try:
+            out, err = p.communicate(timeout=TIMEOUT)
+            timed_out = False
+        except subprocess.TimeoutExpired:
+            timed_out = True
+        finally:
+            try:
+                os.killpg(p.pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
+                pass
+        if timed_out:
+            p.communicate()
+            return f"{shown}: TimeoutExpired"
         if p.returncode != 0:
-            sys.stderr.write(p.stdout[-4000:] + p.stderr[-4000:])
+            sys.stderr.write(out[-4000:] + err[-4000:])
             return f"{shown} exited with status {p.returncode}"
         absent = [s for s in self.gen_srcs if not os.path.isfile(os.path.join(gendir, s))]
         if absent:

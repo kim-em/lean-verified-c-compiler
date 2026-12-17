@@ -1166,6 +1166,23 @@ try:
     check("collect: a row with no translation unit is refused as a configuration error",
           nosrc_ is not None and "nosrc: no translation unit" in nosrc_
           and not os.path.exists(os.path.join(work, "nosrc.json")))
+    # A generation step that times out is killed with everything it
+    # started: a background child must not outlive it.
+    late_ = os.path.join(work, "gen-late-marker")
+    slowgen_ = os.path.join(work, "gen-slow.sh")
+    with open(slowgen_, "w") as f:
+        f.write(f'(sleep 3; touch "{late_}") &\nsleep 60\n')
+    gen_programs(slowgen_)
+    old_timeout_ = collect.TIMEOUT
+    collect.TIMEOUT = 1
+    try:
+        rcs_, cs_ = run_gen(f'exec {host_gcc} "$@"\n', "cs.json")
+    finally:
+        collect.TIMEOUT = old_timeout_
+    time.sleep(4)
+    check("collect: a generation step that times out is killed with its children; the row is not collected",
+          rcs_ == 0 and cs_["programs"][0]["missing"] == ["generated inputs (gen-slow.sh: TimeoutExpired)"]
+          and not os.path.exists(late_))
     # The page says a generation step failed, not that inputs were not fetched.
     gen.main(["--results", os.path.join(work, "cb.json"), "--out", os.path.join(work, "site-cb")])
     pcb_ = open(os.path.join(work, "site-cb", "p", "gentest.html"), encoding="utf-8").read()
@@ -1221,6 +1238,39 @@ try:
           ue_ == ((0, b"unset\n"), (0, b"set\n"))
           and sq_ and sq_[0].get("unset_env") == ["SQLITE_DEBUG_BREAK"]
           and sq_[0].get("args") == ["-noinit", ":memory:"])
+    # Through a whole collection: the variable is absent from every launch,
+    # the checked run and each timed repeat, for every compiler.
+    uelog_ = os.path.join(work, "unset-env.log")
+    with open(os.path.join(work, "env-main.c"), "w") as f:
+        f.write('#include <stdio.h>\n#include <stdlib.h>\nint main(void) {\n'
+                '  FILE *f = fopen(' + json.dumps(uelog_) + ', "a");\n'
+                '  const char *v = getenv("VCC_TRACKER_TEST_UNSET");\n'
+                '  if (f) { fprintf(f, "%s\\n", v ? v : "unset"); fclose(f); }\n'
+                '  puts("ok");\n  return 0;\n}\n')
+    uetoml_ = os.path.join(work, "env-programs.toml")
+    with open(uetoml_, "w") as f:
+        f.write('[[program]]\nname = "envtest"\ntitle = "Env"\nkind = "software"\nrecord = "repo"\n'
+                'root = "scripts/tracker/classics"\n'
+                f'repo_srcs = ["{os.path.join(work, "env-main.c")}"]\n'
+                'unset_env = ["VCC_TRACKER_TEST_UNSET"]\nlink = true\nrun = true\n')
+    stand_in("lean-cc", 'if [ "$1" = --version ]; then echo "lean-cc 0.0 (test)"; exit 0; fi\n'
+             f'exec {host_gcc} "$@"\n')
+    stand_in("gcc", f'exec {host_gcc} "$@"\n')
+    os.environ["VCC_TRACKER_TEST_UNSET"] = "set"
+    os.chdir(work)
+    try:
+        uerc_ = collect.main(["--lean-cc", "bin/lean-cc", "--gcc", "bin/gcc", "--clang", "none", "--levels=-O1",
+                              "--run-reps", "2", "--programs", uetoml_, "--out", "envtest.json"])
+    finally:
+        os.chdir(cwd)
+        del os.environ["VCC_TRACKER_TEST_UNSET"]
+    uelines_ = open(uelog_).read().splitlines() if os.path.isfile(uelog_) else []
+    with open(os.path.join(work, "envtest.json")) as f:
+        uer_ = json.load(f)["programs"][0]["results"]
+    check("collect: unset_env holds for every launch, the checked run and each timed repeat, of every compiler",
+          uerc_ == 0 and uelines_ == ["unset"] * 6
+          and uer_["gcc"]["-O1"]["run"] == "reference" and uer_["lean-cc"]["-O1"]["run"] == "same"
+          and uer_["gcc"]["-O1"]["runtime"]["median"] is not None)
     # The driver quotes the whole argument, spaces and all: still a refusal.
     sp_ = "-fprofile-generate=prof dir"
     _, c48 = run_collect('echo "lean-cc: \'' + sp_ + '\' is not supported: profiling changes the program" >&2\nexit 1\n',
