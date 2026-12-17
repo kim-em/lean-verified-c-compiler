@@ -479,8 +479,10 @@ across layouts below shows). This is more defined than C17 in two
 cases, both written down under the convention: an access through a
 type-punned or character lvalue to a byte that only some leaves make
 `const` or `volatile` (`*(int *)&u.v` for `union { int i; volatile int v;
-} u`, where 6.7.3p6 makes it undefined), forbidding nothing a compiler
-does. Decision 52's subobject provenance makes them exact (section 8).
+} u`, where 6.7.3p6 makes it undefined). The cost is the same for this
+case and for the whole copy across layouts below: a compiler may not use
+6.7.3p6 to eliminate a path that makes such an access, whether or not
+today's optimisers try. Decision 52's subobject provenance makes them exact (section 8).
 The attributes are per bit, so one access can take its witnesses from
 different layouts: for overlapping union members laid out as `{ const
 int a; int b; }` and `{ int a; const int b; }`, a character copy over
@@ -741,7 +743,7 @@ unreachable, and decision 52 makes it exact.
 | Site | `ty` | `kind` |
 |---|---|---|
 | symbol defined by a unit (`InitBlock.objUnit`) | its definition's type | `object true` |
-| object no unit defines (`InitBlock.objEnv`) | the declaration's type (all compatible, same qualifiers, 6.2.7p2), completed by a compatible complete declaration when one unit has it; if none has (`extern struct S x;` with `S` incomplete everywhere), an opaque layout: the top-level qualifiers only, no `Leaf` witnesses inside, and the attributes read as those qualifiers (not vacuously true from missing witnesses) | `object true` |
+| object no unit defines (`InitBlock.objEnv`) | the declaration's type (all compatible, same qualifiers, 6.2.7p2), completed by a compatible complete declaration when one unit has it; an incomplete array (`extern const int a[];` with no bound in any unit) is laid out as an array of its known element type over the block's size (section 4.3), so its element qualifiers stay (6.7.3p9: `const` is on the element type), as `objKind`'s `constObj` keeps them today; only a type whose layout is unknown (`extern struct S x;` with `S` incomplete everywhere) gets the opaque layout: the top-level qualifiers only, no `Leaf` witnesses inside, and the attributes read as those qualifiers (not vacuously true from missing witnesses). That fallback is more defined than C17, named under the convention: if the foreign definition's first member is `const char`, `*(char *)&x = 1` passes the check though 6.7.3p6 makes it undefined, so the compiler may not use that violation to discard the execution | `object true` |
 | function (`fnUnit`, `fnEnv`) | `untyped` | `function` |
 | string literal (`StrBlock`) | `T[N]`, `T` the literal's element type from `StringData` (`char`, `wchar_t`, `char16_t` or `char32_t`, 6.4.5p6) | `mergeable` once strings PR-A has introduced it; until then `object false`, read-only and distinct, as `StrBlock` asks today, so PR 3 can land first |
 | `__func__` (`StringData.func`) | `const char[N]` (6.4.2.2p1: a named `static const char` array, not the literal that initialises it) | `object true`, read-only through `ConstAt`; never `mergeable`, so `__func__ == "f"` inside `f` is false |
@@ -1125,7 +1127,7 @@ code, where its review can check them.
   volatile conversion, or the whole-value stores deferred, named);
 - `initZeroSplit` over structures and unions with volatile members;
 - the direct writers' migration to `WritableAt` and `EnvBadOps`;
-- the opaque-layout fallback for incomplete environment objects.
+- the opaque-layout fallback for environment objects whose type stays incomplete (structures and unions; an incomplete array keeps its element type).
 
 **Open for PR 4** (bytes):
 - the per-bit prefill mask for `Step.initAgg` and `Red.litStartAgg`;
