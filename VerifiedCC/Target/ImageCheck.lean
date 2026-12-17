@@ -128,7 +128,9 @@ structure CompiledUnit where
   defs : List SymDef
   /-- The objects it defines or declares that its code may modify, with
   their sizes (`Component.writable`, as `Obj.writable`): the link refuses
-  one that lies in the read-only data (`LinkError.readOnlyObject`). -/
+  one that overlaps the `.rodata` hull (`LinkError.readOnlyObject`), and
+  drops a `PT_GNU_RELRO` range one meets (`Linked.relroKept`), which
+  `modelWith` then refuses (`Problem.relroDropped`). -/
   writable : List (Label × Nat) := []
 
 /-- A declared foreign function: its name and its number of integer
@@ -185,8 +187,9 @@ inductive Problem where
   model's code range. -/
   | segmentInCode (index : Nat)
   /-- A loadable segment that is writable or executable maps memory in
-  the model's `.rodata` hull (not its `PT_GNU_RELRO` ranges, which lie
-  in a writable segment until the loader protects them). -/
+  the model's `.rodata` hull (not its `PT_GNU_RELRO` ranges, which a
+  loadable segment maps, writable or not, until the loader removes write
+  permission from them). -/
   | segmentInReadOnly (index : Nat)
   /-- The entry point is not the startup code's. -/
   | entry (why : String)
@@ -234,8 +237,9 @@ inductive Problem where
   model does not cover (interposition by our units; lane D). -/
   | dynExport (name : Label)
   /-- The range the loader makes read-only after relocation
-  (`PT_GNU_RELRO`, which the model maps read-only too, `Linked.relro`)
-  meets our pieces or an object symbol's extent (lane D). -/
+  (`PT_GNU_RELRO`, which the model maps read-only too where the link
+  keeps it, `Linked.relro`) meets our pieces or an object symbol's
+  extent (lane D). -/
   | relro (lo hi : Nat)
   /-- The dynamic section `[lo, hi)` meets our pieces: the loader writes
   in it (the `DT_DEBUG` entry's value, which glibc sets to its debugger
@@ -307,7 +311,7 @@ instance : ToString Problem where
     | .objsFit ns => s!"Open.objsFit: the foreign definition of {ns} is smaller than our units' declaration"
     | .dynReloc lo hi => s!"the dynamic loader writes [{Elf.hex lo}, {Elf.hex hi}) (a dynamic relocation), which meets our pieces"
     | .relroMultiple n => s!"the file has {n} PT_GNU_RELRO headers: the dynamic loader applies only the last, so more than one is not supported"
-    | .relroDropped lo hi => s!"the read-only-after-relocation range [{Elf.hex lo}, {Elf.hex hi}) (PT_GNU_RELRO) meets our pieces or an object our units may modify, so the model cannot map it read-only"
+    | .relroDropped lo hi => s!"the read-only-after-relocation range [{Elf.hex lo}, {Elf.hex hi}) (PT_GNU_RELRO) meets our pieces or an object our units may modify, so the link left it out of the model's read-only ranges"
     | .relroUnmapped lo hi => s!"the read-only-after-relocation range [{Elf.hex lo}, {Elf.hex hi}) (PT_GNU_RELRO) has a page no loadable segment maps"
     | .absCode a => s!"PIE: our code at {Elf.hex a} has an absolute relocation, which the load bias would change"
     | .relative a w => s!"PIE: the bias relocations at our address word {Elf.hex a}: {w}"
@@ -486,10 +490,12 @@ each `PT_GNU_RELRO`'s, when a dynamic loader maps the file, from the page
 holding `p_vaddr` to the page holding its end, exclusive. The loader maps
 a file with a `PT_INTERP`, and a shared object (an `ET_DYN` file, which
 `ld.so` protects too, without a `PT_INTERP`; docs/design/CODE-MODELS.md,
-D5). A static file's startup applies no `PT_GNU_RELRO` (PR 21's fourth
-review, docs/TRUST.md); a static PIE, an `ET_DYN` file without a
-`PT_INTERP` that is no shared object, is refused by the reader
-(`Elf.File.toRawImage`). -/
+D5). A file with neither is static, and the trusted premise on static
+startup is that it applies no `PT_GNU_RELRO` (PR 21's fourth review,
+docs/TRUST.md; a static glibc, whose startup does, is refused by the
+reader). The `ET_DYN` case is this helper's classification: the reader
+(`Elf.File.toRawImage`) still refuses every `ET_DYN` file without a
+`PT_INTERP`, a static PIE or a shared object, until PIC PR 4. -/
 def relroRanges (f : Elf.File) : List (Nat × Nat) :=
   (f.segments.filter fun g => g.type == Elf.PT_GNU_RELRO &&
       (f.segments.any (·.type == Elf.PT_INTERP) || f.header.type == Elf.ET_DYN)).map fun g =>
@@ -996,8 +1002,9 @@ writes, meets none of our pieces (`.dynamic` is foreign; PR 21's fourth
 review); and, when a dynamic loader runs (`relroRanges`: a `PT_INTERP`,
 or an `ET_DYN` shared object, a case only the helpers see until the
 reader accepts shared objects, since `Elf.File.toRawImage` still refuses
-an `ET_DYN` file without a `PT_INTERP`; PR 21's fourth review: a static
-file's startup applies no `PT_GNU_RELRO`, docs/TRUST.md),
+an `ET_DYN` file without a `PT_INTERP`; PR 21's fourth review: for a
+static file, the trusted premise that its startup applies no
+`PT_GNU_RELRO`, docs/TRUST.md),
 the range the loader makes read-only after relocation
 (`PT_GNU_RELRO`, its ends rounded down to pages as glibc does, which the
 model maps read-only too, `Linked.relro`) meets none of our pieces, no code (a `.text` piece
@@ -1047,10 +1054,13 @@ def dynamicProblemsWith (addr : Label → Option Int64) (f : Elf.File) (L : Link
     -- reaches it, and the environment cannot announce it, as it is in
     -- the footprint (milestone 6; #169's fifteenth and nineteenth
     -- reviews). Any other object of size 0 starting in the range is
-    -- refused: one a foreign function could return would be writable
-    -- storage in the model and read-only in the process (#169's
-    -- eighteenth review). One our units mention may reach the range
-    -- from anywhere below its end.
+    -- refused, a conservative rule: #169's eighteenth review gave as its
+    -- reason that a foreign function could announce such an object as
+    -- writable storage, but with the kept ranges read-only in the model
+    -- (`Linked.relro`) `Open.Ops.alloc` refuses an announcement of any
+    -- byte there whatever the symbol's size. Separately, one our units
+    -- mention has an extent the symbol table does not record, and may
+    -- reach the range from anywhere below its end.
     if meetsOurs lo hi || code ||
         objs.any (fun (a, b, unk, dso) => if unk then a < hi else if dso then false else
           if a == b then lo ≤ a && a < hi else lo < b && a < hi) then some (.relro lo hi)

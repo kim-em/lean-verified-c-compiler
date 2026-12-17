@@ -191,7 +191,9 @@ has two cases:
 
 ## 3. The link model: placement at the load address
 
-**The trusted link model needs no change.** `Link.link` places the
+**The trusted link model needed no change for the PIE slice** (PR 3 of
+section 8; D5, PIC PR 2, later added `PT_GNU_RELRO` ranges to it, which
+move with the pieces). `Link.link` places the
 components at the bases it is given. The statements
 (`VerifiedCCSpec/Correctness.lean`) quantify over every placement
 `bases`, and `Main.LinkedFrom` asks only that each base be a multiple of
@@ -201,7 +203,8 @@ addresses**: the link-time base of each piece plus `β`. Everything the
 target semantics reads is then at the address the machine uses:
 
 * `Linked.exe`'s labels and Kraken's `rip`-relative operands;
-* `Linked.toImage`'s code range and read-only range;
+* `Linked.toImage`'s code range and read-only ranges (the `.rodata`
+  hull and, since D5, the kept `PT_GNU_RELRO` ranges);
 * `InitMem`'s resolved data words, `S + A` with `S` at its run-time
   address, which is what the loader's `RELATIVE` relocations write;
 * `Open.image`'s foreign code and visible ranges, and `Open.footprint`;
@@ -209,7 +212,11 @@ target semantics reads is then at the address the machine uses:
 
 A non-PIE is the case `β = 0` with its fixed link addresses.
 
-**So the statements do not change.** `Main.RefinesStatement`,
+**So the statements do not change.** (Their text did not change for
+the PIE slice, nor for D5; D5 changed trusted definitions they reach,
+`Link.Component`, `Link.Linked` and `Linked.toImage`, so their
+dependency fingerprints, tests/statement-deps, changed with it.)
+`Main.RefinesStatement`,
 `NoStuckStatement` and `SafeStatement` and their premises
 `Open.LinkLoaded` and `Main.ImageStart` keep their text. What changes is
 how a produced image discharges them. For a PIE, the premises are
@@ -445,8 +452,14 @@ plus `β`, ours and foreign alike, and the memory is `Elf.dataByteAt` and
 * the encodings of our instructions are unchanged (rule 1), and the code
   bytes are unchanged, since no dynamic relocation meets code;
 * the boundary's addresses, `Fetch` at the exports, the entry point, the
-  segments' page ranges, the code and read-only ranges and `0 < base`
-  all shift by `β`. `Open.objsFit` does not depend on addresses;
+  segments' page ranges, the code range, the `.rodata` hull and
+  `0 < base` all shift by `β`, and no writable or executable segment
+  meets the shifted `.rodata` hull (`AtBias.segRo`; it says nothing of
+  the `PT_GNU_RELRO` ranges, which a writable `PT_LOAD` holds). Those
+  ranges (D5) shift with the link itself: `AtBias.link` is the link of
+  the rebased components, whose kept ranges are the link-time ones moved
+  by `β` (`PieTransfer.relroKept_rebase`); that the loader protects them at
+  `β` is the trusted loader fact of `docs/TRUST.md`. `Open.objsFit` does not depend on addresses;
   `Open.declsFit` holds by rule 3;
 * the read-back by the decoder and by `objdump` is checked at the link
   addresses only, where `objdump` lists the file (its rows are indexed by
@@ -646,10 +659,11 @@ units may modify (`Linked.relroKept`, into `Linked.relro`).
 `.rodata` hull, so that the model refuses an environment allocation
 there (`Open.Ops.alloc`) as the process would. The link drops, rather
 than refuses, a range that meets our storage: Theorem 1 proves that the
-link succeeds for every foreign set `ForeignFor` allows. The image check
+link succeeds for every foreign set `ForeignFor` allows, given the
+premises on our units and their placement (`Placed`). The image check
 refuses every image whose model dropped a range (`ImageCheck.modelWith`,
-`Problem.relroDropped`), so a checked image drops none (docs/TRUST.md,
-*External contracts*). `ImageCheck.dynamicProblems` refuses most such
+`Problem.relroDropped`), so a checked image drops none (docs/TRUST.md, *What the open target
+semantics assumes of the environment*). `ImageCheck.dynamicProblems` refuses most such
 images already, but reads the objects' extents from the file's symbols,
 which in `--unit` (no `Open.objsFit`) may be shorter than our units'
 declarations.
@@ -684,9 +698,12 @@ open:
    slice PLT-only (no GOT access in our code, D2 and D3), and GOT
    lowering is a later slice of its own (section 10, *The PR series*).
 3. **Read-only objects holding addresses go in `.data`** for every code
-   model (section 1). A stray write through a cast is then not trapped
-   at run time, as GCC's `.data.rel.ro` under `PT_GNU_RELRO` would trap
-   it. Emitting our own objects into `.data.rel.ro`, which adds a
+   model (section 1). A machine store our code emitted into such an
+   object (a write through a cast, undefined under C17 6.7.3p6) then
+   succeeds at run time, where the same store into GCC's `.data.rel.ro`
+   would fault once the loader has protected its `PT_GNU_RELRO` pages
+   (GCC may also remove the store, and a `-z norelro` link protects
+   nothing). Emitting our own objects into `.data.rel.ro`, which adds a
    section kind to the link model, stays deferred (`const` pointer
    initialisers are in the intake already, section 1). The trusted loader fact
    (the `mprotect` after relocation) and the read-only mapping of the
@@ -930,7 +947,7 @@ names another, and that PR may refine, merge or replace them.
   IFUNC symbol. A resolver that called one of our exports then would
   run before the modelled start, against relocations not yet complete.
   The guarantee therefore assumes, as a premise in docs/TRUST.md
-  (*External contracts*), that the environment makes no call into our
+  (*What the open target semantics assumes of the environment*), that the environment makes no call into our
   units until `ld.so` has relocated the library and applied its
   `PT_GNU_RELRO` protection. The initialiser rule above covers only the
   phase after that. Early environment code must also leave the checked
@@ -1432,7 +1449,11 @@ exception or keeps the old interception rule alive.
   functions it defines are not interposable (D1), unlike GCC's default
   `-fPIC`.
 * **D5. `PT_GNU_RELRO` in the model comes first** (section 8; done in
-  PR 2): a library's GOT and `.dynamic` lie in it. `Linked` carries
+  PR 2). With GNU ld's default `-z relro`, a library's GOT and
+  `.dynamic` lie in it, but `-z norelro` gives a library without one:
+  PR 2 neither requires the header nor checks what it covers, and the
+  shared-object check (PR 4) is to require that the slots and metadata
+  it relies on are protected. `Linked` carries
   the image's `PT_GNU_RELRO` ranges, and `readOnly` includes them. A
   range that meets another component's piece or an object our units may
   modify is dropped by the link (`Linked.relroKept`; the coordinator's
@@ -1440,9 +1461,10 @@ exception or keeps the old interception rule alive.
   and refused by the image check. The
   ranges are offsets in the image that move with the load bias, as the
   pieces do (`Linked.rebase`). `ld.so` protects a shared object's `PT_GNU_RELRO` pages
-  too, so the protection check (`ImageCheck.relroRanges`, which
-  read the ranges only with `PT_INTERP` before PR 2) applies to the
-  shared-object case (`ET_DYN`), which has no `PT_INTERP`. `relroRanges` collects every
+  too, so the helper that reads the ranges (`ImageCheck.relroRanges`,
+  which read them only with `PT_INTERP` before PR 2) also reads them
+  for an `ET_DYN` file, which a shared object is, with no `PT_INTERP`;
+  the executable reader does not yet pass it one (below). `relroRanges` collects every
   `PT_GNU_RELRO` header, but glibc 2.34 keeps one address and size, and
   overwrites them as it walks the headers: in `dl-load.c` for a shared
   object, and in `rtld.c` for the main executable. Only the last header

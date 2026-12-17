@@ -10175,10 +10175,12 @@ justified*):
    stack with a mapped-out guard, or a model of growth (FOLLOWUP-2).
 12. **Allocations in gaps of the read-only data** (restricting the
    guarantee; PR 21's eighth review). The target image takes as
-   read-only one range, the hull of the image's `.rodata` pieces
-   (`Link.Linked.toImage`), and an environment allocation touching it is
-   no `Open.Ops.alloc` step. When the read-only data lies in two
-   loadable segments with unmapped pages between them (a far read-only
+   read-only the hull of the image's `.rodata` pieces, one range
+   (`Link.Linked.toImage`; besides it the kept `PT_GNU_RELRO` ranges,
+   `Linked.relro`, which leave no such gap), and an environment
+   allocation touching it is no `Open.Ops.alloc` step. When the
+   `.rodata` pieces lie in two loadable segments with unmapped pages
+   between them (a far read-only
    section, `-Wl,--section-start`), Linux leaves those pages free, and
    an allocator that maps writable storage there and hands it out has
    a response outside the target's traces: such an execution is not

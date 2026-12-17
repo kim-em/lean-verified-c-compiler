@@ -1070,8 +1070,11 @@ machine memory from `A` is
   `globalBytes_isSome`);
 * in `.bss`, `max (initLen items) g.size` zero bytes.
 
-`.rodata` is read-only in the image and `.data`/`.bss` is not
-(`rodata_readOnly`, `data_not_readOnly`; `globalKind_rodata_iff`).
+Separately, `.rodata` is read-only in the image (`rodata_readOnly`),
+and an address of `.data`/`.bss` is not, given that it lies in no kept
+`PT_GNU_RELRO` range (`data_not_readOnly`, whose premise that is;
+`globalKind_rodata_iff`): these are lemmas beside this theorem, not
+among its conclusions.
 
 The one hypothesis beyond the pipeline's: for a symbol of internal
 linkage, no external symbol of the same unit is named as its label

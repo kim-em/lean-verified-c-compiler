@@ -311,6 +311,10 @@ if "$cc" --check-image="$out/get-relro" --c-unit="$src/get-main.c" --foreign=get
     && { "$out/get-relro"; [ $? -eq 7 ]; }; then
   pass "a static image with PT_GNU_RELRO over an unrelated .data.rel.ro object passes (and returns 7)"
 else fail "the static -z relro image must pass and exit 7: $(head -3 "$out/err")"; fi
+corrupt_from get-relro get-relro2 relrodup \
+  && { if "$cc" --check-image="$out/get-relro2" --c-unit="$src/get-main.c" --foreign=get:0 2>"$out/err"; then
+         pass "a static image with two PT_GNU_RELRO headers passes (no loader applies them)"
+       else fail "a static image's two inert PT_GNU_RELRO headers must pass: $(head -3 "$out/err")"; fi; }
 # PR 21's third review: a/io.c and b/io.c share a basename; their unit
 # tags (CUnit.tagOf, from the resolved path: b/io.c is emitted as
 # ./b/io.c and checked as b/io.c) differ, so their static k and their
@@ -335,6 +339,13 @@ reject "a PIE, lazy binding" "lazy binding: link with -z now" "$cc" --check-imag
 if gcc -pie -fpie -Wl,-z,now "$out/dyn.c" -o "$out/dyn-pie-now" && "$cc" --check-image="$out/dyn-pie-now" --loader-only 2>"$out/err"; then
   pass "a PIE (-z now): the loader's view"
 else fail "the -z now PIE's loader view must pass: $(head -3 "$out/err")"; fi
+# PIC PR 2 (docs/design/CODE-MODELS.md, D5): glibc applies only the last
+# PT_GNU_RELRO header, so a dynamically loaded file with two is refused
+# (ImageCheck.relroCountProblems), by the loader's view and by the full
+# check; a static file's headers are inert, so two there pass.
+corrupt_from dyn-pie-now dyn-pie-relro2 relrodup \
+  && reject "a PIE with two PT_GNU_RELRO headers (--loader-only)" "PT_GNU_RELRO headers: the dynamic loader applies only the last" \
+    "$cc" --check-image="$out/dyn-pie-relro2" --loader-only
 if "$cc" --check-image="$out/dyn-now" --loader-only 2>"$out/err"; then pass "a dynamically linked executable (-z now): the loader's view"
 else fail "the -z now executable's loader view must pass: $(head -3 "$out/err")"; fi
 # A version whose name hashes to 0 (#169's fourteenth review): GNU ld
@@ -440,6 +451,9 @@ reject "our main in the dynamic symbol table (-E)" "the dynamic symbol table def
 corrupt_from dyndemo dyndemo-rel relat .rela.dyn 0 counter \
   && reject "a dynamic relocation writing our counter" "a dynamic relocation), which meets our pieces" \
     "$cc" --check-image="$out/dyndemo-rel" --unit=demo --unit=aux --foreign=helper:1
+corrupt_from dyndemo dyndemo-relro2 relrodup \
+  && reject "two PT_GNU_RELRO headers" "PT_GNU_RELRO headers: the dynamic loader applies only the last" \
+    "$cc" --check-image="$out/dyndemo-relro2" --unit=demo --unit=aux --foreign=helper:1
 corrupt_from dyndemo dyndemo-relro relro 0x1100 \
   && reject "PT_GNU_RELRO over our .data" "(PT_GNU_RELRO) meets our pieces" \
     "$cc" --check-image="$out/dyndemo-relro" --unit=demo --unit=aux --foreign=helper:1

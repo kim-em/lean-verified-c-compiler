@@ -3268,7 +3268,8 @@ MUTATIONS += [
          what="dynamicProblems: PT_GNU_RELRO is never checked",
          file=IMGCHECK,
          hunks=[("(f.segments.any (·.type == Elf.PT_INTERP) || f.header.type == Elf.ET_DYN)", "false")],
-         test=(ELFTESTS, "dyn_relro_static")),
+         # ImageTests, which ElfTests imports, is built first.
+         test=(IMGTESTS, "model_relro")),
 ]
 
 # PR 21's fourth review (R4): the image's placement of the blocks (the
@@ -15595,8 +15596,11 @@ MUTATIONS += [
 # Link.link keeps a component's PT_GNU_RELRO ranges only where they meet
 # no other component's piece and no object our units may modify
 # (Linked.relroKept); toImage maps the kept ones read-only; the image
-# check refuses more than one PT_GNU_RELRO header, and applies a shared
-# object's RELRO without a PT_INTERP.
+# check refuses more than one PT_GNU_RELRO header in a dynamically loaded
+# file, and refuses a range the link dropped (modelWith); relroRanges
+# classifies an ET_DYN file without a PT_INTERP as a shared object (the
+# helper only, on a constructed Elf.File: the reader refuses such a file
+# until PIC PR 4).
 MUTATIONS += [
     dict(id="d5-relro-ro",
          what="toImage: the kept RELRO ranges are not read-only",
@@ -15607,8 +15611,8 @@ MUTATIONS += [
     dict(id="d5-relro-none",
          what="Link.link: no RELRO range is kept",
          file=LINK,
-         hunks=[("  let L : Linked := { L with relro := Linked.relroKept cs L }\n",
-                 "  let L : Linked := { L with relro := [] }\n")],
+         hunks=[("  if errs.isEmpty then .ok { L with relro := Linked.relroKept cs L } else .error errs\n",
+                 "  if errs.isEmpty then .ok { L with relro := [] } else .error errs\n")],
          test=(LINKTESTS, "relro_kept")),
     dict(id="d5-relro-pieces",
          what="relroKept: a range may meet another component's piece",
@@ -15650,6 +15654,16 @@ MUTATIONS += [
          file=LINK,
          hunks=[("c'.pieces.any fun p => p.base < p.hi && lo < p.hi && p.base < hi", "c'.pieces.any fun p => lo < p.hi && p.base < hi")],
          test=(LINKTESTS, "relro_label_piece_kept")),
+    dict(id="d5-relro-reversed",
+         what="relroCandidates: a reversed range is kept",
+         file=LINK,
+         hunks=[("    lo < hi &&\n      !(cs.zipIdx.any", "    lo != hi &&\n      !(cs.zipIdx.any")],
+         test=(LINKTESTS, "relro_reversed_dropped")),
+    dict(id="d5-relro-closed",
+         what="relroCandidates: a piece meets a range at its endpoints",
+         file=LINK,
+         hunks=[("p.base < p.hi && lo < p.hi && p.base < hi", "p.base < p.hi && lo ≤ p.hi && p.base ≤ hi")],
+         test=(LINKTESTS, "relro_piece_endpoints_kept")),
     dict(id="d5-relro-empty-writable",
          what="relroKept: an object of size 0 drops a range around it",
          file=LINK,
@@ -15667,6 +15681,11 @@ MUTATIONS += [
          what="modelWith: the foreign component carries none of the file's RELRO ranges",
          file=IMGCHECK,
          hunks=[("      defs := fdefs, relro := (relroRanges f).filter fun (lo, hi) => lo < hi }", "      defs := fdefs, relro := [] }")],
+         test=(IMGTESTS, "model_relro")),
+    dict(id="d5-model-nonempty",
+         what="modelWith: the foreign component carries the file's empty RELRO ranges too",
+         file=IMGCHECK,
+         hunks=[("      defs := fdefs, relro := (relroRanges f).filter fun (lo, hi) => lo < hi }", "      defs := fdefs, relro := relroRanges f }")],
          test=(IMGTESTS, "model_relro")),
     dict(id="d5-model-dropped",
          what="modelWith: a RELRO range the link dropped is not refused",

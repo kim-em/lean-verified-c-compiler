@@ -702,8 +702,12 @@ the symbol table (the winners).
 
 **Well-formedness** (`Linked.wfErrors`, part of the loader assumption):
 pieces do not overlap and come in section order (`.text`, `.rodata`,
-`.data`, `.bss`); the image ends at most at `2^47` (`tooHigh`; it was
-`2^64` until PR 10's first review); no label is defined twice
+`.data`, `.bss`); the pieces end at most at `2^47` (`tooHigh`; it was
+`2^64` until PR 10's first review; the kept `PT_GNU_RELRO` ranges are
+not bounded here: that every read-only range ends at most at `2^47` and
+misses the stack is `X64.Loaded.readOnly`'s, part of the loader
+premise, which the image check meets by keeping the ranges in the
+loadable segments' pages); no label is defined twice
 (local labels and static symbols of different units have distinct names);
 instructions only in `.text`; `.bss` only labels and zero fill; foreign
 pieces opaque (`notOpaque`); externals take at most six integer
@@ -733,12 +737,14 @@ lowering theorems) hold.
 **The image** (`Linked.toImage st`): `exe`; externals `externs`; exported
 `exported`; `envRet`; the code `[codeLo, codeHi)` is the `.text` hull
 (first text piece to the end of the last); `readOnly` is the `.rodata`
-hull and the ranges the dynamic loader makes read-only after
-relocation (`Linked.relro`: the components' `Component.relro`, the
-file's `PT_GNU_RELRO` for the check's foreign component and none for
-our units, kept only where they meet no other component's piece and no
-object our units may modify, `Linked.relroKept`); the guard and stack
-are the loader's `Stack`.
+hull, when there are `.rodata` pieces, and the nonempty intervals the
+link keeps of the components' `Component.relro` (`Linked.relro`: kept
+only where they meet no other component's piece and no object our
+units may modify, `Linked.relroKept`; none for our units). For the
+check's foreign component they are the file's `PT_GNU_RELRO` ranges,
+rounded to pages as glibc rounds them (`ImageCheck.relroRanges`); that
+correspondence is the image check's, not the link's, which takes any
+intervals. The guard and stack are the loader's `Stack`.
 
 **Data** (`Linked.dirBytes`, `InitMem`). The bytes of our units' data
 directives: a `byteArray`'s bytes (an empty one claiming `n` bytes is
@@ -791,8 +797,11 @@ traces are the boundary's (`extCall`, `extRet`, `callIn`, `retOut`).
 sections with their flags and bytes, global and weak symbols) with `L`:
 no overlapping sections, none writable and executable, no data mapped in
 the code range, every section inside the model's hull of its kind (so the
-image's executable and read-only bytes are the model's code and
-read-only data); every byte of every piece in a section of its kind; at
+image's executable bytes and its `.rodata` bytes are the model's code
+and `.rodata` hull; `check` sees no program header, and a page that the
+loader makes read-only after relocation, in a writable segment, is
+the full check's separate `PT_GNU_RELRO` path, `ImageCheck.modelWith`
+and `ImageCheck.dynamicProblems`); every byte of every piece in a section of its kind; at
 every instruction of our units the asm library's encoding (near or short
 branches), of the layout's size, with no GOT/PLT/TLS relocation, resolved
 against the model without overflow, equal to the image's bytes; our data
@@ -1054,8 +1063,11 @@ listed operations in order, then unlisted changes again:
   observable I/O, C11 5.1.2.3p6) touch no memory: they put the bytes the
   process writes and reads into the trace, where the source's contracts
   constrain them. Writes to read-only data are not
-  refused (as in `X64.Accesses`: such a write breaks the contract in the
-  source).
+  refused (as in `X64.Accesses`): a write to our `.rodata` breaks the
+  contract in the source. A kept `PT_GNU_RELRO` range holds none of the
+  objects our units may modify; a write the environment lists there is
+  not refused either, though the process would fault there (an
+  announcement of storage there is refused, `alloc` above).
 
 **The loader assumption** (`Open.LinkLoaded L st F s₀`): the linked
 program's `Link.LinkLoaded L st s₀`, and `Open.Boundary`: every foreign
@@ -1330,9 +1342,11 @@ docs/design/MUTATIONS.md (*Milestone 4, volatile, part (b)*).
   `Linked.exe`). The image check still accepts what the loader makes of
   them in an eagerly bound executable: a PLT entry is a foreign call
   target, the environment's (docs/design/LINKING.md, *Dynamically linked
-  executables*), and `PT_GNU_RELRO` is checked to cover only foreign
-  pages, not modeled as its own kind of memory (#169's fourteenth
-  review). Reading `.text` as data is refused
+  executables*), and `PT_GNU_RELRO` is checked to meet none of our
+  pieces and none of the other intersections the check forbids (it may
+  cover mapped padding no piece holds), and modeled as read-only ranges
+  (`Linked.relro`), not as its own section kind (#169's fourteenth
+  review; D5). Reading `.text` as data is refused
   (stricter than the hardware; compiled code never does it). The
   environment's own writes are not checked against read-only data.
 - The open semantics (`Target/X64/Open.lean`): the environment calls our
@@ -1370,8 +1384,10 @@ docs/design/MUTATIONS.md (*Milestone 4, volatile, part (b)*).
   hull of the `.rodata` pieces (`Link.Linked.toImage`; the checked file's
   `PT_GNU_RELRO` ranges are read-only besides it, as separate ranges,
   `Linked.relro`), so an environment
-  allocation in an unmapped gap between two read-only segments (a far
-  read-only section) is no `Open.Ops.alloc`, and such an execution is not
+  allocation in an unmapped gap inside that hull, between two `.rodata`
+  pieces in different segments (a far read-only section), is no
+  `Open.Ops.alloc` (a gap between the hull and a RELRO range is not
+  refused), and such an execution is not
   covered from that allocation on; the environment of such an image is
   to keep the gap free (docs/C-SEMANTICS.md, *Restrictions*, 12;
   FOLLOWUP-3).

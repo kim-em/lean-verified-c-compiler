@@ -38,8 +38,9 @@ docs/design/LINKING.md and docs/TARGET-SEMANTICS.md, *Linked programs*.
   opaque), `Linked.model` is the asm library's `LinkModel` of it (nothing
   indirect, every reference binds to the label's address), and
   `Linked.toImage` is the process image `X64.Image` the target semantics
-  runs, with the text range as the code, the `.rodata` range read-only
-  and the stack of the loader (`Stack`). The executable runs past the
+  runs, with the text range as the code, the `.rodata` range and the
+  `PT_GNU_RELRO` ranges the link keeps (`Linked.relro`) read-only, and the
+  stack of the loader (`Stack`). The executable runs past the
   code: after `.text` come the labels and data directives of `.rodata`,
   `.data` and `.bss`, which give the data labels their addresses and are
   never fetched (`X64.Fetch` asks for the code range); their bytes are
@@ -161,7 +162,10 @@ structure Component where
   defs : List SymDef
   /-- For one of our units: the objects it defines or declares that its
   code may modify (C17 6.7.3p6: not `const`), by label, with their sizes.
-  Each must lie outside the read-only data (`LinkError.readOnlyObject`). -/
+  None may overlap the `.rodata` hull (`LinkError.readOnlyObject`), and a
+  `PT_GNU_RELRO` range one meets is dropped (`Linked.relroKept`, where
+  an entry of size 0 has no byte and meets no range: the slice admits no
+  array of unknown size that the code uses, C17 6.7.6.2p4). -/
   writable : List (Label × Nat) := []
   /-- For one of our units, its table of volatile accesses: for each
   instruction of its code that makes a volatile access, a label of the
@@ -173,8 +177,9 @@ structure Component where
   /-- The ranges `[lo, hi)` of the component that the dynamic loader
   makes read-only after relocation (`PT_GNU_RELRO`, its ends rounded to
   pages as glibc rounds them; docs/design/CODE-MODELS.md, D5): for the
-  foreign component, the GOT, `.dynamic` and any foreign
-  `.data.rel.ro`; none for one of our units. The link keeps those that
+  foreign component, what the link layout puts there, typically the
+  GOT, `.dynamic` and any foreign `.data.rel.ro`; none for one of our
+  units. The link keeps those that
   meet no other component's piece and no object our units may modify
   (`Linked.relroKept`), and they join the image's read-only data
   (`Linked.toImage`). The link does not check their bounds (a PIE's
@@ -272,7 +277,8 @@ inductive LinkError where
   review). -/
   | modifier (base : Nat) (m : SymModifier) (name : Label)
   /-- An object one of our units may modify (`Component.writable`)
-  overlaps the read-only data (the `.rodata` hull, `Linked.toImage`):
+  overlaps the `.rodata` hull (`Linked.toImage`; a
+  `PT_GNU_RELRO` range it meets is dropped instead, `Linked.relroKept`):
   for instance a non-`const` declaration (C17 6.7.3p6, 6.2.7p2) that a
   foreign `.rodata` definition satisfies, where a store the source permits
   would fault. A declaration of a `const` object is no entry: lowering
@@ -669,24 +675,67 @@ theorem Linked.labelIndex_get (l : Label) :
       · simp [h]
     | _ => simp [Kraken.Directive.isLabel]
 
+theorem Linked.labelIndex_append (xs : List SDir) :
+    ∀ (ys : List SDir) (m : Std.TreeMap Label Int64) (a : Int64),
+      Linked.labelIndex m a (xs ++ ys) =
+        Linked.labelIndex (Linked.labelIndex m a xs) (a + Int64.ofNat (xs.map (·.size)).sum) ys := by
+  induction xs with
+  | nil => intro ys m a; simp [Linked.labelIndex]
+  | cons x xs ih =>
+    intro ys m a
+    simp only [List.cons_append, Linked.labelIndex, ih, List.map_cons, List.sum_cons, Int64.ofNat_add,
+      Int64.add_assoc]
+
+/-- `labelIndex` of the layout of the pieces `ps` from `pos` at the
+address `a` (`Linked.layoutFrom`), read piece by piece by tail recursion
+over the pieces, building no layout (`pieceIndex_eq`). -/
+def Linked.pieceIndex (m : Std.TreeMap Label Int64) (a : Int64) (pos : Nat) :
+    List Piece → Std.TreeMap Label Int64
+  | [] => m
+  | p :: ps =>
+    let g := if pos < p.base then p.base - pos else 0
+    Linked.pieceIndex (Linked.labelIndex m (a + Int64.ofNat g) p.dirs)
+      (a + Int64.ofNat g + Int64.ofNat p.size) p.hi ps
+
+theorem Linked.pieceIndex_eq :
+    ∀ (ps : List Piece) (m : Std.TreeMap Label Int64) (a : Int64) (pos : Nat),
+      Linked.labelIndex m a (Linked.layoutFrom pos ps) = Linked.pieceIndex m a pos ps
+  | [], m, a, pos => by simp [Linked.layoutFrom, Linked.labelIndex, Linked.pieceIndex]
+  | p :: ps, m, a, pos => by
+    rw [Linked.layoutFrom, Linked.pieceIndex, List.append_assoc, Linked.labelIndex_append,
+      Linked.labelIndex_append, Linked.pieceIndex_eq ps]
+    by_cases h : pos < p.base
+    · simp [h, Linked.labelIndex, blank, Piece.size]
+    · simp [h, Linked.labelIndex, Piece.size]
+
 /-- The extents `[a, a + n)` in `L` of the objects our units may modify
 (`Component.writable`), those with an address (`Linked.addr`, read off
-one index of one layout of `L.exe`, `labelIndex`; `writableExtents_eq`). -/
+one index of the labels of `L`'s pieces, `pieceIndex`;
+`writableExtents_eq`). With no such object, nothing is read. -/
 def Linked.writableExtents (L : Linked) (cs : List Component) : List (Nat × Nat) :=
-  let e := L.exe
-  let idx := Linked.labelIndex ∅ e.startAddr e.program
-  ((cs.filter (!·.foreign)).flatMap Component.writable).filterMap fun (l, n) =>
-    idx[l]?.map fun a => (a.toBitVec.toNat, a.toBitVec.toNat + n)
+  match (cs.filter (!·.foreign)).flatMap Component.writable with
+  | [] => []
+  | ws =>
+    let idx := match L.pieces with
+      | [] => ∅
+      | p :: ps => Linked.pieceIndex ∅ (Int64.ofNat p.base) p.base (p :: ps)
+    ws.filterMap fun (l, n) => idx[l]?.map fun a => (a.toBitVec.toNat, a.toBitVec.toNat + n)
 
 theorem Linked.writableExtents_eq (L : Linked) (cs : List Component) :
     L.writableExtents cs = ((cs.filter (!·.foreign)).flatMap Component.writable).filterMap fun (l, n) =>
       (L.addr l).map fun a => (a.toBitVec.toNat, a.toBitVec.toNat + n) := by
   unfold Linked.writableExtents
-  dsimp only
-  congr 1
-  funext ⟨l, n⟩
-  simp only [Linked.labelIndex_get, Std.TreeMap.getElem?_emptyc, Option.none_or]
-  rfl
+  generalize (cs.filter (!·.foreign)).flatMap Component.writable = ws
+  cases ws with
+  | nil => rfl
+  | cons w ws =>
+    dsimp only
+    congr 1
+    funext ⟨l, n⟩
+    simp only [Linked.addr, Linked.exe]
+    split
+    · simp [Linked.labelFrom]
+    · simp only [← Linked.pieceIndex_eq, Linked.labelIndex_get, Std.TreeMap.getElem?_emptyc, Option.none_or]
 
 /-- Each component's nonempty ranges (`Component.relro`) that meet no
 piece of another component (a piece of no bytes, a label only, meets
@@ -703,11 +752,14 @@ component's nonempty ranges (`Component.relro`) that meet no piece of
 another component and no object one of our units may modify
 (`Component.writable`, at its address in `L`). A foreign component
 could otherwise make our units' data read-only, and a store the source
-permits would then be refused. A dropped range leaves the model less
-read-only than the process; the linked-image check refuses every image
-whose `PT_GNU_RELRO` would be dropped (`ImageCheck.dynamicProblems`:
-it meets our pieces or an object's extent; and `ImageCheck.modelWith`,
-`relroDropped`, compares the kept ranges with the file's), so for a
+permits would then be refused. A dropped range is left out of the
+model's read-only ranges (which may leave pages writable that the
+process protects, unless the `.rodata` hull covers them); the
+linked-image check refuses every image whose `PT_GNU_RELRO` would be
+dropped (`ImageCheck.modelWith`, `relroDropped`, which compares the
+kept ranges with the file's; `ImageCheck.dynamicProblems` refuses most
+such images already: a range meeting our pieces or an object's
+extent), so for a
 checked image nothing is dropped. A piece of no bytes (a label only)
 meets no range, nor does an object of size 0. The objects' extents are computed only when a candidate
 range remains (`Linked.relroCandidates`), and once (`relroKept_eq`). -/
@@ -738,8 +790,9 @@ definition loses (PR 18's third review). No object our units may modify
 overlaps the `.rodata` hull (`LinkError.readOnlyObject`). The ranges the
 components mark read-only (`Component.relro`) are kept only where they
 meet no other component's piece and no object our units may modify
-(`Linked.relroKept`), so that none makes our data read-only. Fails with
-every error found, including those of `Linked.wfErrors`. -/
+(`Linked.relroKept`, for a link that succeeds), so that none makes our
+data read-only. Fails with every error found, including those of
+`Linked.wfErrors`. -/
 def link (cs : List Component) (envRet : Label) : Except (List LinkError) Linked :=
   let names := (cs.flatMap (·.defs)).map (·.name) |>.eraseDups
   let multi := names.filterMap fun l =>
@@ -758,7 +811,6 @@ def link (cs : List Component) (envRet : Label) : Except (List LinkError) Linked
       symbols := wins.map (·.2)
       vols := (cs.filter (!·.foreign)).flatMap Component.ownVols
       relro := [] }
-  let L : Linked := { L with relro := Linked.relroKept cs L }
   let env := if pieces.any fun p => p.foreign && p.kind == .text && envRet ∈ p.labels then []
     else [LinkError.envRet envRet]
   let noArity := ((cs.filter (!·.foreign)).flatMap Component.mentions).eraseDups.filterMap fun l =>
@@ -774,7 +826,9 @@ def link (cs : List Component) (envRet : Label) : Except (List LinkError) Linked
         else some (LinkError.readOnlyObject l)
       | none => none
   let errs := multi ++ undef ++ notLabel ++ noArity ++ L.wfErrors ++ env ++ roObj
-  if errs.isEmpty then .ok L else .error errs
+  -- The ranges the loader protects are filtered only for a link that
+  -- succeeds (`Linked.relroKept`, which no check above reads).
+  if errs.isEmpty then .ok { L with relro := Linked.relroKept cs L } else .error errs
 
 /-! ## The loader assumption for a linked program -/
 

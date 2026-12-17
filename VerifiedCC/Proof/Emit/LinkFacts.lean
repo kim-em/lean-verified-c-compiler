@@ -352,8 +352,19 @@ theorem stackRW_of_loaded {I : X64.Image} {s₀ : MachineState} (hld : X64.Loade
   have := hld.order
   omega
 
+/-- Setting the RELRO ranges (as `Link.link` does on success) moves no
+piece and no label. -/
+theorem relro_set_readOnly (L : Link.Linked) (r : List (Nat × Nat)) (st : Link.Linked.Stack) :
+    (({ L with relro := r } : Link.Linked).toImage st).readOnly =
+      (if L.ofKind .rodata = [] then [] else [L.hull .rodata]) ++ r := rfl
+
+theorem relro_set_addr (L : Link.Linked) (r : List (Nat × Nat)) (l : Kraken.Label) :
+    ({ L with relro := r } : Link.Linked).addr l = L.addr l := rfl
+
 /-- An object one of our units may modify lies outside the image's
-read-only data (`Link.LinkError.readOnlyObject`). -/
+read-only data: the `.rodata` hull (`Link.LinkError.readOnlyObject`) and
+the kept `PT_GNU_RELRO` ranges (`Link.Linked.relroKept`, which drops
+every range such an object meets). -/
 theorem link_writable_not_readOnly {cs : List Link.Component} {envRet : Kraken.Label} {L : Link.Linked}
     (h : Link.link cs envRet = .ok L) {c : Link.Component} (hc : c ∈ cs) (hf : c.foreign = false)
     {l : Kraken.Label} {n : Nat} (hw : (l, n) ∈ c.writable) {a : Int64} (ha : L.addr l = some a)
@@ -371,8 +382,10 @@ theorem link_writable_not_readOnly {cs : List Link.Component} {envRet : Kraken.L
   have hro := he.2
   subst hL
   have hmem : (l, n) ∈ (cs.filter (!·.foreign)).flatMap Link.Component.writable := List.mem_flatMap.mpr ⟨c, List.mem_filter.mpr ⟨hc, by simp [hf]⟩, hw⟩
+  rw [relro_set_addr] at ha
   rintro ⟨r, hr, h1, h2⟩
-  simp only [Link.Linked.toImage, List.mem_append] at hr
+  rw [relro_set_readOnly] at hr
+  simp only [List.mem_append] at hr
   rcases hr with hr | hr
   · split at hr
     · simp at hr

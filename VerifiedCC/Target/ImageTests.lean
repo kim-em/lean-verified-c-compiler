@@ -415,17 +415,17 @@ theorem model_link_order : True := by
 /-! ### RELRO in the model (docs/design/CODE-MODELS.md, D5) -/
 
 /-- `alignFile 0x403010` with a program interpreter and a
-`PT_GNU_RELRO` of one page at `relro`. -/
-def relroFile (relro : Nat) : Elf.File :=
+`PT_GNU_RELRO` of `sz` bytes (one page by default) at `relro`. -/
+def relroFile (relro : Nat) (sz : Nat := 0x1000) : Elf.File :=
   { alignFile 0x403010 with
     segments := [{ index := 0, type := Elf.PT_INTERP, flags := 4, offset := 0, vaddr := 0x400000, filesz := 28, memsz := 28, align := 1 },
-      { index := 1, type := Elf.PT_GNU_RELRO, flags := 4, offset := 0, vaddr := relro, filesz := 0x1000, memsz := 0x1000, align := 1 }] }
+      { index := 1, type := Elf.PT_GNU_RELRO, flags := 4, offset := 0, vaddr := relro, filesz := sz, memsz := sz, align := 1 }] }
 
 /-- The model's problems about RELRO, its `Linked.relro`, and its image's
 read-only ranges. -/
-def relroModel (relro : Nat) (u : CompiledUnit := auxAligned) (R : RawImage := alignRaw) :
+def relroModel (relro : Nat) (u : CompiledUnit := auxAligned) (R : RawImage := alignRaw) (sz : Nat := 0x1000) :
     List Problem × List (Nat × Nat) × List (Nat × Nat) :=
-  match model (relroFile relro) R [u] [] envRetL with
+  match model (relroFile relro sz) R [u] [] envRetL with
   | .ok (ps, L) => (ps.filter (match · with | .relroDropped .. => true | _ => false), L.relro,
       (L.toImage LinkTests.st).readOnly)
   | .error ps => (ps, [], [])
@@ -452,6 +452,9 @@ theorem model_relro : True := by
   run_tac expectEq (relroModel 0x403000) ([.relroDropped 0x403000 0x404000], [], [])
   run_tac expectEq (relroModel 0x404000 auxWritesY relroRawY) ([.relroDropped 0x404000 0x405000], [], [])
   run_tac expectEq ((relroModel 0x404000 auxAligned relroRawY).2.1) [(0x404000, 0x405000)]
+  -- A header inside one page rounds to an empty range: nothing to keep,
+  -- nothing dropped.
+  run_tac expectEq (relroModel 0x406008 (sz := 0x10)) ([], [], [])
   run_tac expectEq (dynamicProblems (relroFile 0x404000) (match model (relroFile 0x404000) relroRawY [auxWritesY] [] envRetL with
     | .ok (_, L) => L | .error _ => LinkTests.fixtureL) |>.any (match · with | .relro .. => true | _ => false)) false
   trivial
@@ -510,6 +513,41 @@ def relroRebased : Linked :=
 theorem relroRebased_readOnly :
     (relroRebased.toImage st).readOnly = [(0x412000, 0x412003), (0x413800, 0x413c00)] := by
   decide +kernel
+
+/-- The link of `LinkTests.unitA` and `LinkTests.libc` carrying the
+`PT_GNU_RELRO` page of `relroFile 0x405000` (`relroRanges`, a header of
+one page), moved by the PIE bias `0x10000`. -/
+def relroPageL : Linked :=
+  match link [unitA, { libc with relro := relroRanges (relroFile 0x405000) }] envRetL with
+  | .ok L => L.rebase 0x10000
+  | .error _ => LinkTests.fixtureL
+
+theorem relroPageL_readOnly :
+    (relroPageL.toImage st).readOnly = [(0x412000, 0x412003), (0x415000, 0x416000)] := by
+  decide +kernel
+
+/-- **A rebased RELRO page, at page granularity** (`Open.Ops.alloc`,
+`X64.Image.perms`): at the bias `0x10000` the protected page is
+`[0x415000, 0x416000)`; over mapped bytes, an allocation starting below
+it and crossing into it is no listed operation, one starting at its
+exclusive end is, and a store to its first byte is refused. -/
+theorem relro_page_alloc (F : Open.Iface) (m : DataMem) (h : Open.Heap)
+    (hm : ∀ x, 0x414ffc ≤ x → x < 0x416004 → (X64.byte m x).isSome) :
+    (∀ m' h', ¬ Open.Ops (Open.image relroPageL st F) m h [.alloc 0x414ffc 8] m' h') ∧
+      Open.Ops (Open.image relroPageL st F) m h [.alloc 0x416000 4] m ((0x416000, 0x416004) :: h) ∧
+      ¬ ((relroPageL.toImage st).perms m).write ⟨⟨0x415000, by decide⟩, ⟨0x415001, by decide⟩⟩ := by
+  have hro : (Open.image relroPageL st F).base.readOnly = [(0x412000, 0x412003), (0x415000, 0x416000)] :=
+    relroPageL_readOnly
+  refine ⟨fun m' h' hs => ?_, .alloc (fun x h1 h2 => ⟨hm x (by omega) (by omega), ?_⟩) .nil, fun hw => ?_⟩
+  · cases hs with
+    | alloc hw _ =>
+      exact (hw 0x415000 (by omega) (by omega)).2 ⟨(0x415000, 0x416000), by rw [hro]; simp, by decide, by decide⟩
+  · rintro ⟨r, hr, h1, h2⟩
+    rw [hro] at hr
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at hr
+    rcases hr with rfl | rfl <;> simp at h1 h2 <;> omega
+  · exact hw.2 0x415000 (Nat.le_refl _) (by decide)
+      ⟨(0x415000, 0x416000), by rw [relroPageL_readOnly]; simp, by decide, by decide⟩
 
 /-- **The environment allocates in no rebased RELRO page**
 (`Open.Ops.alloc`): at the bias `0x10000`, an allocation over mapped

@@ -866,6 +866,17 @@ theorem relro_writable_endpoints_kept :
         [(0x403400, 0x403800)] := by
   refine ⟨?_, ?_⟩ <;> decide +kernel
 
+/-- A range that ends exactly at our `.bss` and starts exactly at the end
+of our `.data` is kept: pieces meet a range only by a byte. -/
+theorem relro_piece_endpoints_kept :
+    relroOf (link [unitA, { libc with relro := [(0x403008, 0x404000)] }] envRetL) = [(0x403008, 0x404000)] := by
+  decide +kernel
+
+/-- A reversed range (`hi < lo`) is dropped, as an empty one is. -/
+theorem relro_reversed_dropped :
+    relroOf (link [unitA, { libcD with relro := [(0x403c00, 0x403800)] }] envRetL) = [] := by
+  decide +kernel
+
 /-- An object our unit may modify of size 0 inside the range (no byte of
 it there) does not drop it. -/
 theorem relro_empty_writable_kept :

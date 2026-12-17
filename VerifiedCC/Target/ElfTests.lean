@@ -1073,19 +1073,33 @@ theorem loader_relro_unmapped : True := by
 /-- `relroF 0x1000` with a second `PT_GNU_RELRO`, of 8 bytes inside the
 first page, which rounds to an empty range and still counts. -/
 def relroTwoF : Elf.File :=
-  { relroF 0x1000 with segments := (relroF 0x1000).segments ++
+  { relroF 0x1000 with
+    header := { (relroF 0x1000).header with phnum := 5 }
+    segments := (relroF 0x1000).segments ++
       [{ index := 4, type := Elf.PT_GNU_RELRO, flags := 4, offset := 0, vaddr := 0x400100, filesz := 8, memsz := 8, align := 1 }] }
 
-/-- `relroTwoF` without its `PT_INTERP`, an `ET_EXEC` file: static, so
-its two headers are inert. -/
+/-- `relroTwoF` without its `PT_INTERP` and `PT_DYNAMIC`, an `ET_EXEC`
+file: for the helpers' classification, static, so by the trusted
+premise on static startup its two headers are inert (the parsed static
+case is tests/link-image.sh's `get-relro2`). -/
 def relroTwoStaticF : Elf.File :=
-  { relroTwoF with segments := relroTwoF.segments.filter (·.type != Elf.PT_INTERP) }
+  let segs := relroTwoF.segments.filter fun g => g.type != Elf.PT_INTERP && g.type != Elf.PT_DYNAMIC
+  { relroTwoF with header := { relroTwoF.header with phnum := segs.length }, segments := segs }
+
+/-- `relroTwoF` of ELF type `ET_DYN`: a PIE (with its `PT_INTERP`), or,
+without it, a shared object (`relroRanges`; the helpers only, until the
+reader accepts shared objects). -/
+def relroTwoDynF (interp : Bool) : Elf.File :=
+  let segs := if interp then relroTwoF.segments else relroTwoF.segments.filter (·.type != Elf.PT_INTERP)
+  { relroTwoF with header := { relroTwoF.header with type := Elf.ET_DYN, phnum := segs.length }, segments := segs }
 
 /-- **One `PT_GNU_RELRO` header** (`ImageCheck.relroCountProblems`;
 docs/design/CODE-MODELS.md, D5): glibc keeps only the last one, so a file
 with two is refused, by the loader's view as by `dynamicProblems`; a
 static file's headers are inert (no loader applies them), so two there
-pass. -/
+pass. A PIE's two are refused, and, for the helpers, a shared object's;
+the parsed files are tests/link-image.sh's `dyndemo-relro2`,
+`dyn-pie-relro2` and `get-relro2`. -/
 theorem relro_multiple : True := by
   run_tac expectEq (ImageCheck.relroCountProblems (relroF 0x1000)) []
   run_tac expectEq (ImageCheck.relroCountProblems relroTwoF) [.relroMultiple 2]
@@ -1094,6 +1108,8 @@ theorem relro_multiple : True := by
   run_tac expectEq ((ImageCheck.dynamicProblems relroTwoF LinkTests.fixtureL).contains (.relroMultiple 2)) true
   run_tac expectEq ((ImageCheck.dynamicProblems (relroF 0x1000) LinkTests.fixtureL).any (match · with | .relroMultiple _ => true | _ => false)) false
   run_tac expectEq (ImageCheck.relroCountProblems relroTwoStaticF) []
+  run_tac expectEq (ImageCheck.relroCountProblems (relroTwoDynF true)) [.relroMultiple 2]
+  run_tac expectEq (ImageCheck.relroCountProblems (relroTwoDynF false)) [.relroMultiple 2]
   run_tac expectEq ((ImageCheck.dynamicProblems relroTwoStaticF LinkTests.fixtureL).any (match · with | .relroMultiple _ => true | _ => false)) false
   trivial
 
@@ -1103,10 +1119,11 @@ def relroNoInterpF (type : Nat) : Elf.File :=
     header := { (relroF 0x1000).header with type }
     segments := (relroF 0x1000).segments.filter (·.type != Elf.PT_INTERP) }
 
-/-- **A shared object's RELRO applies** (`ImageCheck.relroRanges`): `ld.so`
-protects an `ET_DYN` file's `PT_GNU_RELRO` though it has no `PT_INTERP`;
-an `ET_EXEC` file without one is static, and its startup protects
-nothing. -/
+/-- **A shared object's RELRO applies** (`ImageCheck.relroRanges`, the
+helper's classification; the reader refuses such a file until PIC PR 4):
+`ld.so` protects an `ET_DYN` file's `PT_GNU_RELRO` though it has no
+`PT_INTERP`; an `ET_EXEC` file without one is static, and by the
+trusted premise on static startup nothing protects it. -/
 theorem relro_shared_object : True := by
   run_tac expectEq (ImageCheck.relroRanges (relroNoInterpF Elf.ET_DYN)) [(0x400000, 0x401000)]
   run_tac expectEq (ImageCheck.relroRanges (relroNoInterpF Elf.ET_EXEC)) []
