@@ -396,8 +396,8 @@ end builders
 /-! ## A function's code -/
 
 /-- The context `emitFunc` emits a function in. -/
-def emitCtx (o : Opts) (fns : List SymRef) (fi : Nat) (f : Mx.Func) (a : Assignment) : SCtx :=
-  { fr := Frame.ofFunc f a, a, o, fi, fns, params := fun l => ((f.blocks.lookup l).map (·.params)).getD [] }
+abbrev emitCtx (o : Opts) (fns : List SymRef) (fi : Nat) (f : Mx.Func) (a : Assignment) : SCtx :=
+  SCtx.ofFunc o fns fi f a
 
 /-- The blocks of a function and their trampolines, the trampolines of
 the block at position `k` numbered from `n + 2 k`. -/
@@ -427,7 +427,6 @@ theorem emitFunc_eq_text (o : Opts) (fns : List SymRef) (fi : Nat) (f : Mx.Func)
   dsimp only
   rw [foldl_blocks (emitCtx o fns fi f a) _ (fun _ _ _ _ _ => rfl)]
   simp only [List.nil_append, List.append_assoc]
-  rfl
 
 theorem blocksOf_ok {R : String → Prop} {c : SCtx} :
     ∀ (n : Nat) (bs : List (IR.Label × Mx.Block)),

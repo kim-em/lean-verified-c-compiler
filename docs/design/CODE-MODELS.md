@@ -1547,7 +1547,7 @@ Each PR is reported before it starts.
 
 1. This section. No code.
 2. **TRUSTED**: `PT_GNU_RELRO` in the model (D5).
-3. **TRUSTED**: the compiler: in a PIC compile (`-fpic`, `-fPIC`)
+3. **TRUSTED**: the compiler: when `Compile.Opts.codeModel = .pic`
    only, a local alias for every emitted non-weak function definition
    with external linkage, with its emission proofs (D1); and, for every
    code model, the import call's lowering theorem over `SimCall`'s

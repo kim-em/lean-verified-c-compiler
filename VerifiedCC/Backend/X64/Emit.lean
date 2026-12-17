@@ -97,8 +97,8 @@ def EItem.ofCode (c : Code) : List EItem := c.map .dir
 /-- The names of the unit's functions, in order. -/
 def funcNames (u : Mx.Unit) : List SymRef := u.funcs.map Mx.Func.name
 
-/-- The index `idxOf` of a name in `funcNames` is that of the unit's
-first function with that name. -/
+/-- The index `idxOf` of a symbol reference in `funcNames` is that of the
+unit's first function with that symbol reference. -/
 theorem funcNames_idxOf {m : Mx.Unit} {g : SymRef} (h : g ∈ funcNames m) :
     ∃ f, m.funcs[(funcNames m).idxOf g]? = some f ∧ f.name = g := by
   have hlt := List.idxOf_lt_length_of_mem h
@@ -117,13 +117,17 @@ then its symbol's. -/
 def entryLabels (o : Opts) (fi : Nat) (f : Mx.Func) : Code :=
   aliasCode o fi f ++ [.label (symLabel o f.name)]
 
+/-- The context function `fi`, `f`, of a unit whose functions' names are
+`fns` is emitted in, under the assignment `a`. -/
+def SCtx.ofFunc (o : Opts) (fns : List SymRef) (fi : Nat) (f : Mx.Func) (a : Assignment) : SCtx :=
+  { fr := Frame.ofFunc f a, a, o, fi, fns, params := fun l => ((f.blocks.lookup l).map (·.params)).getD [] }
+
 /-- The code of one function of a unit whose functions' names are `fns`
 (`funcNames`): its
 entry labels, prologue, a jump to the entry block, its blocks, its
 trampolines, its end label. -/
 def emitFunc (o : Opts) (fns : List SymRef) (fi : Nat) (f : Mx.Func) (a : Assignment) : Code :=
-  let c : SCtx := { fr := Frame.ofFunc f a, a, o, fi, fns,
-                    params := fun l => ((f.blocks.lookup l).map (·.params)).getD [] }
+  let c := SCtx.ofFunc o fns fi f a
   let (blocks, tramps, _) := f.blocks.foldl (fun (acc : Code × Code × Nat) (l, b) =>
     let (bs, ts, n) := acc
     let (tc, tt) := c.term n b.term

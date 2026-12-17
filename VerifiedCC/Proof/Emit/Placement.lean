@@ -41,8 +41,8 @@ open VerifiedCC.IR VerifiedCC.Target VerifiedCC.Target.X64 VerifiedCC.Backend.X6
 /-! ## Inside a function -/
 
 /-- Emission's context of function `f` number `fi` with assignment `a`. -/
-def sctxOf (o : Opts) (fns : List SymRef) (fi : Nat) (f : Mx.Func) (a : Assignment) : SCtx :=
-  { fr := Frame.ofFunc f a, a, o, fi, fns, params := fun l => ((f.blocks.lookup l).map (·.params)).getD [] }
+abbrev sctxOf (o : Opts) (fns : List SymRef) (fi : Nat) (f : Mx.Func) (a : Assignment) : SCtx :=
+  SCtx.ofFunc o fns fi f a
 
 /-- The code of one block: its label, its instructions, its terminator
 (`n` numbers its trampolines). -/
@@ -80,7 +80,7 @@ theorem emitFunc_eq (o : Opts) (fns : List SymRef) (fi : Nat) (f : Mx.Func) (a :
   unfold emitFunc entryLabels
   have := blocks_fold (sctxOf o fns fi f a) f.blocks [] [] 0
   simp only [List.nil_append] at this
-  simp only [sctxOf] at this ⊢
+  simp only [sctxOf, SCtx.ofFunc] at this ⊢
   rw [this]
   simp only [List.append_assoc]
 

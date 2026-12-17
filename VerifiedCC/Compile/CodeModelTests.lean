@@ -115,6 +115,20 @@ int a(int x) { if (x) return b(x - 1); return 1; }
 #guard callsOf (asmOf .pic "u1" srcFwd) "b:" == ["\tcall .Lvu1_0_a"]
 #guard !(asmOf .pic "u1" srcFwd).contains "\tcall a" && !(asmOf .pic "u1" srcFwd).contains "\tcall b"
 
+/-- Units with no function that gets an alias: data only, a static
+function only, and a declaration only. -/
+def srcsNoAlias : List String :=
+  ["int counter = 7;\n", "static int local(void) { return 1; }\n", "int imp(int);\n"]
+
+-- PIC compiles each, with no alias, to the PIE text; `counter` keeps its
+-- label and its global binding.
+#guard srcsNoAlias.all fun s =>
+  let t := asmOf .pic "u1" s
+  !t.any (fun l => l.startsWith "parse error" || l.startsWith "compile error") &&
+    !t.any (fun l => l.startsWith ".Lv" && l.endsWith "_a:") && t == asmOf .pie "u1" s
+#guard (asmOf .pic "u1" "int counter = 7;\n").contains "counter:" &&
+  (asmOf .pic "u1" "int counter = 7;\n").contains "\t.globl counter"
+
 /-- A static function calling an external one: `g` (function 0), the
 static `s` (1) calling `g`, and `f` (2) calling `s`. -/
 def srcStatic : String := "

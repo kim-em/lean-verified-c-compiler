@@ -240,8 +240,8 @@ theorem OSteps.instrF {P : MachineState → Prop} {k : Nat} {i : _root_.Instr} {
     | .fault f, h' => exact ⟨_, .guard hni hsz (hk.noVol.faultOk s) ho (hF f (h'.2.1 f rfl)).1 (hF f (h'.2.1 f rfl)).2⟩
     | .unimplemented m, h' => exact absurd rfl (h'.2.2 m)
 
-/-- `OSteps.instrF` without faults, in `ev_jumpAt`'s form: the
-instruction's step runs, to a state satisfying `P`. -/
+/-- An instruction whose `JumpWp` has no faults takes one silent step of
+the open process, to a state satisfying `P` (a witness of that step). -/
 theorem OSteps.instr_run {P : MachineState → Prop} {k : Nat} {c : Kraken.Sized Directive} {i : _root_.Instr}
     {s : MachineState} (hG : ExeGood I.base) (hk : OInstrAt I ctl k i) (hc' : I.base.exe.program[k]? = some c)
     (hi' : c.directive = .instr i) (hpc : s.pc = I.base.exe.addrOf k)
@@ -871,11 +871,10 @@ theorem callLabel_foreign {E : ECtx} {u : Nat} {f : SymRef} (h : Mx.findDirect E
       exact absurd (by rw [hname]) (findDef_none h _ _ _ hU (List.mem_of_getElem? hget))
   · simp [symLabel, hint]
 
-/-- **An import call's effect** (`ev_call_direct`'s foreign case). For a
-direct call of an external function that no unit defines, at the open
-image's instruction `jc` (`OInstrAt`) whose directive is `hc`'s, and with
-its return slot readable and writable (`hold`, `hW`): its label is
-`f.name`; `ExtIntercepted.direct` gives `f.name` the source call's ABI
+/-- **An import call's effect** (`ev_call_direct`'s foreign case), under
+the premises below (the source call `CallIn`, the placed instruction
+`OInstrAt` and `hc`, the return slot `hold` and `hW`): the call's label
+is `f.name`; `ExtIntercepted.direct` gives `f.name` the source call's ABI
 signature, the call at most six arguments, and an address `pc`; and the
 call's `JumpWp` pushes the return address and jumps to `pc`. -/
 theorem importCall_wp {E : ECtx} (hX : ExtIntercepted E) {t : MachineState} {ctl : List Open.Ctl}
@@ -905,11 +904,10 @@ theorem importCall_wp {E : ECtx} (hX : ExtIntercepted E) {t : MachineState} {ctl
   rw [← e, ← Kraken.Labels.label!_of_label? haddr]
   exact jumpWp_callRel hex hold hW rfl
 
-/-- **An import call's lowering.** For a direct call of an external
-function that no unit defines, at the open image's instruction `jc`
-(`OInstrAt`: see it for what it assumes) whose directive is `hc`'s, with
-the machine at it (`hpc`) and its return slot readable and writable
-(`hold`, `hW`): its label is `f.name`; under `ExtIntercepted`,
+/-- **An import call's lowering**, under the premises below (`Placed`,
+the source call `CallIn`, the placed instruction `OInstrAt` and `hc`, the
+machine at it `hpc`, the return slot `hold` and `hW`): the call's label
+is `f.name`; under `ExtIntercepted`,
 `I.ext f.name = some sig` (the source call's ABI signature) and
 `Image.addr f.name = some pc`; and the call is one `Open.Step` to `pc`,
 with the return address pushed.

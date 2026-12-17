@@ -33,9 +33,11 @@ So the size of every instruction is the encoder's, fixed before the link
 qualified by the unit's tag (`symLabel`), and the local labels of each
 function are `.Lv<tag>_<function>_<suffix>`: its blocks' (`blockLabel`),
 its trampolines' (`trampLabel`), its end (`endLabel`) and, in a PIC
-compile and with external linkage, its alias (`aliasLabel`), so labels
-are
-distinct across a link whenever the tags are (docs/design/LINKING.md).
+compile and with external linkage, its alias (`aliasLabel`), so the
+compiler's unit-qualified labels are distinct across a link whenever the
+tags are (docs/design/LINKING.md); that a foreign component's labels
+are apart from them is the link's premise (`ForeignFor.labelsApart`,
+`Main.Reserved`).
 The tag is encoded injectively into label characters (`encTag`).
 -/
 

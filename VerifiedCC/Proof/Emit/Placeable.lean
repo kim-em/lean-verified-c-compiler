@@ -510,9 +510,8 @@ theorem enc_blocks (c : SCtx) (hs : ∀ p ∈ c.fr.saves, p.1 ≠ .rsp) (o : Opt
       (h2.append ht.2)
 
 /-- The context `emitFunc` emits a function in. -/
-def fnCtx (o : Opts) (fns : List IR.SymRef) (fi : Nat) (f : Mx.Func) (a : Assignment) : SCtx :=
-  { fr := Frame.ofFunc f a, a := a, o := o, fi := fi, fns := fns,
-    params := fun l => ((f.blocks.lookup l).map (·.params)).getD [] }
+abbrev fnCtx (o : Opts) (fns : List IR.SymRef) (fi : Nat) (f : Mx.Func) (a : Assignment) : SCtx :=
+  SCtx.ofFunc o fns fi f a
 
 theorem enc_emitFunc (o : Opts) (fns : List IR.SymRef) (fi : Nat) (f : Mx.Func) (a : Assignment) :
     Enc (emitFunc o fns fi f a) := by

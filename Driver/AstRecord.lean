@@ -365,7 +365,7 @@ def checkWith (rec : String) (obj : ByteArray) (exe version : String)
       (← strField j ["source", "cwd"]) == d.cwd && (← strField j ["config", "unitTag", "path"]) == d.canonical &&
       (← strField j ["source", "std"]) == d.std &&
       (← field j ["source", "noWarnings"]).render == (jn d.noWarnings).render &&
-      isNat j ["source", "pie"] d.pie && isNat j ["config", "codegen", "pie"] d.pie &&
+      isNat j ["source", "pie"] d.pie && pie == d.pie &&
       (← strings "preprocessor arguments" (← field j ["source", "cppArgs"])) == d.cppArgs &&
       (← strField j ["source", "cpath"]) == d.cpath && (← strField j ["source", "cIncludePath"]) == d.cIncludePath)
     "the object's unit record names another source, directory, dialect, PIE level or preprocessing than the record"
