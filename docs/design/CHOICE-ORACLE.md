@@ -110,9 +110,9 @@ C17's freedom.
 | `order.compoundRead` | 6.5.16.2p3, 6.5.2.2p10 (the read after the left operand's evaluation and after any call in the right operand) | the read made early, at its operation, or given up before a call | **partly fixed**: the early reads `Red.compoundRead` allows (#229); the others, among them a read of a pointer fragment, are made at the operation (docs/C-SEMANTICS.md, *Known imprecisions*) | `Red.compoundRead`, `Red.compoundHeld`, `Red.compoundDrop`, `RedUB.earlyRead` |
 | `order.volRMW` | 6.5p2, 6.5.16.2p3, 6.5.2.4p2 with 5.1.2.3p6 (the volatile accesses observable) | the volatile read at any point of the right operand's evaluation, between its sequenced subexpressions too (in `v += (a, b)` the read of `v` may come between those of `a` and `b`), except that a call in the right operand comes before the read (6.5.16.2p3, 6.5.2.2p10: the call does not split the operation, whose value needs its result); an unsequenced sibling's access before, between or after the read and the write | **fixed to GCC's** (decision 26): right operand first; read and write consecutive | `Step.volRMW`, `Step.volRMWUB`, `Step.volRMWReadConflictUB` |
 | `order.bitField` | 6.5p2, 6.5.16p3, 6.5.16.2p3 (a bit-field store's side effect and a compound assignment's read, like any other) | the store deferred as an ordinary store is; a compound assignment's read early or late, as `order.compoundRead` allows (so `u.a += (u.c = 1, 1)` on an overlapping union may give 1 or 2) | **fixed**: made at once, and a compound assignment reads last | `Red.bfAssign`, `Red.bfIncDec`, `Red.bfCompound` |
-| `order.init` | 6.7.9p23 (the initialiser expressions' evaluations indeterminately sequenced), with the footnote to p19 (an overridden initialiser need not be evaluated) | any order of the expressions' evaluations; an overridden initialiser evaluated or not | **fixed** for a declared object: each expression evaluated just before its store, in the frontend's step order; an overridden initialiser not evaluated (the frontend drops it, `Elab.Body.initList`, so the widening needs the frontend to keep it) | `Step.initV` and the initialiser walk |
-| `order.litInit` | 6.7.9p23 and the footnote to p19, for a compound literal's initialiser (6.5.2.5: 6.7.9's initialiser-list rules apply) | any order of the expressions' evaluations, each before its store; an overridden initialiser evaluated or not (in `(int[1]){[0] = ++i, [0] = 42}`, `i` may or may not change; the widening needs the frontend to keep it here too) | **partly fixed**: any pending initialiser that the frontend keeps may be evaluated and held before its write (`Red.litPick`, `lit_both_picks`); an overridden one, which the frontend drops, is never evaluated | `Red.litPick`, `Red.litEval`, `Red.litHold` |
-| `padding.store` | 6.2.6.1p6 (padding bytes take unspecified values when a structure or union is stored); actual padding only (`PadAt`), so a whole-union copy keeps a byte that some member covers, and p7's freedom stays in `padding.member` | any byte value | all of them: any integer byte | `PadStore` |
+| `order.init` | 6.7.9p23 (the initialiser expressions' evaluations indeterminately sequenced), with the footnote to p19 (an overridden initialiser need not be evaluated) | any order of the expressions' evaluations; an overridden initialiser evaluated or not; when an omitted subobject is zeroed relative to those evaluations (6.7.9p21, p10 do not order it), so an explicit expression reading an omitted element on reinitialisation may see its old value or zero | **fixed** for a declared object: each expression evaluated just before its store, in the frontend's step order, zero steps included (`Step.initZero` among the stores, in layout order); an overridden initialiser not evaluated (the frontend drops it, `Elab.Body.initList`, so the widening needs the frontend to keep it) | `Step.initV` and the initialiser walk |
+| `order.litInit` | 6.7.9p23 and the footnote to p19, for a compound literal's initialiser (6.5.2.5: 6.7.9's initialiser-list rules apply) | any order of the expressions' evaluations, each before its store; when an omitted subobject is zeroed relative to the evaluations; an overridden initialiser evaluated or not (in `(int[1]){[0] = ++i, [0] = 42}`, `i` may or may not change; the widening needs the frontend to keep it here too) | **partly fixed**: any pending initialiser that the frontend keeps may be evaluated and held before its write (`Red.litPick`, `lit_both_picks`); an overridden one, which the frontend drops, is never evaluated | `Red.litPick`, `Red.litEval`, `Red.litHold` |
+| `padding.store` | 6.2.6.1p6 (padding bytes take unspecified values when a structure or union is stored); actual padding only (`PadAt`), so a whole-union copy keeps a byte that some member covers, and p7's freedom stays in `padding.member`; also the padding bits of a byte shared with a named bit-field (the footnote to p6: a structure assignment need not copy padding bits) | any byte value | all of them for whole padding bytes (any integer byte); **partly fixed** for padding bits in a byte shared with a bit-field, which are kept (`PadAt` excludes the byte) | `PadStore` |
 | `padding.member` | 6.2.6.1p7 (a store to a union member: the bytes that are outside that member and correspond to another member take unspecified values) | any byte value for those bytes only; the union's tail bytes that no member covers are not freed by p7; they are padding, and may change on the same store through `padding.memberEnclosing` (6.2.6.1p6 covers a store into a member object too) | **fixed**: unchanged | `Mem.Store` of a member |
 | `padding.memberEnclosing` | 6.2.6.1p6 (as docs/C-SEMANTICS.md, *Padding*, reads it: a member store may change the padding of the enclosing structure or union) | any value for the enclosing object's padding bytes | **fixed**: kept (a member store writes only the member's bytes) | `Mem.Store` of a member |
 | `padding.autoInit` | 6.2.6.1p6, p7 (an automatic structure or union with an initialiser list: its padding and other union members' bytes take unspecified values) | any value for those bytes | **fixed**: for a declared object, zero (`Step.initAgg` zeroes the object first); for a compound literal, the indeterminate bytes no initialiser step covers are zeroed and determinate bytes from an earlier evaluation are kept (`Red.litStartAgg`) | `Step.initAgg`, `Red.litStartAgg` |
@@ -465,6 +465,15 @@ The rest of the file is unchanged:
   closed. Committing one ghost placement per run at startup is the
   alternative (section 11).
 
+  An allocation keeps a permitted placement. A rule that allocates a
+  block (`AllocLocals.cons`, the allocation steps) is guarded by a
+  permitted placement consistent with the successor memory. Otherwise
+  an oracle could require the new block to overlap a live static, and
+  the run would continue with no permitted placement, making the
+  quantified tests vacuously true. `Step.blockUB`'s negated allocation
+  check stays σ-free, so excluding a placement makes an allocation stuck,
+  not undefined. PR 4 adds a regression for this case.
+
   Alignment and the other quantified tests read σ only antitonically
   (section 2). At σ_gcc they are today's tests, so the steps are
   unchanged. A σ therefore cannot forbid a placement and still observe
@@ -472,7 +481,14 @@ The rest of the file is unchanged:
   it. `InitMem` gives today's outcomes, which are σ_gcc's. A σ that
   picks a different startup outcome is one at which no theorem is
   stated. The #29 PR, which changes `InitMem` in any case, makes
-  `InitMem` and `Linked.strBlock` read these fields.
+  `InitMem` and `Linked.strBlock` read these fields. In the same PR, the
+  typed static initialisers' checks (`StartupOK`, `StaticExprUB`) see
+  the restricted placements too. Their placement-quantified tests range
+  over the placements σ permits, antitonically, as at run time. For
+  example, a static `(int *)a` initialiser for a `char` array is not
+  undefined when the startup policy permits only aligned addresses for
+  `a`. That PR tests both open startup (`openInit`) and closed startup
+  (`CStep.bootUB`).
 * `TotalStatement`, `TotalIntakeStatement` and `TotalWTStatement` are
   unchanged.
 
@@ -620,15 +636,33 @@ semantics has more undefined behaviour or more outcomes than C17:
 * the spurious distinct-member conflict UB;
 * indeterminate `unsigned char` arithmetic being undefined.
 
-The widening of compound literals has one more prerequisite, an extra
-behaviour that no added outcome fixes. A literal's stores follow the
-frontend's layout order, not list order (6.7.9p19). When a literal is
-evaluated again through a pointer to its earlier instance, a member
-earlier in the layout can be observed new while a member earlier in the
-list is still old (`Red.litStore`; docs/C-SEMANTICS.md, *Known
-imprecisions*). Compound literals are outside the slice, so the compiler
-is unaffected. But the widening includes them only after the list-order
-fix (lean-c-frontend#166, the step's place in the list).
+**Extra behaviours are widening prerequisites.** Some entries in
+docs/C-SEMANTICS.md, *Known imprecisions*, are extra behaviours: the
+semantics allows an outcome that C17 excludes. Adding σ outcomes does
+not remove them. The widening therefore starts by reviewing that section.
+Each extra behaviour it lists is fixed first, or the construct is left
+out of the widening's domain explicitly. The known ones are:
+
+* **A compound literal's stores in layout order**, not list order
+  (6.7.9p19). When a literal is evaluated again through a pointer to its
+  earlier instance, a member earlier in the layout can be observed new
+  while one earlier in the list is still old (`Red.litStore`). The fix
+  is the list-order fix (lean-c-frontend#166, each step's place in the
+  list).
+* **Aggregate pre-zeroing of explicitly initialised members.** A
+  structure declaration reached again by a backward `goto` is zeroed
+  before its stores (`Step.initAgg`). So `struct S s = { again ? s.n + 1
+  : 10 };` gives 1, not 11, the second time. The fix is for `initAgg` to
+  zero only the bytes that no step stores.
+* **A compound literal's zero-step footprint.** On re-evaluation, an
+  unsequenced character read of padding through a pointer to the earlier
+  instance can conflict with `Red.litZeroAgg`'s write, although no
+  scalar subobject at that byte is initialised. The fix is the
+  documented footprint fix. Its test is that the padding read does not
+  cause undefined behaviour.
+
+Compound literals and backward jumps over initialisers are outside the
+slice, so the compiler is unaffected today.
 
 The last of these also covers a case that came out of this design's
 review. A member store to an uninitialised structure or union keeps the
@@ -651,7 +685,10 @@ covers both, within this scope:
 
 The unspecified bytes are chosen once and then kept. The store chooses
 them, as `PadStore` does, or a lazy representation keeps the first
-choice. That way two reads with no write between them agree (6.2.6.1p7
+choice. A byte that held a pointer fragment becomes a concrete byte at
+that store. It is not kept as a fragment, so a later character read is
+still defined after the pointed-to object dies (`Mem.intByte` treats a
+dead fragment as indeterminate). That way two reads with no write between them agree (6.2.6.1p7
 makes the bytes unspecified at the store, not afresh at each read).
 
 Its tests are:
@@ -662,12 +699,17 @@ Its tests are:
 * a character read of a never-written array;
 * two reads of `u.a[1]` after `u.c = 1` (for `union { unsigned char c;
   unsigned char a[2]; }`), which must agree;
-* a trap representation. "A value for a read of any type" excludes
-  types with trap representations (6.2.6.1p5). If an unspecified byte
-  under a `_Bool` member is chosen as 2, a character read is defined and
-  the `_Bool` read is undefined (`Mem.Decode.bool`). The test checks
-  both reads of that choice. With a lazy choice, it checks that the
-  trapping branch stays reachable. With it, σ_gcc's "kept"
+* a trap representation. A non-character read is undefined only when
+  the chosen representation is a trap (6.2.6.1p5), not whenever its type
+  has trap representations. If an unspecified byte under a `_Bool`
+  member is chosen as 2, a character read is defined and the `_Bool`
+  read is undefined (`Mem.Decode.bool`). If it is chosen as 0 or 1, the
+  `_Bool` read is defined. The test checks both choices and both reads.
+  With a lazy choice, it checks that the trapping branch stays
+  reachable;
+* a union that first holds `&x`, then gets a store to a shorter
+  character member. After `x` dies, a character read of the remaining
+  bytes is still defined. With it, σ_gcc's "kept"
 outcome for `padding.member` and `padding.memberEnclosing` reads as an
 unspecified value, which C17 allows. The fix comes before PR 3, whose
 sound-half proof for σ_gcc needs it.
