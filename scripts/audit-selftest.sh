@@ -16,6 +16,8 @@ check() { # description, lean source, expected message
 }
 check "axiom" 'axiom probeAx : False' "axiom probeAx"
 check "sorry" 'theorem probeS : 1 = 2 := by sorry' "uses sorry"
+check "native_decide" 'set_option trustEvalAsAxioms true in
+theorem probeN : 2 + 2 = 4 := by native_decide' "probeN depends on axiom"
 check "extern" '@[extern "probe_c"] def probeE (n : Nat) : Nat := n' "is @\[extern\]"
 check "implemented_by" 'def probeI (n : Nat) : Nat := n
 @[implemented_by probeI] def probeJ (n : Nat) : Nat := n' "implemented_by"

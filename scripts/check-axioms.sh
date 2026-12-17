@@ -144,6 +144,9 @@ cat > "$scratch/src/AxiomProbe.lean" <<'LEAN'
 theorem probeGood (p : Prop) : p ∨ ¬p := Classical.em p
 axiom probeAx : 1 = 2
 theorem probeBad : 1 = 2 := probeAx
+-- From v4.38.0-rc1 `native_decide` needs `trustEvalAsAxioms`; the probe
+-- sets it so that its proof still rests on `Lean.ofReduceBool`.
+set_option trustEvalAsAxioms true in
 theorem probeNative : 2 + 2 = 4 := by native_decide
 def probeStmt : Prop := 1 = 1
 theorem probeExact : probeStmt := rfl
