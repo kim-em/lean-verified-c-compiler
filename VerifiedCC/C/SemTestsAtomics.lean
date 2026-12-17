@@ -257,8 +257,8 @@ theorem atomic_dbl_zero_event (m : Mem) :
       VolAbi T m (CType.atomic (.float .double) 8 8).nonAtomic (.f64 0) m (.mk 64 0) :=
   ⟨rfl, .f64 rfl⟩
 
-/-- Atomic types are compatible when their bases are and their sizes
-agree (C11 6.2.7p1), whatever their alignments, or, for a structure or
+/-- Atomic types are compatible when their bases are (C17 6.2.7p1) and
+their sizes agree (a model requirement), whatever their alignments, or, for a structure or
 union, when one is incomplete in its unit (size 0); never with their
 bases. -/
 theorem atomic_compat :

@@ -184,10 +184,12 @@ mutual
 identical qualifiers; 6.7.6.2p6: arrays of compatible element types whose
 lengths, if both are constant, agree, `arrayLenCompat`; 6.7.6.3p15:
 functions; 6.2.5p27, 6.7.3p11: the atomic versions of compatible types,
-of one recorded size: C17 implies it, as compatible complete types have
-the same size, and the frontend's size is the
-base's; `tyCompatIn` also lets an incomplete atomic structure or union,
-of size 0, match). Structures, unions and enumerations are compared by
+of one recorded size: a model requirement, not a consequence of 6.2.7p1,
+which can make two units' structures of different sizes compatible
+(`char data[]` with `char data[8]` as last members, 6.7.6.2p6), a pair
+`CompMatch` excludes as well; for the other bases the frontend's size is
+the base's, so the condition costs nothing. `tyCompatIn` also lets an
+incomplete atomic structure or union, of size 0, match). Structures, unions and enumerations are compared by
 their entry in the table, which is exact within one translation unit. Across units, the
 entries are the units' own, structures and unions are compared member by
 member (`tyCompatIn`, `CompMatch`, `Linked.CompatTy`), and enumerated types by

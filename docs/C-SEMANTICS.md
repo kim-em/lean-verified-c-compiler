@@ -3776,8 +3776,9 @@ and TLS*). The semantics accesses an atomic integer, pointer, `float` or
 `double` object with its base's chunk (`atomicScalarOk`, `scalarSize`,
 `scalarAlign`, `chunkOf`), and only when the frontend's size is the
 base's (C11 6.2.5p27 lets them differ; on this target they do not). Atomic
-types are compatible when their bases are and their sizes agree (6.2.7p1;
-`tyCompat`). The frontend gives an atomic structure or union that is
+types are compatible when their bases are (6.2.7p1) and their sizes
+agree (`tyCompat`; the size condition is a model requirement, as for
+`CompMatch`'s layout, *Type compatibility*). The frontend gives an atomic structure or union that is
 incomplete in its unit the size 0, so one of size 0 matches its
 completion in another unit (`struct S; _Atomic(struct S) *p;` against
 the unit that completes `S`; `tyCompatIn`, `atomic_compat`). Initialising an atomic object is an ordinary store of its
@@ -5308,9 +5309,11 @@ the evaluation that needs them compatible, which the slice does not
 reach, as it has no variable length arrays), the atomic versions of compatible types (6.2.5p27,
 6.7.3p11: an atomic type is compatible with no non-atomic one; its
 recorded alignment does not take part, and its recorded size must agree,
-as compatible complete types have one size, except that the frontend's
-size 0 for an atomic structure or union incomplete in its unit matches
-any, *Atomics*), and functions with
+a model requirement: 6.2.7p1 can make structures of different sizes
+compatible across units, `char data[]` with `char data[8]` as last
+members, 6.7.6.2p6, which `CompMatch` excludes too; the frontend's size
+0 for an atomic structure or union incomplete in its unit matches any,
+*Atomics*), and functions with
 compatible returns and, if both have prototypes, the same number of
 parameters, compatible unqualified parameter types and the same
 ellipsis; if only one has a prototype and the other is a declarator
