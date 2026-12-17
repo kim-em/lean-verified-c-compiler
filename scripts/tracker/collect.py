@@ -270,13 +270,17 @@ def build(prog, cc, level, bdir, reps, keep_diags, lean=False):
         # A failure (a BUG line, a panic) in any of lean-cc's attempts, not
         # only the last, makes the unit an error, whatever its exit status
         # (scripts/codegen-baseline.sh).
-        failed = False
+        failed, fail_err = False, None
         for _ in range(max(1, reps)):
             rc, sec, _, err = run_timed(prog.compile_cmd(cc, level, src, obj), bdir)
             best = sec if best is None else min(best, sec)
-            failed = failed or (lean and failure_in(err.splitlines()))
+            if lean and failure_in(err.splitlines()):
+                failed = True
+                fail_err = fail_err if fail_err is not None else err
             if rc != 0:
                 break
+        if fail_err is not None and not failure_in(err.splitlines()):
+            err = fail_err  # publish the attempt that failed, not a later clean one
         d, o = parse_diagnostics(err)
         lines = err.splitlines()
         # A refusal is lean-cc's exit status 1 whose last line is one of the
@@ -353,7 +357,8 @@ def time_runs(exe, args, cwd, stdin_path, reps, expect):
             with open(stdin_path, "rb") as f:
                 rc, sec, out, _ = run_timed([exe] + args, cwd, stdin=f)
         if (rc, out) != tuple(expect):
-            why = "timeout" if rc == "timeout" else "differs"
+            why = ("timeout" if rc == "timeout" else
+                   "crashed" if isinstance(rc, int) and rc < 0 else "differs")
             return dict(median=None, samples=[round(x, 6) for x in samples], failed=why)
         samples.append(sec)
     return dict(median=round(statistics.median(samples), 6), samples=[round(x, 6) for x in samples])

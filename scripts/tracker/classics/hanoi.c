@@ -13,7 +13,7 @@
 #define DISCS 20
 #endif
 /* hanoi() stops at 0 discs; 40 already takes days. */
-#if DISCS < 0 || DISCS > 40
+#if (DISCS) < 0 || (DISCS) > 40
 #error "DISCS must be between 0 and 40"
 #endif
 
@@ -36,7 +36,7 @@ static void print_ulong(unsigned long v) {
 }
 
 int main(void) {
-  hanoi(DISCS, 0, 2, 1);
+  hanoi((DISCS), 0, 2, 1);
   print_ulong(moves);
   putchar(' ');
   print_ulong(check);

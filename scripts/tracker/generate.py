@@ -122,7 +122,7 @@ OPT = re.compile(r"^-O")
 # options, -B, --sysroot, -x, -o) and GCC's other common ones.
 OPERAND_OPTS = {"-o", "-x", "-I", "-D", "-U", "-L", "-l", "-B", "--sysroot", "-include", "-imacros",
                 "-isystem", "-iquote", "-idirafter", "-iprefix", "-iwithprefix", "-iwithprefixbefore",
-                "-isysroot", "-imultilib", "-MF", "-MT", "-MQ", "-T", "-Xlinker", "-Xassembler",
+                "-isysroot", "-imultilib", "-MF", "-MT", "-MQ", "-T", "-Xlinker", "-Xassembler", "-Xclang", "-mllvm",
                 "-Xpreprocessor", "-aux-info", "-u", "-z", "-e", "--param"}
 
 
@@ -529,8 +529,8 @@ def index_html(results, bench, ubs, per_prog, ustats, rstats, repo):
     perf = any(k[0] == "lean-cc" for k in bench)
     out.append("<h2>Programs</h2>")
     if not perf:
-        out.append("<p>No lean-cc benchmark results yet, so there are no runtime or code-size "
-                   "columns; each benchmark's page shows its gcc baselines.</p>")
+        out.append("<p>No lean-cc benchmark results yet, so there are no benchmark-protocol runtime "
+                   "or code-size columns; each benchmark's page shows its gcc baselines.</p>")
     host = any(htime(p, "lean-cc", "-O1") is not None for p in progs)
     if host:
         out.append(f"<p>Host runtime: lean-cc -O1 against gcc -O1 and clang -O1, median of the timed "

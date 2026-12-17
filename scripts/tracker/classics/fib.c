@@ -12,7 +12,7 @@
 #define FIB_MAX 25
 #endif
 /* fib(46) is the largest that fits a 32-bit int (C17 6.5p5). */
-#if FIB_MAX < 0 || FIB_MAX > 46
+#if (FIB_MAX) < 0 || (FIB_MAX) > 46
 #error "FIB_MAX must be between 0 and 46"
 #endif
 
@@ -26,7 +26,7 @@ static void print_uint(unsigned v) {
 
 int main(void) {
   int i;
-  for (i = 0; i <= FIB_MAX; i++) {
+  for (i = 0; i <= (FIB_MAX); i++) {
     print_uint((unsigned)fib(i));
     putchar('\n');
   }

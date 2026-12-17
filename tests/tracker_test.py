@@ -14,6 +14,7 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 from html.parser import HTMLParser
@@ -282,6 +283,19 @@ try:
           all(os.path.isfile(os.path.join(ROOT, p["root"], s))
               for p in progs if p.get("record") == "repo" for s in p["srcs"]))
     check("programs.toml: includes hello world", "hello" in names)
+    # The classics' size knobs: an expression-valued override out of range
+    # is rejected at compile time (the macro parenthesised at each use).
+    if shutil.which("gcc"):
+        def compiles(src, d):
+            return subprocess.run(["gcc", "-std=gnu17", "-fsyntax-only", d, os.path.join(ROOT, src)],
+                                  capture_output=True).returncode == 0
+        check("classics: FIB_MAX and DISCS out of range (also as conditional expressions) are rejected",
+              compiles("scripts/tracker/classics/fib.c", "-DFIB_MAX=36")
+              and not compiles("scripts/tracker/classics/fib.c", "-DFIB_MAX=47")
+              and not compiles("scripts/tracker/classics/fib.c", "-DFIB_MAX=0 ? 0 : 47")
+              and compiles("scripts/tracker/classics/hanoi.c", "-DDISCS=26")
+              and not compiles("scripts/tracker/classics/hanoi.c", "-DDISCS=-1")
+              and not compiles("scripts/tracker/classics/hanoi.c", "-DDISCS=0 ? 0 : -1"))
 
     # --- generate.py: output and escaping ------------------------------------
     evil = '<script>alert("x")</script>&\'"'
@@ -418,6 +432,8 @@ try:
           gen.split_flags(["-O0", "-Xlinker", "-O"]) == ("-O0", ["-Xlinker", "-O"])
           and gen.split_flags(["-O2", "-O"]) == ("-O", [])
           and gen.split_flags(["-O0", "-B", "-O2"]) == ("-O0", ["-B", "-O2"])
+          and gen.split_flags(["-O0", "-Xclang", "-main-file-name", "-Xclang", "-O"])
+          == ("-O0", ["-Xclang", "-main-file-name", "-Xclang", "-O"])
           and gen.split_flags(["-O0", "--sysroot", "-O2", "-iwithprefix", "-O3"])
           == ("-O0", ["--sysroot", "-O2", "-iwithprefix", "-O3"]))
     check("bench_key: a response file in cflags or ldflags (its flags unrecorded) is not shown",
@@ -604,10 +620,11 @@ try:
     _, c15 = run_collect('if [ -e seen ]; then exec ' + host_gcc + ' "$@"; fi\n: > seen\n'
                          'echo "PANIC at X.y X:1:2: first attempt" >&2\nexec ' + host_gcc + ' "$@"\n',
                          "c15.json", extra=("--levels=-O1", "--reps", "2"))
-    check("collect: a panic in an earlier attempt (--reps 2) is still an error",
-          c15["programs"][0]["results"]["lean-cc"]["-O1"]["status"] == "error")
-    _, c16 = run_collect('echo "uncaught exception: boom" >&2\n'
-                         + "".join(f'echo "lean-cc: note {i}" >&2\n' for i in range(30)) + 'exit 3\n', "c16.json")
+    check("collect: a panic in an earlier attempt (--reps 2) is still an error, and is published",
+          c15["programs"][0]["results"]["lean-cc"]["-O1"]["status"] == "error"
+          and any("PANIC at X.y" in x for x in c15["programs"][0]["other_errors"]))
+    _, c16 = run_collect("".join(f'echo "lean-cc: note {i}" >&2\n' for i in range(30))
+                         + 'echo "uncaught exception: boom" >&2\nexit 3\n', "c16.json")
     check("collect: an uncoded failure line is kept ahead of the message cap",
           any("uncaught exception: boom" in x for x in c16["programs"][0]["other_errors"])
           and len(c16["programs"][0]["other_errors"]) == collect.MAX_OTHER)
@@ -619,6 +636,15 @@ try:
     check("collect: a run killed by a signal is no reference and is not timed",
           r17["gcc"]["-O1"]["run"] == "crashed" and "runtime" not in r17["gcc"]["-O1"]
           and r17["lean-cc"]["-O1"]["run"] == "no reference")
+    # The checked run passes; a timed run is killed by a signal.
+    late = ('case " $* " in *" -c "*|*" --version "*) exec ' + host_gcc + ' "$@";; esac\n'
+            'for a; do [ "$prev" = -o ] && out=$a; prev=$a; done\n'
+            'printf \'#!/bin/sh\\nif [ -e ran ]; then kill -SEGV $$; fi; : > ran; echo a\\n\' > "$out"; '
+            'chmod +x "$out"\n')
+    _, c19 = run_collect(f'exec {host_gcc} "$@"\n', "c19.json", gcc_body=late)
+    r19 = c19["programs"][0]["results"]["gcc"]["-O1"]
+    check("collect: a timed run killed by a signal is reported as crashed, with no time",
+          r19["run"] == "reference" and r19["runtime"]["median"] is None and r19["runtime"]["failed"] == "crashed")
     check("run_verdict: a crash is never agreement", collect.run_verdict((-11, b""), (-11, b"")) == "crashed")
     bylevel = ('case " $* " in *" -c "*|*" --version "*) exec ' + host_gcc + ' "$@";; esac\n'
                'for a; do [ "$prev" = -o ] && out=$a; case $a in -O*) lv=$a;; esac; prev=$a; done\n'

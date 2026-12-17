@@ -9,8 +9,9 @@ name: Software tracker
 # pass for days), and on demand on main. It restores CI's Lake cache:
 # on a commit CI built, `lake build lean-cc` is a no-op; otherwise it
 # builds what the restored cache lacks, up to the whole compiler, and
-# saves the result under CI's key for that commit, so the next run (or
-# CI) restores it. Hosted CI is main-only (ci.yml); this workflow adds no
+# saves the result under a key of its own (`tracker-` and CI's key), so
+# the next tracker run on that commit restores it; CI never does, and its
+# own key stays free for its full build. Hosted CI is main-only (ci.yml); this workflow adds no
 # pull-request or other push trigger.
 on:
   workflow_run:
