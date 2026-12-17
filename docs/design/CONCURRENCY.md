@@ -658,6 +658,23 @@ performed in one step. The sequential atomics PR does this for loads
 and stores, and still refuses `volatile` RMWs, exchanges and
 compare-exchanges (4.2).
 
+### 1.4 Known restrictions (interim refusals)
+
+These are refusals by `Intake` that last until a named later PR lifts
+them. They are not departures from C17 (1.2): a refused program is
+outside the fragment, not given a different meaning.
+
+- **Inline atomic operations on `_Atomic` aggregates**, until R13
+  (4.2; queue item *atomic-aggregates*). GCC inlines the generic
+  atomic operations on a lock-free `_Atomic` structure or union of size
+  1, 2, 4 or 8, but the sequential atomic rules size their access
+  through the scalar `accessOf`, so such a node would not step.
+  `Intake` refuses an inline atomic operation whose object has an
+  aggregate type. Reject test: the driver refuses `atomic_load` and
+  `atomic_store` on a four-byte `_Atomic` structure of two `short`s,
+  with the refusal's message naming the aggregate; R13 turns that test
+  into the positive one of 4.2.
+
 ## 2. Threads in the open semantics
 
 ### 2.1 Threads are created by the environment
@@ -3363,7 +3380,7 @@ One requirement is new:
   the integer access of the same width would, and the lowering is the
   integer one of that width. **Until R13 lands, `Intake` refuses** an
   inline atomic operation on an aggregate type, so no such program is
-  in the fragment. Tests: through the driver, a four-byte `_Atomic`
+  in the fragment (recorded in 1.4, *Known restrictions*). Tests: through the driver, a four-byte `_Atomic`
   two-`short` structure loaded and stored by `atomic_load` and
   `atomic_store` is refused before R13 and, after it, steps and
   compiles to `movl` and `xchgl`. This goes to the
