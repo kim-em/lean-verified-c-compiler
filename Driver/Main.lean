@@ -32,9 +32,12 @@ linked-image check (`Driver/CheckImage.lean`) runs on the linked file,
 mandatory (lean-cc fails if the image does not match): a freestanding
 link (`-nostdlib`), which the driver makes static and non-PIE with its
 own startup code (`Driver.freestandingLink`), and a link with the host C
-library, which it makes non-PIE with eager binding (`Driver.hostLink`,
-`CheckImage.dynLinkFlags`). Only a link the user asks to be outside the
-check's scope (`uncheckedReason`: their `-pie`, `-static` or `-z lazy`)
+library, which gcc makes a PIE or not as its own default is (the
+driver adds no `-pie` or `-no-pie`), with eager binding
+(`Driver.hostLink`, `CheckImage.dynLinkFlags`; a user's `-pie` or
+`-no-pie` selects the kind, also checked). Only a link the user asks to
+be outside the check's scope (`uncheckedReason`: their `-static` or
+`-z lazy`)
 is not checked: the driver says so on standard error (`uncheckedNote`),
 or, under `-fvcc-require-image-check`, refuses the link (`linkRefusal`).
 This is a temporary deviation from PLAN.md (Testing, item 6), recorded
@@ -259,8 +262,8 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
   let finalLink := o.mode == .link && !isPartialLink o
   -- The files the pre-scan read are reads of the build from here on, so
   -- a time report naming one is not written though the link is refused
-  -- next (Codex round 6 on PR 61: `-pie` under
-  -- `-fvcc-require-image-check`), and none is written if the scan itself
+  -- next (Codex round 6 on PR 61: then `-pie` under
+  -- `-fvcc-require-image-check`; now `-static`), and none is written if the scan itself
   -- fails (`recordScan`; Codex round 1 on PR #128).
   let pre ← if finalLink && !o.dryRun then recordScan ref (fun p : UnitRecord.Prescan => p.files) (UnitRecord.prescan o (isFreestanding o))
     else pure {}
@@ -568,10 +571,19 @@ def main (args : List String) : IO UInt32 := do
     let args ← expandResponse args
     -- `--check-image` and `--emit-unit` (Driver/CheckImage.lean), selected
     -- by the first argument only (so no option's value selects them).
-    if CheckImage.wants args then return ← CheckImage.main mkTempDir args
+    if CheckImage.wants args then return ← CheckImage.main mkTempDir pieLevelOf isOneOf args
     match parse args with
     | .error e => IO.eprintln e; return 1
     | .ok o =>
+      -- The host gcc's compile default, which lean-cc follows, read only
+      -- when the invocation uses it (`Options.needsPieLevel`): for C the
+      -- frontend compiles or checks without a code-model flag (#187's
+      -- third and fourth reviews), not for the informational queries,
+      -- which lean-cc answers itself (#187's first review). The link
+      -- default is gcc's own: the driver adds no `-pie` or `-no-pie`
+      -- (`hostLink`; #187's sixth review). Read in the build's `try`, so
+      -- that its failure is reported in the time report too (#187's
+      -- eighth review).
       if o.verbose || o.dryRun then verboseBanner versionString
       let ref ← IO.mkRef ({} : Timing)
       -- The time report is written after the build, whatever its outcome:
@@ -581,7 +593,35 @@ def main (args : List String) : IO UInt32 := do
         if !o.dryRun && (o.output.isSome || o.mode == .link) && (← samePath f (o.output.getD "a.out")) then
           IO.eprintln s!"lean-cc: {o.output.getD "a.out"}: the build also writes '{f}' there (an auxiliary output aliasing the output: the time report); it is refused"
           return 1
-      try driver ref o
+      try
+        -- A pure linker query with C input links no image, so it is
+        -- refused before the probes run (docs/DRIVER.md; #187's
+        -- twenty-second review); the files the build reads are not known
+        -- then, so no time report is written.
+        if o.queries.isEmpty && o.needsPieLevel && !o.dryRun && !o.syntaxOnly && o.mode == .link &&
+            !isPartialLink o && linkerQuery o then
+          if let some e := linkRefusal o true then
+            ref.modify fun t => { t with readsKnown := false }
+            die e
+        let o ← if o.queries.isEmpty && o.needsPieLevel then
+            try
+              let (n, rs) ← pieLevelOf o
+              -- The headers the probes read are reads of the build
+              -- (#187's nineteenth review).
+              ref.modify fun t => { t with reads := t.reads ++ rs.toArray }
+              pure { o with hostPieLevel := n, probeReads := rs.toArray }
+            catch e =>
+              -- The build's reads are not known yet (its inputs'
+              -- headers were not scanned), so the time report, which
+              -- could land on one of them, is not written (#187's ninth
+              -- and tenth reviews; `Timing.readsKnown`).
+              ref.modify fun t => { t with readsKnown := false }
+              if let some f := o.timeReport then
+                unless o.dryRun do
+                  IO.eprintln s!"lean-cc: {f}: the time report is not written: the host gcc's compile default could not be read or was refused, so the files the build reads are not known"
+              throw e
+          else pure o
+        driver ref o
       finally
         -- `-###` runs nothing, so it writes no time report either.
         if let some f := o.timeReport then
