@@ -1113,12 +1113,29 @@ The rest of floats PR 3b-2, and where each assumption is discharged:
   parts as statements: `StepPartsAt`, `MidStepAt` and `MidEnterAt`.
   Symbol resolution and the functions and declarations of the lowered
   units hold at either flag (`resolve_refOfAt`, `funcIn_of_funDefInAt`,
-  `decls_protoAt`, `ActRAt.atomR`). At `true`, `SettingAt` and `InvAt`
-  still hold of units and states without floating types only. The
-  progress invariant's facts of the units (`Progress.Units`, of `Typed`)
-  and `Progress.SInv` are without the flag. So are the ABI facts of
-  definitions and results (`DefOK`, `ParamOK`, `AbiTyR`, `RetTyR`, also
-  in `FrameRAt.pending`). Their docstrings say so;
+  `decls_protoAt`, `ActRAt.atomR`). The results' fact `RetsOKAt` holds
+  at either flag (`retsOKAt`): it asks a result type that is not
+  floating, which the returning state's `SInv` gives. At `true`,
+  `SettingAt` and `InvAt` still restrict the floats, by predicate:
+  - `SettingAt`'s `Progress.Units` asks `Typed`, at `false`. That
+    refuses every floating expression, floating store of an
+    initialisation, and floating parameter or result of a function type.
+    It admits floating objects no expression uses, as in
+    `double g; int f(void) { return 0; }`, which `SettingAt true` (and
+    `lowerAt true`) admits;
+  - `SettingAt`'s `DefsOKAt` asks `DefOK`, whose `ParamOK` refuses a
+    floating parameter of a definition. `Typed` refuses it already;
+  - `InvAt`'s `SInv`, by state: at `.stmt` and in the continuations of
+    `.expr`, the statements are `Typed` at `false` (`GoodS`, `GoodK`,
+    `GoodC`); at `.expr` and in suspended frames, `GR` admits floating
+    values but no floating constant, and `NodeOK` no call with a
+    floating argument or result; at `.ret`, the result type is not
+    floating. So `.expr (.val …) .ret` may hold a floating value, while
+    the `.ret` state after it may not;
+  - `MSAt`'s `FrameRAt.pending` asks `RetTyR` (of `AbiTyR`, at `false`)
+    of a pending external call's result type, which refuses a floating
+    one.
+  Their docstrings say so;
 - floats PR 3b-2h3: `Progress.UnitsAt fl` and the progress invariant at
   the flag (`Progress.SInv`, `GE`, `GR`, `NodeOK`), with `SInv` kept by
   the steps at `true`, and the ABI facts of definitions and results at

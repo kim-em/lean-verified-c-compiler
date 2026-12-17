@@ -166,10 +166,14 @@ def memOf : C.State → Option C.Mem
 
 /-- The invariants of the C states the relation relates, with the typing
 invariant at the flag `fl` (`TInvAt`). The progress invariant
-(`Progress.SInv`) is still the one without the floats slice: it admits
-no floating constant, no call with a floating argument or result, and
-no return of a floating result (`FLOATS.md`, deferred to floats PR
-3b-2h3), so at `true` it holds of the states without these only. -/
+(`Progress.SInv`) is still the one without the floats slice
+(`FLOATS.md`, deferred to floats PR 3b-2h3). By state: at `.stmt`, and
+in the continuations of `.expr`, the statements are `Typed` at `false`
+(`GoodS`, `GoodK`, `GoodC`); at `.expr` and in suspended frames, `GR`
+admits floating values but no floating constant, and `NodeOK` no call
+with a floating argument or result; at `.ret`, the result type is not
+floating. So at `true`, `.expr (.val …) .ret` may hold a floating value,
+but the `.ret` state after it may not. -/
 structure InvAt (fl : Bool) (ps : List Program) (s : C.State) : Prop where
   sinv : Progress.SInv (srcL ps) s
   pos : ∀ m, memOf s = some m → CStep.ObjPos m

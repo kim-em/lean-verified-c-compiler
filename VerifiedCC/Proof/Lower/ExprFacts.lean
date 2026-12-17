@@ -63,12 +63,14 @@ def ObjsPos (ps : List Program) : Prop :=
 
 /-- The setting of `Lower.correct`, at the flag `fl` of the lowering:
 the units `ps` lower to `us` (`lowerAt fl`), are of the first slice with
-its facts, and link. At `true` this holds of units without floating
-types only, until floats PR 3b-2h3 (`FLOATS.md`): the progress
-invariant's facts of the units (`Progress.Units`) ask for `Typed`, which
-no unit with a floating type has, and the definitions' and results' ABI
-facts (`DefOK`, `RetTyR`, of `AbiTyR` and `ParamOK`) are still those of
-the scalar types without the floats slice. -/
+its facts, and link. At `true` it still restricts the floats, until
+floats PR 3b-2h3 (`FLOATS.md`): the progress invariant's facts of the
+units (`Progress.Units`) ask `Typed` at `false`, which refuses every
+floating expression, floating store of an initialisation, and floating
+parameter or result of a function type, though not a floating object no
+expression uses (`double g; int f(void) { return 0; }` has the setting
+at `true`); and `DefOK`'s `ParamOK` refuses a floating parameter of a
+definition. `RetsOKAt` holds at either flag (`retsOKAt`). -/
 structure SettingAt (fl : Bool) (ps : List Program) (us : List Lc.Unit) : Prop where
   lower : ps.mapM (lowerAt fl) = .ok us
   units : Progress.Units (srcL ps)

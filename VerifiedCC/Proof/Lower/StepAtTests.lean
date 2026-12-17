@@ -15,6 +15,12 @@ Regressions for floats PR 3b-2h2's relations with the floats slice
   and `lower` (`sourceCheckAt_false`, `lowerAt_false`);
 - `double f(void) { return 1.0; }` is refused by `lower` and accepted by
   `lowerAt true` (the intake's decision at the flag, `sourceCheckAt`);
+- `lowerAt true` keeps the intake's decision: a unit that `Lower.unit`
+  lowers at the flag, with a floating comparison after
+  `#pragma STDC FENV_ACCESS OFF`, is refused (`slice.fenv`);
+- `RetsOKAt true` holds (`retsOKAt`);
+- a suspended caller is matched at the flag (`StkRAt`, `FrameRAt`,
+  `SuspRAt` at `true`);
 - the start of its body is matched at the flag (`MSAt … true`, through
   `StRAt.run` of `LowSAt true` and `ActRAt true`), which `MS` cannot
   relate: no function of it lowers without the flag.
@@ -44,6 +50,28 @@ an `int` function lowers at both. -/
 #guard lowersAt "int f(void) { double d = 1; return !d; }" = some (true, false)
 #guard lowersAt "int f(int x) { return x + 1; }" = some (true, true)
 
+/-- Whether a source's unit lowers at the flag without the intake's
+decision (`Lower.unit … true`). -/
+def unitLowersAt (src : String) : Option Bool :=
+  match parse src with
+  | .ok p => some (Lower.unit Target.x86_64_linux p true).isOk
+  | .error _ => none
+
+/-- The intake's rejections at the flag of a source (`sourceRejectionsAt
+true`). -/
+def rejectsAt (src : String) : Option (Array String) :=
+  match parse src with
+  | .ok p => some ((sourceRejectionsAt true p).map (·.id))
+  | .error _ => none
+
+/- `lowerAt true` keeps the intake's decision: a unit that `Lower.unit … true`
+lowers, a floating comparison after `#pragma STDC FENV_ACCESS OFF`, is
+refused by the intake at the flag (`slice.fenv`), so by `lowerAt true`. -/
+def fenvSrc : String := "#pragma STDC FENV_ACCESS OFF\nint f(double x) { return x > 1.0; }"
+#guard unitLowersAt fenvSrc = some true
+#guard lowersAt fenvSrc = some (false, false)
+#guard rejectsAt fenvSrc = some #["slice.fenv"]
+
 /-- **The start of `f`'s body is matched at the flag**: the lowered body,
 in an activation of `f` lowered at `true` (`dbl_fn`), against C at the
 body statement. -/
@@ -54,6 +82,31 @@ example {EM : EMatch} {us : List Lc.Unit} {fn : Lc.Func}
       (.stmt dblAct.body.body .stop dblAct [] m) := by
   obtain ⟨n, hb⟩ := (func_inv h).2.2.2.2
   exact .stmt (dbl_actR h us ρ σ) rfl rfl (.run hb (.stop rfl rfl) rfl (C.Mem.MemEq.refl m)) (Nat.le_refl _) .nil trivial
+
+/-- An expression match whose suspended callers are any (`susp`), to
+build a call stack in the state match below. -/
+def anyEM : EMatch := ⟨fun _ _ _ _ _ _ _ _ _ _ => True, fun _ _ _ _ _ _ _ _ _ => True⟩
+
+/-- **A suspended caller is matched at the flag**: `f`'s body starts
+above an internal caller, also an activation of `f` lowered at `true`.
+The stack goes through `StkRAt`, `FrameRAt.internal` and `SuspRAt` at
+`true`, whose `ActRAt true` no activation of `f` has without the flag. -/
+example {us : List Lc.Unit} {fn : Lc.Func}
+    (h : Lower.func Target.x86_64_linux dblUnit dblFn dblAct.body true = .ok fn) {ρ ρ' : Cfg.Temps} {σ σ' : Slots}
+    {m : C.Mem} {X : SCtx} (hX : X.E = (funcCtx Target.x86_64_linux dblUnit dblAct.body).E)
+    (hv : X.vars = funcVars dblAct.body) {e : C.RExpr} {c : C.ExprCont} {k : C.Cont} {dst : Option ATemp}
+    {K : Lc.Cont} (hd : DstTy dst fn.sig.ret) :
+    MSAt anyEM [dblUnit] us true (meas fn.body .stop)
+      (.stmt fn.body .stop { unit := 0, fn, slots := σ, temps := ρ }
+        [.internal dst K { unit := 0, fn, slots := σ', temps := ρ' }] m)
+      (.stmt dblAct.body.body .stop dblAct [.internal e c k dblAct] m) := by
+  obtain ⟨n, hb⟩ := (func_inv h).2.2.2.2
+  exact .stmt (dbl_actR h us ρ σ) rfl rfl (.run hb (.stop rfl rfl) rfl (C.Mem.MemEq.refl m)) (Nat.le_refl _)
+    (.cons (.internal ⟨dblUnit, X, dbl_actR h us ρ' σ', hX, hv, trivial⟩) .nil) ⟨hd, trivial⟩
+
+/-- **The results' fact holds at the flag** (`retsOKAt`), so it does not
+restrict `SettingAt true`. -/
+example : RetsOKAt true [dblUnit] := retsOKAt true _
 
 /-- Without the flag no function of `dblUnit` lowers, so `MS` relates no
 activation of it (`ActR`). -/

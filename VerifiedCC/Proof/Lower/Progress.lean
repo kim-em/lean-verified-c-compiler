@@ -132,7 +132,7 @@ theorem ret_progress (hR : RetsOK ps) {i v k a stk m K a' stk' m'}
     · refine .inl ⟨id, id, id, id, id, fun l s' hst => ?_⟩
       cases hms with
       | ret hA hk _ hsk _ hm =>
-        have hrt := hR _ _ _ _ _ hA.prog hA.fn
+        have hrt := hR.retTyR hA.prog hA.fn
         obtain ⟨s₂, l₂⟩ := s'
         obtain ⟨hs', -⟩ := hst
         dsimp only at hs'
