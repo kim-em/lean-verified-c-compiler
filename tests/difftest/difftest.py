@@ -822,8 +822,11 @@ def run_corpus_file(item, cfg, out_dir, raw_dir=None):
 
 def finish_corpus_file(path, corpus, rec, cfg, out_dir, raw_dir):
     # The artifacts' file name: the corpus's kind (`dir`, not the label
-    # `dir:PATH`, which may hold `/`) and the path's hash, unique per file.
-    name = f"{corpus.split(':', 1)[0]}-{hashlib.sha256(path.encode()).hexdigest()[:12]}"
+    # `dir:PATH`, which may hold `/`) and the hash of the label and the
+    # path, unique per file and corpus (a file under two overlapping
+    # `--dir`s is one result in each).
+    ident = f"{corpus}\0{path}" if ":" in corpus else path
+    name = f"{corpus.split(':', 1)[0]}-{hashlib.sha256(ident.encode()).hexdigest()[:12]}"
     if raw_dir and (rec["class"] in FAILURES or rec["class"] in INCONCLUSIVE):
         # The raw result (diagnostics and observations, which can quote the
         # file) only in the local --raw-out directory.
@@ -874,6 +877,8 @@ def cmd_corpus(a):
         for p, why in sorted(excluded.items()):
             print(f"difftest: corpus: excluded by tests/MANIFEST: {os.path.relpath(p, harness.REPO)}: {why[:200]}")
         if not items:
+            # Nothing to run, so no summary.json either, even for requested
+            # empty `--dir` corpora (docs/TESTING.md).
             print("difftest: corpus: no candidate files", file=sys.stderr)
             return 2
         sans = resolve_sanitizers(a)

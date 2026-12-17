@@ -405,9 +405,18 @@ d="$out/corpus-two-dirs"; mkdir -p "$lc/empty"; rm -rf "$d-raw"
 dt corpus --dir "$lc/nolink" --dir "$lc/str" --dir "$lc/empty" --cc gcc --out "$d" --raw-out "$d-raw" --slice off > "$d.log" 2>&1
 if summary "$d" "d['corpora'] == {'dir:$lc/nolink': {'candidates': 1, 'in_slice': 1}, 'dir:$lc/str': {'candidates': 1, 'in_slice': 0}, 'dir:$lc/empty': {'candidates': 0, 'in_slice': 0}} and d['not_in_slice'] == {'dir:$lc/nolink': 0, 'dir:$lc/str': 1, 'dir:$lc/empty': 0} and d['counts'] == {'invalid': 1}" \
    && grep -q "dir:$lc/str: 0 of 1 in the slice (1 excluded by the lexical slice check)" "$d.log" \
-   && ls "$d-raw" | grep -q '^dir-[0-9a-f]\{12\}'; then
+   && raw=("$d-raw"/dir-[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f].json) \
+   && [ -e "${raw[0]}" ]; then
   pass "corpus mode: several --dir corpora keep their own counts and exclusions, an empty one included, with file-safe raw results"
 else fail "corpus mode, two --dir corpora: $(tail -2 "$d.log")"; fi
+# Overlapping `--dir`s (a directory and its subdirectory): a failing file
+# under both is one result in each corpus, with its own raw result.
+d="$out/corpus-overlap"; mkdir -p "$lc/ov/sub"; cp "$lc/nolink/m.c" "$lc/ov/sub/m.c"; rm -rf "$d-raw"
+dt corpus --dir "$lc/ov" --dir "$lc/ov/sub" --cc gcc --out "$d" --raw-out "$d-raw" --slice off > "$d.log" 2>&1
+raw=("$d-raw"/dir-*.json)
+if summary "$d" "d['counts'] == {'invalid': 2}" && [ "${#raw[@]}" -eq 2 ] && [ -e "${raw[1]}" ]; then
+  pass "corpus mode: a file under overlapping --dir corpora has a raw result in each"
+else fail "corpus mode, overlapping --dir corpora: ${#raw[@]} raw results; $(tail -2 "$d.log")"; fi
 if [ "$real_slice" -eq 1 ]; then
   d="$out/corpus-str-real"
   if dt corpus --dir "$lc/str" --cc gcc --out "$d" $SL > "$d.log" 2>&1 \
