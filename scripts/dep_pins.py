@@ -213,10 +213,20 @@ def requires_of(text):
     return reqs, pd
 
 
+def no_duplicate_keys(pairs):
+    """Lean's JSON parser refuses an object with a key twice; Python's
+    would keep the last."""
+    keys = [k for k, _ in pairs]
+    dup = next((k for k in keys if keys.count(k) > 1), None)
+    if dup is not None:
+        raise ValueError(f"the key {dup!r} appears twice in an object")
+    return dict(pairs)
+
+
 def load(root):
     try:
         with open(os.path.join(root, "lake-manifest.json"), encoding="utf-8") as f:
-            manifest = json.load(f)
+            manifest = json.load(f, object_pairs_hook=no_duplicate_keys)
         if not isinstance(manifest, dict):
             raise ValueError("not a JSON object")
         ver = manifest.get("version")
@@ -374,10 +384,22 @@ def promisor_problems(name, d):
     return []
 
 
+def replace_problems(name, d):
+    """Lake's git honours replacement refs and grafts (this check's own
+    commands do not), so checking out the pin could give another tree."""
+    rc, out = git(d, "for-each-ref", "--format=%(refname)", "refs/replace/")
+    if rc != 0 or out:
+        return [f"{name}: the checkout has replacement refs ({out.splitlines()[0] if out else 'or git for-each-ref failed'}), which would change the commit Lake checks out"]
+    rc, grafts = git(d, "rev-parse", "--git-path", "info/grafts")
+    if rc != 0 or os.path.lexists(os.path.join(d, grafts)):
+        return [f"{name}: the checkout has an info/grafts file, which would change the commit Lake checks out"]
+    return []
+
+
 def cached_problems(name, d, url):
     """Before the build, an existing checkout (a restored cache): Lake
     fetches into it with its own git configuration."""
-    return rewrite_problems(name, d, url) + promisor_problems(name, d)
+    return rewrite_problems(name, d, url) + promisor_problems(name, d) + replace_problems(name, d)
 
 
 def check_checkout(name, d, rev, url, at_pin=True):
@@ -418,6 +440,15 @@ def check_checkout(name, d, rev, url, at_pin=True):
     if rc != 0 or ignores:
         problems.append(f"{name}: the checkout has an untracked .gitignore"
                         + (f" ({ignores[0].decode(errors='replace')!r})" if ignores else " (or git ls-files failed)"))
+    # Ignored Lean files outside .lake (Lake's build output): Lake's
+    # module globs do not read .gitignore, so it could compile them.
+    rc, out = git(d, "ls-files", "--others", "--ignored", "-z", "--exclude-per-directory=.gitignore",
+                  "--", ":(glob)**/*.lean", raw=True)
+    lean = [x for x in out.split(b"\0") if x and not x.startswith(b".lake/")]
+    if rc != 0:
+        problems.append(f"{name}: git ls-files --ignored failed in the checkout")
+    elif lean:
+        problems.append(f"{name}: the checkout has ignored Lean files outside .lake ({len(lean)}, first: {lean[0].decode(errors='replace')!r})")
     # Untracked files, filtered by the checkout's .gitignore files only.
     rc, out = git(d, "ls-files", "--others", "-z", "--exclude-per-directory=.gitignore", raw=True)
     others = [x for x in out.split(b"\0") if x]
@@ -536,7 +567,14 @@ def check(root, checkouts=True, tests_dir=False):
                     if rc != 0:
                         problems.append(f"{name}: git init failed, so the URL a fresh checkout fetches from is unknown")
                         continue
-                    problems += rewrite_problems(name, fresh, url)
+                    problems += rewrite_problems(name, fresh, url) + promisor_problems(name, fresh)
+                    # Git resolves a relative template directory from where
+                    # it runs init: the package directory, for Lake.
+                    rc, tdir = git(fresh, "config", "--path", "--get", "init.templateDir")
+                    for t in [os.environ.get("GIT_TEMPLATE_DIR"), tdir if rc == 0 else None]:
+                        if t and not os.path.isabs(t):
+                            problems.append(f"{name}: git's init template directory {t!r} is relative, so a fresh checkout's "
+                                            "configuration cannot be checked")
                     rc, inc = git(fresh, "config", "--name-only", "--get-regexp", r"^includeif\.")
                     if rc == 0 and inc:
                         # Only its kind: a hasconfig:remote.*.url condition can hold a credential.
@@ -637,14 +675,14 @@ def main(argv):
 def selftest():
     """Each check, on a scratch root with one git package. The checks run
     without the host's global and system git configuration."""
-    saved = {k: v for k, v in os.environ.items() if k.startswith("GIT_CONFIG") or k == "LAKE_PKG_URL_MAP"}
+    saved = {k: v for k, v in os.environ.items() if k.startswith("GIT_CONFIG") or k in ("LAKE_PKG_URL_MAP", "GIT_TEMPLATE_DIR")}
     for k in saved:
         del os.environ[k]
     os.environ.update({"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"})
     try:
         return selftest_cases()
     finally:
-        for k in [k for k in os.environ if k.startswith("GIT_CONFIG") or k == "LAKE_PKG_URL_MAP"]:
+        for k in [k for k in os.environ if k.startswith("GIT_CONFIG") or k in ("LAKE_PKG_URL_MAP", "GIT_TEMPLATE_DIR")]:
             del os.environ[k]
         os.environ.update(saved)
 
@@ -807,7 +845,10 @@ def selftest_cases():
         pinned = git(pkg, "rev-parse", "HEAD")[1]
         os.symlink("no-such-file", os.path.join(pkg, "lakefile.lean"))
         write(pinned, extra={"configFile": "lakefile"})
-        expect("a dangling ignored NAME.lean falls back to the tracked NAME.toml", root, None)
+        got = check(root)  # the ignored link itself is refused, as an ignored Lean file
+        ok = got != [] and not any("configFile" in x for x in got)
+        print(f"{'PASS' if ok else 'FAIL'} dep-pins selftest: a dangling ignored NAME.lean falls back to the tracked NAME.toml" + ("" if ok else f" (got {got})"))
+        fails += not ok
         os.remove(os.path.join(pkg, "lakefile.lean"))
         with open(os.path.join(pkg, "lakefile.lean"), "w") as fh:
             fh.write("-- local\n")
@@ -1010,6 +1051,22 @@ def selftest_cases():
         finally:
             for k in ("GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0"):
                 del os.environ[k]
+        os.environ["GIT_TEMPLATE_DIR"] = "template"
+        try:
+            expect_source_only("refuses a relative GIT_TEMPLATE_DIR", "is relative")
+        finally:
+            del os.environ["GIT_TEMPLATE_DIR"]
+        os.environ["GIT_CONFIG_COUNT"] = "2"
+        os.environ["GIT_CONFIG_KEY_0"] = "init.templateDir"
+        os.environ["GIT_CONFIG_VALUE_0"] = "template"
+        os.environ["GIT_CONFIG_KEY_1"] = "remote.mirror.promisor"
+        os.environ["GIT_CONFIG_VALUE_1"] = "true"
+        try:
+            expect_source_only("refuses a relative init.templateDir", "is relative")
+            expect_source_only("refuses a promisor a fresh checkout would inherit", "promisor remote other than origin")
+        finally:
+            for k in ("GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0", "GIT_CONFIG_KEY_1", "GIT_CONFIG_VALUE_1"):
+                del os.environ[k]
         subprocess.run(["rm", "-rf", tmpl], check=True)
         # The workspace's own configuration is not a new checkout's.
         subprocess.run(["git", "-C", root, "init", "-q"], check=True, env=env)
@@ -1121,6 +1178,39 @@ def selftest_cases():
             del os.environ["GIT_CONFIG"]
         os.remove(os.path.join(root, "legacy.cfg"))
         g("config", "--remove-section", "remote.mirror")
+        g("update-ref", "refs/replace/" + new, pinned)
+        expect("a replacement ref fails", root, "replacement refs")
+        got = check(root, checkouts=False)
+        ok = any("replacement refs" in x for x in got)
+        print(f"{'PASS' if ok else 'FAIL'} dep-pins selftest: --source-only refuses a cached checkout's replacement ref" + ("" if ok else f" (got {got})"))
+        fails += not ok
+        g("update-ref", "-d", "refs/replace/" + new)
+        grafts = os.path.join(pkg, git(pkg, "rev-parse", "--git-path", "info/grafts")[1])
+        os.makedirs(os.path.dirname(grafts), exist_ok=True)
+        with open(grafts, "w") as fh:
+            fh.write(new + "\n")
+        expect("an info/grafts file fails", root, "info/grafts")
+        os.remove(grafts)
+        os.makedirs(os.path.join(pkg, "Deep", "__pycache__"))
+        with open(os.path.join(pkg, "Deep", ".gitignore"), "w") as fh:
+            fh.write("__pycache__/\n")
+        g("add", "Deep/.gitignore")
+        g("commit", "-qm", "ignore pycache")
+        ignored = git(pkg, "rev-parse", "HEAD")[1]
+        write(ignored)
+        expect("a tracked .gitignore with nothing ignored passes", root, None)
+        with open(os.path.join(pkg, "Deep", "__pycache__", "Extra.lean"), "w") as fh:
+            fh.write("def extra := 1\n")
+        expect("an ignored Lean file outside .lake fails", root, "ignored Lean files outside .lake (1, first: 'Deep/__pycache__/Extra.lean')")
+        os.remove(os.path.join(pkg, "Deep", "__pycache__", "Extra.lean"))
+        os.makedirs(os.path.join(pkg, ".lake", "out"))
+        with open(os.path.join(pkg, ".lake", "out", "Out.lean"), "w") as fh:
+            fh.write("-- build output\n")
+        expect("an ignored Lean file under .lake passes", root, None)
+        subprocess.run(["rm", "-rf", os.path.join(pkg, ".lake", "out")], check=True)
+        g("reset", "-q", "--hard", new)
+        subprocess.run(["rm", "-rf", os.path.join(pkg, "Deep")], check=True)
+        write(new)
         g("config", "--add", "remote.origin.url", gh)
         expect("an origin with two URLs fails", root, "more than one URL")
         g("config", "--unset-all", "remote.origin.url")
@@ -1368,6 +1458,9 @@ def selftest_cases():
         with open(os.path.join(root, "lake-manifest.json"), "w") as f:
             f.write("{")
         expect("an unreadable manifest is reported", root, "unreadable: cannot read lake-manifest.json")
+        with open(os.path.join(root, "lake-manifest.json"), "w") as f:
+            f.write('{"version": "1.3.0", "packagesDir": ".lake/packages", "packages": [], "packages": []}')
+        expect("a manifest with a duplicate key is reported", root, "appears twice")
         for desc, m in [("no version", {"packages": []}), ("version 2.0.0", {"version": "2.0.0", "packages": []}),
                         ("an empty version suffix", {"version": "1.3.0-", "packages": []}),
                         ("a version suffix with a space", {"version": "1.3.0-release candidate", "packages": []}),
