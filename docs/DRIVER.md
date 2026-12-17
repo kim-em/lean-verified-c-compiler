@@ -671,7 +671,12 @@ review). Two more probes give gcc the invocation's own preprocessing
 options (`-pthread`, `-D` and `-U`, `-include`, the profile's macros),
 one with the dependency options as the host preprocessing step gets
 them, one with the alias scan's `-M` instead (#187's thirteenth review),
-but none that reads a file or writes dependencies; if either level
+but none that reads a file or writes dependencies; unlike the baseline
+probe they read `stdc-predef.h` as the host passes do, so one on the
+include path (`CPATH`, say) that redefines `__PIE__` or `__PIC__` is
+refused too, when the default is probed (under an explicit
+`-fpie`, `-fPIE` or `-fno-pie` nothing is probed, and such a header is
+not detected; #187's fourteenth review); if either level
 differs from the baseline's, the invocation
 is refused ("the host gcc's compile default depends on this
 invocation's options"); give `-fpie`, `-fPIE` or `-fno-pie`. On a stock

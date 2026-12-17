@@ -684,8 +684,10 @@ is refused; after, it passes.
 ## Dynamically linked executables (lane D)
 
 A non-PIE executable linked against the shared C library (`gcc -no-pie
--Wl,-z,now,--emit-relocs`, `Driver.hostLinkArgs`) is checked
-like a static one. Measured on this host (gcc 11.5, ld 2.41, glibc 2.34):
+-Wl,-z,now,--emit-relocs`: `Driver.hostLinkArgs` gives the
+`-Wl,-z,now -Wl,--emit-relocs`, and `-no-pie` is the user's explicit
+choice, or the default of a host that does not link PIEs; #187's
+fourteenth review) is checked like a static one. Measured on this host (gcc 11.5, ld 2.41, glibc 2.34):
 such a link has `PT_PHDR`, `PT_INTERP` (`/lib64/ld-linux-x86-64.so.2`),
 `PT_DYNAMIC` and `PT_GNU_RELRO` besides the loadable segments; read-only
 dynamic-linking metadata before `.text` (`.interp`, `.gnu.hash`,

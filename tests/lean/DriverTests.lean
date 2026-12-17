@@ -1104,6 +1104,11 @@ theorem macro_names : True := by
   run_tac expectEq (macroOperandName "LOCAL\\u00") "LOCAL"
   run_tac expectEq (macroName " /**/__STDC_NO_THREADS__") "__STDC_NO_THREADS__"
   run_tac expectEq (macroName "1x") "1x"
+  -- Annex D bounds an identifier: U+00A0 is not in it (#187's fourteenth
+  -- review); a UCN of a character outside it ends the name too.
+  run_tac expectEq (macroOperandName "__PIE__\u00A0") "__PIE__"
+  run_tac expectEq (macroOperandName "__PIE__\\u00A0") "__PIE__"
+  run_tac expectEq (undefName "LOCAL\\u00E9") "LOCAL\u00E9"
   trivial
 
 /-- **The compile-default probe runs only when the frontend uses it**
@@ -1141,7 +1146,7 @@ theorem pie_probes : True := by
   -- As the alias scan: its `-M`, not the user's dependency options
   -- (#187's thirteenth review).
   run_tac (expectEq ((ok ["-c", "-MD", "-MF", "x.d", "x.c"]).map (pieLevelArgs · true true))
-    (some (#["-march=x86-64", "-mtune=generic"] ++ profileCppArgs ++ #["-M", "-MF", "/dev/null"])))
+    (some (#["-march=x86-64", "-mtune=generic"] ++ profileCppArgs ++ #["-w", "-M", "-MF", "/dev/null"])))
   trivial
 
 theorem pthread_reentrant : True := by

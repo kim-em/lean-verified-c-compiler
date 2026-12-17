@@ -399,9 +399,13 @@ if "$cc" -std=c17 -DLOCAL=3 -U 'LOCALé' -fsyntax-only "$out/fakepie/pt/ucn.c" 2
    && gcc -std=c17 -DLOCAL=3 -U 'LOCALé' -fsyntax-only "$out/fakepie/pt/ucn.c" 2>>"$out/fakepie/err" \
    && "$cc" -std=c17 -DLOCAL=3 -U 'LOCAL\u00E9' -fsyntax-only "$out/fakepie/pt/ucn.c" 2>>"$out/fakepie/err" \
    && gcc -std=c17 -DLOCAL=3 -U 'LOCAL\u00E9' -fsyntax-only "$out/fakepie/pt/ucn.c" 2>>"$out/fakepie/err" \
+   && printf '#ifdef LOCAL\303\251\n#error LOCAL\303\251\n#endif\nint main(void) { return 0; }\n' > "$out/fakepie/pt/ucn2.c" \
+   && "$cc" -std=c17 -D"$(printf 'LOCAL\303\251=1')" -U 'LOCAL\u00E9' -fsyntax-only "$out/fakepie/pt/ucn2.c" 2>>"$out/fakepie/err" \
+   && gcc -std=c17 -D"$(printf 'LOCAL\303\251=1')" -U 'LOCAL\u00E9' -fsyntax-only "$out/fakepie/pt/ucn2.c" 2>>"$out/fakepie/err" \
+   && ! "$cc" -std=c17 -D"$(printf 'LOCAL\303\251=1')" -fsyntax-only "$out/fakepie/pt/ucn2.c" 2>/dev/null \
    && ! "$cc" -U ' /**/__STDC_NO_THREADS__' -fsyntax-only "$out/fakepie/pt/ucn.c" -DLOCAL 2>"$out/fakepie/err2" \
    && has "is not supported with C input: '__STDC_NO_THREADS__'" < "$out/fakepie/err2"; then
-  pass "code model: -U reads the whole identifier (a UCN, UTF-8), and a spelled-out -U of a profile macro is refused"
+  pass "code model: -U reads the whole identifier (a UCN, UTF-8), -U 'LOCAL\\u00E9' undefines LOCALé, and a spelled-out -U of a profile macro is refused"
 else fail "code model: -U names: $(head -3 "$out/fakepie/err") $(head -2 "$out/fakepie/err2")"; fi
 #     A probe that fails is the build's failure (#187's eighth review);
 #     the files the build reads are then not known, so no time report
@@ -429,14 +433,20 @@ if "$cc" -fsyntax-only -mno-ibt "$out/fakepie/s.c" 2>"$out/fakepie/err" \
 else fail "code model: -mno-ibt and the probe: $(head -3 "$out/fakepie/err")"; fi
 mkdir -p "$out/fakepie/inc"
 printf '#define __PIE__ 9\n' > "$out/fakepie/inc/stdc-predef.h"
+#     The baseline probe reads no header; the options probes read
+#     stdc-predef.h as the host preprocessing pass does, so one from
+#     CPATH or C_INCLUDE_PATH that redefines __PIE__ is refused, an
+#     unsupported setup (#187's fourteenth review).
 if "$cc" -fsyntax-only -fuse-ld=nonexistent "$out/fakepie/s.c" 2>"$out/fakepie/err" \
-   && CPATH="$out/fakepie/inc" "$cc" -fsyntax-only "$out/fakepie/s.c" 2>>"$out/fakepie/err" \
-   && C_INCLUDE_PATH="$out/fakepie/inc" "$cc" -fsyntax-only "$out/fakepie/s.c" 2>>"$out/fakepie/err"; then
-  pass "code model: the compile-default probe takes no -fuse-ld= and no header from CPATH or C_INCLUDE_PATH"
+   && ! CPATH="$out/fakepie/inc" "$cc" -fsyntax-only "$out/fakepie/s.c" 2>"$out/fakepie/err2" \
+   && has 'depends on this invocation.s options or headers' < "$out/fakepie/err2" \
+   && ! C_INCLUDE_PATH="$out/fakepie/inc" "$cc" -fsyntax-only "$out/fakepie/s.c" 2>"$out/fakepie/err2" \
+   && has 'depends on this invocation.s options or headers' < "$out/fakepie/err2"; then
+  pass "code model: the compile-default probe takes no -fuse-ld=, and a stdc-predef.h from CPATH or C_INCLUDE_PATH redefining __PIE__ is refused"
   mkdir -p "$out/fakepie/-Dinc"
   #   -I -Dinc is a directory (#187's seventh review): kept with its
   #   option, so no -I is left to take the probe's -nostdinc.
-  (cd "$out/fakepie" && CPATH="$out/fakepie/inc" "$cc" -fsyntax-only -I -Dinc s.c) 2>>"$out/fakepie/err" \
+  (cd "$out/fakepie" && "$cc" -fsyntax-only -I -Dinc s.c) 2>>"$out/fakepie/err" \
     && pass "code model: -I with a directory named -Dinc reaches the probe whole" \
     || fail "code model: -I -Dinc and the probe: $(head -3 "$out/fakepie/err")"
 else fail "code model: the compile-default probe: $(head -3 "$out/fakepie/err")"; fi

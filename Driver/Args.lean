@@ -473,6 +473,39 @@ where
       let lang := xl.getD (langOfPath a)
       next { o with items := o.items.push (.input ⟨a, lang⟩) }
 
+/-- The ranges of C17 Annex D.1: the characters an identifier may hold
+beyond the basic ones, written as a universal character name or in UTF-8
+(6.4.2.1p3; GCC reads C11 and C17 identifiers by them; C23's UAX #31
+rules are not modelled, #187's fourteenth review). -/
+def annexDRanges : List (Nat × Nat) :=
+  [(0xA8, 0xA8), (0xAA, 0xAA), (0xAD, 0xAD), (0xAF, 0xAF), (0xB2, 0xB5), (0xB7, 0xBA),
+   (0xBC, 0xBE), (0xC0, 0xD6), (0xD8, 0xF6), (0xF8, 0xFF), (0x100, 0x167F), (0x1681, 0x180D),
+   (0x180F, 0x1FFF), (0x200B, 0x200D), (0x202A, 0x202E), (0x203F, 0x2040), (0x2054, 0x2054),
+   (0x2060, 0x206F), (0x2070, 0x218F), (0x2460, 0x24FF), (0x2776, 0x2793), (0x2C00, 0x2DFF),
+   (0x2E80, 0x2FFF), (0x3004, 0x3007), (0x3021, 0x302F), (0x3031, 0x303F), (0x3040, 0xD7FF),
+   (0xF900, 0xFD3D), (0xFD40, 0xFDCF), (0xFDF0, 0xFE44), (0xFE47, 0xFFFD),
+   (0x10000, 0x1FFFD), (0x20000, 0x2FFFD), (0x30000, 0x3FFFD), (0x40000, 0x4FFFD),
+   (0x50000, 0x5FFFD), (0x60000, 0x6FFFD), (0x70000, 0x7FFFD), (0x80000, 0x8FFFD),
+   (0x90000, 0x9FFFD), (0xA0000, 0xAFFFD), (0xB0000, 0xBFFFD), (0xC0000, 0xCFFFD),
+   (0xD0000, 0xDFFFD), (0xE0000, 0xEFFFD)]
+
+/-- Whether code point `n` may appear in an identifier by Annex D.1. -/
+def annexD (n : Nat) : Bool := annexDRanges.any fun (lo, hi) => lo ≤ n && n ≤ hi
+
+/-- The value of hexadecimal digits. -/
+def hexValue (cs : List Char) : Nat :=
+  cs.foldl (fun n c => 16 * n + (if c.isDigit then c.toNat - '0'.toNat
+    else if 'a' ≤ c && c ≤ 'f' then c.toNat - 'a'.toNat + 10 else c.toNat - 'A'.toNat + 10)) 0
+
+/-- The universal character names of an identifier replaced by their
+characters (C17 6.4.3), as gcc's macro table holds them. -/
+def decodeUcns : List Char → List Char
+  | '\\' :: 'u' :: a :: b :: c :: d :: rest => Char.ofNat (hexValue [a, b, c, d]) :: decodeUcns rest
+  | '\\' :: 'U' :: a :: b :: c :: d :: e :: f :: g :: h :: rest =>
+    Char.ofNat (hexValue [a, b, c, d, e, f, g, h]) :: decodeUcns rest
+  | c :: rest => c :: decodeUcns rest
+  | [] => []
+
 /-- The macro name of a `-D` or `-U` operand as GCC's `#define` or
 `#undef` line reads it: the identifier after any white space (blanks,
 tabs, form feeds, vertical tabs) and `/* */` comments, which are white
@@ -495,16 +528,18 @@ def macroOperandName (v : String) : String :=
   String.ofList (ident (go v.length v.toList))
 where
   /-- The identifier at the start, C17 6.4.2.1: letters, digits, `_`,
-  GCC's `$`, other (UTF-8) characters, and universal character names
-  `\uXXXX` and `\UXXXXXXXX` (6.4.3) as written (#187's thirteenth
-  review). -/
+  GCC's `$`, and the characters of Annex D.1 (`annexD`), in UTF-8 or as
+  universal character names `\uXXXX` and `\UXXXXXXXX` (6.4.3), as
+  written (#187's thirteenth and fourteenth reviews). -/
   ident : List Char → List Char
   | '\\' :: 'u' :: a :: b :: c :: d :: rest =>
-    if [a, b, c, d].all Char.isHexDigit then '\\' :: 'u' :: a :: b :: c :: d :: ident rest else []
+    if [a, b, c, d].all Char.isHexDigit && annexD (hexValue [a, b, c, d]) then
+      '\\' :: 'u' :: a :: b :: c :: d :: ident rest else []
   | '\\' :: 'U' :: a :: b :: c :: d :: e :: f :: g :: h :: rest =>
-    if [a, b, c, d, e, f, g, h].all Char.isHexDigit then '\\' :: 'U' :: a :: b :: c :: d :: e :: f :: g :: h :: ident rest else []
+    if [a, b, c, d, e, f, g, h].all Char.isHexDigit && annexD (hexValue [a, b, c, d, e, f, g, h]) then
+      '\\' :: 'U' :: a :: b :: c :: d :: e :: f :: g :: h :: ident rest else []
   | c :: rest =>
-    if c.isAlphanum || c == '_' || c == '$' || c.toNat ≥ 0x80 then c :: ident rest else []
+    if c.isAlphanum || c == '_' || c == '$' || annexD c.toNat then c :: ident rest else []
   | [] => []
   comment : List Char → List Char
   | '*' :: '/' :: rest => rest

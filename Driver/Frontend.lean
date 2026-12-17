@@ -194,10 +194,12 @@ def frontendMacros : Array CFrontend.MacroOption := #[.define "__STDC_NO_COMPLEX
 /-- The name a `-U` operand undefines, as gcc reads it (`macroOperandName`:
 `-U ' __PIE__'` and `-U '/**/__PIE__'` undefine `__PIE__`); the operand
 itself when it names none, which the frontend then refuses as gcc does
-(#187's twelfth review). -/
+(#187's twelfth review). Its universal character names are decoded
+(`decodeUcns`), as the frontend's macro table holds the characters:
+`-U 'LOCAL\u00E9'` undefines `LOCALé` (#187's fourteenth review). -/
 def undefName (v : String) : String :=
   let n := macroOperandName v
-  if n.isEmpty then v else n
+  if n.isEmpty then v else String.ofList (decodeUcns n.toList)
 
 /-- The code model's macros, as GCC predefines them (lean-c-frontend
 leaves them to the driver): `__pic__`, `__PIC__`, `__pie__` and

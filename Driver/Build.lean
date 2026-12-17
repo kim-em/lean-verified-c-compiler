@@ -630,8 +630,8 @@ driver, whose `specs` may select by `-nostdinc`, so that the driver's
 conditions are the build's (#187's tenth review). A default of `-fpic` or `-fPIC` without PIE
 (`__PIC__` without `__PIE__`), which no supported host has, is refused.
 If gcc fails, its first diagnostic (`pieLevelOf`). -/
-def hostPieLevel? (args : Array String := #[]) : IO (Except String Nat) := do
-  let args := args ++ #["-Xpreprocessor", "-nostdinc", "-E", "-dM", "-x", "c", "/dev/null"]
+def hostPieLevel? (args : Array String := #[]) (predef : Bool := false) : IO (Except String Nat) := do
+  let args := args ++ (if predef then #[] else #["-Xpreprocessor", "-nostdinc"]) ++ #["-E", "-dM", "-x", "c", "/dev/null"]
   let out ← IO.Process.output { cmd := "gcc", args, env := probeEnv }
   if out.exitCode != 0 then return .error (out.stderr.splitOn "\n").head!
   let val (m : String) : Option String :=
@@ -640,11 +640,15 @@ def hostPieLevel? (args : Array String := #[]) : IO (Except String Nat) := do
   | some "1", _ => return .ok 1
   | some "2", _ => return .ok 2
   | none, none => return .ok 0
-  | _, _ => die "lean-cc: the host gcc's compile default is not -fpie, -fPIE or -fno-pie (its __PIE__ and __PIC__), which lean-cc does not support"
+  | _, _ =>
+    -- With `predef`, a header (`stdc-predef.h` from `CPATH`, say) may
+    -- define them otherwise: no level, which `pieLevelOf` refuses.
+    if predef then return .ok 99
+    die "lean-cc: the host gcc's compile default is not -fpie, -fPIE or -fno-pie (its __PIE__ and __PIC__), which lean-cc does not support"
 
 /-- `hostPieLevel?`, a failure of gcc's this driver's. -/
-def hostPieLevel (args : Array String := #[]) : IO Nat := do
-  match ← hostPieLevel? args with
+def hostPieLevel (args : Array String := #[]) (predef : Bool := false) : IO Nat := do
+  match ← hostPieLevel? args predef with
   | .ok n => return n
   | .error e => die s!"lean-cc: cannot read the host gcc's compile default (gcc -E -dM failed: {e})"
 
@@ -2067,7 +2071,7 @@ def pieLevelArgs (o : Options) (flags : Bool := true) (scan : Bool := false) : A
         out := out.push a
       i := i + 1
   let deps := ((depArgsParsed o).filter (·.name? != some "-MG")).toArray.flatMap (·.words.toArray)
-  let deps := if scan then #["-M", "-MF", "/dev/null"]
+  let deps := if scan then #["-w", "-M", "-MF", "/dev/null"]
     else if deps.isEmpty then #[] else deps ++ #["-MF", "/dev/null"]
   return hostBaseline o ++ profileCppArgs ++ (if flags then o.cppFlags else #[]) ++ out ++
     deps ++ (match o.std with
@@ -2079,7 +2083,8 @@ def pieLevelArgs (o : Options) (flags : Bool := true) (scan : Bool := false) : A
 /-- The refusal of an invocation whose options change the host gcc's
 compile default (`pieLevelOf`). -/
 def pieSpecsMsg (base with_ : Nat) : String :=
-  s!"lean-cc: the host gcc's compile default depends on this invocation's options (its PIE level is {base} without them and {with_} with them: a specs file selecting the code model by an option), which lean-cc does not support; give -fpie, -fPIE or -fno-pie"
+  let w := if with_ == 99 then "not a level" else toString with_
+  s!"lean-cc: the host gcc's compile default depends on this invocation's options or headers (its PIE level is {base} without them and {w} with them: a specs file selecting the code model by an option, or a stdc-predef.h on the include path redefining __PIE__ or __PIC__), which lean-cc does not support; give -fpie, -fPIE or -fno-pie"
 
 /-- **The compile default of an invocation**: `hostPieLevel` of the bare
 `hostBaseline`, the host gcc's own default. A `specs` file that selects
@@ -2100,9 +2105,9 @@ file selecting by one is not detected (the same restriction). -/
 def pieLevelOf (o : Options) : IO Nat := do
   let n ← hostPieLevel (hostBaseline o)
   for scan in [false, true] do
-    let w ← match ← hostPieLevel? (pieLevelArgs o (scan := scan)) with
+    let w ← match ← hostPieLevel? (pieLevelArgs o (scan := scan)) (predef := true) with
       | .ok w => pure w
-      | .error _ => hostPieLevel (pieLevelArgs o false scan)
+      | .error _ => hostPieLevel (pieLevelArgs o false scan) (predef := true)
     if w != n then die (pieSpecsMsg n w)
   return n
 
