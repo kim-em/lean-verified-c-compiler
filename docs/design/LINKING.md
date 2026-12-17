@@ -727,7 +727,8 @@ The model:
   `plt_got`);
 * **the shared libraries' objects are the executable's copies**
   (`dynDefSymbols`): the dynamic symbols the executable defines (the
-  `R_X86_64_COPY` targets, under each name) are image symbols, so our
+  `R_X86_64_COPY` targets, under each name; not GNU ld's thread-local
+  markers) are image symbols, so our
   `environ` is the copy; the symbol table's versioned names of them
   (`environ@GLIBC_2.2.5`) are left out (`versionedDynName`);
 * **`.dynamic`, `.got`/`.got.plt`** are foreign opaque `.data` pieces, as

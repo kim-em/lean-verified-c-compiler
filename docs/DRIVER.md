@@ -474,8 +474,8 @@ otherwise `lean-cc` fails listing every problem:
   passes in a `-no-pie` link, where `ld` resolves it to the copy. On a
   PIE-default host such a program links checked with `-no-pie`.
 * in either link, another object's thread-local storage is accepted
-  (issue #290, item 2): a foreign object compiled with `_Thread_local`
-  data (gcc's, or the Lean runtime's in a Lake executable) gives the
+  (issue #290, item 2): a foreign object with thread-local data (gcc's,
+  or the Lean runtime's in a Lake executable) gives the
   image one `PT_TLS` segment and its thread-local sections (`.tdata`
   within its initialization image, `.tbss` within its zero-filled range,
   either possibly absent or empty). On top of the image's other

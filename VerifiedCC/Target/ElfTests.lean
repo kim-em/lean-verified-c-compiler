@@ -2145,8 +2145,8 @@ theorem tls_sym_value : True := by
     (some (.dynamic "dynamic symbol __start_my_tls (entry 1) is defined in a thread-local section but is not STT_TLS")))
   run_tac (expectEq (tlsErr (tlsBoundF "__tdata_start" 0x401204 ".tdata"))
     (some (.badSymbol 3 "symbol __tdata_start is defined in a thread-local section but is not STT_TLS")))
-  -- With no `.tdata`, ld gives `__tdata_start` the preceding section's
-  -- index; at `p_vaddr` it is the marker, elsewhere an ordinary symbol.
+  -- Under another section's index: at `p_vaddr` it is the marker,
+  -- elsewhere an ordinary symbol.
   run_tac (expectEq ((tlsView (tlsBoundF "__tdata_start" 0x401200 ".tdata" 1)).toOption.map (·.2.map (·.name)))
     (some ["main"]))
   run_tac (expectEq (tlsErr (tlsBoundF "__tdata_start" 0x401204 ".tdata" 1))

@@ -5281,7 +5281,8 @@ the twelfth moved `elf-tls-sec-type` to `parse` and added the rows from
 `elf-tls-bound-start-value`; the seventeenth `elf-tls-tdata-start` and
 `elf-tls-tdata-start-value`; the eighteenth `elf-tls-array-bound`,
 `elf-tls-array-bound-value` and `elf-tls-sym-empty`; the nineteenth
-`elf-tls-bound-dyn` and `elf-tls-bound-dynview`. `m6-nobits-empty` and
+`elf-tls-bound-dyn` and `elf-tls-bound-dynview`; the twentieth
+`elf-tls-bound-dynscan`. `m6-nobits-empty` and
 `m6-dso-size` gained the `.tbss` (and, for `m6-dso-size`, thread-local)
 exclusion in their hunks. "Elsewhere" is "not measured" where the run
 was of the named test only (no `--full` build). Several named tests
@@ -5359,6 +5360,7 @@ changes, a test of the rules' precedence.
 | `elf-tls-sym-empty` | Elf | File.tlsErrors: a size-0 thread-local symbol outside a thread-local section is refused | ElfTests `tls_sym_value` | not measured |
 | `elf-tls-bound-dyn` | Elf | File.tlsErrors: GNU ld's thread-local markers in the dynamic table are refused as ordinary symbols | ElfTests `tls_sym_value` | tests/link-image.sh (not measured) |
 | `elf-tls-bound-dynview` | Elf | File.dynDefSymbols: GNU ld's thread-local markers are symbols of the view | ElfTests `tls_sym_value` | not measured |
+| `elf-tls-bound-dynscan` | Elf | File.tlsErrors: GNU ld's thread-local markers in the dynamic table are taken as labels of the initialization image | ElfTests `tls_sym_value` | not measured |
 | `elf-tls-bound-view` | Elf | File.definedSymbols: a thread-local section's bounds are symbols of the view | ElfTests `tls_sym_value` | not measured |
 | `elf-tls-dynsym-tls-scan` | Elf | File.tlsErrors: a thread-local dynamic definition's value (an offset) is taken as an address | ElfTests `tls_sym_value` | not measured |
 | `img-anchor-tls` | ImageCheck | place: an anchor may be in a thread-local section | ImageTests `place_tls` | not measured (the reader refuses such an anchor first) |

@@ -1,9 +1,8 @@
 /* A foreign object with thread-local storage (issue #290, item 2),
    compiled by gcc, linked with lean-cc's units: an initialized .tdata
    (one word holding an address, which the loader relocates in the PIE
-   and the link resolves in the non-PIE), and a .tbss
-   larger than what follows it in the image, so that ld gives the next
-   sections .tbss's addresses. Before main, its constructor checks the
+   and the link resolves in the non-PIE), and a .tbss whose addresses
+   ld also gives to the next sections. Before main, its constructor checks the
    main thread's copy (the relocated pointer, the initial value, the
    zero-filled tail) and exits with status 97 if it is wrong; when they
    are right it writes "ok" to the file VCC_TLS_MARK names, so that a run

@@ -1811,8 +1811,8 @@ whether it passes:
 - every defined thread-local symbol of nonzero size in a thread-local
   section or at `SHN_ABS` (GNU ld's absolute alias of one, also a TLS
   offset); no other symbol in one, in the symbol table or the dynamic
-  one, but, in the symbol table, a section or file symbol and GNU ld's
-  markers `Elf.File.tlsBound` lists (left out of the view); and no symbol the view
+  one, but a section or file symbol and GNU ld's markers
+  `Elf.File.tlsBound` lists (left out of the view); and no symbol the view
   keeps labelling a byte of the image, whatever its section index;
 - no field the reader reads (a GOT slot's lazy stub address,
   `Elf.File.readAddr`) read from a thread-local section, and no extent
@@ -1842,8 +1842,7 @@ its contents. Trusted, beyond the cases above:
   `e_entry` it applies the dynamic relocations, among them any in
   `.tdata` (checked as every other: foreign, outside our pieces), and
   then copies the initialization image from the image's memory into the
-  main thread's block, zero-filling the tail. It reads the image's
-  bytes there and writes none of them. A later thread's block, and its
+  main thread's block, zero-filling the tail. A later thread's block, and its
   thread control block, would be the thread library's (possibly in
   storage a foreign component supplies, such as a thread stack it
   allocates), but the current guarantee is single-threaded: a thread

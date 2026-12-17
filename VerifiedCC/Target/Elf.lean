@@ -742,9 +742,9 @@ against an undefined function `f` is the address of `f`. The loader fills
 consistency check the field's initial contents are what `ld` writes
 there, the entry's lazy stub (`push $i` of the relocation's index `i`,
 after an `endbr64`), though eager binding overwrites them. And it gains
-the dynamic symbols the executable defines (`dynDefSymbols`: a
-shared library's object copied into the executable by `R_X86_64_COPY`,
-under each of its names), whose versioned names in the symbol table
+the dynamic symbols the executable defines but GNU ld's thread-local
+markers (`dynDefSymbols`: a shared library's object copied into the
+executable by `R_X86_64_COPY`, under each of its names), whose versioned names in the symbol table
 (`environ@GLIBC_2.2.5`) are left out. The dynamic-linking metadata
 (`.interp`, the hash tables, `.dynsym`, `.dynstr`, the version tables,
 the dynamic relocation tables) is, like the notes, not part of the
@@ -988,10 +988,10 @@ each refusal names its program or section header, or its symbol):
 * every defined thread-local symbol of nonzero size in a thread-local
   section, or at `SHN_ABS` (GNU ld's absolute alias of one, also a TLS
   offset); no other symbol in a thread-local section, in the symbol
-  table or the dynamic one, but, in the symbol table, a section or file
-  symbol and GNU ld's markers `tlsBound` lists, left out of the view; and no
-  symbol the view keeps (`definedSymbols`, `dynDefs`), whatever its
-  section index, labelling a byte of the initialization image.
+  table or the dynamic one, but a section or file symbol and GNU ld's
+  markers `tlsBound` lists, left out of the view; and no symbol the
+  view keeps, whatever its section index, labelling a byte of the
+  initialization image.
 
 The reader reads no field from a thread-local section (`readAddr`), and
 `__dso_handle` takes no extent from one (`dsoHandleSize`). Thread-local
