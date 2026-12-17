@@ -412,16 +412,18 @@ structure Linked.WF (L : Linked) : Prop where
   K&R one (`knr`) or one with an empty identifier list, `int f() { ... }`,
   which the frontend gives no prototype and `knr = false`: it has no
   parameters, so `int f(int);` does not agree with it. A restriction: no
-  parameter of such a definition has an atomic type that the promotions
-  could change (`promoChanges`: of an integer type of rank below `int`,
-  `float` or an enumerated type), whatever the prototype, so `int
-  f(_Atomic short);` against `int f(x) _Atomic short x; ...` is refused.
-  The frontend records the atomic type itself as the incoming type, not
-  a promoted type, and compilers differ on these (GCC 11 accepts `int
-  f(_Atomic int);` against `int f(x) _Atomic short x; ...`, Clang 15
-  does not). Other atomic parameters (`_Atomic int`, `_Atomic(int *)`)
-  promote to themselves and are compared as recorded. The frontend's
-  profile has no atomics. -/
+  parameter of such a definition has a recorded incoming type that is
+  atomic and that the promotions could change (`promoChanges`: of an
+  integer type of rank below `int`, `float` or an enumerated type),
+  whatever the prototype. Since lean-c-frontend 1c6036c (#143) the
+  frontend records an atomic parameter's incoming type with its base
+  promoted (`_Atomic short` comes in as `_Atomic int`), so the guard does
+  not fire on what it gives: `int f(_Atomic int);` against `int f(x)
+  _Atomic short x; ...` agrees (GCC 11 accepts it, Clang 15 does not),
+  and `int f(_Atomic short);` against it does not (the incoming `_Atomic
+  int` is not compatible with `_Atomic short`). Other atomic parameters
+  (`_Atomic int`, `_Atomic(int *)`) promote to themselves and are
+  compared as recorded. The frontend's profile has no atomics. -/
   knrProto : ∀ s ∈ L.syms, ∀ d ∈ L.funDefs s, (d.2.2.knr = true ∨ d.2.1.type.prototyped = false) →
     ∀ d' ∈ L.funDecls s,
     d'.2.type.prototyped = true →

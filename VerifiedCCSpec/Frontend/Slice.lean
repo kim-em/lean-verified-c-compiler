@@ -981,18 +981,21 @@ def pathLayoutLE : List SubobjectStep → List SubobjectStep → Bool
 frontend gives the steps in initialiser-list order
 (lean-c-frontend#166), and this stably sorts the stores by their paths
 (`pathLayoutLE`, by insertion), so stores of one subobject keep their
-list order. -/
+list order. The sorted prefix is kept reversed and each store inserted
+from its end, so a list already in layout order (one without designators)
+takes linear time: the time is that of the list and its inversions. -/
 def layoutStores (steps : List InitStep) : List Expr :=
   ((steps.filterMap fun
       | .store p v => some (p.toList, v)
-      | _ => none).foldl (fun acc a => insertStore a acc) []).map (·.2)
+      | _ => none).foldl (fun acc a => insertStore a acc) []).reverse.map (·.2)
 where
-  /-- Insert after every store no later in layout (stable: a later store
+  /-- Insert into a reversed sorted list, before (that is, after in
+  layout order) the first store no later in layout (stable: a later store
   of one subobject stays after an earlier one); structural, so that
   `decide` evaluates it. -/
   insertStore (a : List SubobjectStep × Expr) : List (List SubobjectStep × Expr) → List (List SubobjectStep × Expr)
     | [] => [a]
-    | b :: bs => if pathLayoutLE b.1 a.1 then b :: insertStore a bs else a :: b :: bs
+    | b :: bs => if pathLayoutLE b.1 a.1 then a :: b :: bs else b :: insertStore a bs
 
 /-- The position of a store's value written in the source before the
 value of the store before it in layout order (`layoutStores`): an
@@ -1098,6 +1101,55 @@ def checkInitOrder (x : String) (steps : Array InitStep) : Result :=
           "an initialiser that names the object it initialises may read or modify it, and the initialisation has a zero or string step, whose place among the stores may differ from GCC's"
       else ok
     | none => ok
+
+/-- The object a statement initialises and its steps (`init`, possibly
+labelled). -/
+def initOf? : Stmt → Option (String × Array InitStep)
+  | .init x steps => some (x, steps)
+  | .case _ _ s | .default s | .label _ s => initOf? s
+  | _ => none
+
+/-- The position of a value that the frontend evaluated, before the
+initialisation of the object `x` it names, into a temporary
+(lean-c-frontend `hoistSelfReads`, since 63fa194): an `init` of a block
+item whose value names the object that the run of `init` items after it
+ends with initialising, and may read or modify an object (`Expr.readsNothing`). In
+the source, the value is an initialiser of `x` after the first: no
+initialiser can name an object before its declaration (C17 6.2.1p7, the
+frontend's local names are unique), so only such a hoisting puts the
+name there. The frontend evaluates the value before every store of `x`;
+GCC (`-O0`) evaluates it in layout order, after the stores before it:
+`int a[3] = {[0] = 1, [2] = (a[1] = 9, 2)};` gives `a[1] == 0` in the
+frontend's order (the zero step of `a[1]` follows the write) and 9 in
+GCC's, and in `int a[2] = {1, a[0]};` the frontend reads `a[0]` before
+it is stored. Following the pinned GCC (decision 43), such a value is
+refused, as `checkInitOrder` refuses the others. Linear in the block:
+each value is compared with one object's name. -/
+def hoistedSelfRef? (ss : List Stmt) : Option SrcPos :=
+  (ss.foldr step (none, none)).2
+where
+  /-- From the right: the object the run of `init` items after this one
+  initialises (the frontend puts the temporaries right before the
+  object's own `init`, so the run's last item is that object's, and the
+  temporaries before it name it), and the position found so far. -/
+  step (st : Stmt) (acc : Option String × Option SrcPos) : Option String × Option SrcPos :=
+    match initOf? st, acc.1 with
+    | none, _ => (none, acc.2)
+    | some (t, _), none => (some t, acc.2)
+    | some (t, steps), some x =>
+      if steps.toList.any (fun | .store _ v => Expr.namesLocal x v | _ => false) then
+        (some x, (steps.toList.findSome? fun
+          | .store _ v => if !Expr.readsNothing v && Expr.namesLocal x v then some v.loc else none
+          | _ => none).orElse fun _ => acc.2)
+      else (some t, acc.2)
+
+/-- Refuse a value the frontend evaluated before the initialisation of
+the object it names (`hoistedSelfRef?`). -/
+def checkHoisted (ss : Array Stmt) : Result :=
+  match hoistedSelfRef? ss.toList with
+  | some pos => reject "slice.init-order" pos
+      "an initialiser that names the object it initialises, after the first, may read or modify it: the frontend evaluates it before the object's stores, GCC in layout order among them"
+  | none => ok
 
 /-- The position of a statement's first expression, if it has one at its
 top: the best position for a rejection of the statement, or of the
@@ -1280,7 +1332,7 @@ def checkStmt (loc : SrcPos) : Stmt → (floats : Bool := false) → Result
   | .expr e, fl => checkDiscarded e ++ checkExpr e (discarded := true) (floats := fl)
   | .init x steps, fl =>
     steps.foldl (fun acc st => acc ++ checkInitStep loc st fl) ok ++ checkReplicated steps ++ checkInitOrder x steps
-  | .block _ body, fl => checkStmts loc body fl
+  | .block _ body, fl => checkStmts loc body fl ++ checkHoisted body
   | .ite c t e, fl => checkExpr c (floats := fl) ++ checkStmt c.loc t fl ++ checkStmt c.loc e fl
   | .while c b, fl => checkExpr c (floats := fl) ++ checkStmt c.loc b fl
   | .ret (some e), fl =>

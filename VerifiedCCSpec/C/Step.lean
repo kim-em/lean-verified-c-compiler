@@ -501,11 +501,14 @@ is promoted to `double`, is converted relationally instead
 non-atomic type does (6.2.5p27, 6.5.16.1p2: the right operand of an
 assignment is converted to the type of the left operand after lvalue
 conversion, which drops `_Atomic`): `int f(b) _Atomic _Bool b;` called
-with 2 also holds 1. -/
+with 2 also holds 1, whether the incoming type is `int` or, as the
+frontend records it since lean-c-frontend#143, `_Atomic int` (the base
+promoted, the qualifier kept). -/
 def entryVal (T : Target) (inc decl : CType) (v : Val) : Val :=
   match inc, decl, v with
   | .int _, .int k, .int x => .int (convInt T k x)
   | .int _, .atomic (.int k) _ _, .int x => .int (convInt T k x)
+  | .atomic (.int _) _ _, .atomic (.int k) _ _, .int x => .int (convInt T k x)
   | _, _, v => v
 
 /-- Allocate the parameters of a function and store the arguments in
