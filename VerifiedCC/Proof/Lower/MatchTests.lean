@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCC.Proof.Lower.ExprOwnMore
 import VerifiedCC.Proof.Lower.ExprFlt
 import VerifiedCC.Proof.Lower.ExprMidEnter
+import VerifiedCC.Proof.Lower.ExprStepOf
 
 /-!
 # Tests of the match with the flag on
@@ -80,9 +81,12 @@ the lowering (`LowerTests.lean`) do not reach:
   6.5.3.1p2);
 - the heads at the flag: a `double` load and a floating `-x` are heads
   with `HeadOKAt true` through `own_headOK`, and `StepParts`' head parts
-  hold at `true`; `(int)x` of a `double` `x`, and a `double` comparison,
-  whose operands caught up to integer values go wrong (C17 6.3.1.4p1,
-  6.5.8p3; `conv_flt_wrongs`, `cmp_nonInt_wrongs`).
+  hold at `true`; a floating conversion's own code starts with its
+  instruction (`OwnAt.headOf`); `d = v` of a `double` is C's
+  `Red.assign`, storing the lowered value, with that value as its result
+  (C17 6.5.16p3); synthetic redexes `(int)x` of a `double` `x`, and a
+  `double` comparison, whose operands caught up to integer values go
+  wrong (C17 6.3.1.4p1, 6.5.8p3; `conv_flt_wrongs`, `cmp_nonInt_wrongs`).
 
 Owner: lane A (`Lower.correct`).
 -/
@@ -836,8 +840,10 @@ open VerifiedCC.Proof.CStep VerifiedCC.Proof.Progress
 def intQ : QualType := .mk (.int .int) {} none
 
 /-- A `double` load whose designator's code has run is a head at the
-flag (`own_headOK`): each step of its `load` advances in `MRAt true`, and
-a `load` with no step makes C go wrong. -/
+flag (`own_headOK`): each step of its `load` either advances in
+`MRAt true` or makes C go wrong (as when the read conflicts with an
+unsettled write in the designator's footprint, C17 6.5p2), and a `load`
+with no step makes C go wrong. -/
 example (hP : StepParts) {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx} {Y : Frontend.Typed.Ctx}
     {ρ : Cfg.Temps} {m : C.Mem} {e ty k n p n₁ al cf fe} (henv : NodeEnv X G L a m)
     (hg : GR L a (.op (.conv .lvalue e cf fe) ty [k]))
@@ -861,25 +867,62 @@ example (hP : StepParts) {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx} {Y 
 builtins' own code at `true`. -/
 example (hP : StepParts) : HeadStepsAt true (fun X G ρ m => OvfHeadAt X G ρ m true) := hP.ovf true
 
-/-- `(int)x` of a `double` `x` whose operand caught up to an integer
-value: C has no conversion of an integer value from a `double` operand
-(C17 6.3.1.4p1 converts a floating value), so it goes wrong. This is how
-`head_convInt` handles an integer conversion head facing the floating
-typing at the flag. -/
+/-- A synthetic redex `(int)x` of a `double` `x` whose operand caught up
+to an integer value (no source program gives one: a `double` operand
+evaluates to a `double`): C's conversion from a floating type takes a
+floating value (C17 6.3.1.4p1), so it has no rule and goes wrong. This
+is how `head_convInt` handles an integer conversion head facing the
+floating typing at the flag. -/
 example {L : C.Linked} {a : C.Act} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {k : C.RExpr}
     {v : Expr (.int .b32 true)} (hn : C.NodeInSlice L.target (.conv .cast dblE false false) intQ)
     (hk : CU L a G ρ k m (some ⟨.int .b32 true, v⟩)) :
     Wrongs L a (.op (.conv .cast dblE false false) intQ [k]) m :=
   conv_flt_wrongs (.inr (.inr (.inr (.inr rfl)))) hn rfl rfl hk
 
-/-- A `double` comparison of operands that caught up to integer values
-goes wrong (C17 6.5.8p3: the operands have the comparison's type), as
-`head_cmpInt` uses at the flag. -/
+/-- A synthetic `double` comparison whose operands caught up to integer
+values goes wrong: by the comparison's kind the usual arithmetic
+conversions (C17 6.5.8p3, 6.5.9p4) have already made both operands
+`double`, so integer values left in the redex have no rule. No source
+program gives one; `head_cmpInt` uses this at the flag. -/
 example {L : C.Linked} {a : C.Act} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {op x y ty ka kb} {ea eb : Expr (.int .b32 true)}
     (hn : C.NodeInSlice L.target (.cmp op .double x y false) ty)
     (ha : CU L a G ρ ka m (some ⟨.int .b32 true, ea⟩)) (hb : CU L a G ρ kb m (some ⟨.int .b32 true, eb⟩)) :
     Wrongs L a (.op (.cmp op .double x y false) ty [ka, kb]) m :=
   cmp_nonInt_wrongs (by decide) rfl hn ha hb
+
+/-- A floating conversion at the flag is a head whose own code starts
+with an instruction (`OwnAt.headOf`): `(int)x` of a `double`, its
+`ftoi`. -/
+example {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {e : Ast.Expr} {ty : QualType} {k n x n₁}
+    {cf fe : Bool} (h : MRAt X G ρ m true k n [] (some ⟨.flt .f64, x⟩) n₁) (hs : styOf? X.T ty.ty true = some (.int .b32 true))
+    (hnb : ty.ty ≠ .int .bool) (hv : ValOk e.ty (some ⟨.flt .f64, x⟩) ∧ FltOk e.ty (some ⟨.flt .f64, x⟩)) :
+    HeadOf [.instr (.set (⟨n₁⟩ : Temp (.int .b32 true)) (.ftoi x))] := by
+  rcases OwnAt.headOf (.fltConv (cf := cf) (fe := fe) (.inr (.inr (.inr (.inr rfl)))) h hs hnb .ftoi hv) with
+    h | ⟨_, _, _, hk, _⟩
+  · exact h
+  · cases hk
+
+/-- `d = v` of a `double` `d`, its operands evaluated with no access
+between them: the lowered `store` is C's `Red.assign` to the same
+memory, so C stores the lowered value, and the assignment's value is
+that value (C17 6.5.16p3). The access is the floating type's
+(`flt_access`). -/
+example {L : C.Linked} {a : C.Act} {G : Cfg.Ctx} {ρ ρ' : Cfg.Temps} {m m' : C.Mem} {lv rv : Ast.Expr}
+    {ty : QualType} {q : C.Ptr} {pa : Expr .ptr} {v : Expr (.flt .f64)} {x : C.Val} {al : Nat}
+    (hvol : lv.ty.quals.volatile = false) (hq : lv.ty.ty = .float .double)
+    (hs : styOf? L.target lv.ty.ty true = some (.flt .f64)) (hal : C.alignOf L.target lv.ty.ty = some al)
+    (hp : pa.eval G ρ = some (.ptr q)) (hx : v.eval G ρ = some x) (hst : InstrStep G ρ (.store pa v al) m ρ' m') :
+    ρ' = ρ ∧ ∃ fp, C.Red ⟨L, a⟩ (.op (.assign lv rv) ty [.loc q [], .val x []]) m (.val x fp) m' := by
+  cases hst with
+  | store hp' he hst' =>
+    rw [hp] at hp'; cases hp'
+    rw [hx] at he; cases he
+    refine ⟨rfl, _, .assign hvol (flt_access hq hs hal) ?_ hst' ?_⟩
+    · intro i j f g _ hf hg
+      have hf' : f = [] := by
+        rcases i with _ | _ | i <;> simp at hf <;> first | exact hf | exact hf.symm
+      subst hf'; simp [C.Conflict]
+    · simp [C.WriteClash]
 
 end HeadsAt
 

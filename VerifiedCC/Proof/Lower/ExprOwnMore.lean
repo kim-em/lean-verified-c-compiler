@@ -24,8 +24,8 @@ import VerifiedCC.Proof.Lower.ExprFlt
 
 All of them hold at either flag (`HeadOKAt`). Then `OwnAt.toMR` (a head
 matches its own code) and `own_headOK`: at either flag, every head other
-than a combined redex (`CombinedHead`, whose load leads to the mid-stage
-`MidM`) has `HeadOKAt`; the floating heads are `ExprFlt.lean`'s.
+than a combined redex (`CombinedHead`, whose load enters the mid-stage,
+`MidHAt`) has `HeadOKAt`; the floating heads are `ExprFlt.lean`'s.
 
 Owner: lane A (`Lower.correct`).
 -/
@@ -402,8 +402,8 @@ theorem OwnAt.toMR {fl : Bool} {k n c r n'} (h : OwnAt X G ρ m fl k n c r n') :
 /-! ### Every head but a combined redex -/
 
 /-- The combined redexes (`compoundAssign`, `incDec` and their pointer
-forms, floating ones included): their load leads to the mid-stage `MidM`
-(lane A21). -/
+forms, floating ones included): their load enters the mid-stage
+(`own_enter`, `EnterOK`, to `MidHAt` at the flag; lane A21). -/
 def CombinedHead : C.RExpr → Prop
   | .op (.compoundAssign ..) _ _ | .op (.ptrCompoundAssign ..) _ _ | .op (.incDec ..) _ _
   | .op (.ptrIncDec ..) _ _ => True
