@@ -206,7 +206,14 @@ code running: a `restrict` association lasts for the execution of the
 pointer's associated block (6.7.3.1p2, p4), calls into other units
 included, so `Restrict.enforced` is read from the declaring unit's
 profile and recorded with the association, not from the callee's.
-An object has one association whatever its declarations: when a
+An object the environment defines in a closed execution (`extern int
+*restrict p;` with no unit's definition: `InitBlock.objEnv` asks
+`L.objDefs p = []`) has a known block, `main`'s, but no defining unit
+to select the profile: its association is not enforced, whatever the
+declaring units' profiles, as for the environment's objects in an open
+execution, and that is more defined than C17, named under the
+convention, until the environment's objects carry a profile. An
+object a unit defines has one association whatever its declarations: when a
 file-scope `int *restrict p` is defined in one unit and declared
 `extern` in others with other profiles (`Linked.objDecls` keeps them
 all), the profile is that of the unit holding its definition (the
@@ -1131,7 +1138,7 @@ unreachable, and decision 52 makes it exact.
 | automatic object, parameter (`AllocLocals`, `BindParams`) | its type | `object true` |
 | compound literal at block scope (`Red.litStart*`) | its type | `object true` (a `const` one is read-only by `ConstAt`) |
 | compound literal at file scope (a synthetic static object of the frontend, `InitBlock.objUnit`) | its type | `mergeable` if its type is `const` or an array whose elements are `const`-qualified (6.5.2.5p7; 6.7.3p9 puts the qualifier on the element type, as `constObj` reads it, so `(const char[]){"abc"}` qualifies) and the frontend marks it as a literal, else `object true` |
-| VLA (#157) | its type instantiated with the bounds' values at the declaration (6.7.6.2p5: the size is fixed then), so `int a[m][n]` records both dimensions and with them the row stride; the type's size is the instantiated layout's size in bytes (`m * n * sizeof (int)`: 24 bytes and a 12-byte row stride for `m = 2`, `n = 3`), the one indexing uses, and the block's extent stays `vlaBytes` of it, at least one byte, as on main: GNU's `int a[n][0]` keeps its writable reserved byte (`vla_alloc_empty_ok`), which lies beyond the type's layout and has an unqualified, non-volatile leaf of the block's own (an `unsigned char` view, as for untyped storage), so it is neither vacuously `const` nor volatile | `object true` |
+| VLA (#157) | its type instantiated with the bounds' values at the declaration (6.7.6.2p5: the size is fixed then), so `int a[m][n]` records both dimensions and with them the row stride; the type's size is the instantiated layout's size in bytes (`m * n * sizeof (int)`: 24 bytes and a 12-byte row stride for `m = 2`, `n = 3`), the one indexing uses, and the block's extent stays `vlaBytes` of it, at least one byte, as on main: GNU's `int a[n][0]` keeps its writable reserved byte (`vla_alloc_empty_ok`), which lies beyond the type's layout and has a leaf of the block's own (an `unsigned char` view, as for untyped storage) with the element type's qualifiers as `vlaKind` reads them, so it is never vacuously `const` or volatile, and stays read-only for `const int a[n][0]`, as `vlaKind` makes the whole block on main | `object true` |
 | `alloca` (#157), environment allocation (`EnvOps.alloc`), argument strings (`Mem.allocArg`) | `untyped` | `object true` |
 | environment's private static storage (`EnvStatic`) | `unknown` | as `EnvStatic` admits today: `object true`, or `object false` for read-only storage (a foreign `static const int` reachable through an exported pointer) |
 | TLS instances (#156) | their template's type | `object true` |
@@ -1273,9 +1280,11 @@ copy's, and neither kind of copy turns a known bit into an unknown one. `Ptr` st
   compares object representations (7.17.7.4p2; NOTE 1, in p3, gives `memcmp` as the example).
   The comparison (`ReprSame`) chooses one valuation `ν : UndefId → Fin 8
   → Bool` of every identity for the whole operation, extending the
-  run's choices for `.fill` identities (a filled bit an earlier read
-  observed has that value here, so a strong compare-exchange does not
-  fail on it alone) and free for `.indet` ones, makes both
+  run's choices for stable identities (section 5.1's `.fill` ones and
+  the `.indet` ones main's oracle keeps, whatever their origin: a bit an
+  earlier read observed, or a representation copy carried into an
+  atomic aggregate, has that value here, so a strong compare-exchange
+  does not fail on it alone) and free for the others, makes both
   representations concrete under it, and compares the resulting bytes:
   it may succeed when the representations are equal under some
   valuation and fail when they differ under some valuation, so two
@@ -1462,12 +1471,14 @@ copy's, and neither kind of copy turns a known bit into an unknown one. `Ptr` st
   foreign reads of one never-written byte may differ, as today's `Mem.ReadOK`
   lets each return any byte and as C17 allows (3.19.3: an unspecified
   value need not be the same at two reads). Fresh valuations apply only
-  where the baseline allows independent observations: an `.indet`
-  identity whose value main's oracle commits for the run (a union tail
-  made unspecified by a member store under #267's rules, once a C read
-  has fixed it, say) is concretised at the boundary with the committed
-  value, as `.fill` bits are, so a C read of the tail and a foreign
-  read of the same byte agree where #267 makes them agree.
+  where the baseline allows independent observations. A *stable*
+  identity, a `.fill` one or an `.indet` one whose value main's oracle
+  keeps for the run (a union tail made unspecified by a member store,
+  under #267's rules), is concretised at the boundary with the run's
+  value, drawn there if this is its first observation: `Mem.ReadOK`,
+  the assembly reads and `AbiBytes` transfers record the draw as a C
+  read does, so a foreign read that is the first to observe such a tail
+  and the next C read of it agree, where #267 makes them agree.
 - **Room for "unspecified".** 6.2.6.1p6 gives padding unspecified
   values after a member store or a structure assignment (an unspecified
   value is one kind of indeterminate value, 3.19.2, but a character type
@@ -1511,13 +1522,14 @@ fresh `.fill` identities at the write, section 5.1, so two copies of a
 never-written byte fill independently, as today.) It holds
 because the only operations that duplicate an identity are byte copies
 the machine makes too. Equality between copies is not enough for
-`.fill` bits the run has already committed (an earlier load, foreign
-read or comparison chose the value): the invariant also asks every
-machine occurrence of a committed `.fill` bit, including those only
-compiled code reads, to equal the run's value, so a later load, foreign
-read or compare-exchange matches the machine without revising the
-earlier choice. An uncommitted `.fill` bit is committed to its machine
-value when the run first draws it (the choice oracle draws lazily,
+stable bits the run has already committed (`.fill` ones, and the
+`.indet` ones main's oracle keeps; an earlier load, foreign read or
+comparison chose the value): the invariant also asks every machine
+occurrence of a committed stable bit, whatever its origin, including
+those only compiled code reads, to equal the run's value, so a later
+load, foreign read or compare-exchange matches the machine without
+revising the earlier choice. An uncommitted stable bit is committed to
+its machine value when the run first draws it (the choice oracle draws lazily,
 section 5.1).
 
 ## 6. Bit-fields under the new bytes
@@ -1529,7 +1541,12 @@ load rule of section 5.1 does, and yields a determinate value, as
 today's `BFRead` does after `BFWrite` has filled the byte: so after `p->a
 = 1` in a fresh `struct { unsigned a:1, b:1, c:1; }`, `p->c = p->b`
 goes through `Red.bfAssign` with a concrete value and `1 / (p->b ==
-p->c)` is defined. A read with an `.indet` bit stays wholly
+p->c)` is defined. Bits the baseline makes readable are read by its
+rule first: if #267's typed-read fix is in main, bytes a member store
+left unspecified are readable through any type, `Mem.BFRead`
+included, so after `u.c = 1` in `union { unsigned char c; struct {
+unsigned a:32; } s; } u`, `u.s.a != 0` stays defined, its bits drawn as
+the oracle draws them. Otherwise a read with an `.indet` bit stays wholly
 indeterminate, as today's `bfVal` makes it (`undef`, all its bits
 fresh `.indet` identities), not a `Val.mixed` with the known bits kept:
 for a fresh `struct { unsigned a:32; }` whose low byte alone was
