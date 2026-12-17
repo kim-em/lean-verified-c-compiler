@@ -236,11 +236,14 @@ def rejection_ids(text):
 # not `file:line:col: error:` diagnostics, and -fsyntax-only ends them
 # with this summary line. Only these messages are subset refusals; the
 # driver's other errors (a failed preprocessor probe, a checker that
-# rejects the frontend's output, an internal error) stay checker errors.
+# rejects the frontend's output, an internal error) stay checker errors;
+# a message naming one of DRIVER_FAILURE anywhere (a location printed
+# inside a checker failure may be any #line name) is never a refusal.
 # The message is matched after its location, so no path or #line name
 # can change the verdict.
 DRIVER_REFUSED = re.compile(r"^lean-cc: \d+ of \d+ C inputs rejected$")
 SUBSET_REFUSAL = "outside the verified subset"
+DRIVER_FAILURE = ("this is a bug in", "preprocessor probe failed", "internal compiler error")
 SUBSET_STEMS = (
     "a constant expression overflows (C11 6.6p4)",
     "the check for overflowing constant expressions (C11 6.6p4) could not be completed",
@@ -265,15 +268,16 @@ def subset_reason(line, path):
     if not line.startswith("lean-cc: "):
         return False
     rest = line[len("lean-cc: "):]
-    ok = lambda msg: msg.startswith(SUBSET_STEMS) and SUBSET_REFUSAL in msg
-    if path and rest.startswith(path):
-        m = re.match(r"(?::\d+:\d+)?: ", rest[len(path):])
-        if m:
-            # Located at the input itself: its message decides, whatever
-            # text it quotes later. (A #line name "PATH: x" therefore
-            # makes a refusal a checker error: fail closed.)
-            return ok(rest[len(path) + m.end():])
-        # Another file whose name starts with the input's (unit.c.inc).
+    ok = lambda msg: (msg.startswith(SUBSET_STEMS) and SUBSET_REFUSAL in msg
+                      and not any(f in msg for f in DRIVER_FAILURE))
+    if path and rest.startswith(path + ": "):
+        # The input's path alone, as the driver's own failures are
+        # located: the message after it decides, whatever text it quotes
+        # later. (A #line name "PATH: x" therefore makes a refusal a
+        # checker error: fail closed.)
+        return ok(rest[len(path) + 2:])
+    # PATH:L:C, or another FILE:L:C (unit.c.inc, a #line name, which may
+    # itself hold ":N:N: "): some split must leave a refusal's message.
     # FILE:L:C, where FILE (an included file or a #line name) may itself
     # hold ":N:N: ": some split must leave a refusal's message.
     return any(ok(rest[m.end():]) for m in LOCATION_END.finditer(rest))

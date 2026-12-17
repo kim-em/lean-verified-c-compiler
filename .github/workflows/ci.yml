@@ -91,8 +91,10 @@ jobs:
           # clang): the harness drops a sanitizer it cannot build with, so
           # check here that clang's MSan and ASan/UBSan link and run.
           printf 'int main(void) { return 0; }\n' > /tmp/san.c
-          clang -fsanitize=memory /tmp/san.c -o /tmp/san-msan && /tmp/san-msan
-          clang -fsanitize=address,undefined /tmp/san.c -o /tmp/san-asan && /tmp/san-asan
+          clang -fsanitize=memory /tmp/san.c -o /tmp/san-msan
+          /tmp/san-msan
+          clang -fsanitize=address,undefined /tmp/san.c -o /tmp/san-asan
+          /tmp/san-asan
 
       - uses: actions/checkout@v4
 

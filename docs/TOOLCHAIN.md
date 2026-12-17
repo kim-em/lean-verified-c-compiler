@@ -72,7 +72,10 @@ host `gcc` (and through it `as` and `ld`), and explicit preprocessing
 (`-E`, `-M`) to the host `gcc` as well. For C intake, `lean-c-frontend`
 preprocesses with the preprocessor `CFrontend.Options.cpp` selects (its
 built-in one by default at the pinned revision; `docs/PREPROCESSING.md`
-there), and the driver probes the host `gcc` for the host environment. The pinned host toolchain is that of
+there). The driver also runs the host `gcc` on C input: to probe the host
+environment, and for a `-E -M` scan of the files an ordinary build reads
+(the overwrite checks, `Driver/Build.lean`), which can reject an input
+before elaboration. The pinned host toolchain is that of
 the benchmark machine, Amazon Linux 2023: GCC 11.5, binutils 2.41 and
 glibc 2.34 (decision 43; exact versions in `docs/BENCHMARKS.md`). It stays
 authoritative. Hosted CI is a drift detector for it: the `ci.yml` job
@@ -88,7 +91,7 @@ link and run), Python 3.12 (`scripts/check-axioms.sh`
 needs `tomllib`), and `tzdata`, for the `/etc/localtime` that
 lean-c-frontend's built-in preprocessor, its default at the pinned
 revision (`CFrontend.Options.cpp`), reads for `__DATE__` and `__TIME__`
-(the driver runs the host gcc only to probe the host environment). The
+(the host gcc's roles for C input are above). The
 job logs `gcc --version`, `as --version`, `ldd --version`, `clang
 --version` and `python3 --version`. The known deltas from the pin:
 
