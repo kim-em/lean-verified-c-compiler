@@ -47,7 +47,7 @@ mutations. The frontend's side (which C gives which node) is in
   behaviour), `rmw_double_add`, `rmw_bool_double`, `rmw_float_in`
   (conversions of the slice only);
 * compare-exchange: `cas_success`, `cas_release_acquire`, `cas_failure` (the read, then the
-  write-back, in one step), `cas_mismatch_no_store`, `cas_ptr_same`, `cas_strong_no_spurious`, `cas_weak_spurious`,
+  write-back, in one step), `cas_mismatch_no_store`, `cas_ptr_same`, `cas_strong_no_spurious`, `cas_weak_spurious`, `cas_weak_writable_no_ub`,
   `cas_order_ub`, `cas_indet_ub`, `cas_readonly_ub` (even a failing one),
   `cas_float_bits`, `cas_float_nan_success`, `cas_float_zero_failure` (a floating
   compare-exchange stepped: by bit pattern, not `==`);
@@ -887,6 +887,22 @@ theorem cas_weak_spurious :
     rfl accNV_aInt rfl acc_int (noConflict_first []) (loadX 5 5 0) ⟨_, rfl, rfl⟩ (loadE 5 5 0 (aMem 5 5) rfl)
     (same_int _ _) (.inr rfl) (fun h => by cases h) (writeBackCell rfl rfl)
   rw [int5] at h; exact h
+
+/-- With `*expected` writable, that weak exchange's failure is no
+undefined behaviour: the write-back has a result, so
+`AtomicUBSome.casFailBack` does not apply (the converse of
+`cas_weak_readonly_ub`). -/
+theorem cas_weak_writable_no_ub : ¬ AtomicUBSome ctxA (casR true .seqCst .seqCst 7) (aMem 5 5) := by
+  intro h
+  cases h with
+  | casFailBack _ hacc _ hex _ hl _ he hs _ hnw =>
+    rw [show atomicAccessNV ctxA.L.target (lv aIntTy).ty = some (.int 4 true, 4) from rfl] at hacc
+    rw [show accessOf ctxA.L.target (lv intTy).ty = some (.int 4 true, 4) from rfl] at hex
+    cases hacc; cases hex
+    obtain ⟨rfl, rfl, rfl, rfl⟩ := load_cell_val (m := aMem 5 5) (b := 0) rfl hl
+    obtain ⟨rfl, rfl, rfl, rfl⟩ := load_cell_val (m := aMem 5 5) (b := 1) rfl he
+    cases hs
+    exact hnw ⟨_, writeBackCell rfl rfl⟩
 
 /-- The failure order may not be `release` or `acq_rel`, nor stronger
 than the success order (7.17.7.4p2): no step, succeeding or failing. -/
@@ -1987,6 +2003,10 @@ theorem call_va_atomic_struct_ret_out :
     by simp [Passable, Val.Indet], rfl, rfl, rfl, compat_fSA, .cons (.inl (Linked.compatTy_none rfl)) (.extra rfl),
     bind_nSA, .inr (.inr (.inl ⟨0, rfl⟩))⟩
 
+/-- The unit that only declares `struct fwd`, with no declaration of `f`,
+so that completeness alone decides the result half. -/
+def LIA : Linked := { target := T, units := [{ SemTestsExtDef.unitI with functions := #[] }] }
+
 /-- **An atomic by-value parameter or result of the environment's
 definition is complete in its home's table** (C17 6.7.6.3p4, 6.9.1p3;
 6.2.5p27: the atomic version of an incomplete type is incomplete):
@@ -1996,7 +2016,13 @@ home the unit that only declares `struct fwd`, are no definitions, as
 without `_Atomic` (`byValComplete` reads through `_Atomic`). -/
 theorem ext_def_incomplete_atomic (knr : Bool) :
     ¬ ExtDefOK SemTestsExtDef.LI EnvSpec.any "f" 0 (.mk intTy [.mk (.atomic (.composite 0) 0 0) {} none] false true) knr ∧
-      ¬ ExtDefOK SemTestsExtDef.LI EnvSpec.any "f" 0 (.mk (.mk (.atomic (.composite 0) 0 0) {} none) [] false true) knr :=
+      ¬ ExtDefOK LIA EnvSpec.any "f" 0 (.mk (.mk (.atomic (.composite 0) 0 0) {} none) [] false true) knr :=
   ⟨fun ⟨_, _, hc, _⟩ => absurd hc (by decide), fun ⟨_, _, hc, _⟩ => absurd hc (by decide)⟩
+
+/-- In the same unit, with no declaration of `f`, an `_Atomic int` result
+is a definition: the result half above fails on completeness alone. -/
+theorem ext_def_atomic_int_ret (knr : Bool) :
+    ExtDefOK LIA EnvSpec.any "f" 0 (.mk (.mk (.atomic (.int .int) 4 4) {} none) [] false true) knr :=
+  ⟨by decide, rfl, by decide, fun _ _ h => (by cases h), fun d hd => (by rw [show LIA.funDecls ⟨none, "f"⟩ = [] from rfl] at hd; cases hd)⟩
 
 end VerifiedCC.C.SemTestsAtomics

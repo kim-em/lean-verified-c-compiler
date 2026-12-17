@@ -3546,7 +3546,7 @@ rule the atomics extend (`SemTestsFloat`, `SemTestsVarargs`, as the
 table says), so an atomics-only build does not reproduce them all. The runs measured only the named
 test; whether the compiler's proofs also reject a mutant is not measured
 (the intake refuses atomics, so the proofs only rule the atomic steps
-out). Run once each (`-j 8`, and `-j 4` without Lake's artifact cache from the twenty-second batch): all 93 killed in their named tests
+out). Run once each (`-j 8`, and `-j 4` without Lake's artifact cache from the twenty-second batch): all 94 killed in their named tests
 (`atom-same-int` was first rejected in the helper `same_int_ne`, before
 its named test `cas_failure`; it now names `same_int_ne`). The second
 batch (`atom-casfail-order` with its new text, `atom-casfail-store`,
@@ -3636,7 +3636,11 @@ dropped as a duplicate of #183's `va-inexact-atomic-base`; the atomic
 case of `tyCompatIn` keeps the size condition (with the incomplete
 structure's size 0), so #183's `tc-atomic` now deletes both of its
 lines; it was rerun with `atom-vainexact-atomic`, whose test
-`ok_atomic_ptr` was merged with #183's, both killed;
+`ok_atomic_ptr` was merged with #183's, both killed; and the twenty-fourth
+(`atom-casfailback-writeback`, with `atom-ubsome-back`, now named with
+`rmw_one_no_ubsome`, whose assertion the mutant falsifies, and
+`atom-byval-atomic`, whose test's result half no longer has a declaration
+of `f`);
 each batch was run once on its own.
 
 | Mutation | File | Change | Killed by | Also rejected by |
@@ -3706,7 +3710,7 @@ each batch was run once on its own.
 | `atom-vol-silent` | C/Step | Step.atomic: volatile load or store also silent | C/SemTestsAtomics `atomic_vol_not_silent` | not measured |
 | `atom-callin-nonatomic` | C/Step | Step.callIn: atomic parameter type to OfAbiList | C/SemTestsFloat `callIn_dbl` (imported first; `SemTestsAtomics.callIn_atomic_param` checks it too) | not measured |
 | `atom-envviol-nonatomic` | C/Step | EnvViolation.callIn: atomic parameter type to ArgsReadable | C/SemTestsFloat `callIn_flt_not_bad` (imported first; `SemTestsAtomics.callIn_atomic_param` checks it too) | not measured |
-| `atom-ubsome-back` | C/Atomic | AtomicUBSome.farithBack: undefined when the result converts back | C/SemTestsAtomics `rmw_snan_ub` | not measured |
+| `atom-ubsome-back` | C/Atomic | AtomicUBSome.farithBack: undefined when the result converts back | C/SemTestsAtomics `rmw_one_no_ubsome` | not measured |
 | `atom-casok-expected-val` | C/Atomic | AtomicStep.casOk: object's value for `*expected`'s in label | C/SemTestsAtomics `cas_ptr_provenance` | not measured |
 | `atom-volredex-store` | C/Atomic | AtomicVolRedex: volatile store not one | C/SemTestsAtomics `atomic_vol_store_not_silent` | not measured |
 | `atom-ubsome-drop` | C/Atomic | AtomicUBSome.farithBack: undefined whatever the result | C/SemTestsAtomics `rmw_one_no_ubsome` | not measured |
@@ -3733,6 +3737,7 @@ each batch was run once on its own.
 | `atom-va-ret-nonatomic` | C/Step | CallStep.internalVa: an atomic structure result entered | C/SemTestsVarargs `call_va_no_struct_ret` | not measured |
 | `atom-vacallout-ret-nonatomic` | C/Step | VaCallOut: an atomic structure result not outside | C/SemTestsAtomics `call_va_atomic_struct_ret_out` | not measured |
 | `atom-volub-reveal` | C/Step | Step.atomicVolUB: no `RevealMore` | C/SemTestsAtomics `atomic_vol_placement_ub` | not measured |
+| `atom-casfailback-writeback` | C/Atomic | AtomicUBSome.casFailBack: undefined whatever the write-back | C/SemTestsAtomics `cas_weak_writable_no_ub` | not measured |
 | `atom-byval-atomic` | C/Step | byValComplete: an atomic type complete whatever its base | C/SemTestsAtomics `ext_def_incomplete_atomic` | not measured |
 
 ## Type compatibility follows C17 6.2.7p1

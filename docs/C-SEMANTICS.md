@@ -3872,7 +3872,13 @@ buffer-taking builtins (`__atomic_load`, `__atomic_store`,
 arguments: the semantics sees them as external calls, constrained only
 by the contract the environment specification gives them (by default
 `Contract.any`: any behaviour the environment may have), not by
-`libatomic`'s documented behaviour, which no contract states yet. Those
+`libatomic`'s documented behaviour, which no contract states yet. So
+is a lock-free query the frontend does not fold, a call of
+`__atomic_is_lock_free` (as `atomic_is_lock_free((A *)0)` lowers for a
+three-byte atomic structure type `A`): under `Contract.any` two such
+queries on one object may return different answers in one execution,
+though 7.17.5.1p3 makes the answer whether that object's operations are
+lock-free, a contract gap of the same kind. Those
 of the value-taking forms (`__atomic_store_n`, `__atomic_exchange_n`,
 `__atomic_compare_exchange_n`) pass a value through a compound literal,
 which the semantics evaluates before the call (*Compound literals and
@@ -4031,7 +4037,8 @@ undefined, the operation is undefined although its success has a step
 one step too: the atomic read with the failure order, the ordinary,
 non-atomic copy of the object's bytes into `*expected`, and the value 0
 (`cas_failure`). The copy is of abstract bytes (`Mem.CasWriteBack`; 7.17.7.4p3:
-"the value pointed to by `expected` is updated", and the `memcpy` of
+"updates the contents of the memory pointed to by `expected` with that
+pointed to by `object`", contents and not a value, and the `memcpy` of
 NOTE p4), not the value read re-encoded. An object holding an address as
 integer bytes therefore leaves those bytes in `*expected`, and they keep
 the provenance that a later read of them can find
@@ -6952,9 +6959,13 @@ checked for compatibility (*Type compatibility*).
   with a pointer argument are statement expressions around the atomic
   node, and a statement expression's value is not sequenced as a call's
   return (`Step.stmtExprVal` fills it by `Plug`), so `i += (i = 1,
-  atomic_load(&x))` is undefined here, where C17 defines it (the
-  generic function is a function call, 7.17.1, 6.5.2.2p10). The node
-  written directly is sequenced as a call (*Sequencing* under
+  atomic_load(&x))` is undefined here. C17 defines it when the generic
+  function is an actual call (6.5.2.2p10); 7.1.4p1 (with its footnote)
+  lets a library function implemented as a macro omit the call's
+  sequence points, so GCC's expansion is allowed to leave it
+  unsequenced, and the semantics follows the expansion it is given,
+  stricter than the call. The node written directly is sequenced as a
+  call (*Sequencing* under
   *Atomics*). The intake refuses statement expressions and atomics, so
   this does not reach the compiler.
 * **Spurious undefined behaviour for atomic structure or union
