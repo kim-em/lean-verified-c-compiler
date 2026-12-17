@@ -168,7 +168,8 @@ def dir_name(comps):
 def redact(u):
     """U with any user information, query and fragment (where a token or
     password could be) hidden."""
-    u = re.sub(r"^([A-Za-z][A-Za-z0-9+.-]*://)[^/@]*@", r"\1***@", str(u))
+    # Anywhere in it: git also takes HELPER::URL.
+    u = re.sub(r"([A-Za-z][A-Za-z0-9+.-]*://)[^/@]*@", r"\1***@", str(u))
     return re.sub(r"[?#].*", "?***", u, flags=re.S)
 
 
@@ -282,9 +283,9 @@ def load(root):
     return pkgs, chosen, requires
 
 
-def tree_entries(d):
-    """HEAD's tree in checkout D, as {path: (mode, oid)}, or None."""
-    rc, out = git(d, "ls-tree", "-r", "-z", "--full-tree", "HEAD", raw=True)
+def tree_entries(d, rev="HEAD"):
+    """REV's tree (HEAD's) in checkout D, as {path: (mode, oid)}, or None."""
+    rc, out = git(d, "ls-tree", "-r", "-z", "--full-tree", rev, raw=True)
     if rc != 0:
         return None
     entries = {}
@@ -621,6 +622,17 @@ def check(root, checkouts=True, tests_dir=False):
                     # pin lacks is removed).
                     tracked = tree_entries(d) or {}
                     at_pin = git(d, "rev-parse", "--verify", "HEAD^{commit}")[1] == rev
+                    # The pin's tree, when the checkout has it (without a
+                    # fetch; otherwise Lake fetches it, as for a fresh
+                    # clone): what Lake will load after checking it out.
+                    pin_tree = None if at_pin else tree_entries(d, rev)
+                    if pin_tree is not None:
+                        odd = sorted(x for x, (mode, _) in pin_tree.items() if mode in ("120000", "160000"))
+                        if odd:
+                            problems.append(f"{name}: the pinned commit has a symlink or submodule, {odd[0].decode(errors='replace')!r}")
+                        psel = cfg if ext else (cfg + ".lean" if os.fsencode(os.path.normpath(cfg + ".lean")) in pin_tree else cfg + ".toml")
+                        if pin_tree.get(os.fsencode(os.path.normpath(psel)), ("",))[0] not in ("100644", "100755"):
+                            problems.append(f"{name}: lake-manifest.json's configFile {cfg!r} is not a file of the pinned commit")
                     for cand in [sel] if ext or at_pin else [cfg + ".lean", cfg + ".toml"]:
                         if os.path.lexists(os.path.join(d, cand)) and os.fsencode(os.path.normpath(cand)) not in tracked:
                             problems.append(f"{name}: lake-manifest.json's configFile {cfg!r}: the checkout has a local "
@@ -726,6 +738,33 @@ def check(root, checkouts=True, tests_dir=False):
             problems.append(f"{name}: lakefile.toml pins {rev}, lake-manifest.json was resolved from {p.get('inputRev')} (run lake update {name})")
         elif SHA.fullmatch(rev) and str(p.get("rev")).lower() != rev.lower():
             problems.append(f"{name}: lakefile.toml pins the commit {rev}, lake-manifest.json locks {p.get('rev')} (run lake update {name})")
+        if p.get("inherited"):
+            # A selective lake update would not keep this lock.
+            problems.append(f"{name}: lakefile.toml requires it, but lake-manifest.json marks it inherited (run lake update {name})")
+    return problems
+
+
+def public_problems(root):
+    """Each manifest URL answers git ls-remote with no credentials and no
+    configuration at all (CI: the policy is public repositories)."""
+    pkgs, _, _ = load(root)
+    problems = []
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    env.update({"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1", "GIT_TERMINAL_PROMPT": "0",
+                "GIT_ASKPASS": "/bin/false", "SSH_ASKPASS": "/bin/false", "GIT_ALLOW_PROTOCOL": "https"})
+    for p in pkgs:
+        url = p.get("url")
+        if not isinstance(url, str):
+            continue
+        with tempfile.TemporaryDirectory(prefix="dep-pins-") as cwd:
+            try:
+                r = subprocess.run(["git", "ls-remote", "--exit-code", url, "HEAD"], cwd=cwd, env=env,
+                                   stdin=subprocess.DEVNULL, capture_output=True, timeout=120)
+                ok = r.returncode == 0
+            except (OSError, subprocess.TimeoutExpired):
+                ok = False
+        if not ok:
+            problems.append(f"{p.get('name')}: {redact(url)} does not answer without credentials (PLAN.md: public repositories)")
     return problems
 
 
@@ -734,16 +773,20 @@ def main(argv):
     args = list(argv)
     if args == ["--selftest"]:
         return selftest()
-    source_only = bool(args) and args[0] == "--source-only"
-    if source_only:
+    source_only = public = False
+    while args and args[0] in ("--source-only", "--public"):
+        source_only |= args[0] == "--source-only"
+        public |= args[0] == "--public"
         args = args[1:]
     if len(args) == 2 and args[0] == "--root":
         root = args[1]
     elif args:
-        print("usage: dep_pins.py [--source-only] [--root DIR] | dep_pins.py --selftest", file=sys.stderr)
+        print("usage: dep_pins.py [--source-only] [--public] [--root DIR] | dep_pins.py --selftest", file=sys.stderr)
         return 2
     try:
         problems = check(root, checkouts=not source_only, tests_dir=True)
+        if public and not problems:
+            problems = public_problems(root)
     except Unreadable as e:
         print(f"dep-pins: {e}", file=sys.stderr)
         return 2
@@ -1069,6 +1112,16 @@ def selftest_cases():
         expect("a configFile 'sub/..' fails", root, "configFile 'sub/..' leaves the checkout")
         write(new, extra={"scope": None})
         expect("a null scope (Lake's default) passes", root, None)
+        write(new, extra={"inherited": True})
+        expect("a direct requirement whose manifest entry is inherited fails", root, "marks it inherited", toml=True)
+        ok = "s3cret" not in redact("foo::https://u:s3cret@example.com/x") and redact("https://github.com/t/dep") == "https://github.com/t/dep"
+        print(f"{'PASS' if ok else 'FAIL'} dep-pins selftest: credentials in a HELPER::URL are redacted")
+        fails += not ok
+        write(new, url=pkg, lake_url=pkg)
+        got = public_problems(root)
+        ok = any("does not answer without credentials" in x for x in got)
+        print(f"{'PASS' if ok else 'FAIL'} dep-pins selftest: --public refuses a source that is not public HTTPS (a local repository)" + ("" if ok else f" (got {got})"))
+        fails += not ok
         os.environ["LAKE_PKG_URL_MAP"] = ""
         try:
             expect("a set but empty LAKE_PKG_URL_MAP fails", root, "LAKE_PKG_URL_MAP")
@@ -1441,6 +1494,20 @@ def selftest_cases():
         ok = check(root, checkouts=False) == []
         print(f"{'PASS' if ok else 'FAIL'} dep-pins selftest: --source-only passes the cached checkout once those are gone" + ("" if ok else f" (got {check(root, checkouts=False)})"))
         fails += not ok
+        # A pin the cached checkout has, whose configuration is a link:
+        # Lake would load it after checking the pin out.
+        os.rename(os.path.join(pkg, "lakefile.toml"), os.path.join(pkg, "real.toml"))
+        os.symlink("real.toml", os.path.join(pkg, "lakefile.toml"))
+        g("add", "-A")
+        g("commit", "-qm", "linked config")
+        linked = git(pkg, "rev-parse", "HEAD")[1]
+        g("reset", "-q", "--hard", new)
+        write(linked)
+        got = check(root, checkouts=False)
+        ok = any("is not a file of the pinned commit" in x for x in got) and any("symlink or submodule, 'lakefile.toml'" in x for x in got)
+        print(f"{'PASS' if ok else 'FAIL'} dep-pins selftest: --source-only refuses a pin (present in the cached checkout) whose config is a link" + ("" if ok else f" (got {got})"))
+        fails += not ok
+        write(new)
         g("config", "url./var/tmp/local/.insteadOf", "https://github.com/t/")
         g("config", "--remove-section", "url./var/tmp/local/")
         expect("the checkout passes once the rewrite is gone", root, None)

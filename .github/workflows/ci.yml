@@ -137,7 +137,7 @@ jobs:
       # fetches or builds anything: dependencies come from public GitHub
       # repositories at the committed pins, never local paths (PLAN.md).
       - name: Check the dependency sources and pins
-        run: python3 -I scripts/dep_pins.py --source-only
+        run: python3 -I scripts/dep_pins.py --source-only --public
 
       - name: Build
         run: lake build
