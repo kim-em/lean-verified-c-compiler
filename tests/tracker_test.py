@@ -284,6 +284,24 @@ try:
     cells = re.findall(r'<td class="text-right">([^<]*)</td>', row)
     check("generate: with lean-cc benchmark results, runtime and size ratios against the baselines",
           "runtime vs gcc" in idx2 and len(cells) == 12 and cells[3] == "1.00×" and cells[10] == "1.00×")
+    bset = gen.load_bench(benchfiles + [fpath])
+    check("pair_problem: the same host, mode and inputs compare",
+          gen.pair_problem(bset, ("lean-cc", "-O1"), ("gcc", "-O1"), "coremark", True) is None)
+    smoke = json.loads(json.dumps(fake))
+    smoke["protocol"]["mode"] = "smoke"
+    other = json.loads(json.dumps(fake))
+    other["host"]["machine_id"] = "0" * 32
+    args = json.loads(json.dumps(fake))
+    args["workloads"]["coremark"]["args"] = ["0x0", "0x0", "0x66", "20000", "7", "1", "2000"]
+    for label, d_, why in (("a smoke-mode run", smoke, "not both target mode"),
+                           ("a run on another host", other, "different hosts"),
+                           ("other arguments", args, "different builds or arguments")):
+        with open(fpath, "w") as f:
+            json.dump(d_, f)
+        bb = gen.load_bench(benchfiles + [fpath])
+        check(f"pair_problem: {label} is not compared with the baseline",
+              gen.pair_problem(bb, ("lean-cc", "-O1"), ("gcc", "-O1"), "coremark", True) == why
+              and gen.bench_ratio(bb, ("lean-cc", "-O1"), ("gcc", "-O1"), "coremark", True) is None)
 
     for bad_name in ("../x", "A", ""):
         r2 = dict(results, programs=[dict(results["programs"][1], name=bad_name)])
@@ -296,6 +314,47 @@ try:
     with open(rpath, "w") as f:
         json.dump(dict(results, schema="other"), f)
     check("load_results: another schema is refused", raises(lambda: gen.load_results(rpath)))
+
+    # collect.py end to end, with stand-in compilers: a lean-cc that refuses
+    # with a host path in its message and a standalone driver error, and a
+    # gcc given by a relative path (resolved before the builds change
+    # directory), which is the host gcc.
+    fake = os.path.join(work, "bin")
+    os.makedirs(fake)
+    with open(os.path.join(fake, "lean-cc"), "w") as f:
+        f.write('#!/bin/sh\nif [ "$1" = --version ]; then echo "lean-cc 0.0 (test)"; exit 0; fi\n'
+                'for a; do case $a in *.c) src=$a;; esac; done\n'
+                'echo "$src:1:2: error: \'$PWD/secret/inc.h\' not found [cpp.include-not-found]" >&2\n'
+                'echo "lean-cc: $src: outside the slice (1 reason above)" >&2\n'
+                'echo "lean-cc: DEPENDENCIES_OUTPUT is set" >&2\nexit 1\n')
+    host_gcc = shutil.which("gcc")
+    with open(os.path.join(fake, "gcc"), "w") as f:
+        f.write(f'#!/bin/sh\nexec {host_gcc} "$@"\n')
+    for x in ("lean-cc", "gcc"):
+        os.chmod(os.path.join(fake, x), 0o755)
+    cwd = os.getcwd()
+    os.chdir(work)
+    try:
+        crc = collect.main(["--lean-cc", "bin/lean-cc", "--gcc", "bin/gcc", "--clang", "none",
+                            "--levels=-O1", "--only", "wc", "--out", "c.json"])
+    finally:
+        os.chdir(cwd)
+    with open(os.path.join(work, "c.json")) as f:
+        cj = json.load(f)
+    wc = cj["programs"][0]
+    ctext = json.dumps(cj)
+    check("collect: runs with a relative --gcc and records gcc's run of the classic",
+          crc == 0 and wc["results"]["gcc"]["-O1"]["status"] == "ok"
+          and wc["results"]["gcc"]["-O1"]["run"] == "reference")
+    check("collect: a stand-in lean-cc's refusal recorded, with its code",
+          wc["results"]["lean-cc"]["-O1"]["status"] == "refused"
+          and [d["code"] for d in wc["diagnostics"]] == ["cpp.include-not-found"])
+    check("collect: no host path in the results (message paths reduced)",
+          work not in ctext and "'inc.h' not found" in wc["diagnostics"][0]["message"])
+    check("collect: the standalone driver error kept, the summary dropped",
+          wc["other_errors"] == ["scripts/tracker/classics/wc.c: lean-cc: DEPENDENCIES_OUTPUT is set"])
+    check("collect: the clang columns marked unavailable with a note",
+          cj["compilers"]["clang"]["available"] is False and cj["compilers"]["clang"].get("note"))
 
     # bench/run.py results: keys by compiler and level; size-only files give sizes only.
     b = gen.load_bench(benchfiles)
@@ -344,7 +403,9 @@ check("tracker.yml: triggered only by CI's completion on main and by hand",
       sorted(triggers) == ["workflow_dispatch", "workflow_run"]
       and re.search(r"workflows: \[CI\]", on_block) and re.search(r"branches: \[main\]", on_block)
       and re.search(r"types: \[completed\]", on_block))
-check("tracker.yml: concurrency cancels in progress", re.search(r"(?m)^  cancel-in-progress: true", wf))
+check("tracker.yml: concurrency cancels in progress, and runs that publish nothing have their own group",
+      re.search(r"(?m)^  cancel-in-progress: true", wf)
+      and re.search(r"(?m)^  group: .*conclusion == 'success'\) && 'publish' \|\| github\.run_id \}\}$", wf))
 uses = re.findall(r"(?m)^\s*(?:- )?uses:\s*(\S+)", wf)
 check(f"tracker.yml: every action ({len(uses)}) pinned by a full commit SHA",
       uses and all(re.match(r"^[\w.-]+/[\w.-]+(/[\w./-]+)?@[0-9a-f]{40}$", u) for u in uses))
