@@ -506,8 +506,11 @@ def VolatileAt (O : ObjType) (n j k : Nat) : Prop := ∀ o t q, LeafBit O n j k 
 def AtomicAt (O : ObjType) (n j : Nat) : Prop := ∀ o t q, Leaf O n j o t q → ∃ b s a, t.ty = .atomic b s a
 /-- `[lo, hi)` is a memory location (3.14) of the object: the bytes of
 a scalar leaf, of an atomic object (as a whole, aggregates included: a
-model choice, 6.5.2.3p5 makes its members inaccessible), or of a maximal
-run of adjacent bit-fields of nonzero width of one structure. -/
+model choice, 6.5.2.3p5 makes its members inaccessible), of a maximal
+run of adjacent bit-fields of nonzero width of one structure, or of a
+union's bit-field member of nonzero width on its own (`union { unsigned
+b:1; } u`: `u.b` is a maximal sequence, 3.14; a union's overlapping
+alternatives are never consecutive members of one run). -/
 inductive MemLoc (O : ObjType) (n : Nat) : Nat → Nat → Prop
 ```
 
@@ -616,7 +619,12 @@ unreachable, and decision 52 makes it exact.
   union's tail unspecified again, so no final sweep overwrites it. On
   the first entry into fresh storage, when nothing has written the
   object's bytes in its lifetime, today's prefill stays: every byte of the object outside its volatile
-  members is zeroed before the initialiser's steps, covered by a step
+  members (the bits where `VolatileAt` holds, every leaf volatile; a
+  union's inactive tail that the union representation leaf or another
+  unqualified member covers is not one, so in section 4.3's `union U {
+  unsigned char c; volatile unsigned char v[2]; } u = { .c = 1 };` byte
+  1 is zeroed, readable, 6.2.6.1p7, with no write to an active volatile
+  member) is zeroed before the initialiser's steps, covered by a step
   or not, so an initialiser reading any of them sees a defined zero
   (`struct S { char c; int n; } s = { ((unsigned char *)&s)[1] == 0, 0
   };` reads padding byte 1 as 0, and `struct S { unsigned char x; } s =
@@ -1050,17 +1058,24 @@ copy's, and neither kind of copy turns a known bit into an unknown one. `Ptr` st
   indeterminate bit is indeterminate (`intByte` is `none`), as today,
   but PR 4 makes nothing undefined that is defined today because an old
   bit-field store made a byte determinate. The rule is one, not a list of
-  consumers: a load of a scalar of an integer type without trap
-  representations (every integer type of the target but `_Bool`),
-  through an lvalue outside 6.3.2.1p2, from bytes with some determinate
-  bits, chooses the unknown bits at the load, consistently with the
+  consumers: a load of a scalar of a type every representation of which
+  is a value (every integer type of the target but `_Bool`, and `float`
+  and `double`, whose every bit pattern is a value here; not `long
+  double`, pointers or `_Bool`), through an lvalue outside 6.3.2.1p2,
+  from `bits` bytes (any byte a store or a partial write produced, even
+  with no bit known, as `p->a = p->b` into a wholly indeterminate byte
+  leaves, which `Red.bfAssignIndet` makes concrete today; a byte
+  untouched since allocation, `undef`, keeps the uninitialised-read
+  rule), chooses the unknown bits at the load, consistently with the
   known ones, once per load: the expression's value, a volatile load's
   event (`VolStep.load`, `VolAbi`, also when the result is discarded:
   `(void)*(volatile unsigned char *)p`) and every use share that
   choice. After `p->a = 1` in a `malloc`-backed `struct S { unsigned
   a:1, b:7; }`, `*(unsigned char *)p & 1` is 1, and after `a = 1` in a
   `malloc`-backed `struct { unsigned a:9, b:7; }` copied into a
-  `static unsigned short v`, `v & 511` is 1. An atomic comparison of
+  `static unsigned short v`, `v & 511` is 1; after `a = 0` in a
+  `malloc`-backed `struct { unsigned a:31, b:1; }` copied into a `float
+  f`, `f == 0.0f` holds whichever the sign bit is. An atomic comparison of
   such bytes (`AtomicSame`, a scalar compare-exchange of an `_Atomic
   unsigned char` against an `expected` copied from them) compares
   representations bit by bit, as `ReprSame` does: a known bit that
