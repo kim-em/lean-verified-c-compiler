@@ -152,8 +152,11 @@ repository:
       `bump/v4.37.0-rc2` toolchain-bump branch; the pinned commit,
       `35c1bf14`, includes its v4.38.0-rc1 bump and the matching
       `hardwarefloat` pin.
-      Switch back to upstream `main` only once it is on the current
-      toolchain and has every change the consumers need.
+      Move off `integration` (a separate PR, not the CFrontend repin)
+      only to upstream `main` once it is on the current toolchain and has
+      every change the consumers need, or to a published `kim-em/kraken`
+      release branch with them, a recorded exception in
+      `docs/TOOLCHAIN.md`.
     - Bump the toolchain only for all four repositories and Kraken at
       once.
     - Record the pin in `docs/TOOLCHAIN.md`, and pin the whole dependency
@@ -1047,7 +1050,7 @@ requests.
 | `lean-verified-c-compiler` 9 (VLAs, TLS, atomics, inline asm) | `lean-c-frontend` 9, 10 and 13, and `lean-verified-asm` 10 and 11 |
 | `lean-verified-c-compiler` 14, first exit (the C-level part) | nothing from another repository (it tests the mixed-role rejection with supplied occurrence lists); deriving occurrence roles from real preprocessing, and origin-aware pruning of mixed-role inputs, wait on `lean-c-frontend` 16's occurrence list and per-definition origins |
 | `lean-verified-c-compiler` 14, slices that do not consume the frozen-AST API (memory-aware contracts, contract libraries, foreign storage announcements, the source FOLLOWUP-7 step, and compiler-side `toImage` with its loaded-call fixture over post-intake units) | nothing from another repository |
-| `lean-verified-c-compiler` 14, the rest | `lean-c-frontend` 16, which is only in part on its `main` (#225 has the pinned environment and the freeze), so the repin and the exits that use it are gated on the outstanding kim-em/lean-c-frontend#200 deliverables (the occurrence list with origins, `elaboratePinned` with its source facts, the sidecar resolver and revalidation), not on the published freeze alone; for the emitted-C exit (and milestone 12's bootstrap), also the frontend's elaboration of GNU static flexible-array initialisers (kim-em/lean-c-frontend#214), landed and pinned; the lvcc CFrontend repin PR (to be opened) |
+| `lean-verified-c-compiler` 14, the rest | `lean-c-frontend` 16, which is only in part on its `main` (#225 has the pinned environment and the freeze), so the exits that use the outstanding kim-em/lean-c-frontend#200 deliverables (the occurrence list with origins, `elaboratePinned` with its source facts, the sidecar resolver and revalidation) need a later repin to the frontend commit that completes milestone 16, not the published freeze alone; for the emitted-C exit (and milestone 12's bootstrap), also the frontend's elaboration of GNU static flexible-array initialisers (kim-em/lean-c-frontend#214), landed and pinned; the lvcc CFrontend repin PR (to be opened) |
 
 `lean-verified-c-compiler` milestone 1 unblocks `lean-verified-asm`'s
 integration gate, so it goes first. End-to-end tests of
@@ -1135,8 +1138,11 @@ Csmith seeds with zero disagreements.
    and automatic array initialisation from string literals
    (`ini_parse_stream` initialises `section` and `prev_name` with `""`,
    which `Slice.checkInitStep` refuses independently of retained
-   literal objects), so the gate switches to success only when all
-   seven, with that
+   literal objects), and object-pointer conversions to and from `void *`
+   (`ini_reader_string` casts `stream` to `ini_parse_string_ctx *`, and
+   `ini_parse_string` passes `&ctx` to a `void *` parameter, which
+   `Slice.checkConv` refuses independently of type admission), so the
+   gate switches to success only when all eight, with that
    cast's lowering, have landed; passing inih's file-based tests does not claim theorem
    coverage of the call through the cast, which the external-call
    compatibility rule leaves undefined until it is discharged. This milestone comes early, so that
@@ -1394,7 +1400,7 @@ frontend, report it to `lean-c-frontend` as an issue.
       the delivered code never makes; the consumer disables builtin
       substitution for every contract-governed function (`-fno-builtin`,
       or `-fno-builtin-NAME` for each), or shows that each substitution preserves every guarantee it exports (the result, memory effects and safety, not only the trace).
-      Nor does `-fno-builtin` stop clang from introducing calls of its own (`memset` for a large zero-initialised local aggregate whose address escapes, where the C model has stores, not an external call), so the consumer either excludes such compiler-introduced helper calls from the trace it exports, trusting the helpers to perform exactly the stores the model has, or restricts the trace guarantees it exports.
+      Nor does `-fno-builtin` stop clang from introducing calls of its own (`memset` for a large zero-initialised local aggregate whose address escapes, where the C model has stores, not an external call), so the consumer trusts the resolved helpers to perform exactly the stores the model has, whichever trace option it takes, and either excludes such compiler-introduced helper calls from the trace it exports or restricts the trace guarantees it exports.
     - **Memory-aware contracts.** `Contract.allowed` and
       `EnvSpec.topLevel` also receive memory, through a new projection
       onto the live shared blocks. The view is keyed by address, not by
@@ -2168,19 +2174,20 @@ frontend, report it to `lean-c-frontend` as an issue.
       - the lvcc CFrontend repin PR (to be opened): #253 (merged) moved this
         repository to v4.38.0-rc1 but kept its `CFrontend` pin at
         `82abe900`, and Lake loads one revision of a package, so a
-        separate PR moves the pin to the milestone 16 frontend API, after
-        frontend milestone 16 exists (#253 has merged). It is the
-        separate TRUSTED PR #253's `docs/TOOLCHAIN.md` names: it adopts
-        `lean-verified-asm` `main` together with the frontend's,
-        ending #253's temporary compatibility pins (`lean-verified-asm`'s
-        compatibility branch, Kraken's `integration` branch). Adopting
-        `lean-verified-asm` `main` does not by itself move Kraken off
-        `integration` (asm `main` pins integration's `35c1bf14`, and
-        upstream Kraken `main` is behind the toolchain), so a compatible
-        Kraken revision off `integration` (upstream `main` once it has
-        the toolchain and the consumers' changes, or a published
-        `kim-em/kraken` release branch), with `lean-verified-asm`
-        adopting it, is a prerequisite of that same PR. It also migrates
+        separate PR moves the pin to the published frontend `main`
+        (`521a0a90`), for its own sake, not gated on frontend milestone 16's
+        remaining deliverables. It is the separate TRUSTED PR #253's
+        `docs/TOOLCHAIN.md` names: it adopts `lean-verified-asm` `main`
+        together with the frontend's, ending #253's temporary
+        `lean-verified-asm` compatibility branch. Kraken stays on
+        `integration` (the commit asm `main` pins) until a compatible
+        revision off it exists, upstream `main` with the toolchain and the
+        consumers' changes or a published `kim-em/kraken` release branch;
+        moving Kraken is a separate, later PR, under the dependency
+        exception `docs/TOOLCHAIN.md` records, not a prerequisite of the
+        repin. When kim-em/lean-c-frontend#200's deliverables land, a
+        later repin to the frontend commit that completes milestone 16
+        follows, which the exits that consume them need. It also migrates
         this repository to the frontend's renamed `LeanCFrontend`
         package, modules and AST namespace (kim-em/lean-c-frontend#221:
         a milestone 16 frozen AST has type `LeanCFrontend.Ast.Program`),
@@ -2219,10 +2226,12 @@ frontend, report it to `lean-c-frontend` as an issue.
         on v4.38.0-rc1, whose library C stores through `lean.h`'s packed
         `lean_unaligned_uint64.m_val` (`ByteArray.usetUInt64LE`, used by
         `BigNat.set`), though the small EmitC fixture need not exercise it;
-        and verified bit-field stores (milestone 4) for the small EmitC
-        fixture too, since `lean_io_result_mk_ok` reaches
-        `lean_set_st_header`'s `m_tag` and `m_other` stores, which the
-        lowering rejects today;
+        and verified bit-field loads and stores (milestone 4) for the
+        small EmitC fixture too, since `lean_io_result_mk_ok` reaches
+        `lean_set_st_header`'s `m_tag` and `m_other` stores and
+        `lean_io_result_is_ok` and `lean_io_result_is_error` reach
+        `lean_ptr_tag`'s `m_tag` read, which the intake and lowering
+        reject today;
       - milestone 6 (PIE, then PIC, with the shared-object reader, the
         dynamic-load model and the modelled RELRO pages):
         Lake links PIE and compiles C with `-fPIC` (#150, #169, #187);
@@ -2311,8 +2320,11 @@ frontend, report it to `lean-c-frontend` as an issue.
         headers, hashed (decision 64). Hashing detects drift but cannot
         supply the expected headers on another host or after a runner
         image update, so CI provisions the pinned tree (the transitive
-        set `<math.h>` reaches, `bits/` headers included, from a pinned
-        package version fetched by hash), as for any pinned CI input,
+        set `<math.h>` reaches, `bits/` headers included, and the full
+        glibc set the `lean.h` profiles of this repository's and
+        `lean-ffi-proofs`' fixtures reach, including what the bundled
+        Clang `<stdint.h>` and `<limits.h>` reach through
+        `#include_next`, from a pinned package version fetched by hash), as for any pinned CI input,
         published (package and hash) ahead of the image exits, since
         `lean-ffi-proofs` milestone 2 provisions the same tree (a `[from
         lean-ffi-proofs]` request); a
@@ -2370,8 +2382,9 @@ frontend, report it to `lean-c-frontend` as an issue.
         values land, then the uninitialised-aggregate refusal until that
         slice lands, then the `slice.init` refusal of the `""` array
         initialisers until that step lands (the gate selects the expected
-        refusal from the prerequisites still missing), and only
-        once all seven have landed a successful build that passes the project's own tests, as
+        refusal from the prerequisites still missing; the object-pointer
+        conversion refusal is among them), and only
+        once all eight have landed a successful build that passes the project's own tests, as
         Testing item 3 requires (this milestone's); a runner that tests
         the `lean-cc` build against untouched pinned baselines (inih's own
         script calls `gcc` and rewrites them; round 23);
