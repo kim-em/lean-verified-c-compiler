@@ -1021,7 +1021,7 @@ requests.
 | `lean-verified-c-compiler` 6 (PIE, PIC) | `lean-verified-asm` 4 and 6 |
 | `lean-verified-c-compiler` 9 (VLAs, TLS, atomics, inline asm) | `lean-c-frontend` 9, 10 and 13, and `lean-verified-asm` 10 and 11 |
 | `lean-verified-c-compiler` 14, first exit (the C-level part) | nothing from another repository; obtaining occurrence roles from preprocessed source, and exercising occurrence-aware intake on mixed-role headers, wait on `lean-c-frontend` 16's occurrence list and per-definition origins |
-| `lean-verified-c-compiler` 14, the rest | `lean-c-frontend` 16 (published on v4.38.0-rc1, which this repository moves to in #253); for the emitted-C exit (and milestone 12's bootstrap), also the frontend's elaboration of GNU static flexible-array initialisers, landed and pinned |
+| `lean-verified-c-compiler` 14, the rest | `lean-c-frontend` 16 (published on v4.38.0-rc1, which this repository moves to in #253); for the emitted-C exit (and milestone 12's bootstrap), also the frontend's elaboration of GNU static flexible-array initialisers (kim-em/lean-c-frontend#214), landed and pinned; the lvcc CFrontend repin PR (to be opened) |
 
 `lean-verified-c-compiler` milestone 1 unblocks `lean-verified-asm`'s
 integration gate, so it goes first. End-to-end tests of
@@ -1428,8 +1428,11 @@ frontend, report it to `lean-c-frontend` as an issue.
       stay out of scope, as AbiMatch's design restricts them
       (`docs/design/ABI-MATCH.md`, Q4 a): a call in with a `va_list`
       parameter is `callInUncovered`, and `va_arg`, `va_copy` or
-      `va_end` on a list foreign code started, reached by an indirect
-      handoff, is an observable `envBad` step. Lifting that is a later
+      `va_end` on a list with no cursor record, in storage outside the
+      compiled units (foreign code started it, reached by an indirect
+      handoff), is an observable `envBad` step, as AbiMatch's design
+      states both conditions; a missing record in unit-owned storage is
+      program UB, and a recorded cursor in foreign storage is covered. Lifting that is a later
       AbiMatch case, not part of this milestone. The type
       information is not in the bytes, so AbiMatch takes it from the
       related source state (its relation witness), not from the target
@@ -1454,8 +1457,9 @@ frontend, report it to `lean-c-frontend` as an issue.
       response, so it includes environment steps that wrote or freed
       memory after control passed to the environment (a decrement
       contract judging a free on `extRet` sees the count after the
-      decrement), and the check of a `callIn` also includes the memory
-      operations the event carries, where its arguments are decoded. A
+      decrement); a `callIn`'s admission check is separate, and sees the
+      post-operation view described below (the event's memory operations
+      applied), never used to validate a pre-response obligation. A
       contract also sees the shared view when control passed to the
       environment, kept for each pending call and, with nothing pending,
       the view at the last transfer of control to the environment at the
@@ -1705,8 +1709,8 @@ frontend, report it to `lean-c-frontend` as an issue.
       source facts each such check needs (frontend milestone 16: that a
       GNU case range was written, a member's written alignment
       specifier, a designator list's written order, a folded remainder,
-      and so on), and this repository runs every check itself, over the
-      pruned unit, as the source path does: the pruning policy
+      and so on), and this repository runs every check itself, each at
+      the same stage as the source path runs it: the pruning policy
       (`Slice.prune`) and the checks stay here, and the frontend only
       supplies facts. Each check runs where the source path runs it:
       the whole-unit checks (GNU case ranges, refused before elaboration;
@@ -2058,6 +2062,13 @@ frontend, report it to `lean-c-frontend` as an issue.
       large form.
     - **Prerequisites** (of the exits after the first; the first exit
       needs none of them):
+      - the lvcc CFrontend repin PR (to be opened): #253 moves this
+        repository to v4.38.0-rc1 but keeps its `CFrontend` pin at
+        `82abe900`, and Lake loads one revision of a package, so a
+        separate PR moves the pin to the milestone 16 frontend API, after
+        #253 merges and frontend milestone 16 exists; the exits that
+        consume frontend 16 interfaces (frozen-AST compilation, pinned
+        replay) and the consumers' workspaces need it;
       - AbiMatch (decision 50:b): more than six arguments, stack
         arguments, and callbacks through environment function pointers
         are its cases; outbound calls through an address the environment
@@ -2068,7 +2079,11 @@ frontend, report it to `lean-c-frontend` as an issue.
       - typed blocks (decision 51:a): flexible array members, bit-field
         intake, and environment blocks with no declared type; C that
         reinterprets object bytes needs the profile without strict
-        aliasing;
+        aliasing; and packed-member intake and lowering (`Slice.compShallowOk`
+        rejects packed composites today), for the milestone 12 bootstrap
+        on v4.38.0-rc1, whose library C stores through `lean.h`'s packed
+        `lean_unaligned_uint64.m_val` (`ByteArray.usetUInt64LE`, used by
+        `BigNat.set`), though the small EmitC fixture need not exercise it;
       - milestone 6 (PIE, then PIC, with the shared-object reader, the
         dynamic-load model and the modelled RELRO pages):
         Lake links PIE and compiles C with `-fPIC` (#150, #169, #187);
