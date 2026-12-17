@@ -5557,21 +5557,17 @@ covers every such call that could be valid, not only one otherwise
 ready (`CallReady`): a call through a function type whose parameter is
 the compatible integer type, `((void (*)(unsigned))cb)(1u)` for `void
 cb(enum u)`, is compatible (6.7.2.2p4, 6.7.6.3p15), so it too is
-outside the domain rather than undefined. (`Linked.CompatTy` sees that
-compatibility itself since #220, so `EnumCompatTy` and `alignEnums`
-below are now redundant with it; a follow-up removes them.) `IntEnumCall` asks what
+outside the domain rather than undefined. `IntEnumCall` asks what
 `CallReady` asks of a call into the units (a live callee, operands
 that do not conflict, every argument passable and not the missing value
 of a call, compatible types, agreeing arguments in number and type),
-with an enumerated type compatible with its compatible integer type
-at every position outside structures and unions (`EnumCompatTy`,
-`alignEnums`: a complete enumerated type facing a type other than an
-enumerated one is replaced by its compatible integer type, and two
-facing each other are still compared by `Linked.enumRel`, so each
-position may match either way; an incomplete one, a GNU forward
-declaration `enum P;` whose recorded compatible type is the frontend's
-placeholder, is not replaced, so `enum P *` and `unsigned *` stay
-incompatible; `enum_compat_ty`, `enum_fun_compat`). So `((void (*)(unsigned, unsigned
+with the same compatibility, `Linked.CompatTy`, under which a complete
+enumerated type is compatible with its compatible integer type at every
+position (*Type compatibility*, `Linked.enumRel`; an incomplete one, a
+GNU forward declaration `enum P;` whose recorded compatible type is the
+frontend's placeholder, is not, so `enum P *` and `unsigned *` stay
+incompatible; `enum_compat_ty`, `enum_fun_compat`,
+`enum_compat_array_atomic`). So `((void (*)(unsigned, unsigned
 *))cb2)(1u, 0)` for `void cb2(enum u, enum u *)` is outside the domain
 too (6.7.6.1p2), a call through `void (*)()` into `void cb(enum u)` is
 when `unsigned int`, the compatible type, is unchanged by the default
@@ -6823,10 +6819,22 @@ declaration's type is compared by its constants (a prototype returning
 and the intake refuses it in a declaration the unit uses or defines, as
 an enumerated type is not a type of the slice. The member-type guard is a
 restriction, not a guard against a gap in `Linked.WF`, which
-`wfCore` checks soundly but not completely. A caller with elaborated
-units that have not passed the intake (`Slice.check`) gets `Linked.WF`
-from the link check, but not the slice's other restrictions (issues
-#111, #121). For a
+`wfCore` checks soundly but not completely. An unused declaration is
+not refused. That leaves a gap: two units whose unused declarations of
+the same function have incompatible enumerated types (`enum e { A };
+enum e f(void);` in one, `enum q { B, C }; enum q f(void);` in the
+other) link, although C17 6.2.7p2 makes declarations of one function
+with incompatible types undefined. No unit uses or defines the
+function, so it is no symbol of the link and its declarations are never
+compared, and the model's behaviour of the program does not depend on
+them. Such an unused declaration still takes part in the comparison
+when the function is a symbol of the link, where `tyCompatIn` relates an
+enumerated type to its compatible integer type (C17 6.7.2.2p4): `enum e
+{ M = -1 }; enum e f(void);`, unused in one unit, links with another
+unit's `int f(void)` definition (issue #130; `link_enum_signature_gap`). A caller with
+elaborated units that have not passed the intake (`Slice.check`) gets
+`Linked.WF` from the link check, but not the slice's other restrictions
+(issues #111, #121). For a
 K&R definition, 6.7.6.3p15 also compares a prototype's parameters with
 the definition's promoted ones (`funCompat` cannot: a function type does
 not record the definition's parameters); the linking check does
@@ -7839,6 +7847,20 @@ checked for compatibility (*Type compatibility*).
   nondeterministic restores the undefined behaviour of these examples
   (their tests are to flip); that change is queued as its own design
   task.
+
+* Declarations of an external identifier that no unit uses or defines
+  are not compared across units: incompatible ones are linked, although
+  C17 6.2.7p2 makes the program undefined. This holds of functions
+  (`int f(void);` in one unit, `void f(void);` in another) and of
+  objects (`extern int x;` and `extern long x;`) alike. Such a
+  declaration makes no symbol of the link (`unitSyms`), and the link
+  check (`wfCore`) compares the types of the link's symbols only. For
+  example, unused declarations of one function with incompatible
+  enumerated types (`enum e { A }; enum e f(void);` and `enum q { B, C };
+  enum q f(void);`) are linked; the intake refuses an enumerated type
+  only in declarations a unit uses or defines (*Type compatibility*;
+  `link_enum_signature_gap`).
+
 * **A member reached through a loaded pointer is a member access.**
   `p->c`, with `p` a pointer read from an object (a parameter, a
   variable, a union member holding `&x` read as a `union u *`), is not

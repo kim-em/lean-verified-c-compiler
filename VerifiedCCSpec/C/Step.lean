@@ -812,105 +812,15 @@ C17 6.9.1p10 assigns it to the parameter. -/
 def EnumParams (body : FunctionBody) : Prop :=
   ∃ q ∈ body.params.toList, ∃ e, q.var.type.ty.nonAtomic = .enum e
 
-mutual
-/-- `t` with every complete enumerated type of the enum table `es` it
-names, at any depth outside structures and unions (through pointers,
-arrays, functions and atomic types), replaced by its compatible integer
-type (C17 6.7.2.2p4, `EnumInfo.compatible`). An incomplete one (a GNU
-forward declaration, `enum P;`) is kept: its recorded compatible type is
-the frontend's placeholder until the type is completed. -/
-def eraseEnums (es : Array EnumInfo) : CType → CType
-  | .enum e => match es[e]? with
-    | some i => if i.complete then .int i.compatible else .enum e
-    | none => .enum e
-  | .pointer q => .pointer (eraseEnumsQ es q)
-  | .array q n => .array (eraseEnumsQ es q) n
-  | .function f => .function (eraseEnumsF es f)
-  | .atomic b sz al => .atomic (eraseEnums es b) sz al
-  | t => t
-  termination_by structural t => t
-
-/-- `eraseEnums` of a qualified type. -/
-def eraseEnumsQ (es : Array EnumInfo) : QualType → QualType
-  | .mk t q w => .mk (eraseEnums es t) q w
-  termination_by structural q => q
-
-/-- `eraseEnums` of a function type: its result and parameters. -/
-def eraseEnumsF (es : Array EnumInfo) : FunType → FunType
-  | .mk r ps v p => .mk (eraseEnumsQ es r) (eraseEnumsL es ps) v p
-  termination_by structural f => f
-
-/-- `eraseEnums` of a parameter list. -/
-def eraseEnumsL (es : Array EnumInfo) : List QualType → List QualType
-  | [] => []
-  | q :: qs => eraseEnumsQ es q :: eraseEnumsL es qs
-  termination_by structural qs => qs
-end
-
-mutual
-/-- `t`, compared position by position with `t'`, with each enumerated
-type of the enum table `es` that faces a type other than an enumerated
-one replaced by its compatible integer type (`eraseEnums`), and each
-that faces an enumerated type kept (so that `Linked.enumRel` compares
-the two): through pointers, arrays, functions and atomic types, not into
-structures and unions. The parameters of a prototype facing none (the
-other type has no prototype) are erased whole, so that the default
-argument promotions see their compatible types (6.7.6.3p15). -/
-def alignEnums (es : Array EnumInfo) : CType → CType → CType
-  | .enum e, .enum _ => .enum e
-  | .enum e, _ => eraseEnums es (.enum e)
-  | .pointer q, .pointer q' => .pointer (alignEnumsQ es q q')
-  | .array q n, .array q' _ => .array (alignEnumsQ es q q') n
-  | .function f, .function g => .function (alignEnumsF es f g)
-  | .atomic b sz al, .atomic b' _ _ => .atomic (alignEnums es b b') sz al
-  | t, _ => t
-  termination_by structural t => t
-
-/-- `alignEnums` of a qualified type. -/
-def alignEnumsQ (es : Array EnumInfo) : QualType → QualType → QualType
-  | .mk t q w, .mk t' _ _ => .mk (alignEnums es t t') q w
-  termination_by structural q => q
-
-/-- `alignEnums` of a function type: its result and parameters. -/
-def alignEnumsF (es : Array EnumInfo) : FunType → FunType → FunType
-  | .mk r ps v p, .mk r' ps' _ _ => .mk (alignEnumsQ es r r') (alignEnumsL es ps ps') v p
-  termination_by structural f => f
-
-/-- `alignEnums` of parameter lists, pairwise; a parameter facing none is
-erased (`eraseEnumsQ`). -/
-def alignEnumsL (es : Array EnumInfo) : List QualType → List QualType → List QualType
-  | [], _ => []
-  | q :: qs, q' :: qs' => alignEnumsQ es q q' :: alignEnumsL es qs qs'
-  | q :: qs, [] => eraseEnumsQ es q :: alignEnumsL es qs []
-  termination_by structural qs => qs
-end
-
-/-- Types `t₁`, as unit `u₁` writes it, and `t₂`, as unit `u₂` writes it,
-are compatible up to enumerated types (C17 6.7.2.2p4: an enumerated type
-is compatible with its compatible integer type, which `Linked.CompatTy`
-also sees since #220, so this is redundant with it until a follow-up
-removes it): compatible once each enumerated type facing a type other
-than an enumerated one is replaced by its compatible integer type, at
-every position (`alignEnums`), while two enumerated types facing each
-other are still compared by `Linked.enumRel`. So `enum E *` and
-`unsigned *`, for an `enum E` whose compatible type is `unsigned int`,
-are compatible, and with them `enum F *` and `enum F *` in another
-parameter, but `enum E` and another enumerated type with the same
-compatible type are not. Compatible types (`Linked.CompatTy`) are
-compatible up to enumerated types, so every call into a definition of
-the units with an enumerated parameter (`EnumParams`) that `CallReady`
-accepts is one `IntEnumCall` accepts. -/
-def EnumCompatTy (u₁ u₂ : Nat) (t₁ t₂ : CType) : Prop :=
-  L.CompatTy u₁ u₂ t₁ t₂ ∨ L.CompatTy u₁ u₂ (alignEnums (L.enums u₁) t₁ t₂) (alignEnums (L.enums u₂) t₂ t₁)
-
 /-- A call from unit `u₀` with operands `kids` into a definition of the
 units with a parameter of enumerated type (`EnumParams`), which no rule
 binds, that could be valid: what `CallReady` asks of a call into the
 units (the callee a live function, the operands not conflicting, every
 argument passable and not the missing value of a call, 6.9.1p12, the
 call's type compatible with the definition's, 6.5.2.2p9, and the
-arguments agreeing with the parameters in number and type, 6.5.2.2p6),
-with compatibility up to enumerated types (`EnumCompatTy`). Not
+arguments agreeing with the parameters in number and type, 6.5.2.2p6;
+`Linked.CompatTy` counts an enumerated type compatible with its
+compatible integer type, 6.7.2.2p4). Not
 undefined (`Step.callUB`): outside the domain. In a call without a
 prototype into an old-style definition, an argument for an atomic
 parameter is not compared with it (*(choice)*): the pinned frontend
@@ -923,9 +833,9 @@ def IntEnumCall (u₀ : Nat) (m : Mem) (args : Array Expr) (fty : FunType) (kids
   ∃ p vs fps b blk u sym d body, valsOf kids = some (.ptr p :: vs, fps) ∧ NoConflict fps ∧ m.norm p = .blk b 0 ∧
     m.blocks b = some blk ∧ blk.alive = true ∧ (∀ v ∈ vs, v ≠ .void ∧ Passable m v) ∧
     blk.kind = .function (some u) sym ∧ L.funDefIn u sym = some (d, body) ∧ EnumParams body ∧
-    EnumCompatTy L u u₀ (.function d.type) (.function fty) ∧
+    L.CompatTy u u₀ (.function d.type) (.function fty) ∧
     ArgsOK L.target
-      (fun a t => EnumCompatTy L u₀ u a t.nonAtomic ∨ ((!fty.prototyped && body.knr) = true ∧ t.isAtomic = true))
+      (fun a t => L.CompatTy u₀ u a t.nonAtomic ∨ ((!fty.prototyped && body.knr) = true ∧ t.isAtomic = true))
       (!fty.prototyped && body.knr) d.type.variadic (args.toList.map (·.ty.ty))
       (body.params.toList.map (·.incoming.ty)) vs
 

@@ -122,7 +122,7 @@ def compileCSrc (path : String) (o : Options := {}) (used : List String := []) :
   let fo ← match frontendOptions o with
     | .ok fo => pure fo
     | .error e => return .error e
-  match ← frontendSlice fo path with
+  match ← frontendSlice fo path (macroMaps := macroPrefixMaps o.codegen.prefixMaps) with
   | .error e => return .error e
   -- The one profile there is (`C.Profile.base`): every accepted flag
   -- selects it (`Codegen.profile`), so the standalone check needs no

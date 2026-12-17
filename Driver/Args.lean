@@ -307,6 +307,12 @@ def parse (args : List String) : Except String Options := do
   -- operand-aware model (`Driver/ToolArgs.lean`).
   discard <| parseLdForwarded (linkerWords o.items)
   discard <| parseAsmForwarded (asmWordsSrc o.asmArgs)
+  -- Only when the assembler runs: a C or assembly input compiled or
+  -- linked (not `-S`, `-E`, `-fsyntax-only`, `-M`, a query or objects
+  -- alone).
+  if (o.mode == .compile || o.mode == .link) && !o.syntaxOnly && !o.depsOnly && o.queries.isEmpty &&
+      o.inputs.any (fun i => i.lang == .c || i.lang == .cpp_output || i.lang == .asm || i.lang == .asmCpp) then
+    asInfoOnlyRefusal (asmWordsSrc o.asmArgs)
   discard <| parseCppForwarded o.cppFwd.toList
   -- A relocatable link asked of the linker (`-Wl,-r`, `-Xlinker
   -- --relocatable`) is the driver's `-r` too, so that GCC links in its
