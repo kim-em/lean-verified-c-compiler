@@ -95,13 +95,23 @@ intake check (docs/design/CONCURRENCY.md), and each is a completeness gap. The l
   checks: they are hypotheses of the C17 corollary.
 * unit references to `pthread_*`: any identifier beginning with
   `pthread_` that a unit calls, takes the address of or otherwise
-  references, which POSIX.1-2017 defines (CONCURRENCY.md, 2.2; the
-  2026-12-17 pthread ruling); units use the C11 `<threads.h>` calls,
-  and lifting the refusal needs the POSIX contracts (#371);
+  references, whether POSIX.1-2017 defines it or it is a GNU extension
+  such as `pthread_setattr_default_np` (CONCURRENCY.md, 2.2; the
+  2026-12-17 pthread ruling); units use the C11 `<threads.h>` calls.
+  Lifting the POSIX part needs the POSIX contracts (#371); the GNU
+  `_np` names stay refused unless a later ruling admits them;
 * calls to `flockfile`, `ftrylockfile` and `funlockfile` and to the
   stdio functions whose names end in `_unlocked`, and taking their
-  addresses, which POSIX.1-2017 defines (CONCURRENCY.md, 2.6; the
-  2026-12-17 narrowing ruling); stream locking stays a runtime premise;
+  addresses: the `flockfile` family and the unlocked character I/O
+  (`getc_unlocked`, `putc_unlocked` and the like) are POSIX.1-2017's,
+  and the others (`fread_unlocked`, `fwrite_unlocked` and the like) GNU
+  extensions (CONCURRENCY.md, 2.6; the 2026-12-17 narrowing ruling);
+  stream locking stays a runtime premise;
+* calls to `setbuf`, and to `setvbuf` with a buffer argument that is
+  not a null pointer constant, and taking their addresses, which C17
+  defines (7.21.5.5, 7.21.5.6) (CONCURRENCY.md, 2.6): a buffer the
+  program installs would be storage the race check sees while the
+  stream functions access it under the stream lock;
 * taking the address of the `<stdatomic.h>` fence and flag functions
   (`atomic_thread_fence`, `atomic_signal_fence`, `atomic_flag_*`), which
   C17 allows for library functions (7.1.4p1) (CONCURRENCY.md, 6.2).
