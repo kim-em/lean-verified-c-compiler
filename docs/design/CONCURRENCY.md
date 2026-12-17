@@ -72,13 +72,13 @@ Inputs:
   Operations* (`__atomic` builtins: the orders, and the note that
   `__ATOMIC_CONSUME` is implemented as `__ATOMIC_ACQUIRE`), and observed
   GCC 11.5.0 `-O2` output on x86-64 (section 7.1);
-- the companions, read at these commits: `lean-c-frontend` `82abe900d`
+- the companions, read at these commits (review inputs: the pins when
+  this note was written; the current pins are in `docs/TOOLCHAIN.md`):
+  `lean-c-frontend` `82abe900d`
   (`docs/AST.md`, *Atomic operations*, *Static and thread storage*; its
   PLAN.md on threads and atomics), `lean-verified-asm` `076f3f988`
   (PLAN.md, *Atomics*, *Thread-local access*; STATUS.md), Kraken (the
-  fork) `775e797c4`, **this repository's own pin**, which wins over the
-  `e250fa0bb` that `lean-verified-asm` `076f3f988` pins, since Lake
-  takes one revision per package (`docs/TOOLCHAIN.md`) (`Kraken/Effects.lean`,
+  fork) `775e797c4`, this repository's pin at the time (`Kraken/Effects.lean`,
   `Kraken/X64/Syntax.lean`, `Kraken/X64/Semantics.lean`: `Instr.regular
   … lock`, `MachineData.load`/`store`, `xchg`, `xadd`, `cmpxchg`,
   `mfence`, `fsBase`).
@@ -247,7 +247,20 @@ anyway; section 5.3 and 7.2 give the argument.
    offset, width). An atomic access that overlaps a location with a
    history, with a different offset or width, is undefined. This is an
    explicit restriction (no clause of C17 applies; GCC documents no
-   meaning for it).
+   meaning for it). **C17's own case is different**: a non-atomic union
+   with `_Atomic` members of different sizes, such as `_Atomic unsigned`
+   and `_Atomic unsigned long`, changes its active member by a store to
+   the other member, which is defined. So for an access through an
+   lvalue of `_Atomic`-qualified type (the label records it, C4a), an
+   overlapping location of another offset or width is another member's
+   object: the access retires the overlapping histories and starts its
+   own location's history, with an initial entry of the current bytes,
+   when every access in the retired histories happens before it, and
+   otherwise it conflicts with them as an access to the same bytes
+   (5.1.2.4p4). The restriction stays for the GNU builtins on ordinary
+   storage. A test stores to each member in turn with `atomic_store` on
+   one thread and expects no `wrong`; another does the two stores on two
+   threads with no ordering and expects the race.
 7. **A compare-exchange needs a writable object even when it fails
    (restriction).** 7.17.7.4p3 calls compare-exchange an atomic
    read-modify-write operation whatever its outcome, and `lock cmpxchg`
@@ -664,6 +677,15 @@ outside the fragment, not given a different meaning.
   `atomic_store` on a four-byte `_Atomic` structure of two `short`s,
   with the refusal's message naming the aggregate; R13 turns that test
   into the positive one of 4.2.
+- **GNU `__atomic` buffer operations on `_Bool` buffers**
+  (`__atomic_load`, `__atomic_store`, `__atomic_exchange`, and
+  `__atomic_compare_exchange`'s desired buffer), until
+  kim-em/lean-c-frontend#154. The pinned frontend lowers them to typed
+  `_Bool` accesses, which are undefined for a byte other than 0 and 1,
+  where GCC copies the byte (`docs/C-SEMANTICS.md`). `_Bool` passes
+  `atomicScalarOk`, so `Intake` keeps a targeted refusal of these forms.
+  The reject test from `tests/lean/IntakeTests.lean` stays, with a
+  buffer holding byte 2 written through an `unsigned char *`.
 - **Inline atomic operations on scalar types the sequential rules do
   not step**: a type `atomicScalarOk` rejects (`VerifiedCCSpec/C/Value.lean`),
   such as `_Atomic(float _Complex)` or an `_Atomic` enumeration, though
@@ -703,6 +725,14 @@ model, completes: the target admits the access with no volatile event
   atomic_flag`. The call reaches the pinned `libatomic` function, which
   makes no `volatile` event (6.2). #177 does not remove this one. It
   stays until the helper interface carries the `volatile` access.
+- **An out-of-line flag function reached through a foreign pointer**:
+  a separately linked component returns `&atomic_flag_clear` (or
+  `atomic_flag_test_and_set`), and a compiled unit calls it on a
+  visibly `volatile atomic_flag`. `Intake` refuses taking these
+  functions' addresses in the units (2.6), but it cannot see a
+  pointer that a foreign component returns. The call is an ordinary
+  atomic access with no `Event.vol` (2.6). This stays until the helper
+  interface carries the `volatile` access.
 - **A `volatile` union member reached through `void *`** by an atomic
   operation, when the union also has a non-`volatile` member of the
   same size at that offset (`union { volatile _Atomic int v; _Atomic
@@ -1384,7 +1414,7 @@ one follows from the rules above and the paragraphs cited.
 | a store inserted into a release sequence after an acquire read through it | release, relaxed store; acquire; third thread's store | the insertion is not possible | 1.2.3, 3.5 |
 | fence-to-fence | release fence, relaxed store, relaxed load, acquire fence | synchronizes | 7.17.4p2 |
 | release store, release-only RMW reading it, acquire fence | release; `fetch_add` release; acquire fence | synchronizes | 7.17.4p4 |
-| two producers each write a payload and release-store their own flag; a consumer relaxed-loads both flags, then one acquire fence, then reads both payloads | release, release; relaxed, relaxed; acquire fence | both payload reads race-free (`acqPend` joins both snapshots) | 7.17.4p4 |
+| two producers each write a payload and release-store their own flag `1`; a consumer relaxed-loads both flags, and, only if both read `1`, runs one acquire fence and reads both payloads | release, release; relaxed, relaxed; acquire fence | in every execution where both loads read `1`, both payload reads are race-free (`acqPend` joins both snapshots) | 7.17.4p4 |
 | two atomic writers, one non-atomic reader synchronized with one writer | relaxed, relaxed + release flag, acquire | race with the other writer | 5.1.2.4p35 |
 | A's ordinary write of `x`, then A's relaxed GNU atomic store to `x`; B's relaxed GNU atomic load of `x`, unsynchronised | plain, relaxed, relaxed | B races with A's earlier ordinary write, though A's latest access is atomic (the records are kept per kind) | 5.1.2.4p35, 3.2 |
 | free, then reallocation of the region on another thread | `free`, `malloc` | no race on memory written before `free` | 7.22.3p2 |
@@ -1522,7 +1552,13 @@ contents in `Expr.lean` and `Step.lean` through two journalled
 operations, `Mem.ReadBytes` and `Mem.WriteBytes`, or journals the range
 in the rule. A check in its tests lists the uses of `Block.contents`,
 `getBytes` and `setBytes` everywhere, `Mem.lean` included, and fails on
-one outside the journalled operations. A litmus test copies a shared
+one outside the journalled operations, except the listed bookkeeping
+reads that are not accesses of the program: the pointer scan of
+`Mem.Reachable` that `Mem.ExposeClosure` runs at an external call
+reads no object on the program's behalf, so it is exempt and not
+journalled. A test has one thread pass `&shared` to a no-op external
+function while another writes a pointer member of `shared` with no
+ordering, and expects no race. A litmus test copies a shared
 structure as a whole (`dst = shared`) while a peer writes one member
 with no ordering, and expects the race. A regression test journals both ranges of a `memcpy` that leaves
 memory unchanged (copying an object onto an equal one), whose read would
@@ -1706,8 +1742,13 @@ One requirement is new:
   and the **entry's bytes**, not a decoded value (`AtomicUB.value o
   loc bs`), so a decode failure is expressible. The concurrent rule
   chooses the location and an eligible history entry first, plugs the
-  entry's bytes into the view memory as for a load (R3), and goes to
-  `wrong` when the operation is undefined for that entry. Since
+  entry's bytes into the view memory as for a load (R3), **race-checks
+  the read first** (its footprint and origin, as for any atomic read:
+  a race with an environment write is `envWrong`, 3.3), and only then
+  goes to `wrong` when the operation is undefined for that entry. A
+  test has a foreign thread write `INT_MAX` non-atomically to a shared
+  `_Atomic int` and a unit then run `x += 1` with no ordering, and
+  expects `envWrong`, not `wrong`. Since
   undefined behaviour of one execution is enough (4p2), the source goes
   `wrong` if any eligible entry makes the operation undefined.
   Regressions: an atomic load through a dangling pointer goes `wrong`
