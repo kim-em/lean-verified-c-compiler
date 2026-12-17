@@ -12,9 +12,11 @@ Regressions for floats PR 3b-2h4, the expression step with the floats
 slice (`fl = true`):
 
 - the parts of the expression step (`stepPartsAt`) and its seams
-  (`midStep_holds`, `midEnter_holds`) hold at `true`, so the
-  expression-step theorem (`exprMatch_step_all`) takes no hypothesis at
-  `true` but the setting, the match and the invariant;
+  (`midStep_holds`, `midEnter_holds`) hold at `true`, so no part or seam
+  is a hypothesis of the expression-step theorem at `true`
+  (`exprMatch_step_all`): only its premises, the setting, the match, the
+  invariant, and a target step (`Lc.Step`) that is not a call
+  (`NotCall`);
 - a floating condition is related at `true` only (`CondRAt.flt`), and its
   truth value is ready from the value's (`ready_ftruth`), the case
   `done_cond` adds;
@@ -23,10 +25,13 @@ slice (`fl = true`):
   (`accessOf_initTy`);
 - sources with a floating condition and a floating initialiser lower at
   the flag, and the intake refuses them without it;
-- a `switch` jumps into a `while` with a floating condition, past its
-  test, along related paths in C and in the lowering at the flag;
+- a `switch` jumps into a `while` and into a `for` with a floating
+  condition, past the test, along related paths in C and in the
+  lowering at the flag; the `for`'s path resumes at its step, then its
+  test;
 - a `double` member at a nonzero offset is initialised by a `ptrAdd` to
-  its offset and a floating `init` of its value's bits.
+  its offset and a floating `init` of its value's bits, the object's only
+  floating `init`.
 
 Owner: lane A (`Lower.correct`).
 -/
@@ -108,9 +113,13 @@ def cTag : C.PathFrame → String
   | .loopFor .. => "loopFor" | .endSwitch => "endSwitch"
 
 /-- A lowered frame; a `loop` whose body is its test then its body's
-`block` is the lowered `while` (`PathRAt.loopWhile`). -/
+`block` is the lowered `while` (`PathRAt.loopWhile`), and one whose body
+is its test, its body's `block` then its step the lowered `for`
+(`PathRAt.loopForTest`). -/
 def lcTag : Lc.PathFrame → String
-  | .seq _ => "seq" | .block => "block" | .loop (.seq _ (.block _)) => "loop(test;body)" | .loop _ => "loop"
+  | .seq _ => "seq" | .block => "block"
+  | .loop (.seq _ (.seq (.block _) _)) => "loop(test;body;step)"
+  | .loop (.seq _ (.block _)) => "loop(test;body)" | .loop _ => "loop"
   | .scope _ => "scope"
 
 def cTgt : Ast.Stmt → String
@@ -118,6 +127,13 @@ def cTgt : Ast.Stmt → String
 
 def lcTgt : Lc.Stmt → String
   | .case _ lo hi _ => s!"case {lo} {hi}" | .dflt _ _ => "default" | _ => "other"
+
+/-- The straight-line instructions of a lowered statement. -/
+def instrs : Lc.Stmt → List Instr
+  | .instr i => [i]
+  | .seq a b | .ite _ a b => instrs a ++ instrs b
+  | .block b | .loop b | .scope _ b | .label _ b | .case _ _ _ b | .dflt _ b | .switch _ b => instrs b
+  | _ => []
 
 /-- What the first `switch` of a source's first function selects on `v`,
 in C (`C.selectCase`) and in its lowering at the flag (`Lc.selectCase`):
@@ -135,7 +151,8 @@ def sel (src : String) (v : Int) : Option ((List String × String) × (List Stri
   pure ((cf.map cTag, cTgt ct), (lf.map lcTag, lcTgt lt))
 
 /-- A `case` inside a `while` whose condition is floating, reached from
-the enclosing `switch` (C17 6.8.4.2p2), lowered at the flag only. -/
+the enclosing `switch` (C17 6.8.4.2p4: control jumps to the matched
+`case` label, into the loop's body), lowered at the flag only. -/
 def swSrc : String :=
   "int f(int x) { double d = 0; switch (x) { case 0: return 0; while (d) { case 1: return 1; } } return 2; }"
 
@@ -150,14 +167,39 @@ lowered loop's body, after its test), to the same `case`; on `0`, to the
   (["scope", "loop(test;body)", "block", "scope"], "case 1 1"))
 #guard sel swSrc 0 = some ((["block", "seq"], "case 0 0"), (["scope", "seq"], "case 0 0"))
 
-/-! ### A floating member at a nonzero offset -/
+/-- The instructions of the `seq` frames of the lowered path the first
+`switch` of a source's first function selects on `v`. -/
+def selSeqs (src : String) (v : Int) : Option (List (List Instr)) := do
+  let .ok p := parse src | none
+  let .ok u := Lower.unit Target.x86_64_linux p true | none
+  let fn ← u.funcs.head?
+  let lb ← lcSwitch fn.body
+  let (lf, _) ← Lc.selectCase v lb
+  pure (lf.filterMap fun (f : Lc.PathFrame) => match f with | .seq s => some (instrs s) | _ => none)
 
-/-- The straight-line instructions of a lowered statement. -/
-def instrs : Lc.Stmt → List Instr
-  | .instr i => [i]
-  | .seq a b | .ite _ a b => instrs a ++ instrs b
-  | .block b | .loop b | .scope _ b | .label _ b | .case _ _ _ b | .dflt _ b | .switch _ b => instrs b
-  | _ => []
+/-- Whether the instructions store to slot `sl`. -/
+def storesTo (sl : Nat) (is : List Instr) : Bool :=
+  is.any fun i => match i with | .store (.slot s) _ _ => s == sl | _ => false
+
+/-- A `case` inside a `for` whose floating condition is false on entry,
+with an observable step (`n++`). -/
+def forSrc : String :=
+  "int f(int x) { double d = 0; int n = 0; switch (x) { for (; d; n++) { case 1: n += 10; } } return n; }"
+
+#guard lowersAt forSrc = some (true, false)
+
+/- `switch (x)` on `1` jumps into the `for`'s body, past its test, in C (a
+`loopFor` frame) and in the lowering (`PathRAt.loopForTest`: the `loop`
+of the test, the body's `block` and the step, then a `seq` of the step,
+then the body's `block`). Entering the path (`Lc.Enter`, `C.Enter`,
+related by `enterR`) makes those frames the continuation: after the
+body, the step runs once (the `seq` frame's instructions, which store
+`n`), then the loop, whose floating test is false, exits. -/
+#guard sel forSrc 1 = some ((["block", "seq", "loopFor", "block", "seq"], "case 1 1"),
+  (["scope", "loop(test;body;step)", "seq", "block", "scope"], "case 1 1"))
+#guard (selSeqs forSrc 1).map (·.map (storesTo 2)) = some [true]
+
+/-! ### A floating member at a nonzero offset -/
 
 /-- The instructions of the lowering at the flag of a source's first
 function. -/
@@ -185,6 +227,13 @@ def memSrc : String := "struct s { int y; double x; }; int f(void) { struct s v 
 `8` of the object, aligned to `8`: the address's `ptrAdd` (the nonzero
 offset of `zeroRun_offInit`), then the floating `init`. -/
 #guard (fnInstrs memSrc).map (fltInitAt 8 0x3FF8000000000000 8) = some true
-#guard (fnInstrs memSrc).map (fltInitAt 0 0x3FF8000000000000 8) = some false
+
+/-- The number of floating `init`s among the instructions. -/
+def fltInits (is : List Instr) : Nat :=
+  (is.filter fun i => match i with | .init _ (.fconst _) _ => true | _ => false).length
+
+/- It is the object's only floating `init`: none stores directly into
+slot `0` (offset `0`, the base, `v.y`'s bytes). -/
+#guard (fnInstrs memSrc).map fltInits = some 1
 
 end VerifiedCC.Proof.Lower.ExprStepAtTests

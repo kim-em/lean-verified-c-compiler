@@ -1029,10 +1029,11 @@ conversion kinds are `Typed`'s (`usualArith` to the computation type,
 `assign` back, `fcomp_kinds`). The mid-stage relations are indexed by
 the flag (`MidHAt`, `MidRAt`, with the floating redexes at `true`), and
 so are their steps (`MidHAt.step`) and the combined heads' loads
-(`own_enter`, `EnterOK`). The statements of the seams themselves
-(`MidEnter`, `MidStep`) and the expression match they serve (`MidM`,
-`exprMatch`) are still at `false`; they are the assembly, the rest of
-floats PR 3b-2.
+(`own_enter`, `EnterOK`). When 3b-2f landed, the statements of the
+seams themselves (`MidEnter`, `MidStep`) and the expression match they
+serve (`MidM`, `exprMatch`) were still at `false`. They have since been
+put at the flag (3b-2h2) and proved there (3b-2h4, below); what remains
+for the assembly is the statement simulation and `Lower.correct`.
 
 **Status (floats PR 3b-2g, the heads at the flag).** Every head's own
 steps hold at either flag (`HeadOKAt`): the integer heads of
