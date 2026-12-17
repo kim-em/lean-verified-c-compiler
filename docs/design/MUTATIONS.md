@@ -5279,7 +5279,8 @@ the twelfth moved `elf-tls-sec-type` to `parse` and added the rows from
 `elf-tls-mapped-once` to `elf-tls-align-zero`; the thirteenth the rows
 from `elf-tls-bound` to `elf-tls-dynsym-tls-scan`; the fifteenth
 `elf-tls-bound-start-value`; the seventeenth `elf-tls-tdata-start` and
-`elf-tls-tdata-start-value`. `m6-nobits-empty` and
+`elf-tls-tdata-start-value`; the eighteenth `elf-tls-array-bound`,
+`elf-tls-array-bound-value` and `elf-tls-sym-empty`. `m6-nobits-empty` and
 `m6-dso-size` gained the `.tbss` (and, for `m6-dso-size`, thread-local)
 exclusion in their hunks. "Elsewhere" is "not measured" where the run
 was of the named test only (no `--full` build). Several named tests
@@ -5305,7 +5306,7 @@ changes, a test of the rules' precedence.
 | `elf-tbss-nobits` | Elf | File.dynRelocErrors: a .tbss counts as @nobits memory, so a bias relocation of the section ld places there is refused | ElfTests `tls_tbss_relocs` | tests/link-image.sh (not measured) |
 | `elf-tls-empty-meets` | Elf | File.tlsErrors: an empty initialization image at an address inside a section meets it | ElfTests `tls_ok` | not measured |
 | `elf-tls-unalloc` | Elf | File.tlsErrors: an SHF_TLS section without SHF_ALLOC escapes the TLS checks | ElfTests `tls_inside` | not measured |
-| `elf-tls-align-max` | Elf | File.tlsErrors: PT_TLS's p_align may exceed the page | ElfTests `tls_align` | not measured |
+| `elf-tls-align-max` | Elf | File.tlsErrors: PT_TLS's p_align may exceed 2 ^ 47 | ElfTests `tls_align` | not measured |
 | `elf-tls-size-max` | Elf | File.tlsErrors: PT_TLS's p_memsz is unbounded | ElfTests `tls_align` | not measured |
 | `elf-tls-meta` | Elf | File.tlsErrors: the TLS initialization image may meet the loader's metadata | ElfTests `tls_meets` | not measured |
 | `elf-tls-sec-align` | Elf | File.tlsErrors: a thread-local section's alignment need not be met in PT_TLS | ElfTests `tls_align` | not measured |
@@ -5351,7 +5352,10 @@ changes, a test of the rules' precedence.
 | `elf-tls-bound-value` | Elf | File.tlsBound: a __stop_S anywhere in the thread-local section counts as its bound | ElfTests `tls_sym_value` | not measured |
 | `elf-tls-bound-start-value` | Elf | File.tlsBound: a __start_S anywhere in the thread-local section counts as its bound | ElfTests `tls_sym_value` | not measured |
 | `elf-tls-tdata-start` | Elf | File.tlsBound: GNU ld's __tdata_start marker is not a bound, so it is refused as an ordinary symbol | ElfTests `tls_sym_value` | tests/link-image.sh (not measured) |
-| `elf-tls-tdata-start-value` | Elf | File.tlsBound: a __tdata_start anywhere in .tdata counts as its bound | ElfTests `tls_sym_value` | not measured |
+| `elf-tls-tdata-start-value` | Elf | File.tlsBound: a __tdata_start anywhere counts as the marker | ElfTests `tls_sym_value` | not measured |
+| `elf-tls-array-bound` | Elf | File.tlsBound: GNU ld's empty-array bounds with a thread-local section's index are refused as ordinary symbols | ElfTests `tls_sym_value` | tests/link-image.sh (not measured) |
+| `elf-tls-array-bound-value` | Elf | File.tlsBound: an empty-array bound anywhere in a thread-local section counts as a marker | ElfTests `tls_sym_value` | not measured |
+| `elf-tls-sym-empty` | Elf | File.tlsErrors: a size-0 thread-local symbol outside a thread-local section is refused | ElfTests `tls_sym_value` | tests/link-image.sh (not measured) |
 | `elf-tls-bound-view` | Elf | File.definedSymbols: a thread-local section's bounds are symbols of the view | ElfTests `tls_sym_value` | not measured |
 | `elf-tls-dynsym-tls-scan` | Elf | File.tlsErrors: a thread-local dynamic definition's value (an offset) is taken as an address | ElfTests `tls_sym_value` | not measured |
 | `img-anchor-tls` | ImageCheck | place: an anchor may be in a thread-local section | ImageTests `place_tls` | not measured (the reader refuses such an anchor first) |

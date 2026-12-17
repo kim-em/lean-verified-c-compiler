@@ -635,6 +635,8 @@ read -r tna tns < <(awk 'f && $7 ~ /A/ && $7 !~ /T/ && $5 !~ /^0+$/ { print $3, 
 if [ "$(grep -c '^ *TLS ' "$out/tls.l")" -ne 1 ] || [ -z "$tba" ] || [ -z "$tna" ] \
   || (( 16#$tna >= 16#$tba + 16#$tbs || 16#$tba >= 16#$tna + 16#$tns )); then
   fail "tls.c's PIE must have one PT_TLS and a .tbss overlapping the next section's addresses"
+elif [ "$(LC_ALL=C readelf -sW "$out/tlspie" | awk -v i="$(LC_ALL=C readelf -SW "$out/tlspie" | sed -n 's/^ *\[ *\([0-9]*\)\] \.tbss .*/\1/p')" '$8 ~ /^__preinit_array_(start|end)$/ && $4 == "NOTYPE" && $7 == i { n++ } END { print n + 0 }')" != 2 ]; then
+  fail "tls.c's PIE must have the empty .preinit_array's bounds at .tbss's index"
 elif checka "$out/tlspie" 2>"$out/err"; then pass "a PIE with a foreign object's thread-local storage passes"
 else fail "the foreign-TLS PIE must pass: $(head -5 "$out/err")"; fi
 # Each run must also have run tls.c's constructor, which checked the
@@ -666,6 +668,31 @@ if gcc -c -O2 -fpie "$src/tls-align.c" -o "$out/tls-align.o" \
   && checka "$out/tlsalign" 2>"$out/err" && tlsrun "$out/tlsalign" && tls_ran; then
   pass "a PIE with a foreign object's 64-byte-aligned TLS passes (and runs)"
 else fail "the 64-byte-aligned foreign-TLS PIE must pass and run: $(head -5 "$out/err")"; fi
+# A .tdata aligned to 8192, above the page: PT_TLS's p_align is 8192, and
+# the run checks the main thread's copy (status 95 otherwise).
+if gcc -c -O2 -fpie "$src/tls-align8k.c" -o "$out/tls-align8k.o" \
+  && pie "$out/ad-a.o" "$out/ad-b.o" "$out/tls-align8k.o" -o "$out/tlsalign8k" \
+  && [ "$(LC_ALL=C readelf -lW "$out/tlsalign8k" | awk '$1 == "TLS" { print $NF }')" == 0x2000 ] \
+  && checka "$out/tlsalign8k" 2>"$out/err" && tlsrun "$out/tlsalign8k" && tls_ran; then
+  pass "a PIE with a foreign object's 8192-byte-aligned TLS passes (and runs)"
+else fail "the 8192-byte-aligned foreign-TLS PIE must pass and run: $(head -5 "$out/err")"; fi
+# GCC's zero-length thread-local array: ld drops its empty .tbss and
+# emits no PT_TLS, but keeps the size-0 STT_TLS symbol in another
+# section; it passes.
+if gcc -c -O2 -fpie "$src/tls-empty.c" -o "$out/tls-empty.o" \
+  && pie "$out/ad-a.o" "$out/ad-b.o" "$out/tls-empty.o" -o "$out/tlsempty" \
+  && LC_ALL=C readelf -sW "$out/tlsempty" | awk '$8 == "tls_none" && $4 == "TLS" && $3 == 0 { f = 1 } END { exit !f }' \
+  && checka "$out/tlsempty" 2>"$out/err" && runad "$out/tlsempty"; then
+  pass "a PIE with a foreign size-0 thread-local symbol and no PT_TLS passes (and runs)"
+else fail "the zero-length foreign-TLS PIE must pass and run: $(head -5 "$out/err")"; fi
+# A zero-filled TLS template above 4 GiB (p_filesz 0) passes; it is not
+# run (the loader would allocate it).
+if gcc -c -O2 -fpie "$src/tls-big.c" -o "$out/tls-big.o" \
+  && pie "$out/ad-a.o" "$out/ad-b.o" "$out/tls-big.o" -o "$out/tlsbig" \
+  && [ "$(LC_ALL=C readelf -lW "$out/tlsbig" | awk '$1 == "TLS" { print $6 }')" == 0x100000001 ] \
+  && checka "$out/tlsbig" 2>"$out/err"; then
+  pass "a PIE with a foreign zero-filled TLS template above 4 GiB passes"
+else fail "the 4 GiB foreign-TLS PIE must pass: $(head -5 "$out/err")"; fi
 # GNU ld's bounds of a thread-local section named like a C identifier
 # (__start_my_tls, __stop_my_tls: STT_NOTYPE, size 0), and its default
 # script's __tdata_start marker, pass: the linked bound symbols are

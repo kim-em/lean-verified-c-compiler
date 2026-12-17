@@ -1773,10 +1773,8 @@ against the model, its sections, symbols and relocations) still decide
 whether it passes:
 
 - at most one `PT_TLS`, with `p_filesz ≤ p_memsz`, `p_align` a power of
-  two (not 0, which the gABI allows) at most the page, `p_vaddr` and
-  `p_offset` congruent modulo it, and `p_memsz` at most `2 ^ 32` (a
-  conservative profile, so that the loader's layout arithmetic for the
-  static TLS cannot overflow);
+  two (not 0, which the gABI allows), `p_vaddr` and `p_offset`
+  congruent modulo it, and `p_align` and `p_memsz` at most `2 ^ 47`;
 - its initialization image `[p_vaddr, p_vaddr + p_filesz)`, if not
   empty, mapped from the file at `p_vaddr` by one readable loadable
   segment that is not executable (`PF_X`), its file bytes in no other
@@ -1806,12 +1804,12 @@ whether it passes:
   alignment (0 or a power of two) at most `p_align` and met by its
   address, no two of them sharing bytes of the TLS block, and none
   without a `PT_TLS`;
-- every defined thread-local symbol in a thread-local section or at
-  `SHN_ABS` (GNU ld's absolute alias of one, also a TLS offset); no
-  other symbol in one, in the symbol table or the dynamic one, but, in
-  the symbol table, a section or file symbol and GNU ld's
-  `__start_S`/`__stop_S` bounds of the section (`Elf.File.tlsBound`,
-  left out of the view; refused in the dynamic table); and no symbol the view
+- every defined thread-local symbol of nonzero size in a thread-local
+  section or at `SHN_ABS` (GNU ld's absolute alias of one, also a TLS
+  offset); no other symbol in one, in the symbol table or the dynamic
+  one, but, in the symbol table, a section or file symbol and GNU ld's
+  markers `Elf.File.tlsBound` lists (left out of the view; refused in
+  the dynamic table); and no symbol the view
   keeps labelling a byte of the image, whatever its section index;
 - no field the reader reads (a GOT slot's lazy stub address,
   `Elf.File.readAddr`) read from a thread-local section, and no extent

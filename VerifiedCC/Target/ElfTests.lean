@@ -1928,11 +1928,12 @@ def tlsAbsF : Elf.File :=
 
 /-- `tlsF` with its `.tdata` named `my_tls` (a C identifier, as GNU ld
 needs for the bounds it defines; `sec`, to keep another name) and `x`
-the `STT_NOTYPE` symbol `n` of size 0 at `v` in it. -/
-def tlsBoundF (n : String) (v : Nat) (sec : String := "my_tls") : Elf.File :=
+the `STT_NOTYPE` symbol `n` of size 0 at `v` in it (or in section
+`idx`). -/
+def tlsBoundF (n : String) (v : Nat) (sec : String := "my_tls") (idx : Nat := 2) : Elf.File :=
   { tlsF with
     sections := tlsF.sections.map fun s => if s.index == 2 then { s with name := sec } else s
-    symbols := tlsF.symbols.map fun y => if y.name == "x" then { y with name := n, type := 0, shndx := 2, value := v, size := 0 } else y }
+    symbols := tlsF.symbols.map fun y => if y.name == "x" then { y with name := n, type := 0, shndx := idx, value := v, size := 0 } else y }
 
 /-- `tlsErrors`'s refusal alone (before the rest of `toRawImage`). -/
 def tlsOnlyErr (f : Elf.File) : Option Elf.Error :=
@@ -1992,12 +1993,12 @@ theorem tls_align : True := by
   -- `.tdata`'s `sh_addralign` as the parser reads it from the file (16,
   -- more than `p_align`).
   run_tac expectEq (tlsErr (tlsF (sp := { dataAlign := 16 }))) (some (.badSection 2 "thread-local section .tdata: its alignment 16 is not met in PT_TLS (p_align 8)"))
-  -- Above the profile: `p_align` beyond the page, `p_memsz` beyond `2 ^ 32`.
-  run_tac expectEq (tlsErr (tlsF { tlsSeg with align := 0x2000 })) (some (.badSegment 2 "PT_TLS: p_align 8192 is above 4096"))
-  run_tac expectEq (tlsErr (tlsF { tlsSeg with memsz := 2 ^ 32 + 16 })) (some (.badSegment 2 "PT_TLS: p_memsz 0x100000010 is above 0x100000000"))
+  -- Above the profile: `p_align` or `p_memsz` beyond `2 ^ 47`.
+  run_tac expectEq (tlsErr (tlsF { tlsSeg with align := 2 ^ 48 })) (some (.badSegment 2 "PT_TLS: p_align 0x1000000000000 is above 0x800000000000"))
+  run_tac expectEq (tlsErr (tlsF { tlsSeg with memsz := 2 ^ 47 + 16 })) (some (.badSegment 2 "PT_TLS: p_memsz 0x800000000010 is above 0x800000000000"))
   -- The accepted endpoints: `p_memsz` `2 ^ 32`, and `p_filesz = p_memsz`
   -- (no zero-filled tail: an empty `.tbss` at its end, or none).
-  run_tac expectEq (tlsErr (tlsF { tlsSeg with memsz := 2 ^ 32 })) none
+  run_tac expectEq (tlsErr (tlsF { tlsSeg with memsz := 2 ^ 47 })) none
   run_tac expectEq (tlsErr (tlsF { tlsSeg with memsz := 8 } (tbss := fun s => { s with size := 0 }) (xAt := none))) none
   run_tac expectEq (tlsErr (tlsF { tlsSeg with memsz := 8 } (withTbss := false) (xAt := none))) none
   -- A thread-local section asking for more than `p_align`, or whose
@@ -2138,6 +2139,24 @@ theorem tls_sym_value : True := by
     (some ["main"]))
   run_tac (expectEq (tlsErr (tlsBoundF "__tdata_start" 0x401204 ".tdata"))
     (some (.badSymbol 3 "symbol __tdata_start is defined in a thread-local section but is not STT_TLS")))
+  -- With no `.tdata`, ld gives `__tdata_start` the preceding section's
+  -- index; at `p_vaddr` it is the marker, elsewhere an ordinary symbol.
+  run_tac (expectEq ((tlsView (tlsBoundF "__tdata_start" 0x401200 ".tdata" 1)).toOption.map (·.2.map (·.name)))
+    (some ["main"]))
+  run_tac (expectEq (tlsErr (tlsBoundF "__tdata_start" 0x401204 ".tdata" 1))
+    (some (.badSymbol 3 "symbol __tdata_start labels bytes of PT_TLS's initialization image [0x401200, 0x401208)")))
+  -- GNU ld's bounds of an empty array outside an output section, with a
+  -- thread-local section's index: after a `.tdata`, at a `.tbss`'s start.
+  run_tac (expectEq ([(2, 0x401208), (7, 0x401208)].map fun (i, v) =>
+      (tlsView (tlsBoundF "__preinit_array_start" v ".tdata" i)).toOption.map (·.2.map (·.name)))
+    [some ["main"], some ["main"]])
+  run_tac (expectEq (tlsErr (tlsBoundF "__init_array_end" 0x401204 ".tdata"))
+    (some (.badSymbol 3 "symbol __init_array_end is defined in a thread-local section but is not STT_TLS")))
+  -- A thread-local symbol of size 0 (GCC's zero-length array, whose
+  -- empty section ld drops) in another section.
+  run_tac expectEq (tlsErr { tlsF with symbols := tlsF.symbols.map fun y => if y.name == "x" then { y with shndx := 1, size := 0 } else y }) none
+  run_tac (expectEq (tlsErr { tlsF with symbols := tlsF.symbols.map fun y => if y.name == "x" then { y with shndx := 1, size := 4 } else y })
+    (some (.badSymbol 3 "thread-local symbol x is not defined in a thread-local section")))
   -- A thread-local dynamic definition's value is an offset: not taken as
   -- an address in the image (`dynamicErrors` refuses it as thread-local).
   run_tac expectEq (tlsOnlyErr { tlsF with dynsyms := [{ index := 1, name := "z", bind := 1, type := 6, shndx := 7, value := 0x401200, size := 4 }] }) none

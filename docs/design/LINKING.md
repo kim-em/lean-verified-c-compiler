@@ -256,8 +256,7 @@ review).
   allocated section that is not thread-local and by file offset no other
   section's contents; `.tbss`, if any, the thread-local
   symbols, whose values are TLS-block offsets, and GNU ld's
-  `__start_S`/`__stop_S` bounds of a thread-local section
-  (`File.tlsBound`) left out: *Foreign thread-local storage* in
+  thread-local markers (`File.tlsBound`) left out: *Foreign thread-local storage* in
   `Target/Elf.lean`; issue #290, item 2);
 * a program-header table Linux loads: one to 73 entries. Linux reads the
   table into one buffer of at most 64 KiB and at most a page (4 KiB on

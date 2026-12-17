@@ -938,9 +938,9 @@ each refusal names its program or section header, or its symbol):
 * `p_filesz ≤ p_memsz`, and `p_align` a power of two (1 included; the
   gABI also allows 0 for none, which this profile refuses) modulo which
   `p_vaddr` and `p_offset` are congruent (the gABI's rule, which admits
-  a nonzero residue; glibc keeps it in every thread's block); a conservative profile of sizes, so that the loader's
-  layout arithmetic cannot overflow: `p_align` at most the page
-  (`tlsAlignMax`), `p_memsz` at most `2 ^ 32` (`tlsSizeMax`);
+  a nonzero residue; glibc keeps it in every thread's block); `p_align`
+  and `p_memsz` at most `2 ^ 47` (`tlsAlignMax`, `tlsSizeMax`), so that
+  the loader's layout arithmetic cannot overflow;
 * the initialization image, if not empty, mapped from the file, readable
   and not executable, at `p_vaddr` by one loadable segment (`p_offset`
   the file offset that segment maps there), and its file bytes in no
@@ -985,13 +985,12 @@ each refusal names its program or section header, or its symbol):
   on, our pieces, which `ImageCheck.place` refuses in a thread-local
   section, the loader's metadata or the other sections, is a byte of
   the image);
-* every defined thread-local symbol in a thread-local section, or at
-  `SHN_ABS` (GNU ld's absolute alias of one, also a TLS offset); no
-  other symbol in a thread-local section, in the symbol table or the
-  dynamic one, but, in the symbol table, a section or file symbol and
-  GNU ld's bounds of the section (`tlsBound`: `__start_S` and
-  `__stop_S`, left out of the view; in the dynamic table, where
-  `--export-dynamic-symbol` would put them, they are refused); and no
+* every defined thread-local symbol of nonzero size in a thread-local
+  section, or at `SHN_ABS` (GNU ld's absolute alias of one, also a TLS
+  offset); no other symbol in a thread-local section, in the symbol
+  table or the dynamic one, but, in the symbol table, a section or file
+  symbol and GNU ld's markers `tlsBound` lists, left out of the view
+  (refused in the dynamic table); and no
   symbol the view keeps (`definedSymbols`, `dynDefs`), whatever its
   section index, labelling a byte of the initialization image.
 
@@ -1001,19 +1000,28 @@ dynamic symbols stay refused (`dynamicErrors`), and so do the TLS
 dynamic relocations (`dynRelocErrors`): a TLS block a shared library
 defines or binds to is not covered. -/
 
-/-- GNU ld's bounds of a thread-local section `S` (named like a C
-identifier): `__start_S` and `__stop_S`, of size 0 and `STT_NOTYPE`, at
-its first address and at its end; and its default script's
-`__tdata_start` (`PROVIDE_HIDDEN`, so local once linked), likewise, at
-`.tdata`'s first address. Foreign code takes their addresses;
+/-- The bounds of the empty arrays GNU ld's default script provides
+outside an output section, which take the index of a neighbouring one. -/
+def ldArrayBounds : List String :=
+  ["__preinit_array_start", "__preinit_array_end", "__init_array_start",
+   "__init_array_end", "__fini_array_start", "__fini_array_end"]
+
+/-- GNU ld's size-0 `STT_NOTYPE` markers at a thread-local boundary:
+`__start_S` and `__stop_S` of a thread-local section `S` (named like a
+C identifier), at its first address and at its end; its default
+script's `__tdata_start`, at `PT_TLS`'s `p_vaddr` (whatever section
+index ld gives it); and an `ldArrayBounds` symbol with a thread-local
+section's index, at the address after it (the end of a `.tdata`, the
+start of a `.tbss`, whose addresses the next section shares). Foreign code takes their addresses;
 they label no byte the model uses, and are left out of the view like
 the thread-local symbols (*Foreign thread-local storage*). -/
 def tlsBound (y : Symbol) : Bool :=
   y.size == 0 && y.type == STT_NOTYPE && y.shndx < SHN_LORESERVE &&
     match f.sections[y.shndx]? with
-    | some s => s.tls && ((y.name == "__start_" ++ s.name && y.value == s.addr) ||
+    | some s => (s.tls && ((y.name == "__start_" ++ s.name && y.value == s.addr) ||
         (y.name == "__stop_" ++ s.name && y.value == s.addr + s.size) ||
-        (y.name == "__tdata_start" && s.name == ".tdata" && y.value == s.addr))
+        (ldArrayBounds.contains y.name && y.value == (if s.nobits then s.addr else s.addr + s.size)))) ||
+        (y.name == "__tdata_start" && f.segments.any fun g => g.type == PT_TLS && g.vaddr == y.value)
     | none => false
 
 /-- Every defined symbol, local ones included, except section and file
@@ -1033,11 +1041,12 @@ def dynDefs : List Symbol := f.dynsyms.filter fun d => d.index != 0 && d.defined
 /-- The `PT_TLS` program headers. -/
 def tlsSegs : List Segment := f.segments.filter (·.type == PT_TLS)
 
-/-- The largest `p_align` of a `PT_TLS` the reader accepts: the page. -/
-def tlsAlignMax : Nat := 4096
+/-- The largest `p_align` of a `PT_TLS` the reader accepts: `2 ^ 47`,
+the x86-64 user address space (no larger block can be allocated). -/
+def tlsAlignMax : Nat := 2 ^ 47
 
-/-- The largest `p_memsz` of a `PT_TLS` the reader accepts: `2 ^ 32`. -/
-def tlsSizeMax : Nat := 2 ^ 32
+/-- The largest `p_memsz` of a `PT_TLS` the reader accepts: `2 ^ 47`. -/
+def tlsSizeMax : Nat := 2 ^ 47
 
 /-- **Foreign thread-local storage** (see the section documentation). -/
 def tlsErrors : R Unit := do
@@ -1057,7 +1066,7 @@ def tlsErrors : R Unit := do
     if g.align == 0 || g.align &&& (g.align - 1) != 0 then
       throw (.badSegment g.index s!"PT_TLS: p_align {g.align} is not a power of two")
     if g.align > tlsAlignMax then
-      throw (.badSegment g.index s!"PT_TLS: p_align {g.align} is above {tlsAlignMax}")
+      throw (.badSegment g.index s!"PT_TLS: p_align {hex g.align} is above {hex tlsAlignMax}")
     if g.memsz > tlsSizeMax then
       throw (.badSegment g.index s!"PT_TLS: p_memsz {hex g.memsz} is above {hex tlsSizeMax}")
     -- The gABI's rule, which admits a nonzero residue; glibc keeps it in
@@ -1134,8 +1143,9 @@ def tlsErrors : R Unit := do
           throw (.badSegment h.index s!"its bytes meet PT_TLS's initialization image [{hex lo}, {hex mid}) (program header {g.index})")
   | g :: h :: _ => throw (.badSegment h.index s!"a second PT_TLS (the first is program header {g.index})")
   -- A defined thread-local symbol, which the view leaves out
-  -- (`definedSymbols`), names a thread-local section or is `SHN_ABS`
-  -- (GNU ld's absolute alias of one, a TLS offset). Every symbol the
+  -- (`definedSymbols`), names a thread-local section, is `SHN_ABS`
+  -- (GNU ld's absolute alias of one, a TLS offset) or has size 0 (GCC's
+  -- zero-length array, whose empty section ld drops). Every symbol the
   -- view keeps is outside the thread-local sections: `.tdata`'s bytes
   -- are the initialization image, opaque to the model, and `.tbss` is no
   -- storage of the image.
@@ -1144,7 +1154,7 @@ def tlsErrors : R Unit := do
     if y.defined && y.index != 0 then
       let inTls := y.shndx < SHN_LORESERVE && (secs[y.shndx]?.map (·.tls)).getD false
       if y.type == STT_TLS then
-        unless inTls || y.shndx == SHN_ABS do
+        unless inTls || y.shndx == SHN_ABS || y.size == 0 do
           throw (.badSymbol y.index s!"thread-local symbol {y.name} is not defined in a thread-local section")
       else if inTls && y.type != STT_SECTION && y.type != STT_FILE && !f.tlsBound y then
         throw (.badSymbol y.index s!"symbol {y.name} is defined in a thread-local section but is not STT_TLS")

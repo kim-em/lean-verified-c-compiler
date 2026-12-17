@@ -482,10 +482,8 @@ otherwise `lean-cc` fails listing every problem:
   checks, which still apply, the TLS-specific restrictions are, in
   summary (*Foreign thread-local storage* in `VerifiedCC/Target/Elf.lean`
   is the complete list; docs/TRUST.md): one `PT_TLS`, its `p_align` a
-  power of two at most 4096 (a larger `_Alignas` on a foreign
-  thread-local object is refused) that `p_vaddr` and `p_offset` are
-  congruent modulo, its `p_filesz` at most its `p_memsz`, which is at
-  most `2 ^ 32`; its initialization image, if not empty, bytes that one
+  power of two that `p_vaddr` and `p_offset` are congruent modulo, its
+  `p_filesz` at most its `p_memsz`, both bounded by `2 ^ 47`; its initialization image, if not empty, bytes that one
   readable, not executable, loadable segment maps (in no other
   loadable segment's declared file range), sharing no address with an
   allocated section that is not thread-local or the loader's

@@ -7,7 +7,9 @@
    main thread's copy (the relocated pointer, the initial value, the
    zero-filled tail) and exits with status 97 if it is wrong; when they
    are right it writes "ok" to the file VCC_TLS_MARK names, so that a run
-   shows the check ran. Original work, Apache-2.0. */
+   shows the check ran. tls_preinit takes the bounds of the empty
+   .preinit_array, which GNU ld gives .tbss's index (the PR's eighteenth
+   review). Original work, Apache-2.0. */
 #include <fcntl.h>
 #include <stdlib.h>
 #include <unistd.h>
@@ -16,6 +18,9 @@ _Thread_local int tls_count = 3;
 _Thread_local int *tls_ptr = &tls_global;
 _Thread_local char tls_big[8192];
 static _Thread_local int tls_local = 2;
+
+extern void (*__preinit_array_start[])(void), (*__preinit_array_end[])(void);
+void *tls_preinit(int end) { return end ? (void *)__preinit_array_end : (void *)__preinit_array_start; }
 
 int tls_bump(int x) {
   tls_big[x] += 1;

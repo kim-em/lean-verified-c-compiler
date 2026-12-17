@@ -3,10 +3,10 @@
    bounds it takes: GNU ld defines __start_my_tls and __stop_my_tls,
    STT_NOTYPE symbols of size 0 in that section, at its first address
    and at its end; and its default script's __tdata_start (the PR's
-   seventeenth review), a hidden STT_NOTYPE marker at .tdata's first
-   address, local once linked. Original work, Apache-2.0. */
+   seventeenth and eighteenth reviews), a hidden STT_NOTYPE marker at
+   PT_TLS's p_vaddr, local once linked: with no .tdata, as here, ld gives
+   it the preceding section's index. Original work, Apache-2.0. */
 __attribute__((section("my_tls"))) _Thread_local int tls_v = 1;
-_Thread_local int tls_w = 2;
 extern char __start_my_tls[];
 extern char __stop_my_tls[];
 extern char __tdata_start[];
