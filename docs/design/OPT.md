@@ -1190,7 +1190,14 @@ set. The language slices are not all: both Lua workloads link with
 a compiled unit's definitions in the executable's dynamic symbol table
 (`Target/ImageCheck.lean`). So checked support for that export
 configuration is an exit prerequisite as well, or the Lua workloads stay
-excluded and no verdict is possible.
+excluded and no verdict is possible. So is GNU labels as values: both
+Lua builds compile `lvm.c` with its computed-goto dispatcher (the
+frontend defines `__GNUC__`, and the builds do not set
+`LUA_USE_JUMPTABLE=0`), and the frontend refuses `goto *`. That is a
+`cross-repo` item for `lean-c-frontend` and a slice here. The
+alternative, building both compilers with Lua's switch dispatcher,
+would change the pinned workload and need the baseline remeasured under
+the protocol, so it is not proposed.
 
 **The code-size target is checked separately.** Milestone 8 runs until
 the performance, code-size and compile-time targets are met (PLAN.md,
@@ -1206,7 +1213,10 @@ invocations themselves: the harness sets an environment variable
 (provisionally `LEAN_CC_OUTCOMES=DIR`, which is not a compiler flag, so
 the recorded flags stay exactly `-O1`) under which `lean-cc` writes each
 unit's outcome counts, taken from the audited object, to a file in that
-directory. Every compilation the harness makes reports so: the timed
+directory. The write follows the driver's output rules for
+`--time-report` (docs/DRIVER.md): the destination may not alias an
+input, a header or a published output, and is refused otherwise. Every
+compilation the harness makes reports so: the timed
 workload builds, every untimed build (CoreMark's validation build with
 `-DVALIDATION_RUN=1`) and every `sqlite3.c -c` repetition behind the
 compile-time verdict. A replay would not do: a fallback returns its
@@ -1302,9 +1312,12 @@ removed to pay for it without a measurement.
   well as `tests/run.sh`'s quick modes and its intake and fixture areas.
   A helper that every such harness calls, rather than a list, makes the
   `-O1` run cover new areas by default. They fail
-  unless every unit's report has a record for every pass of the level
-  (so a pass that did not run is caught) and the fallback count of every
-  pass is zero. "No change" decisions are counted separately and are not
+  unless every unit's report has a record for every pass of the level,
+  each pass's three counts sum to the number of functions it was
+  scheduled to process in that unit (so a pass skipped on some functions
+  is caught, not only one that did not run at all), and the fallback
+  count of every pass is zero. The milestone exit builds are checked the
+  same way. "No change" decisions are counted separately and are not
   failures. A pass whose analysis always found nothing would pass that
   check, so every enablement PR also adds a positive fixture that fails
   unless the optimisation fires. For a `Cfg` or `Mx` pass, the pass must
