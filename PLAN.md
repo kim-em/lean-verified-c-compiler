@@ -1012,7 +1012,8 @@ requests.
 | `lean-verified-c-compiler` complex slice | the complex AST, layout and interpreter of `lean-c-frontend` 14, published on its `main`; the agreed complex entry in `docs/PROFILE.md`; the floats and varargs slices; `lean-verified-asm` 5 (the shared SysV classifier) and 8 (the proofs of its varargs prologue), unless the core proves those itself |
 | `lean-verified-c-compiler` 6 (PIE, PIC) | `lean-verified-asm` 4 and 6 |
 | `lean-verified-c-compiler` 9 (VLAs, TLS, atomics, inline asm) | `lean-c-frontend` 9, 10 and 13, and `lean-verified-asm` 10 and 11 |
-| `lean-verified-c-compiler` 14 | `lean-c-frontend` 16 |
+| `lean-verified-c-compiler` 14, first exit (the C-level part) | nothing from another repository |
+| `lean-verified-c-compiler` 14, the rest | `lean-c-frontend` 16 |
 
 `lean-verified-c-compiler` milestone 1 unblocks `lean-verified-asm`'s
 integration gate, so it goes first. End-to-end tests of
@@ -1155,6 +1156,45 @@ frontend, report it to `lean-c-frontend` as an issue.
     after 13: its slices start as their prerequisites land. Everything here
     is generic C; the downstream repositories (*Components*) supply what
     is specific to Lean's runtime.
+    - **First exit: the C-level part** (#239's `C.CallInTotal` and
+      `C.CImplements`, #241's `VerifiedCCLogic` and `c_exec`; requested
+      in #261). These are statements and proof tools about C units in
+      the C semantics, and nothing in them mentions an image, so they are
+      published first, as this milestone's first exit, before `toImage`,
+      the AST-only image check, the checked link profile, PIE and PIC
+      (milestone 6), foreign TLS (milestone 9) and `StartupOK`, none of
+      which they need. `lean-ffi-proofs` milestone 1 and
+      `verified_extern`'s `clang` level (its milestone 1) need only this
+      exit; the rest of the milestone is `verified_extern`'s `lvcc` level
+      (its milestone 8), and so is #239's `ImageGuarantee`, which comes
+      with `toImage`. Memory-aware contracts and contract libraries
+      are not prerequisites of the first exit: scalar specifications use
+      today's contracts, and the specifications that read environment
+      memory follow when the memory-aware slice lands. Exit: `C.CallInTotal`
+      and `C.CImplements` in `VerifiedCCSpec`, and `c_exec` proving a
+      scalar loop with a non-vacuity theorem, with the standard axioms
+      only and the independent-kernel check.
+
+      Undefined behaviour is a proof obligation of this part, not
+      something the semantics leaves stuck. In the C semantics it is an
+      explicit outcome: a step to the state `wrong`
+      (`VerifiedCCSpec/C/Step.lean`, `State.wrong`), which the LTS reports
+      as `ub` and a behaviour as `Beh.ub` (`VerifiedCCSpec/Sem/Behaviour.lean`),
+      distinct from a stuck state (`LTS.Stuck` excludes `ub`). The compiler
+      theorems are conditional on the source never reaching it:
+      `Beh.Improves` permits any target behaviour that extends a trace
+      prefix at which the source reaches `Beh.ub`, so after undefined
+      behaviour any continuation is permitted, and `SafeAt` takes
+      `Sem.Safe`, that no source execution reaches `ub`, as a premise
+      (`VerifiedCCSpec/Correctness.lean`). So `C.CallInTotal`, and with it
+      `C.CImplements`, states that no execution of an admitted call
+      reaches undefined behaviour, which the user's proof establishes.
+      A consumer that compiles the unit with another compiler, such as
+      `verified_extern`'s `clang` level, relies on exactly that, since
+      such compilers optimise on the absence of undefined behaviour.
+      Where a profile defines what ISO C leaves undefined (the profile
+      without strict aliasing), that consumer's pinned flags must match
+      it (`-fno-strict-aliasing`).
     - **Memory-aware contracts.** `Contract.allowed` and
       `EnvSpec.topLevel` also receive memory, through a new projection
       onto the live shared blocks. The view is keyed by address, not by
@@ -1409,10 +1449,12 @@ frontend, report it to `lean-c-frontend` as an issue.
       under one `EnvSpec` need not under another). Otherwise the proof is
       over those dependencies as parameters;
       and `c_exec`, a
-      symbolic executor with loop invariants. Exit: `toImage` with the
-      standard axioms only and the independent-kernel check; with
-      `c_exec`, a scalar loop and a read of environment memory under a
-      memory-aware top-level contract, each with a non-vacuity theorem.
+      symbolic executor with loop invariants. `C.CallInTotal`,
+      `C.CImplements` and `c_exec` are the first exit (above). Exit, after
+      the first: with `c_exec`, a read of environment memory under a
+      memory-aware top-level contract, with a non-vacuity theorem; and
+      `toImage` with the standard axioms only and the independent-kernel
+      check.
       On the image side too: one linked fixture that discharges
       `toImage`'s premises together (startup, footprint coverage and the
       boundary relation) for an admitted call in a loaded image and
@@ -1764,7 +1806,8 @@ frontend, report it to `lean-c-frontend` as an issue.
       `lean-cc` unit record for every emitted-C object, and the package's
       tests pass. Milestone 12's bootstrap test is the
       large form.
-    - **Prerequisites:**
+    - **Prerequisites** (of the exits after the first; the first exit
+      needs none of them):
       - AbiMatch (decision 50:b): more than six arguments, stack
         arguments, and callbacks through environment function pointers
         are its cases;
