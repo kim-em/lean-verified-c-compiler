@@ -150,9 +150,15 @@ because `AbiMatch` uses the classifier directly.
   They feed `Abi.Ctx.volRanges`, not `Open.lts`.
 - `ForeignRet`, but stated against the link alone, instead of `Iface.ext`:
   a return address is in foreign code and is no label of a foreign `.text`
-  piece, whatever the label's kind. That is a linked-image fact, so the
-  target's transitions depend on the machine and the link only (Codex's
-  fifteenth review of PR #230). A source-declared callee placed in foreign
+  piece, whatever the label's kind. That is a linked-image fact, so
+  callback admission depends on the machine and the link only (Codex's
+  fifteenth review of PR #230). One source-derived input to `Open.lts`
+  remains, and it is not ABI matching. `Image.visible`, from `ifaceOf`'s
+  objects, decides which foreign bytes the environment may change without
+  a listed write (`Private`, `Scribble`), as today. It is the loader's
+  record of which objects our units share. 50:b moved the ABI out of
+  `Open.lts`, not the visibility of shared objects (Codex's sixteenth
+  review of PR #230). A source-declared callee placed in foreign
   `.text`, whose link symbol is not marked as a function, is therefore
   still no return address. Otherwise a callback
   returning there, which then calls `f`, would have `callOut` disabled
@@ -551,9 +557,10 @@ label is a `mem` event".
 ### Draft replacement for PLAN.md *Volatile accesses* (Kim's text, not edited by me)
 
 > - **Volatile accesses.** Each volatile access is an event with its address,
->   width and value. The target semantics depends on the machine and the link alone. Every
->   data access the compiled code makes is a target event with its address and
->   bytes. The one trusted ABI relation (`Abi.AbiMatch`) requires every source
+>   width and value. The target semantics depends on the machine, the link,
+>   and the loader's record of which objects the units share, but not on the
+>   ABI. Every data access the compiled code makes is a target event with its
+>   address and bytes. The one trusted ABI relation (`Abi.AbiMatch`) requires every source
 >   volatile access to be matched, in order, by a target access with the same
 >   kind, address and bytes. A target access matched by no source event must
 >   not touch an object defined volatile with static storage duration, whose
@@ -614,8 +621,9 @@ review).
   representation is opaque, below). That includes a callback that reaches
   `ap` through a global (Codex's twelfth and thirteenth reviews of PR #230).
   The environment owns the list until it returns. So requirement 3 below,
-  that our writes into a pending footprint match nothing, never makes a
-  defined source operation unmatchable.
+  that our writes into a pending footprint are forbidden accesses
+  (`C.Event.forbidden`, §4, which keeps the prefix before them), never
+  makes a defined source operation unmatchable.
 - **Restriction: the representation is opaque.** Reading a `va_list`
   object's bytes through anything but the `va_list` lvalue is UB in the
   model. C17 7.16 gives the representation no meaning, and on the machine
