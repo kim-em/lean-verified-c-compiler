@@ -504,8 +504,8 @@ directory instead, below), the staging is a directory
 `TMPDIR` is unset, empty, missing or no directory, itself or a
 component of it (the driver's own
 fallback, `/tmp` alone; GCC also passes over a missing `TMPDIR`, for
-`TMP` and others; a `TMPDIR` that cannot be looked up or written refuses
-the build) (a
+`TMP` and others; one that cannot be resolved is passed over too, as on
+main, and one that cannot be written refuses the build) (a
 fresh, unpredictable name, owner-only: mode 0700 less what the umask
 removes, with a set-group-ID bit its parent passes on; the file `image`
 created exclusively in it before the link; `Driver.stagingPath`,
@@ -610,10 +610,7 @@ staging name as its `-o`, so the auxiliary outputs it derives from that
 name are refused for a checked link (`stagedLinkProblem`): a map named
 by a directory (`-Wl,-Map=DIR`, which would be `DIR/image.map`) or with
 `%`, the linker's dependency file (`-Wl,--dependency-file=F`, whose rule
-would name the staged file) and `--force-exe-suffix`. The map ld would
-write, the last `-Map` (ld opens no earlier one), is refused if its name
-cannot be looked up (with the system's reason) or ends with `/` and is
-no directory (ld could not open it). A map named by a
+would name the staged file) and `--force-exe-suffix`. A map named by a
 file (`-Wl,-Map=app.map`) is written where it names, but not by ld for a
 checked link: the driver gives it its own map in a private directory,
 last (ld writes the last `-Map`), reads it to see which inputs the link

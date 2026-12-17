@@ -734,43 +734,26 @@ def entryInfo (p : String) : IO (Option EntryInfo) := do
 
 /-- A fresh private directory (`mktemp -d`: owner-only, 0700 less what
 the umask removes, an unpredictable name `PREFIXXXXXXX`) in `TMPDIR` if
-it names a directory, else `/tmp` (the driver's own fallback; GCC too
-passes over a `TMPDIR` that does not exist, #378's third review); `tmpdir` overrides `TMPDIR` (for
-the tests). Only `mktemp`'s terminating newline is stripped from its
-output; the name returned is its real path. -/
+its real path is a directory, else `/tmp`, as on main and as GCC passes
+over a `TMPDIR` that does not exist; `tmpdir` overrides `TMPDIR` (for
+the tests). The root is taken by its real path, so the name returned is
+absolute (a relative `TMPDIR` would not be after the replay enters the
+recorded directory, #378's second review). Only `mktemp`'s terminating
+newline is stripped from its output. -/
 def freshTempDir (pre : String) (tmpdir : Option String := none) : IO (Except String String) := do
   let t ← match tmpdir with
     | some t => pure (some t)
     | none => IO.getEnv "TMPDIR"
-  -- `/tmp` for a `TMPDIR` unset, empty, missing or no directory (itself
-  -- or a component, #378's sixth review); one that cannot be looked up (a parent that cannot be searched) is kept,
-  -- and `mktemp` then refuses the build (#378's fifth review).
-  let root ← match t with
-    | some t =>
-      if t.isEmpty then pure "/tmp" else
-      try
-        let m ← System.FilePath.metadata t
-        pure (if m.type == .dir then t else "/tmp")
-      catch
-        | .noFileOrDirectory .. => pure "/tmp"
-        -- `ENOTDIR` (20): a component is no directory, so neither is it.
-        | .inappropriateType _ 20 _ => pure "/tmp"
-        | _ => pure t
-    | none => pure "/tmp"
-  -- Made by the root's real path (absolute, so the name `mktemp` gives
-  -- is too; #378's seventh review); one that cannot be resolved is
-  -- passed as it is, and `mktemp` then says why.
-  let root ← try pure (← IO.FS.realPath root).toString catch _ => pure root
+  let real (d : String) : IO (Option String) := do
+    match ← (IO.FS.realPath d).toBaseIO with
+    | .ok r => return if ← r.isDir then some r.toString else none
+    | .error _ => return none
+  let root ← match ← (match t with | some t => if t.isEmpty then pure none else real t | none => pure none) with
+    | some r => pure r
+    | none => pure ((← real "/tmp").getD "/tmp")
   let r ← IO.Process.output { cmd := "mktemp", args := #["-d", "-p", root, pre ++ "XXXXXX"] }
   if r.exitCode != 0 then return .error s!"cannot create a private directory in {root}: {r.stderr.trimAscii}"
-  let d := if r.stdout.endsWith "\n" then String.ofList r.stdout.toList.dropLast else r.stdout
-  -- Absolute (a relative `TMPDIR` gives a relative name), so that the
-  -- directory is the same one after the replay enters the recorded
-  -- directory (#378's second review).
-  try return .ok (← IO.FS.realPath d).toString
-  catch e =>
-    try IO.FS.removeDir d catch _ => pure ()
-    return .error s!"cannot resolve the private directory {d}: {e}"
+  return .ok (if r.stdout.endsWith "\n" then String.ofList r.stdout.toList.dropLast else r.stdout)
 
 /-- The build's scratch directory (`freshTempDir`, `lean-cc.XXXXXX`). -/
 def mkTempDir (tmpdir : Option String := none) : IO String := do
@@ -985,28 +968,13 @@ def stagedLinkProblem (o : Options) (isDir : String → Bool) : Option String :=
       else none
     | _ => none
 
-/-- Whether the map operand `v` names a directory, or why that cannot be
-told: absent (`ENOENT`) or below a non-directory (`ENOTDIR`) is no
-directory; any other failure of the lookup (a parent that cannot be
-searched, a loop of links) is the system's reason (#378's twelfth and
-fourteenth reviews). Only the map ld writes, the user's last `-Map`,
-is refused for that (`Main`); an earlier one, which ld does not open,
-counts as no directory here (#378's fifteenth review). -/
-def mapIsDir (v : String) : IO (Except String Bool) := do
-  match ← (System.FilePath.mk v).metadata.toBaseIO with
-  | .ok m => return .ok (m.type == .dir)
-  | .error (.noFileOrDirectory ..) => return .ok false
-  | .error (.inappropriateType _ 20 _) => return .ok false
-  | .error e => return .error (toString e)
-
 /-- `stagedLinkProblem`, with the file system's directories. -/
 def checkStagedLink (o : Options) : IO Unit := do
   let as := (parseLdForwarded (linkerWords o.items)).toOption.getD []
   let mut dirs : List String := []
   for a in as do
-    if let .opt s (some v) ws := a then
-      if s.slotName == "map" && v != "-" then
-        if let .ok true ← mapIsDir v then dirs := v :: dirs
+    if let .opt s (some v) _ := a then
+      if s.slotName == "map" && (← System.FilePath.isDir v) then dirs := v :: dirs
   if let some e := stagedLinkProblem o (dirs.contains ·) then die e
 
 /-- How a staged link publishes its output `final` (PR 21's fifth

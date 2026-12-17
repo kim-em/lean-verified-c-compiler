@@ -657,11 +657,10 @@ theorem entry_info_parse : True := by
 
 /-- The build's scratch directory (`mkTempDir`, `freshTempDir`): a fresh
 directory of mode 0700 in the `TMPDIR` given, two calls giving two
-directories; a `TMPDIR` that does not exist, or lies below a regular
-file, is passed over for `/tmp`, as GCC passes it over (#378's third and
-sixth reviews); in one that cannot be
-written, or looked up (its parent not searchable), none is made, and the
-build is refused. -/
+directories; a `TMPDIR` whose real path is no directory (one that does
+not exist, lies below a regular file, or cannot be looked up, its parent
+not searchable) is passed over for `/tmp`, as on main; in one that
+cannot be written, none is made, and the build is refused. -/
 def scratchTemp : IO (List Bool) := do
   let d ← scratchDir "scratch"
   try
@@ -688,14 +687,16 @@ def scratchTemp : IO (List Bool) := do
       pure false
     let refused ← try madeAnyway (← mkTempDir (tmpdir := some (d ++ "/ro"))) catch _ => pure true
     discard <| IO.Process.output { cmd := "chmod", args := #["0700", d ++ "/ro"] }
-    -- One below a parent that cannot be searched exists but cannot be
-    -- looked up: refused, not passed over (#378's fifth review).
+    -- One below a parent that cannot be searched cannot be resolved:
+    -- passed over too, as on main (#378's checkpoint before round 16).
     IO.FS.createDirAll (d ++ "/hid/c")
     discard <| IO.Process.output { cmd := "chmod", args := #["0000", d ++ "/hid"] }
-    let hidden ← try madeAnyway (← mkTempDir (tmpdir := some (d ++ "/hid/c"))) catch _ => pure true
+    let fh ← mkTempDir (tmpdir := some (d ++ "/hid/c"))
     discard <| IO.Process.output { cmd := "chmod", args := #["0700", d ++ "/hid"] }
+    let fellBackHid := parentOf fh == some (← IO.FS.realPath "/tmp").toString && (← System.FilePath.readDir (d ++ "/hid/c")).isEmpty
+    IO.FS.removeDirAll fh
     return [ok, fellBack, fellBackReg, refused && (← System.FilePath.readDir (d ++ "/ro")).isEmpty,
-      hidden && (← System.FilePath.readDir (d ++ "/hid/c")).isEmpty]
+      fellBackHid]
   finally
     IO.FS.removeDirAll d
 

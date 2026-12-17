@@ -1544,43 +1544,15 @@ for flags in "-Wl,-Map=$r6/maps" "-Wl,--dependency-file=$r6/app.d"; do
     pass "delivery: '${flags%%=*}' naming its output after the staging name is refused, nothing written"
   else fail "delivery: '$flags': $(head -3 "$r6/err")"; fi
 done
-#     A map name ending with /, of a directory that does not exist (which
-#     ld cannot open): refused as such, nothing made (#378's tenth and
-#     eleventh reviews).
-if "$cc" -Wl,-Map="$r6/nomaps/" "$fx/a.c" "$fx/b.c" -o "$r6/app" 2>"$r6/err"; then fail "delivery: -Wl,-Map=nomaps/ must be refused for a staged link"
-elif grep -q "the map names a directory that does not exist" "$r6/err" && [ ! -e "$r6/app" ] && [ ! -e "$r6/nomaps" ]; then
-  pass "delivery: a map name ending with / of no directory is refused as such, nothing written"
-else fail "delivery: -Wl,-Map=nomaps/: $(head -3 "$r6/err")"; fi
-#     One below a directory that cannot be searched: the system's reason.
+#     A -Map that ld does not write, overridden by a later one, is not
+#     judged, even below a directory that cannot be searched: the link is
+#     checked and published, its map written at the later name (#378's
+#     fifteenth review).
 mkdir -p "$r6/hid/maps"; chmod 0000 "$r6/hid"
-if "$cc" -Wl,-Map="$r6/hid/maps/" "$fx/a.c" "$fx/b.c" -o "$r6/app" 2>"$r6/err"; then fail "delivery: -Wl,-Map=hid/maps/ must be refused for a staged link"
-elif grep -q "the map cannot be looked up: .*ermission denied" "$r6/err" && [ ! -e "$r6/app" ]; then
-  pass "delivery: a map name ending with / below an unsearchable directory is refused with the system's reason, nothing written"
-else fail "delivery: -Wl,-Map=hid/maps/: $(head -3 "$r6/err")"; fi
-#     With a % in either name, the same diagnostics (#378's thirteenth
-#     review: the directory is judged before the %).
-if "$cc" -Wl,-Map="$r6/hid/m%/" "$fx/a.c" "$fx/b.c" -o "$r6/app" 2>"$r6/err"; then fail "delivery: -Wl,-Map=hid/m%/ must be refused"
-elif grep -q "the map cannot be looked up" "$r6/err" && [ ! -e "$r6/app" ]; then pass "delivery: a map name with % ending with / below an unsearchable directory gets the lookup's reason"
-else fail "delivery: -Wl,-Map=hid/m%/: $(head -3 "$r6/err")"; fi
-#     And without the slash, with or without a % (#378's fourteenth review).
-for m in maps m%; do
-  if "$cc" -Wl,-Map="$r6/hid/$m" "$fx/a.c" "$fx/b.c" -o "$r6/app" 2>"$r6/err"; then fail "delivery: -Wl,-Map=hid/$m must be refused"
-  elif grep -q "the map cannot be looked up: .*ermission denied" "$r6/err" && [ ! -e "$r6/app" ]; then pass "delivery: a map name $m below an unsearchable directory gets the lookup's reason"
-  else fail "delivery: -Wl,-Map=hid/$m: $(head -3 "$r6/err")"; fi
-done
-#     Given first and overridden by a later -Map, which is the map ld
-#     writes, neither is judged: the link is checked and published, its
-#     map written at the later name (#378's fifteenth review).
-for m in hid/maps hid/maps/ nomaps/; do
-  rm -f "$r6/app" "$r6/last.map"
-  "$cc" -Wl,-Map="$r6/$m" -Wl,-Map="$r6/last.map" "$fx/a.c" "$fx/b.c" -o "$r6/app" 2>"$r6/err" && [ -x "$r6/app" ] && [ -s "$r6/last.map" ] \
-    && pass "delivery: an overridden map name $m is not judged, the later map written" || fail "delivery: -Map=$m overridden: $(head -3 "$r6/err")"
-done
-rm -f "$r6/app"
-chmod 0700 "$r6/hid"
-if "$cc" -Wl,-Map="$r6/nomaps%/" "$fx/a.c" "$fx/b.c" -o "$r6/app" 2>"$r6/err"; then fail "delivery: -Wl,-Map=nomaps%/ must be refused"
-elif grep -q "the map names a directory that does not exist" "$r6/err" && [ ! -e "$r6/app" ]; then pass "delivery: a map name with % ending with / of no directory gets the missing-directory diagnostic"
-else fail "delivery: -Wl,-Map=nomaps%/: $(head -3 "$r6/err")"; fi
+rm -f "$r6/app" "$r6/last.map"
+"$cc" -Wl,-Map="$r6/hid/maps" -Wl,-Map="$r6/last.map" "$fx/a.c" "$fx/b.c" -o "$r6/app" 2>"$r6/err" && [ -x "$r6/app" ] && [ -s "$r6/last.map" ] \
+  && pass "delivery: an overridden map name below an unsearchable directory is not judged, the later map written" || fail "delivery: overridden -Map=hid/maps: $(head -3 "$r6/err")"
+chmod 0700 "$r6/hid"; rm -f "$r6/app"
 "$cc" -Wl,-Map="$r6/app.map" "$fx/a.c" "$fx/b.c" -o "$r6/app" 2>"$r6/err" && [ -s "$r6/app.map" ] && [ -x "$r6/app" ] \
   && pass "delivery: an explicit map file is still written for a checked link" || fail "delivery: -Wl,-Map=FILE: $(head -3 "$r6/err")"
 #     The standalone check replays the driver's unit tags: a static-only
