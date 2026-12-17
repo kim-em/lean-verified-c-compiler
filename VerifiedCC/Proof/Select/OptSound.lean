@@ -7,10 +7,12 @@ import VerifiedCC.Proof.Select.Scratch
 /-!
 # The optional rules' code is sound
 
-docs/design/SSA.md 6.3, PR 6c. `RuleSound`, `ScratchSsa` and `RefsOk` for
-the code of each optional rule (`Backend/X64/Rules/Code.lean`, the rules
-in `Backend/X64/Rules/Opt.lean`), as `Proof/Select/Sound.lean` and
-`Proof/Select/Scratch.lean` prove them for the baseline's.
+docs/design/SSA.md 6.3, PR 6c. `RuleSound` and `ScratchSsa` for the code
+of each optional rule (`Backend/X64/Rules/Code.lean`), as
+`Proof/Select/Sound.lean` and `Proof/Select/Scratch.lean` prove them for
+the baseline's. Each rule's `RefsOk` is discharged where the rule is
+defined (`Backend/X64/Rules/Opt.lean`, its `refs_ok` field, by
+`refs_none` or `refs_shaped`).
 
 Owner: lane D.
 -/

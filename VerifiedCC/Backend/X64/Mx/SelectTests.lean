@@ -28,7 +28,7 @@ function.
   (no code), `conv_widen_sign`, `conv_widen_zero`, `div_tile`, `rem_tile`,
   `ptrAdd_scales`, `ptrCmp_unsigned`, `load_slot_direct`;
 * the optional rules' choices (`Rules.opt`): `ptrAdd_imm`, `ptrAdd_imm_neg`,
-  `ptrAdd_imm_scale12` (one `add` of the immediate, at any scale), `ptrAdd_lea`, `ptrAdd_lea_1` (one `lea`),
+  `ptrAdd_imm_scale12`, `ptrAdd_imm_wrap` (one `add` of the immediate, at any scale), `ptrAdd_lea`, `ptrAdd_lea_1` (one `lea`),
   `ptrAdd_scale_other` (a scale `lea` lacks: the baseline),
   `add_const_left`, `mul_const_left` (a constant left operand as the
   immediate), `sub_const_left` (not commutative: the baseline),
@@ -331,6 +331,11 @@ theorem ptrAdd_imm_neg : (selInstr Rules.opt (.ptrAdd pt (.temp pt) (.const (-1)
 elements): still one `add`, of `-12`. -/
 theorem ptrAdd_imm_scale12 : (selInstr Rules.opt (.ptrAdd pt (.temp pt) (.const (-1)) 12 none) 0).1 =
     [.alu .add .b64 (tempReg pt) (tempReg pt) (.imm (BitVec.ofInt 64 (-12)))] := by decide +kernel
+
+/-- A product that wraps at 64 bits and still needs more than 32:
+`0x2000000020000001 * 8` is `0x100000008` modulo `2 ^ 64`. -/
+theorem ptrAdd_imm_wrap : (selInstr Rules.opt (.ptrAdd pt (.temp pt) (.const 0x2000000020000001) 8 none) 0).1 =
+    [.alu .add .b64 (tempReg pt) (tempReg pt) (.imm 0x100000008)] := by decide +kernel
 
 /-- A scale of 1, 2, 4 or 8: one `lea` with the offset as the index. -/
 theorem ptrAdd_lea : (selInstr Rules.opt (.ptrAdd pt (.temp pt) (.temp ot) 4 none) 0).1 =
