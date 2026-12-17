@@ -492,10 +492,11 @@ Notes:
   write of the same span into one source volatile write; an instruction
   that makes only the matching write needs no exception (#149 §4, its
   Codex round 85);
-- the TLS base of a spawned thread (`fsBase`), carried in a machine-only
-  `tls` field of the `envStep` event, not in the `spawn` op. `AbiMatch`
-  ignores the field, so the operations are compared as now (#149 §4, its
-  Codex round 85).
+- the TLS base of a spawned thread (`fsBase`), carried by the operation
+  itself on both sides, `EnvOp.spawn t base`: the source picks the base
+  and the target's must match, through the ordinary comparison of
+  operations (#149 §4, its Codex round 86, which replaces round 85's
+  machine-only `tls` field on `envStep`).
 
 ## 5. Traces through the relation (`Sem/Behaviour.lean`, trusted defs plus proofs)
 
