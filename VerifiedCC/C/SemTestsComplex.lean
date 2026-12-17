@@ -1238,6 +1238,26 @@ theorem vol_cplx_load_clash_ub (L : Linked) (hT : L.target = T) (a : Act) :
       rw [hacc] at *
       exact hnc ⟨_, List.mem_singleton_self _, rfl, rfl, rfl, .inl ⟨rfl, rfl, Iff.rfl⟩⟩
 
+/-- A volatile store of a determinate value to a valid complex object
+whose designator's evaluation has an unsettled write of one of its parts
+(the imaginary part, `__imag__ vz = 1.0` in the destination; C17 6.5p2,
+as for `Red.assign`) is undefined (`RedUB.volCplxStore`'s `WriteClash`):
+the store itself could be made, as `vol_cplx_valid_stuck`'s is. -/
+theorem vol_cplx_store_clash_ub (L : Linked) (hT : L.target = T) (a : Act) (r : Ast.Expr) :
+    RedUB ⟨L, a⟩ (.op (.assign vzLv r) cdTy
+      [.loc (.blk 0 0) [⟨true, 0, 8, 8, false, false, true, .part⟩], .val (.c64 one64 three64) []]) (cObj 16) := by
+  have hc : IsCplx L.target vzLv.ty.ty := by rw [hT]; exact rfl
+  have hacc : accessOf L.target vzLv.ty = some (.cplx .f64, 8) := by rw [hT]; rfl
+  refine .volCplxStore rfl hc hacc .refl ?_
+  rintro ⟨b, off, m', -, -, hs, hnc⟩
+  cases hs with
+  | mk hr _ _ _ =>
+    cases hr with
+    | blk _ =>
+      rw [hacc] at *
+      exact hnc ⟨_, List.mem_singleton_self _, rfl, rfl, rfl,
+        .inr (.inr (.inr (.inr ⟨rfl, rfl, rfl, .inr rfl⟩)))⟩
+
 /-- Revealing addresses in a one-block memory only fixes that block's
 address. -/
 theorem revealMore_one {blk : Block} {m₁ : Mem} (h : Mem.RevealMore (mem1 blk) m₁) :

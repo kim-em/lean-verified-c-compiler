@@ -79,9 +79,11 @@ constants and `float` and `double` constants, the conversions `lvalue`,
 `defaultArgPromotion`, `assign`, `cast` (between integer types;
 between `float`, `double` and the integer types; between `float
 _Complex` or `double _Complex` and each other, those real types or the
-integer types, as for `assign`, while `usualArith` converts only to a
-complex type, never discarding an imaginary part, 6.3.1.8p1; *Complex
-types*, though the intake refuses complex types; and a `cast` to the
+integer types, as for `assign`, while under `usualArith` a complex
+operand converts only to a complex type, never discarding an imaginary
+part, and a real operand stays real, though it may widen to another real
+type (`float x + double _Complex z` converts `x` to `double`), 6.3.1.8p1;
+*Complex types*, though the intake refuses complex types; and a `cast` to the
 operand's own pointer or structure type: *Small constructs*), `toBool`,
 `nullToPointer`, `pointerToInt`, `intToPointer`, `pointerToPointer`,
 `toVoid`; `unary`, `logNot`, `arith` and `cmp` on integers and on
