@@ -539,38 +539,25 @@ anyway; section 5.3 and 7.2 give the argument.
     clear with `memory_order_consume` is valid C17. The frontend rejects
     the constant form of the inline clear (its `isStoreOrder` check,
     frontend policy, a refusal and so a restriction of the fragment), and makes a runtime
-    `consume` a `seq_cst` clear, as for any runtime order. **The order
-    expression's own read is dropped too.** `memOrderOf` keeps a runtime
-    order expression only if it has side effects (`hasSideEffects`), so
-    in `atomic_thread_fence(o)` the ordinary read of the variable `o` is
-    not in the AST. Dropping a read finds fewer races (another thread
-    writing `o` without synchronisation does not race with the fence)
-    and removes a read of an indeterminate `o`, so it is again more
-    defined than C17 and restricts only the compiler, which never reads
-    `o`. **The whole expression is dropped**, not only a read: with no
-    side effects, `1 / n ? memory_order_acquire : memory_order_relaxed`
-    is not evaluated either, so its division by zero at `n == 0` is not
-    undefined here, again more defined than C17 (`docs/C-SEMANTICS.md`,
-    *Atomics*). **A `volatile` order expression is kept**: the frontend
-    counts a volatile read as a side effect (`docs/C-SEMANTICS.md`,
-    *Atomics*), so `atomic_thread_fence(o)` with `volatile int o` makes
-    the volatile read event of `o` and is still the pinned `seq_cst`
-    fence.
+    `consume` a `seq_cst` clear, as for any runtime order. The order
+    expression itself is evaluated, its reads and side effects included,
+    unsequenced with the other operands (`memOrderOf` and `unseqRMW` at
+    the current pin, lean-c-frontend 521a0a90; at `82abe900d` one without
+    side effects was dropped).
 15. **The lock-free query's argument is not evaluated (restriction).**
     `atomic_is_lock_free(p++)` (7.17.5.1) is folded to a constant when
     the answer is known (`lockFreeQuery`), and the folded form does not
     evaluate `p++`; the pinned GCC 11.5 also drops `p++` in that form,
     but not every side effect: for `__atomic_is_lock_free(4, (++side,
     &x))` it emits the increment while folding the answer to 1, and the
-    frontend drops it (`SemTestsAtomicsFrontend.lean`), so the comma
-    form tells the frontend from GCC. 7.1.4p1 asks a library function
+    pinned frontend keeps it too (`lockFreeEvaluated`), so only the forms
+    GCC also drops, such as `p++`, are dropped. 7.1.4p1 asks a library function
     implemented as a macro to evaluate each argument exactly once, so a
     program that relies on the side effect gets a different meaning from
     the frontend. **The fold also drops the argument's reads**: even
     without side effects, `atomic_is_lock_free(p)` reads `p`, and
     another thread's unsynchronised write of `p` races with that read in
-    C17 but not in the folded AST, as for the dropped read of a runtime
-    order variable (item 14). The semantics sees the AST, so the
+    C17 but not in the folded AST. The semantics sees the AST, so the
     theorems cannot notice: this is a frontend departure, recorded in
     `docs/TRUST.md`, and a program whose query argument has side effects
     or races, **or contains an atomic operation**, is outside the
@@ -826,11 +813,12 @@ outside the fragment, not given a different meaning.
   refused by the pre-lowering check (1.2.13), which still sees the
   builtin's name and argument types, each with a diagnostic naming the
   gap:
-  - the GNU buffer operations (`__atomic_load`, `__atomic_store`,
-    `__atomic_exchange`, and `__atomic_compare_exchange`'s desired
-    buffer) on `_Bool` and pointer buffers (kim-em/lean-c-frontend#154:
-    the typed lowering is undefined for a `_Bool` byte other than 0 and
-    1, and freezes a pointer's provenance, where GCC copies the bytes);
+  - every GNU buffer operation (`__atomic_load`, `__atomic_store`,
+    `__atomic_exchange`, `__atomic_compare_exchange`) that lowers inline,
+    whatever its buffers' types: the pinned frontend emits a `buffer =
+    true` node, which the sequential rules do not step (`AtomicNodeIn`
+    covers the value forms only), until the byte-copy rules and their
+    journal are specified (kim-em/lean-c-frontend#154);
   - GCC's fetch builtins on a pointer object, whatever the operand
     (#146: the operand becomes `(long)(T *)n`, undefined for a negative
     `n`); the scaled operators (`++`, `--`, `+=`, `-=`) on an `_Atomic`
@@ -841,23 +829,21 @@ outside the fragment, not given a different meaning.
     dereference can tell apart when the two are different pointers at
     one address);
   - `__atomic_is_lock_free` and `atomic_is_lock_free` whose pointer
-    argument has side effects (#147: a folded query drops them);
+    argument has side effects (#147: a folded query drops some, such as `p++`);
   - `__atomic_always_lock_free` whose pointer argument is not a null
     pointer constant (GCC 11.5 gives 0 for `(n, &x)` with a file-scope `_Atomic int x`,
     where the frontend's fold from the pointee type gives 1);
   - a non-constant or side-effecting `weak` argument of
     `__atomic_compare_exchange` or `__atomic_compare_exchange_n`,
-    whatever path the call lowers to (#160 and the frontend's `weakOf`:
-    the read is dropped at every size, a side effect outside sizes 1,
-    2, 4, 8 and 16; 2.6), refused before elaboration.
+    whatever path the call lowers to (#160: outside sizes 1, 2, 4, 8
+    and 16 a side effect is dropped, 2.6; at those sizes the pinned
+    `weakOf` evaluates the argument, and the refusal is the profile's
+    choice), refused before elaboration.
 
-  #152 needs no refusal: the frontend keeps a non-constant order
-  argument that has side effects (`memOrderOf`, and `unseqRMW` before
-  an inline fetch); one without side effects is dropped whole and
-  replaced by `seq_cst`, so `atomic_thread_fence(1 / n ?
-  memory_order_acquire : memory_order_relaxed)` with `n == 0` reaches a
-  `seq_cst` fence without evaluating the division, a lost undefined
-  behaviour that 1.2.14 lists.
+  #152 needs no refusal: the pinned frontend evaluates a non-constant
+  order argument (`memOrderOf`, and `unseqRMW` before an inline fetch),
+  so `atomic_thread_fence(1 / n ? memory_order_acquire :
+  memory_order_relaxed)` with `n == 0` divides by zero before the fence.
 - **Scalar `_Atomic` types the sequential rules do not lay out or
   step**: a type `atomicScalarOk` rejects (`VerifiedCCSpec/C/Value.lean`),
   such as `_Atomic(float _Complex)` or an `_Atomic` enumeration,
@@ -2677,7 +2663,7 @@ executions in which a read takes an implicit initial entry that no C17
 side effect supplies (5.1.2.4p23): an automatic atomic's (1.2.12,
 7.17.2.1p2; 6.3.2.1p2 makes the read undefined when the address is never
 taken), or untouched bytes of a `malloc`, `aligned_alloc` or `realloc`
-(7.22.3.4p2, 7.22.3.5p2; `calloc`'s zeros are in scope), executions with an atomic action, a foreign contract's included, on an object that is not a C17 atomic object (a foreign GNU atomic on a declared plain `int`; 5.1.2.4p7, 6.5p6–7), executions that reach a **narrowing verdict** of 1.4 (N2, N3, N4, N6 or N7: among them, any atomic access to an `_Atomic` member of a foreign union), executions that make an atomic access to an object defined `volatile` in a foreign component (1.4's imprecision, N1), whose volatile event the trace drops (an observable access, 5.1.2.3p6, 6.7.3p8), executions in which a
+(7.22.3.4p2, 7.22.3.5p2; `calloc`'s zeros are in scope), executions with an atomic history action, a foreign contract's included, whose span is not exactly one C17 atomic object (a foreign GNU atomic on a declared plain `int`, or `__atomic_test_and_set_4`'s one byte of an `_Atomic unsigned int`; 5.1.2.4p7, p23, 6.5p6–7; D14's opaque records are not history actions), executions that reach a **narrowing verdict** of 1.4 (N2, N3, N4, N6 or N7: among them, any atomic access to an `_Atomic` member of a foreign union), executions that make an atomic access to an object defined `volatile` in a foreign component (1.4's imprecision, N1), whose volatile event the trace drops (an observable access, 5.1.2.3p6, 6.7.3p8), executions in which a
 **folded lock-free query's argument** would, evaluated as C17 requires,
 race or be undefined (1.2.15), and executions with **any
 compare-exchange whose comparison covers padding or other undefined
@@ -2841,8 +2827,7 @@ access to `ℓ` creates that entry. This covers:
 - but **not `atomic_init`** (7.17.2.2). It reaches the semantics as a
   relaxed atomic store, by two routes: the frontend lowers
   `__c11_atomic_init` to a relaxed `atomicStore` for a lock-free object (`CFrontend/Elab/Body.lean` at `82abe900d`, the revision this design
-  was reviewed against and the one `origin/main`'s `lake-manifest.json`
-  pins), and GCC 11's
+  was reviewed against; `lake-manifest.json` has the current pin), and GCC 11's
   `<stdatomic.h>` defines the `atomic_init` macro as a relaxed
   `atomic_store_explicit`, which no elaborator can tell apart from an
   explicit relaxed store after expansion. The machine reads it as what
@@ -3623,8 +3608,8 @@ choices:
   frontend (1.2.14).
 - **R8** (`volatile _Atomic`): the atomics PR makes a `volatile`
   atomic load or store one step with both effects, the atomic access
-  and the `Event.vol` (`Step.atomicVol`), and refuses a `volatile` RMW,
-  exchange or compare-exchange. The concurrent fragment refuses every
+  and the `Event.vol` (`Step.atomicVol`; an exchange makes one
+  `Event.volRMW`), and refuses a `volatile` RMW or compare-exchange. The concurrent fragment refuses every
   `volatile` atomic (1.4, N1), so the concurrent machine has no rule
   for `Step.atomicVol`.
 
@@ -3715,7 +3700,11 @@ One requirement is new:
   differ from the ordinary type's: the pinned two-`short` structure has
   ordinary alignment 2 and atomic alignment 4) are a prerequisite of the
   aggregate tests and of the `atomic_flag` tests through the public
-  macros. **Lock-free aggregates are inline where the
+  macros. R13 admits `atomic_flag` only with a lowering that gives an
+  ordinary flag's operations a non-volatile atomic byte access: the
+  pinned frontend synthesises a volatile byte lvalue for both
+  (`atomic_flag_test_and_set`, `atomic_flag_clear`), which reaches
+  `Step.atomicVol`, a step the concurrent machine does not take (R8). **Lock-free aggregates are inline where the
   frontend selects an inline lowering.** R13 is the interim form of
   `docs/design/C17-PROFILE.md` 7 (PRs 5 and 5b), which supersedes it
   where they differ: there every size and order keeps a typed atomic
@@ -5722,7 +5711,25 @@ checkpoint, for the implementing PR to fix where Lean checks the rule):
 - round 135 #7: 5.2's page-granular mapping and primitive `afence`
   rules sit at the environment-rule level, not under `libatomic`;
 - round 135 #8: 7.1's table is the proposed mapping, GCC's sequences
-  examples (GCC 11.5 uses `xchg` for some result-used fetch-ops).
+  examples (GCC 11.5 uses `xchg` for some result-used fetch-ops);
+- round 136 #5: the inline flag clear with a constant `consume` is
+  accepted at the current pin and made `seq_cst` (GCC emits `xchg`),
+  while GNU `__atomic_clear` still refuses it (1.1, 1.2.14);
+- round 136 #6: 1.2's compare-exchange writability departure applies to
+  the GNU path; a public C17 call on a `const` object already has an
+  invalid argument (7.1.4p1, 7.17.7.4p1);
+- round 136 #9: #146's pointer-fetch conversion is fixed at the current
+  pin; restate or lift the 1.4 refusal and 7.1's regression;
+- round 136 #10: #163's `__sync_val_compare_and_swap` rationale is
+  obsolete at the current pin (success write-back, `casOkWB`); carry
+  that case into the phase and lowering obligations when the
+  compound-literal refusal lifts;
+- round 136 #11: value-form helper calls (`__atomic_store_n`,
+  `__atomic_exchange_n`, `__atomic_compare_exchange_n` with a runtime
+  order) also need the `.compoundLit` refusal lifted, beside #228;
+- round 136 #14: R14's regression uses a value form
+  (`__c11_atomic_compare_exchange_strong` or a `buffer = false` node),
+  since the public macro hits the wrapper and buffer refusals.
 
 ### Deferred to implementation (Part B)
 
