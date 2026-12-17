@@ -94,8 +94,10 @@ structure NodeEnv (X : ECtx) (G : Cfg.Ctx) (L : C.Linked) (a : C.Act) (m : C.Mem
 
 /-- **The steps of a node's own code**, for the node shapes `H`: every
 step of the first statement gives an `AdvAt`, and a first statement
-with no step makes C go wrong. The node has a rule everywhere (`GR`) and
-is typed and matched at the flag `fl` (`TRAt`, `AdvAt`). -/
+with no step makes C go wrong. The node's nodes are in the modelled
+domain (`GR`; a rule may still have no result, as a floating `&&` on an
+indeterminate first operand) and it is typed and matched at the flag
+`fl` (`TRAt`, `AdvAt`). -/
 def HeadStepsAt (fl : Bool)
     (H : ECtx → Cfg.Ctx → Cfg.Temps → C.Mem → C.RExpr → Nat → List St → Option AExpr → Nat → Prop) : Prop :=
   ∀ {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx} {Y : Typed.Ctx} {ρ : Cfg.Temps} {m : C.Mem}
