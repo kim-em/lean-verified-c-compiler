@@ -107,6 +107,12 @@ int main(void) {
   if (gu[0] != 255 || gu[2] != 0) return 14;
   if (gw[0] != 0x1234 || gw[1] != 0xabcd || gw[2] != 0 || gw[3] != 0) return 20;
   if (gW[0] != 0x10ffff || gW[1] != 0 || gW[2] != 0) return 21;
+  /* String members of an automatic array of structures: the element
+     stride and each member's offset and zero fill. */
+  struct rec ra[2] = { { 1, "abcde", "pq" }, { 2, "f", "" } };
+  if (ra[0].n != 1 || ra[0].name[4] != 'e' || ra[0].name[5] != 0 || ra[0].tag[1] != 'q' || ra[0].tag[2] != 0) return 28;
+  if (ra[1].n != 2 || ra[1].name[0] != 'f' || ra[1].name[1] != 0 || ra[1].name[5] != 0) return 28;
+  if (ra[1].tag[0] != 0 || ra[1].tag[1] != 0 || ra[1].tag[2] != 0) return 28;
   struct nest ln = { "yz", 5 };
   if (ln.inner.a[0] != 'y' || ln.inner.a[1] != 'z' || ln.inner.a[2] != 0 || ln.n != 5) return 27;
   if (gn.inner.a[0] != 'x' || gn.inner.a[1] != 0 || gn.inner.a[2] != 0 || gn.n != 4) return 27;

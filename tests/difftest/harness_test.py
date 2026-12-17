@@ -585,6 +585,13 @@ def run(d):
       and not check_slice.check("char a[] = \"a\", b[] = \"b\"; char *p, c[] = \"c\";\n", ("strinit",))
       and bool(check_slice.check("int x, b[] = \"b\";\n", ("strinit",)))
       and [ln for ln, _ in check_slice.check("char a[] =\\\n\"\\q\";\n", ("strinit",))] == [2])
+    t("lexical slice check: --allow strinit refuses literals in comma and conditional operands; extern, signed and octal bounds",
+      bool(check_slice.check("int f(void) { char *p[2]; char n = 1 ? 0, p[1] = \"x\", 1 : 2; return n; }\n", ("strinit",)))
+      and bool(check_slice.check("int f(char *p[2]) { int n = (0, p[1] = \"x\", 1); return n; }\n", ("strinit",)))
+      and bool(check_slice.check("int f(int x) { return (signed char)x; }\n", ("strinit",)))
+      and not any(check_slice.check(x, ("strinit",)) for x in (
+          "extern char a[] = \"a\", b[] = \"b\";\n", "signed char a[] = \"a\";\n",
+          "char a[0100000000000000000000] = \"a\";\n")))
     t("lexical slice check: a run of adjacent literals is checked in linear time",
       not check_slice.check("char a[] = " + " ".join(["\"a\""] * 20000) + ";\n", ("strinit",)))
     t("lexical slice check: --allow strinit still refuses character literals",

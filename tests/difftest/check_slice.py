@@ -21,8 +21,8 @@ Usage: python3 -I check_slice.py [--allow fnptr,ints,bits,memcpy,strinit] FILE..
   gen_ints.py). bits allows GCC's byte-swap and bit-count builtins
   (BIT_BUILTINS, in the first slice since milestone 4), memcpy
   __builtin_memcpy (in the first slice since milestone 4), strinit string
-  literals (not character literals) and the keywords char, unsigned and
-  sizeof (char arrays initialised from a literal and sizeof of one, in the
+  literals (not character literals) and the keywords char, signed,
+  unsigned and sizeof (char arrays initialised from a literal and sizeof of one, in the
   first slice since milestone 4; a literal anywhere else is refused).
 Exit status 0 iff every file passes; each violation is printed.
 """
@@ -174,15 +174,21 @@ def char_decl(toks, d):
             depth += 1
         elif v in ("(", "["):
             depth -= 1
+            if depth < 0:
+                # Inside parentheses: a comma operator, not a declarator.
+                return False
         elif v == "{":
             if depth == 0:
                 break
             depth -= 1
         elif v == ";" and depth == 0:
             break
+        elif v in ("?", ":") and depth == 0:
+            # A comma inside a conditional's operand is an operator.
+            return False
         k -= 1
     spec = [t[2] for t in toks[k + 1:d]]
-    while spec and spec[0] in ("static", "unsigned", "signed"):
+    while spec and spec[0] in ("static", "extern", "unsigned", "signed"):
         spec = spec[1:]
     return spec[:1] == ["char"]
 
@@ -236,7 +242,7 @@ def str_context_ok(toks, i):
     v = m.group(1)
     base, digits = (16, v[2:]) if v[:2] in ("0x", "0X") else (8, v[1:]) if v[0] == "0" else (10, v)
     digits = digits.lstrip("0") or "0"
-    if len(digits) > 20:
+    if len(digits) > {10: 20, 16: 16, 8: 22}[base]:
         # Beyond any object size (and Python's default int conversion).
         return False
     n = int(digits, base)
@@ -251,7 +257,7 @@ def check(text, allow=()):
     ints = "ints" in allow
     strinit = "strinit" in allow
     allowed = ALLOWED_KEYWORDS | (INT_KEYWORDS if ints else set()) | \
-        ({"char", "unsigned", "sizeof"} if strinit else set()) | (BIT_BUILTINS if "bits" in allow else set()) | \
+        ({"char", "signed", "unsigned", "sizeof"} if strinit else set()) | (BIT_BUILTINS if "bits" in allow else set()) | \
         ({"__builtin_memcpy"} if "memcpy" in allow else set())
     lit = INT_LIT_SUFFIX if ints else INT_LIT
     toks = list(tokens(text))
@@ -294,11 +300,11 @@ def check(text, allow=()):
                 # (the real intake rejects pointer conversions, so a
                 # candidate with `*(int *)&u` must not pass as in-slice).
                 prev = toks[i - 1] if i else None
-                # With strinit (and not ints), char and unsigned are
+                # With strinit (and not ints), char, signed and unsigned are
                 # recognised as type names so that a cast to them is still
                 # refused.
                 names = ("int", "void") + (tuple(INT_KEYWORDS - {"sizeof"}) if ints else
-                                           ("char", "unsigned") if strinit else ())
+                                           ("char", "signed", "unsigned") if strinit else ())
                 # A ")" before "(" ends a function-pointer declarator (its
                 # parameter list follows) only when its parenthesised group
                 # starts with "*" (`int (*g)(int)`); after a cast

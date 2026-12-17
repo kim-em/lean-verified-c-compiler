@@ -220,8 +220,8 @@ of `main`, so wrong initialiser bytes always show. `sizeof` of a literal
 is a `size_t` (6.5.3.4p5), converted to `int` by `dt_add`'s parameter
 (a small value, so the conversion keeps it). With `--allow strinit`
 (`difftest.py` passes it for `+strinit`), the lexical check admits the
-keywords `char`, `unsigned` and `sizeof`, as `--allow ints` does too with
-more. It also admits unprefixed string literals, in two places only:
+keywords `char`, `signed`, `unsigned` and `sizeof`, as `--allow ints` does
+too with more (casts to them stay refused without `ints`). It also admits unprefixed string literals, in two places only:
 - as the whole initialiser of a `char`, `signed char` or `unsigned char`
   array whose bound is either absent or an integer constant the literal
   fits (its null aside);
