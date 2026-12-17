@@ -44,6 +44,12 @@ fi
 # streams and shows a failed step's tail.
 "${lean[@]}" --root="$src" -c "$gen/$name.c" "$src/$name.lean"
 prefix=$("${lean[@]}" --print-prefix)
+# The toolchain's own lean.h, never another installation's that a
+# compiler's include path would otherwise find.
+if [ ! -f "$prefix/include/lean/lean.h" ]; then
+  echo "emit.sh: $toolchain has no include/lean/lean.h (looked in $prefix)" >&2
+  exit 2
+fi
 ln -s "$prefix/include/lean" "$gen/lean"
 lib="$prefix/lib"
 for a in libInit.a libleanrt.a libcadical.a; do

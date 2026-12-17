@@ -1489,12 +1489,18 @@ try:
         xm_ = "lean-cc: '" + " ".join(xa_) + "' is not supported: it may change the program"
         _, xr_[xa_[0]] = run_collect("echo \"" + xm_ + "\" >&2\nexit 1\n", "c60" + xa_[0] + ".json",
                                      extra=wc_with_(xa_))
+    # --sysroot V and -B V the driver rewrites as one word, and quotes so.
+    for xa_, xq_ in ((["--sysroot", "/"], "--sysroot=/"), (["-B", "/usr/bin/"], "-B/usr/bin/")):
+        xm_ = "lean-cc: '" + xq_ + "' is not supported with C input yet (lean-c-frontend does not take it)"
+        _, xr_[xa_[0]] = run_collect("echo \"" + xm_ + "\" >&2\nexit 1\n", "c61" + xa_[0] + ".json",
+                                     extra=wc_with_(xa_))
     check("collect: refusals quoting a forwarding option with its separate operand are driver.option refusals",
           all(c_["programs"][0]["results"]["lean-cc"]["-O1"]["status"] == "refused"
               and [d["code"] for d in c_["programs"][0]["diagnostics"]] == ["driver.option"]
               and c_["programs"][0]["other_errors"] == [] for c_ in xr_.values())
           and collect.option_refusal("lean-cc: '-Xassembler --32' is not supported: x", ["-Xassembler", "--32"])
-          and not collect.option_refusal("lean-cc: '-Xassembler --32' is not supported: x", ["-Xassembler", "-a", "--32"]))
+          and not collect.option_refusal("lean-cc: '-Xassembler --32' is not supported: x", ["-Xassembler", "-a", "--32"])
+          and len(xr_) == 4)
     check("collect: the driver's -Werror refusal (with C input yet) is a driver.option refusal, the frontend unblocker",
           p57["results"]["lean-cc"]["-O1"]["status"] == "refused" and p57["other_errors"] == []
           and [d["code"] for d in p57["diagnostics"]] == ["driver.option"]
@@ -2557,6 +2563,7 @@ os.makedirs(os.path.join(lfake_, "prefix", "include", "lean"))
 os.makedirs(os.path.join(lfake_, "prefix", "lib", "lean"))
 for a_ in ("libc++.a", "libuv.a", "lean/libInit.a", "lean/libleanrt.a", "lean/libcadical.a"):
     open(os.path.join(lfake_, "prefix", "lib", a_), "w").close()
+open(os.path.join(lfake_, "prefix", "include", "lean", "lean.h"), "w").close()
 with open(os.path.join(lfake_, "lean"), "w") as f:
     f.write('#!/bin/sh\necho decoy >> "' + lfake_ + '/calls"\nexit 7\n')
 os.chmod(os.path.join(lfake_, "lean"), 0o755)
@@ -2603,9 +2610,20 @@ for lh_, ltag2_ in (("0" * 40, "wrong"), (lsha_.group(1) if lsha_ else "", "righ
         lp2_ = subprocess.run(["bash", os.path.join(ROOT, "scripts", "tracker", "packages", "lean", "emit.sh"),
                                lfake_, lgen2_, "binarytrees"], cwd=ROOT, capture_output=True, text=True,
                               env=dict(os.environ, PATH=lfake_ + os.pathsep + os.environ.get("PATH", "")))
+        # Nor does it go on without the toolchain's own lean.h.
+        open(os.path.join(llib_, "lean", "libcadical.a"), "w").close()
+        os.remove(os.path.join(lfake_, "prefix", "include", "lean", "lean.h"))
+        lgen4_ = tempfile.mkdtemp(dir=lfake_)
+        lp4_ = subprocess.run(["bash", os.path.join(ROOT, "scripts", "tracker", "packages", "lean", "emit.sh"),
+                               lfake_, lgen4_, "binarytrees"], cwd=ROOT, capture_output=True, text=True,
+                              env=dict(os.environ, PATH=lfake_ + os.pathsep + os.environ.get("PATH", "")))
         check("packages: emit.sh stops when the toolchain lacks one of the runtime's archives, writing no link-args",
               lp2_.returncode == 2 and "has no libcadical.a" in lp2_.stderr
               and not os.path.exists(os.path.join(lgen2_, "link-args")))
+        check("packages: emit.sh stops when the toolchain has no lean.h of its own, linking no header in",
+              lp4_.returncode == 2 and "has no include/lean/lean.h" in lp4_.stderr
+              and not os.path.lexists(os.path.join(lgen4_, "lean"))
+              and not os.path.exists(os.path.join(lgen4_, "link-args")))
         # Lean reports an elaboration error on stdout: emit.sh lets it
         # through, so the collector's log of the failed step has the cause.
         with open(os.path.join(lfake_, "elan"), "w") as f:

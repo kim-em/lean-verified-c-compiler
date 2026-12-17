@@ -456,11 +456,15 @@ def option_spellings(argv):
     a space (`-D N`, Driver/Frontend.lean, macroArgIn?; `-Xpreprocessor
     -m32`, `-Xassembler --32`, `-Xlinker -r`, Driver/Args.lean). Any
     option followed by another argument gives that spelling: the refusal
-    still has to quote those two adjacent arguments."""
+    still has to quote those two adjacent arguments. `--sysroot V` and
+    `-B V` the driver rewrites as one word, `--sysroot=V` and `-BV`
+    (Driver/Args.lean), and quotes that way."""
     out = list(argv)
     alias = {"--pedantic-errors": "-pedantic-errors", "--pedantic": "-pedantic"}
     out += [alias[a] for a in argv if a in alias]
     out += [f"{a} {v}" for a, v in zip(argv, argv[1:]) if a.startswith("-")]
+    out += [f"--sysroot={v}" if a == "--sysroot" else f"-B{v}"
+            for a, v in zip(argv, argv[1:]) if a in ("--sysroot", "-B") and v]
     return out
 
 
