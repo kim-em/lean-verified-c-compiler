@@ -278,13 +278,16 @@ NONFATAL = re.compile(r"^.*?:\d+(:\d+)?: (warning|note): ")
 
 
 def driver_failed(err, path=None):
-    """Does one of lean-cc's lines name a driver failure in its message
-    (after `lean-cc: PATH: `, so that the input's path cannot)? Then the
+    """Does one of lean-cc's lines, other than a whole subset refusal,
+    name a driver failure in its message (after `lean-cc: PATH: `, so
+    that the input's path cannot)? Then the
     run is a checker error, whatever diagnostics it quotes (a failed
     preprocessor probe's message may be a `file:line:col: error:` one)."""
     text = err.decode(errors="replace") if isinstance(err, bytes) else err
     for l in text.split("\n"):
-        if not l.startswith("lean-cc: "):
+        # A whole subset refusal is no failure, whatever its location
+        # (a #line name) holds.
+        if not l.startswith("lean-cc: ") or subset_reason(l, path):
             continue
         msg = l[len("lean-cc: "):]
         if path and msg.startswith(path + ": "):

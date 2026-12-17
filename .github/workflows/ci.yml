@@ -112,8 +112,10 @@ jobs:
         uses: actions/cache@v4
         with:
           path: .lake
-          # The image digest is in the key: lean-cc and the other
-          # executables in .lake are linked against the image's C library.
+          # The image digest is in the key: the image's tools build .lake
+          # (its gcc, binutils and C headers for the C parts). Lake links
+          # lean-cc against the Lean release's bundled glibc, not the
+          # image's; the image supplies glibc at run time.
           key: lean-${{ runner.os }}-ubuntu-24.04-b70dd3c4c010-${{ hashFiles('lean-toolchain') }}-${{ hashFiles('lake-manifest.json') }}-${{ hashFiles('**/*.lean', 'lakefile.toml') }}
           restore-keys: |
             lean-${{ runner.os }}-ubuntu-24.04-b70dd3c4c010-${{ hashFiles('lean-toolchain') }}-${{ hashFiles('lake-manifest.json') }}-

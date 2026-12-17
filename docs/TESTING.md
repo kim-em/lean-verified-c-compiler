@@ -125,8 +125,11 @@ the driver does not print them as diagnostics:
 - a folded `%`, or a pointer that may be converted to `_Bool` in a
   static initialiser, located at `FILE:L` or `FILE:L:C`.
 
-Whatever a path or a `#line` name holds, it cannot turn a failure into
-a rejection. lean-cc prints `#line` names raw, so they may contain any
+The diagnostic rule comes first, unchanged from before: any
+`file:line:col: error:` line with exit 1 is a rejection, whoever printed
+it, unless the run is a driver failure (below). The refusal rule
+applies only to runs without such a line. In that rule, whatever a path
+or a `#line` name holds, it cannot turn a failure into a rejection. lean-cc prints `#line` names raw, so they may contain any
 text, newlines included. Where a name could make the output ambiguous,
 the check fails closed and the run is a checker error:
 - the refusal's `FILE` holds `: `;
@@ -134,8 +137,9 @@ the check fails closed and the run is a checker error:
 - anything other than the summary follows the refusal.
 
 The driver's other errors are checker errors, and so is any run where
-a `lean-cc: ` line's message (after `lean-cc: PATH: `, so the input's
-path cannot count) names a driver failure (`harness.driver_failed`,
+a `lean-cc: ` line other than a whole subset refusal names a driver
+failure in its message (after `lean-cc: PATH: `, so the input's path
+cannot count) (`harness.driver_failed`,
 checked before the diagnostic rule). The frontend's warnings may quote
 any words. Those errors include a failed
 preprocessor probe, whose message may quote an `error:` diagnostic; the

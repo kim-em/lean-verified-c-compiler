@@ -76,6 +76,8 @@ def driver_cases():
          "a subset refusal after the frontend's warnings is a rejection"),
         ([f"{P}:1:9: warning: cannot run until input is ready [pragma.message]", f"lean-cc: {P}:2:12: {REM}", SUM],
          "out", "a failure-like phrase in a warning does not stop a subset refusal"),
+        ([f"lean-cc: internal compiler error.c:60:13: {REM}", SUM], "out",
+         "a subset refusal at a #line name holding a driver failure's words is a rejection"),
         ([f"lean-cc: cannot run.c:42:15: {REM}", SUM], "out",
          "a subset refusal located by a #line name holding a failure-like phrase is a rejection"),
         ([f"lean-cc: {P}.inc:3:9: {REM}", SUM], "out",
@@ -213,7 +215,14 @@ def run(d):
     # because its deliberately bad program fails.
     trap = [("trap-asan-ubsan", ["gcc", "-O0", "-fsanitize=signed-integer-overflow",
                                  "-fsanitize-undefined-trap-on-error"])]
-    t("detect_sanitizers rejects a build that traps without a diagnostic", harness.detect_sanitizers(trap) == [])
+    # Without $DIFFTEST_SANITIZERS (hosted CI sets it), which would drop
+    # the synthetic candidate before its probe.
+    saved = os.environ.pop("DIFFTEST_SANITIZERS", None)
+    try:
+        t("detect_sanitizers rejects a build that traps without a diagnostic", harness.detect_sanitizers(trap) == [])
+    finally:
+        if saved is not None:
+            os.environ["DIFFTEST_SANITIZERS"] = saved
     t("has_ubsan: an MSan-only configuration has no UBSan",
       not harness.has_ubsan([("clang-msan", [])]) and harness.has_ubsan([("clang-asan-ubsan", [])]))
 
