@@ -76,13 +76,14 @@ class, and a clause 1 that declares no object at all
 (`for (int f(void); 0;)`, through a `typedef` name or `typeof` too:
 `[stmt.for-decl]`, "declares no object"). But it elaborates a function
 declarator beside an object (`for (int x = 0, g(void); ...)`) to the
-object alone, so the elaborated loop no longer shows it. `lean-cc`
-rejects every function declarator there from the syntax tree, before
-elaboration (`forDeclFunctions`, `[stmt.for-decl]`): directly, or whose
-type may be a function type through a `typedef` name (by name, whatever
-its scope) or `typeof`. For the pinned frontend this check decides the
-mixed declarations; the others it sees only behind the frontend's own
-rejection.
+object alone, so the elaborated loop no longer shows it. After an
+elaboration without errors, `lean-cc` checks the syntax tree the
+frontend kept and rejects every function declarator there
+(`forDeclFunctions`, `[stmt.for-decl]`): directly, or whose type may be
+a function type through a `typedef` name (by name, whatever its scope)
+or `typeof`. With the pinned frontend this check decides the mixed
+declarations; a clause 1 of functions only never reaches it, the
+frontend having rejected it already.
 
 The program returned for compilation is the one checked against the slice:
 the elaborated unit without the unused definitions with internal linkage of

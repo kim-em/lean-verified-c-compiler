@@ -297,8 +297,11 @@ def withRecordedCwd {α : Type} (r : UnitRecord.Record) (act : IO (Except String
   let res ← enter.toBaseIO
   let leave : IO Unit := do for (v, val) in vars do set v val
   let reset ← leave.toBaseIO
+  -- The diagnostic is best effort: a standard error that cannot be
+  -- written (a full disk) must not turn the exit into an exception that
+  -- unwinds through the caller's `finally`.
   let stop (why : String) : IO (Except String α) := do
-    IO.eprintln s!"lean-cc: the replay of {r.path} (compiled in {r.cwd}): {why}; stopping before any other write"
+    let _ ← (IO.eprintln s!"lean-cc: the replay of {r.path} (compiled in {r.cwd}): {why}; stopping before any other write").toBaseIO
     IO.Process.exit 1
   match ← (IO.Process.setCurrentDir saved).toBaseIO with
   | .error e => return ← stop s!"the driver's working directory {saved} cannot be returned to: {e}"

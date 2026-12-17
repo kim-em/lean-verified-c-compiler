@@ -895,6 +895,24 @@ mkdir -p "$sl/third"
   && (cd "$sl/third" && env -u SOURCE_DATE_EPOCH TZDIR=tz TZ=Vcc/Zone "$cc" --check-image=../app-rel) 2>>"$out/stage.err" \
   && pass "separate link: a link with a relative -o, and --check-image of it from a third directory by a relative path (a relative XDG_CACHE_HOME or TZDIR is the caller's)" \
   || fail "separate link: relative -o and --check-image from a third directory: $(head -3 "$out/stage.err")"
+#     The caller's directory replaced at its path during the replay (by a
+#     gcc that the replay's preprocessor script runs in the recorded
+#     directory): lean-cc stops at once, writing neither the output nor a
+#     relative time report in either directory, also when its standard
+#     error cannot be written (/dev/full).
+mkdir -p "$sl/rgcc"
+printf '#!/bin/sh\nif [ "$PWD" = "%s" ] && [ ! -e "%s/done" ]; then : > "%s/done"; mv "%s" "%s.old" && mkdir "%s"; fi\nexec %s "$@"\n' \
+  "$sl/src" "$sl/rgcc" "$sl/rgcc" "$sl/caller" "$sl/caller" "$sl/caller" "$(command -v gcc)" > "$sl/rgcc/gcc"
+chmod +x "$sl/rgcc/gcc"
+rcs=
+for e in "$out/stage.err" /dev/full; do
+  rm -rf "$sl/caller" "$sl/caller.old" "$sl/rgcc/done"; mkdir "$sl/caller"
+  (cd "$sl/caller" && PATH="$sl/rgcc:$PATH" "$cc" -fvcc-require-image-check ../a.o ../b.o -o app --time-report=rep.jsonl) 2>"$e"; rcs="$rcs $?"
+  [ -e "$sl/rgcc/done" ] && [ -d "$sl/caller.old" ] && [ -z "$(ls -A "$sl/caller")" ] && [ -z "$(ls -A "$sl/caller.old")" ] || rcs="$rcs wrote"
+  [ "$e" = /dev/full ] || has "was replaced during the replay; stopping before any other write" < "$e" || rcs="$rcs no-message"
+done
+[ "$rcs" = " 1 1" ] && pass "separate link: the caller's directory replaced during the replay stops lean-cc, with nothing written (stderr writable or full)" \
+  || fail "separate link: the caller's directory replaced during the replay:$rcs $(head -3 "$out/stage.err")"
 #     A gcc object among them is foreign, as before.
 gcc -c "$fx/b.c" -o "$sl/gb.o"
 sep_checked "a lean-cc object with a gcc object (foreign)" "$sl/app-g" "$sl/a.o" "$sl/gb.o"
