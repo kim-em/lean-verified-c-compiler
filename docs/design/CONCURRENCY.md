@@ -834,6 +834,9 @@ outside the fragment, not given a different meaning.
     one address);
   - `__atomic_is_lock_free` and `atomic_is_lock_free` whose pointer
     argument has side effects (#147: a folded query drops them);
+  - `__atomic_always_lock_free` whose pointer argument is not a null
+    pointer constant (GCC 11.5 gives 0 for `(n, &x)` with `_Atomic int x`,
+    where the frontend's fold from the pointee type gives 1);
   - a non-constant or side-effecting `weak` argument of
     `__atomic_compare_exchange` or `__atomic_compare_exchange_n`,
     whatever path the call lowers to (#160 and the frontend's `weakOf`:
@@ -2644,10 +2647,11 @@ covered as a memory-model execution. Both claims are about the program
 `atomic_init` as a relaxed store (1.2.12), and the runtime orders the
 frontend makes `seq_cst` (1.2.14); and they exclude
 executions that access a zero-size allocation's result (1.2.19),
-executions in which a read takes an automatic atomic's implicit
-indeterminate entry (1.2.12: C17 supplies no side effect for it, 7.17.2.1p2,
-5.1.2.4p23, and 6.3.2.1p2 makes the read undefined when the address is
-never taken), executions that reach a **narrowing verdict** of 1.4 (N2, N3, N4, N6 or N7: among them, any atomic access to an `_Atomic` member of a foreign union), executions that make an atomic access to an object defined `volatile` in a foreign component (1.4's imprecision, N1), whose volatile event the trace drops (an observable access, 5.1.2.3p6, 6.7.3p8), executions in which a
+executions in which a read takes an implicit initial entry that no C17
+side effect supplies (5.1.2.4p23): an automatic atomic's (1.2.12,
+7.17.2.1p2; 6.3.2.1p2 makes the read undefined when the address is never
+taken), or untouched bytes of a `malloc`, `aligned_alloc` or `realloc`
+(7.22.3.4p2, 7.22.3.5p2; `calloc`'s zeros are in scope), executions that reach a **narrowing verdict** of 1.4 (N2, N3, N4, N6 or N7: among them, any atomic access to an `_Atomic` member of a foreign union), executions that make an atomic access to an object defined `volatile` in a foreign component (1.4's imprecision, N1), whose volatile event the trace drops (an observable access, 5.1.2.3p6, 6.7.3p8), executions in which a
 **folded lock-free query's argument** would, evaluated as C17 requires,
 race or be undefined (1.2.15), and executions with **any
 compare-exchange whose comparison covers padding or other undefined
@@ -2998,7 +3002,8 @@ misaligned or not permitted even then is its own failure as well. Then:
   conflict (one writes or is a lifetime end) and are not ordered by
   happens-before, at least one non-atomic unless one is a lifetime end:
   a **lifetime violation** if one is a lifetime end, otherwise a
-  **race** (5.1.2.4p4, p35). It is the program's when both have origin
+  **race** (5.1.2.4p4, p35; with an attempted access that does not occur,
+  an attribution conflict only, not a C17 race, 3.1). It is the program's when both have origin
   `prog` and the environment's when either has origin `env`, whichever
   comes second;
 - an **own failure** is charged to its access's or operation's origin,
@@ -4107,8 +4112,8 @@ SDM 11.2.2).
   - **an operation that removes a mapping** (`munmap`, or a `free` that
     returns memory to the kernel) drains the acting thread's buffer
     first. That is a premise about the kernel, recorded in
-    `docs/TRUST.md` with the thread premises: a thread's stores to a
-    page complete before its own unmapping of the page.
+    `docs/TRUST.md`: the unmapping call drains the acting thread's whole
+    buffer, not only its stores to the page.
 
   The source's `envTop` (2.1) has a target counterpart: a thread with
   no pending call and the environment in control may take
@@ -4163,9 +4168,9 @@ SDM 11.2.2).
   (5.1.2.2.3, 7.22.4.4p5), or 0 when the last thread ended (7.26.5.5p5:
   as if `exit(EXIT_SUCCESS)`). A race-free program that registers a
   handler and ends its last thread with `thrd_exit` runs the handler on
-  both sides. The environment is foreign code compiled with the same
-  mapping (GCC's: section 7.1), so this is how its operations behave on
-  the hardware. `docs/TRUST.md` records that as a premise.
+  both sides. The environment's atomic operations have the mapping's
+  effects and ordering on the hardware (GCC's code, section 7.1, is one
+  implementation that does); `docs/TRUST.md` records that as a premise.
 
 Each rule corresponds to one or more items of 5.1. The note in
 `docs/TARGET-SEMANTICS.md` will give the correspondence item by item.
@@ -4213,7 +4218,8 @@ The source never needs to place a store before a published entry.
   `sfence`/`lfence` as ordering devices**: the compiler emits none of
   these on the paths the theorem covers. The model treats non-temporal
   moves as unsupported (`unsupported`, a stuck state that
-  `ConcNoStuckStatement` rules out).
+  `ConcNoStuckStatement` rules out except after a source prefix that goes
+  `wrong` or `envBad`).
 - **Single-copy atomicity** (decision D7). The model performs every
   access in one step, so it treats every access as indivisible. SDM
   11.1.1 guarantees that for naturally aligned accesses of up to 8
@@ -5288,8 +5294,9 @@ simulation proof, not of a particular pass:
   instruction, the span the source's RMW would write; the ordinary
   `*expected` write stays under the usual footprint rule.
 - **No movement of shared accesses across a sync event**: in the first
-  version, every atomic operation, fence and external call is a full
-  barrier to the compiler, which excludes "roach motel" motion into
+  version, every atomic operation, fence, external call and volatile
+  access (an observable event, 5.1.2.3p6, which the composition proof
+  anchors on) is a full barrier to the compiler, which excludes "roach motel" motion into
   critical sections. A later relaxation may move non-atomic accesses
   across some relaxed atomics, but not by looking at the operation's
   order tag alone: a relaxed operation can still carry synchronisation
@@ -5650,6 +5657,21 @@ the pinned runtime, writes the contract and adds the regression.
   exclusion; an intake refusal in its place would discharge the
   decision-72 blocker but not the exclusion, which goes only when the
   corollary's domain is the admitted units' or the semantics changes.
+
+**Deferred to implementation** (part A; coverage, ordering detail,
+witness-list completeness and wording, settled at the round-134
+checkpoint, for the implementing PR to fix where Lean checks the rule):
+- round 134 #6: which drains are separate transitions and which effects
+  issued inside a grouped step its linearisation absorbs, one boundary
+  for 5.2's rule and C5c's statement;
+- round 134 #10: an SC access consults the frontier for its own location,
+  an SC fence imports the whole view (1.2.5, 3.6);
+- round 134 #11: project a widened bit-field's records to one source
+  action before the replay's pair correspondence (4.4, 3.1);
+- round 134 #12: the result-used bitwise row of 7.1's table carries the
+  `_Bool` restriction;
+- round 134 #13: 7.1's executable mapping regressions go to C7c, or the
+  PR that first provides their prerequisites.
 
 ### Deferred to implementation (Part B)
 

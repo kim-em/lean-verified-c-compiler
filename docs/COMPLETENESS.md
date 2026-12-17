@@ -112,6 +112,8 @@ below) are hypotheses of the C17 corollary, not source-check reasons. The list i
   included, and with one thread live an `asm` write-only memory operand over
   atomic storage (N7). The static part of N7, an `asm` memory operand of
   `_Atomic` type, is an intake refusal;
+* `__atomic_always_lock_free` whose pointer argument is not a null
+  pointer constant (CONCURRENCY.md 1.4), a GNU extension;
 * `atomicRMWComputationOk`: a compound assignment on an `_Atomic`
   object whose operation and computation type have no `AtomicRMWOpIn`
   rule (`x += 2.0 * I` on an `_Atomic double`, a complex computation,
