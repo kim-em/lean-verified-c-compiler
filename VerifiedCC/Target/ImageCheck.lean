@@ -258,6 +258,10 @@ inductive Problem where
   /-- In a PIE: the piece at `base` ends past every loadable segment's
   pages, so the bias rule does not keep it below `2 ^ 47` (rule 4). -/
   | beyondLoads (base : Nat)
+  /-- A file the dynamic loader maps has `n` (more than one)
+  `PT_GNU_RELRO` headers, of which glibc applies only the last
+  (`relroCountProblems`). -/
+  | relroMultiple (n : Nat)
   deriving Repr, BEq
 
 instance : ToString Problem where
@@ -289,6 +293,7 @@ instance : ToString Problem where
     | .image e => s!"image: {reprStr e}"
     | .objsFit ns => s!"Open.objsFit: the foreign definition of {ns} is smaller than our units' declaration"
     | .dynReloc lo hi => s!"the dynamic loader writes [{Elf.hex lo}, {Elf.hex hi}) (a dynamic relocation), which meets our pieces"
+    | .relroMultiple n => s!"the file has {n} PT_GNU_RELRO headers: the dynamic loader applies only the last, so more than one is not supported"
     | .relroUnmapped lo hi => s!"the read-only-after-relocation range [{Elf.hex lo}, {Elf.hex hi}) (PT_GNU_RELRO) has a page no loadable segment maps"
     | .absCode a => s!"PIE: our code at {Elf.hex a} has an absolute relocation, which the load bias would change"
     | .relative a w => s!"PIE: the bias relocations at our address word {Elf.hex a}: {w}"
@@ -339,7 +344,7 @@ def place (secs : List Elf.Section) (syms : List Elf.Symbol) (u : CompiledUnit) 
       | none => throw (.anchorSection u.name l)
     | [] => throw (.anchorMissing u.name l)
     | _ => throw (.anchorAmbiguous u.name l)
-  pure { foreign := false, pieces, defs := u.defs, writable := u.writable }
+  pure { foreign := false, pieces, defs := u.defs, writable := u.writable, relro := [] }
 
 /-- `[lo, hi)` minus the intervals `ours` (sorted by start). -/
 def subtract (lo hi : Nat) (ours : List (Nat × Nat)) : List (Nat × Nat) :=
@@ -462,6 +467,26 @@ statements' `BasesAligned`, `Main.basesAligned_of_alignErrors`). -/
 def placements (units : List CompiledUnit) (ours : List Component) : List (Nat × Nat) :=
   (units.zip ours).flatMap fun (u, c) => (u.pieces.zip c.pieces).map fun (p, q) => (p.align, q.base)
 
+/-- **The ranges the dynamic loader makes read-only after relocation**:
+each `PT_GNU_RELRO`'s, when a dynamic loader maps the file, from the page
+holding `p_vaddr` to the page holding its end, exclusive. The loader maps
+a file with a `PT_INTERP`, and a shared object (an `ET_DYN` file, which
+`ld.so` protects too, without a `PT_INTERP`; docs/design/CODE-MODELS.md,
+D5). A static file's startup applies no `PT_GNU_RELRO` (PR 21's fourth
+review, docs/TRUST.md); a static PIE, an `ET_DYN` file without a
+`PT_INTERP` that is no shared object, is refused by the reader
+(`Elf.File.toRawImage`). -/
+def relroRanges (f : Elf.File) : List (Nat × Nat) :=
+  (f.segments.filter fun g => g.type == Elf.PT_GNU_RELRO &&
+      (f.segments.any (·.type == Elf.PT_INTERP) || f.header.type == Elf.ET_DYN)).map fun g =>
+    -- The loader protects the pages from the one holding `p_vaddr` up
+    -- to the one holding the end, exclusive: glibc's `_dl_protect_relro`
+    -- rounds both ends down (PR 21's fifth review), so a trailing
+    -- partial page stays writable.
+    let lo := g.vaddr / 4096 * 4096
+    let hi := (g.vaddr + g.memsz) / 4096 * 4096
+    (lo, hi)
+
 /-- `model` with the foreign pieces built by `fp` (`foreignPieces`, or
 `foreignPiecesFast`, equal to it). -/
 def modelWith (fp : RawImage → List Piece → List (Label × Nat) → List Piece) (f : Elf.File) (R : RawImage)
@@ -488,7 +513,7 @@ def modelWith (fp : RawImage → List Piece → List (Label × Nat) → List Pie
     | _ => throw [Problem.envRetMissing envRet]
   let fc : Component :=
     { foreign := true, pieces := fp R ourPieces (fsyms.map (fun s => (s.name, s.value)) ++ envLabel),
-      defs := fdefs }
+      defs := fdefs, relro := (relroRanges f).filter fun (lo, hi) => lo < hi }
   let missing := foreign.filter (fun g => !fdefs.any fun d => d.name == g.name && d.func)
     |>.map (Problem.foreignMissing ·.name)
   -- Every foreign label in code our units refer to (a call's or jump's
@@ -900,20 +925,15 @@ def relroCovered (f : Elf.File) (lo hi : Nat) : Bool :=
     (fun c (a, b) => if a ≤ c then max c b else c) lo
   hi ≤ c
 
-/-- **The ranges the dynamic loader makes read-only after relocation**:
-each `PT_GNU_RELRO`'s, when a dynamic loader runs (a `PT_INTERP`; PR 21's
-fourth review: a static file's startup applies no `PT_GNU_RELRO`,
-docs/TRUST.md), from the page holding `p_vaddr` to the page holding its
-end, exclusive. -/
-def relroRanges (f : Elf.File) : List (Nat × Nat) :=
-  (f.segments.filter fun g => g.type == Elf.PT_GNU_RELRO && f.segments.any (·.type == Elf.PT_INTERP)).map fun g =>
-    -- The loader protects the pages from the one holding `p_vaddr` up
-    -- to the one holding the end, exclusive: glibc's `_dl_protect_relro`
-    -- rounds both ends down (PR 21's fifth review), so a trailing
-    -- partial page stays writable.
-    let lo := g.vaddr / 4096 * 4096
-    let hi := (g.vaddr + g.memsz) / 4096 * 4096
-    (lo, hi)
+/-- **At most one `PT_GNU_RELRO` header** in a file the dynamic loader
+maps (docs/design/CODE-MODELS.md, D5): glibc 2.34 keeps one address and
+size, overwriting them as it walks the program headers (`dl-load.c` for a
+shared object, `rtld.c` for the main executable), so only the last header
+takes effect. The model would otherwise mark read-only pages the loader
+leaves writable. -/
+def relroCountProblems (f : Elf.File) : List Problem :=
+  let n := (relroRanges f).length
+  if n ≤ 1 then [] else [.relroMultiple n]
 
 /-- **Every page the loader protects is mapped** (PR 21's sixth review):
 the loadable segments' pages (`Segment.pages`, as the kernel maps them),
@@ -921,9 +941,11 @@ in order of their starts, cover each of `relroRanges` without a gap
 (`relroCovered`): glibc's `mprotect` of an unmapped page fails and the
 loader aborts before `e_entry`. It depends on the file alone, so the
 loader's view (`loaderProblems`, `--loader-only`) checks it too, as does
-`dynamicProblems` (PR 21's eighth review). -/
+`dynamicProblems` (PR 21's eighth review). The count of
+`PT_GNU_RELRO` headers (`relroCountProblems`) depends on the file alone
+too, so it is checked here, on both paths. -/
 def relroMapProblems (f : Elf.File) : List Problem :=
-  (relroRanges f).filterMap fun (lo, hi) => if relroCovered f lo hi then none else some (.relroUnmapped lo hi)
+  relroCountProblems f ++ (relroRanges f).filterMap fun (lo, hi) => if relroCovered f lo hi then none else some (.relroUnmapped lo hi)
 
 /-- The range `[lo, hi)` the loader makes read-only meets an executable
 loadable segment: glibc's `mprotect(PROT_READ)` takes execute permission
@@ -1938,7 +1960,7 @@ def CompiledUnit.toProgram (u : CompiledUnit) : Program x86_64 :=
     | .label l => some l
     | _ => none
   let comp : Component :=
-    { foreign := false, defs := u.defs, writable := u.writable,
+    { foreign := false, defs := u.defs, writable := u.writable, relro := [],
       pieces := u.pieces.map fun p => { foreign := false, kind := p.kind, base := 0, dirs := p.dirs } }
   let undefs := comp.refs.eraseDups
   let locals := labels.filter fun l => !Names.isLocalLabel l && !u.defs.any (·.name == l)

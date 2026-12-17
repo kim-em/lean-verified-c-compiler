@@ -42,6 +42,7 @@ def callNextI : Instr := .regular .W64 .W64 (.call (.rel (.sub (.label "next") .
 
 /-- Our unit: `main: call next; ret`. -/
 def unitM : Component where
+  relro := []
   foreign := false
   pieces := [
     { foreign := false, kind := .text, base := 0x401000,
@@ -50,6 +51,7 @@ def unitM : Component where
 
 /-- The GCC object: `next` in its `.text`, its own `count` in its `.data`. -/
 def libN : Component where
+  relro := []
   foreign := true
   pieces := [opaquePiece .text 0x401010 16 [("next", 0), (LinkTests.envRetL, 8)],
     opaquePiece .data 0x403000 4 [("count", 0)]]
@@ -58,7 +60,7 @@ def libN : Component where
 
 def cL : Linked := match link [unitM, libN] LinkTests.envRetL with
   | .ok L => L
-  | .error _ => { pieces := [], externs := [], exported := [], envRet := "" }
+  | .error _ => { relro := [], pieces := [], externs := [], exported := [], envRet := "" }
 
 theorem c_links : (match link [unitM, libN] LinkTests.envRetL with | .ok _ => true | .error _ => false) = true := by
   decide +kernel

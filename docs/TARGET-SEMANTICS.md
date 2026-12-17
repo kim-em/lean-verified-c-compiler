@@ -733,7 +733,12 @@ lowering theorems) hold.
 **The image** (`Linked.toImage st`): `exe`; externals `externs`; exported
 `exported`; `envRet`; the code `[codeLo, codeHi)` is the `.text` hull
 (first text piece to the end of the last); `readOnly` is the `.rodata`
-hull; the guard and stack are the loader's `Stack`.
+hull and the ranges the dynamic loader makes read-only after
+relocation (`Linked.relro`: the components' `Component.relro`, the
+file's `PT_GNU_RELRO` for the check's foreign component and none for
+our units, kept only where they meet no other component's piece and no
+object our units may modify, `Linked.relroKept`); the guard and stack
+are the loader's `Stack`.
 
 **Data** (`Linked.dirBytes`, `InitMem`). The bytes of our units' data
 directives: a `byteArray`'s bytes (an empty one claiming `n` bytes is

@@ -1042,13 +1042,33 @@ its boundary assumes of the other code in the process:
   returns a pointer to read-only storage; a contract that announces
   one is outside this premise (#169's twenty-first review). The pages of `PT_GNU_RELRO` after relocation never
   qualify: the loader has made them read-only (`mprotect`), and no
-  allocator hands them out. The model does not refuse such an
-  announcement itself: `Open.Ops.alloc` refuses only the image's
-  `readOnly` ranges, the `.rodata` hull (`Linked.toImage`), and the
-  foreign storage under `PT_GNU_RELRO` outside the footprint (the GOT,
-  `.dynamic`, a foreign unit's local `.data.rel.ro.local` objects) is
-  not in it. A required follow-up, before or in the PIC slice, puts
-  those ranges into `readOnly` (docs/design/CODE-MODELS.md, section 8).
+  allocator hands them out. The model refuses such an announcement
+  itself (docs/design/CODE-MODELS.md, D5). The check gives the foreign
+  component the file's `PT_GNU_RELRO` range (`Component.relro`, the
+  range `ImageCheck.relroRanges` reads, its ends rounded down to pages
+  as glibc rounds them). `Link.link` keeps it in `Linked.relro`, and
+  `Linked.toImage` makes it read-only besides the `.rodata` hull, so
+  `Open.Ops.alloc` refuses an announcement there, as it refuses one in
+  `.rodata`. That covers the foreign storage there outside the
+  footprint (the GOT, `.dynamic`, a foreign unit's local
+  `.data.rel.ro.local` objects). What replaces the former premise that
+  the environment never announces those pages is a chain of three
+  steps. First, the loader fact below: the loader protects exactly that
+  range, from one header, as the check requires
+  (`ImageCheck.relroCountProblems`), rounded as described. Second,
+  `Link.link` keeps a component's range only if it meets no other
+  component's piece and no object our units may modify
+  (`Linked.relroKept`), so no range makes our data read-only, for any
+  components, the foreign ones Theorem 1 quantifies over included.
+  Third, the linked-image check refuses every image whose
+  `PT_GNU_RELRO` range meets our pieces or an object's extent
+  (`ImageCheck.dynamicProblems`, the `relro` problem). That covers
+  every range `Link.link` would drop: an object our units may modify is
+  either ours, in our pieces, or a foreign definition at least as large
+  as our declaration (`Open.objsFit`), whose extent the check reads. So
+  a checked image drops no range,
+  and the model and the process agree on which pages are read-only
+  (the coordinator's ruling on PIC PR 2).
 - **The top-level caller** (`C.EnvSpec.topLevel`, PR 21's third review):
   the environment's calls into the units with nothing pending, and its
   `exit` and `abort` then, are checked against the top-level caller's
@@ -1486,8 +1506,8 @@ executables*) passes the linked-image check when the reader
   - makes `PT_GNU_RELRO` read-only after relocation, from the page
     holding its start to the page holding its end, exclusive (glibc's
     `_dl_protect_relro` rounds both ends down, so a trailing partial page
-    stays writable; PR 21's fifth review). The model maps it writable
-    and executable as its segments say; the check keeps our pieces,
+    stays writable; PR 21's fifth review). The model maps it
+    read-only (`Linked.relro`, above), and the check keeps our pieces,
     every object (but a PIE's `__dso_handle`, startup metadata, when our
     units do not mention it, so that nothing of ours reaches it; #169's
     fifteenth review; any other object of size 0 is refused, as a foreign
@@ -1507,10 +1527,20 @@ executables*) passes the linked-image check when the reader
     `relroExecProblems`; PR 21's eighth and ninth reviews); a range whose two ends
     round down to one page protects nothing (glibc calls no `mprotect`)
     and meets nothing (PR 21's eighth review).
-    Without a program interpreter nothing applies it: the startup code
-    of a static image is trusted not to (a static glibc's, which does, is
-    outside the check, refused for its `R_X86_64_IRELATIVE` relocations),
-    so the check ignores `PT_GNU_RELRO` there;
+    It protects only one range: glibc 2.34 keeps one address and size,
+    overwriting them as it walks the program headers (`dl-load.c` for a
+    shared object, `rtld.c` for the main executable), so only the last
+    `PT_GNU_RELRO` takes effect. The check refuses more than one in a
+    file the dynamic loader maps (`ImageCheck.relroCountProblems`),
+    rather than mark read-only pages the loader leaves writable.
+    `ld.so` applies it to the executable it starts (a `PT_INTERP`) and
+    to every shared object it loads (an `ET_DYN` file without a
+    `PT_INTERP`, which the reader admits once the shared-object check
+    lands; docs/design/CODE-MODELS.md, section 10). Without a program
+    interpreter, an executable's startup code is trusted not to apply
+    it (a static glibc's, which does, is outside the check, refused for
+    its `R_X86_64_IRELATIVE` relocations), so the check ignores
+    `PT_GNU_RELRO` there;
   - finds the executable's definitions through its hash tables, whose
     contents (which bucket holds which symbol, the Bloom filter's bits)
     are trusted to be what `ld` wrote; the reader checks only that every

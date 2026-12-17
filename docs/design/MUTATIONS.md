@@ -5132,3 +5132,25 @@ test.
 | `m50-defcov-knr-atomic` | C/AbiDomain | DefCovered: a K&R parameter recorded with an atomic passed type is covered | Target/AbiTests `not_defCovered_knr_atomic` | not measured |
 | `m50-defcov-knr-promo` | C/AbiDomain | DefCovered: every K&R parameter recorded with an atomic passed type is refused | Target/AbiTests `defCovered_knr_atomic_int` | not measured |
 | `m50-defcov-valist-atomic` | C/AbiDomain | DefCovered: an atomic va_list parameter is not a va_list parameter | Target/AbiTests `not_defCovered_atomic_vaList_body` | not measured |
+
+## RELRO ranges in the model (docs/design/CODE-MODELS.md, D5)
+
+`Link.link` keeps a component's `PT_GNU_RELRO` ranges only where they
+meet no other component's piece and no object our units may modify
+(`Linked.relroKept`), and `Linked.toImage` maps the kept ones read-only;
+the image check refuses a file with more than one `PT_GNU_RELRO` header
+(`ImageCheck.relroCountProblems`) and applies a shared object's RELRO
+without a `PT_INTERP` (`ImageCheck.relroRanges`). The anchors of
+`link-ro-none`, `img-relro-static`, `img-relro-dynamic` and
+`m4vb-link-foreign` moved with these definitions.
+
+| id | file | mutation | killing test | trusted/untrusted |
+|---|---|---|---|---|
+| `d5-relro-ro` | Target/X64/Link | toImage: the kept RELRO ranges are not read-only | LinkTests `relro_kept` | not measured |
+| `d5-relro-none` | Target/X64/Link | link: no RELRO range is kept | LinkTests `relro_kept` | not measured |
+| `d5-relro-pieces` | Target/X64/Link | relroKept: a range may meet another component's piece | LinkTests `relro_over_our_data_dropped` | not measured |
+| `d5-relro-writable` | Target/X64/Link | relroKept: a range may meet an object our units may modify | LinkTests `relro_over_writable_dropped` | not measured |
+| `d5-relro-empty` | Target/X64/Link | relroKept: an empty range is kept | LinkTests `relro_empty_dropped` | not measured |
+| `d5-relro-count` | ImageCheck | relroCountProblems: several PT_GNU_RELRO headers pass | ElfTests `relro_multiple` | not measured |
+| `d5-relro-count-map` | ImageCheck | relroMapProblems: the header count is not checked | ElfTests `relro_multiple` | not measured |
+| `d5-relro-shared` | ImageCheck | relroRanges: a shared object without PT_INTERP has no RELRO | ElfTests `relro_shared_object` | not measured |

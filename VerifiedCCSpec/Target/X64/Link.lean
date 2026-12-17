@@ -169,6 +169,15 @@ structure Component where
   the layout like every other, so the table follows the code through
   relocation. Ignored for a foreign component. -/
   vols : List (Label × VolAcc) := []
+  /-- The ranges `[lo, hi)` of the component that the dynamic loader
+  makes read-only after relocation (`PT_GNU_RELRO`, its ends rounded to
+  pages as glibc rounds them; docs/design/CODE-MODELS.md, D5): for the
+  foreign component, the GOT, `.dynamic` and any foreign
+  `.data.rel.ro`; none for one of our units. The link keeps those that
+  meet no other component's piece and no object our units may modify
+  (`Linked.relroKept`), and they join the image's read-only data
+  (`Linked.toImage`). -/
+  relro : List (Nat × Nat)
 
 namespace Component
 
@@ -285,6 +294,9 @@ structure Linked where
   /-- The table of our units' volatile accesses (`Component.ownVols`, in
   link order): the open process's `Open.Image.vol`. -/
   vols : List (Label × VolAcc) := []
+  /-- The ranges the dynamic loader makes read-only after relocation
+  that the link keeps (`Linked.relroKept`, in link order). -/
+  relro : List (Nat × Nat)
 
 /-! ## Symbol resolution -/
 
@@ -607,7 +619,8 @@ foreign functions our units call as the boundary's externals, our
 exported functions, the environment's return label, the `.text` range as
 the code, the `.rodata` range as read-only data (the hull of the
 `.rodata` pieces, gaps included: docs/C-SEMANTICS.md, *Restrictions*,
-12), and the loader's stack. -/
+12), with the ranges the dynamic loader makes read-only after relocation
+(`relro`, `PT_GNU_RELRO`), and the loader's stack. -/
 def toImage (st : Stack) : Image where
   exe := L.exe
   extArity g := L.externs.lookup g
@@ -618,9 +631,32 @@ def toImage (st : Stack) : Image where
   guardLo := st.guardLo
   stackLo := st.stackLo
   top := st.top
-  readOnly := if L.ofKind .rodata = [] then [] else [L.hull .rodata]
+  readOnly := (if L.ofKind .rodata = [] then [] else [L.hull .rodata]) ++ L.relro
 
 end Linked
+
+/-- The extents `[a, a + n)` in `L` of the objects our units may modify
+(`Component.writable`), those with an address. -/
+def Linked.writableExtents (L : Linked) (cs : List Component) : List (Nat × Nat) :=
+  ((cs.filter (!·.foreign)).flatMap Component.writable).filterMap fun (l, n) =>
+    (L.addr l).map fun a => (a.toBitVec.toNat, a.toBitVec.toNat + n)
+
+/-- **The ranges the dynamic loader makes read-only that the link
+keeps** (`PT_GNU_RELRO`; docs/design/CODE-MODELS.md, D5): each
+component's nonempty ranges (`Component.relro`) that meet no piece of
+another component and no object one of our units may modify
+(`Component.writable`, at its address in `L`). A foreign component
+could otherwise make our units' data read-only, and a store the source
+permits would then be refused. A dropped range leaves the model less
+read-only than the process; the linked-image check refuses every image
+whose `PT_GNU_RELRO` would be dropped (`ImageCheck.dynamicProblems`:
+it meets our pieces or an object's extent), so for a checked image
+nothing is dropped. -/
+def Linked.relroKept (cs : List Component) (L : Linked) : List (Nat × Nat) :=
+  cs.zipIdx.flatMap fun (c, i) => c.relro.filter fun (lo, hi) =>
+    lo < hi &&
+      !(cs.zipIdx.any fun (c', j) => j != i && c'.pieces.any fun p => lo < p.hi && p.base < hi) &&
+      (L.writableExtents cs).all fun (a, b) => b ≤ lo || hi ≤ a
 
 /-- **Static linking, as the model sees it.** Resolve the components'
 symbols (`winner`), erase preempted definitions, place the pieces in
@@ -633,7 +669,10 @@ stuck). The names are all those mentioned (`Component.mentions`), not
 only the undefined ones (`Component.refs`): a unit's call of a weak
 function it defines itself binds to the foreign winner when that
 definition loses (PR 18's third review). No object our units may modify
-overlaps the read-only data (`LinkError.readOnlyObject`). Fails with
+overlaps the `.rodata` hull (`LinkError.readOnlyObject`). The ranges the
+components mark read-only (`Component.relro`) are kept only where they
+meet no other component's piece and no object our units may modify
+(`Linked.relroKept`), so that none makes our data read-only. Fails with
 every error found, including those of `Linked.wfErrors`. -/
 def link (cs : List Component) (envRet : Label) : Except (List LinkError) Linked :=
   let names := (cs.flatMap (·.defs)).map (·.name) |>.eraseDups
@@ -651,7 +690,9 @@ def link (cs : List Component) (envRet : Label) : Except (List LinkError) Linked
       exported := wins.filterMap fun (f, d) => if !f && d.func then some d.name else none
       envRet
       symbols := wins.map (·.2)
-      vols := (cs.filter (!·.foreign)).flatMap Component.ownVols }
+      vols := (cs.filter (!·.foreign)).flatMap Component.ownVols
+      relro := [] }
+  let L : Linked := { L with relro := Linked.relroKept cs L }
   let env := if pieces.any fun p => p.foreign && p.kind == .text && envRet ∈ p.labels then []
     else [LinkError.envRet envRet]
   let noArity := ((cs.filter (!·.foreign)).flatMap Component.mentions).eraseDups.filterMap fun l =>
@@ -722,6 +763,7 @@ def Linked.single (code : Program) [l : Kraken.WellFormedLayout code] (externs :
   externs
   exported
   envRet
+  relro := []
 
 theorem int64_ofNat_toNat (x : Int64) : Int64.ofNat x.toBitVec.toNat = x := by
   apply Int64.toBitVec_inj.mp

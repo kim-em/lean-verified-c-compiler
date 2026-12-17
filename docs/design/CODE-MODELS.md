@@ -635,17 +635,20 @@ Each implementation PR links with GCC's toolchain and runs the result:
 PIC shared libraries (`-fpic`, `-shared`) are section 10, with their own
 PR series.
 
-**Required follow-up, before or in the PIC slice: `PT_GNU_RELRO` in the
-model** (the coordinator, on #169's eighteenth to twentieth reviews).
-`Linked` carries the image's nonempty `PT_GNU_RELRO` ranges, which the
-check fills, and `Linked.toImage`'s `readOnly` includes them besides
-the `.rodata` hull, so that the model refuses an environment allocation
-there (`Open.Ops.alloc`) as the process would. Until then, that the
-environment never announces those pages is a premise in docs/TRUST.md
-(*External contracts*): the foreign storage there outside the
-footprint (the GOT, `.dynamic`, a foreign unit's local
-`.data.rel.ro.local` objects) is not otherwise kept out of an
-announcement.
+**`PT_GNU_RELRO` in the model** (the coordinator, on #169's eighteenth
+to twentieth reviews; done in PR 2 of the PIC series, D5). A component
+carries its nonempty `PT_GNU_RELRO` ranges (`Component.relro`, which the
+image check fills from `ImageCheck.relroRanges`), and `Link.link` keeps
+each range that meets no other component's piece and no object our
+units may modify (`Linked.relroKept`, into `Linked.relro`).
+`Linked.toImage`'s `readOnly` includes the kept ranges besides the
+`.rodata` hull, so that the model refuses an environment allocation
+there (`Open.Ops.alloc`) as the process would. The link drops, rather
+than refuses, a range that meets our storage: Theorem 1 proves that the
+link succeeds for every foreign set `ForeignFor` allows, and the image
+check already refuses any real image with such a range
+(`ImageCheck.dynamicProblems`), so a checked image drops none
+(docs/TRUST.md, *External contracts*).
 
 ## 9. Decisions
 
@@ -1422,21 +1425,25 @@ exception or keeps the old interception rule alive.
   before any code. The draft says that the library's own calls to
   functions it defines are not interposable (D1), unlike GCC's default
   `-fPIC`.
-* **D5. `PT_GNU_RELRO` in the model comes first** (section 8's required
-  follow-up): a library's GOT and `.dynamic` lie in it. `Linked` carries
-  the image's `PT_GNU_RELRO` ranges, and `readOnly` includes them. The
+* **D5. `PT_GNU_RELRO` in the model comes first** (section 8; done in
+  PR 2): a library's GOT and `.dynamic` lie in it. `Linked` carries
+  the image's `PT_GNU_RELRO` ranges, and `readOnly` includes them. A
+  range that meets another component's piece or an object our units may
+  modify is dropped by the link (`Linked.relroKept`; the coordinator's
+  ruling on PR 2, replacing a link refusal, which Theorem 1 rules out),
+  and refused by the image check. The
   ranges are offsets in the image that move with the load bias, as the
-  pieces do. `ld.so` protects a shared object's `PT_GNU_RELRO` pages
-  too, so the protection check (`ImageCheck.relroRanges`, which today
-  reads the ranges only with `PT_INTERP`) applies to the shared-object
-  case, which has no `PT_INTERP`. `relroRanges` collects every
+  pieces do (`Linked.rebase`). `ld.so` protects a shared object's `PT_GNU_RELRO` pages
+  too, so the protection check (`ImageCheck.relroRanges`, which
+  read the ranges only with `PT_INTERP` before PR 2) applies to the
+  shared-object case (`ET_DYN`), which has no `PT_INTERP`. `relroRanges` collects every
   `PT_GNU_RELRO` header, but glibc 2.34 keeps one address and size, and
   overwrites them as it walks the headers: in `dl-load.c` for a shared
   object, and in `rtld.c` for the main executable. Only the last header
   takes effect. The check therefore refuses more than one
   `PT_GNU_RELRO` header in every dynamically loaded image, executable
   or shared object, rather than mark pages read-only that the loader
-  leaves writable. It is a trusted PR.
+  leaves writable (`ImageCheck.relroCountProblems`). It is a trusted PR.
 
 ### Constraints
 

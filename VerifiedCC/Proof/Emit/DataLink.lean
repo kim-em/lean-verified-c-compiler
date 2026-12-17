@@ -709,15 +709,20 @@ theorem rodata_readOnly {L : Link.Linked} (h : L.wfErrors = []) (st : Link.Linke
       simp only; omega
 
 /-- **Writable data**: in a well-formed linked program, no byte of a
-`.data` or `.bss` piece is read-only in its image. -/
+`.data` or `.bss` piece outside the ranges the loader makes read-only
+(`Linked.relro`) is read-only in its image. -/
 theorem data_not_readOnly {L : Link.Linked} (h : L.wfErrors = []) (st : Link.Linked.Stack) {p : Link.Piece}
-    (hp : p ∈ L.pieces) (hk : p.kind = .data ∨ p.kind = .bss) {a : Nat} (h1 : p.base ≤ a) :
+    (hp : p ∈ L.pieces) (hk : p.kind = .data ∨ p.kind = .bss) {a : Nat} (h1 : p.base ≤ a)
+    (hrel : ∀ r ∈ L.relro, a < r.1 ∨ r.2 ≤ a) :
     ¬ (L.toImage st).ReadOnlyAt a := by
   rintro ⟨r, hr, hr1, hr2⟩
+  simp only [Link.Linked.toImage, List.mem_append] at hr
+  rcases hr with hr | hr
+  case inr => rcases hrel r hr with h' | h' <;> omega
   have hs := wf_sorted h
   by_cases hne : L.ofKind .rodata = []
-  · simp [Link.Linked.toImage, hne] at hr
-  · simp only [Link.Linked.toImage, hne, ite_false, List.mem_singleton] at hr
+  · simp [hne] at hr
+  · simp only [hne, ite_false, List.mem_singleton] at hr
     subst hr
     unfold Link.Linked.hull at hr2
     revert hr2

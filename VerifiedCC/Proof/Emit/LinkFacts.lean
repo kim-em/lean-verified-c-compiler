@@ -370,19 +370,30 @@ theorem link_writable_not_readOnly {cs : List Link.Component} {envRet : Kraken.L
   simp only [List.isEmpty_iff, List.append_eq_nil_iff] at he
   have hro := he.2
   subst hL
+  have hmem : (l, n) ∈ (cs.filter (!·.foreign)).flatMap Link.Component.writable := List.mem_flatMap.mpr ⟨c, List.mem_filter.mpr ⟨hc, by simp [hf]⟩, hw⟩
   rintro ⟨r, hr, h1, h2⟩
-  simp only [Link.Linked.toImage] at hr
-  split at hr
-  · simp at hr
-  · rename_i hne
-    simp only [List.mem_singleton] at hr
-    subst hr
-    simp only [hne, ↓reduceIte, List.filterMap_eq_nil_iff] at hro
-    have := hro (l, n) (List.mem_flatMap.mpr ⟨c, List.mem_filter.mpr ⟨hc, by simp [hf]⟩, hw⟩)
-    simp only [ha] at this
-    split at this
-    · omega
-    · cases this
+  simp only [Link.Linked.toImage, List.mem_append] at hr
+  rcases hr with hr | hr
+  · split at hr
+    · simp at hr
+    · rename_i hne
+      simp only [List.mem_singleton] at hr
+      subst hr
+      simp only [hne, ↓reduceIte, List.filterMap_eq_nil_iff] at hro
+      have := hro (l, n) hmem
+      simp only [ha] at this
+      split at this
+      · omega
+      · cases this
+  · -- A kept range meets no object our units may modify
+    -- (`Linked.relroKept`).
+    obtain ⟨⟨c', i⟩, -, hr⟩ := List.mem_flatMap.mp hr
+    obtain ⟨-, hk⟩ := List.mem_filter.mp hr
+    simp only [Bool.and_eq_true, List.all_eq_true] at hk
+    have := hk.2 (a.toBitVec.toNat, a.toBitVec.toNat + n)
+      (List.mem_filterMap.mpr ⟨(l, n), hmem, by rw [Option.map_eq_some_iff]; exact ⟨a, ha, rfl⟩⟩)
+    simp only [Bool.or_eq_true, decide_eq_true_eq] at this
+    omega
 
 theorem emit_writable {o : Opts} {u : Mx.Unit} {alloc : Mx.Func → Assignment} {obj : Obj}
     (h : emit o u alloc = .ok obj) : obj.writable = (emitUnit o u alloc).writable := by
