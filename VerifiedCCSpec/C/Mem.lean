@@ -685,6 +685,19 @@ inductive ExposeFrags : Mem → List AByte → Mem → Prop
   | fragDead {m m' p i bs} : ¬ LivePtr m (m.norm p) → ExposeFrags m bs m' → ExposeFrags m (.frag p i :: bs) m'
   | other {m m' b bs} : (∀ p i, b ≠ .frag p i) → ExposeFrags m bs m' → ExposeFrags m (b :: bs) m'
 
+/-- `p` is not a pointer into a block beyond its end: a pointer into a
+block within it or one past its end (`PtrToInt`'s offset check), or any
+other pointer (issue #309). -/
+def PtrInBlock (m : Mem) : Ptr → Prop
+  | .blk b off => ∃ blk, m.blocks b = some blk ∧ off ≤ blk.size
+  | _ => True
+
+/-- Every live pointer fragment of `bs` is of a pointer `PtrInBlock`
+holds of, so exposing `bs` can fail only at `Expose` (issue #309: the
+resource fallbacks that a failed exposure reaches ask it). -/
+def FragsInBlock (m : Mem) (bs : List AByte) : Prop :=
+  ∀ p i, (.frag p i : AByte) ∈ bs → LivePtr m (m.norm p) → PtrInBlock m (m.norm p)
+
 inductive RevealPtr (m : Mem) : Ptr → Mem → Prop
   | blk {b off m' a} : Reveal m b m' a → RevealPtr m (.blk b off) m'
   | addr {a} : RevealPtr m (.addr a) m

@@ -1499,13 +1499,15 @@ inductive Step : State → Option Event → State → Prop
       Step (.stmt .null (.initRest b ty (.zero path :: rest) k) a stk m) none
         (.stmt .null (.initRest b ty rest k) a stk m')
   /-- The zero step of a bit-field member (C17 6.7.9p10, p21) whose
-  storage unit is within the object (`BFInit`) but whose write fails
-  (`Mem.BFWrite`), as when the pointer fragments of the bytes it keeps
-  bits of cannot be exposed (explicit restriction: docs/C-SEMANTICS.md,
+  storage unit is within the object (`BFInit`), and the pointer
+  fragments of the bytes it keeps bits of within their blocks
+  (`FragsInBlock`), but whose write fails (`Mem.BFWrite`): those
+  fragments cannot be exposed (explicit restriction: docs/C-SEMANTICS.md,
   *Restrictions*, 1 (b); issue #309): undefined. A unit beyond the
   object (no `BFInit`) has no step, as for `initZeroBF`. -/
   | initZeroBFUB {b ty path rest k a stk m off bf} :
       bfSubobject L.target (L.comps a.unit) ty path.toList = some (off, bf) → BFInit m b off bf →
+      (∀ blk, m.blocks b = some blk → m.FragsInBlock (bfKept bf 0 (Mem.bfBytes blk bf off))) →
       (¬ ∃ m', m.BFWrite bf b off 0 m') →
       Step (.stmt .null (.initRest b ty (.zero path :: rest) k) a stk m) none .wrong
   /-- A bit-field's initialiser, already converted to the field's declared

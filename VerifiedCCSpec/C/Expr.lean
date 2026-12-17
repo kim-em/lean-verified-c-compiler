@@ -3208,13 +3208,14 @@ inductive RedUB (X : Ctx) : RExpr → Mem → Prop
       LitSlots x ty hs →
       RedUB X (.op (.compoundLit x steps) ty (.val .void fp :: .val v hfp :: hs)) m
   /-- A compound literal's first pending step, a zero step of a bit-field
-  (`Red.litZeroBF`), whose storage unit is within the object (`BFInit`)
-  but whose write fails (`Mem.BFWrite`), as when the pointer fragments
-  of the bytes it keeps bits of cannot be exposed (restriction 1 (b),
-  issue #309), is undefined, as `Step.initZeroBFUB`. -/
+  (`Red.litZeroBF`), whose storage unit is within the object (`BFInit`),
+  and the pointer fragments of the bytes it keeps bits of within their
+  blocks (`FragsInBlock`), but whose write fails (`Mem.BFWrite`), is
+  undefined (restriction 1 (b), issue #309), as `Step.initZeroBFUB`. -/
   | litZeroBFUB {x steps rest ty fp h hs m b lv path off bf} : X.act.locals x = some b →
       X.act.localVar x = some lv → steps.toList = .zero path :: rest →
       bfSubobject X.L.target (X.L.comps X.act.unit) lv.type path.toList = some (off, bf) → BFInit m b off bf →
+      (∀ blk, m.blocks b = some blk → m.FragsInBlock (bfKept bf 0 (Mem.bfBytes blk bf off))) →
       (¬ ∃ m', m.BFWrite bf b off 0 m') → LitSlots x ty hs →
       RedUB X (.op (.compoundLit x steps) ty (.val .void fp :: h :: hs)) m
   -- builtins2: `__builtin_sqrt`, which is not in `NodeInSlice`.
