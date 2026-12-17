@@ -12,7 +12,7 @@ Every decision is collected in section 10 with its resolution.
 memory model and its mechanisms: section 1 except item 13 of 1.2, the
 generic channel definition at the opening of 2.2, sections 3, 4 and 5,
 7.1, 7.3, part of section 8, and section 10. Part B (this PR, stacked on
-part A) adds item 13 of 1.2 and items 29 and 30, the corollary sentences at the ends of items 11 and 28 and a sentence of item 15, then 2.1, the rest of 2.2 (the keys in detail
+part A) adds item 13 of 1.2, items 29 and 30 and the later departures (31 to 36), the corollary sentences at the ends of items 11 and 28 and a sentence of item 15, then 2.1, the rest of 2.2 (the keys in detail
 and the per-function contracts), 2.3 to 2.6, section 6, 7.2, the rest of
 section 8, and sections 9, 11 and 12.
 
@@ -355,7 +355,12 @@ anyway; section 5.3 and 7.2 give the argument.
    into the copy register, from which the atomic update takes the
    abstract bytes it writes, so that a pointer stored through the helper
    keeps its fragments. Such a call's environment operation (2.6) has
-   the object's block, offset and width, so it is the same location
+   the object's block, offset and width, **taken from the call's pointer
+   arguments at entry** (their block and offset, not their address), and
+   so has each caller buffer's access: if a peer ends the block's
+   lifetime while the call is pending, the helper's access gets 1.2.10's
+   lifetime verdict, even when a new object occupies the address
+   (6.2.4p2). It is the same location
    (3.2) as the inline accesses and shares their modification order. It
    is not a mixed-size access. On the target, the sized helpers follow
    the pinned runtime's paths, not the inline mapping of 7.1:
@@ -891,12 +896,20 @@ blocking* the follow-up that lifts the refusal.
   for an object that is not both naturally aligned and of 1, 2, 4 or 8
   bytes
   (the generic helpers at other sizes, the 16-byte sized entry points).
-  This subsumes 1.2.13's partial-word and mixed-path refusal.
+  Intake refuses what the types show; an address found misaligned only
+  at run time gets the settled misalignment verdict at the access
+  (`wrong`, 6.3.2.3p7), not this refusal. This subsumes 1.2.13's partial-word and mixed-path refusal.
 - **N6. Pointer compare-exchange across a pointee's death**, in an
   execution: an inline compare-exchange whose saved `*expected` operand
   is a pointer whose pointee was live at the expected-read phase and
   whose lifetime has ended before the comparison (only another thread
   can end it, 4.1).
+- **N7. Inline assembly while another thread is live**, in an
+  execution: an `asm` statement entered while another thread is live.
+  The inherited `asmEnter` invalidates write-only memory operands at
+  entry and runs `AsmContract.pre` on `Mem.envView`, neither of which
+  is right with a peer running; with one thread live the sequential
+  rules apply unchanged.
 
 **Known imprecisions (interim).** In these cases the design drops an
 observable `volatile` event that C17 requires, until a named fix. None
@@ -2384,7 +2397,7 @@ the machine is an `LTS (CState × List TEvent) TEvent`, so `Behaves`,
 section). Its rules cite the paragraphs of 5.1.2.4 and 7.17 they
 implement. A **validation theorem** then proves each finite execution of
 the machine **that meets the corollary's hypotheses** (stated below and
-listed in 6.2; among them, that it reaches no narrowing verdict of 1.4, N2, N3, N4 or N6)
+listed in 6.2; among them, that it reaches no narrowing verdict of 1.4, N2, N3, N4, N6 or N7)
 consistent with an axiomatic transcription of C17's 5.1.2.4 and 7.17.3–4
 (`C17Exec.Consistent`, written paragraph by paragraph from the C17
 wording, outside the trusted base). **Consistency is claimed for the
@@ -2478,7 +2491,7 @@ covered as a memory-model execution. Both claims are about the program
 `atomic_init` as a relaxed store (1.2.12), and the runtime orders the
 frontend makes `seq_cst` (1.2.14); and they exclude
 executions that access a zero-size allocation's result (1.2.19),
-executions that reach a **narrowing verdict** of 1.4 (N2, N3, N4 or N6: among them, atomic accesses to two overlapping `_Atomic` members of a foreign union), executions in which a
+executions that reach a **narrowing verdict** of 1.4 (N2, N3, N4, N6 or N7: among them, atomic accesses to two overlapping `_Atomic` members of a foreign union), executions that make an atomic access to an object defined `volatile` in a foreign component (1.4's imprecision, N1), whose volatile event the trace drops (6.7.3p7), executions in which a
 **folded lock-free query's argument** would, evaluated as C17 requires,
 race or be undefined (1.2.15), and executions with **any
 compare-exchange whose comparison covers padding or other undefined
@@ -2823,7 +2836,7 @@ of its source and writes of its destination, a list's operations) before
 it chooses the verdict, and a separately scheduled phase (a pending
 write, a later event) is its own step, so a prefix that stops before it
 does not count it. **The precedence spans every check of the access**,
-not only the race check: the race check, the narrowing checks (1.4, N2, N3, N4 and N6) and the lifetime check of the step are all evaluated
+not only the race check: the race check, the narrowing checks (1.4, N2, N3, N4, N6 and N7) and the lifetime check of the step are all evaluated
 before the verdict is chosen, and any `prog`-with-`prog` violation among
 them gives `wrong`. **A failure that is not a pair** (a lifetime or
 narrowing violation of one access, an undefined operation of the unit)
@@ -2832,8 +2845,13 @@ one gives `wrong` whatever else the step finds, an `env` one
 `envWrong` unless a `prog` failure or a `prog`-with-`prog` pair is also
 found. A failure **computed from a value** that a raced read returned
 (`g += 1` after an unordered foreign write of `INT_MAX`, R12) is not
-independent of that race: the race decides the verdict. Accesses the
-step would make after its first failure are not made and not checked.
+independent of that race: the race decides the verdict. **Races do not stop the checks**: the race findings of every access
+the step reaches accumulate, so a later, disjoint access's
+`prog`-with-`prog` race gives `wrong` even after an earlier access's
+race with an `env` write (5.1.2.4p35, 7.1.4p5). Only a failure that
+prevents a later access (an operand that does not resolve, an undefined
+evaluation) stops the step: accesses after it are not made and not
+checked.
 The check looks at the records of both
 origins, so a unit's read that races with an earlier write the
 environment made on its own account is `envWrong`, as the reverse order
@@ -2969,8 +2987,10 @@ happens-before. `scF` is a global view, the `seq_cst` frontier:
   `max (view ℓ) (scF ℓ)`: the last `seq_cst` modification preceding in
   S, or later (p6; strengthening 1.2.4);
 - a `seq_cst` fence, which is also an acquire and a release fence, first
-  joins `acqPend` (3.5), then joins `t`'s view into `scF`, then `scF` into `t`'s
-  view. This gives p9 (a read after a fence reads the last `seq_cst`
+  joins `acqPend` and sets `relFence` from the joined state (3.5),
+  then joins `t`'s view into `scF`, then `scF` into `t`'s view, so the
+  release snapshot does not include the frontier import, which
+  constrains only `t`'s later reads (7.17.4p2, 7.17.3p9–11). This gives p9 (a read after a fence reads the last `seq_cst`
   modification before the fence in S, or later), p10 (a read in S after
   a fence reads the stores sequenced before the fence, or later), and
   the third case of p11 (fence to fence). It also gives strengthening
@@ -3324,8 +3344,9 @@ hypothesis on the environment, `PreLocal`, beside `LibatomicOK`: each
 `Contract.pre` gives the same answer on two memories that differ only
 in state another thread can change (the bytes of locations it can
 access, and the liveness and bookkeeping of blocks it can free or
-allocate). The three Part B statements bind `PreLocal` with
-`LibatomicOK`. **The journal is hidden from contracts.** `Contract.pre` sees
+allocate). `AsmContract.pre` needs no such premise: no inline assembly
+runs while another thread is live (1.4, N7). The three Part B statements
+bind `PreLocal` with `LibatomicOK`. **The journal is hidden from contracts.** `Contract.pre` sees
 `Mem.envView`, which already erases `extDefs` so that a contract cannot
 tell two memories apart by bookkeeping (`docs/C-SEMANTICS.md`, *The
 environment*). PR C3 erases `journal` in `envView` too, with the lemma
@@ -3381,9 +3402,16 @@ choices:
 
 One requirement is new:
 - **R12. Undefined behaviour of an atomic operation is checked against
-  the history entry the operation reads.** `Step.atomicUB` has no
-  `AtomicAcc` label today: it holds when some `AtomicStep` from the
-  given memory is undefined (`x += 1` on an `_Atomic int` that holds
+  the history entry the operation reads.** `Step.atomicUB` (no defined `AtomicStep`
+  from the given memory) and `Step.atomicUBSome` (a defined step exists
+  but an alternative outcome is undefined: a weak compare-exchange's
+  spurious failure into a read-only `expected`,
+  `AtomicUBSome.casFailBack`; a floating write-back that does not
+  convert, `AtomicUBSome.farithBack`, 6.3.1.4p1) have no `AtomicAcc`
+  label today; the concurrent machine labels both, with the same
+  eligible-entry and access evidence below. `Step.atomicUB`
+  holds when the operation has no defined `AtomicStep` from the given
+  memory (`x += 1` on an `_Atomic int` that holds
   `INT_MAX`, 6.5.16.2p3). In the concurrent machine the memory is the
   view memory, and the value an atomic read sees is chosen from the
   history (3.4), not taken from the latest bytes. **Two kinds of
@@ -3732,7 +3760,9 @@ Steps:
   entry". Inside the oldest group, any entry may go first, which is the
   latitude 11.2.4.1 gives a fast-string operation's stores. Buffers are
   FIFO and `mem` is single, so every processor sees one thread's writes
-  in one order, and any two stores in one order.
+  in one order, and any two stores in one order to every processor other
+than their writers (a writer reads its own store by forwarding, 5.1;
+SDM 11.2.2).
 - **environment.** As in `Open.Step`, per thread, with the operations of
   2.6 interpreted by the mapping of 7.1. An event's `ops` list is
   applied in order, one operation after another, within the one step.
@@ -3789,8 +3819,11 @@ Steps:
       (`__atomic_store_4` is an `xchg` even for a relaxed store), so
       they drain, unlike the units' inline relaxed and release stores
       (7.1). A load is a plain `mov` with no drain;
-    - **the exact-width exchange writes `*ret` after its release**, so
-      the result can still be buffered at return.
+    - **the generic exact-width exchange (`__atomic_exchange` on a
+      1-, 2-, 4- or 8-byte object) writes `*ret` after its locked
+      operation**, whatever the C order, so the result can still be
+      buffered at return (the sized `__atomic_exchange_4` returns it in
+      `%eax`).
 
     **Mappings are page-granular.** `Open.Ops.alloc` does not
     change mappings: it requires the allocation's bytes to be mapped
@@ -4043,7 +4076,9 @@ the target mapping are kept apart**:
   drained. It also requires, as target bookkeeping like Part B 2.4's
   reuse check, that no other thread's buffer holds a store to the page
   (the allocator's silent writes after a `free`, Part B 2.4, among
-  them); otherwise it is the environment's violation. No pending store
+  them); otherwise the unmapping violates the allocator contract, an
+  environment violation (`EnvViolation`) that excuses the guarantee from
+  that step, as `envWrong` does. No pending store
   of a race-free program is discarded;
 - **another thread's pending stores** to the region do not happen
   before the deallocation: on x86-TSO a store that happens before an
@@ -4057,7 +4092,7 @@ the target mapping are kept apart**:
 - the target model is still total there: a drain of a byte that is no
   longer mapped is discarded, and one into a region mapped again writes
   into it, as the hardware would. Both happen only after the source has
-  gone `wrong` or `envWrong`, so the refinement does not constrain them;
+  gone `wrong` or `envWrong`, or after that unmapping violation, so the refinement does not constrain them;
   after `envWrong` the safety proof is excused by the environment's
   violation, not by program undefined behaviour.
 
@@ -4556,12 +4591,13 @@ execution only under these hypotheses, each stated in 3.1:
   refuses side effects and atomic operations in the argument, and the
   rest cannot be seen statically);
 - lifetime-end verdicts are lifetime violations, not races (1.2.10);
-- it reaches no narrowing verdict of 1.4 (N2, N3, N4 or N6: a cross-unit
+- it reaches no narrowing verdict of 1.4 (N2, N3, N4, N6 or N7: a cross-unit
   atomic access in a union with a `volatile` member, a mixed-size or
   overlapping access to atomic storage, or in-place reallocation or
   unmapping of it, while another thread is live, or a pointer
   compare-exchange whose saved `*expected` pointee dies between its
-  phases), which C17 defines and the model leaves out;
+  phases, or inline assembly entered while another thread is live),
+  which C17 defines and the model leaves out;
 - every library call's **memory accesses are the ones C17 gives it**.
   An execution that takes a documented runtime departure that changes
   a call's accesses is outside the corollary, because a race that C17
@@ -4697,7 +4733,9 @@ functions, the fences among them, follow 5.2's helper rule). It is what GCC 11.5
   10.
 
 `mov` followed by `mfence` is not used for a `seq_cst` store: the
-mapping is GCC's `xchg`, which the mixed-compiler runs (8) rely on.
+mapping is GCC's `xchg`. The mixed-compiler runs (8) check only that
+both compilers put the `seq_cst` barrier on the same side (store or
+load); the instruction itself is checked by the lowering check (C5).
 
 **A fault inside a compare-exchange loop.** The loop computes the
 candidate before its `lock cmpxchg`, so for signed `/=` with a runtime
@@ -4986,7 +5024,8 @@ simulation proof, not of a particular pass:
   7.1): deferred to PR C5b.
 - **Channels are not barriers, granularity and boundaries** (2.2,
   1.2.11, 5.2): deferred to PR C5b.
-- **Bit-fields (R9)**: distinct bit-fields of one run race; fields
+- **Bit-fields (R9)**: unordered accesses to distinct bit-fields of one
+  run, at least one a write, race; fields
   split by a zero-width bit-field, or a bit-field and an ordinary member
   sharing a storage unit, do not: the race cases need the concurrent
   machine and are deferred to PR C4a (4.4); the regression that both

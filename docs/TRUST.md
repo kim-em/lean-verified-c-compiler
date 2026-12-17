@@ -1276,12 +1276,22 @@ concurrency PRs land.
   the model.** The store orders the
   design relies on are stated with it, one per helper: the 1-, 2-,
   4- and 8-byte store, exchange, RMW and compare-exchange are locked
-  whatever the order; the exact-width exchange writes `*ret` after its
-  release. For a named call, intake and dispatch ensure that only
+  whatever the order; the generic exact-width exchange writes `*ret`
+  after its locked operation, whatever the C order. For a named call, intake and dispatch ensure that only
   naturally aligned objects of 1, 2, 4 and 8 bytes reach an
   object-access helper (CONCURRENCY.md 1.4, N5); a call through an
   environment-supplied pointer has no recorded site for that check, and
   the same width and alignment are an execution premise of it.
+- **Single-copy atomicity and fast strings are abstracted**
+  (CONCURRENCY.md 5.4, D7): the model performs every access, and every
+  store of a fast-string instruction, once and indivisibly. SDM 11.1.1
+  guarantees that only for naturally aligned accesses of up to 8 bytes,
+  unaligned ones within a cache line and locked instructions, and SDM
+  11.2.4.1 lets a fast-string store be repeated or reordered within the
+  instruction. The difference is observable only to a concurrent
+  conflicting access, which is a source race charged by the two
+  accesses' origins (3.3), so the theorem's guarantee does not depend on
+  it.
 - **Named entry points bind to the pinned runtime**: every direct call
   that gets a named entry point's contract (the generic and sized
   helpers, the lock-free query, the flag functions and the fences)
