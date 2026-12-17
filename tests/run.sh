@@ -1556,13 +1556,17 @@ if plt=$(mktemp -d); then
   lint_cannot "$plt/inpst.sh"
   printf "cat <<\$'\\\\u00E9'\nbody\n\\\\u00E9\nyes x | grep -q x\n" > "$plt/hduni.sh"
   lint_cannot "$plt/hduni.sh"
-  # 0>& 0, 0>&"0" and <& 0 leave stdin on the pipe, and $'\c?' is DEL.
+  # 0>& 0, 0>&"0" and <& 0 leave stdin on the pipe; a delimiter with a
+  # decoded DEL or 0x01, which Bash escapes, fails closed (Codex round 17).
   printf 'yes x | { grep -q x 0>& 0; }\nyes x | { grep -q x 0>&"0"; }\nyes x | { grep -q x <& 0; }\n' > "$plt/fd0.sh"
+  got=$("$root/scripts/pipefail-lint.sh" "$plt/fd0.sh" < /dev/null 2>&1 | sed 's|^.*/||; s|: .*||' | tr '\n' ' ')
+  [ "$got" = "fd0.sh:1 fd0.sh:2 fd0.sh:3 " ] \
+    && pass "#104: the lint reads 0>& 0, 0>&\"0\" and <& 0 as leaving stdin" \
+    || fail "#104: the lint reports '$got' for fd0.sh"
   printf "cat <<\$'\\\\c?'\nbody\n\177\nyes x | grep -q x\n" > "$plt/hddel.sh"
-  got=$("$root/scripts/pipefail-lint.sh" "$plt/fd0.sh" "$plt/hddel.sh" < /dev/null 2>&1 | sed 's|^.*/||; s|: .*||' | tr '\n' ' ')
-  [ "$got" = "fd0.sh:1 fd0.sh:2 fd0.sh:3 hddel.sh:4 " ] \
-    && pass "#104: the lint reads 0>& 0, 0>&\"0\" and <& 0 as leaving stdin, and \$'\\c?' as DEL" \
-    || fail "#104: the lint reports '$got' for fd0.sh and hddel.sh"
+  lint_cannot "$plt/hddel.sh"
+  printf "cat <<\$'E\\\\cAF'\nbody\nEF\n" > "$plt/hdsoh.sh"
+  lint_cannot "$plt/hdsoh.sh"
   # Codex round 11 on PR #206: (esac) and a|esac are patterns; an
   # expansion in a delimiter is one piece of it, blanks and all; a
   # descriptor copied from the pipe (3>&0) leaves it stdin; $'\c\\' is one
@@ -1650,6 +1654,19 @@ if plt=$(mktemp -d); then
   lint_cannot "$plt/hdcmd2.sh"
   printf 'printf x | value=$( { yes y | grep -q y; } ) # pipefail-ok: printf writes one byte\n' > "$plt/subpipe3.sh"
   lint_cannot "$plt/subpipe3.sh"
+  # Codex round 17 on PR #206: an arithmetic for header keeps its do; a
+  # locale-translated command name is an expansion (reported unsupported);
+  # a command substitution in a double-quoted delimiter, and a process
+  # substitution as one, fail closed.
+  printf 'yes x | for ((i=0;i<1;i++)); do grep -q x; done\n' > "$plt/forarith.sh"
+  printf 'yes x | $"grep" -q x\n' > "$plt/locgrep.sh"
+  got=$("$root/scripts/pipefail-lint.sh" "$plt/forarith.sh" "$plt/locgrep.sh" < /dev/null 2>&1 | sed 's|^.*/||; s|: .*||' | tr '\n' ' ')
+  [ "$got" = "forarith.sh:1 locgrep.sh:1 " ] && pass "#104: the lint follows for ((...)); do, and \$\"grep\" is reported" \
+    || fail "#104: the lint reports '$got' for forarith.sh and locgrep.sh"
+  printf 'cat <<"$( : )"\n$(:)\nyes | grep -q y\n' > "$plt/hddqcmd.sh"
+  lint_cannot "$plt/hddqcmd.sh"
+  printf 'cat << <( : )\n<(:)\nyes | grep -q y\n' > "$plt/hdpsub.sh"
+  lint_cannot "$plt/hdpsub.sh"
   printf 'producer | grep -q pat\n' > "$plt/nogit/mode=other.sh"
   got=$(cd "$plt/nogit" && "$root/scripts/pipefail-lint.sh" mode=other.sh); r=$?
   [ "$r" -eq 1 ] && [ "$got" = "mode=other.sh:1: producer | grep -q pat" ] \

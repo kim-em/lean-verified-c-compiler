@@ -41,18 +41,25 @@
 # inside it. Every file is scanned, whether or not it sets pipefail
 # itself, because a sourced helper inherits pipefail from its caller.
 #
-# The subset it follows: it fails the scan (exit 2, `cannot scan`) on a
-# piped group, subshell, process substitution or compound command opened
-# inside a frame that already reads a pipe (`a | { b | { ...; }; }`, `a |
-# while ...; do b | if ...; fi; done`), on a here-document opened inside a
-# command, process or backquote substitution, on an input process
-# substitution in a command or frame that reads a pipe, on an extended
-# (extglob) case pattern or a line continued inside a case pattern, on an
-# operator split by a continued line (`<\` then `<EOF`, `;\` then `;`), on a
-# here-document still pending while a substitution is open across lines
-# (`cat <<END "$(...` then `)"`), and on a
-# here-document delimiter that is continued, has a non-ASCII `\u` escape,
-# or has a quote in an expansion, rather than model them.
+# The subset it follows: it fails the scan (exit 2, `cannot scan`),
+# rather than model them, on
+# - a piped group, subshell, process substitution or compound command
+#   opened inside a frame that already reads a pipe (`a | { b | { ...; };
+#   }`, `a | while ...; do b | if ...; fi; done`);
+# - a pipeline of its own inside a substitution whose command or frame
+#   reads a pipe (`printf x | v=$(a | b)`), and an input process
+#   substitution there;
+# - a here-document opened inside a command, process or backquote
+#   substitution, or still pending while a substitution is open across
+#   lines (`cat <<END "$(...` then `)"`);
+# - a here-document delimiter that is continued, is empty or a process
+#   substitution, has a command substitution, a quote in an expansion, a
+#   non-ASCII `\u` escape or a decoded 0x01 or 0x7f byte (which Bash
+#   escapes);
+# - an extended (extglob) case pattern, or a line continued inside a case
+#   pattern;
+# - an operator split by a continued line (`<\` then `<EOF`, `;\` then
+#   `;`), and a `\c` escape of a backslash in `$\047...\047`.
 #
 # What it does not follow, it reports as `unsupported (...)`, with the
 # same exemption: a grep after a pipe run through a wrapper (timeout,
@@ -394,9 +401,11 @@ function hdword(line, i,   n, c, q, nul, x, m, v) {
   while (i <= n) {
     c = substr(line, i, 1)
     # $\047...\047 with its escapes decoded (`<<$\047EO\\\047F\047` ends at EO\047F).
-    if (q == "$") { if (c == "\047") { q = ""; nul = 0 } else if (c == "\\" && i < n) { i = ansiesc(line, i); if (AV == "\000") nul = 1; else if (!nul) HDW = HDW AV; continue } else if (!nul) HDW = HDW c; i++; continue }
+    if (q == "$") { if (c == "\047") { q = ""; nul = 0 } else if (c == "\\" && i < n) { i = ansiesc(line, i); if (AV == "\001" || AV == "\177") HDX = 1; if (AV == "\000") nul = 1; else if (!nul) HDW = HDW AV; continue } else if (!nul) HDW = HDW c; i++; continue }
     # In double quotes a backslash goes only before $, `, " or \ (Codex
     # round 7 on PR #206: <<"E\qF" ends at E\qF).
+    # (A command substitution in double quotes too: Codex round 17.)
+    if (q == "\"" && ((c == "$" && substr(line, i + 1, 1) == "(") || c == "`")) { HDX = 1; return n + 1 }
     if (q != "") { if (c == q) q = ""; else if (q == "\"" && c == "\\" && i < n) { i++; HDW = HDW (index("$`\"\\", substr(line, i, 1)) ? "" : "\\") substr(line, i, 1) } else HDW = HDW c; i++; continue }
     if (c == "$" && i < n && substr(line, i + 1, 1) == "\047") { q = "$"; HDQW = 1; i += 2; continue }
     if (c == "$" && i < n && substr(line, i + 1, 1) == "\"") { i++; continue }
@@ -429,6 +438,9 @@ function hdword(line, i,   n, c, q, nul, x, m, v) {
   # A quote still open at the end of the line continues the word on the
   # next (Codex round 5 on PR #206).
   if (q != "") HDCONT = 1
+  # No word (`<< <( : )`, a process substitution): not followed (Codex
+  # round 17 on PR #206).
+  if (HDW == "" && !HDQW) HDX = 1
   return i
 }
 function scanline(line,    n, i, c, t, k, two, three, join, x, v, m, fd, toin, hs) {
@@ -503,6 +515,8 @@ function scanline(line,    n, i, c, t, k, two, three, join, x, v, m, fd, toin, h
       if (two == "$(") { addc("\001"); pushcode("cmd", inpiped(owner())); i += 2; continue }
       if (two == "${") { addc("\001"); push("param"); i += 2; continue }
       if (two == "$\047") { addq(); push("ansi"); i += 2; continue }
+      # A locale-translated string is an expansion (Codex round 17 on PR #206).
+      if (two == "$\"") { addc("\001"); addq(); push("dq"); i += 2; continue }
       # A parameter expansion is marked, not a literal $ (#104).
       if (substr(line, i + 1, 1) ~ /[A-Za-z_0-9@*#?$!-]/) { addc("\001"); i++; continue }
       addc(c); i++; continue
@@ -527,7 +541,7 @@ function scanline(line,    n, i, c, t, k, two, three, join, x, v, m, fd, toin, h
       if (CASE[k] > 0 && (two == ";;" || two == ";&")) { sep(";;"); CS[k, CASE[k]] = "pat"; CP[k, CASE[k]] = 0; i += 2; if (substr(line, i, 1) == "&") i++; continue }
       sep(";"); i++; while (i <= n && index(";&", substr(line, i, 1))) i++; continue }
     if (c == "(") {
-      if (!INW[k] && NW[k] == 0 && two == "((") { push("arith"); AP[d] = 2; i += 2; continue }
+      if (!INW[k] && NW[k] == 0 && two == "((") { FV[k] = 0; push("arith"); AP[d] = 2; i += 2; continue }
       # `in(` opens the first pattern (Codex round 12 on PR #206).
       if (INW[k] && !QW[k] && W[k] == "in" && CASE[k] > 0 && CS[k, CASE[k]] == "hdr") { endword(); CP[k, CASE[k]] = 1; i++; continue }
       if (INW[k]) { pushcode("par", 0); i++; continue }     # an array or the () of a function
