@@ -1196,12 +1196,23 @@ copy's, and neither kind of copy turns a known bit into an unknown one. `Ptr` st
   adds no variation today lacks (a per-use choice would let `if (p->b)
   sink(10 / p->b);` divide by zero where today's fixed fill cannot), and
   the C-SEMANTICS entries for fixed bit-field values stay (section 6).
-  It may drop only behaviours C17 excludes (a bit-field copy keeps
-  today's choice, above, since narrowing it would drop one C17
-  allows). PR 4's
+  It may drop behaviours C17 excludes, and behaviours a named
+  more-defined entry already excludes today when PR 4 only carries that
+  entry's choice through value reads and copies (amendment to ruling
+  (i), coordinator, 2026-12-17): in an uninitialised `union { unsigned
+  char c; struct { unsigned a:32; } s; } v`, after 42 is written to
+  byte 1 and then `v.c = 1`, `out = v.s.a` for an exported `out` passes
+  42 in byte 1 to the environment, where today's wholly indeterminate
+  read lets it see any byte; the kept 42 is c17-9's choice (6.2.6.1p7),
+  whose C-SEMANTICS text names this propagation. A bit-field copy still
+  keeps today's choice, above, since narrowing it is a different
+  outcome. PR 4's
   body tabulates every behaviour it adds or drops relative to today,
   each with its C17 citation: added ones must be ones C17 allows, dropped
-  ones ones C17 excludes, and anything else is a stop; a compiler proof
+  ones ones C17 excludes or ones a named entry already excludes (the row
+  citing the entry's anchor and its clause, and the entry's C-SEMANTICS
+  text extended to name the value reads and copies it now fixes, so its
+  retirement PR knows what it retires), and anything else is a stop; a compiler proof
   (the `Lower`/`Lc` simulations) that a dropped behaviour breaks is
   fixed in PR 4, not avoided by weakening the lemma, and Correctness.lean's
   statement text stays untouched (coordinator, 2026-12-17). The lemma
