@@ -943,7 +943,11 @@ names another, and that PR may refine, merge or replace them.
   library defines) does not exclude this. So another premise in
   docs/TRUST.md, stated at the boundary, says that each import slot a
   modelled call from our units uses resolves to callable environment
-  code outside our pieces. Other slots are not constrained: GCC's CRT
+  code outside our pieces. Callability holds at each use, not only at
+  resolution: at every modelled call through the slot, its destination
+  is mapped and executable. A destination that lost execute permission
+  after binding would fault after the stub's jump, where `Open` records
+  a normal call out. Other slots are not constrained: GCC's CRT
   has weak `GLOB_DAT` imports such as `__gmon_start__` and
   `_ITM_registerTMCloneTable`, which glibc may resolve to zero, and a
   plain `gcc -shared` link must satisfy the premise.
@@ -1008,11 +1012,21 @@ names another, and that PR may refine, merge or replace them.
   announced, an export that casts away `const` and stores through the
   pointer would make a store that C17 6.7.3p6 leaves undefined, and the
   model would allow it. Announcing a `const`-defined object is
-  therefore the environment's contract violation. Carrying source-level
-  writability in the announcement is the later alternative, through
-  Kim's review with the D4 text. Once announced, a stack buffer
-  is a shared object, and it must keep its contents between calls
-  except for listed writes. Today, at the top level, `Open.bound` is
+  therefore the environment's contract violation. So is announcing a
+  `volatile`-defined one in the first slice. If a caller passes
+  `(int *)&x` for a `volatile int x`, the export gets an unqualified
+  writable block, and the access that C17 6.7.3p6 leaves undefined (a
+  volatile object through a non-volatile lvalue) would pass unseen,
+  defeating the qualifier checks that docs/design/C17-PROFILE.md plans.
+  Carrying source-level qualifiers in the announcement is the later
+  alternative, through Kim's review with the D4 text. Once announced,
+  a stack buffer is a shared object. It must keep its contents between
+  calls except for listed writes, and it must stay mapped with the
+  access the contract grants it (read and write) until the
+  announcement ends. A host that removed write permission from the
+  page while the announcement lives would make a store that the source
+  permits fault on the machine, and that is the environment's contract
+  violation too. Today, at the top level, `Open.bound` is
   the fixed stack top, `Open.Scribble` allows unlisted changes below
   it, and `Open.EnvMem` runs it again after the listed operations. The
   draft therefore keeps `Scribble` off every live announced range.
