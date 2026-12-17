@@ -3621,6 +3621,7 @@ VerifiedCC/Proof/Progress/Pres.lean passes to `plugRet_GR`).
 | `vla-decay-member-layout` | C/Expr | decayExtent: a member asks its element type's alignment, not the layout's member alignment | VerifiedCC/C/SemTestsVla `member_decay_packed_layout` | not measured |
 | `vla-member-path-min` | C/Expr | memberPathAlign: a member asks its own alignment, not the least along its chain (a packed ancestor is ignored) | VerifiedCC/C/SemTestsVla `member_decay_packed_ancestor` | not measured |
 | `vla-member-path-derefaddr` | C/Expr | memberPathAlign: the chain stops at *& ((*&o.in).bytes asks bytes' own alignment) | VerifiedCC/C/SemTestsVla `member_decay_packed_ancestor` | not measured |
+| `vla-elem-path-addr` | C/Expr | elemPathAlign: an address of a designator is not followed ((*(0, &s.a[0])) asks the row's kept alignment) | VerifiedCC/C/SemTestsVla `member_row_decay_addr` | not measured |
 | `vla-elem-path-comma` | C/Expr | elemPathAlign: a comma expression's value is not followed ((*((void)0, s.a)) asks the row's kept alignment) | VerifiedCC/C/SemTestsVla `member_row_decay_comma` | not measured |
 | `vla-elem-path-chain` | C/Expr | elemPathAlign: only one pointer addition over the decay is followed ((*(s.a + 1 + 0)) asks the row's kept alignment) | VerifiedCC/C/SemTestsVla `member_row_decay_chain` | not measured |
 | `vla-row-decay-path` | C/Expr | decayExtent: a row of an array member asks its kept alignment, not the member's along its chain | VerifiedCC/C/SemTestsVla `member_row_decay_align` | not measured |

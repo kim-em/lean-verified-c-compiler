@@ -2565,8 +2565,12 @@ block-scope `static` one) are `vmDecl x` and `vmStatic g T`,
 which do nothing at run time. `sizeof` of a VLA is `vlaSizeof T size`,
 and arithmetic on a pointer to a VLA is `vmPtrAdd p i elemSize sub` and
 `vmPtrDiff p q elemSize`, with the element size an expression too
-(C17 6.5.6p10's example, `p += 1; (*p)[2] = 99; n = p - a;`, its steps
-composed: `vla_std_example`). The
+(C17 6.5.6p10's example, `p += 1; (*p)[2] = 99; n = p - a;`: its steps
+in one memory, the advance, the store's address from `p`'s new value
+through `*p` and the row's decay, the store, the subtraction and the
+read, `vla_std_example` and `vla_std_example_row`, and the frontend's
+nodes for it, `frontend_std_example`; not one run of the elaborated
+function, as no test here runs a parsed program). The
 bounds' blocks are listed by the blocks that declare them, as for any
 object. The arrays' blocks are listed by none: they begin at `vlaAlloc`.
 C17 forbids a jump into the scope of an identifier of variably
@@ -8083,7 +8087,8 @@ checked for compatibility (*Type compatibility*).
   __attribute__((aligned(64)))`) asks the row's 4, since `s.a[1]` is at
   offset 12 (`member_row_decay_align`; `(*(s.a + 1 + 0))` asks what
   `s.a[1]` asks, `member_row_decay_chain`, and so does `(*((void)0,
-  s.a))`, through a comma expression, `member_row_decay_comma`). The intake refuses packed
+  s.a))`, through a comma expression, `member_row_decay_comma`, and
+  `(*(0, &s.a[0]))`, through an address, `member_row_decay_addr`). The intake refuses packed
   structures (tests/lean/StructsTests.lean, `struct
   __attribute__((packed)) s { char c; int a; } g;` is `slice.type`), as
   well as VLAs. A conversion to a

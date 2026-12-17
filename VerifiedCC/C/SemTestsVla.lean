@@ -971,7 +971,8 @@ theorem vm_ptr_diff_value :
     (fun _ _ ha hb => by cases ha; cases hb; trivial)
 
 /-- C17 6.5.6p10's example, composed on `int a[4][n]` with `n = 3`
-(block 0, rows of 12 bytes), on operands of `p`'s type `int (*)[n]`
+(block 1, rows of 12 bytes, the bound saved in block 0: `mRowsB`, the
+memory of `vla_std_example_row`, which computes the store's address), on operands of `p`'s type `int (*)[n]`
 (`rowPE`), with the element size evaluated (12) and the store's
 address computed from `p`'s new value (12, plus 2 `int`s): `p = a; p +=
 1;` advances `p` one row (`vmPtrAdd`), `(*p)[2] = 99;` stores 99 at `a[1][2]` (offset 20), and
@@ -980,19 +981,22 @@ address computed from `p`'s new value (12, plus 2 `int`s): `p = a; p +=
 def a12E : Ast.Expr := .mk (.intConst 0) intTy .lvalue default
 /-- An operand of `p`'s type `int (*)[n]`. -/
 def rowPE : Ast.Expr := .mk (.intConst 0) (.mk (.pointer vlaTy) {} none) .rvalue default
-def mEx : Mem := match mRows.blocks 0 with
-  | some blk => (mRows.commit (.blk 0 20) true).update 0 (Mem.setBytes blk 20 ((bytesOfInt 4 99).map .int))
-  | none => mRows
+/-- The memory of the example: the bound `n` saved (block 0 holding
+3), and `a` in block 1, 48 bytes. -/
+def mRowsB : Mem := (m0.alloc 48 16).1
+def mEx : Mem := match mRowsB.blocks 1 with
+  | some blk => (mRowsB.commit (.blk 1 20) true).update 1 (Mem.setBytes blk 20 ((bytesOfInt 4 99).map .int))
+  | none => mRowsB
 
 theorem vla_std_example :
-    Red ctxV (.op (.vmPtrAdd rowPE ptrE sizeE false) intTy [.val (.ptr (.blk 0 0)) [], .val (.int 1) [], .val (.int 12) []])
-        mRows (.val (.ptr (.blk 0 12)) []) mRows ∧
-      Red ctxV (.op (.assign a12E idxE) intTy [.loc (.blk 0 20) [], .val (.int 99) []]) mRows
-        (.val (.int 99) ([] ++ [] ++ [⟨true, 0, 20, 4, false, false, lvRepr a12E⟩])) mEx ∧
-      Red ctxV (.op (.vmPtrDiff rowPE rowPE sizeE) longTy [.val (.ptr (.blk 0 12)) [], .val (.ptr (.blk 0 0)) [],
+    Red ctxV (.op (.vmPtrAdd rowPE ptrE sizeE false) intTy [.val (.ptr (.blk 1 0)) [], .val (.int 1) [], .val (.int 12) []])
+        mRowsB (.val (.ptr (.blk 1 12)) []) mRowsB ∧
+      Red ctxV (.op (.assign a12E idxE) intTy [.loc (.blk 1 20) [], .val (.int 99) []]) mRowsB
+        (.val (.int 99) ([] ++ [] ++ [⟨true, 1, 20, 4, false, false, lvRepr a12E⟩])) mEx ∧
+      Red ctxV (.op (.vmPtrDiff rowPE rowPE sizeE) longTy [.val (.ptr (.blk 1 12)) [], .val (.ptr (.blk 1 0)) [],
         .val (.int 12) []]) mEx (.val (.int 1) []) mEx ∧
-      Red ctxV (.op (.conv .lvalue a12E false false) intTy [.loc (.blk 0 20) []]) mEx
-        (.val (.int 99) ([] ++ [⟨false, 0, 20, 4, false, false, lvRepr a12E⟩])) mEx :=
+      Red ctxV (.op (.conv .lvalue a12E false false) intTy [.loc (.blk 1 20) []]) mEx
+        (.val (.int 99) ([] ++ [⟨false, 1, 20, 4, false, false, lvRepr a12E⟩])) mEx :=
   ⟨.vmPtrAdd (noConflict_empty _ (by simp)) (by exact .blk rfl rfl rfl (by decide) (by decide) (by decide)),
    .assign (f₁ := []) (f₂ := []) (c := .int 4 true) (al := 4) rfl rfl (noConflict_empty _ (by simp))
      (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ _ _ rfl (by decide) (by decide))) rfl rfl rfl)
@@ -1000,17 +1004,16 @@ theorem vla_std_example :
    .vmPtrDiff (o₁ := 12) (o₂ := 0) (noConflict_empty _ (by simp)) (.blk ⟨_, rfl, rfl, rfl⟩) (by decide)
      (by decide) rfl (by decide)
      (fun _ _ ha hb => by cases ha; cases hb; exact ⟨fun x y hx hy => Option.some.inj (hx.symm.trans hy), trivial⟩),
-   loadE (c := .int 4 true) (al := 4) (b := 0) (off := 20) rfl rfl
+   loadE (c := .int 4 true) (al := 4) (b := 1) (off := 20) rfl rfl
      (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ _ _ rfl (by decide) (by decide))) rfl
        (.int (ints := [99, 0, 0, 0]) (SemTestsVolatile.exposeInts _ [99, 0, 0, 0]) rfl))⟩
 
-/-- The address of `(*p)[2]` in that example, from `p`'s new value: with
-the bound `n` saved (block 0 holding 3) and `a` in block 1, `*p` for `p`
+/-- The address of `(*p)[2]` in that example, from `p`'s new value, in
+the same memory (`mRowsB`): `*p` for `p`
 at `a[1]` (offset 12) designates the row there, which decays at its
 exact size from the saved bound (12 bytes, `vlaExact`) to a pointer to
 its first element at offset 12, and `+ 2` (element size 4) gives offset
 20, `a[1][2]`, where the store above writes. -/
-def mRowsB : Mem := (m0.alloc 48 16).1
 def starP : Ast.Expr := .mk (.deref rowPE false) vlaTy .lvalue default
 def elemPE : Ast.Expr := .mk (.conv .arrayDecay starP false false) (.mk (.pointer intTy) {} none) .rvalue default
 
@@ -1593,6 +1596,16 @@ theorem member_row_decay_comma :
     decayExtent LVr2 actA mAp (derefRow (commaRow sA2)) = (32, 1) ∧
       decayExtent LVr2 actA mAp (derefRow (addRow (commaRow sA2) 1 false)) = (32, 1) ∧
       decayExtent LVr2 actA mAp (derefRow (commaRow (dz rowPtrR))) = (32, 32) := ⟨rfl, rfl, rfl⟩
+
+/-- And through an address: `(*(0, &s.a[0]))` and `(*(&s.a[0] + 1))`
+ask 1 (`elemPathAlign` of `&x` is `memberPathAlign` of `x`), while
+`(*(0, &r))` for a row `r` that is not a member asks 32. -/
+def addrRow (x : Ast.Expr) : Ast.Expr := .mk (.addrOf x) rowPtrR .rvalue default
+
+theorem member_row_decay_addr :
+    decayExtent LVr2 actA mAp (derefRow (commaRow (addrRow (derefRow sA2)))) = (32, 1) ∧
+      decayExtent LVr2 actA mAp (derefRow (addRow (addrRow (derefRow sA2)) 1 false)) = (32, 1) ∧
+      decayExtent LVr2 actA mAp (derefRow (commaRow (addrRow (dz rowR)))) = (32, 32) := ⟨rfl, rfl, rfl⟩
 
 /-- A conversion to a pointer to a VLA of structures asks no alignment
 (`ptrAlign` 1: it has no composite table): `(struct S (*)[n])((char *)&a
