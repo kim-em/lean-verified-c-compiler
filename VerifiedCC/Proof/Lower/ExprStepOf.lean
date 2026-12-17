@@ -63,8 +63,8 @@ theorem headOf_setsFrom (n : Nat) (es : List AExpr) (i : Instr) : HeadOf (Overfl
   | cons e es => obtain ⟨t, e⟩ := e; exact trivial
 
 /-- **A head's own code starts with an instruction or an `ite`**, or is
-the `trap` of `__builtin_trap()`. -/
-theorem OwnAt.headOf {k n c r n'} (ho : Own X G ρ m k n c r n') :
+the `trap` of `__builtin_trap()`; at either flag. -/
+theorem OwnAt.headOf {fl : Bool} {k n c r n'} (ho : OwnAt X G ρ m fl k n c r n') :
     HeadOf c ∨ ∃ ty nm fe, k = .op (.builtin .trap ⟨[]⟩ nm fe) ty [] ∧ c = [.trap] := by
   cases ho with
   | cond h =>
@@ -82,6 +82,7 @@ theorem OwnAt.headOf {k n c r n'} (ho : Own X G ρ m k n c r n') :
   | logNot _ hc | toBool _ hc => left; cases hc <;> exact trivial
   | logRight _ _ _ hsb => left; cases hsb <;> exact trivial
   | trap => exact .inr ⟨_, _, _, rfl, rfl⟩
+  | fltConv _ _ _ _ hst _ => left; cases hst <;> exact trivial
   | _ => exact .inl trivial
 
 /-- A step of a statement of an operand's code, in the lowered memory,

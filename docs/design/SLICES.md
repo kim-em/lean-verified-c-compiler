@@ -570,7 +570,7 @@ Their semantics is `Red.overflow` (*Builtins* in `docs/C-SEMANTICS.md`).
   split) and `mul_range` its range. The match has two new states: the
   operands' code running (`MRAt.overflow`, with `MArgs`) and the `set`s
   running on values (`MRAt.ovfTail`, `OvfTail`), and C steps at the store
-  (`Proof/Lower/ExprOverflow.lean`, `ovf_heads`). Operands that are not
+  (`Proof/Lower/ExprOverflow.lean`, `ovf_headsAt`). Operands that are not
   two integers and a pointer, or whose accesses conflict, and a store
   with no lowered step, make C go wrong.
 
@@ -626,7 +626,7 @@ Its semantics is `Red.memcpy` and, for 0 bytes,
   is empty.
 * In the proofs, `MRAt.memcpy` (with `MArgs`) matches the operands' code
   running, and `CopyHead` the `copy` (`Proof/Lower/ExprMemcpy.lean`,
-  `copy_heads`): C catches up on the operands, and the `copy`'s step is
+  `copy_headsAt`): C catches up on the operands, and the `copy`'s step is
   C's `Red.memcpy` or `Red.memcpyZero` (`copyLen_eq`: the lowered size is
   the C one). Operands that are not two pointers, or whose accesses
   conflict, and a `copy` with no step, make C go wrong. `Bridge/Instr.lean`
