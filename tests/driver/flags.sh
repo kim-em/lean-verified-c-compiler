@@ -956,12 +956,13 @@ done
 #   A staged link that writes no output (a linker query) fails after the
 #   link: the same, for C and for .S beside a recorded object (#378's
 #   twenty-first review).
-rm -rf "$work"; cp -a "$tmpl" "$work"; (cd "$work" && "$cc" -c du2.c -o du2.o)
+rm -rf "$work"; cp -a "$tmpl" "$work"; (cd "$work" && "$cc" -c du2.c -o du2.o) || fail "-c du2.c: the fixture is not compiled"
 for args in "-fvcc-require-image-check du.c -Wl,--target-help" "solo.S du2.o -Wl,--version"; do
   rm -f "$work/app.d"; echo old > "$work/app.d"; cp "$work/app.d" "$out/du.seed"
   # shellcheck disable=SC2086
   if (cd "$work" && "$cc" -MD $args -o app.d > /dev/null 2>"$out/du.err"); then fail "-MD $args -o app.d: accepted"
-  elif cmp -s "$work/app.d" "$out/du.seed"; then pass "-MD $args -o app.d, a staged query: the earlier app.d is left as it was"
+  elif ! grep -q "the linker wrote no output\|the linker wrote no map" "$out/du.err"; then fail "-MD $args -o app.d: not refused after the link: $(tail -1 "$out/du.err")"
+  elif cmp -s "$work/app.d" "$out/du.seed"; then pass "-MD $args -o app.d, a staged query: refused after the link, the earlier app.d left as it was"
   else fail "-MD $args -o app.d, a staged query: app.d replaced ($(head -1 "$work/app.d"); $(head -1 "$out/du.err"))"; fi
 done
 rm -f "$tmpl/du.c" "$tmpl/du2.c"
