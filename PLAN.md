@@ -1717,7 +1717,12 @@ frontend, report it to `lean-c-frontend` as an issue.
       the constant-overflow check, which covers unused system-header
       definitions too) on the whole frozen unit before pruning, with
       their facts kept for every definition, and the others, such as the
-      volatile-designator check, on the pruned unit. A test checks
+      volatile-designator check, on the pruned unit; a check's scope is
+      separate from its stage (the `for`-clause function-declaration
+      check runs before pruning, and the written-member-alignment check
+      runs after it but over the original syntax tree), so their facts
+      are kept for every definition, and an unused system-header helper
+      the source path rejects is rejected here too. A test checks
       rejection parity on an unused header definition. Pruning is keyed by the per-definition pruning
       origins the frozen AST carries (every contributing occurrence of a
       file, with its role: a tentative `static int x;` in a system
@@ -1727,8 +1732,10 @@ frontend, report it to `lean-c-frontend` as an issue.
       below runs on programs that both paths accept. Every public entry
       point that takes a frozen AST, and the image check's replay, checks
       it with the frontend's `WellTyped` checker first, as the driver
-      does after elaboration, since `compileProgram` alone accepts ASTs
-      that describe no valid C program. The unit record of
+      does after elaboration, and checks the pruned unit again, as the
+      driver also does (the theorem and `LinkedFrom` name the post-intake
+      unit), since `compileProgram` alone accepts ASTs that describe no
+      valid C program. The unit record of
       a frozen AST names the AST by its hash and records the effective
       code-generation settings (code model, visibility, per-function and
       per-data sections and the optimisation level), and the unit tag:
@@ -1905,7 +1912,12 @@ frontend, report it to `lean-c-frontend` as an issue.
         `DF_1_PIE` for `ET_DYN`, and the checker falls back to executable
         startup as its boundary label. So this needs a shared-object
         reader and a checked dynamic-load model, with the RELRO
-        follow-up (`docs/design/CODE-MODELS.md`). Milestone 6 already
+        follow-up (`docs/design/CODE-MODELS.md`), and checked dynamic
+        exports: `ImageCheck.dynamicProblemsWith` rejects every `.dynsym`
+        definition inside a compiled piece today, which neither the reader
+        nor hidden-symbol localization lifts, so exporting a `lean-cc`
+        entry from the `.so` is an explicit dependency of the PIC slice
+        and of this exit. Milestone 6 already
         promises PIC shared libraries as checked images, and that design
         requires the RELRO model before or with PIC, so the baseline
         `.so` reader, the dynamic-load model and RELRO land in milestone
@@ -2097,7 +2109,12 @@ frontend, report it to `lean-c-frontend` as an issue.
         (FOLLOWUP-7) in every IR and the target, with their refinement
         proof;
       - milestone 9's atomics, for C that includes `<stdatomic.h>`, and
-        its TLS, for the runtime's `PT_TLS` in Lake's default link;
+        its TLS, for the runtime's `PT_TLS` in Lake's default link; for
+        the milestone 12 bootstrap on rc1 also atomic structure members,
+        with their intake, initialisation and lowering (`lean_once_cell_t`
+        globals initialised with `LEAN_ONCE_CELL_INITIALIZER` have two
+        `_Atomic(int)` members, which `Slice.memberOk` and
+        `Slice.linkFree` reject);
       - milestone 9's inline-assembly lowering with AbiMatch cases for
         assembly entry, steps and return, before `toImage` covers
         callbacks from a pending assembly block; until then the image
@@ -2129,6 +2146,12 @@ frontend, report it to `lean-c-frontend` as an issue.
         environment one); this slice accepts noreturn declarations and
         calls through every IR with their proofs, tested against the
         unmodified pinned `lean.h`;
+      - the EmitC fixtures' header search profile, pinned: if it uses
+        rc1 `leanc`'s bundled `include/clang` root, that needs
+        kim-em/lean-c-frontend#213 (`cpp.if-syntax` failures there) and
+        an intake exception for the bundled `<stddef.h>`'s `max_align_t`
+        spelling (today's exception matches GCC's only); otherwise the
+        profile names a compatible root;
       - `<math.h>` for C that includes `lean.h`. Unless all four Clang
         elementwise min/max builtins are advertised, `lean.h` includes
         it, and the toolchain's bundled sysroot lacks it. The fixtures
@@ -2180,8 +2203,9 @@ frontend, report it to `lean-c-frontend` as an issue.
         until visibility lands it requires the refusal naming
         `-fvisibility=hidden` (milestone 5's exit), then the intake's
         refusal of the function-pointer parameters until function-pointer
-        intake and indirect-call lowering land, and only once all three
-        have landed a successful build that passes the project's own tests, as
+        intake and indirect-call lowering land, then the refusal of
+        `(ini_reader)fgets` until that cast's lowering lands, and only
+        once all four have landed a successful build that passes the project's own tests, as
         Testing item 3 requires (this milestone's); a runner that tests
         the `lean-cc` build against untouched pinned baselines (inih's own
         script calls `gcc` and rewrites them; round 23);
