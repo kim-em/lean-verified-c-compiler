@@ -1008,6 +1008,28 @@ result at either flag (`lowR_void`, for the chosen operand of a `void`
 combined floating redexes and the assembly are the rest of floats PR
 3b-2.
 
+**Status (floats PR 3b-2f, the floating combined redexes).** A
+floating compound assignment (`Red.fcompound`) and a floating `++`/`--`
+(`Red.fincDec`) step between their lowered load and store as the
+integer ones do (`Proof/Lower/CombinedFlt.lean`): the stages
+(`FCompStage`, `FIncStage`) hold the values each lowered instruction
+chose, the conversion to the computation type (`itof`, `fconv`),
+`farith`, and the conversion back (`ftoi`, `fconv`), and the lowered
+`store` is C's step with the same choices (`C.FltConv`, `C.FltArith`;
+`conv_lcv`, `lcv_conv`). An instruction with no step makes C's redex
+undefined: a result with no conversion back to the lvalue's type is
+`RedUB.fcompoundBack` (`int i = 0; i += 3e9;`, C17 6.3.1.4p1), and
+otherwise the load's result has no completion (`CombinedLoadUB`, now
+also for `Red.fcompound` and `Red.fincDec`, from `RedUB.placed`). The
+conversion kinds are `Typed`'s (`usualArith` to the computation type,
+`assign` back, `fcomp_kinds`). The mid-stage relations are indexed by
+the flag (`MidHAt`, `MidRAt`, with the floating redexes at `true`), and
+so are their steps (`MidHAt.step`) and the combined heads' loads
+(`own_enter`, `EnterOK`). The statements of the seams themselves
+(`MidEnter`, `MidStep`) and the expression match they serve (`MidM`,
+`exprMatch`) are still at `false`; they are the assembly, the rest of
+floats PR 3b-2.
+
 The progress invariant these take, `Progress.GE`/`GR`, does not yet
 admit the floats slice: it has no floating constant, and `NodeOK` no
 call with a floating argument or result. With the flag the theorems

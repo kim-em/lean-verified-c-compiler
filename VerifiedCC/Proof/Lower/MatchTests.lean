@@ -42,7 +42,12 @@ the lowering (`LowerTests.lean`) do not reach:
   not of a signed one (`MRAt.fltConv` carries the operand's `ValOk`);
 - a floating value converted to `unsigned char` is the lowering's
   `ftoi` of the type's width and signedness (`fltToInt_S`), and
-  `(unsigned char)300.0` is undefined in both (C17 6.3.1.4p1).
+  `(unsigned char)300.0` is undefined in both (C17 6.3.1.4p1);
+- in a floating compound assignment, the lowered conversion back is C's
+  (`lcv_conv`): `2.5` to `int` is `2`; and `3e9` has none to `int` in C
+  either (`conv_lcv`), the `RedUB.fcompoundBack` of `int i; i += 3e9`
+  (C17 6.3.1.4p1); the conversion of `16777217` to `float` rounds to
+  `16777216` in both (6.3.1.4p2).
 
 Owner: lane A (`Lower.correct`).
 -/
@@ -272,5 +277,34 @@ example {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {k : C.RExpr} {n r
   | convInt _ _ hs | convPtr _ _ hs =>
     simp only [dblQ, QualType.ty, styOf?, Option.map_eq_some_iff] at hs
     obtain ⟨_, -, h⟩ := hs; cases h
+
+/-! ### The floating combined redexes' conversions -/
+
+/-- `2.5` converts back to `int` as `2`, in C as in the lowered `ftoi`. -/
+example (m : C.Mem) :
+    C.Conv Target.x86_64_linux m .assign (.float .double) (.int .int) (.f64 0x4004000000000000) m (.int 2) :=
+  lcv_conv (t₁ := .flt .f64) (t₂ := .int .b32 true) (by decide) (by decide) (fun h => by cases h)
+    (fun h => by cases h) (.inl rfl) (.ftoi (by decide +kernel))
+
+/-- `3e9` has no conversion back to `int` in C (`int i; i += 3e9`), as
+the lowered `ftoi` has no value. -/
+example (m : C.Mem) : ¬ ∃ m' v,
+    C.Conv Target.x86_64_linux m .assign (.float .double) (.int .int) (.f64 0x41E65A0BC0000000) m' v := by
+  rintro ⟨m', v, h⟩
+  obtain ⟨-, hv⟩ := conv_lcv (FltConvR.ftoi (x := (.temp ⟨0⟩ : Expr (.flt .f64))) (w := .b32) (s := true) (n := 1))
+    (by decide) (by decide) (fun h => by cases h) (fun h => by cases h) (.inr rfl) h
+  cases hv with
+  | ftoi hr =>
+    have h0 : fltToIntS .b32 true .f64 (.f64 0x41E65A0BC0000000) = none := by decide +kernel
+    rw [h0] at hr; cases hr
+
+/-- `16777217` converts to `float` as `16777216` (rounded to nearest),
+in C as in the lowered `itof`. -/
+example (m : C.Mem) :
+    C.Conv Target.x86_64_linux m .usualArith (.int .int) (.float .float) (.int 16777217) m (.f32 0x4B800000) := by
+  have h : intToFltS true .f32 16777217 = .f32 0x4B800000 := by decide +kernel
+  rw [← h]
+  exact lcv_conv (t₁ := .int .b32 true) (t₂ := .flt .f32) (by decide) (by decide) (fun h => by cases h)
+    (fun h => by cases h) (.inr ⟨rfl, _, rfl⟩) .itof
 
 end VerifiedCC.Proof.Lower.MatchTests

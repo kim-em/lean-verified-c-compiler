@@ -31,58 +31,6 @@ namespace VerifiedCC.Proof.Lower
 open CFrontend CFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
 open VerifiedCC.Proof.CStep VerifiedCC.Proof.Progress VerifiedCC.Frontend
 
-/-! ### Floating values of a format -/
-
-theorem tyOK_fltVal (f : C.FFmt) (b : BitVec f.bits) : TyOK (.flt f) (fltVal f b) := by
-  cases f <;> simp [TyOK, fltVal]
-
-theorem tyOK_fltNeg {f : C.FFmt} {v r : C.Val} (h : C.fltNeg f v = some r) : TyOK (.flt f) r := by
-  cases f <;> cases v <;> simp [C.fltNeg] at h <;> subst h <;> simp [TyOK]
-
-theorem tyOK_fltArith {f : C.FFmt} {o : ArithOp} {x y r : C.Val} (h : C.FltArith f o x y r) : TyOK (.flt f) r := by
-  cases h <;> simp [TyOK]
-
-theorem tyOK_fltConv {f f' : C.FFmt} {v r : C.Val} (h : C.FltConv f f' v r) : TyOK (.flt f') r := by
-  cases h <;> simp [TyOK]
-
-theorem tyOK_intToFltS (s : Bool) (f : C.FFmt) (z : Int) : TyOK (.flt f) (intToFltS s f z) := by
-  cases f <;> simp [TyOK, intToFltS]
-
-/-- A value of a floating type is of one format. -/
-theorem fmt_eq {f f' : C.FFmt} {v : C.Val} (h : TyOK (.flt f) v) (h' : isFltOf f' v = true) : f = f' := by
-  cases f' <;> cases v <;> simp [isFltOf] at h' <;> simp [TyOK] at h <;> exact h
-
-theorem fltConv_src {f f' : C.FFmt} {v r : C.Val} (h : C.FltConv f f' v r) : isFltOf f v = true := by
-  cases h <;> rfl
-
-theorem fltToInt_src {T : Target} {k : IntKind} {f : C.FFmt} {v : C.Val} {r : Int} (h : C.fltToInt T k f v = some r) :
-    isFltOf f v = true := by
-  cases f <;> cases v <;> first | rfl | simp [C.fltToInt] at h
-
-theorem fltArith_src {f : C.FFmt} {o : ArithOp} {x y r : C.Val} (h : C.FltArith f o x y r) :
-    isFltOf f x = true ∧ isFltOf f y = true := by
-  cases h <;> exact ⟨rfl, rfl⟩
-
-theorem fbinOf_op {op : ArithOp} {o : FBin} (h : fbinOf op = some o) : o.op = op := by
-  cases op <;> simp [fbinOf] at h <;> subst h <;> rfl
-
-/-- The C conversion of an integer of kind `k` to a format is the
-lowering's of its signedness. -/
-theorem intToFlt_S {T : Target} {k : IntKind} {s : Bool} (hs : s = T.isSigned k) (f : C.FFmt) (z : Int) :
-    C.intToFlt T k f z = intToFltS s f z := by
-  subst hs; cases f <;> rfl
-
-/-- The C conversion of a floating value to an integer kind is the
-lowering's of its width and signedness. -/
-theorem fltToInt_S {T : Target} {k : IntKind} {w : Bits} {s : Bool} (hw : w.n = T.intWidth k) (hs : s = T.isSigned k)
-    (f : C.FFmt) (v : C.Val) : C.fltToInt T k f v = fltToIntS w s f v := by
-  subst hs
-  have h1 : T.intMin k = w.min (T.isSigned k) := by simp [Target.intMin, Bits.min, hw]
-  have h2 : T.intMax k = w.max (T.isSigned k) := by simp [Target.intMax, Bits.max, hw]
-  cases f <;> cases v <;> simp [C.fltToInt, fltToIntS, h1, h2]
-
-theorem bits_n_le (w : Bits) : w.n ≤ 64 := by cases w <;> decide
-
 section
 variable {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx} {Y : Typed.Ctx} {ρ ρ' : Cfg.Temps} {m m' : C.Mem}
 
