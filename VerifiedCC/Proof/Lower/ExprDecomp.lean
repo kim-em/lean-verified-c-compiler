@@ -829,149 +829,156 @@ variable (hA : AtomR X G L a)
 include hA
 
 mutual
-theorem LowR.decomp : ∀ {e n code r n'}, LowR X e n code r n' → code ≠ [] → GE L a e → SrcT Y e →
+theorem LowR.decompAt : ∀ {fl e n code r n'}, fl = false → LowRAt X fl e n code r n' → code ≠ [] → GE L a e → SrcT Y e →
     Decomp L a X G Y ρ m (.src e) n code (MRP X G n r n')
-  | _, _, _, _, _, .intConst _, hc, _, _ => absurd rfl hc
-  | _, _, _, _, _, .load hl hs hal, _, hg, ht => dec_unfold rfl hg ht fun gg tt =>
-    dec_load (.src hl) hs hal (fun h1 h2 h3 => LowL.decomp hl h1 (gr_src h2) (tr_src h3)) gg tt
-  | _, _, _, _, _, .arrayDecay hl, hc, hg, ht => dec_unfold rfl hg ht fun gg tt =>
-    dec_passL hc (fun h1 h2 h3 => LowL.decomp hl h1 (gr_src h2) (tr_src h3)) (fun _ _ _ _ h => .arrayDecay h) gg tt
-  | _, _, _, _, _, .funDecay hl, hc, hg, ht => dec_unfold rfl hg ht fun gg tt =>
-    dec_passL hc (fun h1 h2 h3 => LowL.decomp hl h1 (gr_src h2) (tr_src h3)) (fun _ _ _ _ h => .funDecay h) gg tt
-  | _, _, _, _, _, .addrOf hl, hc, hg, ht => dec_unfold rfl hg ht fun gg tt =>
-    dec_passL hc (fun h1 h2 h3 => LowL.decomp hl h1 (gr_src h2) (tr_src h3)) (fun _ _ _ _ h => .addrOf h) gg tt
-  | _, _, _, _, _, .toVoid h, hc, hg, ht => dec_unfold rfl hg ht fun gg tt =>
-    dec_toVoid (.src h) (fun h1 h2 h3 => LowR.decomp h h1 (gr_src h2) (tr_src h3)) hc gg tt
-  | _, _, _, _, _, .nullPtr h hp, hc, hg, ht => dec_unfold rfl hg ht fun gg tt =>
-    dec_nullPtr (.src h) hp (fun h1 h2 h3 => LowR.decomp h h1 (gr_src h2) (tr_src h3)) hc gg tt
-  | _, _, _, _, _, .nullKeep h, hc, hg, ht => dec_unfold rfl hg ht fun gg tt =>
-    dec_passR hc (fun h1 h2 h3 => LowR.decomp h h1 (gr_src h2) (tr_src h3)) (fun _ _ _ _ h => .nullKeep h) gg tt
-  | _, _, _, _, _, .ptrPtr h, hc, hg, ht => dec_unfold rfl hg ht fun gg tt =>
-    dec_passR hc (fun h1 h2 h3 => LowR.decomp h h1 (gr_src h2) (tr_src h3)) (fun _ _ _ _ h => .ptrPtr h) gg tt
-  | _, _, _, _, _, .convPtr hk h hs, hc, hg, ht => dec_unfold rfl hg ht fun gg tt =>
-    dec_passR hc (fun h1 h2 h3 => LowR.decomp h h1 (gr_src h2) (tr_src h3)) (fun _ _ _ _ h => .convPtr hk h hs) gg tt
-  | _, _, _, _, _, .ptrToInt h hs, _, hg, ht => dec_unfold rfl hg ht fun gg tt =>
-    dec_ptrToInt (.src h) hs (fun h1 h2 h3 => LowR.decomp h h1 (gr_src h2) (tr_src h3)) gg tt
-  | _, _, _, _, _, .intToPtr h, _, hg, ht => dec_unfold rfl hg ht fun gg tt =>
-    dec_intToPtr (.src h) (fun h1 h2 h3 => LowR.decomp h h1 (gr_src h2) (tr_src h3)) gg tt
-  | _, _, _, _, _, .convInt hk h hs, _, hg, ht => dec_unfold rfl hg ht fun gg tt =>
-    dec_convInt hk (.src h) hs (fun h1 h2 h3 => LowR.decomp h h1 (gr_src h2) (tr_src h3)) gg tt
-  | _, _, _, _, _, .unary h hk, _, hg, ht => dec_unfold rfl hg ht fun gg tt =>
-    dec_unary (.src h) hk (fun h1 h2 h3 => LowR.decomp h h1 (gr_src h2) (tr_src h3)) gg tt
-  | _, _, _, _, _, .builtin h hb, _, hg, ht => dec_unfold (kidsOf_bitExpr hb) hg ht fun gg tt =>
-    dec_builtin (.src h) hb (fun h1 h2 h3 => LowR.decomp h h1 (gr_src h2) (tr_src h3)) gg tt
-  | _, _, _, _, _, .unreachable, hc, _, _ => absurd rfl hc
-  | _, _, _, _, _, .trap, _, hg, ht => dec_unfold rfl hg ht fun gg tt => Decomp.own .trap gg tt
-  | _, _, _, _, _, .logNot h hc', _, hg, ht => dec_unfold rfl hg ht fun gg tt =>
-    dec_logNot (.src h) hc' (fun h1 h2 h3 => LowR.decomp h h1 (gr_src h2) (tr_src h3)) gg tt
-  | _, _, _, _, _, .toBool h hc', _, hg, ht => dec_unfold rfl hg ht fun gg tt =>
-    dec_toBool (.src h) hc' (fun h1 h2 h3 => LowR.decomp h h1 (gr_src h2) (tr_src h3)) gg tt
-  | _, _, _, _, _, .arith ha hb hk har, _, hg, ht => dec_unfold rfl hg ht fun gg tt =>
-    dec_arith (.src ha) (.src hb) (.inr ⟨_, rfl⟩) hk har (fun h1 h2 h3 => LowR.decomp ha h1 (gr_src h2) (tr_src h3))
-      (fun h1 h2 h3 => LowR.decomp hb h1 (gr_src h2) (tr_src h3)) gg tt
-  | _, _, _, _, _, .cmpPtr ha hb, _, hg, ht => dec_unfold rfl hg ht fun gg tt =>
-    dec_cmpPtr (.src ha) (.src hb) (.inr ⟨_, rfl⟩) (fun h1 h2 h3 => LowR.decomp ha h1 (gr_src h2) (tr_src h3))
-      (fun h1 h2 h3 => LowR.decomp hb h1 (gr_src h2) (tr_src h3)) gg tt
-  | _, _, _, _, _, .cmpInt hk ha hb, _, hg, ht => dec_unfold rfl hg ht fun gg tt =>
-    dec_cmpInt hk (.src ha) (.src hb) (.inr ⟨_, rfl⟩) (fun h1 h2 h3 => LowR.decomp ha h1 (gr_src h2) (tr_src h3))
-      (fun h1 h2 h3 => LowR.decomp hb h1 (gr_src h2) (tr_src h3)) gg tt
-  | _, _, _, _, _, .ptrAdd ha hb hx, _, hg, ht => dec_unfold rfl hg ht fun gg tt =>
-    dec_ptrAdd (.src ha) (.src hb) (.inr ⟨_, rfl⟩) hx (ptrAdd_idx_valOk hA.T hb ht) (fun h1 h2 h3 => LowR.decomp ha h1 (gr_src h2) (tr_src h3))
-      (fun h1 h2 h3 => LowR.decomp hb h1 (gr_src h2) (tr_src h3)) gg tt
-  | _, _, _, _, _, .ptrDiff ha hb hs, _, hg, ht => dec_unfold rfl hg ht fun gg tt =>
-    dec_ptrDiff (.src ha) (.src hb) (.inr ⟨_, rfl⟩) hs (fun h1 h2 h3 => LowR.decomp ha h1 (gr_src h2) (tr_src h3))
-      (fun h1 h2 h3 => LowR.decomp hb h1 (gr_src h2) (tr_src h3)) gg tt
-  | _, _, _, _, _, .logAnd ha hc' hy hsb, _, hg, ht => dec_unfold rfl hg ht fun gg tt =>
-    dec_logAnd (.src ha) hc' hy hsb (fun h1 h2 h3 => LowR.decomp ha h1 (gr_src h2) (tr_src h3)) gg tt
-  | _, _, _, _, _, .logOr ha hc' hy hsb, _, hg, ht => dec_unfold rfl hg ht fun gg tt =>
-    dec_logOr (.src ha) hc' hy hsb (fun h1 h2 h3 => LowR.decomp ha h1 (gr_src h2) (tr_src h3)) gg tt
-  | _, _, _, _, _, .condVoid hv hk hc' hx hy, _, hg, ht => dec_unfold rfl hg ht fun gg tt =>
-    dec_condVoid hv (.src hk) hc' hx hy (fun h1 h2 h3 => LowR.decomp hk h1 (gr_src h2) (tr_src h3)) gg tt
-  | _, _, _, _, _, .condVal hv hk hc' hs hx hy, _, hg, ht => dec_unfold rfl hg ht fun gg tt =>
-    dec_condVal hv (.src hk) hc' hs hx hy (fun h1 h2 h3 => LowR.decomp hk h1 (gr_src h2) (tr_src h3)) gg tt
-  | _, _, _, _, _, .comma ha hb, hc, hg, ht => dec_unfold rfl hg ht fun gg tt =>
-    dec_comma hA (.src ha) hb hc (fun h1 h2 h3 => LowR.decomp ha h1 (gr_src h2) (tr_src h3))
-      (fun h1 h2 h3 => LowR.decomp hb h1 (gr_src h2) (tr_src h3)) gg tt
-  | _, _, _, _, _, .assign hl hs hr hal, _, hg, ht => dec_unfold rfl hg ht fun gg tt =>
-    dec_assign (.src hl) hs (.src hr) (.inr ⟨_, rfl⟩) hal (fun h1 h2 h3 => LowL.decomp hl h1 (gr_src h2) (tr_src h3))
-      (fun h1 h2 h3 => LowR.decomp hr h1 (gr_src h2) (tr_src h3)) gg tt
-  | _, _, _, _, _, .compound hl hr h₁ h₂ hal hk har, _, hg, ht => dec_unfold rfl hg ht fun gg tt =>
+  | _, _, _, _, _, _, rfl, .intConst _, hc, _, _ => absurd rfl hc
+  | _, _, _, _, _, _, rfl, .load hl hs hal, _, hg, ht => dec_unfold rfl hg ht fun gg tt =>
+    dec_load (.src hl) hs hal (fun h1 h2 h3 => LowL.decompAt rfl hl h1 (gr_src h2) (tr_src h3)) gg tt
+  | _, _, _, _, _, _, rfl, .arrayDecay hl, hc, hg, ht => dec_unfold rfl hg ht fun gg tt =>
+    dec_passL hc (fun h1 h2 h3 => LowL.decompAt rfl hl h1 (gr_src h2) (tr_src h3)) (fun _ _ _ _ h => .arrayDecay h) gg tt
+  | _, _, _, _, _, _, rfl, .funDecay hl, hc, hg, ht => dec_unfold rfl hg ht fun gg tt =>
+    dec_passL hc (fun h1 h2 h3 => LowL.decompAt rfl hl h1 (gr_src h2) (tr_src h3)) (fun _ _ _ _ h => .funDecay h) gg tt
+  | _, _, _, _, _, _, rfl, .addrOf hl, hc, hg, ht => dec_unfold rfl hg ht fun gg tt =>
+    dec_passL hc (fun h1 h2 h3 => LowL.decompAt rfl hl h1 (gr_src h2) (tr_src h3)) (fun _ _ _ _ h => .addrOf h) gg tt
+  | _, _, _, _, _, _, rfl, .toVoid h, hc, hg, ht => dec_unfold rfl hg ht fun gg tt =>
+    dec_toVoid (.src h) (fun h1 h2 h3 => LowR.decompAt rfl h h1 (gr_src h2) (tr_src h3)) hc gg tt
+  | _, _, _, _, _, _, rfl, .nullPtr h hp, hc, hg, ht => dec_unfold rfl hg ht fun gg tt =>
+    dec_nullPtr (.src h) hp (fun h1 h2 h3 => LowR.decompAt rfl h h1 (gr_src h2) (tr_src h3)) hc gg tt
+  | _, _, _, _, _, _, rfl, .nullKeep h, hc, hg, ht => dec_unfold rfl hg ht fun gg tt =>
+    dec_passR hc (fun h1 h2 h3 => LowR.decompAt rfl h h1 (gr_src h2) (tr_src h3)) (fun _ _ _ _ h => .nullKeep h) gg tt
+  | _, _, _, _, _, _, rfl, .ptrPtr h, hc, hg, ht => dec_unfold rfl hg ht fun gg tt =>
+    dec_passR hc (fun h1 h2 h3 => LowR.decompAt rfl h h1 (gr_src h2) (tr_src h3)) (fun _ _ _ _ h => .ptrPtr h) gg tt
+  | _, _, _, _, _, _, rfl, .convPtr hk h hs, hc, hg, ht => dec_unfold rfl hg ht fun gg tt =>
+    dec_passR hc (fun h1 h2 h3 => LowR.decompAt rfl h h1 (gr_src h2) (tr_src h3)) (fun _ _ _ _ h => .convPtr hk h hs) gg tt
+  | _, _, _, _, _, _, rfl, .ptrToInt h hs, _, hg, ht => dec_unfold rfl hg ht fun gg tt =>
+    dec_ptrToInt (.src h) hs (fun h1 h2 h3 => LowR.decompAt rfl h h1 (gr_src h2) (tr_src h3)) gg tt
+  | _, _, _, _, _, _, rfl, .intToPtr h, _, hg, ht => dec_unfold rfl hg ht fun gg tt =>
+    dec_intToPtr (.src h) (fun h1 h2 h3 => LowR.decompAt rfl h h1 (gr_src h2) (tr_src h3)) gg tt
+  | _, _, _, _, _, _, rfl, .convInt hk h hs, _, hg, ht => dec_unfold rfl hg ht fun gg tt =>
+    dec_convInt hk (.src h) hs (fun h1 h2 h3 => LowR.decompAt rfl h h1 (gr_src h2) (tr_src h3)) gg tt
+  | _, _, _, _, _, _, rfl, .unary h hk, _, hg, ht => dec_unfold rfl hg ht fun gg tt =>
+    dec_unary (.src h) hk (fun h1 h2 h3 => LowR.decompAt rfl h h1 (gr_src h2) (tr_src h3)) gg tt
+  | _, _, _, _, _, _, rfl, .builtin h hb, _, hg, ht => dec_unfold (kidsOf_bitExpr hb) hg ht fun gg tt =>
+    dec_builtin (.src h) hb (fun h1 h2 h3 => LowR.decompAt rfl h h1 (gr_src h2) (tr_src h3)) gg tt
+  | _, _, _, _, _, _, rfl, .unreachable, hc, _, _ => absurd rfl hc
+  | _, _, _, _, _, _, rfl, .trap, _, hg, ht => dec_unfold rfl hg ht fun gg tt => Decomp.own .trap gg tt
+  | _, _, _, _, _, _, rfl, .logNot h hc', _, hg, ht => dec_unfold rfl hg ht fun gg tt =>
+    dec_logNot (.src h) hc' (fun h1 h2 h3 => LowR.decompAt rfl h h1 (gr_src h2) (tr_src h3)) gg tt
+  | _, _, _, _, _, _, rfl, .toBool h hc', _, hg, ht => dec_unfold rfl hg ht fun gg tt =>
+    dec_toBool (.src h) hc' (fun h1 h2 h3 => LowR.decompAt rfl h h1 (gr_src h2) (tr_src h3)) gg tt
+  | _, _, _, _, _, _, rfl, .arith ha hb hk har, _, hg, ht => dec_unfold rfl hg ht fun gg tt =>
+    dec_arith (.src ha) (.src hb) (.inr ⟨_, rfl⟩) hk har (fun h1 h2 h3 => LowR.decompAt rfl ha h1 (gr_src h2) (tr_src h3))
+      (fun h1 h2 h3 => LowR.decompAt rfl hb h1 (gr_src h2) (tr_src h3)) gg tt
+  | _, _, _, _, _, _, rfl, .cmpPtr ha hb, _, hg, ht => dec_unfold rfl hg ht fun gg tt =>
+    dec_cmpPtr (.src ha) (.src hb) (.inr ⟨_, rfl⟩) (fun h1 h2 h3 => LowR.decompAt rfl ha h1 (gr_src h2) (tr_src h3))
+      (fun h1 h2 h3 => LowR.decompAt rfl hb h1 (gr_src h2) (tr_src h3)) gg tt
+  | _, _, _, _, _, _, rfl, .cmpInt hk ha hb, _, hg, ht => dec_unfold rfl hg ht fun gg tt =>
+    dec_cmpInt hk (.src ha) (.src hb) (.inr ⟨_, rfl⟩) (fun h1 h2 h3 => LowR.decompAt rfl ha h1 (gr_src h2) (tr_src h3))
+      (fun h1 h2 h3 => LowR.decompAt rfl hb h1 (gr_src h2) (tr_src h3)) gg tt
+  | _, _, _, _, _, _, rfl, .ptrAdd ha hb hx, _, hg, ht => dec_unfold rfl hg ht fun gg tt =>
+    dec_ptrAdd (.src ha) (.src hb) (.inr ⟨_, rfl⟩) hx (ptrAdd_idx_valOk hA.T hb ht) (fun h1 h2 h3 => LowR.decompAt rfl ha h1 (gr_src h2) (tr_src h3))
+      (fun h1 h2 h3 => LowR.decompAt rfl hb h1 (gr_src h2) (tr_src h3)) gg tt
+  | _, _, _, _, _, _, rfl, .ptrDiff ha hb hs, _, hg, ht => dec_unfold rfl hg ht fun gg tt =>
+    dec_ptrDiff (.src ha) (.src hb) (.inr ⟨_, rfl⟩) hs (fun h1 h2 h3 => LowR.decompAt rfl ha h1 (gr_src h2) (tr_src h3))
+      (fun h1 h2 h3 => LowR.decompAt rfl hb h1 (gr_src h2) (tr_src h3)) gg tt
+  | _, _, _, _, _, _, rfl, .logAnd ha hc' hy hsb, _, hg, ht => dec_unfold rfl hg ht fun gg tt =>
+    dec_logAnd (.src ha) hc' hy hsb (fun h1 h2 h3 => LowR.decompAt rfl ha h1 (gr_src h2) (tr_src h3)) gg tt
+  | _, _, _, _, _, _, rfl, .logOr ha hc' hy hsb, _, hg, ht => dec_unfold rfl hg ht fun gg tt =>
+    dec_logOr (.src ha) hc' hy hsb (fun h1 h2 h3 => LowR.decompAt rfl ha h1 (gr_src h2) (tr_src h3)) gg tt
+  | _, _, _, _, _, _, rfl, .condVoid hv hk hc' hx hy, _, hg, ht => dec_unfold rfl hg ht fun gg tt =>
+    dec_condVoid hv (.src hk) hc' hx hy (fun h1 h2 h3 => LowR.decompAt rfl hk h1 (gr_src h2) (tr_src h3)) gg tt
+  | _, _, _, _, _, _, rfl, .condVal hv hk hc' hs hx hy, _, hg, ht => dec_unfold rfl hg ht fun gg tt =>
+    dec_condVal hv (.src hk) hc' hs hx hy (fun h1 h2 h3 => LowR.decompAt rfl hk h1 (gr_src h2) (tr_src h3)) gg tt
+  | _, _, _, _, _, _, rfl, .comma ha hb, hc, hg, ht => dec_unfold rfl hg ht fun gg tt =>
+    dec_comma hA (.src ha) hb hc (fun h1 h2 h3 => LowR.decompAt rfl ha h1 (gr_src h2) (tr_src h3))
+      (fun h1 h2 h3 => LowR.decompAt rfl hb h1 (gr_src h2) (tr_src h3)) gg tt
+  | _, _, _, _, _, _, rfl, .assign hl hs hr hal, _, hg, ht => dec_unfold rfl hg ht fun gg tt =>
+    dec_assign (.src hl) hs (.src hr) (.inr ⟨_, rfl⟩) hal (fun h1 h2 h3 => LowL.decompAt rfl hl h1 (gr_src h2) (tr_src h3))
+      (fun h1 h2 h3 => LowR.decompAt rfl hr h1 (gr_src h2) (tr_src h3)) gg tt
+  | _, _, _, _, _, _, rfl, .compound hl hr h₁ h₂ hal hk har, _, hg, ht => dec_unfold rfl hg ht fun gg tt =>
     dec_compound (.src hl) (.src hr) (.inr ⟨_, rfl⟩) h₁ h₂ hal hk har
-      (fun h1 h2 h3 => LowL.decomp hl h1 (gr_src h2) (tr_src h3))
-      (fun h1 h2 h3 => LowR.decomp hr h1 (gr_src h2) (tr_src h3)) gg tt
-  | _, _, _, _, _, .ptrCompound hl hr hal hx, _, hg, ht => dec_unfold rfl hg ht fun gg tt =>
+      (fun h1 h2 h3 => LowL.decompAt rfl hl h1 (gr_src h2) (tr_src h3))
+      (fun h1 h2 h3 => LowR.decompAt rfl hr h1 (gr_src h2) (tr_src h3)) gg tt
+  | _, _, _, _, _, _, rfl, .ptrCompound hl hr hal hx, _, hg, ht => dec_unfold rfl hg ht fun gg tt =>
     dec_ptrCompound (.src hl) (.src hr) (.inr ⟨_, rfl⟩) hal hx (ptrCompound_idx_valOk hA.T hr ht)
-      (fun h1 h2 h3 => LowL.decomp hl h1 (gr_src h2) (tr_src h3))
-      (fun h1 h2 h3 => LowR.decomp hr h1 (gr_src h2) (tr_src h3)) gg tt
-  | _, _, _, _, _, .incDec hl h₁ h₂ hal hk, _, hg, ht => dec_unfold rfl hg ht fun gg tt =>
-    dec_incDec (.src hl) h₁ h₂ hal hk (fun h1 h2 h3 => LowL.decomp hl h1 (gr_src h2) (tr_src h3)) gg tt
-  | _, _, _, _, _, .ptrIncDec hl hal, _, hg, ht => dec_unfold rfl hg ht fun gg tt =>
-    dec_ptrIncDec (.src hl) hal (fun h1 h2 h3 => LowL.decomp hl h1 (gr_src h2) (tr_src h3)) gg tt
-  | _, _, _, _, _, .overflow hk hargs hs hal hes, _, hg, ht => dec_unfold rfl hg ht fun gg tt =>
+      (fun h1 h2 h3 => LowL.decompAt rfl hl h1 (gr_src h2) (tr_src h3))
+      (fun h1 h2 h3 => LowR.decompAt rfl hr h1 (gr_src h2) (tr_src h3)) gg tt
+  | _, _, _, _, _, _, rfl, .incDec hl h₁ h₂ hal hk, _, hg, ht => dec_unfold rfl hg ht fun gg tt =>
+    dec_incDec (.src hl) h₁ h₂ hal hk (fun h1 h2 h3 => LowL.decompAt rfl hl h1 (gr_src h2) (tr_src h3)) gg tt
+  | _, _, _, _, _, _, rfl, .ptrIncDec hl hal, _, hg, ht => dec_unfold rfl hg ht fun gg tt =>
+    dec_ptrIncDec (.src hl) hal (fun h1 h2 h3 => LowL.decompAt rfl hl h1 (gr_src h2) (tr_src h3)) gg tt
+  | _, _, _, _, _, _, rfl, .overflow hk hargs hs hal hes, _, hg, ht => dec_unfold rfl hg ht fun gg tt =>
     dec_ovf hk (LowArgs.toM hargs) hs hal hes
-      (fun h1 hf => LowArgs.decomp hargs (pre := []) h1
+      (fun h1 hf => LowArgs.decompAt rfl hargs (pre := []) h1
         (fun e he => gr_src (gr_kid gg (by simp_all))) (fun e he => tr_src (tr_kid tt (by simp_all))) hf) gg tt
-  | _, _, _, _, _, .memcpy hv hargs, _, hg, ht => dec_unfold rfl hg ht fun gg tt =>
+  | _, _, _, _, _, _, rfl, .memcpy hv hargs, _, hg, ht => dec_unfold rfl hg ht fun gg tt =>
     dec_copy hv (LowArgs.toM hargs)
-      (fun h1 hf => LowArgs.decomp hargs (pre := []) h1
+      (fun h1 hf => LowArgs.decompAt rfl hargs (pre := []) h1
         (fun e he => gr_src (gr_kid gg (by simp_all))) (fun e he => tr_src (tr_kid tt (by simp_all))) hf) gg tt
-  | _, _, _, _, _, .callVoid (fn := fn) hcal hargs hsig hret, _, hg, ht =>
+  | _, _, _, _, _, _, rfl, .callVoid (fn := fn) hcal hargs hsig hret, _, hg, ht =>
     have hvo := lowArgs_valOk hA.T hargs (call_args_typed ht)
     dec_unfold rfl hg ht fun gg tt =>
     dec_call (.src hcal) (LowArgs.toM hargs) (.inr (all_src _))
       (fun _ _ _ _ _ _ h₁ h₂ h₃ => .callVoid h₁ h₂ h₃ hsig hret hvo)
       (fun h0 h1 => by subst h0 h1; exact .call (.src hcal) (LowArgs.toM hargs) hsig (.inl ⟨hret, rfl, rfl, rfl⟩) hvo)
-      (fun h1 h2 h3 => CalleeR.decomp hcal h1 (gr_src h2) (tr_src h3))
-      (fun _ h1 hf => LowArgs.decomp hargs (pre := [.src fn]) h1
+      (fun h1 h2 h3 => CalleeR.decompAt rfl hcal h1 (gr_src h2) (tr_src h3))
+      (fun _ h1 hf => LowArgs.decompAt rfl hargs (pre := [.src fn]) h1
         (fun e he => gr_src (gr_kid gg (by simp_all))) (fun e he => tr_src (tr_kid tt (by simp_all))) hf) gg tt
-  | _, _, _, _, _, .callVal (fn := fn) hcal hargs hsig hret, _, hg, ht =>
+  | _, _, _, _, _, _, rfl, .callVal (fn := fn) hcal hargs hsig hret, _, hg, ht =>
     have hvo := lowArgs_valOk hA.T hargs (call_args_typed ht)
     dec_unfold rfl hg ht fun gg tt =>
     dec_call (.src hcal) (LowArgs.toM hargs) (.inr (all_src _))
       (fun _ _ _ _ _ _ h₁ h₂ h₃ => .callVal h₁ h₂ h₃ hsig hret hvo)
       (fun h0 h1 => by subst h0 h1; exact .call (.src hcal) (LowArgs.toM hargs) hsig (.inr ⟨_, hret, rfl, rfl, rfl⟩) hvo)
-      (fun h1 h2 h3 => CalleeR.decomp hcal h1 (gr_src h2) (tr_src h3))
-      (fun _ h1 hf => LowArgs.decomp hargs (pre := [.src fn]) h1
+      (fun h1 h2 h3 => CalleeR.decompAt rfl hcal h1 (gr_src h2) (tr_src h3))
+      (fun _ h1 hf => LowArgs.decompAt rfl hargs (pre := [.src fn]) h1
         (fun e he => gr_src (gr_kid gg (by simp_all))) (fun e he => tr_src (tr_kid tt (by simp_all))) hf) gg tt
 
-theorem LowL.decomp : ∀ {e n code p n'}, LowL X e n code p n' → code ≠ [] → GE L a e → SrcT Y e →
+theorem LowL.decompAt : ∀ {fl e n code p n'}, fl = false → LowLAt X fl e n code p n' → code ≠ [] → GE L a e → SrcT Y e →
     Decomp L a X G Y ρ m (.src e) n code (MLP X G n p n')
-  | _, _, _, _, _, .local _, hc, _, _ => absurd rfl hc
-  | _, _, _, _, _, .global _, hc, _, _ => absurd rfl hc
-  | _, _, _, _, _, .deref h, hc, hg, ht => dec_unfold rfl hg ht fun gg tt =>
+  | _, _, _, _, _, _, rfl, .local _, hc, _, _ => absurd rfl hc
+  | _, _, _, _, _, _, rfl, .global _, hc, _, _ => absurd rfl hc
+  | _, _, _, _, _, _, rfl, .deref h, hc, hg, ht => dec_unfold rfl hg ht fun gg tt =>
     dec_pass (isCtx_one _ _) (Nat.le_refl _) hc
-      (fun h1 => LowR.decomp h h1 (gr_src (gr_kid gg (by simp))) (tr_src (tr_kid tt (by simp))))
+      (fun h1 => LowR.decompAt rfl h h1 (gr_src (gr_kid gg (by simp))) (tr_src (tr_kid tt (by simp))))
       fun _ _ _ _ h _ => ML.deref h
-  | _, _, _, _, _, .member h hmb, _, hg, ht => dec_unfold rfl hg ht fun gg tt =>
+  | _, _, _, _, _, _, rfl, .member h hmb, _, hg, ht => dec_unfold rfl hg ht fun gg tt =>
     dec_one (isCtx_one _ _) (Nat.le_refl _)
-      (fun h1 => LowL.decomp h h1 (gr_src (gr_kid gg (by simp))) (tr_src (tr_kid tt (by simp))))
+      (fun h1 => LowL.decompAt rfl h h1 (gr_src (gr_kid gg (by simp))) (tr_src (tr_kid tt (by simp))))
       (fun _ _ _ _ h' _ => ML.member h' hmb)
       (fun h0 => by subst h0; exact Decomp.ownL (.member (.src h) hmb) gg tt)
 
-theorem CalleeR.decomp : ∀ {e n code f n'}, CalleeR X e n code f n' → code ≠ [] → GE L a e → SrcT Y e →
+theorem CalleeR.decompAt : ∀ {fl e n code f n'}, fl = false → CalleeRAt X fl e n code f n' → code ≠ [] → GE L a e → SrcT Y e →
     Decomp L a X G Y ρ m (.src e) n code (MCP X G n f n')
-  | _, _, _, _, _, .direct _ _, hc, _, _ => absurd rfl hc
-  | _, _, _, _, _, .indirect _ h, hc, hg, ht => (LowR.decomp h hc hg ht).map fun _ _ _ _ h _ => .indirect h
+  | _, _, _, _, _, _, rfl, .direct _ _, hc, _, _ => absurd rfl hc
+  | _, _, _, _, _, _, rfl, .indirect _ h, hc, hg, ht => (LowR.decompAt rfl h hc hg ht).map fun _ _ _ _ h _ => .indirect h
 
-theorem LowArgs.decomp : ∀ {es n code vs n'}, LowArgs X es n code vs n' → ∀ {nd ty pre}
+theorem LowArgs.decompAt : ∀ {fl es n code vs n'}, fl = false → LowArgsAt X fl es n code vs n' → ∀ {nd ty pre}
     {Q : Cfg.Temps → C.Mem → C.RExpr → List St → Prop}, code ≠ [] → (∀ e ∈ es, GE L a e) → (∀ e ∈ es, SrcT Y e) →
     (∀ ρ' m' ks' c, MArgs X G ρ' m' ks' n c vs n' → AgreeBelow n ρ ρ' → Q ρ' m' (.op nd ty (pre ++ ks')) c) →
     Decomp L a X G Y ρ m (.op nd ty (pre ++ es.map .src)) n code Q
-  | _, _, _, _, _, .nil, _, _, _, _, hc, _, _, _ => absurd rfl hc
-  | _, _, _, _, _, .cons (e := e) (es := es) (c := c0) h hs, nd, ty, pre, _, hc, hg, ht, hf => by
+  | _, _, _, _, _, _, rfl, .nil, _, _, _, _, hc, _, _, _ => absurd rfl hc
+  | _, _, _, _, _, _, rfl, .cons (e := e) (es := es) (c := c0) h hs, nd, ty, pre, _, hc, hg, ht, hf => by
     by_cases h0 : c0 = []
     case pos =>
       subst h0
       have hn := (lowR_temps h).1
-      have := LowArgs.decomp hs (nd := nd) (ty := ty) (pre := pre ++ [.src e]) (by simpa using hc)
+      have := LowArgs.decompAt rfl hs (nd := nd) (ty := ty) (pre := pre ++ [.src e]) (by simpa using hc)
         (fun e' he => hg e' (by simp [he])) (fun e' he => ht e' (by simp [he])) fun ρ' m' ks' c h' ag => by
           simpa using hf ρ' m' (.src e :: ks') c (.cons (.src h) h' (.inl rfl)) (ag.mono hn)
       simpa using this.lo hn
     case neg =>
       exact Decomp.lift (isCtx_mid nd ty pre (es.map .src)) (Nat.le_refl _)
-        (LowR.decomp h h0 (hg e (by simp)) (ht e (by simp))) fun ρ' m' e' c h' ag =>
+        (LowR.decompAt rfl h h0 (hg e (by simp)) (ht e (by simp))) fun ρ' m' e' c h' ag =>
           hf ρ' m' (e' :: es.map .src) _ (.cons h' (LowArgs.toM hs) (.inr (all_src _))) ag
 end
+
+theorem LowR.decomp {e n code r n'} (h : LowR X e n code r n') : code ≠ [] → GE L a e → SrcT Y e →
+    Decomp L a X G Y ρ m (.src e) n code (MRP X G n r n') := LowR.decompAt hA rfl h
+theorem LowL.decomp {e n code p n'} (h : LowL X e n code p n') : code ≠ [] → GE L a e → SrcT Y e →
+    Decomp L a X G Y ρ m (.src e) n code (MLP X G n p n') := LowL.decompAt hA rfl h
+theorem CalleeR.decomp {e n code f n'} (h : CalleeR X e n code f n') : code ≠ [] → GE L a e → SrcT Y e →
+    Decomp L a X G Y ρ m (.src e) n code (MCP X G n f n') := CalleeR.decompAt hA rfl h
 
 end
 
