@@ -155,7 +155,7 @@ whose result goes to the temporary `n₂` after the operands'
   | fltConv {ck e ty k n v n₁ t st cf fe} :
       (ck = .intPromotion ∨ ck = .usualArith ∨ ck = .defaultArgPromotion ∨ ck = .assign ∨ ck = .cast) →
       MRAt X G ρ m true k n [] (some v) n₁ → styOf? X.T ty.ty true = some t → ty.ty ≠ .int .bool →
-      FltConvR v t n₁ st →
+      FltConvR v t n₁ st → ValOk e.ty (some v) ∧ FltOk e.ty (some v) →
       OwnAt true (.op (.conv ck e cf fe) ty [k]) n [st] (some ⟨t, .temp ⟨n₁⟩⟩) (n₁ + 1)
   | fneg {ak e ty k n f x n₁} : MRAt X G ρ m true k n [] (some ⟨.flt f, x⟩) n₁ → C.arithFltOf X.T ak = some f →
       OwnAt true (.op (.unary .neg ak e) ty [k]) n [.instr (.set (⟨n₁⟩ : Temp (.flt f)) (.fneg x))]
@@ -749,11 +749,11 @@ theorem dec_condVal {cnd x y ty kc n cc vc n₁ ct cv n₂ t ca ea n₃ cb eb n�
 theorem dec_fltConv {cf fe : Bool} {ck e ty k n c v n₁ t st}
     (hck : ck = .intPromotion ∨ ck = .usualArith ∨ ck = .defaultArgPromotion ∨ ck = .assign ∨ ck = .cast)
     (h : MRAt X G ρ m true k n c (some v) n₁) (hs : styOf? X.T ty.ty true = some t) (hb : ty.ty ≠ .int .bool)
-    (hst : FltConvR v t n₁ st) (d : DRAt L a X G Y ρ m true k n c (some v) n₁)
+    (hst : FltConvR v t n₁ st) (hv : ValOk e.ty (some v) ∧ FltOk e.ty (some v)) (d : DRAt L a X G Y ρ m true k n c (some v) n₁)
     (hg : GR L a (.op (.conv ck e cf fe) ty [k])) (ht : TRAt Y true (.op (.conv ck e cf fe) ty [k])) :
     DecompAt L a X G Y ρ m true (.op (.conv ck e cf fe) ty [k]) n (c ++ [st])
       (MRPAt X G true n (some ⟨t, .temp ⟨n₁⟩⟩) (n₁ + 1)) :=
-  dec_oneR d (fun _ _ _ _ h => .fltConv hck h hs hb hst) (fun h0 => by subst h0; exact .fltConv hck h hs hb hst) hg ht
+  dec_oneR d (fun _ _ _ _ h => .fltConv hck h hs hb hst hv) (fun h0 => by subst h0; exact .fltConv hck h hs hb hst hv) hg ht
 
 theorem dec_fneg {ak e ty k n c f x n₁} (h : MRAt X G ρ m true k n c (some ⟨.flt f, x⟩) n₁)
     (hk : C.arithFltOf X.T ak = some f) (d : DRAt L a X G Y ρ m true k n c (some ⟨.flt f, x⟩) n₁)
@@ -1100,7 +1100,7 @@ theorem LowRAt.decomp : ∀ {fl e n code r n'}, LowRAt X fl e n code r n' → co
         (fun e he => gr_src (gr_kid gg (by simp_all))) (fun e he => tr_src (tr_kid tt (by simp_all))) hf) gg tt
   | _, _, _, _, _, _, .fconst32 _, hc, _, _ | _, _, _, _, _, _, .fconst64 _, hc, _, _ => absurd rfl hc
   | _, _, _, _, _, _, .fltConv hk h hs hb hst, _, hg, ht => dec_unfold rfl hg ht fun gg tt =>
-    dec_fltConv hk (.src h) hs hb hst (fun h1 h2 h3 => LowRAt.decomp h h1 (gr_src h2) (tr_src h3)) gg tt
+    dec_fltConv hk (.src h) hs hb hst (fltConv_valOk hA.T hk h ht) (fun h1 h2 h3 => LowRAt.decomp h h1 (gr_src h2) (tr_src h3)) gg tt
   | _, _, _, _, _, _, .fneg h hk, _, hg, ht => dec_unfold rfl hg ht fun gg tt =>
     dec_fneg (.src h) hk (fun h1 h2 h3 => LowRAt.decomp h h1 (gr_src h2) (tr_src h3)) gg tt
   | _, _, _, _, _, _, .farith ha hb hk ho, _, hg, ht => dec_unfold rfl hg ht fun gg tt =>
@@ -1297,8 +1297,8 @@ theorem MRAt.decomp : ∀ {fl k n code r n'}, MRAt X G ρ m fl k n code r n' →
     dec_copy hv hargs
       (fun h1 hf => MArgsAt.decomp hargs (pre := []) h1
         (fun k hk => gr_kid hg (by simp [hk])) (fun k hk => tr_kid ht (by simp [hk])) hf) hg ht
-  | _, _, _, _, _, _, .fltConv hk h hs hb hst, _, hg, ht =>
-    dec_fltConv hk h hs hb hst (fun h1 h2 h3 => MRAt.decomp h h1 h2 h3) hg ht
+  | _, _, _, _, _, _, .fltConv hk h hs hb hst hv, _, hg, ht =>
+    dec_fltConv hk h hs hb hst hv (fun h1 h2 h3 => MRAt.decomp h h1 h2 h3) hg ht
   | _, _, _, _, _, _, .fneg h hk, _, hg, ht => dec_fneg h hk (fun h1 h2 h3 => MRAt.decomp h h1 h2 h3) hg ht
   | _, _, _, _, _, _, .farith ha hb hs hk ho, _, hg, ht =>
     dec_farith ha hb hs hk ho (fun h1 h2 h3 => MRAt.decomp ha h1 h2 h3) (fun h1 h2 h3 => MRAt.decomp hb h1 h2 h3) hg ht

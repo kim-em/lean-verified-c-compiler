@@ -6,8 +6,10 @@ decided by a source predicate that is a premise of the totality theorem,
 or proved unreachable. The totality theorem is about
 `VerifiedCC.Compile.compileUnit` (`VerifiedCC/Compile/Pipeline.lean`);
 its statement is `Main.TotalStatement` (`VerifiedCCSpec/Correctness.lean`), and
-`Main.total_of_passes` (`Main/Compose.lean`) proves it from the lanes'
-totality lemmas.
+`Main.total_of_passes` (`Main/Compose.lean`) proves its first conjunct
+(every accepted unit compiles) from the lanes' totality lemmas; its
+second (the objects of linked units link, `Link.link`) follows
+(`Main.Links.total_of_compiles`, `Main/Links.lean`).
 
 Status: **milestone 3, in progress.** The census is of the code at this
 commit; each lane updates its rows when its pass lands, and a new error

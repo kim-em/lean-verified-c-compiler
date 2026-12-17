@@ -104,6 +104,16 @@ theorem units_paramsNotComp (hU : Units L) : ParamsNotComp L := by
   simp only [Typed.func, Bool.and_eq_true, List.all_eq_true] at h
   exact slice_notComp (h.1.1.1.1.1.1.1.2 q hq)
 
+/-- Nor one of enumerated type. -/
+theorem units_paramsNotEnum (hU : Units L) : ParamsNotEnum L := by
+  intro u sym d body hdef q hq
+  obtain ⟨P, hP⟩ := funDefIn_unit hdef
+  have hPm : P ∈ L.units := List.mem_of_getElem? hP
+  obtain ⟨hd, hbd⟩ := funDefIn_mem hP hdef
+  have h := (defFacts (hU.typed P hPm) (hU.scope P hPm) hd hbd).func
+  simp only [Typed.func, Bool.and_eq_true, List.all_eq_true] at h
+  exact slice_notEnum (h.1.1.1.1.1.1.1.2 q hq)
+
 /-- The activation of a state runs a function of the units, which
 returns no floating value. -/
 theorem act_retNotFlt (hU : Units L) {a : Act} {m : Mem} (h : ActOK L a m) : isFltTy a.fn.type.ret.ty = false :=
@@ -452,7 +462,7 @@ theorem SInv.step (hU : Units L) {log : List Event} {s s' : State} {l : Option E
     obtain ⟨hm, hact, P, B, hP, he, hh, hl, hc, hk⟩ := hs
     obtain ⟨hm', hkp⟩ := hm.pres (red_pres hred)
     obtain ⟨hr, hr'⟩ := plugRed_GR hp he
-    have h₁ := hp.holes; have h₂ := red_holes hred; have h₃ := hp.holes_zero hh
+    have h₁ := hp.holes; have h₃ := hp.holes_zero hh; have h₂ := red_holes hred h₃
     refine ⟨hm', hact.sk (Keep.sizeKeep hkp), P, B, hP, hr' (red_GR hred hr), by omega, ?_, hc, hk⟩
     rcases hl with hl | hl
     · exact .inl hl

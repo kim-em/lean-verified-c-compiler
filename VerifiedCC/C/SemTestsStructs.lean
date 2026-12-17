@@ -115,7 +115,7 @@ def P : Program where
   globals := #[]
   functions := #[]
 
-def X : Ctx := { L := { target := T, units := [P] }, act := { unit := 0, fn := default, body := default, locals := fun _ => none, va := none } }
+def X : Ctx := { L := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [P] }, act := { unit := 0, fn := default, body := default, locals := fun _ => none, va := none } }
 
 def ex (n : ExprNode) (ty : QualType) : Ast.Expr := .mk n ty .lvalue default
 
@@ -133,8 +133,10 @@ theorem member_offset :
 `struct pt`) is undefined: the member is beyond the end of the object. -/
 theorem member_beyond_ub (r : RExpr) (m' : Mem) :
     ¬ Red X (.op (.member (ex (.var (.local "s")) ptTy) 0 2) longTy [.loc (.blk 0 0) []]) (ptObj 4) r m' := by
-  intro h
+  refine VerifiedCC.C.noStep_of_imm (by simp [RExpr.done]) (by simp) (fun r' m' h hnp => ?_) _ _
   cases h with
+  | defer => exact hnp _ _ rfl
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | member hm _ _ _ hp =>
     simp only [X, Linked.comps, List.getElem?_cons_zero, P, cs, memberOf, ptComp] at hm
     cases hm
@@ -149,8 +151,10 @@ pointer to offset 16 of its 16-byte object) is undefined, though `c` is
 at offset 0: `p` designates no structure (C11 6.5.2.3p4). -/
 theorem member_one_past_ub (r : RExpr) (m' : Mem) :
     ¬ Red X (.op (.member (ex (.var (.local "s")) ptTy) 0 0) charTy [.loc (.blk 0 16) []]) (ptObj 16) r m' := by
-  intro h
+  refine VerifiedCC.C.noStep_of_imm (by simp [RExpr.done]) (by simp) (fun r' m' h hnp => ?_) _ _
   cases h with
+  | defer => exact hnp _ _ rfl
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | member hm hsz hfit _ _ =>
     have e : compSize (X.L.comps X.act.unit) 0 = some 16 := rfl
     rw [e] at hsz; cases hsz
@@ -206,6 +210,8 @@ theorem member_amb_sub_ub (r : RExpr) (m' : Mem)
       [.loc ambP []]) ambMem r m') (q : Ptr) (fp : Footprint) (hr : r = .loc q fp) :
     ¬ ∃ r' m'', Red X (subOne q fp) m' r' m'' := by
   cases h with
+  | defer => cases hr
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | member hm hsz hfit _ hp =>
     cases hr
     have e : compSize (X.L.comps X.act.unit) 0 = some 16 := rfl
@@ -227,6 +233,7 @@ theorem member_amb_sub_ub (r : RExpr) (m' : Mem)
       rw [hn'] at hpa
       cases hpa with
       | blk _ _ _ _ h₁ _ => simp at h₁
+    | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
     | _ => simp_all [subOne]
 
 /-- Without a member access, `p - 1` with `struct pt *p` ambiguous is
@@ -247,7 +254,7 @@ def badComp : Composite :=
     size := 8, align := 4, complete := true, hasFlexibleArray := false, packed := false }
 
 def badX : Ctx :=
-  { L := { target := T, units := [{ P with composites := #[badComp] }] },
+  { L := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [{ P with composites := #[badComp] }] },
     act := { unit := 0, fn := default, body := default, locals := fun _ => none, va := none } }
 
 /-- A member beyond the end of its structure designates nothing, even
@@ -256,8 +263,10 @@ inside a larger object (`ptObj 16`): a member lies within its structure
 theorem member_outside_struct_ub (r : RExpr) (m' : Mem) :
     ¬ Red badX (.op (.member (ex (.var (.local "s")) (.mk (.composite 0) {} none)) 0 0) intTy
       [.loc (.blk 0 0) []]) (ptObj 16) r m' := by
-  intro h
+  refine VerifiedCC.C.noStep_of_imm (by simp [RExpr.done]) (by simp) (fun r' m' h hnp => ?_) _ _
   cases h with
+  | defer => exact hnp _ _ rfl
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | member hm hsz _ hle _ =>
     have e : compSize (badX.L.comps badX.act.unit) 0 = some 8 := rfl
     rw [e] at hsz; cases hsz
@@ -275,7 +284,7 @@ def famComp : Composite :=
     size := 4, align := 4, complete := true, hasFlexibleArray := true, packed := false }
 
 def famX : Ctx :=
-  { L := { target := T, units := [{ P with composites := #[famComp] }] },
+  { L := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [{ P with composites := #[famComp] }] },
     act := { unit := 0, fn := default, body := default, locals := fun _ => none, va := none } }
 
 /-- `s->a`, the flexible array member at the structure's size, in an
@@ -384,7 +393,7 @@ def abComp : Composite :=
     size := 8, align := 4, complete := true, hasFlexibleArray := false, packed := false }
 
 /-- Unit 0 has two entries with the same members, unit 1 one. -/
-def LAB : Linked := { target := T, units := [{ P with composites := #[abComp, abComp] }, { P with composites := #[abComp] }] }
+def LAB : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [{ P with composites := #[abComp, abComp] }, { P with composites := #[abComp] }] }
 
 /-- Within one unit, two entries are two types (C17 6.7.2.3p5) even with
 the same members (`Linked.CompatBy` relates an entry only to itself
@@ -413,7 +422,7 @@ def outComp : Composite :=
 
 /-- Unit 0 has `struct ab { int a, b; }`, unit 1 `struct ab { int b, a; }`,
 each held by a `struct out`. -/
-def LOut : Linked := { target := T, units := [{ P with composites := #[abComp, outComp] },
+def LOut : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [{ P with composites := #[abComp, outComp] },
   { P with composites := #[baComp, outComp] }] }
 
 /-- Compatibility compares the members' types too, through the tables

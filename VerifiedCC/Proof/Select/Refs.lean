@@ -316,7 +316,8 @@ theorem selArgs_in (opt : List Rule) : ∀ (es : List AExpr) (k : Nat), (∀ a �
 
 /-- A straight-line instruction's tile names only what the instruction
 names, and has no call. -/
-theorem tileInstr_in (opt : List Rule) (i : IR.Instr) (hi : InstrIn S G i) : CodeIn S G (tileInstr opt i) := by
+theorem tileInstr_in (opt : List Rule) (i : IR.Instr) (hi : InstrIn S G i) (k : Nat) :
+    CodeIn S G (tileInstr opt i k).1 := by
   unfold tileInstr
   split
   · rename_i s hsig
@@ -324,10 +325,10 @@ theorem tileInstr_in (opt : List Rule) (i : IR.Instr) (hi : InstrIn S G i) : Cod
     generalize ipick opt i s hsig = p
     have hm := matchI_in p.hmatch hi
     have hholes := tileHoles_in (ET opt) p.m.holes (fun _ _ _ e k _ hi =>
-      ⟨selExpr_in opt e k hi, selExpr_resOK opt e k⟩) hm.1 0
+      ⟨selExpr_in opt e k hi, selExpr_resOK opt e k⟩) hm.1 k
     have hshape := tileHoles_shape (ET opt) p.m.holes (fun _ _ _ e k _ =>
-      selExpr_shape opt _ e (Nat.lt_succ_self _) k) 0
-    obtain ⟨⟨ih, os, k₁⟩, hx⟩ : ∃ x, tileHoles (ET opt) p.m.holes 0 = x := ⟨_, rfl⟩
+      selExpr_shape opt _ e (Nat.lt_succ_self _) k) k
+    obtain ⟨⟨ih, os, k₁⟩, hx⟩ : ∃ x, tileHoles (ET opt) p.m.holes k = x := ⟨_, rfl⟩
     rw [hx] at hholes hshape ⊢
     exact hholes.append (code_in p.rule (matchI_binds p.hmatch) hm hshape.1 _)
   · exact CodeIn.nil

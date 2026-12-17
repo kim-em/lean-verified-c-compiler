@@ -22,16 +22,16 @@ namespace VerifiedCC.Proof.Emit
 open VerifiedCC.IR VerifiedCC.Backend.X64 VerifiedCC.Bridge
 
 theorem block_selFunc {opt : List Rules.Rule} {f : Cfg.Func} {l : IR.Label} {b : Mx.Block} (h : (Select.selFunc opt f).block l = some b) :
-    b = Select.entryBlock f ∨ ∃ cb, (l, cb) ∈ f.blocks ∧ b = Select.selBlock opt cb := by
+    b = Select.entryBlock f ∨ ∃ cb k, (l, cb) ∈ f.blocks ∧ b = (Select.selBlock opt cb k).1 := by
   unfold Mx.Func.block at h
   obtain ⟨⟨l', b'⟩, hf, rfl⟩ := Option.map_eq_some_iff.mp h
   have hm := List.mem_of_find?_eq_some hf
   have hl : l' = l := by simpa using List.find?_some hf
   subst hl
-  simp only [Select.selFunc, List.mem_cons, List.mem_map, Prod.mk.injEq] at hm
-  rcases hm with ⟨-, rfl⟩ | ⟨⟨l'', cb⟩, hcb, rfl, rfl⟩
+  simp only [Select.selFunc, List.mem_cons, Prod.mk.injEq] at hm
+  rcases hm with ⟨-, rfl⟩ | hm
   · exact .inl rfl
-  · exact .inr ⟨cb, hcb, rfl⟩
+  · exact .inr (Select.mem_selBlocks opt hm)
 
 /-- **A selected function's returns have its result's width**, when the
 `Cfg` function's returns are of its result type. -/
@@ -39,10 +39,10 @@ theorem retW_selFunc {opt : List Rules.Rule} {f : Cfg.Func} (hr : ∀ l blk, (l,
     {l : IR.Label} {b : Mx.Block} {w' : Bits} {r : Mx.VReg} (hb : (Select.selFunc opt f).block l = some b)
     (ht : b.term = .ret (some (w', r))) :
     (Select.selFunc opt f).sig.ret.map (fun t => (Mx.width t).n) = some w'.n := by
-  rcases block_selFunc hb with rfl | ⟨cb, hcb, rfl⟩
+  rcases block_selFunc hb with rfl | ⟨cb, k, hcb, rfl⟩
   · simp [Select.entryBlock] at ht
   · have hty := hr l cb hcb
-    unfold Select.selBlock at ht
+    rw [Select.selBlock_term] at ht
     cases hterm : cb.term with
     | ret v =>
       cases v with

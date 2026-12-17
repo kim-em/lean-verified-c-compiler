@@ -47,6 +47,7 @@ theorem seqEq_flat {e e' : C.RExpr} (h : SeqEq e e') (hf : Flat e) : e' = e := b
   cases h with
   | op hs => rw [seqEqL_leafy hs hf]
   | seqd => simp [Flat, Leafy] at hf
+  | pend => simp [Flat, Leafy] at hf
   | _ => rfl
 
 theorem seqEq_opL {n ty ks e'} (h : SeqEq (.op n ty ks) e') : ∃ ks', e' = .op n ty ks' ∧ SeqEqL ks ks' := by
@@ -198,8 +199,8 @@ theorem MRAt.seqEq {fl : Bool} : ∀ {e e' n code r n'}, MRAt X G ρ m fl e n co
   | _, _, _, _, _, _, .callVal hc ha ho h₄ h₅ h₆, hs => by
     obtain ⟨_, _, rfl, h₁, h₂⟩ := seqEq_opCons hs
     exact .callVal (MCalleeAt.seqEq hc h₁) (MArgsAt.seqEq ha h₂) (orSrc_seqEqL ho h₂) h₄ h₅ h₆
-  | _, _, _, _, _, _, .fltConv hk h ht hb hst, hs => by
-    obtain ⟨_, rfl, h₁⟩ := seqEq_op1 hs; exact .fltConv hk (MRAt.seqEq h h₁) ht hb hst
+  | _, _, _, _, _, _, .fltConv hk h ht hb hst hv, hs => by
+    obtain ⟨_, rfl, h₁⟩ := seqEq_op1 hs; exact .fltConv hk (MRAt.seqEq h h₁) ht hb hst hv
   | _, _, _, _, _, _, .fneg h hk, hs => by
     obtain ⟨_, rfl, h₁⟩ := seqEq_op1 hs; exact .fneg (MRAt.seqEq h h₁) hk
   | _, _, _, _, _, _, .farith ha hb h2 hk ho, hs => by

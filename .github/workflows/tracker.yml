@@ -41,15 +41,19 @@ jobs:
 
       # The key is ci.yml's, on the same commit, so this restores the cache
       # CI's build saved. Restore only: this workflow never writes a cache.
-      - name: Restore CI's elan and Lake cache
+      # ci.yml caches .lake on its own (and elan apart, which this runner
+      # installs itself), so the path list matches its cache's.
+      - name: Restore CI's Lake cache
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
-          path: |
-            ~/.elan
-            .lake
-          key: lean-${{ runner.os }}-${{ hashFiles('lean-toolchain') }}-${{ hashFiles('lake-manifest.json') }}-${{ hashFiles('**/*.lean', 'lakefile.toml') }}
+          path: .lake
+          # ci.yml builds in the pinned ubuntu:24.04 container (docs/TOOLCHAIN.md),
+          # whose digest is in its key. Lake links lean-cc against the Lean
+          # release's bundled glibc; the image (or this runner) supplies
+          # glibc at run time, so the cached lean-cc runs here.
+          key: lean-${{ runner.os }}-ubuntu-24.04-b70dd3c4c010-${{ hashFiles('lean-toolchain') }}-${{ hashFiles('lake-manifest.json') }}-${{ hashFiles('**/*.lean', 'lakefile.toml') }}
           restore-keys: |
-            lean-${{ runner.os }}-${{ hashFiles('lean-toolchain') }}-${{ hashFiles('lake-manifest.json') }}-
+            lean-${{ runner.os }}-ubuntu-24.04-b70dd3c4c010-${{ hashFiles('lean-toolchain') }}-${{ hashFiles('lake-manifest.json') }}-
 
       - name: Install elan (toolchain from lean-toolchain)
         run: |

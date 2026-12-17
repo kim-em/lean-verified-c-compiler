@@ -41,18 +41,19 @@ rely on it (section 4).
 
 **The one emission change: read-only data holding addresses.** A `const`
 object whose initialiser holds an address (`static const char *const
-names[] = {"a", "b"};`) went to `.rodata` (`Emit.globalKind`). No unit
-of the intake has one yet, since qualified types are outside it
-(`slice.type`), so this change is ahead of the slice that admits
-`const`. In a PIE, its
+names[] = {"a", "b"};`) used to go to `.rodata` (`Emit.globalKind`).
+Since the qualifiers slice admits `const` (docs/design/SLICES.md,
+*Qualifiers*), intake units have such objects (`int *const p = &x;`,
+tests/intake/accept/const.c). In `.rodata` in a PIE, its
 `RELATIVE` relocation lands in a read-only segment, and `ld` warns
 "creating DT_TEXTREL in a PIE". The reader refuses text relocations
 (`DT_TEXTREL`), and the check refuses dynamic relocations in our pieces.
 GCC puts such objects in `.data.rel.ro`, which `ld` makes part of
 `PT_GNU_RELRO`: writable while the loader relocates, read-only after.
 
-Emission will put such an object in `.data` instead, whatever the code
-model. So objects keep linking both ways, and an object compiled
+Emission puts such an object in `.data` instead, whatever the code
+model (checked from C source by the const placement test in
+tests/run.sh). So objects keep linking both ways, and an object compiled
 `-fno-pie` can still go into a PIE that the check accepts. (`ld` links
 the `.rodata` placement into a PIE too, with `DT_TEXTREL` and a
 warning, and the program runs; it is the reader's refusal of text
@@ -72,12 +73,15 @@ word by copying the object into the executable (`R_X86_64_COPY`). In
 `.data` it leaves a symbolic `R_X86_64_64` against the undefined symbol
 instead, so the image has no definition of it, and the model's link is
 refused (`LinkError.undefinedRef`), as it is today for a writable
-pointer to such an object (section 2). No C unit reaches the case yet,
-since `const` is outside the intake. When `const` enters the intake, the
-choice is between this refusal and a placement that depends on the code
-model (`.rodata` under `-fno-pie`, as GCC does), which would stop an
-object compiled `-fno-pie` from going into a PIE the check accepts (`ld`
-would link it, with a text relocation, which the reader refuses).
+pointer to such an object (section 2). Since `const` entered the intake
+(docs/design/SLICES.md, *Qualifiers*), C units reach the case:
+`extern int optind; int *const p = &optind;`, with `p` the only
+reference to glibc's `optind`, compiles, and its checked link is refused
+(`LinkError.undefinedRef`) where GCC's `-fno-pie` build links. The
+placement stays code-model independent: the other choice, `.rodata`
+under `-fno-pie` as GCC does, would stop an object compiled `-fno-pie`
+from going into a PIE the check accepts (`ld` would link it, with a text
+relocation, which the reader refuses).
 
 ## 2. GOT accesses and PLT calls
 
@@ -461,10 +465,7 @@ twenty-fourth review).
 
 ## 6. The driver
 
-Status: pending (PR 3). Until then the driver links `-no-pie` and
-leaves an explicit `-pie` link unchecked; a PIE is checked by hand,
-with `lean-cc --check-image` (section 7). This section is the design
-PR 3 implements.
+Status: implemented (PR 3).
 
 GCC's own default depends on how it was configured: Ubuntu's gcc, which
 the CI runs, links PIE by default (`--enable-default-pie`), and this
@@ -474,16 +475,48 @@ the host's builds expect and links the host's plain `gcc -c` objects
 (an object compiled `-fno-pie` may hold absolute relocations, such as
 `R_X86_64_32` for an address in a 32-bit immediate, that a PIE link
 cannot resolve, though one without them links). The default is therefore
-host-dependent. The driver reads it once per invocation from the plan
-gcc prints for a C link given neither flag (`gcc -### -x c /dev/null`:
-`Driver.hostPieDefault`, `Options.hostPie`): the link is a PIE exactly
-when that plan passes `-pie` to the linker. Then:
+host-dependent. The driver reads the compile default, when the
+frontend compiles or checks C without a code-model flag (not for `-E`,
+`-M` or `-MM` alone, which run gcc directly; #187's fifteenth review),
+from the preprocessor (`gcc -E -dM`'s `__pie__`, `__PIE__`, `__pic__` and
+`__PIC__`: `Driver.hostPieLevel`, `Options.hostPieLevel`). It
+does not read the link default: the link gets no `-pie` or `-no-pie` of
+the driver's, so it is gcc's own, and the check reads the kind from the
+image: its ELF type and its marker `DF_1_PIE` (in `DT_FLAGS_1`). An
+`ET_DYN` image with the marker is a PIE; an `ET_EXEC` image without it
+is not; an `ET_DYN` image without it (a shared object) is refused, and
+so is a fixed-address `-pie` link, which GNU ld makes an `ET_EXEC` with
+the marker (`docs/DRIVER.md`; #187's sixth, twenty-eighth and
+twenty-ninth reviews). A `specs` file
+may set the two defaults apart (#187's third and sixth reviews):
 
-* a link with the host C library is `-pie` or `-no-pie`, as the host's
-  default is, then `-Wl,-z,now -Wl,--emit-relocs`
-  (`Driver.hostLinkArgs`, `CheckImage.dynLinkFlags`), and is checked. A
+  * code compiled for a PIE (our level 1 or 2, or a foreign `-fpie`
+    object) linked into an `ET_EXEC` is fine: position-independent code
+    runs at a fixed address too;
+  * code compiled for a non-PIE executable linked into a PIE is the
+    dangerous case, and never yields a binary silently. Our own code is
+    the same under every level (section 1), takes addresses
+    RIP-relative and holds 8-byte address words, so it links into a PIE
+    and is checked under the PIE rules. A foreign `-fno-pie` object with
+    an absolute reference that a PIE cannot hold (`R_X86_64_32S`, say)
+    fails the link (ld: "relocation ... can not be used when making a
+    PIE object"), and ld leaves no output. What reaches a PIE is held
+    to the PIE rules (sections 2 and 3): a text relocation
+    (`DT_TEXTREL`) or a dynamic relocation of a type the reader does not
+    accept is refused, and our code may have only PC-relative
+    relocations. An 8-byte absolute
+    address in foreign data (`int *p = &x;` in a `-fno-pie` object, an
+    `R_X86_64_64`) is supported: ld turns it into an
+    `R_X86_64_RELATIVE` or symbolic dynamic relocation, which the
+    loader applies (#187's eighth review). `tests/run.sh` fakes this
+    mismatch through a `gcc` wrapper first on `PATH`.
+
+Then:
+
+* a link with the host C library gets `-Wl,-z,now -Wl,--emit-relocs`
+  (`Driver.hostLinkArgs`, `CheckImage.dynLinkFlags`) and is checked. A
   user's `-pie` or `-no-pie` (the last of them wins, as today,
-  `Driver.effectivePie`) links the other kind, also checked. The PIE is
+  `Driver.effectivePie`) selects the kind, also checked. The PIE is
   no longer among the links outside the check (`Driver.uncheckedReason`).
   A user's `-static` overrides `-pie`, as in GCC, and stays outside the
   check;
@@ -494,14 +527,40 @@ when that plan passes `-pie` to the linker. Then:
 * `-fpie`/`-fPIE` and `-fno-pie` select the preprocessor's
   `__pie__`/`__PIE__` (1 or 2, as gcc defines them), and
   `__pic__`/`__PIC__` likewise. Without them the macros follow the
-  host's default: 2 on a PIE-default host, else undefined
-  (`Frontend.pieMacros`; the host preprocessing pass gets `-fPIE` or
-  `-fno-PIE` first, from the same probe, `Driver.hostBaseline`). They
-  change nothing
-  else: the code is the same (section 1). `-fpic`/`-fPIC` and `-shared` stay refused until the PIC
+  host gcc's compile default, read with `gcc -E -dM` apart from its link
+  default (a `specs` file may set the two differently): 2 under a
+  default of `-fPIE`, 1 under `-fpie`, undefined under `-fno-pie`
+  (`Frontend.pieMacros`, `Driver.hostPieLevel`; the host preprocessing
+  pass gets no code-model flag but the user's, so it has the same
+  default, `Driver.hostBaseline`). The default is read with the target
+  baseline alone. A `specs` file that selects the code model by another
+  option (`-pthread`, a `-D`, `-include`, a dependency option, `-H`,
+  `-o`, `-v`, the alias scan's `-M`) is an unsupported toolchain setup: two more
+  probes with the invocation's options, as the host preprocessing step
+  and as the alias scan get them, must give the same level, or the
+  invocation is refused (`Driver.pieLevelOf`; the coordinator, on
+  #187's twelfth review, after rounds five to eleven had passed each
+  such option to the probe in turn). Both are given the user's `-D` and
+  `-U` of the PIE macros too, and must define the four macros exactly as
+  a reference run of gcc's preprocessor prints the frontend's (the level
+  with those applied over it; docs/DRIVER.md, *Known restriction*;
+  #187's sixteenth to twentieth reviews). The flags change nothing else: for the same
+  preprocessed translation unit the code is the same (section 1), though
+  a source that branches on these macros compiles the branch its level
+  selects. `-fpic`/`-fPIC` and `-shared` stay refused until the PIC
   slice;
-* a configure-time probe that links a `-fno-pie` object into a PIE, or
-  the other way round, works, since our objects are the same either way.
+* a configure-time probe that links a `-fno-pie` object of ours into a
+  PIE, or the other way round, links: the code-model flags never stop
+  our objects linking into either kind of executable. They are not
+  identical: a source that branches on the PIE macros compiles a
+  different branch, and the unit record stores the level, which the
+  check replays (#187's sixth review). The check of a PIE may still
+  refuse a link that passes with `-no-pie`: the PIE's relocation
+  restrictions (sections 2 and 3) refuse some address words of ours
+  that a non-PIE accepts, such as section 2's example, an initializer
+  `&environ` (a valid C17 address constant, 6.6p7 and p9) in a unit
+  that also reads `environ`. Such a program links checked with
+  `-no-pie` (#187's ninth review).
 
 ## 7. Tests
 
@@ -540,10 +599,18 @@ Each implementation PR links with GCC's toolchain and runs the result:
   (`dataByteAt`), and the four rules on hand-built models. The transfer,
   `checkFile_nil_at`, is a theorem (`Target/PieTransfer.lean`), checked
   by the kernel rather than evaluated;
-* `tests/run.sh` (pending, PR 3): the two-unit fixtures linked by the
-  driver by default (the host gcc's: PIE or not) and with the other of
-  `-pie` and `-no-pie`, and run. The three combinations with at
-  least one lean-cc unit are linked under `-fvcc-require-image-check`.
+* `tests/run.sh`: the two-unit fixtures linked by the driver by default
+  (the host gcc's kind) and with the opposite flag, both checked, and
+  run. A gcc wrapper first on `PATH` fakes each default: the compile
+  default for the `gcc -E -dM` probe and every compiling run, the link
+  default for every run that links. The macros, the host
+  preprocessor's and the frontend's, and the checked link follow it
+  both ways; the two defaults set apart give the cases of section 6. The
+  driver links each fixture's lean-cc unit with the other unit's gcc
+  `-fPIE` object, both ways round, under `-fvcc-require-image-check`,
+  as the host's kind and with `-pie` and `-no-pie`; `gcc -pie` links the three combinations of
+  lean-cc and gcc `-fPIE` objects, unchecked, and checks that none has a
+  text relocation.
   The all-gcc executable is the output reference: it has no unit for
   the check, so the driver refuses that link under the flag
   (`Driver.linkRefusal`).
@@ -562,8 +629,8 @@ Each implementation PR links with GCC's toolchain and runs the result:
    docs/TRUST.md's loader facts (section 3), and the check's four rules
    with `checkFile_nil_at` (section 5), with the `tests/link-image.sh`
    fixtures and one mutant per new rule.
-3. The driver (section 6): the host gcc's default (PIE or not), `-pie`
-   and `-no-pie` both checked, the macros, and docs/DRIVER.md.
+3. The driver (section 6): the host gcc's code-model default, `-pie`
+   and `-no-pie`, the macros, the checked PIE link, and docs/DRIVER.md.
 
 PIC shared libraries (`-fpic`, `-shared`: the GOT for every preemptible
 symbol, interposition, `@PLT` calls between our own units' global
@@ -587,14 +654,14 @@ announcement.
 Taken for milestone 6 (the coordinator, on #169), with what each leaves
 open:
 
-1. **The driver's code model is to be the host gcc's default** (PR 3,
-   pending), "as GCC does": a hosted link becomes `-pie` where gcc links
-   PIEs by default and `-no-pie` elsewhere, as on this host, then
-   `-Wl,-z,now -Wl,--emit-relocs`, and a user's `-pie` or `-no-pie`
-   selects the other kind, both checked. Until then the driver links
-   `-no-pie` and leaves an explicit `-pie` link unchecked; this PR adds
-   only the check, run by hand with `lean-cc --check-image` (section 7).
-   Freestanding links stay static and non-PIE (section 6).
+1. **The driver's code model is the host gcc's default** (decided on
+   PR 3, refining the first decision, "PIE by default, as GCC does").
+   This host's gcc does not default to PIE, and a fixed PIE default
+   broke plain `gcc -c` objects there. A hosted link is `-pie` on a
+   PIE-default host and `-no-pie` elsewhere, then `-Wl,-z,now
+   -Wl,--emit-relocs`. The user's `-pie` or `-no-pie` selects the other
+   kind, and both kinds are checked. Freestanding links stay static and
+   non-PIE (section 6).
 2. **The GOT is deferred to the PIC slice.** Our code makes no GOT
    accesses: calls go through the PLT, and an object's address comes
    from a copy relocation (section 2). The resulting refusals are
