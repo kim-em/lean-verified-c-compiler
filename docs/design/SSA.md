@@ -1728,6 +1728,36 @@ settled details:
   allocation can differ in its spill slots (on the corpus, `memcpy.c`
   and `compound-seq-builtin.c`, with the same instructions otherwise).
 
+**As implemented** (PR 6c; `Backend/X64/Rules/Opt.lean`,
+`Proof/Select/OptSound.lean`). The pipeline's `select` is `selectWith
+Rules.opt`, and `Select.correct` is `correct_with Rules.opt`. The
+optional rules, in list order:
+
+* `ptrAddImm`, `x := p + c * scale` with a constant offset `c`: one
+  64-bit `add` of the immediate `c * scale`, wrapping at 64 bits as the
+  flat semantics' `ptrAdd` does (the baseline: `c` into a register,
+  `imul` by the scale, `add`). Emission puts an immediate that does not
+  fit the `add`'s 32-bit field in a scratch register (`Mx.Opnd.imm`).
+* `ptrAddLea`, `x := p + n * scale` with a scale of 1, 2, 4 or 8 (the
+  side condition `leaScale`): one `lea` with `n` as the scaled index
+  (the baseline: `imul` and `add`). It has the size of `ptrAddImm`'s
+  pattern, so a constant offset takes `ptrAddImm`, the first in the
+  list.
+* `binSwap`, `c op b` for a commutative `op` (`+`, `*`, `&`, `|`, `^`),
+  a constant `c` and any type: `b op c`, with `c` as the immediate (the
+  baseline: `c` into a register first). Subtraction, division,
+  remainder and the shifts keep the baseline.
+* `cmpSwap`, `c op b` for a constant `c`: `b op' c` with `op'` the
+  mirrored comparison (`cmpMirror`: `<` and `>` exchanged, `<=` and
+  `>=`, `==` and `!=` kept), `c` as the immediate.
+
+The holes are evaluated in the same order as the baseline's, and only
+the final instruction's operands are exchanged. On the corpus
+(BENCHMARKS.md), `.text` shrinks by 4.0 %: 124 files smaller, none
+larger; `compileUnit` time is 3.9 % higher, not separable from the
+host's noise. The tiler tries all 90 rules (`ptrAddImm`, `ptrAddLea`, and
+`binSwap` and `cmpSwap` at each integer type) at every node.
+
 ## 7. Liveness: one solver, two languages
 
 Both construction (on `Cfg` temporaries) and allocation (on `Mx`
@@ -1940,8 +1970,9 @@ generalisation is the largest proof, so the order is:
    live at the entry (5.4) with `solve_least`; the first optional
    rules, measured. Split as 6a (the rules, the baseline and the tiler,
    code unchanged; *proved*), 6b (live-entry zeroing and `solve_least`;
-   *proved*) and 6c (optional rules); see 6.3 and 5.4, *As
-   implemented*. Per-function scratch registers moved to PR 7.
+   *proved*) and 6c (the first optional rules: a constant or scaled
+   `ptrAdd` offset, a constant left operand; *proved*); see 6.3 and 5.4,
+   *As implemented*. Per-function scratch registers moved to PR 7.
 7. **Per-function scratch registers** (S3, 5.4; moved here from PR 6
    as this PR's prerequisite: machine SSA needs them), then
    **`Ssa.construct_ssa`** and the dominance-order colouring, the
