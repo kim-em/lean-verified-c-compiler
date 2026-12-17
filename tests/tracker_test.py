@@ -733,7 +733,7 @@ try:
           prog("f-soon", "benchmark", "refused", [("slice.string", "x")])]
     pp = {p["name"]: gen.reasons(p, rules) for p in ps}
     order = [[p["name"] for p in g] for _, g in gen.program_groups(ps, pp, ubs)]
-    check("program_groups: compiling first (by kind, then file order); refused by when they will compile",
+    check("program_groups: compiling first (by kind, then file order); refused ordered by observed blockers",
           order == [["d-ok", "b-ok"], ["f-soon", "c-soon", "e-soon2", "a-late"]])
     check("generate: without lean-cc benchmark results, no runtime columns and a note",
           "\">runtime vs<" not in text["index.html"] and "No lean-cc benchmark results yet" in text["index.html"])
@@ -1240,7 +1240,7 @@ try:
                         'echo "lean-cc: $a: outside the slice (1 reason above)" >&2; exit 1;; esac; done\n'
                         f'exec {host_gcc} "$@"\n', "cg.json")
     pg_ = cg_["programs"][0]
-    check("collect: a generation step's sources, headers and link arguments are used, for every compiler",
+    check("collect: a generation step's sources and headers are used by gcc, and lean-cc gets the include path",
           rcg_ == 0 and pg_["units"][-1] == "generated/gen.c" and len(pg_["units"]) == 2
           and pg_["results"]["gcc"]["-O1"]["status"] == "ok" and pg_["results"]["gcc"]["-O1"]["run"] == "reference"
           and os.path.isfile(os.path.join(work, "gen-inc")))
@@ -1497,7 +1497,7 @@ try:
             collect._CANCEL.update(defer=False, pending=None)
         tsz2_ = os.path.getsize(tick_) if os.path.exists(tick_) else -1
         time.sleep(1)
-        check(f"collect: a {sig_.name} between a step's launch and its cleanup is held, and the step's group is still killed",
+        check(f"collect: a {sig_.name} as a step's launch returns is held until the cleanup owns it, and the step's group is still killed",
               twin_ == 128 + sig_ and tsz2_ > 0 and os.path.getsize(tick_) == tsz2_)
     # An ignored SIGCHLD, inherited from the launcher, would have the kernel
     # reap the step before waitid: the collection resets it and goes on.
@@ -1658,7 +1658,7 @@ try:
     uelines_ = open(uelog_).read().splitlines() if os.path.isfile(uelog_) else []
     with open(os.path.join(work, "envtest.json")) as f:
         uer_ = json.load(f)["programs"][0]["results"]
-    check("collect: unset_env holds for every launch, the checked run and each timed repeat, of every compiler",
+    check("collect: unset_env holds for every launch, the checked run and each timed repeat, of gcc and lean-cc",
           uerc_ == 0 and uelines_ == ["unset"] * 6
           and uer_["gcc"]["-O1"]["run"] == "reference" and uer_["lean-cc"]["-O1"]["run"] == "same"
           and uer_["gcc"]["-O1"]["runtime"]["median"] is not None)

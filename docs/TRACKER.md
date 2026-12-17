@@ -67,7 +67,8 @@ by a signal `crashed`, and one whose executable cannot be started
 `not started`, whatever gcc's run did: none is ever a reference or a match, or timed; and
 only a gcc `-O1` run that exits 0 is a reference, every row that runs
 exiting 0 on success: one that exits with another status is shown as `exit
-status N`, and the other runs then have `no reference`). A run whose output matches is then
+status N`, and the other runs that complete then have `no reference`). A run whose output
+and exit status both match is then
 timed `--run-reps` more times (default 5; the checked run is the
 warm-up), each timed run's output and status checked again, and the
 median wall-clock time is recorded with the samples (none, and why, if a
@@ -173,9 +174,10 @@ diagnostics at `-O1` are listed on its page, under *Diagnostics*, the
 failures first and marked, so the display limit (50) never hides the
 cause; an error at another level shows its status only. An error is shown as
 such on the page, with its messages, and adds nothing to the refusal and
-unblocker tables. The driver's rejection lines that carry no code (a
-folded `%`, an overflowing constant expression) are recorded with the code
-`driver.refusal`. A classic whose run times out is `timeout`, never `same`.
+unblocker tables. The driver's rejection lines that carry no code are
+recorded with a code the collector gives them: `driver.option` for a
+refused option (Quake's `-fcommon`), `driver.refusal` for any other (a
+folded `%`, an overflowing constant expression). A classic whose run times out is `timeout`, never `same`.
 
 The refusal reasons are `lean-cc`'s diagnostics at `-O1` (lines
 `FILE:LINE:COL: error: MESSAGE [CODE]`, or without a location `error:
@@ -185,9 +187,11 @@ them: `driver.option` for a refused option (Quake's `-fcommon`, *Packages*)
 and `driver.refusal` for its other rejections.
 A diagnostic that recurs (a header's, in every unit that includes it) is
 listed once and counted once per distinct unit. Locations are shown
-relative to the program's `tests/MANIFEST` record, to this repository, or,
-for a source the row generates (a Lean row's emitted C), to the generation
-directory as `generated/FILE`;
+relative to the program's `tests/MANIFEST` record (to its configured
+source root within the record, so `glibc-libm/s_floor.c`), to this
+repository, or, for any file under the row's generation directory (a
+Lean row's emitted C, Linux's generated `crc32table.h`), as
+`generated/FILE`;
 system headers keep their path, and any other path, also inside a
 message (quoted paths with spaces too, and a missing include's unquoted
 path with spaces or colons, up to its `: No such file or directory`), is reduced to its file name, so no host path is published. The
@@ -326,10 +330,10 @@ tracker compiles some packages:
 Each is a `tests/MANIFEST` record, pinned to a revision, fetched by
 checksum and never vendored, with its licence recorded there. Its rows are
 shown as every other program's: on the index, lean-cc's status (a failed
-link is shown there), the compile-time ratios and the host-runtime
-ratios, each against one baseline, gcc's or clang's, once lean-cc's
-`-O1` run and that baseline's `-O1` run both have a timed median (none
-with `--run-reps 0`); on the program page, the
+link is shown there), the compile-time ratios, each against one
+baseline, gcc's or clang's, once lean-cc's and that baseline's `-O1`
+builds succeed, and the host-runtime ratios, once lean-cc's `-O1` run and
+that baseline's both have a timed median (none with `--run-reps 0`); on the program page, the
 compile times and, for a row that runs, for each compiler at each level
 either its median runtime (when its runs matched and were timed), its
 run verdict when a launch was attempted but has no time (`not started`

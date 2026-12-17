@@ -747,8 +747,8 @@ def index_html(results, bench, ubs, per_prog, ustats, rstats, repo):
     host = any(htime(p, "lean-cc", "-O1") is not None for p in progs)
     if host:
         out.append(f"<p>Host runtime: lean-cc -O1 against gcc -O1 and clang -O1, median of the timed "
-                   f"runs on the {esc(HOST_NOTE)}; benchmark-protocol numbers, where they exist, "
-                   "are in the runtime columns and on the program pages.</p>")
+                   f"runs on the {esc(HOST_NOTE)}; benchmark-protocol numbers, where they exist, are "
+                   + ("in the runtime columns and " if perf else "") + "on the program pages.</p>")
     head2 = '<th class="num">gcc</th><th class="num">clang</th>'
     head1 = ("<th rowspan=2>Program</th><th rowspan=2>Kind</th><th rowspan=2>lean-cc</th><th rowspan=2>Blocked by</th>"
              "<th colspan=2 class=\"text-center\">compile time vs</th>")

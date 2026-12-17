@@ -11,9 +11,12 @@ is also run, and its output is compared with gcc -O1's. lean-cc's
 diagnostics at -O1 (the "... [CODE]" error lines, and the driver's
 uncoded refusals as driver.option or driver.refusal) are recorded, with
 their locations relative to the program's record, to this repository or,
-for a generated source, as generated/FILE (system headers keep their path). The inputs come from
-bench/fetch.sh's cache ($BENCH_CACHE, default .cache/bench), which is
-verified (bench/fetch.sh --verify-only) before anything is compiled.
+for a generated source, as generated/FILE (system headers keep their path). The fetched
+inputs come from bench/fetch.sh's cache ($BENCH_CACHE, default
+.cache/bench), which is verified (bench/fetch.sh --verify-only) before
+anything is compiled; a row may also use this repository's files, what
+its generation step writes, and (the Lean rows) the toolchain's lean.h
+and runtime archives.
 
 Run with python3 -I. Usage:
   collect.py --lean-cc PATH --out FILE [--gcc gcc] [--clang auto|none|PATH]
