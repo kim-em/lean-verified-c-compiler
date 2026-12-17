@@ -427,10 +427,12 @@ with those of every structure, union and array enclosing it, are `q`, and
 that is a leaf: a scalar (or atomic) object, a named bit-field (the bytes
 holding its bits, `memberCovers`), or the padding of the innermost
 structure or union covering `j` (a byte no member covers). A byte of a
-union has a leaf through each member covering it, and also one for the
-union's own representation (an `unsigned char` view of the union, with
-the union's qualifiers), so a byte that one member does not cover keeps
-an unqualified candidate: for `union U { unsigned char c; volatile
+union has a leaf through each member covering it, and, when some member
+does not cover it, also one for the union's own representation (an
+`unsigned char` view of the union, with the union's qualifiers), so a
+byte beyond a shorter member keeps an unqualified candidate, while a
+byte every member covers has only the members' leaves (in `union {
+const int a; }` the bytes of `a` stay `const`): for `union U { unsigned char c; volatile
 unsigned char v[2]; } u = { .c = 1 };`, the byte beyond `c` has the
 `v[1]` leaf and the representation leaf, so `VolatileAt` is false there
 and a `memcpy` of `u` (6.2.6.1p7: that byte's value is unspecified)
