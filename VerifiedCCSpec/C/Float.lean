@@ -71,10 +71,12 @@ def abiFmt (T : Target) : FloatKind → Option FFmt
   | k => fltFmt T k
 
 /-- A floating type (`float`, `double`, `long double`) or a complex type
-(`float _Complex`, ...). -/
+(`float _Complex`, ...). An atomic floating type is one too: its values
+are its base's (docs/C-SEMANTICS.md, *Atomics*). -/
 def isFltTy : CType → Bool
   | .float _ => true
   | .complex _ => true
+  | .atomic b _ _ => isFltTy b
   | _ => false
 
 /-- The temporary exclusion of floating types without an ABI format
@@ -90,6 +92,8 @@ the SysV classes of `float _Complex` and `double _Complex` come later). -/
 def noAbiTy (T : Target) : CType → Bool
   | .float k => (abiFmt T k).isNone
   | .complex _ => true
+  -- Atomics: an atomic type is passed as its base (`CType.nonAtomic`).
+  | .atomic b _ _ => noAbiTy T b
   | _ => false
 
 /-- The format of a floating arithmetic kind (`none` for an integer one). -/

@@ -242,7 +242,7 @@ step for each omitted element of a partly initialised array member
 bytes of the run (`zrun_cstar`), and the loop then reaches the same
 memory. A `char a[16384]` member initialised so is 2.7 KB of object
 code, not 1.9 MB. The proof's
-expression match gained `ML.member` and a third kind of decomposition
+expression match gained `MLAt.member` and a third kind of decomposition
 head, a designator with code of its own (`OwnL`, `ownL_step`).
 
 Still rejected, with fixtures in `tests/intake/reject`: assignment and
@@ -459,8 +459,8 @@ Their semantics is `Red.overflow` (*Builtins* in `docs/C-SEMANTICS.md`).
   (`ovfVal_flag`), by `omega`; for a product, `hi_word` and `mul_words`
   give its words (with `grind` for the ring identities of the 32-bit
   split) and `mul_range` its range. The match has two new states: the
-  operands' code running (`MR.overflow`, with `MArgs`) and the `set`s
-  running on values (`MR.ovfTail`, `OvfTail`), and C steps at the store
+  operands' code running (`MRAt.overflow`, with `MArgs`) and the `set`s
+  running on values (`MRAt.ovfTail`, `OvfTail`), and C steps at the store
   (`Proof/Lower/ExprOverflow.lean`, `ovf_heads`). Operands that are not
   two integers and a pointer, or whose accesses conflict, and a store
   with no lowered step, make C go wrong.
@@ -515,7 +515,7 @@ Its semantics is `Red.memcpy` and, for 0 bytes,
   8-byte pieces, then `n % 8` 1-byte pieces, each through a fresh scratch
   register (`Rules.copyTile`); a copy of 0 bytes is one `mov`, so no tile
   is empty.
-* In the proofs, `MR.memcpy` (with `MArgs`) matches the operands' code
+* In the proofs, `MRAt.memcpy` (with `MArgs`) matches the operands' code
   running, and `CopyHead` the `copy` (`Proof/Lower/ExprMemcpy.lean`,
   `copy_heads`): C catches up on the operands, and the `copy`'s step is
   C's `Red.memcpy` or `Red.memcpyZero` (`copyLen_eq`: the lowered size is
