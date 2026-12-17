@@ -1485,7 +1485,9 @@ ruling). For a live `mtx_t`, `cnd_t` or `once_flag`:
      unspecified value) or the program's own write, or, for a live
      `cnd_t`, any bytes (its representation is unspecified, and the
      pinned glibc may still write it for a woken waiter's reference
-     after a no-waiter call), not undefined behaviour. A plain
+     after a no-waiter call; an execution with a program read of a live
+     `mtx_t`'s or `cnd_t`'s bytes is outside the C17 corollary, 6.2, and
+     covered by the refinement theorem only), not undefined behaviour. A plain
      read concurrent with a library call that updates the object
      races, since the call writes the whole object; one concurrent with
      a read-only call does not, since
@@ -2195,13 +2197,13 @@ environment, as now: it says which silent runs the documented
 environment may take, and it does not gate the machines' steps. So an
 execution in which every thread is blocked (two threads each holding one
 mutex and locking the other's, while the main thread waits in
-`thrd_join`) diverges silently instead of being `.stuck`, and `ConcNoStuckStatement` matches it with the source's divergence. Its `contract`, `allowed`, `diverge`, `pre` and `topLevel` take the trace so far as `List TEvent` and the acting thread `t`, and its `imageArea` is as now. A sequential `C.EnvSpec` lifts to it (`C.EnvSpec.toConc`) **only for a one-thread execution with no concurrent-only operation** (the r144 ruling: there is no projection of a concurrent history): there each event is the sequential one with the thread and concurrency fields dropped, and the lifted contract sees that history. The lifted specification forbids `spawn`, labelled `envTop` operations (a silent
+`thrd_join`) diverges silently instead of being `.stuck`, and `ConcNoStuckStatement` matches it with the source's divergence. Its `contract`, `allowed`, `diverge`, `pre` and `topLevel` take the trace so far as `List TEvent` and the acting thread `t`, and its `imageArea` is as now. A sequential `C.EnvSpec` lifts to it (`C.EnvSpec.toConc`) **only for a one-thread execution with no concurrent-only operation** (the r144 ruling: there is no projection of a concurrent history): there each event is the sequential one with the thread and concurrency fields dropped, and the lifted contract sees that history; a prefix with an address-only call (6.2), which has no sequential form, is outside the lift, and that call takes the environment's thread-aware contract. The lifted specification forbids `spawn`, labelled `envTop` operations (a silent
 `envTop` idle step consults no predicate and stays, 2.1), `threadEnd`
 and every concurrent-only operation (`syncRel`, `syncAcq`, the atomic
 `EnvOp`s), so an execution that has one leaves the lift's domain, and in every other execution `E`'s contracts are thread-aware: C4c's for the library functions the profile admits (section 9), the environment's own for foreign functions, and only those permit the forbidden operations. **The lift reuses a
 sequential contract only where the call needs none of those
 operations**: a function whose concurrent contract must perform one
-(`free`'s release, `malloc`'s acquire, `__errno_location`'s `tlsShare`)
+(`free`'s release, `malloc`'s acquire, `__errno_location`'s `tlsShare`, an `errno`-setting call's `tlsPriv`, 2.3)
 takes its C4c contract in place of the lifted one, even in a one-thread
 run. **A lifted access takes 2.6's
 origin**, which a sequential label does not carry: `C.EnvSpec.toConc`
@@ -2329,7 +2331,7 @@ writes the `*pd` register as an RMW with order `s`; on failure it reads
 with order `f` and writes the entry's bytes to `*pe` with `writeRep`.
 Copy registers are numbered, so reading `*pd` does not overwrite the
 saved `*pe`. The call is one step (the `docs/TRUST.md` one-step premise
-of the 2026-12-17 scope ruling), so the write-back is part of it; the
+of the 2026-12-17 scope ruling; a helper a foreign component calls itself is one step at its own contract's step, 5.2), so the write-back is part of it; the
 access order decides only which clock each access is checked with. A
 lock-free failed compare-exchange is `EnvOp.acasFail a n old o`: in the
 source a read with the failure order, on the target a locked
@@ -2627,8 +2629,8 @@ one that discards the result (Part B 1.2.35, 6.2). Both claims are about the pro
 `atomic_init` as a relaxed store (1.2.12), and the runtime orders the
 frontend makes `seq_cst` (1.2.14); and they exclude
 executions that access a zero-size allocation's result (1.2.19),
-executions in which a read takes an implicit initial entry that no C17
-side effect supplies (5.1.2.4p23): an automatic atomic's (1.2.12,
+executions in which a read, atomic or ordinary, takes a value no C17
+side effect supplies (5.1.2.4p20, p23; an uninitialised automatic's, 6.3.2.1p2): an automatic atomic's (1.2.12,
 7.17.2.1p2; 6.3.2.1p2 makes the read undefined when the address is never
 taken), or untouched bytes of a `malloc`, `aligned_alloc` or `realloc`
 (7.22.3.4p2, 7.22.3.5p2; `calloc`'s zeros are in scope), executions with an atomic history action, a foreign contract's included, whose span is not exactly one C17 atomic object, or whose access type 6.5p7 does not permit for that object's effective type (a foreign GNU atomic on a declared plain `int`, an `_Atomic float` load of an `_Atomic unsigned int`, or `__atomic_test_and_set_4`'s one byte of an `_Atomic unsigned int`; 5.1.2.4p7, p23, 6.5p6–7; D14's opaque records are not history actions), executions that reach a **narrowing verdict** of 1.4 (N2, N3, N4, N6 or N7: among them, any atomic access to an `_Atomic` member of a foreign union), executions that make an atomic access to an object defined `volatile` in a foreign component (1.4's imprecision, N1), whose volatile event the trace drops (an observable access, 5.1.2.3p6, 6.7.3p8), and executions with **any
@@ -4004,7 +4006,7 @@ SDM 11.2.2).
   peer can run between them, on both sides alike. A foreign component's
   contract therefore issues each shared access as its own step, except
   a `libatomic` helper reached through an environment-supplied pointer,
-  one step by the same premise. C5c
+  one step by the same premise, as is a helper a foreign component calls itself, at its own contract's step. C5c
   proves that each grouped list whose instructions the design models
   (a locked instruction and private accesses) linearises to one step
   from the prestate after the drains that precede it, which a peer may
@@ -4895,9 +4897,9 @@ execution only under these hypotheses, each stated in 3.1:
   contract** at all: those channels are outside the corollary
   categorically (3.1), not tested for redundancy;
 - it has **no `spawn` by a foreign component's or a top-level contract** (3.1), whatever it relies on: this exclusion is separate from the edge rule above, since C17's thread-creation witness is `thrd_create`'s (7.26.5.1p2). Tests: deferred to PR C6;
-- no read in it takes an implicit initial entry that no C17 side
-  effect supplies (an automatic atomic's, or untouched `malloc`,
-  `aligned_alloc` or `realloc` bytes; 1.2.12, 3.1);
+- no read in it, atomic or ordinary, takes a value no C17 side
+  effect supplies (an automatic atomic's implicit initial entry, untouched `malloc`,
+  `aligned_alloc` or `realloc` bytes, an uninitialised automatic's, 6.3.2.1p2; 1.2.12, 3.1), and the program reads no live `mtx_t`'s or `cnd_t`'s bytes (2.2);
 - it makes no access to a zero-size allocation's result (1.2.19), and
   no compare-exchange in it compares padding or other undefined bytes,
   whether it succeeds or fails and whatever bits the padding holds
@@ -4962,7 +4964,7 @@ execution only under these hypotheses, each stated in 3.1:
   a byte copy of one before an initialisation, #414; a race on a published `errno` slot with the late restore of `free` or `realloc(p, 0)`, or with any `errno` write an allocation call makes before its acquire, that the allocator edge would order were the call to succeed, whether or not the prefix reaches that acquire, #428),
   where C17 may define what the model makes `wrong`, or forbid a value the model lets an atomic read return;
 - no atomic history action in it, a foreign contract's included, has a
-  span that is not exactly one C17 atomic object, or whose access type 6.5p7 does not permit for that object's effective type (a one-byte `__atomic_test_and_set_4` on an `_Atomic unsigned int` included; 5.1.2.4p7, p23, 6.5p6–7; 3.1);
+  span that is not exactly one C17 atomic object, or whose access type 6.5p7 does not permit for that object's effective type (a one-byte `__atomic_test_and_set_4` on an `_Atomic unsigned int` included; 5.1.2.4p7, p23, 6.5p6–7; 3.1); a foreign action's access type is the C17 type its contract declares for the object, and one whose contract declares none is outside the corollary;
 - it takes **no reset of 1.2.29**: the runtime's reset of a flag during
   the unwind of a termination of the thread of an effective call's
   function, by `thrd_exit` or by a foreign call (2.2), which can run the initialiser's writes twice, against
@@ -5410,7 +5412,7 @@ base. Arrows show what each depends on.
 | **C3** | the access journal in `Mem` for ordinary accesses (4.1), including the direct byte accesses of `Red.memcpy`, with the check that no use of block contents escapes it | yes | atomics, coordinator's approval |
 | **C4a** | first, the TLS map in `Act` and `Red.globalVar` through `resolveIn` (4.3); then `C/Conc/`: threads, `spawn`, `threadEnd`, per-thread TLS, clocks, race detection with origins and the acquire-joined checking clock, histories, all load/store/RMW rules (3.2–3.5), the journal subtraction for atomic steps (4.1); `docs/C-SEMANTICS.md` section | yes | C2e, C3, tls |
 | **C4b** | fences and `seq_cst` (3.5–3.6) | yes | C4a |
-| **C4c** | the environment's atomic operations (the widths N5 accepts for `libatomic`: 1, 2, 4 and 8 bytes, naturally aligned) and races (2.6); the channels (2.2); the thread-aware `C.Conc.EnvSpec` and its one-thread lift (2.5); a concurrent contract for every library function the concurrency profile admits (each sequential contract whose predicates read no earlier event lifted with 2.6's origins, the rest written thread-aware); example contracts, each with its accesses' origins, for `thrd_create` (completion before start) and `thrd_join`, mutexes, `cnd_wait`, `call_once`, `malloc`/`free`/`realloc`, `thrd_exit` with its three phases (2.1), `__errno_location` (`tlsShare`), and `libatomic`'s sized entry points (`__atomic_load_4` and the like) and the lock-free query, and, **once kim-em/lean-c-frontend#228 reports sites**, every call to the four generic symbols (until then refused at intake, 1.2.13, 6.2); C4c also adds the dropped-`volatile`-event entries (1.4) to `docs/C-SEMANTICS.md`, *Known imprecisions* | yes | C4a, C4b (the `scF` check of a failed compare-exchange's read, 2.6, and the out-of-line fence's `afence`, 6.2); kim-em/lean-c-frontend#228 for the generic forms; a frontend change admitting the sized entry points' direct spelling (1.1), without which the sized contracts stay staged with no admitted call; ABI-MATCH's PR C (decision 50:b's switch) for the address-matched foreign call (6.2), a post-switch stage of C4c that C6's pre-switch statements do not use |
+| **C4c** | the environment's atomic operations (the widths N5 accepts for `libatomic`: 1, 2, 4 and 8 bytes, naturally aligned) and races (2.6); the channels (2.2); the thread-aware `C.Conc.EnvSpec` and its one-thread lift (2.5); a concurrent contract for every library function the concurrency profile admits (thread-aware, each performing every concurrent-only operation the call needs, 2.3's `tlsPriv` included; adapting a sequential contract that reads no earlier event is an implementation choice, not 2.5's one-thread lift); example contracts, each with its accesses' origins, for `thrd_create` (completion before start) and `thrd_join`, mutexes, `cnd_wait`, `call_once`, `malloc`/`free`/`realloc`, `thrd_exit` with its three phases (2.1), `__errno_location` (`tlsShare`), and `libatomic`'s sized entry points (`__atomic_load_4` and the like) and the lock-free query, and, **once kim-em/lean-c-frontend#228 reports sites**, every call to the four generic symbols (until then refused at intake, 1.2.13, 6.2); C4c also adds the dropped-`volatile`-event entries (1.4) to `docs/C-SEMANTICS.md`, *Known imprecisions* | yes | C4a, C4b (the `scF` check of a failed compare-exchange's read, 2.6, and the out-of-line fence's `afence`, 6.2); kim-em/lean-c-frontend#228 for the generic forms; a frontend change admitting the sized entry points' direct spelling (1.1), without which the sized contracts stay staged with no admitted call; ABI-MATCH's PR C (decision 50:b's switch) for the address-matched foreign call (6.2), a post-switch stage of C4c that C6's pre-switch statements do not use |
 | **C4d** | litmus tests and the decision procedure; frontend-generated tests for `atomic_init` (D13) | no | C4b, C4c; the frontend request of section 11 for R10 only if D13 is reopened and (b) chosen |
 | **C4e** | the axiomatic transcription and the soundness theorem: first for the channel-free core, then with the channel and `spawn` witnesses (3.1) | no | C4b; C4c for the witnessed part |
 | **C5** | `Target/X64/Tso.lean` (5.2–5.4), per-thread stacks and static TLS areas and the `spawn` checks (2.4); environment operation lists with in-step drains, deallocation and the overlay's domain (5.2, 5.5); volatile events through the checked correspondence (5.2); `docs/TARGET-SEMANTICS.md` section; the footprint lemma for the emitted instructions; the checked TLS link template (6.2): the static TLS resolver in `Target/X64/Link.lean`, each thread-local symbol's thread-pointer offset, layout and initial image, foreign definitions included, which C6 uses to build the initial source instances | yes | C1, C2e (parallel with C4) |
@@ -5749,6 +5751,7 @@ checkpoint, for the implementing PR to fix where Lean checks the rule):
 - round 144 #1: items 7 and 23 state the block-level writability rule alike;
 - round 144 #2: the census mirrors N2's execution predicate for foreign unions;
 - round 144 #3: the RMW mapping notes name the formats the sequential rules support;
+- round 145: the seven P3s of the round-145 review (introduction's §12 pointer, census `_Atomic` aggregate refusal, flag-clear staleness, comma citation, R14 regression spelling, Kraken pin, sized test-and-set registry);
 - round 141 #1, round 142 #9: the regression for 3.3's lifetime-only
   record: a foreign free ordered after A's writes, B's unordered `p + 1`
   on the freed block gives `envWrong`; for the precedence case, one
@@ -5829,7 +5832,10 @@ wording is a line here; the implementing PR settles it in Lean.
 - Round 140, part 2 #8: C6 lifts `slice.global`'s thread-local refusal only once TLS-aware lowering and emission (local-exec, initial-exec) have landed, as for the atomics.
 - Round 140, part 2 #11: an admitted `__assert_fail`'s diagnostic is an environment effect that may wait for `stderr`'s lock as a pending call (2.5); the abort is the terminal event if reached.
 - Round 145, part 1 #2: #428 covers `errno` writes before an actual reuse acquire, a prefix cut before it included; a completed allocation failure has no allocator edge.
-- Round 145, part 2 #1: C4c's regression for 2.2's no-waiter `cnd_signal`/`cnd_broadcast`: an unordered representation read does not race, and returns any bytes.
+- Round 145, part 2 #1: C4c's regression for 2.2's no-waiter `cnd_signal`/`cnd_broadcast`: an unordered representation read does not race; C6's corollary check excludes the execution (6.2).
+- Round 146, part 1 P3: 2.2's `aligned_alloc` size rule cites N2176 7.22.3.1p2 directly, not DR 460.
+- Round 146, part 2 #5: §6.1 says "one modelled thread" and ties the silent-helper exception to *Restrictions* item 16.
+- Round 146, part 2 #6: §7.2's publication obligation cites 5.1.2.4p18 and p20.
 - Round 141, part 1 #3: 2.1's `_Exit(s)` ends with the requested status `s`; the host status is 7.22.4.4p5's (5.2's term).
 - Round 141, part 1 #1: C6's corollary check for 1.2.35 uses the shrink-and-tail-reuse case.
 - Round 141, part 2 #8: 2.3's seeded-record example publishes `&errno` before any library call accesses the slot's value (`__errno_location` itself is one).
