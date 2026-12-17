@@ -83,8 +83,9 @@ partial def expandResponse (args : List String) (active : List String := []) : I
 
 /-- Elaborate a C input and check it against the first slice, or fail
 with the frontend's diagnostics and the slice's rejections. -/
-def checkC (ref : IO.Ref Timing) (fo : CFrontend.Options) (i : Input) : IO CFrontend.Ast.Program := do
-  match ← timed ref s!"frontend+slice:{i.path}" (frontendSlice fo i.path) with
+def checkC (ref : IO.Ref Timing) (fo : CFrontend.Options) (i : Input) (macroMaps : List String := []) :
+    IO CFrontend.Ast.Program := do
+  match ← timed ref s!"frontend+slice:{i.path}" (frontendSlice fo i.path (macroMaps := macroMaps)) with
   | .ok p => pure p
   | .error e => die e
 
@@ -108,7 +109,7 @@ it honours all the others as it is. Each compiled unit is recorded in
 record (`UnitRecord.noteAsm`, of `CUnit.recordOf` with the options `o`),
 which every object made of it carries into the links it goes into. -/
 def compileToAsm (ref : IO.Ref Timing) (units : IO.Ref (Array Compiled)) (o : Options)
-    (fo : Except String CFrontend.Options) (_settings : Codegen) (i : Input) : IO String := do
+    (fo : Except String CFrontend.Options) (settings : Codegen) (i : Input) : IO String := do
   match i.lang with
   | .c => do
     -- The frontend reads a file; standard input was consumed by the host
@@ -118,11 +119,11 @@ def compileToAsm (ref : IO.Ref Timing) (units : IO.Ref (Array Compiled)) (o : Op
     let fo ← match fo with
       | .ok f => pure f
       | .error e => die e
-    let p ← checkC ref fo i
+    let p ← checkC ref fo i (macroPrefixMaps o.codegen.prefixMaps)
     let tag := CUnit.uniqueTag ((← units.get).toList.map (·.obj.tag)) (← CUnit.canonical i.path)
     -- The object and its printed text, from one pure function
     -- (`CUnit.emitText`, `emitText_eq`): compiled and printed together.
-    match ← timed ref s!"compileUnit:{i.path}" (IO.lazyPure fun _ => CUnit.emitText i.path tag p) with
+    match ← timed ref s!"compileUnit:{i.path}" (IO.lazyPure fun _ => CUnit.emitText i.path tag settings.profile p) with
     | .ok (obj, asm) =>
       let r := (← CUnit.recordOf i.path o tag asm).encode
       units.modify (·.push { path := i.path, prog := p, obj, record := r })
@@ -153,6 +154,10 @@ def cPreflight (o : Options) (fo : Except String CFrontend.Options) : IO Unit :=
   -- (`-###` still shows how standard input would be read.)
   if cs.any (·.path == "-") && !o.dryRun then
     die "lean-cc: -: C from standard input is not supported yet (lean-c-frontend reads its input from a file)"
+  -- Issue #19: a file-name map the frontend's preprocessor does not
+  -- apply, refused before any step runs.
+  if let some m := (macroPrefixMaps o.codegen.prefixMaps).head? then
+    die s!"lean-cc: '{m}' is not supported with C input: lean-c-frontend's preprocessor does not apply it to the names __FILE__ expands to (issue #19)"
 
 /-- The identity of the file at `path` (device, inode, size and
 modification time), if there is one: whether a link wrote it. -/
@@ -184,7 +189,12 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
   if !o.queries.isEmpty then
     for q in o.queries do answerQuery versionBanner versionString o q
     return
+  -- A refusal here comes before any read is known: no time report then
+  -- (Codex round 13 on PR #155: `-o` naming the input, the report a header).
+  let known := (← ref.get).readsKnown
+  ref.modify fun t => { t with readsKnown := false }
   checkOutputNotInput o
+  ref.modify fun t => { t with readsKnown := known }
   if o.mode == .preprocess || o.depsOnly then return (← preprocess ref o)
   let ins := o.inputs
   -- The frontend's options are needed only for C inputs; a mapping error
@@ -192,6 +202,9 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
   let fo := frontendOptions o
   -- `-fsyntax-only`, as in GCC: check the C inputs, produce nothing.
   if o.syntaxOnly then
+    -- A refusal below comes before the check's reads are known: no time
+    -- report then (`Timing.readsKnown`; Codex round 10 on PR #155).
+    ref.modify fun t => { t with readsKnown := false }
     -- As in compilation, and as GCC: standard input needs `-x`.
     if o.stdinNoLang then die "lean-cc: -E or -x required when input is from standard input"
     let fo ← if ins.any (·.lang == .c) then
@@ -208,10 +221,21 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
       die s!"lean-cc: '{a}' is not supported with -fsyntax-only (no dependency file would be written)"
     if o.saveTemps.isSome then
       die "lean-cc: '-save-temps' is not supported with -fsyntax-only (no intermediate file would be written)"
+    -- Issue #19: GCC prints the include tree; the frontend's check does not.
+    if o.cppOutArgs.contains "-H" then
+      die "lean-cc: '-H' is not supported with -fsyntax-only (no include tree would be printed)"
     let cs := ins.filter (·.lang == .c)
     if cs.isEmpty then die "lean-cc: no C input files for -fsyntax-only"
     if cs.any (·.path == "-") then
       die "lean-cc: -: C from standard input is not supported yet (lean-c-frontend reads its input from a file)"
+    -- Issue #19: refused before the dry run too.
+    if let some m := (macroPrefixMaps o.codegen.prefixMaps).head? then
+      die s!"lean-cc: '{m}' is not supported with C input: lean-c-frontend's preprocessor does not apply it to the names __FILE__ expands to (issue #19)"
+    -- The files the check reads (a header too) are not known without a
+    -- second preprocessing pass, so a time report could be written over
+    -- one (Codex rounds 11 and 12 on PR #155).
+    if o.timeReport.isSome then
+      die "lean-cc: '--time-report' is not supported with -fsyntax-only (the files the check reads, which the report must not replace, are not known)"
     -- `-###` shows the check and runs nothing (no input need exist).
     if o.dryRun then
       for i in cs do
@@ -221,7 +245,7 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
     -- Every input is checked, then the driver fails if any was rejected.
     let mut failed := 0
     for i in cs do
-      match ← timed ref s!"frontend+slice:{i.path}" (frontendSlice fo i.path) with
+      match ← timed ref s!"frontend+slice:{i.path}" (frontendSlice fo i.path (macroMaps := macroPrefixMaps o.codegen.prefixMaps)) with
       | .ok _ => pure ()
       | .error e => IO.eprintln e; failed := failed + 1
     if failed > 0 then die s!"lean-cc: {failed} of {cs.size} C inputs rejected"
@@ -284,6 +308,17 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
     -- output's: which file that is cannot be told.
     if userMap.any (·.contains '%') then
       die "lean-cc: a checked link writes the linker's map where the user's -Map names it after the checks; a map name with '%' is not supported with it"
+  -- What compiling C is known to refuse, refused before the startup
+  -- object is assembled and before any scratch directory is made
+  -- (`cPreflight` runs again in `build`).
+  -- Before the alias checks, so a refusal here writes no time report
+  -- (`Timing.readsKnown`; Codex round 9 on PR #155: `--time-report=x.c`
+  -- over the source refused for a prefix map).
+  if free then
+    let known := (← ref.get).readsKnown
+    ref.modify fun t => { t with readsKnown := false }
+    cPreflight o fo
+    ref.modify fun t => { t with readsKnown := known }
   let mapDir ← if readsMap then some <$> mkTempDir else pure none
   let mapFile := mapDir.map (· ++ "/link.map")
   -- Where the user's map goes (ld writes a map given a directory into

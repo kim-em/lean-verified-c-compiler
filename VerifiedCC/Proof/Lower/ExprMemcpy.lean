@@ -43,7 +43,7 @@ theorem copy_vals {nm : String} {fe : Bool} {d s k : Ast.Expr} {ty : QualType} {
     ⟨fun k hk => by simp only [List.mem_cons, List.not_mem_nil, or_false] at hk; rcases hk with rfl | rfl | rfl <;> rfl,
       trivial⟩
   have hvr : ValR G ρ (.ptr qd) (some ⟨.ptr, pd⟩) := valR_ptr hd
-  refine HeadOK.instr rfl (fun ρ' m' h => ?_) (fun _ hp => by cases hp; exact hrd) hn fun h => ?_
+  refine HeadOKAt.instr rfl (fun ρ' m' h => ?_) (fun _ hp => by cases hp; exact hrd) hn fun h => ?_
   · cases h with
     | copy hpos hd' hs' hRd hRs hbd hwr hbs hdisj =>
       subst hN
@@ -56,6 +56,7 @@ theorem copy_vals {nm : String} {fe : Bool} {d s k : Ast.Expr} {ty : QualType} {
         cases hr with
         | memcpy hnc' => exact hnc hnc'
         | memcpyZero hnc' => exact hnc hnc'
+        | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
         | _ => simp_all
     | copyZero hd' hs' hZd hZs hbd hwr =>
       rw [hd] at hd'; cases hd'
@@ -67,6 +68,7 @@ theorem copy_vals {nm : String} {fe : Bool} {d s k : Ast.Expr} {ty : QualType} {
         cases hr with
         | memcpy hnc' => exact hnc hnc'
         | memcpyZero hnc' => exact hnc hnc'
+        | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
         | _ => simp_all
   · refine Wrongs.of_nored hin ?_
     rintro ⟨r', m'', hr⟩
@@ -76,6 +78,7 @@ theorem copy_vals {nm : String} {fe : Bool} {d s k : Ast.Expr} {ty : QualType} {
     | memcpyZero _ hz hZd hZs hbd hwr =>
       rw [hN, hz] at h
       exact h ⟨_, _, .copyZero hd hs hZd hZs hbd hwr⟩
+    | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
     | _ => simp_all
 
 /-- **The start of `__builtin_memcpy`**: C catches up on the operands,
@@ -115,6 +118,7 @@ theorem copy_start {nm : String} {fe : Bool} {d s k : Ast.Expr} {ty : QualType} 
           cases hr with
           | memcpy => exact hptr ⟨_, _, rfl, rfl⟩
           | memcpyZero => exact hptr ⟨_, _, rfl, rfl⟩
+          | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
           | _ => simp_all
       have := hw.pre hst
       exact ⟨fun _ _ _ _ => .inl this, fun _ => this⟩

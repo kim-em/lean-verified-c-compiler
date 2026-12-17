@@ -174,7 +174,7 @@ theorem ovf_tail {nm : String} {fe : Bool} {o : OverflowOp} {args : Array Ast.Ex
           by_cases hnc : C.NoConflict [f₁, f₂, f₃]
           · have := hot.le
             have : 0 < ovfLen o := by unfold ovfLen; omega
-            refine Adv.of_cum (CUm.red (.overflow hk hvol hacc' hnc (hcr.store_iff.2 hst)) ⟨?_, ?_⟩)
+            refine AdvAt.of_cum (CUm.red (.overflow hk hvol hacc' hnc (hcr.store_iff.2 hst)) ⟨?_, ?_⟩)
               (rb_temp (by omega)) (by omega)
             · show some (ρ ⟨.int .b8 false, ⟨n₀ + es.length - 1⟩⟩) = _
               rw [hl, show n₀ + ovfLen o - 1 = n₀ + (Overflow.rkOff o + 3) by unfold ovfLen; omega, h10]
@@ -184,6 +184,7 @@ theorem ovf_tail {nm : String} {fe : Bool} {o : OverflowOp} {args : Array Ast.Ex
             rintro ⟨r', m'', hr⟩
             cases hr with
             | overflow _ _ _ hnc' _ => exact hnc hnc'
+            | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
             | _ => simp_all
     · refine Wrongs.of_nored hin ?_
       rintro ⟨r', m'', hr⟩
@@ -196,6 +197,7 @@ theorem ovf_tail {nm : String} {fe : Bool} {o : OverflowOp} {args : Array Ast.Ex
         simp only [Option.some.injEq, Prod.mk.injEq] at hacc₂
         obtain ⟨rfl, rfl⟩ := hacc₂
         exact h.2 ⟨_, _, .store hot.vp h7 (hcr.store_iff.1 hst')⟩
+      | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
       | _ => simp_all
 
 /-- **The start of an overflow-checking builtin**: C catches up on the
@@ -247,6 +249,8 @@ theorem ovf_start {nm : String} {fe : Bool} {o : OverflowOp} {a₁ a₂ a₃ : A
         · rintro ⟨r', m'', hr⟩
           cases hr with
           | overflow => exact hint ⟨_, _, _, rfl, rfl, rfl⟩
+          | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+          | compoundDrop hl => simp [C.compoundLhs] at hl
           | _ => simp_all
       have := hw.pre hst
       exact ⟨fun _ _ _ _ => .inl this, fun _ => this⟩

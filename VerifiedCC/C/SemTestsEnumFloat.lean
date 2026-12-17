@@ -69,7 +69,7 @@ def unitE : Program where
   globals := #[]
   functions := #[]
 
-def LE : Linked := { target := T, units := [unitE] }
+def LE : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitE] }
 
 def ctxE : Ctx := ⟨LE, Act.start 0 default default⟩
 
@@ -199,6 +199,7 @@ theorem flt_to_enum_no_step_in {X : Ctx} (hX : X.L.target = T) {k : ConvKind} {i
     ¬ ∃ r' m', Red X (cv k (.float .double) (.enum i) x) m r' m' := by
   rintro ⟨r', m', h⟩
   cases h with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | conv hc => rw [hX] at hc; exact no_conv_to_enum hk hc
   | convEnumFlt _ hs hc =>
     have e : enumFltConvTys (X.L.enums X.act.unit) (rv (.float .double)).ty.ty (qt (.enum i)).ty =
@@ -269,6 +270,7 @@ theorem incomplete_enum_no_step {k : ConvKind} (hk : k = .assign ∨ k = .cast) 
     ¬ ∃ r' m', Red ctxE (cv k (.float .double) (.enum 3) (.f64 one64)) m r' m' := by
   rintro ⟨r', m', h⟩
   cases h with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | conv hc => exact no_conv_to_enum hk hc
   | convEnumFlt _ hs => cases hs
 
@@ -278,6 +280,7 @@ theorem benum_no_step {k : ConvKind} (hk : k = .assign ∨ k = .cast) (m : Mem) 
     ¬ ∃ r' m', Red ctxE (cv k (.float .double) (.enum 4) (.f64 one64)) m r' m' := by
   rintro ⟨r', m', h⟩
   cases h with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | conv hc => exact no_conv_to_enum hk hc
   | convEnumFlt _ hs hc =>
     cases hs
@@ -344,6 +347,7 @@ theorem convEnumFlt_kinds (m : Mem) (p : Ptr) :
     ¬ ∃ r' m', Red ctxE (cv .pointerToInt (.float .double) (.enum 0) (.ptr p)) m r' m' := by
   rintro ⟨r', m', h⟩
   cases h with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | conv hc => cases hc with
     | ptrToInt hd => cases hd
     | fltToInt hk | fltToWide hk => rcases hk with h | h <;> cases h
@@ -382,7 +386,7 @@ theorem enumFlt_ub_kinds (m : Mem) :
 incomplete `enum F`. -/
 def unitE2 : Program := { unitE with enums := #[eU, eS, eP, eP] }
 
-def LE2 : Linked := { target := T, units := [unitE, unitE2] }
+def LE2 : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitE, unitE2] }
 
 /-- An activation in unit 1. -/
 def ctxE1 : Ctx := ⟨LE2, Act.start 1 default default⟩

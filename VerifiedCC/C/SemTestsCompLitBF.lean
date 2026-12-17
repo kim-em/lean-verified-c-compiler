@@ -227,7 +227,7 @@ theorem lit_bf_any_order (fp : Footprint) :
 
 /-! ### Through members: `struct Outer { char c; struct S1 inner; }` -/
 
-def LB : Linked := { target := T, units := [SemTestsBitfields.P] }
+def LB : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [SemTestsBitfields.P] }
 def XB (ty : QualType) : Ctx := { L := LB, act := actOf ty }
 
 /-- The `struct Outer` literal's block, holding the bytes `bs`. -/
@@ -309,6 +309,7 @@ theorem bf_store_none (e : Ast.Expr) (v : Val) (m : Mem)
     ¬ ∃ r' m', Red (XV bfsTy) (.op (litN #[.store #[.member 5 0] e]) bfsTy [.val .void [], .val v []]) m r' m' := by
   rintro ⟨r', m', h⟩
   cases h with
+  | pendLift hl => simp [liftThrough, litN] at hl
   | @litPick x steps hs ty fp m lv path e off sty i _ _ hsl => rcases i with _ | _ | i <;> simp [litOpen] at hsl
   | @litPickBF x steps hs ty fp m lv path e off bf i _ _ hsl => rcases i with _ | _ | i <;> simp [litOpen] at hsl
   | litStore _ hl hst hsub =>
@@ -416,6 +417,7 @@ theorem lit_bf_zero_bounds_stuck :
   refine ⟨by simp [RedInSlice, NodeInSlice, litN], ?_⟩
   rintro ⟨r', m', h⟩
   cases h with
+  | pendLift hl => simp [liftThrough, litN] at hl
   | @litPick x steps hs ty fp m lv path e off sty i _ hst => rcases i with _ | i <;> simp at hst
   | @litPickBF x steps hs ty fp m lv path e off bf i _ hst => rcases i with _ | i <;> simp at hst
   | litZero _ hl hs hsub =>
@@ -450,6 +452,7 @@ theorem lit_bf_volatile_stuck (e : Ast.Expr) (m : Mem) :
   rintro ⟨r', m', h⟩
   have el : (XB s1VolTy).act.localVar litName = some (lvOf s1VolTy) := rfl
   cases h with
+  | pendLift hl => simp [liftThrough, litN] at hl
   | @litPick x steps hs ty fp m lv path e' off sty i hl hst _ _ hsub =>
     rw [el] at hl; cases hl
     rcases i with _ | i <;> simp at hst
@@ -512,7 +515,7 @@ def mComp : Composite :=
     size := 4, align := 4, complete := true, hasFlexibleArray := false, packed := false }
 
 def PF : Program := { SemTestsBitfields.P with composites := #[fComp, gComp, hComp, mComp] }
-def XF : Ctx := { L := { target := T, units := [PF] }, act := actOf (.mk (.composite 0) {} none) }
+def XF : Ctx := { L := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [PF] }, act := actOf (.mk (.composite 0) {} none) }
 def fTy : QualType := .mk (.composite 0) {} none
 
 /-- **The bytes a bit-field fills are covered by its step** (`stepsCover`),
@@ -674,7 +677,7 @@ theorem frontend_lit_bf_union_array : True := by
 /-! ### Picking the bit-field after a literal's start -/
 
 def hTy : QualType := .mk (.composite 2) {} none
-def XH : Ctx := { L := { target := T, units := [PF] }, act := actOf hTy }
+def XH : Ctx := { L := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [PF] }, act := actOf hTy }
 
 theorem noVol_h : ¬ VolPart (XH.L.comps XH.act.unit) hTy := by
   intro h
