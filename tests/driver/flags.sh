@@ -283,7 +283,7 @@ rm -rf "$work"; cp -a "$tmpl" "$work"
 # C from standard input with -MD: one preprocessing pass reads it, and
 # writes the dependency file; a failed compilation leaves none, as in gcc.
 (cd "$work" && "$cc" -### -x c -MD -c - -o si.o 2>"$out/si-dry.err") \
-  && [ "$(grep -c '"-x" "c" "-"$' "$out/si-dry.err")" -eq 1 ] && ! grep -q '"-cc1" "-"' "$out/si-dry.err" \
+  && [ "$(grep -c ' "-"$' "$out/si-dry.err")" -eq 1 ] && ! grep -q '"-cc1" "-"' "$out/si-dry.err" \
   && pass "-x c -MD -c -: standard input is read once, for both the compilation and the dependencies" \
   || fail "-x c -MD -c -: standard input is not read exactly once: $(grep -c '"-"' "$out/si-dry.err") steps name it"
 if (cd "$work" && printf '#include "hdr.h"\nint v;\n' | "$cc" -x c -MD -c - -o si.o 2>"$out/si.err"); then
@@ -454,15 +454,15 @@ rm -rf "$work"; cp -a "$tmpl" "$work"
   || fail "-c -MD -MT -MFcustom of C: $(grep -- -copy "$out/mt.err")"
 (cd "$work" && "$cc" -### -c -MD -MF ./output.o t.c -o output.o 2>"$out/al.err") && ! grep -q '"-copy"' "$out/al.err" \
   && pass "-c -MD -MF ./output.o -o output.o: the object is kept, as in gcc" || fail "-MF ./output.o would replace the object"
-# -save-temps of C keeps the preprocessed source, as gcc's (whatever
-# happens to the compilation itself).
-rm -rf "$work"; cp -a "$tmpl" "$work"; cp -a "$tmpl" "$out/gst"
-(cd "$out/gst" && gcc "${base[@]}" -c -save-temps t.c 2>/dev/null)
+# -save-temps of C keeps the preprocessed source (whatever happens to the
+# compilation itself), as the frontend's own preprocessing command gives
+# it (its feature header included), not the host gcc's (Codex round 5 on
+# PR #213).
+rm -rf "$work"; cp -a "$tmpl" "$work"
 (cd "$work" && "$cc" -c -save-temps t.c 2>/dev/null)
-if [ -s "$work/t.i" ] && diff <(grep -v '^#' "$out/gst/t.i") <(grep -v '^#' "$work/t.i") >/dev/null; then
-  pass "-c -save-temps of C keeps t.i, as gcc's"
-else fail "-c -save-temps of C: t.i missing or not gcc's"; fi
-rm -rf "$out/gst"
+if [ -s "$work/t.i" ] && grep -q '^# 1 "t.c"' "$work/t.i" && grep -q '__lean_cfront_features.h' "$work/t.i"; then
+  pass "-c -save-temps of C keeps t.i, the frontend's preprocessing"
+else fail "-c -save-temps of C: t.i missing or not the frontend's"; fi
 
 echo "# -x and input kinds"
 same_as_gcc "-x assembler on a .txt" -c -x assembler notes.txt

@@ -496,26 +496,24 @@ def depEnvSet (getEnv : String → IO (Option String) := fun v => IO.getEnv v) :
     if (← getEnv v).isSome then return some v
   return none
 
-/-- Is the preprocessed line `l` a `#pragma` as the host GCC leaves a
-`_Pragma` of a `u8`, `u` or `U` string literal (GCC 11 and 14 at least):
-`_Pragma(u8"pack(1)")` gives `#pragma 8"pack(1)` and `_Pragma(u"x")`
-`#pragma "x`, a text starting with `8"` or `"` whose unescaped quotes do not pair
-(an unterminated string, which no valid pragma's tokens make; C17
-6.10.9p1 drops the prefix instead). Any other pragma, `#pragma 123` say,
-is the frontend's to take or ignore (C17 6.10.6p1). -/
+/-- Is the preprocessed line `l` a `#pragma` the host GCC may have left
+for a `_Pragma` of a `u8`, `u` or `U` string literal (GCC 11 and 14 at
+least): it keeps the prefix's tail and the opening quote and drops the
+closing one, so `_Pragma(u8"pack(1)")` gives `#pragma 8"pack(1)` and
+`_Pragma(u"x")` `#pragma "x` (C17 6.10.9p1 drops the prefix and the
+quotes, then tokenizes the rest, comments included). Such a text cannot be
+told from a valid one by its tokens (`_Pragma(u"a\" '\"'")` gives the
+valid `#pragma "a" '"'`), so every pragma whose text starts with `"` or
+`8"` is refused, valid ones too; any other pragma, `#pragma 123` say, is
+the frontend's to take or ignore (C17 6.10.6p1). (`L"…"` is destringized
+correctly.) -/
 def badPragma? (l : String) : Bool :=
   let t := l.trimAsciiStart.toString
   if !t.startsWith "#pragma" then false else
   let r := (t.drop 7).toString
   if !(r.isEmpty || r.front == ' ' || r.front == '\t') then false else
   let r := r.trimAsciiStart.toString
-  -- Quotes not escaped by a backslash.
-  let rec quotes : List Char → Nat
-    | '\\' :: _ :: cs => quotes cs
-    | '"' :: cs => quotes cs + 1
-    | _ :: cs => quotes cs
-    | [] => 0
-  (r.startsWith "\"" || r.startsWith "8\"") && quotes r.toList % 2 == 1
+  r.startsWith "\"" || r.startsWith "8\""
 
 /-- Under a C23 dialect, why the host preprocessor that preprocesses C
 input (`cpp := .external`) cannot be used: its `__STDC_VERSION__` for that
@@ -578,7 +576,7 @@ def frontendSlice (fo : CFrontend.Options) (path : String)
     -- 6.10.9p1), and the frontend then ignores a pragma it would have
     -- acted on or refused: such a pragma is refused (`badPragma?`).
     if let some l := (text.splitOn "\n").find? (badPragma? ·) then
-      return .error s!"lean-cc: {path}: the host preprocessor gave the pragma '{l.trimAscii}', an unterminated string: a _Pragma of a u, U or u8 string literal that it did not destringize as C17 6.10.9p1 requires; not supported"
+      return .error s!"lean-cc: {path}: the host preprocessor gave the pragma '{l.trimAscii}', which starts with a string literal: a _Pragma of a u, U or u8 string literal that it did not destringize as C17 6.10.9p1 requires; not supported"
     -- A GNU `case` range the frontend found empty before converting its
     -- endpoints is dropped from the elaborated program (`Driver.CaseRange`,
     -- kim-em/lean-c-frontend#92): every one is refused, before elaboration,

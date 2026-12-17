@@ -21,11 +21,13 @@ order) are unit-tested (`tests/lean/DriverPlanTests.lean`). The executor
 
 **The backend slots in here.** Everything that turns a compilable input
 into assembly text is the `compile` function passed to `build`; the
-command that preprocesses C (for `-E`, `-M`/`-MM` and the dependency files
-of compiled C) is the `CppCommand` passed to `preprocess` and `build`,
-which defaults to the host `gcc` (`hostCpp`). When the frontend's own
-preprocessor command is used for C, it replaces `hostCpp`, and every C
-preprocessing step follows it.
+command that preprocesses C is the `CppCommand` passed to `preprocess`
+and `build`, which defaults to the host `gcc` (`hostCpp`). `-E`, `-M` and
+`-MM` alone use `hostCpp`; compiled C uses the frontend's own
+preprocessing command (`Driver.frontendCpp`) for its one preprocessing
+pass (the dependency file, `-save-temps`'s `.i`, `-H`) and for the files
+the alias checks find it reads (`inputReads`), so that each reads the
+headers the frontend reads (Codex round 5 on PR #213).
 -/
 
 namespace Driver
@@ -203,6 +205,15 @@ def hostCpp : CppCommand := fun o i extra =>
   ("gcc", #["-E"] ++ hostBaseline ++ (if i.lang == .c then profileCppArgs else #[]) ++ cppUser o ++ extra ++
     #["-x", langFlag i.lang, i.path])
 
+/-- The environment changes of the preprocessing pass of compiled C (a
+`Step.host` side pass) and of its reads pre-pass (`inputReads`): no
+variable that asks GCC for an implicit dependency file (`depEnvVars`),
+nor an include-path one, which the frontend's command passes as options
+instead, as its own preprocessor runs without them
+(`CFrontend.ExternalCpp.childEnv`). -/
+def sidePassEnv : Array (String × Option String) :=
+  (depEnvVars ++ ["CPATH", "C_INCLUDE_PATH", "CPLUS_INCLUDE_PATH", "OBJC_INCLUDE_PATH"]).toArray.map (·, none)
+
 /-- One step of a build. -/
 inductive Step where
   /-- Compile a compilable input to assembly text, written to `out`
@@ -213,10 +224,8 @@ inductive Step where
   (`Driver/Frontend.lean`), so the host's `.i` is then only a by-product. -/
   | compile (i : Input) (out : String) (source : Input)
   /-- Run a host program (`stage` names it in the time report). With
-  `sidePass`, the program runs without the environment variables that
-  ask GCC for an implicit dependency file (`DEPENDENCIES_OUTPUT`,
-  `SUNPRO_DEPENDENCIES`): the host preprocessing pass of compiled C, whose
-  dependency file, if any, is the driver's own. -/
+  `sidePass`, the program runs with `sidePassEnv`: the preprocessing
+  pass of compiled C, whose dependency file, if any, is the driver's own. -/
   | host (stage : String) (cmd : String) (args : Array String) (sidePass : Bool := false)
   /-- Copy a private file to its final place (`-` is standard output):
   a dependency file, published once the compilation has succeeded. Not
@@ -667,7 +676,7 @@ def execute (ref : IO.Ref Timing) (o : Options) (compile : Input → IO String) 
       let args := if o.verbose && cmd == "gcc" then #["-v"] ++ args else args
       -- The link's messages and map in the C locale, which the driver
       -- reads (`UnitRecord.mapOwners`; PR 61's fourth review).
-      let env := if side then (depEnvVars.map (·, none)).toArray
+      let env := if side then sidePassEnv
         else if stage == "link" then #[("LC_ALL", some "C")] else #[]
       timed ref s!"host:{stage}" (runOrDie cmd args env)
 
@@ -789,8 +798,9 @@ def forwardedReads (o : Options) : List String :=
   asm ++ ld ++ after "-T" items ++ after "-include" o.cppArgs.toList ++ after "-imacros" o.cppArgs.toList
 
 /-- Run a pre-pass command, failing with its diagnostics. -/
-def runPrePass (what : String) (args : Array String) : IO Unit := do
-  let out ← IO.Process.output { cmd := "gcc", args, env := (depEnvVars.map (·, none)).toArray }
+def runPrePass (what : String) (args : Array String) (cmd : String := "gcc")
+    (env : Array (String × Option String) := (depEnvVars.map (·, none)).toArray) : IO Unit := do
+  let out ← IO.Process.output { cmd, args, env }
   if out.exitCode != 0 then
     IO.eprint out.stderr
     die s!"lean-cc: cannot list the files {what} reads (the host gcc failed on it, exit status {out.exitCode})"
@@ -798,20 +808,28 @@ def runPrePass (what : String) (args : Array String) : IO Unit := do
 /-- The files the host tools read for the user's input `i`, found by
 running the reading part of the steps on their own in the private
 directory `tmp` (`n` numbers the pre-pass): the files a preprocessed
-input includes (a `-M` pass of the host preprocessor with this build's
-arguments), and the files an assembled input includes with `.include` or
+input includes (a `-M` pass of the preprocessor with this build's
+arguments: for C, of `cpp`, the command of its preprocessing pass, when
+given), and the files an assembled input includes with `.include` or
 `.incbin` (a pass of the assembler with `--MD`, on the preprocessed text
 for `.S`). Standard input cannot be read twice, so nothing is listed for
 it (`docs/DRIVER.md`, known restrictions). Each listed file must exist,
 but a missing header that `-MG` accepts. -/
-def inputReads (o : Options) (tmp : String) (n : Nat) (i : Input) : IO (List String) := do
+def inputReads (o : Options) (tmp : String) (n : Nat) (i : Input) (cpp : Option CppCommand := none) :
+    IO (List String) := do
   if i.path == "-" then return []
   let preprocessed := i.lang == .c || i.lang == .asmCpp
   let assembled := (i.lang == .asm || i.lang == .asmCpp) && (o.mode == .compile || o.mode == .link)
     && !o.depsOnly
   let mg := (depArgsParsed o ++ cppFwdArgs o).any (·.name? == some "-MG")
   let mut reads : List String := []
-  if preprocessed then
+  if let (some cpp, .c) := (cpp, i.lang) then
+    let d := tmp ++ s!"/reads{n}.d"
+    let (cmd, args) := cpp { o with depArgs := #[] } i
+      (#["-w", "-M"] ++ (if mg then #["-MG"] else #[]) ++ #["-MF", d, "-MT", "lean-cc-reads"])
+    runPrePass s!"preprocessing '{i.path}'" args cmd sidePassEnv
+    reads := reads ++ makePrereqs (← IO.FS.readFile d)
+  else if preprocessed then
     let d := tmp ++ s!"/reads{n}.d"
     runPrePass s!"preprocessing '{i.path}'" (#["-E"] ++ cppReadArgs o ++ #["-w", "-M"] ++
       (if mg then #["-MG"] else #[]) ++ #["-MF", d, "-MT", "lean-cc-reads", "-x", langFlag i.lang, i.path])
@@ -1015,7 +1033,7 @@ def refuseOverwrites (ws : Array (String × System.FilePath)) (named : List Stri
 above), which `onReads` is given before any is refused. -/
 def checkWritesNotInputs (o : Options) (p : Plan) (extra : List String := [])
     (extraReads : IO (List String) := pure []) (onReads : List String → IO Unit := fun _ => pure ())
-    (cache : Option GccPlans := none) :
+    (cache : Option GccPlans := none) (cpp : Option CppCommand := none) :
     IO Unit := do
   let ws ← buildWrites o p extra cache
   if ws.isEmpty then return
@@ -1028,7 +1046,7 @@ def checkWritesNotInputs (o : Options) (p : Plan) (extra : List String := [])
   try
     let mut n := 0
     for i in o.inputs do
-      named := named ++ (← inputReads o tmp n i)
+      named := named ++ (← inputReads o tmp n i cpp)
       n := n + 1
   finally
     IO.FS.removeDirAll tmp
@@ -1647,7 +1665,7 @@ def build (ref : IO.Ref Timing) (o : Options) (compile : Codegen → Input → I
       let keepReads (rs : List String) : IO Unit :=
         ref.modify fun t => { t with reads := t.reads ++ rs.toArray }
       ref.modify fun t => { t with readsKnown := false }
-      checkWritesNotInputs o p extraWrites extraReads keepReads plans
+      checkWritesNotInputs o p extraWrites extraReads keepReads plans (cpp := some cpp)
       unless readsAfterLink do ref.modify fun t => { t with readsKnown := true }
       -- No planned write may be a write the driver makes after the build
       -- (PR 61's fourth review): that one would be checked too late.

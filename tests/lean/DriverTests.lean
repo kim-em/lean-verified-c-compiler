@@ -1058,9 +1058,12 @@ def feMacros (args : List String) : Option (Array CFrontend.MacroOption) :=
 -- `-save-temps` are the host preprocessor's.
 #guard ((ok ["-Iinc", "x.c"]).bind fun o => (frontendOptions o).toOption.map (·.cpp)) == some .external
 -- The host GCC's mangled `_Pragma(u8"...")` and `_Pragma(u"...")` forms
--- are refused; other pragmas, names or not, are the frontend's.
-#guard badPragma? "#pragma 8\"pack(1)" && badPragma? "  #pragma \"x" && badPragma? "#pragma 8\"a\\\"b"
-#guard !badPragma? "#pragma pack(1)" && !badPragma? "#pragma 123" && !badPragma? "#pragma \"ok\"" && !badPragma? "#pragmas 8\"x"
+-- are refused, and with them every pragma starting with a string literal
+-- (Codex round 5 on PR #213: `8"pack(1) /* " */` pairs its quotes, and
+-- the valid `"note" '"'` does not); other pragmas are the frontend's.
+#guard badPragma? "#pragma 8\"pack(1)" && badPragma? "  #pragma \"x" && badPragma? "#pragma 8\"pack(1) /* \" */"
+#guard badPragma? "#pragma \"note\" '\"'" && badPragma? "#pragma \"ok\""
+#guard !badPragma? "#pragma pack(1)" && !badPragma? "#pragma 123" && !badPragma? "#pragma w" && !badPragma? "#pragmas 8\"x"
 
 /-- The frontend is told `__STDC_NO_COMPLEX__` and `__STDC_NO_THREADS__`
 (`frontendMacros`) before the user's macros, and a user's `-D` or `-U`

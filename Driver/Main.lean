@@ -160,6 +160,46 @@ def cPreflight (o : Options) (fo : Except String CFrontend.Options) : IO Unit :=
   if cs.any (·.path == "-") && !o.dryRun then
     die "lean-cc: -: C from standard input is not supported yet (lean-c-frontend reads its input from a file)"
 
+/-- Run `act` with the time report suppressed (`Timing.readsKnown`): a
+refusal there comes before the alias checks have found the build's
+reads, so the report could replace one of them (Codex round 3 on PR
+#213: `--time-report=x.c x.c`). -/
+def withoutReport {α : Type} (ref : IO.Ref Timing) (act : IO α) : IO α := do
+  let known := (← ref.get).readsKnown
+  ref.modify fun t => { t with readsKnown := false }
+  let r ← act
+  ref.modify fun t => { t with readsKnown := known }
+  return r
+
+/-- The frontend's own preprocessing command (`ExternalCpp.cppArgs`, for
+the probed host environment `env`) as the command of compiled C's
+preprocessing pass and of its reads pre-pass (`Build.CppCommand`), with
+the user's dependency options and the step's own words added and
+warnings off (the frontend's own run reports them): those passes read
+the headers the frontend reads, also where its predefined macros and
+feature queries (`__has_builtin`, `__has_feature`) differ from the host
+gcc's (Codex round 5 on PR #213). Other inputs keep `hostCpp`. -/
+def frontendCpp (env : CFrontend.ExternalCpp.CppEnv) (fo : CFrontend.Options) : CppCommand := fun o i extra =>
+  if i.lang == .c then
+    -- The input last, as the frontend's command has it.
+    let a := CFrontend.ExternalCpp.cppArgs env fo i.path
+    (env.compiler, (a.pop ++ #["-w"] ++ o.depArgs ++ extra).push a.back!)
+  else hostCpp o i extra
+
+/-- The command that preprocesses this build's C (`frontendCpp`, its host
+environment probed as the frontend probes it), or `hostCpp` when there is
+no C or its options are refused (by `cPreflight`, later), or while a
+dependency variable is set, which the probe's host compiler would obey
+and `cPreflight` refuses (`checkDepEnv`; under `-###`, the host command
+is shown then). -/
+def cCpp (o : Options) (fo : Except String CFrontend.Options) : IO CppCommand := do
+  unless o.inputs.any (·.lang == .c) do return hostCpp
+  let .ok f := fo | return hostCpp
+  if (← depEnvSet).isSome then return hostCpp
+  match ← CFrontend.ExternalCpp.probeChecked f with
+  | .ok c => return frontendCpp c.env f
+  | .error d => die s!"lean-cc: the frontend's preprocessor probe failed: {d.message} [{d.id}]"
+
 /-- The identity of the file at `path` (device, inode, size and
 modification time), if there is one: whether a link wrote it. -/
 def fileStamp (path : String) : IO (Option String) := do
@@ -224,6 +264,22 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
         IO.eprintln (" " ++ " ".intercalate (["lean-cc", "-cc1", "-fsyntax-only", i.path].map quoteWord))
       return
     checkDepEnv
+    -- A dialect the host preprocessor lacks, refused before any report
+    -- (Codex round 5 on PR #213).
+    withoutReport ref do
+      if let some e ← c23HostRefusal fo cs[0]!.path then die e
+    -- The time report is not written over a file the check reads: the
+    -- inputs and the headers the frontend's preprocessing reads.
+    if o.timeReport.isSome then
+      withoutReport ref do
+        let cpp ← cCpp o (.ok fo)
+        let tmp ← mkTempDir
+        try
+          for (i, n) in cs.toList.zipIdx do
+            let rs ← inputReads o tmp n i cpp
+            ref.modify fun t => { t with reads := t.reads ++ #[i.path] ++ rs.toArray }
+        finally
+          IO.FS.removeDirAll tmp
     -- Every input is checked, then the driver fails if any was rejected.
     let mut failed := 0
     for i in cs do
@@ -290,6 +346,10 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
     -- output's: which file that is cannot be told.
     if userMap.any (·.contains '%') then
       die "lean-cc: a checked link writes the linker's map where the user's -Map names it after the checks; a map name with '%' is not supported with it"
+  -- What compiling C is known to refuse, refused before the startup
+  -- object is assembled and before any scratch directory is made
+  -- (`cPreflight` runs again in `build`; Codex round 5 on PR #213).
+  if free then withoutReport ref (cPreflight o fo)
   let mapDir ← if readsMap then some <$> mkTempDir else pure none
   let mapFile := mapDir.map (· ++ "/link.map")
   -- Where the user's map goes (ld writes a map given a directory into
@@ -372,7 +432,8 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
     -- the check passes (`build`'s `stage`); a link the check will not read
     -- (`unchecked`) is not staged, so the restrictions of staging
     -- (`checkStagedLink`) do not apply to it (PR 21's eleventh review).
-    build ref o (compileToAsm ref units o fo) verifiedRefusal (preflight := cPreflight o fo)
+    let cpp ← withoutReport ref (cCpp o fo)
+    build ref o (compileToAsm ref units o fo) verifiedRefusal (cpp := cpp) (preflight := cPreflight o fo)
       (stage := staged)
       (extraReads := replayReads) (auxWrites := auxWrites) (deferred := userMapDest.toList)
       -- The members' headers are found only after the link: until then

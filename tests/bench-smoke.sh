@@ -482,12 +482,14 @@ if [ -x "$cc" ]; then
   # #error directive's text, even ending as such a failure does, is the
   # source's rejection.
   printf '#error fixture unavailable: No such file or directory\nint main(void) { return 0; }\n' > "$rc_/tests/errd.c"
+  printf '#error fixture unavailable: Too many levels of symbolic links\nint main(void) { return 0; }\n' > "$rc_/tests/errl.c"
   echo 'int x;' > "$rc_/tests/unread.h"; chmod 000 "$rc_/tests/unread.h"
   printf '#include "unread.h"\nint main(void) { return 0; }\n' > "$rc_/tests/perm.c"
   if [ -r "$rc_/tests/unread.h" ]; then permok=skip; rm -f "$rc_/tests/perm.c"; else permok=check; fi
   # A missing header whose name starts with '#', and the host
   # preprocessor's include-depth limit: failures too.
   printf '#include "#h.h"\nint main(void) { return 0; }\n' > "$rc_/tests/hashh.c"
+  printf '#include "#"\nint main(void) { return 0; }\n' > "$rc_/tests/hash1.c"
   printf '#include "deep.c"\n' > "$rc_/tests/deep.c"
   # A header behind a symbolic link loop: a failure.
   ln -sfn loop.h "$rc_/tests/loop.h"; printf '#include "loop.h"\nint main(void) { return 0; }\n' > "$rc_/tests/loopy.c"
@@ -518,7 +520,7 @@ if [ -x "$cc" ]; then
     && grep -q $'^tests/inc.c\tfailed' "$rc_/t.tsv" && grep -q $'^tests/hdr.c\tok\t[1-9]' "$rc_/t.tsv" \
     && grep -q $'^tests/hdr2.c\tok\t[1-9]' "$rc_/t.tsv" && grep -q $'^tests/ovf.c\trejected' "$rc_/t.tsv" \
     && grep -q $'^tests/big.c\tfailed' "$rc_/t.tsv" && grep -q $'^tests/memoff.c\tfailed' "$rc_/t.tsv" \
-    && grep -q $'^tests/errd.c\trejected' "$rc_/t.tsv" && { [ "$permok" = skip ] || grep -q $'^tests/perm.c\tfailed' "$rc_/t.tsv"; } \
+    && grep -q $'^tests/errd.c\trejected' "$rc_/t.tsv" && grep -q $'^tests/errl.c\trejected' "$rc_/t.tsv" && grep -q $'^tests/hash1.c\tfailed' "$rc_/t.tsv" && { [ "$permok" = skip ] || grep -q $'^tests/perm.c\tfailed' "$rc_/t.tsv"; } \
     && grep -q $'^tests/hashh.c\tfailed' "$rc_/t.tsv" && grep -q $'^tests/deep.c\tfailed' "$rc_/t.tsv" && grep -q $'^tests/loopy.c\tfailed' "$rc_/t.tsv" \
     && grep -q 'big.c:.*\[bounds\.size\]$' "$rc_/err" && grep -q 'memoff.c:.*\[slice\.member\]$' "$rc_/err" \
     && [ -e "$rc_/as.used" ] \

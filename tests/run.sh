@@ -1532,11 +1532,32 @@ else
   "$cc" -c "$out/pragu8.c" -o "$out/pragu8.o" 2>"$out/s1.err" && fail "intake: _Pragma(u8\"pack(1)\") must be refused (as pack)" \
     || { grep -q "unsupported.pragma-pack" "$out/s1.err" && pass "intake: _Pragma(u8\"pack(1)\") reaches the frontend as #pragma pack" || fail "intake: pragu8.c: $(head -2 "$out/s1.err")"; }
 fi
-# A pragma not starting with a name but with no unterminated string is
-# not the mangled form: it reaches the frontend, which ignores it.
-printf '#pragma 123\n#pragma "ok"\nint main(void) { return 0; }\n' > "$out/prag123.c"
+# A pragma not starting with a string literal is not the mangled form: it
+# reaches the frontend, which ignores it; one starting with a string
+# literal is refused, as the mangled form cannot be told from it (Codex
+# round 5 on PR #213), also with a comment pairing the quotes.
+printf '#pragma 123\nint main(void) { return 0; }\n' > "$out/prag123.c"
 "$cc" -c "$out/prag123.c" -o "$out/prag123.o" 2>"$out/s1.err" && [ -e "$out/prag123.o" ] \
-  && pass "intake: #pragma 123 and #pragma \"ok\" are not refused" || fail "intake: prag123.c: $(head -2 "$out/s1.err")"
+  && pass "intake: #pragma 123 is not refused" || fail "intake: prag123.c: $(head -2 "$out/s1.err")"
+printf '_Pragma(u8"pack(1) /* \\" */")\nstruct s { char c; int i; };\nint main(void) { return sizeof(struct s); }\n' > "$out/pragcm.c"
+printf '#pragma "note" %s\nint main(void) { return 0; }\n' "'\"'" > "$out/pragstr.c"
+for f in pragcm pragstr; do
+  if "$cc" -c "$out/$f.c" -o "$out/$f.o" 2>"$out/s1.err"; then fail "intake: $f.c must be refused"
+  else grep -q "which starts with a string literal" "$out/s1.err" && pass "intake: $f.c (a pragma starting with a string literal) refused" || fail "intake: $f.c: $(head -2 "$out/s1.err")"; fi
+done
+# Compiled C is preprocessed by the frontend's own command only: a header
+# included only under its feature answers (gcc has __builtin_apply, the
+# frontend does not) is in the dependency file and protected from the
+# build's outputs (Codex round 5 on PR #213).
+mkdir -p "$out/fcpp"; printf 'int g(void) { return 3; }\n' > "$out/fcpp/defs.h"; cp "$out/fcpp/defs.h" "$out/fcpp/defs.keep"
+printf '#if __has_attribute(nonstring) && !__has_builtin(__builtin_apply)\n#include "defs.h"\n#endif\nint main(void) { return 0; }\n' > "$out/fcpp/x.c"
+if (cd "$out/fcpp" && "$cc" -MD -c x.c -o x.o 2>"$out/s1.err") && grep -q '^ *defs\.h' "$out/fcpp/x.d"; then pass "intake: -MD lists a header the frontend alone includes"
+else fail "intake: -MD with a frontend-only header: $(head -2 "$out/s1.err") $(cat "$out/fcpp/x.d" 2>/dev/null | tr '\n' ' ')"; fi
+if (cd "$out/fcpp" && "$cc" -c x.c -o defs.h 2>"$out/s1.err"); then fail "intake: -o over a header the frontend alone includes must be refused"
+elif grep -q "input file 'defs.h' would be overwritten" "$out/s1.err" && cmp -s "$out/fcpp/defs.h" "$out/fcpp/defs.keep"; then pass "intake: -o over a header the frontend alone includes is refused, the header kept"
+else fail "intake: -o defs.h: $(head -2 "$out/s1.err")"; fi
+if (cd "$out/fcpp" && "$cc" -fsyntax-only --time-report=defs.h x.c 2>"$out/s1.err") && cmp -s "$out/fcpp/defs.h" "$out/fcpp/defs.keep"; then pass "intake: -fsyntax-only writes no time report over a header it reads"
+else fail "intake: -fsyntax-only --time-report=defs.h: $(head -2 "$out/s1.err")"; fi
 # A for clause 1 declares only auto or register objects (C17 6.8.5p3):
 # a function declarator there is rejected (by the frontend's own
 # [stmt.for-decl] since its pin 82abe900; lean-cc's check of the syntax
@@ -1713,7 +1734,10 @@ printf 'int x = (typeof(true))((int *)0 + 1);\nint main(void) { return x; }\n' >
 # C23 with C input needs a host preprocessor whose __STDC_VERSION__ is
 # C23's (decision 43: on GCC 11, -std=c2x gives 202000L, and `#if true`
 # takes the #else arm): otherwise -std=c23 is refused before the frontend.
-{ gcc -std=c23 -dM -E -x c /dev/null 2>/dev/null || gcc -std=c2x -dM -E -x c /dev/null; } > "$out/c23.dm"
+# Probed as the driver probes it: no implicit headers, no include-path
+# variables (Codex round 5 on PR #213).
+{ env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH gcc -std=c23 -nostdinc -dM -E -x c /dev/null 2>/dev/null \
+  || env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH gcc -std=c2x -nostdinc -dM -E -x c /dev/null; } > "$out/c23.dm"
 c23v=$(sed -n 's/^#define __STDC_VERSION__ \([0-9]*\)L$/\1/p' "$out/c23.dm")
 printf '#if true\nint main(void) { return 17; }\n#else\nint main(void) { return 19; }\n#endif\n' > "$out/iftrue.c"
 if [ "${c23v:-0}" -lt 202311 ]; then
@@ -1739,6 +1763,13 @@ if [ "${c23v:-0}" -lt 202311 ]; then
   cp "$out/iftrue.c" "$out/c23st/tr.c"; cp "$out/iftrue.c" "$out/c23st/tr.keep"
   (cd "$out/c23st" && "$cc" -std=c2x -c --time-report=tr.c tr.c 2>/dev/null) && fail "intake: -std=c2x --time-report=tr.c tr.c must be refused" \
     || { cmp -s "$out/c23st/tr.c" "$out/c23st/tr.keep" && pass "intake: a refused -std=c2x build writes no time report over its input" || fail "intake: a refused -std=c2x build changed its input"; }
+  # Nor under -fsyntax-only, nor before a -nostdlib link's startup object
+  # (Codex round 5 on PR #213).
+  (cd "$out/c23st" && "$cc" -std=c2x -fsyntax-only --time-report=tr.c tr.c 2>/dev/null) && fail "intake: -std=c2x -fsyntax-only must be refused" \
+    || { cmp -s "$out/c23st/tr.c" "$out/c23st/tr.keep" && pass "intake: a refused -std=c2x -fsyntax-only writes no time report over its input" || fail "intake: a refused -std=c2x -fsyntax-only changed its input"; }
+  if (cd "$out/c23st" && TMPDIR="$out/c23st/tmp" && mkdir -p "$TMPDIR" && export TMPDIR && "$cc" -std=c2x -nostdlib tr.c -o tr.out 2>"$out/s1.err"); then fail "intake: -std=c2x -nostdlib must be refused"
+  elif grep -q "is not supported with C input on this host" "$out/s1.err" && [ -z "$(ls -A "$out/c23st/tmp")" ] && [ ! -e "$out/c23st/tr.out" ]; then pass "intake: -std=c2x -nostdlib refused before its startup object"
+  else fail "intake: -std=c2x -nostdlib: $(head -1 "$out/s1.err") $(ls -A "$out/c23st/tmp")"; fi
 else
   for s in c23 gnu23; do
     rm -f "$out/iftrue-$s"

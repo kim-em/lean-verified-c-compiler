@@ -296,6 +296,17 @@ def killgrp():
 def exited(p):  # without reaping it
     return os.waitid(os.P_PID, p.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is not None
 def children():
+    # This process's own children, from each of its threads' list (no
+    # scan of the machine's process table; Codex round 5 on PR #213),
+    # where the kernel has it, else from every process's parent.
+    try:
+        out = []
+        for t in os.listdir("/proc/self/task"):
+            with open(f"/proc/self/task/{t}/children", "rb") as f:
+                out += [int(w) for w in f.read().split()]
+        return out
+    except (FileNotFoundError, NotADirectoryError):
+        pass
     me, out = os.getpid(), []
     for e in os.listdir("/proc"):
         if e.isdigit():
@@ -488,13 +499,17 @@ rows="$work/rows"
 # read, also one whose name starts with `#`; `lean-cfront: error: cc1:
 # SRC: Permission denied` for the source itself), `NAME: Too many levels
 # of symbolic links` (a loop) and `#include nested
-# depth N exceeds maximum of N`; not a `#error` directive's text, which
-# starts with `#error ` and is the source's rejection; a `lean-cc:` line ending in one of the driver's bug
+# depth N exceeds maximum of N`; not a `#error` directive's text
+# (`: error: #error TEXT`, `noterr`), which is the source's rejection
+# whatever its text ends with (a header named `#error ...` is then taken
+# for one: the rendered line cannot tell them apart); a `lean-cc:` line ending in one of the driver's bug
 # reports (Driver/: `(a bug in lean-cc: ...)`, `this is a bug in ...`)
 # or reporting a failed preprocessor probe or host gcc query, matched at
 # the line's end so that a source path cannot match. (A Lean panic and
 # Lean's uncaught exception: below.)
-bug=': error: .*\[(cpp\.(failed|probe|target|compiler|dialect|external-unavailable|file-not-found|diagnostic-limit|output-limit|expansion-limit|expansion-depth|include-depth|if-depth)|parse\.too-deeply-nested|init\.too-deep|unsupported\.(init-size|json-depth)|decl\.(array-too-large|type-too-large)|bounds\.size|internal\.[a-z0-9.-]+)\]$|^lean-cc: .*(\(a bug in lean-cc: [^)]*\)|; this is a bug in lean-c-frontend|; this is a bug in lean-cc.s intake)$|^lean-cc: .*: the frontend.s preprocessor probe failed: .*\[[a-z0-9.-]+\]$|^lean-cc: the host gcc failed to answer .* \(exit status -?[0-9]+\)$|: error: a member at an offset of 2\^62 bytes or more is outside the slice \[slice\.member\]$|(:[0-9]+:[0-9]+|^lean-cfront): error: ([^#]|#[^e]|#e[^r]|#er[^r]|#err[^o]|#erro[^r]|#error[^ ]).*: (No such file or directory|Permission denied) \[cpp\.error\]$|(:[0-9]+:[0-9]+|^lean-cfront): error: .*: Too many levels of symbolic links \[cpp\.error\]$|:[0-9]+:[0-9]+: error: #include nested depth [0-9]+ exceeds maximum of [0-9]+ .*\[cpp\.error\]$'
+# The lines of a `#error` directive, which `bug` does not count.
+noterr=': error: #error '
+bug=': error: .*\[(cpp\.(failed|probe|target|compiler|dialect|external-unavailable|file-not-found|diagnostic-limit|output-limit|expansion-limit|expansion-depth|include-depth|if-depth)|parse\.too-deeply-nested|init\.too-deep|unsupported\.(init-size|json-depth)|decl\.(array-too-large|type-too-large)|bounds\.size|internal\.[a-z0-9.-]+)\]$|^lean-cc: .*(\(a bug in lean-cc: [^)]*\)|; this is a bug in lean-c-frontend|; this is a bug in lean-cc.s intake)$|^lean-cc: .*: the frontend.s preprocessor probe failed: .*\[[a-z0-9.-]+\]$|^lean-cc: the host gcc failed to answer .* \(exit status -?[0-9]+\)$|: error: a member at an offset of 2\^62 bytes or more is outside the slice \[slice\.member\]$|(:[0-9]+:[0-9]+|^lean-cfront): error: .*: (No such file or directory|Permission denied|Too many levels of symbolic links) \[cpp\.error\]$|:[0-9]+:[0-9]+: error: #include nested depth [0-9]+ exceeds maximum of [0-9]+ .*\[cpp\.error\]$'
 # A rendered diagnostic (`file:line:col: severity: text [id]`, or a note,
 # `file:line:col: note: text`, which has no identifier), which a
 # `#line` directive can give a file name that begins `PANIC at ` or
@@ -540,10 +555,10 @@ while IFS= read -r f; do
       # A Lean panic need not change the exit status.
       fail "lean-cc panicked or threw an uncaught exception (exit $rc)"; cat "$work/panics" >> "$work/failures"; break
     fi
-    if grep -Eq "$bug" "$work/err"; then
+    if grep -E "$bug" "$work/err" | grep -Ev -e "$noterr" > "$work/bugs"; then
       # A bug or an infrastructure failure, even when the driver then
       # reports a rejection.
-      fail "lean-cc reported a bug or an infrastructure failure (exit $rc)"; grep -E -m 5 "$bug" "$work/err" >> "$work/failures"; break
+      fail "lean-cc reported a bug or an infrastructure failure (exit $rc)"; head -n 5 "$work/bugs" >> "$work/failures"; break
     fi
     if [ -e "$work/timedout" ]; then
       fail "lean-cc timed out (--timeout $timeout)"; tail -n 20 "$work/err" >> "$work/failures"; break

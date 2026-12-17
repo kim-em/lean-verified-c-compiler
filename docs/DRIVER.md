@@ -148,11 +148,11 @@ these read the options with their operands (`-MT -MFx` is the target
 `-MT` or `-MQ` given through `-Wp,` or `-Xpreprocessor` counts as the
 user's own, so no default is added beside it. Under `-E`, standard
 input's default target is `-`, as GCC's. For compiled C with a dependency
-file or `-save-temps`, the input is read once: one preprocessing pass
-writes the preprocessed source (kept as `AUX.i` under `-save-temps`, as
-GCC keeps it) and, if asked for, the dependency file, and the backend
-compiles that preprocessed source, so the dependencies are those of what
-is compiled, also for standard input. The dependency file is written
+file or `-save-temps`, one preprocessing pass, with the frontend's own
+preprocessing command (Dialect, below), writes the preprocessed source
+(kept as `AUX.i` under `-save-temps`, as GCC keeps it) and, if asked for,
+the dependency file; the frontend preprocesses the source with the same
+command, so the dependencies are those of what is compiled. The dependency file is written
 privately and copied to its place after a successful compilation only, as
 GCC leaves none after a failure. When compiling C, a dependency-output
 option given through `-Wp,` or `-Xpreprocessor` (`-M`, `-MM`, `-MD`,
@@ -662,7 +662,18 @@ not lean-cc's, while `__has_builtin`, `__has_feature` and
 first). A branch taken for an attribute gcc has and the frontend lacks
 either is refused, when the frontend rejects the attribute
 (`vector_size`), or compiles with the attribute ignored and a warning
-(`[attr.ignored]`, as for `nonstring`).
+(`[attr.ignored]`, as for `nonstring`). Compiled C is preprocessed by
+one command only, the frontend's own (lean-c-frontend's
+`ExternalCpp.cppArgs`: `-undef -nostdinc`, its predefined macros, its
+feature header): the frontend's run, the preprocessing pass that writes
+the dependency file, `-save-temps`'s `.i` and `-H`'s list, and the
+pre-pass that lists the files the build reads for the alias checks. So a
+header included only under the frontend's answers (`#if
+!__has_builtin(__builtin_apply)`) is in the dependency file and is
+protected from the build's outputs, and the dependency file also lists
+the frontend's own headers (a system directory, so not under `-MMD`).
+Preprocessing alone (`-E`, `-M`, `-MM`) is the host gcc's, with the
+user's options.
 
 **Queries**, answered without compiling (as in GCC, inputs are then
 ignored): `--version`, `-dumpversion`, `-dumpfullversion`, `-dumpmachine`,
