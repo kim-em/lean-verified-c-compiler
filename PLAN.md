@@ -1140,23 +1140,36 @@ frontend, report it to `lean-c-frontend` as an issue.
     is specific to Lean's runtime.
     - **Memory-aware contracts.** `Contract.allowed` and
       `EnvSpec.topLevel` also receive memory, through a new projection
-      onto the live shared blocks, which keeps the type information of
-      exposed `va_list`s (`Mem.vaSlots`, which `vprintf`'s contract
-      needs). The view is keyed by address, not by source block
-      identifiers, so it is invariant under renaming blocks: a contract
-      cannot tell whether an earlier private allocation was removed,
-      which keeps the compiler's freedom to remove allocations. Pointer
-      arguments (`List Val`) and the overflow-area blocks in `vaSlots`
-      also carry block identifiers. So every contract input, not just the
-      memory, is normalised the same way: pointers are presented by
-      address. Indeterminate bytes (uninitialised bytes and padding) are
-      masked in the view, so a contract cannot read a value that the
-      source leaves unspecified, and AbiMatch relates them to any target
-      byte. The type information is not in the bytes, so AbiMatch's
-      boundary events carry it as ghost data. AbiMatch proves that it
-      preserves the whole normalised view and arguments, the typed
-      variadic data included, so a contract's verdict is the same at the
-      source and at the target. `Mem.envView` erases only `extDefs` and still shows private
+      onto the live shared blocks. The view is keyed by address, not by
+      source block identifiers, so it is invariant under renaming
+      blocks: a contract cannot tell whether an earlier private
+      allocation was removed, which keeps the compiler's freedom to
+      remove allocations. Pointer arguments (`List Val`) also carry block
+      identifiers, so they are normalised the same way, but without
+      losing provenance: a pointer is presented as its address together
+      with the base address and extent of the live shared block it points
+      into (or as having none). That form is invariant under renaming and
+      still tells a one-past pointer from the base of an adjacent
+      allocation at the same address, so `pre` keeps provenance-sensitive
+      obligations such as passing `free` a pointer an allocator returned
+      (`docs/C-SEMANTICS.md`, *External contracts*). `pre` is a source-side check
+      only. The ABI-facing response checks (`allowed`, `topLevel`) use
+      raw addresses, which is what AbiMatch relates to the target.
+      Indeterminate bytes (uninitialised bytes and padding) are masked in
+      the view, so a contract cannot read a value that the source leaves
+      unspecified, and AbiMatch relates them to any target byte. An
+      exposed `va_list` is not a byte region in the view: its
+      representation is opaque (decision 50:b, `va_list` as an abstract
+      cursor), so the view presents it through a typed cursor projection,
+      the remaining arguments of the cursor its token names (the
+      `AbiVal.vaList` value of a call that passes it), which is what
+      `vprintf`'s contract needs. AbiMatch's `VaListAt` case matches that
+      projection against the machine's `va_list` representation. The type
+      information is not in the bytes, so AbiMatch's boundary events
+      carry it as ghost data. AbiMatch proves that it preserves the whole
+      normalised view and arguments, the cursor projections included, so
+      a contract's verdict is the same at the source and at the
+      target. `Mem.envView` erases only `extDefs` and still shows private
       blocks, so it is not that projection, and `Contract.pre` moves to
       the new projection too: no external-call or top-level contract sees
       private memory. Inline assembly's `AsmContract.pre` is unchanged.
@@ -1285,11 +1298,17 @@ frontend, report it to `lean-c-frontend` as an issue.
       give identical code. Exit: on
       the test corpus, its objects' code and data are byte-identical to
       `lean-cc -c` on the same source (the unit records differ, since
-      `-c` records the source path and working directory). Both sides
-      use identical preprocessing inputs and the same logical paths, since
-      a frozen AST's `__FILE__` is logical while `lean-cc -c` can embed
-      the physical path. The corpus includes a file that uses
-      `__FILE__`.
+      `-c` records the source path and working directory). Ordinary
+      `lean-cc -c` preprocesses with the host GCC preprocessor
+      (`docs/TOOLCHAIN.md`), while a frozen AST comes from the frontend's
+      built-in preprocessor under a pinned environment with logical root
+      names (`lean-c-frontend` milestone 16). So the comparison side is
+      `lean-cc -c` in a pinned-environment mode that preprocesses with
+      the frontend's built-in preprocessor and the same Env manifest,
+      giving the same inputs and logical paths. That mode builds on the
+      driver's built-in-preprocessor path (#215), a prerequisite of this
+      slice; it is not compared against the host-preprocessor path. The
+      corpus includes a file that uses `__FILE__`.
     - **Lean-toolchain interop:**
       - `lean-cc` as Lake's C compiler for `extern_lib` and
         `moreLinkObjs` targets, accepting `leanc`'s flags (*Driver*).
@@ -1341,8 +1360,13 @@ frontend, report it to `lean-c-frontend` as an issue.
         record for each, as the driver-managed link does, and the
         inventory is kept for checks on cache hits. On a cache restore
         no link runs, so there is no fresh map. The reconciled list of
-        selected members is therefore cached with the image, bound to it
-        and to its link inputs, and a restore without it is refused. The default link of a
+        selected members, and the section placements `LinkedFrom` needs
+        (the section bases the map gave), are therefore cached with the
+        image, bound to it and to its link inputs, and a restore without
+        them is refused. On a restore the checker also reconstructs the
+        placements from the image's anchors, as the standalone checker
+        does (`docs/design/LINKING.md`), and requires them to agree with
+        the cached ones. The default link of a
         Lake executable
         includes the runtime's `PT_TLS` segment, so this needs the PIE
         reader to accept TLS from foreign code (milestone 9's TLS);
@@ -1375,9 +1399,12 @@ frontend, report it to `lean-c-frontend` as an issue.
         planned for milestone 11. So this milestone takes the part of
         that work that `-g` needs, line tables and CFI (*Debug
         information*), and leaves variable locations to milestone 11.
-        That slice also updates the Meson default-build test
-        (`tests/build-systems/run.sh`) and `docs/TESTING.md`, since `-g`
-        and `-fPIC` may then land separately.
+        The Meson default-build test (`tests/build-systems/run.sh`)
+        requires both the `-g` and the `-fPIC` refusals today, and
+        `docs/TESTING.md` documents that gate. Whichever of the two flags
+        lands first, in this slice or in milestone 6, updates the test
+        and `docs/TESTING.md` to require only the remaining refusal; the
+        second drops the gate.
         CFI is metadata outside the theorem (decision
         63): `docs/TRUST.md` lists it as unverified, and an unwind test
         unwinds through every compiled frame of the test corpus, with
@@ -1409,7 +1436,10 @@ frontend, report it to `lean-c-frontend` as an issue.
       verifies the artifact, fresh or restored, before returning it to
       any consumer. If the pinned Lake has no supported way to make
       `precompileModules` use that target, the exit is narrowed to
-      executables, and a Lake change is drafted for the human. The wrapper runs the standalone
+      executables plus a standalone shared-library fixture that the
+      package links through the wrapper and loads itself, the
+      `precompileModules` load-path test is deferred, and a Lake change
+      is drafted for the human. The wrapper runs the standalone
       check on the executable or shared library before Lake sees the
       artifact, so a mismatch fails the link and nothing loads the
       library (Testing item 6). Lake can also restore an artifact from
@@ -1418,14 +1448,31 @@ frontend, report it to `lean-c-frontend` as an issue.
       artifact is checked again before Lake can load it. For executables
       the wrapper is not enough: Lake's executable build returns a
       restored executable directly, without linking. So an executable is
-      checked by its own verification job, which runs before Lake runs
-      the artifact. Tests plant a mismatch, on a fresh link and on a
-      cache hit, for an executable and for a library, and check that the
-      artifact is never run or loaded.
+      checked by its own verification job. `lake exe` on the pinned Lake
+      fetches the built-in executable facet and runs the returned path
+      at once, a cache hit included, so it does not wait for that job.
+      The supported launch is therefore a checked one: a package script
+      that builds the verification job and runs the executable only
+      after it succeeds, and the fixture's test runner depends on that
+      job. Plain `lake exe` is documented as unchecked, and a Lake hook
+      that gates it is drafted for the human with the other Lake change.
+      Tests plant a mismatch, on a fresh link and on a cache hit, for an
+      executable (through the checked launch) and for a library (the
+      `precompileModules` library, or the standalone fixture under the
+      narrowed exit), and check that the artifact is never run or
+      loaded.
     - **Lean's emitted C** (EmitC output, ordinary C against `lean.h`) is
-      a tracker target from the start of the milestone. Exit: the
-      emitted C of a pinned small Lean package compiles with `lean-cc`
-      and the package's tests pass. Milestone 12's bootstrap test is the
+      a tracker target from the start of the milestone. Lake's built-in
+      `c.o.export` and `c.o.noexport` jobs use the toolchain's compiler,
+      not the per-target selection above, and a global `LEAN_CC` override
+      is not supported. So the fixture's lakefile takes each module's
+      emitted C from its `c` facet, compiles it with `lean-cc` in its
+      own object targets, and links the test executable from those
+      objects and the runtime through the checking wrapper, in place of
+      Lake's default objects. Exit: the emitted C of a pinned small Lean
+      package compiles with `lean-cc` this way, the link inventory shows a
+      `lean-cc` unit record for every emitted-C object, and the package's
+      tests pass. Milestone 12's bootstrap test is the
       large form.
     - **Prerequisites:**
       - AbiMatch (decision 50:b): more than six arguments, stack
