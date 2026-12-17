@@ -2269,14 +2269,16 @@ done
 printf 'typedef int F(void);\nint main(void) { for (int x = 0; x < 1; x++) for (F g; 0;) ; return 0; }\n' > "$out/forfn.c"
 for m in -fsyntax-only -c; do
   "$cc" -std=c17 $m "$out/forfn.c" -o "$out/forfn.o" 2>"$out/s1.err"; r=$?
-  if [ $r = 0 ] || gcc -std=c17 -fsyntax-only "$out/forfn.c" 2>/dev/null; then fail "intake: forfn.c must be rejected by lean-cc $m and gcc"
+  gcc -std=c17 -fsyntax-only "$out/forfn.c" 2>"$out/gcc.err"; g=$?
+  if [ $r = 0 ] || [ $g != 1 ] || ! has "error: declaration of non-variable .*g.* in .*for.* loop initial declaration" < "$out/gcc.err"; then fail "intake: forfn.c must be rejected by lean-cc $m and gcc (gcc: $g, $(grep -m1 error "$out/gcc.err"))"
   else [ $r = 1 ] && after "$out/forfn.c:" < "$out/s1.err" | has "^2:.*\[stmt\.for-decl\]" && grep -q "for' loop initial declaration declares no object" "$out/s1.err" && grep -qxF "lean-cc: $out/forfn.c: rejected by lean-c-frontend" "$out/s1.err" && [ ! -e "$out/forfn.o" ] \
     && pass "intake: a function declared in a for clause 1 is rejected by the frontend ($m), as by gcc" || fail "intake: forfn.c $m: $(head -3 "$out/s1.err")"; fi
 done
 printf 'int main(void) { for (int x = 0, g(void); x < 1; ++x) ; return 0; }\n' > "$out/forfnmix.c"
 for m in -fsyntax-only -c; do
   "$cc" -std=c17 $m "$out/forfnmix.c" -o "$out/forfnmix.o" 2>"$out/s1.err"; r=$?
-  if [ $r = 0 ] || gcc -std=c17 -fsyntax-only "$out/forfnmix.c" 2>/dev/null; then fail "intake: forfnmix.c must be rejected by lean-cc $m and gcc"
+  gcc -std=c17 -fsyntax-only "$out/forfnmix.c" 2>"$out/gcc.err"; g=$?
+  if [ $r = 0 ] || [ $g != 1 ] || ! has "error: declaration of non-variable .*g.* in .*for.* loop initial declaration" < "$out/gcc.err"; then fail "intake: forfnmix.c must be rejected by lean-cc $m and gcc (gcc: $g, $(grep -m1 error "$out/gcc.err"))"
   else [ $r = 1 ] && after "$out/forfnmix.c:" < "$out/s1.err" | has "^1:34: error: .*(C17 6\.8\.5p3).*\[stmt\.for-decl\]" \
       && grep -qxF "lean-cc: $out/forfnmix.c: violates a constraint (C17 6.8.5p3) that the elaborated program no longer shows" "$out/s1.err" && [ ! -e "$out/forfnmix.o" ] \
     && pass "intake: a function declared beside an object in a for clause 1 is rejected by the driver's check ($m), as by gcc" || fail "intake: forfnmix.c $m: $(head -3 "$out/s1.err")"; fi
@@ -2520,7 +2522,7 @@ printf '#if __STDC_VERSION__ != 199901L\n#error not C99\n#endif\nint main(void) 
 "$cc" -fsyntax-only -std=c99 "$out/c99.c" 2>"$out/s1.err" \
   && { "$cc" -fsyntax-only "$out/c99.c" 2>"$out/c99d.err"; [ $? = 1 ]; } \
   && after "$out/c99.c:" < "$out/c99d.err" | has "^2:2: error: #error not C99 \[cpp\.error\]$" \
-  && pass "intake: -std=c99 accepted, as C99 (__STDC_VERSION__ == 199901L)" || fail "intake: -std=c99: $(head -3 "$out/s1.err")"
+  && pass "intake: -std=c99 accepted, as C99 (__STDC_VERSION__ == 199901L)" || fail "intake: -std=c99: $(head -3 "$out/s1.err") / without it: $(head -3 "$out/c99d.err" 2>/dev/null)"
 "$cc" -fsyntax-only -std=c89 "$s1/accept/control.c" 2>"$out/s1.err"; r=$?
 [ $r = 0 ] && fail "intake: -std=c89 must be refused" \
   || { [ $r = 1 ] && grep -q "^lean-cc: unsupported dialect '-std=c89'$" "$out/s1.err" && pass "intake: a dialect the frontend lacks (-std=c89) is refused" || fail "intake: -std=c89 message: $(head -3 "$out/s1.err")"; }

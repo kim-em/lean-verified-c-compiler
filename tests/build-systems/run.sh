@@ -28,10 +28,12 @@
 #        (`lean-cc --check-image=FILE`) and against the sources
 #        (`--check-image --c-unit`).
 #    Where a tool's defaults need a setting the slice or the verified
-#    backend does not have yet, the default configuration is tried first
-#    and must succeed or fail as an expected rejection (below); the
-#    documented workaround is then used (Autoconf's only if the default
-#    failed; Meson's workaround tree is always built and tested too):
+#    backend does not have yet, the defaults are tried first (below):
+#    Autoconf's configure must succeed or fail as an expected rejection,
+#    and if it failed the workaround is used; Meson's setup with its
+#    defaults must succeed, and its build must succeed or fail on exactly
+#    the expected refusals, and Meson's workaround tree is always set up,
+#    built and tested too:
 #      - Autoconf >= 2.70: the check "whether we are cross compiling"
 #        compiles and runs a program with the string literals
 #        "conftest.out" and "w" (fopen's arguments; refused at compilation,

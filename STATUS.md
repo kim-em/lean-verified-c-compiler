@@ -51,7 +51,8 @@ semantics' own gaps and restrictions are in `docs/C-SEMANTICS.md`.
   example a volatile structure's member initialisation (open issue
   #289). Waits on nothing outside this repository.
 - **5.** The Autoconf, CMake and Meson toy projects build and pass
-  their own tests, with two workarounds (*Available*, below). Left: the rest of
+  their own tests, with two workarounds, but the build-system harness
+  fails on main (*Available*, below; #305 fixes it). Left: the rest of
   the driver flag set (`docs/DRIVER.md`; for example `-shared` and
   `-fPIC` wait on milestone 6, `-g` on milestone 11, `-O0` running no
   optional pass on milestone 8's first PR, and `-ffunction-sections`
@@ -130,6 +131,7 @@ it is only named here.
   totality stay at floats off), then #298 (`lvcc-compile`, #290 item 1).
 - #294: repin lean-c-frontend `521a0a90` (the `LeanCFrontend` rename)
   and lean-verified-asm `d905d0e3`.
+- #305: makes hosted CI on main pass again (it fails on main now).
 - #270: tracker package rows and only-blocker display; #311 (draft),
   stacked on it, adds per-unblocker demo programs and waits on an
   intake-diagnostic change.
@@ -291,11 +293,12 @@ What works on main:
   around: Autoconf is configured as a cross build (its
   cross-compilation probe is refused for its string literals), and
   Meson runs with `-Db_staticpic=false -Ddebug=false` (`docs/TESTING.md`,
-  *Build systems*). The harness, `tests/build-systems/run.sh`, passes
-  again since #305: the recheck from unit records alone
-  (`--check-image`) replays in each record's working directory, its
-  native-Autoconf expectation is the string-literal refusal, and it
-  counts intake diagnostics without a location.
+  *Build systems*). The harness, `tests/build-systems/run.sh`, still
+  fails on main: the recheck from unit records alone (`--check-image`)
+  fails for the Autoconf and Meson programs, because the replay misses
+  relative source paths; its native-Autoconf expectation is stale (it
+  expects the pointer-to-structure refusal); and it does not count
+  intake diagnostics without a location. #305 fixes all three.
 - **Testing**: differential testing against gcc `-O0`
   (`tests/difftest/`), ABI interop in all four lean-cc/gcc combinations
   (`tests/abi/`), the mutation checks of the trusted code
