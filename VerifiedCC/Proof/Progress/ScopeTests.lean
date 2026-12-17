@@ -9,10 +9,10 @@ import LeanCFrontend.Frontend
 /-!
 # Tests of `Scoped`
 
-Every program of `tests/intake/accept` that is in the first slice and
-`Typed` is `Scoped` (the frontend uses each local inside its scope),
-of the programs that parse and elaborate without error: a check of the
-predicates (`C.progress` takes `UnitsAt` and `InitMem`, see it). A program whose inner block's binding is
+For each `.c` program of `tests/intake/accept` that parses and
+elaborates without error: if it is in the first slice and `Typed`, it
+is `Scoped` (the frontend uses each local inside its scope), a check of
+the predicates (`C.progress` takes `UnitsAt` and `InitMem`, see it). A program whose inner block's binding is
 dropped is still `InSlice` but neither `Typed` nor `Scoped`
 (`checkGap` asserts these three results).
 

@@ -209,9 +209,9 @@ the target of its simulation).
   symbol at its first occurrence (`dedup` of `unitSyms`). `Lc` carries
   this order from the C units (lane A), and `Cfg` keeps `Lc`'s (lane B:
   `Cfg.syms` must not renumber, e.g. globals, then declared, then
-  defined functions), so both ends start from the same `m₀`, with
-  `C.InitMem (Main.srcOf Target.x86_64_linux units) m₀` on the source
-  side; the passes' state relations are
+  defined functions), so the passes' statements start from the same
+  `m₀` (see `Lower.CorrectStatement` for its premises on `m₀`, among
+  them `C.StartupOK`); the passes' state relations are
   `Lower.Rel` and `Linearise.Rel` (see them). The bridge (lane C) and
   emission (lane E) map symbols to addresses by name, so they do not
   depend on the order.
@@ -268,8 +268,9 @@ the target of its simulation).
   slice's lowering had no `_Bool` type. Now `styOf?` lowers `_Bool` to
   an unsigned byte with no explicit check: in the C semantics' model a
   `_Bool` read of a determinate byte other than 0 or 1 has no value
-  (`C.Mem.Decode.bool`; C17 6.2.6.1p5), so the Lc byte load refines it
-  (`Proof.Lower.step_loadBool`). *C steps that load and
+  (`C.Mem.Decode.bool`; C17 6.2.6.1p5), and the Lc byte load refines
+  the C load: see `Proof.Lower.step_loadBool` for the proof, which fixes
+  the load's placement through `RedUB.placed`. *C steps that load and
   then compute in one step* (a compound assignment through a pointer
   with a signed overflow, and the like): the Lc instruction rules stay
   the shared `IR.instrSem` (lanes B to D use them unchanged), and
@@ -322,12 +323,11 @@ the target of its simulation).
   ```
 
   For the composition (`Chain.refines`) this adds the premise
-  `∀ U ∈ lcs, Lc.Ok U`. The pipeline gets it from the lowering, since
-  Theorem 2 has no `Accepted` premise (see `RefinesAt` for its
-  premises):
-  `lower p = .ok q → Lc.Ok q` is `Proof.Lower.lower_lcOk`
-  (`Proof/Lower/LinChecks.lean`), and the pipeline also checks it
-  (`Compile.checkLowered`).
+  `∀ U ∈ lcs, Lc.Ok U`, since Theorem 2 has no `Accepted` premise (see
+  `RefinesAt` for its premises). The composition takes it from the
+  pipeline's check (`Compile.checkLowered`, through `checkLowered_ok`
+  and `compileUnit_ok`); independently, `lower p = .ok q → Lc.Ok q` is
+  `Proof.Lower.lower_lcOk` (`Proof/Lower/LinChecks.lean`).
 * **Relation** (`Proof/Linearise/Sim.lean`, `Linearise.Rel`). Equal
   memories; the `Cfg` activation is the `Lc` one (`cact`: same unit,
   linearised function, slot instances and temporaries), and its live
@@ -687,10 +687,12 @@ the fixtures compile from their `.c` sources.
 
 **As stated (lane G).** The statements are in `VerifiedCCSpec/Correctness.lean`
 as definitions (`TotalStatement`, `RefinesStatement`,
-`NoStuckStatement`, `SafeStatement`), and `Main/Compose.lean` proves
-them from the lanes' lemmas (`Chain`; `total_of_passes`, with the link
-conjunct from `Links.total_of_compiles`, both applied in
-`Main.total_intake`); the proved theorems are in `Main/Theorems.lean` (`scripts/main-proved.txt`). They differ from the sketch below in these points:
+`NoStuckStatement`, `SafeStatement`), proved from the lanes' lemmas: `Chain`
+(`Main/Compose.lean`) for refinement, no-stuck and safety; for
+totality, `total_of_passes` (`Main/Compose.lean`) with the link
+conjunct from `Links.total_of_compiles`, combined in `Main/Total.lean`
+(`Main.total_intake`), and the `WellTyped` instance in
+`Main/Theorems.lean`; the proved theorems are in `Main/Theorems.lean` (`scripts/main-proved.txt`). They differ from the sketch below in these points:
 the units are a `List (Opts × Ast.Program)` (each unit with its options,
 so no unit can be left out of the compilation by a short `opts`); the
 link premise is `LinkedFrom compile units bases foreign envRet L`, for
@@ -970,8 +972,7 @@ first PR and agreed with lane G before its proof starts.
   `Sty.flt`, binary32 and binary64; selection has refused signatures for
   the floating operations, calls returning a floating value and
   floating returns, `Rules.Sigs.refused`, and the pipeline's check
-  before selection includes `funcFltFree`, see it, until their registers
-  in `Mx`), new `Instr`s (volatile accesses as their own instruction, so the
+  before selection includes `funcFltFree`, see it), new `Instr`s (volatile accesses as their own instruction, so the
   event correspondence is by construction), aggregates lowered in `lower`
   with the shared classifier, varargs and stack arguments (removing
   `Bounds`'s six-parameter check; its other checks stay).
@@ -1288,7 +1289,7 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
     premise of `Emit.total'`, discharged in `Main.total_intake`, see
     it). Not derivable from `EmitCorrectStatement`'s premises as first
     stated (it now takes the interface premise `IfaceMx`, and
-    `emitGaps_of` and `linkGaps_of` derive these: see their premises):
+    `emitCorrect` derives these: see it):
     the interface `F` against the units (`ExtIntercepted.direct`,
     `.indirect`, `EntryIface.entry`, and through `Open.objsFit` the
     declared objects of `symsCovered`) needs a premise relating `F` to

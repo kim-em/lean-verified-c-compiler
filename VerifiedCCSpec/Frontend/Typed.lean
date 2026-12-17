@@ -52,7 +52,8 @@ The facts, all at the slice's types (`Slice.Ty`: the integer types of
   explicit cast from another pointer type, `(void *)&dst`, supplies it), and a conversion to
   another pointer type has the node but not the type;
 * an lvalue conversion, `&`, an assignment or an increment is applied to
-  a designator (`lvalue`: a variable, `*e` or a member of one); a call
+  a designator (see `lvalue`: a variable, `*e`, or a member whose base
+  is itself one); a call
   is to a named function;
 * an expression used for its value has a value (a slice type, not
   `void`), including the operand of a null pointer constant; a `void`
