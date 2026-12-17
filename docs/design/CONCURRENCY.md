@@ -497,13 +497,22 @@ anyway; section 5.3 and 7.2 give the argument.
    refusal. Whether an access goes to a whole, dedicated block cannot
    be decided at intake, so these types are refused outright. An
    accepted program therefore never reaches a partial-word or mixed
-   helper, and the semantics needs no placement check and no `wrong`
-   verdict for placement. An exact-width type's alignment keeps every
+   helper. An exact-width type's alignment keeps every
    address the program can form without undefined behaviour
-   (6.3.2.3p7) on the exact-width path, and a larger object is always
-   on the lock path, which, with the other generic helper forms, stays
-   refused at intake until kim-em/lean-c-frontend#228 reports the
-   lowering's call sites (6.2). Reject tests: the driver refuses
+   (6.3.2.3p7) on the exact-width path. **The semantics does not check
+   that conversion** (an `int *` formed through `void *` from offset 7
+   of a byte buffer is unchecked, `docs/C-SEMANTICS.md`, *Alignment*),
+   so the check is made at the call, fail-closed: a generated helper
+   call of an exact-width type whose address is not aligned to the size
+   is `wrong`, since its pointer came from a conversion that 6.3.2.3p7
+   makes undefined. A reject fixture makes a runtime-order
+   `__atomic_load` through such an `int *` and expects `wrong`. A larger
+   object is always on the lock path. **Every call to the four generic
+   symbols, whatever its size** (the lock path, and the exact-width
+   generic calls such as a runtime-order load of an aligned `_Atomic
+   int`, 1.2.9), stays refused at intake until
+   kim-em/lean-c-frontend#228 reports the lowering's call sites (6.2);
+   the sized entry points and the lock-free query do not wait. Reject tests: the driver refuses
    - `atomic_load` on `_Atomic struct { char a[3]; }`;
    - the GNU `__atomic_load` on a three-byte structure of `char`s, with
      and without `_Alignas(4)`, passed as `&s`;
@@ -967,7 +976,11 @@ call into the units at `start` with argument `arg`. So:
   have a pthread worker set a non-null TSS value and end each way, with
   a destructor that reads a thread-local object (defined), and, as for
   `thrd_exit`, one that uses a saved pointer to the worker's local
-  (`wrong` after `pthread_exit`);
+  (`wrong` after `pthread_exit`). **A `pthread_exit` call from a TSS
+  destructor that a `pthread_exit` or a start-routine return invoked
+  is undefined** (POSIX.1-2017, `pthread_exit`), so the contract makes
+  it `wrong` rather than starting a second unwind; a test calls it
+  from such a destructor and expects `wrong`;
 - when a thread ends, its remaining automatic objects and its
   thread-local objects die (6.2.4p4: the lifetime of an object of thread
   storage duration is the execution of its thread). Pointers to them
@@ -5170,8 +5183,12 @@ interception does not need a direct reference**: `Open.extOf` lists
 only the symbols a unit declares and uses, so C4c adds every
 out-of-line flag function and generic helper entry point that the link
 resolves to the interface, used by a unit or not. An indirect call to
-one of their addresses is then the named external call, with its
-`LibatomicOK` contract, through the same checked call boundary. The
+one of their addresses is then the named external call, through the
+same checked call boundary. For a flag function that selects its
+`LibatomicOK` contract; for a generic helper, resolving the address
+only identifies the boundary, and the contract follows the call's site
+(below): an environment-supplied indirect call gets the ordinary
+foreign-call contract. The
 source gets the same entry points: C4c adds them to `C.Linked.syms`,
 each with a function block pinned to its linked address and exposed at
 startup, so `Mem.IntToFunPtr` resolves the returned pointer to it.
@@ -5216,9 +5233,16 @@ object's extent comes from the call: for a generic helper, the size
 argument from the pointer argument, `[ptr, ptr + size)`, recoverable
 for an indirect call as for a generated one. Where a call gives no
 extent (other foreign code), nothing is exempt. The exempt bytes get no
-race record and no race check, on either side, though they stay in its
-footprint for the lifetime and mapping checks and are read and written
-within its one indivisible step. A unit's unordered access to a neighbouring byte is therefore
+race record and no race check, on either side, and **no lifetime or
+ownership check either**: they may belong to no C object (the mapped
+padding after a standalone three-byte object), or to one, live or
+dead, whose value the call does not change. They stay in its footprint
+for the mapping check only, and are read and written within its one
+indivisible step. The environment checks of `VerifiedCCSpec/C/Env.lean`
+that require each accessed byte to be in a live shared block apply to
+the object's span only. A fixture runs an indirect helper on a
+standalone, four-byte-aligned three-byte object with no neighbour in
+its source block, and expects no verdict. A unit's unordered access to a neighbouring byte is therefore
 neither the program's race nor the environment's, and the execution
 keeps the full guarantee. (`envWrong` itself, where it does apply, is
 the environment's fault: the guarantee is excused from that point, and
@@ -5530,8 +5554,8 @@ applied to each unit's source, `ElabWithSites src = (unit, sites)`, as
 a premise, so the record is bound to that exact unit. `compile` then
 checks the emitted call relocations against it, and `LinkedFromSites`,
 which is `LinkedFrom` that also returns those records, ties them to
-`units`. Until the frontend reports sites, the generic helpers stay
-refused at intake. C4c adds the image's `R_X86_64_JUMP_SLOT` bindings to
+`units`. Until the frontend reports sites, every call to the four
+generic symbols stays refused at intake, whatever its size. C4c adds the image's `R_X86_64_JUMP_SLOT` bindings to
 `Link.Linked`, filled by `Link.link` and checked by `Open.LinkLoaded`
 against the loaded memory. `HelperRefsOK` says that every reference in
 `L` to `__atomic_load`, `__atomic_store`, `__atomic_exchange` or
@@ -6105,7 +6129,7 @@ base. Arrows show what each depends on.
 | **C3** | the access journal in `Mem` for ordinary accesses (4.1), including the direct byte accesses of `Red.memcpy`, with the check that no use of block contents escapes it | yes | atomics, coordinator's approval |
 | **C4a** | first, the TLS map in `Act` and `Red.globalVar` through `resolveIn` (4.3); then `C/Conc/`: threads, `spawn`, `threadEnd`, per-thread TLS, clocks, race detection with origins and the acquire-joined checking clock, histories, all load/store/RMW rules (3.2–3.5), the journal subtraction for atomic steps (4.1); `docs/C-SEMANTICS.md` section | yes | C2e, C3, tls |
 | **C4b** | fences and `seq_cst` (3.5–3.6) | yes | C4a |
-| **C4c** | the environment's atomic operations (the widths 1.2.13 accepts for `libatomic`: exact-width and over 16 bytes) and races (2.6); the channels (2.2); the thread-aware `C.Conc.EnvSpec` and its lift (2.5); example contracts, each with its accesses' origins, for `thrd_create` (completion before start) and `thrd_join`, mutexes, `cnd_wait`, `call_once`, `malloc`/`free`/`realloc`, `thrd_exit` with its three phases (2.1), `__errno_location` (`tlsShare`), and `libatomic` on the exact-width path (1.2.13) with the lock-free query, and, **once kim-em/lean-c-frontend#228 reports sites**, the lock path and the other generic helper forms (until then refused at intake, 6.2); C4c also adds the dropped-`volatile`-event entries (1.4) to `docs/C-SEMANTICS.md`, *Known imprecisions* | yes | C4a, C4b (the `scF` check of a failed compare-exchange's read, 2.6, and the out-of-line fence's `afence`, 6.2); kim-em/lean-c-frontend#228 for the lock path and the generic forms |
+| **C4c** | the environment's atomic operations (the widths 1.2.13 accepts for `libatomic`: exact-width and over 16 bytes) and races (2.6); the channels (2.2); the thread-aware `C.Conc.EnvSpec` and its lift (2.5); example contracts, each with its accesses' origins, for `thrd_create` (completion before start) and `thrd_join`, mutexes, `cnd_wait`, `call_once`, `malloc`/`free`/`realloc`, `thrd_exit` with its three phases (2.1), `__errno_location` (`tlsShare`), and `libatomic`'s sized entry points (`__atomic_load_4` and the like) and the lock-free query, and, **once kim-em/lean-c-frontend#228 reports sites**, every call to the four generic symbols, exact-width ones included, and so the lock path (until then refused at intake, 1.2.13, 6.2); C4c also adds the dropped-`volatile`-event entries (1.4) to `docs/C-SEMANTICS.md`, *Known imprecisions* | yes | C4a, C4b (the `scF` check of a failed compare-exchange's read, 2.6, and the out-of-line fence's `afence`, 6.2); kim-em/lean-c-frontend#228 for the lock path and the generic forms |
 | **C4d** | litmus tests and the decision procedure; frontend-generated tests for `atomic_init` (D13) and runtime-order helpers (R11) | no | C4b, C4c, the frontend request of section 11 for R11 (and R10 under D13 (b)) |
 | **C4e** | the axiomatic transcription and the soundness theorem: first for the channel-free core, then with the channel and `spawn` witnesses (3.1) | no | C4b; C4c for the witnessed part |
 | **C5** | `Target/X64/Tso.lean` (5.2–5.4), per-thread stacks and static TLS areas and the `spawn` checks (2.4); environment operation lists with in-step drains, deallocation and the overlay's domain (5.2, 5.5); volatile events through the checked correspondence (5.2); `docs/TARGET-SEMANTICS.md` section; the footprint lemma for the emitted instructions | yes | C1, C2e (parallel with C4); C2 for the volatile part, which reuses its checked `xchg` write-event case |
