@@ -793,7 +793,7 @@ theorem writable_foreign_rodata_rejected : errors (link [unitW [("table", 4)], l
 
 /-- A RELRO range over `table` does not make the `.rodata` check pass. -/
 theorem writable_foreign_rodata_relro_rejected :
-    errors (link [unitW [("table", 4)], { libcRO with relro := [(0x402000, 0x403000)] }] envRetL) = [.readOnlyObject "table"] := by
+    errors (link [unitW [("table", 4)], { libcRO with relro := [(0x402100, 0x402104)] }] envRetL) = [.readOnlyObject "table"] := by
   decide +kernel
 
 /-- A foreign component's entries are not checked (they are no units of

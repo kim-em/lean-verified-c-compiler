@@ -414,7 +414,7 @@ theorem model_link_order : True := by
 
 /-! ### RELRO in the model (docs/design/CODE-MODELS.md, D5) -/
 
-/-- `alignFile 0x403010` with a program interpreter and a
+/-- `alignFile 0x403010` with, by default, a program interpreter and a
 `PT_GNU_RELRO` of `sz` bytes (one page by default) at `relro`. -/
 def relroFile (relro : Nat) (sz : Nat := 0x1000) (interp : Bool := true) (hdr : Bool := true) : Elf.File :=
   { alignFile 0x403010 with
@@ -468,9 +468,7 @@ theorem model_relro : True := by
   trivial
 
 /-- `relroFile relro` with an executable, read-only loadable segment
-mapping `.text`'s page and a writable one mapping `[0x403000, 0x406000)`,
-so that its RELRO page is mapped by a writable segment, as `ld` lays it
-out. -/
+mapping `.text`'s page and a writable one mapping `[0x403000, 0x406000)`. -/
 def relroMappedFile (relro : Nat) : Elf.File :=
   { relroFile relro with
     segments := (relroFile relro).segments ++
@@ -541,7 +539,7 @@ theorem relroPageL_readOnly :
 it and crossing into it is no listed operation, one starting at its
 exclusive end is, and a store to its first byte is refused while one to
 the byte at its exclusive end is permitted. A listed
-environment write to that byte is not refused (`Open.Ops.write`, unlike
+environment write to its first byte is not refused (`Open.Ops.write`, unlike
 a store of our code), and an announcement of no bytes at the page's
 base spans no protected byte. -/
 theorem relro_page_alloc (F : Open.Iface) (m : DataMem) (h : Open.Heap)

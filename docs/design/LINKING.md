@@ -798,8 +798,7 @@ The model:
   definition of ours, say our `malloc` called by `libc.so.6` before
   `main`, is not modelled; `-rdynamic`/`-E` is refused); `PT_GNU_RELRO`,
   which the loader makes read-only after relocation, during startup (the
-  model starts from the resulting permissions: its kept ranges are
-  read-only from the first state, `Linked.relro`;
+  kept ranges, `Linked.relro`, are in `Image.readOnly` from the first state;
   docs/design/CODE-MODELS.md, D5), from the page of its start to the page of its end, exclusive
   (glibc rounds both ends down, so a trailing partial page stays
   writable), meets none of our pieces, no code (a `.text` piece, ours or

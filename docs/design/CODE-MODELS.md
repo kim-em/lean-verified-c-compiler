@@ -653,10 +653,10 @@ PIC shared libraries (`-fpic`, `-shared`) are section 10, with their own
 PR series.
 
 **`PT_GNU_RELRO` in the model** (the coordinator, on #169's eighteenth
-to twentieth reviews; done in PR 2 of the PIC series, D5). A component
-carries its nonempty `PT_GNU_RELRO` ranges (`Component.relro`, which the
-image check fills from `ImageCheck.relroRanges`), and `Link.link` keeps
-each range that meets no other component's piece and no object our
+to twentieth reviews; done in PR 2 of the PIC series, D5). The image check
+gives the foreign component its nonempty candidates
+(`Component.relro`, from `ImageCheck.relroRanges`), and `Link.link` keeps
+each nonempty range that meets no other component's piece and no object our
 units may modify (`Linked.relroKept`, into `Linked.relro`).
 `Linked.toImage`'s `readOnly` includes the kept ranges besides the
 `.rodata` hull, so that the model refuses there an environment's
@@ -1499,8 +1499,7 @@ exception or keeps the old interception rule alive.
   too, so the helper that reads the ranges (`ImageCheck.relroRanges`,
   which read them only with `PT_INTERP` before PR 2) also reads them
   for an `ET_DYN` file, which a shared object is, with no `PT_INTERP`;
-  the executable reader does not yet pass it one (below). `relroRanges` collects every
-  `PT_GNU_RELRO` header, but glibc 2.34 keeps one address and size, and
+  the executable reader does not yet pass it one (below). glibc 2.34 keeps one address and size, and
   overwrites them as it walks the headers: in `dl-load.c` for a shared
   object, and in `rtld.c` for the main executable. Only the last header
   takes effect. Both executable entry points therefore refuse a
