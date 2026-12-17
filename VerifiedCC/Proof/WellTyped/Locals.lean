@@ -240,9 +240,13 @@ theorem scoped_of : ∀ (s : Stmt) {Γ : Env} {loc : SrcPos} {inScope : List Str
   | .ret none, _, _, _, _, _, _, _ | .null, _, _, _, _, _, _, _ | .break, _, _, _, _, _, _, _
   | .continue, _, _, _, _, _, _, _ | .goto _, _, _, _, _, _, _, _ => by simp [Typed.stmtScoped]
   | .vlaBound .., _, _, _, _, _, _, hc | .vlaAlloc .., _, _, _, _, _, _, hc | .vlaFree _, _, _, _, _, _, _, hc
-  | .vlaExit .., _, _, _, _, _, _, hc | .vmDecl _, _, _, _, _, _, _, hc | .vmStatic .., _, _, _, _, _, _, hc
+  | .vmDecl _, _, _, _, _, _, _, hc | .vmStatic .., _, _, _, _, _, _, hc
   | .asm .., _, _, _, _, _, _, hc | .pragma _, _, _, _, _, _, _, hc => by
     simp [Slice.checkStmt, reject_ne] at hc
+  | .vlaExit .., _, _, _, _, _, _, hc => by
+    simp only [Slice.checkStmt] at hc
+    rw [VerifiedCC.Proof.Lower.SliceCheck.append_reject_ne] at hc
+    cases hc
 
 theorem scopedList_of : ∀ (ss : List Stmt) {Γ : Env} {loc : SrcPos} {inScope : List String}, StmtsWT Γ ss →
     NoVLA Γ → (∀ x ∈ Γ.scope, x ∈ inScope) → (Slice.checkStmtList loc ss).rejections.isEmpty = true →

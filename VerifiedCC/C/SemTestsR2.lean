@@ -190,6 +190,7 @@ theorem static_init_ops_ub (m : Mem) (hb : m.blocks 0 = some (blk0 8 4 (.object 
       .kid (i := 0) rfl .here, .inl ⟨⟨by simp [RExpr.done], trivial⟩, ?_⟩⟩
   rintro ⟨r', m', hr⟩
   cases hr with
+  | vmStride hk => simp [vmStride, plus3] at hk
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | ptrAdd _ hp =>
     cases hp with
@@ -521,6 +522,7 @@ def compCallE : RExpr :=
 /-- No conflict yet: only one operand has touched anything. -/
 theorem compCallE_no_conflict : ¬ ExprConflict compCallE := by
   rintro ⟨n', ty', kids', r', e', hp, i, j, ki, kj, hij, hi, hj, hc⟩
+  replace hi := unseqKids_getElem? hi; replace hj := unseqKids_getElem? hj
   cases hp with
   | here =>
     rcases i with _ | _ | i <;> rcases j with _ | _ | j <;> simp at hi hj <;> subst hi hj <;>
