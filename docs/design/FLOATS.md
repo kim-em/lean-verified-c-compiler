@@ -288,16 +288,17 @@ it is conforming: an implementation may always decline to contract.
       or indirect, is on the denylist undefined (`Step.callUB`). For the
       calls that test flags or set a mode it cites 7.6.1p2. For the
       rest (`fesetround` with an argument that is not a rounding
-      direction macro, `fegetenv` and `feholdexcept`'s saving of an
-      environment whose bytes are never read) it is an **explicit
+      direction macro, `fetestexcept(0)`, and `fegetenv` and
+      `fegetexceptflag` saving a representation that is never read) it
+      is an **explicit
       restriction of the supported source domain**, listed in
       `docs/C-SEMANTICS.md`, *Restrictions*, as PLAN.md (*Undefined
       behaviour must be justified*) requires. This is the existing
       pattern of `exit` and `abort`, which the semantics recognises by
-      symbol. It covers every call whose callee the semantics can name:
-      direct calls, and indirect calls through a pointer to a function
-      some unit declares. One case remains where it cannot: a pointer
-      the environment supplies to a function no unit declares. That is
+      symbol. It covers every call whose callee the semantics can name
+      (a linked symbol, `Linked.syms`, `Linked.blockOf`). One case
+      remains where it cannot: a pointer the environment supplies to a
+      function with no linked symbol, whether or not a unit declares it. That is
       a second explicit restriction ("the units do not call, through a
       pointer from the environment, an undeclared function on the
       denylist"), also not `envBad` (refused today with every indirect
@@ -408,8 +409,9 @@ enough, since the macro still tells source code otherwise. So:
 - A call of a `<fenv.h>` function is an ordinary external call today; the proposal
   above makes every call of the denylist undefined, more than 7.6.1p2,
   which covers an actual flag test or mode setting with the pragma off
-  (`feholdexcept` sets a mode; `fetestexcept(0)`, `fesetround(-1)` and
-  an unread `fegetenv` do neither).
+  (`feholdexcept` installing non-stop handling sets a mode;
+  `fetestexcept(0)`, `fesetround(-1)` and an unread `fegetenv` or
+  `fegetexceptflag` do neither).
 
 ## 4. NaNs and signed zeros
 
@@ -610,7 +612,8 @@ Invalid rewrites (C17 F.9.2, F.9.3):
 
 Not done: `(float)((double)a op (double)b) → a op b` for binary32 `a`
 and `b` and `+ - * /`. It needs a proof, which the pinned library does
-not have, covering the two roundings (5.2.4.2.2p9), signed zeros, and
+not have, covering the two roundings, both to nearest with ties to
+even (5.2.4.2.2p9), signed zeros, and
 the exceptional and NaN cases.
 
 A conversion of an out-of-range constant (`(int)1e10`) is undefined in
@@ -1663,20 +1666,21 @@ features `+float` and `+double`, and a bump of `GENERATOR_VERSION`.
   output, with no producer tags. A single gcc or interpreter run cannot
   show that their output is unique, so they need their own oracle. A run
   of the frontend interpreter shows it when **no free producer executes
-  in that run** (no non-exact floating operation with a NaN result or a
-  signalling-NaN operand), **nor
+  in that run** (no producer with more than one permitted result, as
+  defined above), **nor
   in its static initialisers**: the startup bytes of `static double x =
   0.0/0.0;` are the frontend's choice, and GCC folds it independently
   (section 13), so a run-time flag alone would not make them unique. Then,
-  for the interpreter's evaluation order, every choice along the run was
-  forced, so every permitted execution in that order produces the same
-  output, and the interpreter's all-orders exploration covers the
+  for the interpreter's evaluation order, every floating choice along
+  the run was forced, so every permitted execution in that order
+  produces the same output up to library choices such as how `printf`
+  writes a NaN, and the interpreter's all-orders exploration covers the
   orders. The pinned interpreter reports this (`floating: forced` or
   `floating: free`; R8), conservatively (an exact `-x` of a signalling
   NaN counts as free), as one status for the whole exploration; it is
   enough only for a complete exploration with supported results, and
   its `printf` still chooses how a NaN prints (C17 7.21.6.1p8). Until the harness reads the report, and for
-  every run reported free, a corpus program that performs floating-point
+  every exploration reported free, a corpus program that performs floating-point
   operations is reported as **inconclusive**, not compared exactly. Programs with no
   floating-point operation (decided on the frontend's AST) are compared
   as before.
@@ -1737,7 +1741,7 @@ These probes are UB-classification probes, not value oracles.
   with `f` writing `x`, and the integer lvalue `i *= 1.75`;
 - with section 3's `<fenv.h>` proposal (not implemented): a call of
   each function on the denylist is undefined where 7.6.1p2 makes it so,
-  directly and through a declared function pointer; a reference to one
+  directly and through a pointer to a linked symbol; a reference to one
   is refused by the intake (`[floats.fenv]`), including the calls that
   are defined C (`fesetround(-1)`, an unread `fegetenv`);
   `feclearexcept` and `fegetround` are neither; and a unit that
@@ -1963,8 +1967,9 @@ Title: `[from lean-verified-c-compiler] C view: conversions between 128-bit inte
 
 **R5, to `kim-em/lean-c-frontend`.** (Settled: the frontend records
 `FENV_ACCESS ON`, `fenvAccess`, and with the floats flag the intake
-refuses the file-scope pragma, section 3; it refuses `FENV_ROUND` other
-than `FE_TONEAREST`/`FE_DYNAMIC`.)
+refuses the file-scope pragma, section 3; the frontend refuses
+`FENV_ROUND` other than `FE_TONEAREST`/`FE_DYNAMIC`, and `FE_TONEAREST`
+together with `FENV_ACCESS ON`.)
 Title: `[from lean-verified-c-compiler] Reject (or record) #pragma STDC FENV_ACCESS ON`
 
 > **From:** `lean-verified-c-compiler`. The floats slice of its
@@ -2099,8 +2104,7 @@ Title: `[from lean-verified-c-compiler] Interpreter: report whether a run execut
 >
 > **What:** With the C view's permitted-result relation, a floating
 > operation has more than one permitted result only when its result is
-> a NaN from a non-exact operation, or it is a non-exact operation with
-> a signalling-NaN operand.
+> a NaN from a non-exact operation, or an operand is a signalling NaN.
 > Please have the interpreter report, per run, whether any executed
 > floating operation (arithmetic, conversion, or a library call it
 > models) was of either kind, counting the evaluation of typed static

@@ -377,7 +377,7 @@ def AtomicRedex (T : Target) : RExpr → Prop
 cases. The first is a floating read-modify-write where `FltArith`
 permits several results and one of them does not convert back to the
 object's type (a truncated value out of range, 6.3.1.4p1, or a NaN or
-an infinity, 4p2, to an integer type), as `RedUB.fcompoundBack` has it for the non-atomic
+an infinity, 4p2, to an integer type other than `_Bool`), as `RedUB.fcompoundBack` has it for the non-atomic
 operator. It applies only to conversions of the slice
 (`FltCompoundInSlice`): one outside it has no result for any value, and
 the operation is stuck, not undefined. The second is a compare-exchange

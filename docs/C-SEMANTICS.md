@@ -2705,16 +2705,16 @@ signed-zero rules are docs/PROFILE.md's (*NaN results*):
   outside the semantics, not undefined (`sqrt_step`). A NaN operand of
   either kind is no domain error and leaves `errno` alone; only a quiet
   one is sure to give a quiet NaN.
-  - **This is a known gap, not a property of C.** C17 defines such a
-    call: it returns an implementation-defined value, a NaN on this
+  - **This is a known gap, not a property of C.** C17 defines the
+    library function's call, and GCC's builtin means it: it returns an implementation-defined value, a NaN on this
     profile, and sets `errno` to `EDOM` (7.12.1p2, 7.12.7.5p2). Being
     stuck makes a defined program fall outside the semantics. No program
     of the theorems' domain reaches it, because the intake refuses
     `__builtin_sqrt` (`slice.expr`). It stays stuck until `errno` is
     modelled, which belongs with the contracts of the C library's
     functions (math domain errors set `errno`), and gets a step then.
-- A `sqrt` on an indeterminate operand (`.undef`, `.mixed`) is undefined,
-  as for `fabs` and any use of an indeterminate value. As `sqrt` is not in
+- A `__builtin_sqrt` on an indeterminate operand (`.undef`, `.mixed`) is
+  undefined, as for `fabs` and any use of an indeterminate value. As it is not in
   `NodeInSlice`, this is a rule of its own, `RedUB.sqrtOperand`, for an
   operand that is not a `double` value (`sqrt_indet_ub`).
 - `__builtin_inf()`, `__builtin_huge_val()` and their `f` forms, and
@@ -2848,12 +2848,12 @@ to an integer type other than `_Bool`.
 
 `NodeInSlice` covers a floating compound assignment when, besides the
 non-volatile lvalue with an access, `op` has a floating form, `ct` is
-a floating type whose target format is the kind's, and both conversions are
+a floating type whose modelled target format (`fltFmt`) is the kind's, and both conversions are
 conversions of the slice (`FltCompoundInSlice`, `ConvInSlice`, the
 conversion back taken as `fltBack`; `fcompound_back_out`,
 `fcompound_tc_out`); and a
-floating `++`/`--` when `l`'s type is a floating type with a target
-format, `ct` is that type and the kind is its format (`FltIncDecInSlice`). So such a node
+floating `++`/`--` when `l`'s type is a floating type with a modelled
+target format (`fltFmt`), `ct` is that type and the kind is its format (`FltIncDecInSlice`). So such a node
 with no step is undefined (`fcompound_inSlice`, `fincDec_inSlice`; an
 `__int128` left operand too, whose floating conversions are in *Small
 constructs*, `fcompound_int128_inSlice`).
@@ -6167,8 +6167,8 @@ integer-to-pointer conversion of it does (TS 6010; `rmw_ptr_address`).
 An indeterminate old value has no conversion, so no step (`rmw_indet_ub`).
 A floating operation may permit several results (`FltArith`: a NaN
 operand, F.3), and some of them may have no conversion back to an
-integer object (a truncated value out of range, 6.3.1.4p1; a NaN or an
-infinity, 4p2):
+integer object other than a `_Bool` (a truncated value out of range,
+6.3.1.4p1; a NaN or an infinity, 4p2):
 then the operation is undefined although other results have a step
 (`AtomicUBSome.farithBack`, `Step.atomicUBSome`; `rmw_snan_ub`), as
 `RedUB.fcompoundBack` has it for the non-atomic operator; the result of

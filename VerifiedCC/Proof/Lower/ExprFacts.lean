@@ -36,8 +36,8 @@ in mid-evaluation is collected here, as the fields of `ExprFacts`:
   statement whose code has all run, followed by a statement starting
   with a call): C hands the same target state off to the statements
   (`Handoff`);
-* `codeOK`: the first statement of the code the match runs has a step
-  in `Lc` (`CodeOK`, `ProgressCode.lean`), for the target's progress.
+* `codeOK`: the first statement of the code the match runs, if any, is
+  `StOK` (`CodeOK`, `ProgressCode.lean`), for the target's progress.
 
 The fields take the setting of the theorem (`Setting`): the units
 lower, satisfy the first slice's facts (`Progress.UnitsAt`, `DefsOKAt`,
