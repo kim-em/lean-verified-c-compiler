@@ -176,6 +176,23 @@ def split_flags(flags):
 SHOWN_LEVELS = {"-O0", "-O1", "-O2", "-O3", "-Os"}
 
 
+def clang_config_ruled_out(b, cflags):
+    """Whether the Clang run B can have loaded no configuration file its
+    command does not name. Clang 16 and later may load one (clang.cfg,
+    <triple>-clang.cfg, beside the binary or in its configured
+    directories) under any driver name, unless --no-default-config is
+    given; Clang 15 and earlier (which reject that option) load one only
+    for a target-prefixed driver name (x86_64-linux-gnu-clang), so there
+    the plain name `clang` or `clang-N` rules it out. A version that cannot
+    be read rules nothing out."""
+    m = re.search(r"\bclang version (\d+)\.", str(b.get("cc_version", "")))
+    if not m:
+        return False
+    if int(m.group(1)) >= 16:
+        return "--no-default-config" in cflags
+    return re.fullmatch(r"clang(-[0-9]+)?", os.path.basename(str(b.get("cc", "")))) is not None
+
+
 def bench_key(b):
     """(compiler, level) of a bench/run.py results file, or None if the
     compiler is not one the page shows, its command is not a single program
@@ -201,11 +218,7 @@ def bench_key(b):
         comp = "gcc"
     else:
         return None
-    if comp == "clang" and "--no-default-config" not in cflags:
-        # Clang may load a configuration file the command does not name
-        # (clang.cfg, <triple>-clang.cfg beside the binary or in its
-        # configured directories), whose options, an -O among them, are
-        # not recorded; only --no-default-config rules that out.
+    if comp == "clang" and not clang_config_ruled_out(b, cflags):
         return None
     opt, _ = split_flags(cflags)
     level = {"-O": "-O1"}.get(opt, opt) if opt else "-O0"
@@ -274,7 +287,7 @@ def other_flags(b):
     the page varies on purpose, and Clang's --no-default-config, which only
     Clang needs (bench_key)."""
     return ([f for f in split_flags(b.get("cflags", []))[1] if f != "--no-default-config"],
-            b.get("ldflags", []))
+            [f for f in b.get("ldflags", []) if f != "--no-default-config"])
 
 
 def pair_problem(bench, new_key, base_key, workload, timed):
@@ -298,8 +311,9 @@ def pair_problem(bench, new_key, base_key, workload, timed):
     if pa.get("version") is None or pa.get("version") != pb.get("version"):
         return "different protocol versions"
     ia, ib = pa.get("inputs"), pb.get("inputs")
-    if not isinstance(ia, dict) or not isinstance(ib, dict):
-        return "inputs not recorded"
+    if not isinstance(ia, dict) or not isinstance(ib, dict) \
+            or not isinstance(ia.get("repo"), dict) or not isinstance(ib.get("repo"), dict):
+        return "inputs not recorded"  # the manifest's and the repository inputs' fingerprints
     if ia.get("manifest_sha256") is None or ia.get("manifest_sha256") != ib.get("manifest_sha256"):
         return "different inputs (re-measure the baselines with the same tests/MANIFEST)"
     if ia != ib:

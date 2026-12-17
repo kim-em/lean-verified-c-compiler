@@ -99,7 +99,34 @@ REJECTED = re.compile(
     r"^lean-cc: .*(: outside the slice \([0-9]+ reasons? above\)|: rejected by lean-c-frontend|"
     r": violates a constraint \(C17 6\.8\.5p3\) that the elaborated program no longer shows|"
     r"; the frontend folded it, so it is outside the verified subset( \(checked in system headers too\))?|"
-    r"\); outside the verified subset|\(as of sizeof\), which is discarded|no typedef name of _Bool\))$")
+    r"\); outside the verified subset|\(as of sizeof\), which is discarded|no typedef name of _Bool\))$",
+    re.S)  # `.` crosses the newlines of a refusal join_refusals put back together
+def join_refusals(lines):
+    """LINES with each driver rejection that a newline in a `#line` name
+    (C17 6.10.4: an escaped `\\n` in the string literal) split over lines
+    put back together: a `lean-cc: ` line that is not itself one of
+    REJECTED, and the lines after it, up to the first that completes a
+    REJECTED rejection, if none of them starts another `lean-cc: ` line
+    or shows a failure. Other lines are kept as they are."""
+    out, i = [], 0
+    while i < len(lines):
+        x, end = lines[i], None
+        if x.startswith("lean-cc: ") and not REJECTED.search(x):
+            for j in range(i + 1, min(len(lines), i + 50)):
+                if lines[j].startswith("lean-cc: ") or failure_line(lines[j]):
+                    break
+                if REJECTED.search("\n".join(lines[i:j + 1])):
+                    end = j
+                    break
+        if end is None:
+            out.append(x)
+            i += 1
+        else:
+            out.append("\n".join(lines[i:end + 1]))
+            i = end + 1
+    return out
+
+
 # The driver's own refusals without a diagnostic code are recorded with
 # this code, so that they are classified like the others.
 DRIVER_CODE = "driver.refusal"
@@ -134,13 +161,13 @@ def parse_manifest(path):
 # A located line first: the file is the shortest prefix followed by
 # `:LINE:COL: `, so a file name may contain colons and spaces (`#line 7
 # "part: example.c"`); else the file is the prefix before the first `: `.
-DRIVER_LINE = re.compile(r"^lean-cc: (?P<file>.*?):(?P<line>\d+):(?P<col>\d+): (?P<msg>.*)$")
+DRIVER_LINE = re.compile(r"^lean-cc: (?P<file>.*?):(?P<line>\d+):(?P<col>\d+): (?P<msg>.*)$", re.S)
 # The driver's located refusals (Driver/Frontend.lean, `{pos}`), matched
 # against the known start of their message, so that the file (a `#line`
 # name may hold `:12:3: ` itself) is everything before the last location.
 DRIVER_LOCATED = re.compile(r"^lean-cc: (?P<file>.*):(?P<line>\d+):(?P<col>\d+): "
-                            r"(?P<msg>(?:a '%' \(or '%='\) that the program|this token of the initialiser ).*)$")
-DRIVER_FILE_LINE = re.compile(r"^lean-cc: (?P<file>.+?): (?P<msg>.*)$")
+                            r"(?P<msg>(?:a '%' \(or '%='\) that the program|this token of the initialiser ).*)$", re.S)
+DRIVER_FILE_LINE = re.compile(r"^lean-cc: (?P<file>.+?): (?P<msg>.*)$", re.S)
 
 
 def driver_refusal(line, src=None):
@@ -335,6 +362,8 @@ def build(prog, cc, level, bdir, reps, keep_diags, lean=False):
             err = fail_err  # publish the attempt that failed, not a later clean one
         d, o = parse_diagnostics(err)
         lines = lines_of(err)
+        if lean:
+            lines, o = join_refusals(lines), join_refusals(o)
         # A refusal is lean-cc's exit status 1 whose last line is one of the
         # driver's rejections, with no failure; anything else that fails is
         # an error.

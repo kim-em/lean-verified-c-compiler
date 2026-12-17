@@ -535,7 +535,8 @@ try:
     def bk_(cflags, ldflags=(), cc="gcc"):
         # A Clang file needs --no-default-config to be labelled at all.
         extra = ["--no-default-config"] if cc == "clang" else []
-        return gen.bench_key(dict(cc=cc, cc_argv=[cc], cflags=extra + list(cflags), ldflags=list(ldflags)))
+        return gen.bench_key(dict(cc=cc, cc_argv=[cc], cc_version="clang version 18.1.8" if cc == "clang" else "",
+                                  cflags=extra + list(cflags), ldflags=list(ldflags)))
     check("bench_key: allowlisted flags keep the -O label (the last plain -O wins)",
           bk_(["-O2", "-O1", "-Ifoo/inc", "-DN=10", "-UX", "-std=c17", "-Wall", "-Wextra", "-Werror=format",
                "-Wpedantic", "-W", "-w", "-pedantic-errors", "-g", "-g2", "-c", "-o", "out.o",
@@ -845,6 +846,24 @@ try:
           rc25 == 0 and r25["-O2"]["link"] == "failed" and r25["-O2"]["status"] == "link-failed"
           and "run" not in r25["-O2"] and r25["-O1"]["link"] == "ok" and r22["gcc"]["-O2"]["link"] == "ok"
           and r22["gcc"]["-O2"]["status"] == "ok")
+    # A refusal split over two lines by a newline in a #line name
+    # (`#line 10 "part\nname.c"`, as lean-cc prints it).
+    _, c27 = run_collect('printf \'lean-cc: part\\nname.c:10:31: a %s (or %s) that the program does not evaluate '
+                         'at run time is outside the verified subset: x (as of sizeof), which is discarded\\n\' '
+                         '"\'%\'" "\'%=\'" >&2\nexit 1\n', "c27.json")
+    p27 = c27["programs"][0]
+    check("collect: a driver refusal split by a newline in a #line name is a refusal, with its file and location",
+          p27["results"]["lean-cc"]["-O1"]["status"] == "refused" and p27["other_errors"] == []
+          and [(d["code"], d.get("file"), d.get("line"), d.get("col")) for d in p27["diagnostics"]]
+          == [("driver.refusal", "part\nname.c", 10, 31)])
+    check("join_refusals: only a split rejection is joined; a failure or another lean-cc line stops it",
+          collect.join_refusals(["lean-cc: a", "b: outside the slice (1 reason above)", "x"])
+          == ["lean-cc: a\nb: outside the slice (1 reason above)", "x"]
+          and collect.join_refusals(["lean-cc: a", "PANIC at X.y X:1:2: b", "c: outside the slice (1 reason above)"])
+          == ["lean-cc: a", "PANIC at X.y X:1:2: b", "c: outside the slice (1 reason above)"]
+          and collect.join_refusals(["lean-cc: a", "lean-cc: b: outside the slice (1 reason above)"])
+          == ["lean-cc: a", "lean-cc: b: outside the slice (1 reason above)"]
+          and collect.join_refusals(["lean-cc: note", "other"]) == ["lean-cc: note", "other"])
     # A lean-cc link that panics but exits 0 with a runnable executable.
     _, c26 = run_collect('case " $* " in *" -c "*|*" --version "*) ;; *) echo "PANIC at X.y X:1:2: link" >&2;; esac\n'
                          f'exec {host_gcc} "$@"\n', "c26.json")
@@ -1079,17 +1098,34 @@ try:
     bb = bset_of(variant(protocol={k: v for k, v in g1["protocol"].items() if k != "inputs"}))
     check("pair_problem: a file without input fingerprints says so",
           gen.pair_problem(bb, lean_key, base_key, "coremark", True) == "inputs not recorded")
+    norepo_ = {k: v for k, v in g1["protocol"]["inputs"].items() if k != "repo"}
+    bb = bset_of(variant(protocol=dict(g1["protocol"], inputs=norepo_)))
+    bb[base_key] = {"runtime": [dict(g1, protocol=dict(g1["protocol"], inputs=norepo_))], "size": []}
+    check("pair_problem: without the repository inputs' fingerprints (both sides), nothing is compared",
+          gen.pair_problem(bb, lean_key, base_key, "coremark", True) == "inputs not recorded")
     check("bench_key: lean-cc and clang recognised",
           gen.bench_key(dict(cc="/x/lean-cc", cc_argv=["/x/lean-cc"], cflags=["-O1"])) == ("lean-cc", "-O1")
-          and gen.bench_key(dict(cc="clang", cc_argv=["clang"], cflags=["--no-default-config", "-O2"]))
-          == ("clang", "-O2"))
-    check("bench_key: a Clang file without --no-default-config (an implicit clang.cfg may set -O3) is not labelled",
-          gen.bench_key(dict(cc="clang", cc_argv=["clang"], cflags=[], ldflags=[])) is None
-          and gen.bench_key(dict(cc="clang", cc_argv=["clang"], cflags=["-O2"], ldflags=[])) is None
+          and gen.bench_key(dict(cc="clang", cc_argv=["clang"], cc_version="clang version 18.1.8",
+                                 cflags=["--no-default-config", "-O2"])) == ("clang", "-O2"))
+    c18_, c15_ = "Ubuntu clang version 18.1.8", "clang version 15.0.7 (AWS 15.0.7-3.amzn2023.0.1)"
+    check("bench_key: a Clang 16+ file without --no-default-config (an implicit clang.cfg may set -O3) is not labelled",
+          gen.bench_key(dict(cc="clang", cc_argv=["clang"], cc_version=c18_, cflags=[], ldflags=[])) is None
+          and gen.bench_key(dict(cc="clang", cc_argv=["clang"], cc_version=c18_, cflags=["-O2"], ldflags=[])) is None
+          and gen.bench_key(dict(cc="clang", cc_argv=["clang"], cflags=["--no-default-config", "-O2"],
+                                 ldflags=[])) is None
           and gen.bench_key(dict(cc="gcc", cc_argv=["gcc"], cflags=["--no-default-config", "-O2"], ldflags=[]))
           == ("gcc", "-O2"))
-    check("other_flags: Clang's --no-default-config is not a flag difference from lean-cc's",
-          gen.other_flags(dict(cflags=["--no-default-config", "-O2", "-Wall"], ldflags=[]))
+    check("bench_key: Clang 15 (which rejects --no-default-config) is labelled under a plain driver name only",
+          gen.bench_key(dict(cc="clang", cc_argv=["clang"], cc_version=c15_, cflags=["-O2"], ldflags=[]))
+          == ("clang", "-O2")
+          and gen.bench_key(dict(cc="/usr/bin/clang-15", cc_argv=["/usr/bin/clang-15"], cc_version=c15_,
+                                 cflags=["-O1"], ldflags=[])) == ("clang", "-O1")
+          and gen.bench_key(dict(cc="x86_64-linux-gnu-clang", cc_argv=["x86_64-linux-gnu-clang"],
+                                 cc_version=c15_, cflags=["-O2"], ldflags=[])) is None
+          and gen.bench_key(dict(cc="clang", cc_argv=["clang"], cc_version="clang", cflags=["-O2"], ldflags=[]))
+          is None)
+    check("other_flags: Clang's --no-default-config, in cflags or ldflags, is not a flag difference from lean-cc's",
+          gen.other_flags(dict(cflags=["--no-default-config", "-O2", "-Wall"], ldflags=["--no-default-config"]))
           == gen.other_flags(dict(cflags=["-O1", "-Wall"], ldflags=[])))
     check("fmt_s: a sub-millisecond time is not shown as 0 ms",
           gen.fmt_s(0.0004) == "0.40 ms" and gen.fmt_s(0.25) == "250 ms" and gen.fmt_s(1.5) == "1.50 s")

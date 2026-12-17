@@ -79,7 +79,11 @@ any; without one the clang columns are empty and the page says so),
 A unit is *refused* when lean-cc exits with status 1, the last line of
 its output is one of the driver's rejections (a summary such as
 `outside the slice (N reasons above)`, or one of its own rejection
-lines), and no line shows a failure. The two are told apart as
+lines; one that a newline in a `#line` name splits over lines is put
+back together first, if no line in between starts another `lean-cc: `
+line or shows a failure: here `collect.py` is more lenient than
+`scripts/codegen-baseline.sh`, which reads lines one at a time), and no
+line shows a failure. The two are told apart as
 `scripts/codegen-baseline.sh` tells them apart (its `bug` and `rejected`
 patterns, which `collect.py`'s `BUG` and `REJECTED` follow, and its
 check that a missing include, `[cpp.include-not-found]`, is a failure,
@@ -170,11 +174,16 @@ as an operand, except `-o`):
 - `-o FILE`, `-c`, `-g`, `-g0` to `-g3`;
 - `-march=`, `-mtune=`, `-mcpu=`;
 - `-static`, `-pie`, `-no-pie`, `-pipe`;
-- `--no-default-config`, which a Clang file must have to get a label at
-  all: without it, Clang may load a configuration file the command does
-  not name (`clang.cfg`, `<triple>-clang.cfg`), whose options, an `-O`
-  among them, are not recorded. It is not counted as a flag difference
-  between Clang and the other compilers. (GCC's installed specs are taken
+- `--no-default-config`, which a Clang 16 or later file must have to get
+  a label at all: without it, Clang may load a configuration file the
+  command does not name (`clang.cfg`, `<triple>-clang.cfg`), whose
+  options, an `-O` among them, are not recorded. Clang 15 and earlier
+  reject the option, and load such a file only for a target-prefixed
+  driver name, so a Clang 15 file is labelled only if its driver is
+  plain `clang` or `clang-N`; a Clang file whose `cc_version` gives no
+  version is not labelled. The option is not counted as a flag
+  difference between Clang and the other compilers, in `cflags` or
+  `ldflags`. (GCC's installed specs are taken
   as they are: a specs file that adds an `-O` would go unnoticed.)
 
 A value (of `-I`, `-D`, `-U`, `-L`, `-l`, `-std=`, `-m...=`, or `-o`'s
@@ -189,8 +198,9 @@ not name. Such a file is not read at all
 
 `protocol.inputs` includes the sha256 of `tests/MANIFEST`, and of each
 repository-owned workload input (`bench/run.py`, `REPO_INPUTS`); a pair
-whose manifests differ, or whose repository inputs differ (the page names
-them), or that records no fingerprints, is not compared. So any change
+is compared only if both files record both (else "inputs not recorded"),
+with the same manifest and the same repository inputs (the page names
+those that differ). So any change
 to the manifest separates new results from the baselines measured before
 it: the baselines (`bench/results/`) and the `lean-cc` results must be
 measured as a matched set, with the same manifest. Program pages list the
