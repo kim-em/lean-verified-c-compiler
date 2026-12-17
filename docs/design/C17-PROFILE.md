@@ -427,7 +427,15 @@ with those of every structure, union and array enclosing it, are `q`, and
 that is a leaf: a scalar (or atomic) object, a named bit-field (the bytes
 holding its bits, `memberCovers`), or the padding of the innermost
 structure or union covering `j` (a byte no member covers). A byte of a
-union has a leaf through each member covering it. The elements of an
+union has a leaf through each member covering it, and also one for the
+union's own representation (an `unsigned char` view of the union, with
+the union's qualifiers), so a byte that one member does not cover keeps
+an unqualified candidate: for `union U { unsigned char c; volatile
+unsigned char v[2]; } u = { .c = 1 };`, the byte beyond `c` has the
+`v[1]` leaf and the representation leaf, so `VolatileAt` is false there
+and a `memcpy` of `u` (6.2.6.1p7: that byte's value is unspecified)
+stays defined. A union member's own leaves still decide an access that
+designates it. The elements of an
 array of unknown size (a flexible array member, `extern int a[];`) are
 those that fit in `n`. -/
 inductive Leaf (O : ObjType) (n : Nat) : Nat → Nat → QualType → Quals → Prop
@@ -960,7 +968,14 @@ are not all determinate yields a `Val.mixed` of its bits, known bits
 kept (as section 5.1's copy invariant asks: a full-width field with only
 its low byte written, copied by `unsigned copy = s.a;`, keeps that byte),
 and only a use that needs the value (arithmetic, a branch) treats the
-unknown bits as indeterminate. The C-SEMANTICS *Bit-fields* entries at
+unknown bits as indeterminate. That use is undefined only where
+6.3.2.1p2 applies (an automatic object that could have been declared
+`register` and whose address is never taken); otherwise a field of a
+type with no trap representation (an `unsigned` field) has an
+unspecified value, so the use chooses its unknown bits there (each use
+may choose anew) rather than reaching `Step.condUB`: branching on `b`
+of a `malloc`-backed `struct S { unsigned a:1, b:1; }` after writing
+only `a` takes either branch. The C-SEMANTICS *Bit-fields* entries at
 lines 1406–1427, 1515, 2591 and 6810–6826 change from "arbitrary
 determinate" to "indeterminate", which removes their "more defined"
 rows; #217's footprints are untouched (they number bits already).
