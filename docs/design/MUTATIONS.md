@@ -5534,7 +5534,18 @@ drops that, asking a consistent placement only; the tests, in
 VerifiedCC/C/SemTestsPlacement.lean, import the memory model only, so
 that no proof rejects the mutant first. The zero initialisation of a
 volatile object with no address left is undefined
-(`Step.initZeroVolUB`; SemTestsDeep.lean). Not yet run.
+(`Step.initZeroVolUB`; SemTestsDeep.lean). An environment allocation and
+the program's arguments keep a bounded placement if there was one
+(`Mem.KeepsBound`, in `EnvOps.alloc` and `ArgsMem`); the fallbacks of
+`asm`, of a return to the environment and of an environment response are
+undefined only when no choice of addresses succeeds, and
+`Step.retOutShareUB` is existential over the conversions
+(SemTestsDeep.lean); a block fits at the least nonzero multiple of its
+alignment, one past its end at the bound included (`Block.Fits`;
+SemTestsPlacement.lean, since the proofs in VerifiedCC/Proof reject the
+mutant before SemTestsVla.lean's `alloca_fits_exactly`). Requiring one
+past the end strictly below the bound is rejected by `Block.fits_of_le`
+in the memory model itself, so it has no row.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
@@ -5543,3 +5554,12 @@ volatile object with no address left is undefined
 | `rf-placewith-placement` | C/Mem | PlaceWith: any consistent placement decides a comparison, an unbounded one too | C/SemTestsPlacement `cmp_high_false` | not measured |
 | `rf-aligned-placement` | C/Mem | Aligned: every consistent placement must align the pointer, the unbounded ones too | C/SemTestsPlacement `forced_aligned` | not measured |
 | `rf-initzerovol-ub` | C/Step | Step.initZeroVolUB: the zero initialisation of a volatile object with no address left is never undefined | C/SemTestsDeep `init_zero_vol_full_ub` | not measured |
+| `rf-envalloc-keepsbound` | C/Env | EnvOps.alloc: an environment allocation may take the only bounded room a local needs | C/SemTestsPlacement `env_alloc_keeps_bound` | not measured |
+| `rf-envalloc-bounded` | C/Env | EnvOps.alloc: an environment allocation must leave a bounded placement, even in a memory that had none | C/SemTestsPlacement `env_alloc_unbounded_ok` | not measured |
+| `rf-argsmem-keepsbound` | C/Args | ArgsMem: the program's arguments may take the only bounded room an object needs | C/SemTestsPlacement `argv_keeps_bound` | not measured |
+| `rf-asms0place-ub` | C/Step | Step.asmS0PlaceUB: an asm statement without operands whose live objects cannot all be placed is never undefined | C/SemTestsDeep `asm_s0_place_ub` | not measured |
+| `rf-asmplace-ub` | C/Step | Step.asmPlaceUB: an asm block whose live objects cannot all be placed is never undefined | C/SemTestsDeep `asm_place_ub` | not measured |
+| `rf-retoutshare-ub` | C/Step | Step.retOutShareUB: a return to the environment whose reachable objects cannot be shared is never undefined | C/SemTestsDeep `ret_out_share_ub` | not measured |
+| `rf-retoutshare-demonic` | C/Step | Step.retOutShareUB: a return is undefined when some conversion is followed by no closure, though another is | C/SemTestsDeep `ret_choice_not_ub` | not measured |
+| `rf-envplace-ub` | C/Step | Step.envPlaceUB: an environment response that needs an address the units have no room for is never undefined | C/SemTestsDeep `env_read_place_ub` | not measured |
+| `rf-fits-align` | C/Mem | Block.Fits: a block fits if its size alone is below the bound, ignoring the least address its alignment allows | C/SemTestsPlacement `fits_exact` | not measured |

@@ -74,7 +74,8 @@ for them.
   when the function returns (`alloca_allocates`, `alloca_survives_break`,
   `alloca_freed_on_return`); a size of 0 gives a non-null pointer to a
   block of its own of one byte (`alloca_zero_unique`); one that no placement holds is
-  undefined (`alloca_huge_ub`), as is an indeterminate one
+  undefined (`alloca_huge_ub`), exactly at the bound (`alloca_fits_exactly`,
+  issue #309), as is an indeterminate one
   (`alloca_indet_ub`); its operand's accesses are settled
   (`alloca_settles`); it survives leaving the scope of a VLA declared
   before it (`alloca_after_vla_exit`); the declaration the frontend used,
@@ -1864,6 +1865,63 @@ theorem alloca_huge_ub (E : EnvSpec) (fp : Footprint) (c : ExprCont) (k : Cont) 
   cases hk
   have := hc.1 m.next
   simp [Mem.alloc, Mem.update, Mem.addrBound, vlaBytes, Block.Fits] at this
+  omega
+
+/-- The placement for `alloca_fits_exactly`: the new block (2) at 16, the
+bound's block and `a` above the bound, apart. -/
+def plExact (b : BlockId) : Nat := if b = 2 then 16 else 2 ^ 47 + 1048576 * (b + 1)
+
+theorem alloca_exact_consistent : Mem.Consistent (m1.alloc (2 ^ 47 - 16) 16 []).1 plExact := by
+  have hs : Spread m1 := spread_alloc _ _ _ _ _ spread_m0 (by decide) (by decide) (by decide)
+  have hn : m1.next = 2 := rfl
+  have hd : (1048576 : Nat) ∣ 2 ^ 47 := ⟨2 ^ 27, by decide⟩
+  refine ⟨fun b blk hb => ?_, fun b b' blk blk' hne hb hb' _ _ => ?_, fun c hc => ?_⟩
+  · simp only [Mem.alloc, Mem.update, hn] at hb
+    by_cases h2 : b = 2
+    · rw [if_pos h2] at hb; cases hb; subst h2
+      simp [plExact, Block.Fits, Mem.addrBound]
+    · rw [if_neg h2] at hb
+      obtain ⟨h₁, h₂, h₃, h₄⟩ := hs b blk hb
+      have ha : 0 < blk.align := Nat.pos_of_ne_zero fun h => by simp [h] at h₂
+      have hle := Nat.le_of_dvd (by decide) h₂
+      simp only [plExact, if_neg h2]
+      refine ⟨Nat.mod_eq_zero_of_dvd (Nat.dvd_add (Nat.dvd_trans h₂ hd) (Nat.dvd_trans h₂ (Nat.dvd_mul_right _ _))),
+        by omega, ⟨ha, by simp only [Mem.addrBound]; omega, by simp [h₄]⟩, by simp [h₄]⟩
+  · simp only [Mem.alloc, Mem.update, hn] at hb hb'
+    simp only [plExact]
+    by_cases h2 : b = 2 <;> by_cases h2' : b' = 2
+    · exact absurd (h2.trans h2'.symm) hne
+    · rw [if_pos h2] at hb ⊢; rw [if_neg h2'] at hb' ⊢; cases hb; left; simp only; omega
+    · rw [if_neg h2] at hb ⊢; rw [if_pos h2'] at hb' ⊢; cases hb'; right; simp only; omega
+    · rw [if_neg h2] at hb ⊢; rw [if_neg h2'] at hb' ⊢
+      have := (hs b blk hb).1; have := (hs b' blk' hb').1
+      have := Nat.lt_or_gt_of_ne hne
+      omega
+  · exact absurd hc (by simp [Mem.alloc, Mem.update, show m1.constraints = [] from rfl])
+
+/-- **The bound is exact at alignment 16** (`Block.Fits`, issue #309): an
+`alloca` of `2 ^ 47 - 16` bytes fits, at 16, the least nonzero multiple
+of its alignment, one past its end at the bound (`addrBound`), the
+bound's block and `a` going above it; one of `2 ^ 47 - 15` does not, and
+is undefined (at `Block.Fits`, `SemTestsPlacement.fits_exact`). -/
+theorem alloca_fits_exactly (E : EnvSpec) (fp : Footprint) (c : ExprCont) (k : Cont) (stk : List Frame) (m : Mem)
+    (h : fp.length ≤ 1) :
+    Step LV E log (.expr (allocE (2 ^ 47 - 16) fp) .discard k actA stk m1) none
+        (.expr (.val (.ptr (.blk 2 0)) fp.settleCall) .discard (k.addBase 2) actA stk
+          (m1.alloc (vlaBytes (2 ^ 47 - 16)) allocaAlign []).1) ∧
+      Step LV E log (.expr (allocE (2 ^ 47 - 15) fp) c k actA stk m) none .wrong := by
+  refine ⟨?_, ?_⟩
+  · have hv : vlaBytes (2 ^ 47 - 16) = 2 ^ 47 - 16 := by unfold vlaBytes; omega
+    have hc : ∃ pl, Mem.Consistent (m1.alloc (vlaBytes (2 ^ 47 - 16)) allocaAlign []).1 pl :=
+      ⟨plExact, by rw [hv]; exact alloca_exact_consistent⟩
+    exact .alloca (allocE_noConflict _ fp h) rfl isAlloca .here hc
+  refine .allocaUB rfl isAlloca (.here (r' := .hole [])) (by simp [RExpr.done]) ?_
+  rintro ⟨n, fp', hk, pl, hc⟩
+  cases hk
+  have hv : vlaBytes (2 ^ 47 - 15) = 2 ^ 47 - 15 := by unfold vlaBytes; omega
+  rw [hv] at hc
+  have := (hc.1 m.next _ (by simp only [Mem.alloc, Mem.update, ↓reduceIte]; rfl)).2.2.1.2.1
+  simp only [allocaAlign, Mem.addrBound] at this
   omega
 
 /-- An indeterminate size is undefined. -/

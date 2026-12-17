@@ -148,7 +148,10 @@ theorem fit_of_consistent {m : Mem} {pl : BlockId → Nat} (hc : Consistent m pl
     (hb : m.blocks b = some blk) {a : Nat} (ha : blk.addr = some a) : a + blk.size ≤ addrBound :=
   (hc.1 b blk hb).2.2.1.2.2 a ha
 
-/-- The end of the highest of the first `n` blocks in a placement. -/
+/-- An upper bound on the end of the first `n` blocks in a placement: the
+greatest `pl b + size` over the identifiers `b < n`. An identifier with
+no block counts as one of size 0 (`getD 0`), at its position in `pl`, so
+the bound may exceed the end of every block. -/
 def placedEnd (m : Mem) (pl : BlockId → Nat) : Nat → Nat
   | 0 => 0
   | n + 1 => max (placedEnd m pl n) (pl n + ((m.blocks n).map Block.size).getD 0)
