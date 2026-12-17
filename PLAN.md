@@ -844,7 +844,9 @@ with checksums, and never commit it.
    - This test needs the header and compiler support that milestone 14
      lists for `lean.h` and Lean's emitted C (*Prerequisites* there:
      `noreturn` intake, declarations without a prototype, static
-     flexible-array initialisers, function-pointer erasure, atomics, TLS,
+     flexible-array initialisers, function-pointer erasure, typed
+     function-pointer arguments passed out to foreign code with their
+     callback entry (the emitted `main`'s `&run_main`), atomics, TLS,
      `<math.h>`), which must
      land before
      it exits; it does not wait for milestone 14's other parts
@@ -1012,7 +1014,7 @@ requests.
 | `lean-verified-c-compiler` complex slice | the complex AST, layout and interpreter of `lean-c-frontend` 14, published on its `main`; the agreed complex entry in `docs/PROFILE.md`; the floats and varargs slices; `lean-verified-asm` 5 (the shared SysV classifier) and 8 (the proofs of its varargs prologue), unless the core proves those itself |
 | `lean-verified-c-compiler` 6 (PIE, PIC) | `lean-verified-asm` 4 and 6 |
 | `lean-verified-c-compiler` 9 (VLAs, TLS, atomics, inline asm) | `lean-c-frontend` 9, 10 and 13, and `lean-verified-asm` 10 and 11 |
-| `lean-verified-c-compiler` 14, first exit (the C-level part) | nothing from another repository |
+| `lean-verified-c-compiler` 14, first exit (the C-level part) | nothing from another repository; exercising occurrence-aware intake on mixed-role headers waits on `lean-c-frontend` 16's per-definition origins |
 | `lean-verified-c-compiler` 14, the rest | `lean-c-frontend` 16; for the emitted-C exit (and milestone 12's bootstrap), also the frontend's elaboration of GNU static flexible-array initialisers, landed and pinned |
 
 `lean-verified-c-compiler` milestone 1 unblocks `lean-verified-asm`'s
@@ -1192,7 +1194,11 @@ frontend, report it to `lean-c-frontend` as an issue.
       current slice classifies by file path and a header included as both
       a system and a user header cannot be classified by it, and the
       consumers' `FrozenUnits` need it before the compile-AST API (a
-      `[from verified_extern]` request). Exit: `C.CallInTotal`,
+      `[from verified_extern]` request). The intake API ships with the
+      first exit; exercising it on headers with both user and system
+      occurrences needs the frontend's per-definition origins (frontend
+      milestone 16), so that case is not part of the first exit's
+      criterion, and the dependency table says so. Exit: `C.CallInTotal`,
       `C.CImplements` and these forms in `VerifiedCCSpec`, and `c_exec` proving a
       scalar loop with a non-vacuity theorem, with the standard axioms
       only and the independent-kernel check.
@@ -1224,7 +1230,13 @@ frontend, report it to `lean-c-frontend` as an issue.
       semantics ignores `restrict`, whose promise clang exploits), so
       such a consumer rejects units that use them or discharges the
       extra obligation separately. `docs/C-SEMANTICS.md` keeps that list
-      complete, as a deliverable of the first exit. Undefined behaviour
+      complete, as a deliverable of the first exit. Such a consumer must
+      also compile the unit the proof is about, not the source again:
+      another preprocessor can select a different branch from identical
+      source (`lean.h` chooses its floating-point code by
+      `__has_builtin`), so it compiles a printing of the post-intake
+      unit, as `verified_extern`'s `clang` level does, or checks that the
+      units agree. Undefined behaviour
       is not the only difference: such a consumer's compiler must also
       make the modelled implementation choices
       (`lean-verified-c-compiler`'s `docs/PROFILE.md`), for instance
@@ -1484,7 +1496,13 @@ frontend, report it to `lean-c-frontend` as an issue.
       corollary, which milestone 10's whole-program concurrency theorem
       does not supply; it is a separate producer deliverable (requested
       by `verified_extern` and `lean-ffi-proofs`), outside this
-      milestone. In `Main`: `CImplements.toImage`, proved from
+      milestone. `toImage` has an invariant-relative form too, for
+      proofs by `CImplementsFrom`: from `StartupEstablishes` and every
+      admitted entry's preservation of the common `Inv` (top-level and
+      nested entries alike), it derives the call-safety premise and the
+      image guarantee, so a function whose safety depends on a private
+      divisor set by an earlier call keeps its proof at the image. In
+      `Main`: `CImplements.toImage`, proved from
       `compile_safe` and `compile_refines` together with a call-local
       refinement theorem, a new obligation of this milestone (#240):
       `compile_safe` and `compile_refines` match whole-image behaviours
