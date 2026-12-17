@@ -48,7 +48,9 @@ jobs:
         with:
           path: .lake
           # ci.yml builds in the pinned ubuntu:24.04 container (docs/TOOLCHAIN.md),
-          # whose digest is in its key; its lean-cc (glibc 2.39) runs here.
+          # whose digest is in its key. Lake links lean-cc against the Lean
+          # release's bundled glibc; the image (or this runner) supplies
+          # glibc at run time, so the cached lean-cc runs here.
           key: lean-${{ runner.os }}-ubuntu-24.04-b70dd3c4c010-${{ hashFiles('lean-toolchain') }}-${{ hashFiles('lake-manifest.json') }}-${{ hashFiles('**/*.lean', 'lakefile.toml') }}
           restore-keys: |
             lean-${{ runner.os }}-ubuntu-24.04-b70dd3c4c010-${{ hashFiles('lean-toolchain') }}-${{ hashFiles('lake-manifest.json') }}-

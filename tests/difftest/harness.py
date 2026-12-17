@@ -277,13 +277,21 @@ POSITION = re.compile(r".*:\d+(:\d+)?")
 NONFATAL = re.compile(r"^.*?:\d+(:\d+)?: (warning|note): ")
 
 
-def driver_failed(err):
-    """Does a `lean-cc: ` line name one of the driver's failures? Then the
+def driver_failed(err, path=None):
+    """Does one of lean-cc's lines name a driver failure in its message
+    (after `lean-cc: PATH: `, so that the input's path cannot)? Then the
     run is a checker error, whatever diagnostics it quotes (a failed
     preprocessor probe's message may be a `file:line:col: error:` one)."""
     text = err.decode(errors="replace") if isinstance(err, bytes) else err
-    return any(l.startswith("lean-cc: ") and any(f in l for f in DRIVER_FAILURE)
-               for l in text.split("\n"))
+    for l in text.split("\n"):
+        if not l.startswith("lean-cc: "):
+            continue
+        msg = l[len("lean-cc: "):]
+        if path and msg.startswith(path + ": "):
+            msg = msg[len(path) + 2:]
+        if any(f in msg for f in DRIVER_FAILURE):
+            return True
+    return False
 
 
 def subset_reason(line, path):
@@ -291,7 +299,7 @@ def subset_reason(line, path):
     PATH? `lean-cc: PATH: ` and one of the overflow messages, or
     `lean-cc: FILE:L[:C]: ` (FILE holding no ": ") and the folded-'%'
     or _Bool-initialiser message, to the end of the line."""
-    if not line.startswith("lean-cc: ") or any(f in line for f in DRIVER_FAILURE):
+    if not line.startswith("lean-cc: "):
         return False
     rest = line[len("lean-cc: "):]
     if path and rest.startswith(path + ": "):
@@ -317,16 +325,15 @@ def is_driver_refusal(st, err, path=None):
     of a tool it runs.
 
     Fail closed on a #line name holding a newline: after the first
-    `lean-cc: ` line only the summary may follow, and no line may name a
-    driver failure, so the rest of a split message (a checker error
-    whose diagnostic quotes the name) is never taken for a warning."""
+    `lean-cc: ` line only the summary may follow, so the rest of a split
+    message (a checker error whose diagnostic quotes the name) is never
+    taken for a warning. The lines before it are the frontend's own, and
+    may quote any words."""
     text = err.decode(errors="replace") if isinstance(err, bytes) else err
     # Split on newlines only: a file name may hold \v, \f or U+2028,
     # which splitlines would treat as line breaks.
     lines = [l for l in text.split("\n") if l.strip()]
     if st != 1 or len(lines) < 2 or not DRIVER_REFUSED.match(lines[-1]):
-        return False
-    if any(f in l for l in lines for f in DRIVER_FAILURE):
         return False
     body = lines[:-1]
     first = next((i for i, l in enumerate(body) if l.startswith("lean-cc: ")), len(body))
@@ -349,7 +356,7 @@ def slice_check(argv, path, timeout=120, exempt=()):
     msg = decode(err, 2000)
     if st == 0:
         return "in", msg
-    if driver_failed(err):
+    if driver_failed(err, path):
         return "error", msg
     if is_rejection(st, err):
         # With `exempt` (reason ids a harness tests on purpose beyond the

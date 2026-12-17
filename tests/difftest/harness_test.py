@@ -114,8 +114,10 @@ def driver_cases():
         # warning's location, before a refusal.
         ([f"lean-cc: /x/a.c:1:2: warning: y/b.c: {PROBE}", f"lean-cc: {P}:1:1: {REM}", SUM], "error",
          "a preprocessor-probe failure whose path holds a warning's form is a checker error"),
-        ([f"/x/a.c:1:2: warning: y/b.c: {PROBE}", f"lean-cc: {P}:1:1: {REM}", SUM], "error",
-         "a warning-like line naming a driver failure is a checker error"),
+        ([f"{P}:1:9: warning: internal compiler error example [pragma.message]", f"lean-cc: {P}:2:12: {REM}", SUM],
+         "out", "a frontend warning quoting a driver failure's words does not stop a subset refusal"),
+        ([f"{P}:1:9: warning: this is a bug in x [pragma.message]", f"lean-cc: {P}: rejected by lean-c-frontend", SUM],
+         "error", "a warning quoting a failure's words before a driver error is still a checker error"),
         # A raw newline in a #line name that a checker error quotes: the
         # rest of the message reads as a warning, after a refusal.
         ([f"lean-cc: {P}: {OVER}", "w.c:1:2: warning: v:3:4: z", SUM], "error",
@@ -488,6 +490,16 @@ def run(d):
     sp = wfile("has space.c", "int f(int x) { return x; }\n")
     chk = script(d, "chk-space", 'echo "$2:1:1: error: outside the slice [slice.type]" >&2\nexit 1\n')
     t("slice check: a rejection of a path with a space is a rejection", harness.slice_check([chk], sp)[0] == "out")
+    icdir = os.path.join(d, "internal compiler error examples")
+    os.makedirs(icdir, exist_ok=True)
+    icp = os.path.join(icdir, "fp.c")
+    with open(icp, "w") as f:
+        f.write("int (*g)(void);\n")
+    chk = script(d, "chk-icpath", 'echo "$2:1:7: error: function pointer [slice.type]" >&2\n'
+                 'echo "lean-cc: $2: outside the slice (1 reason above)" >&2\n'
+                 'echo "lean-cc: 1 of 1 C inputs rejected" >&2\nexit 1\n')
+    t("slice check: a rejection of a path holding a driver failure's words is a rejection",
+      harness.slice_check([chk], icp)[0] == "out")
     chk = script(d, "chk-crash-after-diag", 'case "$2" in */slice-good.c) exit 0;; esac\n'
                  'echo "$2:1:1: error: outside the slice [slice.type]" >&2\nkill -SEGV $$\n')
     t("slice probe: a checker that crashes after a slice diagnostic is broken",
