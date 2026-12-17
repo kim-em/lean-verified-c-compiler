@@ -398,6 +398,7 @@ corrupt_from dyn-now dyn-relro-entry relroentry \
   && gcc -no-pie -Wl,--emit-relocs "$out/dynMain.o" -o "$out/dynm-lazy" \
   && gcc -no-pie -Wl,-z,now,--emit-relocs,-E "$out/dynMain.o" -o "$out/dynm-export" \
   && gcc -no-pie -Wl,-z,now,-z,relro,--emit-relocs "$out/demo.o" "$out/aux.o" "$out/helper.o" -o "$out/dyndemo" \
+  && gcc -no-pie -Wl,-z,now,-z,norelro,--emit-relocs "$out/demo.o" "$out/aux.o" "$out/helper.o" -o "$out/dyndemo-norelro" \
   || fail "link the dynamically linked units"
 checkd() { "$cc" --check-image="$1" --unit=dynMain --foreign=labs:1 "${@:2}"; }
 # Ends by exiting, not by a signal.
@@ -454,11 +455,19 @@ reject "our main in the dynamic symbol table (-E)" "the dynamic symbol table def
 corrupt_from dyndemo dyndemo-rel relat .rela.dyn 0 counter \
   && reject "a dynamic relocation writing our counter" "a dynamic relocation), which meets our pieces" \
     "$cc" --check-image="$out/dyndemo-rel" --unit=demo --unit=aux --foreign=helper:1
+# PIC PR 2 (D5): a header is optional; with -z norelro there is none,
+# and the full check passes.
+if readelf -lW "$out/dyndemo-norelro" | has GNU_RELRO; then fail "dyndemo-norelro: -z norelro left a PT_GNU_RELRO header"
+elif "$cc" --check-image="$out/dyndemo-norelro" --unit=demo --unit=aux --foreign=helper:1 2>"$out/err" && runs "$out/dyndemo-norelro"; then
+  pass "demo and aux linked with -z norelro (no PT_GNU_RELRO header) pass the full check (and run)"
+else fail "the -z norelro dyndemo must pass the full check: $(head -3 "$out/err")"; fi
 corrupt_from dyndemo dyndemo-relro2 relrodup \
   && reject "two PT_GNU_RELRO headers" "PT_GNU_RELRO headers: the dynamic loader applies only the last" \
     "$cc" --check-image="$out/dyndemo-relro2" --unit=demo --unit=aux --foreign=helper:1
 corrupt_from dyndemo dyndemo-relro relro 0x1100 \
-  && reject "PT_GNU_RELRO over our .data" "(PT_GNU_RELRO) meets our pieces" \
+  && reject "PT_GNU_RELRO over our .data" "(PT_GNU_RELRO) meets our pieces, code or an object" \
+    "$cc" --check-image="$out/dyndemo-relro" --unit=demo --unit=aux --foreign=helper:1 \
+  && reject "PT_GNU_RELRO over our .data, in the model" "so the link left it out of the model's read-only ranges" \
     "$cc" --check-image="$out/dyndemo-relro" --unit=demo --unit=aux --foreign=helper:1
 #     glibc rounds PT_GNU_RELRO's end down to a page (PR 21's fifth
 #     review): a range ending inside the page of our .data leaves it

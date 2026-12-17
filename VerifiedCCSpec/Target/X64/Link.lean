@@ -185,7 +185,8 @@ structure Component where
   (`Linked.toImage`). The link does not check their bounds (a PIE's
   rebase moves them with the pieces, `Linked.rebase`): `X64.Loaded`
   asks every read-only range to end at most at `2 ^ 47` and to miss the
-  stack, so a direct caller of `Link.link` supplies such ranges; the
+  guard and the stack, `[guardLo, top)` (at the chosen load bias), so a
+  direct caller of `Link.link` supplies such ranges; the
   image check keeps them in the loadable segments' pages
   (`ImageCheck.relroMapProblems`). -/
   relro : List (Nat × Nat)

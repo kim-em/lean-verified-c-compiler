@@ -49,7 +49,9 @@ Derived too (lane E5):
 * `StoreWritable` (`storeWritable_of`, lane E6): no read-only byte of the
   image is `Mx.writable` for live allocations holding none (`HeapRO`,
   part of `OInv`): the stack by the loader, our modifiable objects by the
-  link (`Link.LinkError.readOnlyObject`), the allocations because
+  link (`link_writable_not_readOnly`: the `.rodata` hull by
+  `Link.LinkError.readOnlyObject`, the kept `PT_GNU_RELRO` ranges by
+  `Link.Linked.relroKept`), the allocations because
   `Open.Ops.alloc` allocates no read-only byte;
 * `ShapeStep` (`shapeStep_of`, `Proof/Emit/ShapeStep.lean`, lane E6):
   Kraken's step keeps the mapped bytes (`X64.keeps_step`), the

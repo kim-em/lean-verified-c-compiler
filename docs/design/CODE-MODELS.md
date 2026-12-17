@@ -662,12 +662,15 @@ units may modify (`Linked.relroKept`, into `Linked.relro`).
 announcement of writable storage (`EnvOp.alloc`, a positive span,
 `Open.Ops.alloc`), which the process's protection would contradict; a
 foreign function may still return a pointer into those pages, to a
-const object, which is no such announcement (docs/TRUST.md). The link drops, rather
+const object, which is no such announcement (docs/TRUST.md); a covered
+dereference of it needs a block the source already has for that object
+(docs/C-SEMANTICS.md, *Restrictions*, 8). The link drops, rather
 than refuses, a range that meets our storage: Theorem 1 proves that the
 link succeeds for every foreign set `ForeignFor` allows, given the
 premises on our units and their placement (`Placed`). The full
-linked-image check (`--unit`, `--c-unit`, the driver's; `--loader-only`
-builds no model) refuses every image whose model dropped a range (`ImageCheck.modelWith`,
+linked-image check (`--unit`, `--c-unit`, a standalone `--check-image`
+replaying the file's unit records, the driver's; `--loader-only` builds
+no model) refuses every image whose model dropped a range (`ImageCheck.modelWith`,
 `Problem.relroDropped`), so a checked image drops none (docs/TRUST.md, *What the open target
 semantics assumes of the environment*). `ImageCheck.dynamicProblems` refuses most such
 images already, but reads the objects' extents from the file's symbols,
@@ -1459,10 +1462,13 @@ exception or keeps the old interception rule alive.
 * **D5. `PT_GNU_RELRO` in the model comes first** (section 8; done in
   PR 2). With `-z relro` (GNU ld's usual configured default) and `-z
   now`, a library's `.dynamic` and GOT, its PLT slots included, lie in
-  it; a lazy link puts `.got.plt` after it, and `-z norelro` gives a
+  it; GNU ld's default script for a lazy link ends the range inside
+  `.got.plt`, after its reserved 24 bytes, so the lazily bound slots,
+  which the loader writes later, stay writable; and `-z norelro` gives a
   library without one. PR 2 checks what a range covers (it meets none of
-  our pieces, no code and no object symbol's extent, and every page is
-  mapped) but requires no header and no inclusion: the shared-object
+  our pieces, no code and no object symbol's extent but a PIE's
+  unmentioned `__dso_handle`, docs/TRUST.md, *The dynamic loader*, and
+  every page is mapped) but requires no header and no inclusion: the shared-object
   check (PR 4) is to require that the slots and metadata it relies on
   lie in a protected range. `Linked` carries
   the image's `PT_GNU_RELRO` ranges, and `readOnly` includes them. A

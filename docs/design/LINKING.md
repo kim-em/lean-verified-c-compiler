@@ -90,7 +90,8 @@ it. Nothing in `X64.Step` changed for linking except read-only data.
 | `.bss` | labels and zero fill | mapped, zero (`InitMem.zero`) | yes | yes, outside `Image.readOnly` | refused |
 
 A kept `PT_GNU_RELRO` range (D5) can cover foreign `.data` or `.bss`
-bytes (a library's `.dynamic`, the GOT), which are then read-only too;
+bytes (the checked executable's own `.dynamic` and GOT), which are then
+read-only too;
 it never covers a byte of a nonempty extent of an object our units may
 modify, ours or a foreign definition one of our declarations reaches
 (`Linked.relroKept`).
@@ -207,7 +208,9 @@ gives them) with the model:
   image whose `.text` hull is large), each section inside the model's hull of its
   kind (so every executable byte is in the model's code range and every
   byte of a read-only section in the `.rodata` hull: the model's
-  permissions are those of the image's section flags and kinds). This
+  permissions are those of the reader's sections, by their kind
+  (`RawSection.kind`) and the write and execute flags the reader
+  derives from the `PT_LOAD` that maps them). This
   is the section view only: the pages `PT_GNU_RELRO` makes read-only
   after relocation are a separate, page-level contribution to
   `Image.readOnly` (they may hold writable sections, padding no section

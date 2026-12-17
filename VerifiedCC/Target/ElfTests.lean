@@ -782,9 +782,11 @@ theorem dyn_relro_code : True := by
     (loads := [{ index := 2, type := Elf.PT_LOAD, flags := 6, offset := 0x7000, vaddr := 0x407000, filesz := 0x10, memsz := 0x10, align := 0x1000 }])) []
   trivial
 
-/-- `PT_GNU_RELRO` is applied by the dynamic loader: in a file without a
-program interpreter (a static `-nostdlib` link with `-z relro` and an
-unrelated `.data.rel.ro` object) nothing applies it, and the range may
+/-- `PT_GNU_RELRO` is applied by the dynamic loader: in a static `ET_EXEC`
+file, without a program interpreter (a static `-nostdlib` link with `-z
+relro` and an unrelated `.data.rel.ro` object), nothing applies it, by
+the trusted premise on static startup (an `ET_DYN` file without one is a
+shared object, `relro_shared_object`), and the range may
 meet our pieces' objects; in a file with one it may not (PR 21's fourth
 review). -/
 theorem dyn_relro_static : True := by

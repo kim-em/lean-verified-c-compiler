@@ -1072,18 +1072,25 @@ its boundary assumes of the other code in the process:
   model dropped a range: `ImageCheck.modelWith` compares the file's
   nonempty ranges with the link's `Linked.relro`
   (`Problem.relroDropped`), in every full linked-image check (`--unit`,
-  `--c-unit`, and the driver's), whatever the foreign symbols' recorded
+  `--c-unit`, a standalone `--check-image=FILE` replaying the file's
+  unit records, and the driver's), whatever the foreign symbols' recorded
   sizes; `--loader-only` builds no model, so has no kept ranges to
   compare. Two other checks refuse most such images
   already, but neither covers every dropped range alone:
   `ImageCheck.dynamicProblems` (the `relro` problem) refuses a range
-  that meets our pieces or the recorded extent of an object symbol, and
+  that meets our pieces or the recorded extent of an object symbol (but
+  a PIE's unmentioned 8-byte `__dso_handle`, *The dynamic loader*
+  below), and
   `Open.objsFit` checks that each object symbol named by an object the
   interface declares (`F.objs`) records at least our declaration's size,
   and `Open.declsFit` that such an object symbol exists and lies in a
-  foreign data piece; an object our units may modify outside `F.objs`,
-  whose symbol records fewer bytes than we declare, is caught by
-  `modelWith` only. So a
+  foreign data piece. What `modelWith` alone catches is an object our
+  units may modify, outside `F.objs` (or with no interface), whose
+  symbol records fewer bytes than we declare, with the range meeting
+  only the declared tail beyond the recorded extent, and no other
+  dynamic check applying (`ImageTests.model_relro_only`); a range that
+  meets the recorded extent too is refused by `dynamicProblems` as
+  well. So a
   checked image drops no range, and the model and the process agree on
   the checked file's `PT_GNU_RELRO` pages (the coordinator's ruling on
   PIC PR 2), in a run that keeps them protected. The model fixes them
@@ -1583,8 +1590,10 @@ executables*) passes the linked-image check when the reader
     announcement whose span holds a protected byte, whatever the
     symbol's size. The refusal is kept as a
     conservative rule, apart from the separate concern about an object
-    our units mention whose extent the symbol table does not record, an
-    array of unknown size, which `dynamicProblems` refuses in RELRO) and
+    our units mention whose symbol records `st_size = 0`, so that its
+    extent is unknown (an array declared without a size, or an assembly
+    definition without `.size`): `dynamicProblems` refuses a range when
+    such an object starts below the range's end, wherever it starts) and
     all code (any `.text` piece, ours or foreign, and
     any nonempty executable segment: `PROT_READ` removes execute
     permission; an empty one maps nothing, PR 21's tenth review) out

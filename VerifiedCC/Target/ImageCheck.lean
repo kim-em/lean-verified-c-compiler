@@ -96,7 +96,8 @@ of `X64.Loaded.code`), no writable or executable segment meets `L`'s
 are `.rodata` pieces; its `PT_GNU_RELRO` ranges, `Linked.relro`, may lie
 in a writable segment, of which the loader makes only the rounded range
 read-only after relocation, the segment's other pages staying writable:
-`relroMapProblems` asks only that their pages be mapped, and
+`relroMapProblems` asks that the file have at most one header and that
+the pages be mapped, and
 `dynamicProblems` what they may meet), the externals' addresses satisfy `BoundaryAddrs`,
 and the entry point is the startup code's.
 
@@ -666,8 +667,9 @@ segment that is writable or executable meets the range the model maps
 read-only as `.rodata` (`Linked.hull .rodata`, the first of the image's
 `readOnly` ranges when there are `.rodata` pieces), at page
 granularity. It says nothing of the `PT_GNU_RELRO` ranges
-(`Linked.relro`, the rest of `readOnly`): `relroMapProblems` asks only
-that a loadable segment map each of their pages (`relroCovered`, in one
+(`Linked.relro`, the rest of `readOnly`): `relroMapProblems` asks that
+the file have at most one header (`relroCountProblems`) and that a
+loadable segment map each of their pages (`relroCovered`, in one
 segment or across several, writable or not), and `relroExecProblems`
 that none be executable. A segment holding no section, between two read-only
 sections, is mapped all the same, with its own permissions (PR 18's
