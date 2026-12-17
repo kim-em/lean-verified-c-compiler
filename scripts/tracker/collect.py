@@ -123,21 +123,24 @@ def parse_manifest(path):
     return recs
 
 
-# The file is the shortest prefix followed by its coordinates, if any, and
-# `: `, so a file name may contain colons (`part:example.c:3:9: ...`).
-DRIVER_LINE = re.compile(r"^lean-cc: (?P<file>.+?)(?::(?P<line>\d+):(?P<col>\d+))?: (?P<msg>.*)$")
+# A located line first: the file is the shortest prefix followed by
+# `:LINE:COL: `, so a file name may contain colons and spaces (`#line 7
+# "part: example.c"`); else the file is the prefix before the first `: `.
+DRIVER_LINE = re.compile(r"^lean-cc: (?P<file>.+?):(?P<line>\d+):(?P<col>\d+): (?P<msg>.*)$")
+DRIVER_FILE_LINE = re.compile(r"^lean-cc: (?P<file>.+?): (?P<msg>.*)$")
 
 
 def driver_refusal(line):
     """A diagnostic for one of the driver's rejection lines (REJECTED),
     "lean-cc: FILE[:LINE:COL]: MESSAGE", with the code DRIVER_CODE."""
     m = DRIVER_LINE.match(line)
+    if m:
+        return dict(code=DRIVER_CODE, message=m.group("msg"), file=m.group("file"),
+                    line=int(m.group("line")), col=int(m.group("col")))
+    m = DRIVER_FILE_LINE.match(line)
     if not m:
         return dict(code=DRIVER_CODE, message=line)
-    d = dict(code=DRIVER_CODE, message=m.group("msg"), file=m.group("file"))
-    if m.group("line"):
-        d.update(line=int(m.group("line")), col=int(m.group("col")))
-    return d
+    return dict(code=DRIVER_CODE, message=m.group("msg"), file=m.group("file"))
 
 
 def parse_diagnostics(text):
@@ -190,7 +193,7 @@ def strip_paths(text, roots):
     unquoted, spaces and all), then quoted ones, which may contain spaces,
     then the rest."""
     text = re.sub(r"^(/[^:\n]+)(?=: )", lambda t: display_path(t.group(1), roots), text)
-    text = re.sub(r"(['\"])(/(?:(?!\1)[^\n])*)\1",
+    text = re.sub(r"(['\"])(/(?:(?!\1)[^\n])+)\1",
                   lambda t: t.group(1) + display_path(t.group(2), roots) + t.group(1), text)
     return re.sub(r"(?<![\w.])/[^\s:'\"]+", lambda t: display_path(t.group(0), roots), text)
 

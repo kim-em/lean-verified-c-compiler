@@ -159,13 +159,19 @@ jobs:
         with:
           path: ${{ runner.temp }}/site
 
-  # No concurrency group: a group keeps one pending job and replaces it,
-  # so a stale deploy job queued later could evict the current one. Only a
-  # job whose revision is main's head at its own check deploys, and of two
-  # that pass, the later (the newer revision) deploys last.
+  # One deployment at a time, never cancelled midway, and the head check
+  # runs inside that slot, so of two revisions that both reach it the
+  # newer deploys last. A group keeps one pending job and a later one
+  # replaces it: a stale job could evict the current one only by queueing
+  # after it, which needs the newer revision's whole build to finish
+  # between the stale build's head check and its upload (seconds); the
+  # next run would then publish the head.
   deploy:
     needs: build
     if: needs.build.outputs.publish == 'true'
+    concurrency:
+      group: ${{ github.workflow }}-deploy
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     permissions:
       contents: read

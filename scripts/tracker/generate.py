@@ -144,6 +144,14 @@ def response_file(flags):
     return isinstance(flags, list) and any(isinstance(f, str) and f.startswith("@") for f in flags)
 
 
+def forwarded_level(flags):
+    """Whether FLAGS forward an -O option to Clang's frontend (`-Xclang
+    -O3`), which may override the driver's level; such a run's level is
+    not known from the driver's options alone."""
+    fl = flags if isinstance(flags, list) else []
+    return any(a == "-Xclang" and isinstance(b, str) and OPT.match(b) for a, b in zip(fl, fl[1:]))
+
+
 def split_flags(flags):
     """(the last -O option or None, the other arguments) of FLAGS, reading
     each operand of OPERAND_OPTS as part of its option."""
@@ -176,6 +184,8 @@ def bench_key(b):
         return None  # flags given in --cc are not in cflags, so unchecked (compare.py refuses these too)
     if response_file(b.get("cflags", [])) or response_file(b.get("ldflags", [])):
         return None  # an @file's flags are not recorded, so neither its level nor its flags are known
+    if forwarded_level(b.get("cflags", [])):
+        return None  # -Xclang -O3 sets the frontend's level behind the driver's: not labelled
     cc = os.path.basename(str(b.get("cc", "")))
     ver = str(b.get("cc_version", ""))
     if "lean-cc" in cc or ver.startswith("lean-cc"):
@@ -775,12 +785,18 @@ def program_html(p, results, bench, ubs, rs, repo):
         if any(k[0] == "lean-cc" for k in bench):
             probs = []
             for wl in p.get("bench", []):
+                absent = []
                 for base, timed in offered_pairs():
-                    if base in bench:
-                        why = pair_problem(bench, ("lean-cc", "-O1"), base, wl, timed)
-                        if why and why != "no results":
-                            probs.append(f"<li>{esc(wl)}: lean-cc -O1 against {esc(base[0])} {esc(base[1])} "
-                                         f"({'runtime' if timed else 'size'}): {esc(why)}</li>")
+                    why = pair_problem(bench, ("lean-cc", "-O1"), base, wl, timed)
+                    metric = "runtime" if timed else "size"
+                    if why == f"no {base[0]} {base[1]} {metric} measurement of the workload":
+                        absent.append(f"{base[0]} {base[1]} ({metric})")  # lean-cc measured, no baseline
+                    elif why and why != "no results":
+                        probs.append(f"<li>{esc(wl)}: lean-cc -O1 against {esc(base[0])} {esc(base[1])} "
+                                     f"({metric}): {esc(why)}</li>")
+                if absent:
+                    probs.append(f"<li>{esc(wl)}: lean-cc -O1 measured, but no baseline measurement of "
+                                 f"{esc(', '.join(absent))}</li>")
             if probs:
                 out.append('<p class="small">Not compared:</p><ul class="small">' + "".join(probs) + "</ul>")
 

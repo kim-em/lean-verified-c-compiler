@@ -128,7 +128,9 @@ identity, CPU, kernel, pinned CPU). A field that is not recorded matches
 nothing. A file whose optimisation mode is not one of the page's levels
 (`-Og`, `-Ofast`) is ignored; the mode is the last `-O` option of
 `cflags`, not counting an operand of an option that takes one (as in
-`-Xlinker -O` or `-B -O2`). Each workload's metric is read from the
+`-Xlinker -O` or `-B -O2`); a file that forwards an `-O` option to
+Clang's frontend (`-Xclang -O3`) is ignored, since that may override the
+driver's level. Each workload's metric is read from the
 last file given that attempted it, chosen separately for each metric: for
 a runtime, the last timed file; for a size, the last file of either kind
 (a `--size-only` file has no runtimes, so it never replaces a timed
@@ -185,11 +187,14 @@ has superseded, builds and publishes nothing. Builds are grouped by
 revision: a newer run of the same revision cancels an older one, and no
 run cancels another revision's build. After generating, the build checks
 main's head again and uploads its pages only if its revision still is,
-so a revision superseded while it built publishes nothing. The deploy
-job checks once more, just before `deploy-pages`, so an older revision
-never replaces a newer page. It has no concurrency group: a group keeps
-only one pending job and replaces it with the next, so a stale deploy job
-queued later could evict the current revision's.
+so a revision superseded while it built publishes nothing. Deployments
+run one at a time, never cancelled midway, and the deploy job checks once
+more inside its slot, just before `deploy-pages`, so an older revision
+never replaces a newer page. (A concurrency group keeps one pending job,
+and a later one replaces it: a stale deploy job could evict the current
+one only by queueing after it, which needs the newer revision's whole
+build to finish within the seconds between the stale build's last check
+and its upload; the next run would then publish the head.)
 
 It restores CI's Lake cache, under CI's key. When CI has saved the cache
 for that commit (after a successful CI run), `lake build lean-cc`

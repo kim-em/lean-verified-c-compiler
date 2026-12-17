@@ -184,6 +184,10 @@ check("strip_paths: a quoted path with spaces",
       collect.strip_paths("'/home/u/my work/inc dir/a b.h' file not found", roots) == "'a b.h' file not found")
 check("strip_paths: a double-quoted path containing a single quote",
       collect.strip_paths('"/home/u/my work/O\'Brien/x y.h" not found', roots) == '"x y.h" not found')
+check("strip_paths: a lone quoted slash is a token, not a path",
+      collect.strip_paths("token '/' is not valid in preprocessor expressions", roots)
+      == "token '/' is not valid in preprocessor expressions"
+      and collect.strip_paths('token "/" here', roots) == 'token "/" here')
 check("strip_paths: the frontend's unquoted missing-include path, spaces and all, reduced to its file name",
       collect.strip_paths("/var/tmp/private build/sdk/internal.h: No such file or directory", roots)
       == "internal.h: No such file or directory"
@@ -468,6 +472,7 @@ try:
           and gen.split_flags(["-O1", "-isystem-after", "-Oz"]) == ("-O1", ["-isystem-after", "-Oz"])
           and gen.split_flags(["-O0", "-Xclang", "-main-file-name", "-Xclang", "-O"])
           == ("-O0", ["-Xclang", "-main-file-name", "-Xclang", "-O"])
+          and gen.bench_key(dict(cc="clang", cc_argv=["clang"], cflags=["-O1", "-Xclang", "-O3"])) is None
           and gen.split_flags(["-O0", "--sysroot", "-O2", "-iwithprefix", "-O3"])
           == ("-O0", ["--sysroot", "-O2", "-iwithprefix", "-O3"]))
     check("bench_key: a response file in cflags or ldflags (its flags unrecorded) is not shown",
@@ -507,6 +512,18 @@ try:
     with open(fpath, "w") as f:
         json.dump(part, f)
     bp = gen.load_bench(benchfiles + [fpath])
+    # The reverse: lean-cc measured, a baseline (clang, none given) not; the page says so.
+    out8 = os.path.join(work, "site8")
+    with open(fpath, "w") as f:
+        json.dump(fake, f)
+    gen.main(["--results", rpath, "--out", out8, "--bench"] + benchfiles + [fpath])
+    pg8 = open(os.path.join(out8, "p", "coremark.html"), encoding="utf-8").read()
+    check("generate: a benchmark page names the baselines with no measurement when lean-cc has one",
+          "coremark: lean-cc -O1 measured, but no baseline measurement of" in pg8
+          and "clang -O1 (runtime)" in pg8 and "gcc -O1 (runtime)" not in pg8.split("no baseline measurement of", 1)[1]
+          .split("</li>", 1)[0])
+    with open(fpath, "w") as f:
+        json.dump(part, f)
     check("pair_problem: a workload only the baseline measured names the missing side",
           gen.pair_problem(bp, ("lean-cc", "-O1"), ("gcc", "-O1"), "coremark", True)
           == "no lean-cc -O1 runtime measurement of the workload"
@@ -742,6 +759,10 @@ try:
           and gen.classify("driver.refusal", c4["diagnostics"][0]["message"], rules) == "driver")
     dcol = collect.driver_refusal("lean-cc: part:example.c:3:9: a '%' (or '%=') that the program does not "
                                   "evaluate at run time is outside the verified subset: x (as of sizeof), which is discarded")
+    dsp = collect.driver_refusal("lean-cc: part: example.c:7:2: a constant expression overflows (C11 6.6p4); x")
+    check("driver_refusal: a file name with ': ' (#line) keeps its coordinates",
+          (dsp.get("file"), dsp.get("line"), dsp.get("col")) == ("part: example.c", 7, 2)
+          and dsp["message"].startswith("a constant expression"))
     check("driver_refusal: a file name with a colon keeps its coordinates",
           (dcol.get("file"), dcol.get("line"), dcol.get("col")) == ("part:example.c", 3, 9)
           and dcol["message"].startswith("a '%'")
@@ -920,19 +941,20 @@ check("tracker.yml: the build checks main's head again after generating, and upl
       and "publish: ${{ steps.still.outputs.head }}" in build_steps
       and "    needs: build\n    if: needs.build.outputs.publish == 'true'\n" in job_text.get("deploy", ""))
 deploy_steps = job_text.get("deploy", "")
-check("tracker.yml: the deploy job checks main's head just before configure-pages and deploy-pages",
+check("tracker.yml: the deploy job checks main's head inside its slot, before configure-pages and deploy-pages",
       0 <= deploy_steps.find('gh api "repos/$REPO/commits/main" --jq .sha')
       < deploy_steps.find("actions/configure-pages@") < deploy_steps.find("actions/deploy-pages@")
       and len(re.findall(r"if: steps\.head\.outputs\.head == 'true'\n\s+(?:uses: actions/configure-pages@|"
                          r"uses: actions/deploy-pages@)", deploy_steps)) == 2
       and re.search(r"permissions:\n\s+contents: read\n\s+pages: write\n\s+id-token: write\n", deploy_steps))
 check("tracker.yml: no workflow-level concurrency; builds are grouped by revision (no run cancels another "
-      "revision's); the deploy job has no group (no pending job can evict another)",
+      "revision's); deployments one at a time, never cancelled",
       not re.search(r"(?m)^concurrency:", wf)
       and re.search(r"concurrency:\n\s+group: \$\{\{ github\.workflow \}\}-build-\$\{\{ "
                     r"github\.event\.workflow_run\.head_sha \|\| github\.sha \}\}\n\s+cancel-in-progress: true",
                     job_text["build"])
-      and "concurrency:" not in job_text.get("deploy", "x concurrency:"))
+      and re.search(r"concurrency:\n\s+group: \$\{\{ github\.workflow \}\}-deploy\n\s+cancel-in-progress: false",
+                    job_text.get("deploy", "")))
 uses = re.findall(r"(?m)^\s*(?:- )?uses:\s*(\S+)", wf)
 check(f"tracker.yml: every action ({len(uses)}) pinned by a full commit SHA",
       uses and all(re.match(r"^[\w.-]+/[\w.-]+(/[\w./-]+)?@[0-9a-f]{40}$", u) for u in uses))
