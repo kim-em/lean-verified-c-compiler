@@ -571,7 +571,9 @@ theorem envOps_pres {A : Nat → Prop} {m m' : Mem} {ops : List EnvOp} (h : EnvO
 
 /-- A type that is not floating is not one without an ABI value. -/
 theorem noAbiTy_false {T : Target} {t : CType} (h : isFltTy t = false) : noAbiTy T t = false := by
-  cases t <;> simp_all [isFltTy, noAbiTy]
+  cases t with
+  | atomic b => exact noAbiTy_false (t := b) h
+  | _ => simp_all [isFltTy, noAbiTy]
 
 theorem toAbi_pres {T : Target} {cs es} {m m' : Mem} {t : CType} {v : Val} {a : AbiVal} (h : ToAbi T cs es m t v m' a) :
     Pres m m' := by

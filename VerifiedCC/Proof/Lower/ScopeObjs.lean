@@ -352,6 +352,43 @@ theorem funBack_volRMW {T : Target} {r r' : RExpr} {m m' : Mem} {evs : List Even
 theorem recordEvs_scopes : ∀ (evs : List Event) (stk : List Frame), stkScopes (evs.foldl recordEv stk) = stkScopes stk
   | [], _ => rfl
   | ev :: evs, stk => by simp only [List.foldl_cons, recordEvs_scopes evs, recordEv_scopes]
+/-- Atomics: an atomic read-modify-write's new value makes no new non-object block. -/
+theorem funBack_atomicRMWNew {T : Target} {A : CType} {op} {m m' : Mem} {x y z}
+    (h : AtomicRMWNew T A op m x y m' z) : FunBack m m' := by
+  cases h with
+  | arith h₁ _ _ h₂ => exact (funBack_conv h₁).trans (funBack_conv h₂)
+  | nand h₁ _ _ _ h₂ => exact (funBack_conv h₁).trans (funBack_conv h₂)
+  | farith _ h₁ _ h₂ => exact (funBack_conv h₁).trans (funBack_conv h₂)
+  | ptrAdd => exact funBack_commitAdd _ _ _
+  | ptrAddr h₁ h₂ => exact (funBack_conv h₁).trans (funBack_conv h₂)
+
+/-- Atomics: a compare-exchange's comparison makes no new block. -/
+theorem funBack_atomicSame {m m' : Mem} {v e r} (h : AtomicSame m v e m' r) : FunBack m m' := by
+  cases h <;> first | exact .refl _ | exact .of_blocks rfl
+
+/-- Atomics: **an atomic operation** makes no new non-object block. -/
+theorem funBack_atomicStep {X : Ctx} {r r' : RExpr} {m m' : Mem} {acc} (h : AtomicStep X r m acc r' m') :
+    FunBack m m' := by
+  cases h with
+  | load _ _ hl => exact funBack_load hl
+  | store _ _ _ hs => exact funBack_store hs
+  | exchange _ _ h => exact (funBack_load h.1).trans (funBack_store h.2)
+  | rmw _ _ hn h => exact (funBack_load h.1).trans ((funBack_atomicRMWNew hn).trans (funBack_store h.2))
+  | casOk _ _ _ _ _ hl' he h =>
+    exact (funBack_load h.1).trans ((funBack_load hl').trans ((funBack_atomicSame he).trans (funBack_store h.2)))
+  | casFail _ _ _ _ _ hl _ hl' he _ _ hs =>
+    obtain ⟨_, _, _, hb, _, rfl⟩ := hs
+    exact (funBack_load hl).trans ((funBack_load hl').trans ((funBack_atomicSame he).trans
+      (funBack_update_of hb (by rfl))))
+  | fence => exact .refl _
+  | signalFence => exact .refl _
+
+/-- Atomics: a volatile atomic load or store makes no new non-object block. -/
+theorem funBack_atomicVolStep {L : Linked} {a : Act} {r r' : RExpr} {m m' : Mem} {ev : Event}
+    (h : AtomicVolStep L a r m ev r' m') : FunBack m m' := by
+  cases h with
+  | load _ ha hr ht => exact (funBack_atomicStep ha).trans ((funBack_reveal hr).trans (funBack_volAbi ht))
+  | store _ ha hr ht => exact (funBack_atomicStep ha).trans ((funBack_reveal hr).trans (funBack_volAbi ht))
 
 theorem funBack_ofAbiList {T : Target} {cs es} {m m' : Mem} {ts as vs} (h : OfAbiList T cs es m ts as m' vs) : FunBack m m' := by
   induction h with
@@ -596,6 +633,10 @@ theorem stateObjs_step {s s' : State} {l : Option Event} (h : Step L E log s l s
   | volRMW _ _ hv =>
     simp only [StateObjs, recordEvs_scopes] at hs ⊢
     exact ScopeObjs.back hs (funBack_volRMW hv)
+  | atomic _ _ _ ha => exact ScopeObjs.back hs (funBack_atomicStep ha)
+  | atomicVol _ _ hv =>
+    simp only [StateObjs, recordEv_scopes] at hs ⊢
+    exact ScopeObjs.back hs (funBack_atomicVolStep hv)
   | call _ hc =>
     cases hc with
     | internal _ _ _ _ _ _ _ _ _ _ _ _ _ hb | internalVol _ _ _ _ _ _ _ _ _ _ _ _ _ hb =>
