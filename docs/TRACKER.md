@@ -146,10 +146,11 @@ it: the baselines (`bench/results/`) and the `lean-cc` results must be
 measured as a matched set, with the same manifest. Program pages list the
 pairs that were not compared, and why. A pair that does
 not match shows no ratio, and each program page lists the files it read
-(by file name), with their mode and host. A target-mode median is the
-authoritative runtime; a median from a smoke-mode (or unrecorded-mode)
-file is labelled so next to its value, and the index never uses it in a
-ratio. The host runtimes above are not a substitute for either. The runtime and size columns appear once a
+(by file name), with their mode and host. A target-mode median is a
+protocol measurement, valid as far as its run met the protocol's
+conditions (`docs/BENCHMARKS.md`; the page does not check them); a median
+from a smoke-mode (or unrecorded-mode) file is labelled so next to its
+value, and the index never uses it in a ratio. The host runtimes above are not a substitute for either. The runtime and size columns appear once a
 `lean-cc` results file is given. Until
 a `lean-cc` results file exists, these columns are empty and the program
 pages show the baselines.
@@ -177,11 +178,12 @@ a successful CI run, and with it the `workflow_run` trigger, can be days
 apart. It has no pull-request or other push trigger. A first job checks
 that the run's revision is still `main`'s head (with the GitHub API); a
 run for a failed or cancelled CI run, or for a revision a later merge
-has superseded, builds and publishes nothing. Only then does the build
-job join the publish concurrency group, where a newer run cancels an
-older one, so a delayed CI completion for an old revision can never
-cancel the build of a newer one. Deployments run one at a time and are
-never cancelled midway.
+has superseded, builds and publishes nothing. Builds are grouped by
+revision: a newer run of the same revision cancels an older one, and no
+run cancels another revision's build. After generating, the build checks
+main's head again and uploads its pages only if its revision still is,
+so a revision superseded while it built publishes nothing. Deployments
+run one at a time and are never cancelled midway.
 
 It restores CI's Lake cache, under CI's key. When CI has saved the cache
 for that commit (after a successful CI run), `lake build lean-cc`

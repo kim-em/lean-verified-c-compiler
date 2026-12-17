@@ -15,7 +15,10 @@
 /* hanoi() stops at 0 discs; 40 already takes days. Checked as the C
    constant expression the call uses, not with #if, whose arithmetic is
    intmax_t's (C17 6.10.1p4). */
-_Static_assert((DISCS) >= 0 && (DISCS) <= 40, "DISCS must be between 0 and 40");
+/* Evaluated once, into an int constant, so the check and the call see the
+   same value (an override using __LINE__ expands differently at each use). */
+enum { discs = (DISCS) };
+_Static_assert(discs >= 0 && discs <= 40, "DISCS must be between 0 and 40");
 
 static unsigned long moves;
 static unsigned long check;
@@ -36,7 +39,7 @@ static void print_ulong(unsigned long v) {
 }
 
 int main(void) {
-  hanoi((DISCS), 0, 2, 1);
+  hanoi(discs, 0, 2, 1);
   print_ulong(moves);
   putchar(' ');
   print_ulong(check);

@@ -14,7 +14,10 @@
 /* fib(46) is the largest that fits a 32-bit int (C17 6.5p5). Checked as
    the C constant expression the loop uses, not with #if, whose arithmetic
    is intmax_t's (C17 6.10.1p4). */
-_Static_assert((FIB_MAX) >= 0 && (FIB_MAX) <= 46, "FIB_MAX must be between 0 and 46");
+/* Evaluated once, into an int constant, so the check and the loop see the
+   same value (an override using __LINE__ expands differently at each use). */
+enum { fib_max = (FIB_MAX) };
+_Static_assert(fib_max >= 0 && fib_max <= 46, "FIB_MAX must be between 0 and 46");
 
 static int fib(int n) { return n < 2 ? n : fib(n - 1) + fib(n - 2); }
 
@@ -26,7 +29,7 @@ static void print_uint(unsigned v) {
 
 int main(void) {
   int i;
-  for (i = 0; i <= (FIB_MAX); i++) {
+  for (i = 0; i <= fib_max; i++) {
     print_uint((unsigned)fib(i));
     putchar('\n');
   }

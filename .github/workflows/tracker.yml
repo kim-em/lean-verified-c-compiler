@@ -28,9 +28,9 @@ permissions:
 jobs:
   # An eligible run (a successful CI run on main, the daily run, or a
   # manual run on main) builds only while its revision is still main's
-  # head: a delayed CI completion for a superseded revision does nothing,
-  # so it can neither publish a stale page nor, through the build's
-  # concurrency group below, cancel a run of the newer revision.
+  # head: a delayed CI completion for a superseded revision does nothing.
+  # The build checks again before it hands over its pages, so a revision
+  # superseded while it built publishes nothing either.
   current:
     if: >-
       github.repository == 'kim-em/lean-verified-c-compiler' &&
@@ -57,13 +57,16 @@ jobs:
   build:
     needs: current
     if: needs.current.outputs.head == 'true'
-    # A newer run of main's head cancels an older one. The group is the
-    # build job's, not the workflow's, so a run that publishes nothing
-    # (CI failed or was cancelled, or a superseded revision) never joins it.
+    # One build per revision: a newer run of the same revision cancels an
+    # older one, and no run can cancel another revision's build. Which
+    # revision publishes is settled by the head checks, not by
+    # cancellation.
     concurrency:
-      group: ${{ github.workflow }}-publish
+      group: ${{ github.workflow }}-build-${{ github.event.workflow_run.head_sha || github.sha }}
       cancel-in-progress: true
     runs-on: ubuntu-latest
+    outputs:
+      publish: ${{ steps.still.outputs.head }}
     # Room for a cold build of lean-cc, when no usable cache is restored.
     timeout-minutes: 240
     steps:
@@ -138,12 +141,27 @@ jobs:
           python3 -I scripts/tracker/generate.py --results "$RUNNER_TEMP/tracker/results.json" --bench bench/results/*.json --out "$RUNNER_TEMP/site"
           cp "$RUNNER_TEMP/tracker/results.json" "$RUNNER_TEMP/site/results.json"
 
-      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+      # main may have moved on while this built: publish only main's head.
+      - id: still
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+        run: |
+          tip=$(gh api "repos/$REPO/commits/main" --jq .sha)
+          if [ "$tip" = "$SHA" ]; then echo "head=true" >> "$GITHUB_OUTPUT"; else
+            echo "head=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::$SHA was superseded by $tip while it built: nothing to publish"
+          fi
+
+      - if: steps.still.outputs.head == 'true'
+        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
           path: ${{ runner.temp }}/site
 
   deploy:
     needs: build
+    if: needs.build.outputs.publish == 'true'
     # One deployment at a time, never cancelled midway.
     concurrency:
       group: ${{ github.workflow }}-deploy

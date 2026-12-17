@@ -123,7 +123,14 @@ OPT = re.compile(r"^-O")
 OPERAND_OPTS = {"-o", "-x", "-I", "-D", "-U", "-L", "-l", "-B", "--sysroot", "-include", "-imacros",
                 "-isystem", "-iquote", "-idirafter", "-iprefix", "-iwithprefix", "-iwithprefixbefore",
                 "-isysroot", "-imultilib", "-MF", "-MT", "-MQ", "-T", "-Xlinker", "-Xassembler", "-Xclang", "-mllvm",
-                "-Xpreprocessor", "-aux-info", "-dumpbase", "-dumpbase-ext", "-dumpdir", "-u", "-z", "-e", "--param"}
+                "-Xpreprocessor", "-aux-info", "-dumpbase", "-dumpbase-ext", "-dumpdir",
+                # GCC's long spellings and Clang's others.
+                "--include-directory", "--include-directory-after", "--include-prefix",
+                "--include-with-prefix", "--include-with-prefix-before", "--include", "--imacros",
+                "--define-macro", "--undefine-macro", "--library-directory", "--output", "--language",
+                "--prefix", "--dump", "--assert", "-A", "-F", "-iframework", "-iframeworkwithsysroot",
+                "-target", "-arch", "-ivfsoverlay", "-include-pch", "-MJ", "-serialize-diagnostics",
+                "-Xopenmp-target", "-Xcuda-ptxas", "-Xcuda-fatbinary", "-u", "-z", "-e", "--param"}
 
 
 def response_file(flags):
@@ -418,6 +425,19 @@ def ub_links(repo, u):
     return " · ".join(parts) or "—"
 
 
+def location(d):
+    """FILE:LINE:COL of a diagnostic, as far as it is recorded (the driver
+    names only the file of some refusals); empty without a file."""
+    if not d.get("file"):
+        return ""
+    parts = [str(d["file"])]
+    for k in ("line", "col"):
+        if d.get(k) is None:
+            break
+        parts.append(str(d[k]))
+    return ":".join(parts)
+
+
 def fmt_s(x):
     if x is None:
         return "—"
@@ -702,15 +722,18 @@ def program_html(p, results, bench, ubs, rs, repo):
         out.append("</tbody></table>")
         runs_n = sorted({len(r["runtime"].get("samples", [])) for c in COMPILERS
                          for r in p.get("results", {}).get(c, {}).values()
-                         if isinstance(r, dict) and isinstance(r.get("runtime"), dict)})
+                         if isinstance(r, dict) and isinstance(r.get("runtime"), dict)
+                         and r["runtime"].get("median") is not None})
         if runs_n:
-            out.append(f'<p class="small">Timed runs per cell: {esc(", ".join(map(str, runs_n)))}.</p>')
+            out.append(f'<p class="small">Timed runs per time shown: {esc(", ".join(map(str, runs_n)))}.</p>')
 
     # Runtimes.
     w = bench_workload(p)
     if w:
-        out.append("<h2>Runtime and size</h2><p>From the benchmark protocol's results files, the "
-                   "authoritative numbers where a median is in target mode; a smoke-mode or other "
+        out.append("<h2>Runtime and size</h2><p>From the benchmark protocol's results files "
+                   "(<code>bench/run.py</code>). A median from a target-mode run is a protocol "
+                   "measurement, valid only as far as the run met the protocol's conditions "
+                   "(docs/BENCHMARKS.md), which this page does not check; a smoke-mode or other "
                    "median is labelled as such "
                    "(median wall-clock seconds; total loadable size in bytes).</p>")
         for wl in p.get("bench", []):
@@ -767,7 +790,7 @@ def program_html(p, results, bench, ubs, rs, repo):
                 locs = []
                 for d in ds[:5]:
                     if d.get("file"):
-                        locs.append(f"<code>{esc(d['file'])}:{esc(d.get('line'))}:{esc(d.get('col'))}</code>")
+                        locs.append(f"<code>{esc(location(d))}</code>")
                 more = f" and {len(ds) - 5} more" if len(ds) > 5 else ""
                 n = sum(d.get("repeats", 1) for d in ds)
                 out.append(f"<tr><td><code>{esc(code or '—')}</code></td><td class=\"wrap\">{esc(msg)}</td>"
@@ -784,7 +807,7 @@ def program_html(p, results, bench, ubs, rs, repo):
         out.append('<table class="striped"><thead><tr><th>Code</th><th>Message</th><th>Location</th>'
                    "</tr></thead><tbody>")
         for d in shown:
-            loc = f"{d['file']}:{d.get('line')}:{d.get('col')}" if d.get("file") else ""
+            loc = location(d)
             mark = '<span class="tag bg-warning">failure</span> ' if d.get("failure") else ""
             out.append(f"<tr><td>{mark}<code>{esc(d.get('code'))}</code></td>"
                        f"<td class=\"wrap\">{esc(d.get('message'))}</td><td><code>{esc(loc)}</code></td></tr>")

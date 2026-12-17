@@ -285,6 +285,12 @@ try:
     check("programs.toml: includes hello world", "hello" in names)
     # The classics' size knobs: an expression-valued override out of range
     # is rejected at compile time (the macro parenthesised at each use).
+    for src_, knob, const in (("fib.c", "FIB_MAX", "fib_max"), ("hanoi.c", "DISCS", "discs")):
+        with open(os.path.join(ROOT, "scripts", "tracker", "classics", src_), encoding="utf-8") as f:
+            code_ = f.read()
+        check(f"classics: {src_} expands {knob} once, into the constant its check and its use share",
+              len(re.findall(rf"\b{knob}\b(?!\s+must)", code_.split("#endif", 1)[1])) == 1
+              and f"enum {{ {const} = ({knob}) }};" in code_)
     if shutil.which("gcc"):
         def compiles(src, d):
             return subprocess.run(["gcc", "-std=gnu17", "-fsyntax-only", d, os.path.join(ROOT, src)],
@@ -436,6 +442,9 @@ try:
           and gen.split_flags(["-O2", "-O"]) == ("-O", [])
           and gen.split_flags(["-O0", "-B", "-O2"]) == ("-O0", ["-B", "-O2"])
           and gen.bench_key(dict(cc="gcc", cc_argv=["gcc"], cflags=["-O1", "-dumpbase", "-Og"])) == ("gcc", "-O1")
+          and gen.bench_key(dict(cc="gcc", cc_argv=["gcc"], cflags=["-O1", "--include-directory", "-Og"]))
+          == ("gcc", "-O1")
+          and gen.bench_key(dict(cc="clang", cc_argv=["clang"], cflags=["-O1", "-F", "-Og"])) == ("clang", "-O1")
           and gen.split_flags(["-O0", "-Xclang", "-main-file-name", "-Xclang", "-O"])
           == ("-O0", ["-Xclang", "-main-file-name", "-Xclang", "-O"])
           and gen.split_flags(["-O0", "--sysroot", "-O2", "-iwithprefix", "-O3"])
@@ -686,6 +695,21 @@ try:
           == [("driver.refusal", "scripts/tracker/classics/wc.c", 3)]
           and c4["other_errors"] == []
           and gen.classify("driver.refusal", c4["diagnostics"][0]["message"], rules) == "driver")
+    _, c20 = run_collect('echo "lean-cc: $src: a constant expression overflows (C11 6.6p4); the frontend folded it, '
+                         'so it is outside the verified subset" >&2\nexit 1\n', "c20.json")
+    c20 = c20["programs"][0]
+    with open(rpath, "w") as f:
+        json.dump(dict(results, programs=[c20]), f)
+    out7 = os.path.join(work, "site7")
+    gen.main(["--results", rpath, "--out", out7])
+    pg7 = open(os.path.join(out7, "p", "wc.html"), encoding="utf-8").read()
+    check("collect/generate: a file-only driver refusal is shown with its file alone, no empty coordinates",
+          c20["results"]["lean-cc"]["-O1"]["status"] == "refused"
+          and [(d["code"], d["file"], d.get("line")) for d in c20["diagnostics"]]
+          == [("driver.refusal", "scripts/tracker/classics/wc.c", None)]
+          and "<code>scripts/tracker/classics/wc.c</code>" in pg7 and "wc.c:" not in pg7
+          and gen.location(dict(file="a.c", line=1, col=2)) == "a.c:1:2" and gen.location(dict(file="a.c")) == "a.c"
+          and gen.location({}) == "")
     # gcc's program hangs: its run times out, so there is no reference.
     old_timeout = collect.TIMEOUT
     collect.TIMEOUT = 3
@@ -836,10 +860,18 @@ check("tracker.yml: only an eligible run of main's head builds (a superseded CI 
                       "'success'))")
       and 'gh api "repos/$REPO/commits/main" --jq .sha' in job_text["current"]
       and "    needs: current\n    if: needs.current.outputs.head == 'true'\n" in job_text.get("build", ""))
-check("tracker.yml: no workflow-level concurrency; the build job's publish group cancels in progress, "
-      "the deploy job's never does",
+build_steps = job_text["build"]
+check("tracker.yml: the build checks main's head again after generating, and uploads and deploys only then",
+      build_steps.index('gh api "repos/$REPO/commits/main" --jq .sha') > build_steps.index("generate.py")
+      and re.search(r"- if: steps\.still\.outputs\.head == 'true'\n\s+uses: actions/upload-pages-artifact@",
+                    build_steps)
+      and "publish: ${{ steps.still.outputs.head }}" in build_steps
+      and "    needs: build\n    if: needs.build.outputs.publish == 'true'\n" in job_text.get("deploy", ""))
+check("tracker.yml: no workflow-level concurrency; builds are grouped by revision (no run cancels another "
+      "revision's), and deployments are never cancelled",
       not re.search(r"(?m)^concurrency:", wf)
-      and re.search(r"concurrency:\n\s+group: \$\{\{ github\.workflow \}\}-publish\n\s+cancel-in-progress: true",
+      and re.search(r"concurrency:\n\s+group: \$\{\{ github\.workflow \}\}-build-\$\{\{ "
+                    r"github\.event\.workflow_run\.head_sha \|\| github\.sha \}\}\n\s+cancel-in-progress: true",
                     job_text["build"])
       and re.search(r"concurrency:\n\s+group: \$\{\{ github\.workflow \}\}-deploy\n\s+cancel-in-progress: false",
                     job_text.get("deploy", "")))
