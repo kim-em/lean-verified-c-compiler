@@ -420,6 +420,24 @@ def literal_is_zero(val):
     return set(digits[2:] if digits[:2] in ("0x", "0X") else digits) == {"0"}
 
 
+def vla_bound(toks, i):
+    """Whether the bound of the declarator's `[` at `i` (after a
+    declaration keyword: `char a[n]`, `int f(int n, int a[n])`; not after
+    `*` or `,`, which may be operators) names a variable, making a
+    variable-length array (profile.vla). A name under `sizeof` (`char a[sizeof b]`) is
+    allowed; any other name is taken as a variable, conservatively."""
+    k, n = i + 1, 1
+    while k < len(toks):
+        v = toks[k][2]
+        n += {"[": 1, "]": -1}.get(v, 0)
+        if n == 0:
+            return False
+        if is_name(toks[k]) and toks[k - 1][2] != "sizeof":
+            return True
+        k += 1
+    return False
+
+
 def is_name(tok):
     return tok[1] == "id" and tok[2] not in C_KEYWORDS
 
@@ -499,6 +517,9 @@ def check(text, allow=()):
         elif kind == "punct":
             if val in ("...", "->", ".", "#") or val in DIGRAPHS:
                 errs.append((ln, f"punctuator outside the slice: {val}"))
+            elif val == "[" and i >= 2 and is_name(toks[i - 1]) and toks[i - 2][2] in DECL_KEYWORDS \
+                    and vla_bound(toks, i):
+                errs.append((ln, "variable-length array declarator"))
             elif val == "(" and "fnptr" not in allow and [t[2] for t in toks[i + 1:i + 2]] == ["*"] \
                     and not (i and toks[i - 1][2] in ("if", "while", "for", "switch")) \
                     and fnptr_name(toks, i + 2):
@@ -622,6 +643,19 @@ def check(text, allow=()):
                         decl = toks[rb][2] == "]" and lb >= 2 and toks[lb][2] == "[" \
                             and (lb == rb - 1 or toks[rb - 1][1] == "num") \
                             and is_name(toks[lb - 1]) and toks[lb - 2][2] in DECL_KEYWORDS
+                        # And the types must agree (GNU C asks compatible
+                        # array types; `char a[2] = (unsigned char[2]){1, 2};`
+                        # is init.array): the same type keywords, and the
+                        # same bound or none in the declarator.
+                        if decl:
+                            sp = lb - 2
+                            while sp >= 0 and toks[sp][2] in DECL_KEYWORDS | {"extern"}:
+                                sp -= 1
+                            kinds = sorted(t[2] for t in toks[sp + 1:lb - 1] if t[2] not in ("static", "extern", "const"))
+                            suffix = [t[2] for t in toks[i + 1 + len(base):j]]
+                            decl = kinds == sorted(b for b in base if b != "const") \
+                                and suffix in (["["] + [t[2] for t in toks[lb + 1:rb]] + ["]"],) + \
+                                ((["[", "]"],) if lb == rb - 1 else ())
                         if not (whole and decl):
                             errs.append((ln, "compound literal or cast to an array type"))
                     elif clit and ints and not (whole and is_name(toks[i - 2]) and toks[i - 3][2] in DECL_KEYWORDS):

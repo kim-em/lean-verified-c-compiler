@@ -665,7 +665,9 @@ already applied. Since the qualifiers slice (#222), `const` arrays are
 in too: `const char s[] = "ok";` automatic (`strArrOk` asks no volatile
 part only; initialisation is no modification, 6.7.3p6) and at file scope
 (in `.rodata`, *Qualifiers*). The slice's other restrictions still
-apply: a structure with a `const` member is refused (`slice.member`), and
+apply: a structure with a `const` member is refused, its type at the
+definition (`slice.type`) and each access to the member as well
+(`slice.member`), and
 so is a block-scope `static` array (below). The pinned frontend
 rejects a definition whose bound comes from an earlier declaration,
 `extern char a[8]; char a[] = "ab";` (`decl.conflicting-types`), where

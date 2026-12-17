@@ -701,6 +701,17 @@ def run(d):
           ("unsigned char s[3] = (unsigned char[3]){1, 2, 3};\n", ("strinit",)),
           ("int f(void) { return sizeof(char[2]); }\n", ("strinit",)),
           ("int f(void) { return sizeof(int (*)[3]); }\n", ("ints",)))))
+    t("lexical slice check: array compound literal initialisers of the declarator's own type only, no variable-length declarators (round 19)",
+      all(bool(check_slice.check(x, a)) for x, a in (
+          ("char a[2] = (unsigned char[2]){1, 2};\n", ("strinit",)),
+          ("int a[2] = (int[3]){3, 4};\n", ()),
+          ("int f(int n) { char a[n]; return sizeof a; }\n", ("strinit",)),
+          ("int f(int n, int a[n]) { return a[0]; }\n", ())))
+      and not any(check_slice.check(x, a) for x, a in (
+          ("char unsigned s[3] = (unsigned char[3]){1, 2, 3};\n", ("strinit",)),
+          ("static int a[2] = (int[2]){3, 4};\n", ()),
+          ("int f(void) { char b[2]; char a[sizeof b]; return sizeof a; }\n", ("strinit",)),
+          ("int g(int x, int y) { return x + y; } int f(int *p, int i) { int a[2]; a[i] = p[i]; return g(1, a[i]) * a[i]; }\n", ()))))
     t("lexical slice check: --allow strinit still refuses character literals",
       bool(check_slice.check("int f(void) { return 'a'; }\n", ("strinit",))))
     t("difftest: +strinit allows string literals in the lexical check",
