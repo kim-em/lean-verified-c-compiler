@@ -651,8 +651,9 @@ duration. The element type must match the literal's prefix, as the
 frontend checks: a character type (`char`, `signed char`, `unsigned
 char`) for a character string literal (`"ab"`, not a character
 constant such as `'a'`) or a UTF-8 string literal (`u8"ab"`, p14), and a type compatible
-with `wchar_t` (`int` on x86-64), `char16_t` (`unsigned short`) or
-`char32_t` (`unsigned int`) for an `L`, `u` or `U` literal (p15); `int
+with a qualified or unqualified version of `wchar_t` (`int` on x86-64),
+`char16_t` (`unsigned short`) or `char32_t` (`unsigned int`) for an `L`,
+`u` or `U` literal (p15; `const unsigned short gcw[3] = u"\x4321"` say); `int
 a[] = "ab"` is rejected by the frontend, and so is `unsigned int w[] =
 L"ab"`, of `wchar_t`'s width but not compatible with it
 (`init.string-type`, tests/intake/reject/string-init-wide-type.c).
@@ -751,12 +752,13 @@ place the literal's block at its label, which the main statements'
   element when one remains, otherwise a loop of `init` stores of zero
   elements (`zeroBody`), whose code does not grow with the array. The IR and the back end are unchanged: a long string
   initialiser has an address temporary per piece at a nonzero offset
-  (the first piece's address is the slot's), none live at the function's
+  from the slot (`offsetAddr` reuses the slot's address at offset zero,
+  so a piece of a member at offset 1 has one too), none live at the function's
   entry, so entry zeroing (`Select.zeroTemps`, over `entryTemps`, #250)
   adds nothing for them. With the SSA pass (#210) and live-only entry
   zeroing, a 512 KiB automatic literal compiles in 6.1 s to assembly
   (`-S`) and in 6.3 s to an object (`-c`), 0.8 s at 64 KiB.
-* In the proofs, `LowI.string` (with `StrSt` and `StrFill`) is the
+* In the proofs, `LowIAt.string` (with `StrSt` and `StrFill`) is the
   relational form. In `Proof/Lower/InitString.lean`, `zgood_strSt`
   shows that the stores write the copied units' bytes, and `strH`
   combines it with the zero loop's run (`zgood_zero_u`). Together they

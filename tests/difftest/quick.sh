@@ -136,7 +136,7 @@ for s in $(seq 0 119); do
     && [ -s "$out/strinit-lex/$s.c" ] || { genok=0; echo "seed $s: generation failed" >> "$out/strinit-lex.log"; }
 done
 if [ "$genok" -eq 1 ] && py "$here/check_slice.py" --allow strinit "$out"/strinit-lex/*.c >> "$out/strinit-lex.log"
-then pass "120 large +strinit,+loops,+switch programs pass the lexical check, the seeds the real slice check takes below"
+then pass "120 large +strinit,+loops,+switch programs pass the lexical check (the seed range the real slice check takes below when it is available)"
 else fail "the lexical check refuses generated strinit programs: $(head -3 "$out/strinit-lex.log")"; fi
 # The integer types (feature ints): the rest of the program is unchanged
 # by the feature, the lexical check admits it only with --allow ints, and
@@ -406,7 +406,8 @@ else fail "corpus mode, lexical, string-initialised array: $(tail -2 "$d.log")";
 if [ "$real_slice" -eq 1 ]; then
   d="$out/corpus-str-real"
   if dt corpus --dir "$lc/str" --cc gcc --out "$d" $SL > "$d.log" 2>&1 \
-     && summary "$d" "d['corpora']['dir'] == {'candidates': 1, 'in_slice': 1} and d['counts'] == {'agree': 1}"; then
+     && summary "$d" "d['corpora']['dir'] == {'candidates': 1, 'in_slice': 1} and d['counts'] == {'agree': 1} and d['slice_check'] == 'frontend' and d['not_in_slice'] == {'dir': 0}" \
+     && grep -q 'dir: 1 of 1 in the slice (0 excluded by the real slice check)' "$d.log"; then
     pass "corpus mode: the real slice check takes a string-initialised array, and it agrees"
   else fail "corpus mode, real slice check, string-initialised array: $(tail -2 "$d.log")"; fi
 fi

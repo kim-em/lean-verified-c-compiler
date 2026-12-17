@@ -147,9 +147,15 @@ int main(void) {
     t += e[0] + e[1];
     for (int j = 2; j < 6; j++) if (e[j] != 0) return 13;
     for (int j = 0; j < 6; j++) e[j] = 'z';
-    /* Wide: the zero loop over three 2-byte and two 4-byte elements. */
+    /* Wide: after the copy and its null, the zero loop over two 2-byte
+       and two 4-byte elements; and the one-element tails, one store of a
+       whole 2-byte and 4-byte zero element. */
     unsigned short ew[5] = u"\x1234\x5678";
     unsigned int eW[4] = U"\x10ffff";
+    unsigned short e1[3] = u"x";
+    unsigned int e2[3] = U"x";
+    if (e1[0] != 'x' || e1[1] != 0 || e1[2] != 0 || e2[0] != 'x' || e2[1] != 0 || e2[2] != 0) return 44;
+    for (int j = 0; j < 3; j++) { e1[j] = 0xffff; e2[j] = 0xffffffffu; }
     if (ew[0] != 0x1234 || ew[1] != 0x5678) return 24;
     for (int j = 2; j < 5; j++) if (ew[j] != 0) return 24;
     if (eW[0] != 0x10ffff || eW[1] != 0 || eW[2] != 0 || eW[3] != 0) return 25;

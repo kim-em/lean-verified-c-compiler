@@ -856,9 +856,10 @@ def redact(rec):
 
 def corpus_tally(results):
     """Per corpus, the candidates and those in the slice, and the files the
-    slice check excluded (`not-in-slice`): with the lexical fallback,
-    which refuses what it cannot classify, a growing count shows coverage
-    lost (docs/TESTING.md, *Slice restriction*)."""
+    slice check excluded (`not-in-slice`): the slice check's refusals,
+    of programs outside the slice and, with the lexical fallback, which
+    refuses what it cannot classify, of some inside it (docs/TESTING.md,
+    *Slice restriction*)."""
     by_corpus, not_in = {}, {}
     for r in results:
         b = by_corpus.setdefault(r["corpus"], {"candidates": 0, "in_slice": 0})

@@ -283,10 +283,12 @@ token (`check_slice.strinit_ok`), and nothing it would have to parse:
 - `char NAME[] = LIT;` or `char NAME[N] = LIT;` (`unsigned char` too)
   starting a statement or a file-scope declaration, `static` before it
   at file scope only, with `N` a positive decimal constant of at most
-  four digits, no leading zero, at least the literal's length (its null
-  aside);
+  four digits, no leading zero, at least the literal's number of
+  decoded code units (explicit zero units included, the appended null
+  not);
 - `sizeof LIT` as the first of at least two arguments of a call in a
-  function body, followed by a comma (`dt_add(sizeof LIT, ...)`;
+  function body (after a header `int NAME (...)`, `void NAME (...)` or
+  `int * NAME (...)`, not a compound literal's braces), followed by a comma (`dt_add(sizeof LIT, ...)`;
   `f(sizeof LIT)` is refused);
 where `LIT` is a run of adjacent unprefixed literals, each of letters,
 digits, spaces and three-digit octal escapes up to `\377`, and an

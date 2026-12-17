@@ -28,9 +28,11 @@ Usage: python3 -I check_slice.py [--allow fnptr,ints,bits,memcpy,const,strinit] 
   declaration `[static] char NAME[] = LIT;` or `NAME[N] = LIT;` (`char`
   or `unsigned char`) starting a statement or a file-scope declaration,
   N a positive decimal constant of at most four digits, no leading zero,
-  at least the literal's length, `static` only at file scope; and
-  `sizeof LIT` as the first of at least two arguments of a call in a
-  function body, followed by a comma (`dt_add(sizeof LIT, ...)`). LIT is
+  at least the literal's number of decoded code units (explicit zero
+  units included, the appended null not), `static` only at file scope;
+  and `sizeof LIT` as the first of at least two arguments of a call in a
+  function body (after a header `int NAME (...)`, `void NAME (...)` or
+  `int * NAME (...)`), followed by a comma (`dt_add(sizeof LIT, ...)`). LIT is
   a run of adjacent literals, each of letters, digits, spaces and
   three-digit octal escapes up to `\377`, and an optional final
   two-digit hex escape. Any other
@@ -211,6 +213,23 @@ def lit_run(toks, i):
     return i, units
 
 
+def fn_header(toks, k):
+    """Whether the `{` at toks[k] opens a function body: it follows `)`,
+    whose `(` follows a name, after `int`, `void` or `int *`."""
+    if k == 0 or toks[k - 1][2] != ")":
+        return False
+    o, n = k - 1, 0
+    while o >= 0:
+        n += {")": 1, "(": -1}.get(toks[o][2], 0)
+        if n == 0:
+            break
+        o -= 1
+    if o < 2 or not is_name(toks[o - 1]):
+        return False
+    r = toks[o - 2][2]
+    return r in ("int", "void") or (r == "*" and o >= 3 and toks[o - 3][2] == "int")
+
+
 def strinit_ok(toks, depth, body):
     """The indices of the tokens of the `strinit` forms (see the module
     docstring), matched token by token; every other literal, and every
@@ -267,15 +286,17 @@ def check(text, allow=()):
     strinit = set()
     if "strinit" in allow:
         # The brace depth before each token (0 at file scope), and whether
-        # the token is in a function body: its outermost brace follows the
-        # parameter list's `)`, not a file-scope initialiser's `=`.
+        # the token is in a function body: its outermost brace follows a
+        # function definition's header, `int NAME (...)`, `void NAME (...)`
+        # or `int * NAME (...)` (the generator's), not a compound literal's
+        # `(type)` or a file-scope initialiser's `=`.
         depth, body, d, fn = [], [], 0, False
         for k, t in enumerate(toks):
             depth.append(d)
             body.append(d > 0 and fn)
             if t[2] == "{":
                 if d == 0:
-                    fn = k > 0 and toks[k - 1][2] == ")"
+                    fn = fn_header(toks, k)
                 d += 1
             elif t[2] == "}" and d:
                 d -= 1

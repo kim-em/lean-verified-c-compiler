@@ -74,7 +74,9 @@ docs/design/SLICES.md).
 * **Statements.** Expression statements, initialisations of locals
   (stores, zero initialisation and string steps, an array initialised
   from a literal's code units, `strArrOk`; of the whole object or of a subobject,
-  an array element or a member at any depth, not a bit-field; not a GNU range designator whose value has side effects,
+  an array element or a member at any depth, not a bit-field, on no path
+  through an array of arrays, also inside a structure member, so no row
+  of `char m[2][4]` from a literal: `rowsOnPath`; not a GNU range designator whose value has side effects,
   which the frontend holds in a `__range.N` temporary: see `checkLocal`;
   nor one whose value reads an object and is stored into two or more
   elements, each store evaluating it again: see `checkReplicated`;
@@ -2049,9 +2051,10 @@ def strArrOk (cs : Array Composite) (ty : QualType) (path : Array SubobjectStep)
 
 /-- Why `compInitStep` refuses a string step into the subobject `sty` at
 `off` of an object of type `ty`: the premise of `initFits` and
-`strArrOk` that fails, for the diagnostic: the shape of the array first
-(an enumerated element type has no size in the semantics, so `initFits`
-fails on it too), then the fit, the volatility and the counts. -/
+`strArrOk` that fails, for the diagnostic, in this order: the shape of
+the array (an enumerated element type has no size in the semantics, so
+`initFits` fails on it too), the element kind (`intKindOk`), the fit,
+the volatility, then the counts. -/
 def strWhy (cs : Array Composite) (ty : QualType) (path : Array SubobjectStep) (off : Nat) (sty : QualType)
     (units : Array Nat) (count : Nat) : String :=
   let what := s!"a string initialiser of a subobject of type '{QualType.show sty}'"
@@ -2076,8 +2079,11 @@ of arrays (`rowsOnPath`): not a fact `Typed.initStep` needs (a zero step
 over a member `int m[2][3]` would type and lower), but a restriction of
 the intake, which keeps the slice as it was before `C.subobject` had
 paths through arrays of arrays. An object whose type is outside
-the slice is refused for its type (`checkObjTy`), not for its stores and
-zero steps; a string step into it is checked too (`strArrOk`), so a
+the slice is refused for its type (`checkObjTy`); a store into it is
+exempt from the subobject's type check once its path resolves, but a
+zero step still checks its path and fit (an element of an `enum E a[2]`
+has no size, so it gets `slice.init` too), and a string step is checked
+too (`strArrOk`), so a
 `volatile char a[3] = "ab"` or an automatic `enum E a[] = U"ab"` also
 gets `slice.init`. -/
 def compInitStep (cs : Array Composite) (loc : SrcPos) (ty : QualType) : InitStep → (floats : Bool := false) → Result
@@ -2337,7 +2343,9 @@ def checkAt (floats : Bool) (p : Program) : Array Rejection :=
   -- which the compiler does not emit yet, so a unit with any is refused,
   -- also when no definition it keeps evaluates one (`sizeof "abc"`, whose
   -- literal the frontend records though it folds the `sizeof`; `prune`
-  -- removes the literals of the header definitions it removes). A literal
+  -- keeps only the literal objects its kept definitions designate, so it
+  -- also removes those the frontend recorded unreferenced, of a folded
+  -- `sizeof` or of brace elision). A literal
   -- as an expression is refused where it is too (`slice.expr`); an array
   -- initialised from one is a string step, with no literal object.
   let strs : Array Rejection := if p.strings.isEmpty then #[] else

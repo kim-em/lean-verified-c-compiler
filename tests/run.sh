@@ -2184,8 +2184,11 @@ if [ -e "$so" ] && LC_ALL=C objdump -t "$so" > "$out/strinit.syms"; then
   # of `TAG.s`, TAG the unit's tag (`CUnit.tagOf`: the stem, `_`, the
   # path's hash in hexadecimal).
   sym() { awk -v s="$1" -v q="${2:-}" '(q == "" && $NF == s) || (q != "" && $NF ~ ("^string_init_[0-9a-f]+[.]" s "$")) { print $(NF-2) ":" $2 }' "$out/strinit.syms"; }
-  # The tags of the two qualified symbols: one, the unit's.
-  tags=$(awk '$NF ~ /^string_init_[0-9a-f]+[.](gs|gcw)$/ { sub(/[.][^.]*$/, "", $NF); print $NF }' "$out/strinit.syms" | sort -u | wc -l)
+  # The tags of the two qualified symbols: one, the unit's, which its
+  # static function `sum` (a text label, `Open.localLabel`) carries too.
+  tags=$(awk '$NF ~ /^string_init_[0-9a-f]+[.](gs|gcw|sum)$/ { sub(/[.][^.]*$/, "", $NF); print $NF }' "$out/strinit.syms" | sort -u | wc -l)
+  nsym=$(awk '$NF ~ /^string_init_[0-9a-f]+[.](gs|gcw|sum)$/' "$out/strinit.syms" | wc -l)
+  [ "$nsym" = 3 ] || tags=0
   if [ "$(sym gc)" == .rodata:g ] && [ "$(sym g)" == .data:g ] && [ "$(sym gcw q)" == .rodata:l ] \
      && [ "$(sym gs q)" == .data:l ] && [ -z "$(sym gs)" ] && [ -z "$(sym gcw)" ] && [ "$tags" = 1 ]; then
     pass "intake: string-initialised arrays: const ones in .rodata, writable ones in .data, external ones global, internal ones local"
@@ -2270,6 +2273,19 @@ if [ -f "$e" ] && grep -F -- "[slice.init]" "$e" > "$out/s2.err" && [ "$(cat "$e
    && tail -1 "$e" | has -F "lean-cc: 1 of 1 C inputs rejected"; then
   pass "intake: string-init-volatile.c's slice.init is reported at the declaration's line"
 else fail "intake: string-init-volatile.c: slice.init not at line 8: $(head -3 "$e" 2>/dev/null)"; fi
+# The string fixtures' refusals end normally: status 1 and the driver's
+# summary last. The designated volatile one is refused by the driver
+# alone, before the slice check (one reason, no slice.init).
+for n in string-init-order string-init-utf16-long string-init-volatile string-init-volatile-designator string-init-wide-type; do
+  e="$out/reject-$n.c.err"
+  if [ -f "$e" ] && [ "$(cat "$e.st")" = 1 ] && tail -1 "$e" | has -F "lean-cc: 1 of 1 C inputs rejected"; then
+    pass "intake: $n.c is refused with status 1 and the driver's summary"
+  else fail "intake: $n.c: status $(cat "$e.st" 2>/dev/null), $(tail -1 "$e" 2>/dev/null)"; fi
+done
+e="$out/reject-string-init-volatile-designator.c.err"
+if [ -f "$e" ] && has -F "outside the slice (1 reason above)" < "$e" && ! grep -q -F -- "[slice.init]" "$e"; then
+  pass "intake: a designated volatile string initialiser is refused by the driver alone"
+else fail "intake: string-init-volatile-designator.c: $(head -3 "$e" 2>/dev/null)"; fi
 # The frontend's profile (Driver.Frontend.frontendProfile, frontendMacros)
 # has no Annex F, VLAs, atomics, complex types or threads, and says so (C17
 # 6.10.8.3): a program selects its fallbacks; the host preprocessing pass

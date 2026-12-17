@@ -615,16 +615,22 @@ depth (`initStep_of`). A string step (`InitStep.string path units
 count`, an array initialised from a literal, PR #226) widens the
 predicates under `NoStuckStatement`, `TotalIntakeStatement` and
 `TotalWTStatement` (`InSlice`, `Typed.initStep`; their golden files in
-`tests/statement-deps` were regenerated): the judgement's
-`StringStepOK` gives the element kind, that each unit fits it, and
-`count ≤ n` and `count ≤ units.size`; the slice adds what
-`C.Step.initString` asks beyond them (`Slice.strArrOk`: `count = min n
-units.size`, `units.size ≤ n + 1`, no volatile part or enclosing
-volatile object, an integer kind of the slice), and `Typed.initStep`
-states them for the proofs (`Typed.strStep_facts`). That the units are
-the literal's, a prefix of it with its terminating null last (C17
-6.4.5p6, 6.7.9p14, p15), is the frontend's elaboration, trusted as the
-rest of it is, not checked on the AST. `Scoped` follows from `Typed` and `InSlice`
+`tests/statement-deps` were regenerated). Three parts, separately.
+The frontend elaborates the literal and the destination type: it
+chooses `units` (the literal's code units with its terminating null
+last, C17 6.4.5p6, or fewer under its permissive truncation of an
+overlong literal) and `count` (`char s[2] = "ab"` gives `units = [97,
+98, 0]`, `count = 2`, no null copied), and checks that the literal's
+prefix suits the element type (6.7.9p14, p15); the AST carries no
+prefix, so that correspondence is the frontend's, trusted as the rest of
+its elaboration is. The judgement's `StringStepOK` checks, on the AST,
+that the path is a fixed array of a string element kind, that each unit
+fits the element, and `count ≤ n` and `count ≤ units.size`. The slice
+adds what `C.Step.initString` asks beyond them (`Slice.strArrOk`:
+`count = min n units.size`, `units.size ≤ n + 1`, no volatile part or
+enclosing volatile object) and one restriction of its own, an integer
+kind of the slice (`intKindOk`); `Typed.initStep` states them for the
+proofs (`Typed.strStep_facts`). `Scoped` follows from `Typed` and `InSlice`
 (`Proof.WellTyped.scoped_of_typed`, so `scoped_of_wt` from `WellTyped`):
 its scoping is `Typed.func`'s `stmtScoped`, and the slice admits an
 integer conversion kind only between integer types (`Slice.checkConv`),

@@ -464,6 +464,9 @@ volatile part and not inside a volatile object. -/
 #guard (ids? "struct S { char s[3]; }; int f(void) { volatile struct S x = {\"ab\"}; return 0; }").map
   (·.contains "slice.init") == some true
 #guard ids? "struct S { char s[3]; }; int f(void) { struct S x = {\"ab\"}; return x.s[0]; }" == some []
+-- The wide case (C17 6.7.9p15): the same refusal.
+#guard (ids? "int f(void) { volatile unsigned short s[3] = u\"ab\"; return 0; }").map
+  (fun l => l.contains "slice.type" && l.contains "slice.init") == some true
 -- The string step's refusal is reported at the declaration (its `loc`),
 -- not at the statement before it.
 #guard (elab? "int f(void) {\n  int n = 0;\n  n++;\n  volatile char s[3] = \"ab\";\n  return n;\n}").map
@@ -534,6 +537,21 @@ theorem string_arr_kind :
       strArrOk #[] (arrOf (.mk (.int .int) {} none) 2) #[] (arrOf (.mk (.int .int) {} none) 2) #[97, 0] 2) =
       (false, true) := by
   decide +kernel
+
+/-- A string step whose path names no subobject (a member of `char[3]`),
+or a member that does not fit in its object (a synthetic structure of 2
+bytes with a `char[3]` member, C17 6.7.9p2's containment), is refused,
+each with its own reason, though its units and count are valid. -/
+private def shortS : Composite :=
+  { tag := none, isUnion := false,
+    members := #[{ name := some "a", type := arrOf chQ 3, offset := 0, align := 1 }],
+    size := 2, align := 1, complete := true, hasFlexibleArray := false, packed := false }
+
+#guard ((check (withS (arrOf chQ 3) #[.string #[.member 0 0] #[97, 0] 2])).toList.map (·.message)).contains
+  "an initialiser of this subobject is outside the slice"
+#guard ((check { withS (.mk (.composite 0) {} none) #[.string #[.member 0 0] #[97, 0] 2] with
+    composites := #[shortS] }).toList.filter (·.id == "slice.init")).map (·.message) =
+  ["a string initialiser of a subobject of type 'array of char' that does not fit in its object is outside the slice"]
 
 /-- A string step into a row of an array of arrays is refused by
 `compInitStep` itself (`rowsOnPath`), though `strArrOk` admits the row;

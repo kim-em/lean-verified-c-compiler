@@ -684,17 +684,18 @@ def run(d):
 
     decls = [(m.group(1), m.group(2), m.group(3), lit_units(m.group(4)))
              for x in strs for m in re.finditer(r"^\s*(?:static )?((?:unsigned )?char) (s[0-9]+)\[([0-9]*)\] = (.*);$", x, re.M)]
-    kinds = {"[]": sum(1 for _, _, n, _ in decls if n == ""),
-             "null dropped": sum(1 for _, _, n, u in decls if n and int(n) == u),
-             "null fits exactly": sum(1 for _, _, n, u in decls if n and int(n) == u + 1),
-             "zero fill": sum(1 for _, _, n, u in decls if n and int(n) > u + 1)}
+    def bound_kind(n, u):
+        return "[]" if n == "" else "null dropped" if int(n) == u else "null fits exactly" if int(n) == u + 1 \
+            else "zero fill"
+    # Each (element type, bound kind) pair, counted separately.
+    kinds = {(ty, k): sum(1 for t2, _, n, u in decls if t2 == ty and bound_kind(n, u) == k)
+             for ty in ("char", "unsigned char") for k in ("[]", "null dropped", "null fits exactly", "zero fill")}
     for what, pat in (("a hex escape", r"\\x[0-9a-f]{2}\"\""), ("an octal escape", r"\\[0-7]{3}"),
                       ("sizeof of a literal", r"sizeof \""), ("a read of an initialised array", r"s[0-9]+\[dt_idx\(")):
         n = sum(1 for x in strs if re.search(pat, x))
         t(f"generator: {what} occurs with +strinit ({n} of {len(strs)})", n >= len(strs) // 4)
-    t(f"generator: +strinit declares char and unsigned char arrays, each bound kind ({kinds})",
-      any(ty == "char" for ty, *_ in decls) and any(ty == "unsigned char" for ty, *_ in decls)
-      and all(v >= 1 for v in kinds.values())
+    t(f"generator: +strinit declares char and unsigned char arrays, each with each bound kind ({kinds})",
+      all(v >= 1 for v in kinds.values())
       and all(n == "" or int(n) >= u for _, _, n, u in decls))
     t("generator: default programs have no string literals", not any('"' in x.split("*/", 1)[1] for x in texts))
     t("lexical slice check: +strinit programs are in the first slice with --allow strinit, and refused without",
@@ -731,8 +732,17 @@ def run(d):
           "int g(int a, int b, int c); int f(void) { return g(1, sizeof \"ab\", 2); }\n",
           "int g(int a, int b); int a[g(sizeof \"x\", 1)];\n",
           "int g(int a, int b) { return a + b; } int a[] = { 0 && g(sizeof \"x\", 1) };\n",
+          "int g(int a, int b) { return a + b; }\nint *p = (int[]){0 && g(sizeof \"x\", 1)};\n",
           "int f(int x) { return (unsigned char)x; }\n", "int f(void) { char c = 1; return c; }\n")))
     # CPU time, not wall-clock: a descheduled process does not fail it.
+    t("lexical slice check: a compound literal's braces at file scope are no function body, also under ints",
+      bool(check_slice.check("int g(int a, int b) { return a + b; }\nint n = sizeof (int[]){0 && g(sizeof \"x\", 1)};\n",
+                             ("ints", "strinit"))))
+    # The allowances are independent: ints alone admits no literal, and
+    # both together admit the strinit forms.
+    sd = "int g(int a, int b); char a[] = \"ok\"; int f(void) { return g(sizeof \"ab\", 1); }\n"
+    t("lexical slice check: --allow ints alone refuses the strinit forms, ints,strinit takes them",
+      bool(check_slice.check(sd, ("ints",))) and not check_slice.check(sd, ("ints", "strinit")))
     t("lexical slice check: a large run of adjacent literals and many declarations (smoke test, CPU time)",
       (lambda t0: not check_slice.check("char a[] = " + " ".join(["\"a\""] * 20000) + ";\n", ("strinit",))
        and not check_slice.check("".join(f"char a{i}[] = \"x\";\n" for i in range(20000)), ("strinit",))

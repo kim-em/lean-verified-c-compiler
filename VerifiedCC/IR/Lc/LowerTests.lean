@@ -1713,7 +1713,7 @@ def strSrc : String :=
   "int f(void) { char s[26] = \"abcdefghijklmnopqrstuv\"; char t[2] = \"ab\"; char u[3] = \"x\"; " ++
   "unsigned short w[2] = u\"ab\"; return s[0] + t[0] + u[0] + w[0]; }"
 
-/-- The body of function `f` of a lowered source. -/
+/-- The body of the function named `f` in the lowered source `src`. -/
 def bodyOf (src : String) (f : String) : Option Lc.Stmt :=
   match lowerSrc src with
   | .ok u => (u.funcs.find? (·.name.name == f)).map (·.body)
@@ -1733,23 +1733,24 @@ def initAligns : Lc.Stmt → List Nat
   | .block b | .loop b | .scope _ b | .label _ b | .switch _ b | .case _ _ _ b | .dflt _ b => initAligns b
   | _ => []
 
-/-- The offset from its slot of a pointer, from the `ptrAdd`s of a
-constant offset seen so far (`env`, by temporary). -/
-def slotOff (env : List (Nat × Int)) : IR.Expr .ptr → Option Int
-  | .slot _ => some 0
+/-- The slot of a pointer and its offset there, from the `ptrAdd`s of
+a constant offset seen so far (`env`, by temporary). -/
+def slotOff (env : List (Nat × (Nat × Int))) : IR.Expr .ptr → Option (Nat × Int)
+  | .slot s => some (s, 0)
   | .temp x => env.lookup x.idx
   | _ => none
 
-/-- The destinations of a statement's stores, in order: `init o` for an
-`init` at offset `o` of its slot (`init ?` when the address is not a
-constant offset, as in a loop), and `base o` for the base, at offset
-`o`, of a `ptrAdd` by a variable index (a zero loop's). -/
-def initDests : Lc.Stmt → List (Nat × Int) → List String × List (Nat × Int)
+/-- The destinations of a statement's stores, in order: `init s:o` for
+an `init` at offset `o` of slot `s` (`init ?` when the address is not a
+constant offset, as in a loop), and `base s:o` for the base, at offset
+`o` of slot `s`, of a `ptrAdd` by a variable index (a zero loop's). -/
+def initDests : Lc.Stmt → List (Nat × (Nat × Int)) → List String × List (Nat × (Nat × Int))
   | .instr (.ptrAdd x p k sc _), env => match slotOff env p, UnionZero.cInt? k with
-    | some o, some c => ([], (x.idx, o + c * sc) :: env)
-    | some o, none => ([s!"base {o}"], env)
+    | some (s, o), some c => ([], (x.idx, (s, o + c * sc)) :: env)
+    | some (s, o), none => ([s!"base {s}:{o}"], env)
     | none, _ => ([], env)
-  | .instr (.init a _ _), env => ([match slotOff env a with | some o => s!"init {o}" | none => "init ?"], env)
+  | .instr (.init a _ _), env =>
+    ([match slotOff env a with | some (s, o) => s!"init {s}:{o}" | none => "init ?"], env)
   | .seq a b, env => let (l, e) := initDests a env; let (l', e') := initDests b e; (l ++ l', e')
   | .ite _ a b, env => let (l, e) := initDests a env; let (l', e') := initDests b e; (l ++ l', e')
   | .block b, env | .loop b, env | .scope _ b, env | .label _ b, env | .switch _ b, env
@@ -1762,28 +1763,31 @@ def initDests : Lc.Stmt → List (Nat × Int) → List String × List (Nat × In
 pieces of 8 and 1 bytes, each store claiming alignment 1 (a character array
 has natural alignment 1, and `m` is at offset 1, in the x86-64 layout,
 C17 6.2.8), and `unsigned int w[1] =
-U"\x10ffff"` is one 32-bit store, no terminator (C17 6.7.9p15). -/
+U"\x10ffff"` is one 32-bit store, no terminator (C17 6.7.9p15), and
+`unsigned short v[3] = u"\x1234"` one 32-bit store of the unit and its
+null, then one 16-bit zero store at byte 4 for its one-element tail. -/
 
 def strSrc2 : String :=
   "struct P { char c; char m[9]; }; int g(void) { struct P p = {'a', \"abcdefgh\"}; " ++
-  "unsigned int w[1] = U\"\\x10ffff\"; return p.m[0] + (int)w[0]; }"
+  "unsigned int w[1] = U\"\\x10ffff\"; unsigned short v[3] = u\"\\x1234\"; return p.m[0] + (int)w[0] + v[2]; }"
 
 #guard (bodyTags strSrc2 "g").filter (fun (t : String) => t.startsWith "init" || t == "loop") =
-  ["loop", "b8", "b8 true", "b64", "b8", "b32"].map fun w =>
+  ["loop", "b8", "b8 true", "b64", "b8", "b32", "b32", "b16"].map fun w =>
     if w == "loop" then w else if w == "b8 true" then "init VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b8) true"
     else s!"init VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.{w}) false"
-#guard (bodyOf strSrc2 "g").map initAligns = some [1, 1, 1, 1, 1]
--- The destinations: the structure's zero loop from offset 0, `c` at 0,
--- `m`'s pieces at 1 and 9, `w` at 0 (the last two bases are the
--- `return`'s element reads).
+#guard (bodyOf strSrc2 "g").map initAligns = some [1, 1, 1, 1, 1, 1, 1]
+-- The destinations, `slot:offset` (`p` slot 0, `w` 1, `v` 2): the
+-- structure's zero loop from 0:0, `c` at 0:0, `m`'s pieces at 0:1 and
+-- 0:9, `w` at 1:0, `v` at 2:0 and its tail at 2:4 (the last three bases
+-- are the `return`'s element reads).
 #guard (bodyOf strSrc2 "g").map (initDests · [] |>.1) =
-  some ["base 0", "init ?", "init 0", "init 1", "init 9", "init 0", "base 1", "base 0"]
--- For `strSrc`: `s`'s pieces at 0, 8, 16, 20 and 22, its zero loop from
--- 23; `t` at 0; `u` at 0, its one-element tail at 2; `w` at 0 (then the
--- `return`'s reads).
+  some ["base 0:0", "init ?", "init 0:0", "init 0:1", "init 0:9", "init 1:0", "init 2:0", "init 2:4",
+    "base 0:1", "base 1:0", "base 2:0"]
+-- For `strSrc` (`s` slot 0, `t` 1, `u` 2, `w` 3): `s`'s pieces at 0, 8,
+-- 16, 20 and 22, its zero loop from 0:23; `t` at 1:0; `u` at 2:0, its
+-- one-element tail at 2:2; `w` at 3:0 (then the `return`'s reads).
 #guard (bodyOf strSrc "f").map (initDests · [] |>.1) =
-  some ["init 0", "init 8", "init 16", "init 20", "init 22", "base 23", "init ?", "init 0", "init 0", "init 2",
-    "init 0", "base 0", "base 0", "base 0", "base 0"]
-#guard (bodyOf strSrc2 "g").map (UnionZero.consts · |>.2) = some [0, 0x6867666564636261, 0, 0x10ffff]
-
+  some ["init 0:0", "init 0:8", "init 0:16", "init 0:20", "init 0:22", "base 0:23", "init ?", "init 1:0", "init 2:0",
+    "init 2:2", "init 3:0", "base 0:0", "base 1:0", "base 2:0", "base 3:0"]
+#guard (bodyOf strSrc2 "g").map (UnionZero.consts · |>.2) = some [0, 0x6867666564636261, 0, 0x10ffff, 0x1234, 0]
 end VerifiedCC.IR.Lc.LowerTests
