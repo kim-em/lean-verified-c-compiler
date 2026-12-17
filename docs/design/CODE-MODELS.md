@@ -721,10 +721,12 @@ image as one.
   (the alignments `ImageCheck.biasAlignProblems` reads) divides 4096,
   and the transfer uses that fact with a page-aligned bias. A fixture
   with an over-aligned object (`_Alignas(8192)`) is refused. Separately,
-  the check requires each `PT_LOAD`'s `p_align` to be a multiple of the
-  page size, as glibc 2.34's `dl-load.c` does before it maps a shared
-  object. `Elf.parseSegment` allows `p_align = 1` when the address and
-  offset are page-congruent, but glibc refuses such a library.
+  the check requires each `PT_LOAD`'s `p_align` to be a positive
+  multiple of the page size, as glibc 2.34's `dl-load.c` does before it
+  maps a shared object. `Elf.parseSegment` allows `p_align = 1`, and 0,
+  when the address and offset are page-congruent, but glibc refuses
+  such a library (with 0 it masks their difference with `p_align - 1`).
+  The refusal fixture covers both 1 and 0.
 * **The environment's return label.** The check of an executable takes
   the environment's return label from the file (`CheckImage.envRetFor`:
   `__vcc_env_ret`, else `_start`, which `ImageCheck.modelWith` requires
@@ -838,6 +840,12 @@ image as one.
   `Open.lts` has no unload or reinitialisation transition. A later load,
   even at the same address, is a fresh start, with the `static` objects
   of our units initialised again.
+* **One caller stack.** `Open.Step.callIn` requires each return slot to
+  lie in the fixed stack chosen at the start. So every call into our
+  units, including callbacks from constructors and destructors, must
+  run on that modelled stack. A host that switches to another stack
+  between calls (a user-space stack, another thread) is outside the
+  guarantee, a premise in docs/TRUST.md.
 
 ### What GCC emits (GCC 11, `-O1 -fPIC`)
 
@@ -910,9 +918,10 @@ for `CodeModel.pic` with `CodeModel.indirectName`. Today
   explicitly.
   
   **Data stay interposable.** `-Bsymbolic-functions` binds functions
-  only. In the first slice, the library exports no objects (D2) and
-  imports none (D3), so no data symbol of the library can be
-  interposed. When the GOT slice adds them, they are reached through
+  only. In the first slice, our checked units export no objects (D2)
+  and import none (D3), so no data symbol of theirs can be interposed.
+  A foreign unit in the same library, compiled by GCC, may still export
+  or import data as GCC does. When the GOT slice adds them, they are reached through
   the GOT as GCC does, so they stay interposable and an executable's
   copy relocation of a library object remains the object. C17 gives an
   identifier with external linkage at most one external definition in a
@@ -924,10 +933,11 @@ for `CodeModel.pic` with `CodeModel.indirectName`. Today
   entry, so the two compare unequal (tested with GCC 11 and GNU ld),
   although C17 6.5.9p6 makes pointers to the same function equal. The
   first slice therefore refuses, in a `-shared` build, taking the
-  address of a function the library exports. Calls are unaffected. The
-  GOT slice must settle equality: either bind calls locally without
-  binding address references locally, or exclude canonical-PLT
-  consumers from the guarantee explicitly. Its test plan includes this
+  address of a function the library exports. Calls are unaffected.
+  Excluding canonical-PLT consumers from the guarantee was not chosen:
+  the theorem would then silently fail to cover an ordinary C program.
+  The GOT slice lifts the refusal by binding calls locally without
+  binding address references locally, and its test plan includes the
   comparison. Not chosen: modelling
   interposition (the source call becomes possibly external, a semantics
   change and a premise in docs/TRUST.md), and a premise alone that no
@@ -993,7 +1003,13 @@ Each PR is reported before it starts.
 1. This section. No code.
 2. **TRUSTED**: `PT_GNU_RELRO` in the model (D5).
 3. The compiler: a local alias for every exported function, with its
-   emission proofs (D1). Harmless for executables too.
+   emission proofs (D1), in a `-shared` build only, and only for a
+   non-weak definition. For executables, calls stay on the ordinary
+   path of symbol resolution: the assembler would bind an alias call to
+   a weak body, though a strong foreign definition wins the link (the
+   `wcall-foreign` fixture, `tests/link-image.sh`). In a library, a
+   call to a weak definition is likewise left to the link, where
+   `-Bsymbolic-functions` binds it to the definition that won.
 4. **TRUSTED**: the reader and the check of a shared object. It accepts
    an `ET_DYN` file without `DF_1_PIE` or `PT_INTERP`, and makes our
    exported functions our entries. `dynExport` no longer refuses our
@@ -1002,9 +1018,11 @@ Each PR is reported before it starts.
    entry: a function of `Open.entriesOf` with external linkage, under
    its own name, at its checked address. It must also be a section-backed
    `STT_FUNC` definition in our `.text` piece, so that `ld.so` adds the
-   load bias to it as to the entry. An `SHN_ABS` symbol, whose value
-   glibc does not rebase, is refused even if its value equals the
-   entry's link-time address, and a negative fixture covers it. Its
+   load bias to it as to the entry. Every `SHN_ABS` function symbol in
+   `.dynsym` is refused, wherever its value lies. glibc does not rebase
+   it, so a fixed value outside our pieces at bias 0 could fall in them
+   at another admitted bias. One whose value equals an entry's link-time
+   address is refused too, and a negative fixture covers it. Its
    location is not enough: glibc must also find it. The check requires
    each export to be found by the loader's lookup through the hash
    table (`Elf.File.lookupFinds`, as for a PIE's own objects), with
@@ -1033,7 +1051,15 @@ Each PR is reported before it starts.
    `_dl_relocate_object` from honouring `DT_BIND_NOW` under
    `RTLD_LAZY`. Checking the library alone cannot rule out the host's
    tags. A first PLT
-   call therefore never enters the resolver.
+   call therefore never enters the resolver. Each `JUMP_SLOT` slot that
+   a modelled call uses must also lie wholly on protected pages, within
+   the single `PT_GNU_RELRO` range. `-z now` fixes when glibc fills a
+   slot, not whether it stays read-only, and a foreign constructor
+   could otherwise change its destination after binding. A refusal
+   fixture uses a layout that leaves a slot writable. The same holds
+   for the lookup metadata that glibc rereads on later lookups:
+   `.dynsym`, `.dynstr`, the hash tables and the version tables must be
+   in a read-only segment or on protected pages.
    
    It comes with `tests/link-image.sh` fixtures and one mutant per new
    rule. Among the fixtures is a run-time one for a genuine import: a
@@ -1062,11 +1088,17 @@ Each PR is reported before it starts.
    lean-cc's units) and when it is loaded through a linker script
    (`Driver/Main.lean`, after the map). A consumer link against a checked
    library treats it as a separate image: its records are not replayed
-   as part of the consumer. Those refusals are relaxed for a shared
-   library that the record identifies as checked, and the consumer's
-   check sees the library's code as foreign. Fixtures link a checked
-   consumer against a checked library, directly and through a linker
-   script.
+   as part of the consumer. The records alone prove nothing about the
+   library: they are written before linking, so an ordinary `gcc
+   -shared` link of a recorded `-fPIC -c` object carries them though no
+   shared-image check ran. The consumer link therefore runs the
+   shared-object check on the library's final bytes itself, and relaxes
+   those refusals only for a library that passes it. The consumer's
+   check then sees the library's code as foreign. Fixtures link a
+   checked consumer against a checked library, directly and through a
+   linker script. A negative fixture links a recorded object into a
+   library that the check refuses, with plain `gcc -shared` and lazy
+   binding, and the consumer link is refused.
 
 Later: the GOT slice (D2's GOT access, D3's foreign objects), which also
 covers function addresses through the GOT (section 2's deferred cases).
