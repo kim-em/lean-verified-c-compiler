@@ -441,13 +441,13 @@ anyway; section 5.3 and 7.2 give the argument.
    an allocated one. Each end is recorded as a write to every byte of
    the object, by the thread that ends it, and race-checked like any
    access (3.3). **Its origin is the deallocation's**: `prog` for a
-   lifetime the program ends (a return, a block exit, `threadEnd`, or a
+   lifetime the program ends (a return, a block exit, the `threadEnd` of a thread the units created or whose end is a compiled `thrd_exit` or start-routine return, or a
    `free` made on the program's behalf), and `env` for an
    environment-owned allocation that foreign code frees on its own
-   account (`EnvOps.free`), so an unordered unit access to it is the
+   account (`EnvOps.free`), or the `threadEnd` of a foreign worker that exits on its own account (its thread-local objects' retirement), so an unordered unit access to it is the
    environment's violation (`envWrong`), not the program's. A test has
    a unit read a foreign allocation and foreign code then free it on
-   its own account with no ordering, and expects `envWrong`. So another thread's access to a
+   its own account with no ordering, and expects `envWrong`. A mixed-unit test has a foreign worker publish a thread-local's address with release/acquire, so the initialisation is ordered, and then exit on its own account while a compiled peer reads the object with no ordering to the end, and expects `envWrong`. So another thread's access to a
    local, a thread-local or a heap object must happen before the
    object dies. Otherwise the step that ends the object goes `wrong`.
    C17 does not say how a lifetime's end is ordered with other threads,
@@ -3619,10 +3619,15 @@ unwitnessed edge removed at once, and happens-before recomputed from
 the witnessed edges only, every read has the same eligible entries,
 every race verdict is the same, and so is every **overlap verdict**
 (1.2.6: a retirement that is ordered only through an unwitnessed edge
-is unordered without it). That is what "relies on" means
+is unordered without it) and every **lifetime verdict** (1.2.10: an
+access ordered before its object's end only through an unwitnessed
+edge is a lifetime violation without it). That is what "relies on" means
 below: an execution is outside the corollary exactly when removing
 all its unwitnessed edges together changes a read's eligible entries,
-a race verdict or an overlap verdict. A test has two relaxed stores of
+a race verdict, an overlap verdict or a lifetime verdict. A regression
+has a worker access an allocation and register an exit handler that
+frees it on another thread, ordered only by `exitFuncs`, and checks
+that the execution is outside the corollary. A test has two relaxed stores of
 different widths to reused allocated storage, ordered only by a stream
 lock hand-off, and checks that the execution is outside the
 corollary. Testing edges one at a time would not do: two
@@ -4021,8 +4026,15 @@ machine, **other threads may step between those events**, so the
 wrapper keeps the step's accesses with their events: it holds a
 **pending write** for each write the step makes, applies none at the
 silent step, and applies each access, with its race record and history
-update, when its own event is emitted (below). Accesses to other
-memory commute with the remaining events. That fits a `volatile` read-modify-write of a non-atomic
+update, when its own event is emitted (below). **The checks run at each
+event, against the memory then**: an event's own validity checks and
+provenance effects (`VolAbi.ptr` for a pointer value written, the
+access's liveness and permissions) are made when it is emitted, not
+precomputed at the silent step, so a later event that fails them goes
+`wrong` (or `envWrong`, by the origins of what made it fail) at that
+event. A fixed-schedule test runs `p++` on a `volatile` pointer and has
+a peer free the pointee between the read and write events, and checks
+the write event's verdict. That fits a `volatile` read-modify-write of a non-atomic
 object, which the target performs as two instructions, a read and a
 write, each with its own event (5.2), with other threads free to run
 between them. **The accesses are split with the events**: the wrapper
@@ -4046,7 +4058,13 @@ other thread's step between, which the rule allows.
 **Who a race is charged to does not depend on which access comes
 second.** Every record keeps its origin (`Origin`, 3.2). A race between
 two accesses of origin `prog` goes to `wrong`; a race in which either
-access has origin `env` goes to `envWrong`. The check looks at the
+access has origin `env` goes to `envWrong`. **When one step races with
+several records**, `wrong` takes precedence: if any of the conflicting
+pairs is `prog` with `prog`, the verdict is `wrong`, since an
+independent race of the program is not excused by the environment's.
+A three-thread test has a unit and a foreign thread both read a plain
+object, and a third unit thread write it unordered with both, and
+expects `wrong`. The check looks at the
 records of both origins, so a unit's read that races with an earlier
 write the environment made on its own account is `envWrong`, as the
 reverse order is. 2.6 says which environment accesses have which
@@ -4104,8 +4122,12 @@ from identities in the current order.
   last release-fence snapshot, which is the hypothetical release
   sequence of 7.17.4p2–3. This applies to relaxed stores and to RMWs
   with relaxed or acquire order alike. The snapshot is computed from the
-  current order when the read happens. **It cannot change afterwards.**
-  If the reader is not `e`'s writer, `e` is now published, and no store
+  current order when the read happens. **The synchronisation it gives
+  is stable**, though the computed snapshot itself can change in one
+  case: if A release-stores `1`, relaxed-stores `2` and acquire-loads
+  its own `2`, B can still insert a relaxed store between the two,
+  which removes A's release from the sequence; that loses no ordering,
+  since A has its own snapshot (below). If the reader is not `e`'s writer, `e` is now published, and no store
   can be inserted before it (3.4). If the reader is `e`'s writer, the
   heads it can gain anything from are other threads': its own heads
   give it nothing it does not have. For a head `h` of another thread,
@@ -4301,10 +4323,21 @@ The concurrent machine refines `Step.atomic` by reading the label.
   failure order, whose acquire, if any, joins as for a load; then the
   ordinary write of `*expected`, race-checked with the joined clock and
   recorded as a non-atomic write (origin `prog`), with no modification
-  order and no synchronisation effect. **The write-back is a pending
-  phase**: the first two accesses are one machine step, which leaves
-  the thread with the write-back pending, and the write is a second
-  step. On the target the write-back is a separate `mov` after the
+  order and no synchronisation effect. **Each is its own phase**, as
+  each is its own instruction on the target: the read of `*expected`
+  (the `mov`), the comparison (the `lock cmpxchg`) and **the write-back,
+  a pending phase**; a successful compare-exchange has the first two.
+  So a peer can write `*expected` and call `_Exit` after the `mov` and
+  before the `lock cmpxchg`, leaving a prefix with the racing ordinary
+  read and no comparison, which the source matches with the first
+  phase alone; a fixed-schedule test runs that schedule and expects the
+  read's race and no atomic access. **The pending write is built from
+  the comparison**, not from `Mem.CasWriteBack`: the failed comparison
+  gives the destination (`expected`) and the bytes (the entry read), so
+  the wrapper has them even when `*expected` is read-only and
+  `AtomicStep.casFail`'s `Mem.CasWriteBack` premise fails. The pending
+  phase then applies `Mem.CasWriteBack`, or, when it fails, goes to
+  `wrong` (`AtomicUBSome.casFailBack`'s case, R12) only then. On the target the write-back is a separate `mov` after the
   `lock cmpxchg`, and a peer can read a shared `expected` and call
   `_Exit` between the two, so the target prefix has the failure read
   and no write. The pending phase lets the source match that prefix. A
@@ -4589,8 +4622,14 @@ load. **The accesses
   *Value-dependent* undefined behaviour: an overflow in the update of
   an RMW, entry bytes that do not decode at the access's type (an
   invalid representation), and **a compare-exchange's write-back to
-  `*expected` when that object is not writable** (an `expected` that
-  points, through a cast, to an object defined `const`): the write
+  `*expected` when that object is not writable**, checked **in the
+  write-back's pending phase** (4.1), when the write is attempted, not
+  at the comparison: a peer that calls `_Exit` between the comparison
+  and the write leaves the prefix defined, for the GNU form, whose
+  `expected` need be writable only if it is written; tests run both
+  schedules, an exit before the write (defined) and an attempted write
+  (`wrong`). Such an `expected` points, through a cast, to an object
+  defined `const`. The write
   happens only on a mismatch or a spurious weak failure, so for a
   strong compare-exchange it is undefined only for the entries that
   mismatch, while a weak one may also take the undefined write-back on
@@ -4754,7 +4793,13 @@ which is a trusted change:
   object takes the same `genLoad` route with a constant order. The
   proposal is rejection, with frontend-to-trace tests: a runtime-order
   load of a `volatile _Atomic int`, and a constant-order load of a
-  `volatile _Atomic` 16-byte structure, are both refused. **The same
+  `volatile _Atomic` 16-byte structure, are both refused, **with R11's
+  own diagnostic**: before kim-em/lean-c-frontend#228 intake refuses
+  every generic helper call anyway, so a test that only expects a
+  rejection would pass with R11 missing. The tests check R11's message
+  (or test the pre-lowering check directly), and once the gate is
+  lifted the end-to-end comparison runs with an accepted non-volatile
+  control. **The same
   holds for a `volatile` buffer argument** (`out`, `val`, `ret`,
   `expected`, `desired`): `typedBuf` refuses a `volatile` buffer for the
   inline lowering, but the fallback passes it as `void *`, so a
@@ -5034,10 +5079,16 @@ Steps:
     behaviour is pinned to that build, and a test runs store buffering
     with two runtime-relaxed helper stores: `r1 == r2 == 0` is
     forbidden. On the hardware side the test calls the sized entry point
-    `__atomic_store_4` directly, since GCC 11.5 emits an inline `xchg`
-    for a naturally aligned 4-byte store with a runtime order even
-    through the generic builtin, and the harness checks the binary's
-    disassembly for the call; the frontend's lowering to the helper is
+    `__atomic_store_4` through **a non-builtin C identifier whose
+    assembler name is `__atomic_store_4`** (`extern void
+    store4(volatile void *, unsigned, int) __asm__("__atomic_store_4");`),
+    or an assembly wrapper, since GCC 11.5 at `-O2` emits an inline
+    `xchg` for a naturally aligned 4-byte store with a runtime order
+    through the generic builtin and also for a direct C call spelled
+    `__atomic_store_4`, which it recognises as the builtin; the harness
+    checks the binary's disassembly for the transfer to that symbol.
+    The sized-load fixtures take the same precaution, since GCC inlines
+    `__atomic_load_4` as a `mov`; the frontend's lowering to the helper is
     checked separately. **A naturally aligned 16-byte object takes a
     path the helper selects at run time from the CPU's features.** The
     model fixes one: **the helpers resolve to their `vmovdqa` and
