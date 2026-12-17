@@ -68,7 +68,7 @@ PR named in section 8. Lean names are provisional until that PR.
    ▼
  Mx.Unit
    │  ── Mx passes, by level ──                     new, proved on Mx.lts
-   │  alloc, destruct, emit (emission changes apply at every level)
+   │  alloc, destruct, emit (B2, B5 at every level; optional modes by level)
    ▼
  Obj
 ```
@@ -144,11 +144,11 @@ but a rewrite that is exact only below it is simplest to prove there.
   defined, `__OPTIMIZE__` and `__OPTIMIZE_SIZE__` not), so a source's
   elaborated input is the same for accepted invocations that differ only
   in level and the level changes only
-  compilation after elaboration. Defining `__OPTIMIZE__` would change
-  what glibc's headers expose: its `extern inline` definitions when
-  neither `__NO_INLINE__` nor `__OPTIMIZE_SIZE__` is defined, and its
-  fortified wrappers under `_FORTIFY_SOURCE` with a positive
-  `__OPTIMIZE__`. That would be its own change with real-header
+  compilation after elaboration. Defining `__OPTIMIZE__` could change
+  what glibc's headers expose, through two separate gates: its
+  `extern inline` definitions, only if `__NO_INLINE__` and
+  `__OPTIMIZE_SIZE__` were also undefined, and its fortified wrappers,
+  under a positive `_FORTIFY_SOURCE`. That would be its own change with real-header
   fixtures, and none is planned here.
 * **F3. `-O0` means no `Cfg` pass, no `Mx` pass and baseline rules
   only.** The optional selection rules (`Rules.opt`, SSA.md's PR 6c,
@@ -615,11 +615,12 @@ The framework's part is the `needsSsa` premise (section 2.1), which
 `Some` takes only of the units the pass transforms: `Opt.run`
 discharges it for each pass that sets it, on each unit whose level runs
 that pass, from preservation facts of the passes that unit ran before it.
-From M2 on, every pass also keeps `SsaInt` of its output, so the middle
-end's output stays in SSA as PLAN.md's SSA middle end asks (selection's
-and allocation's theorems assume only `Cfg.Ok` and `ShapeExtra`, so
-this is about the code, not their correctness), and an `Mx` pass before
-allocation keeps the machine form's single definitions likewise; M2's PR states those facts and their exact
+From M2 on, every pass also keeps `SsaInt` of its output; the floats
+slice establishes `FloatSsa` and from then every pass keeps full SSA,
+as PLAN.md's SSA middle end asks (selection's and allocation's theorems
+assume only `Cfg.Ok` and `ShapeExtra`, so this is about the code, not
+their correctness); an `Mx` pass before allocation keeps single
+definitions likewise; M2's PR states those facts and their exact
 hypotheses.
 
 ### 2.4 Totality
@@ -643,7 +644,8 @@ The same contract on `Mx`: `Mx.Ok` and `NamesOk'` at the unit's own
 `Opts`, the checks that can be stated on the machine unit, as `Pre`
 (placeability is derived after allocation and emission, as for a `Cfg`
 pass), the body-dependent emission checks kept (return widths, call
-checks, as `refs` does for a `Cfg` pass), a `BSim` on `Mx.lts` for any choice of units, and the unit's
+checks, as `refs` does for a `Cfg` pass) and a reference to every
+foreign symbol (as `imports` does), a `BSim` on `Mx.lts` for any choice of units, and the unit's
 headers kept: the target, the globals with their initialisers (and the
 symbol order derived from them), the declarations, and for each function its name, parameter widths,
 signature and slot layout (what `IfaceMx`, the data image and emission
@@ -728,8 +730,9 @@ copied back; those sequences use no immediate or memory operands (loads
 and frame setup do). The middle-end passes cannot remove it, and most of
 the measured items are selection and emission changes. So the repertoire
 has a **back-end track** (B) next to the **middle-end track** (M). The
-two touch different files and proofs and can proceed in parallel, one
-agent per PR.
+two mostly touch different files and proofs and can proceed in
+parallel, one agent per PR; B3 (a `Cfg` pass and a selection case) and
+the pass schedule are shared.
 
 ### 3.2 The ordered repertoire
 
@@ -857,7 +860,8 @@ states and proves it, or answers it; none changes the framework.
   labels.
 * **B4**: 64-bit division by constants needs a new high-half `Mx`
   multiply.
-* **B7**: the caller's live objects stay alive (C17 6.2.4p6) and at
+* **B7**: the caller's live objects stay alive (C17 6.2.4p6, p7 for
+  VLAs) and at
   constant addresses (6.2.4p2).
 * **Exit workloads** (section 4.2): Lua's GNU labels as values (a
   frontend change, and a `Cfg` model of indirect successors before any
@@ -871,6 +875,10 @@ states and proves it, or answers it; none changes the framework.
 ## 4. Measurement
 
 ### 4.1 What can be measured now
+
+Every `-O1` in sections 4 and 5 means a pass's enabling level once the
+levels' pipelines diverge (section 4.2); the protocol verdict stays at
+`-O1`.
 
 `lean-cc` compiles none of the thirteen protocol workloads today. The
 software tracker lists their blockers: string literals, `void *`
@@ -1076,18 +1084,22 @@ removed to pay for it without a measurement.
   milestone 10's exit needs every shipped optimisation proved under the
   concurrent theorem (PLAN.md, milestone 10), so one still open there
   is removed from every shipped configuration: the pass lists, the
-  levels' optional rules and the stages' modes (B3, B6, B7); keeping it disabled permanently
+  levels' optional rules and the stages' modes (B3, B6, B7), and a
+  baseline sequence (B2, B5) is reverted or replaced by a proved one;
+  keeping it disabled permanently
   instead would be a PLAN.md amendment.
 * **Volatile.** Once the volatile slice gives a volatile access its own
   `Cfg` instruction, with its event (COMPILER-ARCH.md, section 6), the
-  passes keep it, and every stage that can change instruction placement
-  (B2, B3, B5, B6, B7) keeps the checked correspondence of each access
-  to its instruction and its PC after relocation (PLAN.md). No pass changes the volatile accesses
+  passes keep it, and the checked correspondence of each access to its
+  instruction and its PC after relocation (PLAN.md) follows the actual
+  selection, emission and relocation of every variant, since any change
+  to the code before an access moves its PC. No pass changes the volatile accesses
   an execution performs or their order (C17 5.1.2.3p6, 6.7.3), up to
   the refinement's escapes (`Beh.Improves`): after a prefix on which the
   input has undefined behaviour (a removed dead `1/x` with `x == 0`), or
   on which the environment violated a contract, the output may do
-  anything, a volatile access included (F4, section 2.2). A pass
+  anything, and after a matching prefix the target may stop at a
+  witnessed stack fault (PLAN.md); otherwise the accesses are exact, a volatile access included (F4, section 2.2). A pass
   may still remove a volatile access in code no execution reaches, or
   copy one into an inlined body, since neither changes an execution's
   accesses.
@@ -1105,6 +1117,10 @@ removed to pay for it without a measurement.
   or assumed (M9). No pass assumes anything about a foreign function
   beyond its contract.
 * **Reproducibility** (F8).
+* **Stack bound (milestone 9).** When milestone 9's stack-bound
+  certificate exists, its bound is derived or rechecked against the
+  call graph and final frames of the configurations the link selects,
+  not reused from an earlier pipeline.
 * **Cross-repository.** B2 needs the asm library to express and print a
   forced-near branch (section 3.3), requested upstream under PLAN.md's
   cross-repository process, and first the coordinated move of the asm
@@ -1129,9 +1145,9 @@ on the micro suite, wall time once protocol workloads compile), subject
 to the compile-time caps of section 5 and the milestone targets; a pass
 that wins on its metric but breaks a cap is negative. A negative
 optimisation stays disabled until it pays for itself: a pass stays out
-of the pass list, an optional rule out of the level's rules, and an
-emission, selection or allocation change is not merged as the code every
-level emits.
+of the pass list, an optional rule out of the level's rules, an optional
+stage mode (B3, B6, B7) off at every level, and a baseline sequence
+change (B2, B5) is not merged.
 
 ## 8. The pull requests, in dependency order
 
