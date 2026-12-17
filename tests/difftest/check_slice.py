@@ -29,7 +29,9 @@ Usage: python3 -I check_slice.py [--allow fnptr,ints,bits,memcpy,const,strinit] 
   LIT;` (`unsigned char` too in both) after `;`, `{` or `}` or at the file's start,
   N a positive decimal constant of at most four digits, no leading zero,
   at least the literal's number of decoded code units (explicit zero
-  units included, the appended null not), `static` only at file scope;
+  units included, the appended null not), `static` only at file scope,
+  a file-scope `NAME[]` only if NAME is declared nowhere else (see
+  `declarators`);
   and `sizeof LIT` opening a call's arguments in a function body (whose outermost brace follows a header,
   one the generator writes, see `fn_header`): the token prefix
   `NAME ( sizeof LIT ,` (`dt_add(sizeof LIT, ...)`). Only a unit within
@@ -423,6 +425,64 @@ def fn_header(toks, k):
     return header_sig(toks, match_open(toks, k - 1), k - 1, True)
 
 
+def declarator_comma(toks, j):
+    """Whether the `,` at toks[j] separates declarators: it is outside
+    any parentheses, brackets and initialiser braces of its block item
+    (read back to `;` or a block's `{` or `}`), and a specifier precedes
+    it there."""
+    lvl, i = 0, j - 1
+    while i >= 0:
+        v = toks[i][2]
+        if v in (")", "]"):
+            lvl += 1
+        elif v in ("(", "["):
+            if lvl == 0:
+                return False
+            lvl -= 1
+        elif v == "}":
+            o, n = i, 0
+            while o >= 0:
+                n += {"}": 1, "{": -1}.get(toks[o][2], 0)
+                if n == 0:
+                    break
+                o -= 1
+            if o <= 0 or toks[o - 1][2] not in ("=", ",", "{"):
+                break
+            i = o
+        elif v == "{":
+            if lvl == 0 and i >= 1 and toks[i - 1][2] in ("=", ",", "{"):
+                return False
+            if lvl == 0:
+                break
+        elif v == ";" and lvl == 0:
+            break
+        elif lvl == 0 and v in NESTED_SPECIFIERS:
+            return True
+        i -= 1
+    return False
+
+
+def declarators(toks):
+    """The names at a declarator's position, by name: before each, past
+    any `(` and `*`, a specifier or a `,` that separates declarators
+    (see `declarator_comma`), and no enclosing `(` that follows a name
+    or `)` (a parameter list's or a call's)."""
+    out, stack = {}, []
+    for j, t in enumerate(toks):
+        v = t[2]
+        if v == "(":
+            stack.append(j >= 1 and (is_name(toks[j - 1]) or toks[j - 1][2] == ")"))
+        elif v == ")" and stack:
+            stack.pop()
+        elif is_name(t) and not any(stack):
+            i = j - 1
+            while i >= 0 and toks[i][2] in ("(", "*"):
+                i -= 1
+            if i >= 0 and (toks[i][2] in NESTED_SPECIFIERS or toks[i][2] == "," and declarator_comma(toks, i)):
+                out.setdefault(v, []).append(j)
+    return out
+
+
 def strinit_ok(toks, depth, body):
     """The indices of the tokens of the `strinit` forms (see the module
     docstring), matched token by token: the indices `check` exempts from
@@ -431,6 +491,7 @@ def strinit_ok(toks, depth, body):
     literal, and every
     other `char`, `unsigned` or `sizeof`, stays refused."""
     ok = set()
+    decls = declarators(toks)
     i = 0
     while i < len(toks):
         if toks[i][1] != "strlit":
@@ -453,7 +514,8 @@ def strinit_ok(toks, depth, body):
         elif len(v) == 4 and v[0] == "[" and v[2:] == ["]", "="] and re.fullmatch(r"[1-9][0-9]{0,3}", v[1]):
             k, n = i - 5, int(v[1])
         if k is not None and k >= 1 and is_name(toks[k]) and e < len(toks) and toks[e][2] == ";" \
-                and (n is None or n >= units):
+                and (n is None or n >= units) \
+                and not (n is None and depth[k] == 0 and decls.get(toks[k][2], [k]) != [k]):
             # The specifiers: `char` or `unsigned char`, after `static`
             # at file scope only, at the start of a block item or a
             # file-scope declaration.

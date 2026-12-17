@@ -570,8 +570,9 @@ theorem string_unit_rejected :
 /-! Arrays initialised from string literals (the strings slice, C17
 6.7.9p14, p15) are in: a string step of an automatic array
 (`InitStep.string`, checked by `compInitStep` and `strArrOk`) and the
-typed string initialiser of a static one (`StaticInit.string`, its code
-units; the startup bytes are `GlobalInit.flat`). Such
+typed string initialiser of a static one (`StaticInit.string`, the code
+units retained for the destination, see `LeanCFrontend.Elab.toStatic`;
+the startup bytes are `GlobalInit.flat`). Such
 an initialiser carries the code units and references no literal object;
 an unreferenced `Program.strings` entry the elaboration may still record
 (brace elision into a nested member) is removed by `prune`, so the unit

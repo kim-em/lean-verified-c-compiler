@@ -1691,7 +1691,8 @@ def checkStaticInit (loc : SrcPos) : StaticInit → (floats : Bool := false) →
   | .zero, _ => ok
   -- A character or wide array initialised from a string literal: its
   -- bytes are among the flattened ones, as for any other array (the
-  -- frontend's `StaticInit.string` carries the code units and references
+  -- frontend's `StaticInit.string` carries the code units retained for
+  -- the destination (see `LeanCFrontend.Elab.toStatic`) and references
   -- no literal object; an unreferenced `StringData` the elaboration may
   -- still record, through brace elision into a nested member, is removed
   -- by `prune`).
@@ -2196,17 +2197,13 @@ def strWhy (cs : Array Composite) (ty : QualType) (path : Array SubobjectStep) (
     else s!"{what} is outside the slice (the literal's {units.size} code units, {count} copied, are not a step of the semantics into {n} elements)"
   | _ => s!"{what} is outside the slice (only arrays of a known length of a non-enumerated integer type)"
 
-/-- An initialisation step of an object of type `ty`: its subobject
-exists (`C.subobject`: elements within their arrays, members that are no
-bit-fields) within the object (`initFits`); for a store's type see
-`compInitStep`, and a string step's is an array `strArrOk` admits. A zero step checks only its path and fit
-here. For typing see `Typed.initStep`. Its path also meets no array
-of arrays (`rowsOnPath`), a restriction of the intake (see
-`Typed.initStep`, which does not ask it), which keeps the slice as it was before `C.subobject` had
-paths through arrays of arrays. For the `.store` case's exemption see
-`compInitStep`; objects of types outside the slice are refused for their type (see
-`checkObjTy` and `checkCompObj`). For the zero case's volatility check
-in typing see `Typed.initStep` and `C.hasVolatile`. -/
+/-- An initialisation step of an object of type `ty`: for what each case
+asks see its branch below (`C.subobject`, `initFits`, `rowsOnPath`,
+`strArrOk`, and the `.store` case's exemption for objects of types
+outside the slice, refused for their type by `checkObjTy` and
+`checkCompObj`). `rowsOnPath` is a restriction of the intake that
+`Typed.initStep` does not ask. For typing see `Typed.initStep` (for the
+zero case's volatility check, with `C.hasVolatile`). -/
 def compInitStep (cs : Array Composite) (loc : SrcPos) (ty : QualType) : InitStep → (floats : Bool := false) → Result
   | .store path v, fl =>
     (if rowsOnPath cs ty path.toList then

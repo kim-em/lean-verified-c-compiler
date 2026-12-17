@@ -14,9 +14,9 @@ fill of the elements left over, `StrFill`) runs as `ZeroRunS` says (see
 there and `MemEq`).
 
 * bytes: for the round trip of `C.natOfBytes bs` see
-  `bytesOfInt_natOfBytes`, so a piece's constant is stored as its bytes
-  (`piece_encode`); for `C.strInitBytes` and `strData` see
-  `strInitBytes_split`;
+  `bytesOfInt_natOfBytes`; for a piece's constant's chunk and encoding
+  see `piece_encode` (its store, `zgood_strSt`); for `C.strInitBytes`
+  and `strData` see `strInitBytes_split`;
 * runs without C: the pieces (`zgood_strSt`), then the zero fill
   (`zgood_zero_u`);
 * `strH`, and `zeroH` with it.
@@ -105,7 +105,8 @@ theorem strInitBytes_split (w : Nat) (units : Array Nat) {count n : Nat} (h : co
 theorem pieceLen_le {n : Nat} (h : 0 < n) : pieceLen n ≤ n := by
   unfold pieceLen; split <;> (try split) <;> (try split) <;> omega
 
-/-- **A piece's constant** of the bytes `p` is stored as `p`. -/
+/-- **A piece's constant** of the bytes `p`: its chunk, and its encoding
+as `p` (for its store see `zgood_strSt`). -/
 theorem piece_encode {p : List (BitVec 8)} {w : Bits} (hw : bitsOf (8 * p.length) = some w) :
     Cfg.chunkOf (.int w false) = .int p.length false ∧
       C.Mem.encode (.int p.length false)

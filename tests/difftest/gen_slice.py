@@ -654,7 +654,7 @@ class Gen:
         """A string literal and its units without the null: letters,
         digits, spaces, and octal escapes of three digits or hex escapes
         of two, each hex escape followed by `""`: the first quote closes
-        the escape's token and the second opens the next adjacent literal
+        the string-literal token containing the escape and the second opens the next adjacent literal
         (`"\\x41""F"`; at the run's end that next literal is empty;
         6.4.5p5), so that a hex digit after it is not part of it."""
         r = self.r

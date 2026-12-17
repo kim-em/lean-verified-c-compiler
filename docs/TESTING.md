@@ -259,8 +259,8 @@ included), `char s[N]` with `N` the literal's length (the null dropped,
 C17 6.7.9p14), its length plus one (the null fits exactly) or larger
 (the rest zero-filled, 6.7.9p21), the literals made of
 letters, digits, spaces, three-digit octal escapes and two-digit hex
-escapes (each followed by `""`: the first quote closes the escape's
-token and the second opens the next adjacent literal, `"\x41""F"`, so that a
+escapes (each followed by `""`: the first quote closes the
+string-literal token containing the escape and the second opens the next adjacent literal, `"\x41""F"`, so that a
 hex digit after it is not part of it, an empty one at the run's end,
 `"\x41"""`). The arrays are only
 read. The reads in generated expressions go through `dt_idx`, which
@@ -278,15 +278,18 @@ expression reading the byte may still change an earlier printed value). `sizeof`
 is a `size_t` (6.5.3.4p5), converted to `int` by `dt_add`'s parameter
 (a small value, so the conversion keeps it). With `--allow strinit`
 (`difftest.py` passes it for `+strinit`), the lexical check admits the
-token patterns below, which cover the generator's output (and some
-sources it never writes, `char a[9999] = "\000";` say), matched token by
+token patterns below, which cover the generator's output for the
+feature mixes the self-tests generate (not a unit whose headers are
+another feature's, `+fnptr`'s say) and some sources it never writes
+(`char a[9999] = "\000";` say), matched token by
 token (`check_slice.strinit_ok`), and nothing it would have to parse:
 - `char NAME[] = LIT;` or `char NAME[N] = LIT;` (`unsigned char` too)
   after `;`, `{` or `}` or at the file's start, `static` before it
   at file scope only, with `N` a positive decimal constant of at most
   four digits, no leading zero, at least the literal's number of
   decoded code units (explicit zero units included, the appended null
-  not);
+  not), and a file-scope `NAME[]` only if `NAME` is declared nowhere
+  else (see `check_slice.declarators`);
 - `sizeof LIT` opening a call's arguments in a function body (whose
   outermost brace follows a header the generator writes, see
   `check_slice.fn_header`; braces nested inside the body, a compound

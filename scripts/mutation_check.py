@@ -9617,7 +9617,7 @@ MUTATIONS += [
                  "  | .string _, _ => reject \"slice.init\" loc \"string initialisers are outside the slice\"\n")],
          test=(INTAKE_TESTS, "static_string_init_accepted")),
     dict(id="stri-slice-arrok",
-         what="Slice.compInitStep: a string step is not checked against Step.initString's premises",
+         what="Slice.compInitStep: strArrOk not asked",
          file=SLICE,
          hunks=[("    | some (off, sty) => if initFits cs ty off sty && strArrOk cs ty path sty units count then ok else\n",
                  "    | some (off, sty) => if initFits cs ty off sty then ok else\n")],

@@ -239,8 +239,8 @@ those with a floating computation type have none yet), string literals as
 expressions in the intake (the semantics has their rules: *String
 literals*; the intake accepts only arrays initialised from them, and
 operands the frontend folds away, `sizeof "abc"`, whose unused literal
-`prune` removes; an evaluated use, which needs the literal's object, is
-refused), compound literals and
+`prune` removes; a literal expression retained after pruning, even in a
+branch that never executes, is refused), compound literals and
 statement expressions in the intake (the semantics has their rules: *Compound literals and statement
 expressions*), the builtins other than those of *Builtins*,
 atomics (the semantics has their rules: *Atomics*; the
