@@ -37,10 +37,12 @@ What remains of each milestone that is not done, and what it waits on:
   `const`/`restrict` on slice types, `do`/`for`, `switch`/`goto`,
   structure layout and member access, and the bit-count, overflow,
   `trap`/`unreachable` and constant-size `memcpy` builtins. The C
-  semantics of every other sub-slice is on main, except enumerated
-  objects, which are outside its domain (only enums at the ABI boundary
-  are modelled). Left: enumerated types (semantics, compiler and
-  intake); and the compiler and intake for `__int128` and
+  semantics of every other sub-slice is on main, with two gaps:
+  enumerated objects and their ordinary integer conversions are outside
+  it (enums at the ABI boundary and enum conversions with floating and
+  complex types are in), and initialising a member of a volatile
+  structure has no volatile event (open issue #289; the intake refuses
+  it). Left: those gaps; and the compiler and intake for `__int128` and
   `unsigned __int128`, the `_Bool` follow-ups (parameters in
   definitions, compound assignment; open issue #54), structures and
   unions as values and under the ABI (the ABI relation, decision 50:
@@ -52,13 +54,17 @@ What remains of each milestone that is not done, and what it waits on:
 - **5.** The Autoconf, CMake and Meson toy projects build and pass
   their tests, with two workarounds (*Available*, below). Left: the rest
   of the driver flag set (`-shared` and `-fPIC` wait on milestone 6,
-  `-g` on milestone 11), and the pinned real projects, which fail cleanly
-  (`docs/TESTING.md`, *Build systems*): expat at configure, on
-  Autoconf's C99 probe, which has a VLA (milestone 9); zlib at the
-  intake (structures, initialisers, string literals); inih on
-  `-fvisibility=hidden`, which the driver refuses (open issue #245),
-  then at the intake. Waits on milestone 4's slices, string literals (#226),
-  `void *` (#221), VLAs and hidden visibility.
+  `-g` on milestone 11, and `-O0` running no optional pass on milestone
+  8's first PR), and the pinned real projects (`docs/TESTING.md`,
+  *Build systems*). lean-cc refuses those with reasons: expat at
+  configure, on Autoconf's C99 probe, which has a VLA (milestone 9);
+  zlib at the intake (structures, initialisers, string literals); inih
+  on `-fvisibility=hidden`, which the driver refuses (open issue #245),
+  then at the intake. The harness's own checks on them fail on main,
+  because it does not count intake diagnostics without a location
+  (#305 fixes that). Waits on milestone 4's slices, arrays initialised
+  from string literals (#226) and then string literals as expressions
+  (not yet begun), `void *` (#221), VLAs and hidden visibility.
 - **6.** PIE is done. Left: the PIC shared-library series of
   `docs/design/CODE-MODELS.md` section 10. PR 2, `PT_GNU_RELRO`, is
   #304; then come the compiler's local aliases, the shared-object
@@ -69,9 +75,11 @@ What remains of each milestone that is not done, and what it waits on:
   `docs/design/OPT.md`. Left: every optimisation, each proved or with a
   proved validator, until the runtime, code-size and compile-time
   targets are met. The slices wait on the design. The protocol can
-  first give a verdict once every pinned workload compiles: after
-  milestone 9's VLAs and atomics, a checked `-Wl,-E`, and computed
-  `goto` in the frontend (for the Lua workloads).
+  first give a verdict once every pinned workload compiles: after the
+  rest of milestone 4 (strings, `void *`, varargs), milestone 9's VLAs
+  and atomics, a checked `-Wl,-E`, and computed `goto` for the Lua
+  workloads (in lean-c-frontend, kim-em/lean-c-frontend#229, then a
+  compiler slice here).
 - **9.** The C semantics of VLAs and `alloca`, TLS, atomics under the
   sequential semantics, inline assembly and `float`/`double _Complex`
   is on main; the intake refuses all of them. Left: their compiler
@@ -112,13 +120,15 @@ is designed separately in #293.
 All of these are open PRs. PRs already described under a milestone or
 an issue above or below are only listed here.
 
-- Next to merge: #307 (floats 3b-2h4, the expression step proved at
-  either intake flag), then #298 (`lvcc-compile`, #290 item 1).
+- Next to merge: #307 (floats 3b-2h4, the non-call expression steps
+  proved at either intake flag; calls, the statement simulation and
+  totality stay at floats off), then #298 (`lvcc-compile`, #290 item 1).
 - #294: repin lean-c-frontend `521a0a90` (the `LeanCFrontend` rename)
   and lean-verified-asm `d905d0e3`.
 - #305: makes hosted CI on main pass again (it fails on main now).
-- #270: tracker package rows and only-blocker display; #311, stacked on
-  it, adds per-unblocker demo programs.
+- #270: tracker package rows and only-blocker display; #311 (draft),
+  stacked on it, adds per-unblocker demo programs and waits on an
+  intake-diagnostic change.
 - Designs: #267 (the choice oracle: evaluation order, indeterminate
   values; its proposed `Correctness.lean` text waits on Kim), #280 (the
   C17 profile, part 2: typed blocks, abstract bytes, atomic
@@ -162,7 +172,9 @@ Every issue here is open.
   placement at a call as a resource fault rather than undefined
   behaviour, so that unbounded or very deep recursion keeps its
   guarantees. A follow-up comment extends it to deep but terminating
-  recursion. Awaiting a maintainer answer.
+  recursion. The draft design PR #312 proposes dropping the placement
+  bound for unrevealed blocks and awaits a design choice; open issue
+  #313 tracks the case of revealing an address with none left.
 - **#269**: follow lean-c-frontend's `CFrontend` to `LeanCFrontend`
   rename. The open PR #294 does it.
 - **#258** and **#215**: C input on lean-c-frontend's built-in
@@ -183,8 +195,8 @@ Every issue here is open.
   frontend integration fixtures), **#5** (the shared SysV classifier's
   interface questions, answered), **#118** (lean-verified-asm's program
   type and printer, which the compiler emits through; no reply), and
-  **#46** (lean-hardware-float's milestone 19 renames, merged upstream;
-  nothing needed until the next float-library bump), **#25** and
+  **#46** (lean-hardware-float's milestone 19 renames, already in the
+  pinned `030807f8`), **#25** and
   **#33** (the asm and float-library renames, both in
   `lake-manifest.json`), and **#63** (the coordinated v4.37.0 bump,
   superseded: main is on v4.38.0-rc1).
@@ -232,11 +244,12 @@ What works on main:
   lean-cc units (compiled in the same invocation or carried by their
   unit records) have code or data: freestanding links (non-PIE) and
   links with the host C library (`-z now`), PIE or not (the host gcc's
-  default, or `-pie`/`-no-pie`). Not checked: a hosted `-static` link,
-  a link whose effective linker flags ask for lazy binding, a partial
-  link (`-r`), and a final link with no lean-cc unit or only
-  declarations; each gets a note, or a refusal under
-  `-fvcc-require-image-check` (`docs/TRUST.md`).
+  default, or `-pie`/`-no-pie`). Not checked, with a note or a refusal
+  under `-fvcc-require-image-check`: a hosted `-static` link, a link
+  whose effective linker flags ask for lazy binding, and a final link
+  with no lean-cc unit or only declarations (`docs/TRUST.md`). A
+  partial link (`-r`) makes an object, not an image; it is checked
+  where the object is finally linked.
 - **The C semantics** (`VerifiedCCSpec/C/`, `docs/C-SEMANTICS.md`) of
   the intake, plus, ahead of the compiler, structures and unions as
   values, bit-fields, floating point, varargs, volatile, the builtins,
@@ -247,7 +260,8 @@ What works on main:
   tests an Autoconf, a CMake and a Meson project with `CC=lean-cc`, and
   their programs pass the linked-image check at link time. Two defaults
   still fail and are worked around: Autoconf is configured as a cross
-  build (its cross-compilation probe uses `FILE *`), and Meson runs
+  build (its cross-compilation probe is refused for its string
+  literals), and Meson runs
   with `-Db_staticpic=false -Ddebug=false` (`docs/TESTING.md`,
   *Build systems*). The recheck from unit records alone
   (`--check-image`) fails on main for the Autoconf and Meson programs:
@@ -258,7 +272,9 @@ What works on main:
   (`docs/design/MUTATIONS.md`), and `tests/run.sh` with `--only` and
   `--list` (`docs/TESTING.md`).
 - **The software tracker**, a GitHub Pages site (`docs/TRACKER.md`):
-  what `lean-cc` compiles, and what unblocks the rest.
+  what `lean-cc` compiles, and what unblocks the rest. Its published
+  results are from an earlier main (`653d16dad`), because its job has
+  not succeeded since.
 - **The benchmark protocol** (`docs/BENCHMARKS.md`, `bench/`) and its
   nightly runs on the pinned machine.
 
