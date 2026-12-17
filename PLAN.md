@@ -1337,9 +1337,12 @@ frontend, report it to `lean-c-frontend` as an issue.
       path-based pruning safe: `#line` can give a user definition a
       system header's presumed file name, so until per-definition origins
       exist, the first-exit API keeps every definition whose origin it
-      cannot establish from the occurrence list (it prunes only those
-      whose presumed file and occurrence agree), or refuses the unit; it
-      never drops one by `loc.file` alone. The rule applies to occurrence-bearing
+      cannot establish from the occurrence list (agreement of a
+      definition's presumed file with a genuine system occurrence is not
+      origin evidence, since `#line` after including that header can give
+      a user definition its name), so it prunes no definition whose
+      system origin is not established independently of its path, or
+      refuses the unit; it never drops one by `loc.file` alone. The rule applies to occurrence-bearing
       inputs (a frozen unit, or the pinned-environment driver mode;
       frozen units on the published freeze, before the origins, use
       #293's interim classification instead, a scoped exception it owns,
@@ -1861,8 +1864,12 @@ frontend, report it to `lean-c-frontend` as an issue.
         lives in the checked link and load resolution. The source side changes too: slice intake
         (`Slice.checkAttrs`) refuses visibility attributes today, so it
         admits them, a prerequisite of the annotated Lake fixture, and
-        `C.Linked.WF` (which already accepts annotated definitions)
-        keeps its rule for references to non-default-visibility symbols, with the same
+        `C.Linked.WF` rejects them too (`noFunAttrs`, `noObjAttrs`): the
+        non-default visibility rule is on `Linked.ResolveOK`, which
+        produces an attribute-free program, so visibility resolution
+        for the checked `lld` profile, with the theorem's source premise
+        taken on the resolved program, is a further prerequisite of that
+        fixture, with the same
         rules for interposition and for which symbols the environment
         can reach, so that annotated files stay under the theorem. Each
         unit's effective default visibility (from `-fvisibility=`) and
@@ -2191,7 +2198,10 @@ frontend, report it to `lean-c-frontend` as an issue.
         `lean_run_main`, which `Slice.checkFunType` refuses today and which
         neither erasure nor environment-supplied pointers cover), tested
         with the unmodified emitted `main`, for EmitC's output (*Lean's
-        emitted C*), and the modelled RELRO pages, for the Lake PIE link;
+        emitted C*; `leanc`'s flags compile it with `-fPIC`, and #266's
+        first PIC slice refuses taking the external `run_main`'s address,
+        so the emitted-C executable jobs are pinned to `-fPIE` until that
+        refusal is lifted), and the modelled RELRO pages, for the Lake PIE link;
       - `noreturn` declarations in the intake: `lean.h` declares the
         `lean_internal_panic*` functions `LEAN_NORETURN`
         (`__attribute__((noreturn))`), and `Slice.checkFunction` refuses
