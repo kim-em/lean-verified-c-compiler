@@ -311,10 +311,14 @@ does, in milestone 3.
 
 `scripts/exe-imports.sh` (run by `scripts/audit.sh`) checks that the
 import closure of lean-cc's root module (lakefile.toml's `lean_exe`)
-contains no test module (a name component containing `Tests`) and not the
-umbrella `VerifiedCC`, which imports them all. Lean runs every module's
-initialisers, closed terms included, at each start of the program: through
-`import VerifiedCC` in `Driver/Main.lean`, the complex tests of #167
-(`VerifiedCC/C/SemTestsComplex.lean`) cost about 1.8 s per lean-cc
-invocation, and hosted CI ran about ten times slower. The self-test refuses
-a test module imported transitively and the umbrella, each for its reason.
+contains no test module (a name component containing `Tests`, or the
+witness probes' `VerifiedCC.Spike.WitnessCheck` and `WitnessProbes`) and
+not the umbrella `VerifiedCC`, which imports the VerifiedCC library's test
+modules (the `Tests` library's roots, such as `DriverTests`, are separate).
+At each start of the program Lean runs every module's initialisers, which
+compute its closed values (an elaboration-time `#guard` is not rerun):
+through `import VerifiedCC` in `Driver/Main.lean`, the closed values of the
+complex tests of #167 (`VerifiedCC/C/SemTestsComplex.lean`) cost about
+1.8 s per lean-cc invocation, and hosted CI ran about ten times slower. The
+self-test refuses a test module imported transitively, a witness module
+and the umbrella, each for its reason.

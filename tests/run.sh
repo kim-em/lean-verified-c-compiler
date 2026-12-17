@@ -92,6 +92,10 @@ fail() { fails=$((fails+1)); echo "FAIL $1"; }
 # Under pipefail, `PRODUCER | grep -q` fails with the producer's SIGPIPE
 # (exit 141) when grep stops at a match while the producer still writes.
 has() { local r; grep -q "$@"; r=$?; cat > /dev/null; return $r; }
+# after PREFIX: the rest of each line of standard input that begins with
+# the literal string PREFIX (a path, which may hold regex characters), so
+# that only the rest is matched as a pattern.
+after() { local l; while IFS= read -r l || [ -n "$l" ]; do case $l in "$1"*) printf '%s\n' "${l#"$1"}" ;; esac; done; }
 
 [ -x "$cc" ] || { echo "lean-cc not built; run lake build"; exit 1; }
 # A stale lean-cc (left over from an earlier build, when the current
@@ -884,15 +888,15 @@ sep_checked "objects compiled elsewhere, with a relative -I" "$sl/app" "$sl/a.o"
 #     a link whose output path is relative, and a --check-image of it from a
 #     third directory by a relative path, both still find the output and the
 #     recorded sources.
-mkdir -p "$sl/third"
+mkdir -p "$sl/deep/third"
 (cd "$sl" && "$cc" -fvcc-require-image-check a.o b.o -o app-rel) 2>"$out/stage.err" \
   && { "$sl/app-rel" > /dev/null; [ $? = "$exp_rc" ]; } \
-  && (cd "$sl/third" && "$cc" --check-image=../app-rel) 2>>"$out/stage.err" \
-  && rm -rf "$sl/third/xdg" "$sl/src/xdg" \
-  && (cd "$sl/third" && XDG_CACHE_HOME=xdg "$cc" --check-image=../app-rel) 2>>"$out/stage.err" \
-  && [ -d "$sl/third/xdg/cfrontend" ] && [ ! -e "$sl/src/xdg" ] \
-  && mkdir -p "$sl/third/tz/Vcc" && cp /usr/share/zoneinfo/UTC "$sl/third/tz/Vcc/Zone" \
-  && (cd "$sl/third" && env -u SOURCE_DATE_EPOCH TZDIR=tz TZ=Vcc/Zone "$cc" --check-image=../app-rel) 2>>"$out/stage.err" \
+  && (cd "$sl/deep/third" && "$cc" --check-image=../../app-rel) 2>>"$out/stage.err" \
+  && rm -rf "$sl/deep/third/xdg" "$sl/src/xdg" \
+  && (cd "$sl/deep/third" && XDG_CACHE_HOME=xdg "$cc" --check-image=../../app-rel) 2>>"$out/stage.err" \
+  && [ -d "$sl/deep/third/xdg/cfrontend" ] && [ ! -e "$sl/src/xdg" ] \
+  && mkdir -p "$sl/deep/third/tz/Vcc" && cp /usr/share/zoneinfo/UTC "$sl/deep/third/tz/Vcc/Zone" \
+  && (cd "$sl/deep/third" && env -u SOURCE_DATE_EPOCH TZDIR=tz TZ=Vcc/Zone "$cc" --check-image=../../app-rel) 2>>"$out/stage.err" \
   && pass "separate link: a link with a relative -o, and --check-image of it from a third directory by a relative path (a relative XDG_CACHE_HOME or TZDIR is the caller's)" \
   || fail "separate link: relative -o and --check-image from a third directory: $(head -3 "$out/stage.err")"
 #     A recorded directory that is gone: the replay cannot enter it and
@@ -905,50 +909,9 @@ rm -f "$sl/gone/app"
 if (cd "$sl/gone/src" && "$cc" -c -Iinc "$sl/gone/keep/a.c" -o "$sl/gone/a.o") 2>"$out/stage.err" \
    && rm -rf "$sl/gone/src" \
    && ! "$cc" -fvcc-require-image-check "$sl/gone/a.o" "$sl/b.o" -o "$sl/gone/app" 2>"$out/stage.err" \
-   && has "its working directory $(cd "$sl" && pwd -P)/gone/src cannot be entered" < "$out/stage.err" && [ ! -e "$sl/gone/app" ]; then
+   && has -F "its working directory $(cd "$sl" && pwd -P)/gone/src cannot be entered" < "$out/stage.err" && [ ! -e "$sl/gone/app" ]; then
   pass "separate link: a recorded directory that is gone is refused (cannot be entered), and nothing is published"
 else fail "separate link: a gone recorded directory: $(head -3 "$out/stage.err")"; fi
-#     The caller's directory replaced at its path during the replay (by a
-#     gcc that the replay's preprocessor script runs in the recorded
-#     directory, only once the real link has run: its output, the staged
-#     .lean-cc-* file, written; claimed once with an atomic mkdir, as the
-#     probe runs several at once): lean-cc stops at once, writing neither
-#     the output nor a relative time report in either directory, also
-#     when its standard error cannot be written (/dev/full). Paths are
-#     physical (the replay's script enters the recorded directory with
-#     cd -P); the runs' scratch, which the immediate exit leaves, is a
-#     private TMPDIR of the test's, removed after.
-slp=$(cd "$sl" && pwd -P)
-mkdir -p "$sl/rgcc"
-python3 -I - "$slp" "$(command -v gcc)" > "$sl/rgcc/gcc" <<'PY'
-import shlex, sys
-sl, gcc = sys.argv[1:]
-q = shlex.quote
-d, src, caller = sl + "/rgcc", sl + "/src", sl + "/caller"
-print(f"""#!/bin/sh
-if [ "$PWD" = {q(caller)} ]; then
-  out=; prev=; for a in "$@"; do [ "$prev" = -o ] && out=$a; prev=$a; done
-  {q(gcc)} "$@"; rc=$?
-  case "$out" in */.lean-cc-*/*) [ $rc = 0 ] && [ -s "$out" ] && : > {q(d + "/linked")} ;; esac
-  exit $rc
-fi
-if [ "$PWD" = {q(src)} ] && [ -e {q(d + "/linked")} ] && mkdir {q(d + "/done")} 2>/dev/null; then
-  mv {q(caller)} {q(caller + ".old")} && mkdir {q(caller)}
-fi
-exec {q(gcc)} "$@"
-""")
-PY
-chmod +x "$sl/rgcc/gcc"
-rcs=
-for e in "$out/stage.err" /dev/full; do
-  rm -rf "$sl/caller" "$sl/caller.old" "$sl/rgcc/done" "$sl/rgcc/linked" "$sl/rtmp"; mkdir "$sl/caller"; mkdir -m 0700 "$sl/rtmp"
-  (cd -P "$sl/caller" && TMPDIR="$slp/rtmp" PATH="$sl/rgcc:$PATH" "$cc" -fvcc-require-image-check ../a.o ../b.o -o app --time-report=rep.jsonl) 2>"$e"; rcs="$rcs $?"
-  [ -e "$sl/rgcc/linked" ] && [ -d "$sl/rgcc/done" ] && [ -d "$sl/caller.old" ] && [ -z "$(ls -A "$sl/caller")" ] && [ -z "$(ls -A "$sl/caller.old")" ] || rcs="$rcs wrote"
-  [ "$e" = /dev/full ] || has "was replaced during the replay; stopping before any other write" < "$e" || rcs="$rcs no-message"
-  rm -rf "$sl/rtmp"
-done
-[ "$rcs" = " 1 1" ] && pass "separate link: the caller's directory replaced during the replay after the link stops lean-cc, with nothing written (stderr writable or full)" \
-  || fail "separate link: the caller's directory replaced during the replay:$rcs $(head -3 "$out/stage.err")"
 #     A gcc object among them is foreign, as before.
 gcc -c "$fx/b.c" -o "$sl/gb.o"
 sep_checked "a lean-cc object with a gcc object (foreign)" "$sl/app-g" "$sl/a.o" "$sl/gb.o"
@@ -2293,14 +2256,14 @@ done
 printf 'typedef int F(void);\nint main(void) { for (int x = 0; x < 1; x++) for (F g; 0;) ; return 0; }\n' > "$out/forfn.c"
 for m in -fsyntax-only -c; do
   if "$cc" -std=c17 $m "$out/forfn.c" -o "$out/forfn.o" 2>"$out/s1.err" || gcc -std=c17 -fsyntax-only "$out/forfn.c" 2>/dev/null; then fail "intake: forfn.c must be rejected by lean-cc $m and gcc"
-  else grep -q "^$out/forfn.c:2:.*\[stmt\.for-decl\]" "$out/s1.err" && grep -q "for' loop initial declaration declares no object" "$out/s1.err" && grep -q "^lean-cc: $out/forfn.c: rejected by lean-c-frontend$" "$out/s1.err" && [ ! -e "$out/forfn.o" ] \
+  else after "$out/forfn.c:" < "$out/s1.err" | has "^2:.*\[stmt\.for-decl\]" && grep -q "for' loop initial declaration declares no object" "$out/s1.err" && grep -qxF "lean-cc: $out/forfn.c: rejected by lean-c-frontend" "$out/s1.err" && [ ! -e "$out/forfn.o" ] \
     && pass "intake: a function declared in a for clause 1 is rejected by the frontend ($m), as by gcc" || fail "intake: forfn.c $m: $(head -3 "$out/s1.err")"; fi
 done
 printf 'int main(void) { for (int x = 0, g(void); x < 1; ++x) ; return 0; }\n' > "$out/forfnmix.c"
 for m in -fsyntax-only -c; do
   if "$cc" -std=c17 $m "$out/forfnmix.c" -o "$out/forfnmix.o" 2>"$out/s1.err" || gcc -std=c17 -fsyntax-only "$out/forfnmix.c" 2>/dev/null; then fail "intake: forfnmix.c must be rejected by lean-cc $m and gcc"
-  else grep -q "^$out/forfnmix.c:1:34: error: .*(C17 6.8.5p3).*\[stmt\.for-decl\]" "$out/s1.err" \
-      && grep -q "^lean-cc: $out/forfnmix.c: violates a constraint (C17 6.8.5p3) that the elaborated program no longer shows$" "$out/s1.err" && [ ! -e "$out/forfnmix.o" ] \
+  else after "$out/forfnmix.c:" < "$out/s1.err" | has "^1:34: error: .*(C17 6\.8\.5p3).*\[stmt\.for-decl\]" \
+      && grep -qxF "lean-cc: $out/forfnmix.c: violates a constraint (C17 6.8.5p3) that the elaborated program no longer shows" "$out/s1.err" && [ ! -e "$out/forfnmix.o" ] \
     && pass "intake: a function declared beside an object in a for clause 1 is rejected by the driver's check ($m), as by gcc" || fail "intake: forfnmix.c $m: $(head -3 "$out/s1.err")"; fi
 done
 printf 'typedef int I;\nint main(void) { int s = 0; for (register I i = 0, j = 2; i < j; i++) s += i; return s; }\n' > "$out/forobj.c"
@@ -2536,7 +2499,11 @@ printf '#define T int\n' > "$out/inc.h"
   || { grep -q "not supported with C input" "$out/s1.err" && pass "intake: unsupported preprocessor option refused" || fail "intake: -isystem message"; }
 # -std= takes the frontend's dialects (PLAN.md), C99 among them; C89,
 # which gcc has and the frontend does not, is refused.
-"$cc" -fsyntax-only -std=c99 "$s1/accept/control.c" && pass "intake: -std=c99 accepted" || fail "intake: -std=c99"
+# -std=c99 is taken, as the frontend's C99 (__STDC_VERSION__ 199901L),
+# not dropped: the same file fails without it.
+printf '#if __STDC_VERSION__ != 199901L\n#error not C99\n#endif\nint main(void) { return 0; }\n' > "$out/c99.c"
+"$cc" -fsyntax-only -std=c99 "$out/c99.c" 2>"$out/s1.err" && ! "$cc" -fsyntax-only "$out/c99.c" 2>/dev/null \
+  && pass "intake: -std=c99 accepted, as C99 (__STDC_VERSION__ == 199901L)" || fail "intake: -std=c99: $(head -3 "$out/s1.err")"
 "$cc" -fsyntax-only -std=c89 "$s1/accept/control.c" 2>"$out/s1.err" && fail "intake: -std=c89 must be refused" \
   || { grep -q "^lean-cc: unsupported dialect '-std=c89'$" "$out/s1.err" && pass "intake: a dialect the frontend lacks (-std=c89) is refused" || fail "intake: -std=c89 message: $(head -3 "$out/s1.err")"; }
 "$cc" -fsyntax-only -std=c11 "$s1/accept/control.c" && pass "intake: -std=c11 accepted" || fail "intake: -std=c11"

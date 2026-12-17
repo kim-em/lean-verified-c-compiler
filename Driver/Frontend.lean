@@ -19,8 +19,9 @@ import VerifiedCC.Compile.Lower
 # C input through `lean-c-frontend`
 
 A `.c` input is preprocessed, parsed and elaborated by `lean-c-frontend`
-(`CFrontend.elaborateFile`, with the host `gcc` as its external
-preprocessor), and the elaborated program is then checked against the
+(`CFrontend.elaborateFile`, with its built-in preprocessor, its default;
+the host `gcc` is the frontend's probe of the host compiler, and does the
+driver's explicit preprocessing, `-E` and `-M`), and the elaborated program is then checked against the
 source domain: the decidable source predicates that `lower` itself
 decides (`Compile.sourceCheck`: the first slice, `Slice.check`, its
 bounds, `Bounds.check`, its symbol names, `Names.check`, and the facts
@@ -269,7 +270,7 @@ def frontendOptions (o : Options) : Except String CFrontend.Options := do
     | none => pure Dialect.default
     | some s => match Dialect.parse? s with
       | some d => pure d
-      | none => throw s!"lean-cc: '-std={s}' is not supported with C input by lean-c-frontend (it accepts c11, c17, c23 and their gnu forms)"
+      | none => throw s!"lean-cc: '-std={s}' is not supported with C input by lean-c-frontend (it accepts c99, c11, c17, c23 and their gnu forms)"
   let noWarnings := o.cppFlags.contains "-w"
   -- The frontend has no option making warnings errors; refuse the flags
   -- that would, rather than report success where GCC fails.

@@ -195,21 +195,23 @@ def shQuote (s : String) : String := "'" ++ s.replace "'" "'\\''" ++ "'"
 /-- The environment variables with which GCC's preprocessor writes a
 dependency file that no option names (`Driver.depEnvVars`): cleared for
 the replay's preprocessor (PR 61's first review), so that a replay
-writes nothing. -/
+writes no dependency file (it may still write the frontend's own headers,
+`callerDirVars`, and its private scratch). -/
 def replayClearedEnv : List String := ["DEPENDENCIES_OUTPUT", "SUNPRO_DEPENDENCIES"]
 
 /-- The script through which the replay runs the frontend's external
-preprocessor `cc` (`CFrontend.Options.hostCC`): in the recorded working
-directory `cwd`, with `replayClearedEnv` cleared, so that the source path
-and the arguments, passed as they were spelled, read as they did at the
-compile (`-include` looking in the working directory first, `__FILE__`
-spelled as given; PR 61's first review). The external preprocessor is
-the frontend's probe of the host compiler and the dependency listing
-(`replayDeps`); the built-in one, which elaborates the replay, reads in
-the recorded directory through `withRecordedCwd`. -/
-def replayCppScript (cwd cc : String) : String :=
+preprocessor `cc` (`CFrontend.Options.hostCC`), with `replayClearedEnv`
+cleared. It runs in the directory the replay has entered
+(`withRecordedCwd`), which it inherits: the recorded one, so that the
+source path and the arguments, passed as they were spelled, read as they
+did at the compile (`-include` looking in the working directory first,
+`__FILE__` spelled as given; PR 61's first review), in the same directory
+as the built-in preprocessor, which elaborates the replay (no second
+entry by path). The external preprocessor is the frontend's probe of the
+host compiler and the dependency listing (`replayDeps`). -/
+def replayCppScript (cc : String) : String :=
   "#!/bin/sh\n" ++ String.join (replayClearedEnv.map (s!"unset {·}\n")) ++
-    s!"cd -P -- {shQuote cwd} || exit 1\nexec {shQuote cc} \"$@\"\n"
+    s!"exec {shQuote cc} \"$@\"\n"
 
 /-- The frontend's options for the record `r`: its options decoded and
 validated as the driver validates a compile's (`frontendOptions`, the
@@ -240,14 +242,6 @@ def withRecordedSearchPaths {α : Type} (r : UnitRecord.Record) (act : IO α) : 
   finally
     for (v, val) in saved do set v val
 
-/-- The device and inode of the working directory (`stat -L -c %d:%i .`),
-or none if `stat` cannot say. -/
-def cwdId : IO (Option String) := do
-  let out ← IO.Process.output { cmd := "stat", args := #["-L", "-c", "%d:%i", "--", "."],
-                                env := #[("LC_ALL", some "C")] }
-  let id := out.stdout.trimAscii.toString
-  return if out.exitCode == 0 && !id.isEmpty then some id else none
-
 /-- The variables naming directories of the caller's that the replay's
 frontend reads: where it writes its own headers
 (`CFrontend.Headers.directory`: `XDG_CACHE_HOME`, else `HOME`; the
@@ -270,27 +264,21 @@ directory). -/
 def callerDirVars : List String := ["XDG_CACHE_HOME", "HOME", "TZDIR"]
 
 /-- Run `act` in the record `r`'s working directory, and return to the
-driver's afterwards, or say why that directory cannot be entered or the
-driver's cannot be returned to. The frontend's built-in preprocessor (its
-default, `CFrontend.Options.cpp`) reads the source, the `-include` files
-and the relative directories of `-I` and of the include-path variables
-against the process's working directory, and the frontend's options have
-none, so the replay runs in the recorded one: the paths are read as
-spelled, as at the compile, and `__FILE__` is spelled as given.
-
-What is the caller's stays the caller's: a relative `XDG_CACHE_HOME`,
-`HOME` or `TZDIR` (`callerDirVars`) is read against the driver's
-directory for the replay, and set back afterwards; and the directory
-returned to must be the one left (its device and inode, `cwdId`). If it
-is not, or cannot be returned to, lean-cc stops at once (exit status 1,
-`IO.Process.exit`, so that no `finally` of the caller's writes a relative
-path such as the time report in another directory); its scratch
-directories are then left in the stable root. Within `act`, no path
-relative to the caller's directory may be resolved. -/
+driver's afterwards, or say why that directory cannot be entered. The
+frontend's built-in preprocessor (its default, `CFrontend.Options.cpp`)
+reads the source, the `-include` files and the relative directories of
+`-I` and of the include-path variables against the process's working
+directory, and the frontend's options have none, so the replay runs in
+the recorded one: the paths are read as spelled, as at the compile, and
+`__FILE__` is spelled as given. A relative `XDG_CACHE_HOME`, `HOME` or
+`TZDIR` (`callerDirVars`) is the caller's: it is read against the
+driver's directory for the replay, and set back afterwards. Within `act`,
+no path relative to the caller's directory may be resolved. A directory
+replaced during the build is outside what lean-cc defends against
+(docs/DRIVER.md). -/
 def withRecordedCwd {α : Type} (r : UnitRecord.Record) (act : IO (Except String α)) :
     IO (Except String α) := do
   let saved ← IO.currentDir
-  let some id ← cwdId | return .error s!"the driver's working directory {saved} cannot be identified"
   let vars ← callerDirVars.mapM fun v => return (v, ← IO.getEnv v)
   let set (v : String) (val : Option String) : IO Unit :=
     match val with
@@ -299,35 +287,14 @@ def withRecordedCwd {α : Type} (r : UnitRecord.Record) (act : IO (Except String
   match ← (IO.Process.setCurrentDir r.cwd).toBaseIO with
   | .error e => return .error s!"its working directory {r.cwd} cannot be entered: {e}"
   | .ok () => pure ()
-  -- From here to the return, every failure is caught, so that the
-  -- directory is returned to whatever happens.
-  let enter : IO (Except String α) := do
+  try
     for (v, val) in vars do
       if let some x := val then
         if !x.isEmpty && !x.startsWith "/" then set v (some (saved / x).toString)
     act
-  let res ← enter.toBaseIO
-  let leave : IO Unit := do for (v, val) in vars do set v val
-  let reset ← leave.toBaseIO
-  -- The diagnostic is best effort: a standard error that cannot be
-  -- written (a full disk) must not turn the exit into an exception that
-  -- unwinds through the caller's `finally`.
-  let stop (why : String) : IO (Except String α) := do
-    let _ ← (IO.eprintln s!"lean-cc: the replay of {r.path} (compiled in {r.cwd}): {why}; stopping before any other write").toBaseIO
-    IO.Process.exit 1
-  match ← (IO.Process.setCurrentDir saved).toBaseIO with
-  | .error e => return ← stop s!"the driver's working directory {saved} cannot be returned to: {e}"
-  | .ok () => pure ()
-  let back ← match ← cwdId.toBaseIO with
-    | .ok b => pure b
-    | .error _ => pure none
-  if back != some id then
-    return ← stop s!"the driver's working directory {saved} was replaced during the replay"
-  if let .error e := reset then
-    return ← stop s!"the caller's {", ".intercalate callerDirVars} cannot be set back: {e}"
-  match res with
-  | .ok x => return x
-  | .error e => throw e
+  finally
+    for (v, val) in vars do set v val
+    IO.Process.setCurrentDir saved
 
 /-- Run `k` with the frontend's options for the record `r` (`replayOptions`),
 its preprocessor the replay's (`replayCppScript`, written in a private
@@ -353,7 +320,7 @@ def withReplayCpp {α : Type} (scratch : IO String) (r : UnitRecord.Record)
   try
     -- Named as the compiler it runs, which the frontend's diagnostics name.
     let script := dir ++ "/" ++ ((System.FilePath.mk fo.hostCC).fileName.getD "cc")
-    IO.FS.writeFile script (replayCppScript r.cwd fo.hostCC)
+    IO.FS.writeFile script (replayCppScript fo.hostCC)
     IO.setAccessRights script { user := { read := true, write := true, execution := true } }
     withRecordedCwd r (withRecordedSearchPaths r (k { fo with hostCC := script }))
   finally

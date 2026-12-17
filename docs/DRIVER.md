@@ -1174,40 +1174,28 @@ members it included after it (`build`'s `postLink` gets the check,
 read, so the plan of a link of objects says it is conditional: with
 records, it would get the check and its flags.
 
-**The working directory of the replay.** The replay's preprocessor runs
-in the recorded directory, with the source path and the arguments
-spelled as they were, so `-include config.h` finds the header as it did
-(GCC looks in the working directory first, then the `-I` path) and
-`__FILE__` is the same. `lean-c-frontend`'s options have no working
-directory, so the program it runs is a script in a private directory
+**The working directory of the replay.** The replay runs in the
+recorded directory, with the source path and the arguments spelled as
+they were, so `-include config.h` finds the header as it did (GCC looks
+in the working directory first, then the `-I` path) and `__FILE__` is the
+same. `lean-c-frontend`'s options have no working directory, and its
+built-in preprocessor, its default, which elaborates the replay, reads
+against the process's own directory, so the driver enters the recorded
+directory for the replay and returns afterwards (`CUnit.withRecordedCwd`;
+a directory that cannot be entered is refused). The frontend's external
+preprocessor, its probe of the host compiler and the dependency listing
+of the replay, runs there too: it is a script in a private directory
 (`CUnit.replayCppScript`; the directory made in the stable root, as every
-scratch directory, `Driver.mkTempDir`) that changes to the recorded
-directory, clears `DEPENDENCIES_OUTPUT` and `SUNPRO_DEPENDENCIES` (so that
-the replay writes no dependency file, in a link and under
-`--check-image=FILE`), and runs gcc: the frontend's probe of the host
-compiler and the dependency listing of the replay run through it. The
-frontend's built-in preprocessor, its default, which elaborates the
-replay, reads against the process's own directory, so the driver enters
-the recorded directory for the replay and returns afterwards
-(`CUnit.withRecordedCwd`): a directory that cannot be entered is refused;
-a relative `XDG_CACHE_HOME` or `HOME` (where the frontend writes its own
-headers) or `TZDIR` (the time zone database of `__DATE__` and `__TIME__`)
-is read against the driver's directory meanwhile; and if the driver's
-directory cannot be returned to, or was replaced at its path during the
-replay (another device or inode on return), lean-cc stops at once, exit
-status 1, so that no later relative path (the output, a `-Wl,-Map` file,
-a time report, `--check-image`'s image) is read or written in another
-directory. A record's working directory must be absolute
+scratch directory, `Driver.mkTempDir`) that inherits that directory,
+clears `DEPENDENCIES_OUTPUT` and `SUNPRO_DEPENDENCIES` (so that the replay
+writes no dependency file, in a link and under `--check-image=FILE`), and
+runs gcc. A relative `XDG_CACHE_HOME` or `HOME` (where the frontend writes
+its own headers) or `TZDIR` (the time zone database of `__DATE__` and
+`__TIME__`) is the caller's: it is read against the driver's directory
+meanwhile. A record's working directory must be absolute
 (`UnitRecord.decode`). The replays run one after the other. A limit: a
-caller's directory replaced during the replay is detected only on the
-return, so until then a relative `XDG_CACHE_HOME`, `HOME` or `TZDIR`
-(read as a path under the caller's directory) can reach the replacement
-(the frontend may write its bundled headers there); whoever can rename
-and replace that directory controls its parent, and every
-caller-relative path is outside lean-cc's threat model, which promises
-only that the replacement is detected and nothing is published (the XDG
-Base Directory specification already calls a relative `XDG_CACHE_HOME`
-invalid, to be ignored). The frontend's guard against those two variables
+directory replaced or renamed during the build is outside what lean-cc
+defends against. The frontend's guard against those two variables
 (`frontendSlice`, which refuses a compile and `--check-image --c-unit`
 while either is set) sees them unset in a replay (`CUnit.replayGetEnv`),
 as its preprocessor does, so a replay is not refused for them.

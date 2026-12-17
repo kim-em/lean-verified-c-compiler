@@ -149,6 +149,14 @@ private def feOk (args : List String) : Bool :=
   | none => false
 
 #guard ["__has_builtin", "__has_feature", "__has_extension"].all frontendFeatureMacros.contains
+
+-- The dialect messages list C99, which the frontend takes: `-ansi`'s, and
+-- that of a dialect the frontend lacks reaching `frontendOptions` directly
+-- (a record's), past the command-line parser.
+#guard ((msg ["-ansi", "x.c"]).splitOn "the C99, C11, C17 and C23 dialects").length == 2
+#guard ((ok ["x.c"]).map fun o => match frontendOptions { o with std := some "c89" } with
+  | .error e => e == "lean-cc: '-std=c89' is not supported with C input by lean-c-frontend (it accepts c99, c11, c17, c23 and their gnu forms)"
+  | .ok _ => false) == some true
 #guard frontendFeatureMacros.contains "__lean_cfront_has_builtin___builtin_expect"
 #guard !feOk ["-D__has_builtin(x)=0", "x.c"]
 #guard !feOk ["-D", "__has_feature(x)=1", "x.c"]
@@ -2654,8 +2662,8 @@ theorem unit_record_readers : True := by
   run_tac expectEq ((UnitRecord.members thinNested).toOption.map (·.map fun m => (m.name, m.nested))) (some [("reg.a", some 94)])
   run_tac (expectEq ((UnitRecord.mapOwners sampleMap).toOption.map (·.toList.mergeSort (· ≤ ·)))
     (some ["0xab.o", "big.o", "dir with space/b.o", "lib.a(g.o)", "m.o"]))
-  run_tac (expectEq (CUnit.replayCppScript "/w/it's" "gcc")
-    "#!/bin/sh\nunset DEPENDENCIES_OUTPUT\nunset SUNPRO_DEPENDENCIES\ncd -P -- '/w/it'\\''s' || exit 1\nexec 'gcc' \"$@\"\n")
+  run_tac (expectEq (CUnit.replayCppScript "/usr/bin/it's gcc")
+    "#!/bin/sh\nunset DEPENDENCIES_OUTPUT\nunset SUNPRO_DEPENDENCIES\nexec '/usr/bin/it'\\''s gcc' \"$@\"\n")
   -- PR 61's second review. An extended section count is bounded by the
   -- file, and the name table's index by the count, before any header is
   -- read.

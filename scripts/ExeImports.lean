@@ -7,13 +7,15 @@ import Lean
 /-!
 The executable lean-cc links only what its code needs: the import closure
 of its root module (`scripts/exe-imports.sh` reads it from lakefile.toml)
-holds no test module, none with a name component containing `Tests`, and
-not the umbrella module `VerifiedCC`, which imports every test module.
-Lean runs the initialisers of every module of the closure when the
-program starts, closed terms included: with `import VerifiedCC` the
-complex-number semantics tests (VerifiedCC/C/SemTestsComplex.lean)
-computed their software-float checks, about 1.8 s, at every start of
-lean-cc (#167; hosted CI ran about ten times slower).
+holds no test module (one with a name component containing `Tests`, or
+one of `witnessModules`, the witness probes' tests and their fixtures),
+and not the umbrella module `VerifiedCC`, which imports every test module
+of the VerifiedCC library. When the program starts, Lean runs the
+initialisers of every module of the closure, which compute the module's
+closed values: with `import VerifiedCC` those of the complex-number
+semantics tests (VerifiedCC/C/SemTestsComplex.lean), their software-float
+checks, took about 1.8 s at every start of lean-cc (#167; hosted CI ran
+about ten times slower).
 
 The closure is the elaborated environment's, so the check is transitive
 and independent of how the import lines are spelled. Modules of the
@@ -27,12 +29,19 @@ open Lean
 /-- `p` with a trailing `/`, so that a prefix test is a directory test. -/
 def asDir (p : String) : String := if p.endsWith "/" then p else p ++ "/"
 
+/-- The test modules whose names do not contain `Tests`: the verdict of
+every Cerberus witness probe, checked by elaboration, and the probes'
+translations and theorems it checks (docs/design/CERBERUS-WITNESS.md). -/
+def witnessModules : List Name :=
+  [`VerifiedCC.Spike.WitnessCheck, `VerifiedCC.Spike.WitnessProbes]
+
 /-- Why the module `m` may not be in the executable's import closure, if
 it may not. -/
 def refusal (m : Name) : Option String :=
-  if m == `VerifiedCC then some "the umbrella module, which imports every test module"
+  if m == `VerifiedCC then some "the umbrella module, which imports every test module of its library"
   else if m.components.any (fun c => (c.toString.splitOn "Tests").length > 1) then
     some "a test module (a name component contains Tests)"
+  else if witnessModules.contains m then some "a test module (the witness probes' tests)"
   else none
 
 unsafe def main (args : List String) : IO UInt32 := do

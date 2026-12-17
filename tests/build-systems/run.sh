@@ -29,13 +29,14 @@
 #        (`--check-image --c-unit`).
 #    Where a tool's defaults need a setting the slice or the verified
 #    backend does not have yet, the default configuration is tried first
-#    and must fail as an expected rejection (below); then the project is
-#    configured with the documented workaround:
+#    and must succeed or fail as an expected rejection (below); then, if
+#    it failed, the project is configured with the documented workaround:
 #      - Autoconf >= 2.70: the check "whether we are cross compiling"
-#        runs a program with the string literals "conftest.out" and "w"
-#        (fopen's arguments; outside the slice until the strings slice,
-#        #175). Workaround: configure as a cross build (--build/--host),
-#        which skips that one run.
+#        compiles and runs a program with the string literals
+#        "conftest.out" and "w" (fopen's arguments; refused at compilation,
+#        outside the slice until the strings slice, #175). Workaround:
+#        configure as a cross build (--build/--host), which neither
+#        compiles nor runs that probe.
 #      - Meson: its defaults compile static libraries with -fPIC
 #        (b_staticpic, milestone 6) and debug builds with -g (debug
 #        information, milestone 11), which the verified backend refuses.

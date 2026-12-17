@@ -84,9 +84,10 @@ sandbox buys nothing, and `bwrap` is not available on every Linux runner.
 
 ## Host tools
 
-The milestone-1 driver delegates preprocessing, assembly and linking to the
-host `gcc` (and through it `as` and `ld`), and explicit preprocessing
-(`-E`, `-M`) to the host `gcc` as well. `scripts/kernel-check.sh` needs the host's
+The driver delegates assembly and linking to the host `gcc` (and through
+it `as` and `ld`), and explicit preprocessing (`-E`, `-M`) to the host
+`gcc` as well; C input for compilation is preprocessed by
+`lean-c-frontend` (below). `scripts/kernel-check.sh` needs the host's
 `python3`, 3.8 or later, for its export scan and theorem-name check (other
 scripts need more: `scripts/check-axioms.sh` and `scripts/exe-imports.sh`, which `scripts/audit.sh` runs, 3.11, for `tomllib`). For C intake, `lean-c-frontend`
 preprocesses with the preprocessor `CFrontend.Options.cpp` selects (its

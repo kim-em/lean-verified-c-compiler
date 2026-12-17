@@ -222,6 +222,16 @@ inv unloc1; fake_rec "$I" 1 "y.c:5:18: error: string literals are outside the sl
 clean_failure "unloc1" "$I" 2; expect fail "clean_failure: a summary that leaves out a reason without a location fails"
 inv unlocbad; fake_rec "$I" 1 "y.c:5:18: error: string literals are outside the slice [slice.expr]\nerror: string literals [slicex.string]\nlean-cc: y.c: outside the slice (1 reason above)\n"
 clean_failure "unlocbad" "$I" 2; expect fail "clean_failure: a reason without a location and another prefix ([slicex.*]) fails"
+# Only a diagnostic's own error: counts, from the start of its line: one
+# quoted in a warning's text cannot stand in for a reason, and a bare
+# error: is the intake's, not the frontend's (whose diagnostics without a
+# location start lean-cfront: error:).
+inv quoted; fake_rec "$I" 1 "y.c:5:18: error: string literals are outside the slice [slice.expr]\ny.c:1:1: warning: quoted: error: bad input [slice.string]\nlean-cc: y.c: outside the slice (2 reasons above)\n"
+clean_failure "quoted" "$I" 2; expect fail "clean_failure: an error: quoted in a warning is no reason"
+inv barefe; fake_rec "$I" 1 "error: bad input [parse.foo]\nlean-cc: y.c: rejected by lean-c-frontend\n"
+clean_failure "barefe" "$I" 2; expect fail "clean_failure: a bare error: is no frontend error for a frontend rejection"
+inv cfrontfe; fake_rec "$I" 1 "lean-cfront: error: bad input [parse.foo]\nlean-cc: y.c: rejected by lean-c-frontend\n"
+clean_failure "cfrontfe" "$I" 2; expect pass "clean_failure: the frontend's lean-cfront: error: without a location is its error"
 inv crashcfg; LEANCC_REAL="$out/crashing/lean-cc" "$wrap" -c x.c 2>/dev/null
 configure_ok "crashcfg" "$I"; expect fail "configure_ok: a crash during configure fails"
 inv lost; rej; fake_rec "$I" 1 "lean-cc: y.c: outside the slice (2 reasons above)\n"

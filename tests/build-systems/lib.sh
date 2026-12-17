@@ -176,10 +176,14 @@ intake_id='\[(slice|bounds|names|typed|scoped)\.[a-z0-9.-]*\]'
 # intake id nor a frontend's: a record with one is no clean rejection.
 intake_like='\[(slice|bounds|names|typed|scoped)[a-z0-9]*\.[a-z0-9.-]*\]'
 diag_id='\[[a-z0-9]+\.[a-z0-9.-]+\]$'
-# The start of an error diagnostic: FILE:LINE:COL: error: (or FILE: error:),
-# or, for a diagnostic of the whole unit that has no location (the intake's
-# [slice.string]), error: at the start of the line.
-error_line='(^|: )error: .*'
+# An error diagnostic as the tools write it: FILE:LINE:COL: error: (or
+# PROGRAM: error:, the frontend's lean-cfront: for one without a location),
+# from the start of the line, so that error: quoted in a message's text is
+# not one. The intake's diagnostics of the whole unit, which have no
+# location ([slice.string]), start with error: alone (intake_error_line);
+# a bare error: is no frontend's.
+error_line='^([^: ][^:]*:[0-9]+:[0-9]+|[^: ][^:]*): error: .*'
+intake_error_line="^(([^: ][^:]*:[0-9]+:[0-9]+|[^: ][^:]*): )?error: .*$intake_like\$"
 
 # record_problem REC MODE ALLOW: why the failing (status 1) record REC is
 # not a clean rejection in MODE build, if it is not; empty if it is. Each
@@ -191,10 +195,10 @@ record_problem() {
   local r=$1 allow=$3 err="$1.err" want have
   if ! grep -qE "$rejection_line" "$err"; then echo "failed with no rejection: $(grep -m1 . "$err")"; return; fi
   if grep -E '^lean-cc: ' "$err" | has -vE "$clean_line"; then grep -E '^lean-cc: ' "$err" | grep -vE "$clean_line" | head -1; return; fi
-  if grep -E "$error_line.*$intake_like\$" "$err" | has -vE "$intake_id\$"; then
+  if grep -E "$intake_error_line" "$err" | has -vE "$intake_id\$"; then
     echo "a reason id lean-cc does not use: $(grep -oE "$intake_like\$" "$err" | grep -vE "^$intake_id\$" | head -1)"; return; fi
   want=$(grep -oE "outside the slice \\([0-9]+ reasons? above\\)" "$err" | grep -oE '[0-9]+' | awk '{s+=$1} END{print s+0}')
-  have=$(grep -E "$error_line.*$intake_id\$" "$err" | grep -c .)
+  have=$(grep -E "$intake_error_line" "$err" | grep -E "$intake_id\$" | grep -c .)
   [ "$want" -eq "$have" ] || { echo "its slice summaries count $want reasons, but it reports $have"; return; }
   if grep -qE '^lean-cc: .+: rejected by lean-c-frontend$' "$err" \
      && ! grep -E "$error_line.*$diag_id" "$err" | has -vE "$intake_id\$"; then
