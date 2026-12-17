@@ -138,6 +138,9 @@ below) are hypotheses of the C17 corollary, not source-check reasons. The list i
   extensions (CONCURRENCY.md, 2.6; the 2026-12-17 narrowing ruling);
   likewise GNU `__fsetlocking`, which can turn a stream's locking off;
   the stream lock is a modelled key, its internals a runtime premise;
+* calls to, and the address of, `fwide` and the wide-oriented stream
+  functions (CONCURRENCY.md, 2.6, which lists them; the round-136
+  ruling), which C17 defines;
 * the round-124 refusals (CONCURRENCY.md, 2.2): calls to, and the
   address of, `mtx_timedlock`, `cnd_timedwait`, `thrd_sleep` and
   `thrd_detach`, and the round-133 refusal of `tss_delete`; an `mtx_init` whose type is not an integer constant

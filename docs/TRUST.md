@@ -1384,7 +1384,7 @@ with the concurrency statements.
     recursively (a foreign `flockfile` held across a call into a unit
     is the outermost hold, CONCURRENCY.md 2.2);
     every stream a unit operates on keeps that locking, a foreign-supplied
-    one included (a foreign `__fsetlocking` that turns it off is `envBad`); the lock's
+    one included (a foreign `__fsetlocking` that turns it off is `envBad`); no foreign component wide-orients a stream a unit operates on (CONCURRENCY.md 2.6's wide-stream refusal; doing so is `envBad`); the lock's
     internals (the stream-list lock, `freopen`) are the runtime's own;
     exit-time flushing and closing attempts to write out each stream's pending
     bytes, the output being what the host accepts, and removes the files that `tmpfile` created (7.22.4.4p4; a runtime that unlinks such a file when creating it meets this);

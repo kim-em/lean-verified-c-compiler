@@ -1241,12 +1241,9 @@ open; its branch has `tests/intake/reject/atomic-lock-free.c`).
   blocking, on #420.
 - planned (milestone 10, #149): the stream reads and writes the pinned
   glibc completes without the stream lock (a zero-size `fread` or
-  `fwrite`, `fgets` or `fgetws` with `n` of 1, `ungetc(EOF, s)`,
+  `fwrite`, `fgets` with `n` of 1, `ungetc(EOF, s)`,
   `perror` on its temporary-stream path) give no 7.21.2p8 edge
   (CONCURRENCY.md 2.2); blocking, on #422.
-- planned (milestone 10, #149): `ungetwc(WEOF, s)` wide-orients an
-  unoriented stream, following the pinned glibc, where C17 leaves it
-  unchanged (7.29.3.10p4; CONCURRENCY.md 2.6); blocking, on #423.
 
 **Open for the inventory**: complete docs/C-SEMANTICS.md's inventory
 with a mechanical check where possible; later finds are added in
