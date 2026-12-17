@@ -10986,7 +10986,9 @@ profile refusal):
   through `void *` and between scalar pointee types of no stricter
   alignment). The decision-72 guards
   recognise a union member by its selector and pointer storage by its
-  type, and a conversion through `void *` hides both:
+  type, and a conversion hides both, direct or through `void *` (a
+  character-pointer view of pointer storage by any conversion is in this
+  entry: a character store into it loses the pointer's provenance):
   - `(int *)(void *)&g` and `(unsigned *)(void *)&g` of a union `g`
     designate its members (C17 6.7.2.1p16), with no member selector,
     so `(*p = 1) + (*q = 2)` meets `Touch.Same`'s one-object reading:
