@@ -41,6 +41,7 @@ DEMOS = {
     "listsort": ("listsort.c", "void-ptr"),
     "mandel": ("mandel.c", "floats"),
     "ticks": ("ticks.c", "volatile"),
+    "vfilter": ("vfilter.c", "abi-domain"),
 }
 
 
@@ -560,7 +561,7 @@ try:
         FLOAT_ = (r"(?<![\w.])(\d+\.\d*|\.\d+|\d+[eE][+-]?\d+|0[xX][0-9a-fA-F]*\.?[0-9a-fA-F]*[pP][+-]?\d+)"
                   r"|\b(float|double|float_t|double_t)\b")
         VOIDP_ = r"\bvoid\b(?=(?:\s|\bconst\b|\bvolatile\b|\brestrict\b)*\*)|\btypedef\s+void\b"
-        # What each unblocker's construct looks like in a demo, and the six
+        # What each unblocker's construct looks like in a demo, and the
         # demos' constructs that the others stay clear of. A limited textual
         # convention, not the intake's classification, which generate.py
         # checks (off_target).
@@ -570,7 +571,8 @@ try:
         uses_ = {"varargs-calls": r"\bprintf\s*\(", "strings": r"[(,]\s*" + LIT_,
                  "string-init": ARRINIT_, "void-ptr": r"^(?=(?s:.)*\bmalloc\s*\()(?=(?s:.)*\bfree\s*\()",
                  "floats": r"\bdouble\b",
-                 "volatile": r"\bvolatile\s+unsigned\s+char\s+status\s*;(?s:.)*\bvolatile\s+unsigned\s+char\s+data\s*;"}
+                 "volatile": r"\bvolatile\s+unsigned\s+char\s+status\s*;(?s:.)*\bvolatile\s+unsigned\s+char\s+data\s*;",
+                 "abi-domain": r"\bstatic\s+int\s+keep\s*\(\s*unsigned\s+n\s*,\s*va_list\s+options\s*\)"}
         for name_, (src_, wit_) in DEMOS.items():
             code_ = demo_tokens(src_) or ""
             lits_ = re.findall(LIT_, code_)
@@ -593,6 +595,10 @@ try:
                 bad_.append("a floating type or constant")
             if wit_ != "volatile" and re.search(r"\bvolatile\b", code_):
                 bad_.append("volatile")
+            if wit_ != "abi-domain" and re.search(r"\bva_list\b", code_):
+                bad_.append("va_list")
+            if re.search(r"\bva_(start|arg|end|copy)\b|\.\.\.", code_):
+                bad_.append("a variadic definition or a va_list read")
             if wit_ != "void-ptr" and (re.search(VOIDP_, code_)
                                        or re.search(r"\b(malloc|calloc|realloc|free)\b", code_)):
                 bad_.append("void *")
@@ -687,8 +693,23 @@ try:
                 total = (total * 33 + x % 256) % 2 ** 32
             return f"{total:08x}\n"
 
+        def vfilter_ref():
+            comp = [False, False] + [True] * 9998
+            for i in range(2, 100):
+                if comp[i]:
+                    for j in range(i * i, 10000, i):
+                        comp[j] = False
+            out, kept, total = [], 0, 0
+            for i in range(10000):
+                if comp[i] and sum(map(int, str(i))) % 2 == 1:
+                    kept += 1
+                    total += i
+                    if kept % 100 == 0:
+                        out.append(f"{i}\n")
+            return "".join(out) + f"{kept} {total}\n"
+
         refs_ = dict(collatz=collatz_ref, fizzbuzz=fizzbuzz_ref, roman=roman_ref, listsort=listsort_ref,
-                     mandel=mandel_ref, ticks=ticks_ref)
+                     mandel=mandel_ref, ticks=ticks_ref, vfilter=vfilter_ref)
         compilers_ = [("gcc", lv_) for lv_ in ("-O0", "-O1", "-O2", "-O3", "-Os")]
         if shutil.which("clang"):
             compilers_ += [("clang", lv_) for lv_ in ("-O0", "-O1", "-O2", "-O3", "-Os")]
@@ -859,6 +880,8 @@ try:
            for g_ in ("status", "data")]
         + [("bounds.volatile", f"the global '{g_}' has a volatile part, which the compiler does not lower "
                                "yet (milestone 4, volatile part (c))") for g_ in ("status", "data")],
+        "vfilter": [("slice.abi", "the function 'keep' has a parameter or result outside the ABI relation's "
+                                  "domain (such as a va_list parameter), outside the slice")],
         "mandel": [("slice.type", f"'{v_}' in '{fn_}' has type 'double', outside the slice ({G_})")
                    for v_, fn_ in (("ci", "escape"), ("ci", "main"), ("cr", "escape"), ("cr", "main"),
                                    ("zi", "escape"), ("zi2", "escape"), ("zr", "escape"), ("zr2", "escape"))]

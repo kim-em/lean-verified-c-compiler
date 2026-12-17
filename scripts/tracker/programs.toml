@@ -486,3 +486,14 @@ srcs = ["ticks.c"]
 link = true
 run = true
 witness = "volatile"
+
+[[program]]
+name = "vfilter"
+title = "Primes through a v-style filter hook (va_list parameter)"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["vfilter.c"]
+link = true
+run = true
+witness = "abi-domain"
