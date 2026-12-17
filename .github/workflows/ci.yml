@@ -8,13 +8,24 @@ on:
     branches: [main]
   workflow_dispatch:
 
+# A run in progress on main is not cancelled by a newer push: merges land
+# faster than a run takes, so cancelling left main without a completed
+# run for days. GitHub keeps at most one pending run per group, the
+# newest, so the next run tests main's latest head. A dispatched run of
+# another ref is still replaced by a newer one.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   build-and-test:
-    runs-on: ubuntu-latest
+    # The pinned host toolchain is GCC 11 (docs/TOOLCHAIN.md, decision 43):
+    # lean-cc follows the host gcc, and the tests compare it with gcc, as,
+    # ld and the C library. ubuntu-22.04 has GCC 11.4, binutils 2.38 and
+    # glibc 2.35 as its system tools, so every test sees them under their
+    # plain names; ubuntu-latest (26.04: GCC 15, binutils 2.45) failed on
+    # toolchain drift, not on lean-cc.
+    runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
 
@@ -24,9 +35,11 @@ jobs:
           path: |
             ~/.elan
             .lake
-          key: lean-${{ runner.os }}-${{ hashFiles('lean-toolchain') }}-${{ hashFiles('lake-manifest.json') }}-${{ hashFiles('**/*.lean', 'lakefile.toml') }}
+          # The image is in the key: lean-cc and the other executables in
+          # .lake are linked against the image's C library.
+          key: lean-${{ runner.os }}-ubuntu-22.04-${{ hashFiles('lean-toolchain') }}-${{ hashFiles('lake-manifest.json') }}-${{ hashFiles('**/*.lean', 'lakefile.toml') }}
           restore-keys: |
-            lean-${{ runner.os }}-${{ hashFiles('lean-toolchain') }}-${{ hashFiles('lake-manifest.json') }}-
+            lean-${{ runner.os }}-ubuntu-22.04-${{ hashFiles('lean-toolchain') }}-${{ hashFiles('lake-manifest.json') }}-
 
       - name: Install elan (toolchain from lean-toolchain)
         run: |
@@ -48,9 +61,11 @@ jobs:
 
       # The build tools whose compiler detection tests/driver/probes.sh
       # runs with CC=lean-cc, and with which tests/build-systems/run.sh
-      # builds its toy projects (each skips any tool that is missing).
-      - name: Install Autoconf, Automake, CMake and Meson
-        run: sudo apt-get update -q && sudo apt-get install -y --no-install-recommends autoconf automake cmake meson ninja-build
+      # builds its toy projects (each skips any tool that is missing);
+      # and shellcheck, which tests/workflow_check.py hands to actionlint
+      # and requires under REQUIRE_ACTIONLINT.
+      - name: Install Autoconf, Automake, CMake, Meson and ShellCheck
+        run: sudo apt-get update -q && sudo apt-get install -y --no-install-recommends autoconf automake cmake meson ninja-build shellcheck
 
       # c-testsuite (tests/MANIFEST, kind tool), at its pinned revision and
       # checksum, so that the differential harness's quick mode runs its

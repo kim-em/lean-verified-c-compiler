@@ -229,11 +229,32 @@ def rejection_ids(text):
     return ids, tagged
 
 
+# lean-cc's own refusals of a C input that lean-c-frontend accepted (a
+# constant it folded that could hide undefined behaviour, a pointer
+# converted to _Bool in a static initialiser, ...; Driver/Frontend.lean,
+# frontendSlice) are `lean-cc: ...` lines, not `file:line:col: error:`
+# diagnostics, and -fsyntax-only ends them with this summary line.
+DRIVER_REFUSED = re.compile(r"^lean-cc: \d+ of \d+ C inputs rejected$")
+
+
+def is_driver_refusal(st, err):
+    """Exit 1, a last line that is the driver's summary of rejected C
+    inputs, and at least one `lean-cc: ` reason line before it: lean-cc
+    refused the input on purpose. A refusal that names a bug (the
+    frontend's checker rejecting its own output) is not one."""
+    text = err.decode(errors="replace") if isinstance(err, bytes) else err
+    lines = [l for l in text.splitlines() if l.strip()]
+    return (st == 1 and len(lines) >= 2 and bool(DRIVER_REFUSED.match(lines[-1]))
+            and any(l.startswith("lean-cc: ") for l in lines[:-1])
+            and "this is a bug in" not in text)
+
+
 def slice_check(argv, path, timeout=120, exempt=()):
     """(verdict, diagnostics) of one file under the real slice check.
     verdict is "in" (exit 0), "out" (exit 1 with at least one
     `file:line:col: error:` diagnostic: the frontend or the slice check
-    rejects the source), or "error" for anything else: a launch failure,
+    rejects the source; or lean-cc's own refusal, `is_driver_refusal`),
+    or "error" for anything else: a launch failure,
     a timeout, a death by signal, another status, or a failure without a
     diagnostic. A checker error is never a rejection, so it cannot
     silently remove a program from a run. A rejection whose every reason
@@ -249,6 +270,8 @@ def slice_check(argv, path, timeout=120, exempt=()):
         ids, tagged = rejection_ids(err.decode(errors="replace"))
         if exempt and tagged and ids and ids <= set(exempt):
             return "in", msg
+        return "out", msg
+    if is_driver_refusal(st, err):
         return "out", msg
     return "error", f"slice checker failed (status {st}): {msg}"
 

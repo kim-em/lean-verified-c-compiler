@@ -161,6 +161,16 @@ def run(d):
              "exit 1 with a diagnostic is a rejection"),
             ("kill -SEGV $$\n", "error", "a death by signal is a checker error"),
             ("exit 1\n", "error", "exit 1 without a diagnostic is a checker error"),
+            ('echo "lean-cc: $2:2:12: this token ... outside the verified subset" >&2\n'
+             'echo "lean-cc: 1 of 1 C inputs rejected" >&2\nexit 1\n', "out",
+             "lean-cc's own refusal (a reason line, then its summary) is a rejection"),
+            ('echo "lean-cc: 1 of 1 C inputs rejected" >&2\nexit 1\n', "error",
+             "the driver's summary without a reason line is a checker error"),
+            ('echo "lean-cc: $2: the frontend\'s checker rejects the elaborated program (x); this is a bug in lean-c-frontend" >&2\n'
+             'echo "lean-cc: 1 of 1 C inputs rejected" >&2\nexit 1\n', "error",
+             "a refusal that names a bug is a checker error"),
+            ('echo "lean-cc: $2:1:1: x" >&2\necho "lean-cc: 1 of 1 C inputs rejected" >&2\nexit 2\n', "error",
+             "the driver's refusal lines with another exit status are a checker error"),
             ('echo "$2:1:1: error: x" >&2\nexit 2\n', "error", "another exit status is a checker error"),
             ("sleep 30\n", "error", "a timeout is a checker error")):
         chk = script(d, "chk-" + want + str(len(body)), body)

@@ -112,7 +112,14 @@ from then on:
 
 A file is out of the slice only if the checker exits 1 with at least one
 `file:line:col: error:` diagnostic (the path is printed unquoted, so it
-may contain spaces). The startup probe's out-of-slice program must be
+may contain spaces), or exits 1 with lean-cc's own refusal: one or more
+`lean-cc: ` reason lines and, last, its summary `lean-cc: N of M C inputs
+rejected`. Those are the driver's refusals of a unit that lean-c-frontend
+accepted (`Driver/Frontend.lean`, `frontendSlice`: a folded `%`, a
+pointer that may be converted to `_Bool` in a static initialiser, an
+overflowing constant, ...), which are not printed as diagnostics; one
+that names a bug (the frontend's checker rejecting its own output) is
+still a checker error. The startup probe's out-of-slice program must be
 rejected by the same rule, with a `[slice.` diagnostic, and so must the
 self-tests' function-pointer program (`slice` exits 1 for rejections and
 2 for checker errors). Any other failure of the checker (a
@@ -861,6 +868,14 @@ self-hosted `bench-pinned` label). In CI actionlint is mandatory: the
 (`[actionlint]`, v1.7.12, archive and binary checksums; `bench/fetch.sh
 actionlint`) and runs `tests/run.sh` with `REQUIRE_ACTIONLINT=1`, under
 which a missing actionlint fails. Elsewhere it runs if installed.
+actionlint checks each `run:` script with shellcheck, which
+`tests/workflow_check.py` hands it explicitly (`$SHELLCHECK`, else on
+`PATH`): without one the integration is off and the check says so, and
+under `REQUIRE_ACTIONLINT=1` a missing shellcheck fails too (`ci.yml`
+installs the image's). Before, actionlint used a shellcheck only if it
+found one, so the same workflow passed on a host without it and failed
+in CI. Its pyflakes integration is always off (no workflow has a
+`shell: python` step).
 
 ## Exit criteria for milestone 3
 

@@ -2103,6 +2103,25 @@ else fail "workflows: per-scope env contexts: $wc_out"; fi
 wc_rc=0; ACTIONLINT= PATH=/nonexistent REQUIRE_ACTIONLINT=1 "$(command -v python3)" -I "$root/tests/workflow_check.py" "$root"/.github/workflows/ci.yml > /dev/null 2>&1 || wc_rc=$?
 if [ "$wc_rc" -eq 1 ]; then pass "workflows: REQUIRE_ACTIONLINT=1 without actionlint fails"
 else fail "workflows: REQUIRE_ACTIONLINT=1 without actionlint passes (exit $wc_rc)"; fi
+# Shellcheck is handed to actionlint explicitly, so the verdict cannot
+# depend on whether the host happens to have one: a stub actionlint
+# records the arguments it gets.
+printf '#!/bin/sh\nprintf "%%s\\n" "$@" > "%s"\n' "$out/al.args" > "$out/stub-actionlint"; chmod +x "$out/stub-actionlint"
+printf '#!/bin/sh\nexit 0\n' > "$out/stub-shellcheck"; chmod +x "$out/stub-shellcheck"
+wc_rc=0; rm -f "$out/al.args"
+ACTIONLINT="$out/stub-actionlint" SHELLCHECK= PATH=/nonexistent REQUIRE_ACTIONLINT=1 "$(command -v python3)" -I "$root/tests/workflow_check.py" "$root"/.github/workflows/ci.yml > /dev/null 2> "$out/wc.err" || wc_rc=$?
+if [ "$wc_rc" -eq 1 ] && [ ! -e "$out/al.args" ] && has 'shellcheck is required' < "$out/wc.err"; then pass "workflows: REQUIRE_ACTIONLINT=1 without shellcheck fails"
+else fail "workflows: REQUIRE_ACTIONLINT=1 without shellcheck: exit $wc_rc, $(head -1 "$out/wc.err")"; fi
+wc_rc=0; rm -f "$out/al.args"
+ACTIONLINT="$out/stub-actionlint" SHELLCHECK= PATH=/nonexistent REQUIRE_ACTIONLINT= "$(command -v python3)" -I "$root/tests/workflow_check.py" "$root"/.github/workflows/ci.yml > /dev/null 2> "$out/wc.err" || wc_rc=$?
+if [ "$wc_rc" -eq 0 ] && grep -qx -- '-shellcheck=' "$out/al.args" && grep -qx -- '-pyflakes=' "$out/al.args" && has 'shellcheck not found' < "$out/wc.err"
+then pass "workflows: without shellcheck, actionlint runs with its shellcheck and pyflakes integrations off, and says so"
+else fail "workflows: without shellcheck: exit $wc_rc, $(tr '\n' ' ' < "$out/al.args" 2>&1)"; fi
+wc_rc=0; rm -f "$out/al.args"
+ACTIONLINT="$out/stub-actionlint" SHELLCHECK="$out/stub-shellcheck" PATH=/nonexistent REQUIRE_ACTIONLINT=1 "$(command -v python3)" -I "$root/tests/workflow_check.py" "$root"/.github/workflows/ci.yml > /dev/null 2>&1 || wc_rc=$?
+if [ "$wc_rc" -eq 0 ] && grep -qx -- "-shellcheck=$out/stub-shellcheck" "$out/al.args" && grep -qx -- '-pyflakes=' "$out/al.args"
+then pass "workflows: SHELLCHECK is the shellcheck actionlint runs"
+else fail "workflows: SHELLCHECK: exit $wc_rc, $(tr '\n' ' ' < "$out/al.args" 2>&1)"; fi
 fi # workflows
 
 # --- The differential and ABI harnesses, quick modes (docs/TESTING.md):
