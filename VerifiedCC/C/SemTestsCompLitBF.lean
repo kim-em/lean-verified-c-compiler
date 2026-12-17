@@ -606,9 +606,13 @@ theorem lit_bf_reeval_full :
 
 /-- **A character read of the field's byte does not conflict with its
 initialisation**: `(p ? *(unsigned char *)p : 0) + (q = &(struct
-F){++n})->a`, evaluated again with `p` pointing to the earlier instance,
-whether the field fills the byte or shares it (`bfInitFoot`): a model
-choice, more defined than C (docs/C-SEMANTICS.md, *Known imprecisions*,
+F){++n})->a`, evaluated again with `p` pointing to the earlier instance
+(`bfInitFoot`): a model choice, more defined than C. The `struct F` case
+(`bfF32`, a field that fills its bytes) is a reachable re-evaluation
+(`lit_bf_reeval_full`); the `bfA` conjunct, a field that shares its byte,
+checks the footprint alone, since with the earlier contents intact
+`Red.litStartAgg` asks one step covering the whole object (`oneStep`,
+`stepsCover`), which such a field does not give (docs/C-SEMANTICS.md, *Known imprecisions*,
 *Character accesses to a bit-field's bytes*). A read of the field does
 conflict (`lit_bf_reeval_alias_ub`). -/
 theorem lit_bf_full_byte_char_defined :

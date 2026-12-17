@@ -1224,8 +1224,11 @@ destination's padding through a character type is defined. Indeterminate member 
   u.c = 1)`, as on main). Under the distinct-member reading of 6.5p2
   (*Bit-fields*), reading `u.s` does not access `u.a`, so this may be a
   spurious undefined behaviour (the unsafe direction), kept as a model
-  limitation: a whole access is not told apart from a character view of
-  its bytes.
+  limitation: the whole access's footprint records every byte and bit
+  of its storage range (`aggBits` makes the read meet `u.a`), not which
+  declared subobjects it contains. A character read of the same byte
+  through `unsigned char *` does not conflict with `u.a` (*Character
+  accesses to a bit-field's bytes*).
 * An array member of a value that is no lvalue (`f().a`, 6.2.4p8: an
   object with temporary lifetime) has no rule: outside the domain.
 * The boundary events carry structure and union values as their bytes
@@ -1351,15 +1354,17 @@ value, already converted to the field's declared type by the frontend
 (as if by assignment), is reduced modulo `2 ^ width` (`bfWrap`) and its
 bits replace the field's bits in the bytes that hold them, every other
 bit kept (`bfMerge`): the read-modify-write of those bytes, as one step.
-*Compiler obligation:* the compiled code must not interleave a
-bit-field's read-modify-write with a store to another member over the
-bytes it reads and writes (another bit-field of those bytes, or an
-overlapping member of a union): between its load of the bytes and its
-store of them there is no other store to them. The semantics, whose store
-is one step, gives only the results of the orders in which one store
-follows the other (*Unsequenced accesses* below): `(u.a = 1) + (u.c =
-0x80)` from a zero byte leaves `0x80` or `0x81`, not the `0x01` of a
-stale write-back. The same holds for a character store to one of those
+*Compiler obligation:* the semantics, whose store is one step, gives
+only the results of the orders in which one store follows the other
+(*Unsequenced accesses* below), and the compiled code must give one of
+them: a store to another member over the bytes a bit-field's
+read-modify-write reads and writes (another bit-field of those bytes,
+or an overlapping member of a union) must not be placed between its
+load of the bytes and its store of them where the write-back would lose
+it. `(u.a = 1) + (u.c = 0x80)` from a zero byte leaves `0x80` or
+`0x81`, not the `0x01` of a stale write-back; an interleaving that
+leaves one of the allowed results (a store of `1` there, from a zero
+byte) is not observable. The same holds for a character store to one of those
 bytes unsequenced with the field's store (`(s.a = 1) + (*(unsigned char
 *)&s = 2)`), which the semantics defines too (*Known imprecisions*,
 *Character accesses to a bit-field's bytes*).
@@ -6001,9 +6006,11 @@ checked for compatibility (*Type compatibility*).
   order of their accesses unspecified; the semantics fixes some of it (a
   postfix store is committed at once, `Red.incDec`, `Red.bfIncDec`; a
   compound assignment reads its left operand last), so the result is
-  that of the semantics' orders: more defined than C, in the safe
-  direction. The fixed order also hides undefined behaviour that
-  another order C17 permits would have elsewhere: with `u.c` zero,
+  that of the semantics' orders: fewer allowed results than C (`u.a +=
+  (u.c = 1)` from a zero byte gives only 2, where reading `u.a` first
+  would give 1), the safe direction. The fixed order can also hide
+  undefined behaviour that another order C17 permits would have
+  elsewhere, which is more defined than C: with `u.c` zero,
   `x[(u.a += (u.c = 1)) - 1]++ + x[0]` increments `x[1]` in the
   semantics (`Red.bfCompound` reads `u.a` after the store to `u.c`),
   while reading `u.a` first would make it `x[0]`, in conflict with the

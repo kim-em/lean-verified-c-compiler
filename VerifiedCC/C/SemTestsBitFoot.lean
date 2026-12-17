@@ -364,7 +364,8 @@ def rawE : Ast.Expr := ex (.member uE 3 1) ucharTy
 store to the bit-field (`Red.bfAssign`) and the read of the character
 member (`Red.load`, whose touch is a member access, `lvRepr` false) give
 footprints that do not conflict, and the addition steps (`Red.arith`),
-in the order that stores first (docs/C-SEMANTICS.md, *Known
+in the order that stores first (the other order is
+`union_member_bf_steps_read_first`; docs/C-SEMANTICS.md, *Known
 imprecisions*, *Overlapping members of a union*). -/
 theorem union_member_bf_steps :
     lvRepr rawE = false ∧
@@ -384,6 +385,36 @@ theorem union_member_bf_steps :
       (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _))
         rfl (.int (ints := [0xfd]) (exposeFrags_ints _ _ (by decide)) (by decide)))
       (by simp [WriteClash]),
+    .arith rfl ?_ (by decide)⟩
+  intro i j f g hij hf hg hc
+  match i, j with
+  | 0, 1 | 1, 0 =>
+    simp only [List.getElem?_cons_zero, List.getElem?_cons_succ, Option.some.injEq] at hf hg
+    subst hf hg; revert hc; unfold Conflict; decide
+  | 0, 0 | 1, 1 => exact hij rfl
+  | _ + 2, _ | _, _ + 2 => simp at hf hg
+
+/-- **The other order: `p->raw` read first** from the same `0xf8` byte,
+then the store to `p->a`: the read gives `0xf8`, the store leaves the
+same memory as before, and the addition gives 253, where the store-first
+order of `union_member_bf_steps` gives 258. Both are results of the
+semantics (C17 leaves the order unspecified). -/
+theorem union_member_bf_steps_read_first :
+    Red X (.op (.conv .lvalue rawE false false) ucharTy [.loc (.blk 0 0) []]) (memB [0xf8])
+      (.val (.int 0xf8) ([] ++ [⟨false, 0, 0, 1, false, false, lvRepr rawE⟩])) (memB [0xf8]) ∧
+    Red X uAssign (memB [0xf8]) (.val (.int 5) (bfFoot bfU true 0 0)) (afterStore [0xf8] bfU 5 [0]) ∧
+    Red X (.op plusNode intTy [.val (.int 5) (bfFoot bfU true 0 0),
+        .val (.int 0xf8) ([] ++ [⟨false, 0, 0, 1, false, false, lvRepr rawE⟩])]) (afterStore [0xf8] bfU 5 [0])
+      (.val (.int 253) (bfFoot bfU true 0 0 ++ ([] ++ [⟨false, 0, 0, 1, false, false, lvRepr rawE⟩])))
+      (afterStore [0xf8] bfU 5 [0]) := by
+  have hat : BFAt (X.L.comps X.act.unit) (memB [0xf8]) 3 0 (.blk 0 0) bfU 0 0 :=
+    ⟨uMembers[0]!, 4, .uint, rfl, rfl, rfl, rfl, .blk rfl rfl rfl (by simp [blkB, blk0]) (fun _ _ => Nat.mod_one _)⟩
+  refine ⟨.load (c := .int 1 false) (al := 1) rfl rfl
+      (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _))
+        rfl (.int (ints := [0xf8]) (exposeFrags_ints _ _ (by decide)) (by decide)))
+      (by simp [WriteClash]),
+    Red.bfAssign (bty := uintTy) (blk := blkB [0xf8]) rfl hat rfl rfl (by decide) noConflict_nil
+      (Mem.BFWrite.mk (fill := [0]) rfl (exposeFrags_ints _ _ rfl) rfl rfl) (by decide),
     .arith rfl ?_ (by decide)⟩
   intro i j f g hij hf hg hc
   match i, j with
