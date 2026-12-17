@@ -349,7 +349,7 @@ Notes:
   Register slots are always readable. So the matching C event stays
   unique.
   Approved by the coordinator, with three conditions for PR C:
-  - **Never produced by C.** A theorem (or test) in PR C shows that no
+  - **Never produced by C.** A theorem in PR C shows that no
     C-side step makes an `unread` value: none is ever an argument of an
     `extCall`, a result of `retOut`, or stored. So it can only come from the
     target's snapshot, through a call in.
@@ -540,6 +540,13 @@ review).
   and installs a cursor and a fresh token at `d` together. **`va_end`**
   needs a cursor, live or spent, and removes it. No cursor, a stale token,
   a spent cursor, or no argument left is UB for `va_arg` (C17 7.16.1.1p2).
+- **Lifetime.** A cursor belongs to the variadic activation whose
+  arguments it holds. When that activation ends, its cursors expire, the
+  original and every `va_copy` alike: `va_arg` on an expired cursor is UB,
+  as today, where the backing blocks are in the activation's cleanup scope
+  (`CallStep.internalVa`, `Red.vaArgReg`/`vaArgOvf`). This holds whether
+  or not a `va_end` record survives, for a `va_list` kept in a global, say
+  (Codex's thirteenth review of PR #230).
 - **Two separate facts.** Whether a list can supply another argument and
   whether it still needs `va_end` are tracked separately. A write over the
   bytes, the environment's included, invalidates the token but keeps the
@@ -550,10 +557,14 @@ review).
   the callee applied `va_arg`. This is "less defined than C17", which makes
   the list indeterminate only if it did. The `vprintf` family always does.
 - **Restriction: a lent cursor is unusable.** While a call that received
-  the list is pending, `va_arg`, `va_copy` and `va_end` on its cursor are
-  UB in the source. That includes a callback that reaches `ap` through a
-  global (Codex's twelfth review of PR #230). The environment owns the list
-  until it returns.
+  the list is pending, our code may not touch the object at all. `va_arg`,
+  `va_copy` and `va_end` on its cursor are UB in the source, and so is any
+  write to its bytes through any lvalue. Reads of them are UB anyway (the
+  representation is opaque, below). That includes a callback that reaches
+  `ap` through a global (Codex's twelfth and thirteenth reviews of PR #230).
+  The environment owns the list until it returns. So requirement 3 below,
+  that our writes into a pending footprint match nothing, never makes a
+  defined source operation unmatchable.
 - **Restriction: the representation is opaque.** Reading a `va_list`
   object's bytes through anything but the `va_list` lvalue is UB in the
   model. C17 7.16 gives the representation no meaning, and on the machine
@@ -647,7 +658,7 @@ takes over the varargs-calls WIP (branch `intake-varargs-calls`, `ec65c9bab`,
 
 | PR | Content | Trusted? | Statement text |
 |---|---|---|---|
-| A | `Sem/Match.lean` (trusted definitions: `Chop`, `SameBy`, `HasPrefixBy`, `ImprovesBy`, `RefinesBy`, `LblBy`, `BSimBy`) and `Sem/MatchSim.lean` (`BSimBy.refines`, composition lemmas); direct tests in `Sem/MatchTests.lean` (with `Beh.improvesBy_single_iff`). Nothing uses them yet. | defs yes | no |
+| A | `Sem/Match.lean`: the trusted definitions that state refinement (`Chop`, `SameBy`, `HasPrefixBy`, `ImprovesBy`, `RefinesBy`), and the untrusted proof machinery `LblBy` and `BSimBy`, which the guarantee does not assume (sound by `BSimBy.refines`). `Sem/MatchSim.lean`: `BSimBy.refines` and the composition lemmas; direct tests in `Sem/MatchTests.lean` (with `Beh.improvesBy_single_iff`). Nothing uses them yet. | defs yes | no |
 | B | `Target/X64/Event.lean` (`X64Event` with `top` and `mainExit`), `Target/X64/Abi.lean` (`AbiMatch`, `EvMatch`, `AccsMatch`, `ArgsAt`, `ArgsInAt` with its `top` bound, `AlOk`, `RetAt`), `C/AbiDomain.lean` (`SigCovered` with its direction), with only the cases that today's `C.Event` and `AbiVal` can state. Tests of `AbiMatch` against classifier examples (6+ args on the stack, `%al`, `__int128`, SSE), and mutants. Not used yet. The `callInUncovered` case, the canonical non-entry payload and `unread` need C's new constructors, so they come in C (Codex's eighth review of PR #230). | yes | no |
 | C | **The switch.** Kim reviews its Correctness.lean diff, so the statement text is kept to the trusted text: the event constructors, `callInUncovered`, the canonical `callIn`, `SigCovered`'s direction, `top`, and the shape rule in the trusted `EnvViolation`. Its "Statement change (needs Kim)" section lists each with a one-line justification. `Open.lean` to machine events, the cuts of §3, `SigCovered` in `EnvViolation`, `callInUncovered`, `AbiVal.unread`, the legacy arity gates off the open link path, Correctness via `RefinesBy`, the emitter setting `%al` before every call (`AlOk` is checked on every call from this PR on; Codex's fifth review of PR #230) with its proof, the emission-proof migration, the Compose/Start migration, test migration, TS/TRUST docs. Volatile per §7 with the table still emitted but unused by the spec. | yes | **yes** |
 | C′ | If they are large, the inner chain's environment-rule preservation proofs (`Proof/Lower/SimEnv` and its counterparts, §11), stacked on C so that Kim's review of C is not buried in proof churn. C and C′ are split for review only and land together: C alone breaks those proofs (Codex's ninth review of PR #230). | no | no |
