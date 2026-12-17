@@ -215,7 +215,8 @@ gives them) with the model:
 
 ### Reading the linked file (`Target/Elf.lean`)
 
-`Elf.parse` reads an ELF64 little-endian `EM_X86_64` `ET_EXEC` file as
+`Elf.parse` reads an ELF64 little-endian `EM_X86_64` `ET_EXEC` file, or
+an `ET_DYN` PIE (docs/design/CODE-MODELS.md; milestone 6), as
 the gABI lays it out: the file header (with extended numbering), the
 program headers, the section headers and their names, the symbol table
 and its strings, and the `SHT_RELA` sections `ld --emit-relocs` keeps.
@@ -245,8 +246,11 @@ review).
 
 `File.toRawImage` is the loader's view, which is what the check must see:
 
-* non-PIC only (`ET_EXEC`): static, or dynamically linked with eager
-  binding (*Dynamically linked executables* below); no `PT_TLS`, TLS
+* non-PIC (`ET_EXEC`), static, or dynamically linked with eager binding
+  (*Dynamically linked executables* below), or a PIE (`ET_DYN` with
+  `DF_1_PIE`, eagerly bound, read at its link addresses; `lean-cc
+  --check-image` reads one by hand, the driver's post-link check skips
+  `-pie` links until the driver PR; docs/design/CODE-MODELS.md); no `PT_TLS`, TLS
   section or symbol, or `STT_GNU_IFUNC`;
 * a program-header table Linux loads: one to 73 entries. Linux reads the
   table into one buffer of at most 64 KiB and at most a page (4 KiB on
@@ -260,7 +264,11 @@ review).
   before any section's bytes are copied (`Elf.Error.sectionsOverlap`), so
   sections claiming one large range cannot make the reader copy it again
   and again;
-* the `PT_LOAD` segments are disjoint at 4 KiB page granularity (the
+* the `PT_LOAD` headers ascend by `p_vaddr`, as the ELF specification
+  requires (Linux maps them in header order and zero-fills a tail only
+  past the highest file-backed end it has seen, so a lower segment's
+  tail listed after a higher segment may stay unmapped; #169's sixth
+  review), and the segments are disjoint at 4 KiB page granularity (the
   loader maps pages, so a shared page would share permissions);
 * each allocated section lies in one `PT_LOAD`; a section with contents
   lies in its file part at the offset the segment maps to its address, so
@@ -463,7 +471,7 @@ is checked:
 | the asm library's decoder | `Disasm.decodeErrors` |
 | an independent disassembler | `Disasm.disasmErrors` (GNU `objdump`) |
 | part of the delivery path; `lean-cc` fails on a mismatch | `Driver/CheckImage.postLink`, called after every link of C compiled in the invocation: freestanding (`-nostdlib`, static non-PIE) and with the host C library (non-PIE, `-z now`, `CheckImage.dynLinkFlags`); only a user's `-pie`, `-static` or `-z lazy` link is outside it: noted on standard error, or refused under `-fvcc-require-image-check` (a temporary deviation from PLAN.md, docs/TRUST.md) |
-| executable or shared object | non-PIE executables, static or dynamically linked with `-z now` (*Dynamically linked executables*); shared objects and PIE come with milestone 6 (*Hooks*) |
+| executable or shared object | non-PIE executables, static or dynamically linked with `-z now` (*Dynamically linked executables*); PIEs with eager binding (milestone 6, docs/design/CODE-MODELS.md); shared objects come later (*Hooks*) |
 
 ### In the driver (`Driver/CheckImage.lean`)
 
@@ -615,7 +623,7 @@ mutation blocks of `Target/Elf.lean`, `ImageCheck.lean` and
 `Disasm.lean` (docs/design/MUTATIONS.md) are killed by them.
 
 Lane D adds (*Dynamically linked executables*): passing, the `dynMain`
-unit (`main` calls `labs` and reads `environ`) linked by gcc against
+unit (`main` returns `labs(-5)` and reads through `environ`) linked by gcc against
 `libc.so.6` with `-no-pie -z now`, also with IBT PLT entries
 (`-z ibtplt`), and `demo`/`aux`/`helper.c` likewise (both run), and the
 loader's view of a minimal `-z now` executable; rejected, lazy binding
@@ -788,7 +796,9 @@ takes `__vcc_env_ret` if the image defines it, else the startup symbol
 (`_start`, `Driver.CheckImage.envRetFor`), which satisfies `X64.Boundary`
 (a foreign code label, no external's or export's address).
 
-**Restrictions**: eager binding only; no PIE; a shared library's
+**Restrictions**: eager binding only; a PIE is covered as its own case
+(docs/design/CODE-MODELS.md; docs/TRUST.md, *Position-independent
+executables*); a shared library's
 function our units call needs a PLT entry in `.plt`/`.plt.sec` (a
 `.plt.got` entry, which `ld` makes when foreign code also takes the
 function's GOT slot, gives no address); no function pointer to a shared
@@ -813,14 +823,17 @@ of our globals voids the guarantee (docs/TRUST.md, *The dynamic loader*,
   and checks the GOT's contents (`GotFilled`) as data.
 * TLS: `SecKind` gains `.tdata`/`.tbss`, `model.tp`/`tlsBlock` are set,
   and the image gets a TLS block per thread.
-* PIE and shared objects: `pre` from `CodeModel.indirectName`,
-  interposition (`LinkModel.interpose`), dynamic relocations of our
-  pieces (`R_X86_64_RELATIVE`), RELRO (read-only after relocation). PIE
-  is a milestone-6 item (lane D measured it: not cheap): our units use
-  absolute relocations (`demo`'s `.long buf` is an `R_X86_64_32`, which
-  `ld` refuses in a PIE), and a PIE is loaded at a random bias `b`,
-  while the Kraken model is at the link addresses, so the statements
-  need either a bias parameter or a proof that `check` and `Linked` are
-  invariant under translation. Lazy binding (the PLT's lazy stubs and
-  the loader's resolver) is not covered either; `-z now` is required.
+* Shared objects: `pre` from `CodeModel.indirectName`, interposition
+  (`LinkModel.interpose`), RELRO (read-only after relocation). PIEs are
+  done (milestone 6, docs/design/CODE-MODELS.md): the model is placed at
+  the run-time addresses (`Linked.rebase β`), our address words are the
+  loader's bias relocations (`R_X86_64_RELATIVE`, and the
+  `R_X86_64_64` of an object the executable defines and glibc's lookup
+  finds), and a passing check gives the facts `PieTransfer.AtBias`
+  lists at every bias the kernel may choose
+  (`PieTransfer.checkFile_nil_at`), with the statements unchanged; a
+  premise the check does not establish for an `ET_EXEC` file either
+  (such as `Open.LinkLoaded.volsFit`) stays an assumption (docs/TRUST.md). Lazy
+  binding (the PLT's lazy stubs and the loader's resolver) is not
+  covered; `-z now` is required.
 * Common symbols (`.comm`) and undefined weak references.
