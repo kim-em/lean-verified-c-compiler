@@ -720,7 +720,11 @@ image as one.
   It checks directly that every alignment a compiled piece requires
   (the alignments `ImageCheck.biasAlignProblems` reads) divides 4096,
   and the transfer uses that fact with a page-aligned bias. A fixture
-  with an over-aligned object (`_Alignas(8192)`) is refused. Separately,
+  with an over-aligned piece is refused. It is a checker-level fixture,
+  with a synthetic compiled piece that requires 8192-byte alignment,
+  and it asserts the bias-alignment diagnostic. A C object with
+  `_Alignas(8192)` would not reach the check, since `Slice.checkAlign`
+  refuses it first. Separately,
   the check requires each `PT_LOAD`'s `p_align` to be a positive
   multiple of the page size, as glibc 2.34's `dl-load.c` does before it
   maps a shared object. `Elf.parseSegment` allows `p_align = 1`, and 0,
@@ -888,7 +892,18 @@ image as one.
   except for listed writes. Today, at the top level, `Open.bound` is
   the fixed stack top, `Open.Scribble` allows unlisted changes below
   it, and `Open.EnvMem` runs it again after the listed operations. The
-  draft therefore keeps `Scribble` off every live announced range. This is
+  draft therefore keeps `Scribble` off every live announced range.
+  
+  This is not a change to the loading premise alone. One stack address
+  can be a library frame's on one call and a caller-owned buffer's on a
+  later one. Today `C.EnvSpec.imageArea` is a fixed address predicate,
+  which `Mem.EnvOps.alloc` tests on every transition: reserving the
+  address refuses the later buffer, and leaving it unreserved does not
+  protect the earlier frame. So the draft makes the environment's area
+  depend on the state. The open LTS tracks the active calls (each
+  one's top and lowest frame) and the live announcements, and `alloc`
+  and `Scribble` test that state, not a fixed set. This is a trace
+  invariant over the transitions, proposed for Kim with the D4 text. This is
   the proposed shape of the statement, not settled text: it changes the
   loading premises, and it goes to Kim with the D4 statement text. A
   fixture passes a buffer the caller owns to an export. A reentrant
@@ -995,7 +1010,11 @@ for `CodeModel.pic` with `CodeModel.indirectName`. Today
   Those builds use no `-Bsymbolic-functions`, and taking `&f` of an
   external function there (a callback, `qsort`'s comparison) stays
   accepted. A test checks that a default-PIE compile of `&f` is
-  accepted (the coordinator, on round 9). The `-shared` link also
+  accepted (the coordinator, on round 9). That test needs function
+  pointers in the intake, which today refuses a function-pointer type
+  whatever the code model (#187 changed only the code-model selection).
+  It lands with that intake change. It passes a real callback (`&f` to
+  `qsort`) on the host's PIE-default path. The `-shared` link also
   requires every included recorded unit to be a PIC one, by its record's
   code-model kind. A non-PIC or PIE unit could carry a RIP-relative
   address of an export into the library, which `-Bsymbolic-functions`
@@ -1008,7 +1027,13 @@ for `CodeModel.pic` with `CodeModel.indirectName`. Today
   a foreign function's entry. So a first-slice `-shared` link contains
   only lean-cc units and GCC's CRT objects (`crti.o`, `crtbeginS.o`,
   `crtendS.o`, `crtn.o`). The lean-cc units are identified by their
-  records, and the CRT objects by their known sections. A record
+  records. The CRT objects are authenticated, not merely recognised: a
+  lookalike with the same section names and layout could carry other
+  code. Each included CRT input, by the path in the link map, must be
+  the file the configured toolchain names (`gcc -print-file-name=crti.o`
+  and the rest, resolved as gcc resolves them for this invocation), and
+  its contents must match that file's. A refusal fixture links a
+  rebuilt lookalike `crti.o` from another directory (`-B`). A record
   identifies a replayable unit, not the whole object that holds it: a
   partial link (`-r`) can merge a recorded PIC unit with an ordinary GCC
   object into one input. So each object the link includes must be
@@ -1089,6 +1114,17 @@ for `CodeModel.pic` with `CodeModel.indirectName`. Today
   it: address references and `-fno-plt` GOT calls of foreign units
   under `-Bsymbolic-functions`, and assembler-resolved references the
   retained relocations do not show.
+* **Function pointers passed into the library.** Once the intake admits
+  function-pointer parameters, a non-PIE C consumer can pass `f` to an
+  export that calls it. GCC and GNU ld pass the executable's canonical
+  PLT address. `Mem.IntToFunPtr` looks for an exact function-block
+  address, so it does not recover our `f` from that pointer. Calling it
+  enters the PLT stub, environment code, which jumps to `f` keeping our
+  return address: the tail-jump case, outside the guarantee by its
+  premise. The first slice has no function-pointer parameters, so the
+  case does not arise. The slice that admits them, or the GOT slice,
+  must account for incoming canonical addresses, not only addresses
+  formed in the library.
 
 ### The PR series
 
@@ -1128,7 +1164,10 @@ Each PR is reported before it starts.
    The hash walk alone accepts an `STB_LOCAL` candidate, which glibc
    ignores. An export it cannot find so is not promised as one, and a
    negative lookup fixture (an `STB_LOCAL` entry) sits beside the
-   `SHN_ABS` one. Named GNU symbol versions are outside the first slice.
+   `SHN_ABS` one. Named GNU symbol version definitions on the library's
+   exports are outside the first slice. Versioned imports are not: a
+   minimal GCC library already imports `__cxa_finalize@GLIBC_2.2.5`
+   through the CRT, and that stays accepted.
    GNU ld 2.41 emits a version node `V1` as a lookup-visible
    `STB_GLOBAL`, `STT_OBJECT`, `SHN_ABS` symbol of value 0, which the
    blanket `SHN_ABS` refusal rejects, so a library linked with a named
@@ -1173,7 +1212,11 @@ Each PR is reported before it starts.
    checked library loaded with `RTLD_LAZY`, whose export calls a
    function defined in a separate dependency. A negative variant, with
    an unresolved strong import, shows that `-z now` fails at load time,
-   not at the first call.
+   not at the first call. A positive fixture runs an export that reads
+   and updates a `static` object through a statically initialised
+   pointer in a checked unit's data, so that a loaded run exercises the
+   transfer of a relocated `R_X86_64_RELATIVE` word of our own pieces.
+   The CRT's relative relocations lie outside them.
 5. The library statement (D4), through Kim's review.
 6. The driver: as GCC does, `-fpic` defines `__pic__` and `__PIC__` as
    1, `-fPIC` defines them as 2, and both leave `__pie__` and `__PIE__`
