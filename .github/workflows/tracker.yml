@@ -185,10 +185,10 @@ jobs:
   # GitHub keeps one pending job per concurrency group and replaces it with
   # the newest to arrive, whatever its revision, so a build that main has
   # moved past (whose upload was slow) must not reach the group, where it
-  # would displace the current head's pending deploy job. A deploy job that
-  # follows this check by seconds cannot displace a newer head's: that
-  # head's run starts only after its CI, which follows its merge, which
-  # follows this check.
+  # would displace the current head's pending deploy job. This narrows the
+  # race but does not close it: a job delayed between here and the group
+  # can still replace a newer head's pending deploy, which then needs
+  # another run; it can never move the page back (docs/TRACKER.md).
   #
   # Its verdict holds for its own attempt only: re-running just a failed
   # deploy job would reuse a verdict of an earlier attempt, made when main

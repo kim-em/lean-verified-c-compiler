@@ -126,7 +126,11 @@ messages, and the tracker reads it as the failure, not as a refusal. A
 sizeof), which is discarded`, `no typedef name of _Bool)`) but has no
 located start is not a refusal of its own but the start of a name
 (`part (as of sizeof), which is discarded\nlean-cc: other.c`), and is
-read as an incomplete line. Every record's end
+read as an incomplete line. Nor is a rejection with no located start
+that does not name the unit as `lean-cc` was given it: the driver's
+summaries and file-only refusals all begin `lean-cc: UNIT: ` on one line,
+so `lean-cc: chapter: rejected by lean-c-frontend` before a located
+refusal is the start of that refusal's name. Every record's end
 is found in constant time from tables of the lines, so the joining is
 linear in the output. Here `collect.py` is more
 lenient than `scripts/codegen-baseline.sh`, which reads lines one at a
@@ -342,20 +346,21 @@ back. It may lag: if `main` moves on before a run's deploy job, that run
 publishes nothing, and the page waits for a run of the newer head. A
 pending deploy job may be replaced by a later one (GitHub's default for a
 concurrency group, whatever the revisions); the later one makes its own
-check, so this too can only delay the page, never move it back. It
-cannot lose the current head's deployment either: a deploy job reaches
-the group only seconds after the `ready` job found its revision to be
-`main`'s head, so a build `main` has moved past (one whose upload was
-slow) never gets there, and a newer head's deploy job cannot already be
-pending then, as that head's run starts only after its CI, which
-follows its merge, which follows that check. That holds within one
-attempt of a run: re-running only a failed deploy job would reuse the
-`ready` verdict of an earlier attempt, made when `main` may have been
-another revision, and could replace the current head's pending deploy
-job. So the deploy job runs only in the attempt in which `ready` ran
-(`ready` records `github.run_attempt`), and a re-run of the failed jobs
-alone deploys nothing. To retry a deploy, dispatch a new run
-(`workflow_dispatch` on `main`).
+check, so this too can only delay the page, never move it back. It can
+cost the current head its deployment, though, which then waits for
+another run (a dispatched one, or the next merge's). The `ready` job
+makes that unlikely but cannot rule it out: it checks again after the
+upload, outside the group, so a build `main` has moved past (one whose
+upload was slow) does not reach the group; but a job delayed between
+`ready` and the group can still arrive after a newer head's deploy job
+(a dispatched run need not wait for CI) and replace it while it is
+pending. That job then publishes nothing at its own check. Re-running
+only a failed deploy job would reuse the `ready` verdict of an earlier
+attempt, made when `main` may have been another revision, so the deploy
+job runs only in the attempt in which `ready` ran (`ready` records
+`github.run_attempt`), and a re-run of the failed jobs alone deploys
+nothing. To retry a deploy, or to publish a head whose deployment was
+lost so, dispatch a new run (`workflow_dispatch` on `main`).
 
 The argument is about deployments `deploy-pages` saw finish. If it gives
 up instead (its polling times out, or the Pages API keeps failing), it

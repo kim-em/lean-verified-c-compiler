@@ -263,7 +263,7 @@ LOCATED_ONLY_END = re.compile(r"(\(as of sizeof\), which is discarded|no typedef
 LOCATED_REFUSAL_TAIL = re.compile(r":\d+:\d+: (?:a '%' \(or '%='\) that the program|this token of the initialiser )")
 
 
-def join_refusals(lines):
+def join_refusals(lines, src=None):
     """LINES with each driver rejection that a newline in a `#line` name
     (C17 6.10.4: an escaped `\\n` in the string literal) split over lines
     put back together. Other lines are kept as they are. A record starts
@@ -290,6 +290,11 @@ def join_refusals(lines):
         failure before it (a real panic). A separate message (`lean-cc: DEPENDENCIES_OUTPUT is
         set`) before a summary or a file-only refusal (which names the
         unit as given, not a presumed name) stays separate.
+    Given SRC, the unit as lean-cc was given it, a rejection with no
+    located start ends a record only if it names SRC (`lean-cc: SRC: `):
+    the driver's summaries and file-only refusals do, on one line, so
+    `lean-cc: chapter: rejected by lean-c-frontend` before a located
+    refusal is the start of its name, not a summary.
     (From a `lean-cc: ` line to a line with that ending is a REJECTED
     match, so no join need be tested.) Linear: each record's end is read
     from tables of the next and last such lines."""
@@ -303,7 +308,14 @@ def join_refusals(lines):
     # A line with REJECTED's ending; but one with only a located refusal's
     # ending and no located start is a fragment of a name, not an end
     # (`first\npart (as of sizeof), which is discarded\nlean-cc: other.c`).
+    # And given the unit SRC as lean-cc was given it, a line with that
+    # ending and no located start must name SRC: every such refusal of the
+    # driver (its summaries, the file-only folded constant) is
+    # `lean-cc: SRC: ...` on one line, so any other is a name's fragment
+    # (`chapter: rejected by lean-c-frontend\nlean-cc: part.c`).
+    named = (lambda x: True) if src is None or "\n" in src else (lambda x: x.startswith(f"lean-cc: {src}: "))
     rend = [bool(REJECTED_END.search(x)) and not (bool(LOCATED_ONLY_END.search(x)) and not loc[j])
+            and (loc[j] or named(x))
             for j, x in enumerate(lines)]
     # A located refusal's last line (its known start and ending) is the end
     # of a refusal, not a failure, whatever its first part (a fragment of
@@ -327,7 +339,8 @@ def join_refusals(lines):
     while i < n:
         x, end = lines[i], None
         if lcc[i]:
-            complete = ((bool(REJECTED.search(x)) and not (LOCATED_ONLY_END.search(x) and not loc[i]))
+            complete = ((bool(REJECTED.search(x)) and not (LOCATED_ONLY_END.search(x) and not loc[i])
+                         and (loc[i] or named(x)))
                         or rendered[i] or fail[i])
             if OPEN_REFUSAL.match(x) and not REJECTED.search(x):
                 end = last_open_end if last_open_end > i else None
@@ -561,13 +574,21 @@ VERSION_TIMEOUT = 60
 
 def compiler_version(cc, flags=()):
     """CC's first --version line, or None if the probe fails, exits
-    non-zero or times out."""
+    non-zero, times out or prints a first line that is not text. Its
+    output is read as bytes, and only a successful probe's first line is
+    decoded, so that undecodable output (on stderr, or from a failed
+    probe) is a failed probe, not an exception."""
     try:
-        out = subprocess.run([cc, *flags, "--version"], capture_output=True, text=True, timeout=VERSION_TIMEOUT)
+        out = subprocess.run([cc, *flags, "--version"], capture_output=True, timeout=VERSION_TIMEOUT)
     except (OSError, subprocess.TimeoutExpired):
         return None
+    if out.returncode != 0:
+        return None
     first = out.stdout.splitlines()[:1]
-    return first[0].strip() if out.returncode == 0 and first else None
+    try:
+        return first[0].decode().strip() if first else None
+    except UnicodeDecodeError:
+        return None
 
 
 def clang_version(path):
@@ -667,14 +688,14 @@ def build(prog, cc, level, bdir, reps, keep_diags, lean=False, cc_flags=()):
         for _ in range(max(1, reps)):
             rc, sec, _, err = run_timed(prog.compile_cmd(cc, level, src, obj, cc_flags), bdir)
             best = sec if best is None else min(best, sec)
-            if lean and failure_in(join_refusals(lines_of(err))):
+            if lean and failure_in(join_refusals(lines_of(err), src)):
                 failed = True
                 fail_err = fail_err if fail_err is not None else err
             if rc != 0:
                 break
-        if fail_err is not None and not failure_in(join_refusals(lines_of(err))):
+        if fail_err is not None and not failure_in(join_refusals(lines_of(err), src)):
             err = fail_err  # publish the attempt that failed, not a later clean one
-        lines = join_refusals(lines_of(err)) if lean else lines_of(err)
+        lines = join_refusals(lines_of(err), src) if lean else lines_of(err)
         d, o = parse_diagnostics(err, lean, lines)
         # A refusal is lean-cc's exit status 1 whose last line is one of the
         # driver's rejections, with no failure; anything else that fails is

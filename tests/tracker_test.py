@@ -933,6 +933,21 @@ try:
           c48["compilers"]["clang"]["available"] is False
           and c48["programs"][0]["results"]["gcc"]["-O1"]["status"] == "ok"
           and c48["programs"][0]["results"]["lean-cc"]["-O1"]["status"] == "ok")
+    # A Clang 15, which rejects --no-default-config, writing bytes that are
+    # not text to stderr as it does: a failed probe, and the plain probe
+    # still reads its banner.
+    _, c54 = run_collect(f'exec {host_gcc} "$@"\n', "c54.json",
+                         clang=("clang", 'case "$*" in "--no-default-config --version") printf "\\377\\376 bad\\n" >&2; exit 1;; '
+                                '--version) echo "clang version 15.0.7"; exit 0;; esac\n' + f'exec {host_gcc} "$@"\n'))
+    check("collect: undecodable output from the config-free Clang probe is a failed probe; the plain probe is used",
+          c54["compilers"]["clang"]["available"] is True
+          and c54["compilers"]["clang"]["version"] == "clang version 15.0.7"
+          and c54["programs"][0]["results"]["clang"]["-O1"]["status"] == "ok")
+    bad_ = os.path.join(work, "badver")
+    with open(bad_, "w") as f:
+        f.write('#!/bin/sh\nprintf "\\377\\376\\n"\n')
+    os.chmod(bad_, 0o755)
+    check("compiler_version: a first line that is not text is a failed probe", collect.compiler_version(bad_) is None)
     # A Clang found on the host whose two probes both fail: the page says
     # its version could not be read, not that there is no clang.
     _, c52 = run_collect(f'exec {host_gcc} "$@"\n', "c52.json", clang=("clang", "exit 1\n"))
@@ -1095,6 +1110,30 @@ try:
     jm_ = collect.join_refusals(["lean-cc: first", "part (as of sizeof), which is discarded", "lean-cc: other.c" + loc_])
     check("join_refusals: a located refusal's ending without a location in the middle of a name is no end",
           jm_ == ["lean-cc: first\npart (as of sizeof), which is discarded\nlean-cc: other.c" + loc_])
+    # A name whose first part ends like a summary (`#line 25 "chapter:
+    # rejected by lean-c-frontend\nlean-cc: part.c"`): given the unit, a
+    # summary must name it, so this one is the start of the name.
+    js_ = ["lean-cc: chapter: rejected by lean-c-frontend", "lean-cc: part.c" + loc_]
+    check("join_refusals: given the unit, a summary-shaped fragment that does not name it starts a name",
+          collect.join_refusals(js_, "unit.c") == ["\n".join(js_)]
+          and collect.driver_refusal("\n".join(js_), "unit.c")["file"]
+          == "chapter: rejected by lean-c-frontend\nlean-cc: part.c"
+          and collect.join_refusals(["lean-cc: unit.c: rejected by lean-c-frontend", "lean-cc: part.c" + loc_], "unit.c")
+          == ["lean-cc: unit.c: rejected by lean-c-frontend", "lean-cc: part.c" + loc_]
+          and collect.join_refusals(["lean-cc: a.c" + loc_, "lean-cc: unit.c: outside the slice (1 reason above)"], "unit.c")
+          == ["lean-cc: a.c" + loc_, "lean-cc: unit.c: outside the slice (1 reason above)"]
+          and collect.join_refusals(js_) == js_)
+    # End to end: collect passes the unit it compiles.
+    _, c53 = run_collect('for a; do [ "$p" = c ] && s=$a; p=$a; done\n'
+                         'printf \'lean-cc: chapter: rejected by lean-c-frontend\\nlean-cc: part.c:25:1: a %s (or %s) that '
+                         'the program does not evaluate at run time is outside the verified subset: x (as of sizeof), '
+                         'which is discarded\\nlean-cc: %s: outside the slice (1 reason above)\\n\' "\'%\'" "\'%=\'" "$s" >&2\n'
+                         'exit 1\n', "c53.json")
+    p53 = c53["programs"][0]
+    check("collect: a summary-shaped first part of a #line name stays with its located refusal",
+          p53["results"]["lean-cc"]["-O1"]["status"] == "refused" and p53["other_errors"] == []
+          and [(d["code"], d.get("file"), d.get("line")) for d in p53["diagnostics"]]
+          == [("driver.refusal", "chapter: rejected by lean-c-frontend\nlean-cc: part.c", 25)])
     check("join_refusals: a failure before the refusal's last lean-cc line (a real panic) stays separate",
           collect.join_refusals(["lean-cc: a", "PANIC at M:1:2: x", "lean-cc: chapter", "file.c" + loc_])
           == ["lean-cc: a", "PANIC at M:1:2: x", "lean-cc: chapter\nfile.c" + loc_]
@@ -1195,11 +1234,17 @@ try:
     check("collect: a refusal split over a blank line (a #line name `a\\n\\nb.c`) keeps the whole name",
           c29["programs"][0]["results"]["lean-cc"]["-O1"]["status"] == "refused"
           and [(d.get("file"), d.get("line")) for d in c29["programs"][0]["diagnostics"]] == [("a\n\nb.c", 10)])
-    # A summary split by a newline in a directory name is a summary, not
-    # a refusal of its own.
+    # A summary split by a newline in the unit's own path (a directory
+    # name) is a summary, not a refusal of its own; given a unit with no
+    # newline, the driver's summary is on one line.
+    sp_ = ["lean-cc: /w/a", "b/wc.c: rejected by lean-c-frontend"]
+    check("join_refusals: a driver summary split by a newline in the unit's path is put back together",
+          collect.join_refusals(sp_, "/w/a\nb/wc.c") == ["\n".join(sp_)]
+          and collect.join_refusals(sp_) == ["\n".join(sp_)]
+          and collect.join_refusals(sp_, "/w/wc.c") == sp_)
     _, c32 = run_collect('echo "$src:1:2: error: \'x\' is a string literal [slice.string]" >&2\n'
-                         'printf \'lean-cc: /w/a\\nb/wc.c: rejected by lean-c-frontend\\n\' >&2\nexit 1\n', "c32.json")
-    check("collect: a driver summary split over lines adds no refusal of its own",
+                         'echo "lean-cc: $src: rejected by lean-c-frontend" >&2\nexit 1\n', "c32.json")
+    check("collect: a driver summary adds no refusal of its own",
           c32["programs"][0]["results"]["lean-cc"]["-O1"]["status"] == "refused"
           and [d["code"] for d in c32["programs"][0]["diagnostics"]] == ["slice.string"]
           and c32["programs"][0]["other_errors"] == [])
