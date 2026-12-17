@@ -20,6 +20,7 @@ int lt_sl(long x) { return 1L < x; }
 int gt_ul(unsigned long x) { return 1UL > x; }
 int lt_big(unsigned long x) { return 0x100000000UL < x; }
 int ge_big(long x) { return 0x100000001L >= x; }
+int lt_top(unsigned long x) { return 0x8000000000000000UL < x; }
 unsigned long add_big(unsigned long x) { return 0x100000001UL + x; }
 unsigned long mul_big(unsigned long x) { return 0x100000001UL * x; }
 long xor_big(long x) { return 0x7000000100000000L ^ x; }
@@ -38,13 +39,14 @@ int main(void) {
   if (eq_s(1) != 1 || eq_s(m1) || ne_u(um) != 1 || ne_u(0u)) bad = bad | 16;
   if (lt_sl(lm) || lt_sl(2L) != 1 || gt_ul(ulm) || gt_ul(0UL) != 1) bad = bad | 32;
   if (5 + m1 != 4 || 3 * m1 != -3 || (0xF0 & (m1 + 0x1A6)) != 0xA0) bad = bad | 64;
-  if ((0x0Fu | (um - 0xFFu)) != UINT_MAX - 0xF0u || (1u ^ um) != UINT_MAX - 1u || 2L * (lm / 4) != lm / 2)
+  if ((0x0Fu | (um - 0xF5u)) != UINT_MAX - 0xF0u || (1u ^ um) != UINT_MAX - 1u || 2L * (lm / 4) != lm / 2)
     bad = bad | 128;
   if (lt_big(0x100000000UL) || lt_big(0x100000001UL) != 1 || lt_big(1UL) || lt_big(ULONG_MAX) != 1
       || ge_big(0x100000001L) != 1 || ge_big(0x100000002L) || ge_big(1L) != 1 || ge_big(LONG_MIN) != 1 || ge_big(LONG_MAX))
     bad = bad | 32;
   if (add_big(2UL) != 0x100000003UL || mul_big(3UL) != 0x300000003UL || add_big(ULONG_MAX) != 0x100000000UL
-      || xor_big(0x100000001L) != 0x7000000000000001L)
+      || xor_big(0x100000001L) != 0x7000000000000001L || lt_top(0x8000000000000000UL) || lt_top(0x7FFFFFFFFFFFFFFFUL)
+      || lt_top(0x8000000000000001UL) != 1 || lt_top(ULONG_MAX) != 1)
     bad = bad | 64;
   return bad;
 }
