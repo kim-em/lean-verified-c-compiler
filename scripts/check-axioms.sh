@@ -247,6 +247,13 @@ cat > "$scratch/src/Lake/AxiomProbeShadow.lean" <<'LEAN'
 import AxiomProbeDrv
 initialize probeShadowRun : Nat ← pure ((probeEntry 1 1).toOption.getD 0)
 LEAN
+# A closed unsafe definition, which the module's initialiser computes at
+# startup (Codex round 4 on PR #206).
+cat > "$scratch/src/AxiomProbeUnsafe.lean" <<'LEAN'
+import AxiomProbeDrv
+unsafe def probeUnsafeRun : Nat := unsafeBaseIO (pure ((probeEntry 1 1).toOption.getD 0))
+LEAN
+printf 'import AxiomProbeUnsafe\ndef main : IO Unit := probeMain\n' > "$scratch/src/AxiomProbeExe/Unsafe.lean"
 printf 'import Lake.AxiomProbeShadow\ndef main : IO Unit := probeMain\n' > "$scratch/src/AxiomProbeExe/Shadow.lean"
 printf 'import AxiomProbeInitLate\nimport Lean\ndef main : IO Unit := probeMain\n' > "$scratch/src/AxiomProbeExe/LateInit.lean"
 # A proof-only module's initialiser, which the executable does not run.
@@ -269,7 +276,7 @@ probe_build() { # MODULE
   lake env sh -c 'LEAN_PATH="$1:$LEAN_PATH" exec lean --root="$4" -o "$2.olean" "$3"' sh \
     "$probe_lib" "$probe_lib/$f" "$scratch/src/$f.lean" "$scratch/src"
 }
-for m in AxiomProbe AxiomProbeDrv AxiomProbeInit AxiomProbeInitLate Lake.AxiomProbeShadow AxiomProbeProofInit AxiomProbeExe.LateInit AxiomProbeExe.Shadow AxiomProbeExe.Main AxiomProbeExe.Mention AxiomProbeExe.None AxiomProbeExe.NoEmit \
+for m in AxiomProbe AxiomProbeDrv AxiomProbeInit AxiomProbeInitLate Lake.AxiomProbeShadow AxiomProbeUnsafe AxiomProbeProofInit AxiomProbeExe.LateInit AxiomProbeExe.Shadow AxiomProbeExe.Unsafe AxiomProbeExe.Main AxiomProbeExe.Mention AxiomProbeExe.None AxiomProbeExe.NoEmit \
     AxiomProbeExe.Aside AxiomProbeExe.Bypass AxiomProbeExe.Loop AxiomProbeExe.Decoy; do
   probe_build $m >"$scratch/build.log" 2>&1 || { echo "check-axioms selftest: probe $m did not build: $(head -5 "$scratch/build.log")"; exit 1; }
 done
@@ -282,7 +289,7 @@ done
 # The probes' executables, for the lakefile check of the exe line.
 mkdir -p "$scratch/lake"
 lakefile=$scratch/lake/lakefile.toml
-{ for x in Main Mention None NoEmit Aside Bypass Loop Decoy LateInit Shadow; do
+{ for x in Main Mention None NoEmit Aside Bypass Loop Decoy LateInit Shadow Unsafe; do
     printf '[[lean_exe]]\nname = "probe-%s"\nroot = "AxiomProbeExe.%s"\n\n' "$(tr '[:upper:]' '[:lower:]' <<<"$x")" "$x"
   done
   printf '[[lean_exe]]\nname = "probe-drv"\nroot = "AxiomProbeDrv"\n\n[[lean_exe]]\nname = "probe-init"\nroot = "AxiomProbeInit"\n\n[[lean_exe]]\nname = "probe-noroot"\n'
@@ -377,6 +384,9 @@ selftest_list "an initialiser in an import after Lean's, which shares many modul
 selftest_list "an initialiser of a project module named under Lake. is refused" reject \
   'a module initialiser reaches the compiler other than through probeDriver: .*probeEntry' "$ok" \
   "$(set_line exe probe-shadow AxiomProbeExe.Shadow)"
+selftest_list "an executable importing a closed unsafe definition that runs the entry point is refused" reject \
+  'a module initialiser reaches the compiler other than through probeDriver: probeUnsafeRun.*probeEntry' "$ok" \
+  "$(set_line exe probe-unsafe AxiomProbeExe.Unsafe)"
 selftest_list "a proof-only module's initialiser, which the executable does not import, is accepted" accept '' \
   "AxiomProbeProofInit probeInitExact probeCStmt" "$pc"
 selftest_list "an executable whose partial def runs the entry point is refused" reject \

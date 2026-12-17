@@ -99,10 +99,11 @@ main theorems). The reachability check follows the Lean definitions'
 values, from `main` and from every module initialiser outside the
 toolchain's modules (those under Lean's sysroot, whatever their name):
 the `initialize` and `builtin_initialize` actions, which run before
-`main`. A module's initialiser also computes its closed definitions,
-which are pure (no `unsafe` code, `implemented_by` or foreign
-implementations here), so they have no effect unless `main` uses them,
-which the check from `main` sees. It
+`main`, and closed `unsafe` definitions, which may run an action as
+they are computed. A module's initialiser also computes its other closed
+definitions, which are pure (`audit.sh` refuses `implemented_by` and
+foreign implementations), so they have no effect unless `main` uses
+them, which the check from `main` sees. It
 counts a use of `compileUnit` or `compileObj` as forbidden wherever they
 are defined, not only in the pipeline's modules (issue #110). It does
 not follow native implementations (the runtime's primitives, compiled

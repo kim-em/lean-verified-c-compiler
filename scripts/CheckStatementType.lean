@@ -198,12 +198,14 @@ executable's root module `root` imports (`importClosure`) but the
 toolchain's own (`toolchain`: those found under Lean's sysroot, which
 cannot reach this repository's code; Codex round 4 on PR #206: by where
 a module is, not by its name): the functions an `initialize` or
-`builtin_initialize` declaration runs. A module's initialiser also
-computes its closed definitions, but those are pure (this repository has
-no `unsafe` code, `implemented_by` or foreign implementations), so what
-they compute has no effect unless `main` uses it, which `reach` from
-`main` sees (Codex round 4 on PR #206). A proof-only module's
-initialiser never runs in the executable. -/
+`builtin_initialize` declaration runs, and its closed `unsafe`
+definitions. A module's initialiser also computes its other closed
+definitions, but a safe definition is pure (`implemented_by` and foreign
+implementations are refused by `audit.sh`), so what it computes has no
+effect unless `main` uses it, which `reach` from `main` sees; an
+`unsafe` one may run an action (`unsafeBaseIO`) as it is computed (Codex
+round 4 on PR #206). A proof-only module's initialiser never runs in the
+executable. -/
 def initRoots (env : Environment) (root : Name) (toolchain : Name → Bool) : Array Name := Id.run do
   let mods := importClosure env root
   let mut out := #[]
@@ -213,6 +215,10 @@ def initRoots (env : Environment) (root : Name) (toolchain : Name → Bool) : Ar
     for attr in [regularInitAttr, builtinInitAttr] do
       for (decl, fn) in attr.ext.getModuleEntries env i do
         out := out.push (if fn.isAnonymous then decl else fn)
+    if let some d := env.header.moduleData[i]? then
+      for c in d.constNames do
+        if let some (.defnInfo v) := env.find? c then
+          if v.safety == .unsafe && !v.type.isForall then out := out.push c
   return out
 
 unsafe def main (args : List String) : IO UInt32 := do
