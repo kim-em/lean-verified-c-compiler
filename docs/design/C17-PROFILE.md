@@ -261,7 +261,8 @@ functions must sit below `Mem.lean`. Today `objSize` and its helpers live
 in `Value.lean`, `fltFmt` in `Float.lean` and `FFmt` in `Mem.lean`, and
 `Value` and `Float` import `Mem`. A new module
 `VerifiedCCSpec/C/Layout.lean` (imports `CFrontend.Ast.Program` only)
-takes, unrenamed: `FFmt`, `FFmt.bytes`, `fltFmt`, `scalarSize`,
+takes, unrenamed: `atomicScalarOk` (which `scalarSize` and
+`scalarAlign` call), `FFmt`, `FFmt.bytes`, `fltFmt`, `scalarSize`,
 `scalarAlign`, `compSize`, `compAlign`, `memberOf`, `objSize`, `objAlign`,
 `layoutSize`, `memberCovers`, `fmtBytes`, `PadAt`, `LaidOut`; and the new
 definitions below. `Mem.lean` imports it. Names and namespaces do not
@@ -468,6 +469,13 @@ does. Decision 52's subobject provenance makes them exact (section 8).
   is (the pointer may be one past a writable subobject). That is more
   defined than C17 for a pointer to `b` itself, named under the
   convention; decision 52's designated subobject makes it exact.
+  `Step.initAgg`'s prefill changes with this: it zeroes only the bytes
+  no step of the initialiser covers (its padding, a union's bytes beyond
+  its initialised member: `stepsCover`, as `Red.litStartAgg` already
+  does), not the members' bytes, so it makes no silent write to a
+  volatile member (on a backward jump, `volatile struct S v = { again ?
+  v.x + 1 : 41 };` reads the old 41, not a silent zero) and an
+  initialiser reading its own object reads what its own steps left.
   `Initialise`/`InitAgg` still ask nothing (6.7.9: initialisation is not
   modification). `objKind`, `localKind` and `constObj` go: the block's
   type says it. **const-members**: `struct { const int k; int x; } s;
@@ -554,10 +562,18 @@ does. Decision 52's subobject provenance makes them exact (section 8).
   through `Sub`, a relation of every subobject of `O` (aggregates and
   their members included, of which `Leaf` is the leaves). The check is of
   the access as a whole, loads and stores alike, and first selects the
-  object accessed, then applies 6.5p7 to it: a scalar lvalue of type `T`
-  accesses the scalar leaf at its offset (of `T`'s size), and an
-  aggregate lvalue the outermost subobject at its offset whose range
-  contains the access (for a whole-object access, the object itself).
+  object accessed, then applies 6.5p7 to it. Where the rule knows the
+  lvalue's member designation (`Red.member`'s path from a declared
+  object: `p->m.i`, `s.a[1]`), that designation selects it, so `p->m.i`
+  of type `struct I` accesses the `I`, though `p->m` has the same offset
+  and size. Where it does not (an lvalue through a pointer of unknown
+  designation), a scalar lvalue of type `T` accesses the scalar leaf at
+  its offset, and an aggregate lvalue is checked against every subobject
+  at its offset of its size, the access matching if one of them allows
+  it: more defined than C17 where only one is the designated object,
+  named under the convention, until decision 52's designated subobject
+  makes it exact (PLAN.md's rule on spurious undefined behaviour is why
+  the interim errs this way).
   The access matches when 6.5p7 allows `T` for that object's type
   (compatible, its signed or unsigned variant, a character type, or an
   aggregate or union containing such a member). So after `memcpy` from a
@@ -650,8 +666,13 @@ scope entry, and the bit-field rules' undetermined bits. Loads keep
 determinacy: `Decode.indet` and `intAByte` return the bytes as they are,
 `ABit`s included, so a value read from a partly determinate byte (a
 structure whose bit-field was written, read whole or as a byte) is a
-`Val.mixed` of those bytes, and storing it re-encodes them unchanged;
-neither turns a known bit into an unknown one. `Ptr` stays in
+`Val.mixed` of those bytes. Storing a value (`encode`: an assignment,
+an initialisation, a structure assignment's `Val.agg`) keeps its known
+bits and its mask but gives its unknown bits fresh identities, as any
+value store does; a representation copy (`memcpy`, `memmove`,
+`CasWriteBack`) keeps the identities too. So a compare-exchange may fail
+against a value copy's unknown bits but not against a representation
+copy's, and neither kind of copy turns a known bit into an unknown one. `Ptr` stays in
 `Spike/Mem.lean` until decision 52 moves it.
 
 ### 5.2 What the identities and bits give
@@ -805,7 +826,13 @@ After PR 4, with typed blocks and `ByteSame`:
   non-atomic `expected` buffer, in place of its scalar access checks.
   `atomicScalarOk` stays the compiler intake's restriction.
 - A member access of an atomic structure or union is undefined
-  (6.5.2.3p5), a `RedUB` rule on the lvalue's type.
+  (6.5.2.3p5), judged by the object, not only the lvalue's type: a
+  `RedUB` rule on `Red.member` when the lvalue's type is atomic or the
+  typed block has an atomic aggregate at the base's offset
+  (`AtomicAt` of the aggregate's bytes), so `((struct S *)&a)->x` for
+  `_Atomic(struct S) a` is undefined too, whatever the profile's
+  `aliasing`. A character access to the representation is not a member
+  access and stays defined.
 - `AggsLaidOut` checks the non-atomic type (`t.nonAtomic = .composite c →
   LaidOut …`), closing #165 round 20's `retOutUB` gap; that needs the
   progress invariant to know `LaidOut` of atomic aggregate parameters,

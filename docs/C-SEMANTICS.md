@@ -783,7 +783,7 @@ declaration is reached, so a loop body entered again (`while`, `do`,
 members than the initialised one take unspecified values (6.2.6.1p6,
 p7), not indeterminate ones, and zero is the value chosen, so a read of
 another member of an initialised union (`union u v = { .c = 1 }; v.i`)
-is defined, as C17 has it (`union_init_zeroes`). *More defined than C17 (6.2.6.1p6, p7): forbids* leaving out the zero stores to an initialised automatic aggregate's padding and to a union's bytes beyond its initialised member, when a later byte read can observe them. An automatic object
+is defined, as C17 has it (`union_init_zeroes`). The zeroing also covers the members the initialiser then stores, so an initialiser reading its own object reads zero: in `struct S { int x; } s = { s.x + 1 };` it reads 0 and stores 1, where C17 supplies no prior zero for `x`. *More defined than C17 (6.7.9p10, p23): forbids* leaving out the zero write to an explicitly initialised member when an initialiser can observe it. *More defined than C17 (6.2.6.1p6, p7): forbids* leaving out the zero stores to an initialised automatic aggregate's padding and to a union's bytes beyond its initialised member, when a later byte read can observe them. An automatic object
 of structure or union type (or an array of them) without an initialiser
 is outside the intake (`Slice.checkCompInit`). In the semantics,
 reaching its declaration runs the frontend's initialisation with no
@@ -834,7 +834,7 @@ integer's bytes, and read the pointer back, and a `char` member at
 offset 0 can then be read through it whatever its alignment. This is
 more defined than C (the pointer there comes from reinterpreted bytes or,
 as `(struct s *)1`, from an integer, 6.3.2.3p5; the conversion between
-object pointer types that yields a misaligned one is p7's case). *More defined than C17 (6.3.2.3p7): forbids* using the enclosing structure's alignment, rather than the accessed member's, at an access through a member (widening or merging accesses to a `char` member to the structure's alignment, say).
+object pointer types that yields a misaligned one is p7's case; for the others the missing check is at the `->`, which designates a structure through a pointer that is not validly aligned for it, 6.5.2.3p4 and 6.5.3.2p4 with its footnote). *More defined than C17 (6.3.2.3p7, 6.5.2.3p4, 6.5.3.2p4): forbids* using the enclosing structure's alignment, rather than the accessed member's, at an access through a member (widening or merging accesses to a `char` member to the structure's alignment, say).
 
 **Across units.** Structure and union types of two units are compared
 member by member through their tables (`Linked.CompatTy`, `CompMatch`;
@@ -2265,7 +2265,7 @@ object.
   each initialiser evaluated just before its value is stored into its
   own subobject (`Step.initStore`, `Step.initZero`, `init_list_order`,
   `init_first_runs`). Evaluating in list order is one of the orders p23
-  allows (*Known imprecisions*). *More defined than C17 (6.7.9p23): forbids* evaluating initialisers out of list order, as under *Known imprecisions*. An initialiser whose value cannot be stored is
+  allows (*Known imprecisions*). *More defined than C17 (6.7.9p23): forbids* evaluating an initialiser anywhere but immediately before its own store, in the frontend's step order (layout order, which differs from list order with designators: `{ [1] = f(), [0] = g() }` runs `g()` first; that the stores then follow layout order, not 6.7.9p19's list order, is a separate departure, under *Known imprecisions*). An initialiser whose value cannot be stored is
   undefined (`Step.initUB`).
 * **Selection and iteration** (6.8.4, 6.8.5): the controlling expression
   is a full expression compared with 0 (`truth`); branching on an
@@ -3092,7 +3092,7 @@ activation has none.
   to `gp_offset`; otherwise it reads at `overflow_arg_area`, rounded up
   to 16 for a 16-byte `T`, and moves `overflow_arg_area` past it. The
   value is a load at `T` (`va_arg_first`, `va_arg_overflow`,
-  `va_arg_overflow_int128`). *More defined than C17 (7.16.1.1p2, 6.7.3p10): forbids* treating `va_arg` at a qualified or atomic type of an unqualified argument as unreachable. It is undefined (no step) if:
+  `va_arg_overflow_int128`). *More defined than C17 (7.16.1.1p2, 6.7.3p10): forbids* treating `va_arg` at a qualified or atomic type of an unqualified argument as unreachable, or one whose type name is an inline declarator to which appending `*` gives no type (`int (*)(void)`), which is read as the typedef spelling. It is undefined (no step) if:
   * the slot read holds no argument: reading past the last argument
     (7.16.1.1p2, "if there is no actual next argument";
     `va_arg_past_last_no_step`, `va_arg_ovf_past_last_no_step`);
@@ -3206,7 +3206,7 @@ the case as unreachable, and some forbid more, as said:
   record that a structure was initialised (`Mem.vaLive`, which only
   `va_start` and `va_copy` set), so a list whose bytes do not show it
   (neither pointer with provenance) is one for `va_copy`, which asks no
-  provenance, but not for `va_end` once copied so. *More defined than C17 (7.16.1.1p2): forbids* treating `va_arg` on a byte copy as unreachable, and keeping a `va_list`'s state anywhere but its bytes (registers, say) when they can be copied so;
+  provenance, but not for `va_end` once copied so. *More defined than C17 (7.16.1.1p2, 7.16.1.3p2): forbids* treating `va_arg` on a byte copy as unreachable, or `va_end` on one that `VaListGet` and `VaStarted` recognise though no `va_start` or `va_copy` initialised it (`Red.vaEnd`), and keeping a `va_list`'s state anywhere but its bytes (registers, say) when they can be copied so;
 * after `ap` is passed to a function that applies `va_arg` to it, C
   makes the caller's `ap` indeterminate (7.16p3), to be passed only to
   `va_end`. On x86-64 `va_list` is an array type
@@ -3260,7 +3260,7 @@ the case as unreachable, and some forbid more, as said:
   6.2.7p1 everywhere it is used, so they are also spurious undefined
   behaviour at linking (`Linked.WF`) and at calls (`CallStep.internal`'s
   `Linked.CompatTy`); the follow-up that fixes them in `tyCompatIn` then
-  removes `VaInexact`. *More defined than C17 (7.16.1.1p2): forbids* treating a `va_arg` at a pointer type whose pointed-to type is not compatible with the argument's as unreachable. Unions (members in any order), atomic and complex
+  removes `VaInexact`. *More defined than C17 (7.16.1.1p2): forbids* treating a `va_arg` at a pointer type whose pointed-to type is not compatible with the argument's as unreachable, when one of the two pointer types is one `VaInexact` covers (an `int *` read as `long *` stays undefined). Unions (members in any order), atomic and complex
   types and variable length arrays are compared as C17 6.2.7p1 asks
   (*Type compatibility*), except for the layout `CompMatch` asks of
   structures and unions, a requirement of the model: compatible types
@@ -3459,7 +3459,7 @@ non-volatile lvalue), so no access is silent (`vol_read_not_silent`,
   say when the implicit zeroing of a subobject with no initialiser is made
   (6.7.9p19 says only that it is initialised implicitly, as an object with
   static storage duration would be), so its place among the stores, `a[1]` between
-  them in layout, is the semantics' choice, one C17 allows (issue #132). *More defined than C17 (6.7.9p19): forbids* moving the implicit zeroing of a volatile subobject away from its place in layout order among the explicit volatile stores.
+  them in layout, is the semantics' choice, one C17 allows (issue #132). *More defined than C17 (6.7.9p19): forbids* moving the implicit zeroing of a subobject away from its place in layout order among the stores, for volatile objects (where it is an event) and ordinary ones alike: in `int a[3] = { [0] = 1, [2] = (a[1] = 9, 2) };` the zero of `a[1]` comes before the last initialiser, so `a[1]` ends as 9 (the intake refuses this list, `Slice.checkInitOrder`).
   The order the semantics takes is that of
   the frontend's step list, which it treats as the initialiser list. For
   a designated initialiser that is the layout's order, not the list's:
@@ -3474,7 +3474,7 @@ non-volatile lvalue), so no access is silent (`vol_read_not_silent`,
   The semantics evaluates each initialiser just before its store, so
   this also evaluates the initialisers in list order: a refinement of
   6.7.9p23, which leaves the order of the evaluations unspecified (list
-  order is one of the orders it allows; *Known imprecisions*). *More defined than C17 (6.7.9p23): forbids* evaluating a later initialiser, with its side effects, before an earlier subobject's store, for volatile and other objects alike (`int a[2] = {1, a[0]};` always reads `a[0]` after its store). A zero step over
+  order is one of the orders it allows; *Known imprecisions*). *More defined than C17 (6.7.9p23): forbids* evaluating an initialiser anywhere but immediately before its own store, in the frontend's step order, for volatile and other objects alike (`int a[2] = {1, a[0]};` always reads `a[0]` after its store). A zero step over
   a structure or union with volatile parts has no rule (the slice has no
   volatile member), and the zeroing of a whole structure or union by
   `Step.initAgg` makes no event: the events of a volatile structure or
@@ -6353,11 +6353,12 @@ come next (docs/design/C17-PROFILE.md, section 3).
 | *Builtins* | 6.7.3p6 | treating a `memcpy` of a volatile object as unreachable (the compiler copies its bytes with plain accesses; #162's `RedUB.volCopy` makes it undefined) |
 | *Structures and unions* | 6.2.6.1p6, p7 | a store wider than the member that changes the padding next to it, or the bytes of a union beyond the stored member, when a character read can observe them |
 | *Structures and unions* | 6.7.9p9, 6.7.9p10, 6.2.6.1p6 | emitting other values for those bytes, or folding a character read of one (byte 1 of a static `struct { char tag; int value; }`, say) to a value other than zero |
+| *Structures and unions* | 6.7.9p10, p23 | leaving out the zero write to an explicitly initialised member when an initialiser can observe it |
 | *Structures and unions* | 6.2.6.1p6, p7 | leaving out the zero stores to an initialised automatic aggregate's padding and to a union's bytes beyond its initialised member, when a later byte read can observe them |
 | *Structures and unions* | 6.7.9p10 | nothing (`Step.initIndet` stays an alternative, so a compiler may leave the bytes as they are; `Step.initAgg` only adds behaviours) |
 | *Structures and unions* | 6.5.6p8, J.2 | field-sensitive alias analysis (`s.a[i]` does not alias `s.b`) and `__builtin_object_size(p, 1)`, which decision 52's subobject provenance will allow |
 | *Structures and unions* | 6.7.3p6 | assuming that a `const` member keeps its value across a store through a pointer to the enclosing object (no compiled program pays it: the intake refuses such members; the typed blocks of docs/design/C17-PROFILE.md make the store undefined) |
-| *Structures and unions* | 6.3.2.3p7 | using the enclosing structure's alignment, rather than the accessed member's, at an access through a member (widening or merging accesses to a `char` member to the structure's alignment, say) |
+| *Structures and unions* | 6.3.2.3p7, 6.5.2.3p4, 6.5.3.2p4 | using the enclosing structure's alignment, rather than the accessed member's, at an access through a member (widening or merging accesses to a `char` member to the structure's alignment, say) |
 | *Arrays of arrays* | 6.5.6p8, p9, 6.5.8p5, J.2 | assuming that an index, a pointer difference or a relational comparison stays within one row (dependence analysis that interchanges or vectorises loops over `a[i][j]`, or treating `&a[1][0] - &a[0][0]` or `&a[0][0] < &a[1][0]` as undefined) |
 | *Arrays of arrays* | 6.7.9p10 | nothing (`Step.initIndet` stays an alternative for these objects too, its `objSize` premise covering nested arrays, so a compiler may leave the bytes as they are; `Step.initAgg` only adds behaviours) |
 | *Arrays of arrays* | 6.3.2.1p3 | treating a path as unreachable because it indexes or passes a `register` array |
@@ -6377,24 +6378,24 @@ come next (docs/design/C17-PROFILE.md, section 3).
 | *Unsequenced accesses (6.5p2)* | 6.5p2 | interleaving the two accesses at byte granularity (splitting the wider one around the narrower) |
 | *Unsequenced accesses (6.5p2)* | 6.5p2, 6.5.2.3p3 | treating an unsequenced store to one union member and access to another of a different size or offset as undefined, or assuming that the two do not overlap; either order of the two stays allowed |
 | *Unsequenced accesses (6.5p2)* | 6.5.16.1p3 | assuming that the source and destination of a scalar assignment do not overlap inexactly (or treating such an assignment as undefined) |
-| *Statements* | 6.7.9p23 | evaluating initialisers out of list order, as under *Known imprecisions* |
+| *Statements* | 6.7.9p23 | evaluating an initialiser anywhere but immediately before its own store, in the frontend's step order (layout order, which differs from list order with designators: `{ [1] = f(), [0] = g() }` runs `g()` first; that the stores then follow layout order, not 6.7.9p19's list order, is a separate departure, under *Known imprecisions*) |
 | *Compound literals* | 6.2.6.1p1 | giving the field different values at different uses: the model fixes its bits at the copy, where C17 leaves it indeterminate (an unspecified value at each use, or undefined to use where 6.3.2.1p2 applies); per-bit determinacy removes the choice |
 | *Compound literals* | 6.7.9p23 | evaluating another initialiser between the writes of a zero step over a structure or union |
 | *Compound literals* | 6.2.6.1p6, p7 | leaving out the zero stores to a compound literal's padding and to a union's bytes beyond its initialised member, when a later byte read can observe them |
 | *Compound literals* | 6.5.2.5p7 | sharing storage between `const` compound literals with equal values (decision 49:d's mergeable storage lifts it for file-scope ones only; *Known imprecisions*) |
 | *Calls* | 6.5.2.2p6, p9 | treating an external call without a contract type as undefined because the environment's definition might be incompatible with it, when a compatible one would make it defined (the call must keep the ABI of such a definition) |
-| *Variadic functions* | 7.16.1.1p2, 6.7.3p10 | treating `va_arg` at a qualified or atomic type of an unqualified argument as unreachable |
+| *Variadic functions* | 7.16.1.1p2, 6.7.3p10 | treating `va_arg` at a qualified or atomic type of an unqualified argument as unreachable, or one whose type name is an inline declarator to which appending `*` gives no type (`int (*)(void)`), which is read as the typedef spelling |
 | *Variadic functions* | 7.16.1.3p2 | treating a return without `va_end` as unreachable |
 | *Variadic functions* | 7.16.1p1 | treating a `va_end` in another function as unreachable |
 | *Variadic functions* | 7.16.1.4p3, 7.16.1.2p2 | treating a repeated `va_start` or `va_copy` as unreachable |
 | *Variadic functions* | 7.16.1.4p4 | treating a `va_start` whose `parmN` is not the last named parameter, or is `register`, an array, a function or of a type that promotes, as unreachable |
-| *Variadic functions* | 7.16.1.1p2 | treating `va_arg` on a byte copy as unreachable, and keeping a `va_list`'s state anywhere but its bytes (registers, say) when they can be copied so |
+| *Variadic functions* | 7.16.1.1p2, 7.16.1.3p2 | treating `va_arg` on a byte copy as unreachable, or `va_end` on one that `VaListGet` and `VaStarted` recognise though no `va_start` or `va_copy` initialised it (`Red.vaEnd`), and keeping a `va_list`'s state anywhere but its bytes (registers, say) when they can be copied so |
 | *Variadic functions* | 7.16p3 | keeping the caller's cursor in registers across a call that is given `ap` (the caller's next `va_arg` must see the callee's advance), and treating that `va_arg` as unreachable |
 | *Variadic functions* | 7.16.1.1p2 | treating a `va_arg` from the environment's list as unreachable when its type does not match the argument, or when it reads past the last actual argument (bytes left in the save area are read) |
 | *Variadic functions* | 7.16.1.2p2 | treating a `va_copy` of a list that was not started as unreachable |
-| *Variadic functions* | 7.16.1.1p2 | treating a `va_arg` at a pointer type whose pointed-to type is not compatible with the argument's as unreachable |
-| *Volatile accesses* | 6.7.9p19 | moving the implicit zeroing of a volatile subobject away from its place in layout order among the explicit volatile stores |
-| *Volatile accesses* | 6.7.9p23 | evaluating a later initialiser, with its side effects, before an earlier subobject's store, for volatile and other objects alike (`int a[2] = {1, a[0]};` always reads `a[0]` after its store) |
+| *Variadic functions* | 7.16.1.1p2 | treating a `va_arg` at a pointer type whose pointed-to type is not compatible with the argument's as unreachable, when one of the two pointer types is one `VaInexact` covers (an `int *` read as `long *` stays undefined) |
+| *Volatile accesses* | 6.7.9p19 | moving the implicit zeroing of a subobject away from its place in layout order among the stores, for volatile objects (where it is an event) and ordinary ones alike: in `int a[3] = { [0] = 1, [2] = (a[1] = 9, 2) };` the zero of `a[1]` comes before the last initialiser, so `a[1]` ends as 9 (the intake refuses this list, `Slice.checkInitOrder`) |
+| *Volatile accesses* | 6.7.9p23 | evaluating an initialiser anywhere but immediately before its own store, in the frontend's step order, for volatile and other objects alike (`int a[2] = {1, a[0]};` always reads `a[0]` after its store) |
 | *Volatile accesses* | 6.7.3p6 | treating a non-volatile access to a volatile object as unreachable (#162's `RedUB.volObj` makes it undefined) |
 | *Volatile read-modify-write* | 6.5.16p3 | re-reading the volatile object for the value (which GCC does not do either) |
 | *Volatile read-modify-write* | 6.5p2, 5.1.2.3p3; decision 26 | reordering the right operand's volatile accesses after the read, or a sibling's between the read and the write |
@@ -6422,10 +6423,9 @@ come next (docs/design/C17-PROFILE.md, section 3).
 | *Known imprecisions (TODO)* | 6.3.2.1p3, 6.5.6p8 | using row bounds (dependence analysis per row) |
 | *Known imprecisions (TODO)* | 6.7.5p7 | nothing (the link check uses the effective alignments, which the compiler emits) |
 | *Known imprecisions (TODO)* | 6.3.2.3p7 | assuming a structure's alignment for a converted pointer (alignment-based vector accesses) |
-| *Known imprecisions (TODO)* | 6.7.9p23 | evaluating an initialiser before an earlier subobject's store (and treating `int a[2] = {1, a[0]};` as reading an indeterminate value) |
+| *Known imprecisions (TODO)* | 6.7.9p23 | evaluating an initialiser anywhere but immediately before its own store, in the frontend's step order (and treating `int a[2] = {1, a[0]};` as reading an indeterminate value) |
 | *Known imprecisions (TODO)* | 6.7.9p9, 6.7.9p10, 6.2.6.1p6 | emitting other values for those bytes, or folding a character read of one to a value other than zero |
-| *Known imprecisions (TODO)* | 6.2.7p1, p2 | treating a program that declares an object with both types as unreachable |
-| *Known imprecisions (TODO)* | 6.2.7p1, 6.7.5p7 | nothing (members that differ only in an alignment specifier have the same layout, which the compiler reads from the table) |
+| *Known imprecisions (TODO)* | 6.2.7p1, p2, 6.7.5p7 | treating a program that declares an object with both types as unreachable (no compilation by the driver pays it: it refuses alignment specifiers on members) |
 | *Known imprecisions (TODO)* | 6.3.1.4p1 | exploiting the initialiser's undefined behaviour to discard the execution, or emitting a byte other than the frontend's folded one |
 | *Known imprecisions (TODO)* | TS 6010, 6.5.2.3, 6.5.16p3 | choosing the designator-first schedule and treating the execution as undefined before `f(p)`'s events (`RefinesStatement` keeps the trace up to the source's undefined behaviour); the intake refuses bit-field accesses, so no compiled program meets it |
 | *Known imprecisions (TODO)* | 6.5.16.1p3 | assuming that the source and destination of a bit-field or member assignment do not overlap inexactly |
@@ -7131,7 +7131,7 @@ checked for compatibility (*Type compatibility*).
   another order would expose undefined behaviour: in `int a[2] = {1,
   a[0]};` C17 may evaluate `a[0]` before `a[0]` is initialised (an
   indeterminate read), while here it is always read after the store of
-  1. *More defined than C17 (6.7.9p23): forbids* evaluating an initialiser before an earlier subobject's store (and treating `int a[2] = {1, a[0]};` as reading an indeterminate value). The order is the frontend's steps', which is layout order, not
+  1. *More defined than C17 (6.7.9p23): forbids* evaluating an initialiser anywhere but immediately before its own store, in the frontend's step order (and treating `int a[2] = {1, a[0]};` as reading an indeterminate value). The order is the frontend's steps', which is layout order, not
   list order: with designators the two differ, and the semantics
   follows the layout. In `int a[2] = {[1] = (a[0] = 9, 2), [0] = 1};`
   C17 6.7.9p19 initialises `a[1]` (after the comma's write of 9 into
@@ -7352,11 +7352,11 @@ checked for compatibility (*Type compatibility*).
   a program declaring an object with both, undefined, 6.2.7p2). This is
   sound: the offsets, the bit-field data and each structure or union's
   size and alignment are still compared, so the two declarations
-  describe the same bytes, and every access agrees. *More defined than C17 (6.2.7p1, p2): forbids* treating a program that declares an object with both types as unreachable. It is also out of
+  describe the same bytes, and every access agrees. *More defined than C17 (6.2.7p1, p2, 6.7.5p7): forbids* treating a program that declares an object with both types as unreachable (no compilation by the driver pays it: it refuses alignment specifiers on members). It is also out of
   reach of the driver, which refuses alignment specifiers on members of
   structures and unions before elaboration (`alignedMemberRejections`,
   DriverTests `aligned_member_at`); a caller with elaborated units of its
-  own gets the more defined reading. *More defined than C17 (6.2.7p1, 6.7.5p7): forbids no optimisation* (members that differ only in an alignment specifier have the same layout, which the compiler reads from the table).
+  own gets the more defined reading (whose cost is the one above; matching layouts make the execution possible, they do not restore C17's incompatibility).
 * Enumerated types across units must have the same compatible integer
   type (*Type compatibility*), so some valid multi-unit programs do not
   link. The same comparison checks calls to the environment across the
