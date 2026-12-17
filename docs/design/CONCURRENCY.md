@@ -431,7 +431,16 @@ anyway; section 5.3 and 7.2 give the argument.
    nine-byte `_Atomic` aggregate at a 16-byte-aligned address) is
    checked against that fixed address, which is also the same in every
    execution; its address may be observed and passed on freely, and only
-   a helper access to it at an unsupported placement goes `wrong`.
+   a helper access to it at an unsupported placement goes `wrong`. **A
+   block the allocator places** (`malloc`, `calloc`, `realloc`,
+   `aligned_alloc`; 2.2 records alignment 1 for it, since the source
+   does not place it) is likewise checked against the address the
+   allocator returned, which is fixed once the call returns; the
+   pinned glibc returns 16-byte-aligned addresses, so a helper access at
+   the base is supported for every size up to 16. Tests: a GNU
+   `__atomic_load` of three bytes at the base returned by `malloc(16)`
+   is defined, and one at offset 7 of it (7 modulo 16, the mixed-path
+   class) goes `wrong`.
    **Ordinary storage reached through the GNU builtins** follows the
    same rule with its declared alignment, so a builtin on a 3-byte
    `char` array goes `wrong` unless the program aligns it
@@ -622,6 +631,16 @@ anyway; section 5.3 and 7.2 give the argument.
    exit processing holds: the worker never ends and the join never
    returns (observed: the worker runs, and the process hangs in the
    join). The design follows it (2.1). It binds only the runtime.
+25. **The last thread cannot be joined while its exit processing runs
+   (follows the pinned runtime).** 7.26.5.5p2 ends the program "after
+   the last thread has been terminated", so the thread has ended before
+   the `atexit` handlers run, and a join of it by a thread a handler
+   creates would return at once by 7.26.5.6p2. On the pinned glibc the
+   handlers run on that thread before it finishes, so such a join waits
+   until the process ends (observed: a worker created by a handler
+   reaches `thrd_join` of the original thread, the handler then returns
+   and the process exits with status 0, and the join never returns).
+   The design follows it (2.2). It binds only the runtime.
 ### 1.3 Volatile is not atomic
 
 A `volatile` access is an observable event (`Event.vol`), but it is not
@@ -1159,7 +1178,13 @@ The contracts use them like this:
   its `atexit` handlers run on that thread (2.1), so `thrd_current()`
   in a handler resolves to it, while it still counts as ended (and, if
   detached, a `thrd_join` or `thrd_detach` of it is still undefined),
-  and its handle is not reused before `Event.exit`. Observed: an initial
+  and its handle is not reused before `Event.exit`. **Lookup is kept,
+  join readiness is not** (1.2.25): its `threadEnd` release is not
+  offered to joins during that exit processing, so a `thrd_join` of
+  it, by a worker a handler creates, blocks and never returns before
+  `Event.exit`. A regression has a handler create a worker that joins
+  the original thread, and checks that the join does not return and
+  the process still exits with status 0 once the handler returns. Observed: an initial
   thread that detaches itself and calls `thrd_exit` runs a handler in
   which `thrd_current()` is `thrd_equal` to the handle it saved; a
   regression checks that. Tests: two successive create-and-join
@@ -1897,7 +1922,17 @@ is `AByte.undef`, and its value is unspecified (6.2.6.1p6), while the
 pinned helper compares whatever bits the target holds there. The
 comparison **resolves** each such byte it meets, on either side: the
 source chooses concrete bits for it, and the chosen bits replace the
-`AByte.undef` in the history entry and in `*pe` from then on.
+`AByte.undef` in the history entry and in `*pe` from then on. **For
+`*pe` the replacement covers both of its representations**: the byte
+in `m`, and, when the buffer is ordinary storage with an atomic
+history (an earlier helper store to it, 3.2), the same byte of that
+location's latest history entry, which `m` agrees with. The
+replacement adds no history entry and no modification-order position,
+so it is not a write; older entries keep their `AByte.undef`, read by
+the rules of 3.4. A regression stores into a buffer with a helper,
+uses it as `expected` in a successful comparison that resolves one of
+its padding bytes, and then reads the buffer by an ordinary load and
+by a helper load, both of which see the resolved bits.
 **Only the comparison resolves.** `AByte.undef` also stands for
 uninitialised value bytes (`VerifiedCCSpec/C/Mem.lean`), so a load,
 an RMW's read or an `aobserve` copies such bytes as they are, as
@@ -2185,9 +2220,17 @@ gives:
   function's specification lets it keep** (7.1.4p5's "directly or
   indirectly": `strtok(NULL, …)` writing into the buffer of an earlier
   call, 7.24.5.8; a stream's buffer given to `setvbuf`, 7.21.5.6), has
-  origin `prog`. The contract marks each operation's origin, and a
-  contract that keeps a caller's pointer marks the later accesses
-  through it `prog`. It is the calling thread's access, made for the
+  origin `prog`. **A write needs write authority**: 7.1.4p5 lets a
+  function modify an object reachable by another thread only through a
+  non-`const` argument, so a write through an argument the
+  specification only reads through (`memcpy`'s source, `strlen`'s
+  string, any pointer to `const`) has origin `env`, and a race with it
+  is the environment's violation (`envBad`), not the program's; reads
+  through such an argument are `prog` as above. A contract test has a
+  library write through a `const` argument racing with another
+  thread's read and expects `envBad`. The contract marks each
+  operation's origin, and a contract that keeps a caller's pointer
+  marks the later accesses through it `prog`. It is the calling thread's access, made for the
   program, and a race with it is the program's data race: `wrong`, as
   in C17, where `memset(p, …)` on one thread and an unsynchronised read
   of `*p` on another race;
@@ -2333,7 +2376,20 @@ gives:
   the steps; the pinned glibc closes the old descriptor when reopening
   on a nonexistent path fails, returning null, observed); a test makes
   that failed `freopen` and checks that a later `fflush(NULL)` neither
-  visits the old stream nor acquires its channel; a later stream at the same `FILE *`
+  visits the old stream nor acquires its channel. **A successful
+  `freopen` keeps the lock.** It reuses the same `FILE` object
+  (observed: it returns its argument), so the lock is a property of the
+  `FILE` object, not of the file association: its key, its releases so
+  far, and its owner and depth survive the reopen, which starts a new
+  file association (state and buffer) and resets the locking mode to
+  default (observed: `__fsetlocking(f, FSETLOCKING_QUERY)` gives
+  `FSETLOCKING_INTERNAL` after reopening a caller-managed stream).
+  A regression holds a default-mode stream through `flockfile`,
+  reopens it successfully, and checks that a peer's `ftrylockfile`
+  returns nonzero until the original owner's `funlockfile`; another
+  reopens a caller-managed stream and checks that its next `fwrite`
+  takes the lock. The lock ends with the `FILE` object, at `fclose` or a
+  failed `freopen`; a later stream at the same `FILE *`
   address starts a new generation, with a fresh key and the default
   locking mode, and inherits neither the old releases nor a
   caller-managed mode. A test closes a caller-managed stream and opens
@@ -4375,7 +4431,7 @@ This table is what GCC 11.5.0 emits at `-O2` (observed), what
 | `atomic_fetch_add`/`atomic_fetch_sub` on a pointer object (GCC's `__atomic_fetch_add`/`__atomic_fetch_sub`: the operand in **bytes**, unscaled, 1.2.16) | add: `lock xaddq` with the operand `n`, `lock addq $n` when the result is unused; sub: the operand **negated**, `movq $-n` then `lock xaddq` (`atomic_fetch_sub(&p, 3)`: `movq $-3, %rax; lock xaddq`, observed), `lock subq $n` when unused; either returns the old value | locked |
 | `++`, `--`, `+=`, `-=` on a pointer object (the operand **scaled** by the pointee's size, as for `+=` on a non-atomic pointer; the sign is applied after scaling) | `lock xaddq` with `k·size` for `+=` and `++`, with `-(k·size)` for `-=` and `--`; `xaddq` returns the old value, which is the expression's value for **postfix** `p++` and `p--` (6.5.2.4p2–3; `p--`: `movq $-4, %rax; lock xaddq`, observed), while **prefix** `++p`, `--p` and compound assignment then add or subtract `k·size` to give the new value (`--p`: `movq $-4, %rax; lock xaddq; subq $4, %rax`; `p -= 3` on an `_Atomic(int *)`: `movq $-12, %rax; lock xaddq; subq $12, %rax`); result unused: `lock addq`/`lock subq $k·size` (`lock subq $12`) (GCC 11.5.0 `-O2`, observed) | locked; regressions with the results used: `atomic_fetch_sub(&p, 3)` returns the old `p` and leaves `p` three bytes lower; `p -= 3` on an `_Atomic(int *)` yields and leaves `p` twelve bytes lower; `old = p--` yields the old `p` and leaves `p` four bytes lower; and `--p` yields the new `p` |
 | fetch-and/or/xor/nand, result unused | `lock and`/`or`/`xor` (nand: the loop) | locked |
-| fetch-and/or/xor/nand, result used; `&=`, `\|=`, `^=` with the result used | `mov`, then a `lock cmpxchg` loop | the RMW is the successful `cmpxchg`; failed attempts change nothing (below); the fetch forms yield the old value the successful `cmpxchg` compared, while a compound assignment yields the value it installed (6.5.16p3), not a later load (`x &= 3`: `andl $3, %r8d; lock cmpxchgl %r8d, x; jne; movl %r8d, %eax`, GCC 11.5.0 `-O2`, observed); a regression with `_Atomic unsigned x = 15` checks that `x &= 3` yields 3 and stores 3, and that `atomic_fetch_and(&x, 3)` on a fresh 15 yields 15 |
+| fetch-and/or/xor/nand, result used; `&=`, `\|=`, `^=` with the result used | `mov`, then a `lock cmpxchg` loop | the RMW is the successful `cmpxchg`; failed attempts change nothing (below); the fetch forms yield the old value the successful `cmpxchg` compared, while a compound assignment yields the value it installed (6.5.16p3), not a later load (`x &= 3`: `andl $3, %r8d; lock cmpxchgl %r8d, x; jne; movl %r8d, %eax`, GCC 11.5.0 `-O2`, observed); a regression with `_Atomic unsigned x = 15` checks that `x &= 3` yields 3 and stores 3, and that `atomic_fetch_and(&x, 3)` on a fresh 15 yields 15; a fixed-schedule target test lets a peer store 7 to `x` after the successful `cmpxchg` and before the result is moved to `%eax`, and checks that the expression still yields 3, which a lowering that reloads `x` would not |
 | other read-modify-writes: compound assignment and `++`/`--` on an `_Atomic` object whose operation has no locked instruction (`*=`, `/=`, `%=`, `<<=`, `>>=`; `*=` and the rest on a pointer are not valid; any operator whose computation type is floating, including an integer object with a floating operand, and any operator on a `_Bool` object; notes below the table) | `mov`, compute, then a `lock cmpxchg` loop | the source's one `atomicRMW` step is the successful `cmpxchg`; each failed attempt is a plain load and a failed `lock cmpxchg`, which change nothing (below); the simulation maps them to no source step, and the footprint obligation counts their reads of the object as covered by the RMW's read |
 | compare-exchange, strong or weak, any orders | `lock cmpxchg`; on failure, a plain store of the observed value to `expected` | locked; `expected` is not atomic |
 | fence `acquire`, `release`, `acq_rel` | nothing (a compiler barrier) | TSO already orders everything but older writes against later reads |
@@ -4868,7 +4924,7 @@ sequential semantics go to the coordinator.
   allows load buffering).
   (c) Accept them, but turn chosen restrictions into supported features
   later, each a PR of its own.
-  *Resolved: (a), Kim, 2026-12-16, via umbrella decision 43.* Section 1.2 (items 1–23 at the ruling; item 24, which follows the pinned runtime, was added later under decision 43's rule for such departures).
+  *Resolved: (a), Kim, 2026-12-16, via umbrella decision 43.* Section 1.2 (items 1–23 at the ruling; items 24 and 25, which follow the pinned runtime, were added later under decision 43's rule for such departures).
 - **D3. Who is charged for a data race that involves the environment
   (library or foreign code)?**
   (a) Charge by origin, in both orders. An access the environment makes
