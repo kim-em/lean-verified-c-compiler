@@ -94,33 +94,33 @@ EOF2
 gen_manifest() { # output-file: a manifest pinning the cache's current contents
   local c="$t/cache" f
   {
-    # (One argument a line, not a here-document: the pipefail lint's subset.)
-    printf '%s\n' \
-      "[demo]" \
-      "kind: bench" \
-      "upstream: https://example.invalid/" \
-      "fetch: $(sha "$c/demo/plain.txt") plain.txt https://example.invalid/plain.txt" \
-      "fetch: $(sha "$c/demo/demo.tar.gz") demo.tar.gz https://example.invalid/demo.tar.gz" \
-      "unpack: demo.tar.gz" \
-      "select: $(sha "$t/src/pkg/a.c") pkg/a.c" \
-      "" \
-      "[demotool]" \
-      "kind: tool" \
-      "fetch: $(printf x | sha256sum | cut -c1-64) LICENSE https://example.invalid/LICENSE" \
-      "" \
-      "[sqlite]" \
-      "kind: bench" \
-      "fetch: $(sha "$c/sqlite/sq.tar.gz") sq.tar.gz https://example.invalid/sq.tar.gz" \
-      "unpack: sq.tar.gz" \
-      "" \
-      "[benchmarksgame]" \
-      "kind: bench" \
-      "fetch: $(sha "$c/benchmarksgame/bg.tar.gz") bg.tar.gz https://example.invalid/bg.tar.gz" \
-      "fetch: $(sha "$c/benchmarksgame/nbody-output.txt") nbody-output.txt https://example.invalid/nbody-output.txt" \
-      "unpack: bg.tar.gz" \
-      "" \
-      "[coremark]" \
-      "kind: bench"
+    cat <<EOF
+[demo]
+kind: bench
+upstream: https://example.invalid/
+fetch: $(sha "$c/demo/plain.txt") plain.txt https://example.invalid/plain.txt
+fetch: $(sha "$c/demo/demo.tar.gz") demo.tar.gz https://example.invalid/demo.tar.gz
+unpack: demo.tar.gz
+select: $(sha "$t/src/pkg/a.c") pkg/a.c
+
+[demotool]
+kind: tool
+fetch: $(printf x | sha256sum | cut -c1-64) LICENSE https://example.invalid/LICENSE
+
+[sqlite]
+kind: bench
+fetch: $(sha "$c/sqlite/sq.tar.gz") sq.tar.gz https://example.invalid/sq.tar.gz
+unpack: sq.tar.gz
+
+[benchmarksgame]
+kind: bench
+fetch: $(sha "$c/benchmarksgame/bg.tar.gz") bg.tar.gz https://example.invalid/bg.tar.gz
+fetch: $(sha "$c/benchmarksgame/nbody-output.txt") nbody-output.txt https://example.invalid/nbody-output.txt
+unpack: bg.tar.gz
+
+[coremark]
+kind: bench
+EOF
     for f in core_main.c $cm_files; do
       echo "fetch: $(sha "$c/coremark/$f") $f https://example.invalid/$f"
     done
@@ -990,14 +990,13 @@ PY
   # generator with it, and the partly written staging file is removed.
   gi=$cb/genint; mkdir -p "$gi/tests/difftest"
   echo 'int main(void) { return 0; }' > "$gi/tests/a.c"
-  IFS= read -r -d '' fixture <<'PY' || true
+  cat > "$gi/tests/difftest/gen_slice.py" <<PY
 import os, time
 print("int main(void) {", flush=True)
-with open("@CB@/genint.pid.tmp", "w") as f: f.write(str(os.getpid()))
-os.rename("@CB@/genint.pid.tmp", "@CB@/genint.pid")
+with open("$cb/genint.pid.tmp", "w") as f: f.write(str(os.getpid()))
+os.rename("$cb/genint.pid.tmp", "$cb/genint.pid")
 time.sleep(60)
 PY
-  printf '%s' "${fixture//@CB@/"$cb"}" > "$gi/tests/difftest/gen_slice.py"
   for mode in group script; do
     rm -rf "$gi/build"; rm -f "$cb/genint.pid"
     rc=0; python3 -I - "$root" "$cb/cc-ok" "$gi" "$cb/genint.pid" "$mode" <<'PY' || rc=$?

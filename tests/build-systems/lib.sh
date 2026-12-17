@@ -186,9 +186,9 @@ diag_id='\[[a-z0-9]+\.[a-z0-9.-]+\]$'
 record_problem() {
   local r=$1 allow=$3 err="$1.err" want have
   if ! grep -qE "$rejection_line" "$err"; then echo "failed with no rejection: $(grep -m1 . "$err")"; return; fi
-  if grep -E '^lean-cc: ' "$err" | has -vE "$clean_line"; then grep -E '^lean-cc: ' "$err" | grep -vE -e "$clean_line" | head -1; return; fi
+  if grep -E '^lean-cc: ' "$err" | has -vE "$clean_line"; then grep -E '^lean-cc: ' "$err" | grep -vE "$clean_line" | head -1; return; fi
   if grep -E ": error: .*$intake_like\$" "$err" | has -vE "$intake_id\$"; then
-    echo "a reason id lean-cc does not use: $(grep -oE "$intake_like\$" "$err" | grep -vE -e "^$intake_id\$" | head -1)"; return; fi
+    echo "a reason id lean-cc does not use: $(grep -oE "$intake_like\$" "$err" | grep -vE "^$intake_id\$" | head -1)"; return; fi
   want=$(grep -oE "outside the slice \\([0-9]+ reasons? above\\)" "$err" | grep -oE '[0-9]+' | awk '{s+=$1} END{print s+0}')
   have=$(grep -E ": error: .*$intake_id\$" "$err" | grep -c .)
   [ "$want" -eq "$have" ] || { echo "its slice summaries count $want reasons, but it reports $have"; return; }
@@ -196,7 +196,7 @@ record_problem() {
      && ! grep -E ": error: .*$diag_id" "$err" | has -vE "$intake_id\$"; then
     echo "a frontend rejection without the frontend's error"; return; fi
   if [ -n "$allow" ] && grep -E "$rejection_line" "$err" | has -vE "$allow"; then
-    echo "an unexpected rejection: $(grep -E "$rejection_line" "$err" | grep -vE -e "$allow" | head -1)"; return; fi
+    echo "an unexpected rejection: $(grep -E "$rejection_line" "$err" | grep -vE "$allow" | head -1)"; return; fi
 }
 
 # check_invocations NAME DIR MODE [ALLOW]: judge every invocation the
@@ -285,7 +285,7 @@ clean_failure() {
     | sed -e "s/^lean-cc: unsupported option '//" -e "s/^lean-cc: '//" -e "s/'.*//" | sort -u | tr '\n' ' ')
   summary() { sort | uniq -c | sort -rn | awk '{printf "%s%s(%s)", (NR>1?" ":""), $2, $1}'; }
   ids=$(grep -oE "$intake_id" "$all" | summary)
-  feids=$(grep -E ": error: .*$diag_id" "$all" | grep -oE -e "$diag_id" | grep -vE -e "^$intake_id\$" | summary)
+  feids=$(grep -E ": error: .*$diag_id" "$all" | grep -oE "$diag_id" | grep -vE "^$intake_id\$" | summary)
   pass "$name: fails cleanly ($CI_FAILED of $CI_TOTAL lean-cc invocations rejected: $units units outside the slice, $feunits rejected by lean-c-frontend${CF_REFUSED:+; options refused: $CF_REFUSED})"
   [ -z "$ids" ] || note "$name: the slice's reasons: $ids"
   [ -z "$feids" ] || note "$name: lean-c-frontend's errors: $feids"
@@ -396,13 +396,9 @@ make_workspace() {
 # to OUTDIR cannot redirect a write. Sets RESULTS.
 publish_results() {
   RESULTS=$(mktemp -d "$2/logs.XXXXXX") || return 1
-  publish_archive "$1" | tar -C "$RESULTS" -xf - --no-same-owner --no-same-permissions
-}
-# The logs under $1 as a tar stream (a function, so that the subshell that
-# changes directory is no part of the pipeline: the pipefail lint's subset).
-publish_archive() {
   (set -o pipefail; cd -- "$1" && find . -type f \( -name '*.log' -o -name '*.yaml' -o -name meson-log.txt \) -print0 \
-     | tar --null -T - -cf -)
+     | tar --null -T - -cf -) \
+    | (cd -- "$RESULTS" && tar -xf - --no-same-owner --no-same-permissions)
 }
 
 # finish_run OUTDIR: the EXIT trap of run.sh and selftest.sh: the logs

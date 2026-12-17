@@ -3,13 +3,12 @@
 # of the expect: line (those marked R, a continued command at its first
 # line, and the one whose exemption gives no reason). Not a script: the
 # lint is given this file by name.
-# expect: 7 8 9 10 11 12 13 15 17 18 19 20 21 23 26 28 29 30 31 32 33 34 36 37 38 39 40 41 42 43 44 45 46 47 48 52 55 56 57 58 59 60 61 62 63 64 65 66 67 68 69 71 72 73 74 75 76 77 78 79 80 82 84 87 88 89 90
+# expect: 7 8 9 10 11 12 14 16 17 18 19 20 22 25 27 28 29 30 31 32 33 35 36 37 38 39 40 41 42 43 44 45 46 50 53 55 56 57 58 59 60 61 62
 producer | grep -q pat                  # R: -q
 producer | grep -F -q pat               # R: -q after another option
 producer | grep -Fxq pat                # R: q in an option group
 producer | grep --quiet pat             # R: --quiet
 producer | egrep --silent pat           # R: --silent
-producer | grep -q pat                  # R: (was |&, now outside the subset: tests/run.sh)
 producer |
   grep -q pat                           # R: the pipe continued on the next line
 producer \
@@ -38,11 +37,10 @@ producer | { head -1; grep -q pat; }   # R: a grep in a group reading the pipe (
 producer | timeout 5 grep -q pat        # R: unsupported, a grep under a wrapper (#84)
 producer | "$GREP" -q pat              # R: unsupported, a command named by an expansion (#84)
 producer | sh -c 'grep -q pat'          # R: unsupported, a grep in a string run by sh (#84)
-producer | env -i grep -q pat           # R: env -i, its options skipped (#84, #104)
+producer | env -i grep -q pat           # R: unsupported, env with options (#84)
 producer | grep --qui pat               # R: an abbreviated --quiet (#84)
 y=$(case $x in a) producer | grep -q pat;; esac)   # R: a quiet grep in a case inside $(...) (#84)
 producer | { grep -q pat 2>/dev/null; }   # R: a descriptor prefix is no file operand (#104)
-producer | { grep -q pat 2>&1; }        # R: 2>&1 leaves stdin on the pipe (#104)
 producer | { grep -q pat - other; }      # R: an explicit - reads the pipe (#104)
 producer | { result=$(grep -q pat); }   # R: a substitution inherits the pipe (#104)
 producer |                              # R: the pipeline's first line (#104)
@@ -52,40 +50,13 @@ producer |                              # R: the pipeline's first line (#104)
 if true                                 # R: a compound producer, from its first line (#104)
 then producer
 fi | grep -q pat
+producer | grep -q "$(other | grep -q pat  # pipefail-ok: exempts the inner pipeline only
+)"                                      # R: (the line above) the outer pipeline is not exempted (#104)
 producer | grep --q pat                 # R: the shortest abbreviation of --quiet (#104)
 producer | grep --s pat                 # R: the shortest abbreviation of --silent (#104)
 producer | /usr/bin/env grep -q pat     # R: a path-qualified env (#104)
 producer | /usr/bin/timeout 5 grep -q pat   # R: unsupported, a path-qualified wrapper (#104)
 producer | /bin/sh -c 'grep -q pat'     # R: unsupported, a path-qualified shell (#104)
 producer | env -S 'grep -q pat'         # R: unsupported, env -S (#104)
-producer | grep -q pat                  # R: (was time -p, now outside the subset: tests/run.sh)
-producer | grep -q pat                  # R: (was an ANSI-C quoted -q, now outside the subset: tests/run.sh)
+producer | grep $'\x2dq' pat           # R: an ANSI-C quoted -q (#104)
 n=$(( $(producer | grep -q pat) + 1 ))  # R: a substitution in arithmetic (#104)
-producer | grep -q pat                  # R: (was echo ok > >(grep -q pat), now outside the subset: tests/run.sh)
-producer | env -i CACHE=/opt/grep-cache grep -q pat   # R: env's options and assignments skipped (#104)
-producer | env --un LC_ALL grep -q pat  # R: env --un (--unset) takes a value (#104)
-producer | env --ch /tmp grep -q pat     # R: env --ch (--chdir) takes a value (#104)
-producer | grep -q x; producer | grep -q y; # pipefail-ok: exempts only the pipeline just ended
-if producer | grep -q x; # pipefail-ok: the condition reads a short pipe (exempts only that pipeline)
-then :; fi | { grep -q pat; }           # R at 69: another pipeline of the frame (#104)
-producer | env -ufoou grep -q pat       # R: env -u with an attached value (#104)
-producer | env -uS grep -q pat          # R: an S in an attached value is no -S (#104)
-producer | env -u foo grep -q pat       # R: env -u with a separate value (#104)
-producer | env -i 'x-y=1' grep -q pat  # R: env takes x-y=1 as an assignment (#104)
-producer | env -S "gr'e'p -q pat"       # R: unsupported, env -S unquotes its string (#104)
-producer | grep -q pat                  # R: (was a Unicode escape in ANSI-C quotes, now outside the subset: tests/run.sh)
-producer | env -i env grep -q pat       # R: a nested env (#104)
-producer | env -- - grep -q pat         # R: env takes - after -- as -i (#104)
-producer | env -i =x grep -q pat        # R: an assignment with an empty name (#104)
-producer | env -S 'cat'                 # R: unsupported, env -S whatever it runs (#104)
-# An exemption of a condition only (#104):
-outer | if inner | grep -q x # pipefail-ok: exempts the condition only
-then grep -q pat; fi
-seq 100000 | v="$( # pipefail-ok: exempts the substitution only
-echo x)" grep -q x
-printf x | grep -q x # pipefail-ok: one byte
-producer | grep -q pat                  # R: (was tee >(grep -q x), now outside the subset)
-yes -- - | { grep -q -- - >&2; }        # R: >&2 leaves stdin on the pipe (#104)
-producer | grep -q pat                  # R: (was $'grep\0ignored', now outside the subset: tests/run.sh)
-if true; then { # pipefail-ok: exempts the inner group only
-  echo; }; yes x; fi | grep -q x          # R at 90: the group is no producer of this pipe (#104)

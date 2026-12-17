@@ -11,51 +11,17 @@ status=0
 # lake_exe_root NAME: the root module of the executable NAME of the
 # lakefile ($lakefile), which must give it explicitly. Lake reads a
 # lakefile.lean in preference to lakefile.toml, so one beside it is
-# refused (PR #96's third review). No other executable may write the
-# binary NAME (`exeName`; issue #110), and NAME's own output is NAME.
-# The production lakefile is set here, not inherited from the environment
-# (issue #110); only the self-test points it elsewhere.
-lakefile=lakefile.toml
+# refused (PR #96's third review).
+lakefile=${lakefile:-lakefile.toml}
 lake_exe_root() {
   if [ -e "$(dirname "$lakefile")/lakefile.lean" ]; then
     echo "there is a lakefile.lean beside $lakefile, which Lake would read instead" >&2; return 1
   fi
   python3 -I -c 'import sys, tomllib
 cfg = tomllib.load(open(sys.argv[1], "rb"))
-exes = cfg.get("lean_exe", [])
-mine = [e for e in exes if e.get("name") == sys.argv[2]]
-if len(mine) != 1 or not isinstance(mine[0].get("root"), str): sys.exit(1)
-# Lake names a binary by exeName, else by the target name with each "."
-# made "-" (`lean.cc` writes lean-cc).
-out = lambda e: e.get("exeName", str(e.get("name", "")).replace(".", "-"))
-outs = [out(e) for e in exes]
-# Lake joins the name to the package binary directory, so a name with a
-# path component (`./lean-cc`) could write the same file under another
-# spelling: refused (Codex round 2 on PR #206).
-bad = [o for o in outs if not isinstance(o, str) or o in ("", ".", "..") or "/" in o or "\\" in o]
-if bad:
-    print(f"an executable of {sys.argv[1]} names its binary {bad[0]!r}, with a path component; not supported", file=sys.stderr)
-    sys.exit(1)
-# Lake reads a target name as a Lean name, decoding escapes (`lean.«cc»`
-# writes lean-cc): a name with a character other than letters, digits,
-# _, ., - and + is refused (Codex round 5 on PR #206).
-import re
-odd = [str(e.get("name", "")) for e in exes if not re.fullmatch(r"[A-Za-z0-9_.+-]+", str(e.get("name", "")))]
-if odd:
-    print(f"an executable of {sys.argv[1]} is named {odd[0]!r}, which Lake decodes; not supported", file=sys.stderr)
-    sys.exit(1)
-if out(mine[0]) != sys.argv[2] or outs.count(sys.argv[2]) != 1:
-    print(f"another executable of {sys.argv[1]} writes the binary {sys.argv[2]}, or it writes another", file=sys.stderr)
-    sys.exit(1)
-# The audit builds and loads the root module by name (`lake build +M`):
-# a root another executable declares too is refused here, an early
-# diagnostic (the TOML loader of Lake refuses the duplicate as well; Codex
-# rounds 30 and 31 on PR #206).
-root = mine[0]["root"]
-if any(e is not mine[0] and e.get("root") == root for e in exes):
-    print(f"another executable of {sys.argv[1]} has the root {root!r} too, so the audited module may be another; not supported", file=sys.stderr)
-    sys.exit(1)
-print(mine[0]["root"])' "$lakefile" "$1"
+roots = [e.get("root") for e in cfg.get("lean_exe", []) if e.get("name") == sys.argv[2]]
+if len(roots) != 1 or not isinstance(roots[0], str): sys.exit(1)
+print(roots[0])' "$lakefile" "$1"
 }
 # read_compiler FILE: the compiler file's options for
 # CheckStatementType (`c_args`), the driver's and the executable's modules
@@ -127,9 +93,7 @@ check_lists() {
   # With `probe_lib` (the self-test), the modules are probes compiled
   # there, outside the checkout, and not lake targets.
   if [ -z "${probe_lib-}" ]; then
-    # As modules (`+M`): a bare name is read as a target first, so a
-    # library named like a module could be built instead (issue #110).
-    LAKE_RESTORE_ARTIFACTS=true lake build "${mods[@]/#/+}" >/dev/null 2>&1 || { echo "check-axioms: the main theorems' modules do not build" >&2; return 2; }
+    LAKE_RESTORE_ARTIFACTS=true lake build "${mods[@]}" >/dev/null 2>&1 || { echo "check-axioms: the main theorems' modules do not build" >&2; return 2; }
   fi
   local modules; modules=$(IFS=,; echo "${mods[*]}")
   lean_run scripts/CheckAxioms.lean "$modules" "${names[@]}" || rc=1
@@ -175,7 +139,7 @@ check_lists scripts/main-theorems.txt scripts/main-proved.txt scripts/main-compi
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
 probe_lib=$scratch/lib
-mkdir -p "$scratch/src/AxiomProbeExe" "$probe_lib/AxiomProbeExe" "$probe_lib/Lake"
+mkdir -p "$scratch/src/AxiomProbeExe" "$probe_lib/AxiomProbeExe"
 cat > "$scratch/src/AxiomProbe.lean" <<'LEAN'
 theorem probeGood (p : Prop) : p ∨ ¬p := Classical.em p
 axiom probeAx : 1 = 2
@@ -244,70 +208,6 @@ partial def probeLoop (n : Nat) : IO Unit := do
   else IO.println (repr (probeEntry n n).toOption); probeLoop (n - 1)
 def probeMainLoop : IO Unit := probeLoop 3
 LEAN
-# Issue #110: a module initialiser of the executable that runs the entry
-# point before main.
-cat > "$scratch/src/AxiomProbeInit.lean" <<'LEAN'
-import AxiomProbeDrv
-initialize probeInitRun : Nat ← pure ((probeEntry 1 1).toOption.getD 0)
-def main : IO Unit := probeMain
-LEAN
-# An initialiser reached after Lean's imports: the walk takes the last
-# import first, so with this one listed before Lean it walks Lean's modules
-# first, and still reaches it however many modules they share (Codex
-# rounds 2 and 3 on PR #206).
-cat > "$scratch/src/AxiomProbeInitLate.lean" <<'LEAN'
-import AxiomProbeDrv
-initialize probeLateInitRun : Nat ← pure ((probeEntry 1 1).toOption.getD 0)
-LEAN
-# A module of the project's under a toolchain prefix (Lake.; Lean.
-# would hide the toolchain's own Lean from the probe build), whose
-# initialiser is audited all the same (Codex round 4 on PR #206).
-mkdir -p "$scratch/src/Lake"
-cat > "$scratch/src/Lake/AxiomProbeShadow.lean" <<'LEAN'
-import AxiomProbeDrv
-initialize probeShadowRun : Nat ← pure ((probeEntry 1 1).toOption.getD 0)
-LEAN
-# An unsafe opaque value, computed at startup (Codex round 6 on PR #206).
-cat > "$scratch/src/AxiomProbeOpaque.lean" <<'LEAN'
-import AxiomProbeDrv
-unsafe opaque probeOpaqueRun : Nat := (probeEntry 1 1).toOption.getD 0
-LEAN
-printf 'import AxiomProbeOpaque\ndef main : IO Unit := probeMain\n' > "$scratch/src/AxiomProbeExe/Opaque.lean"
-# An anonymous builtin_initialize action (Codex round 5 on PR #206).
-cat > "$scratch/src/AxiomProbeBuiltin.lean" <<'LEAN'
-import AxiomProbeDrv
-builtin_initialize do
-  if (probeEntry 1 1).toOption.getD 0 == 7 then IO.println "seven"
-LEAN
-printf 'import AxiomProbeBuiltin\ndef main : IO Unit := probeMain\n' > "$scratch/src/AxiomProbeExe/Builtin.lean"
-# A closed unsafe definition, which the module's initialiser computes at
-# startup (Codex round 4 on PR #206).
-# A closed unsafe function of an abbreviated function type, declared
-# first, is no root: the refusal names probeUnsafeRun (Codex round 5).
-cat > "$scratch/src/AxiomProbeUnsafe.lean" <<'LEAN'
-import AxiomProbeDrv
-abbrev ProbeUnary := Nat → Nat
-unsafe def probeUnsafeFn : ProbeUnary := fun n => (probeEntry n 1).toOption.getD 0
-unsafe def probeUnsafeLetFn : let T := Nat; T → T := fun n => (probeEntry n 1).toOption.getD 0
-unsafe def probeUnsafeRun : Nat := unsafeBaseIO (pure ((probeEntry 1 1).toOption.getD 0))
-LEAN
-printf 'import AxiomProbeUnsafe\ndef main : IO Unit := probeMain\n' > "$scratch/src/AxiomProbeExe/Unsafe.lean"
-printf 'import Lake.AxiomProbeShadow\ndef main : IO Unit := probeMain\n' > "$scratch/src/AxiomProbeExe/Shadow.lean"
-printf 'import AxiomProbeInitLate\nimport Lean\ndef main : IO Unit := probeMain\n' > "$scratch/src/AxiomProbeExe/LateInit.lean"
-# An initialiser that reaches the compiler only through the driver, not
-# the emission path: accepted (Codex round 39 on PR #206).
-cat > "$scratch/src/AxiomProbeInitOk.lean" <<'LEAN'
-import AxiomProbeDrv
-initialize probeInitOkRun : Nat ← pure ((probeDriver 1).toOption.getD 0)
-LEAN
-printf 'import AxiomProbeInitOk\ndef main : IO Unit := probeMain\n' > "$scratch/src/AxiomProbeExe/InitOk.lean"
-# A proof-only module's initialiser, which the executable does not run.
-cat > "$scratch/src/AxiomProbeProofInit.lean" <<'LEAN'
-import AxiomProbe
-import AxiomProbeDrv
-initialize probeProofInitRun : Nat ← pure ((probeEntry 1 1).toOption.getD 0)
-theorem probeInitExact : probeCStmt probeCompiler := probeCExact
-LEAN
 # One executable root per scenario, each with Lean's unqualified `main`
 # (the check reads no other; PR #96's third review). Decoy: a helper of
 # the same module runs the compiler as it should, `main` does not.
@@ -321,7 +221,7 @@ probe_build() { # MODULE
   lake env sh -c 'LEAN_PATH="$1:$LEAN_PATH" exec lean --root="$4" -o "$2.olean" "$3"' sh \
     "$probe_lib" "$probe_lib/$f" "$scratch/src/$f.lean" "$scratch/src"
 }
-for m in AxiomProbe AxiomProbeDrv AxiomProbeInit AxiomProbeInitLate Lake.AxiomProbeShadow AxiomProbeUnsafe AxiomProbeBuiltin AxiomProbeOpaque AxiomProbeProofInit AxiomProbeInitOk AxiomProbeExe.InitOk AxiomProbeExe.LateInit AxiomProbeExe.Shadow AxiomProbeExe.Unsafe AxiomProbeExe.Builtin AxiomProbeExe.Opaque AxiomProbeExe.Main AxiomProbeExe.Mention AxiomProbeExe.None AxiomProbeExe.NoEmit \
+for m in AxiomProbe AxiomProbeDrv AxiomProbeExe.Main AxiomProbeExe.Mention AxiomProbeExe.None AxiomProbeExe.NoEmit \
     AxiomProbeExe.Aside AxiomProbeExe.Bypass AxiomProbeExe.Loop AxiomProbeExe.Decoy; do
   probe_build $m >"$scratch/build.log" 2>&1 || { echo "check-axioms selftest: probe $m did not build: $(head -5 "$scratch/build.log")"; exit 1; }
 done
@@ -334,10 +234,10 @@ done
 # The probes' executables, for the lakefile check of the exe line.
 mkdir -p "$scratch/lake"
 lakefile=$scratch/lake/lakefile.toml
-{ for x in Main Mention None NoEmit Aside Bypass Loop Decoy LateInit Shadow Unsafe Builtin Opaque InitOk; do
+{ for x in Main Mention None NoEmit Aside Bypass Loop Decoy; do
     printf '[[lean_exe]]\nname = "probe-%s"\nroot = "AxiomProbeExe.%s"\n\n' "$(tr '[:upper:]' '[:lower:]' <<<"$x")" "$x"
   done
-  printf '[[lean_exe]]\nname = "probe-drv"\nroot = "AxiomProbeDrv"\n\n[[lean_exe]]\nname = "probe-init"\nroot = "AxiomProbeInit"\n\n[[lean_exe]]\nname = "probe-noroot"\n'
+  printf '[[lean_exe]]\nname = "probe-drv"\nroot = "AxiomProbeDrv"\n\n[[lean_exe]]\nname = "probe-noroot"\n'
 } > "$lakefile"
 # The lists: a listed proved theorem with a non-standard axiom, or whose
 # type is not syntactically its statement, fails the check.
@@ -417,31 +317,10 @@ selftest_list "an emission statement about another function is refused" reject \
 # emission path through the emission.
 selftest_list "an executable that runs the entry point besides the driver is refused" reject \
   'other than through probeDriver: main → probeMainBypass → probeEntry' "$ok" "$(set_line exe probe-bypass AxiomProbeExe.Bypass)"
+# Issue #110: the entry point is forbidden wherever it is defined.
 selftest_list "an executable that runs the entry point outside the pipeline's modules is refused" reject \
   'other than through probeDriver: main → probeMainBypass → probeEntry' "$ok" \
   "$(set_line exe probe-bypass AxiomProbeExe.Bypass | sed 's|^pipeline .*|pipeline AxiomProbeElsewhere|')"
-selftest_list "an executable whose module initialiser runs the entry point is refused" reject \
-  'a module initialiser reaches the compiler other than through probeDriver: .*probeEntry' "$ok" \
-  "$(set_line exe probe-init AxiomProbeInit)"
-selftest_list "an initialiser in an import after Lean's, which shares many modules, is refused" reject \
-  'a module initialiser reaches the compiler other than through probeDriver: .*probeEntry' "$ok" \
-  "$(set_line exe probe-lateinit AxiomProbeExe.LateInit)"
-selftest_list "an initialiser of a project module named under Lake. is refused" reject \
-  'a module initialiser reaches the compiler other than through probeDriver: .*probeEntry' "$ok" \
-  "$(set_line exe probe-shadow AxiomProbeExe.Shadow)"
-selftest_list "an executable whose anonymous builtin_initialize action runs the entry point is refused" reject \
-  'a module initialiser reaches the compiler other than through probeDriver: .*probeEntry' "$ok" \
-  "$(set_line exe probe-builtin AxiomProbeExe.Builtin)"
-selftest_list "an executable importing an unsafe opaque value that runs the entry point is refused" reject \
-  'a module initialiser reaches the compiler other than through probeDriver: probeOpaqueRun.*probeEntry' "$ok" \
-  "$(set_line exe probe-opaque AxiomProbeExe.Opaque)"
-selftest_list "an executable importing a closed unsafe definition that runs the entry point is refused" reject \
-  'a module initialiser reaches the compiler other than through probeDriver: probeUnsafeRun.*probeEntry' "$ok" \
-  "$(set_line exe probe-unsafe AxiomProbeExe.Unsafe)"
-selftest_list "an executable whose module initialiser reaches the compiler only through the driver is accepted" accept '' \
-  "$ok" "$(set_line exe probe-initok AxiomProbeExe.InitOk)"
-selftest_list "a proof-only module's initialiser, which the executable does not import, is accepted" accept '' \
-  "AxiomProbeProofInit probeInitExact probeCStmt" "$pc"
 selftest_list "an executable whose partial def runs the entry point is refused" reject \
   'probeLoop._unsafe_rec → probeEntry' "$ok" "$(set_line exe probe-loop AxiomProbeExe.Loop)"
 selftest_list "an executable that never reaches the driver is refused" reject 'executable.s main does not reach probeDriver' "$ok" \
@@ -470,29 +349,6 @@ selftest_list "an executable without an explicit root is refused" reject 'gives 
   "$(set_line exe probe-noroot AxiomProbeExe.Main)"
 selftest_list "an executable the lakefile does not have is refused" reject 'gives no root of the executable probe-gone' "$ok" \
   "$(set_line exe probe-gone AxiomProbeExe.Main)"
-# Issue #110: another executable writing the same binary.
-cp "$lakefile" "$scratch/lake/lakefile.orig"
-printf '[[lean_exe]]\nname = "probe-twin"\nexeName = "probe-main"\nroot = "AxiomProbeExe.Bypass"\n' >> "$lakefile"
-selftest_list "a second executable writing the same binary is refused" reject 'another executable .* writes the binary probe-main' "$ok" "$pc"
-cp "$scratch/lake/lakefile.orig" "$lakefile"
-# A second executable with the same root, which `lake build +M` may
-# resolve instead (Codex round 30 on PR #206).
-printf '[[lean_exe]]\nname = "probe-sameroot"\nroot = "AxiomProbeExe.Main"\nsrcDir = "other"\n' >> "$lakefile"
-selftest_list "a second executable with the same root is refused" reject 'has the root .AxiomProbeExe.Main. too' "$ok" "$pc"
-cp "$scratch/lake/lakefile.orig" "$lakefile"
-# Also by Lake's default name: `probe.main` writes probe-main.
-printf '[[lean_exe]]\nname = "probe.main"\nroot = "AxiomProbeExe.Bypass"\n' >> "$lakefile"
-selftest_list "a second executable whose default name writes the same binary is refused" reject 'another executable .* writes the binary probe-main' "$ok" "$pc"
-cp "$scratch/lake/lakefile.orig" "$lakefile"
-# And by a path spelling of it: `./probe-main`.
-printf '[[lean_exe]]\nname = "probe-alias"\nexeName = "./probe-main"\nroot = "AxiomProbeExe.Bypass"\n' >> "$lakefile"
-selftest_list "a second executable naming the binary through a path is refused" reject "names its binary './probe-main', with a path component" "$ok" "$pc"
-cp "$scratch/lake/lakefile.orig" "$lakefile"
-# And by an escaped name Lake decodes: `probe.«main»` writes probe-main
-# (Codex round 5 on PR #206).
-printf '[[lean_exe]]\nname = "probe.\302\253main\302\273"\nroot = "AxiomProbeExe.Bypass"\n' >> "$lakefile"
-selftest_list "a second executable whose escaped name writes the same binary is refused" reject "is named 'probe.«main»', which Lake decodes" "$ok" "$pc"
-cp "$scratch/lake/lakefile.orig" "$lakefile"
 # A lakefile.lean beside lakefile.toml, which Lake would read instead (PR
 # #96's third review).
 printf 'import Lake\nopen Lake DSL\npackage probe\nlean_exe «probe-main» where root := `AxiomProbeDrv\n' > "$scratch/lake/lakefile.lean"

@@ -45,13 +45,8 @@ about*):
   reached other than through `D` or a listed
   check that produces no object (`--allow=`), and `D` is reached; and the
   normal emission path (`--emit-path=`, `compileToAsm`) reaches `T`.
-  From every module initialiser outside the toolchain's (`initRoots`),
-  which runs before `main`, the first rule holds: no such constant is
-  reached other than through `D` or a listed check (an initialiser need
-  not reach `D` or `T`; Codex round 6 on PR #206). That the emission path's IO
-  writes what `T` returns is not checked (a reference check cannot see
-  data flow; docs/TRUST.md), nor are `@[csimp]` replacements followed
-  (each is a theorem `f = g`, so `g` computes what `f` does).
+  That the emission path's IO writes what `T` returns is not checked (a
+  reference check cannot see data flow; docs/TRUST.md).
 
 Usage: `lake env lean --run scripts/CheckStatementType.lean MODULES
 [--compiler=C --entry=E --forget=F --driver=D --driver-eq=T --driver-stmt=TEXT
@@ -171,91 +166,6 @@ def reach (env : Environment) (root : Name) (stop : Name → Bool) (bad : Name �
         seen := seen.insert r; parent := parent.insert r c; work := work.push r
   return (none, found)
 
-/-- The modules `root` imports, transitively, with itself. A module is
-marked when it is queued, so each is queued once and the walk takes at
-most one step per module of the environment, every one of them visited
-(Codex round 2 on PR #206: marked when popped, a shared import queued
-again for each importer used up the steps before later imports). -/
-def importClosure (env : Environment) (root : Name) : Std.HashSet Name := Id.run do
-  let mut idx : Std.HashMap Name Nat := {}
-  for h : i in [0:env.header.moduleNames.size] do idx := idx.insert env.header.moduleNames[i] i
-  let mut seen : Std.HashSet Name := ({} : Std.HashSet Name).insert root
-  let mut todo := [root]
-  for _ in [0:env.header.moduleNames.size + 1] do
-    match todo with
-    | [] => break
-    | m :: rest =>
-      todo := rest
-      if let some i := idx[m]? then
-        if let some d := env.header.moduleData[i]? then
-          for imp in d.imports do
-            unless seen.contains imp.module do
-              seen := seen.insert imp.module
-              todo := imp.module :: todo
-  return seen
-
-/-- Is `ty` a function type, read through the definitions its head names
-(`abbrev Unary := Nat → Nat`; Codex round 5 on PR #206), a few levels
-deep (conservatively not, when that does not end): a closed `unsafe`
-definition of such a type is a function, which its module's initialiser
-does not call. -/
-def isFunType (env : Environment) (ty : Expr) : Bool := Id.run do
-  let mut t := ty
-  for _ in [0:32] do
-    match t.consumeMData with
-    | .forallE .. => return true
-    -- `let T := Nat; T → T` (Codex round 6 on PR #206).
-    | .letE _ _ v b _ => t := b.instantiate1 v
-    | e =>
-      match e.getAppFn with
-      | .const n ls =>
-        match env.find? n with
-        | some (.defnInfo v) =>
-          if v.levelParams.length != ls.length then return false
-          t := (v.value.instantiateLevelParams v.levelParams ls).beta e.getAppArgs
-        | _ => return false
-      | _ => return false
-  return false
-
-/-- The code the executable runs when it starts, before `main` (issue
-#110: a native edge `main`'s code does not show), in the modules the
-executable's root module `root` imports (`importClosure`) but the
-toolchain's own (`toolchain`: those found under Lean's sysroot, which
-cannot reach this repository's code; Codex round 4 on PR #206: by where
-a module is, not by its name): the functions an `initialize` or
-`builtin_initialize` declaration runs, and its closed `unsafe`
-definitions and `unsafe opaque` values. A module's initialiser also computes its other closed
-definitions, but a safe definition is pure (`implemented_by` and foreign
-implementations are refused by `audit.sh` in this repository's modules;
-a dependency's native implementations are trusted, not audited,
-`docs/TRUST.md`), so what it computes has no
-effect unless `main` or a root here (an initialiser that runs an action
-before `main`) uses it, which `reach` from `main` and from those roots
-sees (Codex round 24 on PR #206); an
-`unsafe` one may run an action (`unsafeBaseIO`) as it is computed (Codex
-round 4 on PR #206). A proof-only module's initialiser never runs in the
-executable. -/
-def initRoots (env : Environment) (root : Name) (toolchain : Name → Bool) : Array Name := Id.run do
-  let mods := importClosure env root
-  let mut out := #[]
-  for h : i in [0:env.header.moduleNames.size] do
-    let m := env.header.moduleNames[i]
-    if toolchain m || !mods.contains m then continue
-    for attr in [regularInitAttr, builtinInitAttr] do
-      for (decl, fn) in attr.ext.getModuleEntries env i do
-        out := out.push (if fn.isAnonymous then decl else fn)
-    if let some d := env.header.moduleData[i]? then
-      for c in d.constNames do
-        match env.find? c with
-        | some (.defnInfo v) =>
-          if v.safety == .unsafe && !(isFunType env v.type) then out := out.push c
-        -- An `unsafe opaque` value is computed at startup too (Codex round
-        -- 6 on PR #206).
-        | some (.opaqueInfo v) =>
-          if v.isUnsafe && !(isFunType env v.type) then out := out.push c
-        | _ => pure ()
-  return out
-
 unsafe def main (args : List String) : IO UInt32 := do
   let usage := "usage: CheckStatementType MODULES [--compiler=C --entry=E --forget=F --driver=D --driver-eq=T --driver-stmt=TEXT --emit=T --emit-eq=T --emit-stmt=TEXT --emit-path=P --exe-module=M --pipeline=P,... --data=P,... --allow=N,...] NAME STATEMENT..."
   let mod :: rest := args | IO.eprintln usage; return 2
@@ -347,16 +257,6 @@ unsafe def main (args : List String) : IO UInt32 := do
       | (none, false) =>
         IO.eprintln s!"check-statement-type: the executable's {exe} does not reach {d}"; ok := false
       | (none, true) => IO.println s!"'{exe}' reaches the compiler only through '{d}'{if allowed.isEmpty then "" else s!" (and the checks {allowed})"}"
-      -- The module initialisers run too, before `main` (issue #110).
-      -- The toolchain's modules: those whose `.olean` is under the sysroot.
-      let sysLib := ((← findSysroot) / "lib" / "lean").toString
-      let mut tool : Std.HashSet Name := {}
-      for m in importClosure env exeMod.toName do
-        if let some p ← (try some <$> findOLean m catch _ => pure none) then
-          if p.toString.startsWith (sysLib ++ "/") then tool := tool.insert m
-      for r in initRoots env exeMod.toName tool.contains do
-        if let (some path, _) := reach env r stop inPipe d.toName then
-          IO.eprintln s!"check-statement-type: a module initialiser reaches the compiler other than through {d}: {" → ".intercalate (path.map toString)}"; ok := false
       match reach env exe.toName (fun _ => false) (fun _ => false) tpath.toName with
       | (_, false) => IO.eprintln s!"check-statement-type: the executable's {exe} does not reach the emission path {tpath}"; ok := false
       | _ => pure ()

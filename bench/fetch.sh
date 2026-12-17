@@ -118,7 +118,7 @@ process_record() { # name, then fields on stdin as "key<TAB>value"
     case "$key" in
       fetch) fetches+=("$val") ;;
       unpack) unpacks+=("$val") ;;
-      'select') selects+=("$val") ;;
+      select) selects+=("$val") ;;
     esac
   done
   echo "[$name]"

@@ -99,29 +99,12 @@ paired with its own print) is reviewed by hand, like the statements
 (issue #110: kept so, as the two equations are one line each). They are
 also replayed by the independent kernels (`kernel-check.sh`, with the
 main theorems). The reachability check follows the Lean definitions'
-values, from `main` and from every module initialiser outside the
-toolchain's modules (those under Lean's sysroot, whatever their name):
-the `initialize` and `builtin_initialize` actions, which run before
-`main`, and closed `unsafe` definitions and `unsafe opaque` values, which
-may run an action as they are computed; from these only the no-bypass
-rule is checked (they need not reach the driver or the emission path). A module's initialiser also computes its other closed
-definitions, which are pure: in this repository's modules `audit.sh`
-refuses `implemented_by` and foreign implementations; in the
-dependencies' (lean-c-frontend's, Lean's) native implementations are
-trusted, as everywhere else, not ruled out by the audit. So they have no
-effect unless `main`, or an initialiser checked as a root above, uses
-them (an initialiser may read such a value and act on it before `main`
-runs), which the check from `main` and from those roots sees. It
-counts a use of `compileUnit` or `compileObj` as forbidden wherever they
-are defined, not only in the pipeline's modules (issue #110). It does
-not follow native implementations (the runtime's primitives, compiled
-code) or `@[csimp]` replacements, which are theorems `f = g` (`g`
-computes what `f` does); both are in the trusted native code below.
-`check-axioms.sh` builds the modules as modules (`lake build +M`, not a
-target of the same name), reads `lean-cc`'s root from `lakefile.toml`
-itself (not a path from the environment), and refuses another
-executable writing the binary `lean-cc` (issue #110). That Lake builds
-`lean-cc` from that root, as the lakefile says, is trusted.
+values from `main`, and counts a use of `compileUnit` or `compileObj` as
+forbidden wherever they are defined, not only in the pipeline's modules
+(issue #110). It does not follow module initialisers, native
+implementations (the runtime's primitives, compiled code) or `@[csimp]`
+replacements: issue #326 tracks the initialisers and the binary's provenance
+(another executable writing `lean-cc`).
 
 **What applying the milestone-3 theorems to `lean-cc` trusts today**
 (PLAN.md, *The correctness theorems*, its list of the trusted base). The theorems are about `compileObj` on the elaborated

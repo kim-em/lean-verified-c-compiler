@@ -320,7 +320,7 @@ else
   # Ninja's deps log (read from the -MD -MQ -MF files): the same headers
   # for every object as gcc's. One line per object (its block of the
   # log), sorted: the order of the log is the order of the build.
-  ninja_deps() { ninja -C "$1" -t deps | sed 's/, deps mtime [0-9]*//' \
+  ninja_deps() { (cd "$1" && ninja -t deps) | sed 's/, deps mtime [0-9]*//' \
     | awk '/^[^ ]/{if (l != "") print l; l=$0; next} NF{l=l " " $1} END{if (l != "") print l}' | sort; }
   ninja_deps "$d/lean" > "$d/lean-deps.txt"
   ninja_deps "$d/gcc" > "$d/gcc-deps.txt"

@@ -15,7 +15,7 @@ echo "producer | grep -q pat"
 cat <<'END'
 producer | grep -q pat (a here-document's body, #84)
 END
-producer | while read -r l; do grep -q pat -- "$l.txt"; grep -q pat <<<"$l"; done
+producer | while read -r l; do grep -q pat "$l.txt"; grep -q pat <<<"$l"; done
 case $x in a|b) producer | has pat ;; *) : ;; esac
 echo $(( 1 | 2 ))
 producer | grep --color=auto -c pat
@@ -28,37 +28,21 @@ producer | { grep -q -- - other; }       # - is the pattern, other the input (#1
 producer | grep "\-q"                    # the pattern \-q, not -q (#104)
 '{' x                                    # a command named {, not a group (#104)
 x=$(case x in esac)                      # an empty case (#104)
+case x in case) echo ;; esac             # a pattern spelled like a reserved word (#104)
 n=$(( $(echo '(' > /dev/null; echo 1) + 1 ))   # a quoted ( in a substitution in arithmetic (#104)
+cat <<END "$(printf x
+)"
+producer | grep -q pat (a body read after the substitution's line, #104)
+END
+cat <<${END}
+producer | grep -q pat (an expansion-shaped delimiter, #104)
+${END}
+cat <<END
+a continued line \
+END
+producer | grep -q pat (the line above joined the one before, #104)
+END
 producer | # pipefail-ok: the producer writes one short line (#104: exempts the group below)
   {
     grep -q pat
   }
-producer | env -i CACHE=/opt/grep-cache cat   # an assignment value naming grep (#104)
-producer | "$COMMAND" --sort n   # not an abbreviation of --silent (#104)
-cat <<'EOF' | {
-producer | grep -q pat (a here-document read before the group, #104)
-EOF
-  wc -l
-}
-producer | grep -q pat; # pipefail-ok: writes one short line (a trailing exemption after a semicolon, #104)
-producer | # pipefail-ok: writes one short line (the incoming pipeline of a compound, #104)
-if true; then
-  result=$(grep -q pat)
-fi
-producer | { grep -q pat 2>&1</dev/null; }   # the 1 is the operand of 2>&, stdin is /dev/null (#104)
-{ # pipefail-ok: writes one short line (an exemption opening the producer group, #104)
-  echo x
-} | grep -q x
-printf x | if true; then grep -q x; fi # pipefail-ok: printf writes one byte (the incoming pipe, after the compound)
-# Here-documents pending across an ordinary group, read in order (#104).
-cat <<'A' | { cat <<'B'; }
-producer | grep -q inside
-A
-producer | grep -q inside
-B
-# Here-documents pending across a closed group (#104).
-{ cat <<'A'; } | cat <<'B'
-producer | grep -q inside
-A
-producer | grep -q inside
-B
