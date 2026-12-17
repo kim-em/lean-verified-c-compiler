@@ -432,11 +432,34 @@ limits is undefined; its interpreter checks the same; docs/C-SEMANTICS.md,
 def VlaSizeOk (L : Linked) (a : Act) (m : Mem) (t : CType) (s : Int) : Prop :=
   ∃ P e, L.units[a.unit]? = some P ∧ vlaExact L.target P a m t = some e ∧ s = e ∧ s ≤ L.target.intMax .long
 
+/-- The operands of the node `n` that are unsequenced with each other:
+all of `kids`, except that the element size of pointer arithmetic on a
+pointer to a variable length array, the third, is sequenced after the
+two operands (`Red.vmStride`), so it is left out. -/
+def unseqKids (n : ExprNode) (kids : List RExpr) : List RExpr :=
+  if (vmStride n).isSome then kids.take 2 else kids
+
+theorem unseqKids_getElem? {n : ExprNode} {kids : List RExpr} {i : Nat} {k : RExpr}
+    (h : (unseqKids n kids)[i]? = some k) : kids[i]? = some k := by
+  unfold unseqKids at h
+  split at h
+  · rw [List.getElem?_take] at h
+    split at h
+    · exact h
+    · cases h
+  · exact h
+
+theorem KidsConflict.of_unseq {n : ExprNode} {kids : List RExpr} (h : KidsConflict (unseqKids n kids)) :
+    KidsConflict kids := by
+  obtain ⟨i, j, ki, kj, hij, hi, hj, hc⟩ := h
+  exact ⟨i, j, ki, kj, hij, unseqKids_getElem? hi, unseqKids_getElem? hj, hc⟩
+
 /-- Some node at an evaluable position of `e` has unsequenced operands
-that have made conflicting accesses (C11 6.5p2, `KidsConflict`): the
-evaluation is undefined (`Step.exprConflictUB`), and makes no other step. -/
+that have made conflicting accesses (C11 6.5p2, `KidsConflict` of
+`unseqKids`): the evaluation is undefined (`Step.exprConflictUB`), and
+makes no other step. -/
 def ExprConflict (e : RExpr) : Prop :=
-  ∃ n ty kids r' e', Plug e (.op n ty kids) r' e' ∧ KidsConflict kids
+  ∃ n ty kids r' e', Plug e (.op n ty kids) r' e' ∧ KidsConflict (unseqKids n kids)
 
 /-- A volatile access with its operands evaluated (docs/C-SEMANTICS.md,
 *Volatile accesses*): the lvalue conversion of a volatile-qualified
@@ -1478,7 +1501,7 @@ inductive Step : State → Option Event → State → Prop
   range, C11 6.3.2.3p6). -/
   | exprUBSome {e r r' e' c k a stk m} : Plug e r r' e' → RedUB ⟨L, a⟩ r m → Step (.expr e c k a stk m) none .wrong
   /-- Two unsequenced operands of a node at an evaluable position have
-  made conflicting accesses (C11 6.5p2, `KidsConflict`): undefined as soon
+  made conflicting accesses (C11 6.5p2, `ExprConflict`): undefined as soon
   as they are made, before the operands are values, so before any later
   call in them (`(i++, f()) + (i++, g())` is undefined before `f` or `g`
   is called, after both increments). Once a conflict is there, nothing
@@ -1486,8 +1509,7 @@ inductive Step : State → Option Event → State → Prop
   (`exprStep` and `call` need `¬ ExprConflict`), so `(i++, stop()) +
   (i++, 0)` cannot call `stop` after both increments; the only step is
   to undefined behaviour. -/
-  | exprConflictUB {e n ty kids r' e' c k a stk m} : Plug e (.op n ty kids) r' e' → KidsConflict kids →
-      Step (.expr e c k a stk m) none .wrong
+  | exprConflictUB {e c k a stk m} : ExprConflict e → Step (.expr e c k a stk m) none .wrong
   | call {e c k a stk m l s} : ¬ ExprConflict e → CallStep L E log e c k a stk m l s → Step (.expr e c k a stk m) l s
   /-- `__builtin_trap()` at an evaluable position: the program traps, an
   abnormal termination (GCC's documentation: the program aborts

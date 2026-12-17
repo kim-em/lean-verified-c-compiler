@@ -879,7 +879,7 @@ def afterReg (M : Mem) (gp : Nat) : Mem := M.setAt 0 0 ((bytesOfInt 4 gp).map .i
 `va_arg` type with no variable length: it holds whatever the recorded
 type. -/
 macro "va_shape" : tactic =>
-  `(tactic| (intro _ t _ _ _ _; cases t <;> (try (rename_i q; cases q)) <;> trivial))
+  `(tactic| (intro _ t _ _ _ _; refine .inr (.inr ?_); cases t <;> (try (rename_i q; cases q)) <;> trivial))
 
 /-- **`va_arg(ap, int)` reads the first argument, 5, from the register
 save area, and advances `gp_offset` by 8.** -/
@@ -1154,7 +1154,8 @@ theorem va_arg_reads_slot_shape {A : Act} {M : Mem} {t : QualType} {r' : RExpr} 
     ∃ w c bq oq m₂ v u t', vaWords T t.ty = some w ∧ chunkOf T t.ty = some c ∧
       ((gp + 8 * w ≤ vaGpEnd ∧ M.Load c 8 (.blk 1 gp) bq oq m₂ v) ∨
         (vaGpEnd < gp + 8 * w ∧ M.Load c 8 (.blk 2 (if w = 2 then roundUp16 o else o)) bq oq m₂ v)) ∧
-      m₂.vaSlots bq oq = some (u, t', gp, 2, o) ∧ VaShape A M t.ty t' := by
+      m₂.vaSlots bq oq = some (u, t', gp, 2, o) ∧
+        (VaInexact L u t' ∨ VaInexact L A.unit t.ty ∨ VaShape A M t.ty t') := by
   cases h with
   | vaArgReg hw hc hg hle hpa hl hs _ _ _ hsh =>
     obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ := hget hg
@@ -1930,7 +1931,8 @@ theorem call_va_nullptr_out :
 `n` (in block 3) holds 2, of a pointer argument recorded as `int (*)[2]`
 or `int (*)[3]`, from the register save area (`gp_offset` 8) and from
 the overflow area (`gp_offset` 48): the recorded type's constant length
-must agree with the saved bound (`VaShape`, C17 7.16.1.1p2, 6.7.6.2p6). -/
+must agree with the saved bound (`VaShape`, C17 7.16.1.1p2, 6.7.6.2p6),
+unless a type is one of `VaArgOK`'s exceptions (`VaInexact`). -/
 
 def rowPtr (k : ArrayLen) : QualType := .mk (.pointer (.mk (.array intTy k) {} none)) {} none
 def actN : Act := actVa.bind "n" 3
@@ -1954,7 +1956,8 @@ theorem va_arg_vla_reg_ok :
     (fun u t g bo oo h => by
       have h' : some (0, (rowPtr (.fixed 2)).ty, 8, 2, 0) = some (u, t, g, bo, oo) := by rw [← h]; rfl
       cases h'
-      exact ⟨fun x y hx hy => by rw [(actN_bound : lenVal XN.act _ (.variable "n") = some 2)] at hx; cases hx; cases hy; rfl, trivial⟩)
+      exact .inr (.inr ⟨fun x y hx hy => by
+        rw [(actN_bound : lenVal XN.act _ (.variable "n") = some 2)] at hx; cases hx; cases hy; rfl, trivial⟩))
 
 theorem va_arg_vla_reg_mismatch_no_step (r' : RExpr) (m' : Mem) :
     ¬ Red XN (argR (rowPtr (.variable "n")) ap) (apAt 8 0 (mRow (.fixed 3) 8)) r' m' := by
@@ -1966,7 +1969,10 @@ theorem va_arg_vla_reg_mismatch_no_step (r' : RExpr) (m' : Mem) :
     rw [hsl] at hs
     have h' : some (0, (rowPtr (.fixed 3)).ty, 8, 2, 0) = some (u, t', 8, 2, 0) := by rw [← hs]; rfl
     cases h'
-    exact absurd (hsh.1 2 3 actN_bound rfl) (by decide)
+    rcases hsh with hi | hi | hsh
+    · exact noInexact_ptr (noInexact_arr noInexact_int rfl) rfl hi
+    · exact noInexact_ptr (noInexact_arr noInexact_int rfl) rfl hi
+    · exact absurd (hsh.1 2 3 actN_bound rfl) (by decide)
   · cases hw; exact absurd hl.1 (by decide)
 
 theorem va_arg_vla_ovf_ok :
@@ -1978,7 +1984,8 @@ theorem va_arg_vla_ovf_ok :
     (fun u t g bo oo h => by
       have h' : some (0, (rowPtr (.fixed 2)).ty, 48, 2, 0) = some (u, t, g, bo, oo) := by rw [← h]; rfl
       cases h'
-      exact ⟨fun x y hx hy => by rw [(actN_bound : lenVal XN.act _ (.variable "n") = some 2)] at hx; cases hx; cases hy; rfl, trivial⟩)
+      exact .inr (.inr ⟨fun x y hx hy => by
+        rw [(actN_bound : lenVal XN.act _ (.variable "n") = some 2)] at hx; cases hx; cases hy; rfl, trivial⟩))
 
 theorem va_arg_vla_ovf_mismatch_no_step (r' : RExpr) (m' : Mem) :
     ¬ Red XN (argR (rowPtr (.variable "n")) ap) (apAt 48 0 (mRow (.fixed 3) 48)) r' m' := by
@@ -1991,6 +1998,46 @@ theorem va_arg_vla_ovf_mismatch_no_step (r' : RExpr) (m' : Mem) :
     rw [hsl] at hs
     have h' : some (0, (rowPtr (.fixed 3)).ty, 48, 2, 0) = some (u, t', 48, 2, 0) := by rw [← hs]; rfl
     cases h'
-    exact absurd (hsh.1 2 3 actN_bound rfl) (by decide)
+    rcases hsh with hi | hi | hsh
+    · exact noInexact_ptr (noInexact_arr noInexact_int rfl) rfl hi
+    · exact noInexact_ptr (noInexact_arr noInexact_int rfl) rfl hi
+    · exact absurd (hsh.1 2 3 actN_bound rfl) (by decide)
+
+/-- The call's one variadic argument, `sPtr` recorded as `enum E (*)[2]`
+(`E` at index 0 of unit 0's table), at `gp_offset` `g`. -/
+def mEnumRow (g : Nat) : Mem :=
+  base.vaInstall 1 2 (match vaLayout T g 0
+    [⟨0, .pointer (.mk (.array (.mk (.enum 0) {} none) (.fixed 2)) {} none), .ptr sPtr⟩] with
+    | some (l, _) => l | none => [])
+
+/-- **`VaArgOK`'s exceptions skip the length check too:** `enum E
+(*)[2]` read as `int (*)[3]` is defined, as before (the pointer is
+loaded from its eightbyte), though neither type is variably modified and
+the lengths differ: the exception for enumerated types (`VaInexact`)
+covers the read, whatever the pointed-to types (docs/C-SEMANTICS.md,
+*Variadic functions*). -/
+theorem va_arg_inexact_skips_shape :
+    Red XN (argR (rowPtr (.fixed 3)) ap) (apAt 8 0 (mEnumRow 8)) (.val (.ptr sPtr) [])
+      (afterReg (apAt 8 0 (mEnumRow 8)) 16) :=
+  .vaArgReg (w := 1) rfl rfl (get_ap 8 0 rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)) (by decide) (ptrAdd_of 8 rfl ⟨rfl, rfl⟩ (by decide))
+    (loadPtr_of sPtr rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide))
+    (.inl ⟨.blk rfl, rfl, .inr (.inr (.inr (.inr ⟨_, _, rfl, rfl, .inl (.pointer (.array .enum))⟩)))⟩) rfl rfl rfl
+    (fun u t g bo oo h => by
+      have h' : some (0, CType.pointer (.mk (.array (.mk (.enum 0) {} none) (.fixed 2)) {} none), 8, 2, 0) =
+          some (u, t, g, bo, oo) := by rw [← h]; rfl
+      cases h'
+      exact .inl (.pointer (.array .enum)))
+
+theorem va_arg_inexact_skips_shape_ovf :
+    Red XN (argR (rowPtr (.fixed 3)) ap) (apAt 48 0 (mEnumRow 48)) (.val (.ptr sPtr) [])
+      (afterOvf (apAt 48 0 (mEnumRow 48)) 8) :=
+  .vaArgOvf (w := 1) (o' := 0) rfl rfl (get_ap 48 0 rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)) (by decide) (.blk rfl) rfl (fun h => by cases h) rfl
+    (loadPtr_of sPtr rfl ⟨rfl, rfl⟩ (by decide) (by decide) (by decide) (by decide))
+    (.inl ⟨rfl, .inr (.inr (.inr (.inr ⟨_, _, rfl, rfl, .inl (.pointer (.array .enum))⟩)))⟩) rfl rfl rfl
+    (fun u t g bo oo h => by
+      have h' : some (0, CType.pointer (.mk (.array (.mk (.enum 0) {} none) (.fixed 2)) {} none), 48, 2, 0) =
+          some (u, t, g, bo, oo) := by rw [← h]; rfl
+      cases h'
+      exact .inl (.pointer (.array .enum)))
 
 end VerifiedCC.C.SemTestsVarargs

@@ -768,6 +768,6 @@ theorem lit_bf_reeval_alias_ub (E : EnvSpec) (log : List Event) (c : ExprCont) (
     (m : Mem) :
     Step XF.L E log (.expr (.op SemTests.plusNode intTy [.op (litN ⟨[]⟩) fTy [.val .void (bfInitFoot bfF32 0 0)],
         .val (.int 0) [⟨false, 0, 0, 1, false, false, true⟩]]) c k XF.act stk m) none .wrong :=
-  .exprConflictUB (r' := .val .void []) (e' := .val .void []) .here ⟨0, 1, _, _, by decide, rfl, rfl, by decide⟩
+  .exprConflictUB ⟨_, _, _, .val .void [], .val .void [], .here, 0, 1, _, _, by decide, rfl, rfl, by decide⟩
 
 end VerifiedCC.C.SemTestsCompLitBF

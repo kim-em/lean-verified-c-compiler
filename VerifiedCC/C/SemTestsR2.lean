@@ -510,6 +510,7 @@ def compCallE : RExpr :=
 /-- No conflict yet: only one operand has touched anything. -/
 theorem compCallE_no_conflict : ¬ ExprConflict compCallE := by
   rintro ⟨n', ty', kids', r', e', hp, i, j, ki, kj, hij, hi, hj, hc⟩
+  replace hi := unseqKids_getElem? hi; replace hj := unseqKids_getElem? hj
   cases hp with
   | here =>
     rcases i with _ | _ | i <;> rcases j with _ | _ | j <;> simp at hi hj <;> subst hi hj <;>

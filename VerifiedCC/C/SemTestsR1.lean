@@ -74,7 +74,7 @@ theorem noExprConflict_vals (n : ExprNode) (ty : QualType) (kids : List RExpr)
   rintro ⟨n', ty', kids', r', e', hp, i, j, ki, kj, -, hi, -, hc⟩
   cases hp with
   | here =>
-    obtain ⟨v, rfl⟩ := h ki (List.mem_of_getElem? hi)
+    obtain ⟨v, rfl⟩ := h ki (List.mem_of_getElem? (unseqKids_getElem? hi))
     first | exact hc.elim | (obtain ⟨x, hx, -⟩ := hc; simp [RExpr.touched] at hx)
   | kid hk hp' => obtain ⟨v, rfl⟩ := h _ (List.mem_of_getElem? hk); cases hp'
 

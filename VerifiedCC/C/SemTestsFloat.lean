@@ -721,7 +721,7 @@ theorem fltCallOut_no_ub (L : Linked) (E : EnvSpec) (log : List Event) {e c k a 
   cases h with
   | exprUB hp hin _ => cases hs; exact (hr _ _ _ hp).1 hin
   | exprUBSome hp hu => cases hs; exact (hr _ _ _ hp).2.1 hu
-  | exprConflictUB hp hk => cases hs; exact hc _ _ _ _ _ hp hk
+  | exprConflictUB hx => cases hs; obtain ⟨_, _, _, _, _, hp, hk⟩ := hx; exact hc _ _ _ _ _ hp hk.of_unseq
   | volUB hp hvr _ _ => cases hs; exact (hr _ _ _ hp).2.2 hvr
   | callUB hp ho _ _ => cases hs; exact ho (hout _ _ _ _ _ _ _ hp)
   | stmtExprUB _ hp => cases hs; exact hse _ _ _ _ _ _ _ _ hp

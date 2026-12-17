@@ -2109,6 +2109,7 @@ theorem ret_agg_internal (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Co
 theorem noExprConflict_one (n : ExprNode) (ty : QualType) (k : RExpr)
     (hk : ∀ n' ty' kids' r' e', ¬ Plug k (.op n' ty' kids') r' e') : ¬ ExprConflict (.op n ty [k]) := by
   rintro ⟨n', ty', kids', r', e', hp, i, j, ki, kj, hij, hi, hj, -⟩
+  replace hi := unseqKids_getElem? hi; replace hj := unseqKids_getElem? hj
   cases hp with
   | here => rcases i with _ | _ | i <;> rcases j with _ | _ | j <;> simp at hi hj hij
   | kid hk' hp' =>

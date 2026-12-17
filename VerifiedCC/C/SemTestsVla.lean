@@ -355,6 +355,7 @@ theorem vla_alloc_unknown_stuck (E : EnvSpec) (fp : Footprint) (k : Cont) (stk :
   have hn : ∀ P e, LV.units[actV.unit]? = some P → vlaExact LV.target P actV m0 uTy.ty = some e → False := by
     intro P e hP he; cases hP; cases he
   cases h
+  case exprConflictUB hx => obtain ⟨_, _, _, _, _, hp, -⟩ := hx; cases hp
   case vlaAllocV =>
     have hlv := ‹Act.localVar _ _ = some _›
     cases hlv
@@ -905,7 +906,7 @@ theorem vm_ptr_add_conflict_ub (E : EnvSpec) (c : ExprCont) (k : Cont) (stk : Li
         [.val (.ptr (.blk 0 0)) wI, .val (.int 1) wI, .val (.int 12) []]) c k actA stk m) none .wrong := by
   have hc : Conflict wI wI := ⟨_, List.mem_singleton_self _, _, List.mem_singleton_self _,
     ⟨rfl, .inl ⟨rfl, rfl⟩⟩, .inl rfl⟩
-  refine ⟨?_, .exprConflictUB (.here (r' := .hole [])) ⟨0, 1, _, _, by decide, rfl, rfl, hc⟩⟩
+  refine ⟨?_, .exprConflictUB ⟨_, _, _, .hole [], _, .here, 0, 1, _, _, by decide, rfl, rfl, hc⟩⟩
   rintro ⟨r, m', h⟩
   cases h with
   | vmPtrAdd hn _ => exact hn 0 1 _ _ (by decide) rfl rfl hc
@@ -928,6 +929,30 @@ theorem vm_ptr_add_stride_after_operand :
   ⟨.vmPtrAdd (noConflict_right_nil _) (by exact .blk rfl rfl rfl (by decide) (by decide) (by decide)),
    .vmPtrDiff (o₁ := 12) (o₂ := 0) (noConflict_right_nil _) (.blk ⟨_, rfl, rfl, rfl⟩) (by decide)
      (by decide) rfl (by decide) (fun _ _ ha hb => by cases ha; cases hb; trivial)⟩
+
+/-- The same at the level of `Step`: the stride's read of the bound that
+the pointer operand wrote is not an unsequenced conflict
+(`ExprConflict` leaves the stride out, `unseqKids`), so the expression
+steps by `Red.vmPtrAdd`, not to `.wrong`. -/
+def eStride : RExpr := .op (.vmPtrAdd ptrE ptrE sizeE false) intTy
+  [.val (.ptr (.blk 0 0)) wBound, .val (.int 1) [], .val (.int 12) rBound]
+
+theorem vm_ptr_add_stride_no_conflict : ¬ ExprConflict eStride := by
+  rintro ⟨n, ty, kids, r', e', hp, hc⟩
+  cases hp with
+  | here =>
+    obtain ⟨i, j, ki, kj, hij, hi, hj, x, hx, y, hy, -⟩ := hc
+    simp only [unseqKids, vmStride, Option.isSome_some, if_true, List.take] at hi hj
+    rcases i with _ | _ | i <;> rcases j with _ | _ | j <;> simp at hi hj <;> subst hi hj <;>
+      simp_all [RExpr.touched]
+  | kid hk hp' =>
+    rename_i i _ _
+    rcases i with _ | _ | _ | i <;> simp at hk <;> subst hk <;> cases hp'
+
+theorem vm_ptr_add_stride_step (E : EnvSpec) (c : ExprCont) (k : Cont) (stk : List Frame) :
+    Step LV E log (.expr eStride c k actA stk mRows) none
+      (.expr (.val (.ptr (.blk 0 12)) (wBound ++ [] ++ rBound)) c k actA stk mRows) :=
+  .exprStep vm_ptr_add_stride_no_conflict (.of_plug (by rfl) .here) vm_ptr_add_stride_after_operand.1
 
 /-- `&rows[3] - &rows[1]` with rows of 12 bytes is 2. -/
 theorem vm_ptr_diff_value :

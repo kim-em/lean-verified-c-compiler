@@ -3613,6 +3613,9 @@ VerifiedCC/Proof/Progress/Pres.lean passes to `plugRet_GR`).
 | `vla-addbase-stmtexpr` | C/Step | Cont.addBase: an alloca inside a statement expression ends with it | VerifiedCC/C/SemTestsVla `alloca_in_stmt_expr_base` | not measured |
 | `vla-vaarg-reg-shape` | C/Expr | Red.vaArgReg: the slot's recorded type need not agree with the va_arg type's saved lengths | VerifiedCC/C/SemTestsVarargs `va_arg_reads_slot_shape` | not measured |
 | `vla-vaarg-ovf-shape` | C/Expr | Red.vaArgOvf: the slot's recorded type need not agree with the va_arg type's saved lengths | VerifiedCC/C/SemTestsVarargs `va_arg_reads_slot_shape` | not measured |
+| `vla-vaarg-reg-inexact` | C/Expr | Red.vaArgReg: a read that VaInexact covers still needs VaShape | VerifiedCC/C/SemTestsVarargs `va_arg_inexact_skips_shape` | not measured |
+| `vla-vaarg-ovf-inexact` | C/Expr | Red.vaArgOvf: a read that VaInexact covers still needs VaShape | VerifiedCC/C/SemTestsVarargs `va_arg_inexact_skips_shape_ovf` | not measured |
+| `vla-unseqkids` | C/Step | unseqKids: the stride of vmPtrAdd/vmPtrDiff counts as an unsequenced operand in ExprConflict | VerifiedCC/C/SemTestsVla `vm_ptr_add_stride_no_conflict` | not measured |
 | `vla-snaplens` | C/Expr | snapLens: a variadic argument's variable length is recorded unevaluated | VerifiedCC/C/SemTestsVla `vla_snap_lens` | not measured |
 | `vla-snaplens-call` | C/Step | CallStep.internalVa: a variadic argument's type is recorded with its lengths as written | VerifiedCC/C/SemTestsVla `internalVa_records_snapped` | not measured |
 | `vla-snaplens-ret` | C/Expr | snapLens: lengths behind a function return type are recorded unevaluated | VerifiedCC/C/SemTestsVla `vla_snap_lens` | not measured |

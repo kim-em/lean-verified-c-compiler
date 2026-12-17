@@ -2195,8 +2195,11 @@ see *Known imprecisions*.
 
 The conflict is undefined as soon as both conflicting accesses have
 been made, not only when the node combining the operands reduces
-(`Step.exprConflictUB`, `KidsConflict`: two operands of a node at an
-evaluable position whose accesses so far, `RExpr.touched`, conflict). In
+(`Step.exprConflictUB`, `ExprConflict`, `KidsConflict`: two operands of
+a node at an evaluable position whose accesses so far, `RExpr.touched`,
+conflict; the element size of VLA pointer arithmetic, which is sequenced
+after the two operands, is not one of them, `unseqKids`, *Variable
+length arrays and `alloca`*). In
 `(i++, f()) + (i++, g())`, both increments may be made before either
 call, and that execution is undefined before the event of either call,
 whether or not the calls return (`conflict_before_calls_ub`). Once a
@@ -2586,7 +2589,10 @@ typedef that sets no bound (*Excluded* below).
   inside the pointer operand (`frontend_vm_stride_reads_operand_bound`),
   and the size is a property of the operands' types rather than an
   operand of its own (6.5.6p8). So its reads do not conflict with the
-  operands' accesses (`vm_ptr_add_stride_after_operand`). With their operands evaluated, the three
+  operands' accesses, neither in the node's rule
+  (`vm_ptr_add_stride_after_operand`) nor in the check every step makes
+  (`ExprConflict` leaves the stride out, `unseqKids`;
+  `vm_ptr_add_stride_no_conflict`, `vm_ptr_add_stride_step`). With their operands evaluated, the three
   nodes are redexes of the slice (`NodeInSlice`), so one with no step is
   undefined, not stuck (`vm_nodes_inSlice`). Increments and compound
   assignments of such a pointer are, from the frontend, assignments of
@@ -3649,9 +3655,11 @@ undefined or indeterminate, as GCC does on x86-64):
   `CallStep.internalVa`; `vla_snap_lens`), so `&a` for `int a[m]` with
   `m == 3` read as `int (*)[n]` with `n == 2` is undefined too. A length
   whose bound neither side knows (`[*]`, or one in a function parameter
-  type, which neither `snapLens` nor `VaShape` enters) agrees with any. The length check also applies to the
-  cases below: `enum E (*)[3]` read as `enum E (*)[n]` with `n = 2` has
-  no step. The three cases:
+  type, which neither `snapLens` nor `VaShape` enters) agrees with any.
+  The length check does not apply to the cases below, which agree
+  whatever the pointed-to types, lengths included, as before (`enum E
+  (*)[2]` read as `int (*)[3]` is defined, `va_arg_inexact_skips_shape`).
+  The three cases:
   * enumerated types, compared only with enumerated types
     (`| .enum a, .enum b => E a b`, by their constants across units,
     `Linked.enumRel`), never with their compatible integer type
