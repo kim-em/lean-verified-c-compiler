@@ -353,6 +353,14 @@ try:
               "recursion computes",
               hmoves_ == 4095
               and runs("scripts/tracker/classics/hanoi.c", "-DDISCS=12") == f"{hmoves_} {hcheck_}\n")
+        def strict(src, d):
+            return subprocess.run(["gcc", "-std=c17", "-pedantic-errors", "-fsyntax-only"] + ([d] if d else [])
+                                  + [os.path.join(ROOT, src)], capture_output=True).returncode == 0
+        check("classics: the defaults and valid boundary overrides compile as strict C17 (-std=c17 -pedantic-errors)",
+              all(strict("scripts/tracker/classics/fib.c", d) for d in (None, "-DFIB_MAX=0", "-DFIB_MAX=46",
+                                                                        "-DFIB_MAX=36"))
+              and all(strict("scripts/tracker/classics/hanoi.c", d) for d in (None, "-DDISCS=0", "-DDISCS=40",
+                                                                            "-DDISCS=26")))
         check("classics: FIB_MAX and DISCS out of range (also as conditional expressions) are rejected",
               compiles("scripts/tracker/classics/fib.c", "-DFIB_MAX=36")
               and compiles("scripts/tracker/classics/fib.c", "-DFIB_MAX=0")
@@ -525,7 +533,9 @@ try:
         tracker_doc_ = f.read()
 
     def bk_(cflags, ldflags=(), cc="gcc"):
-        return gen.bench_key(dict(cc=cc, cc_argv=[cc], cflags=list(cflags), ldflags=list(ldflags)))
+        # A Clang file needs --no-default-config to be labelled at all.
+        extra = ["--no-default-config"] if cc == "clang" else []
+        return gen.bench_key(dict(cc=cc, cc_argv=[cc], cflags=extra + list(cflags), ldflags=list(ldflags)))
     check("bench_key: allowlisted flags keep the -O label (the last plain -O wins)",
           bk_(["-O2", "-O1", "-Ifoo/inc", "-DN=10", "-UX", "-std=c17", "-Wall", "-Wextra", "-Werror=format",
                "-Wpedantic", "-W", "-w", "-pedantic-errors", "-g", "-g2", "-c", "-o", "out.o",
@@ -835,6 +845,13 @@ try:
           rc25 == 0 and r25["-O2"]["link"] == "failed" and r25["-O2"]["status"] == "link-failed"
           and "run" not in r25["-O2"] and r25["-O1"]["link"] == "ok" and r22["gcc"]["-O2"]["link"] == "ok"
           and r22["gcc"]["-O2"]["status"] == "ok")
+    # A lean-cc link that panics but exits 0 with a runnable executable.
+    _, c26 = run_collect('case " $* " in *" -c "*|*" --version "*) ;; *) echo "PANIC at X.y X:1:2: link" >&2;; esac\n'
+                         f'exec {host_gcc} "$@"\n', "c26.json")
+    r26 = c26["programs"][0]["results"]["lean-cc"]["-O1"]
+    check("collect: a lean-cc link that reports a panic has failed, even with an executable; the panic is kept",
+          r26["link"] == "failed" and r26["status"] == "link-failed" and "run" not in r26
+          and any("PANIC at X.y" in x for x in c26["programs"][0]["other_errors"]))
     # An executable that removes itself: the checked run passes, the first timed run cannot start.
     gone = ('case " $* " in *" -c "*|*" --version "*) exec ' + host_gcc + ' "$@";; esac\n'
             'for a; do [ "$prev" = -o ] && out=$a; prev=$a; done\n'
@@ -1054,9 +1071,28 @@ try:
     bb = bset_of(variant(protocol=dict(g1["protocol"], inputs=dict(g1["protocol"]["inputs"], manifest_sha256="0" * 64))))
     check("pair_problem: another tests/MANIFEST is other inputs",
           gen.pair_problem(bb, lean_key, base_key, "coremark", True).startswith("different inputs"))
+    bb = bset_of(variant(protocol=dict(g1["protocol"], inputs=dict(
+        g1["protocol"]["inputs"], repo=dict(g1["protocol"]["inputs"]["repo"], **{"bench/lua/x.lua": "0" * 64})))))
+    check("pair_problem: a repository input that differs is named, not blamed on tests/MANIFEST",
+          gen.pair_problem(bb, lean_key, base_key, "coremark", True)
+          == "different repository inputs (re-measure with the same bench/lua/x.lua)")
+    bb = bset_of(variant(protocol={k: v for k, v in g1["protocol"].items() if k != "inputs"}))
+    check("pair_problem: a file without input fingerprints says so",
+          gen.pair_problem(bb, lean_key, base_key, "coremark", True) == "inputs not recorded")
     check("bench_key: lean-cc and clang recognised",
           gen.bench_key(dict(cc="/x/lean-cc", cc_argv=["/x/lean-cc"], cflags=["-O1"])) == ("lean-cc", "-O1")
-          and gen.bench_key(dict(cc="clang", cc_argv=["clang"], cflags=["-O2"])) == ("clang", "-O2"))
+          and gen.bench_key(dict(cc="clang", cc_argv=["clang"], cflags=["--no-default-config", "-O2"]))
+          == ("clang", "-O2"))
+    check("bench_key: a Clang file without --no-default-config (an implicit clang.cfg may set -O3) is not labelled",
+          gen.bench_key(dict(cc="clang", cc_argv=["clang"], cflags=[], ldflags=[])) is None
+          and gen.bench_key(dict(cc="clang", cc_argv=["clang"], cflags=["-O2"], ldflags=[])) is None
+          and gen.bench_key(dict(cc="gcc", cc_argv=["gcc"], cflags=["--no-default-config", "-O2"], ldflags=[]))
+          == ("gcc", "-O2"))
+    check("other_flags: Clang's --no-default-config is not a flag difference from lean-cc's",
+          gen.other_flags(dict(cflags=["--no-default-config", "-O2", "-Wall"], ldflags=[]))
+          == gen.other_flags(dict(cflags=["-O1", "-Wall"], ldflags=[])))
+    check("fmt_s: a sub-millisecond time is not shown as 0 ms",
+          gen.fmt_s(0.0004) == "0.40 ms" and gen.fmt_s(0.25) == "250 ms" and gen.fmt_s(1.5) == "1.50 s")
 finally:
     shutil.rmtree(work, ignore_errors=True)
 

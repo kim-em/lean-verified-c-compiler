@@ -375,10 +375,13 @@ def build(prog, cc, level, bdir, reps, keep_diags, lean=False):
     if ok and prog.link:
         exe = os.path.join(bdir, prog.name)
         rc, sec, _, err = run_timed([cc, level, STD] + objs + ["-o", exe] + prog.libs, bdir)
-        # A link that exits 0 but writes no executable has not linked.
+        # A link that exits 0 but writes no executable has not linked, and
+        # nor has a lean-cc link that reports a failure (a panic) on the way.
         written = rc == 0 and os.path.isfile(exe)
         if rc == 0 and not written:
             err += "the link exited 0 but wrote no executable\n"
+        if lean and failure_in(lines_of(err)):
+            written = False
         res["link"] = "ok" if written else "failed"
         res["link_seconds"] = round(sec, 4)
         if not written:

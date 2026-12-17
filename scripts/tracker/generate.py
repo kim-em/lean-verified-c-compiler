@@ -139,6 +139,7 @@ ALLOWED_FLAGS = re.compile(
         r"-c", r"-g", r"-g[0-3]",
         r"-m(?:arch|tune|cpu)=" + VALUE,    # the target CPU
         r"-static", r"-pie", r"-no-pie", r"-pipe",
+        r"--no-default-config",             # Clang: no implicit configuration file (bench_key)
     ]) + r")$")
 
 
@@ -199,6 +200,12 @@ def bench_key(b):
     elif "gcc" in cc or ver.startswith("gcc"):
         comp = "gcc"
     else:
+        return None
+    if comp == "clang" and "--no-default-config" not in cflags:
+        # Clang may load a configuration file the command does not name
+        # (clang.cfg, <triple>-clang.cfg beside the binary or in its
+        # configured directories), whose options, an -O among them, are
+        # not recorded; only --no-default-config rules that out.
         return None
     opt, _ = split_flags(cflags)
     level = {"-O": "-O1"}.get(opt, opt) if opt else "-O0"
@@ -264,8 +271,10 @@ SIZE_HOST_KEYS = ("os", "libc_release")
 
 def other_flags(b):
     """B's compiler and link flags other than its optimisation level, which
-    the page varies on purpose."""
-    return split_flags(b.get("cflags", []))[1], b.get("ldflags", [])
+    the page varies on purpose, and Clang's --no-default-config, which only
+    Clang needs (bench_key)."""
+    return ([f for f in split_flags(b.get("cflags", []))[1] if f != "--no-default-config"],
+            b.get("ldflags", []))
 
 
 def pair_problem(bench, new_key, base_key, workload, timed):
@@ -288,8 +297,18 @@ def pair_problem(bench, new_key, base_key, workload, timed):
     pa, pb = a.get("protocol", {}), b.get("protocol", {})
     if pa.get("version") is None or pa.get("version") != pb.get("version"):
         return "different protocol versions"
-    if pa.get("inputs") is None or pa.get("inputs") != pb.get("inputs"):
+    ia, ib = pa.get("inputs"), pb.get("inputs")
+    if not isinstance(ia, dict) or not isinstance(ib, dict):
+        return "inputs not recorded"
+    if ia.get("manifest_sha256") is None or ia.get("manifest_sha256") != ib.get("manifest_sha256"):
         return "different inputs (re-measure the baselines with the same tests/MANIFEST)"
+    if ia != ib:
+        ra, rb = ia.get("repo"), ib.get("repo")
+        if isinstance(ra, dict) and isinstance(rb, dict) and set(ia) == set(ib) == {"manifest_sha256", "repo"}:
+            diff = sorted(k for k in set(ra) | set(rb) if ra.get(k) != rb.get(k))
+            return ("different repository inputs (re-measure with the same "
+                    + ", ".join(str(k) for k in diff) + ")")
+        return "different inputs"
     if any(not isinstance(x.get(k), list) for x in (a, b) for k in ("cflags", "ldflags")):
         return "flags not recorded"
     if other_flags(a) != other_flags(b):
@@ -462,6 +481,8 @@ def location(d):
 def fmt_s(x):
     if x is None:
         return "—"
+    if 0 < x < 0.01:
+        return f"{x * 1000:.2f} ms"  # 0.40 ms, not 0 ms
     return f"{x * 1000:.0f} ms" if x < 1 else f"{x:.2f} s"
 
 

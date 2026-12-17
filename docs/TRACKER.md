@@ -39,8 +39,8 @@ python3 -I scripts/tracker/generate.py --results results.json --bench bench/resu
 with `-c`, with each compiler at each level, and times it (`--reps N`
 keeps the fastest of N; the default is 1). A program *compiles* with
 `lean-cc` when every unit compiles and, for programs that link (the
-benchmarks and the classics), the link succeeds: it exits 0 and writes
-the executable. A classic is also run (with its
+benchmarks and the classics), the link succeeds: it exits 0, writes
+the executable and, for `lean-cc`, reports no failure (a panic) on the way. A classic is also run (with its
 `stdin` file, if any) at every level, and its standard output and exit
 status are compared with gcc `-O1`'s (gcc `-O1` runs first; a run killed
 by a signal is `crashed`, and one whose executable cannot be started
@@ -169,7 +169,13 @@ as an operand, except `-o`):
   and `-w`, `-pedantic`, `-pedantic-errors`;
 - `-o FILE`, `-c`, `-g`, `-g0` to `-g3`;
 - `-march=`, `-mtune=`, `-mcpu=`;
-- `-static`, `-pie`, `-no-pie`, `-pipe`.
+- `-static`, `-pie`, `-no-pie`, `-pipe`;
+- `--no-default-config`, which a Clang file must have to get a label at
+  all: without it, Clang may load a configuration file the command does
+  not name (`clang.cfg`, `<triple>-clang.cfg`), whose options, an `-O`
+  among them, are not recorded. It is not counted as a flag difference
+  between Clang and the other compilers. (GCC's installed specs are taken
+  as they are: a specs file that adds an `-O` would go unnoticed.)
 
 A value (of `-I`, `-D`, `-U`, `-L`, `-l`, `-std=`, `-m...=`, or `-o`'s
 FILE) is letters, digits and `_./+=-`, and does not begin with `-`. Any
@@ -181,7 +187,10 @@ given with a separate operand (`-I inc`), and any option the list does
 not name. Such a file is not read at all
 (`scripts/tracker/generate.py`, `ALLOWED_FLAGS`).
 
-`protocol.inputs` includes the sha256 of `tests/MANIFEST`, so any change
+`protocol.inputs` includes the sha256 of `tests/MANIFEST`, and of each
+repository-owned workload input (`bench/run.py`, `REPO_INPUTS`); a pair
+whose manifests differ, or whose repository inputs differ (the page names
+them), or that records no fingerprints, is not compared. So any change
 to the manifest separates new results from the baselines measured before
 it: the baselines (`bench/results/`) and the `lean-cc` results must be
 measured as a matched set, with the same manifest. Program pages list the
