@@ -539,9 +539,17 @@ Semantics first, in one `TRUSTED:` commit, then the proofs:
    * **Any depth.** `Proof.CStep.alloc_consistent`; `deep_places` and
      `deep_recursion_places` (`2 ^ 50` live four-byte objects have a
      placement); `params_place_beyond`.
-   * **A diverges.** Program A, on the open semantics: an infinite
-     silent execution after `main`'s call (`Behaves.diverge_of_cycle`),
-     with an invariant that keeps the counter, the bindings and freshness.
+   * **A diverges.** Program A, on the open semantics
+     (`SemTestsRecursion.recursion_diverges`): from any activation of `f`
+     whose memory has a placement, no comparison, `f`'s block and `n`'s
+     block holding an integer, at any depth, one call
+     (`SemTestsRecursion.cycle`: the designator, the read of `n`, the
+     unsigned add, `CallStep.internal` and `BindParams` with
+     `alloc_consistent`) reaches the next activation silently, so
+     `Behaves.diverge_of_cycle` gives `.diverge []`. The test exhibits a
+     UB-free infinite execution, which before #309 did not exist: every
+     execution was undefined at about `2 ^ 45` frames. It does not show
+     that *no* execution is undefined.
    * **Revealed addresses keep the bound.** `reveal_below_bound` and
      `ptrToInt_below_bound`, the bound with `≤` and the whole block, plus
      `long_ptrToInt_defined`.
