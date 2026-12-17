@@ -78,7 +78,9 @@ the frontend repin), and the gcc-referenced difftests and ABI tests.
 What waits for the frontend repin is the `BitVec` adaptation, the
 interpreter-referenced difftests, and R8's oracle for the corpora.
 
-| Dependency | Pinned here | What the slice needs | First on `main` at |
+Design-time snapshot (current pins: docs/TOOLCHAIN.md).
+
+| Dependency | Pinned then | What the slice needs | First on `main` at |
 |---|---|---|---|
 | Kraken (`kim-em/kraken`) | `b20d1148` | scalar SSE (`add`/`sub`/`mul`/`div`/`sqrt`/`min`/`max` `ss`/`sd`, `ucomis*`/`comis*`, `cvtsi2s*`, `cvtts*2si`, `cvtss2sd`/`cvtsd2ss`), with `lean-hardware-float` semantics | `integration` `3c7208bc7`. `lean-verified-asm` pins `00992c82d` |
 | `lean-verified-asm` | `49b9461f` | the SSE encoder, decoder and checker; the shared classifier (`X86Asm.Call.Classify`, `Properties`); `Builtin.u64ToFloat`/`floatToU64`/`u32ToFloat`/`floatToU32`; `SseStep` lemmas | classifier `13fe129`; SSE `5f42cf0`; head `e539766` |
@@ -1981,7 +1983,7 @@ Title: `[from lean-verified-c-compiler] Reject (or record) #pragma STDC FENV_ACC
 > **From:** `lean-verified-c-compiler`. The floats slice of its
 > milestone 4 can proceed with a trust assumption until this lands.
 >
-> **What:** `elabPragma` (`CFrontend/Elab/Types.lean`) accepts every
+> **What:** `elabPragma` (`CFrontend/Elab/Types.lean`) accepted every
 > `#pragma STDC …` silently. `FP_CONTRACT` and `CX_LIMITED_RANGE` are
 > safe to ignore. `FENV_ACCESS ON` is not (C11 7.6.1): the program then
 > relies on the status flags and the dynamic rounding mode, which the
@@ -1996,6 +1998,10 @@ Title: `[from lean-verified-c-compiler] Reject (or record) #pragma STDC FENV_ACC
 > accepted program.
 >
 > This is AI-generated (Claude Code).
+
+Now (lean-c-frontend 521a0a90, `LeanCFrontend/Elab/Types.lean`): a
+misplaced `FENV_ACCESS` pragma is diagnosed, and a valid one is
+recorded in the AST.
 
 **R6, to `kim-em/lean-hardware-float`.** (Settled: the entries are
 agreed, lean-hardware-float#47, and the current pin's predicates are

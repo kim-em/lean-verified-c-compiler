@@ -21,7 +21,7 @@ unit's table is known.
 
 namespace VerifiedCC.C
 
-open CFrontend CFrontend.Ast
+open LeanCFrontend LeanCFrontend.Ast
 
 /-- The compatible integer type of the enumerated type `e` of the enum
 table `es` (C17 6.7.2.2p4; `EnumInfo.compatible`, GCC's choice, or a C23

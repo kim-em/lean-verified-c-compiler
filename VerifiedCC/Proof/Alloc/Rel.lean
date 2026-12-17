@@ -187,6 +187,7 @@ theorem envWrong_rel {stk' stk : List Frame} (h : StkRel S stk' stk) (m : FMem) 
   | extCall f args => simp [EnvWrong]
   | retOut v => simp [EnvWrong]
   | vol w x v => simp [EnvWrong]
+  | volRMW x o v => simp [EnvWrong]
   | asm info ins => simp [EnvWrong]
   | asmRet outs ops l => simp [EnvWrong]
   | asmStep ops => simp [EnvWrong]

@@ -212,5 +212,6 @@ def Object.component (o : Object) (bases : List Nat) : Link.Component where
   defs := o.defs
   writable := o.writable
   vols := o.vols
+  relro := []
 
 end VerifiedCC.Backend.X64

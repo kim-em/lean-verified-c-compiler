@@ -21,7 +21,7 @@ The trees are evaluated at `unsigned long` on natural numbers below
 
 namespace VerifiedCC.Proof.Lower.BitOps
 
-open VerifiedCC.IR VerifiedCC.Compile.BitOps CFrontend.Ast
+open VerifiedCC.IR VerifiedCC.Compile.BitOps LeanCFrontend.Ast
 
 variable {X : Cfg.Ctx} {ρ : Cfg.Temps}
 

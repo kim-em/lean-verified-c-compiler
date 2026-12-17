@@ -24,10 +24,10 @@ Owner: lane G.
 
 namespace VerifiedCC.Target.Open
 
-open CFrontend CFrontend.Ast
+open LeanCFrontend LeanCFrontend.Ast
 
 /-- Atomics: compatible bases are accessed alike. -/
-theorem atomicScalarOk_of_compat (T : CFrontend.Target) {a b : CType} (sz : Nat) (h : C.tyCompat a b = true) :
+theorem atomicScalarOk_of_compat (T : LeanCFrontend.Target) {a b : CType} (sz : Nat) (h : C.tyCompat a b = true) :
     C.atomicScalarOk T a sz = C.atomicScalarOk T b sz := by
   cases a <;> cases b <;> simp only [C.tyCompat, Bool.false_eq_true] at h <;> first | rfl | skip
   all_goals first
@@ -35,7 +35,7 @@ theorem atomicScalarOk_of_compat (T : CFrontend.Target) {a b : CType} (sz : Nat)
     | (rename_i a b; cases a <;> cases b <;> first | rfl | exact absurd h (by decide))
 
 /-- Compatible types have the same scalar size. -/
-theorem scalarSize_of_compat (T : CFrontend.Target) {t t' : CType} (h : C.tyCompat t t' = true) :
+theorem scalarSize_of_compat (T : LeanCFrontend.Target) {t t' : CType} (h : C.tyCompat t t' = true) :
     C.scalarSize T t = C.scalarSize T t' := by
   cases t <;> cases t' <;> simp only [C.tyCompat, Bool.false_eq_true] at h <;>
     first | rfl | skip
@@ -48,7 +48,7 @@ theorem scalarSize_of_compat (T : CFrontend.Target) {t t' : CType} (h : C.tyComp
        simp only [C.scalarSize, atomicScalarOk_of_compat T sz h])
 
 /-- Compatible types have the same ABI width. -/
-theorem abiWidth_of_compat (T : CFrontend.Target) {t t' : CType} (h : C.tyCompat t t' = true) :
+theorem abiWidth_of_compat (T : LeanCFrontend.Target) {t t' : CType} (h : C.tyCompat t t' = true) :
     C.abiWidth T t = C.abiWidth T t' := by
   cases t <;> cases t' <;> simp only [C.tyCompat, Bool.false_eq_true] at h <;>
     first | rfl | skip
@@ -57,7 +57,7 @@ theorem abiWidth_of_compat (T : CFrontend.Target) {t t' : CType} (h : C.tyCompat
     | (rename_i a b; cases a <;> cases b <;> first | rfl | exact absurd h (by decide))
 
 /-- Compatible types have the same ABI slot. -/
-theorem abiSlot_of_compat (T : CFrontend.Target) {t t' : CType} (h : C.tyCompat t t' = true) :
+theorem abiSlot_of_compat (T : LeanCFrontend.Target) {t t' : CType} (h : C.tyCompat t t' = true) :
     abiSlot T t = abiSlot T t' := by
   cases t <;> cases t' <;> simp only [C.tyCompat, Bool.false_eq_true] at h <;>
     first | rfl | skip
@@ -70,7 +70,7 @@ theorem void_of_compat {t t' : CType} (h : C.tyCompat t t' = true) : t = .void �
   cases t <;> cases t' <;> simp_all [C.tyCompat]
 
 /-- Compatible parameter lists have the same widths. -/
-theorem widths_of_paramsCompat (T : CFrontend.Target) :
+theorem widths_of_paramsCompat (T : LeanCFrontend.Target) :
     ∀ {ps ps' : List QualType}, C.paramsCompat ps ps' = true →
       (ps.map (·.ty)).mapM (abiSlot T) = (ps'.map (·.ty)).mapM (abiSlot T)
   | [], [], _ => rfl
@@ -81,7 +81,7 @@ theorem widths_of_paramsCompat (T : CFrontend.Target) :
   | [], _ :: _, h | _ :: _, [], h => by simp [C.paramsCompat] at h
 
 /-- Two compatible prototyped function types have the same signature. -/
-theorem abiSig_of_compat (T : CFrontend.Target) {f f' : FunType} (h : C.funCompat f f' = true)
+theorem abiSig_of_compat (T : LeanCFrontend.Target) {f f' : FunType} (h : C.funCompat f f' = true)
     (hp : f.prototyped = true) (hp' : f'.prototyped = true) :
     abiSig T (f.params.map (·.ty)) f.ret.ty = abiSig T (f'.params.map (·.ty)) f'.ret.ty := by
   obtain ⟨⟨r, rq, rw⟩, ps, v, p⟩ := f
@@ -113,7 +113,7 @@ ABI width or slot where that type has one. So these facts are of two
 compatible types that both have one. -/
 
 /-- Compatible types that both have a scalar size have the same one. -/
-theorem scalarSize_of_compatIn (T : CFrontend.Target) {R : Nat → Nat → Bool} {E : C.EnumCmp} {t t' : CType}
+theorem scalarSize_of_compatIn (T : LeanCFrontend.Target) {R : Nat → Nat → Bool} {E : C.EnumCmp} {t t' : CType}
     (h : C.tyCompatIn R E t t' = true) {x y : Nat} (hx : C.scalarSize T t = some x) (hy : C.scalarSize T t' = some y) :
     x = y := by
   suffices e : C.scalarSize T t = C.scalarSize T t' by rw [hx, hy] at e; exact Option.some.inj e
@@ -138,7 +138,7 @@ theorem scalarSize_of_compatIn (T : CFrontend.Target) {R : Nat → Nat → Bool}
        · cases hx)
 
 /-- Compatible types that both have an ABI width have the same one. -/
-theorem abiWidth_of_compatIn (T : CFrontend.Target) {R : Nat → Nat → Bool} {E : C.EnumCmp} {t t' : CType}
+theorem abiWidth_of_compatIn (T : LeanCFrontend.Target) {R : Nat → Nat → Bool} {E : C.EnumCmp} {t t' : CType}
     (h : C.tyCompatIn R E t t' = true) {x y : Nat} (hx : C.abiWidth T t = some x) (hy : C.abiWidth T t' = some y) :
     x = y := by
   suffices e : C.abiWidth T t = C.abiWidth T t' by rw [hx, hy] at e; exact Option.some.inj e
@@ -150,7 +150,7 @@ theorem abiWidth_of_compatIn (T : CFrontend.Target) {R : Nat → Nat → Bool} {
     | (rename_i a b; cases a <;> cases b <;> first | rfl | exact absurd h (by decide))
 
 /-- Compatible types that both have an ABI slot have the same one. -/
-theorem abiSlot_of_compatIn (T : CFrontend.Target) {R : Nat → Nat → Bool} {E : C.EnumCmp} {t t' : CType}
+theorem abiSlot_of_compatIn (T : LeanCFrontend.Target) {R : Nat → Nat → Bool} {E : C.EnumCmp} {t t' : CType}
     (h : C.tyCompatIn R E t t' = true) {x y : AbiSlot} (hx : abiSlot T t = some x) (hy : abiSlot T t' = some y) :
     x = y := by
   suffices e : abiSlot T t = abiSlot T t' by rw [hx, hy] at e; exact Option.some.inj e
@@ -167,7 +167,7 @@ theorem void_of_compatIn {R : Nat → Nat → Bool} {E : C.EnumCmp} {t t' : CTyp
 
 /-- Compatible parameter lists whose types all have ABI slots have the
 same ones. -/
-theorem widths_of_paramsCompatIn (T : CFrontend.Target) {R : Nat → Nat → Bool} {E : C.EnumCmp} :
+theorem widths_of_paramsCompatIn (T : LeanCFrontend.Target) {R : Nat → Nat → Bool} {E : C.EnumCmp} :
     ∀ {ps ps' : List QualType}, C.paramsCompatIn R E ps ps' = true → ∀ {xs ys : List AbiSlot},
       (ps.map (·.ty)).mapM (abiSlot T) = some xs → (ps'.map (·.ty)).mapM (abiSlot T) = some ys → xs = ys
   | [], [], _, _, _, hx, hy => by simp_all
@@ -182,7 +182,7 @@ theorem widths_of_paramsCompatIn (T : CFrontend.Target) {R : Nat → Nat → Boo
 
 /-- Two compatible prototyped function types that both have an ABI
 signature have the same one. -/
-theorem abiSig_of_compatIn (T : CFrontend.Target) {R : Nat → Nat → Bool} {E : C.EnumCmp} {f f' : FunType} (h : C.funCompatIn R E f f' = true)
+theorem abiSig_of_compatIn (T : LeanCFrontend.Target) {R : Nat → Nat → Bool} {E : C.EnumCmp} {f f' : FunType} (h : C.funCompatIn R E f f' = true)
     (hp : f.prototyped = true) (hp' : f'.prototyped = true) {s s' : AbiSig}
     (hs : abiSig T (f.params.map (·.ty)) f.ret.ty = some s) (hs' : abiSig T (f'.params.map (·.ty)) f'.ret.ty = some s') :
     s = s' := by
