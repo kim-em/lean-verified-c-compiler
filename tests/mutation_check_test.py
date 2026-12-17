@@ -293,8 +293,12 @@ try:
                       ('def t : String := s!"{1 -- a "quote\n  + 1}"\naxiom o : Nat\n', 1),
                       ('def t : String := s!"a {\n  1 /- x "\nopaque inside\n-/ + 1}"\naxiom o : Nat\n', 2)):
         e = refusal(src)
-        check(f'an opener after a `{{` in a string refuses the file: {src.splitlines()[line - 1][-22:]!r}',
+        check(f'an opener in an interpolated string\'s `{{...}}` refuses the file: {src.splitlines()[line - 1][-22:]!r}',
               e is not None and e.startswith(f'line {line} has a `/-`, `--`'))
+    for src in ('def t : String := "int f(int n) { if (n--) return 0; }"\naxiom o : Nat\n',
+                'def g := 0\ndef t : String := s!"{g}: a byte that is no integer"\naxiom o : Nat\n'):
+        check(f'still: no trigger in an ordinary string or after an interpolation closes: {src.splitlines()[-2][-28:]!r}',
+              tryspan(src) == ((1, 2) if src.startswith('def t') else (2, 3)))
     check('a second comment on a line, left open, refuses the file',
           tryspan('theorem t : True := trivial /- first -/ /- second\n-/ theorem u : True := trivial\naxiom o : Nat\n', 't') == 'refused')
     e = refusal('theorem t : True := trivial\n/- first\n-/ /- second\n-/ theorem u : True := trivial\naxiom o : Nat\n')

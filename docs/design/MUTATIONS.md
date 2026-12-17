@@ -160,9 +160,9 @@ the form and its line:
   as the quote toggling reads them, whatever precedes the `r` (so an
   identifier ending in `r` directly before a string is refused too), or
   the text `r#"`, `r##"`, ... anywhere, comments and strings included
-  (the error names the text found). A hashless `r"` inside an ordinary
-  string with no `{` before it (`"+r"`, an asm constraint) is text to
-  the toggling and is not detected;
+  (the error names the text found). A hashless `r"` inside a string
+  (`"+r"`, an asm constraint), outside an interpolation's `{...}`, is
+  text to the toggling and is not detected;
 * a block comment still open at the end of the line where it opened, if
   a token comes before it on that line (`trivial /- note` followed by
   `-/ theorem u`) or the line began inside a comment or a string (at
@@ -170,10 +170,12 @@ the form and its line:
   would not see a command after it, or would take a constructor named
   after a keyword for one. A leading comment, alone on its lines, is
   judged as above;
-* a `/-`, `--`, `r"` or `r#` inside a string after a `{` in it, as the
-  toggling reads it: in an interpolation (`s!"{1 /- note "`) that text
-  opens a comment or a raw string, which the toggling takes for string
-  text, so a quote in it would be misread.
+* a `/-`, `--`, `r#`, or an `r"` after no identifier character, inside
+  the `{...}` of an interpolated string (opened by `s!"`, `m!"`, ...),
+  as the toggling reads it: there (`s!"{1 /- note "`) that text opens a
+  comment or a raw string, which the toggling takes for string text, so
+  a quote in it would be misread. An ordinary string holding C code
+  (`"{ n--; }"`) is no interpolation and is not refused.
 
 A line beginning with `deriving`, in column 0 or indented, is judged
 alone: `deriving instance` and `deriving noncomputable instance`, with

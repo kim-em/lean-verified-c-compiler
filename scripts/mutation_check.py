@@ -6254,10 +6254,12 @@ def lex_state(line, depth, in_str, murky=False, ev=None):
     open at its end; "raws", the index of each `r`, `r#`, ... followed by a
     quote outside comments and strings (a raw-string opener, or an
     identifier ending in `r` before a string: either is refused);
-    "interp", the index of each `/-`, `--`, `r"` or `r#` inside a string
-    after a `{` in it (text that, in an interpolation, opens a comment or
-    a raw string). EV["brace"] carries across lines whether the open
-    string holds a `{`."""
+    "interp", the index of each `/-`, `--`, `r#`, or `r"` after no
+    identifier character, inside an interpolated string (opened by
+    `name!"`: `s!"`, `m!"`, ...) within a `{...}` (text that, in an
+    interpolation, opens a comment or a raw string). EV["brace"] carries
+    across lines the open interpolated string's `{` depth (None for an
+    ordinary string)."""
     if ev is not None:
         ev.update(live=[], raws=[], interp=[])
     i, n = 0, len(line)
@@ -6267,14 +6269,18 @@ def lex_state(line, depth, in_str, murky=False, ev=None):
             if c == "\\":
                 i += 2
                 continue
-            if ev is not None and ev.get("brace") and (line.startswith(("/-", "--", 'r"', "r#"), i)):
+            if ev is not None and ev.get("brace") and (
+                    line.startswith(("/-", "--", "r#"), i)
+                    or (line.startswith('r"', i) and not (i and (line[i - 1].isalnum() or line[i - 1] in "_'.!?")))):
                 ev["interp"].append(i)
             if c == '"':
                 in_str = False
             elif c == "{":
                 murky = True
-                if ev is not None:
-                    ev["brace"] = True
+                if ev is not None and ev.get("brace") is not None:
+                    ev["brace"] += 1
+            elif c == "}" and ev is not None and ev.get("brace"):
+                ev["brace"] -= 1
         elif depth > 0:
             if line.startswith("/-", i):
                 if ev is not None:
@@ -6298,8 +6304,8 @@ def lex_state(line, depth, in_str, murky=False, ev=None):
             continue
         elif c == '"':
             in_str = True
-            if ev is not None:
-                ev["brace"] = False
+            if ev is not None:  # an interpolated string: `s!"`, `m!"`, ...
+                ev["brace"] = 0 if re.search(r"[A-Za-z_][\w'.]*!$", line[:i]) else None
         elif c == "'" and (i == 0 or not (line[i - 1].isalnum() or line[i - 1] in "_'!?")):
             m = re.match(r"'(?:\\(?:x[0-9a-fA-F]{2}|u[0-9a-fA-F]{4}|.)|[^\\'])'", line[i:])
             if m:
@@ -6344,8 +6350,8 @@ def refused_form(lines):
         if ev["raws"]:
             return i + 1, 'a raw string literal (`r"..."`) or an identifier ending in `r` before a string'
         if ev["interp"]:
-            return i + 1, ("a `/-`, `--`, `r\"` or `r#` after a `{` inside a string (in an interpolation, "
-                           "a comment or raw string the quote toggling does not see)")
+            return i + 1, ("a `/-`, `--`, `r\"` or `r#` inside an interpolated string's `{...}` (there a "
+                           "comment or raw string the quote toggling does not see)")
         live = ev["live"]
         if live and (d0 > 0 or s0):
             return i + 1, ("a block comment opened on a line that began inside a comment or string, "
