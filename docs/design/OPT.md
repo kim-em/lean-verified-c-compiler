@@ -707,9 +707,13 @@ emission makes `movq; movl; movq` even when operand and result share a
 register. So B1 is an optional rule for the whole assignment `t := conv
 x` with equal widths, and for `t := x`, that selects a 64-bit register
 copy instead.
-The result convention (`Seq.lean`: every result is zero-extended from
-its width) makes the copy's value the conversion's, and below the bridge
-the conversion is the identity on bits, so the rule is exact. The
+`RuleSound` relates registers on their low bits only (`RegsHold`,
+`DestHolds`; a narrow call result may leave the high bits arbitrary,
+`Mx.ResultIn`), so B1 is proved at the operand's width: the copy's low
+bits are the conversion's value, and below the bridge the conversion is
+the identity on bits. The copy keeps high bits that the narrow move
+cleared, so nothing else (B5 in particular) may take B1's result as
+zero-extended. The
 allocator already gives a copy's two registers one colour where it can
 (SSA.md 5.3), and destruction drops 64-bit self-moves.
 
@@ -1099,8 +1103,9 @@ load at most 1 at the start and 2 at the end) and reported informally,
 without `--targets`. The tracker shows it. From the blocker lists, the
 first candidates are the Embench workloads and `bg-fannkuchredux`. The
 Embench workloads wait for strings, `void *`, variadic calls, aggregates
-and further function forms. `bg-fannkuchredux` waits only for VLAs, in
-milestone 9.
+and further function forms. `bg-fannkuchredux` waits for string literals and
+variadic calls (it prints with `printf`) as well as VLAs, in milestone
+9.
 
 **When the targets can first be evaluated.** `compare.py --targets`
 gives a verdict only when every workload is measured: an excluded
@@ -1118,7 +1123,11 @@ set.
 the performance, code-size and compile-time targets are met (PLAN.md,
 milestone 8), but `compare.py --targets` only reports the code-size
 ratio, without failing on it, because PLAN.md's *Testing* item 9 calls it
-a soft target. So milestone 8's exit needs, besides a passing verdict,
+a soft target. The verdict's builds must also satisfy the zero-fallback
+rule: `bench/run.py` checks only the binaries' output, so the protocol
+run compiles every workload with `--time-report` and fails unless every
+unit's report is complete and every fallback count zero. So milestone
+8's exit needs, besides a passing verdict,
 the total loadable size's geometric mean at most 1.25× `gcc -O1` from
 the same protocol results. The exit report also gives `.text`, the
 read-only tables and the total loadable size against both `gcc -O1` and
@@ -1232,8 +1241,10 @@ removed to pay for it without a measurement.
   thread, or a contract another thread calls, can observe the block.
   Write-backs at atomic operations and fences may be part of that proof,
   but are not by themselves enough: another thread may call a contract
-  before this thread reaches any of them. Without the proof, promotion is
-  disabled in programs that create threads. The same criterion applies
+  before this thread reaches any of them. A unit cannot know whether it will be linked into
+  a program with threads (another unit or a foreign component may start
+  them), so until that proof lands, milestone 10 disables promotion in
+  every unit, or provides a sequential-only mode that the link checks. The same criterion applies
   to M8's never-shared exception. Each such pass's entry in
   `docs/OPTIMISATIONS.md` names its milestone-10 obligation, so the
   concurrency PRs know which passes to re-prove under the C11-fragment
