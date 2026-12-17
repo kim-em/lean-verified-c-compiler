@@ -344,7 +344,8 @@ main theorem's premises are unchanged.
 
 **Emission's facts.** Totality needs more than `Pre`: emission checks
 each direct external-linkage call of a function the unit does not define
-(an internal one is `Emit.callResolved`'s) against its
+(a direct call to a function with internal linkage is
+`Emit.callResolved`'s) against its
 declaration's widths (`Emit.callDeclared`), every call's argument count
 against the registers (`Emit.callArgsOk`; type agreement is
 `Instr.sigOk`'s), and the names (`NamesOk`), on the bodies. `Opt.Refs g`
@@ -481,9 +482,11 @@ identity and of the unit-note check with the level passed to
 `Compile.Opts`, which docs/LVCC-COMPILE.md's identity specification
 states. The record checker is trusted to recompile at the identity's
 level and to check that level against the note, since a consumer's
-premise names the identity's `Compile.Opts`. Record contents stay
-untrusted for the image's soundness, which rests on comparing the image
-with the verified compilation it compares (docs/TRUST.md).
+premise names the identity's `Compile.Opts`. The AST-record
+check keeps the host-assembler assumption for the object's bytes; the
+direct comparison of a linked image with the verified compilation is
+`--check-image`'s, for which record contents stay untrusted
+(docs/TRUST.md).
 PR 1 adds a driver test that distinguishes the levels (section 3.3).
 
 **Separate links replay the level.** The driver checks a separate link, when the link is checked,
@@ -641,8 +644,8 @@ second path from `lean-cc` to the compiler is added (the reachability
 audit forbids one). Per-pass times come from a separate tool, not
 `lean-cc` (`lake exe opt-timer`), which runs the pipeline stage by stage
 on a unit, in its own runs, following the compiler's pass schedule for
-the selected options: lowering, linearisation, SSA construction, each
-middle-end pass, selection, each `Mx` pass, allocation, destruction
+the selected options: lowering, `checkLowered`, linearisation, SSA
+construction, each middle-end pass, `checkLinearised`, selection, each `Mx` pass, allocation, destruction
 and emission, each timed, each pass with its checks. Its results are
 reported apart from the protocol's `compile_time.<input>.per_pass`,
 which keeps `--time-report`'s aggregate stages (docs/BENCHMARKS.md).
@@ -725,8 +728,8 @@ foreign symbol (as `imports` does), an `Opt.MxBSim` on `Mx.lts` for any choice o
 admissible `FlatLayout` and initial flat memory on both sides, including
 the layout the emission of the actual mixed-level output derives (F4: no `SilentBad`
 escape)
-(below the bridge every failure, including a reserved frame byte or an
-integer division fault, is matched, not exploited), and the unit's
+(below the bridge every failure, including an access to a reserved frame
+byte or undefined behaviour from integer division, is matched, not exploited), and the unit's
 headers kept: the target, the globals with their initialisers (the symbol
 order derives from globals, declarations and functions), the declarations, and for each function its name, parameter widths,
 signature and slot layout (what `IfaceMx`, the data image and emission
@@ -948,7 +951,8 @@ M9's header and slot-reference generalisation (F7, section 2.1).
   sequence.
 * **M2**: the SSA value lemma's exact hypotheses (non-floating
   destination and operands, no `.slot`, strictly after the definition),
-  and `SsaInt` carried through the passes that consume it.
+  and `SsaInt` preserved by every pass once M2 lands, including passes
+  that never consume it.
 * **M3**: writable slots only; parameter slots loaded once in a
   predecessor-free prologue; effect-free promoted loads; write-backs at
   calls and frees reproducing the source's bytes; the temporary related
@@ -1041,15 +1045,16 @@ first candidates are the Embench workloads and `bg-fannkuchredux`,
 which wait for further language slices.
 
 **When the targets can first be evaluated.** `compare.py --targets`
-needs every workload accounted for to give a verdict, and every
-workload measured and checked for the verdict to pass: an excluded
+needs every workload accounted for to give a verdict, and an accepted
+timed record (output status `ok` or `recorded`) for every workload for
+the verdict to pass: an excluded
 workload fails the "no exclusions" target (docs/BENCHMARKS.md). The
 runtime checks are computed over the measured workloads only, so they
 can print `PASS` while the full verdict fails. So a failing verdict is
 available earlier, and the full verdict, with the 1.15×
 geometric-mean target, the 2× worst-workload target and the
-compile-time target, can first pass when the last workload builds, runs
-and passes its output check. That needs the rest of
+compile-time target, can first pass when the last workload builds and
+runs. That needs the rest of
 milestone 4's language slices (strings, `void *` and pointer
 conversions, varargs, floats, aggregates, function pointers, further
 function forms, `volatile`, attributes, GNU extensions), and milestone
@@ -1306,8 +1311,8 @@ enable its optimisation (section 7).
 
 ## 9. Questions for the coordinator
 
-1. **Milestone 8's exit criterion.** The full verdict cannot pass
-   until the last workload builds, runs and passes its output check, that
+1. **Milestone 8's exit criterion.** Milestone 8 cannot close until
+   the last workload builds, runs and passes an independent output check, that
    is until milestone 9's VLA and atomics slices and the workloads' further
    prerequisites (sections 3.3, 4.2). Options:
    (a) milestone 8 stays open, its PRs landing alongside milestones 4 and
