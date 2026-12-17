@@ -549,9 +549,10 @@ executions are defined. Its conclusion keeps the `envBad` release.
   leaves the private ones unpinned; the proof builds a bounded witness
   for the linked image's memory from the target layout (`StartMem`).
   `StartupOK`'s typed-initialiser test quantifies through `Placement`,
-  and so behaves as before in bounded memories. The *Known restrictions*
-  of the implementation that said cumulatively oversized statics have no
-  startup memory are updated.
+  and so behaves as before in bounded memories. docs/C-SEMANTICS.md's
+  *Restrictions*, 1, is rewritten for this, and no text is left saying
+  that statics which fit alone but not together have no startup
+  memory.
 * **`ArgsMem` keeps the bound.** The argument strings and `argv` are
   placed only where a bounded memory stays bounded (`KeepsBound`), so
   from a bounded start no `ArgsMem` moves a private static above the
