@@ -419,7 +419,7 @@ def selBodyTR (opt : List Rule) : List Cfg.Inst → Nat → Array Mx.Instr → L
   | [], k, acc => (acc.toList, k)
   | i :: is, k, acc =>
     let r := selInst opt i k
-    selBodyTR opt is r.2 (acc ++ r.1.toArray)
+    selBodyTR opt is r.2 (acc.appendList r.1)
 
 theorem selBodyTR_eq (opt : List Rule) (is : List Cfg.Inst) (k : Nat) (acc : Array Mx.Instr) :
     selBodyTR opt is k acc = (acc.toList ++ (selBody opt is k).1, (selBody opt is k).2) := by

@@ -367,6 +367,27 @@ terminator. -/
 #guard ((selFunc [] twoF).blocks.filter fun lb => lb.2.body.any fun i => i.defs.any (·.id % 3 == 1)).length = 2
 #guard (scratchDefs (selFunc [] twoF)).Nodup
 
+/-- Scratch through an indirect call (its callee's address and its
+argument) and a jump (its edge argument), each followed by another tile
+that writes scratch. -/
+def callJumpF : Cfg.Func :=
+  { name := { name := "cj" }, sig := { params := [.cint], ret := some .cint },
+    slots := [{ id := 0, size := 4, align := 4 }], params := [(0, .cint)], entry := 0,
+    blocks := [
+      (0, { params := [],
+            body := [.op (.load (ti 0) (.slot 0) 4),
+              .op (.call none (.indirect (.sym { name := "g" })) { params := [.cint], ret := none } [⟨.cint, .const 1⟩]),
+              .op (.set (ti 1) (.bin .add (.temp (ti 0)) (.const 1)))],
+            term := .jump ⟨1, [⟨.cint, .const 2⟩]⟩ }),
+      (1, { params := [⟨.cint, ti 2⟩], body := [.op (.set (ti 3) (.bin .add (.temp (ti 2)) (.const 1)))],
+            term := .ret (some ⟨.cint, .temp (ti 3)⟩) })] }
+
+/- Each of the call's callee and argument, the addition after it, the
+jump's argument and block 1's addition writes a scratch register, and
+none twice. -/
+#guard (scratchDefs (selFunc [] callJumpF)).length = 5
+#guard (scratchDefs (selFunc [] callJumpF)).Nodup
+
 /-- The new entry block's label is above all of `allF`'s. -/
 theorem all_entry : (selFunc [] allF).entry = 4 := by decide +kernel
 

@@ -1605,9 +1605,12 @@ settled details:
   simulation's boundary (`Bnd`), stutter code (`stut`) and frames
   (`FrRel`) carry the index; the tile lemmas were already stated for
   any `k`, and `RegsOn` constrains only the temporaries' registers, so
-  the proof is otherwise unchanged. A whole-function test
-  (`SelectTests.scratchDefs`) checks that no scratch register is written
-  twice, also across a block boundary (`twoF`).
+  the proof is otherwise unchanged. What is proved is refinement
+  (`Select.correct_with`, which held under the old numbering too) and,
+  per rule, `ScratchSsa`; that no scratch register is written twice in a
+  whole function is not a theorem. Tests check it on fixtures
+  (`SelectTests.scratchDefs`): across a block boundary (`twoF`), and
+  through an indirect call and a jump (`callJumpF`).
 * The copy rule uses a fresh scratch register per chunk (6.1). The
   copy's chunks, their order and widths are as before, but the fresh
   registers change the allocator's interference, so the code after
@@ -1832,7 +1835,7 @@ generalisation is the largest proof, so the order is:
    as this PR's prerequisite: machine SSA needs them), then
    **`Ssa.construct_ssa`** and the dominance-order colouring, the
    prerequisites of milestone 8's SSA passes. Split as 7a (per-function
-   scratch numbering only; *proved*; 6.3, *As implemented*) and 7b
+   scratch numbering only; 6.3, *As implemented*) and 7b
    (`Ssa.construct_ssa` and the dominance-order colouring), which
    follows 7a. The colouring changes
    only the visiting order. Optimality is guaranteed for the full
