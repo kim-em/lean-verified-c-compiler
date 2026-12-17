@@ -1702,6 +1702,17 @@ if plt=$(mktemp -d); then
   got=$("$root/scripts/pipefail-lint.sh" "$plt/forvdo.sh" "$plt/expop.sh" "$plt/reopen.sh" < /dev/null 2>&1 | sed -E 's|^[^:]*/([^/:]+:[0-9]+): .*|\1|' | tr '\n' ' ')
   [ "$got" = "forvdo.sh:1 expop.sh:1 " ] && pass "#104: the lint follows for NAME do, expanded operands and a reopened stdin" \
     || fail "#104: the lint reports '$got' for forvdo.sh, expop.sh and reopen.sh"
+  # Codex round 21 on PR #206: an operand that may split into several
+  # words, an outer exemption kept off an independent condition pipeline
+  # (and kept on a grep that reads its pipe), and | in [[ ]].
+  printf 'yes -- - | { grep -q -- - "$@".txt; }\n' > "$plt/multiw.sh"
+  printf 'seq 100000 | { grep -q 1 $f; }\n' > "$plt/unqexp.sh"
+  printf 'printf z | # pipefail-ok: printf writes one byte\nif seq 100000 | grep -q 1; then :; else exit 7; fi\n' > "$plt/exiso.sh"
+  printf 'printf z | # pipefail-ok: printf writes one byte\nwhile grep -q z; do :; done\n' > "$plt/exkeep.sh"
+  printf 'printf x | { [[ x =~ x|y ]] && cat; }\n' > "$plt/dbre.sh"
+  got=$("$root/scripts/pipefail-lint.sh" "$plt/multiw.sh" "$plt/unqexp.sh" "$plt/exiso.sh" "$plt/exkeep.sh" "$plt/dbre.sh" < /dev/null 2>&1 | sed -E 's|^[^:]*/([^/:]+:[0-9]+): .*|\1|' | tr '\n' ' ')
+  [ "$got" = "multiw.sh:1 unqexp.sh:1 exiso.sh:1 " ] && pass "#104: the lint follows split operands, exemption isolation and | in [[ ]]" \
+    || fail "#104: the lint reports '$got' for multiw.sh, unqexp.sh, exiso.sh, exkeep.sh and dbre.sh"
   got=$("$root/scripts/pipefail-lint.sh" "$plt/foresac.sh" "$plt/devstdin.sh" "$plt/ltstdin.sh" "$plt/procfd0.sh" "$plt/ltnull.sh" < /dev/null 2>&1 | sed -E 's|^[^:]*/([^/:]+:[0-9]+): .*|\1|' | tr '\n' ' ')
   [ "$got" = "foresac.sh:1 devstdin.sh:1 ltstdin.sh:1 procfd0.sh:1 " ] && pass "#104: the lint follows for esac in a case arm and /dev/stdin as the pipe" \
     || fail "#104: the lint reports '$got' for foresac.sh, devstdin.sh, ltstdin.sh, procfd0.sh and ltnull.sh"

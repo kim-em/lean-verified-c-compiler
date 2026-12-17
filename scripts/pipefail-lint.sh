@@ -127,7 +127,7 @@ function code(t) { return t == "top" || t == "cmd" || t == "par" || t == "pst" |
 function owner(   k) { k = d; while (!code(T[k])) k--; return k }
 function addc(c,   k) { k = owner(); W[k] = W[k] c; INW[k] = 1 }
 function reset(k) { W[k] = ""; INW[k] = 0; NW[k] = 0; CL[k] = 0; PIPED[k] = 0; PS[k] = 0; PF[k] = 0
-  KW[k] = 0; KPL[k] = 0; KSD[k] = 0; OSUB[k] = 0; CASE[k] = 0; RED[k] = ""; RSIN[k] = 0; SIN[k] = 0; DFD[k] = ""; FV[k] = 0; LV[k] = 0; GD[k] = 0; CONT[k] = 0; QW[k] = 0; TK[k] = 0
+  KW[k] = 0; KPL[k] = 0; KSD[k] = 0; OSUB[k] = 0; CASE[k] = 0; RED[k] = ""; RSIN[k] = 0; SIN[k] = 0; DFD[k] = ""; FV[k] = 0; LV[k] = 0; DB[k] = 0; GD[k] = 0; CONT[k] = 0; QW[k] = 0; TK[k] = 0
   KST[k] = 0; PST[k] = 0; PLN[k] = ++NPL; PL0[k] = PLN[k]; PPL[k] = 0; PPLN[k] = 0; KPS[k] = 0 }
 # Whether a frame at or around k already reads a pipe: a group or
 # subshell after one (PF), an output substitution (OSUB) or a piped
@@ -153,17 +153,20 @@ function pop() { if (code(T[d])) closeframe(); else d-- }
 # compound do not change), so an exemption in an outer frame exempts it
 # only when it follows the pipeline of that frame the finding is inside
 # (#104).
-function finding(l, e, kind,   x, o) { nf++; FL[nf] = l; FE[nf] = e; FK[nf] = kind; FD[nf] = owner(); FP[nf] = PLN[owner()]
+function finding(l, e, kind, direct,   x, o) { nf++; FL[nf] = l; FE[nf] = e; FK[nf] = kind; FD[nf] = owner(); FP[nf] = PLN[owner()]
   # The innermost frame whose own pipe the command reads (an output
   # substitution, or a piped compound in it; Codex rounds 7 and 9 on PR
   # #206): no exemption of a frame outside it covers the finding.
   o = -1; for (x = 0; x <= FD[nf]; x++) if (code(T[x]) && (OSUB[x] || (KPL[x] && KW[x] >= KPL[x]))) o = x
-  for (x = 0; x <= FD[nf]; x++) { FPS[nf, x] = x < o ? -3 : PLN[x]; FPC[nf, x] = x < o ? -3 : ((KPL[x] && KW[x] >= KPL[x]) ? KPN[x] : -2) } }
+  for (x = 0; x <= FD[nf]; x++) { FPS[nf, x] = x < o ? -3 : PLN[x]; FPC[nf, x] = x < o ? -3 : ((!direct && KPL[x] && KW[x] >= KPL[x]) ? KPN[x] : -2) } }
 function isstdin(w) { return w ~ /^\/(dev\/stdin|dev\/fd\/0+|proc\/self\/fd\/0+)$/ }
 # Whether a word with an expansion (\001) may expand to `-` or a name of
 # stdin: its literal pieces in order, anything between them.
 function maystdin(w,   n, p, i, r, m) {
   if (w !~ /\001/) return 0
+  # An unquoted expansion (\005) may split into several words, and so may
+  # "$@" and "${a[@]}": any of them may be - (Codex round 21 on PR #206).
+  if (w ~ /\005/ || w ~ /\001@/ || w ~ /\001\003[^\002]*@/) return 1
   # Braced expansions whole, innermost first; then a name after $.
   do m = gsub(/\001\003[^\003\002]*\002/, "\004", w); while (m)
   if (w ~ /[\003\002]/) return 1
@@ -255,7 +258,7 @@ function check(k, direct,    i, w, n, j, l, e, wrap, b, r) {
       if (WD[k, i] == "--") { i++; break }
       r = envopt(WD[k, i])
       # The split string is not read: reported, whatever it runs (#104).
-      if (r == 3) { finding(l, e, "unsupported (a command in a string split by env -S)"); return }
+      if (r == 3) { finding(l, e, "unsupported (a command in a string split by env -S)", direct); return }
       if (r == 1) i++
       i++
     }
@@ -267,15 +270,15 @@ function check(k, direct,    i, w, n, j, l, e, wrap, b, r) {
   w = WD[k, i]
   if (isgrep(w)) {
     if (greparg(k, i + 1) && (direct || (!SIN[k] && !FILEOP)))
-      finding(l, e, direct ? "" : "a quiet grep in a compound command that reads a pipe")
+      finding(l, e, direct ? "" : "a quiet grep in a compound command that reads a pipe", direct)
     return
   }
   b = base(w)
   wrap = b ~ /^(timeout|nice|stdbuf|nohup|sudo|setsid|ionice|taskset|flock|chronic|unbuffer|time|exec|builtin)$/
   for (j = i + 1; j <= n; j++) {
-    if (wrap && isgrep(WD[k, j])) { finding(l, e, "unsupported (grep run by " w ")"); return }
-    if (b ~ /^(eval|sh|bash|dash|ksh|zsh)$/ && WD[k, j] ~ /grep/) { finding(l, e, "unsupported (grep in a string run by " w ")"); return }
-    if (w ~ /\001/ && (WD[k, j] ~ /^-[A-Za-z]*q[A-Za-z]*$/ || longopt(WD[k, j]) ~ /^--(quiet|silent)$/)) { finding(l, e, "unsupported (a command named by an expansion, with " WD[k, j] ")"); return }
+    if (wrap && isgrep(WD[k, j])) { finding(l, e, "unsupported (grep run by " w ")", direct); return }
+    if (b ~ /^(eval|sh|bash|dash|ksh|zsh)$/ && WD[k, j] ~ /grep/) { finding(l, e, "unsupported (grep in a string run by " w ")", direct); return }
+    if (w ~ /\001/ && (WD[k, j] ~ /^-[A-Za-z]*q[A-Za-z]*$/ || longopt(WD[k, j]) ~ /^--(quiet|silent)$/)) { finding(l, e, "unsupported (a command named by an expansion, with " WD[k, j] ")", direct); return }
   }
 }
 function endcmd(k) {
@@ -304,6 +307,7 @@ function endword(   k, w, r, q, st, fv, lv) {
   # /dev/null; Codex round 20): RSIN is 1 plus that binding.
   if (RED[k] != "") { if (RSIN[k] && isstdin(w)) SIN[k] = RSIN[k] - 1; RED[k] = ""; RSIN[k] = 0; return }
   CONT[k] = 0
+  if (DB[k] && w == "]]" && !q) DB[k] = 0
   # A case command (#104): the words of its header up to `in`, then patterns
   # up to `)`, then a body up to `;;`, `;&`, `;;&` or `esac`; the header
   # and the patterns are not commands.
@@ -350,6 +354,7 @@ function endword(   k, w, r, q, st, fv, lv) {
     }
     if (w ~ /^(fi|done)$/ || (w == "esac" && CASE[k] == 0)) { closekw(k); return }
     if (w == "time") { TK[k] = 1; CL[k] = 0; return }
+    if (w == "[[") DB[k] = 1
     if (w ~ /^(then|do|else|elif|in|!)$/) { CL[k] = 0; return }
     if (w == "{") { if (!CL[k]) CL[k] = FNR; pushcode("brace", inpiped(k)); return }
     if (w == "}" && T[k] == "brace") { endcmd(k); d--; GD[owner()] = 1; return }
@@ -548,24 +553,27 @@ function scanline(line,    n, i, c, t, k, two, three, join, x, v, m, fd, toin, h
     if (c == "\\") { if (i == n) { join = 1; i++; continue } addq(); addc(substr(line, i + 1, 1)); i += 2; continue }
     if (c == "\047") { addq(); push("sq"); i++; continue }
     if (c == "\"") { addq(); push("dq"); i++; continue }
+    # (Unquoted, an expansion is marked \005 too: maystdin.)
     if (c == "$") {
-      if (three == "$((") { addc("\001"); push("arith"); AP[d] = 2; i += 3; continue }
-      if (two == "$(") { addc("\001"); pushcode("cmd", inpiped(owner())); i += 2; continue }
-      if (two == "${") { addc("\001\003"); push("param"); PM[d] = 1; i += 2; continue }
+      if (three == "$((") { addc("\005\001"); push("arith"); AP[d] = 2; i += 3; continue }
+      if (two == "$(") { addc("\005\001"); pushcode("cmd", inpiped(owner())); i += 2; continue }
+      if (two == "${") { addc("\005\001\003"); push("param"); PM[d] = 1; i += 2; continue }
       if (two == "$\047") { addq(); push("ansi"); i += 2; continue }
       # A locale-translated string is an expansion (Codex round 17 on PR #206).
       if (two == "$\"") { addc("\001"); addq(); push("dq"); i += 2; continue }
       # A parameter expansion is marked, not a literal $ (#104).
-      if (substr(line, i + 1, 1) ~ /[A-Za-z_0-9@*#?$!-]/) { addc("\001"); i++; continue }
+      if (substr(line, i + 1, 1) ~ /[A-Za-z_0-9@*#?$!-]/) { addc("\005\001"); i++; continue }
       addc(c); i++; continue
     }
-    if (c == "`") { if (t == "bt") pop(); else { addc("\001"); pushcode("bt", inpiped(owner())) } i++; continue }
+    if (c == "`") { if (t == "bt") pop(); else { addc("\005\001"); pushcode("bt", inpiped(owner())) } i++; continue }
     if (c == "#" && !INW[k]) { comment(substr(line, i)); i = n + 1; continue }
     if (c == " " || c == "\t") { endword(); i++; continue }
     # An extended pattern (extglob: @(...), ?(...), *(...), +(...), !(...))
     # is not followed (Codex round 9 on PR #206): the scan fails.
     if (CASE[k] > 0 && CS[k, CASE[k]] == "pat" && c == "(" && i > 1 && index("@?*+!", substr(line, i - 1, 1))) { printf "pipefail-lint: %s:%d: cannot scan: an extended pattern in a case pattern\n", fname, FNR > "/dev/stderr"; bad = 1 }
     if (CASE[k] > 0 && CS[k, CASE[k]] == "pat" && (c == "|" || c == "(")) { endword(); CP[k, CASE[k]] = 1; i++; continue }
+    # In [[ ]], a | is part of a pattern (Codex round 21 on PR #206: =~ x|y).
+    if (c == "|" && DB[k] && two != "||") { addc(c); i++; continue }
     if (c == "|") {
       if (two == "||") { sep("||"); i += 2; continue }
       pipe(); i += (two == "|&") ? 2 : 1; continue
