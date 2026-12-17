@@ -1048,8 +1048,9 @@ includes a call in at a non-exported entry, the address of a function
 the environment cannot call (a static one it never saw), with any
 arguments: a call-in at a non-exported entry; removed by C2 via
 AbiMatch (docs/design/ABI-MATCH.md, *Open for PR C*). A call in to a
-definition outside the ABI relation's domain (not `DefCovered`) has its
-own event, `callInUncovered`, which is always a violation. A response
+definition outside the ABI relation's domain (not `DefCovered`) that
+`CallInTarget` accepts has its own event, `callInUncovered`, which is a
+violation unless a read in it disagrees with memory. A response
 whose values do not have the shapes of the pending call's result
 (`RetShape`) or the callee's parameters (`CallInShape`) is impossible: it
 is no violation, so the source cannot pick a response that says nothing
