@@ -1481,9 +1481,11 @@ theorem vla_bound_expr_zero_no_step (fp : Footprint) (m : Mem) :
   | vlaBoundL _ _ hn => exact absurd hn (by decide)
 
 /-- **A size that is not positive, not representable in `size_t`, or
-indeterminate is undefined** (C17 6.7.6.2p5; `Red.vlaBoundL`'s `0 < n`,
-`InRange`, and its integer value): 0, -1, 2^64 and an indeterminate
-value have no step, and the node is a redex of the slice
+indeterminate is undefined**: 0 and -1 by C17 6.7.6.2p5 (a positive
+value; `Red.vlaBoundL`'s `0 < n`); 2^64, positive, by the model's
+restriction that the bound be representable in its `size_t` object
+(`InRange`); an indeterminate value by the model's asking an integer
+value. Each has no step, and the node is a redex of the slice
 (`NodeInSlice`), so the step is `Step.exprUB`'s, to `.wrong`, not stuck. -/
 theorem vla_bound_expr_bad_ub (E : EnvSpec) (c : ExprCont) (k : Cont) (stk : List Frame) (fp : Footprint)
     (v : Val) (hv : v = .int 0 ∨ v = .int (-1) ∨ v = .int (2 ^ 64) ∨ v = .undef) :
@@ -1527,14 +1529,14 @@ theorem vla_bound_expr_unseq_ub (E : EnvSpec) (c : ExprCont) (k : Cont) (stk : L
     simp only [Conflict, wI, rI, Footprint.settle, List.map, List.append_nil]; unfold Touch.Same; decide
   exact .exprConflictUB ⟨_, _, _, .hole [], _, .here, 0, 1, _, _, by decide, rfl, rfl, hc⟩
 
-/-- `sizeof(int[i++]) + s`, through the steps (C17 5.1.2.3p3, 6.5p3:
-the operands are unsequenced, so they interleave): with the size
-evaluated, its write of `i` in its footprint, the node stores the bound
-(`Red.vlaBoundL`) and goes on to `rest`; the other operand steps
-meanwhile, beside the node's `rest` (`Plug` into a `seqd`'s sibling); and
-when that operand's value has read `i`, the size's write, kept settled
-for `rest` only, conflicts with it (6.5p2), undefined
-(`Step.exprConflictUB`). -/
+/-- `sizeof(int[i++]) + s`, in three cases (C17 5.1.2.3p3, 6.5p3: the
+operands are unsequenced, so they interleave), not one connected trace:
+with the size evaluated, its write of `i` in its footprint, the node
+stores the bound (`Red.vlaBoundL`) and goes on to `rest`; a sibling that
+reads nothing (here a constant) steps meanwhile, beside the node's `rest`
+(`Plug` into a `seqd`'s sibling); and a sibling whose value has read `i`
+(its footprint given) conflicts with the size's write, kept settled for
+`rest` only (6.5p2), undefined (`Step.exprConflictUB`). -/
 theorem vla_bound_expr_interleave (E : EnvSpec) (c : ExprCont) (k : Cont) (stk : List Frame) :
     Step LV E log (.expr (.op (.arith .add (.unsigned 64) restE sizeE false) ulongTy
         [.op vbN ulongTy [.val (.int 3) wI], .src sizeE]) c k actA stk m0) none

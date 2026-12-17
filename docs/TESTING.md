@@ -525,8 +525,11 @@ compile-only, and `layout/enums_wide.c`, which gcc 11 rejects
 PLAN.md requires comparison with the frontend's reference interpreter.
 Exact equality is required only where the interpreter shows the
 observation is unique; elsewhere the result must be in the permitted set.
-Until the interpreter exists, the hook is unused and the coverage is
-reported as pending (*One seed*). `--interp CMD` (or
+The pinned frontend has the interpreter (`LeanCFrontend.Interp`,
+`lean-cfront --run`), and the hook already runs any command that
+speaks the protocol below; what is missing is an adapter from
+`lean-cfront --run` to it (see the end of this section). Until a run
+passes one, the coverage is reported as pending (*One seed*). `--interp CMD` (or
 `$INTERP_UNDER_TEST`) names a command run as `CMD prog.c rt.c` (`CMD
 FILE.c` for a corpus file). It must exit 0 and print one JSON object:
 
@@ -551,9 +554,9 @@ on the interpreter, never a verdict about the program. The interpreter has to mo
 `rt.c`'s functions. `rt.c` is plain C, so an interpreter that takes
 several translation units with `printf` in its libc model can run it as
 the second unit. Otherwise an adapter maps the `dt_*` calls onto the
-interpreter's external-contract format. The pinned frontend has the
-interpreter (`LeanCFrontend.Interp`, `lean-cfront --run`); the adapter
-and its connection to `--interp` are still to be written.
+interpreter's external-contract format. That adapter, from
+`lean-cfront --run`'s output to the JSON object above, is still to be
+written; `--interp` takes it as `CMD` once it is.
 
 ### Reproducers
 

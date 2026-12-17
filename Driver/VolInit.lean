@@ -8,21 +8,28 @@ import VerifiedCCSpec.Frontend.Slice
 /-!
 # Designated initialisers of objects with a volatile part
 
-The initialisation of an automatic object with a volatile part writes its
-volatile subobjects in initialiser list order (C17 6.7.9p19; `C.Step`'s
-`initStore` and `initZeroVol`, each taking only the first step), and those writes are
-observable events. The pinned lean-c-frontend emits the initialisation
+The initialisation of an automatic object writes its subobjects in
+initialiser list order (C17 6.7.9p19; `C.Step`'s `initStore` and
+`initZeroVol`, each taking only the first step), and for an object
+declared of a volatile scalar type, or an array of one, those writes are
+volatile events (`Step.initVol`). Of the other objects with a volatile
+part, the model has no such events: a compound literal with one is not
+started (`Red.litStart`), and the members of a volatile-qualified
+structure are stored at their declared types. The pinned lean-c-frontend emits the initialisation
 steps in list order since 63fa194 (lean-c-frontend#166; before, in
 layout order, issue #79), so for `volatile int a[2] = { [1] = 2, [0] = 1
 };` the semantics writes `a[1]` first, as C17 orders the explicit
 writes (6.7.9p19; the order of the initialisers' evaluations it leaves
 unspecified, 6.7.9p23). GCC 11 at `-O0` writes in layout order and
-combines elements into wider stores (one 8-byte store for this `a`; one
-per row for a `volatile int a[2][2]`), so the volatile accesses would
-differ from the pinned GCC's in number, width and order (what a volatile
-access is, is implementation-defined, 6.7.3p7; decision 43).
+combines elements into wider stores: one 8-byte store for this `a`,
+where the semantics has two 4-byte writes (the number and the width
+differ), and one per row, in layout order, for a `volatile int a[2][2]`
+initialised `{ [1] = {3, 4}, [0] = {1, 2} }`, where the semantics writes
+row 1 first (the order differs too). What a volatile access is, is
+implementation-defined (6.7.3p7; decision 43).
 
-So the driver refuses a designator in the initialiser of every automatic
+The driver's refusal is wider than the cases with events:
+it refuses a designator in the initialiser of every automatic
 object (a block-scope
 object or compound literal) whose type has a volatile part
 (`Slice.QualType.volatileHeld`: a volatile-qualified type, or an array

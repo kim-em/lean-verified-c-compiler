@@ -1317,6 +1317,78 @@ theorem vol_vm_ptr_add_oob_step (E : EnvSpec) (log : List Event) (a : Act) (k : 
   .volRMWUB (r' := .hole []) (e' := .hole []) (noConflict_le1 _ (by decide)) .here ⟨rfl, rfl⟩ .refl
     (.inl ⟨_, .mk rfl rfl memR_load (.known rfl rfl rfl) memR_volAbi, rfl⟩) vol_vm_ptr_add_oob_no_step
 
+/-- **`p++` by a row of 36 bytes steps out of the 24-byte `x`** (C17
+6.5.6p8): no step, so undefined (`Step.exprUB`, `vm_rmw_inSlice`); of a
+`volatile` pointer, no volatile step either, so the read's event, then
+`.wrong`, and no write (`Step.volRMWUB`). -/
+theorem vm_ptr_inc_oob (a : Act) (r' : RExpr) (m' : Mem) :
+    ¬ Red ⟨L, a⟩ (.op (vmIncN false (lv ptrTy)) ptrTy [.loc (.blk 0 0) [], .val (.int 36) []]) memR r' m' := by
+  suffices H : ∀ r' m', Red ⟨L, a⟩ (.op (vmIncN false (lv ptrTy)) ptrTy [.loc (.blk 0 0) [], .val (.int 36) []])
+      memR r' m' → (∀ st e, r' ≠ .pend st e) → False by
+    intro h
+    by_cases hp : ∃ st e, r' = .pend st e
+    · cases h with
+      | defer _ _ hi => exact H _ _ hi (fun _ _ h => by cases h)
+      | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+      | _ => obtain ⟨_, _, hp⟩ := hp; cases hp
+    · exact H _ _ h fun st e he => hp ⟨st, e, he⟩
+  intro r' m' h hnp
+  cases h with
+  | defer => exact hnp _ _ rfl
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+  | compoundRead _ _ _ hd => simp [RExpr.done] at hd
+  | vmPtrIncDec _ hacc hl hn =>
+    rw [show accessOf L.target (lv ptrTy).ty = some (.ptr, 8) from rfl] at hacc
+    cases hacc
+    cases hl with
+    | mk hr hb hd =>
+      cases hr with
+      | blk hb₀ =>
+        simp [memR] at hb; subst hb
+        cases hd with
+        | ptrWhole hw =>
+          rw [memR_whole] at hw; cases hw
+          cases hn with
+          | blk hb₁ _ _ _ _ hhi =>
+            simp [Mem.commit, Mem.norm, memR] at hb₁; subst hb₁; exact absurd hhi (by decide)
+        | ptrInts hw => rw [memR_whole] at hw; cases hw
+
+theorem vol_vm_ptr_inc_oob_no_step :
+    ¬ ∃ evs r' m', VolRMW T (.op (vmIncN false (lv vptrTy)) ptrTy [.loc (.blk 0 0) [], .val (.int 36) []])
+      memR evs r' m' := by
+  rintro ⟨evs, r', m', h⟩
+  cases h with
+  | vmPtrIncDec _ hacc hl hrv hva hn =>
+    rw [show accessOf T (lv vptrTy).ty = some (.ptr, 8) from rfl] at hacc
+    cases hacc
+    cases hl with
+    | mk hr hb hd =>
+      cases hr with
+      | blk hb₀ =>
+        simp [memR] at hb; subst hb
+        cases hd with
+        | ptrWhole hw =>
+          rw [memR_whole] at hw; cases hw
+          cases hrv with
+          | fresh hb' _ ha => simp [Mem.commit, Mem.norm, memR] at hb'; subst hb'; simp [blkP] at ha
+          | known =>
+            cases hva with
+            | ptr _ hrp =>
+              cases hrp with
+              | blk hrv' =>
+                cases hrv' with
+                | fresh hb' _ ha => simp [Mem.commit, Mem.norm, memR] at hb'; subst hb'; simp [blkX2, blkX] at ha
+                | known =>
+                  cases hn with
+                  | blk hb₁ _ _ _ _ hhi => simp [Mem.commit, Mem.norm, memR] at hb₁; subst hb₁; exact absurd hhi (by decide)
+        | ptrInts hw => rw [memR_whole] at hw; cases hw
+
+theorem vol_vm_ptr_inc_oob_step (E : EnvSpec) (log : List Event) (a : Act) (k : Cont) :
+    Step L E log (.expr (.op (vmIncN false (lv vptrTy)) ptrTy [.loc (.blk 0 0) [], .val (.int 36) []])
+      .discard k a [] memR) none (.emit [.vol false 16 (.mk 64 32)] .wrong) :=
+  .volRMWUB (r' := .hole []) (e' := .hole []) (noConflict_le1 _ (by decide)) .here ⟨rfl, rfl⟩ .refl
+    (.inl ⟨_, .mk rfl rfl memR_load (.known rfl rfl rfl) memR_volAbi, rfl⟩) vol_vm_ptr_inc_oob_no_step
+
 /-- The update is a redex of the slice once its operands are values
 (`NodeInSlice`: a non-volatile pointer object), so with no step it is
 undefined (`Step.exprUB`). -/

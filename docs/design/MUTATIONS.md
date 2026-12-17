@@ -3000,7 +3000,7 @@ definition now after it (`arrayBase`); rerun once, killed in
 | `cx-div64-min-eq` | C/Complex | cdiv64: a ratio of magnitude exactly DBL_MIN takes Smith's ordinary formula (\|c\| < \|d\|) | C/SemTestsComplex `gcc_boundaries` | not measured |
 | `cx-div64-min-eq2` | C/Complex | cdiv64: a ratio of magnitude exactly DBL_MIN takes Smith's ordinary formula (\|c\| >= \|d\|) | C/SemTestsComplex `gcc_boundaries` | not measured |
 
-## The LeanCFrontend repin (lean-c-frontend's current AST)
+## The CFrontend repin, before 521a0a90 (lean-c-frontend's AST then)
 
 The repin binds the frontend's new fields in every rule and refuses its
 new nodes at intake. The new premises of the semantics, and the intake's
@@ -4902,9 +4902,10 @@ refuses exactly what it refused before: `s1-init-order-no-sort`,
 (`s1-init-order-pure` got a new hunk in round 2, below). The frontend
 evaluates a value after the first that names the object into a
 temporary before the object's stores (`hoistSelfReads`), so
-`Slice.checkHoisted` refuses such a value when it may read or modify an
-object: `s1-hoisted-block`, `s1-hoisted-reads` and `s1-hoisted-names`
-were added, killed by `init_hoisted_rejected`. `entryVal` converts from the frontend's `_Atomic int` incoming
+`Slice.checkHoisted` refuses such a value unless it is an address whose
+evaluation cannot be undefined (`Expr.hoistSafe`, Codex round 6): `s1-hoisted-block`, `s1-hoisted-reads` and `s1-hoisted-names`
+were added, killed by `init_hoisted_rejected`, and `s1-hoisted-unsafe-add`
+in round 6, killed by `hoisted_unsafe_rejected`. `entryVal` converts from the frontend's `_Atomic int` incoming
 type of a K&R `_Atomic _Bool` parameter too: `atom-entry-atomic-incoming`
 was added. Codex round 2: `layoutStores` is a natural merge sort
 (`storeRuns`, `mergeStores`), so `s1-init-order-no-sort` got a new hunk
@@ -4945,11 +4946,12 @@ killed in their named tests.
 | `s1-prune-shared-strs` | Frontend/Slice | Slice.prune: the literals of a kept other name's inline body are removed | tests/lean/IntakeTests `prune_shared_names` | |
 | `s1-prune-shared-refs` | Frontend/Slice | Slice.prune: what a kept other name's inline body refers to may be removed | tests/lean/IntakeTests `prune_shared_names` | |
 | `atom-casokwb-nowb` | C/Atomic | AtomicStep.casOkWB: a compare-exchange with write-back that succeeds does not copy the old value into *expected | C/SemTestsAtomics `cas_writeback_provenance` | |
-| `atom-casokwbback-none` | C/Atomic | AtomicUBSome.casOkWBBack: a successful write-back into a read-only *expected is defined | C/SemTestsAtomics `cas_writeback_readonly_ub` | |
+| `atom-casokwbback-none` | C/Atomic | AtomicUBSome.casOkWBBack: the premise that `*expected` cannot be written back is reversed (the rule then applies when the write-back can be made, not when it cannot) | C/SemTestsAtomics `cas_writeback_readonly_ub`, which proves `AtomicUBSome.casOkWBBack` of a read-only `*expected` directly | |
 | `atom-casfail-nowb` | C/Atomic | AtomicStep.casFail: a failing compare-exchange with write-back has no step | C/SemTestsAtomics `cas_writeback_failure` | |
 | `atom-entry-atomic-incoming` | C/Step | entryVal: an argument to a K&R atomic integer parameter whose incoming type is atomic (the frontend's, lean-c-frontend#143) is not converted | C/SemTestsAtomics `knr_atomic_bool_bind_atomic_incoming` | |
 | `s1-hoisted-block` | Frontend/Slice | Slice.checkStmt: a block's values evaluated before the stores of the object they name are not looked at | tests/lean/IntakeTests `init_hoisted_rejected` | the hoisted-value guards |
-| `s1-hoisted-reads` | Frontend/Slice | Slice.hoistedSelfRef?: a hoisted value that reads nothing is refused | tests/lean/IntakeTests `init_hoisted_rejected` | |
+| `s1-hoisted-reads` | Frontend/Slice | Slice.hoistedSelfRef?: a hoisted value that is an address that cannot be undefined (`Expr.hoistSafe`) is refused | tests/lean/IntakeTests `init_hoisted_rejected` | |
+| `s1-hoisted-unsafe-add` | Frontend/Slice | Slice.Expr.hoistSafe: a hoisted pointer addition of a constant is taken to be defined past one past the end | tests/lean/IntakeTests `hoisted_unsafe_rejected` | |
 | `s1-hoisted-names` | Frontend/Slice | Slice.hoistedSelfRef?: a value naming the object the run after it initialises is not taken for a hoisted one | tests/lean/IntakeTests `init_hoisted_rejected` | |
 | `s1-asm-shared-forbidden` | Frontend/Slice | Slice.ExprNode.forbidden?: a reference through another name of a shared symbol is not forbidden | tests/lean/IntakeTests `asm_shared_rejected` | |
 | `s1-asm-shared-node` | Frontend/Slice | Slice.checkNode: a reference through another name of a shared symbol is in the slice | tests/lean/IntakeTests `asm_shared_rejected` | |

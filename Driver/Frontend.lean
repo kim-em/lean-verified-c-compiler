@@ -680,13 +680,16 @@ def frontendSlice (fo : LeanCFrontend.Options) (path : String)
   -- (`Main.sourceCheck_ok_iff`).
   let q := VerifiedCC.Frontend.Slice.prune r.systemFiles.contains p
   -- A designator in the initialiser of an automatic object with a volatile
-  -- part: the semantics writes scalar by scalar in the steps' order, the
-  -- list's since lean-c-frontend 63fa194, and GCC in layout order, with
-  -- elements combined into wider stores (decision 43; `Driver.VolInit`). Checked of the pruned unit, so that an unused
-  -- definition in a system header (a `static inline` helper) cannot refuse
-  -- a unit that does not use it.
+  -- part: the semantics orders the explicit initialisations by the list
+  -- (lean-c-frontend 63fa194), with a volatile event for each of an
+  -- object declared of a volatile scalar type or an array of one, and GCC
+  -- writes in layout order, with elements combined into wider stores
+  -- (decision 43; `Driver.VolInit`). Checked of the pruned unit, so that a
+  -- definition the pruning removes (an unused `static inline` helper of a
+  -- system header) cannot refuse a unit that does not use it; one it keeps
+  -- (`__attribute__((used))`, an explicit section) is checked.
   if let some pos := (VolInit.volDesignatorsIn fo'.dialect (displayName path) (text?.getD "") q).head? then
-    return .error s!"{pos}: error: a designator in the initialiser of an automatic object with a volatile part is outside the slice: the semantics makes its volatile writes one scalar at a time in initialiser list order (C17 6.7.9p19), while the pinned GCC writes in the object's layout order, possibly combining elements into wider stores, so the volatile accesses could differ [slice.volatile-designator]\nlean-cc: {path}: outside the slice (1 reason above)"
+    return .error s!"{pos}: error: a designator in the initialiser of an automatic object with a volatile part is outside the slice: the semantics orders the explicit initialisations by the initialiser list (C17 6.7.9p19), while the pinned GCC writes in the object's layout order, possibly combining elements into wider stores, so the volatile accesses could differ [slice.volatile-designator]\nlean-cc: {path}: outside the slice (1 reason above)"
   -- `WellTyped` is a premise of the theorems for the unit compiled: check
   -- it of the pruned unit too (removing unused definitions should keep it).
   if let .error e := Check.checkWellTyped fo.target q then

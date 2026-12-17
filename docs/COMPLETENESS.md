@@ -94,6 +94,21 @@ A rejection (rows 1 and 2) is reported with its reasons and exit status
 status 1. Every unit of `tests/intake/accept` and of the fixtures
 compiles; no internal error occurs across the test suite.
 
+**Newly refused: the dependencies of an unused inline body under another
+`__asm__` name of a used symbol.** Since lean-c-frontend 521a0a90 (#184) the
+frontend keeps such a body as a shared-name entry
+(`sharedFunctions`), and pruning keeps it with the symbol's entry, so
+the unit stays well typed; main's frontend discarded it. Its
+dependencies are then kept and checked although no expression uses the
+other name, and refused when outside the slice: a string literal in it
+(`slice.string`; IntakeTests `sharedStrSrc`, `prune_shared_names`), a
+system-header `static` function it alone calls (that function's own
+refusal, `slice.type` for a `double` one), and a system-header
+`static` object it alone reads (`slice.type` for a `double` one).
+These refusals are new: main admitted the three. Lifting them means
+pruning a shared-name body no call can reach, with its dependencies,
+while keeping the unit well typed.
+
 ## Refusals kept for agreement with GCC
 
 * **Designated initialisers out of layout order** (`slice.init-order`,
@@ -109,8 +124,16 @@ compiles; no internal error occurs across the test suite.
   ordered with the other subobjects' initialisations. Where the choice
   is open the pinned GCC is authoritative (decision 43,
   `docs/TOOLCHAIN.md`), so the intake
-  refuses a list whose step order differs observably from layout order,
-  exactly the programs it refused while the frontend gave layout order.
+  refuses a list whose step order differs from layout order when a value
+  may observe the difference, exactly the programs it refused while the
+  frontend gave layout order. The test is conservative, not a check of an
+  observable difference: with the stores sorted by subobject path into
+  layout order, the source positions of their values descend somewhere
+  (`layoutDescentAt?`), and some value of the list may read or modify
+  memory (one not built from constants and designators without an lvalue
+  conversion, `Slice.Expr.initPure`). So `struct P p = {.y = n, .x = 0};`
+  is refused though `n` is an ordinary local independent of `p`, and no
+  observation changes.
   Lifting the refusal means the semantics adopting GCC's layout order for
   these initialisers, and the intake rule then going.
 * **An initialiser that names the object it initialises, after the
@@ -119,11 +142,18 @@ compiles; no internal error occurs across the test suite.
   object (lean-c-frontend 63fa194, `hoistSelfReads`); GCC 11 evaluates it
   in layout order among the stores (`tests/intake/reject/init-hoisted.c`:
   GCC's `a[1]` is 9, the frontend's order's 0; `init-hoisted-read.c`:
-  GCC reads `a[0]` after its store, the frontend's order before it). So
-  the intake refuses such a value when it may read or modify an object.
+  GCC reads `a[0]` after its store, the frontend's order before it). The
+  hoisting also puts the value before the initialisers before it: in
+  `struct S { int x; int *p; } s = {first(), &s.x + 32};` the
+  out-of-bounds addition comes before `first()`, which GCC calls first
+  (if it traps, GCC's execution is defined). So the intake refuses such a
+  value unless it is an address whose evaluation cannot be undefined
+  (`Slice.Expr.hoistSafe`: names, members, `&`, decays, and a constant
+  index into a fixed-length array within its bounds; `.x = &s.y` and
+  `&s.a[1]` are accepted; `hoisted_unsafe_rejected`).
   This refuses programs main admitted before the frontend hoisted
   (`int a[2] = {1, a[0]};`, whose steps then evaluated `a[0]` in place,
-  after the store of 1). Lifting it needs the frontend to keep the value
+  after the store of 1, and the trap example). Lifting it needs the frontend to keep the value
   in place or to mark the hoisting (kim-em/lean-c-frontend#233), or the
   semantics to give GCC's order.
   A C local named `__initv` that shadows another, which the frontend

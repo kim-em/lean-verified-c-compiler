@@ -528,8 +528,11 @@ theorem frontend_flags : True := by
     -- `consume` on a clear of an `atomic_flag`, which C17 allows for
     -- `atomic_flag_clear_explicit` (7.17.8.2p2; GCC's header maps it to
     -- `__atomic_clear`), is a `seq_cst` store with a warning, as GCC has it
-    -- (kim-em/lean-c-frontend#149, fixed in 83f9764); for the GNU builtin
-    -- on another object `consume` stays invalid.
+    -- (kim-em/lean-c-frontend#149, fixed in 83f9764). The frontend takes
+    -- any object of a structure type for a flag here, so a direct
+    -- `__atomic_clear(&s, 1)` with `struct S { unsigned char c; } s` takes
+    -- the same path; on a scalar (`_Bool`, `unsigned char`) `consume` is a
+    -- frontend error, where GCC warns and emits the clear.
     expectOk (atomicsOf ("typedef _Atomic struct { _Bool __val; } atomic_flag; atomic_flag g; " ++
         "int f(void) { __atomic_clear(&g, 1); return 0; }")) ["store seq_cst true"]
     unless warningsOf ("typedef _Atomic struct { _Bool __val; } atomic_flag; atomic_flag g; " ++

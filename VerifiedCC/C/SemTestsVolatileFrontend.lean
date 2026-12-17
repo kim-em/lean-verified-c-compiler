@@ -178,7 +178,8 @@ theorem frontend_strict_partial : True := by
 (issue #79; lean-c-frontend 63fa194, #166): `volatile int a[2] = { [1] =
 2, [0] = 1 };` has its steps for `a[1]` first, in the list's order, in
 which C17 6.7.9p19 orders the explicit initialisations (the evaluations
-of the values it leaves unsequenced, 6.7.9p23). The driver still refuses
+of the values are indeterminately sequenced, 6.7.9p23: in an unspecified
+order, not interleaved). The driver still refuses
 a designator in the initialiser of an automatic object with a volatile
 part (`Driver.VolInit`): the pinned GCC writes such an object in layout
 order, combining elements into wider stores, so its volatile accesses

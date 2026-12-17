@@ -1099,9 +1099,11 @@ theorem cas_weak_readonly_ub :
     ⟨_, rfl, rfl⟩ h4 (same_int _ _) (.inr rfl) (fun ⟨_, _, _, _, hb, hw, _⟩ => by
       simp [aMem] at hb; subst hb; cases hw)
 
-/-- `__sync_val_compare_and_swap(&x, e, 7)`'s node with `*expected`
-read-only (block 4, an `int` 5 defined `const`) and holding the object's
-value: a strong exchange, so it succeeds (7.17.7.4p5), and its success's
+/-- A hand-built `writeBack = true` compare-exchange node (the shape of
+`__sync_val_compare_and_swap(&x, e, 7)`'s, though the frontend's
+`*expected` is a writable compound literal of its own, `e` being passed
+by value) with `*expected` read-only (block 4, an `int` 5 defined
+`const`) and holding the object's value: a strong exchange, so it succeeds (7.17.7.4p5), and its success's
 copy into `*expected` is undefined (6.7.3p6, `AtomicUBSome.casOkWBBack`;
 `casFailBack` does not apply: a strong exchange that finds the value does
 not fail). -/
@@ -1556,6 +1558,45 @@ theorem tas_void_steps (E : EnvSpec) (log : List Event) (k : Cont) :
   simp only [Mem.update, Mem.commit, ↓reduceIte, Option.some.injEq] at h
   subst h
   decide
+
+/-- **A volatile exchange is not a silent step** either (the negative of
+`tas_void_steps`): `Step.atomic` asks an operation that is not volatile
+(`AtomicVolRedex` covers the exchange), so `__atomic_test_and_set((void
+*)&x, 0)` has no step to a value without its event. -/
+theorem tas_vol_not_silent (E : EnvSpec) (log : List Event) (k : Cont) (e' : RExpr) (m' : Mem) :
+    ¬ Step SemTestsVolatile.L E log (.expr (tasR true) .discard k actA [] (SemTestsVolatile.mem 8 SemTestsVolatile.seven))
+      none (.expr e' .discard k actA [] m') := by
+  intro h
+  -- `Step.alloca` changes the continuation, which `cases` cannot unify
+  -- with the target's `k` without a fresh name for it.
+  obtain ⟨k', hk', h⟩ : ∃ k', k' = k ∧ Step SemTestsVolatile.L E log (.expr (tasR true) .discard k actA [] (SemTestsVolatile.mem 8 SemTestsVolatile.seven))
+      none (.expr e' .discard k' actA [] m') := ⟨k, rfl, h⟩
+  cases h with
+  | alloca _ _ _ hp _ =>
+    cases hp with
+    | kid hk hp' =>
+      rcases List.mem_iff_getElem?.2 ⟨_, hk⟩ with _ | ⟨_, _ | ⟨_, hm⟩⟩
+      all_goals first | (cases hm; done) | (cases hp'; done)
+  | atomic _ hp hnv ha =>
+    cases hp with
+    | here => exact hnv rfl
+    | kid hk hp' =>
+      rcases List.mem_iff_getElem?.2 ⟨_, hk⟩ with _ | ⟨_, _ | ⟨_, h⟩⟩
+      · cases hp'; cases ha
+      · cases hp'; cases ha
+      · cases h
+  | exprStep _ hp hr =>
+    unfold PlugRed at hp
+    split at hp
+    all_goals
+      cases hp with
+      | here => cases hr <;> simp_all [storeLhs, liftThrough, compoundLhs]
+      | kid hk hp' =>
+        rcases List.mem_iff_getElem?.2 ⟨_, hk⟩ with _ | ⟨_, _ | ⟨_, h⟩⟩
+        · cases hp'; cases hr
+        · cases hp'; cases hr
+        · cases h
+  | call _ hc => cases hc
 
 /-- **A volatile atomic load is not a silent step:** `Step.atomic` asks
 an operation that is not a volatile load or store (`AtomicVolRedex`), so

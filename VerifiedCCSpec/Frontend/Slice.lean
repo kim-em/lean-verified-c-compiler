@@ -1275,11 +1275,50 @@ def initOf? : Stmt → Option (String × Array InitStep)
   | .case _ _ s | .default s | .label _ s => initOf? s
   | _ => none
 
+/-- An integer constant, possibly converted (an index converted to
+`ptrdiff_t`). -/
+def Expr.constIdx? : Expr → Option Int
+  | .mk (.intConst k) _ _ _ => some k
+  | .mk (.conv k e _ _) _ _ _ =>
+    if k == .intPromotion || k == .usualArith || k == .cast || k == .assign then Expr.constIdx? e else none
+  | _ => none
+
+/-- A designator of an array of a fixed length, decayed, and its length. -/
+def Expr.decayedFixedLen? : Expr → Option Nat
+  | .mk (.conv .arrayDecay (.mk _ (.mk (.array _ (.fixed n)) _ _) _ _) _ _) _ _ _ => some n
+  | _ => none
+
+/-- A value that may be evaluated before the initialisers before it
+(`hoistedSelfRef?`): it reads nothing and none of its operations can be
+undefined, so that evaluating it early cannot make undefined an
+execution that one of those initialisers ends first (a call of a
+function that traps, C17 5.1.2.3p4). An address: names, members, `&`,
+the decay of an array or function designator, and a subscript or
+pointer addition of a constant index within a decayed array of a fixed
+length (up to one past its end for the addition, before it for the
+subscript, 6.5.6p8). Any other operation (arithmetic, a comparison, a
+conversion between pointer types, which asks an alignment, or to an
+integer, which asks a range, 6.3.2.3p6 and p7) is taken to be possibly
+undefined. -/
+def Expr.hoistSafe : Expr → Bool
+  | .mk (.var _) _ _ _ => true
+  | .mk (.addrOf e) _ _ _ | .mk (.member e _ _) _ _ _ => Expr.hoistSafe e
+  | .mk (.conv k e _ _) _ _ _ => (k == .arrayDecay || k == .functionDecay) && Expr.hoistSafe e
+  | .mk (.ptrAdd a i _ false) _ _ _ => match Expr.decayedFixedLen? a, Expr.constIdx? i with
+    | some n, some k => decide (0 ≤ k) && decide (k ≤ n) && Expr.hoistSafe a
+    | _, _ => false
+  | .mk (.deref (.mk (.ptrAdd a i _ false) _ _ _) _) _ _ _ => match Expr.decayedFixedLen? a, Expr.constIdx? i with
+    | some n, some k => decide (0 ≤ k) && decide (k < n) && Expr.hoistSafe a
+    | _, _ => false
+  | _ => false
+
 /-- The position of a value that the frontend evaluated, before the
 initialisation of the object `x` it names, into a temporary
 (lean-c-frontend `hoistSelfReads`, since 63fa194): an `init` of a block
 item whose value names the object that the run of `init` items after it
-ends with initialising, and may read or modify an object (`Expr.readsNothing`). In
+ends with initialising, and is not an address whose evaluation cannot
+be undefined (`Expr.hoistSafe`): one that may read or modify an object,
+or be undefined, before an initialiser before it ends the execution. In
 the source, the value is an initialiser of `x` after the first: no
 initialiser can name an object before its declaration (C17 6.2.1p7, the
 frontend's local names are unique), so only such a hoisting puts the
@@ -1288,8 +1327,11 @@ GCC (`-O0`) evaluates it in layout order, after the stores before it:
 `int a[3] = {[0] = 1, [2] = (a[1] = 9, 2)};` gives `a[1] == 0` in the
 frontend's order (the zero step of `a[1]` follows the write) and 9 in
 GCC's, and in `int a[2] = {1, a[0]};` the frontend reads `a[0]` before
-it is stored. Following the pinned GCC (decision 43), such a value is
-refused, as `checkInitOrder` refuses the others. Linear in the block:
+it is stored. In `struct S { int x; int *p; } s = {first(), &s.x + 32};`
+the frontend's order makes the out-of-bounds addition before `first()`,
+which GCC calls first: if it traps, GCC's execution is defined. Following
+the pinned GCC (decision 43), such a value is refused, as
+`checkInitOrder` refuses the others. Linear in the block:
 each value is compared with one object's name. -/
 def hoistedSelfRef? (ss : List Stmt) : Option SrcPos :=
   (ss.foldr step (none, none)).2
@@ -1305,7 +1347,7 @@ where
     | some (t, steps), some x =>
       if steps.toList.any (fun | .store _ v => Expr.namesLocal x v | _ => false) then
         (some x, (steps.toList.findSome? fun
-          | .store _ v => if !Expr.readsNothing v && Expr.namesLocal x v then some v.loc else none
+          | .store _ v => if !Expr.hoistSafe v && Expr.namesLocal x v then some v.loc else none
           | _ => none).orElse fun _ => acc.2)
       else (some t, acc.2)
 
@@ -1314,7 +1356,7 @@ the object it names (`hoistedSelfRef?`). -/
 def checkHoisted (ss : Array Stmt) : Result :=
   match hoistedSelfRef? ss.toList with
   | some pos => reject "slice.init-order" pos
-      "an initialiser that names the object it initialises, after the first, may read or modify it: the frontend evaluates it before the object's stores, GCC in layout order among them"
+      "an initialiser that names the object it initialises, after the first, may read or modify an object or be undefined: the frontend evaluates it before the object's stores and the initialisers before it, GCC in layout order among them"
   | none => ok
 
 /-- The position of a statement's first expression, if it has one at its

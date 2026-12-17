@@ -424,10 +424,13 @@ structure Linked.WF (L : Linked) : Prop where
   frontend records an atomic parameter's incoming type with its base
   promoted (`_Atomic short` comes in as `_Atomic int`), so the guard does
   not fire on what it gives for an integer or floating base. It still
-  fires for `_Atomic enum E`, which the frontend keeps as it is (its
-  promotion would only replace `E` by its compatible integer type) and
-  `promoChanges` counts as changed, so such a definition agrees with no
-  prototype, a matching one included. `int f(_Atomic int);` against `int f(x)
+  fires for an `_Atomic enum E` whose compatible type the promotions keep
+  (`unsigned int`), which the frontend keeps as it is (its promotion would
+  only replace `E` by that type) and `promoChanges` counts as changed, so
+  such a definition agrees with no prototype, a matching one included. A
+  packed enumeration's compatible type (`unsigned char`) promotes, and it
+  comes in as `_Atomic int`, as GCC has it, so the guard does not fire on
+  it. `int f(_Atomic int);` against `int f(x)
   _Atomic short x; ...` agrees (GCC 11 accepts it, Clang 15 does not),
   and `int f(_Atomic short);` against it does not (the incoming `_Atomic
   int` is not compatible with `_Atomic short`). Other atomic parameters

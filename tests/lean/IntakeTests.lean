@@ -147,8 +147,17 @@ private def range : String := "int g(void); int f(void) { int a[4] = {[0 ... 3] 
 -- The first value is evaluated in place, before every store, in both orders.
 #guard ids? "int f(void) { int a[2] = {(a[1] = 9, 1), 2}; return a[1]; }" == some []
 -- A hoisted value that only takes an address in the object, out of
--- layout order: accepted (`Expr.initPure`).
+-- layout order: accepted (`Expr.hoistSafe`, `Expr.initPure`), also of an
+-- element within the array (`&s.a[1]`, `s.a + 2`).
 #guard ids? "struct S { int *x; int y; }; int f(void) { struct S s = {.y = 0, .x = &s.y}; return *s.x; }" == some []
+#guard ids? "struct S { int a[2]; int *p; }; int f(void) { struct S s = {{1, 2}, &s.a[1]}; return *s.p; }" == some []
+#guard ids? "struct S { int a[2]; int *p; }; int f(void) { struct S s = {{1, 2}, s.a + 2}; return s.p == s.a + 2; }" == some []
+-- A hoisted address that may be undefined is refused: the frontend
+-- evaluates it before `first()`, which GCC calls first and which may end
+-- the execution (`__builtin_trap`), so the hoisting would make undefined
+-- an execution that is not (C17 6.5.6p8, 5.1.2.3p4).
+#guard ids? "int first(void); struct S { int x; int *p; }; int f(void) { struct S s = {first(), &s.x + 32}; return s.x; }" == some ["slice.init-order"]
+#guard ids? "int first(void); struct S { int a[2]; int *p; }; int f(void) { struct S s = {{first(), 0}, s.a + 3}; return s.a[0]; }" == some ["slice.init-order"]
 -- ... also when a GNU range replicates it: each store reads its own
 -- temporary, at the value's position (`replicatedAt?` takes the read for
 -- the value, `Expr.initPure`), as the address alone was before hoisting.
@@ -808,7 +817,8 @@ private def nameS : Expr := .mk (.var (.local "s")) intQ .lvalue { file := "t.c"
 initialisation of the object it names (`hoistSelfReads`,
 lean-c-frontend 63fa194: `init t` right before `init s`, the value naming
 `s`) is refused when it may read or modify an object (`setS`), in the
-block too, and accepted when it reads nothing (`nameS`); a value naming
+block too, and accepted when it is an address whose evaluation cannot be
+undefined (`nameS`, `Expr.hoistSafe`); a value naming
 an object initialised before it is no hoisting. -/
 theorem init_hoisted_rejected :
     (idsOf (checkHoisted #[.init "t" #[.store #[] setS], .init "s" #[.store #[.member 0 0] (readAt 9)]]).rejections,
@@ -860,6 +870,19 @@ theorem init_order_hoisted_read : True := by
       idsOf (checkInitOrder "s" #[.store #[.member 0 1] (zeroAt 5),
         .store #[.member 0 0] (tmpRead "__initv.3" (.mk (.int .int) { volatile := true } none))]).rejections)
     unless r == ([], ["slice.init-order"], ["slice.init-order"]) do throwError m!"got {repr r}"
+  trivial
+
+/-- A hoisted address is refused when it may be undefined (an addition
+past one past the end, or a subscript at the end, of a fixed-length
+array) and accepted within the array (`Expr.hoistSafe`): the frontend
+evaluates it before the initialisers before it, which may end the
+execution (`first()` trapping), as GCC's order would before it. -/
+theorem hoisted_unsafe_rejected : True := by
+  run_tac do
+    let pre := "int first(void); struct S { int a[2]; int *p; }; int f(void) { struct S s = {{first(), 0}, "
+    let r := ["s.a + 3", "&s.a[2]", "s.a + 2", "&s.a[1]"].map fun v => ids? (pre ++ v ++ "}; return s.a[0]; }")
+    unless r == [some ["slice.init-order"], some ["slice.init-order"], some [], some []] do
+      throwError m!"got {repr r}"
   trivial
 
 /-- A C local named `__initv` that shadows another, which the frontend
