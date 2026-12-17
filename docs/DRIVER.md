@@ -485,10 +485,11 @@ default, so that a unit compiled at another PIE level gives its
 assembly; #187's first and tenth reviews), and with the foreign functions the units call declared with
 their prototypes' arities, as the post-link check declares them
 (`CUnit.foreignOf`; an explicit `--foreign=NAME:ARITY` that disagrees
-with the prototype is refused; PR 21's eleventh review). Given units
-with no code or data (declarations alone, `CUnit.hasCheckedBytes`) are
-refused, since nothing would be compared with the image (#447); beside
-a unit with code they are checked. Like
+with the prototype is refused; PR 21's eleventh review). The check
+needs at least one given unit with code or data
+(`CUnit.hasCheckedBytes`); given units of declarations alone are
+refused, since nothing would be compared with the image (#447), and
+may accompany a unit with code or data. Like
 `--emit-c-unit`, it refuses to run while `DEPENDENCIES_OUTPUT` or
 `SUNPRO_DEPENDENCIES` is set, to any value (the frontend's host preprocessor would
 write the file named there).
@@ -1143,9 +1144,7 @@ nothing published) and in an unused archive member (its record never replayed, t
 discarded note of `0xb.o`; a relative `CPATH`; a 32-bit `-l`
 candidate skipped, and an archive of 32- and 64-bit members refused; two
 members of one name; a `-Wl,-z,lazy` link whose recorded source is gone; units
-of declarations alone, linked, under `--check-image` from records, and
-as a `--check-image --c-unit` (refused alone, checked beside a unit
-with code); 3000 members of
+of declarations alone, linked and under `--check-image`; 3000 members of
 one archive in the map; `--check-image=FILE` from records on the
 fixtures linked by `ld`; and from PR 61's third review, a definition
 removed from a source since its compile (the link and `--check-image`
@@ -1163,7 +1162,11 @@ and from its fourth, a recorded shared library a linker
 script loads, an owner that is both an object and a member, checked
 links under `LC_ALL=fr_BE.utf8` (when installed) and the link's
 `LC_ALL=C`, a map that cannot be written
-(the existing output kept), and `-Wl,-z,lazy -Wl,-M`. The build-system harness
+(the existing output kept), and `-Wl,-z,lazy -Wl,-M`. #447 adds
+`--check-image --c-unit` of declarations alone (one and two units
+refused, and with `--loader-only` the conflict reported), and beside a
+unit with code, or with data only, the check run (a changed
+`-D` or initializer rejected). The build-system harness
 asserts that the build's own link of each program ran the check (a
 `check-image` pass in its `--time-report`). In
 `tests/lean/DriverTests.lean`, `unit_records` covers the record's
