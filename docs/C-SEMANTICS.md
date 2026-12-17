@@ -2145,7 +2145,16 @@ element (6.5.2.1p2, 6.3.2.1p3, 6.5.6p8), `*&e` what `e` designates
 the address of such an element (`*(&g.b[0] + 1)`, `&*q` being `q`) and
 through pointer conversions that change only qualifiers
 between pointers to the same integer type (`*(const char *)&g.c`,
-6.3.2.3p2; `qualOnlyPtrConv`, `elemRepr`, `arrRepr`). An index added to
+6.3.2.3p2; `qualOnlyPtrConv`, `elemRepr`, `arrRepr`). A chain of pointer
+conversions and identity casts is judged by the pointer it starts from
+(`ptrConvBase`, `ptrCastBase`, `elemReprBase`, `arrReprBase`): a pointer
+converted to another type and back is the same pointer (6.3.2.3p1, p7),
+so `((union u *)(void *)&g)->c` and `*(char *)(void *)&g.c` are member
+accesses as `g.c` is, while `*(unsigned char *)(void *)&g.i` is a
+character view of `g.i` (`void_roundtrip_lvalues`; the void-pointer
+intake, #221, admits such chains). This syntactic classification is a
+model rule, to be replaced by subobject provenance (ledger decision 52,
+after the C17-profile redesign). An index added to
 the address of a non-array member (`*(&g.c + 1)`) is flagged: the
 pointer is past `g.c` (6.5.6p7, p8), so the semantics does not exempt
 it; the constant 0 is not (`*(&g.c + 0)` and `*((&g.c + 0) + 0)`
@@ -6511,12 +6520,14 @@ checked for compatibility (*Type compatibility*).
   fix, queued as one trusted follow-up, gives `Conv` the unit's table so
   that `ptrAlign` uses the composite's alignment.
   Since the `void *` slice (docs/design/SLICES.md, *`void *`*) the
-  intake accepts such conversions (`(struct S *)p` for a `char *p`, and
-  `struct S *s = v` for a `void *v`, which is never checked,
-  `fromVoidPtr`); the compiled code keeps the pointer unchanged, as
-  `Conv.ptrToPtr` does where it is defined, so the gap only makes C more
-  defined than it is and does not affect what is compiled. The queued
-  conv-align follow-up closes it.
+  intake accepts such conversions (`(struct S *)p` for a `char *p`); the
+  compiled code keeps the pointer unchanged, as `Conv.ptrToPtr` does
+  where it is defined, so the gap only makes C more defined than it is
+  and does not affect what is compiled. The queued conv-align follow-up
+  closes this gap. It does not touch the other exemption, which stays a
+  model choice: a conversion **from** `void *` (`struct S *s = v`, `int
+  *p = v`) checks no alignment for any destination type (`fromVoidPtr`,
+  *Alignment*, and the entry on `void *` round trips below).
 * `Step.initAgg` zeroes an automatic structure or union declared
   without an initialiser (`struct S s;`, for which the frontend emits
   `init s #[]`), or an array (of arrays) of them (`struct S a[2][3];`),

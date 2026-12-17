@@ -120,9 +120,10 @@ prologue's extensions) were already width-general.
   slice (`Slice.QualType.slice?`: an unqualified integer type of the
   supported kinds above, `_Bool` included (`Slice.intKindOk`: not
   `__int128` or `unsigned __int128`), or an unqualified pointer to a
-  slice type; so not from an enumerated type, which C17 counts among the
-  integer types but the slice does not take, a floating type, a
-  structure or a `void *`; issues #54, #62)
+  slice type, a structure or union, or `void` (since *`void *`*, below);
+  so not from an enumerated type, which C17 counts among the integer
+  types but the slice does not take, a floating type, a structure, or a
+  `const void *`; issues #54, #62)
   (`Slice.toBoolConv`,
   `Typed`'s `.conv .toBool` clause) and is lowered as the truth of its
   operand: `x != 0` (`Lower`'s `.conv .toBool` case, via `condOf`), so
@@ -587,8 +588,13 @@ conv-align follow-up), and `nullToPointer` gives the null pointer for
   `memset` or `memcpy` has a specific contract yet: each is
   `Contract.any`, so refinement covers programs that call them (the
   environment's responses, its allocations among them, are in the
-  trace), but the safety corollary does not apply to them. Their
-  contracts are queued as their own item.
+  trace). The safety corollary (`SafeStatement`) applies, as always, to
+  a program that is safe in the given environment; what is missing is a
+  libc-specific environment whose contracts guarantee what a caller
+  relies on to be safe (a non-null `malloc` result is a fresh, writable
+  object of the size asked for; `memset` writes only its range), so
+  under `Contract.any` a program dereferencing `malloc`'s result is not
+  safe. Their contracts are queued as their own item.
 * Tests: `tests/lean/VoidPtrTests.lean` (the forms accepted and refused,
   and that a conversion lowers to no code; the named tests of the
   mutations `vp-*`), `tests/intake/accept/voidptr.c` (`void *` across
@@ -596,4 +602,14 @@ conv-align follow-up), and `nullToPointer` gives the null pointer for
   C library and freestanding), and `tests/intake/accept-libc/list.c` (a
   linked list of `malloc`'d nodes, `memset` and `__builtin_memcpy` of a
   structure, with the real headers, linked with the C library only:
-  `tests/run.sh`'s *accept-libc*).
+  `tests/run.sh`'s *accept-libc*), the difftest generator's opt-in
+  feature `voidptr` (an `int` reached through `void *` and back,
+  implicitly and by casts; check_slice.py `--allow voidptr`), and the
+  Cerberus probe `p40_void_roundtrip` (outside the spike's overlap,
+  `Specified(7)`).
+* In the semantics, a chain of pointer conversions is now judged by the
+  pointer it starts from when deciding whether an access may be to a
+  representation (`C.ptrConvBase`; docs/C-SEMANTICS.md, *Byte accesses
+  through a member*; Codex round 2 on #221): `((union U *)(void *)&u)->c`
+  is a member access, as `u.c` is, where before every conversion to
+  another type, the round trip's included, was taken as a cast.

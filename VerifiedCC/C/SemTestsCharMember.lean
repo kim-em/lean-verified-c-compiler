@@ -119,6 +119,13 @@ def src : String :=
   "  ((g.i = 2) != 0) + *(unsigned char *)g.b;\n" ++
   "  ((g.i = 2) != 0) + ((unsigned char *)g.b)[1];\n" ++
   "  ((x = 2) != 0) + ((union u *)(unsigned long)&x)->c;\n" ++
+  "  ((g.i = 2) != 0) + ((union u *)(void *)&g)->c;\n" ++
+  "  ((g.i = 2) != 0) + *(unsigned char *)(void *)&g.i;\n" ++
+  "  ((g.i = 2) != 0) + *(char *)(void *)&g.c;\n" ++
+  "  ((g.i = 2) != 0) + ((unsigned char *)(void *)g.b)[1];\n" ++
+  "  ((x = 2) != 0) + ((union u *)(void *)&x)->c;\n" ++
+  "  ((g.i = 2) != 0) + ((union u *)(char *)(void *)&g)->c;\n" ++
+  "  ((g.i = 2) != 0) + *(char *)(const void *)(const char *)&g.c;\n" ++
   "}\n"
 
 /-- The accesses of each expression statement of `f`. -/
@@ -216,6 +223,28 @@ theorem frontend_pointer_lvalues : True := by
     expectStmt 41 ["w", "w", "r*"]
     expectStmt 42 ["w", "r*"]
     expectStmt 45 ["w", "r*"]
+  trivial
+
+/-- **Through `void *` and back** (the void-pointer intake, #221): a chain of
+pointer conversions is judged by the pointer it starts from
+(`ptrConvBase`, C17 6.3.2.3p1, p7: the round trip gives back the same
+pointer). So `((union u *)(void *)&g)->c`, `*(char *)(void *)&g.c`,
+`((unsigned char *)(void *)g.b)[1]`, `((union u *)(char *)(void *)&g)->c`
+and `*(char *)(const void *)(const char *)&g.c` are member accesses,
+as `g.c` and `g.b[1]` are (their reads do not conflict with the store to
+`g.i`: `member_byte_read_step`), while `*(unsigned char *)(void *)&g.i`
+is still a character view of `g.i`, and `((union u *)(void *)&x)->c`
+reaches a union through a pointer converted from another type (both
+flagged: `repr_byte_read_ub`). -/
+theorem void_roundtrip_lvalues : True := by
+  run_tac do
+    expectStmt 46 ["w", "r"]
+    expectStmt 47 ["w", "r*"]
+    expectStmt 48 ["w", "r"]
+    expectStmt 49 ["w", "r"]
+    expectStmt 50 ["w", "r*"]
+    expectStmt 51 ["w", "r"]
+    expectStmt 52 ["w", "r"]
   trivial
 
 /-! ### Unsequenced accesses -/

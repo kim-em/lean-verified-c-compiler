@@ -3856,3 +3856,13 @@ conversions between pointer types of the slice are in
 | `vp-void-qual` | Frontend/Slice | CType.slice?: a pointer to qualified `void` is `void *` | tests/lean/VoidPtrTests `voidptr_qualified` | not measured |
 | `vp-ptrconv-identity` | Frontend/Slice | ptrToPtrConv: only identical pointer types | tests/lean/VoidPtrTests `voidptr_conversions` | tests/intake/accept/voidptr.c (not measured) |
 | `vp-void-arith` | Frontend/Slice | checkNoVoidArith: arithmetic on `void *` accepted | tests/lean/VoidPtrTests `voidptr_outside` | tests/intake/reject/voidptr.c (not measured) |
+| `vp-ptrcast-chain` | C/Expr | ptrCast: a pointer conversion judged against its own operand, not the chain's start | C/SemTestsCharMember `void_roundtrip_lvalues` | not measured |
+| `vp-elemrepr-chain` | C/Expr | elemRepr: the same, for `*(T *)(void *)&m` | C/SemTestsCharMember `void_roundtrip_lvalues` | not measured |
+| `vp-arrrepr-chain` | C/Expr | arrRepr: the same, for an index into `(T *)(void *)a` | C/SemTestsCharMember `void_roundtrip_lvalues` | not measured |
+| `vp-convbase-keep` | C/Expr | ptrConvBase: a chain is not followed past a pointer conversion | C/SemTestsCharMember `void_roundtrip_lvalues` | not measured |
+
+The `cm-*` mutations of the `pointerToPointer` arms of `ptrCast`,
+`elemRepr` and `arrRepr` (`cm-ptrcast-conv`, `cm-elemrepr-qualconv`,
+`cm-elemrepr-anyconv`, `cm-arrrepr-qualconv`, `cm-arrrepr-anyconv`) are
+anchored on the arms as they now read, with `ptrConvBase` and the
+`...Base` helpers (Codex round 2 on #221).

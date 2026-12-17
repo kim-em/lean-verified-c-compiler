@@ -15,12 +15,13 @@ lexical check cannot see (pointer subtraction, operand types, calls
 through function-typed values) is excluded by construction in the
 generators.
 
-Usage: python3 -I check_slice.py [--allow fnptr,ints,bits,memcpy] FILE...
+Usage: python3 -I check_slice.py [--allow fnptr,ints,bits,memcpy,voidptr] FILE...
   ints allows the integer types, casts to them (not casts to pointer
   types or void), sizeof and integer suffixes (the integer-types slice,
   gen_ints.py). bits allows GCC's byte-swap and bit-count builtins
   (BIT_BUILTINS, in the first slice since milestone 4), memcpy
-  __builtin_memcpy (in the first slice since milestone 4).
+  __builtin_memcpy (in the first slice since milestone 4), voidptr the
+  casts (int *) and (void *) (the void-pointer step).
 Exit status 0 iff every file passes; each violation is printed.
 """
 
@@ -161,7 +162,9 @@ def check(text, allow=()):
                 if base and j < len(toks) and toks[j][2] == ")" and not (
                         prev and (prev[1] == "id" and prev[2] not in C_KEYWORDS or prev[2] == ")"
                                   or (ints and prev[2] == "sizeof"))):
-                    if not ints:
+                    if "voidptr" in allow and stars == 1 and base in (["int"], ["void"]):
+                        pass
+                    elif not ints:
                         errs.append((ln, "cast"))
                     elif stars or "void" in base:
                         errs.append((ln, "cast to a pointer or void type"))

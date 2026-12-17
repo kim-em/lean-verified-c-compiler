@@ -100,7 +100,10 @@ waiting for the language slices.
   arithmetic on `void *`, `const void *` (so the library's `memcpy`, with
   the const slice), pointer–integer conversions. The library functions
   have no specific contracts yet (`Contract.any`): refinement covers the
-  calls, the safety corollary does not apply to them. Tests:
+  calls, and the safety corollary holds in any environment in which the
+  program is safe, but no libc environment guaranteeing, say, that a
+  non-null `malloc` result is writable is defined yet, so the safety
+  premise cannot be established for such programs. Tests:
   `tests/lean/VoidPtrTests.lean` with its mutations
   (docs/design/SLICES.md, *`void *`*).
 - *(milestone 1; full flag set from milestone 5's driver work)* `lean-cc`:

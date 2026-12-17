@@ -89,6 +89,10 @@ py "$here/gen_slice.py" --seed 3 --features +memcpy --size large > "$out/memcpy.
 if grep -q '__builtin_memcpy' "$out/memcpy.c" && ! py "$here/check_slice.py" "$out/memcpy.c" >/dev/null \
    && py "$here/check_slice.py" --allow memcpy "$out/memcpy.c" >/dev/null
 then pass "feature memcpy: __builtin_memcpy, admitted lexically only with --allow memcpy"; else fail "feature memcpy: generator or lexical check"; fi
+py "$here/gen_slice.py" --seed 3 --features +voidptr --size large > "$out/voidptr.c"
+if grep -q 'void \*' "$out/voidptr.c" && ! py "$here/check_slice.py" "$out/voidptr.c" >/dev/null \
+   && py "$here/check_slice.py" --allow voidptr "$out/voidptr.c" >/dev/null
+then pass "feature voidptr: void * round trips, admitted lexically only with --allow voidptr"; else fail "feature voidptr: generator or lexical check"; fi
 # The integer types (feature ints): the rest of the program is unchanged
 # by the feature, the lexical check admits it only with --allow ints, and
 # the generator's model re-evaluates every expression it emits.
