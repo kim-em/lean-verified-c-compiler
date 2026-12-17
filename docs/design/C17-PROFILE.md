@@ -1237,8 +1237,8 @@ open; its branch has `tests/intake/reject/atomic-lock-free.c`).
   blocking, on #414, which relaxes it only if a real program needs it.
 - planned (milestone 10, #149): a successful `free`'s or `realloc(p, 0)`'s `errno` restore, `p` non-null,
   follows its allocator release, as in the pinned glibc, so the 7.22.3p2
-  edge does not order it, nor a retried `malloc`, `calloc`, `realloc` or
-  `aligned_alloc`'s early `errno` write before its acquire (CONCURRENCY.md 2.2); blocking, on #428.
+  edge does not order it, nor any `errno` write a successful `malloc`,
+  `calloc`, `realloc` or `aligned_alloc` makes before its acquire (CONCURRENCY.md 2.2); blocking, on #428.
 
 **Open for the inventory**: complete docs/C-SEMANTICS.md's inventory
 with a mechanical check where possible; later finds are added in
