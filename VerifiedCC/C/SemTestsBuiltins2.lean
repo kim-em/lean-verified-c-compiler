@@ -45,7 +45,7 @@ or refuses (`__builtin_assume_aligned`, `__builtin_prefetch`), and of
 namespace VerifiedCC.C.SemTestsBuiltins2
 
 open Lean Elab Tactic
-open CFrontend CFrontend.Ast
+open LeanCFrontend LeanCFrontend.Ast
 open VerifiedCC.C VerifiedCC.C.SemTests VerifiedCC.C.SemTestsR1 VerifiedCC.C.SemTestsOverflow
 
 def sizeTy : QualType := .mk (.int .ulong) {} none
@@ -196,7 +196,7 @@ theorem chk_table :
       chkSpec? "__printf_chk" = some ⟨"printf", none, some 0⟩ ∧ chkSpec? "memcpy" = none ∧
       -- Every checking function the frontend gives a prototype, in its
       -- alphabetical order, with its unchecked function and positions.
-      CFrontend.Ast.chkBuiltinNames.map chkSpec? = [
+      LeanCFrontend.Ast.chkBuiltinNames.map chkSpec? = [
         some ⟨"memcpy", some (3, .arg 2), none⟩, some ⟨"memmove", some (3, .arg 2), none⟩,
         some ⟨"mempcpy", some (3, .arg 2), none⟩, some ⟨"memset", some (3, .arg 2), none⟩,
         some ⟨"printf", none, some 0⟩, some ⟨"snprintf", some (3, .arg 1), some 2⟩,

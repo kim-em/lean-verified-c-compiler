@@ -23,7 +23,7 @@ Owner: lane B.
 
 namespace VerifiedCC.Proof.Progress
 
-open CFrontend CFrontend.Ast VerifiedCC.C VerifiedCC.Frontend VerifiedCC.Proof.CStep VerifiedCC.Sem
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.C VerifiedCC.Frontend VerifiedCC.Proof.CStep VerifiedCC.Sem
 
 variable {L : Linked} {E : EnvSpec} {fl : Bool}
 

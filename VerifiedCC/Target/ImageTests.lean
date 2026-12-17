@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Target.ImageUnits
 import VerifiedCC.Target.LinkTests
+import VerifiedCC.Target.PieTransfer.Basic
 
 /-!
 # Tests of the read-back and the model of a linked file
@@ -325,7 +326,7 @@ def auxSyms (tallyType tallyAt : Nat) : List Elf.Symbol :=
 /-- A foreign component with a strong `tally`, which wins over `aux`'s
 weak one. -/
 def foreignTally : Component :=
-  { foreign := true, pieces := [], defs := [{ name := "tally", func := false, size := 8 }] }
+  { relro := [], foreign := true, pieces := [], defs := [{ name := "tally", func := false, size := 8 }] }
 
 /-- `tally` (an object) as `STT_OBJECT` passes; as `STT_NOTYPE` it does
 not; a `tally` a foreign definition wins is not ours (the link model's
@@ -411,6 +412,206 @@ theorem model_link_order : True := by
   run_tac expectEq orderSymbols (some ["aux", "tally", "fstart"])
   trivial
 
+/-! ### RELRO in the model (docs/design/CODE-MODELS.md, D5) -/
+
+/-- `alignFile 0x403010` with, by default, a program interpreter and a
+`PT_GNU_RELRO` of `sz` bytes (one page by default) at `relro`. -/
+def relroFile (relro : Nat) (sz : Nat := 0x1000) (interp : Bool := true) (hdr : Bool := true) : Elf.File :=
+  { alignFile 0x403010 with
+    segments := (if interp then [{ index := 0, type := Elf.PT_INTERP, flags := 4, offset := 0, vaddr := 0x400000, filesz := 28, memsz := 28, align := 1 }] else []) ++
+      (if hdr then [{ index := 1, type := Elf.PT_GNU_RELRO, flags := 4, offset := 0, vaddr := relro, filesz := sz, memsz := sz, align := 1 }] else []) }
+
+/-- The model's problems about RELRO, its `Linked.relro`, and its image's
+read-only ranges. -/
+def relroModel (relro : Nat) (u : CompiledUnit := auxAligned) (R : RawImage := alignRaw) (sz : Nat := 0x1000)
+    (interp : Bool := true) (hdr : Bool := true) :
+    List Problem × List (Nat × Nat) × List (Nat × Nat) :=
+  match model (relroFile relro sz interp hdr) R [u] [] envRetL with
+  | .ok (ps, L) => (ps.filter (match · with | .relroDropped .. => true | _ => false), L.relro,
+      (L.toImage LinkTests.st).readOnly)
+  | .error ps => (ps, [], [])
+
+/-- `alignRaw` with a foreign object `y` whose symbol records 4 bytes at
+`0x403100`, in the foreign part of `.data`. -/
+def relroRawY : RawImage :=
+  { alignRaw with symbols := [{ name := "y", value := 0x403100, size := 4, func := false }] }
+
+/-- `auxAligned` modifying `y` as a declaration of `0x1000` bytes, which
+reaches the page `0x404000`. -/
+def auxWritesY : CompiledUnit := { auxAligned with writable := [("y", 0x1000)] }
+
+/-- **The file's RELRO reaches the image** (`modelWith`): a page apart
+from our pieces is in the model's `Linked.relro` and read-only in its
+image; a page over our `.data` is dropped by the link and refused
+(`Problem.relroDropped`). So is a page no piece of ours meets but that
+our declaration of a foreign object reaches, though the file's symbol
+for it ends before the page; `dynamicProblems` reads the symbol's size,
+so its object-overlap check does not refuse it (this fixture maps no
+page, so it does report the page unmapped: for the model as the sole
+refusal see `model_relro_only`); with no such declaration the page is
+kept. -/
+theorem model_relro : True := by
+  run_tac expectEq (relroModel 0x405000) ([], [(0x405000, 0x406000)], [(0x405000, 0x406000)])
+  run_tac expectEq (relroModel 0x403000) ([.relroDropped 0x403000 0x404000], [], [])
+  run_tac expectEq (relroModel 0x404000 auxWritesY relroRawY) ([.relroDropped 0x404000 0x405000], [], [])
+  run_tac expectEq ((relroModel 0x404000 auxAligned relroRawY).2.1) [(0x404000, 0x405000)]
+  -- A header inside one page rounds to an empty range: nothing to keep,
+  -- nothing dropped.
+  run_tac expectEq (relroModel 0x406008 (sz := 0x10)) ([], [], [])
+  -- A static `ET_EXEC` (no `PT_INTERP`): its header is inert, so the same
+  -- eligible page reaches neither `Linked.relro` nor `readOnly`; and a
+  -- dynamically linked file with no header has no range.
+  run_tac expectEq (relroModel 0x405000 (interp := false)) ([], [], [])
+  run_tac expectEq (relroModel 0x405000 (hdr := false)) ([], [], [])
+  run_tac expectEq (dynamicProblems (relroFile 0x404000) (match model (relroFile 0x404000) relroRawY [auxWritesY] [] envRetL with
+    | .ok (_, L) => L | .error _ => LinkTests.fixtureL) |>.any (match · with | .relro .. => true | _ => false)) false
+  trivial
+
+/-- `relroFile relro` with an executable, read-only loadable segment
+mapping `.text`'s page and a writable one mapping `[0x403000, 0x406000)`. -/
+def relroMappedFile (relro : Nat) : Elf.File :=
+  { relroFile relro with
+    segments := (relroFile relro).segments ++
+      [{ index := 2, type := Elf.PT_LOAD, flags := 5, offset := 0x1000, vaddr := 0x401000, filesz := 0x1000, memsz := 0x1000, align := 0x1000 },
+        { index := 3, type := Elf.PT_LOAD, flags := 6, offset := 0x3000, vaddr := 0x403000, filesz := 0x3000, memsz := 0x3000, align := 0x1000 }] }
+
+/-- The problems of `modelFast` (the model `checkFile` builds) of
+`relroMappedFile 0x404000` with `auxWritesY`, and the file's segment
+checks (`segmentProblems`, `roSegmentProblems`), `relroMapProblems` and
+`dynamicProblems` against that model; `none` if `modelFast` builds no
+model. -/
+def relroMappedProblems : Option (List Problem × List Problem) :=
+  let f := relroMappedFile 0x404000
+  match modelFast f relroRawY [auxWritesY] [] envRetL with
+  | .ok (ps, L) => some (ps, segmentProblems f L ++ roSegmentProblems f L ++ relroMapProblems f ++ dynamicProblems f L)
+  | .error _ => none
+
+/-- **A dropped range is refused when the RELRO, segment and dynamic
+checks pass**: with its RELRO page mapped by a writable segment and
+`.text` by an executable one, the file passes the segment checks,
+`relroMapProblems` and `dynamicProblems`, and the only problem of the
+model `checkFile` builds (`modelFast`) is `relroDropped`, for the page
+our declaration of `y` reaches beyond `y`'s symbol. The fixture is no
+complete file (no `PT_DYNAMIC`: `Elf.File.toRawImage` would refuse it);
+`checkFile_model` carries the model's problems into `checkFile` for a
+file that it reads. -/
+theorem model_relro_only : True := by
+  run_tac expectEq relroMappedProblems (some ([.relroDropped 0x404000 0x405000], []))
+  trivial
+
+/-- `checkFile` reports every problem of the model it builds. -/
+theorem checkFile_model {b : ByteArray} {listing : String} {units : List CompiledUnit} {foreign : List ForeignFn}
+    {envRet : Label} {start : Option Label} {iface : Option Open.Iface} {f : Elf.File} {R : RawImage}
+    {ps : List Problem} {L : Linked} (hf : Elf.parse b = .ok f) (hR : f.toRawImage = .ok R)
+    (hm : modelFast f R units foreign envRet = .ok (ps, L)) {p : Problem} (hp : p ∈ ps) :
+    p ∈ checkFile b listing units foreign envRet start iface := by
+  simp only [checkFile, hf, hR, bind, Except.bind, Except.map, hm]
+  exact List.mem_append_left _ (List.mem_append_left _ (List.mem_append_left _ (List.mem_append_left _
+    (List.mem_append_left _ (List.mem_append_left _ hp)))))
+
+/-- The link of `LinkTests.unitA` and `LinkTests.libcD` (a RELRO range
+`[0x403800, 0x403c00)` over a foreign-only piece) moved by the PIE bias
+`0x10000` (`Linked.rebase`). -/
+def relroRebased : Linked :=
+  match link [unitA, libcD] envRetL with
+  | .ok L => L.rebase 0x10000
+  | .error _ => LinkTests.fixtureL
+
+theorem relroRebased_readOnly :
+    (relroRebased.toImage st).readOnly = [(0x412000, 0x412003), (0x413800, 0x413c00)] := by
+  decide +kernel
+
+/-- The link of `LinkTests.unitA` and `LinkTests.libc` carrying the
+`PT_GNU_RELRO` page of `relroFile 0x405000` (`relroRanges`, a header of
+one page), moved by the PIE bias `0x10000`. -/
+def relroPageL : Linked :=
+  match link [unitA, { libc with relro := relroRanges (relroFile 0x405000) }] envRetL with
+  | .ok L => L.rebase 0x10000
+  | .error _ => LinkTests.fixtureL
+
+theorem relroPageL_readOnly :
+    (relroPageL.toImage st).readOnly = [(0x412000, 0x412003), (0x415000, 0x416000)] := by
+  decide +kernel
+
+/-- **A rebased RELRO page, at page granularity** (`Open.Ops.alloc`,
+`X64.Image.perms`): at the bias `0x10000` the protected page is
+`[0x415000, 0x416000)`; over mapped bytes, an allocation starting below
+it and crossing into it is no listed operation, one starting at its
+exclusive end is, its first byte may be read, write permission is
+refused there and granted at the byte at its exclusive end. A listed
+environment write to its first byte is not refused (`Open.Ops.write`, unlike
+a store of our code), and an announcement of no bytes at the page's
+base spans no protected byte. -/
+theorem relro_page_alloc (F : Open.Iface) (m : DataMem) (h : Open.Heap)
+    (hm : ∀ x, 0x414ffc ≤ x → x < 0x416004 → (X64.byte m x).isSome) :
+    (∀ m' h', ¬ Open.Ops (Open.image relroPageL st F) m h [.alloc 0x414ffc 8] m' h') ∧
+      Open.Ops (Open.image relroPageL st F) m h [.alloc 0x416000 4] m ((0x416000, 0x416004) :: h) ∧
+      ((relroPageL.toImage st).perms m).read ⟨⟨0x415000, by decide⟩, ⟨0x415001, by decide⟩⟩ ∧
+      ¬ ((relroPageL.toImage st).perms m).write ⟨⟨0x415000, by decide⟩, ⟨0x415001, by decide⟩⟩ ∧
+      ((relroPageL.toImage st).perms m).write ⟨⟨0x416000, by decide⟩, ⟨0x416001, by decide⟩⟩ ∧
+      Open.Ops (Open.image relroPageL st F) m h [.write 0x415000 7]
+        (m.insert (BitVec.ofNat 64 0x415000) (UInt8.ofBitVec 7)) h ∧
+      Open.Ops (Open.image relroPageL st F) m h [.alloc 0x415000 0] m ((0x415000, 0x415000) :: h) := by
+  have hro : (Open.image relroPageL st F).base.readOnly = [(0x412000, 0x412003), (0x415000, 0x416000)] :=
+    relroPageL_readOnly
+  refine ⟨fun m' h' hs => ?_, .alloc (fun x h1 h2 => ⟨hm x (by omega) (by omega), ?_⟩) .nil,
+    fun a h1 h2 => hm a (by simp at h1; omega) (by simp at h2; omega), fun hw => ?_,
+    ⟨fun a h1 h2 => hm a (by simp at h1; omega) (by simp at h2; omega), fun a h1 h2 ⟨r, hr, r1, r2⟩ => ?_⟩,
+    .write (hm 0x415000 (by omega) (by omega)) .nil, .alloc (fun x h1 h2 => by omega) .nil⟩
+  · cases hs with
+    | alloc hw _ =>
+      exact (hw 0x415000 (by omega) (by omega)).2 ⟨(0x415000, 0x416000), by rw [hro]; simp, by decide, by decide⟩
+  · rintro ⟨r, hr, h1, h2⟩
+    rw [hro] at hr
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at hr
+    rcases hr with rfl | rfl <;> simp at h1 h2 <;> omega
+  · exact hw.2 0x415000 (Nat.le_refl _) (by decide)
+      ⟨(0x415000, 0x416000), by rw [relroPageL_readOnly]; simp, by decide, by decide⟩
+  · rw [relroPageL_readOnly] at hr
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at hr
+    simp at h1 h2
+    rcases hr with rfl | rfl <;> simp at r1 r2 <;> omega
+
+/-- **Between the hull and the RELRO page** (`Open.Ops.alloc`), in
+`relroPageL` at the bias `0x10000`: an allocation over mapped bytes
+wholly in the gap `[0x412003, 0x415000)` is a step; one reaching from
+below into the `.rodata` hull is not. -/
+theorem relro_gap_alloc (F : Open.Iface) (m : DataMem) (h : Open.Heap)
+    (hm : ∀ x, 0x411ffc ≤ x → x < 0x415000 → (X64.byte m x).isSome) :
+    Open.Ops (Open.image relroPageL st F) m h [.alloc 0x413000 0x100] m ((0x413000, 0x413100) :: h) ∧
+      (∀ m' h', ¬ Open.Ops (Open.image relroPageL st F) m h [.alloc 0x411ffe 4] m' h') := by
+  have hro : (Open.image relroPageL st F).base.readOnly = [(0x412000, 0x412003), (0x415000, 0x416000)] :=
+    relroPageL_readOnly
+  refine ⟨.alloc (fun x h1 h2 => ⟨hm x (by omega) (by omega), ?_⟩) .nil, fun m' h' hs => ?_⟩
+  · rintro ⟨r, hr, h1, h2⟩
+    rw [hro] at hr
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at hr
+    rcases hr with rfl | rfl <;> simp at h1 h2 <;> omega
+  · cases hs with
+    | alloc hw _ =>
+      exact (hw 0x412000 (by omega) (by omega)).2 ⟨(0x412000, 0x412003), by rw [hro]; simp, by decide, by decide⟩
+
+/-- **The environment allocates in no rebased RELRO range**
+(`Open.Ops.alloc`), on a synthetic byte range (`libcD`'s
+`[0x403800, 0x403c00)`, no range a loader protects: for page
+granularity see `relro_page_alloc`): at the bias `0x10000`, an
+allocation over mapped bytes touching the moved range's last bytes is no
+listed operation, while one starting at its exclusive end is. -/
+theorem relro_rebased_alloc (F : Open.Iface) (m : DataMem) (h : Open.Heap)
+    (hm : ∀ x, 0x413bfc ≤ x → x < 0x413c04 → (X64.byte m x).isSome) :
+    (∀ m' h', ¬ Open.Ops (Open.image relroRebased st F) m h [.alloc 0x413bfc 4] m' h') ∧
+      Open.Ops (Open.image relroRebased st F) m h [.alloc 0x413c00 4] m ((0x413c00, 0x413c04) :: h) := by
+  have hro : (Open.image relroRebased st F).base.readOnly = [(0x412000, 0x412003), (0x413800, 0x413c00)] :=
+    relroRebased_readOnly
+  refine ⟨fun m' h' hs => ?_, .alloc (fun x h1 h2 => ⟨hm x (by omega) (by omega), ?_⟩) .nil⟩
+  · cases hs with
+    | alloc hw _ =>
+      exact (hw 0x413bfc (by omega) (by omega)).2 ⟨(0x413800, 0x413c00), by rw [hro]; simp, by decide, by decide⟩
+  · rintro ⟨r, hr, h1, h2⟩
+    rw [hro] at hr
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at hr
+    rcases hr with rfl | rfl <;> simp at h1 h2 <;> omega
+
 /-! ### The foreign definitions of our declarations (PR 21's second review) -/
 
 /-- The fixture's library with a foreign object `y` of `size` bytes at
@@ -422,7 +623,7 @@ def libcY (size off : Nat) : Component :=
 
 def yL (size off : Nat) : Linked := match link [unitA, libcY size off] envRetL with
   | .ok L => L
-  | .error _ => { pieces := [], externs := [], exported := [], envRet := "" }
+  | .error _ => { relro := [], pieces := [], externs := [], exported := [], envRet := "" }
 
 /-- Our units declare `int y` without defining it: four bytes, aligned to 4. -/
 def yIface : Open.Iface := { ext := [], entries := [], objs := [("y", 4, 4)] }
@@ -451,7 +652,7 @@ def libcAlias : Component :=
 
 def aliasL : Linked := match link [unitA, libcAlias] envRetL with
   | .ok L => L
-  | .error _ => { pieces := [], externs := [], exported := [], envRet := "" }
+  | .error _ => { relro := [], pieces := [], externs := [], exported := [], envRet := "" }
 
 def boundaryNames (L : Linked) : List Label :=
   (boundaryProblems L image).filterMap fun | .boundary g _ => some g | _ => none
@@ -589,7 +790,7 @@ def libcMainAlias : Component :=
 
 def aliasedL : Linked := match link [aliasedA, libcMainAlias] envRetL with
   | .ok L => L
-  | .error _ => { pieces := [], externs := [], exported := [], envRet := "" }
+  | .error _ => { relro := [], pieces := [], externs := [], exported := [], envRet := "" }
 
 theorem export_erased_alias : True := by
   run_tac expectEq aliasedL.exported ["main"]
@@ -628,13 +829,13 @@ theorem prefixes_flags : True := by
 `.data` piece), which wins over `weakHelperA`'s weak function `helper`
 that `main` calls. -/
 def libcDataHelper : Component :=
-  { foreign := true
+  { relro := [], foreign := true
     pieces := [opaquePiece .text 0x401010 16 [(envRetL, 8)], opaquePiece .data 0x403100 8 [("helper", 0)]]
     defs := [{ name := "helper", func := false, size := 8 }, { name := envRetL }] }
 
 def dataHelperL : Linked := match link [libcDataHelper, weakHelperA] envRetL with
   | .ok L => L
-  | .error _ => { pieces := [], externs := [], exported := [], envRet := "" }
+  | .error _ => { relro := [], pieces := [], externs := [], exported := [], envRet := "" }
 
 /-- Our direct branches reach a declared foreign function or an
 instruction of ours: the fixture's `call helper` (an external) passes, and
@@ -694,7 +895,7 @@ of a later unit of ours (at `0x403100`): the winner's type is checked
 against its own declaration (`STT_OBJECT`), not skipped because the first
 unit's label is elsewhere. -/
 def strongTally : Component :=
-  { foreign := false
+  { relro := [], foreign := false
     pieces := [{ foreign := false, kind := .data, base := 0x403100, dirs := tallyDirs }]
     defs := [{ name := "tally", func := false, size := 8 }] }
 
@@ -725,7 +926,7 @@ def unitWith (ins : Instr) : Component :=
 
 def linkedWith (ins : Instr) : Linked := match link [unitWith ins, libc] envRetL with
   | .ok L => L
-  | .error _ => { pieces := [], externs := [], exported := [], envRet := "" }
+  | .error _ => { relro := [], pieces := [], externs := [], exported := [], envRet := "" }
 
 /-- The fixture with `call helper@PLT` for its `call helper` (not linked:
 `Linked.wfErrors` would refuse the modifier). -/
@@ -760,7 +961,7 @@ theorem call_dest : True := by
 label `f{i}` and a `call f{(7i + 3) % n}`, then a `call f0+1` (inside
 `f0`'s `call`) and a `call nosuch` (no address). -/
 def manyCalls (n : Nat) : Linked :=
-  { pieces := [{ foreign := false, kind := .text, base := 0x401000, dirs :=
+  { relro := [], pieces := [{ foreign := false, kind := .text, base := 0x401000, dirs :=
       ((List.range n).flatMap fun i =>
         [⟨.label s!"f{i}", 0⟩, ⟨.instr (ImageUnits.callTo s!"f{(7 * i + 3) % n}"), 5⟩]) ++
       [⟨.instr (ImageUnits.callOff "f0" 1), 5⟩, ⟨.instr (ImageUnits.callTo "nosuch"), 5⟩] }]
@@ -775,7 +976,7 @@ def manyCallsWant (n : Nat) : List Problem :=
 /-- `n` labels `a{i}` at `0x401000`, then a `call a{n-1}` there and a
 `ret`: two runs of directives at one address (issue #95). -/
 def aliased (n : Nat) : Linked :=
-  { pieces := [{ foreign := false, kind := .text, base := 0x401000, dirs :=
+  { relro := [], pieces := [{ foreign := false, kind := .text, base := 0x401000, dirs :=
       ((List.range n).map fun i => ⟨.label s!"a{i}", 0⟩) ++
       [⟨.instr (ImageUnits.callTo s!"a{n - 1}"), 5⟩, ⟨.instr ImageUnits.retI, 1⟩] }]
     externs := [], exported := [], envRet := "" }
@@ -783,7 +984,7 @@ def aliased (n : Nat) : Linked :=
 /-- `main: ret` of ours, and a foreign `.rodata` piece of `n` labels: no
 direct branch (issue #95). -/
 def noBranch (n : Nat) : Linked :=
-  { pieces := [{ foreign := false, kind := .text, base := 0x401000, dirs := [⟨.label "main", 0⟩, ⟨.instr ImageUnits.retI, 1⟩] },
+  { relro := [], pieces := [{ foreign := false, kind := .text, base := 0x401000, dirs := [⟨.label "main", 0⟩, ⟨.instr ImageUnits.retI, 1⟩] },
       { foreign := true, kind := .rodata, base := 0x402000, dirs := (List.range n).map fun i => ⟨.label s!"d{i}", 0⟩ }]
     externs := [], exported := [], envRet := "" }
 
@@ -835,7 +1036,7 @@ theorem call_target_index : True := by
 /-- `n` functions of ours, the `i`th a label `f{i}` and a
 `call f{(7i + 3) % n}`, then a `ret`. -/
 def callChain (n : Nat) : Linked :=
-  { pieces := [{ foreign := false, kind := .text, base := 0x401000, dirs :=
+  { relro := [], pieces := [{ foreign := false, kind := .text, base := 0x401000, dirs :=
       ((List.range n).flatMap fun i =>
         [⟨.label s!"f{i}", 0⟩, ⟨.instr (ImageUnits.callTo s!"f{(7 * i + 3) % n}"), 5⟩]) ++
       [⟨.instr ImageUnits.retI, 1⟩] }]
@@ -935,7 +1136,7 @@ theorem check_fast : True := by
 
 /-- `n` pieces of ours, each a label and a `ret`, one after another. -/
 def manyPieces (n : Nat) : Linked :=
-  { pieces := (List.range n).map fun i =>
+  { relro := [], pieces := (List.range n).map fun i =>
       { foreign := false, kind := .text, base := 0x401000 + 2 * i, dirs := [⟨.label s!"p{i}", 0⟩, ⟨.instr ImageUnits.retI, 1⟩] }
     externs := [], exported := [], envRet := "" }
 
@@ -1036,12 +1237,12 @@ function's (`STT_FUNC`), which the link model's winner declares. -/
 def auxTallyDirs : List SDir := [⟨.label "aux", 0⟩, ⟨.instr retI, 1⟩, ⟨.label "tally", 0⟩]
 
 def endTally : Component :=
-  { foreign := false
+  { relro := [], foreign := false
     pieces := [{ foreign := false, kind := .text, base := 0x401020, dirs := auxTallyDirs }]
     defs := [{ name := "aux", size := 1 }, { name := "tally", func := false, weak := true }] }
 
 def startTally : Component :=
-  { foreign := false
+  { relro := [], foreign := false
     pieces := [{ foreign := false, kind := .text, base := 0x401021, dirs := [⟨.label "tally", 0⟩, ⟨.instr retI, 1⟩] }]
     defs := [{ name := "tally", size := 1 }] }
 

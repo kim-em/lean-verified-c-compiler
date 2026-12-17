@@ -31,7 +31,7 @@ from the layout (`FlatLayout.WF.globalAlign`) and the link's
 
 namespace VerifiedCC.Main.StartBuild
 
-open CFrontend CFrontend.Ast VerifiedCC.C
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.C
 open VerifiedCC.Target VerifiedCC.Compile VerifiedCC.IR VerifiedCC.Backend
 
 theorem symOf_unit {u : Nat} {n : String} {l : Linkage} {s : Sym} (h : symOf u n l = s) :

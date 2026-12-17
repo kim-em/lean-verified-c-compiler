@@ -27,7 +27,7 @@ The fixture is the activation of `int f(int n, ...)` called as
 
 namespace VerifiedCC.C.SemTestsVarargs
 
-open CFrontend CFrontend.Ast
+open LeanCFrontend LeanCFrontend.Ast
 
 abbrev T : Target := Target.x86_64_linux
 
@@ -1716,7 +1716,7 @@ steps into `f`, with `n` bound (block 1), the register save area (block
 `va_start` reads. -/
 
 def fV : FunType := .mk intTy [intTy] true true
-def paramN : Param := ⟨{ name := "n", type := intTy, align := 4, loc := default }, intTy, false⟩
+def paramN : Param := ⟨{ name := "n", type := intTy, align := 4, loc := default }, intTy, false, none⟩
 def bodyV : FunctionBody := { params := #[paramN], locals := #[], body := .ret none }
 def fdV : FunctionDecl :=
   { name := "f", symbol := "f", type := fV, linkage := .external, definition := .external, isInline := false,

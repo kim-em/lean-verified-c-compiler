@@ -37,7 +37,7 @@ a response that the rules accept impossible.
 
 namespace VerifiedCC.C
 
-open CFrontend CFrontend.Ast VerifiedCC.Sem
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.Sem
 
 /-- The shape rule for a return is decidable, for tests. -/
 instance RetShape.decidable (L : Linked) (stk : List Frame) (r : Option AbiVal) : Decidable (RetShape L stk r) := by
@@ -155,13 +155,15 @@ theorem OfAbiList.shapes {T cs es m ts as m' vs} (h : OfAbiList T cs es m ts as 
 
 /-- The ABI values an event carries, but a call in's arguments: the
 arguments of a call out, the result of a return to the environment, a
-volatile access's value, what an `asm` block receives, the result of a
+volatile access's value (both the old and the new value of a volatile
+atomic exchange, `volRMW`), what an `asm` block receives, the result of a
 return from the environment and an `asm` block's outputs. Only a call
 in's arguments may be `unread` (`AbiVal.isUnread`). -/
 def Event.abiVals : Event → List AbiVal
   | .extCall _ args => args
   | .retOut v => v.toList
   | .vol _ _ v => [v]
+  | .volRMW _ o n => [o, n]
   | .asm _ ins => ins.filterMap id
   | .extRet r _ => r.toList
   | .asmRet outs _ _ => outs
@@ -189,6 +191,8 @@ theorem AtomicVolStep.unitOK {L a r m ev r' m'} (h : AtomicVolStep L a r m ev r'
   cases h with
   | load _ _ _ hv => exact Event.vol_unitOK hv.not_unread
   | store _ _ _ hv => exact Event.vol_unitOK hv.not_unread
+  | exchange _ _ _ h₁ h₂ =>
+    exact ⟨by simp, by simp, by simp [Event.abiVals, h₁.not_unread, h₂.not_unread]⟩
 
 theorem VolRMW.unitOK {T r m evs r' m'} (h : VolRMW T r m evs r' m') : ∀ ev ∈ evs, ev.UnitOK := by
   cases h <;>

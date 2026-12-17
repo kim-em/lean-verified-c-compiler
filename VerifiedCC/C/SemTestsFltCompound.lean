@@ -49,7 +49,7 @@ the frontend's nodes for the same expressions.
 
 namespace VerifiedCC.C.SemTestsFltCompound
 
-open CFrontend CFrontend.Ast
+open LeanCFrontend LeanCFrontend.Ast
 open VerifiedCC.C.SemTests VerifiedCC.C.SemTestsR1
 
 /-! ### Fixtures -/

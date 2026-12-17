@@ -28,7 +28,7 @@ docs/C-SEMANTICS.md, *Inline assembly*.
 
 namespace VerifiedCC.C
 
-open CFrontend CFrontend.Ast
+open LeanCFrontend LeanCFrontend.Ast
 
 /-- The block may access memory beyond its operands': it has a
 `"memory"` clobber (GCC manual, *Clobbers and Scratch Registers*: the

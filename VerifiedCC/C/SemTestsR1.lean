@@ -43,7 +43,7 @@ C semantics*):
 
 namespace VerifiedCC.C.SemTestsR1
 
-open CFrontend CFrontend.Ast
+open LeanCFrontend LeanCFrontend.Ast
 open VerifiedCC.C.SemTests
 
 -- The trace before a step: the tests hold after any.

@@ -20,7 +20,7 @@ whole copy of a structure or union accesses (`aggCopyRanges`).
 
 namespace VerifiedCC.C
 
-open CFrontend CFrontend.Ast
+open LeanCFrontend LeanCFrontend.Ast
 
 /-- The byte range `[lo, hi)` shifted by `k`. -/
 def shiftRange (k : Nat) (r : Nat × Nat) : Nat × Nat := (k + r.1, k + r.2)

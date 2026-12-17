@@ -74,7 +74,7 @@ checks that each test rejects its mutation (docs/design/MUTATIONS.md,
 
 namespace VerifiedCC.C.SemTestsCompoundCall
 
-open CFrontend CFrontend.Ast
+open LeanCFrontend LeanCFrontend.Ast
 open VerifiedCC.C.SemTests
 
 -- The trace before a step: the tests hold after any.

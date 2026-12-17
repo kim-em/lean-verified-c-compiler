@@ -26,7 +26,7 @@ functions*):
 
 namespace VerifiedCC.C
 
-open CFrontend CFrontend.Ast
+open LeanCFrontend LeanCFrontend.Ast
 
 /-! ### Object sizes -/
 

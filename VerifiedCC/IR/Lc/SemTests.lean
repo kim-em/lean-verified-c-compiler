@@ -40,7 +40,7 @@ proofs against the C semantics (docs/design/MUTATIONS.md). They test:
 namespace VerifiedCC.IR.Lc.SemTests
 
 open VerifiedCC.IR VerifiedCC.C VerifiedCC.IR.Lc
-open CFrontend
+open LeanCFrontend
 
 abbrev T : Target := Target.x86_64_linux
 

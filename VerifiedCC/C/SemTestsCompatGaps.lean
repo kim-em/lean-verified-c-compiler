@@ -50,7 +50,7 @@ compatibility*).
 
 namespace VerifiedCC.C.SemTestsCompatGaps
 
-open CFrontend CFrontend.Ast
+open LeanCFrontend LeanCFrontend.Ast
 open VerifiedCC.C.SemTests (T intTy fd)
 open VerifiedCC.C.SemTestsSmallGaps (enumAB enumPacked enumFwd)
 

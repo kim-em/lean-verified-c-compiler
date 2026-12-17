@@ -24,7 +24,7 @@ revealed).
 
 namespace VerifiedCC.C.SemTestsRecursion
 
-open CFrontend CFrontend.Ast VerifiedCC.Sem VerifiedCC.C.SemTests VerifiedCC.C.SemTestsCompoundCall
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.Sem VerifiedCC.C.SemTests VerifiedCC.C.SemTestsCompoundCall
 
 /-! ### The program -/
 
@@ -47,7 +47,7 @@ def fDec : Ast.Expr := .mk (.conv .functionDecay fVar false false) fPtrQ .rvalue
 def callN : ExprNode := .call fDec #[succE] fTy
 def callE : Ast.Expr := .mk callN uTy .rvalue default
 
-def pN : Param := ⟨{ name := "n", type := uTy, align := 4, loc := default }, uTy, false⟩
+def pN : Param := ⟨{ name := "n", type := uTy, align := 4, loc := default }, uTy, false, none⟩
 
 /-- `unsigned f(unsigned n) { return f(n + 1u); }` -/
 def fBody : FunctionBody := { params := #[pN], locals := #[], body := .ret (some callE) }

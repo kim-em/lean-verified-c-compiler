@@ -38,7 +38,7 @@ recomputes a layout.
 
 namespace VerifiedCC.C
 
-open CFrontend CFrontend.Ast
+open LeanCFrontend LeanCFrontend.Ast
 
 /-- The offset, within the composite, of the first byte that holds a bit
 of the field. -/

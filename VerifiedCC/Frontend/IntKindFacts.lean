@@ -2,7 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
-import CFrontend.Target
+import LeanCFrontend.Target
 
 /-!
 # The frontend's `BEq` on integer kinds
@@ -12,7 +12,7 @@ bit-field width kinds `IntKind.bits`), so the proofs that compare integer
 kinds use this lemma.
 -/
 
-namespace CFrontend
+namespace LeanCFrontend
 
 /-- The frontend's `BEq` on integer kinds is equality. -/
 theorem IntKind.eq_of_beq' {a b : IntKind} (h : (a == b) = true) : a = b := by
@@ -21,4 +21,4 @@ theorem IntKind.eq_of_beq' {a b : IntKind} (h : (a == b) = true) : a = b := by
     (rename_i s w s' w'; cases s <;> cases s' <;> first | cases h |
       (obtain rfl := of_decide_eq_true (show decide (w = w') = true from h); rfl))
 
-end CFrontend
+end LeanCFrontend

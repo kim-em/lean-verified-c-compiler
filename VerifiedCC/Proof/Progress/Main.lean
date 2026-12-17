@@ -27,7 +27,7 @@ Owner: lane A.
 
 namespace VerifiedCC.C
 
-open CFrontend VerifiedCC.Sem VerifiedCC.Frontend VerifiedCC.Proof.Progress
+open LeanCFrontend VerifiedCC.Sem VerifiedCC.Frontend VerifiedCC.Proof.Progress
 
 /-- **Progress** of linked units of the first slice, at either flag of
 the floats slice. -/

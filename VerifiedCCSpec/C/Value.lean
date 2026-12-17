@@ -6,9 +6,9 @@ import VerifiedCCSpec.C.Mem
 import VerifiedCCSpec.C.Float
 import VerifiedCCSpec.C.Complex
 import VerifiedCCSpec.C.SmallGaps
-import CFrontend.Ast.Program
+import LeanCFrontend.Ast.Program
 import VerifiedCCSpec.C.Vla
-import CFrontend.Check.WellTyped
+import LeanCFrontend.Check.WellTyped
 
 /-!
 # Types, integer arithmetic, conversions and ABI values
@@ -25,7 +25,7 @@ environment (`docs/C-SEMANTICS.md`, *Values*, *Integers*, *Conversions*,
 
 namespace VerifiedCC.C
 
-open CFrontend CFrontend.Ast
+open LeanCFrontend LeanCFrontend.Ast
 
 /-! ### Scalar types -/
 
@@ -594,7 +594,7 @@ keeps on an element type at any depth (`Quals.align`, from an `aligned`
 attribute on a typedef, a GCC extension). -/
 def innerAlign (T : Target) : CType → Nat
   | .array (.mk t q _) _ => max q.align (innerAlign T t)
-  | t => ((scalarAlign T t).orElse fun _ => CFrontend.Check.alignOfTy T default t).getD 1
+  | t => ((scalarAlign T t).orElse fun _ => LeanCFrontend.Check.alignOfTy T default t).getD 1
   termination_by structural t => t
 
 /-- The alignment a pointer to `q` must have (C11 6.3.2.3p7): that of an

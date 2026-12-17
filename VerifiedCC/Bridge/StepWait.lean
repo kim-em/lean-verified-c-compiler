@@ -1129,6 +1129,7 @@ theorem wrong_case (hwf : FL.WF gs) (hlu : LiveNotEnv gs E m₀) (hn : FuncSymsU
   | extCall => exact hw.elim
   | retOut => exact hw.elim
   | vol => exact hw.elim
+  | volRMW => exact hw.elim
   | asm => exact hw.elim
   | asmRet => exact hw.elim
   | asmStep => exact hw.elim

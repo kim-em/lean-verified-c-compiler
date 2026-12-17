@@ -173,7 +173,7 @@ def mFullV : Mem :=
     next := 2, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
 
 /-- **`Step.initZeroVolUB`'s witness**, in `mFullV` (restriction 1 (b)). -/
-theorem init_zero_vol_full_ub (E : EnvSpec) (log : List Event) (rest : List CFrontend.Ast.InitStep) (k : Cont) (a : Act)
+theorem init_zero_vol_full_ub (E : EnvSpec) (log : List Event) (rest : List LeanCFrontend.Ast.InitStep) (k : Cont) (a : Act)
     (stk : List Frame) :
     Step (SemTestsMainArgv.LAV) E log (.stmt .null (.initRest 1 SemTestsMainArgv.volIntTy (.zero #[] :: rest) k) a stk mFullV)
       none .wrong := by
@@ -215,15 +215,15 @@ theorem full_not_placed : ¬ ∃ m₀, Mem.RevealMore mFullR m₀ ∧ m₀.AllPl
   simp [oneBlk] at this
 
 /-- **`Step.asmS0PlaceUB`'s witness**, in `mFullR` (restriction 1 (b)). -/
-theorem asm_s0_place_ub (L : Linked) (E : EnvSpec) (log : List Event) (info : CFrontend.Ast.AsmInfo)
+theorem asm_s0_place_ub (L : Linked) (E : EnvSpec) (log : List Event) (info : LeanCFrontend.Ast.AsmInfo)
     (k : Cont) (a : Act) (stk : List Frame) :
     Step L E log (.stmt (.asm info #[] #[]) k a stk mFullR) none .wrong :=
   .asmS0PlaceUB rfl full_not_placed
 
 /-- **`Step.asmPlaceUB`'s witness**, in `mFullR` (restriction 1 (b)): a
 synthetic continuation with one finished slot. -/
-theorem asm_place_ub (L : Linked) (E : EnvSpec) (log : List Event) (info : CFrontend.Ast.AsmInfo)
-    (outs ins : Array CFrontend.Ast.Expr) (k : Cont) (a : Act)
+theorem asm_place_ub (L : Linked) (E : EnvSpec) (log : List Event) (info : LeanCFrontend.Ast.AsmInfo)
+    (outs ins : Array LeanCFrontend.Ast.Expr) (k : Cont) (a : Act)
     (stk : List Frame) :
     Step L E log (.expr (.loc (.blk 0 0) []) (.asmOp info outs ins [none] 0) k a stk mFullR) none .wrong :=
   .asmPlaceUB (rs := [.loc (.blk 0 0) []]) rfl rfl full_not_placed
@@ -398,7 +398,7 @@ theorem ofAbi_not_bool2 {T cs es m t a m' v} (h : OfAbi T cs es m t a m' v)
   | _ => cases ht
 
 /-- `_Bool`. -/
-def boolQ : CFrontend.Ast.QualType := .mk (.int .bool) {} none
+def boolQ : LeanCFrontend.Ast.QualType := .mk (.int .bool) {} none
 
 /-- A pending call of `g`, returning `_Bool`. -/
 def gBoolFrame (c : ExprCont) (k : Cont) (a : Act) : Frame := .pending "g" [] [] boolQ (.hole []) c k a

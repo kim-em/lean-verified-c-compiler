@@ -45,7 +45,7 @@ Owner: lane A (`Lower.correct`).
 
 namespace VerifiedCC.Proof.Lower
 
-open CFrontend CFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
 open VerifiedCC.Sem VerifiedCC.C.Mem VerifiedCC.Proof.CStep
 
 /-! ### Live objects keep positive sizes -/
@@ -222,7 +222,7 @@ theorem DefOKAt.incoming_nonAtomic {fl : Bool} {P : Program} {d : FunctionDecl} 
 
 /-- The shape the C semantics reads a type the lowering gives an ABI
 type with (`C.tyShape`) is the lowered type's (`Cfg.shapeOf`). -/
-theorem tyShape_of_styOf {T : Target} {cs : Array CFrontend.Ast.Composite} {es : Array CFrontend.Ast.EnumInfo}
+theorem tyShape_of_styOf {T : Target} {cs : Array LeanCFrontend.Ast.Composite} {es : Array LeanCFrontend.Ast.EnumInfo}
     {c : CType} {t : Sty} (h : styOf? T c = some t) : C.tyShape T cs es c = some (Cfg.shapeOf t) := by
   cases t with
   | int w s =>
@@ -242,7 +242,7 @@ theorem tyShape_of_styOf {T : Target} {cs : Array CFrontend.Ast.Composite} {es :
 
 /-- The shapes of the ABI types the lowering accepts, as `tyShape`
 reads them. -/
-theorem abiTyR_shapes {T : Target} {tb : Array CFrontend.Ast.Composite} {te : Array CFrontend.Ast.EnumInfo} :
+theorem abiTyR_shapes {T : Target} {tb : Array LeanCFrontend.Ast.Composite} {te : Array LeanCFrontend.Ast.EnumInfo} :
     ∀ {cs : List CType} {ts : List Sty}, Pw (AbiTyR T) cs ts →
       cs.map (fun c => C.tyShape T tb te c.nonAtomic) = ts.map (fun t => some (Cfg.shapeOf t))
   | [], [], .nil => rfl
@@ -448,6 +448,7 @@ theorem envViolation_lc (hl : ps.mapM lower = .ok us) (hD : DefsOK ps) {stk stk'
   | extCall => cases h
   | retOut => cases h
   | vol => cases h
+  | volRMW => cases h
   | asm => cases h
   | asmRet => cases h
   | asmStep => cases h
