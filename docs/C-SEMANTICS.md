@@ -97,7 +97,7 @@ a trace prefix, and a trap after a trace (`Beh.trap`, `__builtin_trap()`).
 ## The input: the frontend's elaborated AST
 
 The semantics is defined directly over `CFrontend.Ast` (lean-c-frontend,
-Lake package `CFrontend`, at `16f7e47` on its `main`; its `docs/AST.md`
+Lake package `CFrontend`, at `82abe90` on its `main`; its `docs/AST.md`
 and `docs/INTERFACE.md`). The frontend makes
 every implicit conversion an explicit, tagged `conv` node and resolves
 every operator to a typed form (`ArithKind`, `CmpKind`), so the semantics
@@ -10475,9 +10475,14 @@ subobjects and emits the initialisation steps in layout order, so for
 (`frontend_designators_layout_order`); `lean-cc` refuses every designator
 there, in order or not (TODO: the frontend keeps the list's order, then a
 repin, lifts it); a function declared
-in a `for` clause 1 (a constraint violation, 6.8.5p3, which the
-frontend's elaboration erases: `lean-cc` rejects it from the syntax
-tree, `[stmt.for-decl]`, also through a `typedef` name or `typeof`);
+in a `for` clause 1 (a constraint violation, 6.8.5p3): a clause 1 that
+declares no object, only a function (also through a `typedef` name or
+`typeof`), is rejected by the frontend itself (`[stmt.for-decl]`,
+"declares no object"); a function declarator beside an object, which the
+frontend's elaboration erases, is rejected by `lean-cc` from the syntax
+tree (`[stmt.for-decl]`, `Driver/Frontend.lean`: in the statements its
+walk reaches, which does not descend into expressions, so a `for` inside
+a statement expression is not checked, issue #316);
 static objects
 that no placement fits below `2 ^ 47` (`Mem.addrBound`: there is no
 startup memory, as no image of them can be loaded); enumerated types of different units,
