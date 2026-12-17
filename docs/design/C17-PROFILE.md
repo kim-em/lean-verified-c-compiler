@@ -465,11 +465,10 @@ does. Decision 52's subobject provenance makes them exact (section 8).
   `EnvOps`: an environment write that `WritableAt` refuses is a contract
   violation, as a write to a read-only block is today. A copy of zero
   bytes (`Red.memcpyZero`) writes no bits, so `WritableAt` over its empty
-  range is vacuous; it keeps a check of its own, that the destination
-  designates writable storage: the kind allows writes and no bit of the
-  byte at the pointer's offset is `ConstAt` (for a pointer one past the
-  object, the last byte's), with today's one-past and ambiguous-pointer
-  cases. The design requirement is one conservative, object-level rule:
+  range is vacuous; it keeps checks of its own: the storage kind allows
+  writes, and the pointer is valid (today's one-past and
+  ambiguous-pointer cases). Its only constness check is one
+  conservative, object-level rule:
   a zero-length copy is undefined only when every object the pointer
   may designate is `const`. With a block and an offset only, a pointer
   one past a writable subobject, a pointer to a `const` one after it, a
@@ -582,8 +581,11 @@ does. Decision 52's subobject provenance makes them exact (section 8).
   tags in one with `ty = none`. A store by a non-character lvalue into
   storage with no declared type is no violation: it sets the bytes
   written to `(T, i)` (6.5p6). `memcpy`, `memmove`, a character-wise
-  copy and `CasWriteBack` give the destination bytes the source's
-  effective type (6.5p6): a source byte of a declared object is tagged
+  copy give the destination bytes the source's effective type (6.5p6;
+  `CasWriteBack` keeps the representation's bits and identities but
+  gives `*expected` the non-atomic type of the operation, as 7.17.7.4p3
+  writes the value back through it, so a failed compare-exchange on an
+  `_Atomic int` leaves an allocated `int *expected` readable as `int`): a source byte of a declared object is tagged
   with the copied object's type and its offset in it, the object the
   copy's source pointer designates where that is known (copying `&s.i`
   tags with `I`, copying `&s` with `S`) and the complete object
@@ -818,8 +820,12 @@ the machine makes too.
 ## 6. Bit-fields under the new bytes
 
 `BFRead`/`BFWrite` (`BitField.lean`) read and write through `bits`:
-`bfVal` takes the bytes' determinate masks; a read is `undef` unless the
-field's bits are all determinate. The C-SEMANTICS *Bit-fields* entries at
+`bfVal` takes the bytes' determinate masks; a read of a field whose bits
+are not all determinate yields a `Val.mixed` of its bits, known bits
+kept (as section 5.1's copy invariant asks: a full-width field with only
+its low byte written, copied by `unsigned copy = s.a;`, keeps that byte),
+and only a use that needs the value (arithmetic, a branch) treats the
+unknown bits as indeterminate. The C-SEMANTICS *Bit-fields* entries at
 lines 1406–1427, 1515, 2591 and 6810–6826 change from "arbitrary
 determinate" to "indeterminate", which removes their "more defined"
 rows; #217's footprints are untouched (they number bits already).
