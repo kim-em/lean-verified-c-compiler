@@ -99,3 +99,13 @@ printf x | if true; then grep -q x; fi # pipefail-ok: printf writes one byte (th
 cat <<$'\xc3\xa9'
 producer | grep -q inside
 é
+# Here-documents pending across an ordinary group, read in order; and a
+# delimiter Bash ends at a decoded NUL (#104).
+cat <<A | { cat <<B; }
+producer | grep -q inside
+A
+producer | grep -q inside
+B
+cat <<$'END\0ignored'
+producer | grep -q inside
+END

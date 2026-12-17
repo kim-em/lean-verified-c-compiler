@@ -309,8 +309,11 @@ function sep(op,   k) {
 # the frames inside the frame, not of the pipelines around it (a comment
 # inside a substitution) nor of another pipeline of its frame (#104).
 function comment(s,   k) { if (s ~ /^#[ \t]*pipefail-ok:[ \t]*[^ \t]/) { k = owner(); if (!(FNR in EX) || k < EX[FNR]) { EX[FNR] = k; EXP[FNR] = PLN[k]
-  EXO[FNR] = (T[k] ~ /^(brace|par)$/ && PLN[k] == PL0[k] && NW[k] == 0 && !INW[k])
-  EXQ[FNR] = (NW[k] == 0 && !INW[k] && PPLN[k] == FNR) ? PPL[k] : -1 } } }
+  EXO[FNR] = (T[k] ~ /^(brace|par)$/ && !PF[k] && PLN[k] == PL0[k] && NW[k] == 0 && !INW[k])
+  EXQ[FNR] = (NW[k] == 0 && !INW[k] && PPLN[k] == FNR) ? PPL[k] : -1
+  # After a pipeline ended on its line (`a | grep -q x &&`), it exempts that
+  # one only, not the next (Codex round 8 on PR #206).
+  if (EXQ[FNR] != -1 && !PIPED[k]) EXP[FNR] = -1 } } }
 function addq() { addc(""); QW[owner()] = 1 }
 function oddbs(line,   n) { n = 0; while (n < length(line) && substr(line, length(line) - n, 1) == "\\") n++; return n % 2 }
 # The UTF-8 bytes of the code point v, as Bash writes a \u escape.
@@ -338,13 +341,13 @@ function ansiesc(line, i,   x, v, m) {
 # The here-document delimiter word at i of line, as Bash reads it: quote
 # removal only, no expansion (`<<${END}` ends at the line ${END}; #104).
 # Sets HDW, HDQW (whether it was quoted) and returns the index after it.
-function hdword(line, i,   n, c, q) {
+function hdword(line, i,   n, c, q, nul) {
   n = length(line); HDW = ""; HDQW = 0; q = ""
   while (i <= n && index(" \t", substr(line, i, 1))) i++
   while (i <= n) {
     c = substr(line, i, 1)
     # $\047...\047 with its escapes decoded (`<<$\047EO\\\047F\047` ends at EO\047F).
-    if (q == "$") { if (c == "\047") q = ""; else if (c == "\\" && i < n) { i = ansiesc(line, i); HDW = HDW AV; continue } else HDW = HDW c; i++; continue }
+    if (q == "$") { if (c == "\047") { q = ""; nul = 0 } else if (c == "\\" && i < n) { i = ansiesc(line, i); if (AV == "\000") nul = 1; else if (!nul) HDW = HDW AV; continue } else if (!nul) HDW = HDW c; i++; continue }
     # In double quotes a backslash goes only before $, `, " or \ (Codex
     # round 7 on PR #206: <<"E\qF" ends at E\qF).
     if (q != "") { if (c == q) q = ""; else if (q == "\"" && c == "\\" && i < n) { i++; HDW = HDW (index("$`\"\\", substr(line, i, 1)) ? "" : "\\") substr(line, i, 1) } else HDW = HDW c; i++; continue }
@@ -380,10 +383,11 @@ function scanline(line,    n, i, c, t, k, two, three, join, x, v, m, fd, toin, h
       # ANSI-C escapes decoded as Bash does: $\047\\x2dq\047 is -q (#104).
       if (c == "\\") {
         if (i == n) { join = 1; i++; continue }
-        i = ansiesc(line, i); addc(AV)
+        # Bash ends the text at a decoded NUL (Codex round 8 on PR #206).
+        i = ansiesc(line, i); if (AV == "\000") ANUL[d] = 1; else if (!ANUL[d]) addc(AV)
         continue
       }
-      if (c == "\047") d--; else addc(c); i++; continue
+      if (c == "\047") { ANUL[d] = 0; d-- } else if (!ANUL[d]) addc(c); i++; continue
     }
     if (t == "arith") {
       # Substitutions and quotes inside arithmetic (#104).
@@ -472,7 +476,8 @@ function scanline(line,    n, i, c, t, k, two, three, join, x, v, m, fd, toin, h
         if (HDCONT) { printf "pipefail-lint: %s:%d: cannot scan: a here-document delimiter continued on the next line\n", fname, FNR > "/dev/stderr"; bad = 1 }
         # One opened in a substitution while one of another frame is
         # pending is read first by Bash: not followed (Codex round 7 on PR #206).
-        if (nh > 0 && HDD[1] != d) { printf "pipefail-lint: %s:%d: cannot scan: a here-document opened in a substitution while another is pending\n", fname, FNR > "/dev/stderr"; bad = 1 }
+        hs = 0; if (nh > 0) for (x = HDD[1] + 1; x <= d; x++) if (T[x] ~ /^(cmd|bt|pst|pst2)$/) hs = 1
+        if (nh > 0 && (HDD[1] > d || hs)) { printf "pipefail-lint: %s:%d: cannot scan: a here-document opened in a substitution while another is pending\n", fname, FNR > "/dev/stderr"; bad = 1 }
         nh++; HD[nh] = HDW; HDT[nh] = (three == "<<-"); HDQ[nh] = HDQW; HDD[nh] = d
         if (toin) SIN[k] = 1
         continue

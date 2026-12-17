@@ -45,19 +45,19 @@ for m in "${mt_mods[@]}"; do case " ${th_mods[*]} " in *" $m "*) ;; *) th_mods+=
 # on PR #206).
 # Each of the three keys exactly once, with a value (the manifest's format,
 # as check-axioms.sh reads it; Codex round 2 on PR #206).
-drv_mod= drv_eq= emit_eq= exe_mod= n_drv=0 n_deq=0 n_eeq=0
+drv_mod= drv_eq= emit_eq= exe_mod= n_drv=0 n_deq=0 n_eeq=0 n_exe=0
 while read -r k a b || [ -n "$k" ]; do
   case "$k" in
-    exe) exe_mod=$b ;;
+    exe) exe_mod=$b; n_exe=$((n_exe + 1)) ;;
     driver) drv_mod=$a; n_drv=$((n_drv + 1)) ;;
     driver-eq) drv_eq=$a; n_deq=$((n_deq + 1)) ;;
     emit-eq) emit_eq=$a; n_eeq=$((n_eeq + 1)) ;;
   esac
 done < scripts/main-compiler.txt
-[ "$n_drv" -eq 1 ] && [ "$n_deq" -eq 1 ] && [ "$n_eeq" -eq 1 ] && [ -n "$drv_mod" ] && [ -n "$drv_eq" ] && [ -n "$emit_eq" ] \
-  || { echo "kernel-check: scripts/main-compiler.txt must have exactly one driver, one driver-eq and one emit-eq line, each with a value" >&2; exit 2; }
+[ "$n_drv" -eq 1 ] && [ "$n_deq" -eq 1 ] && [ "$n_eeq" -eq 1 ] && [ "$n_exe" -eq 1 ] && [ -n "$drv_mod" ] && [ -n "$drv_eq" ] && [ -n "$emit_eq" ] && [ -n "$exe_mod" ] \
+  || { echo "kernel-check: scripts/main-compiler.txt must have exactly one driver, one driver-eq, one emit-eq and one exe line, each with a value" >&2; exit 2; }
 drv_names=("$drv_eq" "$emit_eq")
-for m in "$drv_mod" $exe_mod; do case " ${th_mods[*]} " in *" $m "*) ;; *) th_mods+=("$m") ;; esac; done
+for m in "$drv_mod" "$exe_mod"; do case " ${th_mods[*]} " in *" $m "*) ;; *) th_mods+=("$m") ;; esac; done
 mt_names=("${th_names[@]}" "${mt_names[@]}" "${drv_names[@]}"); mt_mods=("${th_mods[@]}")
 mt_modules=$(IFS=,; echo "${mt_mods[*]}")
 scratch=$(mktemp -d)
