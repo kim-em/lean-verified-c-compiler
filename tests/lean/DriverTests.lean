@@ -3219,8 +3219,8 @@ test vectors, and the AST record's refusals (`Driver.AstRecord`) -/
   "ffe054fe7ae0cb6dc65c3af9b61d5209f439851db43d0ba5997337df154668eb"
 
 -- `--check-ast-record=` refuses what is not a record of its format.
-#guard (Driver.AstRecord.checkWith "[]" ByteArray.empty [] "" "" none).toOption.isNone
-#guard (Driver.AstRecord.checkWith "{\"format\":\"vcc-ast-record\",\"version\":2}" ByteArray.empty [] "" "" none).toOption.isNone
+#guard (Driver.AstRecord.checkWith "[]" ByteArray.empty "" "" none).toOption.isNone
+#guard (Driver.AstRecord.checkWith "{\"format\":\"vcc-ast-record\",\"version\":2}" ByteArray.empty "" "" none).toOption.isNone
 -- The proof identity leaves out the producer, the intake inputs and the object.
 -- (and `config` beyond the tag and the profile).
 #guard (do

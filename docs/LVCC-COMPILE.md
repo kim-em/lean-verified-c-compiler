@@ -33,8 +33,15 @@ lean-cc -c UNIT.c -o UNIT.o -fvcc-ast-record=UNIT.o.vcc.json [-std=…] [-I… -
   together with `-###`, `-fsyntax-only`, a query, dependency output
   (`-M…`), `-save-temps` or `--time-report` (`astRecordRefusal?`,
   `Driver/Main.lean`). Like the driver's other late writes (the user's
-  linker map), `FILE` may not be an input, a file the compilation reads
-  (a header), or the object (`build`'s `deferred` writes).
+  linker map), `FILE` may not be an input, a file the host dependency
+  scan finds read (a header), or the object (`build`'s `deferred`
+  writes). And both destinations, the object and `FILE`, must be absent
+  or regular files, not symbolic links or devices (`-o /dev/null` is
+  refused), and an existing `FILE` must already be an AST record
+  (`astRecordDestRefusal?`, checked before the compile and again before
+  the record is written). So the record never replaces another file,
+  such as a header that lean-c-frontend's preprocessing read but the host
+  scan did not list.
 - Every other flag is as for any `lean-cc -c` (docs/DRIVER.md). The flags
   that would change the semantics are refused there. The unit is
   compiled under `C.Profile.base`, the one profile there is
@@ -42,12 +49,21 @@ lean-cc -c UNIT.c -o UNIT.o -fvcc-ast-record=UNIT.o.vcc.json [-std=…] [-I… -
 
 The record is written only if the compile succeeds, and the exit status
 is non-zero if either the object or the record cannot be made. If the
-compile fails, an existing `FILE` is left as it was. The check (below)
-refuses a stale record, because its object digest no longer matches.
+compile fails, an existing `FILE` (and the object, if the compile failed
+before writing it) is left as it was, so a failed rebuild can leave an
+old object and record that still match each other. The check (below)
+refuses a record whose object is not the one it names, a mismatched or
+stale pair after a successful rebuild that changed the object. It does
+not read the source, so whether the record is that of the current source
+is the consumer's question: compare its AST with the record (check 8).
 
 **Determinism.** The same invocation, in the same directory, on the same
-files, with the same `lean-cc`, writes byte-identical objects and
-records (`tests/driver/ast-record.sh` checks this). The record holds
+files, with the same `lean-cc` and the same preprocessing environment,
+writes byte-identical objects and records (`tests/driver/ast-record.sh`
+checks this). The preprocessing environment includes the environment
+variables the preprocessor reads (`CPATH`, `C_INCLUDE_PATH`), and the time
+of translation where the unit uses `__DATE__` or `__TIME__` (C17
+6.10.8.1), which `SOURCE_DATE_EPOCH` can fix. The record holds
 host-dependent data: the resolved source path, the paths of the headers
 the preprocessor read (in the AST's `files` table and in
 `intakeInputs`), and the source path as given, which the AST's
@@ -69,7 +85,7 @@ hexadecimal digits, of the bytes named. Any SHA-256 implementation,
 | `producer` | `tool` `"lean-cc"`; `version` (lean-cc's version string); `input` `"c-source"` (this path) or `"frozen-ast"` (#293); `executableSha256`, the digest of the `lean-cc` executable that wrote the record (`IO.appPath`, hashed by the host's `sha256sum`). |
 | `toolchain` | `pinned`, the contents of `lean-toolchain`; `leanVersion` and `leanGithash`, those of the Lean runtime the executable was built with (`Lean.versionString`, `Lean.githash`). |
 | `pins` | Every package of `lake-manifest.json` with its revision, in the manifest's order: `CFrontend` (lean-c-frontend) among them. They are written out in `Driver/Pins.lean`, and `scripts/check-pins.sh` (run by `scripts/audit.sh`) checks that they match the manifest. |
-| `ast` | `encoding` `"cfrontend/ast"` and `encodingVersion` `1`: the frontend's JSON encoding of `Ast.Program` (`CFrontend.Ast.JsonCodec.encodeChecked`, `docs/AST.md` in lean-c-frontend). `sha256` is the digest of that encoding of the program the frontend elaborated, before the intake. |
+| `ast` | `encoding` `"cfrontend/ast"` and `encodingVersion` `1`: the frontend's JSON encoding of `Ast.Program` (`CFrontend.Ast.JsonCodec.encodeChecked`, `docs/AST.md` in lean-c-frontend). `sha256` is the digest of that encoding of the program the frontend elaborated, before the intake, and `document` that encoding itself. |
 | `intakeInputs` | What the intake reads besides the AST. For `c-source`: `kind` `"system-files"`, with `systemFiles`, the sorted list of files the preprocessor flagged as system headers, which the intake's `Slice.prune` takes. `"pinned-record"` (the interim classification of #293) and `"origins"` (per-definition origins, lean-c-frontend#200) are reserved for the frozen path. |
 | `unit` | The post-intake unit, the one `compileUnit` compiled and the theorems are about (below): `sha256` of its encoding, and `document`, that encoding itself (a JSON string), so that a check can compare it exactly and replay its compilation. Here `unit = Slice.prune (· ∈ systemFiles) ast`. |
 | `config` | `unitTag`: `{tag, namespace, root, path}`. `tag` is the `Opts.unitTag` of the compile; `path` is what it is derived from, for `-c` the resolved source path (`CUnit.tagOf`); `namespace` and `root` are `null` for `c-source` (#293's frozen path uses the package name with the manifest's digest, and the logical root). `profile`: the unit's `C.Profile`, field by field. `codegen`: the effective settings `optLevel`, `pie` (the PIE level of the predefined macros), `visibility`, `functionSections`, `dataSections`. Today `Opts` is the tag and the profile, and these settings do not change the compiled code (docs/DRIVER.md, *Code-generation settings*). |
@@ -81,7 +97,7 @@ the compact rendering of `{unit: <unit.document>, opts: {unitTag:
 <config.unitTag.tag>, profile: <config.profile>}}`, the theorems' own
 inputs for the unit: the post-intake unit and its `Compile.Opts`.
 Provenance is left out: the pre-intake AST and `intakeInputs`, which the
-check replays (check 7), what the tag is derived from, the other
+check replays (check 5), what the tag is derived from, the other
 `codegen` settings, how the record was produced (`producer`,
 `toolchain`, `pins`), and the object. Two records name the same theorem
 input exactly when their identities are equal strings (`sameIdentity`).
@@ -107,28 +123,36 @@ exits 1, naming the first check that failed (`AstRecord.checkWith`):
 1. the record is of this format and version;
 2. it was written by this `lean-cc`: the same `producer.version`,
    `executableSha256`, `toolchain` and `pins`;
-3. the object's bytes have the record's `object.sha256` and `size`;
+3. the object's bytes, read once, have the record's `object.sha256` and
+   `size`, and are an ELF64 relocatable object (`ET_REL`, not an archive);
 4. `unit.document` has the digest `unit.sha256`. It decodes, it is the
    canonical encoding of the AST it decodes to, that AST passes the
    frontend's `WellTyped` checker and the intake's decision
    (`Compile.sourceCheck`), and `intakeInputs` is of the kind `system-files`;
-5. compiling that unit with `config.unitTag.tag` and `config.profile`
+5. the intake, replayed: `ast.document` has the digest `ast.sha256`, is
+   canonical, and pruned by `intakeInputs.systemFiles` (`Slice.prune`)
+   gives exactly `unit.document`;
+6. compiling the unit with `config.unitTag.tag` and `config.profile`
    (`CUnit.compileProgram`, the driver's compile function) prints
    assembly whose digest is `object.asmSha256`;
-6. the object carries exactly one lean-cc unit record. Its tag is the
-   record's, its assembly hash (`fnv1a64`) is that of the replayed
-   assembly, and its source path, resolved path and directory are the
-   record's `source`;
-7. with `--ast=FILE` (an AST in the frontend's encoding, for instance
+7. the object's bytes (the same bytes as check 3) carry exactly one
+   lean-cc unit record. Its tag is the record's, its assembly hash
+   (`fnv1a64`) is that of the replayed assembly, and its provenance is
+   the record's: the source path, resolved path (also
+   `config.unitTag.path`) and directory, `-std=`, `-w`, the PIE level
+   (also `config.codegen.pie`), the preprocessor arguments and the
+   include-path variables. The other `codegen` settings (`optLevel`,
+   `visibility`, the section flags) are informational: they change no
+   compiled code, and the note does not record them;
+8. with `--ast=FILE` (an AST in the frontend's encoding, for instance
    the consumer's own elaboration of the unit): its canonical encoding
-   has the digest `ast.sha256`, and pruning it with `intakeInputs`
-   gives exactly `unit.document`.
+   is exactly `ast.document`.
 
 What this does and does not establish:
 
-- Checks 3, 5 and 6 tie the object to `unit.document`. The object is the
+- Checks 3, 6 and 7 tie the object to `unit.document`. The object is the
   file named, and the unit the record embeds recompiles to the assembly
-  whose hash the object's own note carries. Check 6 compares 64-bit FNV
+  whose hash the object's own note carries. Check 7 compares 64-bit FNV
   hashes, as the linked-image check's stale-object test does. That the
   object's bytes are those of the assembly rests on the host assembler,
   as for every `lean-cc -c` object (docs/TRUST.md). The linked-image
@@ -136,8 +160,9 @@ What this does and does not establish:
   the compiled model directly.
 - The record is not trusted for soundness: everything the check
   accepts, it recomputed. A consumer that wants the guarantee about its
-  own AST compares that AST with the record, by check 7, or its
-  post-intake unit and options with the record's `identity`. It should not rely on the record's digests alone.
+  own AST compares that AST with the record, by check 8, or its
+  post-intake unit and options with the record's `identity`. It should
+  not rely on the record's digests alone.
 
 ## What the theorems give for the unit
 
@@ -240,10 +265,13 @@ For a link `L` whose `units` include the record's pair:
    until #293's AST-only image check (docs/TRUST.md, *Linked programs*,
    *The linked-image check in the driver*).
 2. **The source units link**: `(srcOf Target.x86_64_linux units).WF`
-   (`C.Linked.WF`). The units were elaborated for x86-64 Linux, and their
-   declarations are compatible across units. The driver checks it of
-   the links it makes (`CLinkCheck.wfCheck`); for another link it is
-   the consumer's premise.
+   (`C.Linked.WF`, `VerifiedCCSpec/C/Program.lean`). Among its fields:
+   the units were elaborated for x86-64 Linux, a symbol has at most one
+   definition and is an object or a function, not both, and its
+   declarations have compatible types across units.
+   The driver checks it (`CLinkCheck.wfCheck`) only of the links whose
+   image it checks; for every other link (a partial link `-r`, a link
+   outside the check's scope, a Lake link) it is the consumer's premise.
 3. **The loader**: `Open.LinkLoaded L st (ifaceOf … units) s₀`. The
    initial machine state `s₀` is `L`'s image loaded, with the boundary's
    addresses, a guard of at least a page below the stack `st`, and the
@@ -331,7 +359,7 @@ vacuous for that environment (PLAN.md).
   That `q` is what the C source means is the frontend's elaboration,
   which is trusted (docs/TRUST.md, *Trusted base*). The record ties the
   object to `q`; it does not tie `q` to the consumer's AST unless check
-  7 or the identity comparison is made.
+  8 or the identity comparison is made.
 - **Nothing outside the traces.** Top-level environment activity with no
   later `callIn`, `exit` or `abort`, a foreign function handing out the
   address of an undeclared foreign global, execution past the first
@@ -348,7 +376,7 @@ vacuous for that environment (PLAN.md).
 ### What a consumer trusts at `lvcc-compile`
 
 With the record checked and the consumer's AST compared with it
-(check 7, or `identity`), the object is the compiled model of the AST
+(check 8, or `identity`), the object is the compiled model of the AST
 the consumer's proof is about, except for what the trusted base lists
 for every `lean-cc -c` object (docs/TRUST.md): Lean and the semantics as
 stated, the driver (including the record writer and this check), the

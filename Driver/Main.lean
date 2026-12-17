@@ -137,7 +137,10 @@ def compileToAsm (ref : IO.Ref Timing) (units : IO.Ref (Array Compiled)) (o : Op
     match ← timed ref s!"compileUnit:{i.path}" (IO.lazyPure fun _ => CUnit.emitText i.path tag settings.profile p) with
     | .ok (obj, asm) =>
       let r := (← CUnit.recordOf i.path o tag asm).encode
-      units.modify (·.push { path := i.path, prog := p, obj, record := r, intake := some ik, asm, profile := settings.profile })
+      -- The intake and the assembly are kept only for an AST record.
+      let rec_ := o.astRecord.isSome
+      units.modify (·.push { path := i.path, prog := p, obj, record := r, intake := if rec_ then some ik else none,
+                             asm := if rec_ then asm else "", profile := settings.profile })
       return asm ++ UnitRecord.noteAsm r
     | .error e => die e
   | .cpp_output =>
@@ -223,12 +226,32 @@ def astRecordRefusal? (o : Options) : Option String := do
     if o.timeReport.isSome then no "not supported with --time-report" else none
   | _ => no "only with exactly one input, a C file"
 
+/-- Why the destination `f` of an output of `-fvcc-ast-record=` (the
+object, or the record) cannot be written, if it cannot: it must be absent
+or a regular file, not a symbolic link or a device (`-o /dev/null` would
+leave a record of no object); and an existing record destination must
+be an AST record already (`AstRecord.formatName`), so that no other file,
+a header the frontend read say, is replaced by one. -/
+def astRecordDestRefusal? (f : String) (isRecord : Bool) : IO (Option String) := do
+  let some md ← (try some <$> (System.FilePath.mk f).symlinkMetadata catch _ => pure none) | return none
+  if md.type != .file then
+    return some s!"lean-cc: -fvcc-ast-record: '{f}' exists and is not a regular file (a symbolic link, a directory or a device); the object and the record must be regular files"
+  if isRecord then
+    let h ← IO.FS.withFile f .read fun h => h.read 64
+    let pre := "{\"format\":\"" ++ AstRecord.formatName ++ "\""
+    unless (String.fromUTF8? h).any (·.startsWith pre) do
+      return some s!"lean-cc: -fvcc-ast-record={f}: the file exists and is not an AST record; it is not replaced"
+  return none
+
 /-- Write the AST record (`AstRecord.encode`) of the one unit `us` holds,
 compiled to the object `o.output`, to `f`; fail if it cannot be. -/
 def writeAstRecord (o : Options) (f : String) (us : Array Compiled) : IO Unit := do
   let #[u] := us | die s!"lean-cc: -fvcc-ast-record={f}: the invocation compiled {us.size} units, not one"
   let some ik := u.intake | die s!"lean-cc: -fvcc-ast-record={f}: the unit has no intake"
   let some out := o.output | die s!"lean-cc: -fvcc-ast-record={f}: no object"
+  -- Checked again now, before reading the object and writing the record.
+  for (d, isRec) in [(out, false), (f, true)] do
+    if let some e ← astRecordDestRefusal? d isRec then die e
   let doc ← match CFrontend.Ast.JsonCodec.encodeChecked ik.unit with
     | .ok d => pure d
     | .error e => die s!"lean-cc: -fvcc-ast-record={f}: the unit cannot be encoded: {e}"
@@ -640,6 +663,9 @@ def main (args : List String) : IO UInt32 := do
     | .error e => IO.eprintln e; return 1
     | .ok o =>
       if let some e := astRecordRefusal? o then IO.eprintln e; return 1
+      if let some f := o.astRecord then
+        for (d, isRec) in [(o.output.getD "", false), (f, true)] do
+          if let some e ← astRecordDestRefusal? d isRec then IO.eprintln e; return 1
       -- The host gcc's compile default, which lean-cc follows, read only
       -- when the invocation uses it (`Options.needsPieLevel`): for C the
       -- frontend compiles or checks without a code-model flag (#187's

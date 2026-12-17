@@ -120,7 +120,7 @@ def toJson (s : Source) : Except String Json := do
                          ("leanGithash", .str Lean.githash)]),
     ("pins", .obj (Pins.packages.toArray.map fun (k, v) => (k, .str v))),
     ("ast", .obj #[("encoding", .str Ast.JsonCodec.formatName), ("encodingVersion", num Ast.JsonCodec.formatVersion),
-                   ("sha256", .str (Sha256.hashString elaborated))]),
+                   ("sha256", .str (Sha256.hashString elaborated)), ("document", .str elaborated)]),
     ("intakeInputs", intakeInputsJson s.intake.systemFiles),
     ("unit", .obj #[("sha256", .str (Sha256.hashString s.unitDocument)), ("document", .str s.unitDocument)]),
     ("config", configJson s),
@@ -142,7 +142,10 @@ the record names the compiler, and the check compares it with its own. -/
 def executableSha256 : IO String := do
   let exe := (← IO.appPath).toString
   let out ← IO.Process.output { cmd := "sha256sum", args := #["--", exe], env := #[("LC_ALL", some "C")] }
-  let d := (out.stdout.take 64).toString
+  -- GNU sha256sum escapes a name with a backslash or newline, and then
+  -- starts its line with a backslash.
+  let line := if out.stdout.startsWith "\\" then (out.stdout.drop 1).toString else out.stdout
+  let d := (line.take 64).toString
   if out.exitCode != 0 || d.length != 64 || !d.all (fun c => c.isDigit || ('a' ≤ c && c ≤ 'f')) then
     throw (IO.userError s!"lean-cc: sha256sum of {exe} failed: {out.stderr.trimAscii}")
   return d
@@ -183,12 +186,23 @@ def sameIdentity (a b : Json) : Except String Bool := return (← identity a) ==
 /-- `cond`, or the error `msg`. -/
 def ensure (cond : Bool) (msg : String) : Except String Unit := if cond then .ok () else .error msg
 
-/-- Check the record `rec` (its text) against the object file `obj` (its
-bytes, and the descriptors of its unit records, `UnitRecord.notesOfFile`)
-and this `lean-cc` (its executable's digest `exe`, its version `version`),
-and, given `ast` (the text of an AST in the frontend's encoding), against
-that AST too. The digest of the unit is the result. -/
-def checkWith (rec : String) (obj : ByteArray) (notes : List String) (exe version : String)
+/-- Is `b` an ELF64 little-endian relocatable object (`ET_REL`)? -/
+def isRelocatable (b : ByteArray) : Bool :=
+  b.size ≥ 64 && b.get! 0 == 0x7f && b.get! 1 == 0x45 && b.get! 2 == 0x4c && b.get! 3 == 0x46 &&
+    b.get! 4 == 2 && b.get! 5 == 1 && b.get! 16 == 1 && b.get! 17 == 0
+
+/-- The strings of a JSON array, or why it is not one. -/
+def strings (what : String) : Json → Except String (List String)
+  | .arr xs => xs.toList.mapM fun | .str s => .ok s | _ => .error s!"the record's {what} are not strings"
+  | _ => .error s!"the record's {what} are not a list"
+
+/-- Check the record `rec` (its text) against the object `obj` (its bytes:
+the digest and the unit record note are read from the same bytes, of a
+relocatable ELF object) and this `lean-cc` (its executable's digest
+`exe`, its version `version`), and, given `ast` (the text of an AST in
+the frontend's encoding), against that AST too. The digest of the unit
+is the result. -/
+def checkWith (rec : String) (obj : ByteArray) (exe version : String)
     (ast : Option String) : Except String String := do
   let j ← (Json.parse rec).mapError (s!"the record is not JSON: {·}")
   let f ← strField j ["format"]
@@ -208,6 +222,8 @@ def checkWith (rec : String) (obj : ByteArray) (notes : List String) (exe versio
   ensure ((← strField j ["object", "sha256"]) == Sha256.hashBytes obj &&
       (field j ["object", "size"]).toOption == some (num obj.size))
     "the object is not the one the record names (its SHA-256 or size differs)"
+  ensure (isRelocatable obj) "the object is not an ELF64 relocatable object"
+  let notes ← (UnitRecord.notesOfElf obj).mapError (s!"the object's unit records cannot be read: {·}")
   -- The unit: its digest, its canonical encoding, the checks the driver
   -- makes of it, and its compilation.
   let doc ← strField j ["unit", "document"]
@@ -219,9 +235,16 @@ def checkWith (rec : String) (obj : ByteArray) (notes : List String) (exe versio
     throw s!"the record's unit is not well typed ({e.msg})"
   if let .error _ := Compile.sourceCheck q then throw "the record's unit is outside the intake"
   ensure ((← strField j ["intakeInputs", "kind"]) == systemFilesKind) "the record's intake inputs are of an unknown kind"
-  let sys ← match ← field j ["intakeInputs", "systemFiles"] with
-    | .arr xs => xs.toList.mapM fun | .str s => .ok s | _ => .error "the record's system files are not strings"
-    | _ => throw "the record's system files are not a list"
+  let sys ← strings "system files" (← field j ["intakeInputs", "systemFiles"])
+  -- The intake, replayed: the elaborated AST the record embeds, pruned by
+  -- the recorded system files, is exactly the unit.
+  let adoc ← strField j ["ast", "document"]
+  ensure ((← strField j ["ast", "sha256"]) == Sha256.hashString adoc)
+    "the record's AST document does not have the record's AST SHA-256"
+  let p ← (Ast.JsonCodec.decodeString adoc).mapError fun e => s!"the record's AST document does not decode: {e.msg}"
+  ensure ((Ast.JsonCodec.encodeChecked p).toOption == some adoc) "the record's AST document is not the canonical encoding of its AST"
+  ensure ((Ast.JsonCodec.encodeChecked (Frontend.Slice.prune sys.contains p)).toOption == some doc)
+    "the record's unit is not the intake of its AST (pruned by its system files)"
   let tag ← strField j ["config", "unitTag", "tag"]
   let some prof := profileOf? (← field j ["config", "profile"])
     | throw "the record's profile is not one this lean-cc compiles under"
@@ -234,16 +257,25 @@ def checkWith (rec : String) (obj : ByteArray) (notes : List String) (exe versio
   let d ← UnitRecord.decode n
   ensure (d.tag == tag && d.hash == UnitRecord.hex16 (UnitRecord.fnv1a64 asm))
     "the object's unit record names another tag or assembly than the record's unit compiles to"
-  ensure ((← strField j ["source", "path"]) == d.path && (← strField j ["source", "canonical"]) == d.canonical &&
-      (← strField j ["source", "cwd"]) == d.cwd)
-    "the object's unit record names another source than the record"
-  -- The AST given: the record's, and the unit is its intake.
+  -- The provenance the note also records: the source, the tag's path,
+  -- the dialect, the PIE level and the preprocessing inputs. (`codegen`'s
+  -- other settings change no compiled code and are informational.)
+  let jn (b : Bool) : Json := .bool b
+  ensure ((← strField j ["source", "noteFormat"]) == UnitRecord.version &&
+      (← strField j ["source", "path"]) == d.path && (← strField j ["source", "canonical"]) == d.canonical &&
+      (← strField j ["source", "cwd"]) == d.cwd && (← strField j ["config", "unitTag", "path"]) == d.canonical &&
+      (← strField j ["source", "std"]) == d.std &&
+      (← field j ["source", "noWarnings"]).render == (jn d.noWarnings).render &&
+      (← field j ["source", "pie"]).render == (num d.pie).render &&
+      (← field j ["config", "codegen", "pie"]).render == (num d.pie).render &&
+      (← strings "preprocessor arguments" (← field j ["source", "cppArgs"])) == d.cppArgs &&
+      (← strField j ["source", "cpath"]) == d.cpath && (← strField j ["source", "cIncludePath"]) == d.cIncludePath)
+    "the object's unit record names another source, directory, dialect, PIE level or preprocessing than the record"
+  -- The AST given: exactly the record's elaborated AST.
   if let some a := ast then
     let p ← (Ast.JsonCodec.decodeString a).mapError fun e => s!"the AST given does not decode: {e.msg}"
     let pe ← (Ast.JsonCodec.encodeChecked p).mapError (s!"the AST given cannot be encoded: {·}")
-    ensure ((← strField j ["ast", "sha256"]) == Sha256.hashString pe) "the AST given is not the one the record names"
-    ensure ((Ast.JsonCodec.encodeChecked (Frontend.Slice.prune sys.contains p)).toOption == some doc)
-      "the record's unit is not the intake of the AST given"
+    ensure (pe == adoc) "the AST given is not the one the record names"
   return Sha256.hashString doc
 
 /-- `lean-cc --check-ast-record=REC OBJ [--ast=AST.json]`: check the
@@ -262,9 +294,8 @@ def main (version : String) (args : List String) : IO UInt32 := do
   try
     let r ← IO.FS.readFile rec
     let ob ← IO.FS.readBinFile obj
-    let (_, notes) ← UnitRecord.notesOfFile obj
     let a ← ast.mapM IO.FS.readFile
-    match checkWith r ob notes (← executableSha256) version a with
+    match checkWith r ob (← executableSha256) version a with
     | .ok h =>
       IO.println s!"lean-cc: {rec}: the AST record matches {obj}{if ast.isSome then " and the AST given" else ""} (unit SHA-256 {h})"
       return 0

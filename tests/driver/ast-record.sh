@@ -50,8 +50,8 @@ if "$cc" -c fnv1a.c -o fnv1a.o -fvcc-ast-record=fnv1a.rec > c1.log 2>&1 && [ -s 
   pass "record: -c writes the object and the record"
 else fail "record: -c with -fvcc-ast-record= ($(tail -3 c1.log))"; fi
 cp fnv1a.o fnv1a.o.1; cp fnv1a.rec fnv1a.rec.1
-"$cc" -c fnv1a.c -o fnv1a.o -fvcc-ast-record=fnv1a.rec > c2.log 2>&1
-cmp -s fnv1a.o fnv1a.o.1 && cmp -s fnv1a.rec fnv1a.rec.1 \
+"$cc" -c fnv1a.c -o fnv1a.o -fvcc-ast-record=fnv1a.rec > c2.log 2>&1 \
+  && cmp -s fnv1a.o fnv1a.o.1 && cmp -s fnv1a.rec fnv1a.rec.1 \
   && pass "record: a second compile writes the same object and record bytes" \
   || fail "record: not deterministic"
 # Its members, in order, with digests that sha256sum recomputes.
@@ -79,8 +79,8 @@ assert r["ast"]["sha256"] == r["unit"]["sha256"]
 # --- The check accepts the record with its object.
 "$cc" --check-ast-record=fnv1a.rec fnv1a.o > k1.log 2>&1 && has "matches fnv1a.o" < k1.log \
   && pass "check: the record matches its object" || fail "check: rejects its own object ($(tail -2 k1.log))"
-# With the AST given: the unit's own document (nothing pruned).
-py 'import json; open("fnv1a.ast.json","w").write(json.load(open("fnv1a.rec"))["unit"]["document"])'
+# With the AST given: the record's elaborated AST.
+py 'import json; open("fnv1a.ast.json","w").write(json.load(open("fnv1a.rec"))["ast"]["document"])'
 "$cc" --check-ast-record=fnv1a.rec fnv1a.o --ast=fnv1a.ast.json > k2.log 2>&1 && has "and the AST given" < k2.log \
   && pass "check: the record matches the AST given" || fail "check: rejects its AST ($(tail -2 k2.log))"
 # A unit with a system header: intakeInputs lists it, and the check passes.
@@ -89,6 +89,18 @@ if "$cc" -c fnv1a_std.c -o fnv1a_std.o -fvcc-ast-record=fnv1a_std.rec > c3.log 2
    && py 'import json; r = json.load(open("fnv1a_std.rec")); assert any(f.endswith("stdint.h") for f in r["intakeInputs"]["systemFiles"])'; then
   pass "check: a unit including <stdint.h>, with its system files recorded"
 else fail "check: unit with <stdint.h> ($(tail -2 c3.log k3.log))"; fi
+# A unit whose system header has unused definitions (glibc's static inline
+# byte swaps): the intake prunes them, so the elaborated AST is not the
+# unit, and the check replays the pruning.
+cat > bswap.c <<'C'
+#include <byteswap.h>
+unsigned long long twice(unsigned long long w) { return w * 2; }
+C
+if "$cc" -c bswap.c -o bswap.o -fvcc-ast-record=bswap.rec > c6.log 2>&1 \
+   && py 'import json; r = json.load(open("bswap.rec")); assert r["ast"]["sha256"] != r["unit"]["sha256"]; open("bswap.ast.json","w").write(r["ast"]["document"]); open("bswap.unit.json","w").write(r["unit"]["document"])' \
+   && "$cc" --check-ast-record=bswap.rec bswap.o --ast=bswap.ast.json > k6.log 2>&1 && has "and the AST given" < k6.log; then
+  pass "check: a unit whose header definitions are pruned, with its elaborated AST given"
+else fail "check: pruned header unit ($(tail -2 c6.log k6.log))"; fi
 
 # --- Mismatches are refused.
 "$cc" -c other.c -o other.o -fvcc-ast-record=other.rec > c4.log 2>&1
@@ -102,6 +114,39 @@ expect_refused "another unit's object" "the object is not the one the record nam
   --check-ast-record=fnv1a.rec other.o
 expect_refused "another unit's AST" "the AST given is not the one the record names" \
   --check-ast-record=fnv1a.rec fnv1a.o --ast=<(py 'import json; print(json.load(open("other.rec"))["unit"]["document"], end="")')
+# The pruned unit given as the AST: not the elaborated AST the record names.
+expect_refused "the post-intake unit given as the AST" "the AST given is not the one the record names" \
+  --check-ast-record=bswap.rec bswap.o --ast=bswap.unit.json
+# The system files emptied: the replayed intake prunes nothing.
+py '
+import json
+r = json.load(open("bswap.rec")); r["intakeInputs"]["systemFiles"] = []
+open("nosys.rec","w").write(json.dumps(r, separators=(",",":"), ensure_ascii=False) + "\n")'
+expect_refused "a record whose system files are emptied" "not the intake of its AST" \
+  --check-ast-record=nosys.rec bswap.o
+# The object's note with another assembly hash, the record's object
+# digests made to match: the note is not the replayed compilation's.
+py '
+import json, hashlib
+b = bytearray(open("fnv1a.o","rb").read())
+i = b.index(b"vcc-unit-3\0")
+fs = i
+for _ in range(5): fs = b.index(b"\0", fs) + 1
+assert all(chr(c) in "0123456789abcdef" for c in b[fs:fs+16]) and b[fs+16] == 0
+b[fs] = ord("0") if b[fs] != ord("0") else ord("1")
+open("tampered.o","wb").write(b)
+r = json.load(open("fnv1a.rec"))
+r["object"]["sha256"] = hashlib.sha256(b).hexdigest(); r["object"]["size"] = len(b)
+open("tampered.rec","w").write(json.dumps(r, separators=(",",":"), ensure_ascii=False) + "\n")'
+expect_refused "an object whose note names other assembly" "names another tag or assembly" \
+  --check-ast-record=tampered.rec tampered.o
+# Provenance the note does not have: another dialect.
+py '
+import json
+r = json.load(open("fnv1a.rec")); r["source"]["std"] = "c89"
+open("otherstd.rec","w").write(json.dumps(r, separators=(",",":"), ensure_ascii=False) + "\n")'
+expect_refused "a record naming another dialect" "another source, directory, dialect" \
+  --check-ast-record=otherstd.rec fnv1a.o
 # A record whose unit is another unit's, with every digest made consistent:
 # the replayed compilation is not the object's.
 py '
@@ -151,6 +196,10 @@ refused_inv "-###" "-###" -### -c fnv1a.c -o inv.o -fvcc-ast-record=inv.rec
 refused_inv "-MD" "dependency output" -c fnv1a.c -o inv.o -MD -fvcc-ast-record=inv.rec
 refused_inv "-save-temps" "-save-temps" -c fnv1a.c -o inv.o -save-temps -fvcc-ast-record=inv.rec
 refused_inv "an empty name" "needs a file name" -c fnv1a.c -o inv.o -fvcc-ast-record=
+refused_inv "the object to a device" "not a regular file" -c fnv1a.c -o /dev/null -fvcc-ast-record=inv.rec
+if "$cc" -c fnv1a.c -o inv.o -fvcc-ast-record=/dev/null > r.log 2>&1; then fail "invocation: the record to a device accepted"
+elif has -- "not a regular file" < r.log; then pass "invocation: the record to a device refused"
+else fail "invocation: the record to a device: $(tail -2 r.log)"; fi
 # Aliasing a file the build reads or writes: refused, the file intact.
 cp fnv1a.c alias.c
 alias_refused() {  # NAME FILE ARGS...
@@ -163,6 +212,8 @@ alias_refused() {  # NAME FILE ARGS...
 alias_refused "the record over the source" alias.c -c alias.c -o alias.o -fvcc-ast-record=alias.c
 echo '#define UNUSED 1' > hdr.h
 alias_refused "the record over an included header" hdr.h -c fnv1a.c -include hdr.h -o hdr.o -fvcc-ast-record=hdr.h
+echo 'not a record' > notes.txt
+alias_refused "the record over a file that is not a record" notes.txt -c fnv1a.c -o notes.o -fvcc-ast-record=notes.txt
 cp fnv1a.o same.o
 if "$cc" -c fnv1a.c -o same.o -fvcc-ast-record=same.o > r.log 2>&1; then fail "alias: the record over the object accepted"
 else pass "alias: the record over the object refused"; fi
