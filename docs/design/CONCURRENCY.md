@@ -65,13 +65,13 @@ Inputs:
   Operations* (`__atomic` builtins: the orders, and the note that
   `__ATOMIC_CONSUME` is implemented as `__ATOMIC_ACQUIRE`), and observed
   GCC 11.5.0 `-O2` output on x86-64 (section 7.1);
-- the companions, read at these commits: `lean-c-frontend` `82abe900d`
+- the companions, read at these commits (review inputs: the pins when
+  this note was written; the current pins are in `docs/TOOLCHAIN.md`):
+  `lean-c-frontend` `82abe900d`
   (`docs/AST.md`, *Atomic operations*, *Static and thread storage*; its
   PLAN.md on threads and atomics), `lean-verified-asm` `076f3f988`
   (PLAN.md, *Atomics*, *Thread-local access*; STATUS.md), Kraken (the
-  fork) `775e797c4`, **this repository's own pin**, which wins over the
-  `e250fa0bb` that `lean-verified-asm` `076f3f988` pins, since Lake
-  takes one revision per package (`docs/TOOLCHAIN.md`) (`Kraken/Effects.lean`,
+  fork) `775e797c4`, this repository's pin at the time (`Kraken/Effects.lean`,
   `Kraken/X64/Syntax.lean`, `Kraken/X64/Semantics.lean`: `Instr.regular
   … lock`, `MachineData.load`/`store`, `xchg`, `xadd`, `cmpxchg`,
   `mfence`, `fsBase`).
@@ -113,8 +113,10 @@ rows for the SDM sections and the GCC manual section to
   locations (3.14): a scalar object, or a maximal run of adjacent
   non-zero-width bit-fields.
 - **Atomic operations** on lock-free objects (sizes 1, 2, 4 and 8,
-  aligned to their size: `docs/PROFILE.md`, *Atomics and TLS*), as the
-  frontend gives them (`docs/AST.md`, *Atomic operations*): `atomicLoad`,
+  aligned to their size: `docs/PROFILE.md`, *Atomics and TLS*) of the
+  types the sequential atomic rules step (`atomicScalarOk`: integer,
+  pointer and supported floating types of matching size; others are
+  refused, 1.4), as the frontend gives them (`docs/AST.md`, *Atomic operations*): `atomicLoad`,
   `atomicStore`, `atomicExchange`, `atomicRMW`, `atomicCompareExchange`
   (strong and weak, with success and failure orders), and the plain
   operators on `_Atomic` objects, which are `seq_cst` operations.
@@ -238,7 +240,20 @@ anyway; section 5.3 and 7.2 give the argument.
    offset, width). An atomic access that overlaps a location with a
    history, with a different offset or width, is undefined. This is an
    explicit restriction (no clause of C17 applies; GCC documents no
-   meaning for it).
+   meaning for it). **C17's own case is different**: a non-atomic union
+   with `_Atomic` members of different sizes, such as `_Atomic unsigned`
+   and `_Atomic unsigned long`, changes its active member by a store to
+   the other member, which is defined. So for an access through an
+   lvalue of `_Atomic`-qualified type (the label records it, C4a), an
+   overlapping location of another offset or width is another member's
+   object: the access retires the overlapping histories and starts its
+   own location's history, with an initial entry of the current bytes,
+   when every access in the retired histories happens before it, and
+   otherwise it conflicts with them as an access to the same bytes
+   (5.1.2.4p4). The restriction stays for the GNU builtins on ordinary
+   storage. A test stores to each member in turn with `atomic_store` on
+   one thread and expects no `wrong`; another does the two stores on two
+   threads with no ordering and expects the race.
 7. **A compare-exchange needs a writable object even when it fails
    (restriction).** 7.17.7.4p3 calls compare-exchange an atomic
    read-modify-write operation whatever its outcome, and `lock cmpxchg`
@@ -730,6 +745,22 @@ outside the fragment, not given a different meaning.
   `atomic_store` on a four-byte `_Atomic` structure of two `short`s,
   with the refusal's message naming the aggregate; R13 turns that test
   into the positive one of 4.2.
+- **GNU `__atomic` buffer operations on `_Bool` buffers**
+  (`__atomic_load`, `__atomic_store`, `__atomic_exchange`, and
+  `__atomic_compare_exchange`'s desired buffer), until
+  kim-em/lean-c-frontend#154. The pinned frontend lowers them to typed
+  `_Bool` accesses, which are undefined for a byte other than 0 and 1,
+  where GCC copies the byte (`docs/C-SEMANTICS.md`). `_Bool` passes
+  `atomicScalarOk`, so `Intake` keeps a targeted refusal of these forms.
+  The reject test from `tests/lean/IntakeTests.lean` stays, with a
+  buffer holding byte 2 written through an `unsigned char *`.
+- **Inline atomic operations on scalar types the sequential rules do
+  not step**: a type `atomicScalarOk` rejects (`VerifiedCCSpec/C/Value.lean`),
+  such as `_Atomic(float _Complex)` or an `_Atomic` enumeration, though
+  the frontend emits `atomicLoad` for it. `Intake` refuses an inline
+  atomic operation on such a type until a rule for it exists. Reject
+  tests: the driver refuses `atomic_load` on an 8-byte
+  `_Atomic(float _Complex)` and on a 4-byte `_Atomic` enumeration.
 - **Atomic operations on a type that needs a partial-word or mixed
   helper path** (1.2.13): sizes 3, 5, 6, 7 and 9 to 15, and
   power-of-two sizes up to 16 with smaller alignment. This lasts until
@@ -751,8 +782,10 @@ model, completes: the target admits the access with no volatile event
 - **A `volatile atomic_flag` reached through a `void *`** by
   `atomic_flag_clear` or `atomic_flag_test_and_set` (and their
   `_explicit` forms). C17 defines the call (7.17.8.1 and 7.17.8.2 take
-  `volatile atomic_flag *`), but the inline lowering makes an ordinary
-  byte access with no `Event.vol` (R11, 4.2). The fix is
+  `volatile atomic_flag *`), but the inline lowering makes an atomic
+  store or exchange of the flag's byte (`atomicStore`, `atomicExchange`)
+  with no `Event.vol` (R11, 4.2). The access stays atomic; only the
+  event is dropped. The fix is
   kim-em/lean-c-frontend#177: the inline lowering must use the
   parameter's qualified type.
 - **The out-of-line flag calls on a cast-hidden `volatile` flag**, such
@@ -760,6 +793,14 @@ model, completes: the target admits the access with no volatile event
   atomic_flag`. The call reaches the pinned `libatomic` function, which
   makes no `volatile` event (6.2). #177 does not remove this one. It
   stays until the helper interface carries the `volatile` access.
+- **An out-of-line flag function reached through a foreign pointer**:
+  a separately linked component returns `&atomic_flag_clear` (or
+  `atomic_flag_test_and_set`), and a compiled unit calls it on a
+  visibly `volatile atomic_flag`. `Intake` refuses taking these
+  functions' addresses in the units (2.6), but it cannot see a
+  pointer that a foreign component returns. The call is an ordinary
+  atomic access with no `Event.vol` (2.6). This stays until the helper
+  interface carries the `volatile` access.
 - **A `volatile` union member reached through `void *`** by an atomic
   operation, when the union also has a non-`volatile` member of the
   same size at that offset (`union { volatile _Atomic int v; _Atomic
@@ -3344,10 +3385,13 @@ inductive CState where
 `m` is the authoritative memory. For a location with a history, its
 bytes in `m` are those of the last entry of `mo ℓ`. Non-atomic accesses
 read and write `m` directly. In an execution without races, a non-atomic
-read sees the unique visible side effect (5.1.2.4p20 and NOTE 9). For
-a location without a history that is the last write in the
-interleaving; **for an atomic object it is the last entry of its
-modification order**, which `m` holds, and which need not be the last
+read of a non-atomic scalar sees the unique visible side effect
+(5.1.2.4p20 and NOTE 9), which for a location without a history is the
+last write in the interleaving. That rule does not select a write for a
+representation read of an atomic object, such as a `memcpy` of it,
+whose writes need not be ordered with each other. **The model's rule
+for such a read is the last entry of the object's modification
+order**, which `m` holds, and which need not be the last
 write executed: in 5.3's middle-insertion schedule, A's store of `1`
 executes before B's exchange installs `2`, but A's store is last in the
 order, so a race-free `memcpy` of the object after joining both
@@ -3655,6 +3699,7 @@ one follows from the rules above and the paragraphs cited.
 | a store inserted into a release sequence after an acquire read through it | release, relaxed store; acquire; third thread's store | the insertion is not possible | 1.2.3, 3.5 |
 | fence-to-fence | release fence, relaxed store, relaxed load, acquire fence | synchronizes | 7.17.4p2 |
 | release store, release-only RMW reading it, acquire fence | release; `fetch_add` release; acquire fence | synchronizes | 7.17.4p4 |
+| two producers each write a payload and release-store their own flag `1`; a consumer relaxed-loads both flags, and, only if both read `1`, runs one acquire fence and reads both payloads | release, release; relaxed, relaxed; acquire fence | in every execution where both loads read `1`, both payload reads are race-free (`acqPend` joins both snapshots) | 7.17.4p4 |
 | two atomic writers, one non-atomic reader synchronized with one writer | relaxed, relaxed + release flag, acquire | race with the other writer | 5.1.2.4p35 |
 | A's ordinary write of `x`, then A's relaxed GNU atomic store to `x`; B's relaxed GNU atomic load of `x`, unsynchronised | plain, relaxed, relaxed | B races with A's earlier ordinary write, though A's latest access is atomic (the records are kept per kind) | 5.1.2.4p35, 3.2 |
 | free, then reallocation of the region on another thread | `free`, `malloc` | no race on memory written before `free` | 7.22.3p2 |
@@ -3792,7 +3837,13 @@ contents in `Expr.lean` and `Step.lean` through two journalled
 operations, `Mem.ReadBytes` and `Mem.WriteBytes`, or journals the range
 in the rule. A check in its tests lists the uses of `Block.contents`,
 `getBytes` and `setBytes` everywhere, `Mem.lean` included, and fails on
-one outside the journalled operations. A litmus test copies a shared
+one outside the journalled operations, except the listed bookkeeping
+reads that are not accesses of the program: the pointer scan of
+`Mem.Reachable` that `Mem.ExposeClosure` runs at an external call
+reads no object on the program's behalf, so it is exempt and not
+journalled. A test has one thread pass `&shared` to a no-op external
+function while another writes a pointer member of `shared` with no
+ordering, and expects no race. A litmus test copies a shared
 structure as a whole (`dst = shared`) while a peer writes one member
 with no ordering, and expects the race. A regression test journals both ranges of a `memcpy` that leaves
 memory unchanged (copying an object onto an equal one), whose read would
@@ -3976,8 +4027,13 @@ One requirement is new:
   and the **entry's bytes**, not a decoded value (`AtomicUB.value o
   loc bs`), so a decode failure is expressible. The concurrent rule
   chooses the location and an eligible history entry first, plugs the
-  entry's bytes into the view memory as for a load (R3), and goes to
-  `wrong` when the operation is undefined for that entry. Since
+  entry's bytes into the view memory as for a load (R3), **race-checks
+  the read first** (its footprint and origin, as for any atomic read:
+  a race with an environment write is `envWrong`, 3.3), and only then
+  goes to `wrong` when the operation is undefined for that entry. A
+  test has a foreign thread write `INT_MAX` non-atomically to a shared
+  `_Atomic int` and a unit then run `x += 1` with no ordering, and
+  expects `envWrong`, not `wrong`. Since
   undefined behaviour of one execution is enough (4p2), the source goes
   `wrong` if any eligible entry makes the operation undefined.
   Regressions: an atomic load through a dangling pointer goes `wrong`
@@ -4143,10 +4199,15 @@ which is a trusted change:
   C17. The root cause is the frontend: its inline lowering drops the
   qualifier of the parameter type, which C17 makes part of the access
   (kim-em/lean-c-frontend#177). Until #177 is fixed, the inline access
-  is an ordinary byte access with no `Event.vol` (1.4). A regression
+  is the frontend's atomic store or exchange of the flag's byte
+  (`atomicStore`, `atomicExchange`, as for a non-`volatile` flag), with
+  its atomic label and no `Event.vol` (1.4). A regression
   stores `&vflag` into a `void *` and passes it to `atomic_flag_clear`
   and to `atomic_flag_test_and_set`. For each it checks that the
-  program does not go `wrong` and makes no `Event.vol`. This is the first item of the frontend request (11).
+  program does not go `wrong` and makes no `Event.vol`. A two-thread
+  variant has both threads test-and-set the same cast-hidden flag with
+  no other synchronisation, and expects no race and exactly one of them
+  to see the flag clear. This is the first item of the frontend request (11).
 
 ## 5. The target side: x86-TSO over Kraken
 
@@ -4258,9 +4319,9 @@ Steps:
   image records the instructions that lower inline atomic operations,
   the inline flag operations among them, in a table like `vol`. Such an
   instruction may touch a volatile range with no volatile event, and it
-  is matched to the source step's access at that address (its atomic
-  label, or the journalled byte access of the inline flag lowering),
-  neither erased nor matched as a volatile event. The source decides
+  is matched to the source step's atomic label at that address (the
+  inline flag lowering's too, an atomic store or exchange of the flag's
+  byte), neither erased nor matched as a volatile event. The source decides
   the match: a recorded instruction whose source step makes a volatile
   event has no match, so recording a genuine volatile access only makes
   the theorem unprovable. Unrecorded instructions keep the check.
@@ -5363,7 +5424,7 @@ This table is what GCC 11.5.0 emits at `-O2` (observed), what
 |---|---|---|
 | load, any order (`relaxed`, `acquire`, `seq_cst`) | `mov` | reads are not reordered with reads; writes not with older reads |
 | store, `relaxed` or `release` | `mov` | writes are not reordered with writes or older reads |
-| store, `seq_cst` | `xchg` (GCC and the asm library) | `xchg` with memory is locked: it drains the buffer, so a later load cannot pass it |
+| store, `seq_cst` | `xchg` (GCC and the asm library) | `xchg` with memory is locked: it drains the buffer, so a later load cannot pass it; the `xchg` leaves the old value in its register, but an assignment's value is the stored one (6.5.16p3): a regression runs `return (*p = 7);` on an `_Atomic int` holding 3 and checks that it returns 7 and leaves 7 |
 | exchange, any order | `xchg` | locked |
 | fetch-add/sub, any order, and `++`, `--`, `+=`, `-=` on an integer object **other than `_Bool`, whose computation type is an integer type** (6.5.16.2p3: the usual arithmetic conversions of the object's type and the operand's) | `lock xadd` with the operand, **negated** for a subtraction (`atomic_fetch_sub(&x, 3)`, `x -= 3`, `x--`: `movl $-3`/`$-1`, then `lock xaddl`, observed); `xadd` returns the old value, which is the expression's value for the fetch operations and postfix `++`/`--`, while prefix `++`/`--` and compound assignment then add or subtract the operand to give the new value (`x -= 3`: `lock xaddl; subl $3, %eax`; `++x`: `lock xaddl; addl $1, %eax`, GCC 11.5.0 `-O2`, observed); `lock add`/`sub` when the result is unused | locked; regressions with the results used check both the stored value and the expression's value for `x -= 3`, `++x`, `x--` and `atomic_fetch_sub(&x, 3)`; the generic `atomic_fetch_add` wraps on signed overflow (7.17.7.5p3), while overflowing `+=` is undefined (R12): a frontend-to-semantics test runs `atomic_fetch_add` on an `_Atomic int` at `INT_MAX`, which returns `INT_MAX` and stores `INT_MIN` |
 | `atomic_fetch_add`/`atomic_fetch_sub` on a pointer object (GCC's `__atomic_fetch_add`/`__atomic_fetch_sub`: the operand in **bytes**, unscaled, 1.2.16) | add: `lock xaddq` with the operand `n`, `lock addq $n` when the result is unused; sub: the operand **negated**, `movq $-n` then `lock xaddq` (`atomic_fetch_sub(&p, 3)`: `movq $-3, %rax; lock xaddq`, observed), `lock subq $n` when unused; either returns the old value | locked |
