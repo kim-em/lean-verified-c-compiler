@@ -268,7 +268,7 @@ variable {ps : List Program} {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.E
 
 /-- **A step of an operand's lowered code**, other than at a combined
 redex's load: the head's `HeadOK`, lifted through the decomposition. -/
-theorem exprCode_step (hEnter : MidEnterAt fl) (hS : SettingAt fl ps us)
+theorem exprCode_step (hP : StepPartsAt fl) (hEnter : MidEnterAt fl) (hS : SettingAt fl ps us)
     {i S K a' stk' m' e c k a stk m l t' P X n code₀ r n' tail}
     (hx : ExprAtAt fl ps us i S K a' stk' m' a stk m P X) (hinv : InvAt fl ps (.expr e c k a stk m)) (hnc : NotCall S)
     (hns : NoStutter S K) (hmr : MRAt X.E (a'.ctx us) a'.temps m fl e n code₀ r n') (hne : code₀ ≠ [])
@@ -323,7 +323,7 @@ theorem exprCode_step (hEnter : MidEnterAt fl) (hS : SettingAt fl ps us)
   rw [hc] at hcode
   obtain ⟨rfl, hK₁⟩ := cfg_consD (by simpa using hcode) hns
   have henv : NodeEnv X.E (a'.ctx us) (srcL ps) a m := ⟨hAt, rfl, hmi, hinv.pos m rfl⟩
-  have hok := own_headOK (stepPartsAt false) henv hgh hth ho hcomb (by rintro rfl; exact hsh)
+  have hok := own_headOK hP henv hgh hth ho hcomb (by rintro rfl; exact hsh)
   obtain ⟨-, hwr, -⟩ := MRAt.bounds ho.toMR
   obtain ⟨rfl, hstep | ⟨hstuck, rfl⟩⟩ := lcStep_code hsh hnc hst
   rotate_left
@@ -367,7 +367,7 @@ theorem exprMatch_step_of (hP : StepPartsAt fl) (hMid : MidStepAt fl) (hEnter : 
         · subst hne
           simp only [List.nil_append] at hcode
           exact hP.done hS hx hinv hnc hns hmr (hcode ▸ hf) hst
-        · exact exprCode_step hEnter hS hx hinv hnc hns hmr hne hcode hf hst
+        · exact exprCode_step hP hEnter hS hx hinv hnc hns hmr hne hcode hf hst
       · exact hP.dec hS hx hinv hnc hns he ht hd hst
       · exact hP.ready hS hx hinv hnc hns he hr hc hcond hf hst
     · exact hMid hS hA hX hV hi hstk hdc hinv hnc hns hmid hst

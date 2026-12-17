@@ -419,7 +419,7 @@ def CombinedHead : C.RExpr → Prop
 
 /-- **Every head other than a combined redex has `HeadOKAt`**, at either
 flag. -/
-theorem own_headOK {fl : Bool} (hP : StepParts) {k n s rest r n'} (henv : NodeEnv X G L a m) (hg : GR L a k)
+theorem own_headOK {fl : Bool} {fl₀ : Bool} (hP : StepPartsAt fl₀) {k n s rest r n'} (henv : NodeEnv X G L a m) (hg : GR L a k)
     (ht : TRAt Y fl k) (ho : OwnAt X G ρ m fl k n (s :: rest) r n') (hnc : ¬ CombinedHead k) (hh : s ≠ .trap) :
     HeadOKAt L a X G ρ m fl k n s rest r n' := by
   have hA := henv.atom

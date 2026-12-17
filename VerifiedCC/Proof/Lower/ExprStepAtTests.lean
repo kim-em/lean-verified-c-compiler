@@ -25,10 +25,10 @@ slice (`fl = true`):
   (`accessOf_initTy`);
 - sources with a floating condition and a floating initialiser lower at
   the flag, and the intake refuses them without it;
-- a `switch` jumps into a `while` and into a `for` with a floating
-  condition, past the test, along related paths in C and in the
-  lowering at the flag; the `for`'s path resumes at its step, then its
-  test;
+- a `switch` jumps into a `while`, a `for` and a `do` with a floating
+  condition, along related paths in C and in the lowering at the flag;
+  the `for`'s path resumes at its step, then its test, and the `do`'s at
+  its floating test;
 - a `double` member at a nonzero offset is initialised by a `ptrAdd` to
   its offset and a floating `init` of its value's bits, the object's only
   floating `init`.
@@ -115,11 +115,13 @@ def cTag : C.PathFrame → String
 /-- A lowered frame; a `loop` whose body is its test then its body's
 `block` is the lowered `while` (`PathRAt.loopWhile`), and one whose body
 is its test, its body's `block` then its step the lowered `for`
-(`PathRAt.loopForTest`). -/
+(`PathRAt.loopForTest`), and one whose body is its body's `block` then
+its test the lowered `do` (`PathRAt.loopDo`). -/
 def lcTag : Lc.PathFrame → String
   | .seq _ => "seq" | .block => "block"
   | .loop (.seq _ (.seq (.block _) _)) => "loop(test;body;step)"
-  | .loop (.seq _ (.block _)) => "loop(test;body)" | .loop _ => "loop"
+  | .loop (.seq _ (.block _)) => "loop(test;body)" | .loop (.seq (.block _) _) => "loop(body;test)"
+  | .loop _ => "loop"
   | .scope _ => "scope"
 
 def cTgt : Ast.Stmt → String
@@ -197,7 +199,48 @@ body, the step runs once (the `seq` frame's instructions, which store
 `n`), then the loop, whose floating test is false, exits. -/
 #guard sel forSrc 1 = some ((["block", "seq", "loopFor", "block", "seq"], "case 1 1"),
   (["scope", "loop(test;body;step)", "seq", "block", "scope"], "case 1 1"))
-#guard (selSeqs forSrc 1).map (·.map (storesTo 2)) = some [true]
+/-- Whether the instructions add the constant `c` (`n++` adds `1`,
+`n += 10` adds `10`). -/
+def addsConst (c : Nat) (is : List Instr) : Bool :=
+  is.any fun i => match i with | .set _ (.bin .add _ (.const k)) => k.toNat == c | _ => false
+
+/- The `seq` frame is the step `n++`: it adds `1` and stores `n`, and it
+is not the body's `n += 10`. -/
+#guard (selSeqs forSrc 1).map (·.map fun is => storesTo 2 is && addsConst 1 is && !addsConst 10 is) = some [true]
+
+/-- A `case` inside a `do` whose floating test is false, with an
+observable body (`n += 10`). -/
+def doSrc : String :=
+  "int f(int x) { double d = 0; int n = 0; switch (x) { do { case 1: n += 10; } while (d); } return n; }"
+
+#guard lowersAt doSrc = some (true, false)
+
+/-- The `seq` frames of the lowered path the first `switch` of a source's
+first function selects on `v`. -/
+def selSeqStmts (src : String) (v : Int) : Option (List Lc.Stmt) := do
+  let .ok p := parse src | none
+  let .ok u := Lower.unit Target.x86_64_linux p true | none
+  let fn ← u.funcs.head?
+  let lb ← lcSwitch fn.body
+  let (lf, _) ← Lc.selectCase v lb
+  pure (lf.filterMap fun (f : Lc.PathFrame) => match f with | .seq s => some s | _ => none)
+
+/-- Whether a lowered statement is the floating test of a loop: the load
+of the `double` in slot `sl`, then an `ite` on its `ftruth` that leaves
+the loop (`exit 0`) when it is false. -/
+def fltTest (sl : Nat) : Lc.Stmt → Bool
+  | .seq (.instr (.load _ (.slot s) 8)) (.ite (.ftruth _) .skip (.exit 0)) => s == sl
+  | _ => false
+
+/- `switch (x)` on `1` jumps into the `do`'s body, in C (a `loopDo` frame)
+and in the lowering (`PathRAt.loopDo`: the `loop` of the body's `block`
+and the test, then a `seq` of the test, then the body's `block`). After
+the body the continuation runs the floating test of `d` (C17 6.8.5.2p1:
+the test follows each execution of the body), which leaves the loop,
+rather than the body again. -/
+#guard sel doSrc 1 = some ((["block", "seq", "loopDo", "block", "seq"], "case 1 1"),
+  (["scope", "loop(body;test)", "seq", "block", "scope"], "case 1 1"))
+#guard (selSeqStmts doSrc 1).map (·.map (fltTest 1)) = some [true]
 
 /-! ### A floating member at a nonzero offset -/
 
@@ -228,9 +271,10 @@ def memSrc : String := "struct s { int y; double x; }; int f(void) { struct s v 
 offset of `zeroRun_offInit`), then the floating `init`. -/
 #guard (fnInstrs memSrc).map (fltInitAt 8 0x3FF8000000000000 8) = some true
 
-/-- The number of floating `init`s among the instructions. -/
+/-- The number of floating `init`s among the instructions: of a value
+of floating type, whatever its form. -/
 def fltInits (is : List Instr) : Nat :=
-  (is.filter fun i => match i with | .init _ (.fconst _) _ => true | _ => false).length
+  (is.filter fun i => match i with | @Instr.init (.flt _) _ _ _ => true | _ => false).length
 
 /- It is the object's only floating `init`: none stores directly into
 slot `0` (offset `0`, the base, `v.y`'s bytes). -/

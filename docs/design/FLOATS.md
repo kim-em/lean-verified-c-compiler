@@ -1032,8 +1032,10 @@ so are their steps (`MidHAt.step`) and the combined heads' loads
 (`own_enter`, `EnterOK`). When 3b-2f landed, the statements of the
 seams themselves (`MidEnter`, `MidStep`) and the expression match they
 serve (`MidM`, `exprMatch`) were still at `false`. They have since been
-put at the flag (3b-2h2) and proved there (3b-2h4, below); what remains
-for the assembly is the statement simulation and `Lower.correct`.
+put at the flag (3b-2h2) and proved there (3b-2h4, below). What remains
+of floats PR 3b-2 is listed below: the statement simulation, the calls'
+match (`exprMatch_call`, still at `false`), `Lower.correct` and the
+lowering's totality (`Lower.total`) at the flag.
 
 **Status (floats PR 3b-2g, the heads at the flag).** Every head's own
 steps hold at either flag (`HeadOKAt`): the integer heads of
@@ -1151,7 +1153,8 @@ The rest of floats PR 3b-2, and where each assumption is discharged:
   (`SettingAt true`), a matched expression state (`MSAt`), its
   invariant (`InvAt true`) and a target step that is not a call.
   `ExprFacts.step` stays at `false`; at `true` the theorem stands alone,
-  for the assembly. `StepPartsAt`' `done`, `dec`
+  for the assembly. It covers the target's steps other than calls: the
+  calls' match (`exprMatch_call`) is still at `false`. `StepPartsAt`' `done`, `dec`
   and `ready` (`ExprDone`, `ExprDoneCond`, `ExprRet`, `ExprInit`,
   `ExprSwitch`) hold at either flag (`stepPartsAt`), and so do the
   seams (`midStep_holds`, `midEnter_holds`, `exprMatch_step_of`), with
