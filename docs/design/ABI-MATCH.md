@@ -113,7 +113,12 @@ The audit's "bounded stack window" is the restriction of this snapshot to
   clear flag) reachable (Codex's fourth review of PR #230).
   A call in at an address that is no function's is already the environment's
   violation in the C semantics (`EnvViolation`: `¬ CallInTarget`), so the
-  target needs no entry list.
+  target needs no entry list. Such an address has no signature to give
+  shapes. So the shape rule gives it one canonical payload: the only C
+  call in at an address that is no definition's (the middle of a
+  function, say) is `callIn fa [] ops`, with the environment's `ops`
+  checked as now. It is a violation, and it matches the machine call
+  uniquely (Codex's sixth review of PR #230).
 - `retOut`: as now, labelled `.retOut (retState s)`.
 - `exit`, `abort`, `envStep`, `envIdle`: unchanged, apart from the label type.
 
@@ -278,13 +283,16 @@ Notes:
   argument cannot pretend to be an INTEGER where the callee takes a
   `double` read from `%xmm0`, or push later arguments onto the stack
   (Codex's fourth review of PR #230). `ArgsInAt vs a top` is `ArgsAt`
-  for a call in: `unread sse w` matches exactly when that argument's slot
-  in the layout is on the stack and its bytes are not all mapped in the
-  snapshot, or reach `top` or beyond. That last case is a callback whose
-  stack arguments would lie in our suspended caller's frame, which is
-  mapped but not the environment's to pass (Codex's fifth review of PR
-  #230). Every other argument is read as `ArgsAt` reads it. Register slots are always
-  readable. So the matching C event stays unique.
+  for a call in, with a stack slot *readable* when its bytes are all
+  mapped in the snapshot and it lies wholly below `top`. A slot reaching
+  `top` would lie in our suspended caller's frame, which is mapped but not
+  the environment's to pass (Codex's fifth review of PR #230). The two
+  branches are complementary (Codex's sixth review of PR #230):
+  - an ordinary value matches a stack slot only if the slot is readable;
+  - `unread sse w` matches exactly when the slot is not readable.
+
+  Register slots are always readable. So the matching C event stays
+  unique.
   Approved by the coordinator, with three conditions for PR C:
   - **Never produced by C.** A theorem (or test) in PR C shows that no
     C-side step makes an `unread` value: none is ever an argument of an
@@ -297,9 +305,17 @@ Notes:
   - **TRUST.md.** TRUST.md gets a line for it, since it extends the trusted
     `AbiMatch` text. PR C's "Statement change (needs Kim)" section
     describes it.
-  `extCall`s of uncovered types are outside the domain, as now
-  (`noAbiTy`, `VarAggs`). This predicate is the one place the domain is
-  narrowed. Each new case of `AbiMatch` widens it in the same PR.
+  `extCall`s of uncovered types are outside the domain, through the
+  compiler, not the C semantics. The C semantics can emit an `extCall`
+  with a fixed aggregate argument or result. `noAbiTy` only checks
+  floating types and `VarAggs` only variadic arguments, so neither stops
+  it. PR C therefore makes the gate explicit: the compiler refuses a call
+  to an external whose type is not `SigCovered` (the selection's
+  `Sigs.refused`, as for floats). The theorems are about compiled units,
+  so such a unit is outside them by the compiler's refusal (Codex's sixth
+  review of PR #230). `SigCovered` is the one place the domain is
+  narrowed, for calls in and out. Each new case of `AbiMatch` widens it in
+  the same PR.
 
 ## 5. Traces through the relation (`Sem/Behaviour.lean`, trusted defs plus proofs)
 
@@ -488,6 +504,28 @@ label is a `mem` event".
   Varargs.lean. The environment's `va_arg` writes to the caller's `va_list`
   are listed operations on an exposed object. They overwrite the token, so
   the cursor is dead afterwards, as 7.16p3 asks.
+- **The environment's accesses to the `va_list` and its areas** (Codex's
+  sixth review of PR #230). While `vprintf` runs, it reads `gp_offset`
+  and the other fields, and the register save and overflow areas. It
+  writes the fields back. On the machine these are ABI bytes; in C the
+  object holds a token, and the areas are no C object at all. If they were
+  compared as ordinary `ops`, a correct `vprintf` would be unmatchable, or
+  would look like a violation. So `AbiMatch`'s `extRet` case compares
+  `ops` *modulo the `va_list`'s footprint* when the call it answers passed
+  `vaList p rest`. The footprint is the 24 bytes at `p`, and the save-area
+  and overflow-area bytes `VaListAt` located. The machine's operations
+  inside it are dropped before the comparison, and the C side lists none
+  there. `AbiMatch` relates one event at a time, so both events carry what
+  it needs:
+  - the C `extRet` carries the pending call's arguments, which the C
+    semantics has;
+  - the machine `extRet` carries the machine data at the call, which the
+    target keeps in its pending `Ctl.ext` frame. That is a machine fact.
+
+  From these, `VaListAt` recomputes the footprint. The C object is
+  indeterminate after the call (7.16p3), and its token is gone (the cursor
+  is dead), so nothing C does later depends on those bytes. PR F's tests
+  include a `vprintf` whose every read and write matches.
 - **Restriction (new):** a `va_list` that the environment started and passed
   in (a callback or exported `myvprintf(const char *, va_list)`) has no
   cursor, so `va_arg` on it is UB in the model. Today `VaEnvArea` admits it.
@@ -575,9 +613,17 @@ These sizes are lines in the file, not lines to change.
 - **`Main/Compose` (601), `Start` (188), `StartMem` (848):** the composition
   becomes `RefinesBy`, then `Refines`, through `RefinesBy.trans_refines`.
   `mainEntry` becomes `L.addr "main"`.
+- **The inner chain (Lower, Select, Alloc, Destruct, Linearise, Bridge):**
+  its labels stay `C.Event`, compared with `Eq`. But the response-shape
+  rule of §4 must hold at every level (Codex's sixth review of PR #230).
+  Today `Lc.EnvViolation` can emit `.extRet none []` for a pending `int`
+  call and go `envBad`, and the lowering proof (`Proof/Lower/SimEnv`) maps
+  it to the identical C event, which PR C's C semantics no longer has. So
+  PR C makes the same responses impossible in each intermediate
+  language's environment rules, with the same `AbiShape`, and adapts the
+  preservation proofs (`SimEnv` and its counterparts down the chain). The
+  same holds for `callInUncovered` and the canonical non-entry payload.
 - **Untouched:**
-  - the inner chain (Lower, Select, Alloc, Destruct, Linearise, Bridge): its
-    labels stay `C.Event`, compared with `Eq`;
   - the Spike, which uses `Machine.lean`'s own LTS.
 - **Tests:**
   - `OpenTests` (610), `OpenFloatTests` (371) and `OpenVolTests` (923):
