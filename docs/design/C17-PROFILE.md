@@ -541,7 +541,12 @@ unreachable, and decision 52 makes it exact.
   ambiguous-pointer cases). Its only constness check is one
   conservative, object-level rule:
   a zero-length copy is undefined only when every object the pointer
-  may designate is `const`. With a block and an offset only, a pointer
+  may designate is read-only storage, judged by its bytes, not by the
+  qualifier of its own type: an object counts when `ConstAt` holds of
+  all its bits, so an array of `const` elements (`const int a[2]`,
+  which 6.7.3p9 gives no qualifier of its own) counts, and
+  `memcpy((void *)&a, src, 0)` stays undefined as it is today
+  (`constObj` recurses into elements). With a block and an offset only, a pointer
   one past a writable subobject, a pointer to a `const` one after it, a
   pointer to an enclosing object and one to its first member, and an
   interior byte pointer can coincide, so `memcpy((void *)&x, src, 0)`
@@ -551,11 +556,11 @@ unreachable, and decision 52 makes it exact.
   more defined than C17 for a pointer to a `const` member itself, named
   under the convention; decision 52's designated subobject makes it
   exact.
-  `Step.initAgg`'s prefill changes with this: in PR 3 it zeroes only
-  the bytes no step of the initialiser writes any bit of, and those
-  zero writes move into the member stores that make the bytes
-  unspecified (6.2.6.1p6, p7), neither before the initialiser's steps
-  nor in one sweep after them. A union's bytes beyond the initialised
+  `Step.initAgg`'s prefill changes with this. On a re-entry in the
+  same lifetime, in PR 3 it zeroes only the bytes no step of the
+  initialiser writes any bit of, and those zero writes move into the
+  member stores that make the bytes unspecified (6.2.6.1p6, p7),
+  neither before the initialiser's steps nor in one sweep after them. A union's bytes beyond the initialised
   member are zeroed in the step that stores that member; a structure's
   padding is zeroed in the step of the first store into that structure.
   A backward `goto` keeps the object alive (6.2.4p6), so an initialiser
@@ -566,14 +571,22 @@ unreachable, and decision 52 makes it exact.
   initialiser that writes into those bytes after the store keeps its
   write: a later store to another member does not make the nested
   union's tail unspecified again, so no final sweep overwrites it. On
-  the first entry, when no previous pass left bytes to preserve, the
-  uncovered bytes are zeroed before the initialiser's steps, as today,
-  so an initialiser reading them sees a defined zero: `struct S { char
-  c; int n; } s = { ((unsigned char *)&s)[1] == 0, 0 };` reads padding
-  byte 1 as 0 (C17 makes it an unspecified value there, the object's
-  address being taken, so 6.3.2.1p2 does not apply). Only a re-entry,
-  whose bytes the previous pass left, defers the zeroing to the member
-  stores. So a byte
+  the first entry, when no previous pass left bytes to preserve,
+  today's prefill stays: every byte of the object outside its volatile
+  members is zeroed before the initialiser's steps, covered by a step
+  or not, so an initialiser reading any of them sees a defined zero
+  (`struct S { char c; int n; } s = { ((unsigned char *)&s)[1] == 0, 0
+  };` reads padding byte 1 as 0, and `struct S { unsigned char x; } s =
+  { ((unsigned char *)&s)[0] == 0 };` reads byte 0 as 0; C17 gives
+  unspecified values there, the address being taken, so 6.3.2.1p2 does
+  not apply). A volatile member's bytes are not zeroed, so the prefill
+  makes no silent volatile write; a non-volatile read of them is
+  undefined anyway (6.7.3p6). Only a re-entry in the same lifetime (a
+  backward `goto` reaching the declaration again), whose bytes the
+  previous pass left, writes no prefill and zeroes in the member
+  stores; the semantics tells the two apart by a per-object flag set
+  when scope entry allocates the block and cleared by its
+  initialisation. So a byte
   holding an initialised bit-field keeps its bits until the field's
   step (today's `stepsCover` counts such a byte only when the field
   fills it, so PR 3's coverage must count partial bit-field steps too); PR 4, whose bytes have per-bit determinacy, narrows it to
@@ -582,13 +595,12 @@ unreachable, and decision 52 makes it exact.
   volatile member (on a backward jump, `volatile struct S v = { again ?
   v.x + 1 : 41 };` reads the old 41, not a silent zero) and an
   initialiser reading its own object reads what its own steps left.
-  The compiled side follows in the same PR: `C.initPre` and the
-  lowering's `Lower.initPreL`, which emit `.zero #[]` over the whole
-  object today, emit the zero steps of the uncovered bits only, with the
-  member stores that make them unspecified, and
-  `SimStmtMain`'s matching of that loop to the source prefill is redone
-  for them; otherwise the lowered code would write zeros the source no
-  longer writes, breaking the equal-memory simulation.
+  The compiled side meets only first entries: the intake refuses a
+  re-entry in the same lifetime (`slice.goto-reinit`), so `C.initPre`
+  and the lowering's `Lower.initPreL` keep their prefill, narrowed only
+  by the volatile members' bytes (and, with PR 4, by the bits a partial
+  bit-field step covers), and `SimStmtMain`'s matching of that loop to
+  the source prefill follows those two narrowings.
   `Initialise`/`InitAgg` and the other initialisation writes above
   still ask nothing (6.7.9: initialisation is not modification). `objKind`, `localKind` and `constObj` go: the block's
   type says it. **const-members**: `struct { const int k; int x; } s;
