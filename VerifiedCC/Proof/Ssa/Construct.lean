@@ -41,6 +41,15 @@ structure CertOk (c : Cert) : Prop where
   edge : ∀ l b, f.block l = some b → ∀ e ∈ b.term.edges, ∀ cb, f.block e.target = some cb →
     ∀ x ∈ liveIn f e.target, x ∉ cb.params → x ∉ c.phiOf e.target →
       (c.env e.target).get x = (envAfter (c.env l) (c.baseOf l) b.body).get x
+  /-- Non-floating parameters, original and new, have odd versions. -/
+  pver : ∀ q qb, f.block q = some qb → ∀ x ∈ qb.params ++ c.phiOf q, x.1.isFlt = false →
+    (c.env q).get x % 2 = 1
+  /-- No two blocks give a non-floating parameter one version. -/
+  puniq : ∀ q qb q' qb', f.block q = some qb → f.block q' = some qb' → ∀ x ∈ qb.params ++ c.phiOf q,
+    x ∈ qb'.params ++ c.phiOf q' → x.1.isFlt = false → (c.env q).get x = (c.env q').get x → q = q'
+  /-- The entry gives version 0 to every temporary other than its
+  parameters. -/
+  eenv : ∀ eb, f.block f.entry = some eb → ∀ x, x ∉ eb.params → (c.env f.entry).get x = 0
 
 /-! ### Steps 2 and 3 -/
 
@@ -59,6 +68,18 @@ structure Inv (s : St) : Prop where
     ∃ p pb, f.block p = some pb ∧ s.kIn.contains p = true ∧
       (∀ l' b', (l', b') ∈ f.blocks → ∀ e ∈ b'.term.edges, e.target = t → l' = p) ∧
       ∀ x ∈ liveIn f t, x ∉ cb.params → Env.get (envOf s t) x = Env.get (envAfter (envOf s p) (bs.getD p 0) pb.body) x
+  /-- A visited block's non-floating parameters, original and new, have
+  odd versions from the counter's range so far. -/
+  pver : ∀ q qb, f.block q = some qb → s.kIn.contains q = true → ∀ x ∈ qb.params ++ phiS s q,
+    x.1.isFlt = false → ∃ c, c < s.ctr ∧ (envOf s q).get x = 2 * c + 1
+  /-- No two visited blocks give a non-floating parameter one version. -/
+  puniq : ∀ q qb q' qb', f.block q = some qb → f.block q' = some qb' → s.kIn.contains q = true →
+    s.kIn.contains q' = true → ∀ x ∈ qb.params ++ phiS s q, x ∈ qb'.params ++ phiS s q' → x.1.isFlt = false →
+    (envOf s q).get x = (envOf s q').get x → q = q'
+  /-- Once visited, the entry gives version 0 to every temporary other
+  than its parameters. -/
+  eenv : s.kIn.contains f.entry = true → ∀ eb, f.block f.entry = some eb → ∀ x, x ∉ eb.params →
+    (envOf s f.entry).get x = 0
 
 theorem contains_ins {β : Type} {m : Std.HashMap Label β} {k a : Label} {v : β} :
     (m.insert k v).contains a = true ↔ k = a ∨ m.contains a = true := by
@@ -81,10 +102,16 @@ theorem inv_step {s : St} (hs : Inv f bs s) {l : Label} {b : Block} (hb : f.bloc
     (hent : l = f.entry → np = []) (hnew : l ≠ f.entry → (∀ x ∈ liveIn f l, x ∉ b.params → x ∉ np → x.1.isFlt = true) ∨
       ∃ p pb, f.block p = some pb ∧ s.kIn.contains p = true ∧
         (∀ l' b', (l', b') ∈ f.blocks → ∀ e ∈ b'.term.edges, e.target = l → l' = p) ∧
-        ∀ x ∈ liveIn f l, x ∉ b.params → Env.get σ x = Env.get (envAfter (envOf s p) (bs.getD p 0) pb.body) x) :
+        ∀ x ∈ liveIn f l, x ∉ b.params → Env.get σ x = Env.get (envAfter (envOf s p) (bs.getD p 0) pb.body) x)
+    (hσ : ∀ x ∈ b.params ++ np, x.1.isFlt = false → ∃ c, s.ctr ≤ c ∧ c < k ∧ σ.get x = 2 * c + 1)
+    (hk : s.ctr ≤ k) (hσe : l = f.entry → ∀ x, x ∉ b.params → σ.get x = 0) :
     Inv f bs ⟨s.kIn.insert l σ, s.phi.insert l np, k⟩ := by
   have ne_of : ∀ q, s.kIn.contains q = true → l ≠ q := fun q hq e => by subst e; rw [hl] at hq; cases hq
-  refine ⟨?_, ?_, ?_, ?_, ?_⟩
+  have old_of : ∀ q, l ≠ q → (s.kIn.insert l σ).contains q = true → s.kIn.contains q = true := fun q e hq => by
+    rcases contains_ins.mp hq with h | h
+    · exact absurd h e
+    · exact h
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · intro q hq
     rcases contains_ins.mp hq with rfl | hq
     · exact ⟨b, hb⟩
@@ -124,6 +151,38 @@ theorem inv_step {s : St} (hs : Inv f bs s) {l : Label} {b : Block} (hb : f.bloc
       · exact .inl h
       · refine .inr ⟨p, pb, h1, contains_ins.mpr (.inr h2), h3, ?_⟩
         rw [getD_ins_ne (ne_of p h2)]; exact h4
+  · intro q qb hq hc x hx hxf
+    simp only [phiS, envOf] at hx ⊢
+    by_cases e : l = q
+    · subst e; rw [hb] at hq; cases hq
+      rw [getD_ins_self] at hx ⊢
+      obtain ⟨c, -, h2, h3⟩ := hσ x hx hxf
+      exact ⟨c, h2, h3⟩
+    · rw [getD_ins_ne e] at hx ⊢
+      obtain ⟨c, h1, h2⟩ := hs.pver q qb hq (old_of q e hc) x hx hxf
+      exact ⟨c, Nat.lt_of_lt_of_le h1 hk, h2⟩
+  · intro q qb q' qb' hq hq' hc hc' x hx hx' hxf heq
+    simp only [phiS, envOf] at hx hx' heq
+    by_cases e1 : l = q <;> by_cases e2 : l = q'
+    · exact e1.symm.trans e2
+    · subst e1; rw [hb] at hq; cases hq
+      rw [getD_ins_self] at hx heq; rw [getD_ins_ne e2] at hx' heq
+      obtain ⟨c, h1, -, h3⟩ := hσ x hx hxf
+      obtain ⟨c', h1', h2'⟩ := hs.pver q' qb' hq' (old_of q' e2 hc') x hx' hxf
+      simp only [envOf] at h2'; rw [h3, h2'] at heq; omega
+    · subst e2; rw [hb] at hq'; cases hq'
+      rw [getD_ins_self] at hx' heq; rw [getD_ins_ne e1] at hx heq
+      obtain ⟨c, h1, -, h3⟩ := hσ x hx' hxf
+      obtain ⟨c', h1', h2'⟩ := hs.pver q qb hq (old_of q e1 hc) x hx hxf
+      simp only [envOf] at h2'; rw [h3, h2'] at heq; omega
+    · rw [getD_ins_ne e1] at hx heq; rw [getD_ins_ne e2] at hx' heq
+      exact hs.puniq q qb q' qb' hq hq' (old_of q e1 hc) (old_of q' e2 hc') x hx hx' hxf heq
+  · intro hc eb heb x hx
+    simp only [envOf]
+    by_cases e : l = f.entry
+    · rw [← e] at heb ⊢; rw [hb] at heb; cases heb
+      rw [getD_ins_self]; exact hσe e x hx
+    · rw [getD_ins_ne e]; exact hs.eenv (old_of _ e hc) eb heb x hx
 
 /-- A join's new parameters. -/
 abbrev joinPhi (f : Func) (l : Label) (b : Block) : List ATemp :=
@@ -166,13 +225,18 @@ theorem visit_inv (hpn : ∀ l b, f.block l = some b → b.params.Nodup) {s : St
     · exact hs
     · rename_i b hb
       rw [f.index_get] at hb
-      have join : ∀ σ k, Inv f bs ⟨s.kIn.insert l σ, s.phi.insert l (joinPhi f l b), k⟩ := fun σ k =>
-        inv_step hs hb hl' σ _ k (joinPhi_ok (hpn l b hb)) (fun e => by simp [joinPhi, e])
-          (fun hne => .inl (joinPhi_flt hne))
+      have join : Inv f bs ⟨s.kIn.insert l ((b.params ++ joinPhi f l b).foldl addParam ({}, s.ctr)).1,
+          s.phi.insert l (joinPhi f l b), ((b.params ++ joinPhi f l b).foldl addParam ({}, s.ctr)).2⟩ :=
+        inv_step hs hb hl' _ _ _ (joinPhi_ok (hpn l b hb)) (fun e => by simp [joinPhi, e])
+          (fun hne => .inl (joinPhi_flt hne)) (fun x hx hxf => addParams_get_mem (p := (_, s.ctr)) hx hxf)
+          (by rw [addParams_snd]; omega)
+          (fun e x hx => by
+            have hnp : joinPhi f l b = [] := by simp [joinPhi, e]
+            rw [hnp, List.append_nil, addParams_get hx]; simp [Env.get])
       dsimp only
       generalize hq : (predsOf f).getD l [] = ps
       rcases ps with _ | ⟨p, _ | ⟨p', ps⟩⟩
-      · exact join _ _
+      · exact join
       · dsimp only
         by_cases hc : (l != f.entry && s.kIn.contains p) = true
         · rw [ite_eq_left hc]
@@ -180,6 +244,8 @@ theorem visit_inv (hpn : ∀ l b, f.block l = some b → b.params.Nodup) {s : St
           obtain ⟨hne, hcp⟩ := hc
           obtain ⟨pb, hpb⟩ := hs.blk p hcp
           refine inv_step hs hb hl' _ [] _ ⟨by simpa using hpn l b hb, by simp⟩ (fun _ => rfl) (fun _ => .inr ⟨p, pb, hpb, hcp, ?_, ?_⟩)
+            (fun x hx hxf => addParams_get_mem (p := (_, s.ctr)) (by simpa using hx) hxf) (by rw [addParams_snd]; omega)
+            (fun e => absurd e hne)
           · intro l' b' hl'b e he het
             have := mem_predsOf hl'b he
             rw [het, hq] at this
@@ -193,8 +259,8 @@ theorem visit_inv (hpn : ∀ l b, f.block l = some b → b.params.Nodup) {s : St
               simp only [Std.HashSet.contains_ofList, List.contains_iff_mem]
               rw [Std.HashMap.getD_eq_getD_getElem?, inherit_getElem, ite_eq_left ⟨hx, hxp⟩, defsOf_getD hpb]
               simp [hfl]
-        · rw [ite_eq_right hc]; exact join _ _
-      · exact join _ _
+        · rw [ite_eq_right hc]; exact join
+      · exact join
 
 theorem visit_contains (live : Label → List ATemp) (pm : Std.HashMap Label (List Label))
     (ld : Std.HashMap Label Env) (s : St) (l q : Label) :
@@ -247,7 +313,8 @@ theorem fold_inv (hpn : ∀ l b, f.block l = some b → b.params.Nodup) :
 
 theorem inv_empty (hpn : ∀ l b, f.block l = some b → b.params.Nodup) : Inv f bs ⟨{}, {}, 0⟩ :=
   ⟨fun q h => by simp at h, fun q _ => by simp [phiS], by simp [phiS],
-    fun l b hb => ⟨by simpa [phiS] using hpn l b hb, by simp [phiS]⟩, fun t cb _ h => by simp at h⟩
+    fun l b hb => ⟨by simpa [phiS] using hpn l b hb, by simp [phiS]⟩, fun t cb _ h => by simp at h,
+    fun _ _ _ h => by simp at h, fun _ _ _ _ _ _ h => by simp at h, fun h => by simp at h⟩
 
 /-- **Steps 2 and 3 give a consistent certificate.** -/
 theorem initCert_ok (hpn : ∀ l b, f.block l = some b → b.params.Nodup)
@@ -262,7 +329,14 @@ theorem initCert_ok (hpn : ∀ l b, f.block l = some b → b.params.Nodup)
       simp only [order]
       exact List.mem_append_right _ (List.mem_map.mpr ⟨(l, b), Func.block_mem hb, rfl⟩)
     exact fold_contains _ _ _ _ _ _ (.inr ⟨hm, by simp [hb]⟩)
-  refine ⟨rfl, rfl, fun l hb => hI.unvis l ?_, hI.entry, fun l b hb => hI.params l b hb, ?_⟩
+  refine ⟨rfl, rfl, fun l hb => hI.unvis l ?_, hI.entry, fun l b hb => hI.params l b hb, ?_,
+    fun q qb hq x hx hxf => by
+      obtain ⟨k, -, hk⟩ := hI.pver q qb hq (hcov _ _ hq) x hx hxf
+      show Env.get (envOf _ q) x % 2 = 1
+      rw [hk]; omega,
+    fun q qb q' qb' hq hq' x hx hx' hxf heq =>
+      hI.puniq q qb q' qb' hq hq' (hcov _ _ hq) (hcov _ _ hq') x hx hx' hxf heq,
+    fun eb heb x hx => hI.eenv (hcov _ _ heb) eb heb x hx⟩
   · apply Bool.eq_false_iff.mpr
     intro h
     obtain ⟨_, h'⟩ := hI.blk l h; rw [hb] at h'; cases h'
@@ -489,12 +563,46 @@ theorem occ_removeAt {c : Cert} {occ : Occ} {l : Label} {x : ATemp} {kp v : Nat}
 
 /-- **Removing a trivial parameter keeps the certificate consistent.** -/
 theorem removeAt_ok {c : Cert} {occ : Occ} (hc : CertOk f bs c) (ho : OccOk c occ) {l : Label} {x : ATemp}
-    {v : Nat} (hkp : (c.env l).get x % 2 = 1) (hxf : x.1.isFlt = false)
+    {v : Nat} (hxl : x ∈ c.phiOf l) (hkp : (c.env l).get x % 2 = 1) (hxf : x.1.isFlt = false)
     (hv : trivialVal ((c.env l).get x) (((predsOf f).getD l []).map fun q => kOutFast c (defsOf f bs) q x) = some v) :
     CertOk f bs (removeAt c occ l x ((c.env l).get x) v).1 ∧
       OccOk (removeAt c occ l x ((c.env l).get x) v).1 (removeAt c occ l x ((c.env l).get x) v).2 := by
   obtain ⟨hvk, hws⟩ := trivialVal_spec hv
-  refine ⟨⟨hc.base, hc.modN, ?_, ?_, ?_, ?_⟩, occ_removeAt hxf hkp hvk ho⟩
+  obtain ⟨lb, hlb⟩ : ∃ lb, f.block l = some lb := by
+    cases h : f.block l with
+    | none => rw [hc.nophi l h] at hxl; cases hxl
+    | some lb => exact ⟨lb, rfl⟩
+  -- A remaining parameter keeps its version: only `l`'s parameter for `x`
+  -- has version `kp` for `x`, and it is gone.
+  have hold : ∀ q qb, f.block q = some qb → ∀ y ∈ qb.params ++ (removeAt c occ l x ((c.env l).get x) v).1.phiOf q,
+      y ∈ qb.params ++ c.phiOf q ∧
+        ((removeAt c occ l x ((c.env l).get x) v).1.env q).get y = (c.env q).get y := by
+    intro q qb hq y hy
+    rw [phiOf_removeAt] at hy
+    have hy' : y ∈ qb.params ++ c.phiOf q := by
+      split at hy
+      · rename_i e; subst e
+        exact List.mem_append.mpr ((List.mem_append.mp hy).imp id List.mem_of_mem_erase)
+      · exact hy
+    refine ⟨hy', ?_⟩
+    rw [env_removeAt hkp hvk ho, get_subE hxf]
+    split
+    · rename_i e; subst e
+      simp only [subK]
+      split
+      · rename_i heq
+        exfalso
+        have hql : q = l := hc.puniq q qb l lb hq hlb y hy' (List.mem_append_right _ hxl) hxf heq
+        subst hql
+        rw [hlb] at hq; cases hq
+        have hnd := (hc.params q lb hlb).1
+        rw [ite_eq_left rfl] at hy
+        rcases List.mem_append.mp hy with h | h
+        · exact (List.nodup_append.mp hnd).2.2 _ h _ hxl rfl
+        · exact (List.Nodup.not_mem_erase (hnd.sublist (List.sublist_append_right _ _))) h
+      · rfl
+    · rfl
+  refine ⟨⟨hc.base, hc.modN, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩, occ_removeAt hxf hkp hvk ho⟩
   · intro q hq
     rw [phiOf_removeAt]
     split
@@ -542,13 +650,38 @@ theorem removeAt_ok {c : Cert} {occ : Occ} (hc : CertOk f bs c) (ho : OccOk c oc
         rw [htl]
         exact fun h => hyf (List.mem_erase_of_ne hyx |>.mpr h)
       · exact hyf
+  · intro q qb hq y hy hyf
+    obtain ⟨hy', he⟩ := hold q qb hq y hy
+    rw [he]; exact hc.pver q qb hq y hy' hyf
+  · intro q qb q' qb' hq hq' y hy hy' hyf heq
+    obtain ⟨h1, e1⟩ := hold q qb hq y hy
+    obtain ⟨h2, e2⟩ := hold q' qb' hq' y hy'
+    rw [e1, e2] at heq
+    exact hc.puniq q qb q' qb' hq hq' y h1 h2 hyf heq
+  · intro eb heb y hy
+    rw [env_removeAt hkp hvk ho]
+    by_cases hyf : y.1.isFlt
+    · simp [Env.get, hyf]
+    rw [get_subE hxf]
+    have h0 := hc.eenv eb heb y hy
+    split
+    · rename_i e; subst e
+      rw [h0]; simp only [subK]
+      split
+      · omega
+      · rfl
+    · exact h0
 
 theorem CertOk.congr {c c' : Cert} (hN : c'.N = c.N) (hb : c'.base = c.base) (hk : c'.kIn = c.kIn)
     (hp : ∀ q, c'.phiOf q = c.phiOf q) (h : CertOk f bs c) : CertOk f bs c' := by
   have he : ∀ q, c'.env q = c.env q := fun q => by simp only [Cert.env, hk]
   have hbo : ∀ q, c'.baseOf q = c.baseOf q := fun q => by simp only [Cert.baseOf, hb]
   refine ⟨hb.trans h.base, hN.trans h.modN, fun l hl => (hp l).trans (h.nophi l hl), (hp _).trans h.entry,
-    fun l b hl => by rw [hp]; exact h.params l b hl, ?_⟩
+    fun l b hl => by rw [hp]; exact h.params l b hl, ?_,
+    fun q qb hq x hx hxf => by rw [hp] at hx; rw [he]; exact h.pver q qb hq x hx hxf,
+    fun q qb q' qb' hq hq' x hx hx' hxf heq => by
+      rw [hp] at hx hx'; rw [he, he] at heq; exact h.puniq q qb q' qb' hq hq' x hx hx' hxf heq,
+    fun eb heb x hx => by rw [he]; exact h.eenv eb heb x hx⟩
   intro l b hl e he' cb hcb x hx hxp hxf
   rw [he, he, hbo]
   exact h.edge l b hl e he' cb hcb x hx hxp (by rwa [hp] at hxf)
@@ -578,6 +711,13 @@ theorem foldl_inv {α β : Type} (g : β → α → β) (I : β → Prop) (h : �
   | [], _, hs => hs
   | a :: L, s, hs => foldl_inv g I h L (g s a) (h s a hs)
 
+/-- `foldl_inv` with an invariant that also sees the elements still to
+come. -/
+theorem foldl_inv_suf {α β : Type} (g : β → α → β) (I : List α → β → Prop)
+    (h : ∀ s a L, I (a :: L) s → I L (g s a)) : ∀ (L : List α) (s : β), I L s → I [] (L.foldl g s)
+  | [], _, hs => hs
+  | a :: L, s, hs => foldl_inv_suf g I h L (g s a) (h s a L hs)
+
 /-- **A block's removals keep the certificate consistent**: over the
 fold, the certificate with the parameters removed so far dropped from
 `l`'s list is consistent. -/
@@ -591,27 +731,36 @@ theorem removeBlock_ok {p : Cert × Occ} (hc : CertOk f bs p.1) (ho : OccOk p.1 
   unfold removeBlock
   dsimp only
   generalize hxs : p.1.phiOf l = xs at hnd ⊢
-  let I : (Cert × Occ) × Std.HashSet ATemp → Prop := fun s =>
-    CertOk f bs (setPhi s.1.1 l (xs.filter fun y => !s.2.contains y)) ∧ OccOk s.1.1 s.1.2
-  have h0 : I (p, {}) := by
-    refine ⟨CertOk.congr (c := p.1) rfl rfl rfl (fun q => ?_) hc, ho⟩
+  -- The temporaries still to come are in `xs`, distinct and not removed yet.
+  let I : List ATemp → (Cert × Occ) × Std.HashSet ATemp → Prop := fun L s =>
+    (CertOk f bs (setPhi s.1.1 l (xs.filter fun y => !s.2.contains y)) ∧ OccOk s.1.1 s.1.2) ∧
+      L.Nodup ∧ ∀ y ∈ L, y ∈ xs ∧ s.2.contains y = false
+  have h0 : I xs (p, {}) := by
+    refine ⟨⟨?_, ho⟩, hnd, fun y hy => ⟨hy, by simp⟩⟩
+    refine CertOk.congr (c := p.1) rfl rfl rfl (fun q => ?_) hc
     simp only [setPhi, Cert.phiOf, Std.HashMap.getD_insert, Std.HashSet.contains_empty, Bool.not_false]
     by_cases e : l = q
     · subst e; simp only [beq_self_eq_true, ↓reduceIte]
       rw [List.filter_eq_self.mpr (fun _ _ => rfl)]; exact hxs.symm
     · have : (l == q) = false := by simpa using e
       simp only [this, Bool.false_eq_true, ↓reduceIte]
-  have step : ∀ (s : (Cert × Occ) × Std.HashSet ATemp) (x : ATemp), I s →
-      I ((tryRemove (predsOf f) (defsOf f bs) s.1 l x).1,
+  have step : ∀ (s : (Cert × Occ) × Std.HashSet ATemp) (x : ATemp) L, I (x :: L) s →
+      I L ((tryRemove (predsOf f) (defsOf f bs) s.1 l x).1,
         if (tryRemove (predsOf f) (defsOf f bs) s.1 l x).2 then s.2.insert x else s.2) := by
-    rintro ⟨⟨c, occ⟩, R⟩ x ⟨hI, hO⟩
-    dsimp only at hI hO ⊢
+    rintro ⟨⟨c, occ⟩, R⟩ x L ⟨⟨hI, hO⟩, hL, hLm⟩
+    dsimp only at hI hO hLm ⊢
+    obtain ⟨hxL, hLnd⟩ := List.nodup_cons.mp hL
     rcases tryRemove_cases (predsOf f) (defsOf f bs) c occ l x with h | ⟨v, hkp, hxf, hv, h⟩
-    · rw [h]; exact ⟨hI, hO⟩
+    · rw [h]
+      exact ⟨⟨hI, hO⟩, hLnd, fun y hy => hLm y (List.mem_cons_of_mem _ hy)⟩
     · rw [h]
       dsimp only [ite_true]
+      obtain ⟨hxs, hxR⟩ := hLm x List.mem_cons_self
+      have hxl : x ∈ (setPhi c l (xs.filter fun y => !R.contains y)).phiOf l := by
+        simp only [setPhi, Cert.phiOf, Std.HashMap.getD_insert_self]
+        exact List.mem_filter.mpr ⟨hxs, by simp [hxR]⟩
       have hr := removeAt_ok (c := setPhi c l (xs.filter fun y => !R.contains y)) (occ := occ) hI
-        (OccOk.congr rfl hO) (l := l) (x := x) hkp hxf hv
+        (OccOk.congr rfl hO) (l := l) (x := x) hxl hkp hxf hv
       have hF : ((setPhi c l (xs.filter fun y => !R.contains y)).phiOf l).erase x =
           xs.filter fun y => !(R.insert x).contains y := by
         simp only [setPhi, Cert.phiOf, Std.HashMap.getD_insert_self]
@@ -624,14 +773,19 @@ theorem removeBlock_ok {p : Cert × Occ} (hc : CertOk f bs p.1) (ho : OccOk p.1 
         · have h1 : (x == y) = false := by simpa using Ne.symm e
           have h2 : (y != x) = true := by simpa using e
           simp [h1, h2]
-      refine ⟨CertOk.congr (c := (removeAt (setPhi c l (xs.filter fun y => !R.contains y)) occ l x
-        ((c.env l).get x) v).1) rfl rfl rfl (fun q => ?_) hr.1, OccOk.congr rfl hr.2⟩
-      simp only [removeAt, setPhi, substAt, Cert.phiOf, Std.HashMap.getD_insert] at hF ⊢
-      by_cases e : l = q
-      · subst e; simp only [beq_self_eq_true, ↓reduceIte] at hF ⊢; exact hF.symm
-      · have : (l == q) = false := by simpa using e
-        simp only [this, Bool.false_eq_true, ↓reduceIte]
-  have := foldl_inv _ I step xs (p, {}) h0
+      refine ⟨⟨CertOk.congr (c := (removeAt (setPhi c l (xs.filter fun y => !R.contains y)) occ l x
+        ((c.env l).get x) v).1) rfl rfl rfl (fun q => ?_) hr.1, OccOk.congr rfl hr.2⟩, hLnd, fun y hy => ?_⟩
+      · simp only [removeAt, setPhi, substAt, Cert.phiOf, Std.HashMap.getD_insert] at hF ⊢
+        by_cases e : l = q
+        · subst e; simp only [beq_self_eq_true, ↓reduceIte] at hF ⊢; exact hF.symm
+        · have : (l == q) = false := by simpa using e
+          simp only [this, Bool.false_eq_true, ↓reduceIte]
+      · obtain ⟨h1, h2⟩ := hLm y (List.mem_cons_of_mem _ hy)
+        refine ⟨h1, ?_⟩
+        have hyx : y ≠ x := fun e => hxL (e ▸ hy)
+        have h2' : y ∉ R := by simpa using h2
+        simpa using ⟨Ne.symm hyx, h2'⟩
+  have := (foldl_inv_suf _ I (fun s a L h => step s a L h) xs (p, {}) h0).1
   exact ⟨this.1, OccOk.congr rfl this.2⟩
 
 theorem removePass_ok (labels : List Label) {p : Cert × Occ} (h : CertOk f bs p.1) (ho : OccOk p.1 p.2) :

@@ -247,6 +247,7 @@ import VerifiedCC.Proof.Ssa.Construct
 import VerifiedCC.Proof.Ssa.Correct
 import VerifiedCC.Proof.Ssa.Preserve
 import VerifiedCC.Proof.Ssa.Fresh
+import VerifiedCC.Proof.Ssa.Form
 import VerifiedCC.IR.Cfg.LtsTests
 import VerifiedCC.Proof.Lower.Syms
 import VerifiedCC.Proof.Lower.SymsUnique
