@@ -80,7 +80,8 @@ gap:
   ruling), each a C17-defined use, a GNU extension or a runtime
   precondition, left out because the first implementation PRs do not
   need it: `volatile`-qualified atomic types
-  and atomic operations through `volatile` pointers (N1); union types
+  and atomic operations through pointers to `volatile`-qualified
+  objects or buffers (N1); union types
   with an `_Atomic` member, and, in a unit with atomic operations,
   union types with a `volatile` member (N2); the GNU `__atomic` and
   `__sync` builtins on objects whose type is not `_Atomic` (N3); atomic
