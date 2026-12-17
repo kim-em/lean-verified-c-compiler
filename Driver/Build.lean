@@ -621,22 +621,72 @@ def probeEnv : Array (String × Option String) := CUnit.replayClearedEnv.toArray
 `__PIE__`, `__pic__`, `__PIC__` (`Frontend.pieMacros`). -/
 def pieMacroList : List String := ["__pie__", "__PIE__", "__pic__", "__PIC__"]
 
+/-- The prerequisites of a rule (`firstRule`): its text after the first
+colon not escaped by a backslash, so that a target `foo\:` (`-MT
+'foo\: bar'`) is not split (#187's twenty-third review). -/
+def ruleBody (r : String) : String :=
+  let rec go : List Char → List Char
+    | '\\' :: _ :: rest => go rest
+    | ':' :: rest => rest
+    | _ :: rest => go rest
+    | [] => []
+  String.ofList (go r.toList)
+
+/-- One step of the literal scan of `joinCommentLines` and `dumpCanon`
+in text: the state after `c` when `c` is not white space nor starts a
+comment (2 for a string literal, 3 for a character literal, else 0), and
+whether a preprocessing number continues (`num`) and an identifier or
+number character was last (`idc`). A `'` in a number is C23's digit
+separator, not a character literal (6.4.8; #187's twenty-third
+review). -/
+def litStep (num idc : Bool) (c : Char) : Nat × Bool × Bool :=
+  if c == '"' then (2, false, false)
+  else if c == '\'' then if num then (0, true, true) else (3, false, false)
+  else if c.isDigit then (0, num || !idc, true)
+  else if c.isAlphanum || c == '_' then (0, num, true)
+  else if c == '.' then (0, num || !idc, true)
+  else (0, false, false)
+
 /-- gcc's `-dM` dump with the line breaks inside its comments (kept by
 `-CC`; a carriage return too) made spaces, so that each definition is
 one line (#187's twenty-second review). A literal ends at its line's
 end. -/
-def joinCommentLines (s : String) : String := String.ofList (go 0 s.toList)
+def joinCommentLines (s : String) : String := String.ofList (go 0 false false s.toList)
 where
   /-- `st`: 0 in text, 1 in a comment, 2 in a string literal, 3 in a
-  character literal. -/
-  go : Nat → List Char → List Char
-  | _, [] => []
-  | 0, '/' :: '*' :: r => '/' :: '*' :: go 1 r
-  | 1, '*' :: '/' :: r => '*' :: '/' :: go 0 r
-  | 1, c :: r => (if c == '\n' || c == '\r' then ' ' else c) :: go 1 r
-  | 0, c :: r => c :: go (if c == '"' then 2 else if c == '\'' then 3 else 0) r
-  | st, '\\' :: d :: r => '\\' :: d :: go (if d == '\n' then 0 else st) r
-  | st, c :: r => c :: go (if c == '\n' || (st == 2 && c == '"') || (st == 3 && c == '\'') then 0 else st) r
+  character literal (`litStep`). -/
+  go : Nat → Bool → Bool → List Char → List Char
+  | _, _, _, [] => []
+  | 0, _, _, '/' :: '*' :: r => '/' :: '*' :: go 1 false false r
+  | 1, _, _, '*' :: '/' :: r => '*' :: '/' :: go 0 false false r
+  | 1, _, _, c :: r => (if c == '\n' || c == '\r' then ' ' else c) :: go 1 false false r
+  | 0, num, idc, c :: r => let (st, n, i) := litStep num idc c; c :: go st n i r
+  | st, _, _, '\\' :: d :: r => '\\' :: d :: go (if d == '\n' then 0 else st) false false r
+  | st, _, _, c :: r => c :: go (if c == '\n' || (st == 2 && c == '"') || (st == 3 && c == '\'') then 0 else st) false false r
+
+/-- A definition's text as `pieDump?` reads it, compared without its
+comments (kept by `-CC`) and with each run of white space one space,
+outside string and character literals (C17 5.1.1.2p1, phase 3: a
+comment is white space; `litStep`), its trailing white space dropped
+(#187's twenty-first review). Fuel: the text's length, one character a
+step. -/
+def dumpCanon (s : String) : String :=
+  String.ofList ((go (s.length + 1) 0 false false false s.toList).reverse.dropWhile (· == ' ')).reverse
+where
+  /-- `st`: 0 in text, 1 in a comment, 2 in a string literal, 3 in a
+  character literal; `sp`: the last character given is a space. -/
+  go : Nat → Nat → Bool → Bool → Bool → List Char → List Char
+  | 0, _, _, _, _, _ => []
+  | _, _, _, _, _, [] => []
+  | k + 1, 0, sp, _, _, '/' :: '*' :: r => (if sp then [] else [' ']) ++ go k 1 true false false r
+  | k + 1, 1, sp, _, _, '*' :: '/' :: r => go k 0 sp false false r
+  | k + 1, 1, sp, _, _, _ :: r => go k 1 sp false false r
+  | k + 1, 0, sp, num, idc, c :: r =>
+    if c == ' ' || c == '\t' || c == '\x0c' || c == '\x0b' then (if sp then [] else [' ']) ++ go k 0 true false false r
+    else let (st, n, i) := litStep num idc c; c :: go k st false n i r
+  | k + 1, st, _, _, _, '\\' :: d :: r => '\\' :: d :: go k st false false false r
+  | k + 1, st, _, _, _, c :: r =>
+    c :: go k (if (st == 2 && c == '"') || (st == 3 && c == '\'') then 0 else st) false false false r
 
 /-- **The definitions of the PIE macros in the host gcc's preprocessor**
 (`pieMacroList`, each the text after its name in gcc's dump: its
@@ -678,28 +728,6 @@ def firstRule (s : String) : String :=
     | [] => []
     | l :: ls => if l.endsWith "\\" then l :: go ls else [l]
   "\n".intercalate (go (s.splitOn "\n"))
-
-/-- A definition's text as `pieDump?` reads it, compared without its
-comments (kept by `-CC`) and with each run of white space one space,
-outside string and character literals (C17 5.1.1.2p1, phase 3: a
-comment is white space), its trailing white space dropped (#187's
-twenty-first review). Fuel: the text's length, one character a step. -/
-def dumpCanon (s : String) : String :=
-  String.ofList ((go (s.length + 1) 0 false s.toList).reverse.dropWhile (· == ' ')).reverse
-where
-  /-- `st`: 0 in text, 1 in a comment, 2 in a string literal, 3 in a
-  character literal; `sp`: the last character given is a space. -/
-  go : Nat → Nat → Bool → List Char → List Char
-  | 0, _, _, _ => []
-  | _, _, _, [] => []
-  | k + 1, 0, sp, '/' :: '*' :: r => (if sp then [] else [' ']) ++ go k 1 true r
-  | k + 1, 1, sp, '*' :: '/' :: r => go k 0 sp r
-  | k + 1, 1, sp, _ :: r => go k 1 sp r
-  | k + 1, 0, sp, c :: r =>
-    if c == ' ' || c == '\t' || c == '\x0c' || c == '\x0b' then (if sp then [] else [' ']) ++ go k 0 true r
-    else c :: go k (if c == '"' then 2 else if c == '\'' then 3 else 0) false r
-  | k + 1, st, _, '\\' :: d :: r => '\\' :: d :: go k st false r
-  | k + 1, st, _, c :: r => c :: go k (if (st == 2 && c == '"') || (st == 3 && c == '\'') then 0 else st) false r
 
 /-- The PIE level of the four macros' definitions: the level in each, or
 none of them (#187's fifteenth review). -/
@@ -2254,7 +2282,15 @@ def pieLevelOf (o : Options) : IO (Nat × List String) := do
           | .error e => readErr e
       if vs.map (·.map dumpCanon) != want.map (·.map dumpCanon) then die (pieSpecsMsg n vs)
       if ← System.FilePath.pathExists d then
-        reads := reads ++ (makePrereqs (firstRule (← IO.FS.readFile d))).filter (· != "/dev/null")
+        let s ← IO.FS.readFile d
+        -- After the first rule only `-MP`'s phony rules (`HEADER:`); any
+        -- other line is a name the file cannot spell (a newline in a
+        -- directory; #187's twenty-third review).
+        let r := firstRule s
+        let rest := ((s.drop r.length).toString.splitOn "\n").filter (·.trimAscii.toString != "")
+        unless rest.all (·.trimAscii.toString.endsWith ":") do
+          die "lean-cc: cannot identify the headers the host gcc's preprocessor reads for its compile default (a name the dependency output cannot spell, such as one with a newline); not supported"
+        reads := reads ++ (makePrereqs ("lean-cc-probe: " ++ ruleBody r)).filter (· != "/dev/null")
     -- Each must be a file: a name the dependency file cannot spell (a
     -- newline in a directory) is no read the build can protect (#187's
     -- twenty-first review), as for the alias scan (`inputReads`).

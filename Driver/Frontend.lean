@@ -261,6 +261,10 @@ def frontendOptions (o : Options) : Except String CFrontend.Options := do
   -- eighteenth review).
   if let some v := (undefOperands o.cppArgs.toList).find? openComment then
     throw s!"lean-cc: -U '{v}': unterminated comment, which gcc refuses"
+  -- An invalid universal character name on the line (#187's
+  -- twenty-third review).
+  if let some v := (undefOperands o.cppArgs.toList).find? badUcn then
+    throw s!"lean-cc: -U '{v}': a universal character name C17 6.4.3p2 forbids, which gcc refuses"
 
   if let some (a, n) := reservedMacroArg? o.cppArgs.toList then
     throw s!"lean-cc: '{a}' is not supported with C input: lean-c-frontend defines '{n}' itself (in its __lean_cfront_features.h, read after the command line), so the option would be overridden"

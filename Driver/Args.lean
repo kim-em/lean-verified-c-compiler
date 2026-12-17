@@ -542,6 +542,33 @@ where
   | st, _ :: rest => go st rest
   | st, [] => st == 1
 
+/-- Whether `v` holds, outside comments and literals, a complete
+universal character name that C17 6.4.3p2 forbids (a character below
+U+00A0 other than `$`, `@` and `` ` ``, a surrogate, or one beyond
+U+10FFFF): gcc refuses such a `-U` operand, wherever on the line
+(#187's twenty-third review). `st` as in `openComment`. -/
+def badUcn (v : String) : Bool := go 0 v.toList
+where
+  bad (cs : List Char) : Bool :=
+    cs.all Char.isHexDigit &&
+      let n := hexValue cs
+      (n < 0xA0 && n != 0x24 && n != 0x40 && n != 0x60) || (0xD800 ≤ n && n ≤ 0xDFFF) || n > 0x10FFFF
+  go : Nat → List Char → Bool
+  | 0, '\\' :: 'u' :: a :: b :: c :: d :: rest => bad [a, b, c, d] || go 0 rest
+  | 0, '\\' :: 'U' :: a :: b :: c :: d :: e :: f :: g :: h :: rest => bad [a, b, c, d, e, f, g, h] || go 0 rest
+  | 0, '/' :: '*' :: rest => go 1 rest
+  | 0, '/' :: '/' :: _ => false
+  | 0, '\n' :: _ | 0, '\r' :: _ => false
+  | 0, '"' :: rest => go 2 rest
+  | 0, '\'' :: rest => go 3 rest
+  | 1, '*' :: '/' :: rest => go 0 rest
+  | 2, '\\' :: _ :: rest => go 2 rest
+  | 3, '\\' :: _ :: rest => go 3 rest
+  | 2, '"' :: rest => go 0 rest
+  | 3, '\'' :: rest => go 0 rest
+  | st, _ :: rest => go st rest
+  | _, [] => false
+
 /-- The text of `v` after its leading white space (blanks, tabs, form
 feeds, vertical tabs) and `/* */` comments, which are white space too
 (C17 5.1.1.2p1, phase 3). -/
