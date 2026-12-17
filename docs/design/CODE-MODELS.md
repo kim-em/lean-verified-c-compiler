@@ -1002,20 +1002,27 @@ names another, and that PR may refine, merge or replace them.
   level, and a C state has neither the caller's `%rsp` nor the lowest
   address our frames reach. So the draft separates two checks. The
   source contract checks object lifetimes: an announcement must not
-  overlap a live source object, and it must lie outside the stack ranges
-  of the active calls. Those ranges are event data, not machine state.
-  A call in carries its stack top (the caller's `%rsp`, chosen by the
-  environment). A call out to a host function carries the stack
-  pointer at that call, which bounds the calling frames from below. The
-  source event admits any such value in the stack, and the simulation
-  fixes it to the machine's, as it fixes other compiler-chosen
-  addresses. The source environment specification is then a function
-  of the source trace, so two runs with the same trace give the
-  environment the same freedom. The machine checks frame ranges: the
-  open LTS's `alloc` and `Scribble` guards test the same ranges, read
-  off the machine's events. The simulation relates the two through the
-  shared event data, and it shows that the machine's frames stay
-  within the ranges the events announce. This is part of the proposed
+  overlap a live source object. The stack ranges of the active calls
+  are a layout witness carried with the trace. They are not part of the
+  events that source contracts read: `Contract.allowed` and
+  `Contract.pre` see the event log with the witness projected out, so a
+  contract's answer cannot change when a spill or a frame layout moves
+  the stack pointer. A call in's witness is its stack top, the caller's
+  `%rsp`, chosen by the environment. A call out's witness is that
+  call's `rsp + 8`, the end of its return slot, as `Open.bound` takes it
+  today (docs/TRUST.md). So the calling frames lie above it, and the
+  outgoing return slot stays free stack: the host callee may pop it and
+  reuse it for a callback's return address, an ordinary call and not
+  the tail-jump case. The ownership check, that an announcement lies
+  outside the witnessed ranges, reads the witness. The source semantics
+  admits any witness in the stack, and the simulation fixes it to the
+  machine's, as it fixes other compiler-chosen addresses. Two runs with
+  the same trace and witness give the environment the same freedom,
+  and the contracts see the same log whatever the witness. The machine
+  checks frame ranges: the open LTS's `alloc` and `Scribble` guards
+  test the same ranges, read off the machine's state at each event. The
+  simulation relates the two through the witness, and it shows that
+  the machine's frames stay within the witnessed ranges. This is part of the proposed
   shape for Kim, not settled text.
   The invariant also binds the library's own calls: when a call into
   our units takes its stack range (`Open.Step.callIn`'s return slot) or
@@ -1463,9 +1470,14 @@ Each PR is reported before it starts.
    into an executable is accepted with its aliases intact. Its alias
    calls are already bound to the unit's own non-weak definitions, and
    in an executable such a definition is not preempted either (PR 3), so
-   the aliases bind as the link would. A strong duplicate elsewhere is
-   a link error, not a silent rebinding. A fixture links a `-fPIC -c`
-   unit into a PIE and checks it. Tests compile a unit
+   the aliases bind as the link would. By default GNU ld makes a strong
+   duplicate elsewhere a link error. The driver passes
+   `--allow-multiple-definition` (`Driver/ToolArgs.lean`), and with it
+   and the foreign definition first, GNU ld 2.41 links a PIE whose
+   public `f` names the foreign body while a local alias still calls
+   ours. The image check refuses that link: the symbol's address does
+   not match our checked definition. A fixture covers that override
+   case, and another links a `-fPIC -c` unit into a PIE and checks it. Tests compile a unit
    that calls one of its own definitions with `-fPIC -c`, then make a
    separate checked `-shared` link, and build the same library in one
    `-fPIC -shared` invocation. Both are checked by their own `-shared` link.
