@@ -15,7 +15,7 @@ them is final, undefined behaviour or an environment violation, or has a step
 (`SInv.progress`).
 
 `progress_units` has the shape of lane G's `ProgressStatement`, for the
-linked program `srcOf units`, with the hypotheses `Typed` and `Scoped`
+linked program `srcOf .x86_64_linux units`, with the hypotheses `Typed` and `Scoped`
 of each unit in place of `InSlice`: neither `InSlice` nor `Typed`
 requires a variable to be used inside its scope, and `Typed` admits an
 integer conversion between pointer types, both of which are stuck (see
