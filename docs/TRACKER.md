@@ -183,22 +183,28 @@ unblocker, and a refusal with no code goes to `unclassified`.
 on demand (`workflow_dispatch`, on `main`). The daily run is there because
 CI on `main` is often cancelled by the next merge before it finishes, so
 a successful CI run, and with it the `workflow_run` trigger, can be days
-apart. It has no pull-request or other push trigger. A first job checks
-that the run's revision is still `main`'s head (with the GitHub API); a
-run for a failed or cancelled CI run, or for a revision a later merge
-has superseded, builds and publishes nothing. Builds are grouped by
-revision: a newer run of the same revision cancels an older one, and no
-run cancels another revision's build. After generating, the build checks
-main's head again and uploads its pages only if its revision still is,
-so a revision superseded while it built publishes nothing. The deploy
-job checks once more, just before `deploy-pages`. It has no concurrency
-group: GitHub's groups hold one pending job and let a later one replace
-it, so a stale deploy job queued later (a re-run of an old deploy, which
-reuses its finished build) would evict the current revision's, which
-would then never deploy. Without a group, a stale job can deploy only if
-a newer revision is merged, built and deployed within the seconds
-between that job's check and its submission; the next run then
-publishes the head.
+apart. It has no pull-request or other push trigger. A run for a failed
+or cancelled CI run builds nothing. Otherwise a first job checks that the
+run's revision is newer than the published one: the `commit` of the live
+site's `results.json` (fetched past the CDN's cache) must be the run's
+revision or an ancestor of it (GitHub's compare API: `identical` or
+`ahead`), or no published revision can be read (none yet, the site
+down). An older or diverged revision, or a failed comparison, builds
+nothing. A revision that `main` has since passed still publishes if
+nothing newer has, so a busy `main`, whose newest commits may not have
+results yet, never starves the page. Builds are grouped by revision: a
+newer run of the same revision cancels an older one, and no run cancels
+another revision's build. The same check (one script, the same in all
+three jobs, which `tests/tracker_test.py` runs with stand-ins for `curl`
+and `gh`) runs again after generating, before the upload, and in the
+deploy job just before `deploy-pages`, so a revision overtaken meanwhile
+by a newer published one publishes nothing. The deploy job has no
+concurrency group: GitHub's groups hold one pending job and let a later
+one replace it, so a stale deploy job queued later (a re-run of an old
+deploy, which reuses its finished build) would evict the current
+revision's. Without a group, a stale job can deploy only if a newer
+revision deploys within the seconds between that job's check and its
+submission; the next run then publishes again.
 
 It restores CI's Lake cache, under CI's key. When CI has saved the cache
 for that commit (after a successful CI run), `lake build lean-cc`

@@ -123,7 +123,7 @@ OPT = re.compile(r"^-O")
 OPERAND_OPTS = {"-o", "-x", "-I", "-D", "-U", "-L", "-l", "-B", "--sysroot", "-include", "-imacros",
                 "-isystem", "-iquote", "-idirafter", "-iprefix", "-iwithprefix", "-iwithprefixbefore",
                 "-isysroot", "-imultilib", "-MF", "-MT", "-MQ", "-T", "-Xlinker", "-Xassembler", "-Xclang", "-mllvm",
-                "-Xpreprocessor", "-aux-info", "-dumpbase", "-dumpbase-ext", "-dumpdir",
+                "-Xpreprocessor", "-aux-info", "--config", "--config-system-dir", "--config-user-dir", "-dumpbase", "-dumpbase-ext", "-dumpdir",
                 # GCC's long spellings and Clang's others.
                 "--include-directory", "--include-directory-after", "--include-prefix",
                 "--include-with-prefix", "--include-with-prefix-before", "--include", "--imacros",
@@ -144,15 +144,35 @@ CC1_OPERAND_OPTS = {"-main-file-name", "-o", "-x", "-I", "-D", "-U", "-include",
 OPERAND_PREFIXES = ("-Xopenmp-target=", "-Xarch_")
 
 
+def driver_args(flags):
+    """FLAGS as the driver reads them: (option, its operand or None) for
+    each, an option of OPERAND_OPTS (or OPERAND_PREFIXES) taking the next
+    argument, so that an operand (`-I --config`) is never read as an
+    option."""
+    fl = flags if isinstance(flags, list) else []
+    out, i = [], 0
+    while i < len(fl):
+        f = fl[i]
+        if isinstance(f, str) and (f in OPERAND_OPTS or f.startswith(OPERAND_PREFIXES)) and i + 1 < len(fl):
+            out.append((f, fl[i + 1]))
+            i += 2
+        else:
+            out.append((f, None))
+            i += 1
+    return out
+
+
 def option_file(flags):
     """Whether FLAGS load options from a file whose contents the results
     file does not record: Clang's `--config FILE` / `--config=FILE`, or a
-    linker response file (`-Wl,@FILE`, `-Xlinker @FILE`)."""
-    fl = [f for f in flags if isinstance(f, str)] if isinstance(flags, list) else []
-    return any(f in ("--config", "--config-system-dir", "--config-user-dir")
-               or f.startswith(("--config=", "--config-system-dir=", "--config-user-dir="))
-               or (f.startswith("-Wl,") and any(w.startswith("@") for w in f[4:].split(",")))
-               for f in fl)
+    linker response file (`-Wl,@FILE`, `-Xlinker @FILE`), read as the
+    driver reads its arguments (driver_args)."""
+    return any(isinstance(f, str)
+               and (f in ("--config", "--config-system-dir", "--config-user-dir")
+                    or f.startswith(("--config=", "--config-system-dir=", "--config-user-dir="))
+                    or (f.startswith("-Wl,") and any(w.startswith("@") for w in f[4:].split(",")))
+                    or (f == "-Xlinker" and isinstance(v, str) and v.startswith("@")))
+               for f, v in driver_args(flags))
 
 
 def response_file(flags):
@@ -167,15 +187,17 @@ def forwarded_level(flags):
     """Whether FLAGS forward an -O option to Clang's frontend or to one of
     its compilations (`-Xclang -O3`, `-Xarch_host -O3`, `-Xopenmp-target
     -O3`), which may override the driver's level; such a run's level is
-    not known from the driver's options alone."""
-    fl = flags if isinstance(flags, list) else []
-    if any(isinstance(a, str) and a.startswith(("-Xarch_", "-Xopenmp-target"))
-           and isinstance(b, str) and OPT.match(b) for a, b in zip(fl, fl[1:])):
+    not known from the driver's options alone. The arguments are read as
+    the driver reads them (driver_args), so `-I -Xclang -O3` is an include
+    directory and a real -O3, not a forwarded one."""
+    pairs = driver_args(flags)
+    if any(isinstance(f, str) and f.startswith(("-Xarch_", "-Xopenmp-target"))
+           and isinstance(v, str) and OPT.match(v) for f, v in pairs):
         return True
     # The frontend's own arguments, in order, read as the frontend reads
     # them: an option of CC1_OPERAND_OPTS takes the next as its operand
     # (`-Xclang -main-file-name -Xclang -O` names a file `-O`).
-    cc1 = [b for a, b in zip(fl, fl[1:]) if a == "-Xclang" and isinstance(b, str)]
+    cc1 = [v for f, v in pairs if f == "-Xclang" and isinstance(v, str)]
     skip = False
     for f in cc1:
         if skip:

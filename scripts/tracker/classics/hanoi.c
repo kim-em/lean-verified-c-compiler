@@ -21,8 +21,10 @@
    macro-replaced once, before substitution (C17 6.10.3.1), so every use
    of X sees the same tokens, even for __LINE__ or __COUNTER__. The result
    is an int (the cast is of a value in range), so the sentinel -1 is not
-   converted to an unsigned type (C17 6.5.15p5). */
-#define IN_RANGE(x, lo, hi) ((x) >= (lo) && (x) <= (hi) ? (int)(x) : -1)
+   converted to an unsigned type (C17 6.5.15p5). `(x) & 0` makes a
+   floating override (1.75) a constraint violation (C17 6.5.10p2), rather
+   than one GNU C folds and truncates. */
+#define IN_RANGE(x, lo, hi) (((x) & 0) == 0 && (x) >= (lo) && (x) <= (hi) ? (int)(x) : -1)
 enum { discs = IN_RANGE(DISCS, 0, 40) };
 _Static_assert(discs >= 0, "DISCS must be between 0 and 40");
 

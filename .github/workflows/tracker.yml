@@ -27,10 +27,16 @@ permissions:
 
 jobs:
   # An eligible run (a successful CI run on main, the daily run, or a
-  # manual run on main) builds only while its revision is still main's
-  # head: a delayed CI completion for a superseded revision does nothing.
-  # The build checks again before it hands over its pages, so a revision
-  # superseded while it built publishes nothing either.
+  # manual run on main) builds only if its revision is newer than the
+  # published one (the `commit` of the live results.json), or none can be
+  # read: it must descend from it (GitHub's compare: `ahead`) or be it
+  # (`identical`). So a delayed CI completion for a revision older than
+  # the page does nothing, while a revision that main has since passed
+  # still publishes if nothing newer has: a busy main never starves the
+  # page. The same check (step `newer`, the same script in each job,
+  # tests/tracker_test.py) runs again before the upload and inside the
+  # deploy job, just before deploy-pages, so a revision overtaken by a
+  # newer published one meanwhile publishes nothing.
   current:
     if: >-
       github.repository == 'kim-em/lean-verified-c-compiler' &&
@@ -40,33 +46,39 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
-      head: ${{ steps.head.outputs.head }}
+      publish: ${{ steps.newer.outputs.publish }}
     steps:
-      - id: head
+      - id: newer
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+          SITE: https://kim-em.github.io/lean-verified-c-compiler
         run: |
-          tip=$(gh api "repos/$REPO/commits/main" --jq .sha)
-          if [ "$tip" = "$SHA" ]; then echo "head=true" >> "$GITHUB_OUTPUT"; else
-            echo "head=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::$SHA is no longer main's head ($tip): nothing to publish"
+          live=$(curl -fsSL --max-time 60 "$SITE/results.json?run=$GITHUB_RUN_ID-$(date +%s%N)" | jq -r '.commit // empty') || live=""
+          if ! [[ "$live" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+            echo "::notice::no published revision could be read: $SHA may publish"
+          elif status=$(gh api "repos/$REPO/compare/$live...$SHA" --jq .status) && { [ "$status" = ahead ] || [ "$status" = identical ]; }; then
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::$SHA is not newer than the published $live (${status:-the comparison failed}): nothing to publish"
           fi
 
   build:
     needs: current
-    if: needs.current.outputs.head == 'true'
+    if: needs.current.outputs.publish == 'true'
     # One build per revision: a newer run of the same revision cancels an
     # older one, and no run can cancel another revision's build. Which
-    # revision publishes is settled by the head checks, not by
+    # revision publishes is settled by the `newer` checks, not by
     # cancellation.
     concurrency:
       group: ${{ github.workflow }}-build-${{ github.event.workflow_run.head_sha || github.sha }}
       cancel-in-progress: true
     runs-on: ubuntu-latest
     outputs:
-      publish: ${{ steps.still.outputs.head }}
+      publish: ${{ steps.newer.outputs.publish }}
     # Room for a cold build of lean-cc, when no usable cache is restored.
     timeout-minutes: 240
     steps:
@@ -141,32 +153,36 @@ jobs:
           python3 -I scripts/tracker/generate.py --results "$RUNNER_TEMP/tracker/results.json" --bench bench/results/*.json --out "$RUNNER_TEMP/site"
           cp "$RUNNER_TEMP/tracker/results.json" "$RUNNER_TEMP/site/results.json"
 
-      # main may have moved on while this built: publish only main's head.
-      - id: still
+      # A newer revision may have published while this built.
+      - id: newer
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+          SITE: https://kim-em.github.io/lean-verified-c-compiler
         run: |
-          tip=$(gh api "repos/$REPO/commits/main" --jq .sha)
-          if [ "$tip" = "$SHA" ]; then echo "head=true" >> "$GITHUB_OUTPUT"; else
-            echo "head=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::$SHA was superseded by $tip while it built: nothing to publish"
+          live=$(curl -fsSL --max-time 60 "$SITE/results.json?run=$GITHUB_RUN_ID-$(date +%s%N)" | jq -r '.commit // empty') || live=""
+          if ! [[ "$live" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+            echo "::notice::no published revision could be read: $SHA may publish"
+          elif status=$(gh api "repos/$REPO/compare/$live...$SHA" --jq .status) && { [ "$status" = ahead ] || [ "$status" = identical ]; }; then
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::$SHA is not newer than the published $live (${status:-the comparison failed}): nothing to publish"
           fi
 
-      - if: steps.still.outputs.head == 'true'
+      - if: steps.newer.outputs.publish == 'true'
         uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
           path: ${{ runner.temp }}/site
 
   # No concurrency group. GitHub's groups hold one pending job and let any
   # later one replace it, so a stale job queued after the current one (a
-  # re-run of an old deploy, say) would evict it, and the current revision
-  # would never deploy. Without a group, the head check just before
-  # deploy-pages decides alone: a stale job can still deploy only if a
-  # newer revision is merged, built and deployed in the seconds between
-  # that check and its own submission, and the next run then publishes
-  # the head. A re-run of an old deploy skips at its check.
+  # re-run of an old deploy, say) would evict it. Without a group, the
+  # `newer` check just before deploy-pages decides: a stale job can still
+  # deploy only if a newer revision deploys in the seconds between that
+  # check and its own submission, and the next run then publishes again.
   deploy:
     needs: build
     if: needs.build.outputs.publish == 'true'
@@ -179,23 +195,28 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      # The last check, inside the deployment slot: main may have moved on
-      # while the pages were uploaded or this waited for an earlier
-      # deployment, and an older revision must not replace a newer page.
-      - id: head
+      # The last check, just before deploying: a newer revision may have
+      # published while this waited.
+      - id: newer
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+          SITE: https://kim-em.github.io/lean-verified-c-compiler
         run: |
-          tip=$(gh api "repos/$REPO/commits/main" --jq .sha)
-          if [ "$tip" = "$SHA" ]; then echo "head=true" >> "$GITHUB_OUTPUT"; else
-            echo "head=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::$SHA was superseded by $tip before it deployed: nothing to publish"
+          live=$(curl -fsSL --max-time 60 "$SITE/results.json?run=$GITHUB_RUN_ID-$(date +%s%N)" | jq -r '.commit // empty') || live=""
+          if ! [[ "$live" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+            echo "::notice::no published revision could be read: $SHA may publish"
+          elif status=$(gh api "repos/$REPO/compare/$live...$SHA" --jq .status) && { [ "$status" = ahead ] || [ "$status" = identical ]; }; then
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::$SHA is not newer than the published $live (${status:-the comparison failed}): nothing to publish"
           fi
       # Here rather than in build, which runs with read-only permissions.
-      - if: steps.head.outputs.head == 'true'
+      - if: steps.newer.outputs.publish == 'true'
         uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
       - id: deployment
-        if: steps.head.outputs.head == 'true'
+        if: steps.newer.outputs.publish == 'true'
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

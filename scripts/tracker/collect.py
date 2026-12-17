@@ -153,10 +153,17 @@ def driver_refusal(line, src=None):
     return dict(code=DRIVER_CODE, message=m.group("msg"), file=m.group("file"))
 
 
+def lines_of(text):
+    """TEXT's lines, split on newlines only, as scripts/codegen-baseline.sh
+    reads them: a #line name may hold a vertical tab or form feed (`\\v`),
+    which str.splitlines would also split on."""
+    return text.split("\n")
+
+
 def parse_diagnostics(text):
     """The diagnostics in lean-cc's stderr TEXT, and the other lines."""
     diags, other = [], []
-    for line in text.splitlines():
+    for line in lines_of(text):
         m = DIAG.match(line)
         if m:
             d = dict(code=m.group("code"), message=m.group("msg"))
@@ -295,15 +302,15 @@ def build(prog, cc, level, bdir, reps, keep_diags, lean=False):
         for _ in range(max(1, reps)):
             rc, sec, _, err = run_timed(prog.compile_cmd(cc, level, src, obj), bdir)
             best = sec if best is None else min(best, sec)
-            if lean and failure_in(err.splitlines()):
+            if lean and failure_in(lines_of(err)):
                 failed = True
                 fail_err = fail_err if fail_err is not None else err
             if rc != 0:
                 break
-        if fail_err is not None and not failure_in(err.splitlines()):
+        if fail_err is not None and not failure_in(lines_of(err)):
             err = fail_err  # publish the attempt that failed, not a later clean one
         d, o = parse_diagnostics(err)
-        lines = err.splitlines()
+        lines = lines_of(err)
         # A refusal is lean-cc's exit status 1 whose last line is one of the
         # driver's rejections, with no failure; anything else that fails is
         # an error.
@@ -348,7 +355,7 @@ def build(prog, cc, level, bdir, reps, keep_diags, lean=False):
             exe = None
             res["status"] = "link-failed"
             if keep_diags:
-                other += [f"link: {sanitise(line, prog.roots)}" for line in err.splitlines() if line.strip()]
+                other += [f"link: {sanitise(line, prog.roots)}" for line in lines_of(err) if line.strip()]
     return res, exe, diags, other
 
 

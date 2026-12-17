@@ -329,6 +329,9 @@ try:
               and not compiles("scripts/tracker/classics/fib.c", "-DFIB_MAX=47U")
               and not compiles("scripts/tracker/classics/hanoi.c", "-DDISCS=41U")
               and compiles("scripts/tracker/classics/fib.c", "-DFIB_MAX=46U")
+              # A floating override: no integer bound (C17 6.5.10p2), not a truncated one.
+              and not compiles("scripts/tracker/classics/fib.c", "-DFIB_MAX=1.75")
+              and not compiles("scripts/tracker/classics/hanoi.c", "-DDISCS=2.5")
               and compiles("scripts/tracker/classics/hanoi.c", "-DDISCS=(__COUNTER__ + 1)")
               and compiles("scripts/tracker/classics/fib.c", "-DFIB_MAX=(__LINE__ - __LINE__ + 46)"))
 
@@ -495,6 +498,12 @@ try:
           gen.bench_key(dict(cc="gcc", cc_argv=["gcc"], cflags=["-O1", "@opts.rsp"])) is None
           and gen.bench_key(dict(cc="gcc", cc_argv=["gcc"], cflags=["-O1"], ldflags=["@l.rsp"])) is None
           and gen.bench_key(dict(cc="gcc", cc_argv=["gcc"], cflags=["-O1", "-o", "@x"])) is None)
+    check("bench_key: an option's operand is not read as an option file or a forwarded level",
+          gen.bench_key(dict(cc="clang", cc_argv=["clang"], cflags=["-O1", "-I", "--config"], ldflags=[]))
+          == ("clang", "-O1")
+          and gen.bench_key(dict(cc="clang", cc_argv=["clang"], cflags=["-O0", "-I", "-Xclang", "-O3"], ldflags=[]))
+          == ("clang", "-O3")
+          and gen.bench_key(dict(cc="gcc", cc_argv=["gcc"], cflags=["-O1"], ldflags=["-Xlinker", "@l.rsp"])) is None)
     check("bench_key: an unrecorded option file (clang --config, -Wl,@FILE) is not shown",
           gen.bench_key(dict(cc="clang", cc_argv=["clang"], cflags=["--config", "o3.cfg"], ldflags=[])) is None
           and gen.bench_key(dict(cc="clang", cc_argv=["clang"], cflags=["--config=o3.cfg"], ldflags=[])) is None
@@ -686,6 +695,11 @@ try:
           c9["results"]["lean-cc"]["-O1"]["status"] == "error")
     _, c10 = run_collect('echo "uncaught exception: boom" >&2\necho "$src:1:2: error: x [slice.string]" >&2\n'
                          'echo "lean-cc: $src: outside the slice (1 reason above)" >&2\nexit 1\n', "c10.json")
+    _, c22 = run_collect('printf "%s:1:2: error: x \\vPANIC at y [slice.string]\\n" "$src" >&2\n'
+                         'echo "lean-cc: $src: outside the slice (1 reason above)" >&2\nexit 1\n', "c22.json")
+    check("collect: lines split on newlines only (a #line name's vertical tab is no line break)",
+          c22["programs"][0]["results"]["lean-cc"]["-O1"]["status"] == "refused"
+          and collect.lines_of("a\vb\nc") == ["a\vb", "c"])
     check("collect: an uncaught exception before a rejection is an error, not a refusal",
           c10["programs"][0]["results"]["lean-cc"]["-O1"]["status"] == "error")
     _, c11 = run_collect('echo "PANIC at x.c:1:2: error: x [slice.string]" >&2\n'
@@ -978,27 +992,75 @@ job_text = {m.group(1): m.group(2) for m in re.finditer(r"(?ms)^  ([a-z]+):\n(.*
                                                         wf.split("\njobs:\n", 1)[1])}
 cond = re.sub(r"\s+", " ", re.search(r"(?ms)^    if: >-\n(.*?)\n    runs-on:", job_text.get("current", ""))
               .group(1)).strip()
-check("tracker.yml: only an eligible run of main's head builds (a superseded CI completion does nothing)",
+newer_steps = {k: re.findall(r"(?ms)^      - id: newer\n(.*?)(?=^      - |\Z)", v) for k, v in job_text.items()}
+check("tracker.yml: one `newer` check, the same in the current, build and deploy jobs",
+      all(len(newer_steps.get(k, [])) == 1 for k in ("current", "build", "deploy"))
+      and len({v[0].split("          fi\n", 1)[0] for k, v in newer_steps.items()
+               if k in ("current", "build", "deploy")}) == 1)
+check("tracker.yml: only an eligible run newer than the published page builds",
       cond.startswith("github.repository == 'kim-em/lean-verified-c-compiler' && ((github.event_name == "
                       "'workflow_dispatch' && github.ref == 'refs/heads/main') || github.event_name == 'schedule'"
                       " || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == "
                       "'success'))")
-      and 'gh api "repos/$REPO/commits/main" --jq .sha' in job_text["current"]
-      and "    needs: current\n    if: needs.current.outputs.head == 'true'\n" in job_text.get("build", ""))
+      and "publish: ${{ steps.newer.outputs.publish }}" in job_text["current"]
+      and "    needs: current\n    if: needs.current.outputs.publish == 'true'\n" in job_text.get("build", ""))
 build_steps = job_text["build"]
-check("tracker.yml: the build checks main's head again after generating, and uploads and deploys only then",
-      build_steps.index('gh api "repos/$REPO/commits/main" --jq .sha') > build_steps.index("generate.py")
-      and re.search(r"- if: steps\.still\.outputs\.head == 'true'\n\s+uses: actions/upload-pages-artifact@",
+check("tracker.yml: the build checks again after generating, and uploads and deploys only then",
+      build_steps.index("- id: newer") > build_steps.index("generate.py")
+      and re.search(r"- if: steps\.newer\.outputs\.publish == 'true'\n\s+uses: actions/upload-pages-artifact@",
                     build_steps)
-      and "publish: ${{ steps.still.outputs.head }}" in build_steps
+      and "publish: ${{ steps.newer.outputs.publish }}" in build_steps
       and "    needs: build\n    if: needs.build.outputs.publish == 'true'\n" in job_text.get("deploy", ""))
 deploy_steps = job_text.get("deploy", "")
-check("tracker.yml: the deploy job checks main's head just before configure-pages and deploy-pages",
-      0 <= deploy_steps.find('gh api "repos/$REPO/commits/main" --jq .sha')
+check("tracker.yml: the deploy job checks just before configure-pages and deploy-pages",
+      0 <= deploy_steps.find("- id: newer")
       < deploy_steps.find("actions/configure-pages@") < deploy_steps.find("actions/deploy-pages@")
-      and len(re.findall(r"if: steps\.head\.outputs\.head == 'true'\n\s+(?:uses: actions/configure-pages@|"
+      and len(re.findall(r"if: steps\.newer\.outputs\.publish == 'true'\n\s+(?:uses: actions/configure-pages@|"
                          r"uses: actions/deploy-pages@)", deploy_steps)) == 2
       and re.search(r"permissions:\n\s+contents: read\n\s+pages: write\n\s+id-token: write\n", deploy_steps))
+
+# The `newer` script itself, run with stand-in curl and gh: a revision
+# publishes if no published revision can be read, or if it is the
+# published one or descends from it; never if it is older or diverged,
+# or if the comparison fails.
+step_ = newer_steps["build"][0]
+env_ = dict(re.findall(r"(?m)^          ([A-Z_]+): (.*)$", step_))
+script_ = "\n".join(ln[10:] for ln in step_.split("        run: |\n", 1)[1].splitlines())
+nb = tempfile.mkdtemp(prefix="vcc-tracker-newer-")
+try:
+    def newer(live_json, status):
+        for name, body in (("curl", 'case "$*" in *results.json*) ;; *) exit 9;; esac\n'
+                                    + ('exit 22\n' if live_json is None else f"printf '%s' '{live_json}'\n")),
+                           ("gh", 'case "$*" in "api repos/o/r/compare/"*"...'
+                                  + "b" * 40 + '"*) ;; *) exit 9;; esac\n'
+                                  + ('exit 1\n' if status is None else f"echo {status}\n"))):
+            with open(os.path.join(nb, name), "w") as f:
+                f.write("#!/bin/sh\n" + body)
+            os.chmod(os.path.join(nb, name), 0o755)
+        out_ = os.path.join(nb, "out")
+        open(out_, "w").close()
+        # As the runner runs a step (bash --noprofile --norc -eo pipefail),
+        # with no stdin, so that no startup file resets PATH.
+        r_ = subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", script_],
+                            stdin=subprocess.DEVNULL,
+                            env=dict(PATH=nb + os.pathsep + os.environ["PATH"], GITHUB_OUTPUT=out_, GITHUB_RUN_ID="1",
+                                REPO="o/r", SHA="b" * 40, SITE=env_.get("SITE", "")),
+                            capture_output=True, check=False)
+        with open(out_) as f:
+            return f.read().strip() if r_.returncode == 0 else f"exit {r_.returncode}: {r_.stderr[-300:]!r}"
+    live_ = '{"commit": "' + "a" * 40 + '"}'
+    got_ = [newer(None, None), newer('{"commit": "x; rm -rf /"}', None), newer("<html>", None)]
+    check("tracker.yml newer: no readable published revision (none yet, site down, malformed) publishes"
+          + ("" if got_ == ["publish=true"] * 3 else f": {got_}"), got_ == ["publish=true"] * 3)
+    check("tracker.yml newer: the published revision or a descendant publishes, even if main has moved on",
+          newer(live_, "identical") == "publish=true" and newer(live_, "ahead") == "publish=true")
+    check("tracker.yml newer: an older or diverged revision, or a failed comparison, does not publish",
+          newer(live_, "behind") == "publish=false" and newer(live_, "diverged") == "publish=false"
+          and newer(live_, None) == "publish=false")
+    check("tracker.yml newer: reads the site's own results.json",
+          env_.get("SITE") == "https://kim-em.github.io/lean-verified-c-compiler")
+finally:
+    shutil.rmtree(nb, ignore_errors=True)
 check("tracker.yml: no workflow-level concurrency; builds are grouped by revision (no run cancels another "
       "revision's); the deploy job has no group (no pending job, e.g. a stale re-run, can evict another)",
       not re.search(r"(?m)^concurrency:", wf)
