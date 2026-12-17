@@ -13,6 +13,7 @@
 #   milestone  the PLAN.md milestone, as text ("" if none)
 #   prs        open pull requests (numbers) that carry the work
 #   issues     open issues (numbers) about it
+#   frontend_issues  lean-c-frontend issues (numbers) about it
 #   note       optional, one line shown on the page
 #
 # [[rule]]: maps a diagnostic to an unblocker. A diagnostic is lean-cc's
@@ -337,8 +338,7 @@ plan = "coordination-between-the-four-repositories"
 milestone = ""
 prs = []
 issues = []
-decisions = [77]
-note = "The plan awaits Kim (ledger decision 77); the lean-c-frontend issue is to be filed."
+frontend_issues = [231]
 
 [[unblocker]]
 id = "frontend"

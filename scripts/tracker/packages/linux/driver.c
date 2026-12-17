@@ -32,6 +32,10 @@ static unsigned long lcg(void)
 	return lcg_state;
 }
 
+/* Set when a self-check fails or a test cannot run: the exit status is
+ * then 1, so a run that did not complete its checks is no reference. */
+static int failed;
+
 /* A running checksum of what was printed less verbosely. */
 static unsigned long mix(unsigned long h, unsigned long v)
 {
@@ -79,6 +83,8 @@ static void test_sort(void)
 		h = mix(h, (unsigned long)(a[i] + 500));
 	}
 	printf("sort: %d ints, ordered %d, min %d, max %d, checksum %lu\n", N, ok, a[0], a[N - 1], h);
+	if (!ok)
+		failed = 1;
 
 	for (i = 0; i < M; i++) {
 		r[i].key = (int)(lcg() % 50);
@@ -96,6 +102,8 @@ static void test_sort(void)
 	}
 	printf("sort_r: %d 12-byte records, descending, ordered %d, first (%d, %d), checksum %lu\n",
 	       M, ok, r[0].key, r[0].seq, h);
+	if (!ok)
+		failed = 1;
 }
 
 /* --- list_sort ------------------------------------------------------ */
@@ -149,46 +157,69 @@ static void test_list_sort(void)
 		n++;
 	}
 	printf("list_sort: %d of %d nodes, stable order %d, prev links %d, checksum %lu\n", n, N, ok, back, h);
+	if (!(n == N && ok && back))
+		failed = 1;
 }
 
 /* --- crc32 ---------------------------------------------------------- */
 
+/* lib/crc32.c's word loop forms a pointer one word before its first
+ * aligned word (`--b` before `*++b`). So that the pointer stays inside an
+ * array object (C17 6.5.6p8), every buffer passed to it starts GUARD
+ * bytes into the array that holds it. */
+enum { GUARD = 8 };
+
 static void test_crc32(void)
 {
-	static unsigned char buf[10007];
-	static const unsigned char check[] = "123456789";
+	enum { LEN = 10007 };
+	static unsigned char buf_store[GUARD + LEN];
+	static unsigned char check_store[GUARD + 9];
+	unsigned char *buf = buf_store + GUARD;
+	const unsigned char *check = check_store + GUARD;
+	u32 le, c, be;
 	size_t i;
 
-	for (i = 0; i < sizeof buf; i++)
+	memcpy(check_store + GUARD, "123456789", 9);
+	for (i = 0; i < LEN; i++)
 		buf[i] = (unsigned char)(lcg() >> 16);
 	/* The standard check values over "123456789": CRC-32 0xcbf43926,
 	 * CRC-32C 0xe3069283, CRC-32/BZIP2 0xfc891918. */
-	printf("crc32_le check: %08lx\n", (unsigned long)(crc32_le(~0u, check, 9) ^ ~0u));
-	printf("crc32c_le check: %08lx\n", (unsigned long)(__crc32c_le(~0u, check, 9) ^ ~0u));
-	printf("crc32_be check: %08lx\n", (unsigned long)(crc32_be(~0u, check, 9) ^ ~0u));
+	le = crc32_le(~0u, check, 9) ^ ~0u;
+	c = __crc32c_le(~0u, check, 9) ^ ~0u;
+	be = crc32_be(~0u, check, 9) ^ ~0u;
+	printf("crc32_le check: %08lx\n", (unsigned long)le);
+	printf("crc32c_le check: %08lx\n", (unsigned long)c);
+	printf("crc32_be check: %08lx\n", (unsigned long)be);
+	if (le != 0xcbf43926u || c != 0xe3069283u || be != 0xfc891918u)
+		failed = 1;
 	/* Every starting offset modulo 8, and lengths that are not multiples
 	 * of the table width. */
 	for (i = 0; i < 8; i++)
 		printf("crc32 at %lu: le %08lx be %08lx c %08lx\n", (unsigned long)i,
-		       (unsigned long)crc32_le(0u, buf + i, sizeof buf - 2 * i),
-		       (unsigned long)crc32_be(0u, buf + i, sizeof buf - 2 * i),
-		       (unsigned long)__crc32c_le(~0u, buf + i, sizeof buf - 3 * i));
+		       (unsigned long)crc32_le(0u, buf + i, LEN - 2 * i),
+		       (unsigned long)crc32_be(0u, buf + i, LEN - 2 * i),
+		       (unsigned long)__crc32c_le(~0u, buf + i, LEN - 3 * i));
 }
 
 /* --- zlib_inflate --------------------------------------------------- */
 
 static void test_inflate(void)
 {
-	static unsigned char out[INFLATED_LEN + 16];
+	enum { OUT_LEN = INFLATED_LEN + 16 };
+	static unsigned char out_store[GUARD + OUT_LEN]; /* OUT goes to crc32_le */
+	unsigned char *out = out_store + GUARD;
 	static unsigned char chunked[INFLATED_LEN + 64];
 	z_stream strm;
 	size_t got = 0;
-	int n, rc, calls = 0;
+	int n, rc, calls = 0, same;
+	unsigned long crc;
 
-	n = zlib_inflate_blob(out, sizeof out, raw_deflate, sizeof raw_deflate);
+	n = zlib_inflate_blob(out, OUT_LEN, raw_deflate, sizeof raw_deflate);
+	crc = n > 0 ? (unsigned long)(crc32_le(~0u, out, (size_t)n) ^ ~0u) : 0UL;
 	printf("zlib_inflate_blob: %d bytes (expected %d), crc32 %08lx (expected %08lx)\n", n, INFLATED_LEN,
-	       n > 0 ? (unsigned long)(crc32_le(~0u, out, (size_t)n) ^ ~0u) : 0UL,
-	       (unsigned long)INFLATED_CRC32);
+	       crc, (unsigned long)INFLATED_CRC32);
+	if (n != INFLATED_LEN || crc != (unsigned long)INFLATED_CRC32)
+		failed = 1;
 	if (n > 20 && n <= INFLATED_LEN) {
 		/* Only the bytes produced are searched. */
 		const unsigned char *nl = memchr(out, '\n', (size_t)n);
@@ -203,6 +234,8 @@ static void test_inflate(void)
 	strm.workspace = malloc((size_t)zlib_inflate_workspacesize());
 	if (strm.workspace == NULL || zlib_inflateInit2(&strm, MAX_WBITS) != Z_OK) {
 		printf("zlib_inflateInit2 failed\n");
+		free(strm.workspace);
+		failed = 1;
 		return;
 	}
 	strm.next_in = zlib_stream;
@@ -218,9 +251,11 @@ static void test_inflate(void)
 		got = (size_t)(strm.next_out - chunked);
 		calls++;
 	} while (rc == Z_OK && got < sizeof chunked && calls < 1000);
+	same = n > 0 && got == (size_t)n && memcmp(out, chunked, got) == 0;
 	printf("zlib_inflate in chunks: status %d after %d calls, %lu bytes, same as the blob %d, total_out %lu\n",
-	       rc, calls, (unsigned long)got, n > 0 && got == (size_t)n && memcmp(out, chunked, got) == 0,
-	       (unsigned long)strm.total_out);
+	       rc, calls, (unsigned long)got, same, (unsigned long)strm.total_out);
+	if (rc != Z_STREAM_END || !same || strm.total_out != got)
+		failed = 1;
 	zlib_inflateEnd(&strm);
 	free(strm.workspace);
 }
@@ -231,5 +266,5 @@ int main(void)
 	test_list_sort();
 	test_crc32();
 	test_inflate();
-	return 0;
+	return failed;
 }

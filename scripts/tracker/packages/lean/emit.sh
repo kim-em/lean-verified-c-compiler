@@ -4,8 +4,12 @@
 #
 # scripts/tracker/packages/lean/emit.sh ROOT GENDIR NAME: the generation
 # step of the tracker's Lean-emitted C rows (programs.toml `gen`,
-# docs/TRACKER.md). Run from the repository, so that `lean` is the
-# toolchain lean-toolchain names (through elan). Writes:
+# docs/TRACKER.md). Run from the repository. It runs the toolchain
+# lean-toolchain names, selected explicitly (`lean +TOOLCHAIN`, through
+# elan, whatever ELAN_TOOLCHAIN or an override says), and refuses to go on
+# unless its `lean --githash` is the commit of the [lean4-compile-bench]
+# record in tests/MANIFEST, so the C, lean.h and the runtime all come from
+# the revision the row names. Writes:
 #   GENDIR/NAME.c      tests/compile_bench/NAME.lean of the
 #                      [lean4-compile-bench] record under ROOT, as C
 #                      (`lean -c`)
@@ -23,8 +27,15 @@ set -euo pipefail
 root=$1 gen=$2 name=$3
 case "$name" in *[!a-z0-9_]*|"") echo "emit.sh: bad program name '$name'" >&2; exit 2 ;; esac
 src="$root/tests/compile_bench"
-lean --root="$src" -c "$gen/$name.c" "$src/$name.lean" > /dev/null
-prefix=$(lean --print-prefix)
+toolchain=$(tr -d '\n' < lean-toolchain)
+want=$(sed -n '/^\[lean4-compile-bench\]$/,/^$/s/^revision: git \([0-9a-f]\{40\}\) .*/\1/p' tests/MANIFEST)
+have=$(lean "+$toolchain" --githash)
+if [ -z "$want" ] || [ "$have" != "$want" ]; then
+  echo "emit.sh: lean +$toolchain is commit '$have', not the [lean4-compile-bench] record's '$want'" >&2
+  exit 2
+fi
+lean "+$toolchain" --root="$src" -c "$gen/$name.c" "$src/$name.lean" > /dev/null
+prefix=$(lean "+$toolchain" --print-prefix)
 ln -s "$prefix/include/lean" "$gen/lean"
 lib="$prefix/lib"
 # The static libraries the runtime needs, those this toolchain ships

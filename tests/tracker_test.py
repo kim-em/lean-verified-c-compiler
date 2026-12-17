@@ -9,7 +9,9 @@ workflow's triggers, permissions and action pins. Needs no Lean build and
 no fetched inputs. Prints one PASS/FAIL line per test; exits non-zero if
 any fails.
 Usage: python3 -I tests/tracker_test.py"""
+import contextlib
 import glob
+import io
 import json
 import os
 import re
@@ -238,12 +240,15 @@ fe_ = [("unsupported.computed-goto", "computed 'goto *' is not supported", "comp
 got_ = [(c, m, gen.classify(c, m, rules)) for c, m, _ in fe_]
 check("classify: each mapped lean-c-frontend code is in its named unblocker; others in the catch-all"
       + ("" if got_ == fe_ else f": {[g for g, w in zip(got_, fe_) if g != w]}"), got_ == fe_)
-check("unblockers: the frontend's named unblockers link their lean-c-frontend issues (and decision 77)",
+check("unblockers: the frontend's named unblockers link their lean-c-frontend issues",
       ubs["computed-goto"]["frontend_issues"] == [229] and ubs["flexible-init"]["frontend_issues"] == [214]
-      and ubs["math-builtins"]["frontend_issues"] == [230] and ubs["return-void-expr"]["decisions"] == [77]
+      and ubs["math-builtins"]["frontend_issues"] == [230] and ubs["return-void-expr"]["frontend_issues"] == [231]
       and 'href="https://github.com/kim-em/lean-c-frontend/issues/229">#229</a>'
       in gen.ub_links("https://github.com/x/y", ubs["computed-goto"])
-      and "ledger decision 77" in gen.ub_links("https://github.com/x/y", ubs["return-void-expr"])
+      and 'href="https://github.com/kim-em/lean-c-frontend/issues/231">#231</a>'
+      in gen.ub_links("https://github.com/x/y", ubs["return-void-expr"])
+      and "note" not in ubs["return-void-expr"]
+      and "ledger decision" not in gen.ub_links("https://github.com/x/y", ubs["return-void-expr"])
       and ubs["frontend"]["title"] == "Other lean-c-frontend rejections")
 check("classify: no code is unclassified", gen.classify(None, "x", rules) == "unclassified")
 flex = ("a member of a structure or union outside the slice (incomplete, empty, packed, with a flexible "
@@ -476,20 +481,20 @@ try:
     check("analyse: a program's only blocker is the unblocker of all its reasons; others are flagged",
           wst_["functions"]["only"] == {"w-fn"} and wst_["strings"]["only"] == set()
           and wst_["strings"]["programs"] == {"w-two", "w-three"}
-          and {"strings", "vla"} <= set(gen.unwitnessed(wst_)) and "functions" not in gen.unwitnessed(wst_))
-    # An unblocker that blocks no program is flagged too (ruling 7: any
-    # unblocker with no only-blocker program), and keeps its row in order;
-    # `unclassified` with no program is neither listed nor flagged.
-    check("analyse: an unblocker that blocks no program is flagged; an empty unclassified is not",
-          wst_["atomics"]["programs"] == set() and "atomics" in gen.unwitnessed(wst_)
-          and "unclassified" not in gen.unwitnessed(wst_)
-          and set(gen.unwitnessed(wst_)) == {u for u in wubs_ if u not in ("functions", "unclassified")})
+          and gen.unwitnessed(wst_) == ["strings", "vla"])
+    # Ruling 7, read narrowly: an unblocker that blocks no program is
+    # neither listed nor flagged.
+    check("analyse: an unblocker that blocks no program is not flagged",
+          wst_["atomics"]["programs"] == set() and "atomics" not in gen.unwitnessed(wst_)
+          and "unclassified" not in gen.unwitnessed(wst_))
     wpath_ = os.path.join(work, "w.json")
     with open(wpath_, "w") as f:
         json.dump(wres_, f)
     wout_ = os.path.join(work, "site-w")
     wrc_ = gen.main(["--results", wpath_, "--out", wout_])
-    wrc2_ = gen.main(["--results", wpath_, "--out", wout_ + "2", "--check-witnesses"])
+    werr_ = io.StringIO()
+    with contextlib.redirect_stderr(werr_):
+        wrc2_ = gen.main(["--results", wpath_, "--out", wout_ + "2", "--check-witnesses"])
     widx_ = open(os.path.join(wout_, "index.html"), encoding="utf-8").read()
     wrow_ = {u: re.search(rf'<tr id="u-{u}">.*?</tr>', widx_, re.S).group(0) for u in ("functions", "strings", "vla")}
     check("generate: each unblocker's only-blocker programs are named and linked; one with none is flagged",
@@ -498,32 +503,20 @@ try:
           and '<span class="tag bg-warning">none</span>' in wrow_["strings"]
           and '<span class="tag bg-warning">none</span>' in wrow_["vla"]
           and "Flagged, the only blocker of no program" in widx_)
-    wids_ = re.findall(r'<tr id="u-([a-z0-9-]+)">', widx_)
-    watom_ = re.search(r'<tr id="u-atomics">.*?</tr>', widx_, re.S)
-    check("generate: an unblocker that blocks no program has its row, in order, flagged with 0 programs",
-          watom_ is not None and '<td class="num">0</td>' in watom_.group(0)
-          and '<span class="tag bg-warning">none</span>' in watom_.group(0)
-          and 'href="#u-atomics"' in widx_
-          and wids_ == sorted((u for u in wubs_ if u != "unclassified"), key=lambda u: gen.ub_order(wubs_, u)))
-    # Once every listed unblocker is some program's only blocker, the check
-    # passes (the tracker's samples are written to make it so). Checked
-    # against a configuration of four unblockers, so that a few programs
-    # can witness them all.
-    wtoml_ = os.path.join(work, "w-unblockers.toml")
-    with open(wtoml_, "w") as f:
-        for i, u in enumerate(("functions", "strings", "vla", "unclassified")):
-            f.write(f'[[unblocker]]\nid = "{u}"\ntitle = "{u}"\norder = {i}\n\n')
-        for c, u in (("slice.function", "functions"), ("slice.string", "strings"), ("slice.vla", "vla"),
-                     ("*", "unclassified")):
-            f.write(f'[[rule]]\ncode = "{c}"\nunblocker = "{u}"\n\n')
+    check("generate: only the unblockers that block some program are listed, in order",
+          re.findall(r'<tr id="u-([a-z0-9-]+)">', widx_)
+          == sorted(["functions", "strings", "vla"], key=lambda u: gen.ub_order(wubs_, u)))
+    check("generate --check-witnesses: one summary line, with the count, not one per unblocker",
+          werr_.getvalue().count("\n") == 1
+          and "generate: 2 unblockers block programs but are the only blocker of none" in werr_.getvalue())
+    # Once every blocking unblocker is some program's only blocker, the
+    # check passes (the tracker's samples are written to make it so).
     wres2_ = dict(wres_, programs=wres_["programs"] + [refused_("w-s", "slice.string"), refused_("w-v", "slice.vla")])
     with open(wpath_, "w") as f:
         json.dump(wres2_, f)
-    wubs4_, wrules4_ = gen.load_unblockers(wtoml_)
-    check("generate --check-witnesses: exits 0 when every listed unblocker has an only-blocker program",
-          gen.main(["--results", wpath_, "--unblockers", wtoml_, "--out", wout_ + "3", "--check-witnesses"]) == 0
-          and gen.unwitnessed(gen.analyse(wres2_, wubs4_, wrules4_)[1]) == []
-          and gen.main(["--results", wpath_, "--out", wout_ + "4", "--check-witnesses"]) == 3)
+    check("generate --check-witnesses: exits 0 when every blocking unblocker has an only-blocker program",
+          gen.main(["--results", wpath_, "--out", wout_ + "3", "--check-witnesses"]) == 0
+          and gen.unwitnessed(gen.analyse(wres2_, wubs_, wrules_)[1]) == [])
     # A program whose diagnostics were capped (diagnostics_total above the
     # retained count) is not credited as anyone's only-blocker witness.
     wcap_ = dict(refused_("w-cap", "slice.vla"), diagnostics_total=2)
@@ -1137,8 +1130,18 @@ try:
     gen_programs(badgen_)
     rcb_, cb_ = run_gen(f'exec {host_gcc} "$@"\n', "cb.json")
     check("collect: a generation step that fails (with undecodable output) leaves the program not collected, saying so",
-          rcb_ == 0 and cb_["programs"][0]["missing"] == ["generated inputs (" + badgen_ + " exited with status 7)"]
-          and cb_["programs"][0]["results"] == {})
+          rcb_ == 0 and cb_["programs"][0]["missing"] == ["generated inputs (gen-bad.sh exited with status 7)"]
+          and cb_["programs"][0]["results"] == {} and work not in json.dumps(cb_))
+    # A generation step that exits 0 without writing a declared source is
+    # a generation failure, not a compile error in every compiler.
+    nogen_ = os.path.join(work, "gen-none.sh")
+    with open(nogen_, "w") as f:
+        f.write("exit 0\n")
+    gen_programs(nogen_)
+    rcn_, cn_ = run_gen(f'exec {host_gcc} "$@"\n', "cn.json")
+    check("collect: a generation step that exits 0 without writing a declared source leaves the program not collected",
+          rcn_ == 0 and cn_["programs"][0]["missing"] == ["generated inputs (gen-none.sh did not write gen.c)"]
+          and cn_["programs"][0]["results"] == {} and work not in json.dumps(cn_))
 
     # The driver's refusal of an option the build needs (-fcommon), as the
     # unit's last line: a refusal, classified as the `common` unblocker.
@@ -2103,6 +2106,30 @@ with open(os.path.join(ROOT, "tests", "MANIFEST"), encoding="utf-8") as f:
 lurls_ = re.findall(r"https://raw\.githubusercontent\.com/leanprover/lean4/([0-9a-f]{40})/", lrec_)
 check("packages: the Lean benchmark sources are pinned at lean-toolchain's tag, every fetch at that commit",
       lsha_ is not None and lsha_.group(2) == ltag_ and lurls_ and all(u_ == lsha_.group(1) for u_ in lurls_))
+# emit.sh runs `lean +TOOLCHAIN` and stops, writing no C, when its
+# githash is not the record's commit (a stand-in lean on PATH answers
+# with another commit; with the right one it gets as far as compiling).
+lfake_ = tempfile.mkdtemp(prefix="vcc-tracker-lean-")
+for lh_, ltag2_ in (("0" * 40, "wrong"), (lsha_.group(1) if lsha_ else "", "right")):
+    with open(os.path.join(lfake_, "lean"), "w") as f:
+        f.write('#!/bin/sh\necho "$*" >> "' + lfake_ + '/calls"\n'
+                'case "$2" in --githash) echo ' + lh_ + ';; *) exit 9;; esac\n')
+    os.chmod(os.path.join(lfake_, "lean"), 0o755)
+    lgen_ = tempfile.mkdtemp(dir=lfake_)
+    lp_ = subprocess.run(["bash", os.path.join(ROOT, "scripts", "tracker", "packages", "lean", "emit.sh"),
+                          lfake_, lgen_, "binarytrees"], cwd=ROOT, capture_output=True, text=True,
+                         env=dict(os.environ, PATH=lfake_ + os.pathsep + os.environ.get("PATH", "")))
+    lcalls_ = open(os.path.join(lfake_, "calls")).read().splitlines()
+    os.remove(os.path.join(lfake_, "calls"))
+    if ltag2_ == "wrong":
+        check("packages: emit.sh refuses a lean whose githash is not the record's commit, writing no C",
+              lp_.returncode == 2 and "not the [lean4-compile-bench] record's" in lp_.stderr
+              and os.listdir(lgen_) == [] and lcalls_ == ["+leanprover/lean4:" + ltag_ + " --githash"])
+    else:
+        check("packages: emit.sh selects lean-toolchain's toolchain explicitly for every lean call",
+              lp_.returncode == 9 and len(lcalls_) == 2
+              and all(c_.startswith("+leanprover/lean4:" + ltag_ + " ") for c_ in lcalls_))
+shutil.rmtree(lfake_, ignore_errors=True)
 # (4) fetched only by the tracker workflow: not by the gate, CI, the
 # nightly job or tests/run.sh.
 others_ = {}

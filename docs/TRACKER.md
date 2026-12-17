@@ -340,18 +340,24 @@ Pages artefact is the HTML, its stylesheets and `results.json`.
 A row may have a generation step (`gen` in `programs.toml`): a script of
 ours that `collect.py` runs once per collection, before any compiler, to
 write sources or headers the units need, with the host gcc. Its output
-serves every compiler alike. If the step fails, the row is not collected,
-and the page says so.
+serves every compiler alike. If the step fails, or exits 0 without writing
+a source its `gen_srcs` names, the row is not collected, and the page says
+so, naming the step by its path in this repository (or its file name), not
+a host path. The Lean-emitted rows' step runs the toolchain
+`lean-toolchain` names, selected explicitly, and stops unless its commit
+is the `[lean4-compile-bench]` record's. The Linux driver exits 1 when one
+of its own checks fails (a known CRC value, the inflated length and CRC,
+the sort orders), so such a run is no reference.
 
 ## Unblockers
 
-The index lists every unblocker, sorted by `order` (`unclassified` only
-when some program has such a reason). *Programs* counts the programs with
-at least one reason of that kind, and *only blocker* names the programs for
-which it is the only remaining kind, as far as the first refusing stage
-shows: those that should compile once it lands. An unblocker that is the
-only blocker of no program, including one that blocks none, is flagged,
-since no row yet shows its work landing (a program whose diagnostics were
+The index lists every unblocker that some refused program needs, sorted by
+`order`; one that blocks no program is not listed. *Programs* counts the
+programs with at least one reason of that kind, and *only blocker* names the
+programs for which it is the only remaining kind, as far as the first
+refusing stage shows: those that should compile once it lands. An unblocker
+that blocks some program but is the only blocker of none is flagged, since
+no row yet shows its work landing (a program whose diagnostics were
 capped, `MAX_DIAGS` in `collect.py`, is no one's only-blocker program, as the
 dropped ones could be another unblocker's);
 `generate.py --check-witnesses` exits 3 when any is; the tracker workflow
@@ -369,8 +375,7 @@ ledger decision 76): `computed-goto` (`unsupported.computed-goto`,
 `unsupported.label-address`), `flexible-init`
 (`unsupported.flexible-init`), `math-builtins` (`unsupported.builtin` for
 `__builtin_floor`, `__builtin_ceil` and `__builtin_copysign`) and
-`return-void-expr` (`stmt.return-value`; ledger decision 77 until its
-issue is filed). Any other code from lean-c-frontend goes to the
+`return-void-expr` (`stmt.return-value`). Any other code from lean-c-frontend goes to the
 `frontend` unblocker, and a refusal with no code goes to `unclassified`.
 A unit the frontend refuses shows only the frontend's reasons: lean-cc's
 own intake reasons for it appear once the frontend accepts it, and the

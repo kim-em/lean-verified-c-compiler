@@ -79,7 +79,7 @@ def load_unblockers(path):
         uid = u.get("id")
         if not isinstance(uid, str) or uid in ubs:
             raise DataError(f"{path}: bad or repeated unblocker id {uid!r}")
-        for k in ("prs", "issues", "frontend_issues", "decisions"):
+        for k in ("prs", "issues", "frontend_issues"):
             if not all(isinstance(n, int) and not isinstance(n, bool) and n > 0 for n in u.get(k, [])):
                 raise DataError(f"{path}: {uid}: {k} must be positive integers")
         if not isinstance(u.get("order"), int):
@@ -504,18 +504,12 @@ def analyse(results, ubs, rules):
     return per_prog, ustats, rstats
 
 
-def listed(u, s):
-    """Whether unblocker U (its stats S) has a row on the index: every
-    unblocker does, except `unclassified` when no program has such a
-    reason (it is not work to land)."""
-    return u != "unclassified" or bool(s["programs"])
-
-
 def unwitnessed(ustats):
-    """The listed unblockers that are the only blocker of no program,
-    including those that block none: no program's results show that their
-    work alone unblocks it."""
-    return sorted(u for u, s in ustats.items() if listed(u, s) and not s["only"])
+    """The unblockers that block some program but are the only blocker of
+    none: no program's results show that their work alone unblocks it.
+    Those that block no program are not listed, so not flagged (ruling 7,
+    read narrowly)."""
+    return sorted(u for u, s in ustats.items() if s["programs"] and not s["only"])
 
 
 def only_cell(only):
@@ -595,8 +589,6 @@ def ub_links(repo, u):
         parts.append("issues " + ", ".join(link_issue(repo, n) for n in u["issues"]))
     if u.get("frontend_issues"):
         parts.append("lean-c-frontend " + ", ".join(link_issue(FRONTEND_URL, n) for n in u["frontend_issues"]))
-    if u.get("decisions"):
-        parts.append("ledger decision " + ", ".join(str(int(n)) for n in u["decisions"]))
     return " · ".join(parts) or "—"
 
 
@@ -779,8 +771,8 @@ def index_html(results, bench, ubs, per_prog, ustats, rstats, repo):
     out.append("<p>In roughly the order the work will land. <em>Programs</em> counts the programs "
                "with at least one reason of this kind; <em>only blocker</em> names those it is the only "
                "remaining kind for (as far as the first refusing stage shows): the programs that should "
-               "compile once it lands. An unblocker that is the only blocker of no program (or "
-               "blocks none) is flagged: nothing yet shows its work landing. A unit that lean-c-frontend "
+               "compile once it lands. An unblocker that blocks programs but is the only blocker of "
+               "none is flagged: nothing yet shows its work landing. A unit that lean-c-frontend "
                "refuses shows only the frontend's reasons: lean-cc's own intake reasons for it "
                "appear once the frontend accepts it.</p>")
     flagged = unwitnessed(ustats)
@@ -793,7 +785,7 @@ def index_html(results, bench, ubs, per_prog, ustats, rstats, repo):
                "<th class=\"num\">Diagnostics</th>"
                "<th>Codes</th><th>Plan, PRs and issues</th><th class=\"spacer-col\"></th>"
                "</tr></thead><tbody>")
-    for u in sorted((u for u in ubs if listed(u, ustats[u])), key=lambda u: ub_order(ubs, u)):
+    for u in sorted((u for u in ubs if ustats[u]["programs"]), key=lambda u: ub_order(ubs, u)):
         s, ub = ustats[u], ubs[u]
         note = f'<br><span class="text-grey small">{esc(ub["note"])}</span>' if ub.get("note") else ""
         out.append(f'<tr id="u-{esc(u)}"><td class="wrap"><span class="tag">{esc(u)}</span> {esc(ub["title"])}{note}</td>'
@@ -1053,8 +1045,8 @@ def main(argv=None):
     ap.add_argument("--repo-url", default=REPO_URL)
     ap.add_argument("--out", required=True)
     ap.add_argument("--check-witnesses", action="store_true",
-                    help="exit 3 (after writing the pages) if a listed unblocker is the only blocker "
-                         "of no program (including one that blocks none)")
+                    help="exit 3 (after writing the pages) if an unblocker that blocks some program "
+                         "is the only blocker of none")
     a = ap.parse_args(argv)
     try:
         results = load_results(a.results)
@@ -1068,7 +1060,9 @@ def main(argv=None):
     if a.check_witnesses:
         flagged = unwitnessed(analyse(results, ubs, rules)[1])
         if flagged:
-            print("generate: the only blocker of no program: " + ", ".join(flagged), file=sys.stderr)
+            # One summary line; the page names them.
+            print(f"generate: {len(flagged)} unblocker{'s' if len(flagged) != 1 else ''} block programs "
+                  "but are the only blocker of none (flagged on the page)", file=sys.stderr)
             return 3
     return 0
 

@@ -722,15 +722,23 @@ class Program:
         gendir = os.path.join(tmp, self.name + "-generated")
         os.makedirs(gendir)
         env = dict(os.environ, CC=gcc)
-        cmd = ["bash", os.path.join(REPO, self.gen[0]), self.root, gendir] + self.gen[1:]
+        g = os.path.join(REPO, self.gen[0])
+        # Published (results.json, the program page): the step's path in
+        # this repository, or its basename, never a host path.
+        shown = os.path.relpath(g, REPO) if os.path.realpath(g).startswith(os.path.realpath(REPO) + os.sep) \
+            else os.path.basename(g)
+        cmd = ["bash", g, self.root, gendir] + self.gen[1:]
         try:
             p = subprocess.run(cmd, cwd=REPO, env=env, stdin=subprocess.DEVNULL,
                                capture_output=True, text=True, errors="replace", timeout=TIMEOUT)
         except (OSError, subprocess.TimeoutExpired) as e:
-            return f"{self.gen[0]}: {type(e).__name__}"
+            return f"{shown}: {type(e).__name__}"
         if p.returncode != 0:
             sys.stderr.write(p.stdout[-4000:] + p.stderr[-4000:])
-            return f"{self.gen[0]} exited with status {p.returncode}"
+            return f"{shown} exited with status {p.returncode}"
+        absent = [s for s in self.gen_srcs if not os.path.isfile(os.path.join(gendir, s))]
+        if absent:
+            return f"{shown} did not write {', '.join(absent)}"
         self.incs.insert(len(self.spec.get("repo_incs", [])), gendir)
         self.srcs += [os.path.join(gendir, s) for s in self.gen_srcs]
         la = os.path.join(gendir, "link-args")
