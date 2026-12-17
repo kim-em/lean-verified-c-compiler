@@ -66,7 +66,7 @@
 #
 # Outside the subset, among others: unquoted, double-quoted and <<-
 # here-documents; any other descriptor (3<, {fd}<), copy or close (<&,
-# 0>&3, >&-) and <>; /dev/stdin, /dev/fd/N and /proc/.../fd/N; eval,
+# 0>&3, >&-), <>, >| and &>>; /dev/stdin, /dev/fd/N and /proc/.../fd/N; eval,
 # select, coproc, alias and shopt; $"..."; for NAME do; a case header of
 # more than one word; extended (extglob) patterns. And, as before, it
 # fails on
@@ -157,7 +157,7 @@ function reset(k) { W[k] = ""; INW[k] = 0; NW[k] = 0; CL[k] = 0; PIPED[k] = 0; P
 function insubpiped(k,   x) { for (x = k; x > 0; x--) if (T[x] ~ /^(cmd|bt|pst|pst2)$/ && (PF[x] || inpipedframe(x))) return 1; return 0 }
 function inpipedframe(k,   x) { for (x = k; x >= 0; x--) if (code(T[x]) && (PF[x] || OSUB[x] || (KPL[x] && KW[x] >= KPL[x]))) return 1; return 0 }
 function outside(what) { printf "pipefail-lint: %s:%d: cannot scan: %s is outside the subset the lint follows; rewrite it (see the subset in the header)\n", fname, FNR, what > "/dev/stderr"; bad = 1 }
-function nested(what) { printf "pipefail-lint: %s:%d: cannot scan: %s inside a frame that reads a pipe (outside the subset the lint follows)\n", fname, FNR, what > "/dev/stderr"; bad = 1 }
+function nested(what) { outside(what " inside a frame that reads a pipe") }
 function inpiped(k) { return PIPED[k] || PF[k] || (KPL[k] && KW[k] >= KPL[k]) }
 # The first line of the pipeline a command of frame k reads: that of the frame
 # (PST), else that of a piped compound it is in (KPS), else its own line.
@@ -215,11 +215,14 @@ function longopt(x,   n, i, m, hit) {
 # other than `-` (standard input; #104), the first operand being the
 # pattern unless -e or -f gave one.
 function greparg(k, j,    w, c, x, pat, endop, rec, nops, i, std) {
-  QUIET = 0; pat = 0; endop = 0; rec = 0; nops = 0
+  QUIET = 0; pat = 0; endop = 0; rec = 0; nops = 0; GX = 0
   for (; j <= NW[k]; j++) {
     w = WD[k, j]
     if (endop || w == "-" || w !~ /^-/) { if (devname(w)) outside("a grep operand " w); OPS[++nops] = w; OPE[nops] = endop; continue }
     if (w == "--") { endop = 1; continue }
+    # An option word with an expansion may be any option ("-$opt" is -q
+    # if opt=q; Codex round 26 on PR #206).
+    if (w ~ /[\001\005]/) GX = 1
     if (w ~ /^--/) {
       x = w; sub(/=.*/, "", x); x = longopt(x)
       if (x == "--quiet" || x == "--silent") QUIET = 1
@@ -251,7 +254,7 @@ function greparg(k, j,    w, c, x, pat, endop, rec, nops, i, std) {
   for (i = pat ? 1 : 2; i <= nops; i++) if (OPS[i] == "-" || isstdin(OPS[i]) || maystdin(OPS[i]) || OPS[i] ~ /[*?[]/) std = 1
   # Before --, a word that starts with an expansion may be an option, GNU
   # grep taking options after operands too ("$prefix"-F; Codex round 22).
-  GEXP = 0; for (i = 1; i <= nops; i++) if (!OPE[i] && OPS[i] ~ /^[\001\005]/) { std = 1; GEXP = 1 }
+  GEXP = GX; if (GX) std = 1; for (i = 1; i <= nops; i++) if (!OPE[i] && OPS[i] ~ /^[\001\005]/) { std = 1; GEXP = 1 }
   FILEOP = !std && (rec || nops - (pat ? 0 : 1) > 0)
   return QUIET
 }
@@ -292,6 +295,7 @@ function check(k, direct,    i, w, n, j, l, e, wrap, b, r, ve, qt) {
       if (WD[k, i] == "--") { i++; break }
       # (An option word with an expansion: Codex round 24 on PR #206.)
       if (WD[k, i] ~ /[\001\005]/) { outside("an env option with an expansion"); return }
+      if (WD[k, i] ~ /\001\003?@|\[@\]/) { outside("an expansion of @ among env words"); return }
       r = envopt(WD[k, i])
       # The split string is not read: reported, whatever it runs (#104).
       if (r == 3) { finding(l, e, "unsupported (a command in a string split by env -S)", direct); return }
@@ -305,6 +309,9 @@ function check(k, direct,    i, w, n, j, l, e, wrap, b, r, ve, qt) {
     # An unquoted expansion may vanish or split, so the option boundary is
     # not known (Codex round 25 on PR #206: env -i $empty -S ...).
     if (i <= n && WD[k, i] ~ /\005/) { outside("an unquoted expansion among env words"); return }
+    # Nor "$@" or "${a[@]}", which may give no word or several (Codex
+    # round 26 on PR #206: env -i "$@" -S ...).
+    if (i <= n && WD[k, i] ~ /\001\003?@|\[@\]/) { outside("an expansion of @ among env words"); return }
   }
   if (base(WD[k, i]) == "command") { outside("command after env"); return }
   w = WD[k, i]
@@ -482,7 +489,7 @@ function ansiesc(line, i,   x, v, m) {
   if (x == "c" && (i > length(line) || substr(line, i, 1) == "\047")) { AV = "\\c"; return i }
   if (x == "c" && substr(line, i, 2) == "\\\\") { AV = sprintf("%c", 28); return i + 2 }
   # Any other \c\ is not followed (Codex round 15 on PR #206: $\047a\c\\\047b\047).
-  if (x == "c" && substr(line, i, 1) == "\\") { printf "pipefail-lint: %s:%d: cannot scan: a \\c escape of a backslash (outside the subset the lint follows)\n", fname, FNR > "/dev/stderr"; bad = 1; AV = ""; return i + 1 }
+  if (x == "c" && substr(line, i, 1) == "\\") { outside("a \\c escape of a backslash"); AV = ""; return i + 1 }
   if (x == "c" && i <= length(line)) { v = ORD[substr(line, i, 1)]; AV = sprintf("%c", substr(line, i, 1) == "?" ? 127 : v % 32); return i + 1 }
   if (x == "n") AV = "\n"; else if (x == "t") AV = "\t"; else if (x == "e" || x == "E") AV = "\033"
   else if (x == "a") AV = "\007"; else if (x == "b") AV = "\010"; else if (x == "f") AV = "\014"
@@ -574,7 +581,7 @@ function scanline(line,    n, i, c, t, k, two, three, join, x, v, m, fd, toin, h
     }
     # A $ split from what follows by a continued line, in quotes or
     # arithmetic too, is not followed (Codex rounds 12 and 13 on PR #206).
-    if ((t == "dq" || t == "param" || t == "arith") && c == "\\" && i == n && i > 1 && substr(line, i - 1, 1) == "$") { printf "pipefail-lint: %s:%d: cannot scan: an operator split by a continued line (outside the subset the lint follows)\n", fname, FNR > "/dev/stderr"; bad = 1 }
+    if ((t == "dq" || t == "param" || t == "arith") && c == "\\" && i == n && i > 1 && substr(line, i - 1, 1) == "$") { outside("an operator split by a continued line") }
     if (t == "arith") {
       # Substitutions and quotes inside arithmetic (#104).
       if (three == "$((") { push("arith"); AP[d] = 2; i += 3; continue }
@@ -595,6 +602,8 @@ function scanline(line,    n, i, c, t, k, two, three, join, x, v, m, fd, toin, h
       # A braced expansion is \001\003 ... \002 in the word (maystdin).
       if (t == "param" && c == "}") { if (PM[d]) { PM[d] = 0; d--; addc("\002") } else d--; i++; continue }
       if (t == "param" && c == "\047") { push("sq"); i++; continue }
+      # An extended pattern in an expansion (${x##@(a|b)}; Codex round 26).
+      if (t == "param" && c == "(" && index("@?*+!", substr(W[owner()], length(W[owner()]), 1))) outside("an extended (extglob) pattern")
       if (t == "param" && c == "\"") { push("dq"); i++; continue }
       if (three == "$((") { addc("\001"); push("arith"); AP[d] = 2; i += 3; continue }
       if (two == "$(") { addc("\001"); pushcode("cmd", inpiped(owner())); i += 2; continue }
@@ -608,10 +617,10 @@ function scanline(line,    n, i, c, t, k, two, three, join, x, v, m, fd, toin, h
     # An operator split by a continued line (<\ then <EOF, $\ then (),
     # which Bash joins before it reads operators, is not followed (Codex
     # round 11 on PR #206).
-    if (c == "\\" && i == n && i > 1 && index("<>$|&;", substr(line, i - 1, 1))) { printf "pipefail-lint: %s:%d: cannot scan: an operator split by a continued line (outside the subset the lint follows)\n", fname, FNR > "/dev/stderr"; bad = 1 }
+    if (c == "\\" && i == n && i > 1 && index("<>$|&;", substr(line, i - 1, 1))) { outside("an operator split by a continued line") }
     # A line continued inside a case pattern, which Bash joins before it
     # reads the pattern, is not followed (Codex round 10 on PR #206).
-    if (CASE[k] > 0 && CS[k, CASE[k]] == "pat" && c == "\\" && i == n) { printf "pipefail-lint: %s:%d: cannot scan: a line continued inside a case pattern (outside the subset the lint follows)\n", fname, FNR > "/dev/stderr"; bad = 1 }
+    if (CASE[k] > 0 && CS[k, CASE[k]] == "pat" && c == "\\" && i == n) { outside("a line continued inside a case pattern") }
     if (c == "\\") { if (i == n) { join = 1; i++; continue } addq(); addc(substr(line, i + 1, 1)); i += 2; continue }
     if (c == "\047") { addq(); push("sq"); i++; continue }
     if (c == "\"") { addq(); push("dq"); i++; continue }
@@ -639,18 +648,19 @@ function scanline(line,    n, i, c, t, k, two, three, join, x, v, m, fd, toin, h
     if (DB[k] && (two == "&&" || two == "||") && !(INW[k] && !QW[k] && W[k] == "]]")) { endword(); i += 2; continue }
     # An extended pattern (extglob: @(...), ?(...), *(...), +(...), !(...))
     # is not followed (Codex round 9 on PR #206): the scan fails.
-    if (CASE[k] > 0 && CS[k, CASE[k]] == "pat" && c == "(" && i > 1 && index("@?*+!", substr(line, i - 1, 1))) { printf "pipefail-lint: %s:%d: cannot scan: an extended pattern in a case pattern\n", fname, FNR > "/dev/stderr"; bad = 1 }
+    if (CASE[k] > 0 && CS[k, CASE[k]] == "pat" && c == "(" && INW[k] && index("@?*+!", substr(W[k], length(W[k]), 1))) { outside("an extended pattern in a case pattern") }
     if (CASE[k] > 0 && CS[k, CASE[k]] == "pat" && c == "(") outside("a ( before a case pattern")
     if (CASE[k] > 0 && CS[k, CASE[k]] == "pat" && (c == "|" || c == "(")) { endword(); CP[k, CASE[k]] = 1; i++; continue }
     # An extended pattern in any word (Codex round 25 on PR #206).
-    if (c == "(" && INW[k] && i > 1 && index("@?*+!", substr(line, i - 1, 1))) outside("an extended (extglob) pattern")
+    # (Its word so far, across a continued line: Codex round 26 on PR #206.)
+    if (c == "(" && INW[k] && index("@?*+!", substr(W[k], length(W[k]), 1))) outside("an extended (extglob) pattern")
     if (c == "|") {
       if (two == "||") { sep("||"); i += 2; continue }
       pipe(); i += (two == "|&") ? 2 : 1; continue
     }
     if (c == "&") {
       if (two == "&&") { sep("&&"); i += 2; continue }
-      if (two == "&>") { endword(); RED[k] = "skip"; i += 2; if (substr(line, i, 1) == ">") i++; continue }
+      if (two == "&>") { endword(); RED[k] = "skip"; i += 2; if (substr(line, i, 1) == ">") { outside("a &>> redirection"); i++ } continue }
       sep("&"); i++; continue
     }
     if (c == ";") {
@@ -707,19 +717,19 @@ function scanline(line,    n, i, c, t, k, two, three, join, x, v, m, fd, toin, h
         if (three == "<<-") outside("a <<- here-document")
         HDCONT = 0; AMB = 0; HDX = 0; HDS0 = 0; i = hdword(line, i + (three == "<<-" ? 3 : 2))
         if (HDS0 && !HDX && !AMB && !HDCONT) outside("a here-document delimiter other than \047WORD\047")
-        if (HDX) { printf "pipefail-lint: %s:%d: cannot scan: a here-document delimiter with a command substitution, a quote in an expansion, or one left open (outside the subset the lint follows)\n", fname, FNR > "/dev/stderr"; bad = 1 }
+        if (HDX) { outside("a here-document delimiter with a command substitution, a quote in an expansion, or one left open") }
         # A \u or \U escape above ASCII in the delimiter depends on the
         # locale Bash runs in (Codex round 10 on PR #206): the scan fails.
-        if (AMB) { printf "pipefail-lint: %s:%d: cannot scan: a here-document delimiter with a non-ASCII escape (outside the subset the lint follows)\n", fname, FNR > "/dev/stderr"; bad = 1 }
+        if (AMB) { outside("a here-document delimiter with a non-ASCII escape") }
         # Not followed: the scan fails, as the document it ends is not known (#104).
-        if (HDCONT) { printf "pipefail-lint: %s:%d: cannot scan: a here-document delimiter continued on the next line\n", fname, FNR > "/dev/stderr"; bad = 1 }
+        if (HDCONT) { outside("a here-document delimiter continued on the next line") }
         # One opened in a substitution while one of another frame is
         # pending is read first by Bash: not followed (Codex round 7 on PR #206).
         # (By the substitution each is in, not the group: Codex round 9.)
         hs = 0; for (x = d; x > 0; x--) if (T[x] ~ /^(cmd|bt|pst|pst2)$/) { hs = x; break }
         # One opened inside a substitution is outside the subset (the
         # ruling of the coordinator on PR #206): the scan fails.
-        if (hs) { printf "pipefail-lint: %s:%d: cannot scan: a here-document opened inside a substitution (outside the subset the lint follows)\n", fname, FNR > "/dev/stderr"; bad = 1 }
+        if (hs) { outside("a here-document opened inside a substitution") }
         nh++; HD[nh] = HDW; HDT[nh] = (three == "<<-"); HDQ[nh] = HDQW; HDD[nh] = d; HDS[nh] = hs
         if (toin) SIN[k] = 1
         continue
@@ -741,6 +751,8 @@ function scanline(line,    n, i, c, t, k, two, three, join, x, v, m, fd, toin, h
           else if (v == "" || v != 0) SIN[k] = 0
         } else if (fd ~ /^[0-9]+$/ && v != "" && ((v == 0 && SIN[k]) || (v != 0 && index(DFD[k], " " v " ")))) DFD[k] = DFD[k] " " (fd + 0) " "
       }
+      # (>| is outside it: Codex round 26 on PR #206.)
+      if (two == ">|" || substr(line, i, 3) == ">>|") outside("a >| redirection")
       RED[k] = "skip"; i++
       while (i <= n && index(">&|", substr(line, i, 1))) i++
       continue
@@ -751,8 +763,12 @@ function scanline(line,    n, i, c, t, k, two, three, join, x, v, m, fd, toin, h
   # Also inside a quote (Codex round 15 on PR #206), and across a
   # continued line (round 18).
   if (nh > 0 && (join || t ~ /^(sq|dq|param|ansi|arith)$/)) { hs = 0; for (x = 1; x <= d; x++) if (T[x] ~ /^(cmd|bt|pst|pst2)$/) hs = 1
-    if (hs) { printf "pipefail-lint: %s:%d: cannot scan: a here-document pending while a substitution is open across lines (outside the subset the lint follows)\n", fname, FNR > "/dev/stderr"; bad = 1 } }
+    if (hs) { outside("a here-document pending while a substitution is open across lines") } }
   if (join) return
+  # A line end inside a substitution or quote within [[ ]] is one inside
+  # it too (Codex round 26 on PR #206); the top frame is checked below,
+  # once its last word, perhaps ]], has ended.
+  for (x = 0; x < d; x++) if (code(T[x]) && DB[x]) { outside("a line end inside [[ ]]"); break }
   if (t == "sq" || t == "dq" || t == "param" || t == "ansi") { addc("\n"); return }
   if (t == "arith") return
   endword(); k = owner()
@@ -769,7 +785,7 @@ function scanline(line,    n, i, c, t, k, two, three, join, x, v, m, fd, toin, h
     # A substitution still open across the line with a here-document
     # pending is outside the subset (Codex round 14 on PR #206): the
     # scan fails.
-    else { printf "pipefail-lint: %s:%d: cannot scan: a here-document pending while a substitution is open across lines (outside the subset the lint follows)\n", fname, FNR > "/dev/stderr"; bad = 1 }
+    else { outside("a here-document pending while a substitution is open across lines") }
   }
 }
 function beginfile() {

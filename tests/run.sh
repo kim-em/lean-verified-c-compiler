@@ -2148,7 +2148,18 @@ if plt=$(mktemp -d); then
   printf '"eval" '"'"'echo x'"'"'\n' > "$plt/evalq.sh"
   printf 'command eval '"'"'echo x'"'"'\n' > "$plt/cmdeval.sh"
   printf 'empty=; yes x | env -i $empty -S '"'"'grep -q x'"'"'\n' > "$plt/envempty.sh"
-  for f in fd0.sh fd0b.sh esacpat.sh esacpat2.sh fddup.sh inparen.sh fdrebind.sh ansic.sh fdlast.sh forcase.sh fdpre.sh locgrep.sh fdstdin.sh fdhs.sh foresac.sh devstdin.sh ltstdin.sh procfd0.sh devdot.sh forvdo.sh forxdo.sh reopen.sh dbre.sh dbgrp.sh dbnl.sh dblt.sh hdplain.sh hdtab.sh hddq.sh eval.sh select.sh coproc.sh shopt.sh alias.sh fd3.sh fd3in.sh fdvar.sh rw.sh casehdr.sh envexpopt.sh casesp.sh extarg.sh fd22.sh evalq.sh cmdeval.sh envempty.sh; do
+  # Codex round 26 on PR #206: "$@" among env words, extglob across a
+  # continued line and in ${...}, >| and &>>, a line end inside a
+  # substitution within [[ ]], and a piped group in a piped frame.
+  printf 'set --; yes x | env -i "$@" -S '"'"'grep -q x'"'"'\n' > "$plt/envat.sh"
+  printf 'case $x in @\\\n(a|b)) yes x | grep -q x ;; esac\n' > "$plt/extcont.sh"
+  printf 'echo x @\\\n(a|b)\n' > "$plt/extcont2.sh"
+  printf 'y=${x##@(a|b)}\n' > "$plt/extparam.sh"
+  printf 'echo x >| out\n' > "$plt/clobber.sh"
+  printf 'echo x &>> out\n' > "$plt/andapp.sh"
+  printf '[[ "$(printf x\nprintf y\n)" == x ]] && yes x | grep -q x\n' > "$plt/dbsub.sh"
+  printf 'yes x | { printf x | cat; }\n' > "$plt/nestgrp.sh"
+  for f in fd0.sh fd0b.sh esacpat.sh esacpat2.sh fddup.sh inparen.sh fdrebind.sh ansic.sh fdlast.sh forcase.sh fdpre.sh locgrep.sh fdstdin.sh fdhs.sh foresac.sh devstdin.sh ltstdin.sh procfd0.sh devdot.sh forvdo.sh forxdo.sh reopen.sh dbre.sh dbgrp.sh dbnl.sh dblt.sh hdplain.sh hdtab.sh hddq.sh eval.sh select.sh coproc.sh shopt.sh alias.sh fd3.sh fd3in.sh fdvar.sh rw.sh casehdr.sh envexpopt.sh casesp.sh extarg.sh fd22.sh evalq.sh cmdeval.sh envempty.sh envat.sh extcont.sh extcont2.sh extparam.sh clobber.sh andapp.sh dbsub.sh nestgrp.sh; do
     outside_cannot "$f"
   done
   # Inside the subset: <<'WORD', 2>&1, >&2, 2>/dev/null, </dev/null.
@@ -2254,12 +2265,14 @@ if plt=$(mktemp -d); then
   # -e PATTERN), repeated command prefixes, and a < from an expanded name
   # (which may be /dev/stdin) are reported.
   printf 'opt=-q; yes x | grep "$opt" x\n' > "$plt/grepopt.sh"
+  printf 'opt=q; yes x | grep "-$opt" x\n' > "$plt/grepdash.sh"
+  printf 'opt=quiet; yes x | grep "--$opt" x\n' > "$plt/grepdd.sh"
   printf 'yes x | command command -p grep -q x\n' > "$plt/cmdcmd.sh"
   printf 'input=/dev/null; yes x | { grep -q x < "$input"; }\n' > "$plt/ltexp.sh"
   printf 'yes x | grep -v -e "$pat"\n' > "$plt/grepe.sh"
-  got=$("$root/scripts/pipefail-lint.sh" "$plt/grepopt.sh" "$plt/cmdcmd.sh" "$plt/ltexp.sh" "$plt/grepe.sh" < /dev/null 2>&1 | sed -E 's|^[^:]*/([^/:]+:[0-9]+): .*|\1|' | tr '\n' ' ')
-  [ "$got" = "grepopt.sh:1 cmdcmd.sh:1 ltexp.sh:1 " ] && pass "#104: the lint reports an operand that may be an option, command command, and < from an expansion" \
-    || fail "#104: the lint reports '$got' for grepopt.sh, cmdcmd.sh, ltexp.sh and grepe.sh"
+  got=$("$root/scripts/pipefail-lint.sh" "$plt/grepopt.sh" "$plt/grepdash.sh" "$plt/grepdd.sh" "$plt/cmdcmd.sh" "$plt/ltexp.sh" "$plt/grepe.sh" < /dev/null 2>&1 | sed -E 's|^[^:]*/([^/:]+:[0-9]+): .*|\1|' | tr '\n' ' ')
+  [ "$got" = "grepopt.sh:1 grepdash.sh:1 grepdd.sh:1 cmdcmd.sh:1 ltexp.sh:1 " ] && pass "#104: the lint reports an operand or option word that may be an option, command command, and < from an expansion" \
+    || fail "#104: the lint reports '$got' for grepopt.sh, grepdash.sh, grepdd.sh, cmdcmd.sh, ltexp.sh and grepe.sh"
   printf 'producer | { printf x | grep -q x # pipefail-ok: one byte\ngrep -q x; }\n' > "$plt/grppipe.sh"
   lint_cannot "$plt/grppipe.sh"
   printf 'printf x | { seq 100000 | grep -q 1; } # pipefail-ok: printf writes one byte\n' > "$plt/grppipe2.sh"
