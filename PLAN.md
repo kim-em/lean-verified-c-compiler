@@ -1088,7 +1088,11 @@ Csmith seeds with zero disagreements.
    Meson project (inih) needs `-fvisibility=hidden`
    (`docs/TESTING.md`), which milestone 14 schedules, so this
    milestone's exit for it is a clean rejection naming the flag; its
-   passing build is part of milestone 14's exit. This milestone comes early, so that
+   passing build is part of milestone 14's exit, and needs function-pointer
+   intake and indirect-call lowering as well as visibility (pinned inih
+   r58 calls through its `reader` and `handler` parameters, which the
+   intake refuses today), so the gate switches to success only when all
+   three have landed. This milestone comes early, so that
    real builds exercise every later slice.
 6. **Code-model slices:** PIE, then PIC shared libraries. The
    shared-object reader, the checked dynamic-load model and the modelled
@@ -1164,8 +1168,10 @@ frontend, report it to `lean-c-frontend` as an issue.
       the C semantics, and nothing in them mentions an image, so they are
       published first, as this milestone's first exit, before `toImage`,
       the AST-only image check, the checked link profile, PIE and PIC
-      (milestone 6), foreign TLS (milestone 9) and `StartupOK`, none of
-      which they need. `lean-ffi-proofs` milestone 1 and
+      (milestone 6), foreign TLS (milestone 9) and the image startup
+      obligation (startup safety for every matching `ImageStart`), none
+      of which they need; consumers still prove the source `C.StartupOK`
+      for their units (below). `lean-ffi-proofs` milestone 1 and
       `verified_extern`'s `clang` level (its milestone 1) need only this
       exit; the rest of the milestone is `verified_extern`'s `lvcc` level
       (its milestone 8), and so is #239's `ImageGuarantee`, which comes
@@ -1201,7 +1207,11 @@ frontend, report it to `lean-c-frontend` as an issue.
       first exit; exercising it on headers with both user and system
       occurrences needs the frontend's per-definition origins (frontend
       milestone 16), so that case is not part of the first exit's
-      criterion, and the dependency table says so. The first-exit forms take
+      criterion, and the dependency table says so. Until those origins
+      are available, intake rejects a unit with a header that has both
+      user and system occurrences, rather than pruning by path (which
+      could drop a user definition as though it were a system one), and
+      a test checks that rejection. The first-exit forms take
       the source configuration `cfg` as an input, fixed at first to the
       default (default visibility, no attribute overrides) until this
       milestone's link interop makes visibility an input of `srcOf` and
@@ -1245,8 +1255,9 @@ frontend, report it to `lean-c-frontend` as an issue.
       another preprocessor can select a different branch from identical
       source (`lean.h` chooses its floating-point code by
       `__has_builtin`), so it compiles a printing of the post-intake
-      unit, as `verified_extern`'s `clang` level does, or checks that the
-      units agree. Undefined behaviour
+      unit, as `verified_extern`'s `clang` level does, naming that printer
+      and its correctness in its trusted base, or checks that the printed
+      and proved units correspond. Undefined behaviour
       is not the only difference: such a consumer's compiler must also
       make the modelled implementation choices
       (`lean-verified-c-compiler`'s `docs/PROFILE.md`), for instance
@@ -1255,6 +1266,14 @@ frontend, report it to `lean-c-frontend` as an issue.
       branch whose safety the proof never established; the consumer pins
       a profile of flags matching every modelled choice, or rejects or
       discharges each difference explicitly.
+      Calls are not the only difference either: clang folds or
+      substitutes calls to library functions it knows (`strlen("abc")`
+      to `3` at `-O2`), while the C model records an external call
+      governed by its contract, so a trace proof could describe a call
+      the delivered code never makes; the consumer disables builtin
+      substitution for every contract-governed function (`-fno-builtin`,
+      or `-fno-builtin-NAME` for each), or restricts the trace
+      guarantees it exports.
     - **Memory-aware contracts.** `Contract.allowed` and
       `EnvSpec.topLevel` also receive memory, through a new projection
       onto the live shared blocks. The view is keyed by address, not by
@@ -1322,7 +1341,11 @@ frontend, report it to `lean-c-frontend` as an issue.
       projection against the machine's `va_list` representation; that
       case is staged in AbiMatch's PR F (`docs/design/ABI-MATCH.md`), a
       prerequisite of the cursor projection, so the scalar AbiMatch work
-      landing does not unblock it. The
+      landing does not unblock it. PR F's exit still refuses `va_start`
+      and its classifier covers scalars only, so the compiled path where a
+      unit creates a cursor and passes an aggregate remaining argument
+      also needs accepted `va_start` lowering and aggregate varargs
+      matching; a scalar-only exit comes first. The
       projection covers lists the units create or pass on. Inbound lists
       stay out of scope, as AbiMatch's design restricts them
       (`docs/design/ABI-MATCH.md`, Q4 a): a call in with a `va_list`
@@ -1623,7 +1646,10 @@ frontend, report it to `lean-c-frontend` as an issue.
       supplied with its hash, never by re-elaborating source. The checker
       recomputes the digest from a versioned encoding of the exact AST it
       replays, and compares it with the unit record and with the identity
-      the proof names. The effective settings are theorem inputs too
+      the proof names. Digest equality is only a lookup: different ASTs
+      could share a digest and give identical bytes, so the checker
+      compares the canonical encodings of the replayed AST and its
+      intake inputs with the proof's exactly. The effective settings are theorem inputs too
       (`-fvisibility=` changes `srcOf` and which symbols the environment
       can reach), so the proof names the unit's configuration as well as
       its AST, and the checker compares both with the replay inputs. A mismatch is rejected even when the image bytes
@@ -1679,7 +1705,11 @@ frontend, report it to `lean-c-frontend` as an issue.
           lakefile's arguments, so the wrapper removes it from the
           actual `lld` invocation, or puts `--no-gc-sections` last. The
           exit test checks that an unreferenced compiled section
-          survives. A discard-aware model, with its refinement proof, is
+          survives, and that `-ffunction-sections` and `-fdata-sections`
+          really split sections (per-symbol emission and placement in the
+          checked object model, which knows only the canonical section
+          names today, are prerequisites), so accepting the flags as
+          no-ops cannot pass it. A discard-aware model, with its refinement proof, is
           later work.
 
         `lld`'s default layout also puts the read-only `.eh_frame`
@@ -1918,7 +1948,11 @@ frontend, report it to `lean-c-frontend` as an issue.
       needs none of them):
       - AbiMatch (decision 50:b): more than six arguments, stack
         arguments, and callbacks through environment function pointers
-        are its cases;
+        are its cases; outbound calls through an address the environment
+        registered need the registration visible to outbound matching,
+        which today resolves `extCall` through the static link-symbol map
+        (`docs/design/ABI-MATCH.md`), a scheduled AbiMatch change required
+        before coverage of those calls is claimed;
       - typed blocks (decision 51:a): flexible array members, bit-field
         intake, and environment blocks with no declared type; C that
         reinterprets object bytes needs the profile without strict
@@ -1997,7 +2031,9 @@ frontend, report it to `lean-c-frontend` as an issue.
         until visibility lands it requires the refusal naming
         `-fvisibility=hidden` (milestone 5's exit), and from then a
         successful build that passes the project's own tests, as
-        Testing item 3 requires (this milestone's);
+        Testing item 3 requires (this milestone's); a runner that tests
+        the `lean-cc` build against untouched pinned baselines (inih's own
+        script calls `gcc` and rewrites them; round 23);
       - #249: the provisioned glibc tree sits behind the frontend's
         `math.h` overlay (which wraps glibc through `#include_next`), in
         the same search order on replay, so `isnan` keeps the overlay's
