@@ -229,8 +229,8 @@ Notes on the definitions:
   modulus and revealed-address conjuncts together with the bound.
 * **The observations range over `Placement`**: see `ValidAddr`,
   `PlaceWith`, `Aligned` and their uses.
-* **The allocation premises still ask `∃ pl, Consistent m' pl`** (see
-  `placement_of_consistent`).
+* **A placement that counts exists when a consistent one does**: see
+  `placement_of_consistent`.
 * **Two allocations that are not the units' own keep the bound**
   (`Mem.KeepsBound`; see `EnvOps.alloc`, `EnvBadOps.allocBad` and
   `ArgsMem`). This is the same principle as `Placement`, applied to the
