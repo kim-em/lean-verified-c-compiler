@@ -655,6 +655,8 @@ hand-made expressions over the table `cs` (entry 11 the union
   int f(int max, char *s) { int c, n = 0; char *p; while ((c = getc2()) != -1 && n < max) n++; if ((p = chr(s, 'a')) && p[1]) n++; return n; }" ==
   some []
 #guard ids? "int ten(int); int f(void) { int x = 1; x += ten(x = 4); return x; }" == some []
+#guard ids? "int x, y, skip; int noop(void); int *pick(void);
+  void f(void) { *pick() += (x = 1, skip && noop(), 1); }" == some ["slice.call-order"]
 -- A write's own operands are sequenced before it.
 #guard ids? "int x, y; int g(void); int f(void) { y = (x = x + g()) + 1; return y; }" == some []
 
@@ -757,6 +759,10 @@ def xG : Expr := .mk (.var (.global "x")) intTy .lvalue pos0
 def pG : Expr := .mk (.var (.global "p")) ptrQ .lvalue pos0
 def nL : Expr := .mk (.var (.local "n")) intTy .lvalue pos0
 def cm (a b : Expr) : Expr := .mk (.comma a b) b.ty .rvalue pos0
+def skG : Expr := .mk (.var (.global "skip")) intTy .lvalue pos0
+/-- `a += b`. -/
+def cAdd (a b : Expr) : Expr :=
+  .mk (.compoundAssign .add (.signed 32) a b intTy .lvalue .lvalue false) intTy .rvalue pos0
 /-- `h(a)`. -/
 def callOf (a : Expr) : Expr :=
   .mk (.call (.mk (.conv .functionDecay (.mk (.var (.global "h")) intTy .lvalue pos0) false false) intTy .rvalue
@@ -769,7 +775,10 @@ taken, and `(n = 1) + (pick(), n)` is;
 `(x = 1) + (pick(), x)` is; `(x = x + *pick()) + 1` is not (the write's
 own operands); `(x = 1, x) + pick()` is not (a sequence point); `x =
 h(x = 1)` is not (an argument's write before the root's store), and `x =
-(x = 1) + pick()` is. -/
+(x = 1) + pick()` is; `x += h(x = 1)` and `x += (x = 1, pick())` are
+not (the semantics settles the write by the call), nor is `x += (x = 1,
+skip && pick())` (a run that skips the only call is undefined in C17
+too), but `*pick() += (x = 1, skip && pick())` is. -/
 theorem d72_call_order :
     rejIds (Slice.fullChecks cs [] (addI (asg starPick one) (asg xG one))) = ["slice.call-order"] ∧
       rejIds (Slice.fullChecks cs [] (asg starPick one)) = [] ∧
@@ -782,7 +791,13 @@ theorem d72_call_order :
       rejIds (Slice.fullChecks cs [] (addI (asg nL one) (cm pickE (rv nL)))) = ["slice.call-order"] ∧
       rejIds (Slice.fullChecks cs [] (addI (cm (asg xG one) (rv xG)) pickE)) = [] ∧
       rejIds (Slice.fullChecks cs [] (asg xG (callOf (asg xG one)))) = [] ∧
-      rejIds (Slice.fullChecks cs [] (asg xG (addI (asg xG one) pickE))) = ["slice.call-order"] := by
+      rejIds (Slice.fullChecks cs [] (asg xG (addI (asg xG one) pickE))) = ["slice.call-order"] ∧
+      rejIds (Slice.fullChecks cs [] (cAdd xG (callOf (asg xG one)))) = [] ∧
+      rejIds (Slice.fullChecks cs [] (cAdd xG (cm (asg xG one) pickE))) = [] ∧
+      rejIds (Slice.fullChecks cs [] (cAdd xG (cm (asg xG one) (.mk (.logAnd (rv skG) pickE) intTy .rvalue pos0)))) =
+        [] ∧
+      rejIds (Slice.fullChecks cs [] (cAdd starPick (cm (asg xG one) (.mk (.logAnd (rv skG) pickE) intTy .rvalue pos0)))) =
+        ["slice.call-order"] := by
   decide +kernel
 
 end VerifiedCC.StructsTests

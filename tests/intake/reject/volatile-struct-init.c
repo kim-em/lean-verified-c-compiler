@@ -3,4 +3,4 @@
    no volatile event (issue #289; original work, Apache-2.0; decision 72).
    expect: slice.type */
 struct S { int a; int b; };
-int main(void) { volatile struct S s = {1}; return s.a; }
+int main(void) { volatile struct S s = {1}; return 0; }

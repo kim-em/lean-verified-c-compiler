@@ -2106,26 +2106,35 @@ def mayMeet (addr : List String) : Access → Access → Bool
       | _, _ => !Access.unreached addr (v, a) && !Access.unreached addr (w, b)) && sizeMayAlias a b
 
 /-- A write other than at the root of its full expression: its access,
-the accesses it is sequenced with (`ordered`: those of its own operands,
-and those across a sequence point from it), whether it is sequenced
+how many accesses that may meet it (`mayMeet`) it is sequenced with
+(`ordered`: itself, those of its own operands, and those across a
+sequence point from it), whether it is sequenced
 before the root's store (`beforeRoot`: it is before a sequence point, or
 `byCall`), and whether it is in a call's designator or arguments
 (`byCall`), which the semantics also orders before the read of a root
-compound assignment (`CompoundNoConflict`). -/
+compound assignment (`CompoundNoConflict`); `condCalls`, if not zero,
+counts the calls of an operand after a sequence point from it that may be
+skipped, which settle it when they run: when they are all the calls of
+the full expression, a run that skips them has no call to order the
+write, and is undefined in C17 too. -/
 structure NestedWrite where
   access : Access
-  ordered : List Access
+  ordered : Nat
   beforeRoot : Bool
   byCall : Bool
+  condCalls : Nat := 0
 
 /-- The writes, now also sequenced with `others` (across a sequence
 point), and, when `before`, before the root's store; when `call`, a call
-follows them across the sequence point, whose return the semantics marks
-them settled by (`PlugRet`), as `byCall`. -/
-def NestedWrite.seq (ws : List NestedWrite) (others : List Access) (before : Bool)
-    (call : Bool := false) : List NestedWrite :=
+that is evaluated whenever they are follows them across the sequence
+point, whose return the semantics marks them settled by (`PlugRet`), as
+`byCall`. -/
+def NestedWrite.seq (addr : List String) (ws : List NestedWrite) (others : List Access) (before : Bool)
+    (call : Bool := false) (condCalls : Nat := 0) : List NestedWrite :=
   ws.map fun w =>
-    { w with ordered := w.ordered ++ others, beforeRoot := w.beforeRoot || before, byCall := w.byCall || call }
+    { w with ordered := w.ordered + (others.filter (mayMeet addr w.access)).length,
+             beforeRoot := w.beforeRoot || before, byCall := w.byCall || call,
+             condCalls := max w.condCalls condCalls }
 
 /-- The automatic object the lvalue names, if it is one (`x`). -/
 def Expr.localName? : Expr → Option String
@@ -2145,9 +2154,11 @@ assignment) other than at its root (`rmw`, each by its target: the
 automatic object it names, or `none` for another lvalue): the root's store comes after
 the value computations of its operands, and C17 allows its read before or
 after a callee in its right operand. For `slice.call-order`: whether it
-has a call or a builtin (`call`), its accesses (`accs`), and its writes
-other than at its root (`nestedWrites`, each with the accesses of its
-own subexpression, itself included, which are sequenced before it). -/
+has a call or a builtin (`call`), whether one is evaluated whenever the
+expression is (`sureCall`: not only in an operand of `&&`, `||` or `?:`
+that may be skipped), its accesses (`accs`), the root's store and, for a
+read-modify-write, read (`rootWrite`, `rootRead`), and its writes other
+than at its root (`nestedWrites`). -/
 structure FullFacts where
   unionAcc : Nat := 0
   unionWrite : Bool := false
@@ -2156,6 +2167,8 @@ structure FullFacts where
   builtin : Bool := false
   rmw : List (Option String) := []
   call : Bool := false
+  sureCall : Bool := false
+  calls : Nat := 0
   accs : List Access := []
   rootWrite : Option Access := none
   rootRead : Option Access := none
@@ -2165,91 +2178,100 @@ def FullFacts.join (a b : FullFacts) : FullFacts :=
   { unionAcc := a.unionAcc + b.unionAcc, unionWrite := a.unionWrite || b.unionWrite,
     deref := a.deref || b.deref, riskyWrite := a.riskyWrite || b.riskyWrite,
     builtin := a.builtin || b.builtin, rmw := a.rmw ++ b.rmw,
-    call := a.call || b.call, accs := a.accs ++ b.accs, rootWrite := a.rootWrite <|> b.rootWrite,
+    call := a.call || b.call, sureCall := a.sureCall || b.sureCall,
+    calls := a.calls + b.calls, accs := a.accs ++ b.accs, rootWrite := a.rootWrite <|> b.rootWrite,
     rootRead := a.rootRead <|> b.rootRead,
     nestedWrites := a.nestedWrites ++ b.nestedWrites }
 
 /-- The facts of the two operands of a sequenced operator (`,`, `&&`,
-`||`): each write is sequenced with the other operand's accesses, and the
-first's are before the root's store. -/
-def FullFacts.seq (a b : FullFacts) : FullFacts :=
+`||`, and `?:` with its arms together): each write is sequenced with the
+other operand's accesses, and the first's are before the root's store.
+`runs` says that the second operand is evaluated whenever the first is
+(`,`, `?:`). -/
+def FullFacts.seq (addr : List String) (a b : FullFacts) (runs : Bool) : FullFacts :=
+  let sure := runs && b.sureCall
   { FullFacts.join a b with
-    nestedWrites := NestedWrite.seq a.nestedWrites b.accs true b.call ++ NestedWrite.seq b.nestedWrites a.accs false }
+    sureCall := a.sureCall || sure,
+    nestedWrites := NestedWrite.seq addr a.nestedWrites b.accs true sure (if sure then 0 else b.calls) ++
+      NestedWrite.seq addr b.nestedWrites a.accs false }
 
 /-- The facts of a call's designator and arguments, `a`: its writes are
 sequenced before the root's store. -/
 def FullFacts.callee (a : FullFacts) : FullFacts :=
   let ws := a.nestedWrites.map fun w => { w with beforeRoot := true, byCall := true }
-  { a with call := true, nestedWrites := ws }
+  { a with call := true, sureCall := true, calls := a.calls + 1, nestedWrites := ws }
 
 instance : Append FullFacts := ⟨FullFacts.join⟩
 
 mutual
 /-- The facts of an expression; `root` says that it is the root of its
 full expression, whose own write is exempt from `unionWrite`. -/
-def Expr.facts (cs : Array Composite) : Expr → (root : Bool := false) → FullFacts
-  | .mk n _ _ _, root => ExprNode.facts cs n root
+def Expr.facts (cs : Array Composite) (addr : List String) : Expr → (root : Bool := false) → FullFacts
+  | .mk n _ _ _, root => ExprNode.facts cs addr n root
   termination_by structural x => x
 
-def ExprNode.facts (cs : Array Composite) : ExprNode → (root : Bool := false) → FullFacts
-  | .member e c _, _ => { unionAcc := if compIsUnion cs c then 1 else 0 } ++ Expr.facts cs e
-  | .conv .toVoid e _ _, root => Expr.facts cs e root
+def ExprNode.facts (cs : Array Composite) (addr : List String) : ExprNode → (root : Bool := false) → FullFacts
+  | .member e c _, _ => { unionAcc := if compIsUnion cs c then 1 else 0 } ++ Expr.facts cs addr e
+  | .conv .toVoid e _ _, root => Expr.facts cs addr e root
   | .assign a b, root =>
-    let fa := Expr.facts cs a
-    let fb := Expr.facts cs b
+    let fa := Expr.facts cs addr a
+    let fb := Expr.facts cs addr b
     let w : Access := (Expr.varName? a, accessSize a.ty)
     { unionWrite := !root && Expr.unionPath cs a, riskyWrite := !root && Expr.mayOverlap cs a,
       accs := if root then [] else [w], rootWrite := if root then some w else none,
-      nestedWrites := if root then [] else [⟨w, w :: fa.accs ++ fb.accs, false, false⟩] } ++ fa ++ fb
+      nestedWrites := if root then [] else [⟨w, ((w :: fa.accs ++ fb.accs).filter (mayMeet addr w)).length, false, false, 0⟩] } ++ fa ++ fb
   | .compoundAssign _ _ a b _ _ _ _, root | .ptrCompoundAssign a b _ _, root =>
-    let fa := Expr.facts cs a
-    let fb := Expr.facts cs b
+    let fa := Expr.facts cs addr a
+    let fb := Expr.facts cs addr b
     let w : Access := (Expr.varName? a, accessSize a.ty)
     { unionWrite := !root && Expr.unionPath cs a, riskyWrite := !root && Expr.mayOverlap cs a,
       rmw := if root then [] else [Expr.localName? a],
       accs := if root then [] else [w], rootWrite := if root then some w else none,
       rootRead := if root then some w else none,
-      nestedWrites := if root then [] else [⟨w, w :: fa.accs ++ fb.accs, false, false⟩] } ++ fa ++ fb
+      nestedWrites := if root then [] else [⟨w, ((w :: fa.accs ++ fb.accs).filter (mayMeet addr w)).length, false, false, 0⟩] } ++ fa ++ fb
   | .incDec _ _ a _ _ _, root | .ptrIncDec _ _ a _, root =>
-    let fa := Expr.facts cs a
+    let fa := Expr.facts cs addr a
     let w : Access := (Expr.varName? a, accessSize a.ty)
     { unionWrite := !root && Expr.unionPath cs a, riskyWrite := !root && Expr.mayOverlap cs a,
       rmw := if root then [] else [Expr.localName? a],
       accs := if root then [] else [w], rootWrite := if root then some w else none,
       rootRead := if root then some w else none,
-      nestedWrites := if root then [] else [⟨w, w :: fa.accs, false, false⟩] } ++ fa
+      nestedWrites := if root then [] else [⟨w, ((w :: fa.accs).filter (mayMeet addr w)).length, false, false, 0⟩] } ++ fa
   | .builtin b args _ _, _ =>
     { builtin := match b with | .memcpy | .overflow _ => true | _ => false } ++
-      (Expr.argsFacts cs args).callee
-  | .call f args _, _ => (Expr.facts cs f ++ Expr.argsFacts cs args).callee
-  | .deref e _, _ => { deref := true } ++ Expr.facts cs e
-  | .conv .lvalue e _ _, _ => { accs := [(Expr.varName? e, accessSize e.ty)] } ++ Expr.facts cs e
-  | .logAnd a b, _ | .logOr a b, _ | .comma a b, _ => (Expr.facts cs a).seq (Expr.facts cs b)
+      (Expr.argsFacts cs addr args).callee
+  | .call f args _, _ => (Expr.facts cs addr f ++ Expr.argsFacts cs addr args).callee
+  | .deref e _, _ => { deref := true } ++ Expr.facts cs addr e
+  | .conv .lvalue e _ _, _ => { accs := [(Expr.varName? e, accessSize e.ty)] } ++ Expr.facts cs addr e
+  | .logAnd a b, _ | .logOr a b, _ => FullFacts.seq addr (Expr.facts cs addr a) (Expr.facts cs addr b) false
+  | .comma a b, _ => FullFacts.seq addr (Expr.facts cs addr a) (Expr.facts cs addr b) true
   | .cond c t e, _ =>
-    let ft := Expr.facts cs t
-    let fe := Expr.facts cs e
-    (Expr.facts cs c).seq
-      ({ ft ++ fe with nestedWrites := NestedWrite.seq ft.nestedWrites fe.accs false ++
-          NestedWrite.seq fe.nestedWrites ft.accs false })
+    let ft := Expr.facts cs addr t
+    let fe := Expr.facts cs addr e
+    let arms := { ft ++ fe with
+      sureCall := ft.sureCall && fe.sureCall,
+      nestedWrites := NestedWrite.seq addr ft.nestedWrites fe.accs false ++
+        NestedWrite.seq addr fe.nestedWrites ft.accs false }
+    FullFacts.seq addr (Expr.facts cs addr c) arms true
   | .vlaSizeof _ e, _ | .conv _ e _ _, _ | .unary _ _ e, _ | .logNot e, _ | .addrOf e, _
-  | .bitField e _ _, _ | .complexPart _ e, _ | .vaArg e, _ | .atomicLoad e _, _ => Expr.facts cs e
+  | .bitField e _ _, _ | .complexPart _ e, _ | .vaArg e, _ | .atomicLoad e _, _ => Expr.facts cs addr e
   | .arith _ _ a b _, _ | .cmp _ _ a b _, _ | .ptrAdd a b _ _, _ | .ptrDiff a b _, _
   | .intPtrAddAssign a b _ _, _ | .atomicStore a b _, _
-  | .atomicExchange a b _, _ | .atomicRMW _ a b _ _, _ => Expr.facts cs a ++ Expr.facts cs b
+  | .atomicExchange a b _, _ | .atomicRMW _ a b _ _, _ => Expr.facts cs addr a ++ Expr.facts cs addr b
   | .vmPtrAdd c t e _, _ | .vmPtrDiff c t e, _ | .atomicCompareExchange c t e _ _ _, _ =>
-    Expr.facts cs c ++ Expr.facts cs t ++ Expr.facts cs e
+    Expr.facts cs addr c ++ Expr.facts cs addr t ++ Expr.facts cs addr e
   | .var _, _ | .intConst _, _ | .floatConst _, _ | .complexConst .., _ | .stringLit _, _
   | .sizeofType .., _ | .alignofType .., _ | .atomicFence _, _ | .atomicSignalFence _, _
   | .compoundLit _ _, _ | .stmtExpr _ _ _, _ => {}
   termination_by structural x => x
 
-def Expr.argsFacts (cs : Array Composite) : Array Expr → FullFacts
-  | ⟨es⟩ => Expr.listFacts cs es
+def Expr.argsFacts (cs : Array Composite) (addr : List String) : Array Expr → FullFacts
+  | ⟨es⟩ => Expr.listFacts cs addr es
   termination_by structural x => x
 
-def Expr.listFacts (cs : Array Composite) : List Expr → FullFacts
+def Expr.listFacts (cs : Array Composite) (addr : List String) : List Expr → FullFacts
   | [] => {}
-  | e :: es => Expr.facts cs e ++ Expr.listFacts cs es
+  | e :: es => Expr.facts cs addr e ++ Expr.listFacts cs addr es
   termination_by structural x => x
 end
 
@@ -2296,7 +2318,7 @@ initialiser's value).
   imprecisions*, *Callee-like builtins and deferred read-modify-write
   stores*). -/
 def fullChecks (cs : Array Composite) (addr : List String) (e : Expr) : Result :=
-  let f := Expr.facts cs e (root := true)
+  let f := Expr.facts cs addr e (root := true)
   (if f.unionAcc ≥ 2 && f.unionWrite || f.unionAcc ≥ 1 && f.deref && f.riskyWrite then
     reject "slice.union-unseq" e.loc
       "an expression that writes a member of a union and accesses a union member elsewhere, the two possibly unsequenced: the semantics takes two members with the same bytes for one object, where C17 has two (docs/C-SEMANTICS.md, decision 72)"
@@ -2306,10 +2328,10 @@ def fullChecks (cs : Array Composite) (addr : List String) (e : Expr) : Result :
       "an expression with both __builtin_memcpy or an overflow builtin and a '++', '--' or compound assignment inside it: the semantics lets the builtin run between the read and the store of the read-modify-write, an outcome C17 excludes (docs/C-SEMANTICS.md, decision 72)"
   else ok) ++
   (if f.call && f.nestedWrites.any (fun w =>
-       decide ((w.ordered.filter (mayMeet addr w.access)).length <
+       decide (w.ordered <
          (f.accs.filter (mayMeet addr w.access)).length +
            (if w.beforeRoot then 0 else (f.rootWrite.filter (mayMeet addr w.access)).toList.length) +
-           (if w.byCall then 0 else (f.rootRead.filter (mayMeet addr w.access)).toList.length))) then
+           (if w.byCall || 0 < w.condCalls && w.condCalls == f.calls then 0 else (f.rootRead.filter (mayMeet addr w.access)).toList.length))) then
     reject "slice.call-order" e.loc
       "an expression with a call, and a write inside it with another access that may be to the same object: the semantics treats the two as unsequenced even when the call's body orders them, where C17 does not (docs/C-SEMANTICS.md, decision 72)"
   else ok)

@@ -505,6 +505,10 @@ def checkSlice : IO PUnit := do
       -- intake's (`Driver/CaseRange.lean`: the frontend drops the label,
       -- so the elaborated program is in the slice).
       if !accept && (src.splitOn "expect: slice.case-range").length > 1 then continue
+      -- Nor one the driver's frontend profile refuses before elaboration
+      -- (`Driver/Frontend.lean`, `frontendProfile`: a folded
+      -- `__atomic_is_lock_free` is in the slice once elaborated).
+      if !accept && (src.splitOn "expect: profile.").length > 1 then continue
       match parse src with
       | .error e =>
         -- A program the frontend rejects is not a test of the lowering.

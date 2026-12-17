@@ -3527,7 +3527,11 @@ the intake and the semantics. Strict C17 rejects it at file scope
   controlling expression or `for` step belongs to the enclosing loop or
   `switch`, not to that loop (GCC; `stmt_expr_break_outer`,
   `stmt_expr_continue_outer`). The `cleanup` attribute and VLAs
-  allocated inside a statement expression are outside this semantics.
+  allocated inside a statement expression are outside this semantics. A
+  jump out of a statement expression inside a `return` frees the VLAs
+  while still in their scope (issue #299): *Less defined than C17
+  (6.2.4p7, GNU statement expressions): kept out by* `profile.vla` and
+  `slice.expr` (tests/intake/reject/stmt-expr-vla-return.c).
 * **Jumps inside.** A `goto` to a label in the statements of an
   enclosing statement expression finds it with `Cont.seekIn` and enters
   the path to it, as `goto` does in a function body
@@ -8654,7 +8658,12 @@ over-approximation, and refuses more than the programs it is for:
   across a sequence point from it, the root's store after a write before
   a sequence point or in a call's arguments, and a root compound
   assignment's read after a write the semantics settles by a call (in
-  its arguments, or before a sequence point with a call after it). Two
+  its arguments, or before a sequence point with a call after it that
+  runs whenever the write does; or one that may be skipped, when it has
+  all the calls of the full expression, since a run that skips it has
+  nothing to order the pair in C17 either: `x += (x = 3) &&
+  __builtin_popcount(15u)` stays in, `*pick() += (x = 1, skip && noop(),
+  1)` does not). Two
   accesses may be to one object (`Slice.mayMeet`) unless they name two
   different variables, one is through a pointer and the other names an
   automatic object whose address the function never takes, or their
@@ -9284,7 +9293,7 @@ checked for compatibility (*Type compatibility*).
   int a[]; } g;` and `struct S { long n; char c; int rows[][3]; } s;`
   are `slice.type`). The fix is for `Red.member` to mark a
   flexible array member's designator so that its decay asks nothing,
-  queued as its own trusted follow-up. *Less defined than C17 (6.7.2.1p18): kept out by* `slice.type` (tests/intake/reject/flexarray.c).
+  queued as its own trusted follow-up (issue #300). *Less defined than C17 (6.7.2.1p18): kept out by* `slice.type` (tests/intake/reject/flexarray.c).
 * A conversion to a pointer to a structure or union, or to an array (of
   arrays) of them, checks no alignment: `(struct S *)((char *)&s + 1)`
   and `(struct S (*)[2][2])((char *)&a + 1)`, for a `struct S` with an
