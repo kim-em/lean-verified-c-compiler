@@ -542,9 +542,11 @@ to keep.
      corrected (it says the frontend accepts only c11, c17 and c23; the
      frontend also has c99 and gnu99); driver-level refusal tests for
      each C23 spelling (`c2x`, `c23`, `gnu2x`, `gnu23`) and for C99; and
-     issue #62's `-std=c23` intake regression in `tests/run.sh` (a
-     pointer converted to `typeof(true)`) moved below the mode check, so
-     it is kept for the C23 edition rather than failing on the refusal;
+     a change to issue #62's `-std=c23` intake regression in
+     `tests/run.sh` (a pointer converted to `typeof(true)`), which would
+     otherwise fail on the refusal. It is re-expressed without C23 where
+     an equivalent GNU form exists, or kept as a pending test for the C23
+     edition;
    * the C99 citation mapping table in docs/C-SEMANTICS.md;
    * edition-indexed library contracts.
 
