@@ -240,6 +240,36 @@ theorem OSteps.instrF {P : MachineState → Prop} {k : Nat} {i : _root_.Instr} {
     | .fault f, h' => exact ⟨_, .guard hni hsz (hk.noVol.faultOk s) ho (hF f (h'.2.1 f rfl)).1 (hF f (h'.2.1 f rfl)).2⟩
     | .unimplemented m, h' => exact absurd rfl (h'.2.2 m)
 
+/-- `OSteps.instrF` without faults, in `ev_jumpAt`'s form: the
+instruction's step runs, to a state satisfying `P`. -/
+theorem OSteps.instr_run {P : MachineState → Prop} {k : Nat} {c : Kraken.Sized Directive} {i : _root_.Instr}
+    {s : MachineState} (hG : ExeGood I.base) (hk : OInstrAt I ctl k i) (hc' : I.base.exe.program[k]? = some c)
+    (hi' : c.directive = .instr i) (hpc : s.pc = I.base.exe.addrOf k)
+    (hw : JumpWp I.base (fun _ => False) (I.base.exe.addrOf k) c P s.data) :
+    ∃ s', Open.Step I (.run s ctl h) none (.run s' ctl h) ∧ P s' := by
+  replace hw : letI := I.base.exe.labels; letI := I.base.exe.resolver
+      WpF I.base s.data.dmem (fun _ => False) P
+        (Directive.interp (.instr i) s.data ⟨s.pc, I.base.exe.addrOf (k + 1)⟩
+          (fun d => .done ⟨d, I.base.exe.addrOf (k + 1)⟩) (fun pc d => .done ⟨d, pc⟩)) := by
+    rw [← hi', hpc, ← addrOf_succ_eq hc']; exact hw
+  have hs := OSteps.instrF (h := h) hG hk hpc (fun _ h => h.elim) hw
+  obtain ⟨c, hc, hi, hz, -⟩ := hk.at_.at_
+  have hstep : Executable.step I.base.exe s .done = (letI := I.base.exe.labels; letI := I.base.exe.resolver
+      Directive.interp (.instr i) s.data ⟨s.pc, I.base.exe.addrOf (k + 1)⟩
+        (fun d => .done ⟨d, I.base.exe.addrOf (k + 1)⟩) (fun pc d => .done ⟨d, pc⟩)) := by
+    rw [step_at hG hc hz s hpc, hi]
+  rw [← hstep] at hw
+  have hni : ¬ Open.Intercepted I ctl s.pc := hpc ▸ hk.plain
+  obtain ⟨o, ho⟩ := Out.exists (I.base.perms s.data.dmem) (Executable.step I.base.exe s .done)
+  have hsz : Fetch I.base s.pc := hpc ▸ fetch_at hG hk.at_
+  have := WpF.out hw ho
+  match o, this with
+  | .next s', _ =>
+    have hst : Open.Step I (.run s ctl h) none (.run s' ctl h) := .exec hni hsz (hk.noVol.ordinary s) ho
+    exact ⟨s', hst, hs.2.1 s' hst⟩
+  | .fault f, h' => exact (h'.2.1 f rfl).elim
+  | .unimplemented m, h' => exact absurd rfl (h'.2.2 m)
+
 variable {σ : Type} {S : LTS σ C.Event} {M : Open.OState → σ → Prop} {s₀ : σ}
 
 /-- **The call instruction**: placed at `kc`, its effects (`JumpWp`) land
@@ -926,6 +956,41 @@ theorem ev_call_direct {E : ECtx} (hP : Placed E) (hC : CallPlaced E) (hX : ExtI
       show PFault E _ ctl
       refine pfault_match hst.rsp hlo htopsp hst.rest hu hfn ?_ rfl
       rw [hB, hC.stackLo, frameOf_size] at hfits; omega
+
+/-- **An import call's lowering.** A direct call of an external function
+that no unit defines is `call f.name`, and its step in the open process
+pushes the return address and lands at `Image.addr f.name`, where `Open`'s
+`extCall` intercepts with the contract `I.ext f.name` (`ev_extAt` composes
+that step). That `Image.addr f.name` is the import's PLT entry is the image
+model's fact (`Elf.File.pltSymbols`), not this theorem's. -/
+theorem importCall_lowering {E : ECtx} (hP : Placed E) (hX : ExtIntercepted E) {t : MachineState}
+    {ctl : List Open.Ctl} {h : Open.Heap} {u : Nat} {f : SymRef} {args : List Mx.Arg}
+    {ret : Option (Bits × Option Mx.VReg)} {jc : Nat} {old : List (BitVec 8)}
+    (hcall : CallIn E u (.call f args ret)) (hint : f.internal = false) (hfd : Mx.findDirect E.P u f = none)
+    (hk : OInstrAt E.I ctl jc (.regular .W64 .W64 (.call (relTo (callLabel (E.opts u) (E.fns u) f)) false) false))
+    (hc : E.I.base.exe.program[jc]? = some ⟨callRel (callLabel (E.opts u) (E.fns u) f), dirSize (callRel (callLabel (E.opts u) (E.fns u) f))⟩)
+    (hpc : t.pc = E.I.base.exe.addrOf jc)
+    (hold : readBytes (byte t.data.dmem) (t.data.regs.get64 .rsp - 8).toNat 8 = some old)
+    (hW : ∀ x, (t.data.regs.get64 .rsp - 8).toNat ≤ x → x < (t.data.regs.get64 .rsp - 8).toNat + 8 →
+      ¬ E.I.base.ReadOnlyAt x) :
+    callLabel (E.opts u) (E.fns u) f = f.name ∧ ∃ pc, E.I.base.addr f.name = some pc ∧
+      E.I.ext f.name = some ⟨args.map (fun a => .int a.w.n), ret.map (fun p => .int p.1.n)⟩ ∧
+      Open.Step E.I (.run t ctl h) none
+        (.run ⟨pushed t.data (E.I.base.exe.addrOf (jc + 1)).toBitVec, pc⟩ ctl h) := by
+  have hLf := callLabel_foreign hfd hint
+  obtain ⟨hext, -, pc, haddr⟩ := hX.direct _ _ _ _ hcall hint hfd
+  refine ⟨hLf, pc, haddr, hext, ?_⟩
+  rw [hLf] at hk hc
+  have hex := hk.at_.exec
+  rw [← addrOf_succ_eq hc] at hex
+  simp only [] at hex
+  generalize hRA : (E.I.base.exe.addrOf jc + .ofNat (dirSize (callRel f.name))).toBitVec = RA
+  have hw : JumpWp E.I.base (fun _ => False) (E.I.base.exe.addrOf jc) ⟨callRel f.name, dirSize (callRel f.name)⟩
+      (fun t' => t' = ⟨pushed t.data RA, @Kraken.label! E.I.base.exe.labels f.name⟩) t.data := by
+    rw [← hRA]; exact jumpWp_callRel hex hold hW rfl
+  obtain ⟨s', hst, rfl⟩ := OSteps.instr_run (h := h) hP.good hk hc rfl hpc hw
+  rw [← addrOf_succ_eq hc, hRA, ← Kraken.Labels.label!_of_label? haddr]
+  exact hst
 
 /-! ## Calls at body positions -/
 
