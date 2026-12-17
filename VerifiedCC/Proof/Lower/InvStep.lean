@@ -267,7 +267,7 @@ theorem objPos_step (hO : ObjsPos ps)
   -- Variable length arrays and `alloca` are outside the slice.
   | vlaFreeS =>
     obtain ⟨-, -, P, B, -, hg, -⟩ := hinv.sinv
-    simp [Progress.GoodS, Frontend.Typed.stmt] at hg
+    simp [Progress.GoodSAt, Frontend.Typed.stmt] at hg
   | vlaBoundV | vlaAllocV =>
     obtain ⟨-, -, P, B, -, -, -, -, hc, -⟩ := hinv.sinv
     exact hc.elim

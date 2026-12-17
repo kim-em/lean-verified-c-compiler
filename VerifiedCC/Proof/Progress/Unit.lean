@@ -13,7 +13,7 @@ import VerifiedCC.Frontend.TypedFacts
   (`funDefIn_mem`), so it has the typing facts of `Typed` and the scoping
   of `Scoped` (`defFacts`);
 * the statements of a statement that `GoodS` describes are `GoodS` too,
-  and its expressions are `GE` (`GoodS.*`).
+  and its expressions are `GE` (`GoodSAt.*`).
 
 Owner: lane A.
 -/
